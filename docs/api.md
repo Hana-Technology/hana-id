@@ -174,7 +174,7 @@ The per-IP subject is the IPv4 address or the IPv6 /64 (`src/ip.ts`).
 |---|---|---|---|
 | relay kind: `/v1/sessions`, `/v1/derive`, `/v1/sessions/revoke`, `/v1/login` (one shared window) | plan `per_ip_minute` (window `<appId>:minute`), before any check | plan `per_minute` and `per_day`, counted only for a request that passed every off-chain check, right before the relay (D100) | a refused or failed request never spends the app's quota |
 | link relays (L): `/v1/link` (adds) and `/v1/link/cancel`, `/v1/link/unlink` (removals), each kind its own windows (D232; provisional) | adds 5/min (window `<appId>:link:minute`), removals 10/min (`<appId>:link-change:minute`), before any check | adds 30/min, 1000/day (`app:<appId>:link-adds`), removals 60/min, 2000/day (`app:<appId>:link-changes`), counted only for a request that passed every check | a flood of adds never uses up a cancel's windows; never the relay quota |
-| a passkey proof at `/v1/login` (D972; only with `PASSKEYS = "on"`, which only the manifest's `passkey` block sets, in no env) | **first-time** proofs (every registering proof, and a proof from a passkey with no `passkey_seen` row for the app): 30 an hour across apps (the Tech Lead, 2026-12-07; window `passkey-first:hour` on `ip:<ipSubject>`). After 3 verifier mismatches in a clock hour (`passkey-mismatch:hour`): every passkey proof from the address refused for an hour (marker `passkey-mismatch-block`) | first-time proofs: 100 an hour and 500 a UTC day (subject `passkey-first:<appId>`, windows `hour`, `day`; to be confirmed with each partner at onboarding); verifier mismatches in a clock hour (subject `passkey-mismatch:<appId>`): from the 5th the event says `overThreshold`, **nothing is stopped** (the automatic stop waits for the contract piece: "A verifier mismatch" under `POST /v1/login`); open relays: 20 for the app (subject `passkey-open:<appId>`, lease `open`), and open relays plus the last hour's mismatches 3 per IP address (lease `passkey-open`), for every passkey relay, `reason: "passkey_busy"`; each is a lease of 180 s from the reserve, given back when the relay ends (a passkey relay's own deadline is 150 s) | counted just before the relay, after every check, and before the app's relay quota (taken back when the quota refuses); a proof the contract then refuses stays counted. `429 rate_limited` + `reason: "passkey_first_time"` + `retry-after`; `503 rate_limiter_unavailable` if a limiter can't be reached. Figures in `src/passkey/limits.ts`, provisional (D972) |
+| a passkey proof at `/v1/login` (D972; only with `PASSKEYS = "on"`, which only the manifest's `passkey` block sets, in no env). The link routes and the removal routes take the address's block and the open-relay slots too, never the first-time limit (their sections) | **first-time** proofs (every registering proof, and a proof from a passkey with no `passkey_seen` row for the app): 30 an hour across apps (the Tech Lead, 2026-12-07; window `passkey-first:hour` on `ip:<ipSubject>`). After 3 verifier mismatches in a clock hour (`passkey-mismatch:hour`): every passkey proof from the address refused for an hour (marker `passkey-mismatch-block`) | first-time proofs: 100 an hour and 500 a UTC day (subject `passkey-first:<appId>`, windows `hour`, `day`; to be confirmed with each partner at onboarding); verifier mismatches in a clock hour (subject `passkey-mismatch:<appId>`): from the 5th the event says `overThreshold`, **nothing is stopped** (the automatic stop waits for the contract piece: "A verifier mismatch" under `POST /v1/login`); open relays: 20 for the app (subject `passkey-open:<appId>`, lease `open`), and open relays plus the last hour's mismatches 3 per IP address (lease `passkey-open`), for every passkey relay, `reason: "passkey_busy"`; each is a lease of 180 s from the reserve, given back when the relay ends (a passkey relay's own deadline is 150 s) | counted just before the relay, after every check, and before the app's relay quota (taken back when the quota refuses); a proof the contract then refuses stays counted. `429 rate_limited` + `reason: "passkey_first_time"` + `retry-after`; `503 rate_limiter_unavailable` if a limiter can't be reached. Figures in `src/passkey/limits.ts`, provisional (D972) |
 | key exports: `/v1/login` from `AUTH_ORIGIN` | — | — | 3 per hour per user path per app (subject `export:<appId>:<hex sha256(path)>`, window `export:hour`), counted once the token and nonce are verified, before anything is relayed (D59) |
 | `GET /v1/app` | plan `per_ip_minute` (own window `<appId>:config:minute`; a Journear page's own read, the vault's or the auth pages', counts in `<appId>:config:hana:minute` instead, D912) | — | never touches the relay quota |
 | `POST /v1/vault/share-status` | 600/min across apps, *per location*, before the app lookup (binding `VAULT_STATUS_IP_LIMIT`, key `<env>:vault-status-ip:<ipSubject>`) | — | 30/min per share, *per location* (binding `VAULT_STATUS_SHARE_LIMIT`, key `<env>:vault-status-share:<appId>:<hex>`), after the body check; not counted in the vault windows below (D690) |
@@ -779,20 +779,58 @@ these fields (`400 bad_request` otherwise):
 | `POST /v1/link/cancel` | `{jwt, memberKey: 64 lowercase hex, epoch, salt}` | `cancel_link(scope_id, jwt, member_key, epoch, salt)` | 150 |
 | `POST /v1/link/unlink` | `{jwt, memberKey, epoch, salt}` | `unlink_identity(scope_id, jwt, member_key, epoch, salt)` | 150 |
 
+**A passkey as the acting side** (`passkey-spec.md` piece 6, P5-b; the contract takes one since layout v7, D1013):
+`accountJwt` of `/v1/link` and `jwt` of `/v1/link/cancel` and `/unlink` may be the passkey's **ordinary** proof's
+text for `passkey:<scope_id>`, carrying the 32 bytes of the nonce a token would carry (`link_account`, or
+`link_change`), passed to the contract as it came. `newJwt` is always an ID token: no contract method takes a passkey
+as the new side. **Only with `PASSKEYS` on and a contract of layout v7** (`get_config` lists `retire_delay_ms`, the
+removal routes' rule): otherwise such a text is not an ID token and the body is refused with the words from before
+passkeys (`400 bad_request`, "accountJwt and newJwt must be ID tokens" / "jwt must be an ID token"); with the switch
+off nothing more is read, with it on only the cached `get_config`, and only for a body that carries such a text. With
+both on, a body that does carries "accountJwt must be an ID token or a passkey proof, and newJwt an ID token" / "jwt
+must be an ID token or a passkey proof" when it is malformed. Before anything is read for the proof:
+
+- `/v1/link` (an add, gated like a sign-in): the app's `login_methods` must name `passkey` (`403
+  login_method_disabled`; D1 down `503 config_unavailable`), as an email token needs `email` there; then the app's
+  passkey stop (`503 passkey_relays_stopped`).
+- every route: the address's block after refused passkey proofs (`429 rate_limited`).
+
+`/v1/link/cancel` and `/unlink` are not gated on `login_methods` and not held by the app's stop, as an email token
+there is not and as the removal routes are not: a hostile link can be cancelled, and a hostile backup removed, after a
+partner turns passkeys off or staff stop them. Then `passkey/verify.ts`, every check of a sign-in except the nonce,
+which the precheck compares (it commits to the proof's own identity key): a registering proof is `422 link_refused`
+`reason: registering_proof`, a proof for another audience (`hana-home` included) `403 scope_mismatch`, a broken
+signature `401 invalid_passkey_proof`, a passkey the chain has no record of `409 passkey_not_set_up`. The rest is a
+token's path, with: a passkey whose removal is in force is `409 sign_in_removed` on every route (retire.rs
+`assert_not_removed`; while a removal only waits the passkey may still add, cancel and unlink, which is the window's
+"Remove that sign-in"); the panic cache keys the proof by its verified content; and, after the limits, an open-relay
+slot (`429` `reason: passkey_busy`, `retry-after: 5`): an add's from the app's pool, a cancel's or unlink's from the
+wallet's own (`link-change:<scope>:<root ik>`), which other wallets' relays can't fill. The relay runs within the
+slot's deadline and is settled as a sign-in's (a refusal of the contract's passkey check is a
+`passkey_verifier_mismatch`, counted against the address and the app). The wallet directory gets no passkey identity.
+
 Checks, in order: every token verified (Google or email, as for `/v1/login`; a nonce required) and a client of the
-app's scope; the governance gate (paused, a Google kid active); then the contract's rules from fresh chain reads
-(`get_identity` and `get_account` of the token identities), each refusal answered and nothing relayed:
+app's scope (a passkey proof as above, then its `passkey:<scope_id>` client); the governance gate (paused, a Google kid
+active); then the contract's rules from fresh chain reads (`get_identity` and `get_account` of the acting
+identities), each refusal answered and nothing relayed:
 
 - `/v1/link`: `409 links_unavailable` (pre-v3, or `unrecorded_wallets`); the `link_new` nonce of `newJwt` and the
   `link_account` nonce of `accountJwt` over the account's root, the new identity, `epoch` and `salt`
-  (`422 link_refused` `link_mismatch`); then `same_identity`, `409 link_pending` (the account token's identity is a
-  pending member), `has_wallet` (the new identity derived its own path once), `already_linked`, `account_full`,
+  (`422 link_refused` `link_mismatch`); then `same_identity`, `409 sign_in_removed` (the account's side is a root
+  whose removal is in force: only a passkey can be), `409 link_pending` (the account token's identity is a pending
+  member), `has_wallet` (the new identity derived its own path once), `already_linked`, `account_full`,
   `provider_taken`, `stale_epoch`.
 - `/v1/link/cancel`: the member must be a pending member of the acting identity's account (`no_such_member`), the
   `link_change` "cancel" nonce (`link_mismatch`); by the member itself or an active identity of the account (`409
-  link_pending` for a pending one); `stale_epoch`. Not gated on `unrecorded_wallets` (nor is the contract).
+  link_pending` for a pending one); not a removed root (`409 sign_in_removed`); `stale_epoch`. Not gated on
+  `unrecorded_wallets` (nor is the contract).
 - `/v1/link/unlink`: an active member of the acting identity's account (`no_such_member`, `cannot_unlink_root` for the
-  root), the `link_change` "unlink" nonce, by the root or the member itself (`not_allowed`), `stale_epoch`.
+  root), the `link_change` "unlink" nonce, not a removed root (`409 sign_in_removed`), by the root or the member
+  itself (`not_allowed`), `stale_epoch`. Once a passkey root's removal is in force, the root's power is the oldest
+  active member's (retire.rs `acting_root`: the lowest `effectiveAtMs` in `get_account`, the lower identity key on a
+  tie), and an unlink that would leave no other active member is `422 link_refused` `last_sign_in` (the contract's
+  "A wallet must keep one sign-in"). While a removal only waits nothing changes: the passkey holds the power, and the
+  last active backup may leave (that voids the removal).
 
 Then the claim and the limits (D250, D252): one relay per set of tokens (sha256 of them reserved in the `link-tokens`
 object for 10 minutes, released when the relay certainly didn't execute; a duplicate is `409 link_in_flight`); per
@@ -806,18 +844,15 @@ count, a failure `link_shares_revoke_failed`, never failing the answer). → `20
 (`email_usage.links`) for `/v1/link` only; every request past the gate is one usage event (endpoints `link`,
 `link_cancel`, `link_unlink`, with its relay facts; migrations-usage 0005). Failed relays as in "Relay errors".
 
-**With a contract of layout v7 (D1013; built, not deployed; no route here changes):** `unlink_identity` also ends,
-on chain, every session on the wallet's path that was opened before it. The share revocation above already signs
-those devices out, so a user sees the same thing as today. A session that is used without its share afterwards (a
-share at `key_index` ≥ 64, a revocation that failed, a direct caller) is refused by `derive_key` and
-`record_wallet_fingerprints` with `This session was opened before a sign-in was removed, sign in again`, which the
-API passes on like any contract refusal it has no code for (`422 contract_rejected` with the text, "Relay errors"). The contract's three link methods
-accept a passkey's ordinary proof as the acting sign-in's from v7; these routes still take tokens only. **There is
-no route for removing a passkey** (`retire_root`, `cancel_retire_root`): the removal's API piece is not built, the
-relayer's keys can't call the two methods, and the new refusal texts (`This sign-in was removed from its wallet`, `A
-wallet must keep one sign-in` and the others in `contract-interface.md` "Removing a passkey (v7)") have no error
-code yet. They are in the generated `src/passkey/signer-panics.ts`, so a passkey sign-in refused because its
-passkey was removed is never counted as a verifier mismatch.
+**With a contract of layout v7 (D1013; built, not deployed):** `unlink_identity` also ends, on chain, every session
+on the wallet's path that was opened before it. The share revocation above already signs those devices out, so a user
+sees the same thing as today. A session that is used without its share afterwards (a share at `key_index` ≥ 64, a
+revocation that failed, a direct caller) is refused by `derive_key` and `record_wallet_fingerprints` with `This
+session was opened before a sign-in was removed, sign in again` (`409 session_cut_off`). The contract's three link
+methods accept a passkey's ordinary proof as the acting sign-in's from v7; these routes take one with `PASSKEYS` on
+(above, P5-b). Removing a passkey has its own routes (next section); its refusal texts are in the generated
+`src/passkey/signer-panics.ts`, so a passkey refused because it was removed (`409 sign_in_removed`) is never counted
+as a verifier mismatch.
 
 ### Removing a passkey (`/v1/link/retire`, `/v1/link/retire/cancel`, `/v1/home/link/retire/cancel`) · built, unreachable (D1021)
 

@@ -49,15 +49,14 @@ import { LINK_CLAIM_MS, isEpoch, isSalt, linkRootWindow, revokeAccountShares } f
 import { log } from './log.ts';
 import { type LoginToken, verifyLoginToken } from './login-token.ts';
 import { recalledPanic, requestKey } from './panic-cache.ts';
-import { type AddressVerdict, forgetPasskeyConfig, passkeyAddressVerdict } from './passkey/chain.ts';
-import { PASSKEY_VERIFIER_PANICS_WITH_ADDRESS, type RelaySlot, isPasskeyStateRefusal, isPasskeyVerifierMismatch, passkeyIpBlocked, passkeyStopped, recordPasskeyAddressRefusal, recordPasskeyMismatch, reservePasskeyRelay, settledPasskeyRelay } from './passkey/limits.ts';
-import { passkeyRequestKey, passkeysOn, verifyPasskeyLogin } from './passkey/verify.ts';
+import { type RelaySlot, passkeyIpBlocked, passkeyStopped, reservePasskeyRelay } from './passkey/limits.ts';
+import { relayOnPasskey } from './passkey/relay.ts';
+import { passkeyLinksOn, passkeyRequestKey, verifyPasskeyLogin } from './passkey/verify.ts';
 import type { RelayResult } from './relayer-key.ts';
 import { relay } from './relayer-pool.ts';
 import { identityKey, linkChangeNonce } from './session-crypto.ts';
 import { beginUsage, finishUsageOnThrow } from './usage/event.ts';
 import { MAX_BODY, isToken } from './validate.ts';
-import { getConfig } from './views.ts';
 
 export const LINK_RETIRE_ENDPOINT = '/v1/link/retire';
 export const LINK_RETIRE_CANCEL_ENDPOINT = '/v1/link/retire/cancel';
@@ -120,8 +119,7 @@ const SCOPE_RE = /^[a-z0-9]{1,64}$/u;
  * nothing is read. Throws when the switch is on and `get_config` can't be read (the router answers 502).
  */
 export async function removalOn(env: Env): Promise<boolean> {
-  if (!passkeysOn(env)) return false;
-  return (await getConfig(env)).retire_delay_ms !== null;
+  return passkeyLinksOn(env);
 }
 
 const refused = (reason: string, error: string): LinkRefusal => ({ status: 422, code: 'link_refused', reason, error });
@@ -407,49 +405,8 @@ async function removal(request: Request, env: Env, ctx: Ctx, exec: ExecutionCont
     slot = taken;
   }
 
-  const relayed = relay(env, 'session', call, requestId, undefined, slot ? { notAfterMs: slot.notAfterMs } : {});
-  let result: RelayResult;
-  if (slot && passkey) {
-    const proof = passkey;
-    let addressVerdict: AddressVerdict | null = null;
-    const settled = await settledPasskeyRelay(
-      slot,
-      exec,
-      relayed,
-      async (res) => {
-        if (res.ok) return false;
-        // Refused for the proof's web address or passkey domain: a mismatch only when the pair is still in force on
-        // both providers (login.ts, the same rule).
-        if (isPasskeyStateRefusal(env, res)) {
-          addressVerdict = await passkeyAddressVerdict(env, { rpId: proof.rpId, origin: proof.origin }, res.failedBlock, pairWasInForce).catch((): AddressVerdict => 'address_list_unreadable');
-          return addressVerdict === 'in_force';
-        }
-        return isPasskeyVerifierMismatch(env, res);
-      },
-      async (res, wasMismatch) => {
-        if (res.ok) return;
-        if (!app) {
-          // Home has no app to count against or stop: the address keeps its slot (settle), and this line is the alarm.
-          if (wasMismatch) {
-            forgetPasskeyConfig();
-            log({ event: 'passkey_verifier_mismatch', requestId, endpoint: ctx.endpoint, nearTx: res.nearTx }, 'error');
-          }
-          return;
-        }
-        if (addressVerdict) {
-          if (addressVerdict === 'in_force') await recordPasskeyMismatch(env, request, app, res.nearTx, res.error, Date.now(), requestId, PASSKEY_VERIFIER_PANICS_WITH_ADDRESS);
-          else await recordPasskeyAddressRefusal(env, app, res.nearTx, addressVerdict, Date.now(), requestId);
-          return;
-        }
-        if (!wasMismatch) return;
-        forgetPasskeyConfig();
-        await recordPasskeyMismatch(env, request, app, res.nearTx, res.error, Date.now(), requestId);
-      },
-    );
-    result = settled.result;
-  } else {
-    result = await relayed;
-  }
+  // A passkey proof's relay settles its slot and any refusal of a proof this API verified (passkey/relay.ts).
+  const result: RelayResult = slot && passkey ? await relayOnPasskey(env, request, exec, { requestId, endpoint: ctx.endpoint }, call, { slot, proof: passkey, pairWasInForce, app }) : await relay(env, 'session', call, requestId);
   lapRelay(ctx, result);
   if (!result.ok && NOT_EXECUTED.has(result.code)) {
     await unclaim();

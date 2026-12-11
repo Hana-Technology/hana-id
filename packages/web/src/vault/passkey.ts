@@ -437,6 +437,15 @@ export function passkeyRemovalOf(view: AccountView, scopeId: string): PasskeyRem
 /** The SDK on the page takes passkeys (PASSKEY_SDK_MIN or later). */
 export const sdkTakesPasskey = (sdk: string | null | undefined): boolean => sdkAtLeast(sdk, PASSKEY_SDK_MIN);
 
+/**
+ * Whether this vault holds a passkey wallet's session at all: the env's build has passkeys switched on and the page's
+ * SDK takes them (the rule a saved session of such a wallet is reopened by, `Vault.recordHeldBack`). A Google or email
+ * sign-in that is a backup of a passkey's wallet opens that wallet only where this holds; anywhere else it is refused
+ * as before (`root_unsupported`), so no page on an older SDK and no build without the switch ever holds such a session.
+ * Not the app's own choice of methods: a backup must still open the wallet after an app stops offering passkeys.
+ */
+export const passkeyWalletsOpen = (env: Pick<HanaEnv, 'passkey'>, sdk: string | null | undefined): boolean => !!env.passkey && sdkTakesPasskey(sdk);
+
 /** A stored or live session's path is a passkey wallet's own path in `scopeId`. */
 export const isPasskeyLoginPath = (path: string, scopeId: string): boolean => {
   const prefix = `${scopeId}#${PASSKEY_PROVIDER}#`;

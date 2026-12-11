@@ -2519,6 +2519,32 @@ Known limits, open while the switch is off:
 - A failure the chain can't settle (`link_unknown`) says so ("We couldn't tell if the backup was added.", the Tech
   Lead's line); the page's `linkChanged` and Home show the truth.
 
+### A backup opens the passkey wallet (D1045; `packages/core/src/links.ts` `pathIdentity`, `packages/web/src/vault/login.ts`, `vault.ts`, `auth/export-path.ts`; built, unreachable in every env)
+
+This is how a wallet made with a passkey is recovered: its backup (an active Google or email member) signs in and
+gets the wallet. The risks are a sign-in sent to a wallet it isn't in (a lying NEAR provider), a new address, and an
+older page holding a passkey wallet's session. The contract decides who is in the account; the vault only reads it
+(`architecture.md` "A backup opens the passkey wallet").
+
+| Invariant | Enforced by |
+|---|---|
+| The path is the passkey's own, `{scope}#passkey#{sub}#{key_index}`, the one the passkey's sign-in derives and the contract gives the session: no new address, and no existing path changes | `pathIdentity` (names the root; only a `sub` of 64 lowercase hex characters); `links.test.ts` "a wallet made with a passkey"; `passkey-backup-signin.test.ts` "the same path, the same addresses" (the passkey's sign-in, then each backup's: equal paths on chain, equal addresses, and the addresses worked out from the test MPC for that path alone); `apps/e2e/tests/passkey-backup-signin.spec.ts` |
+| Both NEAR providers must name the same passkey root for the backup (status, root, key, the link's start time) and show that root as an account root; one provider alone, a disagreement or no answer opens nothing and sends nothing | `confirmPath` (D263, unchanged); `passkey-backup-signin.test.ts` "both NEAR providers decide the path" |
+| Only where the vault holds passkey wallets at all: the build's switch and an SDK of 0.8.0 or later. Elsewhere refused as before (`root_unsupported`), nothing sent, nothing naming a passkey reaches the page | `passkeyWalletsOpen`; "the gate" tests; the e2e spec's SDK 0.7.0 test |
+| The member's notice comes before anything is sent, and names a passkey; with no channel to show it on, the sign-in is refused | `memberNotice`; "the member's notice comes first" |
+| A waiting backup opens nothing; a removed backup opens only its own wallet, and only once both providers say it is on its own; a removal of the passkey, waiting or in force, leaves the backup opening the same path while the passkey opens nothing | the contract (`sessions.rs`, `retire.rs`); "the removal rules" |
+| Key export for a passkey wallet starts only from a session a backup opened, and the export window gives the key only to a fresh sign-in that both providers name a member of that passkey root, in a build with the switch; the address and pairing checks hold as for any wallet | `Vault.backupExports`, `exportPath` (`passkeyRoot`); "key export from a wallet made with a passkey"; `export-path.test.ts`; `export-page.test.ts` "a wallet made with a passkey" |
+| The record's `viaMember` mark is outside its authenticated data and grants nothing: it only lets the export window start, which signs in again and checks the path, the address and the pairing itself | `record.ts` `parseRecord` (anything but `true` is dropped); "a mark that is not exactly `true`" |
+
+Known limits, open while the switch is off (D1045's open points):
+
+- An automatic link into a passkey wallet at sign-in stays refused; a waiting backup of a passkey wallet has no
+  "Cancel this link" in the sign-in window (its words are not chosen).
+- A session the passkey itself opened does not export (another piece, PR 361); Passport Home's export refuses a passkey
+  wallet's backup.
+- The wallet directory gets the wallet's user and a root row for the passkey (its `sub` is the key id) at a
+  backup's first sign-in, by the rule for any member; a passkey's own sign-in writes none.
+
 ### Hana Home's devices and stops (H9, D606–D615; `GET /v1/home/devices`, `POST /v1/home/*/revoke`; live on sandbox-dev since 2026-11-10)
 
 Cross-user revoke is the risk: a Home identity must reach only its own account's shares, consents and email consents.
@@ -4379,7 +4405,9 @@ handshake removes the frame and closes its port, as `destroy()` does.
 - **The path is the contract's, read on the vault's own RPC** (batch 7, D249 superseded): `get_identity` of the
   signed-in identity, its `key` checked against the identity key the vault computes (`packages/core/src/links.ts`
   `pathIdentity`); own → its own path, active member → its account root's, pending → refused (`link_pending`), a
-  root of a provider without a path here → refused (`root_unsupported`). The pairing check proves only that a CKD
+  root of a provider without a path here → refused (`root_unsupported`). A passkey root has a path only where the
+  vault holds passkey wallets at all (the build's switch and an SDK of 0.8.0 or later, D1045, below); elsewhere it
+  is refused as before. The pairing check proves only that a CKD
   answer is the key of the path the vault asked about: a lying RPC that named another identity's path (a forged
   member view) and knew that path's secret could forge an answer that passes it. So any path that isn't the signed-in
   identity's own is confirmed first on `rpc` and `rpcFallback`, each read alone: both must agree on the view's status,

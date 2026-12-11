@@ -248,15 +248,31 @@ function parseRetirement(raw: unknown, what = 'get_account retirement'): Retirem
 /** The providers whose identities have a derivation path here (`{scope}#{provider}#{sub}#{key_index}`). */
 export const PATH_PROVIDERS: readonly string[] = Object.freeze(['google', 'email']);
 
+/** The provider name of a passkey identity: the first sign-in of a wallet made with a passkey, never a member. */
+const PASSKEY_ROOT_PROVIDER = 'passkey';
+/** A passkey identity's `sub`: 64 lowercase hex characters (a hash of its public key), the only form the contract writes. */
+const PASSKEY_ROOT_SUB = /^[0-9a-f]{64}$/u;
+
 /**
  * The path identity of a session of `self` (the contract's `open_session`), `pending` (no session opens), or
  * `unsupported`: an active member whose account root is of a provider this code has no path for (refused, never
- * guessed).
+ * guessed). A root of provider `passkey` is a path only for a caller that opens passkey wallets
+ * (`PathIdentityOptions.passkeyRoot`), and then always `linked` (a passkey is a wallet's first sign-in, never a
+ * member): the path is that passkey's own, the one its own sign-in derives.
  */
 export type PathIdentity =
-  | { kind: 'path'; identity: IdentityRef & { provider: 'google' | 'email' }; linked: boolean }
+  | { kind: 'path'; identity: IdentityRef & { provider: 'google' | 'email' | 'passkey' }; linked: boolean }
   | { kind: 'pending'; effectiveAtMs: number | null }
   | { kind: 'unsupported'; provider: string };
+
+export interface PathIdentityOptions {
+  /**
+   * The caller opens wallets made with a passkey: an active Google or email member of such a wallet (its backup)
+   * gets the passkey's own path, `{scope}#passkey#{root sub}#{key_index}`, exactly as the contract gives the
+   * session. Absent or false: such a member is `unsupported`, as it always was.
+   */
+  passkeyRoot?: boolean;
+}
 
 /**
  * Which identity's own path a session of `self` derives, from one `get_identity` view. The view's key must be the one
@@ -265,15 +281,23 @@ export type PathIdentity =
  * proves the key is the MPC's for the path asked about, not that the path is right). The caller must confirm a
  * `linked` path on two independent providers before deriving it; only the own
  * path (`linked: false`) is safe on one provider's word, because only the MPC can answer for it.
+ *
+ * `self` is always a Google or email identity here (a passkey's own sign-in never comes through this function), and
+ * nothing here builds or changes a path: the answer names an identity, and the path is that identity's own.
  */
-export function pathIdentity(scopeId: string, self: IdentityRef, view: IdentityView): PathIdentity {
+export function pathIdentity(scopeId: string, self: IdentityRef, view: IdentityView, options: PathIdentityOptions = {}): PathIdentity {
   if (view.key !== identityKeyHex(scopeId, self.provider, self.sub)) throw new ViewShapeError('get_identity key');
   if (view.status === 'pending') return { kind: 'pending', effectiveAtMs: view.effectiveAtMs };
   if (!PATH_PROVIDERS.includes(self.provider)) return { kind: 'unsupported', provider: self.provider };
   if (view.status === 'member') {
     const root = view.root as IdentityRef;
-    if (!PATH_PROVIDERS.includes(root.provider)) return { kind: 'unsupported', provider: root.provider };
-    return { kind: 'path', identity: { provider: root.provider as 'google' | 'email', sub: root.sub }, linked: true };
+    if (PATH_PROVIDERS.includes(root.provider)) return { kind: 'path', identity: { provider: root.provider as 'google' | 'email', sub: root.sub }, linked: true };
+    // A wallet made with a passkey: only for a caller that opens such wallets, and only a `sub` of the one form a
+    // passkey identity has, so the path named is one the passkey's own sign-in derives. Anything else is refused.
+    if (options.passkeyRoot === true && root.provider === PASSKEY_ROOT_PROVIDER && PASSKEY_ROOT_SUB.test(root.sub)) {
+      return { kind: 'path', identity: { provider: PASSKEY_ROOT_PROVIDER, sub: root.sub }, linked: true };
+    }
+    return { kind: 'unsupported', provider: root.provider };
   }
   return { kind: 'path', identity: { provider: self.provider as 'google' | 'email', sub: self.sub }, linked: false };
 }

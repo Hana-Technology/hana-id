@@ -164,7 +164,7 @@ import { type EarlyObserver, type EarlyOutcome, type EarlyWritePlan, type EarlyP
 import { earlyCloseOn, earlySwitches, lateMatchOn } from './early-wire.ts';
 import { type StandingRead, type StandingWhy, isPlainGoogleAnswer, judgeStanding } from './standing.ts';
 import { CARD_TEXT } from './signin-card.ts';
-import { PASSKEY_NOTICES_MAX, PASSKEY_PROVIDER, PASSKEY_REMOVAL_MARGIN_MS, type PasskeyOutcome, type PasskeyRefused, type PasskeySignIn, type SettingsRead, checkPasskeyAnswer, passkeyOffered, startSettingsRead } from './passkey.ts';
+import { PASSKEY_NOTICES_MAX, PASSKEY_PROVIDER, PASSKEY_REMOVAL_MARGIN_MS, type PasskeyOutcome, type PasskeyRefused, type PasskeySignIn, type SettingsRead, checkPasskeyAnswer, passkeyOffered, passkeyWalletsOpen, startSettingsRead } from './passkey.ts';
 import { type Clock, type Timers, type WindowMessageEvent, type WindowRef, realTimers, sleep } from './runtime.ts';
 
 /** The pending login ends after this long without finishing (`login_timeout`, stage 'pending'). */
@@ -3218,6 +3218,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     }
     if (judged.join !== link.join) throw fail('link_refused', 'The link no longer matches the chain', { reason: 'link_mismatch' });
     const target = judged.pathIdentity;
+    // An automatic link into a wallet made with a passkey stays refused (D1045): a backup that is already in that
+    // wallet opens it (`ownPath`), but no sign-in joins one automatically here (the spec leaves that undecided).
     if (!PATH_PROVIDERS.includes(target.provider)) throw fail('login_method_unavailable', 'This wallet’s sign-in method isn’t supported here', { reason: 'root_unsupported' });
     // D263: the account root's path, unless it is the session identity's own, on both providers (the target side's
     // view named it: the email identity's in case A, the session identity's in case B).
@@ -3246,15 +3248,27 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
   }
 
   /**
+   * D1045: a Google or email sign-in that is an active member (a backup) of a wallet made with a passkey opens that
+   * wallet's path, the passkey's own, only where this vault holds such a wallet's session at all (passkey.ts
+   * `passkeyWalletsOpen`: the build's switch and the page's SDK). Elsewhere the member is refused as before
+   * (`root_unsupported`). The path is the root's as the chain names it; every rule of a member's sign-in applies
+   * unchanged (both providers, the member's notice, the pin).
+   */
+  private pathOptions(): { passkeyRoot: boolean } {
+    return { passkeyRoot: passkeyWalletsOpen(this.ctx.env, this.ctx.sdk) };
+  }
+
+  /**
    * The path a session of `self` derives (batch 7): its own, or its account root's, which must then be confirmed on
    * both providers (D263); a pending member is refused. With the view it came from (D962: the member's notice reads
-   * that one, not a second read).
+   * that one, not a second read). The root may be a passkey (D1045, `pathOptions`): the path is then that passkey's
+   * own, `{scope}#passkey#{sub}#{key_index}`, the one its own sign-in derives.
    */
   private async ownPath(self: IdentityRef, early: EarlyPath | null = null): Promise<{ path: string; view: IdentityView }> {
     const view = await this.identityOf(self, early);
     let p;
     try {
-      p = pathIdentity(this.ctx.config.scopeId, self, view);
+      p = pathIdentity(this.ctx.config.scopeId, self, view, this.pathOptions());
     } catch {
       throw fail('api_unavailable', 'The NEAR RPC answered another identity', { reason: 'identity_unchecked' });
     }
@@ -3364,7 +3378,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     let p;
     try {
       [s, view] = await Promise.all([this.ctx.near.getSession(sessionKey.publicKey), this.ctx.near.identity(this.ctx.config.scopeId, self.provider, self.sub)]);
-      p = pathIdentity(this.ctx.config.scopeId, self, view);
+      p = pathIdentity(this.ctx.config.scopeId, self, view, this.pathOptions());
     } catch {
       return null;
     }
@@ -3431,7 +3445,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
    * login goes on; a device that kept this link answers at once) or `remove`: the login ends (`login_cancelled`,
    * `data.reason: 'link_remove'`) and `MemberRemove` takes the channel for the removal's own proof, with its own wait.
    * Nothing is asked of an identity on its own path, a login that just made its link (its banner says so), or a login
-   * without the channel. D962: `view` is the one `ownPath` resolved the path from and confirmed on both providers (no
+   * without the channel (but a backup of a passkey's wallet is refused without one, D1045). D962: `view` is the one `ownPath` resolved the path from and confirmed on both providers (no
    * second read, so no failed read can skip the notice); a view that doesn't say this identity is an active member of
    * the path's owner, since a known time, refuses the sign-in (`api_unavailable`) rather than skip the notice.
    */
@@ -3439,7 +3453,13 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     const follow = this.follow;
     const root = pathOwner(path);
     if (!root) throw fail('api_unavailable', 'The sign-in’s path names no identity', { reason: 'identity_unchecked' });
-    if (!follow || sameRef(root, who.ref)) return;
+    if (sameRef(root, who.ref)) return;
+    // D1045: a backup of a wallet made with a passkey is never let in without the notice. A sign-in with no channel to
+    // show it on (an app without email in an env without the email issuer's record step) is refused as it was before
+    // such wallets opened here: the notice is what tells this sign-in's holder that a passkey they may not hold opens
+    // the same wallet. Every other member's sign-in without the channel goes on, as before.
+    if (!follow && root.provider === PASSKEY_PROVIDER) throw fail('login_method_unavailable', 'This wallet’s sign-in method isn’t supported here', { reason: 'root_unsupported' });
+    if (!follow) return;
     const scopeId = this.ctx.config.scopeId;
     if (view.status !== 'member' || !view.root || !sameRef(view.root, root) || view.effectiveAtMs === null) {
       throw fail('api_unavailable', 'The NEAR view of this sign-in method doesn’t match the wallet it opens', { reason: 'identity_unchecked' });

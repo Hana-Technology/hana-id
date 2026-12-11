@@ -3170,6 +3170,26 @@ Where it differs from the text above, or settles what the text left open:*
   0.7.0 is offered Google and email only, sent nothing naming a passkey, and refused a passkey by name, against the
   same app where a page naming 0.8.0 is offered one; `demo-passkey-button.spec.ts` covers the demo's button.*
 
+*2026-12-11, a backup opens the passkey wallet, as built (D1045; branch `feat/passkey-backup-signin`;
+`architecture.md` and `security.md` "A backup opens the passkey wallet"). The vault's side of "Linking moves nothing: a
+backup opens the passkey wallet's existing path" and "A lost passkey", which no piece above had built: until now the
+vault refused such a sign-in (`root_unsupported`). No contract change, no API change; no path or derivation input
+changes. What it settles:*
+
+- *A Google or email sign-in that is an active member of a passkey wallet opens `{scope}#passkey#{sub}#{key_index}`,
+  the path the passkey's own sign-in derives (the contract's `settle` already gave such a session that path). Only
+  in a build with the switch and for an SDK of 0.8.0 or later; elsewhere it is refused as before. The gate is not
+  the app's list of methods.*
+- *A member's rules are unchanged: both NEAR providers must name the same root, the member's notice comes first (it
+  names "a passkey"), a waiting backup is `link_pending`. With no channel for the notice, the backup is refused.*
+- *Removals are the contract's: a removed backup opens only its own wallet; a removal of the passkey, waiting or in
+  force, leaves the backup opening the wallet. The notices of 6.3 F stay 6-5's.*
+- *"Key export is a sign-in": a session a backup opened exports through the export window, where that backup signs in
+  again and gets the passkey's path. A session the passkey opened is another piece's (PR 361); Passport Home refuses as before.*
+- *Not built, for the Tech Lead (D1045's open points): an automatic link into a passkey wallet at sign-in; a waiting
+  backup's "Cancel this link" (no chosen wording for a passkey wallet); the wallet directory's passkey root row,
+  which a backup's sign-in writes by the rule for any member.*
+
 **Piece 6 is 17 to 21 days, not this spec's 10 to 13:** the old estimate had no removal screens, no Home cancel, no SDK
 gate and one backup path. With P5-a to P5-c (6 to 8) running first or beside, and 6-4 to 6-6 side by side, the
 elapsed time from start to staff testing on sandbox-dev (after 6-1, 6-2, 6-3 and the v7 upgrade) is about 10 to 12

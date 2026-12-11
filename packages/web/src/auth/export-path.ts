@@ -6,7 +6,8 @@
 // only the MPC can answer for it, and the pairing check catches anything else.
 //
 // The path is `scopeId#provider#sub#keyIndex` of the root. Nothing here changes how it is built: `pathIdentity` (core)
-// is the one rule, and this file only reads the chain for it.
+// is the one rule, and this file only reads the chain for it. The root may be a passkey (D1045, `passkeyRoot`): a
+// backup's sign-in then derives that passkey's own path, the one the vault's session is on.
 //
 // SECURITY: views are public. A `sub` goes to the NEAR RPC in the view's arguments, as in every login.
 import { type IdentityView, parseIdentityView, pathIdentity } from '@hana-id/core';
@@ -22,6 +23,12 @@ export interface ExportPathInput {
   /** The signed-in identity, from the page's own verified token. */
   who: { provider: 'google' | 'email'; sub: string };
   keyIndex: number;
+  /**
+   * D1045: the page opens wallets made with a passkey for their backups (the export window, in a build with passkeys
+   * on): an active Google or email member of such a wallet gets the passkey's own path, confirmed on both providers
+   * as any root's. Absent or false (Passport Home): such a member is refused (`root_unsupported`), as before.
+   */
+  passkeyRoot?: boolean;
 }
 
 export interface ExportPath {
@@ -54,7 +61,7 @@ export async function exportPath(i: ExportPathInput): Promise<ExportPath> {
   }
   let p;
   try {
-    p = pathIdentity(i.scopeId, i.who, view);
+    p = pathIdentity(i.scopeId, i.who, view, { passkeyRoot: i.passkeyRoot === true });
   } catch {
     throw unreadable();
   }

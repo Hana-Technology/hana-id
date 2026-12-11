@@ -142,7 +142,7 @@ import { type EarlyWriteDeps, EarlyWriter } from './early-write.ts';
 import type { EarlyPagePort } from './early-addresses.ts';
 import { earlyCloseOn, earlySwitches, lateMatchOn } from './early-wire.ts';
 import { EARLY_LOGIN_STAGES, type LoginContext, type LoginMode, type LoginRequest, type LoginStage, type LoginSuccess, PendingLink, PendingLogin, type PopupWatch, type RootPins, isOwnLoginPath, pathOwner, serverDetail } from './login.ts';
-import { isPasskeyLoginPath, passkeyRemovalOf, readPasskeyAccount, sdkTakesPasskey } from './passkey.ts';
+import { isPasskeyLoginPath, passkeyRemovalOf, passkeyWalletsOpen, readPasskeyAccount, sdkTakesPasskey } from './passkey.ts';
 import { type IssuerApi, issuerApi } from './issuer.ts';
 import type { GoogleEmailFlow } from '../auth/google.ts';
 import { NearView } from './near.ts';
@@ -400,6 +400,12 @@ interface Session {
    */
   supportId: string | null;
   /**
+   * D1045: the sign-in that opened this session is not the path's own identity but an active member of its account
+   * (a backup: a Google or email sign-in of a wallet made with a passkey, or a linked sign-in of any wallet). Kept in
+   * the record (`viaMember`). Read only by `startExport`, for a passkey's wallet.
+   */
+  viaMember: boolean;
+  /**
    * D438: the issuer's sealed address of the identity that signed in, for this session (the vault can't open it; the
    * API puts it in identity tokens once the user shared it, D411), or null.
    */
@@ -588,6 +594,16 @@ interface IdentityTarget {
   live: Session | null;
   dormant: Dormant | null;
   hasShare: boolean;
+}
+
+/**
+ * D1045: whether `identity`, whose sign-in opened a session on `path`, is a member of that wallet's account rather
+ * than the path's own identity (the path is `{scope}#{provider}#{sub}#{key_index}` of the account's root). A path of
+ * another form names no identity: false.
+ */
+function openedByMember(path: string, identity: { provider: string; sub: string }): boolean {
+  const owner = pathOwner(path);
+  return owner !== null && (owner.provider !== identity.provider || owner.sub !== identity.sub);
 }
 
 interface ExportJob {
@@ -2740,6 +2756,7 @@ export class Vault {
       consent: null,
       walletProofs: this.walletProofsFor(success.prk, success.sessionKey.publicKey, { stellar: success.addresses.stellar, evm: success.addresses.evm }),
       supportId: success.supportId,
+      viaMember: openedByMember(success.path, success.identity),
       sealedEmail: success.sealedEmail,
       emailState: null,
       lastTouchAt: this.clock.now(),
@@ -2894,6 +2911,7 @@ export class Vault {
         ...(s.walletProofs ? { walletProofs: copyProofs(s.walletProofs) } : {}),
         ...(s.supportId ? { supportId: s.supportId } : {}),
         ...(s.sealedEmail ? { sealedEmail: s.sealedEmail } : {}),
+        ...(s.viaMember ? { viaMember: true as const } : {}),
         ...binding,
         scopeId: this.config.scopeId,
         keyIndex: 0,
@@ -3527,6 +3545,7 @@ export class Vault {
       consent: null,
       walletProofs,
       supportId: record.supportId ?? null,
+      viaMember: record.viaMember === true,
       sealedEmail: record.sealedEmail ?? null,
       emailState: null,
       // D971: an unlock proves no person (a page can reload itself, and a wake follows any request), so the first
@@ -5284,7 +5303,10 @@ export class Vault {
     if (!s) return Promise.reject(notLoggedIn());
     // The export window signs in again on its own, with Google or (an app with email, batch 8b: D246 lifted) an email
     // code, and resolves the path through `get_identity` itself; it shows the key only if it is this session's address.
-    if (!isOwnLoginPath(s.path, this.config.scopeId)) return Promise.reject(new VaultError(ErrorCode.unsupportedMethod, 'Key export is not available for this wallet'));
+    // D1045: a wallet made with a passkey, when a backup (a Google or email member) opened this session: that same
+    // sign-in opens it in the export window too (auth/export-path.ts), so the export goes on as for any wallet. A
+    // session the passkey itself opened is still refused here (its window step is another piece's).
+    if (!isOwnLoginPath(s.path, this.config.scopeId) && !this.backupExports(s)) return Promise.reject(new VaultError(ErrorCode.unsupportedMethod, 'Key export is not available for this wallet'));
     if (this.exportJob) return Promise.reject(new VaultError('busy', 'An export is already running'));
     return new Promise<null>((resolve, reject) => {
       const job: ExportJob = {
@@ -5304,6 +5326,14 @@ export class Vault {
         if (!job.contextSent) this.finishExport(job, userRejected('The export was not started'));
       }, EXPORT_START_MS);
     });
+  }
+
+  /**
+   * D1045: this session is a passkey wallet's, opened by a backup, where this vault holds such sessions at all (the
+   * build's switch and an SDK that takes passkeys, as `recordHeldBack`). Only then is its export started.
+   */
+  private backupExports(s: Session): boolean {
+    return s.viaMember && passkeyWalletsOpen(this.env, this.sdkVersion) && isPasskeyLoginPath(s.path, this.config.scopeId);
   }
 
   /** The launcher click: a top-level window on authOrigin with a random name (no `popup` feature). */

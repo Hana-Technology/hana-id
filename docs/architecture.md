@@ -2615,8 +2615,9 @@ the next section (piece 6-2). The vault never calls WebAuthn.
   later; an older page of the same app leaves the record alone (it is not deleted). `hana.account()` names a passkey
   root only to such an SDK, and gives it `passkeyRemoval` (piece 6-3): null, or the identity's `retirement` as
   `{effectiveAtMs, requestedByKind, inForce, final}`, a passkey wallet's account read on both providers
-  (`readPasskeyAccount`; a disagreement is `api_unavailable`). An older SDK gets `{methods}` exactly. `hana_linkAccount` and key export refuse a passkey wallet (later pieces); a backup is
-  offered in the sign-in window instead (6-4, below).
+  (`readPasskeyAccount`; a disagreement is `api_unavailable`). An older SDK gets `{methods}` exactly. `hana_linkAccount` refuses a passkey wallet, and key export refuses a session the passkey itself opened (later pieces); a backup is
+  offered in the sign-in window instead (6-4, below), and a backup's own sign-in opens the wallet and exports its key
+  ("A backup opens the passkey wallet", below).
 - **Headers** (API): every Hana page sends `Permissions-Policy: publickey-credentials-get=(),
   publickey-credentials-create=()`; `/login`, `/home` and `/export` send `(self)` for both; `/login/email` sends
   `get=(self)` and `create=()` (6-4: it asks the wallet's passkey to prove a backup, never makes one). The vault's
@@ -2695,6 +2696,40 @@ the switch, a passkey by name; a software P-256 authenticator in `passkey-helper
 each answer checked by the vault's own `checkPasskeyAnswer`).
 
 **Address impact: none.** No path, key or derivation input changes; no contract change.
+
+### A backup opens the passkey wallet (passkey-spec.md "Linking and recovery", D1045; built, unreachable in every env)
+
+A Google or email sign-in that is an active member of a wallet made with a passkey (its backup) opens that wallet.
+**No user reaches it** while no manifest has the `passkey` block and no SDK is 0.8.0. The contract and the API are
+unchanged: the contract already gives such a session the root's path (`sessions.rs` `settle`), and `/v1/login`
+relays the backup's token as any member's.
+
+- **The path**: the passkey's own, `{scope}#passkey#{sub}#{key_index}`: the one the passkey's sign-in derives. Core's
+  `pathIdentity` (`packages/core/src/links.ts`) names a passkey root only with `{passkeyRoot: true}` and only for a
+  root `sub` of 64 lowercase hex characters; without the option it is `unsupported`, as before. Nothing builds a new
+  path: no address changes.
+- **The gate** (`passkeyWalletsOpen`, `vault/passkey.ts`): the build has the passkey switch and the page's SDK is
+  0.8.0 or later, the rule a saved passkey session is reopened by. Not the app's list of methods (a backup still
+  opens the wallet after an app stops offering passkeys). Elsewhere: `login_method_unavailable`,
+  `reason: root_unsupported`, as before.
+- **A member's rules, unchanged** (`LoginFlow.ownPath`, `memberNotice`): the backup's view and the passkey root's are
+  confirmed on both NEAR providers (D263; `path_disputed`, `path_unconfirmed`); the member's notice comes first and
+  names "a passkey" (`member_link` with `rootProvider: 'passkey'`); the device's pin; a waiting backup is
+  `link_pending`. One rule is stricter: with no follow-up channel for the notice, a backup of a passkey wallet is
+  refused (`root_unsupported`); other members go on without it, as before.
+- **Removals** (the contract's rules): a removed backup is on its own again and opens its own wallet, once both
+  providers say so; a removal of the passkey, waiting or in force, leaves the backup opening the same path. The
+  notices for a waiting removal are piece 6-5's.
+- **Key export**: a session records whether a member opened it (`Session.viaMember`, the record's optional
+  `viaMember: true`). `hana_export` starts the export window for a passkey wallet's session only when a backup opened
+  it; the window's `exportPath` (`auth/export-path.ts`) passes `passkeyRoot` in a build with the switch, so the
+  backup's fresh sign-in there gets the passkey's path, confirmed on both providers, and the address check holds. A
+  session the passkey opened is refused as before; Passport Home's export does not pass the option.
+- **Not built**: an automatic link into a passkey wallet at sign-in (refused, `root_unsupported`); a waiting backup's
+  "Cancel this link" for a passkey wallet (D1045's open points).
+- **Tests**: `packages/web/test/vault/passkey-backup-signin.test.ts`, `packages/web/test/auth/export-path.test.ts`,
+  `export-page.test.ts`, `packages/core/test/links.test.ts`, `apps/api/test/wallet-directory.test.ts`,
+  `apps/e2e/tests/passkey-backup-signin.spec.ts`.
 
 ### A passkey wallet's backup added later (passkey-spec.md piece 6, PR 6-4, D1038; built, unreachable in every env)
 

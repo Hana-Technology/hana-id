@@ -5,7 +5,7 @@
 import { HOME_IDENTITY_MAX_LIFETIME_MS, HOME_KEY_BYTES, HOME_SALT_BYTES, homeNonce } from '@hana-id/core/home';
 import { KEY_INDEX_LIMIT, MAX_USES_LIMIT, fromHex, sha256 } from './bytes.ts';
 import { isObj, onlyKeys } from './http.ts';
-import { EMAIL_PROVIDER, LINK_CHANGE_ACTIONS, type LinkChangeAction, type SessionCommitment, isRemovalAction, linkAccountPreimage, linkChangePreimage, linkNewPreimage, nonceOf, sessionNonceOf, sessionPreimage, signupBackupPreimage } from './layouts.ts';
+import { EMAIL_PROVIDER, LINK_CHANGE_ACTIONS, RETIRE_ROOT_ACTION, type LinkChangeAction, type SessionCommitment, isRemovalAction, linkAccountPreimage, linkChangePreimage, linkNewPreimage, nonceOf, sessionNonceOf, sessionPreimage, signupBackupPreimage } from './layouts.ts';
 
 /**
  * Every purpose an email token can serve. `auto_link` challenges are created by google-match only (D195); `home` and
@@ -26,6 +26,37 @@ export const isHomePurpose = (p: Purpose): p is HomePurpose => p === 'home' || p
 export const HOME_SESSION_MAX_MS = 20 * 60_000;
 /** What Hana Home asks a code for: its own sign-in, or opening one app's wallet. */
 export const HOME_KINDS = ['identity', 'derive'] as const;
+/**
+ * A third kind, only against a contract that has removals (layout v7): the code of Passport Home's "Remove this
+ * passkey" for an email backup (D1046). Not in `HOME_KINDS`: on an older contract it is an unknown kind, answered as
+ * one has always been.
+ */
+export const HOME_RETIRE_KIND = 'retire';
+
+export interface HomeRetireCommitment {
+  scopeId: string;
+  /** The identity key (hex) of the passkey the wallet was made with: the account's root. */
+  rootIk: string;
+  /** The account's epoch the page read. */
+  epoch: number;
+  salt: Uint8Array;
+}
+
+/**
+ * The commitment of a Home removal code: exactly `{scopeId, rootIk, epoch, salt}`. It has no action (always
+ * `retire-root`: this route can never mint a cancel's, an unlink's or any other nonce) and no actor (always the email
+ * identity of the address the code goes to, which the issuer computes itself, `homeRetireNonce`).
+ */
+export function parseHomeRetireCommitment(commitment: unknown): Checked<HomeRetireCommitment> {
+  if (!isObj(commitment) || !onlyKeys(commitment, ['scopeId', 'rootIk', 'epoch', 'salt'])) return bad('commitment must be {scopeId, rootIk, epoch, salt}');
+  const { scopeId, rootIk, epoch, salt } = commitment;
+  if (!isScopeId(scopeId) || !isIk(rootIk) || !isU64(epoch) || !isBytes(salt, 16, 64)) return bad('Malformed retire commitment');
+  return { ok: true, value: { scopeId, rootIk, epoch, salt: Uint8Array.from(salt) } };
+}
+
+/** The `retire-root` nonce of a Home removal code: the contract's `link_change` nonce with the actor `actorIk` (hex). */
+export const homeRetireNonce = (signer: string, c: HomeRetireCommitment, actorIk: string): string =>
+  nonceOf(linkChangePreimage(signer, c.scopeId, RETIRE_ROOT_ACTION, fromHex(c.rootIk), fromHex(actorIk), c.epoch, c.salt));
 
 /**
  * The longest session a `session` commitment may ask for: the API's own figure for the env (apps/api/src/validate.ts

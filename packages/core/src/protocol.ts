@@ -256,9 +256,10 @@ export const LOGIN_METHODS = ['google', 'email', 'passkey'] as const;
 export type LoginMethod = (typeof LOGIN_METHODS)[number];
 export const isLoginMethod = (v: unknown): v is LoginMethod => v === 'google' || v === 'email' || v === 'passkey';
 /**
- * The methods that sign in with a token (Google's ID token, the email issuer's): the only ones a page may ask for by
- * name (`hana_login`'s `method`, `hana_linkAccount`) and the only ones the sign-in window is offered or given as a link
- * task. A passkey is none of these until the window can show one, and it can never be linked as a new side.
+ * The methods that sign in with a token (Google's ID token, the email issuer's): the only ones a page may link
+ * (`hana_linkAccount`) and the only ones the sign-in window is given as a link task, since a passkey can never be
+ * linked as a new side. A page on PASSKEY_SDK_MIN or later may ask for a passkey by name in `hana_login` (since 0.8.0),
+ * and the window is then told to open on its passkey step (`hana:auth-params` `method`).
  */
 export const TOKEN_LOGIN_METHODS = ['google', 'email'] as const;
 export type TokenLoginMethod = (typeof TOKEN_LOGIN_METHODS)[number];
@@ -272,7 +273,7 @@ export const EMAIL_HINT_MAX = 254;
 export const isEmailHint = (v: unknown): v is string => isStr(v, 3, EMAIL_HINT_MAX) && v.includes('@') && !/\s/u.test(v) && isDisplaySafeLine(v);
 /**
  * The methods offered in auth-params: distinct, in their fixed order (a passkey, when offered, last). A passkey is
- * offered beside the token methods, never alone, and is never a method the page asks for by name (`method`).
+ * offered beside the token methods, never alone; it may be the one the page asked for by name (`method`).
  */
 const isOfferedMethods = (v: unknown): v is LoginMethod[] =>
   Array.isArray(v) &&
@@ -372,9 +373,12 @@ export interface PortParamsMap {
   hana_status: undefined;
   /**
    * `{popupBlocked: true}` when window.open returned null. `method`: open that sign-in method directly instead of the
-   * chooser (`hana.login({method})`); `emailHint` prefills the email field (never with `method: 'google'`).
+   * chooser (`hana.login({method})`); `emailHint` prefills the email field (only with no method or `method: 'email'`).
+   * `method: 'passkey'` (PASSKEY_SDK_MIN and later; an older SDK refuses it itself) opens the window on its passkey
+   * step, which still needs the user's click there; a vault that offers this page no passkey refuses it with
+   * `login_method_unavailable`.
    */
-  hana_login: { popupBlocked?: boolean; method?: TokenLoginMethod; emailHint?: string } | undefined;
+  hana_login: { popupBlocked?: boolean; method?: LoginMethod; emailHint?: string } | undefined;
   hana_cancelLogin: undefined;
   hana_signinNudge: undefined;
   hana_logout: undefined;
@@ -474,10 +478,10 @@ const PARAMS: { [M in PortMethod]: (p: unknown) => PortParamsMap[M] | null } = {
       isPlainObject(p) &&
       exactKeys(p, [], ['popupBlocked', 'method', 'emailHint']) &&
       (p.popupBlocked === undefined || typeof p.popupBlocked === 'boolean') &&
-      (p.method === undefined || isTokenLoginMethod(p.method)) &&
-      (p.emailHint === undefined || (isEmailHint(p.emailHint) && p.method !== 'google'))
+      (p.method === undefined || isLoginMethod(p.method)) &&
+      (p.emailHint === undefined || (isEmailHint(p.emailHint) && (p.method === undefined || p.method === 'email')))
     ) {
-      return p as { popupBlocked?: boolean; method?: TokenLoginMethod; emailHint?: string };
+      return p as { popupBlocked?: boolean; method?: LoginMethod; emailHint?: string };
     }
     return null;
   },
@@ -699,8 +703,32 @@ export interface AccountMethod {
   root: boolean;
 }
 
+/**
+ * The removal of the passkey a wallet was made with, as `hana.account()` reports it to an SDK of
+ * PASSKEY_SDK_MIN or later: asked by one of the wallet's sign-ins, waiting 7 days (production), then in force. Read on
+ * both NEAR providers; when they differ the account answer is an error, never a guess.
+ */
+export interface PasskeyRemoval {
+  /** When it takes force (while it waits), or when it took force (once in force), ms since the epoch. */
+  effectiveAtMs: number;
+  /**
+   * The kind of sign-in that asked: the passkey itself or one of the wallet's backups. Null when the sign-in that
+   * asked is no longer in the wallet.
+   */
+  requestedByKind: LoginMethod | null;
+  /** In force: the passkey no longer opens the wallet. */
+  inForce: boolean;
+  /** In force and recorded on chain: it can no longer change. */
+  final: boolean;
+}
+
 export interface AccountResult {
   methods: AccountMethod[];
+  /**
+   * The removal of the passkey the wallet was made with, waiting or in force; null for none (and for a wallet not made
+   * with a passkey). Sent only to an SDK of PASSKEY_SDK_MIN or later: an older one refuses an answer with this key.
+   */
+  passkeyRemoval?: PasskeyRemoval | null;
 }
 
 /** A sign-in method added, activated or removed (`linkChanged`); `effectiveAtMs` for pending and active ones. */
@@ -717,6 +745,15 @@ const isAccountMethod = (v: unknown): v is AccountMethod =>
   (v.status === 'active' || v.status === 'pending') &&
   (v.effectiveAtMs === null || isMs(v.effectiveAtMs)) &&
   typeof v.root === 'boolean';
+const isPasskeyRemoval = (v: unknown): v is PasskeyRemoval =>
+  isPlainObject(v) &&
+  exactKeys(v, ['effectiveAtMs', 'requestedByKind', 'inForce', 'final']) &&
+  isMs(v.effectiveAtMs) &&
+  (v.requestedByKind === null || isLoginMethod(v.requestedByKind)) &&
+  typeof v.inForce === 'boolean' &&
+  typeof v.final === 'boolean' &&
+  // Only a removal in force can be recorded.
+  (!v.final || v.inForce);
 const isLinkChange = (v: unknown): v is LinkChange =>
   isPlainObject(v) &&
   exactKeys(v, ['provider', 'status', 'effectiveAtMs']) &&
@@ -851,7 +888,14 @@ const RESULTS: { [M in PortMethod]: (r: unknown) => boolean } = {
       /^[0-9]{1,78}$/u.test(r.used.native)),
   hana_revokeAutoApprove: (r) => r === null,
   hana_identityToken: isIdentityTokenState,
-  hana_account: (r) => isPlainObject(r) && exactKeys(r, ['methods']) && Array.isArray(r.methods) && r.methods.length >= 1 && r.methods.length <= 4 && r.methods.every(isAccountMethod),
+  hana_account: (r) =>
+    isPlainObject(r) &&
+    exactKeys(r, ['methods'], ['passkeyRemoval']) &&
+    Array.isArray(r.methods) &&
+    r.methods.length >= 1 &&
+    r.methods.length <= 4 &&
+    r.methods.every(isAccountMethod) &&
+    (r.passkeyRemoval === undefined || r.passkeyRemoval === null || isPasskeyRemoval(r.passkeyRemoval)),
   hana_linkAccount: (r) => isLinkChange(r) && r.status !== 'removed',
   hana_requestEmailSharing: (r) => isPlainObject(r) && exactKeys(r, ['state']) && (r.state === 'granted' || r.state === 'declined' || r.state === 'dismissed'),
   near_signTransaction: (r) =>
@@ -1103,7 +1147,7 @@ export interface WindowMessageMap {
      * Email login: the methods the popup offers, present only when email or a passkey is among them (a
      * Google-only app's message is exactly the one older pages take); `method` skips the chooser; `emailHint` prefills the address.
      * `passkey` is offered only with `passkeyExpiresAtMs` and the follow-up key, and only to a page on PASSKEY_SDK_MIN or later.
-     * `method: 'passkey'` (the page asked for one by name, piece 6-3): only with `passkey` among `methods`; the window
+     * `method: 'passkey'` (the page asked for one by name, since 0.8.0): only with `passkey` among `methods`; the window
      * opens on its passkey step instead of the chooser (the device's prompt still waits for a click in the window).
      */
     methods?: LoginMethod[];
@@ -1209,6 +1253,29 @@ export interface WindowMessageMap {
     rootKey: string;
     /** The waiting member's identity key, hex. */
     memberKey: string;
+    epoch: number;
+    salt: Uint8Array;
+    nonce: string;
+    relayId: string;
+    relayKey: Uint8Array;
+  };
+  /**
+   * Hana Home page → its own sign-in child (`/login?mode=home`), for a backup to ask to remove the passkey a wallet
+   * was made with: a Google sign-in whose nonce is the contract's `link_change` "retire-root" nonce over
+   * (signer, scope, root, actor, epoch, salt), which the child recomputes from these fields (`linkChangeNonce`, the
+   * action fixed there), so this message can never make the child ask Google for any other change's nonce, and the
+   * cancel's message can never make it ask for this one. `rootKey` is the passkey's identity key, `actorKey` the
+   * asking backup's own (the nonce's member field names the actor for a removal). The shared Google client only (no
+   * `exit`). Carries relayKey; taken only from the same-origin opener on the Home page. It names no app.
+   */
+  'hana:home-retire-params': {
+    signer: string;
+    clientId: string;
+    scopeId: string;
+    /** The account root's identity key (the passkey's), hex. */
+    rootKey: string;
+    /** The asking backup's own identity key, hex. */
+    actorKey: string;
     epoch: number;
     salt: Uint8Array;
     nonce: string;
@@ -1557,6 +1624,19 @@ const FIELDS: { [K in WindowMessageType]: (m: Obj) => boolean } = {
     isIdentityKeyHex(m.rootKey) &&
     isIdentityKeyHex(m.memberKey) &&
     m.rootKey !== m.memberKey &&
+    isMs(m.epoch) &&
+    isBytes(m.salt, SALT_MIN_BYTES, SALT_MAX_BYTES) &&
+    isNonce(m.nonce) &&
+    isRelayId(m.relayId) &&
+    isBytes(m.relayKey, 32, 32),
+  'hana:home-retire-params': (m) =>
+    exactKeys(m, ['v', 't', 'signer', 'clientId', 'scopeId', 'rootKey', 'actorKey', 'epoch', 'salt', 'nonce', 'relayId', 'relayKey']) &&
+    isNearAccountId(m.signer) &&
+    isClientId(m.clientId) &&
+    isScopeId(m.scopeId) &&
+    isIdentityKeyHex(m.rootKey) &&
+    isIdentityKeyHex(m.actorKey) &&
+    m.rootKey !== m.actorKey &&
     isMs(m.epoch) &&
     isBytes(m.salt, SALT_MIN_BYTES, SALT_MAX_BYTES) &&
     isNonce(m.nonce) &&

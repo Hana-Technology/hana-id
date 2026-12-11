@@ -189,8 +189,11 @@ export interface AppSpec {
    * src/stack.ts), raw signing when `rawSign` is 'approval', no timings.
    */
   live?: boolean;
-  /** `apps.login_methods` (migration 0010): `'google,email'` turns email login on (default: Google only). */
-  loginMethods?: 'google' | 'google,email';
+  /**
+   * `apps.login_methods` (migrations 0010, 0048): `'google,email'` turns email login on (default: Google only); with
+   * `passkey` the app lists a passkey too and its scope's passkey client is put in force on the mocked chain.
+   */
+  loginMethods?: 'google' | 'google,email' | 'google,passkey' | 'google,email,passkey';
   /**
    * `apps.first_login_at` is set, as the Worker's own /v1/login sets it at an app's first login (the mocked one here
    * doesn't): Hana Home then lists the app to a user the wallet directory has no row for (GET /v1/home/apps, D462).
@@ -291,6 +294,9 @@ export class MockApi {
       // D896: partner labels served by GET /v1/app in the local stack (no checked-in manifest turns them on); an app
       // has labels only when a test writes some (/__e2e/labels), so every other window is as before.
       PARTNER_LABELS: 'on',
+      // Passkey piece 6-3: GET /v1/app lists a passkey for an app whose row and scope have one (src/server/chain.ts
+      // `passkeyScopes`); no other app's answer changes.
+      PASSKEYS: 'on',
     };
     env.LOGIN_RELAY = new MemoryNamespace(api.LoginRelay, () => env);
     if (this.control && this.evm) env.EVM_RELAYER = new MemoryNamespace(api.EvmRelayer, () => env, { soonAlarmMs: 250 });
@@ -428,6 +434,12 @@ export class MockApi {
       );
     if (spec.status === 'suspended') this.d1.db.prepare('UPDATE apps SET suspended_by = 1 WHERE id = ?').run(appId);
     if (spec.loginMethods) this.d1.db.prepare('UPDATE apps SET login_methods = ? WHERE id = ?').run(spec.loginMethods, appId);
+    if (spec.loginMethods?.split(',').includes('passkey') && !this.chain.passkeyScopes.has(scopeId)) {
+      this.chain.passkeyScopes.add(scopeId);
+      // The scope's clients changed on the chain: GET /v1/app sees the passkey client at once, not after a view of the
+      // scope cached before it (views.ts, 10 s) runs out.
+      this.api.forgetScope(scopeId);
+    }
     if (spec.mainnetDemo) this.d1.db.prepare('UPDATE apps SET mainnet_demo = 1 WHERE id = ?').run(appId);
     if (spec.earlyAddresses) this.d1.db.prepare('UPDATE apps SET early_addresses = 1 WHERE id = ?').run(appId);
     if (spec.launched) this.d1.db.prepare('UPDATE apps SET first_login_at = ? WHERE id = ?').run(now, appId);

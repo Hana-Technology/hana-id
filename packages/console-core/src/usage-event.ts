@@ -11,10 +11,12 @@ import { requestId } from './types.ts';
  * relayed from the session pool and written for Journear's own org. It names a scope and no app.
  * `wallet_fingerprints`: instant sign-in's fingerprint write that reached the relay (D982, migrations-usage 0012), relayed
  * from the session pool for the app whose vault sent it: it names the app.
+ * `home_link_retire`: Passport Home's request to remove a passkey that reached the relay (migrations-usage 0013),
+ * relayed from the session pool and written for Journear's own org. It names a scope and no app.
  */
-export const USAGE_ENDPOINTS = ['login', 'session', 'derive', 'revoke', 'unlock', 'owner_action', 'link', 'link_cancel', 'link_unlink', 'home_login', 'home_link_cancel', 'wallet_fingerprints'] as const;
-/** Endpoints whose events name a scope and no app (`app_id` null): an owner action, a Hana Home derive and a Home link cancel. */
-export const APPLESS_ENDPOINTS = ['owner_action', 'home_login', 'home_link_cancel'] as const;
+export const USAGE_ENDPOINTS = ['login', 'session', 'derive', 'revoke', 'unlock', 'owner_action', 'link', 'link_cancel', 'link_unlink', 'home_login', 'home_link_cancel', 'wallet_fingerprints', 'home_link_retire'] as const;
+/** Endpoints whose events name a scope and no app (`app_id` null): an owner action, a Hana Home derive, a Home link cancel and a Home removal request. */
+export const APPLESS_ENDPOINTS = ['owner_action', 'home_login', 'home_link_cancel', 'home_link_retire'] as const;
 export const USAGE_OUTCOMES = ['ok', 'rejected', 'error'] as const;
 /** Endpoints whose ok events carry a uid (MAU and new users). */
 export const UID_ENDPOINTS = ['login', 'session', 'derive'] as const;

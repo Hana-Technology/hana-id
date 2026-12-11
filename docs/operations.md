@@ -3223,8 +3223,10 @@ From the deploy that carries D995 on, in **every** environment it reaches, a ret
 email login no longer waits for the email issuer's check (`google-match`, about 2 seconds) before the sign-in goes
 on: when both NEAR providers say that Google account already has its own opened wallet, the window closes and the
 wallet loads about 2 seconds sooner, and the email check runs in the background (`architecture.md` "Sign-in step 4").
-First-time users, people whose sign-in opens a shared wallet, and anyone the two providers don't both confirm wait for
-the check as before. It needs nothing switched on, and it is separate from instant sign-in's switches and from the
+First-time users and anyone the two providers don't both confirm wait for the check as before. People whose sign-in
+opens a shared (linked) wallet waited too until D1043 (decided 2026-12-11; from the deploy that carries it): now
+they go ahead from the second sign-in on a browser, once that browser remembers how the link's notice is worded
+("A linked account" below). It needs nothing switched on, and it is separate from instant sign-in's switches and from the
 early close's.
 
 **The off switch** (`late_match`, the Tech Lead's "Staff switch for 3", D995). ON by default in every environment (no
@@ -3305,7 +3307,12 @@ for both.
 
 | Mark | Meaning | What to do |
 |---|---|---|
-| `why-pin-other-root` | this browser last opened another wallet for this Google account (it signed in here as a member of a linked wallet) | expected for a linked account; test with a Google account that was never linked |
+| `why-pin-other-root` | this browser last opened another wallet for this Google account (it signed in here as a member of a linked wallet) and remembers nothing for that link yet, or NEAR now says the account is no longer a member | expected on a linked account's first sign-in on a browser after the deploy that carries D1043, and when the email check last said the link is not the same person's Google-hosted address; the next sign-in should show `hana-match:ahead-member` |
+| `why-member-word` | the link was made again since this browser remembered it | expected once; the next sign-in goes ahead |
+| `why-member-notice` | the remembered wording does not fit the link as NEAR now describes it | expected once; the next sign-in goes ahead or waits by the email check's answer |
+| `why-member-retiring` | the wallet's first sign-in method is being removed, or was | expected while that lasts |
+| `why-word-unwritten` | the browser's store could not be written (blocked storage, a stuck IndexedDB), or another tab signed in at the same moment | once with two tabs: expected; repeated: check the browser's site-data settings for the vault's origin |
+| `why-member-root`, `why-account-unread`, `why-account-malformed`, `why-account-mismatch`, `why-account-disagree` | the two providers' answers about the linked wallet differ, are missing or are not what the account's own answer says | a provider is stale or wrong: report it if it repeats |
 | `why-pin-unknown` | the browser's store could not be read (blocked storage, a stuck IndexedDB) | check the browser's site-data settings for the vault's origin |
 | `why-not-own` | NEAR says the account is a member of another wallet, or has a link waiting | expected for a linked account |
 | `why-not-opened` | NEAR says the account has no wallet yet | a first sign-in; the next one goes ahead |
@@ -3321,8 +3328,33 @@ With staff's switch off there is no `hana-match:` mark at all.
 two sign-ins, Chrome 158 on macOS, ms). Total 15,514 / 13,403. `verify` 2,423 / 1,032, of which `matchRtt` 1,931 / 582.
 `loginServerWait` (NEAR and the MPC) 5,582 / 5,985. `loading` (the window closed to the wallet ready) 6,217 / 6,072.
 Both sign-ins marked `hana-match:why-pin-other-root`: this browser last opened a linked wallet, so D995's skip did
-not apply, and `why-slow` is ruled out. What to do for linked accounts is not decided. The numbers before it, on
-`9ac745177016`: D1010.
+not apply, and `why-slow` is ruled out. The numbers before it, on
+`9ac745177016`: D1010. **Measured again 2026-12-11** (develop `e907409b`, the same kind of account): every sign-in
+marked `hana-match:why-pin-other-root` again, the email check took 1.1 to 4.5 s, and in several runs the early
+display waited for it (the addresses are let out only once the sign-in reaches its chain step). D1040 noted that
+these numbers meet D1016's bar for looking again; the Tech Lead then decided to build the skip (D1043, next).
+
+**A linked account (D1043; decided 2026-12-11, not deployed).** Measured again on 2026-12-11, a linked account
+waited 1.1 to 4.5 s for the email check on every sign-in. From the deploy that carries D1043, a Google sign-in
+that opens a linked wallet goes ahead like a returning user's when this browser has signed in to that wallet before
+and remembers how the link's notice is worded. To check it on an environment, with a Google account linked to an
+email wallet:
+
+1. Sign in once. Expect `hana-match:why-pin-other-root` and `hana-match:waited` (nothing is remembered yet).
+2. Sign out and sign in again. Expect `hana-match:ahead` and `hana-match:ahead-member`, no new `why-` mark, and
+   `verify` lower by about the email check's time (`matchRtt` of step 1) less one NEAR round trip.
+3. If step 2 still waits, read its `why-` mark in the table above. A link made automatically for an address Google
+   does not host (the email check says so) always waits: that is by design.
+
+For an automatic link the pattern is one sign-in ahead, confirmed by its own email check in the background: if
+that check does not answer (the issuer slow or down, the page closed first), the next sign-in waits once more
+(`why-pin-other-root`) and the one after goes ahead again. That is by design, not a fault.
+
+`hana-match:disagreed` after `hana-match:ahead-member` means the email check no longer calls the link "the same
+person's Google-hosted address" (the Google account's address changed): that one sign-in showed no linked-wallet
+notice, the browser has forgotten the link's wording, and the next sign-in waits and shows the notice. Expected and
+accepted (D1043); report it only if it repeats for the same account. The off switch is the same one
+(`late-match:off`): it turns this off with the rest.
 
 **The alert: `late_match_disagrees`** (the Tech Lead's answer to question 2). When a background check answers "join
 this Google account to an email wallet" (`case_a`), the email issuer writes one warn-level line:
@@ -3456,6 +3488,20 @@ the environment is switched on (with the demo's app switched on too):
    `sub`). Note `budgets` and its four parts (`audience`, `identityBudget`, `appBudget`, `sessionCount`; "Logs and
    latency" below says what each is) and `path`. Before the 2026-12-09 change (D982's dated line) one lookup had
    `budgets` 1244 ms of 1867 ms; the parts say whether what is left is the chain reads or the identity's limiter object.
+   Since D1040 `audience` has four parts of its own (`audClient`, `audConfig`, `audScope`, `audIssuer`: one per
+   contract view): note them too. **Measured 2026-12-11** (develop `e907409b`, three lookups, a linked account
+   signing in through the shared Google client, ms): `latencyMs` 4307 / 1834 / 2104; `audience` 3379 / 808 / 968;
+   `identityBudget` 140 / 238 / 238; `budgets` 3597 / 1122 / 1311; `standing` 277 / 260 / 278; `pathBudget` 248 / 261
+   / 256; `path` 525 / 521 / 534. In the browser the lookup's round trip was 1.8 to 4.6 s and the addresses showed 2.3
+   to 6.7 s after the token (about 2.7 s typically). D1040 says what each part was and what is built for it: expect
+   `audience` about one view round trip (about 0.3 s) lower for a shared-client sign-in after the next deploy, with
+   `audScope` about equal to `audConfig` instead of following it, and `budgets` lower again by about the smaller of
+   `audience` and `identityBudget` (the two now run side by side for a shared client; the next deploy writes the
+   `SHARED_GOOGLE_CLIENTS` var this needs, no step by hand). `/v1/login`'s request line has the same four parts.
+   **When the chain's list of shared Google clients changes** (the council adds or removes one), change
+   `sharedGoogleClientIds` in the env's manifest to match and deploy the API again: the var is written from the
+   manifest at deploy, never read from the chain. Until then nothing is admitted or refused differently (the chain
+   still decides); only the side-by-side order above follows the old list.
 
 ### Instant sign-in steps 2 and 3: removed by quiet sign-in piece 3 (D992, D997; D1009)
 
@@ -10468,7 +10514,16 @@ contract of layout v7 (sandbox-dev runs v5). Testnet only.
    order: the old issuer never names the tables; the new issuer over the old schema only fails to record an identity
    key (a warning line `identity_key_write_failed`, never a failed sign-in). Apply it with the issuer's deploy as
    every issuer migration (`deploy:migrate <env>` lists it).
-3. **No API (hot-DB) migration and no usage-ledger migration.**
+3. **No API (hot-DB) migration. One usage-ledger migration, `0013_home_link_retires.sql`** (D1042, Passport Home's
+   "Remove this passkey"; merged with that route, **not applied anywhere**). It only widens the ledger's endpoint list
+   and its no-app rule with `home_link_retire`; no row changes. Apply it before the API that has the route, as 0012:
+   `deploy:env`'s pre-flight (`migrations-ledger`) lists it and stops while it is pending;
+   `corepack pnpm --filter @hana-id/scripts usage-migrate <env>` must list `0013_home_link_retires.sql` (after any
+   earlier file still pending), then the same with `--yes`. Until it is applied the ledger refuses a
+   `home_link_retire` event (`usage_write_rejected`) and the daily nonce check raises `nonce_unexplained` for it; no
+   such event can be written while removals are off (the route is 404). Going back: the older API first; the schema
+   stays (it accepts everything the older one did). As 0012's known gap: a direct API deploy does not check the
+   usage ledger.
 4. Nothing else: no new var, no new secret, no new binding in a generated config.
 
 **To switch removals on in an env (by hand, until the manifest has a passkey switch; not done anywhere):**
@@ -10644,7 +10699,7 @@ Worker's metrics. Check once after a deploy that no relay URL appears in the Wor
 | `keysWarm` above 0 (D1006) | this request fetched Google's keys (a cold isolate or an expired set), begun beside the gate: compare `tokenCheck`, which before held the whole fetch and now holds what was left of it after `app` and `limits`. Saved: about min(`keysWarm`, `app` + `limits`) |
 | `relayPersist` | a new 100-nonce reservation (~3–30 ms) |
 | `relayOutcome` | the chain: execution, and on derive the MPC (~4.5 s) |
-| `/v1/wallets/lookup` `budgets` large | look at its parts: `audience` (the audience and chain-gate chain reads: cold when this Worker instance hasn't read them in 60 s; since 2026-12-09 `get_config` and `get_issuer` start beside the token check, so `audience` counts only what is left of them after `checks`, plus `scope_for_client`), `identityBudget` (the identity's own limiter object, used about once per sign-in, so often asleep or new), `appBudget` (the app's limiter object), `sessionCount` (D1). Since 2026-12-09 the last two always overlap; the first two overlap only when the token is for the app's own Google web client (`google_web_client_id`) or the instance had `scope_for_client` cached, else they add up. So `budgets` ≈ `audience` + `identityBudget` + the larger of the last two, or the larger of the first two when they overlapped (before: all four added up, 1244 ms measured on sandbox-dev that day). `path` is one `get_identity` read (`standing`; a member adds `pathBudget`, its account root's budget object). Inside `checks`: `switch` (the env's switch, a D1 read at every lookup) and `tokenCheck`. `rowsRead` (the wallet's rows, D1) starts beside `standing` since 2026-12-09, so `rows` is then only `record` (the lookup's record, one D1 statement) unless the rows were read again (a member, a failed read, a chain read slower than 1 s), and `path` ≈ the larger of `standing` and `rowsRead` |
+| `/v1/wallets/lookup` `budgets` large | look at its parts: `audience` (the audience and chain-gate chain reads: cold when this Worker instance hasn't read them in 60 s, and for a sign-in through a shared client in 10 s, which is every sign-in of a lone tester (D1040); its own parts `audClient`, `audConfig`, `audScope`, `audIssuer` say which view was slow: the largest is about `audience`, since D1040 starts `get_scope` beside the others for an app with no web client of its own; two of them adding up to `audience` means a read waited for another; since 2026-12-09 `get_config` and `get_issuer` start beside the token check, so `audience` counts only what is left of them after `checks`, plus `scope_for_client`), `identityBudget` (the identity's own limiter object, used about once per sign-in, so often asleep or new), `appBudget` (the app's limiter object), `sessionCount` (D1). Since 2026-12-09 the last two always overlap; the first two overlap only when the token is for the app's own Google web client (`google_web_client_id`), for one of Journear's shared clients the env's config lists (`SHARED_GOOGLE_CLIENTS`, written from the manifest's `sharedGoogleClientIds` at deploy; D1040), or the instance had `scope_for_client` cached, else they add up. So `budgets` ≈ `audience` + `identityBudget` + the larger of the last two, or the larger of the first two when they overlapped (before: all four added up, 1244 ms measured on sandbox-dev that day). `path` is one `get_identity` read (`standing`; a member adds `pathBudget`, its account root's budget object). Inside `checks`: `switch` (the env's switch, a D1 read at every lookup) and `tokenCheck`. `rowsRead` (the wallet's rows, D1) starts beside `standing` since 2026-12-09, so `rows` is then only `record` (the lookup's record, one D1 statement) unless the rows were read again (a member, a failed read, a chain read slower than 1 s), and `path` ≈ the larger of `standing` and `rowsRead` |
 | `session` large on `/v1/vault/shares` | the RPC node behind `/v1/login`'s optimistic answer: `get_session` re-read every 300 ms (up to 2 s) |
 | `settings`, `insert`, `share`, `advance` large | D1 round trips (each is one or two queries) |
 | `vault_page` `latencyMs` | the vault page's D1 reads that every page load waits for: the app's row, then its origins and settings side by side (since 2026-12-09; two round trips, three before) |

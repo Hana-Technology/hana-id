@@ -21,5 +21,7 @@ export { useEmailSharing, type EmailSharingState, type UseEmailSharingResult } f
 export { useProfile, type UseProfileResult } from './profile.ts';
 // The profile type, so a React app needn't import @hana-id/web for it.
 export type { HanaProfile } from '@hana-id/web';
+// `login({ method })` and `useHana().client.account()` (0.8.0: `method: 'passkey'`, `passkeyRemoval`).
+export type { HanaAccount, LoginMethod, PasskeyRemoval } from '@hana-id/web';
 // `useHana().unconfirmedAddresses`: a sign-in's addresses before its key confirms them (read-only use only).
 export type { UnconfirmedAddress, UnconfirmedAddresses } from '@hana-id/web';

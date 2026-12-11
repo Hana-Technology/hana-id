@@ -195,6 +195,7 @@ describe('wrangler.jsonc', () => {
       NEAR_RPC: manifest.rpc,
       ...(manifest.rpcFallback ? { NEAR_RPC_FALLBACK: manifest.rpcFallback } : {}),
       NEAR_RPC_FALLBACKS: JSON.stringify(manifest.apiRpcFallbacks),
+      SHARED_GOOGLE_CLIENTS: JSON.stringify(manifest.sharedGoogleClientIds),
       SIGNER_ACCOUNT: manifest.signer,
       RELAYER_ACCOUNT: manifest.relayer,
       ENV_NAME: manifest.name,
@@ -313,6 +314,13 @@ describe('wrangler.jsonc', () => {
     expect(vars(manifest).HANA_ORG_ID).toBeUndefined();
     expect(vars({ ...manifest, hanaOrgId: 'org_2Yh8sJq4Lm' }).HANA_ORG_ID).toBe('org_2Yh8sJq4Lm');
     expect(() => vars({ ...manifest, hanaOrgId: 'not-an-org' })).toThrow();
+  });
+
+  it('writes the manifest’s shared Google clients as SHARED_GOOGLE_CLIENTS, and no var when there is none (D1040)', () => {
+    const vars = (m: unknown) => (wranglerConfig(manifestSchema.parse(m), LOCAL_D1_ID) as { vars: Record<string, string> }).vars;
+    expect(JSON.parse(vars(manifest).SHARED_GOOGLE_CLIENTS!)).toEqual(manifest.sharedGoogleClientIds);
+    expect(vars({ ...manifest, sharedGoogleClientIds: ['a.apps.googleusercontent.com', 'b.apps.googleusercontent.com'] }).SHARED_GOOGLE_CLIENTS).toBe(JSON.stringify(['a.apps.googleusercontent.com', 'b.apps.googleusercontent.com']));
+    expect(vars({ ...manifest, sharedGoogleClientIds: [] })).not.toHaveProperty('SHARED_GOOGLE_CLIENTS');
   });
 
   it('writes the API’s failover list as NEAR_RPC_FALLBACKS: apiRpcFallbacks in order, else rpcFallback, else nothing (D435)', () => {

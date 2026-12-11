@@ -2,13 +2,22 @@
 // user's wallet in that app (a Google account, an email address), which one they are signed in with now, how each
 // was added, a link still waiting to start, and where each can be cancelled or removed.
 //
-// One change only (D902, D898 option B): a link that is still waiting can be cancelled here, by a Google sign-in that
-// already opens a wallet on Journear's shared Google client ("Cancel this link", home-link-cancel.ts: a fresh Google
-// sign-in of the same account over that change's `link_change` nonce, and `POST /v1/home/link/cancel`, Home's own route).
-// Nothing else is changed from here (D874, D619): no removal, and no cancel for an email sign-in or a wallet on another
-// client, since the contract wants a fresh token of the acting sign-in whose nonce commits to that one change, the
-// app-gated relays (`/v1/link/cancel`, `/unlink`) need a publishable key and a partner origin Home has neither of, and
-// the email issuer's Home route mints no `link_change` code. So every other line says where the change can be made
+// Three changes are made here, each by Home's own route and a fresh proof, never with an app's key (D902):
+//   - a link that is still waiting can be cancelled, by a Google sign-in that already opens a wallet on Journear's
+//     shared Google client ("Cancel this link", D902, D898 option B; home-link-cancel.ts: a fresh Google sign-in of the
+//     same account over that change's `link_change` nonce, and `POST /v1/home/link/cancel`);
+//   - the passkey Home is signed in with keeps itself while its removal waits ("Keep this passkey", piece 6-6;
+//     home-passkey-keep.ts, `POST /v1/home/link/retire/cancel`);
+//   - a Google sign-in that already opens a wallet made with a passkey, on the shared Google client, asks to remove
+//     that passkey ("Remove this passkey", the Tech Lead's decision of 2026-12-11, D1042; home-passkey-remove.ts: the
+//     confirmation, a fresh Google sign-in of the same account over the `retire-root` nonce, and
+//     `POST /v1/home/link/retire`); an email sign-in that opens such a wallet asks the same way, with a code from the
+//     issuer's Home route in place of Google's window (D1046), where the scope lists its own email client.
+// Nothing else is changed from here (D874, D619): no removal of an added sign-in, no cancel for an email sign-in, and
+// nothing for a wallet on another Google client, since the contract wants a fresh token of the acting sign-in whose
+// nonce commits to that one change, the app-gated relays (`/v1/link/cancel`, `/unlink`, `/retire`) need a publishable
+// key and a partner origin Home has neither of, and the email issuer's Home route mints a `link_change` code for one
+// action only (`retire-root`). So every other line says where the change can be made
 // today: the sign-in window's banners (D259: Cancel by any active sign-in; Remove by the wallet's own sign-in, at every
 // sign-in for 7 days, then until Done is pressed on it in that browser, D875), the waiting email's own sign-in (D864), and the member's own
 // sign-in (D865). A line never points to a change the contract would refuse (`mayCancel`, `mayRemove`: links.rs
@@ -38,6 +47,8 @@ import { type Child, type Dom, addressText, maskedAddress, originText, supportCo
 import { plainProblem } from './home-problems.ts';
 import type { HomeApp, HomeScope } from './home-api.ts';
 import { type HomeLinkCancel, type HomeLinkCancelDeps, cancelOffer, startHomeLinkCancel } from './home-link-cancel.ts';
+import { type HomePasskeyKeep, type HomePasskeyKeepDeps, startHomePasskeyKeep } from './home-passkey-keep.ts';
+import { type HomePasskeyRemove, type HomePasskeyRemoveDeps, type RemoveRead, startHomePasskeyRemove } from './home-passkey-remove.ts';
 import type { NearReader } from './near-rpc.ts';
 import type { GestureCheck, PageWindow } from './page-window.ts';
 import { BTN, alert, icon } from './ui.ts';
@@ -77,9 +88,12 @@ export interface SignInRow {
   readonly passkey?: true;
   /**
    * Layout v7 (D1013, D1017): on the passkey a wallet was made with, while its removal waits: when it stops working
-   * (`retirement.effective_at_ms`), and how long the wait was when it was asked (for the date's form). Absent otherwise.
+   * (`retirement.effective_at_ms`), how long the wait was when it was asked (for the date's form), and when it was
+   * asked (`requested_at_ms`: Home's "Keep this passkey" tells this removal from a later one). Absent otherwise.
    */
-  readonly stops?: { readonly atMs: number; readonly waitMs: number };
+  readonly stops?: { readonly atMs: number; readonly waitMs: number; readonly requestedAtMs: number };
+  /** With `stops`: the sign-in looking is the one that asked for that removal (`retirement.requested_by`). Absent otherwise. */
+  readonly askedByYou?: true;
 }
 
 /** Who is looking: their key and where they stand in this wallet. */
@@ -92,7 +106,7 @@ export interface SignInViewer {
    * oldest sign-in added that opens the wallet (retire.rs `acting_root`; layout v7).
    */
   readonly rootPower: boolean;
-  /** The kind of the sign-in the wallet was made with (`other`: a passkey, which Home never signs in with). */
+  /** The kind of the sign-in the wallet was made with (`other`: a passkey). */
   readonly rootKind: SignInKind;
   /** That sign-in's removal is in force (layout v7): it is not in the rows, as it no longer opens the wallet. */
   readonly rootRemoved: boolean;
@@ -106,6 +120,12 @@ export interface SignInViewer {
 /** `rootKey`: the account's root (hex), which a cancel's nonce commits to too; it has no row once its removal is in force. */
 export type SignInModel =
   | { readonly state: 'no_wallet' }
+  /**
+   * Piece 6-6: the viewer is the passkey this wallet was made with, and its removal is in force: it no longer opens the
+   * wallet and sees none of its sign-ins (the API gives a removed passkey nothing of its former wallet, D1032 point 9).
+   * When it took force, and how long it waited from when it was asked (for the date's form).
+   */
+  | { readonly state: 'removed'; readonly atMs: number; readonly waitMs: number }
   | {
       readonly state: 'list';
       readonly viewer: SignInViewer;
@@ -148,9 +168,15 @@ export function signInModel(scopeId: string, me: { provider: string; sub: string
   const keys = new Set([rootKey, ...account.members.map((m) => m.key)]);
   if (keys.size !== account.members.length + 1) throw new ViewShapeError('get_account keys');
   const rootKind = kindOf(account.root.provider);
-  // Only a passkey is ever removed from its wallet (retire.rs), and Home never signs in with one.
+  // Only a passkey is ever removed from its wallet (retire.rs).
   const rootRemoved = account.retirement?.inForce === true;
-  if (rootRemoved && (rootKind !== 'other' || rootKey === myKey)) throw new ViewShapeError('get_account retirement');
+  if (rootRemoved && account.root.provider !== PASSKEY_PROVIDER) throw new ViewShapeError('get_account retirement');
+  // Piece 6-6: Home signed in with that passkey. Its removal is in force: only that is said, with the day it took force.
+  if (rootRemoved && rootKey === myKey && account.retirement) {
+    const atMs = account.retirement.inForceAtMs ?? account.retirement.effectiveAtMs;
+    if (atMs > SIGN_IN_MAX_MS) throw new ViewShapeError('get_account retirement');
+    return { state: 'removed', atMs, waitMs: Math.max(0, atMs - account.retirement.requestedAtMs) };
+  }
   const active = account.members.filter((m) => m.active);
   // A removal is in force only with a sign-in left that opens the wallet.
   if (rootRemoved && active.length === 0) throw new ViewShapeError('get_account retirement');
@@ -169,7 +195,8 @@ export function signInModel(scopeId: string, me: { provider: string; sub: string
     auto: null,
     keep: false,
     ...(rootPasskey ? { passkey: true as const } : {}),
-    ...(waiting ? { stops: { atMs: waiting.effectiveAtMs, waitMs: Math.max(0, waiting.effectiveAtMs - waiting.requestedAtMs) } } : {}),
+    ...(waiting ? { stops: { atMs: waiting.effectiveAtMs, waitMs: Math.max(0, waiting.effectiveAtMs - waiting.requestedAtMs), requestedAtMs: waiting.requestedAtMs } } : {}),
+    ...(waiting && waiting.requestedBy === myKey ? { askedByYou: true as const } : {}),
   };
   // Said of a removal in force, recorded or not (the Tech Lead, 2026-12-11, D1023), with the moment it took force: the
   // view gives that moment either way (retire.rs `removal_at`, the same for every reader).
@@ -259,6 +286,9 @@ export type SignInPointer =
  * The pointer for one row, or null (the wallet's own sign-in, which can't be removed; a viewer still waiting; or,
  * layout v7, a case in a wallet made with a passkey that no sentence here describes truthfully yet).
  */
+/** The viewer is the passkey the wallet was made with (Home signed in with it; a passkey is only ever a root). */
+const viewerIsPasskey = (viewer: SignInViewer): boolean => viewer.rootPasskey === true && viewer.role === 'first';
+
 export function pointerFor(viewer: SignInViewer, row: SignInRow, nowMs: number): SignInPointer | null {
   if (row.role === 'first') return null;
   if (row.role === 'waiting') {
@@ -267,7 +297,9 @@ export function pointerFor(viewer: SignInViewer, row: SignInRow, nowMs: number):
     // or, where only that passkey can cancel it (`cancel_link`: not once its removal is in force, `assert_not_removed`;
     // not where an added sign-in already opens the wallet, as that one can too), D1017's line before it.
     if (row.key === viewer.key) return { kind: row.kind === 'email' ? 'cancel_own_email' : viewer.rootPasskey ? (onlyPasskeyCancels(viewer) ? 'cancel_own_passkey' : 'cancel_own_warn') : viewer.rootKind === 'other' ? 'cancel_own_warn' : 'cancel_own_none' };
-    return { kind: 'cancel_at_sign_in' };
+    // The passkey itself (piece 6-6): the sign-in window offers a passkey sign-in no Cancel (vault/login.ts
+    // `accountBanners`), so the line that sends it there is untrue; the warning alone, as where no line is true.
+    return viewerIsPasskey(viewer) ? { kind: 'cancel_own_warn' } : { kind: 'cancel_at_sign_in' };
   }
   if (viewer.role === 'waiting') return null;
   // The last sign-in that opens a wallet whose passkey was removed (D1017): said to whoever looks, itself included.
@@ -277,6 +309,8 @@ export function pointerFor(viewer: SignInViewer, row: SignInRow, nowMs: number):
   if (row.key === viewer.key) return { kind: 'remove_own' };
   // The oldest added sign-in of a wallet whose passkey was removed: the contract allows it, no window offers it.
   if (viewer.role !== 'first') return null;
+  // The passkey itself (piece 6-6): the window offers a passkey sign-in no "Remove it" either: no line.
+  if (viewerIsPasskey(viewer)) return null;
   // The same 7 days, on the same rule, as the sign-in window's (core relay.ts).
   return isRecentLink(row.sinceMs ?? 0, nowMs) ? { kind: 'remove_at_sign_in' } : { kind: 'remove_at_sign_in_once' };
 }
@@ -473,7 +507,8 @@ export function isPlainHttpsOrigin(v: unknown): v is string {
 // ---- the section ----
 
 export interface HomeSignInsWho {
-  provider: 'google' | 'email';
+  /** `passkey`: Home signed in with a passkey (piece 6-6); `sub` is its fingerprint. */
+  provider: 'google' | 'email' | 'passkey';
   sub: string;
   /** An email sign-in's address (memory only), else null. */
   address: string | null;
@@ -498,7 +533,22 @@ export interface HomeSignInsDeps {
    * clock, Home's settings and its live Google sign-in. Absent: no row offers it (each keeps option A or its sentence).
    */
   cancel?: HomeSignInsCancelDeps;
+  /**
+   * What "Keep this passkey" needs (piece 6-6): the Home API, the server clock, the prompt's own needs and Home's live
+   * passkey sign-in. Absent: no row offers it.
+   */
+  keep?: HomeSignInsKeepDeps;
+  /**
+   * What "Remove this passkey" needs (D1042): the same as "Cancel this link" (the page's origin, the Home API, the
+   * login relay, Google's keys, the server clock, Home's settings and its live Google sign-in), and for an email
+   * sign-in (D1046) the issuer's Home route and the env's issuer. Absent: no row offers it.
+   */
+  remove?: HomeSignInsRemoveDeps;
 }
+
+export type HomeSignInsKeepDeps = Pick<HomePasskeyKeepDeps, 'api' | 'clock' | 'passkey' | 'session' | 'onSignedOut'>;
+
+export type HomeSignInsRemoveDeps = Pick<HomePasskeyRemoveDeps, 'authOrigin' | 'api' | 'relay' | 'jwks' | 'clock' | 'config' | 'signingIn' | 'onSignedOut' | 'session' | 'sleep' | 'email' | 'emailIss'>;
 
 export type HomeSignInsCancelDeps = Pick<HomeLinkCancelDeps, 'authOrigin' | 'api' | 'relay' | 'jwks' | 'clock' | 'config' | 'signingIn' | 'onSignedOut' | 'session' | 'sleep'>;
 
@@ -521,6 +571,12 @@ export interface HomeSignIns {
   onMessage(e: MessageEvent): boolean;
   /** The cancel's step on screen (D902), or null. */
   readonly cancelStage: HomeLinkCancel['stage'];
+  /** "Keep this passkey"'s step on screen (piece 6-6), or null. */
+  readonly keepStage: HomePasskeyKeep['stage'];
+  /** "Remove this passkey"'s step on screen (D1042), or null. */
+  readonly removeStage: HomePasskeyRemove['stage'];
+  /** The kind of "Remove this passkey"'s result on screen, or null. */
+  readonly removeOutcome: NonNullable<HomePasskeyRemove['outcome']>['kind'] | null;
 }
 
 interface Entry {
@@ -528,7 +584,15 @@ interface Entry {
   model: SignInModel;
   /** Rows cancelled here since this was read (D902): no longer shown or counted, but for the result on screen. */
   gone: Set<string>;
+  /**
+   * The contract's wait before a passkey's removal takes force (`get_config.retire_delay_ms`), as both providers gave
+   * it, read only for a list that could offer "Remove this passkey" (D1042). Null: not read, a contract before layout
+   * v7, or the providers disagree; then the button isn't offered.
+   */
+  retireDelayMs: number | null;
 }
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 export function startHomeSignIns(deps: HomeSignInsDeps): HomeSignIns {
   const { d, isGesture } = deps;
@@ -544,10 +608,13 @@ export function startHomeSignIns(deps: HomeSignInsDeps): HomeSignIns {
 
   const root = d.h('section', { class: 'home-devices home-sign-ins', attrs: { id: 'home-sign-ins', 'aria-labelledby': 'home-sign-ins-title' } });
 
+  /** One sign-in child at a time: each of the two flows that open one treats the other's as a sign-in under way. */
+  const busyStage = (s: string | null | undefined): boolean => s === 'signing_in' || s === 'checking' || s === 'code' || s === 'working';
   /** D902: Home's own "Cancel this link", for the rows it may offer it on (`cancelHere`). */
   const flow: HomeLinkCancel | null = deps.cancel
     ? startHomeLinkCancel({
         ...deps.cancel,
+        signingIn: () => deps.cancel?.signingIn() === true || busyStage(removeFlow?.stage),
         win: deps.win,
         d,
         signer: deps.signer,
@@ -569,6 +636,81 @@ export function startHomeSignIns(deps: HomeSignInsDeps): HomeSignIns {
         changed: () => render(),
       })
     : null;
+
+  /** Piece 6-6: "Keep this passkey", on the passkey's own row while its removal waits, signed in with that passkey. */
+  const keepFlow: HomePasskeyKeep | null = deps.keep
+    ? startHomePasskeyKeep({
+        ...deps.keep,
+        win: deps.win,
+        d,
+        signer: deps.signer,
+        isGesture,
+        track: deps.track,
+        date: removalDate,
+        showAgain: () => deps.track(load()),
+        changed: () => render(),
+      })
+    : null;
+
+  /**
+   * D1042: "Remove this passkey", on the passkey's row of a wallet made with one, for a Google sign-in that already
+   * opens it, and (D1046) for an email sign-in that does. The fresh read the flow asks for is the section's own (both
+   * providers must agree).
+   */
+  const removeFlow: HomePasskeyRemove | null = deps.remove
+    ? startHomePasskeyRemove({
+        ...deps.remove,
+        signingIn: () => deps.remove?.signingIn() === true || busyStage(flow?.stage),
+        win: deps.win,
+        d,
+        signer: deps.signer,
+        near: deps.near,
+        isGesture,
+        track: deps.track,
+        date: removalDate,
+        read: async (scopeId): Promise<RemoveRead> => {
+          const who = deps.session();
+          if (!who) return { ok: false, code: 'home_signed_out' };
+          const answer = await readViews(scopeId, who).catch(() => SIGN_INS_UNREADABLE);
+          if (typeof answer === 'string') return { ok: false, code: answer };
+          if (answer.state !== 'list') return { ok: false, code: 'sign_ins_changed' };
+          const first = answer.rows.find((r) => r.role === 'first');
+          const gone = answer.passkeyRemoved;
+          return {
+            ok: true,
+            rootKey: answer.rootKey,
+            epoch: answer.epoch,
+            viewerKey: answer.viewer.key,
+            viewerActive: answer.viewer.role === 'member',
+            rootPasskey: answer.viewer.rootPasskey === true,
+            removal: gone ? { inForce: true, atMs: gone.atMs, waitMs: gone.waitMs } : first?.stops ? { inForce: false, atMs: first.stops.atMs, waitMs: first.stops.waitMs, requestedAtMs: first.stops.requestedAtMs, byViewer: first.askedByYou === true } : null,
+          };
+        },
+        showAgain: () => deps.track(load()),
+        changed: () => render(),
+      })
+    : null;
+
+  /**
+   * Whether Home offers "Remove this passkey" on `row` (D1042): the passkey a wallet was made with, no removal waiting,
+   * viewed by a Google sign-in that already opens the wallet (an added sign-in that is active), in a wallet on the
+   * shared Google client, or (D1046) by an email sign-in that does, in a wallet whose scope lists an email client and
+   * an env with the issuer's Home route, against a contract that has removals (`retireDelayMs` read on both providers). While the
+   * flow is on this wallet its step or result stays on the row, whatever was read since.
+   */
+  const removeHere = (entry: Entry, viewer: SignInViewer, row: SignInRow): boolean =>
+    removeFlow !== null &&
+    scope !== null &&
+    row.passkey === true &&
+    row.role === 'first' &&
+    !row.you &&
+    ((removeFlow.stage !== null && removeFlow.scopeId === scope.scopeId) ||
+      (row.stops === undefined &&
+        viewer.role === 'member' &&
+        entry.retireDelayMs !== null &&
+        ((entry.who.provider === 'google' && viewer.kind === 'google' && removeFlow.clientFor(scope) !== null) ||
+          // D1046: an email sign-in that opens the wallet, where the scope lists its own email client.
+          (entry.who.provider === 'email' && viewer.kind === 'email' && removeFlow.emailFor(scope)))));
 
   /**
    * Whether Home offers its own "Cancel this link" on `row` (D902): a waiting email or Google account the viewer may
@@ -632,6 +774,23 @@ export function startHomeSignIns(deps: HomeSignInsDeps): HomeSignIns {
     return JSON.stringify(a) === JSON.stringify(b) ? a : SIGN_INS_DISPUTED;
   }
 
+  /** `get_config.retire_delay_ms` as both providers give it (the same whole, positive number), else null. */
+  async function readRetireDelay(): Promise<number | null> {
+    const views = deps.near.independent(deps.signer);
+    if (!views) return null;
+    const one = async (read: (method: string, args: unknown) => Promise<unknown>): Promise<number | null> => {
+      try {
+        const config = await read('get_config', {});
+        const v = isObj(config) ? config.retire_delay_ms : undefined;
+        return typeof v === 'number' && Number.isSafeInteger(v) && v > 0 ? v : null;
+      } catch {
+        return null;
+      }
+    };
+    const got = await Promise.race([Promise.all([one(views.primary), one(views.second)]), sleep(SIGN_INS_READ_LIMIT_MS).then(() => null)]);
+    return got !== null && got[0] !== null && got[0] === got[1] ? got[0] : null;
+  }
+
   async function load(): Promise<void> {
     if (state === 'loading' || !scope) return;
     const at = epoch;
@@ -658,8 +817,15 @@ export function startHomeSignIns(deps: HomeSignInsDeps): HomeSignIns {
     }
     if (at !== epoch || scope?.scopeId !== scopeId) return;
     const model = typeof answer === 'string' ? null : answer;
+    // D1042: the contract's wait, only for a list that could offer "Remove this passkey" (a Google sign-in that opens
+    // a wallet made with a passkey, none waiting). A read that fails only leaves the button out.
+    let retireDelayMs: number | null = null;
+    if (model?.state === 'list' && removeFlow && (who.provider === 'google' || (who.provider === 'email' && removeFlow.emailFor(scope))) && model.viewer.rootPasskey && !model.viewer.rootRemoved && model.viewer.role === 'member' && !model.rows.some((r) => r.stops)) {
+      retireDelayMs = await readRetireDelay().catch(() => null);
+      if (at !== epoch || scope?.scopeId !== scopeId) return;
+    }
     if (model) {
-      cache.set(scopeId, { who, model, gone: new Set() });
+      cache.set(scopeId, { who, model, gone: new Set(), retireDelayMs });
       state = 'ready';
     } else {
       // A failed read is never kept: the next press reads again.
@@ -690,7 +856,7 @@ export function startHomeSignIns(deps: HomeSignInsDeps): HomeSignIns {
         step,
       );
     }
-    const busy = flow?.stage === 'signing_in' || flow?.stage === 'working';
+    const busy = busyStage(flow?.stage) || busyStage(removeFlow?.stage);
     const offer =
       here && !step && scope
         ? alert(
@@ -709,6 +875,13 @@ export function startHomeSignIns(deps: HomeSignInsDeps): HomeSignIns {
           )
         : null;
     const name = address ? addressText(d, address, 'strong', nameId) : d.h('strong', { attrs: { id: nameId } }, rowName(row, null));
+    // Piece 6-6: the passkey's own row while its removal waits, Home signed in with it: "Keep this passkey".
+    const keep =
+      keepFlow && scope && entry.who.provider === 'passkey' && entry.model.state === 'list' && row.you && row.passkey && row.stops
+        ? keepFlow.panel({ scopeId: scope.scopeId, key: row.key, epoch: entry.model.epoch, stops: row.stops }, i, deps.ended() || flow?.stage === 'signing_in' || flow?.stage === 'working')
+        : null;
+    // D1042: the passkey's row of a wallet made with one, viewed by a Google sign-in that opens it: "Remove this passkey".
+    const remove = removeFlow && scope && removeHere(entry, viewer, row) ? removeFlow.panel(scope, entry.retireDelayMs ?? 0, i, deps.ended() || busyStage(flow?.stage)) : null;
     const badges: Child[] = [
       row.you ? d.h('span', { class: 'jp-badge jp-badge-success home-sign-in-you' }, SIGN_IN_TEXT.youBadge) : null,
       row.role === 'waiting' ? d.h('span', { class: 'jp-badge jp-badge-warning home-sign-in-waiting' }, SIGN_IN_TEXT.waitingBadge) : null,
@@ -729,6 +902,8 @@ export function startHomeSignIns(deps: HomeSignInsDeps): HomeSignIns {
         ),
       ),
       step ?? offer ?? (how && how.risk ? alert(d, 'warning', { tag: 'div', class: 'home-sign-in-how home-sign-in-risk' }, ...(pointer?.kind === 'cancel_at_sign_in' && target ? openToCancel(target, i) : how.lines.map((t) => d.h('p', {}, t)))) : null),
+      keep,
+      remove,
     );
   }
 
@@ -767,7 +942,12 @@ export function startHomeSignIns(deps: HomeSignInsDeps): HomeSignIns {
     if (state === 'failed' || !entry) return [problem, d.h('div', { class: 'actions start' }, button(SIGN_IN_TEXT.retry, 'home-sign-ins-retry', () => deps.track(load())))];
     const out: Child[] = [problem];
     if (entry.model.state === 'no_wallet') out.push(d.h('p', { class: 'muted', attrs: { id: 'home-sign-ins-none' } }, SIGN_IN_TEXT.noWallet));
-    else {
+    else if (entry.model.state === 'removed') {
+      // Piece 6-6: the passkey Home is signed in with was removed from this wallet: the day (D1017, D1023), and the
+      // decided "move your money" line under it. None of the wallet's sign-ins is shown to it.
+      out.push(d.h('p', { class: 'home-sign-in-fact', attrs: { id: 'home-sign-ins-passkey-removed' } }, icon(d, 'key', 'home-sign-in-ic'), `${SIGN_IN_TEXT.passkeyRemovedStart}${removalDate(entry.model.atMs, entry.model.waitMs)}`));
+      out.push(alert(d, 'warning', { tag: 'p', class: 'home-sign-in-risk', attrs: { id: 'home-sign-ins-passkey-removed-money' } }, SIGN_IN_TEXT.passkeyRemovedMoney));
+    } else {
       const { viewer } = entry.model;
       const rows = shownRows(entry, entry.model.rows);
       const live = rows.filter((r) => !entry.gone.has(r.key));
@@ -784,7 +964,10 @@ export function startHomeSignIns(deps: HomeSignInsDeps): HomeSignIns {
       // Home cancels itself (D902) sends nobody there.
       const here = (r: SignInRow): boolean => cancelHere(entry, viewer, r, pointerFor(viewer, r, deps.now()));
       if (live.some((r) => !here(r) && pointerSignsIn(pointerFor(viewer, r, deps.now())))) out.push(d.h('p', { attrs: { id: 'home-sign-ins-sign-out-first' } }, SIGN_IN_TEXT.signOutFirst));
-      out.push(d.h('p', { class: 'muted', attrs: { id: 'home-sign-ins-read-only' } }, live.some(here) ? SIGN_IN_TEXT.readOnlyCancel : SIGN_IN_TEXT.readOnly, ' ', rows.length > 1 ? SIGN_IN_TEXT.privacy : null));
+      // Where "Remove this passkey" is offered (D1042) neither read-only sentence is true ("can't cancel or remove", "can't
+      // remove a sign-in yet") and no other was chosen: the sentence is left out, the privacy line kept.
+      const removes = live.some((r) => removeHere(entry, viewer, r));
+      out.push(d.h('p', { class: 'muted', attrs: { id: 'home-sign-ins-read-only' } }, removes ? null : live.some(here) ? SIGN_IN_TEXT.readOnlyCancel : SIGN_IN_TEXT.readOnly, removes ? null : ' ', rows.length > 1 ? SIGN_IN_TEXT.privacy : null));
     }
     out.push(d.h('div', { class: 'actions start' }, button(SIGN_IN_TEXT.again, 'home-sign-ins-again', () => deps.track(load()))));
     return out;
@@ -796,7 +979,7 @@ export function startHomeSignIns(deps: HomeSignInsDeps): HomeSignIns {
    */
   function summary(): Child[] {
     const entry = scope && state === 'ready' ? cache.get(scope.scopeId) : undefined;
-    if (!entry || entry.model.state === 'no_wallet') return [scope?.mine === false ? SIGN_IN_TEXT.introApp : SIGN_IN_TEXT.intro];
+    if (!entry || entry.model.state !== 'list') return [scope?.mine === false ? SIGN_IN_TEXT.introApp : SIGN_IN_TEXT.intro];
     const rows = entry.model.rows.filter((r) => !entry.gone.has(r.key));
     const out = signInSummary(rows.filter((r) => r.role !== 'waiting').length, rows.filter((r) => r.role === 'waiting').length);
     return out.waiting ? [out.line, ' ', d.h('span', { class: 'home-set-attn', attrs: { id: 'home-sign-ins-waiting-line' } }, icon(d, 'warn'), out.waiting)] : [out.line];
@@ -804,7 +987,7 @@ export function startHomeSignIns(deps: HomeSignInsDeps): HomeSignIns {
 
   function render(): void {
     root.replaceChildren();
-    for (const c of [d.h('h2', { attrs: { id: 'home-sign-ins-title', tabindex: '-1' } }, HOME_SIGN_INS_TITLE), d.h('p', { class: 'home-set-summary', attrs: { id: 'home-sign-ins-summary', ...(state === 'ready' && scope && cache.get(scope.scopeId)?.model.state !== 'no_wallet' ? { 'data-read': '' } : {}) } }, ...summary()), ...body()]) {
+    for (const c of [d.h('h2', { attrs: { id: 'home-sign-ins-title', tabindex: '-1' } }, HOME_SIGN_INS_TITLE), d.h('p', { class: 'home-set-summary', attrs: { id: 'home-sign-ins-summary', ...(state === 'ready' && scope && cache.get(scope.scopeId)?.model.state === 'list' ? { 'data-read': '' } : {}) } }, ...summary()), ...body()]) {
       if (c !== null && c !== undefined && c !== false) root.append(typeof c === 'string' ? deps.win.document.createTextNode(c) : c);
     }
   }
@@ -834,6 +1017,8 @@ export function startHomeSignIns(deps: HomeSignInsDeps): HomeSignIns {
     },
     leaveApp() {
       flow?.leave();
+      keepFlow?.leave();
+      removeFlow?.leave();
       scope = null;
       if (state === 'loading') state = 'closed';
       epoch += 1;
@@ -842,13 +1027,24 @@ export function startHomeSignIns(deps: HomeSignInsDeps): HomeSignIns {
       render();
     },
     onMessage(e) {
-      return flow?.onMessage(e) ?? false;
+      return (flow?.onMessage(e) ?? false) || (removeFlow?.onMessage(e) ?? false);
     },
     get cancelStage() {
       return flow?.stage ?? null;
     },
+    get keepStage() {
+      return keepFlow?.stage ?? null;
+    },
+    get removeStage() {
+      return removeFlow?.stage ?? null;
+    },
+    get removeOutcome() {
+      return removeFlow?.outcome?.kind ?? null;
+    },
     reset() {
       flow?.drop();
+      keepFlow?.drop();
+      removeFlow?.drop();
       epoch += 1;
       cache.clear();
       scope = null;

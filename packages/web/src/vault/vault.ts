@@ -142,7 +142,7 @@ import { type EarlyWriteDeps, EarlyWriter } from './early-write.ts';
 import type { EarlyPagePort } from './early-addresses.ts';
 import { earlyCloseOn, earlySwitches, lateMatchOn } from './early-wire.ts';
 import { EARLY_LOGIN_STAGES, type LoginContext, type LoginMode, type LoginRequest, type LoginStage, type LoginSuccess, PendingLink, PendingLogin, type PopupWatch, type RootPins, isOwnLoginPath, pathOwner, serverDetail } from './login.ts';
-import { isPasskeyLoginPath, sdkTakesPasskey } from './passkey.ts';
+import { isPasskeyLoginPath, passkeyRemovalOf, readPasskeyAccount, sdkTakesPasskey } from './passkey.ts';
 import { type IssuerApi, issuerApi } from './issuer.ts';
 import type { GoogleEmailFlow } from '../auth/google.ts';
 import { NearView } from './near.ts';
@@ -166,12 +166,15 @@ import {
   parseRecord,
   parseRootPin,
   recordKey,
+  isMemberLinkUsed,
+  memberLinkKey,
   rootPinKey,
   sameSession,
   sameStoredSession,
   sealConsent,
   sealPrk,
 } from './record.ts';
+import { type MemberWord, parseMemberWord } from './standing.ts';
 import { type Channel, Clock, type Locks, type Timers, type WindowMessageEvent, type WindowRef, randomHex128, realTimers, sleep } from './runtime.ts';
 import { MAINNET_DEMO_REFUSALS, type SignRequest, approvalSubject, demoRefusalFlash, signRequest } from './signing.ts';
 import {
@@ -861,6 +864,8 @@ export class Vault {
   private accountRead: { path: string; read: Promise<AccountResult>; keep: boolean } | null = null;
   /** Root pins (D263) of this frame's logins, in front of the stored ones (the only ones when nothing is stored). */
   private readonly memoryPins = new Map<string, string>();
+  /** D1043: the words remembered beside those pins (null: forgotten in this frame, whatever the store says; a word here is used only when there is no store). */
+  private readonly memoryWords = new Map<string, MemberWord | null | { used: string }>();
   /**
    * D982 piece 4a: this page's instant sign-in state (no early check again after a mismatch, until a reload) and this
    * browser's mismatch marks, in this app's record store (none: this page's memory only).
@@ -2314,6 +2319,55 @@ export class Vault {
    */
   private rootPins(): RootPins {
     const key = (ik: string) => rootPinKey(this.env.signer, this.config.appId, this.config.scopeId, ik);
+    const wordKey = (ik: string) => memberLinkKey(this.env.signer, this.config.appId, this.config.scopeId, ik);
+    const word = async (ik: string): Promise<MemberWord | null> => {
+      // This page's own copy is trusted only when it says "forgotten" (stricter: the sign-in waits). A word is read
+      // from the store, so another tab's forgetting counts here too; the copy is the word only without a store.
+      const mem = this.memoryWords.get(ik);
+      if (mem === null || (mem !== undefined && 'used' in mem)) return null;
+      const store = this.store;
+      return store ? parseMemberWord(await store.get(wordKey(ik))) : (mem ?? null);
+    };
+    const setWord = async (ik: string, w: MemberWord | null): Promise<void> => {
+      this.memoryWords.set(ik, w);
+      if (w) await this.store?.put(wordKey(ik), { v: 1, t: 'member-link', root: w.root, linkId: w.linkId, how: w.how });
+      else await this.store?.delete(wordKey(ik));
+    };
+    // Confirm or forget: the word is replaced by one sign-in's marker, and only if it is still the very word that
+    // sign-in was judged on (the same root, link and `silent`), read and written in one transaction: another tab's
+    // forgetting, or its newer word, that landed since this sign-in read the word makes it false (and so does a
+    // store that refuses, by rejecting): the caller then does not go ahead. The word is written back only over that
+    // very marker, the same way, so a confirmation that comes late never undoes anything newer.
+    const sameWord = (a: MemberWord | null, b: MemberWord): boolean => a !== null && a.root === b.root && a.linkId === b.linkId && a.how === b.how;
+    const isUsed = (m: MemberWord | null | { used: string } | undefined, nonce: string): boolean => m !== undefined && m !== null && 'used' in m && m.used === nonce;
+    const useWord = async (ik: string, nonce: string, w: MemberWord): Promise<boolean> => {
+      const store = this.store;
+      const mem = this.memoryWords.get(ik);
+      // This page already forgot it, or another sign-in of this page holds a marker.
+      if (mem === null || (mem !== undefined && 'used' in mem)) return false;
+      if (!store) {
+        if (mem === undefined || !sameWord(mem, w)) return false;
+        this.memoryWords.set(ik, { used: nonce });
+        return true;
+      }
+      const written = await store.putIf(wordKey(ik), (v) => sameWord(parseMemberWord(v), w), { v: 1, t: 'member-link-used', nonce });
+      // Whatever happened in this page meanwhile, it now holds no word: the marker, or "forgotten".
+      this.memoryWords.set(ik, written ? { used: nonce } : null);
+      return written;
+    };
+    const confirmWord = async (ik: string, nonce: string, w: MemberWord): Promise<boolean> => {
+      const store = this.store;
+      if (!store) {
+        const mine = isUsed(this.memoryWords.get(ik), nonce);
+        if (mine) this.memoryWords.set(ik, w);
+        return mine;
+      }
+      const written = await store.putIf(wordKey(ik), (v) => isMemberLinkUsed(v, nonce), { v: 1, t: 'member-link', root: w.root, linkId: w.linkId, how: w.how });
+      // This page's copy follows only its own marker, as it is now (read after the wait): a newer state set here
+      // meanwhile stays.
+      if (written && isUsed(this.memoryWords.get(ik), nonce)) this.memoryWords.set(ik, w);
+      return written;
+    };
     return {
       get: async (ik) => {
         const mem = this.memoryPins.get(ik);
@@ -2324,13 +2378,21 @@ export class Vault {
       set: async (ik, root) => {
         this.memoryPins.set(ik, root);
         await this.store?.put(key(ik), { v: 1, t: 'root-pin', root });
+        // D1043: a word remembered for another root goes with the pin that named it.
+        const w = await word(ik);
+        if (w && w.root !== root) await setWord(ik, null);
       },
       // D982: memory first, synchronously before any await (MemberRemove doesn't wait for the store), then this app's
-      // record store; another app's pin has another key and stays.
+      // record store; another app's pin has another key and stays. D1043: the remembered word goes with it.
       delete: async (ik) => {
         this.memoryPins.delete(ik);
-        await this.store?.delete(key(ik));
+        this.memoryWords.set(ik, null);
+        await Promise.all([this.store?.delete(key(ik)), this.store?.delete(wordKey(ik))]);
       },
+      word,
+      setWord,
+      useWord,
+      confirmWord,
     };
   }
 
@@ -2354,7 +2416,10 @@ export class Vault {
   private async account(fresh = false): Promise<AccountResult> {
     const path = this.sessionPath();
     if (!path) throw notLoggedIn();
-    const copy = (r: AccountResult): AccountResult => ({ methods: r.methods.map((m) => ({ ...m })) });
+    const copy = (r: AccountResult): AccountResult => ({
+      methods: r.methods.map((m) => ({ ...m })),
+      ...(r.passkeyRemoval !== undefined ? { passkeyRemoval: r.passkeyRemoval === null ? null : { ...r.passkeyRemoval } } : {}),
+    });
     const cached = this.accountCache;
     const now = this.deviceNow();
     if (!fresh && cached && cached.path === path && now - cached.atMs >= 0 && now - cached.atMs < ACCOUNT_CACHE_MS) return copy(cached.result);
@@ -2380,11 +2445,15 @@ export class Vault {
 
   private async readAccount(path: string): Promise<AccountResult> {
     const root = pathOwner(path);
+    const takesPasskey = sdkTakesPasskey(this.sdkVersion);
+    const passkeyRoot = root?.provider === 'passkey';
     // Piece 6: a passkey wallet's methods only to an SDK that takes passkeys (no other ever holds such a session).
-    if (!root || !this.near || (root.provider === 'passkey' && !sdkTakesPasskey(this.sdkVersion))) throw new VaultError('api_unavailable', 'This wallet’s sign-in methods can’t be read');
+    if (!root || !this.near || (passkeyRoot && !takesPasskey)) throw new VaultError('api_unavailable', 'This wallet’s sign-in methods can’t be read');
     let view;
     try {
-      view = await this.near.account(this.config.scopeId, root.provider, root.sub);
+      // Piece 6-3: a passkey wallet's account (its methods and its removal) on both providers, refused when they
+      // differ, as the vault reads everything about a passkey; any other wallet's as before.
+      view = passkeyRoot ? await readPasskeyAccount(this.near.independent(), this.config.scopeId, root.sub) : await this.near.account(this.config.scopeId, root.provider, root.sub);
     } catch {
       throw new VaultError('api_unavailable', 'Could not read the wallet’s sign-in methods on NEAR', { reason: 'identity_unchecked' });
     }
@@ -2400,7 +2469,11 @@ export class Vault {
         methods.push({ provider: m.provider, status: active ? 'active' : 'pending', effectiveAtMs: m.effectiveAtMs, root: false });
       }
     }
-    return { methods };
+    // Piece 6-3: `passkeyRemoval` only to an SDK that takes passkeys (an older one refuses an answer with the key):
+    // null for every wallet not made with a passkey.
+    if (!takesPasskey) return { methods };
+    const own = view !== null && passkeyRoot && view.root.provider === root.provider && view.root.sub === root.sub;
+    return { methods, passkeyRemoval: own ? passkeyRemovalOf(view as NonNullable<typeof view>, this.config.scopeId) : null };
   }
 
   /**

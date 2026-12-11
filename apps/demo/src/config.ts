@@ -51,6 +51,13 @@ export interface DemoConfig {
    * baked configuration of an env without sponsorship (sandbox-dev today) is exactly what it was before the card.
    */
   evmSponsor?: DemoEvmSponsor;
+  /**
+   * The manifest has the `passkey` block (passkeys switched on for the env's pages): the page shows its passkey
+   * button. Absent when it has none: the key is then left out altogether, so the baked configuration of an env
+   * without passkeys (every env today) is exactly what it was before the button. The button works once the demo app
+   * lists passkeys and the page runs SDK 0.8.0 or later; until then a click is refused (`login_method_unavailable`).
+   */
+  passkey?: true;
 }
 
 /** The manifest's `evm.sponsor` block, as far as the demo needs it: only which chains it names. */
@@ -98,6 +105,8 @@ export interface ManifestSlice {
   near?: { demoGuestbook?: string | undefined } | undefined;
   /** Only the block's presence and its chains' IDs are read (`evm.sponsor.chains`, keyed by decimal chain ID). */
   evm?: { sponsor?: { chains: Readonly<Record<string, unknown>> } | undefined } | undefined;
+  /** Only the block's presence is read (the manifest schema checks its passkey domain). */
+  passkey?: { rpId: string } | undefined;
 }
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
@@ -152,6 +161,7 @@ export function validateDemoConfig(c: DemoConfig): DemoConfig {
       if (ids.some((id, i) => i > 0 && id <= (ids[i - 1] as number))) problems.push('evmSponsor.chainIds must be ascending, each once');
     }
   }
+  if (c.passkey !== undefined && c.passkey !== true) problems.push('passkey is true or absent');
   if (problems.length) throw new Error(`Invalid demo configuration:\n- ${problems.join('\n- ')}`);
   const { evmSponsor, ...rest } = c;
   return Object.freeze({
@@ -204,5 +214,6 @@ export function demoConfigFromVars(vars: DemoVars, loadManifest: (name: string) 
     near: { rpcUrl: m.rpc, rpcFallbackUrl: m.rpcFallback ?? null, guestbook: m.near?.demoGuestbook ?? null, explorer: NEAR_TESTNET_EXPLORER },
     // Only when the manifest has the block: without it the key doesn't exist (the baked JSON is unchanged).
     ...(evmSponsor !== undefined ? { evmSponsor } : {}),
+    ...(m.passkey !== undefined ? { passkey: true as const } : {}),
   });
 }

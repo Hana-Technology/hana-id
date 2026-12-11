@@ -51,6 +51,11 @@ export interface HomeConfig {
   exitGoogleClientId: string | null;
   /** Email sign-in is open: the env has an email issuer and its Home audience is on the exit list (H10). */
   emailSignIn: boolean;
+  /**
+   * A passkey's Home sign-in is open (piece 6-6): the API's PASSKEYS switch is on and `("passkey", "hana-home")` is on
+   * the exit list in force. An API with the switch off, or from before passkeys, sends no field: read as off.
+   */
+  passkeySignIn: boolean;
 }
 
 export const HOME_COVERAGES = ['shared', 'hana_client', 'exit', 'partner_client', 'email', 'none', 'unknown'] as const;
@@ -225,7 +230,7 @@ export function parseHomeConfig(body: unknown): HomeConfig {
   const exit = clientId(body.exitGoogleClientId ?? null);
   if (shared === undefined || exit === undefined) throw bad('/v1/home/config');
   // An API from before email sign-in sends no `emailSignIn`: read as off.
-  return { serverTimeMs: body.serverTimeMs as number, signer: body.signer, sharedGoogleClientId: shared, exitGoogleClientId: exit, emailSignIn: body.emailSignIn === true };
+  return { serverTimeMs: body.serverTimeMs as number, signer: body.signer, sharedGoogleClientId: shared, exitGoogleClientId: exit, emailSignIn: body.emailSignIn === true, passkeySignIn: body.passkeySignIn === true };
 }
 
 /** The query string of a listing request (empty for the first page). */
@@ -354,6 +359,18 @@ export interface HomeApi extends HomeDevicesApi, HomeProfileApi {
    */
   linkCancel(identity: HomeIdentity, body: HomeLinkCancelBody): Promise<{ nearTx: string | null; sharesRevoked: boolean }>;
   /**
+   * `POST /v1/home/link/retire/cancel` (D1021; piece 6-6's "Keep this passkey"), signed by `identity`: one
+   * `cancel_retire_root`, with the passkey's own ordinary proof for `passkey:<scopeId>` over the `cancel-retire-root`
+   * nonce. The body carries that proof; it goes only to the API and is never logged. Sent once, never repeated here.
+   */
+  retireCancel(identity: HomeIdentity, body: HomeRetireCancelBody): Promise<{ nearTx: string | null; sharesRevoked: boolean }>;
+  /**
+   * `POST /v1/home/link/retire` (D1042; Home's "Remove this passkey" for a backup), signed by `identity`: one
+   * `retire_root`, with a fresh Google token of the same account over the `retire-root` nonce of that one wallet. The
+   * body carries that token; it goes only to the API and is never logged. Sent once, never repeated here.
+   */
+  retire(identity: HomeIdentity, body: HomeRetireBody): Promise<{ nearTx: string | null; effectiveAtMs: number; sharesRevoked: boolean }>;
+  /**
    * `POST /v1/home/address-mismatch` (D967), signed by `identity`: tells Journear's staff that an address on record
    * differs from the wallet's own. No address and nothing of a key. Sent once per difference, never repeated; nothing
    * on the page waits for or depends on its answer.
@@ -394,6 +411,22 @@ export interface HomeMismatchReport {
 export interface HomeLinkCancelBody {
   jwt: string;
   memberKey: string;
+  epoch: number;
+  salt: number[];
+  scopeId: string;
+}
+
+/** `POST /v1/home/link/retire/cancel`'s body: the passkey's proof, the account's epoch, the salt, the scope. */
+export interface HomeRetireCancelBody {
+  jwt: string;
+  epoch: number;
+  salt: number[];
+  scopeId: string;
+}
+
+/** `POST /v1/home/link/retire`'s body (D1042): the backup's fresh token, the account's epoch, the salt, the scope. */
+export interface HomeRetireBody {
+  jwt: string;
   epoch: number;
   salt: number[];
   scopeId: string;
@@ -764,6 +797,30 @@ export function homeApi(apiUrl: string, fetchFn: Fetch = (...args) => fetch(...a
       if (out.result !== null || !('result' in out) || (out.nearTx !== undefined && out.nearTx !== null && typeof out.nearTx !== 'string')) throw bad('/v1/home/link/cancel');
       // `sharesRevoked` only when the API says so: anything else never claims devices will be signed out.
       return { nearTx: typeof out.nearTx === 'string' ? out.nearTx : null, sharesRevoked: out.sharesRevoked === true };
+    },
+    async retireCancel(identity, body) {
+      const url = new URL(`${base}/v1/home/link/retire/cancel`);
+      // Exactly the four fields, in this order; the key signs these exact bytes, so the same bytes are sent.
+      const bytes = new TextEncoder().encode(JSON.stringify({ jwt: body.jwt, epoch: body.epoch, salt: body.salt, scopeId: body.scopeId }));
+      const header = await identity.header('POST', url, bytes);
+      const out = await parseApiResponse(await fetchFn(url.toString(), init({ method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/json', [HOME_IDENTITY_HEADER]: header }, body: bytes })));
+      // Only the route's own answer is believed: anything else can't say the removal was stopped.
+      if (out.result !== null || !('result' in out) || (out.nearTx !== undefined && out.nearTx !== null && typeof out.nearTx !== 'string')) throw bad('/v1/home/link/retire/cancel');
+      // `sharesRevoked` only when the API says so: anything else never claims devices will be signed out.
+      return { nearTx: typeof out.nearTx === 'string' ? out.nearTx : null, sharesRevoked: out.sharesRevoked === true };
+    },
+    async retire(identity, body) {
+      const url = new URL(`${base}/v1/home/link/retire`);
+      // Exactly the four fields, in this order; the key signs these exact bytes, so the same bytes are sent.
+      const bytes = new TextEncoder().encode(JSON.stringify({ jwt: body.jwt, epoch: body.epoch, salt: body.salt, scopeId: body.scopeId }));
+      const header = await identity.header('POST', url, bytes);
+      const out = await parseApiResponse(await fetchFn(url.toString(), init({ method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/json', [HOME_IDENTITY_HEADER]: header }, body: bytes })));
+      // Only the route's own answer is believed: anything else can't say a removal started.
+      const result = out.result;
+      const at = typeof result === 'object' && result !== null && !Array.isArray(result) && Object.keys(result).length === 1 ? (result as Record<string, unknown>).effectiveAtMs : undefined;
+      if (typeof at !== 'number' || !Number.isSafeInteger(at) || at <= 0 || (out.nearTx !== undefined && out.nearTx !== null && typeof out.nearTx !== 'string')) throw bad('/v1/home/link/retire');
+      // `sharesRevoked` only when the API says so: anything else never claims devices will be signed out.
+      return { nearTx: typeof out.nearTx === 'string' ? out.nearTx : null, effectiveAtMs: at, sharesRevoked: out.sharesRevoked === true };
     },
     async reportAddressMismatch(identity, report) {
       const url = new URL(`${base}/v1/home/address-mismatch`);

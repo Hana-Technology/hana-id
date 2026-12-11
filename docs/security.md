@@ -2140,8 +2140,9 @@ passkey: the design of its own piece" (D1005). **It gets its own security review
   active at that moment is marked active for good. The accepted cost is that the unlock floor's second wait no
   longer applies to such a backup. A link still waiting at that moment is not marked and waits as before; the
   mark gives its holder nothing a sign-in of its own would not.
-- **The sign-up backup is not built**, so a passkey wallet has no backup until its holder adds one; a passkey lost
-  before that still loses the wallet (the condition on real users' passkey wallets in `passkey-spec.md` stands).
+- **The sign-up backup is built in the contract only** (D1030, the next section): until the API and the window use
+  it, a passkey wallet has no backup until its holder adds one with the link wait; a passkey lost before that still
+  loses the wallet (the condition on real users' passkey wallets in `passkey-spec.md` stands).
 
 **Where a reviewer should attack first:** (1) `removal_at` and every reader of it: a path where two readers of the
 same block disagree; (2) `verify_account_proof` and the five methods that reach it: a proof accepted for an action, scope or
@@ -2150,6 +2151,64 @@ any sequence that leaves a wallet with no sign-in, or that voids a removal an at
 `session_cut_off`: a session that escapes a cutoff, the path parsing, and the strict "before"; (5) `acting_root`:
 who gains the power to unlink, and whether a waiting member can; (6) `open_session`'s order (settle, record, the
 refusal) for a removed root through the exit client; (7) `migrate`'s v6 struct copy and the chain from v5.
+
+### The backup chosen at sign-up in the contract (D1030; built, not deployed)
+
+A passkey's combined login may carry a backup's token (Google or email) as `link_jwt`; `signup_link` makes it a
+member of the passkey's new account **active at once**, where a link made later waits `change_delay_ms` (24 hours in
+production). That is the one place a passkey wallet gains a sign-in with no wait, so the rule that matters is that it
+can't be used outside the sign-up. How the contract holds it there (`links.rs` `signup_link`, `sessions.rs`
+`open_session`), each with a unit test in `src/tests/email/passkeys/signup.rs`:
+
+- **Only while the wallet is being made by this call.** The passkey's identity must have no wallet mark, no link
+  record and no account record in the scope (an emptied account still counts; records are never deleted), and the
+  call is the combined login, which derives in the same receipt and so writes the mark. A passkey whose wallet was
+  ever opened in the scope, or that is in any account there, is refused (`A sign-up backup needs a new wallet`): a
+  later backup is `link_identity`'s, with its wait. A seeded random walk over sign-ups, bare sessions, sign-ins,
+  later links and unlinks checks that a member is active in the call that added it only in a call that found the
+  passkey new and left its wallet opened.
+- **Bound to this sign-up.** The token's nonce is `signup_backup` over this deployment, this scope, the SHA-256 of
+  this session's nonce preimage (so this session key, expiry, key index, uses and salt) and the passkey's identity
+  key: a token made for another session, passkey, scope or deployment, or for any other purpose, is refused (`Link
+  token nonce doesn't match`). The session key signs `"hana-id-ckd-passkey-v1:" ‖ sha256(proof) ‖ 0x01 ‖
+  sha256(link_jwt) ‖ pk1 ‖ ":" ‖ pk2`, so whoever sees the sign-up (pending, or failed in public) can't add a
+  backup of their own, swap one, or strip the user's: each fails `Invalid session signature` and the whole receipt
+  reverts. A mode can't be sent with it (`A sign-up backup takes no link_immediate`).
+- **Replay.** The same call fails `Session key already in use`; once the session has ended its nonce names an expiry
+  in the past; any new sign-up of the passkey finds its wallet.
+- **The backup itself:** a token, never a passkey proof; of a client of the scope through the registry, never the
+  exit list (and an exit session, Passport Home's, carries no link at all); no wallet of its own and in no account,
+  as a member or as a root (`Sign-in method already has a wallet`, `Sign-in method is already linked`). Pausing
+  stops it with every sign-in. Links wait for the owner's acceptance of pre-v3 wallets, as every link does.
+- **What "at once" gives up, as `passkey-spec.md` weighed it** (D966 decision 6): the backup holder's waiting day.
+  Someone who read a victim's mailbox once can attach that email to a fresh passkey wallet of their own with no
+  wait; what remains is the member's notice before the wallet opens at every sign-in with that email (D961, not yet
+  wired for a passkey root's member: `passkey-spec.md` 6.4, `memberWords`), the notice mail (the email issuer's
+  part, not built), and the member's own unlink.
+- **Google tokens too, active at once** (PR 347's security review, low). An immediate `auto_link` takes only a
+  self-issued (email) token; `signup_link` takes any issuer the scope lists, Google included, with no 24-hour wait:
+  that is what D1028 row 1 decided ("a backup that is active at once without a third prompt"). The consequence:
+  someone who obtains a victim's Google token carrying a nonce they chose (a compromised partner page, or a client
+  shared with another app) can make that Google account an active backup of their own passkey wallet, but only if the
+  victim's Google account has no wallet and is in no account in that scope. The same trust model as an immediate
+  `auto_link`, now covering Google; the victim's own wallet, anywhere, is never reached.
+- **A link freeze doesn't stop sign-up backups** (the same review, info). The member is written `active: true`
+  (`links.rs` `signup_link`), so the unlock floor an owner's pause and unpause sets for new links
+  (`changes_unlock_floor_ms`) is not applied, as for an immediate `auto_link`. It can't matter: the passkey has no
+  wallet yet, so there is no existing wallet whose freeze to honour.
+- **Removal and the root's power afterwards are unchanged:** a sign-up backup is active, so it can ask for the
+  passkey's removal at once, and that removal still waits its own 7 days; once in force the backup holds the root's
+  power (`acting_root`) and, as the last sign-in, can't leave. The passkey can unlink its sign-up backup like any
+  member, and then gets no new one at once.
+- **Who pays:** a passkey's direct caller is charged the account and the member's record with the rest; sponsors
+  nothing.
+
+**Where a reviewer should attack first:** (1) `signup_link`'s first assertion and the claim that the combined login
+always derives in the same receipt (a path that opens the session and keeps the link but doesn't derive); (2) the
+order in `open_session` (settle, the removal checks, then the link) for a passkey that is somehow in an account; (3)
+the nonce preimage against the TypeScript builder and the vectors; (4) a backup identity in an unusual state (a
+former root with an empty account, a member that left, an identity with a bare session on its own path, which D136
+already refuses to derive once it is a member).
 
 ### Removing a passkey at the API and the email issuer (D1021; built, unreachable in every env)
 
@@ -2227,7 +2286,9 @@ relayer's NEAR, the MPC's work and the contract's storage, never a wallet. The w
 | `GET /v1/app` lists `passkey` only with `PASSKEYS` on, the app's `login_methods` naming it and the scope's own `passkey:<scope_id>` client in force, beside Google; otherwise its answer is the one without passkeys, field for field (P5-a) | `handlers.ts` `handleAppConfig`; `test/passkey-app-config.test.ts` |
 | With `PASSKEYS` on, a passkey proof at `POST /v1/login` is taken only for an app whose own `login_methods` names `passkey` (`403 login_method_disabled`, D1 down `503 config_unavailable`), checked before the app's stop, the address block and any chain read: the scope's passkey client in force (another app's in a shared scope, or staff's) never signs users in to an app that did not choose passkeys, nor charges first-time sign-ups to its limits. Removing a passkey is not gated on it (as removing email is not) (P5-a) | `login.ts`; `passkey-login.test.ts` "the app's own login_methods"; `retire.test.ts` "is not gated on the app naming passkey" |
 | No page is sent a message naming a passkey, whatever its SDK (an SDK of 0.7.0 or earlier refuses one): the vault takes an app config that lists one and offers the window Google and email only, and reports a wallet's members as Google or email only; a page can't ask for a passkey by name (`hana_login`, `hana_linkAccount`) | `TOKEN_LOGIN_METHODS` in core's request checks; `packages/web/test/vault/passkey-method.test.ts`; `packages/core/test/passkey-login-method.test.ts` |
-| A passkey proof is taken at `POST /v1/login`, the removal routes (D1021) and Passport Home's gate and derive (`hana-home` only, P5-c, D1032); `POST /v1/sessions` and every other route still refuse it | `toCreateSession`'s `passkey` option, set by `toLogin` alone; "POST /v1/sessions never takes a passkey proof" |
+| A passkey proof is taken at `POST /v1/login`, at the removal routes (`retire.ts`), as the acting side at the three link routes (below), and at Passport Home's gate and derive (`hana-home` only, P5-c, D1032); `POST /v1/sessions` and every other route still refuse it | `toCreateSession`'s `passkey` option, set by `toLogin` alone; "POST /v1/sessions never takes a passkey proof" |
+| **The link routes with a passkey** (piece 6, P5-b; contract v7, D1013): `/v1/link`'s `accountJwt` and `/v1/link/cancel`'s and `/unlink`'s `jwt` may be the passkey's **ordinary** proof for `passkey:<the app's scope>`, carrying the same nonce's 32 bytes a token would; `newJwt` is always a token. Only with `PASSKEYS` on **and** a v7 contract (`get_config` lists `retire_delay_ms`); otherwise the body is refused with the words from before passkeys, and with the switch off nothing more is read. Before any relay: a registering proof (`422 registering_proof`), a `hana-home` or another scope's proof (`403 scope_mismatch`), a broken signature (`401`), an unknown passkey (`409 passkey_not_set_up`), a nonce for another action, epoch or salt (`422 link_mismatch`), and a passkey whose removal is in force (`409 sign_in_removed`, retire.rs `assert_not_removed`) are refused. An **add** is gated like a sign-in: the app's `login_methods` must name `passkey` (as an email token needs `email` there), the app's stop applies, and the open-relay slot is the app's. A **cancel or unlink** is not (as email's removal and `retire.ts` are not): a hostile link can be cancelled and a hostile backup removed after a partner turns passkeys off or staff stop them, and its slot comes from the wallet's own pool, which other wallets' relays can't fill. Every route: the address's block after refused proofs, its open-relay slots, and a contract refusal of the proof settled as a sign-in's (mismatch event, block, the app's automatic stop) | `links.ts`, `passkey/relay.ts`; `test/passkey-links.test.ts` (every refusal asserts nothing was sent; "off" asserts the byte-identical answers and no reads) |
+| `/v1/link/unlink` judges who holds the root's power as the contract does (security review of PR 348): once a passkey root's removal is in force, the oldest active member (`acting_root`: lowest `effectiveAtMs`, lower identity key on a tie), so the owner's remaining backup can remove a hostile one; an unlink that would leave no other active member is refused before a relay (`422 last_sign_in`, `after_member_left`), so it is never paid for. Before v7, or with no removal in force, the root alone, as before | `links.ts` `actingRoot`, `precheckChange`; `test/passkey-links.test.ts` "unlink under a passkey removal in force" (ties, a waiting member, a removal only waiting) |
 | Nothing is relayed unless the proof verifies with the core verifier (the one the shared vectors hold equal to the contract's), for the audience `passkey:<the app's scope>` and the nonce of this very session | `verifyPasskeyProofFor`; one test per refusal, each asserting no transaction was sent |
 | The verifier's three inputs each come from their one source: the passkey domains and addresses from the chain (`get_passkey_config`, ≤ 60 s old, dropped after a mismatch), an ordinary proof's record from the chain on two RPC providers that must agree, the time from the Worker's clock with a 60 s margin on both sides | `passkey/chain.ts`, `PASSKEY_RELAY_MARGIN_MS`; the disagreement and margin tests |
 | The session key signed the passkey CKD payload, which covers the proof's exact text: a session key opens a session only with the one proof its vault chose | `passkeyCkdPayload` in `login()`; "the plain CKD payload is refused 401" |
@@ -6615,7 +6676,11 @@ Fixed:
 - **OPER-8 (Low; D453)**: CI installs the near-sandbox binary from a pinned URL with a SHA-256 check and points
   near-workspaces at it (`NEAR_SANDBOX_BIN_PATH`). Not covered: Playwright's browser downloads, fixed by the exact
   Playwright version but with no hash check; that job has `contents: read` and no secrets, so CI's own result is what
-  a tampered browser could fake. A local `pnpm verify` still lets near-workspaces fetch the binary unchecked.
+  a tampered browser could fake. Since 2026-12-11 a local `pnpm verify` doesn't let near-workspaces fetch the binary
+  either: before any sandbox lane it takes `NEAR_SANDBOX_BIN_PATH` only if its SHA-256 is the one pinned in
+  `NEAR_SANDBOX` (`scripts/verify.mjs`, darwin-arm64), or else a copy with that hash already in one of the clone's
+  checkouts, and otherwise refuses with the commands to fetch and check one (`sandboxBinary`). A bare `cargo test` in
+  `contracts/integration-tests` without the variable still downloads it unchecked.
 - **OPER-9 (Low; D451, D454)**: `scripts/dep-audit.mjs` (`pnpm deps:audit`) runs `pnpm audit --prod` and `cargo audit`
   over the six Cargo.lock files (`CARGO_LOCKS`; the sixth, since 2026-12-09, is the test-only `contracts/webauthn-probe`, a subset of hana-signer's), and fails on anything not triaged in `scripts/dep-audit-allow.json` (each entry with
   a reason, the places it applies to and a review date). It runs in CI's `audit` job and in `pnpm verify --full`. The
@@ -6656,6 +6721,21 @@ Fixed:
   an ordinary error, into structs with no map field; hana-signer's only `from_str` (the JSON-form token) decodes into
   strings. The same 1.0.157 update fixes it, on the same plan and dates. The audit then read 33 advisories, 33
   triaged, 0 failing.
+  2026-12-11: the entries due 2026-12-31 reviewed (only releases past the 7-day age). Fixed: the sandbox tests'
+  lockfile to zstd 0.13.4 and zstd-safe 7.4.0 (RUSTSEC-2026-0391, -0403, -0398; nothing else there moved), mock-mpc's
+  to time 0.3.47 with time-core 0.1.8, time-macros 0.2.27 and num-conv 0.2.2 (RUSTSEC-2026-0009 there; never compiled
+  in it). Renewed with fresh reasons, none reaching a contract wasm or a
+  deployed Worker or deployed page: elliptic (no fixed release; the Workers shim secp256k1, the scripts sign with
+  ed25519, and the only browser bundle with it is the never-deployed e2e partner test page),
+  curve25519-dalek, crypto-bigint, rsa, time in the two pinned demo contracts, and rustls and rustls-webpki in the
+  sandbox tests, which near-crypto 0.37's aws-lc-rs pin holds back until the move to near-workspaces 0.24. One of
+  those has a real, narrow path: rustls-webpki (RUSTSEC-2026-0382, distrusted emSign intermediates) checks the
+  certificate when near-workspaces' build script downloads the near-sandbox binary without `NEAR_SANDBOX_BIN_PATH`,
+  so an on-path attacker holding such a key could swap that binary on a dev machine. Closed the same day: `pnpm
+  verify` runs the sandbox lanes only with a binary whose SHA-256 is pinned (OPER-8, below), and CI uses its pinned
+  copy; the entry still runs to 2027-02-28 (a bare `cargo test` there without `NEAR_SANDBOX_BIN_PATH` still
+  downloads), the rest to 2027-03-31. The serde_json plan above now renews the guestbook's and
+  the stamps' places to 2027-03-31. The audit then read 33 advisories, 33 triaged, 0 failing.
   **Still to do by a person**: turn on Dependabot alerts (off on 2026-11-09). Open decision: zod
   3 → 4 (D451).
 - **APIW-4, APIV-3, APIV-7, OPER-5, OPER-6, OPER-11 (Low/Info)**: as in D100. APIV-5: a "KEK compromised" runbook

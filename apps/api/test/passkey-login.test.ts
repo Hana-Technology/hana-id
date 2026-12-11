@@ -1537,7 +1537,7 @@ describe('what counts as a verifier mismatch: only a refusal of the contract’s
     const failure = (error: string) => ({ ok: false as const, status: 422, code: 'contract_rejected', error: `Smart contract panicked: ${error}`, executor: env.SIGNER_ACCOUNT }) as unknown as Parameters<typeof isPasskeyVerifierMismatch>[1];
     expect(SIGNER_PANICS_BEFORE_PASSKEYS.length).toBeGreaterThan(100);
     for (const text of [...SIGNER_PANICS_BEFORE_PASSKEYS, 'Paused']) expect(isPasskeyVerifierMismatch(env, failure(text)), text).toBe(false);
-    for (const text of ['Session expiry must be within 7 days', 'Session key already in use', 'Token is for an unregistered app', 'Token is for another app', 'Client is not in this scope', 'No such scope', 'Wrong epoch', 'A passkey proof is not accepted here', 'A passkey login can\'t carry a link', 'Nothing to open here']) expect(SIGNER_PANICS_BEFORE_PASSKEYS, text).toContain(text);
+    for (const text of ['Session expiry must be within 7 days', 'Session key already in use', 'Token is for an unregistered app', 'Token is for another app', 'Client is not in this scope', 'No such scope', 'Wrong epoch', 'A passkey proof is not accepted here', 'A sign-up backup needs a new wallet', 'A sign-up backup takes no link_immediate', 'Nothing to open here']) expect(SIGNER_PANICS_BEFORE_PASSKEYS, text).toContain(text);
     for (const text of [...PASSKEY_TIME_REFUSALS, ...PASSKEY_STATE_REFUSALS, 'Passkey proof expired', 'anything else']) expect(isPasskeyVerifierMismatch(env, failure(text)), text).toBe(false);
     // The positive list: the passkey check's 37 texts less the two about time and the two about the address list,
     // each a mismatch.

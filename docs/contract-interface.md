@@ -1351,9 +1351,11 @@ attach **250 Tgas** (D155); [Gas of the email login calls](#gas-of-the-email-log
 - **Payable since v6**, as `create_session` is: a passkey proof's caller pays for the storage it adds
   ([Passkeys (v6)](#passkeys-v6), "Who pays"). A token login is charged nothing and gets any deposit back in full,
   so callers that attach nothing are unaffected. Prunes up to 3 expired sessions, as `create_session` does.
-- **`jwt` may be a passkey proof** (v6). Then `signature` is over `session_message(1, passkey CKD payload)`, the
-  proof may not come with a `link_jwt` (`A passkey login can't carry a link`), and the rest is as for a token
-  ([Passkeys (v6)](#passkeys-v6)).
+- **`jwt` may be a passkey proof** (v6). Then `signature` is over `session_message(1, passkey CKD payload)` and the
+  rest is as for a token ([Passkeys (v6)](#passkeys-v6)). With a passkey proof a `link_jwt` is only the backup chosen
+  at sign-up, never an automatic link, and `link_immediate` is refused (`A sign-up backup takes no link_immediate`;
+  [The backup chosen at sign-up](#the-backup-chosen-at-sign-up-d1029); until 2026-12-11 any link was refused, `A
+  passkey login can't carry a link`).
 - `create_session` (now with its proof of possession) and `derive_key` stay callable on their own (the split flow).
 
 #### `revoke_session(session_public_key, counter, signature)` — anyone
@@ -1387,14 +1389,15 @@ layout v7 (D1013), an **ordinary** proof as the proof of a sign-in acting on its
 proof panics `A registering proof is not accepted here`; [Removing a passkey (v7)](#removing-a-passkey-v7)).
 Nowhere else. Every other place that takes a token panics `A passkey proof is not accepted here` for a text that
 starts `passkey:`: the NEW identity of `link_identity` (`new_jwt`), `link_jwt`, an owner's `OwnerAuth::Oidc`, a
-client proof and a register proof (a passkey as the new identity and the sign-up backup wait for the links piece,
-`passkey-spec.md` "To confirm" 22; in layout v6 the three link methods refused a passkey proof as either party). No token can carry the provider `passkey` either: `set_issuer("passkey", …)` panics `The provider
+client proof and a register proof (a passkey as the new identity waits for the links piece, `passkey-spec.md` "To
+confirm" 22; in layout v6 the three link methods refused a passkey proof as either party). The `link_jwt` of a
+passkey login is the sign-up backup's token and is a token too. No token can carry the provider `passkey` either: `set_issuer("passkey", …)` panics `The provider
 name passkey is reserved`, `set_self_issued` takes only `email`, and the token check asserts the provider is not
 `passkey` (`No token can carry the passkey provider`).
 
 **What is checked, in order**, when `jwt` starts `passkey:`: the session's own checks as for a token (`Paused`, the
 session key, the salt, `Session expiry must be within 7 days`, `max_uses`, `key_index`, `Session key already in
-use`), `A passkey login can't carry a link`, then the proof (`webauthn::verify` with the block time in
+use`; before them, in `create_session_and_derive`, `A sign-up backup takes no link_immediate`), then the proof (`webauthn::verify` with the block time in
 milliseconds, the pairs in force and the contract's own records): any refusal panics with **exactly** one of the 37
 texts of `webauthn::Refusal::message` and nothing else (no source location; the list is
 `apps/api/src/passkey/verifier-panics.ts`, generated from the source). Then, as for a token: the client
@@ -1413,9 +1416,9 @@ text (below), so a copied proof opens nothing for anyone but the session key's h
 **The session key's signatures for a passkey session** (the token payloads are unchanged):
 
 - `create_session_and_derive`: `session_message(1, "hana-id-ckd-passkey-v1:" ‖ sha256(jwt) ‖ 0x00 ‖ pk1 ‖ ":" ‖
-  pk2)`, `jwt` being the proof's whole text, `passkey:` included. (The byte after the hash is the link mode; it is
-  always 0 because a passkey login can't carry a link. The form with a link, `0x01 ‖ sha256(link_jwt)`, is defined
-  for the later piece and unreachable today.)
+  pk2)`, `jwt` being the proof's whole text, `passkey:` included. (The byte after the hash says whether a link
+  follows: 0 with none; with the sign-up backup it is `0x01 ‖ sha256(link_jwt)`, [The backup chosen at
+  sign-up](#the-backup-chosen-at-sign-up-d1029).)
 - `create_session`: `session_message(0, "hana-id-create-passkey-v1:" ‖ sha256(session nonce preimage) ‖
   sha256(jwt))`.
 - `derive_key`, `revoke_session` and `record_wallet_fingerprints` on a passkey session: exactly as on any session.
@@ -1764,6 +1767,53 @@ hour and the previous one are kept. **Nothing is ever refused**: the thresholds 
 - **Watchdog.** It reads `get_link_stats` each run and alerts when a threshold is reached and on a scheduled raise
   (D200).
 
+#### The backup chosen at sign-up (D1030)
+
+`passkey-spec.md` "A backup chosen at sign-up" designs this (D966 decision 6); built 2026-12-11 with **no new method
+and no layout change** (`links.rs` `signup_link`). A passkey's `create_session_and_derive` may carry, as `link_jwt`,
+the token of the backup the user chose (Google, email, any issuer of the scope); the backup joins the passkey's new
+account **active at once**, where a link made later waits `change_delay_ms`.
+
+- **Nonce** (the token's `nonce` claim, base64url of SHA-256 of): `"hana-id/signup-backup/v1" ‖ borsh(signer
+  account) ‖ borsh(scope_id) ‖ sha256(session nonce preimage) ‖ passkey_ik`, `passkey_ik` = `ik(scope_id,
+  "passkey", sub)` (32 bytes). TypeScript: `signupBackupNonce`, `signupBackupNonceFor` (`packages/core/src/links.ts`);
+  vectors `packages/core/test/vectors/passkey-signup-backup-v1.json`.
+- **Signature:** the session key signs the passkey CKD payload with the link, `"hana-id-ckd-passkey-v1:" ‖
+  sha256(jwt) ‖ 0x01 ‖ sha256(link_jwt) ‖ pk1 ‖ ":" ‖ pk2`.
+- **Checked, in order:** first of all `link_immediate` must be absent (`A sign-up backup takes no link_immediate`);
+  the session's own checks; the passkey proof as for any passkey login (an exit session panics `An exit session can't carry
+  a link`); then `Wallets created before v3 haven't been recorded yet`; the passkey's identity has no wallet, no link
+  and no account in the scope (`A sign-up backup needs a new wallet`); the token (`verify_token`: a passkey proof
+  panics `A passkey proof is not accepted here`); its client resolves to this scope through the registry, never the
+  exit list (`Token is for another app`, `Token is for an unregistered app`); its nonce (`Link token nonce doesn't
+  match`); the backup has no wallet (`Sign-in method already has a wallet`) and is in no account, as a member or a
+  root (`Sign-in method is already linked`); the account's member limit. Any refusal reverts the whole call: no
+  record, no session.
+- **Then:** the account `{root: ("passkey", sub), members: [backup], epoch: 1}` with the member `active: true`,
+  `auto: false`, `effective_at_ms` = the block time; the link counter counts it; event `identity_linked` with `auto:
+  false`; the session opens the passkey's own path and derives (counter 1), which writes the wallet mark. The unlock
+  floor of an unpause (`changes_unlock_floor_ms`) doesn't apply, as for an immediate automatic link, so a link
+  freeze doesn't stop a sign-up backup; the wallet is new, so there is no freeze to honour.
+- **Any issuer, at once.** Unlike an immediate `auto_link` (self-issued tokens only), the backup may be a Google
+  token, active with no wait (D1028 row 1). Whoever obtains a victim's Google token with a nonce they chose (a
+  compromised partner page, a shared client) can make it an active backup of their own new passkey wallet, only if
+  that Google account has no wallet and is in no account in the scope (`security.md`).
+- **Who pays:** a direct caller pays the account, the member's record and the link counter's entries with the rest;
+  sponsors nothing. Not charged, as in `link_identity`: the root struct's link-counter window, 18 bytes for the hour's
+  first link, plus 4 + the scope id's length when the link flags its scope (once per scope per hour).
+- **Afterwards** the backup is an ordinary active member: it signs in at once, can ask for the passkey's removal (which
+  waits its own `retire_delay_ms`) and holds the root's power once a removal is in force; the passkey can unlink it.
+  A later backup is `link_identity`'s, with the wait.
+- **Gas** (sandbox, 2026-12-11, through the relayer with the API's 150 Tgas; budget = the signer's receipts):
+
+  | Call | Signer | In all | Budget (signer) |
+  |---|---|---|---|
+  | ES256 sign-up (registering proof) with a Google backup | 26.94 Tgas | 29.06 | 34 |
+  | RS256 sign-up (registering proof) with a Google backup | 39.59 Tgas | 41.75 | 50 |
+
+  Against a sign-up without a backup (8.76 and 21.38 Tgas, "Gas, storage and size of the passkey calls" below) the backup adds the Google token's check (about 18
+  Tgas, as a Google login's) and the account. Within the API's 150 Tgas.
+
 ### Gas of the email login calls (sandbox)
 
 Measured 2026-11-02 in the near-workspaces sandbox with the mock MPC (`contracts/integration-tests`: `cargo test
@@ -2064,8 +2114,9 @@ to v7 (removing a passkey)". sandbox-dev runs v5: it goes to v7 in one upgrade.
   the sandbox). Anything else: `Unexpected state version`.
 - **No way back to the v6 code:** its `migrate` cannot read the v7 state (`Unexpected state version`, the deploy
   reverts). A fix is a newer build.
-- **Not in this layout** (the links piece): a passkey as the NEW identity of a link, as `link_jwt`, and the sign-up
-  backup (`signup_link`).
+- **Not in this layout** (the links piece): a passkey as the NEW identity of a link, or as `link_jwt`. The sign-up
+  backup (`signup_link`) came later with no layout change ([The backup chosen at
+  sign-up](#the-backup-chosen-at-sign-up-d1029)).
 
 Sandbox (`contracts/integration-tests/tests/passkeys.rs`): v5 → v7 directly on a deployment in use (sandbox-dev's
 case), and v5 → v6 → v7 with the code of commit `8d990a88` in between, a passkey wallet opened on v6 and sessions

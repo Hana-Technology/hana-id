@@ -2393,14 +2393,17 @@ outside a sandbox; its `Cargo.lock` is in the advisory check's list. Whole sign-
 ### Passkeys in the contract (layout v6, D998; piece 3; built, not deployed)
 
 Piece 3 of `passkey-spec.md`'s build plan, in part (2026-12-09, D1001 to D1004): the contract accepts a passkey
-proof where a session is opened. Not built: links with a passkey party, the sign-up backup, removing a passkey
-(`passkey-spec.md` "Notes from the build of piece 3"). Nothing uses it: no env has the contract, and the API's
+proof where a session is opened. Not built in piece 3: links with a passkey party, the sign-up backup, removing a
+passkey (`passkey-spec.md` "Notes from the build of piece 3"; removal and a passkey root's links came with v7, the
+sign-up backup on 2026-12-11, both below). Nothing uses it: no env has the contract, and the API's
 `PASSKEYS` switch is off everywhere. The reference is `contract-interface.md` "Passkeys (v6)".
 
 **The flow of one passkey sign-in** (`create_session_and_derive`, or `create_session` then `derive_key`):
 
 1. `open_session` makes the session's own checks (not paused, the session key, the salt, the expiry within 7 days,
-   `max_uses`, `key_index`, the session key not in use) and refuses a link with a passkey proof.
+   `max_uses`, `key_index`, the session key not in use). With a passkey proof a `link_jwt` is only ever the backup
+   chosen at sign-up (`signup_link`, [below](#the-backup-chosen-at-sign-up-in-the-contract-d1029-built-not-deployed)),
+   and `link_immediate` is refused.
 2. `verify_session_proof`: a text that starts `passkey:` goes to `verify_passkey`; anything else to `verify_token`
    as before. `verify_passkey` calls `webauthn::verify` with the block time, the pairs of passkey domain and web
    address in force (`passkey_origins_at`) and a reader of the `passkeys` map, and panics with exactly the
@@ -2451,8 +2454,9 @@ page for it, and `PASSKEYS` is off everywhere. The reference is `contract-interf
 the sign-in that acts on its own account, a token or an ordinary passkey proof (`passkeys.rs`
 `verify_account_proof`, which `retire.rs` uses too). The nonce is the same `link_account` or `link_change` nonce a
 token carries; a passkey carries its 32 bytes. The new identity of a link is still a token (email or Google), so a
-passkey wallet's backup is added after sign-up. A passkey as the new identity and the sign-up backup are the links
-piece.
+passkey wallet's backup is added after sign-up through these methods, with the link wait, or chosen in the sign-up
+itself (`signup_link`, the next section), active at once. A passkey as the new identity of a link is the
+links piece.
 
 **The flow of a removal** (`src/retire.rs`):
 
@@ -2492,6 +2496,43 @@ passkey verifier mismatch.
 **Tests:** `src/tests/email/passkeys/retire.rs` and `retire/more.rs` (25 unit tests), three sandbox tests in
 `contracts/integration-tests/tests/passkeys.rs`, the shared vectors
 `packages/core/test/vectors/passkey-removal-v1.json` (D1013 lists what each covers).
+
+### The backup chosen at sign-up in the contract (D1030; built, not deployed)
+
+The contract part of PR L of `passkey-spec.md`'s piece 6 design (D966 decision 6; the Tech Lead approved building it
+on 2026-12-11). Code: `links.rs` (`signup_link`, `signup_backup_preimage`) and `sessions.rs` (`open_session` sends a
+passkey login's `link_jwt` there, never to `auto_link`). **No new public method, no layout change** (v7), no path or
+key derivation change; it reaches an env only with a governed upgrade. Nothing calls it yet: the API refuses a
+`linkJwt` with a passkey proof, and no page offers the step. The reference is `contract-interface.md` "The backup
+chosen at sign-up".
+
+**The flow.** The window's sign-up gets the backup's token (Google, or an email code) for the nonce
+`SHA-256("hana-id/signup-backup/v1" ‖ borsh(signer) ‖ borsh(scope_id) ‖ sha256(session nonce preimage) ‖
+passkey_ik)` (`passkey_ik` = the passkey's identity key in the scope; built by `signupBackupNonce` in
+`packages/core/src/links.ts`), then the passkey signs the sign-up as usual, and the vault sends
+`create_session_and_derive(jwt = the passkey proof, …, link_jwt = the backup's token)` with the session key's
+signature over the passkey CKD payload with the link byte 1 and the token's hash. In that one receipt the contract:
+
+1. refuses `link_immediate` (`A sign-up backup takes no link_immediate`: the payload has no mode byte), then makes
+   the session's own checks;
+2. verifies the passkey proof, records a registering proof's key, resolves the app and checks the session nonce,
+   exactly as for any passkey sign-in; an exit session (Passport Home) carries no link;
+3. `signup_link`: the passkey has no wallet, no link and no account in the scope (`A sign-up backup needs a new
+   wallet`); the token is a token of a client of the scope, with the nonce above (`Link token nonce doesn't
+   match`); the backup has no wallet and is in no account (`Sign-in method already has a wallet`, `Sign-in method is
+   already linked`); then the backup joins the passkey's new account, active now (`identity_linked`, `auto: false`);
+4. opens the session on the passkey's own path and derives it (counter 1), which writes the wallet mark: the wallet
+   is made in the same receipt that gave it the backup, so no later call can take this path to skip the link wait.
+
+A direct caller pays for the account and the member's record too; sponsors (the API's relayer) pay nothing.
+
+**Tests:** `src/tests/email/passkeys/signup.rs` (15 unit tests: every rule and refusal, the attacks the design names,
+removal and `acting_root` after a sign-up backup, who pays, the shared vectors, and a seeded random walk that holds
+"active at once only in the call that made the wallet"), one sandbox test in
+`contracts/integration-tests/tests/passkeys.rs` (ES256 and RS256 sign-ups with a Google backup on a real node, gas
+against budgets), `packages/core/test/passkey-signup-backup.test.ts` with the vectors
+`packages/core/test/vectors/passkey-signup-backup-v1.json`. **Not built:** the API's `linkJwt` on a passkey login,
+the email issuer's code purpose and mail, the window's step (PR L's later part and piece 6's 6-4).
 
 ### `passkey` as a sign-in method (passkey-spec.md piece 6, P5-a; built, off in every env)
 

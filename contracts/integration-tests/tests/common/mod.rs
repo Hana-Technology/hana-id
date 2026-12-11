@@ -881,6 +881,17 @@ pub fn auto_link_preimage(signer: &str, scope_id: &str, session_hash: &[u8], ses
     m
 }
 
+/// signup_backup = "hana-id/signup-backup/v1" ‖ borsh(signer) ‖ borsh(scope_id) ‖ sha256(session nonce preimage) ‖
+/// passkey_ik: the nonce of the backup chosen at sign-up (docs/passkey-spec.md "A backup chosen at sign-up").
+pub fn signup_backup_preimage(signer: &str, scope_id: &str, session_hash: &[u8], passkey_ik: &[u8; 32]) -> Vec<u8> {
+    let mut m = b"hana-id/signup-backup/v1".to_vec();
+    m.extend(borsh_str(signer));
+    m.extend(borsh_str(scope_id));
+    m.extend_from_slice(session_hash);
+    m.extend_from_slice(passkey_ik);
+    m
+}
+
 /// Every link nonce is b64url(sha256(preimage)).
 pub fn nonce_of(preimage: &[u8]) -> String {
     b64url(&sha256(preimage))

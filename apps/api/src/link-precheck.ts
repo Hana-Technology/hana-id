@@ -2,6 +2,7 @@
 // API's own chain reads, what the contract will check (contracts/hana-signer/src/links.rs), in the contract's order,
 // so a malformed, swapped, replayed or stale link is refused before any gas is spent. The contract re-checks all of
 // it; a precheck can only refuse, never make a link the contract would refuse succeed.
+import { PASSKEY_PROVIDER } from '@hana-id/core/passkey';
 import type { AccountView, IdentityView } from './link-views.ts';
 import { JOIN_LINK_IDENTITY, JOIN_SESSION_IDENTITY, autoLinkNonce, identityKey, signupBackupNonce } from './session-crypto.ts';
 import { fromHex, hex } from './bytes.ts';
@@ -93,7 +94,15 @@ export async function precheckAutoLink(c: AutoLinkCheck): Promise<LinkRefusal | 
     return refused('unlinked', 'This sign-in method was unlinked');
   }
   const rootProvider = targetAccount?.root.provider ?? targetSide.provider;
-  return roomFor(targetAccount, rootProvider, joinerSide.provider);
+  const room = roomFor(targetAccount, rootProvider, joinerSide.provider);
+  if (room) return room;
+  // D1061 (under D1059): a wallet made with a passkey takes no automatic link. The contract would make this one (its
+  // `auto_link` doesn't look at the root's kind); the email issuer mints no such token, and this refuses one anyway,
+  // before any relay. Last, so every refusal the contract's own rules give is unchanged.
+  if (rootProvider === PASSKEY_PROVIDER || (targetSide.identity.status !== 'own' && targetSide.identity.root?.provider === PASSKEY_PROVIDER)) {
+    return { status: 409, code: 'link_refused', reason: 'passkey_root', error: 'A wallet made with a passkey takes no automatic link' };
+  }
+  return null;
 }
 
 /**

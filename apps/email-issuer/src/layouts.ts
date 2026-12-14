@@ -21,6 +21,9 @@ export const JOIN_LINK_IDENTITY = 2;
 /** The email provider name: in every email path (`{scope}#email#{sub}#{key_index}`), frozen. */
 export const EMAIL_PROVIDER = 'email';
 
+/** The passkey provider's name, as in a passkey wallet's path (`{scope}#passkey#{sub}#{key_index}`). */
+export const PASSKEY_PROVIDER = 'passkey';
+
 export const nonceOf = (preimage: Uint8Array): string => base64UrlEncode(sha256(preimage));
 
 const ik32 = (k: Uint8Array, what: string): Uint8Array => {

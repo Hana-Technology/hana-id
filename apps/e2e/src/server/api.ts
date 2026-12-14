@@ -50,6 +50,8 @@
 //                                     hour ago, as the contract leaves an account after link_identity and the wait. The
 //                                     mocked chain makes no passkey sign-in (the window's passkey screens have their
 //                                     own specs), so the account is put there; the backup's sign-in is the product's.
+//                                     `pendingMs` (passkey linking piece 2): the backup was added later and still waits,
+//                                     starting to work in that many ms, as link_identity leaves it
 //   POST /__e2e/links/passkey-removal {scopeId, passkeySub, by?: {provider, sub} | null, inMs?, waitMs?, staleFallback?}:
 //                                     passkey piece 6-5b: that wallet's removal as `retire_root` leaves it, asked by `by`
 //                                     (the passkey itself or a backup), taking force in `inMs` (negative: in force
@@ -1022,12 +1024,14 @@ export class MockApi {
       return json(200, { ok: true });
     }
     if (p === '/__e2e/links/passkey-wallet' && req.method === 'POST') {
-      const { scopeId, passkeySub, member } = (await req.json()) as { scopeId?: unknown; passkeySub?: unknown; member?: { provider?: unknown; sub?: unknown } };
+      const { scopeId, passkeySub, member, pendingMs } = (await req.json()) as { scopeId?: unknown; passkeySub?: unknown; member?: { provider?: unknown; sub?: unknown }; pendingMs?: unknown };
       if (typeof scopeId !== 'string' || typeof passkeySub !== 'string' || !/^[0-9a-f]{64}$/u.test(passkeySub)) return json(400, { error: 'bad_request' });
+      if (pendingMs !== undefined && !(Number.isSafeInteger(pendingMs) && (pendingMs as number) > 0)) return json(400, { error: 'bad_request' });
       if (!member || (member.provider !== 'google' && member.provider !== 'email') || typeof member.sub !== 'string' || member.sub === '') return json(400, { error: 'bad_request' });
       const root = { provider: 'passkey', sub: passkeySub };
       this.chain.opened.add(identityKeyHex(scopeId, root.provider, root.sub));
-      this.chain.link(scopeId, root, { provider: member.provider, sub: member.sub }, { active: true, effectiveAtMs: Date.now() - 3_600_000, auto: false });
+      const waiting = typeof pendingMs === 'number';
+      this.chain.link(scopeId, root, { provider: member.provider, sub: member.sub }, { active: !waiting, effectiveAtMs: waiting ? Date.now() + pendingMs : Date.now() - 3_600_000, auto: false });
       return json(200, { path: `${scopeId}#passkey#${passkeySub}#0` });
     }
     if (p === '/__e2e/links/passkey-removal' && req.method === 'POST') {

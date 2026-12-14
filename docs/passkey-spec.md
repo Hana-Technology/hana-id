@@ -3310,6 +3310,15 @@ build, in order: the waiting email backup's Cancel ("A passkey is being linked t
 (issuer and API), `hana.linkAccount()` on a passkey wallet, the manifest rule (passkey needs an email issuer) and the
 written limits.*
 
+*2026-12-14, linking piece 2 as built (D1063, D1059 answer 7; branch `feat/passkey-link-piece2`; `architecture.md`
+login step "`LinkWaiting`", `security.md` "The email that waits to join cancels it itself"): "during the wait their
+sign-in is refused and offers Cancel (D864)" (the sign-up backup section) is now true for a passkey wallet's email
+backup, the sign-up's or a later one: D864's screen, headed "A passkey is being linked to this email", with "a
+passkey" in its body and "that passkey" in its results; only in a build with the switch and on SDK 0.8.0 or later
+(elsewhere the plain `link_pending`, as before). The D1045 open point "a waiting backup's Cancel this link" is closed
+for email; a waiting Google backup's own Cancel stays a separate decision (D1059 answer 11). No contract, API or
+issuer change; no path or derivation input changes.*
+
 *2026-12-14, linking piece 4 as built (D1065, after D1059 answers 3 to 5; branch `feat/passkey-link-piece4`;
 `architecture.md` "Linking" step 9, `security.md` "`hana.linkAccount()` on a passkey wallet"): `hana.linkAccount()`
 works on a passkey wallet and asks for the passkey. Same call and answer, the 24 h wait, 6-4's screens from a first

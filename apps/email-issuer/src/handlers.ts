@@ -42,7 +42,7 @@ import { ipAggregates, ipSubject, isClientIp } from './ip.ts';
 import { type EmailClaims, TOKEN_LIFETIME_S, mintJws } from './jws.ts';
 import { CODE_RE, KeysUnavailable, codeMac, domainKey, issueDeviceTicket, mailboxKey, newCode, randomId, readDeviceTicket, requesterKey, suppressionKey } from './keys.ts';
 import { CLIENT_PROOF_SUB, clientProofNonce, emailClient, emailClientAud } from './client-proof.ts';
-import { autoLinkPreimage, EMAIL_PROVIDER, identityKey, nonceOf, RETIRE_ROOT_ACTION, sessionPreimage, type SessionCommitment } from './layouts.ts';
+import { autoLinkPreimage, EMAIL_PROVIDER, identityKey, nonceOf, PASSKEY_PROVIDER, RETIRE_ROOT_ACTION, sessionPreimage, type SessionCommitment } from './layouts.ts';
 import {
   CHALLENGE_TTL_MS,
   CONFIRM_TTL_MS,
@@ -610,8 +610,8 @@ export async function handleRemovalNotice(request: Request, ctx: Ctx): Promise<R
   return ok(ctx, 202, { sent }, { scopeId });
 }
 
-/** The passkey provider's name, as in a passkey wallet's path (`{scope}#passkey#{sub}#{key_index}`). */
-export const PASSKEY_PROVIDER = 'passkey';
+/** The passkey provider's name (layouts.ts), exported here too for the removal notices' tests. */
+export { PASSKEY_PROVIDER };
 
 // ---- start ----
 
@@ -853,6 +853,12 @@ async function judgeChain(deps: Deps, scopeId: string, googleSub: string, emailS
     deps.chain.account(scopeId, 'google', googleSub),
     deps.chain.account(scopeId, EMAIL_PROVIDER, emailSubValue),
   ]);
+  // The identity key each view reports must be the one computed here (as the API's `checkKey`): a lying or broken RPC
+  // that answers another identity's key (a passkey root's, say) would otherwise steer the join the token commits to.
+  // Fails closed (`near_unavailable`), nothing minted.
+  if (gi.key !== toHex(identityKey(scopeId, 'google', googleSub)) || ei.key !== toHex(identityKey(scopeId, EMAIL_PROVIDER, emailSubValue))) {
+    throw new ChainUnavailable('get_identity: another identity');
+  }
   const google: Side = { sub: googleSub, identity: gi, account: ga };
   const email: Side = { sub: emailSubValue, identity: ei, account: ea };
   return judge(scopeId, google, email);
@@ -957,11 +963,15 @@ export async function handleVerify(request: Request, ctx: Ctx): Promise<Response
       .all<{ google_sub: string }>();
     const caseB: string[] = [];
     let googleWallet = false;
+    // D1061: a Google identity that is a backup of a wallet made with a passkey: never linkable (decide.ts), so no
+    // ticket for it; the answer says `root: 'passkey'` so the window draws that wallet's own sentence.
+    let passkeyRoot = false;
     for (const h of hints.results) {
       const j = await judgeChain(deps, rec.scopeId, h.google_sub, sub);
       if (j.decision === 'case_b') {
         googleWallet = true;
         if (j.linkable) caseB.push(h.google_sub);
+        if (j.root === 'passkey') passkeyRoot = true;
       }
     }
     if (googleWallet) {
@@ -976,7 +986,9 @@ export async function handleVerify(request: Request, ctx: Ctx): Promise<Response
       }
       // With the ticket goes this address's `sub` (a pseudonym, never the address): the vault signs the case-B link
       // only for a link token of this `sub`, so it needs this popup's own email step (D139, D256).
-      return recorded(ok(ctx, 200, { googleWallet: true, deviceTicket: owner, ...(linkTicket ? { linkTicket, sub } : {}) }, { appId: app.id, purpose: rec.purpose, decision: 'case_b' }));
+      // `root` only when no hinted wallet takes the link: with a ticket the window offers "Link and continue", which the
+      // passkey wallet's sentence must never sit beside.
+      return recorded(ok(ctx, 200, { googleWallet: true, deviceTicket: owner, ...(linkTicket ? { linkTicket, sub } : {}), ...(passkeyRoot && caseB.length === 0 ? { root: 'passkey' } : {}) }, { appId: app.id, purpose: rec.purpose, decision: 'case_b' }));
     }
     const { token: idToken } = await mint(ctx, app, scopeAudience(rec.scopeId), sub, rec.nonce!, 'session');
     // The login address, sealed for the session the challenge was started for (D438); none for a record from before.

@@ -1534,6 +1534,7 @@ actor only, its input can't even name a platform actor), and staff never confirm
 | Only the issuer computes `sub` (`@hana-id/email` `emailSub` over `normalizeEmail().email`, `+tag` kept, D159); mail goes to that normalized address, byte for byte | `src/handlers.ts` `handleStart`, `handleVerify`, `handleGoogleMatch` |
 | Every token's nonce is computed by the issuer from the commitment with the pinned signer, so a token serves only its purpose (never a register proof or another app's client proof); the commitment's scope must be the app's | `src/commitment.ts`, `src/layouts.ts` (checked against `email_fixture.json`) |
 | An `auto_link` token commits to the join read from the chain at minting (D133); it is minted only for Google-hosted case A with `link`, case B with a `linkTicket` bound to the same `sub` and this Google identity, or a case-A code challenge google-match prepared with Google's verified address (D195); never while `unrecorded_wallets` | `src/decide.ts` (the contract's `auto_link` rules), `handleGoogleMatch`, `handleVerify` |
+| Never into an account whose root is a passkey (D1061, a rule the contract doesn't have): such a join is never linkable, so no silent token, no code challenge and no case-B ticket exist for it; the decision is still reported, and `verify`'s case-B answer says `root: 'passkey'`. A Google or email root's answers are unchanged, key for key. Every `get_identity` view the judgement reads must report the identity key the issuer computes for that provider and `sub` (else `502 near_unavailable`, nothing minted), so a lying RPC can't name a passkey root's key as a backup's own and steer the join; the views are read through one provider (failover only), as before. The contract still takes such a token (pinned by a contract test), so this issuer is the gate; the API's precheck and the vault refuse one too | `src/decide.ts` `judge`, `handleVerify`; `test/passkey-root.test.ts`; `apps/api/src/link-precheck.ts`; `contracts/hana-signer/src/tests/email/passkeys/auto_link.rs` |
 | Every signature verifies against the published key before the token leaves; every token is an `email_issuance` row before it is signed | `src/jws.ts` `mintJws`, `handlers.ts` `mint` |
 | Codes: 6 digits by rejection sampling; stored only as an HMAC; compared in constant time; 5 attempts and single use counted atomically in the challenge object; each check reserved in the mailbox limiter before the comparison (refused while locked, refunded on success), so parallel guesses can't outrun a lock (D198) | `src/keys.ts`, `src/challenge.ts`, `src/rate-limiter.ts` `reserveGuess` |
 | Brute force is bounded per mailbox whatever the number of requesters: ≤ 25 failed checks per UTC day (18 open to anyone + an owner slot of 4 + a ticket slot of 3; ≈ 0.91% a year against a 6-digit code), ≤ 35 challenges a day; worst case W ≤ min(5·C, 25). Unlocks add at most 2 checks each (≤ 3 in 30 days): ≈ 9,199 a year, ≈ 9,273 in the worst case, ≈ 0.92%. A targeted owner without a device ticket is locked out at most until the UTC day ends (the accepted trade-off); one with a ticket keeps 3 codes a day and the ticket slot; the trip is logged, and staff can unlock (`admin/unlock`: ticket-referenced, audited first, 1 a day and 3 in 30 days per mailbox; mails a one-time grant to the address and clears nothing, so neither the asker nor an attacker gains anything) (D198) | `src/rate-limiter.ts` `reserveGuess`, `admit`, `trySend`, `issueGrant`; `test/limits.test.ts` (many requesters), `test/review.test.ts` (device tickets) |
@@ -2551,15 +2552,20 @@ older page holding a passkey wallet's session. The contract decides who is in th
 | Only where the vault holds passkey wallets at all: the build's switch and an SDK of 0.8.0 or later. Elsewhere refused as before (`root_unsupported`), nothing sent, nothing naming a passkey reaches the page | `passkeyWalletsOpen`; "the gate" tests; the e2e spec's SDK 0.7.0 test |
 | The member's notice comes before anything is sent, and names a passkey; with no channel to show it on, the sign-in is refused. That refusal is kept unreachable: a manifest with a `passkey` block must have `emailIssuer` (D1062), since a Google sign-in's channel is the email issuer; the vault's refusal stays as the backstop | `memberNotice`; "the member's notice comes first"; `packages/env` `passkeyEmailIssuerProblem`, `passkey.test.ts` "needs emailIssuer" |
 | A waiting backup opens nothing; a removed backup opens only its own wallet, and only once both providers say it is on its own; a removal of the passkey, waiting or in force, leaves the backup opening the same path while the passkey opens nothing | the contract (`sessions.rs`, `retire.rs`); "the removal rules" |
+| No automatic link into a passkey wallet (D1061): an email backup's address signing in with Google (A′), or a Google backup's address signing in by email (B′), never joins the other sign-in to the wallet, so two backups never pair while the passkey proves nothing. Three layers: the email issuer mints nothing for such a join (the only one a direct contract call meets: the contract still takes such a token); `/v1/login` refuses a `linkJwt` whose target root is a passkey (`409 link_refused`, `passkey_root`, after the contract's own refusals, nothing relayed); the vault's `judgeLink` refuses one (`root_unsupported`). The person signs in the way that already opens the wallet (A′: `use_email`, then the member's notice; B′: "Continue with Google" only). Any deploy order opens nothing new (each layer only refuses); against a direct contract call only the deployed issuer stands | `decide.ts`; `link-precheck.ts` `precheckAutoLink`; `judgeLink`; `apps/email-issuer/test/passkey-root.test.ts`, `apps/api/test/email-login.test.ts` "D1061", `passkey-backup-signin.test.ts` "D1061", `apps/e2e/tests/passkey-no-auto-link.spec.ts` (both shapes end in the passkey's wallet, no new member on chain) |
 | A session a backup opened is never sent to the passkey step: the vault gives the export window no `passkeySub` for it (the person may have lost the passkey; a session the passkey opened gets the passkey step, D1041). The export window gives the key only to a fresh sign-in that both providers name a member of that passkey root, in a build with the switch; the address and pairing checks hold as for any wallet | `Vault.startExport` (`viaMember`), `backupExports`, `exportPath` (`passkeyRoot`); "key export from a wallet made with a passkey" ("each kind of session gets its own step"); `export-path.test.ts`; `export-page.test.ts` "a wallet made with a passkey" |
 | The record's `viaMember` mark is outside its authenticated data and grants nothing: it only chooses which fresh proof the export window asks for (the passkey's, or a member's sign-in confirmed on both providers), and the window checks the path, the address and the pairing itself either way | `record.ts` `parseRecord` (anything but `true` is dropped); "a mark that is not exactly `true`" |
 
 Known limits, open while the switch is off (D1045's open points):
 
-- An automatic link into a passkey wallet at sign-in stays refused (never, D1059; piece 3 refuses it at the issuer
-  and the API too); a waiting backup of a passkey wallet has no "Cancel this link" of its own yet (D1059 piece 2
-  for email; Google's a separate decision). The owner's Cancel and Remove from the passkey's sign-in are built (D1059
-  piece 1, below).
+- A hostile or broken email issuer could still mint an `auto_link` token into a passkey wallet, and the contract
+  would take it (it is a trust root for every email wallet already, D200); the API and the vault still refuse such
+  a login, but a direct caller pays its own gas. Closed only by the optional contract rule (design section 7 of the
+  passkey-linking design, D1061), for the next governed upgrade made for another reason.
+- An automatic link into a passkey wallet at sign-in stays refused (never, D1059; D1061 refuses it at the issuer,
+  the API and the vault, above); a waiting Google backup of a passkey wallet has no "Cancel this link" of its own (a
+  separate decision, D1059 answer 11, as for every wallet kind). Built: the owner's Cancel and Remove from the
+  passkey's sign-in (D1059 piece 1, below) and a waiting email backup's own Cancel (D864's, D1063, below).
 - Passport Home's export refuses a passkey wallet's backup.
 - **The wallet directory ties the backup to the passkey wallet (accepted, D1047).** A backup's sign-in writes the
   wallet's user, the backup's row and the passkey as the root row (its `sub` in clear), and its answer carries the
@@ -4806,6 +4812,21 @@ providers; a linked member's export on both is e2e-tested, `apps/e2e/tests/linki
   the mailbox's owner made with their own Google account: a denial of service the owner undoes by linking again,
   and no worse than that reader signing in with the email once the link is active. Not built: removal by the email
   after the waiting period (the contract allows `unlink_identity` by the member itself): built by D865, below.
+  The root may be a passkey (D1063, passkey linking piece 2; unreachable in every env): offered only where
+  `passkeyWalletsOpen` holds (the build's passkey switch and SDK 0.8.0 or later), so no page that can't hold a
+  passkey wallet's session is offered a change to one, and elsewhere the popup gets the plain `link_pending` stop,
+  byte for byte; every check above is the same (the commitment's root is the passkey's identity key; the issuer takes
+  that commitment as any other and never reads the root's kind for a cancel), and so is what it adds: a mailbox
+  reader can cancel the owner's waiting backup, which only removes a way in that doesn't work yet; the owner sees it
+  gone and can add it again. Not gated on the app listing `passkey` (D1031). What the holder is told comes from
+  both NEAR providers (security review of PR 394): "Link cancelled" and "already cancelled" only once both show the
+  email gone from the passkey's account (`memberGone`, read again while it may have landed); the API's 200 alone, one
+  provider's "own", a disagreement or a provider down is "We couldn't check the link" (`unchecked`), so a lying
+  provider or API can't tell the holder a link is gone while it still waits. A Google or email root keeps D864's
+  reads unchanged. Tests:
+  `packages/web/test/vault/passkey-link-waiting.test.ts` (the gate, every wrong proof, a link that moved on, D865
+  after `now_active`), `apps/email-issuer/test/passkey-link-cancel.test.ts`,
+  `apps/e2e/tests/passkey-link-waiting.spec.ts`.
 - **An active member removes itself** (D865): asked only after a sign-in the vault verified opens another identity's
   wallet as a member, and before anything opens it. The unlink is computed for that member only (fresh
   `get_identity`, fresh salt, the account's epoch, action "unlink"); the proof is a fresh sign-in of that same method

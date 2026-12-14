@@ -320,3 +320,26 @@ describe('the passkey switch in the build (passkey-spec.md piece 6, P5-a)', () =
     expect((await generated([on]))['sandbox-dev']?.passkey).toEqual({ rpId });
   });
 });
+
+describe('the reject-first switch in the build (D1049, simpler approvals piece 3)', () => {
+  // sandbox-dev's own constants with the block added (its name kept: its reviewed NEAR contracts are recorded by name).
+  const on = manifest({ approvalWindow: { rejectMainOnRed: true } });
+  const explicitOff = manifest({ approvalWindow: { rejectMainOnRed: false } });
+
+  it('off: no `rejectMainOnRed` in any env’s page constants (sandbox-dev and every manifest in envs/)', async () => {
+    expect(hanaEnv(sandbox)).not.toHaveProperty('rejectMainOnRed');
+    for (const m of loadManifests()) expect(hanaEnv(m) ?? {}, m.name).not.toHaveProperty('rejectMainOnRed');
+    expect(JSON.stringify(await generated(loadManifests()))).not.toContain('rejectMainOnRed');
+  });
+
+  it('explicitly off (false): the same constants as without the block', () => {
+    expect(hanaEnv(explicitOff)).toEqual(hanaEnv(sandbox));
+  });
+
+  it('on: `rejectMainOnRed: true`; every other constant as without it', async () => {
+    expect(hanaEnv(on)?.rejectMainOnRed).toBe(true);
+    const { rejectMainOnRed: _r, ...rest } = hanaEnv(on)!;
+    expect(rest).toEqual(hanaEnv(sandbox));
+    expect((await generated([on]))['sandbox-dev']?.rejectMainOnRed).toBe(true);
+  });
+});

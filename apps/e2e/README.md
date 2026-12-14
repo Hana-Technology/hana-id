@@ -901,7 +901,8 @@ narrow sizes:
 
     HANA_SHOTS_DIR=<dir> corepack pnpm exec playwright test --project=chromium tests/passkey-window.spec.ts
 
-The whole stack with a passkey (the vault page, the mocked `/v1/login`, the mocked contract) needs SDK 0.8.0 (6-3).
+The whole stack with a passkey (the vault page, the mocked `/v1/login`, the mocked contract) needs SDK 0.8.0 (6-3), the
+stack's own SDK from the 0.8.0 release commit on (D1050); no spec drives it end to end yet.
 
 ## The EVM transaction preview switched on: `local-e2e-preview` (D976 phase 2)
 
@@ -925,6 +926,24 @@ the Approve guard restarting when the card lands, the 8 s limit and Approve's re
 40 s in all, Chromium only for the switched-on part). With `HANA_SHOTS_DIR=<dir>` it saves every state at the
 popup's size: `HANA_SHOTS_DIR=<dir> corepack pnpm exec playwright test --project=chromium
 tests/approval-preview.spec.ts`.
+
+## "Reject" first on red windows switched on: `local-e2e-reject-first` (D1049)
+
+The switch (`approvalWindow.rejectMainOnRed`) is off in every env, and the e2e env keeps it off, so every other spec
+sees today's buttons. A fifth env, `local-e2e-reject-first` (`REJECT_FIRST_ENV` in `src/stack.ts`), is the e2e env with
+only that switch on: only its auth pages are built (`pages/local-e2e-reject-first/auth`) and served on a port of their
+own (`PORTS.rejectFirstAuth`, base + 24) as if at the e2e auth origin. A spec that wants them calls
+`routeRejectFirst(context)` (`src/browser-routes.ts`), which sends that origin's requests there in its own browser
+context; the partner page, the SDK, the vault and the API are the e2e env's, so the whole flow runs as usual.
+
+`tests/approvals-reject-first.spec.ts` (never retried, D985) checks a red window ("Reject" filled, "Approve anyway"
+outlined, the red reason in its description, Enter and Escape never approving, the guarded click signing), Reject's
+4001, a plain window as before and a red one after it in the same window with both buttons in their places, the row at
+320 px and at twice the text size, a red NEAR and Stellar window, the automatic-approvals window's "Don’t allow" and
+"Allow anyway", and the switch off. With `HANA_SHOTS_DIR` set, `tests/approvals-reject-first-shots.spec.ts` saves each
+changed window at 420 and 320 px:
+
+    HANA_SHOTS_DIR=<dir> corepack pnpm exec playwright test --project=chromium tests/approvals-reject-first-shots.spec.ts
 
 ## Browser differences the suite accounts for
 

@@ -2666,7 +2666,7 @@ any user or partner:** every switch below is off, and with any one off every ans
 ### The vault's passkey sign-in (passkey-spec.md piece 6, PR 6-1, D1033; built, unreachable in every env)
 
 What the vault does with a passkey's answer (`packages/web/src/vault/passkey.ts`, `login.ts` `passkeyLogin`). **No
-user or partner reaches it:** no manifest has the switch, and no released SDK is 0.8.0 (6-3). The window's side is
+user or partner reaches it:** no manifest has the switch (SDK 0.8.0, which a passkey needs, is prepared on `release/sdk-0.8.0`, D1050). The window's side is
 the next section (piece 6-2). The vault never calls WebAuthn.
 
 - **The gate** (`passkeyOffered`): the env's build has `HanaEnv.passkey` whose `rpId` is the auth origin's exact host,
@@ -2737,7 +2737,7 @@ verifier in `harness.ts`), `packages/core/test/passkey-relay.test.ts`, the windo
 `packages/web/src/auth/passkey-page.ts` (screens, relay, notices), `passkey-device.ts` (the WebAuthn options, the
 challenges, the answer's form, what a refusal means), `passkey-store.ts` (the saved passkeys), wired into
 `login-page.ts`. Every line is the Tech Lead's choice (D1027, `passkey-spec.md` 6.13: W1 to W11, W20 to W23, W25,
-W26 and the reused lines). **No user reaches it** while no manifest has the `passkey` block and no SDK is 0.8.0.
+W26 and the reused lines). **No user reaches it** while no manifest has the `passkey` block (it also needs SDK 0.8.0, prepared on `release/sdk-0.8.0`, D1050).
 
 - **The chooser** gains **Continue with a passkey** (W1, last, the key icon) only behind two locks: the vault's
   auth-params offer `passkey` (6-1's gate) and this build's `HanaEnv.passkey.rpId` is the auth origin's host. Not in
@@ -2800,7 +2800,7 @@ each answer checked by the vault's own `checkPasskeyAnswer`).
 ### A backup opens the passkey wallet (passkey-spec.md "Linking and recovery", D1045; built, unreachable in every env)
 
 A Google or email sign-in that is an active member of a wallet made with a passkey (its backup) opens that wallet.
-**No user reaches it** while no manifest has the `passkey` block and no SDK is 0.8.0. The contract and the API are
+**No user reaches it** while no manifest has the `passkey` block (it also needs SDK 0.8.0, prepared on `release/sdk-0.8.0`, D1050). The contract and the API are
 unchanged: the contract already gives such a session the root's path (`sessions.rs` `settle`), and `/v1/login`
 relays the backup's token as any member's.
 
@@ -2845,7 +2845,7 @@ relays the backup's token as any member's.
 
 The vault drives it (`packages/web/src/vault/login.ts`, `BackupAfterword`); the window shows it (`/login/email`'s
 follow-up mode, `email-page.ts`; the offer's policy in `backup-offer.ts`). Words: W11 to W19, W34, W35 (D1027) and
-D881's reused lines. **No user reaches it** while no manifest has the `passkey` block and no SDK is 0.8.0.
+D881's reused lines. **No user reaches it** while no manifest has the `passkey` block (it also needs SDK 0.8.0, prepared on `release/sdk-0.8.0`, D1050).
 
 - **When the vault offers it**: a passkey sign-in with an ordinary proof (never the sign-up's registering run), to a
   wallet already opened (`get_identity`'s `opened`), whose account has no member, active or waiting, and no removal
@@ -3221,6 +3221,37 @@ recording fetch: only the two providers, no credentials, referrer or cache, noth
 `apps/api/scripts/test/pages-wrangler.test.ts` (both policies, header and meta equal), and the Playwright spec
 `apps/e2e/tests/approval-preview.spec.ts` (the e2e stack's `local-e2e-preview` env, providers answered by the
 browser context's routes with core's scripted node).
+
+### "Reject" first on red windows (simpler approvals piece 3, D1049; built, switched off in every env)
+
+**The switch** is the manifest's `approvalWindow.rejectMainOnRed` (`envs/README.md`; `packages/env/src/schema.ts`), a
+boolean, absent by default. No manifest has it, so it is off everywhere until piece 6; `docs/operations.md` "Reject
+first on red windows" says how to turn it on. `gen-envs` writes `rejectMainOnRed: true` into the pages' env only when
+it is `true` (false and absent give the same build). No CSP, Worker var, API or vault change.
+
+**With it on**, the approval window (`packages/web/src/auth/approve-page.ts`) and the automatic-approvals window:
+
+- ask the renderer to mark its view (`markRed`): `renderApproval` and `renderPolicy` put `data-red="true"` or
+  `"false"` on the view's root (true when the view shows any red line: a red box, a danger line or label, the
+  consent's "can send to anyone" or look-alike line) and `id="red-reason"` on the red box's bold first sentence (the
+  consent's first red line);
+- build the decision row as before ("Reject" outlined, then "Approve" filled; the consent's "Don’t allow" and
+  "Allow") with `data-action` on each button and `data-form="plain"` on the row, and then turn it red unless the view
+  says `data-red="false"`: "Reject" filled (`jp-btn-primary`), the approving button outlined (`jp-btn-secondary`) and
+  reading "Approve anyway" ("Allow anyway"), `data-form="red"`, its `aria-describedby` "red-reason guard-hint". The
+  hook classes `primary` and `secondary` keep naming the roles, so the guard and every test find the same buttons;
+- fail closed: no view, a view that threw, a request the window can't read and a refusal (Reject alone) take the red
+  form; a fault while turning the row is caught with the rest of the screen's building and shows the refusal;
+- with the EVM preview on: a red line a test run adds later (the preview's `danger()`) turns the row in place, once,
+  before the guard restarts for the new content; a later re-check never turns it back. A preview that throws counts
+  as red.
+
+The words are `DECIDE_TEXT` (frozen); nothing else in the window changes, nor the guard, its hint (which names the
+button by its words), the answers or the queue. With the switch off the window's HTML is byte for byte as before: a
+test compares it, for every kind of request and the automatic-approvals window, with golden HTML written from the code
+before piece 3 (`packages/web/test/auth/reject-first-golden.json`). Tests: `packages/web/test/auth/reject-first.test.ts`, the
+marks in `approval-glance.test.ts`, `packages/web/test/gen-envs.test.ts`, `packages/env/src/approval-window.test.ts`,
+and `apps/e2e/tests/approvals-reject-first.spec.ts` (the e2e env `local-e2e-reject-first`, `apps/e2e/README.md`).
 
 ### Instant sign-in: the API's part (D982 piece 3; migration 0040; live on sandbox-dev since 2026-12-09, behind its switch)
 

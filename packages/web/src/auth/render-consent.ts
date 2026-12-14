@@ -25,6 +25,7 @@ import { BRAND } from '@hana-id/brand';
 import { appAtStart, appInLine, appTitle } from './app-name.ts';
 import { type Child, type Dom, originText, row, rows, withoutEmptyLists } from './dom.ts';
 import { formatUnits } from './format-units.ts';
+import { RED_REASON_ID } from './render-approval.ts';
 import { alert } from './ui.ts';
 
 const mono = (d: Dom, text: string) => d.h('code', { class: 'mono' }, text);
@@ -141,6 +142,13 @@ export interface ConsentView {
   readonly expiresAtMs: number;
   /** Now, for "about … from now". */
   readonly nowMs: number;
+  /**
+   * D1049 (simpler approvals, piece 3; only with the build's switch on): say on the view whether it has a red line
+   * (`data-red="true" | "false"`: a rule that can send to anyone, or programs named like ones Journear checked), and
+   * give the first red line the id `RED_REASON_ID` (render-approval.ts), which the page names in "Allow anyway"'s
+   * `aria-describedby` (these lines have no bold lead: the whole line describes it). Absent: the view is as before.
+   */
+  readonly markRed?: true;
 }
 
 /**
@@ -156,6 +164,9 @@ export const lingeringSignaturesNote = (appName: string): string =>
  */
 export function renderConsent(d: Dom, view: ConsentView): HTMLElement {
   const { policy, appName, parentOrigin } = view;
+  // The window's two red lines (D1049: with the build's switch on, the buttons follow them).
+  const anyLine = hasAny(policy);
+  const imitation = hasImitation(policy);
   const parts: Child[] = [
     d.h('h1', {}, 'Allow automatic approvals?'),
     d.h('p', {}, d.h('strong', {}, appTitle(appName)), ' at ', originText(d, parentOrigin), ` wants ${BRAND.company} to approve some requests without asking you each time.`),
@@ -166,9 +177,9 @@ export function renderConsent(d: Dom, view: ConsentView): HTMLElement {
       { class: 'warn' },
       `${BRAND.product} will approve requests that match the rules below without asking you. Anything else still asks you. You can stop this at any time from any ${BRAND.product} window.`,
     ),
-    hasAny(policy) ? alert(d, 'danger', { class: 'danger' }, 'Some actions below can send your money or tokens to anyone. Allow this only if you trust this app completely.') : null,
-    hasImitation(policy)
-      ? alert(d, 'danger', { class: 'danger' }, `${appAtStart(appName)} gave some programs below names that look like ones ${BRAND.company} checked, but they are different programs. It may be a scam. Don’t allow this unless you know why.`)
+    anyLine ? alert(d, 'danger', { class: 'danger', ...(view.markRed ? { attrs: { id: RED_REASON_ID } } : {}) }, 'Some actions below can send your money or tokens to anyone. Allow this only if you trust this app completely.') : null,
+    imitation
+      ? alert(d, 'danger', { class: 'danger', ...(view.markRed && !anyLine ? { attrs: { id: RED_REASON_ID } } : {}) }, `${appAtStart(appName)} gave some programs below names that look like ones ${BRAND.company} checked, but they are different programs. It may be a scam. Don’t allow this unless you know why.`)
       : null,
   ];
 
@@ -237,5 +248,5 @@ export function renderConsent(d: Dom, view: ConsentView): HTMLElement {
     ]),
     alert(d, 'info', { class: 'note lingering' }, lingeringSignaturesNote(appName)),
   );
-  return withoutEmptyLists(d.h('div', { class: 'consent' }, ...parts));
+  return withoutEmptyLists(d.h('div', { class: 'consent', ...(view.markRed ? { attrs: { 'data-red': String(anyLine || imitation) } } : {}) }, ...parts));
 }

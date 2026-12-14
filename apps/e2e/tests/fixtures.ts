@@ -505,9 +505,10 @@ export async function waitPersisted(page: Page, evm: string): Promise<void> {
 
 /**
  * Approve, as a user does: wait past the guard's 1 s marks (render and focus), move the pointer inside the window,
- * then click. The guard also requires the click's own pointerdown to come after the arming move.
+ * then click. `label`: the approving button's words ("Approve anyway" and "Allow anyway" on a red window with "Reject"
+ * first switched on, D1049). The guard also requires the click's own pointerdown to come after the arming move.
  */
-export async function approve(popup: Page, label: 'Approve' | 'Allow' = 'Approve'): Promise<void> {
+export async function approve(popup: Page, label: 'Approve' | 'Allow' | 'Approve anyway' | 'Allow anyway' = 'Approve'): Promise<void> {
   const button = popup.getByRole('button', { name: label, exact: true });
   await expect(button).toBeVisible();
   await popup.waitForTimeout(1_100);

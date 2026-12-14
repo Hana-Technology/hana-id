@@ -1310,29 +1310,38 @@ describe('Home signed in with a passkey (piece 6-6)', () => {
     expect(document.querySelector('[id^="home-passkey-keep"]')).toBeNull();
   });
 
-  it('the passkey as the viewer is never sent to the sign-in window to remove or cancel (the window offers a passkey sign-in neither, vault/login.ts accountBanners): no such line, no “sign out first”; a waiting sign-in keeps its warning alone', async () => {
+  it('D1059: the passkey as the viewer is sent to the sign-in window to remove or cancel, as the wallet’s Google or email sign-in is (the window now offers a passkey sign-in both, vault/login.ts accountBanners), with “sign out first”', async () => {
     const recent: Member[] = [{ who: E, effectiveAtMs: T0 - DAY, active: true, auto: false }];
     const waitingG: Member[] = [...one, { who: G, effectiveAtMs: T0 + DAY, active: false, auto: false }];
-    for (const members of [one, recent, waitingG]) {
+    const expected: [Member[], string[]][] = [
+      [one, [SIGN_IN_TEXT.removeAtSignIn]],
+      [recent, [SIGN_IN_TEXT.removeAtSignIn]],
+      [waitingG, [SIGN_IN_TEXT.removeAtSignIn, SIGN_IN_TEXT.cancelAtSignIn]],
+    ];
+    for (const [members, lines] of expected) {
       resetDom();
       const h = start(wallet(undefined, members), asPasskey, { keep: keepDeps() });
       await shown(h);
       const text = pageText();
-      for (const t of [SIGN_IN_TEXT.removeAtSignIn, SIGN_IN_TEXT.removeAtSignInOnceNotOffered, SIGN_IN_TEXT.cancelAtSignIn, SIGN_IN_TEXT.signOutFirst]) expect(text).not.toContain(t);
-      expect(document.getElementById('home-sign-ins-sign-out-first')).toBeNull();
+      for (const t of [...lines, SIGN_IN_TEXT.signOutFirst]) expect(text).toContain(t);
+      expect(document.getElementById('home-sign-ins-sign-out-first')).not.toBeNull();
     }
-    expect(pageText()).toContain(SIGN_IN_TEXT.cancelOwnNoneMoney);
-    // The model's pointers, directly.
+    // The model's pointers, directly: the same as for a Google or email wallet's own sign-in.
     const c = wallet(undefined, waitingG);
     const m = signInModel(S, K, parseIdentityView(v(c).identity), parseAccountView(v(c).account));
     if (m.state !== 'list') throw new Error('no list');
     const rowOf = (who: { provider: string; sub: string }) => m.rows.find((r) => r.key === key(who))!;
-    expect(pointerFor(m.viewer, rowOf(G), T0)).toEqual({ kind: 'cancel_own_warn' });
-    expect(pointerFor(m.viewer, rowOf(E), T0)).toBeNull();
-    // The same wallet seen by its email sign-in is unchanged: the root's lines are the passkey's own business.
+    expect(pointerFor(m.viewer, rowOf(G), T0)).toEqual({ kind: 'cancel_at_sign_in' });
+    expect(pointerFor(m.viewer, rowOf(E), T0)).toEqual({ kind: 'remove_at_sign_in' });
+    expect(pointerFor(m.viewer, rowOf(E), T0 + 8 * DAY)).toEqual({ kind: 'remove_at_sign_in_once' });
+    // The same wallet seen by its email sign-in is unchanged.
     const byEmail = signInModel(S, E, parseIdentityView(views(c, S, E).identity), parseAccountView(views(c, S, E).account));
     if (byEmail.state !== 'list') throw new Error('no list');
     expect(pointerFor(byEmail.viewer, byEmail.rows.find((r) => r.key === key(G))!, T0)).toEqual({ kind: 'cancel_at_sign_in' });
+    // A passkey whose removal is in force sees no list at all (below); one whose removal waits still has the root's power.
+    const w = signInModel(S, K, parseIdentityView(v(wallet(waiting, waitingG)).identity), parseAccountView(v(wallet(waiting, waitingG)).account));
+    if (w.state !== 'list') throw new Error('no list');
+    expect(pointerFor(w.viewer, w.rows.find((r) => r.key === key(G))!, T0)).toEqual({ kind: 'cancel_at_sign_in' });
   });
 
   it('on the page: a removed passkey sees “Passkey removed on …” and the “move your money” warning, and no sign-in', async () => {

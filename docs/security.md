@@ -4407,10 +4407,25 @@ handshake removes the frame and closes its port, as `destroy()` does.
   wants to approve still can, with the same one click; it changes which button looks like the way on, not what
   either does (`packages/web/src/auth/approve-page.ts` `buttons`, `decideForm`; tests
   `packages/web/test/auth/reject-first.test.ts`, `apps/e2e/tests/approvals-reject-first.spec.ts`).
+- The line for queued requests (simpler approvals piece 7, D1053; built, switched off in every env by the manifest's
+  `approvalWindow.queueLine`). Switched on, a request window with more waiting says "{n} more after this." as the
+  last row of the "who is asking" box, and every request after the first in the window starts with "New request."
+  (its job: a person who thinks a tap didn't work can't take the next request for the same one). It is built with
+  the window from the two numbers the request already carries and never changes after the first frame (no live count,
+  no vault message), so nothing moves before or after the guard lets go; it is outside the request's view (the view's
+  HTML, its red mark and the buttons are the same with it on or off, tested for every kind), in neutral colour, far
+  from the warnings and the buttons, with no control in it. It adds no button, key or shortcut, no "approve all" and
+  no progress, and leaves the guard, its hint, the digest and the answers as they are. The screen between two
+  requests says "Loading the request…" in place of "Go back to {App}." (untrue while another request is about to
+  appear). What it can't say: what an app will ask later (the vault knows only what is already waiting); a flooding
+  app is shown ("99 more after this.") but not stopped: the way out is still closing the window or signing out
+  (`approve-page.ts` `requestHeader`, `queueLineParts`; tests `packages/web/test/auth/queue-line.test.ts`,
+  `apps/e2e/tests/approvals-queue-line.spec.ts`).
 - The vault's approval queue holds at most 100 requests (`4100 too_many_pending`), and refuses at once
   (`4100 invalid_request`) a request whose popup message the popup's own validator would drop, so nothing waits out
   the 5 min timeout unseen (`packages/web/src/vault/approvals.ts`). A popup that gets a new request while one is
-  unanswered rejects the old one first.
+  unanswered rejects the old one first. Each request's "2 of 3" (`position`, `queued`) is fixed when the vault sends
+  it; with the queue-line switch on the window also says how many were waiting then (above).
 - Session end: every use (sign, before and after approval and inside the auto-sign lock, status, accounts, export
   start and the export window's hello, share actions, revoke-all) checks `expiresAtMs` against the server-corrected
   clock and ends the session there, so a timer delayed by a throttled tab or a sleeping device never keeps PRK

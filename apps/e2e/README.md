@@ -945,6 +945,24 @@ changed window at 420 and 320 px:
 
     HANA_SHOTS_DIR=<dir> corepack pnpm exec playwright test --project=chromium tests/approvals-reject-first-shots.spec.ts
 
+## The line for queued requests switched on: `local-e2e-queue-line` (D1053)
+
+The switch (`approvalWindow.queueLine`) is off in every env, and the e2e env keeps it off. A sixth env,
+`local-e2e-queue-line` (`QUEUE_LINE_ENV` in `src/stack.ts`), is the reject-first env with `queueLine` on too, so the
+line is tested beside the red form: only its auth pages are built (`pages/local-e2e-queue-line/auth`) and served on a
+port of their own (`PORTS.queueLineAuth`, base + 25, also in `scripts/verify.mjs`'s port list) as if at the e2e auth
+origin. A spec that wants them calls `routeQueueLine(context)` (`src/browser-routes.ts`), as `routeRejectFirst`.
+
+`tests/approvals-queue-line.spec.ts` (never retried, D985) sends three requests in one go (a coin send, a no-limit
+permission, a coin send) and checks "2 more after this." on the first window, "New request. 1 more after this." on the
+red second one (whose approving button's box and header don't move when the guard lets go), "New request." on the
+third, the partner's result, `4001` and result in that order, and the screens between ("Loading the request…", never
+"Go back to"); then two requests one after the other (no line on the first, "2 of 2" and "New request." on the
+second), and the switch off. With `HANA_SHOTS_DIR` set, `tests/approvals-queue-line-shots.spec.ts` saves those windows
+and the screens between at 420 and 320 px:
+
+    HANA_SHOTS_DIR=<dir> corepack pnpm exec playwright test --project=chromium tests/approvals-queue-line-shots.spec.ts
+
 ## Browser differences the suite accounts for
 
 - Playwright's browsers never block popups. Where the spec needs the blocked-popup path (Safari after an `await`: the

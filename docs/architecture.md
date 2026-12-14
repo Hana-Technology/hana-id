@@ -1043,7 +1043,8 @@ other request of a test app, one the window can't read and the error screen; "�
 real-money demo" with the demo on; Passport Home's app rows use the same word, `home-page.ts` `TEST_APP_WORD`, read
 "Sandbox: test app" in a row's name; an app's name can't hold the badge's words: console-core
 `test-app-words.ts`, refused at save time and shown as "Unnamed app"); a "2 of 3" pill read "Request 2 of 3" when more are
-waiting; on every request window, the error screen too; the consent window keeps its "From {App}" box and its test-app
+waiting (with the queue-line switch on, D1053, a last row under it: "2 more after this." / "New request.", the section
+"The line for queued requests"); on every request window, the error screen too; the consent window keeps its "From {App}" box and its test-app
 note in view), then, **since the Tech Lead's decision of 2026-12-09 (D976, "go with option 2")**, one compact block of
 the rows "Your account" (the page's `accountValue`: the short account and its chain family) and "Network"
 (`dl.jp-kv.facts.account-facts`, first in `.request`, rows 2 px apart, no rule above (the header's box is its edge),
@@ -3252,6 +3253,39 @@ test compares it, for every kind of request and the automatic-approvals window, 
 before piece 3 (`packages/web/test/auth/reject-first-golden.json`). Tests: `packages/web/test/auth/reject-first.test.ts`, the
 marks in `approval-glance.test.ts`, `packages/web/test/gen-envs.test.ts`, `packages/env/src/approval-window.test.ts`,
 and `apps/e2e/tests/approvals-reject-first.spec.ts` (the e2e env `local-e2e-reject-first`, `apps/e2e/README.md`).
+
+### The line for queued requests (simpler approvals piece 7, D1053; built, switched off in every env)
+
+**The switch** is the manifest's `approvalWindow.queueLine` (`envs/README.md`; `packages/env/src/schema.ts`: both of
+`approvalWindow`'s keys are optional now, the block strict and holding at least one), a boolean, absent by default and
+independent of `rejectMainOnRed` and of piece 6. No manifest has it; `docs/operations.md` "The line for queued
+requests" says how to turn it on. `gen-envs` writes `queueLine: true` into the pages' env only when it is `true`. No
+CSP, Worker var, API, vault, protocol or SDK change.
+
+**With it on**, a request window (`approve-page.ts` `requestHeader`, `queueLineParts`, `QUEUE_LINE_TEXT`, frozen):
+
+- reads the two numbers every request already carries (`position`, `queued`: set by the vault when it sends that
+  request, never updated, the same the "2 of 3" pill shows) and, when either is above 1, adds `p.queue-line` as the
+  header's last child: "**New request.**" (a `strong`) when `position` > 1, then "{n} more after this." when
+  `queued − position` ≥ 1 (n from 1 to 999). "1 of 1" has no line. The words are the Tech Lead's (2026-12-14);
+- builds it with the rest of the screen, inside the same `try` (a fault there shows the refusal, never the previous
+  screen), and never writes to it afterwards: no timer, no vault message, no live count. So the header's height is
+  set in the first frame and nothing under it moves while the guard holds or after it lets go;
+- places it in Journear's box, full width under a hairline (`approval.css` `header.app.app-head > p.queue-line`, grid
+  row 4), in the page's normal text colour: no colour of its own, no icon, no motion, no button, link, focus, role or
+  live region. It is outside the request's view, so the view's HTML, its `data-red` mark (piece 3's form) and the
+  buttons are the same with it on or off;
+- on the screen after an answer, when the request was drawn with more waiting (`queued > position`), says the
+  window's loading line "Loading the request…" in place of "Go back to {App}." and "If it needs another approval,
+  it'll appear here." (after Reject: under "Nothing was sent or approved."). The countdown and Close now stay, so if
+  the waiting requests ended meanwhile the window still closes after 15 s.
+
+The automatic-approvals window (and its answered screens) gets nothing (piece 5's). With the switch off the window's
+HTML and both answered screens are byte for byte as before: a test compares them, for every kind of request at four
+places in a queue, with golden HTML written from the code before piece 7 (`packages/web/test/auth/queue-line-golden.json`).
+Tests: `packages/web/test/auth/queue-line.test.ts`, `packages/web/test/gen-envs.test.ts`,
+`packages/env/src/approval-window.test.ts`, and `apps/e2e/tests/approvals-queue-line.spec.ts` (the e2e env
+`local-e2e-queue-line`, `apps/e2e/README.md`).
 
 ### Instant sign-in: the API's part (D982 piece 3; migration 0040; live on sandbox-dev since 2026-12-09, behind its switch)
 

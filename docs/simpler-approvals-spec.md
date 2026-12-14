@@ -1,4 +1,4 @@
-# Simpler approvals spec (design of 2026-12-10; decided by the Tech Lead the same day; built piece by piece; pieces 1 and 2 live on sandbox-dev since 2026-12-10; piece 3 built, switched off in every env)
+# Simpler approvals spec (design of 2026-12-10; decided by the Tech Lead the same day; built piece by piece; pieces 1 and 2 live on sandbox-dev since 2026-12-10; pieces 3 and 7 built, switched off in every env)
 
 Last verified: one note per branch in `docs/verified/`; `pnpm docs:verified <file>` prints the newest.
 
@@ -613,3 +613,26 @@ partner's `4001` on Reject are unchanged; Enter and Escape never approve; the ap
 the red reason. No other wording is new. With the switch off the window is byte for byte as before. Screenshots of
 every changed window (420 and 320 px, switch on) were taken for the review; `apps/e2e/tests/approvals-reject-first-shots.spec.ts`
 makes them again.
+
+## Piece 7 as built: the line for queued requests (D1053; built, switched off in every env)
+
+Branch `feat/approvals-queue-line` (2026-12-14), from the design of that day; the Tech Lead approved its eleven
+recommendations as listed (D1053). Reference: `architecture.md` "The line for queued requests", `security.md` (the
+Approve guard's list), `operations.md` "The line for queued requests". The switch (`approvalWindow.queueLine`) is off
+in every env and doesn't wait on piece 6.
+
+| Where | Shown (switch on) | Today (switch off) |
+|---|---|---|
+| A request window with more waiting after it (`queued − position` ≥ 1), last row of the "who is asking" box | "{n} more after this." | the "2 of 3" pill only |
+| Every request after the first in the same window (`position` ≥ 2), at the line's start | "**New request.**" | the pill only |
+| Together | "**New request.** 1 more after this."; the last of a queue: "**New request.**" | |
+| The screen after Approve, when more were waiting when it was drawn | "Approved" / "Loading the request…" | "Go back to {App}." / "If it needs another approval, it'll appear here." |
+| The screen after Reject, the same | "Rejected" / "Nothing was sent or approved." / "Loading the request…" | without the last line |
+
+Unchanged: the pill and its "Request 2 of 3"; every title, warning, button and hint; a lone request's window; the
+last answered screen of a queue; the automatic-approvals window and its answered screens (piece 5's). The count is the
+vault's, fixed when the window is drawn, never live. Nothing in the vault, the messages, the queue, the guard, the
+buttons or what is signed changed; no "Reject all" (a follow-up with its own design and security review) and no
+caution for many waiting requests. With the switch off the window is byte for byte as before (golden HTML). The
+screenshots (420 and 320 px, switch on with piece 3's on too) were taken for the review;
+`apps/e2e/tests/approvals-queue-line-shots.spec.ts` makes them again.

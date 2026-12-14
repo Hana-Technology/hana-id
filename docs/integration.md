@@ -1426,7 +1426,9 @@ EIP-2612, DAI and Permit2 signatures), collectible transfers and `setApprovalFor
 path payments, Soroban token transfers and approvals, several steps when each is one of these, and sponsored calls)
 with the recipient, spender or program written out whole; then the user's account, the network and the most the
 network fee can be as rows (since 2026-12-07). The window's header shows your app's logo (or its first letter in a
-tile), its name and website, and "2 of 3" when more requests are waiting. An address or key in a
+tile), its name and website, and "2 of 3" when more requests are waiting (in an env with the queue line on, D1053,
+also "2 more after this." and, from the second request in the window on, "New request."; the count is what was
+waiting when that request was shown, so requests you send one after the other show no line on the first). An address or key in a
 sentence is shortened (`0x3333…3333`) and written out whole once, in its own labelled row right under it (two that
 look alike are numbered "account 1", "account 2"). Every warning is
 always in view, the red ones right under that sentence: changes to who controls the account, raw signing, and any request that lets someone spend the

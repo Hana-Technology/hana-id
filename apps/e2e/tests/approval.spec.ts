@@ -9,6 +9,7 @@ import {
   type App,
   VAULT_FRAME,
   approve,
+  vaultFrame,
   KEEP_OPEN_MS,
   clickClosing,
   clickAction,
@@ -498,6 +499,49 @@ test.describe('a request that ends while its window shows it', () => {
     expect((await errorOf(page, 'x')).code).toBe(4001);
     await shots(popup, 'not-approved-late', browserName);
     expect(headings).not.toContain('Approved');
+  });
+
+  test('the vault silent past 3 s (its results held, as in a suspended tab), then it signs: "Still checking. See {App}.", then "Approved"; never "Nothing was sent" (D1055)', async ({ page, context, browserName }) => {
+    // Firefox refuses a cross-origin window as a synthetic MessageEvent's source, so the held result can't be let
+    // through there; the behaviour is the page's own (unit and joined tests), the hold is only this harness's.
+    test.skip(browserName === 'firefox', 'a synthetic MessageEvent cannot carry a cross-origin source in Firefox');
+    const headings = await recordHeadings(context);
+    // Test-only: the vault frame holds the approval window's results until the test lets them through.
+    await context.addInitScript(
+      ([vaultOrigin]) => {
+        if (location.origin !== vaultOrigin) return;
+        const held: MessageEvent[] = [];
+        let holding = true;
+        window.addEventListener(
+          'message',
+          (e) => {
+            const t = (e.data as { t?: unknown } | null)?.t;
+            if (holding && (t === 'hana:approve-result' || t === 'hana:consent-result') && e.isTrusted) {
+              e.stopImmediatePropagation();
+              held.push(e);
+            }
+          },
+          true,
+        );
+        (window as any).__e2eRelease = () => {
+          holding = false;
+          for (const e of held.splice(0)) window.dispatchEvent(new MessageEvent('message', { data: e.data, origin: e.origin, source: e.source }));
+        };
+      },
+      [VAULT_ORIGIN] as const,
+    );
+    await loggedIn(page);
+    await runAction(page, 'x', 'personalSign', 'hello');
+    const popup = await clickLauncher(page, 'Review in Journear Passport');
+    await approve(popup);
+    await expect(popup.getByRole('heading', { name: 'Still checking', exact: true })).toBeVisible({ timeout: 10_000 });
+    await expect(popup.getByText('See E2E Partner.', { exact: true })).toBeVisible();
+    expect(await peek(page, 'x')).toMatchObject({ state: 'pending' });
+    await shots(popup, 'still-checking', browserName);
+    await vaultFrame(page).evaluate(() => (window as any).__e2eRelease());
+    await expect(popup.getByRole('heading', { name: 'Approved', exact: true })).toBeVisible();
+    await okValue(page, 'x');
+    expect(headings).not.toContain('Not approved');
   });
 
   test('Approve with the vault there: "Approved" once the vault confirms it (D1054)', async ({ page, context }) => {

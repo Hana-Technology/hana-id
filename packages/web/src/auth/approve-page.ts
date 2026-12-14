@@ -5,7 +5,8 @@
 // 15 s for a follow-up request, then says bye and closes; meanwhile it says what the answer did, counting down the time
 // left, with Close now (D471). D1054: it says "Approved" / "Allowed" only on the vault's word (hana:approve-answered
 // `approved`, from a vault that said it gives one, hana:approve-confirms); otherwise (the request ended, the partner
-// page or the vault gone, no word within ANSWER_WAIT_MS) "Not approved" (NOT_APPROVED_TEXT). An older vault, which
+// page or the vault verifiably gone) "Not approved" (NOT_APPROVED_TEXT); D1055: a vault merely silent past
+// ANSWER_WAIT_MS gets "Still checking" (STILL_CHECKING_TEXT) and the wait goes on. An older vault, which
 // never says so, gets the answered screen as before. The vault closes the window (hana:approve-close) when a request
 // on show reaches its 5 min with nothing after it.
 //
@@ -107,14 +108,21 @@ function browserClipboard(): ApproveClipboard | null {
 
 export const KEEP_OPEN_MS = 15_000;
 /**
- * D1054: how long the window waits for the vault's word on an Approve or Allow (hana:approve-answered) from a vault
- * that said it gives one (hana:approve-confirms). The vault answers at once; past this the answer counts as not taken.
+ * D1054, D1055: how long the window shows nothing new while it waits for the vault's word on an Approve or Allow
+ * (hana:approve-answered) from a vault that said it gives one (hana:approve-confirms). Past this it says it is still
+ * checking (STILL_CHECKING_TEXT) and keeps waiting: silence is never taken as "not approved", since a vault whose
+ * tab was suspended can still take the answer and sign when it wakes.
  */
 export const ANSWER_WAIT_MS = 3_000;
 /**
- * D1054 (the Tech Lead's wording of 2026-12-14): what the window says when an Approve or Allow was not taken (the
- * request ended, the partner page or the vault is gone, or no word from the vault). The same for every request and
- * the consent screen.
+ * D1055 (the Tech Lead's wording of 2026-12-14): what the window says while a confirming vault has not answered yet,
+ * around the app's name ("Still checking. See {App}.").
+ */
+export const STILL_CHECKING_TEXT = Object.freeze({ heading: 'Still checking', line: ['See ', '.'] as const });
+/**
+ * D1054 (the Tech Lead's wording of 2026-12-14): what the window says when an Approve or Allow was not taken: only on
+ * the vault's own `rejected`, or with no vault to take it (the opener closed, its vault frame gone, the post failing;
+ * D1055: never for a vault that is merely silent). The same for every request and the consent screen.
  */
 export const NOT_APPROVED_TEXT = Object.freeze({ heading: 'Not approved', line: 'This request took too long. Nothing was sent or approved.' });
 /** A partner-opened popup that no request reaches within this long says bye and closes (vault approvals.ts LATE_CLOSE_MS). */
@@ -1239,10 +1247,23 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     state = 'answering';
     // The screen stays as it is, its buttons off, for the instant the vault's word takes.
     for (const b of d.doc.querySelectorAll<HTMLButtonElement>('.actions.decide button')) b.disabled = true;
-    awaiting = { c, timer: setTimeout(() => onAnswered(c.msg.id, 'rejected'), ANSWER_WAIT_MS) };
+    // D1055: past ANSWER_WAIT_MS it says it is still checking and goes on waiting; nothing is decided here.
+    awaiting = { c, timer: setTimeout(() => showStillChecking(c), ANSWER_WAIT_MS) };
   }
 
-  /** D1054: the vault's word on the answer awaited (or the wait ran out: `rejected`); other ids are not this window's. */
+  /** D1055: a confirming vault has not answered yet; the wait goes on (only the vault's word or the vault going ends it). */
+  function showStillChecking(c: Current): void {
+    if (awaiting?.c !== c || stopped) return;
+    d.show(
+      d.h(
+        'section',
+        { class: 'panel answered', attrs: { 'aria-busy': 'true' } },
+        d.h('div', { attrs: { role: 'status' } }, d.h('h1', { class: 'outcome' }, STILL_CHECKING_TEXT.heading), d.h('p', {}, STILL_CHECKING_TEXT.line[0], appWords(d, c.msg.appName, APP_IN_LINE), STILL_CHECKING_TEXT.line[1])),
+      ),
+    );
+  }
+
+  /** D1054: the vault's word on the answer awaited; other ids are not this window's. */
   function onAnswered(id: string, outcome: 'approved' | 'rejected'): void {
     const a = awaiting;
     if (!a || a.c.msg.id !== id) return;

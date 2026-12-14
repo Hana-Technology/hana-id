@@ -1166,10 +1166,12 @@ offers Approve for a request that can no longer be signed. "Approved" / "Allowed
 vault answers every result from its popup with `hana:approve-answered {id, outcome}` (`approved` only for an approval
 with the matching digest within the 5 minutes, `rejected` for anything else, a late answer whose timer had not fired
 included) and tells each popup once, after its first request, `hana:approve-confirms`. After Approve or Allow such a
-window keeps the request screen, buttons off, until that word: `approved` draws the answered screen; `rejected`, no
-word within 3 s (`ANSWER_WAIT_MS`), or no vault to take the answer (the opener closed, the partner page's vault frame
-gone, the post failing) draws "Not approved" / "This request took too long. Nothing was sent or approved."
-(`NOT_APPROVED_TEXT`, every request type and the consent window), with the countdown and Close now. A window an older
+window keeps the request screen, buttons off, until that word: `approved` draws the answered screen; `rejected`, or no
+vault to take the answer (the opener closed, the partner page's vault frame gone, the post failing), draws "Not
+approved" / "This request took too long. Nothing was sent or approved." (`NOT_APPROVED_TEXT`, every request type and
+the consent window), with the countdown and Close now. A vault merely silent for 3 s (`ANSWER_WAIT_MS`; a suspended
+partner tab) gets "Still checking" / "See {App}." (`STILL_CHECKING_TEXT`, D1055) and the window goes on waiting with
+no countdown: silence is never taken as "not approved", since that vault can still take the answer and sign. A window an older
 vault never told (a partner tab left open across a deploy) draws the answered screen at once, as before; Reject and
 Don't allow draw theirs at once. At most 100 requests wait; one the popup couldn't show is refused at once. The SDK fills fees
 and nonces and broadcasts through the partner's RPC: `eth_sendTransaction` runs one at a time per chain, broadcasts on

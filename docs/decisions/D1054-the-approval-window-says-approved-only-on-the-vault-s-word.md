@@ -1,5 +1,5 @@
 ### D1054. The approval window says Approved only on the vault's word: Not approved otherwise
-- Date 2026-12-14 · Status: **approved by the Tech Lead 2026-12-14 (the wording and the full fix); built on the branch, not merged, not deployed** · Branch: `fix/expired-request-closes-window`
+- Date 2026-12-14 · Status: **approved by the Tech Lead 2026-12-14 (the wording and the full fix); built on the branch, not merged, not deployed; the 3 s give-up amended the same day by D1055 (silence is "Still checking", never "Not approved")** · Branch: `fix/expired-request-closes-window`
 - **Decision.** The full fix after D1053. The approval window says "Approved" (a consent "Allowed") only after the
   vault confirms it took the answer; otherwise it says, in the Tech Lead's words of 2026-12-14:
   **"Not approved"** (heading) and **"This request took too long. Nothing was sent or approved."**, with the

@@ -5781,12 +5781,15 @@ it only as the fallback. So the partner page, and any script on it, holds a Wind
   signs under the user's accepted policy, or refuses, it is told to close (`hana:approve-close`); it shows nothing for
   its first 0.6 s and nothing to approve at any time, since only the vault's requests render an Approve button. A
   popup no request reaches closes itself after 8 s.
-- **A request that ends while its window shows it (D1053, D1054).** At 5 min the vault rejects it (4001, a consent
+- **A request that ends while its window shows it (D1053, D1054, D1055).** At 5 min the vault rejects it (4001, a consent
   `{granted: false}`) and, with nothing after it to show, tells the window to close (`hana:approve-close`). The window
   says "Approved" / "Allowed" only on the vault's `hana:approve-answered` `approved` for that id (the vault sends one
   for every result from the popup in use, and `hana:approve-confirms` once per popup so the window knows to wait for
-  it); a late answer (the vault's timer late), no word within 3 s, or no vault to take the answer (the partner page
-  closed or navigated away) says "Not approved". These messages only choose the window's words: what is signed is
+  it); a late answer (the vault's timer late, answered `rejected`) or no vault to take the answer (the opener closed,
+  the vault frame gone, the post failing) says "Not approved". A confirming vault that is merely silent (a suspended
+  partner tab) is never taken as a no: after 3 s the window says "Still checking. See {App}." and keeps waiting
+  (D1055), because that vault can still take the queued answer and sign when it wakes; a "Nothing was sent" then
+  could make someone pay twice. These messages only choose the window's words: what is signed is
   still decided by the vault alone, on the digest; the partner page can't send them (the window takes them only from
   the authenticated vault, like requests), and the worst a forged or missing one could do is the wrong words, never a
   signature. A window an older vault never told says "Approved" on the press, as before. The digest binding, the

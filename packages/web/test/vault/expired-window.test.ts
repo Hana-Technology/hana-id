@@ -8,7 +8,7 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { base64Encode, encodeNearTransaction, nearHashString, nearImplicitPublicKey, sha256, utf8 } from '@hana-id/core';
 import { functionSelector } from '@hana-id/core/decode';
-import { NOT_APPROVED_TEXT, startApprovePage } from '../../src/auth/approve-page.ts';
+import { ANSWER_WAIT_MS, NOT_APPROVED_TEXT, STILL_CHECKING_TEXT, startApprovePage } from '../../src/auth/approve-page.ts';
 import { FakeWindow as PageWin, type RemoteWindow, asWindow, pageText, remoteWindow, resetDom } from '../auth/helpers.ts';
 import { Browser, ENV, RPC_FALLBACK, type FakeWindow, type Google, type Tab, google, login, makeConfig, openApproval, readyTab, sleepReal, waitLauncher } from './harness.ts';
 import { CHAIN, EVM_VAULT, PASSPHRASE, evmTx, payment, stellarTx, typedData } from './chains.ts';
@@ -223,6 +223,37 @@ describe('a request that ends while its window shows it: the window closes or sa
     expect(goBack(pageText())).toBe(false);
     expect(w.heading()).toBe(NOT_APPROVED_TEXT.heading);
     expect(pageText()).toContain(NOT_APPROVED_TEXT.line);
+    w.page.stop();
+  });
+
+  it.each([
+    ['EVM message', false],
+    ['automatic-approvals consent', true],
+  ] as const)('the vault silent past 3 s (its tab suspended), then it takes the answer and signs: "Still checking", then "Approved"; never "Nothing was sent" (D1055): %s', async (_name, consent) => {
+    const { t, a } = await session(consent);
+    const reply = consent ? t.request('hana_requestAutoApprove') : t.request('personal_sign', ['0x68656c6c6f', a.evm]);
+    await waitLauncher(t, 'Review in Journear Passport');
+    const popup = openApproval(t);
+    await popup.next(consent ? 'hana:consent-request' : 'hana:approve-request');
+    const w = realWindow(t, popup);
+    w.pump();
+    w.pressPrimary();
+    // The result is posted, but the vault does not get it (nothing is pumped to it) for longer than ANSWER_WAIT_MS.
+    await sleepReal(ANSWER_WAIT_MS + 200);
+    expect(w.heading()).toBe(STILL_CHECKING_TEXT.heading);
+    expect(pageText()).toBe('Still checkingSee Partner.');
+    expect(w.page.state).toBe('answering');
+    // The vault wakes: it takes the answer and signs (or grants).
+    w.pump();
+    const r = await reply;
+    if (consent) expect(r.result).toMatchObject({ granted: true });
+    else expect(typeof r.result).toBe('string');
+    w.pump();
+    expect(w.heading()).toBe(consent ? 'Allowed' : 'Approved');
+    await sleepReal(0);
+    expect(w.drawn).not.toContain(NOT_APPROVED_TEXT.heading);
+    expect(w.drawn).toContain(STILL_CHECKING_TEXT.heading);
+    expect(pageText()).not.toContain('Nothing was sent');
     w.page.stop();
   });
 

@@ -25,6 +25,7 @@ import {
   ADOPT_TIMEOUT_MS,
   ANSWER_WAIT_MS,
   NOT_APPROVED_TEXT,
+  STILL_CHECKING_TEXT,
   WAIT_HOLD_MS,
   WAIT_TEXT,
   AUTO_APPROVE_PAUSED_TEXT,
@@ -2734,7 +2735,7 @@ describe('/approve opened by the vault: hana:approve-close', () => {
   });
 });
 
-describe('/approve: "Approved" only on the vault’s word, "Not approved" otherwise (D1054)', () => {
+describe('/approve: "Approved" only on the vault’s word; "Not approved" only on its rejected or with no vault; "Still checking" on silence (D1054, D1055)', () => {
   const FRAME = `hana-vault-${'c'.repeat(32)}`;
   /** Starts the window in the given opener mode and build switch (D1049 reject-first, off and on). */
   function startIn(mode: 'vault' | 'partner', rejectMainOnRed: boolean): { opener: RemoteWindow } {
@@ -2766,6 +2767,7 @@ describe('/approve: "Approved" only on the vault’s word, "Not approved" otherw
 
   it('the words are the Tech Lead’s of 2026-12-14', () => {
     expect(NOT_APPROVED_TEXT).toEqual({ heading: 'Not approved', line: 'This request took too long. Nothing was sent or approved.' });
+    expect(STILL_CHECKING_TEXT).toEqual({ heading: 'Still checking', line: ['See ', '.'] });
   });
 
   for (const rejectMainOnRed of [false, true]) {
@@ -2819,17 +2821,53 @@ describe('/approve: "Approved" only on the vault’s word, "Not approved" otherw
           expect(results().at(-1)).toEqual({ v: 1, t: 'hana:approve-bye' });
         });
 
-        it(`no word within ${ANSWER_WAIT_MS} ms → Not approved`, () => {
+        it(`no word within ${ANSWER_WAIT_MS} ms → "Still checking. See {App}." and it keeps waiting, never Not approved (D1055)`, () => {
           startIn('vault', rejectMainOnRed);
-          send(req());
+          const r = req();
+          send(r);
           confirms();
           arm();
           click(primary());
           vi.advanceTimersByTime(ANSWER_WAIT_MS - 1);
           expect(page.state).toBe('answering');
+          expect(heading()).not.toBe(STILL_CHECKING_TEXT.heading);
           vi.advanceTimersByTime(1);
+          expect(heading()).toBe('Still checking');
+          expect(pageText()).toBe('Still checkingSee Partner App.');
+          expect(page.state).toBe('answering');
+          // However long the vault stays silent: no negative, no close, no bye.
+          vi.advanceTimersByTime(10 * 60_000);
+          expect(heading()).toBe('Still checking');
+          expect(pageText()).not.toContain('Nothing was sent');
+          expect(win.closed).toBe(false);
+          expect(results().some((m) => m.t === 'hana:approve-bye')).toBe(false);
+          // The vault wakes and took it: Approved / Allowed.
+          answered(r.id, 'approved');
+          expect(heading()).toBe(words);
+        });
+
+        it('still checking, then the vault’s own rejected → Not approved', () => {
+          startIn('partner', rejectMainOnRed);
+          const r = req();
+          send(r);
+          confirms();
+          arm();
+          click(primary());
+          vi.advanceTimersByTime(ANSWER_WAIT_MS);
+          expect(heading()).toBe('Still checking');
+          answered(r.id, 'rejected');
           expect(heading()).toBe('Not approved');
-          expect(wentAhead()).toBe(false);
+          expect(pageText()).toContain(NOT_APPROVED);
+        });
+
+        it('an app whose name isn’t shown: "See this app."', () => {
+          startIn('vault', rejectMainOnRed);
+          send(req({ appName: `0x${'ab'.repeat(20)}` }));
+          confirms();
+          arm();
+          click(primary());
+          vi.advanceTimersByTime(ANSWER_WAIT_MS);
+          expect(pageText()).toBe('Still checkingSee this app.');
         });
 
         it('a vault that never said it answers (an older vault): the answered screen at once, as before', () => {

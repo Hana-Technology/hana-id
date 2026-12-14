@@ -98,5 +98,16 @@
 - 2026-12-08, after the deploy: the upgrade called pending above was executed on sandbox-dev the same day
   (`2Vv9ihza…`, D969's dated line). The follow-up's new build (step 2) is therefore a later governed upgrade of its
   own, with a new hash, recorded where `2Vv9ihza…` is.
+- 2026-12-14, the follow-up done (branch `chore/contracts-serde-json-1-0-157`, from `next` @ `54b91303`): 1.0.157's
+  crates.io record reads published 2026-12-07T03:08:15Z, checksum `debc07d7…7eb9cc`, not yanked; the update ran at
+  about 03:35 UTC, past the 7-day age. Step 1 in hana-signer, mock-mpc, integration-tests and webauthn-probe (D1000's
+  test-only crate, added 2026-12-09): serde_json alone moved in each, no transitive change; `raw_value` still on in
+  none. Step 2: sandbox-dev moved on to v5 (`7VG1jN2v…`) on 2026-12-09 and the source is now layout v7, so the new
+  build is the one the v5 → v7 upgrade carries: 724,329 bytes `--no-abi`, code hash
+  `HFWuVq9Jb27GXgW22ZAFgtTHRNeWjkyreBv3VcsxapE`, recorded in `contract-interface.md` ("Changed in the removal
+  upgrade") and `operations.md` ("Upgrading the signer to v7", step 3) rather than beside `2Vv9ihza…`, which is no
+  longer the pending build. Step 3: the four lockfiles left all three entries; the guestbook's and the stamps' were
+  renewed to 2027-03-31 (the date the review of 2026-12-11 set). `node scripts/dep-audit.mjs`: 21 advisories, 21
+  triaged, 0 failing.
 - Address impact: **none.** Nothing here changes a path, a key or a contract's code.
 

@@ -10465,7 +10465,13 @@ proof is accepted anywhere, and no removal can be asked.
 
 - **Step 3, the balance.** The v7 code built here is 722,935 bytes, 32,004 more than the v6 code and 96,336
   more than the v5 code on sandbox-dev (626,599): about **0.96 NEAR** more locked than today. `contract:prepare` shows the free
-  balance against what the new code needs.
+  balance against what the new code needs. **The build this upgrade carries is on serde_json 1.0.157** (D975, D981;
+  2026-12-14, `next` @ `54b91303` plus the lockfile change, Rust 1.95.0, cargo-near 0.22.0, macOS arm64,
+  `cargo near build non-reproducible-wasm --no-abi`): 724,329 bytes, sha256
+  `0429b4aed4ee4211025cf122fec88defcd150654584e55369d3857ce4f25f5ef`, code hash
+  `HFWuVq9Jb27GXgW22ZAFgtTHRNeWjkyreBv3VcsxapE` (the same source on 1.0.154 built to 724,028 bytes; the later v7
+  commits account for the rest above 722,935). Other machines may build other bytes; `contract:prepare` builds and
+  shows the hash it proposes.
 - **Step 5.** `contract:prepare` should show layout version 5 now and **7** after, and no relay key to replace: v7
   adds no method to the relayer's pools. (`retire_root` and `cancel_retire_root` join a pool with the removal's API
   piece; until then only a full-access key or a user's own account can send them.)
@@ -10960,14 +10966,14 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
   D857 there is no nightly run on `next`, so CI re-checks advisories only on a push or a PR (with `develop` frozen,
   that means `next`'s pushes and PRs); an advisory published on a quiet day waits for the next one. GitHub's
   Dependabot alerts are on for the repository (read 2026-11-18) and report new advisories against the lockfiles in
-  between. **Due on or after 2026-12-14 03:08 UTC, before 2026-12-15 ends (D975, D981):** the three serde_json
-  entries (RUSTSEC-2026-0650, -0649, -0659) expire on 2026-12-15. Run `cargo update -p serde_json --precise 1.0.157` in
-  `contracts/hana-signer`, `contracts/mock-mpc`, `contracts/integration-tests` and, since 2026-12-09,
-  `contracts/webauthn-probe` (nothing else moves; the probe's lockfile must stay a subset of hana-signer's), rebuild
-  hana-signer and record its new code hash where `2Vv9ihza…` is recorded (`contract-interface.md`, D969), take
-  those lockfiles (four with the probe's) out of all three entries and renew the guestbook's and the stamps' to 2027-03-31 (their lockfiles
-  are pinned by the reviewed-contract records and stay as they are; 2026-12-31 before the review below). `2Vv9ihza…` has run on sandbox-dev since
-  2026-12-08, so the new build reaches sandbox-dev only by a later governed upgrade of its own.
+  between. **serde_json 1.0.157 (D975, D981), done 2026-12-14** (branch `chore/contracts-serde-json-1-0-157`):
+  `contracts/hana-signer`, `contracts/mock-mpc`, `contracts/integration-tests` and `contracts/webauthn-probe` moved
+  from 1.0.154 by `cargo update -p serde_json --precise 1.0.157` (crates.io: published 2026-12-07T03:08:15Z, so 7 days
+  old at 2026-12-14 03:08 UTC; nothing else moved, and the probe's lockfile is still a subset of hana-signer's). Those
+  four lockfiles left the three serde_json entries (RUSTSEC-2026-0650, -0649, -0659); the guestbook's and the stamps'
+  stay on 1.0.154 (their lockfiles are pinned by the reviewed-contract records) and were renewed to 2027-03-31.
+  hana-signer's new build is recorded in "Upgrading the signer to v7" (step 3): sandbox-dev still runs v5
+  (`7VG1jN2v…`), so it reaches sandbox-dev with the v5 → v7 upgrade.
   **Reviewed 2026-12-11** (the entries due 2026-12-31, branch `chore/advisory-triage-2026-12`): the sandbox tests'
   lockfile moved to zstd 0.13.4 and zstd-safe 7.4.0 (RUSTSEC-2026-0391, -0403, -0398 gone; nothing else there moved)
   and mock-mpc's to time 0.3.47 with time-core 0.1.8, time-macros 0.2.27 and num-conv 0.2.2 (RUSTSEC-2026-0009 now

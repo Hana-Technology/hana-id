@@ -72,5 +72,8 @@
   `packages/core/src/reviewed-near-calls.ts` and their deployed code is locked).
 - Rejected (as D975): holding the deploy until 2026-12-14, an exception to the release age, changing the demo
   contracts' lockfiles.
+- 2026-12-14: done with D975's follow-up (its dated line): RUSTSEC-2026-0659 is gone from hana-signer's,
+  mock-mpc's, integration-tests' and webauthn-probe's lockfiles (serde_json 1.0.157) and stays triaged for the
+  guestbook and the stamps until 2027-03-31.
 - Address impact: **none.** Nothing here changes a path, a key or a contract's code.
 

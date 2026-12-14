@@ -2126,6 +2126,14 @@ return; then on the upgraded deployment a backup is added, the passkey is remove
 path. `execute_upgrade` v6 → v7: 118 Tgas of 300. Wasm: 722,935 bytes (706.0 KB, 17.2% of the 4 MiB limit),
 32,004 more than the v6 code of commit `8d990a88` built here.
 
+**The v7 build on serde_json 1.0.157** (2026-12-14, D975 and D981: the three serde_json advisories fixed by a lockfile
+change, no source change): `next` @ `54b91303` with hana-signer's `Cargo.lock` moved from 1.0.154 to 1.0.157, built
+with `cargo near build non-reproducible-wasm --no-abi` (Rust 1.95.0, cargo-near 0.22.0, macOS arm64): 724,329 bytes
+(17.3% of the 4 MiB limit; the same source on 1.0.154: 724,028), sha256
+`0429b4aed4ee4211025cf122fec88defcd150654584e55369d3857ce4f25f5ef`, code hash
+`HFWuVq9Jb27GXgW22ZAFgtTHRNeWjkyreBv3VcsxapE`. With the ABI: 739,077 bytes. This is the build the v5 → v7 upgrade
+carries (`operations.md` "Upgrading the signer to v7"); a later commit to the contract's source gives another hash.
+
 ## Changed in the passkey upgrade (v6, D998)
 
 Layout v6, migrated **in place** by `migrate` (`execute_upgrade`); built 2026-12-09 on branch

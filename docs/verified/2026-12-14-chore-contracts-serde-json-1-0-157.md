@@ -1,0 +1,6 @@
+# Verified on 2026-12-14: `chore/contracts-serde-json-1-0-157`
+
+- `docs/operations.md`: "Dependency advisories" (the serde_json update, done) checked against the four changed Cargo.lock files, `scripts/dep-audit-allow.json` and `node scripts/dep-audit.mjs` (21 advisories, 21 triaged, 0 failing); "Upgrading the signer to v7" step 3 gains the serde_json 1.0.157 build's size, sha256 and code hash, checked against the `--no-abi` wasm built here (not merged, not deployed)
+- `docs/contract-interface.md`: "Changed in the removal upgrade" gains the v7 build on serde_json 1.0.157 (724,329 bytes, code hash `HFWuVq9Jb27GXgW22ZAFgtTHRNeWjkyreBv3VcsxapE`), checked against `cargo near build non-reproducible-wasm` with and without `--no-abi` and the same source's 1.0.154 build (not merged, not deployed)
+- `docs/security.md`: OPER-9's dated line for the serde_json update checked against the allow list, the lockfiles, crates.io's record of 1.0.157 (published 2026-12-07T03:08:15Z) and the audit run (not merged, not deployed)
+- `docs/roadmap.md`: the row "serde_json 1.0.157 in the contracts" removed (shipped with this branch; the new hana-signer build reaches sandbox-dev with the v5 → v7 upgrade); no other row changed (not merged, not deployed)

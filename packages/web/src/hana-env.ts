@@ -68,4 +68,10 @@ export interface HanaEnv {
    * passkey button (the other: the app's methods); nothing reads it yet.
    */
   readonly passkey?: Readonly<{ readonly rpId: string }>;
+  /**
+   * "Reject" first on red windows (the env manifest's `approvalWindow.rejectMainOnRed`): on an approval window with a
+   * red line, "Reject" (or "Don't allow") is the main button and the other reads "Approve anyway" (or "Allow anyway").
+   * A build constant: no page, vault message or partner can change it. Absent: the buttons are as before.
+   */
+  readonly rejectMainOnRed?: true;
 }

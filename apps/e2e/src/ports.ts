@@ -60,6 +60,12 @@ export function portsFrom(base: number) {
      * other spec keeps passkeys off.
      */
     passkeyAuth: base + 23,
+    /**
+     * The auth pages of the reject-first env (REJECT_FIRST_ENV, D1049): E2E_ENV's own pages built with
+     * `rejectMainOnRed` on, served behind E2E_ENV's auth origin (src/server/main.ts `servedAt`); a spec's browser context
+     * routes that origin here (tests/approvals-reject-first.spec.ts), and every other spec keeps the switch off.
+     */
+    rejectFirstAuth: base + 24,
     api: base + 30,
     liveApi: base + 31,
     /** The email issuer (apps/email-issuer's Worker), on its own origin as on sandbox-dev (D230). */

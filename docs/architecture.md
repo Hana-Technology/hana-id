@@ -3221,6 +3221,36 @@ recording fetch: only the two providers, no credentials, referrer or cache, noth
 `apps/e2e/tests/approval-preview.spec.ts` (the e2e stack's `local-e2e-preview` env, providers answered by the
 browser context's routes with core's scripted node).
 
+### "Reject" first on red windows (simpler approvals piece 3, D1049; built, switched off in every env)
+
+**The switch** is the manifest's `approvalWindow.rejectMainOnRed` (`envs/README.md`; `packages/env/src/schema.ts`), a
+boolean, absent by default. No manifest has it, so it is off everywhere until piece 6; `docs/operations.md` "Reject
+first on red windows" says how to turn it on. `gen-envs` writes `rejectMainOnRed: true` into the pages' env only when
+it is `true` (false and absent give the same build). No CSP, Worker var, API or vault change.
+
+**With it on**, the approval window (`packages/web/src/auth/approve-page.ts`) and the automatic-approvals window:
+
+- ask the renderer to mark its view (`markRed`): `renderApproval` and `renderPolicy` put `data-red="true"` or
+  `"false"` on the view's root (true when the view shows any red line: a red box, a danger line or label, the
+  consent's "can send to anyone" or look-alike line) and `id="red-reason"` on the red box's bold first sentence (the
+  consent's first red line);
+- build the decision row as before ("Reject" outlined, then "Approve" filled; the consent's "Don’t allow" and
+  "Allow") with `data-action` on each button and `data-form="plain"` on the row, and then turn it red unless the view
+  says `data-red="false"`: "Reject" filled (`jp-btn-primary`), the approving button outlined (`jp-btn-secondary`) and
+  reading "Approve anyway" ("Allow anyway"), `data-form="red"`, its `aria-describedby` "red-reason guard-hint". The
+  hook classes `primary` and `secondary` keep naming the roles, so the guard and every test find the same buttons;
+- fail closed: no view, a view that threw, a request the window can't read and a refusal (Reject alone) take the red
+  form;
+- with the EVM preview on: a red line a test run adds later (the preview's `danger()`) turns the row in place, once,
+  before the guard restarts for the new content; a later re-check never turns it back. A preview that throws counts
+  as red.
+
+The words are `DECIDE_TEXT` (frozen); nothing else in the window changes, nor the guard, its hint (which names the
+button by its words), the answers or the queue. With the switch off the window's HTML is byte for byte as before (a
+test compares it across every kind of request). Tests: `packages/web/test/auth/reject-first.test.ts`, the
+marks in `approval-glance.test.ts`, `packages/web/test/gen-envs.test.ts`, `packages/env/src/approval-window.test.ts`,
+and `apps/e2e/tests/approvals-reject-first.spec.ts` (the e2e env `local-e2e-reject-first`, `apps/e2e/README.md`).
+
 ### Instant sign-in: the API's part (D982 piece 3; migration 0040; live on sandbox-dev since 2026-12-09, behind its switch)
 
 The API side of instant sign-in (`instant-signin-spec.md`; routes in `api.md` "Instant sign-in"; checks in

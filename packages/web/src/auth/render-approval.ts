@@ -1677,7 +1677,17 @@ export interface ApprovalRenderContext extends NearRenderContext {
    * Absent, or anything that throws: the window exactly as without it.
    */
   readonly preview?: (summary: ApprovalSummary) => { readonly slot: HTMLElement; readonly fold: HTMLElement } | null;
+  /**
+   * D1049 (simpler approvals, piece 3; only with the build's switch on, `HanaEnv.rejectMainOnRed`): say on the view
+   * whether it has a red box (`data-red="true" | "false"`, from the same `red` list the box is drawn from), and give the
+   * red box's bold first sentence (else its lead) the id `RED_REASON_ID`, which the page names in "Approve anyway"'s
+   * `aria-describedby`. Absent: the view is exactly as before.
+   */
+  readonly markRed?: true;
 }
+
+/** D1049: the id of the red box's bold first sentence (else its lead), only with `markRed`. */
+export const RED_REASON_ID = 'red-reason';
 
 /** The preview's slot (D976 phase 2), placed inside its own guard: whatever goes wrong there, the plain window. */
 function previewPlace(ctx: ApprovalRenderContext, summary: ApprovalSummary): { readonly slot: HTMLElement; readonly fold: HTMLElement } | null {
@@ -1859,6 +1869,8 @@ export function renderApproval(d: Dom, decoded: DecodedApproval, appName: string
   if (summary.programRow !== undefined) headRefs.push({ role: 'program', full: summary.programRow });
   const headRows = book.rows(d, headRefs);
   const redBox = riskBox(d, 'danger', red, appName, book);
+  // D1049: the reason "Approve anyway" is described by (the bold first sentence the box already has, else its lead).
+  if (ctx.markRed && redBox) (redBox.querySelector('strong.risk-title') ?? redBox.querySelector('p.risk-lead'))?.setAttribute('id', RED_REASON_ID);
   // D974: the amber box right under the red one (both under the title, before anything a partner sizes).
   const amberBox = riskBox(d, 'warning', amber, appName, book);
   const card = moves.length > 0 ? movementsCard(d, moves, book, ctx.address ?? '') : null;
@@ -1904,7 +1916,8 @@ export function renderApproval(d: Dom, decoded: DecodedApproval, appName: string
   });
   const view = d.h(
     'div',
-    { class: 'request jp-confirm', attrs: { 'data-explainable': String(summary.explainable), ...(summary.reviewed ? { 'data-reviewed': 'true' } : {}) } },
+    // D1049: with the build's switch on, whether a red box is in view (the page's buttons follow it; fail closed there).
+    { class: 'request jp-confirm', attrs: { 'data-explainable': String(summary.explainable), ...(summary.reviewed ? { 'data-reviewed': 'true' } : {}), ...(ctx.markRed ? { 'data-red': String(red.length > 0) } : {}) } },
     // The account it signs with and the network, before anything else (the full account is in the details, D859).
     whoWhere.some(Boolean) ? rows(d, whoWhere, 'jp-kv facts account-facts') : null,
     headlineEl,

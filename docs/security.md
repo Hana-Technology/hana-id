@@ -4390,6 +4390,22 @@ handshake removes the frame and closes its port, as `destroy()` does.
   coaching page nothing the public code doesn't. The details' "Your account" row has Copy (D876): it writes
   only the public account, answers nothing, and is ordinary content for the guard (a press of it arms exactly as a
   press of the text beside it would).
+- "Reject" first on red windows (simpler approvals piece 3, D1049; built, switched off in every env by the manifest's
+  `approvalWindow.rejectMainOnRed`, off until piece 6). Switched on, a window with a red line (the approval window's
+  red box, a red preview line, or the automatic-approvals window's red line) shows "Reject" (or "Don’t allow") as the
+  filled button and the approving one outlined, reading "Approve anyway" (or "Allow anyway"). It changes only the
+  looks and that one word: the buttons keep their places (Reject first, as on every window, so a hand that has learnt
+  the spot never lands on a different button), and the Approve guard, its hint, the digest, the answers and the
+  partner's 4001 on Reject are those of every window (the hint names the button by its words: "Approve anyway turns
+  on when you move your mouse."). Fail closed: a window shows the plain form only when its view says in so many
+  words that it has no red line (`data-red="false"`); a missing or unreadable mark, a view that failed, a request the
+  window can't read and a refusal all get the red form. One way: a red line that a test run adds later turns the
+  buttons where they are and never turns them back. The page never focuses either button, and Enter and Escape never
+  approve (Enter acts only on a focused button, as before). The approving button's description names the red box's
+  bold first sentence, then the hint (`aria-describedby="red-reason guard-hint"`). What it doesn't fix: a user who
+  wants to approve still can, with the same one click; it changes which button looks like the way on, not what
+  either does (`packages/web/src/auth/approve-page.ts` `buttons`, `decideForm`; tests
+  `packages/web/test/auth/reject-first.test.ts`, `apps/e2e/tests/approvals-reject-first.spec.ts`).
 - The vault's approval queue holds at most 100 requests (`4100 too_many_pending`), and refuses at once
   (`4100 invalid_request`) a request whose popup message the popup's own validator would drop, so nothing waits out
   the 5 min timeout unseen (`packages/web/src/vault/approvals.ts`). A popup that gets a new request while one is

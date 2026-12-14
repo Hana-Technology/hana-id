@@ -11,7 +11,7 @@ import { CIRCLE_STELLAR_ISSUERS } from '@hana-id/core';
 import { Asset, Operation, xdr } from '@stellar/stellar-base';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { dom } from '../../src/auth/dom.ts';
-import { DETAILS_LABELS, MOVE_TEXT, WHY_LABEL, movementName, renderApproval } from '../../src/auth/render-approval.ts';
+import { DETAILS_LABELS, MOVE_TEXT, RED_REASON_ID, WHY_LABEL, movementName, renderApproval } from '../../src/auth/render-approval.ts';
 import { NEAR_USER, functionCall, nearTxBytes, transfer } from '../../../core/test/near-fixtures.ts';
 import { ATTACKER, OTHER, PASSPHRASE, TOKEN as SOROBAN_UNLISTED, USDC as LOOKALIKE_USDC, USER, addSignerOp, addr, i128, invokeOp, txBytes } from '../../../core/test/stellar-fixtures.ts';
 import { CHECK_IN, CHECK_IN_DATA, SPONSOR_CHAINS, SPONSOR_ME, SPONSOR_NOW_MS, TOKEN as SPONSOR_TOKEN, calldata, sponsorSubject, sponsoredApproval, sponsoredCall } from '../../../core/test/evm-sponsored-fixture.ts';
@@ -161,6 +161,13 @@ describe('every fixture (D974): what must stay in view stays there', () => {
       const decoded = decode();
       const summary = summarizeApproval(decoded, { address, nowMs: NOW_MS });
       const el = render(decoded, address);
+      // D1049: with the reject-first switch's mark, the view says exactly whether a red box is in view (any danger
+      // alert outside the fold), and names the box's reason; without it, no mark.
+      const marked = renderApproval(dom(document), decoded, 'Partner App', { envNetwork: 'testnet', testApp: false, parentOrigin: PARTNER, address, nowMs: NOW_MS, markRed: true });
+      const redShown = [...marked.querySelectorAll('.jp-alert-danger')].some((e) => !e.closest('details'));
+      expect(marked.getAttribute('data-red')).toBe(String(redShown));
+      expect(marked.querySelector(`#${RED_REASON_ID}`)?.closest('.danger-box') ?? null).toBe(marked.querySelector(':scope > .danger-box'));
+      expect(el.hasAttribute('data-red') || el.querySelector(`#${RED_REASON_ID}`) !== null).toBe(false);
       const kids = [...el.children];
       // The account and the network first, in their own block (the Tech Lead's decision of 2026-12-09, D976), when
       // there is one to show; then the title.

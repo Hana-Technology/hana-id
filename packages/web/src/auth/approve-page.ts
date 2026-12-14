@@ -264,7 +264,7 @@ export const DECIDE_TEXT = Object.freeze({
 });
 
 /**
- * D1053 (simpler approvals, piece 7; the Tech Lead's wording of 2026-12-14): the line for queued requests, the last row
+ * D1056 (simpler approvals, piece 7; the Tech Lead's wording of 2026-12-14): the line for queued requests, the last row
  * of a request window's "who is asking" box, only with the build's switch on (`HanaEnv.queueLine`). `next` starts it on
  * every request after the first in this window (bold); `more(n)` says how many were waiting after this one when the
  * window was drawn (the vault's `queued − position`, fixed: never updated while it is on show). One form for every n.
@@ -277,7 +277,7 @@ export const QUEUE_LINE_TEXT = Object.freeze({
 });
 
 /**
- * D1053: the queue line's two parts for a request at `position` of `queued` (the vault's numbers, as the pill shows
+ * D1056: the queue line's two parts for a request at `position` of `queued` (the vault's numbers, as the pill shows
  * them): "New request." from the second request on, "{n} more after this." while more were waiting. Both null: no line
  * (a lone request, "1 of 1").
  */
@@ -438,7 +438,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
    */
   let raiseToRed: (() => void) | null = null;
   /**
-   * D1053: the build's switch for the line for queued requests (`HanaEnv.queueLine`, a constant of this build). Off:
+   * D1056: the build's switch for the line for queued requests (`HanaEnv.queueLine`, a constant of this build). Off:
    * the header and the answered screens are exactly as before.
    */
   const queueLine = env.queueLine === true;
@@ -664,7 +664,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   }
 
   /**
-   * D1053: the line for queued requests, the header's last row (approval.css: full width under a hairline, the page's
+   * D1056: the line for queued requests, the header's last row (approval.css: full width under a hairline, the page's
    * text colour, nothing of its own). Built with the rest of the window, from the two numbers the request came with,
    * and never written to afterwards: it can't move anything once the window is on show. A plain paragraph: no button,
    * link, focus, role or live region. Null when it would say nothing.
@@ -1180,7 +1180,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     // D1007 piece 1: an approved request tells the person to go back (it was "You can go back to {App}.", which left
     // some people waiting in this window); a consent keeps its line.
     const back = consent ? ANSWERED_BACK.consent : ANSWERED_BACK.request;
-    // D1053 (switch on): a request answered while more were waiting when it was drawn: the next one is about to appear
+    // D1056 (switch on): a request answered while more were waiting when it was drawn: the next one is about to appear
     // here, so "Go back to {App}." would be untrue; the window's loading line takes its place (after Reject, under
     // "Nothing was sent or approved."). The countdown and Close now stay, so the window still closes if none comes.
     const moreWaiting = queueLine && c.kind === 'request' && c.msg.queued > c.msg.position;

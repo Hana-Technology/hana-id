@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// D1053 (simpler approvals, piece 7): the line for queued requests, behind the build's switch (`HanaEnv.queueLine`,
+// D1056 (simpler approvals, piece 7): the line for queued requests, behind the build's switch (`HanaEnv.queueLine`,
 // manifest `approvalWindow.queueLine`, off in every env). Held here, through the real approval page: the switch off is
 // byte for byte the page before piece 7 (golden HTML), the words, the element (the header's last row, plain text, no
 // control), nothing hidden (the request's view, its red mark and the buttons are the same with the line on or off,
@@ -16,7 +16,7 @@ import type { HanaEnv } from '../../src/hana-env.ts';
 import { ENV, FakeWindow, type RemoteWindow, asWindow, flush, remoteWindow, resetDom } from './helpers.ts';
 import { jargonWatch } from './plain-words.ts';
 import { FIXTURES, SPONSOR_ENV, SPONSOR_NOW_MS, coinSend, evmTx, unknownProgram } from './reject-first-fixtures.ts';
-import { PLACES, answeredScreens, consentAt, drawWindow, keptWhole, placeName, queueWindows, sha256 } from './queue-line-golden.ts';
+import { PLACES, VARIANTS, answeredScreens, consentAt, drawWindow, keptWhole, placeName, queueWindows, sha256 } from './queue-line-golden.ts';
 
 const T0 = 1_800_000_000_000;
 const ON: HanaEnv = Object.freeze({ ...ENV, queueLine: true as const });
@@ -66,7 +66,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe('the words (the Tech Lead’s wording of 2026-12-14, D1053)', () => {
+describe('the words (the Tech Lead’s wording of 2026-12-14, D1056)', () => {
   it('exactly these, frozen', () => {
     expect(QUEUE_LINE_TEXT.next).toBe('New request.');
     expect(QUEUE_LINE_TEXT.more(1)).toBe('1 more after this.');
@@ -121,6 +121,17 @@ describe('the element: the header’s last row, a plain paragraph', () => {
     expect(document.querySelectorAll('p.queue-line')).toHaveLength(1);
   });
 
+  for (const v of VARIANTS) {
+    it(`${v.name}: still the header's last child, after the pill; nothing else in the header changed`, () => {
+      start(ON);
+      send(coinSend({ ...v.over, position: 2, queued: 3 }));
+      expect(header()?.lastElementChild).toBe(line());
+      expect(line()?.previousElementSibling?.classList.contains('queue-pill')).toBe(true);
+      expect(line()?.textContent).toBe('New request. 1 more after this.');
+      plain(app());
+    });
+  }
+
   it('a lone request: no line; the header as before', () => {
     start(ON);
     send(coinSend());
@@ -140,7 +151,7 @@ describe('switch off: byte for byte the page before piece 7 (golden HTML written
   const today = () => (now ??= { ...queueWindows(), ...answeredScreens() });
 
   it('the golden file holds every fixture at every place, the automatic-approvals window and the answered screens; none says the line', () => {
-    const expected = [...FIXTURES.map((f) => f.name), 'consent'].flatMap((n) => PLACES.map((p) => placeName(n, p)));
+    const expected = [...FIXTURES.map((f) => f.name), ...VARIANTS.map((v) => v.name), 'consent'].flatMap((n) => PLACES.map((p) => placeName(n, p)));
     expect(goldenNames().filter((n) => !n.startsWith('answered: '))).toEqual(expected.sort());
     expect(goldenNames().filter((n) => n.startsWith('answered: '))).toHaveLength(PLACES.length * 5);
     for (const [name, html] of Object.entries(GOLDEN.whole)) expect(html, name).not.toMatch(/queue-line|more after this|New request\./u);

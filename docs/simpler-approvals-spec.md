@@ -614,10 +614,10 @@ the red reason. No other wording is new. With the switch off the window is byte 
 every changed window (420 and 320 px, switch on) were taken for the review; `apps/e2e/tests/approvals-reject-first-shots.spec.ts`
 makes them again.
 
-## Piece 7 as built: the line for queued requests (D1053; built, switched off in every env)
+## Piece 7 as built: the line for queued requests (D1056; built, switched off in every env)
 
 Branch `feat/approvals-queue-line` (2026-12-14), from the design of that day; the Tech Lead approved its eleven
-recommendations as listed (D1053). Reference: `architecture.md` "The line for queued requests", `security.md` (the
+recommendations as listed (D1056). Reference: `architecture.md` "The line for queued requests", `security.md` (the
 Approve guard's list), `operations.md` "The line for queued requests". The switch (`approvalWindow.queueLine`) is off
 in every env and doesn't wait on piece 6.
 
@@ -631,7 +631,10 @@ in every env and doesn't wait on piece 6.
 
 Unchanged: the pill and its "Request 2 of 3"; every title, warning, button and hint; a lone request's window; the
 last answered screen of a queue; the automatic-approvals window and its answered screens (piece 5's). The count is the
-vault's, fixed when the window is drawn, never live. Nothing in the vault, the messages, the queue, the guard, the
+vault's, fixed when the window is drawn, never live. The vault caps `queued` at 1000 (`QUEUED_MAX` in
+`packages/web/src/vault/approvals.ts`, and `position` at `queued`), so after about 900 answers in one window the count
+reads low, and from the 1000th request on the pill says "1000 of 1000" and the line only "New request." even with more
+waiting. Nothing in the vault, the messages, the queue, the guard, the
 buttons or what is signed changed; no "Reject all" (a follow-up with its own design and security review) and no
 caution for many waiting requests. With the switch off the window is byte for byte as before (golden HTML). The
 screenshots (420 and 320 px, switch on with piece 3's on too) were taken for the review;

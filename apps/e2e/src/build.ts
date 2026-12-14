@@ -6,7 +6,7 @@
 //   pages/local-e2e-preview/auth                  the auth pages of PREVIEW_ENV (the EVM preview switched on)
 //   pages/local-e2e-passkey/auth                  the auth pages of PASSKEY_ENV (passkeys switched on, piece 6-2)
 //   pages/local-e2e-reject-first/auth             the auth pages of REJECT_FIRST_ENV ("Reject" first on red windows, D1049)
-//   pages/local-e2e-queue-line/auth               the auth pages of QUEUE_LINE_ENV (reject-first and the queue line, D1053)
+//   pages/local-e2e-queue-line/auth               the auth pages of QUEUE_LINE_ENV (reject-first and the queue line, D1056)
 //   partner/app.js, partner/index.html            the partner test app (partner/app.ts): createHana from @hana-id/web,
 //                                                 with the two e2e envs as its only known environments
 //   demo/                                         the hosted demo (apps/demo): its page and src/main.ts, configured
@@ -191,7 +191,7 @@ export async function buildAll(): Promise<void> {
   await buildAuthPages(PASSKEY_ENV, PAGES_DIR);
   // "Reject" first on red windows (D1049): its auth pages only, served behind E2E_ENV's auth origin.
   await buildAuthPages(REJECT_FIRST_ENV, PAGES_DIR);
-  // The line for queued requests (D1053), with reject-first on: its auth pages only, behind E2E_ENV's auth origin.
+  // The line for queued requests (D1056), with reject-first on: its auth pages only, behind E2E_ENV's auth origin.
   await buildAuthPages(QUEUE_LINE_ENV, PAGES_DIR);
   await buildPartner();
   await buildDemo();

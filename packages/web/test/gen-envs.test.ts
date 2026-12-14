@@ -344,7 +344,7 @@ describe('the reject-first switch in the build (D1049, simpler approvals piece 3
   });
 });
 
-describe('the queue-line switch in the build (D1053, simpler approvals piece 7)', () => {
+describe('the queue-line switch in the build (D1056, simpler approvals piece 7)', () => {
   const on = manifest({ approvalWindow: { queueLine: true } });
   const explicitOff = manifest({ approvalWindow: { queueLine: false } });
   const both = manifest({ approvalWindow: { rejectMainOnRed: true, queueLine: true } });
@@ -367,9 +367,19 @@ describe('the queue-line switch in the build (D1053, simpler approvals piece 7)'
     expect((await generated([on]))['sandbox-dev']?.queueLine).toBe(true);
   });
 
-  it('with reject-first: both constants, independent of each other', () => {
+  it('with reject-first: both constants, independent of each other, through the written envs.generated.ts', async () => {
     const env = hanaEnv(both)!;
     expect(env.queueLine).toBe(true);
     expect(env.rejectMainOnRed).toBe(true);
+    // The manifest (checked by the schema) → gen-envs' main → the module the pages import.
+    const built = (await generated([both]))['sandbox-dev'];
+    expect(built?.queueLine).toBe(true);
+    expect(built?.rejectMainOnRed).toBe(true);
+    expect((await generated([manifest({ approvalWindow: { rejectMainOnRed: true } })]))['sandbox-dev']).not.toHaveProperty('queueLine');
+  });
+
+  it('the schema refuses a non-boolean before it reaches the build', () => {
+    expect(() => manifest({ approvalWindow: { queueLine: 'yes' } })).toThrow();
+    expect(() => manifest({ approvalWindow: {} })).toThrow();
   });
 });

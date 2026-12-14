@@ -24,7 +24,7 @@
 //   http://localhost:4433                  the passkey env's auth host (PASSKEY_ENV, src/stack.ts; piece 6-2)
 //   http://127.0.0.1:4434                  the reject-first env's auth pages (REJECT_FIRST_ENV, D1049), served as if at
 //                                          the e2e auth origin, which a spec's route sends here
-//   http://127.0.0.1:4435                  the queue-line env's auth pages (QUEUE_LINE_ENV, D1053), the same way
+//   http://127.0.0.1:4435                  the queue-line env's auth pages (QUEUE_LINE_ENV, D1056), the same way
 //   http://127.0.0.1:4421, :4431, :4441    live mode's vault, auth and API hosts (LIVE_ENV, src/stack.ts): the same
 //                                          apps/api code on the same D1 and chain, serving the https origins the
 //                                          tests route to them
@@ -84,7 +84,7 @@ export async function startStack(fingerprint: string): Promise<void> {
   await serve(PORTS.passkeyAuth, partnerHosts, authHost(modules, { ...E2E_PAGES, envName: PASSKEY_ENV_NAME, authOrigin: PASSKEY_AUTH_ORIGIN, passkeys: true }));
   // "Reject" first on red windows (D1049): E2E_ENV's auth host over the switch-on build, as if at its own origin.
   await serve(PORTS.rejectFirstAuth, loopback, servedAt(E2E_PAGES.authOrigin, authHost(modules, { ...E2E_PAGES, envName: REJECT_FIRST_ENV_NAME })));
-  // The line for queued requests (D1053), with reject-first on: the same way, over its own build.
+  // The line for queued requests (D1056), with reject-first on: the same way, over its own build.
   await serve(PORTS.queueLineAuth, loopback, servedAt(E2E_PAGES.authOrigin, authHost(modules, { ...E2E_PAGES, envName: QUEUE_LINE_ENV_NAME })));
   await serve(PORTS.api, loopback, (req) => api.handle(req));
   await serve(PORTS.issuer, loopback, issuer.handler());

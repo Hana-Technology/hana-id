@@ -3149,7 +3149,7 @@ turns it on: the Tech Lead, after piece 6 (until then it stays off everywhere, s
 
 To switch it off: remove the block (or set it to `false`) and deploy again; the window is then byte for byte as before.
 
-## The line for queued requests (D1053; built, switched off in every env)
+## The line for queued requests (D1056; built, switched off in every env)
 
 Simpler approvals piece 7 (`architecture.md` "The line for queued requests"): a request window with more waiting says
 "{n} more after this." in its "who is asking" box, each request after the first starts with "New request.", and the

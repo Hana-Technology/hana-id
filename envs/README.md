@@ -194,7 +194,7 @@ brakes"). Its limits come with piece 7.
 button on an approval or automatic-approvals window with a red line, the other reading "Approve anyway" ("Allow
 anyway"), in the same places. Only the auth pages' build changes (`HanaEnv.rejectMainOnRed`); no Worker var or CSP.
 Absent or `false`: off, the window as before. No manifest has it; the Tech Lead turns it on after piece 6
-(`docs/operations.md` "Reject first on red windows"). `{ "queueLine": true }` (piece 7, D1053; independent of the
+(`docs/operations.md` "Reject first on red windows"). `{ "queueLine": true }` (piece 7, D1056; independent of the
 other key, either or both may be set, the block must hold at least one) makes a request window with more waiting say
 "{n} more after this." in its "who is asking" box, each request after the first start with "New request.", and the
 screen between two requests say "Loading the request…". Only the auth pages' build changes (`HanaEnv.queueLine`).

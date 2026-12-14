@@ -230,7 +230,7 @@ export const REJECT_FIRST_ENV_NAME = 'local-e2e-reject-first';
 export const REJECT_FIRST_UPSTREAM = `http://127.0.0.1:${PORTS.rejectFirstAuth}`;
 export const REJECT_FIRST_ENV: HanaEnv = Object.freeze({ ...E2E_ENV, name: REJECT_FIRST_ENV_NAME, rejectMainOnRed: true as const });
 
-// ---- The line for queued requests, switched on (D1053, simpler approvals piece 7) ----
+// ---- The line for queued requests, switched on (D1056, simpler approvals piece 7) ----
 //
 // Off in every env, as reject-first is. QUEUE_LINE_ENV is REJECT_FIRST_ENV with `queueLine` on too (so the line is
 // tested beside the red form) and nothing else changed; its auth pages are served on PORTS.queueLineAuth as if at

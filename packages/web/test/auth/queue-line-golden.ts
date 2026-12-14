@@ -1,7 +1,9 @@
-// D1053's proof that the switch off changes nothing: the approval page's windows at four places in a queue ((1,1),
+// D1056's proof that the switch off changes nothing: the approval page's windows at four places in a queue ((1,1),
 // (1,3), (2,3), (3,3): the vault's `position` and `queued`), and the screens after an answer, drawn as HTML. The golden
 // file `queue-line-golden.json` was written by `goldenQueueOff()` running over the page's code before piece 7 (`next`
-// @ 440e7c9b: approve-page.ts as it was there), so this file imports nothing piece 7 added. queue-line.test.ts
+// @ 440e7c9b: approve-page.ts as it was there), so this file imports nothing piece 7 added. Besides every reject-first
+// fixture it holds the header's other forms (`VARIANTS`: a test app's badge, a framed page, a shared wallet, the
+// automatic-approvals notes and "Stop auto-approving"). queue-line.test.ts
 // compares today's switch-off page with it. Full HTML is kept for every fixture at (2,3), for every answered screen and
 // for the coin send at every place; the other windows are kept as the SHA-256 of their HTML (the same byte-for-byte
 // check, a smaller file).
@@ -26,6 +28,19 @@ export const PLACES: readonly (readonly [number, number])[] = [
   [1, 3],
   [2, 3],
   [3, 3],
+];
+/**
+ * The header's other forms (and the notes and controls around it), each on a coin send: a test app (the badge, class
+ * `with-badge`), a framed page (the frame note), a wallet other apps use (the shared-wallet line under the header), an
+ * out-of-policy request with automatic approvals on (its note and "Stop auto-approving"), and auto-approve paused.
+ */
+export const VARIANTS: readonly { readonly name: string; readonly over: Record<string, unknown> }[] = [
+  { name: 'variant: a test app', over: { testApp: true } },
+  { name: 'variant: a framed page', over: { frame: { top: 'https://coffeeclub.example' } } },
+  { name: 'variant: a wallet other apps use', over: { otherApps: { count: 2, names: ['Coffee Club', 'Shop'] } } },
+  { name: 'variant: out of policy, automatic approvals on', over: { autoApprove: { label: 'Swaps', active: true, reason: 'daily_count_reached' } } },
+  { name: 'variant: auto-approve paused', over: { autoApprovePaused: true } },
+  { name: 'variant: a framed test app other apps use', over: { testApp: true, frame: { top: 'https://coffeeclub.example' }, otherApps: { count: 2, names: ['Coffee Club', 'Shop'] } } },
 ];
 export const placeName = (name: string, [p, q]: readonly [number, number]): string => `${name} @ ${p} of ${q}`;
 
@@ -76,6 +91,8 @@ export function queueWindows(over: Partial<HanaEnv> = {}): Record<string, string
         m.queued = place[1];
         out[placeName(f.name, place)] = drawWindow(m, { sponsor: f.sponsor === true, over });
       }
+    for (const v of VARIANTS)
+      for (const place of PLACES) out[placeName(v.name, place)] = drawWindow(coinSend({ ...v.over, id: 'f'.repeat(32), position: place[0], queued: place[1] }), { over });
     for (const place of PLACES) out[placeName('consent', place)] = drawWindow(consentAt(place[0], place[1]), { over });
   } finally {
     vi.useRealTimers();

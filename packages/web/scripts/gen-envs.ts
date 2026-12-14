@@ -52,7 +52,7 @@ export function hanaEnv(m: Manifest): HanaEnv | null {
     ...(m.passkey ? { passkey: { rpId: m.passkey.rpId } } : {}),
     // D1049: "Reject" first on red approval windows, only with the manifest's switch on. Absent or false: off.
     ...(m.approvalWindow?.rejectMainOnRed === true ? { rejectMainOnRed: true as const } : {}),
-    // D1053: the line for queued requests, only with the manifest's switch on. Absent or false: off.
+    // D1056: the line for queued requests, only with the manifest's switch on. Absent or false: off.
     ...(m.approvalWindow?.queueLine === true ? { queueLine: true as const } : {}),
     // Journear's reviewed NEAR contracts (D885): only those core records as deployed and locked on this env.
     ...nearReviewedOf(m),

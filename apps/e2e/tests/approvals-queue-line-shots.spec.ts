@@ -1,4 +1,4 @@
-// The windows the line for queued requests changes (D1053), saved for the Tech Lead with the switch on (with "Reject"
+// The windows the line for queued requests changes (D1056), saved for the Tech Lead with the switch on (with "Reject"
 // first on red windows on too, as QUEUE_LINE_ENV has it), at the real popup's size (420 × 680, the whole page) and at
 // 320 px: a plain window first of three, a red one second of three, the third of three, the screens between two
 // requests after Approve and after Reject, and a lone request (no line). Runs only with HANA_SHOTS_DIR set, in Chromium:

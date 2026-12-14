@@ -945,7 +945,7 @@ changed window at 420 and 320 px:
 
     HANA_SHOTS_DIR=<dir> corepack pnpm exec playwright test --project=chromium tests/approvals-reject-first-shots.spec.ts
 
-## The line for queued requests switched on: `local-e2e-queue-line` (D1053)
+## The line for queued requests switched on: `local-e2e-queue-line` (D1056)
 
 The switch (`approvalWindow.queueLine`) is off in every env, and the e2e env keeps it off. A sixth env,
 `local-e2e-queue-line` (`QUEUE_LINE_ENV` in `src/stack.ts`), is the reject-first env with `queueLine` on too, so the

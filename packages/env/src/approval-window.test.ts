@@ -2,7 +2,7 @@
 // main button on a window with a red box ("Approve anyway" the second): optional, off when absent or false, a strict
 // object with a boolean; no checked-in manifest turns it on (it stays off in every env, sandbox-dev included, until
 // piece 6 has reviewed that env's pilot partners' programs and tokens, D1007; the Tech Lead's decision of 2026-12-14).
-// D1053 (piece 7): `approvalWindow.queueLine`, the line for queued requests, the same way: optional, off when absent or
+// D1056 (piece 7): `approvalWindow.queueLine`, the line for queued requests, the same way: optional, off when absent or
 // false, independent of `rejectMainOnRed`; the block still needs one of the two keys; off in every checked-in manifest.
 import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
@@ -35,7 +35,7 @@ describe('approvalWindow.rejectMainOnRed (D1049)', () => {
   });
 });
 
-describe('approvalWindow.queueLine (D1053)', () => {
+describe('approvalWindow.queueLine (D1056)', () => {
   it('is optional, a boolean, alone or beside rejectMainOnRed', () => {
     for (const queueLine of [true, false]) {
       expect(messages({ ...sandbox(), approvalWindow: { queueLine } })).toEqual([]);

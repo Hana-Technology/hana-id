@@ -1,4 +1,4 @@
-// The line for queued requests (simpler approvals piece 7, D1053), in a real browser, switched on together with
+// The line for queued requests (simpler approvals piece 7, D1056), in a real browser, switched on together with
 // "Reject" first on red windows: the e2e auth origin is routed to the queue-line env's pages (src/browser-routes.ts
 // routeQueueLine; src/stack.ts QUEUE_LINE_ENV is REJECT_FIRST_ENV with only `queueLine` on), so the whole flow runs as
 // usual: the partner page asks three times in one go, the vault opens this window and sends them one by one, and the

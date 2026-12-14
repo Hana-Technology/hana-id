@@ -47,7 +47,7 @@ export async function routeRejectFirst(context: RouteTarget): Promise<void> {
 }
 
 /**
- * The line for queued requests, switched on with reject-first (D1053), in `context` only: as `routeRejectFirst`, to the
+ * The line for queued requests, switched on with reject-first (D1056), in `context` only: as `routeRejectFirst`, to the
  * queue-line env's auth pages (src/stack.ts QUEUE_LINE_ENV). Every other context keeps E2E_ENV's own pages.
  */
 export async function routeQueueLine(context: RouteTarget): Promise<void> {

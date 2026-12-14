@@ -237,7 +237,7 @@ describe('the e2e env', () => {
     expect(Number(new URL(REJECT_FIRST_UPSTREAM).port)).toBe(PORTS.rejectFirstAuth);
   });
 
-  it('gives the line for queued requests an env of its own (D1053): reject-first’s env with `queueLine` on and nothing else, served behind its auth origin', () => {
+  it('gives the line for queued requests an env of its own (D1056): reject-first’s env with `queueLine` on and nothing else, served behind its auth origin', () => {
     for (const e of [E2E_ENV, LIVE_ENV, PREVIEW_ENV, PASSKEY_ENV, REJECT_FIRST_ENV]) expect(e).not.toHaveProperty('queueLine');
     const { name, queueLine, ...rest } = QUEUE_LINE_ENV;
     const { name: _rn, ...rejectFirstRest } = REJECT_FIRST_ENV;

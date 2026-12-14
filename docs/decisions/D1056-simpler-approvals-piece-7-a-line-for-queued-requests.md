@@ -1,4 +1,4 @@
-### D1053. Simpler approvals, piece 7: a line for queued requests
+### D1056. Simpler approvals, piece 7: a line for queued requests
 - Date 2026-12-14 · Status: **decided by the Tech Lead 2026-12-14; built, for review on its PR** (not merged, not deployed; switched off in every env) · Branch: `feat/approvals-queue-line`
 - **Decision.** The "more coming" line of `simpler-approvals-spec.md` piece 7, behind its own manifest switch,
   `approvalWindow.queueLine` (default off, no manifest has it; independent of piece 6 and of `rejectMainOnRed`). The

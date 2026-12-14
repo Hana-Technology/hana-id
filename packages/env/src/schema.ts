@@ -664,7 +664,7 @@ export const manifestSchema = z
      * piece 6 has reviewed that env's pilot partners' programs and tokens, D1007): the buttons are as before. Turned on
      * per env only on the Tech Lead's word (docs/operations.md "Reject first on red windows").
      *
-     * D1053 (simpler approvals, piece 7): `queueLine: true` puts `HanaEnv.queueLine` into the auth pages' build: a
+     * D1056 (simpler approvals, piece 7): `queueLine: true` puts `HanaEnv.queueLine` into the auth pages' build: a
      * request window with more requests waiting says so as the last row of the "who is asking" box ("2 more after
      * this."), every request after the first in the window starts with "New request.", and the screen between two
      * requests says "Loading the request…" in place of "Go back to {App}.". Absent or false: the windows are as before.

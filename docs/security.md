@@ -4407,7 +4407,7 @@ handshake removes the frame and closes its port, as `destroy()` does.
   wants to approve still can, with the same one click; it changes which button looks like the way on, not what
   either does (`packages/web/src/auth/approve-page.ts` `buttons`, `decideForm`; tests
   `packages/web/test/auth/reject-first.test.ts`, `apps/e2e/tests/approvals-reject-first.spec.ts`).
-- The line for queued requests (simpler approvals piece 7, D1053; built, switched off in every env by the manifest's
+- The line for queued requests (simpler approvals piece 7, D1056; built, switched off in every env by the manifest's
   `approvalWindow.queueLine`). Switched on, a request window with more waiting says "{n} more after this." as the
   last row of the "who is asking" box, and every request after the first in the window starts with "New request."
   (its job: a person who thinks a tap didn't work can't take the next request for the same one). It is built with

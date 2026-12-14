@@ -40,7 +40,8 @@ import {
   tellIssuer,
   toRemovalBody,
 } from '../src/retire.ts';
-import { CANCEL_COUNTS, DISPUTED_COUNTS, REMOVAL_ALARM_OBJECT, REMOVAL_BURST_KIND, REQUEST_COUNTS } from '../src/removal-alarm.ts';
+import { eventId } from '../src/changes/guard.ts';
+import { CANCEL_COUNTS, DISPUTED_COUNTS, REMOVAL_ALARM_OBJECT, REMOVAL_BURST_KIND, REQUEST_COUNTS, WINDOW_MS } from '../src/removal-alarm.ts';
 import { linkChangeNonce } from '../src/session-crypto.ts';
 import { precheckSessionUse } from '../src/session-use.ts';
 import { clearViewCaches, getConfig } from '../src/views.ts';
@@ -1182,7 +1183,24 @@ describe('a session the contract cut off (v7): get_session null while session_ke
 
 // D1060: the env-wide burst alarm (src/removal-alarm.ts; its levels and windows are test/removal-alarm.test.ts's). Here:
 // what the routes count. Deltas of the env-wide object, read before and after (other cases in this file count too).
+//
+// Clock-independent: the windows are fixed and judged with the previous one, so these cases never run at the wall
+// clock. Every Date.now (the Worker's and the limiter's) runs at the real pace from a time two weeks ahead, 20 minutes
+// into an hour at noon on a week's fourth day: far from any hour, day or week edge, and with the previous hour, day and
+// week empty of the other cases' counts. (The limiter trusts a caller's time in the tests' env, and keeps its own
+// clock monotone, so the shift goes only forward.)
+const realDateNow = Date.now.bind(Date);
+let alarmOffset: number | undefined;
+let alarmSkew = 0;
+let alarmFast = false;
+const alarmClock = (): void => {
+  alarmOffset ??= Math.floor(realDateNow() / WINDOW_MS.week) * WINDOW_MS.week + 2 * WINDOW_MS.week + 3 * WINDOW_MS.day + 12 * WINDOW_MS.hour + 20 * 60_000 - realDateNow();
+  alarmFast = false;
+  vi.spyOn(Date, 'now').mockImplementation(() => realDateNow() + alarmOffset! + (alarmFast ? (alarmSkew += 10_000) : alarmSkew));
+};
+
 describe('the removal burst alarm: what the routes count (D1060)', () => {
+  beforeEach(alarmClock);
   const counts = async (): Promise<{ requests: number; cancels: number; disputed: number }> => {
     const c = await limiter(env, REMOVAL_ALARM_OBJECT).count([...REQUEST_COUNTS, ...CANCEL_COUNTS, ...DISPUTED_COUNTS], Date.now());
     return { requests: c['requests:hour']!, cancels: c['cancels:hour']!, disputed: c['disputed:day']! };
@@ -1261,13 +1279,12 @@ describe('the removal burst alarm: what the routes count (D1060)', () => {
     const timedOut = async (f: () => Promise<Response>): Promise<Response> => {
       near.sendTxTimesOut = true;
       near.txPollFailures = 1000;
-      const realNow = Date.now.bind(Date);
-      let skew = 0;
-      const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + (skew += 10_000));
+      // Each read of the clock 10 s on (the describe's clock, still forward only).
+      alarmFast = true;
       try {
         return await f();
       } finally {
-        clock.mockRestore();
+        alarmFast = false;
         near.sendTxTimesOut = false;
         near.txPollFailures = 0;
       }
@@ -1304,21 +1321,27 @@ describe('the removal burst alarm: what the routes count (D1060)', () => {
   });
 
   it('a request that reaches a level writes one security event with counts only, once; the answer is the same either way', async () => {
-    // A level the file's other cases never set (no week level on testnet), reached by the next request.
-    const levels = JSON.stringify({ requests: { warn: { hour: 1_000_000 }, alarm: { week: (await limiter(env, REMOVAL_ALARM_OBJECT).count([...REQUEST_COUNTS], Date.now()))['requests:week']! + 1 } }, disputedCancels: { warn: 1_000, alarm: 1_001 } });
-    const before = (await env.DB.prepare('SELECT COUNT(*) AS n FROM security_events WHERE kind = ?1').bind(REMOVAL_BURST_KIND).first<{ n: number }>())!.n;
+    // A week level one past this week's count (the previous week is empty on this describe's clock), reached by the next
+    // request exactly; the request after it writes nothing more. The event is picked by its id, never by row order.
+    const weekStart = Math.floor(Date.now() / WINDOW_MS.week) * WINDOW_MS.week;
+    const week = (await limiter(env, REMOVAL_ALARM_OBJECT).count([...REQUEST_COUNTS], Date.now()))['requests:week']!;
+    const levels = JSON.stringify({ requests: { warn: { hour: 1_000_000 }, alarm: { week: week + 1 } }, disputedCancels: { warn: 1_000, alarm: 1_001 } });
+    const id = await eventId(REMOVAL_BURST_KIND, 'requests', 'alarm', 'week', String(weekStart));
+    const rows = async (): Promise<Json[]> => (await env.DB.prepare('SELECT org_id, app_id, scope_id, detail_json FROM security_events WHERE id = ?1').bind(id).all<Json>()).results;
+    expect(await rows()).toEqual([]);
     const r = await send(LINK_RETIRE_ENDPOINT, 'google', { env: { ...onEnv(), REMOVAL_ALARM: levels } });
     expect(r.status).toBe(200);
     expect(await json(r)).toEqual({ result: { effectiveAtMs: expect.any(Number) }, nearTx: expect.any(String), requestId: expect.any(String) });
+    expect(await rows()).toHaveLength(1);
     passkey = es256Passkey();
     wallet();
     expect((await send(LINK_RETIRE_ENDPOINT, 'google', { env: { ...onEnv(), REMOVAL_ALARM: levels } })).status).toBe(200);
-    const { results } = await env.DB.prepare('SELECT org_id, app_id, scope_id, detail_json FROM security_events WHERE kind = ?1 ORDER BY detected_at').bind(REMOVAL_BURST_KIND).all<Json>();
-    expect(results).toHaveLength(before + 1);
-    const row = results.at(-1)!;
+    const results = await rows();
+    expect(results).toHaveLength(1);
+    const row = results[0]!;
     expect([row.org_id, row.app_id, row.scope_id]).toEqual([null, null, null]);
     const detail = JSON.parse(row.detail_json as string) as Json;
-    expect(detail).toMatchObject({ counter: 'requests', level: 'alarm', window: 'week', source: 'api_relay' });
+    expect(detail).toMatchObject({ counter: 'requests', level: 'alarm', window: 'week', windowStart: weekStart, threshold: week + 1, count: week + 1, source: 'api_relay' });
     const text = row.detail_json as string;
     for (const secret of [scope, passkey.sub, G, E, rootIk(), ikOf('google'), app.id]) expect(text).not.toContain(secret);
   });

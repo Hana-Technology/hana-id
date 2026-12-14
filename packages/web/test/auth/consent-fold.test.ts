@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// D1054 (simpler approvals, piece 5): the automatic-approvals window's short main view and its "More details" fold,
+// D1058 (simpler approvals, piece 5): the automatic-approvals window's short main view and its "More details" fold,
 // behind the build's switch (`HanaEnv.simplerConsent`, manifest `approvalWindow.simplerConsent`, off in every env).
 // Held here: the switch off is byte for byte the window before piece 5 (golden HTML, alone and with piece 3's switch);
 // nothing is dropped (today's rows word for word, in order, in the fold); nothing on the "never hidden" list is folded;
@@ -297,7 +297,7 @@ describe('never hidden: every item of the design’s list is in the main view, o
     expect(line(withDecoder([s('deposit(uint256)', { decoder: 'example' }), s('vote(address)', { addressArgs: 'any' })]))).toBe('2 actions: 1 can send to anyone');
   });
 
-  it('the plain fixture, word for word (the approved lines of D1054)', () => {
+  it('the plain fixture, word for word (the approved lines of D1058)', () => {
     const lines = (el: Element) => [...mainView(el).querySelectorAll('h1, h2, p, dt, dd')].filter((e) => !e.closest('dd') || e.tagName === 'DD').map(text);
     expect(lines(render(validated(CONSENT_POLICIES.plain as Record<string, unknown>)))).toEqual([
       'Allow automatic approvals?',
@@ -395,7 +395,7 @@ describe('the fold: closed at first, always; one; the request windows’ own; th
   });
 });
 
-describe('plain words above the fold, and the retired lines (D853; D1054)', () => {
+describe('plain words above the fold, and the retired lines (D853; D1058)', () => {
   for (const [name, policy] of POLICIES) {
     it(name, () => {
       const el = render(policy);

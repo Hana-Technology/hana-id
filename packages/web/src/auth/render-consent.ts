@@ -126,7 +126,7 @@ export function evmChainHeading(d: Dom, chainId: number, tag: 'h2' | 'h3' = 'h2'
 }
 
 /**
- * D1054 (T4): an EVM chain's heading in the shorter window's main view: Hana's own name alone ("Base (real money)"),
+ * D1058 (T4): an EVM chain's heading in the shorter window's main view: Hana's own name alone ("Base (real money)"),
  * its number in the fold; a chain Hana can't name keeps the number, the only thing that tells it apart.
  */
 function evmChainName(d: Dom, chainId: number): HTMLElement {
@@ -134,7 +134,7 @@ function evmChainName(d: Dom, chainId: number): HTMLElement {
   return d.h('h2', {}, info ? info.label : `Ethereum-style network no. ${chainId}`);
 }
 
-/** D1054 (T1): a native amount with its unit, without the raw number ("0.001 ETH"); the raw one is in the fold. */
+/** D1058 (T1): a native amount with its unit, without the raw number ("0.001 ETH"); the raw one is in the fold. */
 function nativeAmountShort(chainId: number, wei: string): string {
   const info = evmChainInfo(chainId);
   return `${formatUnits(wei, evmNativeUnits(chainId).decimals)} ${info ? info.nativeSymbol : UNKNOWN_NATIVE_COIN}`;
@@ -165,7 +165,7 @@ export interface ConsentView {
    */
   readonly markRed?: true;
   /**
-   * D1054 (simpler approvals, piece 5; only with the build's switch `HanaEnv.simplerConsent` on): the shorter window, a
+   * D1058 (simpler approvals, piece 5; only with the build's switch `HanaEnv.simplerConsent` on): the shorter window, a
    * short main view and today's rows word for word inside one "More details" fold, closed at first. Absent: the view is
    * as before, byte for byte.
    */
@@ -265,7 +265,7 @@ function technicalRows(d: Dom, view: ConsentView, tag: 'h2' | 'h3'): Child[] {
 }
 
 /**
- * D1054's approved words for the shorter window's main view (the Tech Lead, 2026-12-14). Each fact the main view
+ * D1058's approved words for the shorter window's main view (the Tech Lead, 2026-12-14). Each fact the main view
  * shortens is in the fold in today's words.
  */
 export const SIMPLER_CONSENT_TEXT = Object.freeze({
@@ -329,13 +329,13 @@ function programLine(d: Dom, chains: readonly ContractChain[], address: string, 
   );
 }
 
-/** The main view's facts (D1054): values in the text face; addresses stay `code.mono`. */
+/** The main view's facts (D1058): values in the text face; addresses stay `code.mono`. */
 const simpleFacts = (d: Dom, entries: Parameters<typeof rows>[1]): HTMLDListElement => rows(d, entries, 'jp-kv facts simple-facts');
 const noLimit = (d: Dom): HTMLElement => d.h('strong', { class: 'words no-limit' }, SIMPLER_CONSENT_TEXT.noLimit);
 const addressList = (d: Dom, list: readonly string[]): Child[] => list.flatMap((a, i) => [i > 0 ? ', ' : '', mono(d, a)]);
 
 /**
- * D1054: the shorter window's main view below the boxes, then the fold. Limits first (the end time can't be pushed
+ * D1058: the shorter window's main view below the boxes, then the fold. Limits first (the end time can't be pushed
  * down by a long list of programs), then each network: its name, its limits, "No limit" for tokens, the extra
  * addresses whole, every program by name with its actions' count and rule; then the short note; then "More details"
  * (closed at first, always: nothing a partner sends opens it, D810), whose body is the label, the "stop from any
@@ -395,7 +395,7 @@ export function renderConsent(d: Dom, view: ConsentView): HTMLElement {
   const imitation = hasImitation(policy);
   const mark = view.markRed ? { attrs: { 'data-red': String(anyLine || imitation) } } : {};
   if (view.simple) {
-    // D1054: red first (D809), then the amber line, then the short rows and the fold.
+    // D1058: red first (D809), then the amber line, then the short rows and the fold.
     return withoutEmptyLists(
       d.h('div', { class: 'consent consent-simple', ...mark }, d.h('h1', {}, 'Allow automatic approvals?'), ...redLines(d, view, anyLine, imitation), alert(d, 'warning', { class: 'warn' }, SIMPLER_CONSENT_TEXT.amber), ...simpleRows(d, view)),
     );

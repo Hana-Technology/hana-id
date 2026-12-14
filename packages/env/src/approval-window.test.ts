@@ -33,9 +33,9 @@ describe('approvalWindow.rejectMainOnRed (D1049)', () => {
   });
 });
 
-// D1054 (simpler approvals, piece 5): `approvalWindow.simplerConsent`, the manifest switch for the shorter
+// D1058 (simpler approvals, piece 5): `approvalWindow.simplerConsent`, the manifest switch for the shorter
 // automatic-approvals window ("More details"): optional, independent of `rejectMainOnRed`, off in every env at merge.
-describe('approvalWindow.simplerConsent (D1054)', () => {
+describe('approvalWindow.simplerConsent (D1058)', () => {
   it('is optional; each switch alone or both, true or false; `{}`, unknown keys and non-booleans refused', () => {
     for (const simplerConsent of [true, false]) {
       expect(messages({ ...sandbox(), approvalWindow: { simplerConsent } })).toEqual([]);

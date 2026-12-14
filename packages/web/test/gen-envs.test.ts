@@ -344,7 +344,7 @@ describe('the reject-first switch in the build (D1049, simpler approvals piece 3
   });
 });
 
-describe('the shorter automatic-approvals window’s switch in the build (D1054, simpler approvals piece 5)', () => {
+describe('the shorter automatic-approvals window’s switch in the build (D1058, simpler approvals piece 5)', () => {
   // sandbox-dev's own constants with the block added (its name kept: its reviewed NEAR contracts are recorded by name).
   const on = manifest({ approvalWindow: { simplerConsent: true } });
   const explicitOff = manifest({ approvalWindow: { simplerConsent: false } });

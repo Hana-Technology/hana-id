@@ -75,7 +75,7 @@ export interface HanaEnv {
    */
   readonly rejectMainOnRed?: true;
   /**
-   * The shorter automatic-approvals window (the env manifest's `approvalWindow.simplerConsent`, D1054): a short main
+   * The shorter automatic-approvals window (the env manifest's `approvalWindow.simplerConsent`, D1058): a short main
    * view, and the window's rows word for word under "More details". A build constant: no page, vault message or partner
    * can change it. Absent: the window is as before.
    */

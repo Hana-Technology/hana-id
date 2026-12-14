@@ -4,7 +4,7 @@
 // definition, so a person trying the stack by hand meets exactly the routes the tests run with.
 import type { APIResponse, BrowserContext, Route } from '@playwright/test';
 import { GOOGLE_AUTH_URL, GOOGLE_CERTS_URL, GOOGLE_TOKENINFO_URL, type GoogleStub } from './google-stub.ts';
-import { API_URL, AUTH_ORIGIN, EVIL_ORIGIN, EVM_RPC, ISSUER_URL, LIVE_UPSTREAMS, NEAR_RPC, NEAR_RPC_FALLBACK, REJECT_FIRST_UPSTREAM } from './stack.ts';
+import { API_URL, AUTH_ORIGIN, EVIL_ORIGIN, EVM_RPC, ISSUER_URL, LIVE_UPSTREAMS, NEAR_RPC, NEAR_RPC_FALLBACK, REJECT_FIRST_UPSTREAM, SIMPLER_CONSENT_REJECT_FIRST_UPSTREAM, SIMPLER_CONSENT_UPSTREAM } from './stack.ts';
 
 /** The page script of a foreign site (EVIL_ORIGIN): never Hana code, served only by a route in the test's context. */
 const EVIL_HTML = `<!doctype html><meta charset="utf-8"><title>evil</title><script>
@@ -45,6 +45,17 @@ export async function routeStubs(context: RouteTarget, google: GoogleStub): Prom
 export async function routeRejectFirst(context: RouteTarget): Promise<void> {
   const self = new Set([API_URL, NEAR_RPC, NEAR_RPC_FALLBACK, EVM_RPC, ISSUER_URL].map((u) => new URL(u).origin));
   await context.route((url) => url.origin === AUTH_ORIGIN, (route) => forward(route, REJECT_FIRST_UPSTREAM));
+  await context.route((url) => self.has(url.origin), (route) => forward(route, new URL(route.request().url()).origin));
+}
+
+/**
+ * The shorter automatic-approvals window, switched on (D1058), in `context` only: as `routeRejectFirst`, to the pages of
+ * SIMPLER_CONSENT_ENV, or, with `rejectFirst`, of SIMPLER_CONSENT_REJECT_FIRST_ENV (both switches on).
+ */
+export async function routeSimplerConsent(context: RouteTarget, opts: { rejectFirst?: boolean } = {}): Promise<void> {
+  const upstream = opts.rejectFirst ? SIMPLER_CONSENT_REJECT_FIRST_UPSTREAM : SIMPLER_CONSENT_UPSTREAM;
+  const self = new Set([API_URL, NEAR_RPC, NEAR_RPC_FALLBACK, EVM_RPC, ISSUER_URL].map((u) => new URL(u).origin));
+  await context.route((url) => url.origin === AUTH_ORIGIN, (route) => forward(route, upstream));
   await context.route((url) => self.has(url.origin), (route) => forward(route, new URL(route.request().url()).origin));
 }
 

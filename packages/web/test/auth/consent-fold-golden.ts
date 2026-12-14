@@ -1,4 +1,4 @@
-// D1054's proof that the switch off changes nothing: the automatic-approvals window for every policy of
+// D1058's proof that the switch off changes nothing: the automatic-approvals window for every policy of
 // consent-fold-fixtures.ts (and the note, name and refusal variants), drawn by the approval page with piece 5's switch
 // off, as HTML: once with every switch off, once with piece 3's ("Reject" first) on alone. The golden file
 // `consent-fold-golden.json` was written by this very function running over the page's code before piece 5 (`next`

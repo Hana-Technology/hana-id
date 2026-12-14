@@ -1,4 +1,4 @@
-// D1054 (simpler approvals, piece 5): the automatic-approvals window's policies, one of each kind the piece 5 design
+// D1058 (simpler approvals, piece 5): the automatic-approvals window's policies, one of each kind the piece 5 design
 // drew (plain, named by the app, red, multi, Stellar, Stellar red with an EVM network), plus core's pilot-like policy and
 // its plain twin. Used by the unit tests (consent-fold.test.ts, the golden file) and by the e2e specs
 // (apps/e2e/tests/consent-fold*.spec.ts), so both see the same windows. Plain JSON, as a partner's settings hold it.

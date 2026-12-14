@@ -116,7 +116,7 @@ describe('the launcher button', () => {
     expect(el.textContent).toContain(label);
   });
 
-  it('D1054: the shorter consent window sets the label (in the fold) and the app name as text, never markup', () => {
+  it('D1058: the shorter consent window sets the label (in the fold) and the app name as text, never markup', () => {
     const label = '<img src=x onerror=alert(1)>';
     const policy = { v: 1, label, maxConsentMs: 3_600_000, limits: { perDayCount: 1 } };
     const el = renderConsent(dom(document), { policy: policy as never, appName: label, parentOrigin: 'https://partner.test', expiresAtMs: 1, nowMs: 0, simple: true });

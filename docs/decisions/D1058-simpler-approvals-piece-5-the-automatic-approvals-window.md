@@ -1,4 +1,4 @@
-### D1054. Simpler approvals, piece 5: the automatic-approvals window gets More details
+### D1058. Simpler approvals, piece 5: the automatic-approvals window gets More details
 - Date 2026-12-14 · Status: **decided by the Tech Lead 2026-12-14; built on its PR** (not merged, not deployed; switched off in every env at merge; on for sandbox-dev only later, after the Tech Lead has seen the builder's screenshots) · Branch: `feat/approvals-simpler-consent`
 - **Decision.** `simpler-approvals-spec.md` piece 5, behind its own manifest switch,
   `approvalWindow.simplerConsent` (default off, no manifest has it). With it on, the automatic-approvals ("Allow

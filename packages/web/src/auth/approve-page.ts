@@ -408,7 +408,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
    */
   const rejectFirst = env.rejectMainOnRed === true;
   /**
-   * D1054: the build's switch for the shorter automatic-approvals window (`HanaEnv.simplerConsent`, a constant of this
+   * D1058: the build's switch for the shorter automatic-approvals window (`HanaEnv.simplerConsent`, a constant of this
    * build). Off: the window is exactly as before.
    */
   const simplerConsent = env.simplerConsent === true;

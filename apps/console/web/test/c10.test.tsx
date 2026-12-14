@@ -171,7 +171,7 @@ describe('a fresh sign-in, end to end in the SPA', () => {
       return root!;
     });
     expect(consent.textContent).toContain('“Swaps on Example”');
-    // D1054: the console's build has no env constants, so the preview is the window with piece 5's switch off (today's
+    // D1058: the console's build has no env constants, so the preview is the window with piece 5's switch off (today's
     // view, no "More details" fold) whatever an env's switch says; recorded in apps/console/README.md.
     expect(consent.querySelector('div.consent')?.classList.contains('consent-simple')).toBe(false);
     expect(consent.querySelector('details')).toBeNull();

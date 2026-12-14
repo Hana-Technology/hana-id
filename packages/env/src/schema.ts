@@ -664,7 +664,7 @@ export const manifestSchema = z
      * piece 6 has reviewed that env's pilot partners' programs and tokens, D1007): the buttons are as before. Turned on
      * per env only on the Tech Lead's word (docs/operations.md "Reject first on red windows").
      *
-     * D1054 (simpler approvals, piece 5): `simplerConsent: true` puts `HanaEnv.simplerConsent` into the auth pages'
+     * D1058 (simpler approvals, piece 5): `simplerConsent: true` puts `HanaEnv.simplerConsent` into the auth pages'
      * build: the automatic-approvals window shows a short main view and today's rows word for word under "More
      * details". Absent or false (every env at merge): the window is as before. Turned on per env only on the Tech
      * Lead's word (docs/operations.md "The shorter automatic-approvals window").

@@ -356,6 +356,18 @@ export function partnerLabelsProblem(m: { network: string; partnerLabels?: { ena
   return `partnerLabels.enabled is for testnet only (D894): turning partner labels on for ${m.network} needs its own decision first`;
 }
 
+/**
+ * How many confirmations `deploy:all` asks for (D1051): the manifest's `deployConfirmations`, else `one` on testnet and
+ * `two` on any other network (a production env keeps one confirmation before the database changes and one before the
+ * Workers, D989).
+ */
+export const deployConfirmationsOf = (m: { network: string; deployConfirmations?: 'one' | 'two' | undefined }): 'one' | 'two' => m.deployConfirmations ?? (m.network === 'testnet' ? 'one' : 'two');
+
+/** `deployConfirmations: "one"` off testnet (D1051): refused, a production env confirms each kind of change on its own. */
+export function deployConfirmationsProblem(m: { network: string; deployConfirmations?: 'one' | 'two' | undefined }): string | null {
+  return m.deployConfirmations === 'one' && m.network !== 'testnet' ? 'deployConfirmations "one" is for testnet envs only (D1051): elsewhere deploy:all confirms the database changes and the Workers separately' : null;
+}
+
 /** D1008: longer sessions on is for testnet only until a go-live decision (the same rule as partner labels'). */
 export function longSessionsProblem(m: { network: string; longSessions?: { enabled: boolean } | undefined }): string | null {
   if (m.longSessions?.enabled !== true || m.network === 'testnet') return null;
@@ -741,6 +753,12 @@ export const manifestSchema = z
      * installed; deploy-contract blocks on any other key.
      */
     allowSignerFullAccessKey: z.boolean().optional(),
+    /**
+     * How many confirmations `pnpm deploy:all <env>` asks for (D1051): `one` covers the database changes and the Worker
+     * deploy together; `two` asks once before the database changes and again before the Workers (D989's two). Absent:
+     * `one` on testnet, `two` on any other network (deployConfirmationsOf). `one` is refused on any network but testnet.
+     */
+    deployConfirmations: z.enum(['one', 'two']).optional(),
     cloudflare: z.object({
       /**
        * The Cloudflare account every Worker of the env except the watchdog deploys to (the API, its two page Workers,
@@ -818,6 +836,8 @@ export const manifestSchema = z
     if (labels) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['partnerLabels', 'enabled'], message: labels });
     const long = longSessionsProblem(m);
     if (long) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['longSessions', 'enabled'], message: long });
+    const confirmations = deployConfirmationsProblem(m);
+    if (confirmations) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['deployConfirmations'], message: confirmations });
     for (const message of passkeyProblems(m)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['passkey'], message });
     if (m.rpcFallback !== undefined && m.rpcFallback === m.rpc) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['rpcFallback'], message: 'rpcFallback must be a different endpoint from rpc' });

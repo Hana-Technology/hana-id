@@ -186,6 +186,7 @@ Every name comes from `envs/<env>.json` (schema: `packages/env/src/schema.ts`; n
 | `watchdogs` | watchdog accounts (≤ 3) the contract lets cancel, confirm and pause | default none; `add_watchdog` is skipped until the account exists |
 | `issuerKeyDelayMs`, `governanceDelayMs` | `new` delays (D80; also the delays the done v1 → v2 migration started with) | sandbox-dev: 120 000 and 60 000; mainnet 2 h (provisional) and 72 h. Outside dev envs `deploy-contract` (and `--creation-plan`) refuses an issuer-key delay below the security bound 3·(W + T) = 18 min and a governance delay below 24 h (mainnet: 72 h); `@hana-id/env` `governanceDelayProblems`. sandbox-dev's 2 min deliberately violates the bound for fast drills (D80): its plans carry a warning, never copy its delays to another env |
 | `allowSignerFullAccessKey` | the signer may keep a full-access key (D86) | only `local*` / `sandbox*` testnet envs; sandbox-dev only among committed manifests |
+| `deployConfirmations` (optional) | how many confirmations `deploy:all` asks for (D1051): `one` (the database changes and the Workers together) or `two` (one before each) | absent: `one` on testnet, `two` on any other network; `one` is refused off testnet. sandbox-dev doesn't set it (one) |
 | `mpc` | the NEAR MPC contract (exists already; not ours) | — |
 | `ckdDomainId`, `ckdNetworkKey` | CKD domain and the pinned MPC public key | pin with `fetch-ckd-key` |
 | `ckdNetworkKeySource` | where the pin was read: `{blockHeight, blockHash, rpcs}`, the final block and the hosts of the ≥ 3 independent providers that agreed (D100) | written by `fetch-ckd-key`; hosts only, never a URL |
@@ -870,12 +871,62 @@ from a newer checkout fails the `pages` group's two integrity reads (D1012): che
 
 Not stamped: the hosted demo (`apps/demo`, not an env Worker).
 
-### Simpler deploy: prepare, migrate, deploy (`deploy:prepare`, `deploy:migrate`, D989)
+### Simpler deploy: one command (`deploy:all`, D1051), or prepare, migrate, deploy (`deploy:prepare`, `deploy:migrate`, D989)
 
-**The default way to deploy a testnet env** since 2026-12-09 (D989). On 2026-12-09 the deploy of sandbox-dev took about
-fifteen hand-run commands before `deploy:env`; the Tech Lead asked for fewer. Now it is four steps, each run by a person
-in their own terminal, from the checkout being deployed (the one that holds the env's generated configs, as for
-`deploy:env`), after `corepack pnpm verify --full`:
+**The default way to deploy a testnet env** since 2026-12-14 is one command, `deploy:all` (D1051), from the checkout
+being deployed (the one that holds the env's generated configs, as for `deploy:env`), after `git pull --ff-only` and
+`corepack pnpm verify --full`:
+
+```sh
+corepack pnpm deploy:all sandbox-dev                              # in your terminal: shows one summary, asks for its code or the env name, then does it all
+corepack pnpm deploy:all sandbox-dev                              # without a terminal (an assistant's shell): shows the summary and a code, changes nothing
+corepack pnpm deploy:all sandbox-dev --confirm sandbox-dev-7f3a2c # then, within 30 minutes: goes ahead with exactly that plan
+```
+
+**What it runs**: `corepack pnpm install --frozen-lockfile`; `deploy:prepare`'s checks and reads (below; it changes
+nothing on the env, and writes its record); **one summary**: the database changes and restore points, the secrets by
+name, the contract's state, `deploy:env`'s whole Worker plan (every step and command) and how many confirmations the env
+takes; **one confirmation**; then `deploy:migrate` on exactly the confirmed record (when there are database changes),
+then `deploy:env` (the Workers, their checks, then the deploy tag, made and pushed). It stops between the stages as the
+commands do on their own: a failed database step, or a ledger comparison that isn't `identical` (`kept` included), never
+reaches the Workers.
+
+**The confirmation is a code bound to the plan you read**: `<env>-<6 hex characters>` of a hash over the env, the
+commit, its tree, the prepare record (so the waiting migrations, restore points and snapshot), every Worker step's
+command, the confirmations setting, `--contract-after`, the names of the shell variables `deploy:env` names, and a
+random nonce. In a terminal it asks you to type the code or the env name (that code is for that run alone). Without
+one, the first run prints the summary and the line to run, keeps the nonce in `.secrets/<env>/deploy-all-confirm.json`
+(0600, never printed: so the code can't be worked out from the checkout without seeing the summary), changes nothing
+and exits 3 (so a script never reads it as deployed). The run with `--confirm <code>` **spends the code first** (it
+deletes the nonce, whatever happens next: a code works once, and only the last one printed for the env), then doesn't
+prepare again: it reads the record, the secrets and the contract again, works the code out again and goes ahead only on
+the same one; `deploy:migrate` then takes only the record whose hash was confirmed, and `deploy:env` only the confirmed
+commit and tree (a HEAD moved while the database changes ran is refused before any Worker). **Refused, nothing run**: a
+mistyped code, another env's, a code used already, one for a plan that changed since (another commit, a new
+`deploy:prepare` or `deploy:all`, a migration file added, the shell), and a code or record over 30 minutes old: run
+`deploy:all <env>` again for a new summary and code. There is **no `--yes`**. Like the terminal check, the code stops
+accidents, not someone set on going ahead with access to `.secrets/`.
+
+**Refused before any code is given**: everything `deploy:prepare` refuses (below), and
+
+- a required secret `MISSING` on a deployed Worker, or a Worker whose secret names can't be read (a missing one can't
+  be ruled out): add it with `env-secrets` first; a Worker's first deploy uses the step-by-step commands below;
+- `contracts/hana-signer` changed since the env's last deploy tag (or no earlier deploy tag to compare with, so a
+  change can't be ruled out) without a `contract:verify` pass noted for this contract source whose code hash the
+  signer runs now (`contract:verify` notes each pass in `.secrets/<env>/contract-verified.json`, "Upgrading the
+  contract"; `deploy:all` reads the signer's live code hash from the manifest's RPC, a view, only when such a pass is
+  noted; a hash it can't read is a refusal too): upgrade the contract first, or, when the release's own section puts
+  the contract after the Workers (the v5 → v7 upgrade does), run it with `--contract-after` (the summary then says the
+  upgrade comes after this deploy).
+
+**How many confirmations** is the manifest's `deployConfirmations` (`envs/README.md`): absent, `one` on testnet (the
+database changes and the Workers together, the Tech Lead's decision of 2026-12-14) and `two` on any other network. With
+`two` (production, or a testnet env that asks for it), `deploy:all` confirms the database changes, applies them, then
+prepares again and asks again (or prints a new code) before the Workers, so each kind of change gets its own
+confirmation, as D989 had it.
+
+**The step-by-step commands** below still work on their own and stay the fallback (each run by a person in their own
+terminal, after `corepack pnpm verify --full`):
 
 ```sh
 corepack pnpm deploy:prepare sandbox-dev   # 1. reads only: one summary to approve, and the next command
@@ -1005,9 +1056,15 @@ migrations by hand (the fallback below), the watchdog's logged in to its own acc
 will overwrite) are not run by these commands: where its section lists them, run them by hand around `deploy:migrate`
 as the section says.
 
-**After `deploy:env` passes** it prints the deploy tag's commands for the day (`git tag -a <env>-<yyyy-mm-dd> <commit> -m
-"<env>: <what this deploy brings, with its D numbers>"`, then `git push origin <env>-<yyyy-mm-dd>`), in the style of the
-earlier tags; it tags nothing. A commit already tagged, or a tag of that day already there, is said instead.
+**After `deploy:env` passes** (its check of every piece included) it makes the deploy tag and pushes it (D1051; before,
+it printed the commands): `git tag -a <env>-<yyyy-mm-dd> <commit>`, or the day's next free `…b`, `…c` (an existing tag
+is never moved), with a message drafted from git: the pull requests merged since the env's last deploy tag and their
+titles, and the D numbers they name; then `git push origin refs/tags/<tag>:refs/tags/<tag>`, never `--force`, never
+waiting at a login prompt, with git's output shown. It reads origin's tags first (`git ls-remote --tags origin`): a
+name taken there is skipped, so a push is not refused over it with a stray tag left here; origin unreadable makes no
+tag (said loudly). A commit already tagged, here or on origin, gets no new tag. When the tag or its push
+fails it says so loudly, with the command to run by hand, and the deploy still passes. A run that left out the `check`
+step (`--only api`, say) makes no tag.
 
 **Still not seen on a real run**: both commands are tested with stand-ins for wrangler, `usage-migrate` and
 `ledger-check` (`scripts/test/deploy-prepare.test.ts`); the first real run is the next sandbox-dev deploy.
@@ -1052,6 +1109,7 @@ ids ("New environment").
 git fetch origin --tags
 git checkout develop && git pull --ff-only      # or the deploy tag: git checkout sandbox-dev-<yyyy-mm-dd>
 corepack pnpm verify --full                     # a pass on a clean tree is recorded for deploy:env
+corepack pnpm deploy:all sandbox-dev            # all of it in one command ("Simpler deploy" above), or step by step:
 corepack pnpm deploy:prepare sandbox-dev        # then deploy:migrate if it lists database changes ("Simpler deploy" above)
 corepack pnpm deploy:env sandbox-dev            # prints the plan, asks you to type the env name, then runs
 ```
@@ -1072,6 +1130,7 @@ the same way.
 | before the pages (a read; also with `--only pages` or `--from pages`, skipped when the pages aren't deployed) | `OPTIONS {apiUrl}/v1/login-relay` from the vault's origin, as a browser asks before a sign-in (D984) | the live API answers anything but 204 with `x-hana-relay-id` in `access-control-allow-headers` (an API from before D984 answers 404), after three tries over about 30 s for a network error or a 404: the pages of this checkout would break every sign-in against it, so they aren't deployed; with the API deployed in this run, wait a minute and resume with `--from pages`, otherwise deploy the API from this checkout first (`--only api,pages`) |
 | deploy (on the terminal) | files, api (`run deploy`), pages (`run deploy:pages`: vault, then sign-in), email-issuer, console, console-auth, admin, demo (`HANA_DEMO_ENV=<env>`), stamps (`HANA_STAMPS_ENV=<env>`, the manifest's key), watchdog | HEAD or the tree changed since the plan (checked before it starts); it exits non-zero (the wrapper's `Deploy refused` exits 1); or, on macOS, its log shows `Deploy refused` or `Aborting deploy`, or lacks wrangler's `Current Version ID:` (twice for pages) |
 | checks | `deploy-check <env> --d1`, `--only watchdog --d1`, `--only near-reviewed` | one fails or prints a `FAIL:` line |
+| tag (after `check` passed) | `git tag -a <env>-<yyyy-mm-dd>[b…] <commit> -m <drafted>`, then `git push origin refs/tags/<tag>:refs/tags/<tag>` (never `--force`; "Simpler deploy", D1051) | never: a failure is said with the command to run by hand, and the deploy passes |
 
 A step the manifest has no piece for is skipped and says why (the demo sites run on `sandbox*` envs only). Each
 command's output is shown as it runs and kept, one log per step, in a folder in the system temp directory
@@ -1484,7 +1543,10 @@ up: the council proposes again.
 layout version (`STATE_VERSION` of the recorded commit), no pending upgrade, the migration flag (`unrecorded_wallets`
 as before; `true` means links are refused until the council's `accept_unrecorded_wallets`) and the balance; it also
 shows paused, any open council proposal left, and the relay keys still to replace. Exit 0 only when every check
-passes.
+passes. A pass is noted in `.secrets/<env>/contract-verified.json` (0600, no secret: the env, the build's commit, the
+git tree of `contracts/hana-signer` there, the code hash, the time) for `deploy:all`, which goes ahead after a contract
+change only with a pass for this checkout's contract source whose code hash the signer still runs, or with
+`--contract-after` (D1051).
 
 **What each signing step refuses, sending nothing** (each refusal says why and what to do; tests in
 `scripts/test/contract-upgrade.test.ts`):
@@ -3148,6 +3210,55 @@ turns it on: the Tech Lead, after piece 6 (until then it stays off everywhere, s
    one (a small coin send) shows "Reject" and "Approve" as before. Reject still gives the app `4001`.
 
 To switch it off: remove the block (or set it to `false`) and deploy again; the window is then byte for byte as before.
+
+## Sign-in first, email permission second (D1057; built, switched off everywhere)
+
+On a browser that has signed in here before, a Google sign-in asks Google for the sign-in first and the email
+permission second, silently, while the wallet loads (`architecture.md` "Automatic linking" step 2). About 1.2 s off
+"wallet ready" for returning users, estimated from measured stages. The switch is a **code constant**, not a manifest
+field or a staff switch (D1057 answer 2): `SIGNIN_FIRST_FOR_RETURNING` in `packages/web/src/auth/signin-first.ts`,
+`false` as it ships. With it off the auth pages neither read nor write the browser marker and every sign-in is
+today's token_first, in every env. It changes the auth pages only: no Worker var, CSP, API, vault, contract or SDK
+change, no migration, no deploy order (a tab with an older `vault.js` reads the swapped order as it reads
+second_request's).
+
+### Before switching it on (the go-live steps, D1057 answer 4; not done yet)
+
+All four, in this order, before the constant changes on a branch that real users' pages are built from:
+
+1. **Re-run the Google spike's legs B, C and D** (`apps/smoke/README.md` "Google email scope spike", by the Tech
+   Lead, about five minutes) on sandbox-dev's shared login client, for a Gmail, a Workspace and an outside-address
+   account. B is this order exactly; C must still give `tokenHasPiiLockout: false` (a plain openid sign-in of an
+   account that granted `email` carries no `email` claim: if it ever does, every swapped sign-in stops with
+   `token_has_pii`); D must still answer silently (`silentAccessToken: true`). Record the summary in
+   `docs/context.md`. Any failure: stop, the constant stays off.
+2. **A security review** of the built change (the branch's diff: the marker, the per-sign-in choice, the silent
+   failure's "not given", the wider D995 standing window; `security.md` "The email scope: two orders").
+3. **A second person confirms** (four eyes) after reading the review, before the switch-on branch is merged.
+4. **The switch-on branch**: one line, `SIGNIN_FIRST_FOR_RETURNING: boolean = true`, with its test
+   (`packages/web/test/auth/signin-first.test.ts` "ships off") changed to match, a `docs/verified` note and this
+   section's status updated. The e2e side needs no change for it: `withSigninFirst` (`apps/e2e/src/stack.ts`) takes
+   the switch's line off or already on, so `local-e2e-signin-first` keeps building; but every other e2e spec's pages
+   then run this order too, so run the whole e2e suite on that branch and adjust any spec that asserted token_first's
+   requests (`google.kinds`) on a browser's second Google sign-in. Then `pnpm verify --full` and the usual deploy of the env's page Workers (`pnpm
+   deploy:env <env>`); only the auth pages change.
+
+### After switching it on: measure (sandbox-dev, by a person)
+
+Four Google sign-ins of the same linked account on the demo, with its diagnostics JSON: the first on a fresh browser
+profile (token_first; it sets the marker), then three more (sign-in first). Compare token arrival (`hana-signin:token`
+in the vault frame), the window's close and wallet ready against today's (`architecture.md` "Sign-in speed in the
+browser"). **Which order ran:** a pk_test_ app's `timings` have `firstLoad` and `firstPrep` only under token_first; a
+sign-in-first sign-in has neither, and the callback page runs twice with no tokeninfo marks. The marker is visible in
+DevTools > Application > Local storage on the auth origin: `hana.signin-first.<client id>` = `{"v":1,"at":…}`
+(signed in here before) or `{"v":1,"nb":…}` (back on today's order until that time).
+
+### Switching it off again
+
+Set the constant back to `false` (a reviewed one-line change) and deploy the page Workers. Markers left in browsers
+are then never read; nothing needs clearing. A single browser can be put back on today's order by deleting its
+`hana.signin-first.*` entry; the pages do the same by themselves for 30 days when Google needs the user for the
+silent email request (a transient Google error leaves the marker as it is).
 
 ## The shorter automatic-approvals window (D1058; built, switched off in every env)
 
@@ -11546,7 +11657,16 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
     `lsof -nP -iTCP -sTCP:LISTEN` lists them). AirPlay's listener belongs to macOS Control Centre, so a `--full` base
     from 6830 to 7000 (or 4830 to 5000) can't start: on 2026-12-08 base 6910 stopped on port 7000. For example 4410, 4610, 4810, 5130, 5530, 5730, 6130 (each free for
     `--full` on the dev Mac). A worktree's default base (unset `HANA_E2E_PORT_BASE`) is one of a grid 100 apart, while
-    `--full` uses 171 ports: give `--full` an explicit base, 200 from any other run's. verify's Playwright steps set
+    `--full` uses 171 ports: give `--full` an explicit base, 200 from any other run's. **With `HANA_E2E_PORT_BASE`
+    unset and a port of the checkout's base taken** (Discord holds 6463: a run stopped on it on 2026-12-14), verify
+    moves to the next base whose ports are all free, 200 apart in `--full` and 100 otherwise, upwards and then from
+    4410, never one whose stacks land on a port browsers refuse or in the ephemeral range (49152 and up), at most 20
+    tried; the header says so (`ports:    this checkout's base 6430 has ports taken (…); this run uses base 6730, …`),
+    and none free stops the run with nothing run (D1051). It moves only off ports another program holds: when an e2e
+    stack answers its health check on one of the checkout's own stacks (another run of this checkout, or one left
+    running), or the run holds no verify lock (`--no-lock`), it stops at once, as before (one verify at a time). A set
+    `HANA_E2E_PORT_BASE` is never moved: on taken ports that run stops at once, as before. A moved base builds into a new `apps/e2e/.build/base-<base>/` (a cold build);
+    the ports are checked again just before the run starts. verify's Playwright steps set
     `HANA_E2E_NO_REUSE=1`, so a server that takes a stack's port after the check fails the run when that stack starts
     (by hand, `pnpm --filter @hana-id/e2e e2e` still reuses a stack already up, checked by `global-setup`).
   - The sandbox e2e runs 8 tests at a time in each test binary (`--test-threads=8`, `SANDBOX_TEST_THREADS` in

@@ -73,6 +73,12 @@ export function portsFrom(base: number) {
      */
     secondRequestAuth: base + 25,
     /**
+     * The auth pages of the sign-in-first env (SIGNIN_FIRST_ENV, D1057): E2E_ENV's pages built with
+     * SIGNIN_FIRST_FOR_RETURNING on, served behind E2E_ENV's auth origin like the reject-first env's; a spec's browser
+     * context routes that origin here (tests/signin-first.spec.ts), and every other spec keeps the switch off.
+     */
+    signinFirstAuth: base + 26,
+    /**
      * The auth pages of the shorter automatic-approvals window's env (SIMPLER_CONSENT_ENV, D1058): E2E_ENV's own pages
      * built with `simplerConsent` on, served behind E2E_ENV's auth origin like the reject-first pages; a spec's browser
      * context routes that origin here (tests/consent-fold.spec.ts), and every other spec keeps the switch off.

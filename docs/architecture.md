@@ -163,7 +163,7 @@ Who talks to whom:
 | Partner client → vault | `postMessage` hello, then a `MessageChannel` port (`packages/web/src/client/vault-connection.ts`) | Port methods (`hana_login`, `eth_signTransaction`, …) and events. Never key material. The vault says `connected` on the port once it has taken the hello (before storage and the unlock call), then `ready`; the SDK gives each frame 5 s to answer (5 s more while it is still loading), and a frame that has loaded 1.5 s after its `load` (the vault answers the hello in the same task, D427); a loaded frame that doesn't answer is replaced once; then it gives `ready` 20 s after `connected`, and on a failure removes the frame and reports `vault_unavailable` with `data.reason` (D262; `no_answer` also names the page's own origin in `data.origin`, D427) |
 | Vault ↔ auth popups | `postMessage`, checked by `event.origin` and `event.source` (a popup the partner page opened reaches the vault as `opener.frames[v]`) | `hana:auth-params` (incl. `relayKey`, and `followKey` in a login that offers email), approval requests/results and `hana:approve-close`, export context |
 | Partner client → approval popup | `window.open` only (it holds the WindowProxy; the popup takes no message from it) | — |
-| Auth popup → Google | top-level navigation | Implicit flow. In an env with an email issuer (`'token_first'`, D270, in force): `response_type=token`, `scope=openid email`, `prompt=select_account` first, then a silent `response_type=id_token`, `scope=openid`, `prompt=none`, `login_hint=<sub>` (once more without `prompt=none` on a silent failure, D273; "Automatic linking" step 2). Otherwise (no issuer, a link task, a proof, the export window): `response_type=id_token`, `scope=openid`, `prompt=select_account` (or `login_hint` for a proof). Under the fallback `'second_request'` (D254): the openid login, then a silent `response_type=token`, `scope=email`, `prompt=none`, `login_hint=<sub>` in a login that offers email |
+| Auth popup → Google | top-level navigation | Implicit flow. In an env with an email issuer (`'token_first'`, D270, in force): `response_type=token`, `scope=openid email`, `prompt=select_account` first, then a silent `response_type=id_token`, `scope=openid`, `prompt=none`, `login_hint=<sub>` (once more without `prompt=none` on a silent failure, D273; "Automatic linking" step 2). Otherwise (no issuer, a link task, a proof, the export window): `response_type=id_token`, `scope=openid`, `prompt=select_account` (or `login_hint` for a proof). Under the fallback `'second_request'` (D254): the openid login, then a silent `response_type=token`, `scope=email`, `prompt=none`, `login_hint=<sub>` in a login that offers email. Sign-in first on a returning browser (D1057; built, switched off: `SIGNIN_FIRST_FOR_RETURNING`): that same order under token_first, chosen per sign-in by a marker in the auth origin's `localStorage` ("Automatic linking" step 2) |
 | `/login/callback` → Google tokeninfo | `fetch` `POST https://oauth2.googleapis.com/tokeninfo` (form body, no cookies; its CSP `connect-src` lists it in an env with an email issuer, in both the Worker's header and the built `<meta>` policy) | Under `'token_first'` (in force): the access token, for its client and `sub` (the login hint) |
 | `/login/callback`, `/login/email` → API | `POST /v1/login-relay`, the slot in `x-hana-relay-id` (`Origin: authOrigin`; D984: one URL, so the browser keeps its preflight; the API still answers `/v1/login-relay/:relayId` for pages built before) | AES-GCM ciphertext of the token; in a login that offers email also the access token and the answers to the vault's follow-up notices (follow-up slots) |
 | Vault → API | `fetch`, `Origin: vaultOrigin`, `x-hana-key`, `x-hana-parent-origin` | `/v1/app`, relay read and (follow-up notices, batch 8b) relay write, `/v1/login`, `/v1/sessions/revoke`, `/v1/link*`, `/v1/vault/*`, `/v1/wallets/record` (after each login, in the background: "Wallet directory") |
@@ -482,6 +482,36 @@ message.
      Hana's own screen (what Google will ask and why: Hana uses the address to find a wallet and keeps it with the
      account, never sharing it with the app; Continue or Not now, D264, D269), then asks once more without
      `prompt=none`.
+   - **Sign-in first on a returning browser (D1057; built, switched off: `SIGNIN_FIRST_FOR_RETURNING = false` in
+     `packages/web/src/auth/signin-first.ts`, a code constant; with it off the pages neither read nor write the
+     marker and everything in this step is as above).** Under token_first, a browser that has signed in here before
+     for this Google client uses second_request's order for the login's own request, so the ID token reaches the
+     vault without waiting for tokeninfo and the silent second trip (about 1.2 s, measured stages). The marker is
+     one `localStorage` entry on the auth origin per Google client id, `hana.signin-first.<clientId>` = `{v: 1, at}`
+     (the last silent Google success here) or `{v: 1, nb}` ("not before"); no `sub`, address, token or hash. It is set
+     by token_first's silent ID request answering (not D273's retry, and only for a token the allow-list takes) or by
+     this order's silent email request answering; ignored after 30 days; anything unreadable, malformed, of another
+     version or more than a day in the future is no marker. On a marked browser `/login` (only: case B's Google step,
+     a Google attempt after a cancel, D264's "Try Google again", a link task, a proof, the export window and the
+     passkey step's "Use another way" keep their requests) asks `response_type=id_token`, `scope=openid`,
+     `prompt=select_account` with the login's nonce, and its entry says `sf` (with `n`; `r` for a record-only login,
+     whose access token then goes to google-record after the login, as token_first's does). `/login/callback`
+     relays the ID token with `access: 'follow'` (after the claim allow-list), then asks `response_type=token`,
+     `scope=email`, `prompt=none`, `login_hint=<sub>`, no tokeninfo. Its answer: an access token goes to slot 1 and
+     refreshes the marker. Google needing the user (`consent_required`, `interaction_required`,
+     `login_required`, `account_selection_required`: another Google account on a shared computer, a revoked grant, a
+     Workspace policy) turns the marker into a 30-day "not before" (the browser is back on token_first's order) and
+     is written to slot 1 as `{error: 'access_denied'}` with **no screen**: never Hana's explainer, no second Google
+     request. Any other answer (a transient `server_error`, a malformed one) is relayed as it is and leaves the
+     marker alone. When google-match waits for slot 1, that is a wait on the window (`popupWait`, D347): a window
+     closed before it writes slot 1 ends the sign-in with `login_cancelled` (`popup_closed`), not at the 5-minute
+     limit. The window goes on to the follow-up mode, so the vault's rules in step 3 decide: a
+     user with a wallet or an account signs in as usual and the window closes on `leave`; only a Google identity
+     with no wallet sees "Your Google email address is needed" (D264, three rounds). A cancel on this order's
+     chooser goes back to Hana's choices as token_first's does (D341; Google again from there is token_first's
+     order). The binding is the same strength the other way round: the access token must be for the ID token's
+     account (`login_hint`, and the issuer's `google_account_mismatch` check). D995's standing grace counts from
+     slot 1's read, which comes later here, so a few more slow-provider sign-ins go ahead (`security.md`).
    - `'one_request'` (`id_token token`, `openid email`) is gone (D273): Google puts `email` in that ID token (D270).
    Under every flow the only request whose ID token is relayed is `response_type=id_token`, `scope=openid`
    (`googleAuthUrl` builds nothing else), and `/login/callback` checks every ID token against the claim allow-list
@@ -1029,7 +1059,17 @@ piece 1 the note says "Read all of this. Sign only if you agree. It counts every
 read and raw signing still say it in view). On an Ethereum-style transaction, sponsored action or typed data with a
 "Network" row, the "Your account" row has no "(Ethereum-style)" (D1007 piece 1); every other window keeps the chain's
 name there. After an approved request the window says "Go back to {App}." (an allowed consent: "You
-can go back to {App}."). The popup's layout (D808–D813 as amended by D974 on 2026-12-07, the "at a glance" layout; `render-approval.ts`
+can go back to {App}."). When a request or consent screen replaces an earlier one in the same window (the next queued
+request after an answer, a follow-up in a kept-open window, one sent in place of another), screen readers hear it from
+one polite live region (`approve-page.ts` `ANNOUNCE_ID`, `#approve-announce`: `role="status"`, `.sr-only`, so out of
+the layout; made empty before any screen, after `#app` so `d.show` never replaces it), in the screen's own words only
+(`announcementOf`, joined by ". "): the title first (the request's headline, else the consent's `h1`, else the
+refusal's line for a request the window can't read), so an app's name can't pass for a boundary by ear; then "From
+{App}" and the pill's "Request 2 of 3" when shown; then the risk in view, which the title alone would hide: the lead of
+the red box and of the amber box (which has no role of its own), and on the automatic-approvals window its red lines
+or its refusal line; nothing folded in the details. The window's first screen isn't announced (it is read as the
+window opens); an answer and each new screen (`replaceCurrent`) empty the region first, so the same words are said
+again; nothing moves focus (never onto Approve or Allow), and the guard and D1049's red form are unchanged by it. The popup's layout (D808–D813 as amended by D974 on 2026-12-07, the "at a glance" layout; `render-approval.ts`
 `renderApproval` over `summarizeApproval`, `packages/core/src/decode/summary.ts`): who is asking (`requestHeader`:
 a fixed 40 px tile with the name's first letter, or a wallet mark, under the app's logo when it has one, `appTile`;
 the name, `appTitle`, and website; for a test app, at the header's right edge on the name's first line, in a
@@ -3940,6 +3980,11 @@ leg's two names first), never the sign-in. That holds in both places a window bu
 callback page's relay and the email page's (an email sign-in after a Google leg adds five names to what the entry
 carried). And an entry parked for the chooser after Cancel at Google no longer carries the cancelled leg's two names
 (`withoutFirstLeg` in `goBack`). The API's own phases are `apps/api`'s half of cut 16.
+A sign-in in D1057's order (sign-in first on a returning browser; built, switched off) adds no mark and no timing
+name, and none changes meaning: it has no `firstLoad`, `firstPrep` or tokeninfo marks (there is no token_first first
+leg), `google` and the callback stages are its first callback load's, the callback page runs twice (`callback`,
+`relay`, `relayed`, then `callback`, `relay`, `relayed` for slot 1's write), and `accessRead` and `matchRtt` appear
+only when the vault waited for the email check, as in any order.
 
 **The pairing check's fixed half during the NEAR wait (2026-12-09, D994 item 11).** The pairing check in
 `decryptCkd` has two sides. The left one depends only on the path's app id and the pinned network key (nothing
@@ -4336,7 +4381,7 @@ deterministic ones); nothing in Hana depends on a session signature's bytes.
 | `LoginRelay` DO storage | One slot: `{iv, ct}` for ≤ 120 s, then a tombstone for 120 s | Plaintext tokens (the API has no `relayKey`) |
 | Per-isolate memory (API) | JWKS (≤ max-age, stale ≤ 6 h on fetch failure), config / scope / client views (≤ 60 s; "no scope" ≤ 10 s), sessions (≤ 10 s), parsed KEKs, counter holds | — |
 | Browser, `vaultOrigin` | IndexedDB `hana-vault` records (partitioned by top-level site; format 2 adds the identity wallet proofs); beside them the root pins (`pin|…`), the NEAR marks (`near|…`), instant sign-in's mismatch marks (`early|…`); for one release, a copy warning an older vault left owed (`copy|…`, a time only; D997, D1009); memory: session key, PRK, consent and counters, the current identity token | S, `a` (memory only, dropped), plaintext PRK on disk, an identity token on disk |
-| Browser, `authOrigin` | `sessionStorage` `hana.login.<relayId>` = `{v, createdAt, relayKey}` (≤ 10 min, single use), in a login that carries the follow-up key also `followKey` and the next leg's facts (the Google client, the `login_hint`, under `'token_first'` the login's nonce: `auth/login-storage.ts`) | Tokens (token_first's access token goes to slot 1 before Google's next page, never into storage) |
+| Browser, `authOrigin` | `sessionStorage` `hana.login.<relayId>` = `{v, createdAt, relayKey}` (≤ 10 min, single use), in a login that carries the follow-up key also `followKey` and the next leg's facts (the Google client, the `login_hint`, under `'token_first'` the login's nonce: `auth/login-storage.ts`). `localStorage` `hana.signin-first.<Google client id>` = `{v: 1, at}` or `{v: 1, nb}` (D1057's returning-browser marker, only with `SIGNIN_FIRST_FOR_RETURNING` on; 30 days) | Tokens (token_first's access token goes to slot 1 before Google's next page, never into storage) |
 | `.secrets/<env>/` (operator machine, gitignored, 0700/0600) | `relayer-keys.json`, `owner-relayer-keys.json`, `keys-updater.json` (`scripts/lib/secrets.ts:66`), `vault-kek` (+ `vault-kek.previous` during a rotation; `scripts/lib/vault-kek.ts`), `identity-signing-key.json` (active), `identity-signing-key-standby.json` (published, never uploaded; keep it offline), `-next.json` / `-previous.json` during a rotation, `identity-slots.json`, `identity-sub-key` (`scripts/lib/identity-key.ts`, D177), `neon.json` (the ledger owner's URLs, the Neon project and branch ids), `neon-usage-writer.url`, `neon-usage-admin.url` (passwords Neon generated, D403), `neon-api-key` (a project-scoped Neon API key, only while `usage-setup <env> roles` runs; revoked after), `user-id-key` (`scripts/lib/usage-setup.ts`, D224) | — |
 | `~/.near-credentials/testnet/` (operator machine) | Full-access keys of the owner, signer and relayer accounts (`scripts/lib/keys.ts`) | — |
 | Worker secrets | `RELAYER_KEYS`, `OWNER_RELAYER_KEYS`, `KEYS_UPDATER_KEY`, `VAULT_KEK`, `VAULT_KEK_PREVIOUS`, `IDENTITY_SIGNING_KEY` / `IDENTITY_SIGNING_KEY_STANDBY` (two slots: the active identity key, and during a switch the incoming one), `IDENTITY_SUB_KEY` | — |

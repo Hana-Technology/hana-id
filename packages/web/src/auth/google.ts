@@ -20,6 +20,9 @@
 //     login (`google_account_mismatch`). A cancel on Google's screen (`access_denied`, on the first request or that
 //     retry) is not relayed: the popup goes back to Hana's method chooser, or case B's choices, and the vault keeps
 //     waiting (D341).
+// Sign-in first, email permission second (D1057, auth/signin-first.ts, off as it ships): with token_first in force, a
+// browser that has signed in here before uses second_request's order for its login's own request (`returning`), with
+// no explainer when Google needs the user for the email scope (the callback tells the vault "not given" instead).
 // Whatever the flow, the request whose ID token is relayed asks for `scope=openid` only (`googleAuthUrl` can build
 // nothing else), and the callback, the vault and the API refuse an ID token with a claim outside the allow-list
 // (`token_has_pii`), so a Google change can lock logins out but never put the address on chain. `'one_request'`
@@ -144,15 +147,28 @@ export interface LoginGoogleRequest {
   /** A `hana.linkAccount` popup: its new method's sign-in, never the email scope. */
   task: boolean;
   forceReauth: boolean;
+  /**
+   * D1057: this browser has signed in here before (auth/signin-first.ts, only when SIGNIN_FIRST_FOR_RETURNING is on):
+   * a login that would start with token_first's access token starts with the openid ID token instead, and the email
+   * permission is asked second, silently (the second_request order). Never set by case B's step, a task or a proof.
+   */
+  returning?: boolean;
 }
 
 /**
  * A login's own Google request under `flow` (/login, and case B's from /login/email), and whether it is token_first's
- * access token request (the callback's entry must then carry the nonce for the ID token request after it).
+ * access token request (the callback's entry must then carry the nonce for the ID token request after it) or, on a
+ * returning browser (D1057), the openid ID token request of the swapped order (`signinFirst`: the callback asks for
+ * the email permission after it, and goes back to the login's choices on a cancel). The ID token request is
+ * `googleAuthUrl`'s, `scope=openid` only, whichever it is; no request carries `include_granted_scopes`.
  */
-export function loginGoogleRequest(r: LoginGoogleRequest): { url: string; tokenFirst: boolean } {
-  if (startsWithAccessToken(r.flow, r) && !r.forceReauth) return { url: googleTokenFirstUrl(r), tokenFirst: true };
-  return { url: googleAuthUrl({ clientId: r.clientId, authOrigin: r.authOrigin, nonce: r.nonce, state: r.state, forceReauth: r.forceReauth }), tokenFirst: false };
+export function loginGoogleRequest(r: LoginGoogleRequest): { url: string; tokenFirst: boolean; signinFirst: boolean } {
+  const idToken = (): string => googleAuthUrl({ clientId: r.clientId, authOrigin: r.authOrigin, nonce: r.nonce, state: r.state, forceReauth: r.forceReauth });
+  if (startsWithAccessToken(r.flow, r) && !r.forceReauth) {
+    if (r.returning === true) return { url: idToken(), tokenFirst: false, signinFirst: true };
+    return { url: googleTokenFirstUrl(r), tokenFirst: true, signinFirst: false };
+  }
+  return { url: idToken(), tokenFirst: false, signinFirst: false };
 }
 
 export interface GoogleAccessRequest {

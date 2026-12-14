@@ -1398,9 +1398,11 @@ export interface WindowMessageMap {
   /**
    * Vault → approval popup: what the vault made of the popup's answer for `id` (hana:approve-result or
    * hana:consent-result): `approved` only when it took an approval with a matching digest within the request's 5 min;
-   * `rejected` for everything else (a rejection, a mismatch, too late, an id it no longer has on show).
+   * `rejected` for everything else (a rejection, a mismatch, too late, an id it no longer has on show). For the consent
+   * screen, an Allow taken is answered only once the consent is recorded and stored: `approved` then, or
+   * `not_recorded` when that failed or its outcome is unknown (nothing is allowed; the popup says "Not allowed").
    */
-  'hana:approve-answered': { id: string; outcome: 'approved' | 'rejected' };
+  'hana:approve-answered': { id: string; outcome: 'approved' | 'rejected' | 'not_recorded' };
   /**
    * Quiet sign-in. Vault → a partner-opened approval popup it adopted while a sign-in is loading the wallet,
    * before any request: `loading` (hold the adopt timeout and say "Almost ready…"), `slow` (say "Taking a bit
@@ -1693,7 +1695,7 @@ const FIELDS: { [K in WindowMessageType]: (m: Obj) => boolean } = {
   'hana:approve-bye': (m) => exactKeys(m, ['v', 't']),
   'hana:approve-close': (m) => exactKeys(m, ['v', 't']),
   'hana:approve-confirms': (m) => exactKeys(m, ['v', 't']),
-  'hana:approve-answered': (m) => exactKeys(m, ['v', 't', 'id', 'outcome']) && isRequestId(m.id) && (m.outcome === 'approved' || m.outcome === 'rejected'),
+  'hana:approve-answered': (m) => exactKeys(m, ['v', 't', 'id', 'outcome']) && isRequestId(m.id) && (m.outcome === 'approved' || m.outcome === 'rejected' || m.outcome === 'not_recorded'),
   'hana:approve-wait': (m) => exactKeys(m, ['v', 't', 'state']) && (APPROVE_WAIT_STATES as readonly unknown[]).includes(m.state),
   'hana:approve-waiting': (m) => exactKeys(m, ['v', 't']),
   'hana:export-hello': (m) => exactKeys(m, ['v', 't']),

@@ -1,7 +1,7 @@
 // Unit tests of the vault's pure pieces: the inlined config parser and parent rule, the policy in force, the record
 // and consent encryption, the clock, the launcher queue and the in-page lock.
 import { describe, expect, it } from 'vitest';
-import { APPROVAL_MAX_BYTES, type ApprovalSubject, parseWindowMessage, recordAad, utf8 } from '@hana-id/core';
+import { APPROVAL_MAX_BYTES, type ApprovalSubject, consentDigest, parseWindowMessage, recordAad, utf8 } from '@hana-id/core';
 import { APPROVAL_TTL_MS, Approvals, LATE_CLOSE_MS, MAX_PENDING_APPROVALS, POPUP_REUSE_MS, POPUP_WAIT_MS } from '../../src/vault/approvals.ts';
 import { consentEnd } from '../../src/vault/auto-approve.ts';
 import { SESSION_TTL_CAP_MS, parentAllowed, parseVaultConfig, policyInForce } from '../../src/vault/config.ts';
@@ -393,7 +393,7 @@ describe('Approvals', () => {
       const popup = connect();
       expect(shownOf(popup).map((m) => m.t)).toEqual(['hana:consent-request']);
       (timers as ManualTimers).advance(APPROVAL_TTL_MS);
-      expect(await outcome).toBe('rejected');
+      expect((await outcome).outcome).toBe('rejected');
       expect(closesOf(popup)).toHaveLength(1);
       expect(popup.closed).toBe(true);
     });
@@ -525,6 +525,70 @@ describe('Approvals', () => {
       send(popup, { t: 'hana:approve-result', id: m3.id, approved: true, digest: approveDigest(m3) });
       expect(await third).toBe('approved');
       expect(answersOf(popup).at(-1)).toEqual({ id: m3.id, outcome: 'approved' });
+    });
+
+    describe('D1064: the consent screen\'s Allow is answered only when the vault says how its save went', () => {
+      const consentAnswer = (m: Record<string, unknown>) => consentDigest({ id: m.id as string, policyId: m.policyId as string, parentOrigin: PARTNER, expiresAtMs: m.expiresAtMs as number });
+      const consentOf = (w: FakeWindow) => w.posted.filter((p) => p.message.t === 'hana:consent-request').map((p) => p.message);
+      async function allowed() {
+        const policy = validateAutoApprovePolicy(policyJson());
+        if (!policy.ok) throw new Error('fixture policy is invalid');
+        const made = make(new ManualTimers());
+        const pending = made.approvals.requestConsent(policy.policy, policyId(policy.policy), (made.timers as ManualTimers).now + HOUR);
+        const popup = made.connect();
+        const [m] = consentOf(popup);
+        return { ...made, pending, popup, m: m! };
+      }
+
+      it.each([
+        [true, 'approved'],
+        [false, 'not_recorded'],
+      ] as const)('an Allow taken: nothing is said until saved(%s), then %s, once, on authOrigin', async (ok, word) => {
+        const { send, pending, popup, m } = await allowed();
+        send(popup, { t: 'hana:consent-result', id: m.id, allowed: true, digest: consentAnswer(m) });
+        const answer = await pending;
+        expect(answer.outcome).toBe('approved');
+        // The outcome is the caller's to save: the window has heard nothing yet.
+        expect(answersOf(popup)).toEqual([]);
+        answer.saved(ok);
+        expect(answersOf(popup)).toEqual([{ id: m.id, outcome: word }]);
+        expect(popup.posted.at(-1)!.targetOrigin).toBe(ENV.authOrigin);
+        // Only the first call counts.
+        answer.saved(!ok);
+        answer.saved(ok);
+        expect(answersOf(popup)).toHaveLength(1);
+      });
+
+      it("Don't allow and a mismatched digest are answered rejected at once, and saved() adds nothing", async () => {
+        const { send, pending, popup, m } = await allowed();
+        send(popup, { t: 'hana:consent-result', id: m.id, allowed: true, digest: consentAnswer({ ...m, expiresAtMs: (m.expiresAtMs as number) + 1 }) });
+        const answer = await pending;
+        expect(answer.outcome).toBe('rejected');
+        expect(answersOf(popup)).toEqual([{ id: m.id, outcome: 'rejected' }]);
+        answer.saved(true);
+        answer.saved(false);
+        expect(answersOf(popup)).toEqual([{ id: m.id, outcome: 'rejected' }]);
+      });
+
+      it('a window closed while the vault saves: saved() posts to nothing that throws, and nothing else', async () => {
+        const { send, pending, popup, m } = await allowed();
+        send(popup, { t: 'hana:consent-result', id: m.id, allowed: true, digest: consentAnswer(m) });
+        const answer = await pending;
+        popup.postMessage = () => {
+          throw new Error('gone');
+        };
+        expect(() => answer.saved(true)).not.toThrow();
+      });
+
+      it('a sign request is still answered at once (one-off approvals unchanged)', async () => {
+        const { approvals, connect, send } = make(new ManualTimers());
+        const outcome = approvals.requestApproval(subject());
+        const popup = connect();
+        const [m] = requestsOf(popup);
+        send(popup, { t: 'hana:approve-result', id: m!.id, approved: true, digest: approveDigest(m!) });
+        expect(answersOf(popup)).toEqual([{ id: m!.id, outcome: 'approved' }]);
+        expect(await outcome).toBe('approved');
+      });
     });
 
     it('a bye (Close now) that crosses the next request of a queue: that request was never seen, so it is queued again for the launcher, not rejected', async () => {

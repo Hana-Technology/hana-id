@@ -24,6 +24,7 @@ import { GuardHint } from '../../src/auth/guard-hint.ts';
 import {
   ADOPT_TIMEOUT_MS,
   ANSWER_WAIT_MS,
+  NOT_ALLOWED_TEXT,
   NOT_APPROVED_TEXT,
   STILL_CHECKING_TEXT,
   VAULT_CHECK_MS,
@@ -2763,12 +2764,73 @@ describe('/approve: "Approved" only on the vault’s word; "Not approved" only o
   const heading = () => document.querySelector('h1')?.textContent ?? '';
   const NOT_APPROVED = `${NOT_APPROVED_TEXT.heading}${NOT_APPROVED_TEXT.line}`;
   const confirms = () => send({ v: 1, t: 'hana:approve-confirms' });
-  const answered = (id: string, outcome: 'approved' | 'rejected') => send({ v: 1, t: 'hana:approve-answered', id, outcome });
+  const answered = (id: string, outcome: 'approved' | 'rejected' | 'not_recorded') => send({ v: 1, t: 'hana:approve-answered', id, outcome });
   const wentAhead = () => ['Approved', 'Allowed'].includes(heading()) || /go back to/iu.test(pageText());
 
   it('the words are the Tech Lead’s of 2026-12-14', () => {
     expect(NOT_APPROVED_TEXT).toEqual({ heading: 'Not approved', line: 'This request took too long. Nothing was sent or approved.' });
     expect(STILL_CHECKING_TEXT).toEqual({ heading: 'Still checking', line: ['See ', '.'] });
+    // D1064 reuses the consent screen's own lines, unchanged.
+    expect(NOT_ALLOWED_TEXT).toEqual({ heading: 'Not allowed', line: 'Automatic approvals weren’t turned on.' });
+  });
+
+  describe('D1064: an Allow the vault could not save (not_recorded)', () => {
+    const NOT_ALLOWED = `${NOT_ALLOWED_TEXT.heading}${NOT_ALLOWED_TEXT.line}`;
+    for (const mode of ['vault', 'partner'] as const) {
+      it(`(${mode}-opened) at once → "Not allowed. Automatic approvals weren’t turned on.", the same screen as Don't allow, with its countdown and Close now`, () => {
+        startIn(mode, false);
+        const r = consentRequest();
+        send(r);
+        confirms();
+        arm();
+        click(primary());
+        expect(page.state).toBe('answering');
+        answered(r.id, 'not_recorded');
+        expect(heading()).toBe(NOT_ALLOWED_TEXT.heading);
+        expect(pageText()).toContain(NOT_ALLOWED);
+        expect(pageText()).not.toContain(NOT_APPROVED_TEXT.line);
+        expect(wentAhead()).toBe(false);
+        expect(document.querySelector('.countdown')?.textContent).toBe('Closing in 15 s');
+        expect(document.querySelector('#approve-close')?.textContent).toBe('Close now');
+        const shown = document.querySelector('section.answered')!.textContent;
+        // Don't allow on another consent screen draws the very same words.
+        const r2 = consentRequest();
+        send(r2);
+        arm();
+        click(secondary());
+        expect(document.querySelector('section.answered')!.textContent!.replace(/Closing in \d+ s/u, '')).toBe(shown!.replace(/Closing in \d+ s/u, ''));
+      });
+    }
+
+    it(`a slow save: "Still checking" after ${ANSWER_WAIT_MS} ms, then not_recorded → Not allowed (never Allowed)`, () => {
+      startIn('vault', false);
+      const r = consentRequest();
+      send(r);
+      confirms();
+      arm();
+      click(primary());
+      vi.advanceTimersByTime(ANSWER_WAIT_MS);
+      expect(heading()).toBe(STILL_CHECKING_TEXT.heading);
+      answered(r.id, 'not_recorded');
+      expect(heading()).toBe(NOT_ALLOWED_TEXT.heading);
+      // A later word for it changes nothing.
+      answered(r.id, 'approved');
+      expect(heading()).toBe(NOT_ALLOWED_TEXT.heading);
+      vi.advanceTimersByTime(KEEP_OPEN_MS);
+      expect(win.closed).toBe(true);
+    });
+
+    it('not_recorded for a sign request (never sent for one) → Not approved, never Approved', () => {
+      startIn('vault', false);
+      const r = evmRequest();
+      send(r);
+      confirms();
+      arm();
+      click(primary());
+      answered(r.id, 'not_recorded');
+      expect(heading()).toBe(NOT_APPROVED_TEXT.heading);
+      expect(wentAhead()).toBe(false);
+    });
   });
 
   for (const rejectMainOnRed of [false, true]) {

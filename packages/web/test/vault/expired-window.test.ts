@@ -8,9 +8,10 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { base64Encode, encodeNearTransaction, nearHashString, nearImplicitPublicKey, sha256, utf8 } from '@hana-id/core';
 import { functionSelector } from '@hana-id/core/decode';
-import { ANSWER_WAIT_MS, NOT_APPROVED_TEXT, STILL_CHECKING_TEXT, VAULT_CHECK_MS, startApprovePage } from '../../src/auth/approve-page.ts';
+import { ANSWER_WAIT_MS, NOT_ALLOWED_TEXT, NOT_APPROVED_TEXT, STILL_CHECKING_TEXT, VAULT_CHECK_MS, startApprovePage } from '../../src/auth/approve-page.ts';
 import { FakeWindow as PageWin, type RemoteWindow, asWindow, pageText, remoteWindow, resetDom } from '../auth/helpers.ts';
-import { Browser, ENV, RPC_FALLBACK, type FakeWindow, type Google, type Tab, google, login, makeConfig, openApproval, readyTab, sleepReal, waitLauncher } from './harness.ts';
+import { Browser, ENV, RPC_FALLBACK, type FakeWindow, type Google, type Tab, apiError, google, login, makeConfig, openApproval, readyTab, sleepReal, waitLauncher } from './harness.ts';
+import { CONSENT_REGISTER_TIMEOUT_MS } from '../../src/vault/vault.ts';
 import { CHAIN, EVM_VAULT, PASSPHRASE, evmTx, payment, stellarTx, typedData } from './chains.ts';
 
 let g: Google;
@@ -344,6 +345,74 @@ describe('a request that ends while its window shows it: the window closes or sa
     expect(new Set(sent.filter((m) => m.t === 'hana:approve-request').map((m) => m.id)).size).toBe(1);
     expect(w.page.state).toBe('closed');
     await waitLauncher(t, 'Review in Journear Passport');
+    w.page.stop();
+  });
+});
+
+describe('D1064: the real vault and the real window: "Allowed" only once the consent is saved', () => {
+  /** Pumps both ways until `check` holds (the vault answers after async work). */
+  const until = async (w: { pump(): void }, check: () => boolean, what: string) => {
+    for (let i = 0; i < 300 && !check(); i++) {
+      w.pump();
+      await sleepReal(5);
+    }
+    expect(check(), what).toBe(true);
+  };
+  async function allowIn(t: Tab) {
+    const reply = t.request('hana_requestAutoApprove');
+    await waitLauncher(t, 'Review in Journear Passport');
+    const popup = openApproval(t);
+    await popup.next('hana:consent-request');
+    const w = realWindow(t, popup);
+    w.pump();
+    w.pressPrimary();
+    w.pump();
+    return { reply, w };
+  }
+
+  it('the register fails: the window says "Not allowed. Automatic approvals weren’t turned on.", never Allowed; the app gets granted: false as before', async () => {
+    const { t } = await session(true);
+    t.browser.backend.overrides.set('/v1/vault/consents', () => apiError(503, 'config_unavailable'));
+    const { reply, w } = await allowIn(t);
+    const r = await reply;
+    expect(r.error).toMatchObject({ code: 'api_unavailable', data: { granted: false, reason: 'consent_not_recorded' } });
+    await until(w, () => w.heading() === NOT_ALLOWED_TEXT.heading, 'Not allowed shown');
+    expect(pageText()).toContain(NOT_ALLOWED_TEXT.line);
+    expect(w.drawn).not.toContain('Allowed');
+    expect(goBack(pageText())).toBe(false);
+    w.page.stop();
+  });
+
+  it('a slow save: "Still checking" after 3 s, then "Allowed" once it is recorded and stored', async () => {
+    const { t } = await session(true);
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    t.browser.backend.overrides.set('/v1/vault/consents', async () => {
+      await held;
+      return undefined;
+    });
+    const { reply, w } = await allowIn(t);
+    await sleepReal(ANSWER_WAIT_MS + 200);
+    w.pump();
+    expect(w.heading()).toBe(STILL_CHECKING_TEXT.heading);
+    t.browser.backend.overrides.delete('/v1/vault/consents');
+    release();
+    expect((await reply).result).toMatchObject({ granted: true });
+    await until(w, () => w.heading() === 'Allowed', 'Allowed shown');
+    expect(w.drawn).not.toContain(NOT_ALLOWED_TEXT.heading);
+    w.page.stop();
+  });
+
+  it('the register times out: the window says Not allowed, the consent is revoked, the app gets granted: false', async () => {
+    const { t } = await session(true);
+    t.browser.backend.overrides.set('/v1/vault/consents', (call) => new Promise<undefined>((_, reject) => call.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))));
+    const { reply, w } = await allowIn(t);
+    for (let i = 0; i < 200 && t.browser.backend.count('/v1/vault/consents') === 0; i++) await sleepReal(5);
+    t.browser.timers.advance(CONSENT_REGISTER_TIMEOUT_MS);
+    expect((await reply).error).toMatchObject({ code: 'api_unavailable', data: { granted: false } });
+    await until(w, () => w.heading() === NOT_ALLOWED_TEXT.heading, 'Not allowed shown');
+    await until(w, () => t.browser.backend.count('/v1/vault/consents/revoke') >= 1, 'revoked');
+    expect(w.drawn).not.toContain('Allowed');
     w.page.stop();
   });
 });

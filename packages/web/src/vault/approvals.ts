@@ -18,7 +18,9 @@
 //   hana:approve-result  → {id, approved, digest} for the request on show (pending, < 5 min old, digest matches)
 //                          D1054: every result is answered hana:approve-answered {id, outcome} (`approved` only when
 //                          taken as an approval); after a popup's first request it is told hana:approve-confirms
-//   hana:consent-result  → {id, allowed, digest} for the consent screen on show (consentDigest)
+//   hana:consent-result  → {id, allowed, digest} for the consent screen on show (consentDigest). D1064: an Allow taken
+//                          is answered only when the vault says how its save went (ConsentOutcome.saved): `approved`
+//                          once the consent is recorded and stored, `not_recorded` otherwise
 //   hana:approve-bye     → the popup closes itself after 15 s idle, or the user pressed its Close now (a request
 //                          sent to it meanwhile, never seen, is queued again, not rejected)
 //   hana:auto-approve-stop → "Stop auto-approving"
@@ -61,6 +63,17 @@ import type { Launcher, LauncherHandle } from './launcher.ts';
 import { type Timers, type WindowMessageEvent, type WindowRef, randomHex128 } from './runtime.ts';
 
 export type ApprovalOutcome = 'approved' | 'rejected' | 'cancelled';
+
+/**
+ * D1064: the consent screen's answer. For an Allow taken (`approved`) the window is told nothing until `saved` is
+ * called: `saved(true)` once the consent is recorded and stored (the window says "Allowed"), `saved(false)` when that
+ * failed or its outcome is unknown ("Not allowed"). Only the first call counts; for any other outcome it does nothing
+ * (the window was already told).
+ */
+export interface ConsentOutcome {
+  readonly outcome: ApprovalOutcome;
+  saved(ok: boolean): void;
+}
 
 /** A request stays answerable this long. */
 export const APPROVAL_TTL_MS = 5 * 60_000;
@@ -126,6 +139,8 @@ interface ConsentItem extends BaseItem {
   policy: AutoApprovePolicyV1;
   policyId: string;
   expiresAtMs: number;
+  /** D1064: the window whose Allow was taken, told how the save went (ConsentOutcome.saved). */
+  allowedIn?: WindowRef;
 }
 
 type Item = SignItem | ConsentItem;
@@ -255,9 +270,23 @@ export class Approvals {
     return this.enqueue((base) => ({ ...base, type: 'sign', subject, ...(note ? { note } : {}), ...(demoPrices ? { demoPrices } : {}), ...(paused && !note ? { paused } : {}) }));
   }
 
-  /** Queues the consent screen for a policy, ending at `expiresAtMs`. */
-  requestConsent(policy: AutoApprovePolicyV1, policyId: string, expiresAtMs: number): Promise<ApprovalOutcome> {
-    return this.enqueue((base) => ({ ...base, type: 'consent', policy, policyId, expiresAtMs }));
+  /**
+   * Queues the consent screen for a policy, ending at `expiresAtMs`. D1064: for an Allow taken, the window waits for
+   * the caller's `saved` (see ConsentOutcome).
+   */
+  async requestConsent(policy: AutoApprovePolicyV1, policyId: string, expiresAtMs: number): Promise<ConsentOutcome> {
+    const made: { item: ConsentItem | null } = { item: null };
+    const outcome = await this.enqueue((base) => (made.item = { ...base, type: 'consent', policy, policyId, expiresAtMs }));
+    let told = false;
+    return {
+      outcome,
+      saved: (ok) => {
+        const item = made.item;
+        if (told || outcome !== 'approved' || !item?.allowedIn) return;
+        told = true;
+        tellAnswered(item.allowedIn, this.d.authOrigin, item.id, ok ? 'approved' : 'not_recorded');
+      },
+    };
   }
 
   /**
@@ -755,7 +784,9 @@ export class Approvals {
           tellAnswered(popup, this.d.authOrigin, m.id, 'rejected');
           break;
         }
-        tellAnswered(popup, this.d.authOrigin, m.id, outcome === 'approved' ? 'approved' : 'rejected');
+        // D1064: a consent's Allow taken is answered when the vault has saved it (requestConsent's `saved`), not now.
+        if (item.type === 'consent' && outcome === 'approved') item.allowedIn = popup;
+        else tellAnswered(popup, this.d.authOrigin, m.id, outcome === 'approved' ? 'approved' : 'rejected');
         this.current = null;
         this.batchDone += 1;
         this.lastActivity = this.d.now();
@@ -810,7 +841,7 @@ function isOpenedBy(w: unknown, parent: unknown): boolean {
 }
 
 /** D1054: tells the popup what the vault made of its answer for `id` (hana:approve-answered); a window that is gone is ignored. */
-function tellAnswered(w: WindowRef, authOrigin: string, id: string, outcome: 'approved' | 'rejected'): void {
+function tellAnswered(w: WindowRef, authOrigin: string, id: string, outcome: 'approved' | 'rejected' | 'not_recorded'): void {
   try {
     w.postMessage({ v: 1, t: 'hana:approve-answered', id, outcome }, authOrigin);
   } catch {

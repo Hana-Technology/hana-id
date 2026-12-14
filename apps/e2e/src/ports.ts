@@ -77,7 +77,7 @@ export function portsFrom(base: number) {
      * the line for queued requests is tested with the red form in the real flow; served behind E2E_ENV's auth origin
      * like the reject-first pages (tests/approvals-queue-line.spec.ts routes that origin here).
      */
-    queueLineAuth: base + 26,
+    queueLineAuth: base + 27,
     api: base + 30,
     liveApi: base + 31,
     /** The email issuer (apps/email-issuer's Worker), on its own origin as on sandbox-dev (D230). */

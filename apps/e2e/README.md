@@ -981,7 +981,7 @@ first leg), the callback page's two runs each mark `callback`, `relay`, `relayed
 The switch (`approvalWindow.queueLine`) is off in every env, and the e2e env keeps it off. A seventh env,
 `local-e2e-queue-line` (`QUEUE_LINE_ENV` in `src/stack.ts`), is the reject-first env with `queueLine` on too, so the
 line is tested beside the red form: only its auth pages are built (`pages/local-e2e-queue-line/auth`) and served on a
-port of their own (`PORTS.queueLineAuth`, base + 26, also in `scripts/verify.mjs`'s port list) as if at the e2e auth
+port of their own (`PORTS.queueLineAuth`, base + 27, also in `scripts/verify.mjs`'s port list) as if at the e2e auth
 origin. A spec that wants them calls `routeQueueLine(context)` (`src/browser-routes.ts`), as `routeRejectFirst`.
 
 `tests/approvals-queue-line.spec.ts` (never retried, D985) sends three requests in one go (a coin send, a no-limit

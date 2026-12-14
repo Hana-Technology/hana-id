@@ -3101,6 +3101,25 @@ TypeScript job too. Without `anvil`/`cast` every test skips and says so; `HANA_A
 failure. After editing `Fixtures.sol`: `cd packages/core/test-anvil/evm-preview/fixtures && forge build && node
 generate.mjs` (the lane's `artifacts.test.ts` fails on a stale `artifacts.json`).
 
+## Reject first on red windows (D1049; built, switched off in every env)
+
+Simpler approvals piece 3 (`architecture.md` "\"Reject\" first on red windows"): on a window with a red line,
+"Reject" is the main button and the other reads "Approve anyway". The switch is the manifest's
+`approvalWindow.rejectMainOnRed`, which no manifest has: nothing to deploy for it until an env switches it on. Who
+turns it on: the Tech Lead, after piece 6 (until then it stays off everywhere, sandbox-dev included).
+
+### Switching it on for a testnet env (not done yet; after piece 6, decided by the Tech Lead)
+
+1. Add `"approvalWindow": { "rejectMainOnRed": true }` to `envs/<env>.json` (`envs/README.md` "approvalWindow").
+   `pnpm --filter @hana-id/env test` and `pnpm --filter @hana-id/web gen` refuse anything but a boolean.
+2. Deploy the env's page Workers as usual (`pnpm deploy:env <env> --dry-run`, then without): only the auth pages
+   change (rebuilt with `rejectMainOnRed`); no Worker var, CSP, API, vault or SDK change.
+3. Check, in Chromium, Firefox and WebKit each: an approval window for a request with a red line (a token permission
+   with no limit on a token Journear hasn't listed) shows "Reject" filled first and "Approve anyway" outlined; a plain
+   one (a small coin send) shows "Reject" and "Approve" as before. Reject still gives the app `4001`.
+
+To switch it off: remove the block (or set it to `false`) and deploy again; the window is then byte for byte as before.
+
 ## Instant sign-in: switching on early addresses (D982; live on sandbox-dev since 2026-12-09)
 
 On sandbox-dev the environment's switch and the "Sodax Demo" app's `earlyAddresses` were switched on on 2026-12-09

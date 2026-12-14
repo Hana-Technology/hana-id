@@ -216,6 +216,20 @@ export const PASSKEY_ENV: HanaEnv = Object.freeze({
   passkey: Object.freeze({ rpId: 'localhost' }),
 });
 
+// ---- "Reject" first on red windows, switched on (D1049, simpler approvals piece 3) ----
+//
+// The switch is off in every env (no manifest has `approvalWindow`), and E2E_ENV keeps it off, so every other spec sees
+// today's buttons. REJECT_FIRST_ENV is E2E_ENV with the switch on and nothing else changed: the same auth origin, so the
+// partner page's SDK, the vault and the API are E2E_ENV's, unchanged. Its auth pages are built into a folder of their
+// own and served on PORTS.rejectFirstAuth as if at AUTH_ORIGIN (src/server/main.ts `servedAt`); a spec that wants them
+// routes AUTH_ORIGIN there in its own browser context (`REJECT_FIRST_UPSTREAM`), as live mode's routes do, so the real
+// flow (partner page → SDK → vault → this window → the partner's result) runs with the switch on.
+
+export const REJECT_FIRST_ENV_NAME = 'local-e2e-reject-first';
+/** Where the reject-first env's auth pages are served (a spec's route sends AUTH_ORIGIN's requests here). */
+export const REJECT_FIRST_UPSTREAM = `http://127.0.0.1:${PORTS.rejectFirstAuth}`;
+export const REJECT_FIRST_ENV: HanaEnv = Object.freeze({ ...E2E_ENV, name: REJECT_FIRST_ENV_NAME, rejectMainOnRed: true as const });
+
 // ---- live mode: a pk_live_ app end to end ----
 //
 // Every env allows loopback partner origins only for pk_test_ keys (apps/api origins.ts, the vault's parentAllowed),

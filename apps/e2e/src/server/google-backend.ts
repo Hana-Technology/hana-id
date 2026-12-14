@@ -11,6 +11,7 @@
 // Access tokens are the stub's own self-describing test values (`ya29.e2e.<b64url JSON>`: the client, the account's
 // sub, its email, email_verified and hd): `tokeninfo` and `userinfo` read them back. Never a real Google token.
 import { base64UrlDecode, base64UrlEncode, fromUtf8, utf8 } from '@hana-id/core';
+import { MAINNET_DEMO_ASSETS, MAINNET_DEMO_PRICE_BOUNDS, type MainnetDemoAsset, mainnetDemoPriceFromLive } from '@hana-id/core/mainnet-demo-prices';
 import { pinnedClockOffset } from './stack-clock.ts';
 
 export const GOOGLE_CERTS_URL = 'https://www.googleapis.com/oauth2/v3/certs';
@@ -54,13 +55,31 @@ export function tokeninfoAnswer(token: string, revoked: ReadonlySet<string> = ne
   return { status: 200, body: { aud: g.aud, azp: g.aud, sub: g.sub, scope: 'https://www.googleapis.com/auth/userinfo.email openid', expires_in: String(Math.floor((g.expMs - nowMs) / 1000)) } };
 }
 
+/** The next float below a positive `x`. */
+function nextDown(x: number): number {
+  const v = new DataView(new ArrayBuffer(8));
+  v.setFloat64(0, x);
+  v.setBigUint64(0, v.getBigUint64(0) - 1n);
+  return v.getFloat64(0);
+}
+
+/** CoinGecko's id for each demo asset (apps/api mainnet-demo-prices.ts asks for these four). */
+const COINGECKO_IDS: Readonly<Record<MainnetDemoAsset, string>> = Object.freeze({ ETH: 'ethereum', XLM: 'stellar', USDC: 'usd-coin', EURC: 'euro-coin' });
+
 /**
- * CoinGecko's `/simple/price` market prices for the mainnet demo's four assets (apps/api mainnet-demo-prices.ts asks for
- * `ids=ethereum,stellar,usd-coin,euro-coin&vs_currencies=usd&include_last_updated_at=true&precision=full`), each × 1.05
- * exactly the fixed table's price (core mainnet-demo-prices.ts MAINNET_DEMO_PRICE_BOUNDS' ceilings), so a request is
- * valued as before, to the cent.
+ * The market price, per CoinGecko id, whose × 1.05 is exactly the fixed table's price (core mainnet-demo-prices.ts
+ * MAINNET_DEMO_PRICE_BOUNDS' ceilings, read from the table itself), so a request is valued as before, to the cent,
+ * whatever the table says: table ÷ 1.05, stepped down a float at a time while it would round above the table.
  */
-export const COINGECKO_STUB_USD = Object.freeze({ ethereum: 7619.047619047618, stellar: 0.9523809523809523, 'usd-coin': 1, 'euro-coin': 1.2857142857142856 });
+export const COINGECKO_STUB_USD: Readonly<Record<string, number>> = Object.freeze(
+  Object.fromEntries(
+    MAINNET_DEMO_ASSETS.map((asset) => {
+      let usd = Number(MAINNET_DEMO_PRICE_BOUNDS[asset].ceilingUsdMicros) / 1e6 / 1.05;
+      while (mainnetDemoPriceFromLive(asset, usd)?.clamped === 'ceiling') usd = nextDown(usd);
+      return [COINGECKO_IDS[asset], usd];
+    }),
+  ),
+);
 
 /**
  * What the stack's CoinGecko answers: those prices, updated just now, so the demo values with live prices whatever

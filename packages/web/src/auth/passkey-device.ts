@@ -10,12 +10,14 @@
 //     Piece 6-5: a change to a waiting removal signs a `link_change` nonce the window recomputes too (core links.ts
 //     `linkChangeNonce`), its action named by the window's own button; only the parts it can't know (identity keys,
 //     the epoch, the salt) come from the vault's notice, on the same authenticated channel as auth-params.
+//     Passkey linking piece 1 (D1059): a banner's Cancel or Remove signs the `link_change` nonce of the action its own
+//     button names (`cancel` or `unlink`), recomputed here the same way; the notice's commitment names no action.
 //  4. `userVerification: "required"`, `residentKey: "required"`, `attestation: "none"`, `rp.id` the auth origin's exact
 //     host (the env's passkey domain, which the manifest pins to it), pinned in tests.
 //  6. The user handle is 32 random bytes; the passkey's name holds the product's name and the time it was made, never
 //     an email, a name or an app.
 // There is no Signal API call anywhere (no way to ask the browser to forget a passkey), and a test fails on one.
-import { type PasskeyProve, type PasskeyRemovalAction, type PasskeyRemovalChange, type RelayPasskeyAnswer, base64UrlDecode, base64UrlEncode, fromHex, linkAccountNonce, linkChangeNonce } from '@hana-id/core';
+import { type PasskeyChangeProve, type PasskeyProve, type PasskeyRemovalAction, type PasskeyRemovalChange, type RelayPasskeyAnswer, base64UrlDecode, base64UrlEncode, fromHex, linkAccountNonce, linkChangeNonce } from '@hana-id/core';
 import {
   PASSKEY_ALG_ES256,
   PASSKEY_ALG_RS256,
@@ -95,6 +97,24 @@ export function linkAccountChallenge(signer: string, scopeId: string, p: Passkey
   const c = p.commitment;
   const salt = Uint8Array.from(c.salt);
   const nonce = base64UrlDecode(linkAccountNonce(signer, scopeId, fromHex(c.rootIk), fromHex(c.newIk), c.epoch, salt));
+  salt.fill(0);
+  try {
+    return ordinaryChallenge({ aud: passkeyAud(scopeId), expiresAtMs: p.expiresAtMs, nonce });
+  } finally {
+    nonce.fill(0);
+  }
+}
+
+/**
+ * Passkey linking piece 1 (D1059): the challenge of the ordinary proof for a banner's Cancel or Remove, when the
+ * wallet's own passkey signed in: the passkey audience, the vault's end time and, as the nonce, the `link_change`
+ * nonce of `action` (the window's button: `cancel` for a waiting sign-in, `unlink` for an active one) over the
+ * commitment's root and member, epoch and salt, recomputed here.
+ */
+export function linkChangeChallenge(signer: string, scopeId: string, p: PasskeyChangeProve, action: 'cancel' | 'unlink'): Uint8Array {
+  const c = p.commitment;
+  const salt = Uint8Array.from(c.salt);
+  const nonce = base64UrlDecode(linkChangeNonce(signer, scopeId, action, fromHex(c.rootIk), fromHex(c.memberIk), c.epoch, salt));
   salt.fill(0);
   try {
     return ordinaryChallenge({ aud: passkeyAud(scopeId), expiresAtMs: p.expiresAtMs, nonce });

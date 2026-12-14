@@ -887,8 +887,9 @@ corepack pnpm deploy:all sandbox-dev --confirm sandbox-dev-7f3a2c # then, within
 nothing on the env, and writes its record); **one summary**: the database changes and restore points, the secrets by
 name, the contract's state, `deploy:env`'s whole Worker plan (every step and command) and how many confirmations the env
 takes; **one confirmation**; then `deploy:migrate` on exactly the confirmed record (when there are database changes),
-then `deploy:env` (the Workers, their checks, then the deploy tag, made and pushed). It stops between the stages as the
-commands do on their own: a failed database step, or a ledger comparison that isn't `identical` (`kept` included), never
+then `deploy:env` (the Workers, their checks, then the deploy tag, made and pushed): the same function as
+`deploy:env <env> --yes`, so the same gens, deploys, checks and tag (`scripts/test/deploy-all.test.ts` fails if they
+differ). It stops between the stages as the commands do on their own: a failed database step, or a ledger comparison that isn't `identical` (`kept` included), never
 reaches the Workers.
 
 **The confirmation is a code bound to the plan you read**: `<env>-<6 hex characters>` of a hash over the env, the
@@ -10863,6 +10864,8 @@ done that day, "Upgrading the signer to v7"):
    In a brand-new env that means: deploy the API without the flag, deploy the issuer, then deploy the API again with
    it. A later plain `gen <env>` writes a config without the binding, and the notices then stop (an error line
    `removal_notice_asked` with `no_issuer_binding` on every request): keep the flag on every `gen` of that env.
+   `deploy:env` and `deploy:all` both run the plain `gen <env>`, so in such an env either one drops the binding: deploy
+   the API by hand there until the manifest has a passkey switch.
 4. `PASSKEYS` on, as for passkey sign-in ("Passkey brakes"): the manifest's `passkey` block (P5-a) sets it, with the
    vault's gate, only after the steps at the end of "Upgrading the signer to v6".
 

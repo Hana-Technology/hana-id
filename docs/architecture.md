@@ -1029,7 +1029,14 @@ piece 1 the note says "Read all of this. Sign only if you agree. It counts every
 read and raw signing still say it in view). On an Ethereum-style transaction, sponsored action or typed data with a
 "Network" row, the "Your account" row has no "(Ethereum-style)" (D1007 piece 1); every other window keeps the chain's
 name there. After an approved request the window says "Go back to {App}." (an allowed consent: "You
-can go back to {App}."). The popup's layout (D808–D813 as amended by D974 on 2026-12-07, the "at a glance" layout; `render-approval.ts`
+can go back to {App}."). When a request or consent screen replaces an earlier one in the same window (the next queued
+request after an answer, a follow-up in a kept-open window, one sent in place of another), screen readers hear it from
+one polite live region (`approve-page.ts` `ANNOUNCE_ID`, `#approve-announce`: `role="status"`, `.sr-only`, so out of
+the layout; made empty before any screen, after `#app` so `d.show` never replaces it), in the screen's own words only
+(`announcementOf`: "From {App}", the pill's "Request 2 of 3" when shown, and the title: the request's headline, else
+the consent's `h1`, else the refusal's line for a request the window can't read, joined by ". "). The window's first
+screen isn't announced (it is read as the window opens); an answer empties the region; nothing moves focus (never onto
+Approve or Allow), and the guard and D1049's red form are unchanged by it. The popup's layout (D808–D813 as amended by D974 on 2026-12-07, the "at a glance" layout; `render-approval.ts`
 `renderApproval` over `summarizeApproval`, `packages/core/src/decode/summary.ts`): who is asking (`requestHeader`:
 a fixed 40 px tile with the name's first letter, or a wallet mark, under the app's logo when it has one, `appTile`;
 the name, `appTitle`, and website; for a test app, at the header's right edge on the name's first line, in a

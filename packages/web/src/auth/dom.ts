@@ -30,6 +30,25 @@ const BUILT_TITLES = new WeakMap<Document, string>();
 /** The text a heading reads as: its text content, white space collapsed. */
 export const headingText = (el: Element | null): string => (el?.textContent ?? '').replace(/\s+/gu, ' ').trim();
 
+/**
+ * The text of `el` as a screen reader hears it: its text, white space collapsed, without what is hidden from screen
+ * readers (`aria-hidden="true"`, such as a short form whose whole value is in an `.sr-only` span beside it).
+ */
+export function spokenText(el: Element | null): string {
+  if (!el) return '';
+  const parts: string[] = [];
+  const walk = (n: Node): void => {
+    if (n.nodeType === 3) {
+      parts.push(n.textContent ?? '');
+      return;
+    }
+    if (n.nodeType !== 1 || (n as Element).getAttribute('aria-hidden') === 'true') return;
+    for (const c of Array.from(n.childNodes)) walk(c);
+  };
+  walk(el);
+  return parts.join('').replace(/\s+/gu, ' ').trim();
+}
+
 export function dom(doc: Document, options: DomOptions = {}): Dom {
   if (options.titleFromHeading && !BUILT_TITLES.has(doc)) BUILT_TITLES.set(doc, doc.title);
   const append = (el: Element, children: Child[]) => {

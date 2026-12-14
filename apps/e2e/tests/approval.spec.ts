@@ -131,7 +131,7 @@ test('after an answer the popup says what happened, counts down, and Close now e
 
   // A double-click on Reject: the second click lands on the new screen and must not close the window.
   await runAction(page, 'second', 'personalSign', 'two');
-  await expect(popup.getByText('Request 2 of 2', { exact: false })).toBeVisible();
+  await expect(popup.getByText('Request 2 of 2', { exact: true })).toBeVisible();
   await rawClick(popup, 'button.secondary', 2);
   expect(await errorCode(page, 'second')).toBe(4001);
   await expect(popup.getByRole('heading', { name: 'Rejected', exact: true })).toBeVisible();
@@ -188,7 +188,7 @@ test('a follow-up request appears in the same open popup and needs its own guard
     opened = true;
   });
   await runAction(page, 'second', 'personalSign', 'two');
-  await expect(popup.getByText('Request 2 of 2', { exact: false })).toBeVisible();
+  await expect(popup.getByText('Request 2 of 2', { exact: true })).toBeVisible();
   await popup.mouse.move(10, 10);
   await rawClick(popup, 'button.primary');
   await stillPending(page, 'second', 600);
@@ -197,6 +197,42 @@ test('a follow-up request appears in the same open popup and needs its own guard
   await approve(popup);
   expect(await okValue(page, 'second')).toMatchObject({ valid: true });
   expect(evm).toMatch(/^0x/u);
+});
+
+// Simpler approvals piece 7's follow-up: a screen reader hears the request that replaces another, in the screen's own
+// words (who is asking, "Request 2 of 2", the title), from one polite live region outside #app; focus is never moved.
+test('a follow-up request in the same popup is announced to screen readers; focus never moves to Approve', async ({ page }) => {
+  await loggedIn(page);
+  await runAction(page, 'first', 'personalSign', 'one');
+  const popup = await clickLauncher(page, 'Review in Journear Passport');
+  const announcer = popup.locator('#approve-announce');
+  // There, empty, before and on the first request (the window is read as it opens).
+  await expect(announcer).toHaveAttribute('role', 'status');
+  await expect(announcer).toHaveAttribute('aria-live', 'polite');
+  await expect(announcer).toHaveText('');
+  // Screen readers only: out of the layout, so nothing on screen moves.
+  expect(await announcer.evaluate((el) => [getComputedStyle(el).position, el.getBoundingClientRect().width <= 1, el.getBoundingClientRect().height <= 1])).toEqual(['absolute', true, true]);
+  await approve(popup);
+  expect(await okValue(page, 'first')).toMatchObject({ valid: true });
+  await expect(popup.getByRole('heading', { name: 'Approved', exact: true })).toBeVisible();
+  await expect(announcer).toHaveText('');
+
+  await runAction(page, 'second', 'personalSign', 'two');
+  await expect(popup.getByText('Request 2 of 2', { exact: true })).toBeVisible();
+  const title = ((await popup.locator('#app .summary-headline').textContent()) ?? '').replace(/\s+/gu, ' ').trim();
+  expect(title).not.toBe('');
+  await expect(announcer).toHaveText(`From E2E Partner. Request 2 of 2. ${title}`);
+  // What the browser's accessibility tree exposes: a status holding those words.
+  await expect(popup.locator('body')).toMatchAriaSnapshot(`
+    - status: "From E2E Partner. Request 2 of 2. ${title}"
+  `);
+  // Focus is on no control (the answered screen's button went with it), never on Approve, which is still held off.
+  const approveButton = popup.getByRole('button', { name: 'Approve', exact: true });
+  await expect(approveButton).not.toBeFocused();
+  await expect(approveButton).toBeDisabled();
+  expect(await popup.evaluate(() => document.activeElement === document.body || document.activeElement === null)).toBe(true);
+  await reject(popup);
+  expect(await errorCode(page, 'second')).toBe(4001);
 });
 
 test('a scripted double-click across the launcher→popup opening produces no signature', async ({ page }) => {

@@ -25,6 +25,7 @@
 //   http://127.0.0.1:4434                  the reject-first env's auth pages (REJECT_FIRST_ENV, D1049), served as if at
 //                                          the e2e auth origin, which a spec's route sends here
 //   http://127.0.0.1:4435                  the second_request env's auth pages (SECOND_REQUEST_ENV, D254), the same way
+//   http://127.0.0.1:4436                  the sign-in-first env's auth pages (SIGNIN_FIRST_ENV, D1057), the same way
 //   http://127.0.0.1:4421, :4431, :4441    live mode's vault, auth and API hosts (LIVE_ENV, src/stack.ts): the same
 //                                          apps/api code on the same D1 and chain, serving the https origins the
 //                                          tests route to them
@@ -36,7 +37,7 @@
 import '../port-env.ts'; // first: this checkout's port base, before stack.ts reads it
 import { buildAll } from '../build.ts';
 import { stackFingerprint } from '../fingerprint.ts';
-import { ADMIN_LANES, CONSOLE_LANES, EMAIL_ISS, LIVE_API_URL, LIVE_AUTH_ORIGIN, LIVE_ENV_NAME, LIVE_NEAR_RPC, LIVE_VAULT_ORIGIN, PASSKEY_AUTH_ORIGIN, PASSKEY_ENV_NAME, PORTS, PREVIEW_AUTH_ORIGIN, PREVIEW_ENV_NAME, PREVIEW_ORIGINS, REJECT_FIRST_ENV_NAME, SECOND_REQUEST_ENV_NAME } from '../stack.ts';
+import { ADMIN_LANES, CONSOLE_LANES, EMAIL_ISS, LIVE_API_URL, LIVE_AUTH_ORIGIN, LIVE_ENV_NAME, LIVE_NEAR_RPC, LIVE_VAULT_ORIGIN, PASSKEY_AUTH_ORIGIN, PASSKEY_ENV_NAME, PORTS, PREVIEW_AUTH_ORIGIN, PREVIEW_ENV_NAME, PREVIEW_ORIGINS, REJECT_FIRST_ENV_NAME, SECOND_REQUEST_ENV_NAME, SIGNIN_FIRST_ENV_NAME } from '../stack.ts';
 import { MockApi } from './api.ts';
 import { GoogleBackend } from './google-backend.ts';
 import { newAccessKeys } from './access.ts';
@@ -86,6 +87,8 @@ export async function startStack(fingerprint: string): Promise<void> {
   await serve(PORTS.rejectFirstAuth, loopback, servedAt(E2E_PAGES.authOrigin, authHost(modules, { ...E2E_PAGES, envName: REJECT_FIRST_ENV_NAME })));
   // The fallback Google flow, second_request (D254): E2E_ENV's auth host over that build, as if at its own origin.
   await serve(PORTS.secondRequestAuth, loopback, servedAt(E2E_PAGES.authOrigin, authHost(modules, { ...E2E_PAGES, envName: SECOND_REQUEST_ENV_NAME })));
+  // Sign-in first, email permission second (D1057): E2E_ENV's auth host over the switch-on build, as if at its own origin.
+  await serve(PORTS.signinFirstAuth, loopback, servedAt(E2E_PAGES.authOrigin, authHost(modules, { ...E2E_PAGES, envName: SIGNIN_FIRST_ENV_NAME })));
   await serve(PORTS.api, loopback, (req) => api.handle(req));
   await serve(PORTS.issuer, loopback, issuer.handler());
   // The staff admin portal's lanes: each starts on its first request (admin-lane.ts).

@@ -603,7 +603,10 @@ message.
    passkey, only where `passkeyWalletsOpen` holds (the build's passkey switch and SDK 0.8.0 or later; elsewhere the
    plain `stop {link_pending}`, as before): the commitment's root is then the passkey's identity key, and the notice
    says `provider: 'passkey'`, so the window's heading is "A passkey is being linked to this email" (D1059 answer 7),
-   "a passkey" in the body and "that passkey" in the results and in D865's removal after `now_active`.
+   "a passkey" in the body and "that passkey" in the results and in D865's removal after `now_active`. For a
+   passkey root, `cancelled` and `already_cancelled` are said only once both NEAR providers show the email gone from
+   the passkey's account (`memberGone`, read up to `LINK_LANDED_READS` times while the cancel may have landed; security
+   review of PR 394): the API's word, one provider's, a disagreement or a failed read is `unknown` (`unchecked`).
    An active member's own sign-in (D865; no link made by this login, the follow-up channel open): after step 5 and
    before the chain step, the vault takes the `get_identity` view the login's path came from (already confirmed on both
    providers, `effective_at_ms` included; no second read, D962: a view that isn't an active member of the path's owner with `effective_at_ms`

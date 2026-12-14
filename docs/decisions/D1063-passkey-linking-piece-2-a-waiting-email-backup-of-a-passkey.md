@@ -8,7 +8,9 @@
   differs from D864: the proof is one more code to the same address over the `link_change` "cancel" nonce for this
   member (here with the passkey's identity key as the root), checked by the vault (the chain's email keys, the
   signed-in `sub`), the identity read again before the relay, `POST /v1/link/cancel` (`cancel_link` by the pending
-  identity itself), the outcome from the chain; "now active" leads to D865's removal of this email. The notice
+  identity itself), the outcome from the chain; "now active" leads to D865's removal of this email. Stricter than
+  D864 for a passkey root (security review of PR 394, as piece 1): "cancelled" and "already cancelled" only once both
+  NEAR providers show the email gone from the passkey's account, else "We couldn't check the link" (`unchecked`). The notice
   carries `provider: 'passkey'`; the window's words are D1059 answer 7's: the heading "A passkey is being linked to
   this email", "a passkey" in the body where it names the other sign-in, "that passkey" in the results; D865's
   removal screens name "passkey" as D961's member notice does (W34). No new line beyond answer 7. The email issuer

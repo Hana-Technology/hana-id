@@ -4735,7 +4735,12 @@ providers; a linked member's export on both is e2e-tested, `apps/e2e/tests/linki
   byte for byte; every check above is the same (the commitment's root is the passkey's identity key; the issuer takes
   that commitment as any other and never reads the root's kind for a cancel), and so is what it adds: a mailbox
   reader can cancel the owner's waiting backup, which only removes a way in that doesn't work yet; the owner sees it
-  gone and can add it again. Not gated on the app listing `passkey` (D1031). Tests:
+  gone and can add it again. Not gated on the app listing `passkey` (D1031). What the holder is told comes from
+  both NEAR providers (security review of PR 394): "Link cancelled" and "already cancelled" only once both show the
+  email gone from the passkey's account (`memberGone`, read again while it may have landed); the API's 200 alone, one
+  provider's "own", a disagreement or a provider down is "We couldn't check the link" (`unchecked`), so a lying
+  provider or API can't tell the holder a link is gone while it still waits. A Google or email root keeps D864's
+  reads unchanged. Tests:
   `packages/web/test/vault/passkey-link-waiting.test.ts` (the gate, every wrong proof, a link that moved on, D865
   after `now_active`), `apps/email-issuer/test/passkey-link-cancel.test.ts`,
   `apps/e2e/tests/passkey-link-waiting.spec.ts`.

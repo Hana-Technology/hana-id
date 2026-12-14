@@ -22,6 +22,7 @@ import {
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { hanaEnv, loadManifests } from '../../scripts/gen-envs.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
+import { LINK_LANDED_READS } from '../../src/vault/login.ts';
 import { passkeyWalletsOpen } from '../../src/vault/passkey.ts';
 import {
   Browser,
@@ -227,6 +228,110 @@ describe('passkey linking piece 2: the waiting email of a passkey wallet cancels
     expect(b.backend.calls.filter((x) => x.path === '/v1/link/unlink')).toHaveLength(1);
     expect(b.backend.count('/v1/link/cancel')).toBe(0);
     expect(members(b)).toEqual([]);
+  });
+});
+
+// Security review of PR 394 (L1, L2): for a passkey wallet, "cancelled" and "already cancelled" only once both NEAR
+// providers show this email gone from the passkey's account, never the API's word or one provider's alone.
+describe('passkey linking piece 2: what became of the cancel, from both providers', () => {
+  const ok = () => new Response(JSON.stringify({ result: null, nearTx: 'tx', requestId: 'rq' }), { status: 200, headers: { 'content-type': 'application/json' } });
+  const accountReads = (b: Browser, endpoint: string) => b.backend.rpcCalls.filter((c) => c.endpoint === endpoint && (c.params as { method_name?: string }).method_name === 'get_account').length;
+
+  it('the API said done but the chain still shows the link: can’t tell (`unchecked`), never “cancelled”', async () => {
+    const { b, t, run, proof } = await offered();
+    b.backend.overrides.set('/v1/link/cancel', () => ok());
+    await answer(t, run, 2, { idToken: await proof(), as: 'proof' });
+    expect(await notice(t, run, 4)).toEqual({ t: 'link_cancel', outcome: 'unknown', code: 'unchecked' });
+    expect(members(b)).toHaveLength(1);
+  });
+
+  it('the providers disagree after the cancel (one shows it gone, the other still waiting, every read): `unchecked`, read again first', async () => {
+    const { b, t, run, proof } = await offered();
+    const before = b.backend.accountView('passkey', P.sub);
+    b.backend.viewLies.set(RPC_FALLBACK, (method, args) => (method === 'get_account' && args.provider === 'passkey' ? before : undefined));
+    const n0 = accountReads(b, RPC_FALLBACK);
+    await answer(t, run, 2, { idToken: await proof(), as: 'proof' });
+    expect(await notice(t, run, 4)).toEqual({ t: 'link_cancel', outcome: 'unknown', code: 'unchecked' });
+    // It landed on chain (the primary's answer is true): only the second provider lies.
+    expect(members(b)).toEqual([]);
+    expect(accountReads(b, RPC_FALLBACK) - n0).toBeGreaterThanOrEqual(LINK_LANDED_READS);
+  });
+
+  it('a provider a block behind (still waiting on its first read, gone on the next): “cancelled”', async () => {
+    const { b, t, run, proof } = await offered();
+    const before = b.backend.accountView('passkey', P.sub);
+    let stale = 1;
+    b.backend.overrides.set('/v1/link/cancel', () => {
+      members(b).splice(0);
+      b.backend.accounts.get(keyOf(P))!.epoch += 1;
+      b.backend.viewLies.set(RPC_FALLBACK, (method, args) => (method === 'get_account' && args.provider === 'passkey' && stale-- > 0 ? before : undefined));
+      return ok();
+    });
+    await answer(t, run, 2, { idToken: await proof(), as: 'proof' });
+    expect(await notice(t, run, 4)).toEqual({ t: 'link_cancel', outcome: 'cancelled' });
+  });
+
+  it('the API said done and a provider doesn’t answer: `unchecked`', async () => {
+    const { b, t, run, proof } = await offered();
+    b.backend.overrides.set('/v1/link/cancel', () => {
+      members(b).splice(0);
+      b.backend.rpcDown.add(new URL(RPC_FALLBACK).origin);
+      return ok();
+    });
+    await answer(t, run, 2, { idToken: await proof(), as: 'proof' });
+    expect(await notice(t, run, 4)).toEqual({ t: 'link_cancel', outcome: 'unknown', code: 'unchecked' });
+  });
+
+  it('“already cancelled” on one provider’s word (the vault’s read shows it gone, the other provider still waiting): `unchecked`, nothing relayed', async () => {
+    const { b, t, run, proof } = await offered();
+    const waiting = b.backend.accountView('passkey', P.sub);
+    // The cancel happened (by the passkey, piece 1), but the second provider still shows the link waiting.
+    members(b).splice(0);
+    b.backend.accounts.get(keyOf(P))!.epoch += 1;
+    b.backend.viewLies.set(RPC_FALLBACK, (method, args) => (method === 'get_account' && args.provider === 'passkey' ? waiting : undefined));
+    await answer(t, run, 2, { idToken: await proof(), as: 'proof' });
+    expect(await notice(t, run, 4)).toEqual({ t: 'link_cancel', outcome: 'unknown', code: 'unchecked' });
+    expect(changeCalls(b)).toEqual([]);
+  });
+
+  it('a lying vault RPC says “own” while both providers’ accounts still hold the waiting email: `unchecked`, nothing relayed', async () => {
+    const { b, t, run, proof } = await offered();
+    b.backend.viewLies.set(EMAIL_ENV.rpc, (method, args) => (method === 'get_identity' && args.provider === 'email' ? { key: keyOf(E), status: 'own', opened: false, account_epoch: 0 } : undefined));
+    await answer(t, run, 2, { idToken: await proof(), as: 'proof' });
+    expect(await notice(t, run, 4)).toEqual({ t: 'link_cancel', outcome: 'unknown', code: 'unchecked' });
+    expect(changeCalls(b)).toEqual([]);
+    expect(members(b)).toHaveLength(1);
+  });
+
+  it('the NEAR re-read fails before the relay: `unknown` (near_unavailable), nothing relayed', async () => {
+    const { b, t, run, proof } = await offered();
+    // Every provider fails this email's get_identity from now on (the proof's own check reads only the email keys).
+    b.backend.identityView = () => {
+      throw new TypeError('Failed to fetch');
+    };
+    await answer(t, run, 2, { idToken: await proof(), as: 'proof' });
+    expect(await notice(t, run, 4)).toEqual({ t: 'link_cancel', outcome: 'unknown', code: 'near_unavailable' });
+    expect(changeCalls(b)).toEqual([]);
+  });
+
+  it('an API refusal while the chain still shows the link waiting: “not cancelled” with its code', async () => {
+    const { b, t, run, proof } = await offered();
+    b.backend.overrides.set('/v1/link/cancel', () => apiError(422, 'contract_rejected'));
+    await answer(t, run, 2, { idToken: await proof(), as: 'proof' });
+    expect(await notice(t, run, 4)).toEqual({ t: 'link_cancel', outcome: 'not_cancelled', code: 'link_refused' });
+    expect(members(b)).toHaveLength(1);
+  });
+
+  it('an API refusal while one provider shows the link gone and the other doesn’t: `unknown`, never “cancelled”', async () => {
+    const { b, t, run, proof } = await offered();
+    const waiting = b.backend.accountView('passkey', P.sub);
+    b.backend.overrides.set('/v1/link/cancel', () => {
+      members(b).splice(0);
+      b.backend.viewLies.set(RPC_FALLBACK, (method, args) => (method === 'get_account' && args.provider === 'passkey' ? waiting : undefined));
+      return apiError(422, 'link_refused');
+    });
+    await answer(t, run, 2, { idToken: await proof(), as: 'proof' });
+    expect(await notice(t, run, 4)).toEqual({ t: 'link_cancel', outcome: 'unknown', code: 'link_refused' });
   });
 });
 

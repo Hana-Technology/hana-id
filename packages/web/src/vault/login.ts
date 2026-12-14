@@ -5073,6 +5073,7 @@ function emailChainOf(ctx: LoginContext): Promise<EmailChain | 'unchecked'> {
 /** The cancel `LinkWaiting` offered: the nonce its proof must carry, and what it commits to. */
 interface WaitingOffer {
   rootProvider: string;
+  rootSub: string;
   effectiveAtMs: number;
   memberKey: string;
   rootKey: string;
@@ -5136,6 +5137,11 @@ class LinkWaiting {
       }
       // The link may have moved on while the user typed the code: tell them, and relay nothing bound to fail.
       const before = await this.standing(offer);
+      // D1063 (security review of PR 394): for a passkey wallet, "already cancelled" only once both providers show it.
+      if (before === 'own' && !(await this.goneOnBoth(offer, LINK_LANDED_READS))) {
+        await this.follow.notice({ t: 'link_cancel', outcome: 'unknown', code: 'unchecked' });
+        return;
+      }
       if (before !== 'pending') {
         const moved: Record<Exclude<WaitingStanding, 'pending'>, FollowNotice> = {
           own: { t: 'link_cancel', outcome: 'already_cancelled' },
@@ -5152,13 +5158,16 @@ class LinkWaiting {
       } catch (e) {
         const code = e instanceof ApiError && /^[a-z_]{1,64}$/u.test(e.code) ? (e.code === 'contract_rejected' ? 'link_refused' : e.code) : 'api_unavailable';
         // A failure may still have landed (a lost answer), or the link activated meanwhile: the chain says which.
-        const after = await this.standing(offer);
+        let after = await this.standing(offer);
+        // D1063: for a passkey wallet, "cancelled" only once both providers show it (read again while it may have landed).
+        if (after === 'own' && !(await this.goneOnBoth(offer, !(e instanceof ApiError) || e.status >= 500 ? LINK_LANDED_READS : 1))) after = 'unknown';
         const outcome = after === 'own' ? 'cancelled' : after === 'member' ? 'now_active' : after === 'unknown' ? 'unknown' : 'not_cancelled';
         const slot = await this.follow.notice(outcome === 'cancelled' || outcome === 'now_active' ? { t: 'link_cancel', outcome } : { t: 'link_cancel', outcome, code });
         if (outcome === 'now_active') await this.removeInstead(slot);
         return;
       }
-      await this.follow.notice({ t: 'link_cancel', outcome: 'cancelled' });
+      // D1063: for a passkey wallet, never the API's word alone: "cancelled" once both providers show it, else unknown.
+      await this.follow.notice((await this.goneOnBoth(offer, LINK_LANDED_READS)) ? { t: 'link_cancel', outcome: 'cancelled' } : { t: 'link_cancel', outcome: 'unknown', code: 'unchecked' });
     } finally {
       this.ctx.timers.clearTimeout(timer);
       if (offer) zero(offer.salt);
@@ -5174,6 +5183,17 @@ class LinkWaiting {
     const answer = await this.follow.answer(slot, this.signal.signal).catch(() => null);
     if (!answer || !('choice' in answer) || answer.choice !== 'remove') return;
     await new MemberRemove(this.ctx, this.follow, this.who).run();
+  }
+
+  /**
+   * D1063 (security review of PR 394; as piece 1's `memberGone`): for a wallet made with a passkey, whether both NEAR
+   * providers show this email gone from the passkey's account, read up to `reads` times. One provider, a failed read
+   * or a disagreement is false: the popup is told it can't be checked, never "cancelled". A Google or email root is
+   * judged from the vault's own read, as D864 always was (true here).
+   */
+  private goneOnBoth(offer: WaitingOffer, reads: number): Promise<boolean> {
+    if (offer.rootProvider !== PASSKEY_PROVIDER) return Promise.resolve(true);
+    return memberGone(this.ctx, this.ctx.near.independent(), this.ctx.config.scopeId, offer.rootSub, offer.memberKey, reads, this.signal.signal);
   }
 
   /** The cancel for this email, from a fresh `get_identity` (its key checked against the one computed here). */
@@ -5193,7 +5213,7 @@ class LinkWaiting {
     const rootIk = identityKey(scopeId, view.root.provider, view.root.sub);
     const salt = randomBytes(32);
     const nonce = linkChangeNonce(ctx.env.signer, scopeId, 'cancel', rootIk, fromHex(memberKey), view.accountEpoch, salt);
-    return { rootProvider: view.root.provider, effectiveAtMs: view.effectiveAtMs, memberKey, rootKey: identityKeyHex(scopeId, view.root.provider, view.root.sub), epoch: view.accountEpoch, salt, nonce };
+    return { rootProvider: view.root.provider, rootSub: view.root.sub, effectiveAtMs: view.effectiveAtMs, memberKey, rootKey: identityKeyHex(scopeId, view.root.provider, view.root.sub), epoch: view.accountEpoch, salt, nonce };
   }
 
   /** The proof is this email's, over exactly the offered nonce, signed by the chain's email keys. */

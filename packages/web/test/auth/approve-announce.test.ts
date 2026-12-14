@@ -13,7 +13,12 @@ import { spokenText } from '../../src/auth/dom.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { policyJson } from '../../../core/test/policy-fixtures.ts';
 import { ENV, FakeWindow, PARTNER, type RemoteWindow, asWindow, pageText, remoteWindow, resetDom } from './helpers.ts';
-import { type Req, coinSend, unknownProgram } from './reject-first-fixtures.ts';
+import { FIXTURES, type Req, coinSend, unknownProgram } from './reject-first-fixtures.ts';
+
+/** A listed token permission with a limit: an amber box, no red one. */
+const amber = () => FIXTURES.find((f) => f.name === 'EVM transaction: a listed token permission with a limit (amber)') ?? (() => {
+  throw new Error('no amber fixture');
+})();
 
 const T0 = 1_800_000_000_000;
 const ON: HanaEnv = Object.freeze({ ...ENV, rejectMainOnRed: true as const });
@@ -134,7 +139,7 @@ for (const [name, env] of [
       focusOnNoControl();
     });
 
-    it('says the next queued request in its own words after an answer, and its text changes each time', () => {
+    it('says the next queued request in its own words after an answer: the title first, then who asks and the count', () => {
       start(env);
       send(coinSend({ position: 1, queued: 3 }));
       arm();
@@ -145,36 +150,73 @@ for (const [name, env] of [
       send(unknownProgram({ position: 2, queued: 3 }));
       const second = said();
       expect(second).toBe(announcementOf(document.querySelector('#app section.panel.approve') as Element));
-      expect(second).toMatch(/^From Partner App\. Request 2 of 3\. ./u);
-      expect(second).toContain(spokenText(document.querySelector('#app .summary-headline')));
+      // A red window: the red box's lead follows (its words as on screen).
+      const redLead = spokenText(document.querySelector('#app .risk-box.danger-box .risk-lead'));
+      expect(redLead).not.toBe('');
+      expect(second).toBe(`${spokenText(document.querySelector('#app .summary-headline'))}. From Partner App. Request 2 of 3. ${redLead}`);
       click(rejectBtn());
       expect(said()).toBe('');
       send(coinSend({ position: 3, queued: 3 }));
       const third = said();
-      expect(third).toMatch(/^From Partner App\. Request 3 of 3\. ./u);
       expect(third).not.toBe(second);
-      // Only words already on the screen: each part is the spoken text of an element in view.
-      const parts = third.split('. ');
-      const onScreen = [document.querySelector('#app .app-name'), document.querySelector('#app .queue-pill'), document.querySelector('#app .summary-headline')].map(spokenText);
-      expect(parts.join('. ')).toBe(onScreen.join('. '));
+      // Only words already on the screen: each part is the spoken text of an element in view, title first.
+      const onScreen = [document.querySelector('#app .summary-headline'), document.querySelector('#app .app-name'), document.querySelector('#app .queue-pill')].map(spokenText);
+      expect(onScreen[0]).not.toBe('');
+      expect(third).toBe(onScreen.join('. '));
+      expect(third).toMatch(/\. From Partner App\. Request 3 of 3$/u);
       // The screen itself is unchanged by it (nothing new on show).
       expect(pageText()).not.toContain(third);
     });
 
-    it('says a request sent in place of the one on show (no pill when nothing is queued)', () => {
+    it('an amber window: the amber box’s lead is said after the count (the box has no role of its own)', () => {
+      start(env);
+      send(coinSend());
+      send(amber().make());
+      const box = document.querySelector('#app .risk-box.warning-box');
+      expect(box).not.toBeNull();
+      expect(box?.hasAttribute('role')).toBe(false);
+      expect(document.querySelector('#app .risk-box.danger-box')).toBeNull();
+      const lead = spokenText(box?.querySelector('.risk-lead') ?? null);
+      expect(lead).not.toBe('');
+      expect(said()).toBe(`${spokenText(document.querySelector('#app .summary-headline'))}. From Partner App. ${lead}`);
+    });
+
+    it('a request sent in place of the one on show: said (no pill when nothing is queued), emptied first so the same words are said again', async () => {
       start(env);
       send(coinSend());
       send(coinSend());
-      expect(said()).toBe(`From Partner App. ${spokenText(document.querySelector('#app .summary-headline'))}`);
+      const words = `${spokenText(document.querySelector('#app .summary-headline'))}. From Partner App`;
+      expect(said()).toBe(words);
+      const changes: string[] = [];
+      const record = new MutationObserver((list) => {
+        for (const m of list) changes.push(m.addedNodes.length > 0 ? `+${m.addedNodes[0]?.textContent ?? ''}` : '-');
+      });
+      record.observe(announcer() as Node, { childList: true });
+      // The same request again (same words): the region is emptied, then said again.
+      send(coinSend());
+      await Promise.resolve();
+      record.disconnect();
+      expect(said()).toBe(words);
+      expect(changes[0]).toBe('-');
+      expect(changes.at(-1)).toBe(`+${words}`);
     });
 
-    it('says a request the window can’t read by its refusal line, and an automatic-approvals screen by its title', () => {
+    it('a request the window can’t read is said by its refusal line; a refused automatic-approvals screen by its title and refusal', () => {
       start(env);
       send(coinSend());
       send(coinSend({ bytes: new Uint8Array([0x02, 0xc0]), position: 2, queued: 3 }));
-      expect(said()).toBe(`From Partner App. Request 2 of 3. ${spokenText(document.querySelector('#app .request > .danger'))}`);
+      expect(said()).toBe(`${spokenText(document.querySelector('#app .request > .danger'))} From Partner App. Request 2 of 3`);
+      // A consent the window checked: its title, then its red lines in view (the fixture's policy can send to anyone).
       send(consentRequest());
-      expect(said()).toBe('Allow automatic approvals?');
+      const red = [...document.querySelectorAll('#app .consent .jp-alert-danger')].map(spokenText);
+      expect(red).toEqual(['Some actions below can send your money or tokens to anyone. Allow this only if you trust this app completely.']);
+      expect(said()).toBe(`Allow automatic approvals? ${red[0]}`);
+      // A consent the window refuses (its id isn't the policy's): the title, then the refusal line, word for word.
+      send(consentRequest({ policyId: 'f'.repeat(64) }));
+      const refusal = spokenText(document.querySelector('#app .consent .jp-alert-danger'));
+      expect(refusal).toMatch(/couldn’t check this app’s rules for automatic approvals/u);
+      expect(document.querySelector('#app [data-action="approve"], #app .actions.decide button.primary')).toBeNull();
+      expect(said()).toBe(`Automatic approvals. ${refusal}`);
     });
 
     it('a follow-up in a kept-open window is said too', () => {
@@ -184,7 +226,7 @@ for (const [name, env] of [
       click(approveBtn());
       vi.advanceTimersByTime(KEEP_OPEN_MS - 1000);
       send(coinSend({ position: 2, queued: 2 }));
-      expect(said()).toMatch(/^From Partner App\. Request 2 of 2\. ./u);
+      expect(said()).toMatch(/\. From Partner App\. Request 2 of 2$/u);
     });
 
     it('never moves focus: not onto Approve, not anywhere, after a keyboard answer or a replaced request', () => {

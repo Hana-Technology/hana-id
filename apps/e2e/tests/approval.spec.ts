@@ -200,7 +200,7 @@ test('a follow-up request appears in the same open popup and needs its own guard
 });
 
 // Simpler approvals piece 7's follow-up: a screen reader hears the request that replaces another, in the screen's own
-// words (who is asking, "Request 2 of 2", the title), from one polite live region outside #app; focus is never moved.
+// words (the title, who is asking, "Request 2 of 2"), from one polite live region outside #app; focus is never moved.
 test('a follow-up request in the same popup is announced to screen readers; focus never moves to Approve', async ({ page }) => {
   await loggedIn(page);
   await runAction(page, 'first', 'personalSign', 'one');
@@ -221,10 +221,10 @@ test('a follow-up request in the same popup is announced to screen readers; focu
   await expect(popup.getByText('Request 2 of 2', { exact: true })).toBeVisible();
   const title = ((await popup.locator('#app .summary-headline').textContent()) ?? '').replace(/\s+/gu, ' ').trim();
   expect(title).not.toBe('');
-  await expect(announcer).toHaveText(`From E2E Partner. Request 2 of 2. ${title}`);
+  await expect(announcer).toHaveText(`${title}. From E2E Partner. Request 2 of 2`);
   // What the browser's accessibility tree exposes: a status holding those words.
   await expect(popup.locator('body')).toMatchAriaSnapshot(`
-    - status: "From E2E Partner. Request 2 of 2. ${title}"
+    - status: "${title}. From E2E Partner. Request 2 of 2"
   `);
   // Focus is on no control (the answered screen's button went with it), never on Approve, which is still held off.
   const approveButton = popup.getByRole('button', { name: 'Approve', exact: true });

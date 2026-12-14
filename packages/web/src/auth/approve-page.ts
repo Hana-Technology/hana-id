@@ -257,17 +257,24 @@ export const ANNOUNCE_ID = 'approve-announce';
 
 /**
  * What the announcer says when a request or consent screen replaces an earlier one in the same window (a queued
- * request after an answer, or one sent in place of another): the screen's own words as a screen reader hears them, in
- * the page's order, no new wording. Who is asking ("From {App}"), the queue pill ("Request 2 of 3", when shown) and
- * the screen's title (a request's headline; else its `h1`, the consent's; else the refusal's line for a request the
- * window can't read). Empty when the screen has none of them.
+ * request after an answer, or one sent in place of another): the screen's own words as a screen reader hears them, no
+ * new wording. The title first (a request's headline; else its `h1`, the consent's; else the refusal's line for a
+ * request the window can't read), so an app's name can't pass for a boundary by ear; then who is asking ("From
+ * {App}") and the queue pill ("Request 2 of 3", when shown); then the risk in view, which the title alone would hide:
+ * the lead of the red box and of the amber box (the amber one has no role of its own), and on the automatic-approvals
+ * window its red lines, or its refusal ("couldn't check this app's rules"). Nothing folded in the details. Empty when
+ * the screen has none of them.
  */
 export function announcementOf(screen: Element): string {
   const title = screen.querySelector('.summary-headline') ?? screen.querySelector('h1') ?? screen.querySelector('.request > .danger');
-  return [screen.querySelector('header.app .app-name'), screen.querySelector('header.app .queue-pill'), title]
+  const inView = (e: Element) => e !== title && e.closest('details') === null;
+  const leads = [...screen.querySelectorAll('.risk-box.danger-box .risk-lead'), ...screen.querySelectorAll('.risk-box.warning-box .risk-lead')].filter(inView);
+  const consentRed = screen.matches('.consent') ? [...screen.querySelectorAll('.consent .jp-alert-danger')].filter(inView) : [];
+  return [title, screen.querySelector('header.app .app-name'), screen.querySelector('header.app .queue-pill'), ...leads, ...consentRed]
     .map(spokenText)
     .filter((t) => t !== '')
-    .join('. ');
+    // A full stop between parts, unless a part already ends a sentence ("Allow automatic approvals?").
+    .reduce((said, t) => (said === '' ? t : `${said}${/[.?!…]$/u.test(said) ? ' ' : '. '}${t}`), '');
 }
 
 /**
@@ -905,6 +912,8 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   /** A new request replaces the one on screen: the unanswered one is rejected first. */
   function replaceCurrent(id: string): void {
     if (current && current.msg.id !== id) post(result(current, false));
+    // The announcer starts empty for each new screen, so one with the same words as the last is said again.
+    quietly(() => unannounce());
     current = null;
     primary = null;
     raiseToRed = null;

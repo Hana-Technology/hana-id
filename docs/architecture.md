@@ -1033,10 +1033,13 @@ can go back to {App}."). When a request or consent screen replaces an earlier on
 request after an answer, a follow-up in a kept-open window, one sent in place of another), screen readers hear it from
 one polite live region (`approve-page.ts` `ANNOUNCE_ID`, `#approve-announce`: `role="status"`, `.sr-only`, so out of
 the layout; made empty before any screen, after `#app` so `d.show` never replaces it), in the screen's own words only
-(`announcementOf`: "From {App}", the pill's "Request 2 of 3" when shown, and the title: the request's headline, else
-the consent's `h1`, else the refusal's line for a request the window can't read, joined by ". "). The window's first
-screen isn't announced (it is read as the window opens); an answer empties the region; nothing moves focus (never onto
-Approve or Allow), and the guard and D1049's red form are unchanged by it. The popup's layout (D808–D813 as amended by D974 on 2026-12-07, the "at a glance" layout; `render-approval.ts`
+(`announcementOf`, joined by ". "): the title first (the request's headline, else the consent's `h1`, else the
+refusal's line for a request the window can't read), so an app's name can't pass for a boundary by ear; then "From
+{App}" and the pill's "Request 2 of 3" when shown; then the risk in view, which the title alone would hide: the lead of
+the red box and of the amber box (which has no role of its own), and on the automatic-approvals window its red lines
+or its refusal line; nothing folded in the details. The window's first screen isn't announced (it is read as the
+window opens); an answer and each new screen (`replaceCurrent`) empty the region first, so the same words are said
+again; nothing moves focus (never onto Approve or Allow), and the guard and D1049's red form are unchanged by it. The popup's layout (D808–D813 as amended by D974 on 2026-12-07, the "at a glance" layout; `render-approval.ts`
 `renderApproval` over `summarizeApproval`, `packages/core/src/decode/summary.ts`): who is asking (`requestHeader`:
 a fixed 40 px tile with the name's first letter, or a wallet mark, under the app's logo when it has one, `appTile`;
 the name, `appTitle`, and website; for a test app, at the header's right edge on the name's first line, in a

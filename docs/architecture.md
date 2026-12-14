@@ -1218,7 +1218,9 @@ and a "View on {explorer}" link when the chain's explorer is known. The list and
 `packages/core/src/verified-contracts.ts`, built into the popup bundle; nothing reads them from D1 or the API. Besides
 Sodax's contracts, the list has Journear's demo check-in on each chain where `packages/core/src/demo-check-in.ts` pins
 it (31337 today; Base Sepolia's line comes with the delegate's deploy), whose `checkIn()` the approval summary reads
-in plain words (D854).
+in plain words (D854). With the build's switch `approvalWindow.simplerConsent` on (D1058, off in every
+env today) the window shows a short main view and these rows word for word under "More details": "The shorter
+automatic-approvals window" below.
 
 **Journear's reviewed NEAR calls (D885).** The NEAR side of the check-in: `packages/core/src/reviewed-near-calls.ts`
 names Journear's two demo contracts (`collect` on the stamps contract, `add_message` on the demo guestbook), each
@@ -1356,7 +1358,9 @@ previews, the labels one and the consent screen (`pages/ConsentView.tsx`, lazily
 with the popup's own stylesheets attached there only (`apps/console/web/src/window/`), each frame marked "Example: not a
 real request", so the popup's CSS never styles a console page; the Stellar SDK, the decoders and the window's renderer
 load only on the Request labels tab (packages/web `auth/format-units.ts` keeps the consent renderer off the window's
-module). The local e2e stack runs the console in
+module). The consent preview is the window with piece 5's switch off (D1058): the console's build has no env
+constants, so it shows today's view whatever an env's `approvalWindow.simplerConsent` says (`apps/console/README.md`).
+The local e2e stack runs the console in
 each browser lane (`apps/e2e/src/server/lane-console.ts`).
 
 ### The shared-wallet line (D912)
@@ -3342,6 +3346,43 @@ test compares it, for every kind of request and the automatic-approvals window, 
 before piece 3 (`packages/web/test/auth/reject-first-golden.json`). Tests: `packages/web/test/auth/reject-first.test.ts`, the
 marks in `approval-glance.test.ts`, `packages/web/test/gen-envs.test.ts`, `packages/env/src/approval-window.test.ts`,
 and `apps/e2e/tests/approvals-reject-first.spec.ts` (the e2e env `local-e2e-reject-first`, `apps/e2e/README.md`).
+
+### The shorter automatic-approvals window (simpler approvals piece 5, D1058; built, switched off in every env)
+
+**The switch** is the manifest's `approvalWindow.simplerConsent` (`envs/README.md`; `packages/env/src/schema.ts`), a
+boolean, absent by default; `approvalWindow` now takes either switch or both (`{}` is refused). No manifest has it;
+`docs/operations.md` "The shorter automatic-approvals window" says how to turn it on. `gen-envs` writes
+`simplerConsent: true` into the pages' env only when it is `true`. No CSP, Worker var, API or vault change.
+
+**With it on**, `showConsent` (`packages/web/src/auth/approve-page.ts`) passes `simple` to `renderConsent`
+(`render-consent.ts`), and nothing else in the page changes (the header, the shared-wallet line, the test-app and
+demo notes, the refusal, `buttons`, the guard and its hint). The view (`div.consent.consent-simple`) is: the title;
+the red lines (word for word, now before the amber one); the amber line ("These won’t ask you again. Anything else
+still asks you."); "Limits" (Until, Requests a day, short forms); per network (Stellar first, then each EVM chain) its
+name, its limits (EVM: the coin each time and a day, without the raw number; Stellar: the fee), "Tokens" (Stellar
+"XLM and tokens") "No limit" in plain bold, every "Can also send to" address whole (EVM: the extra addresses, then
+each typed-data verifier that isn't one of the chain's programs, once each, since `match.ts` counts the verifiers as
+listed addresses; `evmAlsoSendTo`), for a Stellar network Journear doesn't know its passphrase ("Network"), then each
+program's line (a
+checked one "✓ {name}"; one the app named "{name} · named by {App}", its short address and "· Not checked by
+Journear", or a look-alike's red words) with one actions line ("N actions: only to you or the programs listed here",
+"N actions: **K can send to anyone**", the decoder form "checked by Journear"), the number of signature kinds and of
+tokens to hold; the short note ("You can stop this any time. Approvals {App} already has still work until they run
+out."); and last, the request windows' own fold (`detailsSection`, exported from `render-approval.ts`), closed at
+first, holding "{App} calls this “{label}”.", "You can stop this at any time from any Journear Passport window." and
+today's rows word for word (`technicalRows`, the same function that draws them with the switch off, headings `h3`).
+The words are `SIMPLER_CONSENT_TEXT` (frozen). Piece 3's marks are unchanged: `data-red` on the view, `red-reason` on
+the first red line, which stays a direct child of the view (never in the fold). The CSS (`css/approval.css`, rules
+scoped to `div.consent-simple`) puts the main view's values in the text face and turns scroll anchoring off on this
+page only, so opening or closing the fold moves the buttons, never the toggle.
+
+With the switch off the window's HTML is byte for byte as before: a test compares it, for every policy fixture alone
+and with piece 3's switch, with golden HTML written from `next` @ `440e7c9b` (`packages/web/test/auth/consent-fold-golden.json`).
+Tests: `packages/web/test/auth/consent-fold.test.ts` (the golden HTML; nothing dropped and never hidden over the
+fixtures and generated policies; the fold; the guard; piece 3 in four combinations; the answer and digest; plain
+words), `packages/env/src/approval-window.test.ts`, `packages/web/test/gen-envs.test.ts`, and
+`apps/e2e/tests/consent-fold.spec.ts` (the e2e envs `local-e2e-simpler-consent` and
+`local-e2e-simpler-consent-reject-first`, `apps/e2e/README.md`).
 
 ### Instant sign-in: the API's part (D982 piece 3; migration 0040; live on sandbox-dev since 2026-12-09, behind its switch)
 

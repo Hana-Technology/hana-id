@@ -3260,6 +3260,30 @@ are then never read; nothing needs clearing. A single browser can be put back on
 `hana.signin-first.*` entry; the pages do the same by themselves for 30 days when Google needs the user for the
 silent email request (a transient Google error leaves the marker as it is).
 
+## The shorter automatic-approvals window (D1058; built, switched off in every env)
+
+Simpler approvals piece 5 (`architecture.md` "The shorter automatic-approvals window"): the "Allow automatic
+approvals?" window shows a short main view and its technical rows under "More details". The switch is the manifest's
+`approvalWindow.simplerConsent`, which no manifest has: nothing to deploy for it until an env switches it on. It is
+independent of `rejectMainOnRed` (either, both or neither). Who turns it on: the Tech Lead, for sandbox-dev at a deploy
+after seeing the builder's screenshots (it doesn't wait for piece 6).
+
+### Switching it on for a testnet env (not done yet; decided by the Tech Lead)
+
+1. Add `"approvalWindow": { "simplerConsent": true }` to `envs/<env>.json`, or add `"simplerConsent": true` beside an
+   existing `rejectMainOnRed` (`envs/README.md` "approvalWindow"). `pnpm --filter @hana-id/env test` and
+   `pnpm --filter @hana-id/web gen` refuse anything but booleans, and an empty block.
+2. Deploy the env's page Workers as usual (`pnpm deploy:env <env> --dry-run`, then without): only the auth pages
+   change (rebuilt with `simplerConsent`); no Worker var, CSP, API, vault or SDK change.
+3. Check, in Chromium, Firefox and WebKit each, with an app that has a policy (the console's "Automatic signing"):
+   the window shows "These won’t ask you again. Anything else still asks you.", "Limits" near the top, each network
+   with "Tokens No limit", and a closed "More details" right above the buttons; opening it shows the label and the
+   rows as before. "Allow" still turns on only after a moment and a mouse move, and the app gets `granted: true` or
+   `false` as before. The partner console's preview keeps today's view (its build has no env constants).
+
+To switch it off: remove the key (or set it to `false`; the block needs at least one key) and deploy again; the window
+is then byte for byte as before.
+
 ## Instant sign-in: switching on early addresses (D982; live on sandbox-dev since 2026-12-09)
 
 On sandbox-dev the environment's switch and the "Sodax Demo" app's `earlyAddresses` were switched on on 2026-12-09

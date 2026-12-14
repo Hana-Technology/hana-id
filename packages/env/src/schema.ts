@@ -656,6 +656,15 @@ export const manifestSchema = z
      * `passkeyProblems` (testnet only; the auth origin's exact host).
      */
     passkey: z.object({ rpId: z.string().min(1).max(253) }).strict().optional(),
+    /**
+     * D1049 (simpler approvals, piece 3): the approval window's buttons on a window with a red box.
+     * `rejectMainOnRed: true` puts `HanaEnv.rejectMainOnRed` into the auth pages' build: on a request window with a red
+     * box "Reject" is the main (filled) button and the other reads "Approve anyway" (outlined); on an
+     * automatic-approvals window with a red line, "Don't allow" and "Allow anyway". Absent or false (every env until
+     * piece 6 has reviewed that env's pilot partners' programs and tokens, D1007): the buttons are as before. Turned on
+     * per env only on the Tech Lead's word (docs/operations.md "Reject first on red windows").
+     */
+    approvalWindow: z.object({ rejectMainOnRed: z.boolean() }).strict().optional(),
     /** Hana Home derives per UTC day across the env; 0 turns them off. Absent: the API's default (500). */
     homeDerivesPerDay: z.number().int().min(0).max(9_999_999).optional(),
     /**

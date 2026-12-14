@@ -1,4 +1,4 @@
-# Simpler approvals spec (design of 2026-12-10; decided by the Tech Lead the same day; built piece by piece; pieces 1 and 2 live on sandbox-dev since 2026-12-10)
+# Simpler approvals spec (design of 2026-12-10; decided by the Tech Lead the same day; built piece by piece; pieces 1 and 2 live on sandbox-dev since 2026-12-10; piece 3 built, switched off in every env)
 
 Last verified: one note per branch in `docs/verified/`; `pnpm docs:verified <file>` prints the newest.
 
@@ -591,3 +591,25 @@ NEAR's plain calls) no steps are merged: Journear can't read these calls, so eac
 Unchanged: the red line ("Journear can't check what this does. …"); the "Program" row with the whole address (rows
 13 and 14: where the title's row was); the function's name in the details; "(swap)" in all four for a program on
 Journear's list; token calls on a program Journear doesn't know (their reading, and the sentence about the title).
+
+## Piece 3 as built: "Reject" main and "Approve anyway" on red windows (D1049; built, switched off in every env)
+
+Branch `feat/approvals-reject-first` (2026-12-14). Decision 4 of section 5, with the Tech Lead's answers of
+2026-12-14: the automatic-approvals window is in this piece, its approving button reading "Allow anyway"; the amber
+"can't read this message" window stays as it is (amber is not red); the switch (`approvalWindow.rejectMainOnRed`) is
+off in every env, sandbox-dev included, until piece 6. Reference: `architecture.md` "\"Reject\" first on red
+windows", `security.md` (the Approve guard's list), `operations.md` "Reject first on red windows".
+
+| Window | Plain (no red line) | Red line (switch on) |
+|---|---|---|
+| A request (every chain and kind) | "Reject" outlined, "Approve" filled (as before) | "Reject" filled, "Approve anyway" outlined |
+| The automatic-approvals window | "Don’t allow" outlined, "Allow" filled (as before) | "Don’t allow" filled, "Allow anyway" outlined |
+| A request the window can't read; a policy it couldn't check | — | "Reject" / "Don’t allow" alone, filled |
+
+The buttons keep their places (Reject first, as today); only the looks and the one word change. A missing or
+unreadable red mark gives the red form (fail closed). A red line a test run adds later turns the buttons in place and
+never back. The Approve guard, its hint (which names the button by its words), the digest, the answers and the
+partner's `4001` on Reject are unchanged; Enter and Escape never approve; the approving button's description names
+the red reason. No other wording is new. With the switch off the window is byte for byte as before. Screenshots of
+every changed window (420 and 320 px, switch on) were taken for the review; `apps/e2e/tests/approvals-reject-first-shots.spec.ts`
+makes them again.

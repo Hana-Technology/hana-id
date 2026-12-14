@@ -8,7 +8,7 @@
 import { type Locator, type Page } from '@playwright/test';
 import { routeSimplerConsent } from '../src/browser-routes.ts';
 import { CONSENT_POLICIES, IMPOSTOR, OTHER, SODAX } from '../../../packages/web/test/auth/consent-fold-fixtures.ts';
-import { approve, clickLauncher, closeAnswered, expect, login, newApp, okValue, openPartner, runAction, test } from './fixtures.ts';
+import { animationsDone, approve, clickLauncher, closeAnswered, expect, login, newApp, okValue, openPartner, runAction, test } from './fixtures.ts';
 
 // Never retried (D985): the Allow guard through the fold's opening and closing, where a pass on a second try is a
 // regression, not flakiness.
@@ -26,18 +26,9 @@ async function consentWindow(page: Page, policy: string, o: { rejectFirst?: bool
   await runAction(page, 'consent', 'requestAutoApprove');
   const popup = await clickLauncher(page, 'Review in Journear Passport');
   await expect(row(popup)).toBeVisible();
-  await settled(popup);
+  await animationsDone(popup);
   return popup;
 }
-
-/**
- * Waits for the window's opening rise to end (the brand's modal animation, `jp-modal-in`: 320 ms from 10 px lower and
- * 98 % size), so a box measured afterwards is where it stays. Measured during it, everything on the card is still
- * moving into place: on a loaded machine the toggle was measured mid-rise and "moved" 3 to 6 px with no press involved.
- * An endless animation (a spinner) is not waited for.
- */
-const settled = (popup: Page) =>
-  popup.evaluate(() => Promise.all(document.getAnimations().filter((a) => Number.isFinite(a.effect?.getComputedTiming().endTime ?? Infinity)).map((a) => a.finished)).then(() => undefined));
 
 /** A box on screen (viewport coordinates). */
 const boxOf = (l: Locator) => l.evaluate((e) => {

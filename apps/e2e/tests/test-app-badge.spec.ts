@@ -10,7 +10,7 @@
 import { type Locator, type Page } from '@playwright/test';
 import { type NearAction, base64Encode, encodeNearDelegateAction, nearImplicitPublicKey } from '@hana-id/core';
 import { E2E_STAMPS, EVM_CHAIN_ID, NEAR_RPC } from '../src/stack.ts';
-import { approve, clickLauncher, closeAnswered, expect, login, newApp, newLiveApp, okValue, openPartner, runAction, test } from './fixtures.ts';
+import { animationsDone, approve, clickLauncher, closeAnswered, expect, login, newApp, newLiveApp, okValue, openPartner, runAction, test } from './fixtures.ts';
 
 const RECIPIENT = '0x000000000000000000000000000000000000dEaD';
 const TEST_APP_NOTE = 'Test app: test money only. Don’t keep real money in this account.';
@@ -64,6 +64,7 @@ test('a plain test app’s transfer: the badge in view, in words, with its meani
   await expect(badge(popup)).toHaveText(/^Sandbox/u);
   // At the header's right edge, on the name's first line (the Tech Lead, 2026-12-08); with no "2 of 2" the website
   // runs under it, on one line.
+  await animationsDone(popup);
   const at = await popup.evaluate(() => {
     const head = document.querySelector('header.app-head')!;
     const cs = getComputedStyle(head);
@@ -206,6 +207,7 @@ for (const scheme of ['light', 'dark'] as const)
       - paragraph: Request 2 of 2
     `);
     const approveBtn = popup.getByRole('button', { name: 'Approve', exact: true });
+    await animationsDone(popup);
     const first = await approveBtn.boundingBox();
     const geometry = await popup.evaluate(() => {
       const rect = (sel: string) => document.querySelector(sel)!.getBoundingClientRect();

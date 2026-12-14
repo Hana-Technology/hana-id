@@ -10,7 +10,7 @@
 // edges (two boxes stacked are two boxes) or the second is an operation's own rule under a box that ends the operation
 // before it (that box belongs to that operation; the rule is the boundary between the two).
 import { type Page } from '@playwright/test';
-import { expect } from './fixtures.ts';
+import { animationsDone, expect } from './fixtures.ts';
 
 /** How far apart two lines can be and still read as one doubled divider when nothing is between them. */
 export const DOUBLE_WITHIN_PX = 48;
@@ -19,6 +19,7 @@ export const EVEN_WITHIN_PX = 1.5;
 
 /** What breaks the rules on the window on show, as readable lines (empty when none). */
 export async function dividerProblems(popup: Page): Promise<string[]> {
+  await animationsDone(popup);
   return popup.evaluate(
     ({ doubleWithin, evenWithin }) => {
       const roots = [...document.querySelectorAll('div.request:not([data-shown]), div.consent')];

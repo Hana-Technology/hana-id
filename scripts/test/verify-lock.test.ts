@@ -400,7 +400,8 @@ describe('verify-lock: in real processes', () => {
 
     const gaveUp = run([], { HANA_VERIFY_LOCK_WAIT_MIN: '0' });
     expect(gaveUp.status).toBe(WAIT_EXIT_CODE);
-    expect(gaveUp.stdout).toMatch(new RegExp(`^verify: gave up waiting for the verify lock after 0s \\(HANA_VERIFY_LOCK_WAIT_MIN, 0 min\\): held by pid ${process.pid} in /w/holder \\(verify --full\\) since .*\\. Nothing was run\\.\\n`, 'u'));
+    // "after 0s", or more on a loaded machine (a process that took half a second to its first look said "after 1s").
+    expect(gaveUp.stdout).toMatch(new RegExp(`^verify: gave up waiting for the verify lock after \\d+s \\(HANA_VERIFY_LOCK_WAIT_MIN, 0 min\\): held by pid ${process.pid} in /w/holder \\(verify --full\\) since .*\\. Nothing was run\\.\\n`, 'u'));
     expect(gaveUp.stderr).toBe('');
 
     const bad = run([], { HANA_VERIFY_LOCK_WAIT_MIN: 'forever' });

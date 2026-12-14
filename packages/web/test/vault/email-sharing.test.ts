@@ -259,7 +259,8 @@ describe('the approval popup’s account line (D442)', () => {
     t.dispatch({ data: { v: 1, t: 'hana:approve-hello' }, origin: ENV.authOrigin, source: popup });
     const first = await popup.next('hana:approve-request');
     expect(first).not.toHaveProperty('emailShared');
-    t.dispatch({ data: { v: 1, t: 'hana:approve-bye' }, origin: ENV.authOrigin, source: popup });
+    // The window is closed while it shows the request (a bye comes only from a screen with no request on it).
+    popup.closed = true;
     expect((await plain).error?.code).toBe(4001);
     session(t).emailState = 'granted';
     const second = t.request('stellar_signMessage', { message: 'two' });

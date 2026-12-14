@@ -961,7 +961,8 @@ describe('D1064: the window says "Allowed" only once the consent is recorded and
 
   it('storing it fails after the register: the row is revoked and the window is told not_recorded', async () => {
     const s = await session();
-    const v = s.t.vault as unknown as { withConsent: (...a: unknown[]) => Promise<unknown> };
+    type WithConsent = (sess: unknown, f: (c: unknown) => Promise<{ write?: unknown }>) => Promise<unknown>;
+    const v = s.t.vault as unknown as { withConsent: WithConsent };
     const real = v.withConsent.bind(v);
     v.withConsent = (sess: unknown, f: (c: unknown) => Promise<{ write?: unknown }>) =>
       real(sess, async (c: unknown) => {

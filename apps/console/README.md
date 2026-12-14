@@ -185,6 +185,10 @@ bar, empty and skeleton states). `styles.css` adds only the console's layout (th
 checklist, the change timeline, keys, the consent preview) and reads only `--jp-*` tokens: no `--hana-*` variable, no
 colour of its own, no Montserrat (`scripts/test/brand.test.ts`).
 
+The consent preview (`web/src/pages/ConsentView.tsx`) draws the popup's own renderer with the shorter window's switch
+off (D1058): the console's build has no env constants, so it shows today's automatic-approvals window whatever an
+env's `approvalWindow.simplerConsent` says (`web/test/c10.test.tsx` holds it).
+
 - **Colours**: the system's, light and dark through `prefers-color-scheme` (`<meta name="color-scheme" content="light
   dark">`). Brand teal for the primary and the current section; the stamp orange appears only in the lockup's bracket
   (one accent per screen); state keeps its own colours (success, warning, danger, info). The teal badge (Owner, Live)

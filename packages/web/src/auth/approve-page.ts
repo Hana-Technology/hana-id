@@ -288,6 +288,32 @@ export const DECIDE_TEXT = Object.freeze({
   consent: Object.freeze({ reject: 'Don’t allow', approve: 'Allow', approveRed: 'Allow anyway' }),
 });
 
+// D1056 (simpler approvals piece 7; the Tech Lead's wording of 2026-12-14).
+/**
+ * The line for queued requests, the last row
+ * of a request window's "who is asking" box, only with the build's switch on (`HanaEnv.queueLine`). `next` starts it on
+ * every request after the first in this window (bold); `more(n)` says how many were waiting after this one when the
+ * window was drawn (the vault's `queued − position`, fixed: never updated while it is on show). One form for every n.
+ * `loading` is the window's existing loading line, reused on the screen between two requests.
+ */
+export const QUEUE_LINE_TEXT = Object.freeze({
+  next: 'New request.',
+  more: (n: number): string => `${n} more after this.`,
+  loading: 'Loading the request…',
+});
+
+/**
+ * The queue line's two parts for a request at `position` of `queued` (the vault's numbers, as the pill shows
+ * them): "New request." from the second request on, "{n} more after this." while more were waiting. Both null: no line
+ * (a lone request, "1 of 1").
+ */
+export function queueLineParts(position: number, queued: number): { readonly next: string | null; readonly more: string | null } {
+  return {
+    next: position > 1 ? QUEUE_LINE_TEXT.next : null,
+    more: queued > position ? QUEUE_LINE_TEXT.more(queued - position) : null,
+  };
+}
+
 /**
  * D1049: the decision row's two forms. 'plain': Reject outlined, the approving button filled (as before). 'red' (a
  * window with a red box, the build's switch on): Reject filled, the approving button outlined and named
@@ -433,10 +459,20 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
    */
   const rejectFirst = env.rejectMainOnRed === true;
   /**
+   * D1058: the build's switch for the shorter automatic-approvals window (`HanaEnv.simplerConsent`, a constant of this
+   * build). Off: the window is exactly as before.
+   */
+  const simplerConsent = env.simplerConsent === true;
+  /**
    * D1049: turns the decision row on show to its red form, for good (a request whose test run brings a red line);
    * null when the switch is off or nothing is on show.
    */
   let raiseToRed: (() => void) | null = null;
+  /**
+   * The build's switch for the line for queued requests (`HanaEnv.queueLine`, a constant of this build). Off:
+   * the header and the answered screens are exactly as before.
+   */
+  const queueLine = env.queueLine === true;
   let stopped = false;
   /** A request or consent screen was drawn in this window: from then on hana:approve-wait is ignored. */
   let shownAny = false;
@@ -684,7 +720,20 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
         msg.frame ? frameNote(d, msg.frame) : null,
       ),
       queued ? d.h('p', { class: 'queue-pill' }, d.h('span', { class: 'sr-only' }, 'Request '), `${msg.position} of ${msg.queued}`) : null,
+      queueLine && queued ? queueLineRow(msg.position, msg.queued) : null,
     );
+  }
+
+  /**
+   * The line for queued requests, the header's last row (approval.css: full width under a hairline, the page's
+   * text colour, nothing of its own). Built with the rest of the window, from the two numbers the request came with,
+   * and never written to afterwards: it can't move anything once the window is on show. A plain paragraph: no button,
+   * link, focus, role or live region. Null when it would say nothing.
+   */
+  function queueLineRow(position: number, queued: number): HTMLElement | null {
+    const parts = queueLineParts(position, queued);
+    if (parts.next === null && parts.more === null) return null;
+    return d.h('p', { class: 'queue-line' }, parts.next === null ? null : d.h('strong', {}, parts.next), parts.next !== null && parts.more !== null ? ' ' : null, parts.more);
   }
 
   /**
@@ -1113,7 +1162,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     let row: ReturnType<typeof buttons>;
     let plain = false;
     try {
-      const view = policy ? renderPolicy(d, { policy, appName: msg.appName, parentOrigin: msg.parentOrigin, expiresAtMs: msg.expiresAtMs, nowMs: now(), ...(rejectFirst ? { markRed: true as const } : {}) }) : consentRefusal();
+      const view = policy ? renderPolicy(d, { policy, appName: msg.appName, parentOrigin: msg.parentOrigin, expiresAtMs: msg.expiresAtMs, nowMs: now(), ...(rejectFirst ? { markRed: true as const } : {}), ...(simplerConsent ? { simple: true as const } : {}) }) : consentRefusal();
       // D1049: plain only for a policy the window checked whose view says it has no red line.
       plain = policy !== null && viewIsPlain(view);
       row = buttons('consent', policy !== null, msg.id);
@@ -1197,9 +1246,16 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     // D1007 piece 1: an approved request tells the person to go back (it was "You can go back to {App}.", which left
     // some people waiting in this window); a consent keeps its line.
     const back = consent ? ANSWERED_BACK.consent : ANSWERED_BACK.request;
+    // D1056 (switch on): a request answered while more were waiting when it was drawn: the next one is about to appear
+    // here, so "Go back to {App}." would be untrue; the window's loading line takes its place (after Reject, under
+    // "Nothing was sent or approved."). The countdown and Close now stay, so the window still closes if none comes.
+    const moreWaiting = queueLine && c.kind === 'request' && c.msg.queued > c.msg.position;
+    const loading = (): HTMLElement => d.h('p', { class: 'muted' }, QUEUE_LINE_TEXT.loading);
     const lines = accepted
-      ? [d.h('p', {}, back[0], appWords(d, c.msg.appName, APP_IN_LINE), back[1]), d.h('p', { class: 'muted' }, 'If it needs another approval, it’ll appear here.')]
-      : [d.h('p', {}, consent ? 'Automatic approvals weren’t turned on.' : 'Nothing was sent or approved.')];
+      ? moreWaiting
+        ? [loading()]
+        : [d.h('p', {}, back[0], appWords(d, c.msg.appName, APP_IN_LINE), back[1]), d.h('p', { class: 'muted' }, 'If it needs another approval, it’ll appear here.')]
+      : [d.h('p', {}, consent ? 'Automatic approvals weren’t turned on.' : 'Nothing was sent or approved.'), moreWaiting ? loading() : null];
     const closeNow = d.h('button', { class: 'secondary jp-btn jp-btn-secondary', attrs: { type: 'button', id: 'approve-close' } }, 'Close now');
     const shownAt = now();
     closeNow.addEventListener('click', (e) => {

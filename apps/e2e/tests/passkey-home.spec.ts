@@ -287,6 +287,22 @@ test.describe('Passport Home with a passkey (piece 6-6)', () => {
     await shot(page, 'no-wallets');
   });
 
+  test('D1059: the added sign-in’s row sends the passkey to the sign-in window to remove it, as for a Google or email wallet', async ({ context, page }) => {
+    const s = await stage(context, page);
+    await signIn(s);
+    await row(page, MINE).first().click();
+    await page.getByRole('tab', { name: 'Security', exact: true }).click();
+    await page.locator('#home-sign-ins-show').click();
+    const other = page.locator('#home-sign-ins-list > li:not([data-you="true"])');
+    await expect(other).toContainText('Sign in to this app the way you signed in here, and choose “Remove it”.');
+    await expect(page.locator('#home-sign-ins-sign-out-first')).toHaveText('If you’re already signed in to this app, sign out of it first.');
+    await shot(page, 'sign-ins-remove-pointer');
+    // The narrowest window too (320 px): no sideways scroll.
+    await page.setViewportSize({ width: 320, height: 760 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    if (SHOTS) await page.screenshot({ path: join(SHOTS, 'passkey-home-sign-ins-remove-pointer-320.png'), fullPage: true, animations: 'disabled' });
+  });
+
   test('a removal waiting: “Keep this passkey” on its own row, one prompt, “Removal stopped”; a removal in force: the removed line', async ({ context, page }) => {
     test.setTimeout(120_000);
     const s = await stage(context, page, { removal: 'waiting' });

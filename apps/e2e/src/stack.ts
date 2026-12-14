@@ -287,6 +287,34 @@ export function withSigninFirst(source: string): string {
   return on === 1 ? source : source.replace(SIGNIN_FIRST_OFF, SIGNIN_FIRST_ON);
 }
 
+// ---- the shorter automatic-approvals window, switched on (D1058, simpler approvals piece 5) ----
+//
+// As "Reject" first above: the switch is off in every env, and E2E_ENV keeps it off. SIMPLER_CONSENT_ENV is E2E_ENV
+// with `simplerConsent` on and nothing else changed; SIMPLER_CONSENT_REJECT_FIRST_ENV has both switches on (piece 3's
+// and piece 5's are independent). Each env's auth pages are built into a folder of their own and served on a port of
+// their own as if at AUTH_ORIGIN; a spec routes AUTH_ORIGIN there in its own browser context (src/browser-routes.ts
+// `routeSimplerConsent`), so the real flow runs with the switch on.
+
+export const SIMPLER_CONSENT_ENV_NAME = 'local-e2e-simpler-consent';
+export const SIMPLER_CONSENT_REJECT_FIRST_ENV_NAME = 'local-e2e-simpler-consent-reject-first';
+/** Where the shorter window's auth pages are served (a spec's route sends AUTH_ORIGIN's requests here). */
+export const SIMPLER_CONSENT_UPSTREAM = `http://127.0.0.1:${PORTS.simplerConsentAuth}`;
+/** The same, with "Reject" first on too. */
+export const SIMPLER_CONSENT_REJECT_FIRST_UPSTREAM = `http://127.0.0.1:${PORTS.simplerConsentRejectFirstAuth}`;
+export const SIMPLER_CONSENT_ENV: HanaEnv = Object.freeze({ ...E2E_ENV, name: SIMPLER_CONSENT_ENV_NAME, simplerConsent: true as const });
+export const SIMPLER_CONSENT_REJECT_FIRST_ENV: HanaEnv = Object.freeze({ ...E2E_ENV, name: SIMPLER_CONSENT_REJECT_FIRST_ENV_NAME, rejectMainOnRed: true as const, simplerConsent: true as const });
+
+// ---- The line for queued requests, switched on (D1056, simpler approvals piece 7) ----
+//
+// Off in every env, as reject-first is. QUEUE_LINE_ENV is REJECT_FIRST_ENV with `queueLine` on too (so the line is
+// tested beside the red form) and nothing else changed; its auth pages are served on PORTS.queueLineAuth as if at
+// AUTH_ORIGIN, and a spec that wants them routes AUTH_ORIGIN there in its own browser context (`QUEUE_LINE_UPSTREAM`).
+
+export const QUEUE_LINE_ENV_NAME = 'local-e2e-queue-line';
+/** Where the queue-line env's auth pages are served (a spec's route sends AUTH_ORIGIN's requests here). */
+export const QUEUE_LINE_UPSTREAM = `http://127.0.0.1:${PORTS.queueLineAuth}`;
+export const QUEUE_LINE_ENV: HanaEnv = Object.freeze({ ...REJECT_FIRST_ENV, name: QUEUE_LINE_ENV_NAME, queueLine: true as const });
+
 // ---- live mode: a pk_live_ app end to end ----
 //
 // Every env allows loopback partner origins only for pk_test_ keys (apps/api origins.ts, the vault's parentAllowed),

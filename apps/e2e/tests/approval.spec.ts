@@ -1,7 +1,7 @@
 // Signing through the approval popup (docs/batch-b-spec.md "Approval flow"): the launcher only opens the popup, the
 // popup renders what it decoded itself, Approve is guarded against window-timing tricks, and the vault signs only an
 // answer from its own popup whose digest matches the whole request.
-import { type Page } from '@playwright/test';
+import { type BrowserContext, type Page } from '@playwright/test';
 import { approvalDigest, from0xHex } from '@hana-id/core';
 import { verifyStellarSignature } from '@hana-id/core/signers/stellar';
 import { AUTH_ORIGIN, LIVE_AUTH_ORIGIN, LIVE_PARTNER_ORIGIN, LIVE_VAULT_ORIGIN, SITE_B_ORIGIN, VAULT_ORIGIN } from '../src/stack.ts';
@@ -9,9 +9,12 @@ import {
   type App,
   VAULT_FRAME,
   approve,
+  vaultFrame,
   KEEP_OPEN_MS,
   clickClosing,
+  clickAction,
   clickLauncher,
+  clickMayClose,
   closeOf,
   errorCode,
   errorOf,
@@ -417,4 +420,174 @@ test('the approval popup is on authOrigin and was opened by the vault', async ({
   expect(new URL(popup.url()).pathname).toBe('/approve');
   await reject(popup);
   expect(await errorCode(page, 'sig')).toBe(4001);
+});
+
+// A request that ends while its window shows it. Its 5 min passing (the partner gets 4001) closes the window, and an
+// answer with the partner page gone closes it too: the window never says "Approved" for an answer that went nowhere.
+test.describe('a request that ends while its window shows it', () => {
+  /** Every heading each /approve window draws, reported through its console (an init script). */
+  async function recordHeadings(context: BrowserContext): Promise<string[]> {
+    const seen: string[] = [];
+    context.on('console', (m) => {
+      const t = m.text();
+      if (t.startsWith('hana-e2e-approve-h1:')) seen.push(t.slice('hana-e2e-approve-h1:'.length));
+    });
+    await context.addInitScript(
+      ([auth]) => {
+        if (location.origin !== auth || location.pathname !== '/approve') return;
+        new MutationObserver((records) => {
+          for (const r of records)
+            for (const n of r.addedNodes) {
+              if (!(n instanceof Element)) continue;
+              for (const h of [...(n.matches('h1') ? [n] : []), ...n.querySelectorAll('h1')]) console.log(`hana-e2e-approve-h1:${h.textContent ?? ''}`);
+            }
+        }).observe(document, { subtree: true, childList: true });
+      },
+      [AUTH_ORIGIN] as const,
+    );
+    return seen;
+  }
+
+  for (const [name, action, args] of [
+    ['an EVM message', 'personalSign', ['hello']],
+    ['a Stellar transaction', 'stellarSignTx', []],
+  ] as const) {
+    test(`${name} reaching its 5 min on show: 4001, and the window closes without saying "Approved"`, async ({ page, context }) => {
+      const headings = await recordHeadings(context);
+      await page.clock.install();
+      await loggedIn(page);
+      await runAction(page, 'x', action, ...args);
+      const popup = await clickLauncher(page, 'Review in Journear Passport');
+      await expect(popup.getByRole('button', { name: 'Approve', exact: true })).toBeVisible();
+      const closed = closeOf(popup);
+      closed.catch(() => undefined);
+      // 5 minutes pass on every window's clock (the vault's included).
+      await page.clock.fastForward(5 * 60_000 + 1_000);
+      expect((await errorOf(page, 'x')).code).toBe(4001);
+      await closed;
+      expect(headings).not.toContain('Approved');
+      expect(await peek(page, 'x')).toMatchObject({ state: 'error', code: 4001 });
+    });
+  }
+
+  /** Saves the window as it is now, at the desktop popup's size, a desktop page and 320 px wide (HANA_SHOTS_DIR). */
+  async function shots(popup: Page, name: string, browserName: string): Promise<void> {
+    const dir = process.env.HANA_SHOTS_DIR;
+    if (!dir) return;
+    for (const [label, size] of [
+      ['desktop-popup-420', { width: 420, height: 680 }],
+      ['desktop-1280', { width: 1280, height: 720 }],
+      ['mobile-320', { width: 320, height: 640 }],
+    ] as const) {
+      await popup.setViewportSize(size);
+      await popup.screenshot({ path: `${dir}/${browserName}-${name}-${label}.png` });
+    }
+  }
+
+  /** Approve, as `approve` presses it, but its press may close the window. */
+  async function pressApprove(popup: Page): Promise<void> {
+    const button = popup.getByRole('button', { name: 'Approve', exact: true });
+    await expect(button).toBeVisible();
+    await popup.waitForTimeout(1_100);
+    await popup.mouse.move(5, 5);
+    await popup.mouse.move(40, 40, { steps: 3 });
+    await expect(button).toBeEnabled();
+    await clickMayClose(popup, 'button.primary');
+  }
+
+  for (const opened of ['the launcher', 'the partner’s click'] as const) {
+    test(`the partner page closed, then Approve (window opened from ${opened}): "Not approved", never "Approved" (D1054)`, async ({ page, context, browserName }) => {
+      const headings = await recordHeadings(context);
+      await loggedIn(page);
+      let popup: Page;
+      if (opened === 'the launcher') {
+        await runAction(page, 'x', 'personalSign', 'hello');
+        popup = await clickLauncher(page, 'Review in Journear Passport');
+      } else {
+        const popupP = page.waitForEvent('popup');
+        await clickAction(page, 'x', 'personalSign', 'hello');
+        popup = await popupP;
+      }
+      await expect(popup.getByRole('button', { name: 'Approve', exact: true })).toBeVisible();
+      await page.close();
+      expect(popup.isClosed()).toBe(false);
+      await pressApprove(popup);
+      await expect(popup.getByRole('heading', { name: 'Not approved', exact: true })).toBeVisible();
+      await expect(popup.getByText('This request took too long. Nothing was sent or approved.', { exact: true })).toBeVisible();
+      if (opened === 'the launcher') await shots(popup, 'not-approved-partner-closed', browserName);
+      expect(headings).not.toContain('Approved');
+      // It closes itself after its countdown, as after any answer.
+      await closeOf(popup, KEEP_OPEN_MS + 5_000);
+    });
+  }
+
+  test('a late vault timer (the clock jumped past 5 min, no timer fired), then Approve: 4001, "Not approved", never "Approved" even for an instant (D1054)', async ({ page, context, browserName }) => {
+    const headings = await recordHeadings(context);
+    await page.clock.install();
+    await loggedIn(page);
+    await runAction(page, 'x', 'personalSign', 'hello');
+    const popup = await clickLauncher(page, 'Review in Journear Passport');
+    await expect(popup.getByRole('button', { name: 'Approve', exact: true })).toBeVisible();
+    // Every window's Date moves on 5 min; no timer fires (the vault's 5-minute timer runs late).
+    await page.clock.setSystemTime((await page.evaluate(() => Date.now())) + 5 * 60_000 + 1_000);
+    await pressApprove(popup);
+    await expect(popup.getByRole('heading', { name: 'Not approved', exact: true })).toBeVisible();
+    expect((await errorOf(page, 'x')).code).toBe(4001);
+    await shots(popup, 'not-approved-late', browserName);
+    expect(headings).not.toContain('Approved');
+  });
+
+  test('the vault silent past 3 s (its results held, as in a suspended tab), then it signs: "Still checking. See {App}.", then "Approved"; never "Nothing was sent" (D1055)', async ({ page, context, browserName }) => {
+    // Firefox refuses a cross-origin window as a synthetic MessageEvent's source, so the held result can't be let
+    // through there; the behaviour is the page's own (unit and joined tests), the hold is only this harness's.
+    test.skip(browserName === 'firefox', 'a synthetic MessageEvent cannot carry a cross-origin source in Firefox');
+    const headings = await recordHeadings(context);
+    // Test-only: the vault frame holds the approval window's results until the test lets them through.
+    await context.addInitScript(
+      ([vaultOrigin]) => {
+        if (location.origin !== vaultOrigin) return;
+        const held: MessageEvent[] = [];
+        let holding = true;
+        window.addEventListener(
+          'message',
+          (e) => {
+            const t = (e.data as { t?: unknown } | null)?.t;
+            if (holding && (t === 'hana:approve-result' || t === 'hana:consent-result') && e.isTrusted) {
+              e.stopImmediatePropagation();
+              held.push(e);
+            }
+          },
+          true,
+        );
+        (window as any).__e2eRelease = () => {
+          holding = false;
+          for (const e of held.splice(0)) window.dispatchEvent(new MessageEvent('message', { data: e.data, origin: e.origin, source: e.source }));
+        };
+      },
+      [VAULT_ORIGIN] as const,
+    );
+    await loggedIn(page);
+    await runAction(page, 'x', 'personalSign', 'hello');
+    const popup = await clickLauncher(page, 'Review in Journear Passport');
+    await approve(popup);
+    await expect(popup.getByRole('heading', { name: 'Still checking', exact: true })).toBeVisible({ timeout: 10_000 });
+    await expect(popup.getByText('See E2E Partner.', { exact: true })).toBeVisible();
+    expect(await peek(page, 'x')).toMatchObject({ state: 'pending' });
+    await shots(popup, 'still-checking', browserName);
+    await vaultFrame(page).evaluate(() => (window as any).__e2eRelease());
+    await expect(popup.getByRole('heading', { name: 'Approved', exact: true })).toBeVisible();
+    await okValue(page, 'x');
+    expect(headings).not.toContain('Not approved');
+  });
+
+  test('Approve with the vault there: "Approved" once the vault confirms it (D1054)', async ({ page, context }) => {
+    const headings = await recordHeadings(context);
+    await loggedIn(page);
+    await runAction(page, 'x', 'personalSign', 'hello');
+    const popup = await clickLauncher(page, 'Review in Journear Passport');
+    await approve(popup);
+    await expect(popup.getByRole('heading', { name: 'Approved', exact: true })).toBeVisible();
+    await okValue(page, 'x');
+    expect(headings).not.toContain('Not approved');
+  });
 });

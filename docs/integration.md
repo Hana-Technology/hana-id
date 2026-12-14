@@ -1449,7 +1449,11 @@ the amount in your app, so describe amounts in your own page too. **Reject** and
 The popup stays open for 15 s after an answer, so a follow-up request (`restoreFootprint`, a
 re-sign, a trustline) appears there without another click. Meanwhile it says "Approved" or "Rejected" and counts down,
 with a Close now button. Each follow-up still needs its own Approve. Reject, closing the
-popup, or 5 min without an answer gives `4001`.
+popup, or 5 min without an answer gives `4001`; after those 5 min the popup closes by itself. The popup says
+"Approved" only once Journear Passport has taken the approval; an approval that came too late, or after your page was
+closed or navigated away, says "Not approved" (and your app gets `4001` if it is still there to get it). If your page
+is slow to answer (for example a phone has paused its tab), the popup says "Still checking" and points the user to
+your app, where the real result arrives.
 
 **Call the SDK directly in your click handler**. Every signing method (`hana.stellar.sign*`, the Stellar
 Wallets Kit module, `personal_sign`, `eth_signTypedData_v4`, `eth_signTransaction`, `eth_sendTransaction`,

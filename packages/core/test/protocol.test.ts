@@ -387,6 +387,8 @@ const VALID_WINDOW: Record<WindowMessageType, Record<string, unknown>> = {
   'hana:approve-result': { v: 1, t: 'hana:approve-result', id: newRequestId(), approved: true, digest: new Uint8Array(32) },
   'hana:approve-bye': { v: 1, t: 'hana:approve-bye' },
   'hana:approve-close': { v: 1, t: 'hana:approve-close' },
+  'hana:approve-confirms': { v: 1, t: 'hana:approve-confirms' },
+  'hana:approve-answered': { v: 1, t: 'hana:approve-answered', id: newRequestId(), outcome: 'approved' },
   'hana:approve-wait': { v: 1, t: 'hana:approve-wait', state: 'loading' },
   'hana:approve-waiting': { v: 1, t: 'hana:approve-waiting' },
   'hana:export-hello': { v: 1, t: 'hana:export-hello' },
@@ -930,6 +932,28 @@ describe('vault BroadcastChannel', () => {
     expect(parseVaultBroadcast({ v: 1, t: 'links', shareId: new Uint8Array(16) })).toBeNull();
     expect(parseVaultBroadcast({ v: 2, t: 'links' })).toBeNull();
     expect(parseVaultBroadcast({ t: 'links' })).toBeNull();
+  });
+});
+
+describe('hana:approve-answered and hana:approve-confirms (D1054)', () => {
+  const id = newRequestId();
+  it.each(['approved', 'rejected'])('accepts outcome %s', (outcome) => {
+    expect(parseWindowMessage({ v: 1, t: 'hana:approve-answered', id, outcome }, ['hana:approve-answered'])).not.toBeNull();
+  });
+  it.each([
+    [{ v: 1, t: 'hana:approve-answered', id }],
+    [{ v: 1, t: 'hana:approve-answered', id, outcome: 'cancelled' }],
+    [{ v: 1, t: 'hana:approve-answered', id, outcome: true }],
+    [{ v: 1, t: 'hana:approve-answered', id: 'x', outcome: 'approved' }],
+    [{ v: 1, t: 'hana:approve-answered', id, outcome: 'approved', extra: 1 }],
+    [{ v: 1, t: 'hana:approve-confirms', id }],
+  ])('refuses %j', (m) => {
+    expect(parseWindowMessage(m, ['hana:approve-answered', 'hana:approve-confirms'])).toBeNull();
+  });
+  it('a receiver that does not list them (an older page) drops them', () => {
+    const older = ['hana:approve-request', 'hana:consent-request', 'hana:approve-close', 'hana:approve-wait', 'hana:email-revoked'] as const;
+    expect(parseWindowMessage({ v: 1, t: 'hana:approve-answered', id, outcome: 'approved' }, older)).toBeNull();
+    expect(parseWindowMessage({ v: 1, t: 'hana:approve-confirms' }, older)).toBeNull();
   });
 });
 

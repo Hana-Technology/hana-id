@@ -29,6 +29,13 @@ Governance fields (`docs/governance-spec.md`, `docs/operations.md` "Governance")
   no committed manifest but sandbox-dev's sets it. Without it, `deploy-contract` blocks on any full-access key on the
   signer, and a new env's signer is created with the `--creation-plan` batch.
 
+Deploy field (`docs/operations.md` "Simpler deploy", D1051):
+
+- `deployConfirmations` (optional, `one` or `two`): how many confirmations `pnpm deploy:all <env>` asks for. `one`
+  covers the database changes and the Worker deploy together; `two` asks before the database changes and again before
+  the Workers. Absent: `one` on testnet, `two` on any other network; the schema refuses `one` off testnet.
+  sandbox-dev doesn't set it.
+
 Values containing `UNSET` are placeholders: `deploy-contract` skips the step that needs them (with a warning) until
 they are filled in.
 

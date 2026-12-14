@@ -143,3 +143,4 @@
     login with several accounts.
   - Address impact: **none.** Nothing here changes a path, a key, the derivation or a contract.
 
+Superseded by: D1051: on testnet envs `pnpm deploy:all <env>` asks one confirmation, a code bound to the plan it showed, for the database changes and the Workers together (the Tech Lead, 2026-12-14); production envs keep the two (`deployConfirmations`), and `deploy:env` now makes and pushes the deploy tag (was: D989's rejection of one command for migrations and the deploy, two typed confirmations, the tag's commands printed only)

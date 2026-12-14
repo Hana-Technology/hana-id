@@ -200,6 +200,45 @@ describe('token_first in an app without email login (google-record, D269)', () =
   });
 });
 
+describe('sign-in first on a returning browser (D1057), an app without email login: the same vault, slot 1 after the ID token', () => {
+  /** The swapped order as the callback relays it: the ID token with `access: 'follow'` first, slot 1 only later. */
+  async function swappedReply(t: Tab) {
+    const pending = t.request('hana_login');
+    const run = await popupHello(t);
+    const login = pendingLogin(t);
+    const token = await tokenFirstAnswer(t, run, { slot1: null });
+    const reply = await pending;
+    const writeSlot1 = async (p: RelayPayload) => {
+      const { id } = followSlot(run.params.followKey as Uint8Array, 1);
+      t.browser.backend.writeRelayRaw(id, await encryptRelayPayload(run.params.relayKey as Uint8Array, id, p));
+    };
+    return { reply, run, token, writeSlot1, recorded: () => login?.recorded ?? null };
+  }
+
+  it('the sign-in answers before slot 1 is written; the access token written after it is recorded in the background', async () => {
+    const b = new Browser();
+    const t = await tab(b);
+    const { reply, token, writeSlot1, recorded } = await swappedReply(t);
+    expect(reply.error).toBeUndefined();
+    expect(b.backend.recordCalls).toEqual([]);
+    await writeSlot1({ accessToken: ACCESS });
+    await t.waitUntil(() => b.backend.recordCalls.length === 1, 'google-record');
+    expect(b.backend.recordCalls[0]).toMatchObject({ accessToken: ACCESS, googleIdToken: token });
+    await recorded();
+  });
+
+  it('slot 1 saying “not given” (the silent email request needed the user): nothing recorded, the sign-in untouched', async () => {
+    const b = new Browser();
+    const t = await tab(b);
+    const { reply, writeSlot1, recorded } = await swappedReply(t);
+    expect(reply.error).toBeUndefined();
+    await writeSlot1({ error: 'access_denied' });
+    await recorded();
+    expect(b.backend.recordCalls).toEqual([]);
+    expect(b.backend.matchCalls).toEqual([]);
+  });
+});
+
 describe('token_first in an app with email login (google-match, no explainer)', () => {
   it('reads the access token from slot 1 and runs google-match; never google-record', async () => {
     const b = new Browser();

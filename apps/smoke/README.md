@@ -152,7 +152,7 @@ Login stages, in order:
 | `emailVerify` | `/login/email` | email login only: the issuer's `verify` round trip and encrypting the token, until the relay POST is sent |
 | `emailRelay` | vault | email login only, instead of `google`: what is left of hello → token, the relay's network legs (the page's POST upstream, the vault's read downstream) and any gap between the measured parts |
 | `google` | vault | Google login only: what is left of hello → token: the user at Google and Google's pages, **plus the relay's network legs** no single clock sees (the callback's CORS preflight and POST upstream, the vault's read response downstream, ≈ 1.5 API round trips) |
-| `firstLoad` | `/login/callback` | only when the sign-in asks Google twice (the access token first, D270): the load that brought Google's first answer, from its navigation's start to the page's script running (Google's redirect hops, the page's fetch, the script's load); carried to the next load in the sign-in's stored entry (D994) |
+| `firstLoad` | `/login/callback` | only when the sign-in asks Google for the access token first (token_first, D270; never in a returning browser's sign-in-first order, D1057, built and switched off): the load that brought Google's first answer, from its navigation's start to the page's script running (Google's redirect hops, the page's fetch, the script's load); carried to the next load in the sign-in's stored entry (D994) |
 | `firstPrep` | `/login/callback` | the same load: from the script running until the next request's entry is stored (Google's tokeninfo and the write to follow-up slot 1) |
 | `callbackRedirect` | `/login/callback` | Google's redirect hops before the callback page was fetched (its navigation `fetchStart`); when the sign-in asked Google twice, this is the second, silent request's whole trip |
 | `callbackFetch` | `/login/callback` | DNS, TLS, the auth page Worker and the HTML (`fetchStart` → `responseEnd`) |
@@ -293,7 +293,9 @@ on 2026-11-04**, every leg for a Gmail, a Workspace and an outside-address accou
 scope spike"): it checks, on real Google, how the login popup can get an access token for the `email` scope while the
 ID token that goes on chain stays openid-only (D25). Leg E is the flow decided in D270, `'token_first'`, which the
 popup runs since that run (`GOOGLE_EMAIL_FLOW = 'token_first'` in `packages/web/src/auth/google.ts`;
-`'second_request'` is the fallback). Re-run it after any change to the Google requests and for a new Google project.
+`'second_request'` is the fallback). Leg B is also the order a returning browser signs in with under D1057 (sign-in
+first, email permission second; built, switched off): legs B, C and D are re-run before that switch goes on
+(`docs/operations.md` "Sign-in first, email permission second"). Re-run it after any change to the Google requests and for a new Google project.
 Same callback and redirect-URI rule as `spike.html`; no Hana API, no chain.
 
 ### Running it

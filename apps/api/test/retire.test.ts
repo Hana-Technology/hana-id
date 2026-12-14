@@ -38,6 +38,7 @@ import {
   tellIssuer,
   toRemovalBody,
 } from '../src/retire.ts';
+import { CANCEL_COUNTS, DISPUTED_COUNTS, REMOVAL_ALARM_OBJECT, REMOVAL_BURST_KIND, REQUEST_COUNTS } from '../src/removal-alarm.ts';
 import { linkChangeNonce } from '../src/session-crypto.ts';
 import { precheckSessionUse } from '../src/session-use.ts';
 import { clearViewCaches, getConfig } from '../src/views.ts';
@@ -1174,5 +1175,115 @@ describe('a session the contract cut off (v7): get_session null while session_ke
     expect(r.status).toBe(404);
     expect(await json(r)).toMatchObject({ code: 'unknown_session', sessionKeyInUse: true });
     expect(near.sent).toEqual([]);
+  });
+});
+
+// D1060: the env-wide burst alarm (src/removal-alarm.ts; its levels and windows are test/removal-alarm.test.ts's). Here:
+// what the routes count. Deltas of the env-wide object, read before and after (other cases in this file count too).
+describe('the removal burst alarm: what the routes count (D1060)', () => {
+  const counts = async (): Promise<{ requests: number; cancels: number; disputed: number }> => {
+    const c = await limiter(env, REMOVAL_ALARM_OBJECT).count([...REQUEST_COUNTS, ...CANCEL_COUNTS, ...DISPUTED_COUNTS], Date.now());
+    return { requests: c['requests:hour']!, cancels: c['cancels:hour']!, disputed: c['disputed:day']! };
+  };
+  const delta = async (f: () => Promise<unknown>): Promise<{ requests: number; cancels: number; disputed: number }> => {
+    const a = await counts();
+    await f();
+    const b = await counts();
+    return { requests: b.requests - a.requests, cancels: b.cancels - a.cancels, disputed: b.disputed - a.disputed };
+  };
+  const homeReady = (): void => {
+    const scopeView = near.views.get_scope!;
+    near.views.get_scope = (a) => {
+      const v = scopeView(a) as Json | null;
+      return v && a.scope_id === scope ? { ...v, allow_shared: true } : v;
+    };
+    near.exit = [['email', HOME_EMAIL_AUDIENCE]];
+    fresh();
+  };
+
+  it('a relayed request counts once, by either route; a refusal before the relay, a relay the contract refused and one never sent count nothing', async () => {
+    expect(await delta(async () => expect((await send(LINK_RETIRE_ENDPOINT, 'google')).status).toBe(200))).toEqual({ requests: 1, cancels: 0, disputed: 0 });
+    passkey = es256Passkey();
+    wallet();
+    expect(await delta(async () => expect((await send(LINK_RETIRE_ENDPOINT, 'passkey')).status).toBe(200))).toEqual({ requests: 1, cancels: 0, disputed: 0 });
+    // Refused before the relay: a nonce for another epoch.
+    passkey = es256Passkey();
+    wallet();
+    expect(await delta(async () => expect((await send(LINK_RETIRE_ENDPOINT, 'google', { epoch: epoch + 1, body: undefined })).status).toBe(422))).toEqual({ requests: 0, cancels: 0, disputed: 0 });
+    // Refused by the contract.
+    near.contract.retire_root = () => {
+      throw new Error('A removal is already waiting');
+    };
+    expect(await delta(async () => expect((await send(LINK_RETIRE_ENDPOINT, 'google')).status).toBe(422))).toEqual({ requests: 0, cancels: 0, disputed: 0 });
+    // Never sent (no relayer key).
+    near.contract.retire_root = () => Date.now() + WEEK;
+    passkey = es256Passkey();
+    wallet();
+    expect(await delta(async () => expect((await send(LINK_RETIRE_ENDPOINT, 'google', { env: { ...onEnv(), RELAYER_KEYS: '' } })).status).toBe(503))).toEqual({ requests: 0, cancels: 0, disputed: 0 });
+    // Home's request counts too.
+    homeReady();
+    passkey = es256Passkey();
+    wallet();
+    const salt = newSalt();
+    const body = { jwt: await proofOf('google', { salt, aud: SHARED }), epoch, salt, scopeId: scope };
+    expect(await delta(async () => expect((await homeSend(body, { path: HOME_LINK_RETIRE_ENDPOINT, as: 'google' })).status).toBe(200))).toEqual({ requests: 1, cancels: 0, disputed: 0 });
+  });
+
+  it('a cancel by the sign-in that asked is a cancel; by another (the passkey, or another backup) a disputed cancel too; Home’s cancel counts the same', async () => {
+    retirement = waiting('google');
+    fresh();
+    expect(await delta(async () => expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, 'google')).status).toBe(200))).toEqual({ requests: 0, cancels: 1, disputed: 0 });
+    expect(await delta(async () => expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, 'passkey')).status).toBe(200))).toEqual({ requests: 0, cancels: 1, disputed: 1 });
+    expect(await delta(async () => expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, 'email')).status).toBe(200))).toEqual({ requests: 0, cancels: 1, disputed: 1 });
+    // Asked by the passkey itself: its own cancel is not disputed, a backup's is.
+    retirement = waiting('passkey');
+    fresh();
+    expect(await delta(async () => expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, 'passkey')).status).toBe(200))).toEqual({ requests: 0, cancels: 1, disputed: 0 });
+    expect(await delta(async () => expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, 'google')).status).toBe(200))).toEqual({ requests: 0, cancels: 1, disputed: 1 });
+    // Home's cancel (the passkey's own proof) of a removal a backup asked: disputed.
+    retirement = waiting('email');
+    fresh();
+    const salt = newSalt();
+    const body = { jwt: await proofOf('passkey', { salt, action: CANCEL_RETIRE_ROOT_ACTION }), epoch, salt, scopeId: scope };
+    expect(await delta(async () => expect((await homeSend(body)).status).toBe(200))).toEqual({ requests: 0, cancels: 1, disputed: 1 });
+    // A cancel the contract refused counts nothing.
+    near.contract.cancel_retire_root = () => {
+      throw new Error('No removal is waiting');
+    };
+    expect(await delta(async () => expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, 'passkey')).status).toBe(422))).toEqual({ requests: 0, cancels: 0, disputed: 0 });
+  });
+
+  it('with passkeys off, or a contract before v7, nothing counts', async () => {
+    retirement = waiting('google');
+    fresh();
+    expect(
+      await delta(async () => {
+        expect((await send(LINK_RETIRE_ENDPOINT, 'google', { env: emailEnv() })).status).toBe(404);
+        expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, 'passkey', { env: emailEnv() })).status).toBe(404);
+      }),
+    ).toEqual({ requests: 0, cancels: 0, disputed: 0 });
+    v7 = false;
+    fresh();
+    expect(await delta(async () => expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, 'passkey')).status).toBe(404))).toEqual({ requests: 0, cancels: 0, disputed: 0 });
+  });
+
+  it('a request that reaches a level writes one security event with counts only, once; the answer is the same either way', async () => {
+    // A level the file's other cases never set (no week level on testnet), reached by the next request.
+    const levels = JSON.stringify({ requests: { warn: { hour: 1_000_000 }, alarm: { week: (await limiter(env, REMOVAL_ALARM_OBJECT).count([...REQUEST_COUNTS], Date.now()))['requests:week']! + 1 } }, disputedCancels: { warn: 1_000, alarm: 1_001 } });
+    const before = (await env.DB.prepare('SELECT COUNT(*) AS n FROM security_events WHERE kind = ?1').bind(REMOVAL_BURST_KIND).first<{ n: number }>())!.n;
+    const r = await send(LINK_RETIRE_ENDPOINT, 'google', { env: { ...onEnv(), REMOVAL_ALARM: levels } });
+    expect(r.status).toBe(200);
+    expect(await json(r)).toEqual({ result: { effectiveAtMs: expect.any(Number) }, nearTx: expect.any(String), requestId: expect.any(String) });
+    passkey = es256Passkey();
+    wallet();
+    expect((await send(LINK_RETIRE_ENDPOINT, 'google', { env: { ...onEnv(), REMOVAL_ALARM: levels } })).status).toBe(200);
+    const { results } = await env.DB.prepare('SELECT org_id, app_id, scope_id, detail_json FROM security_events WHERE kind = ?1 ORDER BY detected_at').bind(REMOVAL_BURST_KIND).all<Json>();
+    expect(results).toHaveLength(before + 1);
+    const row = results.at(-1)!;
+    expect([row.org_id, row.app_id, row.scope_id]).toEqual([null, null, null]);
+    const detail = JSON.parse(row.detail_json as string) as Json;
+    expect(detail).toMatchObject({ counter: 'requests', level: 'alarm', window: 'week', source: 'api_relay' });
+    const text = row.detail_json as string;
+    for (const secret of [scope, passkey.sub, G, E, rootIk(), ikOf('google'), app.id]) expect(text).not.toContain(secret);
   });
 });

@@ -10711,10 +10711,35 @@ could not be read or did not agree).
 
 **Support.** `corepack pnpm --filter @hana-id/scripts run admin <env> passkey:removal:show --scope <scope id> --key
 <the passkey's key id>` prints what both NEAR providers say of a passkey's removal. Read only. The key id is the 64
-hex characters in the wallet's path. Playbook: `passkey-removal-disputed`.
+hex characters in the wallet's path. Playbooks: `passkey-removal-disputed`, and `passkey-removal-burst` for many at once.
 
 **Erasing a person** (`uid:erase`) also deletes their rows of `email_identity_keys` for the scope, where the table
 exists. `removal_notices` holds identity keys only (public on chain) and is left.
+
+### The removal burst alarm (D1060; hot-DB migration 0049)
+
+`security.md` "Removing a passkey: the burst alarm"; playbook `passkey-removal-burst`. The API counts, across the env,
+the removal requests and cancels it relayed (a cancel by another sign-in than the one that asked is a disputed one)
+and writes one `passkey_removal_burst` security event per counter, level and window when a count reaches a level.
+The admin feed emails it to the security alias (testnet: email only, no page). It refuses nothing and never pauses:
+a pause also stops every cancel, so a pause stays the council's call (the playbook). Inert while passkeys are off.
+
+- **Levels** come from the manifest's `removalAlarm` (`envs/README.md`; sandbox-dev sets testnet's: requests warn at
+  10 an hour, alarm at 30 an hour or 100 a day; disputed cancels 3 and 10 a day), written by the API's `gen` as the
+  var `REMOVAL_ALARM` (always, resolved with the network's defaults). A value the API can't read is the strict
+  mainnet block, never off. To change one: a reviewed PR to `envs/<env>.json`, then `gen` and deploy the API; not
+  during an open incident.
+- **Migration 0049** (`apps/api/migrations/0049_removal_burst_alarm.sql`) rebuilds `security_events` with the new
+  kind (every row and both indexes kept, the copy checked before the drop). Apply it before the API of this build:
+  its `deploy` requires the file (`--require-migrations DB:0049_removal_burst_alarm.sql`), and `deploy:migrate <env>`
+  lists it. Take `ledger-check`'s snapshot before and compare after, as for 0041. Without it the API's write of the
+  event fails the kind's CHECK (logged `passkey_removal_alarm` `event_write_failed`) and nothing is emailed.
+- **Watching it.** API Worker logs: `passkey_removal_burst` (warn or error level, `code` such as
+  `requests_alarm_hour`, `windowStart`) for each event written; `passkey_removal_alarm` with `code`
+  `limiter_unavailable`, `event_write_failed` or `mark_failed` when the count or its event could not be written (the
+  next count past the level tries again).
+- **What it can't see:** removals sent straight to the contract. The contract counter that sees them (layout v8, read
+  by the watchdog) is planned for the next contract upgrade that happens anyway (D1060, `mainnet-readiness.md` 4.34).
 
 ## Restoring a D1 database (Time Travel)
 

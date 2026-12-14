@@ -216,6 +216,39 @@ export class RateLimiter extends DurableObject<Env> {
   }
 
   /**
+   * D1060 (the passkey removal burst alarm): counts one in the current window of each of `counters` (never refuses),
+   * and names each of `levels` whose counter now holds at least its `at` and whose alert is not yet marked in that
+   * window (`markAlerted` with `{name, windowMs, soft: true}`: the same `alerted:<name>@<start>` marker `hit` uses).
+   * A level reads the counter itself, so a level set or changed mid-window judges the whole window's count. `counts`:
+   * the counters' new counts and the current counts of `read` (read only), by name.
+   */
+  tally(counters: Pick<Limit, 'name' | 'windowMs'>[], levels: { name: string; windowMs: number; counter: string; at: number }[], read: Pick<Limit, 'name' | 'windowMs'>[] = [], caller?: number): { counts: Record<string, number>; reached: string[] } {
+    const kv = this.ctx.storage.kv;
+    const now = this.clock(caller);
+    const key = (l: Pick<Limit, 'name' | 'windowMs'>): string => `${l.name}@${Math.floor(now / l.windowMs) * l.windowMs}`;
+    const counts: Record<string, number> = {};
+    for (const l of counters) {
+      const n = (kv.get<number>(key(l)) ?? 0) + 1;
+      kv.put(key(l), n);
+      counts[l.name] = n;
+    }
+    for (const l of read) if (!Object.hasOwn(counts, l.name)) counts[l.name] = kv.get<number>(key(l)) ?? 0;
+    this.prune(counters.map((l) => ({ ...l, max: 0 })), now);
+    const reached = levels.filter((v) => (counts[v.counter] ?? 0) >= v.at && kv.get<number>(`alerted:${key(v)}`) === undefined).map((v) => v.name);
+    return { counts, reached };
+  }
+
+  /**
+   * D1060: what has been counted in the window of each of `limits` that is current at `caller`'s time (0 when none),
+   * by name. Reads only: never counts, refuses or prunes.
+   */
+  count(limits: Pick<Limit, 'name' | 'windowMs'>[], caller?: number): Record<string, number> {
+    const kv = this.ctx.storage.kv;
+    const now = this.clock(caller);
+    return Object.fromEntries(limits.map((l) => [l.name, kv.get<number>(`${l.name}@${Math.floor(now / l.windowMs) * l.windowMs}`) ?? 0]));
+  }
+
+  /**
    * Notes that the alert of each named soft window of `limits` at `now` was written: `hit` stops naming it in that window
    * (D925). Old markers of these limits are deleted here (a marker lives two windows), so they don't pile up.
    */

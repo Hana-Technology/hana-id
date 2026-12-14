@@ -43,6 +43,9 @@
 // After a `retire_root` that succeeded the email issuer is told (`tellIssuer`), and it mails the wallet's other email
 // sign-ins. The API holds no address and sends none: the issuer reads the account from the chain itself.
 //
+// After every relay that succeeded, request or cancel, the env-wide burst alarm counts it (removal-alarm.ts, D1060):
+// a cancel by a different sign-in than the one that asked is a disputed one. Counting only, never a refusal.
+//
 // Address impact: none. No path or key derivation is touched.
 //
 // SECURITY: nothing here logs or returns a token, a proof, a `sub`, an identity key or a path. `(provider, sub)` comes
@@ -69,6 +72,7 @@ import { relayOnPasskey } from './passkey/relay.ts';
 import { passkeyLinksOn, passkeyRequestKey, verifyPasskeyLogin } from './passkey/verify.ts';
 import type { RelayResult } from './relayer-key.ts';
 import { relay } from './relayer-pool.ts';
+import { countRemoval } from './removal-alarm.ts';
 import { identityKey, linkChangeNonce } from './session-crypto.ts';
 import { beginUsage, finishUsageOnThrow } from './usage/event.ts';
 import { MAX_BODY, isToken } from './validate.ts';
@@ -478,6 +482,11 @@ async function removal(request: Request, env: Env, ctx: Ctx, exec: ExecutionCont
     await limited.undo();
   }
   if (!result.ok) return relayFailure(ctx, env, result, panicKey);
+
+  // D1060: the env-wide burst alarm counts every request and cancel relayed here, a cancel by another sign-in than the
+  // one that asked as disputed too (removal-alarm.ts). Counting only, in the background: never a refusal.
+  const disputed = action === CANCEL_RETIRE_ROOT_ACTION && !!account.retirement && account.retirement.requestedBy.toLowerCase() !== actorIk.toLowerCase();
+  await inBackground(exec, () => countRemoval(env, { action: action === RETIRE_ROOT_ACTION ? 'request' : 'cancel', disputed, requestId, endpoint: ctx.endpoint }, now));
 
   // As every link change: the account's vault shares end in every app of the scope, so its devices sign in again
   // (and meet the waiting removal, or its end, before the wallet opens).

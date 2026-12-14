@@ -3054,6 +3054,12 @@ window / vault page ── POST /v1/link/retire {jwt, epoch, salt} ──▶ API
 
 - The gate that keeps it all off is one read: `get_config().retire_delay_ms`, which only a v7 contract has, behind
   the `PASSKEYS` switch at the API.
+- The burst alarm (D1060, `removal-alarm.ts`): after each relay that succeeded, the API counts it in one env-wide
+  RateLimiter object (`removal-alarm`: requests by hour, day and week, cancels by hour and day, disputed cancels by
+  day; its `tally` method counts and names the levels reached), and writes a `passkey_removal_burst` security event
+  (migration 0049) per counter, level and window; the admin feed emails it to the security alias. Levels from the var
+  `REMOVAL_ALARM` (manifest `removalAlarm`, `@hana-id/env/removal-alarm`). Alert only. Phase 2 (a contract counter
+  read by the watchdog, layout v8) is planned, not built.
 - The API and the issuer already had one binding, issuer to API (`IssuerRpc`, read only). This adds the other
   direction, API to the issuer's default entrypoint, for the one notice request. It is generated only with
   `gen --issuer-binding` (`operations.md`).

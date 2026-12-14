@@ -289,6 +289,27 @@ describe('security_events', () => {
     expect(await env.HOT_DB.prepare('SELECT notified_at FROM security_events WHERE id = ?1').bind(id).first('notified_at')).not.toBeNull();
   });
 
+  it('D1060: a passkey removal burst (an env-wide count, no org) is emailed to the security alias alone, once, with its counts and words', async () => {
+    await drain(env);
+    const id = `se_${uid()}`;
+    const detail = { counter: 'requests', level: 'alarm', window: 'hour', windowStart: 1_900_000_000_000, windowMs: 3_600_000, threshold: 30, source: 'api_relay', requests: { hour: 30, day: 41, week: 41 }, cancels: { hour: 2, day: 3 }, disputedCancels: { day: 1 } };
+    await env.HOT_DB.prepare("INSERT INTO security_events (id, detected_at, kind, detail_json) VALUES (?1, ?2, 'passkey_removal_burst', ?3)").bind(id, Date.now(), JSON.stringify(detail)).run();
+    const fake = new FakeEmail();
+    await feedSecurityEvents(env, fake, big());
+    const mine = fake.about(id);
+    expect(mine.map((m) => m.to)).toEqual([ALIAS]);
+    expect(mine[0]!.text).toContain('passkey_removal_burst');
+    // The text carries the kind and its counts; the designed part carries the kind's title (D704).
+    expect(mine[0]!.text).toContain('"level":"alarm"');
+    expect(mine[0]!.text).toContain('"requests":{"hour":30,"day":41,"week":41}');
+    expect(mine[0]!.html).toContain('Passkeys: many passkey removals asked');
+    expect(mine[0]!.subject).toContain('passkey_removal_burst');
+    expect(await env.HOT_DB.prepare('SELECT notified_at FROM security_events WHERE id = ?1').bind(id).first('notified_at')).not.toBeNull();
+    const again = new FakeEmail();
+    await feedSecurityEvents(env, again, big());
+    expect(again.about(id)).toEqual([]);
+  });
+
   it('a passkey address refusal that was not counted goes to the alias only; a counted passkey mismatch goes to the org’s contacts too', async () => {
     await drain(env);
     const app = await seedHotApp();

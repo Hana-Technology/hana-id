@@ -61,6 +61,8 @@ export const SECURITY_EVENT_PLAYBOOKS: Readonly<Record<string, string>> = Object
   // D982, the alerts piece (migration 0041).
   fingerprint_record_unverified: 'fingerprint-record-unverified',
   fingerprint_write_volume: 'fingerprint-write-volume',
+  // D1060: the passkey removal burst alarm (migration 0049).
+  passkey_removal_burst: 'passkey-removal-burst',
 });
 
 export function withWords(e: SecurityEvent): SecurityEvent & { title: string; playbook: { id: string; title: string } | null } {

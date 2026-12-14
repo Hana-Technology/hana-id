@@ -2322,6 +2322,46 @@ do not:
   log line of the flows for them.
 - **Address impact: none.** No path or key derivation is read or changed.
 
+### Removing a passkey: the burst alarm (D1060; built, unreachable in every env)
+
+One taken-over backup asking is the owner's to fight (the notices, the wait, the cancel). Many at once is ours to
+notice. Phase 1 (`apps/api/src/removal-alarm.ts`, migration 0049) counts what the API relays; phase 2, for mainnet,
+is a contract counter.
+
+- **What it counts.** Across the whole env, every removal request (`retire_root`) and every cancel
+  (`cancel_retire_root`) the API relayed, by any of the four routes, counted after a relay that succeeded: a refusal
+  before the relay, a contract refusal and a relay never sent count nothing. A cancel is **disputed** when the
+  sign-in that cancels (its identity key) is not the one that asked (`retirement.requestedBy` on chain when the API
+  checked it): an honest removal is almost never cancelled by another sign-in, and the attacker can't hold the
+  victims' cancels back, so its levels are low. Plain cancels are counted and shown, with no level of their own (a
+  cancel is the owner defending).
+- **Levels, per env in the manifest** (`removalAlarm`; `envs/README.md`). Testnet: requests warn at 10 an hour,
+  alarm at 30 an hour or 100 a day; disputed cancels 3 and 10 a day. Mainnet: requests warn at 5 an hour or 20 a day,
+  alarm at 20 an hour, 50 a day or 150 a week; disputed cancels 2 and 5. Provisional until real traffic exists. A
+  value the API can't read is the mainnet block, never off.
+- **What it does.** A count reaching a level writes one `passkey_removal_burst` security event for that counter,
+  level and window (fixed UTC windows: the clock hour, the UTC day, the limiter's 7-day week; the event's id is the
+  window's, and the limiter marks it written, so it is one row however many requests pass the level, and a failed
+  write is retried by the next count). The admin feed emails it to the security alias only (no org: the count is the
+  environment's), with the kind's title and its counts; the admin's Security & monitoring view links the playbook
+  `passkey-removal-burst`. On testnet that email is the whole delivery, not a page. A burst split by a window's edge
+  is seen in two windows, which is why the hour levels sit well under the day levels.
+- **Never a refusal and never a pause.** It refuses nothing (a cancel must never be something anyone can fill), and
+  it never pauses the contract: a pause also stops every `cancel_retire_root`, so it would take away the owners'
+  defence, and after the unpause each waiting removal waits at least the link wait again. A pause is the council's
+  call (the playbook says when). A limiter or database failure is a log line; the route's answer is the same.
+- **Counts only.** The event and its log line (`passkey_removal_burst`) hold counts, levels and window times: never
+  an app, a wallet, a root, a `sub`, an identity key, an address or a path. Which app the requests came through is in
+  the existing `passkey_removals_high` log line.
+- **What it can't see.** A removal sent straight to the contract (a Google token for the right client and nonce, or
+  the passkey's own proof, with the sender's own gas). The person this alarm is for, someone using many stolen
+  backups, is the one most able to skip the API: phase 1 is a testnet answer. **Planned for mainnet** (D1060): a
+  contract counter (`removal_stats` totals and a `get_removal_stats` view, layout v8) read by the watchdog with its
+  two-RPC cross-check, added in the next contract upgrade that happens anyway, never in an upgrade of its own
+  (`mainnet-readiness.md` 4.34).
+- **Inert while passkeys are off.** The routes don't exist, so nothing counts.
+- **Address impact: none.**
+
 ### Passkey proofs at the API (D972; `POST /v1/login`, `apps/api/src/passkey/`, migration 0039; on sandbox-dev since 2026-12-08, switched off)
 
 The API checks a passkey proof before it relays it, so the relayer does not pay for a proof the contract would

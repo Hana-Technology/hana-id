@@ -248,6 +248,8 @@ describe('the offer', () => {
     const lies: [string, (v: Record<string, unknown>) => unknown][] = [
       ['a member hidden', (v) => ({ ...v, members: (v.members as { provider: string }[]).filter((m) => m.provider !== 'google') })],
       ['a member redated', (v) => ({ ...v, members: (v.members as Record<string, unknown>[]).map((m) => ({ ...m, effective_at_ms: 1 })) })],
+      // The same member key under another label: the waiting Google backup shown as an active email sign-in.
+      ['a member relabelled', (v) => ({ ...v, members: (v.members as Record<string, unknown>[]).map((m) => (m.provider === 'google' ? { ...m, provider: 'email', active: true } : m)) })],
     ];
     for (const [what, lie] of lies) {
       const { done } = await signedIn({

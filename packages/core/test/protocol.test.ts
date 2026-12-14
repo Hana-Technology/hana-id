@@ -937,12 +937,13 @@ describe('vault BroadcastChannel', () => {
 
 describe('hana:approve-answered and hana:approve-confirms (D1054)', () => {
   const id = newRequestId();
-  it.each(['approved', 'rejected'])('accepts outcome %s', (outcome) => {
+  it.each(['approved', 'rejected', 'not_recorded'])('accepts outcome %s (D1064: not_recorded)', (outcome) => {
     expect(parseWindowMessage({ v: 1, t: 'hana:approve-answered', id, outcome }, ['hana:approve-answered'])).not.toBeNull();
   });
   it.each([
     [{ v: 1, t: 'hana:approve-answered', id }],
     [{ v: 1, t: 'hana:approve-answered', id, outcome: 'cancelled' }],
+    [{ v: 1, t: 'hana:approve-answered', id, outcome: 'not_saved' }],
     [{ v: 1, t: 'hana:approve-answered', id, outcome: true }],
     [{ v: 1, t: 'hana:approve-answered', id: 'x', outcome: 'approved' }],
     [{ v: 1, t: 'hana:approve-answered', id, outcome: 'approved', extra: 1 }],

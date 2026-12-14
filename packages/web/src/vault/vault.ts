@@ -129,7 +129,7 @@ import { type ConsentProof, VaultApi } from './api.ts';
 import { SHARE_LAUNCHER_HELLO_MS, type ConsentSigner, type SheetOutcome, ShareSheet, consentProof } from './email-share.ts';
 import { type CachedIdentity, cacheUsable, copyProofs, demoEventBody, makeWalletProofs, mintBody, tokenIatMs } from './identity.ts';
 import { nearRecordedIn, nearRefusedIn, reportWallets, signWalletRecords } from './wallet-record.ts';
-import { type ApprovalOutcome, Approvals, type WindowLabelSet } from './approvals.ts';
+import { Approvals, type ConsentOutcome, type WindowLabelSet } from './approvals.ts';
 import { NEAR_CODE_FRESH_MS, PARTNER_LABELS_FRESH_MS, PARTNER_LABELS_WAIT_MS, type VerifiedLabel, agreedCodeHash, nearLabelAccounts, verifyDeliveredLabels, windowLabelTexts } from './partner-labels.ts';
 import { autoApproveStatus, consentActive, consentEnd, newConsent, withUsage } from './auto-approve.ts';
 import { type Persistence, type PolicyInForce, type RawSign, type VaultConfig, parentAllowed, policyInForce } from './config.ts';
@@ -584,6 +584,13 @@ function wakeUnanswered(): VaultError {
  * The 4900 a request of session `s` gets once `s` has ended: with `data.reason: 'signed_out'` when it ended because its
  * share was revoked (D695), so the page can tell a sign-out from a lost vault. wagmi, viem and ethers see the same 4900.
  */
+/** D1064: a consent register given up after CONSENT_REGISTER_TIMEOUT_MS; `late` is true if the call succeeded after all. */
+class ConsentRegisterTimeout extends Error {
+  constructor(readonly late: Promise<boolean>) {
+    super('timeout');
+  }
+}
+
 function sessionEnded(s: Session | null | undefined, message?: string): VaultError {
   if (s?.signedOut) return new VaultError(ErrorCode.disconnected, message ?? 'This session was signed out', { reason: 'signed_out' satisfies DisconnectReason });
   return disconnected(message);
@@ -628,6 +635,14 @@ export const CONSENT_NOT_VISIBLE_RETRIES = 3;
 /** The bounds of that wait, whatever `Retry-After` says. */
 export const CONSENT_RETRY_MIN_MS = 1_000;
 export const CONSENT_RETRY_MAX_MS = 5_000;
+/**
+ * D1064: one consent register call is given up after this long (its fetch aborted), so an API that never answers can't
+ * hold the consent screen's Allow, or the per-app lock, for ever. Its outcome is then unknown: the consent is revoked,
+ * never stored, and the window says "Not allowed".
+ */
+export const CONSENT_REGISTER_TIMEOUT_MS = 15_000;
+/** D1064: the revoke sent for such a consent is given up after this long (logged; nothing was stored either way). */
+export const CONSENT_REVOKE_TIMEOUT_MS = 15_000;
 /** After a register fails, a covered request doesn't offer the consent screen again for this long. */
 export const CONSENT_ASK_AGAIN_MS = 60_000;
 /** A touch slides the server idle limit at most this often, and only after an approved signature. */
@@ -5211,7 +5226,7 @@ export class Vault {
       try {
         const at = this.clock.now();
         const sent = this.perfNow();
-        await this.serverConsentCall(who, payload, (proof) => this.api!.registerConsent({ ...proof, consentId: Array.from(id), policyId: Array.from(policyBytes), expiresAtMs }));
+        await this.serverConsentCall(who, payload, (proof) => this.registerWithin({ ...proof, consentId: Array.from(id), policyId: Array.from(policyBytes), expiresAtMs }));
         this.consentRead = { id: consentId, status: 'active', at, sent };
         return;
       } catch (e) {
@@ -5223,6 +5238,47 @@ export class Vault {
     }
   }
 
+  /**
+   * D1064: one register call, given up after CONSENT_REGISTER_TIMEOUT_MS (its fetch aborted). One that times out rejects
+   * with ConsentRegisterTimeout, whose `late` settles when the call itself does: true if it succeeded after all.
+   */
+  private registerWithin(body: Parameters<VaultApi['registerConsent']>[0]): Promise<unknown> {
+    const ctl = new AbortController();
+    const call = this.api!.registerConsent(body, ctl.signal);
+    let timer: unknown = null;
+    const deadline = new Promise<never>((_, reject) => {
+      timer = this.timers.setTimeout(() => {
+        ctl.abort();
+        reject(new ConsentRegisterTimeout(call.then(() => true, () => false)));
+      }, CONSENT_REGISTER_TIMEOUT_MS);
+    });
+    return Promise.race([call, deadline]).finally(() => this.timers.clearTimeout(timer));
+  }
+
+  /**
+   * D1064: a register that timed out may have been recorded all the same: the consent is revoked now, and again if the
+   * call still succeeds (a revoke that got there first found nothing to stop). It was never stored, so nothing here
+   * uses it whatever the API answers; a revoke that fails is logged.
+   */
+  private revokeUnconfirmedConsent(who: ConsentHolder, id: string, late: Promise<boolean>): void {
+    this.revokeLogged(who, id);
+    void late.then((succeeded) => {
+      if (succeeded) this.revokeLogged(who, id);
+    });
+  }
+
+  /** D1064: tells the API the consent `id` is stopped, given up after CONSENT_REVOKE_TIMEOUT_MS; a failure is logged. */
+  private revokeLogged(who: ConsentHolder, id: string): void {
+    const api = this.api;
+    if (!api) return;
+    const consentId = fromHex(id);
+    void this.serverConsentCall(who, consentRevokePayload(consentId), (proof) => this.withTimeout(CONSENT_REVOKE_TIMEOUT_MS, (signal) => api.revokeConsent({ ...proof, consentId: Array.from(consentId) }, signal))).catch((e: unknown) => {
+      // Nothing to stop: the register never got there.
+      if (e instanceof ApiError && e.code === 'unknown_consent') return;
+      console.warn('[Journear Passport vault] An automatic-approvals consent whose save timed out could not be stopped on the server. It was never turned on here.');
+    });
+  }
+
   /** Best effort: tells the API the consent `id` is stopped. Only ever for a consent this device holds. */
   private sendConsentRevoke(who: ConsentHolder, id: string): void {
     const api = this.api;
@@ -5231,11 +5287,25 @@ export class Vault {
     void this.serverConsentCall(who, consentRevokePayload(consentId), (proof) => api.revokeConsent({ ...proof, consentId: Array.from(consentId) })).catch(() => undefined);
   }
 
-  /** The consent screen; on Allow, records the consent with the API and only then stores it. Fails closed. */
+  /**
+   * The consent screen; on Allow, records the consent with the API and only then stores it. Fails closed. D1064: the
+   * window is told "Allowed" only after both, and "Not allowed" when either failed (or the register timed out).
+   */
   private async askConsent(s: Session, policy: PolicyInForce): Promise<boolean> {
     // The end the Allow is for, bounded by the session and by the share's absolute end (the API's rule).
     const expiresAtMs = Math.min(consentEnd(policy, this.clock.now(), s.expiresAtMs), s.share?.absExpiresAtMs ?? Number.POSITIVE_INFINITY);
-    const outcome: ApprovalOutcome = await this.approvals!.requestConsent(policy.policy, policy.policyId, expiresAtMs);
+    const answer = await this.approvals!.requestConsent(policy.policy, policy.policyId, expiresAtMs);
+    let saved = false;
+    try {
+      saved = await this.saveConsent(s, policy, answer.outcome, expiresAtMs);
+      return saved;
+    } finally {
+      answer.saved(saved);
+    }
+  }
+
+  /** askConsent after the screen: the answer taken, and for an Allow the consent recorded, then stored. */
+  private async saveConsent(s: Session, policy: PolicyInForce, outcome: ConsentOutcome['outcome'], expiresAtMs: number): Promise<boolean> {
     if (outcome === 'cancelled' || this.live() !== s) throw sessionEnded(s);
     if (outcome !== 'approved') {
       this.declinedPolicyId = policy.policyId;
@@ -5249,6 +5319,8 @@ export class Vault {
     try {
       await this.registerConsent(s, policy, consentId, expiresAtMs);
     } catch (e) {
+      // D1064: no answer in time, so maybe recorded after all: stopped, to be safe (it is never stored).
+      if (e instanceof ConsentRegisterTimeout) this.revokeUnconfirmedConsent({ keyPair: s.keyPair, sessionPk: s.sessionPk, share: s.share }, consentId, e.late);
       if (this.live() !== s) throw sessionEnded(s);
       if (e instanceof ApiError && e.status === 410 && (s.share || e.details.reason !== 'unknown_share')) {
         // The session is over on the server: end it here as a touch's 410 does, rather than offer a screen that can't work.

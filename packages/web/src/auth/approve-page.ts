@@ -6,7 +6,9 @@
 // left, with Close now (D471). D1054: it says "Approved" / "Allowed" only on the vault's word (hana:approve-answered
 // `approved`, from a vault that said it gives one, hana:approve-confirms); otherwise (the request ended, the partner
 // page or the vault verifiably gone) "Not approved" (NOT_APPROVED_TEXT); D1055: a vault merely silent past
-// ANSWER_WAIT_MS gets "Still checking" (STILL_CHECKING_TEXT) and the wait goes on. An older vault, which
+// ANSWER_WAIT_MS gets "Still checking" (STILL_CHECKING_TEXT) and the wait goes on. D1064: the vault gives its word on
+// an Allow only once the consent is saved; `not_recorded` (it couldn't be) gets "Not allowed" (NOT_ALLOWED_TEXT,
+// the lines a Don't allow shows). An older vault, which
 // never says so, gets the answered screen as before. The vault closes the window (hana:approve-close) when a request
 // on show reaches its 5 min with nothing after it.
 //
@@ -130,6 +132,11 @@ export const STILL_CHECKING_TEXT = Object.freeze({ heading: 'Still checking', li
  * D1055: never for a vault that is merely silent). The same for every request and the consent screen.
  */
 export const NOT_APPROVED_TEXT = Object.freeze({ heading: 'Not approved', line: 'This request took too long. Nothing was sent or approved.' });
+/**
+ * What the consent screen says when automatic approvals were not turned on: after Don't allow, and (D1064) after an
+ * Allow the vault could not save (hana:approve-answered `not_recorded`).
+ */
+export const NOT_ALLOWED_TEXT = Object.freeze({ heading: 'Not allowed', line: 'Automatic approvals weren’t turned on.' });
 /** A partner-opened popup that no request reaches within this long says bye and closes (vault approvals.ts LATE_CLOSE_MS). */
 export const ADOPT_TIMEOUT_MS = 8_000;
 /** A partner-opened popup stays blank this long before it says it is loading, so an instant close barely shows. */
@@ -1205,13 +1212,13 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
 
   function answeredView(c: Current, accepted: boolean, countdown: HTMLElement): HTMLElement {
     const consent = c.kind === 'consent';
-    const heading = accepted ? (consent ? 'Allowed' : 'Approved') : consent ? 'Not allowed' : 'Rejected';
+    const heading = accepted ? (consent ? 'Allowed' : 'Approved') : consent ? NOT_ALLOWED_TEXT.heading : 'Rejected';
     // D1007 piece 1: an approved request tells the person to go back (it was "You can go back to {App}.", which left
     // some people waiting in this window); a consent keeps its line.
     const back = consent ? ANSWERED_BACK.consent : ANSWERED_BACK.request;
     const lines = accepted
       ? [d.h('p', {}, back[0], appWords(d, c.msg.appName, APP_IN_LINE), back[1]), d.h('p', { class: 'muted' }, 'If it needs another approval, it’ll appear here.')]
-      : [d.h('p', {}, consent ? 'Automatic approvals weren’t turned on.' : 'Nothing was sent or approved.')];
+      : [d.h('p', {}, consent ? NOT_ALLOWED_TEXT.line : 'Nothing was sent or approved.')];
     const closeNow = closeNowButton();
     // The result is the live region; the countdown stays outside it, so it isn't announced every second.
     return d.h(
@@ -1292,7 +1299,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   }
 
   /** D1054: the vault's word on the answer awaited; other ids are not this window's. */
-  function onAnswered(id: string, outcome: 'approved' | 'rejected'): void {
+  function onAnswered(id: string, outcome: 'approved' | 'rejected' | 'not_recorded'): void {
     const late = notApprovedFor;
     if (late && late.msg.id === id && outcome === 'approved') {
       notApprovedFor = null;
@@ -1303,6 +1310,8 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     if (!a || a.c.msg.id !== id) return;
     endAwaiting();
     if (outcome === 'approved') showAnswered(a.c, true);
+    // D1064: an Allow the vault couldn't save: nothing was turned on, said as a Don't allow says it.
+    else if (outcome === 'not_recorded' && a.c.kind === 'consent') showAnswered(a.c, false);
     else showNotApproved();
   }
 

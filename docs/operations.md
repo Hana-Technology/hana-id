@@ -3284,6 +3284,30 @@ after seeing the builder's screenshots (it doesn't wait for piece 6).
 To switch it off: remove the key (or set it to `false`; the block needs at least one key) and deploy again; the window
 is then byte for byte as before.
 
+## The line for queued requests (D1056; built, switched off in every env)
+
+Simpler approvals piece 7 (`architecture.md` "The line for queued requests"): a request window with more waiting says
+"{n} more after this." in its "who is asking" box, each request after the first starts with "New request.", and the
+screen between two requests says "Loading the request…". The switch is the manifest's `approvalWindow.queueLine`,
+which no manifest has: nothing to deploy for it until an env switches it on. Who turns it on: the Tech Lead, for
+sandbox-dev at the first deploy after seeing the built screenshots. It doesn't need piece 6, and it is independent of
+`rejectMainOnRed`.
+
+### Switching it on for a testnet env (not done yet; decided by the Tech Lead)
+
+1. Add `"queueLine": true` to the env's `approvalWindow` block in `envs/<env>.json` (create the block if it isn't
+   there: `"approvalWindow": { "queueLine": true }`; `envs/README.md` "approvalWindow"). `pnpm --filter @hana-id/env
+   test` and `pnpm --filter @hana-id/web gen` refuse anything but a boolean.
+2. Deploy the env's page Workers as usual (`pnpm deploy:env <env> --dry-run`, then without): only the auth pages
+   change (rebuilt with `queueLine`); no Worker var, CSP, API, vault or SDK change.
+3. Check, in Chromium, Firefox and WebKit each, from a test app that sends three signing requests at once (the e2e
+   partner page's three `ethSignTx`, or the demo): the first window says "Request 1 of 3" and "2 more after this.";
+   after Approve the next says "New request. 1 more after this."; the third says "New request."; the last answer
+   shows "Go back to {App}." as before. A lone request shows no line.
+
+To switch it off: remove the key (or set it to `false`; remove the block if it was the only key) and deploy again; the
+window is then byte for byte as before.
+
 ## Instant sign-in: switching on early addresses (D982; live on sandbox-dev since 2026-12-09)
 
 On sandbox-dev the environment's switch and the "Sodax Demo" app's `earlyAddresses` were switched on on 2026-12-09

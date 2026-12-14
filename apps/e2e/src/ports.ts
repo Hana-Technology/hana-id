@@ -79,6 +79,12 @@ export function portsFrom(base: number) {
      */
     signinFirstAuth: base + 26,
     /**
+     * The auth pages of the queue-line env (QUEUE_LINE_ENV, D1056): the reject-first env with `queueLine` on too, so
+     * the line for queued requests is tested with the red form in the real flow; served behind E2E_ENV's auth origin
+     * like the reject-first pages (tests/approvals-queue-line.spec.ts routes that origin here).
+     */
+    queueLineAuth: base + 27,
+    /**
      * The auth pages of the shorter automatic-approvals window's env (SIMPLER_CONSENT_ENV, D1058): E2E_ENV's own pages
      * built with `simplerConsent` on, served behind E2E_ENV's auth origin like the reject-first pages; a spec's browser
      * context routes that origin here (tests/consent-fold.spec.ts), and every other spec keeps the switch off.

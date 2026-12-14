@@ -2556,8 +2556,10 @@ older page holding a passkey wallet's session. The contract decides who is in th
 
 Known limits, open while the switch is off (D1045's open points):
 
-- An automatic link into a passkey wallet at sign-in stays refused; a waiting backup of a passkey wallet has no
-  "Cancel this link" in the sign-in window (its words are not chosen).
+- An automatic link into a passkey wallet at sign-in stays refused (never, D1059; piece 3 refuses it at the issuer
+  and the API too); a waiting backup of a passkey wallet has no "Cancel this link" of its own yet (D1059 piece 2
+  for email; Google's a separate decision). The owner's Cancel and Remove from the passkey's sign-in are built (D1059
+  piece 1, below).
 - Passport Home's export refuses a passkey wallet's backup.
 - **The wallet directory ties the backup to the passkey wallet (accepted, D1047).** A backup's sign-in writes the
   wallet's user, the backup's row and the passkey as the root row (its `sub` in clear), and its answer carries the
@@ -2583,7 +2585,7 @@ check its own sign-in before trusting it, and never to show a wallet one RPC pro
 | The device signs only challenges the page built: Home's sign-in from `hana-home`, the Home key's nonce and the Home sign-in's end; the derive's from `hana-home` and the session nonce of the key it then signs with; Keep from `passkey:<scope>` and the `cancel-retire-root` nonce (root = actor = the passkey, the epoch read, a fresh 32-byte salt). WebAuthn is called in the click, before any wait on the network | `homePasskeyProof`, `homeSignInClaims`, `home-export.ts` `passkeyBegin`, `home-passkey-keep.ts`; `home-passkey.test.ts` (each challenge, each proof verified by core's verifier), `home-page-passkey.test.ts` (the derive's nonce and the CKD payload's signature), `apps/e2e/tests/passkey-home.spec.ts` |
 | Home checks its sign-in before using it, as the vault checks the window's answer: the record and the passkey domains read on both NEAR providers, which must agree; the env's domain; the auth origin as the browser-signed address; the signature under the recorded key. A doubt is a refusal (W22), never a sign-in. After it, every prompt offers only that passkey (`allowCredentials`) and an answer from another is refused | `checkPasskeyProof`, `readPasskeyOrigins` (`vault/passkey.ts`); `home-passkey.test.ts` "every doubt is unchecked", "after the sign-in" |
 | A wallet is shown as the passkey's only when both providers agree its identity is the passkey's own and opened; a difference, or one provider, fails the list ("Your wallets didn't load"), never "no wallets" and never one provider's answer. A failed read on "Show more" or a search shows the same words with "Try again", and every later read also reads every listed scope still unread, so none stays under "Other apps" for the sign-in. Every sign-in, the same passkey's renewal included, reads the wallets again. A wallet whose removal is in force can't be opened here | `readPasskeyWallets`, `home-page.ts` `passkeyMark`, `readPasskeyScopes`, `rereadPasskeyScopes`; `home-passkey.test.ts`, `home-page-passkey.test.ts` "providers that disagree", "reading the wallets again" |
-| The passkey as the viewer is never told to sign in to the app to remove or cancel a sign-in: the sign-in window offers a passkey sign-in neither (`accountBanners`), so those lines (and "sign out of it first") are left out; a waiting sign-in keeps its warning alone | `pointerFor` (`viewerIsPasskey`); `home-sign-ins.test.ts` "the passkey as the viewer is never sent to the sign-in window" |
+| The passkey as the viewer is told to sign in to the app to remove or cancel a sign-in only because the sign-in window offers it after a passkey sign-in (D1059 piece 1, "A passkey wallet's owner cancels or removes a sign-in from the banner"); Home itself sends nothing | `pointerFor`; `home-sign-ins.test.ts` "D1059: the passkey as the viewer is sent to the sign-in window" |
 | Opening or moving a wallet uses only the passkey's own path, `{scope}#passkey#{sub}#n` (the vault's; no derivation change), only where its identity is own, opened and not removed; through the exit route only | `export-path.ts` (passkey branch), `homeExportRoute`; `home-passkey.test.ts` "exportPath for a passkey", `home-page-passkey.test.ts` "opening the passkey's wallet" |
 | Keep never shows a result on the API's word alone (security review of PR 359, as 6-5's Keep in the vault): after every answer the passkey's identity is read again on both providers. "Removal stopped" (E) and "Nothing to stop" (J) only when no removal is there; "Too late" (L) only when it is in force, with the chain's date; a refusal (M, N, H) only while the row's own removal (same `requested_at_ms`) still waits; another removal, a disagreement or a failed read is "We couldn't check the removal" (O). The proof and the salt are zeroed after the request | `keepOutcome`, `keepChecked`; `home-passkey.test.ts` "Keep this passkey" (every API answer against every chain state) |
 | No name is asked or shown for a passkey: the name row and "What this app gets" are hidden, no name route is called (D1032 point 6) | `home-page.ts`; `home-page-passkey.test.ts` "a passkey has no name on Home" |
@@ -2643,6 +2645,31 @@ follow; the next sign-in shows it. An email backup's code mail for a stop keeps 
 line was chosen for it, `apps/email-issuer/src/mail.ts`). A backup's own request is Home's "Remove this passkey"
 (D1042, D1046). A signed-in browser is not signed out when its contract session is cut off: the vault uses no
 contract session after the sign-in, so the card appears only for a sign-in that is refused as cut off.
+
+### A passkey wallet's owner cancels or removes a sign-in from the banner (D1059 piece 1; `vault/login.ts` `Afterword`, `accountBanners`; `auth/email-page.ts` `promptPasskeyChange`; built, unreachable in every env)
+
+The remedy for an unwanted or stolen backup: the passkey cancels a waiting member or removes an active one from the
+banner after its own sign-in. The risks are a change the owner didn't press, a proof made for one change used for
+another, and a result shown that the chain doesn't hold. The contract decides (`cancel_link`, `unlink_identity`, with
+the epoch and salt); the API checks the proof first (P5-b); the vault checks it before anything is sent
+(`architecture.md` the section of the same name).
+
+| Invariant | Enforced by |
+|---|---|
+| Offered only after a sign-in with this wallet's passkey whose answer was ordinary and checked with its record (never a sign-up's run, never a backup's sign-in), while the account's root is that passkey and its removal not in force, and with room for both notices | `Afterword.banners`, `accountBanners` (passkey argument); `passkey-banner-change.test.ts` "the offer" (in force, sign-up, the channel's room) |
+| The device signs only a challenge the window built itself from this build's signer, the login's scope and the `link_change` nonce of the action its button names, for that credential only (`allowCredentials`), from a click; one press per screen | `promptPasskeyChange`, `linkChangeChallenge`; `email-banner-passkey.test.ts` "Cancel", "Remove" |
+| An answer acts only on the one change it was made for: the vault recomputes each offered action's nonce and accepts the answer under `checkRemovalAnswer` (same credential and `sub` as the sign-in, the env's passkey domain read on both providers, the auth origin, the end time); another action, member, epoch, salt, end time, signer or passkey sends nothing | `Afterword.passkeyChange`; `passkey-banner-change.test.ts` "every doubt sends nothing"; the e2e spec's cross-use test |
+| The API and the contract judge the proof again: `/v1/link/cancel` and `/unlink` take the passkey's ordinary proof for `passkey:<scope>` (P5-b), the contract's `link_change` nonce binds signer, scope, action, root, member, epoch and salt, and every change bumps the epoch | `apps/api/src/links.ts`, `apps/api/test/passkey-links.test.ts`; `links.rs` |
+| A result is shown only where both NEAR providers agree: "done" when the member is gone on both; the API's word alone, a disagreement, a provider down, or a lost answer that did not land is "We couldn't check …", never "done" and never "failed" | `passkeyChange` (`readPasskeyAccount` ×2); `passkey-banner-change.test.ts` "unchecked" |
+| A closed sheet or a device fault sends nothing; the vault is told not to wait | `passkeyChangeStopped`; `email-banner-passkey.test.ts` "a passkey that can't be asked here" |
+| No proof, answer or key is logged or stored; the window's stored change record names only the kind, provider, method and slot | `email-storage.ts` `isBannerAction`; the existing no-log tests |
+
+Known limits, open while the switch is off:
+
+- An unlink signs out every session on the wallet's path, this one too (the contract's rule; the result screen says
+  so). A thief holding the unlocked passkey can remove the owner's backup as the owner can: the passkey is the
+  wallet's root (the spec's model).
+- Only the passkey's own sign-in offers it; a backup's sign-in keeps D875's banners for its own changes.
 
 ### Key export of a passkey's wallet (passkey-spec.md piece 6 "Key export", D1041; `packages/web/src/auth/export-page.ts`, `vault.ts` `exportPasskeySub`; built, unreachable in every env)
 

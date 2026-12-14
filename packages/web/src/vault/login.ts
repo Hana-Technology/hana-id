@@ -82,6 +82,7 @@ import {
   type EmailSignerPolicy,
   type FollowNotice,
   type FollowProve,
+  type PasskeyChangeProve,
   type AccountView,
   type IdentityRef,
   type IdentityView,
@@ -2710,7 +2711,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       this.settleLeave(null);
       if (!this.windowHasLeft) await this.display?.beforeLastWord();
       this.check();
-      this.afterword(who, path, null);
+      // D1059: the banners' Cancel and Remove are proved by this passkey, checked under the record it signed in with.
+      this.afterword(who, path, null, { signIn, credentialId: used.id });
       return {
         earlyWrite: null,
         prk,
@@ -3851,7 +3853,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
    * Step 11 (background): the vault's last word to the popup, `done` with the account's link banners, and a banner's
    * Cancel or Remove when the user picks one. Never fails the login (it already succeeded).
    */
-  private afterword(who: Who, path: string, linked: MadeLink | null): void {
+  private afterword(who: Who, path: string, linked: MadeLink | null, passkey: PasskeyBannerSignIn | null = null): void {
     const follow = this.follow;
     this.follow = null;
     if (!follow) return;
@@ -3866,8 +3868,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     const ctx = this.ctx;
     const emailOn = this.emailOffered;
     const last = backup
-      ? backup.offer.then((o) => (o ? new BackupAfterword(ctx, follow, who, o, backup.credentialId, emailOn).run() : new Afterword(ctx, follow, who, path, linked).run()))
-      : new Afterword(ctx, follow, who, path, linked).run();
+      ? backup.offer.then((o) => (o ? new BackupAfterword(ctx, follow, who, o, backup.credentialId, emailOn).run() : new Afterword(ctx, follow, who, path, linked, passkey).run()))
+      : new Afterword(ctx, follow, who, path, linked, passkey).run();
     void Promise.allSettled([last, this.windowSlotsFilled()]).finally(() => follow.close());
   }
 
@@ -4557,7 +4559,22 @@ interface OfferedAction {
   epoch: number;
   salt: Uint8Array;
   nonce: string;
+  /** D1059: a passkey's proof only, the end time the vault offered (the proof is built from it). */
+  expiresAtMs?: number;
 }
+
+/**
+ * Passkey linking piece 1 (D1059): the passkey sign-in a banner's Cancel or Remove is proved by: the sign-in checked
+ * under its record (`checkRemovalAnswer` checks the change's answer under that record only), and the credential that
+ * answered (for the device's sheet).
+ */
+interface PasskeyBannerSignIn {
+  signIn: PasskeySignIn;
+  credentialId: string;
+}
+
+/** D1059: the notices a passkey's banner change needs: the last word with the offer, and what became of the change. */
+export const PASSKEY_BANNER_NOTICES = 2;
 
 /**
  * Step 11: the link banners of the logged-in wallet (spec "Notices"), from `get_account` on the vault's own RPC: a
@@ -4577,6 +4594,8 @@ class Afterword {
     private readonly who: Who,
     private readonly path: string,
     private readonly linked: MadeLink | null,
+    /** D1059: the wallet's own passkey signed in (a passkey sign-in's banners are proved by that passkey), else null. */
+    private readonly passkey: PasskeyBannerSignIn | null = null,
   ) {}
 
   async run(): Promise<void> {
@@ -4587,7 +4606,13 @@ class Afterword {
       const slot = await this.follow.notice({ t: 'done', banners });
       if (offered.length === 0) return;
       const answer = await this.follow.answer(slot, this.signal.signal).catch(() => null);
-      if (!answer || !isRelayToken(answer) || answer.as !== 'proof') return;
+      if (!answer) return;
+      // D1059: a passkey sign-in's Cancel or Remove is answered with that passkey's ordinary answer, nothing else.
+      if (this.passkey) {
+        if (isRelayPasskey(answer) && answer.backup === undefined && answer.passkey.form === 'ordinary') await this.passkeyChange(answer.passkey, offered);
+        return;
+      }
+      if (!isRelayToken(answer) || answer.as !== 'proof') return;
       const action = await this.match(answer.idToken, offered);
       if (!action) {
         await this.follow.notice({ t: 'stop', code: 'token_invalid' });
@@ -4609,7 +4634,75 @@ class Afterword {
   }
 
   private banners(offered: OfferedAction[]): Promise<LinkBanner[]> {
-    return accountBanners(this.ctx, this.who, this.path, this.linked, offered);
+    const pk = this.passkey;
+    // D1059: offered only to a passkey that signed in with an ordinary proof (its record known), whose removal is not
+    // in force, while the channel has room for the change's outcome.
+    const passkeyOffer =
+      pk && pk.signIn.form === 'ordinary' && pk.signIn.record && pk.signIn.view.retirement?.inForce !== true && this.follow.hasRoom(PASSKEY_BANNER_NOTICES)
+        ? { credentialId: pk.credentialId, expiresAtMs: Math.floor(this.ctx.clock.now()) + PASSKEY_PROOF_TTL_MS }
+        : null;
+    return accountBanners(this.ctx, this.who, this.path, this.linked, offered, passkeyOffer);
+  }
+
+  /**
+   * D1059 (the design's gap 3a, D1037's pattern): the passkey's answer for a banner's Cancel or Remove. The nonce is
+   * recomputed from each offered action (the vault's own offer: the action, the member, the epoch, the salt, the end
+   * time) and the answer checked under the record this sign-in was checked under (`checkRemovalAnswer`: the same
+   * credential, the same `sub`, this env's passkey domain and auth origin); only an action whose nonce it carries is
+   * relayed. Then the account is read again on both NEAR providers: "done" only when both show the member gone (a
+   * lost answer that landed included); anything else is the API's refusal, or `unchecked`. Never on the API's word
+   * alone. An unlink ends every session of the wallet's path, this one too (the contract's rule, D1044's card).
+   */
+  private async passkeyChange(answer: RelayPasskeyAnswer, offered: OfferedAction[]): Promise<void> {
+    const { ctx, follow } = this;
+    const pk = this.passkey as PasskeyBannerSignIn;
+    const scopeId = ctx.config.scopeId;
+    const views = ctx.near.independent(this.signal.signal);
+    // One settings read for every action tried (a failed one is read once more, as a sign-in's).
+    let read: SettingsRead | null = null;
+    const settings = (fresh: boolean): SettingsRead => {
+      if (fresh || !read) read = startSettingsRead(views, scopeId, () => ctx.clock.now());
+      return read;
+    };
+    let action: OfferedAction | null = null;
+    let proof: string | null = null;
+    let refusal = 'token_invalid';
+    for (const a of offered) {
+      if (a.expiresAtMs === undefined) continue;
+      const nonce = base64UrlDecode(a.nonce);
+      const checked = await checkRemovalAnswer(answer, pk.signIn, nonce, { env: ctx.env, scopeId, expiresAtMs: a.expiresAtMs, nowMs: () => ctx.clock.now(), settings }).finally(() => nonce.fill(0));
+      if (checked.ok) {
+        action = a;
+        proof = checked.proof;
+        break;
+      }
+      // Another passkey's answer (the window asks for this one only): "Wrong passkey." (D1041's line).
+      if (checked.code === 'passkey_mismatch') refusal = 'passkey_mismatch';
+    }
+    if (!action || proof === null) {
+      await follow.notice({ t: 'stop', code: refusal });
+      return;
+    }
+    let code: string | null = null;
+    try {
+      await relayLinkChange(ctx, action.kind, { jwt: proof, memberKey: action.memberKey, epoch: action.epoch, salt: Array.from(action.salt) });
+    } catch (e) {
+      code = e instanceof ApiError && /^[a-z_]{1,64}$/u.test(e.code) ? (e.code === 'contract_rejected' ? 'link_refused' : e.code) : 'api_unavailable';
+    }
+    let gone: boolean | null = null;
+    try {
+      const account = await readPasskeyAccount(views, scopeId, pk.signIn.sub);
+      gone = !account || !account.members.some((m) => m.key === action.memberKey);
+    } catch {
+      // Unchecked: one provider, a failed read, or the two disagreeing.
+    }
+    if (gone === true) {
+      ctx.linkRemoved?.(action.provider);
+      await follow.notice({ t: 'done', banners: [] });
+      return;
+    }
+    // Not shown gone on both providers: the API's refusal as it was, or (it said done, or nothing could be read) can't tell.
+    await follow.notice({ t: 'stop', code: code ?? 'unchecked' });
   }
 
   /** The offered action whose `link_change` nonce the proof carries, signed in as this login's identity. */
@@ -4881,7 +4974,7 @@ export async function linkLanded(ctx: Pick<LoginContext, 'near' | 'timers'>, sco
  * each banner the user may act on gets its action (a fresh `link_change` nonce, its salt kept in `offered`); with null
  * (D990's `leave` notice) no banner carries an action and nothing is kept. Throws when the account can't be read.
  */
-async function accountBanners(ctx: LoginContext, who: Who, path: string, linked: MadeLink | null, offered: OfferedAction[] | null): Promise<LinkBanner[]> {
+async function accountBanners(ctx: LoginContext, who: Who, path: string, linked: MadeLink | null, offered: OfferedAction[] | null, passkey: { credentialId: string; expiresAtMs: number } | null = null): Promise<LinkBanner[]> {
   const scopeId = ctx.config.scopeId;
   const [, provider, sub] = path.split('#') as [string, string, string];
   const account = await ctx.near.account(scopeId, provider, sub);
@@ -4906,17 +4999,23 @@ async function accountBanners(ctx: LoginContext, who: Who, path: string, linked:
     if (self && !fresh) continue;
     const banner: LinkBanner = { provider: m.provider, status: m.active ? 'active' : 'pending', effectiveAtMs: m.effectiveAtMs, fresh };
     // Cancel: any active identity of the account; Remove: the root (the member itself would be signing in with it).
-    // A passkey sign-in offers neither yet (piece 6-1): its proof for a link change is a later piece's.
-    const kind = self || who.ref.provider === PASSKEY_PROVIDER ? null : m.active ? (whoIsRoot ? 'unlink' : null) : 'cancel';
+    // A passkey sign-in (D1059): only the wallet's own passkey, with the caller's offer (an ordinary proof, its removal
+    // not in force, room in the channel), and never on an account whose root's removal is in force.
+    const passkeyActs = who.ref.provider === PASSKEY_PROVIDER;
+    const mayAct = !passkeyActs || (passkey !== null && whoIsRoot && account.retirement?.inForce !== true);
+    const kind = self || !mayAct ? null : m.active ? (whoIsRoot ? 'unlink' : null) : 'cancel';
     if (kind && offered && out.length < 4) {
       const salt = randomBytes(32);
       const nonce = linkChangeNonce(ctx.env.signer, scopeId, kind, rootIk, fromHex(m.key), account.epoch, salt);
-      const prove: FollowProve =
-        who.ref.provider === 'google'
-          ? { method: 'google', nonce, loginHint: who.ref.sub }
-          : { method: 'email', purpose: 'link_change', commitment: { scopeId, action: kind, rootIk: identityKeyHex(scopeId, account.root.provider, account.root.sub), memberIk: m.key, epoch: account.epoch, salt: Array.from(salt) } };
+      const rootIkHex = identityKeyHex(scopeId, account.root.provider, account.root.sub);
+      const prove: FollowProve | PasskeyChangeProve =
+        passkeyActs && passkey
+          ? { method: 'passkey', purpose: 'link_change', commitment: { rootIk: rootIkHex, memberIk: m.key, epoch: account.epoch, salt: Array.from(salt) }, expiresAtMs: passkey.expiresAtMs, credentialId: passkey.credentialId }
+          : who.ref.provider === 'google'
+            ? { method: 'google', nonce, loginHint: who.ref.sub }
+            : { method: 'email', purpose: 'link_change', commitment: { scopeId, action: kind, rootIk: rootIkHex, memberIk: m.key, epoch: account.epoch, salt: Array.from(salt) } };
       banner.action = { kind, prove };
-      offered.push({ kind, provider: m.provider, memberKey: m.key, epoch: account.epoch, salt, nonce });
+      offered.push({ kind, provider: m.provider, memberKey: m.key, epoch: account.epoch, salt, nonce, ...(passkeyActs && passkey ? { expiresAtMs: passkey.expiresAtMs } : {}) });
     }
     if (out.length < 4) out.push(banner);
   }

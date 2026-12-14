@@ -1224,8 +1224,8 @@ in a `finally`): `approved` then ("Allowed"), else `not_recorded`, which draws t
 The vault waits at most `CONSENT_REGISTER_TIMEOUT_MS` (15 s) for each register call (not aborted: a late success is
 seen); the consent is then never stored and is revoked to be safe: at once, again after 30 s, 60 s and 120 s
 (`CONSENT_REVOKE_RETRY_MS`) while a revoke fails or finds nothing to stop, and again if the call still succeeds. Each
-revoke is given up after 6 s (`CONSENT_REVOKE_TIMEOUT_MS`, the per-app lock), the retry timers end with the session,
-and a failed revoke is logged. At most 100 requests wait; one the popup couldn't show is refused at once. The SDK fills fees
+revoke is given up after 6 s (`CONSENT_REVOKE_TIMEOUT_MS`, the per-app lock), four tries at most; at the session's end the timers are cleared and each consent not yet stopped gets one last revoke
+(outside the lock, not waited for), and a failed revoke is logged. At most 100 requests wait; one the popup couldn't show is refused at once. The SDK fills fees
 and nonces and broadcasts through the partner's RPC: `eth_sendTransaction` runs one at a time per chain, broadcasts on
 the chain it was filled on, and never fills a nonce below one past its last broadcast.
 

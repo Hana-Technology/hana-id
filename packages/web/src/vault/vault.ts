@@ -434,8 +434,11 @@ interface Session {
   unreported?: { at: number; perf: number; retried: boolean } | null;
   /** The timer of the delayed touch that reports `unreported`. Armed only for a press: nothing re-arms it by itself. */
   touchTimer?: unknown;
-  /** D1064: the timers of the revokes still to be sent for consents whose register timed out; cleared at the session's end. */
-  consentRevokeTimers?: Set<unknown>;
+  /**
+   * D1064: consents whose register timed out and which no revoke has stopped yet, with the timer of the next try (null
+   * while one is out). At the session's end the timers are cleared and each gets one last revoke.
+   */
+  consentRevokes?: Map<string, { who: ConsentHolder; timer: unknown }>;
   /**
    * D971: when a person last pressed something in Journear's own window in this tab for this session (the sign-in, an
    * approval, an Allow), on both clocks; null after an unlock, which proves nobody. Written only at those three
@@ -3396,8 +3399,11 @@ export class Vault {
     this.timers.clearTimeout(s.idleTimer);
     this.timers.clearTimeout(s.touchTimer);
     s.touchTimer = null;
-    for (const t of s.consentRevokeTimers ?? []) this.timers.clearTimeout(t);
-    s.consentRevokeTimers?.clear();
+    for (const [id, p] of s.consentRevokes ?? []) {
+      this.timers.clearTimeout(p.timer);
+      this.lastConsentRevoke(p.who, id);
+    }
+    s.consentRevokes?.clear();
     s.unreported = null;
     s.prk.fill(0);
     this.approvals?.cancelAll('cancelled');
@@ -5211,14 +5217,19 @@ export class Vault {
     await this.withConsent(s, async (c) => (c?.consentId === id ? { value: undefined, write: null } : { value: undefined }));
   }
 
-  /** One signed consent call: `'session'` mode under the share's counter (a stale one retried with `expected`), `'none'` with counter 0. */
-  private serverConsentCall<T>(who: ConsentHolder, payload: Uint8Array, send: (proof: ConsentProof) => Promise<T>): Promise<T> {
-    const proof = async (counter: number): Promise<ConsentProof> => ({
+  /** A consent call's proof at `counter` (`'none'` mode: no shareId, counter 0). */
+  private async consentProof(who: ConsentHolder, payload: Uint8Array, counter: number): Promise<ConsentProof> {
+    return {
       ...(who.share ? { shareId: Array.from(who.share.shareId) } : {}),
       sessionPublicKey: Array.from(who.sessionPk),
       counter,
       signature: Array.from(await signVaultMessage(who.keyPair.privateKey, { signer: this.env.signer, appId: this.config.appId, shareId: who.share?.shareId ?? new Uint8Array(16), counter, payload })),
-    });
+    };
+  }
+
+  /** One signed consent call: `'session'` mode under the share's counter (a stale one retried with `expected`), `'none'` with counter 0. */
+  private serverConsentCall<T>(who: ConsentHolder, payload: Uint8Array, send: (proof: ConsentProof) => Promise<T>): Promise<T> {
+    const proof = (counter: number): Promise<ConsentProof> => this.consentProof(who, payload, counter);
     if (!who.share) return proof(0).then(send);
     return this.nextCounter(who.sessionPk, who.share, async (counter) => send(await proof(counter)));
   }
@@ -5273,24 +5284,59 @@ export class Vault {
    */
   private revokeUnconfirmedConsent(s: Session, id: string, late: Promise<boolean>): void {
     const who: ConsentHolder = { keyPair: s.keyPair, sessionPk: s.sessionPk, share: s.share };
-    this.revokeUntilStopped(s, who, id, 0);
+    if (this.session === s) this.revokeUntilStopped(s, who, id, 0);
+    else this.lastConsentRevoke(who, id);
     void late.then((succeeded) => {
-      if (succeeded && this.session === s) this.revokeUntilStopped(s, who, id, 0);
+      if (!succeeded) return;
+      if (this.session === s) this.revokeUntilStopped(s, who, id, 0);
+      else this.lastConsentRevoke(who, id);
     });
   }
 
-  /** D1064: one revoke for `id`; unless it stopped the consent, the next one after CONSENT_REVOKE_RETRY_MS[attempt]. */
+  /**
+   * D1064: one revoke for `id`; unless it stopped the consent, the next one after CONSENT_REVOKE_RETRY_MS[attempt], and
+   * none after the last of those. A session that ended meanwhile already sent its last one (endSession).
+   */
   private revokeUntilStopped(s: Session, who: ConsentHolder, id: string, attempt: number): void {
+    if (this.session !== s) return;
+    const pending = (s.consentRevokes ??= new Map());
+    const entry = { who, timer: null as unknown };
+    pending.set(id, entry);
     void this.revokeLogged(who, id).then((r) => {
+      if (pending.get(id) !== entry || this.session !== s) return;
       const wait = CONSENT_REVOKE_RETRY_MS[attempt];
-      if (r === 'stopped' || wait === undefined || this.session !== s) return;
-      const timers = (s.consentRevokeTimers ??= new Set());
-      const timer = this.timers.setTimeout(() => {
-        timers.delete(timer);
-        if (this.session === s) this.revokeUntilStopped(s, who, id, attempt + 1);
+      if (r === 'stopped' || wait === undefined) {
+        pending.delete(id);
+        return;
+      }
+      entry.timer = this.timers.setTimeout(() => {
+        if (pending.get(id) === entry) this.revokeUntilStopped(s, who, id, attempt + 1);
       }, wait);
-      timers.add(timer);
     });
+  }
+
+  /**
+   * D1064: the session ended with `id` not yet stopped: one last revoke, best effort and not waited for, outside the
+   * per-app lock (the next counter as this tab last knew it, once more with the API's `expected`), given up after
+   * CONSENT_REVOKE_TIMEOUT_MS.
+   */
+  private lastConsentRevoke(who: ConsentHolder, id: string): void {
+    const api = this.api;
+    if (!api) return;
+    const consentId = fromHex(id);
+    const payload = consentRevokePayload(consentId);
+    const send = async (counter: number) => {
+      const proof = await this.consentProof(who, payload, counter);
+      return this.withTimeout(CONSENT_REVOKE_TIMEOUT_MS, (signal) => api.revokeConsent({ ...proof, consentId: Array.from(consentId) }, signal));
+    };
+    const first = who.share ? who.share.counter + 1 : 0;
+    void send(first)
+      .catch((e: unknown) => {
+        const expected = e instanceof ApiError ? badCounterExpected(e) : null;
+        if (who.share && expected !== null) return send(expected);
+        throw e;
+      })
+      .catch(() => undefined);
   }
 
   /**

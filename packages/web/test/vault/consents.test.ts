@@ -1159,7 +1159,7 @@ describe('D1064: the window says "Allowed" only once the consent is recorded and
     }
   });
 
-  it('the session ends while revokes are still to be retried: their timers are cleared, nothing more is sent', async () => {
+  it('the retries are bounded: a revoke that always fails is sent 4 times in all (at once, then after 30, 60 and 120 s), never more', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
       const s = await session();
@@ -1169,18 +1169,64 @@ describe('D1064: the window says "Allowed" only once the consent is recorded and
       s.t.browser.timers.advance(CONSENT_REGISTER_TIMEOUT_MS);
       await pending;
       await eventually(() => revokes(s) === 1, 'the first revoke');
-      await sleepReal(10);
-      const v = s.t.vault as unknown as { session: { consentRevokeTimers?: Set<unknown> } | null };
-      const sess = v.session!;
-      expect(sess.consentRevokeTimers?.size).toBe(1);
-      await s.t.request('hana_logout');
-      expect(sess.consentRevokeTimers?.size).toBe(0);
-      s.t.browser.timers.advance(10 * 60_000);
+      // Ten minutes, a minute at a time (the session stays: its end would send one last revoke).
+      for (let i = 0; i < 10; i++) {
+        await sleepReal(10);
+        s.t.browser.timers.advance(60_000);
+      }
       await sleepReal(20);
-      expect(revokes(s)).toBe(1);
+      expect(revokes(s)).toBe(1 + CONSENT_REVOKE_RETRY_MS.length);
+      expect(revokes(s)).toBe(4);
+      // Nothing left armed for it.
+      const v = s.t.vault as unknown as { session: { consentRevokes?: Map<string, unknown> } | null };
+      expect(v.session!.consentRevokes?.size ?? 0).toBe(0);
     } finally {
       warn.mockRestore();
     }
+  });
+
+  it('the session ends while a revoke is still to be retried: its timer is cleared and one last revoke is sent at once, then nothing', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const s = await session();
+      holdRegisters(s);
+      s.t.browser.backend.overrides.set('/v1/vault/consents/revoke', () => apiError(503, 'config_unavailable'));
+      const { pending } = await allowHeld(s);
+      s.t.browser.timers.advance(CONSENT_REGISTER_TIMEOUT_MS);
+      await pending;
+      await eventually(() => revokes(s) === 1, 'the first revoke');
+      const v = s.t.vault as unknown as { session: { consentRevokes?: Map<string, { timer: unknown }> } | null };
+      const sess = v.session!;
+      await eventually(() => [...(sess.consentRevokes?.values() ?? [])].some((p) => p.timer !== null), 'a retry is armed');
+      const id = (registerCalls(s)[0]!.body as { consentId: number[] }).consentId;
+      await s.t.request('hana_logout');
+      expect(sess.consentRevokes?.size).toBe(0);
+      await eventually(() => revokes(s) === 2, 'the last revoke');
+      const last = s.t.browser.backend.calls.filter((c) => c.path === '/v1/vault/consents/revoke').at(-1)!;
+      expect((last.body as { consentId: number[] }).consentId).toEqual(id);
+      s.t.browser.timers.advance(10 * 60_000);
+      await sleepReal(20);
+      expect(revokes(s)).toBe(2);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('the register succeeds after the session ended ("none" mode, where the API still takes it): one last revoke is sent for it all the same', async () => {
+    const s = await session(new Browser(), none);
+    const backend = s.t.browser.backend;
+    const hold = holdRegisters(s);
+    backend.overrides.set('/v1/vault/consents/revoke', () => apiError(404, 'unknown_consent'));
+    const { pending } = await allowHeld(s);
+    s.t.browser.timers.advance(CONSENT_REGISTER_TIMEOUT_MS);
+    await pending;
+    await eventually(() => revokes(s) === 1, 'the first revoke');
+    await s.t.request('hana_logout');
+    await eventually(() => revokes(s) === 2, 'the last revoke at the end');
+    backend.overrides.delete('/v1/vault/consents');
+    hold.release();
+    await eventually(() => backend.consents.size === 1, 'the late register was recorded');
+    await eventually(() => revokes(s) === 3, 'one last revoke for the late success');
   });
 
   it('a covered sign request that asks for consent: a failed register tells the window not_recorded; the request still goes to approval (unchanged)', async () => {

@@ -28,13 +28,16 @@
      revoke fails (network, its own timeout, 429, 5xx) or finds nothing to stop (`unknown_consent`: the API may still
      be finishing the register), stopping at the first that stops it; and the same again, from the start, if the
      register call succeeds after all. Each revoke is given up after `CONSENT_REVOKE_TIMEOUT_MS` (6 s: it holds the
-     per-app lock, which signing in every tab waits for; nothing holds the lock between tries), and the retry timers
-     are cleared when the session ends. The consent is never stored, so this vault never auto-signs under it whatever
+     per-app lock, which signing in every tab waits for; nothing holds the lock between tries). No more than those
+     four tries (a test pins it). When the session ends (or goes dormant) the retry timers are cleared and each consent
+     not yet stopped gets one last revoke at once, outside the lock and not waited for; so does a register that
+     succeeds after the session ended. The consent is never stored, so this vault never auto-signs under it whatever
      the API answers (a row the API keeps can only stop auto-signing, and the next Allow's register revokes it); a
      revoke that fails is logged (`console.warn`, no consent id) and changes nothing else: it fails closed. Residual: a
-     row the API keeps after every try (or after the session ended) stays listed as on in Hana Home until its end or
+     row the API keeps after every try stays listed as on in Hana Home until its end or
      the next Allow; it allows nothing. Security review of the branch, 2026-12-14: retries on failure, a reachable
-     late-success revoke, a shorter revoke timeout and the timers cleared at the session's end.
+     late-success revoke, a shorter revoke timeout and the timers cleared at the session's end; re-review: one last revoke at the session's end,
+     the retry bound pinned in a test.
   4. **The app** gets the same refusal as before (`api_unavailable`, `data: {granted: false, reason:
      'consent_not_recorded'}`), now about 15 s after the press at most when the API doesn't answer, instead of never.
   Unchanged: one-off approvals (answered when taken, D1054), Don't allow (answered `rejected` at once), each Allow's

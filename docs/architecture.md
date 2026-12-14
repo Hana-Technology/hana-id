@@ -606,7 +606,14 @@ message.
    same root and epoch), relays `POST /v1/link/cancel` (`cancel_link` by the pending identity itself), and tells the
    popup `link_cancel {outcome}`: `cancelled`, `already_cancelled`, `now_active` (the waiting period ended),
    `not_cancelled` or `unknown` (with a code), each from a read after the attempt. "Keep the link" answers nothing;
-   the wait ends at `AFTERWORD_MS`.
+   the wait ends at `AFTERWORD_MS`. The root may be a Google or email identity, or (D1063, passkey linking piece 2) a
+   passkey, only where `passkeyWalletsOpen` holds (the build's passkey switch and SDK 0.8.0 or later; elsewhere the
+   plain `stop {link_pending}`, as before): the commitment's root is then the passkey's identity key, and the notice
+   says `provider: 'passkey'`, so the window's heading is "A passkey is being linked to this email" (D1059 answer 7),
+   "a passkey" in the body and "that passkey" in the results and in D865's removal after `now_active`. For a
+   passkey root, `cancelled` and `already_cancelled` are said only once both NEAR providers show the email gone from
+   the passkey's account (`memberGone`, read up to `LINK_LANDED_READS` times while the cancel may have landed; security
+   review of PR 394): the API's word, one provider's, a disagreement or a failed read is `unknown` (`unchecked`).
    An active member's own sign-in (D865; no link made by this login, the follow-up channel open): after step 5 and
    before the chain step, the vault takes the `get_identity` view the login's path came from (already confirmed on both
    providers, `effective_at_ms` included; no second read, D962: a view that isn't an active member of the path's owner with `effective_at_ms`
@@ -2187,8 +2194,9 @@ again. The API takes an email proof on that route only when the issuer's Home ro
 app's code flow gives `403 not_home_proof`). A request that reached the relay is one usage event
 `home_link_retire` for Journear's own org. The wallets are read again at every sign-in (a renewal of the same
 passkey too); a failed read on "Show more" or a search offers "Try again", and every later read includes the listed
-scopes still unread. As the viewer, the passkey gets no line sending it to the sign-in window to remove or cancel a
-sign-in (the window offers a passkey sign-in neither); a waiting one keeps its warning alone. The partner `hana_export` window's passkey
+scopes still unread. As the viewer, the passkey gets the same lines as any wallet's viewer sending it to the sign-in
+window to remove or cancel a sign-in (D1059: since piece 1 the window offers them after a passkey sign-in; before it,
+no line). The partner `hana_export` window's passkey
 step is its own ("Key export", D1041). After a failed passkey sign-in Home's other sign-in
 buttons stay on the page, so Home needs no "Use another way".
 
@@ -2863,7 +2871,10 @@ relays the backup's token as any member's.
   The person gets the sign-in that already opens the wallet: A′ the `use_email` screen, B′ "Continue with Google"
   only, with the Tech Lead's line (above, step 3 of email login). No new switch: the rule keys on the chain's root
   kind, which only a passkey env has.
-- **Not built**: a waiting backup's "Cancel this link" for a passkey wallet (D1045's open points).
+- **Not built**: a waiting Google backup's own "Cancel this link" (a separate decision, D1059 answer 11, as for
+  every wallet kind). Built: no automatic link into it (D1061, above), the owner's Cancel or Remove from the
+  passkey's own sign-in (D1059 piece 1, below), and a waiting email backup's own "Cancel this link" (D864's, D1063:
+  the login steps above).
 - **Tests**: `packages/web/test/vault/passkey-backup-signin.test.ts`, `packages/web/test/auth/export-path.test.ts`,
   `export-page.test.ts`, `packages/core/test/links.test.ts`, `apps/api/test/wallet-directory.test.ts`,
   `apps/e2e/tests/passkey-backup-signin.spec.ts`; D1061: `apps/email-issuer/test/passkey-root.test.ts`,
@@ -3063,6 +3074,52 @@ the wrong action or passkey, two backups, the providers disagreeing, the channel
 `checkRemovalAnswer`).
 
 **Address impact: none.** No path, key or derivation input changes; no contract change.
+
+### A passkey wallet's owner cancels or removes a sign-in from the banner (D1059 piece 1; built, unreachable in every env)
+
+The wallet's own sign-in keeps its banners (D259, D875), and a passkey root's now carry the actions: after a sign-in
+with the wallet's passkey, "A Google account will be able to open this wallet from …" has **Cancel this link** and "A
+sign-in method was added: …" has **Remove it**, proved by that passkey. It is the spec's remedy for an unwanted or
+stolen backup ("the owner removes it"), so it comes before every other linking piece (D1059 answer 6).
+
+- **The offer (vault, `vault/login.ts` `Afterword`, `accountBanners`).** Only after a passkey sign-in whose answer
+  was ordinary and carries its record (never the sign-up's own run), while the account, read on both NEAR providers
+  and the same on both (`readPasskeyAccount`), shows the passkey as the root and its removal not in force, and while
+  two more notices fit the follow-up channel
+  (`PASSKEY_BANNER_NOTICES`, `FollowChannel.hasRoom`). One provider, a failed read or a disagreement: the banners
+  from the vault's own RPC with no action (security review of PR 389), so one lying provider can neither hide a
+  member nor relabel or redate one the owner then removes. Each banner's action gets a `PasskeyChangeProve`
+  (`@hana-id/core` `relay.ts`): the root and member identity keys, the account's epoch, a fresh salt, an end time
+  (`PASSKEY_PROOF_TTL_MS`, 10 minutes on) and the passkey's credential id. A removal waiting still allows it (the
+  contract's `unlink_identity` and `cancel_link` take the root's proof until it is in force).
+- **The window (`auth/email-page.ts` `startChange`, `promptPasskeyChange`; `passkey-device.ts`
+  `linkChangeChallenge`).** The passkey step hands the vault's last word to `/login/email`'s follow-up mode, which
+  shows it. Cancel goes straight to the prompt; Remove first shows D881's confirm with "Confirm with your passkey
+  first." (D1039's line) in place of Google's or email's check line, then "Remove it" prompts. The click asks for that
+  credential only (`allowCredentials`), over the ordinary challenge the window builds itself from this build's
+  signer, the login's scope and `linkChangeNonce(…, action, root, member, epoch, salt)` for the action the button
+  names (`cancel` or `unlink`). While the sheet is up: "Cancelling the link" or "Removing …" with "Use your passkey."
+  (W2). A closed sheet shows the banners again with nothing written; a set-up fault, no WebAuthn or an end time too
+  close is "Nothing changed … Try again later." and the vault is told not to wait (`keep`).
+- **The check (vault, `passkeyChange`).** The answer must match one offered action under
+  `checkRemovalAnswer` (D1037's: the same credential and `sub` as the sign-in, the env's passkey domain and the auth
+  origin, the nonce's 32 bytes, the end time); no match sends nothing and stops with `passkey_mismatch` ("Wrong
+  passkey.") or `token_invalid`. Then `POST /v1/link/cancel` or `/v1/link/unlink` with the proof as `jwt` (P5-b,
+  unchanged; the API and the contract judge it again), then both NEAR providers' `get_account`, read as `linkLanded`
+  does (up to `LINK_LANDED_READS` times, `LINK_LANDED_GAP_MS` apart, unless the API refused, so a provider a block
+  behind doesn't turn a success into "We couldn't check"): only a member gone on both is `done` ("Link cancelled", "The … was removed", the partner's `linkChanged` `removed`); the API's word
+  alone, a provider down or a lost answer that did not land is `unchecked` ("We couldn't check …"). A contract
+  refusal is `link_refused`; `sign_in_removed` (the passkey's removal came into force meanwhile) reads as nothing
+  sent. An unlink signs out every session on the path, this one too (the contract's rule; the existing line says so).
+- **Passport Home** gives a passkey viewer the "Sign in to this app the way you signed in here, and choose …" lines
+  (`home-sign-ins.ts` `pointerFor`), as for any wallet.
+- **Tests**: `packages/web/test/vault/passkey-banner-change.test.ts` (the offer, both actions end to end through the
+  fake contract, every doubt and outcome), `packages/web/test/auth/email-banner-passkey.test.ts` (every screen,
+  the challenge per action, one press), `packages/core/test/passkey-banner-change-protocol.test.ts`,
+  `home-sign-ins.test.ts`, `apps/e2e/tests/passkey-banner-change.spec.ts` (Chromium: each answer checked by the
+  vault's own `checkRemovalAnswer`), `passkey-home.spec.ts`.
+
+**Address impact: none.** No path, key or derivation input changes; no contract or API change.
 
 ### Removing a passkey: the API and the email issuer (D1021; built, unreachable in every env)
 

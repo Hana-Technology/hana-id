@@ -14,6 +14,15 @@ export const CHANGE_TEXT = Object.freeze({
   later: (kind: string) => `If you sign in with that ${kind} later, it opens a new, empty wallet of its own. It won’t be added back automatically.`,
   checkGoogle: 'Google will ask you to sign in again to check it’s you.',
   checkEmail: 'We’ll send one more code to your email address to check it’s you.',
+  /**
+   * D1059 (decision 6): the confirm screen's line when the wallet's own passkey proves the change: the Tech Lead's
+   * line for Home's move (D1039 item 11), reused; Google's form has no passkey form.
+   */
+  checkPasskey: 'Confirm with your passkey first.',
+  /** D1059: while the device's sheet is up for a change (W2, D1027; passkey-page.ts `PASSKEY_TEXT.useYours`). */
+  usePasskey: 'Use your passkey.',
+  /** D1059: another passkey than the one that signed in answered (D1041's line, export-page.ts). */
+  wrongPasskey: 'Wrong passkey.',
   removeButton: 'Remove it',
   backButton: 'Go back',
   removingTitle: (kind: string) => `Removing the ${kind}`,

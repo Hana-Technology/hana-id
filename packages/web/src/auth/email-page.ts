@@ -62,7 +62,8 @@
 //   Cancel is a small outlined button on its own line under the sentence, after "Don't recognise it?";
 // - `stop`: why the login ended (a pending link: when it activates).
 // - `link_waiting` (D864): this email sign-in was refused because the email itself waits to join a wallet (someone
-//   linked it to a Google account with one code to this address): the screen says so, with the date the link starts
+//   linked it to a Google account with one code to this address, or, D1063, added it as a passkey wallet's backup):
+//   the screen says so ("a passkey" for the latter, D1059 answer 7), with the date the link starts
 //   working, and offers "Cancel this link" (one more code to the same address, over the vault's `link_change`
 //   commitment for this email only, answered `as: 'proof'`) or "Keep the link" (closes; nothing changes). Then
 //   `link_cancel`: the link was cancelled, was already gone, can't be cancelled any more (the waiting period ended:
@@ -101,6 +102,7 @@ import {
   type BackupProves,
   type FollowProve,
   type LinkBanner,
+  type PasskeyChangeProve,
   type PasskeyProve,
   type RelayCiphertext,
   type RelayPayload,
@@ -139,7 +141,7 @@ import { vaultSignals } from './vault-signal.ts';
 import { BTN, alert, icon } from './ui.ts';
 import { LEAVE_TEXT } from './leave-text.ts';
 import { removalDateText } from '@hana-id/core/removal-text';
-import { type PasskeyCredentials, deviceRefusal, getOptions, linkAccountChallenge, promptTimeout, relayAnswer, webAuthnIn } from './passkey-device.ts';
+import { type PasskeyCredentials, deviceRefusal, getOptions, linkAccountChallenge, linkChangeChallenge, promptTimeout, relayAnswer, webAuthnIn } from './passkey-device.ts';
 import { type PasskeyStep, startPasskeyStep } from './passkey-page.ts';
 import { CHANGE_TEXT, kindName } from './change-text.ts';
 import { REMOVAL_TEXT, removalDate } from './removal-words.ts';
@@ -216,6 +218,8 @@ export type EmailStage =
   | 'member_removed'
   /** D881: a banner's Remove asks first; then what became of a Remove or Cancel. */
   | 'banner_confirm'
+  /** D1059: the device's sheet is up for a banner's Cancel or Remove the wallet's own passkey proves. */
+  | 'banner_passkey'
   | 'link_changed'
   /** Piece 6-4: a passkey wallet's later backup: the offer, the passkey's prompt, and what became of it. */
   | 'backup_offer'
@@ -402,6 +406,9 @@ export { CHANGE_TEXT, kindName } from './change-text.ts';
  * - Anything else (`api_unavailable` for no answer, `link_in_flight`, `relayer_unavailable`, `timeout`, …) may follow a
  *   send: the outcome is unknown.
  * `not_proved` is the window's own: the check didn't finish, so the vault got no proof and changed nothing.
+ * D1059, a passkey's change: `passkey_mismatch` (the vault's: another passkey answered, nothing sent) is `not_you`;
+ * `sign_in_removed` (the API's: the passkey's removal took force, refused before any relay) is `busy`; `unchecked`
+ * (the vault's: the API said done but the two NEAR providers don't both show it) is `unknown`.
  */
 export type ChangeFailure = 'not_you' | 'changed' | 'busy' | 'not_proved' | 'unknown';
 const NOTHING_SENT: ReadonlySet<string> = new Set([
@@ -417,9 +424,10 @@ const NOTHING_SENT: ReadonlySet<string> = new Set([
   'relayer_busy',
   'relayer_unconfigured',
   'method_not_allowed',
+  'sign_in_removed',
 ]);
 export function changeFailure(code: string): ChangeFailure {
-  if (code === 'token_invalid') return 'not_you';
+  if (code === 'token_invalid' || code === 'passkey_mismatch') return 'not_you';
   if (code === 'link_refused') return 'changed';
   if (NOTHING_SENT.has(code)) return 'busy';
   return 'unknown';
@@ -436,6 +444,9 @@ export function memberKindWords(method: string, rootProvider: string): { self: s
   const article = (w: string) => (w === 'email address' ? 'an email address' : w === 'passkey' ? 'a passkey' : 'a Google account');
   return { self, other, otherA: article(other) };
 }
+
+/** The waiting email's screen when the wallet was made with a passkey: the Tech Lead's heading (D1059 answer 7). */
+export const LINK_WAITING_PASSKEY_TITLE = 'A passkey is being linked to this email';
 
 /** D341: the line the screen after a cancel on Google's sign-in screen shows. */
 export const GOOGLE_CANCELLED_TEXT = 'Google sign-in was cancelled.';
@@ -2048,7 +2059,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       // D881: Remove asks first (what it costs); Cancel, the safe side of a link nobody may have meant, doesn't.
       el.addEventListener(
         'click',
-        once(() => (action.kind === 'unlink' ? showRemoveConfirm(change, action.prove, slot, again) : startChange(change, action.prove, slot))),
+        once(() => (action.kind === 'unlink' ? showRemoveConfirm(change, action.prove, slot, again) : startChange(change, action.prove, slot, again))),
       );
       return d.h('p', { class: 'banner-action' }, b.fresh ? null : d.h('span', { class: 'banner-action-lead' }, T.lead), el);
     };
@@ -2131,7 +2142,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
    * Before a Remove: what it costs, in D865's shape and tone ("Remove it" / "Go back"). Go back shows the banners again
    * with nothing written or marked seen (D875: only Done does that).
    */
-  function showRemoveConfirm(change: BannerAction, p: FollowProve, slot: number, onBack: () => void): void {
+  function showRemoveConfirm(change: BannerAction, p: FollowProve | PasskeyChangeProve, slot: number, onBack: () => void): void {
     const kind = kindName(change.provider);
     const go = d.h('button', { class: `${BTN.danger} jp-btn-lg`, attrs: { type: 'button', id: 'banner-remove-confirm' } }, CHANGE_TEXT.removeButton);
     const back = d.h('button', { class: `${BTN.secondary} jp-btn-lg`, attrs: { type: 'button', id: 'banner-remove-back' } }, CHANGE_TEXT.backButton);
@@ -2141,7 +2152,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       chosen = true;
       go.setAttribute('disabled', '');
       back.setAttribute('disabled', '');
-      startChange(change, p, slot);
+      startChange(change, p, slot, onBack);
     });
     back.addEventListener('click', () => {
       if (chosen) return;
@@ -2156,7 +2167,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         header(),
         alert(d, 'danger', { class: 'note', attrs: { role: 'alert', id: 'banner-remove-what' } }, CHANGE_TEXT.confirmWhat(kind)),
         d.h('p', { attrs: { id: 'banner-remove-next' } }, CHANGE_TEXT.later(kind)),
-        d.h('p', { class: 'muted', attrs: { id: 'banner-remove-check' } }, change.method === 'google' ? CHANGE_TEXT.checkGoogle : CHANGE_TEXT.checkEmail),
+        d.h('p', { class: 'muted', attrs: { id: 'banner-remove-check' } }, change.method === 'google' ? CHANGE_TEXT.checkGoogle : change.method === 'passkey' ? CHANGE_TEXT.checkPasskey : CHANGE_TEXT.checkEmail),
         d.h('div', { class: 'actions stack' }, go, back),
       ),
     );
@@ -2169,7 +2180,9 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
    * through /login/callback keeps it), so the vault's next word shows as its outcome. An email proof goes to the
    * address this window just proved, as D864's and D865's do (no retyping); the address screen only when it isn't here.
    */
-  function startChange(change: BannerAction, p: FollowProve, slot: number): void {
+  function startChange(change: BannerAction, p: FollowProve | PasskeyChangeProve, slot: number, onBack: () => void): void {
+    // D1059: the wallet's own passkey proves it, in this click.
+    if (p.method === 'passkey') return promptPasskeyChange(change, p, slot, onBack);
     remember({ bannerAction: change });
     if (p.method === 'email' && p.purpose === 'link_change' && validAddress(address)) {
       startAs = { kind: 'link', purpose: 'link_change', commitment: p.commitment };
@@ -2178,6 +2191,55 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       return;
     }
     prove(p, slot, 'Confirm it’s you');
+  }
+
+  /**
+   * D1059 (D1037's pattern): a banner's Cancel or Remove when the wallet's own passkey signed in. In the click (the
+   * banner's Cancel, or the confirm screen's "Remove it"), one more prompt for that passkey only, over the challenge
+   * this window builds for the action the button names (`linkChangeChallenge`). While the sheet is up: the change's
+   * own heading and "Use your passkey." (W2). A closed sheet shows the banners again (or the confirm screen's way
+   * back) with nothing sent. The answer goes to the vault as `{passkey}`; its next word is the change's outcome.
+   * A passkey that can't be asked here stops it with nothing sent, and the vault is told not to wait.
+   */
+  function promptPasskeyChange(change: BannerAction, p: PasskeyChangeProve, slot: number, onBack: () => void): void {
+    const credentials = deps.credentials === undefined ? webAuthnIn(win as unknown as Parameters<typeof webAuthnIn>[0]) : deps.credentials;
+    const rpId = env.passkey?.rpId ?? null;
+    const timeout = promptTimeout(p.expiresAtMs, now());
+    if (!credentials || !rpId || timeout === null) return passkeyChangeStopped(change, slot, !credentials || !rpId ? 'passkey_unavailable' : 'passkey_expired');
+    let challenge: Uint8Array;
+    try {
+      challenge = linkChangeChallenge(env.signer, ctx.scopeId, p, change.kind);
+    } catch {
+      return passkeyChangeStopped(change, slot, 'passkey_challenge');
+    }
+    let call: Promise<Credential | null>;
+    try {
+      call = credentials.get(getOptions({ rpId, challenge, timeout, allow: base64UrlDecode(p.credentialId) }));
+    } catch (e) {
+      call = Promise.reject(e);
+    }
+    busy(change.kind === 'unlink' ? CHANGE_TEXT.removingTitle(kindName(change.provider)) : CHANGE_TEXT.cancellingTitle, CHANGE_TEXT.usePasskey, 'banner_passkey', false);
+    notice = 'banner_passkey';
+    settle('banner_passkey');
+    void call.then(
+      (c) => {
+        const a = relayAnswer(c, null);
+        if (!a) return onBack();
+        remember({ bannerAction: change });
+        void answer(slot, { passkey: a });
+      },
+      (e: unknown) => {
+        // A closed sheet, no passkey here, its time up: back, to try again or press Done. A set-up fault stops it.
+        if (deviceRefusal(e, 'get') === 'security') return passkeyChangeStopped(change, slot, 'passkey_unavailable');
+        onBack();
+      },
+    );
+  }
+
+  /** D1059: the passkey couldn't be asked here: nothing was sent; the vault is told not to wait (its `keep`). */
+  function passkeyChangeStopped(change: BannerAction, slot: number, code: string): void {
+    void keepAnswer(slot);
+    showChangeResult(change, code, 'busy');
   }
 
   /** While the vault makes the change: its own words, not "Signing in". */
@@ -2224,7 +2286,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       const tryAgain = advice('Close this window, then sign in to ', app(), ' again to try again.');
       switch (failure) {
         case 'not_you':
-          body = [say('warning', nothing, ' ', CHANGE_TEXT.notYou), change.method === 'google' ? d.h('p', { attrs: { id: 'link-change-why' } }, CHANGE_TEXT.otherGoogle) : null, tryAgain];
+          // D1059: another passkey than the one that signed in: D1041's line.
+          body = [say('warning', nothing, ' ', code === 'passkey_mismatch' ? CHANGE_TEXT.wrongPasskey : CHANGE_TEXT.notYou), change.method === 'google' ? d.h('p', { attrs: { id: 'link-change-why' } }, CHANGE_TEXT.otherGoogle) : null, tryAgain];
           break;
         case 'not_proved':
           body = [say('warning', nothing, ' ', CHANGE_TEXT.notProved[code as string] ?? CHANGE_TEXT.notProved.google!), tryAgain];
@@ -2288,12 +2351,14 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
    * The person who just proved this mailbox learns that it is being linked with another sign-in (`n.provider`, the
    * wallet's own: named only by its kind, as the banners do), and since when it will work; Cancel proves the mailbox
    * once more over the vault's `link_change` commitment. The safe default is to cancel: the one who made the link can
-   * make it again, while a link nobody here made would let this email open someone else's wallet.
+   * make it again, while a link nobody here made would let this email open someone else's wallet. A wallet made with
+   * a passkey (passkey linking piece 2, D1059 answer 7, D1063) is named "a passkey" ("that passkey" in the results).
    */
   function showLinkWaiting(n: Extract<FollowNotice, { t: 'link_waiting' }>, slot: number): void {
     const google = n.provider === 'google';
-    const other = google ? 'a Google account' : 'another sign-in';
-    waitingOther = google ? 'that Google account' : 'that sign-in';
+    const passkey = n.provider === 'passkey';
+    const other = google ? 'a Google account' : passkey ? 'a passkey' : 'another sign-in';
+    waitingOther = google ? 'that Google account' : passkey ? 'that passkey' : 'that sign-in';
     const when = dateText(n.effectiveAtMs);
     const cancelB = d.h('button', { class: `primary ${BTN.primary} jp-btn-lg`, attrs: { type: 'button', id: 'link-cancel' } }, 'Cancel this link');
     const keepB = d.h('button', { class: `${BTN.secondary} jp-btn-lg`, attrs: { type: 'button', id: 'link-keep' } }, 'Keep the link');
@@ -2329,7 +2394,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       d.h(
         'section',
         { class: 'panel', attrs: { id: 'link-waiting' } },
-        d.h('h1', {}, google ? 'A Google account is being linked to this email' : 'Another sign-in is being linked to this email'),
+        d.h('h1', {}, google ? 'A Google account is being linked to this email' : passkey ? LINK_WAITING_PASSKEY_TITLE : 'Another sign-in is being linked to this email'),
         header(),
         alert(d, 'warning', { class: 'note', attrs: { role: 'alert', id: 'link-waiting-what' } }, `This email is being linked with ${other}, so both will open the same ${BRAND.company} wallet. The link starts working on ${when}. Until then, you can’t sign in here with this email.`),
         d.h('p', { attrs: { id: 'link-waiting-advice' } }, 'Didn’t do this? Cancel the link. We’ll send one more code to this email to check it’s you. If you’re not sure, cancel it.'),

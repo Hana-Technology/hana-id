@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthApi } from '../../src/auth/api.ts';
 import type { EmailApi } from '../../src/auth/email-api.ts';
-import { BANNER_ACTION_TEXT, CHANGE_TEXT, EARLY_TEXT, EMAIL_PAGE_MARKS, type EmailPage, type EmailPageMark, FOLLOW_LIMIT_MS, FRESH_TEXT, HOME_SIGN_INS_SECTION, KEEP_WRITE_MS, LEAVE_TEXT, OLDER_LINK_NOTE, changeFailure, kindName, earlyLineSpoken, olderLinkText, startEmailPage } from '../../src/auth/email-page.ts';
+import { BANNER_ACTION_TEXT, CHANGE_TEXT, EARLY_TEXT, EMAIL_PAGE_MARKS, type EmailPage, type EmailPageMark, FOLLOW_LIMIT_MS, FRESH_TEXT, HOME_SIGN_INS_SECTION, KEEP_WRITE_MS, LEAVE_TEXT, LINK_WAITING_PASSKEY_TITLE, OLDER_LINK_NOTE, changeFailure, kindName, earlyLineSpoken, olderLinkText, startEmailPage } from '../../src/auth/email-page.ts';
 import { HOME_SIGN_INS_TITLE, SIGN_IN_TEXT } from '../../src/auth/home-sign-ins.ts';
 import { EMAIL_ENTRY_PREFIX, readEmailContext } from '../../src/auth/email-storage.ts';
 import type { GoogleEmailFlow } from '../../src/auth/google.ts';
@@ -594,6 +594,109 @@ describe('D864: the email that waits to join a wallet', () => {
     await vi.waitFor(() => expect(s.page.stage).toBe('error'));
     expect(s.issuer.startLink).not.toHaveBeenCalled();
     expect(s.issuer.start).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('passkey linking piece 2 (D1059 answer 7, D1063): the waiting email of a wallet made with a passkey', () => {
+  const AT = NOW + 86_400_000;
+  const commitment = { scopeId: 's1', action: 'cancel', rootIk: 'a'.repeat(64), memberIk: 'b'.repeat(64), epoch: 1, salt: Array.from({ length: 32 }, (_, i) => i) };
+  const waitingNotice: FollowNotice = { t: 'link_waiting', provider: 'passkey', effectiveAtMs: AT, prove: { method: 'email', purpose: 'link_change', commitment } };
+
+  async function onWaiting(): Promise<Setup> {
+    const s = setup();
+    await toCode('ada@example.com');
+    typeInto('email-code', '123456');
+    submit('email-verify');
+    await vi.waitFor(() => expect(s.page.stage).toBe('following'));
+    await s.vaultSays(2, waitingNotice);
+    await vi.waitFor(() => expect(s.page.stage).toBe('link_waiting'));
+    return s;
+  }
+
+  /** Cancel, one more code, then the vault's outcome in slot 4. */
+  async function cancelled(s: Setup, outcome: Extract<FollowNotice, { t: 'link_cancel' }>): Promise<void> {
+    click('link-cancel');
+    await vi.waitFor(() => expect(s.page.stage).toBe('code'));
+    expect(s.issuer.startLink).toHaveBeenCalledWith(PK, 'ada@example.com', 'link_change', commitment, null);
+    typeInto('email-code', '333333');
+    submit('email-verify');
+    expect(await s.answerIn(3)).toEqual({ idToken: TOKEN, as: 'proof' });
+    await s.vaultSays(4, outcome);
+    await vi.waitFor(() => expect(s.page.stage).toBe('link_cancelled'));
+  }
+
+  it('the Tech Lead’s heading, exactly; the body names “a passkey”; the rest of D864’s screen unchanged', async () => {
+    const s = await onWaiting();
+    expect(LINK_WAITING_PASSKEY_TITLE).toBe('A passkey is being linked to this email');
+    expect(document.querySelector('h1')?.textContent).toBe(LINK_WAITING_PASSKEY_TITLE);
+    const what = document.getElementById('link-waiting-what')!;
+    expect(what.className).toContain('jp-alert-warning');
+    expect(what.textContent).toMatch(/^This email is being linked with a passkey, so both will open the same Journear wallet\. The link starts working on .+\. Until then, you can’t sign in here with this email\.$/u);
+    expect(document.getElementById('link-waiting-advice')?.textContent).toBe('Didn’t do this? Cancel the link. We’ll send one more code to this email to check it’s you. If you’re not sure, cancel it.');
+    expect(document.getElementById('link-waiting-keep')?.textContent).toContain('If you linked this email yourself, keep the link.');
+    expect([...document.querySelectorAll('.actions button')].map((b) => [b.id, b.textContent])).toEqual([
+      ['link-cancel', 'Cancel this link'],
+      ['link-keep', 'Keep the link'],
+    ]);
+    // Never the generic form, never another kind.
+    expect(pageText()).not.toMatch(/Another sign-in|another sign-in|Google account/u);
+    expect(s.page.notice).toBe('link_pending');
+  });
+
+  it('cancelled: “that passkey” where D864 says “that sign-in”', async () => {
+    const s = await onWaiting();
+    await cancelled(s, { t: 'link_cancel', outcome: 'cancelled' });
+    expect(document.querySelector('h1')?.textContent).toBe('Link cancelled');
+    expect(document.getElementById('link-cancel-what')?.textContent).toBe('This email is no longer being linked with that passkey. Anyone signed in to that wallet will be asked to sign in again.');
+    expect(pageText()).not.toContain('that sign-in');
+  });
+
+  it('already cancelled: “that passkey”', async () => {
+    const s = await onWaiting();
+    await cancelled(s, { t: 'link_cancel', outcome: 'already_cancelled' });
+    expect(document.getElementById('link-cancel-what')?.textContent).toBe('This email is no longer being linked with that passkey. There’s nothing more to do.');
+  });
+
+  it('too late: “that passkey” on the danger line, then D865’s removal names the passkey as the one that keeps the wallet', async () => {
+    const s = await onWaiting();
+    await cancelled(s, { t: 'link_cancel', outcome: 'now_active' });
+    expect(document.querySelector('h1')?.textContent).toBe('This link can’t be cancelled any more');
+    expect(document.getElementById('link-cancel-what')?.textContent).toBe('The waiting period has ended: this email address and that passkey now open the same wallet.');
+    click('link-active-remove');
+    expect(s.page.stage).toBe('member_confirm');
+    expect(document.getElementById('member-confirm-what')?.textContent).toBe(
+      'This email address will stop opening this wallet. Next time you sign in with it, you’ll get a new, empty wallet. This wallet and its money stay with whoever can sign in with that passkey. Your email account itself is not affected.',
+    );
+    click('member-remove-confirm');
+    expect(await s.answerIn(5)).toEqual({ choice: 'remove' });
+    const unlink = { ...commitment, action: 'unlink' };
+    await s.vaultSays(6, { t: 'member_remove', prove: { method: 'email', purpose: 'link_change', commitment: unlink } });
+    await vi.waitFor(() => expect(s.page.stage).toBe('code'));
+    typeInto('email-code', '555555');
+    submit('email-verify');
+    expect(await s.answerIn(7)).toEqual({ idToken: TOKEN, as: 'proof' });
+    await s.vaultSays(8, { t: 'member_removed', outcome: 'removed' });
+    await vi.waitFor(() => expect(s.page.stage).toBe('member_removed'));
+    expect(document.getElementById('member-removed-what')?.textContent).toBe('This email address no longer opens that wallet. Anything in it stays there, with whoever can sign in with that passkey. Anyone signed in to that wallet will be asked to sign in again.');
+  });
+
+  it('a Google or email root keeps D864’s words, byte for byte', async () => {
+    for (const [provider, title, other] of [
+      ['google', 'A Google account is being linked to this email', 'a Google account'],
+      ['email', 'Another sign-in is being linked to this email', 'another sign-in'],
+    ] as const) {
+      resetDom();
+      const s = setup();
+      await toCode('ada@example.com');
+      typeInto('email-code', '123456');
+      submit('email-verify');
+      await vi.waitFor(() => expect(s.page.stage).toBe('following'));
+      await s.vaultSays(2, { ...waitingNotice, provider });
+      await vi.waitFor(() => expect(s.page.stage).toBe('link_waiting'));
+      expect(document.querySelector('h1')?.textContent, provider).toBe(title);
+      expect(document.getElementById('link-waiting-what')?.textContent, provider).toContain(`This email is being linked with ${other}, so both will open the same Journear wallet.`);
+      expect(pageText(), provider).not.toContain('passkey');
+    }
   });
 });
 

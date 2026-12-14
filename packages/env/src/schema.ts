@@ -7,6 +7,7 @@ import { evmSponsorRules } from './evm-sponsor.ts';
 import { evmPreviewRules, evmSchema } from './evm-preview.ts';
 import { identityTokenRules, identityTokenSchema } from './identity.ts';
 import { hanaOriginProblem, isDevEnv, isLocalEnv, isLoopbackHost, siteOf } from './origins.ts';
+import { REMOVAL_ALARM_MAX_LEVEL, removalAlarmProblems } from './removal-alarm.ts';
 
 /** Independent RPC providers the pinned CKD network key must be read from, all agreeing (OPER-1, D100). */
 export const MIN_CKD_SOURCES = 3;
@@ -559,6 +560,10 @@ export function operatorConflictProblems(m: {
 }
 
 /** One environment's accounts and endpoints. Every account name the code uses comes from here. */
+/** D1060: one removal alarm level (a count in a window). */
+const removalLevel = z.number().int().min(1).max(REMOVAL_ALARM_MAX_LEVEL);
+const removalWindowLevels = z.object({ hour: removalLevel.optional(), day: removalLevel.optional(), week: removalLevel.optional() }).strict();
+
 export const manifestSchema = z
   .object({
     name: z.string().regex(/^[a-z0-9-]+$/u),
@@ -680,6 +685,21 @@ export const manifestSchema = z
      */
     passkey: z.object({ rpId: z.string().min(1).max(253) }).strict().optional(),
     /**
+     * D1060: the passkey removal burst alarm's levels (`removal-alarm.ts`): `{ requests: { warn: {hour?, day?, week?},
+     * alarm: {hour?, day?, week?} }, disputedCancels: { warn, alarm } }`. The API counts, env-wide, the removal requests
+     * and cancels it relayed; a count reaching a level writes one `passkey_removal_burst` security event for that
+     * window (emailed by the admin feed; alert only, never a refusal or a pause). Absent: `removalAlarmDefaults` for the
+     * network (testnet's: requests warn at 10 an hour or 30 a day, alarm at 30 an hour or 100 a day; disputed cancels 3 and 10 a
+     * day). `gen` writes the resolved levels as the API var `REMOVAL_ALARM`. Rules: `removalAlarmProblems`.
+     */
+    removalAlarm: z
+      .object({
+        requests: z.object({ warn: removalWindowLevels, alarm: removalWindowLevels }).strict(),
+        disputedCancels: z.object({ warn: removalLevel, alarm: removalLevel }).strict(),
+      })
+      .strict()
+      .optional(),
+    /**
      * D1049 (simpler approvals, piece 3): the approval window's buttons on a window with a red box.
      * `rejectMainOnRed: true` puts `HanaEnv.rejectMainOnRed` into the auth pages' build: on a request window with a red
      * box "Reject" is the main (filled) button and the other reads "Approve anyway" (outlined); on an
@@ -692,12 +712,19 @@ export const manifestSchema = z
      * details". Absent or false (every env at merge): the window is as before. Turned on per env only on the Tech
      * Lead's word (docs/operations.md "The shorter automatic-approvals window").
      *
-     * The two switches are independent; each is optional, but the block names at least one (`{}` is refused).
+     * The line for queued requests: `queueLine: true` puts `HanaEnv.queueLine` into the auth pages' build: a
+     * request window with more requests waiting says so as the last row of the "who is asking" box ("2 more after
+     * this."), every request after the first in the window starts with "New request.", and the screen between two
+     * requests says "Loading the request…" in place of "Go back to {App}.". Absent or false: the windows are as before.
+     * Turned on per env only on the Tech Lead's word.
+     *
+     * The three switches are independent; each is optional, but the block names at least one (`{}` is refused).
      */
+    // queueLine: D1056 (simpler approvals piece 7); how to turn it on: docs/operations.md "The line for queued requests".
     approvalWindow: z
-      .object({ rejectMainOnRed: z.boolean().optional(), simplerConsent: z.boolean().optional() })
+      .object({ rejectMainOnRed: z.boolean().optional(), simplerConsent: z.boolean().optional(), queueLine: z.boolean().optional() })
       .strict()
-      .refine((w) => w.rejectMainOnRed !== undefined || w.simplerConsent !== undefined, { message: 'approvalWindow names at least one switch (rejectMainOnRed, simplerConsent)' })
+      .refine((w) => w.rejectMainOnRed !== undefined || w.simplerConsent !== undefined || w.queueLine !== undefined, { message: 'approvalWindow names at least one switch (rejectMainOnRed, simplerConsent, queueLine)' })
       .optional(),
     /** Hana Home derives per UTC day across the env; 0 turns them off. Absent: the API's default (500). */
     homeDerivesPerDay: z.number().int().min(0).max(9_999_999).optional(),
@@ -850,6 +877,7 @@ export const manifestSchema = z
     const confirmations = deployConfirmationsProblem(m);
     if (confirmations) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['deployConfirmations'], message: confirmations });
     for (const message of passkeyProblems(m)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['passkey'], message });
+    if (m.removalAlarm !== undefined) for (const message of removalAlarmProblems(m.removalAlarm)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['removalAlarm'], message });
     const noNotice = passkeyEmailIssuerProblem(m);
     if (noNotice) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['passkey'], message: noNotice });
     if (m.rpcFallback !== undefined && m.rpcFallback === m.rpc) {

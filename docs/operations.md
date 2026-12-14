@@ -3284,6 +3284,30 @@ after seeing the builder's screenshots (it doesn't wait for piece 6).
 To switch it off: remove the key (or set it to `false`; the block needs at least one key) and deploy again; the window
 is then byte for byte as before.
 
+## The line for queued requests (D1056; built, switched off in every env)
+
+Simpler approvals piece 7 (`architecture.md` "The line for queued requests"): a request window with more waiting says
+"{n} more after this." in its "who is asking" box, each request after the first starts with "New request.", and the
+screen between two requests says "Loading the request…". The switch is the manifest's `approvalWindow.queueLine`,
+which no manifest has: nothing to deploy for it until an env switches it on. Who turns it on: the Tech Lead, for
+sandbox-dev at the first deploy after seeing the built screenshots. It doesn't need piece 6, and it is independent of
+`rejectMainOnRed`.
+
+### Switching it on for a testnet env (not done yet; decided by the Tech Lead)
+
+1. Add `"queueLine": true` to the env's `approvalWindow` block in `envs/<env>.json` (create the block if it isn't
+   there: `"approvalWindow": { "queueLine": true }`; `envs/README.md` "approvalWindow"). `pnpm --filter @hana-id/env
+   test` and `pnpm --filter @hana-id/web gen` refuse anything but a boolean.
+2. Deploy the env's page Workers as usual (`pnpm deploy:env <env> --dry-run`, then without): only the auth pages
+   change (rebuilt with `queueLine`); no Worker var, CSP, API, vault or SDK change.
+3. Check, in Chromium, Firefox and WebKit each, from a test app that sends three signing requests at once (the e2e
+   partner page's three `ethSignTx`, or the demo): the first window says "Request 1 of 3" and "2 more after this.";
+   after Approve the next says "New request. 1 more after this."; the third says "New request."; the last answer
+   shows "Go back to {App}." as before. A lone request shows no line.
+
+To switch it off: remove the key (or set it to `false`; remove the block if it was the only key) and deploy again; the
+window is then byte for byte as before.
+
 ## Instant sign-in: switching on early addresses (D982; live on sandbox-dev since 2026-12-09)
 
 On sandbox-dev the environment's switch and the "Sodax Demo" app's `earlyAddresses` were switched on on 2026-12-09
@@ -10847,7 +10871,7 @@ could not be read or did not agree).
 
 **Support.** `corepack pnpm --filter @hana-id/scripts run admin <env> passkey:removal:show --scope <scope id> --key
 <the passkey's key id>` prints what both NEAR providers say of a passkey's removal. Read only. The key id is the 64
-hex characters in the wallet's path. Playbook: `passkey-removal-disputed`.
+hex characters in the wallet's path. Playbooks: `passkey-removal-disputed`, and `passkey-removal-burst` for many at once.
 
 **A known limit with one answer: move the money** (D1062). A person who lost the passkey and holds one backup can
 ask to remove the passkey, but whoever holds the wallet's other backup can stop that removal each time ("Keep this
@@ -10857,6 +10881,36 @@ Playbook: `passkey-removal-disputed`, step "If the removal keeps being stopped".
 
 **Erasing a person** (`uid:erase`) also deletes their rows of `email_identity_keys` for the scope, where the table
 exists. `removal_notices` holds identity keys only (public on chain) and is left.
+
+### The removal burst alarm (D1060; hot-DB migration 0049)
+
+`security.md` "Removing a passkey: the burst alarm"; playbook `passkey-removal-burst`. The API counts, across the env,
+the removal requests and cancels it relayed (a cancel by another sign-in than the one that asked is a disputed one)
+and writes one `passkey_removal_burst` security event per counter, level and window when a count reaches a level.
+The admin feed emails it to the security alias (testnet: email only, no page). It refuses nothing and never pauses:
+a pause also stops every cancel, so a pause stays the council's call (the playbook). Inert while passkeys are off.
+
+- **Levels** come from the manifest's `removalAlarm` (`envs/README.md`; sandbox-dev sets testnet's: requests warn at
+  10 an hour or 30 a day, alarm at 30 an hour or 100 a day; disputed cancels 3 and 10 a day), written by the API's `gen` as the
+  var `REMOVAL_ALARM` (always, resolved with the network's defaults). A value the API can't read is the strict
+  mainnet block, never off. To change one: a reviewed PR to `envs/<env>.json`, then `gen` and deploy the API; not
+  during an open incident.
+- **Migration 0049** (`apps/api/migrations/0049_removal_burst_alarm.sql`) rebuilds `security_events` with the new
+  kind (every row and both indexes kept, the copy checked before the drop). Apply it before the API of this build:
+  its `deploy` requires the file (`--require-migrations DB:0049_removal_burst_alarm.sql`), and `deploy:migrate <env>`
+  lists it. Take `ledger-check`'s snapshot before and compare after, as for 0041. Without it the API's write of the
+  event fails the kind's CHECK (logged `passkey_removal_alarm` `event_write_failed`) and nothing is emailed.
+- **Windows.** Fixed UTC windows (hour, UTC day, 7-day week) judged on a sliding estimate with the previous window
+  (a burst across an edge still counts whole); the window start is the limiter's own clock. A burst that goes on into
+  the next window is emailed again for it.
+- **When the alarm can't count** (the limiter unreachable, an event write failing), one `passkey_removal_burst` event
+  with `counter: unavailable` and a `reason` is written at most once an hour: treat the alarm as off until it stops.
+- **Watching it.** API Worker logs: `passkey_removal_burst` (warn or error level, `code` such as
+  `requests_alarm_hour`, `windowStart`) for each event written; `passkey_removal_alarm` with `code`
+  `limiter_unavailable`, `event_write_failed` or `mark_failed` when the count or its event could not be written (the
+  next count past the level tries again).
+- **What it can't see:** removals sent straight to the contract. The contract counter that sees them (layout v8, read
+  by the watchdog) is planned for the next contract upgrade that happens anyway (D1060, `mainnet-readiness.md` 4.34).
 
 ## No automatic link into a passkey wallet (D1061)
 

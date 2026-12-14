@@ -297,6 +297,8 @@ export const SECURITY_EVENT_TITLES: Readonly<Record<(typeof SECURITY_EVENT_KINDS
   // D982, the alerts piece (migration 0041).
   fingerprint_record_unverified: 'Instant sign-in: a wallet record Journear served doesn’t match the one on chain',
   fingerprint_write_volume: 'Instant sign-in: many more wallet records written in an hour than usual',
+  // D1060: the passkey removal burst alarm (migration 0049).
+  passkey_removal_burst: 'Passkeys: many passkey removals asked, or cancelled by another sign-in, across the environment',
 };
 
 /** A security event's kind in words; an unknown kind reads as its own words. */

@@ -35,7 +35,7 @@ import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { IDENTITY_SECRET_FILES, identitySealKeyId, type Manifest, type PinnedSponsorDelegates, accountIdFields, apiRpcFallbacksOf, customDomainPlacement, emailIssuerUrl, evmSponsorDelegateProblems, hanaOwnOrigins, isLocalEnv, isLoopbackHost, loadEnv, neonPlanVar, p256Thumbprint, repoRoot } from '@hana-id/env';
+import { IDENTITY_SECRET_FILES, identitySealKeyId, type Manifest, type PinnedSponsorDelegates, accountIdFields, apiRpcFallbacksOf, customDomainPlacement, emailIssuerUrl, evmSponsorDelegateProblems, hanaOwnOrigins, isLocalEnv, isLoopbackHost, loadEnv, neonPlanVar, p256Thumbprint, removalAlarmDefaults, repoRoot } from '@hana-id/env';
 import { LOCAL_D1_PLACEHOLDER, rehearsalLine, usageCaptureLine } from '@hana-id/env/gen-report';
 import { secp256k1 } from '@noble/curves/secp256k1';
 import { keccak_256 } from '@noble/hashes/sha3';
@@ -224,6 +224,9 @@ export function wranglerConfig(m: Manifest, d1Id: string, opts: { usageHyperdriv
       // proof is refused and GET /v1/app never lists `passkey`. On only after the env's contract is layout v7 with the
       // block's (rp_id, origin) pair in force (operations.md "Passkey brakes").
       ...(m.passkey ? { PASSKEYS: 'on' } : {}),
+      // D1060: the passkey removal burst alarm's levels, always written, resolved: the manifest's `removalAlarm`, else the
+      // network's defaults. The API reads a missing or unreadable value as the strict mainnet block, never as off.
+      REMOVAL_ALARM: JSON.stringify(m.removalAlarm ?? removalAlarmDefaults(m.network)),
       REFUSED_ORIGINS: JSON.stringify(hanaOwnOrigins(m)),
       // The logo origin for `GET /v1/app`'s logoUrl (batch C11); only with the dashboard blocks.
       ...(m.files ? { FILES_ORIGIN: m.files.origin } : {}),

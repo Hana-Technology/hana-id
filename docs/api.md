@@ -953,6 +953,11 @@ Checks, in order; each refusal relays nothing:
    (`passkey_removal_cancels_high`) says so and refuses nothing. A passkey proof
    also takes an open-relay slot (`429` `reason: passkey_busy`), settled as a sign-in's: a request's from the app's
    pool, a cancel's from the wallet's own.
+7. After a relay that succeeded, or one whose outcome is unknown (it may have executed), the env-wide burst alarm counts it (D1060; `security.md` "Removing a passkey: the
+   burst alarm"): every request, every cancel, and a cancel by another sign-in than the one that asked as disputed.
+   Counting only, in the background: no answer, status or header changes, and nothing is refused. A level reached
+   writes a `passkey_removal_burst` security event (counts only); log lines `passkey_removal_burst` and, on a
+   failure, `passkey_removal_alarm`.
 
 **What can refuse a cancel, all of it** (security review of PR 332, finding 6; whoever keeps asking for removals
 must not be able to hold a cancel shut):

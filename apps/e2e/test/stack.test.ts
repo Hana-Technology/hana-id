@@ -80,6 +80,9 @@ import {
   PREVIEW_ENV,
   PREVIEW_ENV_NAME,
   PREVIEW_ORIGINS,
+  QUEUE_LINE_ENV,
+  QUEUE_LINE_ENV_NAME,
+  QUEUE_LINE_UPSTREAM,
   REJECT_FIRST_ENV,
   REJECT_FIRST_ENV_NAME,
   REJECT_FIRST_UPSTREAM,
@@ -158,7 +161,7 @@ describe('the e2e env', () => {
     }
     expect(portBase('')).toBe(DEFAULT_PORT_BASE);
     expect(portBase('4510')).toBe(4510);
-    expect(portsFrom(4510)).toEqual({ partner: 4510, siteB: 4511, demo: 4512, stamps: 4513, vault: 4520, liveVault: 4521, auth: 4530, liveAuth: 4531, previewAuth: 4532, passkeyAuth: 4533, rejectFirstAuth: 4534, secondRequestAuth: 4535, signinFirstAuth: 4536, simplerConsentAuth: 4538, simplerConsentRejectFirstAuth: 4539, api: 4540, liveApi: 4541, issuer: 4542, admin: 4543, adminChromium: 4544, adminFirefox: 4545, adminWebkit: 4546, consoleChromium: 4547, consoleFirefox: 4548, consoleWebkit: 4549, consoleAuthChromium: 4552, consoleAuthFirefox: 4553, consoleAuthWebkit: 4554, near: 4550, nearFallback: 4551, evm: 4560 });
+    expect(portsFrom(4510)).toEqual({ partner: 4510, siteB: 4511, demo: 4512, stamps: 4513, vault: 4520, liveVault: 4521, auth: 4530, liveAuth: 4531, previewAuth: 4532, passkeyAuth: 4533, rejectFirstAuth: 4534, secondRequestAuth: 4535, signinFirstAuth: 4536, queueLineAuth: 4537, simplerConsentAuth: 4538, simplerConsentRejectFirstAuth: 4539, api: 4540, liveApi: 4541, issuer: 4542, admin: 4543, adminChromium: 4544, adminFirefox: 4545, adminWebkit: 4546, consoleChromium: 4547, consoleFirefox: 4548, consoleWebkit: 4549, consoleAuthChromium: 4552, consoleAuthFirefox: 4553, consoleAuthWebkit: 4554, near: 4550, nearFallback: 4551, evm: 4560 });
     for (const bad of ['80', '65500', '45.5', '4510x', '-1', ' 0x1000']) expect(() => portBase(bad)).toThrow(/HANA_E2E_PORT_BASE/u);
     // A base that puts a port on one browsers refuse (5010 + 50 = 5060, SIP) fails at once, not in the tests.
     expect(() => portBase('5010')).toThrow(/port 5060, which browsers refuse/u);
@@ -171,7 +174,7 @@ describe('the e2e env', () => {
     expect(Number(new URL(STAMPS_ORIGIN).port)).toBe(base + 3);
     // The admin portal's lanes (D873): the hand-test lane, then one per browser project.
     expect(Object.values(ADMIN_LANES).map((o) => Number(new URL(o).port))).toEqual([base + 33, base + 34, base + 35, base + 36]);
-    expect(new Set(Object.values(PORTS)).size).toBe(31);
+    expect(new Set(Object.values(PORTS)).size).toBe(32);
   });
 
   it('gives live mode an env of its own whose every origin is https, not loopback, and routed to the stack', () => {
@@ -311,6 +314,16 @@ describe('the e2e env', () => {
     expect(() => withSigninFirst(real.replace(SIGNIN_FIRST_OFF, ''))).toThrow(/exactly once/u);
     expect(() => withSigninFirst(`${real}\n${SIGNIN_FIRST_OFF}`)).toThrow(/exactly once/u);
     expect(() => withSigninFirst(`${real}\n${SIGNIN_FIRST_ON}`)).toThrow(/exactly once/u);
+  });
+
+  it('gives the line for queued requests an env of its own (D1056): reject-first’s env with `queueLine` on and nothing else, served behind its auth origin', () => {
+    for (const e of [E2E_ENV, LIVE_ENV, PREVIEW_ENV, PASSKEY_ENV, REJECT_FIRST_ENV]) expect(e).not.toHaveProperty('queueLine');
+    const { name, queueLine, ...rest } = QUEUE_LINE_ENV;
+    const { name: _rn, ...rejectFirstRest } = REJECT_FIRST_ENV;
+    expect(rest).toEqual(rejectFirstRest);
+    expect(queueLine).toBe(true);
+    expect(name).toBe(QUEUE_LINE_ENV_NAME);
+    expect(Number(new URL(QUEUE_LINE_UPSTREAM).port)).toBe(PORTS.queueLineAuth);
   });
 
   it("the stack's fingerprint covers the port base the bundles are built for", () => {

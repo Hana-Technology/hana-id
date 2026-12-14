@@ -2323,6 +2323,55 @@ do not:
   log line of the flows for them.
 - **Address impact: none.** No path or key derivation is read or changed.
 
+### Removing a passkey: the burst alarm (D1060; built, unreachable in every env)
+
+One taken-over backup asking is the owner's to fight (the notices, the wait, the cancel). Many at once is ours to
+notice. Phase 1 (`apps/api/src/removal-alarm.ts`, migration 0049) counts what the API relays; phase 2, for mainnet,
+is a contract counter.
+
+- **What it counts.** Across the whole env, every removal request (`retire_root`) and every cancel
+  (`cancel_retire_root`) the API relayed, by any of the four routes, counted after a relay that succeeded or may have: a refusal
+  before the relay, a contract refusal and a relay certainly not executed count nothing. A cancel is **disputed** when the
+  sign-in that cancels (its identity key) is not the one that asked (`retirement.requestedBy` on chain when the API
+  checked it), and a relay whose outcome is unknown (a timeout, a NEAR error after sending) counts too, since it may
+  have executed: an honest removal is almost never cancelled by another sign-in, and the attacker can't hold the
+  victims' cancels back, so its levels are low. Plain cancels are counted and shown, with no level of their own (a
+  cancel is the owner defending).
+- **Levels, per env in the manifest** (`removalAlarm`; `envs/README.md`). Testnet: requests warn at 10 an hour or 30 a day,
+  alarm at 30 an hour or 100 a day; disputed cancels 3 and 10 a day. Mainnet: requests warn at 5 an hour or 20 a day,
+  alarm at 20 an hour, 50 a day or 150 a week; disputed cancels 2 and 5. Provisional until real traffic exists. A
+  value the API can't read is the mainnet block, never off.
+- **What it does.** A count reaching a level writes one `passkey_removal_burst` security event for that counter,
+  level and window (fixed UTC windows: the clock hour, the UTC day, the limiter's 7-day week; the event's id is the
+  window's, and the limiter marks it written, so it is one row however many requests pass the level, and a failed
+  write is retried by the next count). The admin feed emails it to the security alias only (no org: the count is the
+  environment's), with the kind's title and its counts; the admin's Security & monitoring view links the playbook
+  `passkey-removal-burst`. On testnet that email is the whole delivery, not a page. Each level is judged on a sliding
+  estimate (this window's count plus the previous window's times the share of this window not yet elapsed), so a burst
+  split by a window's edge (29 + 29 across an hour, 99 + 99 across UTC midnight) still reaches the level; the window
+  and its start are the limiter's own clock, never the request's start time (review of PR 390). A burst that goes on
+  into the next window is reported again in it.
+- **Fails loud.** If the limiter can't be reached or an event can't be written, one `passkey_removal_burst` event with
+  `counter: unavailable` says so, at most once an hour (to the alias).
+- **One person can reach a level.** A wallet's own requests (3 an hour, 6 a day through Journear) and the cancels of
+  them by its other sign-ins, or a few wallets of one person, can bring an env-wide count to a level, and that
+  window's alert is then spent: the playbook says to check the per-app and per-wallet log lines first.
+- **Never a refusal and never a pause.** It refuses nothing (a cancel must never be something anyone can fill), and
+  it never pauses the contract: a pause also stops every `cancel_retire_root`, so it would take away the owners'
+  defence, and after the unpause each waiting removal waits at least the link wait again. A pause is the council's
+  call (the playbook says when). A limiter or database failure is a log line; the route's answer is the same.
+- **Counts only.** The event and its log line (`passkey_removal_burst`) hold counts, levels and window times: never
+  an app, a wallet, a root, a `sub`, an identity key, an address or a path. Which app the requests came through is in
+  the existing `passkey_removals_high` log line.
+- **What it can't see.** A removal sent straight to the contract (a Google token for the right client and nonce, or
+  the passkey's own proof, with the sender's own gas). The person this alarm is for, someone using many stolen
+  backups, is the one most able to skip the API: phase 1 is a testnet answer. **Planned for mainnet** (D1060): a
+  contract counter (`removal_stats` totals and a `get_removal_stats` view, layout v8) read by the watchdog with its
+  two-RPC cross-check, added in the next contract upgrade that happens anyway, never in an upgrade of its own
+  (`mainnet-readiness.md` 4.34).
+- **Inert while passkeys are off.** The routes don't exist, so nothing counts.
+- **Address impact: none.**
+
 ### Passkey proofs at the API (D972; `POST /v1/login`, `apps/api/src/passkey/`, migration 0039; on sandbox-dev since 2026-12-08, switched off)
 
 The API checks a passkey proof before it relays it, so the relayer does not pay for a proof the contract would
@@ -4488,10 +4537,25 @@ handshake removes the frame and closes its port, as `destroy()` does.
   wants to approve still can, with the same one click; it changes which button looks like the way on, not what
   either does (`packages/web/src/auth/approve-page.ts` `buttons`, `decideForm`; tests
   `packages/web/test/auth/reject-first.test.ts`, `apps/e2e/tests/approvals-reject-first.spec.ts`).
+- The line for queued requests (simpler approvals piece 7, D1056; built, switched off in every env by the manifest's
+  `approvalWindow.queueLine`). Switched on, a request window with more waiting says "{n} more after this." as the
+  last row of the "who is asking" box, and every request after the first in the window starts with "New request."
+  (its job: a person who thinks a tap didn't work can't take the next request for the same one). It is built with
+  the window from the two numbers the request already carries and never changes after the first frame (no live count,
+  no vault message), so nothing moves before or after the guard lets go; it is outside the request's view (the view's
+  HTML, its red mark and the buttons are the same with it on or off, tested for every kind), in neutral colour, far
+  from the warnings and the buttons, with no control in it. It adds no button, key or shortcut, no "approve all" and
+  no progress, and leaves the guard, its hint, the digest and the answers as they are. The screen between two
+  requests says "Loading the request…" in place of "Go back to {App}." (untrue while another request is about to
+  appear). What it can't say: what an app will ask later (the vault knows only what is already waiting); a flooding
+  app is shown ("99 more after this.") but not stopped: the way out is still closing the window or signing out
+  (`approve-page.ts` `requestHeader`, `queueLineParts`; tests `packages/web/test/auth/queue-line.test.ts`,
+  `apps/e2e/tests/approvals-queue-line.spec.ts`).
 - The vault's approval queue holds at most 100 requests (`4100 too_many_pending`), and refuses at once
   (`4100 invalid_request`) a request whose popup message the popup's own validator would drop, so nothing waits out
   the 5 min timeout unseen (`packages/web/src/vault/approvals.ts`). A popup that gets a new request while one is
-  unanswered rejects the old one first.
+  unanswered rejects the old one first. Each request's "2 of 3" (`position`, `queued`) is fixed when the vault sends
+  it; with the queue-line switch on the window also says how many were waiting then (above).
 - Session end: every use (sign, before and after approval and inside the auto-sign lock, status, accounts, export
   start and the export window's hello, share actions, revoke-all) checks `expiresAtMs` against the server-corrected
   clock and ends the session there, so a timer delayed by a throttled tab or a sleeping device never keeps PRK

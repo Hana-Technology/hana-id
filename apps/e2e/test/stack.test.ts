@@ -27,7 +27,9 @@ import {
   vaultPayload,
   verifyGoogleIdToken,
 } from '@hana-id/core';
+import { readFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
+import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { stackFingerprint } from '../src/fingerprint.ts';
 import { CALLBACK_URL, CALLBACK_URLS, GOOGLE_AUTH_URL, GoogleStub, checkAuthRequest } from '../src/google-stub.ts';
@@ -84,6 +86,11 @@ import {
   REJECT_FIRST_ENV,
   REJECT_FIRST_ENV_NAME,
   REJECT_FIRST_UPSTREAM,
+  SECOND_REQUEST_ENV,
+  SECOND_REQUEST_ENV_NAME,
+  SECOND_REQUEST_UPSTREAM,
+  FLOW_IN_FORCE,
+  withSecondRequest,
   SITE_B_ORIGIN,
   STAMPS_ORIGIN,
   TEST_CKD_NETWORK_KEY,
@@ -142,7 +149,7 @@ describe('the e2e env', () => {
     }
     expect(portBase('')).toBe(DEFAULT_PORT_BASE);
     expect(portBase('4510')).toBe(4510);
-    expect(portsFrom(4510)).toEqual({ partner: 4510, siteB: 4511, demo: 4512, stamps: 4513, vault: 4520, liveVault: 4521, auth: 4530, liveAuth: 4531, previewAuth: 4532, passkeyAuth: 4533, rejectFirstAuth: 4534, queueLineAuth: 4535, api: 4540, liveApi: 4541, issuer: 4542, admin: 4543, adminChromium: 4544, adminFirefox: 4545, adminWebkit: 4546, consoleChromium: 4547, consoleFirefox: 4548, consoleWebkit: 4549, consoleAuthChromium: 4552, consoleAuthFirefox: 4553, consoleAuthWebkit: 4554, near: 4550, nearFallback: 4551, evm: 4560 });
+    expect(portsFrom(4510)).toEqual({ partner: 4510, siteB: 4511, demo: 4512, stamps: 4513, vault: 4520, liveVault: 4521, auth: 4530, liveAuth: 4531, previewAuth: 4532, passkeyAuth: 4533, rejectFirstAuth: 4534, secondRequestAuth: 4535, queueLineAuth: 4536, api: 4540, liveApi: 4541, issuer: 4542, admin: 4543, adminChromium: 4544, adminFirefox: 4545, adminWebkit: 4546, consoleChromium: 4547, consoleFirefox: 4548, consoleWebkit: 4549, consoleAuthChromium: 4552, consoleAuthFirefox: 4553, consoleAuthWebkit: 4554, near: 4550, nearFallback: 4551, evm: 4560 });
     for (const bad of ['80', '65500', '45.5', '4510x', '-1', ' 0x1000']) expect(() => portBase(bad)).toThrow(/HANA_E2E_PORT_BASE/u);
     // A base that puts a port on one browsers refuse (5010 + 50 = 5060, SIP) fails at once, not in the tests.
     expect(() => portBase('5010')).toThrow(/port 5060, which browsers refuse/u);
@@ -155,7 +162,7 @@ describe('the e2e env', () => {
     expect(Number(new URL(STAMPS_ORIGIN).port)).toBe(base + 3);
     // The admin portal's lanes (D873): the hand-test lane, then one per browser project.
     expect(Object.values(ADMIN_LANES).map((o) => Number(new URL(o).port))).toEqual([base + 33, base + 34, base + 35, base + 36]);
-    expect(new Set(Object.values(PORTS)).size).toBe(28);
+    expect(new Set(Object.values(PORTS)).size).toBe(29);
   });
 
   it('gives live mode an env of its own whose every origin is https, not loopback, and routed to the stack', () => {
@@ -235,6 +242,28 @@ describe('the e2e env', () => {
     expect(rejectMainOnRed).toBe(true);
     expect(name).toBe(REJECT_FIRST_ENV_NAME);
     expect(Number(new URL(REJECT_FIRST_UPSTREAM).port)).toBe(PORTS.rejectFirstAuth);
+  });
+
+  it('gives the fallback Google flow (second_request, D254) an env of its own: E2E_ENV under another name, served behind its auth origin', () => {
+    const { name, ...rest } = SECOND_REQUEST_ENV;
+    const { name: _en, ...e2eRest } = E2E_ENV;
+    expect(rest).toEqual(e2eRest);
+    expect(name).toBe(SECOND_REQUEST_ENV_NAME);
+    expect(Number(new URL(SECOND_REQUEST_UPSTREAM).port)).toBe(PORTS.secondRequestAuth);
+  });
+
+  it('builds second_request from a copy of google.ts with only the flow constant changed, and refuses a google.ts without that line once', () => {
+    const real = readFileSync(fileURLToPath(new URL('../../../packages/web/src/auth/google.ts', import.meta.url)), 'utf8');
+    const copy = withSecondRequest(real);
+    expect(copy).toContain("export const GOOGLE_EMAIL_FLOW: GoogleEmailFlow = 'second_request';");
+    expect(copy).not.toContain(FLOW_IN_FORCE);
+    // One line differs, nothing else.
+    const a = real.split('\n');
+    const b = copy.split('\n');
+    expect(b.length).toBe(a.length);
+    expect(a.filter((line, i) => line !== b[i])).toEqual([FLOW_IN_FORCE]);
+    expect(() => withSecondRequest(real.replace(FLOW_IN_FORCE, ''))).toThrow(/exactly once/u);
+    expect(() => withSecondRequest(`${real}\n${FLOW_IN_FORCE}`)).toThrow(/exactly once/u);
   });
 
   it('gives the line for queued requests an env of its own (D1056): reject-first’s env with `queueLine` on and nothing else, served behind its auth origin', () => {

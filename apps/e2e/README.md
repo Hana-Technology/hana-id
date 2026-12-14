@@ -591,7 +591,9 @@ request (`login_hint`, `prompt=none`, the login's nonce; an account's `silentIdE
 error, and D273's interactive retry, the same request without `prompt`, is answered). It also takes batch B's
 openid-only login with the chooser (the export window's, and a record-only login's fallback when tokeninfo can't
 answer), a proof the vault asks for (`login_hint`, answered at once), and `second_request`'s request for the email
-scope (`response_type=token`, `scope=email`, `login_hint`, `prompt=none` or none; D264's "Try Google again" too).
+scope (`response_type=token`, `scope=email`, `login_hint`, `prompt=none` or none; D264's "Try Google again" too: an
+account's `silentAccessError` answers the silent one with that error, the email scope not granted yet, and its
+`accessCancelled` the interactive one with `access_denied`, Cancel on Google's email screen).
 `google.kinds` lists each request's kind in order (`token_first`, `id`, `login`, `proof`, `access`) and
 `google.tokeninfoCalls` each tokeninfo call's account. It refuses an ID token with the email scope, and signs RS256
 tokens with the claims Google sends for `scope=openid`; an account with `emailInIdToken` gets `email` and
@@ -628,8 +630,8 @@ stops it, and then only `runFor` and `fastForward` move it); `fastForward` moves
 and runs ties in creation order, so a test that fast-forwards past two timers can't tell which a user would see first
 (abandoned-login's chooser close waits in real time for that reason, D400).
 `tests/login.spec.ts` checks that
-another Google error (`server_error`, sent to the callback directly) still gives `google_error`. The `second_request` flow is covered by `@hana-id/web`'s unit and
-vault-harness tests only (the bundles have one flow compiled in). `tests/webcrypto.spec.ts` (D385) checks, in
+another Google error (`server_error`, sent to the callback directly) still gives `google_error`. The `second_request` flow (D254), which the bundles don't
+have compiled in, runs on pages of its own: `tests/second-request.spec.ts` (section "The fallback Google flow" below). `tests/webcrypto.spec.ts` (D385) checks, in
 every browser, that the WebCrypto calls Hana's pages make accept keys starting with zero bytes and give Node's bytes
 (AES-GCM and HKDF raw imports, Ed25519 raw public import and verify, the session key's generate, sign and export, RS256
 JWK verify): WebKit's Linux ports refuse such keys in Ed25519 generateKey (D381) and in PKCS#8 private imports, which
@@ -945,12 +947,41 @@ changed window at 420 and 320 px:
 
     HANA_SHOTS_DIR=<dir> corepack pnpm exec playwright test --project=chromium tests/approvals-reject-first-shots.spec.ts
 
+## The fallback Google flow: `local-e2e-second-request` (D254)
+
+How the sign-in window asks Google for the email scope is a code constant (`GOOGLE_EMAIL_FLOW` in
+`packages/web/src/auth/google.ts`, `'token_first'` since D270), not an env field, so every other spec runs token_first.
+A sixth env, `local-e2e-second-request` (`SECOND_REQUEST_ENV` in `src/stack.ts`), is the e2e env under another name:
+`src/build.ts` copies `@hana-id/web`'s `src` and `scripts` into `.build/base-<n>/web-second-request/` (its
+`node_modules` a link to the package's own), sets that one constant to `'second_request'` there (`withSecondRequest`
+refuses a `google.ts` without the line exactly once; `test/stack.test.ts` checks that only that line changes) and runs
+the copy's own `build-auth-pages.ts`, so the pages are built as a deploy builds them. The checkout's source is never
+touched. Only the auth pages are built (`pages/local-e2e-second-request/auth`), served on `PORTS.secondRequestAuth`
+(base + 25) as if at the e2e auth origin; a spec calls `routeSecondRequest(context)` (`src/browser-routes.ts`). The vault
+stays the e2e env's: its only use of the flow is a record-only login (an app without email login), which the spec
+doesn't run.
+
+`tests/second-request.spec.ts` (apps with email login): a first Google sign-in asks for the openid ID token with the
+chooser, then the email scope silently for that account (`['login', 'access']`, no tokeninfo), reaches `logged_in`
+through google-match, and token_first in a fresh browser opens the same wallet for that account; Google needing the
+user for the email scope (`silentAccessError`) shows Hana's explainer ("One more step with Google"), and Continue then
+Google's screen signs in. The email permission declined, as the product behaves today: a new Google identity gets the
+vault's "Your Google email address is needed" (D264) after "Not now", whose Cancel gives `login_cancelled`
+(`email_consent_declined`) with nothing on chain; Google's screen cancelled every time (`accessCancelled`) gives three
+of those screens, then the same error; "Sign in with email instead" is an email sign-in; a returning Google user with
+a wallet is signed in (D995) while the window still shows the explainer, which stays open until answered, and "Not
+now" then closes it with no google-match. A returning linked account (an email wallet, then Google with the same Gmail
+joined to it, case A) opens that wallet on the next two Google sign-ins with no screen. And the diagnostics: a pk_test_
+app's timings have `accessRead`, `matchRtt` and the callback's stages but no `firstLoad` or `firstPrep` (token_first's
+first leg), the callback page's two runs each mark `callback`, `relay`, `relayed`, and the vault frame marks
+`token`, `access-read`, `match`, `matched`.
+
 ## The line for queued requests switched on: `local-e2e-queue-line` (D1056)
 
-The switch (`approvalWindow.queueLine`) is off in every env, and the e2e env keeps it off. A sixth env,
+The switch (`approvalWindow.queueLine`) is off in every env, and the e2e env keeps it off. A seventh env,
 `local-e2e-queue-line` (`QUEUE_LINE_ENV` in `src/stack.ts`), is the reject-first env with `queueLine` on too, so the
 line is tested beside the red form: only its auth pages are built (`pages/local-e2e-queue-line/auth`) and served on a
-port of their own (`PORTS.queueLineAuth`, base + 25, also in `scripts/verify.mjs`'s port list) as if at the e2e auth
+port of their own (`PORTS.queueLineAuth`, base + 26, also in `scripts/verify.mjs`'s port list) as if at the e2e auth
 origin. A spec that wants them calls `routeQueueLine(context)` (`src/browser-routes.ts`), as `routeRejectFirst`.
 
 `tests/approvals-queue-line.spec.ts` (never retried, D985) sends three requests in one go (a coin send, a no-limit

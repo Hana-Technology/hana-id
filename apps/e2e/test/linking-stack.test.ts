@@ -61,6 +61,21 @@ describe('Google stub: batch 8b’s requests (proof, second_request’s access r
     const unknown = await g.authorize(url({ ...base, response_type: 'token', scope: 'email', login_hint: '7', prompt: 'none' }));
     expect(unknown.body).toContain('error=login_required');
   });
+
+  it('second_request’s email scope not granted yet: the silent request gets the account’s error, the interactive one an access token or, cancelled, access_denied', async () => {
+    const g = new GoogleStub();
+    g.accounts = [{ sub: '42', label: 'x', email: 'ada@gmail.com', emailVerified: true, silentAccessError: 'consent_required' }];
+    const silent = { ...base, response_type: 'token', scope: 'email', login_hint: '42', prompt: 'none' };
+    const { prompt: _p, ...asked } = silent;
+    expect((await g.authorize(url(silent))).body).toContain('#state=s&error=consent_required');
+    expect((await g.authorize(url(asked))).body).toMatch(/#access_token=ya29\.e2e\./u);
+    g.accounts = [{ sub: '42', label: 'x', email: 'ada@gmail.com', emailVerified: true, silentAccessError: 'consent_required', accessCancelled: true }];
+    expect((await g.authorize(url(silent))).body).toContain('#state=s&error=consent_required');
+    expect((await g.authorize(url(asked))).body).toContain('#state=s&error=access_denied');
+    // Neither touches an ID request for the account (token_first's, a proof).
+    expect((await g.authorize(url({ ...base, response_type: 'id_token', scope: 'openid', nonce: 'n', login_hint: '42' }))).body).toContain('id_token=');
+    expect((await g.authorize(url({ ...base, response_type: 'id_token', scope: 'openid', nonce: 'n', login_hint: '42', prompt: 'none' }))).body).toContain('id_token=');
+  });
 });
 
 describe('Google stub: token_first’s requests (D270, D273) and tokeninfo from the browser', () => {

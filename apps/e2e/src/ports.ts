@@ -67,11 +67,17 @@ export function portsFrom(base: number) {
      */
     rejectFirstAuth: base + 24,
     /**
+     * The auth pages of the second_request env (SECOND_REQUEST_ENV, D254): E2E_ENV's pages built with the fallback
+     * Google flow compiled in, served behind E2E_ENV's auth origin like the reject-first env's; a spec's browser
+     * context routes that origin here (tests/second-request.spec.ts), and every other spec keeps token_first.
+     */
+    secondRequestAuth: base + 25,
+    /**
      * The auth pages of the queue-line env (QUEUE_LINE_ENV, D1056): the reject-first env with `queueLine` on too, so
      * the line for queued requests is tested with the red form in the real flow; served behind E2E_ENV's auth origin
      * like the reject-first pages (tests/approvals-queue-line.spec.ts routes that origin here).
      */
-    queueLineAuth: base + 25,
+    queueLineAuth: base + 26,
     api: base + 30,
     liveApi: base + 31,
     /** The email issuer (apps/email-issuer's Worker), on its own origin as on sandbox-dev (D230). */

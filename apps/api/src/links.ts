@@ -134,6 +134,8 @@ const unavailable: LinkRefusal = { status: 502, code: 'near_unavailable', error:
 /** retire.rs `assert_not_removed`: the acting sign-in is a root whose removal is in force (only a passkey can be). */
 const removedActor: LinkRefusal = { status: 409, code: 'sign_in_removed', error: 'This sign-in was removed from its wallet' };
 const isRemoved = (who: Who): boolean => who.identity.status === 'own' && who.account?.retirement?.inForce === true;
+/** D1065: an add into an account whose root's removal waits (only a passkey root can have one). */
+const removalWaiting: LinkRefusal = { status: 409, code: 'removal_waiting', error: 'This wallet’s passkey is being removed; no sign-in can be added until that is settled' };
 
 interface Who {
   token: LoginToken;
@@ -163,6 +165,13 @@ async function precheckLink(env: Env, scopeId: string, a: LoginToken, n: LoginTo
   if (n.nonce !== newNonce || a.nonce !== accountNonce) return refused('link_mismatch', 'Link nonce doesn’t match');
   if (who.identity.key === added.identity.key) return refused('same_identity', 'Identities must differ');
   if (isRemoved(who)) return removedActor;
+  // Passkey linking piece 4 (D1065): no add while the account's root (a passkey) waits to be removed. A copied
+  // passkey whose removal the owner asked for must not plant a backup that outlasts it (24 h against the removal's
+  // 7 days). The contract still takes it from a direct call; this keeps Journear's relay out of it.
+  if (who.account?.retirement && !who.account.retirement.inForce) return removalWaiting;
+  // D1059 answer 4: in a wallet made with a passkey only the passkey proves an add; a backup never adds another
+  // (the contract would take any active sign-in, so a stolen backup could plant a second way in).
+  if (who.identity.status !== 'own' && who.account?.root.provider === 'passkey') return refused('passkey_required', 'Only the wallet’s passkey can add a sign-in');
   if (who.identity.status === 'pending') return { status: 409, code: 'link_pending', error: 'Sign-in method link is pending' };
   if (added.identity.opened) return refused('has_wallet', 'Sign-in method already has a wallet');
   if (added.identity.status !== 'own' || (added.account !== null && added.account.members.length > 0)) return refused('already_linked', 'Sign-in method is already linked');

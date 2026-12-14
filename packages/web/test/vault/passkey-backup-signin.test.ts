@@ -19,15 +19,18 @@ import {
   type RelayPasskeyAnswer,
   type RelayPayload,
   addressesFromCkdSecret,
+  autoLinkNonce,
   base64UrlEncode,
   ckdAppId,
   decryptCkd,
   decryptRelayValue,
   encryptRelayPayload,
   followSlot,
+  fromHex,
   identityKeyHex,
   isFollowNotice,
   newAppKey,
+  sessionHashOf,
   sha256,
   toHex,
   utf8,
@@ -584,6 +587,69 @@ describe('the removal rules', () => {
     expect(reply.error).toBeUndefined();
     expect(sessionPaths(b)).toEqual([passkeyPath(d), passkeyPath(d)]);
     expect(addressesIn(reply)).toEqual(addressesIn(byPasskey.reply));
+  });
+});
+
+describe('D1061: no automatic link into a wallet made with a passkey', () => {
+  /** The `auto_link` token an issuer before D1061 would have minted for A′ (G joins the account E is in, at once). */
+  async function oldIssuerToken(t: Tab, run: LoginRun, root: { provider: string; sub: string }): Promise<string> {
+    const p = run.params;
+    const session = { signer: ENV.signer, scopeId: SCOPE, sessionPublicKey: p.sessionPublicKey as Uint8Array, expiresAtMs: p.expiresAtMs as number, keyIndex: p.keyIndex as number, maxUses: p.maxUses as number, salt: p.salt as Uint8Array };
+    const nonce = autoLinkNonce({ signer: ENV.signer, scopeId: SCOPE, sessionHash: sessionHashOf(session), sessionIk: fromHex(keyOf(G)), join: 1, joinerIk: fromHex(keyOf(G)), targetRootIk: fromHex(keyOf(root)), targetEpoch: 1, immediate: true });
+    return issuer.token(emailClaims(p, { nonce, sub: EMAIL_SUB }, t.browser.timers.now));
+  }
+
+  it('A′: the issuer’s “not linkable” ends on use_email; “Sign in with email” is the backup’s own sign-in: the member’s notice, then the passkey’s path; no link sent', async () => {
+    const b = walletBrowser();
+    const d = esDevice();
+    wallet(b, d, [{ who: E }]);
+    // What the issuer answers now for a Google account whose address is the passkey wallet's email backup.
+    b.backend.googleMatch = () => ({ decision: 'case_a', googleHosted: true, linkable: false });
+    const t = await tab(b);
+    const { run, pending } = await start(t);
+    await backupToken(t, run, 'google');
+    expect(await notice(t, run, 2)).toEqual({ t: 'use_email', reason: 'provider_taken' });
+    expect(logins(b)).toEqual([]);
+    await answer(t, run, 2, { idToken: await issuer.token(emailClaims(run.params, {}, t.browser.timers.now)), as: 'session' });
+    expect(await notice(t, run, 4)).toMatchObject({ t: 'member_link', method: 'email', rootProvider: 'passkey' });
+    await answer(t, run, 4, { choice: 'keep' });
+    const reply = await pending;
+    expect(reply.error).toBeUndefined();
+    const expected = addressesOf(passkeyPath(d));
+    expect(addressesIn(reply)).toMatchObject({ stellar: expected.stellar, evm: expected.evm });
+    expect(sessionPaths(b)).toEqual([passkeyPath(d)]);
+    // One login, the email backup's token alone: nothing that could join the Google account to the wallet.
+    expect(logins(b)).toHaveLength(1);
+    expect(logins(b)[0]!.body).not.toHaveProperty('linkJwt');
+    expect((logins(b)[0]!.body as { jwt: string }).jwt.startsWith('{')).toBe(true);
+  });
+
+  it('A′ with an issuer from before D1061 (its silent token): the vault’s own refusal stays (root_unsupported), nothing sent', async () => {
+    const b = walletBrowser();
+    const d = esDevice();
+    wallet(b, d, [{ who: E }]);
+    const t = await tab(b);
+    const { run, pending } = await start(t);
+    const emailToken = await oldIssuerToken(t, run, rootOf(d));
+    b.backend.googleMatch = () => ({ decision: 'case_a', googleHosted: true, linkable: true, emailToken, linkImmediate: true });
+    await backupToken(t, run, 'google');
+    expect((await pending).error).toMatchObject({ code: 'login_method_unavailable', data: { reason: 'root_unsupported' } });
+    expect(logins(b)).toEqual([]);
+    expect(sessionPaths(b)).toEqual([]);
+  });
+
+  it('B′: the Google backup’s sign-in after “Continue with Google” (no ticket, so no caseB): the passkey’s path after the member’s notice, no link sent', async () => {
+    const b = walletBrowser();
+    const d = esDevice();
+    wallet(b, d, [{ who: G }]);
+    // What the issuer answers now: case B into the passkey wallet, never linkable.
+    b.backend.googleMatch = () => ({ decision: 'case_b', googleHosted: true, linkable: false });
+    const { reply, n } = await backupLogin(await tab(b), 'google');
+    expect(n).toMatchObject({ t: 'member_link', method: 'google', rootProvider: 'passkey' });
+    expect(reply.error).toBeUndefined();
+    expect(sessionPaths(b)).toEqual([passkeyPath(d)]);
+    expect(logins(b)).toHaveLength(1);
+    expect(logins(b)[0]!.body).not.toHaveProperty('linkJwt');
   });
 });
 

@@ -10923,6 +10923,23 @@ a pause also stops every cancel, so a pause stays the council's call (the playbo
 - **What it can't see:** removals sent straight to the contract. The contract counter that sees them (layout v8, read
   by the watchdog) is planned for the next contract upgrade that happens anyway (D1060, `mainnet-readiness.md` 4.34).
 
+## No automatic link into a passkey wallet (D1061)
+
+`architecture.md` "A backup opens the passkey wallet", `security.md` (the same section). **Built, not deployed, and
+inert after a deploy:** every rule keys on an account whose root is a passkey, and no env has one while no manifest
+has the `passkey` block. Three Workers carry a part: the email issuer (no token, challenge or ticket for such a
+join; `verify`'s new optional `root: 'passkey'`), the API (`/v1/login` refuses such a link, `409 link_refused`,
+`passkey_root`) and the vault and auth pages (`judgeLink` as before; the email step's sentence for `root:
+'passkey'`).
+
+**Deploy order: any.** Each layer only refuses, so no order opens anything: an old vault with the new issuer gets
+`linkable: false` and shows its existing screens (`use_email`; case B's "Continue with Google" with today's sentence);
+a new vault with an old issuer keeps its own refusal (`root_unsupported`); the API's refusal comes after every refusal
+it gave before. Against a direct contract call (no API, no vault) only the issuer stands: the contract still takes
+such a link, so until the issuer is deployed someone holding the matching sign-in could get its old token and send it
+themselves (a contract test pins this, for the optional rule of a later upgrade to flip). Deploy the issuer first
+when it matters. No migration, var, secret or binding; no contract change.
+
 ## Restoring a D1 database (Time Travel)
 
 Both D1 databases, the API's `DB` (`cloudflare.d1Name`) and the watchdog's (`watchdog.cloudflare.d1Name`, on the

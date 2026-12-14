@@ -409,6 +409,12 @@ interface Session {
    */
   viaMember: boolean;
   /**
+   * Passkey linking piece 4: the passkey that opened this session (its credential id, base64url), in memory only, for
+   * the device's sheet when `hana.linkAccount()` asks that passkey to confirm a backup. Absent after a reload or
+   * when another sign-in opened the session: the window then asks without a list, and the vault's check decides.
+   */
+  passkeyCredentialId?: string;
+  /**
    * D438: the issuer's sealed address of the identity that signed in, for this session (the vault can't open it; the
    * API puts it in identity tokens once the user shared it, D411), or null.
    */
@@ -927,6 +933,8 @@ export class Vault {
   private pending: PendingLogin | null = null;
   /** `hana.linkAccount` in its popup (build plan batch 8b); one at a time, never beside a login. */
   private pendingLink: PendingLink | null = null;
+  /** Failed links whose window still shows why (no longer running; a sign-out or a new sign-in still ends their wait). */
+  private readonly leavingLinks = new Set<PendingLink>();
   /** The email issuer's google-match (an env with an email issuer). */
   private issuer: IssuerApi | null = null;
   /** The sign-in methods last reported for the session's wallet (`linkChanged` reports the differences). */
@@ -2261,6 +2269,7 @@ export class Vault {
     this.continueIntent?.remove();
     this.continueIntent = null;
     this.pendingLink?.abort(new VaultError('login_cancelled', 'A sign-in replaced this one'));
+    for (const l of this.leavingLinks) l.abort(new VaultError('login_cancelled', 'A sign-in replaced this one'));
     // D990: the replaced sign-in's card (its loading words, or a failure's "Try again") goes.
     this.signinCard?.dispose();
     const card = new SigninCard(this.launcher, this.timers, {
@@ -2615,9 +2624,22 @@ export class Vault {
     const path = s?.path ?? this.liveDormant()?.path ?? null;
     if (!path) throw notLoggedIn();
     if (this.pending || this.pendingLink) throw new VaultError('busy', 'A sign-in is already running');
-    const task = new PendingLink(this.loginContext(() => undefined), popupBlocked ? 'vault' : 'partner', popupBlocked, { method, path });
+    const ctx = this.loginContext(() => undefined);
+    // Passkey linking piece 4 (6.3 E): a passkey wallet's backup is never added while a signing call of the page waits
+    // for the wallet: a sign-in it waits for, or an approval request waiting or on show. (A sign-in's own flag, which
+    // stays set for that session, is not this.)
+    ctx.signingWaits = () => this.windowWaitsFor !== null || (this.approvals?.pending ?? 0) > 0;
+    const credentialId = s && s.path === path ? (s.passkeyCredentialId ?? null) : null;
+    const task = new PendingLink(ctx, popupBlocked ? 'vault' : 'partner', popupBlocked, { method, path, credentialId });
     this.pendingLink = task;
     let intent: LauncherHandle | null = null;
+    // Failed, its window showing why: not running any more (another call may start), still ended by a sign-out.
+    task.onWindowShows = () => {
+      if (this.pendingLink === task) this.pendingLink = null;
+      this.leavingLinks.add(task);
+      intent?.remove();
+      intent = null;
+    };
     if (popupBlocked) {
       intent = this.launcher.push('Add a sign-in method in Journear Passport', () => {
         if (task.aborted) return;
@@ -2636,6 +2658,7 @@ export class Vault {
     } finally {
       intent?.remove();
       if (this.pendingLink === task) this.pendingLink = null;
+      this.leavingLinks.delete(task);
     }
   }
 
@@ -2851,6 +2874,7 @@ export class Vault {
       walletProofs: this.walletProofsFor(success.prk, success.sessionKey.publicKey, { stellar: success.addresses.stellar, evm: success.addresses.evm }),
       supportId: success.supportId,
       viaMember: openedByMember(success.path, success.identity),
+      ...(success.passkeyCredentialId !== undefined && !openedByMember(success.path, success.identity) ? { passkeyCredentialId: success.passkeyCredentialId } : {}),
       sealedEmail: success.sealedEmail,
       emailState: null,
       lastTouchAt: this.clock.now(),
@@ -3793,6 +3817,7 @@ export class Vault {
     // D1026: `data.reason: 'logout'`: the page's own sign-out (here, another tab's), no failure to show.
     this.abortPending(new VaultError('login_cancelled', 'Logged out in another tab', { reason: 'logout' }));
     this.pendingLink?.abort(new VaultError('login_cancelled', 'Logged out in another tab'));
+    for (const l of this.leavingLinks) l.abort(new VaultError('login_cancelled', 'Logged out in another tab'));
     if (s) this.endSession(true);
     this.dropDormant(true);
   }
@@ -3866,6 +3891,7 @@ export class Vault {
     // D1026: the sign-in's page hears this at once (`finishLoginInner`), with `data.reason: 'logout'`: its own act.
     this.abortPending(new VaultError('login_cancelled', 'Logged out', { reason: 'logout' }));
     this.pendingLink?.abort(new VaultError('login_cancelled', 'Logged out'));
+    for (const l of this.leavingLinks) l.abort(new VaultError('login_cancelled', 'Logged out'));
     // D990: a sign-out takes the sign-in card away (its loading words, a failure's "Try again").
     this.signinCard?.dispose();
     this.shareSheet?.cancel();

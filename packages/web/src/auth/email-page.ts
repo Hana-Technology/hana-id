@@ -62,7 +62,8 @@
 //   Cancel is a small outlined button on its own line under the sentence, after "Don't recognise it?";
 // - `stop`: why the login ended (a pending link: when it activates).
 // - `link_waiting` (D864): this email sign-in was refused because the email itself waits to join a wallet (someone
-//   linked it to a Google account with one code to this address): the screen says so, with the date the link starts
+//   linked it to a Google account with one code to this address, or, D1063, added it as a passkey wallet's backup):
+//   the screen says so ("a passkey" for the latter, D1059 answer 7), with the date the link starts
 //   working, and offers "Cancel this link" (one more code to the same address, over the vault's `link_change`
 //   commitment for this email only, answered `as: 'proof'`) or "Keep the link" (closes; nothing changes). Then
 //   `link_cancel`: the link was cancelled, was already gone, can't be cancelled any more (the waiting period ended:
@@ -323,6 +324,15 @@ export function earlyLineSpoken(line: EarlyLine, confirmed: boolean): string {
 export const LINK_DELAY_TEXT =
   '“Link and continue” lets this email open the same wallet too. If this isn’t a Gmail or Google Workspace address, the link starts working after a waiting period (24 hours; shorter in a test version), and you can cancel it until then.';
 
+/** Case B's sentence: the address's Google account made the wallet. */
+export const GOOGLE_WALLET_TEXT = 'This email belongs to a wallet you created by signing in with Google. Continue with Google to open it.';
+/**
+ * D1061 (the Tech Lead's line, 2026-12-14): case B where that Google account is a backup of a wallet made with a
+ * passkey (the issuer's `root: 'passkey'`), in a build with passkeys. Such a wallet takes no automatic link, so only
+ * "Continue with Google" is offered.
+ */
+export const PASSKEY_GOOGLE_WALLET_TEXT = 'This email’s Google account opens a wallet here. Continue with Google.';
+
 /**
  * D875: the wallet's own sign-in sees its older ways to sign in (past their first 7 days) as plain lines with Remove,
  * until Done is pressed on them in this browser. What a line says (by kind only, as the banners do), and the note
@@ -434,6 +444,9 @@ export function memberKindWords(method: string, rootProvider: string): { self: s
   const article = (w: string) => (w === 'email address' ? 'an email address' : w === 'passkey' ? 'a passkey' : 'a Google account');
   return { self, other, otherA: article(other) };
 }
+
+/** The waiting email's screen when the wallet was made with a passkey: the Tech Lead's heading (D1059 answer 7). */
+export const LINK_WAITING_PASSKEY_TITLE = 'A passkey is being linked to this email';
 
 /** D341: the line the screen after a cancel on Google's sign-in screen shows. */
 export const GOOGLE_CANCELLED_TEXT = 'Google sign-in was cancelled.';
@@ -973,7 +986,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         // Only a login's first step continues to Google; elsewhere this address opens no wallet of its own.
         return void abandon('email_unavailable', 'Sign in with Google', 'This email belongs to a wallet you created with Google. Sign in with Google instead.', 'login_method_unavailable');
       }
-      return showGoogleWallet(verified.link ?? null);
+      // D1061: the passkey wallet's own sentence only in a build with passkeys (elsewhere no such wallet opens here).
+      return showGoogleWallet(verified.link ?? null, false, verified.passkeyRoot === true && !!env.passkey);
     }
     // Piece 6-4 (D1038): the sign-up's backup: the passkey step sends it with the sign-up's registering answer.
     if (startAs.kind === 'link' && startAs.purpose === 'signup_backup') return signupResume(verified.idToken);
@@ -990,7 +1004,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
    * Case B: the address belongs to a wallet created with Google here. With the issuer's ticket: "Link and continue"
    * (this email joins that wallet, D139) or "Sign in with Google"; without it: "Continue with Google".
    */
-  function showGoogleWallet(link: { linkTicket: string; emailSub: string } | null, cancelled = false): void {
+  function showGoogleWallet(link: { linkTicket: string; emailSub: string } | null, cancelled = false, passkeyRoot = false): void {
     enter(null);
     const clientId = ctx.clientId;
     if (!clientId) {
@@ -1014,7 +1028,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       // token_first: an attempt under a fresh `state` that answers this login's slot, and whose cancel comes back to
       // these choices (D341); the link, when picked, rides in its entry (D139).
       if (google.tokenFirst) {
-        restartGoogle({ back: 'case_b', offer: link, caseB: withLink ? link : null });
+        restartGoogle({ back: 'case_b', offer: link, caseB: withLink ? link : null, passkeyRoot });
         return;
       }
       // The relay key entry stays for /login/callback; with the link, the ticket and the `sub` ride in it (D139).
@@ -1070,7 +1084,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         d.h('h1', {}, 'Sign in with Google'),
         header(),
         cancelled ? alert(d, 'info', { class: 'note', attrs: { role: 'status', id: 'google-cancelled' } }, GOOGLE_CANCELLED_TEXT) : null,
-        d.h('p', {}, 'This email belongs to a wallet you created by signing in with Google. Continue with Google to open it.'),
+        // Never beside "Link and continue": the passkey wallet's line only when no link is offered.
+        d.h('p', {}, passkeyRoot && !link ? PASSKEY_GOOGLE_WALLET_TEXT : GOOGLE_WALLET_TEXT),
         link
           ? d.h(
               'p',
@@ -1092,7 +1107,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
    * that account's access token) it is that retry again: the openid ID token of that account; otherwise token_first's
    * first request, with the account chooser.
    */
-  function restartGoogle(o: { back: 'chooser' | 'case_b'; offer?: { linkTicket: string; emailSub: string } | null; caseB?: { linkTicket: string; emailSub: string } | null }): void {
+  function restartGoogle(o: { back: 'chooser' | 'case_b'; offer?: { linkTicket: string; emailSub: string } | null; caseB?: { linkTicket: string; emailSub: string } | null; passkeyRoot?: boolean }): void {
     // Past the login's limit the vault has stopped waiting: no new attempt (the page says the sign-in took too long).
     if (pastDeadline()) return;
     const clientId = ctx.clientId;
@@ -1113,6 +1128,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         slot: rid,
         back: o.back,
         ...(o.offer ? { offer: o.offer } : {}),
+        ...(o.passkeyRoot ? { passkeyRoot: true } : {}),
         ...(o.caseB ? { caseB: o.caseB } : {}),
         ...(taken.record ? { record: true } : {}),
         ...(hint ? { leg: 'id' as const, loginHint: hint, interactive: true } : {}),
@@ -1303,6 +1319,9 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     if (change && failed !== null) return showChangeResult(change, failed, 'not_proved');
     // The vault answers a check that didn't finish with the stop's outcome (nothing sent), and the sign-in goes on.
     if (keeping && failed !== null) return readNotice(slot + 2);
+    // Passkey linking piece 4: the passkey step of `hana.linkAccount()`'s backup stopped here; the vault was told, and
+    // the screen says why (as the offer's own step does).
+    if (failed !== null && linkTaskBackup() && backupAt(slot, 2)) return showBackupStopped(failed);
     if ('error' in payload) {
       endFollow();
       d.show(d.h('section', { class: 'panel' }, d.h('h1', {}, 'Sign-in cancelled'), d.h('p', { class: 'muted' }, 'You can close this window.')));
@@ -1728,6 +1747,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     const b: BackupStarted | null = ctx.backup ?? null;
     return b !== null && slot === b.at + after;
   };
+  /** Passkey linking piece 4: this window is `hana.linkAccount()`'s for a passkey wallet (its backup started at slot 0). */
+  const linkTaskBackup = (): boolean => ctx.backup?.at === 0;
   const offerDueHere = (): boolean => backupOfferDue(readBackupSeen(deps.tickets), now());
   /** Records that the offer was shown now (and "Don't ask again" when chosen). Storage refused: it may be shown again. */
   const noteOffer = (never: boolean): void => {
@@ -1818,20 +1839,31 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
   function showBackupPasskey(p: PasskeyProve, slot: number): void {
     const credentials = deps.credentials === undefined ? webAuthnIn(win as unknown as Parameters<typeof webAuthnIn>[0]) : deps.credentials;
     const rpId = env.passkey?.rpId ?? null;
+    /**
+     * Passkey linking piece 4: in `hana.linkAccount()`'s window the vault waits for this answer, so it is told why
+     * the step stopped here (nothing was asked of the device, nothing proved) and its last word is the screen.
+     * The offer after a sign-in (6-4) stops here as before.
+     */
+    const stopped = (code: string): void => {
+      if (linkTaskBackup()) void answer(slot, { error: code });
+      else showBackupStopped(code);
+    };
     const go = d.h('button', { class: `primary ${BTN.primary} jp-btn-lg`, attrs: { type: 'button', id: 'backup-passkey-continue' } }, BACKUP_TEXT.continue) as HTMLButtonElement;
     go.addEventListener('click', () => {
       go.setAttribute('disabled', '');
       const timeout = promptTimeout(p.expiresAtMs, now());
-      if (!credentials || !rpId || timeout === null) return showBackupStopped(!credentials || !rpId ? 'passkey_unavailable' : 'passkey_expired');
+      if (!credentials || !rpId || timeout === null) return stopped(!credentials || !rpId ? 'passkey_unavailable' : 'passkey_expired');
       let challenge: Uint8Array;
       try {
         challenge = linkAccountChallenge(env.signer, ctx.scopeId, p);
       } catch {
-        return showBackupStopped('passkey_challenge');
+        return stopped('passkey_challenge');
       }
       let call: Promise<Credential | null>;
       try {
-        call = credentials.get(getOptions({ rpId, challenge, timeout, allow: base64UrlDecode(p.credentialId) }));
+        // No credential id (the session was opened another way): the sheet lists this site's passkeys, and the
+        // vault's check decides, so only this wallet's passkey proves the backup.
+        call = credentials.get(getOptions({ rpId, challenge, timeout, ...(p.credentialId !== undefined ? { allow: base64UrlDecode(p.credentialId) } : {}) }));
       } catch (e) {
         call = Promise.reject(e);
       }
@@ -1843,7 +1875,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         },
         (e: unknown) => {
           // A closed sheet, no passkey here, its time up: the same screen, to try again. A set-up fault stops it.
-          if (deviceRefusal(e, 'get') === 'security') return showBackupStopped('passkey_unavailable');
+          if (deviceRefusal(e, 'get') === 'security') return stopped('passkey_unavailable');
           showBackupPasskey(p, slot);
         },
       );
@@ -1892,7 +1924,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     else {
       const failure = changeFailure(code);
       const advice = (end: string) => d.h('p', { attrs: { id: 'backup-advice' } }, 'Close this window, then sign in to ', app(), end);
-      if (failure === 'not_you') body = [say(CHANGE_TEXT.notYou), advice(' again to try again.')];
+      // Passkey linking piece 4: another passkey than the wallet's answered: "Wrong passkey." (D1041's line).
+      if (failure === 'not_you') body = [say(code === 'passkey_mismatch' ? CHANGE_TEXT.wrongPasskey : CHANGE_TEXT.notYou), advice(' again to try again.')];
       else if (failure === 'changed') body = [say(CHANGE_TEXT.changed), advice(' again to see them as they are now.')];
       else body = [say(CHANGE_TEXT.busy), advice(' again later to try again.')];
       body.push(d.h('p', { class: 'code' }, supportCode(code)));
@@ -2335,12 +2368,14 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
    * The person who just proved this mailbox learns that it is being linked with another sign-in (`n.provider`, the
    * wallet's own: named only by its kind, as the banners do), and since when it will work; Cancel proves the mailbox
    * once more over the vault's `link_change` commitment. The safe default is to cancel: the one who made the link can
-   * make it again, while a link nobody here made would let this email open someone else's wallet.
+   * make it again, while a link nobody here made would let this email open someone else's wallet. A wallet made with
+   * a passkey (passkey linking piece 2, D1059 answer 7, D1063) is named "a passkey" ("that passkey" in the results).
    */
   function showLinkWaiting(n: Extract<FollowNotice, { t: 'link_waiting' }>, slot: number): void {
     const google = n.provider === 'google';
-    const other = google ? 'a Google account' : 'another sign-in';
-    waitingOther = google ? 'that Google account' : 'that sign-in';
+    const passkey = n.provider === 'passkey';
+    const other = google ? 'a Google account' : passkey ? 'a passkey' : 'another sign-in';
+    waitingOther = google ? 'that Google account' : passkey ? 'that passkey' : 'that sign-in';
     const when = dateText(n.effectiveAtMs);
     const cancelB = d.h('button', { class: `primary ${BTN.primary} jp-btn-lg`, attrs: { type: 'button', id: 'link-cancel' } }, 'Cancel this link');
     const keepB = d.h('button', { class: `${BTN.secondary} jp-btn-lg`, attrs: { type: 'button', id: 'link-keep' } }, 'Keep the link');
@@ -2376,7 +2411,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       d.h(
         'section',
         { class: 'panel', attrs: { id: 'link-waiting' } },
-        d.h('h1', {}, google ? 'A Google account is being linked to this email' : 'Another sign-in is being linked to this email'),
+        d.h('h1', {}, google ? 'A Google account is being linked to this email' : passkey ? LINK_WAITING_PASSKEY_TITLE : 'Another sign-in is being linked to this email'),
         header(),
         alert(d, 'warning', { class: 'note', attrs: { role: 'alert', id: 'link-waiting-what' } }, `This email is being linked with ${other}, so both will open the same ${BRAND.company} wallet. The link starts working on ${when}. Until then, you can’t sign in here with this email.`),
         d.h('p', { attrs: { id: 'link-waiting-advice' } }, 'Didn’t do this? Cancel the link. We’ll send one more code to this email to check it’s you. If you’re not sure, cancel it.'),
@@ -2945,7 +2980,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     deadlineTimer = setT(() => {
       if (stage !== 'done' && stage !== 'error' && stage !== 'relaying' && !follow) pastDeadline();
     }, Math.max(0, deadlineAt - now()));
-    if (taken.back === 'case_b') showGoogleWallet(taken.offer ?? null, true);
+    if (taken.back === 'case_b') showGoogleWallet(taken.offer ?? null, true, taken.passkeyRoot === true && !!env.passkey);
     else showChooser();
     return page;
   }

@@ -338,6 +338,11 @@ never offer a passkey, even once they are on.
   So a passkey makes a wallet of its own, with its own addresses: a user who already has a wallet from Google or
   email keeps signing in that way to reach it. Journear's window offers a new passkey wallet a Google or email
   backup; your page does nothing for that.
+- New: `linkAccount()` works on a passkey wallet: it adds a Google or email backup, and asks for the passkey.
+  Journear's window says first that it adds a backup, then signs in the new method, then asks the user to confirm
+  with the wallet's passkey (never with a backup). Same call, same answer, same 24 h wait. It rejects with
+  `link_refused` `unsupported` while the passkey is being removed, and with `wrong_account` when another passkey
+  answered.
 - New: `hana.account()` also returns `passkeyRemoval`: null, or when the wallet's passkey is being removed,
   `{ effectiveAtMs, requestedByKind, inForce, final }` (when it stops working; which sign-in asked, or null; whether
   it no longer works; whether that is settled). Show it to the user, as you show a pending method. Keeping or
@@ -1180,7 +1185,16 @@ button.addEventListener('click', async () => {
     another address (a second Google account, a work email). The Journear Passport popup signs in the new method, then the
     wallet's own; the link opens the wallet after 24 h (`{provider, status: 'pending', effectiveAtMs}`). It rejects
     with `link_refused` (`data.reason`: `provider_taken`, `account_full`, `already_linked`, `has_wallet` when that
-    method already opened a wallet of its own, `links_unavailable`) before any transaction.
+    method already opened a wallet of its own, `links_unavailable`, `wrong_account` when the wallet's own sign-in was
+    another account) before any transaction.
+    On a wallet made with a passkey (SDK 0.8.0 or later), the new method is the wallet's backup: the popup says
+    "Add a backup", signs in the new method, then asks for the wallet's passkey (a backup can't add another backup),
+    and shows the result itself. More reasons: `unsupported` (the passkey is being removed, your app no longer offers
+    passkeys, or the browser can't use passkeys), `wrong_account` (another passkey answered); `busy` while one of your
+    signing requests waits; `login_cancelled` when the user cancels. After a failure the popup shows why, and the
+    call settles when the person closes the popup (at most 5 minutes; at once if the user signs out). Meanwhile
+    another `linkAccount()` or `requestEmailSharing()` is not refused with `busy`. `api_unavailable` with `data.reason: 'link_unknown'`: the answer was
+    lost and the chain doesn't show the link yet; read `hana.account()`.
 - <a id="support-id"></a>**Support ID** (SDK 0.2.0 or later). While a user is logged in,
   `hana.supportId` is their Support ID, `HANA-XXXX-XXXX` (`useHana().supportId` in React; `supportIdChanged` when it
   changes; null when logged out). It is the short form of the identity token's `sub` (section 15), so it is the same

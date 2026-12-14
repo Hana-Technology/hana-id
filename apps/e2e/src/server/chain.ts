@@ -97,6 +97,14 @@ export class Chain {
    */
   readonly passkeyScopes = new Set<string>();
   /**
+   * Contract layout v6's passkey records, `get_passkey(cred, key_id)`: `{alg, key}` (hex) by `<cred hex>|<key id hex>`
+   * (put there by tests, `POST /__e2e/passkeys/record`). With the passkey domain pair of this env's auth origin
+   * (`get_passkey_config`), a passkey wallet's own proof is checked here as on testnet (`hana.linkAccount()` on a
+   * passkey wallet). The browser holds the passkey only in the spec that put it here (WebAuthn refuses this stack's
+   * IP-address domain, so that spec signs in the page itself).
+   */
+  readonly passkeyRecords = new Map<string, { alg: number; key: string }>();
+  /**
    * Contract v3's accounts and links (build plan batches 7 and 8b), as packages/web's vault test harness models them:
    * identity keys whose own path was derived (`opened`, D130) and accounts by root identity key.
    */
@@ -355,7 +363,14 @@ export class Chain {
               : null,
         };
       case 'scope_for_client':
+        if (args.provider === 'passkey') return { value: typeof args.aud === 'string' && args.aud.startsWith('passkey:') && this.passkeyScopes.has(args.aud.slice('passkey:'.length)) ? args.aud.slice('passkey:'.length) : null };
         return { value: this.emailKey && args.provider === 'email' && typeof args.aud === 'string' && args.aud.startsWith('email:') ? args.aud.slice('email:'.length) : null };
+      case 'get_passkey_config':
+        return { value: { origins: E2E_ENV.passkey ? [[E2E_ENV.passkey.rpId, new URL(E2E_ENV.authOrigin).origin]] : [], pending_origins: [] } };
+      case 'get_passkey':
+        return typeof args.cred === 'string' && typeof args.key_id === 'string' ? { value: this.passkeyRecords.get(`${args.cred}|${args.key_id}`) ?? null } : undefined;
+      case 'get_rsa_passkeys':
+        return { value: [] };
       case 'get_issuer_keys':
         return { value: args.provider === 'email' ? (this.emailKey ? [this.emailKey] : null) : null };
       case 'get_self_issued':

@@ -11,6 +11,7 @@
 //! - `Passkey`, a test passkey that signs any claims (ES256 with the `p256` crate, RS256 with `test_rsa.rs`), for
 //!   other sessions, audiences and times.
 
+mod auto_link;
 mod retire;
 mod signup;
 

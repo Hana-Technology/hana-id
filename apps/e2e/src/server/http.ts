@@ -1,6 +1,7 @@
 // A Fetch-API handler on a Node HTTP server, so the API Worker's own request handlers (vault page, page hosts) run
 // unchanged, and the mocks are written against the same Request/Response types.
 import { type IncomingMessage, type Server, type ServerResponse, createServer } from 'node:http';
+import { withRequestClock } from './stack-clock.ts';
 
 export type Handler = (request: Request, signal: AbortSignal) => Promise<Response> | Response;
 
@@ -62,7 +63,8 @@ export async function serve(port: number, hosts: readonly string[], handler: Han
         }
         const url = `http://${req.headers.host ?? `127.0.0.1:${port}`}${req.url ?? '/'}`;
         const request = new Request(url, { method, headers: toHeaders(req), ...(body ? { body: new Uint8Array(body) } : {}) });
-        await respond(res, await handler(request, abort.signal));
+        // A pinned test's request is answered on its clock (stack-clock.ts), the header removed first.
+        await respond(res, await withRequestClock(request, (r) => handler(r, abort.signal)));
       } catch (e) {
         if (abort.signal.aborted) return;
         console.error(`[e2e] ${req.method} ${req.url} failed:`, e instanceof Error ? e.message : e);

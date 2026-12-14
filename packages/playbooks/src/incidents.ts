@@ -1752,10 +1752,10 @@ const passkeyRemovalBurst: Playbook = {
   summary:
     "A `passkey_removal_burst` security event: across the whole environment, the removal requests Journear relayed, or the cancels by a different sign-in than the one that asked (disputed cancels), reached a level of the manifest's `removalAlarm` in a window. Many taken-over backups asking at once, or a partner's page or script gone wrong. Alert only: nothing was refused or paused, and nothing ever is automatically.",
   signals: [
-    "A `passkey_removal_burst` row in the admin's security events, emailed by the feed to the security alias (no org: the count is the environment's): `counter` (`requests` or `disputed_cancels`), `level` (`warn` or `alarm`), `window` (`hour`, `day` or `week`, fixed UTC windows), `windowStart`, `threshold`, and the counts now: `requests` (hour, day, week), `cancels` (hour, day), `disputedCancels` (day). One per counter, level and window at most. Counts only: no app, wallet or sign-in.",
+    "A `passkey_removal_burst` row in the admin's security events, emailed by the feed to the security alias (no org: the count is the environment's): `counter` (`requests` or `disputed_cancels`), `level` (`warn` or `alarm`), `window` (`hour`, `day` or `week`, fixed UTC windows), `windowStart`, `threshold`, `count` (the sliding count that reached it: this window's plus the previous window's share not yet elapsed), and the counts now: `requests` (hour, day, week), `cancels` (hour, day), `disputedCancels` (day). One per counter, level and window at most. Counts only: no app, wallet or sign-in.",
     "`source: api_relay`: it counts only what Journear relayed. A removal sent straight to the contract (a Google token or the passkey's own proof, with the sender's own gas) is not in it; the contract counter that sees those is planned for the next contract upgrade (D1060).",
     'The API Worker’s log lines: `passkey_removal_burst` for each event written, `passkey_removals_high` naming the app past 20 requests an hour or 100 a day, `passkey_removal_cancels_high` for one wallet past 20 cancels an hour.',
-    "Testnet levels: requests warn at 10 an hour, alarm at 30 an hour or 100 a day; disputed cancels warn at 3, alarm at 10 a day. Mainnet: requests warn at 5 an hour or 20 a day, alarm at 20 an hour, 50 a day or 150 a week; disputed cancels 2 and 5 (the manifest's `removalAlarm`; envs/README.md).",
+    "Testnet levels: requests warn at 10 an hour or 30 a day, alarm at 30 an hour or 100 a day; disputed cancels warn at 3, alarm at 10 a day. Mainnet: requests warn at 5 an hour or 20 a day, alarm at 20 an hour, 50 a day or 150 a week; disputed cancels 2 and 5 (the manifest's `removalAlarm`; envs/README.md).",
   ],
   impact: [
     'The removals are waiting, not done: each can be cancelled by the passkey or by any active backup sign-in until it takes force (the env’s `retire_delay_ms`: 7 days by default, minutes on sandbox envs). Staff cannot stop, undo or hurry one, and must never say they can.',
@@ -1768,7 +1768,13 @@ const passkeyRemovalBurst: Playbook = {
       title: 'Read the numbers',
       who: 'the Tech Lead',
       detail:
-        'From the event: which counter, which window, and the requests, cancels and disputed cancels now. From the API Worker’s logs for the same window: the `passkey_removals_high` lines say which app (or Passport Home) the requests came through. One app or many? Requests with cancels close behind them, or requests nobody cancels?',
+        'From the event: which counter, which window, and the requests, cancels and disputed cancels now. `counter: unavailable` means the alarm itself could not count (its `reason`): treat the alarm as off and read the logs below until it stops. From the API Worker’s logs for the same window: the `passkey_removals_high` lines say which app (or Passport Home) the requests came through, and `passkey_removal_cancels_high` names a wallet’s cancels past 20 an hour. One app or many? Requests with cancels close behind them, or requests nobody cancels?',
+    },
+    {
+      title: 'Check it is not one person: the window’s alert is spent',
+      who: 'the Tech Lead',
+      detail:
+        'The levels are env-wide and the per-app counts only write log lines, so one person can reach a level alone: one wallet’s own requests (up to 3 an hour and 6 a day through Journear) with its other sign-ins cancelling them (disputed cancels), or a handful of their own wallets. Then that window’s alert is spent: a real wave later in the same window sends no second email. So check the `passkey_removals_high` and `passkey_removal_cancels_high` lines and a few wallets (next step) first, and if it is one person or one test, keep reading the logs and the security events list by hand until the window ends (an hour, a UTC day or the week the event names).',
     },
     {
       title: 'Tell a cause apart',

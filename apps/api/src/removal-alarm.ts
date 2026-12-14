@@ -4,22 +4,27 @@
 // a level of the manifest's `removalAlarm` (the var REMOVAL_ALARM), once per level, window and window start. The admin
 // feed emails it to the security alias (no org: an env-wide count belongs to no partner).
 //
-// - What counts: only a relay that succeeded (retire.ts calls this after `relay` answered ok). A refusal before the
-//   relay, a relay that failed or was certainly not executed, and a route that doesn't exist (passkeys off, a contract
-//   before layout v7: `removalOn`) count nothing.
+// - What counts: a relay that succeeded, and one whose outcome is unknown (a timeout, a NEAR error after sending: it
+//   may have executed; retire.ts `alarmCounts`). A refusal before the relay, a relay certainly not executed, a
+//   contract refusal, and a route that doesn't exist (passkeys off, a contract before layout v7: `removalOn`) count
+//   nothing.
 // - A DISPUTED cancel is one whose sign-in (the actor's identity key) is not the one that asked
 //   (`retirement.requestedBy` on chain when the API checked the cancel). An honest removal is almost never cancelled by
 //   another sign-in, and an attacker can't hold the victims' cancels back, so its levels are low. A disputed cancel is
 //   a cancel too.
-// - Windows are the rate limiter's fixed ones in UTC: the clock hour, the UTC day, the 7-day week (from the epoch). A
-//   burst that straddles a window's edge is split between two windows: the hour levels sit well under the day levels
-//   for that reason, and phase 2's contract counter (the watchdog, any window) replaces this for mainnet.
-// - One env-wide RateLimiter object (REMOVAL_ALARM_OBJECT) holds plain counters (`requests:hour`, `cancels:day`,
-//   `disputed:day`, …). Its `tally` counts one and names each level the counter has reached whose alert is not yet
-//   marked in that window; the event is written, then marked (`markAlerted`), so a failed write is retried by the next
-//   count and a written one is never repeated in the window. The event's id (kind, counter, level, window, start)
-//   makes a repeat a no-op either way. A level reads the counter itself, so a level changed mid-window (a redeploy)
-//   judges that whole window's count.
+// - Windows are fixed UTC ones (the clock hour, the UTC day, the 7-day week from the epoch), judged on a sliding
+//   estimate: this window's count plus the previous window's times the share of this window not yet elapsed. So a
+//   burst split by a window's edge (29 + 29 across an hour) is not halved (review of PR 390). A burst that goes on into
+//   the next window is reported again in it.
+// - One env-wide RateLimiter object (REMOVAL_ALARM_OBJECT) holds the counters (`requests:hour`, `cancels:day`,
+//   `disputed:day`, …; current and previous window). Its `tally` counts one and names each level reached and not yet
+//   marked, with the window start on ITS clock (the request's start time can lag it at a window's edge); the event's
+//   id and detail use that start, and `markWindows` marks exactly that window after the event was written. So a failed
+//   write is retried by the next count, a written one is never repeated in the window, and the event's id (kind,
+//   counter, level, window, start) makes a repeat a no-op either way. A level reads the counters themselves, so a level
+//   changed mid-window (a redeploy) judges that whole window.
+// - When the alarm itself fails (the limiter can't be reached, or an event can't be written) it says so: one
+//   `passkey_removal_burst` event with `counter: 'unavailable'` an hour at most (`unavailableEvent`), to the alias.
 // - Never a refusal and never a pause (a pause also stops every cancel): a limiter or D1 failure is a log line, and
 //   the route's answer is the same either way.
 //
@@ -82,6 +87,27 @@ export interface RemovalCounted {
   written: string[];
 }
 
+/** The hour an "unavailable" event was last written by this isolate (the event's id makes it once an hour anyway). */
+let unavailableHour = -1;
+
+/**
+ * The alarm itself could not count or write (review of PR 390, MEDIUM 3: it must not fail open silently): one
+ * `passkey_removal_burst` event with `counter: 'unavailable'`, at most once per clock hour, to the security alias only
+ * (no org). Never throws; a write that fails too leaves the log line only.
+ */
+export async function unavailableEvent(env: Env, reason: 'limiter_unavailable' | 'event_write_failed', now: number): Promise<boolean> {
+  const windowStart = Math.floor(now / HOUR) * HOUR;
+  if (unavailableHour === windowStart) return true;
+  const ok = await securityEvent(env, {
+    kind: REMOVAL_BURST_KIND,
+    idParts: ['unavailable', 'alarm', 'hour', String(windowStart)],
+    now,
+    detail: { counter: 'unavailable', level: 'alarm', window: 'hour', windowStart, windowMs: HOUR, reason, source: 'api_relay', note: 'The passkey removal alarm could not count. Removals may go unseen until it works again.' },
+  });
+  if (ok) unavailableHour = windowStart;
+  return ok;
+}
+
 /**
  * Counts one relayed removal request or cancel (see the top of this file) and writes the events of any level it
  * reached. Never throws. `subject`: the object's name (tests give each case its own).
@@ -95,19 +121,24 @@ export async function countRemoval(env: Env, e: { action: 'request' | 'cancel'; 
   const fail = (code: string): void => log({ event: 'passkey_removal_alarm', outcome: 'error', requestId: e.requestId, endpoint: e.endpoint, code }, 'error');
   const stub = limiter(env, subject);
   let counts: Record<string, number>;
-  let reached: string[];
+  let reached: { name: string; windowStart: number; estimate: number }[];
   try {
     ({ counts, reached } = await stub.tally([...counters], levels.map(({ name, counter, windowMs, at }) => ({ name, counter, windowMs, at })), all, now));
   } catch {
     fail('limiter_unavailable');
+    await unavailableEvent(env, 'limiter_unavailable', now);
     return { counted: false, written: [] };
   }
   if (reached.length === 0) return { counted: true, written: [] };
 
   const n = (k: string): number => counts[k] ?? 0;
-  const written: RemovalLevel[] = [];
-  for (const v of levels.filter((l) => reached.includes(l.name))) {
-    const windowStart = Math.floor(now / v.windowMs) * v.windowMs;
+  const written: { level: RemovalLevel; windowStart: number }[] = [];
+  let failed = false;
+  for (const r of reached) {
+    const v = levels.find((l) => l.name === r.name);
+    if (!v) continue;
+    // The window the limiter judged in, on its own clock: never one worked out from this request's start time.
+    const { windowStart } = r;
     const ok = await securityEvent(env, {
       kind: REMOVAL_BURST_KIND,
       idParts: [v.what, v.level, v.window, String(windowStart)],
@@ -119,6 +150,8 @@ export async function countRemoval(env: Env, e: { action: 'request' | 'cancel'; 
         windowStart,
         windowMs: v.windowMs,
         threshold: v.at,
+        // The sliding count that reached the level (this window, plus the previous window's unelapsed share).
+        count: Math.floor(r.estimate),
         // What the API relayed in the windows current now (not removals sent straight to the contract).
         source: 'api_relay',
         requests: { hour: n('requests:hour'), day: n('requests:day'), week: n('requests:week') },
@@ -128,19 +161,20 @@ export async function countRemoval(env: Env, e: { action: 'request' | 'cancel'; 
     });
     if (!ok) {
       fail('event_write_failed');
+      failed = true;
       continue;
     }
-    written.push(v);
+    written.push({ level: v, windowStart });
     log({ event: 'passkey_removal_burst', requestId: e.requestId, endpoint: e.endpoint, code: `${v.what}_${v.level}_${v.window}`, windowStart }, v.level === 'alarm' ? 'error' : 'warn');
   }
+  if (failed) await unavailableEvent(env, 'event_write_failed', now);
   if (written.length > 0) {
     try {
-      await stub.markAlerted(written.map((v) => ({ name: v.name, windowMs: v.windowMs, max: v.at - 1, soft: true })), written.map((v) => v.name), now);
+      await stub.markWindows(written.map((w) => ({ name: w.level.name, windowMs: w.level.windowMs, windowStart: w.windowStart })));
     } catch {
       // Not marked: the next count past the level writes again, a no-op by the event's id, and marks it then.
       fail('mark_failed');
     }
   }
-  return { counted: true, written: written.map((v) => v.name) };
+  return { counted: true, written: written.map((w) => w.level.name) };
 }
-

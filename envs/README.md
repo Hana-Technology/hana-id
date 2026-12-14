@@ -193,10 +193,10 @@ brakes"). Its limits come with piece 7.
 `removalAlarm` (optional; D1060): the passkey removal burst alarm's levels, `{ "requests": { "warn": {"hour"?,
 "day"?, "week"?}, "alarm": {…} }, "disputedCancels": { "warn": n, "alarm": n } }`. The API counts, across the env,
 the removal requests and cancels it relayed, in fixed UTC windows (the clock hour, the UTC day, the limiter's 7-day
-week); a count reaching a level writes one `passkey_removal_burst` security event for that window, which the admin
+week, each judged on a sliding estimate with the previous window); a count reaching a level writes one `passkey_removal_burst` security event for that window, which the admin
 feed emails to the security alias. A disputed cancel is one by a different sign-in than the one that asked; its levels
 are per UTC day. Every level is a whole number from 1 to 1,000,000; each request level names at least one window; a
-warning must be below its alarm in the same window. Absent: testnet's levels (requests warn at 10 an hour, alarm at
+warning must be below its alarm in the same window. Absent: testnet's levels (requests warn at 10 an hour or 30 a day, alarm at
 30 an hour or 100 a day; disputed cancels warn at 3, alarm at 10 a day); the strict mainnet block (requests warn at 5
 an hour or 20 a day, alarm at 20 an hour, 50 a day or 150 a week; disputed cancels 2 and 5) on any other network.
 `gen` writes the resolved levels as the API var `REMOVAL_ALARM`; the API reads anything it can't parse as the mainnet

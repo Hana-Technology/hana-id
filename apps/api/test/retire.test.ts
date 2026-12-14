@@ -11,7 +11,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import vectors from '../../../packages/core/test/vectors/passkey-removal-v1.json';
 import { fromHex, hex } from '../src/bytes.ts';
 import { DEFAULT_GAS_TGAS } from '../src/gas.ts';
-import { ipKey, limiter } from '../src/handlers.ts';
+import { ipKey, limiter, NOT_EXECUTED } from '../src/handlers.ts';
+import type { RelayResult } from '../src/relayer-key.ts';
 import { LINK_CHANGES_PER_ROOT_MINUTE, linkRootWindow } from '../src/links.ts';
 import { PASSKEY_OPEN, PASSKEY_OPEN_APP_LEASE, PASSKEY_OPEN_LEASE_MS, passkeyOpenLimiterKey } from '../src/passkey/limits.ts';
 import { clearLinkViewCaches, parseAccount, parseIdentity, parseRetirement, ViewShapeError } from '../src/link-views.ts';
@@ -34,6 +35,7 @@ import {
   REMOVALS_PER_ROOT_HOUR,
   RETIRE_ROOT_ACTION,
   type RemovalAction,
+  alarmCounts,
   removalOn,
   tellIssuer,
   toRemovalBody,
@@ -1251,6 +1253,40 @@ describe('the removal burst alarm: what the routes count (D1060)', () => {
       throw new Error('No removal is waiting');
     };
     expect(await delta(async () => expect((await send(LINK_RETIRE_CANCEL_ENDPOINT, 'passkey')).status).toBe(422))).toEqual({ requests: 0, cancels: 0, disputed: 0 });
+  });
+
+  it('a relay whose outcome is unknown (it may have executed) counts: review of PR 390', async () => {
+    // send_tx times out and every poll for the outcome fails: the relay gives up on its deadline (504 timeout), the
+    // transaction sent. Run the clock fast, as home-link-cancel.test.ts does.
+    const timedOut = async (f: () => Promise<Response>): Promise<Response> => {
+      near.sendTxTimesOut = true;
+      near.txPollFailures = 1000;
+      const realNow = Date.now.bind(Date);
+      let skew = 0;
+      const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + (skew += 10_000));
+      try {
+        return await f();
+      } finally {
+        clock.mockRestore();
+        near.sendTxTimesOut = false;
+        near.txPollFailures = 0;
+      }
+    };
+    passkey = es256Passkey();
+    wallet();
+    expect(await delta(async () => expect((await timedOut(() => send(LINK_RETIRE_ENDPOINT, 'google'))).status).toBe(504))).toEqual({ requests: 1, cancels: 0, disputed: 0 });
+    retirement = waiting('google');
+    fresh();
+    expect(await delta(async () => expect((await timedOut(() => send(LINK_RETIRE_CANCEL_ENDPOINT, 'passkey'))).status).toBe(504))).toEqual({ requests: 0, cancels: 1, disputed: 1 });
+  });
+
+  it('what counts, by relay result: success and an unknown outcome; never a relay certainly not executed, a contract refusal or one already relayed', () => {
+    const fail = (code: string, extra: Record<string, unknown> = {}) => ({ ok: false as const, status: 500, code, error: 'x', ...extra });
+    expect(alarmCounts({ ok: true, result: null, nearTx: 't' } as RelayResult)).toBe(true);
+    for (const code of ['timeout', 'near_error', 'relayer_unavailable', 'dropped']) expect(alarmCounts(fail(code, { nearTx: 't' }) as RelayResult), code).toBe(true);
+    for (const code of [...NOT_EXECUTED, 'contract_rejected', 'already_relayed']) expect(alarmCounts(fail(code) as RelayResult), code).toBe(false);
+    // Never sent, whatever the code.
+    for (const code of ['timeout', 'relayer_unavailable']) expect(alarmCounts(fail(code, { notSent: true }) as RelayResult), code).toBe(false);
   });
 
   it('with passkeys off, or a contract before v7, nothing counts', async () => {

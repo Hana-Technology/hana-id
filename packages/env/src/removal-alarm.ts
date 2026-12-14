@@ -26,9 +26,12 @@ export interface RemovalAlarmLevels {
 /** The highest level accepted (far above any real count; a level must be reachable). */
 export const REMOVAL_ALARM_MAX_LEVEL = 1_000_000;
 
-/** Testnet (sandbox envs, a short removal wait): proves the path and catches a runaway page or script. */
+/**
+ * Testnet (sandbox envs, a short removal wait): proves the path and catches a runaway page or script. The day warning
+ * (30) is the Tech Lead's addition of 2026-12-14 (D1060); no week level on testnet.
+ */
 export const REMOVAL_ALARM_TESTNET: RemovalAlarmLevels = Object.freeze({
-  requests: Object.freeze({ warn: Object.freeze({ hour: 10 }), alarm: Object.freeze({ hour: 30, day: 100 }) }),
+  requests: Object.freeze({ warn: Object.freeze({ hour: 10, day: 30 }), alarm: Object.freeze({ hour: 30, day: 100 }) }),
   disputedCancels: Object.freeze({ warn: 3, alarm: 10 }),
 }) as RemovalAlarmLevels;
 

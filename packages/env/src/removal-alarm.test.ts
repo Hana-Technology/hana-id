@@ -11,8 +11,8 @@ const raw = (): Record<string, unknown> => JSON.parse(readFileSync(join(repoRoot
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 
 describe('the levels (D1060)', () => {
-  it('testnet: requests warn at 10 an hour, alarm at 30 an hour or 100 a day; disputed cancels 3 and 10 a day', () => {
-    expect(REMOVAL_ALARM_TESTNET).toEqual({ requests: { warn: { hour: 10 }, alarm: { hour: 30, day: 100 } }, disputedCancels: { warn: 3, alarm: 10 } });
+  it('testnet: requests warn at 10 an hour or 30 a day, alarm at 30 an hour or 100 a day; disputed cancels 3 and 10 a day', () => {
+    expect(REMOVAL_ALARM_TESTNET).toEqual({ requests: { warn: { hour: 10, day: 30 }, alarm: { hour: 30, day: 100 } }, disputedCancels: { warn: 3, alarm: 10 } });
   });
 
   it('mainnet: requests warn at 5 an hour or 20 a day, alarm at 20 an hour, 50 a day or 150 a week; disputed cancels 2 and 5', () => {
@@ -73,11 +73,28 @@ describe('manifestSchema: removalAlarm', () => {
       { ...REMOVAL_ALARM_TESTNET, requests: { warn: {}, alarm: { hour: 1 } } },
       { ...REMOVAL_ALARM_TESTNET, requests: { warn: { hour: 0 }, alarm: { hour: 1 } } },
       { ...REMOVAL_ALARM_TESTNET, extra: true },
+      // The day warning must stay below the day alarm.
+      { ...REMOVAL_ALARM_TESTNET, requests: { warn: { hour: 10, day: 100 }, alarm: { hour: 30, day: 100 } } },
+      { ...REMOVAL_ALARM_TESTNET, requests: { warn: { hour: 10, day: 0 }, alarm: { hour: 30, day: 100 } } },
     ]) {
       const r = manifestSchema.safeParse({ ...base, removalAlarm: bad });
       expect(r.success, JSON.stringify(bad)).toBe(false);
       expect(r.error!.issues.some((i) => i.path[0] === 'removalAlarm'), JSON.stringify(bad)).toBe(true);
     }
+  });
+});
+
+describe('the testnet day warning (the Tech Lead, 2026-12-14)', () => {
+  it('testnet warns at 30 in a UTC day, below its day alarm of 100, with no week level; mainnet keeps 20 a day', () => {
+    expect(REMOVAL_ALARM_TESTNET.requests.warn.day).toBe(30);
+    expect(REMOVAL_ALARM_TESTNET.requests.alarm.day).toBe(100);
+    expect([REMOVAL_ALARM_TESTNET.requests.warn.week, REMOVAL_ALARM_TESTNET.requests.alarm.week]).toEqual([undefined, undefined]);
+    expect(REMOVAL_ALARM_MAINNET.requests.warn.day).toBe(20);
+    expect((raw().removalAlarm as { requests: { warn: { day: number } } }).requests.warn.day).toBe(30);
+    expect(removalAlarmProblems(REMOVAL_ALARM_TESTNET)).toEqual([]);
+    // 29 a day is a valid warning too (a whole number below the alarm); 100 is not.
+    expect(removalAlarmProblems({ ...REMOVAL_ALARM_TESTNET, requests: { warn: { hour: 10, day: 29 }, alarm: { hour: 30, day: 100 } } })).toEqual([]);
+    expect(removalAlarmProblems({ ...REMOVAL_ALARM_TESTNET, requests: { warn: { hour: 10, day: 100 }, alarm: { hour: 30, day: 100 } } }).join()).toMatch(/requests\.warn\.day must be below/u);
   });
 });
 

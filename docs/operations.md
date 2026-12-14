@@ -10725,7 +10725,7 @@ The admin feed emails it to the security alias (testnet: email only, no page). I
 a pause also stops every cancel, so a pause stays the council's call (the playbook). Inert while passkeys are off.
 
 - **Levels** come from the manifest's `removalAlarm` (`envs/README.md`; sandbox-dev sets testnet's: requests warn at
-  10 an hour, alarm at 30 an hour or 100 a day; disputed cancels 3 and 10 a day), written by the API's `gen` as the
+  10 an hour or 30 a day, alarm at 30 an hour or 100 a day; disputed cancels 3 and 10 a day), written by the API's `gen` as the
   var `REMOVAL_ALARM` (always, resolved with the network's defaults). A value the API can't read is the strict
   mainnet block, never off. To change one: a reviewed PR to `envs/<env>.json`, then `gen` and deploy the API; not
   during an open incident.
@@ -10734,6 +10734,11 @@ a pause also stops every cancel, so a pause stays the council's call (the playbo
   its `deploy` requires the file (`--require-migrations DB:0049_removal_burst_alarm.sql`), and `deploy:migrate <env>`
   lists it. Take `ledger-check`'s snapshot before and compare after, as for 0041. Without it the API's write of the
   event fails the kind's CHECK (logged `passkey_removal_alarm` `event_write_failed`) and nothing is emailed.
+- **Windows.** Fixed UTC windows (hour, UTC day, 7-day week) judged on a sliding estimate with the previous window
+  (a burst across an edge still counts whole); the window start is the limiter's own clock. A burst that goes on into
+  the next window is emailed again for it.
+- **When the alarm can't count** (the limiter unreachable, an event write failing), one `passkey_removal_burst` event
+  with `counter: unavailable` and a `reason` is written at most once an hour: treat the alarm as off until it stops.
 - **Watching it.** API Worker logs: `passkey_removal_burst` (warn or error level, `code` such as
   `requests_alarm_hour`, `windowStart`) for each event written; `passkey_removal_alarm` with `code`
   `limiter_unavailable`, `event_write_failed` or `mark_failed` when the count or its event could not be written (the

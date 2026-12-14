@@ -666,7 +666,7 @@ export const manifestSchema = z
      * alarm: {hour?, day?, week?} }, disputedCancels: { warn, alarm } }`. The API counts, env-wide, the removal requests
      * and cancels it relayed; a count reaching a level writes one `passkey_removal_burst` security event for that
      * window (emailed by the admin feed; alert only, never a refusal or a pause). Absent: `removalAlarmDefaults` for the
-     * network (testnet's: requests warn at 10 an hour, alarm at 30 an hour or 100 a day; disputed cancels 3 and 10 a
+     * network (testnet's: requests warn at 10 an hour or 30 a day, alarm at 30 an hour or 100 a day; disputed cancels 3 and 10 a
      * day). `gen` writes the resolved levels as the API var `REMOVAL_ALARM`. Rules: `removalAlarmProblems`.
      */
     removalAlarm: z

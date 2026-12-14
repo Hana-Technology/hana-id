@@ -74,6 +74,12 @@ export interface HanaEnv {
    * A build constant: no page, vault message or partner can change it. Absent: the buttons are as before.
    */
   readonly rejectMainOnRed?: true;
+  // Internal: the env manifest's `approvalWindow.simplerConsent` (D1058).
+  /**
+   * The shorter automatic-approvals window: a short main view, and the window's rows word for word under "More
+   * details". A build constant: no page, vault message or partner can change it. Absent: the window is as before.
+   */
+  readonly simplerConsent?: true;
   /**
    * The line for queued requests (the env manifest's `approvalWindow.queueLine`): on a request window with more
    * waiting, "{n} more after this." as the header's last row; "New request." on every request after the first; the

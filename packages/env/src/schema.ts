@@ -676,18 +676,24 @@ export const manifestSchema = z
      * piece 6 has reviewed that env's pilot partners' programs and tokens, D1007): the buttons are as before. Turned on
      * per env only on the Tech Lead's word (docs/operations.md "Reject first on red windows").
      *
+     * D1058 (simpler approvals, piece 5): `simplerConsent: true` puts `HanaEnv.simplerConsent` into the auth pages'
+     * build: the automatic-approvals window shows a short main view and today's rows word for word under "More
+     * details". Absent or false (every env at merge): the window is as before. Turned on per env only on the Tech
+     * Lead's word (docs/operations.md "The shorter automatic-approvals window").
+     *
      * The line for queued requests: `queueLine: true` puts `HanaEnv.queueLine` into the auth pages' build: a
      * request window with more requests waiting says so as the last row of the "who is asking" box ("2 more after
      * this."), every request after the first in the window starts with "New request.", and the screen between two
      * requests says "Loading the request…" in place of "Go back to {App}.". Absent or false: the windows are as before.
-     * Independent of `rejectMainOnRed`; turned on per env only on the Tech Lead's word. Both keys are optional; the
-     * block must hold at least one.
+     * Turned on per env only on the Tech Lead's word.
+     *
+     * The three switches are independent; each is optional, but the block names at least one (`{}` is refused).
      */
     // queueLine: D1056 (simpler approvals piece 7); how to turn it on: docs/operations.md "The line for queued requests".
     approvalWindow: z
-      .object({ rejectMainOnRed: z.boolean().optional(), queueLine: z.boolean().optional() })
+      .object({ rejectMainOnRed: z.boolean().optional(), simplerConsent: z.boolean().optional(), queueLine: z.boolean().optional() })
       .strict()
-      .refine((w) => w.rejectMainOnRed !== undefined || w.queueLine !== undefined, { message: 'approvalWindow needs rejectMainOnRed or queueLine' })
+      .refine((w) => w.rejectMainOnRed !== undefined || w.simplerConsent !== undefined || w.queueLine !== undefined, { message: 'approvalWindow names at least one switch (rejectMainOnRed, simplerConsent, queueLine)' })
       .optional(),
     /** Hana Home derives per UTC day across the env; 0 turns them off. Absent: the API's default (500). */
     homeDerivesPerDay: z.number().int().min(0).max(9_999_999).optional(),

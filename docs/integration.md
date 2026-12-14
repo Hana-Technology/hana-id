@@ -2401,7 +2401,10 @@ example repeated deposits into your contract. It needs two opt-ins:
 1. **You** set a policy for your app. It takes effect after the delay (24 h; 60 s on sandbox-dev).
 2. **Each user** accepts that exact policy once, in a Journear Passport popup that shows your app, your verified origin, the
    policy's label, every contract (its name, short address and explorer link: see "Contract names" below), the
-   functions, the address rule and the limits. A changed policy asks every user again.
+   functions, the address rule and the limits. A changed policy asks every user again. Coming later (built, switched
+   off in every environment, D1058): a shorter window that shows the limits, each network ("Tokens: No limit", as no
+   policy caps a token amount), each contract by name and how many of its functions can send to anyone, with your
+   label, the function names, exact amounts and explorer links under **More details**. Your app gets the same answer.
 
 Until both happen, matching requests simply get the normal popup. The vault, not your page, checks every request
 against the policy, so an injected script on your page can do no more than the policy allows.

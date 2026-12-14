@@ -344,6 +344,37 @@ describe('the reject-first switch in the build (D1049, simpler approvals piece 3
   });
 });
 
+describe('the shorter automatic-approvals window’s switch in the build (D1058, simpler approvals piece 5)', () => {
+  // sandbox-dev's own constants with the block added (its name kept: its reviewed NEAR contracts are recorded by name).
+  const on = manifest({ approvalWindow: { simplerConsent: true } });
+  const explicitOff = manifest({ approvalWindow: { simplerConsent: false } });
+  const both = manifest({ approvalWindow: { rejectMainOnRed: true, simplerConsent: true } });
+
+  it('off: no `simplerConsent` in any env’s page constants (sandbox-dev and every manifest in envs/)', async () => {
+    expect(hanaEnv(sandbox)).not.toHaveProperty('simplerConsent');
+    for (const m of loadManifests()) expect(hanaEnv(m) ?? {}, m.name).not.toHaveProperty('simplerConsent');
+    expect(JSON.stringify(await generated(loadManifests()))).not.toContain('simplerConsent');
+  });
+
+  it('explicitly off (false): the same constants as without the block', () => {
+    expect(hanaEnv(explicitOff)).toEqual(hanaEnv(sandbox));
+  });
+
+  it('on: `simplerConsent: true`; every other constant as without it', async () => {
+    expect(hanaEnv(on)?.simplerConsent).toBe(true);
+    expect(hanaEnv(on)).not.toHaveProperty('rejectMainOnRed');
+    const { simplerConsent: _s, ...rest } = hanaEnv(on)!;
+    expect(rest).toEqual(hanaEnv(sandbox));
+    expect((await generated([on]))['sandbox-dev']?.simplerConsent).toBe(true);
+  });
+
+  it('the two switches are independent: both on gives both constants and nothing else', () => {
+    const { simplerConsent, rejectMainOnRed, ...rest } = hanaEnv(both)!;
+    expect([simplerConsent, rejectMainOnRed]).toEqual([true, true]);
+    expect(rest).toEqual(hanaEnv(sandbox));
+  });
+});
+
 describe('the queue-line switch in the build (D1056, simpler approvals piece 7)', () => {
   const on = manifest({ approvalWindow: { queueLine: true } });
   const explicitOff = manifest({ approvalWindow: { queueLine: false } });

@@ -230,6 +230,17 @@ export const REJECT_FIRST_ENV_NAME = 'local-e2e-reject-first';
 export const REJECT_FIRST_UPSTREAM = `http://127.0.0.1:${PORTS.rejectFirstAuth}`;
 export const REJECT_FIRST_ENV: HanaEnv = Object.freeze({ ...E2E_ENV, name: REJECT_FIRST_ENV_NAME, rejectMainOnRed: true as const });
 
+// ---- The line for queued requests, switched on (D1053, simpler approvals piece 7) ----
+//
+// Off in every env, as reject-first is. QUEUE_LINE_ENV is REJECT_FIRST_ENV with `queueLine` on too (so the line is
+// tested beside the red form) and nothing else changed; its auth pages are served on PORTS.queueLineAuth as if at
+// AUTH_ORIGIN, and a spec that wants them routes AUTH_ORIGIN there in its own browser context (`QUEUE_LINE_UPSTREAM`).
+
+export const QUEUE_LINE_ENV_NAME = 'local-e2e-queue-line';
+/** Where the queue-line env's auth pages are served (a spec's route sends AUTH_ORIGIN's requests here). */
+export const QUEUE_LINE_UPSTREAM = `http://127.0.0.1:${PORTS.queueLineAuth}`;
+export const QUEUE_LINE_ENV: HanaEnv = Object.freeze({ ...REJECT_FIRST_ENV, name: QUEUE_LINE_ENV_NAME, queueLine: true as const });
+
 // ---- live mode: a pk_live_ app end to end ----
 //
 // Every env allows loopback partner origins only for pk_test_ keys (apps/api origins.ts, the vault's parentAllowed),

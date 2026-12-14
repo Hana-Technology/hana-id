@@ -4,7 +4,7 @@
 // definition, so a person trying the stack by hand meets exactly the routes the tests run with.
 import type { APIResponse, BrowserContext, Route } from '@playwright/test';
 import { GOOGLE_AUTH_URL, GOOGLE_CERTS_URL, GOOGLE_TOKENINFO_URL, type GoogleStub } from './google-stub.ts';
-import { API_URL, AUTH_ORIGIN, EVIL_ORIGIN, EVM_RPC, ISSUER_URL, LIVE_UPSTREAMS, NEAR_RPC, NEAR_RPC_FALLBACK, REJECT_FIRST_UPSTREAM } from './stack.ts';
+import { API_URL, AUTH_ORIGIN, EVIL_ORIGIN, EVM_RPC, ISSUER_URL, LIVE_UPSTREAMS, NEAR_RPC, NEAR_RPC_FALLBACK, QUEUE_LINE_UPSTREAM, REJECT_FIRST_UPSTREAM } from './stack.ts';
 
 /** The page script of a foreign site (EVIL_ORIGIN): never Hana code, served only by a route in the test's context. */
 const EVIL_HTML = `<!doctype html><meta charset="utf-8"><title>evil</title><script>
@@ -43,8 +43,21 @@ export async function routeStubs(context: RouteTarget, google: GoogleStub): Prom
  * themselves here too, as live mode's are.
  */
 export async function routeRejectFirst(context: RouteTarget): Promise<void> {
+  await routeAuthPages(context, REJECT_FIRST_UPSTREAM);
+}
+
+/**
+ * The line for queued requests, switched on with reject-first (D1053), in `context` only: as `routeRejectFirst`, to the
+ * queue-line env's auth pages (src/stack.ts QUEUE_LINE_ENV). Every other context keeps E2E_ENV's own pages.
+ */
+export async function routeQueueLine(context: RouteTarget): Promise<void> {
+  await routeAuthPages(context, QUEUE_LINE_UPSTREAM);
+}
+
+/** The e2e auth origin's requests to `upstream`, and the origins its pages call to themselves (see routeRejectFirst). */
+async function routeAuthPages(context: RouteTarget, upstream: string): Promise<void> {
   const self = new Set([API_URL, NEAR_RPC, NEAR_RPC_FALLBACK, EVM_RPC, ISSUER_URL].map((u) => new URL(u).origin));
-  await context.route((url) => url.origin === AUTH_ORIGIN, (route) => forward(route, REJECT_FIRST_UPSTREAM));
+  await context.route((url) => url.origin === AUTH_ORIGIN, (route) => forward(route, upstream));
   await context.route((url) => self.has(url.origin), (route) => forward(route, new URL(route.request().url()).origin));
 }
 

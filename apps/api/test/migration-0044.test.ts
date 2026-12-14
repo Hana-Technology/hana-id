@@ -70,7 +70,7 @@ beforeAll(async () => {
   expect(at).toBeGreaterThan(0);
   // 0045 (D995), 0046 (D1008), 0047 (D1014, which drops this file's trigger and empties its table) and 0048 (P5-a) follow it; the API's deploy
   // requires the last one's name (package.json `deploy`).
-  expect(at).toBe(migrations.length - 5);
+  expect(at).toBe(migrations.length - 6);
   await applyD1Migrations(db, migrations.slice(0, at));
   await run("INSERT INTO scopes (scope_id, org_id, environment, first_session_at, created_at, assigned_at, app_user_ids) VALUES ('st', 'org_a', 'test', 1, 1, 1, 0)");
   await run(

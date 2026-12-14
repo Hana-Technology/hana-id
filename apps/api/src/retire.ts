@@ -43,6 +43,9 @@
 // After a `retire_root` that succeeded the email issuer is told (`tellIssuer`), and it mails the wallet's other email
 // sign-ins. The API holds no address and sends none: the issuer reads the account from the chain itself.
 //
+// After every relay that succeeded, request or cancel, the env-wide burst alarm counts it (removal-alarm.ts, D1060):
+// a cancel by a different sign-in than the one that asked is a disputed one. Counting only, never a refusal.
+//
 // Address impact: none. No path or key derivation is touched.
 //
 // SECURITY: nothing here logs or returns a token, a proof, a `sub`, an identity key or a path. `(provider, sub)` comes
@@ -67,8 +70,10 @@ import { recalledPanic, requestKey } from './panic-cache.ts';
 import { type RelaySlot, passkeyIpBlocked, passkeyStopped, reservePasskeyRelay } from './passkey/limits.ts';
 import { relayOnPasskey } from './passkey/relay.ts';
 import { passkeyLinksOn, passkeyRequestKey, verifyPasskeyLogin } from './passkey/verify.ts';
+import { ALREADY_RELAYED } from './relayer-config.ts';
 import type { RelayResult } from './relayer-key.ts';
 import { relay } from './relayer-pool.ts';
+import { countRemoval } from './removal-alarm.ts';
 import { identityKey, linkChangeNonce } from './session-crypto.ts';
 import { beginUsage, finishUsageOnThrow } from './usage/event.ts';
 import { MAX_BODY, isToken } from './validate.ts';
@@ -329,6 +334,17 @@ interface RemovalRequest {
   asker?: { provider: string; sub: string };
 }
 
+/**
+ * D1060: whether the burst alarm counts a relay's result: a success, and any failure that may have executed (a
+ * timeout or a NEAR error after the transaction was sent). Not a relay certainly not executed (`NOT_EXECUTED`, or one
+ * never sent), the contract's own refusal (`contract_rejected`: it executed and changed nothing), or one already
+ * relayed (that one was counted).
+ */
+export function alarmCounts(result: RelayResult): boolean {
+  if (result.ok) return true;
+  return !(NOT_EXECUTED.has(result.code) || result.notSent === true || result.code === 'contract_rejected' || result.code === ALREADY_RELAYED);
+}
+
 /** Everything after the gate and the body: the proof, the chain, the limits, the relay and what follows it. */
 async function removal(request: Request, env: Env, ctx: Ctx, exec: ExecutionContext | undefined, now: number, r: RemovalRequest): Promise<Response> {
   const { requestId } = ctx;
@@ -476,6 +492,13 @@ async function removal(request: Request, env: Env, ctx: Ctx, exec: ExecutionCont
   if (!result.ok && NOT_EXECUTED.has(result.code)) {
     await unclaim();
     await limited.undo();
+  }
+  // D1060: the env-wide burst alarm counts every request and cancel relayed here that executed or may have (an unknown
+  // outcome counts: review of PR 390), a cancel by another sign-in than the one that asked as disputed too
+  // (removal-alarm.ts). Counting only, in the background: never a refusal, and the answer is the same.
+  if (alarmCounts(result)) {
+    const disputed = action === CANCEL_RETIRE_ROOT_ACTION && !!account.retirement && account.retirement.requestedBy.toLowerCase() !== actorIk.toLowerCase();
+    await inBackground(exec, () => countRemoval(env, { action: action === RETIRE_ROOT_ACTION ? 'request' : 'cancel', disputed, requestId, endpoint: ctx.endpoint }, now));
   }
   if (!result.ok) return relayFailure(ctx, env, result, panicKey);
 

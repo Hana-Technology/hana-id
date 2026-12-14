@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { KeyPair } from '@near-js/crypto';
-import { loadEnv, manifestSchema, repoRoot } from '@hana-id/env';
+import { loadEnv, manifestSchema, parseRemovalAlarm, REMOVAL_ALARM_TESTNET, repoRoot } from '@hana-id/env';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { nearRelayVar, parseNearRelayConfig } from '../../src/near/relay-config.ts';
 import { parseRelayerKeys } from '../../src/relayer-config.ts';
@@ -208,6 +208,8 @@ describe('wrangler.jsonc', () => {
       APP_CHANGE_DELAY_MS: String(manifest.appChangeDelayMs),
       NETWORK: 'testnet',
       REFUSED_ORIGINS: JSON.stringify([new URL(manifest.apiUrl).origin, manifest.vaultOrigin, manifest.authOrigin].sort()),
+      // D1060: always written.
+      REMOVAL_ALARM: JSON.stringify(manifest.removalAlarm),
       ...(manifest.near?.relay ? { NEAR_RELAY: nearRelayVar(manifest.near.relay) } : {}),
     });
     expect(config.d1_databases[0]).toMatchObject({ database_name: manifest.cloudflare.d1Name, database_id: LOCAL_D1_ID });
@@ -247,6 +249,19 @@ describe('wrangler.jsonc', () => {
     expect(vars({ ...manifest, homeDerivesPerDay: 42 }).HOME_DERIVES_PER_DAY).toBe('42');
     expect(() => vars({ ...manifest, homeDerivesPerDay: -1 })).toThrow();
     expect(() => vars({ ...manifest, homeDerivesPerDay: 1.5 })).toThrow();
+  });
+
+  it('always writes REMOVAL_ALARM (D1060): the manifest’s levels, else the network’s defaults; the API reads them back as written', () => {
+    const vars = (m: unknown) => (wranglerConfig(manifestSchema.parse(m), LOCAL_D1_ID) as { vars: Record<string, string> }).vars;
+    const { removalAlarm: _, ...none } = manifest as Record<string, unknown>;
+    expect(JSON.parse(vars(none).REMOVAL_ALARM!)).toEqual(REMOVAL_ALARM_TESTNET);
+    const own = { requests: { warn: { day: 7 }, alarm: { hour: 9, week: 40 } }, disputedCancels: { warn: 1, alarm: 2 } };
+    expect(JSON.parse(vars({ ...none, removalAlarm: own }).REMOVAL_ALARM!)).toEqual(own);
+    expect(parseRemovalAlarm(vars({ ...none, removalAlarm: own }).REMOVAL_ALARM)).toEqual(own);
+    expect(() => vars({ ...none, removalAlarm: { ...own, disputedCancels: { warn: 2, alarm: 2 } } })).toThrow();
+    expect(() => vars({ ...none, removalAlarm: { ...own, requests: { warn: {}, alarm: { hour: 9 } } } })).toThrow();
+    // sandbox-dev sets testnet's levels itself.
+    expect(JSON.parse((wranglerConfig(loadEnv('sandbox-dev'), LOCAL_D1_ID) as { vars: Record<string, string> }).vars.REMOVAL_ALARM!)).toEqual(REMOVAL_ALARM_TESTNET);
   });
 
   it('writes NEON_PLAN only when the manifest sets usage.neonPlan (D872): sandbox-dev’s config gains exactly that var', () => {

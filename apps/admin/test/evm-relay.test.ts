@@ -614,4 +614,13 @@ describe('the security page’s events', () => {
     }
     expect(withWords({ kind: 'evm_relay_closed_slot_mined' } as never)).toMatchObject({ title: 'Gas sponsorship: a slot staff closed went through after all', playbook: { id: 'evm-relay-closed-slot-mined' } });
   });
+
+  it('every mapped kind links to a playbook that exists; the passkey removal burst (D1060) links to its own', () => {
+    const ids = new Set(PLAYBOOKS.map((p) => p.id));
+    for (const [k, id] of Object.entries(SECURITY_EVENT_PLAYBOOKS)) {
+      expect(SECURITY_EVENT_KINDS as readonly string[], k).toContain(k);
+      expect(ids.has(id), k).toBe(true);
+    }
+    expect(withWords({ kind: 'passkey_removal_burst' } as never)).toMatchObject({ title: 'Passkeys: many passkey removals asked, or cancelled by another sign-in, across the environment', playbook: { id: 'passkey-removal-burst' } });
+  });
 });

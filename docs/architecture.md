@@ -2665,7 +2665,7 @@ any user or partner:** every switch below is off, and with any one off every ans
 ### The vault's passkey sign-in (passkey-spec.md piece 6, PR 6-1, D1033; built, unreachable in every env)
 
 What the vault does with a passkey's answer (`packages/web/src/vault/passkey.ts`, `login.ts` `passkeyLogin`). **No
-user or partner reaches it:** no manifest has the switch, and no released SDK is 0.8.0 (6-3). The window's side is
+user or partner reaches it:** no manifest has the switch (SDK 0.8.0, which a passkey needs, is prepared on `release/sdk-0.8.0`, D1050). The window's side is
 the next section (piece 6-2). The vault never calls WebAuthn.
 
 - **The gate** (`passkeyOffered`): the env's build has `HanaEnv.passkey` whose `rpId` is the auth origin's exact host,
@@ -2736,7 +2736,7 @@ verifier in `harness.ts`), `packages/core/test/passkey-relay.test.ts`, the windo
 `packages/web/src/auth/passkey-page.ts` (screens, relay, notices), `passkey-device.ts` (the WebAuthn options, the
 challenges, the answer's form, what a refusal means), `passkey-store.ts` (the saved passkeys), wired into
 `login-page.ts`. Every line is the Tech Lead's choice (D1027, `passkey-spec.md` 6.13: W1 to W11, W20 to W23, W25,
-W26 and the reused lines). **No user reaches it** while no manifest has the `passkey` block and no SDK is 0.8.0.
+W26 and the reused lines). **No user reaches it** while no manifest has the `passkey` block (it also needs SDK 0.8.0, prepared on `release/sdk-0.8.0`, D1050).
 
 - **The chooser** gains **Continue with a passkey** (W1, last, the key icon) only behind two locks: the vault's
   auth-params offer `passkey` (6-1's gate) and this build's `HanaEnv.passkey.rpId` is the auth origin's host. Not in
@@ -2799,7 +2799,7 @@ each answer checked by the vault's own `checkPasskeyAnswer`).
 ### A backup opens the passkey wallet (passkey-spec.md "Linking and recovery", D1045; built, unreachable in every env)
 
 A Google or email sign-in that is an active member of a wallet made with a passkey (its backup) opens that wallet.
-**No user reaches it** while no manifest has the `passkey` block and no SDK is 0.8.0. The contract and the API are
+**No user reaches it** while no manifest has the `passkey` block (it also needs SDK 0.8.0, prepared on `release/sdk-0.8.0`, D1050). The contract and the API are
 unchanged: the contract already gives such a session the root's path (`sessions.rs` `settle`), and `/v1/login`
 relays the backup's token as any member's.
 
@@ -2844,7 +2844,7 @@ relays the backup's token as any member's.
 
 The vault drives it (`packages/web/src/vault/login.ts`, `BackupAfterword`); the window shows it (`/login/email`'s
 follow-up mode, `email-page.ts`; the offer's policy in `backup-offer.ts`). Words: W11 to W19, W34, W35 (D1027) and
-D881's reused lines. **No user reaches it** while no manifest has the `passkey` block and no SDK is 0.8.0.
+D881's reused lines. **No user reaches it** while no manifest has the `passkey` block (it also needs SDK 0.8.0, prepared on `release/sdk-0.8.0`, D1050).
 
 - **When the vault offers it**: a passkey sign-in with an ordinary proof (never the sign-up's registering run), to a
   wallet already opened (`get_identity`'s `opened`), whose account has no member, active or waiting, and no removal

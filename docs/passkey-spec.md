@@ -2951,7 +2951,7 @@ Five independent switches; all are off today, and a passkey button appears only 
 | `PASSKEYS = "on"` | The API Worker | Set by nothing |
 | The web build's passkey domain, `HanaEnv.passkey = { rpId }`, from the manifest's `passkey` block (absent: the passkey code is never reached) | The pages and vault build | No such field; proposed for P5-a (the manifest's switch only; the limits stay piece 7) |
 | The app: `("passkey", "passkey:<scope>")` added to its scope (`AddClient`, waits `change_delay_ms`) and `passkey` in its `login_methods` | Chain and the API's D1 | Neither |
-| The page's SDK is 0.8.0 or later | The partner | 0.7.0 is the newest |
+| The page's SDK is 0.8.0 or later | The partner | 0.7.0 is the newest sent; 0.8.0 prepared on `release/sdk-0.8.0` (D1050), not tagged |
 
 **Order on sandbox-dev** (people's steps marked): the v7 governed upgrade (the Tech Lead and the council); its
 removal wait set to 10 minutes (owner call, decided D1005 question 9); the pair added; one staff test app

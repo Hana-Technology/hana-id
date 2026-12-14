@@ -398,6 +398,17 @@ export function passkeyProblems(m: { network: string; authOrigin?: string | unde
   return problems;
 }
 
+/**
+ * D1062 (passkey linking piece 5, R1): a manifest with a `passkey` block needs `emailIssuer`. A backup of a passkey
+ * wallet is refused at sign-in when the sign-in window has no follow-up channel for the member's notice (D1045 item
+ * 6, D961), and a Google sign-in has that channel only through the env's email issuer. Without one, a person who lost
+ * the passkey would find their backup opens nothing. The vault's refusal stays as the backstop. Null when fine.
+ */
+export function passkeyEmailIssuerProblem(m: { passkey?: { rpId: string } | undefined; emailIssuer?: object | undefined }): string | null {
+  if (!m.passkey || m.emailIssuer) return null;
+  return 'passkey needs emailIssuer: a backup of a passkey wallet is refused without a channel for its notice, and the email issuer is that channel (D1062)';
+}
+
 /** The longest operator name (`rpcOperator`, `rpcFallbackOperator`, `apiRpcFallbackOperators`). */
 export const MAX_OPERATOR_NAME = 64;
 /**
@@ -665,7 +676,7 @@ export const manifestSchema = z
      * that has it and whose scope's passkey client is in force) and the pages' build gets `HanaEnv.passkey` with this
      * passkey domain. Absent (every env today): all of it is off. Turn it on only after the env's contract is layout
      * v7 with this `(rp_id, origin)` pair in force (docs/operations.md "Passkey brakes"). Its limits are piece 7's. Rules:
-     * `passkeyProblems` (testnet only; the auth origin's exact host).
+     * `passkeyProblems` (testnet only; the auth origin's exact host) and `passkeyEmailIssuerProblem` (needs `emailIssuer`, D1062).
      */
     passkey: z.object({ rpId: z.string().min(1).max(253) }).strict().optional(),
     /**
@@ -828,6 +839,8 @@ export const manifestSchema = z
     const confirmations = deployConfirmationsProblem(m);
     if (confirmations) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['deployConfirmations'], message: confirmations });
     for (const message of passkeyProblems(m)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['passkey'], message });
+    const noNotice = passkeyEmailIssuerProblem(m);
+    if (noNotice) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['passkey'], message: noNotice });
     if (m.rpcFallback !== undefined && m.rpcFallback === m.rpc) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['rpcFallback'], message: 'rpcFallback must be a different endpoint from rpc' });
     } else if (m.rpcFallback !== undefined && !isLocalEnv(m.name) && safeSite(m.rpcFallback) !== null && safeSite(m.rpcFallback) === safeSite(m.rpc)) {

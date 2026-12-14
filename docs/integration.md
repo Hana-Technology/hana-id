@@ -355,6 +355,11 @@ Since 0.7.0, from Journear Passport's side (every SDK release, on sandbox-dev si
   to a ready wallet, down from about 10 to 11 s.
 - **A sign-out while the wallet loads ends the sign-in at once**: `login()` rejects with `login_cancelled` and
   `data.reason: 'logout'` (show nothing for it; [section 4](#your-own-loading-state)).
+- **A new card: "A sign-in was removed."** The signer contract's update is live on sandbox-dev (2026-12-14). When
+  a sign-in is refused because one of the wallet's sign-in methods was just removed, Journear's card says "A
+  sign-in was removed." with "Sign in again", and `login()` rejects with `api_unavailable` or `derive_failed` and
+  `data.reason: 'session_cut_off'`. This can happen to Google and email sign-ins too, even with passkeys off
+  ([section 4](#the-window-closes-before-login-resolves)).
 - **Approvals: no change.** The approval windows, their words and what they ask are as in 0.7.0. A sign-out still
   closes an open approval window and refuses its request (`4900`); nothing is signed after it.
 
@@ -369,7 +374,7 @@ Since 0.7.0, from Journear Passport's side (every SDK release, on sandbox-dev si
    passkey" button that calls `hana.login({ method: 'passkey' })` in its click if you want one (the window offers a
    passkey anyway), and show `passkeyRemoval` where you show the wallet's sign-in methods.
 
-**0.7.0** (after 0.5.3, **not yet published**: until Journear sends you its tarballs, stay on 0.4.1; same
+**0.7.0** (after 0.5.3, **sent 2026-12-11**; same
 environments: `sandbox-dev`). There is no 0.6.0: it was a draft that was never sent out, and everything in it is in
 0.7.0. Code written for 0.5.3 builds as it is. Two things the SDK does changed (a repeat `login()`, signing while
 the wallet loads; both below), and Journear's card is now quiet. Replace all the tarballs you use together (they

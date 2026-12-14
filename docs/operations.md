@@ -10963,13 +10963,13 @@ SHA256SUMS)`; the partner checks them with `shasum -a 256 -c SHA256SUMS`) and th
    four: each `package.json` and `VERSION` constant; D72). **Check the SDK minimums against what this version really
    carries**: `APPROVAL_WAIT_SDK_MIN` (`packages/core/src/protocol.ts`) is `0.6.0`, the draft that had
    quiet sign-in pieces 1 and 2 (D1009) and was never cut as a release; 0.7.0, the first release with them, is above it
-   and above `QUIET_SIGNIN_SDK_MIN` (`0.7.0`, the quiet card), checked at that release (D1018). `PASSKEY_SDK_MIN`
+   and above `QUIET_SIGNIN_SDK_MIN` (`0.7.0`, the quiet card), checked at that release (D1018). If a release is ever cut from a commit without piece 2, raise the constant to
+   the first version that has it, in the same release (an SDK below it is sent no `approvalWaiting`; one at or above
+   it that lacks the wait only drops an event it doesn't know, so a wrong value is harmless but untidy). `PASSKEY_SDK_MIN`
    (`packages/core/src/protocol.ts`, `0.8.0`) is the first release whose SDK takes a passkey (`login({method:
    'passkey'})`, `passkeyRemoval`, `'passkey'` as a provider); 0.8.0 carries all of it, checked at that release
    (D1050). A version below it is never offered a passkey, so never cut a release at or above it from a commit
-   without the SDK's passkey side (an older SDK refuses a whole answer naming one). If a release is ever cut from a commit without piece 2, raise the constant to
-   the first version that has it, in the same release (an SDK below it is sent no `approvalWaiting`; one at or above
-   it that lacks the wait only drops an event it doesn't know, so a wrong value is harmless but untidy). Say what changed for partners in the PR. Merge it
+   without the SDK's passkey side (an older SDK refuses a whole answer naming one). Say what changed for partners in the PR. Merge it
    into `next`, and `next` into `develop` (D1024: there is no `main` branch yet; creating it is revisited before the
    first release to an outside partner or before mainnet).
 2. Tag the `develop` commit that was deployed to sandbox-dev and passed the canary as `sdk-v<x.y.z>` and push the

@@ -21,7 +21,8 @@
 //   hana:consent-result  → {id, allowed, digest} for the consent screen on show (consentDigest). D1064: an Allow taken
 //                          is answered only when the vault says how its save went (ConsentOutcome.saved): `approved`
 //                          once the consent is recorded and stored, `not_recorded` otherwise
-//   hana:approve-bye     → the popup closes itself after 15 s idle, or the user pressed its Close now
+//   hana:approve-bye     → the popup closes itself after 15 s idle, or the user pressed its Close now (a request
+//                          sent to it meanwhile, never seen, is queued again, not rejected)
 //   hana:auto-approve-stop → "Stop auto-approving"
 //   hana:email-revoke      → "Stop sharing" on the account line (D411, D442), answered hana:email-revoked
 //   hana:approve-waiting → a window told to wait for a loading sign-in shows the wait (quiet sign-in, D1009)
@@ -793,9 +794,19 @@ export class Approvals {
         this.pump();
         break;
       }
-      case 'hana:approve-bye':
+      case 'hana:approve-bye': {
+        // The window says bye only from a screen with no request on it (Close now on an end screen or on "Still
+        // checking", its own idle close). A request on show here was sent while that bye was on its way (the next of
+        // a queue crossing a Close now): the person never saw it, so it goes back to the head of the queue, for the
+        // launcher, rather than being rejected. A window closed any other way still rejects what it shows.
+        const unseen = this.current;
+        if (unseen) {
+          this.current = null;
+          this.queue.unshift(unseen);
+        }
         this.popupGone();
         break;
+      }
       case 'hana:auto-approve-stop':
         this.d.onStop();
         break;

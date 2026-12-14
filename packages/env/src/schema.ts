@@ -398,6 +398,17 @@ export function passkeyProblems(m: { network: string; authOrigin?: string | unde
   return problems;
 }
 
+/**
+ * D1062 (passkey linking piece 5, R1): a manifest with a `passkey` block needs `emailIssuer`. A backup of a passkey
+ * wallet is refused at sign-in when the sign-in window has no follow-up channel for the member's notice (D1045 item
+ * 6, D961), and a Google sign-in has that channel only through the env's email issuer. Without one, a person who lost
+ * the passkey would find their backup opens nothing. The vault's refusal stays as the backstop. Null when fine.
+ */
+export function passkeyEmailIssuerProblem(m: { passkey?: { rpId: string } | undefined; emailIssuer?: object | undefined }): string | null {
+  if (!m.passkey || m.emailIssuer) return null;
+  return 'passkey needs emailIssuer: a backup of a passkey wallet is refused without a channel for its notice, and the email issuer is that channel (D1062)';
+}
+
 /** The longest operator name (`rpcOperator`, `rpcFallbackOperator`, `apiRpcFallbackOperators`). */
 export const MAX_OPERATOR_NAME = 64;
 /**
@@ -665,7 +676,7 @@ export const manifestSchema = z
      * that has it and whose scope's passkey client is in force) and the pages' build gets `HanaEnv.passkey` with this
      * passkey domain. Absent (every env today): all of it is off. Turn it on only after the env's contract is layout
      * v7 with this `(rp_id, origin)` pair in force (docs/operations.md "Passkey brakes"). Its limits are piece 7's. Rules:
-     * `passkeyProblems` (testnet only; the auth origin's exact host).
+     * `passkeyProblems` (testnet only; the auth origin's exact host) and `passkeyEmailIssuerProblem` (needs `emailIssuer`, D1062).
      */
     passkey: z.object({ rpId: z.string().min(1).max(253) }).strict().optional(),
     /**
@@ -675,8 +686,26 @@ export const manifestSchema = z
      * automatic-approvals window with a red line, "Don't allow" and "Allow anyway". Absent or false (every env until
      * piece 6 has reviewed that env's pilot partners' programs and tokens, D1007): the buttons are as before. Turned on
      * per env only on the Tech Lead's word (docs/operations.md "Reject first on red windows").
+     *
+     * D1058 (simpler approvals, piece 5): `simplerConsent: true` puts `HanaEnv.simplerConsent` into the auth pages'
+     * build: the automatic-approvals window shows a short main view and today's rows word for word under "More
+     * details". Absent or false (every env at merge): the window is as before. Turned on per env only on the Tech
+     * Lead's word (docs/operations.md "The shorter automatic-approvals window").
+     *
+     * The line for queued requests: `queueLine: true` puts `HanaEnv.queueLine` into the auth pages' build: a
+     * request window with more requests waiting says so as the last row of the "who is asking" box ("2 more after
+     * this."), every request after the first in the window starts with "New request.", and the screen between two
+     * requests says "Loading the request…" in place of "Go back to {App}.". Absent or false: the windows are as before.
+     * Turned on per env only on the Tech Lead's word.
+     *
+     * The three switches are independent; each is optional, but the block names at least one (`{}` is refused).
      */
-    approvalWindow: z.object({ rejectMainOnRed: z.boolean() }).strict().optional(),
+    // queueLine: D1056 (simpler approvals piece 7); how to turn it on: docs/operations.md "The line for queued requests".
+    approvalWindow: z
+      .object({ rejectMainOnRed: z.boolean().optional(), simplerConsent: z.boolean().optional(), queueLine: z.boolean().optional() })
+      .strict()
+      .refine((w) => w.rejectMainOnRed !== undefined || w.simplerConsent !== undefined || w.queueLine !== undefined, { message: 'approvalWindow names at least one switch (rejectMainOnRed, simplerConsent, queueLine)' })
+      .optional(),
     /** Hana Home derives per UTC day across the env; 0 turns them off. Absent: the API's default (500). */
     homeDerivesPerDay: z.number().int().min(0).max(9_999_999).optional(),
     /**
@@ -828,6 +857,8 @@ export const manifestSchema = z
     const confirmations = deployConfirmationsProblem(m);
     if (confirmations) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['deployConfirmations'], message: confirmations });
     for (const message of passkeyProblems(m)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['passkey'], message });
+    const noNotice = passkeyEmailIssuerProblem(m);
+    if (noNotice) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['passkey'], message: noNotice });
     if (m.rpcFallback !== undefined && m.rpcFallback === m.rpc) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['rpcFallback'], message: 'rpcFallback must be a different endpoint from rpc' });
     } else if (m.rpcFallback !== undefined && !isLocalEnv(m.name) && safeSite(m.rpcFallback) !== null && safeSite(m.rpcFallback) === safeSite(m.rpc)) {

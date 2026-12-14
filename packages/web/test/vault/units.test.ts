@@ -591,6 +591,40 @@ describe('Approvals', () => {
       });
     });
 
+    it('a bye (Close now) that crosses the next request of a queue: that request was never seen, so it is queued again for the launcher, not rejected', async () => {
+      const { approvals, connect, send, view } = make(new ManualTimers());
+      const one = approvals.requestApproval(subject(utf8('one')));
+      const popup = connect();
+      const two = approvals.requestApproval(subject(utf8('two')));
+      const [m1] = requestsOf(popup);
+      send(popup, { t: 'hana:approve-result', id: m1!.id, approved: true, digest: approveDigest(m1!) });
+      expect(await one).toBe('approved');
+      // The second went to the window at once; the window's Close now (pressed on the screen before) arrives after it.
+      expect(requestsOf(popup)).toHaveLength(2);
+      let settled: string | null = null;
+      void two.then((o) => (settled = o));
+      send(popup, { t: 'hana:approve-bye' });
+      await Promise.resolve();
+      expect(settled).toBeNull();
+      expect(approvals.pending).toBe(1);
+      expect(view.label).toBe('Review in Journear Passport');
+      // The launcher opens a window that shows it, and it is answered there.
+      const again = connect();
+      const m2 = requestsOf(again).at(-1)!;
+      expect(m2.bytes).toEqual(utf8('two'));
+      send(again, { t: 'hana:approve-result', id: m2.id, approved: true, digest: approveDigest(m2) });
+      expect(await two).toBe('approved');
+    });
+
+    it('a window closed any other way while it shows a request still rejects it (unchanged)', async () => {
+      const { approvals, connect, timers } = make(new ManualTimers());
+      const one = approvals.requestApproval(subject());
+      const popup = connect();
+      popup.closed = true;
+      (timers as ManualTimers).advance(1_000);
+      expect(await one).toBe('rejected');
+    });
+
     it('a result from any other window is not answered', async () => {
       const { approvals, connect, send } = make(new ManualTimers());
       void approvals.requestApproval(subject());

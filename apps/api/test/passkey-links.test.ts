@@ -397,6 +397,27 @@ describe('the app’s choice: an add needs passkey in login_methods, a removal d
     expect((await send(LINK_ENDPOINT, await bodyFor(LINK_ENDPOINT))).status).toBe(200);
   });
 
+  it('D1059 piece 1: an app that listed passkey and no longer does: the wallet’s owner still cancels and removes its backups from the banner (the passkey’s proof); a new add is refused', async () => {
+    // The backup was added while the app listed passkey.
+    await setLoginMethods(app.id, 'google,email,passkey');
+    wallet('none');
+    expect((await send(LINK_ENDPOINT, await bodyFor(LINK_ENDPOINT))).status).toBe(200);
+    // The partner then drops passkey from its sign-in methods.
+    await setLoginMethods(app.id, 'google,email');
+    near.sent.length = 0;
+    for (const endpoint of REMOVALS) {
+      wallet(STATE[endpoint]);
+      const r = await send(endpoint, await bodyFor(endpoint));
+      expect(r.status, endpoint).toBe(200);
+    }
+    expect(near.sent.map((t) => t.method)).toEqual(['cancel_link', 'unlink_identity']);
+    wallet('none');
+    const r = await send(LINK_ENDPOINT, await bodyFor(LINK_ENDPOINT));
+    expect([r.status, ...(await refusal(r)).slice(1, 2)]).toEqual([403, 'login_method_disabled']);
+    expect(near.sent.map((t) => t.method)).toEqual(['cancel_link', 'unlink_identity']);
+    await setLoginMethods(app.id, 'google,email,passkey');
+  });
+
   it('a token’s add is not changed by passkey in login_methods (an email token still needs email there)', async () => {
     // Google root R adds email E: refused with 'google,passkey', as with 'google'.
     const R = `2${G.slice(1)}`;

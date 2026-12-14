@@ -28,6 +28,7 @@
     "deploy-env": "tsx deploy-env.ts",
     "deploy-prepare": "tsx deploy-prepare.ts",
     "deploy-migrate": "tsx deploy-migrate.ts",
+    "deploy-all": "tsx deploy-all.ts",
     "contract-upgrade": "tsx contract-upgrade.ts",
     "coop-canary": "tsx coop-canary.ts",
     "env-secrets": "tsx env-secrets.ts",

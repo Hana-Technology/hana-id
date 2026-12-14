@@ -33,7 +33,7 @@ import { passkeyAud, passkeyCred, passkeySessionNonce } from '@hana-id/core/pass
 import { checkPasskeyAnswer, startSettingsRead } from '../../../packages/web/src/vault/passkey.ts';
 import type { GoogleStub } from '../src/google-stub.ts';
 import { API_URL, ISSUER_URL, PASSKEY_AUTH_ORIGIN, PASSKEY_ENV, VAULT_ORIGIN } from '../src/stack.ts';
-import { expect, test } from './fixtures.ts';
+import { clickClosing, closeOf, expect, test } from './fixtures.ts';
 
 const SHOTS = process.env.HANA_SHOTS_DIR;
 const SIZES = [
@@ -252,9 +252,10 @@ async function secondSignIn(context: BrowserContext, page: Page): Promise<Login 
   const answer = (made.payload as { passkey: RelayPasskeyAnswer }).passkey;
   first.chain.records.set(`${toHex(passkeyCred(Buffer.from(answer.id, 'base64url')))}|${signUp.sub}`, { alg: answer.key!.alg, key: toHex(Buffer.from(answer.key!.key, 'base64url')) });
   const cred = (await a.cdp.send('WebAuthn.getCredentials', { authenticatorId: a.authenticatorId })).credentials[0]!;
-  // The sign-up's own run: never an offer.
+  // The sign-up's own run: never an offer. The close is waited for from before the notice that brings it.
+  const firstClosed = closeOf(first.popup);
   await vaultSays(first, 2, { t: 'leave', banners: [] });
-  await first.popup.waitForEvent('close');
+  await firstClosed;
 
   const l = await openWindow(context, page, null as never, '', first.chain);
   const b = await authenticator(l.popup);
@@ -352,8 +353,7 @@ test.describe('a passkey wallet’s backup added later (piece 6-4)', () => {
     await expect(l.popup.locator('#backup-what')).toHaveText('This Google account already has a wallet here. Use another one.');
     await expect(heading(l)).toHaveText('Add a backup');
     await shot(l, 'taken');
-    await l.popup.locator('#backup-close').click();
-    if (!l.popup.isClosed()) await l.popup.close();
+    await clickClosing(l.popup, '#backup-close');
 
     // Another window, the vault refuses the link (the ways to sign in changed): D881's reused line, with the code.
     const m = await secondSignIn(context, page);
@@ -394,8 +394,9 @@ test.describe('a passkey wallet’s backup added later (piece 6-4)', () => {
   test('Not now: the window leaves as before; a member’s notice names a passkey (W34)', async ({ context, page }) => {
     const l = await secondSignIn(context, page);
     await vaultSays(l, 2, { t: 'leave', banners: [], backup: { deviceBound: true } });
-    await l.popup.locator('#backup-not-now').click();
-    await l.popup.waitForEvent('close');
+    // Not now closes the window about 10 ms after the click returns (the vault's ack of `left`), sooner under load
+    // than Playwright hands the click back: the close is waited for from before the click (clickClosing).
+    await clickClosing(l.popup, '#backup-not-now');
     expect(await page.evaluate(() => (window as unknown as { stages: string[] }).stages)).toContain('left');
 
     const m = await secondSignIn(context, page);

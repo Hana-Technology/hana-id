@@ -26,5 +26,14 @@
   cancel only after the result it queued earlier, so it would still sign first. A longer timeout: no length is
   long enough for a suspended tab.
 - Address impact: **none**.
+- **2026-12-14, merged with piece 7's queue line (D1056).** The two meet only on the screen after an Approve with more
+  requests waiting. "Still checking. See {App}." stays as it is (no "Loading the request…": the next request comes
+  only after the vault's word); the vault's word `approved` then draws piece 7's "Approved" with "Loading the
+  request…", and "Not approved" keeps its own line only (no vault may be there to send a next one). The vault always
+  sends its word before the next request, and a next request that comes first replaces the screen (a late word for
+  the earlier id then changes nothing). Close now on "Still checking" says bye; a bye comes only from a screen with no
+  request on it, so a request the vault sent while that bye was on its way was never seen: the vault now queues it
+  again for the launcher instead of rejecting it (`approvals.ts`, `hana:approve-bye`). A window closed any other way
+  still rejects the request it shows.
 
 Amends: D1054

@@ -6,6 +6,17 @@
 //   pages/local-e2e-preview/auth                  the auth pages of PREVIEW_ENV (the EVM preview switched on)
 //   pages/local-e2e-passkey/auth                  the auth pages of PASSKEY_ENV (passkeys switched on, piece 6-2)
 //   pages/local-e2e-reject-first/auth             the auth pages of REJECT_FIRST_ENV ("Reject" first on red windows, D1049)
+//   pages/local-e2e-simpler-consent/auth          the auth pages of SIMPLER_CONSENT_ENV (the shorter automatic-approvals
+//                                                 window, D1058), and pages/local-e2e-simpler-consent-reject-first/auth
+//                                                 with "Reject" first on too
+//   pages/local-e2e-second-request/auth           the auth pages of SECOND_REQUEST_ENV (the fallback Google flow,
+//                                                 second_request, D254), built from web-second-request/ below
+//   web-second-request/                           a copy of @hana-id/web's src and scripts with GOOGLE_EMAIL_FLOW set to
+//                                                 'second_request' (its node_modules a link to the package's own)
+//   pages/local-e2e-signin-first/auth             the auth pages of SIGNIN_FIRST_ENV (sign-in first, email permission
+//                                                 second, D1057), built from web-signin-first/ below
+//   web-signin-first/                             the same kind of copy with SIGNIN_FIRST_FOR_RETURNING on
+//   pages/local-e2e-queue-line/auth               the auth pages of QUEUE_LINE_ENV (reject-first and the queue line, D1056)
 //   partner/app.js, partner/index.html            the partner test app (partner/app.ts): createHana from @hana-id/web,
 //                                                 with the two e2e envs as its only known environments
 //   demo/                                         the hosted demo (apps/demo): its page and src/main.ts, configured
@@ -20,8 +31,8 @@
 // src/server/main.ts (Playwright's webServer) runs it before serving, unless --no-build.
 import './port-env.ts'; // first: this checkout's port base, before stack.ts reads it (`pnpm build` alone)
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { copyFileSync, cpSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { type Plugin, build } from 'esbuild';
 import type { HanaEnv } from '@hana-id/web';
 import { buildAuthPages } from '../../../packages/web/scripts/build-auth-pages.ts';
@@ -29,7 +40,7 @@ import { buildVault } from '../../../packages/web/scripts/build-vault.ts';
 import { DEFAULT_STELLAR, type DemoConfig, demoEvmSponsor, validateDemoConfig } from '../../demo/src/config.ts';
 import { type StampsConfig, validateStampsConfig } from '../../stamps/src/config.ts';
 import { e2eRelayer } from './relayer-key.ts';
-import { BUILD_DIR, CONSOLE_DIR, DEMO_PK, E2E_ENV as E2E_ENV_BASE, E2E_GUESTBOOK, E2E_STAMPS, ENV_NAME, EVM_CHAIN_ID, EVM_RPC, LIVE_ENV as LIVE_ENV_BASE, PASSKEY_ENV, PREVIEW_ENV, REJECT_FIRST_ENV, STAMPS_PK, VAULT_ORIGIN, e2eEvmSponsor, e2eEvmSponsorVar, portBase } from './stack.ts';
+import { BUILD_DIR, CONSOLE_DIR, DEMO_PK, E2E_ENV as E2E_ENV_BASE, E2E_GUESTBOOK, E2E_STAMPS, ENV_NAME, EVM_CHAIN_ID, EVM_RPC, LIVE_ENV as LIVE_ENV_BASE, PASSKEY_ENV, PREVIEW_ENV, QUEUE_LINE_ENV, REJECT_FIRST_ENV, SECOND_REQUEST_ENV, SIGNIN_FIRST_ENV, STAMPS_PK, withSecondRequest, withSigninFirst, VAULT_ORIGIN, e2eEvmSponsor, e2eEvmSponsorVar, portBase, SIMPLER_CONSENT_ENV, SIMPLER_CONSENT_REJECT_FIRST_ENV } from './stack.ts';
 
 /** An env with gas sponsorship on the mocked chain, its relayer the stack's own (src/relayer-key.ts, D834). */
 const sponsored = (e: HanaEnv): HanaEnv => Object.freeze({ ...e, evmSponsor: e2eEvmSponsor(e2eRelayer().address) });
@@ -179,6 +190,43 @@ export async function buildStamps(): Promise<void> {
   copyFileSync(`${stampsRoot}public/favicon.svg`, `${STAMPS_DIR}favicon.svg`);
 }
 
+const webRoot = fileURLToPath(new URL('../../../packages/web/', import.meta.url));
+/** Where the copy of @hana-id/web with the fallback flow compiled in is made (inside this port base's build folder). */
+export const SECOND_REQUEST_WEB_DIR = fileURLToPath(new URL('web-second-request/', BUILD_DIR));
+/**
+ * SECOND_REQUEST_ENV's auth pages (src/stack.ts): @hana-id/web's own build script (build-auth-pages.ts), run from a
+ * copy of the package's src and scripts in which only GOOGLE_EMAIL_FLOW differs, so the pages are built exactly as a
+ * deploy builds them (integrity values, `_headers`, the build id) with the fallback flow compiled in. The flow is a
+ * code constant with no build switch (auth/google.ts): a copy keeps the deployed build script and source unchanged.
+ * The copy's node_modules is a link to the package's own, so it resolves the same dependencies.
+ */
+export async function buildSecondRequestPages(): Promise<void> {
+  await buildCopiedPages(SECOND_REQUEST_WEB_DIR, 'src/auth/google.ts', withSecondRequest, SECOND_REQUEST_ENV);
+}
+
+/** Where the copy of @hana-id/web with sign-in first switched on is made (D1057). */
+export const SIGNIN_FIRST_WEB_DIR = fileURLToPath(new URL('web-signin-first/', BUILD_DIR));
+/**
+ * SIGNIN_FIRST_ENV's auth pages (src/stack.ts), built the same way from a copy in which only
+ * SIGNIN_FIRST_FOR_RETURNING differs (auth/signin-first.ts, D1057: a code constant with no build switch).
+ */
+export async function buildSigninFirstPages(): Promise<void> {
+  await buildCopiedPages(SIGNIN_FIRST_WEB_DIR, 'src/auth/signin-first.ts', withSigninFirst, SIGNIN_FIRST_ENV);
+}
+
+/** A copy of @hana-id/web's src and scripts in `root` with `file` changed by `change`, then its own auth-page build for `env`. */
+async function buildCopiedPages(root: string, file: string, change: (source: string) => string, env: HanaEnv): Promise<void> {
+  rmSync(root, { recursive: true, force: true });
+  mkdirSync(root, { recursive: true });
+  for (const part of ['src', 'scripts']) cpSync(`${webRoot}${part}`, `${root}${part}`, { recursive: true });
+  for (const f of ['package.json', 'tsconfig.json']) copyFileSync(`${webRoot}${f}`, `${root}${f}`);
+  symlinkSync(`${webRoot}node_modules`, `${root}node_modules`, 'dir');
+  writeFileSync(`${root}${file}`, change(readFileSync(`${root}${file}`, 'utf8')));
+  const script = pathToFileURL(`${root}scripts/build-auth-pages.ts`).href;
+  const copy = (await import(script)) as { buildAuthPages: typeof buildAuthPages };
+  await copy.buildAuthPages(env, PAGES_DIR);
+}
+
 export async function buildAll(): Promise<void> {
   for (const env of [E2E_ENV, LIVE_ENV]) {
     await buildVault(env, PAGES_DIR);
@@ -190,6 +238,15 @@ export async function buildAll(): Promise<void> {
   await buildAuthPages(PASSKEY_ENV, PAGES_DIR);
   // "Reject" first on red windows (D1049): its auth pages only, served behind E2E_ENV's auth origin.
   await buildAuthPages(REJECT_FIRST_ENV, PAGES_DIR);
+  // The fallback Google flow (D254): its auth pages only, served behind E2E_ENV's auth origin; its vault is E2E_ENV's.
+  await buildSecondRequestPages();
+  // Sign-in first, email permission second (D1057): its auth pages only, served behind E2E_ENV's auth origin.
+  await buildSigninFirstPages();
+  // The line for queued requests (D1056), with reject-first on: its auth pages only, behind E2E_ENV's auth origin.
+  await buildAuthPages(QUEUE_LINE_ENV, PAGES_DIR);
+  // The shorter automatic-approvals window (D1058), alone and with "Reject" first: their auth pages only.
+  await buildAuthPages(SIMPLER_CONSENT_ENV, PAGES_DIR);
+  await buildAuthPages(SIMPLER_CONSENT_REJECT_FIRST_ENV, PAGES_DIR);
   await buildPartner();
   await buildDemo();
   await buildStamps();

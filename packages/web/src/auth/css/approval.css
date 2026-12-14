@@ -1267,7 +1267,47 @@ header.app.app-head.with-badge > p.queue-pill {
   margin-top: var(--jp-space-1);
 }
 
+/* D1056 (simpler approvals, piece 7): the line for queued requests ("New request. 1 more after this."), only with the
+   build's switch on: the header's last row, full width under a hairline, in Journear's own box, far from the warnings
+   and the buttons. Small text in the page's normal colour: never red, amber or green, no icon, no motion. It is built
+   with the window and never changes, so the box's height is set in the first frame and nothing under it moves. */
+header.app.app-head > p.queue-line {
+  grid-column: 1 / -1;
+  grid-row: 4;
+  margin: var(--jp-space-3) 0 0;
+  padding-top: var(--jp-space-2);
+  border-top: 1px solid var(--jp-border);
+  font-size: var(--jp-text-sm);
+  color: var(--jp-fg);
+}
+
 /* What reaches someone else (a path payment's "They get"): not the user's, so neither red nor green. */
 .move .amt.arrive .amt-main {
   color: var(--jp-fg);
+}
+
+/* ---- D1058 (simpler approvals, piece 5): the shorter automatic-approvals window ("More details" fold) ----
+   Only with the build's switch on (render-consent.ts `simple`): every rule names `div.consent-simple`, so the window
+   with the switch off is drawn exactly as before. The main view's values are in the text face (a date, "at most 50",
+   an amount with its unit); addresses stay `code.mono`. The fold is the request windows' own (`.request-details`). */
+div.consent-simple dl.jp-kv.simple-facts dd,
+div.consent-simple dl.jp-kv.simple-facts dd strong.words {
+  font-family: var(--jp-font-body);
+}
+
+div.consent-simple :is(p.actions-line, p.signatures-line) {
+  font-size: var(--jp-text-sm);
+}
+
+div.consent-simple .request-details > .details-body > h3 {
+  margin-top: var(--jp-space-2);
+}
+
+/* No scroll anchoring on this window (D1058): opening or closing "More details" never scrolls the page to keep a
+   later element (the buttons, the footer) still, so the toggle stays under the pointer and the buttons move down, away
+   from it, as the design says. Without this a browser could keep the buttons in place and move the toggle (and the
+   fold's links) under the pointer instead. Only the shorter window's page (`:has`, every target browser has it). */
+html:has(div.consent-simple),
+html:has(div.consent-simple) body {
+  overflow-anchor: none;
 }

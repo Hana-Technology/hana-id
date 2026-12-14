@@ -230,6 +230,91 @@ export const REJECT_FIRST_ENV_NAME = 'local-e2e-reject-first';
 export const REJECT_FIRST_UPSTREAM = `http://127.0.0.1:${PORTS.rejectFirstAuth}`;
 export const REJECT_FIRST_ENV: HanaEnv = Object.freeze({ ...E2E_ENV, name: REJECT_FIRST_ENV_NAME, rejectMainOnRed: true as const });
 
+// ---- the fallback Google flow, second_request (D254) ----
+//
+// How the sign-in window asks Google for the email scope is a code constant (packages/web auth/google.ts
+// GOOGLE_EMAIL_FLOW, 'token_first' since D270), not an env field, so every other spec's pages run token_first.
+// SECOND_REQUEST_ENV is E2E_ENV under another name: its auth pages are built from a copy of @hana-id/web's source with
+// that one constant set to 'second_request' (src/build.ts `buildSecondRequestPages`; the source in the checkout is never
+// touched) and served on PORTS.secondRequestAuth as if at AUTH_ORIGIN, as the reject-first env's are; a spec routes
+// AUTH_ORIGIN there in its own browser context (`SECOND_REQUEST_UPSTREAM`, src/browser-routes.ts routeSecondRequest).
+// The vault stays E2E_ENV's: its only use of the flow is a record-only login (an app without email login).
+
+export const SECOND_REQUEST_ENV_NAME = 'local-e2e-second-request';
+/** Where the second_request env's auth pages are served (a spec's route sends AUTH_ORIGIN's requests here). */
+export const SECOND_REQUEST_UPSTREAM = `http://127.0.0.1:${PORTS.secondRequestAuth}`;
+export const SECOND_REQUEST_ENV: HanaEnv = Object.freeze({ ...E2E_ENV, name: SECOND_REQUEST_ENV_NAME });
+/** The one line of packages/web/src/auth/google.ts the copy changes: the flow in force (D270). */
+export const FLOW_IN_FORCE = "export const GOOGLE_EMAIL_FLOW: GoogleEmailFlow = 'token_first';";
+
+/**
+ * google.ts's text with GOOGLE_EMAIL_FLOW set to 'second_request' (D254), for the copy src/build.ts builds. The line
+ * must be there exactly once: a rename or a changed default fails the build instead of building another flow under the
+ * fallback's name.
+ */
+export function withSecondRequest(googleTs: string): string {
+  if (googleTs.split(FLOW_IN_FORCE).length !== 2) throw new Error(`packages/web/src/auth/google.ts must contain ${FLOW_IN_FORCE} exactly once`);
+  return googleTs.replace(FLOW_IN_FORCE, FLOW_IN_FORCE.replace("'token_first'", "'second_request'"));
+}
+
+// ---- sign-in first, email permission second, switched on (D1057) ----
+//
+// The switch is a code constant (packages/web auth/signin-first.ts SIGNIN_FIRST_FOR_RETURNING, off as it ships), not an
+// env field, so every other spec's pages run today's token_first. SIGNIN_FIRST_ENV is E2E_ENV under another name: its
+// auth pages are built from a copy of @hana-id/web's source with that one constant on (src/build.ts
+// `buildSigninFirstPages`) and served on PORTS.signinFirstAuth as if at AUTH_ORIGIN, as the second_request env's are; a
+// spec routes AUTH_ORIGIN there in its own browser context (`SIGNIN_FIRST_UPSTREAM`, src/browser-routes.ts
+// routeSigninFirst). The vault stays E2E_ENV's: the change is in the auth pages only.
+
+export const SIGNIN_FIRST_ENV_NAME = 'local-e2e-signin-first';
+/** Where the sign-in-first env's auth pages are served (a spec's route sends AUTH_ORIGIN's requests here). */
+export const SIGNIN_FIRST_UPSTREAM = `http://127.0.0.1:${PORTS.signinFirstAuth}`;
+export const SIGNIN_FIRST_ENV: HanaEnv = Object.freeze({ ...E2E_ENV, name: SIGNIN_FIRST_ENV_NAME });
+/** The switch's line in packages/web/src/auth/signin-first.ts, off as it ships (D1057), and switched on. */
+export const SIGNIN_FIRST_OFF = 'export const SIGNIN_FIRST_FOR_RETURNING: boolean = false;';
+export const SIGNIN_FIRST_ON = 'export const SIGNIN_FIRST_FOR_RETURNING: boolean = true;';
+
+/**
+ * signin-first.ts's text with SIGNIN_FIRST_FOR_RETURNING on, for the copy src/build.ts builds. Exactly one switch line
+ * must be there, off or on: once the switch goes on in the source (the go-live's one-line change) the copy is the
+ * source unchanged, so the env keeps building. Anything else (a rename, no line, two) fails the build instead of
+ * building something else under this env's name.
+ */
+export function withSigninFirst(source: string): string {
+  const off = source.split(SIGNIN_FIRST_OFF).length - 1;
+  const on = source.split(SIGNIN_FIRST_ON).length - 1;
+  if (off + on !== 1) throw new Error(`packages/web/src/auth/signin-first.ts must contain ${SIGNIN_FIRST_OFF} (or, switched on, ${SIGNIN_FIRST_ON}) exactly once`);
+  return on === 1 ? source : source.replace(SIGNIN_FIRST_OFF, SIGNIN_FIRST_ON);
+}
+
+// ---- the shorter automatic-approvals window, switched on (D1058, simpler approvals piece 5) ----
+//
+// As "Reject" first above: the switch is off in every env, and E2E_ENV keeps it off. SIMPLER_CONSENT_ENV is E2E_ENV
+// with `simplerConsent` on and nothing else changed; SIMPLER_CONSENT_REJECT_FIRST_ENV has both switches on (piece 3's
+// and piece 5's are independent). Each env's auth pages are built into a folder of their own and served on a port of
+// their own as if at AUTH_ORIGIN; a spec routes AUTH_ORIGIN there in its own browser context (src/browser-routes.ts
+// `routeSimplerConsent`), so the real flow runs with the switch on.
+
+export const SIMPLER_CONSENT_ENV_NAME = 'local-e2e-simpler-consent';
+export const SIMPLER_CONSENT_REJECT_FIRST_ENV_NAME = 'local-e2e-simpler-consent-reject-first';
+/** Where the shorter window's auth pages are served (a spec's route sends AUTH_ORIGIN's requests here). */
+export const SIMPLER_CONSENT_UPSTREAM = `http://127.0.0.1:${PORTS.simplerConsentAuth}`;
+/** The same, with "Reject" first on too. */
+export const SIMPLER_CONSENT_REJECT_FIRST_UPSTREAM = `http://127.0.0.1:${PORTS.simplerConsentRejectFirstAuth}`;
+export const SIMPLER_CONSENT_ENV: HanaEnv = Object.freeze({ ...E2E_ENV, name: SIMPLER_CONSENT_ENV_NAME, simplerConsent: true as const });
+export const SIMPLER_CONSENT_REJECT_FIRST_ENV: HanaEnv = Object.freeze({ ...E2E_ENV, name: SIMPLER_CONSENT_REJECT_FIRST_ENV_NAME, rejectMainOnRed: true as const, simplerConsent: true as const });
+
+// ---- The line for queued requests, switched on (D1056, simpler approvals piece 7) ----
+//
+// Off in every env, as reject-first is. QUEUE_LINE_ENV is REJECT_FIRST_ENV with `queueLine` on too (so the line is
+// tested beside the red form) and nothing else changed; its auth pages are served on PORTS.queueLineAuth as if at
+// AUTH_ORIGIN, and a spec that wants them routes AUTH_ORIGIN there in its own browser context (`QUEUE_LINE_UPSTREAM`).
+
+export const QUEUE_LINE_ENV_NAME = 'local-e2e-queue-line';
+/** Where the queue-line env's auth pages are served (a spec's route sends AUTH_ORIGIN's requests here). */
+export const QUEUE_LINE_UPSTREAM = `http://127.0.0.1:${PORTS.queueLineAuth}`;
+export const QUEUE_LINE_ENV: HanaEnv = Object.freeze({ ...REJECT_FIRST_ENV, name: QUEUE_LINE_ENV_NAME, queueLine: true as const });
+
 // ---- live mode: a pk_live_ app end to end ----
 //
 // Every env allows loopback partner origins only for pk_test_ keys (apps/api origins.ts, the vault's parentAllowed),

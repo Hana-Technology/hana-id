@@ -102,6 +102,24 @@ describe('closing the popup ends the login with login_cancelled (D347)', () => {
     expect((await pending).error).toMatchObject({ code: 'login_cancelled', data: { reason: 'popup_closed' } });
     expect(b.backend.count('/v1/login')).toBe(0);
   });
+
+  it('closed before slot 1 arrives (the window’s silent email request, second_request and D1057’s order): login_cancelled, not a wait to the 5-minute limit', async () => {
+    const b = new Browser();
+    enableEmail(b.backend, issuer);
+    const t = await tab(b);
+    const pending = t.request('hana_login', { method: 'google' });
+    const run = await popupHello(t);
+    // The ID token first, saying slot 1 follows; slot 1 never comes (the window closed at Google or on its way back).
+    const token = await g.token({ iss: 'https://accounts.google.com', azp: run.params.clientId, aud: run.params.clientId, sub: '1234567891', iat: Math.floor(t.browser.timers.now / 1000), exp: Math.floor(t.browser.timers.now / 1000) + 3600, nonce: run.params.nonce, jti: 'j' });
+    await b.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: token, access: 'follow' });
+    await pause(40);
+    const closedAt = t.browser.timers.now;
+    run.popup.closed = true;
+    expect((await pending).error).toMatchObject({ code: 'login_cancelled', data: { reason: 'popup_closed' } });
+    expect(t.browser.timers.now - closedAt).toBeLessThan(LOGIN_PENDING_MS);
+    expect(b.backend.count('/v1/login')).toBe(0);
+    expect(b.backend.matchCalls).toEqual([]);
+  });
 });
 
 describe('what never counts as a close', () => {

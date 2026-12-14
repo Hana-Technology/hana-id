@@ -898,3 +898,22 @@ Branch `release/sdk-0.7.0`, not merged. The version moves in the release commit 
 - The demo (`apps/demo`, usable while the wallet loads) shows no Journear card in a normal sign-in.
 - Left for the next release, as decided: the reader of a copy warning an older vault left owed.
 - The sample partner app is untouched (section 10 lists what it needs).
+
+## Sign-in first, email permission second (D1057; built, switched off)
+
+Not a piece of this spec: a later change to the sign-in window that serves the same goal (the window closes fast, the
+app feels signed in at once). Recorded here because it touches what this spec relies on: the window leaving at the
+chain step (D990) and the card staying quiet.
+
+- **What changes, with the switch on** (`SIGNIN_FIRST_FOR_RETURNING` in `packages/web/src/auth/signin-first.ts`, off
+  as it ships): on a browser that has signed in here before, Google is asked for the sign-in first and the email
+  permission second, silently, while the wallet loads (`architecture.md` "Automatic linking" step 2). The token
+  reaches the vault about 1.2 s sooner, and the window closes about 0.6 to 0.9 s sooner (estimates; measured after
+  the switch-on, `operations.md`).
+- **The window never waits for an answer the sign-in doesn't need.** Under the fallback flow `second_request` a
+  returning user could be signed in while the window still asked "One more step with Google" and stayed open until
+  answered (seen in PR 383's e2e run). In this order Google not giving the permission silently shows nothing: the
+  vault is told "not given", a user with a wallet signs in, and the window closes on `leave` as usual. Only a Google
+  identity with no wallet sees a screen (D264's, as today).
+- **Nothing in this spec changes.** The card's states and words, `walletLoading`, `walletReady()`, the join and the
+  wait (pieces 1 to 4) are untouched; no SDK change. A new browser sees today's flow exactly.

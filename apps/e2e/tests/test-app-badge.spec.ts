@@ -192,7 +192,7 @@ for (const scheme of ['light', 'dark'] as const)
     await okValue(page, 'first');
     // The second request in the same window: "2 of 2".
     await runAction(page, 'second', 'ethSignTx', evmTx());
-    await expect(popup.getByText('Request 2 of 2', { exact: false })).toBeVisible();
+    await expect(popup.getByText('Request 2 of 2', { exact: true })).toBeVisible();
     await popup.setViewportSize({ width: 320, height: 640 });
     await popup.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
     await longWebsite(popup);

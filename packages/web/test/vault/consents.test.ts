@@ -3,7 +3,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { base64UrlEncode, fromHex, toHex } from '@hana-id/core';
 import { functionSelector } from '@hana-id/core/decode';
-import { CONSENT_ASK_AGAIN_MS, CONSENT_NOT_VISIBLE_RETRIES, CONSENT_RETRY_MAX_MS, POLICY_FRESH_MS, POLICY_REFRESH_MS } from '../../src/vault/vault.ts';
+import { CONSENT_ASK_AGAIN_MS, CONSENT_NOT_VISIBLE_RETRIES, CONSENT_REGISTER_TIMEOUT_MS, CONSENT_REVOKE_AGAIN_MS, CONSENT_RETRY_MAX_MS, POLICY_FRESH_MS, POLICY_REFRESH_MS } from '../../src/vault/vault.ts';
 import { openRecordStore, recordKey } from '../../src/vault/record.ts';
 import { APP_ID, Browser, ENV, type FakeWindow, type Google, HOUR, type Tab, type TabOptions, SCOPE, START_MS, answer, answerConsent, apiError, disconnectedWith, google, login, makeConfig, openApproval, readyTab, sleepReal, waitLauncher } from './harness.ts';
 import { CHAIN, EVM_VAULT, evmTx, evmTxSigner } from './chains.ts';
@@ -647,12 +647,14 @@ describe('the consent status in the existing 10 s read', () => {
       await held;
       return undefined;
     });
+    // The background read falls due while the register is out, well within the register's own time (D1064).
+    s.t.browser.timers.advance(POLICY_REFRESH_MS - CONSENT_REGISTER_TIMEOUT_MS / 2);
     const pending = s.t.request('hana_requestAutoApprove');
     const { popup, m } = await consentScreen(s);
     answerConsent(s.t, popup, m, true);
     await eventually(() => registers(s) === 1, 'the register was sent');
     // A read while the register is out names no consent.
-    s.t.browser.timers.advance(POLICY_REFRESH_MS);
+    s.t.browser.timers.advance(CONSENT_REGISTER_TIMEOUT_MS / 2);
     await eventually(() => backend.count('/v1/app') >= 2, 'a read went out');
     expect(backend.calls.filter((c) => c.path === '/v1/app').every((c) => c.headers['x-hana-consent'] === undefined)).toBe(true);
     backend.overrides.delete('/v1/vault/consents');
@@ -890,5 +892,206 @@ describe('the partner page never sees a consent id', () => {
     expect(Object.keys(reply.error!).sort()).toEqual(['code', 'data', 'message']);
     expect(reply.error!.data).toEqual({ granted: false, reason: 'consent_not_recorded' });
     expect(JSON.stringify(reply.error)).not.toMatch(/consentId|signature|prk|session/iu);
+  });
+});
+
+describe('D1064: the window says "Allowed" only once the consent is recorded and stored', () => {
+  const answered = (popup: FakeWindow) => popup.posted.filter((p) => p.message.t === 'hana:approve-answered').map((p) => p.message.outcome);
+  const stored = async (s: S): Promise<unknown> => {
+    const store = await openRecordStore(s.t.browser.idb);
+    return ((await store.get(recordKey(ENV.signer, APP_ID, SCOPE, 0))) as { consent?: unknown }).consent;
+  };
+  /** Holds every register until released; an aborted one fails as fetch does unless `ignoreAbort` (a late answer). */
+  function holdRegisters(s: S, ignoreAbort = false): { release(): void } {
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    s.t.browser.backend.overrides.set('/v1/vault/consents', (call) =>
+      new Promise<undefined>((resolve, reject) => {
+        void held.then(() => resolve(undefined));
+        if (!ignoreAbort) call.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true });
+      }),
+    );
+    return { release };
+  }
+  async function allowHeld(s: S): Promise<{ popup: FakeWindow; pending: ReturnType<Tab['request']> }> {
+    const pending = s.t.request('hana_requestAutoApprove');
+    const { popup, m } = await consentScreen(s);
+    answerConsent(s.t, popup, m, true);
+    await eventually(() => registers(s) === 1, 'the register was sent');
+    return { popup, pending };
+  }
+
+  it('the word goes only after the register succeeded and the consent was stored', async () => {
+    const s = await session();
+    const hold = holdRegisters(s);
+    const { popup, pending } = await allowHeld(s);
+    // While the register is out the window hears nothing (it says "Still checking" after its 3 s).
+    await sleepReal(20);
+    expect(answered(popup)).toEqual([]);
+    // What was true at the moment the word was posted.
+    const seen: { row: boolean; local: string | null }[] = [];
+    const post = popup.postMessage.bind(popup);
+    popup.postMessage = (message: unknown, origin: string) => {
+      if ((message as { t?: string }).t === 'hana:approve-answered') seen.push({ row: s.t.browser.backend.consents.size === 1, local: internals(s).session?.consent?.consentId ?? null });
+      post(message, origin);
+    };
+    s.t.browser.backend.overrides.delete('/v1/vault/consents');
+    hold.release();
+    expect((await pending).result).toMatchObject({ granted: true });
+    expect(answered(popup)).toEqual(['approved']);
+    expect(seen).toEqual([{ row: true, local: consentId(s) }]);
+    expect(await stored(s)).toBeDefined();
+    await signAuto(s);
+  });
+
+  it.each([
+    ['503 config_unavailable', () => apiError(503, 'config_unavailable')],
+    ['a network failure', async (): Promise<Response> => {
+      throw new TypeError('Failed to fetch');
+    }],
+  ] as const)('the register fails (%s): the window is told not_recorded, the app’s rejection is unchanged, nothing is kept', async (_name, fail) => {
+    const s = await session();
+    s.t.browser.backend.overrides.set('/v1/vault/consents', fail);
+    const { popup, reply } = await allow(s);
+    expect(reply.error).toMatchObject({ code: 'api_unavailable', data: { granted: false, reason: 'consent_not_recorded' } });
+    expect(answered(popup)).toEqual(['not_recorded']);
+    expect(await status(s)).toBeNull();
+    expect(await stored(s)).toBeUndefined();
+  });
+
+  it('storing it fails after the register: the row is revoked and the window is told not_recorded', async () => {
+    const s = await session();
+    const v = s.t.vault as unknown as { withConsent: (...a: unknown[]) => Promise<unknown> };
+    const real = v.withConsent.bind(v);
+    v.withConsent = (sess: unknown, f: (c: unknown) => Promise<{ write?: unknown }>) =>
+      real(sess, async (c: unknown) => {
+        const r = await f(c);
+        if (r.write) throw new Error('quota');
+        return r;
+      });
+    const { popup, reply } = await allow(s);
+    expect(reply.error).toBeDefined();
+    expect(answered(popup)).toEqual(['not_recorded']);
+    await eventually(() => revokes(s) === 1, 'the row was revoked');
+    expect(s.t.browser.backend.consents.get(consentId(s))).toMatchObject({ revoked: true });
+  });
+
+  it("Don't allow is answered rejected at once, as before (no register)", async () => {
+    const s = await session();
+    const pending = s.t.request('hana_requestAutoApprove');
+    const { popup, m } = await consentScreen(s);
+    answerConsent(s.t, popup, m, false);
+    expect(answered(popup)).toEqual(['rejected']);
+    expect((await pending).result).toEqual({ granted: false });
+    expect(registers(s)).toBe(0);
+  });
+
+  it('the register times out: aborted, revoked to be safe, the window told not_recorded, the app’s rejection unchanged', async () => {
+    const s = await session();
+    holdRegisters(s);
+    const { popup, pending } = await allowHeld(s);
+    s.t.browser.timers.advance(CONSENT_REGISTER_TIMEOUT_MS - 1);
+    await sleepReal(10);
+    expect(answered(popup)).toEqual([]);
+    s.t.browser.timers.advance(1);
+    const reply = await pending;
+    expect(reply.error).toMatchObject({ code: 'api_unavailable', data: { granted: false, reason: 'consent_not_recorded' } });
+    expect(registerCalls(s)[0]!.signal?.aborted).toBe(true);
+    expect(answered(popup)).toEqual(['not_recorded']);
+    await eventually(() => revokes(s) >= 1, 'a revoke was sent');
+    const revoked = s.t.browser.backend.calls.find((c) => c.path === '/v1/vault/consents/revoke')!;
+    expect((revoked.body as { consentId: number[] }).consentId).toEqual((registerCalls(s)[0]!.body as { consentId: number[] }).consentId);
+    expect(await status(s)).toBeNull();
+    expect(await stored(s)).toBeUndefined();
+  });
+
+  it('the revoke after a timeout fails too: it fails closed (nothing stored or used) and is logged, with no consent id', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const s = await session();
+      holdRegisters(s);
+      s.t.browser.backend.overrides.set('/v1/vault/consents/revoke', () => apiError(503, 'config_unavailable'));
+      const { popup, pending } = await allowHeld(s);
+      s.t.browser.timers.advance(CONSENT_REGISTER_TIMEOUT_MS);
+      expect((await pending).error).toMatchObject({ code: 'api_unavailable', data: { granted: false, reason: 'consent_not_recorded' } });
+      expect(answered(popup)).toEqual(['not_recorded']);
+      await eventually(() => warn.mock.calls.some((c) => String(c[0]).includes('could not be stopped')), 'the failure was logged');
+      const id = toHex(Uint8Array.from((registerCalls(s)[0]!.body as { consentId: number[] }).consentId));
+      for (const c of warn.mock.calls) expect(JSON.stringify(c)).not.toContain(id);
+      expect(await status(s)).toBeNull();
+      expect(await stored(s)).toBeUndefined();
+      // A covered request is not auto-signed: it goes to the approval window (still open) and waits for a press.
+      const sign = s.t.request('eth_signTransaction', { tx: evmTx({ nonce: '0x9' }) });
+      const req = await popup.next('hana:approve-request');
+      answer(s.t, popup, req, false);
+      expect((await sign).error).toMatchObject({ code: 4001 });
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('the register succeeds after its timeout (the API was slow, the first revoke found nothing): it is revoked again, so no consent stays on that the window said was off', async () => {
+    const s = await session();
+    const backend = s.t.browser.backend;
+    const hold = holdRegisters(s, true);
+    // The real API answers a revoke for an id it doesn't have yet with 404, and moves no counter.
+    let firstRevoke = true;
+    backend.overrides.set('/v1/vault/consents/revoke', () => {
+      if (!firstRevoke) return undefined;
+      firstRevoke = false;
+      return apiError(404, 'unknown_consent');
+    });
+    const { popup, pending } = await allowHeld(s);
+    s.t.browser.timers.advance(CONSENT_REGISTER_TIMEOUT_MS);
+    expect((await pending).error).toMatchObject({ code: 'api_unavailable', data: { granted: false } });
+    await eventually(() => revokes(s) === 1, 'the first revoke');
+    // The slow register now lands and is answered.
+    backend.overrides.delete('/v1/vault/consents');
+    hold.release();
+    await eventually(() => backend.consents.size === 1, 'the late register was recorded');
+    // (A stale counter is retried once, so this can be two calls.)
+    await eventually(() => revokes(s) >= 2, 'revoked again on the late success');
+    await eventually(() => backend.consents.get(consentId(s))?.revoked === true, 'the late row is revoked');
+    // The window was told once, not_recorded, and nothing after.
+    expect(answered(popup)).toEqual(['not_recorded']);
+    expect(await status(s)).toBeNull();
+    expect(await stored(s)).toBeUndefined();
+    expect(internals(s).session?.consent ?? null).toBeNull();
+  });
+
+  it('a timed-out register whose first revoke found nothing gets one more revoke later (a register the API finishes after the abort)', async () => {
+    const s = await session();
+    const backend = s.t.browser.backend;
+    holdRegisters(s);
+    let first = true;
+    backend.overrides.set('/v1/vault/consents/revoke', () => {
+      if (!first) return undefined;
+      first = false;
+      return apiError(404, 'unknown_consent');
+    });
+    const { pending } = await allowHeld(s);
+    s.t.browser.timers.advance(CONSENT_REGISTER_TIMEOUT_MS);
+    await pending;
+    await eventually(() => revokes(s) === 1, 'the first revoke');
+    // The API finishes the aborted register on its side.
+    const body = registerCalls(s)[0]!.body as { consentId: number[]; expiresAtMs: number };
+    backend.consents.set(toHex(Uint8Array.from(body.consentId)), { shareId: shareOf(s).shareId, sessionPk: shareOf(s).sessionPk, expiresAtMs: body.expiresAtMs, revoked: false });
+    s.t.browser.timers.advance(CONSENT_REVOKE_AGAIN_MS);
+    await eventually(() => revokes(s) >= 2, 'the second revoke');
+    await eventually(() => backend.consents.get(toHex(Uint8Array.from(body.consentId)))?.revoked === true, 'the row is revoked');
+  });
+
+  it('a covered sign request that asks for consent: a failed register tells the window not_recorded; the request still goes to approval (unchanged)', async () => {
+    const s = await session();
+    s.t.browser.backend.overrides.set('/v1/vault/consents', () => apiError(503, 'config_unavailable'));
+    const tx = evmTx({ nonce: '0x8' });
+    const sign = s.t.request('eth_signTransaction', { tx });
+    const { popup, m } = await consentScreen(s);
+    answerConsent(s.t, popup, m, true);
+    await eventually(() => answered(popup).length === 1, 'the window was answered');
+    expect(answered(popup)).toEqual(['not_recorded']);
+    const req = await popup.next('hana:approve-request');
+    answer(s.t, popup, req, true);
+    expect(evmTxSigner((await sign).result as string, tx)).toBe(s.evm);
   });
 });

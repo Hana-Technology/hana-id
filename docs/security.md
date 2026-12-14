@@ -2971,7 +2971,7 @@ The vault's side (H5, `packages/web/src/vault/vault.ts`, `auto-approve.ts`, test
 
 | Invariant | Where |
 |---|---|
-| Register before use, fail closed (D98 item 13, D530): on Allow the vault makes a random 128-bit `consentId`, records the consent on the API, and only then seals it into the record. Any refusal or network failure stores nothing and grants nothing: `hana_requestAutoApprove` answers `api_unavailable` with `data: {granted: false, reason: 'consent_not_recorded'}`; a covered request goes on to the approval popup | `registerConsent`, `askConsent`, `errors.ts` `consentNotRecorded` |
+| Register before use, fail closed (D98 item 13, D530): on Allow the vault makes a random 128-bit `consentId`, records the consent on the API, and only then seals it into the record. Any refusal or network failure stores nothing and grants nothing: `hana_requestAutoApprove` answers `api_unavailable` with `data: {granted: false, reason: 'consent_not_recorded'}`; a covered request goes on to the approval popup. D1064: a register call is given up after 15 s (`CONSENT_REGISTER_TIMEOUT_MS`, fetch aborted) and its outcome counts as unknown: nothing stored, the same refusal, and the consent revoked (at once, again after 30 s if the API had nothing to stop, again if the call still succeeds; a failed revoke is logged and changes nothing). The consent window says "Allowed" only after the register and the store succeeded, "Not allowed" otherwise | `registerConsent`, `registerWithin`, `revokeUnconfirmedConsent`, `askConsent`, `errors.ts` `consentNotRecorded` |
 | A stale counter is retried once with the API's `expected`; a repeated id (`409 consent_exists`) is not, and is told apart by its code (never retried with a new counter). `503 session_not_visible` retries three times, honouring `Retry-After` (bounded 1–5 s), then fails closed; `429 too_many_consents` and everything else fail closed at once, with no retry | `serverConsentCall`, `registerConsent` |
 | The consent's end is bounded by the share's absolute end the API last said (create or unlock), so the Allow's end matches the API's `bad_expiry` rule (D513); the Allow's digest covers that end. If the app lowered its session TTL while the tab was open, `bad_expiry` carries `maxExpiresAtMs`: that Allow fails closed, never silently shortened, and the next one asks for the capped end (D535) | `askConsent` |
 | A `410` on register ends the session as a touch's does (D537), except for a session with no share answered `reason: 'unknown_share'` (its share was never made, or the app switched to `'session'` while the tab was open), which fails closed and keeps the session. `hana_requestAutoApprove` doesn't answer `granted: true` for a consent it can't confirm (D538); a dormant session still answers from its last known consent, since it must not wake to answer | `askConsent`, `requestAutoApprove` |
@@ -5794,7 +5794,11 @@ it only as the fallback. So the partner page, and any script on it, holds a Wind
   still decided by the vault alone, on the digest; the partner page can't send them (the window takes them only from
   the authenticated vault, like requests), and the worst a forged or missing one could do is the wrong words, never a
   signature. A window an older vault never told says "Approved" on the press, as before. The digest binding, the
-  guard and the result codes are unchanged.
+  guard and the result codes are unchanged. D1064: for the consent window the vault's word on an Allow waits until
+  the consent is recorded with the API and stored, so "Allowed" means automatic approvals are on; a save that fails
+  or times out is answered `not_recorded` ("Not allowed. Automatic approvals weren't turned on."), while the app gets
+  `api_unavailable` (`granted: false`) as before. A page that predates it drops `not_recorded` and stays on "Still
+  checking", never "Allowed".
 - **A window opened while the wallet loads (quiet sign-in piece 2, D1009; live on sandbox-dev since 2026-12-10).** A signing call made
   while a sign-in is loading the wallet opens the same popup in the click. The SDK holds the call: nothing is sent
   to the vault before the sign-in has finished, and a vault without a session still refuses every signing request

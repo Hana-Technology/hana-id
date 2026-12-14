@@ -1177,7 +1177,13 @@ and sign. While it waits it checks every second (`VAULT_CHECK_MS`) whether the v
 and the vault may have signed before going, it then says "Still checking" at once, never "Nothing was sent", and a
 late `approved` for that id still draws "Approved". A window an older
 vault never told (a partner tab left open across a deploy) draws the answered screen at once, as before; Reject and
-Don't allow draw theirs at once. At most 100 requests wait; one the popup couldn't show is refused at once. The SDK fills fees
+Don't allow draw theirs at once. The consent window's Allow (D1064) is answered only once the consent is
+recorded with the API and stored (`Approvals.requestConsent` resolves `{outcome, saved}`; `askConsent` calls `saved`
+in a `finally`): `approved` then ("Allowed"), else `not_recorded`, which draws the Don't allow screen's "Not allowed" /
+"Automatic approvals weren't turned on." (`NOT_ALLOWED_TEXT`); a slow save gets the same "Still checking" after 3 s.
+Each register call is given up after `CONSENT_REGISTER_TIMEOUT_MS` (15 s, fetch aborted); the consent is then
+revoked to be safe (at once, again after `CONSENT_REVOKE_AGAIN_MS` if the API had nothing to stop, and again if the
+call still succeeds), never stored, and a failed revoke is logged. At most 100 requests wait; one the popup couldn't show is refused at once. The SDK fills fees
 and nonces and broadcasts through the partner's RPC: `eth_sendTransaction` runs one at a time per chain, broadcasts on
 the chain it was filled on, and never fills a nonce below one past its last broadcast.
 

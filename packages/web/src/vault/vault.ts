@@ -643,6 +643,8 @@ export const CONSENT_RETRY_MAX_MS = 5_000;
 export const CONSENT_REGISTER_TIMEOUT_MS = 15_000;
 /** D1064: the revoke sent for such a consent is given up after this long (logged; nothing was stored either way). */
 export const CONSENT_REVOKE_TIMEOUT_MS = 15_000;
+/** D1064: a revoke for such a consent that found nothing to stop is sent once more this long after (a register landing late). */
+export const CONSENT_REVOKE_AGAIN_MS = 30_000;
 /** After a register fails, a covered request doesn't offer the consent screen again for this long. */
 export const CONSENT_ASK_AGAIN_MS = 60_000;
 /** A touch slides the server idle limit at most this often, and only after an approved signature. */
@@ -5256,27 +5258,37 @@ export class Vault {
   }
 
   /**
-   * D1064: a register that timed out may have been recorded all the same: the consent is revoked now, and again if the
-   * call still succeeds (a revoke that got there first found nothing to stop). It was never stored, so nothing here
-   * uses it whatever the API answers; a revoke that fails is logged.
+   * D1064: a register that timed out may have been recorded all the same, or may still be (the API can be working on
+   * it after the fetch was aborted). The consent is revoked now; if that finds nothing to stop, once more after
+   * CONSENT_REVOKE_AGAIN_MS; and again if the call still succeeds here. It was never stored, so nothing here uses it
+   * whatever the API answers (a row the API keeps can only stop auto-signing, never allow it); a revoke that fails is
+   * logged.
    */
   private revokeUnconfirmedConsent(who: ConsentHolder, id: string, late: Promise<boolean>): void {
-    this.revokeLogged(who, id);
+    void this.revokeLogged(who, id).then((r) => {
+      if (r === 'none') this.timers.setTimeout(() => void this.revokeLogged(who, id), CONSENT_REVOKE_AGAIN_MS);
+    });
     void late.then((succeeded) => {
-      if (succeeded) this.revokeLogged(who, id);
+      if (succeeded) void this.revokeLogged(who, id);
     });
   }
 
-  /** D1064: tells the API the consent `id` is stopped, given up after CONSENT_REVOKE_TIMEOUT_MS; a failure is logged. */
-  private revokeLogged(who: ConsentHolder, id: string): void {
+  /**
+   * D1064: tells the API the consent `id` is stopped, given up after CONSENT_REVOKE_TIMEOUT_MS: `stopped`, `none` (the
+   * API has no such consent) or `failed` (logged). Never rejects.
+   */
+  private async revokeLogged(who: ConsentHolder, id: string): Promise<'stopped' | 'none' | 'failed'> {
     const api = this.api;
-    if (!api) return;
+    if (!api) return 'failed';
     const consentId = fromHex(id);
-    void this.serverConsentCall(who, consentRevokePayload(consentId), (proof) => this.withTimeout(CONSENT_REVOKE_TIMEOUT_MS, (signal) => api.revokeConsent({ ...proof, consentId: Array.from(consentId) }, signal))).catch((e: unknown) => {
-      // Nothing to stop: the register never got there.
-      if (e instanceof ApiError && e.code === 'unknown_consent') return;
+    try {
+      await this.serverConsentCall(who, consentRevokePayload(consentId), (proof) => this.withTimeout(CONSENT_REVOKE_TIMEOUT_MS, (signal) => api.revokeConsent({ ...proof, consentId: Array.from(consentId) }, signal)));
+      return 'stopped';
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'unknown_consent') return 'none';
       console.warn('[Journear Passport vault] An automatic-approvals consent whose save timed out could not be stopped on the server. It was never turned on here.');
-    });
+      return 'failed';
+    }
   }
 
   /** Best effort: tells the API the consent `id` is stopped. Only ever for a consent this device holds. */

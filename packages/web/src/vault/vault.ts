@@ -904,6 +904,8 @@ export class Vault {
   private pending: PendingLogin | null = null;
   /** `hana.linkAccount` in its popup (build plan batch 8b); one at a time, never beside a login. */
   private pendingLink: PendingLink | null = null;
+  /** Failed links whose window still shows why (no longer running; a sign-out or a new sign-in still ends their wait). */
+  private readonly leavingLinks = new Set<PendingLink>();
   /** The email issuer's google-match (an env with an email issuer). */
   private issuer: IssuerApi | null = null;
   /** The sign-in methods last reported for the session's wallet (`linkChanged` reports the differences). */
@@ -2238,6 +2240,7 @@ export class Vault {
     this.continueIntent?.remove();
     this.continueIntent = null;
     this.pendingLink?.abort(new VaultError('login_cancelled', 'A sign-in replaced this one'));
+    for (const l of this.leavingLinks) l.abort(new VaultError('login_cancelled', 'A sign-in replaced this one'));
     // D990: the replaced sign-in's card (its loading words, or a failure's "Try again") goes.
     this.signinCard?.dispose();
     const card = new SigninCard(this.launcher, this.timers, {
@@ -2601,6 +2604,13 @@ export class Vault {
     const task = new PendingLink(ctx, popupBlocked ? 'vault' : 'partner', popupBlocked, { method, path, credentialId });
     this.pendingLink = task;
     let intent: LauncherHandle | null = null;
+    // Failed, its window showing why: not running any more (another call may start), still ended by a sign-out.
+    task.onWindowShows = () => {
+      if (this.pendingLink === task) this.pendingLink = null;
+      this.leavingLinks.add(task);
+      intent?.remove();
+      intent = null;
+    };
     if (popupBlocked) {
       intent = this.launcher.push('Add a sign-in method in Journear Passport', () => {
         if (task.aborted) return;
@@ -2619,6 +2629,7 @@ export class Vault {
     } finally {
       intent?.remove();
       if (this.pendingLink === task) this.pendingLink = null;
+      this.leavingLinks.delete(task);
     }
   }
 
@@ -3772,6 +3783,7 @@ export class Vault {
     // D1026: `data.reason: 'logout'`: the page's own sign-out (here, another tab's), no failure to show.
     this.abortPending(new VaultError('login_cancelled', 'Logged out in another tab', { reason: 'logout' }));
     this.pendingLink?.abort(new VaultError('login_cancelled', 'Logged out in another tab'));
+    for (const l of this.leavingLinks) l.abort(new VaultError('login_cancelled', 'Logged out in another tab'));
     if (s) this.endSession(true);
     this.dropDormant(true);
   }
@@ -3845,6 +3857,7 @@ export class Vault {
     // D1026: the sign-in's page hears this at once (`finishLoginInner`), with `data.reason: 'logout'`: its own act.
     this.abortPending(new VaultError('login_cancelled', 'Logged out', { reason: 'logout' }));
     this.pendingLink?.abort(new VaultError('login_cancelled', 'Logged out'));
+    for (const l of this.leavingLinks) l.abort(new VaultError('login_cancelled', 'Logged out'));
     // D990: a sign-out takes the sign-in card away (its loading words, a failure's "Try again").
     this.signinCard?.dispose();
     this.shareSheet?.cancel();

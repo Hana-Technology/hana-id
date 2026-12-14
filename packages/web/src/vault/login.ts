@@ -4341,6 +4341,13 @@ export class PendingLink extends PopupTask<MadeLink> {
   private windowCode: string | null = null;
   /** The backup window was given its last word (a `stop` it shows until the person closes it). */
   private windowShows = false;
+  /** Ends `windowLeft`'s wait early (an abort after the failure: a sign-out, a replacing sign-in). */
+  private wakeWait: (() => void) | null = null;
+  /**
+   * Called once the call has failed and waits only for the window to go: the vault stops counting it as running
+   * (another `linkAccount()` or the email sheet may start), while a sign-out still ends the wait.
+   */
+  onWindowShows: (() => void) | null = null;
 
   constructor(
     ctx: LoginContext,
@@ -4355,10 +4362,22 @@ export class PendingLink extends PopupTask<MadeLink> {
   protected run(): Promise<MadeLink> {
     return this.withStop(() => this.runLink()).catch(async (e: unknown) => {
       // The page closes the window when the call rejects (the SDK's rule for every refusal): a backup window showing
-      // why it stopped is answered once it has gone, so the person reads it first.
-      if (this.windowShows) await this.windowLeft();
+      // why it stopped is answered once it has gone, so the person reads it first. Not after an abort (a sign-out, a
+      // replacing sign-in, the time limit): the page is answered at once.
+      if (this.windowShows && !this.aborted) {
+        this.onWindowShows?.();
+        await this.windowLeft();
+      }
       throw e;
     });
+  }
+
+  /** As every task's, and a failed call waiting for its window ends that wait. */
+  override abort(err: VaultError): void {
+    const wake = this.wakeWait;
+    this.wakeWait = null;
+    super.abort(err);
+    wake?.();
   }
 
   protected override stopFor(err: VaultError | null): FollowNotice {
@@ -4374,8 +4393,16 @@ export class PendingLink extends PopupTask<MadeLink> {
    */
   private windowLeft(): Promise<void> {
     const until = this.ctx.perfNow() + AFTERWORD_MS;
-    return new Promise((resolve) => {
+    return new Promise((done) => {
+      let ended = false;
+      const resolve = (): void => {
+        ended = true;
+        this.wakeWait = null;
+        done();
+      };
+      this.wakeWait = resolve;
       const tick = (): void => {
+        if (ended) return;
         let gone = true;
         try {
           gone = (this.helloSource as WindowRef | null)?.closed !== false;
@@ -4618,8 +4645,12 @@ export class PendingLink extends PopupTask<MadeLink> {
       },
       removalWaiting: 'refuse',
     });
-    this.check();
-    if (end.kind !== 'added') throw this.refusal(end);
+    // Added is added: an abort that came while `/v1/link` ran (a sign-out, the time limit) doesn't hide a link the
+    // API or both providers show (as the Google and email path answers it).
+    if (end.kind !== 'added') {
+      this.check();
+      throw this.refusal(end);
+    }
     const made: MadeLink = { provider: task.method, status: 'pending', effectiveAtMs: end.effectiveAtMs };
     this.follow = null;
     void follow.notice({ t: 'done', banners: [{ provider: task.method, status: 'pending', effectiveAtMs: end.effectiveAtMs, fresh: true }] }).finally(() => follow.close());

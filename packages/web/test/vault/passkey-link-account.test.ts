@@ -25,7 +25,7 @@ import {
 } from '@hana-id/core';
 import { PASSKEY_ALG_ES256, ordinaryChallenge, passkeyAud, passkeyChallengeText, passkeyCred, passkeyKeyId, passkeySessionNonce, passkeySignedMessage, registeringChallenge } from '@hana-id/core/passkey';
 import type { HanaEnv } from '../../src/hana-env.ts';
-import { LINK_LANDED_GAP_MS, LINK_LANDED_READS } from '../../src/vault/login.ts';
+import { LINK_LANDED_GAP_MS, LINK_LANDED_READS, LOGIN_PENDING_MS } from '../../src/vault/login.ts';
 import { Browser, EMAIL_ENV, ENV, START_MS as START, type EmailIssuer, type Google, type LoginRun, RPC_FALLBACK, SCOPE, type Tab, emailClaims, emailIssuer, enableEmail, google, persisted, popupHello, readyTab, tokenClaims } from './harness.ts';
 
 let g: Google;
@@ -470,6 +470,77 @@ describe('the API’s answer, and a lost one judged from the chain both ways', (
     await reply(x.t, x.run, 2, { passkey: await linkAnswer(x.d, x.p) });
     expect(await lastWord(x)).toEqual({ t: 'stop', code: 'link_unknown' });
     expect((await gone(x.run, x.pending)).error).toMatchObject({ code: 'api_unavailable', data: { reason: 'link_unknown' } });
+  });
+});
+
+describe('the end of the call: an abort, and a window showing why it stopped (security review of PR 397)', () => {
+  const settledIn = async <T,>(p: Promise<T>, ms: number): Promise<boolean> => {
+    let done = false;
+    void p.then(() => (done = true));
+    await new Promise((r) => setTimeout(r, ms));
+    return done;
+  };
+
+  it('a sign-out while POST /v1/link runs: the link landed, so the call answers with it, and linkChanged says so', async () => {
+    const x = await upToProve();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let hit!: () => void;
+    const reached = new Promise<void>((r) => (hit = r));
+    x.b.backend.overrides.set('/v1/link', async () => {
+      hit();
+      await gate;
+      return undefined;
+    });
+    await reply(x.t, x.run, 2, { passkey: await linkAnswer(x.d, x.p) });
+    await reached;
+    expect((await x.t.request('hana_logout')).error).toBeUndefined();
+    release();
+    const r = await x.pending;
+    expect(r.error).toBeUndefined();
+    expect(r.result).toMatchObject({ provider: 'google', status: 'pending' });
+    expect(x.t.events.filter((e) => e.event === 'linkChanged').map((e) => e.data)).toContainEqual(expect.objectContaining({ provider: 'google', status: 'pending' }));
+    expect(links(x.b)).toHaveLength(1);
+  });
+
+  it('a sign-out while the window shows why it stopped: the call is answered at once, with the refusal', async () => {
+    const x = await upToProve();
+    const other = esDevice();
+    record(x.b, other);
+    await reply(x.t, x.run, 2, { passkey: await linkAnswer(other, x.p) });
+    expect(await notice(x.t, x.run, 4)).toEqual({ t: 'stop', code: 'passkey_mismatch' });
+    expect(await settledIn(x.pending, 60)).toBe(false);
+    expect((await x.t.request('hana_logout')).error).toBeUndefined();
+    // The window is still open: the sign-out alone ends the wait.
+    expect(x.run.popup.closed).toBe(false);
+    expect((await x.pending).error).toMatchObject({ code: 'link_refused', data: { reason: 'wrong_account' } });
+  });
+
+  it('a failure the vault was told to end (the time limit) is answered at once, whatever the window shows', async () => {
+    const x = await upToProve();
+    x.b.timers.advance(LOGIN_PENDING_MS);
+    expect((await x.pending).error?.code).toBe('login_timeout');
+    expect(x.run.popup.closed).toBe(false);
+  });
+
+  it('while the window shows why it stopped, the call is no longer running: another linkAccount() is not busy', async () => {
+    const x = await upToProve();
+    const other = esDevice();
+    record(x.b, other);
+    await reply(x.t, x.run, 2, { passkey: await linkAnswer(other, x.p) });
+    expect(await notice(x.t, x.run, 4)).toEqual({ t: 'stop', code: 'passkey_mismatch' });
+    const again = x.t.request('hana_linkAccount', { method: 'google' });
+    again.catch(() => undefined);
+    // It starts (a new window's hello is answered), never `busy`.
+    const run2 = await popupHello(x.t);
+    expect((run2.params.task as Task).backup).toBe(true);
+    expect(await settledIn(again, 30)).toBe(false);
+    // The first one still waits for its window; closing it answers it.
+    x.run.popup.close();
+    expect((await x.pending).error).toMatchObject({ code: 'link_refused', data: { reason: 'wrong_account' } });
+    // A sign-out ends the second.
+    expect((await x.t.request('hana_logout')).error).toBeUndefined();
+    expect((await again).error?.code).toBe('login_cancelled');
   });
 });
 

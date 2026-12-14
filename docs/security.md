@@ -2712,8 +2712,12 @@ Known limits, open while the switch is off:
 - The contract itself still takes an add by a backup, and while the passkey's removal waits, from a direct call
   (D1059 answer 10: the optional contract rules wait for the next upgrade made for another reason). Journear's
   relay refuses both.
-- After a refusal the window showed, the page is answered once the window has gone (at most `AFTERWORD_MS`), so the
-  person reads why first; a window Google's page cut off from the vault counts as gone at once.
+- After a refusal the window showed, the page is answered once the window has gone (at most `AFTERWORD_MS`; at once
+  on a sign-out or a replacing sign-in), so the person reads why first; a window Google's page cut off from the vault
+  counts as gone at once. The wait holds nothing: the call no longer counts as running (no `busy` for the next).
+- An abort while `/v1/link` runs (a sign-out, the time limit) answers with the link when it landed (the API's answer
+  or both providers), never `login_cancelled` for a link that exists (`passkey-link-account.test.ts` "a sign-out
+  while POST /v1/link runs").
 
 ### Key export of a passkey's wallet (passkey-spec.md piece 6 "Key export", D1041; `packages/web/src/auth/export-page.ts`, `vault.ts` `exportPasskeySub`; built, unreachable in every env)
 

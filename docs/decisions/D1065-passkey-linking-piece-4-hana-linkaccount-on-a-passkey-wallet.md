@@ -20,9 +20,11 @@
      anything, again at the passkey's answer, and at the API (`409 removal_waiting`, nothing relayed).
   6. **The credential id** is named in `prove` only when the passkey opened this session (kept in memory with it);
      otherwise the sheet lists the site's passkeys and the vault's check decides.
-  7. **After a refusal the window shows, the page is answered once the window has gone** (its handle reads closed;
-     a handle Google's page cut off counts as gone at once), at most `AFTERWORD_MS`: the SDK closes the window when
-     the call rejects (its rule for every refusal), which would otherwise hide the approved failure screens.
+  7. **Awaiting the Tech Lead's answer.** As built: after a refusal the window shows, the page is answered once the
+     window has gone (its handle reads closed; a handle Google's page cut off counts as gone at once), at most
+     `AFTERWORD_MS`, and at once on a sign-out or a replacing sign-in; the call no longer counts as running meanwhile.
+     The SDK closes the window when the call rejects (its rule for every refusal), which would otherwise hide the
+     approved failure screens.
 - **Why.** D1059's reasons (one rule: every later sign-in of a passkey wallet was approved by its passkey). Point 4's
   API rule: a refusal only in the vault stops nobody who runs their own client (D1059's own reason for answer 1).
   Point 7: the failure screens are approved (D1027, D1038, D1041) and must be seen; waiting in the vault keeps the

@@ -691,7 +691,9 @@ message.
    the partner's answer is the usual `{provider, status: 'pending', effectiveAtMs}` or an existing code. The page
    closes the window when the call rejects (the SDK's rule), so after a refusal the window showed, the vault answers
    only once the window has gone (its handle reads closed; a handle Google's page cut off counts as gone), at most
-   `AFTERWORD_MS`. The API refuses such an add while the removal waits (`409 removal_waiting`) and by a backup
+   `AFTERWORD_MS`, and at once on a sign-out or a replacing sign-in (an abort before the failure isn't waited on);
+   meanwhile the call no longer counts as running, so another `linkAccount()` or the email sheet may start. An abort
+   while `/v1/link` runs doesn't hide a link that landed: the call answers with it. The API refuses such an add while the removal waits (`409 removal_waiting`) and by a backup
    (`passkey_required`).
 
 ### Wallet directory (D310–D317, D346)

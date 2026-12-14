@@ -8,8 +8,10 @@
 //                             hash, and the live contract through public RPC views: its code hash and layout version
 //                             (`state_version`), the pending upgrade, the council's open proposals, the waiting time
 //                             (`governance_delay_ms`), the free balance against what the bigger code locks, the relay
-//                             keys whose methods don't match this build. One summary, a small record
-//                             (.secrets/<env>/contract-upgrade.json, 0600, no secret in it) and the next command.
+//                             keys whose methods don't match this build; for code of layout v6 or later, that the
+//                             name `passkey` is free (its migrate refuses otherwise) and the relayer is a sponsor.
+//                             One summary, a small record (.secrets/<env>/contract-upgrade.json, 0600, no secret in
+//                             it) and the next command.
 //   contract:propose <env> --member <m>                 the council's proposal of propose_upgrade(<that hash>), by m.
 //   contract:approve <env> --proposal <id> --member <m> ONE approval, by m. A second, different member runs it again.
 //   contract:execute <env>                              execute_upgrade with the built wasm, once the wait is over.
@@ -201,6 +203,45 @@ export function upgradeNeedsYocto(newBytes: number, currentBytes: number | null)
 /** Why a wasm can't be sent in one execute_upgrade transaction, or null. */
 export function sizeProblem(bytes: number): string | null {
   return bytes + TRANSACTION_OVERHEAD_BYTES > MAX_TRANSACTION_BYTES ? `the wasm is ${bytesText(bytes)}: with the transaction around it, more than NEAR's ${bytesText(MAX_TRANSACTION_BYTES)} limit for one transaction` : null;
+}
+
+/** The provider name layout v6 and later keep for a verified passkey (contracts/hana-signer/src/webauthn.rs PROVIDER). */
+export const PASSKEY_PROVIDER = 'passkey';
+
+/** The provider names of a get_config list: [provider, aud] pairs, or pending entries {provider, aud, effective_at_ms}. */
+function providersIn(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  return v.flatMap((e) => {
+    if (Array.isArray(e) && typeof e[0] === 'string') return [e[0]];
+    const provider = e && typeof e === 'object' ? (e as { provider?: unknown }).provider : undefined;
+    return typeof provider === 'string' ? [provider] : [];
+  });
+}
+
+/**
+ * Where the name `passkey` is in use, by the rule the v6-and-later `migrate` refuses with (`The provider name passkey is
+ * taken`, contracts/hana-signer/src/migrate.rs `assert_passkey_name_free`): an issuer of that name (self-issued or not),
+ * a console audience or shared client in force or waiting, and, on a state below layout v6, an exit client in force or
+ * waiting (v6 and later let `["passkey","hana-home"]` in). Each such use makes `execute_upgrade` revert and uses up the
+ * proposal, and v5 code has no method that removes an issuer. Empty: the name is free.
+ */
+export function passkeyNameUses(config: ContractConfig, issuer: unknown, selfIssued: unknown, liveVersion: number): string[] {
+  const lists = ['console_audiences', 'pending_console_audiences', 'shared_clients', 'pending_shared_clients', ...(liveVersion < 6 ? ['exit_clients', 'pending_exit_clients'] : [])];
+  const out: string[] = [];
+  if (issuer !== null && issuer !== undefined) out.push(`get_issuer("${PASSKEY_PROVIDER}") is not null`);
+  if (selfIssued !== null && selfIssued !== undefined) out.push(`get_self_issued("${PASSKEY_PROVIDER}") is not null`);
+  for (const list of lists) if (providersIn(config[list]).includes(PASSKEY_PROVIDER)) out.push(`get_config().${list} has the provider ${PASSKEY_PROVIDER}`);
+  return out;
+}
+
+/**
+ * Why the relayer must be a sponsor before code of layout v6 or later goes on: from v6 the session methods are payable
+ * and a passkey sign-up's storage is charged to a caller that is not a sponsor, which the relayer's function-call keys
+ * can't pay (they attach nothing). Null when it is one.
+ */
+export function relayerSponsorProblem(m: Manifest, config: ContractConfig): string | null {
+  if (Array.isArray(config.sponsors) && config.sponsors.includes(m.relayer)) return null;
+  return `the relayer ${m.relayer} is not one of ${m.signer}'s sponsors (get_config().sponsors: ${JSON.stringify(config.sponsors ?? null)}): from layout v6 a passkey sign-up's storage would be charged to it, and its keys attach nothing. Add it first, through the council: corepack pnpm --filter @hana-id/scripts run admin ${m.name} owner:call set_sponsors --args '{"sponsors":[<the list above>, "${m.relayer}"]}' --member <m> (set_sponsors replaces the whole list), then run this again`;
 }
 
 export interface RelayKeyFinding {
@@ -466,14 +507,32 @@ export async function contractPrepare(argv: readonly string[], deps: UpgradeDeps
   // The chain, by views only.
   log(`── reading ${env} from ${m.rpc} (views only)`);
   let s: ChainState;
+  const rpc = (deps.rpc ?? ((u) => new NearRpc(u)))(m.rpc);
   try {
-    s = await readChain(m, (deps.rpc ?? ((u) => new NearRpc(u)))(m.rpc));
+    s = await readChain(m, rpc);
   } catch (e) {
     return fail([(e as Error).message]);
   }
   const problems = chainProblems(m, s, { sputnikCodeHash: deps.sputnikCodeHash ?? readPin().code_hash, sputnikPolicy: deps.sputnikPolicy ?? readPolicyTemplate() });
   if (s.gov && s.gov.state_version > after) problems.push(`${m.signer} is at layout version ${s.gov.state_version}, newer than this build's ${after}: its migrate would refuse that state (an older build can't come back by upgrade)`);
   if (problems.length) return fail(problems);
+  // Code of layout v6 or later: its migrate refuses a state that uses the name `passkey`, and its passkey sign-ups need
+  // the relayer to be a sponsor (docs/operations.md "Upgrading the signer to v6 (passkeys)", steps 3 and 4).
+  if (after >= 6) {
+    let issuer: unknown;
+    let selfIssued: unknown;
+    try {
+      issuer = await tryRead(`${m.signer} get_issuer("${PASSKEY_PROVIDER}")`, () => rpc.view<unknown>(m.signer, 'get_issuer', { provider: PASSKEY_PROVIDER }));
+      selfIssued = await tryRead(`${m.signer} get_self_issued("${PASSKEY_PROVIDER}")`, () => rpc.view<unknown>(m.signer, 'get_self_issued', { provider: PASSKEY_PROVIDER }));
+    } catch (e) {
+      return fail([(e as Error).message]);
+    }
+    const uses = passkeyNameUses(s.config!, issuer, selfIssued, s.gov!.state_version);
+    if (uses.length) problems.push(`the name ${PASSKEY_PROVIDER} is taken on ${m.signer} (${uses.join('; ')}): this build's migrate refuses that state (The provider name passkey is taken), so execute_upgrade would revert and use up the proposal. Stop and tell the Tech Lead`);
+    const sponsor = relayerSponsorProblem(m, s.config!);
+    if (sponsor) problems.push(sponsor);
+    if (problems.length) return fail(problems);
+  }
   const gov = s.gov!;
   const config = s.config!;
   const signer = s.signer!;
@@ -504,6 +563,7 @@ export async function contractPrepare(argv: readonly string[], deps: UpgradeDeps
   say(`  Balance:         ${formatNear(free < 0n ? 0n : free)} free; the upgrade locks about ${formatNear(need)} more${s.codeBytes === null ? ' (the live code size could not be read: counted whole)' : ''}: ${free >= need ? 'enough' : 'NOT ENOUGH'}`);
   say(`  Migration flag:  unrecorded_wallets ${unrecorded === null ? 'not in get_config' : String(unrecorded)} (contract:verify checks it is unchanged)`);
   say(`  Paused:          ${config.paused === true ? 'yes (execute_upgrade is allowed while paused)' : 'no'}`);
+  if (after >= 6) say(`  Passkey checks:  the name ${PASSKEY_PROVIDER} is free and ${m.relayer} is a sponsor (layout v6 and later need both)`);
   const rk = relayKeyLines(m, relay);
   say(`  Relay keys:      ${rk[0]}`);
   for (const l of rk.slice(1)) say(`                   ${l}`);

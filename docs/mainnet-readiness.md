@@ -135,6 +135,7 @@ readings to confirm came off the list on 2026-11-09: the user settled them.
 | 3.6 | No upgrade guardian at launch; watchdog alerts critical on every upgrade proposal | Decided scope for launch | done | — | D84 |
 | 3.7 | Watchdog powers: cancels and pauses only on clear forgeries, deletes updater keys on that pause; owner unpauses at once | Limits what a rogue watchdog can do | built, not deployed | Claude build | D82, D126, D153 |
 | 3.8 | Mainnet manifest passes `deploy-plan` with no blockers before any partner goes live | Last check of accounts, keys, delays and policy | not built | Tech Lead | governance-spec "Mainnet" steps 4–5 |
+| 3.9 | **TTY gate on `admin owner:call` / `owner:vote` before any non-dev env.** Both send with `--yes` alone: unlike the `contract:*` steps, they don't ask on a terminal, so a script or an assistant's shell can sign with them | A council vote or owner call sent by mistake from a non-interactive shell | not built (found 2026-12-14, security review of PR 370; pre-existing) | Tech Lead | `operations.md` "Four eyes" |
 
 ## 4. Infrastructure and accounts
 

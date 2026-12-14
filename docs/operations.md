@@ -1486,6 +1486,8 @@ passes.
 same member. These commands keep it so: one vote per run, the member named each time, never a default. On sandbox-dev
 all three members' keys sit in `.secrets/sandbox-dev/council/` on one machine (D81, `council-setup`), so nothing in the
 tool can tell two people apart there: the rule that two different people run the two approvals is kept by the people.
+The same holds for `admin owner:call` and `owner:vote`, which have no terminal check (`--yes` alone sends): on
+sandbox-dev four eyes there is by convention only (`mainnet-readiness.md` 3.9).
 `deploy-contract --upgrade --approve-with` (below) still approves as two members in one run on dev envs; use it only as
 the fallback. What the tool does **not** give, plainly:
 
@@ -10475,7 +10477,8 @@ person in their own terminal from the checkout being deployed, after `corepack p
    the contract comes after this deploy here, so go on.
 4. The session pool's relay key swap ("Removing a passkey: the API's part", item 1): `corepack pnpm --filter
    @hana-id/scripts run deploy-contract sandbox-dev` (read the plan: it should list only the session-pool key step,
-   adding `retire_root` and `cancel_retire_root`), then the same with `--yes`. `deploy:env` does not do this.
+   adding `retire_root` and `cancel_retire_root`; if it lists any other step, stop and tell the Tech Lead; never pass
+   `--upgrade`, `--approve-with` or `--transfer-owner`), then the same with `--yes`. `deploy:env` does not do this.
 5. The contract steps (the v6 section's steps 3 to 6, with what v7 adds below): `contract:prepare`, `contract:propose`,
    `contract:approve` twice (two different people, same machine), `contract:execute`, `contract:verify`.
 6. On sandbox-dev only, the removal wait (below), then the record (the v6 section's step 7).
@@ -10501,11 +10504,15 @@ proof is accepted anywhere, and no removal can be asked.
 
 **What v7 adds to the v6 section's steps:**
 
-- **Step 3, the balance.** When this was written (2026-12-10) the v7 code was about 723,000 bytes, about 96,000
-  more than the v5 code on sandbox-dev (626,599): about **1 NEAR** more locked than today. The build has changed since
-  (it now carries `signup_link`, D1030, and the coming serde_json 1.0.157 bump), so these are only about:
-  `contract:prepare` shows the real size, the free balance and what the new code needs, and `contract:execute`
-  refuses while it is short.
+- **Step 3, the balance.** When this was first written (2026-12-10) the v7 code built here was 722,935 bytes, 32,004
+  more than the v6 code and 96,336 more than the v5 code on sandbox-dev (626,599): about **0.96 NEAR** more locked
+  than today. The build has changed since (it now carries `signup_link`, D1030). **The build this upgrade carries is
+  on serde_json 1.0.157** (D975, D981; 2026-12-14, `next` @ `54b91303` plus the lockfile change, Rust 1.95.0,
+  cargo-near 0.22.0, macOS arm64, `cargo near build non-reproducible-wasm --no-abi`): 724,329 bytes, sha256
+  `0429b4aed4ee4211025cf122fec88defcd150654584e55369d3857ce4f25f5ef`, code hash
+  `HFWuVq9Jb27GXgW22ZAFgtTHRNeWjkyreBv3VcsxapE` (the same source on 1.0.154 built to 724,028 bytes). Other machines
+  may build other bytes, so the figures here are only about: `contract:prepare` builds and shows the real size, the
+  hash it proposes, the free balance and what the new code needs, and `contract:execute` refuses while it is short.
 - **Steps 3 and 4, by the tool too.** For code of layout v6 or later `contract:prepare` itself checks that the name
   `passkey` is free (by `migrate`'s own rule) and that the relayer is a sponsor, and stops with no record if not, so
   `contract:propose` refuses. The hand reads of steps 3 and 4 stay as the cross-check.
@@ -11013,14 +11020,14 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
   D857 there is no nightly run on `next`, so CI re-checks advisories only on a push or a PR (with `develop` frozen,
   that means `next`'s pushes and PRs); an advisory published on a quiet day waits for the next one. GitHub's
   Dependabot alerts are on for the repository (read 2026-11-18) and report new advisories against the lockfiles in
-  between. **Due on or after 2026-12-14 03:08 UTC, before 2026-12-15 ends (D975, D981):** the three serde_json
-  entries (RUSTSEC-2026-0650, -0649, -0659) expire on 2026-12-15. Run `cargo update -p serde_json --precise 1.0.157` in
-  `contracts/hana-signer`, `contracts/mock-mpc`, `contracts/integration-tests` and, since 2026-12-09,
-  `contracts/webauthn-probe` (nothing else moves; the probe's lockfile must stay a subset of hana-signer's), rebuild
-  hana-signer and record its new code hash where `2Vv9ihza…` is recorded (`contract-interface.md`, D969), take
-  those lockfiles (four with the probe's) out of all three entries and renew the guestbook's and the stamps' to 2027-03-31 (their lockfiles
-  are pinned by the reviewed-contract records and stay as they are; 2026-12-31 before the review below). `2Vv9ihza…` has run on sandbox-dev since
-  2026-12-08, so the new build reaches sandbox-dev only by a later governed upgrade of its own.
+  between. **serde_json 1.0.157 (D975, D981), done 2026-12-14** (branch `chore/contracts-serde-json-1-0-157`):
+  `contracts/hana-signer`, `contracts/mock-mpc`, `contracts/integration-tests` and `contracts/webauthn-probe` moved
+  from 1.0.154 by `cargo update -p serde_json --precise 1.0.157` (crates.io: published 2026-12-07T03:08:15Z, so 7 days
+  old at 2026-12-14 03:08 UTC; nothing else moved, and the probe's lockfile is still a subset of hana-signer's). Those
+  four lockfiles left the three serde_json entries (RUSTSEC-2026-0650, -0649, -0659); the guestbook's and the stamps'
+  stay on 1.0.154 (their lockfiles are pinned by the reviewed-contract records) and were renewed to 2027-03-31.
+  hana-signer's new build is recorded in "Upgrading the signer to v7" (step 3): sandbox-dev still runs v5
+  (`7VG1jN2v…`), so it reaches sandbox-dev with the v5 → v7 upgrade.
   **Reviewed 2026-12-11** (the entries due 2026-12-31, branch `chore/advisory-triage-2026-12`): the sandbox tests'
   lockfile moved to zstd 0.13.4 and zstd-safe 7.4.0 (RUSTSEC-2026-0391, -0403, -0398 gone; nothing else there moved)
   and mock-mpc's to time 0.3.47 with time-core 0.1.8, time-macros 0.2.27 and num-conv 0.2.2 (RUSTSEC-2026-0009 now

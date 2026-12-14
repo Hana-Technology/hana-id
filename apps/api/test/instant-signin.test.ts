@@ -14,7 +14,7 @@ import { env } from 'cloudflare:workers';
 import worker from '../src/index.ts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearFingerprintChainCache } from '../src/fingerprints/chain.ts';
-import { EARLY_ROWS_MAX_AGE_MS, LOOKUP_APP_FACTOR, LOOKUP_IDENTITY_PER_HOUR, LOOKUP_PER_SESSION_KEY, clearLookupAlerts } from '../src/fingerprints/lookup.ts';
+import { EARLY_ROWS_MAX_AGE_MS, LOOKUP_APP_FACTOR, LOOKUP_IDENTITY_PER_HOUR, LOOKUP_PER_SESSION_KEY, audienceKnownGood, clearLookupAlerts, configuredSharedClients } from '../src/fingerprints/lookup.ts';
 import { fingerprintSalt, fingerprintSaltInput, fingerprintSaltKey } from '../src/fingerprints/salt.ts';
 import { ENV_HOLD, clearInstantSigninCache, earlyCloseOff, holdInstantSignin, lateMatchOff, readInstantSignin, setHold } from '../src/fingerprints/settings.ts';
 import { FINGERPRINT_LOG_RETENTION_MS, PRUNE_BATCH, PRUNE_MAX_ROUNDS, PRUNE_TIME_BUDGET_MS, hexOf, pathWallet, pruneFingerprintLogs, pruneLogLine } from '../src/fingerprints/store.ts';
@@ -44,7 +44,7 @@ import { HOME_FINGERPRINT_WITHDRAW_ENDPOINT } from '../src/home/fingerprint-with
 import { limiter } from '../src/handlers.ts';
 import { type HitResult, type Limit, RateLimiter } from '../src/rate-limiter.ts';
 import { identityKey } from '../src/session-crypto.ts';
-import { cachedScopeForClient, clearViewCaches, scopeForClient } from '../src/views.ts';
+import { SCOPE_WARM_COOLDOWN_MS, cachedScopeForClient, clearViewCaches, forgetScope, getScope, scopeForClient, warmScopeView } from '../src/views.ts';
 import { GOOGLE_ISS, type Chain, appHeaders, call, chain, google, minuteHeadroom, seedApp, sessionBody, sessionKeyPair, startOfMinuteClock, uid } from './helpers.ts';
 import { hanaHeaders } from './login-helpers.ts';
 import { HOUR, VAULT, pathFor, spentSession, vaultHeaders } from './vault-helpers.ts';
@@ -873,6 +873,97 @@ describe('POST /v1/wallets/lookup: 5b and the budgets, partly side by side, each
     expect([await identityCount(s), await appCount(s)]).toEqual([2, 2]);
   });
 
+  // ---- D1040 (decided 2026-12-11): one of Journear's shared clients, as the env's config lists them, is known good too ----
+
+  /** A fresh app with no web client of its own, signing in through the shared client `aud`; its scope allows that unless `allow: false`. */
+  async function sharedApp(o: { allow?: boolean } = {}): Promise<Setup> {
+    const scope = `s${uid()}`;
+    const aud = `${uid()}.apps.googleusercontent.com`;
+    const near = chain({}, { shared: [aud], allowShared: o.allow === false ? [] : [scope], fingerprints: true });
+    const app = await seedApp({ scope });
+    await setSwitch('instant_signin', true);
+    return { near, app, aud, scope, userId: await walletOf(scope, G_SUB) };
+  }
+  const listed = (...auds: string[]) => ({ SHARED_GOOGLE_CLIENTS: JSON.stringify(auds) });
+  const lookupIn = (s: Pick<Setup, 'app'>, body: Record<string, unknown>, bindings: Partial<typeof env>, exec?: ExecutionContext) =>
+    call('/v1/wallets/lookup', { headers: vaultHeaders(s.app), body, env: bindings, exec });
+
+  it('a shared client the env’s config lists: the identity budget is asked while 5b’s chain reads are still out; the answer and every count are as before. Not listed (or no list): 5b first, then the hit', async () => {
+    const s = await sharedApp();
+    await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
+    const started: string[] = [];
+    holdIdentityHits(started, () => true);
+    let identityBeforeScope = false;
+    // scope_for_client is held until the identity budget's hit has started (or 300 ms): one after the other, it never would.
+    s.near.onView = async (method) => {
+      if (method === 'scope_for_client') identityBeforeScope = await until(() => started.includes('lookup:hour'), 300);
+    };
+    // No list, then a list naming another client: one after the other, as before.
+    expect((await json(await lookup(s, await lookupBody(s)))).known).toBe(true);
+    expect(identityBeforeScope).toBe(false);
+    clearViewCaches();
+    started.length = 0;
+    expect((await json(await lookupIn(s, await lookupBody(s), listed(`${uid()}.apps.googleusercontent.com`)))).known).toBe(true);
+    expect(identityBeforeScope).toBe(false);
+    // Listed: side by side.
+    clearViewCaches();
+    started.length = 0;
+    expect((await json(await lookupIn(s, await lookupBody(s), listed(`${uid()}.apps.googleusercontent.com`, s.aud)))).known).toBe(true);
+    expect(identityBeforeScope).toBe(true);
+    expect(started).toEqual(['lookup:hour', 'lookup:minute']);
+    expect([await identityCount(s), await appCount(s)]).toEqual([3, 3]);
+  });
+
+  it('the list admits nothing: a listed client into a scope that doesn’t allow shared sign-in, or that the chain doesn’t list as shared, is 5b’s "no", and the identity’s count is given back; the app’s budget is never asked', async () => {
+    for (const how of ['scope closed', 'not shared on chain'] as const) {
+      clearViewCaches();
+      const s = await sharedApp({ allow: how !== 'scope closed' });
+      await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
+      if (how === 'not shared on chain') s.near.shared = [];
+      const started = watchHits();
+      const unhit = vi.spyOn(RateLimiter.prototype, 'unhit');
+      const out = vi.spyOn(console, 'log');
+      const exec = createExecutionContext();
+      expect(await json(await lookupIn(s, await lookupBody(s), listed(s.aud), exec)), how).toEqual({ known: false });
+      expect(logged(out).code, how).toBe('lookup_audience');
+      await waitOnExecutionContext(exec);
+      expect(started, how).toEqual(['lookup:hour']);
+      expect(unhit.mock.calls.map((c) => c[0]), how).toEqual([[IDENTITY]]);
+      expect([await identityCount(s), await appCount(s)], how).toEqual([0, 0]);
+      expect(s.near.viewCalls.map((v) => v.method), how).not.toContain('get_identity');
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('with a list, a validly signed token for any other client still never touches the identity’s limiter object; a list that isn’t a JSON array of client ids counts as none', async () => {
+    const s = await sharedApp();
+    await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
+    // Any identity hit would never answer: a lookup that sent one would hang here.
+    const started: string[] = [];
+    holdIdentityHits(started, () => new Promise(() => undefined));
+    const unhit = vi.spyOn(RateLimiter.prototype, 'unhit');
+    const other = otherScopeClient(s);
+    expect(await json(await lookupIn(s, await lookupBody(other), listed(s.aud)))).toEqual({ known: false });
+    expect(await json(await lookupIn(s, await lookupBody({ ...s, aud: `${uid()}.apps.googleusercontent.com` }), listed(s.aud)))).toEqual({ known: false });
+    expect(started).toEqual([]);
+    expect(unhit).not.toHaveBeenCalled();
+    expect([await identityCount(s), await appCount(s)]).toEqual([0, 0]);
+
+    for (const bad of ['', 'x', '{"a":1}', '"a"', 'null', '[1]', '["a",""]', '[["google","a"]]']) expect(configuredSharedClients({ SHARED_GOOGLE_CLIENTS: bad }), bad).toEqual([]);
+    expect(configuredSharedClients({})).toEqual([]);
+    expect(configuredSharedClients(listed('a', 'b'))).toEqual(['a', 'b']);
+    const app = { scope_id: s.scope, google_web_client_id: null };
+    expect(audienceKnownGood(listed(s.aud), app, { provider: 'google', aud: s.aud })).toBe(true);
+    // Only a Google token: another provider's token naming the same audience is not one of them.
+    expect(audienceKnownGood(listed(s.aud), app, { provider: 'email', aud: s.aud })).toBe(false);
+    expect(audienceKnownGood(listed(s.aud), app, { provider: 'google', aud: `${s.aud}x` })).toBe(false);
+    expect(audienceKnownGood({}, app, { provider: 'google', aud: s.aud })).toBe(false);
+    // Only for an app with no web client of its own: one that has its own keeps the order it had (its own client only).
+    const own = { scope_id: s.scope, google_web_client_id: `${uid()}.apps.googleusercontent.com` };
+    expect(audienceKnownGood(listed(s.aud), own, { provider: 'google', aud: s.aud })).toBe(false);
+    expect(audienceKnownGood(listed(s.aud), own, { provider: 'google', aud: own.google_web_client_id })).toBe(true);
+  });
+
   it('keeps `budgets` (comparable with before) and adds each read’s own round trip: `audience`, `identityBudget`, `appBudget`, `sessionCount`', async () => {
     const s = await setup();
     await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
@@ -1119,12 +1210,23 @@ describe('POST /v1/wallets/lookup: the two request-independent views are warmed 
   beforeEach(() => {
     clearViewCaches();
   });
+  /** The app's D1 row names `aud` its scope's own web client (before the app's first request: the gate caches the row). */
+  const webClient = async (s: Setup) => {
+    await env.DB.prepare('UPDATE apps SET google_web_client_id = ?1 WHERE id = ?2').bind(s.aud, s.app.id).run();
+  };
 
   it('a lookup with a bad session signature still warms `get_config` and `get_issuer` (they start before the signature is checked), but reads nothing that takes request input', async () => {
     const s = await setup();
+    await webClient(s);
     const res = await lookup(s, await lookupBody(s, { mutate: (b) => (b.signature = Array(64).fill(0)) }));
     expect(res.status).toBe(401);
     expect(methods(s).sort()).toEqual(['get_config', 'get_issuer']);
+    // D1040: an app with no web client of its own warms `get_scope` of its own scope too; still nothing of the request.
+    clearViewCaches();
+    const bare = await setup();
+    expect((await lookup(bare, await lookupBody(bare, { mutate: (b) => (b.signature = Array(64).fill(0)) }))).status).toBe(401);
+    expect(methods(bare).sort()).toEqual(['get_config', 'get_issuer', 'get_scope']);
+    expect(bare.near.viewCalls.find((v) => v.method === 'get_scope')?.args).toEqual({ scope_id: bare.scope });
   });
 
   it('a passing lookup reads the two warm views first, then 5b’s request-dependent read, each once, and answers as before', async () => {
@@ -1142,7 +1244,8 @@ describe('POST /v1/wallets/lookup: the two request-independent views are warmed 
     const s = await setup();
     for (let i = 0; i < 3; i++) expect((await lookup(s, await lookupBody(s, { mutate: (b) => (b.signature = Array(64).fill(0)) }))).status).toBe(401);
     await Promise.all([0, 1, 2].map(async () => lookup(s, await lookupBody(s, { mutate: (b) => (b.signature = Array(64).fill(0)) }))));
-    expect(methods(s).sort()).toEqual(['get_config', 'get_issuer']);
+    // D1040: `get_scope` (an app with no web client of its own) once too: its 10 s cache, and one read in flight.
+    expect(methods(s).sort()).toEqual(['get_config', 'get_issuer', 'get_scope']);
   });
 
   it('nothing is read before what /v1/login asks first, nor with the switch off or a stale request: the vault gate, the body’s shape, `issuedAtMs`, the switch', async () => {
@@ -1195,6 +1298,245 @@ describe('POST /v1/wallets/lookup: the two request-independent views are warmed 
       s.near.paused = false;
       clearViewCaches();
     }
+  });
+});
+
+// ---- D1040: `get_scope` starts beside the warm views for an app with no web client of its own; `audience`'s reads are timed ----
+
+// Never retried: each test is a rule about which views a lookup reads and when, or about what 5b answers.
+describe('POST /v1/wallets/lookup: `get_scope` is started beside the warm views for an app with no web client of its own, and judged in 5b as before (D1040)', { retry: 0 }, () => {
+  const count = (s: Pick<Setup, 'near'>, method: string) => s.near.viewCalls.filter((v) => v.method === method).length;
+  const until = async (ok: () => boolean, ms = 3000): Promise<boolean> => {
+    for (const end = Date.now() + ms; !ok() && Date.now() < end; ) await new Promise((r) => setTimeout(r, 5));
+    return ok();
+  };
+  const badSignature = async (s: Setup) => lookup(s, await lookupBody(s, { mutate: (b) => (b.signature = Array(64).fill(0)) }));
+  const lines = (spy: { mock: { calls: unknown[][] } }) =>
+    spy.mock.calls
+      .flatMap((c) => {
+        try {
+          return [JSON.parse(String(c[0])) as Record<string, unknown>];
+        } catch {
+          return [];
+        }
+      })
+      .filter((l) => l.endpoint === '/v1/wallets/lookup');
+  const codeOf = (spy: { mock: { calls: unknown[][] } }) => lines(spy).find((l) => l.event === 'wallet_lookup')?.code;
+  const phasesOf = (spy: { mock: { calls: unknown[][] } }) => lines(spy).find((l) => l.event === 'request')?.phases as Record<string, number> | undefined;
+
+  /** A fresh app with no web client of its own, signing in through Hana's shared client `aud`; its scope allows that unless `allow: false`. */
+  async function sharedSetup(o: { allow?: boolean } = {}): Promise<Setup> {
+    const scope = `s${uid()}`;
+    const aud = `${uid()}.apps.googleusercontent.com`;
+    const near = chain({}, { shared: [aud], allowShared: o.allow === false ? [] : [scope], fingerprints: true });
+    const app = await seedApp({ scope });
+    await setSwitch('instant_signin', true);
+    return { near, app, aud, scope, userId: await walletOf(scope, G_SUB) };
+  }
+
+  beforeEach(async () => {
+    await minuteHeadroom();
+    clearViewCaches();
+  });
+
+  it('a sign-in through a shared client: `get_scope` is asked while `get_config` is still out, each view is read once, and the answer is as before', async () => {
+    const s = await sharedSetup();
+    const a = addressesOf();
+    await putRow(s.userId, 'evm', a.evm, 'confirmed');
+    let scopeBeforeConfig = false;
+    // `get_config` is held until `get_scope` has been asked (or 3 s): read only after it answered, it never would be.
+    s.near.onView = async (method) => {
+      if (method === 'get_config') scopeBeforeConfig = await until(() => count(s, 'get_scope') > 0);
+    };
+    const out = vi.spyOn(console, 'log');
+    expect(await json(await lookup(s, await lookupBody(s)))).toMatchObject({ known: true, path: pathFor(s.scope), entries: [{ chain: 'evm', address: a.evm, state: 'confirmed' }] });
+    expect(scopeBeforeConfig).toBe(true);
+    expect(['get_config', 'get_issuer', 'get_scope', 'scope_for_client'].map((m) => count(s, m))).toEqual([1, 1, 1, 1]);
+    expect(codeOf(out)).toBe('lookup_known');
+  });
+
+  it('5b still decides: a scope that doesn’t allow shared sign-in, a scope the chain doesn’t have, and a client that is neither the scope’s nor shared are each the same "no"', async () => {
+    const out = vi.spyOn(console, 'log');
+    const closed = await sharedSetup({ allow: false });
+    await putRow(closed.userId, 'evm', addressesOf().evm, 'confirmed');
+    expect(await json(await lookup(closed, await lookupBody(closed)))).toEqual({ known: false });
+    expect(codeOf(out)).toBe('lookup_audience');
+    expect(count(closed, 'get_scope')).toBe(1);
+    expect(count(closed, 'get_identity')).toBe(0);
+
+    out.mockClear();
+    clearViewCaches();
+    const gone = await sharedSetup();
+    gone.near.missingScopes.add(gone.scope);
+    expect(await json(await lookup(gone, await lookupBody(gone)))).toEqual({ known: false });
+    expect(codeOf(out)).toBe('lookup_audience');
+
+    out.mockClear();
+    clearViewCaches();
+    const other = await sharedSetup();
+    await putRow(other.userId, 'evm', addressesOf().evm, 'confirmed');
+    // A validly signed token of another Google client (anyone's sign-in site): not the scope's, not shared.
+    const body = await lookupBody({ app: other.app, aud: `${uid()}.apps.googleusercontent.com` });
+    expect(await json(await lookup(other, body))).toEqual({ known: false });
+    expect(codeOf(out)).toBe('lookup_audience');
+    expect(count(other, 'get_identity')).toBe(0);
+    // Its request never reached the identity's limiter object (D982's rule, unchanged).
+    const ik = hexOf(await identityKey(other.scope, 'google', G_SUB));
+    expect(await runInDurableObject(limiter(env, `lookup-id:${ik}`), async (_o, state) => [...(await state.storage.list()).keys()].length)).toBe(0);
+  });
+
+  it('an app with a web client of its own never reads `get_scope`; nor does a token that doesn’t look like Google’s', async () => {
+    const s = await setup();
+    await env.DB.prepare('UPDATE apps SET google_web_client_id = ?1 WHERE id = ?2').bind(s.aud, s.app.id).run();
+    await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
+    expect((await json(await lookup(s, await lookupBody(s)))).known).toBe(true);
+    expect(count(s, 'get_scope')).toBe(0);
+
+    clearViewCaches();
+    const bare = await sharedSetup();
+    const b64 = (o: unknown) => btoa(JSON.stringify(o)).replace(/=+$/u, '').replace(/\+/gu, '-').replace(/\//gu, '_');
+    const jwt = `${b64({ alg: 'RS256', kid: 'k1' })}.${b64({ iss: 'https://issuer.example' })}.c2lnbmF0dXJl`;
+    expect((await lookup(bare, await lookupBody(bare, { mutate: (b) => (b.jwt = jwt) }))).status).toBeGreaterThanOrEqual(400);
+    expect(bare.near.viewCalls.map((v) => v.method)).toEqual(['get_config']);
+  });
+
+  it('bounded as the view’s cache was: one read per scope while an answer is held (10 s) or a warm read is in flight; none once this instance’s `get_config` lists no shared client', async () => {
+    const s = await sharedSetup();
+    for (let i = 0; i < 3; i++) expect((await badSignature(s)).status).toBe(401);
+    await Promise.all([0, 1, 2].map(() => badSignature(s)));
+    expect(count(s, 'get_scope')).toBe(1);
+    // The answer dropped (as after an owner action relayed here): the next lookup warms it again, once.
+    forgetScope(s.scope);
+    expect((await badSignature(s)).status).toBe(401);
+    expect(count(s, 'get_scope')).toBe(2);
+
+    // An env with no shared client at all: warmed only until `get_config` is held (the first request), then never.
+    clearViewCaches();
+    const none = await setup();
+    expect((await badSignature(none)).status).toBe(401);
+    expect(count(none, 'get_scope')).toBe(1);
+    forgetScope(none.scope);
+    expect((await badSignature(none)).status).toBe(401);
+    expect(count(none, 'get_scope')).toBe(1);
+  });
+
+  it('a warm read that fails changes nothing: 5b reads the view afresh and the lookup is answered as before', async () => {
+    const s = await sharedSetup();
+    await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
+    const view = s.near.views.get_scope!;
+    let failed = 0;
+    s.near.views.get_scope = (a) => {
+      if (failed++ === 0) throw new Error('node down');
+      return view(a);
+    };
+    expect((await json(await lookup(s, await lookupBody(s)))).known).toBe(true);
+    expect(count(s, 'get_scope')).toBe(2);
+  });
+
+  it('after a warm read failed, no warm read of that scope is started again for SCOPE_WARM_COOLDOWN_MS; the check itself still reads; a read that answers and an owner action both end it', async () => {
+    const s = await sharedSetup();
+    const view = s.near.views.get_scope!;
+    let down = true;
+    s.near.views.get_scope = (a) => {
+      if (down) throw new Error('node down');
+      return view(a);
+    };
+    let now = Date.now();
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      const warm = async () => {
+        const exec = createExecutionContext();
+        warmScopeView(env, exec, s.scope);
+        await waitOnExecutionContext(exec);
+      };
+      await warm();
+      expect(count(s, 'get_scope')).toBe(1);
+      // Inside the cooldown: asked again and again, nothing is read.
+      now += SCOPE_WARM_COOLDOWN_MS - 1;
+      await warm();
+      await warm();
+      expect(count(s, 'get_scope')).toBe(1);
+      // The check is not held back: it reads the chain (and fails as the chain does).
+      await expect(getScope(env, s.scope)).rejects.toThrow();
+      expect(count(s, 'get_scope')).toBe(2);
+      // Past it: one more warm read, which fails and starts the cooldown again.
+      now += 1;
+      await warm();
+      expect(count(s, 'get_scope')).toBe(3);
+      await warm();
+      expect(count(s, 'get_scope')).toBe(3);
+      // An owner action for the scope ends it (this instance forgets the scope).
+      forgetScope(s.scope);
+      down = false;
+      await warm();
+      expect(count(s, 'get_scope')).toBe(4);
+      expect((await getScope(env, s.scope))?.allow_shared).toBe(true);
+      expect(count(s, 'get_scope')).toBe(4);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('an owner action relayed while a warm read is out: later callers read the chain themselves, and the earlier answer is not kept', async () => {
+    const s = await sharedSetup();
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => (release = r));
+    let held = false;
+    s.near.onView = async (method) => {
+      if (method === 'get_scope' && !held) {
+        held = true;
+        await gate;
+      }
+    };
+    const exec = createExecutionContext();
+    warmScopeView(env, exec, s.scope);
+    // Asked again while it is out: not a second read.
+    warmScopeView(env, exec, s.scope);
+    expect(await until(() => count(s, 'get_scope') === 1)).toBe(true);
+    const joined = getScope(env, s.scope);
+    // `fresh` never joins it (the owner and client checks read the chain as it is now).
+    expect((await getScope(env, s.scope, { fresh: true }))?.allow_shared).toBe(true);
+    expect(count(s, 'get_scope')).toBe(2);
+    // The owner action: shared sign-in switched off on chain, and this instance forgets the scope.
+    s.near.allowShared.delete(s.scope);
+    forgetScope(s.scope);
+    expect((await getScope(env, s.scope))?.allow_shared).toBe(false);
+    expect(count(s, 'get_scope')).toBe(3);
+    release();
+    // The caller that had joined before the action gets that read's answer (the chain when it was asked) ...
+    expect((await joined)?.allow_shared).toBe(true);
+    await waitOnExecutionContext(exec);
+    // ... which never replaces the newer one this instance holds.
+    expect((await getScope(env, s.scope))?.allow_shared).toBe(false);
+    expect(count(s, 'get_scope')).toBe(3);
+  });
+
+  it('without an execution context nothing is warmed', async () => {
+    const s = await sharedSetup();
+    warmScopeView(env, undefined, s.scope);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(count(s, 'get_scope')).toBe(0);
+  });
+
+  it('the request log times `audience`’s own reads (`audClient`, `audConfig`, `audIssuer`, and `audScope` when 5b reads the scope): durations under names, nothing else', async () => {
+    const s = await sharedSetup();
+    await putRow(s.userId, 'evm', addressesOf().evm, 'confirmed');
+    const out = vi.spyOn(console, 'log');
+    expect((await json(await lookup(s, await lookupBody(s)))).known).toBe(true);
+    const shared = phasesOf(out);
+    expect(Object.keys(shared ?? {})).toEqual(expect.arrayContaining(['audience', 'audClient', 'audConfig', 'audScope', 'audIssuer']));
+    for (const [k, v] of Object.entries(shared!)) expect(/^[a-zA-Z]{1,32}$/u.test(k) && Number.isInteger(v) && v >= 0).toBe(true);
+    for (const part of ['audClient', 'audConfig', 'audScope', 'audIssuer']) expect(shared![part]).toBeLessThanOrEqual(shared!.audience!);
+
+    // A client registered to the app's scope: 5b never asks for the scope's view, so there is no `audScope`.
+    out.mockClear();
+    clearViewCaches();
+    const own = await setup();
+    await putRow(own.userId, 'evm', addressesOf().evm, 'confirmed');
+    expect((await json(await lookup(own, await lookupBody(own)))).known).toBe(true);
+    const registered = phasesOf(out);
+    expect(Object.keys(registered ?? {})).toEqual(expect.arrayContaining(['audience', 'audClient', 'audConfig', 'audIssuer']));
+    expect(registered).not.toHaveProperty('audScope');
   });
 });
 

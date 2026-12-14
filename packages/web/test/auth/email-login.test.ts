@@ -118,6 +118,37 @@ describe('/login method chooser', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
+  // Passkey piece 6-1: the vault may offer a passkey (an SDK of 0.8.0 or later, the env's switch on), but this window
+  // draws none until its own piece: it drops it and runs exactly as before.
+  it('a passkey offered beside Google only: straight to Google’s plain request, no follow-up mode, nothing about a passkey', async () => {
+    for (const env of [EMAIL_ENV, ENV]) {
+      resetDom();
+      const s = loginSetup(env);
+      const params = authParams({ methods: ['google', 'passkey'], passkeyExpiresAtMs: NOW + 600_000, followKey: crypto.getRandomValues(new Uint8Array(32)) });
+      s.win.message(params, ENV.vaultOrigin, s.vault);
+      expect((await s.page.done).stage).toBe('redirecting');
+      const url = new URL(s.win.location.assigned[0] as string);
+      expect(url.searchParams.get('scope')).toBe('openid');
+      expect(url.searchParams.get('response_type')).toBe('id_token');
+      expect(url.searchParams.get('nonce')).toBe(params.nonce);
+      const entry = JSON.parse(s.win.sessionStorage.getItem(LOGIN_ENTRY_PREFIX + params.relayId) as string) as Record<string, unknown>;
+      expect(entry).not.toHaveProperty('followKey');
+      expect(s.win.sessionStorage.getItem(EMAIL_ENTRY_PREFIX + params.relayId)).toBeNull();
+      expect(document.body.innerHTML.toLowerCase()).not.toContain('passkey');
+    }
+  });
+
+  it('a passkey offered with email: the same two buttons, and the email step is offered Google and email only', async () => {
+    const s = loginSetup();
+    const params = authParams({ methods: ['google', 'email', 'passkey'], passkeyExpiresAtMs: NOW + 600_000, followKey: crypto.getRandomValues(new Uint8Array(32)) });
+    s.win.message(params, ENV.vaultOrigin, s.vault);
+    expect((await s.page.done).stage).toBe('choosing');
+    expect(document.querySelectorAll('button.jp-provider')).toHaveLength(2);
+    expect(document.body.innerHTML.toLowerCase()).not.toContain('passkey');
+    click('continue-email');
+    expect(readEmailContext(s.win.sessionStorage, params.relayId, NOW)!.context.methods).toEqual(['google', 'email']);
+  });
+
   it('email: stores the email context (no relay key, no address) and goes to /login/email#<relayId>', async () => {
     const s = loginSetup();
     const params = authParams({ methods: ['google', 'email'], emailHint: 'ada@example.com' });

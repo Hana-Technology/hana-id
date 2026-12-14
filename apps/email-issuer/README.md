@@ -19,6 +19,25 @@ scope's `email:{scope}`, else `hana-home` through the exit list's email entry). 
 the nonce is computed here from typed fields (`src/commitment.ts` `homeCommitmentNonce`, with `@hana-id/core/home`), and
 the gate is the chain alone. `resend` and `verify` are shared; a Home `verify` answers `{idToken}` only.
 
+**Home's removal code (D1046).** `home/start` with `kind: 'retire'` (only on a contract with removals) mails the
+removal code, without an app's name, to an address signed in to Passport Home, for "Remove this passkey". The body
+names the scope, the passkey's identity key, the epoch and a salt; the issuer computes the `retire-root` nonce with
+the address's own identity as the actor (`src/commitment.ts` `homeRetireNonce`) and reads the wallet from NEAR: only
+an active email backup of that passkey's wallet gets a code, and every other state is one `409 retire_refused`
+(`src/handlers.ts` `homeRetireGate`; Home's email sign-in out of force on the exit list is one of them), again at
+`resend` and before `verify` compares. The address and the body's shape are checked before any chain read. Limits are Home's (`derive`'s).
+The token is for `email:{scope}` with a `jti` of `home-retire.` and 22 characters, which only this route mints: the
+API's `POST /v1/home/link/retire` takes an email proof only with it. Tests: `test/home-retire.test.ts`.
+
+**The backup chosen at a passkey's sign-up (D1034).** `start`'s purpose `signup_backup` takes the sign-up's session
+fields and the passkey's identity key, computes the `signup_backup` nonce (`src/layouts.ts`, the contract's
+`signup_link`, D1030), and mails its own code wording; `verify` mints the token and mails the address a notice at
+once (`linkNoticeMail` with `other: 'passkey'`), as the automatic link's is. Only for an app whose `IssuerRpc` view
+says `signupBackupOn` (the API's `PASSKEYS` on and the app naming `passkey`), at `start` and again at `verify`; a
+missing field (an older API) is off (`403 signup_backup_disabled`). Words chosen by the Tech Lead on 2026-12-11,
+rendered under the house rules (subjects without the curly quotes, headings without the app's name, D687); tests in
+`test/signup-backup.test.ts` and `test/apps-client.test.ts`.
+
 Reference: endpoints, limits, Durable Objects, D1 and logs in `docs/api.md` "Email issuer"; setup and runbook in
 `docs/operations.md` "Email issuer"; keys and invariants in `docs/security.md`; decisions D195–D199.
 
@@ -85,6 +104,7 @@ alert it sends from its alarm (`DIRECTORY_READ_POLICY`, `DIRECTORY_ALERT_DELIVER
 | `migrations/0001_init.sql` | the issuer's D1: `email_issuance`, `email_hints`, `email_suppressions`, `email_admin_audit` |
 | `migrations/0003_directory_audit.sql` | `email_admin_audit` rebuilt with every row (C8b, D392): the actions `user_search`, `user_view`, `support_lookup`, the ticket optional on a search only, `detail` JSON |
 | `migrations/0002_user_emails.sql` | the user directory (D269): `user_emails`, `user_email_apps`; written after the answer, best effort (`src/directory.ts` `recordUserEmailLater`: a failure logs `directory_write_failed` with the app and scope only) |
+| `migrations/0006_removal_notices.sql` | removing a passkey (D1021; built, unreachable until the env's contract is layout v7): `email_identity_keys` (which identity key an email `sub` is in a scope, written after the answer when the address verifies a code for the scope; no address) and `removal_notices` (one row per notice sent: scope, root key, member key, epoch and the request's own time on chain; identity keys only). Used by `POST /v1/email/removal-notice` (reached only through the API Worker's binding) and by `verify` for a `retire-root` code; `docs/api.md` "`POST /v1/email/removal-notice`" has the route, the two new `link_change` actions and every mail text |
 
 ## Commands
 

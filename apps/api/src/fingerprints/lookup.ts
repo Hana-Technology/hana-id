@@ -14,7 +14,8 @@
 //   2. the body's shape, key index 0, `issuedAtMs` within 5 minutes; with the env's switch off every lookup answers
 //      `{known: false}` here, at once (decision 17);
 //   3. the token (`verifyLoginToken`, as /v1/login: signature, issuer, expiry, the claim allow-list); beside it, as
-//      /v1/login does (D979), the two request-independent views 5b reads (`get_config`, `get_issuer`) are warmed;
+//      /v1/login does (D979), the two request-independent views 5b reads (`get_config`, `get_issuer`) are warmed,
+//      and, for a Google-shaped token of an app with no web client of its own, `get_scope` of the app's scope (D1040);
 //   4. its nonce equals the session nonce of these session parameters (the token is bound to this session key);
 //   5. the session key's signature over core `walletLookupMessage` (only the vault that made this session key can sign);
 //   then every "no" is the same `{known: false}`, with no reason:
@@ -29,7 +30,8 @@
 //      partner hourly through the admin feed: review M3); the session-key cap is logged only (one person's retries);
 //   5b and 6 run partly side by side (D982, 2026-12-09, `runBudgets` below): the app's budget beside the session-key
 //      count; the per-identity budget beside 5b's chain reads only when the audience is already known good without a
-//      chain read (`audienceKnownGood`: the app's own web client, or this isolate's cached `scope_for_client` naming
+//      chain read (`audienceKnownGood`: the app's own web client, one of Journear's shared clients as the env's
+//      config lists them (D1040), or this isolate's cached `scope_for_client` naming
 //      the app's scope), else after them as before, so a token for another client never touches the identity's
 //      limiter object. Judged in the order above and charged exactly as in that order: an identity count taken beside
 //      5b for a request 5b then refuses is given back in the background (`waitUntil`, registered before the first
@@ -73,7 +75,7 @@ import { type Settled, settle } from '../settle.ts';
 import { MAX_USES, isToken } from '../validate.ts';
 import { vaultApp, vaultIpLimit } from '../vault/endpoints.ts';
 import { jwtShape } from '../jwt-shape.ts';
-import { cachedScopeForClient, warmLoginViews } from '../views.ts';
+import { cachedScopeForClient, warmLoginViews, warmScopeView } from '../views.ts';
 import { readInstantSignin } from './settings.ts';
 import { type FingerprintRow, bytesOf, exactly, hexOf, hourOf, isObj, isTime, pathWallet, securityEvent, walletRows } from './store.ts';
 
@@ -163,15 +165,35 @@ export function clearLookupAlerts(): void {
 const IDENTITY_WINDOW = { name: 'lookup:hour', windowMs: HOUR, max: LOOKUP_IDENTITY_PER_HOUR };
 
 /**
- * Whether step 5b can't refuse this token for its audience, known without a chain read (D982, after PR 272's security
- * review): the token is a Google token for the app's own web client (`google_web_client_id`, one of its scope's
- * clients), or this isolate holds an unexpired `scope_for_client` answer naming the app's scope for it. Only then may
- * the identity budget be asked beside 5b's reads. A token for any other client (anyone running a Google sign-in site
- * holds validly signed tokens of its own users, with its own `aud` and any nonce, and Google's `sub` is the same
- * across clients) is never one of these, so its request never touches the identity's limiter object.
+ * The env's shared Google clients as its manifest lists them (`SHARED_GOOGLE_CLIENTS`, a JSON array of strings); none
+ * when the var is absent or anything else (fail closed: then no token is known good by this list).
  */
-export function audienceKnownGood(app: Pick<App, 'scope_id' | 'google_web_client_id'>, token: Pick<LoginToken, 'provider' | 'aud'>): boolean {
+export function configuredSharedClients(env: Pick<Env, 'SHARED_GOOGLE_CLIENTS'>): string[] {
+  if (!env.SHARED_GOOGLE_CLIENTS) return [];
+  try {
+    const list: unknown = JSON.parse(env.SHARED_GOOGLE_CLIENTS);
+    return Array.isArray(list) && list.every((c) => typeof c === 'string' && c !== '') ? (list as string[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Whether the token is the signer-in's own for this sign-in, known without a chain read (D982, after PR 272's
+ * security review; the third case D1040, decided by the Tech Lead on 2026-12-11): the token is a Google token for the
+ * app's own web client (`google_web_client_id`, one of its scope's clients), or this isolate holds an unexpired
+ * `scope_for_client` answer naming the app's scope for it, or the app has no web client of its own and it is a Google token for
+ * one of Journear's own shared clients as this env's config lists them (`SHARED_GOOGLE_CLIENTS`: only Journear's sign-in window mints one, with
+ * the nonce of the vault's own session key). Only then may the identity budget be asked beside 5b's reads. A token
+ * for any other client (anyone running a Google sign-in site holds validly signed tokens of its own users, with its
+ * own `aud` and any nonce, and Google's `sub` is the same across clients) is never one of these, so its request never
+ * touches the identity's limiter object. The list admits nothing: whether the client is shared on chain and the app's
+ * scope allows shared sign-in is still 5b's answer, and a hit taken beside a 5b that then refuses is given back.
+ */
+export function audienceKnownGood(env: Pick<Env, 'SHARED_GOOGLE_CLIENTS'>, app: Pick<App, 'scope_id' | 'google_web_client_id'>, token: Pick<LoginToken, 'provider' | 'aud'>): boolean {
   if (token.provider === GOOGLE_PROVIDER && app.google_web_client_id !== null && token.aud === app.google_web_client_id) return true;
+  // Only for an app with no web client of its own: an app with one keeps the order it had before D1040, exactly.
+  if (token.provider === GOOGLE_PROVIDER && app.google_web_client_id === null && configuredSharedClients(env).includes(token.aud)) return true;
   return cachedScopeForClient(token.provider, token.aud) === app.scope_id;
 }
 
@@ -186,9 +208,10 @@ export function audienceKnownGood(app: Pick<App, 'scope_id' | 'google_web_client
  * Judged in the documented order (5b, identity, app, session key), with the same "no" for each as before. Charged as
  * before, whatever refuses:
  * - 5b refuses: in the sequential case the identity's object is never touched (as before). In the overlapped case
- *   (known-good audience: the token is for this app's own client, so the identity is the signer-in's own, never
- *   someone else's) 5b can still refuse for a reason nobody else can cause (a paused chain, a Google key not yet on
- *   chain, a read that failed, an app row whose client the chain no longer lists); the refusal is answered at once,
+ *   (known-good audience: the token is for this app's own client or one of Journear's shared clients, so the identity
+ *   is the signer-in's own, never someone else's) 5b can still refuse for a reason nobody else can cause (a paused
+ *   chain, a Google key not yet on chain, a read that failed, an app row whose client the chain no longer lists, a
+ *   scope that doesn't allow shared sign-in, a client the chain no longer lists as shared); the refusal is answered at once,
  *   without waiting on the hit, and the hit's give-back (`unhit`, only when it counted, only in its own window: the
  *   time taken before the hit is handed to both) is registered with `waitUntil` before the first wait, so neither the
  *   answer's timing nor a dropped connection depends on it. A give-back that fails leaves the count (logged): stricter;
@@ -198,7 +221,9 @@ export function audienceKnownGood(app: Pick<App, 'scope_id' | 'google_web_client
  * In the overlapped case the identity's own count is one higher until a give-back lands, which can only refuse that
  * same identity's lookups sooner. The app's budget, shared by everyone on the app, is never counted for a request 5b
  * or the identity budget refuses. Each read's own round trip is a phase of the request log (`audience`,
- * `identityBudget`, `appBudget`, `sessionCount`).
+ * `identityBudget`, `appBudget`, `sessionCount`), and `audience`'s own four reads are too (D1040: `audClient`
+ * `scope_for_client`, `audConfig` `get_config`, `audScope` `get_scope`, `audIssuer` `get_issuer`; each the wait this
+ * request saw, about 0 for a cached answer).
  */
 async function runBudgets(
   env: Env,
@@ -225,8 +250,8 @@ async function runBudgets(
   const refusal = ([scope, gov]: [Settled<ScopeRejection | null>, ChainGateRejection | null]): string | null =>
     !scope.ok || scope.value ? 'lookup_audience' : gov ? 'lookup_chain_gate' : null;
   // Round 1.
-  const overlap = exec !== undefined && audienceKnownGood(app, token);
-  const reads = timed('audience', Promise.all([settle(checkClientScope(env, token.provider, token.aud, app.scope_id, now, exec)), chainGate(env, token.kid === null ? null : { provider: token.provider, kid: token.kid }, ctx.requestId)]));
+  const overlap = exec !== undefined && audienceKnownGood(env, app, token);
+  const reads = timed('audience', Promise.all([settle(checkClientScope(env, token.provider, token.aud, app.scope_id, now, exec, timed)), chainGate(env, token.kid === null ? null : { provider: token.provider, kid: token.kid }, ctx.requestId, timed)]));
   let id: Awaited<ReturnType<typeof hitIdentity>>;
   if (overlap) {
     const identity = hitIdentity();
@@ -318,6 +343,10 @@ export async function handleWalletLookup(request: Request, env: Env, requestId: 
   // identity's path) still waits for the token and the signature.
   const shape = jwtShape(req.jwt);
   if (shape) warmLoginViews(env, exec, shape.google ? GOOGLE_PROVIDER : null);
+  // D1040: for an app with no web client of its own (the only kind that signs in through a shared client, as
+  // GET /v1/app has it) `get_scope` of the app's scope starts here too, so 5b no longer reads it only after
+  // `get_config` answered. It takes the app's scope (the gate's D1 row), nothing of the request; cached 10 s as before.
+  if (shape?.google && app.google_web_client_id === null) warmScopeView(env, exec, app.scope_id);
   // 3.
   // `tokenCheck` (never `token`: the log drops a field of that name, D473): a JWKS fetch when Google's keys aren't
   // cached, else CPU only (0 on the Workers clock).

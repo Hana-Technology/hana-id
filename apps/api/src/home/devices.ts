@@ -32,7 +32,7 @@ import { blob } from '../vault/shares.ts';
 import { type ShareLiveness, consentActive, shareLive } from '../vault/consent-store.ts';
 import { parentOriginAllowed } from '../vault/origins.ts';
 import { homeGate } from './identity.ts';
-import { type HomeRoot, confirmMember, overlayRoots, ownRoot, scopeRoot } from './root.ts';
+import { type HomeRoot, confirmMember, overlayRoots, ownRoot, rootRefusal, scopeRoot } from './root.ts';
 
 export const HOME_DEVICES_ENDPOINT = '/v1/home/devices';
 /** docs/hana-home-spec.md "Rate limits": the list's windows, as `GET /v1/home/apps`. */
@@ -315,7 +315,7 @@ export async function handleHomeDevices(request: Request, env: Env, requestId: s
   let roots: HomeRoot[];
   let nextCursor: string | null = null;
   try {
-    if (query.kind === 'scope') roots = [await scopeRoot(env, query.scopeId, gate.identity)];
+    if (query.kind === 'scope') roots = [await scopeRoot(env, query.scopeId, gate.identity, now)];
     else {
       roots = await overlayRoots(env.DB, gate.identity, query.kind === 'cursor' ? query.cursor : null, HOME_DEVICES_PAGE);
       if (roots.length > HOME_DEVICES_PAGE) {
@@ -323,8 +323,8 @@ export async function handleHomeDevices(request: Request, env: Env, requestId: s
         nextCursor = (roots.at(-1) as HomeRoot).scopeId;
       }
     }
-  } catch {
-    return reject(ctx, 503, 'home_directory_unavailable', 'The devices list is unavailable, try again');
+  } catch (err) {
+    return rootRefusal(ctx, err) ?? reject(ctx, 503, 'home_directory_unavailable', 'The devices list is unavailable, try again');
   }
   lap(ctx, 'roots');
   if (roots.length === 0) return done(ctx, 200, { scopes: [], nextCursor: null });

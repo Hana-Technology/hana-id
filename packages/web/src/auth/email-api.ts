@@ -38,7 +38,7 @@ export type Verified =
   | { kind: 'google_wallet'; deviceTicket: string | null; link?: CaseBProof };
 
 /** A link purpose's commitment, as the vault prepared it (the issuer computes the nonce, D195). */
-export type LinkPurpose = 'link_new' | 'link_account' | 'link_change';
+export type LinkPurpose = 'link_new' | 'link_account' | 'link_change' | 'signup_backup';
 
 export interface EmailApi {
   /** `unlockToken`: a staff unlock this browser's support page pressed (D866), sent while it lasts; the issuer ignores it for another address. */

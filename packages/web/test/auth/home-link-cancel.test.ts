@@ -116,7 +116,7 @@ async function harness(o: Opts = {}): Promise<H> {
     },
     independent: () => ({ primary: at(false), second: at(true) }),
   };
-  const config: HomeConfig = { serverTimeMs: T0, signer: ENV.signer, sharedGoogleClientId: CLIENT_ID, exitGoogleClientId: null, emailSignIn: false };
+  const config: HomeConfig = { serverTimeMs: T0, signer: ENV.signer, sharedGoogleClientId: CLIENT_ID, exitGoogleClientId: null, emailSignIn: false, passkeySignIn: false };
   const clock = new ServerClock(() => T0);
   const who = o.who === undefined ? asGoogle : o.who;
   h.section = startHomeSignIns({

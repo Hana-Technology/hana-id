@@ -48,7 +48,9 @@ function checked(method: string, app: unknown): IssuerApp | null {
     typeof a.emailOn === 'boolean' &&
     Number.isSafeInteger(a.perMinute) &&
     Number.isSafeInteger(a.perDay) &&
-    (a.googleWebClientId === null || typeof a.googleWebClientId === 'string');
+    (a.googleWebClientId === null || typeof a.googleWebClientId === 'string') &&
+    // D1034: absent from an API before it (read as off), else a boolean.
+    (a.signupBackupOn === undefined || typeof a.signupBackupOn === 'boolean');
   if (!ok) throw new ApiUnavailable(`${method}:malformed`);
   return a as IssuerApp;
 }

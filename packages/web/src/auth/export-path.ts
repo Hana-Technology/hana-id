@@ -6,10 +6,11 @@
 // only the MPC can answer for it, and the pairing check catches anything else.
 //
 // The path is `scopeId#provider#sub#keyIndex` of the root. Nothing here changes how it is built: `pathIdentity` (core)
-// is the one rule, and this file only reads the chain for it.
+// is the one rule, and this file only reads the chain for it. The root may be a passkey (D1045, `passkeyRoot`): a
+// backup's sign-in then derives that passkey's own path, the one the vault's session is on.
 //
 // SECURITY: views are public. A `sub` goes to the NEAR RPC in the view's arguments, as in every login.
-import { type IdentityView, parseIdentityView, pathIdentity } from '@hana-id/core';
+import { type IdentityView, identityKeyHex, parseIdentityView, pathIdentity } from '@hana-id/core';
 import { PathCheckError, type PathCheckReason, confirmPath } from '../path-check.ts';
 import { PageError } from './errors.ts';
 import type { NearReader } from './near-rpc.ts';
@@ -19,9 +20,15 @@ export interface ExportPathInput {
   /** The pinned signer. */
   signer: string;
   scopeId: string;
-  /** The signed-in identity, from the page's own verified token. */
-  who: { provider: 'google' | 'email'; sub: string };
+  /** The signed-in identity, from the page's own verified token (or, Passport Home's, its checked passkey proof). */
+  who: { provider: 'google' | 'email' | 'passkey'; sub: string };
   keyIndex: number;
+  /**
+   * D1045: the page opens wallets made with a passkey for their backups (the export window, in a build with passkeys
+   * on): an active Google or email member of such a wallet gets the passkey's own path, confirmed on both providers
+   * as any root's. Absent or false (Passport Home): such a member is refused (`root_unsupported`), as before.
+   */
+  passkeyRoot?: boolean;
 }
 
 export interface ExportPath {
@@ -31,7 +38,7 @@ export interface ExportPath {
 }
 
 /** Why a path was refused, beside the PageError's code: which sentence a page shows. */
-export type ExportPathReason = 'identity_unreadable' | 'link_pending' | 'root_unsupported' | PathCheckReason;
+export type ExportPathReason = 'identity_unreadable' | 'link_pending' | 'root_unsupported' | 'home_no_wallet' | 'sign_in_removed' | PathCheckReason;
 
 export class ExportPathError extends PageError {
   constructor(
@@ -52,9 +59,18 @@ export async function exportPath(i: ExportPathInput): Promise<ExportPath> {
   } catch {
     throw unreadable();
   }
+  // A passkey (Passport Home, piece 6-6) is only ever a root: its own path, `{scope}#passkey#{sub}#n`, the vault's
+  // (vault/login.ts step 8). Only where it has a wallet (`opened`) and its removal isn't in force; the API checks both
+  // again (`404 home_no_wallet`, `409 sign_in_removed`). Its own path needs no second opinion.
+  if (i.who.provider === 'passkey') {
+    if (view.key !== identityKeyHex(i.scopeId, 'passkey', i.who.sub)) throw unreadable();
+    if (view.status !== 'own' || !view.opened) throw new ExportPathError('login_method_unavailable', 'This passkey has no wallet in this app.', 'home_no_wallet');
+    if (view.retirement?.inForce === true) throw new ExportPathError('login_method_unavailable', 'This passkey was removed from this wallet.', 'sign_in_removed');
+    return { path: `${i.scopeId}#passkey#${i.who.sub}#${i.keyIndex}`, linked: false };
+  }
   let p;
   try {
-    p = pathIdentity(i.scopeId, i.who, view);
+    p = pathIdentity(i.scopeId, i.who as { provider: 'google' | 'email'; sub: string }, view, { passkeyRoot: i.passkeyRoot === true });
   } catch {
     throw unreadable();
   }

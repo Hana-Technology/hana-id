@@ -28,6 +28,7 @@ import { createInterface } from 'node:readline/promises';
 import { loadEnv, type Manifest } from '@hana-id/env';
 import { assertCommandPositionals } from './lib/admin-args.ts';
 import { type PasskeyStopDeps, passkeyStopClear, passkeyStopList, passkeyStopSet } from './lib/admin-passkey.ts';
+import { passkeyRemovalShow } from './lib/admin-passkey-removal.ts';
 import {
   type AppCmdDeps,
   appChangesAnnounce,
@@ -144,6 +145,10 @@ const USAGE = `Usage: admin.ts <env> <command> [options] [--remote]
                shown); a difference is real only on an on_chain or confirmed record. Needs rpcFallback
   passkey:stop:list   every app whose passkey sign-in is or was stopped (docs/operations.md "Passkey brakes"): a
                person's stop (until cleared) or an automatic one (lifts by itself), in force or ended. Read only
+  passkey:removal:show --scope <scope id> --key <the passkey's key id>   read only: what the chain says of a passkey's
+               removal from its wallet (none, waiting until when and asked by which kind of sign-in, or in force since
+               when), from both NEAR providers, which must agree. The key id is the 64 hex characters in the wallet's
+               path (<scope>#passkey#<key id>#<index>). Sends nothing: staff can't remove, cancel or hurry a removal
   passkey:stop:set --app <app id | publishable key> --reason "<why>" [--yes]   stops the app's passkey sign-in until
                it is cleared (its other sign-in methods go on); passkey:stop:clear --app <app id | publishable key>
                --reason "<why>" [--yes] clears the app's stop, a person's or an automatic one. From the next request.
@@ -271,6 +276,7 @@ const COMMANDS = [
   'passkey:stop:list',
   'passkey:stop:set',
   'passkey:stop:clear',
+  'passkey:removal:show',
   'late-match:on',
   'late-match:off',
 ] as const;
@@ -522,6 +528,14 @@ async function main(): Promise<void> {
       else passkeyStopClear(args, where, deps);
       return;
     }
+    case 'passkey:removal:show':
+      // Read only (the playbook passkey-removal-disputed): view calls to the env's NEAR providers, nothing else.
+      await passkeyRemovalShow(m, args.str('scope'), args.str('key'), {
+        views: { primary: (method, a) => new NearRpc(m.rpc).view(m.signer, method, a), second: m.rpcFallback ? (method, a) => new NearRpc(m.rpcFallback!).view(m.signer, method, a) : null },
+        now: () => Date.now(),
+        log: (line) => console.log(line),
+      });
+      return;
     case 'late-match:on':
     case 'late-match:off': {
       const ids = appDeps(m, remote);

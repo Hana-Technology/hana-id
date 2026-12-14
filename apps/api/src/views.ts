@@ -97,6 +97,11 @@ export interface ConfigView {
    * and while the owner hasn't accepted the wallets opened before v3: every link panics then.
    */
   links_open: boolean;
+  /**
+   * The wait of a passkey's removal, ms (contract layout v7: `retire_root`, `cancel_retire_root`). Null on a contract
+   * before v7, which has no such field and neither method: everything about removing a passkey is then off (retire.ts).
+   */
+  retire_delay_ms: number | null;
 }
 
 export interface PendingChangeView {
@@ -181,6 +186,8 @@ export async function getConfig(env: Env, opts: { fresh?: boolean } = {}): Promi
       paused: raw?.paused === true,
       // Only an explicit false opens links (a pre-v3 contract has no such field: fail closed).
       links_open: raw?.unrecorded_wallets === false,
+      // Only a whole, positive number: anything else is a contract before v7 (fail closed).
+      retire_delay_ms: Number.isSafeInteger((raw as { retire_delay_ms?: unknown } | null)?.retire_delay_ms) && ((raw as { retire_delay_ms: number }).retire_delay_ms) > 0 ? (raw as { retire_delay_ms: number }).retire_delay_ms : null,
     };
     configCache.set('config', value, Date.now(), value.paused ? PAUSED_CONFIG_TTL_MS : undefined);
     return value;
@@ -276,27 +283,99 @@ export const isSharedClient = (config: ConfigView, provider: string, aud: string
 export const isSharedOrPending = (config: ConfigView, provider: string, aud: string): boolean =>
   config.shared_clients.some(([p, a]) => p === provider && a === aud) || config.pending_shared_clients.some(({ client: [p, a] }) => p === provider && a === aud);
 
-/** `fresh`: skip the cache (the RPC's owner and client checks read uncached, docs/batch-c-spec.md "Apps, scopes"). */
+/**
+ * `get_scope` reads started by `warmScopeView` and still in flight, by scope id (D1040): the check that needs the view
+ * moments later (`checkClientScope`) joins the read instead of starting a second one. Only warm reads are shared (each
+ * is handed to `waitUntil`, so it settles); one older than CONFIG_READ_STALE_MS is no longer joined (as `getConfig`'s).
+ * `forgetScope` drops the entry, so no caller after an owner action joins a read that started before it, and that
+ * read's answer is then not cached either.
+ */
+const scopeWarm = new Map<string, { read: Promise<ScopeView | null>; at: number }>();
+/**
+ * After a warm `get_scope` read failed, no new warm read of that scope for this long (the warm read starts before the
+ * token is checked, so a provider that is failing must not be asked again by every request that reaches it). Only the
+ * warm read: `getScope` itself (the check) reads as before, and a read that answers clears it.
+ */
+export const SCOPE_WARM_COOLDOWN_MS = 5_000;
+const scopeWarmFailed = new Map<string, number>();
+
+function toScopeView(raw: Record<string, unknown> | null, scopeId: string): ScopeView | null {
+  if (!(raw && typeof raw === 'object' && Array.isArray(raw.owners) && Array.isArray(raw.clients) && Array.isArray(raw.pending))) return null;
+  return {
+    id: typeof raw.id === 'string' ? raw.id : scopeId,
+    owners: raw.owners,
+    clients: raw.clients.filter(isPair),
+    pending: raw.pending.filter(
+      (p): p is PendingChangeView => typeof p === 'object' && p !== null && Number.isSafeInteger((p as PendingChangeView).id) && typeof (p as PendingChangeView).unlock_at_ms === 'number',
+    ),
+    // -1 when unreadable: the owner-action precheck then fails closed rather than computing a nonce at 0.
+    action_nonce: typeof raw.action_nonce === 'number' ? raw.action_nonce : -1,
+    allow_shared: raw.allow_shared === true,
+  };
+}
+
+const viewScope = async (env: Env, scopeId: string): Promise<ScopeView | null> =>
+  toScopeView(await nearRpc(env).view<Record<string, unknown> | null>(env.SIGNER_ACCOUNT, 'get_scope', { scope_id: scopeId }), scopeId);
+
+/**
+ * `fresh`: skip the cache and any warm read in flight (the RPC's owner and client checks read uncached,
+ * docs/batch-c-spec.md "Apps, scopes"). Otherwise: the cached answer (≤ 10 s), else a warm read in flight for this
+ * scope (`warmScopeView`; its answer, a failure included, as two callers sharing `getConfig`'s read), else the chain.
+ */
 export async function getScope(env: Env, scopeId: string, opts: { fresh?: boolean } = {}): Promise<ScopeView | null> {
   const cached = opts.fresh ? undefined : scopeViewCache.get(scopeId);
   if (cached !== undefined) return cached;
-  const raw = await nearRpc(env).view<Record<string, unknown> | null>(env.SIGNER_ACCOUNT, 'get_scope', { scope_id: scopeId });
-  let value: ScopeView | null = null;
-  if (raw && typeof raw === 'object' && Array.isArray(raw.owners) && Array.isArray(raw.clients) && Array.isArray(raw.pending)) {
-    value = {
-      id: typeof raw.id === 'string' ? raw.id : scopeId,
-      owners: raw.owners,
-      clients: raw.clients.filter(isPair),
-      pending: raw.pending.filter(
-        (p): p is PendingChangeView => typeof p === 'object' && p !== null && Number.isSafeInteger((p as PendingChangeView).id) && typeof (p as PendingChangeView).unlock_at_ms === 'number',
-      ),
-      // -1 when unreadable: the owner-action precheck then fails closed rather than computing a nonce at 0.
-      action_nonce: typeof raw.action_nonce === 'number' ? raw.action_nonce : -1,
-      allow_shared: raw.allow_shared === true,
-    };
-  }
+  const warm = opts.fresh ? undefined : scopeWarm.get(scopeId);
+  if (warm && Date.now() - warm.at < CONFIG_READ_STALE_MS) return warm.read;
+  const value = await viewScope(env, scopeId);
   scopeViewCache.set(scopeId, value);
   return value;
+}
+
+/**
+ * D1040: `get_scope(scopeId)` started early for the wallet lookup, beside `warmLoginViews`' two reads, so a sign-in
+ * through a shared client no longer reads it only after `get_config` answered (one NEAR round trip sooner). `scopeId`
+ * is the app's own (its D1 row, behind the vault gate), never anything of the token. Only with an execution context
+ * (the read is handed to `waitUntil`), and only when this isolate holds no unexpired answer (the cache and its 10 s
+ * are unchanged), no warm read is in flight, and its unexpired `get_config`, if it has one, lists a shared client
+ * (in force or pending: without one `checkClientScope` never reads the view for a sign-in). Never throws. The answer
+ * is judged where it always was (`checkClientScope`), which joins the read or finds its answer; a failed read caches
+ * nothing, so a check that starts after it reads the view afresh, and no warm read of that scope is started again for
+ * SCOPE_WARM_COOLDOWN_MS.
+ */
+export function warmScopeView(env: Env, exec: ExecutionContext | undefined, scopeId: string): void {
+  if (!exec) return;
+  // This isolate's unexpired `get_config` lists no shared client, in force or pending: no shared sign-in can pass.
+  const config = configCache.get('config');
+  if (config && config.shared_clients.length === 0 && config.pending_shared_clients.length === 0) return;
+  if (scopeViewCache.get(scopeId) !== undefined) return;
+  const inFlight = scopeWarm.get(scopeId);
+  if (inFlight && Date.now() - inFlight.at < CONFIG_READ_STALE_MS) return;
+  const failedAt = scopeWarmFailed.get(scopeId);
+  if (failedAt !== undefined) {
+    if (Date.now() - failedAt < SCOPE_WARM_COOLDOWN_MS) return;
+    scopeWarmFailed.delete(scopeId);
+  }
+  const entry: { read: Promise<ScopeView | null>; at: number } = {
+    at: Date.now(),
+    read: Promise.resolve().then(async () => {
+      let value: ScopeView | null;
+      try {
+        value = await viewScope(env, scopeId);
+      } catch (e) {
+        scopeWarmFailed.set(scopeId, Date.now());
+        throw e;
+      }
+      // Not after `forgetScope` (an owner action relayed meanwhile), nor when a newer warm read replaced this one.
+      if (scopeWarm.get(scopeId) === entry) scopeViewCache.set(scopeId, value);
+      return value;
+    }),
+  };
+  scopeWarm.set(scopeId, entry);
+  const forget = (): void => {
+    if (scopeWarm.get(scopeId) === entry) scopeWarm.delete(scopeId);
+  };
+  exec.waitUntil(entry.read.then(forget, forget));
 }
 
 /**
@@ -319,6 +398,8 @@ export async function readHomeScope(env: Env, scopeId: string): Promise<ScopeVie
 /** After an owner action for `scopeId`: its view, its clients and every cached "no scope" may have changed. */
 export function forgetScope(scopeId: string): void {
   scopeViewCache.delete(scopeId);
+  scopeWarm.delete(scopeId);
+  scopeWarmFailed.delete(scopeId);
   homeScopeCache.delete(scopeId);
   scopeCache.deleteWhere((s) => s === null || s === scopeId);
 }
@@ -427,5 +508,7 @@ export function clearViewCaches(): void {
   homeScopeCache.clear();
   issuerCache.clear();
   issuerReads.clear();
+  scopeWarm.clear();
+  scopeWarmFailed.clear();
   configRead = null;
 }

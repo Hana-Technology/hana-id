@@ -11,6 +11,7 @@ import { fromHex } from '../src/bytes.ts';
 import { nearAccountUser } from '../src/directory/near.ts';
 import { syncAccount, syncAfterLogin } from '../src/directory/sync.ts';
 import { linkChangeNonce, linkAccountNonce, linkNewNonce } from '../src/session-crypto.ts';
+import { sessionStanding } from '../src/session-standing.ts';
 import { emailAud, emailEnv, emailToken, ikSync, setLoginMethods, withEmail } from './email-helpers.ts';
 import { bytes, call, chain, google, newSessionKey, seedApp, sessionKeyPair, uid } from './helpers.ts';
 import { hanaHeaders, loginBody, withCombinedCall } from './login-helpers.ts';
@@ -117,6 +118,31 @@ describe('POST /v1/wallets/record', () => {
       ['evm', a.evm, 0],
     ]);
     expect(await identities(app.scope)).toEqual([expect.objectContaining({ user_id: userId, provider: 'google', sub: G_SUB, role: 'root', status: 'active', identity_key: ikSync(app.scope, 'google', G_SUB) })]);
+  });
+
+  it('D1047: a session on a passkey’s own path records as any other: the user, both wallets and the passkey as the root identity, its `sub` in clear', async () => {
+    // The vault sends this record after every sign-in, whichever sign-in opened the session (the passkey itself or a
+    // backup): the route reads the root from the session's path and knows no kind of sign-in. So a wallet made with a
+    // passkey has its directory rows from the vault's record, though the passkey's own POST /v1/login writes none.
+    const near = chain();
+    const app = await seedApp();
+    const pk = 'ab'.repeat(32);
+    const path = `${app.scope}#passkey#${pk}#0`;
+    const spk = newSessionKey();
+    near.sessions.set(JSON.stringify(spk), { path, scope_id: app.scope, expires_at_ms: Date.now() + 12 * HOUR, max_uses: 1, used: 1 });
+    const prk = randomPrk();
+    const res = await record(app, spk, { prk, path });
+    expect(res.status, JSON.stringify(await res.clone().json())).toBe(200);
+    expect(Object.keys(await body(res)).sort()).toEqual(['recorded', 'requestId']);
+    const userId = await expectedInternalId(app.scope, 'passkey', pk);
+    const tokenSub = expectedUserId(app.scope, 'passkey', pk);
+    expect(await users(app.scope)).toEqual([expect.objectContaining({ user_id: userId, token_sub: tokenSub })]);
+    const a = deriveAddresses(prk);
+    expect((await wallets(userId)).map((w) => [w.chain, w.address, w.key_index])).toEqual([
+      ['stellar', a.stellar, 0],
+      ['evm', a.evm, 0],
+    ]);
+    expect(await identities(app.scope)).toEqual([expect.objectContaining({ user_id: userId, provider: 'passkey', sub: pk, role: 'root', status: 'active', identity_key: ikSync(app.scope, 'passkey', pk) })]);
   });
 
   it('is idempotent and ordered: a replay changes nothing, an older record never moves last-used back', async () => {
@@ -299,6 +325,34 @@ describe('identities after /v1/login and the link relays', () => {
     const userId = await expectedInternalId(app.scope, 'email', 'e1.root');
     expect(await identities(app.scope)).toEqual([
       expect.objectContaining({ user_id: userId, provider: 'email', sub: 'e1.root', role: 'root' }),
+      expect.objectContaining({ user_id: userId, provider: 'google', sub: G_SUB, role: 'member', status: 'active' }),
+    ]);
+  });
+
+  it('D1045: a backup of a passkey’s wallet signs in as any member does: relayed with its own token, standing on the passkey’s path', async () => {
+    const { app, aud, near } = await linkSetup();
+    const pk = 'ab'.repeat(32);
+    near.identities.set(`google#${G_SUB}`, { status: 'member', opened: false, root: { provider: 'passkey', sub: pk } });
+    near.accounts.set(`passkey#${pk}`, { root: { provider: 'passkey', sub: pk }, members: [{ provider: 'google', sub: G_SUB, active: true }], epoch: 1 });
+    // The path the export limit and the session's standing key on: the passkey's own, the one the contract derives.
+    expect(await sessionStanding(env, app.scope, 'google', G_SUB, 0)).toMatchObject({ pending: false, path: `${app.scope}#passkey#${pk}#0`, confirmed: true, member: { root: { provider: 'passkey', sub: pk } } });
+    const req = await loginBody(app.scope, aud);
+    const res = await call('/v1/login', { headers: hanaHeaders(app), body: req });
+    expect(res.status, JSON.stringify(await res.clone().json())).toBe(200);
+    // The answer carries the wallet's Support ID (the passkey root's user), as any member's sign-in does (D1047); a
+    // passkey's own sign-in carries none (passkey-login.test.ts).
+    expect((await body(res.clone())).supportId).toBe(supportIdOf(expectedUserId(app.scope, 'passkey', pk)));
+    // One relay, of the Google token as it came (never a passkey proof), to the session call.
+    expect(near.sent).toHaveLength(1);
+    expect(near.sent[0]!.method).toBe('create_session_and_derive');
+    expect((near.sent[0]!.args as { jwt: string }).jwt).toBe((req as { jwt: string }).jwt);
+    // The directory, by the rule for any member's sign-in (D314): the wallet's user, its root row and the backup's row.
+    // So such a wallet gets its directory rows at a backup's first sign-in (the passkey's own sign-in writes none):
+    // the root row's `sub` is the passkey's key id, the same text the path carries on chain. The Tech Lead's decision
+    // (D1047); nothing in the API's code changed for it.
+    const userId = await expectedInternalId(app.scope, 'passkey', pk);
+    expect(await identities(app.scope)).toEqual([
+      expect.objectContaining({ user_id: userId, provider: 'passkey', sub: pk, role: 'root', status: 'active' }),
       expect.objectContaining({ user_id: userId, provider: 'google', sub: G_SUB, role: 'member', status: 'active' }),
     ]);
   });

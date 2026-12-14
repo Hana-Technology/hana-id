@@ -57,6 +57,16 @@ export const SIGNED_OUT_MESSAGE = 'You were signed out on this device (from Pass
  * Hana signed this device out: the `disconnect` event or a refused request with code 4900 and `data.reason`
  * `signed_out`. The vault is fine and no reload is needed, only a new login. A 4900 without the reason is a lost vault.
  */
+/**
+ * The page's own sign-out started while the request ran (D1029): it ends with no words, nothing of it lands, and it is
+ * kept in diagnostics. `shown`: a card already put what may have gone through on the page (and in diagnostics).
+ */
+export class SignedOutMeanwhile extends Error {
+  constructor(readonly shown = false) {
+    super('Signed out while the request ran');
+  }
+}
+
 export function isSignedOut(e: unknown): boolean {
   const { code, reason } = errorInfo(e);
   return code === 4900 && reason === 'signed_out';

@@ -2,6 +2,12 @@
 // through the vault, signs, reports timings and diagnostics, and shows plain messages for the failures a reviewer can
 // hit. The page is configured at build time like the deployed one (src/build.ts DEMO_CONFIG), so its app has a fixed
 // key (DEMO_PK) that every test and browser shares; each test still runs in its own browser context.
+//
+// D1029: Sign out is clickable while Journear's approval window shows a request; pressing it closes the window and
+// signs out, with no failure words. With HANA_SHOTS_DIR set it saves that page, desktop and narrow, for review:
+//   HANA_SHOTS_DIR=<dir> HANA_E2E_PORT_BASE=7400 corepack pnpm exec playwright test --project=chromium tests/demo.spec.ts -g D1029
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { type Page } from '@playwright/test';
 import { routeNearRelayer } from '../src/near-relay.ts';
 import { DEMO_ORIGIN, DEMO_PK, E2E_GUESTBOOK, VAULT_ORIGIN } from '../src/stack.ts';
@@ -16,6 +22,21 @@ async function recordCspViolations(page: Page): Promise<void> {
     (window as any).__cspViolations = seen;
     document.addEventListener('securitypolicyviolation', (e) => seen.push(`${e.effectiveDirective} ${e.blockedURI}`));
   }, DEMO_ORIGIN);
+}
+
+const SHOTS = process.env.HANA_SHOTS_DIR;
+const VIEWPORTS = { desktop: { width: 1280, height: 900 }, narrow: { width: 390, height: 844 } } as const;
+
+/** Saves the page from its top at both sizes (only with HANA_SHOTS_DIR). */
+async function shot(page: Page, name: string): Promise<void> {
+  if (!SHOTS) return;
+  mkdirSync(SHOTS, { recursive: true });
+  for (const [size, viewport] of Object.entries(VIEWPORTS)) {
+    await page.setViewportSize(viewport);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.screenshot({ path: join(SHOTS, `${name}-${size}.png`), animations: 'disabled' });
+  }
+  await page.setViewportSize(VIEWPORTS.desktop);
 }
 
 const cspViolations = (page: Page): Promise<string[]> => page.evaluate(() => (window as any).__cspViolations as string[]);
@@ -102,6 +123,44 @@ function freshAccount(): { sub: string; label: string; email: string; emailVerif
 // Hana's NEAR relayer, mocked at the network layer (src/near-relay.ts, shared with the hand-test browser, D880; the
 // stack runs no relay account; apps/api's test/near-demo-page.test.ts drives the page's own bytes and the SDK's requests
 // through the real routes instead).
+
+test('D1029: Sign out while Journear’s window shows a request: clickable; it closes the window and signs out, with no failure words', async ({ page }) => {
+  await openDemo(page);
+  await loginOnDemo(page);
+  const approvalP = page.waitForEvent('popup');
+  await page.getByRole('button', { name: 'Sign a message (EVM personal_sign)' }).click();
+  const approval = await approvalP;
+  await expect(approval.getByRole('button', { name: 'Approve', exact: true })).toBeVisible();
+  // The window asks: Sign out is clickable; the other actions wait their turn (one request at a time).
+  const signOut = page.getByRole('button', { name: 'Sign out', exact: true });
+  await expect(signOut).toBeEnabled();
+  for (const name of ['Sign a message (Stellar)', 'Write to the guestbook (no NEAR needed)']) await expect(page.getByRole('button', { name })).toBeDisabled();
+  await shot(page, 'signout-window-1-window-open');
+  if (SHOTS) await approval.screenshot({ path: join(SHOTS, 'signout-window-1-the-window.png') });
+
+  const closed = approval.waitForEvent('close');
+  await signOut.click();
+  await closed;
+  await expect(page.locator('#status')).toHaveText('Signed out.');
+  await expect(page.locator('#toasts')).toContainText('Signed out');
+  const quiet = async (): Promise<void> => {
+    await expect(page.locator('#error')).toBeHidden();
+    await expect(page.locator('#notice')).toBeHidden();
+    await expect(page.locator('#results li')).toHaveCount(0);
+    for (const id of ['#wallet-pill', '#signing', '#near', '#logout']) await expect(page.locator(id)).toBeHidden();
+    expect(await page.locator('main').innerText()).not.toMatch(/cancel|didn’t|not signed|failed|disconnect|lost/iu);
+  };
+  await quiet();
+  const signIn = page.getByRole('button', { name: 'Sign in with Google' });
+  await expect(signIn).toBeEnabled();
+  await expect(signIn).toBeFocused();
+  await shot(page, 'signout-window-2-signed-out');
+  // Nothing of the request lands later.
+  await page.waitForTimeout(1_000);
+  await expect(page.locator('#status')).toHaveText('Signed out.');
+  await quiet();
+  expect(await cspViolations(page)).toEqual([]);
+});
 
 test('the demo writes to the NEAR guestbook with zero NEAR: activate, approve the relayed delegate action, see the message', async ({ page, google }, testInfo) => {
   // A Google account of its own, so a NEAR account of its own: the stack's chain and guestbook are shared by every

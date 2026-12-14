@@ -1528,7 +1528,7 @@ actor only, its input can't even name a platform actor), and staff never confirm
 
 | Invariant | Where |
 |---|---|
-| **The issuer binds no D1 of the API's** (D434, replacing D251's read-write `APP_DB`): it reads apps only through the API Worker's read-only `IssuerRpc` entrypoint (service binding `API`), whose three methods (`appByKey`, `appById`, `scopeHasEmailApp`) prepare SELECTs only and answer an app's issuer view only (id, name, scope, active, email on, plan limits, its Google web client; no key, origin, setting, session or user data). A compromised issuer Worker can't write the API's tables, and can read only those answers; it takes no clock from the issuer (a key's grace runs on the API's time). Only the issuer binds `IssuerRpc`; inputs are strict (`bad_request`); a failed or malformed answer fails the request closed (`503 api_unavailable`, nothing minted or sent) | `apps/email-issuer/scripts/gen-wrangler.ts`, `apps/api/src/rpc/issuer.ts`, `apps/api/src/issuer-apps.ts`; `apps/email-issuer/scripts/test/api-read-only.test.ts`, `apps/api/scripts/test/issuer-rpc-source.test.ts`, `apps/api/test/rpc-issuer.test.ts`, `apps/admin/scripts/test/gen-wrangler.test.ts` (only the issuer binds IssuerRpc; only the API binds its D1) |
+| **The issuer binds no D1 of the API's** (D434, replacing D251's read-write `APP_DB`): it reads apps only through the API Worker's read-only `IssuerRpc` entrypoint (service binding `API`), whose three methods (`appByKey`, `appById`, `scopeHasEmailApp`) prepare SELECTs only and answer an app's issuer view only (id, name, scope, active, email on, plan limits, its Google web client, and whether a passkey sign-up's backup is on, from the `PASSKEYS` var, D1034; no key, origin, setting, session or user data; the entrypoint reads `this.env.DB` and the `PASSKEYS` var only, the switch from `src/passkey/switch.ts`, which imports no code). A compromised issuer Worker can't write the API's tables, and can read only those answers; it takes no clock from the issuer (a key's grace runs on the API's time). Only the issuer binds `IssuerRpc`; inputs are strict (`bad_request`); a failed or malformed answer fails the request closed (`503 api_unavailable`, nothing minted or sent) | `apps/email-issuer/scripts/gen-wrangler.ts`, `apps/api/src/rpc/issuer.ts`, `apps/api/src/issuer-apps.ts`; `apps/email-issuer/scripts/test/api-read-only.test.ts`, `apps/api/scripts/test/issuer-rpc-source.test.ts`, `apps/api/test/rpc-issuer.test.ts`, `apps/admin/scripts/test/gen-wrangler.test.ts` (only the issuer binds IssuerRpc; only the API binds its D1) |
 | The app gate's lookups (IssuerRpc, run in the API) follow the API gate's model (D233): a key in `app_keys` not revoked or still in its grace, an undeleted app, active only with no suspension bit; the legacy `apps.publishable_key` is never read (source check `apps/api/scripts/test/hot-db-reads.test.ts`, no allowlist) | `apps/api/src/issuer-apps.ts`, `src/apps.ts` (the client); `apps/api/test/rpc-issuer.test.ts`, `test/codes.test.ts` |
 | The app lookup is never cached: it decides every gate answer (unknown, revoked or deleted key; suspended app; email off). D983: google-match's gate may start the scope's `get_scope` beside it, only after the per-IP limit and the key's shape, and only for the scope id remembered from the last gate that passed for that key in this isolate (a key → scope id map, at most 1000 entries, forgotten on any refusal or failure); the early answer is used only when the lookup names that same scope id, an early read that had failed by the lookup's answer is read again (one failing later is the answer, so a failure is never slower than before), and a refused request answers at once, exactly as before (one dropped, read-only `get_scope` at most per key after its app changed). The not-yet-looked-up key chooses which remembered id is read: a stated amendment of D979's rule, acceptable because only ids that passed the gate earlier can be chosen | `src/handlers.ts` `emailApp`, `src/early-scope.ts`; `test/google-match.test.ts` ("D983") |
 | Only the issuer computes `sub` (`@hana-id/email` `emailSub` over `normalizeEmail().email`, `+tag` kept, D159); mail goes to that normalized address, byte for byte | `src/handlers.ts` `handleStart`, `handleVerify`, `handleGoogleMatch` |
@@ -1664,6 +1664,17 @@ until they expire (≤ 1 h); another tab's cached token likewise.
 | Every request is bound to the Home key: each call is signed over its method, path, query and body with a counter marked single use until the identity ends, so a seen token is useless without `hk`'s signature and a fresh counter | `homeGate` steps 8 and 10; `apps/api/test/home-identity.test.ts` |
 | `Origin === AUTH_ORIGIN` first; a refused origin gets no CORS headers | `homeGate`, `handleHomeConfig` |
 | `x-hana-home`, tokens, `sub` and path hashes reach no log line and no error body: a refusal is a fixed `{error, code}`, the request log has only the typed fields, and `log()` drops those field names at runtime | `apps/api/src/log.ts`; "secrets" tests in `apps/api/test/home-identity.test.ts` |
+| **A passkey (P5-c, D1032).** With `PASSKEYS` not exactly `on`, a passkey proof in `x-hana-home` is a malformed header and one in a derive's body is refused by the token check, exactly as before (byte for byte), and nothing is read from the chain. With it on, a Home identity may be the passkey's **ordinary** proof whose `aud` is exactly `hana-home`, whose nonce is the Home nonce, made on the request's own `Origin`, while `("passkey", "hana-home")` is on the exit list in force: an app's `passkey:<scope_id>` proof, a registering proof, a proof for another Home key and one made on another listed Journear address are never a Home identity. Form, `aud` and nonce are checked from the bytes before any chain read; the record is read (both providers) only after the Home key's signature | `homeGate` steps 4'–8' (`home/passkey.ts` `homeProofProblem`, `verifyHomePasskey`); `apps/api/test/home-passkey.test.ts` |
+| A Home derive with a passkey opens only the same passkey's wallet (the Home sign-in's `sub`), only where it already has one (`opened` or an active member; an unread `opened` refused, as the contract's `Nothing to open here`), only through `("passkey", "hana-home")`, with the session key's signature over the passkey CKD payload (which covers the proof) and a session-nonce proof with the relay's margin; nothing is relayed otherwise. A passkey's Home sign-in gets no more than an app's window would: one wallet per derive, the exit session's limits (one use, 20 minutes), and no route that asks for a removal | `home/login.ts`; `home-passkey.test.ts` "POST /v1/home/login with a passkey" |
+| Home's two relaying routes keep the passkey brakes: the address's block before a passkey identity is read from the chain (`passkeyBrake`), an open-relay slot for the address and one from the wallet's own pool (not an app's, so no other wallet fills it), a verifier mismatch keeping the address's slot for an hour and logged (`passkey_verifier_mismatch`; Home has no app to stop). A passkey derive always counts in the smaller daily share Home keeps for identities it doesn't know (D540's 20%), so passkey wallets, free to make, can't spend the day's derives other users' exports and rescues need. A passkey Home sign-in writes no directory row, gets no Support ID and keeps no name (`403 passkey_no_name`; the Tech Lead's decision, 2026-12-11; D972 choices 8 and 18). The wallet directory's rows for a passkey's wallet, with the passkey's `sub`, are the vault's wallet record's (D1047) | `homeGate`, `home/login.ts` `settledHomePasskeyRelay`, `countHomeDerive`, `home/profile.ts`; `home-passkey.test.ts` |
+| **A removed passkey gets nothing of its former wallet from Home** (security review of PR 349). Its record stays and its own path is still the wallet's, so before any Home route acts on a scope for a passkey (the scope's devices list, the name state for an app, the three stops, the fingerprint withdrawal, the derive) the chain is asked, on the first two RPC providers, which must agree, uncached, whether its removal there is in force: `409 sign_in_removed` if so, `503 near_unavailable` (the derive `502`) if the chain can't say; the withdrawal does nothing behind its usual answer. A waiting removal changes nothing, as on chain; one due by the Worker's clock counts as in force. The list that needs no scope shows a passkey nothing (no directory row) | `home/root.ts` `assertSignInKept`, `scopeRoot`, `overlayRoots`; `home-passkey.test.ts` "a passkey whose removal is in force" |
+
+Residual of the passkey route (P5-c, D1032): a passkey with a record and no wallet can sign in to Home (it then sees no
+wallet: the design's "This passkey has no wallets yet"); a removed passkey still signs in to Home (a removal is per
+scope, the gate has none) and is refused at each scope; the gate remembers a verified proof in its isolate for up to
+60 s (`home/passkey.ts`, never a refused one, never past the proof's end), so an emergency removal of a passkey address
+reaches a Home sign-in within about two minutes; and the removal of `("passkey", "hana-home")` from the exit list
+lingers up to 60 s in the cached `get_config`, as for Google.
 
 Residual: a retired shared or exit client's token, including the email Home audience after an emergency removal (D483, D494),
 keeps passing for up to 60 s (the per-isolate `get_config` cache), and a retired client can never be claimed by a scope. Workers Logs' invocation records, which carry headers, stay off on the API Worker
@@ -2129,8 +2140,10 @@ passkey: the design of its own piece" (D1005). **It gets its own security review
   active at that moment is marked active for good. The accepted cost is that the unlock floor's second wait no
   longer applies to such a backup. A link still waiting at that moment is not marked and waits as before; the
   mark gives its holder nothing a sign-in of its own would not.
-- **The sign-up backup is not built**, so a passkey wallet has no backup until its holder adds one; a passkey lost
-  before that still loses the wallet (the condition on real users' passkey wallets in `passkey-spec.md` stands).
+- **The sign-up backup is built in the contract, at the API and in the email issuer** (D1030, the next section; the
+  API's part behind `PASSKEYS`, D1034): until the sign-in window offers it (piece 6-4), a passkey wallet has no backup until its holder adds one with the
+  link wait; a passkey lost before that still loses the wallet (the condition on real users' passkey wallets in
+  `passkey-spec.md` stands).
 
 **Where a reviewer should attack first:** (1) `removal_at` and every reader of it: a path where two readers of the
 same block disagree; (2) `verify_account_proof` and the five methods that reach it: a proof accepted for an action, scope or
@@ -2140,18 +2153,193 @@ any sequence that leaves a wallet with no sign-in, or that voids a removal an at
 who gains the power to unlink, and whether a waiting member can; (6) `open_session`'s order (settle, record, the
 refusal) for a removed root through the exit client; (7) `migrate`'s v6 struct copy and the chain from v5.
 
+### The backup chosen at sign-up in the contract (D1030; built, not deployed)
+
+A passkey's combined login may carry a backup's token (Google or email) as `link_jwt`; `signup_link` makes it a
+member of the passkey's new account **active at once**, where a link made later waits `change_delay_ms` (24 hours in
+production). That is the one place a passkey wallet gains a sign-in with no wait, so the rule that matters is that it
+can't be used outside the sign-up. How the contract holds it there (`links.rs` `signup_link`, `sessions.rs`
+`open_session`), each with a unit test in `src/tests/email/passkeys/signup.rs`:
+
+- **Only while the wallet is being made by this call.** The passkey's identity must have no wallet mark, no link
+  record and no account record in the scope (an emptied account still counts; records are never deleted), and the
+  call is the combined login, which derives in the same receipt and so writes the mark. A passkey whose wallet was
+  ever opened in the scope, or that is in any account there, is refused (`A sign-up backup needs a new wallet`): a
+  later backup is `link_identity`'s, with its wait. A seeded random walk over sign-ups, bare sessions, sign-ins,
+  later links and unlinks checks that a member is active in the call that added it only in a call that found the
+  passkey new and left its wallet opened.
+- **Bound to this sign-up.** The token's nonce is `signup_backup` over this deployment, this scope, the SHA-256 of
+  this session's nonce preimage (so this session key, expiry, key index, uses and salt) and the passkey's identity
+  key: a token made for another session, passkey, scope or deployment, or for any other purpose, is refused (`Link
+  token nonce doesn't match`). The session key signs `"hana-id-ckd-passkey-v1:" ‖ sha256(proof) ‖ 0x01 ‖
+  sha256(link_jwt) ‖ pk1 ‖ ":" ‖ pk2`, so whoever sees the sign-up (pending, or failed in public) can't add a
+  backup of their own, swap one, or strip the user's: each fails `Invalid session signature` and the whole receipt
+  reverts. A mode can't be sent with it (`A sign-up backup takes no link_immediate`).
+- **Replay.** The same call fails `Session key already in use`; once the session has ended its nonce names an expiry
+  in the past; any new sign-up of the passkey finds its wallet.
+- **The backup itself:** a token, never a passkey proof; of a client of the scope through the registry, never the
+  exit list (and an exit session, Passport Home's, carries no link at all); no wallet of its own and in no account,
+  as a member or as a root (`Sign-in method already has a wallet`, `Sign-in method is already linked`). Pausing
+  stops it with every sign-in. Links wait for the owner's acceptance of pre-v3 wallets, as every link does.
+- **What "at once" gives up, as `passkey-spec.md` weighed it** (D966 decision 6): the backup holder's waiting day.
+  Someone who read a victim's mailbox once can attach that email to a fresh passkey wallet of their own with no
+  wait; what remains is the member's notice before the wallet opens at every sign-in with that email (D961, not yet
+  wired for a passkey root's member: `passkey-spec.md` 6.4, `memberWords`), the notice mail (the email issuer sends
+  it to the address when it mints a `signup_backup` token, D1034), and the member's own unlink.
+- **Google tokens too, active at once** (PR 347's security review, low). An immediate `auto_link` takes only a
+  self-issued (email) token; `signup_link` takes any issuer the scope lists, Google included, with no 24-hour wait:
+  that is what D1028 row 1 decided ("a backup that is active at once without a third prompt"). The consequence:
+  someone who obtains a victim's Google token carrying a nonce they chose (a compromised partner page, or a client
+  shared with another app) can make that Google account an active backup of their own passkey wallet, but only if the
+  victim's Google account has no wallet and is in no account in that scope. The same trust model as an immediate
+  `auto_link`, now covering Google; the victim's own wallet, anywhere, is never reached.
+- **A link freeze doesn't stop sign-up backups** (the same review, info). The member is written `active: true`
+  (`links.rs` `signup_link`), so the unlock floor an owner's pause and unpause sets for new links
+  (`changes_unlock_floor_ms`) is not applied, as for an immediate `auto_link`. It can't matter: the passkey has no
+  wallet yet, so there is no existing wallet whose freeze to honour.
+- **Removal and the root's power afterwards are unchanged:** a sign-up backup is active, so it can ask for the
+  passkey's removal at once, and that removal still waits its own 7 days; once in force the backup holds the root's
+  power (`acting_root`) and, as the last sign-in, can't leave. The passkey can unlink its sign-up backup like any
+  member, and then gets no new one at once.
+- **Who pays:** a passkey's direct caller is charged the account and the member's record with the rest; sponsors
+  nothing.
+
+**At the API** (`POST /v1/login`, `apps/api/src/login.ts` `precheckSignupLink`, `link-precheck.ts`
+`precheckSignupBackup`; D1034; behind `PASSKEYS`, so off in every env). The API only refuses early; the contract
+decides. Each with a test in `apps/api/test/passkey-signup-backup.test.ts`:
+
+- **Only a passkey sign-up carries a backup, and only with the switch on.** With `PASSKEYS` off (and on Passport
+  Home's route) a passkey login with `linkJwt` answers byte for byte as before the change (`passkey-login.test.ts`
+  "byte for byte", run against the old code too). A Google or email login keeps its link rules (an email token only).
+- **Refused before anything is relayed:** `linkImmediate` with a backup (any value); a `linkJwt` that is no token (a
+  passkey proof included); a token that is not genuine, not of a client of the app's scope, an email token for an
+  app without email, or a Google token whose kid is not active on chain; the export window; a session signature
+  that doesn't cover the token's hash (a backup added, swapped or stripped); links not open; a passkey that has a
+  wallet, is in an account or roots one; a nonce other than this session's and this passkey's `signup_backup`
+  nonce; a backup with a wallet, in an account as a member (waiting or active) or as a root; a chain that can't be
+  read.
+- **Relayed as the contract takes it:** `link_jwt` alone, never `link_immediate` (the contract refuses any value of
+  it with a passkey proof). A contract refusal after the API passed it is answered with its link reason and is never
+  a passkey verifier mismatch, so a race over a backup can't stop an app or block an address. The panic cache's key
+  includes the token's hash, so one backup's refusal is never another's answer.
+
+**At the email issuer** (`signup_backup`, D1034; `apps/email-issuer/test/signup-backup.test.ts`): the nonce is
+computed from typed fields (the sign-up's session and the passkey's identity key, both shape-checked, no field a nonce
+could be passed in), so a code for this purpose yields a token that serves that one sign-up's backup and no session or
+other link route (its domain is no other nonce's). Its code mail has its own words (D199), and the address is told at
+minting, only that address, whether or not the sign-up then lands. **The gate** (the review of the issuer part): the
+purpose is taken only for an app whose `IssuerRpc` view says `signupBackupOn` (the API's `PASSKEYS` on and the app
+naming `passkey`, `apps/api/src/issuer-apps.ts`), checked at `start` and again at `verify`, so a switch turned off
+or an app's passkey removed in between mints nothing and mails no notice; a missing field (an older API) is off.
+**Accepted risk (D1030, the review of PR 352):**
+login CSRF, someone getting a victim to prove their email or Google account for a nonce the attacker chose; the
+sign-in window must show the backup's email or Google account to the person before the backup is sent (piece 6-4).
+
+**Where a reviewer should attack first:** (1) `signup_link`'s first assertion and the claim that the combined login
+always derives in the same receipt (a path that opens the session and keeps the link but doesn't derive); (2) the
+order in `open_session` (settle, the removal checks, then the link) for a passkey that is somehow in an account; (3)
+the nonce preimage against the TypeScript builder and the vectors; (4) a backup identity in an unusual state (a
+former root with an empty account, a member that left, an identity with a bare session on its own path, which D136
+already refuses to derive once it is a member).
+
+### Removing a passkey at the API and the email issuer (D1021; built, unreachable in every env)
+
+The contract decides everything about a removal (the section above). What the API and the issuer add, and what they
+do not:
+
+- **Off until the contract can do it.** The four routes (`api.md` "Removing a passkey") exist only with `PASSKEYS`
+  on and a contract of layout v7. On v5 or v6, or with the switch off, they are unknown paths: nothing is read past
+  the cached `get_config`, nothing relayed, no mail. The issuer refuses the two removal actions as it refuses an
+  unknown action, and its notice route is an unknown path. Tests hold each of these to the exact answer of an
+  unknown path.
+- **The API is a relay with a stricter door, never an authority.** It verifies the proof as the contract will, reads
+  the chain and refuses what the contract would refuse, so the relayer does not pay for it. A proof it accepted and
+  the contract refused is counted as every passkey mismatch is. It adds nothing the contract would not allow, and a
+  direct caller of the contract is bound by the contract alone.
+- **Home may cancel, and a backup may ask from Home (the Tech Lead's decision of 2026-12-11, D1042; before it, "Home
+  may cancel, not ask").** Home's cancel takes only the passkey's ordinary proof for `passkey:<scope_id>`. Home's
+  request (`POST /v1/home/link/retire`) takes only a fresh ID token of the very Google or email identity Home is
+  signed in with, over the `retire-root` nonce: never a passkey proof (a passkey Home sign-in is `403 backup_only`),
+  an email proof only when the email issuer's Home route minted it (D1046: its signed `jti` is `home-retire.` and 22
+  base64url characters, a form no other issuer route mints; anything else is `403 not_home_proof` before any relay,
+  so an email proof made in an app's window, behind that app's key, origin and stop, can never skip that gate here),
+  never another account's token (`403 home_account_mismatch`), and a Google token only for a shared Google client.
+  Home uses no app key for it (D902). A `hana-home` proof is refused for both actions. Everything after the proof is
+  the app route's own code, so Home's route allows nothing the app's route does not: the contract's rules, the
+  wallet's 3 an hour and 6 a day (one count for both routes), one relay per proof, the notice mails. The ledger
+  records it under its own kind, `home_link_retire`, never as a cancel. What it gives a
+  thief is what an app's window already gave: someone who holds a backup sign-in can ask, the owner is told, the
+  wait runs, and the passkey can keep itself. These are promises of Journear's API and pages, not of the contract
+  (which can't tell which page made a proof).
+- **Home's page never shows a removal on the API's word.** "Remove this passkey" (`home-passkey-remove.ts`) asks
+  first, opens Google's window in the click, checks Google's answer itself (the client, the nonce it built, the same
+  `sub` as Home's sign-in) before sending anything, sends one request, and then reads the wallet's ways to sign in
+  again on both NEAR providers: "Removal started" only when both show this sign-in's own removal waiting; anything it
+  can't confirm is "We couldn’t check the removal". The token is held only until the request is sent; the relay keys
+  and the salt are zeroed; nothing goes to storage, a URL or a log.
+- **The code mail can't say otherwise.** The issuer computes the token's nonce from the declared action and picks
+  the mail's first line from the same value. A page that declares a cancel and wants a removal gets a token the
+  contract refuses; a mail that reads as a removal carries a code that can only remove.
+- **Who is told, exactly.** After a relayed request, every other active **email** sign-in of the wallet gets one
+  mail. A **Google** sign-in and the **passkey** itself have no address at Journear and are told only at their next
+  sign-in and in Passport Home. An email sign-in that has not signed in since the issuer's migration 0006 has no row
+  in the identity-key index and gets no mail (logged). A request sent **straight to the contract with a Google
+  token** tells nobody (`mainnet-readiness.md` 4.30).
+- **The notice is decided by the chain, not by the caller.** The API sends the issuer a scope and the passkey's
+  `sub` only. The issuer reads the account from two RPC providers, which must agree, takes the members and the asker
+  from that read, and finds each address in its own database. The API never holds an address. The notice route
+  answers no request from outside (a client address or an `Origin` makes it an unknown path); if it were reached, it
+  could only send the true notice of a real waiting removal, once.
+- **The mail names nobody.** No address of another sign-in, no `sub`, no identity key, no app. One link: Passport
+  Home on the auth origin.
+- **Limits.** A wallet's removal requests: 3 an hour, 6 a day, on top of the link-change windows. Each request costs
+  at most one mail per email sign-in (two when an email sign-in asked: one when its code is issued, one when the
+  request is on chain), from the mailbox owners' own budget pool.
+- **A cancel can't be held shut by someone else** (review of PR 332, finding 6). A cancel counts in no window that
+  requests, unlinks or other wallets fill: it is counted per waiting removal, epoch and sign-in that cancels (5 a day,
+  D1022), which only that sign-in's own good cancels of that very removal reach. Per sign-in, because a cancel the
+  API accepts can still be refused by the contract with the removal left waiting (the API tolerates 60 s of clock
+  skew past a token's `exp`, the contract none): whoever holds one sign-in uses up only their own five, never the
+  passkey's or another backup's. It is not counted per
+  wallet: a wallet-wide number could be used up by whoever sends removals straight to the contract and bursts good
+  cancels through the API each time, leaving the owner's next cancel refused. A refused hit is never counted. The app's
+  staff stop of passkey relays does not apply to it, and its open-relay slot comes from the wallet's own pool, not
+  the app's. What is left is the caller's own: the address's link-change window, and for a passkey proof the
+  address's block after refused proofs and the address's open-relay slots, which protect the relayer and which a
+  backup's token or another network is not held by. `api.md` has the full table.
+- **A notice at issue never silences the real one** (review of PR 332, finding 2). Notices are told apart by the
+  request's own time on chain, not by the epoch: a code asked for and left unused sends its notice, and the removal
+  made later at the same epoch sends another.
+- **Known gaps of the notices, all recorded as mainnet blockers** (`mainnet-readiness.md` 4.30 to 4.33): a removal
+  sent straight to the contract is seen by nobody (no chain watcher); a notice is tried once; Google sign-ins, the
+  passkey itself and email sign-ins not seen since migration 0006 get no mail; and the mail's button opens Passport
+  Home, where a reader who has only the email sign-in can't cancel (Home's cancel takes the passkey's proof only).
+- **A cut-off session's key is not reused.** `unknown_session` with `sessionKeyInUse: true` tells the device to make
+  a new session key (`api.md`).
+- **Staff read, never write.** `admin <env> passkey:removal:show` makes view calls only; the playbook
+  `passkey-removal-disputed` tells staff never to promise an undo.
+- **Not logged, not returned:** a token, a proof, a `sub`, an identity key, a path, an address. Tests search every
+  log line of the flows for them.
+- **Address impact: none.** No path or key derivation is read or changed.
+
 ### Passkey proofs at the API (D972; `POST /v1/login`, `apps/api/src/passkey/`, migration 0039; on sandbox-dev since 2026-12-08, switched off)
 
 The API checks a passkey proof before it relays it, so the relayer does not pay for a proof the contract would
 refuse. **Only the contract's check counts** (not built yet: `passkey-spec.md` pieces 2 and 3; *2026-12-09: piece
 2, the verifier, is built and called by nothing, the section above; piece 3 makes it the check*); the API's protects the
 relayer's NEAR, the MPC's work and the contract's storage, never a wallet. The whole path is behind the Worker's
-`PASSKEYS` var, which nothing sets.
+`PASSKEYS` var, which only the manifest's `passkey` block sets (passkey-spec.md piece 6, P5-a), and no manifest has one.
 
 | Invariant | Enforced by |
 |---|---|
-| With `PASSKEYS` not exactly `"on"`, a passkey proof is refused before it is read; no generated config sets the var | `verifyPasskeyLogin`; "the switch" tests; `gen-wrangler.test.ts` "never writes PASSKEYS" |
-| A passkey proof is taken at `POST /v1/login` only; `POST /v1/sessions` and every other route still refuse it | `toCreateSession`'s `passkey` option, set by `toLogin` alone; "POST /v1/sessions never takes a passkey proof" |
+| With `PASSKEYS` not exactly `"on"`, a passkey proof is refused before it is read; `gen-wrangler` sets the var only from a manifest's `passkey` block (testnet only, its passkey domain the auth origin's exact host), and no checked-in manifest has one | `verifyPasskeyLogin`; "the switch" tests; `gen-wrangler.test.ts` "writes PASSKEYS = "on" only from the manifest's `passkey` block"; `packages/env/src/passkey.test.ts` |
+| `GET /v1/app` lists `passkey` only with `PASSKEYS` on, the app's `login_methods` naming it and the scope's own `passkey:<scope_id>` client in force, beside Google; otherwise its answer is the one without passkeys, field for field (P5-a) | `handlers.ts` `handleAppConfig`; `test/passkey-app-config.test.ts` |
+| With `PASSKEYS` on, a passkey proof at `POST /v1/login` is taken only for an app whose own `login_methods` names `passkey` (`403 login_method_disabled`, D1 down `503 config_unavailable`), checked before the app's stop, the address block and any chain read: the scope's passkey client in force (another app's in a shared scope, or staff's) never signs users in to an app that did not choose passkeys, nor charges first-time sign-ups to its limits. Removing a passkey is not gated on it (as removing email is not) (P5-a) | `login.ts`; `passkey-login.test.ts` "the app's own login_methods"; `retire.test.ts` "is not gated on the app naming passkey" |
+| No page on an SDK of 0.7.0 or earlier (which refuses one) is sent a message naming a passkey: the vault offers the window a passkey only for an SDK of 0.8.0 or later with the env's switch on (piece 6-1, the next section), and reports a wallet's members as Google or email only; a passkey asked for by name (`hana_login`, piece 6-3) is refused `login_method_unavailable` unless every lock is open, and `hana_linkAccount` never takes one; `hana.account()`'s `passkeyRemoval` key goes only to 0.8.0 or later (an older SDK refuses an answer with an extra key) | `TOKEN_LOGIN_METHODS` in core's request checks, `passkeyOffered`, `readAccount`; `packages/web/test/vault/passkey-method.test.ts`, `passkey-signin.test.ts` "the gate" and "hana.login({method: \"passkey\"})"; `packages/core/test/passkey-login-method.test.ts`; the e2e `passkey-old-sdk.spec.ts` (a page naming 0.7.0 on an app and stack with passkeys on) |
+| A passkey proof is taken at `POST /v1/login`, at the removal routes (`retire.ts`), as the acting side at the three link routes (below), and at Passport Home's gate and derive (`hana-home` only, P5-c, D1032); `POST /v1/sessions` and every other route still refuse it | `toCreateSession`'s `passkey` option, set by `toLogin` alone; "POST /v1/sessions never takes a passkey proof" |
+| **The link routes with a passkey** (piece 6, P5-b; contract v7, D1013): `/v1/link`'s `accountJwt` and `/v1/link/cancel`'s and `/unlink`'s `jwt` may be the passkey's **ordinary** proof for `passkey:<the app's scope>`, carrying the same nonce's 32 bytes a token would; `newJwt` is always a token. Only with `PASSKEYS` on **and** a v7 contract (`get_config` lists `retire_delay_ms`); otherwise the body is refused with the words from before passkeys, and with the switch off nothing more is read. Before any relay: a registering proof (`422 registering_proof`), a `hana-home` or another scope's proof (`403 scope_mismatch`), a broken signature (`401`), an unknown passkey (`409 passkey_not_set_up`), a nonce for another action, epoch or salt (`422 link_mismatch`), and a passkey whose removal is in force (`409 sign_in_removed`, retire.rs `assert_not_removed`) are refused. An **add** is gated like a sign-in: the app's `login_methods` must name `passkey` (as an email token needs `email` there), the app's stop applies, and the open-relay slot is the app's. A **cancel or unlink** is not (as email's removal and `retire.ts` are not): a hostile link can be cancelled and a hostile backup removed after a partner turns passkeys off or staff stop them, and its slot comes from the wallet's own pool, which other wallets' relays can't fill. Every route: the address's block after refused proofs, its open-relay slots, and a contract refusal of the proof settled as a sign-in's (mismatch event, block, the app's automatic stop) | `links.ts`, `passkey/relay.ts`; `test/passkey-links.test.ts` (every refusal asserts nothing was sent; "off" asserts the byte-identical answers and no reads) |
+| `/v1/link/unlink` judges who holds the root's power as the contract does (security review of PR 348): once a passkey root's removal is in force, the oldest active member (`acting_root`: lowest `effectiveAtMs`, lower identity key on a tie), so the owner's remaining backup can remove a hostile one; an unlink that would leave no other active member is refused before a relay (`422 last_sign_in`, `after_member_left`), so it is never paid for. Before v7, or with no removal in force, the root alone, as before | `links.ts` `actingRoot`, `precheckChange`; `test/passkey-links.test.ts` "unlink under a passkey removal in force" (ties, a waiting member, a removal only waiting) |
+| A passkey login carries a `linkJwt` only as the backup chosen at sign-up, only with `PASSKEYS` on, never with `linkImmediate`, and only for a passkey with no wallet, link or account in the scope and a backup with none either, under the `signup_backup` nonce of this session and passkey; with the switch off the answers are those from before, byte for byte (D1030, D1034; "The backup chosen at sign-up in the contract", "At the API") | `toLogin`'s `signupBackups`, `precheckSignupBackup`; `passkey-signup-backup.test.ts`; `passkey-login.test.ts` "byte for byte" |
 | Nothing is relayed unless the proof verifies with the core verifier (the one the shared vectors hold equal to the contract's), for the audience `passkey:<the app's scope>` and the nonce of this very session | `verifyPasskeyProofFor`; one test per refusal, each asserting no transaction was sent |
 | The verifier's three inputs each come from their one source: the passkey domains and addresses from the chain (`get_passkey_config`, ≤ 60 s old, dropped after a mismatch), an ordinary proof's record from the chain on two RPC providers that must agree, the time from the Worker's clock with a 60 s margin on both sides | `passkey/chain.ts`, `PASSKEY_RELAY_MARGIN_MS`; the disagreement and margin tests |
 | The session key signed the passkey CKD payload, which covers the proof's exact text: a session key opens a session only with the one proof its vault chose | `passkeyCkdPayload` in `login()`; "the plain CKD payload is refused 401" |
@@ -2163,7 +2351,7 @@ relayer's NEAR, the MPC's work and the contract's storage, never a wallet. The w
 | Requests sent side by side cannot outrun those counts: every passkey relay takes a slot per address (3) and per app (20) before it is sent; a mismatch keeps the address's for an hour and never the app's. A slot is a lease of 180 s from the reserve, longer than its relay can be waited for (a 150 s deadline passed to the relayer, plus 5 s), and settled on every path (a throw; a caller who hangs up: the settle runs in a chain held by `waitUntil`, about 30 s), so abandoned requests hold an address's or an app's slots for 180 s at most and never more than 3 and 20 are open | `reservePasskeyRelay`, `settledPasskeyRelay`, `RateLimiter.lease`, `relay`'s `notAfterMs`; "an open-relay slot is a lease" tests, `relayer.test.ts` "a relay with an overall deadline"; "six at once from one address" |
 | A stopped app and a blocked address are refused before anything is read from the chain | `passkeyStopped`, `passkeyIpBlocked` ahead of `verifyPasskeyLogin`; "refused before the chain is read" |
 | A new session's end is at least 60 s from now and at most 24 h less 60 s, **for every sign-in method** at `POST /v1/sessions`, `POST /v1/login` and `POST /v1/home/login` (D973; first built for passkeys only), and a waiting passkey address counts 60 s after its time: nothing the contract would refuse on the block's time is relayed | `toCreateSession`'s `SESSION_EDGE_MARGIN_MS`, `PASSKEY_ORIGIN_MARGIN_MS`; `session-expiry-margins.test.ts`, the email, Home and passkey edge tests |
-| Nothing of a proof is logged, stored or sent back: not its text, the key, the `sub`, the fingerprint or the credential id. What a passkey sign-in stores: its `passkey_seen` row (a hash); the usage event every login writes (the keyed user id, as for tokens); for a key export the `key_exported` row (an internal id); events hold the app, the public transaction hash and counts. **No wallet directory row** (`end_users`, `end_user_identities`, which keep a `sub` in clear) and so no Support ID, until the directory's passkey part is built | "nothing of a proof reaches the logs or an answer"; migration 0039's CHECK on `key_hash` |
+| Nothing of a proof is logged, stored or sent back: not its text, the key, the `sub`, the fingerprint or the credential id. What a passkey sign-in stores: its `passkey_seen` row (a hash); the usage event every login writes (the keyed user id, as for tokens); for a key export the `key_exported` row (an internal id); events hold the app, the public transaction hash and counts. **No wallet directory row from the login itself** (`end_users`, `end_user_identities`, which keep a `sub` in clear) and so no Support ID. The directory does hold the wallet's user, its wallets and the passkey as its root row, `sub` in clear (the Tech Lead's decisions, D1047): from the vault's wallet record after any sign-in on the path, the passkey's own included, and from a backup's sign-in | "nothing of a proof reaches the logs or an answer"; migration 0039's CHECK on `key_hash` |
 | The limiters fail closed: D1 or a limiter that cannot be reached refuses the request, nothing is relayed | `503 config_unavailable` / `rate_limiter_unavailable` in `login()` |
 
 Known limits, all open while the switch is off:
@@ -2258,6 +2446,241 @@ Known limits, all open while the switch is off:
   request's first check then measured 0 to 2 ms). A run on a deployed free-plan Worker is still the confirmation
   (`passkey-spec.md` "To confirm" 25).
 
+### Passkey sign-in in the vault (passkey-spec.md piece 6, PR 6-1; `packages/web/src/vault/passkey.ts`, `login.ts`; built, unreachable in every env)
+
+The vault's own check of a passkey's answer before it sends anything (`architecture.md` "The vault's passkey sign-in").
+The contract's check is still the one that counts; the vault's keeps a proof that would open the wrong wallet, or a
+removed passkey's, from being sent at all, and makes the wallet's key the MPC's answer for a path the vault worked out.
+
+| Invariant | Enforced by |
+|---|---|
+| Unreachable unless every lock is open: the env's build has `HanaEnv.passkey` (`rpId` the auth origin's exact host), the app's `GET /v1/app` lists `passkey`, the page's SDK is 0.8.0 or later, no method or `passkey` was asked for by name (`login({method: 'passkey'})` with a lock shut is refused `login_method_unavailable`). Otherwise auth-params are today's and a relayed `{passkey}` is refused `token_invalid`; the `passkey` stage, a passkey wallet's saved session and its `hana.account()` reach only such an SDK (an older page leaves the record alone) | `passkeyOffered`, `readRelay`, `recordHeldBack`, `readAccount`; `passkey-signin.test.ts` "the gate" (SDKs 0.0.0, 0.5.2, 0.7.0; the switch off; the app not listing it) |
+| No claim is taken from the window: the vault builds the proof from its own audience `passkey:<scope_id>`, the end time it sent and the session nonce, from the answer's parts only. A challenge built from anything else fails | `checkPasskeyAnswer`; "a proof for another session, another audience or an end time the vault did not send" |
+| Every chain read the decision rests on is made on both NEAR providers and must agree: the passkey domains, the scope's passkey client, the record (every candidate), the RSA list, the identity. One provider (or one down) refuses every passkey; the manifest refuses the switch without `rpcFallback` | `both()`, `readPasskeySettings`; the disagreement, provider-down and one-provider tests; `packages/env/src/passkey.test.ts` |
+| Exactly one record, filed under its own key, is the proof's: two ES256 candidates with records, or a record whose key is not its place's, is a doubt; RSA entries that don't verify are skipped (anyone may add one), at most 20 read. The verifier is given only that record, only under its place | `findRecord`; "a record filed under another key's id", "skips other keys listed under the same id", "reads at most 20" |
+| The proof is the core verifier's (the shared vectors hold it equal to the contract's), on the server-corrected clock, and must name this env's passkey domain and auth origin's exact address, even where the chain lists another | `verifyPasskeyProofFor`; "a statement from another web address, even one the chain lists"; "without user verification" |
+| The wallet opened is the passkey identity's own (`{scope}#passkey#{sub}#0`, `sub` from the verified key): the identity must be `own` with no root on both providers; a removal in force sends nothing; a waiting one is shown before the wallet opens. The key is decrypted under the pairing check for that path only (no moved path) | `checkPasskeyAnswer`, `passkeyLogin`; "a passkey identity that the chain calls a member", the removal tests, "a key for another path fails its check" |
+| Always the combined `POST /v1/login`, never `/v1/sessions`; the counter-1 signature covers the proof's exact text (`passkeyCkdPayload`) | `LoginChain`'s `passkeyProof`, `runSplit`'s refusal; "the split flow is never used", the signature check in the first sign-in test |
+| The vault's frame can't ask for a passkey: `Permissions-Policy: publickey-credentials-get=(), publickey-credentials-create=()` on it and on every page but `/login`, `/home`, `/export` (`(self)`) and `/login/email` (`get=(self)`, `create=()`: 6-4's backup proof, never a new passkey); no vault code calls WebAuthn, and no bundle calls a Signal API | `pageHeaders`, `AUTH_PAGE_HEADERS`; `vault-page.test.ts`, `pages-host.test.ts`; `build.test.ts`, `pages.test.ts` |
+| Nothing of an answer or a proof is logged, stored or sent to the page: a `passkey_check` carries a kind, a date or a refusal code only. The decoded byte parts (a registering answer's key included) and the claims' nonce are zeroed once each answer is checked, and the parts already decoded when a later one fails to decode; the session nonce when the loop ends | `passkey.ts` `decodeAnswer`, `checkPasskeyAnswer`'s `finally`, `passkeyLogin`; "the partner page hears nothing about a passkey but the progress stage" |
+| A waiting removal is checked again after `keep`: one in force, or within a minute of it (`PASSKEY_REMOVAL_MARGIN_MS`), sends nothing and is told to the window as removed, so the relayer never pays for a sign-in the contract would refuse | `passkeyLogin`; "waiting, but it took force … while the notice was read" |
+| A passkey wallet's `hana.account()` (its members and `passkeyRemoval`, piece 6-3) is read on both providers and must agree; a disagreement or one provider down is `api_unavailable`, never one provider's answer, so a lying provider can't hide or invent a removal | `readPasskeyAccount`, `passkeyRemovalOf`; `passkey-signin.test.ts` "hana.account()'s passkeyRemoval" |
+| An RSA answer reads the list's records one at a time on both providers and stops at the first that verifies: a list padded by others costs reads only up to the real key's place | `findRecord`; "skips other keys listed under the same id" (its read count) |
+
+Known limits, all open while the switch is off:
+
+- **A registering answer for a passkey that already has its wallet opens that wallet** (the contract does the same:
+  `record_passkey` leaves an existing record alone; it is the same key, so the same `sub` and wallet). The design's
+  "checks the sub has no wallet" is not a refusal here: a sign-up retried after its first try landed must open it.
+- **`not_ready` can't tell a sign-up that never landed from a forged challenge or a lying pair of providers**: each
+  ends with no record found, nothing sent, and the window's retry.
+- **An RSA passkey listed after 20 other entries under its id** reads as `not_ready` (`passkey-spec.md` "To confirm"
+  18); entries are never removed, so a determined writer can push one id's real key out of reach.
+- **Strings can't be zeroed.** The answer's base64 text, the relay's decrypted payload and the proof's text stay in
+  the vault's memory until garbage collection. None is a long-term secret: an answer and a proof are single-session
+  public signatures, bound to this session's key and nonce, and expire within 10 minutes.
+
+### Passkey sign-in in the sign-in window (passkey-spec.md piece 6, PR 6-2, D1035; `packages/web/src/auth/passkey-page.ts`, `passkey-device.ts`, `passkey-store.ts`; built, unreachable in every env)
+
+The window's part of a passkey sign-in (`architecture.md` "The sign-in window's passkey step"). The vault's and the
+contract's checks are the ones that count; the window's job is to ask the device only for a challenge it built
+itself, on the right domain, and to keep the relay's keys to itself.
+
+| Invariant | Enforced by |
+|---|---|
+| Two locks: the button exists only when the vault's checked auth-params offer `passkey` (with its end time and a follow-up key) **and** this build's `HanaEnv.passkey.rpId` is exactly the auth origin's host; never in export mode or a link task. Otherwise `/login` is today's page message for message: no follow-up key kept, no API call | `login-page.ts` `passkeyOn`, `passkeyBuild`; `passkey-page.test.ts` "two locks" (no domain, another host, no offer, a preselected Google) |
+| The device signs only challenges the window built: the ordinary one from `passkey:<scope>`, the vault's `passkeyExpiresAtMs` and the session nonce the window recomputed from the same checked parameters; the registering one also names the id and key read at creation in this window (or saved here by it). Nothing in a message, URL or server answer is ever signed | `passkey-device.ts` `signInChallenge`, `registeringChallengeFor`; `passkey-device.test.ts` (equal to core's builders, any change of the session changes it), `passkey-page.test.ts` (the client data's challenge), `apps/e2e/tests/passkey-window.spec.ts` (the vault's own `checkPasskeyAnswer` passes a real Chromium sign-up and sign-in) |
+| `rp.id` is the env's passkey domain; `userVerification: "required"`, `residentKey: "required"`, `attestation: "none"`, ES256 then RS256; a random 32-byte user handle; the name W26 has the product and the time only | `createOptions`, `getOptions`; pinned in `passkey-device.test.ts`, `passkey-page.test.ts` |
+| Every device call starts from a click in the window (the chooser's own click for the first sheet), and the window is the only page that asks: the vault's frame has `publickey-credentials-*=()`; every other auth page but `/login`, `/home`, `/export` too, except that `/login/email` may ask (`get=(self)`, `create=()`) for a backup's proof (6-4) | `startPasskeyStep` (calls WebAuthn before drawing); 6-1's `Permissions-Policy` tests |
+| The answer goes to the vault only through the login relay, encrypted under the relay key, as the Google token does; the login entry is taken (single use) at the first answer; the relay key and the follow-up key then live in this page's memory only and are zeroed when the step ends, leaves or hands over (stored again only for `/login/email`'s follow-up mode, with the notice read here) | `passkey-page.ts` `send`, `dropKeys`, `handOver`; `passkey-page.test.ts` "sign in", "handed to the email step's follow-up mode" |
+| `/login` reaches the API (the login relay) only in a build with a passkey domain: its CSP's `connect-src` lists the API with `PASSKEYS=on` (the manifest's `passkey` block sets it) and nothing otherwise | `apps/api/src/pages/host.ts`, `packages/web/src/auth/pages.ts`, `scripts/pages-wrangler.ts`; `pages-host.test.ts`, `pages.test.ts`, `pages-wrangler.test.ts` |
+| `localStorage` (`hana.passkeys`) keeps public values only, `{id, alg, key}`, at most 20, newest first, each checked on read; it feeds `excludeCredentials` (a device refuses a second passkey here) and the "not ready yet" Continue. Losing it costs only those | `passkey-store.ts`; `passkey-device.test.ts` "the saved passkeys" |
+| No refusal is shown with detail: a device error's name (never its message) becomes a `webauthn_*` code, and a `passkey_check` carries a code; the window shows either only on its support line, "Error code (for support): …" (D853's form), never in its own words. No Signal API call anywhere | `deviceErrorCode`, `reportCode`; `passkey-page.test.ts` (the SecurityError and W22 screens); `pages.test.ts` (no Signal API in any bundle) |
+| Every sheet has a WebAuthn `timeout`: the time left before the proof's end time (`passkeyExpiresAtMs`) less 30 s, held to 30 s … 300 s; once that time is gone the window stops ("Sign-in stopped", `passkey_expired`) instead of asking for a proof the vault would refuse. The step reads the vault's notices for at most 10 minutes from the login entry's time, as the email step does | `promptTimeout`, `sheetTimeout`, `PASSKEY_FOLLOW_LIMIT_MS`; `passkey-device.test.ts` "how long a sheet may wait", `passkey-page.test.ts` "time" |
+| Nothing of an answer is logged or kept: the user handle is zeroed after `create()`; the challenge nonce inside the builder | `passkey-device.ts`, `passkey-page.ts` |
+| "Use another way" after a check (D1035 item 8) is a fresh sign-in by Google or email: the vault takes `{choice: 'other'}` only as the answer to a `not_ready` `passkey_check`, where the window offers it (after a removal in force or waiting, in the login's first slot and after a member's notice it is `token_invalid`), drops every part of the passkey attempt (answers, proof, identity, removal read, the passkey nonce, the attempt's follow-up channel) and checks the leg's token as a first answer against the login's own session nonce; a passkey answer on the leg is refused | `vault/login.ts` `PasskeyOther`, `passkeySwitched`, `readRelay`; `passkey-signin.test.ts` "Use another way after a check", `linking.test.ts` (a member's notice) |
+| Only the window can send `other` or fill the leg: the answer slot is named by the login's follow-up key and its value sealed under the relay key with the slot's AAD (a value under any other key is no answer); the leg's first slot and follow-up key are HMAC-SHA256 of the login's follow-up key and the notice slot (`hana-id/relay-switch/v1`), so the API and the page can't name them, and a token in any other slot is never read | core `passkeySwitchLeg`; `links.test.ts`, `passkey-signin.test.ts` ("only from the window", "never read"), `apps/e2e/tests/passkey-window.spec.ts` (Google's real callback writes the leg's slot) |
+| The leg's entry is the login entry made again: the same relay key, the login's nonce for Google, its time (no limit grows); the step's keys are zeroed once it is stored | `login-page.ts` `other`; `passkey-page.test.ts` "Use another way after a check" |
+
+Known limits, all open while the switch is off:
+
+- **The export window's passkey step is its own** ("Key export of a passkey's wallet" below, D1041): `/login` in export
+  mode offers no passkey.
+- **Strings can't be zeroed.** The answer's base64 text and the relay keys' copies in `sessionStorage` (for the
+  hand-over only) follow the existing login entry's rules.
+
+### A passkey wallet's backup added later (passkey-spec.md piece 6, PR 6-4, D1038; `packages/web/src/vault/login.ts` `BackupAfterword`, `packages/web/src/auth/email-page.ts`, `backup-offer.ts`; built, unreachable in every env)
+
+A backup is a link: once in force, the new sign-in opens the passkey's wallet. The risk is a link the wallet's owner
+didn't mean, or one proved by something other than the wallet's own passkey. The vault decides; the window only
+shows and relays (`architecture.md` "A passkey wallet's backup added later").
+
+| Invariant | Enforced by |
+|---|---|
+| Offered only after a passkey sign-in with an **ordinary** proof (never the sign-up's own run), to a wallet already opened, whose account has no member (active or waiting), with room for every notice it needs, and while no signing call of the page waits or waited for this sign-in; the account is read again before the proofs are sent | `PendingLogin.passkeyLogin`, `readBackupOffer`, `BackupAfterword.run`; `passkey-backup.test.ts` "the offer" |
+| The new sign-in is proved by its own token for the vault's `link_new` nonce (Google, through Google's own account chooser: `prompt=select_account`, no hint, which the Tech Lead accepted as showing the account, D1038) or the issuer's `link_new` commitment (email, the address typed), judged by the vault as any link's; one that already has a wallet here or is in another wallet stops it (`has_wallet`, `already_linked`) before anything is sent | `BackupAfterword.run` (`TokenCheck`, `identity`, `account`); `passkey-backup.test.ts` "every doubt stops it" |
+| The wallet's side is proved by **the wallet's own passkey** for the exact `link_account` commitment (root and new identity keys, epoch, salt): the vault checks the answer with `checkPasskeyAnswer` under that nonce's 32 bytes, on both providers, and requires an ordinary proof of the same `sub`; only then `POST /v1/link`, whose API check (P5-b) and the contract's judge it again | `BackupAfterword.run`; `passkey-backup.test.ts` (another nonce, another passkey: `token_invalid`, nothing sent), `harness.ts` `checkPasskeyLink`, `apps/e2e/tests/passkey-backup.spec.ts` |
+| The device signs only a challenge the window built from the commitment, this build's signer and the login's scope (`linkAccountChallenge`), for that credential only (`allowCredentials`), from a click | `email-page.ts` `showBackupPasskey`; `email-backup.test.ts` "taking it" |
+| `/login/email` may ask for a passkey, never make one: `publickey-credentials-get=(self), publickey-credentials-create=()` | `AUTH_PAGE_HEADERS`, `PASSKEY_GET_POLICY`; `pages-host.test.ts` |
+| A `/v1/link` with no refusal is never taken as success or failure blind: both providers' `get_account` of the root, up to three reads; a waiting member everywhere is success, anything else (absent included, since a timed-out call may still land; `409 link_in_flight`; no second provider) is `link_unknown`, never "failed" without the API's refusal. No offer under a waiting removal; the window is told when the vault's wait ends; a signing call waiting is checked again before the link | `linkLanded`, `BackupAfterword.run`; `passkey-backup.test.ts` "review fixes" |
+| A backup waits the contract's link delay like any link, and the page hears it (`linkChanged`, kind and time only); the window says when it starts working (W18) | `BackupAfterword.run`, `showBackupAdded`; `passkey-backup.test.ts`, `email-backup.test.ts` |
+| The offer's record in this browser (`localStorage` `hana.bk`) is `{at, n, never}` only: no key, id or address; a broken record counts as never shown | `backup-offer.ts`; `email-backup.test.ts` |
+| The backup at sign-up is offered only where both NEAR providers list the v7 mark (`retire_delay_ms`), read before the window's hello; anything else is no offer. A v7 build without `signup_link` fails the contract's pinning test | `Vault.signupLinkOn`, `PendingLogin.acceptHello`; `passkey-backup.test.ts` "the backup at sign-up"; `signup.rs` `the_v7_mark_the_window_gates_on_comes_with_signup_link` |
+| The vault takes a sign-up's backup only where it offered one, only beside a registering answer, only as an email token for this session's and this passkey's `signup_backup` nonce, of an address with no wallet in no account; else `backup_refused` and nothing is sent. It rides as `linkJwt` under the session key's signature, and the API and the contract judge it again | `judgeSignupBackup`, `LoginChain` (`passkeyLink`); `passkey-backup.test.ts`; core `isRelayPayload`; `harness.ts` `signupLink` |
+
+Known limits, open while the switch is off:
+
+- **The backup at sign-up** is email only (D1038, the Tech Lead), so the typed address is what the person sees
+  before it is sent (the accepted login-CSRF risk). Its gate is the v7 mark, not a `signup_link` mark of its own; a
+  v7 built from a commit before PR 347 is what the pinning test guards.
+- **Passport Home's add is not built**: `/v1/link` and the email issuer need an app, and Home has none (D1038).
+- A failure the chain can't settle (`link_unknown`) says so ("We couldn't tell if the backup was added.", the Tech
+  Lead's line); the page's `linkChanged` and Home show the truth.
+
+### A backup opens the passkey wallet (D1045; `packages/core/src/links.ts` `pathIdentity`, `packages/web/src/vault/login.ts`, `vault.ts`, `auth/export-path.ts`; built, unreachable in every env)
+
+This is how a wallet made with a passkey is recovered: its backup (an active Google or email member) signs in and
+gets the wallet. The risks are a sign-in sent to a wallet it isn't in (a lying NEAR provider), a new address, and an
+older page holding a passkey wallet's session. The contract decides who is in the account; the vault only reads it
+(`architecture.md` "A backup opens the passkey wallet").
+
+| Invariant | Enforced by |
+|---|---|
+| The path is the passkey's own, `{scope}#passkey#{sub}#{key_index}`, the one the passkey's sign-in derives and the contract gives the session: no new address, and no existing path changes | `pathIdentity` (names the root; only a `sub` of 64 lowercase hex characters); `links.test.ts` "a wallet made with a passkey"; `passkey-backup-signin.test.ts` "the same path, the same addresses" (the passkey's sign-in, then each backup's: equal paths on chain, equal addresses, and the addresses worked out from the test MPC for that path alone); `apps/e2e/tests/passkey-backup-signin.spec.ts` |
+| Both NEAR providers must name the same passkey root for the backup (status, root, key, the link's start time) and show that root as an account root; one provider alone, a disagreement or no answer opens nothing and sends nothing | `confirmPath` (D263, unchanged); `passkey-backup-signin.test.ts` "both NEAR providers decide the path" |
+| Only where the vault holds passkey wallets at all: the build's switch and an SDK of 0.8.0 or later. Elsewhere refused as before (`root_unsupported`), nothing sent, nothing naming a passkey reaches the page | `passkeyWalletsOpen`; "the gate" tests; the e2e spec's SDK 0.7.0 test |
+| The member's notice comes before anything is sent, and names a passkey; with no channel to show it on, the sign-in is refused | `memberNotice`; "the member's notice comes first" |
+| A waiting backup opens nothing; a removed backup opens only its own wallet, and only once both providers say it is on its own; a removal of the passkey, waiting or in force, leaves the backup opening the same path while the passkey opens nothing | the contract (`sessions.rs`, `retire.rs`); "the removal rules" |
+| A session a backup opened is never sent to the passkey step: the vault gives the export window no `passkeySub` for it (the person may have lost the passkey; a session the passkey opened gets the passkey step, D1041). The export window gives the key only to a fresh sign-in that both providers name a member of that passkey root, in a build with the switch; the address and pairing checks hold as for any wallet | `Vault.startExport` (`viaMember`), `backupExports`, `exportPath` (`passkeyRoot`); "key export from a wallet made with a passkey" ("each kind of session gets its own step"); `export-path.test.ts`; `export-page.test.ts` "a wallet made with a passkey" |
+| The record's `viaMember` mark is outside its authenticated data and grants nothing: it only chooses which fresh proof the export window asks for (the passkey's, or a member's sign-in confirmed on both providers), and the window checks the path, the address and the pairing itself either way | `record.ts` `parseRecord` (anything but `true` is dropped); "a mark that is not exactly `true`" |
+
+Known limits, open while the switch is off (D1045's open points):
+
+- An automatic link into a passkey wallet at sign-in stays refused; a waiting backup of a passkey wallet has no
+  "Cancel this link" in the sign-in window (its words are not chosen).
+- Passport Home's export refuses a passkey wallet's backup.
+- **The wallet directory ties the backup to the passkey wallet (accepted, D1047).** A backup's sign-in writes the
+  wallet's user, the backup's row and the passkey as the root row (its `sub` in clear), and its answer carries the
+  wallet's Support ID. Staff, and a leaked database, can tie that email or Google account to the passkey wallet. A
+  passkey's own `/v1/login` writes no row and has no Support ID.
+- **A passkey-only wallet has directory rows too (accepted, D1047).** The vault's `POST /v1/wallets/record` writes the
+  user, the wallets and the passkey as the root row after the passkey's own sign-in. The row holds no email and no
+  name; the `sub` (the hash of the public key) and the addresses are public on chain. A leaked database shows which
+  addresses belong to one passkey wallet, which the chain's path already shows.
+- **Passport Home** finds a backup as a member of the passkey root and, once the chain confirms it (`confirmMember`),
+  shows and stops that wallet's devices, as for any linked sign-in (`home-devices.test.ts` "a backup of a passkey's
+  wallet…"); a stale row reaches nothing. Home reads no row for a passkey itself.
+
+### Passport Home with a passkey (passkey-spec.md piece 6, PR 6-6, D1039; `packages/web/src/auth/home-passkey.ts`, `home-passkey-keep.ts`, `home-page.ts`, `home-export.ts`, `export-path.ts`; built, unreachable in every env)
+
+The page's part of Home with a passkey (`architecture.md` "Passport Home with a passkey"). The API's gate and the
+contract are the checks that count (D1032); the page's job is to ask the device only for challenges it built, to
+check its own sign-in before trusting it, and never to show a wallet one RPC provider alone vouches for.
+
+| Invariant | Enforced by |
+|---|---|
+| Three locks: the button shows only when `GET /v1/home/config` says exactly `passkeySignIn: true` (the API sends the field only with `PASSKEYS=on`, `true` only while `("passkey", "hana-home")` is in force), the build has a passkey domain and that domain is the auth origin's host. With `PASSKEYS` off the config answer is byte for byte as before | `homePasskeyOffered`, `apps/api/src/home/config.ts`; `home-passkey.test.ts`, `home-page-passkey.test.ts` "the button", `apps/api/test/home-identity.test.ts` "passkeySignIn" |
+| The device signs only challenges the page built: Home's sign-in from `hana-home`, the Home key's nonce and the Home sign-in's end; the derive's from `hana-home` and the session nonce of the key it then signs with; Keep from `passkey:<scope>` and the `cancel-retire-root` nonce (root = actor = the passkey, the epoch read, a fresh 32-byte salt). WebAuthn is called in the click, before any wait on the network | `homePasskeyProof`, `homeSignInClaims`, `home-export.ts` `passkeyBegin`, `home-passkey-keep.ts`; `home-passkey.test.ts` (each challenge, each proof verified by core's verifier), `home-page-passkey.test.ts` (the derive's nonce and the CKD payload's signature), `apps/e2e/tests/passkey-home.spec.ts` |
+| Home checks its sign-in before using it, as the vault checks the window's answer: the record and the passkey domains read on both NEAR providers, which must agree; the env's domain; the auth origin as the browser-signed address; the signature under the recorded key. A doubt is a refusal (W22), never a sign-in. After it, every prompt offers only that passkey (`allowCredentials`) and an answer from another is refused | `checkPasskeyProof`, `readPasskeyOrigins` (`vault/passkey.ts`); `home-passkey.test.ts` "every doubt is unchecked", "after the sign-in" |
+| A wallet is shown as the passkey's only when both providers agree its identity is the passkey's own and opened; a difference, or one provider, fails the list ("Your wallets didn't load"), never "no wallets" and never one provider's answer. A failed read on "Show more" or a search shows the same words with "Try again", and every later read also reads every listed scope still unread, so none stays under "Other apps" for the sign-in. Every sign-in, the same passkey's renewal included, reads the wallets again. A wallet whose removal is in force can't be opened here | `readPasskeyWallets`, `home-page.ts` `passkeyMark`, `readPasskeyScopes`, `rereadPasskeyScopes`; `home-passkey.test.ts`, `home-page-passkey.test.ts` "providers that disagree", "reading the wallets again" |
+| The passkey as the viewer is never told to sign in to the app to remove or cancel a sign-in: the sign-in window offers a passkey sign-in neither (`accountBanners`), so those lines (and "sign out of it first") are left out; a waiting sign-in keeps its warning alone | `pointerFor` (`viewerIsPasskey`); `home-sign-ins.test.ts` "the passkey as the viewer is never sent to the sign-in window" |
+| Opening or moving a wallet uses only the passkey's own path, `{scope}#passkey#{sub}#n` (the vault's; no derivation change), only where its identity is own, opened and not removed; through the exit route only | `export-path.ts` (passkey branch), `homeExportRoute`; `home-passkey.test.ts` "exportPath for a passkey", `home-page-passkey.test.ts` "opening the passkey's wallet" |
+| Keep never shows a result on the API's word alone (security review of PR 359, as 6-5's Keep in the vault): after every answer the passkey's identity is read again on both providers. "Removal stopped" (E) and "Nothing to stop" (J) only when no removal is there; "Too late" (L) only when it is in force, with the chain's date; a refusal (M, N, H) only while the row's own removal (same `requested_at_ms`) still waits; another removal, a disagreement or a failed read is "We couldn't check the removal" (O). The proof and the salt are zeroed after the request | `keepOutcome`, `keepChecked`; `home-passkey.test.ts` "Keep this passkey" (every API answer against every chain state) |
+| No name is asked or shown for a passkey: the name row and "What this app gets" are hidden, no name route is called (D1032 point 6) | `home-page.ts`; `home-page-passkey.test.ts` "a passkey has no name on Home" |
+| Nothing of an answer, a proof or a key is logged; device errors show only as a support code | `home-passkey.ts`; `home-passkey.test.ts` "logs nothing" |
+
+Known limits, all open while the switch is off:
+
+- **The partner `hana_export` window's passkey step is its own** ("Key export of a passkey's wallet" below, D1041).
+- **Strings can't be zeroed**: the proof's base64 text in the `x-hana-home` header and the request bodies.
+
+### Removing a passkey in the sign-in window (passkey-spec.md 6.5, PR 6-5, D1037; `vault/login.ts`, `vault/passkey.ts`, `auth/passkey-page.ts`; built, unreachable in every env)
+
+The passkey holder's Keep this passkey and Remove that sign-in (`architecture.md` "Removing a passkey in the sign-in
+window"). The contract's checks (`cancel_retire_root`, `unlink_identity` with the epoch and salt) are the ones that
+count; the web's job is that one click moves exactly one named change, under this sign-in's passkey only.
+
+| Invariant | Enforced by |
+|---|---|
+| The device signs a change's challenge only after a click on that change's button, and the challenge names that action: the window recomputes the `link_change` nonce (`cancel-retire-root` or `unlink`) from the vault's offer; nothing of the offer is signed as given | `passkey-device.ts` `removalChallenge`; `passkey-page.test.ts` "piece 6-5" (the challenge per action), e2e `passkey-window.spec.ts` (the other action's nonce fails the vault's check) |
+| The vault takes no claim from the relay: it rebuilds the nonce for the named action from its own offer (identity keys, epoch, salt it chose), builds the proof from its own claims, and verifies it under the record this sign-in was checked under only (same credential id hash, same key id = sub); an answer over another action, or from another passkey, is refused and nothing is sent | `checkRemovalAnswer`, `removalNonce`, `passkeyRemoval`; `passkey-signin.test.ts` "another action’s nonce, or another passkey’s" |
+| An offer is made only when both providers agree on the account, its root is this passkey, and the removal and epoch are the ones the identity read showed; "Remove that sign-in" only for an active Google or email member that asked (never the root, never a passkey). No sub, credential id or key in the notice | `removalOffer`; `passkey-signin.test.ts` (offer contents, the providers disagreeing, `self`) |
+| The salt is fresh per offer and zeroed when the sign-in moves on; each change is sent at most once; its outcome is read from the chain on both providers after every answer: "Removal stopped" or "Sign-in removed." only once both show it (the API's 200 alone, or providers that disagree, give O), a lost answer is never reported as refused, and another removal than the offered one is "can't tell" | `passkeyLogin` `dropOffer`, `relayRemoval`; `passkey-signin.test.ts` ("a success the chain doesn’t show", "the two providers disagree", lost answer landed, `link_in_flight`, someone else stopped it, "another removal than the one offered") |
+| Removing a sign-in asks first (D881's confirm screen, "Remove it" / "Go back"); the device is asked only from "Remove it". The window shows only the outcome of the action it sent: another action's ends the sign-in | `passkey-page.ts` `confirmRemove`, `readNotice`; `passkey-page.test.ts` "asks first", "another action than the one sent" |
+| A removal that took force first opens nothing: `late` ends the sign-in (`login_cancelled`), and a removal due within the margin after a failed change opens nothing either | `passkeyRemoval`; `passkey-signin.test.ts` "too late", "Close near the removal’s time" |
+| The follow-up channel keeps its room: an offer only while `passkey_removal` and `leave` fit (at most one notice more than the checks) | `passkeyLogin`; `passkey-signin.test.ts` "the third notice" |
+
+| A cut-off session is said as one (D1044): only the contract's own refusal (`409 session_cut_off`) draws the card "A sign-in was removed." / **Sign in again**; `404 unknown_session` with `sessionKeyInUse` (also a revoked session's answer) doesn't. The error keeps its code and gains `data.reason: 'session_cut_off'`; the cut-off session key is never sent again (the tap starts a new sign-in with a new key). The card says nothing about money (P, "Nothing was moved.", was dropped by the Tech Lead on 2026-12-11: the vault can't know whether another sign-in moved any). The card reads the reason only under `api_unavailable` or `derive_failed`. **It rests on the API's unverified word:** the vault doesn't read the cut-off from the chain, so a lying or taken-over API can show the card for a sign-in that wasn't cut off; all it gains is a card that offers a fresh sign-in, which passes every usual check. A partner page can't draw it (the reason is set inside the vault, never taken from a message), nor can a network attacker (the answer comes over TLS from the API origin the build names). The cut-off itself follows a passkey's removal taking force and any unlink (`links.rs` `unlink_identity`), so from contract v7 a Google or email sign-in can meet the card with passkeys off | `login.ts` `cutOffError`, `signin-card.ts`; `window-leaves.test.ts` and `login.test.ts` "piece 6-5b", `signin-card.test.ts` "a session cut off by a removal", "only that reason draws it", "nothing of an address can reach the frame"; `apps/e2e/tests/quiet-signin-card.spec.ts` "a session cut off by a removal" |
+
+**A backup's Keep this passkey (piece 6-5b part 1, D1048; `vault/login.ts` `backupRemoval`, `backupKeep`,
+`stopOutcome`; `vault/passkey.ts` `backupRemovalOffer`; `auth/email-page.ts`).** A Google or email backup of a
+passkey wallet is told of the passkey's waiting removal before the wallet opens, and may stop it. The risks: a stop
+the person didn't ask for, a stop by someone who may not make it, and a window that says "stopped" when it didn't.
+
+| Invariant | Enforced by |
+|---|---|
+| Who may stop is the contract's rule (`cancel_retire_root`: the root or an active member). The vault only offers: when the account read now on both providers agrees and matches the view the path came from (the same passkey root, this sign-in an active member, the same removal, the same epoch). The API and the contract check the proof again | `backupRemovalOffer`, `readBackupAccount`; `passkey-backup-keep.test.ts` "when no stop can be offered"; the fake contract's own checks (`harness.ts` `backupStop`); e2e `passkey-backup-keep.spec.ts` |
+| A stop needs a fresh sign-in made for it: a new token of the same method whose nonce is the `link_change` nonce of `cancel-retire-root` for this root, this member, the account's epoch and a 32-byte salt the vault makes per notice. The sign-in's own token can't be used (its nonce is the session's). The vault checks the token before sending anything: the same provider and `sub`, exactly that nonce, not expired | `backupKeep` (`TokenCheck`); "a proof of another account, over another nonce, expired, or of the other method is refused by the vault"; "two notices carry two different salts" |
+| Whether a removal waits is never one NEAR provider's word: the view the path came from is set against the member's account read on both providers. The same on both decides. Otherwise a waiting removal either shows is said (the earlier date, Continue only), and when none shows one, or only one view calls it in force, the window says "We couldn't check the removal" (`removal_unchecked`, Continue only): a lying or lagging provider can take Keep away, never the notice. The device's clock gates only Keep | `backupRemoval` (`sameRemoval`); `passkey-backup-keep.test.ts` "whether a removal waits is never one NEAR provider’s word"; `email-follow.test.ts` "`removal_unchecked`"; the e2e spec's "couldn’t check" |
+| A code shown on a result is code-shaped: an API error's code that isn't `[a-z0-9_]{1,64}` is replaced, never drawn | `email-page.ts` `answer`; `email-follow.test.ts` "the proof couldn’t be handed to the vault" |
+| One click, one request: nothing is sent for Continue, for a check that didn't finish, for an answer that is not a proof, or for a proof where no stop was offered; a stop is sent at most once | `backupRemoval`; "Continue signs in and sends nothing", "a check that didn’t finish", "an answer that is neither", "a proof sent anyway ends the sign-in" |
+| The result is the chain's, read on both providers after every answer: "Removal stopped" only when the API said so and both show no removal; the API's 200 with a provider still showing it, or unreadable, is "can't tell"; "too late" and "nothing to stop" only when the chain shows it; an unknown code is "can't tell" | `stopOutcome`; "fail closed" tests; `email-follow.test.ts` "every result says what became of the stop"; the e2e spec's disagreeing providers and lying API |
+| The window shows a result only for a stop it started, and only `action: 'keep'`; if the vault's word never comes, can't be read, or is the sign-in's stop, it says "We couldn't check the removal" and Close only closes | `showRemovalResult`, `drawRemovalResult`, `readNotice`, `showStop`; "a result for a stop this window never started", "the vault’s word never comes" |
+| The notice carries dates and whether this sign-in asked; no credential id, address, or anyone else's `sub`. A Google proof names this sign-in's own Google `sub` as `loginHint` (to this sign-in's own window only, which passes it to Google); an email proof carries the identity keys of the commitment the issuer needs. What the window keeps for the round trip (`removalKeep`) is a slot, a method and the removal's date | core `isFollowNotice` (`removal_waiting`), `isRemovalKeep`; `passkey-relay.test.ts`, `window-title.test.ts` |
+| Nothing changes where passkey wallets aren't held: a build without the switch, or an SDK before 0.8.0, refuses the backup as before; no notice, nothing sent | `passkeyWalletsOpen`; "a build without passkeys, or a page on an older SDK" |
+
+**The member's notice once the passkey is removed (D1048).** With the removal in force the notice says "A passkey was
+removed", "On <date>. Whoever had it may still be able to use this wallet's money." instead of saying the passkey
+opens the wallet (`memberNotice`: `rootRemoved`, a passkey root only; core `isFollowNotice`; `email-page.ts`
+`showMemberLink`; tests: `linking-protocol.test.ts`, `passkey-backup-keep.test.ts` "a removal in force",
+`email-follow.test.ts` "D1048", the e2e spec). The notice is not dropped: that would let whoever made the link wait it
+out (D961), and whoever held the removed passkey may still hold the wallet's key. It is said only when the view the path
+came from and the member's account on both providers show the same removal in force; one provider's word alone, a
+disagreement or an unread account keeps the older line.
+
+Known limits: the removal's notice is not shown when the follow-up channel has no room left for it and what must
+follow; the next sign-in shows it. An email backup's code mail for a stop keeps the `link_change` wording (no first
+line was chosen for it, `apps/email-issuer/src/mail.ts`). A backup's own request is Home's "Remove this passkey"
+(D1042, D1046). A signed-in browser is not signed out when its contract session is cut off: the vault uses no
+contract session after the sign-in, so the card appears only for a sign-in that is refused as cut off.
+
+### Key export of a passkey's wallet (passkey-spec.md piece 6 "Key export", D1041; `packages/web/src/auth/export-page.ts`, `vault.ts` `exportPasskeySub`; built, unreachable in every env)
+
+The export window's fresh sign-in for a wallet a passkey opened (`architecture.md` "Key export"). To the contract and
+the API an export is a sign-in (passkey-spec.md "Key export is a sign-in"), so nothing on chain tells them apart; what
+this adds is on the page: the key is shown only after a new user-verified passkey prompt, for this very wallet's
+passkey, made for this export's own session.
+
+| Property | Where it is enforced, and its test |
+|---|---|
+| Only where a passkey session can be live: a build with a passkey domain, an SDK of 0.8.0 or later, a session whose path is a passkey's own. Every other wallet's `hana:export-context` is the message it was (no `passkeySub`), and an older SDK's page or a build with the switch off has no such session (`4100`, no window) | `vault.ts` `exportPasskeySub`, `startExport`; `passkey-signin.test.ts` "a Google wallet's context in the same build…", "an older SDK's page, or a build with the switch off…" |
+| The vault hands over public values only: the passkey identity's `sub` (a hash of its public key, on chain), to the auth origin only. No key, proof or credential id; the partner's page hears nothing of it | `passkey-signin.test.ts` "opens the export window with the passkey identity's `sub`…"; `protocol.test.ts` "export-context takes an optional passkeySub…" (exactly 64 lowercase hex; no other key) |
+| The prompt is fresh and the window's own: asked in the click, in the export window (top-level, on the passkey domain; `/export`'s `Permissions-Policy`), `userVerification: "required"`, this env's `rpId`, no credential named, no passkey ever made here, no Signal API | `export-page.ts` `promptPasskey`; `export-page-passkey.test.ts` "the click opens the device's sheet at once…", "pins the prompt…", "needs the click…", the source check |
+| The proof is bound to this export: its challenge is the hash of the window's own one-use session's commitment (session key, end, salt, `max_uses` 1) for `passkey:<scope>`, with its own end. Nothing in it comes from a message, a URL, the partner's page, the vault or a server; a proof for any other session fails the nonce check, here and in the contract | `passkey-device.ts` `signInChallenge`; "exports the key after one prompt…" (the challenge recomputed from the login body), "a closed sheet … a new session with a new challenge"; e2e: the login body verified with `verifyPasskeyProofFor` over its own session nonce |
+| Checked before anything is sent, on both providers, as a sign-in is: the settings, the record, the identity; this env's domain and the auth origin's address; UP and UV. Any failure or difference refuses (W22), a missing record is W20; with one provider nothing is exported | `vault/passkey.ts` `checkPasskeyAnswer` (the vault's code, unchanged); "any doubt about the chain is a refusal…", "an answer the contract would refuse is refused here first…", "a passkey with no record on the chain…" |
+| Only the wallet's own passkey: a checked proof whose `sub` isn't the vault's `passkeySub` sends nothing, even a recorded passkey with a wallet of its own | `usePasskey`; "a proof of another passkey than the wallet's is never sent…"; e2e "another passkey than the wallet's" |
+| A removal as the sign-in has it: in force (recorded or not) sends nothing; waiting is said before the key is fetched and needs a click; a removal that took force while the notice was read, or is within 60 s of it, stops as removed | `failRemoved`, `showRemovalWaiting`; the four "a removal" tests; e2e "a removal waiting is said first…" |
+| A held key never outlives a waiting removal (review L1): the key's deadline is the soonest of 5 minutes, the export session's end and the removal's time; at that time the key is erased, taken off the screen and the export stops as removed | `holdKey(chainKey, removalAtMs)`, `check`; "a held key never outlives the waiting removal…", "the key's own timer is set to the removal's time…", "a removal further off than the key's 5 minutes changes nothing…" |
+| A removal screen is shown only for the wallet's own passkey (review L2): another passkey's removal, in force or waiting, reads "Wrong passkey." and sends nothing, so nobody is told to move the money of a wallet whose passkey is fine | the `sub` compare in `promptPasskey` before `failRemoved` and `showRemovalWaiting` (`removed` carries the identity's `sub`, `vault/passkey.ts`; never put in a notice); "another passkey's removal in force is the wrong passkey…", "another passkey's waiting removal is the wrong passkey too…" |
+| A Google or email member of a passkey's wallet exports only as D1045 allows ("A backup opens the passkey wallet", above): in a build with the switch, when both providers name it a member of that passkey root; in a build without it the Google and email flow refuses a passkey root before any login (review L3) | `exportPath` (`passkeyRoot`; `PATH_PROVIDERS`, `core/links.ts`); `export-page.test.ts` "in a build without passkeys, a Google or email member of a passkey's wallet exports nothing…", "a wallet made with a passkey, a backup signing in again" |
+| The session key signs the passkey CKD payload (the proof's exact text with the app key), counter 1; the path is the passkey's own; the answer is decrypted under the pairing check for that path and shown only if it is the vault session's address | `usePasskey`, `chainKeyFrom`; "exports the key after one prompt…", "shows nothing when the key isn't the vault session's address, or the answer is for another path" |
+| The key is handled as for Google and email, by the same code: PRK zeroed at once, the chain key zeroed on every refusal and at the erase (5 minutes, the session's end, the vault gone, the window closing), shown or copied only behind the typed word and the guard, in no message | `chainKeyFrom`, `holdKey`, `wipe`; `export-page.test.ts` (unchanged, all passing); "the vault session ending while the sheet is up…" |
+| Nothing of the passkey is logged, stored or shown: the answer and the proof live in memory until sent; the salt is zeroed; a refusal shows a code only. The page has no storage, no `console`, no network call of its own | `export-page.test.ts` "stores nothing, logs nothing…" (the same source); "exports the key after one prompt…" (no console call; the proof and the `sub` on no screen) |
+
+Known limits, all open while the switch is off:
+
+- **The export's freshness is the page's word**, as for Google and email: the contract and the API see a sign-in.
+  Code on the auth origin that can obtain a sign-in proof can obtain the key; the API's export limit (3 an hour per
+  path per app) and the `key_exported` row are the same as for the other sign-ins.
+- **Any passkey on the device may answer the sheet** (the vault keeps no credential id to name); a wrong one is
+  refused after the device answered, with "Wrong passkey." (the Tech Lead's line, 2026-12-11).
+- **The device's sheet can't be closed by the page** when the vault session ends while it is up: the export ends at
+  once and the late answer is dropped unsent.
+- **A backup's export of a passkey wallet** is the backup's own sign-in, never the passkey step (D1045, above).
+- **The proof's text is a string and can't be zeroed**; the body's copy is blanked after the login and dropped.
+- **The whole stack isn't in the e2e** (the vault's page with a passkey session needs SDK 0.8.0, piece 6-3): the spec
+  plays the vault's context, the API and the chain.
+
 ### Hana Home's devices and stops (H9, D606–D615; `GET /v1/home/devices`, `POST /v1/home/*/revoke`; live on sandbox-dev since 2026-11-10)
 
 Cross-user revoke is the risk: a Home identity must reach only its own account's shares, consents and email consents.
@@ -2305,7 +2728,7 @@ D902's cancel of a waiting link (next section), which needs the same fresh proof
 | Invariant | Enforced by |
 |---|---|
 | No way to remove a sign-in, and no cancel without a fresh `link_change` proof of the acting sign-in (a new code, or a new Google sign-in): the sign-in window's banners, D864, D865, and D902's cancel (below), whose one request carries such a proof. A stolen Home session (its key and token) can read this list, which is public chain data, and cancel nothing | `home-sign-ins.ts`, `home-link-cancel.ts`; `home-sign-ins.test.ts` "nothing to press but Show again", `home-link-cancel.test.ts`, `home-sign-ins.spec.ts` (three browsers) |
-| A line points to a change only where the contract would allow that viewer (links.rs `cancel_link`, `unlink_identity`): cancel by the waiting sign-in itself or an active one; remove by the wallet's own sign-in or the member itself; never the wallet's own sign-in, so the last way in can't be pointed at. From contract layout v7 (D1013; no change against a v5 or v6 contract, which never sends `retirement` and has no passkey wallet with a second sign-in): in a wallet whose passkey was removed (`retirement.in_force`) the passkey has no row, the root's power is the oldest added sign-in's (retire.rs `acting_root`), the only sign-in left gets no line saying it can be removed (the contract refuses: "A wallet must keep one sign-in"), and no sentence names "the sign-in this wallet was made with"; a removal in force of a sign-in that isn't a passkey, or with nothing left that opens the wallet, or a malformed `retirement`, is a failed read; a provider that hides a removal is a disputed read. A waiting Google account in a wallet made with a passkey keeps the warning "If you didn't set this up, don't add money to that wallet." in the amber box, alone (`cancel_own_warn`; the sentence before it names an email the wallet wasn't made with); no other dropped line was a warning (a test compares). Follow-ups for the removal's pages: (1) once the passkey is removed the oldest sign-in can remove another, but no window offers it; (2) a waiting removal shows nothing in Home; (3) a removed passkey as the viewer reads as a disputed read, unreachable while Home has no passkey sign-in: give it its own state when Home gains one. A passkey's row says only "Another way to sign in" | `mayCancel`, `mayRemove`, `pointerFor`, `signInModel`; `home-sign-ins.test.ts` "who may cancel or remove whom" (cases from `contracts/hana-signer/src/tests/email.rs`), "the contract's own rules" (verbatim lines of `links.rs` and `retire.rs`: the test fails when one changes) and "a wallet made with a passkey" (every viewer and row against the contract's rules, four deliberate faults caught) |
+| A line points to a change only where the contract would allow that viewer (links.rs `cancel_link`, `unlink_identity`): cancel by the waiting sign-in itself or an active one; remove by the wallet's own sign-in or the member itself; never the wallet's own sign-in, so the last way in can't be pointed at. From contract layout v7 (D1013; no change against a v5 or v6 contract, which never sends `retirement` and has no passkey wallet with a second sign-in): in a wallet whose passkey was removed (`retirement.in_force`) the passkey has no row, the root's power is the oldest added sign-in's (retire.rs `acting_root`), the only sign-in left gets no line saying it can be removed (the contract refuses: "A wallet must keep one sign-in"), and no sentence names "the sign-in this wallet was made with"; a removal in force of a sign-in that isn't a passkey, or with nothing left that opens the wallet, or a malformed `retirement`, is a failed read; a provider that hides a removal is a disputed read. A waiting Google account in a wallet made with a passkey keeps the warning "If you didn't set this up, don't add money to that wallet." in the amber box (the sentence that names an email the wallet wasn't made with is not said); D1017's "Only the passkey this wallet was made with can cancel this." comes before it only where `cancel_link` makes it true: no active added sign-in (which may cancel too) and the passkey's removal not in force (`assert_not_removed`), else the warning alone (`cancel_own_warn`; D1023, a test checks every case against the contract's rules); no other dropped line was a warning (a test compares). Branch `feat/passkey-removal-pages` (D1023, not merged): a waiting removal shows its date in the passkey's row, a removal in force (recorded or not) one line with its date and the "move your money" warning, dates in UTC by the notice mail's own rule. Follow-ups: (1) once the passkey is removed the oldest sign-in can remove another, but no window offers it; (2) done in piece 6-6 (D1039): a removed passkey as the viewer is its own state ("Passkey removed on …" and the money warning, no list), and the API's `409 sign_in_removed` reads "This passkey no longer works here" | `mayCancel`, `mayRemove`, `pointerFor`, `signInModel`; `home-sign-ins.test.ts` "who may cancel or remove whom" (cases from `contracts/hana-signer/src/tests/email.rs`), "the contract's own rules" (verbatim lines of `links.rs` and `retire.rs`: the test fails when one changes) and "a wallet made with a passkey" (every viewer and row against the contract's rules, four deliberate faults caught) |
 | No one else's address: the only address shown is the one this Home sign-in typed (memory only, masked once the sign-in ends); others are named by kind. Nothing is looked up: the chain holds hashed keys and pseudonymous `sub`s, and no key or `sub` reaches the page's text | `rowName`; `home-sign-ins.test.ts` "named by its kind only", `home-sign-ins.spec.ts` (no `@` in the section) |
 | Read only on a press, for the signed-in identity only: two views on each of the two providers alone (`independent()`, D263), 20 s at most; a list only when both answer and agree, else a failed read (never a partial list, never one provider's word, nothing kept); a confirmed list kept in memory for the sign-in; nothing in storage or the address; nothing read once the sign-in has ended | `startHomeSignIns` (`readViews`); `home-sign-ins.test.ts` "reading" and "both providers", `home-page.test.ts` "Ways to sign in", `home-sign-ins.spec.ts` "a failed read" (one provider down) |
 | An answer about another identity, or views that disagree (root, member state, keys), or a date past the year 9999 (which the page couldn't write), is a failed read, never a list; texts are text nodes | `signInModel` (`SIGN_IN_MAX_MS`); `home-sign-ins.test.ts` "an answer about another identity", "a date the page can’t write" and "text only" |
@@ -2366,6 +2789,8 @@ they are bounded by the pending links that exist (each needed an add, which has 
 | The gate is the chain's alone (no app, no `IssuerRpc` read): the email exit in force for the identity; the scope's email client, else the email exit, for a derive. A suspended or purged app's users keep the route (D434, D463). The council's emergency removal (D483) stops both at once (the API's `homeAudienceRoute` too) | `homeAudience`; D494 |
 | An exit token opens a session for its own user only: `POST /v1/home/login` requires the same `(provider, sub)` as the Home identity, and a Google id equal to an email id is another account | `home-login.test.ts` "email (H10…)" |
 | The mailbox limits apply as at any login (the same mailbox windows, domain cap, IP windows), plus Home's own per-IP (3 per 10 min, 10 a day) and per-prefix (50 a day) windows; Hana Home's mail has its own share of the general pool, split 6% for anyone and 4% for returning mailboxes (a code verified within 30 days), so a flood of fresh addresses can't use up the users' part, and half of either part alerts (D628). Residual: in a flood a first-time user can wait until the UTC day ends. No owner path: Hana Home keeps no device ticket (a new one would push out one of the user's devices'), so in a code drain Home's email sign-in waits like any requester (D619) | `handleHomeStart`, `homeBudget`; D617, D619, D628 |
+| A removal code from Home (`kind: 'retire'`, D1046) is mailed only to someone signed in to Home as that address, and only while NEAR (both providers) shows that address an active backup of a wallet made with the named passkey at the named epoch, with no removal waiting or in force, in a scope that lists its email client. Every other state is one answer (`409 retire_refused`, one sentence, nothing mailed), after the identity check, so it tells a caller nothing about anyone else's address. The body carries no action, actor or nonce: the issuer fixes `retire-root` and computes the actor from the address's own `sub`, so the code can't be turned into a link, an unlink, a cancel or another identity's request. Read again at `resend` and at `verify` before the code is compared. The requester's IP windows (Home's own too) count before anything is read; the mailbox, domain and Home budget limits are `derive`'s. The mail is the removal code mail without an app's name, and minting sends the removal notices (D1021). Home's email sign-in must itself be in force (the exit list's `("email", "hana-home")`): the emergency removal (D483) stops the code, its resend, its token and the notices. The address and the body's shape are refused before any chain read. The token is for `email:{scope}`, but the app's routes refuse a Home-marked one (`403 home_proof_only_in_home`): it removes a passkey only through Home's route | `handleHomeStart`, `homeRetireGate`, `homeRetireStands`, `homeRetireVerified`; `apps/email-issuer/test/home-retire.test.ts` |
+| Only the Home route mints the `home-retire.` `jti`: every other mint's `jti` is 22 base64url characters with no dot, and the claim is inside the signature. The API reads the mark on the removal routes only (Home's requires it of an email proof, the app's refuse it); the contract ignores `jti` (no contract change) | `mint` callers; `@hana-id/core/home` `isHomeRetireJti`; `apps/api/test/retire.test.ts` "an email proof must be one the issuer’s Home route minted" |
 | A per-app ("open a wallet") code is mailed only to someone signed in to Hana Home as that address: the issuer checks its own identity token (signature, issuer, `hana-home`, unexpired, issuance purpose `home`, `sub`) | `homeIdentityHolds`; D629 |
 | A Home code's route is read before the code is compared (a chain outage or a removed exit never spends it) and before a resend | `handleVerify`, `handleResend`; D668 |
 | The email exit reaches any registered scope, one that never had email included; D544's refusal (an identity that never opened a wallet there) is the stop, and only where links are open | D485's note, D667 |
@@ -2949,12 +3374,15 @@ What the vault holds to (`architecture.md` "Instant sign-in: the vault's early c
 - CSP: `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; base-uri
   'none'; form-action 'none'`, plus `frame-ancestors <app origins>` and `connect-src {apiUrl} {rpc} [{rpcFallback}]
   https://www.googleapis.com`; `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `nosniff`,
-  `Cross-Origin-Resource-Policy: cross-origin`. Error pages send `frame-ancestors 'none'`.
+  `Cross-Origin-Resource-Policy: cross-origin`, `Permissions-Policy: publickey-credentials-get=(),
+  publickey-credentials-create=()` (passkey piece 6-1: the frame can never ask for a passkey). Error pages send
+  `frame-ancestors 'none'`.
 - Config escaping: `<script type="application/json">` with `<`, `>`, `&`, U+2028, U+2029 escaped (`jsonForHtml`,
   `page.ts:42`); origins that aren't a bare lowercase origin are dropped before they reach the header or the config
   (`apps/api/src/vault/origins.ts:11`). `signer` is not in the config (the bundle's constant is used).
 - Auth pages: `frame-ancestors 'none'`, page-specific `connect-src` (none at all for `/login`, which fetches nothing:
-  D77), no COOP header (`apps/api/src/pages/host.ts`
+  D77), `Permissions-Policy` allowing WebAuthn `get` and `create` for the page's own origin on `/login`, `/home` and
+  `/export` only (`()` on every other page), no COOP header (`apps/api/src/pages/host.ts`
   sets the headers; the build adds a `<meta>` CSP). `/approve`'s `connect-src` is the mainnet demo's two balance
   origins in a dev testnet env (D429), plus, only in an env whose manifest has `evm.preview` (none today, D976 phase
   2), exactly the preview providers' origins, in both policies (the header from `EVM_PREVIEW_ORIGINS`, refused whole
@@ -4115,7 +4543,9 @@ handshake removes the frame and closes its port, as `destroy()` does.
 - **The path is the contract's, read on the vault's own RPC** (batch 7, D249 superseded): `get_identity` of the
   signed-in identity, its `key` checked against the identity key the vault computes (`packages/core/src/links.ts`
   `pathIdentity`); own → its own path, active member → its account root's, pending → refused (`link_pending`), a
-  root of a provider without a path here → refused (`root_unsupported`). The pairing check proves only that a CKD
+  root of a provider without a path here → refused (`root_unsupported`). A passkey root has a path only where the
+  vault holds passkey wallets at all (the build's switch and an SDK of 0.8.0 or later, D1045, below); elsewhere it
+  is refused as before. The pairing check proves only that a CKD
   answer is the key of the path the vault asked about: a lying RPC that named another identity's path (a forged
   member view) and knew that path's secret could forge an answer that passes it. So any path that isn't the signed-in
   identity's own is confirmed first on `rpc` and `rpcFallback`, each read alone: both must agree on the view's status,
@@ -5017,6 +5447,53 @@ for a second tab without a new message.
   no session, no record and the match's answer dropped; `leave` and the window's last word are written before it
   begins (the same notices as without a hold).
 
+**A linked member goes ahead too (D1043, decided by the Tech Lead on 2026-12-11; not deployed; a security review
+of the built rule and a second person's confirmation are required before merge).** `judgeMember` (`standing.ts`) is
+a second way to qualify, for a Google identity that is an active member of another identity's wallet (root `R`).
+
+*What the awaited match did for a member, and what replaces it.* It could attach no link (the issuer gives a member
+only `linked`, `pending`, `both_wallets`, `unlinked`, `none` or `case_b`, and `case_b` needs the `caseB` proof that
+rule 1 excludes). It was not a gate (D255: a member signs in when the issuer is down). It did not choose the path
+(the contract does; the vault confirms the root's path on both providers and the pairing check refuses any other
+key). It worded the member's notice, and only for an automatic link: that is the one thing the rule must know
+without it.
+
+*The evidence, all required* (the details are in `architecture.md` "A linked member"): a plain Google answer; both
+providers, each alone, the same `get_identity` (`member`, root `R`, a known link time not in the future, no
+removal); both providers, each alone, `get_account` saying the same (root `R`, the identity once, active, the same
+time and epoch, not unlinked, no removal, the same `auto`); the device's pin naming exactly `R`; and a word this
+browser remembers for this very link that is the word its notice needs. In time, the staff switch on.
+
+*What is never evidence here either:* one provider; the pin or the remembered word alone (they only decide whether
+to ask and whether to wait; nothing is derived from them); the issuer; the API. After going ahead, `ownPath`,
+`confirmed` (both providers), `checkPin`, `memberNotice`, the contract and the pairing check run exactly as for a
+member that waited.
+
+| # | Case | What happens |
+|---|---|---|
+| M1 | Unlinked since the pin was written; both providers say `own` | Not a member: it waits (`why-pin-other-root`), and D263 confirms the changed path as before. The pin is rewritten and the word forgotten |
+| M2 | Unlinked; one provider still says member | The two differ: it waits |
+| M3 | Unlinked; both providers are behind the chain | It goes ahead toward `R`'s path; the contract opens the session on the identity's own path and the pairing check refuses the key for `R`'s. As before D1043: the awaited match never stopped this. No wrong wallet |
+| M4 | A link still waiting (`pending`) | Not a member: it waits; the waiting-link screens as before |
+| M5 | The member moved to another root | The pin names the old root: it waits; D263 confirms |
+| M6 | A new browser, or another browser of the same user | No pin, or no word: it waits and shows the notice. A stale pin or word can only make a browser wait |
+| M7 | One provider lies about the member or its account (`auto`, active, the time, `unlinked`, a removal) | The two differ, or one fails the rule: it waits |
+| M8 | Both providers say "by choice" for an automatic link | The word must be `chosen` for that very link, and it is written `chosen` only when the vault's own read said `auto: false`. If all agree wrongly, the notice shown is the "by choice" one: a notice is shown. No wallet or address consequence |
+| M9 | The root is being removed, or was (contract layout v7 `retirement`) | Any removal shown by either provider, on the identity or the account: it waits. A shape the vault does not know is malformed: it waits |
+| M10 | **The Google account's address changed, so the match would no longer say `linked` and hosted** | With `silent` remembered, **one** sign-in shows no member's notice where it would have shown the `automatic` one. The word was forgotten when that sign-in went ahead and its background match does not confirm it (it sets `hana-match:disagreed`); the next sign-in waits and shows the notice. The wallet opened is the same. **Accepted by the Tech Lead (D1043).** If the late answer arrives before the notice is worded, the notice is shown already in that sign-in |
+| M11 | The stored word is altered by something running in the vault's origin | It can make a sign-in ask and, for an automatic link whose id it knows, skip the notice once more (M10's outcome). It cannot change the wallet: whoever can write the vault's store can do far worse. For a link made by choice the notice is always shown |
+| M12 | The background match never confirms: the issuer down or slow past the bound, the access token another account's, no access token, a cancel, a newer sign-in, the page closed | Nothing changes for that sign-in (as D995). **Confirm or forget:** a remembered `silent` is replaced at the go-ahead, in the page and in the store, by that sign-in's marker, and written back only when that sign-in's own background match answers `linked` and Google-hosted with nothing contradicting. So the notice is skipped for one sign-in at most; the next waits and shows what the match words. (A sign-out does not stop the match, as before D1043: the word stays forgotten until the match answers, and only a confirming answer remembers it.) Found by the security review of PR 364: the first build kept the word when the match never answered |
+| M13 | The background match contradicts both providers (`case_a`, or a link token or a code challenge in its answer, even beside `linked` and hosted) | As D995: the token or challenge is never read, `hana-match:disagreed`. And the remembered word, `silent` or `chosen`, is forgotten and not written again by that sign-in's own end: the next sign-in waits (found by the automated check and the security review of PR 364: the first build skipped the forgetting in this case) |
+| M14 | Two tabs: one forgot the word, the other still holds a copy in memory | A page trusts its own copy only when it says "forgotten"; a word is always read from the store. Another tab's forgetting counts at once |
+| M15 | A confirmation that comes late: since the sign-in went ahead, another sign-in or tab forgot the word, went ahead itself, or remembered a word for a new link | At the go-ahead the word is replaced by that sign-in's own marker (a random value). The confirming answer writes the word back only if that very marker is still there, read and written in one transaction: anything newer stays (re-review of PR 364) |
+| M16 | The store can't record that the word was used (blocked or stuck storage), or no longer holds the word the sign-in was judged on (another tab forgot or used it between this tab's read and its write) | The marker replaces the word only if the store still holds that very word, compared and written in one transaction, and the write is waited for (1 s at most) before going ahead; if it fails, or the word is no longer there, the sign-in waits for the match (`why-word-unwritten`). An answer after the 1 s changes nothing for that sign-in. The notice is never skipped on a word that could not be marked used (re-review of PR 364) |
+
+*Stricter than the design on file:* only a browser that remembers a word for the pinned root asks the providers
+anything more. Every other sign-in with a pin for another root waits at once, as before, with not one read more
+(the design would have made all of them wait for the providers, delaying the email check by up to 300 ms).
+
+*The switch:* staff's `late-match:off` turns this off with the rest of step 4.
+
 **Residual risks, accepted.**
 
 - **What the partner's page can newly infer** (accepted by the Tech Lead with question 1, D995). On an app with
@@ -5042,6 +5519,11 @@ for a second tab without a new message.
 - **A sign-in that went ahead no longer fails when slot 1 cannot be read** (the relay down for the second slot).
   Before, that was `token_invalid`; now the sign-in finishes and only the directory row, the hint refresh and the
   sealed address wait for the next sign-in.
+- **One sign-in without the member's notice after the Google account's address changed** (M10 above; D1043,
+  accepted by the Tech Lead on 2026-12-11). Bounded to one sign-in per browser and link, whatever the background
+  match then does (it answers otherwise, fails, is refused or never answers: M12, M13); the same wallet opens.
+- **A rule with more parts** (D1043). The member rule is pure, judged for each provider alone and then together,
+  and tested field by field (`standing.test.ts`, `member-ahead.test.ts`); the path's own checks are untouched.
 - **The directory row and the hint can miss a sign-in** when the background match fails, as for a record-only app's
   `google-record`: they are written at the next sign-in. A hint is refreshed by any later match.
 - **More view calls per Google sign-in** of an app with email login, to public RPC providers, carrying what the
@@ -6539,7 +7021,11 @@ Fixed:
 - **OPER-8 (Low; D453)**: CI installs the near-sandbox binary from a pinned URL with a SHA-256 check and points
   near-workspaces at it (`NEAR_SANDBOX_BIN_PATH`). Not covered: Playwright's browser downloads, fixed by the exact
   Playwright version but with no hash check; that job has `contents: read` and no secrets, so CI's own result is what
-  a tampered browser could fake. A local `pnpm verify` still lets near-workspaces fetch the binary unchecked.
+  a tampered browser could fake. Since 2026-12-11 a local `pnpm verify` doesn't let near-workspaces fetch the binary
+  either: before any sandbox lane it takes `NEAR_SANDBOX_BIN_PATH` only if its SHA-256 is the one pinned in
+  `NEAR_SANDBOX` (`scripts/verify.mjs`, darwin-arm64), or else a copy with that hash already in one of the clone's
+  checkouts, and otherwise refuses with the commands to fetch and check one (`sandboxBinary`). A bare `cargo test` in
+  `contracts/integration-tests` without the variable still downloads it unchecked.
 - **OPER-9 (Low; D451, D454)**: `scripts/dep-audit.mjs` (`pnpm deps:audit`) runs `pnpm audit --prod` and `cargo audit`
   over the six Cargo.lock files (`CARGO_LOCKS`; the sixth, since 2026-12-09, is the test-only `contracts/webauthn-probe`, a subset of hana-signer's), and fails on anything not triaged in `scripts/dep-audit-allow.json` (each entry with
   a reason, the places it applies to and a review date). It runs in CI's `audit` job and in `pnpm verify --full`. The
@@ -6580,6 +7066,21 @@ Fixed:
   an ordinary error, into structs with no map field; hana-signer's only `from_str` (the JSON-form token) decodes into
   strings. The same 1.0.157 update fixes it, on the same plan and dates. The audit then read 33 advisories, 33
   triaged, 0 failing.
+  2026-12-11: the entries due 2026-12-31 reviewed (only releases past the 7-day age). Fixed: the sandbox tests'
+  lockfile to zstd 0.13.4 and zstd-safe 7.4.0 (RUSTSEC-2026-0391, -0403, -0398; nothing else there moved), mock-mpc's
+  to time 0.3.47 with time-core 0.1.8, time-macros 0.2.27 and num-conv 0.2.2 (RUSTSEC-2026-0009 there; never compiled
+  in it). Renewed with fresh reasons, none reaching a contract wasm or a
+  deployed Worker or deployed page: elliptic (no fixed release; the Workers shim secp256k1, the scripts sign with
+  ed25519, and the only browser bundle with it is the never-deployed e2e partner test page),
+  curve25519-dalek, crypto-bigint, rsa, time in the two pinned demo contracts, and rustls and rustls-webpki in the
+  sandbox tests, which near-crypto 0.37's aws-lc-rs pin holds back until the move to near-workspaces 0.24. One of
+  those has a real, narrow path: rustls-webpki (RUSTSEC-2026-0382, distrusted emSign intermediates) checks the
+  certificate when near-workspaces' build script downloads the near-sandbox binary without `NEAR_SANDBOX_BIN_PATH`,
+  so an on-path attacker holding such a key could swap that binary on a dev machine. Closed the same day: `pnpm
+  verify` runs the sandbox lanes only with a binary whose SHA-256 is pinned (OPER-8, below), and CI uses its pinned
+  copy; the entry still runs to 2027-02-28 (a bare `cargo test` there without `NEAR_SANDBOX_BIN_PATH` still
+  downloads), the rest to 2027-03-31. The serde_json plan above now renews the guestbook's and
+  the stamps' places to 2027-03-31. The audit then read 33 advisories, 33 triaged, 0 failing.
   **Still to do by a person**: turn on Dependabot alerts (off on 2026-11-09). Open decision: zod
   3 → 4 (D451).
 - **APIW-4, APIV-3, APIV-7, OPER-5, OPER-6, OPER-11 (Low/Info)**: as in D100. APIV-5: a "KEK compromised" runbook

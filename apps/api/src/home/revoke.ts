@@ -28,7 +28,7 @@ import type { Env } from '../env.ts';
 import { type Ctx, done, lap, newCtx, reject } from '../handlers.ts';
 import { BLANK_SHARE, blob } from '../vault/shares.ts';
 import { homeGate } from './identity.ts';
-import { type HomeRoot, confirmedRoot, sameBytes, scopeRoot } from './root.ts';
+import { type HomeRoot, confirmedRoot, rootRefusal, sameBytes, scopeRoot } from './root.ts';
 
 export const HOME_REVOKE_ENDPOINTS = {
   consent: '/v1/home/consents/revoke',
@@ -101,8 +101,8 @@ export async function handleHomeRevoke(request: Request, env: Env, endpoint: Hom
     if (body.kind === 'consent') return await revokeConsentRow(env, ctx, gate.identity, body.consentId, now, unknown);
     if (body.kind === 'share') return await revokeShareRow(env, ctx, gate.identity, body.shareId, now, unknown);
     return await revokeEmail(env, ctx, gate.identity, body.appId, now, unknown);
-  } catch {
-    return reject(ctx, 503, 'home_directory_unavailable', 'Could not reach the records, try again');
+  } catch (err) {
+    return rootRefusal(ctx, err) ?? reject(ctx, 503, 'home_directory_unavailable', 'Could not reach the records, try again');
   }
 }
 
@@ -136,7 +136,7 @@ async function rowOf(db: D1Database, table: 'vault_consents' | 'vault_shares', i
 async function revokeConsentRow(env: Env, ctx: Ctx, who: Who, consentId: Uint8Array, now: number, unknown: () => Response): Promise<Response> {
   const row = await rowOf(env.DB, 'vault_consents', 'consent_id', consentId);
   if (!row) return unknown();
-  const root = await confirmed(env, ctx, await scopeRoot(env, row.scopeId, who), who);
+  const root = await confirmed(env, ctx, await scopeRoot(env, row.scopeId, who, now), who);
   if (!root) return chainDown(ctx);
   if (!sameBytes(root.pathHash, row.pathHash)) return unknown();
   lap(ctx, 'row');
@@ -153,7 +153,7 @@ async function revokeConsentRow(env: Env, ctx: Ctx, who: Who, consentId: Uint8Ar
 async function revokeShareRow(env: Env, ctx: Ctx, who: Who, shareId: Uint8Array, now: number, unknown: () => Response): Promise<Response> {
   const row = await rowOf(env.DB, 'vault_shares', 'share_id', shareId);
   if (!row) return unknown();
-  const root = await confirmed(env, ctx, await scopeRoot(env, row.scopeId, who), who);
+  const root = await confirmed(env, ctx, await scopeRoot(env, row.scopeId, who, now), who);
   if (!root) return chainDown(ctx);
   if (!sameBytes(root.pathHash, row.pathHash)) return unknown();
   lap(ctx, 'row');
@@ -173,7 +173,7 @@ async function revokeShareRow(env: Env, ctx: Ctx, who: Who, shareId: Uint8Array,
 async function revokeEmail(env: Env, ctx: Ctx, who: Who, appId: string, now: number, unknown: () => Response): Promise<Response> {
   const app = await env.DB.prepare('SELECT scope_id FROM apps WHERE id = ?1').bind(appId).first<{ scope_id: string }>();
   if (!app) return unknown();
-  const root = await confirmed(env, ctx, await scopeRoot(env, app.scope_id, who), who);
+  const root = await confirmed(env, ctx, await scopeRoot(env, app.scope_id, who, now), who);
   if (!root) return chainDown(ctx);
   if (root.userSub === null) return reject(ctx, 503, 'email_sharing_unavailable', 'Email sharing is unavailable in this environment');
   lap(ctx, 'row');

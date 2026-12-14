@@ -17,6 +17,7 @@ import { expectVersion, planApp, sharedWallet, storedMainnetDemo } from './apps.
 import { type Writer, actorId, closeChanges, commitOnApp, committed, NOT_YET, refuse, runWrite, expectReplay } from './cas.ts';
 import { scopeGoogleClients } from './chain.ts';
 import type { HotDb } from './db.ts';
+import { tokenMethodsSetting, withTokenMethods } from '../login-methods.ts';
 import { requireChangeConfig } from './origins.ts';
 import { fitsTtl, pendingPolicy, policyInForce, rawSignInForce, storedPolicy, validatePolicy } from './policy.ts';
 import { type Q, join, q, raw } from './sql.ts';
@@ -90,9 +91,11 @@ export async function updateSettings(db: HotDb, env: Env, w: Writer, i: Settings
     set.push(q`identity_email = ${i.identityEmail}`);
     changed.identityEmail = i.identityEmail;
   }
-  if (i.loginMethods !== undefined && i.loginMethods !== a.login_methods) {
+  // The partner sets the column's Google and email part; a `passkey` in it stays (passkey-spec.md piece 6, P5-a), and
+  // the ledger row names the part the partner set, as before.
+  if (i.loginMethods !== undefined && i.loginMethods !== tokenMethodsSetting(a.login_methods)) {
     if (i.loginMethods !== 'google' && i.loginMethods !== 'google,email') refuse('bad_request', 'loginMethods must be google or google,email');
-    set.push(q`login_methods = ${i.loginMethods}`);
+    set.push(q`login_methods = ${withTokenMethods(a.login_methods, i.loginMethods)}`);
     changed.loginMethods = i.loginMethods;
   }
   if (i.name !== undefined) {
@@ -136,7 +139,7 @@ export async function turnOff(db: HotDb, w: Writer, i: { orgId: string | null; a
     if (!a.login_methods.split(',').includes('email')) return { version: a.settings_version };
     await runWrite(db, w, [
       commitOnApp(w, { kind: 'email.off', detail: {} }, i.appId, i.orgId, q`a.settings_version = ${i.expectedVersion} AND a.deleted_at IS NULL`),
-      q`UPDATE apps SET settings_version = settings_version + 1, login_methods = 'google' WHERE id = ${i.appId} AND ${committed(w.requestId)}`,
+      q`UPDATE apps SET settings_version = settings_version + 1, login_methods = ${withTokenMethods(a.login_methods, 'google')} WHERE id = ${i.appId} AND ${committed(w.requestId)}`,
     ]);
     return { version: i.expectedVersion + 1 };
   }

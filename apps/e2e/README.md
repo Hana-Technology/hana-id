@@ -15,6 +15,13 @@ corepack pnpm --filter @hana-id/e2e staff-demo labels-waiting # … or a partner
 corepack pnpm --filter @hana-id/e2e hand-browser   # a headed Chromium with the suite's Google stub and NEAR relay, for a person (below)
 ```
 
+Passkeys and older SDKs (passkey piece 6-3): the stack's env has passkeys on (`E2E_ENV.passkey`, the API's `PASSKEYS`,
+and on the mocked chain the scope's `passkey:<scope>` client for an app created with `passkey` in its login methods;
+the preview and live envs without them), and the demo app lists `passkey`. `tests/passkey-old-sdk.spec.ts` (Chromium)
+shows a page naming SDK 0.7.0 is offered Google and email only, is sent nothing naming a passkey and is refused one by
+name, where a page naming 0.8.0 on the same kind of app is offered one. `tests/demo-passkey-button.spec.ts` (Chromium)
+clicks the demo's "Sign in with a passkey" and saves it at 1280 and 390 wide with `HANA_SHOTS_DIR=<dir>`.
+
 The hosted demo's NEAR card (D750–D754): `tests/demo.spec.ts` writes to the guestbook on the mocked NEAR testnet
 (`src/server/chain.ts`: users' implicit accounts, `block`, the guestbook's `get_messages`, and the test-only
 `e2e_near_activate` / `e2e_guestbook_add` the mocked relayer routes call, `src/near-relay.ts`, shared with the hand
@@ -186,6 +193,18 @@ every view at 195 px (no sideways scroll, the top bar included, light and dark) 
 there, every control at least 44 px tall at 320, 360, 390 and 430 px (an open stop confirmation's "More" included; Sign
 out by its tap area), the focus ring on every control the keyboard reaches in both themes (WebKit with Option-Tab,
 as Safari), and the wallet's head at 1280 px (the apps under their label, the answer's "No." read and not shown).
+
+Passport Home's "Remove this passkey" for a backup (D1042), in the same spec: Home signed in with Google, the two NEAR
+views rewritten into a wallet made with a passkey on a layout v7 contract, `POST /v1/home/link/retire` answered by the
+test (which checks the token's `retire-root` nonce): every screen, another account never sent, a yes the chain doesn't
+show, and a removal already waiting or in force. `HANA_HOME_REMOVE_SHOTS_DIR` (Chromium) saves each screen at 1280 and
+390.
+
+The same for an email backup (D1046), two tests: Home signed in by email through the stack's real issuer, the views
+rewritten as above. The stack's chain has no such wallet and the issuer reads the chain itself, so the test answers
+the issuer's removal code (`home/start` with `kind: 'retire'`, and that challenge's `verify`) and checks exactly what
+the page sent; `apps/email-issuer/test/home-retire.test.ts` covers the issuer's side. The screens are saved as
+`home-remove-email-…`.
 
 Passport Home's "Ways to sign in" (D874): `tests/home-sign-ins.spec.ts` checks Home reads nothing until "Show ways to
 sign in" and then exactly `get_identity` and `get_account`; an email-only wallet's one line (the address, signed in now,
@@ -466,6 +485,27 @@ then `confirmed` with the same attempt; an app without `earlyAddresses` (`newApp
 its page. The window closes itself at the chain step (D990) and Journear's card shows one line of words, never an
 address (D1009): every drawing of it over the three sign-ins is checked. /v1/login is delayed by a fixed time. The seed
 route (`POST /__e2e/fingerprints`) is gone: nothing needs records the stack's own sign-ins can't make.
+
+A backup opens the passkey wallet (`tests/passkey-backup-signin.spec.ts`, D1045; Chromium, never retried): the mocked
+chain is given a wallet made with a passkey and a Google account as its active backup
+(`POST /__e2e/links/passkey-wallet {scopeId, passkeySub, member}`; the chain there makes no passkey sign-in). On a
+page naming SDK 0.8.0 the Google sign-in shows the member's notice, then opens the wallet: one session on the
+passkey's path, none on Google's own, the addresses the test works out from the test MPC for that path, both NEAR
+providers read for the backup and the passkey; then its key export. A page naming 0.7.0 is refused and nothing opens.
+
+A backup meets its wallet's waiting removal (`tests/passkey-backup-keep.spec.ts`, D1048; Chromium, never retried): the
+wallet's removal is put on the mocked chain (`POST /__e2e/links/passkey-removal {scopeId, passkeySub, by, inMs,
+waitMs?, staleFallback?}`; `by: null` takes it away, and with nothing but the wallet named it reads the state), which
+then carries `retirement` in `get_identity` and `get_account`. The stop's route, `POST /v1/link/retire/cancel`, is
+the stack's stand-in (`retireCancel` in `src/server/api.ts`: the Worker's own is off below contract layout v7, which
+this chain is); it checks the token's identity, its nonce for the root, member, epoch and salt, the epoch and that a
+removal waits. A Google backup: the notice, Continue, Keep (one `cancel_retire_root`, "Removal stopped"), too late,
+nothing to stop, the providers disagreeing after the stop (`staleFallback`), the API refusing or lying (the route
+answered by the test), and a second provider that can't confirm the account (Continue only; with no removal in the
+sign-in's own view, "We couldn't check the removal"); with the removal in force, the member's notice "A passkey was
+removed". An email backup: the
+notice and Continue (its code for a stop needs the email issuer's v7 switch, which the stack doesn't have). With
+`HANA_SHOTS_DIR=<dir>` it saves every screen as `passkey-6-5b-…` at 1280 and 390 wide.
 
 `tests/instant-signin-steps.ts` holds the steps the instant sign-in specs share (the controls, the held POST /v1/login,
 `writeAndConfirm`: the first sign-in writes the records, a second confirms them). `POST /__e2e/instant-signin` is
@@ -838,6 +878,30 @@ production applies. Mainnet chains are still not browser-tested.
 One thing routing changes: Playwright answers the CORS preflight of a routed request itself (allowing it), so in live
 mode the API's preflight answer isn't what the browser checks; the actual response's CORS headers, which are the
 API's, still are. The test-app pages reach the API unrouted, so the preflight rule stays browser-tested there.
+
+## Passkeys switched on: `local-e2e-passkey` (piece 6-2, D1035)
+
+The e2e env has a `passkey` block (piece 6-3), but its auth origin is `127.0.0.1`, which WebAuthn refuses as a
+domain: its window draws the passkey screens, and no device sheet opens there. A fourth env, `local-e2e-passkey`
+(`PASSKEY_ENV` in `src/stack.ts`), is the e2e env at `localhost`: only its auth pages
+are built (`pages/local-e2e-passkey/auth`) and served on a port of their own (`PORTS.passkeyAuth`, base + 23) at
+`http://localhost` (WebAuthn refuses an IP address as its domain; the passkey domain is `localhost`, exactly the auth
+origin's host), with `PASSKEYS=on` for `/login`'s CSP. Its vault, API and chain are the e2e env's.
+
+`tests/passkey-window.spec.ts` (Chromium only: its authenticator is CDP's virtual one, CTAP2, internal, discoverable,
+user-verified) plays the vault: a page on the vault's origin (routed by the spec) opens `/login?from=vault` and
+answers its hello with a passkey sign-in's auth-params; the login relay (`/v1/login-relay`) is answered in the spec's
+browser-context route; every answer the window relays is checked by the vault's own `checkPasskeyAnswer` over an
+in-test chain, and the spec writes the vault's notices (`passkey_check`, `leave`). It covers sign-up then sign-in,
+`excludeCredentials`, "not ready yet" with and without the saved key, the other checks, a device that can't make one,
+a `SecurityError`, a browser without WebAuthn, a passkey asked for by name (`method: 'passkey'`), and "Use another
+way" after a check (D1035): the Google stub (its redirect URIs include `local-e2e-passkey`'s callback) answers, and
+the spec checks that Google's real callback writes the ID token, with the login's nonce, to the switch leg's slot. With `HANA_SHOTS_DIR` set it saves every screen at desktop and
+narrow sizes:
+
+    HANA_SHOTS_DIR=<dir> corepack pnpm exec playwright test --project=chromium tests/passkey-window.spec.ts
+
+The whole stack with a passkey (the vault page, the mocked `/v1/login`, the mocked contract) needs SDK 0.8.0 (6-3).
 
 ## The EVM transaction preview switched on: `local-e2e-preview` (D976 phase 2)
 

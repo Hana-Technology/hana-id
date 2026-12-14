@@ -3,7 +3,7 @@
 // so a malformed, swapped, replayed or stale link is refused before any gas is spent. The contract re-checks all of
 // it; a precheck can only refuse, never make a link the contract would refuse succeed.
 import type { AccountView, IdentityView } from './link-views.ts';
-import { JOIN_LINK_IDENTITY, JOIN_SESSION_IDENTITY, autoLinkNonce, identityKey } from './session-crypto.ts';
+import { JOIN_LINK_IDENTITY, JOIN_SESSION_IDENTITY, autoLinkNonce, identityKey, signupBackupNonce } from './session-crypto.ts';
 import { fromHex, hex } from './bytes.ts';
 
 /** The contract's `MAX_MEMBERS`: an account is its root and at most 3 members. */
@@ -105,6 +105,41 @@ export async function precheckAutoLink(c: AutoLinkCheck): Promise<LinkRefusal | 
 export function autoLinkRoot(x: Side, e: Side): { provider: string; sub: string } {
   const side = reaches(e.identity) ? e : x;
   return side.identity.status === 'member' && side.identity.root ? side.identity.root : { provider: side.provider, sub: side.sub };
+}
+
+export interface SignupBackupCheck {
+  signer: string;
+  scopeId: string;
+  /** sha256 of the sign-up's session nonce preimage. */
+  sessionHash: Uint8Array;
+  /** The passkey that signs up (provider `passkey`, its `sub` from the verified proof). */
+  passkey: Side;
+  /** The backup's token's identity (Google or email). */
+  backup: Side;
+  linkNonce: string | null;
+}
+
+/** The passkey's identity already has a wallet, a link or an account in the scope: only a new wallet takes a backup at once. */
+export const SIGNUP_NOT_NEW = 'A sign-up backup needs a new wallet';
+
+/**
+ * `create_session_and_derive` with a passkey proof and `link_jwt` (links.rs `signup_link`, D1030), judged from the
+ * chain reads in `c`, in the contract's order: null when the contract would make the backup an active member of the
+ * passkey's new account, else why not. The token's own checks (genuine, a client of this scope) are the caller's.
+ * - the passkey's identity has no wallet mark, is no member (pending or active) and roots no account, even an
+ *   emptied one: the wallet is being made by this very call;
+ * - the token's nonce is the `signup_backup` nonce of this session and this passkey;
+ * - the backup has no wallet of its own, is no member and roots no account;
+ * - the account has room (always, for a new account: the passkey is its root, the backup its first member).
+ */
+export async function precheckSignupBackup(c: SignupBackupCheck): Promise<LinkRefusal | null> {
+  const { passkey: x, backup: b } = c;
+  if (x.identity.status !== 'own' || x.identity.opened || x.account !== null) return refused('not_new_wallet', SIGNUP_NOT_NEW);
+  const expected = await signupBackupNonce(c.signer, c.scopeId, c.sessionHash, fromHex(x.identity.key));
+  if (c.linkNonce !== expected) return refused('link_mismatch', 'The backup token doesn’t commit to this sign-up');
+  if (b.identity.opened) return refused('has_wallet', 'Sign-in method already has a wallet');
+  if (b.identity.status !== 'own' || b.account !== null) return refused('already_linked', 'Sign-in method is already linked');
+  return roomFor(null, x.provider, b.provider);
 }
 
 /** links.rs `assert_room`: fewer than MAX_MEMBERS members and no sign-in method of `provider` yet (the root's included). */

@@ -22,13 +22,19 @@ describe('IssuerRpc reads only (D434)', () => {
     expect(text).toMatch(/\.prepare\(/u);
   });
 
-  it('the entrypoint runs no SQL itself and touches only this.env.DB', () => {
+  it('the entrypoint runs no SQL itself and touches only this.env.DB (and the PASSKEYS var, a string)', () => {
     const text = code(rpc);
     expect(text).not.toMatch(/\.prepare\(|\.batch\(|\.exec\(/u);
     const bindings = new Set([...text.matchAll(/this\.env\.([A-Z_]+)/gu)].map((m) => m[1]));
-    expect([...bindings]).toEqual(['DB']);
+    // D1034: `PASSKEYS` is a plain var (`signupBackupOn`); the whole env is never passed on, destructured or indexed.
+    expect([...bindings].sort()).toEqual(['DB', 'PASSKEYS']);
+    expect(text).not.toMatch(/this\.env(?!\.(DB|PASSKEYS)\b)/u);
     // It imports nothing that writes: only its readers, the logger, the shared input type and console-core's schemas.
     const imports = [...text.matchAll(/from '([^']+)'/gu)].map((m) => m[1]).sort();
-    expect(imports).toEqual(['../env.ts', '../issuer-apps.ts', '../log.ts', './common.ts', '@hana-id/console-core', 'cloudflare:workers'].sort());
+    expect(imports).toEqual(['../env.ts', '../issuer-apps.ts', '../log.ts', '../passkey/switch.ts', './common.ts', '@hana-id/console-core', 'cloudflare:workers'].sort());
+    // The switch's module imports a type only: no re-export from another module, no dynamic import.
+    const sw = read('passkey/switch.ts');
+    expect([...code(sw).matchAll(/^import .*$/gmu)].map((m) => m[0])).toEqual(["import type { Env } from '../env.ts';"]);
+    expect(code(sw)).not.toMatch(/\bexport\b[^;]*\bfrom\b|\bimport\s*\(/u);
   });
 });

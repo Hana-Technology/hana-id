@@ -16,7 +16,7 @@ import { EVM_SPONSOR_LIMITS } from '../src/evm/sponsor-checks.ts';
 import { maxStartingFees, sponsorGasLimit } from '../src/evm/op-fee.ts';
 import { encodeExecuteCalldata } from '@hana-id/core/evm-sponsor';
 import { RateLimiter } from '../src/rate-limiter.ts';
-import { appHeaders, call, midDayAhead, ORIGIN, seedApp, type SeededApp, staleMarkers, startOfMinuteClockAhead } from './helpers.ts';
+import { appHeaders, call, midDayAhead, ORIGIN, seedApp, type SeededApp, staleMarkers, startOfMinuteClockAhead, tryEnded } from './helpers.ts';
 import { vaultHeaders } from './vault-helpers.ts';
 import { isEvmSponsorPrepareResponse, isEvmSponsorSendResponse, isEvmSponsorStatusResponse } from '../../../packages/core/src/api-types.ts';
 import {
@@ -2062,7 +2062,10 @@ describe('the relayer’s balance covers the worst case (×3) before anything is
 });
 
 describe('an app’s sends in flight (at most 4 of the relayer’s 8 unmined)', () => {
-  it('a fifth while four are unconfirmed: 429 relayer_busy, retry in 5 s; a settled one frees its slot', async () => {
+  // Six sends in a row, four waiting out their receipt (as M2's below): to 10 s in loaded verify runs; 120 s, and a
+  // timed-out try stops (tryEnded).
+  it('a fifth while four are unconfirmed: 429 relayer_busy, retry in 5 s; a settled one frees its slot', { timeout: 120_000 }, async ({ onTestFinished }) => {
+    const ended = tryEnded(onTestFinished);
     const s = await setup();
     receiptKind = 'none';
     const users = [s.user, testUser(), testUser(), testUser(), testUser()];
@@ -2070,7 +2073,11 @@ describe('an app’s sends in flight (at most 4 of the relayer’s 8 unmined)', 
       await rememberAccount(s.app.scope, u.address);
       s.chain.codes.set(u.address.toLowerCase(), DESIGNATOR);
     }
-    for (const u of users.slice(0, 4)) expect((await send(s, signedSend(u).body)).status).toBe(504);
+    for (const u of users.slice(0, 4)) {
+      ended.throwIfAborted();
+      expect((await send(s, signedSend(u).body)).status).toBe(504);
+    }
+    ended.throwIfAborted();
     const r = await send(s, signedSend(users[4]!).body);
     const b = await body(r);
     expect([r.status, b.code, b.retryAfterS]).toEqual([429, 'relayer_busy', 5]);
@@ -2081,6 +2088,7 @@ describe('an app’s sends in flight (at most 4 of the relayer’s 8 unmined)', 
     s.chain.receipts.set(hash, receiptFor(req, hash, 'executed'));
     await ageRows();
     await reconcile(s);
+    ended.throwIfAborted();
     receiptKind = 'executed';
     expect((await send(s, signedSend(users[4]!).body)).status).toBe(200);
   });
@@ -2162,7 +2170,10 @@ describe('M1: nothing taken can leak', () => {
 });
 
 describe('M2: a full share settles its own open rows inline', () => {
-  it('four sends whose receipts came after the wait: the fifth settles them first (no cron) and goes through', async () => {
+  // Five sends in a row, four waiting out their receipt: 1.6 to 2.6 s quiet, to 12 s in loaded verify runs, once past
+  // 30 s (2026-12-11). A timed-out try stops (tryEnded), never setting the file's receiptKind under its retry's sends.
+  it('four sends whose receipts came after the wait: the fifth settles them first (no cron) and goes through', { timeout: 120_000 }, async ({ onTestFinished }) => {
+    const ended = tryEnded(onTestFinished);
     const s = await setup();
     receiptKind = 'none';
     const users = [s.user, testUser(), testUser(), testUser(), testUser()];
@@ -2170,11 +2181,15 @@ describe('M2: a full share settles its own open rows inline', () => {
       await rememberAccount(s.app.scope, u.address);
       s.chain.codes.set(u.address.toLowerCase(), DESIGNATOR);
     }
-    for (const u of users.slice(0, 4)) expect((await send(s, signedSend(u).body)).status).toBe(504);
+    for (const u of users.slice(0, 4)) {
+      ended.throwIfAborted();
+      expect((await send(s, signedSend(u).body)).status).toBe(504);
+    }
     for (const req of s.relayer.sends) {
       const hash = keccakHex(rawFor(req));
       s.chain.receipts.set(hash, receiptFor(req, hash, 'executed'));
     }
+    ended.throwIfAborted();
     receiptKind = 'executed';
     expect((await send(s, signedSend(users[4]!).body)).status).toBe(200);
     expect((await auditRows(s.user.address))[0]?.status).toBe('executed');

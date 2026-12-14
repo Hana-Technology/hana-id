@@ -25,7 +25,7 @@ const NEAR = 10n ** 24n;
 const PROD_DELAYS = { issuerKeyDelayMs: 7_200_000, governanceDelayMs: 259_200_000 };
 
 /** Batch B allowlist state 1 (docs/batch-b-spec.md, "Relayer allowlists"). */
-const SESSION = ['create_session', 'create_session_and_derive', 'derive_key', 'revoke_session', 'link_identity', 'cancel_link', 'unlink_identity', 'record_wallet_fingerprints'];
+const SESSION = ['create_session', 'create_session_and_derive', 'derive_key', 'revoke_session', 'link_identity', 'cancel_link', 'unlink_identity', 'record_wallet_fingerprints', 'retire_root', 'cancel_retire_root'];
 const OWNER = ['propose_change', 'cancel_change', 'remove_client', 'disable_shared_login', 'execute_change'];
 const HOME = ['create_session_and_derive'];
 /** The governance contract's updater key methods (its UPDATER_METHODS) and the v1 key's. */
@@ -275,7 +275,7 @@ describe('buildDeployPlan', () => {
     });
 
     it('an allowlist change (batch 6) swaps the session keys in place: one plan, no delete commands to run first', () => {
-      const batchB = SESSION.filter((x) => !['link_identity', 'cancel_link', 'unlink_identity', 'record_wallet_fingerprints'].includes(x));
+      const batchB = SESSION.filter((x) => !['link_identity', 'cancel_link', 'unlink_identity', 'record_wallet_fingerprints', 'retire_root', 'cancel_retire_root'].includes(x));
       const p = buildDeployPlan(m, deployed({ relayerAccessKeys: [fc('ed25519:s1', m.signer, batchB), fc('ed25519:s2', m.signer, batchB)], poolKeysInFile: { session: ['ed25519:s1', 'ed25519:s2'], owner: [], home: [] } }), opts);
       expect(p.blockers).toEqual([]);
       expect(p.warnings.join('\n')).toContain(`ed25519:s1 on ${m.relayer} has methods ${batchB.join(', ')}; expected ${SESSION.join(', ')}: replaced`);

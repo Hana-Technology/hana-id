@@ -146,6 +146,27 @@ describe('the writer role', () => {
     expect((await failure(record(strip(event({ endpoint: 'home_link_cancel', app_id: null })))))?.code).toBe('22023');
   });
 
+  it('records Passport Home’s request to remove a passkey (migrations-usage 0013, D1042): home_link_retire, a scope and no app, without a uid', async () => {
+    const e = event({ endpoint: 'home_link_retire', app_id: null, uid: undefined, org_id: 'org_hana', scope_id: 'sretire', request_id: 'home-link-retire-0001' });
+    expect(usageEventV1.safeParse(strip(e)).success).toBe(true);
+    expect(await asWriter(() => record(e))).toBe(true);
+    const [row] = await db.query<{ endpoint: string; app_id: string | null; org_id: string; scope_id: string; uid: unknown; relayed: boolean }>("SELECT endpoint, app_id, org_id, scope_id, uid, relayed FROM usage.events WHERE request_id = 'home-link-retire-0001'");
+    expect(row).toEqual({ endpoint: 'home_link_retire', app_id: null, org_id: 'org_hana', scope_id: 'sretire', uid: null, relayed: true });
+    // With an app it is refused, by the function and by the table's own rule, as a Home link cancel is.
+    const withApp = strip(event({ endpoint: 'home_link_retire', uid: undefined }));
+    expect(usageEventV1.safeParse(withApp).success).toBe(false);
+    expect((await failure(record(withApp)))?.code).toBe('22023');
+    const direct = (app: string | null) =>
+      failure(db.query("INSERT INTO usage.events (request_id, at, org_id, app_id, scope_id, endpoint, outcome, status, latency_ms, relayed) VALUES ($1, now(), 'o', $2, 's', 'home_link_retire', 'ok', 200, 1, false)", [`direct-retire-${app}`, app]));
+    expect((await direct('app_a'))?.code).toBe('23514');
+    expect(await direct(null)).toBeNull();
+    // A uid is never carried by it.
+    expect((await failure(record(strip(event({ endpoint: 'home_link_retire', app_id: null })))))?.code).toBe('22023');
+    // The older kinds keep their rule: a Home link cancel and a fingerprint write are as before.
+    expect((await failure(record(strip(event({ endpoint: 'home_link_cancel', uid: undefined })))))?.code).toBe('22023');
+    expect((await failure(record(strip(event({ endpoint: 'wallet_fingerprints', app_id: null, uid: undefined })))))?.code).toBe('22023');
+  });
+
   it('records instant sign-in’s fingerprint write (migrations-usage 0012, D982): wallet_fingerprints, with its app, without a uid', async () => {
     const e = event({ endpoint: 'wallet_fingerprints', uid: undefined, request_id: 'wallet-fingerprints-0001' });
     expect(usageEventV1.safeParse(strip(e)).success).toBe(true);
@@ -346,6 +367,8 @@ describe('record_event', () => {
       event({ endpoint: 'home_link_cancel', app_id: null, uid: undefined, outcome: 'rejected', code: 'contract_rejected', status: 422 }),
       event({ endpoint: 'wallet_fingerprints', uid: undefined }),
       event({ endpoint: 'wallet_fingerprints', uid: undefined, outcome: 'rejected', code: 'contract_rejected', status: 422 }),
+      event({ endpoint: 'home_link_retire', app_id: null, uid: undefined }),
+      event({ endpoint: 'home_link_retire', app_id: null, uid: undefined, outcome: 'rejected', code: 'contract_rejected', status: 422 }),
       event({ outcome: 'rejected', code: 'contract_rejected', status: 400, uid: undefined }),
       event({ outcome: 'error', code: 'timeout', status: 504, uid: undefined }),
       event({ latency_ms: 0, status: 599, at_ms: NOW }),

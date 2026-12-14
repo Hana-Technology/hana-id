@@ -1,7 +1,12 @@
 # Linked accounts: signing in without waiting for the email check (design)
 
-Status: **Design only, PARKED by the Tech Lead on 2026-12-10 (D1016). Nothing is built, and nothing is to be built
-from this file as it stands.**
+Status: **Built on `perf/linked-match-skip` (D1043, decided by the Tech Lead on 2026-12-11). This file is the
+design it was built from and is history: the current state is `architecture.md` and `security.md` "Sign-in step 4"
+and `operations.md`. One thing was built stricter than written here: only a browser that remembers a word for the
+pinned root asks the providers anything more, and a word is remembered for links made by choice too (D1043 says
+why). Section 11's decisions are answered in D1043.**
+
+What follows is the text as it stood while parked (2026-12-10, D1016).
 
 - **Why parked.** It helps only linked accounts on a browser that has signed in before. The gain is small and
   uneven: about 1.5 s on the first measured sign-in and 0.1 to 0.3 s on the second, and none when the NEAR providers

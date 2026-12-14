@@ -366,6 +366,20 @@ const VALID_WINDOW: Record<WindowMessageType, Record<string, unknown>> = {
     relayId: AUTH_PARAMS.relayId,
     relayKey: new Uint8Array(32),
   },
+  'hana:home-retire-params': {
+    v: 1,
+    t: 'hana:home-retire-params',
+    signer: 'hana-signer.testnet',
+    clientId: 'shared.apps.googleusercontent.com',
+    scopeId: 's1',
+    rootKey: 'a'.repeat(64),
+    actorKey: 'b'.repeat(64),
+    epoch: 3,
+    salt: new Uint8Array(32),
+    nonce: 'A'.repeat(43),
+    relayId: AUTH_PARAMS.relayId,
+    relayKey: new Uint8Array(32),
+  },
   'hana:auth-progress': { v: 1, t: 'hana:auth-progress', stage: 'email_code' },
   'hana:auth-progress-ack': { v: 1, t: 'hana:auth-progress-ack', stage: 'google' },
   'hana:approve-hello': { v: 1, t: 'hana:approve-hello' },
@@ -505,6 +519,31 @@ describe('window messages', () => {
     expect(parseWindowMessage({ ...VALID_WINDOW['hana:home-cancel-params'], ...change }, ['hana:home-cancel-params'])).toBeNull();
   });
 
+  // D1042: Home's request to remove a wallet's passkey: one scope, one root, one actor, one epoch; the shared client only.
+  it.each([
+    ['an upper-case key', { actorKey: 'B'.repeat(64) }],
+    ['a short key', { rootKey: 'a'.repeat(63) }],
+    ['the root as the actor', { actorKey: 'a'.repeat(64) }],
+    ['a negative epoch', { epoch: -1 }],
+    ['a fractional epoch', { epoch: 1.5 }],
+    ['a 3-byte salt', { salt: new Uint8Array(3) }],
+    ['a bad scope', { scopeId: 'S 1' }],
+    ['a short nonce', { nonce: 'n'.repeat(42) }],
+    ['the exit client', { exit: true }],
+    ['an action', { action: 'cancel' }],
+    ['a member key (the cancel message’s field)', { memberKey: 'c'.repeat(64) }],
+    ['an app name', { appName: 'Partner' }],
+    ['a login hint', { loginHint: '123' }],
+  ])('home-retire-params refuses %s', (_, change) => {
+    expect(parseWindowMessage({ ...VALID_WINDOW['hana:home-retire-params'], ...change }, ['hana:home-retire-params'])).toBeNull();
+  });
+
+  it('a retire message is never read as a cancel message, nor a cancel message as a retire one', () => {
+    expect(parseWindowMessage({ ...VALID_WINDOW['hana:home-retire-params'], t: 'hana:home-cancel-params' }, ['hana:home-cancel-params'])).toBeNull();
+    expect(parseWindowMessage({ ...VALID_WINDOW['hana:home-cancel-params'], t: 'hana:home-retire-params' }, ['hana:home-retire-params'])).toBeNull();
+    expect(parseWindowMessage(VALID_WINDOW['hana:home-retire-params'], ['hana:home-cancel-params'])).toBeNull();
+  });
+
   // H10: either message may name Hana Home's exit client (`exit: true`, answered at /home/callback); nothing else.
   it.each(['hana:home-params', 'hana:home-derive-params'] as const)('%s takes `exit: true` and only that', (t) => {
     expect(parseWindowMessage({ ...VALID_WINDOW[t], exit: true }, [t])).toMatchObject({ exit: true });
@@ -608,6 +647,16 @@ describe('window messages', () => {
         expect(parseWindowMessage({ ...base, logoUrl: bad }, [t]), `${t} ${String(bad)}`).toBeNull();
       }
     }
+  });
+
+  it('export-context takes an optional passkeySub of exactly 64 lowercase hex characters (a passkey’s wallet, D1041)', () => {
+    const base = VALID_WINDOW['hana:export-context'];
+    expect(parseWindowMessage({ ...base, passkeySub: 'a1'.repeat(32) }, ['hana:export-context'])).toEqual({ ...base, passkeySub: 'a1'.repeat(32) });
+    for (const bad of [null, '', 'a1'.repeat(31), 'a1'.repeat(33), 'A1'.repeat(32), `${'a1'.repeat(31)}zz`, 1, ['a1'.repeat(32)], { sub: 'a1'.repeat(32) }]) {
+      expect(parseWindowMessage({ ...base, passkeySub: bad }, ['hana:export-context']), String(bad)).toBeNull();
+    }
+    // No other word for it is taken.
+    for (const key of ['passkey', 'method', 'sub', 'cred']) expect(parseWindowMessage({ ...base, [key]: 'a1'.repeat(32) }, ['hana:export-context']), key).toBeNull();
   });
 
   it('approve-request and consent-request take an optional testApp flag that is only ever true (D39)', () => {

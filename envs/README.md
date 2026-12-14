@@ -180,6 +180,16 @@ sign-in that lasts up to 7 days (24 hours without it) and an app's session lengt
 network with it on is refused. It changes no app by itself, and it must not go on before the env's contract is at
 layout v6: `docs/operations.md` "Longer sessions (up to 7 days): the switch and the order" has the order.
 
+`passkey` (optional, testnet only; passkey-spec.md piece 6, P5-a): `{ "rpId": "<host>" }`, the env's passkey domain,
+which must be exactly the host of `authOrigin` (never a parent name; a manifest without `authOrigin` is refused), and
+only beside `rpcFallback` (piece 6-1: the vault reads every passkey fact from two NEAR providers). With
+it the API gets the var `PASSKEYS = "on"` (`POST /v1/login` takes a passkey proof; `GET /v1/app` lists `passkey` for
+an app whose `login_methods` has it and whose scope's `passkey:<scope_id>` client is in force) and the pages' build
+gets `HanaEnv.passkey` (the vault's passkey sign-in, for pages on SDK 0.8.0 or later; the sign-in window draws no
+passkey until piece 6-2). Absent: all of it is off. No manifest has it; it must not go
+on before the env's contract is layout v7 with the `(rp_id, origin)` pair in force (`docs/operations.md` "Passkey
+brakes"). Its limits come with piece 7.
+
 `rpcFallback` (optional): a second NEAR JSON-RPC endpoint, `https` only and not `rpc` itself, ideally from another
 provider. The vault and the export window read from it (session re-syncs, the login's registry check, transaction
 polling) only when `rpc` errors or doesn't answer within 8 s; each read's answer comes from one endpoint. It is built

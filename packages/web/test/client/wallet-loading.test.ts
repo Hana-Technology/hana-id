@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ANNOUNCE_CLEAR_MS, ANNOUNCE_TEXT } from '../../src/client/client.ts';
 import type { HanaError } from '../../src/client/errors.ts';
+import { HanaIdModule } from '../../src/stellar-wallets-kit.ts';
 import { EVM, EVM_2, LOGGED_IN, STELLAR, STELLAR_2, type Setup, type SetupOptions, flush, setup } from './harness.ts';
 
 const LOGIN_RESULT = { addresses: { stellar: STELLAR, evm: EVM }, expiresAtMs: 1_900_000_000_000, persistence: 'session' as const };
@@ -151,6 +152,39 @@ describe('hana.walletLoading (quiet sign-in piece 4, D1009)', { retry: 0 }, () =
     expect(changes).toEqual([true, false]);
     expect(s.client.walletLoading).toBe(false);
   });
+
+  // D1026: the vault answers the sign-in a sign-out ended (`login_cancelled`) at the sign-out, before the sign-out's own
+  // answer, whatever the sign-in's last request is doing. With this SDK as it is (0.7.0), each of the three ways a page
+  // signs out then looks signed out by the time the sign-out resolves, with no failure words, and a click on Sign in
+  // straight after it starts a fresh sign-in instead of joining the one that ended.
+  for (const [name, signOut] of [
+    ['hana.logout()', () => s.client.logout()],
+    ['wagmi’s disconnect (wallet_revokePermissions)', () => s.client.ethereum.request({ method: 'wallet_revokePermissions', params: [{ eth_accounts: {} }] })],
+    ['the Stellar kit’s disconnect', () => new HanaIdModule(s.client).disconnect()],
+  ] as const) {
+    it(`a sign-out during the load (${name}), answered in the vault’s order (D1026): signed out when it resolves, no failure words, the next login() fresh`, async () => {
+      const { login } = await inWindow();
+      s.vault.handle('hana_logout', () => 'manual');
+      await chain();
+      expect([s.client.status, s.client.walletLoading]).toEqual(['logging_in', true]);
+      const out = signOut();
+      await flush();
+      s.vault.replyError(s.vault.last('hana_login').id, 'login_cancelled', 'Logged out', { reason: 'logout' });
+      s.vault.reply(s.vault.last('hana_logout').id, null);
+      await out;
+      expect(s.client.status).toBe('logged_out');
+      expect(s.client.walletLoading).toBe(false);
+      expect(s.client.addresses).toBeNull();
+      expect(changes).toEqual([true, false]);
+      expect(await rejection(login)).toMatchObject({ code: 'login_cancelled', data: { reason: 'logout' } });
+      expect(said()).not.toBe(ANNOUNCE_TEXT.failed);
+      const logins = () => s.vault.requests.filter((r) => r.method === 'hana_login').length;
+      const again = s.client.login();
+      again.catch(() => {});
+      await flush();
+      expect(logins()).toBe(2);
+    });
+  }
 
   it('replaced by another sign-in: false at once (the new one is back in its window), true again at the new one’s own `chain`', async () => {
     const { login: first } = await inWindow();

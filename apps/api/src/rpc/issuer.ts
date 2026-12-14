@@ -13,6 +13,7 @@ import { type IssuerAnswer, type IssuerApp, issuerAppByIdInput, issuerAppByKeyIn
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import type { Env } from '../env.ts';
 import { issuerAppById, issuerAppByKey, issuerScopeHasEmailApp } from '../issuer-apps.ts';
+import { passkeysOn } from '../passkey/switch.ts';
 import { log } from '../log.ts';
 import type { InputSchema } from './common.ts';
 
@@ -33,12 +34,12 @@ async function answer<I, T extends object>(method: string, schema: InputSchema<I
 export class IssuerRpc extends WorkerEntrypoint<Env> {
   /** The app behind a publishable key (null: unknown, revoked past its grace, or deleted). */
   appByKey(c: unknown): Promise<IssuerAnswer<{ app: IssuerApp | null }>> {
-    return answer('issuer.appByKey', issuerAppByKeyInput, c, async ({ pk }) => ({ app: await issuerAppByKey(this.env.DB, pk, Date.now()) }));
+    return answer('issuer.appByKey', issuerAppByKeyInput, c, async ({ pk }) => ({ app: await issuerAppByKey(this.env.DB, pk, Date.now(), passkeysOn({ PASSKEYS: this.env.PASSKEYS })) }));
   }
 
   /** An undeleted app by id (null otherwise). */
   appById(c: unknown): Promise<IssuerAnswer<{ app: IssuerApp | null }>> {
-    return answer('issuer.appById', issuerAppByIdInput, c, async ({ appId }) => ({ app: await issuerAppById(this.env.DB, appId) }));
+    return answer('issuer.appById', issuerAppByIdInput, c, async ({ appId }) => ({ app: await issuerAppById(this.env.DB, appId, passkeysOn({ PASSKEYS: this.env.PASSKEYS })) }));
   }
 
   /** Whether the scope has an active, undeleted app with email on. */

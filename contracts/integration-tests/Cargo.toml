@@ -27,7 +27,8 @@ near-primitives = "0.37"
 near-crypto = "0.37"
 near-jsonrpc-client = "0.22"
 near-jsonrpc-primitives = "0.37"
-# near-crypto 0.37.4 pins aws-lc-rs =1.16.2; rustls >= 0.23.46 needs aws-lc-rs ^1.18. Not used directly.
+# near-crypto 0.37.4 pins aws-lc-rs =1.16.2; rustls 0.23.44 and later (and rustls-webpki 0.103.16 and later) need
+# aws-lc-rs ^1.18, so the lockfile stays on 0.23.43 until near-workspaces 0.24. Not used directly.
 rustls = { version = ">=0.23, <0.23.46", default-features = false }
 
 # RSA key generation is slow unoptimised.

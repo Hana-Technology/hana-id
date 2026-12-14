@@ -109,6 +109,8 @@ export interface PagesEnv {
   evmSponsor?: string;
   /** EVM_PREVIEW_ORIGINS (/approve's connect-src names the preview's providers, D976), when the env switches it on. */
   evmPreviewOrigins?: string;
+  /** PASSKEYS on (/login's connect-src names the API, piece 6-2), when the env has a passkey domain. */
+  passkeys?: boolean;
 }
 
 export const E2E_PAGES: PagesEnv = { envName: ENV_NAME, vaultOrigin: VAULT_ORIGIN, authOrigin: AUTH_ORIGIN, apiUrl: API_URL, nearRpc: NEAR_RPC, nearRpcFallback: NEAR_RPC_FALLBACK, emailIssuerUrl: ISSUER_URL, evmSponsor: e2eEvmSponsorVar(e2eRelayer().address) };
@@ -144,6 +146,7 @@ export function authHost(api: ApiModules, pages: PagesEnv = E2E_PAGES): Handler 
     ...(pages.nearRpcFallback ? { NEAR_RPC_FALLBACK: pages.nearRpcFallback } : {}),
     ...(pages.emailIssuerUrl ? { EMAIL_ISSUER_URL: pages.emailIssuerUrl } : {}),
     ...(pages.evmPreviewOrigins ? { EVM_PREVIEW_ORIGINS: pages.evmPreviewOrigins } : {}),
+    ...(pages.passkeys ? { PASSKEYS: 'on' } : {}),
     // As scripts/pages-wrangler.ts sets it: the e2e env is a dev env on testnet.
     MAINNET_DEMO_BALANCE: '1',
     ASSETS: assetsFetcher(join(PAGES_DIR, pages.envName, 'auth')),

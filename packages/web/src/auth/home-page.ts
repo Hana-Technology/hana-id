@@ -30,6 +30,15 @@
 // the chain's email keys. Then every API call is signed with that key (home-api.ts). A new sign-in always makes a new
 // key. Two methods are two accounts, even with the same id (D559).
 //
+// A passkey (piece 6-6, D1028, D1032, D1039): "Continue with a passkey" where this build has a passkey domain on the
+// auth origin's own host and the API says Home's passkey exit client is in force (`passkeySignIn`). No child window:
+// the page asks the device for an ordinary proof for `hana-home` over the Home key's nonce, ending when the Home sign-in
+// ends, and checks it as the contract will (home-passkey.ts) before it signs anything with it. The passkey's wallets
+// come from the chain, not the API's list (the directory keeps no passkey row): `get_identity` on both NEAR providers
+// for each wallet Home lists. Opening a wallet and its move are one passkey prompt each (home-export.ts); a waiting
+// removal has "Keep this passkey" on the passkey's row (home-passkey-keep.ts). A passkey has no name on Home (the Tech
+// Lead, 2026-12-11, D1032): the name parts are hidden.
+//
 // The sign-in lasts 15 minutes. The page tells its end from the identity's own end and from a 401; it warns two
 // minutes before; when it ends, everything on screen stays and nothing is fetched until the user signs in again; no
 // request is ever sent again by the page itself.
@@ -49,7 +58,7 @@
 // - Nothing of a wallet address the page has only from the list (Journear's records, which a compromised API or D1 could
 //   change) is in the page (D967): each chain is named "hidden until you open your wallet" until the wallet is opened on
 //   this page (home-export.ts: "Show my addresses", or the move) and its own addresses worked out here from its key.
-import { ApiError, HOME_EMAIL_AUDIENCE, type Jwk, RELAY_KEY_BYTES, type RelayReadResponse, type WindowMessage, base64UrlEncode, decryptRelayPayload, isJsonFormToken, isRelayToken, parseWindowMessage, randomBytes, relayIdFor, sessionKeyFailure, verifyGoogleIdToken } from '@hana-id/core';
+import { ApiError, HOME_EMAIL_AUDIENCE, type IdentityView, type Jwk, RELAY_KEY_BYTES, type RelayReadResponse, type WindowMessage, base64UrlEncode, decryptRelayPayload, isJsonFormToken, isRelayToken, parseWindowMessage, randomBytes, relayIdFor, sessionKeyFailure, verifyGoogleIdToken } from '@hana-id/core';
 import { BRAND } from '@hana-id/brand';
 import type { HanaEnv } from '../hana-env.ts';
 import type { AuthApi } from './api.ts';
@@ -63,6 +72,7 @@ import { HOME_NAME_TITLE, type HomeProfileSection, startHomeProfile } from './ho
 import { type HomeSignIns, startHomeSignIns } from './home-sign-ins.ts';
 import { EMAIL_SUB_RE, type HomeEmailApi, type HomeEmailStep, emailTokenClaims, homeEmailStep } from './home-email.ts';
 import { HOME_SHOW_TEXT, type HomeExport, type HomeExportPurpose, type HomeExportState, homeExportRoute, sameAddress, startHomeExport } from './home-export.ts';
+import { HOME_PASSKEY_TEXT, type HomePasskeyOutcome, type KnownPasskey, homeHasWebAuthn, homePasskeyOffered, homePasskeyProof, homeSignInClaims, isPasskeyWallet, passkeyRemovedIn, readPasskeyWallets } from './home-passkey.ts';
 import { type HomeProblem, homeProblem } from './home-problems.ts';
 import { type ExportClipboard, type ScreenGuard, browserClipboard as exportClipboard, screenGuard } from './key-reveal.ts';
 import type { NearReader } from './near-rpc.ts';
@@ -106,6 +116,8 @@ export const HOME_TEXT = Object.freeze({
   walletsLoading: 'Loading your wallets…',
   walletsEmptyTitle: 'No wallets yet',
   walletsEmpty: (account: string): string => `You don’t have a wallet with this ${account} yet. A wallet appears here after you sign in to an app with ${BRAND.company}.`,
+  /** The signed-out small print (the Tech Lead, 2026-12-11, D1039), whatever ways to sign in Home offers. */
+  signedOutHow: 'Sign in the way you do in those apps. You stay signed in for a short time, and not after you close or reload this page.',
   walletsFailedTitle: 'Your wallets didn’t load',
   walletsFailed: `${BRAND.home} couldn’t load your wallets. Try again in a moment.`,
   retry: 'Try again',
@@ -502,7 +514,8 @@ function sizeWatch(changed: (el: Element, height: number, was: number | undefine
 
 /** Who a sign-in is for: the method and that method's id for the person. Memory only. */
 interface HomeAccount {
-  provider: 'google' | 'email';
+  /** `passkey` (piece 6-6): `sub` is the passkey's fingerprint (64 hex), from its checked proof. */
+  provider: 'google' | 'email' | 'passkey';
   sub: string;
 }
 
@@ -523,6 +536,9 @@ export function homeGoogleRoute(config: HomeConfig | null): { clientId: string; 
   if (config?.exitGoogleClientId) return { clientId: config.exitGoogleClientId, exit: true };
   return null;
 }
+
+/** A passkey's wallets not read from the chain (piece 6-6): the problem's code, and its "Try again". */
+const PASSKEY_UNREAD = 'passkey_wallets_unread';
 
 export function startHomePage(deps: HomePageDeps): HomePage {
   const { win, env, api } = deps;
@@ -584,6 +600,17 @@ export function startHomePage(deps: HomePageDeps): HomePage {
   let emailAddress: string | null = null;
   const emailApi: HomeEmailApi | null = deps.email ?? null;
   const emailOpen = (): boolean => emailApi !== null && config?.emailSignIn === true;
+  // ---- a passkey (piece 6-6) ----
+  /** This build and the API offer Home's passkey sign-in (the button, or W23 where the browser has no WebAuthn). */
+  const passkeyOpen = (): boolean => homePasskeyOffered(env, config?.passkeySignIn === true);
+  /** The passkey Home is signed in with (public values: its id, key and fingerprint), for its later prompts. */
+  let homePasskey: KnownPasskey | null = null;
+  /** Raised when a passkey sign-in is dropped (a cancel, a sign-out, another sign-in): its answer is then thrown away. */
+  let passkeyRun = 0;
+  /** A passkey sign-in's device sheet is up (or its proof is being checked). */
+  let passkeySigning = false;
+  /** The passkey's identity in each scope read in this sign-in (both providers agreed). Memory only. */
+  const passkeyViews = new Map<string, IdentityView>();
 
   /**
    * Addresses of wallets opened in this page, by listing (worked out here from the wallet's own key, home-export.ts):
@@ -867,6 +894,7 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     session: () => {
       checkSession();
       if (!identity || !identity.usable || !account) return null;
+      if (account.provider === 'passkey') return homePasskey ? { identity, account: { ...account, passkey: homePasskey } } : null;
       return { identity, account: account.provider === 'email' && emailAddress ? { ...account, address: emailAddress } : account };
     },
     email: emailApi,
@@ -931,6 +959,39 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     ended: () => session === 'ended',
     track,
     now: () => clock.now(),
+    // Piece 6-6: "Keep this passkey" on the passkey's own row while its removal waits, signed in with that passkey.
+    keep: {
+      api,
+      clock,
+      passkey: { env, near: deps.near },
+      onSignedOut: () => endSession(),
+      session: () => {
+        checkSession();
+        return identity && identity.usable && account?.provider === 'passkey' && homePasskey ? { identity, passkey: homePasskey } : null;
+      },
+    },
+    // D1042: "Remove this passkey" on the passkey's row of a wallet made with one, on the shared Google client, by a
+    // Google sign-in that opens it (the same needs as "Cancel this link"); D1046: by an email sign-in that opens it,
+    // with a code from the issuer's Home route to the address Home is signed in as (kept in memory only).
+    remove: {
+      authOrigin: env.authOrigin,
+      sleep,
+      api,
+      relay: deps.relay,
+      jwks,
+      clock,
+      config: () => config,
+      signingIn: () => signingIn,
+      onSignedOut: () => endSession(),
+      email: emailApi,
+      emailIss: env.emailIss,
+      session: () => {
+        checkSession();
+        if (!identity || !identity.usable || !account) return null;
+        if (account.provider === 'google') return { identity, sub: account.sub };
+        return account.provider === 'email' && emailAddress ? { identity, sub: account.sub, email: emailAddress } : null;
+      },
+    },
     // D902: "Cancel this link" for a waiting sign-in of a wallet on the shared Google client, by a Google sign-in.
     cancel: {
       authOrigin: env.authOrigin,
@@ -995,7 +1056,7 @@ export function startHomePage(deps: HomePageDeps): HomePage {
   const badge = (text: string, tone: CoverageTone | 'plain'): HTMLElement => d.h('span', { class: `badge badge-${tone} ${BADGE_CLASS[tone]}` }, text);
 
   /** A refusal, inline (the system's danger alert): the sentence, then the code and request for support. */
-  const problemView = (p: HomeProblem, id: string, onDismiss?: () => void): HTMLElement =>
+  const problemView = (p: HomeProblem, id: string, onDismiss?: () => void, onRetry?: () => void): HTMLElement =>
     alert(
       d,
       'danger',
@@ -1003,6 +1064,7 @@ export function startHomePage(deps: HomePageDeps): HomePage {
       d.h('p', {}, p.text),
       d.h('p', { class: 'code muted' }, supportCode(p.code)),
       p.requestId ? d.h('p', { class: 'code muted' }, supportRequest(p.requestId)) : null,
+      onRetry ? button(HOME_TEXT.retry, onRetry, { id: 'home-passkey-reread', sm: true }) : null,
       onDismiss ? button('Dismiss', onDismiss, { class: 'link' }) : null,
     );
 
@@ -1084,12 +1146,81 @@ export function startHomePage(deps: HomePageDeps): HomePage {
   const allScopes = (): HomeScope[] => [...mine, ...(linked ? [linked] : []), ...(search?.results ?? []), ...listed];
   const findScope = (scopeId: string): HomeScope | null => allScopes().find((s) => s.scopeId === scopeId) ?? null;
   /** Puts a fresher copy of a listing wherever it is shown. */
-  function replaceScope(fresh: HomeScope): void {
+  function replaceScope(read: HomeScope): void {
+    const fresh = passkeyMark(read);
     const swap = (rows: HomeScope[]): HomeScope[] => rows.map((s) => (s.scopeId === fresh.scopeId ? fresh : s));
     mine = swap(mine);
     listed = swap(listed);
     if (search) search = { term: search.term, results: swap(search.results) };
     if (linked?.scopeId === fresh.scopeId) linked = fresh;
+  }
+
+  /**
+   * Piece 6-6: a listing as the passkey has it. The API marks nothing a passkey's (it has no directory row); the chain
+   * does: its own identity whose path was derived is its wallet (`mine`), and where its removal is in force Home can't
+   * open that wallet for it (`none`). Any other account's listing is as the API sent it.
+   */
+  function passkeyMark(s: HomeScope): HomeScope {
+    if (account?.provider !== 'passkey') return s;
+    const view = passkeyViews.get(s.scopeId);
+    if (!view || !isPasskeyWallet(view)) return s.mine ? { ...s, mine: false } : s;
+    return { ...s, mine: true, ...(passkeyRemovedIn(view) ? { coverage: 'none' as const } : {}) };
+  }
+
+  /**
+   * Piece 6-6 (D1028 question 5 (a)): reads which of `scopes`, and of every listing on the page not read yet (one an
+   * earlier read failed for), hold the passkey's wallet, on both NEAR providers, each scope once a sign-in. False when
+   * a read failed (the caller says the wallets didn't load) or the sign-in changed.
+   */
+  async function readPasskeyScopes(scopes: readonly HomeScope[]): Promise<boolean> {
+    if (account?.provider !== 'passkey') return true;
+    const at = epoch;
+    const unread = [...new Set([...scopes, ...allScopes()].map((s) => s.scopeId))].filter((id) => !passkeyViews.has(id));
+    if (unread.length === 0) return true;
+    let ok = true;
+    try {
+      const read = await readPasskeyWallets(deps.near, env.signer, account.sub, unread);
+      if (at !== epoch) return false;
+      for (const r of read) {
+        if ('view' in r) passkeyViews.set(r.scopeId, r.view);
+        else ok = false;
+      }
+    } catch {
+      ok = false;
+    }
+    return at === epoch && ok;
+  }
+
+  /** Piece 6-6: the passkey's wallets read so far go to "Your wallets", out of "Other apps". */
+  function placePasskeyWallets(): void {
+    if (account?.provider !== 'passkey') return;
+    const seen = new Set<string>();
+    // A wallet placed by an earlier read of this sign-in and not read again yet (a failed re-read) stays where it is.
+    const read = (s: HomeScope): HomeScope | null => (passkeyViews.has(s.scopeId) ? passkeyMark(s) : s.mine ? s : null);
+    mine = [...mine, ...listed, ...(search?.results ?? []), ...(linked ? [linked] : [])]
+      .map(read)
+      .filter((s): s is HomeScope => s !== null && s.mine && !seen.has(s.scopeId) && seen.add(s.scopeId) !== null);
+    listed = listed.map(passkeyMark).filter((s) => !s.mine);
+    if (search) search = { term: search.term, results: search.results.map(passkeyMark) };
+    if (linked) linked = passkeyMark(linked);
+  }
+
+  /** The problem a failed passkey wallet read shows (the wallets' own failed words). */
+  const passkeyUnread = (): HomeProblem => ({ code: PASSKEY_UNREAD, text: HOME_TEXT.walletsFailed, requestId: null, signInAgain: false });
+
+  /** Piece 6-6: reads every listing not read yet (after a failed read, or a new sign-in of the same passkey) and places them. */
+  async function rereadPasskeyScopes(): Promise<void> {
+    if (account?.provider !== 'passkey' || busy) return;
+    const at = epoch;
+    problem = null;
+    busy = 'check';
+    renderContent();
+    const ok = await readPasskeyScopes([]);
+    if (at !== epoch) return;
+    busy = null;
+    if (!ok) problem = passkeyUnread();
+    placePasskeyWallets();
+    renderContent();
   }
 
   async function loadFirst(): Promise<void> {
@@ -1105,9 +1236,18 @@ export function startHomePage(deps: HomePageDeps): HomePage {
       renderContent();
       return;
     }
+    if (!(await readPasskeyScopes(page.scopes))) {
+      if (at !== epoch) return;
+      // A passkey's wallets come from the chain: a failed read is a failed list, never "no wallets" (fail closed).
+      problem = passkeyUnread();
+      list = 'error';
+      renderContent();
+      return;
+    }
     mine = page.scopes.filter((s) => s.mine);
     listed = page.scopes.filter((s) => !s.mine);
     nextCursor = page.nextCursor;
+    placePasskeyWallets();
     list = 'ready';
     renderContent();
     // The partner's link names one app: read it once. Only an app that is the user's own opens straight away. Any
@@ -1130,7 +1270,13 @@ export function startHomePage(deps: HomePageDeps): HomePage {
       }
       const one = await request({ kind: 'app', appId: linkApp });
       if (at !== epoch) return;
-      const found = one?.scopes[0];
+      if (one && !(await readPasskeyScopes(one.scopes))) {
+        if (at !== epoch) return;
+        problem = passkeyUnread();
+        renderContent();
+        return;
+      }
+      const found = one?.scopes[0] ? passkeyMark(one.scopes[0]) : undefined;
       if (found?.mine) {
         mine = [found, ...mine.filter((s) => s.scopeId !== found.scopeId)];
         linkScope = found.scopeId;
@@ -1159,6 +1305,11 @@ export function startHomePage(deps: HomePageDeps): HomePage {
       const have = new Set(allScopes().map((s) => s.scopeId));
       listed = [...listed, ...page.scopes.filter((s) => !have.has(s.scopeId))];
       nextCursor = page.nextCursor;
+      if (!(await readPasskeyScopes(page.scopes))) {
+        if (at !== epoch) return;
+        problem = passkeyUnread();
+      }
+      placePasskeyWallets();
     }
     renderContent();
   }
@@ -1180,8 +1331,15 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     const at = epoch;
     const page = await request({ kind: 'search', term });
     if (at !== epoch) return;
+    if (page) {
+      search = { term, results: page.scopes };
+      if (!(await readPasskeyScopes(page.scopes))) {
+        if (at !== epoch) return;
+        problem = passkeyUnread();
+      }
+      placePasskeyWallets();
+    }
     busy = null;
-    if (page) search = { term, results: page.scopes };
     renderContent();
     if (page) focusHeading('home-results-title');
   }
@@ -1651,6 +1809,8 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     wipePending();
     closeChild();
     endEmailStep();
+    passkeyRun += 1;
+    passkeySigning = false;
     signingIn = false;
     if (stage === 'signing_in') {
       stage = 'signed_out';
@@ -1812,6 +1972,87 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     showGate(d.h('section', { class: 'panel home home-gate' }, d.h('h1', { attrs: { id: 'home-title', tabindex: '-1' } }, BRAND.home), box));
   }
 
+  /**
+   * "Continue with a passkey" (piece 6-6): no child window and no code. This sign-in's key is made, then at once (inside
+   * the click's activation) the device is asked for an ordinary proof for `hana-home` over that key's nonce, ending when
+   * the sign-in ends (D1032); the proof is checked as the contract will (home-passkey.ts) before it is attached.
+   * Signing in again with a passkey offers any passkey: another one is another account (D559).
+   */
+  function beginPasskeySignIn(): void {
+    if (signingIn || !passkeyOpen() || stage === 'loading' || stage === 'stopped' || stage === 'unavailable') return;
+    moving.yieldChild();
+    signingIn = true;
+    passkeySigning = true;
+    signInError = null;
+    renewProblem = null;
+    passkeyRun += 1;
+    const run = passkeyRun;
+    if (stage === 'signed_out') {
+      stage = 'signing_in';
+      // "Signing in" and W2 while the device's sheet is up; the sheet has its own cancel.
+      showGate(
+        d.h(
+          'section',
+          { class: 'panel home home-gate' },
+          d.h('h1', { attrs: { id: 'home-title', tabindex: '-1' } }, HOME_PASSKEY_TEXT.signingIn),
+          d.h('p', { class: 'muted', attrs: { role: 'status', id: 'home-passkey-prompt' } }, HOME_PASSKEY_TEXT.useYours),
+        ),
+      );
+    } else {
+      renderBanner();
+    }
+    track(passkeySignIn(run));
+  }
+
+  async function passkeySignIn(run: number): Promise<void> {
+    let made: HomeIdentity;
+    try {
+      made = await newHomeIdentity(env.signer, clock.now());
+    } catch (e) {
+      if (run === passkeyRun) signInFailed(plain('derive_failed', sessionKeyText(sessionKeyFailure(e))));
+      return;
+    }
+    if (run !== passkeyRun) {
+      made.end();
+      return;
+    }
+    const out = await homePasskeyProof({ win, env, near: deps.near, now: () => clock.now() }, homeSignInClaims(made));
+    if (run !== passkeyRun) {
+      made.end();
+      return;
+    }
+    if (out.kind !== 'ok') {
+      made.end();
+      return signInFailed(passkeyProblem(out));
+    }
+    if (clock.now() >= made.expiresAtMs) {
+      made.end();
+      return signInFailed(plain('login_timeout', 'The sign-in took too long. Try again.'));
+    }
+    made.attach(out.proof);
+    passkeySigning = false;
+    signingIn = false;
+    signedIn(made, { provider: 'passkey', sub: out.sub }, null, out.passkey);
+  }
+
+  /** What a passkey prompt that gave no proof says (D1027's chosen lines; nothing was sent). */
+  function passkeyProblem(o: Exclude<HomePasskeyOutcome, { kind: 'ok' }>): HomeProblem {
+    switch (o.kind) {
+      case 'cancelled':
+        return plain(o.code, HOME_PASSKEY_TEXT.noneHeading);
+      case 'security':
+        return plain(o.code, HOME_PASSKEY_TEXT.stopped);
+      case 'not_ready':
+        return plain('passkey_not_ready', `${HOME_PASSKEY_TEXT.notReady} ${HOME_PASSKEY_TEXT.notReadyElsewhere}`);
+      case 'no_webauthn':
+        return plain('passkey_unavailable', HOME_PASSKEY_TEXT.noWebAuthn);
+      case 'mismatch':
+        return plain('passkey_mismatch', HOME_PASSKEY_TEXT.unchecked);
+      case 'unchecked':
+        return plain(o.code, HOME_PASSKEY_TEXT.unchecked);
+    }
+  }
+
   /** The code was right: the token must be the issuer's Home identity for this sign-in's key. */
   function emailSignedIn(token: string, address: string): void {
     const made = emailIdentity;
@@ -1923,19 +2164,23 @@ export function startHomePage(deps: HomePageDeps): HomePage {
   }
 
   /** A sign-in finished. The same account keeps the screen as it is and fetches nothing; another account starts over. */
-  function signedIn(next: HomeIdentity, who: HomeAccount, address: string | null = null): void {
+  function signedIn(next: HomeIdentity, who: HomeAccount, address: string | null = null, passkey: KnownPasskey | null = null): void {
     // The same person is the same sign-in method and the same id from it: two methods can use the same id for two people.
     const same = stage === 'signed_in' && account !== null && account.provider === who.provider && account.sub === who.sub;
     identity?.end();
     identity = next;
     account = who;
     emailAddress = who.provider === 'email' ? address : null;
+    homePasskey = who.provider === 'passkey' ? passkey : null;
     session = 'active';
     signInError = null;
     renewProblem = null;
     scheduleSession(next);
+    // A passkey's wallets are read again for every sign-in, the same passkey's included (the chain may have changed).
+    passkeyViews.clear();
     if (same) {
       problem = null;
+      if (who.provider === 'passkey' && list === 'ready') track(rereadPasskeyScopes());
       // The same account: only the header's address can differ (the same mailbox, typed in another case).
       replaceWho();
       renderBanner();
@@ -1960,6 +2205,7 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     // The name and anything typed for it go with the account.
     profile.reset();
     opened.clear();
+    passkeyViews.clear();
     mine = [];
     listed = [];
     nextCursor = null;
@@ -1983,11 +2229,14 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     wipePending();
     closeChild();
     endEmailStep();
+    passkeyRun += 1;
+    passkeySigning = false;
     signingIn = false;
     identity?.end();
     identity = null;
     account = null;
     emailAddress = null;
+    homePasskey = null;
     session = 'none';
     renewProblem = null;
     clearScreen();
@@ -2006,34 +2255,40 @@ export function startHomePage(deps: HomePageDeps): HomePage {
   function renderSignedOut(): void {
     const google = homeGoogleRoute(config) !== null;
     const email = emailOpen();
-    // The login modal pattern: one primary provider (Google when it is offered), email second; there is no passkey.
-    const provider = (label: string, run: () => void, id: string, primary: boolean, ic: 'google' | 'mail'): HTMLButtonElement => {
+    // The login modal pattern: one primary provider (Google when it is offered), email second, a passkey last (6-6).
+    const provider = (label: string, run: () => void, id: string, primary: boolean, ic: 'google' | 'mail' | 'key'): HTMLButtonElement => {
       const b = d.h('button', { class: primary ? 'jp-provider primary' : 'jp-provider', attrs: { type: 'button', id } }, icon(d, ic), label, icon(d, 'chev-r', 'chev'));
       b.addEventListener('click', (e) => {
         if (isGesture(e)) run();
       });
       return b;
     };
+    // Piece 6-6: "Continue with a passkey" (W1) last, with W33 under it; W23 instead where the browser has no WebAuthn.
+    const passkey = passkeyOpen();
+    const webAuthn = passkey && homeHasWebAuthn(win);
     const buttons = [
       google ? provider('Continue with Google', beginSignIn, 'home-sign-in', true, 'google') : null,
       email ? provider('Continue with email', beginEmailSignIn, 'home-sign-in-email', !google, 'mail') : null,
+      webAuthn ? provider(HOME_PASSKEY_TEXT.button, beginPasskeySignIn, 'home-sign-in-passkey', !google && !email, 'key') : null,
     ].filter((b): b is HTMLButtonElement => b !== null);
-    const how = google && email ? 'the Google account or the email' : email ? 'the email' : 'the Google account';
+    const passkeyLine = passkey ? d.h('p', { class: 'muted', attrs: { id: webAuthn ? 'home-passkey-lost' : 'home-no-passkeys' } }, webAuthn ? HOME_PASSKEY_TEXT.lost : HOME_PASSKEY_TEXT.noWebAuthn) : null;
     showGate(
       d.h(
         'section',
         { class: 'panel home home-gate' },
         d.h('h1', { attrs: { id: 'home-title', tabindex: '-1' } }, BRAND.home),
         d.h('p', {}, HOME_TEXT.signedOutAbout),
-        d.h('p', { class: 'muted' }, `Sign in with ${how} you use in those apps. You stay signed in for a short time, and not after you close or reload this page.`),
+        // The Tech Lead's words, 2026-12-11 (D1039): one line for every way Home offers.
+        d.h('p', { class: 'muted', attrs: { id: 'home-signed-out-how' } }, HOME_TEXT.signedOutHow),
         signInError ? problemView(signInError, 'home-sign-in-problem') : null,
         d.h('div', { class: 'providers' }, ...buttons),
+        passkeyLine,
       ),
     );
   }
 
   /** How the page names the signed-in account in its sentences. */
-  const accountName = (): string => (account?.provider === 'email' ? 'email address' : 'Google account');
+  const accountName = (): string => (account?.provider === 'email' ? 'email address' : account?.provider === 'passkey' ? 'passkey' : 'Google account');
 
   function renderUnavailable(p: HomeProblem): void {
     stage = 'unavailable';
@@ -2058,7 +2313,8 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     const el = d.h('span', { class: 'muted', attrs: { id: 'home-who' } });
     // Once the sign-in has ended the address is masked on screen; the page still holds it for "Sign in again".
     if (account?.provider === 'email' && emailAddress) el.append('Signed in as ', addressText(d, session === 'ended' ? maskedAddress(emailAddress) : emailAddress, 'strong', 'home-who-address'));
-    else el.append(account?.provider === 'email' ? 'Signed in with email' : 'Signed in with Google');
+    // A passkey (piece 6-6): the Tech Lead's line, 2026-12-11 (D1039).
+    else el.append(account?.provider === 'passkey' ? HOME_PASSKEY_TEXT.signedIn : account?.provider === 'email' ? 'Signed in with email' : 'Signed in with Google');
     return el;
   }
 
@@ -2136,11 +2392,15 @@ export function startHomePage(deps: HomePageDeps): HomePage {
       // Signing in again with email: the code screens, kept as they are while the banner is drawn again.
       return [d.h('div', { class: 'home-banner home-banner-email jp-card' }, emailBox)];
     }
+    if (signingIn && passkeySigning) {
+      // Signing in again with a passkey: W2 while the device's sheet is up (it has its own cancel).
+      return [alert(d, 'info', { tag: 'div', class: 'home-banner note' }, d.h('p', { attrs: { id: 'home-passkey-prompt' } }, HOME_PASSKEY_TEXT.useYours))];
+    }
     if (signingIn) {
       return [alert(d, 'info', { tag: 'div', class: 'home-banner note' }, d.h('p', {}, 'Finish signing in with Google in the other window.'), button('Cancel', () => signInFailed(null), { id: 'home-cancel', sm: true }))];
     }
     // Sign in again with the method this account uses.
-    const again = () => button('Sign in again', account?.provider === 'email' ? beginEmailSignIn : beginSignIn, { class: 'primary', id: 'home-sign-in-again', sm: true });
+    const again = () => button('Sign in again', account?.provider === 'email' ? beginEmailSignIn : account?.provider === 'passkey' ? beginPasskeySignIn : beginSignIn, { class: 'primary', id: 'home-sign-in-again', sm: true });
     // The warning and the end keep the space of the longest of their sentences (ui.ts reservedLine), so the bar's
     // height doesn't change when one becomes the other (D888).
     const sessionLine = (text: string): HTMLElement => reservedLine(d, d.h('p', {}, text), 'home-banner-text', [ENDING_TEXT(2), ENDING_TEXT(1), ENDED_TEXT]).box;
@@ -2165,10 +2425,16 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     fill(
       'home-notice',
       problem
-        ? problemView(problem, 'home-problem', () => {
-            problem = null;
-            renderNotice();
-          })
+        ? problemView(
+            problem,
+            'home-problem',
+            () => {
+              problem = null;
+              renderNotice();
+            },
+            // A passkey's wallets not read (piece 6-6): "Try again" reads every listed scope still unread.
+            problem.code === PASSKEY_UNREAD && list === 'ready' && !busy ? () => track(rereadPasskeyScopes()) : undefined,
+          )
         : null,
     );
   }
@@ -2366,7 +2632,7 @@ export function startHomePage(deps: HomePageDeps): HomePage {
             ? failed()
             : mine.length > 0
               ? rows(mine, 'home-mine-list')
-              : stateBox('home-empty', 'wallet', HOME_TEXT.walletsEmptyTitle, HOME_TEXT.walletsEmpty(accountName())),
+              : stateBox('home-empty', 'wallet', HOME_TEXT.walletsEmptyTitle, account?.provider === 'passkey' ? HOME_PASSKEY_TEXT.noWallets : HOME_TEXT.walletsEmpty(accountName())),
       ),
       list === 'ready' && linked && !mine.some((s) => s.scopeId === linked?.scopeId)
         ? d.h(
@@ -2381,7 +2647,13 @@ export function startHomePage(deps: HomePageDeps): HomePage {
         'section',
         { class: 'home-group', attrs: { id: 'home-your-account', 'aria-labelledby': 'home-account-title' } },
         d.h('h2', { attrs: { id: 'home-account-title' } }, HOME_TEXT.accountTitle),
-        d.h('ul', { class: 'home-rows' }, accountRow('home-open-devices', 'device', HOME_DEVICES_TITLE, HOME_TEXT.devicesRow, () => openAccount('devices')), accountRow('home-open-profile', 'person', HOME_NAME_TITLE, HOME_TEXT.nameRow, () => openAccount('profile'))),
+        d.h(
+          'ul',
+          { class: 'home-rows' },
+          accountRow('home-open-devices', 'device', HOME_DEVICES_TITLE, HOME_TEXT.devicesRow, () => openAccount('devices')),
+          // A passkey has no name on Home for now (the Tech Lead, 2026-12-11, D1032): no "Your name".
+          account?.provider === 'passkey' ? null : accountRow('home-open-profile', 'person', HOME_NAME_TITLE, HOME_TEXT.nameRow, () => openAccount('profile')),
+        ),
       ),
       d.h(
         'section',
@@ -2495,7 +2767,9 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     // The chains whose address on record differs from the wallet's own, in the fixed order (the warning names them).
     const differing = own === null ? [] : ADDRESS_CHAINS.filter((c) => scope.addresses.some((a) => a.chain === c && own.some((o) => o.chain === c && !sameAddress(c, a.address, o.address))));
     const differs = differing.length > 0;
-    const hiddenChains = own === null ? [...new Set(scope.addresses.map((a) => a.chain))] : [];
+    // A passkey's wallet has no address on record (no directory row): its three chains are hidden until it is opened
+    // here, like any wallet's on record (piece 6-6).
+    const hiddenChains = own !== null ? [] : account?.provider === 'passkey' && scope.mine && scope.addresses.length === 0 ? [...ADDRESS_CHAINS] : [...new Set(scope.addresses.map((a) => a.chain))];
     const addressRows: HTMLElement[] = (own ?? []).map((a) => {
       const name = ADDRESS_NAME[a.chain];
       return d.h(
@@ -2635,14 +2909,17 @@ export function startHomePage(deps: HomePageDeps): HomePage {
           { class: 'home-tools', attrs: { id: 'home-app-extras' } },
           signIns.appView(scope),
           devices.appView(scope),
-          d.h(
-            'section',
-            { class: 'home-gets', attrs: { id: 'home-app-gets', 'aria-labelledby': 'home-app-gets-title' } },
-            d.h('h2', { attrs: { id: 'home-app-gets-title' } }, HOME_TEXT.getsTitle(scope.apps.length)),
-            d.h('p', { class: 'home-set-summary', attrs: { id: 'home-app-gets-summary' } }, HOME_TEXT.getsLine),
-            devices.emailView(scope),
-            profile.appView(scope),
-          ),
+          // A passkey has neither an email nor a name to give an app (D1032): no "What this app gets from you".
+          account?.provider === 'passkey'
+            ? null
+            : d.h(
+                'section',
+                { class: 'home-gets', attrs: { id: 'home-app-gets', 'aria-labelledby': 'home-app-gets-title' } },
+                d.h('h2', { attrs: { id: 'home-app-gets-title' } }, HOME_TEXT.getsTitle(scope.apps.length)),
+                d.h('p', { class: 'home-set-summary', attrs: { id: 'home-app-gets-summary' } }, HOME_TEXT.getsLine),
+                devices.emailView(scope),
+                profile.appView(scope),
+              ),
         ),
       ),
       // Moving the wallet out, on a tab of its own (never featured: the last tab). Leaving the tab locks it.
@@ -2705,7 +2982,7 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     if (config.signer !== env.signer) return renderUnavailable(plain('config_mismatch', 'Passport Home’s settings don’t match this page, so sign-in is off. Try again later.'));
     // D550's open point, settled: with no shared Google client in force, Google sign-in uses the exit client; only with
     // neither, and no email sign-in, is there nothing to offer.
-    if (!homeGoogleRoute(config) && !emailOpen()) return renderUnavailable(plain('no_google_client', 'Passport Home can’t sign you in right now. Try again later.'));
+    if (!homeGoogleRoute(config) && !emailOpen() && !passkeyOpen()) return renderUnavailable(plain('no_google_client', 'Passport Home can’t sign you in right now. Try again later.'));
     stage = 'signed_out';
     signInError = null;
     renderSignedOut();

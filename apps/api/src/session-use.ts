@@ -4,7 +4,8 @@
 // A request that might still succeed is always relayed.
 import { hex } from './bytes.ts';
 import type { Env } from './env.ts';
-import { type SessionView, getSession } from './views.ts';
+import { nearRpc } from './near/rpc.ts';
+import { type SessionView, getConfig, getSession } from './views.ts';
 
 export type SessionMethod = 'derive_key' | 'revoke_session';
 
@@ -14,6 +15,12 @@ export interface SessionRejection {
   error: string;
   /** Counter errors only: the counter the session's next request must carry (`used + 1`). */
   nextCounter?: number;
+  /**
+   * `unknown_session` on a contract of layout v7 only, and only when true: the chain has no live session for this key,
+   * yet the key is still taken (`session_key_in_use`). That is a session the contract cut off (a sign-in of its wallet
+   * was removed) or one that was revoked: the device must sign in again with a NEW session key, never this one.
+   */
+  sessionKeyInUse?: true;
 }
 
 const UNKNOWN: SessionRejection = { status: 404, code: 'unknown_session', error: 'Unknown or expired session' };
@@ -57,9 +64,28 @@ function judge(session: SessionView | null, appScope: string, method: SessionMet
 export async function precheckSessionUse(env: Env, appScope: string, method: SessionMethod, sessionPublicKey: number[], counter: number): Promise<SessionCheck> {
   const read = await getSession(env, sessionPublicKey);
   const check = judge(read.session, appScope, method, counter);
-  if (!check.rejection || !read.cached) return check;
+  if (!check.rejection) return check;
+  if (!read.cached) return keyStillTaken(env, sessionPublicKey, check, read.session);
   const fresh = await getSession(env, sessionPublicKey, { fresh: true });
-  return judge(fresh.session, appScope, method, counter);
+  return keyStillTaken(env, sessionPublicKey, judge(fresh.session, appScope, method, counter), fresh.session);
+}
+
+/**
+ * Contract v7 only (docs/passkey-spec.md "Removing a passkey", the item recorded for the API): a session the contract
+ * cut off reads as absent (`get_session` null) while its key stays taken until the session's own end
+ * (`session_key_in_use` true). The refusal then says so (`sessionKeyInUse: true`), so the device makes a new session
+ * key instead of trying this one again. Read fresh from the chain, never from a cache; a failed read, a contract
+ * before v7 or any other refusal leaves the answer exactly as it was.
+ */
+async function keyStillTaken(env: Env, sessionPublicKey: number[], check: SessionCheck, session: SessionView | null): Promise<SessionCheck> {
+  if (session !== null || check.rejection !== UNKNOWN) return check;
+  try {
+    if ((await getConfig(env)).retire_delay_ms === null) return check;
+    const inUse = await nearRpc(env).view<boolean>(env.SIGNER_ACCOUNT, 'session_key_in_use', { session_public_key: sessionPublicKey });
+    return inUse === true ? { rejection: { ...UNKNOWN, sessionKeyInUse: true } } : check;
+  } catch {
+    return check;
+  }
 }
 
 /** `session key:counter` → settles when the request holding that counter is done (this isolate only). */

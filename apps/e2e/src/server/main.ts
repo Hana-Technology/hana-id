@@ -21,6 +21,7 @@
 //   http://127.0.0.1:4450                  the mocked NEAR RPC
 //   http://127.0.0.1:4451                  the same chain, as the env's rpcFallback (D263)
 //   http://127.0.0.1:4460                  the mocked EVM chain RPC
+//   http://localhost:4433                  the passkey env's auth host (PASSKEY_ENV, src/stack.ts; piece 6-2)
 //   http://127.0.0.1:4421, :4431, :4441    live mode's vault, auth and API hosts (LIVE_ENV, src/stack.ts): the same
 //                                          apps/api code on the same D1 and chain, serving the https origins the
 //                                          tests route to them
@@ -32,7 +33,7 @@
 import '../port-env.ts'; // first: this checkout's port base, before stack.ts reads it
 import { buildAll } from '../build.ts';
 import { stackFingerprint } from '../fingerprint.ts';
-import { ADMIN_LANES, CONSOLE_LANES, EMAIL_ISS, LIVE_API_URL, LIVE_AUTH_ORIGIN, LIVE_ENV_NAME, LIVE_NEAR_RPC, LIVE_VAULT_ORIGIN, PORTS, PREVIEW_AUTH_ORIGIN, PREVIEW_ENV_NAME, PREVIEW_ORIGINS } from '../stack.ts';
+import { ADMIN_LANES, CONSOLE_LANES, EMAIL_ISS, LIVE_API_URL, LIVE_AUTH_ORIGIN, LIVE_ENV_NAME, LIVE_NEAR_RPC, LIVE_VAULT_ORIGIN, PASSKEY_AUTH_ORIGIN, PASSKEY_ENV_NAME, PORTS, PREVIEW_AUTH_ORIGIN, PREVIEW_ENV_NAME, PREVIEW_ORIGINS } from '../stack.ts';
 import { MockApi } from './api.ts';
 import { GoogleBackend } from './google-backend.ts';
 import { newAccessKeys } from './access.ts';
@@ -76,6 +77,8 @@ export async function startStack(fingerprint: string): Promise<void> {
   await serve(PORTS.auth, loopback, authHost(modules));
   // The preview env's auth pages (D976 phase 2): E2E_ENV's API and vault, the EVM preview switched on.
   await serve(PORTS.previewAuth, loopback, authHost(modules, { ...E2E_PAGES, envName: PREVIEW_ENV_NAME, authOrigin: PREVIEW_AUTH_ORIGIN, evmPreviewOrigins: PREVIEW_ORIGINS.join(' ') }));
+  // Passkeys on (piece 6-2): served at localhost, as a WebAuthn domain must be a name.
+  await serve(PORTS.passkeyAuth, partnerHosts, authHost(modules, { ...E2E_PAGES, envName: PASSKEY_ENV_NAME, authOrigin: PASSKEY_AUTH_ORIGIN, passkeys: true }));
   await serve(PORTS.api, loopback, (req) => api.handle(req));
   await serve(PORTS.issuer, loopback, issuer.handler());
   // The staff admin portal's lanes: each starts on its first request (admin-lane.ts).

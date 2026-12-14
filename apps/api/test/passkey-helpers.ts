@@ -29,8 +29,12 @@ import { type AppKey, appKey } from './login-helpers.ts';
 /** The passkey domain and web address the test chain lists (the test env's auth origin). */
 export const RP_ID = 'auth.test';
 export const RP_ORIGIN = 'https://auth.test';
-/** `PASSKEYS` on, for one request (no generated config sets it). */
+/** `PASSKEYS` on, for one request (only a manifest with a `passkey` block sets it, and none does). */
 export const PASSKEYS_ENV = { PASSKEYS: 'on' } as const;
+/** Names `passkey` in the app's `login_methods` (migration 0048), beside what is there: an app signs users in by passkey only then. */
+export async function allowPasskeyLogin(appId: string, db: D1Database = env.DB): Promise<void> {
+  await db.prepare("UPDATE apps SET login_methods = CASE login_methods WHEN 'google,email' THEN 'google,email,passkey' WHEN 'google' THEN 'google,passkey' ELSE login_methods END WHERE id = ?1").bind(appId).run();
+}
 
 export interface TestPasskey {
   alg: PasskeyAlg;

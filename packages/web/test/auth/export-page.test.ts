@@ -381,6 +381,81 @@ describe('/export resolves the path through get_identity (batch 7) and takes an 
     }
   });
 
+  describe('a wallet made with a passkey, a backup signing in again (D1045)', () => {
+    const PK_SUB = 'ab'.repeat(32);
+    const PK_PATH = `${SCOPE}#passkey#${PK_SUB}#0`;
+    const PK_BUILD = { ...ENV, passkey: { rpId: new URL(ENV.authOrigin).hostname } };
+    const backupOf = (root: { provider: string; sub: string }) => (p: string, s: string) =>
+      p === 'google' ? { key: identityKeyHex(SCOPE, p, s), status: 'member', opened: false, root, effective_at_ms: 1, account_epoch: 1 } : undefined;
+    const backup = backupOf({ provider: 'passkey', sub: PK_SUB });
+
+    it('in a build with passkeys on, the backup exports the wallet’s key: the passkey’s own path, confirmed on both providers, and the wallet’s address', async () => {
+      const r = run({ env: PK_BUILD, address: addressFor('stellar', PK_PATH), loginPath: PK_PATH, identity: backup });
+      await signIn(r);
+      await r.deliver();
+      expect(await r.page.settled).toBe('confirm');
+      // One login, with the backup's own token; the answer was for the passkey's path (any other fails the pairing check).
+      expect(r.api.login).toHaveBeenCalledTimes(1);
+      expect(String(r.loginBodies[0]!.jwt).startsWith('passkey:')).toBe(false);
+    });
+
+    it('the key shown is that path’s and no other: an answer for the backup’s own path fails the pairing check', async () => {
+      const r = run({ env: PK_BUILD, address: addressFor('stellar', PK_PATH), loginPath: PATH, identity: backup });
+      await signIn(r);
+      await r.deliver();
+      expect(await r.page.settled).toBe('error');
+      expect(r.page.errorCode).toBe('pairing_failed');
+    });
+
+    it('only one provider names the passkey (the other says own, or there is none): nothing exported, before any login', async () => {
+      for (const secondIdentity of [() => undefined, null]) {
+        const r = run({ env: PK_BUILD, address: addressFor('stellar', PK_PATH), loginPath: PK_PATH, identity: backup, secondIdentity });
+        await signIn(r);
+        await r.deliver();
+        expect(await r.page.settled).toBe('error');
+        expect(r.page.errorCode).toBe('api_unavailable');
+        expect(r.api.login).not.toHaveBeenCalled();
+      }
+    });
+
+    it('the providers name two different passkeys: nothing exported, before any login', async () => {
+      const r = run({ env: PK_BUILD, address: addressFor('stellar', PK_PATH), loginPath: PK_PATH, identity: backup, secondIdentity: backupOf({ provider: 'passkey', sub: 'cd'.repeat(32) }) });
+      await signIn(r);
+      await r.deliver();
+      expect(await r.page.settled).toBe('error');
+      expect(r.page.errorCode).toBe('api_unavailable');
+      expect(r.api.login).not.toHaveBeenCalled();
+    });
+
+    it('a build without passkeys refuses such a backup as before (login_method_unavailable), before any login', async () => {
+      const r = run({ address: addressFor('stellar', PK_PATH), loginPath: PK_PATH, identity: backup });
+      await signIn(r);
+      await r.deliver();
+      expect(await r.page.settled).toBe('error');
+      expect(r.page.errorCode).toBe('login_method_unavailable');
+      expect(r.api.login).not.toHaveBeenCalled();
+    });
+
+    it('a root whose sub is not a passkey’s is refused in either build', async () => {
+      for (const env of [ENV, PK_BUILD]) {
+        const r = run({ env, identity: backupOf({ provider: 'passkey', sub: 'AB'.repeat(32) }) });
+        await signIn(r);
+        await r.deliver();
+        expect(await r.page.settled).toBe('error');
+        expect(r.page.errorCode).toBe('login_method_unavailable');
+        expect(r.api.login).not.toHaveBeenCalled();
+      }
+    });
+
+    it('a backup that left the wallet (own again) exports only its own wallet: this wallet’s address does not match', async () => {
+      const r = run({ env: PK_BUILD, address: addressFor('stellar', PK_PATH), loginPath: PATH });
+      await signIn(r);
+      await r.deliver();
+      expect(await r.page.settled).toBe('error');
+      expect(r.page.errorCode).toBe('address_mismatch');
+    });
+  });
+
   it('a pending member exports nothing (link_pending), before any login', async () => {
     const r = run({ identity: (p, s) => ({ key: identityKeyHex(SCOPE, p, s), status: 'pending', opened: false, root: { provider: 'email', sub: E_SUB }, effective_at_ms: 9, account_epoch: 1 }) });
     await signIn(r);
@@ -388,6 +463,35 @@ describe('/export resolves the path through get_identity (batch 7) and takes an 
     expect(await r.page.settled).toBe('error');
     expect(r.page.errorCode).toBe('link_pending');
     expect(r.api.login).not.toHaveBeenCalled();
+  });
+
+  // In a build with passkeys on, such a member (the wallet's backup) does export: "a wallet made with a passkey, a
+  // backup signing in again" below (D1045).
+  it('in a build without passkeys, a Google or email member of a passkey’s wallet exports nothing, before any login (D1041)', async () => {
+    const P_SUB = 'c4'.repeat(32);
+    const P_PATH = `${SCOPE}#passkey#${P_SUB}#0`;
+    const member = (provider: string) => (p: string, s: string) =>
+      p === provider ? { key: identityKeyHex(SCOPE, p, s), status: 'member', opened: false, root: { provider: 'passkey', sub: P_SUB }, effective_at_ms: 1, account_epoch: 1 } : undefined;
+    // A Google sign-in, with the wallet's own address and an answer for its path ready: still nothing is asked for.
+    const g = run({ address: addressFor('stellar', P_PATH), loginPath: P_PATH, identity: member('google') });
+    await signIn(g);
+    await g.deliver();
+    expect(await g.page.settled).toBe('error');
+    expect(g.page.errorCode).toBe('login_method_unavailable');
+    expect(g.api.login).not.toHaveBeenCalled();
+    expect(document.querySelector('.secret')).toBeNull();
+    // The same for an email code.
+    const issuer = await emailIssuerSigner();
+    const e = run({ env: EMAIL_ENV, config: emailApp(), address: addressFor('stellar', P_PATH), loginPath: P_PATH, emailKeys: [issuer.chainKey], identity: member('email') });
+    await signInAgain(e);
+    await e.deliverPayload(async (p) => {
+      const now = Math.floor(Date.now() / 1000);
+      return { idToken: await issuer.token({ iss: EMAIL_ENV.emailIss, aud: `email:${SCOPE}`, sub: E_SUB, iat: now, exp: now + 600, nonce: p.nonce, jti: 'j' }) };
+    });
+    expect(await e.page.settled).toBe('error');
+    expect(e.page.errorCode).toBe('login_method_unavailable');
+    expect(e.api.login).not.toHaveBeenCalled();
+    expect(document.querySelector('.secret')).toBeNull();
   });
 
   it('W-L2: the email keys and signer policy are parsed strictly: one malformed entry refuses, never a policy of the rest', async () => {
@@ -435,6 +539,36 @@ describe('/export resolves the path through get_identity (batch 7) and takes an 
     expect(await r.page.settled).toBe('error');
     expect(r.page.errorCode).toBe('token_invalid');
     expect(r.api.login).not.toHaveBeenCalled();
+  });
+
+  it('passkey-spec.md piece 6, P5-a: an app whose methods list a passkey gives the child exactly what it gives without it', async () => {
+    const shape = (m: unknown) => {
+      const p = parseWindowMessage(m, ['hana:auth-params']) as Record<string, unknown> | null;
+      expect(p).not.toBeNull();
+      return { keys: Object.keys(p!).sort(), methods: p!.methods };
+    };
+    // Google and a passkey: the Google-only child, no `methods`.
+    const plain = run({});
+    await signIn(plain);
+    const without = shape(plain.child.received[0]);
+    resetDom();
+    const pk = run({ config: appConfig({ loginMethods: ['google', 'passkey'] }) });
+    await signIn(pk);
+    expect(shape(pk.child.received[0])).toEqual(without);
+    expect(without.methods).toBeUndefined();
+    expect(JSON.stringify(pk.child.received)).not.toContain('passkey');
+    resetDom();
+    // Google, email and a passkey: the email child, `methods` google and email only.
+    const issuer = await emailIssuerSigner();
+    const email = run({ env: EMAIL_ENV, config: emailApp(), loginPath: E_PATH, emailKeys: [issuer.chainKey] });
+    await signInAgain(email);
+    const emailShape = shape(email.child.received[0]);
+    resetDom();
+    const all = run({ env: EMAIL_ENV, config: appConfig({ loginMethods: ['google', 'email', 'passkey'], email: { aud: `email:${SCOPE}` } }), loginPath: E_PATH, emailKeys: [issuer.chainKey] });
+    await signInAgain(all);
+    expect(shape(all.child.received[0])).toEqual(emailShape);
+    expect(emailShape.methods).toEqual(['google', 'email']);
+    expect(JSON.stringify(all.child.received)).not.toContain('passkey');
   });
 });
 

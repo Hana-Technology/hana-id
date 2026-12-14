@@ -21,6 +21,7 @@ export const LINK_NEW_DOMAIN = 'hana-id/link-new/v1';
 export const LINK_ACCOUNT_DOMAIN = 'hana-id/link-account/v1';
 export const LINK_CHANGE_DOMAIN = 'hana-id/link-change/v1';
 export const AUTO_LINK_DOMAIN = 'hana-id/auto-link/v1';
+export const SIGNUP_BACKUP_DOMAIN = 'hana-id/signup-backup/v1';
 export const CKD_LINK_PREFIX = 'hana-id-ckd-link-v1:';
 /** `join` 1: the session identity joins the link identity's account (case A). */
 export const JOIN_SESSION_IDENTITY = 1;
@@ -48,7 +49,7 @@ export const linkNewNonce = (signer: string, scopeId: string, rootIk: Uint8Array
 export const linkAccountNonce = (signer: string, scopeId: string, rootIk: Uint8Array, newIk: Uint8Array, epoch: number, salt: Uint8Array): string =>
   nonceOf(concatBytes(utf8(LINK_ACCOUNT_DOMAIN), borshString(signer), borshString(scopeId), ik32(rootIk), ik32(newIk), u64le(epoch), salt));
 
-/** Asks for the removal of the passkey that is a wallet's root (contract layout v7, `retire_root`; D1005, D1013). */
+/** Asks for the removal of the passkey that is a wallet's root (`retire_root`). */
 export const RETIRE_ROOT_ACTION = 'retire-root';
 /** Cancels a removal that is still waiting (`cancel_retire_root`). */
 export const CANCEL_RETIRE_ROOT_ACTION = 'cancel-retire-root';
@@ -99,6 +100,22 @@ export function autoLinkNonce(i: AutoLinkInput): string {
   );
 }
 
+/**
+ * The nonce of the backup chosen at sign-up (contract `signup_link`; shared vectors `passkey-signup-backup-v1.json`):
+ * signup_backup = "hana-id/signup-backup/v1" ‖ borsh(signer) ‖ borsh(scope_id) ‖ sha256(session nonce preimage) ‖ passkey_ik,
+ * where passkey_ik is the identity key of the passkey that signs up, `identityKey(scopeId, 'passkey', sub)`. The backup's
+ * token (Google or email) carries it as its `nonce` claim and travels as the passkey login's `link_jwt`; the session key
+ * signs the token's hash (`passkeyCkdPayload` with `linkJwt`). It names no backup: the token's issuer names that.
+ */
+export function signupBackupNonce(signer: string, scopeId: string, sessionHash: Uint8Array, passkeyIk: Uint8Array): string {
+  if (sessionHash.length !== 32) throw new Error('The session hash is 32 bytes');
+  return nonceOf(concatBytes(utf8(SIGNUP_BACKUP_DOMAIN), borshString(signer), borshString(scopeId), toBytes(sessionHash), ik32(passkeyIk)));
+}
+
+/** `signupBackupNonce` for the sign-up whose session is `i`, by the passkey whose `sub` is `passkeySub`. */
+export const signupBackupNonceFor = (i: SessionNonceInput, passkeySub: string): string =>
+  signupBackupNonce(i.signer, i.scopeId, sessionHashOf(i), identityKey(i.scopeId, 'passkey', passkeySub));
+
 /** sha256 of a session's nonce preimage (what the `auto_link` nonce commits to). The preimage is zeroed. */
 export function sessionHashOf(i: SessionNonceInput): Bytes {
   const preimage = sessionNoncePreimage(i);
@@ -132,6 +149,11 @@ export interface IdentityView {
   effectiveAtMs: number | null;
   /** The epoch of its account (its root's), 0 without one. */
   accountEpoch: number;
+  /**
+   * The removal of its account's root (itself, for a root), waiting or in force. Absent: none,
+   * or a contract without passkey removals.
+   */
+  retirement?: RetirementView;
 }
 
 export interface AccountMember {
@@ -149,11 +171,11 @@ export interface AccountView {
   epoch: number;
   /** Identity keys (hex) unlinked from it: automatic linking never re-adds them. */
   unlinked: string[];
-  /** The removal of the passkey this account was made with, when one waits or is in force. Absent: none, or a contract before layout v7. */
+  /** The removal of the passkey this account was made with, when one waits or is in force. Absent: none, or a contract without passkey removals. */
   retirement?: RetirementView;
 }
 
-/** A removal as `get_account` shows it (contract layout v7, `RetirementView`; D1013). */
+/** A removal as `get_account` shows it (`RetirementView`). */
 export interface RetirementView {
   /** Identity key (hex) of who asked. */
   requestedBy: string;
@@ -186,7 +208,8 @@ export function parseIdentityView(raw: unknown): IdentityView {
   if ((status === 'own') !== (root === null)) throw new ViewShapeError('get_identity root');
   const eff = raw.effective_at_ms;
   if (eff !== undefined && eff !== null && !isU64(eff)) throw new ViewShapeError('get_identity effective_at_ms');
-  return { key: raw.key, status, opened: raw.opened, root, effectiveAtMs: isU64(eff) ? eff : null, accountEpoch: raw.account_epoch };
+  const retirement = parseRetirement(raw.retirement, 'get_identity retirement');
+  return { key: raw.key, status, opened: raw.opened, root, effectiveAtMs: isU64(eff) ? eff : null, accountEpoch: raw.account_epoch, ...(retirement ? { retirement } : {}) };
 }
 
 export function parseAccountView(raw: unknown): AccountView | null {
@@ -205,15 +228,18 @@ export function parseAccountView(raw: unknown): AccountView | null {
   return { root: { provider: raw.root.provider, sub: raw.root.sub }, members, epoch: raw.epoch, unlinked: raw.unlinked as string[], ...(retirement ? { retirement } : {}) };
 }
 
-/** `retirement` of `get_account`: absent or null (none, or a contract before v7) reads as none; anything else must have the v7 shape. */
-function parseRetirement(raw: unknown): RetirementView | null {
+/**
+ * `retirement` of `get_account` and `get_identity`: absent or null (none, or a contract before v7) reads as none;
+ * anything else must have the v7 shape.
+ */
+function parseRetirement(raw: unknown, what = 'get_account retirement'): RetirementView | null {
   if (raw === undefined || raw === null) return null;
   const at = isObj(raw) ? raw.in_force_at_ms : undefined;
   if (!isObj(raw) || !isHex32(raw.requested_by) || !isU64(raw.requested_at_ms) || !isU64(raw.effective_at_ms) || typeof raw.in_force !== 'boolean' || typeof raw.recorded !== 'boolean' || (at !== null && !isU64(at))) {
-    throw new ViewShapeError('get_account retirement');
+    throw new ViewShapeError(what);
   }
   // In force and its moment go together; only one in force can be recorded.
-  if (raw.in_force !== (at !== null) || (raw.recorded && !raw.in_force)) throw new ViewShapeError('get_account retirement');
+  if (raw.in_force !== (at !== null) || (raw.recorded && !raw.in_force)) throw new ViewShapeError(what);
   return { requestedBy: raw.requested_by, requestedAtMs: raw.requested_at_ms, effectiveAtMs: raw.effective_at_ms, inForce: raw.in_force, inForceAtMs: at, recorded: raw.recorded };
 }
 
@@ -222,15 +248,31 @@ function parseRetirement(raw: unknown): RetirementView | null {
 /** The providers whose identities have a derivation path here (`{scope}#{provider}#{sub}#{key_index}`). */
 export const PATH_PROVIDERS: readonly string[] = Object.freeze(['google', 'email']);
 
+/** The provider name of a passkey identity: the first sign-in of a wallet made with a passkey, never a member. */
+const PASSKEY_ROOT_PROVIDER = 'passkey';
+/** A passkey identity's `sub`: 64 lowercase hex characters (a hash of its public key), the only form the contract writes. */
+const PASSKEY_ROOT_SUB = /^[0-9a-f]{64}$/u;
+
 /**
  * The path identity of a session of `self` (the contract's `open_session`), `pending` (no session opens), or
  * `unsupported`: an active member whose account root is of a provider this code has no path for (refused, never
- * guessed).
+ * guessed). A root of provider `passkey` is a path only for a caller that opens passkey wallets
+ * (`PathIdentityOptions.passkeyRoot`), and then always `linked` (a passkey is a wallet's first sign-in, never a
+ * member): the path is that passkey's own, the one its own sign-in derives.
  */
 export type PathIdentity =
-  | { kind: 'path'; identity: IdentityRef & { provider: 'google' | 'email' }; linked: boolean }
+  | { kind: 'path'; identity: IdentityRef & { provider: 'google' | 'email' | 'passkey' }; linked: boolean }
   | { kind: 'pending'; effectiveAtMs: number | null }
   | { kind: 'unsupported'; provider: string };
+
+export interface PathIdentityOptions {
+  /**
+   * The caller opens wallets made with a passkey: an active Google or email member of such a wallet (its backup)
+   * gets the passkey's own path, `{scope}#passkey#{root sub}#{key_index}`, exactly as the contract gives the
+   * session. Absent or false: such a member is `unsupported`, as it always was.
+   */
+  passkeyRoot?: boolean;
+}
 
 /**
  * Which identity's own path a session of `self` derives, from one `get_identity` view. The view's key must be the one
@@ -239,15 +281,23 @@ export type PathIdentity =
  * proves the key is the MPC's for the path asked about, not that the path is right). The caller must confirm a
  * `linked` path on two independent providers before deriving it; only the own
  * path (`linked: false`) is safe on one provider's word, because only the MPC can answer for it.
+ *
+ * `self` is always a Google or email identity here (a passkey's own sign-in never comes through this function), and
+ * nothing here builds or changes a path: the answer names an identity, and the path is that identity's own.
  */
-export function pathIdentity(scopeId: string, self: IdentityRef, view: IdentityView): PathIdentity {
+export function pathIdentity(scopeId: string, self: IdentityRef, view: IdentityView, options: PathIdentityOptions = {}): PathIdentity {
   if (view.key !== identityKeyHex(scopeId, self.provider, self.sub)) throw new ViewShapeError('get_identity key');
   if (view.status === 'pending') return { kind: 'pending', effectiveAtMs: view.effectiveAtMs };
   if (!PATH_PROVIDERS.includes(self.provider)) return { kind: 'unsupported', provider: self.provider };
   if (view.status === 'member') {
     const root = view.root as IdentityRef;
-    if (!PATH_PROVIDERS.includes(root.provider)) return { kind: 'unsupported', provider: root.provider };
-    return { kind: 'path', identity: { provider: root.provider as 'google' | 'email', sub: root.sub }, linked: true };
+    if (PATH_PROVIDERS.includes(root.provider)) return { kind: 'path', identity: { provider: root.provider as 'google' | 'email', sub: root.sub }, linked: true };
+    // A wallet made with a passkey: only for a caller that opens such wallets, and only a `sub` of the one form a
+    // passkey identity has, so the path named is one the passkey's own sign-in derives. Anything else is refused.
+    if (options.passkeyRoot === true && root.provider === PASSKEY_ROOT_PROVIDER && PASSKEY_ROOT_SUB.test(root.sub)) {
+      return { kind: 'path', identity: { provider: PASSKEY_ROOT_PROVIDER, sub: root.sub }, linked: true };
+    }
+    return { kind: 'unsupported', provider: root.provider };
   }
   return { kind: 'path', identity: { provider: self.provider as 'google' | 'email', sub: self.sub }, linked: false };
 }
@@ -356,4 +406,27 @@ export function followSlot(followKey: Uint8Array, n: number): { readKey: Bytes; 
   if (!Number.isInteger(n) || n < 1 || n > FOLLOW_SLOTS) throw new RangeError(`A follow-up slot is 1..${FOLLOW_SLOTS}`);
   const readKey = toBytes(hmac(nobleSha256, followKey, concatBytes(utf8(RELAY_FOLLOW_DOMAIN), Uint8Array.of(n))));
   return { readKey, id: relayIdFor(readKey) };
+}
+
+export const RELAY_SWITCH_DOMAIN = 'hana-id/relay-switch/v1';
+
+/**
+ * The other-method leg of a passkey sign-in ("Use another way" after a check), after the window answered the vault's
+ * `passkey_check` in follow-up slot `atSlot` with `{choice: 'other'}`. The leg is run as a fresh
+ * sign-in by Google or email: a first slot of its own (`readKey`, its relay `id`) for the token, and a follow-up key of
+ * its own (`followKey`: token_first's slot 1, notices from 2, every slot unused), under the login's relay key. Both are
+ * `HMAC-SHA256` of a base `HMAC-SHA256(login followKey, "hana-id/relay-switch/v1" ‖ u8 atSlot)`, with `"slot"` and
+ * `"follow"`: only the vault and the window hold the login's follow-up key, so only they can name the leg's slots, and
+ * the leg of one notice is never another's. Not a key or path of any wallet.
+ */
+export function passkeySwitchLeg(followKey: Uint8Array, atSlot: number): { readKey: Bytes; id: string; followKey: Bytes } {
+  if (followKey.length !== FOLLOW_KEY_BYTES) throw new Error(`followKey must be ${FOLLOW_KEY_BYTES} bytes`);
+  if (!Number.isInteger(atSlot) || atSlot < 2 || atSlot > FOLLOW_SLOTS || atSlot % 2 !== 0) throw new RangeError(`A notice slot is an even number 2..${FOLLOW_SLOTS}`);
+  const base = toBytes(hmac(nobleSha256, followKey, concatBytes(utf8(RELAY_SWITCH_DOMAIN), Uint8Array.of(atSlot))));
+  try {
+    const readKey = toBytes(hmac(nobleSha256, base, utf8('slot')));
+    return { readKey, id: relayIdFor(readKey), followKey: toBytes(hmac(nobleSha256, base, utf8('follow'))) };
+  } finally {
+    base.fill(0);
+  }
 }

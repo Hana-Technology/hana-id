@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { repoRoot } from '@hana-id/env';
 import { describe, expect, it } from 'vitest';
+import { withoutGitRepoEnv } from './git-env.ts';
 import {
   DEFAULT_STALE_MIN,
   DEFAULT_WAIT_MIN,
@@ -279,7 +280,10 @@ describe('verify-lock: limits and the skip switch', () => {
   });
 });
 
-describe('verify-lock: one lock per clone', () => {
+// Two repositories, a worktree and some 25 git processes: ~20 ms each idle, a few hundred ms each under `pnpm verify`'s
+// load, so 60 s rather than vitest's 5 s.
+describe('verify-lock: one lock per clone', { timeout: 60_000 }, () => {
+  withoutGitRepoEnv();
   it('two worktrees of one repository share the lock; an unrelated repository has its own; outside git there is none', async () => {
     const main = gitRepo();
     const wt = join(testTempDir('wt-'), 'second');

@@ -18,6 +18,13 @@ export interface Env {
    * one only when an endpoint gives no JSON-RPC answer (near/rpc.ts Rpc).
    */
   NEAR_RPC_FALLBACKS?: string;
+  /**
+   * Journear's shared Google clients as this env's manifest lists them (`sharedGoogleClientIds`): a JSON array of
+   * client ids, written only when non-empty (D1040). Read by the wallet lookup alone, and only to decide whether the
+   * identity budget may be asked beside the audience's chain reads (fingerprints/lookup.ts `audienceKnownGood`): it
+   * never admits a token. Whether a client is shared, and whether the app's scope allows it, is the chain's answer.
+   */
+  SHARED_GOOGLE_CLIENTS?: string;
   /** hana-signer contract account: the only receiver the relayer ever calls. */
   SIGNER_ACCOUNT: string;
   /** Account whose function-call keys (RELAYER_KEYS, OWNER_RELAYER_KEYS) pay gas. */
@@ -36,6 +43,13 @@ export interface Env {
    * pages passkey sign-in needs are not built, and the manifest's switch comes with a later piece.
    */
   PASSKEYS?: string;
+  /**
+   * The email issuer Worker (its default entrypoint), bound only in an env with an `emailIssuer` block
+   * (scripts/gen-wrangler.ts). Used for one thing: telling the issuer that a passkey's removal was relayed, so it mails
+   * the wallet's other email sign-ins (retire.ts `tellIssuer`; POST /v1/email/removal-notice, which answers no request
+   * from outside). Absent: no notice is asked for (logged), and the removal itself is not affected.
+   */
+  EMAIL_ISSUER?: Fetcher;
   /** "1": BLS pairing precheck of the app key on /v1/login and /v1/derive (Workers Paid plan only). Default off. */
   BLS_PRECHECK?: string;
   /** Optional Durable Object location hint for the shared objects (manifest cloudflare.durableObjectLocation). */

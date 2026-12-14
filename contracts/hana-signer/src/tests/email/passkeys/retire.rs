@@ -12,139 +12,139 @@ use crate::retire::{Retirement, RetirementView, DEFAULT_RETIRE_DELAY_MS, MAX_RET
 
 mod more;
 
-const T1: u64 = NOW_MS + DELAY_MS;
-const T2: u64 = T1 + DELAY_MS;
-const RETIRE: &str = "retire-root";
-const CANCEL: &str = "cancel-retire-root";
-const REMOVED: &str = "This sign-in was removed from its wallet";
-const KEEP_ONE: &str = "A wallet must keep one sign-in";
-const SESSION_CUT: &str = "This session was opened before a sign-in was removed, sign in again";
-const WAITING: &str = "A removal is already waiting";
-const NONE_WAITING: &str = "No removal is waiting";
-const BAD_NONCE: &str = "Link nonce doesn't match";
-const NOT_REGISTERING: &str = "A registering proof is not accepted here";
+pub(super) const T1: u64 = NOW_MS + DELAY_MS;
+pub(super) const T2: u64 = T1 + DELAY_MS;
+pub(super) const RETIRE: &str = "retire-root";
+pub(super) const CANCEL: &str = "cancel-retire-root";
+pub(super) const REMOVED: &str = "This sign-in was removed from its wallet";
+pub(super) const KEEP_ONE: &str = "A wallet must keep one sign-in";
+pub(super) const SESSION_CUT: &str = "This session was opened before a sign-in was removed, sign in again";
+pub(super) const WAITING: &str = "A removal is already waiting";
+pub(super) const NONE_WAITING: &str = "No removal is waiting";
+pub(super) const BAD_NONCE: &str = "Link nonce doesn't match";
+pub(super) const NOT_REGISTERING: &str = "A registering proof is not accepted here";
 
 // ===================================================================================================================
 // Proofs, tokens and calls
 // ===================================================================================================================
 
-fn rik(key: &Passkey) -> IdentityKey {
+pub(super) fn rik(key: &Passkey) -> IdentityKey {
     ik("s1", PASSKEY, &key.sub())
 }
 
-fn root_path(key: &Passkey) -> String {
+pub(super) fn root_path(key: &Passkey) -> String {
     format!("s1#passkey#{}#0", key.sub())
 }
 
 /// A passkey proof for `aud` whose nonce is the hash of `preimage`, good for ten minutes from `ms`.
-fn pproof(key: &Passkey, aud: &str, preimage: &[u8], ms: u64, registering: bool) -> String {
+pub(super) fn pproof(key: &Passkey, aud: &str, preimage: &[u8], ms: u64, registering: bool) -> String {
     key.proof(&Claims { registering, aud: aud.into(), expires_at_ms: ms + 600_000, nonce: env::sha256_array(preimage), rp_id: RP.into(), origin: ORIGIN.into() })
 }
 
-fn token_claims(iss: &str, aud: &str, sub: &str, nonce: &str, ms: u64) -> Value {
+pub(super) fn token_claims(iss: &str, aud: &str, sub: &str, nonce: &str, ms: u64) -> Value {
     json!({ "iss": iss, "aud": aud, "sub": sub, "iat": ms / 1000 - 60, "exp": ms / 1000 + 600, "nonce": nonce, "jti": "AAECAwQFBgcICQoLDA0ODw" })
 }
 
 /// An email token in s1's email client, good around `ms`.
-fn etok(e: &str, nonce: &str, ms: u64) -> String {
+pub(super) fn etok(e: &str, nonce: &str, ms: u64) -> String {
     jws(&token_claims(&email_iss(), "email:s1", e, nonce, ms), &[(rk(0), HANA_KID)])
 }
 
 /// A Google token in s1's client `A`, good around `ms`.
-fn gtok(g: &str, nonce: &str, ms: u64) -> String {
+pub(super) fn gtok(g: &str, nonce: &str, ms: u64) -> String {
     compact(rk(4), GOOGLE_KID, &token_claims("https://accounts.google.com", A, g, nonce, ms))
 }
 
 /// The `link_change` preimage in s1 (signer `ME`, salt `SALT`). For the two removal actions `actor` is who asks; for
 /// the link actions the same field is the member acted on.
-fn change(action: &str, root: &IdentityKey, actor: &IdentityKey, epoch: u64) -> Vec<u8> {
+pub(super) fn change(action: &str, root: &IdentityKey, actor: &IdentityKey, epoch: u64) -> Vec<u8> {
     link_change_preimage(ME, "s1", action, root, actor, epoch, &SALT)
 }
 
 /// The root passkey's own proof of a removal action.
-fn by_key(key: &Passkey, action: &str, epoch: u64, ms: u64) -> String {
+pub(super) fn by_key(key: &Passkey, action: &str, epoch: u64, ms: u64) -> String {
     pproof(key, "passkey:s1", &change(action, &rik(key), &rik(key), epoch), ms, false)
 }
 
 /// The email backup's token for a removal action on `key`'s wallet.
-fn by_email(e: &str, key: &Passkey, action: &str, epoch: u64, ms: u64) -> String {
+pub(super) fn by_email(e: &str, key: &Passkey, action: &str, epoch: u64, ms: u64) -> String {
     etok(e, &nonce_of(&change(action, &rik(key), &eik(e), epoch)), ms)
 }
 
-fn by_google(g: &str, key: &Passkey, action: &str, epoch: u64, ms: u64) -> String {
+pub(super) fn by_google(g: &str, key: &Passkey, action: &str, epoch: u64, ms: u64) -> String {
     gtok(g, &nonce_of(&change(action, &rik(key), &gik(g), epoch)), ms)
 }
 
 /// One relayed call at `ms` as a receipt: the state after it and the refusal, if any.
-fn at(c: HanaSigner, ms: u64, call: impl FnOnce(&mut HanaSigner)) -> (HanaSigner, Option<String>) {
+pub(super) fn at(c: HanaSigner, ms: u64, call: impl FnOnce(&mut HanaSigner)) -> (HanaSigner, Option<String>) {
     receipt(c, RELAYER, ms, ZERO, call)
 }
 
 #[track_caller]
-fn ok(c: HanaSigner, ms: u64, call: impl FnOnce(&mut HanaSigner)) -> HanaSigner {
+pub(super) fn ok(c: HanaSigner, ms: u64, call: impl FnOnce(&mut HanaSigner)) -> HanaSigner {
     let (c, err) = at(c, ms, call);
     assert_eq!(err, None);
     c
 }
 
 #[track_caller]
-fn no(c: HanaSigner, ms: u64, expected: &str, call: impl FnOnce(&mut HanaSigner)) -> HanaSigner {
+pub(super) fn no(c: HanaSigner, ms: u64, expected: &str, call: impl FnOnce(&mut HanaSigner)) -> HanaSigner {
     let (c, err) = at(c, ms, call);
     assert_eq!(err.as_deref(), Some(expected));
     c
 }
 
-fn owner(c: HanaSigner, ms: u64, call: impl FnOnce(&mut HanaSigner)) -> HanaSigner {
+pub(super) fn owner(c: HanaSigner, ms: u64, call: impl FnOnce(&mut HanaSigner)) -> HanaSigner {
     let (c, err) = receipt(c, ADMIN, ms, ZERO, call);
     assert_eq!(err, None);
     c
 }
 
-fn retire(jwt: String, epoch: u64) -> impl FnOnce(&mut HanaSigner) {
+pub(super) fn retire(jwt: String, epoch: u64) -> impl FnOnce(&mut HanaSigner) {
     move |c| ignore(c.retire_root("s1".into(), jwt, epoch, SALT.to_vec()))
 }
 
-fn cancel(jwt: String, epoch: u64) -> impl FnOnce(&mut HanaSigner) {
+pub(super) fn cancel(jwt: String, epoch: u64) -> impl FnOnce(&mut HanaSigner) {
     move |c| c.cancel_retire_root("s1".into(), jwt, epoch, SALT.to_vec())
 }
 
 /// `link_identity`: `new` (a token whose nonce `new_nonce` makes) joins the account `account_jwt` proves.
-fn link(account_jwt: String, new_jwt: String, epoch: u64) -> impl FnOnce(&mut HanaSigner) {
+pub(super) fn link(account_jwt: String, new_jwt: String, epoch: u64) -> impl FnOnce(&mut HanaSigner) {
     move |c| ignore(c.link_identity("s1".into(), account_jwt, new_jwt, epoch, SALT.to_vec()))
 }
 
 /// The root passkey adds the email identity `e` as a backup.
-fn link_email<'a>(key: &'a Passkey, e: &'a str, epoch: u64, ms: u64) -> impl FnOnce(&mut HanaSigner) + 'a {
+pub(super) fn link_email<'a>(key: &'a Passkey, e: &'a str, epoch: u64, ms: u64) -> impl FnOnce(&mut HanaSigner) + 'a {
     let (root, new) = (rik(key), eik(e));
     let account = pproof(key, "passkey:s1", &link_account_preimage(ME, "s1", &root, &new, epoch, &SALT), ms, false);
     link(account, etok(e, &nonce_of(&link_new_preimage(ME, "s1", &root, EMAIL, epoch, &SALT)), ms), epoch)
 }
 
 /// The root passkey adds the Google identity `g` as a backup.
-fn link_google<'a>(key: &'a Passkey, g: &'a str, epoch: u64, ms: u64) -> impl FnOnce(&mut HanaSigner) + 'a {
+pub(super) fn link_google<'a>(key: &'a Passkey, g: &'a str, epoch: u64, ms: u64) -> impl FnOnce(&mut HanaSigner) + 'a {
     let (root, new) = (rik(key), gik(g));
     let account = pproof(key, "passkey:s1", &link_account_preimage(ME, "s1", &root, &new, epoch, &SALT), ms, false);
     link(account, gtok(g, &nonce_of(&link_new_preimage(ME, "s1", &root, "google", epoch, &SALT)), ms), epoch)
 }
 
-fn unlink(jwt: String, member: IdentityKey, epoch: u64) -> impl FnOnce(&mut HanaSigner) {
+pub(super) fn unlink(jwt: String, member: IdentityKey, epoch: u64) -> impl FnOnce(&mut HanaSigner) {
     move |c| c.unlink_identity("s1".into(), jwt, h(&member), epoch, SALT.to_vec())
 }
 
-fn cancel_link(jwt: String, member: IdentityKey, epoch: u64) -> impl FnOnce(&mut HanaSigner) {
+pub(super) fn cancel_link(jwt: String, member: IdentityKey, epoch: u64) -> impl FnOnce(&mut HanaSigner) {
     move |c| c.cancel_link("s1".into(), jwt, h(&member), epoch, SALT.to_vec())
 }
 
 /// How long the sessions opened here last: longer than the waits, so that what ends one is never its own expiry.
-const SESSION_MS: u64 = 6 * HOUR_MS;
+pub(super) const SESSION_MS: u64 = 6 * HOUR_MS;
 
 /// The session a login at `ms` with key `seed` commits to: `SESSION_MS` long, 3 uses, key index 0.
-fn sess_at(seed: u8, ms: u64) -> Sess {
+pub(super) fn sess_at(seed: u8, ms: u64) -> Sess {
     Sess { scope: "s1", seed, expires_at_ms: ms + SESSION_MS, max_uses: 3, key_index: 0 }
 }
 
 /// A sign-in with the passkey (an ordinary proof for `aud`) that derives once.
-fn key_login_for<'a>(key: &'a Passkey, aud: &'a str, seed: u8, ms: u64) -> impl FnOnce(&mut HanaSigner) + 'a {
+pub(super) fn key_login_for<'a>(key: &'a Passkey, aud: &'a str, seed: u8, ms: u64) -> impl FnOnce(&mut HanaSigner) + 'a {
     move |c| {
         let s = sess_at(seed, ms);
         let proof = pproof(key, aud, &s.preimage(), ms, false);
@@ -152,35 +152,35 @@ fn key_login_for<'a>(key: &'a Passkey, aud: &'a str, seed: u8, ms: u64) -> impl 
     }
 }
 
-fn key_login(key: &Passkey, seed: u8, ms: u64) -> impl FnOnce(&mut HanaSigner) + '_ {
+pub(super) fn key_login(key: &Passkey, seed: u8, ms: u64) -> impl FnOnce(&mut HanaSigner) + '_ {
     key_login_for(key, "passkey:s1", seed, ms)
 }
 
-fn token_login(jwt: String, seed: u8, ms: u64) -> impl FnOnce(&mut HanaSigner) {
+pub(super) fn token_login(jwt: String, seed: u8, ms: u64) -> impl FnOnce(&mut HanaSigner) {
     move |c| {
         let _ = c.create_session_and_derive(jwt, "s1".into(), pk(seed), ms + SESSION_MS, SALT.to_vec(), 0, 3, login_sig(seed, None, None), PK1.into(), PK2.into(), None, None);
     }
 }
 
-fn email_login(e: &str, seed: u8, ms: u64) -> impl FnOnce(&mut HanaSigner) {
+pub(super) fn email_login(e: &str, seed: u8, ms: u64) -> impl FnOnce(&mut HanaSigner) {
     token_login(etok(e, &nonce_for("s1", seed, ms + SESSION_MS, 3, 0), ms), seed, ms)
 }
 
-fn google_login(g: &str, seed: u8, ms: u64) -> impl FnOnce(&mut HanaSigner) {
+pub(super) fn google_login(g: &str, seed: u8, ms: u64) -> impl FnOnce(&mut HanaSigner) {
     token_login(gtok(g, &nonce_for("s1", seed, ms + SESSION_MS, 3, 0), ms), seed, ms)
 }
 
-fn derive_again(seed: u8) -> impl FnOnce(&mut HanaSigner) {
+pub(super) fn derive_again(seed: u8) -> impl FnOnce(&mut HanaSigner) {
     move |c| derive(c, seed, 2)
 }
 
 /// The removal as `get_account` shows it at the mocked block time.
-fn removal(c: &HanaSigner, key: &Passkey) -> Option<RetirementView> {
+pub(super) fn removal(c: &HanaSigner, key: &Passkey) -> Option<RetirementView> {
     c.get_account("s1".into(), PASSKEY.into(), key.sub()).and_then(|a| a.retirement)
 }
 
 /// The same at `ms`, with nothing else changed.
-fn removal_at(c: HanaSigner, key: &Passkey, ms: u64) -> (HanaSigner, Option<RetirementView>) {
+pub(super) fn removal_at(c: HanaSigner, key: &Passkey, ms: u64) -> (HanaSigner, Option<RetirementView>) {
     let (c, storage) = storage_of(c);
     drop(c);
     chain(ANYONE, ms, ZERO, storage);
@@ -191,11 +191,11 @@ fn removal_at(c: HanaSigner, key: &Passkey, ms: u64) -> (HanaSigner, Option<Reti
     (c, view)
 }
 
-fn epoch(c: &HanaSigner, key: &Passkey) -> u64 {
+pub(super) fn epoch(c: &HanaSigner, key: &Passkey) -> u64 {
     c.get_identity("s1".into(), PASSKEY.into(), key.sub()).account_epoch
 }
 
-fn waiting(by: &IdentityKey, asked: u64, due: u64) -> Option<RetirementView> {
+pub(super) fn waiting(by: &IdentityKey, asked: u64, due: u64) -> Option<RetirementView> {
     Some(RetirementView { requested_by: h(by), requested_at_ms: asked, effective_at_ms: due, in_force: false, in_force_at_ms: None, recorded: false })
 }
 

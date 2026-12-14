@@ -14,6 +14,8 @@ import {
   ViewShapeError,
   autoLinkNonce,
   followSlot,
+  passkeySwitchLeg,
+  RELAY_SWITCH_DOMAIN,
   identityKey,
   identityKeyHex,
   judgeAutoLink,
@@ -118,6 +120,54 @@ describe('pathIdentity (batch 7)', () => {
     const apple = { provider: 'apple', sub: 'a1' };
     expect(pathIdentity('s1', apple, own(identityKeyHex('s1', 'apple', 'a1'), false))).toEqual({ kind: 'unsupported', provider: 'apple' });
   });
+
+  describe('a wallet made with a passkey (its backup opens the passkey’s own path)', () => {
+    const PK_SUB = 'ab'.repeat(32);
+    const PK = { provider: 'passkey', sub: PK_SUB };
+    const EM = { provider: 'email', sub: 'e1.x' };
+    const emHex = identityKeyHex('s1', 'email', 'e1.x');
+
+    it('without the option, a member of a passkey’s wallet is `unsupported`, exactly as before', () => {
+      expect(pathIdentity('s1', G, member(gHex, PK, 1))).toEqual({ kind: 'unsupported', provider: 'passkey' });
+      expect(pathIdentity('s1', G, member(gHex, PK, 1), {})).toEqual({ kind: 'unsupported', provider: 'passkey' });
+      expect(pathIdentity('s1', G, member(gHex, PK, 1), { passkeyRoot: false })).toEqual({ kind: 'unsupported', provider: 'passkey' });
+      expect(pathIdentity('s1', EM, member(emHex, PK, 1))).toEqual({ kind: 'unsupported', provider: 'passkey' });
+    });
+
+    it('with the option, a Google or email member names the passkey itself, linked (so the caller confirms it on two providers)', () => {
+      expect(pathIdentity('s1', G, member(gHex, PK, 1), { passkeyRoot: true })).toEqual({ kind: 'path', identity: PK, linked: true });
+      expect(pathIdentity('s1', EM, member(emHex, PK, 1), { passkeyRoot: true })).toEqual({ kind: 'path', identity: PK, linked: true });
+    });
+
+    it('the identity named is the root as the view gives it, byte for byte: nothing is rewritten on the way to the path', () => {
+      const p = pathIdentity('s1', G, member(gHex, PK, 1), { passkeyRoot: true });
+      if (p.kind !== 'path') throw new Error('expected a path');
+      // What a caller builds from it is the path the passkey's own sign-in derives.
+      expect(`s1#${p.identity.provider}#${p.identity.sub}#0`).toBe(`s1#passkey#${PK_SUB}#0`);
+    });
+
+    it('a waiting member is pending with the option too: nothing opens before the wait ends', () => {
+      expect(pathIdentity('s1', G, member(gHex, PK, 1, true), { passkeyRoot: true })).toEqual({ kind: 'pending', effectiveAtMs: 5 });
+    });
+
+    it('a passkey root whose sub is not 64 lowercase hex characters is refused, never made into a path', () => {
+      for (const sub of ['AB'.repeat(32), 'ab'.repeat(31), 'ab'.repeat(33), `${'ab'.repeat(31)}zz`, 'p1']) {
+        expect(pathIdentity('s1', G, member(gHex, { provider: 'passkey', sub }, 1), { passkeyRoot: true })).toEqual({ kind: 'unsupported', provider: 'passkey' });
+      }
+    });
+
+    it('the option changes nothing else: own paths, Google and email roots, other providers, a passkey as the one signing in', () => {
+      const o = { passkeyRoot: true };
+      expect(pathIdentity('s1', G, own(gHex, false), o)).toEqual(pathIdentity('s1', G, own(gHex, false)));
+      expect(pathIdentity('s1', G, member(gHex, E, 1), o)).toEqual(pathIdentity('s1', G, member(gHex, E, 1)));
+      expect(pathIdentity('s1', G, member(gHex, E, 1, true), o)).toEqual(pathIdentity('s1', G, member(gHex, E, 1, true)));
+      expect(pathIdentity('s1', G, member(gHex, { provider: 'apple', sub: 'a1' }, 1), o)).toEqual({ kind: 'unsupported', provider: 'apple' });
+      // A passkey's own sign-in never comes through here: it has its own checks in the vault.
+      const pkHex = identityKeyHex('s1', 'passkey', PK_SUB);
+      expect(pathIdentity('s1', PK, own(pkHex, true), o)).toEqual({ kind: 'unsupported', provider: 'passkey' });
+      expect(() => pathIdentity('s1', G, own(eHex, false), o)).toThrow(ViewShapeError);
+    });
+  });
 });
 
 describe('judgeAutoLink (D133)', () => {
@@ -181,5 +231,33 @@ describe('follow-up slots', () => {
     expect(() => followSlot(key, 0)).toThrow(RangeError);
     expect(() => followSlot(key, FOLLOW_SLOTS + 1)).toThrow(RangeError);
     expect(() => followSlot(new Uint8Array(16), 1)).toThrow();
+  });
+});
+
+describe('a passkey sign-in’s other-method leg (D1035)', () => {
+  it('a first slot and a follow-up key of its own, fixed by the login’s key and the notice slot, apart from every follow-up slot', async () => {
+    const { hmac } = await import('@noble/hashes/hmac');
+    const { sha256 } = await import('@noble/hashes/sha2');
+    const key = new Uint8Array(32).fill(4);
+    const leg = passkeySwitchLeg(key, 2);
+    // The construction, spelled out.
+    const base = hmac(sha256, key, Uint8Array.from([...new TextEncoder().encode(RELAY_SWITCH_DOMAIN), 2]));
+    expect(toHex(leg.readKey)).toBe(toHex(hmac(sha256, base, new TextEncoder().encode('slot'))));
+    expect(toHex(leg.followKey)).toBe(toHex(hmac(sha256, base, new TextEncoder().encode('follow'))));
+    expect(leg.id).toBe(relayIdFor(leg.readKey));
+    expect(passkeySwitchLeg(key, 2).id).toBe(leg.id);
+    const ids = new Set<string>([leg.id]);
+    for (const at of [4, 6, 8, 10, 12]) ids.add(passkeySwitchLeg(key, at).id);
+    for (let n = 1; n <= FOLLOW_SLOTS; n++) ids.add(followSlot(key, n).id);
+    for (let n = 1; n <= FOLLOW_SLOTS; n++) ids.add(followSlot(leg.followKey, n).id);
+    expect(ids.size).toBe(6 + 2 * FOLLOW_SLOTS);
+    expect(passkeySwitchLeg(new Uint8Array(32).fill(5), 2).id).not.toBe(leg.id);
+    expect(toHex(leg.followKey)).not.toBe(toHex(key));
+  });
+
+  it('only after a notice slot (even, 2..12), only from a 32-byte key', () => {
+    const key = new Uint8Array(32).fill(4);
+    for (const at of [0, 1, 3, 13, 14, 2.5, -2]) expect(() => passkeySwitchLeg(key, at), String(at)).toThrow(RangeError);
+    expect(() => passkeySwitchLeg(new Uint8Array(16), 2)).toThrow();
   });
 });

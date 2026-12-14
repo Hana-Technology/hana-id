@@ -74,6 +74,13 @@
 //   `member_remove` asks for one more code, or Google, over the vault's `link_change` "unlink" commitment; "Sign in
 //   to move money out" answers `{choice: 'keep'}` and stores nothing, so it asks again next time). Then `member_removed`:
 //   removed, already removed, not removed or not known.
+// - `removal_waiting` (passkey piece 6-5b; docs/passkey-spec.md 6.5, F): this Google or email sign-in is a backup of a
+//   wallet made with a passkey whose removal waits. Before the wallet opens: "You asked to remove this passkey. It
+//   stops working on …" (F, when this sign-in asked) or D1017's line 6, with "Keep this passkey" (only when the vault
+//   offers the proof: one more code to this address, or Google with the account named, over the vault's `link_change`
+//   "cancel-retire-root" commitment, answered `as: 'proof'`) and "Continue" (`{choice: 'keep'}`: the sign-in goes on,
+//   the removal left waiting). Then `passkey_removal`: "Removal stopped" (E) or the removal set's failure lines (G to
+//   O; I when the check didn't finish), and Close, which goes on signing in (`{choice: 'keep'}`).
 //
 // - pk_test_ apps (the login entry carries /login's timings): this step's stages ride in the relay slot with the token
 //   (timings.ts `emailLoad` … `emailVerify`), each a sum of durations on this page's clock. Nothing else is measured.
@@ -90,10 +97,14 @@ import {
   FOLLOW_SLOTS,
   type EarlyLine,
   type FollowNotice,
+  type BackupOffer,
+  type BackupProves,
   type FollowProve,
   type LinkBanner,
+  type PasskeyProve,
   type RelayCiphertext,
   type RelayPayload,
+  base64UrlDecode,
   base64UrlEncode,
   decryptRelayValue,
   encryptRelayPayload,
@@ -101,11 +112,13 @@ import {
   isFollowNotice,
   isRecentLink,
   isUnansweredNotice,
+  passkeyRemovalFailure,
   sha256,
   shortAddressEnds,
   toHex,
   utf8,
 } from '@hana-id/core';
+import { BACKUP_TEXT } from './backup-text.ts';
 import { BRAND } from '@hana-id/brand';
 import type { HanaEnv } from '../hana-env.ts';
 import { appLogo } from './logo.ts';
@@ -115,7 +128,8 @@ import { APP_IN_LINE, appTitle, shownAppName } from './app-name.ts';
 import { STORAGE_BLOCKED, WALLET_CHECK_FAILED_TEXT } from './errors.ts';
 import type { EmailApi, LinkPurpose, SessionCommitment, Verified } from './email-api.ts';
 import { issuerDetail } from './email-api.ts';
-import { type BannerAction, EMAIL_STEP_LIMIT_MS, type EmailContext, deviceTicketFor, dropEmailContext, dropUnlockTokenFor, liveUnlockToken, readEmailContext, saveDeviceTicket, storeEmailContext } from './email-storage.ts';
+import { BACKUP_OFFER_KEY, backupOfferDue, readBackupSeen } from './backup-offer.ts';
+import { type BackupStarted, type BannerAction, type RemovalKeep, EMAIL_STEP_LIMIT_MS, type EmailContext, deviceTicketFor, dropEmailContext, dropUnlockTokenFor, liveUnlockToken, readEmailContext, saveDeviceTicket, storeEmailContext } from './email-storage.ts';
 import { GOOGLE_CANCELLED_RELAY_ERROR, GOOGLE_EMAIL_FLOW, type GoogleEmailFlow, googleAccessUrl, googleAuthUrl, googleTokenFirstUrl, loginGoogleRequest } from './google.ts';
 import { type TakenLogin, fitRelayTimings, peekLogin, storeLoginEntry, takeLogin, zeroTaken } from './login-storage.ts';
 import { type PageWindow, childFrame, isFramed } from './page-window.ts';
@@ -123,6 +137,12 @@ import { closeOrShare } from './share-handoff.ts';
 import { sharedWalletLine } from './shared-wallet.ts';
 import { vaultSignals } from './vault-signal.ts';
 import { BTN, alert, icon } from './ui.ts';
+import { LEAVE_TEXT } from './leave-text.ts';
+import { removalDateText } from '@hana-id/core/removal-text';
+import { type PasskeyCredentials, deviceRefusal, getOptions, linkAccountChallenge, promptTimeout, relayAnswer, webAuthnIn } from './passkey-device.ts';
+import { type PasskeyStep, startPasskeyStep } from './passkey-page.ts';
+import { CHANGE_TEXT, kindName } from './change-text.ts';
+import { REMOVAL_TEXT, removalDate } from './removal-words.ts';
 
 export interface EmailPageDeps {
   win: PageWindow;
@@ -141,6 +161,11 @@ export interface EmailPageDeps {
   googleEmailFlow?: GoogleEmailFlow;
   /** D994: sets a User Timing mark (default `performance.mark`); only ever given one of EMAIL_PAGE_MARKS. Tests record them. */
   mark?: (name: EmailPageMark) => void;
+  /**
+   * Piece 6-4: the browser's credential calls for a later backup's passkey prompt (default `navigator.credentials` where
+   * the browser has WebAuthn; null where it hasn't). Tests give their own.
+   */
+  credentials?: PasskeyCredentials | null;
 }
 
 /**
@@ -191,7 +216,17 @@ export type EmailStage =
   | 'member_removed'
   /** D881: a banner's Remove asks first; then what became of a Remove or Cancel. */
   | 'banner_confirm'
-  | 'link_changed';
+  | 'link_changed'
+  /** Piece 6-4: a passkey wallet's later backup: the offer, the passkey's prompt, and what became of it. */
+  | 'backup_offer'
+  | 'backup_passkey'
+  | 'backup_done'
+  /** Piece 6-4 (D1038): the backup chosen at sign-up is done or skipped: the passkey step finishes the sign-up here. */
+  | 'signup_passkey'
+  /** Passkey piece 6-5b: a backup's notice of its wallet's waiting removal, and what became of "Keep this passkey". */
+  | 'removal_waiting'
+  | 'removal_unchecked'
+  | 'removal_result';
 
 /** What the user saw last that the vault should hear if they cancel now (D245), or why the step can't go on. */
 type Reason = 'email_cancelled' | 'email_code_invalid' | 'email_challenge_expired' | 'email_rate_limited' | 'email_unavailable';
@@ -265,15 +300,8 @@ export const EARLY_TEXT = Object.freeze({
   list: 'Your wallet addresses',
 });
 
-/**
- * D990: what the window says as it leaves at the sign-in's `chain` step. Seen only where the browser won't let the
- * window close itself (pending the Tech Lead's ok).
- */
-export const LEAVE_TEXT = Object.freeze({
-  // Not "Signed in": the sign-in hasn't finished yet (the wallet is still loading in the app).
-  heading: 'Almost done',
-  text: 'You can close this window. Your wallet is loading in the app.',
-});
+/** D990: what the window says as it leaves at the sign-in's `chain` step (leave-text.ts, shared with /login's passkey step). */
+export { LEAVE_TEXT } from './leave-text.ts';
 
 /** Instant sign-in: the long-poll of each read in the early wait, in seconds (the plain wait's is 25). */
 const EARLY_READ_WAIT_S = 5;
@@ -345,66 +373,10 @@ export const FRESH_TEXT = Object.freeze({
   home: `You can see every way to sign in to your wallet in ${BRAND.home}, under “${HOME_SIGN_INS_SECTION}”.`,
 });
 
-/** How a sign-in is named when only its kind is known (D259, D874: never another sign-in's address). */
-export const kindName = (provider: string): string => (provider === 'google' ? 'Google account' : 'email address');
+// Piece 6-4's words live in backup-text.ts (the passkey step shows them at sign-up too).
+export { BACKUP_TEXT };
 
-/**
- * D881 (decided by the Tech Lead 2026-11-19: "we need a confirmation screen … it's too abrupt and I didn't even know what
- * happened"): a banner's Remove asks first, and a Remove or Cancel ends on a screen that says what became of it.
- */
-export const CHANGE_TEXT = Object.freeze({
-  confirmTitle: (kind: string) => `Remove the ${kind} from this wallet?`,
-  confirmWhat: (kind: string) => `After you remove it, the ${kind} can’t open this wallet any more. Your money stays in this wallet.`,
-  later: (kind: string) => `If you sign in with that ${kind} later, it opens a new, empty wallet of its own. It won’t be added back automatically.`,
-  checkGoogle: 'Google will ask you to sign in again to check it’s you.',
-  checkEmail: 'We’ll send one more code to your email address to check it’s you.',
-  removeButton: 'Remove it',
-  backButton: 'Go back',
-  removingTitle: (kind: string) => `Removing the ${kind}`,
-  cancellingTitle: 'Cancelling the link',
-  working: 'This takes a few seconds…',
-  removedTitle: (kind: string) => `The ${kind} was removed`,
-  removedWhat: (kind: string) => `The ${kind} no longer opens this wallet. Removing it didn’t move any money.`,
-  /**
-   * links.ts `revokeAccountShares` (D233): every vault share of the wallet's path in the scope (every app of it) is
-   * revoked. An open session holding one ends at its next share check (vault.ts: about a minute while the tab is shown,
-   * every 5 minutes when idle, and before any signature); a session without a share ('none' persistence) ends with its
-   * tab. Either way the next use asks to sign in again.
-   */
-  signInAgain: 'Devices signed in to this wallet, this one too, will be asked to sign in again.',
-  /** Removing ends the access from now on; it can't take back what was done with it before. */
-  /**
-   * Removing ends that sign-in's access from now on only (a key exported meanwhile still works). Passport Home's words
-   * for this risk (home-devices.ts: "move your money to a new wallet"), and how: signing in the same way opens this
-   * same wallet; a different email address opens a new, empty one here (or another wallet app).
-   */
-  notYours:
-    'Didn’t add it yourself? Someone else may have used this wallet while it was added. To be safe, move your money to a new wallet. Signing in the same way opens this same wallet, so use a different email address or another wallet app.',
-  cancelledTitle: 'Link cancelled',
-  cancelledWhat: (kind: string) => `The ${kind} is no longer being linked to this wallet, so it won’t open it.`,
-  notRemovedTitle: (kind: string) => `The ${kind} wasn’t removed`,
-  notCancelledTitle: 'The link wasn’t cancelled',
-  stillOpens: (kind: string) => `Nothing changed. The ${kind} still opens this wallet.`,
-  stillWaiting: 'Nothing changed. The link is still waiting.',
-  notYou: 'We couldn’t check it was you.',
-  /** `token_invalid` is also the vault's own failure to check the proof (its app settings or keys unreadable). */
-  otherGoogle: 'If you picked a different Google account, try again with the one you signed in with.',
-  changed: 'Nothing was changed. The ways to sign in to this wallet may have changed after this window opened.',
-  busy: 'Journear couldn’t do this just now.',
-  /** The check this change needed didn't finish (the vault does nothing with an answer that isn't a proof). */
-  notProved: {
-    email_cancelled: 'The check was cancelled before the code was entered.',
-    email_code_invalid: 'The code was wrong.',
-    email_challenge_expired: 'The code expired.',
-    email_rate_limited: 'Too many codes were asked for.',
-    email_unavailable: 'We couldn’t send a code to check it’s you.',
-    google: 'Google didn’t finish checking it’s you.',
-  } as Readonly<Record<string, string>>,
-  unknownRemovedTitle: 'We couldn’t check the removal',
-  unknownCancelledTitle: 'We couldn’t check the link',
-  unknownRemoved: (kind: string) => `Something went wrong, so we can’t tell whether the ${kind} was removed.`,
-  unknownCancelled: 'Something went wrong, so we can’t tell whether the link was cancelled.',
-});
+export { CHANGE_TEXT, kindName } from './change-text.ts';
 
 /**
  * D881: what a `stop` after a banner's Remove or Cancel means. The vault sends the API's code only (vault/login.ts
@@ -444,10 +416,23 @@ export function changeFailure(code: string): ChangeFailure {
   return 'unknown';
 }
 
+/**
+ * The words for a member's own sign-in and the wallet's first one, by kind (D961; piece 6-4, W34): "Google account",
+ * "email address" or "passkey" (a passkey is only ever the wallet's first sign-in, never a member), with its article.
+ * The notice carries kinds only (no address or account name).
+ */
+export function memberKindWords(method: string, rootProvider: string): { self: string; other: string; otherA: string } {
+  const self = method === 'google' ? 'Google account' : 'email address';
+  const other = rootProvider === 'google' ? 'Google account' : rootProvider === 'passkey' ? 'passkey' : 'email address';
+  const article = (w: string) => (w === 'email address' ? 'an email address' : w === 'passkey' ? 'a passkey' : 'a Google account');
+  return { self, other, otherA: article(other) };
+}
+
 /** D341: the line the screen after a cancel on Google's sign-in screen shows. */
 export const GOOGLE_CANCELLED_TEXT = 'Google sign-in was cancelled.';
 
-const providerName = (p: string): string => (p === 'google' ? 'Google' : 'email');
+/** A sign-in's kind as the window names it; a passkey (piece 6-4, W34) is never called an email address. */
+export const providerName = (p: string): string => (p === 'google' ? 'Google' : p === 'passkey' ? 'passkey' : 'email');
 const dateText = (ms: number): string => {
   try {
     return new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
@@ -662,7 +647,10 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     env.vaultOrigin,
     { timers: { setTimeout: setT, clearTimeout: clearT } },
   );
-  const tellVault = (): void => signals.post('email_code');
+  // Piece 6-4: a sign-up's backup is no email sign-in: the vault, told `passkey` already, hears nothing of its code.
+  const tellVault = (): void => {
+    if (!ctx.signup) signals.post('email_code');
+  };
   /**
    * D400: `google` or `relayed`, then the navigation or the close once the vault acked (or after SIGNAL_ACK_WAIT_MS):
    * Chromium drops a signal's source when the page navigates in the same task.
@@ -693,6 +681,10 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
   }
 
   function addressTitle(): string {
+    // Piece 6-4: a passkey wallet's backup keeps its heading (W12) through the email step.
+    if (startAs.kind === 'link' && startAs.purpose === 'link_new' && ctx.backup?.provider === 'email') return BACKUP_TEXT.heading;
+    // Piece 6-4 (D1038): and so does the backup chosen at sign-up.
+    if (startAs.kind === 'link' && startAs.purpose === 'signup_backup') return BACKUP_TEXT.heading;
     if (startAs.kind === 'link' && startAs.purpose === 'link_new') return 'Add an email sign-in';
     if (startAs.kind === 'link') return 'Confirm it’s you';
     return 'Sign in with email';
@@ -826,8 +818,15 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     return { notice: err.code, text: TEXT.failed(err.code), transient: false };
   }
 
-  const unavailable = () =>
+  const unavailable = (err: unknown) => {
+    // Piece 6-4: on the sign-up backup's step the sign-up goes on: the address screen says why (its code), and its
+    // Cancel skips the backup.
+    if (ctx.signup && startAs.kind === 'link' && startAs.purpose === 'signup_backup') {
+      notice = err instanceof ApiError ? err.code : 'login_method_unavailable';
+      return showAddress(TEXT.failed(notice));
+    }
     void abandon('email_unavailable', 'Email sign-in unavailable', 'Email sign-in isn’t available for this app right now. Close this window and try another way to sign in.', 'login_method_unavailable');
+  };
 
   async function sendCode(): Promise<void> {
     if (pastDeadline()) return;
@@ -860,7 +859,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         return;
       }
       const p = issuerProblem(err);
-      if (p === 'unavailable') return unavailable();
+      if (p === 'unavailable') return unavailable(err);
       notice = p.notice;
       if (p.notice === 'rate_limited') reason = 'email_rate_limited';
       showAddress(p.notice === 'api_unavailable' ? TEXT.unreachableStart : p.text, p.transient ? () => void sendCode() : undefined);
@@ -894,7 +893,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         return;
       }
       const p = issuerProblem(err);
-      if (p === 'unavailable') return unavailable();
+      if (p === 'unavailable') return unavailable(err);
       notice = p.notice;
       if (p.notice === 'rate_limited') reason = 'email_rate_limited';
       showCode(now() + RESEND_WAIT_MAX_MS, p.text, p.transient ? 'resend' : undefined);
@@ -943,7 +942,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         return;
       }
       const p = issuerProblem(err);
-      if (p === 'unavailable') return unavailable();
+      if (p === 'unavailable') return unavailable(err);
       notice = p.notice;
       if (p.notice === 'rate_limited') reason = 'email_rate_limited';
       showCode(resendAfterMs, p.text, p.transient ? 'verify' : undefined, code);
@@ -957,12 +956,20 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     notice = null;
     reason = 'email_cancelled';
     if (verified.kind === 'google_wallet') {
+      // Piece 6-4: an address that opens a wallet made with Google can't be the sign-up's backup: W19 on the address
+      // screen (another address, or Cancel to skip the backup); the sign-up goes on.
+      if (ctx.signup && startAs.kind === 'link' && startAs.purpose === 'signup_backup') {
+        notice = 'has_wallet';
+        return showAddress(BACKUP_TEXT.taken('email'));
+      }
       if (sink.kind === 'answer' || ctx.exportMode || startAs.kind !== 'session') {
         // Only a login's first step continues to Google; elsewhere this address opens no wallet of its own.
         return void abandon('email_unavailable', 'Sign in with Google', 'This email belongs to a wallet you created with Google. Sign in with Google instead.', 'login_method_unavailable');
       }
       return showGoogleWallet(verified.link ?? null);
     }
+    // Piece 6-4 (D1038): the sign-up's backup: the passkey step sends it with the sign-up's registering answer.
+    if (startAs.kind === 'link' && startAs.purpose === 'signup_backup') return signupResume(verified.idToken);
     // D438: a session token's sealed address rides beside it to the vault (which can't open it either).
     const sealed = verified.sealedEmail && !ctx.exportMode ? { sealedEmail: verified.sealedEmail } : {};
     if (sink.kind === 'answer') {
@@ -1247,6 +1254,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
 
   /** Cancel: the vault hears why (D245), and the window closes. */
   async function cancel(): Promise<void> {
+    // Piece 6-4: Cancel on the sign-up backup's email step skips the backup, not the sign-up.
+    if (ctx.signup && startAs.kind === 'link' && startAs.purpose === 'signup_backup') return signupResume(null);
     if (sink.kind === 'answer') {
       await answer(sink.slot, { error: reason });
       return;
@@ -1264,8 +1273,12 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     // D881: an answer to a banner's Remove or Cancel. A proof shows the change's own words while the vault works; an
     // error (the code step cancelled or failed) changes nothing, and says so once written.
     const change = actionAt(slot + 2);
+    // Passkey piece 6-5b: an answer to a backup's "Keep this passkey". A proof shows the stop's own words while the
+    // vault works; an error (the check didn't finish) sends nothing, and the vault's next word says so.
+    const keeping = keepAt(slot + 2);
     const failed = 'error' in payload ? String(payload.error) : null;
-    if (!(change && failed !== null) && !changeBusy(slot + 2, 'relaying')) busy('Signing in', 'Finishing sign-in…', 'relaying');
+    if (keeping && failed !== null) busy('Signing in', 'Finishing sign-in…', 'relaying');
+    else if (!(change && failed !== null) && !changeBusy(slot + 2, 'relaying')) busy('Signing in', 'Finishing sign-in…', 'relaying');
     const { id } = followSlot(f.followKey, slot + 1);
     try {
       await api.writeRelay(id, await encryptRelayPayload(f.relayKey, id, payload));
@@ -1273,12 +1286,16 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       const code = err instanceof ApiError ? err.code : 'api_unavailable';
       // A proof that may have reached the vault: can't tell. An error answer that didn't: nothing changed either way.
       if (change) return showChangeResult(change, failed ?? code, failed === null ? 'unknown' : 'not_proved');
+      // The API's code is shown only in the shape every other code line takes.
+      if (keeping) return drawRemovalResult(failed === null ? { outcome: 'unknown', code: /^[a-z0-9_]{1,64}$/u.test(code) ? code : 'api_unavailable' } : { outcome: 'refused', code: notProvedCode(keeping, failed) }, keeping, null);
       endFollow();
       fatal('Sign-in couldn’t finish', `${BRAND.company} couldn’t be reached to finish the sign-in. Close this window and try again from the app.`, code);
       return;
     }
     sink = { kind: 'first' };
     if (change && failed !== null) return showChangeResult(change, failed, 'not_proved');
+    // The vault answers a check that didn't finish with the stop's outcome (nothing sent), and the sign-in goes on.
+    if (keeping && failed !== null) return readNotice(slot + 2);
     if ('error' in payload) {
       endFollow();
       d.show(d.h('section', { class: 'panel' }, d.h('h1', {}, 'Sign-in cancelled'), d.h('p', { class: 'muted' }, 'You can close this window.')));
@@ -1314,6 +1331,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         // D881: the vault's word on a change never came (its own wait may have ended first): can't tell.
         const change = actionAt(slot);
         if (change) return showChangeResult(change, 'login_timeout', 'unknown');
+        const keeping = keepAt(slot);
+        if (keeping) return drawRemovalResult({ outcome: 'unknown', code: 'login_timeout' }, keeping, null);
         endFollow();
         d.show(d.h('section', { class: 'panel' }, d.h('h1', {}, 'Signing in'), d.h('p', { class: 'muted' }, 'You can close this window.')));
         settle('done');
@@ -1329,6 +1348,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         if (err instanceof ApiError && (err.status === 403 || err.status === 410)) {
           const change = actionAt(slot);
           if (change) return showChangeResult(change, err.code, 'unknown');
+          const keeping = keepAt(slot);
+          if (keeping) return drawRemovalResult({ outcome: 'unknown', code: /^[a-z0-9_]{1,64}$/u.test(err.code) ? err.code : 'api_unavailable' }, keeping, null);
           endFollow();
           fatal('Sign-in stopped', 'This sign-in can’t be finished any more. Start again from the app.', err.code);
           return;
@@ -1348,6 +1369,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       } catch {
         const change = actionAt(slot);
         if (change) return showChangeResult(change, 'token_invalid', 'unknown');
+        const keeping = keepAt(slot);
+        if (keeping) return drawRemovalResult({ outcome: 'unknown', code: 'notice_unreadable' }, keeping, null);
         endFollow();
         fatal('Sign-in stopped', 'This sign-in couldn’t be read. Start again from the app.', 'token_invalid');
         return;
@@ -1421,12 +1444,17 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       case 'email_consent':
         return showEmailConsent(n, slot);
       case 'prove':
+        // Piece 6-4: a passkey wallet's later backup, the passkey's own `link_account` proof (W35).
+        if (n.prove.method === 'passkey') return showBackupPasskey(n.prove, slot);
         return prove(n.prove, slot, n.why === 'link_account' ? `Sign in with the ${providerName(n.provider)} that opens this wallet` : null);
       case 'leave':
-        return showLeave(n.banners, slot, serverTimeMs);
+        return showLeave(n.banners, slot, serverTimeMs, n.backup ?? null);
       case 'done':
+        if (backupAt(slot, 4) && n.banners.length === 1) return showBackupAdded(n.banners[0] as LinkBanner, serverTimeMs);
+        if (n.backup) return showDoneBackup(n.banners, slot, serverTimeMs, n.backup);
         return showDone(n.banners, slot, serverTimeMs);
       case 'stop':
+        if (backupAt(slot, 2) || backupAt(slot, 4)) return showBackupStopped(n.code);
         return showStop(n, slot, serverTimeMs);
       case 'link_waiting':
         return showLinkWaiting(n, slot);
@@ -1438,6 +1466,12 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         return proveMemberRemove(n.prove, slot);
       case 'member_removed':
         return showMemberRemoved(n);
+      case 'removal_waiting':
+        return showRemovalWaiting(n, slot);
+      case 'removal_unchecked':
+        return showRemovalUnchecked(slot);
+      case 'passkey_removal':
+        return showRemovalResult(n, slot);
     }
   }
 
@@ -1649,16 +1683,216 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
    * their actions. Otherwise it says it is leaving (`left`: from here on its close is no cancel) and closes itself;
    * a browser that won't let it close leaves these words on screen.
    */
-  function showLeave(banners: LinkBanner[], slot: number, serverTimeMs: number): void {
+  function showLeave(banners: LinkBanner[], slot: number, serverTimeMs: number, backup: BackupOffer | null): void {
     const worth = banners.filter((b) => !olderLink(b, serverTimeMs) || !olderSeenHere(b));
     if (worth.length > 0) {
       void readNotice(slot + 2);
       return;
     }
+    // Piece 6-4: the vault offers a passkey wallet a backup; this browser shows it at most once a week, never after
+    // "Don't ask again". A choice reads the vault's last word (`done`, with the offer's proofs) and goes on from there.
+    if (backup && offerDueHere()) {
+      showBackupOffer(backup.deviceBound, {
+        choose: (method) => {
+          backupChoice = method;
+          void readNotice(slot + 2);
+        },
+        decline: () => leaveNow(),
+      });
+      return;
+    }
+    leaveNow();
+  }
+
+  /** D990: the window says it is leaving (`left`: from here on its close is no cancel) and closes itself. */
+  function leaveNow(): void {
     endFollow();
     d.show(d.h('section', { class: 'panel', attrs: { id: 'signin-left' } }, d.h('h1', {}, LEAVE_TEXT.heading), d.h('p', { class: 'muted' }, LEAVE_TEXT.text)));
     settle('done');
     tellVaultThen('left', () => win.close());
+  }
+
+  // ---- piece 6-4: a passkey wallet's backup added later ----
+
+  /** The method chosen on the offer shown at `leave`, before the vault's `done` brought its proofs (memory only). */
+  let backupChoice: 'google' | 'email' | null = null;
+  /** The passkey prompt for the backup was answered here (the window then waits for the vault's last word). */
+  const backupAt = (slot: number, after: number): boolean => {
+    const b: BackupStarted | null = ctx.backup ?? null;
+    return b !== null && slot === b.at + after;
+  };
+  const offerDueHere = (): boolean => backupOfferDue(readBackupSeen(deps.tickets), now());
+  /** Records that the offer was shown now (and "Don't ask again" when chosen). Storage refused: it may be shown again. */
+  const noteOffer = (never: boolean): void => {
+    try {
+      const seen = readBackupSeen(deps.tickets);
+      deps.tickets?.setItem(BACKUP_OFFER_KEY, JSON.stringify({ at: now(), n: (seen?.n ?? 0) + (never ? 0 : 1), never }));
+    } catch {
+      // The next sign-in in this browser may offer it again.
+    }
+  };
+
+  /**
+   * W12, W13 (W14 for a passkey only on this device), Continue with Google, Continue with email (when the app has
+   * email), Not now (W15) and, from the second time in this browser, Don't ask again (W16).
+   */
+  function showBackupOffer(deviceBound: boolean, on: { choose: (method: 'google' | 'email') => void; decline: () => void }): void {
+    const seen = readBackupSeen(deps.tickets);
+    const second = (seen?.n ?? 0) >= 1;
+    noteOffer(false);
+    const buttons: HTMLButtonElement[] = [];
+    const btn = (id: string, label: string, cls: string, f: () => void): HTMLButtonElement => {
+      const b = d.h('button', { class: cls, attrs: { type: 'button', id } }, label) as HTMLButtonElement;
+      b.addEventListener('click', () => {
+        for (const x of buttons) x.setAttribute('disabled', '');
+        f();
+      });
+      buttons.push(b);
+      return b;
+    };
+    const google = btn('backup-google', BACKUP_TEXT.google, 'jp-provider primary', () => on.choose('google'));
+    google.prepend(icon(d, 'google'));
+    const email = ctx.methods.includes('email') ? btn('backup-email', BACKUP_TEXT.email, 'jp-provider', () => on.choose('email')) : null;
+    email?.prepend(icon(d, 'mail'));
+    const notNow = btn('backup-not-now', BACKUP_TEXT.notNow, `${BTN.secondary} jp-btn-lg`, () => on.decline());
+    const never = second
+      ? btn('backup-never', BACKUP_TEXT.never, `${BTN.ghost} jp-btn-lg`, () => {
+          noteOffer(true);
+          on.decline();
+        })
+      : null;
+    d.show(
+      d.h(
+        'section',
+        { class: 'panel', attrs: { id: 'backup-offer', 'data-device-bound': String(deviceBound) } },
+        d.h('h1', {}, BACKUP_TEXT.heading),
+        header(),
+        alert(d, 'warning', { class: 'note', attrs: { id: 'backup-why' } }, deviceBound ? BACKUP_TEXT.bodyDeviceBound : BACKUP_TEXT.body),
+        d.h('div', { class: 'actions stack' }, google, email, notNow, never),
+      ),
+    );
+    notice = 'backup_offer';
+    settle('backup_offer');
+  }
+
+  /**
+   * The vault's last word with the offer's proofs. After a choice at `leave`, its proof at once; in a window that did
+   * not leave, the offer here (when it is due in this browser); otherwise as a `done` with nothing to show.
+   */
+  function showDoneBackup(banners: LinkBanner[], slot: number, serverTimeMs: number, backup: BackupProves): void {
+    const go = (method: 'google' | 'email'): void => {
+      const p = method === 'google' ? backup.google : backup.email;
+      if (!p) return void showDone(banners, slot, serverTimeMs);
+      remember({ backup: { provider: method, at: slot } });
+      // Google's step shows W12 while it goes on to Google; the email step has W12 as its heading (addressTitle).
+      prove(p, slot, method === 'google' ? BACKUP_TEXT.heading : null);
+    };
+    // No backup now: the vault is told not to wait for one, and the window finishes as a plain `done`.
+    const signedIn = (): void => {
+      const told = keepAnswer(slot);
+      endFollow();
+      d.show(d.h('section', { class: 'panel' }, d.h('h1', {}, 'Signed in'), d.h('p', { class: 'muted' }, 'You can close this window.')));
+      settle('done');
+      void told.then(() => closeOrShare(win, rid, now()));
+    };
+    const chosen = backupChoice;
+    backupChoice = null;
+    if (chosen) return go(chosen);
+    // A banner to show (the vault offers none with a backup, but a window never drops one): those first, as before.
+    if (banners.length > 0 || !offerDueHere()) return banners.length > 0 ? showDone(banners, slot, serverTimeMs) : signedIn();
+    showBackupOffer(backup.deviceBound, { choose: go, decline: signedIn });
+  }
+
+  /**
+   * W12, W35 and Continue (W11): the wallet's own passkey proves the backup's `link_account`. The challenge is built
+   * here from the vault's commitment, this build's signer and the login's scope (linkAccountChallenge); the sheet is
+   * started by the click. A closed sheet shows this screen again; nothing is sent until the passkey answers.
+   */
+  function showBackupPasskey(p: PasskeyProve, slot: number): void {
+    const credentials = deps.credentials === undefined ? webAuthnIn(win as unknown as Parameters<typeof webAuthnIn>[0]) : deps.credentials;
+    const rpId = env.passkey?.rpId ?? null;
+    const go = d.h('button', { class: `primary ${BTN.primary} jp-btn-lg`, attrs: { type: 'button', id: 'backup-passkey-continue' } }, BACKUP_TEXT.continue) as HTMLButtonElement;
+    go.addEventListener('click', () => {
+      go.setAttribute('disabled', '');
+      const timeout = promptTimeout(p.expiresAtMs, now());
+      if (!credentials || !rpId || timeout === null) return showBackupStopped(!credentials || !rpId ? 'passkey_unavailable' : 'passkey_expired');
+      let challenge: Uint8Array;
+      try {
+        challenge = linkAccountChallenge(env.signer, ctx.scopeId, p);
+      } catch {
+        return showBackupStopped('passkey_challenge');
+      }
+      let call: Promise<Credential | null>;
+      try {
+        call = credentials.get(getOptions({ rpId, challenge, timeout, allow: base64UrlDecode(p.credentialId) }));
+      } catch (e) {
+        call = Promise.reject(e);
+      }
+      void call.then(
+        (c) => {
+          const a = relayAnswer(c, null);
+          if (!a) return showBackupPasskey(p, slot);
+          void answer(slot, { passkey: a });
+        },
+        (e: unknown) => {
+          // A closed sheet, no passkey here, its time up: the same screen, to try again. A set-up fault stops it.
+          if (deviceRefusal(e, 'get') === 'security') return showBackupStopped('passkey_unavailable');
+          showBackupPasskey(p, slot);
+        },
+      );
+    });
+    d.show(d.h('section', { class: 'panel', attrs: { id: 'backup-passkey' } }, d.h('h1', {}, BACKUP_TEXT.heading), header(), d.h('p', { attrs: { id: 'backup-confirm' } }, BACKUP_TEXT.confirm), d.h('div', { class: 'actions' }, go)));
+    notice = 'backup_passkey';
+    settle('backup_passkey');
+  }
+
+  /** W18: the backup is added and works from its date (the contract's wait; the date as every passkey line writes it). */
+  function showBackupAdded(b: LinkBanner, serverTimeMs: number): void {
+    endFollow();
+    let date: string;
+    try {
+      date = removalDateText(b.effectiveAtMs, Math.max(0, b.effectiveAtMs - serverTimeMs));
+    } catch {
+      date = dateText(b.effectiveAtMs);
+    }
+    const close = closeButton('backup-close');
+    d.show(
+      d.h(
+        'section',
+        { class: 'panel', attrs: { id: 'backup-added', 'data-provider': b.provider } },
+        d.h('h1', {}, BACKUP_TEXT.added),
+        header(),
+        alert(d, 'success', { class: 'note', attrs: { role: 'status', id: 'backup-works' } }, BACKUP_TEXT.worksFrom(date)),
+        d.h('div', { class: 'actions' }, close),
+      ),
+    );
+    notice = 'backup_added';
+    settle('backup_done');
+  }
+
+  /**
+   * The backup wasn't added: W19 when the new sign-in already has a wallet or is in one; otherwise D881's reused lines
+   * for a change that didn't happen (nothing sent, or can't tell), under W12, with the code for support.
+   */
+  function showBackupStopped(code: string): void {
+    const provider = ctx.backup?.provider ?? 'google';
+    endFollow();
+    const say = (text: string) => alert(d, 'warning', { class: 'note', attrs: { role: 'alert', id: 'backup-what' } }, text);
+    const app = () => appWords(d, ctx.appName, APP_IN_LINE);
+    let body: (HTMLElement | null)[];
+    if (code === 'has_wallet' || code === 'already_linked') body = [say(BACKUP_TEXT.taken(provider))];
+    else if (code === 'link_unknown') body = [say(BACKUP_TEXT.unknown), d.h('p', { class: 'code' }, supportCode(code))];
+    else {
+      const failure = changeFailure(code);
+      const advice = (end: string) => d.h('p', { attrs: { id: 'backup-advice' } }, 'Close this window, then sign in to ', app(), end);
+      if (failure === 'not_you') body = [say(CHANGE_TEXT.notYou), advice(' again to try again.')];
+      else if (failure === 'changed') body = [say(CHANGE_TEXT.changed), advice(' again to see them as they are now.')];
+      else body = [say(CHANGE_TEXT.busy), advice(' again later to try again.')];
+      body.push(d.h('p', { class: 'code' }, supportCode(code)));
+    }
+    d.show(d.h('section', { class: 'panel', attrs: { id: 'backup-stopped', 'data-code': code } }, d.h('h1', {}, BACKUP_TEXT.heading), header(), ...body, d.h('div', { class: 'actions' }, closeButton('backup-close'))));
+    notice = code;
+    settle('backup_done');
   }
 
   /** The vault's last word: "Signed in", or the link banners first. */
@@ -1689,6 +1923,10 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     // D881: the vault's word after a banner's Remove or Cancel this window started: it wasn't done, or may not be.
     const after = actionAt(slot);
     if (after) return showChangeResult(after, n.code);
+    // Passkey piece 6-5b: the sign-in ended while the vault held the proof of "Keep this passkey" (its own wait, a
+    // cancel): whether the stop was sent can't be told from here, and nothing is claimed.
+    const keeping = keepAt(slot);
+    if (keeping) return drawRemovalResult({ outcome: 'unknown', code: n.code }, keeping, null);
     const text =
       n.code === 'link_pending' && n.effectiveAtMs !== undefined
         ? `This sign-in method was added to a wallet recently. It can open the wallet from ${dateText(n.effectiveAtMs)}.`
@@ -1738,12 +1976,12 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
    * once, instead of after AFTERWORD_MS. One request, given at most KEEP_WRITE_MS before the window closes anyway (the
    * app's sign-in finished before it). Never fails.
    */
-  function keepAnswer(slot: number): Promise<void> {
+  function keepAnswer(slot: number, payload: RelayPayload = { choice: 'keep' }): Promise<void> {
     const f = follow;
     if (!f) return Promise.resolve();
     const { id } = followSlot(f.followKey, slot + 1);
     // Encrypted at once (the key is copied before this returns), so endFollow may zero it straight after.
-    const write = (async () => api.writeRelay(id, await encryptRelayPayload(f.relayKey, id, { choice: 'keep' })))();
+    const write = (async () => api.writeRelay(id, await encryptRelayPayload(f.relayKey, id, payload)))();
     return Promise.race([write, new Promise<void>((r) => setT(r, KEEP_WRITE_MS))]).then(
       () => undefined,
       () => undefined,
@@ -1932,6 +2170,11 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
 
   /** While the vault makes the change: its own words, not "Signing in". */
   function changeBusy(slot: number, s: EmailStage): boolean {
+    // Passkey piece 6-5b: a backup's "Keep this passkey" (C, with D881's "This takes a few seconds…").
+    if (keepAt(slot)) {
+      busy(REMOVAL_TEXT.stopping, CHANGE_TEXT.working, s, false);
+      return true;
+    }
     const a = actionAt(slot);
     if (!a) return false;
     busy(a.kind === 'unlink' ? CHANGE_TEXT.removingTitle(kindName(a.provider)) : CHANGE_TEXT.cancellingTitle, CHANGE_TEXT.working, s, false);
@@ -2184,12 +2427,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
    * The words for this sign-in and the other one, by method (D961). The page knows the other sign-in by its kind only
    * (the notice carries no address or account name), so it is "an email address" or "a Google account".
    */
-  const memberWords = (method: string, rootProvider: string) => {
-    const self = method === 'google' ? 'Google account' : 'email address';
-    const other = rootProvider === 'google' ? 'Google account' : 'email address';
-    const article = (w: string) => (w === 'email address' ? 'an email address' : 'a Google account');
-    return { self, other, otherA: article(other) };
-  };
+  const memberWords = (method: string, rootProvider: string) => memberKindWords(method, rootProvider);
 
   /**
    * D961 (proposed, awaiting the Tech Lead's ok; replaces D865's words): since the date the link started working,
@@ -2211,6 +2449,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     memberOther = w.other;
     const since = dateText(n.sinceMs);
     const automatic = n.how === 'automatic';
+    // D1048: the wallet's passkey was removed (its removal is in force): said so, with its date (the Tech Lead's words).
+    const removed = n.rootProvider === 'passkey' ? (n.rootRemoved ?? null) : null;
     const keepLabel = automatic ? 'Only I read that email' : 'That was me';
     const leaveLabel = automatic ? 'I don’t recognise it' : 'I didn’t do this';
     const wasMeB = d.h('button', { class: `${BTN.secondary} jp-btn-lg`, attrs: { type: 'button', id: 'member-was-me' } }, keepLabel);
@@ -2234,14 +2474,14 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     d.show(
       d.h(
         'section',
-        { class: 'panel', attrs: { id: 'member-link', 'data-how': n.how } },
-        d.h('h1', {}, `This ${w.self} and ${w.otherA} open the same wallet`),
+        { class: 'panel', attrs: { id: 'member-link', 'data-how': n.how, ...(removed ? { 'data-root': 'removed' } : {}) } },
+        d.h('h1', {}, removed ? 'A passkey was removed' : `This ${w.self} and ${w.otherA} open the same wallet`),
         header(),
         alert(
           d,
           automatic ? 'info' : 'warning',
           { class: 'note', attrs: { role: automatic ? 'status' : 'alert', id: 'member-link-what' } },
-          `Since ${since}, ${w.otherA} opens the same wallet as this ${w.self}. It may not be yours: we can’t show which one. Anyone who can sign in with it can use the money in this wallet.`,
+          removed ? `On ${removalDate(removed.atMs, removed.waitMs)}. Whoever had it may still be able to use this wallet’s money.` : `Since ${since}, ${w.otherA} opens the same wallet as this ${w.self}. It may not be yours: we can’t show which one. Anyone who can sign in with it can use the money in this wallet.`,
         ),
         d.h(
           'p',
@@ -2370,13 +2610,243 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     settle('member_removed');
   }
 
+  // ---- piece 6-4: the backup chosen at sign-up (D1038) ----
+
+  /** The passkey step, resumed here once the sign-up's backup is done or skipped; kept (a refusal comes back to it). */
+  let signupStep: PasskeyStep | null = null;
+
+  /**
+   * Back to the sign-up with the backup's token (null: skipped). The first time the passkey step starts here, from
+   * "Backup added." (W17) or "Passkey created" (W9); after the vault refused a backup, the same step goes on. Its
+   * "Continue with email" brings the address screen back here, for another address.
+   */
+  function signupResume(token: string | null): void {
+    clearT(resendTimer);
+    clearT(deadlineTimer);
+    enter(null);
+    remember({ challengeId: null });
+    if (signupStep) {
+      signupStep.backupDone(token);
+      settle('signup_passkey');
+      return;
+    }
+    const s = ctx.signup;
+    const credentials = deps.credentials === undefined ? webAuthnIn(win as unknown as Parameters<typeof webAuthnIn>[0]) : deps.credentials;
+    const rpId = env.passkey?.rpId ?? null;
+    const entry = peekLogin(win.sessionStorage, rid, now());
+    if (!s || !credentials || !rpId || !entry) {
+      fatal('Sign-in stopped', 'This sign-in has expired or was already used. Start again from the app.', !credentials || !rpId ? 'passkey_unavailable' : 'login_timeout');
+      return;
+    }
+    signupStep = startPasskeyStep({
+      d,
+      win,
+      api,
+      credentials,
+      saved: deps.tickets,
+      rpId,
+      session: { signer: env.signer, scopeId: ctx.scopeId, sessionPublicKey: ctx.sessionPublicKey, expiresAtMs: ctx.expiresAtMs, keyIndex: ctx.keyIndex, maxUses: ctx.maxUses, salt: ctx.salt, passkeyExpiresAtMs: s.passkeyExpiresAtMs },
+      relayId: rid,
+      followKey: null,
+      takeEntry: () => takeKeys(),
+      header: () => signInHeader(),
+      appName: ctx.appName,
+      signals,
+      // A refused backup's "Continue with email": this page's address screen again (the same purpose and commitment).
+      signupBackup: true,
+      toBackup: () => {
+        showAddress();
+        return true;
+      },
+      // Any other notice: this page's follow-up mode, in place, from that slot (copies: the step zeroes its own).
+      handOff: ({ relayKey, followKey, next, ahead }) => {
+        follow = { relayKey: Uint8Array.from(relayKey), followKey: Uint8Array.from(followKey) };
+        readAhead.set(next, ahead);
+        void readNotice(next);
+        return true;
+      },
+      resume: { made: { id: base64UrlDecode(s.id), alg: s.alg, key: base64UrlDecode(s.key) }, deviceBound: s.deviceBound, backup: token },
+      now,
+      perfNow,
+      setTimeout: setT,
+      startedAt: entry.createdAt,
+    });
+    settle('signup_passkey');
+  }
+
+  // ---- passkey piece 6-5b: a backup meets its wallet's waiting removal (docs/passkey-spec.md 6.5, F) ----
+
+  /** The "Keep this passkey" this window started whose outcome is the vault's word in `slot`, if any. */
+  function keepAt(slot: number): RemovalKeep | null {
+    const k = ctx.removalKeep ?? null;
+    return k && k.slot === slot ? k : null;
+  }
+
+  /** I's code for a check that didn't finish, as the vault would name it (Google's own codes are never shown). */
+  const notProvedCode = (k: RemovalKeep, error: string): string => (k.method === 'email' && Object.hasOwn(CHANGE_TEXT.notProved, error) && error !== 'google' ? error : k.method === 'google' ? 'google_not_proved' : 'email_cancelled');
+
+  /**
+   * Before the wallet opens: the removal's date and who asked (F when this sign-in did, else D1017's line 6), "Keep
+   * this passkey" when the vault offers its proof, and Continue (W11: sign in, the removal left waiting). Keep's check
+   * is said under the buttons in D881's words; nothing is sent until the fresh sign-in is done.
+   */
+  function showRemovalWaiting(n: Extract<FollowNotice, { t: 'removal_waiting' }>, slot: number): void {
+    const date = removalDate(n.effectiveAtMs, n.waitMs);
+    const line = n.self ? `${REMOVAL_TEXT.askedSelfStart}${date}.` : `${REMOVAL_TEXT.waitingStart}${date}${REMOVAL_TEXT.waitingEnd}`;
+    const p = n.prove ?? null;
+    const keepB = p ? d.h('button', { class: `primary ${BTN.primary} jp-btn-lg`, attrs: { type: 'button', id: 'removal-keep' } }, REMOVAL_TEXT.keep) : null;
+    const goB = d.h('button', { class: `${p ? BTN.secondary : `primary ${BTN.primary}`} jp-btn-lg`, attrs: { type: 'button', id: 'removal-continue' } }, REMOVAL_TEXT.continue);
+    const all = keepB ? [keepB, goB] : [goB];
+    let chosen = false;
+    const once = (f: () => void) => () => {
+      if (chosen) return;
+      chosen = true;
+      for (const b of all) b.setAttribute('disabled', '');
+      f();
+    };
+    goB.addEventListener('click', once(() => void answer(slot, { choice: 'keep' })));
+    if (keepB && p) {
+      keepB.addEventListener(
+        'click',
+        once(() => {
+          // The stop's outcome is the vault's next word, also after the proof's Google round trip.
+          remember({ removalKeep: { slot: slot + 2, method: p.method, effectiveAtMs: n.effectiveAtMs, waitMs: n.waitMs } });
+          if (p.method === 'email' && p.purpose === 'link_change' && validAddress(address)) {
+            startAs = { kind: 'link', purpose: 'link_change', commitment: p.commitment };
+            sink = { kind: 'answer', slot, as: 'proof' };
+            void sendCode();
+            return;
+          }
+          prove(p, slot, 'Confirm it’s you');
+        }),
+      );
+    }
+    d.show(
+      d.h(
+        'section',
+        { class: 'panel', attrs: { id: 'removal-waiting', 'data-asked': n.self ? 'self' : 'other' } },
+        d.h('h1', {}, 'Signing in'),
+        header(),
+        alert(d, 'warning', { class: 'note', attrs: { role: 'alert', id: 'removal-waiting-what' } }, line),
+        d.h('div', { class: 'actions stack' }, ...all),
+        p ? d.h('p', { class: 'muted', attrs: { id: 'removal-waiting-check' } }, p.method === 'google' ? CHANGE_TEXT.checkGoogle : CHANGE_TEXT.checkEmail) : null,
+      ),
+    );
+    notice = 'removal_waiting';
+    settle('removal_waiting');
+  }
+
+  /**
+   * The vault couldn't tell whether the passkey's removal waits (its NEAR providers differ, or one didn't answer):
+   * said in the removal set's own title (O), with Continue (the sign-in goes on; nothing can be stopped from here).
+   */
+  function showRemovalUnchecked(slot: number): void {
+    const goB = d.h('button', { class: `primary ${BTN.primary} jp-btn-lg`, attrs: { type: 'button', id: 'removal-continue' } }, REMOVAL_TEXT.continue);
+    let chosen = false;
+    goB.addEventListener('click', () => {
+      if (chosen) return;
+      chosen = true;
+      goB.setAttribute('disabled', '');
+      void answer(slot, { choice: 'keep' });
+    });
+    d.show(d.h('section', { class: 'panel', attrs: { id: 'removal-unchecked' } }, d.h('h1', {}, REMOVAL_TEXT.unknownTitle), header(), d.h('div', { class: 'actions stack' }, goB)));
+    notice = 'removal_unchecked';
+    settle('removal_unchecked');
+  }
+
+  /**
+   * The vault's word on "Keep this passkey". Only the outcome of the stop this window started is shown: any other
+   * `passkey_removal` (another action, or none started here) ends the sign-in.
+   */
+  function showRemovalResult(n: Extract<FollowNotice, { t: 'passkey_removal' }>, slot: number): void {
+    const k = keepAt(slot);
+    if (!k || n.action !== 'keep') {
+      const told = keepAnswer(slot, { error: 'passkey_unavailable' });
+      endFollow();
+      fatal('Sign-in stopped', 'This sign-in couldn’t be read. Start again from the app.', 'passkey_removal_mismatch');
+      void told;
+      return;
+    }
+    drawRemovalResult(n, k, slot);
+  }
+
+  /**
+   * What became of the stop, in the removal flow's words (D1027: E, G to O; D881's for H, M, N and the advice). `slot`:
+   * the vault's notice, which Close answers `{choice: 'keep'}` (the sign-in goes on); null when the vault's word never
+   * came (this window can't go on: Close closes it).
+   */
+  function drawRemovalResult(r: { outcome: 'done' | 'none' | 'refused' | 'late' | 'unknown'; code?: string; effectiveAtMs?: number; waitMs?: number }, k: RemovalKeep, slot: number | null): void {
+    // Shown once: the vault's later words are the sign-in's own.
+    if (slot !== null) remember({ removalKeep: null });
+    else endFollow();
+    const app = () => appWords(d, ctx.appName, APP_IN_LINE);
+    const say = (tone: 'success' | 'warning', ...text: Child[]) => alert(d, tone, { class: 'note', attrs: { role: tone === 'success' ? 'status' : 'alert', id: 'removal-result-what' } }, ...text);
+    const advice = (...text: Child[]) => d.h('p', { attrs: { id: 'removal-result-advice' } }, ...text);
+    // The removal's date as the vault read it after the stop, or as the notice that offered it said.
+    const at = r.effectiveAtMs ?? k.effectiveAtMs;
+    const wait = r.waitMs ?? k.waitMs;
+    let title: string;
+    let body: (HTMLElement | null)[];
+    switch (r.outcome) {
+      case 'done':
+        title = REMOVAL_TEXT.stoppedTitle;
+        body = [say('success', REMOVAL_TEXT.stillWorks), d.h('p', { attrs: { id: 'removal-result-devices' } }, CHANGE_TEXT.signInAgain)];
+        break;
+      case 'none':
+        title = REMOVAL_TEXT.notStoppedTitle;
+        body = [say('success', REMOVAL_TEXT.nothingToStop)];
+        break;
+      case 'late':
+        title = REMOVAL_TEXT.notStoppedTitle;
+        body = [say('warning', `${REMOVAL_TEXT.tooLateStart}${removalDate(at, wait)}`)];
+        break;
+      case 'unknown':
+        title = REMOVAL_TEXT.unknownTitle;
+        body = [say('warning', REMOVAL_TEXT.unknownStopped)];
+        break;
+      default: {
+        // G, with the date line a failed stop always adds, then H, I, M or N and D881's advice.
+        title = REMOVAL_TEXT.notStoppedTitle;
+        const failure = passkeyRemovalFailure(r.code ?? '');
+        const still = d.h('p', { attrs: { id: 'removal-result-date' } }, `${REMOVAL_TEXT.stillStopsStart}${removalDate(at, wait)}.`);
+        const again = advice('Close this window, then sign in to ', app(), ' again to try again.');
+        switch (failure) {
+          case 'not_you':
+            body = [still, say('warning', REMOVAL_TEXT.notYou), k.method === 'google' ? d.h('p', { attrs: { id: 'removal-result-why' } }, CHANGE_TEXT.otherGoogle) : null, again];
+            break;
+          case 'not_proved':
+            body = [still, say('warning', CHANGE_TEXT.notProved[r.code as string] ?? (CHANGE_TEXT.notProved.google as string)), again];
+            break;
+          case 'changed':
+            body = [still, say('warning', CHANGE_TEXT.changed), advice('Close this window, then sign in to ', app(), ' again to see them as they are now.')];
+            break;
+          default:
+            body = [still, say('warning', REMOVAL_TEXT.busy), advice('Close this window, then sign in to ', app(), ' again later to try again.')];
+        }
+      }
+    }
+    if (r.code) body.push(d.h('p', { class: 'code' }, supportCode(r.code)));
+    const close = d.h('button', { class: `primary ${BTN.primary} jp-btn-lg`, attrs: { type: 'button', id: 'removal-result-close' } }, REMOVAL_TEXT.close);
+    let pressed = false;
+    close.addEventListener('click', () => {
+      if (pressed) return;
+      pressed = true;
+      close.setAttribute('disabled', '');
+      // Go on signing in: the window closes itself when the vault lets it go. Without the vault's word: just close.
+      if (slot !== null) return void answer(slot, { choice: 'keep' });
+      settle('done');
+      win.close();
+    });
+    d.show(d.h('section', { class: 'panel', attrs: { id: 'removal-result', 'data-outcome': r.outcome } }, d.h('h1', {}, title), header(), ...body, d.h('div', { class: 'actions' }, close)));
+    notice = r.code ?? `removal_${r.outcome}`;
+    settle('removal_result');
+  }
+
   // ---- start ----
 
-  if (!env.emailIssuerUrl) {
-    void abandon('email_unavailable', 'Sign-in stopped', 'Email sign-in isn’t set up here.', 'config_mismatch');
-    return page;
-  }
-  // Follow-up mode after a Google leg (/login/callback stored the vault's next notice slot).
+  // Follow-up mode after a Google leg (/login/callback stored the vault's next notice slot), or after a passkey's answer
+  // (piece 6-2: /login read that notice already and hands it over, `ahead`). It needs no email issuer: a passkey
+  // sign-in reaches it in an env without one too.
   const entry = peekLogin(win.sessionStorage, rid, now());
   if (entry?.next !== undefined) {
     const taken = takeLogin(win.sessionStorage, rid, now());
@@ -2386,8 +2856,14 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       return page;
     }
     follow = { relayKey: taken.relayKey, followKey: taken.followKey };
+    const next = taken.next ?? 2;
+    if (taken.ahead) readAhead.set(next, taken.ahead);
     setMark(deps, EMAIL_PAGE_MARKS.follow);
-    void readNotice(taken.next ?? 2);
+    void readNotice(next);
+    return page;
+  }
+  if (!env.emailIssuerUrl) {
+    void abandon('email_unavailable', 'Sign-in stopped', 'Email sign-in isn’t set up here.', 'config_mismatch');
     return page;
   }
   // D341: back after a cancel on Google's screen (/login/callback parked the login's keys for this screen).

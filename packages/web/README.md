@@ -193,6 +193,10 @@ hana.on('linkChanged', ({ provider, status, effectiveAtMs }) => { /* 'pending' |
 button.onclick = () => hana.linkAccount({ method: 'email' }); // in a click; pending for 24 h, then it opens the wallet
 ```
 
+Passkeys (0.8.0, once Journear turns them on for your app): `hana.login({ method: 'passkey' })` in a click opens the
+window on its passkey step; `provider` can be `'passkey'`, and `hana.account()` adds `passkeyRemoval` (null, or
+`{ effectiveAtMs, requestedByKind, inForce, final }` while the wallet's passkey is being removed).
+
 ### Identity token (for your backend)
 
 ```ts

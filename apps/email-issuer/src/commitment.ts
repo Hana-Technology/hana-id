@@ -3,18 +3,19 @@
 // of numbers (as the API's bodies and the contract's arguments); identity keys are 64 lowercase hex characters (as the
 // contract's views and arguments).
 import { HOME_IDENTITY_MAX_LIFETIME_MS, HOME_KEY_BYTES, HOME_SALT_BYTES, homeNonce } from '@hana-id/core/home';
-import { KEY_INDEX_LIMIT, MAX_USES_LIMIT, fromHex } from './bytes.ts';
+import { KEY_INDEX_LIMIT, MAX_USES_LIMIT, fromHex, sha256 } from './bytes.ts';
 import { isObj, onlyKeys } from './http.ts';
-import { EMAIL_PROVIDER, type SessionCommitment, linkAccountPreimage, linkChangePreimage, linkNewPreimage, nonceOf, sessionNonceOf } from './layouts.ts';
+import { EMAIL_PROVIDER, LINK_CHANGE_ACTIONS, RETIRE_ROOT_ACTION, type LinkChangeAction, type SessionCommitment, isRemovalAction, linkAccountPreimage, linkChangePreimage, linkNewPreimage, nonceOf, sessionNonceOf, sessionPreimage, signupBackupPreimage } from './layouts.ts';
 
 /**
  * Every purpose an email token can serve. `auto_link` challenges are created by google-match only (D195); `home` and
- * `home_session` by Hana Home's route only (`POST /v1/email/home/start`).
+ * `home_session` by Hana Home's route only (`POST /v1/email/home/start`). `signup_backup` (D1034): this email as the
+ * backup chosen at a passkey's sign-up (the contract's `signup_link`, D1030).
  */
-export const PURPOSES = ['session', 'link_new', 'link_account', 'link_change', 'auto_link', 'home', 'home_session'] as const;
+export const PURPOSES = ['session', 'link_new', 'link_account', 'link_change', 'auto_link', 'home', 'home_session', 'signup_backup'] as const;
 export type Purpose = (typeof PURPOSES)[number];
 /** The purposes `start` accepts. Never a Home purpose: those need no app, and `start` is gated on one. */
-export const START_PURPOSES: readonly Purpose[] = ['session', 'link_new', 'link_account', 'link_change'];
+export const START_PURPOSES: readonly Purpose[] = ['session', 'link_new', 'link_account', 'link_change', 'signup_backup'];
 /**
  * Hana Home's purposes: `home` is the Home identity (its nonce commits to the Home key and can never open a session),
  * `home_session` the one-use session Hana Home opens one app's wallet with.
@@ -25,6 +26,37 @@ export const isHomePurpose = (p: Purpose): p is HomePurpose => p === 'home' || p
 export const HOME_SESSION_MAX_MS = 20 * 60_000;
 /** What Hana Home asks a code for: its own sign-in, or opening one app's wallet. */
 export const HOME_KINDS = ['identity', 'derive'] as const;
+/**
+ * A third kind, only against a contract that has removals (layout v7): the code of Passport Home's "Remove this
+ * passkey" for an email backup (D1046). Not in `HOME_KINDS`: on an older contract it is an unknown kind, answered as
+ * one has always been.
+ */
+export const HOME_RETIRE_KIND = 'retire';
+
+export interface HomeRetireCommitment {
+  scopeId: string;
+  /** The identity key (hex) of the passkey the wallet was made with: the account's root. */
+  rootIk: string;
+  /** The account's epoch the page read. */
+  epoch: number;
+  salt: Uint8Array;
+}
+
+/**
+ * The commitment of a Home removal code: exactly `{scopeId, rootIk, epoch, salt}`. It has no action (always
+ * `retire-root`: this route can never mint a cancel's, an unlink's or any other nonce) and no actor (always the email
+ * identity of the address the code goes to, which the issuer computes itself, `homeRetireNonce`).
+ */
+export function parseHomeRetireCommitment(commitment: unknown): Checked<HomeRetireCommitment> {
+  if (!isObj(commitment) || !onlyKeys(commitment, ['scopeId', 'rootIk', 'epoch', 'salt'])) return bad('commitment must be {scopeId, rootIk, epoch, salt}');
+  const { scopeId, rootIk, epoch, salt } = commitment;
+  if (!isScopeId(scopeId) || !isIk(rootIk) || !isU64(epoch) || !isBytes(salt, 16, 64)) return bad('Malformed retire commitment');
+  return { ok: true, value: { scopeId, rootIk, epoch, salt: Uint8Array.from(salt) } };
+}
+
+/** The `retire-root` nonce of a Home removal code: the contract's `link_change` nonce with the actor `actorIk` (hex). */
+export const homeRetireNonce = (signer: string, c: HomeRetireCommitment, actorIk: string): string =>
+  nonceOf(linkChangePreimage(signer, c.scopeId, RETIRE_ROOT_ACTION, fromHex(c.rootIk), fromHex(actorIk), c.epoch, c.salt));
 
 /**
  * The longest session a `session` commitment may ask for: the API's own figure for the env (apps/api/src/validate.ts
@@ -105,6 +137,16 @@ export interface ParsedCommitment {
   nonce: string;
   /** The parsed session commitment (purpose `session` only, else null): its key and expiry seal the address (D438). */
   session: SessionCommitment | null;
+  /**
+   * `link_change` only: the action the commitment declares, which the nonce commits to and the code mail's first line
+   * is picked from (so a mail can never read as one action while its token asks for another).
+   */
+  action?: LinkChangeAction;
+  /**
+   * The two removal actions only (`retire-root`, `cancel-retire-root`): the root being acted on, the actor's identity
+   * key the commitment names (the caller checks it is this email identity's own) and the account's epoch.
+   */
+  removal?: { rootIk: string; actorIk: string; epoch: number };
 }
 
 /**
@@ -120,6 +162,20 @@ export function commitmentNonce(signer: string, purpose: unknown, commitment: un
     if (!c.ok) return c;
     return { ok: true, value: { purpose: p, scopeId: c.value.scopeId, nonce: sessionNonceOf(signer, c.value), session: c.value } };
   }
+  if (p === 'signup_backup') {
+    // The sign-up's session (the fields of a `session` commitment) and the identity key of the passkey that signs up.
+    // The nonce commits to both, so the token can only be this one sign-up's backup: no session opens with it (its
+    // nonce isn't a session nonce) and no link route takes it (no other link nonce has this domain).
+    if (!isObj(commitment) || !onlyKeys(commitment, ['scopeId', 'sessionPublicKey', 'expiresAtMs', 'keyIndex', 'maxUses', 'salt', 'passkeyIk'])) {
+      return bad('commitment must be {scopeId, sessionPublicKey, expiresAtMs, keyIndex, maxUses, salt, passkeyIk}');
+    }
+    const { passkeyIk, ...session } = commitment;
+    const s = parseSessionCommitment(session, now, maxMs);
+    if (!s.ok) return s;
+    if (!isIk(passkeyIk)) return bad('commitment.passkeyIk must be 64 lowercase hex characters');
+    const sessionHash = sha256(sessionPreimage(signer, s.value));
+    return { ok: true, value: { purpose: p, scopeId: s.value.scopeId, nonce: nonceOf(signupBackupPreimage(signer, s.value.scopeId, sessionHash, fromHex(passkeyIk))), session: null } };
+  }
   if (!isObj(commitment)) return bad('commitment must be an object');
   const c = commitment;
   if (p === 'link_new') {
@@ -134,11 +190,25 @@ export function commitmentNonce(signer: string, purpose: unknown, commitment: un
   }
   // link_change
   if (!onlyKeys(c, ['scopeId', 'action', 'rootIk', 'memberIk', 'epoch', 'salt'])) return bad('commitment must be {scopeId, action, rootIk, memberIk, epoch, salt}');
-  if (!isScopeId(c.scopeId) || (c.action !== 'cancel' && c.action !== 'unlink') || !isIk(c.rootIk) || !isIk(c.memberIk) || !isU64(c.epoch) || !isBytes(c.salt, 16, 64)) {
-    return bad('Malformed link_change commitment');
+  // The action is one of the four exact strings (lowercase ASCII, a hyphen): `Retire-root`, `retire_root` or a
+  // trailing space is no action. The two removal actions exist from contract layout v7: `start` refuses them on an
+  // older contract with this same message (handlers.ts), so an env below v7 answers exactly as before.
+  if (!isScopeId(c.scopeId) || !(LINK_CHANGE_ACTIONS as readonly unknown[]).includes(c.action) || !isIk(c.rootIk) || !isIk(c.memberIk) || !isU64(c.epoch) || !isBytes(c.salt, 16, 64)) {
+    return bad(MALFORMED_LINK_CHANGE);
   }
+  const action = c.action as LinkChangeAction;
   return {
     ok: true,
-    value: { purpose: p, scopeId: c.scopeId, nonce: nonceOf(linkChangePreimage(signer, c.scopeId, c.action, fromHex(c.rootIk), fromHex(c.memberIk), c.epoch, Uint8Array.from(c.salt))), session: null },
+    value: {
+      purpose: p,
+      scopeId: c.scopeId,
+      nonce: nonceOf(linkChangePreimage(signer, c.scopeId, action, fromHex(c.rootIk), fromHex(c.memberIk), c.epoch, Uint8Array.from(c.salt))),
+      session: null,
+      action,
+      ...(isRemovalAction(action) ? { removal: { rootIk: c.rootIk, actorIk: c.memberIk, epoch: c.epoch } } : {}),
+    },
   };
 }
+
+/** The refusal of a `link_change` commitment that is not in its shape, or names an action this contract doesn't have. */
+export const MALFORMED_LINK_CHANGE = 'Malformed link_change commitment';

@@ -195,6 +195,7 @@ describe('wrangler.jsonc', () => {
       NEAR_RPC: manifest.rpc,
       ...(manifest.rpcFallback ? { NEAR_RPC_FALLBACK: manifest.rpcFallback } : {}),
       NEAR_RPC_FALLBACKS: JSON.stringify(manifest.apiRpcFallbacks),
+      SHARED_GOOGLE_CLIENTS: JSON.stringify(manifest.sharedGoogleClientIds),
       SIGNER_ACCOUNT: manifest.signer,
       RELAYER_ACCOUNT: manifest.relayer,
       ENV_NAME: manifest.name,
@@ -277,13 +278,35 @@ describe('wrangler.jsonc', () => {
     expect((wranglerConfig(loadEnv('sandbox-dev'), LOCAL_D1_ID) as { vars: Record<string, string> }).vars.LONG_SESSIONS).toBeUndefined();
   });
 
-  it('never writes PASSKEYS (D972): passkey sign-in at /v1/login stays off in every generated config, whatever the manifest says, until the manifest gets its own switch', () => {
+  it('binds the email issuer only when asked (--issuer-binding), and only where there is one: no deploy config has the binding', () => {
+    const issuer = loadEnv('sandbox-dev');
+    expect(issuer.emailIssuer).toBeDefined();
+    // As every deploy command generates it: no binding to another Worker.
+    expect(wranglerConfig(issuer, LOCAL_D1_ID)).not.toHaveProperty('services');
+    expect(wranglerConfig(issuer, LOCAL_D1_ID, { issuerBinding: false })).not.toHaveProperty('services');
+    // Asked for: the issuer's default entrypoint (no `entrypoint`), under the name the API reads.
+    expect((wranglerConfig(issuer, LOCAL_D1_ID, { issuerBinding: true }) as { services: unknown }).services).toEqual([{ binding: 'EMAIL_ISSUER', service: issuer.emailIssuer!.cloudflare.workerName }]);
+    // An env without an issuer has nothing to bind: refused, nothing written.
+    expect(() => wranglerConfig(manifestSchema.parse(manifest), LOCAL_D1_ID, { issuerBinding: true })).toThrow('no emailIssuer block');
+  });
+
+  it('writes PASSKEYS = "on" only from the manifest’s `passkey` block (passkey-spec.md piece 6, P5-a; off since D972 until then)', () => {
     const vars = (m: unknown) => (wranglerConfig(manifestSchema.parse(m), LOCAL_D1_ID) as { vars: Record<string, string> }).vars;
-    for (const m of [manifest, { ...manifest, partnerLabels: { enabled: true } }]) expect(vars(m)).not.toHaveProperty('PASSKEYS');
-    expect((wranglerConfig(loadEnv('sandbox-dev'), LOCAL_D1_ID) as { vars: Record<string, string> }).vars).not.toHaveProperty('PASSKEYS');
-    // Neither the generator nor the secrets file it writes names the variable at all.
+    // No block: no var, whatever else is on (every env today; sandbox-dev's manifest keeps it off).
+    for (const m of [manifest, { ...manifest, partnerLabels: { enabled: true } }, { ...manifest, longSessions: { enabled: true } }]) expect(vars(m)).not.toHaveProperty('PASSKEYS');
+    const sandbox = loadEnv('sandbox-dev');
+    expect(sandbox.passkey).toBeUndefined();
+    expect((wranglerConfig(sandbox, LOCAL_D1_ID) as { vars: Record<string, string> }).vars).not.toHaveProperty('PASSKEYS');
+    // With it: exactly "on", and nothing else changes.
+    const rpId = new URL(sandbox.authOrigin!).hostname;
+    const on = (wranglerConfig(manifestSchema.parse({ ...sandbox, passkey: { rpId } }), LOCAL_D1_ID) as { vars: Record<string, string> }).vars;
+    expect(on.PASSKEYS).toBe('on');
+    const { PASSKEYS: _on, ...rest } = on;
+    expect(rest).toEqual((wranglerConfig(sandbox, LOCAL_D1_ID) as { vars: Record<string, string> }).vars);
+    // The generator names the variable once, behind the block.
     const source = readFileSync(new URL('../gen-wrangler.ts', import.meta.url), 'utf8');
-    expect(source).not.toMatch(/PASSKEYS/u);
+    expect(source.match(/PASSKEYS/gu)).toHaveLength(1);
+    expect(source).toContain("...(m.passkey ? { PASSKEYS: 'on' } : {})");
   });
 
   it('writes HANA_ORG_ID only when the manifest names Hana’s own org', () => {
@@ -291,6 +314,13 @@ describe('wrangler.jsonc', () => {
     expect(vars(manifest).HANA_ORG_ID).toBeUndefined();
     expect(vars({ ...manifest, hanaOrgId: 'org_2Yh8sJq4Lm' }).HANA_ORG_ID).toBe('org_2Yh8sJq4Lm');
     expect(() => vars({ ...manifest, hanaOrgId: 'not-an-org' })).toThrow();
+  });
+
+  it('writes the manifest’s shared Google clients as SHARED_GOOGLE_CLIENTS, and no var when there is none (D1040)', () => {
+    const vars = (m: unknown) => (wranglerConfig(manifestSchema.parse(m), LOCAL_D1_ID) as { vars: Record<string, string> }).vars;
+    expect(JSON.parse(vars(manifest).SHARED_GOOGLE_CLIENTS!)).toEqual(manifest.sharedGoogleClientIds);
+    expect(vars({ ...manifest, sharedGoogleClientIds: ['a.apps.googleusercontent.com', 'b.apps.googleusercontent.com'] }).SHARED_GOOGLE_CLIENTS).toBe(JSON.stringify(['a.apps.googleusercontent.com', 'b.apps.googleusercontent.com']));
+    expect(vars({ ...manifest, sharedGoogleClientIds: [] })).not.toHaveProperty('SHARED_GOOGLE_CLIENTS');
   });
 
   it('writes the API’s failover list as NEAR_RPC_FALLBACKS: apiRpcFallbacks in order, else rpcFallback, else nothing (D435)', () => {

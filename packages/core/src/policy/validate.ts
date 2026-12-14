@@ -37,9 +37,9 @@ import type {
 } from './types.ts';
 
 /**
- * The longest an auto-approve consent may last (23 h 50 min), whatever the app's session length (the Tech Lead,
- * 2026-12-10, D1008): a session may last up to 7 days where an env turned longer sessions on, and "allow without
- * asking" is still asked again within a day. `maxConsentMs` is at most min(the app's session length, this).
+ * The longest an auto-approve consent may last (23 h 50 min), whatever the app's session length: a session may last
+ * up to 7 days where an env turned longer sessions on, and "allow without asking" is still asked again within a day.
+ * `maxConsentMs` is at most min(the app's session length, this).
  */
 export const MAX_CONSENT_MS = 23 * 3_600_000 + 50 * 60_000;
 /**

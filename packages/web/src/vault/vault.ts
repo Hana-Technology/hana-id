@@ -63,6 +63,7 @@ import {
   type WalletChain,
   logoUrlOn,
   type LoginMethod,
+  type TokenLoginMethod,
   ErrorCode,
   type Jwk,
   isTestPublishableKey,
@@ -141,6 +142,7 @@ import { type EarlyWriteDeps, EarlyWriter } from './early-write.ts';
 import type { EarlyPagePort } from './early-addresses.ts';
 import { earlyCloseOn, earlySwitches, lateMatchOn } from './early-wire.ts';
 import { EARLY_LOGIN_STAGES, type LoginContext, type LoginMode, type LoginRequest, type LoginStage, type LoginSuccess, PendingLink, PendingLogin, type PopupWatch, type RootPins, isOwnLoginPath, pathOwner, serverDetail } from './login.ts';
+import { isPasskeyLoginPath, passkeyRemovalOf, passkeyWalletsOpen, readPasskeyAccount, sdkTakesPasskey } from './passkey.ts';
 import { type IssuerApi, issuerApi } from './issuer.ts';
 import type { GoogleEmailFlow } from '../auth/google.ts';
 import { NearView } from './near.ts';
@@ -164,12 +166,15 @@ import {
   parseRecord,
   parseRootPin,
   recordKey,
+  isMemberLinkUsed,
+  memberLinkKey,
   rootPinKey,
   sameSession,
   sameStoredSession,
   sealConsent,
   sealPrk,
 } from './record.ts';
+import { type MemberWord, parseMemberWord } from './standing.ts';
 import { type Channel, Clock, type Locks, type Timers, type WindowMessageEvent, type WindowRef, randomHex128, realTimers, sleep } from './runtime.ts';
 import { MAINNET_DEMO_REFUSALS, type SignRequest, approvalSubject, demoRefusalFlash, signRequest } from './signing.ts';
 import {
@@ -398,6 +403,12 @@ interface Session {
    */
   supportId: string | null;
   /**
+   * D1045: the sign-in that opened this session is not the path's own identity but an active member of its account
+   * (a backup: a Google or email sign-in of a wallet made with a passkey, or a linked sign-in of any wallet). Kept in
+   * the record (`viaMember`). Read only by `startExport`, for a passkey's wallet.
+   */
+  viaMember: boolean;
+  /**
    * D438: the issuer's sealed address of the identity that signed in, for this session (the vault can't open it; the
    * API puts it in identity tokens once the user shared it, D411), or null.
    */
@@ -588,9 +599,21 @@ interface IdentityTarget {
   hasShare: boolean;
 }
 
+/**
+ * D1045: whether `identity`, whose sign-in opened a session on `path`, is a member of that wallet's account rather
+ * than the path's own identity (the path is `{scope}#{provider}#{sub}#{key_index}` of the account's root). A path of
+ * another form names no identity: false.
+ */
+function openedByMember(path: string, identity: { provider: string; sub: string }): boolean {
+  const owner = pathOwner(path);
+  return owner !== null && (owner.provider !== identity.provider || owner.sub !== identity.sub);
+}
+
 interface ExportJob {
   chain: 'stellar' | 'evm' | 'near';
   address: string;
+  /** A wallet a passkey opened (D1041): the passkey identity's `sub`, which the export window's proof must be of. */
+  passkeySub: string | null;
   window: WindowRef | null;
   contextSent: boolean;
   intent: LauncherHandle | null;
@@ -797,10 +820,46 @@ export class Vault {
   private sdkTakesUnconfirmed = false;
   /** Quiet sign-in (D1009): whether the SDK on the port knows `approvalWaiting` (APPROVAL_WAIT_SDK_MIN or later). */
   private sdkTakesWait = false;
+  /**
+   * Piece 6 (D1028): the SDK version the page's hello named. A passkey is offered (login.ts, passkey.ts
+   * `passkeyOffered`), its progress stage sent and a passkey wallet's saved session reopened only for PASSKEY_SDK_MIN or
+   * later; null before a hello.
+   */
+  private sdkVersion: string | null = null;
   /** Quiet sign-in (D1009): the sign-ins whose `chain` step began (the SDK counts them as loading from that event). */
   private readonly loadingLogins = new WeakSet<PendingLogin>();
   /** Quiet sign-in (D1009): the sign-in an approval window is waiting for (approvals.ts `waiting`), else null. */
   private windowWaitsFor: PendingLogin | null = null;
+  /** Piece 6-4: a signing call of the page waited for the current sign-in's wallet (reset when a sign-in starts). */
+  private signingWaitedOnSignin = false;
+  /** Piece 6-4 (D1038): the contract takes a sign-up's backup, as read on both providers; kept once true. */
+  private signupLinkRead: Promise<boolean> | null = null;
+
+  /**
+   * Piece 6-4 (D1038): whether the contract takes the backup chosen at sign-up (`signup_link`). There is no mark of its
+   * own: the v7 mark is read (`get_config` lists a positive `retire_delay_ms`), on each of the env's two providers,
+   * both required; `signup_link` ships in every build with that mark (pinned by the contract's test
+   * `the_v7_mark_the_window_gates_on_comes_with_signup_link`). One provider, a failure or a disagreement: false (no
+   * offer). A true answer is kept for the vault's life (a contract is never downgraded); a false one is read again.
+   */
+  private signupLinkOn(): Promise<boolean> {
+    if (this.signupLinkRead) return this.signupLinkRead;
+    const views = this.near?.independent() ?? null;
+    if (!views) return Promise.resolve(false);
+    const marked = (raw: unknown): boolean => {
+      const ms = typeof raw === 'object' && raw !== null ? (raw as { retire_delay_ms?: unknown }).retire_delay_ms : undefined;
+      return typeof ms === 'number' && Number.isSafeInteger(ms) && ms > 0;
+    };
+    const read = Promise.all([views.primary('get_config', {}), views.second('get_config', {})]).then(
+      ([a, b]) => marked(a) && marked(b),
+      () => false,
+    );
+    this.signupLinkRead = read;
+    void read.then((on) => {
+      if (!on && this.signupLinkRead === read) this.signupLinkRead = null;
+    });
+    return read;
+  }
   /** Instant sign-in: the page asked for unconfirmed addresses on this port (`hana_unconfirmedAddresses`, read-only). */
   private unconfirmedAsked = false;
   /**
@@ -851,6 +910,8 @@ export class Vault {
   private accountRead: { path: string; read: Promise<AccountResult>; keep: boolean } | null = null;
   /** Root pins (D263) of this frame's logins, in front of the stored ones (the only ones when nothing is stored). */
   private readonly memoryPins = new Map<string, string>();
+  /** D1043: the words remembered beside those pins (null: forgotten in this frame, whatever the store says; a word here is used only when there is no store). */
+  private readonly memoryWords = new Map<string, MemberWord | null | { used: string }>();
   /**
    * D982 piece 4a: this page's instant sign-in state (no early check again after a mismatch, until a reload) and this
    * browser's mismatch marks, in this app's record store (none: this page's memory only).
@@ -1065,6 +1126,7 @@ export class Vault {
     this.sdkTakesUnconfirmed = sdkAtLeast(hello.sdk, UNCONFIRMED_SDK_MIN);
     this.sdkQuietSignin = sdkAtLeast(hello.sdk, QUIET_SIGNIN_SDK_MIN);
     this.sdkTakesWait = sdkAtLeast(hello.sdk, APPROVAL_WAIT_SDK_MIN);
+    this.sdkVersion = typeof hello.sdk === 'string' ? hello.sdk : null;
     this.port = port;
     const fetchFn = this.o.fetch;
     this.api = new VaultApi({
@@ -2183,11 +2245,14 @@ export class Vault {
       visible: () => this.visible(),
     });
     this.signinCard = card;
+    this.signingWaitedOnSignin = false;
     const pending = new PendingLogin(
       this.loginContext(
         (stage: LoginStage) => {
           if (stage === 'chain') this.loadingLogins.add(pending);
           // D982: instant sign-in's two stages only to an SDK that knows them (an older one would drop the message).
+          // Piece 6: `passkey` only to an SDK that takes passkeys (the only one ever offered one).
+          if (stage === 'passkey' && !sdkTakesPasskey(this.sdkVersion)) return;
           if (this.pending === pending && (!EARLY_LOGIN_STAGES.includes(stage) || this.sdkTakesUnconfirmed)) this.emit('loginProgress', { stage });
         },
         {
@@ -2281,7 +2346,17 @@ export class Vault {
         this.reportLinkChange(provider, 'removed', null);
         void this.account(true).catch(() => undefined);
       },
+      // Piece 6-4: a passkey wallet's later backup was added after the sign-in (pending): the partner hears it.
+      linkAdded: (provider, effectiveAtMs) => {
+        if (provider !== 'google' && provider !== 'email') return;
+        this.reportLinkChange(provider, 'pending', effectiveAtMs);
+        void this.account(true).catch(() => undefined);
+      },
+      // Piece 6-4 (passkey-spec.md 6.3 E): the later backup is never offered while a signing call waits for the wallet.
+      signingWaits: () => this.windowWaitsFor !== null || this.signingWaitedOnSignin,
+      signupLinkOn: () => this.signupLinkOn(),
       flow: this.o.loginFlow ?? 'combined',
+      ...(this.sdkVersion !== null ? { sdk: this.sdkVersion } : {}),
       perfNow: this.perfNow,
       // D990: the sign-in's own marks (`hana-early:leave-timed-out`).
       mark: this.o.earlyMark ?? defaultEarlyMark,
@@ -2300,6 +2375,55 @@ export class Vault {
    */
   private rootPins(): RootPins {
     const key = (ik: string) => rootPinKey(this.env.signer, this.config.appId, this.config.scopeId, ik);
+    const wordKey = (ik: string) => memberLinkKey(this.env.signer, this.config.appId, this.config.scopeId, ik);
+    const word = async (ik: string): Promise<MemberWord | null> => {
+      // This page's own copy is trusted only when it says "forgotten" (stricter: the sign-in waits). A word is read
+      // from the store, so another tab's forgetting counts here too; the copy is the word only without a store.
+      const mem = this.memoryWords.get(ik);
+      if (mem === null || (mem !== undefined && 'used' in mem)) return null;
+      const store = this.store;
+      return store ? parseMemberWord(await store.get(wordKey(ik))) : (mem ?? null);
+    };
+    const setWord = async (ik: string, w: MemberWord | null): Promise<void> => {
+      this.memoryWords.set(ik, w);
+      if (w) await this.store?.put(wordKey(ik), { v: 1, t: 'member-link', root: w.root, linkId: w.linkId, how: w.how });
+      else await this.store?.delete(wordKey(ik));
+    };
+    // Confirm or forget: the word is replaced by one sign-in's marker, and only if it is still the very word that
+    // sign-in was judged on (the same root, link and `silent`), read and written in one transaction: another tab's
+    // forgetting, or its newer word, that landed since this sign-in read the word makes it false (and so does a
+    // store that refuses, by rejecting): the caller then does not go ahead. The word is written back only over that
+    // very marker, the same way, so a confirmation that comes late never undoes anything newer.
+    const sameWord = (a: MemberWord | null, b: MemberWord): boolean => a !== null && a.root === b.root && a.linkId === b.linkId && a.how === b.how;
+    const isUsed = (m: MemberWord | null | { used: string } | undefined, nonce: string): boolean => m !== undefined && m !== null && 'used' in m && m.used === nonce;
+    const useWord = async (ik: string, nonce: string, w: MemberWord): Promise<boolean> => {
+      const store = this.store;
+      const mem = this.memoryWords.get(ik);
+      // This page already forgot it, or another sign-in of this page holds a marker.
+      if (mem === null || (mem !== undefined && 'used' in mem)) return false;
+      if (!store) {
+        if (mem === undefined || !sameWord(mem, w)) return false;
+        this.memoryWords.set(ik, { used: nonce });
+        return true;
+      }
+      const written = await store.putIf(wordKey(ik), (v) => sameWord(parseMemberWord(v), w), { v: 1, t: 'member-link-used', nonce });
+      // Whatever happened in this page meanwhile, it now holds no word: the marker, or "forgotten".
+      this.memoryWords.set(ik, written ? { used: nonce } : null);
+      return written;
+    };
+    const confirmWord = async (ik: string, nonce: string, w: MemberWord): Promise<boolean> => {
+      const store = this.store;
+      if (!store) {
+        const mine = isUsed(this.memoryWords.get(ik), nonce);
+        if (mine) this.memoryWords.set(ik, w);
+        return mine;
+      }
+      const written = await store.putIf(wordKey(ik), (v) => isMemberLinkUsed(v, nonce), { v: 1, t: 'member-link', root: w.root, linkId: w.linkId, how: w.how });
+      // This page's copy follows only its own marker, as it is now (read after the wait): a newer state set here
+      // meanwhile stays.
+      if (written && isUsed(this.memoryWords.get(ik), nonce)) this.memoryWords.set(ik, w);
+      return written;
+    };
     return {
       get: async (ik) => {
         const mem = this.memoryPins.get(ik);
@@ -2310,13 +2434,21 @@ export class Vault {
       set: async (ik, root) => {
         this.memoryPins.set(ik, root);
         await this.store?.put(key(ik), { v: 1, t: 'root-pin', root });
+        // D1043: a word remembered for another root goes with the pin that named it.
+        const w = await word(ik);
+        if (w && w.root !== root) await setWord(ik, null);
       },
       // D982: memory first, synchronously before any await (MemberRemove doesn't wait for the store), then this app's
-      // record store; another app's pin has another key and stays.
+      // record store; another app's pin has another key and stays. D1043: the remembered word goes with it.
       delete: async (ik) => {
         this.memoryPins.delete(ik);
-        await this.store?.delete(key(ik));
+        this.memoryWords.set(ik, null);
+        await Promise.all([this.store?.delete(key(ik)), this.store?.delete(wordKey(ik))]);
       },
+      word,
+      setWord,
+      useWord,
+      confirmWord,
     };
   }
 
@@ -2340,7 +2472,10 @@ export class Vault {
   private async account(fresh = false): Promise<AccountResult> {
     const path = this.sessionPath();
     if (!path) throw notLoggedIn();
-    const copy = (r: AccountResult): AccountResult => ({ methods: r.methods.map((m) => ({ ...m })) });
+    const copy = (r: AccountResult): AccountResult => ({
+      methods: r.methods.map((m) => ({ ...m })),
+      ...(r.passkeyRemoval !== undefined ? { passkeyRemoval: r.passkeyRemoval === null ? null : { ...r.passkeyRemoval } } : {}),
+    });
     const cached = this.accountCache;
     const now = this.deviceNow();
     if (!fresh && cached && cached.path === path && now - cached.atMs >= 0 && now - cached.atMs < ACCOUNT_CACHE_MS) return copy(cached.result);
@@ -2366,10 +2501,15 @@ export class Vault {
 
   private async readAccount(path: string): Promise<AccountResult> {
     const root = pathOwner(path);
-    if (!root || !this.near) throw new VaultError('api_unavailable', 'This wallet’s sign-in methods can’t be read');
+    const takesPasskey = sdkTakesPasskey(this.sdkVersion);
+    const passkeyRoot = root?.provider === 'passkey';
+    // Piece 6: a passkey wallet's methods only to an SDK that takes passkeys (no other ever holds such a session).
+    if (!root || !this.near || (passkeyRoot && !takesPasskey)) throw new VaultError('api_unavailable', 'This wallet’s sign-in methods can’t be read');
     let view;
     try {
-      view = await this.near.account(this.config.scopeId, root.provider, root.sub);
+      // Piece 6-3: a passkey wallet's account (its methods and its removal) on both providers, refused when they
+      // differ, as the vault reads everything about a passkey; any other wallet's as before.
+      view = passkeyRoot ? await readPasskeyAccount(this.near.independent(), this.config.scopeId, root.sub) : await this.near.account(this.config.scopeId, root.provider, root.sub);
     } catch {
       throw new VaultError('api_unavailable', 'Could not read the wallet’s sign-in methods on NEAR', { reason: 'identity_unchecked' });
     }
@@ -2385,7 +2525,11 @@ export class Vault {
         methods.push({ provider: m.provider, status: active ? 'active' : 'pending', effectiveAtMs: m.effectiveAtMs, root: false });
       }
     }
-    return { methods };
+    // Piece 6-3: `passkeyRemoval` only to an SDK that takes passkeys (an older one refuses an answer with the key):
+    // null for every wallet not made with a passkey.
+    if (!takesPasskey) return { methods };
+    const own = view !== null && passkeyRoot && view.root.provider === root.provider && view.root.sub === root.sub;
+    return { methods, passkeyRemoval: own ? passkeyRemovalOf(view as NonNullable<typeof view>, this.config.scopeId) : null };
   }
 
   /**
@@ -2437,7 +2581,7 @@ export class Vault {
    * launcher), signs in the new method and then the wallet's own; the vault relays `link_identity`. The link is pending
    * for `change_delay_ms`.
    */
-  private async linkAccount(method: LoginMethod, popupBlocked: boolean): Promise<PortResultMap['hana_linkAccount']> {
+  private async linkAccount(method: TokenLoginMethod, popupBlocked: boolean): Promise<PortResultMap['hana_linkAccount']> {
     const s = this.live() ?? null;
     const path = s?.path ?? this.liveDormant()?.path ?? null;
     if (!path) throw notLoggedIn();
@@ -2480,6 +2624,7 @@ export class Vault {
     if (this.live()) return null;
     this.cardWindowGone(pending);
     this.windowWaitsFor = pending;
+    this.signingWaitedOnSignin = true;
     return this.signinCards.get(pending)?.isSlow ? 'slow' : 'loading';
   }
 
@@ -2619,7 +2764,8 @@ export class Vault {
       // Instant sign-in: a page that had unconfirmed addresses hears `discard` before the sign-in's error.
       pending.display?.close('failure');
       // D990: a window that has left can't say it: the card does ("Sign-in didn't finish", "Sign-in stopped").
-      this.signinCards.get(pending)?.failed(e instanceof VaultError ? String(e.code) : 'api_unavailable');
+      // Passkey piece 6-5b: a session the contract cut off (a sign-in of the wallet was removed) has its own card.
+      this.signinCards.get(pending)?.failed(e instanceof VaultError ? String(e.code) : 'api_unavailable', e instanceof VaultError ? e.data?.reason : undefined);
       // Quiet sign-in (D1009): an approval window that waited for this sign-in closes; the card above says why.
       this.signinEnded(pending, 'failed');
       throw e;
@@ -2627,10 +2773,20 @@ export class Vault {
   }
 
   private async finishLoginInner(pending: PendingLogin): Promise<LoginResult> {
-    const success = await pending.done;
+    // D1026: an abort (a sign-out, the page's cancel, a newer sign-in, the time limit) ends the sign-in for the page at
+    // once, not when its last request comes back: POST /v1/login doesn't take the abort, and a page that signed out
+    // meanwhile would go on looking signed in ("Almost ready…") until it answers. Nothing of it is kept either way.
+    let success: LoginSuccess;
+    try {
+      success = await Promise.race([pending.done, pending.whenAborted]);
+    } catch (e) {
+      // A key that still comes (the abort fell after the sign-in's last check) is zeroed, never used.
+      if (pending.aborted) void pending.done.then((late) => late.prk.fill(0), () => undefined);
+      throw e;
+    }
     if (pending.aborted) {
       success.prk.fill(0);
-      throw new VaultError('login_cancelled', 'A newer sign-in replaced this one');
+      throw pending.abortedWith ?? new VaultError('login_cancelled', 'A newer sign-in replaced this one');
     }
     const persistence = this.persistence;
     // The app keeps the wallet across reloads but this browser's storage can't: say so with the result too.
@@ -2665,6 +2821,7 @@ export class Vault {
       consent: null,
       walletProofs: this.walletProofsFor(success.prk, success.sessionKey.publicKey, { stellar: success.addresses.stellar, evm: success.addresses.evm }),
       supportId: success.supportId,
+      viaMember: openedByMember(success.path, success.identity),
       sealedEmail: success.sealedEmail,
       emailState: null,
       lastTouchAt: this.clock.now(),
@@ -2697,7 +2854,8 @@ export class Vault {
     }
     // D411: an `at_login` app asks once per user and app, before the wallet opens. Never fails the login.
     if (success.emailShare) await this.loginEmailShare(s, success);
-    if (this.session !== s) throw new VaultError('login_cancelled', 'The sign-in ended');
+    // D1026: ended meanwhile (a sign-out during the email sheet): with the abort's own reason (`logout`).
+    if (this.session !== s) throw pending.abortedWith ?? new VaultError('login_cancelled', 'The sign-in ended');
     // D982 piece 4a: the early part's `confirmed` end only now, when nothing can fail the sign-in any more.
     pending.earlyDone();
     // D982 piece 4c: the record write may start now (once the record's answer is in too), in the background.
@@ -2818,6 +2976,7 @@ export class Vault {
         ...(s.walletProofs ? { walletProofs: copyProofs(s.walletProofs) } : {}),
         ...(s.supportId ? { supportId: s.supportId } : {}),
         ...(s.sealedEmail ? { sealedEmail: s.sealedEmail } : {}),
+        ...(s.viaMember ? { viaMember: true as const } : {}),
         ...binding,
         scopeId: this.config.scopeId,
         keyIndex: 0,
@@ -3276,8 +3435,16 @@ export class Vault {
       r.keyIndex === 0 &&
       r.derivationVersion === DERIVATION_VERSION &&
       bytesEqual(r.ckdKeyHash, this.bundleCkdKeyHash) &&
-      isOwnLoginPath(r.path, this.config.scopeId)
+      (isOwnLoginPath(r.path, this.config.scopeId) || isPasskeyLoginPath(r.path, this.config.scopeId))
     );
+  }
+
+  /**
+   * Piece 6 (D1028): a passkey wallet's saved session opens only in a build with passkeys on and for an SDK that takes
+   * them; elsewhere (an older page of the same app) it is left alone, not deleted, so the newer page keeps it.
+   */
+  private recordHeldBack(r: RecordV1): boolean {
+    return isPasskeyLoginPath(r.path, this.config.scopeId) && !(this.env.passkey && sdkTakesPasskey(this.sdkVersion));
   }
 
   /**
@@ -3308,6 +3475,7 @@ export class Vault {
       return;
     }
     const first: RecordV1 = read;
+    if (this.recordHeldBack(first)) return;
     if (onlyShare && !bytesEqual(first.shareId, onlyShare)) return;
     // Another parent origin on this top-level site: not this parent's record (left alone).
     if (first.parentOrigin !== this.parentOrigin || !parentAllowed(this.config, first.parentOrigin, this.env.devEnv)) return;
@@ -3317,7 +3485,7 @@ export class Vault {
     const unlocked = await this.o.locks.request(this.lockName, async () => {
       if (this.logoutEpoch !== epoch) return null;
       const r = await this.readRecord();
-      if (r === null || r === 'invalid' || !sameSession(r, first) || !this.recordUsable(r)) return null;
+      if (r === null || r === 'invalid' || !sameSession(r, first) || !this.recordUsable(r) || this.recordHeldBack(r)) return null;
       t?.mark('record');
       let counter = r.counter + 1;
       for (let attempt = 0; ; attempt++) {
@@ -3442,6 +3610,7 @@ export class Vault {
       consent: null,
       walletProofs,
       supportId: record.supportId ?? null,
+      viaMember: record.viaMember === true,
       sealedEmail: record.sealedEmail ?? null,
       emailState: null,
       // D971: an unlock proves no person (a page can reload itself, and a wake follows any request), so the first
@@ -3587,7 +3756,8 @@ export class Vault {
     // logout: the user logged out of this app on this device. An unlock in flight here is discarded (D949), and a
     // sign-in or link still running in this tab ends, as it would in the tab that logged out.
     this.logoutEpoch++;
-    this.abortPending(new VaultError('login_cancelled', 'Logged out in another tab'));
+    // D1026: `data.reason: 'logout'`: the page's own sign-out (here, another tab's), no failure to show.
+    this.abortPending(new VaultError('login_cancelled', 'Logged out in another tab', { reason: 'logout' }));
     this.pendingLink?.abort(new VaultError('login_cancelled', 'Logged out in another tab'));
     if (s) this.endSession(true);
     this.dropDormant(true);
@@ -3659,7 +3829,8 @@ export class Vault {
     // A share still being made for this login is revoked by its own job once it exists, and no record is written for
     // it (D79): logout doesn't wait for it.
     if (s?.persist) s.persist.cancelled = true;
-    this.abortPending(new VaultError('login_cancelled', 'Logged out'));
+    // D1026: the sign-in's page hears this at once (`finishLoginInner`), with `data.reason: 'logout'`: its own act.
+    this.abortPending(new VaultError('login_cancelled', 'Logged out', { reason: 'logout' }));
     this.pendingLink?.abort(new VaultError('login_cancelled', 'Logged out'));
     // D990: a sign-out takes the sign-in card away (its loading words, a failure's "Try again").
     this.signinCard?.dispose();
@@ -5197,12 +5368,20 @@ export class Vault {
     if (!s) return Promise.reject(notLoggedIn());
     // The export window signs in again on its own, with Google or (an app with email, batch 8b: D246 lifted) an email
     // code, and resolves the path through `get_identity` itself; it shows the key only if it is this session's address.
-    if (!isOwnLoginPath(s.path, this.config.scopeId)) return Promise.reject(new VaultError(ErrorCode.unsupportedMethod, 'Key export is not available for this wallet'));
+    // A wallet a passkey opened (docs/passkey-spec.md piece 6, D1041): the export window confirms with that passkey
+    // instead, a fresh proof of its own. Only where a passkey session can be live at all (the build's passkey domain and
+    // an SDK that takes passkeys, as `recordHeldBack` gates the saved session); anything else is refused as before.
+    // D1045: never for a session a backup (a Google or email member) opened: the person may no longer hold the passkey
+    // (that is what a backup is for), so the window is given no `passkeySub` and that same sign-in opens the wallet
+    // there too (auth/export-path.ts), as for any wallet.
+    const passkeySub = s.viaMember ? null : this.exportPasskeySub(s.path);
+    if (!isOwnLoginPath(s.path, this.config.scopeId) && passkeySub === null && !this.backupExports(s)) return Promise.reject(new VaultError(ErrorCode.unsupportedMethod, 'Key export is not available for this wallet'));
     if (this.exportJob) return Promise.reject(new VaultError('busy', 'An export is already running'));
     return new Promise<null>((resolve, reject) => {
       const job: ExportJob = {
         chain,
         address: s.addresses[chain],
+        passkeySub,
         window: null,
         contextSent: false,
         intent: null,
@@ -5217,6 +5396,24 @@ export class Vault {
         if (!job.contextSent) this.finishExport(job, userRejected('The export was not started'));
       }, EXPORT_START_MS);
     });
+  }
+
+  /**
+   * D1045: this session is a passkey wallet's, opened by a backup, where this vault holds such sessions at all (the
+   * build's switch and an SDK that takes passkeys, as `recordHeldBack`). Only then is its export started.
+   */
+  private backupExports(s: Session): boolean {
+    return s.viaMember && passkeyWalletsOpen(this.env, this.sdkVersion) && isPasskeyLoginPath(s.path, this.config.scopeId);
+  }
+
+  /**
+   * The passkey identity whose own path `path` is, when this vault may export such a wallet: the build has a passkey
+   * domain, the page's SDK takes passkeys, and the path is a passkey's own in this scope. Null otherwise.
+   */
+  private exportPasskeySub(path: string): string | null {
+    if (!this.env.passkey || !sdkTakesPasskey(this.sdkVersion) || !isPasskeyLoginPath(path, this.config.scopeId)) return null;
+    const owner = pathOwner(path);
+    return owner && owner.provider === 'passkey' ? owner.sub : null;
   }
 
   /** The launcher click: a top-level window on authOrigin with a random name (no `popup` feature). */
@@ -5276,6 +5473,8 @@ export class Vault {
         address: job.address,
         sessionExpiresAtMs: s.expiresAtMs,
         ...(this.logoUrl ? { logoUrl: this.logoUrl } : {}),
+        // Only for a passkey's wallet (D1041): every other wallet's context is exactly the message it was.
+        ...(job.passkeySub !== null ? { passkeySub: job.passkeySub } : {}),
       },
       this.env.authOrigin,
     );

@@ -57,7 +57,7 @@ describe('SendGrid sender', () => {
   });
 
   it('each kind of mail carries its own category, the ones the event webhook acts on; never another Worker’s (D401)', async () => {
-    const kinds = ['code', 'link_notice', 'unlock', 'confirm'] as const;
+    const kinds = ['code', 'link_notice', 'unlock', 'confirm', 'removal_notice'] as const;
     expect(new Set(kinds.map(issuerCategory))).toEqual(ISSUER_CATEGORIES);
     // The admin Worker's and the watchdog's mail goes through the same SendGrid account: its bounces never suppress.
     for (const other of ['hana-id-admin', 'hana-id-watchdog']) expect(ISSUER_CATEGORIES.has(other)).toBe(false);
@@ -197,8 +197,9 @@ describe('staff routes (admin/*) behind Cloudflare Access', () => {
     expect((await ask('/v1/email/admin/unlock', { email: victim, ticket: 'SUP-91' })).status).toBe(200);
   });
 
-  it('only the mailed token’s start passes a drained mailbox, never the attacker’s; given back on failure; one-time (M1, scan 1)', async () => {
-    const { h, ask } = await staffHarness();
+  // Many requests: past 30 s under a loaded `pnpm verify` (2026-12-11); a timed-out try stops (harness onTestFinished).
+  it('only the mailed token’s start passes a drained mailbox, never the attacker’s; given back on failure; one-time (M1, scan 1)', { timeout: 120_000 }, async ({ onTestFinished }) => {
+    const { h, ask } = await staffHarness({}, { onTestFinished });
     h.clock.now = ahead(1);
     const app = await seedApp(h);
     const victim = `g${uid().replace(/[^a-z0-9]/gu, '')}@gmail.com`;

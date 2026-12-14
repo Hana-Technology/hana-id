@@ -20,10 +20,10 @@ import { PASSKEY_RELAY_MARGIN_MS, passkeyRequestKey } from '../src/passkey/verif
 import { ckdPayload } from '../src/session-crypto.ts';
 import { RELAY_DEADLINE_GRACE_MS } from '../src/relayer-pool.ts';
 import { clearViewCaches } from '../src/views.ts';
-import { ORIGIN, call, chain, seedApp, seedPlan, signSession, startOfMinuteClock, uid } from './helpers.ts';
+import { ORIGIN, call, chain, google, seedApp, seedPlan, signSession, startOfMinuteClock, uid } from './helpers.ts';
 import { AUTH, hanaHeaders, loginBody, withCombinedCall } from './login-helpers.ts';
 import { receiptFailure } from './near-mock.ts';
-import { PASSKEYS_ENV, RP_ID, type PasskeyChain, type TestPasskey, es256Passkey, passkeyChain, passkeyLoginBody, recordKey, rs256Passkey } from './passkey-helpers.ts';
+import { PASSKEYS_ENV, RP_ID, allowPasskeyLogin, type PasskeyChain, type TestPasskey, es256Passkey, passkeyChain, passkeyLoginBody, recordKey, rs256Passkey } from './passkey-helpers.ts';
 import { usageOf } from './usage-ledger.ts';
 
 beforeEach(() => {
@@ -56,6 +56,7 @@ const seenRows = async (appId: string) => (await env.DB.prepare('SELECT key_hash
 
 async function setup(known: TestPasskey[] = []): Promise<{ app: Awaited<ReturnType<typeof seedApp>>; near: PasskeyChain }> {
   const app = await seedApp();
+  await allowPasskeyLogin(app.id);
   return { app, near: passkeyChain(app.scope, known) };
 }
 
@@ -87,13 +88,114 @@ describe('POST /v1/login with a passkey proof: the switch', () => {
     expect(near.sent).toEqual([]);
   });
 
-  it('a passkey login carries no linkJwt (the sign-up backup is not built): refused 400, never dropped', async () => {
+  it('without PASSKEYS a passkey login with linkJwt or linkImmediate answers byte for byte as before the sign-up backup (D1030): refused 400, never dropped, nothing read or relayed', async () => {
     const { app, near } = await setup();
-    const body = await passkeyLoginBody(es256Passkey(), app.scope, { overrides: { linkJwt: '{"payload":"x","signatures":[]}' } });
-    const res = await login(app, body);
-    expect(res.status).toBe(400);
-    expect(await json(res)).toMatchObject({ code: 'bad_request', error: 'A passkey sign-in does not carry linkJwt' });
+    const body = await passkeyLoginBody(es256Passkey(), app.scope);
+    const emailForm = '{"payload":"x","signatures":[]}';
+    const compact = await google.sign({ iss: 'https://accounts.google.com', aud: 'a.apps.googleusercontent.com', sub: 'g', nonce: 'n', exp: Math.floor(Date.now() / 1000) + 600 });
+    const cases: [Record<string, unknown>, string][] = [
+      [{ linkJwt: emailForm }, '{"error":"A passkey sign-in does not carry linkJwt","code":"bad_request"}'],
+      [{ linkJwt: emailForm, linkImmediate: false }, '{"error":"A passkey sign-in does not carry linkJwt","code":"bad_request"}'],
+      [{ linkJwt: emailForm, linkImmediate: true }, '{"error":"A passkey sign-in does not carry linkJwt","code":"bad_request"}'],
+      [{ linkJwt: compact }, '{"error":"linkJwt must be an email token","code":"bad_request"}'],
+      [{ linkJwt: 'passkey:AAAA' }, '{"error":"linkJwt must be an email token","code":"bad_request"}'],
+      [{ linkJwt: 7 }, '{"error":"linkJwt must be an email token","code":"bad_request"}'],
+      [{ linkJwt: emailForm, linkImmediate: 'yes' }, '{"error":"linkImmediate must be a boolean","code":"bad_request"}'],
+      [{ linkImmediate: true }, '{"error":"linkImmediate needs a linkJwt","code":"bad_request"}'],
+    ];
+    for (const bindings of [{}, { PASSKEYS: '1' }, { PASSKEYS: 'ON' }, { PASSKEYS: '' }] as Partial<typeof env>[]) {
+      for (const [overrides, text] of cases) {
+        const res = await login(app, { ...body, ...overrides }, { bindings });
+        // The body's text with only its request id taken out (a new one per request).
+        const got = (await res.text()).replace(/,"requestId":"[0-9a-f-]{36}"\}$/u, '}');
+        expect([res.status, res.headers.get('content-type'), got], JSON.stringify(overrides)).toEqual([400, 'application/json; charset=utf-8', text]);
+      }
+    }
+    expect(near.viewCalls).toEqual([]);
     expect(near.sent).toEqual([]);
+    expect(await seenRows(app.id)).toEqual([]);
+  });
+});
+
+describe("POST /v1/login with a passkey proof: the app's own login_methods (P5-a)", () => {
+  const LOGIN_METHODS_READ = 'SELECT login_methods FROM apps WHERE id = ?1';
+  const methodsOf = async (appId: string): Promise<string> => (await env.DB.prepare('SELECT login_methods FROM apps WHERE id = ?1').bind(appId).first<{ login_methods: string }>())!.login_methods;
+
+  it('an app whose login_methods does not name passkey: refused 403 login_method_disabled before the chain is read; nothing relayed, counted or stored', async () => {
+    for (const methods of ['google', 'google,email']) {
+      const app = await seedApp();
+      await env.DB.prepare('UPDATE apps SET login_methods = ?2 WHERE id = ?1').bind(app.id, methods).run();
+      const near = passkeyChain(app.scope);
+      const ip = newIp();
+      const res = await login(app, await passkeyLoginBody(es256Passkey(), app.scope), { ip });
+      expect(res.status).toBe(403);
+      expect(await json(res)).toMatchObject({ code: 'login_method_disabled', error: 'Passkey sign-in is not turned on for this app' });
+      expect(near.viewCalls).toEqual([]);
+      expect(near.sent).toEqual([]);
+      expect(await seenRows(app.id)).toEqual([]);
+      // No first-time attempt was taken from the address.
+      const window = [{ name: 'passkey-first:hour', windowMs: 3_600_000, max: PASSKEY_FIRST_TIME.perIpHour }];
+      expect((await ipLimiter(ip).hit(window, Date.now(), PASSKEY_FIRST_TIME.perIpHour)).ok).toBe(true);
+      expect(usage(app.id)).toEqual(['login rejected login_method_disabled -']);
+    }
+  });
+
+  it('a shared scope: the passkey client in force for app A does not sign users in to app B, which never named passkey', async () => {
+    const a = await seedApp({ sharedScope: true });
+    await allowPasskeyLogin(a.id);
+    const b = await seedApp({ scope: a.scope });
+    const near = passkeyChain(a.scope);
+    expect((await login(a, await passkeyLoginBody(es256Passkey(), a.scope))).status).toBe(200);
+    const refused = await login(b, await passkeyLoginBody(es256Passkey(), b.scope));
+    expect([refused.status, (await json(refused)).code]).toEqual([403, 'login_method_disabled']);
+    expect(near.sent).toHaveLength(1);
+    expect(await seenRows(b.id)).toEqual([]);
+  });
+
+  it('an app that names passkey is taken, beside Google alone or beside Google and email', async () => {
+    for (const methods of ['google,passkey', 'google,email,passkey']) {
+      const app = await seedApp();
+      await env.DB.prepare('UPDATE apps SET login_methods = ?2 WHERE id = ?1').bind(app.id, methods).run();
+      const near = passkeyChain(app.scope);
+      const res = await login(app, await passkeyLoginBody(es256Passkey(), app.scope));
+      expect(res.status, JSON.stringify(await res.clone().json())).toBe(200);
+      expect(near.sent).toHaveLength(1);
+      expect(await methodsOf(app.id)).toBe(methods);
+    }
+  });
+
+  it('login_methods that cannot be read: 503 config_unavailable, before the chain is read; nothing relayed', async () => {
+    const { app, near } = await setup();
+    const prepare = env.DB.prepare.bind(env.DB);
+    vi.spyOn(env.DB, 'prepare').mockImplementation((sql: string) => {
+      if (sql === LOGIN_METHODS_READ) throw new Error('D1 down');
+      return prepare(sql);
+    });
+    const res = await login(app, await passkeyLoginBody(es256Passkey(), app.scope));
+    expect([res.status, (await json(res)).code]).toEqual([503, 'config_unavailable']);
+    expect(near.viewCalls).toEqual([]);
+    expect(near.sent).toEqual([]);
+  });
+
+  it('with the switch off the answer is what it was, whatever login_methods says, and login_methods is not read', async () => {
+    for (const methods of ['google', 'google,passkey']) {
+      const app = await seedApp();
+      await env.DB.prepare('UPDATE apps SET login_methods = ?2 WHERE id = ?1').bind(app.id, methods).run();
+      const near = passkeyChain(app.scope);
+      const prepare = env.DB.prepare.bind(env.DB);
+      const reads: string[] = [];
+      const spy = vi.spyOn(env.DB, 'prepare').mockImplementation((sql: string) => {
+        reads.push(sql);
+        return prepare(sql);
+      });
+      const res = await login(app, await passkeyLoginBody(es256Passkey(), app.scope), { bindings: {} });
+      spy.mockRestore();
+      expect(res.status).toBe(403);
+      expect(await json(res)).toMatchObject({ code: 'login_method_disabled', error: 'Passkey sign-in is not turned on' });
+      expect(reads).not.toContain(LOGIN_METHODS_READ);
+      expect(near.viewCalls.filter((v) => v.method.includes('passkey'))).toEqual([]);
+      expect(near.sent).toEqual([]);
+    }
   });
 });
 
@@ -511,6 +613,7 @@ describe('first-time passkey identities: counted when a relay is attempted', () 
     const plan = `plan_${uid()}`;
     await seedPlan(plan, 1, 1000, 100);
     const small = await seedApp({ plan });
+    await allowPasskeyLogin(small.id);
     passkeyChain(small.scope);
     const ip2 = newIp();
     expect((await login(small, await passkeyLoginBody(es256Passkey(), small.scope), { ip: ip2 })).status).toBe(200);
@@ -806,9 +909,10 @@ describe('a proof the API accepted and the contract refused (verifier mismatch)'
       { reason: 'address_list_disagrees', arrange: () => { let n = 0; near.views.get_passkey_config = () => ({ origins: [[rp_id, origin]], pending_origins: n++ === 0 ? [] : [{ rp_id, origin: `${origin}:8443`, effective_at_ms: 1 }] }); } },
       // Both show the pair in force, but one answered from a block before the one the refusal ran in (a node
       // that is behind, or a read that raced the owner's removal): it may not show the removal yet. Still so on
-      // the one retry.
-      { reason: 'address_read_before_refusal', arrange: () => { near.blockTimes.set(refusedBlock, Date.now() + 5_000).set(older, Date.now() + 4_999); near.passkeyConfigBlockHashes.push(near.blockHash, older, near.blockHash, older); near.blockTimes.set(near.blockHash, Date.now() + 5_000); } },
-      { reason: 'address_read_before_refusal', arrange: () => { near.blockTimes.set(refusedBlock, Date.now() + 5_000).set(older, Date.now() + 4_999).set(near.blockHash, Date.now() + 6_000); near.passkeyConfigBlockHashes.push(older, near.blockHash, older, near.blockHash); } },
+      // the one retry. (One reading of the clock for all of a case's block times: it runs on between two readings,
+      // so `older` read a millisecond later would be the refusal's own time, not before it.)
+      { reason: 'address_read_before_refusal', arrange: () => { const t = Date.now(); near.blockTimes.set(refusedBlock, t + 5_000).set(older, t + 4_999).set(near.blockHash, t + 5_000); near.passkeyConfigBlockHashes.push(near.blockHash, older, near.blockHash, older); } },
+      { reason: 'address_read_before_refusal', arrange: () => { const t = Date.now(); near.blockTimes.set(refusedBlock, t + 5_000).set(older, t + 4_999).set(near.blockHash, t + 6_000); near.passkeyConfigBlockHashes.push(older, near.blockHash, older, near.blockHash); } },
       // The outcome does not say which block the refusal ran in.
       { reason: 'address_refusal_block_unknown', arrange: () => (near.receiptBlockHash = null) },
     ];
@@ -904,7 +1008,10 @@ describe('a proof the API accepted and the contract refused (verifier mismatch)'
     const older = 'ho1derB1ock11111111111111111111111111111111';
     const arrange = (): void => {
       near.blockTimes.clear();
-      near.blockTimes.set(near.receiptBlockHash!, Date.now() + 5_000).set(older, Date.now() + 4_999).set(near.blockHash, Date.now() + 5_000);
+      // One reading of the clock (it runs on between readings): `older` exactly a millisecond before the refusal's
+      // block, and the latest block at it.
+      const t = Date.now();
+      near.blockTimes.set(near.receiptBlockHash!, t + 5_000).set(older, t + 4_999).set(near.blockHash, t + 5_000);
       near.passkeyConfigBlockHashes.length = 0;
       near.viewCalls.length = 0;
     };
@@ -984,7 +1091,9 @@ describe('a proof the API accepted and the contract refused (verifier mismatch)'
     await startOfMinuteClock();
     const known = es256Passkey();
     const { app, near } = await setup([known]);
-    near.blockTimes.set(near.receiptBlockHash!, Date.now() + 5_000).set(near.blockHash, Date.now() + 5_000);
+    // One reading of the clock, so the two blocks' times are exactly equal (two readings could be a millisecond apart).
+    const t = Date.now();
+    near.blockTimes.set(near.receiptBlockHash!, t + 5_000).set(near.blockHash, t + 5_000);
     near.refuseWith = PASSKEY_STATE_REFUSALS[0]!;
     expect((await login(app, await passkeyLoginBody(known, app.scope, { form: 'ordinary' }), { bindings: TWO })).status).toBe(422);
     expect(await reasons(app.id)).toEqual([undefined]);
@@ -1209,6 +1318,7 @@ describe('open relays: requests sent side by side cannot outrun the mismatch cou
     const plan = `plan_${uid()}`;
     await seedPlan(plan, 1, 1000, 100);
     const small = await seedApp({ plan });
+    await allowPasskeyLogin(small.id);
     const smallKnown = es256Passkey();
     passkeyChain(small.scope, [smallKnown]);
     const ip2 = newIp();
@@ -1452,7 +1562,7 @@ describe('what counts as a verifier mismatch: only a refusal of the contract’s
     const failure = (error: string) => ({ ok: false as const, status: 422, code: 'contract_rejected', error: `Smart contract panicked: ${error}`, executor: env.SIGNER_ACCOUNT }) as unknown as Parameters<typeof isPasskeyVerifierMismatch>[1];
     expect(SIGNER_PANICS_BEFORE_PASSKEYS.length).toBeGreaterThan(100);
     for (const text of [...SIGNER_PANICS_BEFORE_PASSKEYS, 'Paused']) expect(isPasskeyVerifierMismatch(env, failure(text)), text).toBe(false);
-    for (const text of ['Session expiry must be within 7 days', 'Session key already in use', 'Token is for an unregistered app', 'Token is for another app', 'Client is not in this scope', 'No such scope', 'Wrong epoch', 'A passkey proof is not accepted here', 'A passkey login can\'t carry a link', 'Nothing to open here']) expect(SIGNER_PANICS_BEFORE_PASSKEYS, text).toContain(text);
+    for (const text of ['Session expiry must be within 7 days', 'Session key already in use', 'Token is for an unregistered app', 'Token is for another app', 'Client is not in this scope', 'No such scope', 'Wrong epoch', 'A passkey proof is not accepted here', 'A sign-up backup needs a new wallet', 'A sign-up backup takes no link_immediate', 'Nothing to open here']) expect(SIGNER_PANICS_BEFORE_PASSKEYS, text).toContain(text);
     for (const text of [...PASSKEY_TIME_REFUSALS, ...PASSKEY_STATE_REFUSALS, 'Passkey proof expired', 'anything else']) expect(isPasskeyVerifierMismatch(env, failure(text)), text).toBe(false);
     // The positive list: the passkey check's 37 texts less the two about time and the two about the address list,
     // each a mismatch.

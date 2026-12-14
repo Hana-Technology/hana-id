@@ -10,6 +10,7 @@ import { EMAIL_PROVIDER, isJsonForm, verifyEmailToken } from './email-token.ts';
 import type { Env } from './env.ts';
 import { TOKEN_EXP_SKEW_MS } from './handlers.ts';
 import { keyObserver } from './key-observations.ts';
+import { isHomeRetireJti } from '@hana-id/core/home';
 import { appLoginMethods } from './login-methods.ts';
 import { logStaleJwks } from './log.ts';
 
@@ -21,6 +22,11 @@ export interface LoginToken {
   /** A Google token's kid, which chainGate checks is active on chain; null for an email token (its policy is checked here). */
   kid: string | null;
   email: boolean;
+  /**
+   * An email token the issuer's Home route minted for Passport Home's "Remove this passkey" (its signed `jti` carries
+   * the mark, `isHomeRetireJti`, D1046). Absent for every other token; a Google token never has it.
+   */
+  homeRetire?: true;
 }
 
 /**
@@ -83,7 +89,7 @@ export async function verifyLoginToken(env: Env, jwt: string, now: number, opts:
     }
     if (!methods.includes('email')) return { ok: false, status: 403, code: 'login_method_disabled', error: 'Email sign-in is not turned on for this app' };
     const t = v.token;
-    return { ok: true, token: { provider: EMAIL_PROVIDER, aud: t.aud, sub: t.sub, nonce: t.nonce, kid: null, email: true } };
+    return { ok: true, token: { provider: EMAIL_PROVIDER, aud: t.aud, sub: t.sub, nonce: t.nonce, kid: null, email: true, ...(isHomeRetireJti(t.jti) ? { homeRetire: true as const } : {}) } };
   }
   let verified;
   try {

@@ -38,6 +38,11 @@ export interface IssuerApp {
   perDay: number;
   /** The app's own Google web client, when it set one (API migration 0003): google-match then accepts only it. */
   googleWebClientId: string | null;
+  /**
+   * The backup chosen at a passkey's sign-up may be an email of this app (D1034): the API's `PASSKEYS` is on and the
+   * app's `login_methods` lists `passkey`. Absent from an API before it: the issuer then refuses `signup_backup`.
+   */
+  signupBackupOn?: boolean;
 }
 
 export type IssuerRpcCode = 'bad_request' | 'internal';

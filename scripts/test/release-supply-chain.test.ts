@@ -23,6 +23,7 @@ interface PublishGate {
 }
 const script = (name: string) => pathToFileURL(join(repoRoot, 'scripts', name)).href;
 const { allowListProblems, CARGO_LOCKS, NPM, parseCargo, parsePnpm, triage } = (await import(script('dep-audit.mjs'))) as DepAudit;
+const { NEAR_SANDBOX } = (await import(script('verify.mjs'))) as { NEAR_SANDBOX: { crate: string; version: string } };
 const { PUBLISH_ENVIRONMENT, publishGate } = (await import(script('publish-gate.mjs'))) as PublishGate;
 
 const workflow = (name: string) => readFileSync(join(repoRoot, '.github', 'workflows', name), 'utf8');
@@ -121,6 +122,9 @@ describe('ci.yml supply chain', () => {
     const lock = readFileSync(join(repoRoot, 'contracts', 'integration-tests', 'Cargo.lock'), 'utf8');
     const crate = /name = "near-sandbox"\nversion = "([^"]+)"/u.exec(lock)?.[1];
     expect(e2e).toContain(`NEAR_SANDBOX_CRATE: ${crate}\n`);
+    // verify runs only a pinned binary (RUSTSEC-2026-0382): the same release CI pins, for the same locked crate.
+    expect(NEAR_SANDBOX.crate).toBe(crate);
+    expect(e2e).toContain(`NEAR_SANDBOX_VERSION: ${NEAR_SANDBOX.version}\n`);
   });
 
   it('checks dependency advisories on every event, cargo-audit checksum-verified (OPER-9)', () => {

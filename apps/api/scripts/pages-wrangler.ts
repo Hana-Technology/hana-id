@@ -98,6 +98,9 @@ export function pagesWranglerConfig(m: Manifest, origin: PageOrigin, compatibili
             // The EVM transaction preview (D976 phase 2): /approve's connect-src names its providers, only when the
             // manifest's `evm.preview` switches it on (the build's meta policy does too).
             ...(m.evm?.preview ? { EVM_PREVIEW_ORIGINS: evmPreviewOrigins(m.evm.preview).join(' ') } : {}),
+            // Passkey sign-in (piece 6-2): /login's connect-src names the API, only with the manifest's `passkey` block
+            // (the build's meta policy does too).
+            ...(m.passkey ? { PASSKEYS: 'on' } : {}),
           },
     // The Worker runs first on every request: it alone decides which paths exist and sets the pages' headers.
     assets: { directory: pagesAssetsDir(m.name, origin), binding: 'ASSETS', run_worker_first: true, html_handling: 'none', not_found_handling: 'none' },

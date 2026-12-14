@@ -247,10 +247,23 @@ const isNonce = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0
 const isIdentityKeyHex = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{64}$/u.test(v);
 const isRelayId = (v: unknown): v is string => typeof v === 'string' && RELAY_ID_PATTERN.test(v);
 
-/** The sign-in methods (`GET /v1/app` `loginMethods`, migration 0010 `apps.login_methods`), in their fixed order. */
-export const LOGIN_METHODS = ['google', 'email'] as const;
+/**
+ * The sign-in methods (`GET /v1/app` `loginMethods`, `apps.login_methods` of migrations 0010 and 0048), in their fixed
+ * order, and the kinds a wallet's sign-ins have (`AccountMethod.provider`, `LinkChange.provider`). `passkey` is
+ * accepted here before any vault or API sends it (the vault deploys first).
+ */
+export const LOGIN_METHODS = ['google', 'email', 'passkey'] as const;
 export type LoginMethod = (typeof LOGIN_METHODS)[number];
-export const isLoginMethod = (v: unknown): v is LoginMethod => v === 'google' || v === 'email';
+export const isLoginMethod = (v: unknown): v is LoginMethod => v === 'google' || v === 'email' || v === 'passkey';
+/**
+ * The methods that sign in with a token (Google's ID token, the email issuer's): the only ones a page may link
+ * (`hana_linkAccount`) and the only ones the sign-in window is given as a link task, since a passkey can never be
+ * linked as a new side. A page on PASSKEY_SDK_MIN or later may ask for a passkey by name in `hana_login` (since 0.8.0),
+ * and the window is then told to open on its passkey step (`hana:auth-params` `method`).
+ */
+export const TOKEN_LOGIN_METHODS = ['google', 'email'] as const;
+export type TokenLoginMethod = (typeof TOKEN_LOGIN_METHODS)[number];
+export const isTokenLoginMethod = (v: unknown): v is TokenLoginMethod => v === 'google' || v === 'email';
 /** Longest `emailHint` (RFC 5321's path limit): the popup only prefills its field with it, the issuer checks it. */
 export const EMAIL_HINT_MAX = 254;
 /**
@@ -258,9 +271,17 @@ export const EMAIL_HINT_MAX = 254;
  * prefill: the issuer normalizes and checks whatever the user sends.
  */
 export const isEmailHint = (v: unknown): v is string => isStr(v, 3, EMAIL_HINT_MAX) && v.includes('@') && !/\s/u.test(v) && isDisplaySafeLine(v);
-/** The methods offered in auth-params: distinct, in LOGIN_METHODS order. */
+/**
+ * The methods offered in auth-params: distinct, in their fixed order (a passkey, when offered, last). A passkey is
+ * offered beside the token methods, never alone; it may be the one the page asked for by name (`method`).
+ */
 const isOfferedMethods = (v: unknown): v is LoginMethod[] =>
-  Array.isArray(v) && v.length >= 1 && v.length <= LOGIN_METHODS.length && v.every(isLoginMethod) && v.every((m, i) => i === 0 || LOGIN_METHODS.indexOf(m) > LOGIN_METHODS.indexOf(v[i - 1] as LoginMethod));
+  Array.isArray(v) &&
+  v.length >= 1 &&
+  v.length <= LOGIN_METHODS.length &&
+  v.every(isLoginMethod) &&
+  v.some(isTokenLoginMethod) &&
+  v.every((m, i) => i === 0 || LOGIN_METHODS.indexOf(m) > LOGIN_METHODS.indexOf(v[i - 1] as LoginMethod));
 const isMs = (v: unknown): v is number => isInt(v, 0, Number.MAX_SAFE_INTEGER);
 const isAddressFor = (chain: WalletChain, v: unknown): v is string =>
   typeof v === 'string' && (chain === 'stellar' ? isStellarAddress(v) : chain === 'near' ? isNearImplicitAccountId(v) : isEvmAddress(v));
@@ -352,7 +373,10 @@ export interface PortParamsMap {
   hana_status: undefined;
   /**
    * `{popupBlocked: true}` when window.open returned null. `method`: open that sign-in method directly instead of the
-   * chooser (`hana.login({method})`); `emailHint` prefills the email field (never with `method: 'google'`).
+   * chooser (`hana.login({method})`); `emailHint` prefills the email field (only with no method or `method: 'email'`).
+   * `method: 'passkey'` (PASSKEY_SDK_MIN and later; an older SDK refuses it itself) opens the window on its passkey
+   * step, which still needs the user's click there; a vault that offers this page no passkey refuses it with
+   * `login_method_unavailable`.
    */
   hana_login: { popupBlocked?: boolean; method?: LoginMethod; emailHint?: string } | undefined;
   hana_cancelLogin: undefined;
@@ -377,7 +401,7 @@ export interface PortParamsMap {
   hana_identityToken: { maxAgeMs?: number } | undefined;
   hana_account: undefined;
   /** `popupBlocked: true` when window.open returned null (the vault's launcher opens the popup instead). */
-  hana_linkAccount: { method: LoginMethod; popupBlocked?: boolean };
+  hana_linkAccount: { method: TokenLoginMethod; popupBlocked?: boolean };
   hana_requestEmailSharing: { popupBlocked?: boolean } | undefined;
   /** `transaction`: base64 of a borsh NEAR `Transaction` whose signer is the user's implicit account and key. */
   near_signTransaction: { network: NearNetwork; transaction: string };
@@ -455,7 +479,7 @@ const PARAMS: { [M in PortMethod]: (p: unknown) => PortParamsMap[M] | null } = {
       exactKeys(p, [], ['popupBlocked', 'method', 'emailHint']) &&
       (p.popupBlocked === undefined || typeof p.popupBlocked === 'boolean') &&
       (p.method === undefined || isLoginMethod(p.method)) &&
-      (p.emailHint === undefined || (isEmailHint(p.emailHint) && p.method !== 'google'))
+      (p.emailHint === undefined || (isEmailHint(p.emailHint) && (p.method === undefined || p.method === 'email')))
     ) {
       return p as { popupBlocked?: boolean; method?: LoginMethod; emailHint?: string };
     }
@@ -503,8 +527,8 @@ const PARAMS: { [M in PortMethod]: (p: unknown) => PortParamsMap[M] | null } = {
     return isPlainObject(p) && exactKeys(p, [], ['popupBlocked']) && (p.popupBlocked === undefined || typeof p.popupBlocked === 'boolean') ? (p as { popupBlocked?: boolean }) : null;
   },
   hana_linkAccount: (p) =>
-    isPlainObject(p) && exactKeys(p, ['method'], ['popupBlocked']) && isLoginMethod(p.method) && (p.popupBlocked === undefined || typeof p.popupBlocked === 'boolean')
-      ? (p as { method: LoginMethod; popupBlocked?: boolean })
+    isPlainObject(p) && exactKeys(p, ['method'], ['popupBlocked']) && isTokenLoginMethod(p.method) && (p.popupBlocked === undefined || typeof p.popupBlocked === 'boolean')
+      ? (p as { method: TokenLoginMethod; popupBlocked?: boolean })
       : null,
   near_signTransaction: (p) =>
     isPlainObject(p) && exactKeys(p, ['network', 'transaction']) && isNearNetwork(p.network) && isBase64(p.transaction, XDR_MAX) ? { network: p.network, transaction: p.transaction } : null,
@@ -598,10 +622,17 @@ export const NEAR_SDK_MIN = '0.4.0';
 export const EVM_SPONSOR_SDK_MIN = '0.5.0';
 
 /**
- * Quiet sign-in (D1009): the first SDK that holds signing calls made while the wallet loads and knows the
+ * Quiet sign-in: the first SDK that holds signing calls made while the wallet loads and knows the
  * `approvalWaiting` event (an older one would drop the message).
  */
 export const APPROVAL_WAIT_SDK_MIN = '0.6.0';
+/**
+ * The first SDK that takes a passkey anywhere: the sign-in window's passkey method, `passkey` in `hana.account()` and
+ * `linkChanged`, the `passkey` sign-in stage. The vault offers passkeys only to a page on this SDK or later; an older
+ * SDK's page signs in exactly as before and is never sent anything that names a passkey (an older SDK refuses an
+ * account answer naming one).
+ */
+export const PASSKEY_SDK_MIN = '0.8.0';
 
 /** The states of hana:approve-wait. */
 export const APPROVE_WAIT_STATES = ['loading', 'slow', 'done'] as const;
@@ -660,7 +691,9 @@ export interface AutoApproveStatus {
 
 /**
  * One sign-in method of the wallet's account (`hana.account()`; no `sub`, no address): the root (`root: true`, always
- * active) or a member, pending until `effectiveAtMs` or active since then.
+ * active) or a member, pending until `effectiveAtMs` or active since then. `provider: 'passkey'` is taken by an SDK
+ * built from this code on; an older SDK (0.7.0 and earlier) refuses the whole answer, so a vault names a passkey here
+ * and in `LinkChange` only to an SDK that takes it (SDK 0.8.0 or later).
  */
 export interface AccountMethod {
   provider: LoginMethod;
@@ -670,8 +703,32 @@ export interface AccountMethod {
   root: boolean;
 }
 
+/**
+ * The removal of the passkey a wallet was made with, as `hana.account()` reports it to an SDK of
+ * PASSKEY_SDK_MIN or later: asked by one of the wallet's sign-ins, waiting 7 days (production), then in force. Read on
+ * both NEAR providers; when they differ the account answer is an error, never a guess.
+ */
+export interface PasskeyRemoval {
+  /** When it takes force (while it waits), or when it took force (once in force), ms since the epoch. */
+  effectiveAtMs: number;
+  /**
+   * The kind of sign-in that asked: the passkey itself or one of the wallet's backups. Null when the sign-in that
+   * asked is no longer in the wallet.
+   */
+  requestedByKind: LoginMethod | null;
+  /** In force: the passkey no longer opens the wallet. */
+  inForce: boolean;
+  /** In force and recorded on chain: it can no longer change. */
+  final: boolean;
+}
+
 export interface AccountResult {
   methods: AccountMethod[];
+  /**
+   * The removal of the passkey the wallet was made with, waiting or in force; null for none (and for a wallet not made
+   * with a passkey). Sent only to an SDK of PASSKEY_SDK_MIN or later: an older one refuses an answer with this key.
+   */
+  passkeyRemoval?: PasskeyRemoval | null;
 }
 
 /** A sign-in method added, activated or removed (`linkChanged`); `effectiveAtMs` for pending and active ones. */
@@ -688,6 +745,15 @@ const isAccountMethod = (v: unknown): v is AccountMethod =>
   (v.status === 'active' || v.status === 'pending') &&
   (v.effectiveAtMs === null || isMs(v.effectiveAtMs)) &&
   typeof v.root === 'boolean';
+const isPasskeyRemoval = (v: unknown): v is PasskeyRemoval =>
+  isPlainObject(v) &&
+  exactKeys(v, ['effectiveAtMs', 'requestedByKind', 'inForce', 'final']) &&
+  isMs(v.effectiveAtMs) &&
+  (v.requestedByKind === null || isLoginMethod(v.requestedByKind)) &&
+  typeof v.inForce === 'boolean' &&
+  typeof v.final === 'boolean' &&
+  // Only a removal in force can be recorded.
+  (!v.final || v.inForce);
 const isLinkChange = (v: unknown): v is LinkChange =>
   isPlainObject(v) &&
   exactKeys(v, ['provider', 'status', 'effectiveAtMs']) &&
@@ -822,7 +888,14 @@ const RESULTS: { [M in PortMethod]: (r: unknown) => boolean } = {
       /^[0-9]{1,78}$/u.test(r.used.native)),
   hana_revokeAutoApprove: (r) => r === null,
   hana_identityToken: isIdentityTokenState,
-  hana_account: (r) => isPlainObject(r) && exactKeys(r, ['methods']) && Array.isArray(r.methods) && r.methods.length >= 1 && r.methods.length <= 4 && r.methods.every(isAccountMethod),
+  hana_account: (r) =>
+    isPlainObject(r) &&
+    exactKeys(r, ['methods'], ['passkeyRemoval']) &&
+    Array.isArray(r.methods) &&
+    r.methods.length >= 1 &&
+    r.methods.length <= 4 &&
+    r.methods.every(isAccountMethod) &&
+    (r.passkeyRemoval === undefined || r.passkeyRemoval === null || isPasskeyRemoval(r.passkeyRemoval)),
   hana_linkAccount: (r) => isLinkChange(r) && r.status !== 'removed',
   hana_requestEmailSharing: (r) => isPlainObject(r) && exactKeys(r, ['state']) && (r.state === 'granted' || r.state === 'declined' || r.state === 'dismissed'),
   near_signTransaction: (r) =>
@@ -890,11 +963,14 @@ export function parsePortReply<M extends PortMethod>(data: unknown, method: M): 
  * issuer_key_pending`): the vault waits the API's `retryAfterS` (at most 30 s) and tries once more, then reports
  * `chain` again. An SDK that predates it drops the event (the stage list is validated).
  *
- * `wallet_found` / `wallet_new` (instant sign-in; SDK 0.6.0 and later): after `chain`, a returning
+ * `wallet_found` / `wallet_new` (instant sign-in; SDK 0.7.0 and later): after `chain`, a returning
  * wallet was recognised, or this is a first sign-in. They carry nothing else (no address), and are not "signed in": the
- * sign-in can still fail. The vault sends them only to an SDK of 0.6.0 or later.
+ * sign-in can still fail. The vault sends them only to an SDK of 0.7.0 or later.
+ *
+ * `passkey` (PASSKEY_SDK_MIN and later): the sign-in window asked the device for a passkey (its sheet is up). The vault
+ * sends it only to an SDK of PASSKEY_SDK_MIN or later.
  */
-export const LOGIN_STAGES = ['popup_connected', 'google', 'email_code', 'token', 'linking', 'chain', 'wallet_found', 'wallet_new', 'key_pending', 'done'] as const;
+export const LOGIN_STAGES = ['popup_connected', 'google', 'email_code', 'passkey', 'token', 'linking', 'chain', 'wallet_found', 'wallet_new', 'key_pending', 'done'] as const;
 
 export interface PortEventMap {
   /**
@@ -950,7 +1026,7 @@ export interface PortEventMap {
    */
   approvalWindow: { open: boolean };
   /**
-   * Quiet sign-in (D1009): an approval window the page opened while the wallet was loading took the vault's
+   * Quiet sign-in: an approval window the page opened while the wallet was loading took the vault's
    * hana:approve-wait and is on show, saying so. Only then does the SDK read that window's closing as the user's
    * "no" (4001). Sent only to an SDK of APPROVAL_WAIT_SDK_MIN or later.
    */
@@ -980,7 +1056,7 @@ export interface PortEventMap {
   /**
    * NOT YET CONFIRMED: the addresses of the wallet this sign-in is opening, before its key has confirmed them, for
    * reading only (balances, a greeting). Sent only to a port that asked with `hana_unconfirmedAddresses` (an SDK of
-   * 0.6.0 or later), only for an app Journear's staff switched on, after `loginProgress: chain`; never
+   * 0.7.0 or later), only for an app Journear's staff switched on, after `loginProgress: chain`; never
    * through any other event or answer. `attempt` is new for each sign-in. Exactly one `unconfirmedAddressesEnd` with
    * the same `attempt` follows before the sign-in's answer.
    */
@@ -1068,12 +1144,26 @@ export interface WindowMessageMap {
     relayId: string;
     relayKey: Uint8Array;
     /**
-     * Email login: the methods the popup offers, present only when email is among them (a
+     * Email login: the methods the popup offers, present only when email or a passkey is among them (a
      * Google-only app's message is exactly the one older pages take); `method` skips the chooser; `emailHint` prefills the address.
+     * `passkey` is offered only with `passkeyExpiresAtMs` and the follow-up key, and only to a page on PASSKEY_SDK_MIN or later.
+     * `method: 'passkey'` (the page asked for one by name, since 0.8.0): only with `passkey` among `methods`; the window
+     * opens on its passkey step instead of the chooser (the device's prompt still waits for a click in the window).
      */
     methods?: LoginMethod[];
     method?: LoginMethod;
     emailHint?: string;
+    /**
+     * A sign-in that offers a passkey: the end time of the passkey's proof (`expires_at_ms`, on the vault's
+     * server-corrected clock). The window builds the challenge from it, this message's `scopeId` (the audience
+     * `passkey:<scopeId>`) and the session nonce it recomputes; the vault builds the proof from the same values.
+     */
+    passkeyExpiresAtMs?: number;
+    /**
+     * The backup chosen at sign-up may be offered (email only): sent only with `passkey` and `email` among `methods`,
+     * when the vault read on both NEAR providers that the contract takes it (`get_config` lists `retire_delay_ms`).
+     */
+    signupBackup?: true;
     /**
      * Linking: the follow-up channel's key (core links.ts `followSlot`), sent only in a login
      * that offers email (or a link task): after Google's answer the popup waits for the vault's follow-up notices
@@ -1084,14 +1174,15 @@ export interface WindowMessageMap {
      * token_first: a login of an app without email login, in an env with an email issuer. The popup asks Google
      * for the email in the login's own request and relays the access token in follow-up slot 1, for the issuer's user
      * directory only: no google-match, no follow-up notices; the popup closes once the ID token is relayed.
-     * Only with `followKey`, never with `methods` or `task`.
+     * Only with `followKey`, never with `task`, nor with `methods` that offer email (a passkey offered beside Google
+     * keeps it: slot 1 is only ever a Google sign-in's).
      */
     emailRecord?: true;
     /**
      * `hana.linkAccount({method})`: this popup signs in the new method with `prove` (its nonce or email commitment)
      * instead of a login; the session fields are unused. Then the vault asks (follow-up `prove`) for the account's.
      */
-    task?: { kind: 'link'; provider: LoginMethod; prove: FollowProve };
+    task?: { kind: 'link'; provider: TokenLoginMethod; prove: FollowProve };
     /**
      * The app's logo (logo.ts), shown beside its name; present only when the app has one on the files origin
      * the vault's build pins, so an app without a logo sends exactly the message older pages take.
@@ -1174,22 +1265,46 @@ export interface WindowMessageMap {
     relayKey: Uint8Array;
   };
   /**
+   * Hana Home page → its own sign-in child (`/login?mode=home`), for a backup to ask to remove the passkey a wallet
+   * was made with: a Google sign-in whose nonce is the contract's `link_change` "retire-root" nonce over
+   * (signer, scope, root, actor, epoch, salt), which the child recomputes from these fields (`linkChangeNonce`, the
+   * action fixed there), so this message can never make the child ask Google for any other change's nonce, and the
+   * cancel's message can never make it ask for this one. `rootKey` is the passkey's identity key, `actorKey` the
+   * asking backup's own (the nonce's member field names the actor for a removal). The shared Google client only (no
+   * `exit`). Carries relayKey; taken only from the same-origin opener on the Home page. It names no app.
+   */
+  'hana:home-retire-params': {
+    signer: string;
+    clientId: string;
+    scopeId: string;
+    /** The account root's identity key (the passkey's), hex. */
+    rootKey: string;
+    /** The asking backup's own identity key, hex. */
+    actorKey: string;
+    epoch: number;
+    salt: Uint8Array;
+    nonce: string;
+    relayId: string;
+    relayKey: Uint8Array;
+  };
+  /**
    * Login popup → vault: the popup is about to navigate to Google (`google`, from any Hana page, every time), it is
    * back from Google on Hana's callback with its opener (`back`), the code was sent (`email_code`, from
-   * `/login/email`), the popup relayed its answer and is closing itself (`relayed`), or the vault's `leave` notice let
+   * `/login/email`), the device's passkey sheet is up (`passkey`, only in a login that offered a passkey), the popup
+   * relayed its answer and is closing itself (`relayed`), or the vault's `leave` notice let
    * it go and it is closing itself while the wallet loads in the app (`left`). A signal only: it carries nothing, and the vault takes it only from the window its pending login answered.
    * In a login that offered email `google` and `email_code` are also the partner's `loginProgress`; `google` and
    * `back` and `relayed` tell the vault's watch on the popup's window a navigation or a self-close from a
    * user's close.
    */
-  'hana:auth-progress': { stage: 'google' | 'email_code' | 'relayed' | 'back' | 'left' };
+  'hana:auth-progress': { stage: 'google' | 'email_code' | 'passkey' | 'relayed' | 'back' | 'left' };
   /**
    * Vault → login popup: the vault took the popup's `hana:auth-progress` of that stage (from the popup it
    * answered). A page that signals and then navigates or closes waits for it, up to the web package's
    * SIGNAL_ACK_WAIT_MS, so Chromium's null `event.source` on a message posted just before a navigation can't drop the
    * signal. Carries nothing but the stage; the popup takes it only from vaultOrigin and a window it signalled.
    */
-  'hana:auth-progress-ack': { stage: 'google' | 'email_code' | 'relayed' | 'back' | 'left' };
+  'hana:auth-progress-ack': { stage: 'google' | 'email_code' | 'passkey' | 'relayed' | 'back' | 'left' };
   'hana:approve-hello': Record<string, never>;
   'hana:approve-request': {
     id: string;
@@ -1275,7 +1390,7 @@ export interface WindowMessageMap {
    */
   'hana:approve-close': Record<string, never>;
   /**
-   * Quiet sign-in (D1009). Vault → a partner-opened approval popup it adopted while a sign-in is loading the wallet,
+   * Quiet sign-in. Vault → a partner-opened approval popup it adopted while a sign-in is loading the wallet,
    * before any request: `loading` (hold the adopt timeout and say "Almost ready…"), `slow` (say "Taking a bit
    * longer…"), `done` (the wallet is ready: the adopt timeout runs from now). It carries nothing of a request. A page
    * that predates it drops it and closes after its adopt timeout, as before.
@@ -1305,6 +1420,12 @@ export interface WindowMessageMap {
     logoUrl?: string;
     /** Where the page asking sits (FrameSite), only when it is framed. */
     frame?: FrameSite;
+    /**
+     * Only for a wallet a passkey opened: the passkey identity's `sub` (64 lowercase hex characters, a hash of
+     * its public key: public chain data). The export window then confirms with a passkey, and takes only the proof
+     * of this very passkey. Absent for every other wallet, so their message is exactly the one older pages take.
+     */
+    passkeySub?: string;
   };
   /**
    * Vault → export window: the session ended (logout, revoke, expiry, a newer login) or the vault's export job did;
@@ -1433,30 +1554,36 @@ function isApprovalSubject(m: Obj): boolean {
   }
 }
 
+/** A sign-in window's progress signal. `passkey`: the device's passkey sheet is up (a sign-in that offered a passkey). */
+const isAuthProgressStage = (v: unknown): boolean => v === 'email_code' || v === 'google' || v === 'passkey' || v === 'relayed' || v === 'back' || v === 'left';
+
 const FIELDS: { [K in WindowMessageType]: (m: Obj) => boolean } = {
   'hana:hello': (m) => exactKeys(m, ['v', 't', 'sdk']) && typeof m.sdk === 'string' && /^[0-9A-Za-z.+-]{1,32}$/u.test(m.sdk),
   'hana:auth-hello': (m) => exactKeys(m, ['v', 't']),
   'hana:auth-params': (m) =>
-    exactKeys(m, ['v', 't', 'pk', 'appName', 'parentOrigin', 'scopeId', 'signer', 'clientId', 'mode', 'sessionPublicKey', 'expiresAtMs', 'salt', 'keyIndex', 'maxUses', 'nonce', 'relayId', 'relayKey'], ['methods', 'method', 'emailHint', 'followKey', 'task', 'emailRecord', 'logoUrl', 'emailShare', 'otherApps', 'otherAppsUnknown', 'frame']) &&
+    exactKeys(m, ['v', 't', 'pk', 'appName', 'parentOrigin', 'scopeId', 'signer', 'clientId', 'mode', 'sessionPublicKey', 'expiresAtMs', 'salt', 'keyIndex', 'maxUses', 'nonce', 'relayId', 'relayKey'], ['methods', 'method', 'emailHint', 'followKey', 'task', 'emailRecord', 'logoUrl', 'emailShare', 'otherApps', 'otherAppsUnknown', 'frame', 'passkeyExpiresAtMs', 'signupBackup']) &&
     (m.logoUrl === undefined || isLogoUrl(m.logoUrl)) &&
+    (m.signupBackup === undefined || (m.signupBackup === true && Array.isArray(m.methods) && m.methods.includes('passkey') && m.methods.includes('email'))) &&
     (m.frame === undefined || isFrameSite(m.frame, m.parentOrigin)) &&
     otherAppsFields(m) &&
     (m.emailShare === undefined || (m.emailShare === true && m.task === undefined)) &&
     (m.followKey === undefined || (isBytes(m.followKey, 32, 32) && (Array.isArray(m.methods) || m.task !== undefined || m.emailRecord === true))) &&
-    (m.emailRecord === undefined || (m.emailRecord === true && m.followKey !== undefined && m.methods === undefined && m.task === undefined)) &&
+    (m.emailRecord === undefined || (m.emailRecord === true && m.followKey !== undefined && (m.methods === undefined || !(m.methods as unknown[]).includes('email')) && m.task === undefined)) &&
     (m.task === undefined ||
       (m.followKey !== undefined &&
         isPlainObject(m.task) &&
         exactKeys(m.task, ['kind', 'provider', 'prove']) &&
         m.task.kind === 'link' &&
-        isLoginMethod(m.task.provider) &&
+        isTokenLoginMethod(m.task.provider) &&
         isFollowProve(m.task.prove) &&
         m.task.prove.method === m.task.provider &&
         m.method === undefined &&
         m.emailHint === undefined)) &&
-    (m.methods === undefined || (isOfferedMethods(m.methods) && m.methods.includes('email'))) &&
-    (m.method === undefined || (Array.isArray(m.methods) && m.methods.includes(m.method as LoginMethod))) &&
-    (m.emailHint === undefined || (isEmailHint(m.emailHint) && m.method !== 'google' && Array.isArray(m.methods))) &&
+    (m.methods === undefined || (isOfferedMethods(m.methods) && (m.methods.includes('email') || m.methods.includes('passkey')))) &&
+    // A passkey: its proof's end time beside it, and the follow-up channel (the vault's answers before the wallet opens).
+    (Array.isArray(m.methods) && m.methods.includes('passkey') ? isMs(m.passkeyExpiresAtMs) && m.followKey !== undefined : m.passkeyExpiresAtMs === undefined) &&
+    (m.method === undefined || (isLoginMethod(m.method) && Array.isArray(m.methods) && m.methods.includes(m.method))) &&
+    (m.emailHint === undefined || (isEmailHint(m.emailHint) && (m.method === undefined || m.method === 'email') && Array.isArray(m.methods) && m.methods.includes('email'))) &&
     isPublishableKey(m.pk) &&
     isAppName(m.appName) &&
     isOrigin(m.parentOrigin) &&
@@ -1508,8 +1635,21 @@ const FIELDS: { [K in WindowMessageType]: (m: Obj) => boolean } = {
     isNonce(m.nonce) &&
     isRelayId(m.relayId) &&
     isBytes(m.relayKey, 32, 32),
-  'hana:auth-progress': (m) => exactKeys(m, ['v', 't', 'stage']) && (m.stage === 'email_code' || m.stage === 'google' || m.stage === 'relayed' || m.stage === 'back' || m.stage === 'left'),
-  'hana:auth-progress-ack': (m) => exactKeys(m, ['v', 't', 'stage']) && (m.stage === 'email_code' || m.stage === 'google' || m.stage === 'relayed' || m.stage === 'back' || m.stage === 'left'),
+  'hana:home-retire-params': (m) =>
+    exactKeys(m, ['v', 't', 'signer', 'clientId', 'scopeId', 'rootKey', 'actorKey', 'epoch', 'salt', 'nonce', 'relayId', 'relayKey']) &&
+    isNearAccountId(m.signer) &&
+    isClientId(m.clientId) &&
+    isScopeId(m.scopeId) &&
+    isIdentityKeyHex(m.rootKey) &&
+    isIdentityKeyHex(m.actorKey) &&
+    m.rootKey !== m.actorKey &&
+    isMs(m.epoch) &&
+    isBytes(m.salt, SALT_MIN_BYTES, SALT_MAX_BYTES) &&
+    isNonce(m.nonce) &&
+    isRelayId(m.relayId) &&
+    isBytes(m.relayKey, 32, 32),
+  'hana:auth-progress': (m) => exactKeys(m, ['v', 't', 'stage']) && isAuthProgressStage(m.stage),
+  'hana:auth-progress-ack': (m) => exactKeys(m, ['v', 't', 'stage']) && isAuthProgressStage(m.stage),
   'hana:approve-hello': (m) => exactKeys(m, ['v', 't']),
   'hana:approve-request': (m) => {
     if (!exactKeys(m, ['v', 't', 'id', 'appName', 'parentOrigin', 'kind', 'chain', 'address', 'bytes', 'context', 'position', 'queued'], ['autoApprove', 'testApp', 'mainnetDemo', 'logoUrl', 'supportId', 'emailShared', 'demoPrices', 'partnerLabels', 'partnerLabelFacts', 'otherApps', 'otherAppsUnknown', 'frame', 'autoApprovePaused'])) return false;
@@ -1545,8 +1685,9 @@ const FIELDS: { [K in WindowMessageType]: (m: Obj) => boolean } = {
   'hana:export-hello': (m) => exactKeys(m, ['v', 't']),
   'hana:export-end': (m) => exactKeys(m, ['v', 't']),
   'hana:export-context': (m) =>
-    exactKeys(m, ['v', 't', 'pk', 'appName', 'parentOrigin', 'scopeId', 'signer', 'keyIndex', 'chain', 'address'], ['sessionExpiresAtMs', 'logoUrl', 'frame']) &&
+    exactKeys(m, ['v', 't', 'pk', 'appName', 'parentOrigin', 'scopeId', 'signer', 'keyIndex', 'chain', 'address'], ['sessionExpiresAtMs', 'logoUrl', 'frame', 'passkeySub']) &&
     (m.sessionExpiresAtMs === undefined || isMs(m.sessionExpiresAtMs)) &&
+    (m.passkeySub === undefined || (typeof m.passkeySub === 'string' && /^[0-9a-f]{64}$/u.test(m.passkeySub))) &&
     (m.frame === undefined || isFrameSite(m.frame, m.parentOrigin)) &&
     (m.logoUrl === undefined || isLogoUrl(m.logoUrl)) &&
     isPublishableKey(m.pk) &&

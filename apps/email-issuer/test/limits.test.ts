@@ -260,8 +260,9 @@ describe('wrong codes: per requester, with a mailbox-wide backstop', () => {
     for (const m of mails) for (const target of targets) expect(`${m.subject}${m.text}${m.html}`).not.toContain(target);
   });
 
-  it('many requesters: the backstop stops everyone at 18 failed checks but owner-slot requesters, and nothing passes 25', { retry: 0 }, async () => {
-    const h = await harness();
+  // Many requests: past 30 s under a loaded `pnpm verify` (2026-12-11); a timed-out try stops (harness onTestFinished).
+  it('many requesters: the backstop stops everyone at 18 failed checks but owner-slot requesters, and nothing passes 25', { retry: 0, timeout: 120_000 }, async ({ onTestFinished }) => {
+    const h = await harness({}, { onTestFinished });
     h.clock.now = morning;
     const app = await seedApp(h);
     const a = addr('cx');
@@ -368,8 +369,9 @@ describe('wrong codes: per requester, with a mailbox-wide backstop', () => {
     h.clock.now = AHEAD + DAY + 1000;
     expect((await start(h, app, a, early[4]!)).status).toBe(202);
   });
-  it('challenges per mailbox per day are capped at 35, every kind', async () => {
-    const h = await harness();
+  // Many requests: past 30 s under a loaded `pnpm verify` (2026-12-11); a timed-out try stops (harness onTestFinished).
+  it('challenges per mailbox per day are capped at 35, every kind', { timeout: 120_000 }, async ({ onTestFinished }) => {
+    const h = await harness({}, { onTestFinished });
     h.clock.now = morning;
     const app = await seedApp(h);
     const a = addr('cd');

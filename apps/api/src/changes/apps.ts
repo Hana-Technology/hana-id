@@ -5,6 +5,7 @@ import type { AppDetail, AppSummary, GuardedChange } from '@hana-id/console-core
 import { autoApproveRefused, originDisplay } from '@hana-id/console-core';
 import { NOT_YET, type Writer, refuse, refuseReplay, replayRow } from './cas.ts';
 import type { HotDb } from './db.ts';
+import { tokenMethodsSetting } from '../login-methods.ts';
 import { policyInForce, rawSignInForce, storedPolicy } from './policy.ts';
 import { type Q, join, q, raw } from './sql.ts';
 import {
@@ -121,7 +122,8 @@ export async function detailView(
       rawSign: rawSignInForce(row, now),
       policy: policy && { policyId: policy.id, label: policy.label, json: JSON.parse(policy.json) as unknown },
       identityEmail: row.identity_email === 'on_request' || row.identity_email === 'at_login' ? row.identity_email : 'off',
-      loginMethods: row.login_methods === 'email' || row.login_methods === 'google,email' ? row.login_methods : 'google',
+      // Its Google and email part: a passkey in the column is staff's (passkey-spec.md piece 6, P5-a; piece 7 shows it).
+      loginMethods: tokenMethodsSetting(row.login_methods),
     },
     // D915: the scope's shared flag and the app's creator, and the rule the screens hide the policy editor by.
     sharedScope: row.app_user_ids !== 0,

@@ -82,6 +82,8 @@ export interface ApiModules {
   handleAuthHost(request: Request, env: { AUTH_ORIGIN: string; API_URL: string; NEAR_RPC: string; EMAIL_ISSUER_URL?: string; ASSETS: Fetcher }): Promise<Response>;
   /** apps/api/src/fingerprints/settings.ts: forgets the wallet record's cached read of the env's switch (D982). */
   clearInstantSigninCache(): void;
+  /** apps/api/src/views.ts: forgets this isolate's cached views of a scope (its clients changed on the mocked chain). */
+  forgetScope(scopeId: string): void;
 }
 
 const API_SRC = new URL('../../../api/src/', import.meta.url);
@@ -102,6 +104,7 @@ export async function loadApiModules(): Promise<ApiModules> {
     load<Pick<ApiModules, 'sessionSupportId'>>('directory/store.ts'),
   ]);
   const settings = await load<Pick<ApiModules, 'clearInstantSigninCache'>>('fingerprints/settings.ts');
+  const views = await load<Pick<ApiModules, 'forgetScope'>>('views.ts');
   return {
     worker: index.default,
     LoginRelay: index.LoginRelay,
@@ -117,5 +120,6 @@ export async function loadApiModules(): Promise<ApiModules> {
     handleVaultHost: host.handleVaultHost,
     handleAuthHost: host.handleAuthHost,
     clearInstantSigninCache: settings.clearInstantSigninCache,
+    forgetScope: views.forgetScope,
   };
 }

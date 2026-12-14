@@ -103,6 +103,31 @@ describe('POST /v1/identity/token: a valid mint', () => {
     expect(ca.jti).not.toBe(ca2.jti);
   });
 
+  it('a passkey wallet: login_methods is ["passkey"], also for a session its backup opened (the wallet\'s path is the root\'s)', async () => {
+    const { app, near } = await vaultSetup();
+    // A passkey root's path (`{scope}#passkey#{sub}#0`, sub the identity rule's 64 hex characters). The contract opens
+    // the same path whichever of the wallet's sign-ins logged in (the passkey or a linked email or Google backup), so
+    // both sessions below are the passkey wallet's.
+    const passkeySub = 'ab'.repeat(32);
+    const byPasskey = await createShare(app, near, { sub: '501' });
+    const byBackup = await createShare(app, near, { sub: '502' });
+    for (const s of [byPasskey, byBackup]) near.sessions.set(JSON.stringify(s.spk), { ...near.sessions.get(JSON.stringify(s.spk))!, path: `${app.scope}#passkey#${passkeySub}#0` });
+    const claimsOf = async (spk: number[]) => {
+      const res = await mint(app, spk);
+      expect(res.status).toBe(200);
+      return (await verifyToken((await body(res)).identityToken as string)).claims;
+    };
+    const [a, b] = [await claimsOf(byPasskey.spk), await claimsOf(byBackup.spk)];
+    expect(a.login_methods).toEqual(['passkey']);
+    expect(b.login_methods).toEqual(['passkey']);
+    // One person: the same sub for both sessions, and never the passkey's own sub in clear.
+    expect(a.sub).toBe(b.sub);
+    expect(JSON.stringify(a)).not.toContain(passkeySub);
+    // A Google wallet with the same sub text is another person.
+    const google42 = await createShare(app, near, { sub: passkeySub });
+    expect((await claimsOf(google42.spk)).sub).not.toBe(a.sub);
+  });
+
   it('another app on the same scope gets the same sub and a different sid', async () => {
     const { app, near, spk } = await sessionSetup({ sub: '77' });
     const twin = await seedApp({ scope: app.scope });

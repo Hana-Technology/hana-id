@@ -48,6 +48,8 @@ export function hanaEnv(m: Manifest): HanaEnv | null {
     ...(m.evm?.sponsor ? { evmSponsor: evmSponsorPageChains(m.evm.sponsor) } : {}),
     // The EVM transaction preview (D976 phase 2): per chain, the two providers the approval window asks. Absent: off.
     ...(m.evm?.preview ? { evmPreview: evmPreviewPageChains(m.evm.preview) } : {}),
+    // Passkey sign-in (passkey-spec.md piece 6, P5-a): the passkey domain, only with the manifest's switch. Absent: off.
+    ...(m.passkey ? { passkey: { rpId: m.passkey.rpId } } : {}),
     // Journear's reviewed NEAR contracts (D885): only those core records as deployed and locked on this env.
     ...nearReviewedOf(m),
   };

@@ -331,6 +331,18 @@ describe('at_login (D411 point 2)', () => {
     expect(again.t.browser.backend.count(STATE)).toBe(0);
   });
 
+  it('D1026: a sign-out while the sheet is open (the wallet already made): the login ends `login_cancelled` (`logout`) at once; signed out, nothing kept, after a reload too', async () => {
+    const { t, pending, popup } = await atLogin();
+    await helloUntilRequest(t, popup);
+    expect((await t.request('hana_logout')).error).toBeUndefined();
+    expect((await pending).error).toMatchObject({ code: 'login_cancelled', data: { reason: 'logout' } });
+    expect(((await t.request('hana_status')).result as { status: string }).status).toBe('logged_out');
+    expect(t.events.filter((e) => e.event === 'accountsChanged' && (e.data as { addresses: unknown }).addresses !== null)).toEqual([]);
+    expect(t.browser.backend.count(DECIDE)).toBe(0);
+    const reload = await tab(t.browser);
+    expect(((await reload.request('hana_status')).result as { status: string }).status).toBe('logged_out');
+  });
+
   it('a closed popup never holds the login: it finishes without a decision', async () => {
     const { t, pending, popup } = await atLogin();
     await helloUntilRequest(t, popup);

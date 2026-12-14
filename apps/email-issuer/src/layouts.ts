@@ -11,6 +11,7 @@ export const LINK_ACCOUNT_DOMAIN = 'hana-id/link-account/v1';
 export const LINK_CHANGE_DOMAIN = 'hana-id/link-change/v1';
 export const AUTO_LINK_DOMAIN = 'hana-id/auto-link/v1';
 export const CLIENT_PROOF_DOMAIN = 'hana-id/client-proof/v1';
+export const SIGNUP_BACKUP_DOMAIN = 'hana-id/signup-backup/v1';
 
 /** `join` of the auto_link nonce (D133): the session identity joins the link identity's account (case A). */
 export const JOIN_SESSION_IDENTITY = 1;
@@ -46,13 +47,36 @@ export interface SessionCommitment {
 export const sessionPreimage = (signer: string, c: SessionCommitment): Bytes => sessionNoncePreimage({ signer, ...c });
 export const sessionNonceOf = (signer: string, c: SessionCommitment): string => nonceOf(sessionPreimage(signer, c));
 
+/**
+ * The backup chosen at sign-up (contract `signup_link`, D1030; shared vectors
+ * `packages/core/test/vectors/passkey-signup-backup-v1.json`): "hana-id/signup-backup/v1" ‖ borsh(signer) ‖
+ * borsh(scope_id) ‖ sha256(session nonce preimage) ‖ passkey_ik, where passkey_ik = ik(scope_id, "passkey", sub).
+ */
+export const signupBackupPreimage = (signer: string, scopeId: string, sessionHash: Uint8Array, passkeyIk: Uint8Array): Bytes => {
+  if (sessionHash.length !== 32) throw new Error('session_hash must be 32 bytes');
+  return concatBytes(utf8(SIGNUP_BACKUP_DOMAIN), borshString(signer), borshString(scopeId), sessionHash, ik32(passkeyIk, 'passkey_ik'));
+};
+
 export const linkNewPreimage = (signer: string, scopeId: string, rootIk: Uint8Array, newProvider: string, epoch: number, s: Uint8Array): Bytes =>
   concatBytes(utf8(LINK_NEW_DOMAIN), borshString(signer), borshString(scopeId), ik32(rootIk, 'root_ik'), borshString(newProvider), u64le(epoch), salt(s));
 
 export const linkAccountPreimage = (signer: string, scopeId: string, rootIk: Uint8Array, newIk: Uint8Array, epoch: number, s: Uint8Array): Bytes =>
   concatBytes(utf8(LINK_ACCOUNT_DOMAIN), borshString(signer), borshString(scopeId), ik32(rootIk, 'root_ik'), ik32(newIk, 'new_ik'), u64le(epoch), salt(s));
 
-export const linkChangePreimage = (signer: string, scopeId: string, action: 'cancel' | 'unlink', rootIk: Uint8Array, memberIk: Uint8Array, epoch: number, s: Uint8Array): Bytes =>
+/** Asks for the removal of the passkey a wallet was made with (contract layout v7, `retire_root`; D1005). */
+export const RETIRE_ROOT_ACTION = 'retire-root';
+/** Cancels a removal that is still waiting (`cancel_retire_root`). */
+export const CANCEL_RETIRE_ROOT_ACTION = 'cancel-retire-root';
+/**
+ * The actions of a `link_change` nonce. For `cancel` and `unlink` the member field names the member acted on; for the
+ * two removal actions it names THE ACTOR: the email identity the token is for (docs/passkey-spec.md "Removing a
+ * passkey: the design of its own piece", section 1).
+ */
+export const LINK_CHANGE_ACTIONS = ['cancel', 'unlink', RETIRE_ROOT_ACTION, CANCEL_RETIRE_ROOT_ACTION] as const;
+export type LinkChangeAction = (typeof LINK_CHANGE_ACTIONS)[number];
+export const isRemovalAction = (a: unknown): a is typeof RETIRE_ROOT_ACTION | typeof CANCEL_RETIRE_ROOT_ACTION => a === RETIRE_ROOT_ACTION || a === CANCEL_RETIRE_ROOT_ACTION;
+
+export const linkChangePreimage = (signer: string, scopeId: string, action: LinkChangeAction, rootIk: Uint8Array, memberIk: Uint8Array, epoch: number, s: Uint8Array): Bytes =>
   concatBytes(utf8(LINK_CHANGE_DOMAIN), borshString(signer), borshString(scopeId), borshString(action), ik32(rootIk, 'root_ik'), ik32(memberIk, 'member_ik'), u64le(epoch), salt(s));
 
 export interface AutoLinkJoin {

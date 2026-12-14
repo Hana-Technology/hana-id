@@ -20,6 +20,8 @@ const PROBLEM_TEXT: Readonly<Record<string, string>> = Object.freeze({
   rate_limited: 'Too many requests. Wait a minute and try again.',
   home_busy: 'Passport Home has reached its limit for today. Try again tomorrow.',
   home_no_wallet: 'There is no wallet for this sign-in in that app.',
+  // Piece 6-6: a passkey whose removal is in force in that wallet (D1032 point 9; D1017's line 7, chosen).
+  sign_in_removed: 'This passkey no longer works here',
   home_account_mismatch: 'Sign in as the same account you used in Passport Home.',
   not_covered: NOT_COVERED,
   shared_login_disabled: NOT_COVERED,

@@ -17,7 +17,7 @@ Plan doc: an internal planning document (not in this repository).
 - Anything that changes how a path or key is derived changes every user's address. Before the address freeze
   (final accounts deployed) that's allowed but must be called out; after it, never.
 - `legacy/` is read-only reference code from wend-widget-demo.
-- Git: remote `Hana-Technology/hana-id` (private). Work on feature branches, PR into `develop`; `main` = releases.
+- Git: remote `Hana-Technology/hana-id` (private). Work on feature branches, PR into `develop`; no `main` yet: SDK releases are tagged on the deployed `develop` commit (D1024).
   A gitleaks pre-commit hook blocks secrets; never bypass it (`--no-verify`).
 - Target is a production MVP (mainnet, real funds): production standards everywhere, tests for every behaviour.
 - Docs ship with the code. Any change to behaviour, an endpoint, a key, a flow, a command or a security property updates

@@ -33,7 +33,7 @@ const gmail = (tag: string) => `${tag}${uid().replace(/[^a-z0-9]/gu, '')}@gmail.
 const maxOf = (limits: readonly { name: string; max: number }[], name: string) => limits.find((l) => l.name === name)!.max;
 
 /** A harness on its own env name with this prefix (limiter objects are named `<env>:<subject>`). */
-const harnessFor = (prefix: string) => harness({ env: { ...env, ENV_NAME: `${prefix}-${uid()}` } });
+const harnessFor = (prefix: string, opts: Parameters<typeof harness>[1] = {}) => harness({ env: { ...env, ENV_NAME: `${prefix}-${uid()}` } }, opts);
 /** An app on a plan big enough that its per-minute start limit and budget share never join these tests. */
 const bigApp = async (h: Harness): Promise<TestApp> => {
   await seedPlan('dev-limits-big', 10_000, 1_000_000);
@@ -118,8 +118,9 @@ describe('limitsFor: dev or production by env name', () => {
 describe('through the worker: each env name gets its set', () => {
   for (const [name, limits] of tiers) {
     const perRequester = maxOf(limits.mailbox.ipCodes, 'codes:15m');
-    it(`${name}: ${perRequester} code mails per mailbox and requester in 15 min, the next a 429`, async () => {
-      const h = await harnessFor(name);
+    // Many requests: past 30 s under a loaded `pnpm verify` (2026-12-11); a timed-out try stops (harness onTestFinished).
+    it(`${name}: ${perRequester} code mails per mailbox and requester in 15 min, the next a 429`, { timeout: 120_000 }, async ({ onTestFinished }) => {
+      const h = await harnessFor(name, { onTestFinished });
       h.clock.now = morning;
       const app = await bigApp(h);
       const a = gmail('r');
@@ -136,8 +137,9 @@ describe('through the worker: each env name gets its set', () => {
     });
 
     const shared = maxOf(limits.mailbox.codes, 'codes:15m');
-    it(`${name}: ${shared} code mails per mailbox in 15 min from every requester, then only the reserve`, async () => {
-      const h = await harnessFor(name);
+    // Many requests: past 30 s under a loaded `pnpm verify` (2026-12-11); a timed-out try stops (harness onTestFinished).
+    it(`${name}: ${shared} code mails per mailbox in 15 min from every requester, then only the reserve`, { timeout: 120_000 }, async ({ onTestFinished }) => {
+      const h = await harnessFor(name, { onTestFinished });
       h.clock.now = morning;
       const app = await bigApp(h);
       const a = gmail('m');

@@ -456,6 +456,72 @@ describe('/login?mode=home', () => {
     expect(pageText()).toContain('Sign in with Google to confirm it’s you');
   });
 
+  // D1042: Home's request to remove a wallet's passkey: the window recomputes the retire-root nonce itself.
+  const retireMsg = (over: Record<string, unknown> = {}) => {
+    const salt = crypto.getRandomValues(new Uint8Array(32));
+    const rootKey = 'a1'.repeat(32);
+    const actorKey = 'b2'.repeat(32);
+    return {
+      v: 1,
+      t: 'hana:home-retire-params',
+      signer: ENV.signer,
+      clientId: 'shared-client.apps.googleusercontent.com',
+      scopeId: 's1',
+      rootKey,
+      actorKey,
+      epoch: 7,
+      salt,
+      nonce: linkChangeNonce(ENV.signer, 's1', 'retire-root', fromHex(rootKey), fromHex(actorKey), 7, salt),
+      relayId: relayIdFor(crypto.getRandomValues(new Uint8Array(32))),
+      relayKey: crypto.getRandomValues(new Uint8Array(32)),
+      ...over,
+    };
+  };
+
+  it('D1042: a removal request’s sign-in: the recomputed retire-root nonce, the shared client at /login/callback, the chooser and max_age=0, a plain entry', async () => {
+    const s = home();
+    const msg = retireMsg();
+    s.win.message(msg, ENV.authOrigin, s.opener);
+    expect((await s.page.done).stage).toBe('redirecting');
+    const url = new URL(s.win.location.assigned[0] as string);
+    expect(url.searchParams.get('redirect_uri')).toBe(`${ENV.authOrigin}/login/callback`);
+    expect(url.searchParams.get('client_id')).toBe('shared-client.apps.googleusercontent.com');
+    expect(url.searchParams.get('nonce')).toBe(msg.nonce);
+    expect(url.searchParams.get('prompt')).toBe('select_account');
+    expect(url.searchParams.get('max_age')).toBe('0');
+    expect(url.searchParams.get('login_hint')).toBeNull();
+    const entry = JSON.parse(s.win.sessionStorage.getItem(LOGIN_ENTRY_PREFIX + msg.relayId) as string) as Record<string, unknown>;
+    expect(entry.ex).toBeUndefined();
+    expect(msg.relayKey.every((b) => b === 0)).toBe(true);
+    expect(pageText()).toContain('Sign in with Google to confirm it’s you');
+  });
+
+  it.each([
+    ['a nonce for the cancel of that removal', (m: ReturnType<typeof retireMsg>) => ({ nonce: linkChangeNonce(ENV.signer, 's1', 'cancel-retire-root', fromHex(m.rootKey), fromHex(m.actorKey), 7, m.salt) })],
+    ['a link cancel’s nonce over the same keys', (m: ReturnType<typeof retireMsg>) => ({ nonce: linkChangeNonce(ENV.signer, 's1', 'cancel', fromHex(m.rootKey), fromHex(m.actorKey), 7, m.salt) })],
+    ['an unlink’s nonce over the same keys', (m: ReturnType<typeof retireMsg>) => ({ nonce: linkChangeNonce(ENV.signer, 's1', 'unlink', fromHex(m.rootKey), fromHex(m.actorKey), 7, m.salt) })],
+    ['a nonce over another epoch', () => ({ epoch: 8 })],
+    ['a nonce over another actor', (m: ReturnType<typeof retireMsg>) => ({ actorKey: 'c3'.repeat(32), nonce: m.nonce })],
+    ['a nonce over another root', (m: ReturnType<typeof retireMsg>) => ({ rootKey: 'c3'.repeat(32), nonce: m.nonce })],
+    ['another scope', () => ({ scopeId: 's2' })],
+    ['another signer', () => ({ signer: 'other-signer.testnet' })],
+  ] as [string, (m: ReturnType<typeof retireMsg>) => Record<string, unknown>][])('D1042: refuses %s, before Google, storing nothing', async (_, change) => {
+    const s = home();
+    const base = retireMsg();
+    s.win.message({ ...base, ...change(base) }, ENV.authOrigin, s.opener);
+    expect((await s.page.done).stage).toBe('error');
+    expect(s.win.location.assigned).toEqual([]);
+    expect(s.win.sessionStorage.length).toBe(0);
+  });
+
+  it('D1042: a cancel message carrying a retire-root nonce is refused (the action follows the message, never a field)', async () => {
+    const s = home();
+    const base = cancelMsg();
+    s.win.message({ ...base, nonce: linkChangeNonce(ENV.signer, 's1', 'retire-root', fromHex(base.rootKey), fromHex(base.memberKey), 7, base.salt) }, ENV.authOrigin, s.opener);
+    expect((await s.page.done).stage).toBe('error');
+    expect(s.win.location.assigned).toEqual([]);
+  });
+
   it.each([
     ['a nonce for the unlink of the same member', (m: ReturnType<typeof cancelMsg>) => ({ nonce: linkChangeNonce(ENV.signer, 's1', 'unlink', fromHex(m.rootKey), fromHex(m.memberKey), 7, m.salt) })],
     ['a nonce over another epoch', () => ({ epoch: 8 })],

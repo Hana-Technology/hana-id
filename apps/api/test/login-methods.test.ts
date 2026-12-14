@@ -2,7 +2,7 @@
 import { applyD1Migrations } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
-import { appLoginMethods, parseLoginMethods } from '../src/login-methods.ts';
+import { appLoginMethods, parseLoginMethods, tokenMethodsSetting, withTokenMethods } from '../src/login-methods.ts';
 import { signerPanic } from '../src/panics.ts';
 import { seedApp } from './helpers.ts';
 
@@ -15,6 +15,25 @@ describe('login_methods', () => {
     expect(parseLoginMethods('email,google')).toEqual(['google', 'email']);
     expect(parseLoginMethods(' email ')).toEqual(['email']);
     expect(parseLoginMethods('apple')).toEqual([]);
+  });
+
+  it('reads a passkey (migration 0048, passkey-spec.md piece 6, P5-a), last, whatever order the text has', () => {
+    expect(parseLoginMethods('google,passkey')).toEqual(['google', 'passkey']);
+    expect(parseLoginMethods('google,email,passkey')).toEqual(['google', 'email', 'passkey']);
+    expect(parseLoginMethods('passkey,email,google')).toEqual(['google', 'email', 'passkey']);
+    expect(parseLoginMethods('Passkey')).toEqual([]);
+  });
+
+  it('the console’s part of the column: Google and email only, a passkey kept when the partner sets it', () => {
+    expect([null, undefined, '', 'google', 'google,passkey', 'apple'].map(tokenMethodsSetting)).toEqual(['google', 'google', 'google', 'google', 'google', 'google']);
+    expect(['email', 'google,email', 'google,email,passkey'].map(tokenMethodsSetting)).toEqual(['email', 'google,email', 'google,email']);
+    expect(withTokenMethods('google', 'google,email')).toBe('google,email');
+    expect(withTokenMethods('google,email', 'google')).toBe('google');
+    expect(withTokenMethods('email', 'google')).toBe('google');
+    expect(withTokenMethods(null, 'google,email')).toBe('google,email');
+    expect(withTokenMethods('google,passkey', 'google,email')).toBe('google,email,passkey');
+    expect(withTokenMethods('google,email,passkey', 'google')).toBe('google,passkey');
+    expect(withTokenMethods('google,email,passkey', 'google,email')).toBe('google,email,passkey');
   });
 
   it('every app starts Google-only (the migration default)', async () => {

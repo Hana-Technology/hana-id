@@ -12,7 +12,8 @@
 // Who may report: a Home identity (`homeGate`: the auth origin, a fresh Google or email token, the Home key's
 // signature, single use). The wallet is the identity's path in that scope as the chain stores it (its own, or its
 // account root's for an active member; nothing for a pending member or an unread view; session-standing.ts), never a
-// path or user named in the body. Limits: `homeGate`'s per IP and per Home key. Taken whether or not the env's switch
+// path or user named in the body. A passkey whose removal is in force in that scope reports nothing (root.ts
+// `assertSignInKept`, P5-c review). Limits: `homeGate`'s per IP and per Home key. Taken whether or not the env's switch
 // is on. The answer is the same `{reported: true}` whatever happened (a scope or a record can't be probed).
 //
 // SECURITY: nothing here logs the body, an address, a path or a sub.
@@ -23,6 +24,7 @@ import { pathWallet } from '../fingerprints/store.ts';
 import { done, lap, newCtx, reject } from '../handlers.ts';
 import { sessionStanding } from '../session-standing.ts';
 import { homeGate } from './identity.ts';
+import { assertSignInKept } from './root.ts';
 
 export const HOME_FINGERPRINT_WITHDRAW_ENDPOINT = '/v1/home/fingerprint-withdraw';
 
@@ -61,6 +63,12 @@ export async function handleHomeFingerprintWithdraw(request: Request, env: Env, 
   lap(ctx, 'identity');
   const report = parseHomeWithdraw(gate.body);
   if (!report) return reject(ctx, 400, 'bad_request', "Body must be {scopeId, chain: stellar|evm|near, address: the chain's canonical form}");
+  // A passkey whose removal is in force (or that the chain can't clear) withdraws nothing of its former wallet (root.ts).
+  try {
+    await assertSignInKept(env, report.scopeId, gate.identity, now);
+  } catch {
+    return done(ctx, 200, { reported: true });
+  }
   const standing = await sessionStanding(env, report.scopeId, gate.identity.provider, gate.identity.sub, 0);
   if (!standing.confirmed || standing.pending) return done(ctx, 200, { reported: true });
   const wallet = await pathWallet(env, report.scopeId, standing.path);

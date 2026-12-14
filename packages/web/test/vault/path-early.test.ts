@@ -94,9 +94,9 @@ const reads = (b: Browser, method: string, who?: { provider: string; sub: string
     return args.provider === who.provider && args.sub === who.sub;
   }).length;
 
-const until = async (check: () => boolean, what: string): Promise<void> => {
+const until = async (check: () => boolean | Promise<boolean>, what: string): Promise<void> => {
   const deadline = Date.now() + 4000;
-  while (!check()) {
+  while (!(await check())) {
     if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}`);
     await new Promise((r) => setTimeout(r, 5));
   }
@@ -120,6 +120,17 @@ async function keepNotice(b: Browser, run: LoginRun): Promise<unknown> {
   return notice;
 }
 
+/**
+ * D1043: these tests are about a member's sign-in that WAITS for google-match (D980's reads beside it). The first
+ * sign-in here remembers the link's word (`silent`), with which the next one would go ahead instead
+ * (member-ahead.test.ts): the word is forgotten once it has been written, so the next sign-in waits as before.
+ */
+async function forgetWord(t: Tab): Promise<void> {
+  const pins = (t.vault as unknown as { rootPins(): { word(ik: string): Promise<unknown>; setWord(ik: string, w: null): Promise<void> } }).rootPins();
+  await until(async () => (await pins.word(hex(G))) !== null, 'the remembered word');
+  await pins.setWord(hex(G), null);
+}
+
 /** One full member sign-in (no hold): sets the device's pin to E's root. */
 async function pinRoot(b: Browser): Promise<Tab> {
   const t = await tab(b);
@@ -127,6 +138,7 @@ async function pinRoot(b: Browser): Promise<Tab> {
   const reply = await pending;
   expect((reply.result as { addresses: unknown }).addresses).toEqual(addressesOf(pathOf(E)));
   await persisted(t);
+  await forgetWord(t);
   return t;
 }
 
@@ -307,6 +319,7 @@ describe('D980: the path reads start beside google-match', () => {
       const { pending } = await startLogin(t0);
       await pending;
       await persisted(t0);
+      await forgetWord(t0);
     }
     const release = holdMatch(b);
     const { pending } = await startLogin(t0);

@@ -187,7 +187,7 @@ function countingDb(db: D1Database): { db: D1Database; statements: string[]; row
 
 describe('homeCoverage: each row of the coverage table', () => {
   const now = 1_000;
-  const config: ConfigView = { console_audiences: [], shared_clients: [['google', SHARED]], pending_shared_clients: [], exit_clients: [], pending_exit_clients: [], paused: false, links_open: true };
+  const config: ConfigView = { console_audiences: [], shared_clients: [['google', SHARED]], pending_shared_clients: [], exit_clients: [], pending_exit_clients: [], paused: false, links_open: true, retire_delay_ms: null };
   const withExit: ConfigView = { ...config, exit_clients: [['google', EXIT], ['email', HOME_EMAIL_AUDIENCE]] };
   const scope = (clients: [string, string][], allow_shared: boolean): ScopeView => ({ id: 's1', owners: [], clients, pending: [], action_nonce: 0, allow_shared });
   const google1 = (s: ScopeView | null, cfg: ConfigView, held: string[] = [], preferred: string[] = []) => homeCoverage({ provider: 'google', scope: s, config: cfg, heldClients: held, preferredClients: preferred, now });

@@ -1,0 +1,3 @@
+# Verified on 2026-12-11: `feat/demo-signout-while-waiting`
+
+- `apps/demo/README.md`: "usable while the wallet loads" says Sign out stays clickable while an action waits for the wallet (D1025), the other actions waiting their turn; checked against `src/page.ts` (`render`, `whenWallet`, the Sign out handler calling `hana.logout()` only), against the SDK on `next` with D1026 (`logout()` ends the wait and the loading sign-in at once, `login_cancelled` with `data.reason: 'logout'`), the demo unit tests and `apps/e2e/tests/demo-usable-while-loading.spec.ts` in Chromium (signed out within 2 s while `POST /v1/login` is still held) (not merged, not deployed)

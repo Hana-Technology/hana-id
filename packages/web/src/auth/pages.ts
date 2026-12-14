@@ -51,7 +51,7 @@ export const BASE_CSP: readonly string[] = Object.freeze([
 
 const originOf = (url: string): string => new URL(url).origin;
 
-type CspEnv = Pick<HanaEnv, 'apiUrl' | 'rpc' | 'rpcFallback' | 'emailIssuerUrl' | 'filesOrigin'> & Partial<Pick<HanaEnv, 'devEnv' | 'network' | 'evmPreview'>>;
+type CspEnv = Pick<HanaEnv, 'apiUrl' | 'rpc' | 'rpcFallback' | 'emailIssuerUrl' | 'filesOrigin'> & Partial<Pick<HanaEnv, 'devEnv' | 'network' | 'evmPreview' | 'passkey'>>;
 
 /**
  * The EVM transaction preview's providers (D976 phase 2): every origin of `env.evmPreview`, sorted, each once (the
@@ -90,8 +90,9 @@ export function connectSources(env: CspEnv, page: AuthPageName): string[] {
   switch (page) {
     case 'login':
       // The popup checks the vault's message, shows the method chooser and goes to Google or to /login/email; it
-      // fetches nothing (D77).
-      return [];
+      // fetches nothing (D77). With passkeys on (the manifest's `passkey` block, piece 6-2) it relays a passkey's answer
+      // and reads the vault's notices itself (the login relay, as /login/email does): the API, nothing else.
+      return env.passkey ? [originOf(env.apiUrl)] : [];
     case 'email':
       // The email step: the issuer's start, resend and verify (no other origin), and the relay write to the API. An
       // env without an email issuer gets the API only, and the page stops at once.

@@ -83,7 +83,9 @@ export default defineConfig(async () => {
               compatibilityDate: COMPATIBILITY_DATE,
               compatibilityFlags: ['nodejs_compat'],
               d1Databases: { DB: API_DB_ID },
-              bindings: { ENV_NAME: TEST_MANIFEST.name, NEAR_RPC: 'https://rpc.test.invalid', SIGNER_ACCOUNT: TEST_MANIFEST.signer },
+              // PASSKEYS on (D1034): an app naming `passkey` then takes a sign-up backup (`signupBackupOn`); the switch
+              // off is the API's own test (apps/api/test/rpc-issuer.test.ts).
+              bindings: { ENV_NAME: TEST_MANIFEST.name, NEAR_RPC: 'https://rpc.test.invalid', SIGNER_ACCOUNT: TEST_MANIFEST.signer, PASSKEYS: 'on' },
             },
           ],
         },

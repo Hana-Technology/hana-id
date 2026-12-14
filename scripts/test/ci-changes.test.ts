@@ -232,6 +232,7 @@ describe('the Rust tests’ inputs outside contracts/', () => {
       'packages/core/test/vectors/passkey-diff-v1.json',
       'packages/core/test/vectors/passkey-proof-v1.json',
       'packages/core/test/vectors/passkey-removal-v1.json',
+      'packages/core/test/vectors/passkey-signup-backup-v1.json',
       'packages/core/test/vectors/passkey-v1.json',
       'packages/core/test/vectors/wallet-fingerprint-v1.json',
       'packages/core/test/vectors/wycheproof/ecdsa-p256-sha256-der.json',

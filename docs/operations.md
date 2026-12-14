@@ -3223,8 +3223,10 @@ From the deploy that carries D995 on, in **every** environment it reaches, a ret
 email login no longer waits for the email issuer's check (`google-match`, about 2 seconds) before the sign-in goes
 on: when both NEAR providers say that Google account already has its own opened wallet, the window closes and the
 wallet loads about 2 seconds sooner, and the email check runs in the background (`architecture.md` "Sign-in step 4").
-First-time users, people whose sign-in opens a shared wallet, and anyone the two providers don't both confirm wait for
-the check as before. It needs nothing switched on, and it is separate from instant sign-in's switches and from the
+First-time users and anyone the two providers don't both confirm wait for the check as before. People whose sign-in
+opens a shared (linked) wallet waited too until D1043 (decided 2026-12-11; from the deploy that carries it): now
+they go ahead from the second sign-in on a browser, once that browser remembers how the link's notice is worded
+("A linked account" below). It needs nothing switched on, and it is separate from instant sign-in's switches and from the
 early close's.
 
 **The off switch** (`late_match`, the Tech Lead's "Staff switch for 3", D995). ON by default in every environment (no
@@ -3305,7 +3307,12 @@ for both.
 
 | Mark | Meaning | What to do |
 |---|---|---|
-| `why-pin-other-root` | this browser last opened another wallet for this Google account (it signed in here as a member of a linked wallet) | expected for a linked account; test with a Google account that was never linked |
+| `why-pin-other-root` | this browser last opened another wallet for this Google account (it signed in here as a member of a linked wallet) and remembers nothing for that link yet, or NEAR now says the account is no longer a member | expected on a linked account's first sign-in on a browser after the deploy that carries D1043, and when the email check last said the link is not the same person's Google-hosted address; the next sign-in should show `hana-match:ahead-member` |
+| `why-member-word` | the link was made again since this browser remembered it | expected once; the next sign-in goes ahead |
+| `why-member-notice` | the remembered wording does not fit the link as NEAR now describes it | expected once; the next sign-in goes ahead or waits by the email check's answer |
+| `why-member-retiring` | the wallet's first sign-in method is being removed, or was | expected while that lasts |
+| `why-word-unwritten` | the browser's store could not be written (blocked storage, a stuck IndexedDB), or another tab signed in at the same moment | once with two tabs: expected; repeated: check the browser's site-data settings for the vault's origin |
+| `why-member-root`, `why-account-unread`, `why-account-malformed`, `why-account-mismatch`, `why-account-disagree` | the two providers' answers about the linked wallet differ, are missing or are not what the account's own answer says | a provider is stale or wrong: report it if it repeats |
 | `why-pin-unknown` | the browser's store could not be read (blocked storage, a stuck IndexedDB) | check the browser's site-data settings for the vault's origin |
 | `why-not-own` | NEAR says the account is a member of another wallet, or has a link waiting | expected for a linked account |
 | `why-not-opened` | NEAR says the account has no wallet yet | a first sign-in; the next one goes ahead |
@@ -3321,8 +3328,33 @@ With staff's switch off there is no `hana-match:` mark at all.
 two sign-ins, Chrome 158 on macOS, ms). Total 15,514 / 13,403. `verify` 2,423 / 1,032, of which `matchRtt` 1,931 / 582.
 `loginServerWait` (NEAR and the MPC) 5,582 / 5,985. `loading` (the window closed to the wallet ready) 6,217 / 6,072.
 Both sign-ins marked `hana-match:why-pin-other-root`: this browser last opened a linked wallet, so D995's skip did
-not apply, and `why-slow` is ruled out. What to do for linked accounts is not decided. The numbers before it, on
-`9ac745177016`: D1010.
+not apply, and `why-slow` is ruled out. The numbers before it, on
+`9ac745177016`: D1010. **Measured again 2026-12-11** (develop `e907409b`, the same kind of account): every sign-in
+marked `hana-match:why-pin-other-root` again, the email check took 1.1 to 4.5 s, and in several runs the early
+display waited for it (the addresses are let out only once the sign-in reaches its chain step). D1040 noted that
+these numbers meet D1016's bar for looking again; the Tech Lead then decided to build the skip (D1043, next).
+
+**A linked account (D1043; decided 2026-12-11, not deployed).** Measured again on 2026-12-11, a linked account
+waited 1.1 to 4.5 s for the email check on every sign-in. From the deploy that carries D1043, a Google sign-in
+that opens a linked wallet goes ahead like a returning user's when this browser has signed in to that wallet before
+and remembers how the link's notice is worded. To check it on an environment, with a Google account linked to an
+email wallet:
+
+1. Sign in once. Expect `hana-match:why-pin-other-root` and `hana-match:waited` (nothing is remembered yet).
+2. Sign out and sign in again. Expect `hana-match:ahead` and `hana-match:ahead-member`, no new `why-` mark, and
+   `verify` lower by about the email check's time (`matchRtt` of step 1) less one NEAR round trip.
+3. If step 2 still waits, read its `why-` mark in the table above. A link made automatically for an address Google
+   does not host (the email check says so) always waits: that is by design.
+
+For an automatic link the pattern is one sign-in ahead, confirmed by its own email check in the background: if
+that check does not answer (the issuer slow or down, the page closed first), the next sign-in waits once more
+(`why-pin-other-root`) and the one after goes ahead again. That is by design, not a fault.
+
+`hana-match:disagreed` after `hana-match:ahead-member` means the email check no longer calls the link "the same
+person's Google-hosted address" (the Google account's address changed): that one sign-in showed no linked-wallet
+notice, the browser has forgotten the link's wording, and the next sign-in waits and shows the notice. Expected and
+accepted (D1043); report it only if it repeats for the same account. The off switch is the same one
+(`late-match:off`): it turns this off with the rest.
 
 **The alert: `late_match_disagrees`** (the Tech Lead's answer to question 2). When a background check answers "join
 this Google account to an email wallet" (`case_a`), the email issuer writes one warn-level line:
@@ -3456,6 +3488,20 @@ the environment is switched on (with the demo's app switched on too):
    `sub`). Note `budgets` and its four parts (`audience`, `identityBudget`, `appBudget`, `sessionCount`; "Logs and
    latency" below says what each is) and `path`. Before the 2026-12-09 change (D982's dated line) one lookup had
    `budgets` 1244 ms of 1867 ms; the parts say whether what is left is the chain reads or the identity's limiter object.
+   Since D1040 `audience` has four parts of its own (`audClient`, `audConfig`, `audScope`, `audIssuer`: one per
+   contract view): note them too. **Measured 2026-12-11** (develop `e907409b`, three lookups, a linked account
+   signing in through the shared Google client, ms): `latencyMs` 4307 / 1834 / 2104; `audience` 3379 / 808 / 968;
+   `identityBudget` 140 / 238 / 238; `budgets` 3597 / 1122 / 1311; `standing` 277 / 260 / 278; `pathBudget` 248 / 261
+   / 256; `path` 525 / 521 / 534. In the browser the lookup's round trip was 1.8 to 4.6 s and the addresses showed 2.3
+   to 6.7 s after the token (about 2.7 s typically). D1040 says what each part was and what is built for it: expect
+   `audience` about one view round trip (about 0.3 s) lower for a shared-client sign-in after the next deploy, with
+   `audScope` about equal to `audConfig` instead of following it, and `budgets` lower again by about the smaller of
+   `audience` and `identityBudget` (the two now run side by side for a shared client; the next deploy writes the
+   `SHARED_GOOGLE_CLIENTS` var this needs, no step by hand). `/v1/login`'s request line has the same four parts.
+   **When the chain's list of shared Google clients changes** (the council adds or removes one), change
+   `sharedGoogleClientIds` in the env's manifest to match and deploy the API again: the var is written from the
+   manifest at deploy, never read from the chain. Until then nothing is admitted or refused differently (the chain
+   still decides); only the side-by-side order above follows the old list.
 
 ### Instant sign-in steps 2 and 3: removed by quiet sign-in piece 3 (D992, D997; D1009)
 
@@ -3612,7 +3658,7 @@ rows within 7 days) stay, so that the API from before D1014 still runs as this o
 row changes.
 
 **Order: the migration, then the API deploy.** The API's `deploy` refuses while 0047 is pending (the pin names the
-latest migration, `--require-migrations DB:0047_empty_revoked_shares.sql` since D1014, 0046 before it);
+latest migration, `--require-migrations DB:0048_passkey_login_method.sql` since P5-a, 0047 since D1014, 0046 before it);
 `pnpm deploy:prepare <env>` lists it and `pnpm deploy:migrate <env>` applies it (a person; no `--remote` command
 from an agent), then `pnpm deploy:env <env>`. Between the two, the API still running behaves as the new one: its
 lookup of a share with no row finds the table empty and answers `404 unknown_share`, its hourly cron's delete
@@ -4511,7 +4557,7 @@ API of this build requires it; passkey sign-in itself stays off (`PASSKEYS` is s
   again.
 - **Order**: apply 0036 **before the deploy**, by hand. `pnpm deploy:env` does **not** apply it: it never applies a
   migration, and its pre-flight stops while one is pending; the API's own `deploy` requires it too: the check takes
-  one name, the latest migration (`--require-migrations DB:0047_empty_revoked_shares.sql` since D1014's retired record; 0046 since D1008's longer session limit; 0045 since D995's staff switch; 0044 since D996's record of revoked shares, 0043 since D990's, 0042 since D986's record-age rule, 0041 since D982's alerts piece, 0040 before it, 0039 since D972), and refuses while that
+  one name, the latest migration (`--require-migrations DB:0048_passkey_login_method.sql` since passkey-spec.md piece 6's P5-a; 0047 since D1014's retired record; 0046 since D1008's longer session limit; 0045 since D995's staff switch; 0044 since D996's record of revoked shares, 0043 since D990's, 0042 since D986's record-age rule, 0041 since D982's alerts piece, 0040 before it, 0039 since D972), and refuses while that
   one or any before it, so 0036, is pending. Nothing in 0036 itself depends on the order for correctness (an API
   works with either set of limits); it is 0038 that the API of this build can't run without (the section after
   next).
@@ -4625,7 +4671,7 @@ monitoring view shows and its feed emails with the others; what to do is the pla
   their addresses more often than they move a wallet.
 - The API of this build **needs 0037 before it deploys**, or a report's write is refused and answered 503 (the page
   carries on, but staff hear nothing). The `deploy` script requires it (`--require-migrations
-  DB:0047_empty_revoked_shares.sql` since D1014's retired record (0046 since D1008's longer session limit, 0045 since D995's staff switch, 0044 since D996's record of revoked shares, 0043 since D990's, 0042 since D986's record-age rule, 0041 since D982's alerts piece, 0040 before it, 0039 since D972), the latest, which refuses while 0037 is pending). The auth pages (`deploy:pages`) send the report; the admin Worker of this build
+  DB:0048_passkey_login_method.sql` since P5-a (0047 since D1014's retired record, 0046 since D1008's longer session limit, 0045 since D995's staff switch, 0044 since D996's record of revoked shares, 0043 since D990's, 0042 since D986's record-age rule, 0041 since D982's alerts piece, 0040 before it, 0039 since D972), the latest, which refuses while 0037 is pending). The auth pages (`deploy:pages`) send the report; the admin Worker of this build
   names the kind and links its playbook (an older one shows the kind's own words).
 
 **Deploy steps:** the combined steps in "Longer stay-unlocked limits" above (0036, 0037, 0038 and 0039 in one
@@ -4656,7 +4702,7 @@ the tab's own memory, with no database involved.
   Allow already runs. A status read, a share check, an auto-approved request and a quiet tab's wake write neither.
 - **The API of this build needs 0038 before it deploys**: every sign-in, unlock, touch and Allow names the new
   columns, so without them those calls fail (sign-ins with a saved session answer 5xx). Its `deploy` requires it
-  (`--require-migrations` names the latest migration, `DB:0047_empty_revoked_shares.sql` since D1014, and so 0046, 0045, 0044 and 0038). `ledger-check` reads no column of `vault_shares`.
+  (`--require-migrations` names the latest migration, `DB:0048_passkey_login_method.sql` since P5-a, and so 0047, 0046, 0045, 0044 and 0038). `ledger-check` reads no column of `vault_shares`.
 - **Who can read the times**: staff with access to the API's D1, and the account's owner (the later of the two, in
   Passport Home). No partner endpoint returns them. They go when the share's row goes (the hourly prune a day after
   its end, D178).
@@ -4690,8 +4736,9 @@ Rollback:
 The API can check a passkey proof at `POST /v1/login` before it relays it, with limits on first-time passkeys, an alarm
 when the contract refuses a proof the API accepted, and a stop (docs/api.md "`POST /v1/login`", docs/security.md
 "Passkey proofs at the API", docs/passkey-spec.md "Abuse"). **It is switched off in every env:** the Worker's
-`PASSKEYS` var must be `"on"`, and nothing writes it (`gen-wrangler` never does; a test holds it to that). The contract
-that checks passkeys and the pages that make them are not built. **Applied on sandbox-dev on 2026-12-08** (with 0036
+`PASSKEYS` var must be `"on"`, and only the manifest's `passkey` block makes `gen-wrangler` write it (passkey-spec.md
+piece 6, P5-a; `envs/README.md`); no manifest has one, and a test holds sandbox-dev's to that. No env's contract checks
+passkeys yet (layout v7) and the pages that make them are not built. **Applied on sandbox-dev on 2026-12-08** (with 0036
 to 0039, "What sandbox-dev runs"): the tables and kinds are there, unused while the switch is off.
 
 - `apps/api/migrations/0039_passkey_limits.sql` creates `passkey_seen` (which passkeys have signed in to an app, as a
@@ -4702,9 +4749,27 @@ to 0039, "What sandbox-dev runs"): the tables and kinds are there, unused while 
   0039 after" (0027 before, from an env that has neither).
 - The API of this build **requires 0039 before it deploys** (`--require-migrations DB:0039_passkey_limits.sql`), though
   with the switch off it reads and writes none of the new tables.
-- **Do not turn `PASSKEYS` on by hand** (`--var`, the dashboard). It waits for the contract's passkey change, the
-  manifest's own switch, two reliable RPC providers, and a deployed check of the Workers free plan's CPU limit
-  (docs/passkey-spec.md "Before the switch goes on").
+- **Do not turn `PASSKEYS` on by hand** (`--var`, the dashboard), and do not add the manifest's `passkey` block yet. It
+  waits for the contract's passkey change (layout v7 with the env's `(rp_id, origin)` pair in force), two reliable RPC
+  providers, and a deployed check of the Workers free plan's CPU limit (docs/passkey-spec.md "Before the switch goes
+  on"). The block is `"passkey": { "rpId": "<the auth origin's host>" }` (testnet only, and refused without
+  `rpcFallback`: the vault checks every passkey on two NEAR providers); it also gives the pages' build
+  `HanaEnv.passkey`, which turns on the vault's passkey sign-in for pages on SDK 0.8.0 or later (piece 6-1; the
+  sign-in window offers none until piece 6-2).
+
+**`passkey` as an app's sign-in method (hot-DB migration 0048, passkey-spec.md piece 6, P5-a).**
+`apps/api/migrations/0048_passkey_login_method.sql` lets `apps.login_methods` also hold `'google,passkey'` and
+`'google,email,passkey'`. It changes no value: the column is replaced (added with the new CHECK, copied, checked,
+the old one dropped and the new renamed, as 0046 did), so no row of any table changes and `login_methods` becomes
+`apps`' last column. `GET /v1/app` lists `passkey` only with `PASSKEYS` on, the app's row naming it and the scope's
+`passkey:<scope_id>` client in force, and `POST /v1/login` takes a passkey proof only for an app whose row names it
+(`403 login_method_disabled` otherwise); nothing writes `passkey` into a row yet (the console's and admin CLI's switch
+is piece 7), and a partner's settings change keeps one that is there. **Deploy:** the API of this build requires 0048
+(`--require-migrations DB:0048_passkey_login_method.sql`); `pnpm deploy:prepare <env>` lists it, a person applies it
+with `pnpm deploy:migrate <env>` (a Time Travel bookmark first), then `pnpm deploy:env <env>`. Either API runs on
+either schema: the older one never writes `passkey` and ignores the name when it reads one. **When the switch goes
+on** (not before piece 6): deploy the vault that takes `passkey` in an app's config before an API with `PASSKEYS` on
+serves a row naming it; an older vault refuses that app's whole config.
 
 **Deploy steps:** the combined steps in "Longer stay-unlocked limits" above (0036, 0037, 0038 and 0039 in one
 `migrations apply`, with 0039's checks before and after it; the Tech Lead, 2026-12-07). 0039 is not applied by itself.
@@ -10219,8 +10284,11 @@ passkeys alone, without an upgrade: `set_passkey_origins` with an empty list (im
 `passkey-spec.md` "Before the switch goes on". When it is time, the order on chain is: the passkey addresses
 (`admin <env> passkey:origins --add …`, "Passkey addresses" below: the council; each new address waits
 `governance_delay_ms`), then `set_exit_clients` with `["passkey","hana-home"]`
-added (waits the same), then each app's owner adds the client `passkey:<scope_id>` (waits `change_delay_ms`), and
-only then the API's `PASSKEYS` switch.
+added (waits the same; Passport Home's passkey sign-in and derive refuse every passkey until it is in force, and stop
+within 60 s of its removal: P5-c, D1032), then each app's owner adds the client `passkey:<scope_id>` (waits `change_delay_ms`), and
+only then the API's `PASSKEYS` switch (the manifest's `passkey` block, P5-a), and for each app `passkey` in its
+`login_methods` (piece 7's switch), which `GET /v1/app` lists only once all of these are in force; until an app's row
+names `passkey`, `POST /v1/login` refuses its passkey proofs.
 
 **TO CHECK ON THE LIVE PROVIDERS, once, before `PASSKEYS` goes on in an env (not yet done anywhere).** The API
 settles a passkey address refusal against the block the failed receipt ran in, read from the `tx` answer's
@@ -10427,6 +10495,66 @@ removals and backups).
 passkey addresses, the passkey client and `PASSKEYS` (the end of the v6 section), and for users the removal's API
 and pages, which are not built.
 
+## Removing a passkey: the API's part
+
+D1021; `api.md` "Removing a passkey", `security.md` "Removing a passkey at the API and the email issuer". **Built,
+not deployed, and unreachable after a deploy:** the routes need `PASSKEYS` on (only a manifest's `passkey` block sets it; none has one) and a
+contract of layout v7 (sandbox-dev runs v5). Testnet only.
+
+**What a deploy of this build changes on an env below v7 (sandbox-dev):**
+
+1. **The session pool's relayer keys are replaced.** `retire_root` and `cancel_retire_root` are in the session
+   pool's method list, and a key's methods can't be edited. `pnpm deploy:prepare <env>` shows, under the session
+   pool, each key "has methods …; expected …, retire_root, cancel_retire_root: replaced", and the key step swaps them
+   in one transaction (no gap), as when `record_wallet_fingerprints` was added. A key may name a method the contract
+   does not have yet: nothing can call it. `admin <env> instant-signin:check` and `contract:prepare` compare against
+   the same list.
+2. **The email issuer's migration 0006** (`apps/email-issuer/migrations/0006_removal_notices.sql`): two new tables,
+   `email_identity_keys` and `removal_notices`. Additive only; nothing existing is changed or dropped. Safe in either
+   order: the old issuer never names the tables; the new issuer over the old schema only fails to record an identity
+   key (a warning line `identity_key_write_failed`, never a failed sign-in). Apply it with the issuer's deploy as
+   every issuer migration (`deploy:migrate <env>` lists it).
+3. **No API (hot-DB) migration. One usage-ledger migration, `0013_home_link_retires.sql`** (D1042, Passport Home's
+   "Remove this passkey"; merged with that route, **not applied anywhere**). It only widens the ledger's endpoint list
+   and its no-app rule with `home_link_retire`; no row changes. Apply it before the API that has the route, as 0012:
+   `deploy:env`'s pre-flight (`migrations-ledger`) lists it and stops while it is pending;
+   `corepack pnpm --filter @hana-id/scripts usage-migrate <env>` must list `0013_home_link_retires.sql` (after any
+   earlier file still pending), then the same with `--yes`. Until it is applied the ledger refuses a
+   `home_link_retire` event (`usage_write_rejected`) and the daily nonce check raises `nonce_unexplained` for it; no
+   such event can be written while removals are off (the route is 404). Going back: the older API first; the schema
+   stays (it accepts everything the older one did). As 0012's known gap: a direct API deploy does not check the
+   usage ledger.
+4. Nothing else: no new var, no new secret, no new binding in a generated config.
+
+**To switch removals on in an env (by hand, until the manifest has a passkey switch; not done anywhere):**
+
+1. The contract is layout v7 ("Upgrading the signer to v7" above) and the session keys carry the two methods (1).
+2. The issuer is deployed with migration 0006.
+3. Generate the API's config with the binding and deploy the API: `corepack pnpm --filter @hana-id/api gen <env>
+   --issuer-binding`. The issuer Worker must already exist (Cloudflare refuses a binding to a Worker that does not).
+   In a brand-new env that means: deploy the API without the flag, deploy the issuer, then deploy the API again with
+   it. A later plain `gen <env>` writes a config without the binding, and the notices then stop (an error line
+   `removal_notice_asked` with `no_issuer_binding` on every request): keep the flag on every `gen` of that env.
+4. `PASSKEYS` on, as for passkey sign-in ("Passkey brakes").
+
+**A notice is tried once.** A failed send, an empty budget or a request not final on both providers within about
+4.5 s is only the log line below: nothing sends it later (`mainnet-readiness.md` 4.31). On testnet, staff who see
+the line can tell the user themselves; there is no command that re-sends it.
+
+**Watching it.** API Worker logs: `removal_notice_asked` (`ok`, or `no_issuer_binding`, `issuer_<status>`,
+`issuer_unreachable`: the removal went through, the notice was not asked for) , `passkey_removals_high` (one app
+past 20 requests an hour or 100 a day) and `passkey_removal_cancels_high` (one wallet past 20 cancels an hour:
+someone is fighting over it, or the API accepts what the contract refuses; it refuses nothing, D1022). Issuer logs: `removal_notice` with `count` (mails sent) and, when any was not
+sent, `code` (`unknown_address`, `budget`, `send_failed`, `suppressed`, `duplicate`; `chain` when the two providers
+could not be read or did not agree).
+
+**Support.** `corepack pnpm --filter @hana-id/scripts run admin <env> passkey:removal:show --scope <scope id> --key
+<the passkey's key id>` prints what both NEAR providers say of a passkey's removal. Read only. The key id is the 64
+hex characters in the wallet's path. Playbook: `passkey-removal-disputed`.
+
+**Erasing a person** (`uid:erase`) also deletes their rows of `email_identity_keys` for the scope, where the table
+exists. `removal_notices` holds identity keys only (public on chain) and is left.
+
 ## Restoring a D1 database (Time Travel)
 
 Both D1 databases, the API's `DB` (`cloudflare.d1Name`) and the watchdog's (`watchdog.cloudflare.d1Name`, on the
@@ -10571,7 +10699,7 @@ Worker's metrics. Check once after a deploy that no relay URL appears in the Wor
 | `keysWarm` above 0 (D1006) | this request fetched Google's keys (a cold isolate or an expired set), begun beside the gate: compare `tokenCheck`, which before held the whole fetch and now holds what was left of it after `app` and `limits`. Saved: about min(`keysWarm`, `app` + `limits`) |
 | `relayPersist` | a new 100-nonce reservation (~3–30 ms) |
 | `relayOutcome` | the chain: execution, and on derive the MPC (~4.5 s) |
-| `/v1/wallets/lookup` `budgets` large | look at its parts: `audience` (the audience and chain-gate chain reads: cold when this Worker instance hasn't read them in 60 s; since 2026-12-09 `get_config` and `get_issuer` start beside the token check, so `audience` counts only what is left of them after `checks`, plus `scope_for_client`), `identityBudget` (the identity's own limiter object, used about once per sign-in, so often asleep or new), `appBudget` (the app's limiter object), `sessionCount` (D1). Since 2026-12-09 the last two always overlap; the first two overlap only when the token is for the app's own Google web client (`google_web_client_id`) or the instance had `scope_for_client` cached, else they add up. So `budgets` ≈ `audience` + `identityBudget` + the larger of the last two, or the larger of the first two when they overlapped (before: all four added up, 1244 ms measured on sandbox-dev that day). `path` is one `get_identity` read (`standing`; a member adds `pathBudget`, its account root's budget object). Inside `checks`: `switch` (the env's switch, a D1 read at every lookup) and `tokenCheck`. `rowsRead` (the wallet's rows, D1) starts beside `standing` since 2026-12-09, so `rows` is then only `record` (the lookup's record, one D1 statement) unless the rows were read again (a member, a failed read, a chain read slower than 1 s), and `path` ≈ the larger of `standing` and `rowsRead` |
+| `/v1/wallets/lookup` `budgets` large | look at its parts: `audience` (the audience and chain-gate chain reads: cold when this Worker instance hasn't read them in 60 s, and for a sign-in through a shared client in 10 s, which is every sign-in of a lone tester (D1040); its own parts `audClient`, `audConfig`, `audScope`, `audIssuer` say which view was slow: the largest is about `audience`, since D1040 starts `get_scope` beside the others for an app with no web client of its own; two of them adding up to `audience` means a read waited for another; since 2026-12-09 `get_config` and `get_issuer` start beside the token check, so `audience` counts only what is left of them after `checks`, plus `scope_for_client`), `identityBudget` (the identity's own limiter object, used about once per sign-in, so often asleep or new), `appBudget` (the app's limiter object), `sessionCount` (D1). Since 2026-12-09 the last two always overlap; the first two overlap only when the token is for the app's own Google web client (`google_web_client_id`), for one of Journear's shared clients the env's config lists (`SHARED_GOOGLE_CLIENTS`, written from the manifest's `sharedGoogleClientIds` at deploy; D1040), or the instance had `scope_for_client` cached, else they add up. So `budgets` ≈ `audience` + `identityBudget` + the larger of the last two, or the larger of the first two when they overlapped (before: all four added up, 1244 ms measured on sandbox-dev that day). `path` is one `get_identity` read (`standing`; a member adds `pathBudget`, its account root's budget object). Inside `checks`: `switch` (the env's switch, a D1 read at every lookup) and `tokenCheck`. `rowsRead` (the wallet's rows, D1) starts beside `standing` since 2026-12-09, so `rows` is then only `record` (the lookup's record, one D1 statement) unless the rows were read again (a member, a failed read, a chain read slower than 1 s), and `path` ≈ the larger of `standing` and `rowsRead` |
 | `session` large on `/v1/vault/shares` | the RPC node behind `/v1/login`'s optimistic answer: `get_session` re-read every 300 ms (up to 2 s) |
 | `settings`, `insert`, `share`, `advance` large | D1 round trips (each is one or two queries) |
 | `vault_page` `latencyMs` | the vault page's D1 reads that every page load waits for: the app's row, then its origins and settings side by side (since 2026-12-09; two round trips, three before) |
@@ -10669,7 +10797,7 @@ That holds only while no page of the popup's trip *enforces* Cross-Origin-Opener
 popup to another browsing context group, and the handle then reads `closed: true` while the window is still open.
 Google sends COOP report-only on its authorization endpoint, identifier page and account chooser, and enforces
 `same-origin` only on its OAuth error page (2026-11-05). Google can change that without notice, so before each
-release (a pages deploy, an SDK release, `develop` into `main`) run the canary against the env being released (D386;
+release (a pages deploy, an SDK release) run the canary against the env being released (D386;
 it replaced D347's `curl -sI`). It is a manual check on purpose: no workflow runs it (Actions minutes, D383).
 
 ```sh
@@ -10734,7 +10862,8 @@ dependencies first (`corepack pnpm --filter @hana-id/react... run build:lib`): i
 **The check.** `corepack pnpm run pack:check` (also the CI job `packages`) packs the four into a temp dir, checks
 each tarball (only dist JS / `.d.ts` / maps plus `package.json` and `README.md`; no tests, fixtures, sources,
 `.secrets`, env files, raw `envs/*.json` or page bundles; relative, inlined map sources; no local absolute path in any
-file; packed `exports`, version and `@hana-id/*` ranges), installs them with plain npm into a fresh project in the
+file; no internal reference in a `.d.ts` comment: a decision number of 2 to 4 digits, a repo doc or path, a batch;
+packed `exports`, version and `@hana-id/*` ranges), installs them with plain npm into a fresh project in the
 system temp dir with the peer versions this repo tests, type-checks `scripts/pack-smoke/` there (NodeNext and Bundler
 resolution, `skipLibCheck` off) together with the partner guide's samples, one module per part (`GUIDE_PARTS` in
 `scripts/lib/pack-check.ts`, D778, D870): `guide-login.ts` (section 4, "When sign-in doesn't finish"),
@@ -10763,15 +10892,17 @@ SHA256SUMS)`; the partner checks them with `shasum -a 256 -c SHA256SUMS`) and th
 
 0. Run the COOP canary ([Before each release](#before-each-release-the-coop-canary)) against each env whose pages
    the release ships: it must exit 0.
-1. On a branch from `develop`: `corepack pnpm --filter @hana-id/scripts sdk-version <x.y.z>` (one version for all
+1. On a branch from `next`: `corepack pnpm --filter @hana-id/scripts sdk-version <x.y.z>` (one version for all
    four: each `package.json` and `VERSION` constant; D72). **Check the SDK minimums against what this version really
    carries**: `APPROVAL_WAIT_SDK_MIN` (`packages/core/src/protocol.ts`) is `0.6.0`, the draft that had
    quiet sign-in pieces 1 and 2 (D1009) and was never cut as a release; 0.7.0, the first release with them, is above it
    and above `QUIET_SIGNIN_SDK_MIN` (`0.7.0`, the quiet card), checked at that release (D1018). If a release is ever cut from a commit without piece 2, raise the constant to
    the first version that has it, in the same release (an SDK below it is sent no `approvalWaiting`; one at or above
-   it that lacks the wait only drops an event it doesn't know, so a wrong value is harmless but untidy). Say what changed for partners in the PR. Merge to
-   `develop`, then `develop` into `main`.
-2. Tag the release commit on `main` as `sdk-v<x.y.z>` and push the tag.
+   it that lacks the wait only drops an event it doesn't know, so a wrong value is harmless but untidy). Say what changed for partners in the PR. Merge it
+   into `next`, and `next` into `develop` (D1024: there is no `main` branch yet; creating it is revisited before the
+   first release to an outside partner or before mainnet).
+2. Tag the `develop` commit that was deployed to sandbox-dev and passed the canary as `sdk-v<x.y.z>` and push the
+   tag (D1024; 0.7.0 is `e907409b58e0`, the deploy tagged `sandbox-dev-2026-12-11`).
 3. Tarballs: as above, from the tag. Publishing (once enabled): Actions → "Publish SDK packages" → run on `main`
    with the version, a dist-tag (`next` until a release should be the default install) and **dry run** first; check
    the listing, then run again without dry run.
@@ -10805,7 +10936,8 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
 ## CI and git
 
 - Branches: feature branch → PR into `develop` (an org ruleset needs one approving review; the user merges);
-  `main` = releases; `next` holds the work while `develop` is frozen (the judging freeze). Remote
+  there is no `main` branch yet: an SDK release is the `sdk-v<x.y.z>` tag on the deployed `develop` commit (D1024);
+  `next` holds the work while `develop` is frozen (the judging freeze). Remote
   `Hana-Technology/hana-id` (public since 2026-11-13).
 - CI (`.github/workflows/ci.yml`, on every PR, on pushes to `develop`, `next` and `main` (after a merge), and by
   hand): gitleaks over the full history and the rule self-test; dependency advisories; `cargo test --locked` + `cargo
@@ -10833,9 +10965,16 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
   `contracts/hana-signer`, `contracts/mock-mpc`, `contracts/integration-tests` and, since 2026-12-09,
   `contracts/webauthn-probe` (nothing else moves; the probe's lockfile must stay a subset of hana-signer's), rebuild
   hana-signer and record its new code hash where `2Vv9ihza…` is recorded (`contract-interface.md`, D969), take
-  those lockfiles (four with the probe's) out of all three entries and renew the guestbook's and the stamps' to 2026-12-31 (their lockfiles
-  are pinned by the reviewed-contract records and stay as they are). `2Vv9ihza…` has run on sandbox-dev since
+  those lockfiles (four with the probe's) out of all three entries and renew the guestbook's and the stamps' to 2027-03-31 (their lockfiles
+  are pinned by the reviewed-contract records and stay as they are; 2026-12-31 before the review below). `2Vv9ihza…` has run on sandbox-dev since
   2026-12-08, so the new build reaches sandbox-dev only by a later governed upgrade of its own.
+  **Reviewed 2026-12-11** (the entries due 2026-12-31, branch `chore/advisory-triage-2026-12`): the sandbox tests'
+  lockfile moved to zstd 0.13.4 and zstd-safe 7.4.0 (RUSTSEC-2026-0391, -0403, -0398 gone; nothing else there moved)
+  and mock-mpc's to time 0.3.47 with time-core 0.1.8, time-macros 0.2.27 and num-conv 0.2.2 (RUSTSEC-2026-0009 now
+  the guestbook's and the stamps' only). The rest have no fix in
+  reach and were renewed with fresh reasons: RUSTSEC-2026-0382 (rustls-webpki) to 2027-02-28, the others to
+  2027-03-31. The rustls and rustls-webpki fixes need the sandbox tests on near-workspaces 0.24 (near-crypto 0.38,
+  near-sandbox 0.4, Rust 1.95), a test-harness move of its own. No new advisory: 33 read, 33 triaged.
 - **CI: ready, switched on by the Tech Lead** (D857, amending D387). The workflow was disabled in GitHub on 2026-11-05
   to save billed minutes while the repository was private (D387). The repository is public now, and `ci.yml` is set
   up to cost nothing; until the Tech Lead enables it, it stays `disabled_manually` and runs nothing, and `pnpm verify`
@@ -10964,26 +11103,17 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
       --no-lock` or `HANA_VERIFY_NO_LOCK=1 corepack pnpm verify`. The run says `verify: running without the verify
       lock (…)` and doesn't wait, and the runs that take the lock don't wait for it either (it holds nothing). Not for
       agents: the queue is what keeps the machine's load down.
-    - **A first run in a fresh worktree can hold everyone up.** When Rust is affected (a change to the verify files
-      counts), the sandbox build's first run in a new worktree downloads the near-sandbox binary (about 71 MB) in
-      near-workspaces' build script, and on a slow link it sits at `Compiling near-jsonrpc-client` for many minutes,
-      or for ever, **while holding the lock** (2026-12-07: 39 minutes, with a second run waiting behind it). Everyone
-      else waits until it ends, is stopped, or reaches the 45-minute stale limit. Avoid it: in a fresh worktree, always
-      run verify with `NEAR_SANDBOX_BIN_PATH` set to a binary another checkout already has, checked first (the
-      sandbox e2e bullet below says why, and the release and checksum to expect):
-
-      ```sh
-      SANDBOX_BIN="$(git worktree list --porcelain | sed -n 's/^worktree //p' | while read -r w; do
-        find "$w/contracts/integration-tests/target/debug/build" -path '*/out/.near/near-sandbox-*/near-sandbox' -type f 2>/dev/null
-      done | head -1)"
-      "$SANDBOX_BIN" --version       # neard (release 2.13.4) (build 2.13.4) … (protocol 86) …
-      shasum -a 256 "$SANDBOX_BIN"   # 292cbc73a7a02dab7e7c6c27118ebd0e9903c90aa0d9dd3496d6f9d715697eec (macOS arm64)
-      NEAR_SANDBOX_BIN_PATH="$SANDBOX_BIN" HANA_E2E_PORT_BASE=<base> corepack pnpm verify --base origin/next
-      ```
-
-      Then keep setting it the same way in that worktree (near-workspaces' build script reruns when it changes). A
-      run already stuck there: stop it (`kill <pid>` of its `node scripts/verify.mjs`: it stops its steps and
-      releases the lock) and start it again as above.
+    - **A fresh worktree never downloads the sandbox binary** (since 2026-12-11, RUSTSEC-2026-0382). Before, the
+      sandbox build's first run in a new worktree downloaded the near-sandbox binary (about 71 MB) in near-workspaces'
+      build script, unchecked, and on a slow link sat at `Compiling near-jsonrpc-client` for many minutes, or for
+      ever, **while holding the lock** (2026-12-07: 39 minutes, with a second run waiting behind it). Now, when a
+      sandbox lane is to run, verify first picks a binary whose SHA-256 is pinned in `NEAR_SANDBOX`
+      (`scripts/verify.mjs`; darwin-arm64 `292cbc73…`, release 2.13.4): `NEAR_SANDBOX_BIN_PATH` if set (refused if its
+      hash differs), else the first copy with that hash in this clone's checkouts (`git worktree list`), and sets
+      `NEAR_SANDBOX_BIN_PATH` to it for every step (`verify: near-sandbox: <path> (…)`). With none it stops before
+      running anything (`Nothing was run.`) and prints the commands to fetch the archive from NEAR's S3 bucket and
+      check it. Runs that already set `NEAR_SANDBOX_BIN_PATH` to a checked copy work as before. Another platform has
+      no pinned hash and is refused until one is added.
     - **Clearing a stuck lock by hand** (rarely needed: a dead holder is taken over by the next run by itself). Look at
       the holder first, then remove the lock only if that process is not a verify run that should finish:
 
@@ -11247,30 +11377,27 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
     10 GB in all. A sandbox test that takes minutes holds its lane up: split it (the `access_keys_*` tests were one
     9-minute test). Set `NEAR_SANDBOX_BIN_PATH` the same way every time in a checkout: near-workspaces' build script
     reruns (and downloads again) when it changes.
-  - In a fresh worktree the sandbox lane's first build downloads the near-sandbox binary (about 71 MB, from NEAR's S3
-    bucket) in near-workspaces' build script, which sets a 30 s limit on connecting and on the first response but none
-    on the transfer: on a slow link the lane sits at `Compiling near-jsonrpc-client` (2026-11-23: 16 of the 71 MB in 21
-    minutes, the rate falling from 25 to 4 KB/s), and a stalled one never ends; a failed download fails the lane with `Could not install sandbox`, and
-    verify then prints a one-line hint. Reuse the binary another checkout of this clone already downloaded instead, as
-    CI does with its checksum-pinned copy (`.github/workflows/ci.yml`, D453): `NEAR_SANDBOX_BIN_PATH` is read by
-    near-workspaces' build script (nothing is downloaded), by near-sandbox when a test starts a node, and by
-    `apps/api/test-sandbox/sandbox.ts`, and verify passes the environment to every step. Find one, check its version,
-    then run with it:
+  - verify never lets near-workspaces download the near-sandbox binary (the bullet "A fresh worktree never downloads
+    the sandbox binary" above; `sandboxBinary` in `scripts/verify.mjs`): that download (about 71 MB, from NEAR's S3
+    bucket, in near-workspaces' build script) is unchecked, goes through rustls-webpki 0.103.13 (RUSTSEC-2026-0382),
+    and on a slow link can stall for ever (2026-11-23: 16 of the 71 MB in 21 minutes). `NEAR_SANDBOX_BIN_PATH` is read
+    by near-workspaces' build script (nothing is downloaded), by near-sandbox when a test starts a node, and by
+    `apps/api/test-sandbox/sandbox.ts`; verify sets it to the checked binary and passes the environment to every step,
+    as CI does with its checksum-pinned copy (`.github/workflows/ci.yml`, D453). A bare `cargo test` in
+    `contracts/integration-tests` without it still downloads. To fetch a copy by hand (the refusal prints the same):
 
     ```sh
-    git worktree list --porcelain | sed -n 's/^worktree //p' | while read -r w; do
-      find "$w/contracts/integration-tests/target/debug/build" -path '*/out/.near/near-sandbox-*/near-sandbox' -type f 2>/dev/null
-    done
-    <path> --version   # neard (release 2.13.4) (build 2.13.4) … (protocol 86) …
-    NEAR_SANDBOX_BIN_PATH=<path> corepack pnpm verify --full
+    curl -sSfL https://s3-us-west-1.amazonaws.com/build.nearprotocol.com/nearcore/Darwin-arm64/2.13.4/near-sandbox.tar.gz | tar -xzf - -C <dir>
+    shasum -a 256 <dir>/Darwin-arm64/near-sandbox   # 292cbc73a7a02dab7e7c6c27118ebd0e9903c90aa0d9dd3496d6f9d715697eec
+    NEAR_SANDBOX_BIN_PATH=<dir>/Darwin-arm64/near-sandbox corepack pnpm verify --full
     ```
 
     The release must be the one the locked near-sandbox crate names (`DEFAULT_NEAR_SANDBOX_VERSION`: 2.13.4 for crate
     0.3.16, the pair `ci.yml` pins and `scripts/test/release-supply-chain.test.ts` ties to `Cargo.lock`); another
     release runs the tests on another protocol. On macOS arm64 the 2.13.4 binary's SHA-256 is
     `292cbc73a7a02dab7e7c6c27118ebd0e9903c90aa0d9dd3496d6f9d715697eec` (`shasum -a 256 <path>`; all 20 checkouts' copies
-    on the dev Mac, 2026-11-23; CI's pin is for the Linux archive). An interrupted download leaves only `near-sandbox.tmp` and `near-sandbox.lock` beside where the
-    binary goes; the next run downloads again.
+    on the dev Mac, 2026-11-23; CI's pin is for the Linux archive; `NEAR_SANDBOX` in `scripts/verify.mjs` pins it,
+    and `release-supply-chain.test.ts` ties its release and crate to `ci.yml` and `Cargo.lock`).
   - Needs, for the tiers that use them: gitleaks (every tier), cargo-near 0.22.0 and Rust 1.95.0 (hana-signer, webauthn-probe) and
     1.85.1 (the demo contracts, mock-mpc, the older hana-signer commits the upgrade tests build), each with
     `wasm32-unknown-unknown` (the contract and sandbox e2e), Foundry 1.5.1 (`forge`, the EVM delegate; optional:

@@ -390,6 +390,25 @@ describe('login (vault side)', () => {
       expect(bodies[0]).toBe(bodies[1]);
     });
 
+    it('passkey piece 6-5b: the contract cut the session off at the derive (409 session_cut_off): derive_failed as before, with the reason the card reads; not sent again', async () => {
+      const browser = new Browser();
+      browser.backend.overrides.set('/v1/login', (call) => {
+        browser.backend.createSession({ ...(call.body as object), maxUses: 2 } as Record<string, unknown>, false);
+        return apiError(502, 'near_error', { nearTx: 'tx-x' });
+      });
+      browser.backend.txs.set('tx-x', 'failure');
+      browser.backend.overrides.set('/v1/derive', () => apiError(409, 'session_cut_off'));
+      const t = await tab(browser, { config: makeConfig({ settings: { persistence: 'none' } }) });
+      const { reply } = await login(t, g);
+      expect(reply.error).toMatchObject({ code: 'derive_failed', message: 'A sign-in was removed.', data: { reason: 'session_cut_off', api: '409 session_cut_off' } });
+      expect(browser.backend.count('/v1/derive')).toBe(1);
+      // Any other refusal of the derive is as it was.
+      browser.backend.overrides.set('/v1/derive', () => apiError(409, 'session_exhausted'));
+      const again = await login(t, g);
+      expect(again.reply.error).toMatchObject({ code: 'derive_failed', message: 'The key derivation was refused' });
+      expect((again.reply.error?.data as { reason?: unknown } | undefined)?.reason).toBeUndefined();
+    });
+
     it('near_error with a tx: re-sync finds the session with a use left → derive', async () => {
       const browser = new Browser();
       browser.backend.overrides.set('/v1/login', (call) => {

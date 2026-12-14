@@ -1671,6 +1671,76 @@ const fingerprintRecordUnverified: Playbook = {
   related: ['instant-signin-after-restore', 'api-or-cloudflare-compromised', 'instant-signin-stop-sending', 'near-rpc-outage'],
 };
 
+const passkeyRemovalDisputed: Playbook = {
+  id: 'passkey-removal-disputed',
+  title: 'Removing a passkey: a user says they did not ask for it',
+  kind: 'incident',
+  severity: 'warning',
+  status: 'planned',
+  summary:
+    'A user says a passkey is being removed from their wallet, or was removed, and that they did not ask. Staff can read what the chain says and tell the user what to do; staff cannot stop, undo or hurry a removal, and must never say they can.',
+  signals: [
+    'A user writes in after the notice mail (“A passkey is being removed from your wallet on …”), after seeing the waiting removal when they signed in, or after a sign-in with the passkey was refused.',
+    'A partner asks for a user of theirs (the SDK’s account object shows the removal).',
+    'Not built yet: nothing in Journear watches the chain for a removal asked straight at the contract with a Google sign-in, so no alert is raised for one (docs/mainnet-readiness.md row 4.30). The user, the notice mail and the sign-in window are the only signals.',
+  ],
+  impact: [
+    'While the removal waits (7 days by default; the env’s `retire_delay_ms`), nothing is lost: the passkey still opens the wallet, and the passkey or any active backup sign-in can stop it.',
+    'Once it is in force, the passkey no longer opens the wallet and nobody can bring it back, staff included. The wallet is still opened by its backup sign-ins.',
+    'If the user did not ask, someone else holds one of the wallet’s sign-ins (most often the mailbox or the Google account of a backup). That sign-in opens the wallet today, whatever happens to the removal: the money is at risk now, not in 7 days.',
+    'How urgent: now. The wait is the user’s time to act, and the other sign-in can move money at any moment.',
+  ],
+  steps: [
+    {
+      title: 'Read what the chain says',
+      who: 'the Tech Lead',
+      detail:
+        'Run the read-only command with the wallet’s scope and the passkey’s key id (the 64 hex characters in the wallet’s path, `<scope>#passkey#<key id>#<index>`; support lookup shows the path). It reads both NEAR providers and prints: no removal, or waiting until when and asked by which kind of sign-in (the passkey itself, a Google sign-in, an email sign-in), or in force since when and whether that is final. It sends nothing. If it says NOT CONFIRMED (the providers differ, or the env has one provider), run it again in a minute and give the user no dates until both agree.',
+      commands: ['corepack pnpm --filter @hana-id/scripts run admin <env> passkey:removal:show --scope <scope id> --key <key id>'],
+    },
+    {
+      title: 'Tell the user the dates, and never promise an undo',
+      who: 'the Tech Lead',
+      detail:
+        'Give the user exactly what the command printed: when it was asked, by which kind of sign-in, and when it takes force (or since when it is in force). Say plainly that Journear staff cannot stop a removal, cannot undo one and cannot shorten or lengthen the wait: there is no such command, by design, because only the user opens their wallet. Do not ask for, or accept, a code, a passkey, a password or a recovery phrase.',
+    },
+    {
+      title: 'While it waits: the user stops it',
+      who: 'the user',
+      detail:
+        'Sign in to the app with the passkey. The waiting removal is shown before the wallet opens: choose “Keep this passkey”. That cancels it at once. Any active backup sign-in can do the same. Passport Home shows it too, with the same button. (The pages are not built yet in this env until passkey sign-in is switched on.)',
+    },
+    {
+      title: 'Then remove the sign-in that asked, and secure it',
+      who: 'the user',
+      detail:
+        'A removal the user did not ask for was asked with one of their own sign-ins, so someone else can use it. In the same window, remove the sign-in that asked (the command’s “asked by” line says which kind). Then change that mailbox’s or Google account’s password and sign its other devices out. Until that sign-in is removed it can ask again; each request is limited (3 an hour and 6 a day for one wallet through Journear) and each one mails the wallet’s other email sign-ins.',
+    },
+    {
+      title: 'If someone else may hold a sign-in: move the money',
+      who: 'the user',
+      detail:
+        'Say the line the product says: removing a passkey or a sign-in does not make the wallet safe. A sign-in that someone else holds, or held, may already have opened the wallet, and a session it opened can last up to 7 days. The safe step is to move the money to a new wallet made with sign-ins only the user holds.',
+    },
+    {
+      title: 'If it is already in force',
+      who: 'the Tech Lead',
+      detail:
+        'The passkey is gone from this wallet for good. The user signs in with a backup sign-in (the command lists the kinds the wallet has). If the user holds none of them, the wallet cannot be opened by them and Journear cannot open it either: say so, and do not suggest that waiting or a ticket will change it. If the backup that asked is not the user’s, the step above (move the money) can only be done by whoever holds a sign-in.',
+    },
+    {
+      title: 'If many users report it at once',
+      who: 'the Tech Lead',
+      detail:
+        'Many disputed removals in one app, or the `passkey_removals_high` line in the API Worker’s logs (more than 20 requests an hour or 100 a day through one app), point at one taken-over mail provider or a fault in the app’s pages, not at single users. Stop passkey relays for the app while it is looked at (playbook `passkey-verifier-mismatch`, “Stop the app by hand”): that also stops the passkey’s own cancel through that app, so tell users to cancel with a backup sign-in or in Passport Home, and lift the stop as soon as the cause is known.',
+    },
+  ],
+  verify: ['The command shows “removal: none” (cancelled), and the sign-in that asked is no longer in the wallet’s list of backups.', 'Or, for one in force: the user has signed in with a backup and moved what they wanted to move.'],
+  followUps: ['Note the case in the decision log without the user’s address, `sub` or key id.', 'A removal nobody was told about (a Google sign-in, asked straight at the contract) is the gap row 4.30 of docs/mainnet-readiness.md tracks: add the case to it.'],
+  refs: ['docs/passkey-spec.md', 'docs/operations.md#removing-a-passkey-the-apis-part', 'docs/security.md', 'D1005', 'D1013', 'D1017'],
+  related: ['passkey-verifier-mismatch'],
+};
+
 const fingerprintWriteVolume: Playbook = {
   id: 'fingerprint-write-volume',
   title: 'Instant sign-in: many more wallet records written in an hour than usual',
@@ -1814,6 +1884,7 @@ export const INCIDENT_PLAYBOOKS: readonly Playbook[] = [
   lookupBudgetExhausted,
   earlyAddressesDiscarded,
   fingerprintRecordUnverified,
+  passkeyRemovalDisputed,
   fingerprintWriteVolume,
   instantSigninStopSending,
   instantSigninAfterRestore,

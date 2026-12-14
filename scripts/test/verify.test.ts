@@ -9,6 +9,7 @@ import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { repoRoot } from '@hana-id/env';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { withoutGitRepoEnv } from './git-env.ts';
 import { testTempDir } from './temp.ts';
 
 type Pkg = { name: string; dir: string; deps: string[] };
@@ -106,6 +107,11 @@ interface VerifyModule {
   partsOf(steps: Step[], results: Map<string, Result>, carried: Map<string, CarriedPart>, runId: string): { run: string; startedAt: string; finishedAt: string; flaky: string[] }[];
   fmt(ms: number): string;
   failureHint(stepId: string, log: string): string | null;
+  NEAR_SANDBOX: { crate: string; version: string; sha256: Record<string, string> };
+  sandboxCopies(checkout: string, version?: string): string[];
+  sandboxBinary(o?: { env?: Record<string, string | undefined>; platform?: string; checkouts?: () => string[]; hash?: (path: string) => string }):
+    | { ok: true; path: string; how: string }
+    | { ok: false; message: string };
   SANDBOX_TEST_THREADS: number;
   SANDBOX_SOLO_BINARIES: string[];
   UNIT_CONCURRENCY: number;
@@ -748,7 +754,7 @@ describe("the Playwright stacks' ports (D942)", () => {
     // Another run's stack on an overlapping base (here 4910 … 4960): an error at once, naming the ports and the way out.
     const other = new Set(V.STACK_PORT_OFFSETS.map((o) => 4910 + o));
     const err = await V.checkLanePorts(lanes, { isListening: async (p) => other.has(p), health: async () => false });
-    expect(err).toMatch(/firefox's stack \(base 4890 … 4940\): ports 4910, 4911, 4912, 4920, 4921, 4930, 4931, 4932, 4940 in use/u);
+    expect(err).toMatch(/firefox's stack \(base 4890 … 4940\): ports 4910, 4911, 4912, 4913, 4920, 4921, 4930, 4931, 4932, 4933, 4940 in use/u);
     expect(err).toMatch(/webkit's stack \(base 4950 … 5000\): ports 4950, 4951, 4952, 4953, 4960/u);
     expect(err).toContain('4830 … 5000');
     expect(err).toContain(`at least ${V.PORT_BASE_SPACING.full} apart`);
@@ -802,6 +808,76 @@ describe('the summary', () => {
       ['steps added up', '', '', '1m30s'],
     ]);
     expect(V.summaryRows([st('a')], new Map([['a', { result: 'pass', ms: 1_000, start: 0 }]]), null, 1_200).at(-2)).toEqual(['total (wall clock)', 'pass', '', '1.2s']);
+  });
+});
+
+describe('the near-sandbox binary (OPER-8, RUSTSEC-2026-0382)', () => {
+  const PIN = V.NEAR_SANDBOX.sha256['darwin-arm64'] ?? '';
+  const binary = (dir: string, build = 'near-sandbox-0123abcd', version = V.NEAR_SANDBOX.version) => {
+    const d = join(dir, 'contracts', 'integration-tests', 'target', 'debug', 'build', build, 'out', '.near', `near-sandbox-${version}`);
+    mkdirSync(d, { recursive: true });
+    writeFileSync(join(d, 'near-sandbox'), 'bin');
+    return join(d, 'near-sandbox');
+  };
+  const hashes = (map: Record<string, string>) => (p: string) => map[p] ?? 'unreadable (ENOENT)';
+
+  it('pins the dev Mac\'s binary', () => {
+    expect(PIN).toMatch(/^[0-9a-f]{64}$/u);
+  });
+
+  it('takes NEAR_SANDBOX_BIN_PATH when its hash is the pinned one, as runs that already set it do', () => {
+    const r = V.sandboxBinary({ env: { NEAR_SANDBOX_BIN_PATH: '/x/near-sandbox' }, platform: 'darwin-arm64', checkouts: () => [], hash: hashes({ '/x/near-sandbox': PIN }) });
+    expect(r).toEqual({ ok: true, path: '/x/near-sandbox', how: 'NEAR_SANDBOX_BIN_PATH, SHA-256 checked' });
+  });
+
+  it('refuses a NEAR_SANDBOX_BIN_PATH with another hash, or one it cannot read, and never looks elsewhere', () => {
+    const checkouts = vi.fn(() => ['/repo']);
+    const wrong = V.sandboxBinary({ env: { NEAR_SANDBOX_BIN_PATH: '/x/near-sandbox' }, platform: 'darwin-arm64', checkouts, hash: hashes({ '/x/near-sandbox': 'f'.repeat(64) }) });
+    expect(wrong.ok).toBe(false);
+    expect(!wrong.ok && wrong.message).toContain(`expected ${PIN}`);
+    const missing = V.sandboxBinary({ env: { NEAR_SANDBOX_BIN_PATH: '/nowhere' }, platform: 'darwin-arm64', checkouts, hash: hashes({}) });
+    expect(!missing.ok && missing.message).toContain('unreadable');
+    expect(checkouts).not.toHaveBeenCalled();
+  });
+
+  it('without NEAR_SANDBOX_BIN_PATH, uses the first checked copy in the clone\'s checkouts', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'verify-sandbox-'));
+    try {
+      const tampered = binary(join(dir, 'main'));
+      const good = binary(join(dir, 'wt'), 'near-sandbox-9999');
+      binary(join(dir, 'wt'), 'near-sandbox-old', '2.0.0');
+      expect(V.sandboxCopies(join(dir, 'wt'))).toEqual([good]);
+      const r = V.sandboxBinary({ env: {}, platform: 'darwin-arm64', checkouts: () => [join(dir, 'main'), join(dir, 'wt')], hash: hashes({ [tampered]: '0'.repeat(64), [good]: PIN }) });
+      expect(r).toEqual({ ok: true, path: good, how: 'a checked copy another build downloaded' });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses when no checked copy exists, saying how to get one, rather than letting near-workspaces download it', () => {
+    const r = V.sandboxBinary({ env: {}, platform: 'darwin-arm64', checkouts: () => ['/nowhere'], hash: hashes({}) });
+    expect(r.ok).toBe(false);
+    const message = r.ok ? '' : r.message;
+    expect(message).toContain('RUSTSEC-2026-0382');
+    expect(message).toContain(`Darwin-arm64/${V.NEAR_SANDBOX.version}/near-sandbox.tar.gz`);
+    expect(message).toContain(PIN);
+    expect(message).toContain('NEAR_SANDBOX_BIN_PATH=');
+  });
+
+  it('refuses on a platform with no pinned hash, even with NEAR_SANDBOX_BIN_PATH set', () => {
+    const r = V.sandboxBinary({ env: { NEAR_SANDBOX_BIN_PATH: '/x' }, platform: 'linux-x64', checkouts: () => [], hash: hashes({ '/x': PIN }) });
+    expect(r.ok).toBe(false);
+    expect(!r.ok && r.message).toContain('none is pinned for linux-x64');
+  });
+
+  it('is checked before any sandbox lane runs, and the steps get the path it picked', () => {
+    const src = readFileSync(join(repoRoot, 'scripts', 'verify.mjs'), 'utf8');
+    const exec = src.slice(src.indexOf('async function execute('));
+    const check = exec.indexOf('sandboxBinary()');
+    expect(check).toBeGreaterThan(0);
+    expect(check).toBeLessThan(exec.indexOf('prepareParts('));
+    expect(check).toBeLessThan(exec.indexOf('schedule('));
+    expect(exec.slice(check, exec.indexOf('prepareParts('))).toContain('process.env.NEAR_SANDBOX_BIN_PATH = bin.path');
   });
 });
 
@@ -999,7 +1075,10 @@ describe('the pre-push decision', () => {
   });
 });
 
-describe('the pre-push hook in a git repository', () => {
+// A repository, git and node processes per test: ~20 ms each idle, a few hundred ms each under `pnpm verify`'s load
+// (one timed out at vitest's 5 s), so 60 s.
+describe('the pre-push hook in a git repository', { timeout: 60_000 }, () => {
+  withoutGitRepoEnv();
   let dir = '';
   afterEach(() => {
     if (dir) rmSync(dir, { recursive: true, force: true });
@@ -1099,7 +1178,9 @@ describe('the pre-push hook in a git repository', () => {
   });
 });
 
-describe('changed files', () => {
+// git processes: ~20 ms each idle, a few hundred ms each under `pnpm verify`'s load, so 60 s rather than vitest's 5 s.
+describe('changed files', { timeout: 60_000 }, () => {
+  withoutGitRepoEnv();
   let dir = '';
   afterEach(() => {
     if (dir) rmSync(dir, { recursive: true, force: true });

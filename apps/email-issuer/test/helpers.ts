@@ -4,7 +4,7 @@
 import { env } from 'cloudflare:workers';
 import { expect, vi } from 'vitest';
 import { base64UrlDecode, base64UrlEncode, fromUtf8, sha256, toHex, utf8 } from '../src/bytes.ts';
-import type { AccountView, Chain, IdentityView, ScopeView } from '../src/chain.ts';
+import type { AccountView, Chain, IdentityView, RetirementView, ScopeView } from '../src/chain.ts';
 import { AccessVerifier } from '../src/access.ts';
 import type { Deps } from '../src/deps.ts';
 import { GOOGLE_TOKENINFO_URL, GOOGLE_USERINFO_URL, Google } from '../src/google.ts';
@@ -46,6 +46,7 @@ interface AccountRec {
   members: { key: string; provider: string; active: boolean }[];
   epoch: number;
   unlinked: string[];
+  retirement?: RetirementView;
 }
 
 /** An in-memory hana-signer with the views the issuer reads (links.rs semantics, simplified). */
@@ -140,7 +141,27 @@ export class FakeChain implements Chain {
     const key = this.ik(scope, provider, sub);
     const acc = this.accounts.get(this.links.get(key) ?? key);
     if (!acc) return null;
-    return { root: { provider: acc.rootProvider, sub: acc.rootSub }, members: acc.members.map((m) => ({ ...m })), epoch: acc.epoch, unlinked: [...acc.unlinked] };
+    return { root: { provider: acc.rootProvider, sub: acc.rootSub }, members: acc.members.map((m) => ({ ...m })), epoch: acc.epoch, unlinked: [...acc.unlinked], ...(acc.retirement ? { retirement: { ...acc.retirement } } : {}) };
+  }
+  /** `get_config().retire_delay_ms`: null is a contract before layout v7 (the default here, as every deployed env). */
+  retireDelay: number | null = null;
+  async retireDelayMs(): Promise<number | null> {
+    if (this.failConfig) throw new (await import('../src/chain.ts')).ChainUnavailable('down');
+    return this.retireDelay;
+  }
+  /** The two providers' answers differ (`accountOnBoth` then refuses): for this many reads, or for good (true). */
+  disagree: number | boolean = false;
+  bothReads = 0;
+  async accountOnBoth(scope: string, provider: string, sub: string): Promise<AccountView | null> {
+    this.bothReads += 1;
+    if (this.disagree === true || (typeof this.disagree === 'number' && this.disagree-- > 0)) throw new (await import('../src/chain.ts')).ChainDisagreement('differ');
+    return this.account(scope, provider, sub);
+  }
+  /** A removal is asked for the account rooted at `root` by the identity key `by` (as `retire_root`: the epoch moves). */
+  retire(scope: string, root: [string, string], by: string, at: { requestedAtMs: number; effectiveAtMs: number; inForce?: boolean }): void {
+    const acc = this.accounts.get(this.ik(scope, ...root))!;
+    acc.retirement = { requestedBy: by, requestedAtMs: at.requestedAtMs, effectiveAtMs: at.effectiveAtMs, inForce: at.inForce ?? false };
+    acc.epoch += 1;
   }
 }
 
@@ -256,7 +277,15 @@ export interface Harness {
 
 let googleSingleton: FakeGoogle | null = null;
 
-export async function harness(over: Partial<Deps> = {}): Promise<Harness> {
+/**
+ * `onTestFinished`: the test context's, for long request loops. Vitest doesn't stop a try that ran past its time limit:
+ * its body keeps sending requests while the retry runs, slowing the retry and writing its logs into the retry's
+ * `captureLogs` (shown 2026-12-11). With it, a try's next `call` after that try ended throws instead. (Not the context's
+ * `signal`: vitest 4 hands the retry the same signal, already aborted by the first try's timeout.)
+ */
+export async function harness(over: Partial<Deps> = {}, { onTestFinished }: { onTestFinished?: (fn: () => void) => void } = {}): Promise<Harness> {
+  const ended = new AbortController();
+  onTestFinished?.(() => ended.abort(new Error('this try of the test has ended (its time limit, or a retry started)')));
   const chain = new FakeChain();
   googleSingleton ??= await FakeGoogle.create();
   const google = googleSingleton;
@@ -284,6 +313,7 @@ export async function harness(over: Partial<Deps> = {}): Promise<Harness> {
     ...over,
   };
   const call: Harness['call'] = async (path, body, opts = {}) => {
+    ended.signal.throwIfAborted();
     // A random IPv4 address on its own /24 (10.x.y.z: x and y random), so tests don't share aggregate windows.
     const randomIp = `10.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}`;
     const headers = new Headers(opts.headers ?? {});
@@ -430,7 +460,7 @@ export async function accessJwt(key: CryptoKey, kid: string, claims: Record<stri
 }
 
 /** A staff harness: Access with a throwaway team key, and a signed Access JWT for staff@example.com. */
-export async function staffHarness(over: Record<string, unknown> = {}) {
+export async function staffHarness(over: Record<string, unknown> = {}, opts: Parameters<typeof harness>[1] = {}) {
   const pair = (await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify'])) as CryptoKeyPair;
   const pub = (await crypto.subtle.exportKey('jwk', pair.publicKey)) as JsonWebKey;
   const team = 'hana.cloudflareaccess.com';
@@ -442,7 +472,7 @@ export async function staffHarness(over: Record<string, unknown> = {}) {
     return new Response(JSON.stringify({ keys: [{ ...pub, kid: 'acc-1', alg: 'RS256', use: 'sig' }] }));
   }) as unknown as typeof fetch;
   const verifier = new AccessVerifier({ teamDomain: team, aud, staffEmails: ['staff@example.com'] }, certs);
-  const h = await harness({ access: verifier, ...over });
+  const h = await harness({ access: verifier, ...over }, opts);
   const now = Math.floor(Date.now() / 1000);
   const good = { iss: `https://${team}`, aud: [aud], sub: 'staff-sub', email: 'staff@example.com', exp: now + 600, iat: now };
   const token = (claims: Record<string, unknown> = {}, kid = 'acc-1') => accessJwt(pair.privateKey, kid, { ...good, ...claims });

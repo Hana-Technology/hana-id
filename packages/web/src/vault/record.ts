@@ -22,6 +22,8 @@
 // Batch C15 adds an optional plaintext `supportId` (the API's Support ID for the session), in either format. D438 adds
 // an optional `sealedEmail`: the issuer's sealed address for this session, which the vault can't open (only the API
 // can), kept so a reload still has it for identity tokens and the email sharing sheet; not in the AAD either.
+// D1045 adds an optional `viaMember: true`: the session was opened by a member of the wallet's account (a backup), which
+// only chooses how the export window signs in for a passkey's wallet; not in the AAD either.
 //
 // SECURITY: PRK and K_s are full private-key material. Every buffer here is zeroed by its owner; nothing is logged.
 import { type Bytes, type WalletProofs, bytesEqual, concatBytes, isSealedEmailText, isSupportId, recordAad, toBytes, utf8 } from '@hana-id/core';
@@ -81,6 +83,15 @@ export interface RecordV1 {
    * format; a malformed one is dropped on read, never a reason to delete the record.
    */
   sealedEmail?: string;
+  /**
+   * D1045: the sign-in that opened this session was not the path's own identity but an active member of its account
+   * (a backup of a wallet made with a passkey; a linked sign-in of any wallet). Only ever `true`, and absent
+   * otherwise. Not secret and not in the AAD: it only chooses whether the vault starts the export window for a
+   * passkey's wallet with Google or email (vault.ts `startExport`); that window signs in again and shows a key only
+   * if that sign-in opens this very address, so a forged mark exports nothing. A value other than `true` is dropped
+   * on read, never a reason to delete the record.
+   */
+  viaMember?: true;
 }
 
 /** The record format written now. */
@@ -125,6 +136,42 @@ export function parseRootPin(v: unknown): string | null {
   const r = v as Record<string, unknown>;
   return r.v === 1 && r.t === 'root-pin' && typeof r.root === 'string' && /^[0-9a-f]{64}$/u.test(r.root) ? r.root : null;
 }
+
+// ---- the remembered member link (D1043) ----
+//
+// Beside a root pin, at most one entry for the same identity: how the member's notice of the link it last signed in
+// through was worded (vault/standing.ts `MemberWord`: the root's identity key, the link's id, one word). It only
+// decides whether a later sign-in may go on without waiting for the email issuer's check, never which wallet opens.
+// Only hashes of public chain values: no `sub`, no address, no token. Forgotten with the pin, and when the pin is
+// written with another root.
+
+/** A remembered member link as stored (parsed by vault/standing.ts `parseMemberWord`). */
+export interface MemberLinkRecord {
+  v: 1;
+  t: 'member-link';
+  /** The root's identity key, 64 hex. */
+  root: string;
+  /** The link's id (vault/standing.ts `memberLinkId`), 64 hex. */
+  linkId: string;
+  how: 'chosen' | 'silent';
+}
+
+/**
+ * In the same place, while a sign-in that went ahead on a remembered `silent` waits for its own background match to
+ * confirm it (D1043, "confirm or forget"): the word is gone and this marker says which sign-in may write it back.
+ * `nonce`: 32 hex, random per sign-in, nothing of a person. To every reader it is "nothing remembered".
+ */
+export interface MemberLinkUsed {
+  v: 1;
+  t: 'member-link-used';
+  nonce: string;
+}
+
+/** Whether `v` is the marker of the sign-in that holds `nonce`. */
+export const isMemberLinkUsed = (v: unknown, nonce: string): boolean =>
+  typeof v === 'object' && v !== null && !Array.isArray(v) && (v as Record<string, unknown>).v === 1 && (v as Record<string, unknown>).t === 'member-link-used' && (v as Record<string, unknown>).nonce === nonce;
+
+export const memberLinkKey = (signer: string, appId: string, scopeId: string, identityKeyHex: string): string => `pinlink|${signer}|${appId}|${scopeId}|${identityKeyHex}`;
 
 // ---- the NEAR wallet record's mark (D756) ----
 //
@@ -227,7 +274,7 @@ export function parseCopyWarning(v: unknown): CopyWarningRecord | null {
 /** The object store, as the vault uses it. Every method may throw (storage blocked, quota, private mode). */
 export interface RecordStore {
   get(key: string): Promise<unknown>;
-  put(key: string, record: RecordV1 | RootPinRecord | NearRecordedMark | EarlyMismatchMark | CopyWarningRecord): Promise<void>;
+  put(key: string, record: RecordV1 | RootPinRecord | MemberLinkRecord | MemberLinkUsed | NearRecordedMark | EarlyMismatchMark | CopyWarningRecord): Promise<void>;
   delete(key: string): Promise<void>;
   /** Every stored key that starts with `prefix`, with its value, read in one transaction (housekeeping). */
   list(prefix: string): Promise<{ key: string; value: unknown }[]>;
@@ -246,6 +293,11 @@ export interface RecordStore {
    * never removes a newer one written since (another tab's sign-in). True when deleted.
    */
   deleteIf(key: string, match: (stored: unknown) => boolean): Promise<boolean>;
+  /**
+   * Writes `record` under `key` only if the stored value passes `match`, read in the same transaction: a write meant
+   * to follow one entry never replaces a newer one written (or a delete made) since. True when written. (D1043)
+   */
+  putIf(key: string, match: (stored: unknown) => boolean, record: MemberLinkRecord | MemberLinkUsed): Promise<boolean>;
 }
 
 /** Whether `stored` (as read from the store) is a record of the same session as `record`. */
@@ -350,6 +402,28 @@ export async function openRecordStore(factory: IDBFactory | undefined): Promise<
           store.delete(key);
         };
       }),
+    putIf: (key, match, record) =>
+      new Promise<boolean>((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        const store = tx.objectStore(STORE_NAME);
+        let written = false;
+        tx.oncomplete = () => resolve(written);
+        tx.onerror = () => reject(tx.error ?? new Error('IndexedDB transaction failed'));
+        tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
+        const get = store.get(key);
+        // The put is queued from the get's callback, so it is in the same transaction.
+        get.onsuccess = () => {
+          let ok = false;
+          try {
+            ok = match(get.result);
+          } catch {
+            ok = false;
+          }
+          if (!ok) return;
+          written = true;
+          store.put(record, key);
+        };
+      }),
     deleteIf: (key, match) =>
       new Promise<boolean>((resolve, reject) => {
         const tx = db.transaction(STORE_NAME, 'readwrite');
@@ -395,6 +469,10 @@ export function parseRecord(v: unknown): RecordV1 | null {
   }
   if (r.sealedEmail !== undefined && !isSealedEmailText(r.sealedEmail)) {
     const { sealedEmail: _dropped, ...rest } = r;
+    r = rest;
+  }
+  if (r.viaMember !== undefined && r.viaMember !== true) {
+    const { viaMember: _dropped, ...rest } = r;
     r = rest;
   }
   return r as unknown as RecordV1;

@@ -13,6 +13,10 @@
 // After a login on an app (`at.appId`), the same batch also upserts the person's row for that app in `end_user_apps`
 // (migration 0030, D919): written only when the app's scope is marked as shared, as the statement itself checks.
 //
+// A wallet made with a passkey (D1047): its root row is the passkey's, with its `sub` (the hash of its public key, as in
+// the path on chain), written here when a backup signs in or a link changes, and by the vault's wallet record. A
+// passkey's own login runs no sync (login.ts).
+//
 // SECURITY: tokens are only ever passed as their verified (provider, sub); nothing here logs a sub or a key.
 import type { Env } from '../env.ts';
 import { type AccountView, getAccount, getIdentity } from '../link-views.ts';

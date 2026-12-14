@@ -17,6 +17,15 @@ in the same upgrade (D999).)*
 the contract accepts a passkey proof where a session is opened, records the passkey, holds the address list, and
 moves to layout v6 with the 7-day cap. **Not built, and waiting for the Tech Lead:** links with a passkey party, the
 sign-up backup and removing a passkey ([Notes from the build of piece 3](#notes-from-the-build-of-piece-3)).)*
+*(2026-12-11: **piece 6, the pages, is designed**, not built: [Piece 6: signing in with a passkey: the
+design](#piece-6-signing-in-with-a-passkey-the-design), its questions answered and its wording chosen by the Tech Lead on 2026-12-11, D1028 and D1027.)*
+*(2026-12-11: **the sign-up backup's contract part is built** (`signup_link`, PR L's first part, D1030), on branch
+`feat/passkey-signup-link`, not merged, not deployed: no new method and no layout change, so it reaches an env with
+the next governed upgrade. Its nonce's bytes are defined ([To confirm](#to-confirm) 22). The API's `linkJwt` on a
+passkey login, the email issuer's code purpose and the window's step are not built.)*
+*(2026-12-11, later: **the API's and the email issuer's parts are built** (`linkJwt` on a passkey sign-up, behind
+`PASSKEYS`; the `signup_backup` code purpose and its two mails, in the Tech Lead's words; D1034), on branch
+`feat/passkey-signup-link-api`, not merged ([6.11](#611-the-pr-split-in-dependency-order), row L "as built").)*
 
 Last verified: one note per branch in `docs/verified/`; `pnpm docs:verified <file>` prints the newest.
 
@@ -96,6 +105,7 @@ the same number in [The decisions and their reasons](#the-decisions-and-their-re
 - [Tests](#tests)
 - [Audit scope](#audit-scope)
 - [Build plan and timeline](#build-plan-and-timeline)
+- [Piece 6: signing in with a passkey: the design](#piece-6-signing-in-with-a-passkey-the-design)
 - [What the Tech Lead and their colleague do](#what-the-tech-lead-and-their-colleague-do)
 - [The decisions and their reasons](#the-decisions-and-their-reasons)
 - [To confirm](#to-confirm)
@@ -1362,6 +1372,13 @@ not a mode of it) requires all of:
 - the token's nonce is the one above;
 - then the backup joins the passkey's account, active now, and the session opens the passkey's own path.
 
+*(2026-12-11, built in the contract, D1030: "the passkey's identity key" is `ik(scope_id, "passkey", sub)`; "the
+wallet is being created by this transaction" is the passkey having no wallet mark, no link and no account record in
+the scope, in the combined login, which derives in the same receipt; a `link_immediate` with it is refused; the
+existing refusal texts are reused for the backup (`Link token nonce doesn't match`, `Sign-in method already has a
+wallet`, `Sign-in method is already linked`) and one is new for the passkey (`A sign-up backup needs a new wallet`).
+`architecture.md` and `security.md` "The backup chosen at sign-up in the contract".)*
+
 **Why "at once" is safe here, and what it gives up.** The 24-hour wait protects two different people:
 
 | Who the wait protects | In a link made later | In the sign-up transaction |
@@ -1525,6 +1542,24 @@ What it does and doesn't do:
 | The user wants a new passkey for any reason | Needs an active backup first; then remove, wait, add, wait |
 
 ### Removing a passkey: the design of its own piece (2026-12-10, D1005)
+
+**Built so far (2026-12-10):** the contract's part, sections 1 to 3 (layout v7, D1013; branch
+`feat/passkey-removal-contract`), and the API's part of section 6 with section 7's read-only command and playbook
+(D1021; branch `feat/passkey-removal-api`, stacked on it): the three routes, the two methods in the session pool, the
+removal code mail and the notice mail, the limits, and the cut-off session flag. Neither is deployed, and the API's
+part is unreachable until an env's contract is v7 and `PASSKEYS` is on. **Of the pages, Passport Home's six lines and its
+waiting-removal line are built (D1023; branch `feat/passkey-removal-pages`, not merged; the screens go to the Tech
+Lead first).** **Not built:** the window's screens and Home's cancel (they wait for the passkey sign-in pages, piece
+6, and a backup's flow for words that were not chosen: D1023 lists them), the vault and SDK parts, the chain watcher. D1021 lists what the build chose where this text was
+silent. The notice mail's remaining words were approved by the Tech Lead on 2026-12-10 (the second table at the end,
+row 18).
+**Recorded by the security review of that build (PR 332), each a mainnet blocker (`mainnet-readiness.md` 4.30 to
+4.33):** a removal sent straight to the contract notifies nobody until a chain watcher exists; a notice is tried
+once; Google sign-ins, the passkey itself and email sign-ins not seen since the issuer's migration 0006 get no mail;
+and the mail's button opens Passport Home, where a reader with only the email sign-in can't cancel (an open choice
+for the Tech Lead). Two things differ from section 6's text as built: a notice sent when a code is issued never
+replaces the notice of the request itself, and a cancel has its own limit and is not held by the shared link-change
+window, the app's staff stop or the app's open passkey relays.
 
 **Status: design only, its ten questions decided by the Tech Lead on 2026-12-10 (all as recommended; the table at
 the end). The design's security review is done (2026-12-10): it recomputed the bytes and the vectors (all match),
@@ -1863,6 +1898,7 @@ Budgets are set from sandbox measurements in the build.
 | **The passkey** (a stolen unlocked device, a copied synced passkey) | Open the wallet and move the money at once (true today, with or without this piece). Cancel a removal the user asked for from the backup, as often as it is asked. Remove the backup (the root's power). Ask for their own passkey's removal, which only locks themselves out | Shorten the wait. Remove the passkey's holder's other wallets in other scopes by this (each is its own account). Open a new session, or use one opened before, once a removal is in force. **But if they opened the wallet even once, they hold its private key, and no removal takes that back** (section 2, "What a removal does not do") |
 | **The backup, once** (read one email code) | Open the wallet for as long as that session lasts, move the money, and keep the private key for good. Ask for a removal | Make it take force early. Hide it from someone who looks: it is on chain and shown at every other sign-in's next sign-in and in Home. (Who is told without looking is in section 6, and it is less than "everyone") |
 | **The backup, for good** (owns the mailbox now) | All of the above, and ask again after each cancel | Stop the passkey's holder from cancelling, or from removing the backup (the root's power) within the 7 days. If the holder does neither in 7 days, the wallet is theirs: that is the limit the section above states, and why the wait is long |
+| **One of two backups** (the wallet has two; one is stolen) | Everything in the two rows above. Also cancel a removal that the passkey's holder or the other backup asked for, as often as it is asked: any active sign-in of the wallet can cancel | Stay in the wallet against the passkey's holder: the root removes a backup at once, with no wait. So the owner removes the stolen backup first, then asks for the removal again |
 | **A session key only** (malware that read one) | Use that session until it ends or is revoked | Ask for or cancel a removal: both need a fresh proof from a sign-in, and a session key is not one |
 
 **The remedy for a copied or stolen passkey is to move the money to a new wallet. Removing the passkey is not the
@@ -1903,7 +1939,7 @@ All behind the `PASSKEYS` switch, and built only after the contract's part is re
 | The email issuer | **The code mail says what the code is for, and can't say otherwise** (review, point 5): a code for a removal is asked with the existing `link_change` purpose and its declared parts (`commitment.ts`), whose `action` gains `retire-root` and `cancel-retire-root`. The issuer computes the token's nonce itself from those parts and the pinned signer, as it does today, and picks the mail's first line from the same declared action. So a mail that reads as an ordinary sign-in can never carry a code whose token asks for a removal, and a page that declares one action and wants another gets a token the contract refuses. Tested by a mismatch |
 | Notices (new mail; see "Who is told" below) | After the API relays a `retire_root` that succeeded, a notice goes to **every other active sign-in of the wallet** (decided by the Tech Lead 2026-12-10), not to the asker only |
 | The vault and the sign-in window | Builds the nonce and the proof; shows a waiting removal before the wallet opens, with **Keep this passkey** and **Remove the sign-in that asked**; after a removal, the refusal's message with its date. The screen that asks for a removal carries the "move your money" line (below) |
-| Passport Home | A waiting removal for every scope the passkey has a wallet in, with the cancel, beside today's `/v1/home/link/cancel`. New route `POST /v1/home/link/retire/cancel`. **Exactly what it sends** (review, point 6): for each scope, an ordinary passkey proof whose `aud` is `passkey:<scope_id>`, never `hana-home`, with the `cancel-retire-root` nonce for that scope. The contract resolves the scope with `session_scope`, as for every link method, and never with `exit_scope` (which stays private to `open_session`: an exit proof must never pass a link method). So a Home cancel is the same bytes as a cancel from an app's window: **vector 3 is its passing vector**, and a `hana-home` proof fails for both actions. Home has no route that relays `retire_root` |
+| Passport Home | A waiting removal for every scope the passkey has a wallet in, with the cancel, beside today's `/v1/home/link/cancel`. New route `POST /v1/home/link/retire/cancel`. **Exactly what it sends** (review, point 6): for each scope, an ordinary passkey proof whose `aud` is `passkey:<scope_id>`, never `hana-home`, with the `cancel-retire-root` nonce for that scope. The contract resolves the scope with `session_scope`, as for every link method, and never with `exit_scope` (which stays private to `open_session`: an exit proof must never pass a link method). So a Home cancel is the same bytes as a cancel from an app's window: **vector 3 is its passing vector**, and a `hana-home` proof fails for both actions. ~~Home has no route that relays `retire_root`~~ *(superseded 2026-12-11, D1042: `POST /v1/home/link/retire`, for a backup's own fresh Google or email token only; note below)* |
 | SDK (`packages/web`, `packages/react`) | Nothing a partner must call. The account object a partner can already read gains `passkeyRemoval: { effectiveAt, requestedByKind, inForce, final } | null` (`final` only once the removal is recorded on chain: section 2), so an app can show its own notice. It is filled from the same two-provider read as the vault's (`null` with an error, never a guess, when the providers differ). The request and the cancel happen in Journear's window, never in the partner's page |
 | `packages/core` | The two action strings, the nonce builder, `passkey-removal-v1.json` |
 
@@ -1911,6 +1947,17 @@ All behind the `PASSKEYS` switch, and built only after the contract's part is re
 which page a `passkey:<scope_id>` proof was made on: every listed web address is Journear's own, and the rule is
 that Home's page never builds a `retire-root` nonce and the API has no Home route for one. It is tested at the API
 and in the page; it is not a contract promise, and this text does not call it one.
+
+*Superseded on 2026-12-11 by the Tech Lead (D1042):* Home has its own route for a backup to ask, `POST
+/v1/home/link/retire`, because the sign-in window's route needs an app's key and Home must not borrow one (D902). The
+rule Journear's pages and API now keep: **Home's request is only ever a backup's own.** The route takes a fresh ID
+token of the very Google or email identity Home is signed in with (never a passkey proof, never a `hana-home` proof,
+never another account), then runs the app route's own checks and limits. Home's page builds a `retire-root` nonce
+only in "Remove this passkey", only for a Google sign-in's own identity key, and only after the confirmation. As
+built: a Google sign-in on a shared-client wallet, and (D1046) an email Home sign-in with a code from the issuer's
+Home route (`POST /v1/email/home/start`, `kind: 'retire'`); the API takes an email proof there only with that route's
+`jti` mark (`403 not_home_proof` otherwise).
+Adding a backup from Home stays out of scope.
 
 **Who is told, and who is not (review, point 5; the Tech Lead decided 2026-12-10 that every other active sign-in is
 notified).** Said exactly, because the first text promised more than it could keep:
@@ -1974,7 +2021,7 @@ marked chosen in each row.** They are built with the removal's pages. No option 
 | "This takes 7 days. You can stop it any time before then." | **Chosen 2026-12-10:** "Takes 7 days. You can stop it until then." | The wait; that it can be stopped |
 | Button: "Keep this passkey" | **Chosen 2026-12-10:** "Keep this passkey" (already three words) | That the removal is stopped |
 | Button: "Remove the sign-in that asked" | **Chosen 2026-12-10:** "Remove that sign-in" (beside the line that names which sign-in asked) | Which sign-in goes |
-| Waiting, shown before the wallet opens: "This passkey will stop working on 17 December" | "This passkey stops working on 17 December" · **chosen 2026-12-10, the passkey holder's waiting notice:** "Another sign-in asked to remove this passkey. It stops working on 17 December." | The date; on the passkey holder's screen, that someone asked for it |
+| Waiting, shown before the wallet opens: "This passkey will stop working on 17 December" | "This passkey stops working on 17 December" · chosen 2026-12-10, the passkey holder's waiting notice: "Another sign-in asked to remove this passkey. It stops working on 17 December." · **changed by the Tech Lead 2026-12-11 (D1027) to:** "Another sign-in asked to remove the passkey. It stops working on 17 December." | The date; on the passkey holder's screen, that someone asked for it |
 | In force but not yet recorded: "This passkey has stopped working here" | **Chosen 2026-12-10:** "This passkey no longer works here" | Not "for good" (section 2: final only once recorded) |
 | Removed, recorded: "This passkey was removed from this wallet on 17 December" | **Chosen 2026-12-10:** "Passkey removed on 17 December" | That it is final; the date |
 | After the removal, a session opened before it: "Sign in again" with the reason | **Chosen 2026-12-10:** "Sign in again", with one line under it: "A sign-in was removed." | That nothing is lost; what to do |
@@ -1986,8 +2033,11 @@ The screens are still shown to the Tech Lead before any merge of the build, as f
 **The wait and the dates follow the contract (D1017).** Dates above are examples, and "7 days" is the contract's
 wait, never a fixed text: the number comes from the env's `retire_delay_ms`, written in the largest whole unit ("7
 days", "1 day", "2 hours", "10 minutes" on sandbox-dev's 10-minute wait). Where the wait is under a day, every date
-line also gives the time ("on 17 December, 14:05"), as the day alone would not tell the user when. These variants go
-to the Tech Lead with the screens.
+line also gives the time, as the day alone would not tell the user when: "17 December, 14:05 UTC" (the form approved
+by the Tech Lead, 2026-12-10, D1021). **Every removal date is in UTC, on every screen and in every mail, and a time
+says "UTC"** (chosen by the Tech Lead, 2026-12-11, D1023): the mail can't know its reader's time zone, and a page must
+not say another day than the mail. One rule writes them all, `@hana-id/core/removal-text`. The list's other dates
+(when a link started, when one starts) keep their existing form.
 
 **Passport Home's ways-to-sign-in list: six more lines, chosen 2026-12-10 (D1017), built with the removal's pages,
 not in PR 322.** They fill the places where, from layout v7, an existing sentence would be untrue in a wallet made
@@ -2002,6 +2052,42 @@ contract").
 | The last sign-in left | "A wallet must keep one sign-in." |
 | Another sign-in's row after the passkey is removed | "Only your oldest sign-in, or this sign-in itself, can remove it." |
 | A waiting Google account viewing its own row in a wallet made with a passkey | "Only the passkey this wallet was made with can cancel this." then the existing warning "If you didn't set this up, don't add money to that wallet." (PR 322 already shows the warning alone) |
+
+**Chosen by the Tech Lead on 2026-12-11 (D1023), with the build:**
+
+| Where | Chosen 2026-12-11 |
+|---|---|
+| The passkey's row, its title | "A passkey" (in place of "Another way to sign in", for that row only) |
+| A removal in force but not yet recorded | The same line as a recorded one, "Passkey removed on 17 December", dated when it took force |
+| Under "Passkey removed" | The decided "move your money" line, exactly: "Removing this passkey won't make this wallet safe. If someone else may have it, move your money to a new wallet." |
+| The dates of these lines | UTC, by the mail's rule (above); "17 December", or "17 December, 14:05 UTC" where the removal waited under a day. The list's other dates keep their form |
+| "Only the passkey this wallet was made with can cancel this." | Said only where it is true (`cancel_link`): nothing else opens the wallet (an active added sign-in may cancel too) and the passkey's removal is not in force. Otherwise the warning alone. This makes the chosen line true; no new words |
+
+**The removal flow's words, chosen by the Tech Lead on 2026-12-11 (D1027), with piece 6's design** (the window's
+screens D1023 left out: [Piece 6](#piece-6-signing-in-with-a-passkey-the-design), section 6.5). Codes are the API's
+refusals and the window's own outcomes. Dates follow `@hana-id/core/removal-text`.
+
+| # | Where | Chosen 2026-12-11 |
+|---|---|---|
+| A | The button that confirms a request (in the window; Home's row button stays "Remove this passkey") | "Start removal" |
+| B | While the request is sent | "Starting the removal" |
+| C | While a stop is sent | "Stopping the removal" |
+| D | After a request | "Removal started", then "This passkey stops working on 17 December.", then the existing "Devices signed in to this wallet, this one too, will be asked to sign in again." |
+| E | After a stop | "Removal stopped", then "The passkey still works.", then the same devices line |
+| F | The backup that asked, at its next sign-in | "You asked to remove this passkey. It stops working on 17 December." |
+| G | Failure titles | "Removal not started" / "Removal not stopped"; a failed stop always adds "The passkey still stops working on 17 December." |
+| H | `token_invalid`, `scope_mismatch`, `unregistered_client` | Reused: "We couldn't check it was you." with the existing Google hint |
+| I | The sign-in was not proved | Reused: the existing `notProved` lines |
+| J | `no_removal` | "Nothing to stop. The passkey still works." |
+| K | `removal_waiting` | F or line 6 (the waiting notice above); no new words |
+| L | `sign_in_removed` | "Too late. Passkey removed on 17 December" |
+| M | `link_mismatch`, `stale_epoch`, `not_in_account`, `not_a_passkey`, `last_sign_in` | Reused: "Nothing was changed. The ways to sign in to this wallet may have changed after this window opened." |
+| N | Rate limits, a pause, network and relayer refusals, `token_expired`, `nonce_mismatch`, `bad_request`, `link_pending` | Reused: "Journear couldn't do this just now." with "…again later to try again."; on a stop, G's date line is added |
+| O | `link_in_flight`, no answer, a timeout, `relayer_unavailable` | Reused title "We couldn't check the removal", with "Something went wrong, so we can't tell whether the removal started [stopped]. Sign in again to check." |
+| P | Under "A sign-in was removed." | "Nothing was moved." *(Not used on the card: the Tech Lead decided on 2026-12-11 that the card shows only "A sign-in was removed." with **Sign in again**, because the vault can't know whether another sign-in moved money; D1044.)* |
+
+**D1017's line 6 changed the same day (D1027):** the waiting notice reads "Another sign-in asked to remove the
+passkey. It stops working on 17 December." (it was "… this passkey …").
 
 #### 7. Staff's part
 
@@ -2099,7 +2185,7 @@ therefore the decision. Where the text above says "question N", read "decided, b
 | 3 | **May the passkey ask for its own removal?** The section above says yes. It only matters to a user who still has the passkey and wants it gone (a copied passkey, a device being sold) | **Yes**, with an active backup, as specified. A thief gains nothing by it |
 | 4 | **Close the same hole for an unlinked member in this piece?** Today a removed member's sessions on the wallet keep working until they end; under v6 that can be 7 days for a direct caller | **Yes, in this piece**, with the same mechanism, as its own commit and its own line in the review. It changes what `unlink_identity` does to open sessions, so it is asked and not assumed |
 | 5 | **No refund when a removal is cancelled** (about a thousandth of a NEAR stays with the contract), as for every freed byte today | **Agree: no refund.** A refund needs the payer stored and pays the relayer, not the user, in almost every case |
-| 6 | **Passport Home: may it cancel a removal, and may it ask for one?** Home signs in with the `hana-home` audience, which reaches every scope the passkey has a wallet in | **Cancel: yes. Ask: no.** A cancel can only keep things as they are, and Home is where a holder sees every scope at once. A request from Home would let one page remove sign-ins in every scope, which is more than any app's page can do |
+| 6 | **Passport Home: may it cancel a removal, and may it ask for one?** Home signs in with the `hana-home` audience, which reaches every scope the passkey has a wallet in | **Cancel: yes. Ask: no.** A cancel can only keep things as they are, and Home is where a holder sees every scope at once. A request from Home would let one page remove sign-ins in every scope, which is more than any app's page can do. *(Superseded for Home's route on 2026-12-11, D1028: "Home may not ask" means Home's route may not ask. Home's passkey row offers "Remove this passkey", which opens the sign-in window for one scope and goes through the app's route, `/v1/link/retire`, with a fresh sign-in for that scope; [Piece 6](#piece-6-signing-in-with-a-passkey-the-design), question 9. Superseded again the same day, D1042: Home asks through its own route, `POST /v1/home/link/retire`, for a backup's own fresh sign-in, with no app key.)* |
 | 7 | **Build the staff `--reason` and `app_changes` change now, ahead of the rest?** It needs no contract change | **Yes, as a small PR of its own**, once the wording (A, B or C above) is chosen |
 | 8 | **The wording a partner reads for a staff stop**: A, B or C | **A** |
 | 9 | **`retire_delay_ms` on sandbox-dev.** Production is 7 days (D966). Testing a 7-day wait by hand is not practical | **10 minutes on sandbox-dev**, the same as its link wait, set by the owner at the upgrade; the sandbox tests move the clock and test the real 7 days |
@@ -2121,8 +2207,10 @@ therefore the decision. Where the text above says "question N", read "decided, b
 | 15 | Where it shows | **On every removal screen**, not only when the user says the passkey may have been copied |
 | 16 | A request sent straight to the contract with a Google backup notifies nobody (nothing watches the chain) | **Accepted for testnet.** `mainnet-readiness.md` row 4.30 blocks mainnet until a chain watcher exists or the Tech Lead accepts the limit in writing |
 | 17 | The two choices made in building the staff `--reason` change (PR 299) | **Confirmed**: no history row when the stop cleared was not in force; the short titles "Passkey sign-in paused by Journear" / "Passkey sign-in turned back on by Journear" |
+| 18 | The notice mail's words beyond its first line, as built (D1021) | **Approved 2026-12-10.** Subject and heading: "A passkey is being removed from your wallet". Button: "Keep this passkey". A date when the wait is under a day gives the time: "17 December, 14:05 UTC". The code mail for cancelling a removal keeps the existing link-change wording. Where the button leads stays an open choice (`mainnet-readiness.md` 4.33) |
 
-**What still waits, and for whom.** Nothing in this design is open. Before any of it is switched on for users the
+**What still waits, and for whom.** Nothing in this design is open except where the notice mail's button leads
+(row 18). Before any of it is switched on for users the
 Tech Lead approves every user-facing sentence from screenshots, as for every screen ([To confirm](#to-confirm));
 the line for removing a backup and the other ten shorter lines were chosen on 2026-12-10 (D1017; section 6,
 "Shorter options") and are seen then on the screens, as are Passport Home's six. The "move
@@ -2174,7 +2262,7 @@ the per-app figures are to be confirmed with each partner at onboarding. All mov
 | What counts as a mismatch | A refusal in the signer's own receipt whose text is **one of the passkey check's own** (`PASSKEY_VERIFIER_PANICS`; since piece 3, D1003. Until then it was "none of the refusals the contract has today"). So the session's times, a session key in use, the registry and login-method refusals, every link state, a pause and the proof's own time never count: a request built to make the contract refuse for a reason of its own cannot block an address or stop an app. A test holds that the contract reuses no text between the two lists |
 | Open relays | Every passkey relay, first-time or not, takes a slot before it is sent: 3 per IP address, 20 per app. The slot is given back when the relay ends; a mismatch keeps the address's for an hour, never the app's (20 mismatches must not amount to a stop). A slot is a **lease**: it ends by itself 180 s after it was taken (counted from the reserve, not the request's start). A passkey login's relay has an overall deadline of 150 s from the reserve (`notAfterMs`: the relayer starts no send, retry or failover after it and cuts every wait to fit; the caller has its answer 5 s after it at the latest, `504 timeout`), so the lease always outlasts the relay it covers. A request that never settles (cancelled by its caller, its Worker evicted) holds its slots for 180 s at most, never the hour; the settle runs on every path, in a chain `waitUntil` holds (about 30 s after a hang-up; beyond that the lease's end frees the slot). So requests sent side by side cannot outrun the counts above: one address causes at most 3 recorded mismatches an hour however it times them (a mismatch that goes unrecorded is the hang-up gap in `security.md` "Slots nobody settles"), and an app has at most 20 passkey relays open at once (`429`, "try again shortly") |
 | The margins | A proof must have 60 seconds left, and end 60 seconds before the hour's edge; a passkey session must end at least 60 seconds from now and at most 24 hours less 60 seconds; a waiting passkey address counts 60 seconds after its time. Each is refused by the API without a relay: the contract judges the same fields by the block's time a few seconds later |
-| What a success stores | The `passkey_seen` row, the usage event (as every login), and for a key export the `key_exported` row (an internal id, no `sub`). **No wallet directory row and no Support ID:** the directory keeps a `sub` in clear, and its passkey part is not built |
+| What a success stores | The `passkey_seen` row, the usage event (as every login), and for a key export the `key_exported` row (an internal id, no `sub`). **No directory row from the login itself, and no Support ID in its answer.** *(2026-12-11, D1047, the Tech Lead: the wallet directory does hold a passkey's wallet. The vault's wallet record writes the user, the wallets and the passkey as the root row, its `sub` in clear, after any sign-in on the path, the passkey's own included; a backup's sign-in adds the backup's row and carries the Support ID.)* |
 | The cache key | From the verified content: the method, the scope, `cred`, the key's fingerprint and the nonce |
 
 **What an outsider can still do** (all of it only with the switch on). Use an app's first-time limit up, so new
@@ -2279,7 +2367,7 @@ brakes".)*
 | Auth pages (`packages/web/src/auth`) | The chooser's passkey buttons, create, **Continue** and sign-in, finding the key from the signature and the record's read on both RPCs, the backup step at sign-up and the later prompt, the "not set up yet" screen, the notice's and banners' "passkey" wording, Home's sign-in and "Ways to sign in" with remove and replace; `Permissions-Policy` headers (`apps/api/src/pages`). No Signal API call anywhere |
 | Vault (`packages/web/src/vault`) | The proof's own verification, the passkey CKD payload, `loginPath` / `isOwnLoginPath` for `passkey`, the registry check for the passkey client, link and removal tasks with a passkey as either party; no WebAuthn call ever |
 | SDK | `hana.login({method: 'passkey'})`, `hana.linkAccount({method: 'passkey'})`, `passkey` in `loginMethods`; a minor version with release notes |
-| API (`apps/api`) | **Built in part (piece 5, first part, D972; `apps/api/src/passkey/`, behind the `PASSKEYS` switch, off in every env):** `/v1/login` verifies a passkey proof before relaying (the settings and the record read from the chain, the record on both RPC providers), the first-time limit, the mismatch alarm and stop, the cache key, migration 0039. **Still to build:** everything else in this row. The whole row: `/v1/login`, `/v1/link*`, a route for removing a passkey, Home's identity gate and Home's login accept and verify a passkey proof before relaying (the record read from the chain); `login_methods` gains `passkey` (a migration); the first-time limit counted on attempts, the mismatch alarm and stop, the cache key ([Abuse](#abuse-identities-that-cost-nothing)); the `first_time` mark on usage events; gas table; the wallet directory and the identity token's account kinds carry `passkey` |
+| API (`apps/api`) | **Built in part (piece 5, first part, D972; `apps/api/src/passkey/`, behind the `PASSKEYS` switch, off in every env):** `/v1/login` verifies a passkey proof before relaying (the settings and the record read from the chain, the record on both RPC providers), the first-time limit, the mismatch alarm and stop, the cache key, migration 0039; since then (2026-12-11, piece 6's P5-b, not merged) `/v1/link*` with a passkey as the account's side or the actor (6.11). **Still to build:** everything else in this row. The whole row: `/v1/login`, `/v1/link*`, a route for removing a passkey, Home's identity gate and Home's login accept and verify a passkey proof before relaying (the record read from the chain); `login_methods` gains `passkey` (a migration); the first-time limit counted on attempts, the mismatch alarm and stop, the cache key ([Abuse](#abuse-identities-that-cost-nothing)); the `first_time` mark on usage events; gas table; the wallet directory and the identity token's account kinds carry `passkey` |
 | Email issuer | A new code purpose for the sign-up backup, with a mail that says what the code does, and its notice mail. It still never sees a passkey proof |
 | Console and admin | An app's "Passkeys" switch (the `AddClient` owner action without a proof, the timelock shown; off is immediate); the Users screens show the kind `passkey`; statements show first-time passkey sign-ups apart |
 | Watchdog | Pins for the passkey domains and addresses; alerts on `passkey_origins_set` and on a list that differs from the pins |
@@ -2402,7 +2490,7 @@ Each is a reviewable PR (or a few), in dependency order. Days are working days o
 | 3 | Contract: the funnel, the session payloads, the record, registry, the exit rule, the RSA list, links, the sign-up backup, removing a passkey with its own wait, the address list and its governance, `migrate` v5 (**v6** since 2026-12-09, D998), events, gas tests. **Added 2026-12-09 (D999): the longest session becomes 7 days** (`MAX_SESSION_MS` and its refusal text in `sessions.rs`), with what D999 lists as following it. **Built in part 2026-12-09** (branch `feat/passkey-contract-p3`): everything but links, the sign-up backup and removing a passkey, which wait for the Tech Lead ([Notes from the build of piece 3](#notes-from-the-build-of-piece-3)); D999's API followers are the next piece's | 2 | 10–13 |
 | 4 | `packages/core`: builders, verifier, shared vectors, the TypeScript side of the fuzzing | 0 (beside 2 and 3) | 4–5 |
 | 5 | API: verification, routes, the migration, limits, the alarm, the ledger mark | 3, 4 | 5–7 |
-| 6 | Web: sign-in window, vault, SDK, Home, notices | 4 (beside 5) | 10–13 |
+| 6 | Web: sign-in window, vault, SDK, Home, notices. **Designed 2026-12-11, waiting for the Tech Lead's answers:** [its design](#piece-6-signing-in-with-a-passkey-the-design), which puts it at 17–21 days with three API parts of piece 5 first (P5-a to P5-c) and the sign-up backup (L) | 4 (beside 5) | 10–13 (17–21 by its design) |
 | 7 | Console, admin, watchdog, manifest, scripts, the email issuer's new purpose | 3 (beside 5 and 6) | 4–5 |
 | 8 | End-to-end tests, the device round, in-app browsers and the recovery drill by hand, two internal security reviews with fixes, reference docs | 5, 6, 7 | 12–15 |
 | 9 | Testnet: the governed upgrade, the staging domain live, partners trying it, fixes | 8, DNS, testnet on company accounts (D404; decision 10) | 10–15 elapsed |
@@ -2473,15 +2561,15 @@ left of piece 5 that needs nothing from piece 3 and that this spec fully says:
 | `PASSKEY_VERIFIER_PANICS` filled from the contract's `Refusal::message`, which turns the automatic one-hour stop on; `login.ts` tested end to end with the list not empty; which of the texts about a proof's time stay out of it (the 150 s relay deadline) | Piece 3 (the funnel panics with the texts) |
 | `apps/api/src/passkey/chain.ts` reading the real `get_passkey_config` and `get_passkey`; whether a waiting change of the address list is an addition or a replacement | Piece 3 ([To confirm](#to-confirm) 26) |
 | `POST /v1/sessions` with a passkey proof | Piece 3 (`create_session` accepting a proof and the bare session's payload). It could be built behind the switch on the assumed views as `/v1/login` was; with piece 3 days away it is better built against the real ones |
-| `/v1/link*` with a passkey as either party; a route for removing a passkey and for cancelling a removal | Piece 3 (the link methods, `retire_root`), and the exact bytes of [To confirm](#to-confirm) 22 |
+| `/v1/link*` with a passkey as either party; a route for removing a passkey and for cancelling a removal | Piece 3 (the link methods, `retire_root`), and the exact bytes of [To confirm](#to-confirm) 22 *(2026-12-11: **the link routes built as piece 6's P5-b**, branch `feat/passkey-p5b-links`: `/v1/link`'s `accountJwt` and `/v1/link/cancel`'s and `/unlink`'s `jwt` take the passkey's ordinary proof, see 6.11's as-built note. The new side stays a token: no contract method takes a passkey there.)* |
 | The sign-up backup's `linkJwt` | Piece 3 (`signup_link`) and [To confirm](#to-confirm) 22 |
-| Home's identity gate and Home's login | Piece 3 (the exit rule for `passkey`, "Nothing to open here") |
+| Home's identity gate and Home's login | Piece 3 (the exit rule for `passkey`, "Nothing to open here"). *(2026-12-11: **built as piece 6's P5-c**, branch `feat/passkey-p5c-home`, D1032, behind `PASSKEYS`; with it off every Home route answers a passkey byte for byte as before, a test holds it. A Home proof is the passkey's ordinary proof for `aud` exactly `hana-home` with the Home nonce (the gate) or this session's nonce (`POST /v1/home/login`), made on the request's own `Origin`, while `("passkey", "hana-home")` is on the exit list in force; an app's `passkey:<scope_id>` proof, a registering proof, another Home key's or session's nonce and a broken signature are refused, the first three from the proof's bytes before any chain read, and the record is read only after the Home key's signature. The derive takes only the same passkey, only where it already has a wallet (an unread `opened` refused too), with the passkey CKD payload, the address's block before any chain read, an open-relay slot for the address and one from the wallet's own pool, and the mismatch logged (no app to stop). Choices the design left open: the origin check (one more than the contract's), the wallet's own pool, read-only Home routes not held by the address's block; the app list's route for a passkey is `exit`. **The Tech Lead decided (2026-12-11) that people who sign in only with a passkey have no name on Passport Home for now:** Home's name writes refuse a passkey (`403 passkey_no_name`; the rows key a `sub` in clear, D972 choices 8 and 18). From the security review of PR 349: a passkey whose removal is in force is refused every scope route, the derive included (`409 sign_in_removed`, read on two providers that agree; a waiting removal changes nothing); a passkey derive always counts in D540's 20% share; the gate remembers a verified proof for up to 60 s.)* |
 | The gas table | Piece 3 (it measures each call) |
 | The longer session's follow-ups in the API (D999: the bound on a session's end, the share's tombstone, `session_ttl_ms`) | **Built 2026-12-10 (D1008, branch `feat/session-7d-api`), behind a per-env switch that is off everywhere.** Auto-approve consents stay at 24 hours (the Tech Lead, 2026-12-10). A passkey session's end follows the same per-env bound as every other sign-in's |
 | The usage ledger's `first_time` mark | Piece 3 for "or has a backup" (a link to a passkey wallet does not exist before it). Also not fully said here: where the API learns that a backup exists, and how statements show the marked events (piece 7). `passkey_seen.returned_at` already records the second day |
-| The wallet directory's passkey part; `passkey` among the identity token's account kinds | Piece 3 (accounts with a passkey), and a design for a directory row that does not keep a passkey's `sub` in clear (D972 choice 18) |
-| `passkey` in `login_methods` (a rebuild of `apps` that keeps `passkey_seen` and `passkey_relay_stops`, D972) and in `GET /v1/app` | Pieces 6 and 7: nothing can set it before the console's and the admin CLI's switch exists (7), and an app that lists a method the sign-in window cannot show is undefined before the pages (6). It needs nothing from piece 3 |
-| The limits and the switch in the manifest | Piece 7 |
+| The wallet directory's passkey part; `passkey` among the identity token's account kinds | Piece 3 (accounts with a passkey), and a design for a directory row that does not keep a passkey's `sub` in clear (D972 choice 18) *(2026-12-11, D1047: the Tech Lead decided the directory keeps a passkey wallet's rows as the code writes them, the root row with the passkey's `sub` in clear, for a passkey-only wallet and for one with a backup; no hashed row is designed. The token's account kinds are not changed)* |
+| `passkey` in `login_methods` (a rebuild of `apps` that keeps `passkey_seen` and `passkey_relay_stops`, D972) and in `GET /v1/app` | Pieces 6 and 7: nothing can set it before the console's and the admin CLI's switch exists (7), and an app that lists a method the sign-in window cannot show is undefined before the pages (6). It needs nothing from piece 3. *(2026-12-11: **built as piece 6's P5-a**, branch `feat/passkey-p5a-method`, not as a rebuild: migration 0048 replaces the column, as 0046 did, so no row of `passkey_seen`, `passkey_relay_stops` or any other table changes. `GET /v1/app` lists `passkey` only with `PASSKEYS` on, the app's row and the scope's client in force; the protocol takes it in `hana.account()` and `linkChanged` (an SDK built from it) and still refuses it in everything a page asks for by name; the vault passes nothing about it on. Setting it is still piece 7's. `POST /v1/login` takes a passkey proof only for an app whose `login_methods` names `passkey` (`403 login_method_disabled`), so the scope's client in force for one app of a shared scope, or by staff, signs no one in to another. **For later pieces** (from the P5-a security review): piece 7 must give partners a passkey off switch, since today they can neither see nor turn it off, and the ledger and the admin mail's "Login methods now" leave it out; an API with `PASSKEYS` on and an app row naming `passkey` deployed before the vault that understands it makes the old vault's `isAppConfig` refuse that app's config, so the vault goes first (acceptable while no manifest has the block); a passkey-rooted session will need the SDK 0.8.0 gate in the vault's `readAccount` (`vault.ts`) and a look at the identity token's `login_methods: [root.provider]` (`identity/token.ts`).)* |
+| The limits and the switch in the manifest | Piece 7. *(2026-12-11: **the switch is built as P5-a**: the manifest's `passkey: { rpId }` block, testnet only and exactly the auth origin's host, writes `PASSKEYS = "on"` and `HanaEnv.passkey`; no manifest has it. The limits are still piece 7's.)* |
 | A ledger row for a staff stop, if the Tech Lead wants one ([Before the switch goes on](#before-the-switch-goes-on) line 4) | The Tech Lead's answer and wording |
 | The generator of the contract's refusal list ([To confirm](#to-confirm) 29) | Nothing: fixed on its own branch, `fix/signer-panics-scan`, which is in `next` (D972's dated line of 2026-12-09). What is left of 29 is piece 3's half, the positive list |
 | The bot check; late relay outcomes recorded; the CPU run on a deployed Worker ([To confirm](#to-confirm) 25) | Before mainnet (the first two); a deployed env with the switch on (the third) |
@@ -2551,6 +2639,771 @@ something to plan around or wait for.
 So: tell the firm now that a passkey change is coming, send them this spec, ask for the follow-up review's price as a
 separate line (and, for the exception, the price of one audit with passkeys in it), and ask them to read
 [What the passkey signs](#what-the-passkey-signs) early.
+
+## Piece 6: signing in with a passkey: the design
+
+**Status: design only, 2026-12-11, for the Tech Lead's answers** (the start was approved the same day). Nothing here
+is built and no decision file is written yet: the decisions are written when the questions at the end are answered.
+Every line a user reads is in the wording table at the end, with options; nothing is final until the Tech Lead picks
+it and has seen the screens. The code was read on `origin/next` @ `dc1d5d4c`.
+
+This section is the later text for piece 6. Where it differs from [Flows](#flows), [Domains and
+pages](#domains-and-pages) or [Linking and recovery](#linking-and-recovery), it says so, and this text wins once
+answered.
+
+### 6.1 What exists today, exactly
+
+Pieces 4 and 5 were read in the code, not taken from this spec's notes.
+
+**Piece 4 (`packages/core`) is built in full** (`packages/core/src/passkey/`, reachable inside the repository as
+`@hana-id/core/passkey`, not in the published build): the identity rule (`passkeySub`, `passkeyKeyId`), both
+challenge forms, the session nonce for a passkey (`passkeySessionNonce`), the proof's byte form with its builders
+(`buildRegisteringProof`, `buildOrdinaryProof`), the passkey CKD and creation payloads, the verifier
+(`verifyPasskeyProofFor`), strict DER to low-S raw (`es256DerToRaw`, `es256LowS`), SPKI to the rule's key
+(`passkeyKeyFromSpki`), **the two candidate keys of an ES256 signature (`recoverEs256Keys`)**, the shared vectors; and
+from the removal piece, the removal nonces (`packages/core/src/links.ts`) and the date rule
+(`@hana-id/core/removal-text`). **Missing for piece 6:** `passkey` is not a login method anywhere in the protocol
+(`LOGIN_METHODS` is `['google', 'email']`, and `AccountMethod`, `LinkChange` and `GET /v1/app`'s `loginMethods` are
+validated against it); the sign-up backup's nonce has no bytes ([To confirm](#to-confirm) 22).
+
+**Piece 5 (`apps/api`) is built in part**, all of it behind `PASSKEYS` (no generated config sets it, so it is off in
+every env):
+
+| Built | Not built (and what needs it) |
+|---|---|
+| `POST /v1/login` takes a passkey proof: verified before the relay, the record read on both RPC providers, the first-time limits, the open-relay slots, the mismatch alarm and the automatic stop (`PASSKEY_VERIFIER_PANICS` filled, D1003), the cache key, migration 0039. **It refuses a `linkJwt` with a proof** | `POST /v1/sessions` with a proof (the split fallback: piece 6 never uses it, below) |
+| The staff stop commands with `--reason` and the `app_changes` row (PR 299, D1005 d) | `/v1/link`, `/v1/link/cancel`, `/v1/link/unlink` with a passkey proof. **The contract takes one since v7** (option A, D1013: a passkey as the account's side or the actor; the new side stays a token). Needed for a backup added later and for "Remove that sign-in" |
+| The removal routes: `POST /v1/link/retire`, `/v1/link/retire/cancel`, `/v1/home/link/retire/cancel`, the notice and code mails, the limits, the cut-off session flag (D1021, D1022) | Home's identity gate and `POST /v1/home/login` with a proof (`hana-home`). Needed for Passport Home |
+| The 7-day session's API side (D1008, its own switch, off) | `passkey` in `apps.login_methods` (a rebuild of `apps`) and in `GET /v1/app`. Needed before any window can offer a passkey |
+| | The sign-up backup (`linkJwt` on a passkey login): **the contract has no `signup_link`** (`A passkey login can't carry a link`, D1001) |
+| | The usage ledger's `first_time` mark, the wallet directory's passkey part, Support IDs and the identity token's `login_methods` for a passkey wallet, the manifest's switch and limits (piece 7) |
+
+**The contract (pieces 2 and 3, and v7) is built and merged into `next`, deployed nowhere.** sandbox-dev runs contract
+v5. So today no env can open a passkey session at all, and no wallet made with a passkey exists anywhere. **A passkey
+can be a wallet's first sign-in only**: no contract method takes a passkey as the new side of a link, so a passkey can
+never be added to a Google or email wallet in this piece, and `hana.linkAccount({method: 'passkey'})` is not offered.
+
+**The pages.** No page makes a WebAuthn call. The sign-in window's chooser (`packages/web/src/auth/login-page.ts`)
+says in a comment that no passkey method exists. Passport Home's ways-to-sign-in list already says D1017's six lines
+for a wallet made with a passkey (D1023), seen from a Google or email sign-in.
+
+### 6.2 The shape in one paragraph
+
+The passkey prompt runs only in Journear's sign-in window (and in Home and the export window, the same auth origin).
+The window builds the challenge itself from the vault's parameters, as it already recomputes the Google nonce, asks
+the device, and hands the result to the vault through the login relay, encrypted under the relay key exactly as a
+Google token travels. **The vault does the chain work** (which passkey signed, its record on both providers, the
+wallet's path) while the window shows "Signing in"; the window closes at the chain step as every sign-in does since
+D990, and the wallet then loads quietly (D1009). The partner's page sees what it sees for Google: addresses, the quiet
+loading flag, and nothing about the passkey.
+
+### 6.3 The flows, second by second
+
+Times are estimates for a phone or laptop on a good connection [estimate]; the device's own sheet (Face ID, Touch ID,
+Windows Hello, a PIN) is the user's time and is shown as such. "Window" is the sign-in window; "card" is D1009's.
+The chooser described is [question 2](#612-open-questions-for-the-tech-lead)'s recommendation (one passkey button).
+
+**A. Sign in, a device that has the passkey (the common case).** One click in the window, one device prompt.
+
+| t | Partner page | Window | Vault (in the page) |
+|---|---|---|---|
+| 0.0 s | The user clicks Sign in; the SDK opens the window in the click (D959) | Opens, says hello | Makes the session key and nonce, sends `hana:auth-params` (`methods` includes `passkey`) |
+| ≈ 0.3 s | | The chooser: Google, email, **Continue with a passkey** (wording W1) | |
+| user | | The click starts `navigator.credentials.get()` at once: the challenge is already built from the parameters. The window says "Use your passkey." (W2) | On the progress signal `passkey` (new), starts its config reads early: the passkey settings and the scope's passkey client, both providers |
+| user | | The device's sheet: pick the passkey, Face ID | |
+| +0 ms | | The answer comes. DER to raw low-S, the proof built, **relayed at once** (≈ 0.1 s) | Reads the proof from the relay |
+| +0.05 s | | "Signing in" | Computes the two candidate keys (RSA: reads the list, at most 20 entries, [To confirm](#to-confirm) 18); reads `get_passkey` for each and `get_identity` for each candidate's `sub`, **all side by side, on both providers** |
+| +0.3 s | | | One record found, both providers agree; verifies the proof under it with the core verifier; the path, banners and notices as for Google (D961, D962); a waiting removal is read here |
+| +0.35 s | `loginProgress: chain` | Gets `leave`; **closes** | Sends `POST /v1/login` (combined only) |
+| +5 to 7 s | Addresses arrive; `walletLoading` ends; "Signed in." is spoken (D1009) | | The MPC's key, decrypted; the session stored |
+
+So the window is gone about 0.3 to 0.5 s after the Face ID [estimate], against 3 to 6 s of Google's pages today.
+Nothing after that is on screen unless D1009's card has something to say.
+
+**B. Sign in on a new device, the passkey synced** (iCloud Keychain, Google Password Manager, a password manager)
+or used from a phone by the browser's QR code: exactly A. The window holds no saved key, and the vault never needed
+one. One difference: a phone used by QR code adds its own seconds to "user".
+
+**C. Sign up, a new passkey.** Two clicks in the window, two device prompts (the second is forced by
+[Why two forms](#why-two-forms): the first prompt can't sign a key that doesn't exist yet).
+
+| t | Window | Vault |
+|---|---|---|
+| 0.0 s | The user clicks **Continue with a passkey**; the device finds none for this domain and shows its "no passkey" sheet; the user closes it | |
+| user | **"No passkey here?"** (W3), "Try again, or create a new one." (W4), buttons **Try again**, **Create a passkey** (W6), **Use another way** (W5) | |
+| user | **Create a passkey**: one line first, "This makes a new, empty wallet." (W7), on the same screen as the button, so it costs no click | |
+| user | `navigator.credentials.create()`: `rp.id` = the auth origin's exact host; a random 32-byte user handle; the name "Journear Passport · 11 Dec 2026, 14:05" (W26); ES256 then RS256; `residentKey: "required"`, `userVerification: "required"`, `attestation: "none"`; **`excludeCredentials` = the passkeys this browser made here before** (below). The device's sheet: save the passkey, Face ID | |
+| +0 ms | Reads the id and the key (`getPublicKey()`, `getPublicKeyAlgorithm()`), converts it, saves `cred → {alg, key}` in the auth origin's `localStorage` | Warms its reads for the new `sub` (it is known now): `get_identity`, the client check |
+| +0.05 s | **"Passkey created"** (W9), "Confirm once more to finish." (W10), the backup offer (D below), **Continue** (W11) | |
+| user | **Continue**: `get()` with the **registering** challenge and `allowCredentials` = the new id. The device's sheet: Face ID | |
+| +0 ms | Relays the proof | Verifies (no record read: a registering proof carries its key), checks the `sub` has no wallet, no link and no account in this scope |
+| +0.2 s | Gets `leave`; closes | `POST /v1/login`; the contract records the passkey and opens the wallet |
+| +5 to 7 s | | The wallet is ready (quiet, D1009) |
+
+A browser that already made a passkey here (it saved the id) can't make a second one: `excludeCredentials` makes the
+browser refuse with `InvalidStateError`, and the window says "This device already has a passkey here. Use it to sign
+in." (W8), with **Try again**. That is the cheapest guard against threat 18 (a second,
+empty wallet by mistake) that exists, and it needs nothing from the chain.
+
+**D. The optional backup at sign-up.** The decided design (D966 decision 6) is the backup inside the sign-up
+transaction, active at once, no third prompt. **It needs `signup_link`, which no contract has** ([question
+1](#612-open-questions-for-the-tech-lead)). So:
+
+- **When `signup_link` exists** (the recommended order): between Create and Continue the window shows "Add a backup"
+  (W12), "If you lose this passkey, you lose this wallet. Nobody can get it back." (W13; W14 for a passkey that stays
+  on its device: the authenticator's BE flag is 0), and the two existing buttons **Continue with Google** and
+  **Continue with email**, and **Not now** (W15). Email: the existing code step with a new code purpose, for the
+  backup nonce; Google: the existing redirect, back to the window, which keeps the passkey's key in `localStorage`
+  and its state in `sessionStorage` across the redirect. Then **Continue** signs the sign-up; the backup's token
+  rides as `linkJwt`, covered by the session key's signature. "Backup added." (W17) shows before Continue. Cost: the
+  backup's own seconds, no extra passkey prompt.
+- **Until then:** the sign-up screen has no backup step at all (L gives the page a mark to read from the
+  chain, so the same page gains the step the day the contract has it). The backup is offered afterwards (E).
+
+**E. A backup added later** (built on `link_identity` with the passkey as the account's side, which v7 has). At a
+passkey sign-in whose wallet has no active or waiting backup, the vault sends `leave` as usual with the offer as one
+of its banners (D990: the window stays for a banner, and from `leave` on closing it is never a cancel), and the window
+shows "Add a backup" (W12) with W13, the two buttons, **Not now** (W15) and, from the second time, **Don't ask
+again** (W16). It is shown at most once every 7 days per browser ([question 6](#612-open-questions-for-the-tech-lead)),
+never on the sign-up's own run, and never when the partner's page is waiting on a signing call. Taking it: the
+Google or email step for the `link_new` nonce, then one more passkey prompt for `link_account` ("Now confirm with your passkey." (W35), a click on
+**Continue**), then `POST /v1/link`; "Backup added. It works from 12 December." (W18; the wait is the contract's
+`change_delay_ms`: 24 hours in production, 60 s on sandbox-dev). The vault sent the sign-in at `leave`, so the
+backup screens never hold the wallet back, only the window. Passport Home's "Ways to sign in" offers the same,
+for every scope at once.
+
+**F. A passkey the browser cannot offer.**
+
+| Case | What the window does |
+|---|---|
+| No WebAuthn at all (`PublicKeyCredential` missing: many in-app browsers, old browsers) | The passkey button is not drawn; one muted line under the others: "Passkeys don't work in this browser." (W23). An app whose only method is a passkey ([question 7](#612-open-questions-for-the-tech-lead)) shows that line with "Open this app in Safari or Chrome." (W24) |
+| The device has no passkey for the domain | The device's own sheet says so; to the page it is the same as a cancel (G) |
+| The passkey is on another device | The device's sheet offers the QR code; nothing for the page to do |
+| The device can't make one (`NotSupportedError`, or `getPublicKey()` answers nothing) | "This device can't make a passkey. Use another way." (W25), with **Use another way** |
+| The page's domain isn't allowed (`SecurityError`: a set-up fault, never the user's) | "Sign-in stopped" with W25's second sentence; the error's code only in the window's report, no detail |
+
+The window never asks the browser to forget a passkey: there is no Signal API call anywhere, and a test fails on one
+in the bundle ([How the contract gets the public key](#how-the-contract-gets-the-public-key)).
+
+**G. Cancel.** Two different things, kept apart:
+
+- **Closing the device's sheet** (or its time running out, or "no passkey") is `NotAllowedError`. The window stays and
+  shows "No passkey here?" (C's first row). Nothing was sent; the vault was told only `passkey` (a progress stage).
+- **Closing the window** before `leave` cancels the sign-in exactly as today (D347): `login()` rejects with the
+  existing code, the session key is dropped, nothing is relayed. After `leave` a close is never a cancel (D990).
+
+**H. Errors.** Each with where it shows. Before `leave` the window shows it; after `leave` D1009's card does.
+
+| What went wrong | Where | Words |
+|---|---|---|
+| The record isn't on chain (a sign-up that never finished, or providers a few seconds behind), and this browser holds the key | Window | "This passkey isn't ready yet." (W20) and **Continue** (W11): a registering prompt finishes the sign-up |
+| The same, and this browser doesn't hold the key | Window | W20 and "Try again in a minute. Just made it on another device? Finish there first." (W21), **Try again**, **Use another way** |
+| The two providers disagree about the record or the wallet, or one is down | Window | "Journear couldn't check your passkey. Try again." (W22, the existing Google and email pattern) |
+| The proof fails the vault's own check (should not happen) | Window | W22; a `passkey_vault_refused` log line with the refusal code only |
+| The passkey was removed from this wallet | Window, before anything is sent | Reused: "Passkey removed on 17 December" or "This passkey no longer works here" (D1017), the decided "move your money" line, **Use another way** |
+| Its removal is waiting | Window, before the wallet opens | Reused (D1017, as changed by D1027): "Another sign-in asked to remove the passkey. It stops working on 17 December.", **Keep this passkey**, **Remove that sign-in** (6.5) |
+| The API refuses: the app's passkey stop, a limit, the first-time limit, a relay that failed | Card (the window has left) | Reused (D1009): "Sign-in didn't finish." with **Try again**. Try again on a sign-up that never landed meets "not ready yet" with **Continue** (the key is saved), never a second wallet |
+| A session cut off by a removal | Card | Reused (D1017): "A sign-in was removed." with **Sign in again** |
+
+### 6.4 Each surface
+
+**The sign-in window** (`packages/web/src/auth`, a new `passkey-page.ts` beside `email-page.ts`, reached from the
+chooser without a navigation so no state is lost):
+
+- the chooser gains one button, only when `methods` includes `passkey` **and** the env's build has a passkey domain
+  (`HanaEnv.passkey`, below): two locks;
+- `create()` and `get()` exactly as in 6.3, every call started from a click in the window; `rp.id` is
+  `host(authOrigin)`, never a parent name;
+- the challenge is the hash of a preimage the window builds itself from the vault's parameters, after it recomputed
+  the session nonce as it does today; **no challenge is ever taken from a message or a server**;
+- `localStorage` keeps `cred → {alg, key}` (public values only) for the "not ready yet" retry, the
+  `excludeCredentials` list (at most 20, newest first) and nothing else; losing it costs only that retry;
+- the proof goes to the vault through the login relay under the relay key, as the Google token does;
+- new progress stage `passkey` on `hana:auth-progress` (the vault deploys before the pages, so it learns the stage
+  first);
+- the backup screens (D, E), the removal screens (6.5), the export window's passkey sign-in (one prompt, `maxUses`
+  1, as for Google), and the error screens of 6.3 H.
+
+**The vault** (`packages/web/src/vault`; it never calls WebAuthn, and its frame is given `publickey-credentials-get=()`
+and `-create=()`):
+
+- reads the proof, finds the key as [How the contract gets the public key](#how-the-contract-gets-the-public-key) says,
+  reads the record and the identity for each candidate side by side on both RPC providers, and refuses on any
+  disagreement (D962's rule);
+- verifies with `verifyPasskeyProofFor` (the allowed pairs from `get_passkey_config`, the record from the chain, the
+  server-corrected clock), computes `sub`, and runs today's path rules (`loginPath`, `isOwnLoginPath`) with provider
+  `passkey`;
+- **always the combined login** (`/v1/login`), never the split fallback, whatever `loginFlow` says: `/v1/sessions`
+  takes tokens only;
+- re-sync after an unknown outcome as today (`recoverExisting`): the session key signed the proof's hash, so a session
+  found under it was opened with this proof;
+- reads `get_identity`'s `retirement` on both providers before `leave`, so a waiting or done removal is shown before
+  the wallet opens;
+- `hana_account`, `linkChanged`, `loginProgress: passkey` and the account's `passkeyRemoval` go only to an SDK of
+  `PASSKEY_SDK_MIN` (0.8.0) or later ([question 3](#612-open-questions-for-the-tech-lead)).
+
+**The SDK** (`packages/web`, `packages/react`; release 0.8.0). What partners see:
+
+| New | Old SDKs (0.7.0 and earlier) |
+|---|---|
+| `hana.login({ method: 'passkey' })` opens the window on its passkey step (it still needs the click in the window) | The vault drops `passkey` from the window's methods for them, so their users never see it and no passkey wallet ever meets an old SDK (question 3). Nothing else changes for them |
+| `'passkey'` among `AccountMethod.provider` and `LinkChange.provider` (`hana.account()`, `linkChanged`) | Not sent |
+| `loginProgress` stage `passkey` (while the device's sheet is up) | An older SDK drops unknown stages already |
+| `hana.account()` gains `passkeyRemoval: { effectiveAt, requestedByKind, inForce, final } \| null` (the removal design, section 6) | Not sent: an older SDK refuses an account answer with an extra key |
+| No new error code. The window handles every passkey failure itself; `login()` settles as today | |
+
+The identity token's `login_methods` claim gains `passkey` for such a wallet; partner backends that list the values
+they accept must add it. Release notes say so (the API's part is piece 5's, not this piece's).
+
+**Passport Home** (`packages/web/src/auth/home-*.ts`): "Continue with a passkey" on Home's sign-in (an ordinary proof,
+`aud` `hana-home`, Home's nonce); the apps where this passkey has a wallet, found by reading the chain per app that
+accepts passkeys ([question 5](#612-open-questions-for-the-tech-lead)); for each, D1023's lines and, where a removal
+waits, **Keep this passkey**: one passkey prompt per scope, an ordinary proof with `aud` `passkey:<scope_id>` and the
+`cancel-retire-root` nonce, sent to `POST /v1/home/link/retire/cancel` (built). Home builds a `retire-root` nonce
+only for a backup's "Remove this passkey" (D1042, 2026-12-11; before it, never). Opening a wallet and exporting a key from Home are a passkey prompt each, through the exit client.
+
+**The notices.** No new mail.
+
+- **The member's notice (D961) for a Google or email backup of a passkey wallet** names the other sign-in by its
+  kind, "a passkey" (W34), in D961's existing sentences ("Since 12 December, a passkey opens the same wallet as this
+  email address. …"). **A fix this piece must make:** `memberWords` in `packages/web/src/auth/email-page.ts` maps every
+  root that is not Google to "an email address", so today such a backup would be told the wrong kind. No such wallet
+  exists yet, so no one has seen it. The same holds for `providerName` in that file (the banner and the "Sign in with
+  the … that opens this wallet" step).
+- **A passkey can't be a member** (6.1), so the notice is never shown "to" a passkey.
+- **A passkey root** sees today's banner, reused: "A sign-in method was added: Google on 12 December." with its
+  buttons (D259, D875), in the window before `leave` (the window stays for it, as for Google).
+- **The removal's notices** are D1017's and D1021's, shown as 6.5 says.
+
+### 6.5 Removing a passkey, the window's part
+
+What D1023 left out because no page signed in with a passkey:
+
+- **The passkey holder's screens:** the waiting notice before the wallet opens (reused D1017 lines), **Keep this
+  passkey** (one more prompt, `cancel-retire-root`, `POST /v1/link/retire/cancel`), then "Removal stopped" and "The passkey still works." (E of section 6's 2026-12-11 table);
+  **Remove that sign-in** (one more prompt, `unlink_identity`'s `link_change` nonce, `POST /v1/link/unlink`, which must
+  first take a passkey proof: P5-b in 6.11), then "Sign-in removed." (W28) and the decided backup line (D1017 S2).
+- **A backup's own request** (from a Google or email sign-in of the wallet; where it starts is [question
+  9](#612-open-questions-for-the-tech-lead)): the title "Remove this passkey", "Takes 7 days. You can stop it until then." and the decided
+  "move your money" line (all reused, D1017), the button **Start removal** (A; Home's row button is "Remove this passkey"), then "Removal started" with "This
+  passkey stops working on 17 December." (D). A backup that asked sees at its next sign-ins "You asked to remove this passkey.
+  It stops working on 17 December." (F) with **Keep this passkey**. Failures: G to O of that table.
+- **After the removal:** the refused passkey's screen (6.3 H); "A sign-in was removed." on the card.
+
+The dates follow `@hana-id/core/removal-text` (UTC, D1023) everywhere.
+
+### 6.6 The quiet sign-in and the speed rule
+
+- **The window closes at the chain step, as every sign-in's does** (D990), and nothing shows after that (D1009). A
+  passkey sign-in has fewer steps before that point than Google's: no redirect, no Google page, one device sheet.
+- **One network wait between the Face ID and the window closing:** the vault's reads of the record and the wallet, on
+  both providers, all started together ([question 4](#612-open-questions-for-the-tech-lead)). The config reads start
+  earlier, when the window says `passkey`. For a sign-up there is no record read at all, and the identity reads start
+  while the user is still at the second prompt.
+- **What can hold the window**, and only when there is a reason: a notice before the wallet opens (a banner, a
+  waiting removal), the backup offer (at most weekly), "not ready yet". Each is a choice the user makes, never a wait.
+- **Never block the partner's page:** the SDK's `walletLoading`, `walletReady()` and a signing call that waits for the
+  wallet (D1009 pieces 2 and 4) work unchanged; the passkey is gone from the picture by then.
+- **Measured** with the existing marks (`hana-early:window-left`, `hana-early:wallet-ready`, `lastLogin.timings`) and
+  two new ones, `passkeyPrompt` (from the click to the device's answer) and `passkeyCheck` (from the answer to
+  `leave`). Target [estimate]: `passkeyCheck` under 0.5 s at the median and 1 s at the 95th percentile on sandbox-dev.
+
+### 6.7 Security
+
+**Already enforced, and the web relies on it but does not repeat it as the only check:**
+
+| Property | Enforced by |
+|---|---|
+| The passkey domain and the page's exact web address; UP and UV; `crossOrigin` false; the challenge's form | The contract (`webauthn.rs`); the API and the vault check the same first |
+| The proof names one identity: a registering proof signs its own key and id; an ordinary one is checked against the record | The contract; the vault's check |
+| A session opens only with the proof its vault chose (the session key signs the proof's hash) | The contract (counter 1 and 0 payloads) |
+| The app: `("passkey", "passkey:<scope>")` must be a client of the scope; Home only through `hana-home`, only where a wallet exists | The contract (`session_scope`, `exit_scope`, D1001) |
+| Removal rules, the cut-off of sessions, "a wallet must keep one sign-in" | The contract (v7, D1013) |
+| Limits, the stop, verification before paying for a relay, "Home's request is only ever a backup's own" (D1042; before it "Home may cancel, not ask") | The API (D972, D1003, D1021, D1042) |
+
+**What the web must add** (each with a test):
+
+1. **The window signs only challenges it built**, from parameters it authenticated and a nonce it recomputed; never
+   a value from a message, a URL or a server.
+2. **WebAuthn only in Journear's top-level auth pages**: `Permissions-Policy: publickey-credentials-get=(self),
+   publickey-credentials-create=(self)` on them, `()` on the vault; the window refuses to run framed (it already does).
+3. **No Signal API, and no path from a network answer to forgetting a passkey.**
+4. **`userVerification: "required"`, `residentKey: "required"`, `attestation: "none"`, `rp.id` the exact host**,
+   pinned in tests.
+5. **The vault trusts no single provider**: record, identity and removal read on both, any disagreement refuses.
+6. **Nothing secret in the browser's storage:** the saved values are a passkey's id and public key. The user handle is
+   random and the passkey's name holds no email or name.
+7. **Logs and errors** never carry a proof, a `cred`, a key, a `sub` or a path; refusal codes only.
+8. **The partner's page learns nothing new about the person:** `passkey` as a kind, never an id or a key.
+9. **A notice that must come before the wallet opens comes before `leave`** (a waiting removal, a banner, the
+   member's notice naming "a passkey"), read from the chain, not from the API's memory.
+10. **Home's page builds a `retire-root` nonce only for a backup's own request** ("Remove this passkey", after the
+    confirmation, for the identity Home is signed in with; D1042, 2026-12-11, which replaced "never builds one". The
+    rule the contract can't keep, removal design section 6).
+
+### 6.8 What stays off, and how it is switched on per env
+
+Five independent switches; all are off today, and a passkey button appears only when all are on:
+
+| Switch | Where | Today |
+|---|---|---|
+| The contract: layout v7 deployed, the env's `(rp_id, origin)` pair added (`admin <env> passkey:origins`, waits the governance delay) | Chain | v5 everywhere |
+| `PASSKEYS = "on"` | The API Worker | Set by nothing |
+| The web build's passkey domain, `HanaEnv.passkey = { rpId }`, from the manifest's `passkey` block (absent: the passkey code is never reached) | The pages and vault build | No such field; proposed for P5-a (the manifest's switch only; the limits stay piece 7) |
+| The app: `("passkey", "passkey:<scope>")` added to its scope (`AddClient`, waits `change_delay_ms`) and `passkey` in its `login_methods` | Chain and the API's D1 | Neither |
+| The page's SDK is 0.8.0 or later | The partner | 0.7.0 is the newest |
+
+**Order on sandbox-dev** (people's steps marked): the v7 governed upgrade (the Tech Lead and the council); its
+removal wait set to 10 minutes (owner call, decided D1005 question 9); the pair added; one staff test app
+(`pk_test_`) switched on by staff; the demo on SDK 0.8.0. Partners only after the questions below are answered, the
+sign-up backup exists (the security review's condition on PR 292: "the backup must exist before `PASSKEYS` goes on
+for anyone but staff"), the screens are approved and piece 7's console switch exists. Every wallet made on
+sandbox-dev's `workers.dev` domain stops working when testnet moves to `passport-staging.hanawallet.io` (D966
+decision 10); the test app says so in its own text.
+
+### 6.9 Tests
+
+**Unit (vitest):**
+
+- window: the options of `create()` and `get()`; the challenge equals the vectors' for given parameters; a parameter
+  changed in transit makes the window stop; every `DOMException` name to its screen; the saved values and their cap;
+  `excludeCredentials`; the two locks on the button; no `signalUnknownCredential` (or any `signal*`) in the built
+  bundle; the member's notice and the banner for a wallet whose root is a passkey say "a passkey", never "an email
+  address";
+- vault: candidates and record reads with fixtures (a real signature from each family once captured, the rare
+  four-candidate case, an RSA list with other entries before and after); providers that disagree; "no record" with
+  and without the key saved; a removal waiting, in force, recorded; split never used; the SDK gate for every message
+  that names a provider; the re-sync after an unknown outcome;
+- SDK: `method: 'passkey'` accepted by 0.8.0 and refused by the request check of older ones; the new types;
+- API (in P5-b, P5-c): each link route and Home's routes with a passkey proof, refusals, limits, and `hana-home` never
+  passing a link route.
+
+**End to end (Playwright, Chromium, the DevTools virtual authenticator: `WebAuthn.addVirtualAuthenticator` with
+`ctap2`, `internal`, resident keys and user verification):** the e2e chain mock gains `get_passkey_config`,
+`get_passkey`, `get_rsa_passkeys` and a session open that checks a proof with the core verifier. Specs: sign up;
+sign in; a second browser context with the credential copied in (`WebAuthn.addCredential`) as the new device; cancel
+at the sheet (`isUserVerified: false`, or presence off) and cancel by closing the window; "not ready yet" with and
+without the saved key; a second Create refused by `excludeCredentials`; a backup added later; the removal screens
+(Keep, Remove that sign-in, a backup's request); Home's sign-in and cancel; export; the quiet sign-in's marks with a
+passkey; **an SDK 0.7.0 page against the same app** (no passkey button, everything else as before). WebKit and
+Firefox run the same specs with Playwright's own fake authenticator if [To confirm](#to-confirm) 8 says it works,
+else they run the no-WebAuthn path only.
+
+**Only by hand, on real devices** (the device round, piece 8): iPhone and Mac with iCloud Keychain; Android with
+Google Password Manager; Windows Hello (RSA, device-bound: the stronger backup line); a security key with a PIN;
+1Password and Bitwarden; a phone used by QR code from a laptop; whether Safari needs the **Continue** click (To
+confirm 5) and clears the saved key after a week (13); `getPublicKey()` on Firefox and Windows Hello (23); DER forms
+(24); in-app browsers (14); a screen reader through the window's passkey screens; the times of 6.6 on a mid-range
+Android phone.
+
+### 6.10 Not in this piece
+
+A passkey added to a Google or email wallet, or as a member (no contract method); a second passkey in a wallet; the
+bot check (before mainnet); the console's switch, the manifest's limits and the watchdog's pins (piece 7); starting
+the device's sheet without a click (question 8); WebAuthn's newer "immediate" mode, which would tell "no passkey"
+from a cancel without a sheet (not in browsers yet [to confirm]).
+
+**Address impact: none.** Nothing here reads or changes a derivation input. The identity rule is frozen from the
+first real passkey wallet ([What changes where](#what-changes-where)), and this piece is what makes one possible:
+switching it on for partners does that; staff testing on sandbox-dev's throwaway passkey domain does not.
+
+### 6.11 The PR split, in dependency order
+
+Days are working days of build and review [estimate].
+
+**First, from piece 5 (the API) and the links piece; they can start now, beside each other:**
+
+| # | PR | Needs | Days |
+|---|---|---|---|
+| P5-a | `passkey` as a login method: the `apps` rebuild with `passkey` in `login_methods`, `GET /v1/app` lists it (only with `PASSKEYS` on and the scope's client in force), the core protocol's `LOGIN_METHODS` and parsers (the vault accepts first: it deploys before the API sends it), the manifest's `passkey` block that sets `PASSKEYS` and `HanaEnv.passkey` | nothing | 2 |
+| P5-b | `/v1/link`, `/v1/link/cancel`, `/v1/link/unlink` take an ordinary passkey proof as the account's side or the actor, with the passkey brakes (as `retire.ts` does) | nothing | 2–3 |
+| P5-c | Home's identity gate and `POST /v1/home/login` take a passkey proof (`hana-home`) | nothing | 2–3 |
+| L | The sign-up backup: its nonce's bytes and vectors (To confirm 22), `signup_link` in the contract (a new method, no layout change), `linkJwt` on a passkey login in the API, the email issuer's code purpose and mail | its own design review; a governed upgrade | 6–8 |
+
+**Row L as built (2026-12-11).** The contract part: PR 347, D1030. **The API part: D1034**, branch
+`feat/passkey-signup-link-api`. With `PASSKEYS` on, `POST /v1/login` takes a passkey proof with `linkJwt` (a Google or
+email token, never with `linkImmediate`), relays `link_jwt` alone, and first refuses what `signup_link` would: links
+not open, a passkey that has a wallet, link or account (`not_new_wallet`), a nonce other than this session's and
+passkey's `signup_backup` nonce, a backup with a wallet or in an account, a session signature that doesn't cover the
+token; with the switch off, every answer is byte for byte as before (`api.md` "The backup chosen at sign-up").
+**The email issuer's part: D1034**, same branch: the code purpose `signup_backup` (commitment: the sign-up's session
+and the passkey's identity key; the `signup_backup` nonce computed by the issuer) and two mails, in the words the
+Tech Lead chose on 2026-12-11:
+
+- *Code mail* (its own purpose, D199): subject "Your code to add this email as a backup in App"; heading "Your code
+  to add this email as a backup"; first line "Your code to add this email as a backup in “App”:", then the code; last
+  line "Didn’t just sign up with a passkey? Ignore this email."
+- *Notice mail* once it is a backup: subject and heading reused (subject "A sign-in method was added in App", heading
+  "A sign-in method was added"); "This email and
+  a passkey now both open your Journear wallet in “App”."; then "Not you? Someone made a wallet with your email as its
+  backup. Change your email password, then sign in to “App” with this email to remove it. Don’t add money to that
+  wallet."
+- *When:* at minting, as the automatic link's notice is (no new route), only to the address being added.
+- *Rendered under the house rules:* subjects carry the app's name without the curly quotes, headings carry no app
+  name (D687); the lines above are as rendered.
+- *Gate* (the issuer review of PR 352): the API tells the issuer per app `signupBackupOn` (`PASSKEYS` on and the app
+  naming `passkey`); the issuer refuses `signup_backup` unless it is true, at `start` and again at `verify`
+  (`403 signup_backup_disabled`); a missing field (an older API) is off.
+
+**For 6-4** (the security review of PR 352): the login-CSRF risk D1030 accepted stands, so the sign-in window shows
+the backup's email address or Google account to the person before the backup is sent with the sign-up. *(Amended by
+D1038, the Tech Lead's decisions of 2026-12-11: the sign-up backup is email only, the typed address being shown;
+Google's account chooser counts as showing the account for the later backup.)*
+
+*P5-b as built (2026-12-11, branch `feat/passkey-p5b-links`, not merged, not deployed):* `apps/api/src/links.ts`, with the relay's settling shared with `retire.ts` (`passkey/relay.ts`). `/v1/link`'s `accountJwt` and `/v1/link/cancel`'s and `/unlink`'s `jwt` take the passkey's **ordinary** proof for `passkey:<scope_id>` with the same nonce's 32 bytes a token carries; `newJwt` stays a token. Only with `PASSKEYS` on and a v7 contract (`passkeyLinksOn`, the removal routes' rule); otherwise every route answers exactly as before (the same `400` words; with the switch off nothing more read; tested byte for byte). Refused before any relay: a registering proof, a `hana-home` or another scope's proof, a broken signature, an unknown passkey, a nonce for another action, epoch or salt, and a passkey whose removal is in force (`409 sign_in_removed`). **The app's choice (D1031):** an add (`/v1/link`) needs `passkey` in the app's `login_methods` and is held by the app's stop, as a sign-in (P5-a) and as an email token's add; a cancel or unlink is gated on neither, as email's removal (review L6) and `retire.ts` are not, so a hostile link can be cancelled and a hostile backup removed (6.5's "Remove that sign-in") after a partner turns passkeys off or staff stop them. The open-relay slot: an add's from the app's pool, a cancel's or unlink's from the wallet's own. Every route keeps the address's block, and a contract refusal of the proof is settled as a sign-in's. For 6-4: a later backup from Passport Home has no route yet (Home has no app, and `/v1/link` needs one); for 6-5, "Remove that sign-in" is `/v1/link/unlink` with the passkey's proof, allowed while the removal waits. After the security review of PR 348, `/v1/link/unlink` also judges the holder of the root's power as the contract does once a removal is in force (the oldest active member, `acting_root`) and refuses an unlink that would leave no active member (`last_sign_in`) before a relay.
+
+**Then piece 6:**
+
+| # | PR | Needs | Days |
+|---|---|---|---|
+| 6-1 | The vault's passkey path: proof intake, finding the key, both-provider reads, verify, path rules, combined only, the removal read before `leave`, the SDK gate; `Permissions-Policy` headers; the no-Signal test | P5-a | 3–4 |
+| 6-2 | The sign-in window: chooser, sign in, sign up with Continue, saved keys and `excludeCredentials`, "not ready yet", the no-WebAuthn and error screens, the export window; the e2e chain mock and the Chromium specs | 6-1 | 4–5 |
+| 6-3 | SDK 0.8.0, React, the demo's button, release notes; the old-SDK e2e spec | 6-1 (beside 6-2) | 2 |
+| 6-4 | Backups: the later backup in the window, Home's "Ways to sign in" add; the member's notice and the banner naming "a passkey" (`memberWords`, `providerName`); the sign-up step when the contract has `signup_link` (it shows the backup's email or Google account before sending it: row L "as built") | 6-2, P5-b; L for the sign-up step | 3 |
+| 6-5 | Removal in the window (6.5) | 6-2, P5-b | 2–3 |
+| 6-6 | Passport Home with a passkey: sign-in, the wallets from the chain, Keep this passkey per scope, open and export. *(Notes from P5-c, D1032: the Tech Lead decided 2026-12-11 that people who sign in only with a passkey have no name on Passport Home for now, so the page hides the name section for them (the API refuses the writes, `403 passkey_no_name`); a name for passkey-only users may come later. The page gives the API's `409 sign_in_removed` (a scope where the passkey's removal is in force) its own state, security.md's follow-up (2); `GET /v1/home/config` says nothing about passkeys yet: this piece decides what it needs.)* | 6-2, P5-c | 3–4 |
+
+*2026-12-11, 6-1 as built (D1033; branch `feat/passkey-6-1-vault`; `architecture.md` "The vault's passkey sign-in",
+`security.md` "Passkey sign-in in the vault"). No contract change; no path or derivation input changes. Where it
+differs from the text above, or settles what the text left open:*
+
+- *The window relays the device's raw answer, not a proof (`RelayPasskeyAnswer`: form, credential id, the two
+  statements, the DER or RSA signature, and for a registering answer the key it read at creation). The vault builds
+  the proof from its own claims (6.3 A said the window builds it): the window can't know an ordinary proof's key id
+  on a device without the saved key, and the vault then never takes a claim from the relay. The window builds only the
+  challenge, from auth-params' new `passkeyExpiresAtMs` (the vault's corrected clock + 10 min), `scopeId` and the
+  session nonce.*
+- *A refusal before anything is sent is a follow-up notice, `passkey_check` (`not_ready`, `unchecked` with the
+  refusal's code, `removed`, `removal_waiting` with its date), answered in the next slot with another passkey answer
+  (try again, or a registering Continue), `{choice: 'keep'}` after a waiting removal (go on; the Keep and Remove
+  requests themselves are the window's, 6-5), or `{error}` (the sign-in ends `login_cancelled`). At most three
+  notices, so `leave` still fits the channel; then an existing code. 6.3 H's `passkey_vault_refused` log line has no
+  home in the vault (it logs nothing): the code rides in the notice for the window's report.*
+- *A registering answer whose identity already has its wallet opens that wallet (the contract leaves an existing
+  record alone and opens the same path), rather than 6.3 C's "checks the sub has no wallet": the same key is the same
+  wallet, and a sign-up retried after its first try landed must open it.*
+- *The manifest now refuses the `passkey` block without `rpcFallback` (6.7 item 5: one provider refuses every passkey).*
+- *A passkey sign-in's timings have no stage of their own: the port record has no room (`TIMINGS_MAX_KEYS`), so the
+  hello → answer residual is `google` and the vault's check is in `verify`. For 6-2: give the passkey its own stage
+  label once the record has room (dropping or merging an unused key).*
+- *Until 6-2 the window drops `passkey` from `methods` and ignores a follow-up key sent only for a passkey; the vault
+  drops that channel when a Google token arrives instead, so a Google sign-in is today's message for message.*
+- *A passkey wallet's saved session reopens only for an SDK of 0.8.0 or later in a build with the switch (an older
+  page of the same app leaves the record alone); `hana.account()` names a passkey root only to such an SDK;
+  `hana_linkAccount` and key export refuse a passkey wallet (6-4, 6-2). `passkeyRemoval` in `hana.account()` is 6-3's.*
+- *Left for 6-2 to design: how "Use another way" continues the same sign-in after a `passkey_check` (the token slot is
+  spent by then); today the window can only end it (`{error}`) and the page signs in again.*
+
+*2026-12-11, 6-2 as built (D1035; branch `feat/passkey-6-2-window`; `architecture.md` "The sign-in window's passkey
+step", `security.md` "Passkey sign-in in the sign-in window"). No contract change; no path or derivation input
+changes. Where it differs from the text above, or settles what the text left open:*
+
+- *The step lives in `/login` (`passkey-page.ts`) and reads the vault's notices itself: `passkey_check` screens and
+  answers there; `leave` with no banner closes the window; any other notice is handed to `/login/email`'s follow-up
+  mode with the notice it already read (a slot is read once). `/login`'s CSP lists the API only with `PASSKEYS=on`.*
+- *Timings: 6-1's note is done. `passkeyPrompt` (the device's sheets, the window's) and `passkey` (hello → answer
+  residual) are their own stages; a record holds them or Google's and email's, never both, so the limit holds.*
+- *`passkey_check` `removed` gains `waitMs` and `recorded`, `removal_waiting` gains `waitMs`, so the window writes
+  D1017's dates as D1023 does ("Passkey removed on 17 December" only once recorded, else "This passkey no longer
+  works here").*
+- *"Use another way" after a `passkey_check` (the Tech Lead's decision, 2026-12-11, D1035 item 8): on W21's screen
+  the window answers `{choice: 'other'}` and shows the chooser with Google and email only; the vault drops the passkey
+  attempt and reads a Google or email token from a **switch leg** (core `passkeySwitchLeg`: a first slot and a
+  follow-up key of its own, derived from the login's follow-up key and the notice slot), checked as a first answer.
+  Google's callback and the email step run unchanged on the leg. The removed passkey's screen keeps no button (below).
+  Before anything is relayed, W5 goes back to the chooser as 6.3 C says.*
+- *`login({method: 'passkey'})` (D1035 item 9; the vault side is 6-3's): the window opens on "Signing in" with W2,
+  the W1 button and W5; without WebAuthn, the chooser with W23.*
+- *A removed passkey's screen has no button: the window ends the sign-in at once (`{error: 'passkey_removed'}`).
+  A waiting removal's screen has **Continue** only (`keep`); **Keep this passkey** and **Remove that sign-in** are
+  6-5's.*
+- *W8 and W25 are shown whole under "Signing in" (they are one line each); W22 under "Signing in" too.*
+- *Each sheet's WebAuthn `timeout` is the time left before `passkeyExpiresAtMs` less 30 s, held to 30 s … 300 s;
+  with none left the window stops instead of prompting. Device and check codes appear only on the support line.*
+- *The export window's passkey step is **not built**: the vault still refuses key export for a passkey wallet
+  (`isOwnLoginPath`), so no one meets it. It needs the export page's own check of the answer (the vault's
+  `checkPasskeyAnswer` on its two providers) and a passkey `/v1/login` body: a follow-up PR.* *(Built since: the note
+  below.)*
+- *The e2e chain mock is the spec's own: `apps/e2e/tests/passkey-window.spec.ts` plays the vault (auth-params, the
+  relay, the notices) against PASSKEY_ENV's real `/login` at `localhost`, and checks each answer with the vault's
+  `checkPasskeyAnswer` over an in-test chain. After 6-3, `demo-passkey-button.spec.ts` joins `method: 'passkey'` end
+  to end (the SDK, the vault's auth-params, the window's passkey step); the whole stack through `/v1/login` with a
+  passkey needs a `localhost` vault and API, and is not in the e2e yet.*
+
+*2026-12-11, 6-4 as built (D1038; branch `feat/passkey-6-4-backups`; `architecture.md` "A passkey wallet's backup
+added later", `security.md` the same). No contract change; no path or derivation input changes. What it settles:*
+
+- *The later backup (6.3 E) runs on the follow-up channel: `leave` and `done` carry `backup` (the offer; `done` with
+  Google's `link_new` nonce and, with email, email's `link_new` commitment); the window answers with the new
+  sign-in's token; the vault sends `prove` with provider `passkey` (`link_account`: both identity keys, epoch, salt,
+  an end time, the credential id); the window asks that credential only, with a challenge it rebuilt; the vault
+  checks it (`checkPasskeyAnswer`) and calls `/v1/link` (P5-b). The window lives in `/login/email`, whose
+  Permissions-Policy now allows `get` (never `create`).*
+- *Offered only to a wallet already opened with no member, after an ordinary proof, never while a signing call waits
+  for the sign-in; at most once every 7 days per browser, "Don't ask again" from the second showing (D1028).*
+- *W14 (device-bound) is chosen from the BE bit of the sign-in answer's authenticator data.*
+- *W18 shows as the heading "Backup added." and the line "It works from <date>.". Refusals show W19 or D881's
+  reused lines under W12 with the code for support. W35's screen has Continue only (closing the window ends it).*
+- *The member's notice and banners name a passkey as "a passkey" (`memberKindWords`, `providerName`).*
+- *Decided by the Tech Lead on 2026-12-11 (D1038): Google's account chooser (`prompt=select_account`, no hint)
+  counts as showing the Google account for the later backup; the sign-up backup is email only.*
+- *A `/v1/link` with no refusal (`link_in_flight` included) is judged from the chain (both providers, up to three
+  reads): added, or `link_unknown` (D1038 item 10).*
+- *`link_unknown` shows "We couldn't tell if the backup was added." (the Tech Lead's line, 2026-12-11; D1038 item 12).*
+- *The sign-up step (D1038 item 11; the Tech Lead, 2026-12-11), email only, gated on the v7 mark (`get_config` lists
+  a positive `retire_delay_ms`) read by the vault on both providers, failing closed; a contract test pins that a v7
+  build has `signup_link`. Between Create and Continue: W12, W13/W14, "Continue with email", "Not now"; the email code
+  step on `/login/email` (`signup_backup`); "Backup added." (W17) with W10 and Continue; the token rides beside the
+  registering answer as `backup` and goes to `/v1/login` as `linkJwt`. A refusal (`passkey_check` `backup_refused`)
+  shows the offer again with W19 or its code.*
+- ***Not built:** Home's "Ways to sign in" add (6-6 gave Home a passkey sign-in; the add needs a route of its own:
+  `/v1/link` and the email issuer need an app).*
+
+*2026-12-11, 6-3 as built (branch `feat/passkey-6-3-sdk`; `integration.md` "Release notes" 0.8.0, sections 3, 4, 10
+and 15; `architecture.md` "The vault's passkey sign-in"; `security.md`; the React and demo READMEs). The SDK side of
+0.8.0, without the version bump (the release commit moves the version, D1024): until then the SDK names 0.7.0 in its
+hello, so the gate keeps every page off the passkey path. No contract change; no path or derivation input changes.
+Where it differs from the text above, or settles what the text left open:*
+
+- *`hana.login({method: 'passkey'})`: core's `hana_login` takes `passkey` (`emailHint` only with `email` or no
+  method); `hana_linkAccount` still refuses it. The vault refuses it `login_method_unavailable` unless every lock of
+  `passkeyOffered` is open (the switch, the app, the SDK), and otherwise sends auth-params with `method: 'passkey'`
+  among `methods`. Core now takes `method` in auth-params when it is one of `methods` (passkey included): **6-2's
+  window must open on its passkey step for it**; the 6-1 window ignores it, so a Google-and-passkey app goes straight
+  to Google until 6-2.*
+- *`passkeyRemoval` is `{effectiveAtMs, requestedByKind, inForce, final} | null` (the table's `effectiveAt` renamed to
+  the SDK's `…Ms` form, as in `AccountMethod` and `LinkChange`). `requestedByKind` is `passkey` when the passkey
+  itself asked, the member's provider when a member asked, and null when the asker is no longer in the wallet;
+  `effectiveAtMs` is the in-force time once in force; `final` is in force and recorded. An SDK of 0.8.0 or later
+  always gets the key (null for a Google or email wallet); an older one gets `{methods}` exactly. A passkey wallet's
+  account is read on both providers (`readPasskeyAccount`), and a disagreement or a provider down is
+  `api_unavailable`, never an answer from one provider.*
+- *The demo's button says "Sign in with a passkey", like "Sign in with Google" and "Sign in with email" beside it
+  (the Tech Lead's choice, D1036; the window's chooser keeps W1), and W2 is its progress line. The "Last login" stats cell shows the time alone for a passkey login (no note). It shows only when the demo's build has the manifest's `passkey` block (none today). For a
+  passkey `login_method_unavailable` it shows the SDK's own sentence, since the demo's sentence for that code is
+  about email.*
+- *The e2e stack has passkeys on (`E2E_ENV.passkey`, `PASSKEYS: 'on'`, the scope's passkey client on the mocked
+  chain for apps that list it; the preview and live envs without them). `passkey-old-sdk.spec.ts` shows a page naming
+  0.7.0 is offered Google and email only, sent nothing naming a passkey, and refused a passkey by name, against the
+  same app where a page naming 0.8.0 is offered one; `demo-passkey-button.spec.ts` covers the demo's button.*
+
+*2026-12-11, 6-5 as built (D1037; branch `feat/passkey-6-5-removal`; `architecture.md` "Removing a passkey in the
+sign-in window", `security.md` the same). No contract change; no path or derivation input changes. Where it differs
+from 6.5, or settles what it left open:*
+
+- *The holder's Keep this passkey and Remove that sign-in are inside the passkey sign-in, driven by the vault: the
+  `removal_waiting` notice carries the change's parts (`change`: identity keys, epoch, salt, the asking member when it
+  is an active Google or email sign-in; `self` when the passkey asked), the window signs the `link_change` nonce of
+  the clicked action and relays `{removal: {action, passkey}}`, the vault checks, relays and answers with
+  `passkey_removal` (done, none, refused, late, unknown). The window never calls the API.*
+- *Continue (W11) stays beside Keep and Remove ("decide later"): the holder may sign in without choosing. Close on a
+  result goes on signing in (both decided by the Tech Lead on 2026-12-11, D1037); after L ("Too late") the window ends the sign-in. F is shown to the passkey holder too when the passkey
+  itself asked (no Remove then).*
+- *Remove that sign-in's busy and failure screens reuse D881's words for a sign-in's removal ("Removing the Google
+  account", "The Google account wasn't removed", "Nothing changed. The Google account still opens this wallet.",
+  the can't-tell lines). H, M and N's advice is D881's ("Close this window, then sign in to <app> again [later] to try
+  again." / "… to see them as they are now."), not "the existing Google hint" (the holder signed in with a passkey).
+  J and L sit under G's "Removal not stopped"; O's title is "We couldn't check the removal".*
+- *An offer only while `passkey_removal` and `leave` still fit the follow-up channel (checks ≤ 3, notices ≤ 4).*
+- *After the security review of PR 357: "Remove that sign-in" first shows D881's confirm screen (its title, cost and
+  later lines, "Remove it" / "Go back"; not its check line, the check being the passkey prompt); a success is shown
+  only once both providers show it (else O); a removed sign-in with another backup left and no notice left signs in
+  as Continue does; an outcome for another action ends the sign-in.*
+- **Not built in 6-5** *(each needs a piece or a decision):* *(1) a backup's own request (A, B, D): Home's "Remove this
+  passkey" opening the window for one scope and `POST /v1/link/retire` "through the app's route" (D1028 question 9)
+  needs an app's publishable key, which Home doesn't have; which app's key Home uses is open for the Tech Lead.
+  (2) F with Keep this passkey for a backup at its next Google or email sign-in (the vault's Google and email paths,
+  no passkey prompt there; the cancel needs that sign-in's token and a code mail for email, D1021's route). (3) The
+  card's "A sign-in was removed." with P ("Nothing was moved.") after a session is cut off.*
+- **After 6-5 (branch `feat/passkey-6-5-backup-keep`, D1044):** *(3) is built: when the API answers a sign-in
+  `409 session_cut_off`, the error keeps its code (`api_unavailable` at the relay, `derive_failed` at the derive),
+  says "A sign-in was removed." and carries `data.reason: 'session_cut_off'`; once the window has
+  left, the card shows "A sign-in was removed." with **Sign in again** (without P, the Tech Lead's decision of 2026-12-11), which opens
+  a fresh sign-in (a new session key). `404 unknown_session` with `sessionKeyInUse` is not read as a removal (a
+  revoked session answers the same). (2) is NOT built, and can't be yet: the vault refuses a Google or email sign-in
+  that is a member of a passkey's wallet (`pathIdentity`: `root_unsupported`) on every branch, so a backup has no
+  sign-in at which to see F, and "the backup opens the wallet throughout" (the removal design) is not true of the
+  vault today. Letting a backup's sign-in open a passkey's wallet is a piece of its own, open for the Tech Lead; the
+  notice, the vault's proof check and the window's screens written for F are kept unmerged on
+  `feat/passkey-6-5-backup-keep-wip`.*
+- **After D1045 (branch `feat/passkey-6-5b-backup-keep`, D1048):** *(2) is built. A Google or email backup that signs
+  in while its wallet's passkey removal waits sees, after the member's notice and before the wallet opens, F (when it
+  asked) or D1017's line 6, with **Keep this passkey** and **Continue**. Keep is a fresh sign-in of the same method
+  (Google again, or one more code) over the `link_change` nonce of `cancel-retire-root` with the backup as the actor;
+  the vault checks that token, relays `POST /v1/link/retire/cancel` once and says what became of it from the chain on
+  both providers (E, G to O; I when the check didn't finish). Close goes on signing in, after L too (a backup still
+  opens the wallet). No new words. Not shown for a removal in force; within a minute of its time, Continue only. If
+  the NEAR providers don't agree whether a removal waits, the window says so (O's title, Continue only). Once the
+  removal is in force, the member's notice reads "A passkey was removed", "On 17 December. Whoever had it may still
+  be able to use this wallet's money." (the Tech Lead's words, 2026-12-12), with its advice and buttons unchanged.*
+
+*2026-12-11, 6-6 as built (D1039; branch `feat/passkey-6-6-home`; `architecture.md` "Passport Home with a passkey",
+`security.md` "Passport Home with a passkey"). No contract change; no path or derivation input changes. Where it
+differs from the text above, or settles what the text left open:*
+
+- *`GET /v1/home/config` gains `passkeySignIn` (only with `PASSKEYS=on`: `true` while `("passkey", "hana-home")` is in
+  force). Home shows W1 only with it, a passkey domain in the build and that domain as the auth origin's host; W33
+  under it, W23 in its place without WebAuthn. W4 isn't shown on Home.*
+- *Home checks its own sign-in proof before using it (the vault's checks: both providers, this env's domain, the auth
+  origin's address) and after the sign-in offers only that passkey (`allowCredentials`).*
+- *Wallets: every listed scope's `get_identity(scope, "passkey", sub)` on both providers (five at a time); an own,
+  opened identity is a wallet; any difference fails the list. No wallets: W32. A removal in force: the wallet shows as
+  not openable here, and "Ways to sign in" shows "Passkey removed on <date>" and the money line.*
+- *The name row and "What this app gets" are hidden for a passkey (D1032 point 6).*
+- *Opening and moving a wallet: the exit route, one prompt, the passkey CKD payload; `409 sign_in_removed` reads
+  "This passkey no longer works here".*
+- *Keep this passkey: on the passkey's own row while its removal waits; one prompt, one
+  `POST /v1/home/link/retire/cancel`; lines C, E, G, J, L, O, and Home's existing reasons for M, N, H. After every
+  answer the identity is read again on both providers; a result only where the chain agrees, else O (PR 359 review).*
+- *As the viewer, the passkey gets no line sending it to the sign-in window to remove or cancel (the window offers a
+  passkey sign-in neither); a waiting sign-in keeps its warning alone.*
+- *Not built: the export window's passkey step (still refused by the vault, as 6-2 says).*
+- *Remove this passkey, for a backup (2026-12-11, branch `feat/passkey-home-remove`, D1042; not merged, not
+  deployed): `POST /v1/home/link/retire` (`handleHomeRetire`, `apps/api/src/retire.ts`) and `home-passkey-remove.ts`.
+  The passkey's row offers it to a Google Home sign-in that opens the wallet, on the shared Google client, with no
+  removal waiting and the contract's wait read on both providers. Screens: D1017's title, wait and money line with
+  D881's Google line, A and "Go back"; D902's sign-in step; B; D with the devices line; F and line 6; G with Home's
+  forms of H, I, M, N; L; O. A result only where both providers agree with it. Built after it (D1046): an email Home sign-in's
+  request, with D881's "We’ll send one more code to your email address to check it’s you." and Home's code step. Not built: a sentence under the list for where the
+  button is offered (the two existing ones are left out there).*
+- *The Tech Lead's words (2026-12-11, D1039): the top bar says "Signed in with a passkey"; before moving a wallet out,
+  "Confirm with your passkey first."; the signed-out small print starts "Sign in the way you do in those apps." for
+  every way Home offers.*
+
+*2026-12-11, a backup opens the passkey wallet, as built (D1045; branch `feat/passkey-backup-signin`;
+`architecture.md` and `security.md` "A backup opens the passkey wallet"). The vault's side of "Linking moves nothing: a
+backup opens the passkey wallet's existing path" and "A lost passkey", which no piece above had built: until now the
+vault refused such a sign-in (`root_unsupported`). No contract change, no API change; no path or derivation input
+changes. What it settles:*
+
+- *A Google or email sign-in that is an active member of a passkey wallet opens `{scope}#passkey#{sub}#{key_index}`,
+  the path the passkey's own sign-in derives (the contract's `settle` already gave such a session that path). Only
+  in a build with the switch and for an SDK of 0.8.0 or later; elsewhere it is refused as before. The gate is not
+  the app's list of methods.*
+- *A member's rules are unchanged: both NEAR providers must name the same root, the member's notice comes first (it
+  names "a passkey"), a waiting backup is `link_pending`. With no channel for the notice, the backup is refused.*
+- *Removals are the contract's: a removed backup opens only its own wallet; a removal of the passkey, waiting or in
+  force, leaves the backup opening the wallet. The notices of 6.3 F stay 6-5's.*
+- *"Key export is a sign-in": a session a backup opened exports through the export window, where that backup signs in
+  again and gets the passkey's path. A session the passkey opened gets the passkey step (D1041); one a backup opened never does. Passport Home refuses as before.*
+- *The wallet directory (D1047, the Tech Lead): a passkey's wallet has its rows like any other (the vault's wallet
+  record writes them, the passkey as the root row); a backup's sign-in adds the backup's row and
+  carries the Support ID; Home then treats the backup as a member of that wallet (the lost-passkey table's "the backup
+  opens the same wallet").*
+- *Not built, for the Tech Lead (D1045's open points): an automatic link into a passkey wallet at sign-in; a waiting
+  backup's "Cancel this link" (no chosen wording for a passkey wallet).*
+
+*2026-12-11, the export window's passkey step as built (D1041; branch `feat/passkey-export`; `architecture.md` "Key
+export", `security.md` "Key export of a passkey's wallet"). No contract or API change; no path or derivation input
+changes. Where it settles what the text above left open:*
+
+- *The prompt runs in the export window itself, as 6.2 says and as Home's move does (piece 6-6, PR 359), not in a child sign-in
+  window (6.4's list put it under the sign-in window's step): no relay and no notices; `/login` in export mode still
+  offers no passkey.*
+- *The vault's `hana:export-context` gains `passkeySub` (public: the path's 64 hex characters), only for a passkey's
+  wallet, in a build with a passkey domain and for SDK 0.8.0 or later. The window uses a checked proof only when it
+  is of that passkey.*
+- *The challenge is built from the export window's own one-use session (its key, end, salt, `max_uses` 1), for
+  `passkey:<scope>`, with a 10 minute end; the answer is checked with the vault's `checkPasskeyAnswer` on both
+  providers before `POST /v1/login`, whose session signature covers the proof (the passkey CKD payload).*
+- *A removal in force sends nothing and shows the sign-in window's screen for it; a waiting one shows D1017's line 6
+  with **Continue** (W11) before the key is fetched, and the key then held is erased at the removal's time at the
+  latest. Only the wallet's own passkey's removal is shown: another passkey's reads "Wrong passkey.".*
+- *Words: "Confirm with your passkey first." (the Tech Lead's line for Home's move, 2026-12-11, piece 6-6) under the window's own "Sign in again to continue"; W2, W11,
+  W20, W22, W23 and D1017's lines 6 to 8. Another passkey than the wallet's reads "Wrong passkey." (the
+  Tech Lead's choice, 2026-12-11); the device refusing the page's domain keeps the window's existing "The export
+  could not start.".*
+- *Left open for 6-4: a backup's export of a passkey wallet (this window would ask a backup's session for the
+  passkey).*
+
+**Piece 6 is 17 to 21 days, not this spec's 10 to 13:** the old estimate had no removal screens, no Home cancel, no SDK
+gate and one backup path. With P5-a to P5-c (6 to 8) running first or beside, and 6-4 to 6-6 side by side, the
+elapsed time from start to staff testing on sandbox-dev (after 6-1, 6-2, 6-3 and the v7 upgrade) is about 10 to 12
+working days, and to partner-ready (everything above, L included, screens approved) about 18 to 22 [estimate].
+
+### 6.12 Open questions for the Tech Lead
+
+**Answered by the Tech Lead on 2026-12-11 (D1028): questions 1 to 9 all as recommended** (question 10, the wording:
+D1027). Also confirmed the same day: the backup at sign-up stays optional, and wallets whose only sign-in is a passkey
+are allowed (D964, D966). Question 9 supersedes D1005 question 6 for Home's route (below). The right-hand column is
+therefore the decision.
+
+Each with a recommendation. None changes an address.
+
+| # | Question | Recommended |
+|---|---|---|
+| 1 | **The backup at sign-up.** It needs `signup_link`, which no contract has. (a) Build it (L above: a new contract method, no layout change, a governed upgrade) and ship the sign-up step on it; (b) drop it and rely on the later backup (a third prompt, and the backup works only after 24 hours, so a device-bound passkey lost on day one loses the wallet) | **(a)**, as D966 decided. Staff test on sandbox-dev without it; partners only once it is in. The later backup (E) is built either way |
+| 2 | **The chooser: one passkey button or two.** (a) One, **Continue with a passkey**: a returning user gets the prompt at once; a new user meets the device's "no passkey" sheet once, closes it, and then sees **Create a passkey** with "This makes a new, empty wallet."; (b) two buttons, sign in and create (this spec's [Flows](#flows)); (c) one button that opens a small screen with both | **(a).** Fewest steps for the user who comes back, the chooser stays three buttons, and a new wallet can be made only after the device said it had no passkey here, which guards against threat 18 |
+| 3 | **Offer passkeys only to pages on SDK 0.8.0 or later?** An older SDK refuses an account answer that names `passkey`, so `hana.account()` would fail for those users | **Yes.** An old SDK page behaves exactly as today; a partner turns passkeys on with 0.8.0 |
+| 4 | **The window hands the proof to the vault before any chain read, and the vault reads everything side by side** (both candidates' records and wallets, on both providers: about twice the reads of today's spec, and 0.2 to 0.4 s sooner) | **Yes** |
+| 5 | **How Home finds a passkey's wallets.** The wallet directory keeps no passkey row (D972 choice 18) *(corrected 2026-12-11, D1047: it holds a passkey wallet's rows, written by the vault's wallet record; Home still reads the chain for the passkey itself)*. (a) Read the chain for each app in Home's list that accepts passkeys; (b) design a directory row with a hashed key first | **(a)** now (testnet has few apps); (b) only if Home gets slow |
+| 6 | **How often the later backup is offered** (it holds the window open for a click) | **At most once every 7 days per browser, never on the sign-up's own run, "Don't ask again" from the second time** |
+| 7 | **May an app offer a passkey without Google?** Today every app lists Google | **Not in this piece.** Decide with piece 7's console switch |
+| 8 | **Start the device's sheet without a click** when the partner asked for `method: 'passkey'` (Chromium is thought to allow it and Safari not [to confirm]; a refusal for want of a click looks the same as a cancel) | **Not now.** The button always; decide after the device round |
+| 9 | **Where a backup asks to remove a lost passkey.** D1005 question 6 decided Home may cancel but not ask, so no page offers it today. (a) Home's passkey row gets **Remove this passkey**, which opens the sign-in window for that one scope; the request goes through the app's route (`/v1/link/retire`) with a fresh Google or email sign-in for that scope, one window per scope, as an app's window could do; (b) a line in the window after a backup's sign-in to such a wallet (gone in a moment when the window closes at the chain step); (c) only through support, by the playbook | **(a).** It is where people look for their sign-ins, and it gives Home no more power than one app's window has. It reads D1005's "Home may not ask" as "Home's route may not ask", so it needs your yes. *(Decided (a) in D1028; replaced on 2026-12-11 by the Tech Lead, D1042: Home's own route, because the app's route needs an app key Home must not borrow.)* |
+| 10 | **The wording**: the table below, 35 lines | **The recommended option in each row** |
+
+### 6.13 Every user-facing line this piece needs
+
+Shortest option first in each row. "Reused" lines were chosen before and are not asked again; the number of lines
+to choose is at the end. Dates are examples. "Journear Passport" is the product's name as `@hana-id/brand` has it
+today (a placeholder, D789).
+
+**Chosen by the Tech Lead on 2026-12-11 (D1027): the recommended option of every row, except W27, W29, W30 and
+W31, which the removal flow's set replaces** (section 6, "The removal flow's words": W27 is its E, W29 its A in
+the window and "Remove this passkey" on Home's row, W30 its F, W31 its G and the reused failure lines).
+
+**The lines:**
+
+| # | Where | Options, shortest first | Recommended | Must still tell |
+|---|---|---|---|---|
+| W1 | Chooser button (window and Home) | "Passkey" · "Use a passkey" · "Continue with a passkey" | "Continue with a passkey" (the same form as "Continue with Google" and "Continue with email") | That it is a way to sign in |
+| W2 | Under "Signing in" while the device's sheet is up | "Use your passkey." · "Confirm with your passkey." · "Follow the steps on your device." | "Use your passkey." | Where to look |
+| W3 | After a cancel or no passkey, heading | "No passkey?" · "No passkey here?" · "Didn't find your passkey?" | "No passkey here?" | That none was used |
+| W4 | Under W3 | "Try again or create one." · "Try again, or create a new one." · "Try again, use your phone, or create a new one." | "Try again, or create a new one." | Both ways forward |
+| W5 | Button | "Back" · "Use another way" · "Other ways to sign in" | "Use another way" | That Google and email are still there |
+| W6 | Button | "Create one" · "New passkey" · "Create a passkey" | "Create a passkey" | What it does |
+| W7 | Beside W6 | "This makes a new wallet." · "This makes a new, empty wallet." · "This makes a new wallet. Have one? Use that passkey instead." | "This makes a new, empty wallet." | New and empty, so not the old one |
+| W8 | The device already made a passkey here | "You already have a passkey here." · "This device already has a passkey here. Use it to sign in." | The second | What to do instead |
+| W9 | After create, heading | "Passkey saved" · "Passkey created" · "Your passkey is ready" | "Passkey created" | That it worked |
+| W10 | Under W9 | "One more step." · "Confirm once more to finish." · "Confirm with your passkey once more to open your wallet." | "Confirm once more to finish." | A second prompt is coming |
+| W11 | Button | "Next" · "Continue" · "Finish" | "Continue" | |
+| W12 | Backup, heading | "Add a backup" · "Add a backup?" · "Add a second way in" | "Add a backup" | |
+| W13 | Backup, body | "Lose this passkey, lose this wallet." · "If you lose this passkey, you lose this wallet. Nobody can get it back." · "If you lose this passkey, nobody can get this wallet back, not even us. Add your email or Google as a second way in." | The second | Loss is for good; nobody can undo it |
+| W14 | Backup, body, a passkey that stays on its device | "This passkey is only on this device." · "This passkey is only on this device. Lose the device, lose the wallet." | The second | The device is the risk |
+| W15 | Backup, skip | "Skip" · "Not now" · "Skip for now" | "Not now" | It will be asked again |
+| W16 | Backup, never ask | "Don't ask again" · "Don't ask again on this device" | "Don't ask again" | |
+| W17 | Backup added at sign-up | "Backup added." · "Backup added. It works now." | "Backup added." | |
+| W18 | Backup added later | "Works from 12 December." · "Backup added. It works from 12 December." · "Backup added. It can open this wallet from 12 December." | The second | The wait |
+| W19 | The backup has a wallet here already | "This Google account already has a wallet here." · "This Google account already has a wallet here. Use another one." (the email form: "This email …", from the existing "This email already has a wallet") | The second | What to do |
+| W20 | Record not on chain, heading | "Not ready yet" · "This passkey isn't ready yet." | The second | |
+| W21 | Under W20, no saved key | "Try again in a minute." · "Try again in a minute. Just made it on another device? Finish there first." | The second | Where to finish |
+| W22 | The chain couldn't be checked | "Couldn't check your passkey. Try again." · "Journear couldn't check your passkey. Try again." | The second (the existing Google and email form) | |
+| W23 | No WebAuthn in this browser | "No passkeys here." · "Passkeys don't work in this browser." | The second | |
+| W24 | The same, an app with passkeys only | "Open this app in Safari or Chrome." · "Passkeys don't work here. Open this app in Safari or Chrome." | The second | What to do |
+| W25 | The device can't make one | "This device can't make a passkey." · "This device can't make a passkey. Use another way." | The second | |
+| W26 | The passkey's name in the device's list | "Journear Passport" · "Journear Passport · 11 Dec 2026" · "Journear Passport · 11 Dec 2026, 14:05" | The third (two passkeys can be told apart) | Which service, and when made |
+| W27 | Removal kept | "Kept." · "Removal stopped." · "This passkey keeps working." | **Replaced (D1027):** "Removal stopped" + "The passkey still works." (E) | That it worked |
+| W28 | The sign-in that asked was removed | "Removed." · "Sign-in removed." | "Sign-in removed." | |
+| W29 | A backup asks for a removal, button | "Remove" · "Remove passkey" · "Start removal" | **Replaced (D1027):** "Start removal" (A) in the window; "Remove this passkey" on Home's row | |
+| W30 | A backup that asked, at its next sign-in | "You asked to remove this passkey. It stops working on 17 December." · "Removal waiting: this passkey stops working on 17 December." | **Replaced (D1027) by F**, the same words: "You asked to remove this passkey. It stops working on 17 December." | Who asked, the date |
+| W31 | A request or a stop that failed | "Didn't work. Try again." · "Nothing changed. Try again." | **Replaced (D1027)** by G and the reused failure lines (H to O) | That nothing happened |
+| W32 | Home, a passkey with no wallet yet | "No wallets yet." · "This passkey has no wallets yet." | The second | |
+| W33 | Home's sign-in, under W1, for a holder who lost the passkey | "Sign in with your backup." · "Lost this passkey? Sign in with your backup." | The second | |
+| W34 | The kind's name inside D961's member notice and the banner, for a passkey | "a passkey" · "a passkey (on a phone or computer)" | "a passkey" | Which kind of sign-in, never which one |
+| W35 | Before the passkey's prompt in a later backup | "Confirm with your passkey." · "Now confirm with your passkey." | The second | A prompt follows the Google or email step |
+
+**Reused, already chosen** (not asked again): "Signing in"; "Signed in" and "You can close this window. Your wallet is
+loading in the app."; "Sign-in stopped"; "Try again"; "Continue with Google" and "Continue with email" (as the
+backup's buttons); "Sign-in didn't finish." with "Try again", and "Sign-in stopped." with "Sign in again" (D1009);
+"A sign-in method was added: Google on 12 December." (the existing banner); from D1017: "Remove this passkey",
+"Takes 7 days. You can stop it until then.", "Keep this passkey", "Remove that sign-in", "Another sign-in asked to
+remove the passkey. It stops working on 17 December." (as changed by D1027), "This passkey no longer works here", "Passkey removed on 17
+December", "A sign-in was removed." with "Sign in again", the "move your money" line (S2) and its backup form; from
+D1023: "This passkey stops working on 17 December." and the UTC date rule. **22 reused.**
+
+**Chosen 2026-12-11 (D1027):** W1 to W35, 31 as recommended and four replaced by the removal set. The
+questions of 6.12 are not answered by this.
 
 ## What the Tech Lead and their colleague do
 
@@ -2684,7 +3537,7 @@ Each is checked before or during the piece named; none changes the design's shap
 | 19 | The later use of the `reserved` field (the instant sign-in study), designed and reviewed before the zero check is ever relaxed | Its own design |
 | 20 | When testnet moves to company accounts: the rounds by hand on the staging domain, the recovery drill and piece 9 need the staging domain, which decision 10 ties to that move. The build and all other testing run on sandbox-dev's current address; passkeys made there stop working after the move | Before the rounds by hand (piece 8) |
 | 21 | Whether `add_updater_key`, `delete_updater_key` and `new` should accept only ed25519 keys. Since the toolchain step (near-sdk 5.30.2, D966 item 1) near-sdk's `PublicKey` also parses `ml-dsa-65:` keys (1,952 bytes); these three owner-only methods are the only way one reaches the contract. A stored one would also stop a rollback to a pre-step build, which can't read it (the rollback fails and changes nothing). Not changed in the toolchain step, which changes no source | Piece 1, with the passkey contract change |
-| 22 | The exact bytes of two things this spec names only in words: "the passkey's identity key" in the sign-up backup's nonce, and the action string of a removal's `link_change` nonce with the way it names a passkey party. Each defined byte for byte, with a shared vector, and the purposes of an ordinary proof checked against [Why two forms](#why-two-forms) (session-bound, or a nonce that commits to the identity key) *(2026-12-09, piece 3: **still open, and it now blocks**: piece 3 built no link with a passkey party, no sign-up backup and no removal because these bytes are not defined; every link method refuses a passkey proof. [Notes from the build of piece 3](#notes-from-the-build-of-piece-3).)* *(2026-12-10: **the removal's half is answered** in [its design](#removing-a-passkey-the-design-of-its-own-piece-2026-12-10-d1005), "The bytes": the actions `retire-root` and `cancel-retire-root` in the existing `link_change` preimage, whose `member` field carries the actor's identity key, with worked vectors. The sign-up backup's half is still open and belongs to the links piece.)* | Before the links piece |
+| 22 | The exact bytes of two things this spec names only in words: "the passkey's identity key" in the sign-up backup's nonce, and the action string of a removal's `link_change` nonce with the way it names a passkey party. Each defined byte for byte, with a shared vector, and the purposes of an ordinary proof checked against [Why two forms](#why-two-forms) (session-bound, or a nonce that commits to the identity key) *(2026-12-09, piece 3: **still open, and it now blocks**: piece 3 built no link with a passkey party, no sign-up backup and no removal because these bytes are not defined; every link method refuses a passkey proof. [Notes from the build of piece 3](#notes-from-the-build-of-piece-3).)* *(2026-12-10: **the removal's half is answered** in [its design](#removing-a-passkey-the-design-of-its-own-piece-2026-12-10-d1005), "The bytes": the actions `retire-root` and `cancel-retire-root` in the existing `link_change` preimage, whose `member` field carries the actor's identity key, with worked vectors. The sign-up backup's half is still open and belongs to the links piece.)* *(2026-12-11, D1030: **the sign-up backup's half is answered**: "the passkey's identity key" is `ik(scope_id, "passkey", sub)`, the 32-byte identity key every link nonce names an identity by, so the nonce is SHA-256("hana-id/signup-backup/v1" ‖ borsh(signer) ‖ borsh(scope_id) ‖ sha256(session nonce preimage) ‖ passkey_ik), carried as the backup token's `nonce` claim; vectors `packages/core/test/vectors/passkey-signup-backup-v1.json`.)* | Before the links piece |
 | 23 | Whether every browser answers `getPublicKey()` with SPKI for the keys it makes (Firefox; Windows Hello's RSA keys). The core module has no COSE path; if one is needed it is added then, with vectors | Piece 8, the device round |
 | 24 | Whether any real authenticator returns an ES256 signature the page's strict DER conversion refuses. Each refusal is recorded; the rule is widened only for a form seen on a device | Piece 8, the device round |
 | 25 | **Whether an ES256 check fits the Workers free plan's 10 ms of CPU a request.** Measured 2026-12-07 inside workerd (the API's own test runtime, on a laptop; its clock has 1 ms steps; fresh isolates): the **first** ES256 check an isolate makes took 10 to 25 ms (noble builds its tables then), the second 0 to 6 ms, and after that about 0.5 to 1 ms a check and about 0.7 to 1.4 ms for a whole proof. RS256: at most 1 ms first, about 0.1 ms after. Warm, both fit with a wide margin; the first ES256 check does not fit 10 ms on its own. **Decided by the Tech Lead, 2026-12-07, and built: one known-answer check at Worker startup** (`apps/api/src/passkey/warm.ts`), which has its own 1 second budget and is no request's. It runs only where `PASSKEYS` is on (read from the runtime's module-level `env`), so an env with the switch off pays nothing; a failure never stops the Worker (logged once, the first real check then builds the tables). **Re-measured the same day with the real startup check** (4 fresh isolates, the machine under heavy load): the startup check 14 to 28 ms (it makes two checks: the right answer and a wrong one), then a request's first ES256 check 0 to 2 ms in three runs and 15 ms in one (the times are wall clock on a loaded laptop, an upper bound on CPU); without it the first check took 11 and 21 ms. **Still to confirm: a run on a deployed free-plan Worker** (Cloudflare's machines differ from the laptop, and local workerd enforces no limit): the startup inside its budget, and the first request inside 10 ms. A paid plan is not needed either way; it would be the Tech Lead's decision if it ever were. The measurement is `apps/api/test/passkey-cpu.test.ts` (run on request only; `VITE_PASSKEY_CPU=startup` runs the Worker's own startup check first) | Before the `PASSKEYS` switch goes on in sandbox-dev (piece 9 at the latest) |

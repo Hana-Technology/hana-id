@@ -362,8 +362,11 @@ impl HanaSigner {
     /// Callers that pass neither are unaffected.
     ///
     /// `jwt` may be a passkey proof: then `signature` is over session_message(1, `passkey_ckd_request_bytes(sha256(jwt),
-    /// pk1, pk2, None)`), and a `link_jwt` is refused (`A passkey login can't carry a link`): a passkey is never linked
-    /// automatically. Payable as `create_session`.
+    /// pk1, pk2, link_jwt)`). A passkey is never linked automatically: with a passkey proof, `link_jwt` is the backup
+    /// chosen at sign-up (`links.rs` `signup_link`: a token whose nonce is the `signup_backup` nonce over this session
+    /// and this passkey, accepted only while the passkey's wallet is being made by this very call, and active at
+    /// once). It is always immediate, so `link_immediate` is refused with it (`A sign-up backup takes no
+    /// link_immediate`): the session key signs no mode byte for a passkey. Payable as `create_session`.
     #[payable]
     pub fn create_session_and_derive(
         &mut self,
@@ -381,6 +384,7 @@ impl HanaSigner {
         link_immediate: Option<bool>,
     ) -> Promise {
         assert!(link_jwt.is_some() || link_immediate.is_none(), "link_immediate needs a link_jwt");
+        assert!(link_immediate.is_none() || !webauthn::is_proof(&jwt), "A sign-up backup takes no link_immediate");
         let link = link_jwt.map(|jwt| (jwt, link_immediate.unwrap_or(false)));
         let payload = if webauthn::is_proof(&jwt) {
             passkey_ckd_request_bytes(&env::sha256_array(jwt.as_bytes()), &pk1, &pk2, link.as_ref().map(|(link_jwt, _)| link_jwt.as_str()))
@@ -545,7 +549,8 @@ impl HanaSigner {
     /// - a registering proof's key is recorded here, in the same receipt as its first use (`record_passkey`);
     /// - through an exit client, only where the passkey already reaches a wallet in the scope (`Nothing to open
     ///   here`);
-    /// - it can't carry a link;
+    /// - its only link is the backup chosen at sign-up (`signup_link`), never an automatic one, and never through an
+    ///   exit client; the caller is charged the storage that link adds too;
     /// - the caller is charged for the record and, where the path's wallet mark (`opened`) isn't there yet, for
     ///   that mark, which a later `derive_key` writes at no charge. Sponsors pay nothing.
     fn open_session(
@@ -570,7 +575,6 @@ impl HanaSigner {
         if let Some(existing) = self.sessions.get(&session_public_key) {
             assert!(existing.expires_at_ms <= now, "Session key already in use");
         }
-        assert!(link.is_none() || !webauthn::is_proof(&jwt), "A passkey login can't carry a link");
 
         let (token, passkey) = self.verify_session_proof(&jwt);
         // Storage the caller is charged for: nothing for a token. For a passkey proof: the record if this call writes
@@ -596,7 +600,8 @@ impl HanaSigner {
             max_uses,
             salt: &salt,
         });
-        let nonce = oidc::b64url(&env::sha256(&preimage));
+        let preimage_hash = env::sha256_array(&preimage);
+        let nonce = oidc::b64url(&preimage_hash);
         assert!(token.nonce.as_deref() == Some(nonce.as_str()), "Token nonce doesn't commit to this session");
 
         // The path identity: the token's own, or its account root's (a pending member is refused).
@@ -607,7 +612,12 @@ impl HanaSigner {
         self.note_removal(&scope_id, &root, now);
         self.assert_not_removed(&x, now);
         if let Some((link_jwt, immediate)) = link {
-            root = self.auto_link(&scope_id, x, root, &token, &link_jwt, immediate, &env::sha256_array(&preimage), now).path_root;
+            if passkey.is_some() {
+                // The backup chosen at sign-up joins the passkey's account; the path stays the passkey's own.
+                charged_bytes += self.signup_link(&scope_id, x, &token, &link_jwt, &preimage_hash, now);
+            } else {
+                root = self.auto_link(&scope_id, x, root, &token, &link_jwt, immediate, &preimage_hash, now).path_root;
+            }
         }
         let (path_provider, path_sub) = self.path_identity(&root, (&token.provider, &token.sub));
 

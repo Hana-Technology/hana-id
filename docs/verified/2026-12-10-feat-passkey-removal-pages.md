@@ -1,0 +1,6 @@
+# Verified on 2026-12-10: `feat/passkey-removal-pages`
+
+- `docs/architecture.md`: "Ways to sign in against a layout v7 contract": Home's six chosen lines (D1017), the waiting removal's line, and the Tech Lead's choices of 2026-12-11 (the row titled "A passkey"; "Passkey removed" for a removal in force, recorded or not, with the "move your money" warning; UTC dates with the time under a day, by the mail's rule); "Only the passkey … can cancel this." only where `cancel_link` makes it true; what of the removal's pages is still not built; the email issuer's code list (the shared date rule); checked against `packages/web/src/auth/home-sign-ins.ts`, `packages/core/src/removal-text.ts`, their unit tests and the two e2e tests of `apps/e2e/tests/home-sign-ins.spec.ts` (D1023; not merged, not deployed)
+- `docs/passkey-spec.md`: the removal design's status: Home's lines built, the window's screens, Home's cancel, the vault and SDK parts and the chain watcher not built; section 6's dates (UTC everywhere, one rule) and the Tech Lead's choices of 2026-12-11 for Home's list (D1023)
+- `docs/api.md`: the notice mail's date rule, now `@hana-id/core/removal-text`, shared with Home's list (D1023)
+- `docs/security.md`: Home's ways-to-sign-in row: the "can cancel this" line only where the contract makes it true, and what the branch shows of a removal (D1023)

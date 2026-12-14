@@ -71,10 +71,12 @@ describe('POST /v1/login', () => {
     // D979: the request-independent views first, started beside the token check (get_config, which the session standing
     // and the chain gate read, and Google's keys active on chain); then, once the token passed, the reads that take
     // its input: the identity's standing (read beside get_config, unused on a chain whose links aren't open), the
-    // client's scope and the session key.
+    // client's scope and the session key. D1040: an app with no web client of its own (this one) also starts
+    // `get_scope` of its own scope with the first two.
     expect(near.viewCalls).toEqual([
       { method: 'get_config', args: {} },
       { method: 'get_issuer', args: { provider: 'google' } },
+      { method: 'get_scope', args: { scope_id: app.scope } },
       { method: 'get_identity', args: { scope_id: app.scope, provider: 'google', sub: expect.any(String) } },
       { method: 'scope_for_client', args: { provider: 'google', aud } },
       { method: 'session_key_in_use', args: { session_public_key: req.sessionPublicKey } },
@@ -283,10 +285,12 @@ describe('POST /v1/login', () => {
     const res = await login(app, await loginBody(app.scope, aud));
     expect([res.status, (await body(res)).code]).toEqual([503, 'issuer_keys_unavailable']);
     expect(near.jwksFetches).toBe(1);
-    // D979: only the request-independent views started beside the token check (cached, no request input).
+    // D979: only the request-independent views started beside the token check (cached, no request input); D1040:
+    // with them the app's own scope, for an app with no web client of its own.
     expect(near.viewCalls).toEqual([
       { method: 'get_config', args: {} },
       { method: 'get_issuer', args: { provider: 'google' } },
+      { method: 'get_scope', args: { scope_id: app.scope } },
     ]);
     expect(near.sent).toHaveLength(0);
   });
@@ -298,8 +302,8 @@ describe('POST /v1/login', () => {
     const forged = { ...req, jwt: `${h}.${p}.${btoa('nope').replace(/=+$/u, '')}` };
     clearViewCaches();
     expect([(await login(app, forged)).status]).toEqual([401]);
-    expect(near.viewCalls.map((c) => c.method)).toEqual(['get_config', 'get_issuer']);
-    // Cached now (60 s, unchanged): the next refused token reads nothing.
+    expect(near.viewCalls.map((c) => c.method)).toEqual(['get_config', 'get_issuer', 'get_scope']);
+    // Cached now (60 s, unchanged; the scope's view 10 s, and this env's `get_config` lists no shared client): the next refused token reads nothing.
     near.viewCalls.length = 0;
     expect([(await login(app, forged)).status]).toEqual([401]);
     expect(near.viewCalls).toEqual([]);
@@ -350,6 +354,48 @@ describe('POST /v1/login', () => {
     const res = await login(closed, await loginBody(closed.scope, shared), hanaHeaders(closed));
     expect([res.status, (await body(res)).code]).toEqual([403, 'shared_login_disabled']);
     expect(near.sent).toHaveLength(1);
+  });
+
+  // ---- D1040: `get_scope` starts beside the warm views for an app with no web client of its own ----
+
+  it('D1040: a shared-client sign-in asks `get_scope` while `get_config` is still out, reads each view once, and signs in as before; the request line times the views', { retry: 0 }, async () => {
+    const app = await seedApp();
+    const shared = newAud();
+    const near = withCombinedCall(chain({}, { shared: [shared], allowShared: [app.scope] }));
+    clearViewCaches();
+    const count = (method: string) => near.viewCalls.filter((c) => c.method === method).length;
+    let scopeBeforeConfig = false;
+    // `get_config` is held until `get_scope` has been asked (or 3 s): read only after it answered, it never would be.
+    near.onView = async (method) => {
+      if (method !== 'get_config') return;
+      for (const end = Date.now() + 3000; count('get_scope') === 0 && Date.now() < end; ) await new Promise((r) => setTimeout(r, 5));
+      scopeBeforeConfig = count('get_scope') > 0;
+    };
+    const out = vi.spyOn(console, 'log');
+    expect((await login(app, await loginBody(app.scope, shared))).status).toBe(200);
+    expect(scopeBeforeConfig).toBe(true);
+    expect(['get_config', 'get_issuer', 'get_scope', 'scope_for_client'].map(count)).toEqual([1, 1, 1, 1]);
+    const line = out.mock.calls.map((c) => JSON.parse(String(c[0])) as Record<string, unknown>).filter((l) => l.event === 'request' && l.endpoint === '/v1/login').at(-1)!;
+    const phases = line.phases as Record<string, number>;
+    expect(Object.keys(phases)).toEqual(expect.arrayContaining(['scope', 'chainGate', 'audClient', 'audConfig', 'audScope', 'audIssuer']));
+    for (const part of ['audClient', 'audScope']) expect(phases[part]).toBeLessThanOrEqual(phases.scope!);
+    for (const part of ['audConfig', 'audIssuer']) expect(phases[part]).toBeLessThanOrEqual(phases.chainGate!);
+  });
+
+  it('D1040: the scope check still decides (a scope that doesn’t allow shared sign-in is refused, nothing sent); an app with a web client of its own never reads `get_scope`', { retry: 0 }, async () => {
+    const shared = newAud();
+    const closed = await seedApp();
+    const near = withCombinedCall(chain({}, { shared: [shared] }));
+    clearViewCaches();
+    const res = await login(closed, await loginBody(closed.scope, shared));
+    expect([res.status, (await body(res)).code]).toEqual([403, 'shared_login_disabled']);
+    expect(near.sent).toHaveLength(0);
+
+    const own = await setup();
+    await env.DB.prepare('UPDATE apps SET google_web_client_id = ?1 WHERE id = ?2').bind(own.aud, own.app.id).run();
+    clearViewCaches();
+    expect((await login(own.app, await loginBody(own.app.scope, own.aud))).status).toBe(200);
+    expect(own.near.viewCalls.map((c) => c.method)).not.toContain('get_scope');
   });
 
   it('refuses a signature that is not the session key’s over counter 1 of this CKD request', async () => {

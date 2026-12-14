@@ -317,6 +317,29 @@ for (Journear Passport origins, NEAR accounts, RPC, pinned MPC key; all public v
 pilot ships `sandbox-dev`, whose Journear Passport side runs on NEAR testnet (your users' wallets are Stellar, EVM and NEAR; see the note
 at the top). A new environment means a new release.
 
+### Next release
+
+**0.8.0** (next release, **not yet published**; stay on your current release until Journear sends you its tarballs).
+Code written for 0.7.0 builds as it is, unless it lists every sign-in method in a `switch` or a type of its own: add
+`'passkey'`. Replace all the tarballs you use together.
+
+In short: **passkeys**. Once Journear turns passkeys on for your app, your users can sign in with a passkey (Face
+ID, a fingerprint, a screen lock or a security key) instead of Google or email. Only pages on 0.8.0 or later ever
+offer one: with 0.7.0 or earlier your users see exactly what they see today.
+
+- New: `hana.login({ method: 'passkey' })`, in a click like any `login()`, opens the Journear Passport window
+  straight on its passkey step. Without a method, the window offers a passkey beside Google and email. An app
+  without passkeys rejects it with `login_method_unavailable` (as for email).
+- New: `'passkey'` can be a sign-in method's `provider` in `hana.account()` and `linkChanged`. A passkey can only be
+  a wallet's own sign-in, never one linked to another wallet; `linkAccount()` still takes Google and email only.
+- New: `hana.account()` also returns `passkeyRemoval`: null, or when the wallet's passkey is being removed,
+  `{ effectiveAtMs, requestedByKind, inForce, final }` (when it stops working; which sign-in asked, or null; whether
+  it no longer works; whether that is settled). Show it to the user, as you show a pending method.
+- New: `loginProgress` stage `passkey`, while the device asks the user for their passkey.
+- New types: `HanaAccount`, `PasskeyRemoval` and `LoginMethod`, from `@hana-id/web` and `@hana-id/react`.
+- For your backend: the identity token's `login_methods` claim can be `["passkey"]`. If you check its values, accept
+  it.
+
 ### Release notes
 
 **0.7.0** (after 0.5.3, **not yet published**: until Journear sends you its tarballs, stay on 0.4.1; same
@@ -342,7 +365,8 @@ it ([Your own loading state](#your-own-loading-state)).
   sign-out before anything else and starts signed out. The entry is per origin: if you send the user to another
   origin of your site right after a disconnect, their next visit to the first origin may sign them out once more.
   Nothing to change in your code; with an earlier release a
-  reload within a moment of a disconnect could, rarely, come back signed in.
+  reload within a moment of a disconnect could, rarely, come back signed in. If your page had lost its link to
+  Journear Passport (`status: 'error'`) when the user disconnected, the next load signs them out instead of reconnecting.
 - Added, opt-in: **addresses before sign-in finishes** ([section 4](#addresses-before-sign-in-finishes-opt-in)).
   `createHana({ …, unconfirmedAddresses: 'read-only' })` asks for a returning wallet's addresses while its sign-in is
   still finishing, as `UnconfirmedAddress` objects (`status: 'unconfirmed'`, a shortened `display`, `readOnlyAddress`),
@@ -380,6 +404,7 @@ it ([Your own loading state](#your-own-loading-state)).
 
 1. Replace the four tarballs (or the ones you use) together, check them against the new `SHA256SUMS`, reinstall, and
    clear your bundler's cache (Vite: delete `node_modules/.vite`), or it keeps serving the old SDK.
+   Vite users: if the old SDK still loads, start once with `npm run dev -- --force`.
 2. Nothing else, unless you want the early addresses: then read
    [Addresses before sign-in finishes](#addresses-before-sign-in-finishes-opt-in) and ask Journear to switch your app on.
 
@@ -735,7 +760,7 @@ hana.on('accountsChanged', (addresses) => {}); // { stellar, evm, near } or null
 hana.on('sessionExpired', () => {});            // the session reached its limit: log in again
 hana.on('disconnect', ({ code, reason }) => {}); // 4900; reason 'signed_out': Hana signed this device out (log in again), else the vault is gone
 hana.on('walletLoadingChanged', (loading) => {}); // SDK 0.7.0: hana.walletLoading changed (section 4, "Your own loading state")
-hana.on('loginProgress', ({ stage }) => {});    // 'popup_connected' | 'google' | 'email_code' | 'token' | 'linking' | 'chain' | 'wallet_found' | 'wallet_new' | 'key_pending' | 'done'
+hana.on('loginProgress', ({ stage }) => {});    // 'popup_connected' | 'google' | 'email_code' | 'passkey' | 'token' | 'linking' | 'chain' | 'wallet_found' | 'wallet_new' | 'key_pending' | 'done'
 hana.on('launcher', ({ visible, label, clickable }) => {}); // Hana's button or notice is shown or hidden; clickable: the user must click it ("Review in Journear Passport", …)
 hana.on('autoApproved', ({ kind, chain, contract, function: fn }) => {});
 hana.on('persistenceChanged', (persistence) => {}); // 'none': this login won't survive a reload (see "Sessions")
@@ -756,6 +781,9 @@ request that was waiting when it happened (a signature, an export) rejects with 
 'signed_out'`, so show one message for both. Your own `logout()` sends no `disconnect` (only `accountsChanged` with
 null), and neither does a disconnect from a wallet library, which is the same sign-out.
 
+`loginProgress: passkey` (SDK 0.8.0) means the device is asking the user for their passkey (its own sheet is up). An
+older SDK never gets it.
+
 `loginProgress: wallet_found` and `wallet_new` (SDK 0.7.0) come after `chain` when Journear has switched instant
 sign-in on: a returning wallet was recognised ("Loading your wallet…"), or this is a first sign-in ("Creating your
 wallet…"). Use them only to word the wait: they carry no address, and the sign-in can still fail. An older SDK never
@@ -763,8 +791,25 @@ gets them.
 
 `loginProgress: key_pending` means Google has just started signing with a new key that Journear Passport hasn't activated yet
 (it goes live within minutes): the vault waits up to 30 s and tries once more, then reports `chain` again. Show
-something like "Google just rotated its signing key; finishing in a few seconds". If the retry is refused too, the
+something like "Almost ready…". If the retry is refused too, the
 login rejects with `api_unavailable`; ask the user to sign in again in a few minutes.
+
+**Words for each step.** The SDK has no ready-made words for `loginProgress` (or React's `loginStage`): `stage` is a
+code, so map it to your own text. For a step you don't know (a later release may add one), show "Signing in…",
+never the code. Suggested:
+
+| `stage` | When | Suggested words |
+|---|---|---|
+| `popup_connected` | the Journear Passport window opened | "Signing in…" |
+| `google` | the user went to Google | "Continue in the Google window" |
+| `email_code` | a code was emailed | "Check your email for a code" |
+| `token` | Google or the email code answered | "Signing in…" |
+| `linking` | this sign-in joins two sign-in methods | "Signing in…" |
+| `chain` | the window's part is done; the wallet loads (the window usually closes now) | "Loading your wallet…" |
+| `wallet_found` | a returning wallet was recognised | "Loading your wallet…" |
+| `wallet_new` | a first sign-in | "Creating your wallet…" |
+| `key_pending` | up to 30 s while Journear switches on Google's new key | "Almost ready…" |
+| `done` | the wallet is ready; `login()` resolves next | "Signed in" |
 
 `hana.ready` rejects with `vault_unavailable` when the vault doesn't load. The SDK gives the vault frame 5 s to answer
 (the vault says `connected` as soon as it has checked your page). A frame still loading at 5 s gets 5 s more; a frame
@@ -839,6 +884,17 @@ twice). The order doesn't matter: the new client may be created before or after 
 The `uuid` is random, kept in memory for the page's lifetime and never stored: a reload, another tab or another site
 gets a new one, so it can't be used to recognise a user across pages. Turning the wallet off and on changes no address.
 
+### Testing your integration
+
+- Tests that call `createHana()` need a browser-like environment: jsdom or happy-dom (Vitest:
+  `test: { environment: 'happy-dom' }`; Jest: `testEnvironment: 'jsdom'`). In plain Node it throws.
+- A hand-made fake `window` needs at least `document.createElement` (the SDK adds a frame and a hidden status
+  `div`), `document.body`, `addEventListener` / `removeEventListener` on the window and its `document`, the window's
+  `dispatchEvent`, and `localStorage` (without it, a sign-out doesn't hold across a reload).
+- Journear Passport doesn't load in a test, so `hana.ready` rejects (`vault_unavailable`), but only after about 5 to
+  10 s: don't await it in tests. Test your screens against a stand-in for `@hana-id/web` that sends the same events,
+  and try real sign-in by hand on sandbox-dev.
+
 ## 4. Log in, log out
 
 ```ts
@@ -855,6 +911,10 @@ button.addEventListener('click', async () => {
   still allows popups. If the browser blocks it anyway, the vault shows a "Sign in with Journear Passport" button (bottom right)
   and the call resolves once the user clicks it and signs in. That costs the user one more click.
 - Already logged in: `login()` resolves at once. `hana.cancelLogin()` ends a pending one.
+- **After `cancelLogin()`, the Journear Passport window may stay open** (on Google's page, for example). The SDK
+  closes it only if it hadn't loaded yet. That's fine: nothing the user does in it can sign them in any more; if they
+  carry on, it says "Sign-in stopped" or closes. Don't try to close it yourself or wait for it. A new `login()` opens
+  a new window. Journear's card has no Cancel button: your page's Cancel is how your page stops a sign-in.
 - <a id="a-repeat-login-joins"></a>**A repeat `login()` joins the running sign-in** (SDK 0.7.0; with 0.5.3 or
   earlier a second `login()` replaces the first, which rejects with
   `login_cancelled`). A user who clicks your Sign in or Connect button again while a sign-in runs no longer starts
@@ -893,7 +953,10 @@ button.addEventListener('click', async () => {
   So you can enable your Sign and Send buttons as soon as the sign-in window closes.
 - <a id="your-own-loading-state"></a>**Your own loading state** (SDK 0.7.0).
   - `hana.walletLoading` is `true` while the wallet loads: from the moment the sign-in window has done its part
-    (`loginProgress: chain`) until the sign-in ends, however it ends. It is `false` while the user is still in the
+    (`loginProgress: chain`) until the sign-in ends, however it ends. A sign-out meanwhile (`logout()`, a
+    disconnect) ends it at once: when `logout()` resolves, `status` is `logged_out`, `walletLoading` is `false`, and
+    `login()` has rejected with `login_cancelled` and `data.reason: 'logout'` (show nothing for it). From Journear
+    Passport's side, with every SDK version; before, the page looked signed in for a few seconds more. It is `false` while the user is still in the
     sign-in window, when signed in and when signed out. `status` stays `logging_in` throughout. The
     `walletLoadingChanged` event gives the new value at each change. Use it to show your app as signed in
     ("Usable while it loads", below); keep your Connect button enabled (a repeat `login()` joins).
@@ -954,7 +1017,11 @@ button.addEventListener('click', async () => {
   - **`login()` can still reject after the window is gone** (a network failure, `wallet_check_failed`). The card then
     says "Sign-in didn’t finish." with a "Try again" button (the `launcher` event's label is "Try signing in again";
     a tap opens a new sign-in window; its result reaches your page as `accountsChanged` and `statusChanged`, not
-    through the `login()` that rejected), or "Sign-in stopped." with a "Sign in again" button. The card goes after 30
+    through the `login()` that rejected), or "Sign-in stopped." with a "Sign in again" button. (Once the signer contract's
+    next version is live in your environment, one more card exists: "A sign-in was removed." with a "Sign in again"
+    button, when a sign-in was refused because a sign-in method of the wallet (Google,
+    email or a passkey) had just been removed; `login()` rejects with `api_unavailable` or `derive_failed` and
+    `data.reason: 'session_cut_off'`.) The card goes after 30
     seconds, at a sign-out, or when a sign-in succeeds: `login()`'s rejection is your lasting signal. Show your
     sign-in buttons again.
   - **Don't load a new page until `login()` resolves.** Leaving the page in those seconds loses the sign-in (no money
@@ -1031,6 +1098,8 @@ button.addEventListener('click', async () => {
   linking; [Sign-in methods](#sign-in-methods-and-links) below). In React, `useHana().login({ method: 'email' })` takes
   the same options (SDK releases after 0.2.0, [section 10](#10-react)). A method your app doesn't
   offer rejects with `login_method_unavailable`; bad options reject with `-32602` before any popup opens.
+  With SDK 0.8.0, `{ method: 'passkey' }` opens the window on its passkey step, for an app Journear has turned
+  passkeys on for (`emailHint` goes only with `'email'` or no method).
   `loginProgress` adds `email_code` (the code was sent) and `linking` (this login joins two sign-in methods); with
   email on, `google` fires only when the user goes to Google. The popup handles wrong and expired codes, "Resend code"
   and "Use a different email" itself; if the user then cancels, `login()` rejects with `code_invalid`,
@@ -1062,7 +1131,9 @@ button.addEventListener('click', async () => {
   of its own. Otherwise the popup closes itself once the sign-in reaches its last step on NEAR ("The window closes
   before `login()` resolves" above).
   - `await hana.account()` → `{methods: [{provider: 'google' | 'email', status: 'active' | 'pending', effectiveAtMs,
-    root}]}`: the wallet's own method (`root: true`) and the ones linked to it. No identifiers, no addresses. Calls
+    root}]}`: the wallet's own method (`root: true`) and the ones linked to it. With SDK 0.8.0, `provider` can also be
+    `'passkey'` (only ever `root: true`), and the answer adds `passkeyRemoval` (null, or the passkey's removal:
+    `{effectiveAtMs, requestedByKind, inForce, final}`, [next release](#next-release)). No identifiers, no addresses. Calls
     within 5 s of a read share it. After a login, a link or a banner's action the vault reads afresh, and a call made
     then waits for that read, so it always includes the change; if that read fails, the call fails with
     `api_unavailable` (try again) rather than answer the list from before. When a sign-in method is removed or a
@@ -1192,6 +1263,7 @@ early.on('unconfirmedAddressesEnd', ({ attempt, outcome }) => {
 | `code` (`data.reason`) | What happened | What your page does |
 |---|---|---|
 | `login_cancelled` (none, or `popup_closed`) | The user closed the Journear Passport window while it was waiting for them, or your page called `cancelLogin()` or a `login()` that replaced it ([section 4](#a-repeat-login-joins)). A window that closed itself at the chain step is never a cancel | nothing, or a quiet "Sign-in cancelled" |
+| `login_cancelled` (`logout`) | The user signed out (your `logout()`, a wallet library's disconnect, or a sign-out in another tab of your site) while the sign-in ran, for example while the wallet was loading. It ends at once | nothing: your sign-out shows its own result |
 | `login_cancelled` (`link_remove`) | This sign-in method was linked to someone's wallet, and the user chose to remove it. The window finishes the removal | show `userMessage` as information. Next time this method opens a new wallet of its own |
 | `login_cancelled` (`email_consent_declined`, `google_account_mismatch`) | A new Google user didn't share their email address with Journear Passport, then cancelled | offer email sign-in |
 | `link_pending` (`data.effectiveAtMs`) | This method waits to join a wallet. For an email, the window offers to cancel the link | say when it can open the wallet; until then the user signs in the other way |
@@ -2490,7 +2562,8 @@ const { identityToken, refresh, error } = useIdentityToken(); // for your backen
 - `HanaProvider` creates one client, also under strict mode, and destroys it on unmount. It reads `config` once; to
   switch app or environment, remount it (a `key`); EVM wallet lists keep one entry
   ([Turning the wallet off and on](#turning-the-wallet-off-and-on)).
-- `login(options)` takes `hana.login()`'s options (`{ method, emailHint }`, [section 4](#4-log-in-log-out)); the event
+- `login(options)` takes `hana.login()`'s options (`{ method, emailHint }`; `method: 'passkey'` with SDK 0.8.0,
+  [section 4](#4-log-in-log-out)); the event
   `onClick={login}` passes is ignored (SDK releases after 0.2.0; with 0.2.0, `login` ignores every argument: use
   `useHana().client.login({ method })`). Bad options reject with `-32602` before any popup.
 - A failed login (popup closed, `4001`, `popup_blocked`, `login_cancelled`) is in `useHana().error`. The promise
@@ -2509,7 +2582,10 @@ const { identityToken, refresh, error } = useIdentityToken(); // for your backen
   has no component that shows addresses, so the same rules apply to yours: `display` only, marked as still loading,
   nothing to copy, never a deposit address until confirmed.
 - `useHana().loginStage` (SDK 0.7.0) is the running sign-in's last `loginProgress` step, else null; `wallet_found` /
-  `wallet_new` let you word the wait ("Loading your wallet…" / "Creating your wallet…").
+  `wallet_new` let you word the wait ("Loading your wallet…" / "Creating your wallet…"); `passkey` (SDK 0.8.0)
+  while the device asks for the passkey.
+- Passkeys (SDK 0.8.0) have no hook of their own: `login({ method: 'passkey' })`, and `useHana().client.account()`
+  for `passkeyRemoval`.
 - `useHana().walletLoading` (SDK 0.7.0) is `hana.walletLoading`: true while the wallet loads
   ([section 4](#your-own-loading-state)); it re-renders once per change. `useHana().walletReady()` is
   `hana.walletReady()`. The screen-reader status is the client's: pass `announce: false` in `config` to turn it off.
@@ -2640,7 +2716,9 @@ sign-in step depends on the method: `choose` when the popup showed its method ch
 Google twice: the window's page that took Google's first answer, its load and its work) and `callbackRedirect`,
 `callbackFetch`, `callbackBoot`, `callbackPrep`; for email, `emailLoad` (the email screen's load), `emailEntry` (typing the address), `emailStart` (the
 code request), `emailCode` (waiting for the mail and typing the code), `emailVerify` (checking the code) and
-`emailRelay` (the relay's network legs), and no `google`. Breakdown values that aren't added: `appRtt`, `appServer`,
+`emailRelay` (the relay's network legs), and no `google`; for a passkey (SDK 0.8.0, where the app offers it),
+`passkeyPrompt` (the device's passkey sheets) and `passkey` (the rest of that step, with the relay's network legs),
+and none of Google's or email's. Breakdown values that aren't added: `appRtt`, `appServer`,
 `appServerGate`, `appServerSettings`, `appServerChain` (inside `app`), `scopeCheck`, `accessRead`, `matchRtt` (inside
 `verify`, a Google sign-in in an app with email login that waited for the email check), `standing`, `matchLate`,
 `chainPrep`, `loginRtt`, `loginServer*`, `vault`.
@@ -2833,7 +2911,7 @@ past the Journear Passport session:
 | `sid` | `s1_…`: one per Journear Passport session, shared by its tabs and reloads, new at every interactive login, never repeated |
 | `iat`, `exp`, `jti` | seconds; `exp` ≤ `iat` + 3600 and never past the session's end; `jti` is random |
 | `wallets` | `[{chain: 'stellar', address: 'G…'}, {chain: 'evm', address: '0x…'}]`, a real JSON array; the holder of this Journear Passport session proved control of each address's key (a signature bound to this session and app). Stellar and EVM only: the user's NEAR account isn't listed (SDK 0.4.0 changes nothing here); prove it with `hana.near.signMessage` ([section 8, NEAR](#near)) |
-| `login_methods` | the account's login providers, sorted (`["google"]` today) |
+| `login_methods` | the account's login providers, sorted (`["google"]` today; `["passkey"]` for a passkey wallet, SDK 0.8.0) |
 | `email`, `email_verified` | only for a user who shared their address with your app on Journear Passport's sheet ("Email sharing" below): the verified address and `true`. Absent otherwise. Key users on `sub`, not on the address (it can change, and a user can stop sharing) |
 | `given_name`, `family_name` | only for a user who shared their name with your app from Passport Home ("The user's name" below), each only when set: the first and last name as the user typed them (at most 50 characters each, one line). Absent otherwise. A display name, not an identity: never key anything on it |
 

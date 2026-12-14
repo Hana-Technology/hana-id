@@ -27,6 +27,8 @@ export interface VerifiedEmailToken {
   sub: string;
   exp: number;
   nonce: string | null;
+  /** The token's `jti` as signed (null when it has none, or not a string): it carries the Home removal mark (D1046). */
+  jti: string | null;
 }
 
 export type EmailVerifyFailure =
@@ -196,5 +198,5 @@ export async function verifyEmailToken(env: Env, token: string, now: number, ske
     return fail('token_stale', 'The token is signed by a key that is no longer a current signer’s: sign in again');
   }
   if (judged === 'not_enough') return fail('invalid_token', 'Not enough signatures');
-  return { ok: true, token: { provider: EMAIL_PROVIDER, kids, iss, aud, sub, exp, nonce: nonceValue } };
+  return { ok: true, token: { provider: EMAIL_PROVIDER, kids, iss, aud, sub, exp, nonce: nonceValue, jti: typeof claims.jti === 'string' ? claims.jti : null } };
 }

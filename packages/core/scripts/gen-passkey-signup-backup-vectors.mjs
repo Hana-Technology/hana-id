@@ -1,0 +1,138 @@
+#!/usr/bin/env node
+// Writes test/vectors/passkey-signup-backup-v1.json: the nonce of the backup chosen at sign-up (docs/passkey-spec.md
+// "A backup chosen at sign-up"; D966 decision 6; the contract's `signup_link`), and the passkey login's CKD payload
+// that carries that backup's token.
+//
+//   signup_backup = "hana-id/signup-backup/v1" ‖ borsh(signer) ‖ borsh(scope_id) ‖ sha256(session nonce preimage)
+//                   ‖ passkey_ik
+//
+// passkey_ik is the identity key of the passkey that signs up: sha256("hana-id/identity/v1" ‖ borsh(scope_id) ‖
+// borsh("passkey") ‖ borsh(sub)), sub the hex fingerprint of its key. The backup's token (Google or email) carries
+// SHA-256 of the preimage as its `nonce` claim (base64url, no padding).
+//
+// It is an independent implementation: node:crypto for SHA-256 and hand-written encoders. It imports nothing from
+// src/. `packages/core/src/links.ts` and the contract (`links.rs`) must agree with it byte for byte.
+// Not an address input: no path or key is derived from any of these bytes.
+//
+//   node packages/core/scripts/gen-passkey-signup-backup-vectors.mjs           write the file
+//   node packages/core/scripts/gen-passkey-signup-backup-vectors.mjs --check   exit 1 unless the file on disk is what it writes
+
+import { createHash } from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const OUT = join(dirname(fileURLToPath(import.meta.url)), '..', 'test', 'vectors', 'passkey-signup-backup-v1.json');
+
+const hex = (b) => Buffer.from(b).toString('hex');
+const ascii = (s) => Buffer.from(s, 'utf8');
+const sha256 = (b) => createHash('sha256').update(b).digest();
+const b64u = (b) => Buffer.from(b).toString('base64url');
+const u32le = (n) => {
+  const b = Buffer.alloc(4);
+  b.writeUInt32LE(n);
+  return b;
+};
+const u64le = (n) => {
+  const b = Buffer.alloc(8);
+  b.writeBigUInt64LE(BigInt(n));
+  return b;
+};
+const borsh = (s) => Buffer.concat([u32le(ascii(s).length), ascii(s)]);
+
+// ---------------------------------------------------------------------------------------------------------------
+// Inputs
+
+const SIGNER = 'signer.test';
+const SCOPE = 's5';
+const SESSION = {
+  // Public test values only.
+  session_public_key: Buffer.alloc(32, 0x11),
+  expires_at_ms: 1767225600000,
+  key_index: 0,
+  max_uses: 3,
+  salt: Buffer.alloc(16, 9),
+};
+// An ES256 passkey whose public key is the P-256 base point, compressed (the scalar 1: a public test value).
+const PASSKEY_KEY = Buffer.from('026b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296', 'hex');
+const ALG_ES256 = 1;
+
+// ---------------------------------------------------------------------------------------------------------------
+// The rules, written out again here
+
+const sessionPreimage = (scope, s) =>
+  Buffer.concat([ascii('hana-id/session/v1'), borsh(SIGNER), borsh(scope), s.session_public_key, u64le(s.expires_at_ms), u32le(s.key_index), u32le(s.max_uses), s.salt]);
+const passkeySub = hex(sha256(Buffer.concat([ascii('hana-id/passkey-sub/v1'), Buffer.from([ALG_ES256]), PASSKEY_KEY])));
+const identityKey = (scope, provider, sub) => sha256(Buffer.concat([ascii('hana-id/identity/v1'), borsh(scope), borsh(provider), borsh(sub)]));
+const signupBackup = (signer, scope, sessionHash, passkeyIk) => Buffer.concat([ascii('hana-id/signup-backup/v1'), borsh(signer), borsh(scope), sessionHash, passkeyIk]);
+
+const session = sessionPreimage(SCOPE, SESSION);
+const sessionHash = sha256(session);
+const passkeyIk = identityKey(SCOPE, 'passkey', passkeySub);
+
+function vector(name, fields, signer, scope, hash, ik) {
+  const preimage = signupBackup(signer, scope, hash, ik);
+  const nonce = sha256(preimage);
+  return { name, ...fields, preimage_hex: hex(preimage), preimage_bytes: preimage.length, nonce_hex: hex(nonce), nonce_claim: b64u(nonce) };
+}
+
+// The same sign-up one input changed at a time: each is another nonce.
+const laterSession = { ...SESSION, expires_at_ms: SESSION.expires_at_ms + 1 };
+const otherScope = 's6';
+const otherScopeHash = sha256(sessionPreimage(otherScope, SESSION));
+const otherScopeIk = identityKey(otherScope, 'passkey', passkeySub);
+const otherPasskeyIk = identityKey(SCOPE, 'passkey', 'f'.repeat(64));
+
+// The login that carries the backup: the passkey CKD payload with the link byte 1 (docs/passkey-spec.md "The session
+// key signs the proof too").
+const PAYLOAD = { proof_text: 'passkey:vector-proof-text', link_jwt: '{"payload":"vector-backup-token","signatures":[]}', pk1: 'bls12381g1:vector-app-public-key-1', pk2: 'bls12381g2:vector-app-public-key-2' };
+const proofHash = sha256(ascii(PAYLOAD.proof_text));
+const payload = Buffer.concat([ascii('hana-id-ckd-passkey-v1:'), proofHash, Buffer.from([1]), sha256(ascii(PAYLOAD.link_jwt)), ascii(`${PAYLOAD.pk1}:${PAYLOAD.pk2}`)]);
+
+const file = {
+  _comment:
+    'Generated by packages/core/scripts/gen-passkey-signup-backup-vectors.mjs (independent of src; node:crypto and hand-written encoders). ' +
+    'The nonce of the backup chosen at sign-up (docs/passkey-spec.md "A backup chosen at sign-up"; the contract\'s signup_link) and the login payload that carries it. ' +
+    'Public test values only. Not an address input.',
+  version: 1,
+  inputs: {
+    signer: SIGNER,
+    scope_id: SCOPE,
+    session: {
+      session_public_key_hex: hex(SESSION.session_public_key),
+      expires_at_ms: SESSION.expires_at_ms,
+      key_index: SESSION.key_index,
+      max_uses: SESSION.max_uses,
+      salt_hex: hex(SESSION.salt),
+      preimage_hex: hex(session),
+      hash_hex: hex(sessionHash),
+    },
+    passkey: { provider: 'passkey', alg: ALG_ES256, public_key: hex(PASSKEY_KEY), sub: passkeySub, ik_hex: hex(passkeyIk) },
+  },
+  layout: {
+    signup_backup: '"hana-id/signup-backup/v1" ‖ borsh(signer) ‖ borsh(scope_id) ‖ sha256(session nonce preimage) 32 ‖ passkey_ik 32',
+    passkey_ik: 'sha256("hana-id/identity/v1" ‖ borsh(scope_id) ‖ borsh("passkey") ‖ borsh(sub)), sub = the hex fingerprint of the passkey\'s key',
+    nonce: 'SHA-256(preimage); the backup\'s token carries it as its nonce claim (base64url, no padding)',
+    payload: '"hana-id-ckd-passkey-v1:" ‖ sha256(proof text) ‖ 0x01 ‖ sha256(link_jwt) ‖ pk1 ‖ ":" ‖ pk2 (signed by the session key with counter 1)',
+  },
+  vectors: [
+    vector('1 the sign-up', {}, SIGNER, SCOPE, sessionHash, passkeyIk),
+    vector('2 another session (expiry one millisecond later)', { session_hash_hex: hex(sha256(sessionPreimage(SCOPE, laterSession))) }, SIGNER, SCOPE, sha256(sessionPreimage(SCOPE, laterSession)), passkeyIk),
+    vector('3 another passkey', { root_ik_hex: hex(otherPasskeyIk) }, SIGNER, SCOPE, sessionHash, otherPasskeyIk),
+    vector('4 the same passkey and session in another scope', { scope_id: otherScope, session_hash_hex: hex(otherScopeHash), root_ik_hex: hex(otherScopeIk) }, SIGNER, otherScope, otherScopeHash, otherScopeIk),
+    vector('5 another deployment', { signer: 'signer-other.test' }, 'signer-other.test', SCOPE, sessionHash, passkeyIk),
+  ],
+  payload: { ...PAYLOAD, proof_hash_hex: hex(proofHash), payload_hex: hex(payload) },
+};
+
+const text = `${JSON.stringify(file, null, 2)}\n`;
+if (process.argv.includes('--check')) {
+  if (readFileSync(OUT, 'utf8') !== text) {
+    console.error(`${OUT} is not what this script writes`);
+    process.exit(1);
+  }
+  console.log('passkey-signup-backup-v1.json is up to date');
+} else {
+  writeFileSync(OUT, text);
+  console.log(`wrote ${OUT}`);
+}

@@ -89,7 +89,7 @@ export interface EthereumHost {
   /** hana.prepareApproval(): opens the approval popup now, for a request sent after an await. */
   prepareApproval?(): ApprovalTicket;
   /**
-   * Quiet sign-in (D1009), called synchronously in the caller's click: null unless a sign-in is loading the wallet;
+   * Quiet sign-in, called synchronously in the caller's click: null unless a sign-in is loading the wallet;
    * then the approval window opens now and the promise settles when that sign-in does (the call's hold on the window,
    * to cancel() if it ends without a request; rejected 4100 or 4001 otherwise).
    */
@@ -494,7 +494,7 @@ export class HanaEthereumProvider extends Emitter<EthereumEvents> {
   }
 
   /**
-   * Quiet sign-in (D1009): runs a signing call now, or, while a sign-in is loading the wallet, once that wallet is
+   * Quiet sign-in: runs a signing call now, or, while a sign-in is loading the wallet, once that wallet is
    * there. Called before any await, so the approval window opens in the caller's click either way. After a wait `run`
    * is exactly the call it would have been: the same checks against the finished wallet (an address that isn't its own
    * is 4100, as #own and #txCall say), the same request. A call that then ends without a request lets go of the

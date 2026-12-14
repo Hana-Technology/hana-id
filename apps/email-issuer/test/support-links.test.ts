@@ -228,8 +228,9 @@ describe('POST /v1/email/unlock (the unlock page’s button, D866)', () => {
     expect(STAFF_NOTES.unlockMailed).toContain('not to Passport Home yet');
   });
 
-  it('every press writes an audit row before the grant changes, until one was written: two presses at once, one failing (review 4)', { retry: 0 }, async () => {
-    const { h, ask } = await staffHarness();
+  // Many requests: past 30 s under a loaded `pnpm verify` (2026-12-11); a timed-out try stops (harness onTestFinished).
+  it('every press writes an audit row before the grant changes, until one was written: two presses at once, one failing (review 4)', { retry: 0, timeout: 120_000 }, async ({ onTestFinished }) => {
+    const { h, ask } = await staffHarness({}, { onTestFinished });
     const app = await seedApp(h);
     const a = fresh('ua');
     await lockOut(h, app, a);

@@ -139,6 +139,8 @@ describe('GET {vaultOrigin}/vault', () => {
     expect(res.headers.get('x-content-type-options')).toBe('nosniff');
     expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8');
     expect(res.headers.get('cross-origin-opener-policy')).toBeNull();
+    // Passkey piece 6-1: the vault's frame never asks for a passkey, and can't.
+    expect(res.headers.get('permissions-policy')).toBe('publickey-credentials-get=(), publickey-credentials-create=()');
     expect(res.headers.get('x-request-id')).toBeTruthy();
     const head = await vaultPage(app.key, { method: 'HEAD' });
     expect(head.status).toBe(200);
@@ -196,6 +198,7 @@ describe('GET {vaultOrigin}/vault', () => {
       expect(res.status).toBe(403);
       expect(csp(res)).toBe(`${BASE}; frame-ancestors 'none'`);
       expect(res.headers.get('cache-control')).toBe('no-store');
+      expect(res.headers.get('permissions-policy')).toBe('publickey-credentials-get=(), publickey-credentials-create=()');
       const html = await res.text();
       expect(html).not.toContain('hana-config');
       expect(html).not.toContain('<script');

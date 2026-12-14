@@ -6,6 +6,8 @@ import { relayIdFor } from '../src/layouts.ts';
 import {
   LOGIN_TIMING_DETAILS,
   LOGIN_TIMING_IF_ROOM,
+  LOGIN_TIMING_NOT_PASSKEY,
+  LOGIN_TIMING_PASSKEY_ONLY,
   LOGIN_TIMING_STAGES,
   TIMINGS_MAX_KEYS,
   UNLOCK_TIMING_DETAILS,
@@ -19,8 +21,16 @@ import {
 
 describe('stage lists', () => {
   it('are distinct names that fit the port record, with stages and details apart', () => {
+    // A login record is one kind: a passkey sign-in's (never Google's, the callback's or the email step's names), or
+    // any other (never the passkey's two). Each kind fits on its own.
+    const passkeyOnly = LOGIN_TIMING_PASSKEY_ONLY as readonly string[];
+    const loginEvery = [...LOGIN_TIMING_STAGES, ...LOGIN_TIMING_DETAILS] as string[];
+    expect(new Set(loginEvery).size).toBe(loginEvery.length);
+    for (const k of [...passkeyOnly, ...LOGIN_TIMING_NOT_PASSKEY]) expect(loginEvery).toContain(k);
+    for (const k of passkeyOnly) expect(LOGIN_TIMING_NOT_PASSKEY).not.toContain(k);
     for (const [stages, details] of [
-      [LOGIN_TIMING_STAGES, LOGIN_TIMING_DETAILS],
+      [LOGIN_TIMING_STAGES.filter((k) => !passkeyOnly.includes(k)), LOGIN_TIMING_DETAILS],
+      [LOGIN_TIMING_STAGES.filter((k) => !LOGIN_TIMING_NOT_PASSKEY.includes(k)), LOGIN_TIMING_DETAILS.filter((k) => !LOGIN_TIMING_NOT_PASSKEY.includes(k))],
       [UNLOCK_TIMING_STAGES, UNLOCK_TIMING_DETAILS],
     ] as const) {
       const every = [...stages, ...details];

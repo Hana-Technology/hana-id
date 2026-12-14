@@ -30,7 +30,7 @@ import { clearJwksCache } from '@hana-id/oidc';
 import { KeyPair, type KeyPairString } from '@near-js/crypto';
 import { GOVERNANCE_METHODS, UPDATER_METHODS, parseRelayerKeys } from '../src/relayer-config.ts';
 import { clearViewCaches, parsePendingShared } from '../src/views.ts';
-import { NAMED_PII_CLAIMS, call, minuteHeadroom, staleMarkers, startOfMinuteClock } from './helpers.ts';
+import { NAMED_PII_CLAIMS, call, minuteHeadroom, staleMarkers, startOfMinuteClock, tryEnded } from './helpers.ts';
 import { NearMock, type RsaSigner, makeJwt, panic, rsaSigner } from './near-mock.ts';
 import { eventFor, ledger } from './usage-ledger.ts';
 
@@ -504,9 +504,12 @@ describe('owner-action checks before relaying (each relayed tx costs relayer all
     for (let i = 0; i < count; i++) expect((await execute(scopeId, from + i)).status, `${scopeId} #${i}`).toBe(200);
   };
   /** Fills a RateLimiter object's minute window directly (traffic the test doesn't need to send). */
-  const exhaust = async (subject: string, max: number): Promise<void> => {
+  const exhaust = async (subject: string, max: number, signal?: AbortSignal): Promise<void> => {
     const stub = env.RATE_LIMITER.get(env.RATE_LIMITER.idFromName(subject));
-    for (let i = 0; i < max; i++) expect((await stub.hit([{ name: 'minute', windowMs: 60_000, max }])).ok).toBe(true);
+    for (let i = 0; i < max; i++) {
+      signal?.throwIfAborted();
+      expect((await stub.hit([{ name: 'minute', windowMs: 60_000, max }])).ok).toBe(true);
+    }
   };
   /** The count a RateLimiter object holds in its current window `name`. */
   const countIn = async (subject: string, name: string): Promise<number> =>
@@ -610,21 +613,29 @@ describe('owner-action checks before relaying (each relayed tx costs relayer all
     expect(n.sent).toHaveLength(OWNER_ACTIONS_GLOBAL_MINUTE);
   }, 20_000);
 
-  it('a request a later window refuses is taken back from the earlier ones (a refusal costs no window)', async () => {
+  // Many requests into shared limiters: past 30 s loaded (2026-12-11); a timed-out try stops (tryEnded), not filling the retry's.
+  it('a request a later window refuses is taken back from the earlier ones (a refusal costs no window)', { timeout: 120_000 }, async ({ onTestFinished }) => {
+    const ended = tryEnded(onTestFinished);
     // Fixed per-minute windows: the whole run in one minute (helpers.ts minuteHeadroom; no clock shift: the changes'
     // delays are on the real clock).
     await minuteHeadroom(15_000);
     near();
-    await exhaust('owner-actions:global', OWNER_ACTIONS_GLOBAL_MINUTE);
+    await exhaust('owner-actions:global', OWNER_ACTIONS_GLOBAL_MINUTE, ended);
     // Twice the owner's own allowance, all refused by the global ceiling...
-    for (let i = 0; i < 2 * OWNER_ACTIONS_PER_OWNER_MINUTE; i++) expect((await post(await setOwners())).status).toBe(429);
+    for (let i = 0; i < 2 * OWNER_ACTIONS_PER_OWNER_MINUTE; i++) {
+      ended.throwIfAborted();
+      expect((await post(await setOwners())).status).toBe(429);
+    }
     expect((await execute('s1', 1)).status).toBe(429);
     // ...leave the owner's, the scope's and the execute window untouched.
     expect(await countIn(await ownerLimiterKey({ provider: 'google', sub: OWNER_SUB }), 'minute')).toBe(0);
     expect(await countIn(scopeLimiterKey('s1'), 'minute')).toBe(0);
     expect(await countIn(executeLimiterKey('s1'), 'minute')).toBe(0);
     await clearLimiters(['owner-actions:global']);
-    for (let i = 0; i < OWNER_ACTIONS_PER_OWNER_MINUTE; i++) expect((await post(await setOwners())).status).toBe(200);
+    for (let i = 0; i < OWNER_ACTIONS_PER_OWNER_MINUTE; i++) {
+      ended.throwIfAborted();
+      expect((await post(await setOwners())).status).toBe(200);
+    }
   });
 
   it('cancel_change is never starved: its own per-owner allowance and ceiling, outside every other cap (APIW-3)', async () => {

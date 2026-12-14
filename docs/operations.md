@@ -4823,7 +4823,8 @@ to 0039, "What sandbox-dev runs"): the tables and kinds are there, unused while 
   waits for the contract's passkey change (layout v7 with the env's `(rp_id, origin)` pair in force), two reliable RPC
   providers, and a deployed check of the Workers free plan's CPU limit (docs/passkey-spec.md "Before the switch goes
   on"). The block is `"passkey": { "rpId": "<the auth origin's host>" }` (testnet only, and refused without
-  `rpcFallback`: the vault checks every passkey on two NEAR providers); it also gives the pages' build
+  `rpcFallback`: the vault checks every passkey on two NEAR providers; refused without `emailIssuer` too, D1062: a
+  backup's notice needs it, and without it the backup opens nothing); it also gives the pages' build
   `HanaEnv.passkey`, which turns on the vault's passkey sign-in for pages on SDK 0.8.0 or later (piece 6-1; the
   sign-in window offers none until piece 6-2).
 
@@ -10712,6 +10713,12 @@ could not be read or did not agree).
 **Support.** `corepack pnpm --filter @hana-id/scripts run admin <env> passkey:removal:show --scope <scope id> --key
 <the passkey's key id>` prints what both NEAR providers say of a passkey's removal. Read only. The key id is the 64
 hex characters in the wallet's path. Playbook: `passkey-removal-disputed`.
+
+**A known limit with one answer: move the money** (D1062). A person who lost the passkey and holds one backup can
+ask to remove the passkey, but whoever holds the wallet's other backup can stop that removal each time ("Keep this
+passkey"), as often as it likes. A backup can't remove another backup, so nothing inside the wallet ends it. The
+person still opens the wallet: tell them to move the money to a new wallet. Staff can't stop the other backup.
+Playbook: `passkey-removal-disputed`, step "If the removal keeps being stopped".
 
 **Erasing a person** (`uid:erase`) also deletes their rows of `email_identity_keys` for the scope, where the table
 exists. `removal_notices` holds identity keys only (public on chain) and is left.

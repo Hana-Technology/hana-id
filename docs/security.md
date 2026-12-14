@@ -2549,7 +2549,7 @@ older page holding a passkey wallet's session. The contract decides who is in th
 | The path is the passkey's own, `{scope}#passkey#{sub}#{key_index}`, the one the passkey's sign-in derives and the contract gives the session: no new address, and no existing path changes | `pathIdentity` (names the root; only a `sub` of 64 lowercase hex characters); `links.test.ts` "a wallet made with a passkey"; `passkey-backup-signin.test.ts` "the same path, the same addresses" (the passkey's sign-in, then each backup's: equal paths on chain, equal addresses, and the addresses worked out from the test MPC for that path alone); `apps/e2e/tests/passkey-backup-signin.spec.ts` |
 | Both NEAR providers must name the same passkey root for the backup (status, root, key, the link's start time) and show that root as an account root; one provider alone, a disagreement or no answer opens nothing and sends nothing | `confirmPath` (D263, unchanged); `passkey-backup-signin.test.ts` "both NEAR providers decide the path" |
 | Only where the vault holds passkey wallets at all: the build's switch and an SDK of 0.8.0 or later. Elsewhere refused as before (`root_unsupported`), nothing sent, nothing naming a passkey reaches the page | `passkeyWalletsOpen`; "the gate" tests; the e2e spec's SDK 0.7.0 test |
-| The member's notice comes before anything is sent, and names a passkey; with no channel to show it on, the sign-in is refused | `memberNotice`; "the member's notice comes first" |
+| The member's notice comes before anything is sent, and names a passkey; with no channel to show it on, the sign-in is refused. That refusal is kept unreachable: a manifest with a `passkey` block must have `emailIssuer` (D1062), since a Google sign-in's channel is the email issuer; the vault's refusal stays as the backstop | `memberNotice`; "the member's notice comes first"; `packages/env` `passkeyEmailIssuerProblem`, `passkey.test.ts` "needs emailIssuer" |
 | A waiting backup opens nothing; a removed backup opens only its own wallet, and only once both providers say it is on its own; a removal of the passkey, waiting or in force, leaves the backup opening the same path while the passkey opens nothing | the contract (`sessions.rs`, `retire.rs`); "the removal rules" |
 | A session a backup opened is never sent to the passkey step: the vault gives the export window no `passkeySub` for it (the person may have lost the passkey; a session the passkey opened gets the passkey step, D1041). The export window gives the key only to a fresh sign-in that both providers name a member of that passkey root, in a build with the switch; the address and pairing checks hold as for any wallet | `Vault.startExport` (`viaMember`), `backupExports`, `exportPath` (`passkeyRoot`); "key export from a wallet made with a passkey" ("each kind of session gets its own step"); `export-path.test.ts`; `export-page.test.ts` "a wallet made with a passkey" |
 | The record's `viaMember` mark is outside its authenticated data and grants nothing: it only chooses which fresh proof the export window asks for (the passkey's, or a member's sign-in confirmed on both providers), and the window checks the path, the address and the pairing itself either way | `record.ts` `parseRecord` (anything but `true` is dropped); "a mark that is not exactly `true`" |
@@ -2643,6 +2643,17 @@ follow; the next sign-in shows it. An email backup's code mail for a stop keeps 
 line was chosen for it, `apps/email-issuer/src/mail.ts`). A backup's own request is Home's "Remove this passkey"
 (D1042, D1046). A signed-in browser is not signed out when its contract session is cut off: the vault uses no
 contract session after the sign-in, so the card appears only for a sign-in that is refused as cut off.
+
+**A stolen backup can Keep again and again (accepted, D1062).** Any active sign-in of the wallet can stop a removal,
+as often as it is asked (`cancel_retire_root`). A Keep only keeps things as they are, and whoever holds an active
+backup already opens the wallet and has its key. Limiting Keep would need a contract rule and would turn the same
+power the other way (a thief asking for removals the owner may not stop). No contract change.
+
+| The owner holds | A thief holds | Outcome |
+|---|---|---|
+| the passkey | one backup, which keeps stopping the owner's removal | The owner removes that backup at once with the passkey (the root's power), then asks again. The passkey's Remove on the banner is passkey linking piece 1 (D1059); before it, the window offers it only when the thief's backup is the one that asked (D1037) |
+| one backup, the passkey lost | the other backup | **No remedy inside this wallet.** A backup can't remove a backup, and the owner's backup becomes the acting root only once the removal is in force, which the thief keeps stopping. The owner still opens the wallet: **move the money** to a new wallet (playbook `passkey-removal-disputed`) |
+| one backup | the passkey | The thief stops every removal. Move the money (the standing answer, "Removing a passkey in the contract") |
 
 ### Key export of a passkey's wallet (passkey-spec.md piece 6 "Key export", D1041; `packages/web/src/auth/export-page.ts`, `vault.ts` `exportPasskeySub`; built, unreachable in every env)
 

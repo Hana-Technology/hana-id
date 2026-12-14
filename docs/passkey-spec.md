@@ -3292,6 +3292,10 @@ changes. What it settles:*
   opens the same wallet").*
 - *Not built, for the Tech Lead (D1045's open points): an automatic link into a passkey wallet at sign-in; a waiting
   backup's "Cancel this link" (no chosen wording for a passkey wallet).*
+- *2026-12-14, as built (passkey linking piece 5, D1062; branch `feat/passkey-link-piece5`; D1059 answers 8 and 9):
+  the "no channel" refusal above is kept unreachable: a manifest with a `passkey` block must have `emailIssuer`
+  (`packages/env`). A stolen backup's repeated Keep is accepted and written down (`security.md` "A stolen backup can
+  Keep again and again"): with the passkey lost and the other backup stolen, the answer is to move the money.*
 
 *2026-12-11, the export window's passkey step as built (D1041; branch `feat/passkey-export`; `architecture.md` "Key
 export", `security.md` "Key export of a passkey's wallet"). No contract or API change; no path or derivation input

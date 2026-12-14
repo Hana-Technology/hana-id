@@ -156,11 +156,14 @@ export interface BackupStarted {
 export const isBackupStarted = (v: unknown): v is BackupStarted =>
   isObj(v) && Object.keys(v).length === 2 && (v.provider === 'google' || v.provider === 'email') && Number.isInteger(v.at) && (v.at as number) >= 2 && (v.at as number) <= 12;
 
-/** D881: what a banner's Remove or Cancel changes, and where its outcome arrives. */
+/**
+ * D881: what a banner's Remove or Cancel changes, and where its outcome arrives. `method`: how it is proved (this
+ * sign-in's kind: a fresh Google or email sign-in, or, D1059, one more prompt of the wallet's own passkey).
+ */
 export interface BannerAction {
   kind: 'unlink' | 'cancel';
   provider: LoginMethod;
-  method: LoginMethod;
+  method: LoginMethod | 'passkey';
   slot: number;
   signedIn: boolean;
 }
@@ -173,7 +176,7 @@ export const isBannerAction = (v: unknown): v is BannerAction =>
   Object.keys(v).every((k) => ['kind', 'provider', 'method', 'slot', 'signedIn'].includes(k)) &&
   (v.kind === 'unlink' || v.kind === 'cancel') &&
   isMethod(v.provider) &&
-  isMethod(v.method) &&
+  (isMethod(v.method) || v.method === 'passkey') &&
   isInt(v.slot) &&
   (v.slot as number) >= 2 &&
   (v.slot as number) <= 12 &&

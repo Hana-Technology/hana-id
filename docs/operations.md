@@ -3260,6 +3260,54 @@ are then never read; nothing needs clearing. A single browser can be put back on
 `hana.signin-first.*` entry; the pages do the same by themselves for 30 days when Google needs the user for the
 silent email request (a transient Google error leaves the marker as it is).
 
+## The shorter automatic-approvals window (D1058; built, switched off in every env)
+
+Simpler approvals piece 5 (`architecture.md` "The shorter automatic-approvals window"): the "Allow automatic
+approvals?" window shows a short main view and its technical rows under "More details". The switch is the manifest's
+`approvalWindow.simplerConsent`, which no manifest has: nothing to deploy for it until an env switches it on. It is
+independent of `rejectMainOnRed` (either, both or neither). Who turns it on: the Tech Lead, for sandbox-dev at a deploy
+after seeing the builder's screenshots (it doesn't wait for piece 6).
+
+### Switching it on for a testnet env (not done yet; decided by the Tech Lead)
+
+1. Add `"approvalWindow": { "simplerConsent": true }` to `envs/<env>.json`, or add `"simplerConsent": true` beside an
+   existing `rejectMainOnRed` (`envs/README.md` "approvalWindow"). `pnpm --filter @hana-id/env test` and
+   `pnpm --filter @hana-id/web gen` refuse anything but booleans, and an empty block.
+2. Deploy the env's page Workers as usual (`pnpm deploy:env <env> --dry-run`, then without): only the auth pages
+   change (rebuilt with `simplerConsent`); no Worker var, CSP, API, vault or SDK change.
+3. Check, in Chromium, Firefox and WebKit each, with an app that has a policy (the console's "Automatic signing"):
+   the window shows "These won’t ask you again. Anything else still asks you.", "Limits" near the top, each network
+   with "Tokens No limit", and a closed "More details" right above the buttons; opening it shows the label and the
+   rows as before. "Allow" still turns on only after a moment and a mouse move, and the app gets `granted: true` or
+   `false` as before. The partner console's preview keeps today's view (its build has no env constants).
+
+To switch it off: remove the key (or set it to `false`; the block needs at least one key) and deploy again; the window
+is then byte for byte as before.
+
+## The line for queued requests (D1056; built, switched off in every env)
+
+Simpler approvals piece 7 (`architecture.md` "The line for queued requests"): a request window with more waiting says
+"{n} more after this." in its "who is asking" box, each request after the first starts with "New request.", and the
+screen between two requests says "Loading the request…". The switch is the manifest's `approvalWindow.queueLine`,
+which no manifest has: nothing to deploy for it until an env switches it on. Who turns it on: the Tech Lead, for
+sandbox-dev at the first deploy after seeing the built screenshots. It doesn't need piece 6, and it is independent of
+`rejectMainOnRed`.
+
+### Switching it on for a testnet env (not done yet; decided by the Tech Lead)
+
+1. Add `"queueLine": true` to the env's `approvalWindow` block in `envs/<env>.json` (create the block if it isn't
+   there: `"approvalWindow": { "queueLine": true }`; `envs/README.md` "approvalWindow"). `pnpm --filter @hana-id/env
+   test` and `pnpm --filter @hana-id/web gen` refuse anything but a boolean.
+2. Deploy the env's page Workers as usual (`pnpm deploy:env <env> --dry-run`, then without): only the auth pages
+   change (rebuilt with `queueLine`); no Worker var, CSP, API, vault or SDK change.
+3. Check, in Chromium, Firefox and WebKit each, from a test app that sends three signing requests at once (the e2e
+   partner page's three `ethSignTx`, or the demo): the first window says "Request 1 of 3" and "2 more after this.";
+   after Approve the next says "New request. 1 more after this."; the third says "New request."; the last answer
+   shows "Go back to {App}." as before. A lone request shows no line.
+
+To switch it off: remove the key (or set it to `false`; remove the block if it was the only key) and deploy again; the
+window is then byte for byte as before.
+
 ## Instant sign-in: switching on early addresses (D982; live on sandbox-dev since 2026-12-09)
 
 On sandbox-dev the environment's switch and the "Sodax Demo" app's `earlyAddresses` were switched on on 2026-12-09
@@ -4934,7 +4982,8 @@ to 0039, "What sandbox-dev runs"): the tables and kinds are there, unused while 
   waits for the contract's passkey change (layout v7 with the env's `(rp_id, origin)` pair in force), two reliable RPC
   providers, and a deployed check of the Workers free plan's CPU limit (docs/passkey-spec.md "Before the switch goes
   on"). The block is `"passkey": { "rpId": "<the auth origin's host>" }` (testnet only, and refused without
-  `rpcFallback`: the vault checks every passkey on two NEAR providers); it also gives the pages' build
+  `rpcFallback`: the vault checks every passkey on two NEAR providers; refused without `emailIssuer` too, D1062: a
+  backup's notice needs it, and without it the backup opens nothing); it also gives the pages' build
   `HanaEnv.passkey`, which turns on the vault's passkey sign-in for pages on SDK 0.8.0 or later (piece 6-1; the
   sign-in window offers none until piece 6-2).
 
@@ -10823,6 +10872,12 @@ could not be read or did not agree).
 **Support.** `corepack pnpm --filter @hana-id/scripts run admin <env> passkey:removal:show --scope <scope id> --key
 <the passkey's key id>` prints what both NEAR providers say of a passkey's removal. Read only. The key id is the 64
 hex characters in the wallet's path. Playbook: `passkey-removal-disputed`.
+
+**A known limit with one answer: move the money** (D1062). A person who lost the passkey and holds one backup can
+ask to remove the passkey, but whoever holds the wallet's other backup can stop that removal each time ("Keep this
+passkey"), as often as it likes. A backup can't remove another backup, so nothing inside the wallet ends it. The
+person still opens the wallet: tell them to move the money to a new wallet. Staff can't stop the other backup.
+Playbook: `passkey-removal-disputed`, step "If the removal keeps being stopped".
 
 **Erasing a person** (`uid:erase`) also deletes their rows of `email_identity_keys` for the scope, where the table
 exists. `removal_notices` holds identity keys only (public on chain) and is left.

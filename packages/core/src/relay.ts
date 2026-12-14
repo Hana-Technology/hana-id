@@ -288,8 +288,30 @@ export interface LinkBanner {
   effectiveAtMs: number;
   /** Made by this login. */
   fresh: boolean;
-  /** Cancel (pending) or remove (active) it with a fresh sign-in of this login's method, when this identity may. */
-  action?: { kind: 'cancel' | 'unlink'; prove: FollowProve };
+  /**
+   * Cancel (pending) or remove (active) it with a fresh sign-in of this login's method, when this identity may: a
+   * Google or email sign-in again (FollowProve), or, for the wallet's own passkey, one more prompt of that passkey
+   * (PasskeyChangeProve).
+   */
+  action?: { kind: 'cancel' | 'unlink'; prove: FollowProve | PasskeyChangeProve };
+}
+
+/**
+ * The passkey's proof for a banner's Cancel or Remove, when the
+ * wallet's own passkey signed in (a passkey is only ever a root). The window builds the challenge itself: the nonce
+ * is the `link_change` nonce of the action its own button names (`cancel` or `unlink`, core links.ts
+ * `linkChangeNonce`) over the auth-params' signer and scope, the root's and the member's identity keys, the epoch and
+ * the salt; the audience `passkey:<scope>`; the end time `expiresAtMs`. `credentialId` (base64url) is the passkey that
+ * signed in, for the device's sheet only (`allowCredentials`). The commitment names no action: a notice can't make a
+ * click on "Cancel this link" sign a removal. The vault recomputes the nonce from its own offer and checks the answer
+ * under the record this sign-in was checked under.
+ */
+export interface PasskeyChangeProve {
+  method: 'passkey';
+  purpose: 'link_change';
+  commitment: { rootIk: string; memberIk: string; epoch: number; salt: number[] };
+  expiresAtMs: number;
+  credentialId: string;
 }
 
 /**
@@ -547,6 +569,24 @@ export function isPasskeyProve(v: unknown): v is PasskeyProve {
   );
 }
 
+export function isPasskeyChangeProve(v: unknown): v is PasskeyChangeProve {
+  if (!isObj(v)) return false;
+  if (Object.keys(v).length !== 5 || v.method !== 'passkey' || v.purpose !== 'link_change') return false;
+  const c = v.commitment;
+  return (
+    isObj(c) &&
+    Object.keys(c).length === 4 &&
+    isHex64(c.rootIk) &&
+    isHex64(c.memberIk) &&
+    c.rootIk !== c.memberIk &&
+    isMsValue(c.epoch) &&
+    isSaltArray(c.salt) &&
+    isMsValue(v.expiresAtMs) &&
+    typeof v.credentialId === 'string' &&
+    /^[A-Za-z0-9_-]{1,1366}$/u.test(v.credentialId)
+  );
+}
+
 const isBackupOffer = (v: unknown): v is BackupOffer => isObj(v) && Object.keys(v).length === 1 && typeof v.deviceBound === 'boolean';
 const isBackupProves = (v: unknown): v is BackupProves =>
   isObj(v) &&
@@ -586,7 +626,7 @@ const isBanner = (v: unknown): v is LinkBanner =>
   (v.status === 'pending' || v.status === 'active') &&
   isMsValue(v.effectiveAtMs) &&
   typeof v.fresh === 'boolean' &&
-  (v.action === undefined || (isObj(v.action) && Object.keys(v.action).length === 2 && (v.action.kind === 'cancel' || v.action.kind === 'unlink') && isFollowProve(v.action.prove)));
+  (v.action === undefined || (isObj(v.action) && Object.keys(v.action).length === 2 && (v.action.kind === 'cancel' || v.action.kind === 'unlink') && (isFollowProve(v.action.prove) || isPasskeyChangeProve(v.action.prove))));
 const isBanners = (v: unknown): v is LinkBanner[] => Array.isArray(v) && v.length <= 4 && v.every(isBanner);
 
 export function isFollowNotice(v: unknown): v is FollowNotice {

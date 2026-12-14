@@ -67,13 +67,19 @@ export function portsFrom(base: number) {
      */
     rejectFirstAuth: base + 24,
     /**
+     * The auth pages of the second_request env (SECOND_REQUEST_ENV, D254): E2E_ENV's pages built with the fallback
+     * Google flow compiled in, served behind E2E_ENV's auth origin like the reject-first env's; a spec's browser
+     * context routes that origin here (tests/second-request.spec.ts), and every other spec keeps token_first.
+     */
+    secondRequestAuth: base + 25,
+    /**
      * The auth pages of the shorter automatic-approvals window's env (SIMPLER_CONSENT_ENV, D1058): E2E_ENV's own pages
      * built with `simplerConsent` on, served behind E2E_ENV's auth origin like the reject-first pages; a spec's browser
      * context routes that origin here (tests/consent-fold.spec.ts), and every other spec keeps the switch off.
      */
-    simplerConsentAuth: base + 25,
+    simplerConsentAuth: base + 28,
     /** The same with piece 3's switch on too (SIMPLER_CONSENT_REJECT_FIRST_ENV, D1058: both switches, independent). */
-    simplerConsentRejectFirstAuth: base + 26,
+    simplerConsentRejectFirstAuth: base + 29,
     api: base + 30,
     liveApi: base + 31,
     /** The email issuer (apps/email-issuer's Worker), on its own origin as on sandbox-dev (D230). */

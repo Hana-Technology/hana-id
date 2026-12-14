@@ -11,6 +11,8 @@ const SCRIPTS = 'corepack pnpm --filter @hana-id/scripts run';
  */
 export const ownerCall = (method: string, args?: string): string => `${SCRIPTS} admin <env> owner:call ${method}${args ? ` --args '${args}'` : ''} --yes`;
 
+/** Drop one passkey address (`docs/operations.md` "Passkey addresses (`admin <env> passkey:origins`)"): immediate; the rest is kept. */
+export const passkeyOriginsRemove = `${SCRIPTS} admin <env> passkey:origins --remove "<rp_id> <origin>" --yes`;
 export const governanceStatus = `${SCRIPTS} admin <env> governance:status`;
 export const ownerProposals = `${SCRIPTS} admin <env> owner:proposals`;
 export const ownerVote = `${SCRIPTS} admin <env> owner:vote <proposal id> --member <member> --yes`;

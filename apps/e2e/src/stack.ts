@@ -230,6 +230,33 @@ export const REJECT_FIRST_ENV_NAME = 'local-e2e-reject-first';
 export const REJECT_FIRST_UPSTREAM = `http://127.0.0.1:${PORTS.rejectFirstAuth}`;
 export const REJECT_FIRST_ENV: HanaEnv = Object.freeze({ ...E2E_ENV, name: REJECT_FIRST_ENV_NAME, rejectMainOnRed: true as const });
 
+// ---- the fallback Google flow, second_request (D254) ----
+//
+// How the sign-in window asks Google for the email scope is a code constant (packages/web auth/google.ts
+// GOOGLE_EMAIL_FLOW, 'token_first' since D270), not an env field, so every other spec's pages run token_first.
+// SECOND_REQUEST_ENV is E2E_ENV under another name: its auth pages are built from a copy of @hana-id/web's source with
+// that one constant set to 'second_request' (src/build.ts `buildSecondRequestPages`; the source in the checkout is never
+// touched) and served on PORTS.secondRequestAuth as if at AUTH_ORIGIN, as the reject-first env's are; a spec routes
+// AUTH_ORIGIN there in its own browser context (`SECOND_REQUEST_UPSTREAM`, src/browser-routes.ts routeSecondRequest).
+// The vault stays E2E_ENV's: its only use of the flow is a record-only login (an app without email login).
+
+export const SECOND_REQUEST_ENV_NAME = 'local-e2e-second-request';
+/** Where the second_request env's auth pages are served (a spec's route sends AUTH_ORIGIN's requests here). */
+export const SECOND_REQUEST_UPSTREAM = `http://127.0.0.1:${PORTS.secondRequestAuth}`;
+export const SECOND_REQUEST_ENV: HanaEnv = Object.freeze({ ...E2E_ENV, name: SECOND_REQUEST_ENV_NAME });
+/** The one line of packages/web/src/auth/google.ts the copy changes: the flow in force (D270). */
+export const FLOW_IN_FORCE = "export const GOOGLE_EMAIL_FLOW: GoogleEmailFlow = 'token_first';";
+
+/**
+ * google.ts's text with GOOGLE_EMAIL_FLOW set to 'second_request' (D254), for the copy src/build.ts builds. The line
+ * must be there exactly once: a rename or a changed default fails the build instead of building another flow under the
+ * fallback's name.
+ */
+export function withSecondRequest(googleTs: string): string {
+  if (googleTs.split(FLOW_IN_FORCE).length !== 2) throw new Error(`packages/web/src/auth/google.ts must contain ${FLOW_IN_FORCE} exactly once`);
+  return googleTs.replace(FLOW_IN_FORCE, FLOW_IN_FORCE.replace("'token_first'", "'second_request'"));
+}
+
 // ---- the shorter automatic-approvals window, switched on (D1058, simpler approvals piece 5) ----
 //
 // As "Reject" first above: the switch is off in every env, and E2E_ENV keeps it off. SIMPLER_CONSENT_ENV is E2E_ENV

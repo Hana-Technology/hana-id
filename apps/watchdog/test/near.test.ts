@@ -69,12 +69,13 @@ describe('NearChain', () => {
   const EMAIL_ISSUER = { provider: 'email', iss_values: ['https://api.test/v1/email'], kids: ['tp1'] };
   const POLICY = { provider: 'email', signers: [{ id: 'hana', kids: ['tp1'] }], required: 1, overlap_until_ms: null };
   const WINDOW = { window_start_ms: 3_600_000, total: 3, total_threshold_reached: false, flagged_scopes: [] };
+  const PASSKEY = { origins: [['auth.journear.test', 'https://auth.journear.test']], pending_origins: [{ rp_id: 'b.test', origin: 'https://b.test', effective_at_ms: 9 }] };
   const STATS = { window_ms: 3_600_000, thresholds: { per_scope_per_hour: 50, total_per_hour: 500 }, pending_thresholds: null, links_total: 9, current: WINDOW, previous: null };
   /**
    * hana-signer's views by provider. `v3: false` is today's sandbox-dev contract: no get_self_issued, and
    * get_issuer("email") answers null (no such issuer), as v2's provider-generic view does.
    */
-  const contract = (o: { v3?: boolean; email?: boolean; over?: Record<string, unknown> } = {}): Handler => (_u, method, p) => {
+  const contract = (o: { v3?: boolean; v6?: boolean; email?: boolean; over?: Record<string, unknown> } = {}): Handler => (_u, method, p) => {
     if (method === 'status') return { result: { chain_id: 'testnet' } };
     const name = p.method_name as string;
     const provider = (viewArgs(p) as { provider?: string }).provider;
@@ -83,6 +84,7 @@ describe('NearChain', () => {
     if (name === 'get_issuer_keys') return viewResult(provider === 'google' ? [{ kid: 'k1', n: 'n1', e: 'AQAB' }] : o.email ? [{ kid: 'tp1', n: 'n2', e: 'AQAB' }] : null);
     if (name === 'get_self_issued') return o.v3 === false ? NOT_FOUND : viewResult(o.email ? POLICY : null);
     if (name === 'get_link_stats') return o.v3 === false ? NOT_FOUND : viewResult(STATS);
+    if (name === 'get_passkey_config') return o.v3 === false || o.v6 === false ? NOT_FOUND : viewResult(PASSKEY);
     return viewResult(views[name]);
   };
 
@@ -106,6 +108,18 @@ describe('NearChain', () => {
     expect(s.owner).toBeNull(); // this get_config names no owner
     expect(s.linkStats).toEqual(STATS);
     expect(calls.find((c) => c.params.method_name === 'get_link_stats')?.params).toMatchObject({ finality: 'final' });
+    expect(s.passkey).toEqual(PASSKEY);
+    expect(calls.find((c) => c.params.method_name === 'get_passkey_config')?.params).toMatchObject({ finality: 'final' });
+  });
+
+  it('reads a pre-v6 contract (no get_passkey_config) as no passkey addresses; fails the read on another shape', async () => {
+    stubRpc(contract({ email: true, v6: false }));
+    expect(await new NearChain(new Rpc([PRIMARY]), SIGNER).snapshot()).toMatchObject({ passkey: null, issuer: GOOGLE_ISSUER });
+    for (const bad of ['x', { origins: [['a']], pending_origins: [] }, { origins: [], pending_origins: [{ rp_id: 'a', origin: 'b', effective_at_ms: -1 }] }, { origins: [] }, { origins: [[1, 2]], pending_origins: [] }]) {
+      vi.restoreAllMocks();
+      stubRpc(contract({ email: true, over: { get_passkey_config: bad } }));
+      await expect(new NearChain(new Rpc([PRIMARY]), SIGNER).snapshot(), JSON.stringify(bad)).rejects.toThrow(/passkey config/u);
+    }
   });
 
   it('isolates a get_link_stats of another shape, or one that fails: the rest of the snapshot is read (D200)', async () => {

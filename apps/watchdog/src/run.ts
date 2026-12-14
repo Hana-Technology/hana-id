@@ -596,6 +596,7 @@ export async function runWatchdog(d: RunDeps): Promise<RunReport> {
         issuer: s.issuer,
         email: { issuer: s.email.issuer, selfIssued: s.email.selfIssued },
         linkStats: linkThresholdsOf(s.linkStats),
+        passkey: s.passkey,
       } satisfies StoredSnapshot);
       await store.setMeta(META.selfChanges, self);
     } else {

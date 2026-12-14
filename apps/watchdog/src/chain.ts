@@ -80,6 +80,30 @@ export interface ConfigView {
   pending_exit_clients?: PendingClient[];
   /** Contract v4: exit sessions opened this hour and the hour before (D487; alert only). */
   exit_window?: ExitWindow;
+  /**
+   * Contract v7 (D1013): how long a passkey's removal (`retire_root`) waits before it takes force, the value in force
+   * now. A shorter wait gives a stolen backup less time to be noticed before it removes a user's passkey. Absent before
+   * v7; `migrate` and a new deployment set 7 days.
+   */
+  retire_delay_ms?: number;
+  /** Contract v7: a scheduled decrease of `retire_delay_ms` (it waits `governance_delay_ms`). */
+  pending_retire_delay?: DelayChange | null;
+}
+
+/** A passkey address waiting to come into force (`get_passkey_config().pending_origins`, contract v6). */
+export interface PendingPasskeyOrigin {
+  rp_id: string;
+  origin: string;
+  effective_at_ms: number;
+}
+
+/**
+ * `get_passkey_config()` (contract v6, D998): the `[rp_id, origin]` pairs a passkey proof is accepted from. The owner's
+ * `set_passkey_origins` adds a pair after `governance_delay_ms` and drops one at once.
+ */
+export interface PasskeyConfigView {
+  origins: [string, string][];
+  pending_origins: PendingPasskeyOrigin[];
 }
 
 /** `get_config().exit_window` (contract v4, D487): exit sessions per fixed UTC hour. It never refuses. */
@@ -191,6 +215,8 @@ export interface ChainSnapshot {
    * `read_failed` (the view errored). Null when it was read, or the contract has no view. Never fails the snapshot.
    */
   linkStatsProblem: 'malformed' | 'read_failed' | null;
+  /** `get_passkey_config()` (contract v6), or null on a contract without the view (before v6). */
+  passkey: PasskeyConfigView | null;
   config: ConfigView;
   governance: GovernanceView;
   /** The owner account (null when `get_config` names none). */
@@ -200,7 +226,7 @@ export interface ChainSnapshot {
 export interface ChainReader {
   /** The RPC's `chain_id` (`testnet`). */
   chainId(): Promise<string>;
-  /** Every view one run judges: the key queue, Google's and the email issuer's keys, config, governance, the owner. */
+  /** Every view one run judges: the key queue, Google's and the email issuer's keys, config, the passkey addresses, governance, the owner. */
   snapshot(): Promise<ChainSnapshot>;
   /**
    * The relayer account's balance and its pool keys' allowances (`view_account`, `view_access_key_list`; read-only).

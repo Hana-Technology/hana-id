@@ -11,10 +11,15 @@
 //             D135): the owner's accept_unrecorded_wallets, or an upgrade that set it. The link alarm thresholds (D200):
 //             a raise (`link_thresholds` up, or a `pending_thresholds` raise appearing or changing) is critical. The exit
 //             clients and pending additions (contract v4, D468; `exit_clients`, `pending_exit_clients`): a pinned expected
-//             value is checked apart (run.ts `exitClients`, D493); this is the change alarm.
+//             value is checked apart (run.ts `exitClients`, D493); this is the change alarm. The passkey removal wait and
+//             its pending decrease (contract v7, D1013; `retire_delay_ms`, `pending_retire_delay`): a shorter wait lets a
+//             stolen backup remove a user's passkey sooner. The passkey addresses and pending additions (contract v6,
+//             D998; `get_passkey_config`: `passkey_origins`, `pending_passkey_origins`): where a passkey proof counts.
 //   warning:  shared clients, sponsors, public registration; the link thresholds lowered, or a pending raise cancelled.
-//   matured:  a scheduled delay decrease or audience addition coming into force as scheduled (info).
-import type { ChainSnapshot, ConfigView, GovernanceView, IssuerView, KeyChange, LinkThresholds, LinkStatsView, OwnerAccount, PendingClient, SelfIssuedView } from './chain.ts';
+//   matured:  a scheduled delay decrease, audience or passkey-address addition coming into force as scheduled (info).
+// A snapshot from before a layout stands for what that layout's `migrate` gives (V7_DEFAULTS, NO_PASSKEY_ADDRESSES), so a
+// v5 snapshot judged against a v7 run neither alarms on the new fields' defaults nor misses a change made since.
+import type { ChainSnapshot, ConfigView, GovernanceView, IssuerView, KeyChange, LinkThresholds, LinkStatsView, OwnerAccount, PasskeyConfigView, PendingClient, SelfIssuedView } from './chain.ts';
 import { EMAIL_PROVIDER } from './pins.ts';
 
 export interface StoredSnapshot {
@@ -30,6 +35,11 @@ export interface StoredSnapshot {
   email?: { issuer: IssuerView | null; selfIssued: SelfIssuedView | null };
   /** The link thresholds (D200; null: no get_link_stats). Absent in older snapshots: that run's are the baseline. */
   linkStats?: { thresholds: LinkThresholds; pending_thresholds: LinkStatsView['pending_thresholds'] } | null;
+  /**
+   * `get_passkey_config()` (null: a pre-v6 contract). Absent in snapshots stored before the watchdog read it: judged
+   * as no addresses if that run's contract was pre-v6 (what `migrate` gives), else this run is the baseline.
+   */
+  passkey?: PasskeyConfigView | null;
 }
 
 /** What the snapshot keeps of `get_link_stats()`: the thresholds, not the counts. */
@@ -65,9 +75,20 @@ const CRITICAL_CONFIG = [
   'unrecorded_wallets',
   'exit_clients',
   'pending_exit_clients',
+  'retire_delay_ms',
+  'pending_retire_delay',
 ] as const;
 /** Config fields a pre-v4 contract and a pre-v4 snapshot don't have: that run's value is the baseline. */
 const V4_CONFIG = new Set<string>(['exit_clients', 'pending_exit_clients']);
+/** The passkey removal wait `migrate` (and a new deployment) sets: 7 days (contracts/hana-signer `DEFAULT_RETIRE_DELAY_MS`). */
+export const DEFAULT_RETIRE_DELAY_MS = 7 * 24 * 60 * 60 * 1000;
+/**
+ * Config fields contract v7 adds (D1013), with the values its `migrate` gives a pre-v7 state. A snapshot without them
+ * from a pre-v7 contract stands for these: the upgrade alone raises nothing, a change made since it is alerted.
+ */
+const V7_DEFAULTS: Record<string, unknown> = { retire_delay_ms: DEFAULT_RETIRE_DELAY_MS, pending_retire_delay: null };
+/** The passkey addresses a pre-v6 state migrates to (`migrate` adds both lists empty). */
+const NO_PASSKEY_ADDRESSES: PasskeyConfigView = { origins: [], pending_origins: [] };
 /** The owner account's code and DAO policy (D81). */
 const CRITICAL_OWNER = [
   ['owner_code_hash', (o: OwnerAccount | null) => o?.code_hash ?? null],
@@ -81,6 +102,7 @@ const DELAYS = [
   ['change_delay_ms', 'pending_change_delay'],
   ['issuer_key_delay_ms', 'pending_issuer_key_delay'],
   ['governance_delay_ms', 'pending_governance_delay'],
+  ['retire_delay_ms', 'pending_retire_delay'],
 ] as const;
 /** In-force list / pending additions pairs. */
 const LISTS = [
@@ -108,14 +130,48 @@ const sortedSet = (pairs: unknown[]) => stable([...new Set(pairs.map(stable))].s
 function emptyBaseline(cur: ChainSnapshot): StoredSnapshot {
   return {
     at: 0,
-    config: { ...cur.config, paused: false, pending_change_delay: null, pending_issuer_key_delay: null, pending_governance_delay: null, pending_console_audiences: [], ...(cur.config.pending_exit_clients ? { pending_exit_clients: [] } : {}) },
+    config: {
+      ...cur.config,
+      paused: false,
+      pending_change_delay: null,
+      pending_issuer_key_delay: null,
+      pending_governance_delay: null,
+      pending_console_audiences: [],
+      ...(cur.config.pending_exit_clients ? { pending_exit_clients: [] } : {}),
+      ...(cur.config.retire_delay_ms !== undefined ? { pending_retire_delay: null } : {}),
+    },
     governance: { ...cur.governance, pending_upgrade: null, pending_owner: null, pending_withdrawal: null },
     keyChanges: [],
     owner: cur.owner,
     issuer: cur.issuer,
     email: { issuer: cur.email.issuer, selfIssued: cur.email.selfIssued },
     linkStats: cur.linkStats ? { thresholds: cur.linkStats.thresholds, pending_thresholds: null } : null,
+    passkey: cur.passkey ? { origins: cur.passkey.origins, pending_origins: [] } : null,
   };
+}
+
+/**
+ * The passkey addresses (contract v6, D998): an address in force is where a passkey proof opens wallets, so every
+ * change is critical (an addition waits `governance_delay_ms` in `pending_passkey_origins`, a removal is immediate and
+ * locks that address's users out); a pending addition coming into force as scheduled is info.
+ */
+function passkeyChanges(prev: StoredSnapshot, cur: ChainSnapshot, now: number, out: ChainDiff): void {
+  let before: PasskeyConfigView;
+  if (prev.passkey !== undefined) before = prev.passkey ?? NO_PASSKEY_ADDRESSES;
+  else if (prev.governance.state_version < 6) before = NO_PASSKEY_ADDRESSES;
+  else return; // read first by this run on a v6+ contract: the baseline
+  const after = cur.passkey ?? NO_PASSKEY_ADDRESSES;
+  const due = before.pending_origins.filter((p) => p.effective_at_ms <= now);
+  if (due.length) {
+    const expectedList = sortedSet([...before.origins, ...due.map((p) => [p.rp_id, p.origin])]);
+    const expectedPending = sortedSet(before.pending_origins.filter((p) => p.effective_at_ms > now));
+    if (sortedSet(after.origins) === expectedList && sortedSet(after.pending_origins) === expectedPending) {
+      out.matured.push({ field: 'passkey_origins', before: before.origins, after: after.origins });
+      return;
+    }
+  }
+  if (sortedSet(before.origins) !== sortedSet(after.origins)) out.critical.push({ field: 'passkey_origins', before: before.origins, after: after.origins });
+  if (sortedSet(before.pending_origins) !== sortedSet(after.pending_origins)) out.critical.push({ field: 'pending_passkey_origins', before: before.pending_origins, after: after.pending_origins });
 }
 
 const capsOf = (l: LinkThresholds | null | undefined) => (l ? { per_scope_per_hour: l.per_scope_per_hour, total_per_hour: l.total_per_hour } : null);
@@ -194,7 +250,16 @@ export function diffChain(prevIn: StoredSnapshot | null, cur: ChainSnapshot, now
   const expectedKeys = prev.governance.updater_keys.filter((k) => !self.deletedUpdaterKeys.includes(k));
   if (self.deletedUpdaterKeys.length && same([...expectedKeys].sort(), [...cur.governance.updater_keys].sort())) handled.add('updater_keys');
 
-  for (const f of CRITICAL_CONFIG) if (!handled.has(f) && !(pc[f] === undefined && V4_CONFIG.has(f)) && !same(pc[f], cc[f])) out.critical.push({ field: f, before: pc[f], after: cc[f] });
+  for (const f of CRITICAL_CONFIG) {
+    if (handled.has(f) || (pc[f] === undefined && V4_CONFIG.has(f))) continue;
+    let before = pc[f];
+    if (before === undefined && f in V7_DEFAULTS) {
+      if (cc[f] === undefined) continue; // pre-v7 both times
+      if (prev.governance.state_version >= 7) continue; // a v7 snapshot without the field: this run is the baseline
+      before = V7_DEFAULTS[f]; // pre-v7 then: what the v7 migrate gave it
+    }
+    if (!same(before, cc[f])) out.critical.push({ field: f, before, after: cc[f] });
+  }
   const pg = prev.governance as unknown as Record<string, unknown>;
   const cg = cur.governance as unknown as Record<string, unknown>;
   for (const f of CRITICAL_GOVERNANCE) if (!handled.has(f) && !same(pg[f], cg[f])) out.critical.push({ field: f, before: pg[f], after: cg[f] });
@@ -214,6 +279,7 @@ export function diffChain(prevIn: StoredSnapshot | null, cur: ChainSnapshot, now
     if (!same(before, after)) out.critical.push({ field: 'email_signer_policy', before, after });
   }
   linkThresholdChanges(prev, cur, now, out);
+  passkeyChanges(prev, cur, now, out);
   for (const f of WARNING_CONFIG) if (!handled.has(f) && !same(pc[f], cc[f])) out.warning.push({ field: f, before: pc[f], after: cc[f] });
   return out;
 }

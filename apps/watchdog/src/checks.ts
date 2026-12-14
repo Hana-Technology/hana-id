@@ -10,7 +10,7 @@ export type Severity = 'critical' | 'warning' | 'info';
 export const CHECKS = {
   config: 'Secrets and settings present: the watchdog key, the alert channels, the RPC on the expected network, the email and identity pins',
   jwks_fetch: "Fetch Google's JWKS directly (no cache) and record each kid's first-seen time and key material",
-  chain_read: "Read get_key_changes, get_issuer and get_issuer_keys (google, email), get_self_issued(\"email\"), get_config, get_governance and the owner account (code hash, the council DAO's get_policy) through its own RPC; a pre-v3 contract reads as no email issuer",
+  chain_read: "Read get_key_changes, get_issuer and get_issuer_keys (google, email), get_self_issued(\"email\"), get_config, get_passkey_config (v6; a pre-v6 contract reads as no passkey addresses), get_governance and the owner account (code hash, the council DAO's get_policy) through its own RPC; a pre-v3 contract reads as no email issuer",
   watchdog_role: 'This account is one of the contract watchdogs, and whether it may confirm yet',
   pending_key_changes: "Each pending key change: Google's against Google's JWKS (confirm matches, cancel keys Google doesn't publish); the email issuer's against the pinned thumbprints of its signer (cancel unpinned ones, never confirm: self-issued keys wait their delay)",
   active_keys: "Each active key: Google's against every key Google has published, the email issuer's against the pins; pause on a key that is neither",
@@ -19,7 +19,7 @@ export const CHECKS = {
   exit_clients: 'get_config()\'s exit_clients and pending_exit_clients against the pinned expected list (watchdog.pinnedExitClients, D468, D493; pending unpinned is critical, in force unpinned pauses) and the hourly exit counter (exit_window, D487) against EXIT_ALERT_PER_HOUR, per hour and at 1.5 times it for the current and previous hours together; the exit lists\' own changes are in governance_diff',
   identity_on_chain:
     "No issuer key on chain (Google's and the email issuer's active keys, any pending addition) has an identity token key's thumbprint as its kid (the pins, and the keys Journear published at the last identity_jwks read): the contract must never trust an identity key (alert only)",
-  governance_diff: "get_config().unrecorded_wallets outside a dev env (D139); config and governance against the last run: upgrades, owner, withdrawals, watchdogs, updater keys, delays, audiences, pause and unpause, the session floor, unrecorded_wallets, the owner DAO's code and policy, the owner's immediate issuer actions (Google and email), the link alarm thresholds and a pending raise (D200)",
+  governance_diff: "get_config().unrecorded_wallets outside a dev env (D139); config and governance against the last run: upgrades, owner, withdrawals, watchdogs, updater keys, delays, audiences, pause and unpause, the session floor, unrecorded_wallets, the owner DAO's code and policy, the owner's immediate issuer actions (Google and email), the link alarm thresholds and a pending raise (D200), the passkey removal wait and its pending decrease (v7, D1013), the passkey addresses and pending additions (v6, D998)",
   unexecuted_changes: 'Key changes past their executable time that nobody executed',
   relayer_funds: "The relayer account's available balance and each pool key's remaining allowance (session, owner and Home pools) against their thresholds; read-only, never tops up",
   alert_delivery: 'First deliveries, 15-minute re-sends of unacknowledged critical alerts, paging-app acknowledgements',
@@ -96,7 +96,7 @@ export const ALERT_KINDS = {
     severity: 'critical',
     check: 'governance_diff',
     description:
-      "An upgrade proposal or execution, owner transfer, withdrawal, watchdog, updater-key, delay or console-audience change, pause or unpause, session floor, or a change of the owner DAO's code or policy (members, roles, vote thresholds) (alert only)",
+      "An upgrade proposal or execution, owner transfer, withdrawal, watchdog, updater-key, delay (the passkey removal wait included) or console-audience change, a passkey address added or dropped, pause or unpause, session floor, or a change of the owner DAO's code or policy (members, roles, vote thresholds) (alert only)",
   },
   automatic_action: { severity: 'critical', check: 'active_keys', description: 'The watchdog acted again for an incident already alerted (e.g. paused again after an unpause)' },
   protective_action_failed: { severity: 'critical', check: 'pending_key_changes', description: 'A cancel, pause or updater-key deletion the watchdog sent failed' },
@@ -182,7 +182,7 @@ export const ALERT_KINDS = {
   key_change_executed: { severity: 'info', check: 'pending_key_changes', description: 'A key change left the queue and took effect (executed after its delay, or confirmed by another watchdog)' },
   key_change_cancelled: { severity: 'info', check: 'pending_key_changes', description: 'A key change left the queue without taking effect (cancelled by the owner or another watchdog)' },
   self_issued_key_change: { severity: 'info', check: 'pending_key_changes', description: 'A pending email key pinned for its signer, or a pending email key removal: never confirmed (self-issued keys wait governance_delay_ms), nothing called' },
-  config_matured: { severity: 'info', check: 'governance_diff', description: 'A scheduled delay decrease or console-audience addition came into force' },
+  config_matured: { severity: 'info', check: 'governance_diff', description: 'A scheduled delay decrease (the passkey removal wait included) or a console-audience, shared-client, exit-client or passkey-address addition came into force' },
   first_run: { severity: 'info', check: 'active_keys', description: "First run: the current JWKS recorded as known" },
 } as const satisfies Record<string, AlertKindInfo>;
 export type AlertKind = keyof typeof ALERT_KINDS;

@@ -2,7 +2,7 @@
 // fake clock and a scripted JWKS. Nothing here reaches the network.
 import { type Jwk, rsaThumbprint } from '@hana-id/jwks';
 import { env } from 'cloudflare:workers';
-import type { ChainReader, ChainSnapshot, ChainWriter, ConfigView, GovernanceView, KeyChange, LinkStatsView, LinkWindow, TxResult, WatchdogMethod } from '../src/chain.ts';
+import type { ChainReader, ChainSnapshot, ChainWriter, ConfigView, GovernanceView, KeyChange, LinkStatsView, LinkWindow, PasskeyConfigView, TxResult, WatchdogMethod } from '../src/chain.ts';
 import type { AlertMessage, Notifier, Pager, Sender, SendResult } from '../src/channels.ts';
 import type { Channel } from '../src/checks.ts';
 import { type IdentityResponse, p256Thumbprint } from '../src/identity.ts';
@@ -166,6 +166,8 @@ export class StubChain implements ChainReader {
   linkStats: LinkStatsView | null = linkStats();
   /** As the reader reports a view of another shape, or one that errored (`linkStats` then reads as null). */
   linkStatsProblem: 'malformed' | 'read_failed' | null = null;
+  /** `get_passkey_config()` (contract v6); null: a contract without the view. */
+  passkey: PasskeyConfigView | null = null;
   /** The email signer policy (null: not self-issued). */
   selfIssued: { signers: string[]; required: number; overlap_until_ms?: number | null } | null = null;
   failReads = false;
@@ -208,6 +210,7 @@ export class StubChain implements ChainReader {
       },
       linkStats: this.linkStatsProblem ? null : this.linkStats && clone(this.linkStats),
       linkStatsProblem: this.linkStatsProblem,
+      passkey: this.passkey && clone(this.passkey),
       config,
       governance: clone(this.governance),
       owner: { account_id: this.config.owner, ...clone(this.owner) },

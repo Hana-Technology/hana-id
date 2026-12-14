@@ -289,14 +289,15 @@ const governanceChange: Playbook = {
   severity: 'critical',
   status: 'live',
   summary:
-    "An upgrade, owner transfer, withdrawal, watchdog, updater-key, delay or console-audience change, a pause or unpause, a raised session floor, the owner DAO's code or policy, or the owner's immediate issuer actions. Alert only: confirm the council meant it.",
+    "An upgrade, owner transfer, withdrawal, watchdog, updater-key, delay (the passkey removal wait included) or console-audience change, a passkey address added or dropped, a pause or unpause, a raised session floor, the owner DAO's code or policy, or the owner's immediate issuer actions. Alert only: confirm the council meant it.",
   signals: [
     'Critical `governance_change` page with one line per change (`field: before -> after`, lists as removed / added).',
-    'Fields: `pending_upgrade`, `owner`, `pending_owner`, `pending_withdrawal`, `watchdogs`, `updater_keys`, the delays, `console_audiences`, `paused`, `unpaused_at_ms`, `sessions_valid_from_ms`, `owner_code_hash`, `owner_policy`, `issuer`, `issuer_keys`, `email_issuer`, `email_issuer_keys`, `email_signer_policy`, `unrecorded_wallets`, `exit_clients`, `pending_exit_clients`, `mpc`, `ckd_domain_id`, `state_version`.',
+    'Fields: `pending_upgrade`, `owner`, `pending_owner`, `pending_withdrawal`, `watchdogs`, `updater_keys`, the delays, `console_audiences`, `paused`, `unpaused_at_ms`, `sessions_valid_from_ms`, `owner_code_hash`, `owner_policy`, `issuer`, `issuer_keys`, `email_issuer`, `email_issuer_keys`, `email_signer_policy`, `unrecorded_wallets`, `exit_clients`, `pending_exit_clients`, `retire_delay_ms`, `pending_retire_delay`, `passkey_origins`, `pending_passkey_origins`, `mpc`, `ckd_domain_id`, `state_version`.',
   ],
   impact: [
     'Every owner action on `hana-signer` needs two council votes, so an unexpected one means two council keys acted. Upgrades, owner transfers and withdrawals wait `governance_delay_ms` (72 h on mainnet): that is the window to cancel and to warn partners.',
     'A changed `mpc` or `ckd_domain_id` (only possible through an upgrade) changes every user\'s address.',
+    'A shorter passkey removal wait (`retire_delay_ms`, or a decrease waiting in `pending_retire_delay`) gives a stolen backup less time to be noticed before it removes a user\'s passkey; a new passkey address (`pending_passkey_origins`) widens where existing passkeys can be asked to sign.',
   ],
   steps: [
     {
@@ -312,6 +313,13 @@ const governanceChange: Playbook = {
       detail:
         "`cancel_upgrade`, `cancel_owner_proposal`, `cancel_withdrawal`, a delay change back (increases apply at once), `remove_watchdog` / `add_watchdog`, `delete_updater_key`. Nobody but the owner can cancel an upgrade (D84). Then follow unexpected-owner-action: treat the council as compromised.",
       commands: [c.ownerCall('cancel_upgrade'), c.ownerCall('cancel_owner_proposal'), c.ownerCall('cancel_withdrawal')],
+    },
+    {
+      title: 'A lowered passkey removal wait or a new passkey address',
+      who: 'council (2 of 3)',
+      detail:
+        "Unless the council meant it: `set_retire_delay_ms` back up (an increase applies at once and clears the waiting decrease; never below `change_delay_ms`), and drop an address nobody planned (a drop is immediate; a pending addition dropped never comes into force). Then follow unexpected-owner-action.",
+      commands: [c.ownerCall('set_retire_delay_ms', '{"retire_delay_ms":604800000}'), c.passkeyOriginsRemove],
     },
     {
       title: 'A removed Google kid Google still publishes',
@@ -729,7 +737,7 @@ const configMatured: Playbook = {
   alertKinds: ['config_matured'],
   severity: 'info',
   status: 'live',
-  summary: 'A delay decrease or a console-audience addition reached its effective time.',
+  summary: 'A delay decrease (the passkey removal wait included) or a console-audience, shared-client, exit-client or passkey-address addition reached its effective time.',
   signals: ['Info `config_matured` (it was alerted critical as a `governance_change` when it was made).'],
   impact: ['Shorter delays shorten everyone\'s reaction window; a new console audience may sign OIDC owner actions.'],
   steps: [

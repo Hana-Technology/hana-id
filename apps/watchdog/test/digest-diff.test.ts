@@ -1,20 +1,21 @@
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import type { ChainSnapshot } from '../src/chain.ts';
-import { diffChain, stable, type StoredSnapshot } from '../src/diff.ts';
+import { DEFAULT_RETIRE_DELAY_MS, diffChain, stable, type StoredSnapshot } from '../src/diff.ts';
 import { maybeSendDigest } from '../src/digest.ts';
 import { Store } from '../src/store.ts';
 import { iso } from '../src/time.ts';
-import { baseConfig, baseGovernance, councilPolicy, HOUR, initialized, MIN, NO_GRACE, OWNER, RecordingNotifier, T0 } from './helpers.ts';
+import { alertsOf, baseConfig, baseGovernance, councilPolicy, HOUR, initialized, MIN, NO_GRACE, OWNER, RecordingNotifier, T0 } from './helpers.ts';
 
 const DAO_CODE = 'DAOcode1111111111111111111111111111111111111';
-const snap = (over: { config?: Partial<ChainSnapshot['config']>; governance?: Partial<ChainSnapshot['governance']>; owner?: ChainSnapshot['owner'] } = {}): ChainSnapshot => ({
+const snap = (over: { config?: Partial<ChainSnapshot['config']>; governance?: Partial<ChainSnapshot['governance']>; owner?: ChainSnapshot['owner']; passkey?: ChainSnapshot['passkey'] } = {}): ChainSnapshot => ({
   keyChanges: [],
   issuer: null,
   issuerKeys: null,
   email: { issuer: null, issuerKeys: null, selfIssued: null, hasSelfIssuedView: true },
   linkStats: null,
   linkStatsProblem: null,
+  passkey: over.passkey ?? null,
   config: { ...baseConfig(), ...over.config },
   governance: { ...baseGovernance(), ...over.governance },
   owner: over.owner !== undefined ? over.owner : { account_id: OWNER, code_hash: DAO_CODE, policy: councilPolicy() },
@@ -108,6 +109,131 @@ describe('diffChain', () => {
   it('alerts critical on fields only an upgrade can change', () => {
     const cur = snap({ config: { mpc: 'other.near', ckd_domain_id: 3 }, governance: { state_version: 3 } });
     expect(diffChain(stored(snap()), cur, T0, none).critical.map((c) => c.field)).toEqual(['mpc', 'ckd_domain_id', 'state_version']);
+  });
+});
+
+const DAY = 24 * HOUR;
+const fieldsOf = (changes: { field: string }[]) => changes.map((c) => c.field);
+/** A v7 contract as `migrate` leaves it (no passkey address, the removal wait 7 days), with `over` on top. */
+const v7 = (over: { config?: Partial<ChainSnapshot['config']>; passkey?: ChainSnapshot['passkey'] } = {}) =>
+  snap({
+    config: { exit_clients: [], pending_exit_clients: [], retire_delay_ms: DEFAULT_RETIRE_DELAY_MS, pending_retire_delay: null, ...over.config },
+    governance: { state_version: 7 },
+    passkey: over.passkey ?? { origins: [], pending_origins: [] },
+  });
+/** A v5 contract: no get_passkey_config, no removal wait. */
+const v5 = () => snap({ config: { exit_clients: [], pending_exit_clients: [] }, governance: { state_version: 5 } });
+/** What the watchdog stores: with the passkey addresses it read (a `stored` without them is an older watchdog's). */
+const storedWithPasskey = (s: ChainSnapshot): StoredSnapshot => ({ ...stored(s), passkey: s.passkey });
+const PAIR: [string, string] = ['auth.journear.test', 'https://auth.journear.test'];
+const EVIL: [string, string] = ['evil.test', 'https://evil.test'];
+
+describe('diffChain: the passkey removal wait (contract v7, D1013)', () => {
+  it('a decrease scheduled (set_retire_delay_ms lower, as proposal #22 on sandbox-dev) is critical', () => {
+    const cur = v7({ config: { pending_retire_delay: { change_delay_ms: 10 * MIN, effective_at_ms: T0 + 72 * HOUR } } });
+    const d = diffChain(storedWithPasskey(v7()), cur, T0, none);
+    expect(d.critical).toEqual([{ field: 'pending_retire_delay', before: null, after: { change_delay_ms: 10 * MIN, effective_at_ms: T0 + 72 * HOUR } }]);
+    expect(d.warning).toEqual([]);
+  });
+
+  it('a change in force at once (an increase, or a decrease without its pending step) is critical', () => {
+    expect(fieldsOf(diffChain(storedWithPasskey(v7()), v7({ config: { retire_delay_ms: 14 * DAY } }), T0, none).critical)).toEqual(['retire_delay_ms']);
+    expect(fieldsOf(diffChain(storedWithPasskey(v7()), v7({ config: { retire_delay_ms: 10 * MIN } }), T0, none).critical)).toEqual(['retire_delay_ms']);
+    // A scheduled decrease cancelled (an increase back to the value in force clears it): critical too.
+    const pending = v7({ config: { pending_retire_delay: { change_delay_ms: 10 * MIN, effective_at_ms: T0 + HOUR } } });
+    expect(fieldsOf(diffChain(storedWithPasskey(pending), v7(), T0, none).critical)).toEqual(['pending_retire_delay']);
+  });
+
+  it('a scheduled decrease coming into force as scheduled is info; another value at its time is critical', () => {
+    const prev = storedWithPasskey(v7({ config: { pending_retire_delay: { change_delay_ms: 10 * MIN, effective_at_ms: T0 } } }));
+    const d = diffChain(prev, v7({ config: { retire_delay_ms: 10 * MIN } }), T0 + MIN, none);
+    expect(d).toEqual({ critical: [], warning: [], matured: [{ field: 'retire_delay_ms', before: DEFAULT_RETIRE_DELAY_MS, after: 10 * MIN }] });
+    expect(fieldsOf(diffChain(prev, v7({ config: { retire_delay_ms: MIN } }), T0 + MIN, none).critical)).toEqual(['retire_delay_ms', 'pending_retire_delay']);
+    // Not yet due: the value moving early is critical.
+    expect(fieldsOf(diffChain(prev, v7({ config: { retire_delay_ms: 10 * MIN } }), T0 - MIN, none).critical)).toEqual(['retire_delay_ms', 'pending_retire_delay']);
+  });
+
+  it('a v5 snapshot judged against a v7 run: the migration defaults raise nothing, a change made since is critical', () => {
+    const before = stored(v5());
+    expect(fieldsOf(diffChain(before, v7(), T0, none).critical)).toEqual(['state_version']);
+    const lowered = v7({ config: { pending_retire_delay: { change_delay_ms: 10 * MIN, effective_at_ms: T0 + HOUR } } });
+    expect(fieldsOf(diffChain(before, lowered, T0, none).critical)).toEqual(['pending_retire_delay', 'state_version']);
+    // A decrease that was scheduled and came into force between the two runs: the wait in force differs from 7 days.
+    expect(fieldsOf(diffChain(before, v7({ config: { retire_delay_ms: 10 * MIN } }), T0, none).critical)).toEqual(['retire_delay_ms', 'state_version']);
+    // Pre-v7 both times: nothing.
+    expect(diffChain(before, v5(), T0, none)).toEqual({ critical: [], warning: [], matured: [] });
+    // A v7 snapshot without the fields (not something the watchdog stores: get_config is kept whole): the baseline.
+    const { retire_delay_ms: _r, pending_retire_delay: _p, ...config } = v7().config;
+    expect(diffChain({ ...storedWithPasskey(v7()), config }, lowered, T0, none).critical).toEqual([]);
+  });
+
+  it('a first run alerts a decrease already scheduled, and nothing else of the new fields', () => {
+    expect(diffChain(null, v7(), T0, none).critical).toEqual([]);
+    expect(diffChain(null, v5(), T0, none).critical).toEqual([]);
+    const lowered = v7({ config: { pending_retire_delay: { change_delay_ms: 10 * MIN, effective_at_ms: T0 + HOUR } } });
+    expect(fieldsOf(diffChain(null, lowered, T0, none).critical)).toEqual(['pending_retire_delay']);
+  });
+});
+
+describe('diffChain: the passkey addresses (get_passkey_config, contract v6, D998)', () => {
+  const pending = (pair: [string, string], effective_at_ms: number) => ({ rp_id: pair[0], origin: pair[1], effective_at_ms });
+
+  it('an addition proposed (pending) and a removal (immediate) are critical; nothing changed is quiet', () => {
+    const empty = storedWithPasskey(v7());
+    const proposed = v7({ passkey: { origins: [], pending_origins: [pending(EVIL, T0 + 72 * HOUR)] } });
+    expect(diffChain(empty, proposed, T0, none).critical).toEqual([{ field: 'pending_passkey_origins', before: [], after: [pending(EVIL, T0 + 72 * HOUR)] }]);
+    const inForce = v7({ passkey: { origins: [PAIR], pending_origins: [] } });
+    expect(diffChain(storedWithPasskey(inForce), v7(), T0, none).critical).toEqual([{ field: 'passkey_origins', before: [PAIR], after: [] }]);
+    expect(fieldsOf(diffChain(empty, inForce, T0, none).critical)).toEqual(['passkey_origins']); // in force without having waited
+    expect(diffChain(storedWithPasskey(inForce), inForce, T0, none)).toEqual({ critical: [], warning: [], matured: [] });
+  });
+
+  it('an addition coming into force as scheduled is info; one with another change beside it is critical', () => {
+    const prev = storedWithPasskey(v7({ passkey: { origins: [], pending_origins: [pending(PAIR, T0)] } }));
+    const matured = v7({ passkey: { origins: [PAIR], pending_origins: [] } });
+    expect(diffChain(prev, matured, T0 + MIN, none)).toEqual({ critical: [], warning: [], matured: [{ field: 'passkey_origins', before: [], after: [PAIR] }] });
+    const plusEvil = v7({ passkey: { origins: [PAIR, EVIL], pending_origins: [] } });
+    expect(fieldsOf(diffChain(prev, plusEvil, T0 + MIN, none).critical)).toEqual(['passkey_origins', 'pending_passkey_origins']);
+  });
+
+  it('a v5 snapshot (no view) judged against a v7 run: no addresses is quiet, an address since is critical', () => {
+    const before = stored(v5());
+    expect(fieldsOf(diffChain(before, v7(), T0, none).critical)).toEqual(['state_version']);
+    const proposed = v7({ passkey: { origins: [], pending_origins: [pending(EVIL, T0 + HOUR)] } });
+    expect(fieldsOf(diffChain(before, proposed, T0, none).critical)).toEqual(['state_version', 'pending_passkey_origins']);
+    // A snapshot of this watchdog on a pre-v6 contract stores the view as null: the same rule.
+    expect(fieldsOf(diffChain(storedWithPasskey(v5()), proposed, T0, none).critical)).toEqual(['state_version', 'pending_passkey_origins']);
+    expect(diffChain(storedWithPasskey(v5()), v5(), T0, none)).toEqual({ critical: [], warning: [], matured: [] });
+    // An older watchdog's snapshot on a v6+ contract (sandbox-dev after the v7 upgrade): this run is the baseline.
+    expect(diffChain(stored(v7()), v7({ passkey: { origins: [PAIR], pending_origins: [] } }), T0, none).critical).toEqual([]);
+  });
+
+  it('a first run alerts an addition still pending, not the addresses in force', () => {
+    expect(diffChain(null, v7({ passkey: { origins: [PAIR], pending_origins: [] } }), T0, none).critical).toEqual([]);
+    expect(fieldsOf(diffChain(null, v7({ passkey: { origins: [PAIR], pending_origins: [pending(EVIL, T0 + HOUR)] } }), T0, none).critical)).toEqual(['pending_passkey_origins']);
+  });
+});
+
+describe('the watchdog run on v7 fields', () => {
+  it('pages a lowered removal wait and a pending passkey address as governance_change, and stores what it read', async () => {
+    const w = await initialized({
+      before: (x) => {
+        x.chain.config = { ...x.chain.config, retire_delay_ms: DEFAULT_RETIRE_DELAY_MS, pending_retire_delay: null };
+        x.chain.governance = { ...x.chain.governance, state_version: 7 };
+        x.chain.passkey = { origins: [PAIR], pending_origins: [] };
+      },
+    });
+    expect(await alertsOf(w.store, 'governance_change')).toEqual([]);
+    w.chain.config.pending_retire_delay = { change_delay_ms: 10 * MIN, effective_at_ms: w.clock.t + 72 * HOUR };
+    w.chain.passkey = { origins: [PAIR], pending_origins: [{ rp_id: EVIL[0], origin: EVIL[1], effective_at_ms: w.clock.t + 72 * HOUR }] };
+    await w.run();
+    const [g] = await alertsOf(w.store, 'governance_change');
+    expect(g).toMatchObject({ severity: 'critical' });
+    expect(fieldsOf(g!.details.changes as { field: string }[])).toEqual(['pending_retire_delay', 'pending_passkey_origins']);
+    expect(await w.store.getMeta<StoredSnapshot>('snapshot')).toMatchObject({ passkey: w.chain.passkey, config: { pending_retire_delay: { change_delay_ms: 10 * MIN } } });
+    // The next run with nothing new is quiet.
+    await w.run();
+    expect(await alertsOf(w.store, 'governance_change')).toHaveLength(1);
   });
 });
 

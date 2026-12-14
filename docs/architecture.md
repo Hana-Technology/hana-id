@@ -498,11 +498,14 @@ message.
      whose access token then goes to google-record after the login, as token_first's does). `/login/callback`
      relays the ID token with `access: 'follow'` (after the claim allow-list), then asks `response_type=token`,
      `scope=email`, `prompt=none`, `login_hint=<sub>`, no tokeninfo. Its answer: an access token goes to slot 1 and
-     refreshes the marker; any other answer turns the marker into a 30-day "not before" (the browser is back on
-     token_first's order), and Google needing the user (`consent_required`, `interaction_required`,
+     refreshes the marker. Google needing the user (`consent_required`, `interaction_required`,
      `login_required`, `account_selection_required`: another Google account on a shared computer, a revoked grant, a
-     Workspace policy) is written to slot 1 as `{error: 'access_denied'}` with **no screen**: never Hana's explainer,
-     no second Google request. The window goes on to the follow-up mode, so the vault's rules in step 3 decide: a
+     Workspace policy) turns the marker into a 30-day "not before" (the browser is back on token_first's order) and
+     is written to slot 1 as `{error: 'access_denied'}` with **no screen**: never Hana's explainer, no second Google
+     request. Any other answer (a transient `server_error`, a malformed one) is relayed as it is and leaves the
+     marker alone. When google-match waits for slot 1, that is a wait on the window (`popupWait`, D347): a window
+     closed before it writes slot 1 ends the sign-in with `login_cancelled` (`popup_closed`), not at the 5-minute
+     limit. The window goes on to the follow-up mode, so the vault's rules in step 3 decide: a
      user with a wallet or an account signs in as usual and the window closes on `leave`; only a Google identity
      with no wallet sees "Your Google email address is needed" (D264, three rounds). A cancel on this order's
      chooser goes back to Hana's choices as token_first's does (D341; Google again from there is token_first's

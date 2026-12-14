@@ -501,16 +501,21 @@ describe('/login/callback, the swapped order’s silent email request', () => {
     }
   });
 
-  it('any other answer is relayed as it is and clears the marker too', async () => {
-    const s = await toAccessLeg((slot1) => `#error=server_error&state=${slot1}`);
-    expect(await run(s.win, s.a, s.markers)).toBe('relayed');
-    expect(await decrypt(s.relayKey, s.slot1, s.a)).toEqual({ error: 'server_error' });
-    expect(markerOf(s.markers)).toEqual({ v: 1, nb: NOW + NOT_BEFORE_MS });
+  it('any other answer (a transient server_error, a malformed one) is relayed as it is and leaves the marker alone: no 30-day “not before” for one bad answer', async () => {
+    for (const error of ['server_error', 'temporarily_unavailable', 'unknown_error']) {
+      resetDom();
+      const s = await toAccessLeg((slot1) => `#error=${error}&state=${slot1}`);
+      expect(await run(s.win, s.a, s.markers), error).toBe('relayed');
+      expect(await decrypt(s.relayKey, s.slot1, s.a)).toEqual({ error });
+      expect(markerOf(s.markers), error).toEqual({ v: 1, at: NOW - DAY });
+      expect(s.markers.calls.filter((c) => c.startsWith('set')), error).toEqual([]);
+      noExplainer(error);
+    }
     resetDom();
     const t = await toAccessLeg((slot1) => `#id_token=${GTOKEN}&state=${slot1}`);
     expect(await run(t.win, t.a, t.markers)).toBe('relayed');
     expect(await decrypt(t.relayKey, t.slot1, t.a)).toEqual({ error: 'invalid_response' });
-    expect(markerOf(t.markers)).toEqual({ v: 1, nb: NOW + NOT_BEFORE_MS });
+    expect(markerOf(t.markers)).toEqual({ v: 1, at: NOW - DAY });
   });
 
   it('storage that throws: the sign-in goes on as if the marker were gone', async () => {

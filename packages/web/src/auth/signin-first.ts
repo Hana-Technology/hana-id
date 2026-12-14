@@ -7,9 +7,10 @@
 // answered in this browser for this client) or `{v: 1, nb}` (not before: the swapped order's silent email request
 // failed, so this browser stays on today's order until then). It holds no `sub`, no address, no token and no hash of
 // either. It is set by a silent success (token_first's silent ID request without D273's retry, or the swapped order's
-// silent email request), refreshed by each, ignored after MARKER_LIFE_MS, and turned into a "not before" by any failure
-// of the swapped order's silent email request. Missing, unreadable, malformed, another version, a time in the future,
-// storage that throws: no marker (today's order).
+// silent email request), refreshed by each, ignored after MARKER_LIFE_MS, and turned into a "not before" when Google
+// needs the user for the swapped order's silent email request (SILENT_ERRORS); any other failure there (a transient
+// `server_error`) leaves it alone. Missing, unreadable, malformed, another version, a time in the future, storage that
+// throws: no marker (today's order).
 //
 // SIGNIN_FIRST_FOR_RETURNING is the switch, a code constant (D1057 answer 2): with it off (as it ships) the pages
 // neither read nor write the marker, so every sign-in is today's token_first. The pages take it as a dependency
@@ -27,7 +28,7 @@ export const SIGNIN_FIRST_FOR_RETURNING: boolean = false;
 export const MARKER_PREFIX = 'hana.signin-first.';
 /** How long a silent success counts (Safari may drop the entry sooner after 7 idle days: harmless). */
 export const MARKER_LIFE_MS = 30 * 24 * 60 * 60_000;
-/** How long a failure of the swapped order's silent email request keeps this browser on today's order. */
+/** How long Google needing the user for the swapped order's silent email request keeps this browser on today's order. */
 export const NOT_BEFORE_MS = 30 * 24 * 60 * 60_000;
 /** A marker time this far past the device's clock is malformed (a clock moved back by more is no marker). */
 const FUTURE_SLACK_MS = 24 * 60 * 60_000;
@@ -79,7 +80,7 @@ export function markReturning(storage: Storage | null, clientId: string, now: nu
   write(storage, clientId, { v: 1, at: now });
 }
 
-/** The swapped order's silent email request failed: back to today's order for NOT_BEFORE_MS. */
+/** Google needed the user for the swapped order's silent email request: back to today's order for NOT_BEFORE_MS. */
 export function clearReturning(storage: Storage | null, clientId: string, now: number): void {
   write(storage, clientId, { v: 1, nb: now + NOT_BEFORE_MS });
 }

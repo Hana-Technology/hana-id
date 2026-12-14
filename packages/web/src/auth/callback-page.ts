@@ -17,7 +17,7 @@
 // - sign-in first on a returning browser (D1057, auth/signin-first.ts; the entry says `signinFirst`): the second_request
 //   order chosen per sign-in. The login's openid ID token is relayed with `access: 'follow'` (an app without email
 //   login's too), then the silent email request; its access token goes to slot 1 and refreshes the browser's marker.
-//   Any failure of that request clears the marker, and Google needing the user for it (SILENT_ERRORS) shows nothing:
+//   Google needing the user for that request (SILENT_ERRORS) clears the marker for 30 days and shows nothing:
 //   slot 1 says "not given" (`access_denied`) and the window goes on to the follow-up mode, so a user with a wallet
 //   signs in as usual and only an identity with no wallet sees the vault's D264 screen. A cancel on its first Google
 //   screen goes back to the login's choices (D341). token_first's silent ID request answering sets the marker too;
@@ -586,8 +586,10 @@ function keepMarker(deps: CallbackRun, clientId: string | undefined, how: 'set' 
 
 /**
  * D1057: a returning browser's silent email request (the login's ID token is already relayed). Its access token goes
- * to slot 1 and refreshes the marker. Any other answer clears the marker (today's order until NOT_BEFORE_MS), and
- * Google needing the user (SILENT_ERRORS) is told to the vault as "not given" (`access_denied`) with no screen here: the
+ * to slot 1 and refreshes the marker. Google needing the user (SILENT_ERRORS: no grant for this account, a Google
+ * session that refuses silent requests) clears the marker (today's order until NOT_BEFORE_MS) and is told to the vault
+ * as "not given" (`access_denied`) with no screen here; any other answer (a transient `server_error`, a malformed one)
+ * is relayed as it is and leaves the marker alone, so one bad answer from Google doesn't cost a month. The
  * vault signs in a user with a wallet or an account as usual (D255) and shows only an identity with no wallet its
  * "Your Google email address is needed" screen (D264), in the follow-up mode this window goes on to. Never Hana's
  * explainer: the wallet may already be loading, and the window must not wait for an answer the sign-in doesn't need.
@@ -597,8 +599,10 @@ function signinFirstAccess(deps: CallbackRun, fragment: Exclude<CallbackFragment
     keepMarker(deps, taken.clientId, 'set');
     return relayLeg(deps, fragment, taken, scriptStart);
   }
-  keepMarker(deps, taken.clientId, 'clear');
-  if (fragment.kind === 'error' && SILENT_ERRORS.has(fragment.error)) return relayLeg(deps, { kind: 'error', state: fragment.state, error: GOOGLE_CANCEL }, taken, scriptStart);
+  if (fragment.kind === 'error' && SILENT_ERRORS.has(fragment.error)) {
+    keepMarker(deps, taken.clientId, 'clear');
+    return relayLeg(deps, { kind: 'error', state: fragment.state, error: GOOGLE_CANCEL }, taken, scriptStart);
+  }
   return relayLeg(deps, fragment, taken, scriptStart);
 }
 

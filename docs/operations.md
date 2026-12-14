@@ -3175,7 +3175,10 @@ All four, in this order, before the constant changes on a branch that real users
 3. **A second person confirms** (four eyes) after reading the review, before the switch-on branch is merged.
 4. **The switch-on branch**: one line, `SIGNIN_FIRST_FOR_RETURNING: boolean = true`, with its test
    (`packages/web/test/auth/signin-first.test.ts` "ships off") changed to match, a `docs/verified` note and this
-   section's status updated. Then `pnpm verify --full` and the usual deploy of the env's page Workers (`pnpm
+   section's status updated. The e2e side needs no change for it: `withSigninFirst` (`apps/e2e/src/stack.ts`) takes
+   the switch's line off or already on, so `local-e2e-signin-first` keeps building; but every other e2e spec's pages
+   then run this order too, so run the whole e2e suite on that branch and adjust any spec that asserted token_first's
+   requests (`google.kinds`) on a browser's second Google sign-in. Then `pnpm verify --full` and the usual deploy of the env's page Workers (`pnpm
    deploy:env <env>`); only the auth pages change.
 
 ### After switching it on: measure (sandbox-dev, by a person)
@@ -3192,8 +3195,8 @@ DevTools > Application > Local storage on the auth origin: `hana.signin-first.<c
 
 Set the constant back to `false` (a reviewed one-line change) and deploy the page Workers. Markers left in browsers
 are then never read; nothing needs clearing. A single browser can be put back on today's order by deleting its
-`hana.signin-first.*` entry; the pages do the same by themselves for 30 days after any failure of the silent email
-request.
+`hana.signin-first.*` entry; the pages do the same by themselves for 30 days when Google needs the user for the
+silent email request (a transient Google error leaves the marker as it is).
 
 ## Instant sign-in: switching on early addresses (D982; live on sandbox-dev since 2026-12-09)
 
@@ -8633,7 +8636,7 @@ This table only says what each kind means:
 | `unverifiable_key_change` | A pending change the owner proposed for an issuer other than Google and email (the watchdog has neither a JWKS nor pins for it; one the updater proposed is a `forged_key_change`) | [`unverifiable-key-change`](playbooks.md#unverifiable-key-change) |
 | `signer_policy_mismatch`; warning `signer_policy_transition` | The email issuer on chain (`get_issuer("email")`, `get_self_issued("email")`) differs from the pins. Critical and **paused** when the chain's policy is weaker (a lower `required`, a signer the pins don't list, active email keys with no signer policy, an overlap with the previous policy longer than the contract's 10 min + 5 min, D191); critical, no pause, for an email issuer nobody pinned or a pre-v3 one. Warning, no pause, for what a planned change passes through: a pinned signer not in the policy yet, the `set_issuer("email")` → `mark_self_issued("email")` gap, a higher `required` on chain, a normal overlap | [`signer-policy-mismatch`](playbooks.md#signer-policy-mismatch) |
 | `unrecorded_wallets` | `get_config().unrecorded_wallets` is true on an env that isn't a dev env (D139): links are refused until the owner calls `accept_unrecorded_wallets`; it must never show on mainnet. Alert only | [`unrecorded-wallets`](playbooks.md#unrecorded-wallets) |
-| `governance_change` | An upgrade proposal or execution, owner transfer, withdrawal, watchdog, updater-key, delay or console-audience change, pause or unpause (`unpaused_at_ms` shows one that fell between two runs), a raised session floor (`sessions_valid_from_ms`), a change of the owner DAO's code or policy (`owner_code_hash`, `owner_policy`: a `ChangePolicy`, `AddMember` or `RemoveMember`), `mpc`, `ckd_domain_id` or `state_version`, `unrecorded_wallets`, or the owner's immediate issuer actions, which leave no pending state: `issuer` (`set_issuer` changed Google's iss values) and `issuer_keys` (an active kid disappeared without a pending removal leaving the queue: `remove_issuer_key`; also a removal proposed and confirmed by another watchdog between two runs), and the same for the email issuer (`email_issuer`, `email_issuer_keys`) and its signer policy (`email_signer_policy`: `mark_self_issued`, or an upgrade's `migrate`). Alert only. Nobody but the owner can cancel an upgrade (D84) | [`governance-change`](playbooks.md#governance-change) |
+| `governance_change` | An upgrade proposal or execution, owner transfer, withdrawal, watchdog, updater-key, delay or console-audience change, pause or unpause (`unpaused_at_ms` shows one that fell between two runs), a raised session floor (`sessions_valid_from_ms`), a change of the owner DAO's code or policy (`owner_code_hash`, `owner_policy`: a `ChangePolicy`, `AddMember` or `RemoveMember`), `mpc`, `ckd_domain_id` or `state_version`, `unrecorded_wallets`, or the owner's immediate issuer actions, which leave no pending state: `issuer` (`set_issuer` changed Google's iss values) and `issuer_keys` (an active kid disappeared without a pending removal leaving the queue: `remove_issuer_key`; also a removal proposed and confirmed by another watchdog between two runs), and the same for the email issuer (`email_issuer`, `email_issuer_keys`) and its signer policy (`email_signer_policy`: `mark_self_issued`, or an upgrade's `migrate`). From contract v7 the passkey removal wait (`retire_delay_ms`, and a decrease waiting in `pending_retire_delay`: a shorter wait lets a stolen backup remove a user's passkey sooner), and from v6 the passkey addresses (`passkey_origins` dropped or changed at once, `pending_passkey_origins` an addition waiting `governance_delay_ms`). The upgrade alone raises only `state_version` for these; a change made since, also before the watchdog build that watches them was deployed, pages at its first run. Also `pending_updater_keys` (normally empty). A change that takes force and is undone between two runs is invisible only where `governance_delay_ms` is under 5 min (dev envs). Alert only. Nobody but the owner can cancel an upgrade (D84) | [`governance-change`](playbooks.md#governance-change) |
 | `automatic_action` | The watchdog acted again for an incident it already alerted (e.g. paused again after an unpause, or deleted an updater key added while a forged key is still active) | [`watchdog-acted-again`](playbooks.md#watchdog-acted-again) |
 | `protective_action_failed` | A cancel, pause or updater-key deletion the watchdog sent failed, or a forged change it tried to cancel was executed first (or it couldn't tell) | [`protective-action-failed`](playbooks.md#protective-action-failed) |
 | `not_a_watchdog`, `watchdog_key_missing`, `wrong_network`, `pins_invalid` | The watchdog can't act: its account isn't a contract watchdog, its key is missing or bad, or its RPC is on another chain; until fixed nothing cancels forged keys. `pins_invalid`: `EMAIL_PINS` is unreadable, so every email key counts as unpinned (cancelled, paused on; their alerts say `pins_unreadable`); `pins_invalid:identity`: `IDENTITY_PINS` is unreadable, so every published identity key pages as unpinned; `pins_invalid:identity_no_iss`: `IDENTITY_PINS` without `IDENTITY_ISS`, so the identity check can't run (it then resolves nothing) | [`watchdog-cannot-act`](playbooks.md#watchdog-cannot-act) |
@@ -8650,7 +8653,8 @@ This table only says what each kind means:
 | `link_threshold_reached`; warning `link_volume_high`, `link_stats_unavailable` | `get_link_stats()` (D200): links reached an alarm threshold in the current or previous UTC hour, in one scope or in all; they went through (the contract refuses nothing): a partner launch, or a stolen email key taking over Google wallets by linking (alert only; the council decides whether to pause); the current hour at half the total threshold; or the view is missing with an email issuer on chain, malformed or failing (`link_stats_unavailable:missing` / `:malformed` / `:read_failed`; only the link check is affected, every protective step still runs) | [`link-volume`](playbooks.md#link-volume) |
 | info `key_change_confirmed`, `key_change_executed`, `key_change_cancelled` | Routine key-change events | [`key-change-lifecycle`](playbooks.md#key-change-lifecycle) |
 | info `self_issued_key_change` | A pending email key pinned for its signer, or a pending email key removal: never confirmed (self-issued keys wait `governance_delay_ms`) | [`self-issued-key-change`](playbooks.md#self-issued-key-change) |
-| info `config_matured` | A scheduled delay decrease or console-audience addition came into force | [`config-matured`](playbooks.md#config-matured) |
+| `passkey_config_unavailable` | `get_passkey_config` failed (`read_failed`), answered in another shape (`malformed`), or is missing on a contract whose `state_version` is 6 or more (`missing`): the passkey addresses are not diffed until a good read, judged then against the last good one. The rest of the run is unaffected | [`governance-change`](playbooks.md#governance-change) |
+| info `config_matured` | A scheduled delay decrease (the passkey removal wait included) or a console-audience, shared-client, exit-client or passkey-address addition came into force | [`config-matured`](playbooks.md#config-matured) |
 | info `first_run` | The first run recorded Google's current JWKS as known | [`watchdog-first-run`](playbooks.md#watchdog-first-run) |
 
 Incidents the watchdog doesn't raise (a stolen updater or relayer key, `VAULT_KEK`, a compromised API, origin,
@@ -10641,7 +10645,11 @@ proof is accepted anywhere, and no removal can be asked.
   near contract call-function as-read-only $SIGNER get_config json-args '{}' network-config testnet now
   ```
   Expected, once the second member approved and the call ran: `pending_retire_delay` `{"change_delay_ms":600000,
-  "effective_at_ms":…}`, and after that time `"retire_delay_ms": 600000`. The contract refuses a value below the
+  "effective_at_ms":…}`, and after that time `"retire_delay_ms": 600000`. The watchdog pages a critical
+  `governance_change` (`pending_retire_delay`) when the decrease is scheduled and reports `config_matured`
+  (`retire_delay_ms`) when it takes force, from the watchdog build with the v7 fields (`fix/watchdog-v7-fields`). An
+  older build raises nothing for either; the first run of the new build after it then pages the wait as a critical
+  `retire_delay_ms` (or `pending_retire_delay`) change from 7 days: expected for this step, acknowledge it. The contract refuses a value below the
   link wait in force or above 30 days (`Retire delay must be between the link wait and 30 days`). From v7 the link
   wait can't be raised above the removal wait (`The link wait can't be longer than the removal wait`): raise the
   removal wait first.

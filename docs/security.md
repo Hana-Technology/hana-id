@@ -1947,7 +1947,7 @@ to `sessions.rs`, `issuers.rs`, `registry.rs`, `exit.rs`, `lib.rs`, `migrate.rs`
 | No token of any issuer can claim a passkey identity: the provider name `passkey` can't be an issuer, a self-issued issuer, a shared client or a console audience, and `migrate` refuses a state that uses it | `set_issuer`, `verify_token`, `set_shared_clients`, `set_console_audiences`, `assert_passkey_name_free`; the reserved-name and migrate tests |
 | A passkey client belongs only to its own scope (`passkey:<scope_id>`), needs no proof because nothing outside could prove it, waits the scope's timelock, and needs a passkey address in force | `registry.rs`; the registry tests |
 | Through Passport Home's exit client a passkey opens only a scope where it already has a wallet. Without that rule anyone could write a wallet mark in every scope for free | `open_session` (`Nothing to open here`); the exit tests (unit and sandbox) |
-| A new passkey address waits the governance delay (it widens who can ask existing passkeys to sign); dropping one is immediate and can only stop sign-ins. The call names the whole list its caller read (`expected`) and is refused if the list on chain is another one when it runs, so a council proposal that runs after another change can't undo it unnamed. An address must be `https` (or `http://localhost`), with no path, on its passkey domain or under it, so a "related origin" on another domain needs an upgrade | `set_passkey_origins`, `origin_shape_problem`; the timelock tests and a table of shapes |
+| A new passkey address waits the governance delay (it widens who can ask existing passkeys to sign), and the watchdog pages critical on the waiting addition and on any change in force (`governance_change`: `pending_passkey_origins`, `passkey_origins`); dropping one is immediate and can only stop sign-ins. The call names the whole list its caller read (`expected`) and is refused if the list on chain is another one when it runs, so a council proposal that runs after another change can't undo it unnamed. An address must be `https` (or `http://localhost`), with no path, on its passkey domain or under it, so a "related origin" on another domain needs an upgrade | `set_passkey_origins`, `origin_shape_problem`; the timelock tests and a table of shapes |
 | Storage a passkey proof adds is paid by the caller unless it is a sponsor; a token sign-in is charged nothing | `charge_bytes`; the charge tests, and the sandbox test with real balances |
 | The upgrade changes no stored entry but the root struct, no path and no session | `from_v5`; the byte-exact unit tests; the sandbox upgrade of a deployment in use |
 | An existing token identity's path is byte for byte what it was | `existing_token_logins_ask_the_mpc_for_exactly_the_paths_they_always_did` (written before the change and unchanged by it) |
@@ -2098,7 +2098,7 @@ passkey: the design of its own piece" (D1005). **It gets its own security review
 | A recorded removal is final; one not yet recorded can only go back to waiting through a pause and unpause (the unlock floor), never forward | `removal_at` reads `in_force_at_ms` first; the pause tests |
 | Once in force the passkey opens no session anywhere and acts on no link | `open_session` after `settle` (`assert_not_removed`, for the app's client and the exit client alike); the three link methods and the two removal methods; unit tests per method; sandbox through the app and through Home |
 | Sessions opened before a removal took force, or before an unlink on the wallet or in its millisecond, can't derive or write fingerprints | `session_cut_off` in `use_session` and `record_wallet_fingerprints`; a path of an unexpected shape is refused (`Corrupt session path`), never skipped; unit and sandbox tests, a session of each kind |
-| The removal wait is never shorter than the link wait | both setters (`set_retire_delay_ms`, `set_change_delay_ms`) compare against the other's value in force and its waiting value; a decrease of the removal wait waits the governance delay; unit tests |
+| The removal wait is never shorter than the link wait | both setters (`set_retire_delay_ms`, `set_change_delay_ms`) compare against the other's value in force and its waiting value; a decrease of the removal wait waits the governance delay, and the watchdog pages critical when one is scheduled or the wait changes (`governance_change`: `pending_retire_delay`, `retire_delay_ms`); unit tests |
 | The upgrade reads and rewrites nothing stored before it | `migrate` appends 19 bytes to the root struct; unit tests of the bytes (v6 → v7, v5 → v7 equal to v5 → v6 → v7); sandbox upgrades of a deployment in use, every other storage entry compared byte for byte |
 
 **Residuals and limits (each known and written down):**
@@ -4680,7 +4680,12 @@ providers; a linked member's export on both is e2e-tested, `apps/e2e/tests/linki
     spike's leg C covers. Re-run legs B, C and D before switching on (`operations.md` "Sign-in first, email
     permission second").
   - **The marker cannot widen anything.** It only picks the order; a forged or stale one costs at most the silent
-    request failing once (the marker then becomes a 30-day "not before" and the browser is back on token_first).
+    request failing once (Google needing the user turns it into a 30-day "not before" and the browser is back on
+    token_first; a transient error leaves it, so the next sign-in tries this order again).
+  - **A closed window doesn't hold the sign-in.** The vault's read of slot 1 (written by the window after the token in
+    this order and in second_request's) is a popup wait (D347): a window closed before writing it ends a sign-in that
+    awaits the email check with `login_cancelled` instead of holding it to `LOGIN_PENDING_MS` (security review of PR
+    387, low).
 - **A cancel on Google's screen goes back, it doesn't end the login** (D341): token_first's `access_denied` (its
   first request, or D273's interactive retry) is not relayed; the vault keeps waiting under its own 5-minute limit.
   The callback parks `relayKey` and `followKey` in the popup's `sessionStorage` entry under the login's slot, marked

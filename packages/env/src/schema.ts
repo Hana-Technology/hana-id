@@ -686,8 +686,19 @@ export const manifestSchema = z
      * automatic-approvals window with a red line, "Don't allow" and "Allow anyway". Absent or false (every env until
      * piece 6 has reviewed that env's pilot partners' programs and tokens, D1007): the buttons are as before. Turned on
      * per env only on the Tech Lead's word (docs/operations.md "Reject first on red windows").
+     *
+     * D1058 (simpler approvals, piece 5): `simplerConsent: true` puts `HanaEnv.simplerConsent` into the auth pages'
+     * build: the automatic-approvals window shows a short main view and today's rows word for word under "More
+     * details". Absent or false (every env at merge): the window is as before. Turned on per env only on the Tech
+     * Lead's word (docs/operations.md "The shorter automatic-approvals window").
+     *
+     * The two switches are independent; each is optional, but the block names at least one (`{}` is refused).
      */
-    approvalWindow: z.object({ rejectMainOnRed: z.boolean() }).strict().optional(),
+    approvalWindow: z
+      .object({ rejectMainOnRed: z.boolean().optional(), simplerConsent: z.boolean().optional() })
+      .strict()
+      .refine((w) => w.rejectMainOnRed !== undefined || w.simplerConsent !== undefined, { message: 'approvalWindow names at least one switch (rejectMainOnRed, simplerConsent)' })
+      .optional(),
     /** Hana Home derives per UTC day across the env; 0 turns them off. Absent: the API's default (500). */
     homeDerivesPerDay: z.number().int().min(0).max(9_999_999).optional(),
     /**

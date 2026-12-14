@@ -6,6 +6,9 @@
 //   pages/local-e2e-preview/auth                  the auth pages of PREVIEW_ENV (the EVM preview switched on)
 //   pages/local-e2e-passkey/auth                  the auth pages of PASSKEY_ENV (passkeys switched on, piece 6-2)
 //   pages/local-e2e-reject-first/auth             the auth pages of REJECT_FIRST_ENV ("Reject" first on red windows, D1049)
+//   pages/local-e2e-simpler-consent/auth          the auth pages of SIMPLER_CONSENT_ENV (the shorter automatic-approvals
+//                                                 window, D1058), and pages/local-e2e-simpler-consent-reject-first/auth
+//                                                 with "Reject" first on too
 //   pages/local-e2e-second-request/auth           the auth pages of SECOND_REQUEST_ENV (the fallback Google flow,
 //                                                 second_request, D254), built from web-second-request/ below
 //   web-second-request/                           a copy of @hana-id/web's src and scripts with GOOGLE_EMAIL_FLOW set to
@@ -36,7 +39,7 @@ import { buildVault } from '../../../packages/web/scripts/build-vault.ts';
 import { DEFAULT_STELLAR, type DemoConfig, demoEvmSponsor, validateDemoConfig } from '../../demo/src/config.ts';
 import { type StampsConfig, validateStampsConfig } from '../../stamps/src/config.ts';
 import { e2eRelayer } from './relayer-key.ts';
-import { BUILD_DIR, CONSOLE_DIR, DEMO_PK, E2E_ENV as E2E_ENV_BASE, E2E_GUESTBOOK, E2E_STAMPS, ENV_NAME, EVM_CHAIN_ID, EVM_RPC, LIVE_ENV as LIVE_ENV_BASE, PASSKEY_ENV, PREVIEW_ENV, REJECT_FIRST_ENV, SECOND_REQUEST_ENV, SIGNIN_FIRST_ENV, STAMPS_PK, withSecondRequest, withSigninFirst, VAULT_ORIGIN, e2eEvmSponsor, e2eEvmSponsorVar, portBase } from './stack.ts';
+import { BUILD_DIR, CONSOLE_DIR, DEMO_PK, E2E_ENV as E2E_ENV_BASE, E2E_GUESTBOOK, E2E_STAMPS, ENV_NAME, EVM_CHAIN_ID, EVM_RPC, LIVE_ENV as LIVE_ENV_BASE, PASSKEY_ENV, PREVIEW_ENV, REJECT_FIRST_ENV, SECOND_REQUEST_ENV, SIGNIN_FIRST_ENV, STAMPS_PK, withSecondRequest, withSigninFirst, VAULT_ORIGIN, e2eEvmSponsor, e2eEvmSponsorVar, portBase, SIMPLER_CONSENT_ENV, SIMPLER_CONSENT_REJECT_FIRST_ENV } from './stack.ts';
 
 /** An env with gas sponsorship on the mocked chain, its relayer the stack's own (src/relayer-key.ts, D834). */
 const sponsored = (e: HanaEnv): HanaEnv => Object.freeze({ ...e, evmSponsor: e2eEvmSponsor(e2eRelayer().address) });
@@ -238,6 +241,9 @@ export async function buildAll(): Promise<void> {
   await buildSecondRequestPages();
   // Sign-in first, email permission second (D1057): its auth pages only, served behind E2E_ENV's auth origin.
   await buildSigninFirstPages();
+  // The shorter automatic-approvals window (D1058), alone and with "Reject" first: their auth pages only.
+  await buildAuthPages(SIMPLER_CONSENT_ENV, PAGES_DIR);
+  await buildAuthPages(SIMPLER_CONSENT_REJECT_FIRST_ENV, PAGES_DIR);
   await buildPartner();
   await buildDemo();
   await buildStamps();

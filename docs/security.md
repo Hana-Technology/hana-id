@@ -4089,7 +4089,7 @@ handshake removes the frame and closes its port, as `destroy()` does.
   "Sepolia", "Staging", and the same words in other languages, "Prueba", "Teste"), as do symbols the fold doesn't read
   as letters ("Sandb○x"), so a live app's name can still suggest testing beside the badge's place; the badge is
   Journear's own element, outside the name's text, and a live app's network row names the real network.
-  The consent window keeps both notes in view (its redesign is separate). Opening or closing the details is ordinary content: the Approve guard is neither
+  The consent window keeps both notes in view, with piece 5's switch on too (D1058: its header and notes are unchanged, only the body below them is). Opening or closing the details (the request windows', and with that switch on the consent window's) is ordinary content: the Approve guard is neither
   armed nor reset by it (a unit test and an e2e test check), and a box inside closed details is measured again on
   toggle (`watchOverflowing`). A Stellar passphrase that isn't display-safe is shown as hex. Residual: a spend shape the summary doesn't recognise (a router call, Permit2's witness
   variants, Permit2's `approve` transaction) gets no spend warning; an EVM call it does name (`deposit`, `withdraw`) or a
@@ -6661,6 +6661,35 @@ Code: `packages/core/src/policy/` (validator, matcher, `policyId`, usage); the v
   own demo check-in is listed on each chain where `demo-check-in.ts` pins it, from its checked-in artifact (D854).
   Everything is rendered with `textContent` (`dom.ts`). A verified mark says which contract it is, not that the listed
   functions or limits are safe.
+- **The shorter consent window (simpler approvals piece 5, D1058; built, switched off in every env by the manifest's
+  `approvalWindow.simplerConsent`).** Switched on, the window shows a short main view and today's rows word for word
+  under "More details" (`render-consent.ts` `simpleRows`, `technicalRows`). What stays in view, for every policy (a
+  test holds each item outside `<details>`, over every fixture and generated policies): the app's name and website, the
+  shared-wallet line, the test-app or real-money demo note, both red lines (now before the amber line), the amber line,
+  "Until" with the date and "about … from now", "Requests a day", each network's name with "(real money)" or "(test
+  network)", the coin amounts each time and a day (EVM) or the fee limit (Stellar), every "Can also send to" address
+  whole (it widens "only to you or the programs listed here"; on EVM it also lists each typed-data verifier that isn't
+  one of the programs, because `match.ts` `evmAllowed` counts the verifiers as listed addresses: a listed
+  `approve(address,uint256)` may name one; the test holds that every address an action may send to is a program's line
+  or there, whole), a Stellar network Journear doesn't know with its passphrase (the heading alone can't tell two
+  unknown networks apart), every program's name (a program the app named with its
+  short address and "Not checked by Journear"; a look-alike's red words), per program the number of actions and, in
+  red, how many can send to anyone, the number of signature kinds and of tokens to hold, the note that approvals
+  already given keep working, both buttons and the guard's line. What is folded: the app's own label (the app's
+  wording, now not directly above "Allow"; the later "Auto-approving under {label} is on." names it), the actions'
+  technical names, raw amounts, known networks' passphrases, network numbers, the explorer links, D116's full note. A test also holds
+  that the fold holds today's rows word for word and in order, so nothing is dropped. **"Tokens: No limit"** is said
+  in view on every network because no policy rule caps a token amount: `match.ts` checks `value + max fee`, the fee
+  and the count only, and the decoder registry is empty, so a listed `deposit(uint256)` or `approve(address,uint256)`
+  moves any amount of the user's tokens (D46); without the row, "0.001 ETH each time" would read as the most the user
+  can lose. It is a plain bold row, not red: it is true of every policy, and a red line would turn every window's
+  button into "Allow anyway" (piece 3) and teach people to ignore it. The fold is closed at first whatever the policy
+  holds (D810: nothing a partner controls decides what is folded) and sits right above the buttons; this page turns
+  scroll anchoring off, so opening it moves the buttons down, away from the pointer, and never moves the toggle (an e2e
+  test measures that no button is under the pointer after an open or a close). Piece 3's marks stay as built:
+  `data-red` on the view, `red-reason` on the first red line, outside the fold. The digest, the policy id check, the
+  refusal and the answers are unchanged; with the switch off the HTML is byte for byte as before (golden test).
+  Residual: the label is no longer in view (accepted, D1058 answer 5); a token limit in policies is separate work.
 - **Residual risk (accepted):** signatures the partner page received under a consent stay usable after it ends or is
   stopped (a transaction until its time bounds, a Soroban authorization until its `signatureExpirationLedger`, typed
   data until its own deadline); the consent screen says so (D116, sweep CORE-3), and a ledger cap on auto-approved

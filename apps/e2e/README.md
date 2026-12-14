@@ -1001,6 +1001,28 @@ back to Hana's choices and Google again is token_first. An app without email log
 the address with google-record. A pk_test_ app's timings for a swapped sign-in have the callback's stages and no
 `firstLoad` or `firstPrep`.
 
+## The shorter automatic-approvals window switched on: `local-e2e-simpler-consent` (D1058)
+
+The switch (`approvalWindow.simplerConsent`) is off in every env, and the e2e env keeps it off, so every other spec
+sees today's window (`tests/consent.spec.ts` included). Two more envs, built and served as the reject-first one is:
+`local-e2e-simpler-consent` (`SIMPLER_CONSENT_ENV`, only that switch on; `PORTS.simplerConsentAuth`, base + 28) and
+`local-e2e-simpler-consent-reject-first` (`SIMPLER_CONSENT_REJECT_FIRST_ENV`, both switches on;
+`PORTS.simplerConsentRejectFirstAuth`, base + 29). A spec calls `routeSimplerConsent(context, { rejectFirst? })`
+(`src/browser-routes.ts`). The policies are packages/web's `test/auth/consent-fold-fixtures.ts`, shared with the unit
+tests.
+
+`tests/consent-fold.spec.ts` (never retried, D985) checks the fold closed at first and the reading order (red lines,
+amber line, end time, amounts, "No limit", the note, the toggle, the buttons); the fold's rows and explorer links once
+opened (as `consent.spec.ts` checks them with the switch off); that the toggle doesn't move (within 2 px of scroll
+rounding) when pressed and no button is under the pointer after an open or a close, at the page's bottom and with the
+fold long, at 420 and 320 px; the guard through an open and a close in the first second and clicks in place on the
+toggle; the keyboard path (Tab, Enter, Tab, the dwell, Enter; skipped in WebKit, which tabs only to fields by
+default); "Allow anyway" with both switches on; no sideways scroll at 320 px. With `HANA_SHOTS_DIR` set,
+`tests/consent-fold-shots.spec.ts` saves every design fixture at 420 and 320 px, closed and open, with "Reject" first
+off and on, and the switch off:
+
+    HANA_SHOTS_DIR=<dir> corepack pnpm exec playwright test --project=chromium tests/consent-fold-shots.spec.ts
+
 ## Browser differences the suite accounts for
 
 - Playwright's browsers never block popups. Where the spec needs the blocked-popup path (Safari after an `await`: the

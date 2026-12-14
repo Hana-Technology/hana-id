@@ -248,12 +248,40 @@ Register on each client:
 Changes in Google Cloud can take a few minutes to apply. Changing `authOrigin` later breaks every own-client
 partner's redirect registration (not addresses).
 
-### What sandbox-dev runs (2026-12-10; the pieces since M4, 2026-11-06)
+### What sandbox-dev runs (2026-12-14; the pieces since M4, 2026-11-06)
 
-**Since 2026-12-10 (the day's second deploy): `develop` @ `dc30cb6a32b9`**
+**Since 2026-12-14: the contract is layout v7** (code hash `HFWuVq9Jb27GXgW22ZAFgtTHRNeWjkyreBv3VcsxapE`, 724,329
+bytes, `state_version` 7; it was v5, `7VG1jN2v…`, 626,599 bytes). The Tech Lead upgraded it v5 → v7 in one governed
+upgrade, from the main checkout at `develop` @ `48a92ee0` (the merge of PR 376), after `corepack pnpm verify --full`
+passed on `next` @ `95572a8d` (tree `4122c6903301`). Each step and transaction is in "Upgrading the signer to v7",
+"Done on sandbox-dev on 2026-12-14". In short:
+
+- **The API release under it:** already live, the deploy of `develop` @ `50746418` (tag `sandbox-dev-2026-12-14`).
+  No change to `apps/`, `packages/` or `envs/` since, so the order's steps 1 to 3 were not run again. This section
+  has no fuller record of that deploy, nor of the one tagged `sandbox-dev-2026-12-11` (`e907409b58e0`).
+- **The session pool's relay keys:** the 3 keys re-added with `retire_root` and `cancel_retire_root` (same public
+  keys, no new secrets), before the upgrade.
+- **The council:** proposal #21 (council-a proposed; council-a and council-b approved), executed by
+  `contract:execute`; `contract:verify` passed every check.
+- **The removal wait:** 10 minutes (`retire_delay_ms` 600000, in force from 2026-12-14T05:26:17.297Z; proposal
+  #22). Not 7 days: that stays for mainnet (D966).
+- **After it:** a Google sign-in on the demo (Chrome, 05:29 UTC) showed the same EVM, Stellar and NEAR addresses as
+  before the upgrade. No wallet address changed. `envs/sandbox-dev.json` unchanged.
+- **Still off:** passkeys (no manifest `passkey` block, so `PASSKEYS` is unset) and so passkey removal. Longer
+  sessions stay off (`longSessions`), though the contract now takes sessions of up to 7 days. The SDK is still 0.7.0 (0.8.0 is prepared in PR 378, not released).
+- **The watchdog:** alert #52 (`governance_change`: `state_version`, critical, raised 05:25 UTC) for the upgrade,
+  acknowledged by the Tech Lead in the portal. Its deliveries: email ok; the pager (ntfy.sh) HTTP 429, then "network
+  error or timeout" (the known shared-IP rate limit); Slack not configured. **No alert was raised for the removal
+  wait change** (proposal #22): the watchdog does not watch `retire_delay_ms` or `pending_retire_delay` (not in
+  `CRITICAL_CONFIG`, `apps/watchdog/src/diff.ts`), a gap.
+- **The rollback point:** none for the contract (no way back to v5 by upgrade; a fault is fixed by a newer build).
+  From now on the API is never rolled back below the PR 292 build.
+
+**2026-12-10 (the day's second deploy): `develop` @ `dc30cb6a32b9`**
 (`dc30cb6a32b960afcee519555ffdff42a7053d42`), the merge of PR 324 (`next` @ `6daa88dc` into `develop`). Every Worker
-and site runs it. Tagged `sandbox-dev-2026-12-10b` on this commit (`sandbox-dev-2026-12-10` stays on `9ac745177016`).
-The Tech Lead deployed it.
+and site ran it, until the deploys tagged `sandbox-dev-2026-12-11` and `sandbox-dev-2026-12-14`. Tagged
+`sandbox-dev-2026-12-10b` on this commit (`sandbox-dev-2026-12-10` stays on `9ac745177016`). The Tech Lead deployed
+it.
 
 - **What it adds** to `9ac745177016` (below), PRs 300 to 302, 306 to 316, 320 and 321 (quiet sign-in pieces 2 to 4,
   PRs 317 to 319, through PR 321):
@@ -271,7 +299,8 @@ The Tech Lead deployed it.
   - The rest is tests and docs (PRs 301, 306, 308, 309, 316 and 320).
 - **Databases:** the API's D1 migrations 0046 (`0046_session_ttl_week.sql`, D1008) and 0047
   (`0047_empty_revoked_shares.sql`, D1014); 45 migrations recorded. No console, ledger, issuer or watchdog migration.
-- **Contract:** not upgraded; still v5. Passkeys and the 7-day session cap (layout v6) are not live.
+- **Contract:** not upgraded; still v5. Passkeys and the 7-day session cap (layout v6) were not live (v7 since
+  2026-12-14, above).
 - **Before it:** `verify --full` passed on `6daa88dc` (21 min 20 s).
 - **Measured after it** (a returning Google user, two sign-ins): "Why a sign-in waited: measured after the second
   deploy of 2026-12-10" in "Sign-in step 4".
@@ -1430,8 +1459,8 @@ a v1 contract (D154; a v1 contract would first need the v2 code, develop 26fb70a
 
 ### Upgrading the contract (`contract:prepare` to `contract:verify`, D991)
 
-**The default way to upgrade `hana-signer` on a sandbox env** since D991 (2026-12-09; not run on a real env yet). On
-2026-12-09 the Tech Lead upgraded sandbox-dev to v5 by hand: the wasm build (`cargo near build non-reproducible-wasm
+**The default way to upgrade `hana-signer` on a sandbox env** since D991 (2026-12-09; first run on a real env on
+2026-12-14, sandbox-dev's v5 → v7, "Upgrading the signer to v7"). On 2026-12-09 the Tech Lead upgraded sandbox-dev to v5 by hand: the wasm build (`cargo near build non-reproducible-wasm
 --no-abi`; without `--no-abi` the code hash differs), the council's proposal, two approvals, the 60-second wait (two
 tries before it was over did nothing), `execute_upgrade`, reading the code hash and `state_version`, then replacing the
 session-pool relay keys so they could call the new method. The Tech Lead asked for fewer hand-run commands, as D989 did
@@ -4840,8 +4869,8 @@ The API can check a passkey proof at `POST /v1/login` before it relays it, with 
 when the contract refuses a proof the API accepted, and a stop (docs/api.md "`POST /v1/login`", docs/security.md
 "Passkey proofs at the API", docs/passkey-spec.md "Abuse"). **It is switched off in every env:** the Worker's
 `PASSKEYS` var must be `"on"`, and only the manifest's `passkey` block makes `gen-wrangler` write it (passkey-spec.md
-piece 6, P5-a; `envs/README.md`); no manifest has one, and a test holds sandbox-dev's to that. No env's contract checks
-passkeys yet (layout v7) and the pages that make them are not built. **Applied on sandbox-dev on 2026-12-08** (with 0036
+piece 6, P5-a; `envs/README.md`); no manifest has one, and a test holds sandbox-dev's to that. sandbox-dev's contract
+is layout v7 since 2026-12-14, but passkeys stay off there, and the pages that make them are not built. **Applied on sandbox-dev on 2026-12-08** (with 0036
 to 0039, "What sandbox-dev runs"): the tables and kinds are there, unused while the switch is off.
 
 - `apps/api/migrations/0039_passkey_limits.sql` creates `passkey_seen` (which passkeys have signed in to an app, as a
@@ -6995,7 +7024,7 @@ pauses and unpauses, and what each watchdog alert means, is the watchdog runbook
 
 **What an unpause does to links and removals** (`changes_unlock_floor_ms` = the unpause + the link wait). A member
 that has not signed in since its link's wait waits again until the floor; one that has signed in does not. From
-contract layout v7 (D1013; not deployed): a passkey's removal that is waiting, or in force but not yet recorded by
+contract layout v7 (D1013; on sandbox-dev since 2026-12-14): a passkey's removal that is waiting, or in force but not yet recorded by
 any call, waits until the floor too (the passkey signs in again meanwhile, and either side can cancel); a
 recorded removal stays as it is. Under a recorded removal the wallet's backups that were active when it was
 recorded, or when another member left, do **not** wait again, whether or not they ever signed in: otherwise a
@@ -8620,7 +8649,7 @@ This table only says what each kind means:
 | `unverifiable_key_change` | A pending change the owner proposed for an issuer other than Google and email (the watchdog has neither a JWKS nor pins for it; one the updater proposed is a `forged_key_change`) | [`unverifiable-key-change`](playbooks.md#unverifiable-key-change) |
 | `signer_policy_mismatch`; warning `signer_policy_transition` | The email issuer on chain (`get_issuer("email")`, `get_self_issued("email")`) differs from the pins. Critical and **paused** when the chain's policy is weaker (a lower `required`, a signer the pins don't list, active email keys with no signer policy, an overlap with the previous policy longer than the contract's 10 min + 5 min, D191); critical, no pause, for an email issuer nobody pinned or a pre-v3 one. Warning, no pause, for what a planned change passes through: a pinned signer not in the policy yet, the `set_issuer("email")` → `mark_self_issued("email")` gap, a higher `required` on chain, a normal overlap | [`signer-policy-mismatch`](playbooks.md#signer-policy-mismatch) |
 | `unrecorded_wallets` | `get_config().unrecorded_wallets` is true on an env that isn't a dev env (D139): links are refused until the owner calls `accept_unrecorded_wallets`; it must never show on mainnet. Alert only | [`unrecorded-wallets`](playbooks.md#unrecorded-wallets) |
-| `governance_change` | An upgrade proposal or execution, owner transfer, withdrawal, watchdog, updater-key, delay or console-audience change, pause or unpause (`unpaused_at_ms` shows one that fell between two runs), a raised session floor (`sessions_valid_from_ms`), a change of the owner DAO's code or policy (`owner_code_hash`, `owner_policy`: a `ChangePolicy`, `AddMember` or `RemoveMember`), `mpc`, `ckd_domain_id` or `state_version`, `unrecorded_wallets`, or the owner's immediate issuer actions, which leave no pending state: `issuer` (`set_issuer` changed Google's iss values) and `issuer_keys` (an active kid disappeared without a pending removal leaving the queue: `remove_issuer_key`; also a removal proposed and confirmed by another watchdog between two runs), and the same for the email issuer (`email_issuer`, `email_issuer_keys`) and its signer policy (`email_signer_policy`: `mark_self_issued`, or an upgrade's `migrate`). Alert only. Nobody but the owner can cancel an upgrade (D84) | [`governance-change`](playbooks.md#governance-change) |
+| `governance_change` | An upgrade proposal or execution, owner transfer, withdrawal, watchdog, updater-key, delay or console-audience change, pause or unpause (`unpaused_at_ms` shows one that fell between two runs), a raised session floor (`sessions_valid_from_ms`), a change of the owner DAO's code or policy (`owner_code_hash`, `owner_policy`: a `ChangePolicy`, `AddMember` or `RemoveMember`), `mpc`, `ckd_domain_id` or `state_version`, `unrecorded_wallets`, or the owner's immediate issuer actions, which leave no pending state: `issuer` (`set_issuer` changed Google's iss values) and `issuer_keys` (an active kid disappeared without a pending removal leaving the queue: `remove_issuer_key`; also a removal proposed and confirmed by another watchdog between two runs), and the same for the email issuer (`email_issuer`, `email_issuer_keys`) and its signer policy (`email_signer_policy`: `mark_self_issued`, or an upgrade's `migrate`). From contract v7 the passkey removal wait (`retire_delay_ms`, and a decrease waiting in `pending_retire_delay`: a shorter wait lets a stolen backup remove a user's passkey sooner), and from v6 the passkey addresses (`passkey_origins` dropped or changed at once, `pending_passkey_origins` an addition waiting `governance_delay_ms`). The upgrade alone raises only `state_version` for these; a change made since, also before the watchdog build that watches them was deployed, pages at its first run. Also `pending_updater_keys` (normally empty). A change that takes force and is undone between two runs is invisible only where `governance_delay_ms` is under 5 min (dev envs). Alert only. Nobody but the owner can cancel an upgrade (D84) | [`governance-change`](playbooks.md#governance-change) |
 | `automatic_action` | The watchdog acted again for an incident it already alerted (e.g. paused again after an unpause, or deleted an updater key added while a forged key is still active) | [`watchdog-acted-again`](playbooks.md#watchdog-acted-again) |
 | `protective_action_failed` | A cancel, pause or updater-key deletion the watchdog sent failed, or a forged change it tried to cancel was executed first (or it couldn't tell) | [`protective-action-failed`](playbooks.md#protective-action-failed) |
 | `not_a_watchdog`, `watchdog_key_missing`, `wrong_network`, `pins_invalid` | The watchdog can't act: its account isn't a contract watchdog, its key is missing or bad, or its RPC is on another chain; until fixed nothing cancels forged keys. `pins_invalid`: `EMAIL_PINS` is unreadable, so every email key counts as unpinned (cancelled, paused on; their alerts say `pins_unreadable`); `pins_invalid:identity`: `IDENTITY_PINS` is unreadable, so every published identity key pages as unpinned; `pins_invalid:identity_no_iss`: `IDENTITY_PINS` without `IDENTITY_ISS`, so the identity check can't run (it then resolves nothing) | [`watchdog-cannot-act`](playbooks.md#watchdog-cannot-act) |
@@ -8637,7 +8666,8 @@ This table only says what each kind means:
 | `link_threshold_reached`; warning `link_volume_high`, `link_stats_unavailable` | `get_link_stats()` (D200): links reached an alarm threshold in the current or previous UTC hour, in one scope or in all; they went through (the contract refuses nothing): a partner launch, or a stolen email key taking over Google wallets by linking (alert only; the council decides whether to pause); the current hour at half the total threshold; or the view is missing with an email issuer on chain, malformed or failing (`link_stats_unavailable:missing` / `:malformed` / `:read_failed`; only the link check is affected, every protective step still runs) | [`link-volume`](playbooks.md#link-volume) |
 | info `key_change_confirmed`, `key_change_executed`, `key_change_cancelled` | Routine key-change events | [`key-change-lifecycle`](playbooks.md#key-change-lifecycle) |
 | info `self_issued_key_change` | A pending email key pinned for its signer, or a pending email key removal: never confirmed (self-issued keys wait `governance_delay_ms`) | [`self-issued-key-change`](playbooks.md#self-issued-key-change) |
-| info `config_matured` | A scheduled delay decrease or console-audience addition came into force | [`config-matured`](playbooks.md#config-matured) |
+| `passkey_config_unavailable` | `get_passkey_config` failed (`read_failed`), answered in another shape (`malformed`), or is missing on a contract whose `state_version` is 6 or more (`missing`): the passkey addresses are not diffed until a good read, judged then against the last good one. The rest of the run is unaffected | [`governance-change`](playbooks.md#governance-change) |
+| info `config_matured` | A scheduled delay decrease (the passkey removal wait included) or a console-audience, shared-client, exit-client or passkey-address addition came into force | [`config-matured`](playbooks.md#config-matured) |
 | info `first_run` | The first run recorded Google's current JWKS as known | [`watchdog-first-run`](playbooks.md#watchdog-first-run) |
 
 Incidents the watchdog doesn't raise (a stolen updater or relayer key, `VAULT_KEK`, a compromised API, origin,
@@ -10276,7 +10306,8 @@ sandbox-dev runs, and checks every storage byte, view and path:
 The passkey contract change (piece 3 of `passkey-spec.md`, D998, D1001 to D1004; `contract-interface.md` "Changed in
 the passkey upgrade"): layout v6 lets the contract accept a passkey proof where a session is opened, adds the
 passkey record and the list of passkey addresses, and raises the longest session from 24 hours to 7 days (D999).
-**Written 2026-12-09 and not run anywhere.** Testnet only, never mainnet.
+**Written 2026-12-09.** No env runs v6: sandbox-dev went v5 → v7 on 2026-12-14 with this section's steps as the v7
+section says. Testnet only, never mainnet.
 
 **Since 2026-12-10 the build is layout v7** (D1013, "Upgrading the signer to v7 (removing a passkey)" below): an env
 on v5 goes to v7 in one upgrade, which includes everything this section says. Read this section with 7 where it
@@ -10416,8 +10447,9 @@ Every entry must show a `block_hash`. If a provider leaves it out, every address
 
 ### Longer sessions (up to 7 days): the switch and the order (D1008)
 
-**Built 2026-12-10; on in no env.** On sandbox-dev step 1 below is done (migration 0046 and this API, the second
-deploy of 2026-12-10); steps 2 to 4 are not. A user stays signed in for at most 23 h 50 min today. The
+**Built 2026-12-10; on in no env.** On sandbox-dev steps 1 and 2 below are done (migration 0046 and this API, the
+second deploy of 2026-12-10; the contract went v5 → v7 on 2026-12-14, "Upgrading the signer to v7"); steps 3 and 4
+are not. A user stays signed in for at most 23 h 50 min today. The
 Tech Lead decided on 2026-12-09 that this may become 7 days (D999). Three things must all be true before any user
 gets it, and they are done in this order. **Doing them in another order breaks sign-in for the apps that were
 given a longer length** (the contract or the email issuer refuses the sign-in), never anyone's wallet.
@@ -10425,7 +10457,7 @@ given a longer length** (the contract or the email issuer refuses the sign-in), 
 | # | What | Who | How to tell it is done |
 |---|---|---|---|
 | 1 | Apply migration `0046_session_ttl_week.sql` to the API's D1, then deploy the API of this build or later. The switch is **off**: nothing a user or partner sees changes | A person: `pnpm deploy:prepare <env>`, `pnpm deploy:migrate <env>`, `pnpm deploy:env <env>` ("Simpler deploy") | `deploy:prepare` lists no pending migration; `deploy:env` ends with its own checks passed |
-| 2 | Upgrade the contract to layout v6 ("Upgrading the signer to v6", above). Before it the contract refuses any session longer than 24 hours | The council, the five `contract:*` commands | `get_governance` shows `state_version` 6 |
+| 2 | Upgrade the contract to layout v6 ("Upgrading the signer to v6", above). Before it the contract refuses any session longer than 24 hours | The council, the five `contract:*` commands | `get_governance` shows `state_version` 6, or 7 for an env that went v5 → v7 (sandbox-dev) |
 | 3 | Turn the switch on: add `"longSessions": { "enabled": true }` to `envs/<env>.json` (testnet only: the manifest is refused on any other network), commit it, and deploy **the email issuer and the API** from that commit (`pnpm deploy:env <env>` does both) | A person | The generated `wrangler.jsonc` of `apps/api` and of `apps/email-issuer` each has `"LONG_SESSIONS": "on"` |
 | 4 | Only now give apps a longer length, one app at a time: the partner on **Login & sessions** in the console (the row then reads "1 hour to 6 days 23 hours"; the field is in hours and says a day or more in days and hours beside it; the most it takes is 167.83, which is 7 days less 10 minutes), or staff with `admin <env> app:settings <app> --session-ttl 167h50m [--idle-ttl …] --remote` | The app's owner, or staff | Sign in on that app; `get_session` for the new session shows an end about 7 days ahead; the wallet opens without a sign-in the next day |
 
@@ -10543,8 +10575,9 @@ corepack pnpm --filter @hana-id/scripts run admin <env> passkey:origins --remove
 The removal's contract part (D1013; `contract-interface.md` "Changed in the removal upgrade" and "Removing a passkey
 (v7)"; the design is `passkey-spec.md` "Removing a passkey: the design of its own piece"): layout v7 adds
 `retire_root`, `cancel_retire_root`, the removal wait, the two session cutoffs, and lets a passkey wallet's own
-passkey prove the three link methods so the wallet can have a backup. **Written 2026-12-10 and not run anywhere.**
-Testnet only, never mainnet.
+passkey prove the three link methods so the wallet can have a backup. **Written 2026-12-10; run on sandbox-dev on
+2026-12-14** (v5 → v7, "Done on sandbox-dev on 2026-12-14" below; no other env has run it). What follows stays the
+procedure for another env. Testnet only, never mainnet.
 
 **An env on v5 (sandbox-dev) takes one upgrade, v5 → v7.** Layout v6 was never deployed, and the v7 code's `migrate`
 reads a v5 state through the v6 step and leaves exactly the bytes two upgrades would (tested in the
@@ -10625,12 +10658,53 @@ proof is accepted anywhere, and no removal can be asked.
   near contract call-function as-read-only $SIGNER get_config json-args '{}' network-config testnet now
   ```
   Expected, once the second member approved and the call ran: `pending_retire_delay` `{"change_delay_ms":600000,
-  "effective_at_ms":…}`, and after that time `"retire_delay_ms": 600000`. The contract refuses a value below the
+  "effective_at_ms":…}`, and after that time `"retire_delay_ms": 600000`. The watchdog pages a critical
+  `governance_change` (`pending_retire_delay`) when the decrease is scheduled and reports `config_matured`
+  (`retire_delay_ms`) when it takes force, from the watchdog build with the v7 fields (`fix/watchdog-v7-fields`). An
+  older build raises nothing for either; the first run of the new build after it then pages the wait as a critical
+  `retire_delay_ms` (or `pending_retire_delay`) change from 7 days: expected for this step, acknowledge it. The contract refuses a value below the
   link wait in force or above 30 days (`Retire delay must be between the link wait and 30 days`). From v7 the link
   wait can't be raised above the removal wait (`The link wait can't be longer than the removal wait`): raise the
   removal wait first.
 - **Step 7, record it** in `contract-interface.md` "Changed in the removal upgrade" and here. From then on the API
   is never rolled back below the PR 292 build (the v6 section's step 7).
+
+**Done on sandbox-dev on 2026-12-14** (the Tech Lead, on testnet, from the main checkout at `develop` @ `48a92ee0`,
+the merge of PR 376, after `corepack pnpm verify --full` passed on `next` @ `95572a8d`, tree `4122c6903301`; the
+env's record is in "What sandbox-dev runs"):
+
+- **Steps 1 to 3, not run again:** the API release was already live (the deploy of `50746418`, tag
+   `sandbox-dev-2026-12-14`), and nothing in `apps/`, `packages/` or `envs/` had changed since.
+- **Step 4, the relay key swap:** `deploy-contract sandbox-dev`'s plan listed only the session-pool key step; then `--yes`,
+   transaction `7eSJjLSjhNBXT7jVcYtHgskrPryAnbnprdyaQ4un8qSD`: the 3 session-pool keys (`4r4Jp9…`, `AS9Syy…`,
+   `27EYA1…`) re-added with `retire_root` and `cancel_retire_root` (the same public keys, no new secrets).
+- **Step 5, the contract steps.** `contract:prepare`: the build 724,329 bytes, sha256
+   `0429b4aed4ee4211025cf122fec88defcd150654584e55369d3857ce4f25f5ef`, code hash
+   `HFWuVq9Jb27GXgW22ZAFgtTHRNeWjkyreBv3VcsxapE` (the build in step 3 above); live code
+   `7VG1jN2vFCGijaaZVqEfRihXRRikDSRQW9aGTqWEjnSU`, 626,599 bytes, layout 5; 3.6356 NEAR free, about 0.9973 needed;
+   all 5 relay keys matched. `contract:propose` (council-a): proposal #21, transaction
+   `6N3yMysxvw4vjkDBX6xUr8b3QhhjKBpDECQbCdUePsdF`. `contract:approve`: council-a, transaction
+   `NhPK2K5Pw7ki67qerupCKTtvgDjWRhEV2JrKL5d5VaK`; council-b, transaction
+   `4rVVaM76C8xtrvjnmJEbJsBjUHANPN794Wqiq1rdovxX` (passed; executable from 05:22:37 UTC). `contract:execute` (the
+   relayer paid the gas): transaction `DW6ZuggCRZ5iE4LbxcGqkcKdPcoS1wuwfmgZhHANa98d`, the contract runs
+   `HFWuVq9…`, layout 7. `contract:verify`: every check passed (the code; layout 7, was 5; no pending upgrade;
+   `unrecorded_wallets` false, as before; 2.6578 NEAR free; not paused; the 5 relay keys match).
+- **Step 6, the removal wait:** `owner:call set_retire_delay_ms {"retire_delay_ms":600000}`, proposal #22 (transaction
+   `Gxw2LsBV59Wda6iVKpWi1nJjYgucoAJqn1xmjCm2U2Kc`); votes council-a, transaction
+   `3n3jhFjHpAbhgdmQVmwR91PsbyQUU7c2WmBSqoo5ciYi`, and council-b, transaction
+   `HXaijhQdxvEuwYKdCeafQgBGUC9n44Ki5ARZrPZJNzem` (approved and executed). `get_config` read `pending_retire_delay`
+   `{"change_delay_ms":600000,"effective_at_ms":…}` (2026-12-14T05:26:17.297Z), so `retire_delay_ms` is 600000 from
+   then.
+- **Afterwards:** a demo sign-in (Google, Chrome, 05:29 UTC) showed the same EVM, Stellar and NEAR addresses as the
+   sign-ins before the upgrade; `loginServerWait` 6.3 s. Recorded here, in "What sandbox-dev runs" and in
+   `contract-interface.md` "Changed in the removal upgrade". The watchdog raised alert #52 (`governance_change`:
+   `state_version`, critical, 05:25 UTC), acknowledged by the Tech Lead in the portal (email delivered; the pager,
+   ntfy.sh, failed with HTTP 429 then "network error or timeout", the known shared-IP rate limit; Slack not
+   configured). It raised **no alert for proposal #22**: it does not watch `retire_delay_ms` or
+   `pending_retire_delay` (`CRITICAL_CONFIG` in `apps/watchdog/src/diff.ts`), a gap.
+
+Passkeys stay off: no manifest `passkey` block (so the steps at the end of the v6 section are still to do), and the
+SDK is still 0.7.0 (0.8.0 is prepared in PR 378, not released).
 
 **There is no way back to the v5 or the v6 code**: neither's `migrate` can read a v7 state. A fault found after the
 upgrade is fixed by a newer build. To stop removals and every link change without an upgrade: `pause` (a removal
@@ -10645,9 +10719,10 @@ and pages, which are not built.
 
 D1021; `api.md` "Removing a passkey", `security.md` "Removing a passkey at the API and the email issuer". **Built,
 not deployed, and unreachable after a deploy:** the routes need `PASSKEYS` on (only a manifest's `passkey` block sets it; none has one) and a
-contract of layout v7 (sandbox-dev runs v5). Testnet only.
+contract of layout v7 (sandbox-dev's since 2026-12-14). Testnet only.
 
-**What a deploy of this build changes on an env below v7 (sandbox-dev):**
+**What a deploy of this build changes on an env below v7** (sandbox-dev until 2026-12-14; its key swap, item 1, was
+done that day, "Upgrading the signer to v7"):
 
 1. **The session pool's relayer keys are replaced.** `retire_root` and `cancel_retire_root` are in the session
    pool's method list, and a key's methods can't be edited. The plan of `deploy-contract <env>` (a dry run) shows,
@@ -11046,7 +11121,11 @@ SHA256SUMS)`; the partner checks them with `shasum -a 256 -c SHA256SUMS`) and th
    quiet sign-in pieces 1 and 2 (D1009) and was never cut as a release; 0.7.0, the first release with them, is above it
    and above `QUIET_SIGNIN_SDK_MIN` (`0.7.0`, the quiet card), checked at that release (D1018). If a release is ever cut from a commit without piece 2, raise the constant to
    the first version that has it, in the same release (an SDK below it is sent no `approvalWaiting`; one at or above
-   it that lacks the wait only drops an event it doesn't know, so a wrong value is harmless but untidy). Say what changed for partners in the PR. Merge it
+   it that lacks the wait only drops an event it doesn't know, so a wrong value is harmless but untidy). `PASSKEY_SDK_MIN`
+   (`packages/core/src/protocol.ts`, `0.8.0`) is the first release whose SDK takes a passkey (`login({method:
+   'passkey'})`, `passkeyRemoval`, `'passkey'` as a provider); 0.8.0 carries all of it, checked at that release
+   (D1050). A version below it is never offered a passkey, so never cut a release at or above it from a commit
+   without the SDK's passkey side (an older SDK refuses a whole answer naming one). Say what changed for partners in the PR. Merge it
    into `next`, and `next` into `develop` (D1024: there is no `main` branch yet; creating it is revisited before the
    first release to an outside partner or before mainnet).
 2. Tag the `develop` commit that was deployed to sandbox-dev and passed the canary as `sdk-v<x.y.z>` and push the
@@ -11114,8 +11193,8 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
   old at 2026-12-14 03:08 UTC; nothing else moved, and the probe's lockfile is still a subset of hana-signer's). Those
   four lockfiles left the three serde_json entries (RUSTSEC-2026-0650, -0649, -0659); the guestbook's and the stamps'
   stay on 1.0.154 (their lockfiles are pinned by the reviewed-contract records) and were renewed to 2027-03-31.
-  hana-signer's new build is recorded in "Upgrading the signer to v7" (step 3): sandbox-dev still runs v5
-  (`7VG1jN2v…`), so it reaches sandbox-dev with the v5 → v7 upgrade.
+  hana-signer's new build is recorded in "Upgrading the signer to v7" (step 3): it reached sandbox-dev with the v5 → v7
+  upgrade of 2026-12-14 (code hash `HFWuVq9J…`).
   **Reviewed 2026-12-11** (the entries due 2026-12-31, branch `chore/advisory-triage-2026-12`): the sandbox tests'
   lockfile moved to zstd 0.13.4 and zstd-safe 7.4.0 (RUSTSEC-2026-0391, -0403, -0398 gone; nothing else there moved)
   and mock-mpc's to time 0.3.47 with time-core 0.1.8, time-macros 0.2.27 and num-conv 0.2.2 (RUSTSEC-2026-0009 now

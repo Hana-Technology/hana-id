@@ -873,7 +873,7 @@ count, a failure `link_shares_revoke_failed`, never failing the answer). → `20
 (`email_usage.links`) for `/v1/link` only; every request past the gate is one usage event (endpoints `link`,
 `link_cancel`, `link_unlink`, with its relay facts; migrations-usage 0005). Failed relays as in "Relay errors".
 
-**With a contract of layout v7 (D1013; built, not deployed):** `unlink_identity` also ends, on chain, every session
+**With a contract of layout v7 (D1013; sandbox-dev's since 2026-12-14):** `unlink_identity` also ends, on chain, every session
 on the wallet's path that was opened before it. The share revocation above already signs those devices out, so a user
 sees the same thing as today. A session that is used without its share afterwards (a share at `key_index` ≥ 64, a
 revocation that failed, a direct caller) is refused by `derive_key` and `record_wallet_fingerprints` with `This

@@ -1846,8 +1846,8 @@ withdrawn by the vault's own check at the next sign-in.
 ### Passkey proofs in the contract (D964, D966; piece 2: `contracts/hana-signer/src/webauthn.rs`; reached by one funnel since piece 3)
 
 The contract's check of a passkey proof is the one that counts: a wallet's key is derived only for an identity this
-module accepted. Since piece 3 (2026-12-09, layout v6, **not deployed anywhere**) one function reaches it, where a
-session is opened; [Passkeys in the contract's sign-in](#passkeys-in-the-contracts-sign-in-layout-v6-piece-3-built-not-deployed)
+module accepted. Since piece 3 (2026-12-09, layout v6; on sandbox-dev in the v7 code since 2026-12-14, with passkeys off) one function reaches it, where a
+session is opened; [Passkeys in the contract's sign-in](#passkeys-in-the-contracts-sign-in-layout-v6-piece-3-on-sandbox-dev-since-2026-12-14-switched-off)
 says what stands around it. No existing sign-in, path or address is touched.
 
 **What it verifies**, in this order; any failure is a refusal and nothing is returned:
@@ -1928,7 +1928,7 @@ credential id. The identity is `key_id` / `sub` only; the field's own comment sa
   before the relay is what keeps such proofs from being relayed at all.
 - **The fuzzing is seeded, not coverage-guided** (`passkey-spec.md` "To confirm" 30).
 
-### Passkeys in the contract's sign-in (layout v6; piece 3; built, not deployed)
+### Passkeys in the contract's sign-in (layout v6; piece 3; on sandbox-dev since 2026-12-14, switched off)
 
 What the contract holds around the verifier since piece 3 (`contracts/hana-signer/src/passkeys.rs`, and the changes
 to `sessions.rs`, `issuers.rs`, `registry.rs`, `exit.rs`, `lib.rs`, `migrate.rs`; D1001 to D1004). The reference is
@@ -1947,7 +1947,7 @@ to `sessions.rs`, `issuers.rs`, `registry.rs`, `exit.rs`, `lib.rs`, `migrate.rs`
 | No token of any issuer can claim a passkey identity: the provider name `passkey` can't be an issuer, a self-issued issuer, a shared client or a console audience, and `migrate` refuses a state that uses it | `set_issuer`, `verify_token`, `set_shared_clients`, `set_console_audiences`, `assert_passkey_name_free`; the reserved-name and migrate tests |
 | A passkey client belongs only to its own scope (`passkey:<scope_id>`), needs no proof because nothing outside could prove it, waits the scope's timelock, and needs a passkey address in force | `registry.rs`; the registry tests |
 | Through Passport Home's exit client a passkey opens only a scope where it already has a wallet. Without that rule anyone could write a wallet mark in every scope for free | `open_session` (`Nothing to open here`); the exit tests (unit and sandbox) |
-| A new passkey address waits the governance delay (it widens who can ask existing passkeys to sign); dropping one is immediate and can only stop sign-ins. The call names the whole list its caller read (`expected`) and is refused if the list on chain is another one when it runs, so a council proposal that runs after another change can't undo it unnamed. An address must be `https` (or `http://localhost`), with no path, on its passkey domain or under it, so a "related origin" on another domain needs an upgrade | `set_passkey_origins`, `origin_shape_problem`; the timelock tests and a table of shapes |
+| A new passkey address waits the governance delay (it widens who can ask existing passkeys to sign), and the watchdog pages critical on the waiting addition and on any change in force (`governance_change`: `pending_passkey_origins`, `passkey_origins`); dropping one is immediate and can only stop sign-ins. The call names the whole list its caller read (`expected`) and is refused if the list on chain is another one when it runs, so a council proposal that runs after another change can't undo it unnamed. An address must be `https` (or `http://localhost`), with no path, on its passkey domain or under it, so a "related origin" on another domain needs an upgrade | `set_passkey_origins`, `origin_shape_problem`; the timelock tests and a table of shapes |
 | Storage a passkey proof adds is paid by the caller unless it is a sponsor; a token sign-in is charged nothing | `charge_bytes`; the charge tests, and the sandbox test with real balances |
 | The upgrade changes no stored entry but the root struct, no path and no session | `from_v5`; the byte-exact unit tests; the sandbox upgrade of a deployment in use |
 | An existing token identity's path is byte for byte what it was | `existing_token_logins_ask_the_mpc_for_exactly_the_paths_they_always_did` (written before the change and unchanged by it) |
@@ -2078,7 +2078,7 @@ a token's payload or the reverse; (4) `verify_token`'s refusal of a proof, for e
 and the timelock folding (`passkey_origins_at`, `fold_matured_passkey_origins`); (6) `migrate`'s name check and the
 v5 struct copy; (7) the charge: a refund on a call that later panics, or a caller made to pay for nothing.
 
-### Removing a passkey in the contract (layout v7, D1013; built, not deployed)
+### Removing a passkey in the contract (layout v7, D1013; on sandbox-dev since 2026-12-14, unreachable)
 
 What the contract holds since the removal's contract part (`contracts/hana-signer/src/retire.rs`, and the changes
 to `links.rs`, `sessions.rs`, `fingerprints.rs`, `passkeys.rs`, `migrate.rs`). The reference is
@@ -2098,7 +2098,7 @@ passkey: the design of its own piece" (D1005). **It gets its own security review
 | A recorded removal is final; one not yet recorded can only go back to waiting through a pause and unpause (the unlock floor), never forward | `removal_at` reads `in_force_at_ms` first; the pause tests |
 | Once in force the passkey opens no session anywhere and acts on no link | `open_session` after `settle` (`assert_not_removed`, for the app's client and the exit client alike); the three link methods and the two removal methods; unit tests per method; sandbox through the app and through Home |
 | Sessions opened before a removal took force, or before an unlink on the wallet or in its millisecond, can't derive or write fingerprints | `session_cut_off` in `use_session` and `record_wallet_fingerprints`; a path of an unexpected shape is refused (`Corrupt session path`), never skipped; unit and sandbox tests, a session of each kind |
-| The removal wait is never shorter than the link wait | both setters (`set_retire_delay_ms`, `set_change_delay_ms`) compare against the other's value in force and its waiting value; a decrease of the removal wait waits the governance delay; unit tests |
+| The removal wait is never shorter than the link wait | both setters (`set_retire_delay_ms`, `set_change_delay_ms`) compare against the other's value in force and its waiting value; a decrease of the removal wait waits the governance delay, and the watchdog pages critical when one is scheduled or the wait changes (`governance_change`: `pending_retire_delay`, `retire_delay_ms`); unit tests |
 | The upgrade reads and rewrites nothing stored before it | `migrate` appends 19 bytes to the root struct; unit tests of the bytes (v6 → v7, v5 → v7 equal to v5 → v6 → v7); sandbox upgrades of a deployment in use, every other storage entry compared byte for byte |
 
 **Residuals and limits (each known and written down):**
@@ -2153,7 +2153,7 @@ any sequence that leaves a wallet with no sign-in, or that voids a removal an at
 who gains the power to unlink, and whether a waiting member can; (6) `open_session`'s order (settle, record, the
 refusal) for a removed root through the exit client; (7) `migrate`'s v6 struct copy and the chain from v5.
 
-### The backup chosen at sign-up in the contract (D1030; built, not deployed)
+### The backup chosen at sign-up in the contract (D1030; on sandbox-dev since 2026-12-14, unreachable)
 
 A passkey's combined login may carry a backup's token (Google or email) as `link_jwt`; `signup_link` makes it a
 member of the passkey's new account **active at once**, where a link made later waits `change_delay_ms` (24 hours in
@@ -7102,7 +7102,7 @@ Fixed:
   (published 2026-12-07T03:08:15Z, so past the 7-day release age; nothing else moved), which fixes RUSTSEC-2026-0650,
   -0649 and -0659; those four lockfiles left the three entries. The guestbook and the stamps stay on 1.0.154 (pinned
   lockfiles, locked deployed code; the advisories don't reach them, as above), renewed to 2027-03-31. hana-signer's
-  new build (code hash `HFWuVq9J…`, `contract-interface.md`) reaches sandbox-dev with the v5 → v7 upgrade. The audit
+  new build (code hash `HFWuVq9J…`, `contract-interface.md`) reached sandbox-dev with the v5 → v7 upgrade of 2026-12-14. The audit
   then read 21 advisories, 21 triaged, 0 failing.
   **Still to do by a person**: turn on Dependabot alerts (off on 2026-11-09). Open decision: zod
   3 → 4 (D451).

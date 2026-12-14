@@ -4,7 +4,7 @@ import { KeyPair, type KeyPairString } from '@near-js/crypto';
 import { actionCreators, createTransaction, encodeTransaction, Signature, SignedTransaction } from '@near-js/transactions';
 import { baseDecode, baseEncode } from '@near-js/utils';
 import { GOOGLE_PROVIDER } from '@hana-id/jwks';
-import type { ChainReader, ChainSnapshot, ChainWriter, ConfigView, GovernanceView, IssuerKey, IssuerView, KeyChange, LinkThresholds, LinkStatsView, LinkWindow, OwnerAccount, SelfIssuedView, TxResult, WatchdogMethod } from './chain.ts';
+import type { ChainReader, ChainSnapshot, ChainWriter, ConfigView, GovernanceView, IssuerKey, IssuerView, KeyChange, LinkThresholds, LinkStatsView, LinkWindow, OwnerAccount, PasskeyConfigView, SelfIssuedView, TxResult, WatchdogMethod } from './chain.ts';
 import { WATCHDOG_METHODS } from './chain.ts';
 import { EMAIL_PROVIDER } from './pins.ts';
 import { BODY_LIMITS, readJsonCapped } from './http.ts';
@@ -149,6 +149,20 @@ const validSelfIssued = (v: unknown): boolean => {
   );
 };
 
+const isPair = (v: unknown): boolean => Array.isArray(v) && v.length === 2 && typeof v[0] === 'string' && typeof v[1] === 'string';
+/** `get_passkey_config()`'s shape (contract v6). */
+export const validPasskeyConfig = (v: unknown): v is PasskeyConfigView => {
+  const p = v as PasskeyConfigView;
+  return (
+    typeof v === 'object' &&
+    v !== null &&
+    Array.isArray(p.origins) &&
+    p.origins.every(isPair) &&
+    Array.isArray(p.pending_origins) &&
+    p.pending_origins.every((o) => typeof o === 'object' && o !== null && typeof o.rp_id === 'string' && typeof o.origin === 'string' && count(o.effective_at_ms))
+  );
+};
+
 /** `view_account` code hash of an account without a contract. */
 export const EMPTY_CODE_HASH = '11111111111111111111111111111111';
 
@@ -181,6 +195,18 @@ export class NearChain implements ChainReader {
     if (!validIssuer(issuer) || !validIssuer(emailIssuer) || !validKeys(issuerKeys.value) || !validKeys(emailKeys.value) || !validSelfIssued(selfIssued.value)) {
       throw new RpcError('Unexpected issuer view shape', false);
     }
+    // The passkey addresses (contract v6), isolated like the link stats: a failing, malformed or (on a v6+ contract)
+    // missing view only marks the passkey diff, never the snapshot, so no cancel or pause depends on it.
+    let passkey: PasskeyConfigView | null = null;
+    let passkeyProblem: ChainSnapshot['passkeyProblem'] = null;
+    try {
+      const read = await this.optionalView<PasskeyConfigView>('get_passkey_config', {});
+      if (!read.exists) passkeyProblem = typeof governance.state_version === 'number' && governance.state_version >= 6 ? 'missing' : null;
+      else if (read.value === null || !validPasskeyConfig(read.value)) passkeyProblem = 'malformed';
+      else passkey = read.value;
+    } catch {
+      passkeyProblem = 'read_failed';
+    }
     // D200's link counter: one cheap view. A contract without it (v2, or v3 before the link counter) reads as no stats.
     // Isolated: a failing or malformed answer (a later upgrade, a shape mismatch) only marks the link check, never
     // the snapshot, so no Google or email cancel or pause depends on it.
@@ -197,7 +223,7 @@ export class NearChain implements ChainReader {
     }
     const owner = typeof config.owner === 'string' ? await this.ownerAccount(config.owner) : null;
     const email = { issuer: emailIssuer, issuerKeys: emailKeys.value, selfIssued: selfIssued.value, hasSelfIssuedView: selfIssued.exists };
-    return { keyChanges, issuer, issuerKeys: issuerKeys.value, email, linkStats: linkStats.value, linkStatsProblem, config, governance, owner };
+    return { keyChanges, issuer, issuerKeys: issuerKeys.value, email, linkStats: linkStats.value, linkStatsProblem, passkey, passkeyProblem, config, governance, owner };
   }
 
   /** A view that older contract code may not have: `exists: false` (value null) on MethodNotFound; other errors throw. */

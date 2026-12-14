@@ -78,6 +78,8 @@ class Net {
         return this.governance;
       case 'get_policy':
         return councilPolicy();
+      case 'get_passkey_config':
+        return { origins: [], pending_origins: [] };
     }
     return null;
   }

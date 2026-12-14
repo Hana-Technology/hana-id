@@ -1,0 +1,566 @@
+// deploy:all (D1050): the whole deploy of a testnet env with one confirmation bound to the plan it showed. The command
+// runners, git, the verify record, the prepare record, contract:verify's noted pass and the question are stand-ins: no
+// test runs wrangler, pnpm, Neon, git push or anything on the network. What is checked: without a terminal the first run
+// prints the summary and a code and changes nothing; only that code goes ahead, and a wrong, old, other-env or
+// other-commit code, or one for a plan that changed since, is refused with nothing run; no --yes; a terminal takes the
+// code or the env name; a database step that fails or reads "kept" never reaches the Workers; a missing secret, a
+// changed and unverified contract (unless --contract-after) and a mainnet manifest are refused; an env with two
+// confirmations asks again before the Workers; and the existing commands stay as they were.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { loadEnv, manifestPath, repoRoot } from '@hana-id/env';
+import { adminFeedLine, usageCaptureLine } from '@hana-id/env/gen-report';
+import { describe, expect, it } from 'vitest';
+import type { Stamp } from '../verify-stamp.mjs';
+import { CliError } from '../lib/cli.ts';
+import { CONFIRM_EXIT, type DeployAllDeps, confirmCode, contractState, deployAll } from '../lib/deploy-all.ts';
+import { type Cmd, type GitRun, type RunResult, showCmd } from '../lib/deploy-env.ts';
+import { RECORD_FILE, deployMigrate, recordHash } from '../lib/deploy-prepare.ts';
+import { workerSecretNames } from '../lib/env-secrets.ts';
+import { testTempDir } from './temp.ts';
+
+const ENV = 'sandbox-dev';
+const HEAD = '6576104a9541ae2a3d5d6378f6b2f539d00ffcf3';
+const TREE = '266ac008bdae0000000000000000000000000000';
+const OTHER = '0db0232781b3000000000000000000000000abcd';
+/** The git tree of contracts/hana-signer at HEAD. */
+const SOURCE = '9e1b2c3d4e5f60718293a4b5c6d7e8f901234567';
+const MANIFEST = readFileSync(manifestPath(ENV), 'utf8');
+const T0 = Date.parse('2026-12-14T10:00:00Z');
+const SECRETS = join(repoRoot, '.secrets', ENV);
+const RECORD = join(SECRETS, RECORD_FILE);
+const ACCOUNT = 'f0b1e2c42c3e5bd63992958a19d4abca';
+const ON = `CLOUDFLARE_ACCOUNT_ID=${ACCOUNT} `;
+const D1 = { api: 'hana-id-sandbox-dev', issuer: 'hana-id-email-issuer-sandbox-dev', console: 'hana-id-console-sandbox-dev', watchdog: 'hana-id-watchdog-sandbox-dev' } as const;
+const INSTALL = 'corepack pnpm install --frozen-lockfile';
+const APP_NAMES = `${ON}corepack pnpm --dir apps/api exec wrangler d1 execute ${D1.api} --remote --json --command SELECT id, name FROM apps`;
+const LEDGER_LIST = `corepack pnpm --filter @hana-id/scripts run usage-migrate ${ENV}`;
+const LEDGER_APPLY = `${LEDGER_LIST} --yes`;
+const SNAP = `corepack pnpm --filter @hana-id/scripts run ledger-check ${ENV} snapshot --remote`;
+
+/** The remote state the fakes answer from. */
+interface World {
+  pending: Record<'ledger' | keyof typeof D1, string[]>;
+  secrets: Record<string, string[]>;
+  /** Bookmarks read so far (each read gives a new one, as a live database does). */
+  bookmarks: number;
+  snapshots: number;
+  verdict: string;
+}
+const required = (): Record<string, string[]> => {
+  const out: Record<string, string[]> = {};
+  for (const x of workerSecretNames(loadEnv(ENV))) if (x.required) (out[x.worker] ??= []).push(x.name);
+  return out;
+};
+const world = (o: Partial<World['pending']> = {}): World => ({
+  pending: { ledger: ['0012_relay_fees.sql'], api: ['0050_deploy_all.sql'], issuer: [], console: [], watchdog: [], ...o },
+  secrets: required(),
+  bookmarks: 0,
+  snapshots: 0,
+  verdict: 'Verdict: identical',
+});
+
+const box = (header: string, rows: string[][]): string => {
+  const cols = [header.split('|').map((h) => h.trim()), ...rows];
+  const w = cols[0]!.map((_, i) => Math.max(...cols.map((r) => [...r[i]!].length)));
+  const line = (r: string[]) => `│ ${r.map((c, i) => c.padEnd(w[i]! - [...c].length + c.length)).join(' │ ')} │`;
+  const rule = (l: string, m: string, r: string) => `${l}${w.map((n) => '─'.repeat(n + 2)).join(m)}${r}`;
+  return [rule('┌', '┬', '┐'), line(cols[0]!), rule('├', '┼', '┤'), ...rows.map(line), rule('└', '┴', '┘')].join('\n');
+};
+const listOutput = (files: string[]): string => (files.length ? `Migrations to be applied:\n${box('Name', files.map((f) => [f]))}\n` : '✅ No migrations to apply!\n');
+const applyOutput = (db: string, files: string[]): string =>
+  `Migrations to be applied:\n${box('name', files.map((f) => [f]))}\n🌀 Executing on remote database ${db}:\n${box('name | status', files.map((f) => [f, '✅']))}\n`;
+
+/** What prepare's and migrate's commands answer, from `w`; an apply empties its database's list. */
+function respond(w: World, c: Cmd): RunResult {
+  const s = showCmd(c);
+  const key = (Object.keys(D1) as (keyof typeof D1)[]).find((k) => s.includes(` ${D1[k]} `) || s.endsWith(` ${D1[k]}`));
+  if (s === INSTALL) return { code: 0, output: 'Done\n' };
+  if (s === APP_NAMES) return { code: 0, output: `${JSON.stringify([{ results: [{ id: 'app_1', name: 'Acme Wallet' }], success: true }])}\n` };
+  if (s === LEDGER_LIST) return { code: 0, output: w.pending.ledger.length ? `pending on ${ENV}: ${w.pending.ledger.join(', ')} (run again with --yes to apply)\n` : `${ENV} is up to date (11 applied)\n` };
+  if (s === LEDGER_APPLY) {
+    const done = w.pending.ledger;
+    w.pending.ledger = [];
+    return { code: 0, output: `${done.map((f) => `applied ${f}`).join('\n')}\n` };
+  }
+  const secret = /secret list --name (\S+) --format json$/u.exec(s);
+  if (secret) {
+    const id = { 'hana-id-api-sandbox-dev': 'api', 'hana-id-email-issuer-sandbox-dev': 'issuer', 'hana-id-console-sandbox-dev': 'console', 'hana-id-admin-sandbox-dev': 'admin', 'hana-id-watchdog-sandbox-dev': 'watchdog' }[secret[1]!]!;
+    const names = w.secrets[id];
+    return names ? { code: 0, output: `${JSON.stringify(names.map((name) => ({ name, type: 'secret_text' })))}\n` } : { code: 1, output: `Worker "${secret[1]}" not found\n` };
+  }
+  if (s === SNAP) return { code: 0, output: `snapshot written to ${join(SECRETS, `ledger-snapshot-${++w.snapshots}.json`)}\n` };
+  if (s.startsWith(`corepack pnpm --filter @hana-id/scripts run ledger-check ${ENV} compare`)) return { code: 0, output: `  ${w.verdict}\n` };
+  if (key && s.includes('migrations list')) return { code: 0, output: listOutput(w.pending[key]) };
+  if (key && s.includes('migrations apply')) {
+    const done = w.pending[key];
+    w.pending[key] = [];
+    return { code: 0, output: applyOutput(D1[key], done) };
+  }
+  if (key && s.includes('time-travel info')) return { code: 0, output: `⚠️ The current bookmark is '00000085-0000024c-00004c6d-${String(++w.bookmarks).padStart(32, '0')}'\n` };
+  throw new Error(`unexpected command ${s}`);
+}
+
+/** What deploy:env's commands print when all is well (deploy-env.test.ts's normalOutput). */
+function envOutput(c: Cmd): RunResult {
+  const s = c.argv.join(' ');
+  if (s.includes('@hana-id/admin gen')) return { code: 0, output: `${adminFeedLine('0123')}\n` };
+  if (s.includes('@hana-id/api gen')) return { code: 0, output: `${usageCaptureLine('0123')}\n` };
+  if (s.includes('migrations list')) return { code: 0, output: '✅ No migrations to apply!\n' };
+  if (s.includes('usage-migrate')) return { code: 0, output: `${ENV} is up to date (12 applied)\n` };
+  if (s.includes('--skip-head')) return { code: 0, output: `OK: every piece of ${ENV} runs 0db0232781b3\n` };
+  if (s.includes('deploy-check')) return { code: 0, output: `OK: every piece of ${ENV} runs 6576104a9541 (this checkout)\n` };
+  const done = 'Current Version ID: 0b6f2c1e-0000-4000-8000-000000000000\n';
+  if (s.endsWith('run deploy:pages')) return { code: 0, output: done + done };
+  if (/ run deploy$/u.test(s)) return { code: 0, output: done };
+  return { code: 0, output: 'ok\n' };
+}
+
+interface GitState {
+  head?: string;
+  develop?: string;
+  status?: string;
+  /** Files changed since the last deploy tag (git diff --name-only). */
+  diff?: string;
+}
+function fakeGit(g: GitState): GitRun {
+  const ok = (stdout: string) => ({ status: 0, stdout: `${stdout}\n` });
+  return (args) => {
+    const k = args.join(' ');
+    const head = g.head ?? HEAD;
+    if (k === 'rev-parse --verify HEAD') return ok(head);
+    if (k === 'rev-parse --verify HEAD^{tree}') return ok(TREE);
+    if (k.startsWith('status ')) return { status: 0, stdout: g.status ?? '' };
+    if (k === 'rev-parse --verify --quiet refs/remotes/origin/develop^{commit}') return ok(g.develop ?? head);
+    if (k.startsWith('tag --points-at')) return ok('');
+    if (k.startsWith('tag --list')) return ok(k.includes('2026-12-14') ? '' : 'sandbox-dev-2026-12-11\nsandbox-dev-2026-12-10b');
+    if (k.startsWith('diff ')) return ok(g.diff ?? '');
+    if (k.startsWith('log ')) return ok('Merge pull request #380 from Hana-Technology/feat/deploy-all\x1fpnpm deploy:all (D1050)\n\x1e');
+    if (k === `rev-parse --verify ${head}:contracts/hana-signer`) return ok(SOURCE);
+    throw new Error(`unexpected git ${k}`);
+  };
+}
+const stampOf = (): Stamp => ({ commit: HEAD, tree: TREE, finishedAt: new Date(T0 - 3_600_000).toISOString(), ms: 560_000, skipped: [], runs: 1, oldestPassAt: new Date(T0 - 3_600_000).toISOString(), flaky: [], earlierFailures: [] });
+
+interface RunOpts {
+  tty?: boolean;
+  answer?: string;
+  manifest?: string;
+  verified?: unknown;
+  env?: NodeJS.ProcessEnv;
+  /** What happens while the question waits. */
+  whileAsked?: () => void;
+  override?: (s: string) => RunResult | undefined;
+}
+interface Result {
+  code: number;
+  out: string;
+  /** prepare's and migrate's commands. */
+  ran: string[];
+  /** deploy:env's commands. */
+  envRan: string[];
+  writes: string[][];
+  asked: string[];
+}
+
+/** One machine across runs: the world, the record on disk, the clock and git. */
+function session(o: { w?: World; git?: GitState } = {}) {
+  const w = o.w ?? world();
+  const g: GitState = { ...o.git };
+  const disk = new Map<string, string>();
+  const clock = { t: T0 };
+  const logDir = testTempDir('deploy-all-');
+  const run = async (argv: string[], r: RunOpts = {}): Promise<Result> => {
+    const ran: string[] = [];
+    const envRan: string[] = [];
+    const writes: string[][] = [];
+    const asked: string[] = [];
+    const lines: string[] = [];
+    const deps: DeployAllDeps = {
+      readManifestText: () => r.manifest ?? MANIFEST,
+      git: fakeGit(g),
+      readStamp: () => stampOf(),
+      env: r.env ?? {},
+      log: (l) => lines.push(l),
+      now: () => (clock.t += 1000),
+      secretsEnvDir: () => SECRETS,
+      run: async (c) => {
+        const s = showCmd(c);
+        ran.push(s);
+        return r.override?.(s) ?? respond(w, c);
+      },
+      writeRecord: (file, value) => disk.set(file, JSON.stringify(value)),
+      readRecord: (file) => (disk.has(file) ? JSON.parse(disk.get(file)!) : undefined),
+      readVerified: () => r.verified,
+      interactive: () => r.tty ?? false,
+      ask: async (q) => {
+        asked.push(q);
+        r.whileAsked?.();
+        return r.answer ?? ENV;
+      },
+      envDeps: {
+        run: async (c) => {
+          const s = showCmd(c);
+          envRan.push(s);
+          return r.override?.(s) ?? envOutput(c);
+        },
+        logDir: () => logDir,
+        fetch: (async () => new Response(null, { status: 204, headers: { 'access-control-allow-headers': 'content-type, x-hana-relay-id, x-hana-relay-key' } })) as typeof fetch,
+        sleep: async () => undefined,
+        gitWrite: (a) => {
+          writes.push(a);
+          return { status: 0, output: '' };
+        },
+      },
+    };
+    const code = await deployAll(argv, deps);
+    return { code, out: lines.join('\n'), ran, envRan, writes, asked };
+  };
+  return { run, w, g, disk, clock };
+}
+
+/** The code the run printed last (its header line names a code given to it). */
+const codeIn = (out: string): string => [...out.matchAll(/--confirm (sandbox-dev-[0-9a-f]{6})/gu)].at(-1)![1]!;
+const changes = (ran: string[]) => ran.filter((r) => / migrations apply | --yes$|secret put/u.test(r));
+const deploys = (ran: string[]) => ran.filter((r) => / run deploy(?::pages)?$/u.test(r));
+
+describe('deploy:all without a terminal: the first run prints the summary and a code, and changes nothing', () => {
+  it('installs, prepares (reads only), shows one summary with the Worker plan, prints the code, exits CONFIRM_EXIT', async () => {
+    const s = session();
+    const r = await s.run([ENV]);
+    expect(r.code).toBe(CONFIRM_EXIT);
+    expect(r.ran[0]).toBe(INSTALL);
+    expect(r.ran).toContain(APP_NAMES);
+    expect(changes(r.ran)).toEqual([]);
+    expect(r.envRan).toEqual([]);
+    expect(r.writes).toEqual([]);
+    expect(r.asked).toEqual([]);
+    expect(s.disk.has(RECORD)).toBe(true);
+    // The summary: the database changes, restore points, secrets, the contract, the confirmations, the Worker plan.
+    expect(r.out).toContain(`════ ${ENV}: ready to deploy?`);
+    expect(r.out).toMatch(/usage ledger \(Neon\) +0012_relay_fees\.sql/u);
+    expect(r.out).toMatch(/api D1 \(hana-id-sandbox-dev\) +0050_deploy_all\.sql/u);
+    expect(r.out).toContain('Restore points (each undoes everything after it');
+    expect(r.out).toContain('every secret this build needs is set on the deployed Workers');
+    expect(r.out).toContain('Contract:        contracts/hana-signer unchanged since sandbox-dev-2026-12-11: no contract upgrade in this release');
+    expect(r.out).toContain('Confirmations:   one, for the database changes and the Workers together (testnet)');
+    expect(r.out).toContain('This confirmation covers: the database changes above, then the Workers below.');
+    expect(r.out).toMatch(/deploy +api +CLOUDFLARE_ACCOUNT_ID=\S+ corepack pnpm --filter @hana-id\/api run deploy/u);
+    expect(r.out).toContain('the deploy tag, made on this commit and pushed to origin (never --force)');
+    // No next command of the step-by-step path inside deploy:all.
+    expect(r.out).not.toContain('corepack pnpm deploy:migrate');
+    const code = codeIn(r.out);
+    expect(r.out).toContain(`Nothing was changed. To go ahead with exactly this plan, run within 30 minutes:\n  corepack pnpm deploy:all ${ENV} --confirm ${code}`);
+  });
+
+  it('the same plan read twice gives the same code; a plan read again after a new prepare gives another', async () => {
+    const s = session();
+    const a = codeIn((await s.run([ENV])).out);
+    const b = codeIn((await s.run([ENV])).out);
+    // Each prepare reads a fresh bookmark: another record, another code.
+    expect(a).not.toBe(b);
+    const inputs = { env: ENV, head: HEAD, tree: TREE, record: 'r', plan: ['p'], confirmations: 'one' as const, contractAfter: false, shell: [] };
+    expect(confirmCode(inputs)).toBe(confirmCode({ ...inputs }));
+    for (const change of [{ head: OTHER }, { tree: OTHER }, { record: 's' }, { plan: ['q'] }, { confirmations: 'two' as const }, { contractAfter: true }, { shell: ['CLOUDFLARE_API_TOKEN'] }, { env: 'sandbox-x' }]) {
+      expect(confirmCode({ ...inputs, ...change }), JSON.stringify(change)).not.toBe(confirmCode(inputs));
+    }
+    expect(confirmCode(inputs)).toMatch(/^sandbox-dev-[0-9a-f]{6}$/u);
+  });
+});
+
+describe('deploy:all --confirm <code>: only that plan goes ahead', () => {
+  it('the right code: migrate exactly the record, then deploy:env, its checks and the tag; prepare is not run again', async () => {
+    const s = session();
+    const code = codeIn((await s.run([ENV])).out);
+    const r = await s.run([ENV, '--confirm', code]);
+    expect(r.code).toBe(0);
+    expect(r.ran).not.toContain(APP_NAMES);
+    expect(changes(r.ran)).toEqual([LEDGER_APPLY, `${ON}corepack pnpm --dir apps/api exec wrangler d1 migrations apply ${D1.api} --remote`]);
+    expect(r.out).toContain('OK: usage ledger (Neon) (0012_relay_fees.sql); api D1 (hana-id-sandbox-dev) (0050_deploy_all.sql); the ledger check reads identical.');
+    expect(r.out).not.toContain('Next: add any secret');
+    expect(deploys(r.envRan).length).toBeGreaterThan(5);
+    expect(r.out).toContain(`OK: every piece of ${ENV} runs 6576104a9541`);
+    expect(r.writes.map((a) => a.slice(0, 3))).toEqual([['tag', '-a', 'sandbox-dev-2026-12-14'], ['push', 'origin', 'refs/tags/sandbox-dev-2026-12-14:refs/tags/sandbox-dev-2026-12-14']]);
+    expect(r.out.indexOf('migrations apply')).toBeLessThan(r.out.indexOf('the Workers (deploy:env'));
+  });
+
+  it('no database change waiting: straight to the Workers', async () => {
+    const s = session({ w: world({ ledger: [], api: [] }) });
+    const first = await s.run([ENV]);
+    expect(first.out).toContain('This confirmation covers: the Workers below.');
+    const r = await s.run([ENV, '--confirm', codeIn(first.out)]);
+    expect(r.code).toBe(0);
+    expect(changes(r.ran)).toEqual([]);
+    expect(deploys(r.envRan).length).toBeGreaterThan(5);
+  });
+
+  it('a wrong code, a mistyped one, another env\'s: refused, nothing run', async () => {
+    const s = session();
+    const code = codeIn((await s.run([ENV])).out);
+    const wrong = code.replace(/.$/u, (c) => (c === '0' ? '1' : '0'));
+    const r = await s.run([ENV, '--confirm', wrong]);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain(`REFUSED: the code ${wrong} is not this plan's`);
+    expect(changes(r.ran)).toEqual([]);
+    expect(r.envRan).toEqual([]);
+    const other = await s.run([ENV, '--confirm', `sandbox-x-${code.slice(-6)}`]);
+    expect(other.code).toBe(1);
+    expect(other.out).toContain('is for another env than sandbox-dev');
+    expect(other.ran).toEqual([]);
+    await expect(s.run([ENV, '--confirm', 'yes'])).rejects.toThrow(CliError);
+  });
+
+  it('an old code: a new prepare since (another record) or the record over 30 minutes old: refused, nothing run', async () => {
+    const s = session();
+    const old = codeIn((await s.run([ENV])).out);
+    await s.run([ENV]);
+    const r = await s.run([ENV, '--confirm', old]);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain(`REFUSED: the code ${old} is not this plan's`);
+    expect(changes(r.ran)).toEqual([]);
+    const t = session();
+    const code = codeIn((await t.run([ENV])).out);
+    t.clock.t += 31 * 60_000;
+    const late = await t.run([ENV, '--confirm', code]);
+    expect(late.code).toBe(1);
+    expect(late.out).toMatch(/REFUSED: the record is 3\d minutes old/u);
+    expect(changes(late.ran)).toEqual([]);
+    expect(late.envRan).toEqual([]);
+  });
+
+  it('another commit checked out since: refused, nothing run', async () => {
+    const s = session();
+    const code = codeIn((await s.run([ENV])).out);
+    s.g.head = OTHER;
+    const r = await s.run([ENV, '--confirm', code]);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('REFUSED: the record was made at commit 6576104a9541, and this checkout is at 0db0232781b3');
+    expect(changes(r.ran)).toEqual([]);
+    expect(r.envRan).toEqual([]);
+  });
+
+  it('a database change added since (the plan changed): refused, nothing applied', async () => {
+    const s = session();
+    const code = codeIn((await s.run([ENV])).out);
+    s.w.pending.console = ['0009_new.sql'];
+    const r = await s.run([ENV, '--confirm', code]);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('the waiting migrations changed since deploy:prepare');
+    expect(changes(r.ran)).toEqual([]);
+    expect(r.envRan).toEqual([]);
+  });
+
+  it('a shell variable that changes where a deploy goes, set since: another plan', async () => {
+    const s = session();
+    const code = codeIn((await s.run([ENV])).out);
+    const r = await s.run([ENV, '--confirm', code], { env: { HANA_DEMO_ORIGIN: 'https://x.example' } });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("is not this plan's");
+  });
+
+  it('has no --yes', async () => {
+    const s = session();
+    for (const yes of ['--yes', '--yes=true', '-y']) await expect(s.run([ENV, yes])).rejects.toThrow(/deploy:all has no --yes/u);
+  });
+});
+
+describe('deploy:all in a terminal: the code or the env name', () => {
+  it('typing the env name or the code goes ahead in the same run; anything else stops with nothing changed', async () => {
+    for (const answer of [ENV, 'code']) {
+      const s = session();
+      let code = '';
+      const r = await s.run([ENV], { tty: true, answer: answer === 'code' ? undefined : answer, whileAsked: () => undefined });
+      if (answer === 'code') {
+        code = /Type the code \((sandbox-dev-[0-9a-f]{6})\)/u.exec(r.asked[0]!)![1]!;
+        expect(code).toMatch(/^sandbox-dev-/u);
+      }
+      expect(r.code).toBe(0);
+      expect(r.asked).toHaveLength(1);
+      expect(r.asked[0]).toMatch(/Type the code \(sandbox-dev-[0-9a-f]{6}\) or the env name \(sandbox-dev\) to go on: $/u);
+      expect(changes(r.ran)).toHaveLength(2);
+      expect(deploys(r.envRan).length).toBeGreaterThan(5);
+    }
+    const s = session();
+    const no = await s.run([ENV], { tty: true, answer: 'no' });
+    expect(no.code).toBe(1);
+    expect(no.out).toContain('Stopped: nothing was changed.');
+    expect(changes(no.ran)).toEqual([]);
+    expect(no.envRan).toEqual([]);
+    const none = await s.run([ENV], { tty: true, answer: '' });
+    expect(none.out).toContain('No answer was read: in a shell without a terminal, run it with --confirm');
+  });
+
+  it('the plan changing while the question waits (another commit): nothing runs', async () => {
+    const s = session();
+    const r = await s.run([ENV], { tty: true, whileAsked: () => (s.g.status = '?? apps/api/migrations/0051_x.sql') });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('REFUSED: the tree has uncommitted or untracked changes');
+    expect(changes(r.ran)).toEqual([]);
+    expect(r.envRan).toEqual([]);
+  });
+});
+
+describe('deploy:all: the database step decides whether the Workers go', () => {
+  it('a failed apply: no Worker deployed', async () => {
+    const s = session();
+    const code = codeIn((await s.run([ENV])).out);
+    const r = await s.run([ENV, '--confirm', code], { override: (c) => (c.includes('migrations apply') ? { code: 1, output: 'boom\n' } : undefined) });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('!!! STOPPED at api D1');
+    expect(r.out).toContain(`deploy:all ${ENV} stopped at the database changes (above): no Worker was deployed.`);
+    expect(r.envRan).toEqual([]);
+    expect(r.writes).toEqual([]);
+  });
+
+  it('the ledger check reading "kept": no Worker deployed', async () => {
+    const s = session();
+    const code = codeIn((await s.run([ENV])).out);
+    s.w.verdict = 'Verdict: kept (2 rows the env wrote since)';
+    const r = await s.run([ENV, '--confirm', code]);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('STOPPED: the ledger check read "kept", not "identical"');
+    expect(r.envRan).toEqual([]);
+  });
+
+  it('migrate takes only the confirmed record: another one is refused before anything is read', async () => {
+    const s = session();
+    await s.run([ENV]);
+    const raw = JSON.parse(s.disk.get(RECORD)!);
+    const lines: string[] = [];
+    const ran: string[] = [];
+    const code = await deployMigrate([ENV, '--yes'], {
+      readManifestText: () => MANIFEST,
+      git: fakeGit({}),
+      readStamp: () => stampOf(),
+      env: {},
+      log: (l) => lines.push(l),
+      now: () => s.clock.t,
+      secretsEnvDir: () => SECRETS,
+      run: async (c) => (ran.push(showCmd(c)), respond(s.w, c)),
+      readRecord: () => raw,
+      interactive: () => true,
+      confirmedRecord: recordHash({ ...raw, preparedAt: 'x' }),
+    });
+    expect(code).toBe(1);
+    expect(lines.join('\n')).toContain('is not the one confirmed in deploy:all');
+    expect(ran).toEqual([]);
+  });
+});
+
+describe('deploy:all: refused before any code', () => {
+  it('a required secret missing on a deployed Worker: no code; then, on the confirm run too', async () => {
+    const s = session();
+    const code = codeIn((await s.run([ENV])).out);
+    const name = s.w.secrets.api!.shift()!;
+    const r = await s.run([ENV]);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain(`REFUSED: this build needs api ${name}, and the deployed api Worker doesn't have it`);
+    expect(r.out).toContain('no code is given until the above is fixed');
+    expect(r.out).not.toMatch(/--confirm sandbox-dev-/u);
+    const late = await s.run([ENV, '--confirm', code]);
+    expect(late.code).toBe(1);
+    expect(late.out).toContain(`REFUSED: this build needs api ${name}`);
+    expect(changes(late.ran)).toEqual([]);
+  });
+
+  it("a Worker whose secret names can't be read: refused (a missing one can't be ruled out)", async () => {
+    const s = session();
+    delete s.w.secrets.console;
+    const r = await s.run([ENV]);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("REFUSED: the secret names of a Worker could not be read (console: its secret names could not be read (exit 1)), so a missing one can't be ruled out");
+  });
+
+  it('the contract changed since the last tag and not verified: refused, unless --contract-after; a noted pass for this source goes', async () => {
+    const s = session({ git: { diff: 'contracts/hana-signer/src/lib.rs\ncontracts/hana-signer/Cargo.toml' } });
+    const r = await s.run([ENV]);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('REFUSED: contracts/hana-signer changed since sandbox-dev-2026-12-11 (2 files) and no contract:verify pass is noted for this env. Upgrade the contract first (corepack pnpm contract:prepare sandbox-dev');
+    expect(r.out).toContain('--contract-after');
+    const after = await s.run([ENV, '--contract-after']);
+    expect(after.code).toBe(CONFIRM_EXIT);
+    expect(after.out).toContain('--contract-after: the upgrade comes after this deploy');
+    const code = codeIn(after.out);
+    expect(after.out).toContain(`--confirm ${code} --contract-after`);
+    // The code is for the plan with --contract-after: without it, refused.
+    expect((await s.run([ENV, '--confirm', code])).code).toBe(1);
+    expect((await s.run([ENV, '--confirm', code, '--contract-after'])).code).toBe(0);
+    const verified = { format: 'hana-id/contract-verified/v1', env: ENV, commit: OTHER, source: SOURCE, codeHash: 'x', stateVersion: 7, verifiedAt: '2026-12-14T09:00:00.000Z' };
+    const ok = await session({ git: { diff: 'contracts/hana-signer/src/lib.rs' } }).run([ENV], { verified });
+    expect(ok.code).toBe(CONFIRM_EXIT);
+    expect(ok.out).toContain('contracts/hana-signer changed since sandbox-dev-2026-12-11 (1 file); contract:verify passed on sandbox-dev for this source (2026-12-14T09:00:00.000Z)');
+    const otherSource = await session({ git: { diff: 'contracts/hana-signer/src/lib.rs' } }).run([ENV], { verified: { ...verified, source: TREE } });
+    expect(otherSource.code).toBe(1);
+    expect(otherSource.out).toContain('was for other contract source than this checkout');
+  });
+
+  it('contractState, as a function', () => {
+    const git = fakeGit({});
+    expect(contractState({ git, env: ENV, head: HEAD, verified: undefined, contractAfter: false })).toEqual({ line: 'contracts/hana-signer unchanged since sandbox-dev-2026-12-11: no contract upgrade in this release', blocked: null });
+    const none: GitRun = (a) => (a[0] === 'tag' ? { status: 0, stdout: '' } : git(a));
+    expect(contractState({ git: none, env: ENV, head: HEAD, verified: undefined, contractAfter: false }).blocked).toBeNull();
+  });
+
+  it('a mainnet manifest, a dirty tree, no verify record: refused before the install, nothing run', async () => {
+    const s = session();
+    const main = await s.run([ENV], { manifest: MANIFEST.replace('"network": "testnet"', '"network": "mainnet"') });
+    expect(main.code).toBe(1);
+    expect(main.out).toContain('not testnet: deploy:all acts on testnet envs only, never mainnet');
+    expect(main.ran).toEqual([]);
+    s.g.status = ' M x';
+    const dirty = await s.run([ENV]);
+    expect(dirty.code).toBe(1);
+    expect(dirty.ran).toEqual([]);
+  });
+
+  it('a failed install: nothing more runs', async () => {
+    const r = await session().run([ENV], { override: (c) => (c === INSTALL ? { code: 1, output: 'ERR_PNPM_OUTDATED_LOCKFILE\n' } : undefined) });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('REFUSED: the install failed (exit 1');
+    expect(r.ran).toEqual([INSTALL]);
+  });
+});
+
+describe('deploy:all with two confirmations (deployConfirmations "two"; any env not on testnet by default)', () => {
+  const TWO = MANIFEST.replace('"network": "testnet",', '"network": "testnet",\n  "deployConfirmations": "two",');
+
+  it('without a terminal: the first code covers the database changes only; then a new summary and code for the Workers', async () => {
+    const s = session();
+    const first = await s.run([ENV], { manifest: TWO });
+    expect(first.out).toContain('Confirmations:   two: one before the database changes, another before the Workers (envs/sandbox-dev.json deployConfirmations "two")');
+    expect(first.out).toContain('This confirmation covers: the database changes above (the Workers below get their own confirmation after them).');
+    const second = await s.run([ENV, '--confirm', codeIn(first.out)], { manifest: TWO });
+    expect(second.code).toBe(CONFIRM_EXIT);
+    expect(changes(second.ran)).toHaveLength(2);
+    expect(second.envRan).toEqual([]);
+    expect(second.out).toContain('The database changes are done. On sandbox-dev the Workers get their own confirmation');
+    const workers = codeIn(second.out);
+    expect(workers).not.toBe(codeIn(first.out));
+    const third = await s.run([ENV, '--confirm', workers], { manifest: TWO });
+    expect(third.code).toBe(0);
+    expect(changes(third.ran)).toEqual([]);
+    expect(deploys(third.envRan).length).toBeGreaterThan(5);
+  });
+
+  it('in a terminal: asked twice, once before each kind of change', async () => {
+    const s = session();
+    const r = await s.run([ENV], { manifest: TWO, tty: true });
+    expect(r.code).toBe(0);
+    expect(r.asked).toHaveLength(2);
+    // The second question comes after the database changes and before the first Worker deploy.
+    expect(r.asked[1]).toMatch(/Type the code \(sandbox-dev-[0-9a-f]{6}\)/u);
+    expect(r.out.indexOf('The database changes are done.')).toBeGreaterThan(r.out.indexOf('migrations apply'));
+    expect(changes(r.ran)).toHaveLength(2);
+    expect(deploys(r.envRan).length).toBeGreaterThan(5);
+  });
+});
+
+describe('deploy:all: the wiring', () => {
+  it('the root command and the scripts package run lib/deploy-all.ts; the step-by-step commands stay', () => {
+    const root = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as { scripts: Record<string, string> };
+    expect(root.scripts['deploy:all']).toBe('pnpm --filter @hana-id/scripts run deploy-all');
+    for (const c of ['deploy:prepare', 'deploy:migrate', 'deploy:env']) expect(root.scripts[c]).toBeDefined();
+    const pkg = JSON.parse(readFileSync(join(repoRoot, 'scripts', 'package.json'), 'utf8')) as { scripts: Record<string, string> };
+    expect(pkg.scripts['deploy-all']).toBe('tsx deploy-all.ts');
+  });
+});

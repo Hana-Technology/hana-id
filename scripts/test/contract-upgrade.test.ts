@@ -34,6 +34,9 @@ import {
   type UpgradeRecord,
   UPGRADE_RECORD_FORMAT,
   upgradeNeedsYocto,
+  type VerifiedRecord,
+  verifiedFile,
+  verifiedProblem,
 } from '../lib/contract-upgrade.ts';
 import { writeCouncilKey } from '../lib/council.ts';
 import { type GitRun, preflight } from '../lib/deploy-env.ts';
@@ -63,7 +66,11 @@ interface GitState {
   develop?: string | null;
   /** The status after the build (a build that writes a tracked file). */
   statusAfterBuild?: string;
+  /** git can't read the contract's source at the record's commit. */
+  noSource?: boolean;
 }
+/** The git tree of contracts/hana-signer at HEAD (contract:verify notes it, D1050). */
+const SOURCE = '9e1b2c3d4e5f60718293a4b5c6d7e8f901234567';
 
 let gitState: GitState;
 let built = false;
@@ -79,6 +86,7 @@ function fakeGit(): GitRun {
     if (k.startsWith('tag --points-at')) return ok('');
     if (k.startsWith('tag --list')) return ok('sandbox-dev-2026-12-08');
     if (k.startsWith('diff ')) return ok('contracts/hana-signer/src/lib.rs');
+    if (k === `rev-parse --verify ${HEAD}:contracts/hana-signer`) return gitState.noSource ? { status: 128, stdout: '' } : ok(SOURCE);
     throw new Error(`unexpected git ${k}`);
   };
 }
@@ -256,6 +264,16 @@ describe('the full path: prepare, propose, two approvals by two members, execute
     expect(v.out).toMatch(/Migration flag: +PASS {2}unrecorded_wallets false, as before/u);
     expect(v.out).toContain('3 relay keys of hana-id-relayer-dev1.testnet must be replaced after the upgrade');
     expect(v.sent).toEqual([]);
+    // The pass is noted for deploy:all (D1050): this env, the build, and the contract source it was made from.
+    const noted = JSON.parse(readFileSync(verifiedFile(ENV, roots.secretsRoot), 'utf8')) as VerifiedRecord;
+    expect(noted).toEqual({ format: 'hana-id/contract-verified/v1', env: ENV, commit: HEAD, source: SOURCE, codeHash: hash, stateVersion: 5, verifiedAt: new Date(chain.now).toISOString() });
+    expect(statSync(verifiedFile(ENV, roots.secretsRoot)).mode & 0o777).toBe(0o600);
+    expect(v.out).toContain(`Noted for deploy:all: `);
+    expect(verifiedProblem(noted, { env: ENV, source: SOURCE })).toBeNull();
+    expect(verifiedProblem(noted, { env: ENV, source: TREE })).toMatch(/was for other contract source than this checkout's/u);
+    expect(verifiedProblem(noted, { env: 'sandbox-x', source: SOURCE })).toMatch(/is for sandbox-dev, not sandbox-x/u);
+    expect(verifiedProblem(undefined, { env: ENV, source: SOURCE })).toBe('no contract:verify pass is noted for this env');
+    expect(verifiedProblem({ ...noted, format: 'x' }, { env: ENV, source: SOURCE })).toMatch(/not one this version writes/u);
   });
 
   it('is reachable through contractUpgrade by step name; an unknown step is a usage error', async () => {
@@ -855,9 +873,10 @@ describe('contract:execute', () => {
 });
 
 describe('contract:verify', () => {
-  it('fails each check that does not hold, before execute', async () => {
+  it('fails each check that does not hold, before execute (and notes no pass)', async () => {
     await toPending();
     const r = await verify();
+    expect(() => statSync(verifiedFile(ENV, roots.secretsRoot))).toThrow();
     expect(r.code).toBe(1);
     expect(r.out).toMatch(/Code: +FAIL/u);
     expect(r.out).toMatch(/Layout version: +FAIL {2}4, not this build's 5/u);
@@ -873,6 +892,17 @@ describe('contract:verify', () => {
     const r = await verify();
     expect(r.code).toBe(1);
     expect(r.out).toMatch(/Migration flag: +FAIL {2}unrecorded_wallets true, was false \(links are refused/u);
+  });
+
+  it('a pass git can\'t tie to the contract source is not noted, and says so', async () => {
+    await toPending();
+    chain.now += DELAY + EXECUTE_MARGIN_MS;
+    await execute();
+    gitState.noSource = true;
+    const r = await verify();
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('Not noted for deploy:all');
+    expect(() => statSync(verifiedFile(ENV, roots.secretsRoot))).toThrow();
   });
 
   it('needs no terminal and no clean tree, and refuses without a record or on a mainnet manifest', async () => {

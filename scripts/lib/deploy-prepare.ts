@@ -25,6 +25,7 @@
 // it names one (2026-12-09, D989), the watchdog's `watchdog.cloudflare.accountId`; a shell CLOUDFLARE_ACCOUNT_ID
 // naming another account than either stops both commands before any read.
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { hasUnusualSpace, testAppWordIn } from '@hana-id/console-core/test-app-words';
 import { type Manifest, repoRoot } from '@hana-id/env';
@@ -34,7 +35,7 @@ import { CliError, parseCli } from './cli.ts';
 import { mainAccountEnv, watchdogAccountEnv } from './cloudflare-account.ts';
 import { parseD1Json } from './d1.ts';
 import { GROUPS, d1Targets, pendingMigrations, secretNamesOf } from './deploy-check.ts';
-import { type Cmd, type GitRun, NOTED_VARIABLES, type RunResult, askOnTerminal, defaultManifestText, defaultReadStamp, judgeD1List, judgeLedgerList, preflight, showCmd, signalStatus, verifyLines } from './deploy-env.ts';
+import { type Cmd, type GitRun, NOTED_VARIABLES, type Preflight, type RunResult, askOnTerminal, defaultManifestText, defaultReadStamp, judgeD1List, judgeLedgerList, preflight, showCmd, signalStatus, verifyLines } from './deploy-env.ts';
 import { type SecretName, type WorkerTarget, workerSecretNames, workerTargets } from './env-secrets.ts';
 import { readSecretJson, secretsDir, writeSecretJson } from './secrets.ts';
 
@@ -124,7 +125,15 @@ export interface MigrateDeps extends CommonDeps {
   interactive?: () => boolean;
   /** True once the person pressed Ctrl-C. */
   interrupted?: () => boolean;
+  /**
+   * Set by deploy:all (D1050): the hash (recordHash) of the record the person confirmed there. A record that isn't that
+   * one (deploy:prepare ran again meanwhile) is refused before anything is read; and the last line names no next command.
+   */
+  confirmedRecord?: string;
 }
+
+/** A record's hash as deploy:all binds its confirmation to it (D1050): SHA-256 of its JSON as read. */
+export const recordHash = (v: unknown): string => createHash('sha256').update(JSON.stringify(v) ?? 'undefined').digest('hex');
 
 // ---- commands ----
 
@@ -247,6 +256,18 @@ export function compareSecrets(table: readonly SecretName[], deployed: ReadonlyM
   return out;
 }
 
+/** Each deployed Worker's secret names (`wrangler secret list`) against this build's table; reads only, no value. */
+export async function readSecretFindings(m: Manifest, step: (title: string, c: Cmd) => Promise<RunResult>): Promise<SecretFindings> {
+  const table = workerSecretNames(m);
+  const deployed = new Map<string, string[] | { why: string }>();
+  for (const t of workerTargets(m).filter((x) => table.some((s) => s.worker === x.id))) {
+    const r = await step(`secret names: ${t.id} Worker (${t.workerName})`, secretListCmd(t, accountFor(m, t.id)));
+    const names = r.code === 0 ? secretNamesOf(r.output) : null;
+    deployed.set(t.id, names ?? { why: `its secret names could not be read (exit ${r.code})${t.id === 'watchdog' ? '; on its own Cloudflare account?' : ''}` });
+  }
+  return compareSecrets(table, deployed);
+}
+
 /** A path as shown: relative to the repository root when inside it. */
 const rel = (p: string): string => (p.startsWith(`${repoRoot}/`) ? p.slice(repoRoot.length + 1) : p);
 
@@ -254,15 +275,20 @@ const rel = (p: string): string => (p.startsWith(`${repoRoot}/`) ? p.slice(repoR
 
 function envArg(argv: readonly string[], spec: { booleans: string[] }): { env: string; args: ReturnType<typeof parseCli> } {
   const args = parseCli(argv, spec);
-  if (args.positionals.length !== 1) throw new CliError('Name one env');
-  const env = args.positionals[0]!;
+  return { env: envName(args.positionals), args };
+}
+
+/** The one env named, checked as deploy:prepare and deploy:migrate check it (deploy:all too). */
+export function envName(positionals: readonly string[]): string {
+  if (positionals.length !== 1) throw new CliError('Name one env');
+  const env = positionals[0]!;
   if (!/^[a-z0-9-]+$/u.test(env)) throw new CliError(`Invalid env name: ${env}`);
   if (env.startsWith('local')) throw new CliError('local* envs run on wrangler dev: nothing to prepare or migrate');
-  return { env, args };
+  return env;
 }
 
 /** deploy:env's own checks (testnet, a clean tree, a deployable commit, the verify record), from local files and git. */
-function checks(command: string, env: string, deps: CommonDeps) {
+export function checks(command: string, env: string, deps: CommonDeps) {
   return preflight({
     env,
     manifestText: (deps.readManifestText ?? defaultManifestText)(env),
@@ -288,18 +314,40 @@ function shellNote(processEnv: NodeJS.ProcessEnv, env: string, log: (l: string) 
 export async function deployPrepare(argv: readonly string[], deps: PrepareDeps = {}): Promise<number> {
   const { env } = envArg(argv, { booleans: [] });
   const log = deps.log ?? ((l: string) => console.log(l));
+  const o = await runPrepare(env, deps);
+  for (const l of [...o.summary, ...o.next]) log(l);
+  return o.code;
+}
+
+/** What prepare found, for deploy:prepare to print and for deploy:all (D1050) to build its one summary on. */
+export interface PrepareOutcome {
+  /** 0: every read worked and the record is written. */
+  code: number;
+  /** The summary (or the failures) as deploy:prepare prints it, the next command left out. */
+  summary: string[];
+  /** deploy:prepare's next command(s). */
+  next: string[];
+  record: PrepareRecord | null;
+  /** The secrets by name (null when the checks refused before any read). */
+  secrets: SecretFindings | null;
+  pre: Preflight;
+}
+
+/**
+ * deploy:prepare's work: the checks, the reads (each logged as it runs), the record. The summary comes back unprinted.
+ * `command`: which command runs it (deploy:all names itself in the refusals' "run this again").
+ */
+export async function runPrepare(env: string, deps: PrepareDeps = {}, command = 'deploy:prepare'): Promise<PrepareOutcome> {
+  const log = deps.log ?? ((l: string) => console.log(l));
   const now = deps.now ?? Date.now;
   const run = deps.run ?? spawnCapture;
-  const pre = checks('deploy:prepare', env, deps);
+  const pre = checks(command, env, deps);
+  const failed = (summary: string[], secrets: SecretFindings | null = null): PrepareOutcome => ({ code: 1, summary, next: [], record: null, secrets, pre });
 
-  log(`deploy:prepare ${env}: reads only, changes nothing on ${env}`);
+  log(`${command === 'deploy:prepare' ? 'deploy:prepare' : `${command}: prepare`} ${env}: reads only, changes nothing on ${env}`);
   shellNote(deps.env ?? process.env, env, log);
   if (pre.refusals.length || !pre.manifest || !pre.head) {
-    log('');
-    for (const r of pre.refusals) log(`REFUSED: ${r}`);
-    log('\nNothing was read and no record was written. Fix the above, then run this again:');
-    log(`  corepack pnpm deploy:prepare ${env}`);
-    return 1;
+    return failed(['', ...pre.refusals.map((r) => `REFUSED: ${r}`), '\nNothing was read and no record was written. Fix the above, then run this again:', `  corepack pnpm ${command} ${env}`]);
   }
   const m = pre.manifest;
   const failures: string[] = [];
@@ -333,14 +381,7 @@ export async function deployPrepare(argv: readonly string[], deps: PrepareDeps =
   }
 
   // c. Secrets, by name only: this build's table against each deployed Worker's names (never a value or a file).
-  const table = workerSecretNames(m);
-  const deployed = new Map<string, string[] | { why: string }>();
-  for (const t of workerTargets(m).filter((x) => table.some((s) => s.worker === x.id))) {
-    const r = await step(`secret names: ${t.id} Worker (${t.workerName})`, secretListCmd(t, accountFor(m, t.id)));
-    const names = r.code === 0 ? secretNamesOf(r.output) : null;
-    deployed.set(t.id, names ?? { why: `its secret names could not be read (exit ${r.code})${t.id === 'watchdog' ? '; on its own Cloudflare account?' : ''}` });
-  }
-  const secrets = compareSecrets(table, deployed);
+  const secrets = await readSecretFindings(m, step);
 
   // d. A restore point of each D1 that will change.
   const restorePoints: RestorePoint[] = [];
@@ -399,10 +440,9 @@ export async function deployPrepare(argv: readonly string[], deps: PrepareDeps =
     secretWarning();
     say();
     for (const f of failures) say(`FAILED: ${f}`);
-    say('\nNo record was written, so deploy:migrate will refuse. Nothing was changed. Fix the above, then run this again:');
-    say(`  corepack pnpm deploy:prepare ${env}`);
-    for (const l of out) log(l);
-    return 1;
+    say(`\nNo record was written${command === 'deploy:prepare' ? ', so deploy:migrate will refuse' : ''}. Nothing was changed. Fix the above, then run this again:`);
+    say(`  corepack pnpm ${command} ${env}`);
+    return failed(out, secrets);
   }
 
   const file = join((deps.secretsEnvDir ?? secretsDir)(env), RECORD_FILE);
@@ -411,18 +451,17 @@ export async function deployPrepare(argv: readonly string[], deps: PrepareDeps =
   say(`  Record:          ${rel(file)} (for deploy:migrate: this commit only, for ${PREPARE_MAX_AGE_MS / 60_000} minutes)`);
   warnings();
   secretWarning();
-  say();
+  const next: string[] = [''];
   const secretStep = secrets.missing.length ? 'add the secrets named MISSING above (env-secrets)' : secrets.unread.length ? 'add any secret this release needs (some Workers were not checked)' : '';
   if (waiting.length) {
-    say(`Next: apply the ${count} database change${count === 1 ? '' : 's'} above (it shows them again and asks you to type ${env}):`);
-    say(`  corepack pnpm deploy:migrate ${env}`);
-    say(`Then ${secretStep ? `${secretStep}, then ` : ''}deploy: corepack pnpm deploy:env ${env}`);
+    next.push(`Next: apply the ${count} database change${count === 1 ? '' : 's'} above (it shows them again and asks you to type ${env}):`);
+    next.push(`  corepack pnpm deploy:migrate ${env}`);
+    next.push(`Then ${secretStep ? `${secretStep}, then ` : ''}deploy: corepack pnpm deploy:env ${env}`);
   } else {
-    say(`Next: no database change is waiting. ${secretStep ? `${secretStep[0]!.toUpperCase()}${secretStep.slice(1)}, then deploy:` : 'Deploy:'}`);
-    say(`  corepack pnpm deploy:env ${env}`);
+    next.push(`Next: no database change is waiting. ${secretStep ? `${secretStep[0]!.toUpperCase()}${secretStep.slice(1)}, then deploy:` : 'Deploy:'}`);
+    next.push(`  corepack pnpm deploy:env ${env}`);
   }
-  for (const l of out) log(l);
-  return 0;
+  return { code: 0, summary: out, next, record, secrets, pre };
 }
 
 // ---- deploy:migrate ----
@@ -487,6 +526,8 @@ export async function deployMigrate(argv: readonly string[], deps: MigrateDeps =
   const expected = databasesOf(pre.manifest);
   const problem = recordProblem(raw, { env, head: pre.head, now: now(), expected, secretsEnvDir: dir });
   if (problem) return refuse([`${problem} (${rel(file)})`], `${nothing} Run deploy:prepare first (it reads only), then this again:\n  corepack pnpm deploy:prepare ${env}\n  corepack pnpm deploy:migrate ${env}`);
+  // deploy:all (D1050): only the record its confirmation was bound to.
+  if (deps.confirmedRecord !== undefined && recordHash(raw) !== deps.confirmedRecord) return refuse([`the record (${rel(file)}) is not the one confirmed in deploy:all: deploy:prepare ran again meanwhile?`], `${nothing} Run deploy:all again for a new summary and code.`);
   const recorded = raw as PrepareRecord;
   // The commands come from the manifest; the record gives only what is waiting.
   const record: PrepareRecord = { ...recorded, databases: expected.map((e, i) => ({ ...e, pending: [...recorded.databases[i]!.pending] })) };
@@ -682,7 +723,7 @@ export async function deployMigrate(argv: readonly string[], deps: MigrateDeps =
   log('');
   log(`OK: ${changed.join('; ')}${api ? '; the ledger check reads identical' : ''}.`);
   if (points.length) log(`Restore points taken before the change: ${points.map((p) => `${p.db} ${p.bookmark}`).join(', ')}.`);
-  log(`Next: add any secret deploy:prepare named MISSING, then deploy: corepack pnpm deploy:env ${env}`);
+  if (deps.confirmedRecord === undefined) log(`Next: add any secret deploy:prepare named MISSING, then deploy: corepack pnpm deploy:env ${env}`);
   return 0;
 }
 

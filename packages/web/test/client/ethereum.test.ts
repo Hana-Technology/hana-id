@@ -155,7 +155,7 @@ describe('chains', () => {
     expect(s.client.mainnetDemo).toBeNull();
     const seen: unknown[] = [];
     s.client.on('mainnetDemoChanged', (d) => seen.push(d));
-    const state = { evmChains: [8453], stellarNetworkPassphrase: 'Public Global Stellar Network ; September 2015', txCapUsdMicros: '9990000', pricesReviewedAt: '2026-11-06', pricesValidUntilMs: Date.UTC(2026, 11, 21) };
+    const state = { evmChains: [8453], stellarNetworkPassphrase: 'Public Global Stellar Network ; September 2015', txCapUsdMicros: '9990000', pricesReviewedAt: '2026-12-14', pricesValidUntilMs: Date.UTC(2027, 0, 28) };
     s.vault.emit('mainnetDemo', state);
     await vi.waitFor(() => expect(s.client.mainnetDemo).not.toBeNull());
     expect(s.client.mainnetDemo).toEqual({ ...state, txCapUsd: '9.99', prices: null });
@@ -178,7 +178,7 @@ describe('chains', () => {
 
   it('carries the prices the vault values with, and whether the state is known yet', async () => {
     const book = { atMs: 1_800_000_000_000, assets: { ETH: { usdMicros: '2251798500', source: 'live' }, XLM: { usdMicros: '155400', source: 'live' }, USDC: { usdMicros: '1050000', source: 'fixed' }, EURC: { usdMicros: '1165500', source: 'live' } } };
-    const state = { evmChains: [8453], stellarNetworkPassphrase: 'Public Global Stellar Network ; September 2015', txCapUsdMicros: '9990000', pricesReviewedAt: '2026-11-06', pricesValidUntilMs: Date.UTC(2026, 11, 21) };
+    const state = { evmChains: [8453], stellarNetworkPassphrase: 'Public Global Stellar Network ; September 2015', txCapUsdMicros: '9990000', pricesReviewedAt: '2026-12-14', pricesValidUntilMs: Date.UTC(2027, 0, 28) };
     s = setup({ config: { evm: EVM_CONFIG } });
     expect(s.client.mainnetDemoKnown).toBe(false);
     await s.vault.connect(LOGGED_IN);

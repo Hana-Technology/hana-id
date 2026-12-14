@@ -1,0 +1,5 @@
+# Verified on 2026-12-14: `chore/mainnet-demo-prices-2026-12`
+
+- `docs/security.md`: "The mainnet demo" worst case and open item (q) checked against `MAINNET_DEMO_PRICE_BOUNDS` (unchanged) and the market read at 2026-12-14 09:34:56 UTC from CoinGecko's public /api/v3/simple/price, no key (ETH $1,462.59, USDC $0.999733, EURC $1.076, XLM $0.122856; cross-checked 09:35:01 UTC on Coinbase spot ETH $1,462.12, USDC $1.00, EURC $1.0762, XLM $0.12287 and Kraken ETH $1,461.91, USDC $0.9998, EURC $1.0762, XLM $0.12283): 0.00999 ETH about $14.61, 142.7 XLM about $17.53; table margins ETH 5.47x, XLM 8.14x, EURC +25.5%, USDC +5.0%; expiry 2027-01-28 per `MAINNET_DEMO.validUntilMs` (D1066, prepared, awaiting the Tech Lead's check; not merged, not deployed)
+- `docs/operations.md`: "Mainnet demo" expiry 2027-01-28 and "Reviewing the prices" steps checked against `packages/core/src/mainnet-demo.ts` and `pnpm decision:new` (not merged, not deployed)
+- `docs/mainnet-demo-and-key-export-spec.md`: the D436 note, the price-table line and review step 4 given the 2026-12-14 review and the 2027-01-28 end date, as the Tech Lead asked (not merged, not deployed)

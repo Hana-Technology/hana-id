@@ -6,6 +6,10 @@
 //   pages/local-e2e-preview/auth                  the auth pages of PREVIEW_ENV (the EVM preview switched on)
 //   pages/local-e2e-passkey/auth                  the auth pages of PASSKEY_ENV (passkeys switched on, piece 6-2)
 //   pages/local-e2e-reject-first/auth             the auth pages of REJECT_FIRST_ENV ("Reject" first on red windows, D1049)
+//   pages/local-e2e-signin-first/auth             the auth pages of SIGNIN_FIRST_ENV (sign-in first, email permission
+//                                                 second, D1057), built from web-signin-first/ below
+//   web-signin-first/                             a copy of @hana-id/web's src and scripts with SIGNIN_FIRST_FOR_RETURNING
+//                                                 on (its node_modules a link to the package's own)
 //   partner/app.js, partner/index.html            the partner test app (partner/app.ts): createHana from @hana-id/web,
 //                                                 with the two e2e envs as its only known environments
 //   demo/                                         the hosted demo (apps/demo): its page and src/main.ts, configured
@@ -20,8 +24,8 @@
 // src/server/main.ts (Playwright's webServer) runs it before serving, unless --no-build.
 import './port-env.ts'; // first: this checkout's port base, before stack.ts reads it (`pnpm build` alone)
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { copyFileSync, cpSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { type Plugin, build } from 'esbuild';
 import type { HanaEnv } from '@hana-id/web';
 import { buildAuthPages } from '../../../packages/web/scripts/build-auth-pages.ts';
@@ -29,7 +33,7 @@ import { buildVault } from '../../../packages/web/scripts/build-vault.ts';
 import { DEFAULT_STELLAR, type DemoConfig, demoEvmSponsor, validateDemoConfig } from '../../demo/src/config.ts';
 import { type StampsConfig, validateStampsConfig } from '../../stamps/src/config.ts';
 import { e2eRelayer } from './relayer-key.ts';
-import { BUILD_DIR, CONSOLE_DIR, DEMO_PK, E2E_ENV as E2E_ENV_BASE, E2E_GUESTBOOK, E2E_STAMPS, ENV_NAME, EVM_CHAIN_ID, EVM_RPC, LIVE_ENV as LIVE_ENV_BASE, PASSKEY_ENV, PREVIEW_ENV, REJECT_FIRST_ENV, STAMPS_PK, VAULT_ORIGIN, e2eEvmSponsor, e2eEvmSponsorVar, portBase } from './stack.ts';
+import { BUILD_DIR, CONSOLE_DIR, DEMO_PK, E2E_ENV as E2E_ENV_BASE, E2E_GUESTBOOK, E2E_STAMPS, ENV_NAME, EVM_CHAIN_ID, EVM_RPC, LIVE_ENV as LIVE_ENV_BASE, PASSKEY_ENV, PREVIEW_ENV, REJECT_FIRST_ENV, SIGNIN_FIRST_ENV, STAMPS_PK, VAULT_ORIGIN, withSigninFirst, e2eEvmSponsor, e2eEvmSponsorVar, portBase } from './stack.ts';
 
 /** An env with gas sponsorship on the mocked chain, its relayer the stack's own (src/relayer-key.ts, D834). */
 const sponsored = (e: HanaEnv): HanaEnv => Object.freeze({ ...e, evmSponsor: e2eEvmSponsor(e2eRelayer().address) });
@@ -179,6 +183,30 @@ export async function buildStamps(): Promise<void> {
   copyFileSync(`${stampsRoot}public/favicon.svg`, `${STAMPS_DIR}favicon.svg`);
 }
 
+const webRoot = fileURLToPath(new URL('../../../packages/web/', import.meta.url));
+/** Where the copy of @hana-id/web with sign-in first switched on is made (inside this port base's build folder). */
+export const SIGNIN_FIRST_WEB_DIR = fileURLToPath(new URL('web-signin-first/', BUILD_DIR));
+/**
+ * SIGNIN_FIRST_ENV's auth pages (src/stack.ts): @hana-id/web's own build script (build-auth-pages.ts), run from a copy of
+ * the package's src and scripts in which only SIGNIN_FIRST_FOR_RETURNING differs, so the pages are built exactly as a
+ * deploy builds them (integrity values, `_headers`, the build id) with the switch on. The switch is a code constant
+ * with no build switch (D1057): a copy keeps the deployed build script and source unchanged. The copy's node_modules is
+ * a link to the package's own, so it resolves the same dependencies.
+ */
+export async function buildSigninFirstPages(): Promise<void> {
+  const root = SIGNIN_FIRST_WEB_DIR;
+  rmSync(root, { recursive: true, force: true });
+  mkdirSync(root, { recursive: true });
+  for (const part of ['src', 'scripts']) cpSync(`${webRoot}${part}`, `${root}${part}`, { recursive: true });
+  for (const file of ['package.json', 'tsconfig.json']) copyFileSync(`${webRoot}${file}`, `${root}${file}`);
+  symlinkSync(`${webRoot}node_modules`, `${root}node_modules`, 'dir');
+  const file = `${root}src/auth/signin-first.ts`;
+  writeFileSync(file, withSigninFirst(readFileSync(file, 'utf8')));
+  const script = pathToFileURL(`${root}scripts/build-auth-pages.ts`).href;
+  const copy = (await import(script)) as { buildAuthPages: typeof buildAuthPages };
+  await copy.buildAuthPages(SIGNIN_FIRST_ENV, PAGES_DIR);
+}
+
 export async function buildAll(): Promise<void> {
   for (const env of [E2E_ENV, LIVE_ENV]) {
     await buildVault(env, PAGES_DIR);
@@ -190,6 +218,8 @@ export async function buildAll(): Promise<void> {
   await buildAuthPages(PASSKEY_ENV, PAGES_DIR);
   // "Reject" first on red windows (D1049): its auth pages only, served behind E2E_ENV's auth origin.
   await buildAuthPages(REJECT_FIRST_ENV, PAGES_DIR);
+  // Sign-in first, email permission second (D1057): its auth pages only, served behind E2E_ENV's auth origin.
+  await buildSigninFirstPages();
   await buildPartner();
   await buildDemo();
   await buildStamps();

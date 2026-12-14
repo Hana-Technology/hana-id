@@ -4653,6 +4653,34 @@ providers; a linked member's export on both is e2e-tested, `apps/e2e/tests/linki
   login. There tokeninfo is not needed: when it can't answer or refuses the token, the popup drops the access token
   (nothing in slot 1) and makes batch B's openid request with the account chooser and the login's nonce, and the
   login goes on with nothing recorded; another client's token still ends it.
+- **The email scope: two orders (sign-in first on a returning browser, D1057; built, switched off:
+  `SIGNIN_FIRST_FOR_RETURNING = false`, `packages/web/src/auth/signin-first.ts`).** With the switch on, a browser
+  marked as having signed in here before (one `localStorage` entry on the auth origin per Google client: a version
+  and a time, never a `sub`, an address, a token or a hash of either) asks in second_request's order: the openid ID
+  token with the chooser first (the same `googleAuthUrl`, the same nonce, the claim allow-list before relaying), then
+  the email permission silently for that ID token's `sub`. What stays true: the on-chain token is openid only (no
+  request ever sets `include_granted_scopes`, which could put granted claims in it); a Google identity with no wallet
+  cannot open one without the email check (the vault's D255 rule, unchanged); the email check runs whenever Google
+  gives the token. What to review:
+  - **The binding flips direction, same strength.** token_first binds the ID token to the access token's account
+    (tokeninfo's `sub` as `login_hint`, then `google_account_mismatch`); this order binds the access token to the ID
+    token's account (`login_hint`, and the issuer's own `google_account_mismatch` check of client and `sub`). The
+    wallet opened is the account picked on Google's chooser either way. The callback no longer calls tokeninfo on
+    these sign-ins, so it never parses an answer holding the address (a small gain over D269's accepted point).
+  - **"Not given" reuses `access_denied`.** When Google needs the user for the silent request, the window shows
+    nothing and writes `{error: 'access_denied'}` to slot 1: a Google session quirk and a real refusal look the
+    same to the vault. Only wording and a reason code depend on it (D264's screen and `email_consent_declined` for an
+    identity with no wallet; a known user signs in with no directory refresh, and D1043's remembered word is not
+    re-confirmed, so that member's next sign-in waits for the check).
+  - **A wider D995 standing window.** The grace (`STANDING_GRACE_MS`, 300 ms) counts from slot 1's read, which comes
+    about 0.7 to 1 s later in this order, so a few more sign-ins with a slow provider go ahead. The grace is a
+    latency bound, not a security one (D995), but it is a reviewed rule.
+  - **`token_has_pii` lockout.** If Google ever put `email` in an openid-only ID token of an account that granted
+    it, these sign-ins would stop (never leak): the same exposure as token_first's silent ID request, which the
+    spike's leg C covers. Re-run legs B, C and D before switching on (`operations.md` "Sign-in first, email
+    permission second").
+  - **The marker cannot widen anything.** It only picks the order; a forged or stale one costs at most the silent
+    request failing once (the marker then becomes a 30-day "not before" and the browser is back on token_first).
 - **A cancel on Google's screen goes back, it doesn't end the login** (D341): token_first's `access_denied` (its
   first request, or D273's interactive retry) is not relayed; the vault keeps waiting under its own 5-minute limit.
   The callback parks `relayKey` and `followKey` in the popup's `sessionStorage` entry under the login's slot, marked

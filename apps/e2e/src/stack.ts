@@ -230,6 +230,32 @@ export const REJECT_FIRST_ENV_NAME = 'local-e2e-reject-first';
 export const REJECT_FIRST_UPSTREAM = `http://127.0.0.1:${PORTS.rejectFirstAuth}`;
 export const REJECT_FIRST_ENV: HanaEnv = Object.freeze({ ...E2E_ENV, name: REJECT_FIRST_ENV_NAME, rejectMainOnRed: true as const });
 
+// ---- sign-in first, email permission second, switched on (D1057) ----
+//
+// The switch is a code constant (packages/web auth/signin-first.ts SIGNIN_FIRST_FOR_RETURNING, off as it ships), not an
+// env field, so every other spec's pages run today's token_first. SIGNIN_FIRST_ENV is E2E_ENV under another name: its
+// auth pages are built from a copy of @hana-id/web's source with that one constant set to true (src/build.ts
+// `buildSigninFirstPages`; the checkout's source is never touched) and served on PORTS.signinFirstAuth as if at
+// AUTH_ORIGIN, as the reject-first env's are; a spec routes AUTH_ORIGIN there in its own browser context
+// (`SIGNIN_FIRST_UPSTREAM`, src/browser-routes.ts routeSigninFirst). The vault stays E2E_ENV's: the change is in the
+// auth pages only.
+
+export const SIGNIN_FIRST_ENV_NAME = 'local-e2e-signin-first';
+/** Where the sign-in-first env's auth pages are served (a spec's route sends AUTH_ORIGIN's requests here). */
+export const SIGNIN_FIRST_UPSTREAM = `http://127.0.0.1:${PORTS.signinFirstAuth}`;
+export const SIGNIN_FIRST_ENV: HanaEnv = Object.freeze({ ...E2E_ENV, name: SIGNIN_FIRST_ENV_NAME });
+/** The one line of packages/web/src/auth/signin-first.ts the copy changes: the switch, off as it ships (D1057). */
+export const SIGNIN_FIRST_OFF = 'export const SIGNIN_FIRST_FOR_RETURNING: boolean = false;';
+
+/**
+ * signin-first.ts's text with SIGNIN_FIRST_FOR_RETURNING on, for the copy src/build.ts builds. The line must be there
+ * exactly once: a rename or a changed default fails the build instead of building something else under this env's name.
+ */
+export function withSigninFirst(source: string): string {
+  if (source.split(SIGNIN_FIRST_OFF).length !== 2) throw new Error(`packages/web/src/auth/signin-first.ts must contain ${SIGNIN_FIRST_OFF} exactly once`);
+  return source.replace(SIGNIN_FIRST_OFF, SIGNIN_FIRST_OFF.replace('= false;', '= true;'));
+}
+
 // ---- live mode: a pk_live_ app end to end ----
 //
 // Every env allows loopback partner origins only for pk_test_ keys (apps/api origins.ts, the vault's parentAllowed),

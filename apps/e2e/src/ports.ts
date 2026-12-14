@@ -66,6 +66,12 @@ export function portsFrom(base: number) {
      * routes that origin here (tests/approvals-reject-first.spec.ts), and every other spec keeps the switch off.
      */
     rejectFirstAuth: base + 24,
+    /**
+     * The auth pages of the sign-in-first env (SIGNIN_FIRST_ENV, D1057): E2E_ENV's pages built with
+     * SIGNIN_FIRST_FOR_RETURNING on, served behind E2E_ENV's auth origin like the reject-first env's; a spec's browser
+     * context routes that origin here (tests/signin-first.spec.ts), and every other spec keeps the switch off.
+     */
+    signinFirstAuth: base + 26,
     api: base + 30,
     liveApi: base + 31,
     /** The email issuer (apps/email-issuer's Worker), on its own origin as on sandbox-dev (D230). */

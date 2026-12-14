@@ -14,7 +14,7 @@ import { type Page } from '@playwright/test';
 import { Account, Asset, Keypair, Memo, MuxedAccount, Networks, Operation, TransactionBuilder, type xdr } from '@stellar/stellar-base';
 import { API_URL } from '../src/stack.ts';
 import { expectEvenDividers } from './divider-checks.ts';
-import { type App, approve, clickLauncher, closeAnswered, expect, fontsLoaded, login, newApp, okValue, openPartner, reject, runAction, test } from './fixtures.ts';
+import { animationsDone, type App, approve, clickLauncher, closeAnswered, expect, fontsLoaded, login, newApp, okValue, openPartner, reject, runAction, test } from './fixtures.ts';
 
 const SHOTS = process.env.HANA_SHOTS_DIR;
 const SIZES = { phone: { width: 390, height: 844 }, desktop: { width: 1280, height: 900 } } as const;
@@ -102,6 +102,7 @@ async function check(popup: Page, name: string, browserName: string): Promise<vo
     for (const [size, viewport] of Object.entries(SIZES)) {
       await popup.setViewportSize(viewport);
       await fontsLoaded(popup);
+      await animationsDone(popup);
       if (SHOTS && browserName === 'chromium') await popup.screenshot({ path: `${SHOTS}/${name}-${size}-${scheme}.png`, fullPage: true, animations: 'disabled' });
       await expectEvenDividers(popup, `${name} at ${size}, ${scheme}`, { soft: Boolean(SHOTS) });
       // Nothing scrolls sideways; the label's box holds everything drawn in it.
@@ -237,6 +238,7 @@ test.describe('partner labels in the approval window (D896)', () => {
     await expect(box.locator('dl.partner-fields dt')).toHaveText(['Kiosk order reference']);
     await expect(box.locator('dl.partner-fields dd')).toHaveText(memo);
     await popup.setViewportSize(SIZES.phone);
+    await animationsDone(popup);
     const lines = await box.locator('p.partner-says').evaluate((p) => Math.round(p.getBoundingClientRect().height / parseFloat(getComputedStyle(p).lineHeight)));
     expect(lines).toBeGreaterThan(1);
     await check(popup, 'long-text', browserName);

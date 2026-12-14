@@ -125,6 +125,8 @@ export const SECURITY_EVENT_KIND_STEPS: readonly { migration: string; added: rea
   { migration: '0040', added: ['fingerprint_mismatch', 'fingerprint_conflict', 'fingerprint_withdrawals_held', 'lookup_budget_exhausted', 'early_addresses_discarded'] },
   // D982, the alerts piece: two more instant sign-in alerts (0041 also adds an index on wallet_fingerprints, not a ledger table).
   { migration: '0041', added: ['fingerprint_record_unverified', 'fingerprint_write_volume'] },
+  // D1060: the passkey removal burst alarm (a rebuild of security_events alone; 0041's kind/scope index re-created).
+  { migration: '0049', added: ['passkey_removal_burst'] },
 ];
 
 /** The kind list after each level: index 0 is 0021's, index i the list after SECURITY_EVENT_KIND_STEPS[i - 1]. */

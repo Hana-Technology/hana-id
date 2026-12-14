@@ -71,6 +71,8 @@ export async function pathWallet(env: Pick<Env, 'USER_ID_KEY' | 'IDENTITY_SUB_KE
 }
 
 export type InstantSigninEventKind = 'fingerprint_mismatch' | 'fingerprint_conflict' | 'fingerprint_withdrawals_held' | 'lookup_budget_exhausted' | 'early_addresses_discarded' | 'fingerprint_record_unverified' | 'fingerprint_write_volume';
+/** The kinds `securityEvent` writes: instant sign-in's, and D1060's passkey removal burst alarm (removal-alarm.ts, migration 0049). */
+export type SecurityEventWriteKind = InstantSigninEventKind | 'passkey_removal_burst';
 
 /**
  * One security event (the admin's Security & monitoring view and its feed email them). `idParts` make its id, so a
@@ -80,7 +82,7 @@ export type InstantSigninEventKind = 'fingerprint_mismatch' | 'fingerprint_confl
  */
 export async function securityEvent(
   env: Pick<Env, 'DB'>,
-  e: { kind: InstantSigninEventKind; idParts: string[]; now: number; appId?: string | null; scopeId?: string | null; orgId?: string | null; detail: Record<string, unknown> },
+  e: { kind: SecurityEventWriteKind; idParts: string[]; now: number; appId?: string | null; scopeId?: string | null; orgId?: string | null; detail: Record<string, unknown> },
 ): Promise<boolean> {
   try {
     await env.DB.prepare('INSERT INTO security_events (id, detected_at, kind, org_id, app_id, scope_id, detail_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT (id) DO NOTHING')

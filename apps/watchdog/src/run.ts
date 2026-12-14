@@ -572,6 +572,7 @@ export async function runWatchdog(d: RunDeps): Promise<RunReport> {
 
       // ---- step 6: governance diff (alert only) ----
       run.check('governance_diff', 'ok');
+      await passkeyConfigRead(run, s);
       const diff = diffChain(prev, s, d.now(), selfPrev);
       if (diff.critical.length) {
         await run.event('governance_change', `governance_change:${runId}`, `Governance change: ${diff.critical.map((c) => c.field).join(', ')}`, { changes: diff.critical });
@@ -596,7 +597,9 @@ export async function runWatchdog(d: RunDeps): Promise<RunReport> {
         issuer: s.issuer,
         email: { issuer: s.email.issuer, selfIssued: s.email.selfIssued },
         linkStats: linkThresholdsOf(s.linkStats),
-        passkey: s.passkey,
+        // An unjudged read keeps the last good one, so the next good read is diffed against it.
+        passkey: s.passkeyProblem ? prev?.passkey : s.passkey,
+        v7Fields: true,
       } satisfies StoredSnapshot);
       await store.setMeta(META.selfChanges, self);
     } else {
@@ -1437,6 +1440,23 @@ async function unrecordedWallets(run: Run, s: ChainSnapshot): Promise<void> {
  * threshold is a warning. A contract without the view reads as "no link stats": quiet while no email
  * issuer is on chain (no link is possible), a warning once one is.
  */
+/**
+ * `get_passkey_config` (contract v6) that can't be judged: failing, of another shape, or missing on a v6+ contract.
+ * The passkey addresses are then not diffed (a change made meanwhile is alerted at the next good read); the rest of
+ * the run is unaffected.
+ */
+async function passkeyConfigRead(run: Run, s: ChainSnapshot): Promise<void> {
+  run.evaluate('passkey_config_unavailable');
+  if (!s.passkeyProblem) return;
+  const why = { malformed: 'answered in an unexpected shape', read_failed: 'failed', missing: `is missing although state_version is ${s.governance.state_version}` }[s.passkeyProblem];
+  await run.condition('passkey_config_unavailable', `passkey_config_unavailable:${s.passkeyProblem}`, `get_passkey_config ${why}: the passkey addresses are not diffed this run`, {
+    reason: s.passkeyProblem,
+    state_version: s.governance.state_version,
+    signer: run.d.config.signer,
+  });
+  run.check('governance_diff', 'error', `get_passkey_config ${why}: passkey addresses not diffed`);
+}
+
 async function linkStats(run: Run, s: ChainSnapshot): Promise<void> {
   // Without a good read the link state is unknown: only `link_stats_unavailable` is judged, so open threshold and volume
   // alerts stay open until a good read says otherwise (never resolved by a broken or missing view).

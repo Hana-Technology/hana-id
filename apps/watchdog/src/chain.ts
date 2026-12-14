@@ -177,7 +177,10 @@ export interface GovernanceView {
   keys_slow_until_ms: number;
   /** Updater keys whose AddKey succeeded: the only ones a watchdog may delete. */
   updater_keys: string[];
-  /** Updater keys whose AddKey hasn't resolved yet (absent on older contracts). Not alerted on: transient. */
+  /**
+   * Updater keys whose AddKey hasn't resolved yet (absent on older contracts: read as none). Normally empty (the
+   * callback runs a block later); any change is critical, like `updater_keys`.
+   */
   pending_updater_keys?: string[];
   updater_methods: string[];
   pending_upgrade: { code_hash: string; proposed_at_ms: number; executable_at_ms: number } | null;
@@ -215,8 +218,14 @@ export interface ChainSnapshot {
    * `read_failed` (the view errored). Null when it was read, or the contract has no view. Never fails the snapshot.
    */
   linkStatsProblem: 'malformed' | 'read_failed' | null;
-  /** `get_passkey_config()` (contract v6), or null on a contract without the view (before v6). */
+  /** `get_passkey_config()` (contract v6), or null on a contract without the view (before v6) or when it can't be judged. */
   passkey: PasskeyConfigView | null;
+  /**
+   * Why `passkey` can't be judged: `malformed` (an answer of another shape), `read_failed` (the view errored) or
+   * `missing` (no view although `state_version` is 6 or more). Null when read, or on a pre-v6 contract. Never fails
+   * the snapshot: the passkey addresses are then not diffed and the last good read is kept.
+   */
+  passkeyProblem: 'malformed' | 'read_failed' | 'missing' | null;
   config: ConfigView;
   governance: GovernanceView;
   /** The owner account (null when `get_config` names none). */

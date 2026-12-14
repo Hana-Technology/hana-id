@@ -17,8 +17,12 @@
 //             D998; `get_passkey_config`: `passkey_origins`, `pending_passkey_origins`): where a passkey proof counts.
 //   warning:  shared clients, sponsors, public registration; the link thresholds lowered, or a pending raise cancelled.
 //   matured:  a scheduled delay decrease, audience or passkey-address addition coming into force as scheduled (info).
-// A snapshot from before a layout stands for what that layout's `migrate` gives (V7_DEFAULTS, NO_PASSKEY_ADDRESSES), so a
-// v5 snapshot judged against a v7 run neither alarms on the new fields' defaults nor misses a change made since.
+// A snapshot from before a layout, or stored by a watchdog older than these rules (no `v7Fields`), stands for what the
+// layout's `migrate` gives (V7_DEFAULTS, NO_PASSKEY_ADDRESSES): a v5 snapshot judged against a v7 run raises nothing for
+// the defaults, and a change made since the upgrade (also one made before this watchdog build was deployed) is
+// critical, never only matured. Limit: a change that takes force and is undone between two runs (5 min) is seen only
+// as far as it shows in the views; for a delay decrease or an address addition that needs governance_delay_ms under
+// 5 min (dev envs); a pending change cancelled before the next run never took force.
 import type { ChainSnapshot, ConfigView, GovernanceView, IssuerView, KeyChange, LinkThresholds, LinkStatsView, OwnerAccount, PasskeyConfigView, PendingClient, SelfIssuedView } from './chain.ts';
 import { EMAIL_PROVIDER } from './pins.ts';
 
@@ -36,10 +40,15 @@ export interface StoredSnapshot {
   /** The link thresholds (D200; null: no get_link_stats). Absent in older snapshots: that run's are the baseline. */
   linkStats?: { thresholds: LinkThresholds; pending_thresholds: LinkStatsView['pending_thresholds'] } | null;
   /**
-   * `get_passkey_config()` (null: a pre-v6 contract). Absent in snapshots stored before the watchdog read it: judged
-   * as no addresses if that run's contract was pre-v6 (what `migrate` gives), else this run is the baseline.
+   * `get_passkey_config()` (null: a pre-v6 contract). Absent in snapshots stored before the watchdog read it (or whose
+   * reads all failed): judged as no addresses, what `migrate` gives, so addresses set since are alerted.
    */
   passkey?: PasskeyConfigView | null;
+  /**
+   * Stored by a watchdog that diffs the v7 fields. Absent: the snapshot's `retire_delay_ms` and `pending_retire_delay`
+   * (kept because get_config is stored whole) were never judged, so they stand for V7_DEFAULTS.
+   */
+  v7Fields?: true;
 }
 
 /** What the snapshot keeps of `get_link_stats()`: the thresholds, not the counts. */
@@ -95,7 +104,9 @@ const CRITICAL_OWNER = [
   ['owner_policy', (o: OwnerAccount | null) => o?.policy ?? null],
 ] as const;
 const WARNING_CONFIG = ['sponsors', 'shared_clients', 'pending_shared_clients', 'public_registration'] as const;
-const CRITICAL_GOVERNANCE = ['state_version', 'watchdogs', 'keys_slow_until_ms', 'updater_keys', 'updater_methods', 'pending_upgrade', 'pending_owner', 'pending_withdrawal'] as const;
+const CRITICAL_GOVERNANCE = ['state_version', 'watchdogs', 'keys_slow_until_ms', 'updater_keys', 'pending_updater_keys', 'updater_methods', 'pending_upgrade', 'pending_owner', 'pending_withdrawal'] as const;
+/** Governance fields older contracts (and snapshots) don't have, with the value their absence means. */
+const GOVERNANCE_ABSENT: Record<string, unknown> = { pending_updater_keys: [] };
 
 /** Delay value / pending decrease pairs. */
 const DELAYS = [
@@ -140,14 +151,27 @@ function emptyBaseline(cur: ChainSnapshot): StoredSnapshot {
       ...(cur.config.pending_exit_clients ? { pending_exit_clients: [] } : {}),
       ...(cur.config.retire_delay_ms !== undefined ? { pending_retire_delay: null } : {}),
     },
-    governance: { ...cur.governance, pending_upgrade: null, pending_owner: null, pending_withdrawal: null },
+    governance: { ...cur.governance, pending_upgrade: null, pending_owner: null, pending_withdrawal: null, ...(cur.governance.pending_updater_keys ? { pending_updater_keys: [] } : {}) },
     keyChanges: [],
     owner: cur.owner,
     issuer: cur.issuer,
     email: { issuer: cur.email.issuer, selfIssued: cur.email.selfIssued },
     linkStats: cur.linkStats ? { thresholds: cur.linkStats.thresholds, pending_thresholds: null } : null,
     passkey: cur.passkey ? { origins: cur.passkey.origins, pending_origins: [] } : null,
+    v7Fields: true,
   };
+}
+
+/**
+ * The snapshot as judged: the v7 fields of a snapshot that never judged them (pre-v7, or an older watchdog's) are what
+ * the v7 `migrate` gives, wherever the current contract has them.
+ */
+function withV7Defaults(prev: StoredSnapshot, cur: ChainSnapshot): StoredSnapshot {
+  const pc = prev.config as unknown as Record<string, unknown>;
+  const cc = cur.config as unknown as Record<string, unknown>;
+  const config = { ...pc };
+  for (const [f, v] of Object.entries(V7_DEFAULTS)) if (cc[f] !== undefined && (pc[f] === undefined || !prev.v7Fields)) config[f] = v;
+  return { ...prev, config: config as unknown as ConfigView };
 }
 
 /**
@@ -156,10 +180,8 @@ function emptyBaseline(cur: ChainSnapshot): StoredSnapshot {
  * locks that address's users out); a pending addition coming into force as scheduled is info.
  */
 function passkeyChanges(prev: StoredSnapshot, cur: ChainSnapshot, now: number, out: ChainDiff): void {
-  let before: PasskeyConfigView;
-  if (prev.passkey !== undefined) before = prev.passkey ?? NO_PASSKEY_ADDRESSES;
-  else if (prev.governance.state_version < 6) before = NO_PASSKEY_ADDRESSES;
-  else return; // read first by this run on a v6+ contract: the baseline
+  if (cur.passkeyProblem) return; // not judged this run (`passkey_config_unavailable`); the last good read is kept
+  const before = prev.passkey ?? NO_PASSKEY_ADDRESSES;
   const after = cur.passkey ?? NO_PASSKEY_ADDRESSES;
   const due = before.pending_origins.filter((p) => p.effective_at_ms <= now);
   if (due.length) {
@@ -218,7 +240,7 @@ function issuerChanges(field: string, provider: string, before: IssuerView | nul
 const policyShape = (si: SelfIssuedView | null | undefined) => (si ? { signers: si.signers.map((s) => s.id), required: si.required, overlap_until_ms: si.overlap_until_ms ?? null } : null);
 
 export function diffChain(prevIn: StoredSnapshot | null, cur: ChainSnapshot, now: number, self: { paused: boolean; deletedUpdaterKeys: string[] }): ChainDiff {
-  const prev = prevIn ?? emptyBaseline(cur);
+  const prev = withV7Defaults(prevIn ?? emptyBaseline(cur), cur);
   const out: ChainDiff = { critical: [], warning: [], matured: [] };
   const handled = new Set<string>();
   const pc = prev.config as unknown as Record<string, unknown>;
@@ -250,19 +272,14 @@ export function diffChain(prevIn: StoredSnapshot | null, cur: ChainSnapshot, now
   const expectedKeys = prev.governance.updater_keys.filter((k) => !self.deletedUpdaterKeys.includes(k));
   if (self.deletedUpdaterKeys.length && same([...expectedKeys].sort(), [...cur.governance.updater_keys].sort())) handled.add('updater_keys');
 
-  for (const f of CRITICAL_CONFIG) {
-    if (handled.has(f) || (pc[f] === undefined && V4_CONFIG.has(f))) continue;
-    let before = pc[f];
-    if (before === undefined && f in V7_DEFAULTS) {
-      if (cc[f] === undefined) continue; // pre-v7 both times
-      if (prev.governance.state_version >= 7) continue; // a v7 snapshot without the field: this run is the baseline
-      before = V7_DEFAULTS[f]; // pre-v7 then: what the v7 migrate gave it
-    }
-    if (!same(before, cc[f])) out.critical.push({ field: f, before, after: cc[f] });
-  }
+  for (const f of CRITICAL_CONFIG) if (!handled.has(f) && !(pc[f] === undefined && V4_CONFIG.has(f)) && !same(pc[f], cc[f])) out.critical.push({ field: f, before: pc[f], after: cc[f] });
   const pg = prev.governance as unknown as Record<string, unknown>;
   const cg = cur.governance as unknown as Record<string, unknown>;
-  for (const f of CRITICAL_GOVERNANCE) if (!handled.has(f) && !same(pg[f], cg[f])) out.critical.push({ field: f, before: pg[f], after: cg[f] });
+  for (const f of CRITICAL_GOVERNANCE) {
+    const before = pg[f] === undefined ? GOVERNANCE_ABSENT[f] : pg[f];
+    const after = cg[f] === undefined ? GOVERNANCE_ABSENT[f] : cg[f];
+    if (!handled.has(f) && !same(before, after)) out.critical.push({ field: f, before, after });
+  }
   // A ChangePolicy, AddMember or RemoveMember on the council DAO (or new DAO code) changes who acts as the owner.
   if (prev.owner !== undefined) {
     for (const [field, pick] of CRITICAL_OWNER) {

@@ -23,8 +23,9 @@ Last verified: one note per branch in `docs/verified/`; `pnpm docs:verified <fil
    contract, the DAO's `get_policy` (null for a contract without one), at final finality. A contract without
    `get_self_issued` (v2, sandbox-dev today) reads as "no email issuer is self-issued", never as an error; v2's
    `get_issuer("email")` answers null. Likewise a contract without `get_link_stats` reads as "no link stats", and one
-   without `get_passkey_config` (before v6) as no passkey addresses; a `get_passkey_config` of another shape fails the
-   read like an issuer view. The
+   without `get_passkey_config` (before v6) as no passkey addresses. The passkey read is isolated like the link stats:
+   failing, of another shape, or missing on a contract whose `state_version` is 6 or more → critical
+   `passkey_config_unavailable` (check `governance_diff`), the addresses not diffed and the last good read kept. The
    link-stats read is isolated: a malformed or failing answer leaves the rest of the snapshot (and every protective
    step) intact and only marks the `links` check.
 3. **Google's JWKS**, fetched directly with no cache; every kid's first-seen time and key material go to D1
@@ -117,11 +118,14 @@ Last verified: one note per branch in `docs/verified/`; `pnpm docs:verified <fil
    in `pending_retire_delay`; a shorter wait lets a stolen backup remove a user's passkey sooner) and the passkey
    addresses (contract v6, D998: `passkey_origins`, `pending_passkey_origins` from `get_passkey_config`) → critical;
    shared clients, sponsors, public registration → warning; a scheduled delay decrease or audience, client or
-   passkey-address addition coming into force as scheduled → info. A snapshot stored before an upgrade stands for
-   what that layout's `migrate` gives: a pre-v7 one for a 7-day removal wait and nothing pending, a pre-v6 one for no
-   passkey addresses, so the upgrade alone raises nothing for these fields (only `state_version`) and a change made
-   since is alerted. A snapshot stored by a watchdog older than these rules on a v6+ contract has no passkey addresses
-   recorded: that run's are the baseline. Its own pause and updater-key deletions
+   passkey-address addition coming into force as scheduled → info. `pending_updater_keys` (normally empty: an
+   `AddKey` resolves a block later) → critical, like `updater_keys`. A snapshot stored before an upgrade, or by a
+   watchdog older than these rules (no `v7Fields` mark), stands for what the layout's `migrate` gives: a 7-day removal
+   wait and nothing pending, no passkey addresses. So the upgrade alone raises nothing for these fields (only
+   `state_version`), and a change made since it, also one made before this build was deployed, is critical at the
+   first run that judges it (never only `config_matured`). Limit: a change that takes force and is undone between
+   two runs (5 min) is invisible only where `governance_delay_ms` is under 5 min (dev envs): a delay decrease or an
+   address addition waits it in the views first; a pending change cancelled before the next run never took force. Its own pause and updater-key deletions
    are not alerted twice. At the first run anything already pending is alerted.
    The email issuer's immediate owner actions are diffed the same way: `email_issuer` (`set_issuer("email")`),
    `email_issuer_keys` (an active email kid gone without a queued removal), `email_signer_policy` (`mark_self_issued`,

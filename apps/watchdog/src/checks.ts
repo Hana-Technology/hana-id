@@ -10,7 +10,7 @@ export type Severity = 'critical' | 'warning' | 'info';
 export const CHECKS = {
   config: 'Secrets and settings present: the watchdog key, the alert channels, the RPC on the expected network, the email and identity pins',
   jwks_fetch: "Fetch Google's JWKS directly (no cache) and record each kid's first-seen time and key material",
-  chain_read: "Read get_key_changes, get_issuer and get_issuer_keys (google, email), get_self_issued(\"email\"), get_config, get_passkey_config (v6; a pre-v6 contract reads as no passkey addresses), get_governance and the owner account (code hash, the council DAO's get_policy) through its own RPC; a pre-v3 contract reads as no email issuer",
+  chain_read: "Read get_key_changes, get_issuer and get_issuer_keys (google, email), get_self_issued(\"email\"), get_config, get_passkey_config (v6; a pre-v6 contract reads as no passkey addresses; isolated like get_link_stats), get_governance and the owner account (code hash, the council DAO's get_policy) through its own RPC; a pre-v3 contract reads as no email issuer",
   watchdog_role: 'This account is one of the contract watchdogs, and whether it may confirm yet',
   pending_key_changes: "Each pending key change: Google's against Google's JWKS (confirm matches, cancel keys Google doesn't publish); the email issuer's against the pinned thumbprints of its signer (cancel unpinned ones, never confirm: self-issued keys wait their delay)",
   active_keys: "Each active key: Google's against every key Google has published, the email issuer's against the pins; pause on a key that is neither",
@@ -169,6 +169,12 @@ export const ALERT_KINDS = {
     description: 'The email issuer and the pins are mid-way through a planned change, none of it weaker: a pinned signer not in the policy yet, the set_issuer to mark_self_issued gap, a higher required on chain, an overlap of normal length (no pause)',
   },
   link_volume_high: { severity: 'warning', check: 'links', description: "This hour's new links in all scopes reached half the total alarm threshold (get_link_stats, D200)" },
+  passkey_config_unavailable: {
+    severity: 'critical',
+    check: 'governance_diff',
+    description:
+      "get_passkey_config can't be judged: `read_failed`, `malformed` (an answer of another shape) or `missing` (no view on a contract whose state_version is 6 or more). The passkey addresses are not diffed until a good read (then judged against the last good one); nothing else is affected",
+  },
   link_stats_unavailable: {
     severity: 'warning',
     check: 'links',

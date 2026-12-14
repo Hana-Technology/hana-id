@@ -285,14 +285,15 @@ const governanceChange: Playbook = {
   id: 'governance-change',
   title: 'Governance change',
   kind: 'alert',
-  alertKinds: ['governance_change'],
+  alertKinds: ['governance_change', 'passkey_config_unavailable'],
   severity: 'critical',
   status: 'live',
   summary:
     "An upgrade, owner transfer, withdrawal, watchdog, updater-key, delay (the passkey removal wait included) or console-audience change, a passkey address added or dropped, a pause or unpause, a raised session floor, the owner DAO's code or policy, or the owner's immediate issuer actions. Alert only: confirm the council meant it.",
   signals: [
     'Critical `governance_change` page with one line per change (`field: before -> after`, lists as removed / added).',
-    'Fields: `pending_upgrade`, `owner`, `pending_owner`, `pending_withdrawal`, `watchdogs`, `updater_keys`, the delays, `console_audiences`, `paused`, `unpaused_at_ms`, `sessions_valid_from_ms`, `owner_code_hash`, `owner_policy`, `issuer`, `issuer_keys`, `email_issuer`, `email_issuer_keys`, `email_signer_policy`, `unrecorded_wallets`, `exit_clients`, `pending_exit_clients`, `retire_delay_ms`, `pending_retire_delay`, `passkey_origins`, `pending_passkey_origins`, `mpc`, `ckd_domain_id`, `state_version`.',
+    'Fields: `pending_upgrade`, `owner`, `pending_owner`, `pending_withdrawal`, `watchdogs`, `updater_keys`, `pending_updater_keys`, the delays, `console_audiences`, `paused`, `unpaused_at_ms`, `sessions_valid_from_ms`, `owner_code_hash`, `owner_policy`, `issuer`, `issuer_keys`, `email_issuer`, `email_issuer_keys`, `email_signer_policy`, `unrecorded_wallets`, `exit_clients`, `pending_exit_clients`, `retire_delay_ms`, `pending_retire_delay`, `passkey_origins`, `pending_passkey_origins`, `mpc`, `ckd_domain_id`, `state_version`.',
+    'Critical `passkey_config_unavailable:<reason>`: `get_passkey_config` failed (`read_failed`), answered in another shape (`malformed`) or is missing on a contract whose `state_version` is 6 or more (`missing`). The passkey addresses are not diffed until a good read, which is then judged against the last good one.',
   ],
   impact: [
     'Every owner action on `hana-signer` needs two council votes, so an unexpected one means two council keys acted. Upgrades, owner transfers and withdrawals wait `governance_delay_ms` (72 h on mainnet): that is the window to cancel and to warn partners.',
@@ -320,6 +321,13 @@ const governanceChange: Playbook = {
       detail:
         "Unless the council meant it: `set_retire_delay_ms` back up (an increase applies at once and clears the waiting decrease; never below `change_delay_ms`), and drop an address nobody planned (a drop is immediate; a pending addition dropped never comes into force). Then follow unexpected-owner-action.",
       commands: [c.ownerCall('set_retire_delay_ms', '{"retire_delay_ms":604800000}'), c.passkeyOriginsRemove],
+    },
+    {
+      title: 'The passkey addresses could not be read',
+      who: 'the Tech Lead',
+      detail:
+        "`passkey_config_unavailable`: read `get_passkey_config` yourself (`governance:status`, or a view call) and check the addresses against the council's proposals while the watchdog can't. `read_failed` that persists: the RPC (`rpc_failing` follows). `malformed` or `missing`: an upgrade changed the view, so match `pending_upgrade` / `state_version` with a council proposal (unexpected-owner-action if none) and update the watchdog for the new view.",
+      commands: [c.governanceStatus, c.ownerProposals],
     },
     {
       title: 'A removed Google kid Google still publishes',

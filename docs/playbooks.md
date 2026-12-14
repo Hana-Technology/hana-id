@@ -27,7 +27,7 @@ alert kind means: `docs/operations.md` "Watchdog alerts (runbook)".
 | [Pending removal of a key Google still publishes](#published-key-removal) | critical | `published_key_removal` |
 | [Pending key change for an issuer the watchdog cannot check](#unverifiable-key-change) | critical | `unverifiable_key_change` |
 | [First run: an active key not in Google's JWKS](#unknown-active-key-first-run) | critical | `unknown_active_key_first_run` |
-| [Governance change](#governance-change) | critical | `governance_change` |
+| [Governance change](#governance-change) | critical | `governance_change`, `passkey_config_unavailable` |
 | [The watchdog acted again for an open incident](#watchdog-acted-again) | critical | `automatic_action` |
 | [A cancel, pause or updater-key deletion the watchdog sent failed](#protective-action-failed) | critical | `protective_action_failed` |
 | [The watchdog can't act](#watchdog-cannot-act) | critical | `not_a_watchdog`, `watchdog_key_missing`, `wrong_network`, `pins_invalid` |
@@ -399,14 +399,15 @@ At its first run (empty D1) the watchdog found an active kid that Google doesn't
 
 ### Governance change
 
-`governance-change` · critical · alert kinds: `governance_change`
+`governance-change` · critical · alert kinds: `governance_change`, `passkey_config_unavailable`
 
 An upgrade, owner transfer, withdrawal, watchdog, updater-key, delay (the passkey removal wait included) or console-audience change, a passkey address added or dropped, a pause or unpause, a raised session floor, the owner DAO's code or policy, or the owner's immediate issuer actions. Alert only: confirm the council meant it.
 
 **Signals**
 
 - Critical `governance_change` page with one line per change (`field: before -> after`, lists as removed / added).
-- Fields: `pending_upgrade`, `owner`, `pending_owner`, `pending_withdrawal`, `watchdogs`, `updater_keys`, the delays, `console_audiences`, `paused`, `unpaused_at_ms`, `sessions_valid_from_ms`, `owner_code_hash`, `owner_policy`, `issuer`, `issuer_keys`, `email_issuer`, `email_issuer_keys`, `email_signer_policy`, `unrecorded_wallets`, `exit_clients`, `pending_exit_clients`, `retire_delay_ms`, `pending_retire_delay`, `passkey_origins`, `pending_passkey_origins`, `mpc`, `ckd_domain_id`, `state_version`.
+- Fields: `pending_upgrade`, `owner`, `pending_owner`, `pending_withdrawal`, `watchdogs`, `updater_keys`, `pending_updater_keys`, the delays, `console_audiences`, `paused`, `unpaused_at_ms`, `sessions_valid_from_ms`, `owner_code_hash`, `owner_policy`, `issuer`, `issuer_keys`, `email_issuer`, `email_issuer_keys`, `email_signer_policy`, `unrecorded_wallets`, `exit_clients`, `pending_exit_clients`, `retire_delay_ms`, `pending_retire_delay`, `passkey_origins`, `pending_passkey_origins`, `mpc`, `ckd_domain_id`, `state_version`.
+- Critical `passkey_config_unavailable:<reason>`: `get_passkey_config` failed (`read_failed`), answered in another shape (`malformed`) or is missing on a contract whose `state_version` is 6 or more (`missing`). The passkey addresses are not diffed until a good read, which is then judged against the last good one.
 
 **Impact**
 
@@ -438,14 +439,21 @@ An upgrade, owner transfer, withdrawal, watchdog, updater-key, delay (the passke
    corepack pnpm --filter @hana-id/scripts run admin <env> passkey:origins --remove "<rp_id> <origin>" --yes
    ```
 
-4. **A removed Google kid Google still publishes** (who: the Tech Lead). `issuer_keys` lost a kid without a queued removal (`remove_issuer_key`): logins signed with it break until the updater re-proposes it and it waits the issuer-key delay.
+4. **The passkey addresses could not be read** (who: the Tech Lead). `passkey_config_unavailable`: read `get_passkey_config` yourself (`governance:status`, or a view call) and check the addresses against the council's proposals while the watchdog can't. `read_failed` that persists: the RPC (`rpc_failing` follows). `malformed` or `missing`: an upgrade changed the view, so match `pending_upgrade` / `state_version` with a council proposal ([unexpected-owner-action](#unexpected-owner-action) if none) and update the watchdog for the new view.
+
+   ```sh
+   corepack pnpm --filter @hana-id/scripts run admin <env> governance:status
+   corepack pnpm --filter @hana-id/scripts run admin <env> owner:proposals
+   ```
+
+5. **A removed Google kid Google still publishes** (who: the Tech Lead). `issuer_keys` lost a kid without a queued removal (`remove_issuer_key`): logins signed with it break until the updater re-proposes it and it waits the issuer-key delay.
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run post-google-keys <env> --dry-run
    corepack pnpm --filter @hana-id/scripts run post-google-keys <env>
    ```
 
-5. **A DAO policy that is no longer 2 of 3** (who: the Tech Lead). `owner_policy` or `owner_code_hash` changed: `deploy-contract` now blocks on every run and `governance:status` reports it. Unless it was a planned member change, the council itself was reshaped: follow [unexpected-owner-action](#unexpected-owner-action).
+6. **A DAO policy that is no longer 2 of 3** (who: the Tech Lead). `owner_policy` or `owner_code_hash` changed: `deploy-contract` now blocks on every run and `governance:status` reports it. Unless it was a planned member change, the council itself was reshaped: follow [unexpected-owner-action](#unexpected-owner-action).
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run deploy-contract <env>

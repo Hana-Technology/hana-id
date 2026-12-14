@@ -112,13 +112,23 @@ describe('NearChain', () => {
     expect(calls.find((c) => c.params.method_name === 'get_passkey_config')?.params).toMatchObject({ finality: 'final' });
   });
 
-  it('reads a pre-v6 contract (no get_passkey_config) as no passkey addresses; fails the read on another shape', async () => {
+  it('reads a pre-v6 contract (no get_passkey_config) as no passkey addresses; isolates a bad, failing or missing view', async () => {
     stubRpc(contract({ email: true, v6: false }));
-    expect(await new NearChain(new Rpc([PRIMARY]), SIGNER).snapshot()).toMatchObject({ passkey: null, issuer: GOOGLE_ISSUER });
-    for (const bad of ['x', { origins: [['a']], pending_origins: [] }, { origins: [], pending_origins: [{ rp_id: 'a', origin: 'b', effective_at_ms: -1 }] }, { origins: [] }, { origins: [[1, 2]], pending_origins: [] }]) {
+    expect(await new NearChain(new Rpc([PRIMARY]), SIGNER).snapshot()).toMatchObject({ passkey: null, passkeyProblem: null, issuer: GOOGLE_ISSUER });
+    for (const bad of ['x', null, { origins: [['a']], pending_origins: [] }, { origins: [], pending_origins: [{ rp_id: 'a', origin: 'b', effective_at_ms: -1 }] }, { origins: [] }, { origins: [[1, 2]], pending_origins: [] }]) {
       vi.restoreAllMocks();
       stubRpc(contract({ email: true, over: { get_passkey_config: bad } }));
-      await expect(new NearChain(new Rpc([PRIMARY]), SIGNER).snapshot(), JSON.stringify(bad)).rejects.toThrow(/passkey config/u);
+      const s = await new NearChain(new Rpc([PRIMARY]), SIGNER).snapshot();
+      expect(s, JSON.stringify(bad)).toMatchObject({ passkey: null, passkeyProblem: 'malformed', issuer: GOOGLE_ISSUER, email: { issuer: EMAIL_ISSUER }, keyChanges: [{ kid: 'k2' }] });
+    }
+    vi.restoreAllMocks();
+    stubRpc(contract({ email: true, over: { get_passkey_config: new TypeError('down') } }));
+    expect(await new NearChain(new Rpc([PRIMARY]), SIGNER).snapshot()).toMatchObject({ passkey: null, passkeyProblem: 'read_failed', keyChanges: [{ kid: 'k2' }] });
+    // No view although the contract says layout 6 or more: missing, not "no addresses".
+    for (const [state_version, problem] of [[5, null], [6, 'missing'], [7, 'missing']] as const) {
+      vi.restoreAllMocks();
+      stubRpc(contract({ email: true, v6: false, over: { get_governance: { watchdogs: [], state_version } } }));
+      expect(await new NearChain(new Rpc([PRIMARY]), SIGNER).snapshot(), String(state_version)).toMatchObject({ passkey: null, passkeyProblem: problem });
     }
   });
 

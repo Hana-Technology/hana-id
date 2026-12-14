@@ -168,6 +168,8 @@ export class StubChain implements ChainReader {
   linkStatsProblem: 'malformed' | 'read_failed' | null = null;
   /** `get_passkey_config()` (contract v6); null: a contract without the view. */
   passkey: PasskeyConfigView | null = null;
+  /** As the reader reports a passkey view it can't judge (`passkey` then reads as null). */
+  passkeyProblem: 'malformed' | 'read_failed' | 'missing' | null = null;
   /** The email signer policy (null: not self-issued). */
   selfIssued: { signers: string[]; required: number; overlap_until_ms?: number | null } | null = null;
   failReads = false;
@@ -210,7 +212,8 @@ export class StubChain implements ChainReader {
       },
       linkStats: this.linkStatsProblem ? null : this.linkStats && clone(this.linkStats),
       linkStatsProblem: this.linkStatsProblem,
-      passkey: this.passkey && clone(this.passkey),
+      passkey: this.passkeyProblem ? null : this.passkey && clone(this.passkey),
+      passkeyProblem: this.passkeyProblem,
       config,
       governance: clone(this.governance),
       owner: { account_id: this.config.owner, ...clone(this.owner) },

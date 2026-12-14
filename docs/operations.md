@@ -3349,6 +3349,8 @@ approval page sends `hana:approve-confirms` and `hana:approve-answered`, which t
 "Approved" on the press, as before. A new page meeting an older vault is never told `hana:approve-confirms`, so it too
 says "Approved" on the press, as before (it says "Not approved" without waiting only when no vault is there at all).
 Both mixes are tested (`packages/core/test/protocol.test.ts`, `packages/web/test/auth/approve-page.test.ts`).
+D1064's `not_recorded` (a consent the vault couldn't save) needs no order either: a page from before it drops the
+message and stays on "Still checking" with Close now, never "Allowed"; an older vault never sends it.
 
 Don't:
 

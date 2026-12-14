@@ -51,7 +51,8 @@
   line; the test-app or real-money demo note; both red lines (above the amber one); the amber line; "Until" with the
   date and "about … from now"; "Requests a day"; per network its name with "(real money)" or "(test network)", the coin
   amounts each time and a day (EVM), the fee limit (Stellar), "No limit" for tokens; every "Can also send to" address,
-  whole; every program's name (checked, or named by the app with its short address and "Not checked by Journear"); a
+  whole, EVM typed-data verifiers that aren't programs included (security review of PR 388: they count as listed);
+  a Stellar network Journear doesn't know with its passphrase (same review); every program's name (checked, or named by the app with its short address and "Not checked by Journear"); a
   look-alike's red words; per program the number of actions and, in red, how many "can send to anyone"; the number of
   signature kinds and of tokens to hold; the note; both buttons and the guard's line.
 - **Not changed.** The Approve guard and its hint; the refusal; the header and the notes; what is decoded, signed,

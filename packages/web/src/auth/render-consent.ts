@@ -335,6 +335,25 @@ const noLimit = (d: Dom): HTMLElement => d.h('strong', { class: 'words no-limit'
 const addressList = (d: Dom, list: readonly string[]): Child[] => list.flatMap((a, i) => [i > 0 ? ', ' : '', mono(d, a)]);
 
 /**
+ * Every address an EVM chain's actions may send to besides you and its programs (core policy/match.ts `evmAllowed`):
+ * its `addresses`, then each typed-data verifier that isn't one of its programs or already there, once each. The
+ * verifiers count as listed for "only to you or the programs listed here", so they are shown whole in the main view,
+ * never only in the fold (security review of PR 388).
+ */
+function evmAlsoSendTo(ch: NonNullable<AutoApprovePolicyV1['evm']>['chains'][number]): string[] {
+  const seen = new Set(ch.contracts.map((c) => c.address.toLowerCase()));
+  const out: string[] = [];
+  for (const a of [...(ch.addresses ?? []), ...(ch.typedData ?? []).map((t) => t.verifyingContract)]) {
+    if (seen.has(a.toLowerCase())) continue;
+    seen.add(a.toLowerCase());
+    out.push(a);
+  }
+  return out;
+}
+
+const knownStellarNetwork = (p: string): boolean => p === STELLAR_MAINNET_PASSPHRASE || p === STELLAR_TESTNET_PASSPHRASE;
+
+/**
  * D1058: the shorter window's main view below the boxes, then the fold. Limits first (the end time can't be pushed
  * down by a long list of programs), then each network: its name, its limits, "No limit" for tokens, the extra
  * addresses whole, every program by name with its actions' count and rule; then the short note; then "More details"
@@ -352,9 +371,12 @@ function simpleRows(d: Dom, view: ConsentView): Child[] {
   if (policy.stellar) {
     const s = policy.stellar;
     const chains: ContractChain[] = s.networkPassphrases.map((p) => ({ kind: 'stellar', networkPassphrase: p }));
+    const unknown = s.networkPassphrases.filter((p) => !knownStellarNetwork(p));
     parts.push(
       d.h('h2', {}, s.networkPassphrases.map(stellarNetworkName).join('; ')),
       simpleFacts(d, [
+        // A network Journear doesn't know has only its passphrase to tell it apart: kept in view (review of PR 388).
+        unknown.length > 0 && row(d, unknown.length === 1 ? 'Network' : 'Networks', ...unknown.flatMap((p, i) => [i > 0 ? '; ' : '', mono(d, p)])),
         row(d, 'Most network fee each time', `${formatUnits(s.maxFeeStroops, 7)} XLM`),
         row(d, T.stellarTokens, noLimit(d)),
         s.changeTrustAssets && s.changeTrustAssets.length > 0 && row(d, 'May let your account hold', count(s.changeTrustAssets.length, 'token', 'tokens')),
@@ -365,13 +387,14 @@ function simpleRows(d: Dom, view: ConsentView): Child[] {
   }
   for (const ch of policy.evm?.chains ?? []) {
     const chains: ContractChain[] = [{ kind: 'evm', chainId: ch.chainId }];
+    const alsoTo = evmAlsoSendTo(ch);
     parts.push(
       evmChainName(d, ch.chainId),
       simpleFacts(d, [
         row(d, 'Most it can send each time', nativeAmountShort(ch.chainId, ch.maxValueWei)),
         row(d, 'Most it can send a day', nativeAmountShort(ch.chainId, ch.maxValueWeiPerDay)),
         row(d, T.tokens, noLimit(d)),
-        ch.addresses && ch.addresses.length > 0 && row(d, 'Can also send to', ...addressList(d, ch.addresses)),
+        alsoTo.length > 0 && row(d, 'Can also send to', ...addressList(d, alsoTo)),
       ]),
       d.h('ul', { class: 'contracts' }, ...ch.contracts.map((c) => d.h('li', {}, programLine(d, chains, c.address, c.name, appName), actionsLine(d, c.selectors)))),
       ch.typedData && ch.typedData.length > 0 ? d.h('p', { class: 'signatures-line' }, `Signatures it may approve: ${count(ch.typedData.length, 'kind', 'kinds')}`) : null,

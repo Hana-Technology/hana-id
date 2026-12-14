@@ -642,8 +642,8 @@ the short note; "More details" (closed at first, always); the buttons and the gu
 | "Most network fee each time" (EVM) | — | today's row |
 | "Most network fee each time" (Stellar) | unchanged | today's row |
 | (new) | "Tokens No limit" (Stellar: "XLM and tokens No limit"), plain bold | — |
-| "Can also send to" | unchanged, every address whole | today's row |
-| Stellar "Network(s) … : passphrase" | the heading names the networks: "Stellar (test network); Stellar (real money)" | today's rows |
+| "Can also send to" | every address whole, and (EVM) each typed-data verifier that isn't a program, once (they count as listed; security review of PR 388) | today's row |
+| Stellar "Network(s) … : passphrase" | the heading names the networks: "Stellar (test network); Stellar (real money)"; a network Journear doesn't know keeps its passphrase in a "Network" row (review of PR 388) | today's rows |
 | "May let your account hold `USDC:G…`" | "May let your account hold 1 token" | today's row |
 | A program Journear checked | "✓ {name}" | today's line with the short address and explorer link |
 | A program the app named | "{name} · named by {App} `0x3fC9…7FAD` · Not checked by Journear" | today's line with the link |

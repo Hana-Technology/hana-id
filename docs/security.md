@@ -6593,12 +6593,16 @@ Code: `packages/core/src/policy/` (validator, matcher, `policyId`, usage); the v
   shared-wallet line, the test-app or real-money demo note, both red lines (now before the amber line), the amber line,
   "Until" with the date and "about … from now", "Requests a day", each network's name with "(real money)" or "(test
   network)", the coin amounts each time and a day (EVM) or the fee limit (Stellar), every "Can also send to" address
-  whole (it widens "only to you or the programs listed here"), every program's name (a program the app named with its
+  whole (it widens "only to you or the programs listed here"; on EVM it also lists each typed-data verifier that isn't
+  one of the programs, because `match.ts` `evmAllowed` counts the verifiers as listed addresses: a listed
+  `approve(address,uint256)` may name one; the test holds that every address an action may send to is a program's line
+  or there, whole), a Stellar network Journear doesn't know with its passphrase (the heading alone can't tell two
+  unknown networks apart), every program's name (a program the app named with its
   short address and "Not checked by Journear"; a look-alike's red words), per program the number of actions and, in
   red, how many can send to anyone, the number of signature kinds and of tokens to hold, the note that approvals
   already given keep working, both buttons and the guard's line. What is folded: the app's own label (the app's
   wording, now not directly above "Allow"; the later "Auto-approving under {label} is on." names it), the actions'
-  technical names, raw amounts, passphrases, network numbers, the explorer links, D116's full note. A test also holds
+  technical names, raw amounts, known networks' passphrases, network numbers, the explorer links, D116's full note. A test also holds
   that the fold holds today's rows word for word and in order, so nothing is dropped. **"Tokens: No limit"** is said
   in view on every network because no policy rule caps a token amount: `match.ts` checks `value + max fee`, the fee
   and the count only, and the decoder registry is empty, so a listed `deposit(uint256)` or `approve(address,uint256)`

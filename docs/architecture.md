@@ -3270,7 +3270,10 @@ demo notes, the refusal, `buttons`, the guard and its hint). The view (`div.cons
 the red lines (word for word, now before the amber one); the amber line ("These won’t ask you again. Anything else
 still asks you."); "Limits" (Until, Requests a day, short forms); per network (Stellar first, then each EVM chain) its
 name, its limits (EVM: the coin each time and a day, without the raw number; Stellar: the fee), "Tokens" (Stellar
-"XLM and tokens") "No limit" in plain bold, every "Can also send to" address whole, then each program's line (a
+"XLM and tokens") "No limit" in plain bold, every "Can also send to" address whole (EVM: the extra addresses, then
+each typed-data verifier that isn't one of the chain's programs, once each, since `match.ts` counts the verifiers as
+listed addresses; `evmAlsoSendTo`), for a Stellar network Journear doesn't know its passphrase ("Network"), then each
+program's line (a
 checked one "✓ {name}"; one the app named "{name} · named by {App}", its short address and "· Not checked by
 Journear", or a look-alike's red words) with one actions line ("N actions: only to you or the programs listed here",
 "N actions: **K can send to anyone**", the decoder form "checked by Journear"), the number of signature kinds and of

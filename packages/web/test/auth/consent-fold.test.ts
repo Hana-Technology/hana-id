@@ -22,7 +22,7 @@ import { DETAILS_LABELS, RED_REASON_ID } from '../../src/auth/render-approval.ts
 import { SIMPLER_CONSENT_TEXT, UNKNOWN_NATIVE_COIN, collisionText, formatDuration, formatEndTime, renderConsent } from '../../src/auth/render-consent.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { jargonWords } from '../../../core/test/plain-words.ts';
-import { CONSENT_POLICIES, CONSENT_RED, IMPOSTOR, SODAX } from './consent-fold-fixtures.ts';
+import { CONSENT_POLICIES, CONSENT_RED, EXTRA, IMPOSTOR, PERMIT2, SODAX } from './consent-fold-fixtures.ts';
 import { GOLDEN_ENVS, GOLDEN_T0, consentMessage, goldenConsentWindows } from './consent-fold-golden.ts';
 import { FIXTURES, SPONSOR_ENV, SPONSOR_NOW_MS } from './reject-first-fixtures.ts';
 import { ENV, FakeWindow, PARTNER, type RemoteWindow, asWindow, remoteWindow, resetDom } from './helpers.ts';
@@ -94,14 +94,24 @@ function generated(seed: number): Record<string, unknown> {
         // fee ≤ each time ≤ a day (the validator's rules).
         const fee = big(1e14);
         const each = fee + big(1e15);
+        const contracts = Array.from({ length: 1 + Math.floor(r() * 4) }, (_, i) => ({ address: evmAddress(i), name: pick(NAMES), selectors: some(SIGNATURES, 1, 3).map((signature) => ({ selector: parseFunctionSignature(signature).selector, signature, ...evmRule(signature) })) }));
+        const addresses = r() < 0.4 ? Array.from({ length: 1 + Math.floor(r() * 2) }, () => `0x${hex(40)}`) : undefined;
+        // A verifier is sometimes one of the programs, or one of the extra addresses in other letter case (the validator
+        // normalises it; shown once).
+        const verifier = (): string => {
+          const x = r();
+          if (x < 0.2) return (contracts[0] as { address: string }).address;
+          if (x < 0.35 && addresses) return (addresses[0] as string).toUpperCase().replace(/^0X/u, '0x');
+          return `0x${hex(40)}`;
+        };
         return {
         chainId,
         maxValueWei: String(each),
         maxValueWeiPerDay: String(each + big(1e16)),
         maxFeeWei: String(fee),
-        contracts: Array.from({ length: 1 + Math.floor(r() * 4) }, (_, i) => ({ address: evmAddress(i), name: pick(NAMES), selectors: some(SIGNATURES, 1, 3).map((signature) => ({ selector: parseFunctionSignature(signature).selector, signature, ...evmRule(signature) })) })),
-        ...(r() < 0.4 ? { typedData: Array.from({ length: 1 + Math.floor(r() * 2) }, (_, i) => ({ verifyingContract: `0x${hex(40)}`, primaryType: ['PermitSingle', 'PermitBatch', 'Order'][i] as string })) } : {}),
-        ...(r() < 0.4 ? { addresses: Array.from({ length: 1 + Math.floor(r() * 2) }, () => `0x${hex(40)}`) } : {}),
+        contracts,
+        ...(r() < 0.4 ? { typedData: Array.from({ length: 1 + Math.floor(r() * 2) }, (_, i) => ({ verifyingContract: verifier(), primaryType: ['PermitSingle', 'PermitBatch', 'Order'][i] as string })) } : {}),
+        ...(addresses ? { addresses } : {}),
         };
       }),
     };
@@ -205,6 +215,13 @@ describe('nothing dropped: the fold is today’s rows word for word, in order, a
 });
 
 describe('never hidden: every item of the design’s list is in the main view, outside “More details”', () => {
+  it('the sample has typed-data verifiers of every kind: new addresses, programs, extra addresses; and unknown Stellar networks', () => {
+    const chains = POLICIES.flatMap(([, p]) => p.evm?.chains ?? []);
+    const kinds = new Set(chains.flatMap((ch) => (ch.typedData ?? []).map((t) => (ch.contracts.some((c) => c.address.toLowerCase() === t.verifyingContract.toLowerCase()) ? 'program' : (ch.addresses ?? []).some((a) => a.toLowerCase() === t.verifyingContract.toLowerCase()) ? 'extra' : 'new'))));
+    expect([...kinds].sort()).toEqual(['extra', 'new', 'program']);
+    expect(POLICIES.some(([, p]) => p.stellar?.networkPassphrases.includes(UNKNOWN_PASSPHRASE))).toBe(true);
+  });
+
   for (const [name, policy] of POLICIES) {
     it(name, () => {
       const el = render(policy);
@@ -238,8 +255,31 @@ describe('never hidden: every item of the design’s list is in the main view, o
       } else {
         expect(dds(main, 'XLM and tokens')).toEqual([]);
       }
-      const extras = [...(policy.stellar?.addresses ? [policy.stellar.addresses] : []), ...chains.filter((ch) => ch.addresses).map((ch) => ch.addresses as readonly string[])];
-      expect(dds(main, 'Can also send to').map((dd) => [...dd.querySelectorAll('code.mono')].map((c) => c.textContent))).toEqual(extras.map((a) => [...a]));
+      // "Can also send to": the extra addresses, then (EVM) each typed-data verifier that isn't a program or already
+      // there, once each (review of PR 388: the verifiers count as listed, so they are never only in the fold).
+      const evmExtras = (ch: (typeof chains)[number]): string[] => {
+        const out: string[] = [];
+        for (const a of [...(ch.addresses ?? []), ...(ch.typedData ?? []).map((t) => t.verifyingContract)]) {
+          if (ch.contracts.some((c) => c.address.toLowerCase() === a.toLowerCase()) || out.some((o) => o.toLowerCase() === a.toLowerCase())) continue;
+          out.push(a);
+        }
+        return out;
+      };
+      const extras = [...(policy.stellar?.addresses ? [[...policy.stellar.addresses]] : []), ...chains.map(evmExtras).filter((a) => a.length > 0)];
+      expect(dds(main, 'Can also send to').map((dd) => [...dd.querySelectorAll('code.mono')].map((c) => c.textContent))).toEqual(extras);
+      // Every address an action may send to (core policy/match.ts: you, the programs, the typed-data verifiers, the
+      // extra addresses) is in the main view: a program by its line (the whole address in its title), the rest whole.
+      const inView = new Set([...main.querySelectorAll('code.contract-address')].map((c) => (c.getAttribute('title') ?? '').toLowerCase()));
+      const whole = new Set(dds(main, 'Can also send to').flatMap((dd) => [...dd.querySelectorAll('code.mono')].map((c) => (c.textContent ?? '').toLowerCase())));
+      const verifiedInView = (address: string, cc: ContractChain[]) => verifiedContractOnAll(cc, address) !== undefined && [...main.querySelectorAll('strong.verified')].some((v) => text(v) === `✓ ${verifiedContractOnAll(cc, address)!.name}`);
+      const mayReach = [
+        ...(policy.stellar ? [...policy.stellar.contracts.map((c) => c.id), ...(policy.stellar.addresses ?? [])].map((a) => ({ a, cc: policy.stellar!.networkPassphrases.map((x) => ({ kind: 'stellar', networkPassphrase: x }) as ContractChain) })) : []),
+        ...chains.flatMap((ch) => [...ch.contracts.map((c) => c.address), ...(ch.typedData ?? []).map((t) => t.verifyingContract), ...(ch.addresses ?? [])].map((a) => ({ a, cc: [{ kind: 'evm', chainId: ch.chainId } as ContractChain] }))),
+      ];
+      for (const { a, cc } of mayReach) expect(inView.has(a.toLowerCase()) || whole.has(a.toLowerCase()) || verifiedInView(a, cc), `${name}: ${a}`).toBe(true);
+      // A network Journear doesn't know keeps its passphrase in view (review of PR 388); a known one's is in the fold.
+      const unknownNets = policy.stellar?.networkPassphrases.filter((x) => x !== Networks.PUBLIC && x !== Networks.TESTNET) ?? [];
+      expect([...dds(main, 'Network'), ...dds(main, 'Networks')].map((dd) => [...dd.querySelectorAll('code.mono')].map((c) => c.textContent))).toEqual(unknownNets.length > 0 ? [unknownNets] : []);
       // Every program: its name; the app's name for it with its short address and "Not checked by Journear", or the
       // look-alike's red words; its actions' count and, in red, how many can send to anyone.
       const programs = [
@@ -340,6 +380,20 @@ describe('never hidden: every item of the design’s list is in the main view, o
       '2 actions: only to you or the programs listed here',
       'You can stop this any time. Approvals E2E Partner already has still work until they run out.',
     ]);
+  });
+
+  it('a Stellar network Journear doesn’t know keeps its passphrase in view, under its heading (review of PR 388)', () => {
+    const base = validated(CONSENT_POLICIES.stellar as Record<string, unknown>);
+    const el = render({ ...base, stellar: { ...base.stellar!, networkPassphrases: [Networks.TESTNET, UNKNOWN_PASSPHRASE] } });
+    const lines = [...mainView(el).querySelectorAll('h2, dt, dd')].map(text);
+    const at = lines.indexOf('Stellar (test network); A Stellar network Journear doesn’t know');
+    expect(lines.slice(at, at + 3)).toEqual(['Stellar (test network); A Stellar network Journear doesn’t know', 'Network', UNKNOWN_PASSPHRASE]);
+    expect(text(mainView(el))).not.toContain(Networks.TESTNET);
+  });
+
+  it('the multi fixture: the typed-data verifier is shown whole in “Can also send to”, after the extra address (review of PR 388)', () => {
+    const el = render(validated(CONSENT_POLICIES.multi as Record<string, unknown>));
+    expect(dds(mainView(el), 'Can also send to').map((dd) => [...dd.querySelectorAll('code.mono')].map((c) => c.textContent))).toEqual([[EXTRA, PERMIT2]]);
   });
 
   it('two Stellar networks name both in the heading (T5); the passphrases only in the fold', () => {

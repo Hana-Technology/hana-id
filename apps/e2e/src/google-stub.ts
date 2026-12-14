@@ -17,7 +17,9 @@
 //   - a proof the vault asked for (build plan batch 8b: a link method's or a banner's), and token_first's interactive
 //     retry (D273): an ID token request with `login_hint` and no prompt: it answers for that account at once;
 //   - second_request's request for Google's verified email (batch 8b), and D264's "Try Google again":
-//     `response_type=token`, `scope=email`, `login_hint`, `prompt=none` (or no prompt): `#access_token=…`.
+//     `response_type=token`, `scope=email`, `login_hint`, `prompt=none` (or no prompt): `#access_token=…`, or the
+//     account's `silentAccessError` for the silent one (Google needs the user: the email scope not granted yet) and
+//     `access_denied` for the interactive one when the account has `accessCancelled` (Cancel on Google's email screen).
 // A request that would put the email in the ID token (`id_token` with the `email` scope) is refused. The JWKS endpoint
 // serves the signing key's public part; `tokeninfo` answers the callback's CORS POST as Google does (the spike's leg
 // E: the page's Origin echoed), unless `tokeninfoCors` is off (a Google that stopped answering browsers).
@@ -65,6 +67,16 @@ export interface StubAccount {
    * `access_denied`: the user pressed Cancel on Google's own page (D341, D994's regression test).
    */
   retryCancelled?: boolean;
+  /**
+   * second_request's silent access request (`scope=email`, `prompt=none`, D254) is answered with this error
+   * (`consent_required`, …): this app has not been granted the email scope yet, so Google needs the user (D264).
+   */
+  silentAccessError?: string;
+  /**
+   * The interactive access request for this account (second_request's after Hana's explainer, D264's "Try Google
+   * again": `scope=email`, the hint, no prompt) is answered with `access_denied`: the user cancelled Google's screen.
+   */
+  accessCancelled?: boolean;
 }
 
 export const DEFAULT_ACCOUNTS: readonly StubAccount[] = Object.freeze([
@@ -275,10 +287,12 @@ export class GoogleStub {
     if (r.kind === 'proof' || r.kind === 'access' || r.kind === 'id') {
       // A named account: Google answers without a chooser (the account is signed in in this browser).
       const account = this.accounts.find((a) => a.sub === r.loginHint);
-      const to = !account || (r.kind === 'proof' && account.retryCancelled)
+      const to = !account || (r.kind === 'proof' && account.retryCancelled) || (r.kind === 'access' && !r.silent && account.accessCancelled)
         ? fragment({ state: r.state, error: r.silent ? 'login_required' : 'access_denied' })
         : r.kind === 'access'
-          ? access(account)
+          ? r.silent && account.silentAccessError
+            ? fragment({ state: r.state, error: account.silentAccessError })
+            : access(account)
           : r.kind === 'id' && account.silentIdError
             ? fragment({ state: r.state, error: account.silentIdError })
             : fragment({ state: r.state, id_token: await this.idToken(r, account) });

@@ -20,8 +20,9 @@
      anything, again at the passkey's answer, and at the API (`409 removal_waiting`, nothing relayed).
   6. **The credential id** is named in `prove` only when the passkey opened this session (kept in memory with it);
      otherwise the sheet lists the site's passkeys and the vault's check decides.
-  7. **Awaiting the Tech Lead's answer.** As built: after a refusal the window shows, the page is answered once the
-     window has gone (its handle reads closed; a handle Google's page cut off counts as gone at once), at most
+  7. **Decided by the Tech Lead, 2026-12-14: keep it.** After a failure the window stays open showing why, and the
+     app's call settles when the person closes it (at most 5 minutes); documented for partners in `integration.md`;
+     no SDK change. As built: after a refusal the window shows, the page is answered once the window has gone (its handle reads closed; a handle Google's page cut off counts as gone at once), at most
      `AFTERWORD_MS`, and at once on a sign-out or a replacing sign-in; the call no longer counts as running meanwhile.
      The SDK closes the window when the call rejects (its rule for every refusal), which would otherwise hide the
      approved failure screens.

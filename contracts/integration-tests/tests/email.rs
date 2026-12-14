@@ -584,6 +584,13 @@ async fn gas_with_4096_bit_keys() -> Result<()> {
 async fn links_over_a_threshold_succeed_and_are_recorded() -> Result<()> {
     let w = email_world().await?;
     let env = &w.env;
+    // The counter counts in fixed hours (`LINK_WINDOW_MS`, on the hour, in sandbox time, which follows the real clock):
+    // the links start at least 10 minutes before an hour ends, so all three are counted in one hour (across an hour's
+    // end the counts split, and the scope was flagged again in the new hour).
+    let start = env.now_ms().await?;
+    if start % 3_600_000 > 3_000_000 {
+        env.advance_to(start - start % 3_600_000 + 3_600_000 + 1_000).await?;
+    }
     // Lowering applies at once; a raise is scheduled.
     let outcome = env.admin.call(w.signer(), "set_link_thresholds").args_json(json!({"per_scope_per_hour": 1, "total_per_hour": 500})).gas(GAS).transact().await?;
     report_gas("set_link_thresholds (a lowering)", &outcome, GAS);

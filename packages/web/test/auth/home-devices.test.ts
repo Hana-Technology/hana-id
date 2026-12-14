@@ -754,7 +754,10 @@ describe('D897 after review: fresh, quiet, true and focus', () => {
     const h = await start();
     h.nowMs = T0;
     h.mountApp('s1');
-    h.answer = answerWith({ devices: [device(1, { consent: consent(9) })], consents: [{ consentId: ID(8), appId: 'app_sodax1', partnerOrigin: 'https://sodax.example', label: 'Tab rule', grantedAtMs: T0 - 1000, expiresAtMs: T0 + 600_000 }] });
+    // Signed in until two days on, so a local midnight comes before its end in every time zone (at T0 + 11 hours it
+    // came after it on a device at UTC or west of it, and the card was gone before "today" could become "yesterday").
+    const d1 = device(1, { consent: consent(9), expiresAtMs: T0 + 2 * 86_400_000 });
+    h.answer = answerWith({ devices: [d1], consents: [{ consentId: ID(8), appId: 'app_sodax1', partnerOrigin: 'https://sodax.example', label: 'Tab rule', grantedAtMs: T0 - 1000, expiresAtMs: T0 + 600_000 }] });
     h.devices.openApp();
     await h.idle();
     h.click('home-app-devices-show');
@@ -772,7 +775,7 @@ describe('D897 after review: fresh, quiet, true and focus', () => {
     expect(document.querySelector('#home-app-devices .home-device')?.textContent).toContain('Auto-approve is off');
     expect(document.getElementById('home-app-devices-summary')?.textContent).toBe('Signed in to this wallet in 1 place. It asks you before signing.');
     // Past its idle moment: the sentence says what may have happened.
-    h.advance(device(1).idleUntilMs - h.nowMs! + 1000);
+    h.advance(d1.idleUntilMs - h.nowMs! + 1000);
     expect(document.querySelector('#home-app-devices .home-device-facts')?.textContent).toContain('If it wasn’t used, it signed out by itself');
     // At midnight "today" becomes "yesterday".
     const before = document.querySelector('#home-app-devices .home-device-facts time')?.textContent ?? '';
@@ -781,7 +784,7 @@ describe('D897 after review: fresh, quiet, true and focus', () => {
     expect(before.startsWith('today') || before.startsWith('yesterday') || before.startsWith('on ')).toBe(true);
     if (before.startsWith('today')) expect(after.startsWith('yesterday')).toBe(true);
     // Seen again (another tab, a phone unlocked): drawn again; still nothing read.
-    h.nowMs = device(1).expiresAtMs + 1;
+    h.nowMs = d1.expiresAtMs + 1;
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
     document.dispatchEvent(new Event('visibilitychange'));
     expect(document.querySelectorAll('#home-app-devices .home-device')).toHaveLength(0);

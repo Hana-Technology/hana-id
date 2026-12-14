@@ -64,7 +64,7 @@
 // Firefox on base + 60 and WebKit on base + 120, each built into apps/e2e/.build/base-<base>/. A run uses base … base
 // + 50, or base … base + 170 in --full: every one of those ports is checked before anything runs. With
 // HANA_E2E_PORT_BASE unset and a port of the checkout's base taken (another app: Discord's 6463), verify moves to the
-// next base whose ports are all free, 200 apart in --full and 100 otherwise, and says which (2026-12-14, D1050); a set
+// next base whose ports are all free, 200 apart in --full and 100 otherwise, and says which (2026-12-14, D1051); a set
 // HANA_E2E_PORT_BASE is never moved: on taken ports that run stops at once. Runs side by side: bases 200 apart when any
 // of them is --full, 100 otherwise.
 //
@@ -708,7 +708,7 @@ export const portBaseSet = (value) => value !== undefined && value.trim() !== ''
 
 /**
  * The other bases a run tries, in order, when HANA_E2E_PORT_BASE is unset and a port of `start` (the checkout's base)
- * is taken (2026-12-14, D1050): `spacing` apart (PORT_BASE_SPACING: 200 when the run is --full, 100 otherwise, so a
+ * is taken (2026-12-14, D1051): `spacing` apart (PORT_BASE_SPACING: 200 when the run is --full, 100 otherwise, so a
  * moved run keeps the rule for runs side by side), upwards from `start`, then from DEFAULT_PORT_BASE up to `start`; each
  * at least `spacing` from `start`, below the ephemeral range, and with no stack on a port browsers refuse
  * (browserLanes); at most `tries`.
@@ -734,7 +734,7 @@ export function nextPortBases(start, browsers, { spacing, tries = AUTO_PORT_BASE
 }
 
 /**
- * The run's port base, once its browsers are known (plan's stacks), before anything runs (2026-12-14, D1050):
+ * The run's port base, once its browsers are known (plan's stacks), before anything runs (2026-12-14, D1051):
  *
  * - HANA_E2E_PORT_BASE set: that base, never moved (`execute` refuses it on taken ports, as before);
  * - unset: the checkout's base when every port of its stacks is free; else the first of nextPortBases whose are, with
@@ -2007,7 +2007,7 @@ async function main() {
     console.error(`verify: ${e.message}`);
     process.exit(2);
   }
-  // HANA_E2E_PORT_BASE unset and a port of this checkout's base taken: the next free base (D1050). Not for --plan,
+  // HANA_E2E_PORT_BASE unset and a port of this checkout's base taken: the next free base (D1051). Not for --plan,
   // which reads nothing.
   let portNote = null;
   const planned = p.steps.filter((s) => s.stack && !s.skip).map((s) => s.stack);

@@ -1,4 +1,4 @@
-// D1050: `deployConfirmations`, how many confirmations `pnpm deploy:all <env>` asks for: `one` (the database changes
+// D1051: `deployConfirmations`, how many confirmations `pnpm deploy:all <env>` asks for: `one` (the database changes
 // and the Worker deploy together) or `two` (each on its own, D989's). Optional: absent, `one` on testnet and `two` on
 // any other network; `one` is refused off testnet.
 import { readFileSync } from 'node:fs';
@@ -11,7 +11,7 @@ const messages = (m: unknown): string[] => {
   return r.success ? [] : r.error.issues.map((i) => i.message);
 };
 
-describe('deployConfirmations (D1050)', () => {
+describe('deployConfirmations (D1051)', () => {
   it('is optional; one or two, nothing else', () => {
     expect(manifestSchema.parse(sandbox()).deployConfirmations).toBeUndefined();
     for (const v of ['one', 'two']) expect(messages({ ...sandbox(), deployConfirmations: v })).toEqual([]);
@@ -30,7 +30,7 @@ describe('deployConfirmations (D1050)', () => {
     expect(deployConfirmationsProblem({ network: 'testnet', deployConfirmations: 'one' })).toBeNull();
     expect(deployConfirmationsProblem({ network: 'mainnet', deployConfirmations: 'two' })).toBeNull();
     expect(deployConfirmationsProblem({ network: 'mainnet' })).toBeNull();
-    expect(deployConfirmationsProblem({ network: 'mainnet', deployConfirmations: 'one' })).toMatch(/testnet envs only \(D1050\)/u);
+    expect(deployConfirmationsProblem({ network: 'mainnet', deployConfirmations: 'one' })).toMatch(/testnet envs only \(D1051\)/u);
     // Today the schema takes no network but testnet, so such a manifest is refused before this rule is reached.
     expect(messages({ ...sandbox(), network: 'mainnet', deployConfirmations: 'one' }).length).toBeGreaterThan(0);
   });

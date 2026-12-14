@@ -1,4 +1,4 @@
-// deploy:all (D1050): the whole deploy of a testnet env with one confirmation bound to the plan it showed. The command
+// deploy:all (D1051): the whole deploy of a testnet env with one confirmation bound to the plan it showed. The command
 // runners, git, the verify record, the prepare record, contract:verify's noted pass and the question are stand-ins: no
 // test runs wrangler, pnpm, Neon, git push or anything on the network. What is checked: without a terminal the first run
 // prints the summary and a code and changes nothing; only that code goes ahead, and a wrong, old, other-env or
@@ -135,7 +135,7 @@ function fakeGit(g: GitState): GitRun {
     if (k.startsWith('tag --points-at')) return ok('');
     if (k.startsWith('tag --list')) return ok(k.includes('2026-12-14') ? '' : 'sandbox-dev-2026-12-11\nsandbox-dev-2026-12-10b');
     if (k.startsWith('diff ')) return ok(g.diff ?? '');
-    if (k.startsWith('log ')) return ok('Merge pull request #380 from Hana-Technology/feat/deploy-all\x1fpnpm deploy:all (D1050)\n\x1e');
+    if (k.startsWith('log ')) return ok('Merge pull request #380 from Hana-Technology/feat/deploy-all\x1fpnpm deploy:all (D1051)\n\x1e');
     if (k === `rev-parse --verify ${head}:contracts/hana-signer`) return ok(SOURCE);
     throw new Error(`unexpected git ${k}`);
   };

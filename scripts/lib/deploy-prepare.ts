@@ -126,13 +126,13 @@ export interface MigrateDeps extends CommonDeps {
   /** True once the person pressed Ctrl-C. */
   interrupted?: () => boolean;
   /**
-   * Set by deploy:all (D1050): the hash (recordHash) of the record the person confirmed there. A record that isn't that
+   * Set by deploy:all (D1051): the hash (recordHash) of the record the person confirmed there. A record that isn't that
    * one (deploy:prepare ran again meanwhile) is refused before anything is read; and the last line names no next command.
    */
   confirmedRecord?: string;
 }
 
-/** A record's hash as deploy:all binds its confirmation to it (D1050): SHA-256 of its JSON as read. */
+/** A record's hash as deploy:all binds its confirmation to it (D1051): SHA-256 of its JSON as read. */
 export const recordHash = (v: unknown): string => createHash('sha256').update(JSON.stringify(v) ?? 'undefined').digest('hex');
 
 // ---- commands ----
@@ -319,7 +319,7 @@ export async function deployPrepare(argv: readonly string[], deps: PrepareDeps =
   return o.code;
 }
 
-/** What prepare found, for deploy:prepare to print and for deploy:all (D1050) to build its one summary on. */
+/** What prepare found, for deploy:prepare to print and for deploy:all (D1051) to build its one summary on. */
 export interface PrepareOutcome {
   /** 0: every read worked and the record is written. */
   code: number;
@@ -526,7 +526,7 @@ export async function deployMigrate(argv: readonly string[], deps: MigrateDeps =
   const expected = databasesOf(pre.manifest);
   const problem = recordProblem(raw, { env, head: pre.head, now: now(), expected, secretsEnvDir: dir });
   if (problem) return refuse([`${problem} (${rel(file)})`], `${nothing} Run deploy:prepare first (it reads only), then this again:\n  corepack pnpm deploy:prepare ${env}\n  corepack pnpm deploy:migrate ${env}`);
-  // deploy:all (D1050): only the record its confirmation was bound to.
+  // deploy:all (D1051): only the record its confirmation was bound to.
   if (deps.confirmedRecord !== undefined && recordHash(raw) !== deps.confirmedRecord) return refuse([`the record (${rel(file)}) is not the one confirmed in deploy:all: deploy:prepare ran again meanwhile?`], `${nothing} Run deploy:all again for a new summary and code.`);
   const recorded = raw as PrepareRecord;
   // The commands come from the manifest; the record gives only what is waiting.

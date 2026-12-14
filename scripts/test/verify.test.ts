@@ -767,7 +767,7 @@ describe("the Playwright stacks' ports (D942)", () => {
   });
 
   // HANA_E2E_PORT_BASE unset and a port of the checkout's base taken by another app (Discord's 6463, 2026-12-14): the
-  // run moves to the next free base by itself (D1050); a set base is never moved.
+  // run moves to the next free base by itself (D1051); a set base is never moved.
   const takenBy = (ports: number[]) => {
     const seen: number[] = [];
     const check = async (lanes: Stack[]) => {

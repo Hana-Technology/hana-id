@@ -357,15 +357,15 @@ export function partnerLabelsProblem(m: { network: string; partnerLabels?: { ena
 }
 
 /**
- * How many confirmations `deploy:all` asks for (D1050): the manifest's `deployConfirmations`, else `one` on testnet and
+ * How many confirmations `deploy:all` asks for (D1051): the manifest's `deployConfirmations`, else `one` on testnet and
  * `two` on any other network (a production env keeps one confirmation before the database changes and one before the
  * Workers, D989).
  */
 export const deployConfirmationsOf = (m: { network: string; deployConfirmations?: 'one' | 'two' | undefined }): 'one' | 'two' => m.deployConfirmations ?? (m.network === 'testnet' ? 'one' : 'two');
 
-/** `deployConfirmations: "one"` off testnet (D1050): refused, a production env confirms each kind of change on its own. */
+/** `deployConfirmations: "one"` off testnet (D1051): refused, a production env confirms each kind of change on its own. */
 export function deployConfirmationsProblem(m: { network: string; deployConfirmations?: 'one' | 'two' | undefined }): string | null {
-  return m.deployConfirmations === 'one' && m.network !== 'testnet' ? 'deployConfirmations "one" is for testnet envs only (D1050): elsewhere deploy:all confirms the database changes and the Workers separately' : null;
+  return m.deployConfirmations === 'one' && m.network !== 'testnet' ? 'deployConfirmations "one" is for testnet envs only (D1051): elsewhere deploy:all confirms the database changes and the Workers separately' : null;
 }
 
 /** D1008: longer sessions on is for testnet only until a go-live decision (the same rule as partner labels'). */
@@ -734,7 +734,7 @@ export const manifestSchema = z
      */
     allowSignerFullAccessKey: z.boolean().optional(),
     /**
-     * How many confirmations `pnpm deploy:all <env>` asks for (D1050): `one` covers the database changes and the Worker
+     * How many confirmations `pnpm deploy:all <env>` asks for (D1051): `one` covers the database changes and the Worker
      * deploy together; `two` asks once before the database changes and again before the Workers (D989's two). Absent:
      * `one` on testnet, `two` on any other network (deployConfirmationsOf). `one` is refused on any network but testnet.
      */

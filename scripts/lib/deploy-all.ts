@@ -1,4 +1,4 @@
-// deploy:all (D1050): the whole deploy of a testnet env as one command a person runs, with one confirmation bound to the
+// deploy:all (D1051): the whole deploy of a testnet env as one command a person runs, with one confirmation bound to the
 // plan it showed. The Tech Lead's part of a release was about eight hand-run commands (install, deploy:prepare,
 // deploy:migrate refused without a terminal and run again with --yes, deploy:env, the tag and its push); now:
 //

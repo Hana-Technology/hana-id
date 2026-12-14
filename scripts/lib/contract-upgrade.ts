@@ -108,7 +108,7 @@ export interface UpgradeRecord {
 }
 
 /**
- * A contract:verify pass, noted for `deploy:all` (D1050): which build passed on the env, and the contract's source it
+ * A contract:verify pass, noted for `deploy:all` (D1051): which build passed on the env, and the contract's source it
  * was built from (the git tree of contracts/hana-signer at the record's commit), so a later commit with the same source
  * counts as verified. `.secrets/<env>/contract-verified.json`, 0600, no secret.
  */
@@ -137,7 +137,7 @@ export function contractSourceOf(git: GitRun, rev: string): string | null {
 
 export const verifiedFile = (env: string, secretsRoot?: string): string => join(secretsDir(env, secretsRoot), VERIFIED_RECORD_FILE);
 
-/** Whether a noted pass is for this env and this source (deploy:all, D1050): null when it is, else why not. */
+/** Whether a noted pass is for this env and this source (deploy:all, D1051): null when it is, else why not. */
 export function verifiedProblem(v: unknown, o: { env: string; source: string }): string | null {
   if (v === undefined || v === null) return 'no contract:verify pass is noted for this env';
   const r = v as Partial<VerifiedRecord>;
@@ -166,7 +166,7 @@ export interface UpgradeDeps {
   home?: string;
   writeRecord?: (file: string, value: UpgradeRecord) => void;
   readRecord?: (file: string) => unknown;
-  /** Writes contract:verify's noted pass (D1050; default writeSecretJson, 0600). */
+  /** Writes contract:verify's noted pass (D1051; default writeSecretJson, 0600). */
   writeVerified?: (file: string, value: VerifiedRecord) => void;
   ask?: (question: string) => Promise<string>;
   /** Whether there is a terminal to ask on (stdin is a TTY). */
@@ -1047,7 +1047,7 @@ export async function contractVerify(argv: readonly string[], deps: UpgradeDeps 
     return 1;
   }
   log(`\nOK: ${m.signer} runs the build contract:prepare made, at layout version ${record.stateVersionAfter}, with nothing pending and the migration flag as before.`);
-  // Noted for deploy:all (D1050): a deploy whose contract changed since the last tag goes ahead once this passed for
+  // Noted for deploy:all (D1051): a deploy whose contract changed since the last tag goes ahead once this passed for
   // the same contract source.
   const source = contractSourceOf(deps.git ?? gitIn(repoRoot), record.commit);
   const vfile = verifiedFile(env, deps.secretsRoot);

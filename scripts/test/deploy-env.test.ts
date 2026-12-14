@@ -974,7 +974,7 @@ describe('deploy:env: --from, --only, --dry-run, the question, --skip-verify-che
     expect(alone.out).toContain('verify:   failed in an earlier run, then one run passed every step: unit tests: apps/api/test/r.test.ts > races');
   });
 
-  it('deployTagRe: <env>-YYYY-MM-DD, or the day\'s next deploy <env>-YYYY-MM-DDb … z (D1050)', () => {
+  it('deployTagRe: <env>-YYYY-MM-DD, or the day\'s next deploy <env>-YYYY-MM-DDb … z (D1051)', () => {
     const re = deployTagRe(ENV);
     expect(['sandbox-dev-2026-12-03', 'sandbox-dev-2027-01-31', 'sandbox-dev-2026-12-09b', 'sandbox-dev-2026-12-09z'].every((t) => re.test(t))).toBe(true);
     expect(['sandbox-dev-2026-12-3', 'sandbox-dev-2026-00-01', 'sandbox-dev-2026-12-32', 'xsandbox-dev-2026-12-03', 'sandbox-dev-2026-12-03-b', 'sandbox-dev-2026-12-03a', 'sandbox-dev-2026-12-03bb', 'sandbox-dev-2026-12-03B'].some((t) => re.test(t))).toBe(false);
@@ -1081,7 +1081,7 @@ describe('deploy:env: the real runner (on node -e only)', () => {
   });
 });
 
-describe('deploy:env: the deploy tag, made and pushed after a pass (D1050; printed only before, D989)', () => {
+describe('deploy:env: the deploy tag, made and pushed after a pass (D1051; printed only before, D989)', () => {
   const today = localDay(T0);
   /** `git log` since the last tag, as GitHub's merges write it. */
   const LOG = [

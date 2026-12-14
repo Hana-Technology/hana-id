@@ -186,7 +186,7 @@ Every name comes from `envs/<env>.json` (schema: `packages/env/src/schema.ts`; n
 | `watchdogs` | watchdog accounts (≤ 3) the contract lets cancel, confirm and pause | default none; `add_watchdog` is skipped until the account exists |
 | `issuerKeyDelayMs`, `governanceDelayMs` | `new` delays (D80; also the delays the done v1 → v2 migration started with) | sandbox-dev: 120 000 and 60 000; mainnet 2 h (provisional) and 72 h. Outside dev envs `deploy-contract` (and `--creation-plan`) refuses an issuer-key delay below the security bound 3·(W + T) = 18 min and a governance delay below 24 h (mainnet: 72 h); `@hana-id/env` `governanceDelayProblems`. sandbox-dev's 2 min deliberately violates the bound for fast drills (D80): its plans carry a warning, never copy its delays to another env |
 | `allowSignerFullAccessKey` | the signer may keep a full-access key (D86) | only `local*` / `sandbox*` testnet envs; sandbox-dev only among committed manifests |
-| `deployConfirmations` (optional) | how many confirmations `deploy:all` asks for (D1050): `one` (the database changes and the Workers together) or `two` (one before each) | absent: `one` on testnet, `two` on any other network; `one` is refused off testnet. sandbox-dev doesn't set it (one) |
+| `deployConfirmations` (optional) | how many confirmations `deploy:all` asks for (D1051): `one` (the database changes and the Workers together) or `two` (one before each) | absent: `one` on testnet, `two` on any other network; `one` is refused off testnet. sandbox-dev doesn't set it (one) |
 | `mpc` | the NEAR MPC contract (exists already; not ours) | — |
 | `ckdDomainId`, `ckdNetworkKey` | CKD domain and the pinned MPC public key | pin with `fetch-ckd-key` |
 | `ckdNetworkKeySource` | where the pin was read: `{blockHeight, blockHash, rpcs}`, the final block and the hosts of the ≥ 3 independent providers that agreed (D100) | written by `fetch-ckd-key`; hosts only, never a URL |
@@ -842,9 +842,9 @@ from a newer checkout fails the `pages` group's two integrity reads (D1012): che
 
 Not stamped: the hosted demo (`apps/demo`, not an env Worker).
 
-### Simpler deploy: one command (`deploy:all`, D1050), or prepare, migrate, deploy (`deploy:prepare`, `deploy:migrate`, D989)
+### Simpler deploy: one command (`deploy:all`, D1051), or prepare, migrate, deploy (`deploy:prepare`, `deploy:migrate`, D989)
 
-**The default way to deploy a testnet env** since 2026-12-14 is one command, `deploy:all` (D1050), from the checkout
+**The default way to deploy a testnet env** since 2026-12-14 is one command, `deploy:all` (D1051), from the checkout
 being deployed (the one that holds the env's generated configs, as for `deploy:env`), after `git pull --ff-only` and
 `corepack pnpm verify --full`:
 
@@ -1019,7 +1019,7 @@ migrations by hand (the fallback below), the watchdog's logged in to its own acc
 will overwrite) are not run by these commands: where its section lists them, run them by hand around `deploy:migrate`
 as the section says.
 
-**After `deploy:env` passes** (its check of every piece included) it makes the deploy tag and pushes it (D1050; before,
+**After `deploy:env` passes** (its check of every piece included) it makes the deploy tag and pushes it (D1051; before,
 it printed the commands): `git tag -a <env>-<yyyy-mm-dd> <commit>`, or the day's next free `…b`, `…c` (an existing tag
 is never moved), with a message drafted from git: the pull requests merged since the env's last deploy tag and their
 titles, and the D numbers they name; then `git push origin refs/tags/<tag>:refs/tags/<tag>`, never `--force`, never
@@ -1091,7 +1091,7 @@ the same way.
 | before the pages (a read; also with `--only pages` or `--from pages`, skipped when the pages aren't deployed) | `OPTIONS {apiUrl}/v1/login-relay` from the vault's origin, as a browser asks before a sign-in (D984) | the live API answers anything but 204 with `x-hana-relay-id` in `access-control-allow-headers` (an API from before D984 answers 404), after three tries over about 30 s for a network error or a 404: the pages of this checkout would break every sign-in against it, so they aren't deployed; with the API deployed in this run, wait a minute and resume with `--from pages`, otherwise deploy the API from this checkout first (`--only api,pages`) |
 | deploy (on the terminal) | files, api (`run deploy`), pages (`run deploy:pages`: vault, then sign-in), email-issuer, console, console-auth, admin, demo (`HANA_DEMO_ENV=<env>`), stamps (`HANA_STAMPS_ENV=<env>`, the manifest's key), watchdog | HEAD or the tree changed since the plan (checked before it starts); it exits non-zero (the wrapper's `Deploy refused` exits 1); or, on macOS, its log shows `Deploy refused` or `Aborting deploy`, or lacks wrangler's `Current Version ID:` (twice for pages) |
 | checks | `deploy-check <env> --d1`, `--only watchdog --d1`, `--only near-reviewed` | one fails or prints a `FAIL:` line |
-| tag (after `check` passed) | `git tag -a <env>-<yyyy-mm-dd>[b…] <commit> -m <drafted>`, then `git push origin refs/tags/<tag>:refs/tags/<tag>` (never `--force`; "Simpler deploy", D1050) | never: a failure is said with the command to run by hand, and the deploy passes |
+| tag (after `check` passed) | `git tag -a <env>-<yyyy-mm-dd>[b…] <commit> -m <drafted>`, then `git push origin refs/tags/<tag>:refs/tags/<tag>` (never `--force`; "Simpler deploy", D1051) | never: a failure is said with the command to run by hand, and the deploy passes |
 
 A step the manifest has no piece for is skipped and says why (the demo sites run on `sandbox*` envs only). Each
 command's output is shown as it runs and kept, one log per step, in a folder in the system temp directory
@@ -1506,7 +1506,7 @@ as before; `true` means links are refused until the council's `accept_unrecorded
 shows paused, any open council proposal left, and the relay keys still to replace. Exit 0 only when every check
 passes. A pass is noted in `.secrets/<env>/contract-verified.json` (0600, no secret: the env, the build's commit, the
 git tree of `contracts/hana-signer` there, the code hash, the time) for `deploy:all`, which goes ahead after a contract
-change only with a pass for this checkout's contract source, or with `--contract-after` (D1050).
+change only with a pass for this checkout's contract source, or with `--contract-after` (D1051).
 
 **What each signing step refuses, sending nothing** (each refusal says why and what to do; tests in
 `scripts/test/contract-upgrade.test.ts`):
@@ -11480,7 +11480,7 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
     moves to the next base whose ports are all free, 200 apart in `--full` and 100 otherwise, upwards and then from
     4410, never one whose stacks land on a port browsers refuse or in the ephemeral range (49152 and up), at most 20
     tried; the header says so (`ports:    this checkout's base 6430 has ports taken (…); this run uses base 6730, …`),
-    and none free stops the run with nothing run (D1050). A set `HANA_E2E_PORT_BASE` is never moved: on taken ports
+    and none free stops the run with nothing run (D1051). A set `HANA_E2E_PORT_BASE` is never moved: on taken ports
     that run stops at once, as before. A moved base builds into a new `apps/e2e/.build/base-<base>/` (a cold build);
     the ports are checked again just before the run starts. verify's Playwright steps set
     `HANA_E2E_NO_REUSE=1`, so a server that takes a stack's port after the check fails the run when that stack starts

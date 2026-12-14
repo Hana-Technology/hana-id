@@ -69,7 +69,7 @@ interface GitState {
   /** git can't read the contract's source at the record's commit. */
   noSource?: boolean;
 }
-/** The git tree of contracts/hana-signer at HEAD (contract:verify notes it, D1050). */
+/** The git tree of contracts/hana-signer at HEAD (contract:verify notes it, D1051). */
 const SOURCE = '9e1b2c3d4e5f60718293a4b5c6d7e8f901234567';
 
 let gitState: GitState;
@@ -264,7 +264,7 @@ describe('the full path: prepare, propose, two approvals by two members, execute
     expect(v.out).toMatch(/Migration flag: +PASS {2}unrecorded_wallets false, as before/u);
     expect(v.out).toContain('3 relay keys of hana-id-relayer-dev1.testnet must be replaced after the upgrade');
     expect(v.sent).toEqual([]);
-    // The pass is noted for deploy:all (D1050): this env, the build, and the contract source it was made from.
+    // The pass is noted for deploy:all (D1051): this env, the build, and the contract source it was made from.
     const noted = JSON.parse(readFileSync(verifiedFile(ENV, roots.secretsRoot), 'utf8')) as VerifiedRecord;
     expect(noted).toEqual({ format: 'hana-id/contract-verified/v1', env: ENV, commit: HEAD, source: SOURCE, codeHash: hash, stateVersion: 5, verifiedAt: new Date(chain.now).toISOString() });
     expect(statSync(verifiedFile(ENV, roots.secretsRoot)).mode & 0o777).toBe(0o600);

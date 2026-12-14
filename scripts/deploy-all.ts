@@ -1,6 +1,6 @@
 // deploy-all.ts <env> [--confirm <code>] [--contract-after]
 //
-// `corepack pnpm deploy:all <env>` (D1050): install, deploy:prepare's reads, one summary, one confirmation bound to
+// `corepack pnpm deploy:all <env>` (D1051): install, deploy:prepare's reads, one summary, one confirmation bound to
 // that plan (a code, or the env name typed in a terminal), then deploy:migrate, deploy:env and the deploy tag. Without
 // a terminal the first run prints the code and changes nothing. See lib/deploy-all.ts and docs/operations.md
 // "Simpler deploy".

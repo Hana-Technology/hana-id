@@ -4,10 +4,18 @@
 // over the $9.99 cap is refused before any popup, with the launcher saying why; an app without the switch is refused
 // as D39 says. The export window's guarded reveal hides the key again after 60 s.
 //
+// Prices (D436): the stack's CoinGecko answers live prices (src/server/google-backend.ts `coingeckoAnswer`, equal to the
+// fixed table to the cent), so these run on any date. Two tests pin their clock (fixtures.ts `pinClock`), which takes
+// CoinGecko down for them: the fixed table still values a request before its end date (core mainnet-demo.ts
+// `validUntilMs`), and after it every request is refused as stale.
+//
 // With HANA_SHOTS_DIR set (Chromium only) it also saves the screens for review; a shown key is masked in them.
 import { addressOfExport } from '@hana-id/core';
+import { MAINNET_DEMO, type MainnetDemoPriceBook, fixedMainnetDemoPrices } from '@hana-id/core/mainnet-demo';
 import type { BrowserContext, Locator, Page } from '@playwright/test';
-import { approve, chooseAccount, clickLauncher, errorOf, expect, guardedClick, launcher, login, newApp, okValue, openPartner, runAction, test } from './fixtures.ts';
+import { e2eNow } from '../src/clock-offset.ts';
+import { API_URL } from '../src/stack.ts';
+import { approve, chooseAccount, clickLauncher, errorOf, expect, guardedClick, launcher, login, newApp, okValue, openPartner, pinClock, runAction, test } from './fixtures.ts';
 
 // Never retried (D985): timing-dependent security checks (the Approve guard, the double-click, the reused popup), where
 // a pass on a second try is a regression, not flakiness. `pnpm verify` gives every other spec one retry.
@@ -28,11 +36,29 @@ async function routeHorizon(context: BrowserContext, xlm: string): Promise<void>
   await context.route('https://mainnet.base.org/**', (route) => route.fulfill({ status: 500, body: 'not in this test' }));
 }
 
+/** Every price book the API's GET /v1/app answered this context with (the vault's reads), in order. */
+function priceBooks(context: BrowserContext): MainnetDemoPriceBook[] {
+  const books: MainnetDemoPriceBook[] = [];
+  context.on('response', (r) => {
+    if (r.request().method() !== 'GET' || !r.url().startsWith(`${API_URL}/v1/app`) || r.status() !== 200) return;
+    void r
+      .json()
+      .then((b: { mainnetDemoPrices?: MainnetDemoPriceBook }) => b.mainnetDemoPrices && books.push(b.mainnetDemoPrices))
+      .catch(() => undefined);
+  });
+  return books;
+}
+
+const DAY = 86_400_000;
+
 test('a demo app signs a small Stellar public-network payment behind the red banner, with the balance warning', async ({ page, browserName }) => {
   await routeHorizon(page.context(), '25.0000000');
+  const books = priceBooks(page.context());
   const app = await newApp({ mainnetDemo: true });
   await openPartner(page, app);
   const { stellar } = await login(page);
+  // Live prices (the stack's CoinGecko), so nothing here depends on the fixed table's end date.
+  await expect.poll(() => books.at(-1)?.assets.XLM.source).toBe('live');
   // The page learns the exception and its rules from the vault (hana.mainnetDemo).
   const demo = await page.evaluate(() => (window as unknown as { e2e: { hana: { mainnetDemo: unknown } } }).e2e.hana.mainnetDemo);
   expect(demo).toMatchObject({ evmChains: [8453], stellarNetworkPassphrase: 'Public Global Stellar Network ; September 2015', txCapUsd: '9.99' });
@@ -44,6 +70,33 @@ test('a demo app signs a small Stellar public-network payment behind the red ban
   await shot(popup, 'mainnet-1-approval-banner', browserName);
   await approve(popup);
   expect(await okValue(page, 'sig')).toEqual({ signerAddress: stellar });
+});
+
+test('CoinGecko down, a day before the fixed table ends: the payment is valued with the fixed table and signed', async ({ page, google }) => {
+  await pinClock(page, google, MAINNET_DEMO.validUntilMs - DAY);
+  await routeHorizon(page.context(), '25.0000000');
+  const books = priceBooks(page.context());
+  await openPartner(page, await newApp({ mainnetDemo: true }));
+  const { stellar } = await login(page);
+  await expect.poll(() => books.at(-1)).toEqual(fixedMainnetDemoPrices());
+  expect(await page.evaluate(() => Date.now())).toBeLessThan(MAINNET_DEMO.validUntilMs);
+  await runAction(page, 'sig', 'stellarSignPubnet', '2');
+  const popup = await clickLauncher(page, 'Review in Journear Passport');
+  await expect(popup.getByText('This can move about $2.01 with fees. Journear’s limit is $9.99 each time.')).toBeVisible();
+  await approve(popup);
+  expect(await okValue(page, 'sig')).toEqual({ signerAddress: stellar });
+});
+
+test('CoinGecko down, a day after the fixed table ends: refused as stale before any popup', async ({ page, google }) => {
+  await pinClock(page, google, MAINNET_DEMO.validUntilMs + DAY);
+  await routeHorizon(page.context(), '25.0000000');
+  const books = priceBooks(page.context());
+  await openPartner(page, await newApp({ mainnetDemo: true }));
+  await login(page);
+  await expect.poll(() => books.at(-1)).toEqual(fixedMainnetDemoPrices());
+  await runAction(page, 'stale', 'stellarSignPubnet', '2');
+  expect(await errorOf(page, 'stale')).toMatchObject({ code: 4100, reason: 'mainnet_demo_prices_stale' });
+  await expect(launcher(page).getByText('Refused: Journear’s mainnet demo prices need a review')).toBeVisible();
 });
 
 test('over the cap: refused before any popup, and the launcher says why; without the switch, D39 refuses', async ({ page, browserName }) => {
@@ -65,7 +118,7 @@ test('over the cap: refused before any popup, and the launcher says why; without
 });
 
 test('key export: plain warnings, a fresh sign-in, a guarded reveal that hides again after 60 s', async ({ page, browserName }) => {
-  await page.clock.install();
+  await page.clock.install({ time: e2eNow() });
   const app = await newApp();
   await openPartner(page, app);
   const addresses = await login(page);

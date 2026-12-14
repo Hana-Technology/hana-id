@@ -11,6 +11,7 @@
 // Access tokens are the stub's own self-describing test values (`ya29.e2e.<b64url JSON>`: the client, the account's
 // sub, its email, email_verified and hd): `tokeninfo` and `userinfo` read them back. Never a real Google token.
 import { base64UrlDecode, base64UrlEncode, fromUtf8, utf8 } from '@hana-id/core';
+import { pinnedClockOffset } from './stack-clock.ts';
 
 export const GOOGLE_CERTS_URL = 'https://www.googleapis.com/oauth2/v3/certs';
 export const GOOGLE_TOKENINFO_URL = 'https://oauth2.googleapis.com/tokeninfo';
@@ -45,12 +46,32 @@ const json = (status: number, body: unknown): Response => new Response(JSON.stri
 /**
  * tokeninfo's answer for a stub access token, as Google gives it (the client as `aud` and `azp`, the `sub`, the scope,
  * `expires_in` as a string): the stack's Workers get it here, the browser through the stub's route (google-stub.ts).
- * 400 `invalid_token` for an unknown, revoked or expired token.
+ * 400 `invalid_token` for an unknown, revoked or expired token (at `nowMs`: the test process passes its clock, src/clock-offset.ts).
  */
-export function tokeninfoAnswer(token: string, revoked: ReadonlySet<string> = new Set()): { status: number; body: Record<string, unknown> } {
+export function tokeninfoAnswer(token: string, revoked: ReadonlySet<string> = new Set(), nowMs: number = Date.now()): { status: number; body: Record<string, unknown> } {
   const g = readAccessToken(token);
-  if (!g || revoked.has(token) || g.expMs <= Date.now()) return { status: 400, body: { error: 'invalid_token' } };
-  return { status: 200, body: { aud: g.aud, azp: g.aud, sub: g.sub, scope: 'https://www.googleapis.com/auth/userinfo.email openid', expires_in: String(Math.floor((g.expMs - Date.now()) / 1000)) } };
+  if (!g || revoked.has(token) || g.expMs <= nowMs) return { status: 400, body: { error: 'invalid_token' } };
+  return { status: 200, body: { aud: g.aud, azp: g.aud, sub: g.sub, scope: 'https://www.googleapis.com/auth/userinfo.email openid', expires_in: String(Math.floor((g.expMs - nowMs) / 1000)) } };
+}
+
+/**
+ * CoinGecko's `/simple/price` market prices for the mainnet demo's four assets (apps/api mainnet-demo-prices.ts asks for
+ * `ids=ethereum,stellar,usd-coin,euro-coin&vs_currencies=usd&include_last_updated_at=true&precision=full`), each × 1.05
+ * exactly the fixed table's price (core mainnet-demo-prices.ts MAINNET_DEMO_PRICE_BOUNDS' ceilings), so a request is
+ * valued as before, to the cent.
+ */
+export const COINGECKO_STUB_USD = Object.freeze({ ethereum: 7619.047619047618, stellar: 0.9523809523809523, 'usd-coin': 1, 'euro-coin': 1.2857142857142856 });
+
+/**
+ * What the stack's CoinGecko answers: those prices, updated just now, so the demo values with live prices whatever
+ * today's date (the fixed table expires: core mainnet-demo.ts `validUntilMs`). For a pinned test's request
+ * (stack-clock.ts) it is down, 503, as a CoinGecko outage: the API falls back to the fixed table, and the pinned test's
+ * own time never reaches the price book every other test shares.
+ */
+export function coingeckoAnswer(): Response {
+  if (pinnedClockOffset() !== undefined) return json(503, { error: 'down_for_a_pinned_clock' });
+  const at = Math.floor(Date.now() / 1000);
+  return json(200, Object.fromEntries(Object.entries(COINGECKO_STUB_USD).map(([id, usd]) => [id, { usd, last_updated_at: at }])));
 }
 
 export class GoogleBackend {
@@ -122,8 +143,8 @@ export class GoogleBackend {
         if (r) return r;
         return json(404, { error: 'not_found' });
       }
-      // The mainnet demo's live prices: never the real CoinGecko from a test. Refused, so the API serves the fixed table.
-      if (url.startsWith('https://pro-api.coingecko.com/') || url.startsWith('https://api.coingecko.com/')) return json(503, { error: 'not_in_tests' });
+      // The mainnet demo's live prices: never the real CoinGecko from a test (coingeckoAnswer).
+      if (url.startsWith('https://pro-api.coingecko.com/') || url.startsWith('https://api.coingecko.com/')) return coingeckoAnswer();
       return real(input, init);
     }) as typeof fetch;
   }

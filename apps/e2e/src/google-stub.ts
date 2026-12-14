@@ -29,6 +29,7 @@
 // Access tokens are self-describing test values the stack reads back (google-backend.ts `accessTokenFor`).
 import { base64UrlEncode, utf8 } from '@hana-id/core';
 import { accessTokenFor, readAccessToken, tokeninfoAnswer } from './server/google-backend.ts';
+import { e2eNow } from './clock-offset.ts';
 import { AUTH_ORIGIN, EXIT_CLIENT_ID, LIVE_AUTH_ORIGIN, PASSKEY_AUTH_ORIGIN } from './stack.ts';
 
 export const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
@@ -186,9 +187,19 @@ export class GoogleStub {
   readonly requests: AuthCheck[] = [];
   /** Every ID token signed: its account and claim names (never the token itself). */
   readonly issued: { sub: string; claims: string[] }[] = [];
+  /**
+   * A pinned test's own clock offset (tests/fixtures.ts `pinClock`), on top of the run's (src/clock-offset.ts): the
+   * tokens are issued, and tokeninfo judges them, at the time the rest of that test's system reads.
+   */
+  clockOffsetMs = 0;
   private keys: Promise<{ pair: CryptoKeyPair; kid: string }> | null = null;
 
   constructor(private readonly o: GoogleStubOptions = {}) {}
+
+  /** "Now" for this stub: the run's clock plus the test's offset. */
+  now(): number {
+    return e2eNow() + this.clockOffsetMs;
+  }
 
   private key(): Promise<{ pair: CryptoKeyPair; kid: string }> {
     this.keys ??=
@@ -228,7 +239,7 @@ export class GoogleStub {
       return { status: 200, headers: { ...cors, ...(this.tokeninfoCors ? { 'access-control-allow-methods': 'GET, POST', 'access-control-allow-headers': 'content-type' } : {}) }, body: '' };
     }
     const token = method === 'POST' ? (new URLSearchParams(body ?? '').get('access_token') ?? '') : '';
-    const answer = tokeninfoAnswer(token);
+    const answer = tokeninfoAnswer(token, new Set(), this.now());
     this.tokeninfoCalls.push({ sub: readAccessToken(token)?.sub ?? null, origin });
     return { status: answer.status, headers: { 'content-type': 'application/json; charset=UTF-8', 'cache-control': 'no-cache, no-store', ...cors }, body: JSON.stringify(answer.body) };
   }
@@ -250,7 +261,7 @@ export class GoogleStub {
   }
 
   /** The claims Google sends for an openid-only request (the spike's set: no email, name, picture or hd). */
-  async idToken(r: AuthRequest, account: StubAccount, nowMs = Date.now()): Promise<string> {
+  async idToken(r: AuthRequest, account: StubAccount, nowMs = this.now()): Promise<string> {
     const now = Math.floor(nowMs / 1000);
     const claims: Record<string, unknown> = {
       iss: 'https://accounts.google.com',
@@ -270,7 +281,7 @@ export class GoogleStub {
   }
 
   /** The access token for `email`, or token_first's `openid email` (a test value the stack reads back, google-backend.ts). */
-  accessToken(r: AuthRequest, account: StubAccount, nowMs = Date.now()): string {
+  accessToken(r: AuthRequest, account: StubAccount, nowMs = this.now()): string {
     return accessTokenFor({ aud: r.clientId, sub: account.sub, email: account.email ?? null, emailVerified: account.emailVerified ?? false, hd: account.hd ?? null, expMs: nowMs + 3_599_000 });
   }
 

@@ -142,7 +142,7 @@ interface VerifyModule {
   EPHEMERAL_PORTS_FROM: number;
   portBaseSet(value: string | undefined): boolean;
   nextPortBases(start: number, browsers: string[], o: { spacing: number; tries?: number }): number[];
-  resolvePortBase(o: { value?: string; start: number; browsers: string[]; mode: string; check?: (lanes: Stack[]) => Promise<string | null>; tries?: number }): Promise<{ base: number; note: string | null } | { error: string }>;
+  resolvePortBase(o: { value?: string; start: number; browsers: string[]; mode: string; locked?: boolean; check?: (lanes: Stack[]) => Promise<string | null>; health?: (apiPort: number) => Promise<boolean>; tries?: number }): Promise<{ base: number; note: string | null } | { error: string }>;
 }
 type Update = { localRef: string; localSha: string; remoteRef: string; remoteSha: string };
 type Decision = { action: 'skip' | 'refuse' | 'run'; message: string; args?: string[] };
@@ -801,27 +801,40 @@ describe("the Playwright stacks' ports (D942)", () => {
   it('a taken port on the checkout\'s base (HANA_E2E_PORT_BASE unset): the next free base, said in a note', async () => {
     // Discord's 6463 inside the default tier's stack on 6430.
     const t = takenBy([6463]);
-    const r = await V.resolvePortBase({ value: undefined, start: 6430, browsers: ['chromium'], mode: 'default', check: t.check });
+    const r = await V.resolvePortBase({ value: undefined, start: 6430, browsers: ['chromium'], mode: 'default', check: t.check, health: async () => false });
     expect(r).toEqual({ base: 6730, note: expect.stringContaining('port 6463 in use') });
     expect((r as { note: string }).note).toContain("this checkout's base 6430 has ports taken");
     expect((r as { note: string }).note).toContain('this run uses base 6730, 100 apart (HANA_E2E_PORT_BASE is unset; set it to choose the base)');
     expect(t.seen).toEqual([6430, 6730]); // 6530 and 6630 put a port on 6566 and 6666, which browsers refuse: not tried
     // --full: 200 apart, and a base taken too is skipped and named.
     const f = takenBy([4500, 4700]);
-    const rf = await V.resolvePortBase({ value: '', start: 4410, browsers: V.BROWSERS, mode: 'full', check: f.check });
+    const rf = await V.resolvePortBase({ value: '', start: 4410, browsers: V.BROWSERS, mode: 'full', check: f.check, health: async () => false });
     expect(rf).toEqual({ base: 4810, note: expect.stringContaining('this run uses base 4810 (4610 were taken too), 200 apart') });
     expect(f.seen).toEqual([4410, 4610, 4810]);
   });
 
+  it("the ports may be this checkout's own: never moved, the run stops as before (PR 381's review, L7)", async () => {
+    // An e2e stack answers on the checkout's base: another run of this checkout, or one left running.
+    const t = takenBy([6463]);
+    const up = await V.resolvePortBase({ value: undefined, start: 6430, browsers: ['chromium'], mode: 'default', check: t.check, health: async (api) => api === 6460 });
+    expect(up).toEqual({ error: expect.stringContaining("An e2e stack answers on this checkout's base") });
+    expect(t.seen).toEqual([6430]);
+    // No verify lock (--no-lock): another run of this checkout may hold them.
+    const u = takenBy([6463]);
+    const unlocked = await V.resolvePortBase({ value: undefined, start: 6430, browsers: ['chromium'], mode: 'default', locked: false, check: u.check, health: async () => false });
+    expect(unlocked).toEqual({ error: expect.stringContaining('This run holds no verify lock (--no-lock)') });
+    expect(u.seen).toEqual([6430]);
+  });
+
   it('free ports: the checkout\'s base, no note, one check', async () => {
     const t = takenBy([]);
-    expect(await V.resolvePortBase({ start: 4410, value: undefined, browsers: V.BROWSERS, mode: 'full', check: t.check })).toEqual({ base: 4410, note: null });
+    expect(await V.resolvePortBase({ start: 4410, value: undefined, browsers: V.BROWSERS, mode: 'full', check: t.check, health: async () => false })).toEqual({ base: 4410, note: null });
     expect(t.seen).toEqual([4410]);
   });
 
   it('a set HANA_E2E_PORT_BASE is never moved, and nothing is checked here (the run refuses taken ports, as before)', async () => {
     const t = takenBy([6463]);
-    expect(await V.resolvePortBase({ value: '6430', start: 6430, browsers: ['chromium'], mode: 'default', check: t.check })).toEqual({ base: 6430, note: null });
+    expect(await V.resolvePortBase({ value: '6430', start: 6430, browsers: ['chromium'], mode: 'default', check: t.check, health: async () => false })).toEqual({ base: 6430, note: null });
     expect(t.seen).toEqual([]);
     expect(V.portBaseSet(' 6430 ')).toBe(true);
     expect(V.portBaseSet('  ')).toBe(false);
@@ -830,7 +843,7 @@ describe("the Playwright stacks' ports (D942)", () => {
 
   it('every base tried taken: an error naming the bases tried and the way out, and no base', async () => {
     const t = { check: async () => "the Playwright stacks' ports are taken: chromium's stack (base 4410 … 4460): port 4410 in use." };
-    const r = await V.resolvePortBase({ value: undefined, start: 4410, browsers: ['chromium'], mode: 'default', check: t.check, tries: 3 });
+    const r = await V.resolvePortBase({ value: undefined, start: 4410, browsers: ['chromium'], mode: 'default', check: t.check, health: async () => false, tries: 3 });
     expect(r).toEqual({ error: expect.stringContaining('HANA_E2E_PORT_BASE is unset, so verify tried 3 other bases 100 apart too (4510, 4610, 4710): each had a port taken') });
     expect((r as { error: string }).error).toContain('set HANA_E2E_PORT_BASE to a base whose range is free');
   });

@@ -613,6 +613,11 @@ export interface DeployEnvDeps {
   sleep?: (ms: number) => Promise<void>;
   /** The git commands that write: the deploy tag and its push, after a pass (D1051). */
   gitWrite?: GitWrite;
+  /**
+   * The commit and tree a caller confirmed (deploy:all, PR 381's review, M2): any other HEAD or tree now is refused
+   * before anything runs, so a HEAD moved while the database changes ran never reaches the Workers.
+   */
+  expect?: { head: string; tree: string };
 }
 
 /** The exit status for a child ended by a signal: 128 + its number, as a shell reports it. */
@@ -781,6 +786,11 @@ export async function deployEnv(argv: readonly string[], deps: DeployEnvDeps = {
     stampsSelected,
   });
 
+  if (deps.expect && (pre.head !== deps.expect.head || pre.tree !== deps.expect.tree)) {
+    pre.refusals.push(
+      `HEAD is ${pre.head ?? '?'} (tree ${pre.tree ?? '?'}), not the commit ${deps.expect.head} (tree ${deps.expect.tree}) that was confirmed: the checkout changed since. Run deploy:all again for this commit's summary and code`,
+    );
+  }
   const treeClean = () => git1(git, ['status', '--porcelain=v1', '--untracked-files=normal']) === '';
   const steps = pre.manifest ? selectSteps(planSteps(pre.manifest, { treeClean, ...(deps.fetch ? { fetch: deps.fetch } : {}), ...(deps.sleep ? { sleep: deps.sleep } : {}) }), { ...(from !== undefined ? { from } : {}), ...(only.length ? { only } : {}) }) : [];
   const build = pre.head ? `${pre.head.slice(0, 12)}` : '?';
@@ -965,9 +975,9 @@ export function gitWriteIn(cwd: string): GitWrite {
 const deployTagsOn = (git: GitRun, env: string, head: string): string[] => (git1(git, ['tag', '--points-at', head]) ?? '').split('\n').filter((t) => deployTagRe(env).test(t));
 
 /** The day's tag for a new deploy: `<env>-<day>`, or the first of `…b` to `…z` not taken yet; null when all are. */
-export function nextDeployTag(git: GitRun, env: string, now: number): string | null {
+export function nextDeployTag(git: GitRun, env: string, now: number, remote: readonly string[] = []): string | null {
   const day = `${env}-${localDay(now)}`;
-  const taken = new Set((git1(git, ['tag', '--list', `${day}*`]) ?? '').split('\n').map((t) => t.trim()).filter(Boolean));
+  const taken = new Set([...(git1(git, ['tag', '--list', `${day}*`]) ?? '').split('\n').map((t) => t.trim()).filter(Boolean), ...remote]);
   for (const s of ['', ...'bcdefghijklmnopqrstuvwxyz']) if (!taken.has(`${day}${s}`)) return `${day}${s}`;
   return null;
 }
@@ -1031,11 +1041,35 @@ const shownGitOutput = (output: string): string[] =>
  * refused, not moved), with git's output. A commit already tagged gets no new tag; an existing tag is never moved.
  * A failure of either is said loudly with the command to run by hand, and doesn't fail the deploy: it passed.
  */
+/**
+ * origin's tags (`git ls-remote --tags origin`, through the runner that never prompts): each name, and the commit each
+ * points at (the peeled `^{}` line of an annotated tag); null when origin can't be read.
+ */
+export function remoteTags(write: GitWrite): Map<string, string> | null {
+  const r = write(['ls-remote', '--tags', 'origin']);
+  if (r.status !== 0) return null;
+  const out = new Map<string, string>();
+  for (const line of r.output.split('\n')) {
+    const m = /^([0-9a-f]{40,64})\s+refs\/tags\/(\S+?)(\^\{\})?$/u.exec(line.trim());
+    if (!m) continue;
+    // The peeled line names the commit; a lightweight tag's own line already does.
+    if (m[3] || !out.has(m[2]!)) out.set(m[2]!, m[1]!);
+  }
+  return out;
+}
+
 export function deployTag(o: { git: GitRun; write: GitWrite; env: string; head: string; now: number; skipVerify?: string | undefined }): string[] {
   const { git, write, env, head } = o;
   const onHead = deployTagsOn(git, env, head);
   if (onHead.length) return [`Deploy tag: this commit is tagged ${onHead.join(', ')} already; no new tag is made.`];
-  const name = nextDeployTag(git, env, o.now);
+  // origin's tags first (PR 381's review, L6): a name taken there would be refused at the push and leave a stray tag
+  // here; a deploy tag already there on this commit (made on another machine, not fetched) is enough.
+  const remote = remoteTags(write);
+  if (remote === null) return [`!!! Deploy tag: none made: origin's tags could not be read (git ls-remote --tags origin), so a free name can't be picked. The deploy itself passed. Tag it by hand once origin answers (git fetch origin --tags first).`];
+  const re = deployTagRe(env);
+  const remoteOnHead = [...remote].filter(([n, c]) => re.test(n) && c === head).map(([n]) => n);
+  if (remoteOnHead.length) return [`Deploy tag: this commit is tagged ${remoteOnHead.join(', ')} on origin already; no new tag is made (git fetch origin --tags to see it here).`];
+  const name = nextDeployTag(git, env, o.now, [...remote.keys()]);
   if (name === null) return [`!!! Deploy tag: none made: every tag of the day, ${env}-${localDay(o.now)} to …z, exists already. Tag this deploy by hand.`];
   const message = tagMessage(git, env, head, name, { skipVerify: o.skipVerify });
   const made = write(['tag', '-a', name, head, '-m', message]);

@@ -8,13 +8,15 @@
 //                    whole Worker plan, and how many confirmations this env takes (envs/<env>.json
 //                    `deployConfirmations`: absent, one on testnet, two on any other network)
 //   4. confirmation  a code bound to that exact plan: the env, the commit, its tree, the prepare record's hash, the
-//                    Worker plan's commands, the confirmations setting and --contract-after. In a terminal, type the
-//                    code or the env name. Without one, the run prints the summary and the code and stops (exit
-//                    CONFIRM_EXIT, nothing changed); `deploy:all <env> --confirm <code>` then reads the plan again and
-//                    goes ahead only when its code is the same (the record still under 30 minutes old). No --yes.
+//                    Worker plan's commands, the confirmations setting, --contract-after and a random nonce. In a
+//                    terminal, type the code or the env name. Without one, the run keeps the nonce in .secrets/<env>/
+//                    (0600), prints the summary and the code and stops (exit CONFIRM_EXIT, nothing changed);
+//                    `deploy:all <env> --confirm <code>` then spends the nonce (a code works once), reads the plan
+//                    again and goes ahead only when its code is the same (code and record under 30 minutes old). No --yes.
 //   5. migrate       deploy:migrate on exactly the confirmed record (when it lists database changes); any failure, or a
 //                    ledger comparison that isn't identical, stops before any Worker
-//   6. Workers       deploy:env, which deploys, checks, and then makes and pushes the deploy tag
+//   6. Workers       deploy:env on the confirmed commit and tree only, which deploys, checks, and then makes and pushes
+//                    the deploy tag
 //
 // Refused before any code is given: what deploy:prepare refuses (testnet only, a clean tree, a deployable commit, a
 // recorded verify --full pass), a required secret MISSING or not checked on a deployed Worker, and contracts/hana-signer
@@ -24,15 +26,17 @@
 // it prepares again and asks (or prints a new code) for the Workers.
 //
 // Nothing here uploads a secret or touches the contract: those stay the people's own steps (D415, D991).
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { deployConfirmationsOf, type Manifest, repoRoot } from '@hana-id/env';
 import { gitIn } from '../verify-stamp.mjs';
 import { CliError, parseCli } from './cli.ts';
-import { CONTRACT_SOURCE, VERIFIED_RECORD_FILE, contractSourceOf, verifiedProblem } from './contract-upgrade.ts';
+import { CONTRACT_SOURCE, VERIFIED_RECORD_FILE, type VerifiedRecord, contractSourceOf, verifiedProblem } from './contract-upgrade.ts';
 import { type Cmd, type DeployEnvDeps, type GitRun, NOTED_VARIABLES, askOnTerminal, deployEnv, planListing, planSteps, previousDeployTag, showCmd } from './deploy-env.ts';
 import { type MigrateDeps, type PrepareDeps, type PrepareRecord, PREPARE_MAX_AGE_MS, RECORD_FILE, type SecretFindings, checks, databasesOf, deployMigrate, envName, readSecretFindings, recordHash, recordProblem, runPrepare, spawnCapture } from './deploy-prepare.ts';
-import { readSecretJson, secretsDir } from './secrets.ts';
+import { NearRpc } from './near.ts';
+import { readSecretJson, secretsDir, writeSecretJson } from './secrets.ts';
 
 export const DEPLOY_ALL_USAGE = `Usage: pnpm deploy:all <env> [--confirm <code>] [--contract-after]
   The whole deploy of a testnet env (docs/operations.md "Simpler deploy"): install, deploy:prepare's reads, one
@@ -41,10 +45,11 @@ export const DEPLOY_ALL_USAGE = `Usage: pnpm deploy:all <env> [--confirm <code>]
   In your own terminal it asks: type the code it shows, or the env name.
   Without a terminal the first run prints the summary and a code and changes nothing; run it again with
   --confirm <code> within 30 minutes. The code is for that exact plan: any change gives another code.
-  --confirm <code>   the code a run printed
+  --confirm <code>   the code a run printed; it works once (a run with it, deployed or refused, spends it),
+                     and only the last code printed for the env works
   --contract-after   go ahead although contracts/hana-signer changed since the last deploy tag and no
-                     contract:verify passed for it: only when the release's own section puts the contract after
-                     the Workers
+                     contract:verify passed for it (or there is no earlier deploy tag to compare with): only
+                     when the release's own section puts the contract after the Workers
   There is no --yes. An env with deployConfirmations "two" (any env not on testnet, unless it says otherwise)
   confirms the database changes and the Workers separately.`;
 
@@ -53,12 +58,42 @@ export const CONFIRM_EXIT = 3;
 /** A confirmation code: the env and 6 hex characters of the plan's hash. */
 export const CODE_HEX = 6;
 export const codeRe = /^([a-z0-9-]+)-([0-9a-f]{6})$/u;
+/** The random part a printed code is made with (PR 381's review, M1, L3): in .secrets/<env>/ (0600), spent on use. */
+export const NONCE_FILE = 'deploy-all-confirm.json';
+export const NONCE_FORMAT = 'hana-id/deploy-all-confirm/v1';
+export interface NonceRecord {
+  format: typeof NONCE_FORMAT;
+  env: string;
+  /** 32 hex characters from crypto.randomBytes: never printed. */
+  nonce: string;
+  createdAt: string;
+}
+
+/** Why a nonce record can't confirm a run now, or null. */
+export function nonceProblem(v: unknown, o: { env: string; now: number }): string | null {
+  if (v === undefined) return `no code is waiting for ${o.env}: none was printed, it was used already (a code works once), or a later run printed another`;
+  const r = v as Partial<NonceRecord> | null;
+  if (!r || typeof r !== 'object' || r.format !== NONCE_FORMAT || typeof r.nonce !== 'string' || !/^[0-9a-f]{32}$/u.test(r.nonce) || typeof r.createdAt !== 'string') return 'the waiting code\'s record is not one this version writes';
+  if (r.env !== o.env) return `the waiting code's record is for ${String(r.env)}, not ${o.env}`;
+  const at = Date.parse(r.createdAt);
+  if (!Number.isFinite(at) || at > o.now + 60_000) return "the waiting code's record has no sensible time";
+  if (o.now - at > PREPARE_MAX_AGE_MS) return `the code is older than ${PREPARE_MAX_AGE_MS / 60_000} minutes`;
+  return null;
+}
 
 export interface DeployAllDeps extends PrepareDeps, MigrateDeps {
   /** deploy:env's own stand-ins: its runner (deploys on the terminal), log folder, the relay route read, the tag's git writes. */
   envDeps?: Pick<DeployEnvDeps, 'run' | 'logDir' | 'fetch' | 'sleep' | 'gitWrite'>;
   /** contract:verify's noted pass (readSecretJson). */
   readVerified?: (file: string) => unknown;
+  /** The waiting code's nonce record: read (readSecretJson), written (writeSecretJson, 0600), spent (rmSync). */
+  readNonce?: (file: string) => unknown;
+  writeNonce?: (file: string, value: NonceRecord) => void;
+  removeNonce?: (file: string) => void;
+  /** A fresh nonce (32 hex characters; crypto.randomBytes). */
+  randomNonce?: () => string;
+  /** The signer's live code hash (NEAR RPC view_account on the manifest's rpc; null: no such account). */
+  liveCodeHash?: (m: Manifest) => Promise<string | null>;
 }
 
 /** What a confirmation code is made from: the plan, as exactly as the run can name it. */
@@ -74,11 +109,16 @@ export interface CodeInputs {
   contractAfter: boolean;
   /** The names (never values) of the shell variables that change where a deploy goes, set here. */
   shell: string[];
+  /** The random nonce stored when the code was printed: without it the code can't be worked out from local files. */
+  nonce: string;
 }
 
-/** The code for a plan: `<env>-<6 hex of SHA-256 of its inputs>`. It stops accidents, not someone set on going ahead. */
+/**
+ * The code for a plan: `<env>-<6 hex of SHA-256 of its inputs>`. The nonce in it is only in .secrets/<env>/ and the
+ * run that printed it, so the code comes from seeing the summary, not from the checkout; it works once.
+ */
 export function confirmCode(i: CodeInputs): string {
-  const h = createHash('sha256').update(JSON.stringify(['hana-id/deploy-all/v1', i.env, i.head, i.tree, i.record, i.plan, i.confirmations, i.contractAfter, i.shell])).digest('hex');
+  const h = createHash('sha256').update(JSON.stringify(['hana-id/deploy-all/v2', i.env, i.head, i.tree, i.record, i.plan, i.confirmations, i.contractAfter, i.shell, i.nonce])).digest('hex');
   return `${i.env}-${h.slice(0, CODE_HEX)}`;
 }
 
@@ -93,24 +133,36 @@ export interface ContractState {
 }
 
 /**
- * The contract's state for the summary: unchanged since the env's last deploy tag; changed and verified (a
- * contract:verify pass noted for this checkout's contracts/hana-signer source); or changed and not verified, which is
- * refused unless --contract-after.
+ * The contract's state for the summary: unchanged since the env's last deploy tag; changed (or no earlier tag to
+ * compare with: PR 381's review, L5) and verified: a contract:verify pass noted for this checkout's
+ * contracts/hana-signer source, and the signer's live code hash the one that pass saw (L4); or changed and not
+ * verified, which is refused unless --contract-after. The live hash is read only when a noted pass is there to compare.
  */
-export function contractState(o: { git: GitRun; env: string; head: string; verified: unknown; contractAfter: boolean }): ContractState {
+export async function contractState(o: { git: GitRun; env: string; head: string; verified: unknown; contractAfter: boolean; liveCodeHash: () => Promise<string | null>; signer: string }): Promise<ContractState> {
   const { git, env, head } = o;
   const prev = previousDeployTag(git, env, head);
-  if (!prev) return { line: `no earlier ${env} deploy tag to compare ${CONTRACT_SOURCE} with`, blocked: null };
-  const d = git(['diff', '--name-only', '--no-renames', prev, head, '--', CONTRACT_SOURCE]);
-  if (d.status !== 0) return { line: `${CONTRACT_SOURCE}: could not compare with ${prev}`, blocked: `git could not compare ${CONTRACT_SOURCE} with ${prev}` };
-  const files = d.stdout.split('\n').filter(Boolean);
-  if (!files.length) return { line: `${CONTRACT_SOURCE} unchanged since ${prev}: no contract upgrade in this release`, blocked: null };
-  const changed = `${CONTRACT_SOURCE} changed since ${prev} (${files.length} file${files.length === 1 ? '' : 's'})`;
+  let changed: string;
+  if (!prev) changed = `no earlier ${env} deploy tag to compare ${CONTRACT_SOURCE} with, so a contract change can't be ruled out`;
+  else {
+    const d = git(['diff', '--name-only', '--no-renames', prev, head, '--', CONTRACT_SOURCE]);
+    if (d.status !== 0) return { line: `${CONTRACT_SOURCE}: could not compare with ${prev}`, blocked: `git could not compare ${CONTRACT_SOURCE} with ${prev}` };
+    const files = d.stdout.split('\n').filter(Boolean);
+    if (!files.length) return { line: `${CONTRACT_SOURCE} unchanged since ${prev}: no contract upgrade in this release`, blocked: null };
+    changed = `${CONTRACT_SOURCE} changed since ${prev} (${files.length} file${files.length === 1 ? '' : 's'})`;
+  }
   const source = contractSourceOf(git, head);
-  const problem = source ? verifiedProblem(o.verified, { env, source }) : `git can't read ${CONTRACT_SOURCE} at this commit`;
+  let problem = source ? verifiedProblem(o.verified, { env, source }) : `git can't read ${CONTRACT_SOURCE} at this commit`;
   if (!problem) {
-    const at = (o.verified as { verifiedAt: string }).verifiedAt;
-    return { line: `${changed}; contract:verify passed on ${env} for this source (${at})`, blocked: null };
+    const v = o.verified as VerifiedRecord;
+    let live: string | null;
+    try {
+      live = await o.liveCodeHash();
+      if (live === null) problem = `${o.signer} does not exist on the network, so the noted contract:verify pass can't be its code`;
+      else if (live !== v.codeHash) problem = `${o.signer} runs code ${live}, not the ${v.codeHash} the noted contract:verify pass checked`;
+    } catch (e) {
+      problem = `${o.signer}'s live code hash could not be read (${(e as Error).message}), so the noted contract:verify pass can't be matched to it`;
+    }
+    if (!problem) return { line: `${changed}; contract:verify passed on ${env} for this source (${v.verifiedAt}), and ${o.signer} runs that code (${v.codeHash})`, blocked: null };
   }
   if (o.contractAfter) return { line: `${changed}, not verified (${problem}). --contract-after: the upgrade comes after this deploy, as the release's own section says; then: corepack pnpm contract:prepare ${env}`, blocked: null };
   return {
@@ -122,6 +174,8 @@ export function contractState(o: { git: GitRun; env: string; head: string; verif
 /** The plan as a run reads it, and its code. */
 interface Plan {
   code: string;
+  head: string;
+  tree: string;
   recordHash: string;
   record: PrepareRecord;
   secrets: SecretFindings;
@@ -149,6 +203,7 @@ export async function deployAll(argv: readonly string[], deps: DeployAllDeps = {
   const dir = (deps.secretsEnvDir ?? secretsDir)(env);
   const file = join(dir, RECORD_FILE);
   const readRecord = deps.readRecord ?? readSecretJson;
+  const nonceFile = join(dir, NONCE_FILE);
   const rel = (p: string): string => (p.startsWith(`${repoRoot}/`) ? p.slice(repoRoot.length + 1) : p);
   const refuse = (lines: string[], after = 'Nothing was changed.'): number => {
     log('');
@@ -164,6 +219,16 @@ export async function deployAll(argv: readonly string[], deps: DeployAllDeps = {
   if (first.refusals.length || !first.manifest || !first.head) return refuse(first.refusals, 'Nothing was run.');
   const m = first.manifest;
   const confirmations = deployConfirmationsOf(m);
+  // A given code's nonce, spent at once (PR 381's review, L3): whatever this run does, the code works no more.
+  let nonce: string | null = null;
+  if (given !== undefined) {
+    const raw = (deps.readNonce ?? readSecretJson)(nonceFile);
+    if (raw !== undefined) (deps.removeNonce ?? ((f: string) => rmSync(f, { force: true })))(nonceFile);
+    const problem = nonceProblem(raw, { env, now: (deps.now ?? Date.now)() });
+    if (problem) return refuse([`${problem} (${rel(nonceFile)})`], `Nothing was changed. Run it again for a new summary and code:\n  corepack pnpm deploy:all ${env}${contractAfter ? ' --contract-after' : ''}`);
+    nonce = (raw as NonceRecord).nonce;
+  }
+  const liveCodeHash = async (): Promise<string | null> => (deps.liveCodeHash ? deps.liveCodeHash(m) : ((await new NearRpc(m.rpc).account(m.signer))?.code_hash ?? null));
 
   log('\n════ 1. install ════');
   const install: Cmd = { argv: ['corepack', 'pnpm', 'install', '--frozen-lockfile'], env: {} };
@@ -172,7 +237,7 @@ export async function deployAll(argv: readonly string[], deps: DeployAllDeps = {
   if (inst.code !== 0) return refuse([`the install failed (exit ${inst.code}; its output is above)`]);
 
   /** The plan from the record on disk (no prepare): the code a run gives, and what the summary shows. */
-  const readPlan = async (secrets: SecretFindings | null): Promise<Plan | { refused: string[] }> => {
+  const readPlan = async (secrets: SecretFindings | null, withNonce: string): Promise<Plan | { refused: string[] }> => {
     const pre = checks('deploy:all', env, deps);
     if (pre.refusals.length || !pre.manifest || !pre.head || !pre.tree) return { refused: pre.refusals };
     const raw = readRecord(file);
@@ -184,11 +249,11 @@ export async function deployAll(argv: readonly string[], deps: DeployAllDeps = {
         log(`── ${title}\n$ ${showCmd(c)}`);
         return run(c, { show: false });
       }));
-    const contract = contractState({ git, env, head: pre.head, verified: (deps.readVerified ?? readSecretJson)(join(dir, VERIFIED_RECORD_FILE)), contractAfter });
+    const contract = await contractState({ git, env, head: pre.head, verified: (deps.readVerified ?? readSecretJson)(join(dir, VERIFIED_RECORD_FILE)), contractAfter, liveCodeHash, signer: pre.manifest.signer });
     const hash = recordHash(raw);
     const shell = NOTED_VARIABLES.filter((k) => processEnv[k] !== undefined);
-    const code = confirmCode({ env, head: pre.head, tree: pre.tree, record: hash, plan: planKey(pre.manifest), confirmations, contractAfter, shell });
-    return { code, recordHash: hash, record: raw as PrepareRecord, secrets: found, contract, confirmations, listing: planListing(planSteps(pre.manifest, { treeClean: () => true })) };
+    const code = confirmCode({ env, head: pre.head, tree: pre.tree, record: hash, plan: planKey(pre.manifest), confirmations, contractAfter, shell, nonce: withNonce });
+    return { code, head: pre.head, tree: pre.tree, recordHash: hash, record: raw as PrepareRecord, secrets: found, contract, confirmations, listing: planListing(planSteps(pre.manifest, { treeClean: () => true })) };
   };
   const blockers = (p: Plan): string[] => [
     ...p.secrets.missing.map((x) => `this build needs ${x.worker} ${x.name}, and the deployed ${x.worker} Worker doesn't have it: add it first (its section in docs/operations.md says how it is made): corepack pnpm --filter @hana-id/scripts run env-secrets ${env} --worker ${x.worker} --secret ${x.name} --yes`),
@@ -214,17 +279,17 @@ export async function deployAll(argv: readonly string[], deps: DeployAllDeps = {
   let code = given ?? null;
   for (let round = 1; round <= 3; round++) {
     let plan: Plan;
-    if (code !== null) {
+    if (code !== null && nonce !== null) {
       // A code given (or, in a later round, never): the plan read again from the record, without preparing again.
       log('\n════ 2. the confirmed plan, read again ════');
-      const p = await readPlan(null);
+      const p = await readPlan(null, nonce);
       if ('refused' in p) return refuse(p.refused, `Nothing was changed. Run it again for a new summary and code:\n  corepack pnpm deploy:all ${env}${contractAfter ? ' --contract-after' : ''}`);
       plan = p;
       const blocked = blockers(plan);
       if (blocked.length) return refuse(blocked);
       if (plan.code !== code) {
         return refuse(
-          [`the code ${code} is not this plan's: something changed since it was printed (the commit, a file, the database changes or restore points deploy:prepare recorded, the Worker plan, the shell, --contract-after), or the code was mistyped`],
+          [`the code ${code} is not this plan's: something changed since it was printed (the commit, a file, the database changes or restore points deploy:prepare recorded, the Worker plan, the shell, --contract-after), or the code was mistyped. It is spent now`],
           `Nothing was changed. Run it again for a new summary and code:\n  corepack pnpm deploy:all ${env}${contractAfter ? ' --contract-after' : ''}`,
         );
       }
@@ -237,7 +302,9 @@ export async function deployAll(argv: readonly string[], deps: DeployAllDeps = {
       const o = await runPrepare(env, deps, 'deploy:all');
       for (const l of o.summary) log(l);
       if (o.code !== 0) return 1;
-      const p = await readPlan(o.secrets);
+      // A fresh nonce for this code (M1): stored only when a code is printed for another run to give back.
+      const fresh = (deps.randomNonce ?? (() => randomBytes(16).toString('hex')))();
+      const p = await readPlan(o.secrets, fresh);
       if ('refused' in p) return refuse(p.refused);
       plan = p;
       showPlan(plan, round === 1 ? 'all' : 'workers');
@@ -245,9 +312,10 @@ export async function deployAll(argv: readonly string[], deps: DeployAllDeps = {
       if (blocked.length) return refuse(blocked, 'Nothing was changed, and no code is given until the above is fixed.');
       const again = `corepack pnpm deploy:all ${env} --confirm ${plan.code}${contractAfter ? ' --contract-after' : ''}`;
       if (!interactive) {
+        (deps.writeNonce ?? writeSecretJson)(nonceFile, { format: NONCE_FORMAT, env, nonce: fresh, createdAt: new Date((deps.now ?? Date.now)()).toISOString() });
         log(`\nNothing was changed. To go ahead with exactly this plan, run within ${PREPARE_MAX_AGE_MS / 60_000} minutes:`);
         log(`  ${again}`);
-        log('(Any change before then gives another code, and this one is refused.)');
+        log('(It works once. Any change before then gives another code, and this one is refused; so does a later run of deploy:all, which prints a new code.)');
         return CONFIRM_EXIT;
       }
       const answer = (await (deps.ask ?? askOnTerminal)(`\nType the code (${plan.code}) or the env name (${env}) to go on: `)).trim();
@@ -256,7 +324,7 @@ export async function deployAll(argv: readonly string[], deps: DeployAllDeps = {
         return 1;
       }
       // The question can wait: the same plan still (the record's age, the commit, the files), or nothing runs.
-      const now = await readPlan(plan.secrets);
+      const now = await readPlan(plan.secrets, fresh);
       if ('refused' in now) return refuse(now.refused, `Nothing was changed. Run it again:\n  corepack pnpm deploy:all ${env}`);
       if (now.code !== plan.code) return refuse(['the plan changed while the question waited'], `Nothing was changed. Run it again:\n  corepack pnpm deploy:all ${env}`);
     }
@@ -285,6 +353,8 @@ export async function deployAll(argv: readonly string[], deps: DeployAllDeps = {
       ...(deps.interrupted ? { interrupted: deps.interrupted } : {}),
       ...deps.envDeps,
       interactive: () => true,
+      // The commit and tree confirmed (M2): a HEAD moved during the database changes is refused there.
+      expect: { head: plan.head, tree: plan.tree },
     };
     return deployEnv([env, '--yes'], envDeps);
   }

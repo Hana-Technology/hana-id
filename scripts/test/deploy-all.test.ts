@@ -13,7 +13,7 @@ import { adminFeedLine, usageCaptureLine } from '@hana-id/env/gen-report';
 import { describe, expect, it } from 'vitest';
 import type { Stamp } from '../verify-stamp.mjs';
 import { CliError } from '../lib/cli.ts';
-import { CONFIRM_EXIT, type DeployAllDeps, confirmCode, contractState, deployAll } from '../lib/deploy-all.ts';
+import { CONFIRM_EXIT, type DeployAllDeps, NONCE_FILE, confirmCode, contractState, deployAll, nonceProblem } from '../lib/deploy-all.ts';
 import { type Cmd, type GitRun, type RunResult, showCmd } from '../lib/deploy-env.ts';
 import { RECORD_FILE, deployMigrate, recordHash } from '../lib/deploy-prepare.ts';
 import { workerSecretNames } from '../lib/env-secrets.ts';
@@ -151,7 +151,12 @@ interface RunOpts {
   /** What happens while the question waits. */
   whileAsked?: () => void;
   override?: (s: string) => RunResult | undefined;
+  /** The signer's live code hash (default: the verified record's, LIVE). */
+  live?: () => Promise<string | null>;
 }
+/** The code hash the signer runs in these tests. */
+const LIVE = 'Gf8V8qkzZf5ahN3xBwqTbqGBk3VpuWqz4jUvxdmKsBM1';
+const SIGNER = loadEnv(ENV).signer;
 interface Result {
   code: number;
   out: string;
@@ -169,6 +174,7 @@ function session(o: { w?: World; git?: GitState } = {}) {
   const g: GitState = { ...o.git };
   const disk = new Map<string, string>();
   const clock = { t: T0 };
+  let nonces = 0;
   const logDir = testTempDir('deploy-all-');
   const run = async (argv: string[], r: RunOpts = {}): Promise<Result> => {
     const ran: string[] = [];
@@ -192,6 +198,11 @@ function session(o: { w?: World; git?: GitState } = {}) {
       writeRecord: (file, value) => disk.set(file, JSON.stringify(value)),
       readRecord: (file) => (disk.has(file) ? JSON.parse(disk.get(file)!) : undefined),
       readVerified: () => r.verified,
+      readNonce: (file) => (disk.has(file) ? JSON.parse(disk.get(file)!) : undefined),
+      writeNonce: (file, value) => disk.set(file, JSON.stringify(value)),
+      removeNonce: (file) => disk.delete(file),
+      randomNonce: () => `${'ab'.repeat(15)}${(++nonces).toString(16).padStart(2, '0')}`,
+      liveCodeHash: r.live ?? (async () => LIVE),
       interactive: () => r.tty ?? false,
       ask: async (q) => {
         asked.push(q);
@@ -259,9 +270,9 @@ describe('deploy:all without a terminal: the first run prints the summary and a 
     const b = codeIn((await s.run([ENV])).out);
     // Each prepare reads a fresh bookmark: another record, another code.
     expect(a).not.toBe(b);
-    const inputs = { env: ENV, head: HEAD, tree: TREE, record: 'r', plan: ['p'], confirmations: 'one' as const, contractAfter: false, shell: [] };
+    const inputs = { env: ENV, head: HEAD, tree: TREE, record: 'r', plan: ['p'], confirmations: 'one' as const, contractAfter: false, shell: [], nonce: 'n' };
     expect(confirmCode(inputs)).toBe(confirmCode({ ...inputs }));
-    for (const change of [{ head: OTHER }, { tree: OTHER }, { record: 's' }, { plan: ['q'] }, { confirmations: 'two' as const }, { contractAfter: true }, { shell: ['CLOUDFLARE_API_TOKEN'] }, { env: 'sandbox-x' }]) {
+    for (const change of [{ nonce: 'm' }, { head: OTHER }, { tree: OTHER }, { record: 's' }, { plan: ['q'] }, { confirmations: 'two' as const }, { contractAfter: true }, { shell: ['CLOUDFLARE_API_TOKEN'] }, { env: 'sandbox-x' }]) {
       expect(confirmCode({ ...inputs, ...change }), JSON.stringify(change)).not.toBe(confirmCode(inputs));
     }
     expect(confirmCode(inputs)).toMatch(/^sandbox-dev-[0-9a-f]{6}$/u);
@@ -280,7 +291,7 @@ describe('deploy:all --confirm <code>: only that plan goes ahead', () => {
     expect(r.out).not.toContain('Next: add any secret');
     expect(deploys(r.envRan).length).toBeGreaterThan(5);
     expect(r.out).toContain(`OK: every piece of ${ENV} runs 6576104a9541`);
-    expect(r.writes.map((a) => a.slice(0, 3))).toEqual([['tag', '-a', 'sandbox-dev-2026-12-14'], ['push', 'origin', 'refs/tags/sandbox-dev-2026-12-14:refs/tags/sandbox-dev-2026-12-14']]);
+    expect(r.writes.map((a) => a.slice(0, 3))).toEqual([['ls-remote', '--tags', 'origin'], ['tag', '-a', 'sandbox-dev-2026-12-14'], ['push', 'origin', 'refs/tags/sandbox-dev-2026-12-14:refs/tags/sandbox-dev-2026-12-14']]);
     expect(r.out.indexOf('migrations apply')).toBeLessThan(r.out.indexOf('the Workers (deploy:env'));
   });
 
@@ -310,7 +321,7 @@ describe('deploy:all --confirm <code>: only that plan goes ahead', () => {
     await expect(s.run([ENV, '--confirm', 'yes'])).rejects.toThrow(CliError);
   });
 
-  it('an old code: a new prepare since (another record) or the record over 30 minutes old: refused, nothing run', async () => {
+  it('an old code: a later run since (another nonce and record) or the code over 30 minutes old: refused, nothing run', async () => {
     const s = session();
     const old = codeIn((await s.run([ENV])).out);
     await s.run([ENV]);
@@ -323,9 +334,75 @@ describe('deploy:all --confirm <code>: only that plan goes ahead', () => {
     t.clock.t += 31 * 60_000;
     const late = await t.run([ENV, '--confirm', code]);
     expect(late.code).toBe(1);
-    expect(late.out).toMatch(/REFUSED: the record is 3\d minutes old/u);
+    expect(late.out).toContain('REFUSED: the code is older than 30 minutes (.secrets/sandbox-dev/deploy-all-confirm.json)');
     expect(changes(late.ran)).toEqual([]);
     expect(late.envRan).toEqual([]);
+  });
+
+  it("the code is made with a random nonce kept in .secrets/<env>/ and never printed (PR 381's review, M1)", async () => {
+    const s = session();
+    const first = await s.run([ENV]);
+    const code = codeIn(first.out);
+    const file = join(SECRETS, NONCE_FILE);
+    const kept = JSON.parse(s.disk.get(file)!) as { format: string; env: string; nonce: string; createdAt: string };
+    expect(kept).toEqual({ format: 'hana-id/deploy-all-confirm/v1', env: ENV, nonce: `${'ab'.repeat(15)}01`, createdAt: expect.any(String) });
+    expect(first.out).not.toContain(kept.nonce);
+    // The same plan with another nonce has another code: the checkout alone doesn't give it.
+    const inputs = { env: ENV, head: HEAD, tree: TREE, record: 'r', plan: ['p'], confirmations: 'one' as const, contractAfter: false, shell: [] };
+    expect(confirmCode({ ...inputs, nonce: kept.nonce })).not.toBe(confirmCode({ ...inputs, nonce: '2'.padStart(32, '0') }));
+    // No nonce on disk (never printed here, or removed): the right code is refused, nothing run.
+    s.disk.delete(file);
+    const r = await s.run([ENV, '--confirm', code]);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('REFUSED: no code is waiting for sandbox-dev: none was printed, it was used already (a code works once), or a later run printed another');
+    expect(r.ran).toEqual([]);
+    expect(r.envRan).toEqual([]);
+    // A terminal run keeps no nonce: its code is for that run alone.
+    const t = session();
+    expect((await t.run([ENV], { tty: true, answer: 'no' })).code).toBe(1);
+    expect(t.disk.has(file)).toBe(false);
+    // A record not of this version, another env's, a time ahead: refused.
+    expect(nonceProblem({ ...kept, format: 'x' }, { env: ENV, now: T0 })).toContain('not one this version writes');
+    expect(nonceProblem({ ...kept, env: 'sandbox-x' }, { env: ENV, now: T0 })).toContain('is for sandbox-x');
+    expect(nonceProblem({ ...kept, createdAt: new Date(T0 + 3_600_000).toISOString() }, { env: ENV, now: T0 })).toContain('no sensible time');
+    expect(nonceProblem({ ...kept, createdAt: new Date(T0).toISOString() }, { env: ENV, now: T0 + 60_000 })).toBeNull();
+  });
+
+  it("a code works once (L3): deployed, the same code again is refused; a wrong code spends the waiting one too", async () => {
+    const s = session();
+    const code = codeIn((await s.run([ENV])).out);
+    expect((await s.run([ENV, '--confirm', code])).code).toBe(0);
+    expect(s.disk.has(join(SECRETS, NONCE_FILE))).toBe(false);
+    const again = await s.run([ENV, '--confirm', code]);
+    expect(again.code).toBe(1);
+    expect(again.out).toContain('REFUSED: no code is waiting for sandbox-dev');
+    expect(again.ran).toEqual([]);
+    expect(again.envRan).toEqual([]);
+    const t = session();
+    const right = codeIn((await t.run([ENV])).out);
+    const wrong = right.replace(/.$/u, (c) => (c === '0' ? '1' : '0'));
+    const w = await t.run([ENV, '--confirm', wrong]);
+    expect(w.out).toContain('It is spent now');
+    const late = await t.run([ENV, '--confirm', right]);
+    expect(late.code).toBe(1);
+    expect(late.out).toContain('REFUSED: no code is waiting for sandbox-dev');
+    expect(changes(late.ran)).toEqual([]);
+  });
+
+  it('HEAD moved while the database changes ran (M2): deploy:env refuses, no Worker deployed', async () => {
+    const s = session();
+    const code = codeIn((await s.run([ENV])).out);
+    const r = await s.run([ENV, '--confirm', code], {
+      override: (c) => {
+        if (c.includes('migrations apply')) s.g.head = OTHER;
+        return undefined;
+      },
+    });
+    expect(r.code).toBe(1);
+    expect(changes(r.ran).length).toBeGreaterThan(0);
+    expect(r.out).toContain(`REFUSED: HEAD is ${OTHER} (tree ${TREE}), not the commit ${HEAD} (tree ${TREE}) that was confirmed`);
+    expect(r.envRan).toEqual([]);
+    expect(r.writes).toEqual([]);
   });
 
   it('another commit checked out since: refused, nothing run', async () => {
@@ -482,23 +559,50 @@ describe('deploy:all: refused before any code', () => {
     expect(after.out).toContain('--contract-after: the upgrade comes after this deploy');
     const code = codeIn(after.out);
     expect(after.out).toContain(`--confirm ${code} --contract-after`);
-    // The code is for the plan with --contract-after: without it, refused.
+    // The code is for the plan with --contract-after: without it, refused (and spent).
     expect((await s.run([ENV, '--confirm', code])).code).toBe(1);
-    expect((await s.run([ENV, '--confirm', code, '--contract-after'])).code).toBe(0);
-    const verified = { format: 'hana-id/contract-verified/v1', env: ENV, commit: OTHER, source: SOURCE, codeHash: 'x', stateVersion: 7, verifiedAt: '2026-12-14T09:00:00.000Z' };
+    const after2 = codeIn((await s.run([ENV, '--contract-after'])).out);
+    expect((await s.run([ENV, '--confirm', after2, '--contract-after'])).code).toBe(0);
+    const verified = { format: 'hana-id/contract-verified/v1', env: ENV, commit: OTHER, source: SOURCE, codeHash: LIVE, stateVersion: 7, verifiedAt: '2026-12-14T09:00:00.000Z' };
     const ok = await session({ git: { diff: 'contracts/hana-signer/src/lib.rs' } }).run([ENV], { verified });
     expect(ok.code).toBe(CONFIRM_EXIT);
-    expect(ok.out).toContain('contracts/hana-signer changed since sandbox-dev-2026-12-11 (1 file); contract:verify passed on sandbox-dev for this source (2026-12-14T09:00:00.000Z)');
+    expect(ok.out).toContain(`contracts/hana-signer changed since sandbox-dev-2026-12-11 (1 file); contract:verify passed on sandbox-dev for this source (2026-12-14T09:00:00.000Z), and ${SIGNER} runs that code (${LIVE})`);
     const otherSource = await session({ git: { diff: 'contracts/hana-signer/src/lib.rs' } }).run([ENV], { verified: { ...verified, source: TREE } });
     expect(otherSource.code).toBe(1);
     expect(otherSource.out).toContain('was for other contract source than this checkout');
   });
 
-  it('contractState, as a function', () => {
+  it("a noted pass whose code the signer doesn't run (L4): refused; the live hash unreadable: refused; read only when a pass is noted", async () => {
+    const verified = { format: 'hana-id/contract-verified/v1', env: ENV, commit: OTHER, source: SOURCE, codeHash: LIVE, stateVersion: 7, verifiedAt: '2026-12-14T09:00:00.000Z' };
+    const git = { git: { diff: 'contracts/hana-signer/src/lib.rs' } };
+    const other = await session(git).run([ENV], { verified, live: async () => '11111111111111111111111111111111' });
+    expect(other.code).toBe(1);
+    expect(other.out).toContain(`REFUSED: contracts/hana-signer changed since sandbox-dev-2026-12-11 (1 file) and ${SIGNER} runs code 11111111111111111111111111111111, not the ${LIVE} the noted contract:verify pass checked`);
+    const down = await session(git).run([ENV], { verified, live: async () => { throw new Error('fetch failed'); } });
+    expect(down.code).toBe(1);
+    expect(down.out).toContain(`${SIGNER}'s live code hash could not be read (fetch failed)`);
+    const gone = await session(git).run([ENV], { verified, live: async () => null });
+    expect(gone.out).toContain(`${SIGNER} does not exist on the network`);
+    // --contract-after still goes, as for no pass.
+    expect((await session(git).run([ENV, '--contract-after'], { verified, live: async () => 'x' })).code).toBe(CONFIRM_EXIT);
+    let reads = 0;
+    const live = async () => (reads++, LIVE);
+    await contractState({ git: fakeGit({ diff: 'contracts/hana-signer/src/lib.rs' }), env: ENV, head: HEAD, verified: undefined, contractAfter: false, liveCodeHash: live, signer: 's' });
+    await contractState({ git: fakeGit({}), env: ENV, head: HEAD, verified, contractAfter: false, liveCodeHash: live, signer: 's' });
+    expect(reads).toBe(0);
+  });
+
+  it('contractState, as a function; no earlier deploy tag (L5): a change is not ruled out, so a verified pass or --contract-after is needed', async () => {
     const git = fakeGit({});
-    expect(contractState({ git, env: ENV, head: HEAD, verified: undefined, contractAfter: false })).toEqual({ line: 'contracts/hana-signer unchanged since sandbox-dev-2026-12-11: no contract upgrade in this release', blocked: null });
+    const live = async () => LIVE;
+    const base = { env: ENV, head: HEAD, verified: undefined, contractAfter: false, liveCodeHash: live, signer: SIGNER };
+    expect(await contractState({ ...base, git })).toEqual({ line: 'contracts/hana-signer unchanged since sandbox-dev-2026-12-11: no contract upgrade in this release', blocked: null });
     const none: GitRun = (a) => (a[0] === 'tag' ? { status: 0, stdout: '' } : git(a));
-    expect(contractState({ git: none, env: ENV, head: HEAD, verified: undefined, contractAfter: false }).blocked).toBeNull();
+    const open = await contractState({ ...base, git: none });
+    expect(open.blocked).toContain("no earlier sandbox-dev deploy tag to compare contracts/hana-signer with, so a contract change can't be ruled out and no contract:verify pass is noted for this env");
+    expect((await contractState({ ...base, git: none, contractAfter: true })).blocked).toBeNull();
+    const verified = { format: 'hana-id/contract-verified/v1', env: ENV, commit: OTHER, source: SOURCE, codeHash: LIVE, stateVersion: 7, verifiedAt: '2026-12-14T09:00:00.000Z' };
+    expect((await contractState({ ...base, git: none, verified })).blocked).toBeNull();
   });
 
   it('a mainnet manifest, a dirty tree, no verify record: refused before the install, nothing run', async () => {

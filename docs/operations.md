@@ -864,23 +864,31 @@ reaches the Workers.
 
 **The confirmation is a code bound to the plan you read**: `<env>-<6 hex characters>` of a hash over the env, the
 commit, its tree, the prepare record (so the waiting migrations, restore points and snapshot), every Worker step's
-command, the confirmations setting, `--contract-after` and the names of the shell variables `deploy:env` names. In a
-terminal it asks you to type the code or the env name. Without one, the first run prints the summary and the line to
-run, changes nothing and exits 3 (so a script never reads it as deployed). The run with `--confirm <code>` doesn't
+command, the confirmations setting, `--contract-after`, the names of the shell variables `deploy:env` names, and a
+random nonce. In a terminal it asks you to type the code or the env name (that code is for that run alone). Without
+one, the first run prints the summary and the line to run, keeps the nonce in `.secrets/<env>/deploy-all-confirm.json`
+(0600, never printed: so the code can't be worked out from the checkout without seeing the summary), changes nothing
+and exits 3 (so a script never reads it as deployed). The run with `--confirm <code>` **spends the code first** (it
+deletes the nonce, whatever happens next: a code works once, and only the last one printed for the env), then doesn't
 prepare again: it reads the record, the secrets and the contract again, works the code out again and goes ahead only on
-the same one; `deploy:migrate` then takes only the record whose hash was confirmed. **Refused, nothing run**: a mistyped
-code, another env's, a code for a plan that changed since (another commit, a new `deploy:prepare`, a migration file
-added, the shell), and the record over 30 minutes old: run `deploy:all <env>` again for a new summary and code. There
-is **no `--yes`**. Like the terminal check, the code stops accidents, not someone set on going ahead.
+the same one; `deploy:migrate` then takes only the record whose hash was confirmed, and `deploy:env` only the confirmed
+commit and tree (a HEAD moved while the database changes ran is refused before any Worker). **Refused, nothing run**: a
+mistyped code, another env's, a code used already, one for a plan that changed since (another commit, a new
+`deploy:prepare` or `deploy:all`, a migration file added, the shell), and a code or record over 30 minutes old: run
+`deploy:all <env>` again for a new summary and code. There is **no `--yes`**. Like the terminal check, the code stops
+accidents, not someone set on going ahead with access to `.secrets/`.
 
 **Refused before any code is given**: everything `deploy:prepare` refuses (below), and
 
 - a required secret `MISSING` on a deployed Worker, or a Worker whose secret names can't be read (a missing one can't
   be ruled out): add it with `env-secrets` first; a Worker's first deploy uses the step-by-step commands below;
-- `contracts/hana-signer` changed since the env's last deploy tag without a `contract:verify` pass noted for this
-  contract source (`contract:verify` notes each pass in `.secrets/<env>/contract-verified.json`, "Upgrading the
-  contract"): upgrade the contract first, or, when the release's own section puts the contract after the Workers (the
-  v5 → v7 upgrade does), run it with `--contract-after` (the summary then says the upgrade comes after this deploy).
+- `contracts/hana-signer` changed since the env's last deploy tag (or no earlier deploy tag to compare with, so a
+  change can't be ruled out) without a `contract:verify` pass noted for this contract source whose code hash the
+  signer runs now (`contract:verify` notes each pass in `.secrets/<env>/contract-verified.json`, "Upgrading the
+  contract"; `deploy:all` reads the signer's live code hash from the manifest's RPC, a view, only when such a pass is
+  noted; a hash it can't read is a refusal too): upgrade the contract first, or, when the release's own section puts
+  the contract after the Workers (the v5 → v7 upgrade does), run it with `--contract-after` (the summary then says the
+  upgrade comes after this deploy).
 
 **How many confirmations** is the manifest's `deployConfirmations` (`envs/README.md`): absent, `one` on testnet (the
 database changes and the Workers together, the Tech Lead's decision of 2026-12-14) and `two` on any other network. With
@@ -1023,7 +1031,9 @@ as the section says.
 it printed the commands): `git tag -a <env>-<yyyy-mm-dd> <commit>`, or the day's next free `…b`, `…c` (an existing tag
 is never moved), with a message drafted from git: the pull requests merged since the env's last deploy tag and their
 titles, and the D numbers they name; then `git push origin refs/tags/<tag>:refs/tags/<tag>`, never `--force`, never
-waiting at a login prompt, with git's output shown. A commit already tagged gets no new tag. When the tag or its push
+waiting at a login prompt, with git's output shown. It reads origin's tags first (`git ls-remote --tags origin`): a
+name taken there is skipped, so a push is not refused over it with a stray tag left here; origin unreadable makes no
+tag (said loudly). A commit already tagged, here or on origin, gets no new tag. When the tag or its push
 fails it says so loudly, with the command to run by hand, and the deploy still passes. A run that left out the `check`
 step (`--only api`, say) makes no tag.
 
@@ -1506,7 +1516,8 @@ as before; `true` means links are refused until the council's `accept_unrecorded
 shows paused, any open council proposal left, and the relay keys still to replace. Exit 0 only when every check
 passes. A pass is noted in `.secrets/<env>/contract-verified.json` (0600, no secret: the env, the build's commit, the
 git tree of `contracts/hana-signer` there, the code hash, the time) for `deploy:all`, which goes ahead after a contract
-change only with a pass for this checkout's contract source, or with `--contract-after` (D1051).
+change only with a pass for this checkout's contract source whose code hash the signer still runs, or with
+`--contract-after` (D1051).
 
 **What each signing step refuses, sending nothing** (each refusal says why and what to do; tests in
 `scripts/test/contract-upgrade.test.ts`):
@@ -11499,8 +11510,10 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
     moves to the next base whose ports are all free, 200 apart in `--full` and 100 otherwise, upwards and then from
     4410, never one whose stacks land on a port browsers refuse or in the ephemeral range (49152 and up), at most 20
     tried; the header says so (`ports:    this checkout's base 6430 has ports taken (…); this run uses base 6730, …`),
-    and none free stops the run with nothing run (D1051). A set `HANA_E2E_PORT_BASE` is never moved: on taken ports
-    that run stops at once, as before. A moved base builds into a new `apps/e2e/.build/base-<base>/` (a cold build);
+    and none free stops the run with nothing run (D1051). It moves only off ports another program holds: when an e2e
+    stack answers its health check on one of the checkout's own stacks (another run of this checkout, or one left
+    running), or the run holds no verify lock (`--no-lock`), it stops at once, as before (one verify at a time). A set
+    `HANA_E2E_PORT_BASE` is never moved: on taken ports that run stops at once, as before. A moved base builds into a new `apps/e2e/.build/base-<base>/` (a cold build);
     the ports are checked again just before the run starts. verify's Playwright steps set
     `HANA_E2E_NO_REUSE=1`, so a server that takes a stack's port after the check fails the run when that stack starts
     (by hand, `pnpm --filter @hana-id/e2e e2e` still reuses a stack already up, checked by `global-setup`).

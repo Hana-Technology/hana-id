@@ -65,8 +65,10 @@
 // + 50, or base … base + 170 in --full: every one of those ports is checked before anything runs. With
 // HANA_E2E_PORT_BASE unset and a port of the checkout's base taken (another app: Discord's 6463), verify moves to the
 // next base whose ports are all free, 200 apart in --full and 100 otherwise, and says which (2026-12-14, D1051); a set
-// HANA_E2E_PORT_BASE is never moved: on taken ports that run stops at once. Runs side by side: bases 200 apart when any
-// of them is --full, 100 otherwise.
+// HANA_E2E_PORT_BASE is never moved: on taken ports that run stops at once. Nor does it move when an e2e stack answers
+// on the checkout's base (another run of this checkout, or a stack left running), or when the run holds no verify
+// lock (--no-lock: another run of this checkout may be going): those stop at once, as before. Runs side by side: bases
+// 200 apart when any of them is --full, 100 otherwise.
 //
 // Each step's output goes to a log in the system temp dir; a failing step's tail is printed, its running siblings are
 // stopped and nothing after it starts. Unit tests run 4 packages at a time in all and never beside another heavy step:
@@ -738,16 +740,26 @@ export function nextPortBases(start, browsers, { spacing, tries = AUTO_PORT_BASE
  *
  * - HANA_E2E_PORT_BASE set: that base, never moved (`execute` refuses it on taken ports, as before);
  * - unset: the checkout's base when every port of its stacks is free; else the first of nextPortBases whose are, with
- *   a note saying which ports were taken and which base it took; none free: an error, and nothing runs.
+ *   a note saying which ports were taken and which base it took; none free: an error, and nothing runs;
+ * - never moved, the run stopping as before (PR 381's review, L7), when the ports may be this checkout's own: an e2e
+ *   stack answers its health check on one of the checkout's stacks (another run of this checkout, or one left
+ *   running), or the run holds no verify lock (`locked` false: --no-lock, so another run of this checkout may be going;
+ *   one verify at a time). Moving is only for ports another program holds.
  *
- * `check` is checkLanePorts (a stand-in in the tests). Ports are checked again just before the run starts (execute).
+ * `check` is checkLanePorts and `health` stackHealth (stand-ins in the tests). Ports are checked again just before the
+ * run starts (execute).
  *
  * @returns {Promise<{ base: number, note: string | null } | { error: string }>}
  */
-export async function resolvePortBase({ value = process.env.HANA_E2E_PORT_BASE, start, browsers, mode, check = checkLanePorts, tries = AUTO_PORT_BASE_TRIES }) {
+export async function resolvePortBase({ value = process.env.HANA_E2E_PORT_BASE, start, browsers, mode, locked = true, check = checkLanePorts, health = stackHealth, tries = AUTO_PORT_BASE_TRIES }) {
   if (portBaseSet(value)) return { base: start, note: null };
-  const taken = await check(browserLanes(start, browsers));
+  const own = browserLanes(start, browsers);
+  const taken = await check(own);
   if (!taken) return { base: start, note: null };
+  if (!locked) return { error: `${taken}\nThis run holds no verify lock (--no-lock), so another run of this checkout may hold them: verify doesn't move to another base then.` };
+  for (const l of own) {
+    if (await health(l.base + 30)) return { error: `${taken}\nAn e2e stack answers on this checkout's base (another run of this checkout, or one left running): verify doesn't move away from it. Stop it, or set HANA_E2E_PORT_BASE.` };
+  }
   const spacing = PORT_BASE_SPACING[mode === 'full' ? 'full' : 'default'];
   const tried = [];
   for (const b of nextPortBases(start, browsers, { spacing, tries })) {
@@ -1978,6 +1990,7 @@ async function main() {
     return;
   }
   // Before the change is measured: the run checks the tree as it is when its turn comes.
+  let locked = false;
   if (!o.plan) {
     let lock;
     try {
@@ -1990,6 +2003,7 @@ async function main() {
       console.log(lock.message);
       process.exit(WAIT_EXIT_CODE);
     }
+    locked = !lock.skipped;
   }
   const pkgs = workspacePackages();
   const reads = scanReads(pkgs);
@@ -2012,7 +2026,7 @@ async function main() {
   let portNote = null;
   const planned = p.steps.filter((s) => s.stack && !s.skip).map((s) => s.stack);
   if (!o.plan && planned.length) {
-    const r = await resolvePortBase({ start: planned[0].base, browsers: planned.map((l) => l.browser), mode: o.mode });
+    const r = await resolvePortBase({ start: planned[0].base, browsers: planned.map((l) => l.browser), mode: o.mode, locked });
     if ('error' in r) {
       console.log(`verify: ${r.error}\nNothing was run.`);
       process.exitCode = 1;

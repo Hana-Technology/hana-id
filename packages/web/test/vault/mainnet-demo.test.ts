@@ -21,7 +21,7 @@ afterEach(() => {
   }
 });
 
-/** Inside the price table's validity (it was reviewed 2026-11-06 and expires 2026-12-21). */
+/** Inside the price table's validity (it was reviewed 2026-12-14 and expires 2027-01-28). */
 const NOW = Date.UTC(2026, 10, 10);
 const BASE = '0x2105';
 const USDC_BASE = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
@@ -244,7 +244,7 @@ describe('the mainnet demo in the vault', () => {
     expect(names.indexOf('mainnetDemo')).toBeGreaterThanOrEqual(0);
     expect(names.indexOf('mainnetDemo')).toBeLessThan(names.indexOf('ready'));
     const demoEvents = () => t.events.filter((e) => e.event === 'mainnetDemo').map((e) => e.data);
-    expect(demoEvents()).toEqual([{ evmChains: [8453], stellarNetworkPassphrase: STELLAR_MAINNET_PASSPHRASE, txCapUsdMicros: '9990000', pricesReviewedAt: '2026-11-06', pricesValidUntilMs: Date.UTC(2026, 11, 21) }]);
+    expect(demoEvents()).toEqual([{ evmChains: [8453], stellarNetworkPassphrase: STELLAR_MAINNET_PASSPHRASE, txCapUsdMicros: '9990000', pricesReviewedAt: '2026-12-14', pricesValidUntilMs: Date.UTC(2027, 0, 28) }]);
     // Turned off: the next GET /v1/app (here the re-read before a mainnet request) tells the SDK null.
     await login(t, g, { iat: Math.floor(NOW / 1000), exp: Math.floor(NOW / 1000) + 3600 });
     t.browser.backend.app = { ...t.browser.backend.app, mainnetDemo: false };

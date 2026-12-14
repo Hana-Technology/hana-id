@@ -3937,7 +3937,7 @@ value, and the wallet's balance (a warning above $10, never a block). Anything H
 `mainnet_demo_unknown_call` / `mainnet_demo_unpriced`; over the cap `mainnet_demo_over_cap`; a Sodax deposit bound for anyone but the user `mainnet_demo_wrong_destination`). It exists only in a
 dev env (`local*`, `sandbox*`) on testnet: the CLI, the admin console, the API and the vault's own build all refuse it
 anywhere else. Requests are valued with CoinGecko's live prices when the API can get them, see below; the fixed price
-table (`packages/core/src/mainnet-demo.ts` `MAINNET_DEMO`) stands in per asset and expires on **2026-12-21**: after
+table (`packages/core/src/mainnet-demo.ts` `MAINNET_DEMO`) stands in per asset and expires on **2027-01-28** (re-reviewed 2026-12-14, D1066): after
 that a request that depends on a fixed price is refused (`mainnet_demo_prices_stale`) until someone reviews the prices
 and redeploys the pages. Live prices don't depend on that date.
 
@@ -4021,8 +4021,8 @@ recorded. The rows are kept 24 months (the monthly retention job), and `uid-eras
 of an erasure request ("Retention" below, D433).
 
 **Reviewing the prices.** Edit `MAINNET_DEMO` (prices, `reviewedAt`, `validUntilMs` at most 45 days on), keep each
-price above the market, run `corepack pnpm --filter @hana-id/core test`, record it in `docs/decisions.md` (D429), and
-redeploy the pages.
+price above the market, run `corepack pnpm --filter @hana-id/core test` (and the web and react tests that pin the dates), record it with
+`pnpm decision:new` (amends D429; the last review is D1066), and redeploy the pages.
 
 ## Hot DB migration 0006 and the new gate (batch C3, milestone M1)
 

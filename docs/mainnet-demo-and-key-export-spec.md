@@ -114,10 +114,11 @@ and the contract read the same values.
 > **Amended by D436 (2026-11-09, built on `feat/mainnet-demo-live-prices`, not merged):** the vault now values each
 > request with live CoinGecko prices from the API (`mainnetDemoPrices` in `GET /v1/app`, live × 1.05 clamped to a band
 > per asset), and this table is what stands in, per asset, and the band's ceiling. Its expiry still refuses a request
-> that depends on a fixed price past 2026-12-21. Live prices are in `docs/api.md`; the band and worst case in
+> that depends on a fixed price past 2027-01-28 (was 2026-12-21; re-reviewed 2026-12-14, D1066). Live prices are in `docs/api.md`; the band and worst case in
 > `docs/security.md`; the rest of this section still holds for the fixed table.
 
-`packages/core/src/mainnet-demo.ts` `MAINNET_DEMO`, reviewed 2026-11-06, valid until 2026-12-21. Prices are
+`packages/core/src/mainnet-demo.ts` `MAINNET_DEMO`, reviewed 2026-11-06, valid until 2026-12-21 (re-reviewed 2026-12-14 with the same prices, valid
+until 2027-01-28: D1066). Prices are
 deliberately **above** the market (a live price couldn't be confirmed on 2026-11-06; ETH was about $3,050 a year
 earlier): a higher price makes the cap stricter and the balance warning earlier, so both errors are on the safe side.
 
@@ -315,4 +316,4 @@ which this branch doesn't replace.
 2. Done 2026-11-09: D41 (export mandatory, no partner switch) stands for mainnet (D431 confirmed, `mainnet-readiness.md` 1.18).
 3. Apply migration 0013 on sandbox-dev, deploy (`docs/operations.md` "Mainnet demo and key export events"), then turn
    the demo on for the Sodax demo app only, and off when the demo ends.
-4. Review the price table against a live source before the demo, and before 2026-12-21.
+4. Review the price table against a live source before the demo, and before 2027-01-28 (last reviewed 2026-12-14, D1066).

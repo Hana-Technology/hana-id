@@ -61,14 +61,14 @@ export interface DemoStellar {
 }
 
 /**
- * The reviewed config (2026-11-06; identifiers from Circle's USDC contract addresses page and @sodax/sdk 2.2.0's
- * packaged config, pinned by test/mainnet-demo.test.ts). The fixed prices are above the market on purpose. The
- * fixed table is what is used when no live price can be.
+ * The reviewed config (identifiers 2026-11-06, from Circle's USDC contract addresses page and @sodax/sdk 2.2.0's
+ * packaged config, pinned by test/mainnet-demo.test.ts; prices re-checked against the market 2026-12-14). The fixed
+ * prices are above the market on purpose. The fixed table is what is used when no live price can be.
  */
 export const MAINNET_DEMO = Object.freeze({
-  reviewedAt: '2026-11-06',
+  reviewedAt: '2026-12-14',
   /** 45 days after the review: then every demo request is refused (`mainnet_demo_prices_stale`). */
-  validUntilMs: Date.UTC(2026, 11, 21),
+  validUntilMs: Date.UTC(2027, 0, 28),
   /** At most $9.99 per transaction, fee included (the user: "limit funds to <$10"). */
   txCapUsdMicros: MAINNET_DEMO_TX_CAP_USD_MICROS,
   /** The approval popup warns when the wallet holds more than this (a warning, never a block). */

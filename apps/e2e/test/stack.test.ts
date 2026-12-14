@@ -823,7 +823,7 @@ describe('the Hana API: apps/api’s Worker, /v1/login and /v1/derive mocked', (
 
   it('reports the fingerprint it was given on /__e2e/health, to requests without an Origin only', async () => {
     const api = new MockApi(new D1Shim(), chain, modules, { nearRpc, fingerprint: 'f00d' });
-    expect(await (await call(api, '/__e2e/health')).json()).toEqual({ ok: true, fingerprint: 'f00d' });
+    expect(await (await call(api, '/__e2e/health')).json()).toEqual({ ok: true, fingerprint: 'f00d', clockOffsetMs: 0 });
     expect((await call(api, '/__e2e/health', { origin: PARTNER_ORIGIN })).status).toBe(403);
   });
 });

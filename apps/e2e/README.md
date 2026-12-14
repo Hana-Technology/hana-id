@@ -9,6 +9,7 @@ corepack pnpm --filter @hana-id/e2e e2e           # build + local stack + all th
 corepack pnpm --filter @hana-id/e2e e2e --project webkit tests/approval.spec.ts
 cd apps/e2e && corepack pnpm exec playwright test --project=chromium tests/email.spec.ts   # one spec, one browser
 HANA_E2E_PORT_BASE=4510 corepack pnpm --filter @hana-id/e2e e2e   # a base of your choice (a worktree has its own by default; not 5010: see below)
+HANA_E2E_FAKE_DATE=2027-01-15 HANA_E2E_NO_REUSE=1 corepack pnpm --filter @hana-id/e2e e2e   # the whole run as if on that date (below)
 corepack pnpm --filter @hana-id/e2e test          # unit tests of the stack's mocks (part of `pnpm -r test`)
 corepack pnpm --filter @hana-id/e2e staff-demo out-of-money   # the staff admin portal's hand test: a relayer state (below)
 corepack pnpm --filter @hana-id/e2e staff-demo labels-waiting # … or a partner's request labels in the staff feed (below)
@@ -313,7 +314,19 @@ screen they save; no flow test asserts it. Every screenshot in these specs waits
 
 The mainnet demo (D428) and the export's guarded reveal (D430): `tests/mainnet-demo.spec.ts` (Horizon and Base's RPC
 routed, never the real network). With `HANA_SHOTS_DIR=<dir>` it also saves its screens there (Chromium only; a shown
-key is masked). Buttons behind the guard (Approve, the export's Continue and Show key) take `approve()` or
+key is masked). The stack's CoinGecko answers live prices updated just now, each × 1.05 exactly the fixed table's
+(`coingeckoAnswer`, `src/server/google-backend.ts`), so the demo's specs value requests as before on any date (the fixed
+table ends at `MAINNET_DEMO.validUntilMs`). Two tests pin their clock (`pinClock`, `tests/fixtures.ts`), which takes
+CoinGecko down for them: a day before the table's end the fixed table values and signs, a day after it every request is
+refused (`mainnet_demo_prices_stale`).
+
+Clocks (`src/clock-offset.ts`): `HANA_E2E_FAKE_DATE=<ISO date>` runs the whole suite as if on that date, the stack
+(`src/server/stack-clock.ts`), the Google stub and the browsers alike (with `HANA_E2E_NO_REUSE=1`, or after stopping a
+running stack: global setup refuses a stack on another clock). `pinClock(page, google, atMs)` moves one test's clock
+only: its browser context (Playwright's clock), its stub's tokens, and every request it makes to the stack, which
+carries `x-e2e-clock-offset-ms` and is answered on that clock, with whatever it does (its awaits, timers, calls to the
+mocked NEAR RPC). A spec that builds a timestamp itself takes `e2eNow()`, not `Date.now()`. The admin lanes keep their
+own clocks (`src/server/lane-clock.ts`). Buttons behind the guard (Approve, the export's Continue and Show key) take `approve()` or
 `guardedClick()` (`tests/fixtures.ts`): wait 1 s, move the pointer, then click. The first click on a freshly loaded
 popup's first screen (the email step's Send code) takes `clickUntilTaken()`: under load Firefox can lose the press of
 a click sent to a new popup (`mouseup` with no `mousedown`, so no click), though Playwright's checks pass. It clicks again

@@ -84,6 +84,8 @@ export interface ApiModules {
   clearInstantSigninCache(): void;
   /** apps/api/src/views.ts: forgets this isolate's cached views of a scope (its clients changed on the mocked chain). */
   forgetScope(scopeId: string): void;
+  /** apps/api/src/mainnet-demo-prices.ts: forgets the isolate's live prices and its refresh gate (`keepCache`: not the cached entry). */
+  clearMainnetDemoPrices(o?: { keepCache?: boolean }): Promise<void>;
 }
 
 const API_SRC = new URL('../../../api/src/', import.meta.url);
@@ -105,6 +107,7 @@ export async function loadApiModules(): Promise<ApiModules> {
   ]);
   const settings = await load<Pick<ApiModules, 'clearInstantSigninCache'>>('fingerprints/settings.ts');
   const views = await load<Pick<ApiModules, 'forgetScope'>>('views.ts');
+  const prices = await load<Pick<ApiModules, 'clearMainnetDemoPrices'>>('mainnet-demo-prices.ts');
   return {
     worker: index.default,
     LoginRelay: index.LoginRelay,
@@ -121,5 +124,6 @@ export async function loadApiModules(): Promise<ApiModules> {
     handleAuthHost: host.handleAuthHost,
     clearInstantSigninCache: settings.clearInstantSigninCache,
     forgetScope: views.forgetScope,
+    clearMainnetDemoPrices: prices.clearMainnetDemoPrices,
   };
 }

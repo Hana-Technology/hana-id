@@ -34,7 +34,7 @@
 //                                     pk_live_ key, on LIVE_SCOPE_ID unless scopeId says otherwise)
 //   POST /__e2e/apps/<pk>/revoke      every live share of the app is revoked (an unlock then gets 410 share_revoked)
 //   GET  /__e2e/apps/<pk>/shares      [{counter, revoked, partnerOrigin}], oldest first
-//   GET  /__e2e/health                {ok, fingerprint} (fingerprint.ts)
+//   GET  /__e2e/health                {ok, fingerprint, clockOffsetMs} (fingerprint.ts; the run's clock, clock-offset.ts)
 //   GET  /__e2e/chain[?sub=<sub>]     {relayed: [{method, tokens: [{provider, sub, claims}]}], sessions}: the transactions
 //                                     the relayer sent that carried a token (of `sub`), and the live sessions on its
 //                                     path; claim names only, never a token
@@ -121,6 +121,8 @@ import type { ApiApp, ApiCtx, ApiEnv, ApiModules } from './api-modules.ts';
 import { CHANGE_DELAY_MS, type Chain, type RelayedTx, mpcAnswer } from './chain.ts';
 import type { D1Shim } from './d1.ts';
 import { json } from './http.ts';
+import { runClockOffsetMs } from '../clock-offset.ts';
+import { pinnedClockOffset } from './stack-clock.ts';
 import { switchHolders } from './switch-holders.ts';
 import type { MockEvm } from './partner.ts';
 import { ExecContext, MemoryNamespace, allowAllLimiter, allowAllRateLimit } from './workers.ts';
@@ -546,7 +548,12 @@ export class MockApi {
     if (url.pathname.startsWith('/__e2e/')) return this.control ? this.controlEndpoint(req, url) : json(404, { error: 'not_found' });
     if (req.method === 'POST' && MOCKED.has(url.pathname)) return this.mocked(req, url.pathname);
     if (SPONSOR_ROUTES.has(url.pathname)) return this.sponsorRoute(req, url);
-    return this.api.worker.fetch(req, this.env, this.exec);
+    const res = await this.api.worker.fetch(req, this.env, this.exec);
+    // A pinned test's GET /v1/app ahead of the run's time (stack-clock.ts) may have set the Worker's price refresh gate
+    // to its time, which would hold every other test's refreshes off until then: forgotten, so the next request of any
+    // other test refreshes at once (the stack's CoinGecko answers in-process). Its prices were the fixed table anyway.
+    if (url.pathname === '/v1/app' && (pinnedClockOffset() ?? 0) > 0) await this.api.clearMainnetDemoPrices({ keepCache: true });
+    return res;
   }
 
   /** A sponsorship route, answered by the Worker with this app's EVM_SPONSOR; counted, and held while the test asks. */
@@ -947,7 +954,7 @@ export class MockApi {
     // Pages can't reach these: no CORS, and a browser request always carries an Origin on POST.
     if (req.headers.get('origin') !== null) return json(403, { error: 'forbidden' });
     const p = url.pathname;
-    if (p === '/__e2e/health') return json(200, { ok: true, fingerprint: this.fingerprint });
+    if (p === '/__e2e/health') return json(200, { ok: true, fingerprint: this.fingerprint, clockOffsetMs: runClockOffsetMs() });
     if (p === '/__e2e/google-key' && req.method === 'GET' && this.googleKey) return json(200, await this.googleKey());
     if (p === '/__e2e/chain' && req.method === 'GET') return json(200, this.chainView(url.searchParams.get('sub')));
     if (p === '/__e2e/evm-sponsor') return this.sponsorControl(req, url);

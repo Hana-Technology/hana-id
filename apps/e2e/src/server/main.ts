@@ -38,11 +38,13 @@
 // Google is not served here: the tests route accounts.google.com and www.googleapis.com to an OIDC stub inside the
 // browser context (src/google-stub.ts), so the bundles keep their hard-coded Google endpoints.
 import '../port-env.ts'; // first: this checkout's port base, before stack.ts reads it
+import './stack-clock-install.ts'; // then the stack's clock (stack-clock.ts), before any other module reads the time
 import { buildAll } from '../build.ts';
 import { stackFingerprint } from '../fingerprint.ts';
 import { ADMIN_LANES, CONSOLE_LANES, EMAIL_ISS, LIVE_API_URL, LIVE_AUTH_ORIGIN, LIVE_ENV_NAME, LIVE_NEAR_RPC, LIVE_VAULT_ORIGIN, PASSKEY_AUTH_ORIGIN, PASSKEY_ENV_NAME, PORTS, PREVIEW_AUTH_ORIGIN, PREVIEW_ENV_NAME, PREVIEW_ORIGINS, QUEUE_LINE_ENV_NAME, REJECT_FIRST_ENV_NAME, SECOND_REQUEST_ENV_NAME, SIGNIN_FIRST_ENV_NAME, SIMPLER_CONSENT_ENV_NAME, SIMPLER_CONSENT_REJECT_FIRST_ENV_NAME } from '../stack.ts';
 import { MockApi } from './api.ts';
 import { GoogleBackend } from './google-backend.ts';
+import { installClockPropagation } from './stack-clock.ts';
 import { newAccessKeys } from './access.ts';
 import { AdminLanes } from './admin-lane.ts';
 import { LocalIssuer, newIssuerKey } from './issuer.ts';
@@ -66,6 +68,8 @@ export async function startStack(fingerprint: string): Promise<void> {
   // Google's server-side endpoints for the Workers in this process (google-match's tokeninfo, userinfo, JWKS, revoke).
   const google = await GoogleBackend.create();
   google.install();
+  // A pinned test's calls from here to the stack's other servers (the mocked NEAR RPC) stay on its clock.
+  installClockPropagation();
   chain.googleKid = google.kid;
   const evm = new MockEvm(e2eRelayer().address);
   const api = new MockApi(d1, chain, modules, { fingerprint, email: { iss: EMAIL_ISS, publicKeys: [issuerKey.publicJwk] }, googleKey: () => google.privateJwk(), evm });

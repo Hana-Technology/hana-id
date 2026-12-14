@@ -619,22 +619,26 @@ export async function actionUnderSentence(page: Page, sentence: Locator, button:
 }
 
 /**
- * Before measuring a box or a position: nothing on the page is still animating into place (every finite animation has
- * finished). A popup's card rises as it opens (the brand's `jp-modal-in`: 320 ms, from `translateY(10px) scale(.98)`),
- * which moves every box on it; measured mid-rise a box is a few px off where it stays, and a later measurement then
- * "moves" (PR 400: the consent fold's toggle, "Reject" first's button edges). Every spec that measures boxes or
- * positions calls this first. An endless animation (a spinner) isn't waited for; with nothing animating it returns at
- * once.
+ * Before measuring a box or a position: nothing on the page is still moving into place. A popup's card rises as it
+ * opens (the brand's `jp-modal-in`: 320 ms, from `translateY(10px) scale(.98)`), which moves every box on it; measured
+ * mid-rise a box is a few px off where it stays, and a later measurement then "moves" (PR 400: the consent fold's
+ * toggle, "Reject" first's button edges). Every spec that measures boxes or positions calls this first. It waits for
+ * the running animations and transitions that change a box's place or size (transform, size, spacing, position), not
+ * for colour or opacity ones, nor endless ones (a spinner), and for 2 s at most: a page that draws no new frame (a
+ * colour transition after `emulateMedia` in a popup headless Chromium doesn't repaint) never ends its transitions, and
+ * a wait for them would hang the test. With nothing moving it returns at once.
  */
 export async function animationsDone(page: Page): Promise<void> {
-  await page.evaluate(() =>
-    Promise.all(
-      document
-        .getAnimations()
-        .filter((a) => Number.isFinite(a.effect?.getComputedTiming().endTime ?? Number.POSITIVE_INFINITY))
-        .map((a) => a.finished.catch(() => undefined)),
-    ).then(() => undefined),
-  );
+  await page.evaluate(async () => {
+    const moves = /^(transform|translate|scale|rotate|width|height|min-|max-|margin|padding|top|left|right|bottom|inset|font-size|line-height|gap|row-gap|column-gap|border-width|flex|grid)/u;
+    const property = (k: string) => k.replace(/[A-Z]/gu, (c) => `-${c.toLowerCase()}`);
+    const moving = document.getAnimations().filter((a) => {
+      if (a.playState !== 'running' || !Number.isFinite(a.effect?.getComputedTiming().endTime ?? Number.POSITIVE_INFINITY)) return false;
+      const frames = a.effect instanceof KeyframeEffect ? a.effect.getKeyframes() : [];
+      return frames.some((f) => Object.keys(f).some((k) => !['offset', 'computedOffset', 'easing', 'composite'].includes(k) && moves.test(property(k))));
+    });
+    await Promise.race([Promise.all(moving.map((a) => a.finished.catch(() => undefined))), new Promise((r) => setTimeout(r, 2_000))]);
+  });
 }
 
 /**

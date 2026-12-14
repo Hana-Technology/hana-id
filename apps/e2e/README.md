@@ -313,8 +313,9 @@ screen they save; no flow test asserts it. Every screenshot in these specs waits
 
 Measuring boxes or positions in a popup: a popup's card rises as it opens (the brand's `jp-modal-in`, 320 ms, from
 `translateY(10px) scale(.98)`), which moves every box on it, so a box measured in those 320 ms is a few px off where
-it stays. `animationsDone(page)` (`tests/fixtures.ts`) waits for every finite animation to end (a spinner's endless
-one isn't waited for); every spec that measures a popup's boxes or positions calls it first: `consent-fold`,
+it stays. `animationsDone(page)` (`tests/fixtures.ts`) waits for the running animations and transitions that change a
+box's place or size (not colour or opacity ones, nor a spinner's endless one), for 2 s at most (a popup in headless
+Chromium that draws no new frame never ends a colour transition started by `emulateMedia`); every spec that measures a popup's boxes or positions calls it first: `consent-fold`,
 `approvals-reject-first`, `approvals-queue-line`, `approval-window-ui`, `approval`, `approval-preview`,
 `approval-glance`, `test-app-badge`, `partner-labels-window`, `shared-wallet`, and the shared measurers
 (`dividerProblems`, `whoWhereOnFirstScreen`, `actionUnderSentence`). Not a check made at the start of every popup:

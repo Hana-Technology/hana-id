@@ -508,8 +508,9 @@ export class FakeBackend {
     const rootKey = identityKeyHex(SCOPE, 'passkey', sub);
     const account = this.accounts.get(rootKey);
     const epoch = account?.epoch ?? 0;
-    const action = path === '/v1/link/retire/cancel' ? 'cancel-retire-root' : 'unlink';
-    const member = action === 'unlink' ? (b.memberKey as string) : rootKey;
+    // D1059: a banner's Cancel by the passkey (`cancel_link` of a waiting member) beside piece 6-5's two.
+    const action = path === '/v1/link/retire/cancel' ? 'cancel-retire-root' : path === '/v1/link/cancel' ? 'cancel' : 'unlink';
+    const member = action === 'cancel-retire-root' ? rootKey : (b.memberKey as string);
     const nonce = base64UrlDecode(linkChangeNonce(ENV.signer, SCOPE, action, fromHex(rootKey), fromHex(member), b.epoch as number, Uint8Array.from(b.salt as number[])));
     const origins: PasskeyOrigin[] = this.passkeyConfig.origins.map(([rpId, origin]) => ({ rpId, origin }));
     const rec = (cred: Uint8Array, keyId: Uint8Array) => {
@@ -528,6 +529,13 @@ export class FakeBackend {
     }
     const i = account?.members.findIndex((m) => m.key === member) ?? -1;
     if (!account || i < 0) return say('refused', apiError(422, 'link_refused', { reason: 'no_such_member' }));
+    // links.rs: `cancel_link` takes a waiting member only (an active one is `unlink_identity`'s).
+    if (action === 'cancel') {
+      if (account.members[i]!.active) return say('refused', apiError(422, 'link_refused', { reason: 'link_active' }));
+      account.members.splice(i, 1);
+      account.epoch += 1;
+      return say('cancelled', json(200, { result: null, nearTx: this.nextTx(), requestId: 'rq' }));
+    }
     account.members.splice(i, 1);
     account.epoch += 1;
     account.unlinked.push(member);
@@ -892,7 +900,7 @@ export class FakeBackend {
       this.link(a, n, { active: false, effectiveAtMs, auto: false });
       return json(200, { result: { effectiveAtMs }, nearTx: this.nextTx(), requestId: 'rq' });
     }
-    if (call.path === '/v1/link/retire/cancel' || (call.path === '/v1/link/unlink' && typeof b.jwt === 'string' && isPasskeyProofText(b.jwt))) {
+    if (call.path === '/v1/link/retire/cancel' || ((call.path === '/v1/link/unlink' || call.path === '/v1/link/cancel') && typeof b.jwt === 'string' && isPasskeyProofText(b.jwt))) {
       // Piece 6-5b: a token here is a backup's stop; a passkey proof is the passkey's own change (piece 6-5).
       const byToken = typeof b.jwt === 'string' && !isPasskeyProofText(b.jwt);
       const change = (): Response | Promise<Response> => (byToken ? this.backupStop(call.path, b) : this.passkeyChange(call.path, b));

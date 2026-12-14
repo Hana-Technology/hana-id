@@ -26,7 +26,7 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code with every change. Current release: SDK 0.7.0.
+Last verified against code with every change. Current release: SDK 0.8.0.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -290,13 +290,13 @@ release with their SHA-256 checksums: check them (`shasum -a 256 *.tgz`), then i
 or yarn. Install every package you use, `@hana-id/core` included, from its tarball, never from a registry:
 
 ```sh
-npm install ./hana-id-core-0.7.0.tgz ./hana-id-web-0.7.0.tgz              # always
-npm install ./hana-id-react-0.7.0.tgz                                      # React apps
-npm install ./hana-id-sodax-0.7.0.tgz @sodax/types@2.2.0                   # Sodax adapters
+npm install ./hana-id-core-0.8.0.tgz ./hana-id-web-0.8.0.tgz              # always
+npm install ./hana-id-react-0.8.0.tgz                                      # React apps
+npm install ./hana-id-sodax-0.8.0.tgz @sodax/types@2.2.0                   # Sodax adapters
 ```
 
 Commit the tarballs to your repository (or a private artifact store) and depend on them by path
-(`"@hana-id/web": "file:vendor/hana-id-web-0.7.0.tgz"`), so every install gets the same bytes.
+(`"@hana-id/web": "file:vendor/hana-id-web-0.8.0.tgz"`), so every install gets the same bytes.
 
 | Package | What | Peer dependencies (tested) |
 |---|---|---|
@@ -317,32 +317,69 @@ for (Journear Passport origins, NEAR accounts, RPC, pinned MPC key; all public v
 pilot ships `sandbox-dev`, whose Journear Passport side runs on NEAR testnet (your users' wallets are Stellar, EVM and NEAR; see the note
 at the top). A new environment means a new release.
 
-### Next release
+### Release notes
 
-**0.8.0** (next release, **not yet published**; stay on your current release until Journear sends you its tarballs).
-Code written for 0.7.0 builds as it is, unless it lists every sign-in method in a `switch` or a type of its own: add
-`'passkey'`. Replace all the tarballs you use together.
+**0.8.0** (after 0.7.0, **not yet published**: until Journear sends you its tarballs, stay on 0.7.0; same
+environments: `sandbox-dev`). Code written for 0.7.0 builds as it is, unless it lists every sign-in method or every
+`loginProgress` step in a `switch` or a type of its own: add `'passkey'`. Nothing the SDK already did changed.
+Replace all the tarballs you use together (they depend on each other at `^0.8.0`).
 
-In short: **passkeys**. Once Journear turns passkeys on for your app, your users can sign in with a passkey (Face
-ID, a fingerprint, a screen lock or a security key) instead of Google or email. Only pages on 0.8.0 or later ever
-offer one: with 0.7.0 or earlier your users see exactly what they see today.
+In short: **passkey sign-in**. Your users can sign in with a passkey (Face ID, a fingerprint, a screen lock or a
+security key) instead of Google or email. **Passkeys are off for now.** They work only once Journear switches them
+on for your environment and your app, and Journear will tell you when. Until then your users see exactly what they
+see today, and `login({ method: 'passkey' })` rejects with `login_method_unavailable`. Pages on 0.7.0 or earlier
+never offer a passkey, even once they are on.
 
 - New: `hana.login({ method: 'passkey' })`, in a click like any `login()`, opens the Journear Passport window
   straight on its passkey step. Without a method, the window offers a passkey beside Google and email. An app
   without passkeys rejects it with `login_method_unavailable` (as for email).
 - New: `'passkey'` can be a sign-in method's `provider` in `hana.account()` and `linkChanged`. A passkey can only be
   a wallet's own sign-in, never one linked to another wallet; `linkAccount()` still takes Google and email only.
+  So a passkey makes a wallet of its own, with its own addresses: a user who already has a wallet from Google or
+  email keeps signing in that way to reach it. Journear's window offers a new passkey wallet a Google or email
+  backup; your page does nothing for that.
+- New: `linkAccount()` works on a passkey wallet: it adds a Google or email backup, and asks for the passkey.
+  Journear's window says first that it adds a backup, then signs in the new method, then asks the user to confirm
+  with the wallet's passkey (never with a backup). Same call, same answer, same 24 h wait. It rejects with
+  `link_refused` `unsupported` while the passkey is being removed, and with `wrong_account` when another passkey
+  answered.
 - New: `hana.account()` also returns `passkeyRemoval`: null, or when the wallet's passkey is being removed,
   `{ effectiveAtMs, requestedByKind, inForce, final }` (when it stops working; which sign-in asked, or null; whether
-  it no longer works; whether that is settled). Show it to the user, as you show a pending method.
-- New: `loginProgress` stage `passkey`, while the device asks the user for their passkey.
+  it no longer works; whether that is settled). Show it to the user, as you show a pending method. Keeping or
+  removing the passkey happens in Journear's window and Passport Home, not in your page.
+- New: `loginProgress` stage `passkey`, while the device asks the user for their passkey (suggested words: "Use
+  your passkey"; [section 3](#3-create-the-client)). React: `useHana().loginStage` can be `passkey`.
 - New types: `HanaAccount`, `PasskeyRemoval` and `LoginMethod`, from `@hana-id/web` and `@hana-id/react`.
 - For your backend: the identity token's `login_methods` claim can be `["passkey"]`. If you check its values, accept
   it.
 
-### Release notes
+Since 0.7.0, from Journear Passport's side (every SDK release, on sandbox-dev since 2026-12-14; nothing to change):
 
-**0.7.0** (after 0.5.3, **not yet published**: until Journear sends you its tarballs, stay on 0.4.1; same
+- **Faster sign-in for linked accounts.** A Google sign-in that opens a wallet linked to an email no longer waits
+  for the email check, from the second sign-in on a browser. Measured on sandbox-dev: about 8 s from Google's answer
+  to a ready wallet, down from about 10 to 11 s.
+- **A sign-out while the wallet loads ends the sign-in at once**: `login()` rejects with `login_cancelled` and
+  `data.reason: 'logout'` (show nothing for it; [section 4](#your-own-loading-state)).
+- **A new card: "A sign-in was removed."** The signer contract's update is live on sandbox-dev (2026-12-14). When
+  a sign-in is refused because one of the wallet's sign-in methods was just removed, Journear's card says "A
+  sign-in was removed." with "Sign in again", and `login()` rejects with `api_unavailable` or `derive_failed` and
+  `data.reason: 'session_cut_off'`. This can happen to Google and email sign-ins too, even with passkeys off
+  ([section 4](#the-window-closes-before-login-resolves)).
+- **Approvals: no change.** The approval windows, their words and what they ask are as in 0.7.0. A sign-out still
+  closes an open approval window and refuses its request (`4900`); nothing is signed after it.
+
+**Upgrading from 0.7.0 to 0.8.0:**
+
+1. Replace the four tarballs (or the ones you use) together, check them against the new `SHA256SUMS`, reinstall, and
+   clear your bundler's cache (Vite: delete `node_modules/.vite`, or start once with `npm run dev -- --force`).
+2. If your code lists every sign-in method or every `loginProgress` step (a `switch`, a `Record`), add `'passkey'`.
+   For a step you don't know, show "Signing in…".
+3. If your backend checks the identity token's `login_methods`, accept `"passkey"`.
+4. Nothing else. To offer passkeys later: ask Journear to switch them on for your app, add a "Sign in with a
+   passkey" button that calls `hana.login({ method: 'passkey' })` in its click if you want one (the window offers a
+   passkey anyway), and show `passkeyRemoval` where you show the wallet's sign-in methods.
+
+**0.7.0** (after 0.5.3, **sent 2026-12-11**; same
 environments: `sandbox-dev`). There is no 0.6.0: it was a draft that was never sent out, and everything in it is in
 0.7.0. Code written for 0.5.3 builds as it is. Two things the SDK does changed (a repeat `login()`, signing while
 the wallet loads; both below), and Journear's card is now quiet. Replace all the tarballs you use together (they
@@ -803,6 +840,7 @@ never the code. Suggested:
 | `popup_connected` | the Journear Passport window opened | "Signing in…" |
 | `google` | the user went to Google | "Continue in the Google window" |
 | `email_code` | a code was emailed | "Check your email for a code" |
+| `passkey` | the device asks for the passkey (SDK 0.8.0) | "Use your passkey" |
 | `token` | Google or the email code answered | "Signing in…" |
 | `linking` | this sign-in joins two sign-in methods | "Signing in…" |
 | `chain` | the window's part is done; the wallet loads (the window usually closes now) | "Loading your wallet…" |
@@ -1133,7 +1171,7 @@ button.addEventListener('click', async () => {
   - `await hana.account()` → `{methods: [{provider: 'google' | 'email', status: 'active' | 'pending', effectiveAtMs,
     root}]}`: the wallet's own method (`root: true`) and the ones linked to it. With SDK 0.8.0, `provider` can also be
     `'passkey'` (only ever `root: true`), and the answer adds `passkeyRemoval` (null, or the passkey's removal:
-    `{effectiveAtMs, requestedByKind, inForce, final}`, [next release](#next-release)). No identifiers, no addresses. Calls
+    `{effectiveAtMs, requestedByKind, inForce, final}`, [release notes, 0.8.0](#release-notes)). No identifiers, no addresses. Calls
     within 5 s of a read share it. After a login, a link or a banner's action the vault reads afresh, and a call made
     then waits for that read, so it always includes the change; if that read fails, the call fails with
     `api_unavailable` (try again) rather than answer the list from before. When a sign-in method is removed or a
@@ -1147,7 +1185,16 @@ button.addEventListener('click', async () => {
     another address (a second Google account, a work email). The Journear Passport popup signs in the new method, then the
     wallet's own; the link opens the wallet after 24 h (`{provider, status: 'pending', effectiveAtMs}`). It rejects
     with `link_refused` (`data.reason`: `provider_taken`, `account_full`, `already_linked`, `has_wallet` when that
-    method already opened a wallet of its own, `links_unavailable`) before any transaction.
+    method already opened a wallet of its own, `links_unavailable`, `wrong_account` when the wallet's own sign-in was
+    another account) before any transaction.
+    On a wallet made with a passkey (SDK 0.8.0 or later), the new method is the wallet's backup: the popup says
+    "Add a backup", signs in the new method, then asks for the wallet's passkey (a backup can't add another backup),
+    and shows the result itself. More reasons: `unsupported` (the passkey is being removed, your app no longer offers
+    passkeys, or the browser can't use passkeys), `wrong_account` (another passkey answered); `busy` while one of your
+    signing requests waits; `login_cancelled` when the user cancels. After a failure the popup shows why, and the
+    call settles when the person closes the popup (at most 5 minutes; at once if the user signs out). Meanwhile
+    another `linkAccount()` or `requestEmailSharing()` is not refused with `busy`. `api_unavailable` with `data.reason: 'link_unknown'`: the answer was
+    lost and the chain doesn't show the link yet; read `hana.account()`.
 - <a id="support-id"></a>**Support ID** (SDK 0.2.0 or later). While a user is logged in,
   `hana.supportId` is their Support ID, `HANA-XXXX-XXXX` (`useHana().supportId` in React; `supportIdChanged` when it
   changes; null when logged out). It is the short form of the identity token's `sub` (section 15), so it is the same
@@ -1393,7 +1440,9 @@ EIP-2612, DAI and Permit2 signatures), collectible transfers and `setApprovalFor
 path payments, Soroban token transfers and approvals, several steps when each is one of these, and sponsored calls)
 with the recipient, spender or program written out whole; then the user's account, the network and the most the
 network fee can be as rows (since 2026-12-07). The window's header shows your app's logo (or its first letter in a
-tile), its name and website, and "2 of 3" when more requests are waiting. An address or key in a
+tile), its name and website, and "2 of 3" when more requests are waiting (in an env with the queue line on, D1056,
+also "2 more after this." and, from the second request in the window on, "New request."; the count is what was
+waiting when that request was shown, so requests you send one after the other show no line on the first). An address or key in a
 sentence is shortened (`0x3333…3333`) and written out whole once, in its own labelled row right under it (two that
 look alike are numbered "account 1", "account 2"). Every warning is
 always in view, the red ones right under that sentence: changes to who controls the account, raw signing, and any request that lets someone spend the
@@ -1414,7 +1463,11 @@ the amount in your app, so describe amounts in your own page too. **Reject** and
 The popup stays open for 15 s after an answer, so a follow-up request (`restoreFootprint`, a
 re-sign, a trustline) appears there without another click. Meanwhile it says "Approved" or "Rejected" and counts down,
 with a Close now button. Each follow-up still needs its own Approve. Reject, closing the
-popup, or 5 min without an answer gives `4001`.
+popup, or 5 min without an answer gives `4001`; after those 5 min the popup closes by itself. The popup says
+"Approved" only once Journear Passport has taken the approval; an approval that came too late, or after your page was
+closed or navigated away, says "Not approved" (and your app gets `4001` if it is still there to get it). If your page
+is slow to answer (for example a phone has paused its tab), the popup says "Still checking" and points the user to
+your app, where the real result arrives.
 
 **Call the SDK directly in your click handler**. Every signing method (`hana.stellar.sign*`, the Stellar
 Wallets Kit module, `personal_sign`, `eth_signTypedData_v4`, `eth_signTransaction`, `eth_sendTransaction`,
@@ -1494,7 +1547,9 @@ are yours.
   a moment, then a mouse move, a tap or a key press, so a stray double-click can't approve. Until then a line under
   the buttons says what turns Approve on ("Approve turns on when you move your mouse.", "Approve turns on after one tap
   on the screen."). After an answer the window
-  says "Approved" or "Rejected" and stays open 15 seconds for a follow-up request.
+  says "Approved" or "Rejected" and stays open 15 seconds for a follow-up request. Coming later (built, switched off
+  in every environment, D1049): on a window with a red risk, **Reject** becomes the main button and the other reads
+  **Approve anyway**, in the same places; your app gets the same answers (`4001` on Reject).
 - **A network fee row** in the main view means the user pays it. A fee the user doesn't pay (a sponsored action, a
   relayed NEAR action) is only behind **More details**, first: "Network fee: Free. Sponsored by {your app's name}."
   Who pays today: when Journear's relayer sends it, Journear pays and records the cost against your app, and your app
@@ -2364,7 +2419,10 @@ example repeated deposits into your contract. It needs two opt-ins:
 1. **You** set a policy for your app. It takes effect after the delay (24 h; 60 s on sandbox-dev).
 2. **Each user** accepts that exact policy once, in a Journear Passport popup that shows your app, your verified origin, the
    policy's label, every contract (its name, short address and explorer link: see "Contract names" below), the
-   functions, the address rule and the limits. A changed policy asks every user again.
+   functions, the address rule and the limits. A changed policy asks every user again. Coming later (built, switched
+   off in every environment, D1058): a shorter window that shows the limits, each network ("Tokens: No limit", as no
+   policy caps a token amount), each contract by name and how many of its functions can send to anyone, with your
+   label, the function names, exact amounts and explorer links under **More details**. Your app gets the same answer.
 
 Until both happen, matching requests simply get the normal popup. The vault, not your page, checks every request
 against the policy, so an injected script on your page can do no more than the policy allows.
@@ -2507,7 +2565,9 @@ emits `autoApproved` and its button briefly shows "Signed by Journear Passport u
 
 Journear Passport records each consent on its API, so auto-approve can't be turned on while the API can't record it. After the
 user presses Allow, `requestAutoApprove()` rejects with `api_unavailable` (`data.reason` is `consent_not_recorded`,
-`data.granted` is `false`) rather than granting; it rejects the same way, with `consent_unconfirmed`, when Journear Passport can't
+`data.granted` is `false`) rather than granting, within about 15 seconds of the press even when the API doesn't
+answer (the consent window then says "Not allowed. Automatic approvals weren't turned on."; it says "Allowed" only
+once the consent is saved); it rejects the same way, with `consent_unconfirmed`, when Journear Passport can't
 confirm a consent the user already gave. A matching request in the same situation just goes to the normal popup. Treat the rejection like any other failure: offer it again later; the user's Allow isn't remembered. If the user
 stops auto-approve in Journear Passport on another device, an open tab stops auto-signing within about 10 seconds, and a Journear Passport popup
 appears for the next matching request. Requests go to the popup the same way while Journear Passport's API can't be reached; your
@@ -2713,7 +2773,8 @@ time: `open`, `wait`, `app` (`GET /v1/app`), `keygen`, `popup`,
 `authCheck`, then the sign-in step, then `relayHeld`, `verify`, `scopeWait`, `chain`, `decrypt`, `finish`, `port`. The
 sign-in step depends on the method: `choose` when the popup showed its method chooser; for Google, `google`
 (the user and Google's pages, plus the relay's network legs), `firstLoad` and `firstPrep` (when the sign-in asks
-Google twice: the window's page that took Google's first answer, its load and its work) and `callbackRedirect`,
+Google for the email permission first, token_first: the window's page that took Google's first answer, its load and
+its work; absent when a returning browser signs in first, D1057, built and switched off) and `callbackRedirect`,
 `callbackFetch`, `callbackBoot`, `callbackPrep`; for email, `emailLoad` (the email screen's load), `emailEntry` (typing the address), `emailStart` (the
 code request), `emailCode` (waiting for the mail and typing the code), `emailVerify` (checking the code) and
 `emailRelay` (the relay's network legs), and no `google`; for a passkey (SDK 0.8.0, where the app offers it),

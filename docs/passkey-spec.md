@@ -2951,7 +2951,7 @@ Five independent switches; all are off today, and a passkey button appears only 
 | `PASSKEYS = "on"` | The API Worker | Set by nothing |
 | The web build's passkey domain, `HanaEnv.passkey = { rpId }`, from the manifest's `passkey` block (absent: the passkey code is never reached) | The pages and vault build | No such field; proposed for P5-a (the manifest's switch only; the limits stay piece 7) |
 | The app: `("passkey", "passkey:<scope>")` added to its scope (`AddClient`, waits `change_delay_ms`) and `passkey` in its `login_methods` | Chain and the API's D1 | Neither |
-| The page's SDK is 0.8.0 or later | The partner | 0.7.0 is the newest |
+| The page's SDK is 0.8.0 or later | The partner | 0.7.0 is the newest sent; 0.8.0 prepared on `release/sdk-0.8.0` (D1050), not tagged |
 
 **Order on sandbox-dev** (people's steps marked): the v7 governed upgrade (the Tech Lead and the council); its
 removal wait set to 10 minutes (owner call, decided D1005 question 9); the pair added; one staff test app
@@ -3292,6 +3292,41 @@ changes. What it settles:*
   opens the same wallet").*
 - *Not built, for the Tech Lead (D1045's open points): an automatic link into a passkey wallet at sign-in; a waiting
   backup's "Cancel this link" (no chosen wording for a passkey wallet).*
+- *2026-12-14, as built (passkey linking piece 5, D1062; branch `feat/passkey-link-piece5`; D1059 answers 8 and 9):
+  the "no channel" refusal above is kept unreachable: a manifest with a `passkey` block must have `emailIssuer`
+  (`packages/env`). A stolen backup's repeated Keep is accepted and written down (`security.md` "A stolen backup can
+  Keep again and again"): with the passkey lost and the other backup stolen, the answer is to move the money.*
+
+*2026-12-14, linking (D1059: the Tech Lead's eleven answers to the linking design; five pieces). Piece 1 as built
+(branch `feat/passkey-link-piece1`; `architecture.md` and `security.md` "A passkey wallet's owner cancels or removes
+a sign-in from the banner"): "The wallet's own sign-in keeps its banners … a passkey root sees 'a sign-in method was
+added' with Cancel or Remove" (Linking and recovery) is now true: the actions are proved by the passkey over the
+`link_change` nonce of the button's action, checked by the vault with D1037's `checkRemovalAnswer`, then by the API
+(P5-b) and the contract, offered only from the account both NEAR providers agree on; three chosen lines reused, none
+new: "Confirm with your passkey first." (Remove's confirm, D1039), "Use your passkey." (W2) and "Wrong passkey."
+(D1041); Passport Home's passkey viewer gets
+the "sign in to the app … and choose" lines. No contract or API change; no path or derivation input changes. Still to
+build, in order: the waiting email backup's Cancel ("A passkey is being linked to this email"), no automatic link
+(issuer and API), `hana.linkAccount()` on a passkey wallet, the manifest rule (passkey needs an email issuer) and the
+written limits.*
+
+*2026-12-14, linking piece 2 as built (D1063, D1059 answer 7; branch `feat/passkey-link-piece2`; `architecture.md`
+login step "`LinkWaiting`", `security.md` "The email that waits to join cancels it itself"): "during the wait their
+sign-in is refused and offers Cancel (D864)" (the sign-up backup section) is now true for a passkey wallet's email
+backup, the sign-up's or a later one: D864's screen, headed "A passkey is being linked to this email", with "a
+passkey" in its body and "that passkey" in its results; only in a build with the switch and on SDK 0.8.0 or later
+(elsewhere the plain `link_pending`, as before). The D1045 open point "a waiting backup's Cancel this link" is closed
+for email; a waiting Google backup's own Cancel stays a separate decision (D1059 answer 11). No contract, API or
+issuer change; no path or derivation input changes.*
+
+*2026-12-14, linking piece 4 as built (D1065, after D1059 answers 3 to 5; branch `feat/passkey-link-piece4`;
+`architecture.md` "Linking" step 9, `security.md` "`hana.linkAccount()` on a passkey wallet"): `hana.linkAccount()`
+works on a passkey wallet and asks for the passkey. Same call and answer, the 24 h wait, 6-4's screens from a first
+"Add a backup" screen, no new words; the passkey step is 6-4's own (`passkeyLinkStep`, shared, 6-4 unchanged). Only
+the passkey proves an add (the API also refuses a backup's token there, `passkey_required`); no add while the
+passkey's removal waits or is in force (vault, and the API's `409 removal_waiting`). After a refusal the window
+shows, the page is answered once the window has gone (the SDK closes it on a rejection). No contract change; no path
+or derivation input changes; no SDK protocol change.*
 
 *2026-12-11, the export window's passkey step as built (D1041; branch `feat/passkey-export`; `architecture.md` "Key
 export", `security.md` "Key export of a passkey's wallet"). No contract or API change; no path or derivation input

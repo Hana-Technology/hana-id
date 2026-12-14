@@ -3,7 +3,14 @@
 // exactly what it rendered (the approval digest, or the consent digest for the auto-approve consent screen), so the
 // vault signs only what the user saw. Approve and Allow are guarded (approve-guard.ts). After an answer it waits up to
 // 15 s for a follow-up request, then says bye and closes; meanwhile it says what the answer did, counting down the time
-// left, with Close now (D471).
+// left, with Close now (D471). D1054: it says "Approved" / "Allowed" only on the vault's word (hana:approve-answered
+// `approved`, from a vault that said it gives one, hana:approve-confirms); otherwise (the request ended, the partner
+// page or the vault verifiably gone) "Not approved" (NOT_APPROVED_TEXT); D1055: a vault merely silent past
+// ANSWER_WAIT_MS gets "Still checking" (STILL_CHECKING_TEXT) and the wait goes on. D1064: the vault gives its word on
+// an Allow only once the consent is saved; `not_recorded` (it couldn't be) gets "Not allowed" (NOT_ALLOWED_TEXT,
+// the lines a Don't allow shows). An older vault, which
+// never says so, gets the answered screen as before. The vault closes the window (hana:approve-close) when a request
+// on show reaches its 5 min with nothing after it.
 //
 // Opener modes (D99):
 //   vault    /approve                          opened by the vault's launcher; the vault is window.opener
@@ -38,12 +45,12 @@ import { type AutoApprovePolicyV1, type AutoApproveReason, policyId, validateAut
 import { BRAND } from '@hana-id/brand';
 import type { HanaEnv } from '../hana-env.ts';
 import { ApproveGuard, GUARD_DELAY_MS, type GuardInput, guardInputOf } from './approve-guard.ts';
-import { type Dom, appWords, dom, errorView, frameNote, originText, row, rows } from './dom.ts';
+import { type Dom, appWords, dom, errorView, frameNote, originText, row, rows, spokenText } from './dom.ts';
 import { APP_IN_LINE, appAtStart, appInLine, appTitle, shownAppName } from './app-name.ts';
 import { GuardHint, coarsePointer, quietly } from './guard-hint.ts';
 import { appLogo, appTile } from './logo.ts';
 import { type GestureCheck, type PageWindow, VAULT_FRAME_NAME, childFrame, fromPartnerVault, isFramed, isUserGesture } from './page-window.ts';
-import { DETAILS_LABELS, fullId, renderApproval, testAppNoteKind, watchOverflowing } from './render-approval.ts';
+import { DETAILS_LABELS, RED_REASON_ID, fullId, renderApproval, testAppNoteKind, watchOverflowing } from './render-approval.ts';
 import { windowLabelDocuments } from './render-labels.ts';
 import { renderConsent } from './render-consent.ts';
 import { sharedWalletLine } from './shared-wallet.ts';
@@ -102,6 +109,34 @@ function browserClipboard(): ApproveClipboard | null {
 }
 
 export const KEEP_OPEN_MS = 15_000;
+/**
+ * D1054, D1055: how long the window shows nothing new while it waits for the vault's word on an Approve or Allow
+ * (hana:approve-answered) from a vault that said it gives one (hana:approve-confirms). Past this it says it is still
+ * checking (STILL_CHECKING_TEXT) and keeps waiting: silence is never taken as "not approved", since a vault whose
+ * tab was suspended can still take the answer and sign when it wakes.
+ */
+export const ANSWER_WAIT_MS = 3_000;
+/**
+ * D1055 (the Tech Lead's wording of 2026-12-14): what the window says while a confirming vault has not answered yet,
+ * around the app's name ("Still checking. See {App}.").
+ */
+/**
+ * D1055: while it waits for a confirming vault, how often the window checks whether the vault is gone (the opener
+ * closed or missing, its vault frame no longer there; a suspended tab is not gone), to say "Not approved" then.
+ */
+export const VAULT_CHECK_MS = 1_000;
+export const STILL_CHECKING_TEXT = Object.freeze({ heading: 'Still checking', line: ['See ', '.'] as const });
+/**
+ * D1054 (the Tech Lead's wording of 2026-12-14): what the window says when an Approve or Allow was not taken: only on
+ * the vault's own `rejected`, or with no vault to take it (the opener closed, its vault frame gone, the post failing;
+ * D1055: never for a vault that is merely silent). The same for every request and the consent screen.
+ */
+export const NOT_APPROVED_TEXT = Object.freeze({ heading: 'Not approved', line: 'This request took too long. Nothing was sent or approved.' });
+/**
+ * What the consent screen says when automatic approvals were not turned on: after Don't allow, and (D1064) after an
+ * Allow the vault could not save (hana:approve-answered `not_recorded`).
+ */
+export const NOT_ALLOWED_TEXT = Object.freeze({ heading: 'Not allowed', line: 'Automatic approvals weren’t turned on.' });
 /** A partner-opened popup that no request reaches within this long says bye and closes (vault approvals.ts LATE_CLOSE_MS). */
 export const ADOPT_TIMEOUT_MS = 8_000;
 /** A partner-opened popup stays blank this long before it says it is loading, so an instant close barely shows. */
@@ -252,6 +287,87 @@ export const ANSWERED_BACK = Object.freeze({ request: ['Go back to ', '.'] as co
 /** The second line of the screen for a request this window can't read (D853), around the app's name: what to do. */
 export const UNREADABLE_NEXT = ['Close this window and try again in ', '.'] as const;
 
+/** The id of the approval window's announcer (`announcer`): a screen-reader-only live region outside `#app`. */
+export const ANNOUNCE_ID = 'approve-announce';
+
+/**
+ * What the announcer says when a request or consent screen replaces an earlier one in the same window (a queued
+ * request after an answer, or one sent in place of another): the screen's own words as a screen reader hears them, no
+ * new wording. The title first (a request's headline; else its `h1`, the consent's; else the refusal's line for a
+ * request the window can't read), so an app's name can't pass for a boundary by ear; then who is asking ("From
+ * {App}") and the queue pill ("Request 2 of 3", when shown); then the risk in view, which the title alone would hide:
+ * the lead of the red box and of the amber box (the amber one has no role of its own), and on the automatic-approvals
+ * window its red lines, or its refusal ("couldn't check this app's rules"). Nothing folded in the details. Empty when
+ * the screen has none of them.
+ */
+export function announcementOf(screen: Element): string {
+  const title = screen.querySelector('.summary-headline') ?? screen.querySelector('h1') ?? screen.querySelector('.request > .danger');
+  const inView = (e: Element) => e !== title && e.closest('details') === null;
+  const leads = [...screen.querySelectorAll('.risk-box.danger-box .risk-lead'), ...screen.querySelectorAll('.risk-box.warning-box .risk-lead')].filter(inView);
+  const consentRed = screen.matches('.consent') ? [...screen.querySelectorAll('.consent .jp-alert-danger')].filter(inView) : [];
+  return [title, screen.querySelector('header.app .app-name'), screen.querySelector('header.app .queue-pill'), ...leads, ...consentRed]
+    .map(spokenText)
+    .filter((t) => t !== '')
+    // A full stop between parts, unless a part already ends a sentence ("Allow automatic approvals?").
+    .reduce((said, t) => (said === '' ? t : `${said}${/[.?!…]$/u.test(said) ? ' ' : '. '}${t}`), '');
+}
+
+/**
+ * The decision row's words (D765; D1049 for `approveRed`): on a request window, and on the automatic-approvals window.
+ * `approveRed` is the approving button's name on a window with a red box when the build's switch is on
+ * (`HanaEnv.rejectMainOnRed`): "Approve anyway" decided in D1007, "Allow anyway" approved by the Tech Lead on
+ * 2026-12-14. Each button's name for screen readers is exactly these words.
+ */
+export const DECIDE_TEXT = Object.freeze({
+  request: Object.freeze({ reject: 'Reject', approve: 'Approve', approveRed: 'Approve anyway' }),
+  consent: Object.freeze({ reject: 'Don’t allow', approve: 'Allow', approveRed: 'Allow anyway' }),
+});
+
+// D1056 (simpler approvals piece 7; the Tech Lead's wording of 2026-12-14).
+/**
+ * The line for queued requests, the last row
+ * of a request window's "who is asking" box, only with the build's switch on (`HanaEnv.queueLine`). `next` starts it on
+ * every request after the first in this window (bold); `more(n)` says how many were waiting after this one when the
+ * window was drawn (the vault's `queued − position`, fixed: never updated while it is on show). One form for every n.
+ * `loading` is the window's existing loading line, reused on the screen between two requests.
+ */
+export const QUEUE_LINE_TEXT = Object.freeze({
+  next: 'New request.',
+  more: (n: number): string => `${n} more after this.`,
+  loading: 'Loading the request…',
+});
+
+/**
+ * The queue line's two parts for a request at `position` of `queued` (the vault's numbers, as the pill shows
+ * them): "New request." from the second request on, "{n} more after this." while more were waiting. Both null: no line
+ * (a lone request, "1 of 1").
+ */
+export function queueLineParts(position: number, queued: number): { readonly next: string | null; readonly more: string | null } {
+  return {
+    next: position > 1 ? QUEUE_LINE_TEXT.next : null,
+    more: queued > position ? QUEUE_LINE_TEXT.more(queued - position) : null,
+  };
+}
+
+/**
+ * D1049: the decision row's two forms. 'plain': Reject outlined, the approving button filled (as before). 'red' (a
+ * window with a red box, the build's switch on): Reject filled, the approving button outlined and named
+ * `DECIDE_TEXT.*.approveRed`. The buttons never move between the two: same row, same order, same size.
+ */
+export type DecideForm = 'plain' | 'red';
+
+/**
+ * D1049: whether a drawn view says it has no red box. Only an explicit `data-red="false"` is plain: a view that didn't
+ * say (a renderer without the mark), or one whose mark can't be read, is red (fail closed).
+ */
+export function viewIsPlain(view: Element | null): boolean {
+  try {
+    return view?.getAttribute('data-red') === 'false';
+  } catch {
+    return false;
+  }
+}
+
 /**
  * What the badge's rule tells apart about a request (the test-app badge, 2026-12-08): render-approval.ts
  * `testAppNoteKind` ('here': the window's own network note says it, a message or raw signing; 'not_only_test': typed
@@ -345,7 +461,7 @@ type Current =
   | { readonly kind: 'request'; readonly msg: WindowMessage<'hana:approve-request'>; readonly input: ApprovalDigestInput; readonly decodable: boolean }
   | { readonly kind: 'consent'; readonly msg: WindowMessage<'hana:consent-request'>; readonly valid: boolean };
 
-export type ApprovePageState = 'connecting' | 'signin-wait' | 'request' | 'consent' | 'waiting' | 'closed' | 'error';
+export type ApprovePageState = 'connecting' | 'signin-wait' | 'request' | 'consent' | 'answering' | 'waiting' | 'closed' | 'error';
 
 export interface ApprovePage {
   readonly state: ApprovePageState;
@@ -371,10 +487,66 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
   let countdownTimer: ReturnType<typeof setTimeout> | undefined;
   let loadingTimer: ReturnType<typeof setTimeout> | undefined;
+  /** D1054: the vault said it answers every result (hana:approve-confirms). */
+  let vaultConfirms = false;
+  /** D1054: the Approve or Allow waiting for the vault's word, and the wait's timer. */
+  let awaiting: { readonly c: Current; timer: ReturnType<typeof setTimeout>; check: ReturnType<typeof setTimeout> } | null = null;
+  /** D1055: the answer "Not approved" was drawn for with no vault at the press; a late `approved` for it still redraws. */
+  let notApprovedFor: Current | null = null;
   let primary: HTMLButtonElement | null = null;
+  /**
+   * D1049: the build's switch (`HanaEnv.rejectMainOnRed`, a constant of this build: nothing the vault, a partner or a
+   * page sends can change it). Off: the decision row is exactly as before.
+   */
+  const rejectFirst = env.rejectMainOnRed === true;
+  /**
+   * D1058: the build's switch for the shorter automatic-approvals window (`HanaEnv.simplerConsent`, a constant of this
+   * build). Off: the window is exactly as before.
+   */
+  const simplerConsent = env.simplerConsent === true;
+  /**
+   * D1049: turns the decision row on show to its red form, for good (a request whose test run brings a red line);
+   * null when the switch is off or nothing is on show.
+   */
+  let raiseToRed: (() => void) | null = null;
+  /**
+   * The build's switch for the line for queued requests (`HanaEnv.queueLine`, a constant of this build). Off:
+   * the header and the answered screens are exactly as before.
+   */
+  const queueLine = env.queueLine === true;
   let stopped = false;
   /** A request or consent screen was drawn in this window: from then on hana:approve-wait is ignored. */
   let shownAny = false;
+  /**
+   * The announcer: one polite live region (`role="status"`), screen readers only (`.sr-only`: out of the layout, so no
+   * button moves), made once, empty, before any screen, and kept outside `#app` so `d.show` never replaces it (a live
+   * region added together with its words is often not read). Never focusable and never focused: nothing here moves
+   * focus, so it can't land on Approve or Allow. Null when the page has no `#app` (nothing is announced then).
+   */
+  const announcer: HTMLElement | null = (() => {
+    const doc = win.document;
+    const existing = doc.getElementById(ANNOUNCE_ID);
+    if (existing) {
+      existing.textContent = '';
+      return existing;
+    }
+    const app = doc.getElementById('app');
+    if (!app) return null;
+    const el = d.h('div', { class: 'sr-only', attrs: { id: ANNOUNCE_ID, role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' } });
+    app.after(el);
+    return el;
+  })();
+  /** A request or consent screen is or was on show in this window: the next one to replace it is announced. */
+  let drawnBefore = false;
+  /** Says `screen` (just shown) once it replaced an earlier request or consent screen; the first one isn't announced. */
+  const announce = (screen: Element): void => {
+    if (announcer && drawnBefore) announcer.textContent = announcementOf(screen);
+    drawnBefore = true;
+  };
+  /** Empties the announcer (an answer, so the next screen is heard even with the same words). */
+  const unannounce = (): void => {
+    if (announcer) announcer.textContent = '';
+  };
   /**
    * The EVM transaction preview of the request on show (D976 phase 2): only with the build's switch on
    * (`env.evmPreview`); otherwise always null and nothing of it runs.
@@ -404,12 +576,26 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     return fromPartnerVault(e, opener, opened.vaultFrame, env.vaultOrigin);
   };
 
-  const post = (m: Record<string, unknown>) => {
+  /** Posts to the vault; false when there is no vault to post to (partner page closed or navigated). */
+  const post = (m: Record<string, unknown>): boolean => {
     try {
-      vaultWindow()?.postMessage({ v: 1, ...m }, env.vaultOrigin);
+      const vault = vaultWindow();
+      if (!vault) return false;
+      vault.postMessage({ v: 1, ...m }, env.vaultOrigin);
+      return true;
     } catch {
       // The vault is gone (partner page closed or navigated); nothing to answer.
+      return false;
     }
+  };
+  /** Whether the vault window is gone: the opener closed, or (partner mode) its vault frame no longer there. */
+  const vaultGone = (): boolean => {
+    try {
+      if (!opener || opener.closed) return true;
+    } catch {
+      return true;
+    }
+    return vaultWindow() === null;
   };
 
   const onGesture = (type: GuardInput['type']) => (e: Event) => {
@@ -446,6 +632,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   function stop(): void {
     stopped = true;
     preview?.stop();
+    endAwaiting();
     clearIdle();
     clearTimeout(loadingTimer);
     for (const [t, l] of listeners) win.removeEventListener(t, l);
@@ -462,8 +649,16 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   function onMessage(event: Event): void {
     const e = event as MessageEvent;
     if (stopped || !fromVault(e)) return;
-    const msg = parseWindowMessage(e.data, ['hana:approve-request', 'hana:consent-request', 'hana:approve-close', 'hana:approve-wait', 'hana:email-revoked']);
+    const msg = parseWindowMessage(e.data, ['hana:approve-request', 'hana:consent-request', 'hana:approve-close', 'hana:approve-wait', 'hana:email-revoked', 'hana:approve-confirms', 'hana:approve-answered']);
     if (!msg) return;
+    if (msg.t === 'hana:approve-confirms') {
+      vaultConfirms = true;
+      return;
+    }
+    if (msg.t === 'hana:approve-answered') {
+      onAnswered(msg.id, msg.outcome);
+      return;
+    }
     if (msg.t === 'hana:approve-wait') {
       onWait(msg.state);
       return;
@@ -480,6 +675,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     }
     clearIdle();
     clearTimeout(loadingTimer);
+    endAwaiting();
     shownAny = true;
     // D967 (extended 2026-12-04): the app's own name as the window shows it everywhere, `''` if it isn't shown (a wallet
     // address's shape): "Unnamed app" in the header and the headline, "this app" in a sentence (D970). Only what is
@@ -589,21 +785,42 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
         msg.frame ? frameNote(d, msg.frame) : null,
       ),
       queued ? d.h('p', { class: 'queue-pill' }, d.h('span', { class: 'sr-only' }, 'Request '), `${msg.position} of ${msg.queued}`) : null,
+      queueLine && queued ? queueLineRow(msg.position, msg.queued) : null,
     );
+  }
+
+  /**
+   * The line for queued requests, the header's last row (approval.css: full width under a hairline, the page's
+   * text colour, nothing of its own). Built with the rest of the window, from the two numbers the request came with,
+   * and never written to afterwards: it can't move anything once the window is on show. A plain paragraph: no button,
+   * link, focus, role or live region. Null when it would say nothing.
+   */
+  function queueLineRow(position: number, queued: number): HTMLElement | null {
+    const parts = queueLineParts(position, queued);
+    if (parts.next === null && parts.more === null) return null;
+    return d.h('p', { class: 'queue-line' }, parts.next === null ? null : d.h('strong', {}, parts.next), parts.next !== null && parts.more !== null ? ' ' : null, parts.more);
   }
 
   /**
    * Reject and Approve (or Don't allow and Allow) for the request or consent `forId`. They answer only while that one
    * is on show: a button left on screen from an earlier request can never answer a newer one.
+   *
+   * D1049 (only with the build's switch on): `red(scope)` turns the row to its red form, once and for good: Reject gets
+   * the main look, the approving button the outlined look and the name "Approve anyway" ("Allow anyway"), described by
+   * the red box's reason in `scope` and then the guard's line. Nothing moves: the same elements, in the same places,
+   * and the guard is the same. The classes `secondary` and `primary` stay on the same buttons in both forms: they name
+   * the role (Reject; the guarded approving button, also the page's variable `primary`), never the look.
    */
-  function buttons(primaryLabel: string, enabled: boolean, forId: string): HTMLElement {
+  function buttons(kind: keyof typeof DECIDE_TEXT, enabled: boolean, forId: string): { readonly el: HTMLElement; red(scope: ParentNode): void } {
+    const words = DECIDE_TEXT[kind];
     const onShow = () => current?.msg.id === forId;
+    const marks = (action: 'reject' | 'approve'): Record<string, string> => (rejectFirst ? { 'data-action': action } : {});
     // The confirm pattern's decision row (D765): the one primary, the other secondary, side by side at 48 px.
-    const reject = d.h('button', { class: 'secondary jp-btn jp-btn-secondary jp-btn-lg', attrs: { type: 'button' } }, primaryLabel === 'Allow' ? 'Don’t allow' : 'Reject');
+    const reject = d.h('button', { class: 'secondary jp-btn jp-btn-secondary jp-btn-lg', attrs: { type: 'button', ...marks('reject') } }, words.reject);
     reject.addEventListener('click', (e) => {
       if (isGesture(e) && onShow()) answer(false);
     });
-    const ok = d.h('button', { class: 'primary jp-btn jp-btn-primary jp-btn-lg', attrs: { type: 'button' } }, primaryLabel);
+    const ok = d.h('button', { class: 'primary jp-btn jp-btn-primary jp-btn-lg', attrs: { type: 'button', ...marks('approve') } }, words.approve);
     ok.disabled = true;
     // A keyboard click acts only once Approve has held focus for a moment (D113).
     ok.addEventListener('focus', () => guard.primaryFocused());
@@ -615,9 +832,52 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     });
     primary = enabled ? ok : null;
     if (enabled) quietly(() => hint.describe(ok));
-    const row = d.h('div', { class: 'actions decide' }, reject, enabled ? ok : null);
+    const row = d.h('div', { class: 'actions decide', ...(rejectFirst ? { attrs: { 'data-form': 'plain' satisfies DecideForm } } : {}) }, reject, enabled ? ok : null);
+    let isRed = false;
+    const red = (scope: ParentNode): void => {
+      if (!rejectFirst || isRed) return;
+      isRed = true;
+      row.setAttribute('data-form', 'red' satisfies DecideForm);
+      reject.classList.replace('jp-btn-secondary', 'jp-btn-primary');
+      if (!enabled) return;
+      ok.classList.replace('jp-btn-primary', 'jp-btn-secondary');
+      ok.textContent = words.approveRed;
+      // Why it says "anyway": the red box's reason (its bold first sentence), then the guard's line as before. A test
+      // run's red line has a bold lead of its own; it gets the id when it is what turned the row.
+      quietly(() => {
+        let reason = scope.querySelector(`#${RED_REASON_ID}`);
+        if (!reason) {
+          reason = scope.querySelector('.preview-line[role="alert"] .risk-title');
+          reason?.setAttribute('id', RED_REASON_ID);
+        }
+        ok.setAttribute('aria-describedby', [reason ? RED_REASON_ID : null, hint.line.id].filter(Boolean).join(' '));
+      });
+    };
     // D878: right under the decision row, its space kept, so neither button moves when it appears or goes.
-    return enabled ? d.h('div', { class: 'decide-group' }, row, hint.el) : row;
+    return { el: enabled ? d.h('div', { class: 'decide-group' }, row, hint.el) : row, red };
+  }
+
+  /**
+   * D1049: shows `screen` with its decision row in the form its view calls for: red when the view isn't one that
+   * says it has no red box (`viewIsPlain`; a request the window can't read or show, a refused policy, are red), and a
+   * way to raise it to red later (the test run). Off: as before, and nothing to raise.
+   */
+  function decideForm(row: { red(scope: ParentNode): void }, screen: HTMLElement, plain: boolean): void {
+    if (!rejectFirst) {
+      raiseToRed = null;
+      return;
+    }
+    if (!plain) row.red(screen);
+    raiseToRed = () => row.red(screen);
+  }
+
+  /**
+   * D1049: a refusal's row (its one button, Reject or Don't allow) in the red form. A fault here leaves the row as
+   * built, still answering, and never stops the screen being shown: nothing to raise later either way.
+   */
+  function refusalForm(row: { red(scope: ParentNode): void }, screen: HTMLElement): void {
+    raiseToRed = null;
+    quietly(() => decideForm(row, screen, false));
   }
 
   /**
@@ -766,8 +1026,11 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   /** A new request replaces the one on screen: the unanswered one is rejected first. */
   function replaceCurrent(id: string): void {
     if (current && current.msg.id !== id) post(result(current, false));
+    // The announcer starts empty for each new screen, so one with the same words as the last is said again.
+    quietly(() => unannounce());
     current = null;
     primary = null;
+    raiseToRed = null;
     preview?.stop();
     preview = null;
   }
@@ -848,6 +1111,17 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
               // The slot gained something to read, or its "See all" moved the page: a click carried across the change never
               // approves.
               if (stopped || current?.msg.id !== msg.id || preview !== forThis) return;
+              // D1049: a red line from the test run turns the buttons to the red form, in place and for good (never back,
+              // whatever a later re-check shows), before the guard restarts. A preview that can't say is taken as red.
+              if (raiseToRed) {
+                let red = true;
+                try {
+                  red = forThis?.danger() ?? true;
+                } catch {
+                  red = true;
+                }
+                if (red) quietly(() => raiseToRed?.());
+              }
               guard.rendered();
               quietly(() => hint.rendered(primary !== null));
             },
@@ -858,6 +1132,8 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     // ready does `current` become the new request; until then nothing on screen answers anything (replaceCurrent).
     let screen: HTMLElement;
     let approvable = decoded !== null;
+    let row: ReturnType<typeof buttons>;
+    let plain = false;
     try {
       // A test app's request the popup itself reads as for a demo mainnet (the vault signs those only under the demo).
       const demo = msg.testApp && decoded ? demoNetworkOf(decoded) : null;
@@ -874,6 +1150,12 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
         // the page's notes, so below every warning. Only on the vault's flag, and only where there is an Approve.
         msg.autoApprovePaused === true && decoded ? alert(d, 'info', { class: 'note auto-approve-paused' }, AUTO_APPROVE_PAUSED_TEXT) : null,
       ];
+      const view = decoded
+        ? renderRequest(d, decoded, msg.appName, { envNetwork: env.network, testApp: msg.testApp === true, testAppNoteHere: msg.testApp === true && !demo && !demoOn(msg), parentOrigin: msg.parentOrigin, address: msg.address, accountFact: accountValue(d, msg.chain, msg.address), notes, detailsExtra: [accountRow(msg.address), testAppDetails(marks.inDetails), supportId], nowMs: now(), ...(env.nearReviewed ? { reviewedNear: env.nearReviewed } : {}), ...(labels.length > 0 ? { partnerLabels: labels, ...(msg.partnerLabelFacts ? { labelFacts: msg.partnerLabelFacts } : {}) } : {}), ...(forThis ? { preview: (summary: Parameters<WindowPreview['place']>[0]) => forThis.place(summary) } : {}), ...(rejectFirst ? { markRed: true as const } : {}) })
+        : d.h('div', { class: 'request' }, supportId, ...notes, ...unreadable(problem, msg.appName, msg.address, testAppDetails(marks.inDetails)));
+      // D1049: plain only when the window read the request and its view says it has no red box.
+      plain = decoded !== null && viewIsPlain(view);
+      row = buttons('request', decoded !== null, msg.id);
       screen = d.h(
         'section',
         { class: 'panel approve' },
@@ -885,14 +1167,15 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
         msg.emailShared ? emailSharedLine(msg.appName) : null,
         // D808: the plain summary first, then the warnings and these notes (never folded), then the details, where the
         // Support ID goes. An unreadable request keeps the Support ID and the notes in view.
-        decoded
-          ? renderRequest(d, decoded, msg.appName, { envNetwork: env.network, testApp: msg.testApp === true, testAppNoteHere: msg.testApp === true && !demo && !demoOn(msg), parentOrigin: msg.parentOrigin, address: msg.address, accountFact: accountValue(d, msg.chain, msg.address), notes, detailsExtra: [accountRow(msg.address), testAppDetails(marks.inDetails), supportId], nowMs: now(), ...(env.nearReviewed ? { reviewedNear: env.nearReviewed } : {}), ...(labels.length > 0 ? { partnerLabels: labels, ...(msg.partnerLabelFacts ? { labelFacts: msg.partnerLabelFacts } : {}) } : {}), ...(forThis ? { preview: (summary: Parameters<WindowPreview['place']>[0]) => forThis.place(summary) } : {}) })
-          : d.h('div', { class: 'request' }, supportId, ...notes, ...unreadable(problem, msg.appName, msg.address, testAppDetails(marks.inDetails))),
-        buttons('Approve', decoded !== null, msg.id),
+        view,
+        row.el,
         auto?.active ? stopAutoApproveButton(auto.label) : null,
       );
+      // D1049: inside the try, so a fault here shows the refusal below, never a blank window.
+      decideForm(row, screen, plain);
     } catch {
       approvable = false;
+      plain = false;
       forThis?.stop();
       // Who is asking stays named here too, unless building it is what failed.
       let head: HTMLElement | null = null;
@@ -903,13 +1186,17 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
       } catch {
         head = null;
       }
-      screen = d.h('section', { class: 'panel approve' }, head, d.h('div', { class: 'request' }, ...unreadable('The request could not be shown.', msg.appName)), buttons('Approve', false, msg.id));
+      row = buttons('request', false, msg.id);
+      screen = d.h('section', { class: 'panel approve' }, head, d.h('div', { class: 'request' }, ...unreadable('The request could not be shown.', msg.appName)), row.el);
+      refusalForm(row, screen);
     }
     current = { kind: 'request', msg, input, decodable: approvable };
     state = 'request';
     d.show(screen);
     guard.rendered();
     quietly(() => hint.rendered(primary !== null));
+    // Screen readers hear the new request when it replaced another (display only: after the guard, never past `quietly`).
+    quietly(() => announce(screen));
     // The test run starts once the window is on screen (nothing when it gave no slot).
     preview = approvable ? forThis : null;
     if (!approvable) forThis?.stop();
@@ -937,27 +1224,29 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     // Built off the page first, as a request is: a failure shows the refusal, never the previous screen (review N1).
     let screen: HTMLElement;
     let valid = policy !== null;
+    let row: ReturnType<typeof buttons>;
+    let plain = false;
     try {
-      screen = d.h(
-        'section',
-        { class: 'panel consent' },
-        header(msg),
-        sharedWalletLine(d, msg.otherApps, msg.otherAppsUnknown),
-        consentTestAppNote(msg),
-        policy
-          ? renderPolicy(d, { policy, appName: msg.appName, parentOrigin: msg.parentOrigin, expiresAtMs: msg.expiresAtMs, nowMs: now() })
-          : consentRefusal(),
-        buttons('Allow', policy !== null, msg.id),
-      );
+      const view = policy ? renderPolicy(d, { policy, appName: msg.appName, parentOrigin: msg.parentOrigin, expiresAtMs: msg.expiresAtMs, nowMs: now(), ...(rejectFirst ? { markRed: true as const } : {}), ...(simplerConsent ? { simple: true as const } : {}) }) : consentRefusal();
+      // D1049: plain only for a policy the window checked whose view says it has no red line.
+      plain = policy !== null && viewIsPlain(view);
+      row = buttons('consent', policy !== null, msg.id);
+      screen = d.h('section', { class: 'panel consent' }, header(msg), sharedWalletLine(d, msg.otherApps, msg.otherAppsUnknown), consentTestAppNote(msg), view, row.el);
+      // D1049: inside the try, so a fault here shows the refusal below, never a blank window.
+      decideForm(row, screen, plain);
     } catch {
       valid = false;
-      screen = d.h('section', { class: 'panel consent' }, consentRefusal(), buttons('Allow', false, msg.id));
+      plain = false;
+      row = buttons('consent', false, msg.id);
+      screen = d.h('section', { class: 'panel consent' }, consentRefusal(), row.el);
+      refusalForm(row, screen);
     }
     current = { kind: 'consent', msg, valid };
     state = 'consent';
     d.show(screen);
     guard.rendered();
     quietly(() => hint.rendered(primary !== null));
+    quietly(() => announce(screen));
   }
 
   /** Says bye, so the vault stops reusing this window, and closes it. */
@@ -1016,16 +1305,9 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
    * transaction; a consent signs nothing), the time left, Close now. `accepted` is the value the vault was sent. The
    * app's name goes in as a node, as everywhere on this page: text only, and bidi-isolated (`strong`).
    */
-  function answeredView(c: Current, accepted: boolean, countdown: HTMLElement): HTMLElement {
-    const consent = c.kind === 'consent';
-    const heading = accepted ? (consent ? 'Allowed' : 'Approved') : consent ? 'Not allowed' : 'Rejected';
-    // D1007 piece 1: an approved request tells the person to go back (it was "You can go back to {App}.", which left
-    // some people waiting in this window); a consent keeps its line.
-    const back = consent ? ANSWERED_BACK.consent : ANSWERED_BACK.request;
-    const lines = accepted
-      ? [d.h('p', {}, back[0], appWords(d, c.msg.appName, APP_IN_LINE), back[1]), d.h('p', { class: 'muted' }, 'If it needs another approval, it’ll appear here.')]
-      : [d.h('p', {}, consent ? 'Automatic approvals weren’t turned on.' : 'Nothing was sent or approved.')];
-    const closeNow = d.h('button', { class: 'secondary jp-btn jp-btn-secondary', attrs: { type: 'button', id: 'approve-close' } }, 'Close now');
+  /** The answered screens' Close now. */
+  function closeNowButton(): HTMLButtonElement {
+    const closeNow = d.h('button', { class: 'secondary jp-btn jp-btn-secondary', attrs: { type: 'button', id: 'approve-close' } }, 'Close now') as HTMLButtonElement;
     const shownAt = now();
     closeNow.addEventListener('click', (e) => {
       // The rest of a double-click on Approve or Reject, or taps carried over from that screen, must not close the
@@ -1034,6 +1316,26 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
       // page never focuses it, so a held Enter can't reach it.
       if (isGesture(e) && now() - shownAt >= GUARD_DELAY_MS) byeAndClose();
     });
+    return closeNow;
+  }
+
+  function answeredView(c: Current, accepted: boolean, countdown: HTMLElement): HTMLElement {
+    const consent = c.kind === 'consent';
+    const heading = accepted ? (consent ? 'Allowed' : 'Approved') : consent ? NOT_ALLOWED_TEXT.heading : 'Rejected';
+    // D1007 piece 1: an approved request tells the person to go back (it was "You can go back to {App}.", which left
+    // some people waiting in this window); a consent keeps its line.
+    const back = consent ? ANSWERED_BACK.consent : ANSWERED_BACK.request;
+    // D1056 (switch on): a request answered while more were waiting when it was drawn: the next one is about to appear
+    // here, so "Go back to {App}." would be untrue; the window's loading line takes its place (after Reject, under
+    // "Nothing was sent or approved."). The countdown and Close now stay, so the window still closes if none comes.
+    const moreWaiting = queueLine && c.kind === 'request' && c.msg.queued > c.msg.position;
+    const loading = (): HTMLElement => d.h('p', { class: 'muted' }, QUEUE_LINE_TEXT.loading);
+    const lines = accepted
+      ? moreWaiting
+        ? [loading()]
+        : [d.h('p', {}, back[0], appWords(d, c.msg.appName, APP_IN_LINE), back[1]), d.h('p', { class: 'muted' }, 'If it needs another approval, it’ll appear here.')]
+      : [d.h('p', {}, consent ? NOT_ALLOWED_TEXT.line : 'Nothing was sent or approved.'), moreWaiting ? loading() : null];
+    const closeNow = closeNowButton();
     // The result is the live region; the countdown stays outside it, so it isn't announced every second.
     return d.h(
       'section',
@@ -1048,15 +1350,121 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     if (!c) return;
     current = null;
     primary = null;
+    raiseToRed = null;
     preview?.stop();
     preview = null;
-    post(result(c, approved));
+    const delivered = post(result(c, approved));
     guard.cleared();
     quietly(() => hint.cleared());
+    quietly(() => unannounce());
     if (stopped) return;
+    const accepted = approved && answerable(c);
+    if (!accepted) {
+      // Reject, Don't allow: true whatever the vault does with it (nothing is signed or allowed).
+      showAnswered(c, false);
+      return;
+    }
+    // D1054: "Approved" / "Allowed" only on the vault's word. No vault took it (the partner page closed or navigated
+    // away): not approved. A vault that answers every result: wait for its word. An older vault, which never
+    // answers: as before.
+    if (!delivered || vaultGone()) {
+      // Nothing reached a vault at the press: it can't have been signed. A word for it (it can't come from a vault
+      // that is gone; kept only so a mistaken "gone" can't hide an approval) still counts.
+      showNotApproved();
+      notApprovedFor = c;
+      return;
+    }
+    if (!vaultConfirms) {
+      showAnswered(c, true);
+      return;
+    }
+    state = 'answering';
+    // The screen stays as it is, its buttons off, for the instant the vault's word takes.
+    for (const b of d.doc.querySelectorAll<HTMLButtonElement>('.actions.decide button')) b.disabled = true;
+    // D1055: past ANSWER_WAIT_MS it says it is still checking and goes on waiting; nothing is decided here.
+    awaiting = { c, timer: setTimeout(() => showStillChecking(c), ANSWER_WAIT_MS), check: setTimeout(checkVaultGone, VAULT_CHECK_MS) };
+  }
+
+  /**
+   * D1055: while waiting, the vault verifiably gone (same strict rule as at the press). The answer was delivered at the
+   * press, so the vault may have taken it and signed before it went: never "Nothing was sent" here. The window says it
+   * is still checking at once (with Close now) and keeps the id, so a late word for it still counts.
+   */
+  function checkVaultGone(): void {
+    const a = awaiting;
+    if (!a || stopped) return;
+    if (vaultGone()) {
+      clearTimeout(a.timer);
+      showStillChecking(a.c);
+      return;
+    }
+    a.check = setTimeout(checkVaultGone, VAULT_CHECK_MS);
+  }
+
+  /** D1055: a confirming vault has not answered yet; the wait goes on (only the vault's word or the vault going ends it). */
+  function showStillChecking(c: Current): void {
+    if (awaiting?.c !== c || stopped) return;
+    d.show(
+      d.h(
+        'section',
+        { class: 'panel answered', attrs: { 'aria-busy': 'true' } },
+        d.h('div', { attrs: { role: 'status' } }, d.h('h1', { class: 'outcome' }, STILL_CHECKING_TEXT.heading), d.h('p', {}, STILL_CHECKING_TEXT.line[0], appWords(d, c.msg.appName, APP_IN_LINE), STILL_CHECKING_TEXT.line[1])),
+        // A way out if the app's tab never comes back: Close now, as on the other end screens (no countdown here).
+        d.h('div', { class: 'answered-foot' }, closeNowButton()),
+      ),
+    );
+  }
+
+  /** D1054: the vault's word on the answer awaited; other ids are not this window's. */
+  function onAnswered(id: string, outcome: 'approved' | 'rejected' | 'not_recorded'): void {
+    const late = notApprovedFor;
+    if (late && late.msg.id === id && outcome === 'approved') {
+      notApprovedFor = null;
+      showAnswered(late, true);
+      return;
+    }
+    const a = awaiting;
+    if (!a || a.c.msg.id !== id) return;
+    endAwaiting();
+    if (outcome === 'approved') showAnswered(a.c, true);
+    // D1064: an Allow the vault couldn't save: nothing was turned on, said as a Don't allow says it.
+    else if (outcome === 'not_recorded' && a.c.kind === 'consent') showAnswered(a.c, false);
+    else showNotApproved();
+  }
+
+  function endAwaiting(): void {
+    notApprovedFor = null;
+    if (awaiting) {
+      clearTimeout(awaiting.timer);
+      clearTimeout(awaiting.check);
+    }
+    awaiting = null;
+  }
+
+  /** The answered screen (D471), with its countdown. */
+  function showAnswered(c: Current, accepted: boolean): void {
     state = 'waiting';
     const countdown = d.h('p', { class: 'countdown muted' });
-    d.show(answeredView(c, approved && answerable(c), countdown));
+    d.show(answeredView(c, accepted, countdown));
+    countdownClose(countdown);
+  }
+
+  /** D1054: an Approve or Allow that was not taken, with the same countdown and Close now. */
+  function showNotApproved(): void {
+    state = 'waiting';
+    const countdown = d.h('p', { class: 'countdown muted' });
+    d.show(
+      d.h(
+        'section',
+        { class: 'panel answered' },
+        d.h('div', { attrs: { role: 'status' } }, d.h('h1', { class: 'outcome' }, NOT_APPROVED_TEXT.heading), d.h('p', {}, NOT_APPROVED_TEXT.line)),
+        d.h('div', { class: 'answered-foot' }, countdown, closeNowButton()),
+      ),
+    );
+    countdownClose(countdown);
+  }
+
+  function countdownClose(countdown: HTMLElement): void {
     idleClose(KEEP_OPEN_MS, (seconds) => {
       countdown.textContent = `Closing in ${seconds} s`;
     });

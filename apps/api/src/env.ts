@@ -97,6 +97,11 @@ export interface Env {
   [evmSponsorRpc: `EVM_SPONSOR_RPC_${number}`]: string | undefined;
   /** The EVM relayer objects (evm-relayer.ts, D851): bound only in an env whose manifest has `evm.sponsor`. */
   EVM_RELAYER?: DurableObjectNamespace<EvmRelayer>;
+  /**
+   * Var (manifest `removalAlarm`, D1060; `gen` always writes it): the passkey removal burst alarm's levels as JSON
+   * (`@hana-id/env/removal-alarm`). Missing or unreadable: the strict mainnet levels (removal-alarm.ts).
+   */
+  REMOVAL_ALARM?: string;
   /** Optional var (manifest `homeDerivesPerDay`): Home derives allowed per UTC day across the env, 0 for none. Default 500 (home/login.ts). */
   HOME_DERIVES_PER_DAY?: string;
   /**

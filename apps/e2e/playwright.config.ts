@@ -5,10 +5,13 @@
 //   pnpm --filter @hana-id/e2e e2e [--project webkit] [tests/login.spec.ts]
 // First: this checkout's port base (src/port-env.ts) before src/stack.ts reads it.
 import './src/port-env.ts';
+import { applyFakeDate } from './src/clock-offset.ts';
 import { defineConfig, devices } from '@playwright/test';
 import { API_URL, portBase } from './src/stack.ts';
 
 const CI = Boolean(process.env.CI);
+// HANA_E2E_FAKE_DATE=<ISO date>: the whole run on that date (src/clock-offset.ts), one offset for the stack and every worker.
+applyFakeDate();
 
 export default defineConfig({
   testDir: 'tests',

@@ -8,6 +8,7 @@ import { ordinaryChallenge, passkeyAud } from '@hana-id/core/passkey';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EmailApi } from '../../src/auth/email-api.ts';
 import { BACKUP_OFFER_EVERY_MS, BACKUP_OFFER_KEY, backupOfferDue, readBackupSeen } from '../../src/auth/backup-offer.ts';
+import { CHANGE_TEXT } from '../../src/auth/change-text.ts';
 import { BACKUP_TEXT, type EmailPage, LEAVE_TEXT, memberKindWords, providerName, startEmailPage } from '../../src/auth/email-page.ts';
 import { EMAIL_ENTRY_PREFIX, readEmailContext } from '../../src/auth/email-storage.ts';
 import { EMAIL_PATH } from '../../src/auth/login-page.ts';
@@ -64,7 +65,7 @@ interface Setup {
 const slots = new Map<string, RelayCiphertext>();
 
 /** /login/email in follow-up mode from `next` (as the passkey step hands it over), in an env whose build has passkeys. */
-function setup(o: { next?: number; credentials?: SoftAuthenticator | null; win?: FakeWindow; keys?: { relayId: string; relayKey: Uint8Array; followKey: Uint8Array }; serverNow?: number } = {}): Setup {
+function setup(o: { next?: number; credentials?: SoftAuthenticator | null; win?: FakeWindow; keys?: { relayId: string; relayKey: Uint8Array; followKey: Uint8Array }; serverNow?: number; context?: Record<string, unknown> } = {}): Setup {
   const sessionPublicKey = crypto.getRandomValues(new Uint8Array(32));
   const salt = crypto.getRandomValues(new Uint8Array(32));
   const expiresAtMs = 1_900_000_000_000;
@@ -99,6 +100,7 @@ function setup(o: { next?: number; credentials?: SoftAuthenticator | null; win?:
           opener: 'partner',
           vaultFrame: VAULT_FRAME,
           challengeId: null,
+          ...o.context,
         },
       }),
     );
@@ -414,5 +416,86 @@ describe('a passkey is named as a passkey (W34)', () => {
     expect(providerName('google')).toBe('Google');
     expect(providerName('email')).toBe('email');
     expect(identityKeyHex('s1', 'passkey', 'a'.repeat(64))).toMatch(/^[0-9a-f]{64}$/u);
+  });
+});
+
+// Passkey linking piece 4 (D1065): `hana.linkAccount()` on a passkey wallet, back in the follow-up mode after the new
+// sign-in (the login's first slot): the backup started at slot 0, so the passkey's `prove` is at 2 and the last word
+// at 4, shown with 6-4's screens and words.
+describe('hana.linkAccount()’s backup: the same screens', () => {
+  const prove: PasskeyProve = { method: 'passkey', purpose: 'link_account', commitment: { rootIk: ROOT_IK, newIk: NEW_IK, epoch: 0, salt: SALT }, expiresAtMs: NOW + 600_000 };
+  const linkTask = (o: { credentials?: SoftAuthenticator | null; provider?: 'google' | 'email' } = {}) => setup({ context: { backup: { provider: o.provider ?? 'google', at: 0 } }, ...('credentials' in o ? { credentials: o.credentials } : {}) });
+
+  it('W12, W35, Continue; the sheet lists the site’s passkeys when no id is named; then “Backup added.” and its date', async () => {
+    const s = linkTask();
+    await s.device.create({ publicKey: { challenge: new Uint8Array(32), rp: { id: RP_ID, name: 'x' }, user: { id: new Uint8Array(32), name: 'x', displayName: 'x' }, pubKeyCredParams: [] } });
+    await s.vaultSays(2, { t: 'prove', why: 'link_account', provider: 'passkey', prove });
+    await vi.waitFor(() => expect(s.page.stage).toBe('backup_passkey'));
+    expect(document.querySelector('h1')?.textContent).toBe(BACKUP_TEXT.heading);
+    expect(document.getElementById('backup-confirm')?.textContent).toBe(BACKUP_TEXT.confirm);
+    expect(document.getElementById('backup-confirm')?.textContent).toBe('Now confirm with your passkey.');
+    expect(buttons()).toEqual([['backup-passkey-continue', BACKUP_TEXT.continue]]);
+    click('backup-passkey-continue');
+    const answer = (await s.answerIn(3)) as { passkey: { form: string } };
+    expect(answer.passkey.form).toBe('ordinary');
+    const get = s.device.of('get').at(-1)!.publicKey as PublicKeyCredentialRequestOptions;
+    expect(get.allowCredentials).toBeUndefined();
+    expect(get.userVerification).toBe('required');
+    const nonce = base64UrlDecode(linkAccountNonce(ENV.signer, 's1', fromHex(ROOT_IK), fromHex(NEW_IK), 0, Uint8Array.from(SALT)));
+    expect(base64UrlEncode(new Uint8Array(get.challenge as ArrayBuffer))).toBe(base64UrlEncode(ordinaryChallenge({ aud: passkeyAud('s1'), expiresAtMs: prove.expiresAtMs, nonce })));
+    const effectiveAtMs = NOW + 86_400_000;
+    await s.vaultSays(4, { t: 'done', banners: [{ provider: 'google', status: 'pending', effectiveAtMs, fresh: true }] });
+    await vi.waitFor(() => expect(s.page.stage).toBe('backup_done'));
+    expect(document.querySelector('h1')?.textContent).toBe(BACKUP_TEXT.added);
+    expect(document.getElementById('backup-works')?.textContent).toBe(BACKUP_TEXT.worksFrom(removalDateText(effectiveAtMs, 86_400_000)));
+    expect(buttons()).toEqual([['backup-close', 'Close']]);
+  });
+
+  it('the passkey named when the vault knows it (the passkey opened this session)', async () => {
+    const s = linkTask();
+    const pk = await s.device.create({ publicKey: { challenge: new Uint8Array(32), rp: { id: RP_ID, name: 'x' }, user: { id: new Uint8Array(32), name: 'x', displayName: 'x' }, pubKeyCredParams: [] } });
+    const credentialId = base64UrlEncode(new Uint8Array((pk as unknown as { rawId: ArrayBuffer }).rawId));
+    await s.vaultSays(2, { t: 'prove', why: 'link_account', provider: 'passkey', prove: { ...prove, credentialId } });
+    await vi.waitFor(() => expect(s.page.stage).toBe('backup_passkey'));
+    click('backup-passkey-continue');
+    await s.answerIn(3);
+    const get = s.device.of('get').at(-1)!.publicKey as PublicKeyCredentialRequestOptions;
+    expect(base64UrlEncode(new Uint8Array(get.allowCredentials![0]!.id as ArrayBuffer))).toBe(credentialId);
+  });
+
+  it('another passkey answered: “Wrong passkey.”; a new sign-in with a wallet (W19), before the passkey; can’t tell (D1038 item 12)', async () => {
+    const at = async (slot: number, code: string) => {
+      resetDom();
+      // The window reads on from `slot` (after the passkey's answer, slot 4).
+      const s = setup({ context: { backup: { provider: 'google', at: 0 } }, next: slot });
+      await s.vaultSays(slot, { t: 'stop', code });
+      await vi.waitFor(() => expect(s.page.stage).toBe('backup_done'));
+      expect(document.querySelector('h1')?.textContent).toBe('Add a backup');
+      return document.getElementById('backup-what')?.textContent;
+    };
+    expect(await at(4, 'passkey_mismatch')).toBe('Wrong passkey.');
+    expect(await at(2, 'has_wallet')).toBe(BACKUP_TEXT.taken('google'));
+    expect(await at(2, 'already_linked')).toBe('This Google account already has a wallet here. Use another one.');
+    expect(await at(4, 'link_unknown')).toBe(BACKUP_TEXT.unknown);
+    expect(await at(4, 'token_invalid')).toBe(CHANGE_TEXT.notYou);
+  });
+
+  it('a browser with no passkeys: the vault is told (it rejects the link), and the screen says it as the offer’s does', async () => {
+    const s = linkTask({ credentials: null });
+    await s.vaultSays(2, { t: 'prove', why: 'link_account', provider: 'passkey', prove });
+    await vi.waitFor(() => expect(s.page.stage).toBe('backup_passkey'));
+    click('backup-passkey-continue');
+    expect(await s.answerIn(3)).toEqual({ error: 'passkey_unavailable' });
+    await vi.waitFor(() => expect(s.page.stage).toBe('backup_done'));
+    expect(document.getElementById('backup-stopped')?.getAttribute('data-code')).toBe('passkey_unavailable');
+  });
+
+  it('the offer after a sign-in (6-4) still tells the vault nothing there', async () => {
+    const s = setup({ context: { backup: { provider: 'google', at: 4 } }, credentials: null, next: 6 });
+    await s.vaultSays(6, { t: 'prove', why: 'link_account', provider: 'passkey', prove: { ...prove, credentialId: 'AA' } });
+    await vi.waitFor(() => expect(s.page.stage).toBe('backup_passkey'));
+    click('backup-passkey-continue');
+    await vi.waitFor(() => expect(s.page.stage).toBe('backup_done'));
+    expect(s.api.writeRelay).not.toHaveBeenCalled();
   });
 });

@@ -68,4 +68,23 @@ export interface HanaEnv {
    * passkey button (the other: the app's methods); nothing reads it yet.
    */
   readonly passkey?: Readonly<{ readonly rpId: string }>;
+  /**
+   * "Reject" first on red windows (the env manifest's `approvalWindow.rejectMainOnRed`): on an approval window with a
+   * red line, "Reject" (or "Don't allow") is the main button and the other reads "Approve anyway" (or "Allow anyway").
+   * A build constant: no page, vault message or partner can change it. Absent: the buttons are as before.
+   */
+  readonly rejectMainOnRed?: true;
+  // Internal: the env manifest's `approvalWindow.simplerConsent` (D1058).
+  /**
+   * The shorter automatic-approvals window: a short main view, and the window's rows word for word under "More
+   * details". A build constant: no page, vault message or partner can change it. Absent: the window is as before.
+   */
+  readonly simplerConsent?: true;
+  /**
+   * The line for queued requests (the env manifest's `approvalWindow.queueLine`): on a request window with more
+   * waiting, "{n} more after this." as the header's last row; "New request." on every request after the first; the
+   * screen between two requests says "Loading the request…". A build constant: no page, vault message or partner can
+   * change it. Absent: the windows are as before.
+   */
+  readonly queueLine?: true;
 }

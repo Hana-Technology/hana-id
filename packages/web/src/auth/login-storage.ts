@@ -14,10 +14,14 @@
 // is the login's nonce (the ID token request after it needs it), `leg: 'id'` that ID token request's entry, `h` its
 // `login_hint`, and `r` a record-only login (an app without email login: no follow-up mode, the window closes).
 // A cancel on Google's screen (D341): `bk` says where token_first's Google step returns (Hana's method chooser, or case
-// B's own choices with `ob`, the link the issuer offered there); `x` marks the entry the callback parks under the
+// B's own choices with `ob`, the link the issuer offered there, and `pr` when that wallet was made with a passkey,
+// D1061); `x` marks the entry the callback parks under the
 // login's slot for that screen (no Google answer may use it: the email page takes it on load); `s` is the relay slot an
 // attempt started after it (or from case B) answers, under an OAuth `state` of its own, so a cancelled attempt's state
 // never finds an entry again.
+// Sign-in first, email permission second (D1057, auth/signin-first.ts): `sf` marks a login whose Google request asked
+// for the openid ID token first on a returning browser (with `n`, for D341's way back after a cancel), and its access
+// leg's entry (`leg: 'access'`): a silent failure there shows nothing and clears the browser's marker.
 // Hana Home's exit client (D491): `ex` marks the entry of a sign-in whose Google answer goes to `/home/callback`, with
 // the client (`c`) and the nonce (`n`) its ID token must carry; `/login/callback` refuses it.
 //
@@ -55,8 +59,15 @@ export interface FollowEntry {
   back?: 'chooser' | 'case_b';
   /** D341: case B's link offer (the issuer's ticket), so its "Link and continue" can be offered again after a cancel. */
   offer?: CaseBProof;
+  /** D1061: case B's wallet was made with a passkey (the issuer's `root: 'passkey'`), so its own sentence is drawn again. */
+  passkeyRoot?: boolean;
   /** D341: parked by the callback after a cancel, for the email page's return screen; never a Google answer's entry. */
   cancelled?: boolean;
+  /**
+   * D1057: a returning browser's login asked Google for the openid ID token first (its first leg), and the email
+   * permission second (its access leg): no explainer, a silent failure clears the marker.
+   */
+  signinFirst?: boolean;
   /**
    * Hana Home's exit client (D491): only `/home/callback` takes this entry, and only for an ID token of `clientId` with
    * `nonce`; `/login/callback` never does.
@@ -91,7 +102,9 @@ interface LoginEntry {
   s?: string;
   bk?: 'c' | 'b';
   ob?: CaseBProof;
+  pr?: 1;
   x?: 1;
+  sf?: 1;
   ex?: 1;
   a?: { iv: string; ct: string; t: number };
 }
@@ -144,7 +157,9 @@ function readEntry(storage: Storage, key: string): LoginEntry | null {
       ...(typeof e.s === 'string' && RELAY_ID_PATTERN.test(e.s) ? { s: e.s } : {}),
       ...(e.bk === 'c' || e.bk === 'b' ? { bk: e.bk } : {}),
       ...(isCaseB(e.ob) ? { ob: { linkTicket: e.ob.linkTicket, emailSub: e.ob.emailSub } } : {}),
+      ...(e.pr === 1 ? { pr: 1 as const } : {}),
       ...(e.x === 1 ? { x: 1 as const } : {}),
+      ...(e.sf === 1 ? { sf: 1 as const } : {}),
       ...(e.ex === 1 ? { ex: 1 as const } : {}),
       ...(isAhead(e.a) ? { a: { iv: e.a.iv, ct: e.a.ct, t: e.a.t } } : {}),
     };
@@ -197,7 +212,9 @@ export function storeLoginEntry(storage: Storage, relayId: string, relayKey: Uin
     ...(follow.slot ? { s: follow.slot } : {}),
     ...(follow.back ? { bk: follow.back === 'case_b' ? ('b' as const) : ('c' as const) } : {}),
     ...(follow.offer ? { ob: follow.offer } : {}),
+    ...(follow.passkeyRoot ? { pr: 1 as const } : {}),
     ...(follow.cancelled ? { x: 1 as const } : {}),
+    ...(follow.signinFirst ? { sf: 1 as const } : {}),
     ...(follow.exit ? { ex: 1 as const } : {}),
     ...(follow.ahead ? { a: { iv: follow.ahead.iv, ct: follow.ahead.ct, t: follow.ahead.serverTimeMs } } : {}),
   };
@@ -281,7 +298,9 @@ const toTaken = (e: LoginEntry): TakenLogin | null => {
     ...(e.s ? { slot: e.s } : {}),
     ...(e.bk ? { back: e.bk === 'b' ? ('case_b' as const) : ('chooser' as const) } : {}),
     ...(e.ob ? { offer: e.ob } : {}),
+    ...(e.pr ? { passkeyRoot: true } : {}),
     ...(e.x ? { cancelled: true } : {}),
+    ...(e.sf ? { signinFirst: true } : {}),
     ...(e.ex ? { exit: true } : {}),
     ...(e.a ? { ahead: { iv: e.a.iv, ct: e.a.ct, serverTimeMs: e.a.t } } : {}),
   };

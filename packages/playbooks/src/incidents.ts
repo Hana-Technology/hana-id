@@ -1682,7 +1682,8 @@ const passkeyRemovalDisputed: Playbook = {
   signals: [
     'A user writes in after the notice mail (“A passkey is being removed from your wallet on …”), after seeing the waiting removal when they signed in, or after a sign-in with the passkey was refused.',
     'A partner asks for a user of theirs (the SDK’s account object shows the removal).',
-    'Not built yet: nothing in Journear watches the chain for a removal asked straight at the contract with a Google sign-in, so no alert is raised for one (docs/mainnet-readiness.md row 4.30). The user, the notice mail and the sign-in window are the only signals.',
+    'Many at once, through Journear: the env-wide burst alarm (`passkey_removal_burst`, playbook `passkey-removal-burst`) counts every request and cancel Journear relayed, and a cancel by another sign-in than the one that asked.',
+    'Not built yet: nothing in Journear watches the chain for a removal asked straight at the contract with a Google sign-in, so no alert is raised for one (docs/mainnet-readiness.md row 4.30). For that one the user, the notice mail and the sign-in window are the only signals.',
   ],
   impact: [
     'While the removal waits (7 days by default; the env’s `retire_delay_ms`), nothing is lost: the passkey still opens the wallet, and the passkey or any active backup sign-in can stop it.',
@@ -1723,6 +1724,12 @@ const passkeyRemovalDisputed: Playbook = {
         'Say the line the product says: removing a passkey or a sign-in does not make the wallet safe. A sign-in that someone else holds, or held, may already have opened the wallet, and a session it opened can last up to 7 days. The safe step is to move the money to a new wallet made with sign-ins only the user holds.',
     },
     {
+      title: 'If the removal keeps being stopped',
+      who: 'the Tech Lead',
+      detail:
+        'A known limit (D1062). The user lost the passkey and holds one backup; someone else holds the wallet’s other backup and chooses “Keep this passkey” each time the user asks. A backup can’t remove another backup, and staff can’t either, so nothing inside this wallet ends it. The user still opens the wallet: tell them to move the money to a new wallet made with sign-ins only they hold.',
+    },
+    {
       title: 'If it is already in force',
       who: 'the Tech Lead',
       detail:
@@ -1732,13 +1739,92 @@ const passkeyRemovalDisputed: Playbook = {
       title: 'If many users report it at once',
       who: 'the Tech Lead',
       detail:
-        'Many disputed removals in one app, or the `passkey_removals_high` line in the API Worker’s logs (more than 20 requests an hour or 100 a day through one app), point at one taken-over mail provider or a fault in the app’s pages, not at single users. Stop passkey relays for the app while it is looked at (playbook `passkey-verifier-mismatch`, “Stop the app by hand”): that also stops the passkey’s own cancel through that app, so tell users to cancel with a backup sign-in or in Passport Home, and lift the stop as soon as the cause is known.',
+        'Many disputed removals in one app, a `passkey_removal_burst` security event, or the `passkey_removals_high` line in the API Worker’s logs (more than 20 requests an hour or 100 a day through one app) point at one taken-over mail provider or a fault in the app’s pages, not at single users: follow passkey-removal-burst. Stopping passkey relays for the app (playbook `passkey-verifier-mismatch`, “Stop the app by hand”) stops new removal requests made with the passkey’s own proof through that app; it never stops a cancel (the API does not apply the stop to cancels, so the passkey can still keep itself), and it does not stop a backup’s request. Lift the stop as soon as the cause is known.',
     },
   ],
   verify: ['The command shows “removal: none” (cancelled), and the sign-in that asked is no longer in the wallet’s list of backups.', 'Or, for one in force: the user has signed in with a backup and moved what they wanted to move.'],
   followUps: ['Note the case in the decision log without the user’s address, `sub` or key id.', 'A removal nobody was told about (a Google sign-in, asked straight at the contract) is the gap row 4.30 of docs/mainnet-readiness.md tracks: add the case to it.'],
-  refs: ['docs/passkey-spec.md', 'docs/operations.md#removing-a-passkey-the-apis-part', 'docs/security.md', 'D1005', 'D1013', 'D1017'],
+  refs: ['docs/passkey-spec.md', 'docs/operations.md#removing-a-passkey-the-apis-part', 'docs/security.md', 'D1005', 'D1013', 'D1017', 'D1062'],
   related: ['passkey-verifier-mismatch'],
+};
+
+// D1060: the passkey removal burst alarm, phase 1 (the API's own count; apps/api/src/removal-alarm.ts, migration 0049).
+const passkeyRemovalBurst: Playbook = {
+  id: 'passkey-removal-burst',
+  title: 'Removing a passkey: many removals asked, or cancelled by another sign-in, across the environment',
+  kind: 'incident',
+  severity: 'critical',
+  status: 'live',
+  summary:
+    "A `passkey_removal_burst` security event: across the whole environment, the removal requests Journear relayed, or the cancels by a different sign-in than the one that asked (disputed cancels), reached a level of the manifest's `removalAlarm` in a window. Many taken-over backups asking at once, or a partner's page or script gone wrong. Alert only: nothing was refused or paused, and nothing ever is automatically.",
+  signals: [
+    "A `passkey_removal_burst` row in the admin's security events, emailed by the feed to the security alias (no org: the count is the environment's): `counter` (`requests` or `disputed_cancels`), `level` (`warn` or `alarm`), `window` (`hour`, `day` or `week`, fixed UTC windows), `windowStart`, `threshold`, `count` (the sliding count that reached it: this window's plus the previous window's share not yet elapsed), and the counts now: `requests` (hour, day, week), `cancels` (hour, day), `disputedCancels` (day). One per counter, level and window at most. Counts only: no app, wallet or sign-in.",
+    "`source: api_relay`: it counts only what Journear relayed. A removal sent straight to the contract (a Google token or the passkey's own proof, with the sender's own gas) is not in it; the contract counter that sees those is planned for the next contract upgrade (D1060).",
+    'The API Worker’s log lines: `passkey_removal_burst` for each event written, `passkey_removals_high` naming the app past 20 requests an hour or 100 a day, `passkey_removal_cancels_high` for one wallet past 20 cancels an hour.',
+    "Testnet levels: requests warn at 10 an hour or 30 a day, alarm at 30 an hour or 100 a day; disputed cancels warn at 3, alarm at 10 a day. Mainnet: requests warn at 5 an hour or 20 a day, alarm at 20 an hour, 50 a day or 150 a week; disputed cancels 2 and 5 (the manifest's `removalAlarm`; envs/README.md).",
+  ],
+  impact: [
+    'The removals are waiting, not done: each can be cancelled by the passkey or by any active backup sign-in until it takes force (the env’s `retire_delay_ms`: 7 days by default, minutes on sandbox envs). Staff cannot stop, undo or hurry one, and must never say they can.',
+    'A removal does not make a wallet safe or unsafe by itself: whoever holds the backup that asked can already open that wallet today. A wave of removals is a sign of many taken-over backups, urgent whatever the wait is.',
+    'Disputed cancels rising: owners are fighting removals they did not ask for. That is the sharpest signal.',
+    'How urgent: now for `level: alarm`; today for `level: warn`.',
+  ],
+  steps: [
+    {
+      title: 'Read the numbers',
+      who: 'the Tech Lead',
+      detail:
+        'From the event: which counter, which window, and the requests, cancels and disputed cancels now. `counter: unavailable` means the alarm itself could not count (its `reason`): treat the alarm as off and read the logs below until it stops. From the API Worker’s logs for the same window: the `passkey_removals_high` lines say which app (or Passport Home) the requests came through, and `passkey_removal_cancels_high` names a wallet’s cancels past 20 an hour. One app or many? Requests with cancels close behind them, or requests nobody cancels?',
+    },
+    {
+      title: 'Check it is not one person: the window’s alert is spent',
+      who: 'the Tech Lead',
+      detail:
+        'The levels are env-wide and the per-app counts only write log lines, so one person can reach a level alone: one wallet’s own requests (up to 3 an hour and 6 a day through Journear) with its other sign-ins cancelling them (disputed cancels), or a handful of their own wallets. Then that window’s alert is spent: a real wave later in the same window sends no second email. So check the `passkey_removals_high` and `passkey_removal_cancels_high` lines and a few wallets (next step) first, and if it is one person or one test, keep reading the logs and the security events list by hand until the window ends (an hour, a UTC day or the week the event names).',
+    },
+    {
+      title: 'Tell a cause apart',
+      who: 'the Tech Lead',
+      detail:
+        'One app, asked by the passkey itself, no disputed cancels: that app’s page, a partner’s test or a migration: ask the partner. Many apps, asked by backups of one kind (email, or Google), disputed cancels rising: taken-over backups. Read a few wallets to see which kind of sign-in asked (the command below: scope and key id from support lookup). Never ask a user for a code, a passkey or a password.',
+      commands: ['corepack pnpm --filter @hana-id/scripts run admin <env> passkey:removal:show --scope <scope id> --key <key id>'],
+    },
+    {
+      title: 'One app at fault: stop its passkey requests',
+      who: 'the Tech Lead',
+      detail:
+        'Stop passkey relays for that app (playbook `passkey-verifier-mismatch`, “Stop the app by hand”). It stops new removal requests made with the passkey’s own proof through that app, and its passkey sign-ins; it never stops a cancel (the API does not apply the stop to cancels), and it does not stop a backup’s request. Tell the partner, and lift the stop once the cause is fixed.',
+    },
+    {
+      title: 'Email backups asking everywhere: treat it as an email key or mail provider compromise',
+      who: 'the Tech Lead',
+      detail: 'Many email backups asking across apps points at the email signing key or the mail provider: follow email-issuer-key-compromised, where the council removes the email key (that pause is part of that playbook, with its cost below).',
+    },
+    {
+      title: 'A pause is the council’s call, never automatic, and it stops the owners too',
+      who: 'council (2 of 3)',
+      detail:
+        'Nothing pauses on this alarm, by design (D1060). A pause stops `retire_root` and also every `cancel_retire_root`: while paused, owners cannot keep their passkey. The wait keeps running, and after the unpause each waiting removal waits at least the link wait again (`changes_unlock_floor_ms`), which may be the owners’ only window. Pause only when the cause is a key Journear can remove (the step above) or wallets are being emptied; never pause only to “freeze” removals asked with users’ own Google accounts: it stops the users too.',
+    },
+    {
+      title: 'Tell users',
+      who: 'the Tech Lead',
+      detail:
+        'For requests Journear relayed, the notice mails already went to the wallets’ other email sign-ins. For a confirmed wave, decide on a partner notice: sign in with the passkey and choose “Keep this passkey”, remove the sign-in that asked, and move the money if someone else may hold a sign-in (playbook `passkey-removal-disputed`, its steps 3 to 5).',
+    },
+    {
+      title: 'A level wrong for real traffic',
+      who: 'the Tech Lead',
+      detail: 'Change the env’s `removalAlarm` in envs/<env>.json by a reviewed PR and redeploy the API (`pnpm deploy:env <env>`); never during an open incident. A bad value is read as the strict mainnet levels, never as off.',
+    },
+  ],
+  verify: ['The next windows’ counts stay under the levels (no new `passkey_removal_burst` row).', 'Disputed cancels stop rising; `passkey:removal:show` on the wallets read shows “removal: none” where owners cancelled.'],
+  followUps: [
+    'Record the cause in the decision log, with counts only (no address, `sub` or key id).',
+    'Mainnet needs the contract counter (layout v8, read by the watchdog) before this alarm is complete: it is planned for the next contract upgrade that happens anyway (D1060; docs/mainnet-readiness.md).',
+  ],
+  refs: ['docs/operations.md#removing-a-passkey-the-apis-part', 'docs/security.md', 'D1060'],
+  related: ['passkey-removal-disputed', 'passkey-verifier-mismatch', 'email-issuer-key-compromised', 'contract-paused'],
 };
 
 const fingerprintWriteVolume: Playbook = {
@@ -1885,6 +1971,7 @@ export const INCIDENT_PLAYBOOKS: readonly Playbook[] = [
   earlyAddressesDiscarded,
   fingerprintRecordUnverified,
   passkeyRemovalDisputed,
+  passkeyRemovalBurst,
   fingerprintWriteVolume,
   instantSigninStopSending,
   instantSigninAfterRestore,

@@ -60,6 +60,38 @@ export function portsFrom(base: number) {
      * other spec keeps passkeys off.
      */
     passkeyAuth: base + 23,
+    /**
+     * The auth pages of the reject-first env (REJECT_FIRST_ENV, D1049): E2E_ENV's own pages built with
+     * `rejectMainOnRed` on, served behind E2E_ENV's auth origin (src/server/main.ts `servedAt`); a spec's browser context
+     * routes that origin here (tests/approvals-reject-first.spec.ts), and every other spec keeps the switch off.
+     */
+    rejectFirstAuth: base + 24,
+    /**
+     * The auth pages of the second_request env (SECOND_REQUEST_ENV, D254): E2E_ENV's pages built with the fallback
+     * Google flow compiled in, served behind E2E_ENV's auth origin like the reject-first env's; a spec's browser
+     * context routes that origin here (tests/second-request.spec.ts), and every other spec keeps token_first.
+     */
+    secondRequestAuth: base + 25,
+    /**
+     * The auth pages of the sign-in-first env (SIGNIN_FIRST_ENV, D1057): E2E_ENV's pages built with
+     * SIGNIN_FIRST_FOR_RETURNING on, served behind E2E_ENV's auth origin like the reject-first env's; a spec's browser
+     * context routes that origin here (tests/signin-first.spec.ts), and every other spec keeps the switch off.
+     */
+    signinFirstAuth: base + 26,
+    /**
+     * The auth pages of the queue-line env (QUEUE_LINE_ENV, D1056): the reject-first env with `queueLine` on too, so
+     * the line for queued requests is tested with the red form in the real flow; served behind E2E_ENV's auth origin
+     * like the reject-first pages (tests/approvals-queue-line.spec.ts routes that origin here).
+     */
+    queueLineAuth: base + 27,
+    /**
+     * The auth pages of the shorter automatic-approvals window's env (SIMPLER_CONSENT_ENV, D1058): E2E_ENV's own pages
+     * built with `simplerConsent` on, served behind E2E_ENV's auth origin like the reject-first pages; a spec's browser
+     * context routes that origin here (tests/consent-fold.spec.ts), and every other spec keeps the switch off.
+     */
+    simplerConsentAuth: base + 28,
+    /** The same with piece 3's switch on too (SIMPLER_CONSENT_REJECT_FIRST_ENV, D1058: both switches, independent). */
+    simplerConsentRejectFirstAuth: base + 29,
     api: base + 30,
     liveApi: base + 31,
     /** The email issuer (apps/email-issuer's Worker), on its own origin as on sandbox-dev (D230). */

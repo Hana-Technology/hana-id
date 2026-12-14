@@ -293,6 +293,52 @@ describe('POST /v1/login with a link (D133)', () => {
     expect(near.sent).toHaveLength(0);
   });
 
+  describe('D1061: no automatic link into a wallet made with a passkey (the contract would make it)', () => {
+    const P = 'ab'.repeat(32);
+    /** A passkey wallet P with `member` an active backup, at epoch 1. */
+    function passkeyWallet(near: EmailChain, member: { provider: string; sub: string }) {
+      near.identities.set(`passkey#${P}`, { status: 'own', opened: true });
+      near.identities.set(`${member.provider}#${member.sub}`, { status: 'member', opened: false, root: { provider: 'passkey', sub: P } });
+      near.accounts.set(`passkey#${P}`, { root: { provider: 'passkey', sub: P }, members: [{ ...member, active: true }], epoch: 1 });
+    }
+
+    it('A′ (Google joins the passkey wallet its address’s email backs up) and B′ (the email joins the one its Google backs up): 409 link_refused passkey_root, nothing relayed', async () => {
+      const { app, aud, near } = await setup();
+      const e = 'e1.dana';
+      const pk = ikSync(app.scope, 'passkey', P);
+      passkeyWallet(near, { provider: 'email', sub: e });
+      // Case A is always immediate (the precheck refuses another mode first).
+      const a = await login(app, await linkedLogin(app, aud, { sub: e, join: 1, joiner: ikSync(app.scope, 'google', G_SUB), target: pk, epoch: 1, immediate: true }));
+      const out = await body(a);
+      expect([a.status, out.code, out.reason]).toEqual([409, 'link_refused', 'passkey_root']);
+      const b = await setup();
+      const e2 = 'e1.erin';
+      passkeyWallet(b.near, { provider: 'google', sub: G_SUB });
+      for (const immediate of [true, false]) {
+        const res = await login(b.app, await linkedLogin(b.app, b.aud, { sub: e2, join: 2, joiner: ikSync(b.app.scope, 'email', e2), target: ikSync(b.app.scope, 'passkey', P), epoch: 1, immediate }));
+        const out = await body(res);
+        expect([res.status, out.code, out.reason], String(immediate)).toEqual([409, 'link_refused', 'passkey_root']);
+      }
+      expect(near.sent).toHaveLength(0);
+      expect(b.near.sent).toHaveLength(0);
+    });
+
+    it('the contract’s own refusals keep their answers first: a token for another state is link_mismatch, a taken kind provider_taken', async () => {
+      const { app, aud, near } = await setup();
+      const e = 'e1.finn';
+      const pk = ikSync(app.scope, 'passkey', P);
+      passkeyWallet(near, { provider: 'email', sub: e });
+      const stale = await login(app, await linkedLogin(app, aud, { sub: e, join: 1, joiner: ikSync(app.scope, 'google', G_SUB), target: pk, epoch: 0, immediate: true }));
+      const s = await body(stale);
+      expect([stale.status, s.code, s.reason]).toEqual([422, 'link_refused', 'link_mismatch']);
+      near.accounts.get(`passkey#${P}`)!.members.push({ provider: 'google', sub: 'other-g', active: true });
+      const taken = await login(app, await linkedLogin(app, aud, { sub: e, join: 1, joiner: ikSync(app.scope, 'google', G_SUB), target: pk, epoch: 1, immediate: true }));
+      const t = await body(taken);
+      expect([taken.status, t.code, t.reason]).toEqual([422, 'link_refused', 'provider_taken']);
+      expect(near.sent).toHaveLength(0);
+    });
+  });
+
   it('refuses a malformed link: linkImmediate alone, a Google token as the link, a link from the export window', async () => {
     const { app, aud, near, e, g, ek } = await caseA();
     const plain = await loginBody(app.scope, aud);

@@ -116,6 +116,15 @@ describe('the launcher button', () => {
     expect(el.textContent).toContain(label);
   });
 
+  it('D1058: the shorter consent window sets the label (in the fold) and the app name as text, never markup', () => {
+    const label = '<img src=x onerror=alert(1)>';
+    const policy = { v: 1, label, maxConsentMs: 3_600_000, limits: { perDayCount: 1 } };
+    const el = renderConsent(dom(document), { policy: policy as never, appName: label, parentOrigin: 'https://partner.test', expiresAtMs: 1, nowMs: 0, simple: true });
+    expect(el.querySelector('img')).toBeNull();
+    expect(el.querySelector('details .consent-label')?.textContent).toBe(`${label} calls this “${label}”.`);
+    expect(el.querySelector('.note.lingering')?.textContent).toContain(`Approvals ${label} already has`);
+  });
+
   // Quiet sign-in piece 3 (D1009): a card is a heading and at most a button's words. The tests of the address lines
   // (D990 step 1b: the rows, their spoken forms, three rows in 72 px) and of the copy control (D997: the zone, the
   // hidden buttons, `copyText`, "Copied") were deleted with that code.

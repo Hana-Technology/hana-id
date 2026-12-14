@@ -12,7 +12,10 @@ import { RATE_LOOKBACK_DAYS, RATE_SOURCE, rateUrl, runRates, usdMicrosFromHistor
 import { REJECTION_MIN_RELAYED, overThreshold, runRejectionCheck } from '../src/rejections.ts';
 import { ALIAS, DAY, FakeEmail, FakeNear, PK_A, PK_B, RELAYER, insertEvent, ledgerDb, partitionMonth } from './fakes.ts';
 
-const NOW = Date.now();
+// Noon UTC of the real day (the real clock's month, whose ledger partitions exist), never the real time of day: the
+// nonce check's day starts at 00:30 UTC (`nonceDay`), and these tests run checks up to 30 minutes apart as one day's
+// runs, which a start between 00:00 and 00:30 UTC split across two check days (shown with the clock at 00:15 UTC).
+const NOW = Math.floor(Date.now() / DAY) * DAY + DAY / 2;
 
 let db: TestDb;
 let store: LedgerStore;

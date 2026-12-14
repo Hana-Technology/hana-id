@@ -605,7 +605,10 @@ precheck from fresh chain reads (`get_config`, `get_identity` and `get_account` 
 order (`links.rs` `auto_link`): `409 links_unavailable` (the contract is before v3, or the owner hasn't accepted the
 pre-v3 wallets, D135), `409 link_pending` (either identity is a pending member), `422 link_refused` with `reason`
 `same_identity`, `already_linked`, `both_wallets`, `link_mismatch` (the token's `auto_link` nonce doesn't commit to
-this login, its join, the target account's epoch or the mode), `unlinked`, `account_full` or `provider_taken`;
+this login, its join, the target account's epoch or the mode), `unlinked`, `account_full` or `provider_taken`; then
+`409 link_refused` `reason: passkey_root` "A wallet made with a passkey takes no automatic link" when the target
+account's root is a passkey (D1061: the contract would make that link; the email issuer mints no such token, and this
+refuses one anyway, nothing relayed);
 `502 near_unavailable` "We couldn’t read this passkey just now, try again" when a read fails. An export (`AUTH_ORIGIN`) never carries a link (`400 bad_request`). From
 `AUTH_ORIGIN` (a key export) the export limit comes right after the nonce check: `429 rate_limited` with
 `retry-after` once 3 exports of that user path in that app were counted this hour, `503 rate_limiter_unavailable` if
@@ -830,8 +833,8 @@ which the precheck compares (it commits to the proof's own identity key): a regi
 `reason: registering_proof`, a proof for another audience (`hana-home` included) `403 scope_mismatch`, a broken
 signature `401 invalid_passkey_proof`, a passkey the chain has no record of `409 passkey_not_set_up`. The rest is a
 token's path, with: a passkey whose removal is in force is `409 sign_in_removed` on every route (retire.rs
-`assert_not_removed`; while a removal only waits the passkey may still add, cancel and unlink, which is the window's
-"Remove that sign-in"); the panic cache keys the proof by its verified content; and, after the limits, an open-relay
+`assert_not_removed`; while a removal only waits the passkey may still cancel and unlink, which is the window's
+"Remove that sign-in", but not add: below); the panic cache keys the proof by its verified content; and, after the limits, an open-relay
 slot (`429` `reason: passkey_busy`, `retry-after: 5`): an add's from the app's pool, a cancel's or unlink's from the
 wallet's own (`link-change:<scope>:<root ik>`), which other wallets' relays can't fill. The relay runs within the
 slot's deadline and is settled as a sign-in's (a refusal of the contract's passkey check is a
@@ -846,9 +849,11 @@ identities), each refusal answered and nothing relayed:
 - `/v1/link`: `409 links_unavailable` (pre-v3, or `unrecorded_wallets`); the `link_new` nonce of `newJwt` and the
   `link_account` nonce of `accountJwt` over the account's root, the new identity, `epoch` and `salt`
   (`422 link_refused` `link_mismatch`); then `same_identity`, `409 sign_in_removed` (the account's side is a root
-  whose removal is in force: only a passkey can be), `409 link_pending` (the account token's identity is a pending
-  member), `has_wallet` (the new identity derived its own path once), `already_linked`, `account_full`,
-  `provider_taken`, `stale_epoch`.
+  whose removal is in force: only a passkey can be), `409 removal_waiting` (the account's root is a passkey whose
+  removal waits: no add until it is stopped or in force, whoever acts; D1065), `passkey_required` (the account's
+  root is a passkey and the acting side is a backup: only the passkey adds, D1059 answer 4; the contract itself
+  would take it), `409 link_pending` (the account token's identity is a pending member), `has_wallet` (the new
+  identity derived its own path once), `already_linked`, `account_full`, `provider_taken`, `stale_epoch`.
 - `/v1/link/cancel`: the member must be a pending member of the acting identity's account (`no_such_member`), the
   `link_change` "cancel" nonce (`link_mismatch`); by the member itself or an active identity of the account (`409
   link_pending` for a pending one); not a removed root (`409 sign_in_removed`); `stale_epoch`. Not gated on
@@ -873,7 +878,7 @@ count, a failure `link_shares_revoke_failed`, never failing the answer). → `20
 (`email_usage.links`) for `/v1/link` only; every request past the gate is one usage event (endpoints `link`,
 `link_cancel`, `link_unlink`, with its relay facts; migrations-usage 0005). Failed relays as in "Relay errors".
 
-**With a contract of layout v7 (D1013; built, not deployed):** `unlink_identity` also ends, on chain, every session
+**With a contract of layout v7 (D1013; sandbox-dev's since 2026-12-14):** `unlink_identity` also ends, on chain, every session
 on the wallet's path that was opened before it. The share revocation above already signs those devices out, so a user
 sees the same thing as today. A session that is used without its share afterwards (a share at `key_index` ≥ 64, a
 revocation that failed, a direct caller) is refused by `derive_key` and `record_wallet_fingerprints` with `This
@@ -948,6 +953,11 @@ Checks, in order; each refusal relays nothing:
    (`passkey_removal_cancels_high`) says so and refuses nothing. A passkey proof
    also takes an open-relay slot (`429` `reason: passkey_busy`), settled as a sign-in's: a request's from the app's
    pool, a cancel's from the wallet's own.
+7. After a relay that succeeded, or one whose outcome is unknown (it may have executed), the env-wide burst alarm counts it (D1060; `security.md` "Removing a passkey: the
+   burst alarm"): every request, every cancel, and a cancel by another sign-in than the one that asked as disputed.
+   Counting only, in the background: no answer, status or header changes, and nothing is refused. A level reached
+   writes a `passkey_removal_burst` security event (counts only); log lines `passkey_removal_burst` and, on a
+   failure, `passkey_removal_alarm`.
 
 **What can refuse a cancel, all of it** (security review of PR 332, finding 6; whoever keeps asking for removals
 must not be able to hold a cancel shut):
@@ -4723,7 +4733,7 @@ decrypts its address (D197); only the client holds both.
 ### `POST /v1/email/verify` · E
 
 `{challengeId, code}` (6 digits) → `200 {idToken, googleWallet: false, deviceTicket, sealedEmail?}`, or in case B `200 {googleWallet:
-true, linkTicket?, sub?, deviceTicket}` with no token (`sub`, this address's `e1.` pseudonym, only with `linkTicket`: the vault signs a case-B link only for a link token of that `sub`, D139, D256). Each check is reserved in the mailbox's limiter before the code is
+true, linkTicket?, sub?, root?, deviceTicket}` with no token (`sub`, this address's `e1.` pseudonym, only with `linkTicket`: the vault signs a case-B link only for a link token of that `sub`, D139, D256). Each check is reserved in the mailbox's limiter before the code is
 compared (one atomic call, refunded when the code is right), and the challenge counts its attempts atomically, so
 parallel guesses can't outrun either (D198). Errors: `400 code_invalid {attemptsLeft}` (5 wrong codes kill the
 challenge; 10 wrong from one requester lock it out of that mailbox for an hour; past 18 failed checks a day per mailbox
@@ -4740,7 +4750,12 @@ answer and never changing it; errors and `409`s record nothing.
 - `session`: case B is when a Google identity that reported this address as verified (`email_hints`; for a
   non-Google-hosted address only if it did so within 180 days, D199) has the wallet in this scope and the email identity has none. The email login then gets no `idToken`, so
   it can't open a second wallet; the popup continues with Google. `linkTicket` (32 random bytes, single use, 10 min,
-  bound to the app, this address's `sub` and the hinted Google identities) only when the contract would accept the join.
+  bound to the app, this address's `sub` and the hinted Google identities) only when the contract would accept the join
+  and the target account's root is not a passkey. `root: "passkey"` (D1061) when a hinted Google identity is in an
+  account whose root is a passkey (a backup of a wallet made with a passkey): such a wallet takes no automatic link,
+  so there is no ticket for it; the window draws that wallet's own sentence. Sent only when no ticket is (another
+  hinted Google wallet that takes the link gets today's answer). Absent otherwise (a Google or email
+  root's answer is as before); an older window ignores it.
 - `sealedEmail` (D438): only on a `session` purpose's `idToken` answer, with `IDENTITY_SEAL_KEY` set: the normalized
   login address sealed for the app and the session key and expiry of the challenge's commitment (`start` keeps them in
   the challenge record as `seal`; a challenge made before the deploy has none and gets no blob). The popup relays it
@@ -4781,9 +4796,12 @@ sealing failure is logged `seal_failed` and only drops the field.
    linkable: false}`, no hint. Otherwise the address's `sub` (the Gmail `+tag` kept, dots dropped, D159) and the
    Google-hosted rule (`@hana-id/email` `isGoogleHosted`, D158); the hint `(scope, sub, Google sub)` is upserted for every
    verified address (D119; a non-Google-hosted case B then links only after 24 h, D199's residual risk).
-4. The case, from `get_identity` and `get_account` of both identities, as the contract judges it (D199): `none` (case
+4. The case, from `get_identity` and `get_account` of both identities (each view's identity key must be the one the
+   issuer computes, else `502 near_unavailable`), as the contract judges it (D199): `none` (case
    C), `linked`, `pending`, `both_wallets`, `unlinked`, `case_a`, `case_b`; `linkable` false when the contract would
-   refuse the join or `unrecorded_wallets` is set.
+   refuse the join or `unrecorded_wallets` is set, and (D1061) when the target account's root is a passkey: the
+   contract would take that join, but a wallet made with a passkey takes no automatic link, so no `emailToken`, no
+   `challenge` and no ticket is ever given for it (the decision is still `case_a` or `case_b`).
 5. `emailToken` (an `auto_link` token for the email identity, nonce over this session, the Google identity and the
    join) only when `link` is true and: Google-hosted `case_a` (`linkImmediate: true`), or `case_b` with a `linkTicket`
    bound to this address's `sub` and to this Google identity (`linkImmediate` = Google-hosted). Any presented ticket

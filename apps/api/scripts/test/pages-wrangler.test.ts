@@ -115,7 +115,8 @@ describe('page Worker configs', () => {
   it('auth: PASSKEYS = "on", /login’s connect-src for the login relay, only with a `passkey` block (piece 6-2)', () => {
     expect(pagesWranglerConfig(manifest, 'auth', COMPATIBILITY_DATE).vars).not.toHaveProperty('PASSKEYS');
     expect(pagesWranglerConfig(loadEnv('sandbox-dev'), 'auth', COMPATIBILITY_DATE).vars).not.toHaveProperty('PASSKEYS');
-    const on = variant({ passkey: { rpId: new URL(manifest.authOrigin as string).hostname } });
+    // A `passkey` block needs an email issuer (D1062): sandbox-dev's own.
+    const on = variant({ passkey: { rpId: new URL(manifest.authOrigin as string).hostname }, emailIssuer: loadEnv('sandbox-dev').emailIssuer });
     expect((pagesWranglerConfig(on, 'auth', COMPATIBILITY_DATE).vars as Record<string, string>).PASSKEYS).toBe('on');
     expect(pagesWranglerConfig(on, 'vault', COMPATIBILITY_DATE).vars).not.toHaveProperty('PASSKEYS');
   });

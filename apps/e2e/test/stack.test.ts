@@ -27,7 +27,9 @@ import {
   vaultPayload,
   verifyGoogleIdToken,
 } from '@hana-id/core';
+import { readFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
+import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { stackFingerprint } from '../src/fingerprint.ts';
 import { CALLBACK_URL, CALLBACK_URLS, GOOGLE_AUTH_URL, GoogleStub, checkAuthRequest } from '../src/google-stub.ts';
@@ -78,6 +80,29 @@ import {
   PREVIEW_ENV,
   PREVIEW_ENV_NAME,
   PREVIEW_ORIGINS,
+  QUEUE_LINE_ENV,
+  QUEUE_LINE_ENV_NAME,
+  QUEUE_LINE_UPSTREAM,
+  REJECT_FIRST_ENV,
+  REJECT_FIRST_ENV_NAME,
+  REJECT_FIRST_UPSTREAM,
+  SIMPLER_CONSENT_ENV,
+  SIMPLER_CONSENT_ENV_NAME,
+  SIMPLER_CONSENT_REJECT_FIRST_ENV,
+  SIMPLER_CONSENT_REJECT_FIRST_ENV_NAME,
+  SIMPLER_CONSENT_REJECT_FIRST_UPSTREAM,
+  SIMPLER_CONSENT_UPSTREAM,
+  SECOND_REQUEST_ENV,
+  SECOND_REQUEST_ENV_NAME,
+  SECOND_REQUEST_UPSTREAM,
+  FLOW_IN_FORCE,
+  withSecondRequest,
+  SIGNIN_FIRST_ENV,
+  SIGNIN_FIRST_ENV_NAME,
+  SIGNIN_FIRST_OFF,
+  SIGNIN_FIRST_ON,
+  SIGNIN_FIRST_UPSTREAM,
+  withSigninFirst,
   SITE_B_ORIGIN,
   STAMPS_ORIGIN,
   TEST_CKD_NETWORK_KEY,
@@ -136,7 +161,7 @@ describe('the e2e env', () => {
     }
     expect(portBase('')).toBe(DEFAULT_PORT_BASE);
     expect(portBase('4510')).toBe(4510);
-    expect(portsFrom(4510)).toEqual({ partner: 4510, siteB: 4511, demo: 4512, stamps: 4513, vault: 4520, liveVault: 4521, auth: 4530, liveAuth: 4531, previewAuth: 4532, passkeyAuth: 4533, api: 4540, liveApi: 4541, issuer: 4542, admin: 4543, adminChromium: 4544, adminFirefox: 4545, adminWebkit: 4546, consoleChromium: 4547, consoleFirefox: 4548, consoleWebkit: 4549, consoleAuthChromium: 4552, consoleAuthFirefox: 4553, consoleAuthWebkit: 4554, near: 4550, nearFallback: 4551, evm: 4560 });
+    expect(portsFrom(4510)).toEqual({ partner: 4510, siteB: 4511, demo: 4512, stamps: 4513, vault: 4520, liveVault: 4521, auth: 4530, liveAuth: 4531, previewAuth: 4532, passkeyAuth: 4533, rejectFirstAuth: 4534, secondRequestAuth: 4535, signinFirstAuth: 4536, queueLineAuth: 4537, simplerConsentAuth: 4538, simplerConsentRejectFirstAuth: 4539, api: 4540, liveApi: 4541, issuer: 4542, admin: 4543, adminChromium: 4544, adminFirefox: 4545, adminWebkit: 4546, consoleChromium: 4547, consoleFirefox: 4548, consoleWebkit: 4549, consoleAuthChromium: 4552, consoleAuthFirefox: 4553, consoleAuthWebkit: 4554, near: 4550, nearFallback: 4551, evm: 4560 });
     for (const bad of ['80', '65500', '45.5', '4510x', '-1', ' 0x1000']) expect(() => portBase(bad)).toThrow(/HANA_E2E_PORT_BASE/u);
     // A base that puts a port on one browsers refuse (5010 + 50 = 5060, SIP) fails at once, not in the tests.
     expect(() => portBase('5010')).toThrow(/port 5060, which browsers refuse/u);
@@ -149,7 +174,7 @@ describe('the e2e env', () => {
     expect(Number(new URL(STAMPS_ORIGIN).port)).toBe(base + 3);
     // The admin portal's lanes (D873): the hand-test lane, then one per browser project.
     expect(Object.values(ADMIN_LANES).map((o) => Number(new URL(o).port))).toEqual([base + 33, base + 34, base + 35, base + 36]);
-    expect(new Set(Object.values(PORTS)).size).toBe(26);
+    expect(new Set(Object.values(PORTS)).size).toBe(32);
   });
 
   it('gives live mode an env of its own whose every origin is https, not loopback, and routed to the stack', () => {
@@ -217,6 +242,88 @@ describe('the e2e env', () => {
     expect(PREVIEW_ORIGINS).toEqual(evmPreviewOrigins(block));
     // Nothing resolves them: reserved `.test` names, answered by the spec's routes.
     for (const o of PREVIEW_ORIGINS) expect(new URL(o).hostname.endsWith('.test')).toBe(true);
+  });
+
+  it('gives "Reject" first on red windows an env of its own (D1049): E2E_ENV with the switch on and nothing else, served behind its auth origin', () => {
+    // Every other env keeps the switch off, so every other spec sees today's buttons.
+    for (const e of [E2E_ENV, LIVE_ENV, PREVIEW_ENV, PASSKEY_ENV, SIMPLER_CONSENT_ENV]) expect(e).not.toHaveProperty('rejectMainOnRed');
+    const { name, rejectMainOnRed, ...rest } = REJECT_FIRST_ENV;
+    const { name: _en, ...e2eRest } = E2E_ENV;
+    // The same auth origin (and so the same vault, SDK and API): only the switch and the build's folder differ.
+    expect(rest).toEqual(e2eRest);
+    expect(rejectMainOnRed).toBe(true);
+    expect(name).toBe(REJECT_FIRST_ENV_NAME);
+    expect(Number(new URL(REJECT_FIRST_UPSTREAM).port)).toBe(PORTS.rejectFirstAuth);
+  });
+
+  it('gives the shorter automatic-approvals window envs of its own (D1058): E2E_ENV with the switch on (and with "Reject" first too), served behind its auth origin', () => {
+    // Every other env keeps the switch off, so every other spec sees today's window.
+    for (const e of [E2E_ENV, LIVE_ENV, PREVIEW_ENV, PASSKEY_ENV, REJECT_FIRST_ENV]) expect(e).not.toHaveProperty('simplerConsent');
+    const { name: _en, ...e2eRest } = E2E_ENV;
+    const { name, simplerConsent, ...rest } = SIMPLER_CONSENT_ENV;
+    expect(rest).toEqual(e2eRest);
+    expect([name, simplerConsent]).toEqual([SIMPLER_CONSENT_ENV_NAME, true]);
+    const { name: name2, simplerConsent: s2, rejectMainOnRed: r2, ...rest2 } = SIMPLER_CONSENT_REJECT_FIRST_ENV;
+    expect(rest2).toEqual(e2eRest);
+    expect([name2, s2, r2]).toEqual([SIMPLER_CONSENT_REJECT_FIRST_ENV_NAME, true, true]);
+    expect(Number(new URL(SIMPLER_CONSENT_UPSTREAM).port)).toBe(PORTS.simplerConsentAuth);
+    expect(Number(new URL(SIMPLER_CONSENT_REJECT_FIRST_UPSTREAM).port)).toBe(PORTS.simplerConsentRejectFirstAuth);
+  });
+
+  it('gives the fallback Google flow (second_request, D254) an env of its own: E2E_ENV under another name, served behind its auth origin', () => {
+    const { name, ...rest } = SECOND_REQUEST_ENV;
+    const { name: _en, ...e2eRest } = E2E_ENV;
+    expect(rest).toEqual(e2eRest);
+    expect(name).toBe(SECOND_REQUEST_ENV_NAME);
+    expect(Number(new URL(SECOND_REQUEST_UPSTREAM).port)).toBe(PORTS.secondRequestAuth);
+  });
+
+  it('builds second_request from a copy of google.ts with only the flow constant changed, and refuses a google.ts without that line once', () => {
+    const real = readFileSync(fileURLToPath(new URL('../../../packages/web/src/auth/google.ts', import.meta.url)), 'utf8');
+    const copy = withSecondRequest(real);
+    expect(copy).toContain("export const GOOGLE_EMAIL_FLOW: GoogleEmailFlow = 'second_request';");
+    expect(copy).not.toContain(FLOW_IN_FORCE);
+    // One line differs, nothing else.
+    const a = real.split('\n');
+    const b = copy.split('\n');
+    expect(b.length).toBe(a.length);
+    expect(a.filter((line, i) => line !== b[i])).toEqual([FLOW_IN_FORCE]);
+    expect(() => withSecondRequest(real.replace(FLOW_IN_FORCE, ''))).toThrow(/exactly once/u);
+    expect(() => withSecondRequest(`${real}\n${FLOW_IN_FORCE}`)).toThrow(/exactly once/u);
+  });
+
+  it('gives sign-in first, email permission second (D1057) an env of its own: E2E_ENV under another name, served behind its auth origin', () => {
+    const { name, ...rest } = SIGNIN_FIRST_ENV;
+    const { name: _en, ...e2eRest } = E2E_ENV;
+    expect(rest).toEqual(e2eRest);
+    expect(name).toBe(SIGNIN_FIRST_ENV_NAME);
+    expect(Number(new URL(SIGNIN_FIRST_UPSTREAM).port)).toBe(PORTS.signinFirstAuth);
+  });
+
+  it('builds sign-in first from a copy of signin-first.ts with only the switch changed; a source already switched on builds as it is; anything else is refused', () => {
+    const real = readFileSync(fileURLToPath(new URL('../../../packages/web/src/auth/signin-first.ts', import.meta.url)), 'utf8');
+    const copy = withSigninFirst(real);
+    expect(copy).toContain(SIGNIN_FIRST_ON);
+    expect(copy).not.toContain(SIGNIN_FIRST_OFF);
+    const a = real.split('\n');
+    const b = copy.split('\n');
+    expect(b.length).toBe(a.length);
+    expect(a.filter((line, i) => line !== b[i])).toEqual([SIGNIN_FIRST_OFF]);
+    // The go-live's one-line change (operations.md step 4): the env keeps building, unchanged.
+    expect(withSigninFirst(copy)).toBe(copy);
+    expect(() => withSigninFirst(real.replace(SIGNIN_FIRST_OFF, ''))).toThrow(/exactly once/u);
+    expect(() => withSigninFirst(`${real}\n${SIGNIN_FIRST_OFF}`)).toThrow(/exactly once/u);
+    expect(() => withSigninFirst(`${real}\n${SIGNIN_FIRST_ON}`)).toThrow(/exactly once/u);
+  });
+
+  it('gives the line for queued requests an env of its own (D1056): reject-first’s env with `queueLine` on and nothing else, served behind its auth origin', () => {
+    for (const e of [E2E_ENV, LIVE_ENV, PREVIEW_ENV, PASSKEY_ENV, REJECT_FIRST_ENV]) expect(e).not.toHaveProperty('queueLine');
+    const { name, queueLine, ...rest } = QUEUE_LINE_ENV;
+    const { name: _rn, ...rejectFirstRest } = REJECT_FIRST_ENV;
+    expect(rest).toEqual(rejectFirstRest);
+    expect(queueLine).toBe(true);
+    expect(name).toBe(QUEUE_LINE_ENV_NAME);
+    expect(Number(new URL(QUEUE_LINE_UPSTREAM).port)).toBe(PORTS.queueLineAuth);
   });
 
   it("the stack's fingerprint covers the port base the bundles are built for", () => {
@@ -716,7 +823,7 @@ describe('the Hana API: apps/api’s Worker, /v1/login and /v1/derive mocked', (
 
   it('reports the fingerprint it was given on /__e2e/health, to requests without an Origin only', async () => {
     const api = new MockApi(new D1Shim(), chain, modules, { nearRpc, fingerprint: 'f00d' });
-    expect(await (await call(api, '/__e2e/health')).json()).toEqual({ ok: true, fingerprint: 'f00d' });
+    expect(await (await call(api, '/__e2e/health')).json()).toEqual({ ok: true, fingerprint: 'f00d', clockOffsetMs: 0 });
     expect((await call(api, '/__e2e/health', { origin: PARTNER_ORIGIN })).status).toBe(403);
   });
 });

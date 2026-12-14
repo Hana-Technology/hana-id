@@ -171,6 +171,10 @@ describe('a fresh sign-in, end to end in the SPA', () => {
       return root!;
     });
     expect(consent.textContent).toContain('“Swaps on Example”');
+    // D1058: the console's build has no env constants, so the preview is the window with piece 5's switch off (today's
+    // view, no "More details" fold) whatever an env's switch says; recorded in apps/console/README.md.
+    expect(consent.querySelector('div.consent')?.classList.contains('consent-simple')).toBe(false);
+    expect(consent.querySelector('details')).toBeNull();
     expect(consent.querySelector('.consent-frame .example-mark')?.textContent).toBe('Example: not a real request');
     expect(bodyOf('/api/orgs/org_a/apps/app_1/policy/check')).toEqual({ policy: policyJson() });
     fireEvent.click(screen.getByRole('button', { name: /Propose this policy/u }));

@@ -22,6 +22,13 @@
 //   http://127.0.0.1:4451                  the same chain, as the env's rpcFallback (D263)
 //   http://127.0.0.1:4460                  the mocked EVM chain RPC
 //   http://localhost:4433                  the passkey env's auth host (PASSKEY_ENV, src/stack.ts; piece 6-2)
+//   http://127.0.0.1:4434                  the reject-first env's auth pages (REJECT_FIRST_ENV, D1049), served as if at
+//                                          the e2e auth origin, which a spec's route sends here
+//   http://127.0.0.1:4435                  the second_request env's auth pages (SECOND_REQUEST_ENV, D254), the same way
+//   http://127.0.0.1:4436                  the sign-in-first env's auth pages (SIGNIN_FIRST_ENV, D1057), the same way
+//   http://127.0.0.1:4437                  the queue-line env's auth pages (QUEUE_LINE_ENV, D1056), the same way
+//   http://127.0.0.1:4438, :4439           the shorter automatic-approvals window's auth pages (SIMPLER_CONSENT_ENV,
+//                                          and with "Reject" first too; D1058), served the same way
 //   http://127.0.0.1:4421, :4431, :4441    live mode's vault, auth and API hosts (LIVE_ENV, src/stack.ts): the same
 //                                          apps/api code on the same D1 and chain, serving the https origins the
 //                                          tests route to them
@@ -31,11 +38,13 @@
 // Google is not served here: the tests route accounts.google.com and www.googleapis.com to an OIDC stub inside the
 // browser context (src/google-stub.ts), so the bundles keep their hard-coded Google endpoints.
 import '../port-env.ts'; // first: this checkout's port base, before stack.ts reads it
+import './stack-clock-install.ts'; // then the stack's clock (stack-clock.ts), before any other module reads the time
 import { buildAll } from '../build.ts';
 import { stackFingerprint } from '../fingerprint.ts';
-import { ADMIN_LANES, CONSOLE_LANES, EMAIL_ISS, LIVE_API_URL, LIVE_AUTH_ORIGIN, LIVE_ENV_NAME, LIVE_NEAR_RPC, LIVE_VAULT_ORIGIN, PASSKEY_AUTH_ORIGIN, PASSKEY_ENV_NAME, PORTS, PREVIEW_AUTH_ORIGIN, PREVIEW_ENV_NAME, PREVIEW_ORIGINS } from '../stack.ts';
+import { ADMIN_LANES, CONSOLE_LANES, EMAIL_ISS, LIVE_API_URL, LIVE_AUTH_ORIGIN, LIVE_ENV_NAME, LIVE_NEAR_RPC, LIVE_VAULT_ORIGIN, PASSKEY_AUTH_ORIGIN, PASSKEY_ENV_NAME, PORTS, PREVIEW_AUTH_ORIGIN, PREVIEW_ENV_NAME, PREVIEW_ORIGINS, QUEUE_LINE_ENV_NAME, REJECT_FIRST_ENV_NAME, SECOND_REQUEST_ENV_NAME, SIGNIN_FIRST_ENV_NAME, SIMPLER_CONSENT_ENV_NAME, SIMPLER_CONSENT_REJECT_FIRST_ENV_NAME } from '../stack.ts';
 import { MockApi } from './api.ts';
 import { GoogleBackend } from './google-backend.ts';
+import { installClockPropagation } from './stack-clock.ts';
 import { newAccessKeys } from './access.ts';
 import { AdminLanes } from './admin-lane.ts';
 import { LocalIssuer, newIssuerKey } from './issuer.ts';
@@ -59,6 +68,8 @@ export async function startStack(fingerprint: string): Promise<void> {
   // Google's server-side endpoints for the Workers in this process (google-match's tokeninfo, userinfo, JWKS, revoke).
   const google = await GoogleBackend.create();
   google.install();
+  // A pinned test's calls from here to the stack's other servers (the mocked NEAR RPC) stay on its clock.
+  installClockPropagation();
   chain.googleKid = google.kid;
   const evm = new MockEvm(e2eRelayer().address);
   const api = new MockApi(d1, chain, modules, { fingerprint, email: { iss: EMAIL_ISS, publicKeys: [issuerKey.publicJwk] }, googleKey: () => google.privateJwk(), evm });
@@ -79,6 +90,17 @@ export async function startStack(fingerprint: string): Promise<void> {
   await serve(PORTS.previewAuth, loopback, authHost(modules, { ...E2E_PAGES, envName: PREVIEW_ENV_NAME, authOrigin: PREVIEW_AUTH_ORIGIN, evmPreviewOrigins: PREVIEW_ORIGINS.join(' ') }));
   // Passkeys on (piece 6-2): served at localhost, as a WebAuthn domain must be a name.
   await serve(PORTS.passkeyAuth, partnerHosts, authHost(modules, { ...E2E_PAGES, envName: PASSKEY_ENV_NAME, authOrigin: PASSKEY_AUTH_ORIGIN, passkeys: true }));
+  // "Reject" first on red windows (D1049): E2E_ENV's auth host over the switch-on build, as if at its own origin.
+  await serve(PORTS.rejectFirstAuth, loopback, servedAt(E2E_PAGES.authOrigin, authHost(modules, { ...E2E_PAGES, envName: REJECT_FIRST_ENV_NAME })));
+  // The fallback Google flow, second_request (D254): E2E_ENV's auth host over that build, as if at its own origin.
+  await serve(PORTS.secondRequestAuth, loopback, servedAt(E2E_PAGES.authOrigin, authHost(modules, { ...E2E_PAGES, envName: SECOND_REQUEST_ENV_NAME })));
+  // Sign-in first, email permission second (D1057): E2E_ENV's auth host over the switch-on build, as if at its own origin.
+  await serve(PORTS.signinFirstAuth, loopback, servedAt(E2E_PAGES.authOrigin, authHost(modules, { ...E2E_PAGES, envName: SIGNIN_FIRST_ENV_NAME })));
+  // The line for queued requests (D1056), with reject-first on: the same way, over its own build.
+  await serve(PORTS.queueLineAuth, loopback, servedAt(E2E_PAGES.authOrigin, authHost(modules, { ...E2E_PAGES, envName: QUEUE_LINE_ENV_NAME })));
+  // The shorter automatic-approvals window (D1058), alone and with "Reject" first: the same, over their own builds.
+  await serve(PORTS.simplerConsentAuth, loopback, servedAt(E2E_PAGES.authOrigin, authHost(modules, { ...E2E_PAGES, envName: SIMPLER_CONSENT_ENV_NAME })));
+  await serve(PORTS.simplerConsentRejectFirstAuth, loopback, servedAt(E2E_PAGES.authOrigin, authHost(modules, { ...E2E_PAGES, envName: SIMPLER_CONSENT_REJECT_FIRST_ENV_NAME })));
   await serve(PORTS.api, loopback, (req) => api.handle(req));
   await serve(PORTS.issuer, loopback, issuer.handler());
   // The staff admin portal's lanes: each starts on its first request (admin-lane.ts).

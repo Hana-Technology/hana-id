@@ -93,7 +93,8 @@ export interface EmailContext {
   /**
    * Piece 6-4: the later backup this window started for a passkey wallet: the new sign-in's kind and the slot of the
    * vault's `done` that offered it, so its outcome (slot + 2: a refusal or the passkey's `prove`; slot + 4: the last
-   * word) shows as the backup's, also after the Google round trip. A kind and a slot only.
+   * word) shows as the backup's, also after the Google round trip. A kind and a slot only. Slot 0 (passkey linking
+   * piece 4): `hana.linkAccount()`'s window for a passkey wallet, whose first notice is at slot 2.
    */
   backup?: BackupStarted | null;
   /**
@@ -152,15 +153,18 @@ export interface BackupStarted {
   at: number;
 }
 
-/** A stored BackupStarted: a kind and a follow-up slot (2..12). */
+/** A stored BackupStarted: a kind and a follow-up slot (2..12), or 0 for a link task's backup. */
 export const isBackupStarted = (v: unknown): v is BackupStarted =>
-  isObj(v) && Object.keys(v).length === 2 && (v.provider === 'google' || v.provider === 'email') && Number.isInteger(v.at) && (v.at as number) >= 2 && (v.at as number) <= 12;
+  isObj(v) && Object.keys(v).length === 2 && (v.provider === 'google' || v.provider === 'email') && Number.isInteger(v.at) && (v.at === 0 || ((v.at as number) >= 2 && (v.at as number) <= 12));
 
-/** D881: what a banner's Remove or Cancel changes, and where its outcome arrives. */
+/**
+ * D881: what a banner's Remove or Cancel changes, and where its outcome arrives. `method`: how it is proved (this
+ * sign-in's kind: a fresh Google or email sign-in, or, D1059, one more prompt of the wallet's own passkey).
+ */
 export interface BannerAction {
   kind: 'unlink' | 'cancel';
   provider: LoginMethod;
-  method: LoginMethod;
+  method: LoginMethod | 'passkey';
   slot: number;
   signedIn: boolean;
 }
@@ -173,7 +177,7 @@ export const isBannerAction = (v: unknown): v is BannerAction =>
   Object.keys(v).every((k) => ['kind', 'provider', 'method', 'slot', 'signedIn'].includes(k)) &&
   (v.kind === 'unlink' || v.kind === 'cancel') &&
   isMethod(v.provider) &&
-  isMethod(v.method) &&
+  (isMethod(v.method) || v.method === 'passkey') &&
   isInt(v.slot) &&
   (v.slot as number) >= 2 &&
   (v.slot as number) <= 12 &&

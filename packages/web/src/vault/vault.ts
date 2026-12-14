@@ -129,7 +129,7 @@ import { type ConsentProof, VaultApi } from './api.ts';
 import { SHARE_LAUNCHER_HELLO_MS, type ConsentSigner, type SheetOutcome, ShareSheet, consentProof } from './email-share.ts';
 import { type CachedIdentity, cacheUsable, copyProofs, demoEventBody, makeWalletProofs, mintBody, tokenIatMs } from './identity.ts';
 import { nearRecordedIn, nearRefusedIn, reportWallets, signWalletRecords } from './wallet-record.ts';
-import { type ApprovalOutcome, Approvals, type WindowLabelSet } from './approvals.ts';
+import { Approvals, type ConsentOutcome, type WindowLabelSet } from './approvals.ts';
 import { NEAR_CODE_FRESH_MS, PARTNER_LABELS_FRESH_MS, PARTNER_LABELS_WAIT_MS, type VerifiedLabel, agreedCodeHash, nearLabelAccounts, verifyDeliveredLabels, windowLabelTexts } from './partner-labels.ts';
 import { autoApproveStatus, consentActive, consentEnd, newConsent, withUsage } from './auto-approve.ts';
 import { type Persistence, type PolicyInForce, type RawSign, type VaultConfig, parentAllowed, policyInForce } from './config.ts';
@@ -409,6 +409,12 @@ interface Session {
    */
   viaMember: boolean;
   /**
+   * Passkey linking piece 4: the passkey that opened this session (its credential id, base64url), in memory only, for
+   * the device's sheet when `hana.linkAccount()` asks that passkey to confirm a backup. Absent after a reload or
+   * when another sign-in opened the session: the window then asks without a list, and the vault's check decides.
+   */
+  passkeyCredentialId?: string;
+  /**
    * D438: the issuer's sealed address of the identity that signed in, for this session (the vault can't open it; the
    * API puts it in identity tokens once the user shared it, D411), or null.
    */
@@ -434,6 +440,11 @@ interface Session {
   unreported?: { at: number; perf: number; retried: boolean } | null;
   /** The timer of the delayed touch that reports `unreported`. Armed only for a press: nothing re-arms it by itself. */
   touchTimer?: unknown;
+  /**
+   * D1064: consents whose register timed out and which no revoke has stopped yet, with the timer of the next try (null
+   * while one is out). At the session's end the timers are cleared and each gets one last revoke.
+   */
+  consentRevokes?: Map<string, { who: ConsentHolder; timer: unknown }>;
   /**
    * D971: when a person last pressed something in Journear's own window in this tab for this session (the sign-in, an
    * approval, an Allow), on both clocks; null after an unlock, which proves nobody. Written only at those three
@@ -584,6 +595,13 @@ function wakeUnanswered(): VaultError {
  * The 4900 a request of session `s` gets once `s` has ended: with `data.reason: 'signed_out'` when it ended because its
  * share was revoked (D695), so the page can tell a sign-out from a lost vault. wagmi, viem and ethers see the same 4900.
  */
+/** D1064: a consent register given up after CONSENT_REGISTER_TIMEOUT_MS; `late` is true if the call succeeded after all. */
+class ConsentRegisterTimeout extends Error {
+  constructor(readonly late: Promise<boolean>) {
+    super('timeout');
+  }
+}
+
 function sessionEnded(s: Session | null | undefined, message?: string): VaultError {
   if (s?.signedOut) return new VaultError(ErrorCode.disconnected, message ?? 'This session was signed out', { reason: 'signed_out' satisfies DisconnectReason });
   return disconnected(message);
@@ -628,6 +646,23 @@ export const CONSENT_NOT_VISIBLE_RETRIES = 3;
 /** The bounds of that wait, whatever `Retry-After` says. */
 export const CONSENT_RETRY_MIN_MS = 1_000;
 export const CONSENT_RETRY_MAX_MS = 5_000;
+/**
+ * D1064: the vault stops waiting for one consent register call after this long, so an API that never answers can't
+ * hold the consent screen's Allow, or the per-app lock, for ever. Its outcome is then unknown: the consent is revoked,
+ * never stored, and the window says "Not allowed". The call itself is left to finish (not aborted), so a success that
+ * comes after all is seen, and revoked again.
+ */
+export const CONSENT_REGISTER_TIMEOUT_MS = 15_000;
+/**
+ * D1064: each revoke sent for such a consent is given up after this long. It holds the per-app lock while it is out,
+ * so it is short: signing in every tab waits for that lock.
+ */
+export const CONSENT_REVOKE_TIMEOUT_MS = 6_000;
+/**
+ * D1064: a revoke for such a consent that failed, or found nothing to stop (a register the API is still finishing), is
+ * sent again after each of these waits in turn, until one stops it; the lock is not held while it waits.
+ */
+export const CONSENT_REVOKE_RETRY_MS: readonly number[] = Object.freeze([30_000, 60_000, 120_000]);
 /** After a register fails, a covered request doesn't offer the consent screen again for this long. */
 export const CONSENT_ASK_AGAIN_MS = 60_000;
 /** A touch slides the server idle limit at most this often, and only after an approved signature. */
@@ -898,6 +933,8 @@ export class Vault {
   private pending: PendingLogin | null = null;
   /** `hana.linkAccount` in its popup (build plan batch 8b); one at a time, never beside a login. */
   private pendingLink: PendingLink | null = null;
+  /** Failed links whose window still shows why (no longer running; a sign-out or a new sign-in still ends their wait). */
+  private readonly leavingLinks = new Set<PendingLink>();
   /** The email issuer's google-match (an env with an email issuer). */
   private issuer: IssuerApi | null = null;
   /** The sign-in methods last reported for the session's wallet (`linkChanged` reports the differences). */
@@ -2232,6 +2269,7 @@ export class Vault {
     this.continueIntent?.remove();
     this.continueIntent = null;
     this.pendingLink?.abort(new VaultError('login_cancelled', 'A sign-in replaced this one'));
+    for (const l of this.leavingLinks) l.abort(new VaultError('login_cancelled', 'A sign-in replaced this one'));
     // D990: the replaced sign-in's card (its loading words, or a failure's "Try again") goes.
     this.signinCard?.dispose();
     const card = new SigninCard(this.launcher, this.timers, {
@@ -2586,9 +2624,22 @@ export class Vault {
     const path = s?.path ?? this.liveDormant()?.path ?? null;
     if (!path) throw notLoggedIn();
     if (this.pending || this.pendingLink) throw new VaultError('busy', 'A sign-in is already running');
-    const task = new PendingLink(this.loginContext(() => undefined), popupBlocked ? 'vault' : 'partner', popupBlocked, { method, path });
+    const ctx = this.loginContext(() => undefined);
+    // Passkey linking piece 4 (6.3 E): a passkey wallet's backup is never added while a signing call of the page waits
+    // for the wallet: a sign-in it waits for, or an approval request waiting or on show. (A sign-in's own flag, which
+    // stays set for that session, is not this.)
+    ctx.signingWaits = () => this.windowWaitsFor !== null || (this.approvals?.pending ?? 0) > 0;
+    const credentialId = s && s.path === path ? (s.passkeyCredentialId ?? null) : null;
+    const task = new PendingLink(ctx, popupBlocked ? 'vault' : 'partner', popupBlocked, { method, path, credentialId });
     this.pendingLink = task;
     let intent: LauncherHandle | null = null;
+    // Failed, its window showing why: not running any more (another call may start), still ended by a sign-out.
+    task.onWindowShows = () => {
+      if (this.pendingLink === task) this.pendingLink = null;
+      this.leavingLinks.add(task);
+      intent?.remove();
+      intent = null;
+    };
     if (popupBlocked) {
       intent = this.launcher.push('Add a sign-in method in Journear Passport', () => {
         if (task.aborted) return;
@@ -2607,6 +2658,7 @@ export class Vault {
     } finally {
       intent?.remove();
       if (this.pendingLink === task) this.pendingLink = null;
+      this.leavingLinks.delete(task);
     }
   }
 
@@ -2822,6 +2874,7 @@ export class Vault {
       walletProofs: this.walletProofsFor(success.prk, success.sessionKey.publicKey, { stellar: success.addresses.stellar, evm: success.addresses.evm }),
       supportId: success.supportId,
       viaMember: openedByMember(success.path, success.identity),
+      ...(success.passkeyCredentialId !== undefined && !openedByMember(success.path, success.identity) ? { passkeyCredentialId: success.passkeyCredentialId } : {}),
       sealedEmail: success.sealedEmail,
       emailState: null,
       lastTouchAt: this.clock.now(),
@@ -3370,6 +3423,11 @@ export class Vault {
     this.timers.clearTimeout(s.idleTimer);
     this.timers.clearTimeout(s.touchTimer);
     s.touchTimer = null;
+    for (const [id, p] of s.consentRevokes ?? []) {
+      this.timers.clearTimeout(p.timer);
+      this.lastConsentRevoke(p.who, id);
+    }
+    s.consentRevokes?.clear();
     s.unreported = null;
     s.prk.fill(0);
     this.approvals?.cancelAll('cancelled');
@@ -3759,6 +3817,7 @@ export class Vault {
     // D1026: `data.reason: 'logout'`: the page's own sign-out (here, another tab's), no failure to show.
     this.abortPending(new VaultError('login_cancelled', 'Logged out in another tab', { reason: 'logout' }));
     this.pendingLink?.abort(new VaultError('login_cancelled', 'Logged out in another tab'));
+    for (const l of this.leavingLinks) l.abort(new VaultError('login_cancelled', 'Logged out in another tab'));
     if (s) this.endSession(true);
     this.dropDormant(true);
   }
@@ -3832,6 +3891,7 @@ export class Vault {
     // D1026: the sign-in's page hears this at once (`finishLoginInner`), with `data.reason: 'logout'`: its own act.
     this.abortPending(new VaultError('login_cancelled', 'Logged out', { reason: 'logout' }));
     this.pendingLink?.abort(new VaultError('login_cancelled', 'Logged out'));
+    for (const l of this.leavingLinks) l.abort(new VaultError('login_cancelled', 'Logged out'));
     // D990: a sign-out takes the sign-in card away (its loading words, a failure's "Try again").
     this.signinCard?.dispose();
     this.shareSheet?.cancel();
@@ -5183,14 +5243,19 @@ export class Vault {
     await this.withConsent(s, async (c) => (c?.consentId === id ? { value: undefined, write: null } : { value: undefined }));
   }
 
-  /** One signed consent call: `'session'` mode under the share's counter (a stale one retried with `expected`), `'none'` with counter 0. */
-  private serverConsentCall<T>(who: ConsentHolder, payload: Uint8Array, send: (proof: ConsentProof) => Promise<T>): Promise<T> {
-    const proof = async (counter: number): Promise<ConsentProof> => ({
+  /** A consent call's proof at `counter` (`'none'` mode: no shareId, counter 0). */
+  private async consentProof(who: ConsentHolder, payload: Uint8Array, counter: number): Promise<ConsentProof> {
+    return {
       ...(who.share ? { shareId: Array.from(who.share.shareId) } : {}),
       sessionPublicKey: Array.from(who.sessionPk),
       counter,
       signature: Array.from(await signVaultMessage(who.keyPair.privateKey, { signer: this.env.signer, appId: this.config.appId, shareId: who.share?.shareId ?? new Uint8Array(16), counter, payload })),
-    });
+    };
+  }
+
+  /** One signed consent call: `'session'` mode under the share's counter (a stale one retried with `expected`), `'none'` with counter 0. */
+  private serverConsentCall<T>(who: ConsentHolder, payload: Uint8Array, send: (proof: ConsentProof) => Promise<T>): Promise<T> {
+    const proof = (counter: number): Promise<ConsentProof> => this.consentProof(who, payload, counter);
     if (!who.share) return proof(0).then(send);
     return this.nextCounter(who.sessionPk, who.share, async (counter) => send(await proof(counter)));
   }
@@ -5211,7 +5276,7 @@ export class Vault {
       try {
         const at = this.clock.now();
         const sent = this.perfNow();
-        await this.serverConsentCall(who, payload, (proof) => this.api!.registerConsent({ ...proof, consentId: Array.from(id), policyId: Array.from(policyBytes), expiresAtMs }));
+        await this.serverConsentCall(who, payload, (proof) => this.registerWithin({ ...proof, consentId: Array.from(id), policyId: Array.from(policyBytes), expiresAtMs }));
         this.consentRead = { id: consentId, status: 'active', at, sent };
         return;
       } catch (e) {
@@ -5223,6 +5288,101 @@ export class Vault {
     }
   }
 
+  /**
+   * D1064: one register call, waited for at most CONSENT_REGISTER_TIMEOUT_MS. One that times out rejects with
+   * ConsentRegisterTimeout, whose `late` settles when the call itself does (it is not aborted): true if it succeeded
+   * after all. The per-app lock is let go at the timeout either way.
+   */
+  private registerWithin(body: Parameters<VaultApi['registerConsent']>[0]): Promise<unknown> {
+    const call = this.api!.registerConsent(body);
+    let timer: unknown = null;
+    const deadline = new Promise<never>((_, reject) => {
+      timer = this.timers.setTimeout(() => reject(new ConsentRegisterTimeout(call.then(() => true, () => false))), CONSENT_REGISTER_TIMEOUT_MS);
+    });
+    return Promise.race([call, deadline]).finally(() => this.timers.clearTimeout(timer));
+  }
+
+  /**
+   * D1064: a register that timed out may have been recorded all the same, or may still be. The consent is revoked now,
+   * and again (CONSENT_REVOKE_RETRY_MS) while a revoke fails or finds nothing to stop; and once more, the same way, if
+   * the call still succeeds. It was never stored, so nothing here uses it whatever the API answers (a row the API
+   * keeps can only stop auto-signing, never allow it). The waits end with the session; a revoke that fails is logged.
+   */
+  private revokeUnconfirmedConsent(s: Session, id: string, late: Promise<boolean>): void {
+    const who: ConsentHolder = { keyPair: s.keyPair, sessionPk: s.sessionPk, share: s.share };
+    if (this.session === s) this.revokeUntilStopped(s, who, id, 0);
+    else this.lastConsentRevoke(who, id);
+    void late.then((succeeded) => {
+      if (!succeeded) return;
+      if (this.session === s) this.revokeUntilStopped(s, who, id, 0);
+      else this.lastConsentRevoke(who, id);
+    });
+  }
+
+  /**
+   * D1064: one revoke for `id`; unless it stopped the consent, the next one after CONSENT_REVOKE_RETRY_MS[attempt], and
+   * none after the last of those. A session that ended meanwhile already sent its last one (endSession).
+   */
+  private revokeUntilStopped(s: Session, who: ConsentHolder, id: string, attempt: number): void {
+    if (this.session !== s) return;
+    const pending = (s.consentRevokes ??= new Map());
+    const entry = { who, timer: null as unknown };
+    pending.set(id, entry);
+    void this.revokeLogged(who, id).then((r) => {
+      if (pending.get(id) !== entry || this.session !== s) return;
+      const wait = CONSENT_REVOKE_RETRY_MS[attempt];
+      if (r === 'stopped' || wait === undefined) {
+        pending.delete(id);
+        return;
+      }
+      entry.timer = this.timers.setTimeout(() => {
+        if (pending.get(id) === entry) this.revokeUntilStopped(s, who, id, attempt + 1);
+      }, wait);
+    });
+  }
+
+  /**
+   * D1064: the session ended with `id` not yet stopped: one last revoke, best effort and not waited for, outside the
+   * per-app lock (the next counter as this tab last knew it, once more with the API's `expected`), given up after
+   * CONSENT_REVOKE_TIMEOUT_MS.
+   */
+  private lastConsentRevoke(who: ConsentHolder, id: string): void {
+    const api = this.api;
+    if (!api) return;
+    const consentId = fromHex(id);
+    const payload = consentRevokePayload(consentId);
+    const send = async (counter: number) => {
+      const proof = await this.consentProof(who, payload, counter);
+      return this.withTimeout(CONSENT_REVOKE_TIMEOUT_MS, (signal) => api.revokeConsent({ ...proof, consentId: Array.from(consentId) }, signal));
+    };
+    const first = who.share ? who.share.counter + 1 : 0;
+    void send(first)
+      .catch((e: unknown) => {
+        const expected = e instanceof ApiError ? badCounterExpected(e) : null;
+        if (who.share && expected !== null) return send(expected);
+        throw e;
+      })
+      .catch(() => undefined);
+  }
+
+  /**
+   * D1064: tells the API the consent `id` is stopped, given up after CONSENT_REVOKE_TIMEOUT_MS: `stopped`, `none` (the
+   * API has no such consent) or `failed` (logged). Never rejects.
+   */
+  private async revokeLogged(who: ConsentHolder, id: string): Promise<'stopped' | 'none' | 'failed'> {
+    const api = this.api;
+    if (!api) return 'failed';
+    const consentId = fromHex(id);
+    try {
+      await this.serverConsentCall(who, consentRevokePayload(consentId), (proof) => this.withTimeout(CONSENT_REVOKE_TIMEOUT_MS, (signal) => api.revokeConsent({ ...proof, consentId: Array.from(consentId) }, signal)));
+      return 'stopped';
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'unknown_consent') return 'none';
+      console.warn('[Journear Passport vault] An automatic-approvals consent whose save timed out could not be stopped on the server. It was never turned on here.');
+      return 'failed';
+    }
+  }
+
   /** Best effort: tells the API the consent `id` is stopped. Only ever for a consent this device holds. */
   private sendConsentRevoke(who: ConsentHolder, id: string): void {
     const api = this.api;
@@ -5231,11 +5391,25 @@ export class Vault {
     void this.serverConsentCall(who, consentRevokePayload(consentId), (proof) => api.revokeConsent({ ...proof, consentId: Array.from(consentId) })).catch(() => undefined);
   }
 
-  /** The consent screen; on Allow, records the consent with the API and only then stores it. Fails closed. */
+  /**
+   * The consent screen; on Allow, records the consent with the API and only then stores it. Fails closed. D1064: the
+   * window is told "Allowed" only after both, and "Not allowed" when either failed (or the register timed out).
+   */
   private async askConsent(s: Session, policy: PolicyInForce): Promise<boolean> {
     // The end the Allow is for, bounded by the session and by the share's absolute end (the API's rule).
     const expiresAtMs = Math.min(consentEnd(policy, this.clock.now(), s.expiresAtMs), s.share?.absExpiresAtMs ?? Number.POSITIVE_INFINITY);
-    const outcome: ApprovalOutcome = await this.approvals!.requestConsent(policy.policy, policy.policyId, expiresAtMs);
+    const answer = await this.approvals!.requestConsent(policy.policy, policy.policyId, expiresAtMs);
+    let saved = false;
+    try {
+      saved = await this.saveConsent(s, policy, answer.outcome, expiresAtMs);
+      return saved;
+    } finally {
+      answer.saved(saved);
+    }
+  }
+
+  /** askConsent after the screen: the answer taken, and for an Allow the consent recorded, then stored. */
+  private async saveConsent(s: Session, policy: PolicyInForce, outcome: ConsentOutcome['outcome'], expiresAtMs: number): Promise<boolean> {
     if (outcome === 'cancelled' || this.live() !== s) throw sessionEnded(s);
     if (outcome !== 'approved') {
       this.declinedPolicyId = policy.policyId;
@@ -5249,6 +5423,8 @@ export class Vault {
     try {
       await this.registerConsent(s, policy, consentId, expiresAtMs);
     } catch (e) {
+      // D1064: no answer in time, so maybe recorded after all: stopped, to be safe (it is never stored).
+      if (e instanceof ConsentRegisterTimeout) this.revokeUnconfirmedConsent(s, consentId, e.late);
       if (this.live() !== s) throw sessionEnded(s);
       if (e instanceof ApiError && e.status === 410 && (s.share || e.details.reason !== 'unknown_share')) {
         // The session is over on the server: end it here as a touch's 410 does, rather than offer a screen that can't work.

@@ -21,6 +21,7 @@ import { DEMO_CHECK_IN, type NearAction, approvalContent, base64Encode, encodeNe
 import { parseFunctionSignature, shortId } from '@hana-id/core/decode';
 import { Account, Address, Asset, Keypair, Networks, Operation, StrKey, TransactionBuilder, nativeToScVal, xdr } from '@stellar/stellar-base';
 import { type EvmSponsorSubject, SPONSOR_DELEGATES, encodeSponsorSubject } from '@hana-id/core/evm-sponsor';
+import { e2eNow } from '../src/clock-offset.ts';
 import { e2eRelayer } from '../src/relayer-key.ts';
 import { E2E_STAMPS, EVM_CHAIN_ID, LIVE_PARTNER_ORIGIN, LIVE_VAULT_ORIGIN, NEAR_RPC, PARTNER_ORIGIN, VAULT_ORIGIN } from '../src/stack.ts';
 import { approve, clickLauncher, closeAnswered, expect, fontsLoaded, login, newApp, newLiveApp, okValue, openPartner, runAction, test, whoWhereOnFirstScreen } from './fixtures.ts';
@@ -235,7 +236,7 @@ test('a sponsored action: the calls’ own summary and warnings, the fee line, t
     authNonce: null,
     calls: [{ to: TOKEN, value: 0n, data: call('transfer(address,uint256)', RECIPIENT, 5_000_000n) as `0x${string}` }],
     executeNonce: 0n,
-    deadline: BigInt(Math.floor(Date.now() / 1000) + 600),
+    deadline: BigInt(Math.floor(e2eNow() / 1000) + 600),
     relayer: e2eRelayer().address,
     minGas: 100_000n,
     ...over,
@@ -302,7 +303,7 @@ test('a sponsored action: the calls’ own summary and warnings, the fee line, t
 
   // Another relayer than the build's: refused, no Approve.
   await injectSponsored(popup, subject({ relayer: '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC' }));
-  await expect(popup.getByText('Journear can’t read this request, so it can’t be approved.')).toBeVisible();
+  await expect(popup.getByText('Journear can’t read this request, so it can’t be approved.', { exact: true })).toBeVisible();
   await expect(popup.locator('button.primary')).toHaveCount(0);
   await popup.close();
 });

@@ -17,7 +17,9 @@
 //   - a proof the vault asked for (build plan batch 8b: a link method's or a banner's), and token_first's interactive
 //     retry (D273): an ID token request with `login_hint` and no prompt: it answers for that account at once;
 //   - second_request's request for Google's verified email (batch 8b), and D264's "Try Google again":
-//     `response_type=token`, `scope=email`, `login_hint`, `prompt=none` (or no prompt): `#access_token=…`.
+//     `response_type=token`, `scope=email`, `login_hint`, `prompt=none` (or no prompt): `#access_token=…`, or the
+//     account's `silentAccessError` for the silent one (Google needs the user: the email scope not granted yet) and
+//     `access_denied` for the interactive one when the account has `accessCancelled` (Cancel on Google's email screen).
 // A request that would put the email in the ID token (`id_token` with the `email` scope) is refused. The JWKS endpoint
 // serves the signing key's public part; `tokeninfo` answers the callback's CORS POST as Google does (the spike's leg
 // E: the page's Origin echoed), unless `tokeninfoCors` is off (a Google that stopped answering browsers).
@@ -27,6 +29,7 @@
 // Access tokens are self-describing test values the stack reads back (google-backend.ts `accessTokenFor`).
 import { base64UrlEncode, utf8 } from '@hana-id/core';
 import { accessTokenFor, readAccessToken, tokeninfoAnswer } from './server/google-backend.ts';
+import { e2eNow } from './clock-offset.ts';
 import { AUTH_ORIGIN, EXIT_CLIENT_ID, LIVE_AUTH_ORIGIN, PASSKEY_AUTH_ORIGIN } from './stack.ts';
 
 export const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
@@ -65,6 +68,16 @@ export interface StubAccount {
    * `access_denied`: the user pressed Cancel on Google's own page (D341, D994's regression test).
    */
   retryCancelled?: boolean;
+  /**
+   * second_request's silent access request (`scope=email`, `prompt=none`, D254) is answered with this error
+   * (`consent_required`, …): this app has not been granted the email scope yet, so Google needs the user (D264).
+   */
+  silentAccessError?: string;
+  /**
+   * The interactive access request for this account (second_request's after Hana's explainer, D264's "Try Google
+   * again": `scope=email`, the hint, no prompt) is answered with `access_denied`: the user cancelled Google's screen.
+   */
+  accessCancelled?: boolean;
 }
 
 export const DEFAULT_ACCOUNTS: readonly StubAccount[] = Object.freeze([
@@ -174,9 +187,19 @@ export class GoogleStub {
   readonly requests: AuthCheck[] = [];
   /** Every ID token signed: its account and claim names (never the token itself). */
   readonly issued: { sub: string; claims: string[] }[] = [];
+  /**
+   * A pinned test's own clock offset (tests/fixtures.ts `pinClock`), on top of the run's (src/clock-offset.ts): the
+   * tokens are issued, and tokeninfo judges them, at the time the rest of that test's system reads.
+   */
+  clockOffsetMs = 0;
   private keys: Promise<{ pair: CryptoKeyPair; kid: string }> | null = null;
 
   constructor(private readonly o: GoogleStubOptions = {}) {}
+
+  /** "Now" for this stub: the run's clock plus the test's offset. */
+  now(): number {
+    return e2eNow() + this.clockOffsetMs;
+  }
 
   private key(): Promise<{ pair: CryptoKeyPair; kid: string }> {
     this.keys ??=
@@ -216,7 +239,7 @@ export class GoogleStub {
       return { status: 200, headers: { ...cors, ...(this.tokeninfoCors ? { 'access-control-allow-methods': 'GET, POST', 'access-control-allow-headers': 'content-type' } : {}) }, body: '' };
     }
     const token = method === 'POST' ? (new URLSearchParams(body ?? '').get('access_token') ?? '') : '';
-    const answer = tokeninfoAnswer(token);
+    const answer = tokeninfoAnswer(token, new Set(), this.now());
     this.tokeninfoCalls.push({ sub: readAccessToken(token)?.sub ?? null, origin });
     return { status: answer.status, headers: { 'content-type': 'application/json; charset=UTF-8', 'cache-control': 'no-cache, no-store', ...cors }, body: JSON.stringify(answer.body) };
   }
@@ -238,7 +261,7 @@ export class GoogleStub {
   }
 
   /** The claims Google sends for an openid-only request (the spike's set: no email, name, picture or hd). */
-  async idToken(r: AuthRequest, account: StubAccount, nowMs = Date.now()): Promise<string> {
+  async idToken(r: AuthRequest, account: StubAccount, nowMs = this.now()): Promise<string> {
     const now = Math.floor(nowMs / 1000);
     const claims: Record<string, unknown> = {
       iss: 'https://accounts.google.com',
@@ -258,7 +281,7 @@ export class GoogleStub {
   }
 
   /** The access token for `email`, or token_first's `openid email` (a test value the stack reads back, google-backend.ts). */
-  accessToken(r: AuthRequest, account: StubAccount, nowMs = Date.now()): string {
+  accessToken(r: AuthRequest, account: StubAccount, nowMs = this.now()): string {
     return accessTokenFor({ aud: r.clientId, sub: account.sub, email: account.email ?? null, emailVerified: account.emailVerified ?? false, hd: account.hd ?? null, expMs: nowMs + 3_599_000 });
   }
 
@@ -275,10 +298,12 @@ export class GoogleStub {
     if (r.kind === 'proof' || r.kind === 'access' || r.kind === 'id') {
       // A named account: Google answers without a chooser (the account is signed in in this browser).
       const account = this.accounts.find((a) => a.sub === r.loginHint);
-      const to = !account || (r.kind === 'proof' && account.retryCancelled)
+      const to = !account || (r.kind === 'proof' && account.retryCancelled) || (r.kind === 'access' && !r.silent && account.accessCancelled)
         ? fragment({ state: r.state, error: r.silent ? 'login_required' : 'access_denied' })
         : r.kind === 'access'
-          ? access(account)
+          ? r.silent && account.silentAccessError
+            ? fragment({ state: r.state, error: account.silentAccessError })
+            : access(account)
           : r.kind === 'id' && account.silentIdError
             ? fragment({ state: r.state, error: account.silentIdError })
             : fragment({ state: r.state, id_token: await this.idToken(r, account) });

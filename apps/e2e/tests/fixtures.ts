@@ -8,6 +8,7 @@
 // actions are armed and then started by a real click on its #act button, so window.open runs with user activation.
 import { type BrowserContext, type Frame, type FrameLocator, type Locator, type Page, test as base, expect } from '@playwright/test';
 import { routeStubs } from '../src/browser-routes.ts';
+import { CLOCK_HEADER, e2eNow, runClockOffsetMs } from '../src/clock-offset.ts';
 import { GOOGLE_AUTH_URL, GoogleStub, stackGoogleKey } from '../src/google-stub.ts';
 import type { AppSpec as ServerAppSpec } from '../src/server/api.ts';
 import {
@@ -84,6 +85,26 @@ export async function recordApproveRequests(context: BrowserContext): Promise<vo
   );
 }
 
+/** The stack's hosts (src/stack.ts: loopback origins only), whose requests carry a pinned test's clock. */
+const STACK_HOSTS: ReadonlySet<string> = new Set(['127.0.0.1', 'localhost', 'site-b.localhost']);
+
+/**
+ * Pins this test's clock at `atMs` (src/clock-offset.ts), before its first page: the browser (Playwright's clock, every
+ * page, frame and popup of the context), the Google stub's tokens, and the stack, which answers every request the
+ * context makes to it on the same clock (CLOCK_HEADER; src/server/stack-clock.ts). Time runs on from `atMs`. Other tests
+ * keep the run's clock. The stack's CoinGecko is down for a pinned test (google-backend.ts `coingeckoAnswer`), so the
+ * mainnet demo values its requests with the fixed table.
+ */
+export async function pinClock(page: Page, google: GoogleStub, atMs: number): Promise<void> {
+  const offset = Math.round(atMs - e2eNow());
+  google.clockOffsetMs = offset;
+  await page.context().route(
+    (url) => STACK_HOSTS.has(url.hostname),
+    async (route) => route.fallback({ headers: { ...(await route.request().allHeaders()), [CLOCK_HEADER]: String(offset) } }),
+  );
+  await page.clock.install({ time: atMs });
+}
+
 /** The Hana origins: none of their responses may set a cookie, and none may hold one after a test. */
 const HANA_ORIGINS: readonly string[] = [VAULT_ORIGIN, AUTH_ORIGIN, new URL(API_URL).origin, LIVE_VAULT_ORIGIN, LIVE_AUTH_ORIGIN, LIVE_API_URL];
 
@@ -92,6 +113,8 @@ export const test = base.extend<{ google: GoogleStub; requests: RequestLog; noCo
     async ({ context }, use) => {
       const google = new GoogleStub({ key: stackGoogleKey(API_URL) });
       await routeStubs(context, google);
+      // A run on a fake date (HANA_E2E_FAKE_DATE, src/clock-offset.ts): the browser reads it too.
+      if (runClockOffsetMs() !== 0) await context.clock.install({ time: e2eNow() });
       await use(google);
     },
     { auto: true },
@@ -505,9 +528,10 @@ export async function waitPersisted(page: Page, evm: string): Promise<void> {
 
 /**
  * Approve, as a user does: wait past the guard's 1 s marks (render and focus), move the pointer inside the window,
- * then click. The guard also requires the click's own pointerdown to come after the arming move.
+ * then click. `label`: the approving button's words ("Approve anyway" and "Allow anyway" on a red window with "Reject"
+ * first switched on, D1049). The guard also requires the click's own pointerdown to come after the arming move.
  */
-export async function approve(popup: Page, label: 'Approve' | 'Allow' = 'Approve'): Promise<void> {
+export async function approve(popup: Page, label: 'Approve' | 'Allow' | 'Approve anyway' | 'Allow anyway' = 'Approve'): Promise<void> {
   const button = popup.getByRole('button', { name: label, exact: true });
   await expect(button).toBeVisible();
   await popup.waitForTimeout(1_100);

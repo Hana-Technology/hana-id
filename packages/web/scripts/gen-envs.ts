@@ -50,6 +50,12 @@ export function hanaEnv(m: Manifest): HanaEnv | null {
     ...(m.evm?.preview ? { evmPreview: evmPreviewPageChains(m.evm.preview) } : {}),
     // Passkey sign-in (passkey-spec.md piece 6, P5-a): the passkey domain, only with the manifest's switch. Absent: off.
     ...(m.passkey ? { passkey: { rpId: m.passkey.rpId } } : {}),
+    // D1049: "Reject" first on red approval windows, only with the manifest's switch on. Absent or false: off.
+    ...(m.approvalWindow?.rejectMainOnRed === true ? { rejectMainOnRed: true as const } : {}),
+    // D1058: the shorter automatic-approvals window ("More details"), only with the manifest's switch on. Absent or false: off.
+    ...(m.approvalWindow?.simplerConsent === true ? { simplerConsent: true as const } : {}),
+    // D1056: the line for queued requests, only with the manifest's switch on. Absent or false: off.
+    ...(m.approvalWindow?.queueLine === true ? { queueLine: true as const } : {}),
     // Journear's reviewed NEAR contracts (D885): only those core records as deployed and locked on this env.
     ...nearReviewedOf(m),
   };

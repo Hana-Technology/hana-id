@@ -18,11 +18,12 @@ exactly the path it opened before, so **no address changes** (see [Changed in th
 batch](#changed-in-the-email-login-batch-v3)). The exit client batch (H6, D468, D480–D494) adds Hana Home's permanent
 exit clients and migrates state to layout v4 in place, again with **no address changes** (see [Changed in the exit client
 batch](#changed-in-the-exit-client-batch-v4-h6)). sandbox-dev (testnet) ran v4 from 2026-11-09 to 2026-12-09, with
-the Google and email exit clients in force, and **runs v5 since 2026-12-09** (below); nothing is on mainnet. Its code
-hash was `3tPsYzYPi9UqZ3QsoxGiaukSSDx8w2Krs1VS5ygAUyhh` until 2026-12-08, then `2Vv9ihzaKq1fWbP3isJgTtZJy8cJjUEg2PkVc7rUCKB3`
-(the toolchain step and the identity-key refusal, D969, one governed upgrade, `state_version` still 4) until
-2026-12-09, and since then is `7VG1jN2vFCGijaaZVqEfRihXRRikDSRQW9aGTqWEjnSU` (v5, `state_version` 5; `operations.md`
-"What sandbox-dev runs").
+the Google and email exit clients in force, ran v5 from 2026-12-09 to 2026-12-14, and **runs v7 since 2026-12-14**
+(below); nothing is on mainnet. Its code hash was `3tPsYzYPi9UqZ3QsoxGiaukSSDx8w2Krs1VS5ygAUyhh` until 2026-12-08,
+then `2Vv9ihzaKq1fWbP3isJgTtZJy8cJjUEg2PkVc7rUCKB3` (the toolchain step and the identity-key refusal, D969, one
+governed upgrade, `state_version` still 4) until 2026-12-09, then `7VG1jN2vFCGijaaZVqEfRihXRRikDSRQW9aGTqWEjnSU` (v5,
+`state_version` 5) until 2026-12-14, and since then is `HFWuVq9Jb27GXgW22ZAFgtTHRNeWjkyreBv3VcsxapE` (v7,
+`state_version` 7; `operations.md` "What sandbox-dev runs").
 The toolchain step (2026-12-04, PR 197; deployed to sandbox-dev 2026-12-08) builds the same v4 source
 with near-sdk 5.30.2 and Rust 1.95.0 (from 5.24.0 and 1.85.1): no method, event, state layout, byte layout, path or
 derivation changed, so **no address changes**; the sandbox test
@@ -35,7 +36,7 @@ the public key, expected 32 got N`). A `PublicKey` argument reaches the contract
 updater key ever stored, the old build could not read the state, so a rollback to it would fail and change nothing.
 Whether to accept ed25519 keys only is left to the passkey contract change (`passkey-spec.md` "To confirm").
 The way back on sandbox-dev is another governed upgrade, of the old build over the new one (the same sandbox test runs it).
-Layout v5 (built 2026-12-08; **on sandbox-dev since 2026-12-09**, code hash `7VG1jN2v…`; instant sign-in option B,
+Layout v5 (built 2026-12-08; on sandbox-dev from 2026-12-09 to 2026-12-14, code hash `7VG1jN2v…`; instant sign-in option B,
 D982 piece 2) adds wallet fingerprints: a
 session on a wallet's path records, once per chain, a 32-byte salted hash of the wallet's address
 (`record_wallet_fingerprints`, `get_wallet_fingerprints`), and the view `get_session_opened`. It migrates v4 state in
@@ -43,21 +44,21 @@ place, adding only an empty map; **no path, key or address changes** ([Changed i
 upgrade](#changed-in-the-wallet-fingerprint-upgrade-v5-d982)). It is a governed upgrade by a person
 (`operations.md` "Upgrading the signer to v5").
 
-**Layout numbers: one number, one layout.** v3 is email login, v4 the exit client, v5 wallet fingerprints (on
-sandbox-dev since 2026-12-09). The parked branch `feat/second-signer-s1` (the governed signer-policy change) is a
+**Layout numbers: one number, one layout.** v3 is email login, v4 the exit client, v5 wallet fingerprints, v6
+passkeys, v7 removing a passkey (on sandbox-dev since 2026-12-14). The parked branch `feat/second-signer-s1` (the governed signer-policy change) is a
 local branch, not pushed; its decisions, D565 and D630–D639, are on that branch only, not in this repository's
 `decisions.md`. It was written on 2026-11-10 against v4 and also calls its layout v5, events `1.4.0` and
 `STATE_VERSION = 5`. It must not
 merge as it is: `migrate` checks the number, so two layouts under one number leave only the byte length to tell them
 apart, and that branch has no step from this v5. **v6 is the passkey change** (decided by the Tech Lead, 2026-12-09,
-D998; **built 2026-12-09, not deployed**: piece 3 of `passkey-spec.md`, [Changed in the passkey upgrade](#changed-in-the-passkey-upgrade-v6-d998)), which also raises the longest session to 7 days (D999). The second
+D998; **built 2026-12-09; no env runs v6**, sandbox-dev went v5 → v7: piece 3 of `passkey-spec.md`, [Changed in the passkey upgrade](#changed-in-the-passkey-upgrade-v6-d998)), which also raises the longest session to 7 days (D999). The second
 signer therefore becomes **v7** before it merges: `pending_signer_policy` appended after the passkey change's
 fields, a `migrate` that reads a copy of the exact v6 struct and keeps the earlier steps, its events renumbered
 after the passkey change's, and its tests, fixtures and docs with them. Any later layout takes the next free number,
 and its `migrate` reads the layout before it.
 
-**Layout v6: passkeys (built 2026-12-09, piece 3 of `passkey-spec.md`; not deployed anywhere).** A session's proof
-may be a passkey proof: a text that starts `passkey:`, checked entirely by the contract (`src/webauthn.rs`, the
+**Layout v6: passkeys (built 2026-12-09, piece 3 of `passkey-spec.md`; in the v7 code on sandbox-dev since
+2026-12-14, where passkeys stay off).** A session's proof may be a passkey proof: a text that starts `passkey:`, checked entirely by the contract (`src/webauthn.rs`, the
 verifier, and `src/passkeys.rs`, the state around it). Its identity is provider `passkey` with `sub` = the hex
 fingerprint of the passkey's public key, which the contract records from the passkey's first proof and never
 changes. Everything is under [Passkeys (v6)](#passkeys-v6) and [Changed in the passkey
@@ -2071,7 +2072,8 @@ signer key:
 | Watchdogs and their confirm power | `get_governance().watchdogs` (`confirm_from_ms`), `keys_slow_until_ms`; events `watchdog_added` / `watchdog_removed` |
 | Updater keys against the account's key list | `get_governance().updater_keys` and `updater_methods` against RPC `view_access_key_list(<signer>)`: any other key, or a function-call key with other methods, receiver or a larger allowance, is a finding |
 | Pending upgrade (code hash, countdown) | `get_governance().pending_upgrade`; events `upgrade_proposed` / `upgrade_cancelled` / `upgrade_executed` / `state_migrated`; after execution `view_account(<signer>).code_hash` |
-| Pending owner transfer, withdrawal, delay decreases, console-audience additions | `get_governance().pending_owner`, `.pending_withdrawal`; `get_config().pending_issuer_key_delay`, `.pending_governance_delay`, `.pending_change_delay`, `.pending_console_audiences` |
+| Pending owner transfer, withdrawal, delay decreases, console-audience additions | `get_governance().pending_owner`, `.pending_withdrawal`; `get_config().pending_issuer_key_delay`, `.pending_governance_delay`, `.pending_change_delay`, `.pending_console_audiences`, `.pending_retire_delay` (v7) |
+| Passkey addresses and pending additions (v6) | `get_passkey_config()` (`origins`, `pending_origins`); event `passkey_origins_set`. The watchdog alerts critical on any change (`passkey_origins`, `pending_passkey_origins`) |
 | Watchdog actions log (cancels, confirms, pauses, updater-key deletions) with transaction links | the NEP-297 events above with `by` = a watchdog account: `issuer_key_change_cancelled`, `issuer_key_set` / `issuer_key_removed` with `how: "confirmed"`, `paused`, `updater_key_deleted`; transaction hash from the RPC receipt |
 
 The portal's other items (heartbeat, the watchdog's verdicts, alert history and acks) come from the watchdog
@@ -2089,8 +2091,13 @@ proposals, with the findings to show (`docs/operations.md` "Governance status fo
 ## Changed in the removal upgrade (v7, D1013)
 
 Layout v7, migrated **in place** by `migrate` (`execute_upgrade`); built 2026-12-10 on branch
-`feat/passkey-removal-contract`. **Not deployed anywhere**; the upgrade is in `operations.md` "Upgrading the signer
-to v7 (removing a passkey)". sandbox-dev runs v5: it goes to v7 in one upgrade.
+`feat/passkey-removal-contract`. The upgrade is in `operations.md` "Upgrading the signer to v7 (removing a passkey)".
+**On sandbox-dev since 2026-12-14** (v5 → v7 in one upgrade; nothing on mainnet): the build below, code hash
+`HFWuVq9Jb27GXgW22ZAFgtTHRNeWjkyreBv3VcsxapE`, 724,329 bytes; the council's proposal #21, proposed by council-a and
+approved by council-a and council-b; `execute_upgrade` transaction `DW6ZuggCRZ5iE4LbxcGqkcKdPcoS1wuwfmgZhHANa98d`;
+`state_version` 5 → 7. sandbox-dev's removal wait is 10 minutes (`set_retire_delay_ms` 600000, proposal #22, in force
+from 2026-12-14T05:26:17.297Z); the default stays 7 days. Passkeys stay off there, so no removal can be asked yet
+(`operations.md` "Upgrading the signer to v7", "Done on sandbox-dev on 2026-12-14").
 
 - **New:** `retire_root`, `cancel_retire_root`, `set_retire_delay_ms` ([Removing a passkey (v7)](#removing-a-passkey-v7));
   `retirement` in `get_identity` and `get_account`; `retire_delay_ms` and `pending_retire_delay` in `get_config`;
@@ -2132,13 +2139,15 @@ with `cargo near build non-reproducible-wasm --no-abi` (Rust 1.95.0, cargo-near 
 (17.3% of the 4 MiB limit; the same source on 1.0.154: 724,028), sha256
 `0429b4aed4ee4211025cf122fec88defcd150654584e55369d3857ce4f25f5ef`, code hash
 `HFWuVq9Jb27GXgW22ZAFgtTHRNeWjkyreBv3VcsxapE`. With the ABI: 739,077 bytes. This is the build the v5 → v7 upgrade
-carries (`operations.md` "Upgrading the signer to v7"); a later commit to the contract's source gives another hash.
+carries (`operations.md` "Upgrading the signer to v7"), and the one sandbox-dev runs since 2026-12-14
+(`contract:prepare` built the same hash there); a later commit to the contract's source gives another hash.
 
 ## Changed in the passkey upgrade (v6, D998)
 
 Layout v6, migrated **in place** by `migrate` (`execute_upgrade`); built 2026-12-09 on branch
-`feat/passkey-contract-p3` (piece 3 of `passkey-spec.md`). **Not deployed anywhere**; the upgrade and its order are
-in `operations.md` "Upgrading the signer to v6 (passkeys)".
+`feat/passkey-contract-p3` (piece 3 of `passkey-spec.md`). **No env runs v6** (sandbox-dev went v5 → v7 on
+2026-12-14, which includes this change); the upgrade and its order are in `operations.md` "Upgrading the signer
+to v6 (passkeys)".
 
 - **New:** a passkey proof as the `jwt` of the two session methods; `set_passkey_origins`; views
   `get_passkey_config`, `get_passkey`, `get_rsa_passkeys`; events `passkey_origins_set`, `passkey_recorded`
@@ -2169,7 +2178,7 @@ in `operations.md` "Upgrading the signer to v6 (passkeys)".
   passkey party, `signup_link`, `retire_root` and `cancel_retire_root`. If they need state, it is a later layout.
 
 Sandbox (`contracts/integration-tests/tests/passkeys.rs`): the v5 → v6 upgrade of a deployment in use, built from
-the v5 commit `e8e075f7` (its wasm here has sandbox-dev's live code hash, `7VG1jN2v…`), with a session used once, a
+the v5 commit `e8e075f7` (its wasm here has the code hash sandbox-dev ran until 2026-12-14, `7VG1jN2v…`), with a session used once, a
 23-hour one, an unused one and a revoked one, and a shared client still waiting: every storage entry but the root
 struct identical, every view equal but `state_version`, each session derives the key it did before, `migrate` is
 private and idempotent, the v5 code can't return, and the refusal when the name is taken.

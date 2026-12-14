@@ -26,7 +26,7 @@ import { PASSKEY_OPEN, PASSKEY_VERIFIER_PANICS } from '../src/passkey/limits.ts'
 import { ckdPayload, sessionNoncePreimage } from '../src/session-crypto.ts';
 import { clearViewCaches, getConfig } from '../src/views.ts';
 import { type EmailChain, withEmail } from './email-helpers.ts';
-import { GOOGLE_ISS, bytes, call, chain, google, newSessionKey, seedApp, signSession, uid } from './helpers.ts';
+import { GOOGLE_ISS, bytes, call, chain, google, newSessionKey, seedApp, signSession, startOfMinuteClock, uid } from './helpers.ts';
 import { appKey } from './login-helpers.ts';
 import { RP_ID, RP_ORIGIN, type TestPasskey, es256Passkey, proofFor, rs256Passkey } from './passkey-helpers.ts';
 
@@ -764,7 +764,11 @@ describe('a passkey whose removal is in force gets nothing of its former wallet 
 });
 
 describe('a passkey derive counts in the daily share of identities Home does not know (review MEDIUM, D540)', () => {
-  const day = () => new Date().toISOString().slice(0, 10);
+  // The day's row keyed by the clock: start each test a second into a minute that isn't its hour's last (helpers.ts
+  // startOfMinuteClock), or a UTC midnight between the seed and the derive counts the derive in the next day's row.
+  // Date.now, not `new Date()`: the Worker's clock, which startOfMinuteClock moves (and `new Date()` doesn't follow).
+  beforeEach(startOfMinuteClock);
+  const day = () => new Date(Date.now()).toISOString().slice(0, 10);
   it('even when the passkey has opened its wallet: at the share’s ceiling a passkey derive is 429 home_busy, nothing relayed', async () => {
     const e = { ...ON, HOME_DERIVES_PER_DAY: '10' };
     // The share of 10 is 2 (20%): one used by anyone not known.

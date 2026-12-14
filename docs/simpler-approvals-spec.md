@@ -1,4 +1,4 @@
-# Simpler approvals spec (design of 2026-12-10; decided by the Tech Lead the same day; built piece by piece; pieces 1 and 2 live on sandbox-dev since 2026-12-10)
+# Simpler approvals spec (design of 2026-12-10; decided by the Tech Lead the same day; built piece by piece; pieces 1 and 2 live on sandbox-dev since 2026-12-10; pieces 3, 5 and 7 built, switched off in every env)
 
 Last verified: one note per branch in `docs/verified/`; `pnpm docs:verified <file>` prints the newest.
 
@@ -460,7 +460,7 @@ None changes what is decoded, signed, or bound by the approval digest; none chan
 | 2 | Titles without method names or program addresses for unknown programs and NEAR calls; the name moves into the fold | Titles are plain sentences; a friendly method name can no longer sit in the title | Every fixture: no partner- or program-chosen word in the title; the name is present in the fold; the red box's new text | **Security review** (it changes what is in view on the riskiest window) |
 | 3 | Red windows: "Reject" main, "Approve anyway" | A red window feels different at the moment of tapping | Every fixture with a red item gets the label, none without; the Approve guard's tests unchanged and passing; end-to-end tap test | **Security review**; the Tech Lead's ok on timing relative to piece 6 |
 | 4 | Switch the test run on for sandbox-dev (built; needs a person to run the provider probe and the Tech Lead's go) | On EVM, unknown-program windows show what would leave and arrive | Already written (D976 phases 1 to 3); the probe's recorded answers as fixtures | The pending re-check of phase 3; the Tech Lead's go |
-| 5 | Automatic-approvals window: mockups and picture first, then build | The standing permission is readable: what, how much, until when; technical rows folded | Every fact of a policy is in view or in the fold (a test over every policy fixture: nothing dropped); red lines always in view; consent digest and policy id unchanged; the Allow guard unchanged; plain-words watch extended to this window | **Security review** (highest-stakes window); wording and screenshots to the Tech Lead |
+| 5 | Automatic-approvals window: mockups and picture first, then build (built 2026-12-14, D1058, behind `approvalWindow.simplerConsent`, off in every env; "Piece 5 as built" below) | The standing permission is readable: what, how much, until when; technical rows folded | Every fact of a policy is in view or in the fold (a test over every policy fixture: nothing dropped); red lines always in view; consent digest and policy id unchanged; the Allow guard unchanged; plain-words watch extended to this window | **Security review** (highest-stakes window); wording and screenshots to the Tech Lead |
 | 6 | Reviewed programs and tokens per partner at onboarding (a written review step, then list entries) | The red box becomes rare, so it means something; amounts read as normal numbers | Each entry pinned to its source as today's entries are; the fixture test that a listed program on the wrong network is not trusted | **Security review per entry**; a short written procedure in `docs/` |
 | 7 | "More coming" line for queued requests ("2 of 3" gains "1 more after this") | The person knows the sequence | Queue unit tests; end-to-end with three requests | Standard review |
 
@@ -591,3 +591,101 @@ NEAR's plain calls) no steps are merged: Journear can't read these calls, so eac
 Unchanged: the red line ("Journear can't check what this does. …"); the "Program" row with the whole address (rows
 13 and 14: where the title's row was); the function's name in the details; "(swap)" in all four for a program on
 Journear's list; token calls on a program Journear doesn't know (their reading, and the sentence about the title).
+
+## Piece 3 as built: "Reject" main and "Approve anyway" on red windows (D1049; built, switched off in every env)
+
+Branch `feat/approvals-reject-first` (2026-12-14). Decision 4 of section 5, with the Tech Lead's answers of
+2026-12-14: the automatic-approvals window is in this piece, its approving button reading "Allow anyway"; the amber
+"can't read this message" window stays as it is (amber is not red); the switch (`approvalWindow.rejectMainOnRed`) is
+off in every env, sandbox-dev included, until piece 6. Reference: `architecture.md` "\"Reject\" first on red
+windows", `security.md` (the Approve guard's list), `operations.md` "Reject first on red windows".
+
+| Window | Plain (no red line) | Red line (switch on) |
+|---|---|---|
+| A request (every chain and kind) | "Reject" outlined, "Approve" filled (as before) | "Reject" filled, "Approve anyway" outlined |
+| The automatic-approvals window | "Don’t allow" outlined, "Allow" filled (as before) | "Don’t allow" filled, "Allow anyway" outlined |
+| A request the window can't read; a policy it couldn't check | — | "Reject" / "Don’t allow" alone, filled |
+
+The buttons keep their places (Reject first, as today); only the looks and the one word change. A missing or
+unreadable red mark gives the red form (fail closed). A red line a test run adds later turns the buttons in place and
+never back. The Approve guard, its hint (which names the button by its words), the digest, the answers and the
+partner's `4001` on Reject are unchanged; Enter and Escape never approve; the approving button's description names
+the red reason. No other wording is new. With the switch off the window is byte for byte as before. Screenshots of
+every changed window (420 and 320 px, switch on) were taken for the review; `apps/e2e/tests/approvals-reject-first-shots.spec.ts`
+makes them again.
+
+## Piece 5 as built: the automatic-approvals window gets "More details" (D1058; built, switched off in every env)
+
+Branch `feat/approvals-simpler-consent` (2026-12-14), from the piece 5 design (mockups, second-by-second picture,
+wording table) with the Tech Lead's answers of 2026-12-14: all ten recommendations, the wording's recommended column
+except the amber line (the shortest alternative). The switch is `approvalWindow.simplerConsent`, off in every env at
+merge; the Tech Lead turns it on for sandbox-dev after seeing the screenshots. It is independent of piece 3's switch.
+Reference: `architecture.md` "The shorter automatic-approvals window", `security.md` (the auto-approve policy section
+and the Approve guard's list), `operations.md` "The shorter automatic-approvals window".
+
+**The window, switch on, top to bottom.** "From {App}" and the website, the shared-wallet line and the test-app or
+real-money demo note (all as before); the title "Allow automatic approvals?"; the red lines, word for word, now
+**above** the amber one; the amber line; "Limits" (Until, Requests a day) moved to the top; each network with its
+amounts, "No limit" for tokens, every extra address whole and every program by name with one line for its actions;
+the short note; "More details" (closed at first, always); the buttons and the guard's line.
+
+| Row (today) | Main view | In "More details" |
+|---|---|---|
+| "{App} at {website} wants Journear to approve some requests without asking you each time." | removed (the header says who) | — |
+| The app's label "“Deposits”" | — | "{App} calls this “Deposits”." (first line) |
+| Amber: "Journear Passport will approve requests that match the rules below … from any Journear Passport window." | "These won’t ask you again. Anything else still asks you." | "You can stop this at any time from any Journear Passport window." (second line) |
+| Red lines (can send to anyone; look-alike names) | word for word, above the amber line | — |
+| "Until … (about 12 h from now), or earlier if you sign out or stop it" | "Until … (about 12 h from now)" | today's row |
+| "Requests a day at most 50 (a day starts at midnight UTC; counted on this device)" | "Requests a day at most 50" | today's row |
+| "Base (real money) network no. 8453" (an unnamed network: "Ethereum-style network no. N") | "Base (real money)" (the unnamed one unchanged) | today's heading |
+| "Most it can send each time, fees included 0.001 ETH (… wei)"; the same "a day" | "Most it can send each time 0.001 ETH"; "Most it can send a day 0.01 ETH" | today's rows |
+| "Most network fee each time" (EVM) | — | today's row |
+| "Most network fee each time" (Stellar) | unchanged | today's row |
+| (new) | "Tokens No limit" (Stellar: "XLM and tokens No limit"), plain bold | — |
+| "Can also send to" | every address whole, and (EVM) each typed-data verifier that isn't a program, once (they count as listed; security review of PR 388) | today's row |
+| Stellar "Network(s) … : passphrase" | the heading names the networks: "Stellar (test network); Stellar (real money)"; a network Journear doesn't know keeps its passphrase in a "Network" row (review of PR 388) | today's rows |
+| "May let your account hold `USDC:G…`" | "May let your account hold 1 token" | today's row |
+| A program Journear checked | "✓ {name}" | today's line with the short address and explorer link |
+| A program the app named | "{name} · named by {App} `0x3fC9…7FAD` · Not checked by Journear" | today's line with the link |
+| A look-alike name | its red words, unchanged (no "Not checked by Journear" after them) | today's line |
+| "Action `f(…)`: only to you or the programs listed here" / "can send to anyone" (one per action) | one line per program: "2 actions: only to you or the programs listed here", "3 actions: **1 can send to anyone**", "1 action: **can send to anyone**" | today's lines |
+| "checked by Journear ({decoder})" (no policy can have one today) | "1 action: checked by Journear" (mixed: "2 actions: 1 checked by Journear, 1 only to you or the programs listed here") | today's line |
+| "Signatures it may approve:" with a technical line each | "Signatures it may approve: 1 kind" | today's lines |
+| Blue note (three sentences) | "You can stop this any time. Approvals {App} already has still work until they run out." | today's note, word for word |
+
+The fold is the request windows' own (`<details class="request-details">`, "More details" / "Hide details") and the
+view's last element, right above the buttons; nothing a partner sends opens it, a red policy neither. Opening it moves
+the buttons down, away from the pointer; the toggle never moves (the page has scroll anchoring turned off, so a
+browser can't keep the buttons still and move the toggle instead). The guard, the refusal, the header, the notes, the
+digest, the policy id check and the answers are unchanged; piece 3's marks (`data-red`, `red-reason`) are as before on
+the new view. With the switch off the window's HTML is byte for byte as before (golden HTML from `next` @ `440e7c9b`).
+The partner console's preview stays on today's view (its build has no env constants). Not in this piece: token limits
+in policies; the test-app note beside a real-money network; the header's tile and badge. Screenshots of every fixture
+(420 and 320 px, closed and open, with piece 3 off and on, and the switch off) were taken for the Tech Lead;
+`apps/e2e/tests/consent-fold-shots.spec.ts` makes them again.
+
+## Piece 7 as built: the line for queued requests (D1056; built, switched off in every env)
+
+Branch `feat/approvals-queue-line` (2026-12-14), from the design of that day; the Tech Lead approved its eleven
+recommendations as listed (D1056). Reference: `architecture.md` "The line for queued requests", `security.md` (the
+Approve guard's list), `operations.md` "The line for queued requests". The switch (`approvalWindow.queueLine`) is off
+in every env and doesn't wait on piece 6.
+
+| Where | Shown (switch on) | Today (switch off) |
+|---|---|---|
+| A request window with more waiting after it (`queued − position` ≥ 1), last row of the "who is asking" box | "{n} more after this." | the "2 of 3" pill only |
+| Every request after the first in the same window (`position` ≥ 2), at the line's start | "**New request.**" | the pill only |
+| Together | "**New request.** 1 more after this."; the last of a queue: "**New request.**" | |
+| The screen after Approve, when more were waiting when it was drawn | "Approved" / "Loading the request…" | "Go back to {App}." / "If it needs another approval, it'll appear here." |
+| The screen after Reject, the same | "Rejected" / "Nothing was sent or approved." / "Loading the request…" | without the last line |
+
+Unchanged: the pill and its "Request 2 of 3"; every title, warning, button and hint; a lone request's window; the
+last answered screen of a queue; the automatic-approvals window and its answered screens (piece 5's). The count is the
+vault's, fixed when the window is drawn, never live. The vault caps `queued` at 1000 (`QUEUED_MAX` in
+`packages/web/src/vault/approvals.ts`, and `position` at `queued`), so after about 900 answers in one window the count
+reads low, and from the 1000th request on the pill says "1000 of 1000" and the line only "New request." even with more
+waiting. Nothing in the vault, the messages, the queue, the guard, the
+buttons or what is signed changed; no "Reject all" (a follow-up with its own design and security review) and no
+caution for many waiting requests. With the switch off the window is byte for byte as before (golden HTML). The
+screenshots (420 and 320 px, switch on with piece 3's on too) were taken for the review;
+`apps/e2e/tests/approvals-queue-line-shots.spec.ts` makes them again.

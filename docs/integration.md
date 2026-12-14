@@ -1449,7 +1449,11 @@ the amount in your app, so describe amounts in your own page too. **Reject** and
 The popup stays open for 15 s after an answer, so a follow-up request (`restoreFootprint`, a
 re-sign, a trustline) appears there without another click. Meanwhile it says "Approved" or "Rejected" and counts down,
 with a Close now button. Each follow-up still needs its own Approve. Reject, closing the
-popup, or 5 min without an answer gives `4001`.
+popup, or 5 min without an answer gives `4001`; after those 5 min the popup closes by itself. The popup says
+"Approved" only once Journear Passport has taken the approval; an approval that came too late, or after your page was
+closed or navigated away, says "Not approved" (and your app gets `4001` if it is still there to get it). If your page
+is slow to answer (for example a phone has paused its tab), the popup says "Still checking" and points the user to
+your app, where the real result arrives.
 
 **Call the SDK directly in your click handler**. Every signing method (`hana.stellar.sign*`, the Stellar
 Wallets Kit module, `personal_sign`, `eth_signTypedData_v4`, `eth_signTransaction`, `eth_sendTransaction`,
@@ -2547,7 +2551,9 @@ emits `autoApproved` and its button briefly shows "Signed by Journear Passport u
 
 Journear Passport records each consent on its API, so auto-approve can't be turned on while the API can't record it. After the
 user presses Allow, `requestAutoApprove()` rejects with `api_unavailable` (`data.reason` is `consent_not_recorded`,
-`data.granted` is `false`) rather than granting; it rejects the same way, with `consent_unconfirmed`, when Journear Passport can't
+`data.granted` is `false`) rather than granting, within about 15 seconds of the press even when the API doesn't
+answer (the consent window then says "Not allowed. Automatic approvals weren't turned on."; it says "Allowed" only
+once the consent is saved); it rejects the same way, with `consent_unconfirmed`, when Journear Passport can't
 confirm a consent the user already gave. A matching request in the same situation just goes to the normal popup. Treat the rejection like any other failure: offer it again later; the user's Allow isn't remembered. If the user
 stops auto-approve in Journear Passport on another device, an open tab stops auto-signing within about 10 seconds, and a Journear Passport popup
 appears for the next matching request. Requests go to the popup the same way while Journear Passport's API can't be reached; your

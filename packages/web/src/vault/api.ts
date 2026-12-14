@@ -360,8 +360,8 @@ export class VaultApi {
    * POST /v1/vault/consents or /v1/vault/consents/revoke. An error keeps the response's `Retry-After` as
    * `details.retryAfterS`, for the one code the vault retries (`session_not_visible`).
    */
-  private async consentRequest<T>(path: string, payload: object, check: (v: unknown) => v is T): Promise<T> {
-    const res = await this.fetchFn(`${this.base}${path}`, { method: 'POST', headers: this.headers(true), body: JSON.stringify(payload), credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' });
+  private async consentRequest<T>(path: string, payload: object, check: (v: unknown) => v is T, signal?: AbortSignal): Promise<T> {
+    const res = await this.fetchFn(`${this.base}${path}`, { method: 'POST', headers: this.headers(true), body: JSON.stringify(payload), credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer', ...(signal ? { signal } : {}) });
     let body: Record<string, unknown>;
     try {
       body = await parseApiResponse(res);
@@ -376,14 +376,17 @@ export class VaultApi {
     return body;
   }
 
-  /** POST /v1/vault/consents: records a consent, before the vault uses it. Throws ApiError or a network error. */
-  registerConsent(body: ConsentRegisterBody): Promise<{ counter: number; grantedAtMs: number; expiresAtMs: number }> {
-    return this.consentRequest('/v1/vault/consents', body, isConsentRegistered);
+  /**
+   * POST /v1/vault/consents: records a consent, before the vault uses it. Throws ApiError or a network error; `signal`
+   * ends the wait (the vault gives the call up after CONSENT_REGISTER_TIMEOUT_MS).
+   */
+  registerConsent(body: ConsentRegisterBody, signal?: AbortSignal): Promise<{ counter: number; grantedAtMs: number; expiresAtMs: number }> {
+    return this.consentRequest('/v1/vault/consents', body, isConsentRegistered, signal);
   }
 
-  /** POST /v1/vault/consents/revoke: the device stops a consent it holds. Throws ApiError or a network error. */
-  revokeConsent(body: ConsentRevokeBody): Promise<{ revoked: boolean }> {
-    return this.consentRequest('/v1/vault/consents/revoke', body, isConsentRevoked);
+  /** POST /v1/vault/consents/revoke: the device stops a consent it holds. Throws ApiError or a network error; `signal` ends the wait. */
+  revokeConsent(body: ConsentRevokeBody, signal?: AbortSignal): Promise<{ revoked: boolean }> {
+    return this.consentRequest('/v1/vault/consents/revoke', body, isConsentRevoked, signal);
   }
 
   /**

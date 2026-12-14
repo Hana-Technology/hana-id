@@ -216,6 +216,68 @@ export class RateLimiter extends DurableObject<Env> {
   }
 
   /**
+   * D1060 (the passkey removal burst alarm): counts one in the current window of each of `counters` (never refuses)
+   * and names each of `levels` reached, with the start of the window it was judged in, on this object's own clock
+   * (the caller's time can lag it, so the caller never computes the window itself: review of PR 390, HIGH). A level is
+   * judged on the sliding estimate `current + previous × (unelapsed share of the window)`, so a burst split by a
+   * window's edge is not halved (review of PR 390, MEDIUM 2); a level whose alert is marked for the current window
+   * (`markWindows`) is not named again in it. The previous window of each counter is kept for that. `counts`: the
+   * counters' new counts and the current counts of `read` (read only), by name; `estimate`: the level's sliding count.
+   */
+  tally(
+    counters: Pick<Limit, 'name' | 'windowMs'>[],
+    levels: { name: string; windowMs: number; counter: string; at: number }[],
+    read: Pick<Limit, 'name' | 'windowMs'>[] = [],
+    caller?: number,
+  ): { counts: Record<string, number>; reached: { name: string; windowStart: number; estimate: number }[] } {
+    const kv = this.ctx.storage.kv;
+    const now = this.clock(caller);
+    const startOf = (windowMs: number): number => Math.floor(now / windowMs) * windowMs;
+    const counts: Record<string, number> = {};
+    for (const l of counters) {
+      const key = `${l.name}@${startOf(l.windowMs)}`;
+      const n = (kv.get<number>(key) ?? 0) + 1;
+      kv.put(key, n);
+      counts[l.name] = n;
+      // Keep the current and the previous window; anything older goes.
+      for (const [k] of kv.list<number>({ prefix: `${l.name}@` })) if (Number(k.slice(l.name.length + 1)) + 2 * l.windowMs <= now) kv.delete(k);
+    }
+    for (const l of read) if (!Object.hasOwn(counts, l.name)) counts[l.name] = kv.get<number>(`${l.name}@${startOf(l.windowMs)}`) ?? 0;
+    const reached: { name: string; windowStart: number; estimate: number }[] = [];
+    for (const v of levels) {
+      const windowStart = startOf(v.windowMs);
+      const current = kv.get<number>(`${v.counter}@${windowStart}`) ?? 0;
+      const previous = kv.get<number>(`${v.counter}@${windowStart - v.windowMs}`) ?? 0;
+      const estimate = current + (previous * (windowStart + v.windowMs - now)) / v.windowMs;
+      if (estimate >= v.at && kv.get<number>(`alerted:${v.name}@${windowStart}`) === undefined) reached.push({ name: v.name, windowStart, estimate });
+    }
+    return { counts, reached };
+  }
+
+  /**
+   * D1060: notes that each named level's alert for the window starting at `windowStart` was written (the start `tally`
+   * gave, never one the caller works out), so `tally` stops naming it in that window. Markers older than the previous
+   * window are deleted.
+   */
+  markWindows(marks: { name: string; windowMs: number; windowStart: number }[]): void {
+    const kv = this.ctx.storage.kv;
+    for (const m of marks) {
+      kv.put(`alerted:${m.name}@${m.windowStart}`, m.windowStart);
+      for (const [k] of kv.list<number>({ prefix: `alerted:${m.name}@` })) if (Number(k.slice(`alerted:${m.name}@`.length)) < m.windowStart - m.windowMs) kv.delete(k);
+    }
+  }
+
+  /**
+   * D1060: what has been counted in the window of each of `limits` that is current at `caller`'s time (0 when none),
+   * by name. Reads only: never counts, refuses or prunes.
+   */
+  count(limits: Pick<Limit, 'name' | 'windowMs'>[], caller?: number): Record<string, number> {
+    const kv = this.ctx.storage.kv;
+    const now = this.clock(caller);
+    return Object.fromEntries(limits.map((l) => [l.name, kv.get<number>(`${l.name}@${Math.floor(now / l.windowMs) * l.windowMs}`) ?? 0]));
+  }
+
+  /**
    * Notes that the alert of each named soft window of `limits` at `now` was written: `hit` stops naming it in that window
    * (D925). Old markers of these limits are deleted here (a marker lives two windows), so they don't pile up.
    */

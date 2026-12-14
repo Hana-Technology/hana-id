@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { type PreviewRun, type PreviewSource } from '@hana-id/core/evm-preview';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GUARD_DELAY_MS } from '../../src/auth/approve-guard.ts';
-import { ANSWERED_BACK, KEEP_OPEN_MS, QUEUE_LINE_TEXT, queueLineParts, startApprovePage } from '../../src/auth/approve-page.ts';
+import { ANSWERED_BACK, ANSWER_WAIT_MS, KEEP_OPEN_MS, NOT_APPROVED_TEXT, QUEUE_LINE_TEXT, STILL_CHECKING_TEXT, queueLineParts, startApprovePage } from '../../src/auth/approve-page.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { ENV, FakeWindow, type RemoteWindow, asWindow, flush, remoteWindow, resetDom } from './helpers.ts';
 import { jargonWatch } from './plain-words.ts';
@@ -411,5 +411,84 @@ describe('switch on: the screen between two requests', () => {
     click(approveBtn());
     expect(app().textContent).toContain('Go back to Partner App.');
     expect(app().textContent).not.toContain('Loading the request…');
+  });
+});
+
+describe('switch on, a vault that gives its word (D1054, D1055): the queue line and the screen between two requests', () => {
+  /** Approve on a request with more waiting, from a vault that said it confirms; the window then waits for its word. */
+  const pressed = (msg: Record<string, unknown>) => {
+    start(ON);
+    send(msg);
+    send({ v: 1, t: 'hana:approve-confirms' });
+    arm();
+    click(approveBtn());
+    expect(page!.state).toBe('answering');
+  };
+  const answered = (id: unknown, outcome: string) => send({ v: 1, t: 'hana:approve-answered', id, outcome });
+  const heading = () => app().querySelector('h1')?.textContent ?? '';
+  const statusLines = () => [...app().querySelectorAll('[role="status"] p')].map((p) => p.textContent);
+
+  it('the word "approved" → "Approved" with "Loading the request…" (no "Go back to"); then the next request with "New request."', () => {
+    const first = coinSend({ position: 1, queued: 2 });
+    pressed(first);
+    expect(app().querySelector('section.answered')).toBeNull();
+    answered(first.id, 'approved');
+    expect(heading()).toBe('Approved');
+    expect(statusLines()).toEqual([QUEUE_LINE_TEXT.loading]);
+    send(coinSend({ position: 2, queued: 2 }));
+    expect(app().querySelector('section.answered')).toBeNull();
+    expect(line()?.textContent).toBe('New request.');
+  });
+
+  it('a silent vault with more waiting: "Still checking. See {App}." (no loading line, no "Go back to"); its later word → "Approved" and the loading line; then the next request', () => {
+    const first = coinSend({ position: 1, queued: 3 });
+    pressed(first);
+    vi.advanceTimersByTime(ANSWER_WAIT_MS);
+    expect(heading()).toBe(STILL_CHECKING_TEXT.heading);
+    expect(app().textContent).not.toContain(QUEUE_LINE_TEXT.loading);
+    expect(app().textContent).not.toContain(ANSWERED_BACK.request[0].trim());
+    // The vault wakes: its word for the first, then (as it always sends them) the next request.
+    answered(first.id, 'approved');
+    expect(heading()).toBe('Approved');
+    expect(statusLines()).toEqual([QUEUE_LINE_TEXT.loading]);
+    send(coinSend({ position: 2, queued: 3 }));
+    expect(line()?.textContent).toBe('New request. 1 more after this.');
+    expect(page!.state).not.toBe('answering');
+  });
+
+  it('the next request arriving while "Still checking" shows (no word yet) replaces it; a late word for the first then changes nothing', () => {
+    const first = coinSend({ position: 1, queued: 2 });
+    pressed(first);
+    vi.advanceTimersByTime(ANSWER_WAIT_MS);
+    expect(heading()).toBe(STILL_CHECKING_TEXT.heading);
+    send(coinSend({ position: 2, queued: 2 }));
+    expect(app().querySelector('section.answered')).toBeNull();
+    expect(line()?.textContent).toBe('New request.');
+    answered(first.id, 'approved');
+    expect(app().querySelector('section.answered')).toBeNull();
+    expect(approveBtn()).not.toBeNull();
+  });
+
+  it('the vault’s "rejected" with more waiting: "Not approved" with its own line only (no loading line); the next request replaces it', () => {
+    const first = coinSend({ position: 1, queued: 2 });
+    pressed(first);
+    answered(first.id, 'rejected');
+    expect(heading()).toBe(NOT_APPROVED_TEXT.heading);
+    expect(statusLines()).toEqual([NOT_APPROVED_TEXT.line]);
+    send(coinSend({ position: 2, queued: 2 }));
+    expect(line()?.textContent).toBe('New request.');
+  });
+
+  it('Close now on "Still checking" with more waiting: its 1 s rule, then bye and close (the vault queues again a request that crossed it)', () => {
+    const first = coinSend({ position: 1, queued: 2 });
+    pressed(first);
+    vi.advanceTimersByTime(ANSWER_WAIT_MS);
+    const closeNow = document.getElementById('approve-close') as HTMLButtonElement;
+    click(closeNow);
+    expect(win.closed).toBe(false);
+    vi.advanceTimersByTime(GUARD_DELAY_MS);
+    click(closeNow);
+    expect(win.closed).toBe(true);
+    expect(vault.postMessage.mock.calls.map((c) => (c[0] as { t: string }).t)).toContain('hana:approve-bye');
   });
 });

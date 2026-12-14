@@ -689,6 +689,34 @@ describe('ledger-check: a snapshot taken at any level from 0021 to 0026 (D924)',
     expect(securityEventsLevel(atAfter.schema.security_events!.sql!)).toBe('0041');
   });
 
+  it('D1060 (the passkey removal burst alarm): 0049 (security_events rebuilt with one more kind, both its indexes re-created) leaves every ledger row as it was: a snapshot taken just before 0049 compared after it is identical, the kinds at 0041 before and 0049 after; a kind or an index left out is a rollback', async () => {
+    const db = populated('0027');
+    applyRange(db, '0027', '0049');
+    const toBefore = FILES.filter((f) => f < '0049');
+    const atBefore = { ...(await snap(db)), applied: toBefore };
+    applyRange(db, '0049', '0050');
+    const toAfter = FILES.filter((f) => f < '0050');
+    const atAfter = { ...(await snap(db)), applied: toAfter };
+    expect(levelOf(toAfter, FILES)).toBe(file('0049'));
+    const ref = (applied: readonly string[]) => referenceSchema(MIGRATIONS_DIR, levelOf(applied, FILES));
+    const c = compareSnapshots(atBefore, atAfter, ref(toAfter), ref(toBefore));
+    expect(c.verdict, c.lines.join('\n')).toBe('identical');
+    expect(c.lines.join('\n')).toContain("security_events' kinds: at migration 0041 before, 0049 after");
+    expect(c.lines.join('\n')).not.toMatch(/MISSING|UNEXPECTED|CHANGED|UNKNOWN LEVEL/u);
+    for (const t of LEDGER_TABLES) expect(atAfter.tables[t.name]!.sha256, t.name).toBe(atBefore.tables[t.name]!.sha256);
+    expect(securityEventsLevel(atAfter.schema.security_events!.sql!)).toBe('0049');
+    const broken = populated('0027');
+    applyRange(broken, '0027', '0049');
+    const bBefore = { ...(await snap(broken)), applied: toBefore };
+    const sql49 = readFileSync(join(MIGRATIONS_DIR, file('0049')), 'utf8');
+    expect(() => broken.exec(`BEGIN; ${sql49.replace("'label_live', ", '')}`)).toThrow(/CHECK constraint failed/u);
+    broken.exec('ROLLBACK');
+    broken.exec(sql49.replace('CREATE INDEX security_events_unnotified ON security_events (notified_at);', ''));
+    const bad = compareSnapshots(bBefore, { ...(await snap(broken)), applied: toAfter }, ref(toAfter), ref(toBefore));
+    expect(bad.verdict).toBe('roll_back');
+    expect(bad.lines.join('\n')).toMatch(/MISSING index security_events_unnotified/u);
+  });
+
   // One test per damaged copy (each a database migrated 0022 … 0027 and two snapshots): the copies in one test took up
   // to 2.2 s on a busy machine, close to vitest's 5 s (2026-12-09).
   it.each(BROKEN)('from 0021: every damaged copy of 0027 is still a rollback: %s', async (what, mutate, finding) => {

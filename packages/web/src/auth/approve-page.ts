@@ -3,7 +3,14 @@
 // exactly what it rendered (the approval digest, or the consent digest for the auto-approve consent screen), so the
 // vault signs only what the user saw. Approve and Allow are guarded (approve-guard.ts). After an answer it waits up to
 // 15 s for a follow-up request, then says bye and closes; meanwhile it says what the answer did, counting down the time
-// left, with Close now (D471).
+// left, with Close now (D471). D1054: it says "Approved" / "Allowed" only on the vault's word (hana:approve-answered
+// `approved`, from a vault that said it gives one, hana:approve-confirms); otherwise (the request ended, the partner
+// page or the vault verifiably gone) "Not approved" (NOT_APPROVED_TEXT); D1055: a vault merely silent past
+// ANSWER_WAIT_MS gets "Still checking" (STILL_CHECKING_TEXT) and the wait goes on. D1064: the vault gives its word on
+// an Allow only once the consent is saved; `not_recorded` (it couldn't be) gets "Not allowed" (NOT_ALLOWED_TEXT,
+// the lines a Don't allow shows). An older vault, which
+// never says so, gets the answered screen as before. The vault closes the window (hana:approve-close) when a request
+// on show reaches its 5 min with nothing after it.
 //
 // Opener modes (D99):
 //   vault    /approve                          opened by the vault's launcher; the vault is window.opener
@@ -102,6 +109,34 @@ function browserClipboard(): ApproveClipboard | null {
 }
 
 export const KEEP_OPEN_MS = 15_000;
+/**
+ * D1054, D1055: how long the window shows nothing new while it waits for the vault's word on an Approve or Allow
+ * (hana:approve-answered) from a vault that said it gives one (hana:approve-confirms). Past this it says it is still
+ * checking (STILL_CHECKING_TEXT) and keeps waiting: silence is never taken as "not approved", since a vault whose
+ * tab was suspended can still take the answer and sign when it wakes.
+ */
+export const ANSWER_WAIT_MS = 3_000;
+/**
+ * D1055 (the Tech Lead's wording of 2026-12-14): what the window says while a confirming vault has not answered yet,
+ * around the app's name ("Still checking. See {App}.").
+ */
+/**
+ * D1055: while it waits for a confirming vault, how often the window checks whether the vault is gone (the opener
+ * closed or missing, its vault frame no longer there; a suspended tab is not gone), to say "Not approved" then.
+ */
+export const VAULT_CHECK_MS = 1_000;
+export const STILL_CHECKING_TEXT = Object.freeze({ heading: 'Still checking', line: ['See ', '.'] as const });
+/**
+ * D1054 (the Tech Lead's wording of 2026-12-14): what the window says when an Approve or Allow was not taken: only on
+ * the vault's own `rejected`, or with no vault to take it (the opener closed, its vault frame gone, the post failing;
+ * D1055: never for a vault that is merely silent). The same for every request and the consent screen.
+ */
+export const NOT_APPROVED_TEXT = Object.freeze({ heading: 'Not approved', line: 'This request took too long. Nothing was sent or approved.' });
+/**
+ * What the consent screen says when automatic approvals were not turned on: after Don't allow, and (D1064) after an
+ * Allow the vault could not save (hana:approve-answered `not_recorded`).
+ */
+export const NOT_ALLOWED_TEXT = Object.freeze({ heading: 'Not allowed', line: 'Automatic approvals weren’t turned on.' });
 /** A partner-opened popup that no request reaches within this long says bye and closes (vault approvals.ts LATE_CLOSE_MS). */
 export const ADOPT_TIMEOUT_MS = 8_000;
 /** A partner-opened popup stays blank this long before it says it is loading, so an instant close barely shows. */
@@ -426,7 +461,7 @@ type Current =
   | { readonly kind: 'request'; readonly msg: WindowMessage<'hana:approve-request'>; readonly input: ApprovalDigestInput; readonly decodable: boolean }
   | { readonly kind: 'consent'; readonly msg: WindowMessage<'hana:consent-request'>; readonly valid: boolean };
 
-export type ApprovePageState = 'connecting' | 'signin-wait' | 'request' | 'consent' | 'waiting' | 'closed' | 'error';
+export type ApprovePageState = 'connecting' | 'signin-wait' | 'request' | 'consent' | 'answering' | 'waiting' | 'closed' | 'error';
 
 export interface ApprovePage {
   readonly state: ApprovePageState;
@@ -452,6 +487,12 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
   let countdownTimer: ReturnType<typeof setTimeout> | undefined;
   let loadingTimer: ReturnType<typeof setTimeout> | undefined;
+  /** D1054: the vault said it answers every result (hana:approve-confirms). */
+  let vaultConfirms = false;
+  /** D1054: the Approve or Allow waiting for the vault's word, and the wait's timer. */
+  let awaiting: { readonly c: Current; timer: ReturnType<typeof setTimeout>; check: ReturnType<typeof setTimeout> } | null = null;
+  /** D1055: the answer "Not approved" was drawn for with no vault at the press; a late `approved` for it still redraws. */
+  let notApprovedFor: Current | null = null;
   let primary: HTMLButtonElement | null = null;
   /**
    * D1049: the build's switch (`HanaEnv.rejectMainOnRed`, a constant of this build: nothing the vault, a partner or a
@@ -535,12 +576,26 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     return fromPartnerVault(e, opener, opened.vaultFrame, env.vaultOrigin);
   };
 
-  const post = (m: Record<string, unknown>) => {
+  /** Posts to the vault; false when there is no vault to post to (partner page closed or navigated). */
+  const post = (m: Record<string, unknown>): boolean => {
     try {
-      vaultWindow()?.postMessage({ v: 1, ...m }, env.vaultOrigin);
+      const vault = vaultWindow();
+      if (!vault) return false;
+      vault.postMessage({ v: 1, ...m }, env.vaultOrigin);
+      return true;
     } catch {
       // The vault is gone (partner page closed or navigated); nothing to answer.
+      return false;
     }
+  };
+  /** Whether the vault window is gone: the opener closed, or (partner mode) its vault frame no longer there. */
+  const vaultGone = (): boolean => {
+    try {
+      if (!opener || opener.closed) return true;
+    } catch {
+      return true;
+    }
+    return vaultWindow() === null;
   };
 
   const onGesture = (type: GuardInput['type']) => (e: Event) => {
@@ -577,6 +632,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   function stop(): void {
     stopped = true;
     preview?.stop();
+    endAwaiting();
     clearIdle();
     clearTimeout(loadingTimer);
     for (const [t, l] of listeners) win.removeEventListener(t, l);
@@ -593,8 +649,16 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   function onMessage(event: Event): void {
     const e = event as MessageEvent;
     if (stopped || !fromVault(e)) return;
-    const msg = parseWindowMessage(e.data, ['hana:approve-request', 'hana:consent-request', 'hana:approve-close', 'hana:approve-wait', 'hana:email-revoked']);
+    const msg = parseWindowMessage(e.data, ['hana:approve-request', 'hana:consent-request', 'hana:approve-close', 'hana:approve-wait', 'hana:email-revoked', 'hana:approve-confirms', 'hana:approve-answered']);
     if (!msg) return;
+    if (msg.t === 'hana:approve-confirms') {
+      vaultConfirms = true;
+      return;
+    }
+    if (msg.t === 'hana:approve-answered') {
+      onAnswered(msg.id, msg.outcome);
+      return;
+    }
     if (msg.t === 'hana:approve-wait') {
       onWait(msg.state);
       return;
@@ -611,6 +675,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     }
     clearIdle();
     clearTimeout(loadingTimer);
+    endAwaiting();
     shownAny = true;
     // D967 (extended 2026-12-04): the app's own name as the window shows it everywhere, `''` if it isn't shown (a wallet
     // address's shape): "Unnamed app" in the header and the headline, "this app" in a sentence (D970). Only what is
@@ -1240,9 +1305,23 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
    * transaction; a consent signs nothing), the time left, Close now. `accepted` is the value the vault was sent. The
    * app's name goes in as a node, as everywhere on this page: text only, and bidi-isolated (`strong`).
    */
+  /** The answered screens' Close now. */
+  function closeNowButton(): HTMLButtonElement {
+    const closeNow = d.h('button', { class: 'secondary jp-btn jp-btn-secondary', attrs: { type: 'button', id: 'approve-close' } }, 'Close now') as HTMLButtonElement;
+    const shownAt = now();
+    closeNow.addEventListener('click', (e) => {
+      // The rest of a double-click on Approve or Reject, or taps carried over from that screen, must not close the
+      // window and cost the follow-up: in a short or scrolled window this can sit where those buttons were. So the
+      // same 1 s as D36, which is enough here (a press of Close now can't sign anything, so one tap does it), and the
+      // page never focuses it, so a held Enter can't reach it.
+      if (isGesture(e) && now() - shownAt >= GUARD_DELAY_MS) byeAndClose();
+    });
+    return closeNow;
+  }
+
   function answeredView(c: Current, accepted: boolean, countdown: HTMLElement): HTMLElement {
     const consent = c.kind === 'consent';
-    const heading = accepted ? (consent ? 'Allowed' : 'Approved') : consent ? 'Not allowed' : 'Rejected';
+    const heading = accepted ? (consent ? 'Allowed' : 'Approved') : consent ? NOT_ALLOWED_TEXT.heading : 'Rejected';
     // D1007 piece 1: an approved request tells the person to go back (it was "You can go back to {App}.", which left
     // some people waiting in this window); a consent keeps its line.
     const back = consent ? ANSWERED_BACK.consent : ANSWERED_BACK.request;
@@ -1255,16 +1334,8 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
       ? moreWaiting
         ? [loading()]
         : [d.h('p', {}, back[0], appWords(d, c.msg.appName, APP_IN_LINE), back[1]), d.h('p', { class: 'muted' }, 'If it needs another approval, it’ll appear here.')]
-      : [d.h('p', {}, consent ? 'Automatic approvals weren’t turned on.' : 'Nothing was sent or approved.'), moreWaiting ? loading() : null];
-    const closeNow = d.h('button', { class: 'secondary jp-btn jp-btn-secondary', attrs: { type: 'button', id: 'approve-close' } }, 'Close now');
-    const shownAt = now();
-    closeNow.addEventListener('click', (e) => {
-      // The rest of a double-click on Approve or Reject, or taps carried over from that screen, must not close the
-      // window and cost the follow-up: in a short or scrolled window this can sit where those buttons were. So the
-      // same 1 s as D36, which is enough here (a press of Close now can't sign anything, so one tap does it), and the
-      // page never focuses it, so a held Enter can't reach it.
-      if (isGesture(e) && now() - shownAt >= GUARD_DELAY_MS) byeAndClose();
-    });
+      : [d.h('p', {}, consent ? NOT_ALLOWED_TEXT.line : 'Nothing was sent or approved.'), moreWaiting ? loading() : null];
+    const closeNow = closeNowButton();
     // The result is the live region; the countdown stays outside it, so it isn't announced every second.
     return d.h(
       'section',
@@ -1282,14 +1353,118 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     raiseToRed = null;
     preview?.stop();
     preview = null;
-    post(result(c, approved));
+    const delivered = post(result(c, approved));
     guard.cleared();
     quietly(() => hint.cleared());
     quietly(() => unannounce());
     if (stopped) return;
+    const accepted = approved && answerable(c);
+    if (!accepted) {
+      // Reject, Don't allow: true whatever the vault does with it (nothing is signed or allowed).
+      showAnswered(c, false);
+      return;
+    }
+    // D1054: "Approved" / "Allowed" only on the vault's word. No vault took it (the partner page closed or navigated
+    // away): not approved. A vault that answers every result: wait for its word. An older vault, which never
+    // answers: as before.
+    if (!delivered || vaultGone()) {
+      // Nothing reached a vault at the press: it can't have been signed. A word for it (it can't come from a vault
+      // that is gone; kept only so a mistaken "gone" can't hide an approval) still counts.
+      showNotApproved();
+      notApprovedFor = c;
+      return;
+    }
+    if (!vaultConfirms) {
+      showAnswered(c, true);
+      return;
+    }
+    state = 'answering';
+    // The screen stays as it is, its buttons off, for the instant the vault's word takes.
+    for (const b of d.doc.querySelectorAll<HTMLButtonElement>('.actions.decide button')) b.disabled = true;
+    // D1055: past ANSWER_WAIT_MS it says it is still checking and goes on waiting; nothing is decided here.
+    awaiting = { c, timer: setTimeout(() => showStillChecking(c), ANSWER_WAIT_MS), check: setTimeout(checkVaultGone, VAULT_CHECK_MS) };
+  }
+
+  /**
+   * D1055: while waiting, the vault verifiably gone (same strict rule as at the press). The answer was delivered at the
+   * press, so the vault may have taken it and signed before it went: never "Nothing was sent" here. The window says it
+   * is still checking at once (with Close now) and keeps the id, so a late word for it still counts.
+   */
+  function checkVaultGone(): void {
+    const a = awaiting;
+    if (!a || stopped) return;
+    if (vaultGone()) {
+      clearTimeout(a.timer);
+      showStillChecking(a.c);
+      return;
+    }
+    a.check = setTimeout(checkVaultGone, VAULT_CHECK_MS);
+  }
+
+  /** D1055: a confirming vault has not answered yet; the wait goes on (only the vault's word or the vault going ends it). */
+  function showStillChecking(c: Current): void {
+    if (awaiting?.c !== c || stopped) return;
+    d.show(
+      d.h(
+        'section',
+        { class: 'panel answered', attrs: { 'aria-busy': 'true' } },
+        d.h('div', { attrs: { role: 'status' } }, d.h('h1', { class: 'outcome' }, STILL_CHECKING_TEXT.heading), d.h('p', {}, STILL_CHECKING_TEXT.line[0], appWords(d, c.msg.appName, APP_IN_LINE), STILL_CHECKING_TEXT.line[1])),
+        // A way out if the app's tab never comes back: Close now, as on the other end screens (no countdown here).
+        d.h('div', { class: 'answered-foot' }, closeNowButton()),
+      ),
+    );
+  }
+
+  /** D1054: the vault's word on the answer awaited; other ids are not this window's. */
+  function onAnswered(id: string, outcome: 'approved' | 'rejected' | 'not_recorded'): void {
+    const late = notApprovedFor;
+    if (late && late.msg.id === id && outcome === 'approved') {
+      notApprovedFor = null;
+      showAnswered(late, true);
+      return;
+    }
+    const a = awaiting;
+    if (!a || a.c.msg.id !== id) return;
+    endAwaiting();
+    if (outcome === 'approved') showAnswered(a.c, true);
+    // D1064: an Allow the vault couldn't save: nothing was turned on, said as a Don't allow says it.
+    else if (outcome === 'not_recorded' && a.c.kind === 'consent') showAnswered(a.c, false);
+    else showNotApproved();
+  }
+
+  function endAwaiting(): void {
+    notApprovedFor = null;
+    if (awaiting) {
+      clearTimeout(awaiting.timer);
+      clearTimeout(awaiting.check);
+    }
+    awaiting = null;
+  }
+
+  /** The answered screen (D471), with its countdown. */
+  function showAnswered(c: Current, accepted: boolean): void {
     state = 'waiting';
     const countdown = d.h('p', { class: 'countdown muted' });
-    d.show(answeredView(c, approved && answerable(c), countdown));
+    d.show(answeredView(c, accepted, countdown));
+    countdownClose(countdown);
+  }
+
+  /** D1054: an Approve or Allow that was not taken, with the same countdown and Close now. */
+  function showNotApproved(): void {
+    state = 'waiting';
+    const countdown = d.h('p', { class: 'countdown muted' });
+    d.show(
+      d.h(
+        'section',
+        { class: 'panel answered' },
+        d.h('div', { attrs: { role: 'status' } }, d.h('h1', { class: 'outcome' }, NOT_APPROVED_TEXT.heading), d.h('p', {}, NOT_APPROVED_TEXT.line)),
+        d.h('div', { class: 'answered-foot' }, countdown, closeNowButton()),
+      ),
+    );
+    countdownClose(countdown);
+  }
+
+  function countdownClose(countdown: HTMLElement): void {
     idleClose(KEEP_OPEN_MS, (seconds) => {
       countdown.textContent = `Closing in ${seconds} s`;
     });

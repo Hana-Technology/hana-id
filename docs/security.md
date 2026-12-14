@@ -2322,6 +2322,55 @@ do not:
   log line of the flows for them.
 - **Address impact: none.** No path or key derivation is read or changed.
 
+### Removing a passkey: the burst alarm (D1060; built, unreachable in every env)
+
+One taken-over backup asking is the owner's to fight (the notices, the wait, the cancel). Many at once is ours to
+notice. Phase 1 (`apps/api/src/removal-alarm.ts`, migration 0049) counts what the API relays; phase 2, for mainnet,
+is a contract counter.
+
+- **What it counts.** Across the whole env, every removal request (`retire_root`) and every cancel
+  (`cancel_retire_root`) the API relayed, by any of the four routes, counted after a relay that succeeded or may have: a refusal
+  before the relay, a contract refusal and a relay certainly not executed count nothing. A cancel is **disputed** when the
+  sign-in that cancels (its identity key) is not the one that asked (`retirement.requestedBy` on chain when the API
+  checked it), and a relay whose outcome is unknown (a timeout, a NEAR error after sending) counts too, since it may
+  have executed: an honest removal is almost never cancelled by another sign-in, and the attacker can't hold the
+  victims' cancels back, so its levels are low. Plain cancels are counted and shown, with no level of their own (a
+  cancel is the owner defending).
+- **Levels, per env in the manifest** (`removalAlarm`; `envs/README.md`). Testnet: requests warn at 10 an hour or 30 a day,
+  alarm at 30 an hour or 100 a day; disputed cancels 3 and 10 a day. Mainnet: requests warn at 5 an hour or 20 a day,
+  alarm at 20 an hour, 50 a day or 150 a week; disputed cancels 2 and 5. Provisional until real traffic exists. A
+  value the API can't read is the mainnet block, never off.
+- **What it does.** A count reaching a level writes one `passkey_removal_burst` security event for that counter,
+  level and window (fixed UTC windows: the clock hour, the UTC day, the limiter's 7-day week; the event's id is the
+  window's, and the limiter marks it written, so it is one row however many requests pass the level, and a failed
+  write is retried by the next count). The admin feed emails it to the security alias only (no org: the count is the
+  environment's), with the kind's title and its counts; the admin's Security & monitoring view links the playbook
+  `passkey-removal-burst`. On testnet that email is the whole delivery, not a page. Each level is judged on a sliding
+  estimate (this window's count plus the previous window's times the share of this window not yet elapsed), so a burst
+  split by a window's edge (29 + 29 across an hour, 99 + 99 across UTC midnight) still reaches the level; the window
+  and its start are the limiter's own clock, never the request's start time (review of PR 390). A burst that goes on
+  into the next window is reported again in it.
+- **Fails loud.** If the limiter can't be reached or an event can't be written, one `passkey_removal_burst` event with
+  `counter: unavailable` says so, at most once an hour (to the alias).
+- **One person can reach a level.** A wallet's own requests (3 an hour, 6 a day through Journear) and the cancels of
+  them by its other sign-ins, or a few wallets of one person, can bring an env-wide count to a level, and that
+  window's alert is then spent: the playbook says to check the per-app and per-wallet log lines first.
+- **Never a refusal and never a pause.** It refuses nothing (a cancel must never be something anyone can fill), and
+  it never pauses the contract: a pause also stops every `cancel_retire_root`, so it would take away the owners'
+  defence, and after the unpause each waiting removal waits at least the link wait again. A pause is the council's
+  call (the playbook says when). A limiter or database failure is a log line; the route's answer is the same.
+- **Counts only.** The event and its log line (`passkey_removal_burst`) hold counts, levels and window times: never
+  an app, a wallet, a root, a `sub`, an identity key, an address or a path. Which app the requests came through is in
+  the existing `passkey_removals_high` log line.
+- **What it can't see.** A removal sent straight to the contract (a Google token for the right client and nonce, or
+  the passkey's own proof, with the sender's own gas). The person this alarm is for, someone using many stolen
+  backups, is the one most able to skip the API: phase 1 is a testnet answer. **Planned for mainnet** (D1060): a
+  contract counter (`removal_stats` totals and a `get_removal_stats` view, layout v8) read by the watchdog with its
+  two-RPC cross-check, added in the next contract upgrade that happens anyway, never in an upgrade of its own
+  (`mainnet-readiness.md` 4.34).
+- **Inert while passkeys are off.** The routes don't exist, so nothing counts.
+- **Address impact: none.**
+
 ### Passkey proofs at the API (D972; `POST /v1/login`, `apps/api/src/passkey/`, migration 0039; on sandbox-dev since 2026-12-08, switched off)
 
 The API checks a passkey proof before it relays it, so the relayer does not pay for a proof the contract would
@@ -3013,7 +3062,7 @@ The vault's side (H5, `packages/web/src/vault/vault.ts`, `auto-approve.ts`, test
 
 | Invariant | Where |
 |---|---|
-| Register before use, fail closed (D98 item 13, D530): on Allow the vault makes a random 128-bit `consentId`, records the consent on the API, and only then seals it into the record. Any refusal or network failure stores nothing and grants nothing: `hana_requestAutoApprove` answers `api_unavailable` with `data: {granted: false, reason: 'consent_not_recorded'}`; a covered request goes on to the approval popup | `registerConsent`, `askConsent`, `errors.ts` `consentNotRecorded` |
+| Register before use, fail closed (D98 item 13, D530): on Allow the vault makes a random 128-bit `consentId`, records the consent on the API, and only then seals it into the record. Any refusal or network failure stores nothing and grants nothing: `hana_requestAutoApprove` answers `api_unavailable` with `data: {granted: false, reason: 'consent_not_recorded'}`; a covered request goes on to the approval popup. D1064: the vault waits at most 15 s for a register call (`CONSENT_REGISTER_TIMEOUT_MS`; the call is left to finish, so a late success is seen) and its outcome then counts as unknown: nothing stored, the same refusal, and the consent revoked at once, again after 30 s, 60 s and 120 s while a revoke fails or finds nothing to stop, and again if the call still succeeds. Each revoke holds the per-app lock for at most 6 s; four tries at most; at the session's end the timers are cleared and each consent not yet stopped gets one last revoke (outside the lock, not waited for); a failed revoke is logged and changes nothing. The consent window says "Allowed" only after the register and the store succeeded, "Not allowed" otherwise | `registerConsent`, `registerWithin`, `revokeUnconfirmedConsent`, `revokeUntilStopped`, `lastConsentRevoke`, `askConsent`, `errors.ts` `consentNotRecorded` |
 | A stale counter is retried once with the API's `expected`; a repeated id (`409 consent_exists`) is not, and is told apart by its code (never retried with a new counter). `503 session_not_visible` retries three times, honouring `Retry-After` (bounded 1–5 s), then fails closed; `429 too_many_consents` and everything else fail closed at once, with no retry | `serverConsentCall`, `registerConsent` |
 | The consent's end is bounded by the share's absolute end the API last said (create or unlock), so the Allow's end matches the API's `bad_expiry` rule (D513); the Allow's digest covers that end. If the app lowered its session TTL while the tab was open, `bad_expiry` carries `maxExpiresAtMs`: that Allow fails closed, never silently shortened, and the next one asks for the capped end (D535) | `askConsent` |
 | A `410` on register ends the session as a touch's does (D537), except for a session with no share answered `reason: 'unknown_share'` (its share was never made, or the app switched to `'session'` while the tab was open), which fails closed and keeps the session. `hana_requestAutoApprove` doesn't answer `granted: true` for a consent it can't confirm (D538); a dormant session still answers from its last known consent, since it must not wake to answer | `askConsent`, `requestAutoApprove` |
@@ -5871,6 +5920,24 @@ it only as the fallback. So the partner page, and any script on it, holds a Wind
   signs under the user's accepted policy, or refuses, it is told to close (`hana:approve-close`); it shows nothing for
   its first 0.6 s and nothing to approve at any time, since only the vault's requests render an Approve button. A
   popup no request reaches closes itself after 8 s.
+- **A request that ends while its window shows it (D1053, D1054, D1055).** At 5 min the vault rejects it (4001, a consent
+  `{granted: false}`) and, with nothing after it to show, tells the window to close (`hana:approve-close`). The window
+  says "Approved" / "Allowed" only on the vault's `hana:approve-answered` `approved` for that id (the vault sends one
+  for every result from the popup in use, and `hana:approve-confirms` once per popup so the window knows to wait for
+  it); a late answer (the vault's timer late, answered `rejected`) or no vault to take the answer at the press (the
+  opener closed, the vault frame gone, the post failing) says "Not approved". A confirming vault that is merely silent (a suspended
+  partner tab) is never taken as a no: after 3 s the window says "Still checking. See {App}." with Close now and keeps
+  waiting; a vault that goes after the answer was delivered (a once-a-second check) leaves it on "Still checking",
+  never "Nothing was sent", since that vault may have signed first, and a late `approved` still counts (D1055), because that vault can still take the queued answer and sign when it wakes; a "Nothing was sent" then
+  could make someone pay twice. These messages only choose the window's words: what is signed is
+  still decided by the vault alone, on the digest; the partner page can't send them (the window takes them only from
+  the authenticated vault, like requests), and the worst a forged or missing one could do is the wrong words, never a
+  signature. A window an older vault never told says "Approved" on the press, as before. The digest binding, the
+  guard and the result codes are unchanged. D1064: for the consent window the vault's word on an Allow waits until
+  the consent is recorded with the API and stored, so "Allowed" means automatic approvals are on; a save that fails
+  or times out is answered `not_recorded` ("Not allowed. Automatic approvals weren't turned on."), while the app gets
+  `api_unavailable` (`granted: false`) as before. A page that predates it drops `not_recorded` and stays on "Still
+  checking", never "Allowed".
 - **A window opened while the wallet loads (quiet sign-in piece 2, D1009; live on sandbox-dev since 2026-12-10).** A signing call made
   while a sign-in is loading the wallet opens the same popup in the click. The SDK holds the call: nothing is sent
   to the vault before the sign-in has finished, and a vault without a session still refuses every signing request

@@ -3344,6 +3344,14 @@ reverse (a new page, an older vault) sends no wait message at all. Both mixes ar
 (`packages/web/test/client/wallet-wait.test.ts`, `packages/web/test/auth/approve-page.test.ts`). So the deploy tool's
 order is kept as it is.
 
+**The approval window's "Approved" on the vault's word (D1054) needs no order either.** A new vault meeting an older
+approval page sends `hana:approve-confirms` and `hana:approve-answered`, which the older page ignores: it says
+"Approved" on the press, as before. A new page meeting an older vault is never told `hana:approve-confirms`, so it too
+says "Approved" on the press, as before (it says "Not approved" without waiting only when no vault is there at all).
+Both mixes are tested (`packages/core/test/protocol.test.ts`, `packages/web/test/auth/approve-page.test.ts`).
+D1064's `not_recorded` (a consent the vault couldn't save) needs no order either: a page from before it drops the
+message and stays on "Still checking" with Close now, never "Allowed"; an older vault never sends it.
+
 Don't:
 
 - switch the environment on in the middle of a deploy (between the vault and the sign-in pages);
@@ -10871,7 +10879,7 @@ could not be read or did not agree).
 
 **Support.** `corepack pnpm --filter @hana-id/scripts run admin <env> passkey:removal:show --scope <scope id> --key
 <the passkey's key id>` prints what both NEAR providers say of a passkey's removal. Read only. The key id is the 64
-hex characters in the wallet's path. Playbook: `passkey-removal-disputed`.
+hex characters in the wallet's path. Playbooks: `passkey-removal-disputed`, and `passkey-removal-burst` for many at once.
 
 **A known limit with one answer: move the money** (D1062). A person who lost the passkey and holds one backup can
 ask to remove the passkey, but whoever holds the wallet's other backup can stop that removal each time ("Keep this
@@ -10881,6 +10889,36 @@ Playbook: `passkey-removal-disputed`, step "If the removal keeps being stopped".
 
 **Erasing a person** (`uid:erase`) also deletes their rows of `email_identity_keys` for the scope, where the table
 exists. `removal_notices` holds identity keys only (public on chain) and is left.
+
+### The removal burst alarm (D1060; hot-DB migration 0049)
+
+`security.md` "Removing a passkey: the burst alarm"; playbook `passkey-removal-burst`. The API counts, across the env,
+the removal requests and cancels it relayed (a cancel by another sign-in than the one that asked is a disputed one)
+and writes one `passkey_removal_burst` security event per counter, level and window when a count reaches a level.
+The admin feed emails it to the security alias (testnet: email only, no page). It refuses nothing and never pauses:
+a pause also stops every cancel, so a pause stays the council's call (the playbook). Inert while passkeys are off.
+
+- **Levels** come from the manifest's `removalAlarm` (`envs/README.md`; sandbox-dev sets testnet's: requests warn at
+  10 an hour or 30 a day, alarm at 30 an hour or 100 a day; disputed cancels 3 and 10 a day), written by the API's `gen` as the
+  var `REMOVAL_ALARM` (always, resolved with the network's defaults). A value the API can't read is the strict
+  mainnet block, never off. To change one: a reviewed PR to `envs/<env>.json`, then `gen` and deploy the API; not
+  during an open incident.
+- **Migration 0049** (`apps/api/migrations/0049_removal_burst_alarm.sql`) rebuilds `security_events` with the new
+  kind (every row and both indexes kept, the copy checked before the drop). Apply it before the API of this build:
+  its `deploy` requires the file (`--require-migrations DB:0049_removal_burst_alarm.sql`), and `deploy:migrate <env>`
+  lists it. Take `ledger-check`'s snapshot before and compare after, as for 0041. Without it the API's write of the
+  event fails the kind's CHECK (logged `passkey_removal_alarm` `event_write_failed`) and nothing is emailed.
+- **Windows.** Fixed UTC windows (hour, UTC day, 7-day week) judged on a sliding estimate with the previous window
+  (a burst across an edge still counts whole); the window start is the limiter's own clock. A burst that goes on into
+  the next window is emailed again for it.
+- **When the alarm can't count** (the limiter unreachable, an event write failing), one `passkey_removal_burst` event
+  with `counter: unavailable` and a `reason` is written at most once an hour: treat the alarm as off until it stops.
+- **Watching it.** API Worker logs: `passkey_removal_burst` (warn or error level, `code` such as
+  `requests_alarm_hour`, `windowStart`) for each event written; `passkey_removal_alarm` with `code`
+  `limiter_unavailable`, `event_write_failed` or `mark_failed` when the count or its event could not be written (the
+  next count past the level tries again).
+- **What it can't see:** removals sent straight to the contract. The contract counter that sees them (layout v8, read
+  by the watchdog) is planned for the next contract upgrade that happens anyway (D1060, `mainnet-readiness.md` 4.34).
 
 ## Restoring a D1 database (Time Travel)
 

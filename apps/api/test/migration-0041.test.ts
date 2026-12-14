@@ -13,7 +13,9 @@ import { beforeAll, describe, expect, it } from 'vitest';
 const db = env.FRESH_DB;
 const FILE = '0041_instant_signin_alerts.sql';
 const NEW_KINDS: readonly string[] = ['fingerprint_record_unverified', 'fingerprint_write_volume'];
-const OLD_KINDS = SECURITY_EVENT_KINDS.filter((k) => !NEW_KINDS.includes(k));
+// Kinds of later migrations (D1060's 0049): not in the table at 0041.
+const LATER_KINDS: readonly string[] = ['passkey_removal_burst'];
+const OLD_KINDS = SECURITY_EVENT_KINDS.filter((k) => !NEW_KINDS.includes(k) && !LATER_KINDS.includes(k));
 type Obj = { type: string; name: string; tbl_name: string; sql: string | null };
 const schema = async (): Promise<Map<string, Obj>> =>
   new Map((await db.prepare("SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE name NOT LIKE '_cf_%' AND name NOT LIKE 'sqlite_%' ORDER BY name").all<Obj>()).results.map((r) => [r.name, r]));
@@ -86,7 +88,7 @@ describe('migration 0041_instant_signin_alerts', () => {
   it('the CHECK list is console-core’s SECURITY_EVENT_KINDS; the new kinds are taken, an unknown one refused', async () => {
     const sql = (await schema()).get('security_events')!.sql!;
     const kinds = [.../kind\s+TEXT NOT NULL CHECK \(kind IN \(([^)]*)\)\)/u.exec(sql)![1]!.matchAll(/'([^']*)'/gu)].map((m) => m[1]);
-    expect([...kinds].sort()).toEqual([...SECURITY_EVENT_KINDS].sort());
+    expect([...kinds].sort()).toEqual(SECURITY_EVENT_KINDS.filter((k) => !LATER_KINDS.includes(k)).sort());
     for (const k of NEW_KINDS) expect(await accepted(`INSERT INTO security_events (id, detected_at, kind, detail_json) VALUES ('se_new_${k}', 1, ?1, '{}')`, k)).toBe(true);
     expect(await accepted("INSERT INTO security_events (id, detected_at, kind, detail_json) VALUES ('se_x', 1, 'fingerprint_other', '{}')")).toBe(false);
     await db.prepare("DELETE FROM security_events WHERE id LIKE 'se_new_%'").run();

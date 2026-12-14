@@ -22,9 +22,11 @@ import {
   envProblem,
   freeYocto,
   MAX_TRANSACTION_BYTES,
+  passkeyNameUses,
   recordFile,
   recordProblem,
   relayKeysToReplace,
+  relayerSponsorProblem,
   sizeProblem,
   STATE_MARGIN_BYTES,
   stateVersionOf,
@@ -402,6 +404,69 @@ describe('contract:prepare', () => {
     const live = await prepare();
     expect(live.out).toContain('already runs this build');
     expect(live.out).toContain(`corepack pnpm contract:verify ${ENV}`);
+  });
+});
+
+describe('contract:prepare for code of layout v6 or later: the name passkey is free and the relayer is a sponsor', () => {
+  const v7 = { readStateVersionSource: () => 'pub const STATE_VERSION: u32 = 7;\n' };
+  beforeEach(() => {
+    gov().state_version = 5;
+  });
+
+  it('passes and says so when both hold', async () => {
+    const r = await prepare({ deps: v7 });
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(`Passkey checks:  the name passkey is free and ${m.relayer} is a sponsor`);
+    expect(record().stateVersionAfter).toBe(7);
+  });
+
+  it('does not run for code below layout v6', async () => {
+    chain.config!.sponsors = [];
+    const r = await prepare();
+    expect(r.code).toBe(0);
+    expect(r.out).not.toContain('Passkey checks');
+  });
+
+  it.each([
+    ['an issuer named passkey', () => { chain.issuersByProvider.passkey = { iss_values: ['https://x.example'], kids: [] }; }, 'get_issuer("passkey") is not null'],
+    ['a shared client', () => { chain.config!.shared_clients = [['passkey', 'aud']]; }, 'get_config().shared_clients has the provider passkey'],
+    ['a waiting console audience', () => { chain.config!.pending_console_audiences = [{ provider: 'passkey', aud: 'aud', effective_at_ms: NOW + 1 }]; }, 'get_config().pending_console_audiences has the provider passkey'],
+    ['an exit client on a v5 state', () => { chain.config!.exit_clients = [['passkey', 'hana-home']]; }, 'get_config().exit_clients has the provider passkey'],
+  ] as const)('fails, with no record, on %s', async (_n, set, why) => {
+    set();
+    const r = await prepare({ deps: v7 });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain(why);
+    expect(r.out).toContain('The provider name passkey is taken');
+    expect(r.out).toContain('No record was written');
+    expect(r.sent).toEqual([]);
+    expect(() => statSync(recordFile(ENV, roots.secretsRoot))).toThrow();
+  });
+
+  it('fails, with no record, when the relayer is not a sponsor, and names the fix', async () => {
+    chain.config!.sponsors = ['other.testnet'];
+    const r = await prepare({ deps: v7 });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain(`the relayer ${m.relayer} is not one of ${m.signer}'s sponsors`);
+    expect(r.out).toContain(`owner:call set_sponsors`);
+    expect(r.out).toContain('No record was written');
+  });
+
+  it('reads get_self_issued("passkey") too', async () => {
+    const sim = chain.rpc();
+    const rpc = () => ({ ...sim, view: (async (a: string, method: string, args?: unknown) => (method === 'get_self_issued' ? { provider: 'passkey' } : sim.view(a, method, args))) as typeof sim.view });
+    const r = await prepare({ deps: { ...v7, rpc } });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('get_self_issued("passkey") is not null');
+  });
+
+  it('as migrate does: an exit client named passkey is allowed on a v6 or later state, the other lists are not', () => {
+    const exit = { exit_clients: [['passkey', 'hana-home']], pending_exit_clients: [{ provider: 'passkey', aud: 'hana-home', effective_at_ms: 1 }] };
+    expect(passkeyNameUses(exit, null, null, 6)).toEqual([]);
+    expect(passkeyNameUses(exit, null, null, 5)).toEqual(['get_config().exit_clients has the provider passkey', 'get_config().pending_exit_clients has the provider passkey']);
+    expect(passkeyNameUses({ shared_clients: [['google', 'a']], console_audiences: [['passkey', 'c']] }, null, null, 7)).toEqual(['get_config().console_audiences has the provider passkey']);
+    expect(relayerSponsorProblem(m, { sponsors: [m.relayer] })).toBeNull();
+    expect(relayerSponsorProblem(m, {})).toContain('get_config().sponsors: null');
   });
 });
 
@@ -868,6 +933,7 @@ describe('the pieces', () => {
   it('deploy:env and deploy:prepare name contract:prepare when the contract changed since the last deploy tag', () => {
     const pre = preflight({ env: ENV, manifestText: MANIFEST, processEnv: {}, git: fakeGit(), readStamp: () => stamp(), now: NOW, skipVerifyReason: undefined, stampsSelected: false });
     expect(pre.warnings.join('\n')).toContain(`a contract upgrade is manual: the council's steps, from corepack pnpm contract:prepare ${ENV} (docs/operations.md "Upgrading the contract")`);
+    expect(pre.warnings.join('\n')).toContain("unless the release's own section in docs/operations.md puts the contract after this deploy");
   });
 
   it('refuses a local env by name', async () => {

@@ -1360,6 +1360,7 @@ fn owner_only_calls() -> Vec<(&'static str, Box<dyn Fn(&mut HanaSigner)>)> {
         ),
         ("set_issuer_key_delay_ms", Box::new(|c| c.set_issuer_key_delay_ms(0))),
         ("set_governance_delay_ms", Box::new(|c| c.set_governance_delay_ms(0))),
+        ("set_retire_delay_ms", Box::new(|c| c.set_retire_delay_ms(DELAY_MS))),
         ("add_watchdog", Box::new(|c| c.add_watchdog(acc(MALLORY)))),
         ("remove_watchdog", Box::new(|c| c.remove_watchdog(acc(WATCHDOG)))),
         (

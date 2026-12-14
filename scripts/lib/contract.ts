@@ -51,6 +51,7 @@ export const OWNER_METHODS = [
   'set_change_delay_ms',
   'set_issuer_key_delay_ms',
   'set_governance_delay_ms',
+  'set_retire_delay_ms',
   'enable_public_registration',
   'set_issuer',
   'mark_self_issued',

@@ -138,6 +138,11 @@ interface VerifyModule {
   lanesSpan(lanes: Stack[]): string;
   descendants(pid: number, table?: string): number[];
   checkLanePorts(lanes: Stack[], deps?: { isListening?: (port: number) => Promise<boolean>; health?: (apiPort: number) => Promise<boolean> }): Promise<string | null>;
+  AUTO_PORT_BASE_TRIES: number;
+  EPHEMERAL_PORTS_FROM: number;
+  portBaseSet(value: string | undefined): boolean;
+  nextPortBases(start: number, browsers: string[], o: { spacing: number; tries?: number }): number[];
+  resolvePortBase(o: { value?: string; start: number; browsers: string[]; mode: string; check?: (lanes: Stack[]) => Promise<string | null>; tries?: number }): Promise<{ base: number; note: string | null } | { error: string }>;
 }
 type Update = { localRef: string; localSha: string; remoteRef: string; remoteSha: string };
 type Decision = { action: 'skip' | 'refuse' | 'run'; message: string; args?: string[] };
@@ -759,6 +764,75 @@ describe("the Playwright stacks' ports (D942)", () => {
     expect(err).toContain('4830 … 5000');
     expect(err).toContain(`at least ${V.PORT_BASE_SPACING.full} apart`);
     expect(err).not.toContain('chromium');
+  });
+
+  // HANA_E2E_PORT_BASE unset and a port of the checkout's base taken by another app (Discord's 6463, 2026-12-14): the
+  // run moves to the next free base by itself (D1050); a set base is never moved.
+  const takenBy = (ports: number[]) => {
+    const seen: number[] = [];
+    const check = async (lanes: Stack[]) => {
+      seen.push(lanes[0]!.base);
+      return V.checkLanePorts(lanes, { isListening: async (p) => ports.includes(p), health: async () => false });
+    };
+    return { check, seen };
+  };
+
+  it('the next bases: spacing apart (200 for --full, 100 otherwise), upwards then from the default, never on a refused port', () => {
+    const full = V.nextPortBases(6430, V.BROWSERS, { spacing: V.PORT_BASE_SPACING.full, tries: 400 });
+    // 6630's Firefox stack would put a port on 6666 (IRC), which browsers refuse: skipped.
+    expect(full.slice(0, 3)).toEqual([6830, 7030, 7230]);
+    for (const b of full) {
+      expect(Math.abs(b - 6430)).toBeGreaterThanOrEqual(V.PORT_BASE_SPACING.full);
+      expect(() => V.browserLanes(b, V.BROWSERS)).not.toThrow();
+      expect(b + 170).toBeLessThan(V.EPHEMERAL_PORTS_FROM);
+    }
+    // After the top of the range it comes back from the default base (4410), up to the start.
+    const wrap = V.nextPortBases(48_800, ['chromium'], { spacing: V.PORT_BASE_SPACING.default, tries: 4 });
+    expect(wrap).toEqual([48_900, 49_000, 49_100, 4410]);
+    // 4950's Firefox stack would land on 5060 (SIP): skipped in --full, fine for Chromium alone.
+    expect(V.nextPortBases(4750, V.BROWSERS, { spacing: 200, tries: 2 })).not.toContain(4950);
+    expect(V.nextPortBases(4850, ['chromium'], { spacing: 100, tries: 1 })).toEqual([4950]);
+    expect(V.nextPortBases(4410, V.BROWSERS, { spacing: 200 })).toHaveLength(V.AUTO_PORT_BASE_TRIES);
+    // Two moved runs, each 200 from its own start, never land on one another's ports when both start 200 apart.
+    const a = V.nextPortBases(4410, V.BROWSERS, { spacing: 200, tries: 5 });
+    for (let i = 1; i < a.length; i++) expect(a[i]! - a[i - 1]!).toBeGreaterThanOrEqual(V.PORT_BASE_SPACING.full);
+  });
+
+  it('a taken port on the checkout\'s base (HANA_E2E_PORT_BASE unset): the next free base, said in a note', async () => {
+    // Discord's 6463 inside the default tier's stack on 6430.
+    const t = takenBy([6463]);
+    const r = await V.resolvePortBase({ value: undefined, start: 6430, browsers: ['chromium'], mode: 'default', check: t.check });
+    expect(r).toEqual({ base: 6730, note: expect.stringContaining('port 6463 in use') });
+    expect((r as { note: string }).note).toContain("this checkout's base 6430 has ports taken");
+    expect((r as { note: string }).note).toContain('this run uses base 6730, 100 apart (HANA_E2E_PORT_BASE is unset; set it to choose the base)');
+    expect(t.seen).toEqual([6430, 6730]); // 6530 and 6630 put a port on 6566 and 6666, which browsers refuse: not tried
+    // --full: 200 apart, and a base taken too is skipped and named.
+    const f = takenBy([4500, 4700]);
+    const rf = await V.resolvePortBase({ value: '', start: 4410, browsers: V.BROWSERS, mode: 'full', check: f.check });
+    expect(rf).toEqual({ base: 4810, note: expect.stringContaining('this run uses base 4810 (4610 were taken too), 200 apart') });
+    expect(f.seen).toEqual([4410, 4610, 4810]);
+  });
+
+  it('free ports: the checkout\'s base, no note, one check', async () => {
+    const t = takenBy([]);
+    expect(await V.resolvePortBase({ start: 4410, value: undefined, browsers: V.BROWSERS, mode: 'full', check: t.check })).toEqual({ base: 4410, note: null });
+    expect(t.seen).toEqual([4410]);
+  });
+
+  it('a set HANA_E2E_PORT_BASE is never moved, and nothing is checked here (the run refuses taken ports, as before)', async () => {
+    const t = takenBy([6463]);
+    expect(await V.resolvePortBase({ value: '6430', start: 6430, browsers: ['chromium'], mode: 'default', check: t.check })).toEqual({ base: 6430, note: null });
+    expect(t.seen).toEqual([]);
+    expect(V.portBaseSet(' 6430 ')).toBe(true);
+    expect(V.portBaseSet('  ')).toBe(false);
+    expect(V.portBaseSet(undefined)).toBe(false);
+  });
+
+  it('every base tried taken: an error naming the bases tried and the way out, and no base', async () => {
+    const t = { check: async () => "the Playwright stacks' ports are taken: chromium's stack (base 4410 … 4460): port 4410 in use." };
+    const r = await V.resolvePortBase({ value: undefined, start: 4410, browsers: ['chromium'], mode: 'default', check: t.check, tries: 3 });
+    expect(r).toEqual({ error: expect.stringContaining('HANA_E2E_PORT_BASE is unset, so verify tried 3 other bases 100 apart too (4510, 4610, 4710): each had a port taken') });
+    expect((r as { error: string }).error).toContain('set HANA_E2E_PORT_BASE to a base whose range is free');
   });
 
   it('finds every descendant of a process, also those in another process group (a stopped step leaves none behind)', () => {

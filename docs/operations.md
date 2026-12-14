@@ -268,7 +268,11 @@ passed on `next` @ `95572a8d` (tree `4122c6903301`). Each step and transaction i
   before the upgrade. No wallet address changed. `envs/sandbox-dev.json` unchanged.
 - **Still off:** passkeys (no manifest `passkey` block, so `PASSKEYS` is unset) and so passkey removal. Longer
   sessions stay off (`longSessions`), though the contract now takes sessions of up to 7 days. The SDK is still 0.7.0 (0.8.0 is prepared in PR 378, not released).
-- **The watchdog's `governance_change` alerts** for the two proposals: to acknowledge (the Tech Lead).
+- **The watchdog:** alert #52 (`governance_change`: `state_version`, critical, raised 05:25 UTC) for the upgrade,
+  acknowledged by the Tech Lead in the portal. Its deliveries: email ok; the pager (ntfy.sh) HTTP 429, then "network
+  error or timeout" (the known shared-IP rate limit); Slack not configured. **No alert was raised for the removal
+  wait change** (proposal #22): the watchdog does not watch `retire_delay_ms` or `pending_retire_delay` (not in
+  `CRITICAL_CONFIG`, `apps/watchdog/src/diff.ts`), a gap.
 - **The rollback point:** none for the contract (no way back to v5 by upgrade; a fault is fixed by a newer build).
   From now on the API is never rolled back below the PR 292 build.
 
@@ -10607,8 +10611,11 @@ env's record is in "What sandbox-dev runs"):
    then.
 - **Afterwards:** a demo sign-in (Google, Chrome, 05:29 UTC) showed the same EVM, Stellar and NEAR addresses as the
    sign-ins before the upgrade; `loginServerWait` 6.3 s. Recorded here, in "What sandbox-dev runs" and in
-   `contract-interface.md` "Changed in the removal upgrade". The watchdog's `governance_change` alerts (the
-   proposals and their executions): to acknowledge, by the Tech Lead.
+   `contract-interface.md` "Changed in the removal upgrade". The watchdog raised alert #52 (`governance_change`:
+   `state_version`, critical, 05:25 UTC), acknowledged by the Tech Lead in the portal (email delivered; the pager,
+   ntfy.sh, failed with HTTP 429 then "network error or timeout", the known shared-IP rate limit; Slack not
+   configured). It raised **no alert for proposal #22**: it does not watch `retire_delay_ms` or
+   `pending_retire_delay` (`CRITICAL_CONFIG` in `apps/watchdog/src/diff.ts`), a gap.
 
 Passkeys stay off: no manifest `passkey` block (so the steps at the end of the v6 section are still to do), and the
 SDK is still 0.7.0 (0.8.0 is prepared in PR 378, not released).

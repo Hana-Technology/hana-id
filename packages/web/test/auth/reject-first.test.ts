@@ -21,6 +21,9 @@ import { policyJson } from '../../../core/test/policy-fixtures.ts';
 import { ENV, FakeWindow, PARTNER, type RemoteWindow, asWindow, flush, resetDom } from './helpers.ts';
 import { remoteWindow } from './helpers.ts';
 import { FIXTURES, type Fixture, type Req, SPONSOR_ENV, SPONSOR_NOW_MS, coinSend, evmTx, unknownProgram } from './reject-first-fixtures.ts';
+import { goldenOffWindows } from './reject-first-golden.ts';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 const T0 = 1_800_000_000_000;
 const ON: HanaEnv = Object.freeze({ ...ENV, rejectMainOnRed: true as const });
@@ -197,6 +200,86 @@ describe('switch off (every env today): the page as before', () => {
       page?.stop();
       showFixture(f, ON);
       expect(undo(app().innerHTML, f.red)).toBe(off);
+    });
+  }
+});
+
+/** The golden file (happy-dom replaces `URL`: the path from node's own helpers). */
+const GOLDEN_PATH = fileURLToPath(import.meta.url).replace(/reject-first\.test\.ts$/u, 'reject-first-golden.json');
+const GOLDEN = JSON.parse(readFileSync(GOLDEN_PATH, 'utf8')) as Record<string, string>;
+
+describe('switch off: byte for byte the page before piece 3 (golden HTML written from next @ 54b91303)', () => {
+  let now: Record<string, string> | null = null;
+  const today = () => (now ??= goldenOffWindows());
+
+  it('the golden file holds every fixture and the three automatic-approvals windows, none with a piece 3 mark', () => {
+    expect(Object.keys(GOLDEN).sort()).toEqual([...FIXTURES.map((f) => f.name), 'consent: a red line', 'consent: no red line', 'consent: a policy the window couldn’t check'].sort());
+    for (const [name, html] of Object.entries(GOLDEN)) expect(html, name).not.toMatch(/\bdata-(?:form|action|red)=|anyway|red-reason/u);
+    expect(Object.keys(today()).sort()).toEqual(Object.keys(GOLDEN).sort());
+  });
+
+  for (const name of Object.keys(GOLDEN)) {
+    it(name, () => {
+      expect(today()[name]).toBe(GOLDEN[name]);
+    });
+  }
+});
+
+describe('a fault while turning the row shows the refusal, never a blank window', () => {
+  /** The DOM's class lists (happy-dom has no global DOMTokenList): the row's looks go through its `replace`. */
+  const tokens = () => Object.getPrototypeOf(document.createElement('div').classList) as DOMTokenList;
+  const failOnce = () => {
+    const proto = tokens();
+    const real = proto.replace;
+    let thrown = false;
+    return vi.spyOn(proto, 'replace').mockImplementation(function (this: DOMTokenList, a: string, b: string) {
+      if (!thrown) {
+        thrown = true;
+        throw new Error('fault');
+      }
+      return real.call(this, a, b);
+    });
+  };
+  const failAlways = () => vi.spyOn(tokens(), 'replace').mockImplementation(() => {
+    throw new Error('fault');
+  });
+
+  for (const [what, spy] of [['once', failOnce], ['every time', failAlways]] as const) {
+    it(`a request on a red window (the fault ${what}): the refusal and Reject alone, which answers`, () => {
+      start(ON);
+      const m = unknownProgram();
+      const s = spy();
+      try {
+        send(m);
+      } finally {
+        s.mockRestore();
+      }
+      expect(app().textContent).toContain('The request could not be shown.');
+      expect(approveBtn()).toBeNull();
+      expect(rejectBtn()?.textContent).toBe('Reject');
+      // Once: the refusal's row turned red (Reject filled); every time: as built, still Reject.
+      if (what === 'once') expect(row()?.getAttribute('data-form')).toBe('red');
+      click(rejectBtn());
+      expect(results()).toEqual([expect.objectContaining({ id: m.id, approved: false })]);
+    });
+
+    it(`the automatic-approvals window with a red line (the fault ${what}): the refusal and "Don’t allow" alone`, () => {
+      const v = validateAutoApprovePolicy(policyJson());
+      if (!v.ok) throw new Error('fixture policy is invalid');
+      start(ON);
+      const m = { v: 1, t: 'hana:consent-request', id: newRequestId(), appName: 'Partner App', parentOrigin: PARTNER, policy: v.policy, policyId: policyId(v.policy), expiresAtMs: T0 + 3_600_000, position: 1, queued: 1 };
+      const s = spy();
+      try {
+        send(m);
+      } finally {
+        s.mockRestore();
+      }
+      expect(approveBtn()).toBeNull();
+      expect(rejectBtn()?.textContent).toBe('Don’t allow');
+      expect(app().textContent).toContain('couldn’t check this app’s rules for automatic approvals, so they can’t be allowed.');
+      if (what === 'once') expect(row()?.getAttribute('data-form')).toBe('red');
+      click(rejectBtn());
+      expect(results()).toEqual([expect.objectContaining({ id: m.id, allowed: false })]);
     });
   }
 });

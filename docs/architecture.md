@@ -3240,14 +3240,15 @@ it is `true` (false and absent give the same build). No CSP, Worker var, API or 
   reading "Approve anyway" ("Allow anyway"), `data-form="red"`, its `aria-describedby` "red-reason guard-hint". The
   hook classes `primary` and `secondary` keep naming the roles, so the guard and every test find the same buttons;
 - fail closed: no view, a view that threw, a request the window can't read and a refusal (Reject alone) take the red
-  form;
+  form; a fault while turning the row is caught with the rest of the screen's building and shows the refusal;
 - with the EVM preview on: a red line a test run adds later (the preview's `danger()`) turns the row in place, once,
   before the guard restarts for the new content; a later re-check never turns it back. A preview that throws counts
   as red.
 
 The words are `DECIDE_TEXT` (frozen); nothing else in the window changes, nor the guard, its hint (which names the
-button by its words), the answers or the queue. With the switch off the window's HTML is byte for byte as before (a
-test compares it across every kind of request). Tests: `packages/web/test/auth/reject-first.test.ts`, the
+button by its words), the answers or the queue. With the switch off the window's HTML is byte for byte as before: a
+test compares it, for every kind of request and the automatic-approvals window, with golden HTML written from the code
+before piece 3 (`packages/web/test/auth/reject-first-golden.json`). Tests: `packages/web/test/auth/reject-first.test.ts`, the
 marks in `approval-glance.test.ts`, `packages/web/test/gen-envs.test.ts`, `packages/env/src/approval-window.test.ts`,
 and `apps/e2e/tests/approvals-reject-first.spec.ts` (the e2e env `local-e2e-reject-first`, `apps/e2e/README.md`).
 

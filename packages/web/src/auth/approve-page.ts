@@ -703,6 +703,15 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   }
 
   /**
+   * D1049: a refusal's row (its one button, Reject or Don't allow) in the red form. A fault here leaves the row as
+   * built, still answering, and never stops the screen being shown: nothing to raise later either way.
+   */
+  function refusalForm(row: { red(scope: ParentNode): void }, screen: HTMLElement): void {
+    raiseToRed = null;
+    quietly(() => decideForm(row, screen, false));
+  }
+
+  /**
    * The details' "Your account" row (D876): the whole account in one piece, then Copy. Copy only writes the account to
    * the clipboard and says so beside it; it is ordinary content for the Approve guard (a press of it is a gesture like
    * any other in the window, and it never answers anything). It sits in the folded details, at the start of the line,
@@ -991,6 +1000,8 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
         row.el,
         auto?.active ? stopAutoApproveButton(auto.label) : null,
       );
+      // D1049: inside the try, so a fault here shows the refusal below, never a blank window.
+      decideForm(row, screen, plain);
     } catch {
       approvable = false;
       plain = false;
@@ -1006,8 +1017,8 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
       }
       row = buttons('request', false, msg.id);
       screen = d.h('section', { class: 'panel approve' }, head, d.h('div', { class: 'request' }, ...unreadable('The request could not be shown.', msg.appName)), row.el);
+      refusalForm(row, screen);
     }
-    decideForm(row, screen, plain);
     current = { kind: 'request', msg, input, decodable: approvable };
     state = 'request';
     d.show(screen);
@@ -1048,13 +1059,15 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
       plain = policy !== null && viewIsPlain(view);
       row = buttons('consent', policy !== null, msg.id);
       screen = d.h('section', { class: 'panel consent' }, header(msg), sharedWalletLine(d, msg.otherApps, msg.otherAppsUnknown), consentTestAppNote(msg), view, row.el);
+      // D1049: inside the try, so a fault here shows the refusal below, never a blank window.
+      decideForm(row, screen, plain);
     } catch {
       valid = false;
       plain = false;
       row = buttons('consent', false, msg.id);
       screen = d.h('section', { class: 'panel consent' }, consentRefusal(), row.el);
+      refusalForm(row, screen);
     }
-    decideForm(row, screen, plain);
     current = { kind: 'consent', msg, valid };
     state = 'consent';
     d.show(screen);

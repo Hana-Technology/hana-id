@@ -4399,7 +4399,8 @@ handshake removes the frame and closes its port, as `destroy()` does.
   partner's 4001 on Reject are those of every window (the hint names the button by its words: "Approve anyway turns
   on when you move your mouse."). Fail closed: a window shows the plain form only when its view says in so many
   words that it has no red line (`data-red="false"`); a missing or unreadable mark, a view that failed, a request the
-  window can't read and a refusal all get the red form. One way: a red line that a test run adds later turns the
+  window can't read and a refusal all get the red form, and a fault while turning the row shows the refusal (never a
+  blank window). One way: a red line that a test run adds later turns the
   buttons where they are and never turns them back. The page never focuses either button, and Enter and Escape never
   approve (Enter acts only on a focused button, as before). The approving button's description names the red box's
   bold first sentence, then the hint (`aria-describedby="red-reason guard-hint"`). What it doesn't fix: a user who

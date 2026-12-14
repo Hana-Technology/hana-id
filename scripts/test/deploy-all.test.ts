@@ -14,7 +14,7 @@ import { describe, expect, it } from 'vitest';
 import type { Stamp } from '../verify-stamp.mjs';
 import { CliError } from '../lib/cli.ts';
 import { CONFIRM_EXIT, type DeployAllDeps, NONCE_FILE, confirmCode, contractState, deployAll, nonceProblem } from '../lib/deploy-all.ts';
-import { type Cmd, type GitRun, type RunResult, showCmd } from '../lib/deploy-env.ts';
+import { type Cmd, type DeployEnvDeps, type GitRun, type RunResult, deployEnv, showCmd } from '../lib/deploy-env.ts';
 import { RECORD_FILE, deployMigrate, recordHash } from '../lib/deploy-prepare.ts';
 import { workerSecretNames } from '../lib/env-secrets.ts';
 import { testTempDir } from './temp.ts';
@@ -656,6 +656,58 @@ describe('deploy:all with two confirmations (deployConfirmations "two"; any env 
     expect(r.out.indexOf('The database changes are done.')).toBeGreaterThan(r.out.indexOf('migrations apply'));
     expect(changes(r.ran)).toHaveLength(2);
     expect(deploys(r.envRan).length).toBeGreaterThan(5);
+  });
+});
+
+describe('deploy:all deploys exactly what deploy:env deploys (the same code path, not a copy of its flags)', () => {
+  /** deploy:env run on its own (`deploy:env <env> --yes`), with deploy:all's stand-ins: its commands and git writes. */
+  async function direct(): Promise<{ code: number; ran: string[]; writes: string[][] }> {
+    const ran: string[] = [];
+    const writes: string[][] = [];
+    const clock = { t: T0 };
+    const deps: DeployEnvDeps = {
+      readManifestText: () => MANIFEST,
+      git: fakeGit({}),
+      readStamp: () => stampOf(),
+      env: {},
+      log: () => undefined,
+      now: () => (clock.t += 1000),
+      interactive: () => true,
+      run: async (c) => {
+        ran.push(showCmd(c));
+        return envOutput(c);
+      },
+      logDir: () => testTempDir('deploy-env-direct-'),
+      fetch: (async () => new Response(null, { status: 204, headers: { 'access-control-allow-headers': 'content-type, x-hana-relay-id, x-hana-relay-key' } })) as typeof fetch,
+      sleep: async () => undefined,
+      gitWrite: (a) => {
+        writes.push(a);
+        return { status: 0, output: '' };
+      },
+    };
+    const code = await deployEnv([ENV, '--yes'], deps);
+    return { code, ran, writes };
+  }
+
+  it("the same commands in the same order (every gen, deploy and check, the API's included) and the same tag", async () => {
+    const s = session({ w: world({ ledger: [], api: [] }) });
+    const viaAll = await s.run([ENV, '--confirm', codeIn((await s.run([ENV])).out)]);
+    const alone = await direct();
+    expect(viaAll.code).toBe(0);
+    expect(alone.code).toBe(0);
+    expect(viaAll.envRan).toEqual(alone.ran);
+    expect(viaAll.writes).toEqual(alone.writes);
+  });
+
+  it("the API's config is generated as the step-by-step path generates it: `gen <env>`, no --issuer-binding (D1021: no deploy command binds the issuer)", async () => {
+    const s = session({ w: world({ ledger: [], api: [] }) });
+    const viaAll = await s.run([ENV, '--confirm', codeIn((await s.run([ENV])).out)]);
+    const alone = await direct();
+    for (const ran of [viaAll.envRan, alone.ran]) {
+      expect(ran.filter((c) => c.includes('@hana-id/api gen'))).toEqual([`${ON}corepack pnpm --filter @hana-id/api gen ${ENV}`]);
+      expect(ran.filter((c) => c.includes('@hana-id/api run'))).toEqual([`${ON}corepack pnpm --filter @hana-id/api run deploy`, `${ON}corepack pnpm --filter @hana-id/api run deploy:pages`]);
+      expect(ran.join('\n')).not.toContain('--issuer-binding');
+    }
   });
 });
 

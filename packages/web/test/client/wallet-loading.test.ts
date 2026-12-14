@@ -154,7 +154,7 @@ describe('hana.walletLoading (quiet sign-in piece 4, D1009)', { retry: 0 }, () =
   });
 
   // D1026: the vault answers the sign-in a sign-out ended (`login_cancelled`) at the sign-out, before the sign-out's own
-  // answer, whatever the sign-in's last request is doing. With this SDK as it is (0.7.0), each of the three ways a page
+  // answer, whatever the sign-in's last request is doing. With this SDK (0.7.0 and later), each of the three ways a page
   // signs out then looks signed out by the time the sign-out resolves, with no failure words, and a click on Sign in
   // straight after it starts a fresh sign-in instead of joining the one that ended.
   for (const [name, signOut] of [

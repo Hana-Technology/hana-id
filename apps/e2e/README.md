@@ -903,7 +903,8 @@ narrow sizes:
 
     HANA_SHOTS_DIR=<dir> corepack pnpm exec playwright test --project=chromium tests/passkey-window.spec.ts
 
-The whole stack with a passkey (the vault page, the mocked `/v1/login`, the mocked contract) needs SDK 0.8.0 (6-3).
+The whole stack with a passkey (the vault page, the mocked `/v1/login`, the mocked contract) needs SDK 0.8.0 (6-3), the
+stack's own SDK from the 0.8.0 release commit on (D1050); no spec drives it end to end yet.
 
 ## The EVM transaction preview switched on: `local-e2e-preview` (D976 phase 2)
 

@@ -156,6 +156,10 @@ holds your users' wallets and names your on-chain owners; the console calls it y
 signing in. Ask Journear to switch this on for your app. Until an address is confirmed, show it shortened, don't offer
 a copy button, and never use it as a deposit address. See section 4 of the guide.
 
+**Later, from SDK 0.8.0:** your users can sign in with a passkey (Face ID, a fingerprint or a screen lock). It is off
+for now: it works only once Journear switches it on for your environment and your app. See the guide's 0.8.0 release
+notes (section 2).
+
 ## Limits worth knowing in the first week
 
 - **Test networks only**: the Stellar testnet, NEAR testnet and EVM testnets such as Sepolia, Base Sepolia and Sonic testnet

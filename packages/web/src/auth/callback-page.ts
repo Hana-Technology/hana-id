@@ -14,6 +14,14 @@
 //   (`leg: 'id'`, under the login's own slot). A silent failure gets one interactive openid-only retry for the same
 //   account (D273); an ID token of another account ends the login (`google_account_mismatch`). Only that ID token is
 //   relayed for the chain, with `access: 'follow'`; an ID token answered to the access token request never is;
+// - sign-in first on a returning browser (D1057, auth/signin-first.ts; the entry says `signinFirst`): the second_request
+//   order chosen per sign-in. The login's openid ID token is relayed with `access: 'follow'` (an app without email
+//   login's too), then the silent email request; its access token goes to slot 1 and refreshes the browser's marker.
+//   Google needing the user for that request (SILENT_ERRORS) clears the marker for 30 days and shows nothing:
+//   slot 1 says "not given" (`access_denied`) and the window goes on to the follow-up mode, so a user with a wallet
+//   signs in as usual and only an identity with no wallet sees the vault's D264 screen. A cancel on its first Google
+//   screen goes back to the login's choices (D341). token_first's silent ID request answering sets the marker too;
+//   with SIGNIN_FIRST_FOR_RETURNING off nothing reads or writes it;
 // - case B's "Link and continue" (the email step stored it): the token carries `caseB {linkTicket, emailSub}` (D139);
 // - a proof the vault asked for (a link method's, `leg: 'proof'`) goes to its own follow-up slot;
 // then, instead of closing, the window goes to /login/email's follow-up mode, which reads the vault's next notice
@@ -62,6 +70,7 @@ import {
   unverifiedSub,
 } from './google.ts';
 import { type TakenLogin, fitRelayTimings, storeLoginEntry, takeLogin, withoutFirstLeg, zeroTaken } from './login-storage.ts';
+import { SIGNIN_FIRST_FOR_RETURNING, clearReturning, markReturning, markerStorage } from './signin-first.ts';
 import { BTN, alert } from './ui.ts';
 import { type PageWindow, isFramed } from './page-window.ts';
 import { closeOrShare } from './share-handoff.ts';
@@ -85,6 +94,10 @@ export interface CallbackPageDeps {
   signalTimers?: SignalTimers;
   /** D994: sets a User Timing mark (default `performance.mark`); only ever given one of CALLBACK_MARKS. Tests record them. */
   mark?: (name: CallbackMark) => void;
+  /** D1057: the returning-browser marker is kept (auth/signin-first.ts SIGNIN_FIRST_FOR_RETURNING; tests set both). */
+  signinFirst?: boolean;
+  /** D1057: where the marker is kept (default: the auth origin's `localStorage`; null: nowhere). */
+  markers?: Storage | null;
 }
 
 /**
@@ -236,6 +249,14 @@ export async function runCallbackPage(pageDeps: CallbackPageDeps): Promise<Callb
   // Batch 8b: a login of an app with email (its entry has the follow-up key) has more legs than one.
   const followKey = taken.followKey ?? null;
   const home = taken.home ?? fragment.state;
+  // D1057: a returning browser's silent email request: no explainer, whatever Google answered.
+  if (followKey && taken.signinFirst && taken.leg === 'access') return signinFirstAccess(deps, fragment, taken, scriptStart);
+  // D1057: a cancel on a returning browser's first Google screen goes back to the login's choices, as token_first's
+  // does (D341); with no email context to go back to, it is relayed.
+  if (followKey && taken.signinFirst && !taken.leg && !taken.task && fragment.kind === 'error' && fragment.error === GOOGLE_CANCEL) {
+    const back = goBack(deps, taken, toSlot(fragment, taken).state, null, scriptStart);
+    if (back) return back;
+  }
   // The second request's silent attempt needed the user: ask once more, interactively (auth/google.ts), after a
   // screen that says what Google is about to ask and why (D264, G-M2).
   if (followKey && taken.leg === 'access' && fragment.kind === 'error' && SILENT_ERRORS.has(fragment.error) && !taken.interactive && taken.clientId && taken.loginHint) {
@@ -545,7 +566,44 @@ async function tokenFirstId(deps: CallbackRun, fragment: Exclude<CallbackFragmen
   }
   if (fragment.kind === 'access') return relayLeg(deps, { kind: 'error', state: slot, error: 'invalid_response' }, taken, scriptStart);
   if (fragment.kind === 'token' && unverifiedSub(fragment.idToken) !== loginHint) return stopLogin(deps, taken, slot, 'google_account_mismatch');
+  // D1057: Google answered the silent request (not D273's retry) with a token the allow-list takes: this browser has
+  // signed in here, for this client, and its email permission was given on Google's first screen.
+  if (fragment.kind === 'token' && !taken.interactive) {
+    const claims = unverifiedClaims(fragment.idToken);
+    if (claims && disallowedClaim(claims) === null) keepMarker(deps, clientId, 'set');
+  }
   return relayLeg(deps, { ...fragment, state: slot }, taken, scriptStart);
+}
+
+/** D1057: sets or clears the returning-browser marker for `clientId`, only with the switch on. Never throws. */
+function keepMarker(deps: CallbackRun, clientId: string | undefined, how: 'set' | 'clear'): void {
+  if (!(deps.signinFirst ?? SIGNIN_FIRST_FOR_RETURNING) || !clientId) return;
+  const now = deps.now ?? (() => Date.now());
+  const markers = deps.markers === undefined ? markerStorage(deps.win) : deps.markers;
+  if (how === 'set') markReturning(markers, clientId, now());
+  else clearReturning(markers, clientId, now());
+}
+
+/**
+ * D1057: a returning browser's silent email request (the login's ID token is already relayed). Its access token goes
+ * to slot 1 and refreshes the marker. Google needing the user (SILENT_ERRORS: no grant for this account, a Google
+ * session that refuses silent requests) clears the marker (today's order until NOT_BEFORE_MS) and is told to the vault
+ * as "not given" (`access_denied`) with no screen here; any other answer (a transient `server_error`, a malformed one)
+ * is relayed as it is and leaves the marker alone, so one bad answer from Google doesn't cost a month. The
+ * vault signs in a user with a wallet or an account as usual (D255) and shows only an identity with no wallet its
+ * "Your Google email address is needed" screen (D264), in the follow-up mode this window goes on to. Never Hana's
+ * explainer: the wallet may already be loading, and the window must not wait for an answer the sign-in doesn't need.
+ */
+function signinFirstAccess(deps: CallbackRun, fragment: Exclude<CallbackFragment, { kind: 'no_state' }>, taken: TakenLogin, scriptStart: number): Promise<CallbackOutcome> {
+  if (fragment.kind === 'access') {
+    keepMarker(deps, taken.clientId, 'set');
+    return relayLeg(deps, fragment, taken, scriptStart);
+  }
+  if (fragment.kind === 'error' && SILENT_ERRORS.has(fragment.error)) {
+    keepMarker(deps, taken.clientId, 'clear');
+    return relayLeg(deps, { kind: 'error', state: fragment.state, error: GOOGLE_CANCEL }, taken, scriptStart);
+  }
+  return relayLeg(deps, fragment, taken, scriptStart);
 }
 
 /** What the explainer before Google's email prompt says (D264, G-M2). */
@@ -586,9 +644,10 @@ async function relayLeg(deps: CallbackRun, fragment: Exclude<CallbackFragment, {
   }
   let payload: RelayPayload | null = payloadFor(fragment, taken);
   // second_request: the login's own token says an access token follows, in slot 1 (never with a link task's proof, a
-  // token_first login's or a record-only one's).
+  // token_first login's or a record-only one's; a returning browser's record-only login's does, D1057: its access
+  // token is for the issuer's directory, as token_first's).
   const accessLeg =
-    !!followKey && !taken.leg && !taken.task && !taken.tokenFirst && !taken.record && fragment.kind === 'token' && taken.clientId ? unverifiedSub(fragment.idToken) : null;
+    !!followKey && !taken.leg && !taken.task && !taken.tokenFirst && (!taken.record || !!taken.signinFirst) && fragment.kind === 'token' && taken.clientId ? unverifiedSub(fragment.idToken) : null;
   if (accessLeg && payload && 'idToken' in payload) payload = { ...payload, access: 'follow' };
   // A pk_test_ app's login (/login stored its timings): this page's stages ride in the encrypted slot to the vault.
   // `callbackPrep` ends just before the POST; encrypting takes well under a millisecond.
@@ -647,7 +706,15 @@ async function relayLeg(deps: CallbackRun, fragment: Exclude<CallbackFragment, {
         // The second, silent request for the email scope: its answer goes to follow-up slot 1.
         const slot = followSlot(followKey, 1).id;
         try {
-          storeLoginEntry(win.sessionStorage, slot, relayKey, now(), undefined, { followKey, home, next: 2, leg: 'access', clientId: taken.clientId as string, loginHint: accessLeg });
+          storeLoginEntry(win.sessionStorage, slot, relayKey, now(), undefined, {
+            followKey,
+            home,
+            next: 2,
+            leg: 'access',
+            clientId: taken.clientId as string,
+            loginHint: accessLeg,
+            ...(taken.signinFirst ? { signinFirst: true } : {}),
+          });
         } catch {
           // The vault waits on slot 1: it hears why instead of waiting for the login's limit (G-L2).
           await tellStorageFailed(api, relayKey, slot);

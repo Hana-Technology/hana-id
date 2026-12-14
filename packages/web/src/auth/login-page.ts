@@ -53,6 +53,7 @@ const FROM_APP = 'the app';
 import { type EmailContext, storeEmailContext } from './email-storage.ts';
 import { GOOGLE_EMAIL_FLOW, type GoogleEmailFlow, googleAuthUrl, loginGoogleRequest } from './google.ts';
 import { type FollowEntry, addLoginTimings, storeLoginEntry, takeLogin } from './login-storage.ts';
+import { SIGNIN_FIRST_FOR_RETURNING, isReturning, markerStorage } from './signin-first.ts';
 import { appLogo } from './logo.ts';
 import { type PageWindow, VAULT_FRAME_NAME, childFrame, fromPartnerVault, isFramed } from './page-window.ts';
 import { markEmailShare } from './share-handoff.ts';
@@ -82,6 +83,10 @@ export interface LoginPageDeps {
   perfNow?: () => number;
   /** How a login asks Google for the email scope (auth/google.ts GOOGLE_EMAIL_FLOW; tests run every flow). */
   googleEmailFlow?: GoogleEmailFlow;
+  /** D1057: sign-in first on a returning browser (auth/signin-first.ts SIGNIN_FIRST_FOR_RETURNING; tests set both). */
+  signinFirst?: boolean;
+  /** D1057: where the returning-browser marker is read (default: the auth origin's `localStorage`; null: none). */
+  markers?: Storage | null;
   /**
    * Passkey sign-in (piece 6-2): the API's login relay (default: the env's), the browser's WebAuthn calls (default:
    * `navigator.credentials` when the browser has WebAuthn; null: it has none) and the auth origin's `localStorage` for
@@ -372,7 +377,11 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
       /** The browser's WebAuthn (none: many in-app and old browsers), asked only when a passkey is offered. */
       const webauthn = passkeyOn ? (deps.credentials === undefined ? webAuthnIn(win as unknown as Parameters<typeof webAuthnIn>[0]) : deps.credentials) : null;
       const googleNonce = task?.prove.method === 'google' ? task.prove.nonce : msg.nonce;
-      // The login's own Google request (auth/google.ts): token_first asks for the email access token first.
+      // D1057: a browser that has signed in here before, for this Google client, signs in first (the marker is read
+      // only with the switch on, and never for the export window or a task).
+      const returning = (deps.signinFirst ?? SIGNIN_FIRST_FOR_RETURNING) && mode !== 'export' && !task && isReturning(deps.markers === undefined ? markerStorage(win) : deps.markers, msg.clientId, now());
+      // The login's own Google request (auth/google.ts): token_first asks for the email access token first; on a
+      // returning browser (D1057) the openid ID token comes first and the email permission second.
       const googleRequest = loginGoogleRequest({
         flow: deps.googleEmailFlow ?? GOOGLE_EMAIL_FLOW,
         clientId: msg.clientId,
@@ -382,6 +391,7 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
         follow: !!follow,
         task: !!task,
         forceReauth: mode === 'export',
+        returning,
       });
       // A record-only login under another flow (a popup built before the vault's switch) is batch B's openid login:
       // the callback then relays no access token, and the vault records nothing.
@@ -404,6 +414,9 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
                 ...(task ? { task: true } : {}),
                 // token_first: the callback makes the ID token request after the access token, with this nonce.
                 ...(googleRequest.tokenFirst ? { tokenFirst: true, nonce: googleNonce } : {}),
+                // D1057: the callback asks for the email permission after the ID token (and a cancel goes back to the
+                // login's choices with this nonce, D341).
+                ...(googleRequest.signinFirst ? { signinFirst: true, nonce: googleNonce } : {}),
                 ...(record ? { record: true } : {}),
               }
             : {},

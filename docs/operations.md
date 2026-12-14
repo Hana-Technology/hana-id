@@ -3211,6 +3211,55 @@ turns it on: the Tech Lead, after piece 6 (until then it stays off everywhere, s
 
 To switch it off: remove the block (or set it to `false`) and deploy again; the window is then byte for byte as before.
 
+## Sign-in first, email permission second (D1057; built, switched off everywhere)
+
+On a browser that has signed in here before, a Google sign-in asks Google for the sign-in first and the email
+permission second, silently, while the wallet loads (`architecture.md` "Automatic linking" step 2). About 1.2 s off
+"wallet ready" for returning users, estimated from measured stages. The switch is a **code constant**, not a manifest
+field or a staff switch (D1057 answer 2): `SIGNIN_FIRST_FOR_RETURNING` in `packages/web/src/auth/signin-first.ts`,
+`false` as it ships. With it off the auth pages neither read nor write the browser marker and every sign-in is
+today's token_first, in every env. It changes the auth pages only: no Worker var, CSP, API, vault, contract or SDK
+change, no migration, no deploy order (a tab with an older `vault.js` reads the swapped order as it reads
+second_request's).
+
+### Before switching it on (the go-live steps, D1057 answer 4; not done yet)
+
+All four, in this order, before the constant changes on a branch that real users' pages are built from:
+
+1. **Re-run the Google spike's legs B, C and D** (`apps/smoke/README.md` "Google email scope spike", by the Tech
+   Lead, about five minutes) on sandbox-dev's shared login client, for a Gmail, a Workspace and an outside-address
+   account. B is this order exactly; C must still give `tokenHasPiiLockout: false` (a plain openid sign-in of an
+   account that granted `email` carries no `email` claim: if it ever does, every swapped sign-in stops with
+   `token_has_pii`); D must still answer silently (`silentAccessToken: true`). Record the summary in
+   `docs/context.md`. Any failure: stop, the constant stays off.
+2. **A security review** of the built change (the branch's diff: the marker, the per-sign-in choice, the silent
+   failure's "not given", the wider D995 standing window; `security.md` "The email scope: two orders").
+3. **A second person confirms** (four eyes) after reading the review, before the switch-on branch is merged.
+4. **The switch-on branch**: one line, `SIGNIN_FIRST_FOR_RETURNING: boolean = true`, with its test
+   (`packages/web/test/auth/signin-first.test.ts` "ships off") changed to match, a `docs/verified` note and this
+   section's status updated. The e2e side needs no change for it: `withSigninFirst` (`apps/e2e/src/stack.ts`) takes
+   the switch's line off or already on, so `local-e2e-signin-first` keeps building; but every other e2e spec's pages
+   then run this order too, so run the whole e2e suite on that branch and adjust any spec that asserted token_first's
+   requests (`google.kinds`) on a browser's second Google sign-in. Then `pnpm verify --full` and the usual deploy of the env's page Workers (`pnpm
+   deploy:env <env>`); only the auth pages change.
+
+### After switching it on: measure (sandbox-dev, by a person)
+
+Four Google sign-ins of the same linked account on the demo, with its diagnostics JSON: the first on a fresh browser
+profile (token_first; it sets the marker), then three more (sign-in first). Compare token arrival (`hana-signin:token`
+in the vault frame), the window's close and wallet ready against today's (`architecture.md` "Sign-in speed in the
+browser"). **Which order ran:** a pk_test_ app's `timings` have `firstLoad` and `firstPrep` only under token_first; a
+sign-in-first sign-in has neither, and the callback page runs twice with no tokeninfo marks. The marker is visible in
+DevTools > Application > Local storage on the auth origin: `hana.signin-first.<client id>` = `{"v":1,"at":…}`
+(signed in here before) or `{"v":1,"nb":…}` (back on today's order until that time).
+
+### Switching it off again
+
+Set the constant back to `false` (a reviewed one-line change) and deploy the page Workers. Markers left in browsers
+are then never read; nothing needs clearing. A single browser can be put back on today's order by deleting its
+`hana.signin-first.*` entry; the pages do the same by themselves for 30 days when Google needs the user for the
+silent email request (a transient Google error leaves the marker as it is).
+
 ## Instant sign-in: switching on early addresses (D982; live on sandbox-dev since 2026-12-09)
 
 On sandbox-dev the environment's switch and the "Sodax Demo" app's `earlyAddresses` were switched on on 2026-12-09

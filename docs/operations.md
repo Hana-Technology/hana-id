@@ -3156,6 +3156,12 @@ reverse (a new page, an older vault) sends no wait message at all. Both mixes ar
 (`packages/web/test/client/wallet-wait.test.ts`, `packages/web/test/auth/approve-page.test.ts`). So the deploy tool's
 order is kept as it is.
 
+**The approval window's "Approved" on the vault's word (D1054) needs no order either.** A new vault meeting an older
+approval page sends `hana:approve-confirms` and `hana:approve-answered`, which the older page ignores: it says
+"Approved" on the press, as before. A new page meeting an older vault is never told `hana:approve-confirms`, so it too
+says "Approved" on the press, as before (it says "Not approved" without waiting only when no vault is there at all).
+Both mixes are tested (`packages/core/test/protocol.test.ts`, `packages/web/test/auth/approve-page.test.ts`).
+
 Don't:
 
 - switch the environment on in the middle of a deploy (between the vault and the sign-in pages);

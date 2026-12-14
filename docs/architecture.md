@@ -161,7 +161,7 @@ Who talks to whom:
 | From → to | Channel | What |
 |---|---|---|
 | Partner client → vault | `postMessage` hello, then a `MessageChannel` port (`packages/web/src/client/vault-connection.ts`) | Port methods (`hana_login`, `eth_signTransaction`, …) and events. Never key material. The vault says `connected` on the port once it has taken the hello (before storage and the unlock call), then `ready`; the SDK gives each frame 5 s to answer (5 s more while it is still loading), and a frame that has loaded 1.5 s after its `load` (the vault answers the hello in the same task, D427); a loaded frame that doesn't answer is replaced once; then it gives `ready` 20 s after `connected`, and on a failure removes the frame and reports `vault_unavailable` with `data.reason` (D262; `no_answer` also names the page's own origin in `data.origin`, D427) |
-| Vault ↔ auth popups | `postMessage`, checked by `event.origin` and `event.source` (a popup the partner page opened reaches the vault as `opener.frames[v]`) | `hana:auth-params` (incl. `relayKey`, and `followKey` in a login that offers email), approval requests/results and `hana:approve-close`, export context |
+| Vault ↔ auth popups | `postMessage`, checked by `event.origin` and `event.source` (a popup the partner page opened reaches the vault as `opener.frames[v]`) | `hana:auth-params` (incl. `relayKey`, and `followKey` in a login that offers email), approval requests/results, `hana:approve-answered`, `hana:approve-confirms` (D1054) and `hana:approve-close`, export context |
 | Partner client → approval popup | `window.open` only (it holds the WindowProxy; the popup takes no message from it) | — |
 | Auth popup → Google | top-level navigation | Implicit flow. In an env with an email issuer (`'token_first'`, D270, in force): `response_type=token`, `scope=openid email`, `prompt=select_account` first, then a silent `response_type=id_token`, `scope=openid`, `prompt=none`, `login_hint=<sub>` (once more without `prompt=none` on a silent failure, D273; "Automatic linking" step 2). Otherwise (no issuer, a link task, a proof, the export window): `response_type=id_token`, `scope=openid`, `prompt=select_account` (or `login_hint` for a proof). Under the fallback `'second_request'` (D254): the openid login, then a silent `response_type=token`, `scope=email`, `prompt=none`, `login_hint=<sub>` in a login that offers email |
 | `/login/callback` → Google tokeninfo | `fetch` `POST https://oauth2.googleapis.com/tokeninfo` (form body, no cookies; its CSP `connect-src` lists it in an env with an email issuer, in both the Worker's header and the built `<meta>` policy) | Under `'token_first'` (in force): the access token, for its client and `sub` (the login hint) |
@@ -1159,7 +1159,19 @@ The guard, its timings and the facts decoded didn't change. The vault recomputes
 and signs only on a match, deriving the chain key from PRK per signature and zeroing it (`withChainKey`,
 `derivation.ts:98`). After an answer the popup says what the answer did ("Approved", "Rejected", or for a consent
 "Allowed", "Not allowed") and counts down the 15 s it stays open for a follow-up, with Close now, which posts
-`hana:approve-bye` as the timeout does (D471). At most 100 requests wait; one the popup couldn't show is refused at once. The SDK fills fees
+`hana:approve-bye` as the timeout does (D471). A request is answerable for 5 minutes: then the vault rejects it (the
+partner gets 4001, a consent `{granted: false}`), and when it was on show with nothing to show after it, the vault
+tells the window to close (`hana:approve-close`, as at a logout; D1053, `approvals.ts` `expire`), so the window never
+offers Approve for a request that can no longer be signed. "Approved" / "Allowed" only on the vault's word (D1054): the
+vault answers every result from its popup with `hana:approve-answered {id, outcome}` (`approved` only for an approval
+with the matching digest within the 5 minutes, `rejected` for anything else, a late answer whose timer had not fired
+included) and tells each popup once, after its first request, `hana:approve-confirms`. After Approve or Allow such a
+window keeps the request screen, buttons off, until that word: `approved` draws the answered screen; `rejected`, no
+word within 3 s (`ANSWER_WAIT_MS`), or no vault to take the answer (the opener closed, the partner page's vault frame
+gone, the post failing) draws "Not approved" / "This request took too long. Nothing was sent or approved."
+(`NOT_APPROVED_TEXT`, every request type and the consent window), with the countdown and Close now. A window an older
+vault never told (a partner tab left open across a deploy) draws the answered screen at once, as before; Reject and
+Don't allow draw theirs at once. At most 100 requests wait; one the popup couldn't show is refused at once. The SDK fills fees
 and nonces and broadcasts through the partner's RPC: `eth_sendTransaction` runs one at a time per chain, broadcasts on
 the chain it was filled on, and never fills a nonce below one past its last broadcast.
 

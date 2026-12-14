@@ -23,6 +23,8 @@ import { GUARD_DELAY_MS, KEYBOARD_DWELL_MS } from '../../src/auth/approve-guard.
 import { GuardHint } from '../../src/auth/guard-hint.ts';
 import {
   ADOPT_TIMEOUT_MS,
+  ANSWER_WAIT_MS,
+  NOT_APPROVED_TEXT,
   WAIT_HOLD_MS,
   WAIT_TEXT,
   AUTO_APPROVE_PAUSED_TEXT,
@@ -2730,6 +2732,181 @@ describe('/approve opened by the vault: hana:approve-close', () => {
     expect(win.closed).toBe(true);
     expect(results()).toEqual([]);
   });
+});
+
+describe('/approve: "Approved" only on the vault’s word, "Not approved" otherwise (D1054)', () => {
+  const FRAME = `hana-vault-${'c'.repeat(32)}`;
+  /** Starts the window in the given opener mode and build switch (D1049 reject-first, off and on). */
+  function startIn(mode: 'vault' | 'partner', rejectMainOnRed: boolean): { opener: RemoteWindow } {
+    page.stop();
+    resetDom();
+    const env = { ...ENV, ...(rejectMainOnRed ? { rejectMainOnRed: true as const } : {}) };
+    if (mode === 'vault') {
+      win = new FakeWindow('/approve');
+      vault = remoteWindow();
+      win.opener = asWindow(vault);
+      page = startApprovePage({ win, env, isGesture: () => true });
+      win.dispatch('focus');
+      return { opener: vault };
+    }
+    win = new FakeWindow('/approve', `?from=partner&v=${FRAME}`);
+    const partner = remoteWindow();
+    vault = remoteWindow({ parent: partner });
+    partner.frames[FRAME] = vault;
+    win.opener = asWindow(partner);
+    page = startApprovePage({ win, env, isGesture: () => true });
+    win.dispatch('focus');
+    return { opener: partner };
+  }
+  const heading = () => document.querySelector('h1')?.textContent ?? '';
+  const NOT_APPROVED = `${NOT_APPROVED_TEXT.heading}${NOT_APPROVED_TEXT.line}`;
+  const confirms = () => send({ v: 1, t: 'hana:approve-confirms' });
+  const answered = (id: string, outcome: 'approved' | 'rejected') => send({ v: 1, t: 'hana:approve-answered', id, outcome });
+  const wentAhead = () => ['Approved', 'Allowed'].includes(heading()) || /go back to/iu.test(pageText());
+
+  it('the words are the Tech Lead’s of 2026-12-14', () => {
+    expect(NOT_APPROVED_TEXT).toEqual({ heading: 'Not approved', line: 'This request took too long. Nothing was sent or approved.' });
+  });
+
+  for (const rejectMainOnRed of [false, true]) {
+    const sw = `reject-first ${rejectMainOnRed ? 'on' : 'off'}`;
+    for (const [what, req, words] of [
+      ['Approve', evmRequest, 'Approved'],
+      ['Allow', consentRequest, 'Allowed'],
+    ] as const) {
+      describe(`${what}, ${sw}`, () => {
+        for (const mode of ['vault', 'partner'] as const) {
+          it(`(${mode}-opened) waits for the vault’s word: nothing said until it comes; "approved" → ${words}`, () => {
+            startIn(mode, rejectMainOnRed);
+            const r = req();
+            send(r);
+            confirms();
+            arm();
+            click(primary());
+            expect(results().at(-1)).toMatchObject({ id: r.id });
+            expect(page.state).toBe('answering');
+            expect(wentAhead()).toBe(false);
+            expect([...document.querySelectorAll<HTMLButtonElement>('.actions.decide button')].every((b) => b.disabled)).toBe(true);
+            // Another id's word is not this window's.
+            answered(newRequestId(), 'approved');
+            expect(page.state).toBe('answering');
+            answered(r.id, 'approved');
+            expect(heading()).toBe(words);
+            expect(page.state).toBe('waiting');
+            vi.advanceTimersByTime(ANSWER_WAIT_MS * 2);
+            expect(heading()).toBe(words);
+          });
+        }
+
+        it('"rejected" (too late, a mismatch, no longer on show) → Not approved, with its countdown and Close now', () => {
+          startIn('vault', rejectMainOnRed);
+          const r = req();
+          send(r);
+          confirms();
+          arm();
+          click(primary());
+          answered(r.id, 'rejected');
+          expect(pageText()).toContain(NOT_APPROVED);
+          expect(heading()).toBe('Not approved');
+          expect(wentAhead()).toBe(false);
+          expect(document.querySelector('.countdown')?.textContent).toBe('Closing in 15 s');
+          expect(document.querySelector('#approve-close')?.textContent).toBe('Close now');
+          // A late "approved" for it changes nothing.
+          answered(r.id, 'approved');
+          expect(heading()).toBe('Not approved');
+          vi.advanceTimersByTime(KEEP_OPEN_MS);
+          expect(win.closed).toBe(true);
+          expect(results().at(-1)).toEqual({ v: 1, t: 'hana:approve-bye' });
+        });
+
+        it(`no word within ${ANSWER_WAIT_MS} ms → Not approved`, () => {
+          startIn('vault', rejectMainOnRed);
+          send(req());
+          confirms();
+          arm();
+          click(primary());
+          vi.advanceTimersByTime(ANSWER_WAIT_MS - 1);
+          expect(page.state).toBe('answering');
+          vi.advanceTimersByTime(1);
+          expect(heading()).toBe('Not approved');
+          expect(wentAhead()).toBe(false);
+        });
+
+        it('a vault that never said it answers (an older vault): the answered screen at once, as before', () => {
+          startIn('vault', rejectMainOnRed);
+          send(req());
+          arm();
+          click(primary());
+          expect(page.state).toBe('waiting');
+          expect(heading()).toBe(words);
+        });
+
+        it('the next request arriving while it waits replaces the wait (and needs its own guarded press)', () => {
+          startIn('vault', rejectMainOnRed);
+          send(req());
+          confirms();
+          arm();
+          click(primary());
+          send(stellarRequest());
+          expect(page.state).toBe('request');
+          vi.advanceTimersByTime(ANSWER_WAIT_MS);
+          expect(page.state).toBe('request');
+          expect(primary()?.disabled).toBe(true);
+        });
+
+        it('the vault’s close while it waits closes the window', () => {
+          startIn('vault', rejectMainOnRed);
+          send(req());
+          confirms();
+          arm();
+          click(primary());
+          send({ v: 1, t: 'hana:approve-close' });
+          expect(win.closed).toBe(true);
+        });
+      });
+    }
+
+    it(`Reject, ${sw}: "Rejected" at once, whatever the vault says (nothing is ever signed for it)`, () => {
+      startIn('vault', rejectMainOnRed);
+      const r = stellarRequest();
+      send(r);
+      confirms();
+      click(secondary());
+      expect(heading()).toBe('Rejected');
+      expect(page.state).toBe('waiting');
+      answered(r.id, 'rejected');
+      expect(heading()).toBe('Rejected');
+    });
+
+    const GONE: [string, 'vault' | 'partner', (o: RemoteWindow) => void][] = [
+      ['the vault that opened it closed (the partner page closed)', 'vault', (o) => void (o.closed = true)],
+      ['posting to the vault throws', 'vault', () => vault.postMessage.mockImplementation(() => { throw new Error('gone'); })],
+      ['the partner page that opened it closed', 'partner', (o) => void (o.closed = true)],
+      ['the partner page navigated away (its vault frame is gone)', 'partner', (o) => void delete o.frames[FRAME]],
+    ];
+    for (const [name, mode, gone] of GONE) {
+      for (const told of [true, false]) {
+        it(`${name}, ${sw}, ${told ? 'a vault that answers' : 'an older vault'}: Approve and Allow say Not approved at once; Reject still says Rejected`, () => {
+          for (const [req, press, expected] of [
+            [evmRequest, () => click(primary()), 'Not approved'],
+            [consentRequest, () => click(primary()), 'Not approved'],
+            [stellarRequest, () => click(secondary()), 'Rejected'],
+          ] as const) {
+            const { opener } = startIn(mode, rejectMainOnRed);
+            send(req());
+            if (told) confirms();
+            arm();
+            gone(opener);
+            press();
+            expect(heading()).toBe(expected);
+            expect(page.state).toBe('waiting');
+            expect(wentAhead()).toBe(false);
+            if (expected === 'Not approved') expect(pageText()).toContain(NOT_APPROVED);
+          }
+        });
+      }
+    }
+  }
 });
 
 describe('/approve: the mainnet demo banner (D428, D429)', () => {

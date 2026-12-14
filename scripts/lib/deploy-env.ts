@@ -15,6 +15,9 @@
 //                 `--from pages`), a read: the live API must answer the login relay's fixed route (D984), or the
 //                 pages of this checkout would break every sign-in
 //   4. checks     deploy-check <env> --d1; --only watchdog --d1; --only near-reviewed
+//   5. tag        after the check of every piece passed: the annotated deploy tag `<env>-<day>` (`…b` for the day's
+//                 second) on the deployed commit, its message drafted from the pull requests and decisions since the
+//                 last tag, pushed to origin without --force (D1050; a failure of either is reported, the deploy passed)
 //
 // It never applies a migration, deploys a contract or uploads a secret: those stay manual by design (a pending
 // migration or a reviewed contract out of place stops the run before the first deploy). Before anything runs it
@@ -24,7 +27,7 @@
 // (../verify-stamp.mjs; `--skip-verify-check "<reason>"` overrides it, loudly). A step's output is streamed and kept
 // in a log folder; a known refusal text fails the step whatever its exit code ("Deploy refused", a gen's
 // "placeholder" or ": off", the admin's gen without "feed and watcher: on").
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, createWriteStream, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { constants as osConstants, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -47,6 +50,8 @@ export const DEPLOY_ENV_USAGE = `Usage: pnpm deploy:env <env> [--dry-run] [--yes
   --only <s,…> deploy only these steps (comma-separated or repeated)
   --skip-verify-check "<reason>"  deploy without a recorded \`pnpm verify --full\` pass on this tree; the reason is
               printed and kept in the summary
+  After a pass whose check of every piece ran, it tags the commit <env>-<yyyy-mm-dd> (b, c… for the day's next) and
+  pushes the tag to origin (never --force).
   Steps: ${['files', 'api', 'pages', 'email-issuer', 'console', 'console-auth', 'admin', 'demo', 'stamps', 'watchdog', 'check', 'check-watchdog', 'check-near-reviewed'].join(', ')}`;
 
 /** The deploy steps, in the runbook's order (D950). */
@@ -58,10 +63,13 @@ export const SELECTABLE: readonly string[] = [...DEPLOY_STEPS, ...CHECK_STEPS];
 /** The gens, in the runbook's order. */
 export const GEN_APPS = ['api', 'console', 'email-issuer', 'watchdog', 'files', 'console-auth', 'admin'] as const;
 
-/** A deploy tag: `<env>-YYYY-MM-DD` (go-live-after-freeze.md 1.3). */
+/**
+ * A deploy tag: `<env>-YYYY-MM-DD` (go-live-after-freeze.md 1.3), or the same day's next deploy `<env>-YYYY-MM-DDb`,
+ * `…c`, up to `…z` (as `sandbox-dev-2026-12-09b`, made by hand since 2026-12-09; deploy:env makes them since D1050).
+ */
 export const deployTagRe = (env: string): RegExp => {
   if (!/^[a-z0-9-]+$/u.test(env)) throw new Error(`Invalid env name: ${env}`); // nothing to escape in such a name
-  return new RegExp(`^${env}-\\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\\d|3[01])$`, 'u');
+  return new RegExp(`^${env}-\\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\\d|3[01])[b-z]?$`, 'u');
 };
 
 export type StepKind = 'prep' | 'gen' | 'preflight' | 'deploy' | 'check';
@@ -383,6 +391,14 @@ export function planSteps(m: Manifest, o: { treeClean: () => boolean; fetch?: ty
   return steps;
 }
 
+/** The plan's steps, one line each, as deploy:env prints them (deploy:all shows the same, D1050). */
+export function planListing(steps: readonly Step[]): string[] {
+  return steps.map((s, i) => {
+    const what = s.cmd ? showCmd(s.cmd) : (s.shows ?? '(git status: nothing uncommitted or untracked)');
+    return `  ${String(i + 1).padStart(2)}  ${s.kind.padEnd(9)} ${s.id.padEnd(22)} ${s.skip ? `skip: ${s.skip}` : what}`;
+  });
+}
+
 /** Skips the deploy and check steps `--from` / `--only` leave out. */
 export function selectSteps(steps: Step[], sel: { from?: string; only?: string[] }): Step[] {
   if (sel.from === undefined && sel.only === undefined) return steps;
@@ -526,7 +542,7 @@ export function preflight(o: {
   if (status !== '') out.refusals.push('the tree has uncommitted or untracked changes (git status): deploy from a clean checkout');
 
   const develop = git1(o.git, ['rev-parse', '--verify', '--quiet', 'refs/remotes/origin/develop^{commit}']);
-  const tags = (git1(o.git, ['tag', '--points-at', head]) ?? '').split('\n').filter((t) => deployTagRe(env).test(t));
+  const tags = deployTagsOn(o.git, env, head);
   const reasons = [...(develop === head ? ['origin/develop (as of your last git fetch)'] : []), ...tags.map((t) => `tag ${t}`)];
   if (reasons.length === 0) {
     out.refusals.push(
@@ -595,6 +611,8 @@ export interface DeployEnvDeps {
   /** For the read of the API's login relay route before the pages, and its waits between tries. */
   fetch?: typeof fetch;
   sleep?: (ms: number) => Promise<void>;
+  /** The git commands that write: the deploy tag and its push, after a pass (D1050). */
+  gitWrite?: GitWrite;
 }
 
 /** The exit status for a child ended by a signal: 128 + its number, as a shell reports it. */
@@ -780,10 +798,7 @@ export async function deployEnv(argv: readonly string[], deps: DeployEnvDeps = {
   for (const w of pre.warnings) log(`\n!!! WARNING: ${w}\n`);
   if (steps.length) {
     log('\nSteps (in order; a step stops the run when it fails; deploys run on the terminal):');
-    steps.forEach((s, i) => {
-      const what = s.cmd ? showCmd(s.cmd) : (s.shows ?? '(git status: nothing uncommitted or untracked)');
-      log(`  ${String(i + 1).padStart(2)}  ${s.kind.padEnd(9)} ${s.id.padEnd(22)} ${s.skip ? `skip: ${s.skip}` : what}`);
-    });
+    for (const l of planListing(steps)) log(l);
   }
   if (pre.refusals.length) {
     log('');
@@ -913,7 +928,11 @@ export async function deployEnv(argv: readonly string[], deps: DeployEnvDeps = {
   if (unseen.length) say(`\n!!! Not checked: ${unseen.join(', ')} ran without script(1), so their output wasn't read. A wrangler question answered "no" there ends the deploy with exit 0 and shows here as pass: read their output above, or run on macOS.`);
   if (skipVerify !== undefined) say(`\n!!! Deployed WITHOUT a recorded \`pnpm verify --full\` pass (--skip-verify-check): ${skipVerify.trim()}`);
   if (rollback) say(`Rollback point (read before the deploy): every piece on ${rollback}`);
-  if (!failed && pre.head) for (const l of tagLines(git, env, pre.head, now())) say(l);
+  if (!failed && pre.head) {
+    // The tag says every piece runs this commit: only after the run's own check of every piece passed (D1050).
+    if (results.get('check')?.result.startsWith('pass')) for (const l of deployTag({ git, write: deps.gitWrite ?? gitWriteIn(repoRoot), env, head: pre.head, now: now(), skipVerify: skipVerify?.trim() })) say(l);
+    else say(`Deploy tag: none made: this run left out its check of every piece (step check), so it doesn't show every piece runs ${build}. Once one does (\`deploy:env ${env} --only check\`), that run makes it.`);
+  }
   say(`Logs: ${dir}`);
   say(failed ? `FAILED: ${env} at ${failed.step.id}: ${failed.why}` : `OK: every piece of ${env} runs ${build}`);
   for (const l of lines) log(l);
@@ -931,21 +950,108 @@ export const localDay = (ms: number): string => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
+/** The git commands that write (the tag and its push): exit status, and stdout and stderr together. */
+export type GitWrite = (args: string[]) => { status: number; output: string };
+
+/** The real one: no shell, never a prompt (GIT_TERMINAL_PROMPT=0: a push that needs a login fails instead of waiting). */
+export function gitWriteIn(cwd: string): GitWrite {
+  return (args) => {
+    const r = spawnSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, timeout: 120_000 });
+    return { status: r.status ?? 1, output: `${r.stdout ?? ''}${r.stderr ?? ''}${r.error ? `${r.error.message}\n` : ''}` };
+  };
+}
+
+/** The deploy tags on a commit. */
+const deployTagsOn = (git: GitRun, env: string, head: string): string[] => (git1(git, ['tag', '--points-at', head]) ?? '').split('\n').filter((t) => deployTagRe(env).test(t));
+
+/** The day's tag for a new deploy: `<env>-<day>`, or the first of `…b` to `…z` not taken yet; null when all are. */
+export function nextDeployTag(git: GitRun, env: string, now: number): string | null {
+  const day = `${env}-${localDay(now)}`;
+  const taken = new Set((git1(git, ['tag', '--list', `${day}*`]) ?? '').split('\n').map((t) => t.trim()).filter(Boolean));
+  for (const s of ['', ...'bcdefghijklmnopqrstuvwxyz']) if (!taken.has(`${day}${s}`)) return `${day}${s}`;
+  return null;
+}
+
+const ORDINALS: Record<string, string> = { b: 'second', c: 'third', d: 'fourth', e: 'fifth' };
+/** How many pull requests a tag's message names at most (the rest are counted). */
+export const TAG_MESSAGE_MAX_PRS = 40;
+
 /**
- * After a deploy that passed: the deploy tag's commands, printed for the person (D989; never run here). The message is
- * theirs to write, in the style of the earlier tags (`<env>: what this deploy brings (its D numbers)`).
+ * The deploy tag's message, drafted from git (D1050): its first line names the env, the day (and "(second)" for a `b`
+ * tag) and how many pull requests were merged since the env's last deploy tag; then the decision numbers (D10 and up:
+ * `D1` alone is Cloudflare's database) and each pull request's number and title (GitHub's merge commit: "Merge pull
+ * request #N from …", the title its next line) since that tag.
  */
-export function tagLines(git: GitRun, env: string, head: string, now: number): string[] {
-  const onHead = (git1(git, ['tag', '--points-at', head]) ?? '').split('\n').filter((t) => deployTagRe(env).test(t));
-  if (onHead.length) return [`Deploy tag: this commit is tagged ${onHead.join(', ')} already; no new tag is needed.`];
-  const name = `${env}-${localDay(now)}`;
-  const exists = (git1(git, ['tag', '--list', name]) ?? '').split('\n').includes(name);
-  if (exists) return [`Deploy tag: ${name} exists already, on another commit (an earlier deploy today): no new tag is printed. Leave it, or ask before moving it.`];
-  return [
-    'Tag this deploy (printed only: nothing was tagged or pushed):',
-    `  git tag -a ${name} ${head} -m "${env}: <what this deploy brings, with its D numbers>"`,
-    `  git push origin ${name}`,
-  ];
+export function tagMessage(git: GitRun, env: string, head: string, name: string, o: { skipVerify?: string | undefined } = {}): string {
+  const day = name.slice(env.length + 1, env.length + 11);
+  const suffix = name.slice(env.length + 11);
+  const which = suffix ? ` (${ORDINALS[suffix] ?? `deploy ${suffix}`})` : '';
+  const prev = previousDeployTag(git, env, head);
+  const skipped = o.skipVerify !== undefined ? [`Deployed WITHOUT a recorded verify --full pass (--skip-verify-check): ${o.skipVerify}`] : [];
+  const by = `Tagged by deploy:env after every step and its check passed on ${head}.`;
+  if (!prev) return [`${env} deploy ${day}${which}: ${head.slice(0, 12)} (no earlier ${env} deploy tag to list the changes from)`, '', ...skipped, by].join('\n');
+  const raw = git1(git, ['log', '--format=%s%x1f%b%x1e', `${prev}..${head}`]) ?? '';
+  const commits = raw.split('\x1e').map((c) => c.trim()).filter(Boolean).map((c) => {
+    const [subject = '', body = ''] = c.split('\x1f');
+    return { subject: subject.trim(), body };
+  });
+  const prs: string[] = [];
+  for (const c of commits) {
+    const m = /^Merge pull request #(\d+) from (\S+)/u.exec(c.subject);
+    if (!m) continue;
+    const title = c.body.split('\n').map((l) => l.trim()).find(Boolean) ?? m[2]!;
+    prs.push(`#${m[1]} ${title}`.slice(0, 200));
+  }
+  const ds = [...new Set(commits.flatMap((c) => [...`${c.subject}\n${c.body}`.matchAll(/\bD(\d{2,5})\b/gu)].map((x) => Number(x[1]))))].sort((a, b) => a - b);
+  const lines = [`${env} deploy ${day}${which}: ${prs.length} pull request${prs.length === 1 ? '' : 's'} merged since ${prev}`, ''];
+  if (ds.length) lines.push(`Decisions: ${ds.map((d) => `D${d}`).join(', ')}`, '');
+  if (prs.length) {
+    lines.push(`Pull requests since ${prev}:`, ...prs.slice(0, TAG_MESSAGE_MAX_PRS).map((p) => `- ${p}`));
+    if (prs.length > TAG_MESSAGE_MAX_PRS) lines.push(`- and ${prs.length - TAG_MESSAGE_MAX_PRS} more`);
+    lines.push('');
+  }
+  lines.push(...skipped, by);
+  return lines.join('\n');
+}
+
+/** A git command's output as shown: its last lines, a password in a URL taken out. */
+const shownGitOutput = (output: string): string[] =>
+  output
+    .replace(/(\/\/)[^/@\s]+@/gu, '$1')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .slice(-15)
+    .map((l) => `    ${l}`);
+
+/**
+ * After a deploy whose check of every piece passed (D1050; before it the commands were printed for the person, D989):
+ * the annotated deploy tag on the deployed commit (`git tag -a <env>-<day>[b…] <commit> -m <tagMessage>`), then its push
+ * to origin (`git push origin refs/tags/<tag>:refs/tags/<tag>`: never --force, so a tag of that name already there is
+ * refused, not moved), with git's output. A commit already tagged gets no new tag; an existing tag is never moved.
+ * A failure of either is said loudly with the command to run by hand, and doesn't fail the deploy: it passed.
+ */
+export function deployTag(o: { git: GitRun; write: GitWrite; env: string; head: string; now: number; skipVerify?: string | undefined }): string[] {
+  const { git, write, env, head } = o;
+  const onHead = deployTagsOn(git, env, head);
+  if (onHead.length) return [`Deploy tag: this commit is tagged ${onHead.join(', ')} already; no new tag is made.`];
+  const name = nextDeployTag(git, env, o.now);
+  if (name === null) return [`!!! Deploy tag: none made: every tag of the day, ${env}-${localDay(o.now)} to …z, exists already. Tag this deploy by hand.`];
+  const message = tagMessage(git, env, head, name, { skipVerify: o.skipVerify });
+  const made = write(['tag', '-a', name, head, '-m', message]);
+  if (made.status !== 0) {
+    return [
+      `!!! Deploy tag: \`git tag -a ${name}\` failed (exit ${made.status}); nothing was tagged or pushed. The deploy itself passed. Its output:`,
+      ...shownGitOutput(made.output),
+      `  Tag it by hand: git tag -a ${name} ${head} -m "${message.split('\n')[0]}"`,
+      `  then: git push origin ${name}`,
+    ];
+  }
+  const out = [`Deploy tag: made ${name} on ${head.slice(0, 12)}: "${message.split('\n')[0]}"`];
+  const pushed = write(['push', 'origin', `refs/tags/${name}:refs/tags/${name}`]);
+  if (pushed.status === 0) out.push(`Deploy tag: pushed to origin (git push origin ${name}):`, ...shownGitOutput(pushed.output));
+  else out.push(`!!! Deploy tag: made here, but the push to origin failed (exit ${pushed.status}). The deploy itself passed. git said:`, ...shownGitOutput(pushed.output), `  Push it yourself (never --force): git push origin ${name}`);
+  return out;
 }
 
 /** The flags a resume repeats. */

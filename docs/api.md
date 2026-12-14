@@ -4746,7 +4746,8 @@ answer and never changing it; errors and `409`s record nothing.
   bound to the app, this address's `sub` and the hinted Google identities) only when the contract would accept the join
   and the target account's root is not a passkey. `root: "passkey"` (D1061) when a hinted Google identity is in an
   account whose root is a passkey (a backup of a wallet made with a passkey): such a wallet takes no automatic link,
-  so there is no ticket for it; the window draws that wallet's own sentence. Absent otherwise (a Google or email
+  so there is no ticket for it; the window draws that wallet's own sentence. Sent only when no ticket is (another
+  hinted Google wallet that takes the link gets today's answer). Absent otherwise (a Google or email
   root's answer is as before); an older window ignores it.
 - `sealedEmail` (D438): only on a `session` purpose's `idToken` answer, with `IDENTITY_SEAL_KEY` set: the normalized
   login address sealed for the app and the session key and expiry of the challenge's commitment (`start` keeps them in
@@ -4788,7 +4789,8 @@ sealing failure is logged `seal_failed` and only drops the field.
    linkable: false}`, no hint. Otherwise the address's `sub` (the Gmail `+tag` kept, dots dropped, D159) and the
    Google-hosted rule (`@hana-id/email` `isGoogleHosted`, D158); the hint `(scope, sub, Google sub)` is upserted for every
    verified address (D119; a non-Google-hosted case B then links only after 24 h, D199's residual risk).
-4. The case, from `get_identity` and `get_account` of both identities, as the contract judges it (D199): `none` (case
+4. The case, from `get_identity` and `get_account` of both identities (each view's identity key must be the one the
+   issuer computes, else `502 near_unavailable`), as the contract judges it (D199): `none` (case
    C), `linked`, `pending`, `both_wallets`, `unlinked`, `case_a`, `case_b`; `linkable` false when the contract would
    refuse the join or `unrecorded_wallets` is set, and (D1061) when the target account's root is a passkey: the
    contract would take that join, but a wallet made with a passkey takes no automatic link, so no `emailToken`, no

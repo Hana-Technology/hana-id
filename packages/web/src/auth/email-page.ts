@@ -1073,7 +1073,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         d.h('h1', {}, 'Sign in with Google'),
         header(),
         cancelled ? alert(d, 'info', { class: 'note', attrs: { role: 'status', id: 'google-cancelled' } }, GOOGLE_CANCELLED_TEXT) : null,
-        d.h('p', {}, passkeyRoot ? PASSKEY_GOOGLE_WALLET_TEXT : GOOGLE_WALLET_TEXT),
+        // Never beside "Link and continue": the passkey wallet's line only when no link is offered.
+        d.h('p', {}, passkeyRoot && !link ? PASSKEY_GOOGLE_WALLET_TEXT : GOOGLE_WALLET_TEXT),
         link
           ? d.h(
               'p',

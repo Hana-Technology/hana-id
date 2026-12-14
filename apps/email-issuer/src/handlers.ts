@@ -853,6 +853,12 @@ async function judgeChain(deps: Deps, scopeId: string, googleSub: string, emailS
     deps.chain.account(scopeId, 'google', googleSub),
     deps.chain.account(scopeId, EMAIL_PROVIDER, emailSubValue),
   ]);
+  // The identity key each view reports must be the one computed here (as the API's `checkKey`): a lying or broken RPC
+  // that answers another identity's key (a passkey root's, say) would otherwise steer the join the token commits to.
+  // Fails closed (`near_unavailable`), nothing minted.
+  if (gi.key !== toHex(identityKey(scopeId, 'google', googleSub)) || ei.key !== toHex(identityKey(scopeId, EMAIL_PROVIDER, emailSubValue))) {
+    throw new ChainUnavailable('get_identity: another identity');
+  }
   const google: Side = { sub: googleSub, identity: gi, account: ga };
   const email: Side = { sub: emailSubValue, identity: ei, account: ea };
   return judge(scopeId, google, email);
@@ -980,7 +986,9 @@ export async function handleVerify(request: Request, ctx: Ctx): Promise<Response
       }
       // With the ticket goes this address's `sub` (a pseudonym, never the address): the vault signs the case-B link
       // only for a link token of this `sub`, so it needs this popup's own email step (D139, D256).
-      return recorded(ok(ctx, 200, { googleWallet: true, deviceTicket: owner, ...(linkTicket ? { linkTicket, sub } : {}), ...(passkeyRoot ? { root: 'passkey' } : {}) }, { appId: app.id, purpose: rec.purpose, decision: 'case_b' }));
+      // `root` only when no hinted wallet takes the link: with a ticket the window offers "Link and continue", which the
+      // passkey wallet's sentence must never sit beside.
+      return recorded(ok(ctx, 200, { googleWallet: true, deviceTicket: owner, ...(linkTicket ? { linkTicket, sub } : {}), ...(passkeyRoot && caseB.length === 0 ? { root: 'passkey' } : {}) }, { appId: app.id, purpose: rec.purpose, decision: 'case_b' }));
     }
     const { token: idToken } = await mint(ctx, app, scopeAudience(rec.scopeId), sub, rec.nonce!, 'session');
     // The login address, sealed for the session the challenge was started for (D438); none for a record from before.

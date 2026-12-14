@@ -784,6 +784,14 @@ describe('/login/email', () => {
       }
     });
 
+    it('with a link offered too (an issuer that sent both): today’s sentence beside “Link and continue”, never the passkey line', async () => {
+      const s = emailSetup({ env: PK_EMAIL_ENV });
+      await toCaseB(s, { kind: 'google_wallet', deviceTicket: null, passkeyRoot: true, link: { linkTicket: 'T'.repeat(43), emailSub: `e1.${'Q'.repeat(43)}` } });
+      expect(document.getElementById('email-link-google')).not.toBeNull();
+      expect(pageText()).toContain(GOOGLE_WALLET_TEXT);
+      expect(pageText()).not.toContain(PASSKEY_GOOGLE_WALLET_TEXT);
+    });
+
     it('emailApi.verify: `root: passkey` reads as passkeyRoot; anything else, or none, as before', async () => {
       const answers: Record<string, unknown>[] = [
         { googleWallet: true, deviceTicket: null, root: 'passkey' },

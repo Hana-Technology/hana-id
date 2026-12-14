@@ -126,6 +126,55 @@ describe('B′: the address’s Google account is a backup of a passkey wallet; 
   });
 });
 
+describe('a lying RPC can’t steer the join into a passkey wallet (security review M1)', () => {
+  it('an identity view that reports the passkey root’s key as its own (own, opened, no account): 502 near_unavailable, nothing minted', async () => {
+    for (const side of ['email', 'google'] as const) {
+      const h = await harness();
+      const app = await seedApp(h);
+      const email = `pl${uid()}@gmail.com`;
+      const eSub = await sub(h, email);
+      const acc = gAccount(email);
+      const p = passkeyWallet(h, app, side === 'email' ? ['email', eSub] : ['google', acc.sub]);
+      const rootKey = h.chain.ik(app.scope, PASSKEY_PROVIDER, p);
+      const real = h.chain.identity.bind(h.chain);
+      const realAccount = h.chain.account.bind(h.chain);
+      // The primary RPC lies about the backup: its own wallet, keyed as the passkey root, in no account.
+      h.chain.identity = async (scope, provider, s) => (provider === side && s === (side === 'email' ? eSub : acc.sub) ? { key: rootKey, status: 'own', opened: true, root: null, accountEpoch: 1 } : real(scope, provider, s));
+      h.chain.account = async (scope, provider, s) => (provider === side && s === (side === 'email' ? eSub : acc.sub) ? null : realAccount(scope, provider, s));
+      const before = await issued();
+      if (side === 'email') {
+        const { status, body } = await match(h, app, acc);
+        expect([status, body.code], side).toEqual([502, 'near_unavailable']);
+      } else {
+        await match(h, app, acc);
+        const commitment = sessionCommitment(app.scope, h.clock.now);
+        const s = await h.call('/v1/email/start', { pk: app.pk, email, purpose: 'session', commitment: commitment.json });
+        const { challengeId } = (await s.json()) as { challengeId: string };
+        const v = await h.call('/v1/email/verify', { challengeId, code: h.sender.codeFor(email) });
+        expect(v.status, side).toBe(502);
+      }
+      expect(await issued(), side).toBe(before);
+      expect(h.sender.sent.filter((m) => m.kind === 'link_notice'), side).toEqual([]);
+    }
+  });
+});
+
+describe('two hinted Google identities: one Google wallet that links, one passkey backup (security review L1)', () => {
+  it('verify gives the ticket and no `root`, so the passkey line never sits beside “Link and continue”', async () => {
+    const h = await harness();
+    const app = await seedApp(h);
+    const email = `ph${uid()}@gmail.com`;
+    const own = gAccount(email);
+    const backup = gAccount(email);
+    await match(h, app, own);
+    h.chain.open(app.scope, 'google', own.sub);
+    passkeyWallet(h, app, ['google', backup.sub]);
+    await match(h, app, backup);
+    const { commitment: _c, ...login } = await emailLogin(h, app, email);
+    expect(login).toEqual({ googleWallet: true, deviceTicket: expect.any(String), linkTicket: expect.any(String), sub: await sub(h, email) });
+  });
+});
+
 describe('a Google or email root: unchanged, key for key', () => {
   it('case A, Google-hosted, email root: the silent token as before; no `root`', async () => {
     const h = await harness();

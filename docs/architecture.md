@@ -2854,7 +2854,7 @@ relays the backup's token as any member's.
   devices and stops act on that wallet; it reads no row for a passkey itself.
 - **No automatic link into it** (D1061; passkey linking piece 3): in both shapes two backups would pair while the
   passkey proves nothing. A′, the address is the wallet's email backup and Google signs in with it; B′, the
-  address's Google account is the backup and the email signs in. Refused at three layers, each on its own: the
+  address's Google account is the backup and the email signs in. Refused at three layers (only the first meets a direct contract call): the
   email issuer judges such a join not linkable (`decide.ts`, `root: 'passkey'`), so it mints no `auto_link` token,
   prepares no code challenge and gives no case-B ticket; the API's `/v1/login` precheck refuses a `linkJwt` whose
   target root is a passkey (`409 link_refused`, `passkey_root`, after the contract's own refusals; `link-precheck.ts`);

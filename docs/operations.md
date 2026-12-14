@@ -10725,11 +10725,13 @@ join; `verify`'s new optional `root: 'passkey'`), the API (`/v1/login` refuses s
 `passkey_root`) and the vault and auth pages (`judgeLink` as before; the email step's sentence for `root:
 'passkey'`).
 
-**Deploy order: any.** Each layer only refuses, and each is enough alone: an old vault with the new issuer gets
+**Deploy order: any.** Each layer only refuses, so no order opens anything: an old vault with the new issuer gets
 `linkable: false` and shows its existing screens (`use_email`; case B's "Continue with Google" with today's sentence);
 a new vault with an old issuer keeps its own refusal (`root_unsupported`); the API's refusal comes after every refusal
-it gave before. No migration, var, secret or binding; no contract change (the contract still takes such a link, so
-the issuer is the gate: a contract test pins that, for the optional rule of a later upgrade to flip).
+it gave before. Against a direct contract call (no API, no vault) only the issuer stands: the contract still takes
+such a link, so until the issuer is deployed someone holding the matching sign-in could get its old token and send it
+themselves (a contract test pins this, for the optional rule of a later upgrade to flip). Deploy the issuer first
+when it matters. No migration, var, secret or binding; no contract change.
 
 ## Restoring a D1 database (Time Travel)
 

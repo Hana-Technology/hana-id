@@ -746,12 +746,13 @@ export function nextPortBases(start, browsers, { spacing, tries = AUTO_PORT_BASE
  *   running), or the run holds no verify lock (`locked` false: --no-lock, so another run of this checkout may be going;
  *   one verify at a time). Moving is only for ports another program holds.
  *
- * `check` is checkLanePorts and `health` stackHealth (stand-ins in the tests). Ports are checked again just before the
- * run starts (execute).
+ * `value` is HANA_E2E_PORT_BASE as the caller read it (main passes process.env's; no default from the environment, so
+ * the tests stay hermetic). `check` is checkLanePorts and `health` stackHealth (stand-ins in the tests). Ports are
+ * checked again just before the run starts (execute).
  *
  * @returns {Promise<{ base: number, note: string | null } | { error: string }>}
  */
-export async function resolvePortBase({ value = process.env.HANA_E2E_PORT_BASE, start, browsers, mode, locked = true, check = checkLanePorts, health = stackHealth, tries = AUTO_PORT_BASE_TRIES }) {
+export async function resolvePortBase({ value, start, browsers, mode, locked = true, check = checkLanePorts, health = stackHealth, tries = AUTO_PORT_BASE_TRIES }) {
   if (portBaseSet(value)) return { base: start, note: null };
   const own = browserLanes(start, browsers);
   const taken = await check(own);
@@ -2026,7 +2027,7 @@ async function main() {
   let portNote = null;
   const planned = p.steps.filter((s) => s.stack && !s.skip).map((s) => s.stack);
   if (!o.plan && planned.length) {
-    const r = await resolvePortBase({ start: planned[0].base, browsers: planned.map((l) => l.browser), mode: o.mode, locked });
+    const r = await resolvePortBase({ value: process.env.HANA_E2E_PORT_BASE, start: planned[0].base, browsers: planned.map((l) => l.browser), mode: o.mode, locked });
     if ('error' in r) {
       console.log(`verify: ${r.error}\nNothing was run.`);
       process.exitCode = 1;

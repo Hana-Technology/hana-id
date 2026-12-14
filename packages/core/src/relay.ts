@@ -291,13 +291,13 @@ export interface LinkBanner {
   /**
    * Cancel (pending) or remove (active) it with a fresh sign-in of this login's method, when this identity may: a
    * Google or email sign-in again (FollowProve), or, for the wallet's own passkey, one more prompt of that passkey
-   * (PasskeyChangeProve, D1059).
+   * (PasskeyChangeProve).
    */
   action?: { kind: 'cancel' | 'unlink'; prove: FollowProve | PasskeyChangeProve };
 }
 
 /**
- * Passkey linking piece 1 (D1059, the design's gap 3a): the passkey's proof for a banner's Cancel or Remove, when the
+ * The passkey's proof for a banner's Cancel or Remove, when the
  * wallet's own passkey signed in (a passkey is only ever a root). The window builds the challenge itself: the nonce
  * is the `link_change` nonce of the action its own button names (`cancel` or `unlink`, core links.ts
  * `linkChangeNonce`) over the auth-params' signer and scope, the root's and the member's identity keys, the epoch and

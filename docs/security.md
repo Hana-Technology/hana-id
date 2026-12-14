@@ -2549,7 +2549,7 @@ older page holding a passkey wallet's session. The contract decides who is in th
 | The path is the passkey's own, `{scope}#passkey#{sub}#{key_index}`, the one the passkey's sign-in derives and the contract gives the session: no new address, and no existing path changes | `pathIdentity` (names the root; only a `sub` of 64 lowercase hex characters); `links.test.ts` "a wallet made with a passkey"; `passkey-backup-signin.test.ts` "the same path, the same addresses" (the passkey's sign-in, then each backup's: equal paths on chain, equal addresses, and the addresses worked out from the test MPC for that path alone); `apps/e2e/tests/passkey-backup-signin.spec.ts` |
 | Both NEAR providers must name the same passkey root for the backup (status, root, key, the link's start time) and show that root as an account root; one provider alone, a disagreement or no answer opens nothing and sends nothing | `confirmPath` (D263, unchanged); `passkey-backup-signin.test.ts` "both NEAR providers decide the path" |
 | Only where the vault holds passkey wallets at all: the build's switch and an SDK of 0.8.0 or later. Elsewhere refused as before (`root_unsupported`), nothing sent, nothing naming a passkey reaches the page | `passkeyWalletsOpen`; "the gate" tests; the e2e spec's SDK 0.7.0 test |
-| The member's notice comes before anything is sent, and names a passkey; with no channel to show it on, the sign-in is refused | `memberNotice`; "the member's notice comes first" |
+| The member's notice comes before anything is sent, and names a passkey; with no channel to show it on, the sign-in is refused. That refusal is kept unreachable: a manifest with a `passkey` block must have `emailIssuer` (D1062), since a Google sign-in's channel is the email issuer; the vault's refusal stays as the backstop | `memberNotice`; "the member's notice comes first"; `packages/env` `passkeyEmailIssuerProblem`, `passkey.test.ts` "needs emailIssuer" |
 | A waiting backup opens nothing; a removed backup opens only its own wallet, and only once both providers say it is on its own; a removal of the passkey, waiting or in force, leaves the backup opening the same path while the passkey opens nothing | the contract (`sessions.rs`, `retire.rs`); "the removal rules" |
 | A session a backup opened is never sent to the passkey step: the vault gives the export window no `passkeySub` for it (the person may have lost the passkey; a session the passkey opened gets the passkey step, D1041). The export window gives the key only to a fresh sign-in that both providers name a member of that passkey root, in a build with the switch; the address and pairing checks hold as for any wallet | `Vault.startExport` (`viaMember`), `backupExports`, `exportPath` (`passkeyRoot`); "key export from a wallet made with a passkey" ("each kind of session gets its own step"); `export-path.test.ts`; `export-page.test.ts` "a wallet made with a passkey" |
 | The record's `viaMember` mark is outside its authenticated data and grants nothing: it only chooses which fresh proof the export window asks for (the passkey's, or a member's sign-in confirmed on both providers), and the window checks the path, the address and the pairing itself either way | `record.ts` `parseRecord` (anything but `true` is dropped); "a mark that is not exactly `true`" |
@@ -2645,6 +2645,17 @@ follow; the next sign-in shows it. An email backup's code mail for a stop keeps 
 line was chosen for it, `apps/email-issuer/src/mail.ts`). A backup's own request is Home's "Remove this passkey"
 (D1042, D1046). A signed-in browser is not signed out when its contract session is cut off: the vault uses no
 contract session after the sign-in, so the card appears only for a sign-in that is refused as cut off.
+
+**A stolen backup can Keep again and again (accepted, D1062).** Any active sign-in of the wallet can stop a removal,
+as often as it is asked (`cancel_retire_root`). A Keep only keeps things as they are, and whoever holds an active
+backup already opens the wallet and has its key. Limiting Keep would need a contract rule and would turn the same
+power the other way (a thief asking for removals the owner may not stop). No contract change.
+
+| The owner holds | A thief holds | Outcome |
+|---|---|---|
+| the passkey | one backup, which keeps stopping the owner's removal | The owner removes that backup at once with the passkey (the root's power), from the banner (the next section, D1059 piece 1), then asks again |
+| one backup, the passkey lost | the other backup | **No remedy inside this wallet.** A backup can't remove a backup, and the owner's backup becomes the acting root only once the removal is in force, which the thief keeps stopping. The owner still opens the wallet: **move the money** to a new wallet (playbook `passkey-removal-disputed`) |
+| one backup | the passkey | The thief stops every removal. Move the money (the standing answer, "Removing a passkey in the contract") |
 
 ### A passkey wallet's owner cancels or removes a sign-in from the banner (D1059 piece 1; `vault/login.ts` `Afterword`, `accountBanners`; `auth/email-page.ts` `promptPasskeyChange`; built, unreachable in every env)
 
@@ -4107,7 +4118,7 @@ handshake removes the frame and closes its port, as `destroy()` does.
   "Sepolia", "Staging", and the same words in other languages, "Prueba", "Teste"), as do symbols the fold doesn't read
   as letters ("Sandb○x"), so a live app's name can still suggest testing beside the badge's place; the badge is
   Journear's own element, outside the name's text, and a live app's network row names the real network.
-  The consent window keeps both notes in view (its redesign is separate). Opening or closing the details is ordinary content: the Approve guard is neither
+  The consent window keeps both notes in view, with piece 5's switch on too (D1058: its header and notes are unchanged, only the body below them is). Opening or closing the details (the request windows', and with that switch on the consent window's) is ordinary content: the Approve guard is neither
   armed nor reset by it (a unit test and an e2e test check), and a box inside closed details is measured again on
   toggle (`watchOverflowing`). A Stellar passphrase that isn't display-safe is shown as hex. Residual: a spend shape the summary doesn't recognise (a router call, Permit2's witness
   variants, Permit2's `approve` transaction) gets no spend warning; an EVM call it does name (`deposit`, `withdraw`) or a
@@ -4713,6 +4724,39 @@ providers; a linked member's export on both is e2e-tested, `apps/e2e/tests/linki
   login. There tokeninfo is not needed: when it can't answer or refuses the token, the popup drops the access token
   (nothing in slot 1) and makes batch B's openid request with the account chooser and the login's nonce, and the
   login goes on with nothing recorded; another client's token still ends it.
+- **The email scope: two orders (sign-in first on a returning browser, D1057; built, switched off:
+  `SIGNIN_FIRST_FOR_RETURNING = false`, `packages/web/src/auth/signin-first.ts`).** With the switch on, a browser
+  marked as having signed in here before (one `localStorage` entry on the auth origin per Google client: a version
+  and a time, never a `sub`, an address, a token or a hash of either) asks in second_request's order: the openid ID
+  token with the chooser first (the same `googleAuthUrl`, the same nonce, the claim allow-list before relaying), then
+  the email permission silently for that ID token's `sub`. What stays true: the on-chain token is openid only (no
+  request ever sets `include_granted_scopes`, which could put granted claims in it); a Google identity with no wallet
+  cannot open one without the email check (the vault's D255 rule, unchanged); the email check runs whenever Google
+  gives the token. What to review:
+  - **The binding flips direction, same strength.** token_first binds the ID token to the access token's account
+    (tokeninfo's `sub` as `login_hint`, then `google_account_mismatch`); this order binds the access token to the ID
+    token's account (`login_hint`, and the issuer's own `google_account_mismatch` check of client and `sub`). The
+    wallet opened is the account picked on Google's chooser either way. The callback no longer calls tokeninfo on
+    these sign-ins, so it never parses an answer holding the address (a small gain over D269's accepted point).
+  - **"Not given" reuses `access_denied`.** When Google needs the user for the silent request, the window shows
+    nothing and writes `{error: 'access_denied'}` to slot 1: a Google session quirk and a real refusal look the
+    same to the vault. Only wording and a reason code depend on it (D264's screen and `email_consent_declined` for an
+    identity with no wallet; a known user signs in with no directory refresh, and D1043's remembered word is not
+    re-confirmed, so that member's next sign-in waits for the check).
+  - **A wider D995 standing window.** The grace (`STANDING_GRACE_MS`, 300 ms) counts from slot 1's read, which comes
+    about 0.7 to 1 s later in this order, so a few more sign-ins with a slow provider go ahead. The grace is a
+    latency bound, not a security one (D995), but it is a reviewed rule.
+  - **`token_has_pii` lockout.** If Google ever put `email` in an openid-only ID token of an account that granted
+    it, these sign-ins would stop (never leak): the same exposure as token_first's silent ID request, which the
+    spike's leg C covers. Re-run legs B, C and D before switching on (`operations.md` "Sign-in first, email
+    permission second").
+  - **The marker cannot widen anything.** It only picks the order; a forged or stale one costs at most the silent
+    request failing once (Google needing the user turns it into a 30-day "not before" and the browser is back on
+    token_first; a transient error leaves it, so the next sign-in tries this order again).
+  - **A closed window doesn't hold the sign-in.** The vault's read of slot 1 (written by the window after the token in
+    this order and in second_request's) is a popup wait (D347): a window closed before writing it ends a sign-in that
+    awaits the email check with `login_cancelled` instead of holding it to `LOGIN_PENDING_MS` (security review of PR
+    387, low).
 - **A cancel on Google's screen goes back, it doesn't end the login** (D341): token_first's `access_denied` (its
   first request, or D273's interactive retry) is not relayed; the vault keeps waiting under its own 5-minute limit.
   The callback parks `relayKey` and `followKey` in the popup's `sessionStorage` entry under the login's slot, marked
@@ -6646,6 +6690,35 @@ Code: `packages/core/src/policy/` (validator, matcher, `policyId`, usage); the v
   own demo check-in is listed on each chain where `demo-check-in.ts` pins it, from its checked-in artifact (D854).
   Everything is rendered with `textContent` (`dom.ts`). A verified mark says which contract it is, not that the listed
   functions or limits are safe.
+- **The shorter consent window (simpler approvals piece 5, D1058; built, switched off in every env by the manifest's
+  `approvalWindow.simplerConsent`).** Switched on, the window shows a short main view and today's rows word for word
+  under "More details" (`render-consent.ts` `simpleRows`, `technicalRows`). What stays in view, for every policy (a
+  test holds each item outside `<details>`, over every fixture and generated policies): the app's name and website, the
+  shared-wallet line, the test-app or real-money demo note, both red lines (now before the amber line), the amber line,
+  "Until" with the date and "about … from now", "Requests a day", each network's name with "(real money)" or "(test
+  network)", the coin amounts each time and a day (EVM) or the fee limit (Stellar), every "Can also send to" address
+  whole (it widens "only to you or the programs listed here"; on EVM it also lists each typed-data verifier that isn't
+  one of the programs, because `match.ts` `evmAllowed` counts the verifiers as listed addresses: a listed
+  `approve(address,uint256)` may name one; the test holds that every address an action may send to is a program's line
+  or there, whole), a Stellar network Journear doesn't know with its passphrase (the heading alone can't tell two
+  unknown networks apart), every program's name (a program the app named with its
+  short address and "Not checked by Journear"; a look-alike's red words), per program the number of actions and, in
+  red, how many can send to anyone, the number of signature kinds and of tokens to hold, the note that approvals
+  already given keep working, both buttons and the guard's line. What is folded: the app's own label (the app's
+  wording, now not directly above "Allow"; the later "Auto-approving under {label} is on." names it), the actions'
+  technical names, raw amounts, known networks' passphrases, network numbers, the explorer links, D116's full note. A test also holds
+  that the fold holds today's rows word for word and in order, so nothing is dropped. **"Tokens: No limit"** is said
+  in view on every network because no policy rule caps a token amount: `match.ts` checks `value + max fee`, the fee
+  and the count only, and the decoder registry is empty, so a listed `deposit(uint256)` or `approve(address,uint256)`
+  moves any amount of the user's tokens (D46); without the row, "0.001 ETH each time" would read as the most the user
+  can lose. It is a plain bold row, not red: it is true of every policy, and a red line would turn every window's
+  button into "Allow anyway" (piece 3) and teach people to ignore it. The fold is closed at first whatever the policy
+  holds (D810: nothing a partner controls decides what is folded) and sits right above the buttons; this page turns
+  scroll anchoring off, so opening it moves the buttons down, away from the pointer, and never moves the toggle (an e2e
+  test measures that no button is under the pointer after an open or a close). Piece 3's marks stay as built:
+  `data-red` on the view, `red-reason` on the first red line, outside the fold. The digest, the policy id check, the
+  refusal and the answers are unchanged; with the switch off the HTML is byte for byte as before (golden test).
+  Residual: the label is no longer in view (accepted, D1058 answer 5); a token limit in policies is separate work.
 - **Residual risk (accepted):** signatures the partner page received under a consent stay usable after it ends or is
   stopped (a transaction until its time bounds, a Soroban authorization until its `signatureExpirationLedger`, typed
   data until its own deadline); the consent screen says so (D116, sweep CORE-3), and a ledger cap on auto-approved

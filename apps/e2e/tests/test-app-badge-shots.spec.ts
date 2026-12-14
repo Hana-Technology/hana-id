@@ -183,7 +183,7 @@ for (const [label, name, long] of [
     await approve(popup);
     await okValue(page, 'first');
     await runAction(page, 'second', 'ethSignTx', evmTx());
-    await expect(popup.getByText('Request 2 of 2', { exact: false })).toBeVisible();
+    await expect(popup.getByText('Request 2 of 2', { exact: true })).toBeVisible();
     await expect(popup.locator('h2.summary-headline')).toBeVisible();
     if (long) await longWebsite(popup);
     await shots(popup, label);

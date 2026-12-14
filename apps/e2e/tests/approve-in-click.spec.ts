@@ -60,7 +60,7 @@ test('one click on the partner’s Sign opens the approval popup with the reques
 
   // The Stellar Wallets Kit module path, in the same window (it waits for follow-ups).
   await clickAction(page, 'swk', 'swk2SignTx');
-  await expect(popup.getByText('Request 2 of 2', { exact: false })).toBeVisible();
+  await expect(popup.getByText('Request 2 of 2', { exact: true })).toBeVisible();
   await approve(popup);
   expect(await okValue(page, 'swk')).toMatchObject({ valid: true });
   expect((await eventsSince(page, 'launcher', mark)).filter((e) => (e as { visible: boolean }).visible)).toEqual([]);
@@ -97,7 +97,7 @@ test('two sequential requests from two clicks reuse the one approval window', as
   await expect(popup.getByRole('heading', { name: 'Approved', exact: true })).toBeVisible();
 
   await clickAction(page, 'second', 'stellarSignMessage', 'second');
-  await expect(popup.getByText('Request 2 of 2', { exact: false })).toBeVisible();
+  await expect(popup.getByText('Request 2 of 2', { exact: true })).toBeVisible();
   await approve(popup);
   expect(await okValue(page, 'second')).toBeTruthy();
   expect(opened).toBe(1);

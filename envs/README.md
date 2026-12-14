@@ -29,6 +29,13 @@ Governance fields (`docs/governance-spec.md`, `docs/operations.md` "Governance")
   no committed manifest but sandbox-dev's sets it. Without it, `deploy-contract` blocks on any full-access key on the
   signer, and a new env's signer is created with the `--creation-plan` batch.
 
+Deploy field (`docs/operations.md` "Simpler deploy", D1051):
+
+- `deployConfirmations` (optional, `one` or `two`): how many confirmations `pnpm deploy:all <env>` asks for. `one`
+  covers the database changes and the Worker deploy together; `two` asks before the database changes and again before
+  the Workers. Absent: `one` on testnet, `two` on any other network; the schema refuses `one` off testnet.
+  sandbox-dev doesn't set it.
+
 Values containing `UNSET` are placeholders: `deploy-contract` skips the step that needs them (with a warning) until
 they are filled in.
 
@@ -182,7 +189,9 @@ layout v6: `docs/operations.md` "Longer sessions (up to 7 days): the switch and 
 
 `passkey` (optional, testnet only; passkey-spec.md piece 6, P5-a): `{ "rpId": "<host>" }`, the env's passkey domain,
 which must be exactly the host of `authOrigin` (never a parent name; a manifest without `authOrigin` is refused), and
-only beside `rpcFallback` (piece 6-1: the vault reads every passkey fact from two NEAR providers). With
+only beside `rpcFallback` (piece 6-1: the vault reads every passkey fact from two NEAR providers) and `emailIssuer`
+(D1062: a backup of a passkey wallet is refused when there is nowhere to show its notice, and the email issuer is
+that channel; without it, a person who lost the passkey would find their backup opens nothing). With
 it the API gets the var `PASSKEYS = "on"` (`POST /v1/login` takes a passkey proof; `GET /v1/app` lists `passkey` for
 an app whose `login_methods` has it and whose scope's `passkey:<scope_id>` client is in force) and the pages' build
 gets `HanaEnv.passkey` (the vault's passkey sign-in, for pages on SDK 0.8.0 or later; the sign-in window draws no
@@ -195,6 +204,11 @@ button on an approval or automatic-approvals window with a red line, the other r
 anyway"), in the same places. Only the auth pages' build changes (`HanaEnv.rejectMainOnRed`); no Worker var or CSP.
 Absent or `false`: off, the window as before. No manifest has it; the Tech Lead turns it on after piece 6
 (`docs/operations.md` "Reject first on red windows").
+`{ "simplerConsent": true }` (simpler approvals piece 5, D1058) gives the automatic-approvals window a short main view
+with its technical rows under "More details" (`HanaEnv.simplerConsent`, the auth pages' build only). Absent or
+`false`: the window as before. The two keys are independent, each optional, and the block names at least one (`{}` is
+refused). No manifest has it; the Tech Lead turns it on for sandbox-dev after seeing the screenshots
+(`docs/operations.md` "The shorter automatic-approvals window").
 
 `rpcFallback` (optional): a second NEAR JSON-RPC endpoint, `https` only and not `rpc` itself, ideally from another
 provider. The vault and the export window read from it (session re-syncs, the login's registry check, transaction

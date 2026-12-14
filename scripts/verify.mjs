@@ -62,8 +62,13 @@
 //
 // Playwright's stacks (D942): Chromium on the run's base (HANA_E2E_PORT_BASE, else the checkout's default); in --full
 // Firefox on base + 60 and WebKit on base + 120, each built into apps/e2e/.build/base-<base>/. A run uses base … base
-// + 50, or base … base + 170 in --full: every one of those ports is checked before anything runs, and a run on taken
-// ports stops at once. Runs side by side: bases 200 apart when any of them is --full, 100 otherwise.
+// + 50, or base … base + 170 in --full: every one of those ports is checked before anything runs. With
+// HANA_E2E_PORT_BASE unset and a port of the checkout's base taken (another app: Discord's 6463), verify moves to the
+// next base whose ports are all free, 200 apart in --full and 100 otherwise, and says which (2026-12-14, D1051); a set
+// HANA_E2E_PORT_BASE is never moved: on taken ports that run stops at once. Nor does it move when an e2e stack answers
+// on the checkout's base (another run of this checkout, or a stack left running), or when the run holds no verify
+// lock (--no-lock: another run of this checkout may be going): those stop at once, as before. Runs side by side: bases
+// 200 apart when any of them is --full, 100 otherwise.
 //
 // Each step's output goes to a log in the system temp dir; a failing step's tail is printed, its running siblings are
 // stopped and nothing after it starts. Unit tests run 4 packages at a time in all and never beside another heavy step:
@@ -517,7 +522,7 @@ export function sandboxBinaries(root = ROOT) {
 
 /** The stack's ports are its base plus these (apps/e2e/src/ports.ts `portsFrom`; scripts/test/verify.test.ts keeps
  * the two equal). */
-export const STACK_PORT_OFFSETS = Object.freeze([0, 1, 2, 3, 10, 11, 20, 21, 22, 23, 24, 25, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 50]);
+export const STACK_PORT_OFFSETS = Object.freeze([0, 1, 2, 3, 10, 11, 20, 21, 22, 23, 24, 25, 26, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 50]);
 /** A stack's span: base … base + 50. */
 export const STACK_SPAN = Math.max(...STACK_PORT_OFFSETS) + 1;
 /** The distance between the stacks of one run: more than a stack's span, so they never meet. */
@@ -694,6 +699,81 @@ export async function checkLanePorts(lanes, { isListening = listening, health = 
 
 /** How far apart two runs' HANA_E2E_PORT_BASE must be so their stacks never meet (docs/operations.md, D942). */
 export const PORT_BASE_SPACING = Object.freeze({ default: 100, full: 200 });
+
+/** How many other bases a run tries when HANA_E2E_PORT_BASE is unset and its checkout's base has a port taken. */
+export const AUTO_PORT_BASE_TRIES = 20;
+/** The usual start of the ephemeral range (macOS; IANA): no stack port goes there, the OS hands those out. */
+export const EPHEMERAL_PORTS_FROM = 49_152;
+
+/** Whether HANA_E2E_PORT_BASE is set (to anything but blanks): then it is never moved. */
+export const portBaseSet = (value) => value !== undefined && value.trim() !== '';
+
+/**
+ * The other bases a run tries, in order, when HANA_E2E_PORT_BASE is unset and a port of `start` (the checkout's base)
+ * is taken (2026-12-14, D1051): `spacing` apart (PORT_BASE_SPACING: 200 when the run is --full, 100 otherwise, so a
+ * moved run keeps the rule for runs side by side), upwards from `start`, then from DEFAULT_PORT_BASE up to `start`; each
+ * at least `spacing` from `start`, below the ephemeral range, and with no stack on a port browsers refuse
+ * (browserLanes); at most `tries`.
+ *
+ * @returns {number[]}
+ */
+export function nextPortBases(start, browsers, { spacing, tries = AUTO_PORT_BASE_TRIES }) {
+  const span = LANE_STRIDE * (browsers.length - 1) + STACK_SPAN;
+  const top = EPHEMERAL_PORTS_FROM - span;
+  const out = [];
+  const take = (b) => {
+    if (out.length >= tries || Math.abs(b - start) < spacing || b > top || b < 1024) return;
+    try {
+      browserLanes(b, browsers);
+    } catch {
+      return;
+    }
+    out.push(b);
+  };
+  for (let b = start + spacing; b <= top && out.length < tries; b += spacing) take(b);
+  for (let b = DEFAULT_PORT_BASE; b <= start - spacing && out.length < tries; b += spacing) take(b);
+  return out;
+}
+
+/**
+ * The run's port base, once its browsers are known (plan's stacks), before anything runs (2026-12-14, D1051):
+ *
+ * - HANA_E2E_PORT_BASE set: that base, never moved (`execute` refuses it on taken ports, as before);
+ * - unset: the checkout's base when every port of its stacks is free; else the first of nextPortBases whose are, with
+ *   a note saying which ports were taken and which base it took; none free: an error, and nothing runs;
+ * - never moved, the run stopping as before (PR 381's review, L7), when the ports may be this checkout's own: an e2e
+ *   stack answers its health check on one of the checkout's stacks (another run of this checkout, or one left
+ *   running), or the run holds no verify lock (`locked` false: --no-lock, so another run of this checkout may be going;
+ *   one verify at a time). Moving is only for ports another program holds.
+ *
+ * `value` is HANA_E2E_PORT_BASE as the caller read it (main passes process.env's; no default from the environment, so
+ * the tests stay hermetic). `check` is checkLanePorts and `health` stackHealth (stand-ins in the tests). Ports are
+ * checked again just before the run starts (execute).
+ *
+ * @returns {Promise<{ base: number, note: string | null } | { error: string }>}
+ */
+export async function resolvePortBase({ value, start, browsers, mode, locked = true, check = checkLanePorts, health = stackHealth, tries = AUTO_PORT_BASE_TRIES }) {
+  if (portBaseSet(value)) return { base: start, note: null };
+  const own = browserLanes(start, browsers);
+  const taken = await check(own);
+  if (!taken) return { base: start, note: null };
+  if (!locked) return { error: `${taken}\nThis run holds no verify lock (--no-lock), so another run of this checkout may hold them: verify doesn't move to another base then.` };
+  for (const l of own) {
+    if (await health(l.base + 30)) return { error: `${taken}\nAn e2e stack answers on this checkout's base (another run of this checkout, or one left running): verify doesn't move away from it. Stop it, or set HANA_E2E_PORT_BASE.` };
+  }
+  const spacing = PORT_BASE_SPACING[mode === 'full' ? 'full' : 'default'];
+  const tried = [];
+  for (const b of nextPortBases(start, browsers, { spacing, tries })) {
+    if (!(await check(browserLanes(b, browsers)))) {
+      const first = taken.split('\n')[0].replace(/^the Playwright stacks' ports are taken: /u, '').replace(/\.$/u, '');
+      return { base: b, note: `this checkout's base ${start} has ports taken (${first}); this run uses base ${b}${tried.length ? ` (${tried.join(', ')} were taken too)` : ''}, ${spacing} apart (HANA_E2E_PORT_BASE is unset; set it to choose the base)` };
+    }
+    tried.push(b);
+  }
+  return {
+    error: `${taken}\nHANA_E2E_PORT_BASE is unset, so verify tried ${tried.length} other base${tried.length === 1 ? '' : 's'} ${spacing} apart too${tried.length ? ` (${tried.join(', ')})` : ''}: each had a port taken. Stop what holds them, or set HANA_E2E_PORT_BASE to a base whose range is free.`,
+  };
+}
 
 /** Whether an e2e stack answers its health check on `apiPort`. */
 async function stackHealth(apiPort) {
@@ -1911,6 +1991,7 @@ async function main() {
     return;
   }
   // Before the change is measured: the run checks the tree as it is when its turn comes.
+  let locked = false;
   if (!o.plan) {
     let lock;
     try {
@@ -1923,6 +2004,7 @@ async function main() {
       console.log(lock.message);
       process.exit(WAIT_EXIT_CODE);
     }
+    locked = !lock.skipped;
   }
   const pkgs = workspacePackages();
   const reads = scanReads(pkgs);
@@ -1933,11 +2015,28 @@ async function main() {
       : changedFiles(o.base);
   const dirty = !o.files && git(['status', '--porcelain']).stdout.trim() !== '';
   let p;
+  const planWith = (extra = {}) => plan({ mode: o.mode, files: change.files, pkgs, reads, dirty, load: loadavg()[0], workers: parseWorkers(process.env[WORKERS_ENV]), testWorkers: parseTestWorkers(process.env[TEST_WORKERS_ENV]), ...extra });
   try {
-    p = plan({ mode: o.mode, files: change.files, pkgs, reads, dirty, load: loadavg()[0], workers: parseWorkers(process.env[WORKERS_ENV]), testWorkers: parseTestWorkers(process.env[TEST_WORKERS_ENV]) });
+    p = planWith();
   } catch (e) {
     console.error(`verify: ${e.message}`);
     process.exit(2);
+  }
+  // HANA_E2E_PORT_BASE unset and a port of this checkout's base taken: the next free base (D1051). Not for --plan,
+  // which reads nothing.
+  let portNote = null;
+  const planned = p.steps.filter((s) => s.stack && !s.skip).map((s) => s.stack);
+  if (!o.plan && planned.length) {
+    const r = await resolvePortBase({ value: process.env.HANA_E2E_PORT_BASE, start: planned[0].base, browsers: planned.map((l) => l.browser), mode: o.mode, locked });
+    if ('error' in r) {
+      console.log(`verify: ${r.error}\nNothing was run.`);
+      process.exitCode = 1;
+      return;
+    }
+    if (r.base !== planned[0].base) {
+      p = planWith({ portBase: r.base });
+      portNote = r.note;
+    }
   }
   if (o.json) {
     console.log(JSON.stringify({ mode: p.mode, change: change.reason, files: change.files, selection: p.selection, jobs: p.jobs, steps: p.steps }, null, 2));
@@ -1957,6 +2056,7 @@ async function main() {
     const load = loadavg()[0];
     const workers = process.env[WORKERS_ENV] ? `${p.workers} per browser (${WORKERS_ENV})` : `${p.workers ?? 'Playwright\'s default'}${p.workers ? ' per browser' : ''} (load ${load.toFixed(1)} on ${availableParallelism()} cores; ${WORKERS_ENV} sets it)`;
     console.log(`  ports:    ${lanesSpan(stacks)} (${stacks.map((l) => `${l.browser} ${l.base}`).join(', ')}; HANA_E2E_PORT_BASE)`);
+    if (portNote) console.log(`  ports:    ${portNote}`);
     console.log(`  workers:  ${workers}`);
   }
   console.log('');

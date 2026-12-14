@@ -1723,6 +1723,12 @@ const passkeyRemovalDisputed: Playbook = {
         'Say the line the product says: removing a passkey or a sign-in does not make the wallet safe. A sign-in that someone else holds, or held, may already have opened the wallet, and a session it opened can last up to 7 days. The safe step is to move the money to a new wallet made with sign-ins only the user holds.',
     },
     {
+      title: 'If the removal keeps being stopped',
+      who: 'the Tech Lead',
+      detail:
+        'A known limit (D1062). The user lost the passkey and holds one backup; someone else holds the wallet’s other backup and chooses “Keep this passkey” each time the user asks. A backup can’t remove another backup, and staff can’t either, so nothing inside this wallet ends it. The user still opens the wallet: tell them to move the money to a new wallet made with sign-ins only they hold.',
+    },
+    {
       title: 'If it is already in force',
       who: 'the Tech Lead',
       detail:
@@ -1737,7 +1743,7 @@ const passkeyRemovalDisputed: Playbook = {
   ],
   verify: ['The command shows “removal: none” (cancelled), and the sign-in that asked is no longer in the wallet’s list of backups.', 'Or, for one in force: the user has signed in with a backup and moved what they wanted to move.'],
   followUps: ['Note the case in the decision log without the user’s address, `sub` or key id.', 'A removal nobody was told about (a Google sign-in, asked straight at the contract) is the gap row 4.30 of docs/mainnet-readiness.md tracks: add the case to it.'],
-  refs: ['docs/passkey-spec.md', 'docs/operations.md#removing-a-passkey-the-apis-part', 'docs/security.md', 'D1005', 'D1013', 'D1017'],
+  refs: ['docs/passkey-spec.md', 'docs/operations.md#removing-a-passkey-the-apis-part', 'docs/security.md', 'D1005', 'D1013', 'D1017', 'D1062'],
   related: ['passkey-verifier-mismatch'],
 };
 

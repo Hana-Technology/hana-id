@@ -107,6 +107,46 @@ export interface UpgradeRecord {
   before: { codeHash: string; stateVersion: number; unrecordedWallets: boolean | null };
 }
 
+/**
+ * A contract:verify pass, noted for `deploy:all` (D1051): which build passed on the env, and the contract's source it
+ * was built from (the git tree of contracts/hana-signer at the record's commit), so a later commit with the same source
+ * counts as verified. `.secrets/<env>/contract-verified.json`, 0600, no secret.
+ */
+export interface VerifiedRecord {
+  format: typeof VERIFIED_RECORD_FORMAT;
+  env: string;
+  /** The commit contract:prepare built at. */
+  commit: string;
+  /** `git rev-parse <commit>:contracts/hana-signer`. */
+  source: string;
+  codeHash: string;
+  stateVersion: number;
+  verifiedAt: string;
+}
+export const VERIFIED_RECORD_FILE = 'contract-verified.json';
+export const VERIFIED_RECORD_FORMAT = 'hana-id/contract-verified/v1';
+/** The contract's source folder: what a build is made from (its own Cargo.lock and toolchain are in it). */
+export const CONTRACT_SOURCE = 'contracts/hana-signer';
+
+/** The git tree of the contract's source at `rev`, or null when git can't say. */
+export function contractSourceOf(git: GitRun, rev: string): string | null {
+  const r = git(['rev-parse', '--verify', `${rev}:${CONTRACT_SOURCE}`]);
+  const t = r.stdout.trim();
+  return r.status === 0 && /^[0-9a-f]{40,64}$/u.test(t) ? t : null;
+}
+
+export const verifiedFile = (env: string, secretsRoot?: string): string => join(secretsDir(env, secretsRoot), VERIFIED_RECORD_FILE);
+
+/** Whether a noted pass is for this env and this source (deploy:all, D1051): null when it is, else why not. */
+export function verifiedProblem(v: unknown, o: { env: string; source: string }): string | null {
+  if (v === undefined || v === null) return 'no contract:verify pass is noted for this env';
+  const r = v as Partial<VerifiedRecord>;
+  if (r.format !== VERIFIED_RECORD_FORMAT || typeof r.source !== 'string' || typeof r.commit !== 'string' || typeof r.codeHash !== 'string' || typeof r.verifiedAt !== 'string') return 'the noted contract:verify pass is not one this version writes';
+  if (r.env !== o.env) return `the noted contract:verify pass is for ${String(r.env)}, not ${o.env}`;
+  if (r.source !== o.source) return `the last contract:verify pass on ${o.env} (${r.verifiedAt}, a build made at ${r.commit.slice(0, 12)}) was for other contract source than this checkout's`;
+  return null;
+}
+
 export interface UpgradeDeps {
   readManifestText?: (env: string) => string | null;
   git?: GitRun;
@@ -126,6 +166,8 @@ export interface UpgradeDeps {
   home?: string;
   writeRecord?: (file: string, value: UpgradeRecord) => void;
   readRecord?: (file: string) => unknown;
+  /** Writes contract:verify's noted pass (D1051; default writeSecretJson, 0600). */
+  writeVerified?: (file: string, value: VerifiedRecord) => void;
   ask?: (question: string) => Promise<string>;
   /** Whether there is a terminal to ask on (stdin is a TTY). */
   interactive?: () => boolean;
@@ -1005,6 +1047,14 @@ export async function contractVerify(argv: readonly string[], deps: UpgradeDeps 
     return 1;
   }
   log(`\nOK: ${m.signer} runs the build contract:prepare made, at layout version ${record.stateVersionAfter}, with nothing pending and the migration flag as before.`);
+  // Noted for deploy:all (D1051): a deploy whose contract changed since the last tag goes ahead once this passed for
+  // the same contract source.
+  const source = contractSourceOf(deps.git ?? gitIn(repoRoot), record.commit);
+  const vfile = verifiedFile(env, deps.secretsRoot);
+  if (source) {
+    (deps.writeVerified ?? writeSecretJson)(vfile, { format: VERIFIED_RECORD_FORMAT, env, commit: record.commit, source, codeHash: hash, stateVersion: record.stateVersionAfter, verifiedAt: iso((deps.now ?? Date.now)()) });
+    log(`Noted for deploy:all: ${rel(vfile)} (this pass, for the contract source at ${record.commit.slice(0, 12)}).`);
+  } else log(`Not noted for deploy:all: git can't read ${CONTRACT_SOURCE} at ${record.commit.slice(0, 12)} here (deploy:all will ask for --contract-after or another contract:verify).`);
   log('Still by hand: the relay keys above (if any), a demo sign-in with the same addresses as before, acknowledging the watchdog\'s governance_change alert, and the record of the upgrade in docs/operations.md "What sandbox-dev runs".');
   return 0;
 }

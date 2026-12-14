@@ -3381,9 +3381,12 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     let accessError: string | null = null;
     if (!accessToken && first.access === 'follow') {
       const readAt = this.ctx.perfNow();
-      const early = accessRead ? await accessRead : null;
+      // Slot 1 is the window's to write (its silent email request, under second_request and D1057's sign-in-first
+      // order, comes after the token): a wait only the window can end, so a closed window ends it (D347) instead of
+      // holding the sign-in until LOGIN_PENDING_MS.
+      const early = accessRead ? await this.popupWait(() => accessRead) : null;
       if (early && !early.ok) throw early.error;
-      const a = early ? early.value : await follow.answer(0, this.abortCtl.signal, () => this.abortError);
+      const a = early ? early.value : await this.popupWait(() => follow.answer(0, this.abortCtl.signal, () => this.abortError));
       this.check();
       this.matchDetail.accessRead = Math.max(0, this.ctx.perfNow() - readAt);
       signinMark(SIGNIN_MARKS.accessRead);

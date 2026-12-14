@@ -663,8 +663,19 @@ export const manifestSchema = z
      * automatic-approvals window with a red line, "Don't allow" and "Allow anyway". Absent or false (every env until
      * piece 6 has reviewed that env's pilot partners' programs and tokens, D1007): the buttons are as before. Turned on
      * per env only on the Tech Lead's word (docs/operations.md "Reject first on red windows").
+     *
+     * D1053 (simpler approvals, piece 7): `queueLine: true` puts `HanaEnv.queueLine` into the auth pages' build: a
+     * request window with more requests waiting says so as the last row of the "who is asking" box ("2 more after
+     * this."), every request after the first in the window starts with "New request.", and the screen between two
+     * requests says "Loading the request…" in place of "Go back to {App}.". Absent or false: the windows are as before.
+     * Independent of `rejectMainOnRed` and of piece 6; turned on per env only on the Tech Lead's word
+     * (docs/operations.md "The line for queued requests"). Both keys are optional; the block must hold at least one.
      */
-    approvalWindow: z.object({ rejectMainOnRed: z.boolean() }).strict().optional(),
+    approvalWindow: z
+      .object({ rejectMainOnRed: z.boolean().optional(), queueLine: z.boolean().optional() })
+      .strict()
+      .refine((w) => w.rejectMainOnRed !== undefined || w.queueLine !== undefined, { message: 'approvalWindow needs rejectMainOnRed or queueLine' })
+      .optional(),
     /** Hana Home derives per UTC day across the env; 0 turns them off. Absent: the API's default (500). */
     homeDerivesPerDay: z.number().int().min(0).max(9_999_999).optional(),
     /**

@@ -343,3 +343,33 @@ describe('the reject-first switch in the build (D1049, simpler approvals piece 3
     expect((await generated([on]))['sandbox-dev']?.rejectMainOnRed).toBe(true);
   });
 });
+
+describe('the queue-line switch in the build (D1053, simpler approvals piece 7)', () => {
+  const on = manifest({ approvalWindow: { queueLine: true } });
+  const explicitOff = manifest({ approvalWindow: { queueLine: false } });
+  const both = manifest({ approvalWindow: { rejectMainOnRed: true, queueLine: true } });
+
+  it('off: no `queueLine` in any env’s page constants (sandbox-dev and every manifest in envs/)', async () => {
+    expect(hanaEnv(sandbox)).not.toHaveProperty('queueLine');
+    for (const m of loadManifests()) expect(hanaEnv(m) ?? {}, m.name).not.toHaveProperty('queueLine');
+    expect(JSON.stringify(await generated(loadManifests()))).not.toContain('queueLine');
+  });
+
+  it('explicitly off (false): the same constants as without the block', () => {
+    expect(hanaEnv(explicitOff)).toEqual(hanaEnv(sandbox));
+  });
+
+  it('on: `queueLine: true`; every other constant as without it (reject-first untouched)', async () => {
+    expect(hanaEnv(on)?.queueLine).toBe(true);
+    expect(hanaEnv(on)).not.toHaveProperty('rejectMainOnRed');
+    const { queueLine: _q, ...rest } = hanaEnv(on)!;
+    expect(rest).toEqual(hanaEnv(sandbox));
+    expect((await generated([on]))['sandbox-dev']?.queueLine).toBe(true);
+  });
+
+  it('with reject-first: both constants, independent of each other', () => {
+    const env = hanaEnv(both)!;
+    expect(env.queueLine).toBe(true);
+    expect(env.rejectMainOnRed).toBe(true);
+  });
+});

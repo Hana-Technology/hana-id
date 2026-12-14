@@ -1267,6 +1267,20 @@ header.app.app-head.with-badge > p.queue-pill {
   margin-top: var(--jp-space-1);
 }
 
+/* D1053 (simpler approvals, piece 7): the line for queued requests ("New request. 1 more after this."), only with the
+   build's switch on: the header's last row, full width under a hairline, in Journear's own box, far from the warnings
+   and the buttons. Small text in the page's normal colour: never red, amber or green, no icon, no motion. It is built
+   with the window and never changes, so the box's height is set in the first frame and nothing under it moves. */
+header.app.app-head > p.queue-line {
+  grid-column: 1 / -1;
+  grid-row: 4;
+  margin: var(--jp-space-3) 0 0;
+  padding-top: var(--jp-space-2);
+  border-top: 1px solid var(--jp-border);
+  font-size: var(--jp-text-sm);
+  color: var(--jp-fg);
+}
+
 /* What reaches someone else (a path payment's "They get"): not the user's, so neither red nor green. */
 .move .amt.arrive .amt-main {
   color: var(--jp-fg);

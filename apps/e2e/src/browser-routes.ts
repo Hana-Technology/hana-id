@@ -4,7 +4,7 @@
 // definition, so a person trying the stack by hand meets exactly the routes the tests run with.
 import type { APIResponse, BrowserContext, Route } from '@playwright/test';
 import { GOOGLE_AUTH_URL, GOOGLE_CERTS_URL, GOOGLE_TOKENINFO_URL, type GoogleStub } from './google-stub.ts';
-import { EVIL_ORIGIN, LIVE_UPSTREAMS } from './stack.ts';
+import { API_URL, AUTH_ORIGIN, EVIL_ORIGIN, EVM_RPC, ISSUER_URL, LIVE_UPSTREAMS, NEAR_RPC, NEAR_RPC_FALLBACK, REJECT_FIRST_UPSTREAM } from './stack.ts';
 
 /** The page script of a foreign site (EVIL_ORIGIN): never Hana code, served only by a route in the test's context. */
 const EVIL_HTML = `<!doctype html><meta charset="utf-8"><title>evil</title><script>
@@ -34,13 +34,32 @@ export async function routeStubs(context: RouteTarget, google: GoogleStub): Prom
 }
 
 /**
+ * "Reject" first on red windows, switched on (D1049), in `context` only: the e2e auth origin's requests go to the
+ * reject-first env's auth pages (src/stack.ts REJECT_FIRST_ENV: E2E_ENV with the switch on), so the whole flow runs as
+ * usual with those pages. Every other context keeps E2E_ENV's own pages, switch off.
+ *
+ * A page a route answers has no loopback address to Chromium, which then refuses its requests to a loopback one (local
+ * network access): the origins the auth pages call (the API, the NEAR and EVM RPCs, the email issuer) are routed to
+ * themselves here too, as live mode's are.
+ */
+export async function routeRejectFirst(context: RouteTarget): Promise<void> {
+  const self = new Set([API_URL, NEAR_RPC, NEAR_RPC_FALLBACK, EVM_RPC, ISSUER_URL].map((u) => new URL(u).origin));
+  await context.route((url) => url.origin === AUTH_ORIGIN, (route) => forward(route, REJECT_FIRST_UPSTREAM));
+  await context.route((url) => self.has(url.origin), (route) => forward(route, new URL(route.request().url()).origin));
+}
+
+/**
  * A request to one of live mode's https origins, forwarded to the stack server behind it (as a TLS-terminating front
  * would: method, headers and body unchanged, the server's response, headers included, as is). The servers rewrite the
  * URL back to the https origin (src/server/http.ts servedAt). Long polls (the login relay) take as long as they take.
  */
 async function forwardLive(route: Route): Promise<void> {
+  await forward(route, LIVE_UPSTREAMS[new URL(route.request().url()).origin] as string);
+}
+
+/** `route`'s request, sent to the server at `upstream` (same path and query), and its response as is. */
+async function forward(route: Route, upstream: string): Promise<void> {
   const url = new URL(route.request().url());
-  const upstream = LIVE_UPSTREAMS[url.origin] as string;
   let response: APIResponse;
   try {
     response = await route.fetch({ url: `${upstream}${url.pathname}${url.search}`, maxRedirects: 0, timeout: 0 });

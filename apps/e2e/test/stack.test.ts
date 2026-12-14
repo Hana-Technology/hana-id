@@ -78,6 +78,9 @@ import {
   PREVIEW_ENV,
   PREVIEW_ENV_NAME,
   PREVIEW_ORIGINS,
+  REJECT_FIRST_ENV,
+  REJECT_FIRST_ENV_NAME,
+  REJECT_FIRST_UPSTREAM,
   SITE_B_ORIGIN,
   STAMPS_ORIGIN,
   TEST_CKD_NETWORK_KEY,
@@ -136,7 +139,7 @@ describe('the e2e env', () => {
     }
     expect(portBase('')).toBe(DEFAULT_PORT_BASE);
     expect(portBase('4510')).toBe(4510);
-    expect(portsFrom(4510)).toEqual({ partner: 4510, siteB: 4511, demo: 4512, stamps: 4513, vault: 4520, liveVault: 4521, auth: 4530, liveAuth: 4531, previewAuth: 4532, passkeyAuth: 4533, api: 4540, liveApi: 4541, issuer: 4542, admin: 4543, adminChromium: 4544, adminFirefox: 4545, adminWebkit: 4546, consoleChromium: 4547, consoleFirefox: 4548, consoleWebkit: 4549, consoleAuthChromium: 4552, consoleAuthFirefox: 4553, consoleAuthWebkit: 4554, near: 4550, nearFallback: 4551, evm: 4560 });
+    expect(portsFrom(4510)).toEqual({ partner: 4510, siteB: 4511, demo: 4512, stamps: 4513, vault: 4520, liveVault: 4521, auth: 4530, liveAuth: 4531, previewAuth: 4532, passkeyAuth: 4533, rejectFirstAuth: 4534, api: 4540, liveApi: 4541, issuer: 4542, admin: 4543, adminChromium: 4544, adminFirefox: 4545, adminWebkit: 4546, consoleChromium: 4547, consoleFirefox: 4548, consoleWebkit: 4549, consoleAuthChromium: 4552, consoleAuthFirefox: 4553, consoleAuthWebkit: 4554, near: 4550, nearFallback: 4551, evm: 4560 });
     for (const bad of ['80', '65500', '45.5', '4510x', '-1', ' 0x1000']) expect(() => portBase(bad)).toThrow(/HANA_E2E_PORT_BASE/u);
     // A base that puts a port on one browsers refuse (5010 + 50 = 5060, SIP) fails at once, not in the tests.
     expect(() => portBase('5010')).toThrow(/port 5060, which browsers refuse/u);
@@ -149,7 +152,7 @@ describe('the e2e env', () => {
     expect(Number(new URL(STAMPS_ORIGIN).port)).toBe(base + 3);
     // The admin portal's lanes (D873): the hand-test lane, then one per browser project.
     expect(Object.values(ADMIN_LANES).map((o) => Number(new URL(o).port))).toEqual([base + 33, base + 34, base + 35, base + 36]);
-    expect(new Set(Object.values(PORTS)).size).toBe(26);
+    expect(new Set(Object.values(PORTS)).size).toBe(27);
   });
 
   it('gives live mode an env of its own whose every origin is https, not loopback, and routed to the stack', () => {
@@ -217,6 +220,18 @@ describe('the e2e env', () => {
     expect(PREVIEW_ORIGINS).toEqual(evmPreviewOrigins(block));
     // Nothing resolves them: reserved `.test` names, answered by the spec's routes.
     for (const o of PREVIEW_ORIGINS) expect(new URL(o).hostname.endsWith('.test')).toBe(true);
+  });
+
+  it('gives "Reject" first on red windows an env of its own (D1049): E2E_ENV with the switch on and nothing else, served behind its auth origin', () => {
+    // Every other env keeps the switch off, so every other spec sees today's buttons.
+    for (const e of [E2E_ENV, LIVE_ENV, PREVIEW_ENV, PASSKEY_ENV]) expect(e).not.toHaveProperty('rejectMainOnRed');
+    const { name, rejectMainOnRed, ...rest } = REJECT_FIRST_ENV;
+    const { name: _en, ...e2eRest } = E2E_ENV;
+    // The same auth origin (and so the same vault, SDK and API): only the switch and the build's folder differ.
+    expect(rest).toEqual(e2eRest);
+    expect(rejectMainOnRed).toBe(true);
+    expect(name).toBe(REJECT_FIRST_ENV_NAME);
+    expect(Number(new URL(REJECT_FIRST_UPSTREAM).port)).toBe(PORTS.rejectFirstAuth);
   });
 
   it("the stack's fingerprint covers the port base the bundles are built for", () => {

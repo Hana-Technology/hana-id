@@ -197,6 +197,12 @@ passkey until piece 6-2). Absent: all of it is off. No manifest has it; it must 
 on before the env's contract is layout v7 with the `(rp_id, origin)` pair in force (`docs/operations.md` "Passkey
 brakes"). Its limits come with piece 7.
 
+`approvalWindow` (optional; simpler approvals piece 3, D1049): `{ "rejectMainOnRed": true }` makes "Reject" the main
+button on an approval or automatic-approvals window with a red line, the other reading "Approve anyway" ("Allow
+anyway"), in the same places. Only the auth pages' build changes (`HanaEnv.rejectMainOnRed`); no Worker var or CSP.
+Absent or `false`: off, the window as before. No manifest has it; the Tech Lead turns it on after piece 6
+(`docs/operations.md` "Reject first on red windows").
+
 `rpcFallback` (optional): a second NEAR JSON-RPC endpoint, `https` only and not `rpc` itself, ideally from another
 provider. The vault and the export window read from it (session re-syncs, the login's registry check, transaction
 polling) only when `rpc` errors or doesn't answer within 8 s; each read's answer comes from one endpoint. It is built

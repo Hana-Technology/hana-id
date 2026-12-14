@@ -43,7 +43,7 @@ import { APP_IN_LINE, appAtStart, appInLine, appTitle, shownAppName } from './ap
 import { GuardHint, coarsePointer, quietly } from './guard-hint.ts';
 import { appLogo, appTile } from './logo.ts';
 import { type GestureCheck, type PageWindow, VAULT_FRAME_NAME, childFrame, fromPartnerVault, isFramed, isUserGesture } from './page-window.ts';
-import { DETAILS_LABELS, fullId, renderApproval, testAppNoteKind, watchOverflowing } from './render-approval.ts';
+import { DETAILS_LABELS, RED_REASON_ID, fullId, renderApproval, testAppNoteKind, watchOverflowing } from './render-approval.ts';
 import { windowLabelDocuments } from './render-labels.ts';
 import { renderConsent } from './render-consent.ts';
 import { sharedWalletLine } from './shared-wallet.ts';
@@ -253,6 +253,36 @@ export const ANSWERED_BACK = Object.freeze({ request: ['Go back to ', '.'] as co
 export const UNREADABLE_NEXT = ['Close this window and try again in ', '.'] as const;
 
 /**
+ * The decision row's words (D765; D1049 for `approveRed`): on a request window, and on the automatic-approvals window.
+ * `approveRed` is the approving button's name on a window with a red box when the build's switch is on
+ * (`HanaEnv.rejectMainOnRed`): "Approve anyway" decided in D1007, "Allow anyway" approved by the Tech Lead on
+ * 2026-12-14. Each button's name for screen readers is exactly these words.
+ */
+export const DECIDE_TEXT = Object.freeze({
+  request: Object.freeze({ reject: 'Reject', approve: 'Approve', approveRed: 'Approve anyway' }),
+  consent: Object.freeze({ reject: 'Don’t allow', approve: 'Allow', approveRed: 'Allow anyway' }),
+});
+
+/**
+ * D1049: the decision row's two forms. 'plain': Reject outlined, the approving button filled (as before). 'red' (a
+ * window with a red box, the build's switch on): Reject filled, the approving button outlined and named
+ * `DECIDE_TEXT.*.approveRed`. The buttons never move between the two: same row, same order, same size.
+ */
+export type DecideForm = 'plain' | 'red';
+
+/**
+ * D1049: whether a drawn view says it has no red box. Only an explicit `data-red="false"` is plain: a view that didn't
+ * say (a renderer without the mark), or one whose mark can't be read, is red (fail closed).
+ */
+export function viewIsPlain(view: Element | null): boolean {
+  try {
+    return view?.getAttribute('data-red') === 'false';
+  } catch {
+    return false;
+  }
+}
+
+/**
  * What the badge's rule tells apart about a request (the test-app badge, 2026-12-08): render-approval.ts
  * `testAppNoteKind` ('here': the window's own network note says it, a message or raw signing; 'not_only_test': typed
  * data naming no network; 'plain'), and two more: 'near_delegate', a relayed NEAR call (D729: it could also run on the
@@ -372,6 +402,16 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   let countdownTimer: ReturnType<typeof setTimeout> | undefined;
   let loadingTimer: ReturnType<typeof setTimeout> | undefined;
   let primary: HTMLButtonElement | null = null;
+  /**
+   * D1049: the build's switch (`HanaEnv.rejectMainOnRed`, a constant of this build: nothing the vault, a partner or a
+   * page sends can change it). Off: the decision row is exactly as before.
+   */
+  const rejectFirst = env.rejectMainOnRed === true;
+  /**
+   * D1049: turns the decision row on show to its red form, for good (a request whose test run brings a red line);
+   * null when the switch is off or nothing is on show.
+   */
+  let raiseToRed: (() => void) | null = null;
   let stopped = false;
   /** A request or consent screen was drawn in this window: from then on hana:approve-wait is ignored. */
   let shownAny = false;
@@ -595,15 +635,23 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   /**
    * Reject and Approve (or Don't allow and Allow) for the request or consent `forId`. They answer only while that one
    * is on show: a button left on screen from an earlier request can never answer a newer one.
+   *
+   * D1049 (only with the build's switch on): `red(scope)` turns the row to its red form, once and for good: Reject gets
+   * the main look, the approving button the outlined look and the name "Approve anyway" ("Allow anyway"), described by
+   * the red box's reason in `scope` and then the guard's line. Nothing moves: the same elements, in the same places,
+   * and the guard is the same. The classes `secondary` and `primary` stay on the same buttons in both forms: they name
+   * the role (Reject; the guarded approving button, also the page's variable `primary`), never the look.
    */
-  function buttons(primaryLabel: string, enabled: boolean, forId: string): HTMLElement {
+  function buttons(kind: keyof typeof DECIDE_TEXT, enabled: boolean, forId: string): { readonly el: HTMLElement; red(scope: ParentNode): void } {
+    const words = DECIDE_TEXT[kind];
     const onShow = () => current?.msg.id === forId;
+    const marks = (action: 'reject' | 'approve'): Record<string, string> => (rejectFirst ? { 'data-action': action } : {});
     // The confirm pattern's decision row (D765): the one primary, the other secondary, side by side at 48 px.
-    const reject = d.h('button', { class: 'secondary jp-btn jp-btn-secondary jp-btn-lg', attrs: { type: 'button' } }, primaryLabel === 'Allow' ? 'Don’t allow' : 'Reject');
+    const reject = d.h('button', { class: 'secondary jp-btn jp-btn-secondary jp-btn-lg', attrs: { type: 'button', ...marks('reject') } }, words.reject);
     reject.addEventListener('click', (e) => {
       if (isGesture(e) && onShow()) answer(false);
     });
-    const ok = d.h('button', { class: 'primary jp-btn jp-btn-primary jp-btn-lg', attrs: { type: 'button' } }, primaryLabel);
+    const ok = d.h('button', { class: 'primary jp-btn jp-btn-primary jp-btn-lg', attrs: { type: 'button', ...marks('approve') } }, words.approve);
     ok.disabled = true;
     // A keyboard click acts only once Approve has held focus for a moment (D113).
     ok.addEventListener('focus', () => guard.primaryFocused());
@@ -615,9 +663,52 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     });
     primary = enabled ? ok : null;
     if (enabled) quietly(() => hint.describe(ok));
-    const row = d.h('div', { class: 'actions decide' }, reject, enabled ? ok : null);
+    const row = d.h('div', { class: 'actions decide', ...(rejectFirst ? { attrs: { 'data-form': 'plain' satisfies DecideForm } } : {}) }, reject, enabled ? ok : null);
+    let isRed = false;
+    const red = (scope: ParentNode): void => {
+      if (!rejectFirst || isRed) return;
+      isRed = true;
+      row.setAttribute('data-form', 'red' satisfies DecideForm);
+      reject.classList.replace('jp-btn-secondary', 'jp-btn-primary');
+      if (!enabled) return;
+      ok.classList.replace('jp-btn-primary', 'jp-btn-secondary');
+      ok.textContent = words.approveRed;
+      // Why it says "anyway": the red box's reason (its bold first sentence), then the guard's line as before. A test
+      // run's red line has a bold lead of its own; it gets the id when it is what turned the row.
+      quietly(() => {
+        let reason = scope.querySelector(`#${RED_REASON_ID}`);
+        if (!reason) {
+          reason = scope.querySelector('.preview-line[role="alert"] .risk-title');
+          reason?.setAttribute('id', RED_REASON_ID);
+        }
+        ok.setAttribute('aria-describedby', [reason ? RED_REASON_ID : null, hint.line.id].filter(Boolean).join(' '));
+      });
+    };
     // D878: right under the decision row, its space kept, so neither button moves when it appears or goes.
-    return enabled ? d.h('div', { class: 'decide-group' }, row, hint.el) : row;
+    return { el: enabled ? d.h('div', { class: 'decide-group' }, row, hint.el) : row, red };
+  }
+
+  /**
+   * D1049: shows `screen` with its decision row in the form its view calls for: red when the view isn't one that
+   * says it has no red box (`viewIsPlain`; a request the window can't read or show, a refused policy, are red), and a
+   * way to raise it to red later (the test run). Off: as before, and nothing to raise.
+   */
+  function decideForm(row: { red(scope: ParentNode): void }, screen: HTMLElement, plain: boolean): void {
+    if (!rejectFirst) {
+      raiseToRed = null;
+      return;
+    }
+    if (!plain) row.red(screen);
+    raiseToRed = () => row.red(screen);
+  }
+
+  /**
+   * D1049: a refusal's row (its one button, Reject or Don't allow) in the red form. A fault here leaves the row as
+   * built, still answering, and never stops the screen being shown: nothing to raise later either way.
+   */
+  function refusalForm(row: { red(scope: ParentNode): void }, screen: HTMLElement): void {
+    raiseToRed = null;
+    quietly(() => decideForm(row, screen, false));
   }
 
   /**
@@ -768,6 +859,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     if (current && current.msg.id !== id) post(result(current, false));
     current = null;
     primary = null;
+    raiseToRed = null;
     preview?.stop();
     preview = null;
   }
@@ -848,6 +940,17 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
               // The slot gained something to read, or its "See all" moved the page: a click carried across the change never
               // approves.
               if (stopped || current?.msg.id !== msg.id || preview !== forThis) return;
+              // D1049: a red line from the test run turns the buttons to the red form, in place and for good (never back,
+              // whatever a later re-check shows), before the guard restarts. A preview that can't say is taken as red.
+              if (raiseToRed) {
+                let red = true;
+                try {
+                  red = forThis?.danger() ?? true;
+                } catch {
+                  red = true;
+                }
+                if (red) quietly(() => raiseToRed?.());
+              }
               guard.rendered();
               quietly(() => hint.rendered(primary !== null));
             },
@@ -858,6 +961,8 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     // ready does `current` become the new request; until then nothing on screen answers anything (replaceCurrent).
     let screen: HTMLElement;
     let approvable = decoded !== null;
+    let row: ReturnType<typeof buttons>;
+    let plain = false;
     try {
       // A test app's request the popup itself reads as for a demo mainnet (the vault signs those only under the demo).
       const demo = msg.testApp && decoded ? demoNetworkOf(decoded) : null;
@@ -874,6 +979,12 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
         // the page's notes, so below every warning. Only on the vault's flag, and only where there is an Approve.
         msg.autoApprovePaused === true && decoded ? alert(d, 'info', { class: 'note auto-approve-paused' }, AUTO_APPROVE_PAUSED_TEXT) : null,
       ];
+      const view = decoded
+        ? renderRequest(d, decoded, msg.appName, { envNetwork: env.network, testApp: msg.testApp === true, testAppNoteHere: msg.testApp === true && !demo && !demoOn(msg), parentOrigin: msg.parentOrigin, address: msg.address, accountFact: accountValue(d, msg.chain, msg.address), notes, detailsExtra: [accountRow(msg.address), testAppDetails(marks.inDetails), supportId], nowMs: now(), ...(env.nearReviewed ? { reviewedNear: env.nearReviewed } : {}), ...(labels.length > 0 ? { partnerLabels: labels, ...(msg.partnerLabelFacts ? { labelFacts: msg.partnerLabelFacts } : {}) } : {}), ...(forThis ? { preview: (summary: Parameters<WindowPreview['place']>[0]) => forThis.place(summary) } : {}), ...(rejectFirst ? { markRed: true as const } : {}) })
+        : d.h('div', { class: 'request' }, supportId, ...notes, ...unreadable(problem, msg.appName, msg.address, testAppDetails(marks.inDetails)));
+      // D1049: plain only when the window read the request and its view says it has no red box.
+      plain = decoded !== null && viewIsPlain(view);
+      row = buttons('request', decoded !== null, msg.id);
       screen = d.h(
         'section',
         { class: 'panel approve' },
@@ -885,14 +996,15 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
         msg.emailShared ? emailSharedLine(msg.appName) : null,
         // D808: the plain summary first, then the warnings and these notes (never folded), then the details, where the
         // Support ID goes. An unreadable request keeps the Support ID and the notes in view.
-        decoded
-          ? renderRequest(d, decoded, msg.appName, { envNetwork: env.network, testApp: msg.testApp === true, testAppNoteHere: msg.testApp === true && !demo && !demoOn(msg), parentOrigin: msg.parentOrigin, address: msg.address, accountFact: accountValue(d, msg.chain, msg.address), notes, detailsExtra: [accountRow(msg.address), testAppDetails(marks.inDetails), supportId], nowMs: now(), ...(env.nearReviewed ? { reviewedNear: env.nearReviewed } : {}), ...(labels.length > 0 ? { partnerLabels: labels, ...(msg.partnerLabelFacts ? { labelFacts: msg.partnerLabelFacts } : {}) } : {}), ...(forThis ? { preview: (summary: Parameters<WindowPreview['place']>[0]) => forThis.place(summary) } : {}) })
-          : d.h('div', { class: 'request' }, supportId, ...notes, ...unreadable(problem, msg.appName, msg.address, testAppDetails(marks.inDetails))),
-        buttons('Approve', decoded !== null, msg.id),
+        view,
+        row.el,
         auto?.active ? stopAutoApproveButton(auto.label) : null,
       );
+      // D1049: inside the try, so a fault here shows the refusal below, never a blank window.
+      decideForm(row, screen, plain);
     } catch {
       approvable = false;
+      plain = false;
       forThis?.stop();
       // Who is asking stays named here too, unless building it is what failed.
       let head: HTMLElement | null = null;
@@ -903,7 +1015,9 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
       } catch {
         head = null;
       }
-      screen = d.h('section', { class: 'panel approve' }, head, d.h('div', { class: 'request' }, ...unreadable('The request could not be shown.', msg.appName)), buttons('Approve', false, msg.id));
+      row = buttons('request', false, msg.id);
+      screen = d.h('section', { class: 'panel approve' }, head, d.h('div', { class: 'request' }, ...unreadable('The request could not be shown.', msg.appName)), row.el);
+      refusalForm(row, screen);
     }
     current = { kind: 'request', msg, input, decodable: approvable };
     state = 'request';
@@ -937,21 +1051,22 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     // Built off the page first, as a request is: a failure shows the refusal, never the previous screen (review N1).
     let screen: HTMLElement;
     let valid = policy !== null;
+    let row: ReturnType<typeof buttons>;
+    let plain = false;
     try {
-      screen = d.h(
-        'section',
-        { class: 'panel consent' },
-        header(msg),
-        sharedWalletLine(d, msg.otherApps, msg.otherAppsUnknown),
-        consentTestAppNote(msg),
-        policy
-          ? renderPolicy(d, { policy, appName: msg.appName, parentOrigin: msg.parentOrigin, expiresAtMs: msg.expiresAtMs, nowMs: now() })
-          : consentRefusal(),
-        buttons('Allow', policy !== null, msg.id),
-      );
+      const view = policy ? renderPolicy(d, { policy, appName: msg.appName, parentOrigin: msg.parentOrigin, expiresAtMs: msg.expiresAtMs, nowMs: now(), ...(rejectFirst ? { markRed: true as const } : {}) }) : consentRefusal();
+      // D1049: plain only for a policy the window checked whose view says it has no red line.
+      plain = policy !== null && viewIsPlain(view);
+      row = buttons('consent', policy !== null, msg.id);
+      screen = d.h('section', { class: 'panel consent' }, header(msg), sharedWalletLine(d, msg.otherApps, msg.otherAppsUnknown), consentTestAppNote(msg), view, row.el);
+      // D1049: inside the try, so a fault here shows the refusal below, never a blank window.
+      decideForm(row, screen, plain);
     } catch {
       valid = false;
-      screen = d.h('section', { class: 'panel consent' }, consentRefusal(), buttons('Allow', false, msg.id));
+      plain = false;
+      row = buttons('consent', false, msg.id);
+      screen = d.h('section', { class: 'panel consent' }, consentRefusal(), row.el);
+      refusalForm(row, screen);
     }
     current = { kind: 'consent', msg, valid };
     state = 'consent';
@@ -1048,6 +1163,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     if (!c) return;
     current = null;
     primary = null;
+    raiseToRed = null;
     preview?.stop();
     preview = null;
     post(result(c, approved));

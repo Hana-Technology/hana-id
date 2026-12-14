@@ -4639,7 +4639,7 @@ class Afterword {
     // in force, while the channel has room for the change's outcome.
     const passkeyOffer =
       pk && pk.signIn.form === 'ordinary' && pk.signIn.record && pk.signIn.view.retirement?.inForce !== true && this.follow.hasRoom(PASSKEY_BANNER_NOTICES)
-        ? { credentialId: pk.credentialId, expiresAtMs: Math.floor(this.ctx.clock.now()) + PASSKEY_PROOF_TTL_MS }
+        ? { credentialId: pk.credentialId, expiresAtMs: Math.floor(this.ctx.clock.now()) + PASSKEY_PROOF_TTL_MS, signal: this.signal.signal }
         : null;
     return accountBanners(this.ctx, this.who, this.path, this.linked, offered, passkeyOffer);
   }
@@ -4684,19 +4684,18 @@ class Afterword {
       return;
     }
     let code: string | null = null;
+    // Whether the change may have landed though the API gave no refusal: done, a lost answer (no answer, a 5xx).
+    let mayHaveLanded = true;
     try {
       await relayLinkChange(ctx, action.kind, { jwt: proof, memberKey: action.memberKey, epoch: action.epoch, salt: Array.from(action.salt) });
     } catch (e) {
       code = e instanceof ApiError && /^[a-z_]{1,64}$/u.test(e.code) ? (e.code === 'contract_rejected' ? 'link_refused' : e.code) : 'api_unavailable';
+      mayHaveLanded = !(e instanceof ApiError) || e.status >= 500;
     }
-    let gone: boolean | null = null;
-    try {
-      const account = await readPasskeyAccount(views, scopeId, pk.signIn.sub);
-      gone = !account || !account.members.some((m) => m.key === action.memberKey);
-    } catch {
-      // Unchecked: one provider, a failed read, or the two disagreeing.
-    }
-    if (gone === true) {
+    // Read as `linkLanded` does (security review of PR 389): a provider a block behind must not turn a success into
+    // "We couldn't check": up to LINK_LANDED_READS reads, LINK_LANDED_GAP_MS apart, while it may have landed.
+    const gone = await memberGone(ctx, views, scopeId, pk.signIn.sub, action.memberKey, mayHaveLanded ? LINK_LANDED_READS : 1, this.signal.signal);
+    if (gone) {
       ctx.linkRemoved?.(action.provider);
       await follow.notice({ t: 'done', banners: [] });
       return;
@@ -4970,14 +4969,46 @@ export async function linkLanded(ctx: Pick<LoginContext, 'near' | 'timers'>, sco
 }
 
 /**
+ * D1059: whether both providers show `memberKey` gone from the passkey root's account (or no account), read up to
+ * `reads` times LINK_LANDED_GAP_MS apart. False when never shown gone on both (still there, one provider, a failed
+ * read, a disagreement): the caller says it can't tell, never "done".
+ */
+async function memberGone(ctx: Pick<LoginContext, 'timers'>, views: IndependentViews | null, scopeId: string, rootSub: string, memberKey: string, reads: number, signal: AbortSignal): Promise<boolean> {
+  for (let i = 0; i < reads && !signal.aborted; i++) {
+    if (i > 0) await sleep(ctx.timers, LINK_LANDED_GAP_MS);
+    if (signal.aborted) break;
+    try {
+      const account = await readPasskeyAccount(views, scopeId, rootSub);
+      if (!account || !account.members.some((m) => m.key === memberKey)) return true;
+    } catch {
+      // Unchecked this time: one provider, a failed read, or the two disagreeing.
+    }
+  }
+  return false;
+}
+
+/**
  * Step 11's link banners of the wallet at `path` (Afterword), from `get_account` on the vault's own RPC. With `offered`
  * each banner the user may act on gets its action (a fresh `link_change` nonce, its salt kept in `offered`); with null
  * (D990's `leave` notice) no banner carries an action and nothing is kept. Throws when the account can't be read.
  */
-async function accountBanners(ctx: LoginContext, who: Who, path: string, linked: MadeLink | null, offered: OfferedAction[] | null, passkey: { credentialId: string; expiresAtMs: number } | null = null): Promise<LinkBanner[]> {
+async function accountBanners(ctx: LoginContext, who: Who, path: string, linked: MadeLink | null, offered: OfferedAction[] | null, passkeyOffer: { credentialId: string; expiresAtMs: number; signal: AbortSignal } | null = null): Promise<LinkBanner[]> {
   const scopeId = ctx.config.scopeId;
   const [, provider, sub] = path.split('#') as [string, string, string];
-  const account = await ctx.near.account(scopeId, provider, sub);
+  // D1059 (security review of PR 389): a passkey's Cancel or Remove is offered only from the account both NEAR
+  // providers agree on, so one lying provider can neither hide a member nor relabel or redate one the owner then
+  // removes. One provider, a failed read or a disagreement: the banners from the vault's own RPC, with no action.
+  let passkey: { credentialId: string; expiresAtMs: number } | null = null;
+  let account: AccountView | null | undefined;
+  if (passkeyOffer && offered && who.ref.provider === PASSKEY_PROVIDER && provider === PASSKEY_PROVIDER && sub === who.ref.sub) {
+    try {
+      account = await readPasskeyAccount(ctx.near.independent(passkeyOffer.signal), scopeId, sub);
+      passkey = { credentialId: passkeyOffer.credentialId, expiresAtMs: passkeyOffer.expiresAtMs };
+    } catch {
+      account = undefined;
+    }
+  }
+  if (account === undefined) account = await ctx.near.account(scopeId, provider, sub);
   if (!account) return [];
   const now = ctx.clock.now();
   const rootIk = identityKey(scopeId, account.root.provider, account.root.sub);

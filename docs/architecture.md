@@ -3046,9 +3046,12 @@ sign-in method was added: …" has **Remove it**, proved by that passkey. It is 
 stolen backup ("the owner removes it"), so it comes before every other linking piece (D1059 answer 6).
 
 - **The offer (vault, `vault/login.ts` `Afterword`, `accountBanners`).** Only after a passkey sign-in whose answer
-  was ordinary and carries its record (never the sign-up's own run), while the account read shows the passkey as
-  the root and its removal not in force, and while two more notices fit the follow-up channel
-  (`PASSKEY_BANNER_NOTICES`, `FollowChannel.hasRoom`). Each banner's action gets a `PasskeyChangeProve`
+  was ordinary and carries its record (never the sign-up's own run), while the account, read on both NEAR providers
+  and the same on both (`readPasskeyAccount`), shows the passkey as the root and its removal not in force, and while
+  two more notices fit the follow-up channel
+  (`PASSKEY_BANNER_NOTICES`, `FollowChannel.hasRoom`). One provider, a failed read or a disagreement: the banners
+  from the vault's own RPC with no action (security review of PR 389), so one lying provider can neither hide a
+  member nor relabel or redate one the owner then removes. Each banner's action gets a `PasskeyChangeProve`
   (`@hana-id/core` `relay.ts`): the root and member identity keys, the account's epoch, a fresh salt, an end time
   (`PASSKEY_PROOF_TTL_MS`, 10 minutes on) and the passkey's credential id. A removal waiting still allows it (the
   contract's `unlink_identity` and `cancel_link` take the root's proof until it is in force).
@@ -3065,8 +3068,9 @@ stolen backup ("the owner removes it"), so it comes before every other linking p
   `checkRemovalAnswer` (D1037's: the same credential and `sub` as the sign-in, the env's passkey domain and the auth
   origin, the nonce's 32 bytes, the end time); no match sends nothing and stops with `passkey_mismatch` ("Wrong
   passkey.") or `token_invalid`. Then `POST /v1/link/cancel` or `/v1/link/unlink` with the proof as `jwt` (P5-b,
-  unchanged; the API and the contract judge it again), then both NEAR providers' `get_account`: only a member gone
-  on both is `done` ("Link cancelled", "The … was removed", the partner's `linkChanged` `removed`); the API's word
+  unchanged; the API and the contract judge it again), then both NEAR providers' `get_account`, read as `linkLanded`
+  does (up to `LINK_LANDED_READS` times, `LINK_LANDED_GAP_MS` apart, unless the API refused, so a provider a block
+  behind doesn't turn a success into "We couldn't check"): only a member gone on both is `done` ("Link cancelled", "The … was removed", the partner's `linkChanged` `removed`); the API's word
   alone, a provider down or a lost answer that did not land is `unchecked` ("We couldn't check …"). A contract
   refusal is `link_refused`; `sign_in_removed` (the passkey's removal came into force meanwhile) reads as nothing
   sent. An unlink signs out every session on the path, this one too (the contract's rule; the existing line says so).

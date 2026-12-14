@@ -25,7 +25,7 @@ import {
 } from '@hana-id/core';
 import { PASSKEY_ALG_ES256, ordinaryChallenge, passkeyAud, passkeyChallengeText, passkeyCred, passkeyKeyId, passkeySessionNonce, passkeySignedMessage, registeringChallenge } from '@hana-id/core/passkey';
 import type { HanaEnv } from '../../src/hana-env.ts';
-import { AFTERWORD_MS, FollowChannel, PASSKEY_BANNER_NOTICES } from '../../src/vault/login.ts';
+import { AFTERWORD_MS, FollowChannel, LINK_LANDED_READS, PASSKEY_BANNER_NOTICES } from '../../src/vault/login.ts';
 import { Browser, ENV, type Google, type LoginRun, RPC_FALLBACK, SCOPE, type Tab, google, persisted, popupHello, readyTab, tokenClaims } from './harness.ts';
 
 let g: Google;
@@ -243,6 +243,59 @@ describe('the offer', () => {
     expect(done.banners.every((x) => x.action === undefined)).toBe(true);
   });
 
+  // Security review of PR 389 (M1): the offer rests on both NEAR providers, never the vault's one RPC.
+  it('one provider lying once the wallet has loaded (the backup hidden, or relabelled and redated): banners from the vault’s RPC, no action', async () => {
+    const lies: [string, (v: Record<string, unknown>) => unknown][] = [
+      ['a member hidden', (v) => ({ ...v, members: (v.members as { provider: string }[]).filter((m) => m.provider !== 'google') })],
+      ['a member redated', (v) => ({ ...v, members: (v.members as Record<string, unknown>[]).map((m) => ({ ...m, effective_at_ms: 1 })) })],
+    ];
+    for (const [what, lie] of lies) {
+      const { done } = await signedIn({
+        prepare: (b, d) => {
+          b.backend.viewLies.set(RPC_FALLBACK, (method, args) => {
+            if (method !== 'get_account' || args.provider !== 'passkey' || b.backend.count('/v1/login') === 0) return undefined;
+            const v = b.backend.accountView('passkey', subOf(d));
+            return v ? lie(v) : undefined;
+          });
+        },
+      });
+      expect(done.banners.length, what).toBeGreaterThan(0);
+      expect(done.banners.every((x) => x.action === undefined), what).toBe(true);
+    }
+  });
+
+  it('a provider down once the wallet has loaded (one provider decides nothing): no action', async () => {
+    const { done } = await signedIn({
+      prepare: (b) => {
+        // Any read after the sign-in's contract call takes the second provider down, before the banners' read.
+        b.backend.rpcGate = (body, endpoint) => {
+          if (b.backend.count('/v1/login') > 0) b.backend.rpcDown.add(RPC_FALLBACK);
+          return endpoint === RPC_FALLBACK && b.backend.count('/v1/login') > 0 && (body.params as { method_name?: string }).method_name === 'get_account' ? Promise.reject(new TypeError('Failed to fetch')) : undefined;
+        };
+      },
+    });
+    expect(done.banners.every((x) => x.action === undefined)).toBe(true);
+  });
+
+  it('the offer is inert where the build has no passkey (the env’s switch off): the passkey’s answer opens nothing, no change is offered or sent', async () => {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    record(b, d);
+    const root = { provider: 'passkey', sub: subOf(d) };
+    b.backend.link(root, G, { active: false, effectiveAtMs: b.backend.serverNow() + DAY, auto: false });
+    const t = await readyTab(b, { googleJwk: g.jwk, env: { ...PK_ENV, passkey: undefined } as HanaEnv, sdk: SDK });
+    tabs.push(t);
+    const { run, pending } = await start(t);
+    expect(run.params).not.toHaveProperty('passkeyExpiresAtMs');
+    await relay(t, run, await sign(d, { aud: passkeyAud(SCOPE), expiresAtMs: b.timers.now + 60_000, nonce: new Uint8Array(32) }));
+    await settle();
+    await t.request('hana_cancelLogin');
+    expect((await pending).error).toBeDefined();
+    expect(b.backend.passkeyLogins).toEqual([]);
+    expect(changeCalls(b)).toEqual([]);
+    expect(JSON.stringify(t.portMessages)).not.toContain('link_change');
+  });
+
   it('only while the channel has room for the change’s outcome (its last word and one more)', () => {
     expect(PASSKEY_BANNER_NOTICES).toBe(2);
     const api = { writeRelay: async () => undefined } as never;
@@ -359,6 +412,47 @@ describe('what became of it: from the chain on both providers, never the API’s
     };
     await reply(x.t, x.run, 4, { passkey: await changeAnswer(x.d, proveOf(x.done, 'google'), 'cancel') });
     expect(await notice(x.t, x.run, 6)).toEqual({ t: 'stop', code: 'unchecked' });
+  });
+
+  // Security review of PR 389 (L1, L2).
+  it('the providers disagree after the change (one shows the member gone, the other still there, every read): can’t tell (`unchecked`)', async () => {
+    const x = await signedIn();
+    const before = x.b.backend.accountView('passkey', subOf(x.d));
+    x.b.backend.removalAnswer = () => {
+      x.b.backend.viewLies.set(RPC_FALLBACK, (method, args) => (method === 'get_account' && args.provider === 'passkey' ? before : undefined));
+      return { response: new Response(JSON.stringify({ result: null, nearTx: 'tx', requestId: 'rq' }), { status: 200, headers: { 'content-type': 'application/json' } }), landed: true };
+    };
+    await reply(x.t, x.run, 4, { passkey: await changeAnswer(x.d, proveOf(x.done, 'google'), 'cancel') });
+    expect(await notice(x.t, x.run, 6)).toEqual({ t: 'stop', code: 'unchecked' });
+    expect(membersOf(x.b, x.d)).toEqual(['email']);
+    // Read again, as linkLanded does, before saying it can't tell.
+    const reads = x.b.backend.rpcCalls.filter((c) => (c.params as { method_name?: string }).method_name === 'get_account' && c.endpoint === RPC_FALLBACK);
+    expect(reads.length).toBeGreaterThanOrEqual(LINK_LANDED_READS);
+    await settle();
+    expect(x.t.events.filter((e) => e.event === 'linkChanged' && (e.data as { status?: string }).status === 'removed')).toEqual([]);
+  });
+
+  it('a provider a block behind (the member still there on its first read, gone on the next): done, not “We couldn’t check”', async () => {
+    const x = await signedIn();
+    const before = x.b.backend.accountView('passkey', subOf(x.d));
+    let stale = 1;
+    x.b.backend.removalAnswer = () => {
+      x.b.backend.viewLies.set(RPC_FALLBACK, (method, args) => (method === 'get_account' && args.provider === 'passkey' && stale-- > 0 ? before : undefined));
+      return { response: new Response(JSON.stringify({ result: null, nearTx: 'tx', requestId: 'rq' }), { status: 200, headers: { 'content-type': 'application/json' } }), landed: true };
+    };
+    await reply(x.t, x.run, 4, { passkey: await changeAnswer(x.d, proveOf(x.done, 'google'), 'cancel') });
+    expect(await notice(x.t, x.run, 6)).toEqual({ t: 'done', banners: [] });
+  });
+
+  it('a refusal is not read again (nothing can have landed): one read, its code', async () => {
+    const x = await signedIn();
+    x.b.backend.removalAnswer = () => ({ response: new Response(JSON.stringify({ error: 'x', code: 'contract_rejected', requestId: 'rq' }), { status: 422, headers: { 'content-type': 'application/json' } }) });
+    const readsBefore = () => x.b.backend.rpcCalls.filter((c) => (c.params as { method_name?: string }).method_name === 'get_account' && c.endpoint === RPC_FALLBACK).length;
+    const n0 = readsBefore();
+    await reply(x.t, x.run, 4, { passkey: await changeAnswer(x.d, proveOf(x.done, 'google'), 'cancel') });
+    expect(await notice(x.t, x.run, 6)).toEqual({ t: 'stop', code: 'link_refused' });
+    // The answer's own check reads the settings, not the account: one account read on each provider.
+    expect(readsBefore() - n0).toBe(1);
   });
 
   it('a lost answer (a 5xx) whose change landed: done, as both providers show it', async () => {

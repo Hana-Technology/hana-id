@@ -49,11 +49,12 @@
 - **Piece 1 as built** (`architecture.md` and `security.md` "A passkey wallet's owner cancels or removes a
   sign-in from the banner"): after a sign-in with the wallet's own passkey (an ordinary answer with its record),
   the vault offers each banner's Cancel (a waiting member) or Remove (an active one) with a passkey proof
-  (`PasskeyChangeProve`: root, member, epoch, salt, an end time 10 minutes on, the credential id), only while the
-  passkey's removal is not in force and two more notices fit the channel. The window prompts that passkey over the
+  (`PasskeyChangeProve`: root, member, epoch, salt, an end time 10 minutes on, the credential id), only from the
+  account both NEAR providers agree on, while the passkey's removal is not in force and two more notices fit the
+  channel. The window prompts that passkey over the
   `link_change` nonce of the action its button names; the vault checks the answer (`checkRemovalAnswer`, the
   sign-in's own record), relays `/v1/link/cancel` or `/unlink` (P5-b, unchanged) and believes only both NEAR
-  providers. Three chosen lines reused, none new: "Confirm with your passkey first." (D1039), "Use your passkey."
+  providers, read again as `linkLanded` does. Three chosen lines reused, none new: "Confirm with your passkey first." (D1039), "Use your passkey."
   (W2), "Wrong passkey." (D1041). Also, since the window now offers it, Passport Home gives a passkey viewer the
   same "sign in to the app … Cancel this link / Remove it" lines as any wallet (D1039's "no pointer for a passkey"
   superseded); a stop with `sign_in_removed` reads as nothing sent ("busy").

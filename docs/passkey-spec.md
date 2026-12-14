@@ -3298,7 +3298,9 @@ changes. What it settles:*
 a sign-in from the banner"): "The wallet's own sign-in keeps its banners … a passkey root sees 'a sign-in method was
 added' with Cancel or Remove" (Linking and recovery) is now true: the actions are proved by the passkey over the
 `link_change` nonce of the button's action, checked by the vault with D1037's `checkRemovalAnswer`, then by the API
-(P5-b) and the contract; Remove's confirm says "Confirm with your passkey first."; Passport Home's passkey viewer gets
+(P5-b) and the contract, offered only from the account both NEAR providers agree on; three chosen lines reused, none
+new: "Confirm with your passkey first." (Remove's confirm, D1039), "Use your passkey." (W2) and "Wrong passkey."
+(D1041); Passport Home's passkey viewer gets
 the "sign in to the app … and choose" lines. No contract or API change; no path or derivation input changes. Still to
 build, in order: the waiting email backup's Cancel ("A passkey is being linked to this email"), no automatic link
 (issuer and API), `hana.linkAccount()` on a passkey wallet, the manifest rule (passkey needs an email issuer) and the

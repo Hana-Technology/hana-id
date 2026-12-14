@@ -58,7 +58,7 @@ interface Setup {
 const slots = new Map<string, RelayCiphertext>();
 
 /** /login/email in follow-up mode from slot 2 (as the passkey step hands it over), in an env whose build has passkeys. */
-function setup(credentials: PasskeyCredentials | null): Setup {
+function setup(credentials: PasskeyCredentials | null, env: HanaEnv = PK_ENV): Setup {
   slots.clear();
   const sessionPublicKey = crypto.getRandomValues(new Uint8Array(32));
   const salt = crypto.getRandomValues(new Uint8Array(32));
@@ -113,7 +113,7 @@ function setup(credentials: PasskeyCredentials | null): Setup {
   };
   const page = startEmailPage({
     win,
-    env: PK_ENV,
+    env,
     issuer: { start: vi.fn(), startLink: vi.fn(), resend: vi.fn(), verify: vi.fn() } as unknown as EmailApi,
     api: api as never,
     tickets: window.localStorage,
@@ -369,6 +369,19 @@ describe('a passkey that can’t be asked here: nothing sent, the vault told not
       expect(document.getElementById('link-change-what')?.textContent).toBe(`${CHANGE_TEXT.stillWaiting} ${CHANGE_TEXT.busy}`);
       expect(await s.answerIn(3)).toEqual({ choice: 'keep' });
     }
+  });
+
+  it('inert where the build has no passkey (the env’s switch off): a passkey action asks the device nothing, sends no answer, tells the vault not to wait', async () => {
+    const d = await device();
+    const s = setup(d.device, { ...PK_ENV, passkey: undefined } as HanaEnv);
+    await s.vaultSays(2, doneWith(d.credentialId));
+    await vi.waitFor(() => expect(s.page.stage).toBe('banners'));
+    click('banner-unlink-1');
+    click('banner-remove-confirm');
+    await vi.waitFor(() => expect(s.page.stage).toBe('link_changed'));
+    expect(s.page.notice).toBe('passkey_unavailable');
+    expect(d.device.of('get')).toHaveLength(0);
+    expect(await s.answerIn(3)).toEqual({ choice: 'keep' });
   });
 
   it('the challenge is the one the window builds itself (linkChangeChallenge), for the button’s action only', () => {

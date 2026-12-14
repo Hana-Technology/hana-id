@@ -52,6 +52,8 @@ export function hanaEnv(m: Manifest): HanaEnv | null {
     ...(m.passkey ? { passkey: { rpId: m.passkey.rpId } } : {}),
     // D1049: "Reject" first on red approval windows, only with the manifest's switch on. Absent or false: off.
     ...(m.approvalWindow?.rejectMainOnRed === true ? { rejectMainOnRed: true as const } : {}),
+    // D1054: the shorter automatic-approvals window ("More details"), only with the manifest's switch on. Absent or false: off.
+    ...(m.approvalWindow?.simplerConsent === true ? { simplerConsent: true as const } : {}),
     // Journear's reviewed NEAR contracts (D885): only those core records as deployed and locked on this env.
     ...nearReviewedOf(m),
   };

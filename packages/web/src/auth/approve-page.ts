@@ -408,6 +408,11 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
    */
   const rejectFirst = env.rejectMainOnRed === true;
   /**
+   * D1054: the build's switch for the shorter automatic-approvals window (`HanaEnv.simplerConsent`, a constant of this
+   * build). Off: the window is exactly as before.
+   */
+  const simplerConsent = env.simplerConsent === true;
+  /**
    * D1049: turns the decision row on show to its red form, for good (a request whose test run brings a red line);
    * null when the switch is off or nothing is on show.
    */
@@ -1054,7 +1059,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     let row: ReturnType<typeof buttons>;
     let plain = false;
     try {
-      const view = policy ? renderPolicy(d, { policy, appName: msg.appName, parentOrigin: msg.parentOrigin, expiresAtMs: msg.expiresAtMs, nowMs: now(), ...(rejectFirst ? { markRed: true as const } : {}) }) : consentRefusal();
+      const view = policy ? renderPolicy(d, { policy, appName: msg.appName, parentOrigin: msg.parentOrigin, expiresAtMs: msg.expiresAtMs, nowMs: now(), ...(rejectFirst ? { markRed: true as const } : {}), ...(simplerConsent ? { simple: true as const } : {}) }) : consentRefusal();
       // D1049: plain only for a policy the window checked whose view says it has no red line.
       plain = policy !== null && viewIsPlain(view);
       row = buttons('consent', policy !== null, msg.id);

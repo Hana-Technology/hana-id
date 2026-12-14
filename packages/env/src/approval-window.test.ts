@@ -32,3 +32,29 @@ describe('approvalWindow.rejectMainOnRed (D1049)', () => {
     }
   });
 });
+
+// D1054 (simpler approvals, piece 5): `approvalWindow.simplerConsent`, the manifest switch for the shorter
+// automatic-approvals window ("More details"): optional, independent of `rejectMainOnRed`, off in every env at merge.
+describe('approvalWindow.simplerConsent (D1054)', () => {
+  it('is optional; each switch alone or both, true or false; `{}`, unknown keys and non-booleans refused', () => {
+    for (const simplerConsent of [true, false]) {
+      expect(messages({ ...sandbox(), approvalWindow: { simplerConsent } })).toEqual([]);
+      expect(manifestSchema.parse({ ...sandbox(), approvalWindow: { simplerConsent } }).approvalWindow).toEqual({ simplerConsent });
+      for (const rejectMainOnRed of [true, false]) {
+        expect(manifestSchema.parse({ ...sandbox(), approvalWindow: { rejectMainOnRed, simplerConsent } }).approvalWindow).toEqual({ rejectMainOnRed, simplerConsent });
+      }
+    }
+    expect(messages({ ...sandbox(), approvalWindow: {} })).toContain('approvalWindow names at least one switch (rejectMainOnRed, simplerConsent)');
+    for (const bad of [{ simplerConsent: 'yes' }, { simplerConsent: 1 }, { simplerConsent: null }, { simplerConsent: true, extra: 1 }, { simpleConsent: true }, { rejectMainOnRed: true, simplerConsent: 'on' }]) {
+      expect(messages({ ...sandbox(), approvalWindow: bad }).length, JSON.stringify(bad)).toBeGreaterThan(0);
+    }
+  });
+
+  it('no checked-in manifest turns it on (sandbox-dev included: on only after the Tech Lead has seen the screenshots)', () => {
+    const dir = new URL('../../../envs/', import.meta.url);
+    for (const f of readdirSync(dir).filter((x) => x.endsWith('.json'))) {
+      const m = JSON.parse(readFileSync(new URL(f, dir), 'utf8')) as { approvalWindow?: { simplerConsent?: unknown } };
+      expect(m.approvalWindow?.simplerConsent, f).not.toBe(true);
+    }
+  });
+});

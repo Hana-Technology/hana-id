@@ -1633,9 +1633,10 @@ export const WHY_LABEL = 'Why Journear can’t check it';
  * The technical details: a native `<details>` the user opens and closes (keyboard and screen readers get its
  * expanded state from the browser). Always folded at first, for every request, raw signing included (the Tech Lead's
  * decision, D810): the risks are stated in plain words above it. Nothing a partner controls changes that, and the user
- * can always open it. Opening or closing it never touches the Approve guard: it is ordinary content.
+ * can always open it. Opening or closing it never touches the Approve guard: it is ordinary content. The shorter
+ * automatic-approvals window (D1054) uses this same fold.
  */
-function detailsSection(d: Dom, body: readonly Child[]): HTMLElement {
+export function detailsSection(d: Dom, body: readonly Child[]): HTMLElement {
   const label = d.h('span', { class: 'details-label' }, DETAILS_LABELS.show);
   const el = d.h('details', { class: 'request-details' }, d.h('summary', { class: 'details-toggle' }, label), d.h('div', { class: 'details-body' }, ...body));
   el.addEventListener('toggle', () => {

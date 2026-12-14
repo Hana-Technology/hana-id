@@ -62,6 +62,13 @@ export function retiredWording(el: Element): string[] {
     if (!/counts on every network/u.test(el.querySelector('details p.no-network-detail')?.textContent ?? '')) out.push('a message’s fold doesn’t say its signature counts on every network');
   }
   if (/\bThis uses \S+ \(/u.test(words)) out.push(`retired wording “This uses … (method)” in: ${words}`);
+  // D1054 (piece 5): the shorter automatic-approvals window says none of its old lead sentence, amber line or note
+  // above the fold (they are in the fold, or gone); the window with the switch off keeps them, as before.
+  if (el.matches('div.consent-simple') || el.querySelector('div.consent-simple')) {
+    for (const old of [/wants \S+ to approve some requests without asking you each time/u, /will approve requests that match the rules below/u, /Approvals made under these rules go to/u, /Stopping doesn’t cancel the ones it already has/u]) {
+      if (old.test(words)) out.push(`retired wording ${old} above the fold of the shorter automatic-approvals window: ${words}`);
+    }
+  }
   const said = above.flatMap((c) => [...(c.matches('h2.summary-headline, p.summary-line') ? [c] : []), ...c.querySelectorAll('h2.summary-headline, p.summary-line')]).map((n) => n.textContent ?? '');
   for (const t of said) {
     // "Use the program … (deposit)" stays for a program on Journear's list (its function's name can be trusted there).

@@ -1271,3 +1271,20 @@ header.app.app-head.with-badge > p.queue-pill {
 .move .amt.arrive .amt-main {
   color: var(--jp-fg);
 }
+
+/* ---- D1054 (simpler approvals, piece 5): the shorter automatic-approvals window ("More details" fold) ----
+   Only with the build's switch on (render-consent.ts `simple`): every rule names `div.consent-simple`, so the window
+   with the switch off is drawn exactly as before. The main view's values are in the text face (a date, "at most 50",
+   an amount with its unit); addresses stay `code.mono`. The fold is the request windows' own (`.request-details`). */
+div.consent-simple dl.jp-kv.simple-facts dd,
+div.consent-simple dl.jp-kv.simple-facts dd strong.words {
+  font-family: var(--jp-font-body);
+}
+
+div.consent-simple :is(p.actions-line, p.signatures-line) {
+  font-size: var(--jp-text-sm);
+}
+
+div.consent-simple .request-details > .details-body > h3 {
+  margin-top: var(--jp-space-2);
+}

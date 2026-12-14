@@ -189,7 +189,9 @@ layout v6: `docs/operations.md` "Longer sessions (up to 7 days): the switch and 
 
 `passkey` (optional, testnet only; passkey-spec.md piece 6, P5-a): `{ "rpId": "<host>" }`, the env's passkey domain,
 which must be exactly the host of `authOrigin` (never a parent name; a manifest without `authOrigin` is refused), and
-only beside `rpcFallback` (piece 6-1: the vault reads every passkey fact from two NEAR providers). With
+only beside `rpcFallback` (piece 6-1: the vault reads every passkey fact from two NEAR providers) and `emailIssuer`
+(D1062: a backup of a passkey wallet is refused when there is nowhere to show its notice, and the email issuer is
+that channel; without it, a person who lost the passkey would find their backup opens nothing). With
 it the API gets the var `PASSKEYS = "on"` (`POST /v1/login` takes a passkey proof; `GET /v1/app` lists `passkey` for
 an app whose `login_methods` has it and whose scope's `passkey:<scope_id>` client is in force) and the pages' build
 gets `HanaEnv.passkey` (the vault's passkey sign-in, for pages on SDK 0.8.0 or later; the sign-in window draws no

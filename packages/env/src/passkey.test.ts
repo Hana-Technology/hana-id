@@ -1,9 +1,10 @@
 // passkey-spec.md piece 6, P5-a: the manifest's `passkey` block, the switch that writes the API's `PASSKEYS = "on"` and
 // the pages' `HanaEnv.passkey`: optional, off when absent, its passkey domain exactly the auth origin's host, refused
-// on any network but testnet; no checked-in manifest turns it on (sandbox-dev's keeps it off).
+// on any network but testnet, never without an email issuer (D1062); no checked-in manifest turns it on (sandbox-dev's
+// keeps it off).
 import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { manifestPath, manifestSchema, passkeyProblems } from './index.ts';
+import { manifestPath, manifestSchema, passkeyEmailIssuerProblem, passkeyProblems } from './index.ts';
 
 const sandbox = (): Record<string, unknown> => JSON.parse(readFileSync(manifestPath('sandbox-dev'), 'utf8')) as Record<string, unknown>;
 const messages = (m: unknown): string[] => {
@@ -54,6 +55,31 @@ describe('passkey (P5-a)', () => {
     expect(messages({ ...one, passkey: { rpId: authHost() } })).toContain('passkey needs rpcFallback: the vault checks each passkey on two NEAR providers and refuses it with one');
     expect(messages({ ...sandbox(), passkey: { rpId: authHost() } })).toEqual([]);
     expect(passkeyProblems({ network: 'testnet', authOrigin: 'https://auth.example', passkey: { rpId: 'auth.example' } })).toEqual(['passkey needs rpcFallback: the vault checks each passkey on two NEAR providers and refuses it with one']);
+  });
+
+  it('needs emailIssuer (D1062): a backup of a passkey wallet needs the issuer as the channel for its notice', () => {
+    const NEEDS = 'passkey needs emailIssuer: a backup of a passkey wallet is refused without a channel for its notice, and the email issuer is that channel (D1062)';
+    // sandbox-dev has an email issuer: the block is taken.
+    expect(sandbox().emailIssuer).toBeDefined();
+    expect(messages({ ...sandbox(), passkey: { rpId: authHost() } })).toEqual([]);
+    // Without one: refused, with exactly this message.
+    const noIssuer = sandbox();
+    delete noIssuer.emailIssuer;
+    expect(messages(noIssuer)).toEqual([]);
+    expect(messages({ ...noIssuer, passkey: { rpId: authHost() } })).toEqual([NEEDS]);
+    expect(manifestSchema.safeParse({ ...noIssuer, passkey: { rpId: authHost() } }).error?.issues.map((i) => i.path)).toEqual([['passkey']]);
+    // The rule alone.
+    expect(passkeyEmailIssuerProblem({})).toBeNull();
+    expect(passkeyEmailIssuerProblem({ emailIssuer: {} })).toBeNull();
+    expect(passkeyEmailIssuerProblem({ passkey: { rpId: 'auth.example' }, emailIssuer: {} })).toBeNull();
+    expect(passkeyEmailIssuerProblem({ passkey: { rpId: 'auth.example' } })).toBe(NEEDS);
+  });
+
+  it('every checked-in manifest still validates', () => {
+    const dir = new URL('../../../envs/', import.meta.url);
+    const files = readdirSync(dir).filter((x) => x.endsWith('.json'));
+    expect(files.length).toBeGreaterThan(0);
+    for (const f of files) expect(messages(JSON.parse(readFileSync(new URL(f, dir), 'utf8'))), f).toEqual([]);
   });
 
   it('no checked-in manifest turns it on', () => {

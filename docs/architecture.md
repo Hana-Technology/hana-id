@@ -2698,7 +2698,8 @@ any user or partner:** every switch below is off, and with any one off every ans
   enough: in a shared scope it may be there for another app. Removing a passkey (`retire.ts`) is not gated on it, as
   removing email is not. With `PASSKEYS` off nothing is read and the answer is today's.
 - **The manifest's switch** (`passkey: { rpId }`, testnet only, `rpId` exactly `host(authOrigin)`, and `rpcFallback`
-  required beside it since piece 6-1: the vault refuses every passkey with one NEAR provider): `gen-wrangler` writes
+  required beside it since piece 6-1: the vault refuses every passkey with one NEAR provider; `emailIssuer` too since
+  D1062: a backup's notice needs the issuer, and without it the backup is refused): `gen-wrangler` writes
   `PASSKEYS = "on"` and `gen-envs` puts `HanaEnv.passkey = { rpId }` in the pages' build, which the vault's passkey
   sign-in reads (below). No manifest has it.
 

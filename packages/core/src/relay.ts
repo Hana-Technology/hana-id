@@ -330,8 +330,9 @@ export interface PasskeyChangeProve {
  * - `done`: the vault's last word: close, or show these banners first.
  * - `stop`: the login ended with `code` (`link_pending`: this method's link activates at `effectiveAtMs`).
  * - `link_waiting`: the login ended `link_pending` because this email sign-in is itself a pending member of an
- *   account whose root signs in with `provider`; the popup says so, with when the link starts working, and offers to
- *   cancel it with `prove` (an email code over the `link_change` nonce for this member) or to keep it.
+ *   account whose root signs in with `provider` (`google`, `email`, or `passkey`); the popup
+ *   says so, with when the link starts working, and offers to cancel it with `prove` (an email code over the
+ *   `link_change` nonce for this member) or to keep it.
  * - `link_cancel`: what became of that cancel (`code`, for support, when it wasn't made or can't be told).
  * - `member_link`: before the sign-in goes on, this sign-in (`method`) is an active member of an account whose root
  *   signs in with `rootProvider`, since `sinceMs`, made as `how` says; the popup asks "That was me" or "I didn't do
@@ -522,14 +523,16 @@ const isProvider = (v: unknown): v is string => v === 'google' || v === 'email';
  * account. The window builds the challenge itself: the nonce from the commitment (`linkAccountNonce` over
  * the auth-params' signer and scope, the root's and the new identity's keys, the epoch and the salt), the audience
  * `passkey:<scope>`, and the end time `expiresAtMs`; `credentialId` (base64url) is the passkey that signed in, for the
- * device's sheet only (`allowCredentials`). Only ever in a `prove` notice whose provider is `passkey`.
+ * device's sheet only (`allowCredentials`). Without it (the session was opened another way, so the vault doesn't
+ * know the passkey's id) the sheet lists every passkey of the site, and the vault's check decides: only this wallet's
+ * passkey proves it. Only ever in a `prove` notice whose provider is `passkey`.
  */
 export interface PasskeyProve {
   method: 'passkey';
   purpose: 'link_account';
   commitment: { rootIk: string; newIk: string; epoch: number; salt: number[] };
   expiresAtMs: number;
-  credentialId: string;
+  credentialId?: string;
 }
 
 /**
@@ -553,7 +556,8 @@ const isSaltArray = (v: unknown): v is number[] => Array.isArray(v) && v.length 
 export function isPasskeyProve(v: unknown): v is PasskeyProve {
   if (!isObj(v)) return false;
   const keys = Object.keys(v);
-  if (keys.length !== 5 || v.method !== 'passkey' || v.purpose !== 'link_account') return false;
+  // `credentialId` may be left out (then exactly four fields), never sent as anything but an id.
+  if (keys.length !== (Object.hasOwn(v, 'credentialId') ? 5 : 4) || v.method !== 'passkey' || v.purpose !== 'link_account') return false;
   const c = v.commitment;
   return (
     isObj(c) &&
@@ -564,8 +568,7 @@ export function isPasskeyProve(v: unknown): v is PasskeyProve {
     isMsValue(c.epoch) &&
     isSaltArray(c.salt) &&
     isMsValue(v.expiresAtMs) &&
-    typeof v.credentialId === 'string' &&
-    /^[A-Za-z0-9_-]{1,1366}$/u.test(v.credentialId)
+    (!Object.hasOwn(v, 'credentialId') || (typeof v.credentialId === 'string' && /^[A-Za-z0-9_-]{1,1366}$/u.test(v.credentialId)))
   );
 }
 
@@ -650,7 +653,8 @@ export function isFollowNotice(v: unknown): v is FollowNotice {
     case 'stop':
       return only('t', 'code', 'effectiveAtMs', 'banners') && typeof v.code === 'string' && /^[a-z_]{1,64}$/u.test(v.code) && (v.effectiveAtMs === undefined || isMsValue(v.effectiveAtMs)) && (v.banners === undefined || isBanners(v.banners));
     case 'link_waiting':
-      return keys.length === 4 && only('t', 'provider', 'effectiveAtMs', 'prove') && isProvider(v.provider) && isMsValue(v.effectiveAtMs) && isFollowProve(v.prove);
+      // Passkey linking piece 2 (D1063): the account's root may be a passkey; the proof is still this email's code.
+      return keys.length === 4 && only('t', 'provider', 'effectiveAtMs', 'prove') && (isProvider(v.provider) || v.provider === 'passkey') && isMsValue(v.effectiveAtMs) && isFollowProve(v.prove);
     case 'link_cancel':
       return only('t', 'outcome', 'code') && typeof v.outcome === 'string' && LINK_CANCEL_OUTCOMES.includes(v.outcome) && (v.code === undefined || (typeof v.code === 'string' && /^[a-z_]{1,64}$/u.test(v.code)));
     case 'member_link':

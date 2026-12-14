@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthApi } from '../../src/auth/api.ts';
 import { type CallbackOutcome, runCallbackPage } from '../../src/auth/callback-page.ts';
 import type { EmailApi } from '../../src/auth/email-api.ts';
-import { GOOGLE_CANCELLED_TEXT, startEmailPage } from '../../src/auth/email-page.ts';
+import { GOOGLE_CANCELLED_TEXT, GOOGLE_WALLET_TEXT, PASSKEY_GOOGLE_WALLET_TEXT, startEmailPage } from '../../src/auth/email-page.ts';
 import { EMAIL_ENTRY_PREFIX, EMAIL_STEP_LIMIT_MS, storeEmailContext } from '../../src/auth/email-storage.ts';
 import { type AccessTokenSub, GOOGLE_AUTH_URL, GOOGLE_CANCELLED_RELAY_ERROR } from '../../src/auth/google.ts';
 import { EMAIL_PATH } from '../../src/auth/login-page.ts';
@@ -139,7 +139,7 @@ function callback(hash: string, a = api(), ti = tokenInfo()): { win: FakeWindow;
 }
 
 /** /login/email for the login's slot, as the callback navigates to it. */
-function emailPage(l: Login, a = api(), issuer: Partial<Record<keyof EmailApi, unknown>> = {}, now: () => number = () => NOW) {
+function emailPage(l: Login, a = api(), issuer: Partial<Record<keyof EmailApi, unknown>> = {}, now: () => number = () => NOW, env: HanaEnv = EMAIL_ENV) {
   const win = new FakeWindow(EMAIL_PATH, '', `#${l.relayId}`);
   const iss = {
     start: vi.fn(async () => ({ challengeId: CID, expiresAtMs: NOW + 600_000, resendAfterMs: NOW + 30_000 })),
@@ -148,7 +148,7 @@ function emailPage(l: Login, a = api(), issuer: Partial<Record<keyof EmailApi, u
     verify: vi.fn(async () => ({ kind: 'token', idToken: EMAIL_TOKEN, deviceTicket: null })),
     ...issuer,
   };
-  const page = startEmailPage({ win, env: EMAIL_ENV, issuer: iss as unknown as EmailApi, api: a, tickets: null, now, setTimeout: (fn, ms) => setTimeout(fn, Math.min(ms, 5)), clearTimeout: () => {} });
+  const page = startEmailPage({ win, env, issuer: iss as unknown as EmailApi, api: a, tickets: null, now, setTimeout: (fn, ms) => setTimeout(fn, Math.min(ms, 5)), clearTimeout: () => {} });
   return { win, page, a, iss };
 }
 
@@ -182,6 +182,16 @@ describe('/login/callback: a cancel on token_first’s Google screen goes back, 
     // The choice made before the cancel isn't kept: the user picks again on case B's screen.
     expect(parked.b).toBeUndefined();
     expect(entryOf(attempt)).toBeNull();
+  });
+
+  it('D1061: from case B into a passkey wallet: parked with its mark (`pr`), so the same sentence is drawn again', async () => {
+    const l = login();
+    const attempt = relayIdFor(crypto.getRandomValues(new Uint8Array(32)));
+    l.entry(attempt, { slot: l.relayId, back: 'case_b', passkeyRoot: true });
+    const c = callback(`#error=access_denied&state=${attempt}`);
+    expect(await c.out).toBe('cancelled');
+    expect(entryOf(l.relayId)).toMatchObject({ x: 1, bk: 'b', pr: 1 });
+    expect(entryOf(l.relayId).ob).toBeUndefined();
   });
 
   it('D273’s interactive retry cancelled: parked with the account’s hint (slot 1 already holds its access token)', async () => {
@@ -453,6 +463,25 @@ describe('/login/email after a cancel: the screen the Google step came from (D34
       expect(e, button).toMatchObject({ s: l.relayId, bk: 'b', ob: LINK, tf: 1 });
       expect(e.b === undefined, button).toBe(button === 'email-google');
     }
+  });
+
+  it('D1061: case B into a passkey wallet, back after a cancel: its own sentence again (a build with passkeys), and Google again keeps the mark', async () => {
+    const l = login();
+    parked(l, { back: 'case_b', passkeyRoot: true });
+    const p = emailPage(l, api(), {}, () => NOW, { ...EMAIL_ENV, passkey: { rpId: 'auth.hana-auth.test' } });
+    await vi.waitFor(() => expect(p.page.stage).toBe('google_wallet'));
+    expect(pageText()).toContain(PASSKEY_GOOGLE_WALLET_TEXT);
+    expect(document.getElementById('email-link-google')).toBeNull();
+    click('email-google');
+    expect(entryOf(query(p.win.location.assigned[0]!).state!)).toMatchObject({ s: l.relayId, bk: 'b', pr: 1 });
+    // A build without passkeys draws today's sentence from the same entry.
+    resetDom();
+    const l2 = login();
+    parked(l2, { back: 'case_b', passkeyRoot: true });
+    const old = emailPage(l2);
+    await vi.waitFor(() => expect(old.page.stage).toBe('google_wallet'));
+    expect(pageText()).toContain(GOOGLE_WALLET_TEXT);
+    expect(pageText()).not.toContain(PASSKEY_GOOGLE_WALLET_TEXT);
   });
 
   it('case B’s Cancel there ends the login (email_cancelled, the vault: login_cancelled); without an offer only Continue with Google', async () => {

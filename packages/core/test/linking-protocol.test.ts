@@ -48,6 +48,14 @@ describe('auth-params (batch 8b)', () => {
     expect(parseWindowMessage(params({ followKey, task, methods: ['google', 'email'], method: 'google' }), ['hana:auth-params'])).toBeNull();
   });
 
+  it('a passkey wallet’s link task carries `backup: true` (the window opens on “Add a backup”), and nothing else there', () => {
+    const followKey = new Uint8Array(32).fill(5);
+    const task = { kind: 'link', provider: 'google', prove: { method: 'google', nonce: 'N'.repeat(43), loginHint: null } };
+    expect(parseWindowMessage(params({ followKey, task: { ...task, backup: true } }), ['hana:auth-params'])).not.toBeNull();
+    for (const backup of [false, 1, 'yes', {}, null]) expect(parseWindowMessage(params({ followKey, task: { ...task, backup } }), ['hana:auth-params'])).toBeNull();
+    expect(parseWindowMessage(params({ followKey, task: { ...task, backup: true, extra: 1 } }), ['hana:auth-params'])).toBeNull();
+  });
+
   it('token_first’s record-only login (D270): `emailRecord: true` with the follow-up key, never with methods or a task', () => {
     const followKey = new Uint8Array(32).fill(5);
     const task = { kind: 'link', provider: 'google', prove: { method: 'google', nonce: 'N'.repeat(43), loginHint: null } };

@@ -346,7 +346,10 @@ Browser steps: `packages/web/src/auth/login-page.ts`, `email-page.ts`, `email-ap
    inline wrong and expired codes, one generic "Too many attempts. Try again later." for every limit. Case B
    (`googleWallet: true`, no token: a Google identity that reported this address has the wallet) offers "Link and
    continue" when `verify` also answered a `linkTicket` and the address's `sub` (batch 8b), else "Continue with
-   Google"; both go to Google on the same slot, "Link and continue" with `caseB {linkTicket, emailSub}` stored in the
+   Google"; when `verify` says `root: 'passkey'` (that Google identity is a backup of a wallet made with a passkey,
+   which takes no automatic link and so gets no ticket, D1061) a build with passkeys says "This email’s Google
+   account opens a wallet here. Continue with Google." instead of the Google wallet's sentence (kept through a cancel
+   on Google's screen, the entry's `pr`); both go to Google on the same slot, "Link and continue" with `caseB {linkTicket, emailSub}` stored in the
    relay key entry for the callback. Cancel relays `{error: "email_…"}`, which the vault maps (D245); a step that
    can't go on relays `email_unavailable`, and the page stops at the vault's deadline. `/login` and case B post
    `hana:auth-progress` `google` when the user goes to Google. A staff unlock this browser's `/email/unlock` page
@@ -550,7 +553,11 @@ message.
    - `case_a` with `challenge` (not hosted): notice `link_code {challengeId, expiresAtMs, to: "a…@domain"}`; the popup
      shows "Link and continue" (`resend` sends google-match's prepared code, `verify` answers the `auto_link` token,
      relayed `as: 'link'`) or "Sign in with email" (an email login of that address, `as: 'session'`; Google's token is
-     dropped unused). `case_a` that can't link: notice `use_email` (only "Sign in with email").
+     dropped unused). `case_a` that can't link: notice `use_email` (only "Sign in with email"). That includes a
+     target account whose root is a passkey (D1061): the issuer answers `linkable: false` and mints nothing, so a
+     Google account whose address is a passkey wallet's email backup signs in with that email instead (the member's
+     notice, then the passkey's wallet). An older issuer's token for such a join is still refused by `judgeLink`
+     (`login_method_unavailable`, `root_unsupported`).
    - `case_b` with `emailToken`: only when the first slot carried `caseB` and the token's `sub` is `caseB.emailSub`
      (D139); mode as the issuer said (immediate when Google hosts the mailbox, else after `change_delay_ms`).
    - anything else (`none`, `linked`, `pending`, `unlinked`, `both_wallets`, `case_b` without a token): a plain login.
@@ -629,7 +636,14 @@ message.
    same root and epoch), relays `POST /v1/link/cancel` (`cancel_link` by the pending identity itself), and tells the
    popup `link_cancel {outcome}`: `cancelled`, `already_cancelled`, `now_active` (the waiting period ended),
    `not_cancelled` or `unknown` (with a code), each from a read after the attempt. "Keep the link" answers nothing;
-   the wait ends at `AFTERWORD_MS`.
+   the wait ends at `AFTERWORD_MS`. The root may be a Google or email identity, or (D1063, passkey linking piece 2) a
+   passkey, only where `passkeyWalletsOpen` holds (the build's passkey switch and SDK 0.8.0 or later; elsewhere the
+   plain `stop {link_pending}`, as before): the commitment's root is then the passkey's identity key, and the notice
+   says `provider: 'passkey'`, so the window's heading is "A passkey is being linked to this email" (D1059 answer 7),
+   "a passkey" in the body and "that passkey" in the results and in D865's removal after `now_active`. For a
+   passkey root, `cancelled` and `already_cancelled` are said only once both NEAR providers show the email gone from
+   the passkey's account (`memberGone`, read up to `LINK_LANDED_READS` times while the cancel may have landed; security
+   review of PR 394): the API's word, one provider's, a disagreement or a failed read is `unknown` (`unchecked`).
    An active member's own sign-in (D865; no link made by this login, the follow-up channel open): after step 5 and
    before the chain step, the vault takes the `get_identity` view the login's path came from (already confirmed on both
    providers, `effective_at_ms` included; no second read, D962: a view that isn't an active member of the path's owner with `effective_at_ms`
@@ -673,6 +687,28 @@ message.
    over `link_new`: a Google nonce, or a `link_new` commitment for the email step), checks the new identity has no
    wallet and no account, asks (`prove`) for the account root's proof over `link_account`, and relays
    `POST /v1/link`. The link is pending for `change_delay_ms`.
+   **On a wallet made with a passkey** (passkey linking piece 4, D1065; only in a build with the passkey switch, for
+   an SDK of 0.8.0 or later, an app whose `login_methods` name `passkey`): the new method is the wallet's backup and
+   only the passkey proves it (D1059 answers 3 to 5). Before the window is given anything the vault refuses
+   (`link_refused` `unsupported`) a removal of the passkey waiting or in force, and `busy` while one of the page's
+   signing calls waits, from the passkey's account read on both NEAR providers (`readPasskeyAccount`; a
+   disagreement is `api_unavailable` `identity_unchecked`), besides the checks above. The task carries
+   `backup: true`: the window opens on "Add a backup" (W12, W13, the one method, Cancel) and its follow-up mode
+   draws piece 6-4's backup screens from `backup.at` 0 (the first notice is at slot 2). After the new sign-in's
+   checks the vault runs the same passkey step as 6-4's offer (`passkeyLinkStep`, one function both use): `prove`
+   with provider `passkey`, purpose `link_account` over `{rootIk, newIk, epoch, salt}`, ten minutes, and the
+   credential id when the passkey opened this session (kept in memory with it; otherwise the sheet lists the site's
+   passkeys and the check decides); the answer is checked as this wallet's own passkey (ordinary, its `sub`, both
+   providers); a removal asked meanwhile refuses (`removal_waiting`); a signing call waiting sends nothing; then
+   `POST /v1/link` with the proof as `accountJwt`, a lost answer judged by `linkLanded`. The window's last word is
+   "Backup added." or why not (W19, "Wrong passkey.", "We couldn't tell if the backup was added.", D881's lines);
+   the partner's answer is the usual `{provider, status: 'pending', effectiveAtMs}` or an existing code. The page
+   closes the window when the call rejects (the SDK's rule), so after a refusal the window showed, the vault answers
+   only once the window has gone (its handle reads closed; a handle Google's page cut off counts as gone), at most
+   `AFTERWORD_MS`, and at once on a sign-out or a replacing sign-in (an abort before the failure isn't waited on);
+   meanwhile the call no longer counts as running, so another `linkAccount()` or the email sheet may start. An abort
+   while `/v1/link` runs doesn't hide a link that landed: the call answers with it. The API refuses such an add while the removal waits (`409 removal_waiting`) and by a backup
+   (`passkey_required`).
 
 ### Wallet directory (D310–D317, D346)
 
@@ -2787,7 +2823,7 @@ the next section (piece 6-2). The vault never calls WebAuthn.
   root only to such an SDK, and gives it `passkeyRemoval` (piece 6-3): null, or the identity's `retirement` as
   `{effectiveAtMs, requestedByKind, inForce, final}`, a passkey wallet's account read on both providers
   (`readPasskeyAccount`; a disagreement is `api_unavailable`). An older SDK gets `{methods}` exactly. `hana_linkAccount`
-  refuses a passkey wallet (a later piece); key export names the passkey to the export window, which asks for it
+  adds a backup, proved by the passkey (D1065, "Linking" step 9); key export names the passkey to the export window, which asks for it
   ("Key export", D1041), unless a backup opened the session. A backup is offered in the sign-in window instead of
   `hana_linkAccount` (6-4, below), and a backup's own sign-in opens the wallet and exports its key ("A backup opens
   the passkey wallet", below).
@@ -2910,13 +2946,26 @@ relays the backup's token as any member's.
   row and carries the wallet's Support ID; a passkey's own `/v1/login` writes no row itself and carries none.
   Passport Home finds a backup as a member of the passkey root (`home/root.ts`), confirmed on chain before its
   devices and stops act on that wallet; it reads no row for a passkey itself.
-- **Not built**: an automatic link into a passkey wallet at sign-in (refused, `root_unsupported`; never, D1059
-  piece 3 enforces it at the issuer and the API); a waiting backup's own "Cancel this link" for a passkey wallet
-  (D1059 piece 2 for email; Google's is a separate decision). The owner's Cancel or Remove from the passkey's own
-  sign-in is built (D1059 piece 1, below).
+- **No automatic link into it** (D1061; passkey linking piece 3): in both shapes two backups would pair while the
+  passkey proves nothing. A′, the address is the wallet's email backup and Google signs in with it; B′, the
+  address's Google account is the backup and the email signs in. Refused at three layers (only the first meets a direct contract call): the
+  email issuer judges such a join not linkable (`decide.ts`, `root: 'passkey'`), so it mints no `auto_link` token,
+  prepares no code challenge and gives no case-B ticket; the API's `/v1/login` precheck refuses a `linkJwt` whose
+  target root is a passkey (`409 link_refused`, `passkey_root`, after the contract's own refusals; `link-precheck.ts`);
+  the vault's `judgeLink` refuses it (`root_unsupported`). The contract still takes one (`auto_link` doesn't read the
+  root's kind; pinned by `contracts/hana-signer/src/tests/email/passkeys/auto_link.rs`), so the issuer is the gate.
+  The person gets the sign-in that already opens the wallet: A′ the `use_email` screen, B′ "Continue with Google"
+  only, with the Tech Lead's line (above, step 3 of email login). No new switch: the rule keys on the chain's root
+  kind, which only a passkey env has.
+- **Not built**: a waiting Google backup's own "Cancel this link" (a separate decision, D1059 answer 11, as for
+  every wallet kind). Built: no automatic link into it (D1061, above), the owner's Cancel or Remove from the
+  passkey's own sign-in (D1059 piece 1, below), and a waiting email backup's own "Cancel this link" (D864's, D1063:
+  the login steps above).
 - **Tests**: `packages/web/test/vault/passkey-backup-signin.test.ts`, `packages/web/test/auth/export-path.test.ts`,
   `export-page.test.ts`, `packages/core/test/links.test.ts`, `apps/api/test/wallet-directory.test.ts`,
-  `apps/e2e/tests/passkey-backup-signin.spec.ts`.
+  `apps/e2e/tests/passkey-backup-signin.spec.ts`; D1061: `apps/email-issuer/test/passkey-root.test.ts`,
+  `apps/api/test/email-login.test.ts`, `packages/web/test/auth/email-login.test.ts`, `google-cancel.test.ts`,
+  `apps/e2e/tests/passkey-no-auto-link.spec.ts`.
 
 ### A passkey wallet's backup added later (passkey-spec.md piece 6, PR 6-4, D1038; built, unreachable in every env)
 

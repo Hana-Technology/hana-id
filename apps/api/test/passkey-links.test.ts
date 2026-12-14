@@ -320,14 +320,62 @@ describe('each route with the passkey’s ordinary proof', () => {
       expect((await refusal(await send(endpoint, await bodyFor(endpoint)))).slice(0, 2), endpoint).toEqual([409, 'sign_in_removed']);
     }
     expect(near.sent).toEqual([]);
-    // Waiting: "Remove that sign-in" (the passkey unlinks the backup that asked) and the other two go.
-    for (const endpoint of ROUTES) {
+    // Waiting: "Remove that sign-in" (the passkey unlinks the backup that asked) and a cancel go; an add does not
+    // (passkey linking piece 4, D1065: `409 removal_waiting`, below).
+    for (const endpoint of REMOVALS) {
       wallet(STATE[endpoint]);
       retirement = waiting();
       fresh();
       expect((await send(endpoint, await bodyFor(endpoint))).status, endpoint).toBe(200);
     }
-    expect(near.sent.map((t) => t.method)).toEqual(['link_identity', 'cancel_link', 'unlink_identity']);
+    expect(near.sent.map((t) => t.method)).toEqual(['cancel_link', 'unlink_identity']);
+  });
+
+  it('D1065 (passkey linking piece 4): no add while the passkey’s removal waits: 409 removal_waiting, nothing relayed; once it is gone the same add goes', async () => {
+    retirement = waiting();
+    fresh();
+    const body = await bodyFor(LINK_ENDPOINT);
+    const r = await send(LINK_ENDPOINT, body);
+    const b = await json(r);
+    expect([r.status, b.code, b.error]).toEqual([409, 'removal_waiting', 'This wallet’s passkey is being removed; no sign-in can be added until that is settled']);
+    expect(near.sent).toEqual([]);
+    expect(usageOf(app.id).filter((e) => e.relayed)).toEqual([]);
+    // Asked by the passkey itself rather than a backup: the same.
+    retirement = { ...waiting(), requested_by: rootIk() };
+    fresh();
+    expect((await refusal(await send(LINK_ENDPOINT, await bodyFor(LINK_ENDPOINT)))).slice(0, 2)).toEqual([409, 'removal_waiting']);
+    expect(near.sent).toEqual([]);
+    // The removal stopped: the add goes.
+    retirement = null;
+    fresh();
+    expect((await send(LINK_ENDPOINT, await bodyFor(LINK_ENDPOINT))).status).toBe(200);
+    expect(near.sent.map((t) => t.method)).toEqual(['link_identity']);
+  });
+
+  it('D1065 (D1059 answer 4): a backup never adds another: its own token as the account’s side is 422 passkey_required, nothing relayed', async () => {
+    await setLoginMethods(app.id, 'google,email,passkey');
+    const salt = newSalt();
+    const nonce = await linkAccountNonce(env.SIGNER_ACCOUNT, scope, fromHex(rootIk()), fromHex(gIk()), epoch, Uint8Array.from(salt));
+    const accountJwt = await emailToken({ aud: emailAud(scope), sub: E, nonce });
+    for (const r of [null, waiting(true)]) {
+      // Whatever the removal: with it in force too (the backups then hold the wallet, and still can't add).
+      retirement = r;
+      fresh();
+      const res = await send(LINK_ENDPOINT, { accountJwt, newJwt: await newGoogle(salt), epoch, salt });
+      expect((await refusal(res)).slice(0, 3), JSON.stringify(r)).toEqual([422, 'link_refused', 'passkey_required']);
+    }
+    expect(near.sent).toEqual([]);
+  });
+
+  it('D1065: the app’s passkey method and its stop still hold an add first, whatever the removal', async () => {
+    retirement = waiting();
+    fresh();
+    await setLoginMethods(app.id, 'google,email');
+    expect((await refusal(await send(LINK_ENDPOINT, await bodyFor(LINK_ENDPOINT)))).slice(0, 2)).toEqual([403, 'login_method_disabled']);
+    await setLoginMethods(app.id, 'google,passkey');
+    await env.DB.prepare('INSERT INTO passkey_relay_stops (app_id, stopped_at, mismatches) VALUES (?1, ?2, 5)').bind(app.id, Date.now()).run();
+    expect((await refusal(await send(LINK_ENDPOINT, await bodyFor(LINK_ENDPOINT)))).slice(0, 2)).toEqual([503, 'passkey_relays_stopped']);
+    expect(near.sent).toEqual([]);
   });
 
   it('the new side is never a passkey: a proof there is 400, nothing read for it', async () => {

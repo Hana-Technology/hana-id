@@ -2,9 +2,14 @@
 // `auto_link` will judge them (contracts/hana-signer/src/links.rs), so a token the issuer mints can only make the join
 // it decided: a change of chain state makes the contract refuse it (`Link token nonce doesn't match`), never makes it do
 // something else. Pure: the chain reads are the caller's.
+//
+// One rule the contract does not have (D1061, under D1059): a wallet made with a passkey takes no automatic link. The
+// contract's `auto_link` doesn't look at the target root's kind, so this issuer is the gate: it never decides such a
+// join linkable, so no `auto_link` token is minted for it (google-match's silent token, its code challenge, case B's
+// ticket). The decision itself is still reported, with `root: 'passkey'`.
 import { fromHex, toHex } from './bytes.ts';
 import type { AccountView, IdentityView } from './chain.ts';
-import { type AutoLinkJoin, EMAIL_PROVIDER, JOIN_LINK_IDENTITY, JOIN_SESSION_IDENTITY, identityKey } from './layouts.ts';
+import { type AutoLinkJoin, EMAIL_PROVIDER, JOIN_LINK_IDENTITY, JOIN_SESSION_IDENTITY, PASSKEY_PROVIDER, identityKey } from './layouts.ts';
 
 /** The contract's account size (root + 3 members). */
 export const MAX_MEMBERS = 3;
@@ -37,6 +42,11 @@ export interface Judgement {
   linkable: boolean;
   /** The join and its target, for the auto_link nonce (case_a and case_b when linkable). */
   join: Omit<AutoLinkJoin, 'mode'> | null;
+  /**
+   * Case A or B whose target account's root is a passkey (D1061): never linkable. Absent for every other judgement, so a
+   * Google or email root's answers are unchanged.
+   */
+  root?: 'passkey';
 }
 
 /** An active member reaches its root's wallet; a pending one none; an identity outside every account its own. */
@@ -78,6 +88,11 @@ export function judge(scopeId: string, google: Side, email: Side): Judgement {
   // links.rs `unlinked_pair`: either was unlinked from the other's account.
   if (targetAccount?.unlinked.includes(joiner) || joinerAccount?.unlinked.includes(target)) return none('unlinked');
   const decision: Decision = caseA ? 'case_a' : 'case_b';
+  // D1061: a wallet made with a passkey takes no automatic link, whatever else holds (the account's root as either
+  // read names it: the account record, or the target side's own view of its root).
+  if (targetAccount?.root.provider === PASSKEY_PROVIDER || (targetSide.identity.status !== 'own' && targetSide.identity.root?.provider === PASSKEY_PROVIDER)) {
+    return { decision, linkable: false, join: null, root: 'passkey' };
+  }
   // links.rs: the joiner is in no account; the target account has room and no sign-in method of the joiner's kind.
   const rootProvider = targetAccount?.root.provider ?? (caseA ? EMAIL_PROVIDER : 'google');
   const members = targetAccount?.members ?? [];

@@ -2072,7 +2072,8 @@ signer key:
 | Watchdogs and their confirm power | `get_governance().watchdogs` (`confirm_from_ms`), `keys_slow_until_ms`; events `watchdog_added` / `watchdog_removed` |
 | Updater keys against the account's key list | `get_governance().updater_keys` and `updater_methods` against RPC `view_access_key_list(<signer>)`: any other key, or a function-call key with other methods, receiver or a larger allowance, is a finding |
 | Pending upgrade (code hash, countdown) | `get_governance().pending_upgrade`; events `upgrade_proposed` / `upgrade_cancelled` / `upgrade_executed` / `state_migrated`; after execution `view_account(<signer>).code_hash` |
-| Pending owner transfer, withdrawal, delay decreases, console-audience additions | `get_governance().pending_owner`, `.pending_withdrawal`; `get_config().pending_issuer_key_delay`, `.pending_governance_delay`, `.pending_change_delay`, `.pending_console_audiences` |
+| Pending owner transfer, withdrawal, delay decreases, console-audience additions | `get_governance().pending_owner`, `.pending_withdrawal`; `get_config().pending_issuer_key_delay`, `.pending_governance_delay`, `.pending_change_delay`, `.pending_console_audiences`, `.pending_retire_delay` (v7) |
+| Passkey addresses and pending additions (v6) | `get_passkey_config()` (`origins`, `pending_origins`); event `passkey_origins_set`. The watchdog alerts critical on any change (`passkey_origins`, `pending_passkey_origins`) |
 | Watchdog actions log (cancels, confirms, pauses, updater-key deletions) with transaction links | the NEP-297 events above with `by` = a watchdog account: `issuer_key_change_cancelled`, `issuer_key_set` / `issuer_key_removed` with `how: "confirmed"`, `paused`, `updater_key_deleted`; transaction hash from the RPC receipt |
 
 The portal's other items (heartbeat, the watchdog's verdicts, alert history and acks) come from the watchdog

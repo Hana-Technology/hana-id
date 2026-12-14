@@ -257,6 +257,36 @@ export function withSecondRequest(googleTs: string): string {
   return googleTs.replace(FLOW_IN_FORCE, FLOW_IN_FORCE.replace("'token_first'", "'second_request'"));
 }
 
+// ---- sign-in first, email permission second, switched on (D1057) ----
+//
+// The switch is a code constant (packages/web auth/signin-first.ts SIGNIN_FIRST_FOR_RETURNING, off as it ships), not an
+// env field, so every other spec's pages run today's token_first. SIGNIN_FIRST_ENV is E2E_ENV under another name: its
+// auth pages are built from a copy of @hana-id/web's source with that one constant on (src/build.ts
+// `buildSigninFirstPages`) and served on PORTS.signinFirstAuth as if at AUTH_ORIGIN, as the second_request env's are; a
+// spec routes AUTH_ORIGIN there in its own browser context (`SIGNIN_FIRST_UPSTREAM`, src/browser-routes.ts
+// routeSigninFirst). The vault stays E2E_ENV's: the change is in the auth pages only.
+
+export const SIGNIN_FIRST_ENV_NAME = 'local-e2e-signin-first';
+/** Where the sign-in-first env's auth pages are served (a spec's route sends AUTH_ORIGIN's requests here). */
+export const SIGNIN_FIRST_UPSTREAM = `http://127.0.0.1:${PORTS.signinFirstAuth}`;
+export const SIGNIN_FIRST_ENV: HanaEnv = Object.freeze({ ...E2E_ENV, name: SIGNIN_FIRST_ENV_NAME });
+/** The switch's line in packages/web/src/auth/signin-first.ts, off as it ships (D1057), and switched on. */
+export const SIGNIN_FIRST_OFF = 'export const SIGNIN_FIRST_FOR_RETURNING: boolean = false;';
+export const SIGNIN_FIRST_ON = 'export const SIGNIN_FIRST_FOR_RETURNING: boolean = true;';
+
+/**
+ * signin-first.ts's text with SIGNIN_FIRST_FOR_RETURNING on, for the copy src/build.ts builds. Exactly one switch line
+ * must be there, off or on: once the switch goes on in the source (the go-live's one-line change) the copy is the
+ * source unchanged, so the env keeps building. Anything else (a rename, no line, two) fails the build instead of
+ * building something else under this env's name.
+ */
+export function withSigninFirst(source: string): string {
+  const off = source.split(SIGNIN_FIRST_OFF).length - 1;
+  const on = source.split(SIGNIN_FIRST_ON).length - 1;
+  if (off + on !== 1) throw new Error(`packages/web/src/auth/signin-first.ts must contain ${SIGNIN_FIRST_OFF} (or, switched on, ${SIGNIN_FIRST_ON}) exactly once`);
+  return on === 1 ? source : source.replace(SIGNIN_FIRST_OFF, SIGNIN_FIRST_ON);
+}
+
 // ---- The line for queued requests, switched on (D1056, simpler approvals piece 7) ----
 //
 // Off in every env, as reject-first is. QUEUE_LINE_ENV is REJECT_FIRST_ENV with `queueLine` on too (so the line is

@@ -3,7 +3,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { base64UrlEncode, fromHex, toHex } from '@hana-id/core';
 import { functionSelector } from '@hana-id/core/decode';
-import { CONSENT_ASK_AGAIN_MS, CONSENT_NOT_VISIBLE_RETRIES, CONSENT_REGISTER_TIMEOUT_MS, CONSENT_REVOKE_AGAIN_MS, CONSENT_RETRY_MAX_MS, POLICY_FRESH_MS, POLICY_REFRESH_MS } from '../../src/vault/vault.ts';
+import { CONSENT_ASK_AGAIN_MS, CONSENT_NOT_VISIBLE_RETRIES, CONSENT_REGISTER_TIMEOUT_MS, CONSENT_REVOKE_RETRY_MS, CONSENT_REVOKE_TIMEOUT_MS, CONSENT_RETRY_MAX_MS, POLICY_FRESH_MS, POLICY_REFRESH_MS } from '../../src/vault/vault.ts';
 import { openRecordStore, recordKey } from '../../src/vault/record.ts';
 import { APP_ID, Browser, ENV, type FakeWindow, type Google, HOUR, type Tab, type TabOptions, SCOPE, START_MS, answer, answerConsent, apiError, disconnectedWith, google, login, makeConfig, openApproval, readyTab, sleepReal, waitLauncher } from './harness.ts';
 import { CHAIN, EVM_VAULT, evmTx, evmTxSigner } from './chains.ts';
@@ -901,14 +901,14 @@ describe('D1064: the window says "Allowed" only once the consent is recorded and
     const store = await openRecordStore(s.t.browser.idb);
     return ((await store.get(recordKey(ENV.signer, APP_ID, SCOPE, 0))) as { consent?: unknown }).consent;
   };
-  /** Holds every register until released; an aborted one fails as fetch does unless `ignoreAbort` (a late answer). */
-  function holdRegisters(s: S, ignoreAbort = false): { release(): void } {
+  /** Holds every register until released, shaped as a real fetch: one aborted fails at once with an AbortError. */
+  function holdRegisters(s: S): { release(): void } {
     let release!: () => void;
     const held = new Promise<void>((r) => (release = r));
     s.t.browser.backend.overrides.set('/v1/vault/consents', (call) =>
       new Promise<undefined>((resolve, reject) => {
         void held.then(() => resolve(undefined));
-        if (!ignoreAbort) call.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true });
+        call.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true });
       }),
     );
     return { release };
@@ -997,7 +997,8 @@ describe('D1064: the window says "Allowed" only once the consent is recorded and
     s.t.browser.timers.advance(1);
     const reply = await pending;
     expect(reply.error).toMatchObject({ code: 'api_unavailable', data: { granted: false, reason: 'consent_not_recorded' } });
-    expect(registerCalls(s)[0]!.signal?.aborted).toBe(true);
+    // The call is not aborted: left to finish, so a success after all is seen (and revoked).
+    expect(registerCalls(s)[0]!.signal?.aborted ?? false).toBe(false);
     expect(answered(popup)).toEqual(['not_recorded']);
     await eventually(() => revokes(s) >= 1, 'a revoke was sent');
     const revoked = s.t.browser.backend.calls.find((c) => c.path === '/v1/vault/consents/revoke')!;
@@ -1031,10 +1032,11 @@ describe('D1064: the window says "Allowed" only once the consent is recorded and
     }
   });
 
-  it('the register succeeds after its timeout (the API was slow, the first revoke found nothing): it is revoked again, so no consent stays on that the window said was off', async () => {
+  it('the register succeeds after its timeout (the API was slow, the first revoke found nothing): it is revoked again at once, so no consent stays on that the window said was off', async () => {
     const s = await session();
     const backend = s.t.browser.backend;
-    const hold = holdRegisters(s, true);
+    // Real-fetch-shaped: an abort would fail it, so only a call left running can bring this success.
+    const hold = holdRegisters(s);
     // The real API answers a revoke for an id it doesn't have yet with 404, and moves no counter.
     let firstRevoke = true;
     backend.overrides.set('/v1/vault/consents/revoke', () => {
@@ -1053,6 +1055,8 @@ describe('D1064: the window says "Allowed" only once the consent is recorded and
     // (A stale counter is retried once, so this can be two calls.)
     await eventually(() => revokes(s) >= 2, 'revoked again on the late success');
     await eventually(() => backend.consents.get(consentId(s))?.revoked === true, 'the late row is revoked');
+    // No retry timer was due yet: the late success itself sent the revoke.
+    expect(s.t.browser.timers.dueAt().some((at) => at <= s.t.browser.timers.now)).toBe(false);
     // The window was told once, not_recorded, and nothing after.
     expect(answered(popup)).toEqual(['not_recorded']);
     expect(await status(s)).toBeNull();
@@ -1060,7 +1064,7 @@ describe('D1064: the window says "Allowed" only once the consent is recorded and
     expect(internals(s).session?.consent ?? null).toBeNull();
   });
 
-  it('a timed-out register whose first revoke found nothing gets one more revoke later (a register the API finishes after the abort)', async () => {
+  it('a timed-out register whose first revoke found nothing gets another revoke 30 s later (a register the API finishes on its side)', async () => {
     const s = await session();
     const backend = s.t.browser.backend;
     holdRegisters(s);
@@ -1074,12 +1078,109 @@ describe('D1064: the window says "Allowed" only once the consent is recorded and
     s.t.browser.timers.advance(CONSENT_REGISTER_TIMEOUT_MS);
     await pending;
     await eventually(() => revokes(s) === 1, 'the first revoke');
-    // The API finishes the aborted register on its side.
+    // The API finishes the register on its side (its answer never reaches this tab).
     const body = registerCalls(s)[0]!.body as { consentId: number[]; expiresAtMs: number };
     backend.consents.set(toHex(Uint8Array.from(body.consentId)), { shareId: shareOf(s).shareId, sessionPk: shareOf(s).sessionPk, expiresAtMs: body.expiresAtMs, revoked: false });
-    s.t.browser.timers.advance(CONSENT_REVOKE_AGAIN_MS);
+    s.t.browser.timers.advance(CONSENT_REVOKE_RETRY_MS[0]!);
     await eventually(() => revokes(s) >= 2, 'the second revoke');
     await eventually(() => backend.consents.get(toHex(Uint8Array.from(body.consentId)))?.revoked === true, 'the row is revoked');
+  });
+
+  it('a failed revoke after a timeout is sent again after 30 s, then 60 s, then 120 s, and stops once one succeeds', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const s = await session();
+      const backend = s.t.browser.backend;
+      holdRegisters(s);
+      // The API recorded the consent, but its answer never came; then its revoke fails three times (5xx, 429, network).
+      const fails: (() => Response | Promise<Response>)[] = [
+        () => apiError(503, 'config_unavailable'),
+        () => apiError(429, 'rate_limited'),
+        async () => {
+          throw new TypeError('Failed to fetch');
+        },
+      ];
+      backend.overrides.set('/v1/vault/consents/revoke', () => fails.shift()?.());
+      const { pending } = await allowHeld(s);
+      const body = registerCalls(s)[0]!.body as { consentId: number[]; expiresAtMs: number };
+      const hex = toHex(Uint8Array.from(body.consentId));
+      backend.consents.set(hex, { shareId: shareOf(s).shareId, sessionPk: shareOf(s).sessionPk, expiresAtMs: body.expiresAtMs, revoked: false });
+      s.t.browser.timers.advance(CONSENT_REGISTER_TIMEOUT_MS);
+      await pending;
+      await eventually(() => revokes(s) === 1, 'the first revoke');
+      expect(CONSENT_REVOKE_RETRY_MS).toEqual([30_000, 60_000, 120_000]);
+      for (const [i, wait] of CONSENT_REVOKE_RETRY_MS.entries()) {
+        await sleepReal(10);
+        s.t.browser.timers.advance(wait - 1);
+        await sleepReal(10);
+        expect(revokes(s)).toBe(i + 1);
+        s.t.browser.timers.advance(1);
+        await eventually(() => revokes(s) >= i + 2, `retry ${i + 1}`);
+      }
+      await eventually(() => backend.consents.get(hex)?.revoked === true, 'the row is revoked');
+      const sent = revokes(s);
+      s.t.browser.timers.advance(10 * 60_000);
+      await sleepReal(20);
+      expect(revokes(s)).toBe(sent);
+      expect(warn.mock.calls.filter((c) => String(c[0]).includes('could not be stopped'))).toHaveLength(3);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('a revoke the API never answers is given up after 6 s (so the per-app lock is let go) and sent again later', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const s = await session();
+      const backend = s.t.browser.backend;
+      holdRegisters(s);
+      let hang = true;
+      backend.overrides.set('/v1/vault/consents/revoke', (call) =>
+        hang ? new Promise<undefined>((_, reject) => call.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true })) : undefined,
+      );
+      const { pending } = await allowHeld(s);
+      s.t.browser.timers.advance(CONSENT_REGISTER_TIMEOUT_MS);
+      await pending;
+      await eventually(() => revokes(s) === 1, 'the first revoke');
+      const first = backend.calls.find((c) => c.path === '/v1/vault/consents/revoke')!;
+      expect(CONSENT_REVOKE_TIMEOUT_MS).toBe(6_000);
+      s.t.browser.timers.advance(CONSENT_REVOKE_TIMEOUT_MS - 1);
+      await sleepReal(10);
+      expect(first.signal?.aborted).toBe(false);
+      s.t.browser.timers.advance(1);
+      await eventually(() => first.signal?.aborted === true, 'given up');
+      // The lock is free: a status read (which takes it) answers at once.
+      expect(await status(s)).toBeNull();
+      hang = false;
+      s.t.browser.timers.advance(CONSENT_REVOKE_RETRY_MS[0]!);
+      await eventually(() => revokes(s) === 2, 'sent again');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('the session ends while revokes are still to be retried: their timers are cleared, nothing more is sent', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const s = await session();
+      holdRegisters(s);
+      s.t.browser.backend.overrides.set('/v1/vault/consents/revoke', () => apiError(503, 'config_unavailable'));
+      const { pending } = await allowHeld(s);
+      s.t.browser.timers.advance(CONSENT_REGISTER_TIMEOUT_MS);
+      await pending;
+      await eventually(() => revokes(s) === 1, 'the first revoke');
+      await sleepReal(10);
+      const v = s.t.vault as unknown as { session: { consentRevokeTimers?: Set<unknown> } | null };
+      const sess = v.session!;
+      expect(sess.consentRevokeTimers?.size).toBe(1);
+      await s.t.request('hana_logout');
+      expect(sess.consentRevokeTimers?.size).toBe(0);
+      s.t.browser.timers.advance(10 * 60_000);
+      await sleepReal(20);
+      expect(revokes(s)).toBe(1);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('a covered sign request that asks for consent: a failed register tells the window not_recorded; the request still goes to approval (unchanged)', async () => {

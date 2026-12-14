@@ -434,6 +434,8 @@ interface Session {
   unreported?: { at: number; perf: number; retried: boolean } | null;
   /** The timer of the delayed touch that reports `unreported`. Armed only for a press: nothing re-arms it by itself. */
   touchTimer?: unknown;
+  /** D1064: the timers of the revokes still to be sent for consents whose register timed out; cleared at the session's end. */
+  consentRevokeTimers?: Set<unknown>;
   /**
    * D971: when a person last pressed something in Journear's own window in this tab for this session (the sign-in, an
    * approval, an Allow), on both clocks; null after an unlock, which proves nobody. Written only at those three
@@ -636,15 +638,22 @@ export const CONSENT_NOT_VISIBLE_RETRIES = 3;
 export const CONSENT_RETRY_MIN_MS = 1_000;
 export const CONSENT_RETRY_MAX_MS = 5_000;
 /**
- * D1064: one consent register call is given up after this long (its fetch aborted), so an API that never answers can't
+ * D1064: the vault stops waiting for one consent register call after this long, so an API that never answers can't
  * hold the consent screen's Allow, or the per-app lock, for ever. Its outcome is then unknown: the consent is revoked,
- * never stored, and the window says "Not allowed".
+ * never stored, and the window says "Not allowed". The call itself is left to finish (not aborted), so a success that
+ * comes after all is seen, and revoked again.
  */
 export const CONSENT_REGISTER_TIMEOUT_MS = 15_000;
-/** D1064: the revoke sent for such a consent is given up after this long (logged; nothing was stored either way). */
-export const CONSENT_REVOKE_TIMEOUT_MS = 15_000;
-/** D1064: a revoke for such a consent that found nothing to stop is sent once more this long after (a register landing late). */
-export const CONSENT_REVOKE_AGAIN_MS = 30_000;
+/**
+ * D1064: each revoke sent for such a consent is given up after this long. It holds the per-app lock while it is out,
+ * so it is short: signing in every tab waits for that lock.
+ */
+export const CONSENT_REVOKE_TIMEOUT_MS = 6_000;
+/**
+ * D1064: a revoke for such a consent that failed, or found nothing to stop (a register the API is still finishing), is
+ * sent again after each of these waits in turn, until one stops it; the lock is not held while it waits.
+ */
+export const CONSENT_REVOKE_RETRY_MS: readonly number[] = Object.freeze([30_000, 60_000, 120_000]);
 /** After a register fails, a covered request doesn't offer the consent screen again for this long. */
 export const CONSENT_ASK_AGAIN_MS = 60_000;
 /** A touch slides the server idle limit at most this often, and only after an approved signature. */
@@ -3387,6 +3396,8 @@ export class Vault {
     this.timers.clearTimeout(s.idleTimer);
     this.timers.clearTimeout(s.touchTimer);
     s.touchTimer = null;
+    for (const t of s.consentRevokeTimers ?? []) this.timers.clearTimeout(t);
+    s.consentRevokeTimers?.clear();
     s.unreported = null;
     s.prk.fill(0);
     this.approvals?.cancelAll('cancelled');
@@ -5241,35 +5252,44 @@ export class Vault {
   }
 
   /**
-   * D1064: one register call, given up after CONSENT_REGISTER_TIMEOUT_MS (its fetch aborted). One that times out rejects
-   * with ConsentRegisterTimeout, whose `late` settles when the call itself does: true if it succeeded after all.
+   * D1064: one register call, waited for at most CONSENT_REGISTER_TIMEOUT_MS. One that times out rejects with
+   * ConsentRegisterTimeout, whose `late` settles when the call itself does (it is not aborted): true if it succeeded
+   * after all. The per-app lock is let go at the timeout either way.
    */
   private registerWithin(body: Parameters<VaultApi['registerConsent']>[0]): Promise<unknown> {
-    const ctl = new AbortController();
-    const call = this.api!.registerConsent(body, ctl.signal);
+    const call = this.api!.registerConsent(body);
     let timer: unknown = null;
     const deadline = new Promise<never>((_, reject) => {
-      timer = this.timers.setTimeout(() => {
-        ctl.abort();
-        reject(new ConsentRegisterTimeout(call.then(() => true, () => false)));
-      }, CONSENT_REGISTER_TIMEOUT_MS);
+      timer = this.timers.setTimeout(() => reject(new ConsentRegisterTimeout(call.then(() => true, () => false))), CONSENT_REGISTER_TIMEOUT_MS);
     });
     return Promise.race([call, deadline]).finally(() => this.timers.clearTimeout(timer));
   }
 
   /**
-   * D1064: a register that timed out may have been recorded all the same, or may still be (the API can be working on
-   * it after the fetch was aborted). The consent is revoked now; if that finds nothing to stop, once more after
-   * CONSENT_REVOKE_AGAIN_MS; and again if the call still succeeds here. It was never stored, so nothing here uses it
-   * whatever the API answers (a row the API keeps can only stop auto-signing, never allow it); a revoke that fails is
-   * logged.
+   * D1064: a register that timed out may have been recorded all the same, or may still be. The consent is revoked now,
+   * and again (CONSENT_REVOKE_RETRY_MS) while a revoke fails or finds nothing to stop; and once more, the same way, if
+   * the call still succeeds. It was never stored, so nothing here uses it whatever the API answers (a row the API
+   * keeps can only stop auto-signing, never allow it). The waits end with the session; a revoke that fails is logged.
    */
-  private revokeUnconfirmedConsent(who: ConsentHolder, id: string, late: Promise<boolean>): void {
-    void this.revokeLogged(who, id).then((r) => {
-      if (r === 'none') this.timers.setTimeout(() => void this.revokeLogged(who, id), CONSENT_REVOKE_AGAIN_MS);
-    });
+  private revokeUnconfirmedConsent(s: Session, id: string, late: Promise<boolean>): void {
+    const who: ConsentHolder = { keyPair: s.keyPair, sessionPk: s.sessionPk, share: s.share };
+    this.revokeUntilStopped(s, who, id, 0);
     void late.then((succeeded) => {
-      if (succeeded) void this.revokeLogged(who, id);
+      if (succeeded && this.session === s) this.revokeUntilStopped(s, who, id, 0);
+    });
+  }
+
+  /** D1064: one revoke for `id`; unless it stopped the consent, the next one after CONSENT_REVOKE_RETRY_MS[attempt]. */
+  private revokeUntilStopped(s: Session, who: ConsentHolder, id: string, attempt: number): void {
+    void this.revokeLogged(who, id).then((r) => {
+      const wait = CONSENT_REVOKE_RETRY_MS[attempt];
+      if (r === 'stopped' || wait === undefined || this.session !== s) return;
+      const timers = (s.consentRevokeTimers ??= new Set());
+      const timer = this.timers.setTimeout(() => {
+        timers.delete(timer);
+        if (this.session === s) this.revokeUntilStopped(s, who, id, attempt + 1);
+      }, wait);
+      timers.add(timer);
     });
   }
 
@@ -5332,7 +5352,7 @@ export class Vault {
       await this.registerConsent(s, policy, consentId, expiresAtMs);
     } catch (e) {
       // D1064: no answer in time, so maybe recorded after all: stopped, to be safe (it is never stored).
-      if (e instanceof ConsentRegisterTimeout) this.revokeUnconfirmedConsent({ keyPair: s.keyPair, sessionPk: s.sessionPk, share: s.share }, consentId, e.late);
+      if (e instanceof ConsentRegisterTimeout) this.revokeUnconfirmedConsent(s, consentId, e.late);
       if (this.live() !== s) throw sessionEnded(s);
       if (e instanceof ApiError && e.status === 410 && (s.share || e.details.reason !== 'unknown_share')) {
         // The session is over on the server: end it here as a touch's 410 does, rather than offer a screen that can't work.

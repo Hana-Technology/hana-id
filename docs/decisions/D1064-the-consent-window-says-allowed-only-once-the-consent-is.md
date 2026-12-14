@@ -18,17 +18,23 @@
      Close now; now the constant `NOT_ALLOWED_TEXT` in `approve-page.ts`). No new wording. The vault's `rejected` (too
      late, a mismatch) still shows D1054's "Not approved" for every window, the consent's included. A page from
      before this drops the message (its validator refuses the new value) and keeps saying "Still checking": never
-     "Allowed".
-  3. **A timeout on the register.** Each register call is given up after `CONSENT_REGISTER_TIMEOUT_MS` (15 s, as touch
-     and unlock), its fetch aborted. It had none: an API that never answered held the Allow, the app's call and the
-     per-app lock for ever. The outcome is then unknown, so the consent is revoked to be safe: at once; once more after
-     `CONSENT_REVOKE_AGAIN_MS` (30 s) if that revoke found nothing to stop (`unknown_consent`: the API may still be
-     finishing the aborted register); and again if the register call still succeeds here after its timeout. The
-     consent is never stored, so this vault never auto-signs under it whatever the API answers (a row the API keeps
-     can only stop auto-signing, and the next Allow's register revokes it). Each such revoke is given up after
-     `CONSENT_REVOKE_TIMEOUT_MS` (15 s); one that fails is logged (`console.warn`, no consent id) and changes nothing
-     else: it fails closed. Residual: a register the API finishes more than 30 s after the abort stays listed as
-     active on the API (Hana Home) until its end or the next Allow; it allows nothing.
+     "Allowed". A window still open from before it (or cached) shows "Still checking" with Close now for a failed
+     save: safe, it never says "Allowed".
+  3. **A timeout on the register.** The vault waits at most `CONSENT_REGISTER_TIMEOUT_MS` (15 s, as touch and unlock)
+     for each register call. It had no bound: an API that never answered held the Allow, the app's call and the
+     per-app lock for ever. The call itself is not aborted: it is left to finish, so a success after the timeout is
+     seen here (an aborted fetch always fails, which would hide it). The outcome is unknown at the timeout, so the
+     consent is revoked to be safe: at once, then again after 30 s, 60 s and 120 s (`CONSENT_REVOKE_RETRY_MS`) while a
+     revoke fails (network, its own timeout, 429, 5xx) or finds nothing to stop (`unknown_consent`: the API may still
+     be finishing the register), stopping at the first that stops it; and the same again, from the start, if the
+     register call succeeds after all. Each revoke is given up after `CONSENT_REVOKE_TIMEOUT_MS` (6 s: it holds the
+     per-app lock, which signing in every tab waits for; nothing holds the lock between tries), and the retry timers
+     are cleared when the session ends. The consent is never stored, so this vault never auto-signs under it whatever
+     the API answers (a row the API keeps can only stop auto-signing, and the next Allow's register revokes it); a
+     revoke that fails is logged (`console.warn`, no consent id) and changes nothing else: it fails closed. Residual: a
+     row the API keeps after every try (or after the session ended) stays listed as on in Hana Home until its end or
+     the next Allow; it allows nothing. Security review of the branch, 2026-12-14: retries on failure, a reachable
+     late-success revoke, a shorter revoke timeout and the timers cleared at the session's end.
   4. **The app** gets the same refusal as before (`api_unavailable`, `data: {granted: false, reason:
      'consent_not_recorded'}`), now about 15 s after the press at most when the API doesn't answer, instead of never.
   Unchanged: one-off approvals (answered when taken, D1054), Don't allow (answered `rejected` at once), each Allow's

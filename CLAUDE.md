@@ -39,7 +39,9 @@ Plan doc: an internal planning document (not in this repository).
 - Docs records (D1015): `pnpm docs:verified [doc]`, `pnpm decision:new "<title>"`, `pnpm decision:index [D<n>]`; a
   branch from before them, while merging `next` into it: `node scripts/docs-migrate-branch.mjs`
 - API dev: `pnpm --filter @hana-id/api gen <env> [--dev-vars]`, then `pnpm --filter @hana-id/api dev`
-- Deploy an env (testnet, by a person): `pnpm deploy:prepare <env>`, `pnpm deploy:migrate <env>` if it lists database changes, then `pnpm deploy:env <env>` (docs/operations.md "Simpler deploy")
+- Deploy an env (testnet, by a person): `pnpm deploy:all <env>` (one summary and one confirmation; without a terminal it
+  prints `--confirm <code>`), or step by step `pnpm deploy:prepare <env>`, `pnpm deploy:migrate <env>`, `pnpm deploy:env <env>`
+  (docs/operations.md "Simpler deploy")
 - Upgrade the contract on a sandbox env (testnet, by people): `pnpm contract:prepare <env>`, then the steps it prints
   (`contract:propose`, `contract:approve` once per approving person, `contract:execute`, `contract:verify`; docs/operations.md
   "Upgrading the contract")

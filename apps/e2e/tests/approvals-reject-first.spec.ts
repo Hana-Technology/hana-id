@@ -11,7 +11,7 @@ import { parseFunctionSignature } from '@hana-id/core/decode';
 import { Account, Keypair, Networks, Operation, TransactionBuilder } from '@stellar/stellar-base';
 import { routeRejectFirst } from '../src/browser-routes.ts';
 import { EVM_CHAIN_ID, NEAR_RPC } from '../src/stack.ts';
-import { approve, clickLauncher, closeAnswered, errorCode, expect, login, newApp, okValue, openPartner, peek, reject, runAction, test } from './fixtures.ts';
+import { animationsDone, approve, clickLauncher, closeAnswered, errorCode, expect, login, newApp, okValue, openPartner, peek, reject, runAction, test } from './fixtures.ts';
 
 // Never retried (D985): the guard's timing on a red window (Enter, Escape and a click in the first second never
 // approve), where a pass on a second try is a regression, not flakiness.
@@ -76,6 +76,7 @@ async function signedIn(page: Page, o: { off?: boolean; policy?: unknown } = {})
 
 /** The decision row as the user sees it: each button's words, its look, and its box. */
 async function decideRow(popup: Page): Promise<{ form: string | null; buttons: { text: string; filled: boolean; x: number; w: number }[] }> {
+  await animationsDone(popup);
   return row(popup).evaluate((r) => ({
     form: r.getAttribute('data-form'),
     buttons: [...r.querySelectorAll('button')].map((b) => {
@@ -162,6 +163,7 @@ test.describe('switched on', () => {
     ] as const) {
       await popup.setViewportSize({ width, height: 680 });
       await popup.evaluate((t) => (document.documentElement.style.fontSize = t), text);
+      await animationsDone(popup);
       const fit = await row(popup).evaluate((r) => {
         const page = document.documentElement;
         const bs = [...r.querySelectorAll('button')];

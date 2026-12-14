@@ -6,7 +6,7 @@
 // the write permission ("Couldn't copy"), where Firefox and WebKit allow it on the click, as browsers do for a page.
 import { type Page } from '@playwright/test';
 import { EVM_CHAIN_ID } from '../src/stack.ts';
-import { approve, clickLauncher, expect, login, newApp, openPartner, runAction, test, whoWhereOnFirstScreen } from './fixtures.ts';
+import { animationsDone, approve, clickLauncher, expect, login, newApp, openPartner, runAction, test, whoWhereOnFirstScreen } from './fixtures.ts';
 
 // Never retried (D985): timing-dependent security checks (the Approve guard and its line), where a pass on a second try
 // is a regression, not flakiness. `pnpm verify` gives every other spec one retry.
@@ -61,7 +61,7 @@ test.describe('the approval window in a real browser (D876, D878)', () => {
     const line = popup.locator('p.guard-hint');
     const boxes = async () => [await approveBtn.boundingBox(), await rejectBtn.boundingBox()];
     // After the window's opening rise (an animation, not the line).
-    await popup.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
+    await animationsDone(popup);
     await expect(line).toHaveText(/^(One moment…|Approve turns on when you move your mouse\.)$/u);
     const first = await boxes();
     await expect(line).toHaveText('Approve turns on when you move your mouse.');

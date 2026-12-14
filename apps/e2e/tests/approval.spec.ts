@@ -6,6 +6,7 @@ import { approvalDigest, from0xHex } from '@hana-id/core';
 import { verifyStellarSignature } from '@hana-id/core/signers/stellar';
 import { AUTH_ORIGIN, LIVE_AUTH_ORIGIN, LIVE_PARTNER_ORIGIN, LIVE_VAULT_ORIGIN, SITE_B_ORIGIN, VAULT_ORIGIN } from '../src/stack.ts';
 import {
+  animationsDone,
   type App,
   VAULT_FRAME,
   approve,
@@ -109,6 +110,7 @@ test('after an answer the popup says what happened, counts down, and Close now e
   await runAction(page, 'first', 'personalSign', 'one');
   const popup = await clickLauncher(page, 'Review in Journear Passport');
   await popup.setViewportSize({ width: 420, height: 680 }); // APPROVE_FEATURES
+  await animationsDone(popup);
   const approveBox = await popup.getByRole('button', { name: 'Approve', exact: true }).boundingBox();
   const rejectBox = await popup.getByRole('button', { name: 'Reject', exact: true }).boundingBox();
   await approve(popup);

@@ -311,6 +311,15 @@ the popup's size, folded and open (with `HANA_SHOTS_DIR=<dir>`, Chromium, it als
 screen they save; no flow test asserts it. Every screenshot in these specs waits for the page's fonts
 (`fontsLoaded`), so two runs draw the same text the same way.
 
+Measuring boxes or positions in a popup: a popup's card rises as it opens (the brand's `jp-modal-in`, 320 ms, from
+`translateY(10px) scale(.98)`), which moves every box on it, so a box measured in those 320 ms is a few px off where
+it stays. `animationsDone(page)` (`tests/fixtures.ts`) waits for every finite animation to end (a spinner's endless
+one isn't waited for); every spec that measures a popup's boxes or positions calls it first: `consent-fold`,
+`approvals-reject-first`, `approvals-queue-line`, `approval-window-ui`, `approval`, `approval-preview`,
+`approval-glance`, `test-app-badge`, `partner-labels-window`, `shared-wallet`, and the shared measurers
+(`dividerProblems`, `whoWhereOnFirstScreen`, `actionUnderSentence`). Not a check made at the start of every popup:
+the guard specs act in a window's first second on purpose.
+
 The mainnet demo (D428) and the export's guarded reveal (D430): `tests/mainnet-demo.spec.ts` (Horizon and Base's RPC
 routed, never the real network). With `HANA_SHOTS_DIR=<dir>` it also saves its screens there (Chromium only; a shown
 key is masked). Buttons behind the guard (Approve, the export's Continue and Show key) take `approve()` or
@@ -1015,8 +1024,7 @@ tests.
 amber line, end time, amounts, "No limit", the note, the toggle, the buttons); the fold's rows and explorer links once
 opened (as `consent.spec.ts` checks them with the switch off); that the toggle doesn't move (within 2 px of scroll
 rounding) when pressed and no button is under the pointer after an open or a close, at the page's bottom and with the
-fold long, at 420 and 320 px (measured once the window's opening rise, the brand's 320 ms `jp-modal-in`, has ended:
-mid-rise the whole card is still moving); the guard through an open and a close in the first second and clicks in place on the
+fold long, at 420 and 320 px (measured once the window's opening rise has ended, `animationsDone`); the guard through an open and a close in the first second and clicks in place on the
 toggle; the keyboard path (Tab, Enter, Tab, the dwell, Enter; skipped in WebKit, which tabs only to fields by
 default); "Allow anyway" with both switches on; no sideways scroll at 320 px. With `HANA_SHOTS_DIR` set,
 `tests/consent-fold-shots.spec.ts` saves every design fixture at 420 and 320 px, closed and open, with "Reject" first

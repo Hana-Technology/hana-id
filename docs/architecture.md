@@ -599,7 +599,11 @@ message.
    same root and epoch), relays `POST /v1/link/cancel` (`cancel_link` by the pending identity itself), and tells the
    popup `link_cancel {outcome}`: `cancelled`, `already_cancelled`, `now_active` (the waiting period ended),
    `not_cancelled` or `unknown` (with a code), each from a read after the attempt. "Keep the link" answers nothing;
-   the wait ends at `AFTERWORD_MS`.
+   the wait ends at `AFTERWORD_MS`. The root may be a Google or email identity, or (D1063, passkey linking piece 2) a
+   passkey, only where `passkeyWalletsOpen` holds (the build's passkey switch and SDK 0.8.0 or later; elsewhere the
+   plain `stop {link_pending}`, as before): the commitment's root is then the passkey's identity key, and the notice
+   says `provider: 'passkey'`, so the window's heading is "A passkey is being linked to this email" (D1059 answer 7),
+   "a passkey" in the body and "that passkey" in the results and in D865's removal after `now_active`.
    An active member's own sign-in (D865; no link made by this login, the follow-up channel open): after step 5 and
    before the chain step, the vault takes the `get_identity` view the login's path came from (already confirmed on both
    providers, `effective_at_ms` included; no second read, D962: a view that isn't an active member of the path's owner with `effective_at_ms`
@@ -2837,9 +2841,10 @@ relays the backup's token as any member's.
   Passport Home finds a backup as a member of the passkey root (`home/root.ts`), confirmed on chain before its
   devices and stops act on that wallet; it reads no row for a passkey itself.
 - **Not built**: an automatic link into a passkey wallet at sign-in (refused, `root_unsupported`; never, D1059
-  piece 3 enforces it at the issuer and the API); a waiting backup's own "Cancel this link" for a passkey wallet
-  (D1059 piece 2 for email; Google's is a separate decision). The owner's Cancel or Remove from the passkey's own
-  sign-in is built (D1059 piece 1, below).
+  piece 3 enforces it at the issuer and the API); a waiting Google backup's own "Cancel this link" (a separate
+  decision, D1059 answer 11, as for every wallet kind). Built: the owner's Cancel or Remove from the passkey's own
+  sign-in (D1059 piece 1, below), and a waiting email backup's own "Cancel this link" (D864's, D1063: the login
+  steps above).
 - **Tests**: `packages/web/test/vault/passkey-backup-signin.test.ts`, `packages/web/test/auth/export-path.test.ts`,
   `export-page.test.ts`, `packages/core/test/links.test.ts`, `apps/api/test/wallet-directory.test.ts`,
   `apps/e2e/tests/passkey-backup-signin.spec.ts`.

@@ -2557,9 +2557,9 @@ older page holding a passkey wallet's session. The contract decides who is in th
 Known limits, open while the switch is off (D1045's open points):
 
 - An automatic link into a passkey wallet at sign-in stays refused (never, D1059; piece 3 refuses it at the issuer
-  and the API too); a waiting backup of a passkey wallet has no "Cancel this link" of its own yet (D1059 piece 2
-  for email; Google's a separate decision). The owner's Cancel and Remove from the passkey's sign-in are built (D1059
-  piece 1, below).
+  and the API too); a waiting Google backup of a passkey wallet has no "Cancel this link" of its own (a separate
+  decision, D1059 answer 11, as for every wallet kind). Built: the owner's Cancel and Remove from the passkey's
+  sign-in (D1059 piece 1, below) and a waiting email backup's own Cancel (D864's, D1063, below).
 - Passport Home's export refuses a passkey wallet's backup.
 - **The wallet directory ties the backup to the passkey wallet (accepted, D1047).** A backup's sign-in writes the
   wallet's user, the backup's row and the passkey as the root row (its `sub` in clear), and its answer carries the
@@ -4729,6 +4729,16 @@ providers; a linked member's export on both is e2e-tested, `apps/e2e/tests/linki
   the mailbox's owner made with their own Google account: a denial of service the owner undoes by linking again,
   and no worse than that reader signing in with the email once the link is active. Not built: removal by the email
   after the waiting period (the contract allows `unlink_identity` by the member itself): built by D865, below.
+  The root may be a passkey (D1063, passkey linking piece 2; unreachable in every env): offered only where
+  `passkeyWalletsOpen` holds (the build's passkey switch and SDK 0.8.0 or later), so no page that can't hold a
+  passkey wallet's session is offered a change to one, and elsewhere the popup gets the plain `link_pending` stop,
+  byte for byte; every check above is the same (the commitment's root is the passkey's identity key; the issuer takes
+  that commitment as any other and never reads the root's kind for a cancel), and so is what it adds: a mailbox
+  reader can cancel the owner's waiting backup, which only removes a way in that doesn't work yet; the owner sees it
+  gone and can add it again. Not gated on the app listing `passkey` (D1031). Tests:
+  `packages/web/test/vault/passkey-link-waiting.test.ts` (the gate, every wrong proof, a link that moved on, D865
+  after `now_active`), `apps/email-issuer/test/passkey-link-cancel.test.ts`,
+  `apps/e2e/tests/passkey-link-waiting.spec.ts`.
 - **An active member removes itself** (D865): asked only after a sign-in the vault verified opens another identity's
   wallet as a member, and before anything opens it. The unlink is computed for that member only (fresh
   `get_identity`, fresh salt, the account's epoch, action "unlink"); the proof is a fresh sign-in of that same method

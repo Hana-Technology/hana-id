@@ -5095,7 +5095,9 @@ type WaitingStanding = 'pending' | 'own' | 'member' | 'changed' | 'unknown';
  * checks the proof against the chain's email keys and that its `sub` is this login's, re-reads the identity, and only
  * then relays POST /v1/link/cancel (whose precheck and the contract check it all again). The popup then hears the
  * outcome (`link_cancel`). Nothing is offered for any other identity; the login has already ended `link_pending`, so
- * the partner sees exactly what it saw before. Waits for the popup at most AFTERWORD_MS.
+ * the partner sees exactly what it saw before. Waits for the popup at most AFTERWORD_MS. The account's root may be a
+ * Google or email identity, or (passkey linking piece 2, D1063) a passkey, where `passkeyWalletsOpen` holds: the popup
+ * then names "a passkey" (`provider: 'passkey'`).
  */
 class LinkWaiting {
   private readonly signal = new AbortController();
@@ -5181,7 +5183,13 @@ class LinkWaiting {
     const view = await ctx.near.identity(scopeId, who.ref.provider, who.ref.sub);
     const memberKey = identityKeyHex(scopeId, who.ref.provider, who.ref.sub);
     if (view.key !== memberKey || view.status !== 'pending' || !view.root || view.effectiveAtMs === null) return null;
-    if (!PATH_PROVIDERS.includes(view.root.provider) || view.root.provider === who.ref.provider) return null;
+    // Passkey linking piece 2 (D1059 answer 7, D1063): a wallet made with a passkey too, only where this vault holds
+    // such a wallet's session at all (`passkeyWalletsOpen`: the build's switch and the page's SDK); elsewhere the plain
+    // `link_pending` stop, as before. Nothing else differs: the proof is this email's, over the same `link_change`
+    // cancel nonce, here with the passkey's identity key as the root (the contract lets the waiting identity cancel
+    // itself, whatever the root's kind).
+    const passkeyRoot = view.root.provider === PASSKEY_PROVIDER && passkeyWalletsOpen(ctx.env, ctx.sdk);
+    if (!(PATH_PROVIDERS.includes(view.root.provider) || passkeyRoot) || view.root.provider === who.ref.provider) return null;
     const rootIk = identityKey(scopeId, view.root.provider, view.root.sub);
     const salt = randomBytes(32);
     const nonce = linkChangeNonce(ctx.env.signer, scopeId, 'cancel', rootIk, fromHex(memberKey), view.accountEpoch, salt);

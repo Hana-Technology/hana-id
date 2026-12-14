@@ -330,8 +330,9 @@ export interface PasskeyChangeProve {
  * - `done`: the vault's last word: close, or show these banners first.
  * - `stop`: the login ended with `code` (`link_pending`: this method's link activates at `effectiveAtMs`).
  * - `link_waiting`: the login ended `link_pending` because this email sign-in is itself a pending member of an
- *   account whose root signs in with `provider`; the popup says so, with when the link starts working, and offers to
- *   cancel it with `prove` (an email code over the `link_change` nonce for this member) or to keep it.
+ *   account whose root signs in with `provider` (`google`, `email`, or `passkey`); the popup
+ *   says so, with when the link starts working, and offers to cancel it with `prove` (an email code over the
+ *   `link_change` nonce for this member) or to keep it.
  * - `link_cancel`: what became of that cancel (`code`, for support, when it wasn't made or can't be told).
  * - `member_link`: before the sign-in goes on, this sign-in (`method`) is an active member of an account whose root
  *   signs in with `rootProvider`, since `sinceMs`, made as `how` says; the popup asks "That was me" or "I didn't do
@@ -650,7 +651,8 @@ export function isFollowNotice(v: unknown): v is FollowNotice {
     case 'stop':
       return only('t', 'code', 'effectiveAtMs', 'banners') && typeof v.code === 'string' && /^[a-z_]{1,64}$/u.test(v.code) && (v.effectiveAtMs === undefined || isMsValue(v.effectiveAtMs)) && (v.banners === undefined || isBanners(v.banners));
     case 'link_waiting':
-      return keys.length === 4 && only('t', 'provider', 'effectiveAtMs', 'prove') && isProvider(v.provider) && isMsValue(v.effectiveAtMs) && isFollowProve(v.prove);
+      // Passkey linking piece 2 (D1063): the account's root may be a passkey; the proof is still this email's code.
+      return keys.length === 4 && only('t', 'provider', 'effectiveAtMs', 'prove') && (isProvider(v.provider) || v.provider === 'passkey') && isMsValue(v.effectiveAtMs) && isFollowProve(v.prove);
     case 'link_cancel':
       return only('t', 'outcome', 'code') && typeof v.outcome === 'string' && LINK_CANCEL_OUTCOMES.includes(v.outcome) && (v.code === undefined || (typeof v.code === 'string' && /^[a-z_]{1,64}$/u.test(v.code)));
     case 'member_link':

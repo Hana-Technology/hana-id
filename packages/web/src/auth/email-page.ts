@@ -62,7 +62,8 @@
 //   Cancel is a small outlined button on its own line under the sentence, after "Don't recognise it?";
 // - `stop`: why the login ended (a pending link: when it activates).
 // - `link_waiting` (D864): this email sign-in was refused because the email itself waits to join a wallet (someone
-//   linked it to a Google account with one code to this address): the screen says so, with the date the link starts
+//   linked it to a Google account with one code to this address, or, D1063, added it as a passkey wallet's backup):
+//   the screen says so ("a passkey" for the latter, D1059 answer 7), with the date the link starts
 //   working, and offers "Cancel this link" (one more code to the same address, over the vault's `link_change`
 //   commitment for this email only, answered `as: 'proof'`) or "Keep the link" (closes; nothing changes). Then
 //   `link_cancel`: the link was cancelled, was already gone, can't be cancelled any more (the waiting period ended:
@@ -434,6 +435,9 @@ export function memberKindWords(method: string, rootProvider: string): { self: s
   const article = (w: string) => (w === 'email address' ? 'an email address' : w === 'passkey' ? 'a passkey' : 'a Google account');
   return { self, other, otherA: article(other) };
 }
+
+/** The waiting email's screen when the wallet was made with a passkey: the Tech Lead's heading (D1059 answer 7). */
+export const LINK_WAITING_PASSKEY_TITLE = 'A passkey is being linked to this email';
 
 /** D341: the line the screen after a cancel on Google's sign-in screen shows. */
 export const GOOGLE_CANCELLED_TEXT = 'Google sign-in was cancelled.';
@@ -2335,12 +2339,14 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
    * The person who just proved this mailbox learns that it is being linked with another sign-in (`n.provider`, the
    * wallet's own: named only by its kind, as the banners do), and since when it will work; Cancel proves the mailbox
    * once more over the vault's `link_change` commitment. The safe default is to cancel: the one who made the link can
-   * make it again, while a link nobody here made would let this email open someone else's wallet.
+   * make it again, while a link nobody here made would let this email open someone else's wallet. A wallet made with
+   * a passkey (passkey linking piece 2, D1059 answer 7, D1063) is named "a passkey" ("that passkey" in the results).
    */
   function showLinkWaiting(n: Extract<FollowNotice, { t: 'link_waiting' }>, slot: number): void {
     const google = n.provider === 'google';
-    const other = google ? 'a Google account' : 'another sign-in';
-    waitingOther = google ? 'that Google account' : 'that sign-in';
+    const passkey = n.provider === 'passkey';
+    const other = google ? 'a Google account' : passkey ? 'a passkey' : 'another sign-in';
+    waitingOther = google ? 'that Google account' : passkey ? 'that passkey' : 'that sign-in';
     const when = dateText(n.effectiveAtMs);
     const cancelB = d.h('button', { class: `primary ${BTN.primary} jp-btn-lg`, attrs: { type: 'button', id: 'link-cancel' } }, 'Cancel this link');
     const keepB = d.h('button', { class: `${BTN.secondary} jp-btn-lg`, attrs: { type: 'button', id: 'link-keep' } }, 'Keep the link');
@@ -2376,7 +2382,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       d.h(
         'section',
         { class: 'panel', attrs: { id: 'link-waiting' } },
-        d.h('h1', {}, google ? 'A Google account is being linked to this email' : 'Another sign-in is being linked to this email'),
+        d.h('h1', {}, google ? 'A Google account is being linked to this email' : passkey ? LINK_WAITING_PASSKEY_TITLE : 'Another sign-in is being linked to this email'),
         header(),
         alert(d, 'warning', { class: 'note', attrs: { role: 'alert', id: 'link-waiting-what' } }, `This email is being linked with ${other}, so both will open the same ${BRAND.company} wallet. The link starts working on ${when}. Until then, you can’t sign in here with this email.`),
         d.h('p', { attrs: { id: 'link-waiting-advice' } }, 'Didn’t do this? Cancel the link. We’ll send one more code to this email to check it’s you. If you’re not sure, cancel it.'),

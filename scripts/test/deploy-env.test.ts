@@ -15,6 +15,7 @@ import {
   type Cmd,
   type DeployEnvDeps,
   type GitRun,
+  type GitWrite,
   type RunOptions,
   type RunResult,
   ADMIN_FEED_ON,
@@ -35,7 +36,9 @@ import {
   showCmd,
   signalStatus,
   spawnRunner,
-  tagLines,
+  deployTag,
+  nextDeployTag,
+  tagMessage,
   terminalRunner,
 } from '../lib/deploy-env.ts';
 import { testTempDir } from './temp.ts';
@@ -89,6 +92,8 @@ interface GitOpts {
   tags?: string[];
   listed?: string[];
   diff?: string;
+  /** `git log --format=%s%x1f%b%x1e <prev>..<head>`'s output (the tag's message is drafted from it). */
+  log?: string;
 }
 
 function fakeGit(o: GitOpts = {}): GitRun {
@@ -102,6 +107,7 @@ function fakeGit(o: GitOpts = {}): GitRun {
     if (k.startsWith('tag --points-at')) return ok((o.tags ?? []).join('\n'));
     if (k.startsWith('tag --list')) return ok((o.listed ?? ['sandbox-dev-2026-12-02', 'sandbox-dev-2026-12-01']).join('\n'));
     if (k.startsWith('diff ')) return ok(o.diff ?? '');
+    if (k.startsWith('log --format=%s%x1f%b%x1e ')) return ok(o.log ?? '');
     throw new Error(`unexpected git ${k}`);
   };
 }
@@ -153,9 +159,12 @@ interface Harness {
   logDir: string;
   /** The commands run on the terminal (the deploys). */
   terminal: string[];
+  /** The git commands that write (the deploy tag and its push). */
+  writes: string[][];
 }
 
-async function harness(argv: string[], o: { git?: GitOpts; manifest?: string | null; env?: NodeJS.ProcessEnv; stamp?: Stamp | null; answer?: string; interactive?: boolean; respond?: (c: Cmd, shown: string) => RunResult | undefined; interruptAfter?: number; relayRoute?: () => Response | Promise<Response> } = {}): Promise<Harness> {
+async function harness(argv: string[], o: { git?: GitOpts; manifest?: string | null; env?: NodeJS.ProcessEnv; stamp?: Stamp | null; answer?: string; interactive?: boolean; respond?: (c: Cmd, shown: string) => RunResult | undefined; interruptAfter?: number; relayRoute?: () => Response | Promise<Response>; write?: GitWrite } = {}): Promise<Harness> {
+  const writes: string[][] = [];
   const ran: string[] = [];
   const fetched: Fetched[] = [];
   const slept: number[] = [];
@@ -195,9 +204,13 @@ async function harness(argv: string[], o: { git?: GitOpts; manifest?: string | n
     logDir: () => logDir,
     now: () => (t += 1000),
     interrupted: () => o.interruptAfter !== undefined && ran.length >= o.interruptAfter,
+    gitWrite: (args) => {
+      writes.push(args);
+      return o.write?.(args) ?? { status: 0, output: args[0] === 'push' ? `To https://github.com/Hana-Technology/hana-id.git\n * [new tag]         ${args[2]!.split(':')[0]!.slice('refs/tags/'.length)} -> ${args[2]!.split(':')[0]!.slice('refs/tags/'.length)}\n` : '' };
+    },
   };
   const code = await deployEnv(argv, deps);
-  return { code, ran, fetched, slept, order, out: lines.join('\n'), asked, logDir, terminal };
+  return { code, ran, fetched, slept, order, out: lines.join('\n'), asked, logDir, terminal, writes };
 }
 
 const deploysOf = (ran: string[]) => ran.filter((r) => / run deploy(?::pages)?$/u.test(r));
@@ -961,10 +974,10 @@ describe('deploy:env: --from, --only, --dry-run, the question, --skip-verify-che
     expect(alone.out).toContain('verify:   failed in an earlier run, then one run passed every step: unit tests: apps/api/test/r.test.ts > races');
   });
 
-  it('deployTagRe: <env>-YYYY-MM-DD only', () => {
+  it('deployTagRe: <env>-YYYY-MM-DD, or the day\'s next deploy <env>-YYYY-MM-DDb … z (D1051)', () => {
     const re = deployTagRe(ENV);
-    expect(['sandbox-dev-2026-12-03', 'sandbox-dev-2027-01-31'].every((t) => re.test(t))).toBe(true);
-    expect(['sandbox-dev-2026-12-3', 'sandbox-dev-2026-00-01', 'sandbox-dev-2026-12-32', 'xsandbox-dev-2026-12-03', 'sandbox-dev-2026-12-03-b'].some((t) => re.test(t))).toBe(false);
+    expect(['sandbox-dev-2026-12-03', 'sandbox-dev-2027-01-31', 'sandbox-dev-2026-12-09b', 'sandbox-dev-2026-12-09z'].every((t) => re.test(t))).toBe(true);
+    expect(['sandbox-dev-2026-12-3', 'sandbox-dev-2026-00-01', 'sandbox-dev-2026-12-32', 'xsandbox-dev-2026-12-03', 'sandbox-dev-2026-12-03-b', 'sandbox-dev-2026-12-03a', 'sandbox-dev-2026-12-03bb', 'sandbox-dev-2026-12-03B'].some((t) => re.test(t))).toBe(false);
     expect(() => deployTagRe('a.*')).toThrow(/Invalid env name/u);
   });
 
@@ -1068,37 +1081,117 @@ describe('deploy:env: the real runner (on node -e only)', () => {
   });
 });
 
-describe('deploy:env: the deploy tag, printed after a pass (D989)', () => {
+describe('deploy:env: the deploy tag, made and pushed after a pass (D1051; printed only before, D989)', () => {
   const today = localDay(T0);
+  /** `git log` since the last tag, as GitHub's merges write it. */
+  const LOG = [
+    'Merge pull request #372 from Hana-Technology/next\x1fRelease next @ 54b91303 into develop (sandbox-dev deploy)\n\x1e',
+    'Merge pull request #369 from Hana-Technology/feat/passkey-6-5b-backup-keep\x1fA backup\'s sign-in shows its passkey wallet\'s waiting removal (6-5b part 1, D1048)\n\x1e',
+    'A removal in force is taken only on both providers\' word (re-review of PR 369, D1048, D1046)\x1f\x1e',
+    'Merge pull request #360 from Hana-Technology/feat/identity-budget\x1f\n  Sign-in: the identity lookup\'s budget (D1040); the api D1 migration\n\x1e',
+  ].join('');
 
-  it('prints the git tag and push commands, before the OK line, and runs no git command that writes', async () => {
-    const seen: string[][] = [];
-    const git = fakeGit();
-    const h = await harness([ENV, '--yes'], { git: {} });
+  it('tags the deployed commit, pushes the tag (never --force), says both with git\'s output, before the OK line', async () => {
+    const h = await harness([ENV, '--yes'], { git: { log: LOG } });
     expect(h.code).toBe(0);
-    expect(h.out).toContain('Tag this deploy (printed only: nothing was tagged or pushed):');
-    expect(h.out).toContain(`  git tag -a sandbox-dev-${today} ${HEAD} -m "sandbox-dev: <what this deploy brings, with its D numbers>"`);
-    expect(h.out).toContain(`  git push origin sandbox-dev-${today}`);
-    expect(h.out.indexOf('Tag this deploy')).toBeLessThan(h.out.indexOf('OK: every piece'));
-    // tagLines itself only reads (tag --points-at, tag --list).
-    tagLines((a) => (seen.push(a), git(a)), ENV, HEAD, T0);
-    expect(seen).toEqual([['tag', '--points-at', HEAD], ['tag', '--list', `sandbox-dev-${today}`]]);
+    const name = `sandbox-dev-${today}`;
+    expect(h.writes.map((w) => w.slice(0, 4))).toEqual([['ls-remote', '--tags', 'origin'], ['tag', '-a', name, HEAD], ['push', 'origin', `refs/tags/${name}:refs/tags/${name}`]]);
+    expect(h.writes.flat().some((a) => a === '--force' || a === '-f' || a.startsWith('+'))).toBe(false);
+    expect(h.out).toContain(`Deploy tag: made ${name} on ${HEAD.slice(0, 12)}: "sandbox-dev deploy ${today}: 3 pull requests merged since sandbox-dev-2026-12-02"`);
+    expect(h.out).toContain(`Deploy tag: pushed to origin (git push origin ${name}):\n    To https://github.com/Hana-Technology/hana-id.git\n    * [new tag]         ${name} -> ${name}`);
+    expect(h.out.indexOf('Deploy tag: made')).toBeLessThan(h.out.indexOf('OK: every piece'));
+    expect(h.out).not.toContain('printed only');
   });
 
-  it('says no new tag is needed on a commit already tagged, and leaves an existing tag of the day alone', async () => {
+  it('drafts the message from the pull requests and decisions since the last tag (D numbers from D10; D1 is the database)', () => {
+    const git = fakeGit({ log: LOG });
+    const m = tagMessage(git, ENV, HEAD, `sandbox-dev-${today}`);
+    expect(m.split('\n')).toEqual([
+      `sandbox-dev deploy ${today}: 3 pull requests merged since sandbox-dev-2026-12-02`,
+      '',
+      'Decisions: D1040, D1046, D1048',
+      '',
+      'Pull requests since sandbox-dev-2026-12-02:',
+      '- #372 Release next @ 54b91303 into develop (sandbox-dev deploy)',
+      "- #369 A backup's sign-in shows its passkey wallet's waiting removal (6-5b part 1, D1048)",
+      "- #360 Sign-in: the identity lookup's budget (D1040); the api D1 migration",
+      '',
+      `Tagged by deploy:env after every step and its check passed on ${HEAD}.`,
+    ]);
+    // The day's second deploy says so; no earlier tag: nothing to list.
+    expect(tagMessage(git, ENV, HEAD, `sandbox-dev-${today}b`).split('\n')[0]).toBe(`sandbox-dev deploy ${today} (second): 3 pull requests merged since sandbox-dev-2026-12-02`);
+    const first = tagMessage(fakeGit({ listed: [] }), ENV, HEAD, `sandbox-dev-${today}`, { skipVerify: 'hotfix' });
+    expect(first).toContain(`sandbox-dev deploy ${today}: ${HEAD.slice(0, 12)} (no earlier sandbox-dev deploy tag to list the changes from)`);
+    expect(first).toContain('Deployed WITHOUT a recorded verify --full pass (--skip-verify-check): hotfix');
+  });
+
+  it('a commit already tagged gets no new tag; a tag of the day already there is never moved: the next is …b, then …c', async () => {
     const tagged = await harness([ENV, '--yes'], { git: { tags: ['sandbox-dev-2026-12-02'], develop: OTHER } });
     expect(tagged.code).toBe(0);
-    expect(tagged.out).toContain('Deploy tag: this commit is tagged sandbox-dev-2026-12-02 already; no new tag is needed.');
-    expect(tagged.out).not.toContain('git tag -a');
-    const exists = await harness([ENV, '--yes'], { git: { listed: [`sandbox-dev-${today}`] } });
-    expect(exists.out).toContain(`Deploy tag: sandbox-dev-${today} exists already, on another commit (an earlier deploy today): no new tag is printed.`);
-    expect(exists.out).not.toContain('git tag -a');
+    expect(tagged.out).toContain('Deploy tag: this commit is tagged sandbox-dev-2026-12-02 already; no new tag is made.');
+    expect(tagged.writes).toEqual([]);
+    const second = await harness([ENV, '--yes'], { git: { listed: [`sandbox-dev-${today}`] } });
+    expect(second.writes[1]!.slice(0, 3)).toEqual(['tag', '-a', `sandbox-dev-${today}b`]);
+    expect(nextDeployTag(fakeGit({ listed: [`sandbox-dev-${today}`, `sandbox-dev-${today}b`] }), ENV, T0)).toBe(`sandbox-dev-${today}c`);
+    const all = ['', ...'bcdefghijklmnopqrstuvwxyz'].map((x) => `sandbox-dev-${today}${x}`);
+    expect(nextDeployTag(fakeGit({ listed: all }), ENV, T0)).toBeNull();
+    const full = deployTag({ git: fakeGit({ listed: all }), write: () => ({ status: 0, output: '' }), env: ENV, head: HEAD, now: T0 });
+    expect(full.join('\n')).toContain('none made: every tag of the day');
+    // A commit tagged with the day's second tag counts as tagged (and as deployable).
+    const b = await harness([ENV, '--yes'], { git: { tags: [`sandbox-dev-2026-12-09b`], develop: OTHER } });
+    expect(b.code).toBe(0);
+    expect(b.out).toContain('commit:   6576104a9541ae2a3d5d6378f6b2f539d00ffcf3 (tag sandbox-dev-2026-12-09b)');
+    expect(b.writes).toEqual([]);
   });
 
-  it('prints no tag after a failure', async () => {
-    const h = await harness([ENV, '--yes'], { respond: (c) => (c.argv.includes('@hana-id/console') && c.argv.includes('deploy') ? { code: 1, output: 'boom\n' } : undefined) });
-    expect(h.code).toBe(1);
-    expect(h.out).not.toContain('Tag this deploy');
+  it('a push that fails is said loudly with the command to run, and the deploy still passes; a tag that fails is not pushed', async () => {
+    const push = await harness([ENV, '--yes'], { write: (a) => (a[0] === 'push' ? { status: 128, output: "fatal: could not read Username for 'https://github.com': terminal prompts disabled\n" } : undefined) as never });
+    expect(push.code).toBe(0);
+    expect(push.out).toContain('!!! Deploy tag: made here, but the push to origin failed (exit 128). The deploy itself passed. git said:');
+    expect(push.out).toContain("    fatal: could not read Username for 'https://github.com': terminal prompts disabled");
+    expect(push.out).toContain(`  Push it yourself (never --force): git push origin sandbox-dev-${today}`);
+    expect(push.out).toContain(`OK: every piece of ${ENV} runs`);
+    const tag = await harness([ENV, '--yes'], { write: (a) => (a[0] === 'tag' ? { status: 128, output: 'fatal: no tag message?\n' } : undefined) as never });
+    expect(tag.code).toBe(0);
+    expect(tag.writes.map((w) => w[0])).toEqual(['ls-remote', 'tag']);
+    expect(tag.out).toContain(`!!! Deploy tag: \`git tag -a sandbox-dev-${today}\` failed (exit 128); nothing was tagged or pushed.`);
+    expect(tag.out).toContain(`  Tag it by hand: git tag -a sandbox-dev-${today} ${HEAD} -m "sandbox-dev deploy ${today}: 0 pull requests merged since sandbox-dev-2026-12-02"`);
+  });
+
+  it("reads origin's tags first (PR 381's review, L6): a name taken there is skipped; one on this commit is enough; origin unread: no tag", async () => {
+    const SHA = 'a'.repeat(40);
+    const lsRemote = (lines: string[]) => (a: string[]) => (a[0] === 'ls-remote' ? { status: 0, output: `${lines.join('\n')}\n` } : undefined) as never;
+    const taken = await harness([ENV, '--yes'], { write: lsRemote([`${SHA}\trefs/tags/sandbox-dev-${today}`, `${OTHER}\trefs/tags/sandbox-dev-${today}^{}`]) });
+    expect(taken.code).toBe(0);
+    expect(taken.writes[1]!.slice(0, 3)).toEqual(['tag', '-a', `sandbox-dev-${today}b`]);
+    const there = await harness([ENV, '--yes'], { write: lsRemote([`${SHA}\trefs/tags/sandbox-dev-${today}`, `${HEAD}\trefs/tags/sandbox-dev-${today}^{}`]) });
+    expect(there.out).toContain(`Deploy tag: this commit is tagged sandbox-dev-${today} on origin already; no new tag is made`);
+    expect(there.writes.map((w) => w[0])).toEqual(['ls-remote']);
+    const unread = await harness([ENV, '--yes'], { write: (a) => (a[0] === 'ls-remote' ? { status: 128, output: 'fatal: unable to access\n' } : undefined) as never });
+    expect(unread.code).toBe(0);
+    expect(unread.out).toContain("!!! Deploy tag: none made: origin's tags could not be read");
+    expect(unread.writes.map((w) => w[0])).toEqual(['ls-remote']);
+  });
+
+  it('takes a password out of a URL in git\'s output', () => {
+    const lines = deployTag({ git: fakeGit(), write: (a) => ({ status: 0, output: a[0] === 'push' ? 'To https://x-access-token:ghs_abcdef@github.com/Hana-Technology/hana-id.git\n' : '' }), env: ENV, head: HEAD, now: T0 });
+    expect(lines.join('\n')).toContain('    To https://github.com/Hana-Technology/hana-id.git');
+    expect(lines.join('\n')).not.toContain('ghs_abcdef');
+  });
+
+  it('no tag after a failure, a dry run, or a run that left out the check of every piece', async () => {
+    const failed = await harness([ENV, '--yes'], { respond: (c) => (c.argv.includes('@hana-id/console') && c.argv.includes('deploy') ? { code: 1, output: 'boom\n' } : undefined) });
+    expect(failed.code).toBe(1);
+    expect(failed.writes).toEqual([]);
+    expect(failed.out).not.toContain('Deploy tag');
+    const dry = await harness([ENV, '--dry-run']);
+    expect(dry.writes).toEqual([]);
+    const only = await harness([ENV, '--yes', '--only', 'api']);
+    expect(only.code).toBe(0);
+    expect(only.writes).toEqual([]);
+    expect(only.out).toContain(`Deploy tag: none made: this run left out its check of every piece (step check)`);
+    const resumed = await harness([ENV, '--yes', '--from', 'check']);
+    expect(resumed.writes.map((w) => w[0])).toEqual(['ls-remote', 'tag', 'push']);
   });
 });
 

@@ -334,6 +334,9 @@ describe('off: the switch off, or a contract before layout v7', () => {
 });
 
 describe('POST /v1/link/retire', () => {
+  // Hour and UTC-day windows (the requests' and the cancels' counts, the alarm's): start each test a second into a
+  // minute that isn't its hour's last (helpers.ts startOfMinuteClock), so none is split across two windows.
+  beforeEach(startOfMinuteClock);
   it('a Google backup asks: one retire_root from the session pool with the proof’s exact arguments; the issuer is told once; the shares end', async () => {
     const salt = newSalt();
     const jwt = await proofOf('google', { salt });
@@ -776,6 +779,9 @@ describe('POST /v1/home/link/retire/cancel', () => {
 // and D1028 question 9 (a). The person stands in for the app twice: the live Home sign-in, and a fresh token of the
 // same identity over the `retire-root` nonce of one wallet.
 describe('POST /v1/home/link/retire', () => {
+  // Hour and UTC-day windows (the requests' and the cancels' counts, the alarm's): start each test a second into a
+  // minute that isn't its hour's last (helpers.ts startOfMinuteClock), so none is split across two windows.
+  beforeEach(startOfMinuteClock);
   /** A request's body as `who` (the wallet's Google backup on the shared client, or its email backup). */
   const askBody = async (who: 'google' | 'email' = 'google', o: ProofOpts = {}): Promise<{ jwt: string; epoch: number; salt: number[]; scopeId: string }> => {
     const salt = o.salt ?? newSalt();

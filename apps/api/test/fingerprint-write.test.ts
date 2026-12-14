@@ -19,7 +19,7 @@ import { FINAL_READS, RELAYS_PER_KEY, WRITE_PER_KEY } from '../src/fingerprints/
 import { DEFAULT_GAS_TGAS } from '../src/gas.ts';
 import { POOL_METHODS, parseRelayerKeys } from '../src/relayer-config.ts';
 import { relay } from '../src/relayer-pool.ts';
-import { type Chain, call, chain, newSessionKey, seedApp, sessionKeyPair, uid } from './helpers.ts';
+import { type Chain, call, chain, newSessionKey, seedApp, sessionKeyPair, startOfMinuteClock, uid } from './helpers.ts';
 import { clearViewCaches } from '../src/views.ts';
 import { ledger } from './usage-ledger.ts';
 import { HOUR, pathFor, spentSession, vaultHeaders } from './vault-helpers.ts';
@@ -221,6 +221,9 @@ describe('POST /v1/wallets/fingerprints: the relay', () => {
   });
 
   it(`at most ${RELAYS_PER_KEY} relays per session key: past it 429 relay_budget_exhausted and nothing sent`, async () => {
+    // A fixed 40-day window (it starts on a UTC midnight): start a second into a minute that isn't its hour's last
+    // (helpers.ts startOfMinuteClock), so the relays aren't split across two windows.
+    await startOfMinuteClock();
     const s = await setup();
     // A relay whose outcome leaves the entries missing (the receipt failed): the rows stay pending.
     s.near.contract.record_wallet_fingerprints = () => {
@@ -243,6 +246,9 @@ describe('POST /v1/wallets/fingerprints: the relay', () => {
   });
 
   it(`at most ${WRITE_PER_KEY} requests a day per session key, counted after the signature`, async () => {
+    // A UTC-day window: start a second into a minute that isn't its hour's last (helpers.ts startOfMinuteClock), or a
+    // midnight between the requests counts the last one in the next day (200, not 429).
+    await startOfMinuteClock();
     const s = await setup();
     s.near.fingerprints.set(`${s.path}|1`, new Map([['stellar', [...entryOf(s, 'stellar')]], ['evm', [...entryOf(s, 'evm')]]]));
     const spk = spentSession(s.near, s.scope);

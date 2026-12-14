@@ -9,7 +9,7 @@
 import { type ApprovalDigestInput, approvalDigest, consentDigest, newRequestId } from '@hana-id/core';
 import { type PreviewRun, type PreviewSource } from '@hana-id/core/evm-preview';
 import { policyId, validateAutoApprovePolicy } from '@hana-id/core/policy';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GUARD_DELAY_MS, KEYBOARD_DWELL_MS } from '../../src/auth/approve-guard.ts';
 import { DECIDE_TEXT, startApprovePage, viewIsPlain } from '../../src/auth/approve-page.ts';
 import { GUARD_HINT_TEXT } from '../../src/auth/guard-hint.ts';
@@ -211,6 +211,24 @@ const GOLDEN = JSON.parse(readFileSync(GOLDEN_PATH, 'utf8')) as Record<string, s
 describe('switch off: byte for byte the page before piece 3 (golden HTML written from next @ 54b91303)', () => {
   let now: Record<string, string> | null = null;
   const today = () => (now ??= goldenOffWindows());
+  // The golden file was written on a device eight hours ahead of UTC, in Australian English: its times are local
+  // ("01:46 (your time; unix 1900000000)") and the consent's end is in the device's own words ("15 Jan 2027, 5:00 pm").
+  // So the page is drawn in that zone and that language here too, whatever the machine's own (in UTC and en-US they read
+  // 17:46 and "Jan 15, 2027, 9:00 AM").
+  let zone: string | undefined;
+  beforeAll(() => {
+    zone = process.env.TZ;
+    process.env.TZ = 'Asia/Kuala_Lumpur';
+    const toLocaleString = Date.prototype.toLocaleString;
+    vi.spyOn(Date.prototype, 'toLocaleString').mockImplementation(function (this: Date, locales?: Intl.LocalesArgument, options?: Intl.DateTimeFormatOptions) {
+      return toLocaleString.call(this, locales ?? 'en-AU', options);
+    });
+  });
+  afterAll(() => {
+    vi.mocked(Date.prototype.toLocaleString).mockRestore();
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  });
 
   it('the golden file holds every fixture and the three automatic-approvals windows, none with a piece 3 mark', () => {
     expect(Object.keys(GOLDEN).sort()).toEqual([...FIXTURES.map((f) => f.name), 'consent: a red line', 'consent: no red line', 'consent: a policy the window couldn’t check'].sort());

@@ -1,0 +1,3 @@
+# Verified on 2026-12-14: `test/clock-independent`
+
+- `docs/roadmap.md`: the Test stability row's search for tests that fail by when they run, checked against each fixed test's runs with the clock moved to just before a UTC midnight (test by test and per file, at several leads, against a run 20 minutes earlier), at 00:00 to 00:30 UTC (admin ops `daily`), in UTC, New York, Los Angeles, Kiritimati and Kuala Lumpur and in en-US, en-AU and de-DE (web `home-devices`, `reject-first`), and the sandbox link-counter test with an hour's end forced between its links (the scope flagged twice) and started 10 min 1 s before one (passes: it spans 4 s of sandbox time) (test-only; not merged, not deployed)

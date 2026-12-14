@@ -1,7 +1,8 @@
 // Manifest `near` block (D740, D797): the hackathon demo contracts' accounts.
 import { readFileSync } from 'node:fs';
+import { isPublishableKey, isTestPublishableKey } from '@hana-id/core';
 import { describe, expect, it } from 'vitest';
-import { loadEnv, manifestPath, manifestSchema } from './index.ts';
+import { TEST_PUBLISHABLE_KEY_RE, loadEnv, manifestPath, manifestSchema } from './index.ts';
 
 const raw = (): Record<string, unknown> => JSON.parse(readFileSync(manifestPath('sandbox-dev'), 'utf8')) as Record<string, unknown>;
 const issues = (m: Record<string, unknown>) => manifestSchema.safeParse(m).error?.issues.map((i) => `${i.path.join('.')}: ${i.message}`) ?? [];
@@ -151,9 +152,9 @@ describe('manifestSchema: near.demoStampsPublishableKey (D958)', () => {
     );
   });
 
-  it('has the shape of core\'s isPublishableKey, pk_test_ only', async () => {
-    const { isPublishableKey, isTestPublishableKey } = await import('@hana-id/core');
-    const { TEST_PUBLISHABLE_KEY_RE } = await import('./index.ts');
+  // Core is imported at the top, with the file: a dynamic import here loaded all of core inside the test's own 5 s,
+  // which a loaded machine (the full check, every package at once) went past once.
+  it('has the shape of core\'s isPublishableKey, pk_test_ only', () => {
     for (const k of ['pk_test_LDdtACFeHCNnfAE7rjZJchv7C88kHEPu7', `pk_live_${'1'.repeat(32)}`, 'pk_test_abc', `pk_test_${'a'.repeat(64)}`, `pk_test_${'a'.repeat(65)}`, 'pk_test_0000000000000000']) {
       expect(TEST_PUBLISHABLE_KEY_RE.test(k), k).toBe(isPublishableKey(k) && isTestPublishableKey(k));
     }

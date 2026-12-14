@@ -1015,7 +1015,8 @@ tests.
 amber line, end time, amounts, "No limit", the note, the toggle, the buttons); the fold's rows and explorer links once
 opened (as `consent.spec.ts` checks them with the switch off); that the toggle doesn't move (within 2 px of scroll
 rounding) when pressed and no button is under the pointer after an open or a close, at the page's bottom and with the
-fold long, at 420 and 320 px; the guard through an open and a close in the first second and clicks in place on the
+fold long, at 420 and 320 px (measured once the window's opening rise, the brand's 320 ms `jp-modal-in`, has ended:
+mid-rise the whole card is still moving); the guard through an open and a close in the first second and clicks in place on the
 toggle; the keyboard path (Tab, Enter, Tab, the dwell, Enter; skipped in WebKit, which tabs only to fields by
 default); "Allow anyway" with both switches on; no sideways scroll at 320 px. With `HANA_SHOTS_DIR` set,
 `tests/consent-fold-shots.spec.ts` saves every design fixture at 420 and 320 px, closed and open, with "Reject" first

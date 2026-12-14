@@ -26,8 +26,18 @@ async function consentWindow(page: Page, policy: string, o: { rejectFirst?: bool
   await runAction(page, 'consent', 'requestAutoApprove');
   const popup = await clickLauncher(page, 'Review in Journear Passport');
   await expect(row(popup)).toBeVisible();
+  await settled(popup);
   return popup;
 }
+
+/**
+ * Waits for the window's opening rise to end (the brand's modal animation, `jp-modal-in`: 320 ms from 10 px lower and
+ * 98 % size), so a box measured afterwards is where it stays. Measured during it, everything on the card is still
+ * moving into place: on a loaded machine the toggle was measured mid-rise and "moved" 3 to 6 px with no press involved.
+ * An endless animation (a spinner) is not waited for.
+ */
+const settled = (popup: Page) =>
+  popup.evaluate(() => Promise.all(document.getAnimations().filter((a) => Number.isFinite(a.effect?.getComputedTiming().endTime ?? Infinity)).map((a) => a.finished)).then(() => undefined));
 
 /** A box on screen (viewport coordinates). */
 const boxOf = (l: Locator) => l.evaluate((e) => {

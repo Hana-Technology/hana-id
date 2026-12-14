@@ -80,4 +80,11 @@ export interface HanaEnv {
    * details". A build constant: no page, vault message or partner can change it. Absent: the window is as before.
    */
   readonly simplerConsent?: true;
+  /**
+   * The line for queued requests (the env manifest's `approvalWindow.queueLine`): on a request window with more
+   * waiting, "{n} more after this." as the header's last row; "New request." on every request after the first; the
+   * screen between two requests says "Loading the request…". A build constant: no page, vault message or partner can
+   * change it. Absent: the windows are as before.
+   */
+  readonly queueLine?: true;
 }

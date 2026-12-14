@@ -206,9 +206,13 @@ Absent or `false`: off, the window as before. No manifest has it; the Tech Lead 
 (`docs/operations.md` "Reject first on red windows").
 `{ "simplerConsent": true }` (simpler approvals piece 5, D1058) gives the automatic-approvals window a short main view
 with its technical rows under "More details" (`HanaEnv.simplerConsent`, the auth pages' build only). Absent or
-`false`: the window as before. The two keys are independent, each optional, and the block names at least one (`{}` is
+`false`: the window as before. The keys are independent, each optional, and the block names at least one (`{}` is
 refused). No manifest has it; the Tech Lead turns it on for sandbox-dev after seeing the screenshots
 (`docs/operations.md` "The shorter automatic-approvals window").
+`{ "queueLine": true }` (piece 7, D1056) makes a request window with more waiting say "{n} more after this." in its
+"who is asking" box, each request after the first start with "New request.", and the screen between two requests say
+"Loading the request…". Only the auth pages' build changes (`HanaEnv.queueLine`). Absent or `false`: off. No manifest
+has it (`docs/operations.md` "The line for queued requests").
 
 `rpcFallback` (optional): a second NEAR JSON-RPC endpoint, `https` only and not `rpc` itself, ideally from another
 provider. The vault and the export window read from it (session re-syncs, the login's registry check, transaction

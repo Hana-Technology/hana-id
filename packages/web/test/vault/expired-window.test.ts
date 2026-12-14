@@ -8,7 +8,7 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { base64Encode, encodeNearTransaction, nearHashString, nearImplicitPublicKey, sha256, utf8 } from '@hana-id/core';
 import { functionSelector } from '@hana-id/core/decode';
-import { ANSWER_WAIT_MS, NOT_APPROVED_TEXT, STILL_CHECKING_TEXT, startApprovePage } from '../../src/auth/approve-page.ts';
+import { ANSWER_WAIT_MS, NOT_APPROVED_TEXT, STILL_CHECKING_TEXT, VAULT_CHECK_MS, startApprovePage } from '../../src/auth/approve-page.ts';
 import { FakeWindow as PageWin, type RemoteWindow, asWindow, pageText, remoteWindow, resetDom } from '../auth/helpers.ts';
 import { Browser, ENV, RPC_FALLBACK, type FakeWindow, type Google, type Tab, google, login, makeConfig, openApproval, readyTab, sleepReal, waitLauncher } from './harness.ts';
 import { CHAIN, EVM_VAULT, PASSPHRASE, evmTx, payment, stellarTx, typedData } from './chains.ts';
@@ -241,7 +241,7 @@ describe('a request that ends while its window shows it: the window closes or sa
     // The result is posted, but the vault does not get it (nothing is pumped to it) for longer than ANSWER_WAIT_MS.
     await sleepReal(ANSWER_WAIT_MS + 200);
     expect(w.heading()).toBe(STILL_CHECKING_TEXT.heading);
-    expect(pageText()).toBe('Still checkingSee Partner.');
+    expect(pageText()).toBe('Still checkingSee Partner.Close now');
     expect(w.page.state).toBe('answering');
     // The vault wakes: it takes the answer and signs (or grants).
     w.pump();
@@ -254,6 +254,25 @@ describe('a request that ends while its window shows it: the window closes or sa
     expect(w.drawn).not.toContain(NOT_APPROVED_TEXT.heading);
     expect(w.drawn).toContain(STILL_CHECKING_TEXT.heading);
     expect(pageText()).not.toContain('Nothing was sent');
+    w.page.stop();
+  });
+
+  it('the vault goes (the partner page closed) while the window waits for its word: "Not approved", never "Approved" (D1055)', async () => {
+    const { t, a } = await session();
+    const reply = t.request('personal_sign', ['0x68656c6c6f', a.evm]);
+    reply.catch(() => undefined);
+    await waitLauncher(t, 'Review in Journear Passport');
+    const popup = openApproval(t);
+    await popup.next('hana:approve-request');
+    const w = realWindow(t, popup);
+    w.pump();
+    w.pressPrimary();
+    expect(w.page.state).toBe('answering');
+    w.vaultSide.closed = true; // the result never reaches a vault
+    await sleepReal(VAULT_CHECK_MS + 200);
+    expect(w.heading()).toBe(NOT_APPROVED_TEXT.heading);
+    await sleepReal(0);
+    for (const word of WENT_AHEAD) expect(w.drawn).not.toContain(word);
     w.page.stop();
   });
 

@@ -7,8 +7,9 @@
   So the window said "Nothing was sent" for something that was sent, and a retry could pay twice. Now:
   1. **After `ANSWER_WAIT_MS` (3 s) with no word**, the window shows, in the Tech Lead's words of 2026-12-14,
      **"Still checking"** (heading) and **"See {App}."** (`approve-page.ts` `STILL_CHECKING_TEXT`; the app's name as
-     every window shows it, "this app" when it isn't shown, D967). It keeps waiting with no countdown, no close and
-     no bye.
+     every window shows it, "this app" when it isn't shown, D967), with the existing Close now (as on the other end
+     screens; after the re-review of PR 385) and no countdown. It keeps waiting. Every second (`VAULT_CHECK_MS`) it
+     checks whether the vault is gone by the strict rule below, and only then switches to "Not approved".
   2. **"Approved" / "Allowed"** only on the vault's `hana:approve-answered` `approved`, as in D1054.
   3. **"Not approved. This request took too long. Nothing was sent or approved."** only on the vault's explicit
      `rejected` answer (including a late answer), or when the vault is verifiably gone at the press: the opener

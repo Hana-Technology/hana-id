@@ -5787,8 +5787,8 @@ it only as the fallback. So the partner page, and any script on it, holds a Wind
   for every result from the popup in use, and `hana:approve-confirms` once per popup so the window knows to wait for
   it); a late answer (the vault's timer late, answered `rejected`) or no vault to take the answer (the opener closed,
   the vault frame gone, the post failing) says "Not approved". A confirming vault that is merely silent (a suspended
-  partner tab) is never taken as a no: after 3 s the window says "Still checking. See {App}." and keeps waiting
-  (D1055), because that vault can still take the queued answer and sign when it wakes; a "Nothing was sent" then
+  partner tab) is never taken as a no: after 3 s the window says "Still checking. See {App}." with Close now and keeps
+  waiting, switching to "Not approved" only if a once-a-second check finds the vault verifiably gone (D1055), because that vault can still take the queued answer and sign when it wakes; a "Nothing was sent" then
   could make someone pay twice. These messages only choose the window's words: what is signed is
   still decided by the vault alone, on the digest; the partner page can't send them (the window takes them only from
   the authenticated vault, like requests), and the worst a forged or missing one could do is the wrong words, never a

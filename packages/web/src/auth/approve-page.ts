@@ -118,6 +118,11 @@ export const ANSWER_WAIT_MS = 3_000;
  * D1055 (the Tech Lead's wording of 2026-12-14): what the window says while a confirming vault has not answered yet,
  * around the app's name ("Still checking. See {App}.").
  */
+/**
+ * D1055: while it waits for a confirming vault, how often the window checks whether the vault is gone (the opener
+ * closed or missing, its vault frame no longer there; a suspended tab is not gone), to say "Not approved" then.
+ */
+export const VAULT_CHECK_MS = 1_000;
 export const STILL_CHECKING_TEXT = Object.freeze({ heading: 'Still checking', line: ['See ', '.'] as const });
 /**
  * D1054 (the Tech Lead's wording of 2026-12-14): what the window says when an Approve or Allow was not taken: only on
@@ -427,7 +432,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   /** D1054: the vault said it answers every result (hana:approve-confirms). */
   let vaultConfirms = false;
   /** D1054: the Approve or Allow waiting for the vault's word, and the wait's timer. */
-  let awaiting: { readonly c: Current; readonly timer: ReturnType<typeof setTimeout> } | null = null;
+  let awaiting: { readonly c: Current; timer: ReturnType<typeof setTimeout>; check: ReturnType<typeof setTimeout> } | null = null;
   let primary: HTMLButtonElement | null = null;
   /**
    * D1049: the build's switch (`HanaEnv.rejectMainOnRed`, a constant of this build: nothing the vault, a partner or a
@@ -1248,7 +1253,19 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     // The screen stays as it is, its buttons off, for the instant the vault's word takes.
     for (const b of d.doc.querySelectorAll<HTMLButtonElement>('.actions.decide button')) b.disabled = true;
     // D1055: past ANSWER_WAIT_MS it says it is still checking and goes on waiting; nothing is decided here.
-    awaiting = { c, timer: setTimeout(() => showStillChecking(c), ANSWER_WAIT_MS) };
+    awaiting = { c, timer: setTimeout(() => showStillChecking(c), ANSWER_WAIT_MS), check: setTimeout(checkVaultGone, VAULT_CHECK_MS) };
+  }
+
+  /** D1055: while waiting, the vault verifiably gone (same strict rule as at the press) → Not approved; else check again. */
+  function checkVaultGone(): void {
+    const a = awaiting;
+    if (!a || stopped) return;
+    if (vaultGone()) {
+      endAwaiting();
+      showNotApproved();
+      return;
+    }
+    a.check = setTimeout(checkVaultGone, VAULT_CHECK_MS);
   }
 
   /** D1055: a confirming vault has not answered yet; the wait goes on (only the vault's word or the vault going ends it). */
@@ -1259,6 +1276,8 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
         'section',
         { class: 'panel answered', attrs: { 'aria-busy': 'true' } },
         d.h('div', { attrs: { role: 'status' } }, d.h('h1', { class: 'outcome' }, STILL_CHECKING_TEXT.heading), d.h('p', {}, STILL_CHECKING_TEXT.line[0], appWords(d, c.msg.appName, APP_IN_LINE), STILL_CHECKING_TEXT.line[1])),
+        // A way out if the app's tab never comes back: Close now, as on the other end screens (no countdown here).
+        d.h('div', { class: 'answered-foot' }, closeNowButton()),
       ),
     );
   }
@@ -1273,7 +1292,10 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   }
 
   function endAwaiting(): void {
-    if (awaiting) clearTimeout(awaiting.timer);
+    if (awaiting) {
+      clearTimeout(awaiting.timer);
+      clearTimeout(awaiting.check);
+    }
     awaiting = null;
   }
 

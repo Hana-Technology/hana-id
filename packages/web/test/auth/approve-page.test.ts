@@ -26,6 +26,7 @@ import {
   ANSWER_WAIT_MS,
   NOT_APPROVED_TEXT,
   STILL_CHECKING_TEXT,
+  VAULT_CHECK_MS,
   WAIT_HOLD_MS,
   WAIT_TEXT,
   AUTO_APPROVE_PAUSED_TEXT,
@@ -2833,7 +2834,7 @@ describe('/approve: "Approved" only on the vault’s word; "Not approved" only o
           expect(heading()).not.toBe(STILL_CHECKING_TEXT.heading);
           vi.advanceTimersByTime(1);
           expect(heading()).toBe('Still checking');
-          expect(pageText()).toBe('Still checkingSee Partner App.');
+          expect(pageText()).toBe('Still checkingSee Partner App.Close now');
           expect(page.state).toBe('answering');
           // However long the vault stays silent: no negative, no close, no bye.
           vi.advanceTimersByTime(10 * 60_000);
@@ -2867,7 +2868,55 @@ describe('/approve: "Approved" only on the vault’s word; "Not approved" only o
           arm();
           click(primary());
           vi.advanceTimersByTime(ANSWER_WAIT_MS);
-          expect(pageText()).toBe('Still checkingSee this app.');
+          expect(pageText()).toBe('Still checkingSee this app.Close now');
+        });
+
+        it('still checking: Close now (after its 1 s) says bye and closes, as on the other end screens', () => {
+          startIn('vault', rejectMainOnRed);
+          send(req());
+          confirms();
+          arm();
+          click(primary());
+          vi.advanceTimersByTime(ANSWER_WAIT_MS);
+          const closeNow = document.querySelector<HTMLButtonElement>('#approve-close');
+          expect(closeNow?.className).toBe('secondary jp-btn jp-btn-secondary');
+          expect(document.querySelector('.countdown')).toBeNull();
+          click(closeNow);
+          expect(win.closed).toBe(false); // Close now takes a press only 1 s after it is shown
+          vi.advanceTimersByTime(GUARD_DELAY_MS);
+          click(document.querySelector('#approve-close'));
+          expect(win.closed).toBe(true);
+          expect(results().at(-1)).toEqual({ v: 1, t: 'hana:approve-bye' });
+        });
+
+        for (const mode of ['vault', 'partner'] as const) {
+          it(`(${mode}-opened) still checking, then the vault verifiably goes → Not approved; a silent vault stays "Still checking"`, () => {
+            const { opener } = startIn(mode, rejectMainOnRed);
+            send(req());
+            confirms();
+            arm();
+            click(primary());
+            vi.advanceTimersByTime(ANSWER_WAIT_MS + VAULT_CHECK_MS * 5);
+            expect(heading()).toBe('Still checking');
+            if (mode === 'vault') opener.closed = true;
+            else delete opener.frames[FRAME];
+            vi.advanceTimersByTime(VAULT_CHECK_MS);
+            expect(heading()).toBe('Not approved');
+            expect(pageText()).toContain(NOT_APPROVED);
+          });
+        }
+
+        it('the vault going before the 3 s are up → Not approved straight from the wait', () => {
+          const { opener } = startIn('partner', rejectMainOnRed);
+          send(req());
+          confirms();
+          arm();
+          click(primary());
+          opener.closed = true;
+          vi.advanceTimersByTime(VAULT_CHECK_MS);
+          expect(heading()).toBe('Not approved');
+          vi.advanceTimersByTime(ANSWER_WAIT_MS);
+          expect(heading()).toBe('Not approved');
         });
 
         it('a vault that never said it answers (an older vault): the answered screen at once, as before', () => {

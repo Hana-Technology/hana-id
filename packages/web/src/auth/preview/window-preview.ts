@@ -150,6 +150,12 @@ export interface WindowPreview {
    */
   beforeApprove(): Promise<'go' | 'ask'> | null;
   readonly busy: boolean;
+  /**
+   * D1049 (simpler approvals, piece 3): whether the result on show has a red line (`more_leaving`, `more_allowed`). The
+   * page reads it when the slot gained something (`onAdded`) and, with the build's switch on, turns its buttons to the
+   * red form for good. Display only: the engine and what is signed are untouched.
+   */
+  danger(): boolean;
   /** The window moved on (a new request, an answer, closed): abandons any run. */
   stop(): void;
 }
@@ -163,9 +169,16 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
   const ctrl = new AbortController();
   /** The result on show (a run that can be compared at Approve), and when it landed. */
   let shown: { run: PreviewRun; view: PreviewView; at: number } | null = null;
+  /** The view the slot shows now, whatever its run (D1049: whether it has a red line). */
+  let onShow: PreviewView | null = null;
   const decoded = deps.decoded;
   const evm = decoded.kind === 'evm_tx' ? decoded : null;
 
+  const showView = (s: PreviewSlot, view: PreviewView, changed = false) => {
+    onShow = view;
+    if (changed) s.show(view, true);
+    else s.show(view);
+  };
   const request = () => ({ chainId: (evm as NonNullable<typeof evm>).chainId, from: deps.from, tx: (evm as NonNullable<typeof evm>).tx });
   const viewOf = (run: PreviewRun): PreviewView => previewView(summary as ApprovalSummary, decoded, run);
 
@@ -197,7 +210,7 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
       const s = slot;
       void runOnce(PREVIEW_TIMEOUT_MS).then(({ run, view }) => {
         if (stopped) return;
-        s.show(view);
+        showView(s, view);
         if (comparable(run)) shown = { run, view, at: deps.now() };
         if (!isUnavailableView(view) && view.lines.length + view.rows.length + view.permissions.length > 0) deps.onAdded();
       });
@@ -215,19 +228,22 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
         const verdict = recheckVerdict(was, { run, view });
         if (verdict === 'cannot') {
           // No fresh result: the one on show stays, and the press goes through.
-          s.show(was.view);
+          showView(s, was.view);
           return 'go';
         }
         // A fresh result is on show from now on, never the older one it replaced; only a worse one holds the press.
         shown = { run, view, at: deps.now() };
         if (verdict === 'same') {
-          s.show(view);
+          showView(s, view);
           return 'go';
         }
-        s.show(view, true);
+        showView(s, view, true);
         deps.onAdded();
         return 'ask';
       });
+    },
+    danger() {
+      return onShow?.lines.some((l) => l.level === 'danger') ?? false;
     },
     stop() {
       stopped = true;

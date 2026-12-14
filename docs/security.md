@@ -7081,6 +7081,12 @@ Fixed:
   copy; the entry still runs to 2027-02-28 (a bare `cargo test` there without `NEAR_SANDBOX_BIN_PATH` still
   downloads), the rest to 2027-03-31. The serde_json plan above now renews the guestbook's and
   the stamps' places to 2027-03-31. The audit then read 33 advisories, 33 triaged, 0 failing.
+  2026-12-14 (D975, D981): hana-signer, integration-tests, mock-mpc and webauthn-probe on serde_json 1.0.157
+  (published 2026-12-07T03:08:15Z, so past the 7-day release age; nothing else moved), which fixes RUSTSEC-2026-0650,
+  -0649 and -0659; those four lockfiles left the three entries. The guestbook and the stamps stay on 1.0.154 (pinned
+  lockfiles, locked deployed code; the advisories don't reach them, as above), renewed to 2027-03-31. hana-signer's
+  new build (code hash `HFWuVq9J…`, `contract-interface.md`) reaches sandbox-dev with the v5 → v7 upgrade. The audit
+  then read 21 advisories, 21 triaged, 0 failing.
   **Still to do by a person**: turn on Dependabot alerts (off on 2026-11-09). Open decision: zod
   3 → 4 (D451).
 - **APIW-4, APIV-3, APIV-7, OPER-5, OPER-6, OPER-11 (Low/Info)**: as in D100. APIV-5: a "KEK compromised" runbook

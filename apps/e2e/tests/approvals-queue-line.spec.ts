@@ -9,7 +9,7 @@ import { type Page } from '@playwright/test';
 import { parseFunctionSignature } from '@hana-id/core/decode';
 import { routeQueueLine } from '../src/browser-routes.ts';
 import { EVM_CHAIN_ID } from '../src/stack.ts';
-import { approve, clickLauncher, errorCode, expect, login, newApp, okValue, openPartner, peek, reject, runAction, test } from './fixtures.ts';
+import { animationsDone, approve, clickLauncher, errorCode, expect, login, newApp, okValue, openPartner, peek, reject, runAction, test } from './fixtures.ts';
 
 // Never retried (D985): the guard's timing on a queued window, where a pass on a second try is a regression.
 test.describe.configure({ retries: 0 });
@@ -63,6 +63,7 @@ const answeredSeen = (popup: Page) => popup.evaluate(() => (window as any).__ans
 
 /** The approving button's box, rounded. */
 const box = async (popup: Page) => {
+  await animationsDone(popup);
   const b = await approving(popup).boundingBox();
   return b && { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.width), h: Math.round(b.height) };
 };

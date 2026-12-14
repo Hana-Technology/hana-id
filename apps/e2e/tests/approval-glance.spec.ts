@@ -6,7 +6,7 @@ import { type Page } from '@playwright/test';
 import { approvalContent } from '@hana-id/core';
 import { parseFunctionSignature, shortId } from '@hana-id/core/decode';
 import { EVM_CHAIN_ID, PARTNER_ORIGIN, VAULT_ORIGIN } from '../src/stack.ts';
-import { clickLauncher, expect, login, newApp, newLiveApp, openPartner, runAction, test, whoWhereOnFirstScreen } from './fixtures.ts';
+import { animationsDone, clickLauncher, expect, login, newApp, newLiveApp, openPartner, runAction, test, whoWhereOnFirstScreen } from './fixtures.ts';
 
 const RECIPIENT = '0x000000000000000000000000000000000000dEaD';
 const TOKEN = '0x1111111111111111111111111111111111111111';
@@ -110,6 +110,7 @@ test('the header names the app beside its tile; a collection permission on an un
     - text: "Sandbox, marked by Journear Passport: test app, test money only"
   `);
   await expect(head.locator('.who .origin')).toBeVisible();
+  await animationsDone(popup);
   const box = await head.locator('.app-tile').boundingBox();
   expect([Math.round(box?.width ?? 0), Math.round(box?.height ?? 0)]).toEqual([40, 40]);
   await closedFold(popup);

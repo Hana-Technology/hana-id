@@ -2675,6 +2675,35 @@ Known limits, open while the switch is off:
   wallet's root (the spec's model).
 - Only the passkey's own sign-in offers it; a backup's sign-in keeps D875's banners for its own changes.
 
+### `hana.linkAccount()` on a passkey wallet (D1059 piece 4, D1065; `vault/login.ts` `PendingLink`, `passkeyLinkStep`; `auth/login-page.ts`, `auth/email-page.ts`; `apps/api/src/links.ts`; built, unreachable in every env)
+
+A partner's button adds a Google or email backup to a wallet made with a passkey. The risks are an add the owner
+didn't approve (a hostile page, a stolen backup, a passkey being removed), a proof made for one add used for another,
+and a result the chain doesn't hold. The contract decides (`link_identity`, pending for `change_delay_ms`, with the
+epoch and salt); the API checks the proof and its own rules first; the vault checks everything before the window is
+asked anything (`architecture.md` "Linking" step 9).
+
+| Invariant | Enforced by |
+|---|---|
+| Only the wallet's passkey proves an add: an ordinary answer, its `sub` the account's root, read on both NEAR providers, under the 32 bytes of the `link_account` nonce over this root, the new identity, the epoch and the salt; another passkey ("Wrong passkey."), another nonce, signer or identity, a registering answer or a token sends nothing | `passkeyLinkStep` (`checkPasskeyAnswer`); `passkey-link-account.test.ts` "the passkey's proof" |
+| A backup never adds another (D1059 answer 4): the vault asks only the passkey, and the API refuses a backup's token as the account's side (`422 passkey_required`), whatever the removal | `PendingLink.runLink`; `apps/api/src/links.ts` `precheckLink`; `passkey-links.test.ts` "a backup never adds another" |
+| No add while the passkey's removal waits or is in force (D1059 answer 5): refused before the window is asked anything, again at the passkey's answer (a removal asked meanwhile), and by the API (`409 removal_waiting`, nothing relayed; the contract alone would take it) | `PendingLink.runLink`, `passkeyLinkStep` (`removalWaiting: 'refuse'`); `apps/api/src/links.ts`; `passkey-link-account.test.ts` "the passkey's removal waiting, or in force", "a removal asked while the window was open"; `passkey-links.test.ts` "no add while the passkey's removal waits" |
+| Every precondition before any prompt, from reads both NEAR providers agree on (`readPasskeyAccount`): the build's switch, SDK 0.8.0 or later, the app listing `passkey`, room, the kind free, no signing call waiting; one provider, a failed read or a disagreement refuses (`identity_unchecked`) | `PendingLink.runLink`; `passkey-link-account.test.ts` "every precondition is refused before the window is given anything" |
+| A hostile page can start it only from a click, and can't pick the account: the window says "Add a backup" first, Google's chooser (`prompt=select_account`) or the typed address shows the account, and the passkey's own prompt confirms; the link then waits 24 h with its banner | `login-page.ts` (task `backup`); `login-follow.test.ts` "a passkey wallet's link task"; the e2e spec |
+| A signing call waiting sends nothing, checked again just before `/v1/link` | `passkeyLinkStep`; `passkey-link-account.test.ts` "a signing call that began to wait meanwhile" |
+| A result only from the API's answer or both providers: a lost answer is success only where both show the waiting member (`linkLanded`), else `link_unknown` ("We couldn't tell if the backup was added."), never "failed" | `passkeyLinkStep`; `passkey-link-account.test.ts` "a lost one judged from the chain both ways" |
+| The proof is the shared step 6-4's offer uses (one function), so both flows hold the same checks; 6-4's behaviour is unchanged | `passkeyLinkStep`; `passkey-backup.test.ts` (unchanged) |
+| No new words: the screens are 6-4's (W12, W13, W35, W11, W18, W19, D881's lines) and D1041's "Wrong passkey." | `backup-text.ts`, `change-text.ts`; `email-backup.test.ts` "hana.linkAccount()'s backup: the same screens" |
+| The credential id the vault names in `prove` is kept only in memory with the session it opened (never stored); without it the sheet lists the site's passkeys and the check decides | `vault.ts` `Session.passkeyCredentialId`; `passkey-link-account.test.ts` "a session the vault doesn't know the passkey of" |
+
+Known limits, open while the switch is off:
+
+- The contract itself still takes an add by a backup, and while the passkey's removal waits, from a direct call
+  (D1059 answer 10: the optional contract rules wait for the next upgrade made for another reason). Journear's
+  relay refuses both.
+- After a refusal the window showed, the page is answered once the window has gone (at most `AFTERWORD_MS`), so the
+  person reads why first; a window Google's page cut off from the vault counts as gone at once.
+
 ### Key export of a passkey's wallet (passkey-spec.md piece 6 "Key export", D1041; `packages/web/src/auth/export-page.ts`, `vault.ts` `exportPasskeySub`; built, unreachable in every env)
 
 The export window's fresh sign-in for a wallet a passkey opened (`architecture.md` "Key export"). To the contract and

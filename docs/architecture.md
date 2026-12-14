@@ -643,6 +643,26 @@ message.
    over `link_new`: a Google nonce, or a `link_new` commitment for the email step), checks the new identity has no
    wallet and no account, asks (`prove`) for the account root's proof over `link_account`, and relays
    `POST /v1/link`. The link is pending for `change_delay_ms`.
+   **On a wallet made with a passkey** (passkey linking piece 4, D1065; only in a build with the passkey switch, for
+   an SDK of 0.8.0 or later, an app whose `login_methods` name `passkey`): the new method is the wallet's backup and
+   only the passkey proves it (D1059 answers 3 to 5). Before the window is given anything the vault refuses
+   (`link_refused` `unsupported`) a removal of the passkey waiting or in force, and `busy` while one of the page's
+   signing calls waits, from the passkey's account read on both NEAR providers (`readPasskeyAccount`; a
+   disagreement is `api_unavailable` `identity_unchecked`), besides the checks above. The task carries
+   `backup: true`: the window opens on "Add a backup" (W12, W13, the one method, Cancel) and its follow-up mode
+   draws piece 6-4's backup screens from `backup.at` 0 (the first notice is at slot 2). After the new sign-in's
+   checks the vault runs the same passkey step as 6-4's offer (`passkeyLinkStep`, one function both use): `prove`
+   with provider `passkey`, purpose `link_account` over `{rootIk, newIk, epoch, salt}`, ten minutes, and the
+   credential id when the passkey opened this session (kept in memory with it; otherwise the sheet lists the site's
+   passkeys and the check decides); the answer is checked as this wallet's own passkey (ordinary, its `sub`, both
+   providers); a removal asked meanwhile refuses (`removal_waiting`); a signing call waiting sends nothing; then
+   `POST /v1/link` with the proof as `accountJwt`, a lost answer judged by `linkLanded`. The window's last word is
+   "Backup added." or why not (W19, "Wrong passkey.", "We couldn't tell if the backup was added.", D881's lines);
+   the partner's answer is the usual `{provider, status: 'pending', effectiveAtMs}` or an existing code. The page
+   closes the window when the call rejects (the SDK's rule), so after a refusal the window showed, the vault answers
+   only once the window has gone (its handle reads closed; a handle Google's page cut off counts as gone), at most
+   `AFTERWORD_MS`. The API refuses such an add while the removal waits (`409 removal_waiting`) and by a backup
+   (`passkey_required`).
 
 ### Wallet directory (D310–D317, D346)
 
@@ -2713,7 +2733,7 @@ the next section (piece 6-2). The vault never calls WebAuthn.
   root only to such an SDK, and gives it `passkeyRemoval` (piece 6-3): null, or the identity's `retirement` as
   `{effectiveAtMs, requestedByKind, inForce, final}`, a passkey wallet's account read on both providers
   (`readPasskeyAccount`; a disagreement is `api_unavailable`). An older SDK gets `{methods}` exactly. `hana_linkAccount`
-  refuses a passkey wallet (a later piece); key export names the passkey to the export window, which asks for it
+  adds a backup, proved by the passkey (D1065, "Linking" step 9); key export names the passkey to the export window, which asks for it
   ("Key export", D1041), unless a backup opened the session. A backup is offered in the sign-in window instead of
   `hana_linkAccount` (6-4, below), and a backup's own sign-in opens the wallet and exports its key ("A backup opens
   the passkey wallet", below).

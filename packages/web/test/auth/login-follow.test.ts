@@ -5,6 +5,7 @@
 // sign-in (`hana.linkAccount`): Google with the vault's nonce, or the email step over `link_new`.
 import { relayIdFor, sessionNonce } from '@hana-id/core';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { BACKUP_TEXT } from '../../src/auth/backup-text.ts';
 import { readEmailContext } from '../../src/auth/email-storage.ts';
 import type { GoogleEmailFlow } from '../../src/auth/google.ts';
 import { EMAIL_PATH, startLoginPage } from '../../src/auth/login-page.ts';
@@ -108,5 +109,82 @@ describe('/login with the follow-up channel (batch 8b)', () => {
     await s.page.done;
     expect(s.win.location.assigned).toEqual([`${EMAIL_PATH}#${p.relayId}`]);
     expect(readEmailContext(s.win.sessionStorage, p.relayId, NOW)?.context.proof).toEqual({ purpose: 'link_new', commitment });
+  });
+
+  // Passkey linking piece 4 (D1065): `hana.linkAccount()` on a passkey wallet: the window says first it is a backup.
+  describe('a passkey wallet’s link task (`backup: true`)', () => {
+    const buttons = () => [...document.querySelectorAll('section button')].map((b) => [b.id, b.textContent]);
+    const googleTask = { kind: 'link', provider: 'google', prove: { method: 'google', nonce: 'L'.repeat(43), loginHint: null }, backup: true };
+
+    it('opens on Add a backup: W12, W13, the one method asked for and Cancel; nothing else drawn, nowhere gone yet', async () => {
+      const s = setup();
+      const p = params({ methods: ['google', 'email'], followKey: crypto.getRandomValues(new Uint8Array(32)), task: googleTask });
+      s.win.message(p, ENV.vaultOrigin, s.vault);
+      expect((await s.page.done).stage).toBe('choosing');
+      expect(document.querySelector('h1')?.textContent).toBe(BACKUP_TEXT.heading);
+      expect(document.querySelector('h1')?.textContent).toBe('Add a backup');
+      expect(document.getElementById('backup-why')?.textContent).toBe('If you lose this passkey, you lose this wallet. Nobody can get it back.');
+      expect(buttons()).toEqual([
+        ['backup-google', 'Continue with Google'],
+        ['backup-cancel', 'Cancel'],
+      ]);
+      // No device-bound line (W14) and no other method: this window has no passkey answer to read it from.
+      expect(document.body.textContent).not.toContain(BACKUP_TEXT.bodyDeviceBound);
+      expect(document.getElementById('backup-email')).toBeNull();
+      expect(s.win.location.assigned).toEqual([]);
+      // Nothing is stored for the next step until a method is chosen.
+      expect(readEmailContext(s.win.sessionStorage, p.relayId, NOW)).toBeNull();
+    });
+
+    it('Continue with Google: on to Google with the vault’s nonce, under Add a backup, the backup remembered for the follow-up mode', async () => {
+      const s = setup();
+      const p = params({ methods: ['google', 'email'], followKey: crypto.getRandomValues(new Uint8Array(32)), task: googleTask });
+      s.win.message(p, ENV.vaultOrigin, s.vault);
+      await s.page.done;
+      (document.getElementById('backup-google') as HTMLButtonElement).click();
+      await new Promise((r) => setTimeout(r, 450));
+      expect(document.querySelector('h1')?.textContent).toBe('Add a backup');
+      const url = new URL(s.win.location.assigned[0]!);
+      expect(url.searchParams.get('nonce')).toBe('L'.repeat(43));
+      expect(url.searchParams.get('prompt')).toBe('select_account');
+      expect(readEmailContext(s.win.sessionStorage, p.relayId, NOW)?.context.backup).toEqual({ provider: 'google', at: 0 });
+    });
+
+    it('Continue with email: the email step over link_new, the backup remembered', async () => {
+      const s = setup();
+      const commitment = { scopeId: 's1', rootIk: 'a'.repeat(64), epoch: 0, salt: [1, 2] };
+      const p = params({ methods: ['google', 'email'], followKey: crypto.getRandomValues(new Uint8Array(32)), task: { kind: 'link', provider: 'email', prove: { method: 'email', purpose: 'link_new', commitment }, backup: true } });
+      s.win.message(p, ENV.vaultOrigin, s.vault);
+      await s.page.done;
+      expect(buttons()).toEqual([
+        ['backup-email', 'Continue with email'],
+        ['backup-cancel', 'Cancel'],
+      ]);
+      (document.getElementById('backup-email') as HTMLButtonElement).click();
+      expect(s.win.location.assigned).toEqual([`${EMAIL_PATH}#${p.relayId}`]);
+      const c = readEmailContext(s.win.sessionStorage, p.relayId, NOW)?.context;
+      expect(c?.proof).toEqual({ purpose: 'link_new', commitment });
+      expect(c?.backup).toEqual({ provider: 'email', at: 0 });
+    });
+
+    it('Cancel closes the window (the vault ends the link as cancelled); nothing stored, nowhere gone', async () => {
+      const s = setup();
+      const p = params({ methods: ['google', 'email'], followKey: crypto.getRandomValues(new Uint8Array(32)), task: googleTask });
+      s.win.message(p, ENV.vaultOrigin, s.vault);
+      await s.page.done;
+      (document.getElementById('backup-cancel') as HTMLButtonElement).click();
+      expect(s.win.closed).toBe(true);
+      expect(s.win.location.assigned).toEqual([]);
+    });
+
+    it('a link task without the mark goes straight on, as before', async () => {
+      const s = setup();
+      const { backup: _b, ...plain } = googleTask;
+      const p = params({ methods: ['google', 'email'], followKey: crypto.getRandomValues(new Uint8Array(32)), task: plain });
+      s.win.message(p, ENV.vaultOrigin, s.vault);
+      await s.page.done;
+      expect(document.getElementById('backup-offer')).toBeNull();
+      expect(readEmailContext(s.win.sessionStorage, p.relayId, NOW)?.context.backup).toBeUndefined();
+    });
   });
 });

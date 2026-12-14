@@ -82,6 +82,15 @@ describe('the passkey’s `prove` for a backup’s link_account', () => {
     ];
     for (const p of bad) expect(isPasskeyProve(p)).toBe(false);
   });
+
+  it('may leave out the credential id (the sheet then lists the site’s passkeys), never send it empty or as anything else', () => {
+    const { credentialId: _c, ...noId } = passkeyProve;
+    expect(isPasskeyProve(noId)).toBe(true);
+    expect(isFollowNotice({ t: 'prove', why: 'link_account', prove: noId, provider: 'passkey' })).toBe(true);
+    for (const credentialId of [undefined, null, 1, '', 'a b']) expect(isPasskeyProve({ ...noId, credentialId })).toBe(false);
+    // Four fields only without it: no other key takes its place.
+    expect(isPasskeyProve({ ...noId, nonce })).toBe(false);
+  });
 });
 
 describe('the member’s notice', () => {

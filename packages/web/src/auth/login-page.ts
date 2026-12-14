@@ -57,7 +57,8 @@ import { appLogo } from './logo.ts';
 import { type PageWindow, VAULT_FRAME_NAME, childFrame, fromPartnerVault, isFramed } from './page-window.ts';
 import { markEmailShare } from './share-handoff.ts';
 import { sharedWalletLine } from './shared-wallet.ts';
-import { BTN, icon } from './ui.ts';
+import { BTN, alert, icon } from './ui.ts';
+import { BACKUP_TEXT } from './backup-text.ts';
 import { vaultSignals } from './vault-signal.ts';
 
 export type OpenerMode = 'partner' | 'vault' | 'export' | 'home';
@@ -435,6 +436,11 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
       // among these: it has its own two locks (`passkeyOn` above) and its own button.
       const offered = msg.methods?.filter((m) => m !== 'passkey');
       const methods: readonly LoginMethod[] = offered && offered.includes('email') && env.emailIssuerUrl ? offered : ['google'];
+      /**
+       * Passkey linking piece 4: `hana.linkAccount()` on a passkey wallet: the new method is its backup, and the 6-4
+       * screens show its outcome (the vault's first notice is at slot 2: `backup.at` 0).
+       */
+      const backup: EmailContext['backup'] = task?.backup === true ? { provider: task.provider, at: 0 } : null;
       /** The email context: the email step's facts, and (batch 8b) the follow-up mode's, which a Google login needs too. */
       const storeContext = (proof: EmailContext['proof'] = null, signup: EmailContext['signup'] = null): boolean => {
         try {
@@ -469,6 +475,7 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
               challengeId: null,
               proof,
               ...(signup ? { signup } : {}),
+              ...(backup ? { backup: { ...backup } } : {}),
               exportMode: mode === 'export',
             },
             now(),
@@ -489,7 +496,7 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
         // D400: it navigates once the vault acked (or after SIGNAL_ACK_WAIT_MS): Chromium drops the signal's source
         // when the navigation starts in the same task.
         if (tell || mode !== 'export') signals.post('google');
-        d.show(d.h('section', { class: 'panel' }, d.h('h1', {}, mode === 'export' ? 'Confirm it’s you' : 'Signing in'), intro(), shared(), d.h('p', { class: 'muted' }, 'Continuing to Google…')));
+        d.show(d.h('section', { class: 'panel' }, d.h('h1', {}, mode === 'export' ? 'Confirm it’s you' : backup ? BACKUP_TEXT.heading : 'Signing in'), intro(), shared(), d.h('p', { class: 'muted' }, 'Continuing to Google…')));
         state = { stage: 'redirecting', mode, url };
         void signals.leave(() => {
           finish(state);
@@ -505,8 +512,39 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
       };
       if (task) {
         // `hana.linkAccount`: the new method's own sign-in, straight away (the SDK named it).
-        if (task.prove.method === 'email') toEmail({ purpose: 'link_new', commitment: task.prove.commitment });
-        else toGoogle(false);
+        const go = (): void => {
+          if (task.prove.method === 'email') toEmail({ purpose: 'link_new', commitment: task.prove.commitment });
+          else toGoogle(false);
+        };
+        if (!backup) return go();
+        // Passkey linking piece 4 (D1065): a passkey wallet's backup says first that it is one, not a sign-in: W12,
+        // W13, the one method the app asked for, and Cancel (the window closes: the vault ends the link, cancelled).
+        // No device-bound line (W14): no passkey answered in this window to read it from.
+        const method = d.h('button', { class: 'jp-provider primary', attrs: { type: 'button', id: `backup-${task.provider}` } }, icon(d, task.provider === 'google' ? 'google' : 'mail'), task.provider === 'google' ? BACKUP_TEXT.google : BACKUP_TEXT.email);
+        const cancel = d.h('button', { class: `${BTN.secondary} jp-btn-lg`, attrs: { type: 'button', id: 'backup-cancel' } }, 'Cancel');
+        method.addEventListener('click', () => {
+          method.setAttribute('disabled', '');
+          cancel.setAttribute('disabled', '');
+          go();
+        });
+        cancel.addEventListener('click', () => {
+          method.setAttribute('disabled', '');
+          cancel.setAttribute('disabled', '');
+          win.close();
+        });
+        d.show(
+          d.h(
+            'section',
+            { class: 'panel', attrs: { id: 'backup-offer', 'data-device-bound': 'false' } },
+            d.h('h1', {}, BACKUP_TEXT.heading),
+            intro(),
+            shared(),
+            alert(d, 'warning', { class: 'note', attrs: { id: 'backup-why' } }, BACKUP_TEXT.body),
+            d.h('div', { class: 'actions stack' }, method, cancel),
+          ),
+        );
+        state = { stage: 'choosing', mode };
+        finish(state);
         return;
       }
       if ((!methods.includes('email') && !passkeyOn) || msg.method === 'google') {

@@ -1303,6 +1303,9 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     if (change && failed !== null) return showChangeResult(change, failed, 'not_proved');
     // The vault answers a check that didn't finish with the stop's outcome (nothing sent), and the sign-in goes on.
     if (keeping && failed !== null) return readNotice(slot + 2);
+    // Passkey linking piece 4: the passkey step of `hana.linkAccount()`'s backup stopped here; the vault was told, and
+    // the screen says why (as the offer's own step does).
+    if (failed !== null && linkTaskBackup() && backupAt(slot, 2)) return showBackupStopped(failed);
     if ('error' in payload) {
       endFollow();
       d.show(d.h('section', { class: 'panel' }, d.h('h1', {}, 'Sign-in cancelled'), d.h('p', { class: 'muted' }, 'You can close this window.')));
@@ -1728,6 +1731,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     const b: BackupStarted | null = ctx.backup ?? null;
     return b !== null && slot === b.at + after;
   };
+  /** Passkey linking piece 4: this window is `hana.linkAccount()`'s for a passkey wallet (its backup started at slot 0). */
+  const linkTaskBackup = (): boolean => ctx.backup?.at === 0;
   const offerDueHere = (): boolean => backupOfferDue(readBackupSeen(deps.tickets), now());
   /** Records that the offer was shown now (and "Don't ask again" when chosen). Storage refused: it may be shown again. */
   const noteOffer = (never: boolean): void => {
@@ -1818,20 +1823,31 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
   function showBackupPasskey(p: PasskeyProve, slot: number): void {
     const credentials = deps.credentials === undefined ? webAuthnIn(win as unknown as Parameters<typeof webAuthnIn>[0]) : deps.credentials;
     const rpId = env.passkey?.rpId ?? null;
+    /**
+     * Passkey linking piece 4: in `hana.linkAccount()`'s window the vault waits for this answer, so it is told why
+     * the step stopped here (nothing was asked of the device, nothing proved) and its last word is the screen.
+     * The offer after a sign-in (6-4) stops here as before.
+     */
+    const stopped = (code: string): void => {
+      if (linkTaskBackup()) void answer(slot, { error: code });
+      else showBackupStopped(code);
+    };
     const go = d.h('button', { class: `primary ${BTN.primary} jp-btn-lg`, attrs: { type: 'button', id: 'backup-passkey-continue' } }, BACKUP_TEXT.continue) as HTMLButtonElement;
     go.addEventListener('click', () => {
       go.setAttribute('disabled', '');
       const timeout = promptTimeout(p.expiresAtMs, now());
-      if (!credentials || !rpId || timeout === null) return showBackupStopped(!credentials || !rpId ? 'passkey_unavailable' : 'passkey_expired');
+      if (!credentials || !rpId || timeout === null) return stopped(!credentials || !rpId ? 'passkey_unavailable' : 'passkey_expired');
       let challenge: Uint8Array;
       try {
         challenge = linkAccountChallenge(env.signer, ctx.scopeId, p);
       } catch {
-        return showBackupStopped('passkey_challenge');
+        return stopped('passkey_challenge');
       }
       let call: Promise<Credential | null>;
       try {
-        call = credentials.get(getOptions({ rpId, challenge, timeout, allow: base64UrlDecode(p.credentialId) }));
+        // No credential id (the session was opened another way): the sheet lists this site's passkeys, and the
+        // vault's check decides, so only this wallet's passkey proves the backup.
+        call = credentials.get(getOptions({ rpId, challenge, timeout, ...(p.credentialId !== undefined ? { allow: base64UrlDecode(p.credentialId) } : {}) }));
       } catch (e) {
         call = Promise.reject(e);
       }
@@ -1843,7 +1859,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         },
         (e: unknown) => {
           // A closed sheet, no passkey here, its time up: the same screen, to try again. A set-up fault stops it.
-          if (deviceRefusal(e, 'get') === 'security') return showBackupStopped('passkey_unavailable');
+          if (deviceRefusal(e, 'get') === 'security') return stopped('passkey_unavailable');
           showBackupPasskey(p, slot);
         },
       );
@@ -1892,7 +1908,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     else {
       const failure = changeFailure(code);
       const advice = (end: string) => d.h('p', { attrs: { id: 'backup-advice' } }, 'Close this window, then sign in to ', app(), end);
-      if (failure === 'not_you') body = [say(CHANGE_TEXT.notYou), advice(' again to try again.')];
+      // Passkey linking piece 4: another passkey than the wallet's answered: "Wrong passkey." (D1041's line).
+      if (failure === 'not_you') body = [say(code === 'passkey_mismatch' ? CHANGE_TEXT.wrongPasskey : CHANGE_TEXT.notYou), advice(' again to try again.')];
       else if (failure === 'changed') body = [say(CHANGE_TEXT.changed), advice(' again to see them as they are now.')];
       else body = [say(CHANGE_TEXT.busy), advice(' again later to try again.')];
       body.push(d.h('p', { class: 'code' }, supportCode(code)));

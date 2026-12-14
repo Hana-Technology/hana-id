@@ -409,6 +409,12 @@ interface Session {
    */
   viaMember: boolean;
   /**
+   * Passkey linking piece 4: the passkey that opened this session (its credential id, base64url), in memory only, for
+   * the device's sheet when `hana.linkAccount()` asks that passkey to confirm a backup. Absent after a reload or
+   * when another sign-in opened the session: the window then asks without a list, and the vault's check decides.
+   */
+  passkeyCredentialId?: string;
+  /**
    * D438: the issuer's sealed address of the identity that signed in, for this session (the vault can't open it; the
    * API puts it in identity tokens once the user shared it, D411), or null.
    */
@@ -2586,7 +2592,13 @@ export class Vault {
     const path = s?.path ?? this.liveDormant()?.path ?? null;
     if (!path) throw notLoggedIn();
     if (this.pending || this.pendingLink) throw new VaultError('busy', 'A sign-in is already running');
-    const task = new PendingLink(this.loginContext(() => undefined), popupBlocked ? 'vault' : 'partner', popupBlocked, { method, path });
+    const ctx = this.loginContext(() => undefined);
+    // Passkey linking piece 4 (6.3 E): a passkey wallet's backup is never added while a signing call of the page waits
+    // for the wallet: a sign-in it waits for, or an approval request waiting or on show. (A sign-in's own flag, which
+    // stays set for that session, is not this.)
+    ctx.signingWaits = () => this.windowWaitsFor !== null || (this.approvals?.pending ?? 0) > 0;
+    const credentialId = s && s.path === path ? (s.passkeyCredentialId ?? null) : null;
+    const task = new PendingLink(ctx, popupBlocked ? 'vault' : 'partner', popupBlocked, { method, path, credentialId });
     this.pendingLink = task;
     let intent: LauncherHandle | null = null;
     if (popupBlocked) {
@@ -2822,6 +2834,7 @@ export class Vault {
       walletProofs: this.walletProofsFor(success.prk, success.sessionKey.publicKey, { stellar: success.addresses.stellar, evm: success.addresses.evm }),
       supportId: success.supportId,
       viaMember: openedByMember(success.path, success.identity),
+      ...(success.passkeyCredentialId !== undefined && !openedByMember(success.path, success.identity) ? { passkeyCredentialId: success.passkeyCredentialId } : {}),
       sealedEmail: success.sealedEmail,
       emailState: null,
       lastTouchAt: this.clock.now(),

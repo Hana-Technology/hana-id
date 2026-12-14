@@ -95,6 +95,7 @@ import {
   base64UrlDecode,
   ckdPayload,
   fromHex,
+  linkAccountNonce,
   linkChangeNonce,
   deriveWalletAddresses,
   identityKeyHex,
@@ -107,6 +108,7 @@ import {
   verifyEd25519,
 } from '@hana-id/core';
 import { FINGERPRINT_CHAINS, type FingerprintChain, isFingerprintChain, verifyWalletFingerprintWrite, walletFingerprint } from '@hana-id/core/wallet-fingerprint';
+import { PASSKEY_ALG_ES256, PASSKEY_PROOF_PREFIX, decodePasskeyProof, passkeyAud, verifyPasskeyProofFor } from '@hana-id/core/passkey';
 import { ed25519 } from '@noble/curves/ed25519';
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import { DEFAULT_IDLE_TTL_MS, DEFAULT_SESSION_TTL_MS } from '@hana-id/console-core';
@@ -607,7 +609,7 @@ export class MockApi {
       if (endpoint === '/v1/login') return await this.login(ctx, gate.app, b);
       if (endpoint === '/v1/derive') return await this.derive(ctx, b);
       if (endpoint === '/v1/sessions/revoke') return await this.revoke(ctx, b);
-      return this.links(ctx, gate.app, endpoint, b);
+      return await this.links(ctx, gate.app, endpoint, b);
     } catch (e) {
       if (!(e instanceof HttpError)) throw e;
       return this.api.done(ctx, e.status, { error: e.code, code: e.code, ...e.extra });
@@ -806,13 +808,19 @@ export class MockApi {
    * link_identity, cancel_link, unlink_identity on the mocked chain (the tokens' signatures and nonces are the vault's
    * to check here, and apps/api's precheck's in its own tests): the epoch must be the account's.
    */
-  private links(ctx: ApiCtx, app: ApiApp, endpoint: string, b: Body): Response {
+  private async links(ctx: ApiCtx, app: ApiApp, endpoint: string, b: Body): Promise<Response> {
     if (!isInt(b.epoch) || !isBytes(b.salt)) throw new HttpError(400, 'bad_request');
     if (endpoint === '/v1/link/retire/cancel') return this.retireCancel(ctx, app, b);
     if (endpoint === '/v1/link') {
-      const a = tokenIdentity(b.accountJwt);
+      const a = typeof b.accountJwt === 'string' && b.accountJwt.startsWith(PASSKEY_PROOF_PREFIX) ? await this.passkeyAccount(app, b) : tokenIdentity(b.accountJwt);
       const n = tokenIdentity(b.newJwt);
       if (!a || !n) throw new HttpError(400, 'bad_request');
+      if (a.provider === 'passkey') {
+        // As apps/api's precheck (D1065): while the passkey's removal waits, nothing is added.
+        const r = this.chain.removalView(identityKeyHex(app.scope_id, a.provider, a.sub));
+        if (r && r.in_force !== true) throw new HttpError(409, 'removal_waiting');
+        if (r) throw new HttpError(409, 'sign_in_removed');
+      }
       this.chain.relayed.push({ method: 'link_identity', tokens: [relayedToken(a), relayedToken(n)] });
       const root = this.chain.pathIdentity(app.scope_id, a);
       if (root === 'pending') throw new HttpError(409, 'link_pending');
@@ -838,6 +846,28 @@ export class MockApi {
     if (endpoint === '/v1/link/unlink' && member && !this.chain.isActive(member)) throw new HttpError(422, 'link_refused', { reason: 'no_such_member' });
     if (!this.chain.unlink(b.memberKey, endpoint === '/v1/link/unlink')) throw new HttpError(422, 'contract_rejected', { reason: 'no_such_member' });
     return this.api.done(ctx, 200, { result: null, nearTx: this.chain.newTxHash() });
+  }
+
+  /**
+   * A passkey wallet's own proof in `link_identity` (`hana.linkAccount()` on a passkey wallet), judged as the contract
+   * judges it: an ordinary proof by the core verifier against the mocked chain's record, this env's passkey domain
+   * pair, the scope's passkey audience, and the `link_account` nonce of that passkey, the new sign-in (the body's
+   * `newJwt`), the body's epoch and salt. Its identity, or 401 `token_invalid`.
+   */
+  private async passkeyAccount(app: ApiApp, b: Body): Promise<{ provider: 'passkey'; sub: string; nonce: unknown; claims: string[] }> {
+    const n = tokenIdentity(b.newJwt);
+    const decoded = decodePasskeyProof(b.accountJwt as string);
+    if (!n || !decoded.ok || decoded.proof.form !== 'ordinary') throw new HttpError(401, 'token_invalid');
+    const rootIk = identityKeyHex(app.scope_id, 'passkey', toHex(decoded.proof.keyId));
+    const nonce = base64UrlDecode(linkAccountNonce(E2E_ENV.signer, app.scope_id, fromHex(rootIk), fromHex(identityKeyHex(app.scope_id, n.provider, n.sub)), b.epoch as number, bytes(b.salt as number[])));
+    const record = (cred: Uint8Array, keyId: Uint8Array) => {
+      const r = this.chain.passkeyRecords.get(`${toHex(cred)}|${toHex(keyId)}`);
+      return r ? { alg: r.alg as typeof PASSKEY_ALG_ES256, key: fromHex(r.key) } : null;
+    };
+    const origins = E2E_ENV.passkey ? [{ rpId: E2E_ENV.passkey.rpId, origin: new URL(E2E_ENV.authOrigin).origin }] : [];
+    const verified = await verifyPasskeyProofFor(b.accountJwt as string, { nowMs: Date.now(), origins, record }, { aud: passkeyAud(app.scope_id), nonce });
+    if (!verified.ok || verified.proof.form !== 'ordinary') throw new HttpError(401, 'token_invalid');
+    return { provider: 'passkey', sub: verified.proof.sub, nonce: null, claims: [] };
   }
 
   /**
@@ -982,6 +1012,14 @@ export class MockApi {
       const { rootSub } = (await req.json()) as { rootSub?: unknown };
       if (typeof rootSub !== 'string') return json(400, { error: 'bad_request' });
       return json(200, { moved: this.chain.expirePending(rootSub) });
+    }
+    if (p === '/__e2e/passkeys/record' && req.method === 'POST') {
+      // A passkey's record as `register_passkey` leaves it: the hash of its credential id and its key id (hex).
+      const { cred, keyId, alg, key } = (await req.json()) as { cred?: unknown; keyId?: unknown; alg?: unknown; key?: unknown };
+      const hex64 = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{64}$/u.test(v);
+      if (!hex64(cred) || !hex64(keyId) || alg !== PASSKEY_ALG_ES256 || typeof key !== 'string' || !/^[0-9a-f]{66}$/u.test(key)) return json(400, { error: 'bad_request' });
+      this.chain.passkeyRecords.set(`${cred}|${keyId}`, { alg, key });
+      return json(200, { ok: true });
     }
     if (p === '/__e2e/links/passkey-wallet' && req.method === 'POST') {
       const { scopeId, passkeySub, member } = (await req.json()) as { scopeId?: unknown; passkeySub?: unknown; member?: { provider?: unknown; sub?: unknown } };

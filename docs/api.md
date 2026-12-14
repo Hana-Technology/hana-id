@@ -830,8 +830,8 @@ which the precheck compares (it commits to the proof's own identity key): a regi
 `reason: registering_proof`, a proof for another audience (`hana-home` included) `403 scope_mismatch`, a broken
 signature `401 invalid_passkey_proof`, a passkey the chain has no record of `409 passkey_not_set_up`. The rest is a
 token's path, with: a passkey whose removal is in force is `409 sign_in_removed` on every route (retire.rs
-`assert_not_removed`; while a removal only waits the passkey may still add, cancel and unlink, which is the window's
-"Remove that sign-in"); the panic cache keys the proof by its verified content; and, after the limits, an open-relay
+`assert_not_removed`; while a removal only waits the passkey may still cancel and unlink, which is the window's
+"Remove that sign-in", but not add: below); the panic cache keys the proof by its verified content; and, after the limits, an open-relay
 slot (`429` `reason: passkey_busy`, `retry-after: 5`): an add's from the app's pool, a cancel's or unlink's from the
 wallet's own (`link-change:<scope>:<root ik>`), which other wallets' relays can't fill. The relay runs within the
 slot's deadline and is settled as a sign-in's (a refusal of the contract's passkey check is a
@@ -846,9 +846,11 @@ identities), each refusal answered and nothing relayed:
 - `/v1/link`: `409 links_unavailable` (pre-v3, or `unrecorded_wallets`); the `link_new` nonce of `newJwt` and the
   `link_account` nonce of `accountJwt` over the account's root, the new identity, `epoch` and `salt`
   (`422 link_refused` `link_mismatch`); then `same_identity`, `409 sign_in_removed` (the account's side is a root
-  whose removal is in force: only a passkey can be), `409 link_pending` (the account token's identity is a pending
-  member), `has_wallet` (the new identity derived its own path once), `already_linked`, `account_full`,
-  `provider_taken`, `stale_epoch`.
+  whose removal is in force: only a passkey can be), `409 removal_waiting` (the account's root is a passkey whose
+  removal waits: no add until it is stopped or in force, whoever acts; D1065), `passkey_required` (the account's
+  root is a passkey and the acting side is a backup: only the passkey adds, D1059 answer 4; the contract itself
+  would take it), `409 link_pending` (the account token's identity is a pending member), `has_wallet` (the new
+  identity derived its own path once), `already_linked`, `account_full`, `provider_taken`, `stale_epoch`.
 - `/v1/link/cancel`: the member must be a pending member of the acting identity's account (`no_such_member`), the
   `link_change` "cancel" nonce (`link_mismatch`); by the member itself or an active identity of the account (`409
   link_pending` for a pending one); not a removed root (`409 sign_in_removed`); `stale_epoch`. Not gated on

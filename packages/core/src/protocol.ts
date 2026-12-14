@@ -1181,8 +1181,10 @@ export interface WindowMessageMap {
     /**
      * `hana.linkAccount({method})`: this popup signs in the new method with `prove` (its nonce or email commitment)
      * instead of a login; the session fields are unused. Then the vault asks (follow-up `prove`) for the account's.
+     * `backup`: the wallet was made with a passkey, so the new method is its backup and that passkey confirms it (the
+     * window opens on its "Add a backup" screen, and the account's `prove` is the passkey's).
      */
-    task?: { kind: 'link'; provider: TokenLoginMethod; prove: FollowProve };
+    task?: { kind: 'link'; provider: TokenLoginMethod; prove: FollowProve; backup?: true };
     /**
      * The app's logo (logo.ts), shown beside its name; present only when the app has one on the files origin
      * the vault's build pins, so an app without a logo sends exactly the message older pages take.
@@ -1572,8 +1574,9 @@ const FIELDS: { [K in WindowMessageType]: (m: Obj) => boolean } = {
     (m.task === undefined ||
       (m.followKey !== undefined &&
         isPlainObject(m.task) &&
-        exactKeys(m.task, ['kind', 'provider', 'prove']) &&
+        exactKeys(m.task, ['kind', 'provider', 'prove'], ['backup']) &&
         m.task.kind === 'link' &&
+        (m.task.backup === undefined || m.task.backup === true) &&
         isTokenLoginMethod(m.task.provider) &&
         isFollowProve(m.task.prove) &&
         m.task.prove.method === m.task.provider &&

@@ -3306,6 +3306,15 @@ build, in order: the waiting email backup's Cancel ("A passkey is being linked t
 (issuer and API), `hana.linkAccount()` on a passkey wallet, the manifest rule (passkey needs an email issuer) and the
 written limits.*
 
+*2026-12-14, linking piece 4 as built (D1065, after D1059 answers 3 to 5; branch `feat/passkey-link-piece4`;
+`architecture.md` "Linking" step 9, `security.md` "`hana.linkAccount()` on a passkey wallet"): `hana.linkAccount()`
+works on a passkey wallet and asks for the passkey. Same call and answer, the 24 h wait, 6-4's screens from a first
+"Add a backup" screen, no new words; the passkey step is 6-4's own (`passkeyLinkStep`, shared, 6-4 unchanged). Only
+the passkey proves an add (the API also refuses a backup's token there, `passkey_required`); no add while the
+passkey's removal waits or is in force (vault, and the API's `409 removal_waiting`). After a refusal the window
+shows, the page is answered once the window has gone (the SDK closes it on a rejection). No contract change; no path
+or derivation input changes; no SDK protocol change.*
+
 *2026-12-11, the export window's passkey step as built (D1041; branch `feat/passkey-export`; `architecture.md` "Key
 export", `security.md` "Key export of a passkey's wallet"). No contract or API change; no path or derivation input
 changes. Where it settles what the text above left open:*

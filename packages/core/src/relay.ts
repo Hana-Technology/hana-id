@@ -522,14 +522,16 @@ const isProvider = (v: unknown): v is string => v === 'google' || v === 'email';
  * account. The window builds the challenge itself: the nonce from the commitment (`linkAccountNonce` over
  * the auth-params' signer and scope, the root's and the new identity's keys, the epoch and the salt), the audience
  * `passkey:<scope>`, and the end time `expiresAtMs`; `credentialId` (base64url) is the passkey that signed in, for the
- * device's sheet only (`allowCredentials`). Only ever in a `prove` notice whose provider is `passkey`.
+ * device's sheet only (`allowCredentials`). Without it (the session was opened another way, so the vault doesn't
+ * know the passkey's id) the sheet lists every passkey of the site, and the vault's check decides: only this wallet's
+ * passkey proves it. Only ever in a `prove` notice whose provider is `passkey`.
  */
 export interface PasskeyProve {
   method: 'passkey';
   purpose: 'link_account';
   commitment: { rootIk: string; newIk: string; epoch: number; salt: number[] };
   expiresAtMs: number;
-  credentialId: string;
+  credentialId?: string;
 }
 
 /**
@@ -553,7 +555,8 @@ const isSaltArray = (v: unknown): v is number[] => Array.isArray(v) && v.length 
 export function isPasskeyProve(v: unknown): v is PasskeyProve {
   if (!isObj(v)) return false;
   const keys = Object.keys(v);
-  if (keys.length !== 5 || v.method !== 'passkey' || v.purpose !== 'link_account') return false;
+  // `credentialId` may be left out (then exactly four fields), never sent as anything but an id.
+  if (keys.length !== (Object.hasOwn(v, 'credentialId') ? 5 : 4) || v.method !== 'passkey' || v.purpose !== 'link_account') return false;
   const c = v.commitment;
   return (
     isObj(c) &&
@@ -564,8 +567,7 @@ export function isPasskeyProve(v: unknown): v is PasskeyProve {
     isMsValue(c.epoch) &&
     isSaltArray(c.salt) &&
     isMsValue(v.expiresAtMs) &&
-    typeof v.credentialId === 'string' &&
-    /^[A-Za-z0-9_-]{1,1366}$/u.test(v.credentialId)
+    (!Object.hasOwn(v, 'credentialId') || (typeof v.credentialId === 'string' && /^[A-Za-z0-9_-]{1,1366}$/u.test(v.credentialId)))
   );
 }
 

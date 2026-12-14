@@ -257,10 +257,9 @@ describe('a request that ends while its window shows it: the window closes or sa
     w.page.stop();
   });
 
-  it('the vault goes (the partner page closed) while the window waits for its word: "Not approved", never "Approved" (D1055)', async () => {
+  it('the answer delivered and taken, then the vault disappears before its "approved" reaches the window: never "Nothing was sent"; the late "approved" → Approved (D1055)', async () => {
     const { t, a } = await session();
     const reply = t.request('personal_sign', ['0x68656c6c6f', a.evm]);
-    reply.catch(() => undefined);
     await waitLauncher(t, 'Review in Journear Passport');
     const popup = openApproval(t);
     await popup.next('hana:approve-request');
@@ -268,11 +267,23 @@ describe('a request that ends while its window shows it: the window closes or sa
     w.pump();
     w.pressPrimary();
     expect(w.page.state).toBe('answering');
-    w.vaultSide.closed = true; // the result never reaches a vault
+    // Window -> vault only: the vault takes the answer and signs, its word not yet delivered.
+    const before = popup.posted.length;
+    t.dispatch({ data: w.vaultSide.received.at(-1), origin: ENV.authOrigin, source: popup });
+    expect(typeof (await reply).result).toBe('string');
+    const word = popup.posted.slice(before).find((p) => p.message.t === 'hana:approve-answered')!.message;
+    expect(word.outcome).toBe('approved');
+    // The vault's window is gone before its word arrives.
+    w.vaultSide.closed = true;
     await sleepReal(VAULT_CHECK_MS + 200);
-    expect(w.heading()).toBe(NOT_APPROVED_TEXT.heading);
+    expect(w.heading()).toBe(STILL_CHECKING_TEXT.heading);
+    expect(pageText()).not.toContain('Nothing was sent');
+    // The word arrives late after all.
+    w.vaultSide.closed = false;
+    w.win.message(word, ENV.vaultOrigin, w.vaultSide);
+    expect(w.heading()).toBe('Approved');
     await sleepReal(0);
-    for (const word of WENT_AHEAD) expect(w.drawn).not.toContain(word);
+    expect(w.drawn).not.toContain(NOT_APPROVED_TEXT.heading);
     w.page.stop();
   });
 

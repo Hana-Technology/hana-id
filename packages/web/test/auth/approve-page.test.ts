@@ -2890,9 +2890,10 @@ describe('/approve: "Approved" only on the vault’s word; "Not approved" only o
         });
 
         for (const mode of ['vault', 'partner'] as const) {
-          it(`(${mode}-opened) still checking, then the vault verifiably goes → Not approved; a silent vault stays "Still checking"`, () => {
+          it(`(${mode}-opened) the answer delivered, then the vault goes: never "Nothing was sent" (it may have signed); a late "approved" → ${words}`, () => {
             const { opener } = startIn(mode, rejectMainOnRed);
-            send(req());
+            const r = req();
+            send(r);
             confirms();
             arm();
             click(primary());
@@ -2900,13 +2901,19 @@ describe('/approve: "Approved" only on the vault’s word; "Not approved" only o
             expect(heading()).toBe('Still checking');
             if (mode === 'vault') opener.closed = true;
             else delete opener.frames[FRAME];
-            vi.advanceTimersByTime(VAULT_CHECK_MS);
-            expect(heading()).toBe('Not approved');
-            expect(pageText()).toContain(NOT_APPROVED);
+            vi.advanceTimersByTime(VAULT_CHECK_MS * 20);
+            expect(heading()).toBe('Still checking');
+            expect(pageText()).not.toContain('Nothing was sent');
+            expect(win.closed).toBe(false);
+            // Its word arriving late (a vault taken for gone too soon) still counts.
+            if (mode === 'vault') opener.closed = false;
+            else opener.frames[FRAME] = vault;
+            answered(r.id, 'approved');
+            expect(heading()).toBe(words);
           });
         }
 
-        it('the vault going before the 3 s are up → Not approved straight from the wait', () => {
+        it('the vault going before the 3 s are up (after the answer was delivered): "Still checking" at once, never "Nothing was sent"', () => {
           const { opener } = startIn('partner', rejectMainOnRed);
           send(req());
           confirms();
@@ -2914,9 +2921,29 @@ describe('/approve: "Approved" only on the vault’s word; "Not approved" only o
           click(primary());
           opener.closed = true;
           vi.advanceTimersByTime(VAULT_CHECK_MS);
+          expect(heading()).toBe('Still checking');
+          expect(document.querySelector('#approve-close')).not.toBeNull();
+          vi.advanceTimersByTime(ANSWER_WAIT_MS * 10);
+          expect(heading()).toBe('Still checking');
+          expect(pageText()).not.toContain('Nothing was sent');
+        });
+
+        it('no vault at the press (nothing delivered) → Not approved; a late "approved" for it would still redraw', () => {
+          const { opener } = startIn('vault', rejectMainOnRed);
+          const r = req();
+          send(r);
+          confirms();
+          arm();
+          opener.closed = true;
+          click(primary());
           expect(heading()).toBe('Not approved');
-          vi.advanceTimersByTime(ANSWER_WAIT_MS);
+          opener.closed = false;
+          answered(r.id, 'rejected');
           expect(heading()).toBe('Not approved');
+          answered(newRequestId(), 'approved');
+          expect(heading()).toBe('Not approved');
+          answered(r.id, 'approved');
+          expect(heading()).toBe(words);
         });
 
         it('a vault that never said it answers (an older vault): the answered screen at once, as before', () => {

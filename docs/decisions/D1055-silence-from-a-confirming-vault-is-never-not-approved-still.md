@@ -9,12 +9,14 @@
      **"Still checking"** (heading) and **"See {App}."** (`approve-page.ts` `STILL_CHECKING_TEXT`; the app's name as
      every window shows it, "this app" when it isn't shown, D967), with the existing Close now (as on the other end
      screens; after the re-review of PR 385) and no countdown. It keeps waiting. Every second (`VAULT_CHECK_MS`) it
-     checks whether the vault is gone by the strict rule below, and only then switches to "Not approved".
+     checks whether the vault is gone by the strict rule below. If it is, the window shows "Still checking" at once,
+     never "Nothing was sent": the answer was delivered at the press, so the vault may have signed before it went.
+     The window keeps the id, so a late `approved` for it still draws "Approved".
   2. **"Approved" / "Allowed"** only on the vault's `hana:approve-answered` `approved`, as in D1054.
   3. **"Not approved. This request took too long. Nothing was sent or approved."** only on the vault's explicit
-     `rejected` answer (including a late answer), or when the vault is verifiably gone at the press: the opener
-     closed, the partner page's vault frame no longer there, or the post throwing. A vault that is merely silent or
-     suspended is not gone.
+     `rejected` answer (including a late answer), or when the vault is verifiably gone at the press, so that nothing
+     was delivered: the opener closed, the partner page's vault frame no longer there, or the post throwing. A vault
+     that is merely silent or suspended is not gone. Even then a late `approved` for that id redraws "Approved".
   4. The local `rejected` on the timer is removed. Nothing else in D1054 changes: an older vault (never says
      `hana:approve-confirms`) still gets the answered screen at once, and Reject is unchanged.
 - **Why.** These windows guard money: a wrong "Nothing was sent" can make someone pay twice, which is worse than a

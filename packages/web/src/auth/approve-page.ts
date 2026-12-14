@@ -433,6 +433,8 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   let vaultConfirms = false;
   /** D1054: the Approve or Allow waiting for the vault's word, and the wait's timer. */
   let awaiting: { readonly c: Current; timer: ReturnType<typeof setTimeout>; check: ReturnType<typeof setTimeout> } | null = null;
+  /** D1055: the answer "Not approved" was drawn for with no vault at the press; a late `approved` for it still redraws. */
+  let notApprovedFor: Current | null = null;
   let primary: HTMLButtonElement | null = null;
   /**
    * D1049: the build's switch (`HanaEnv.rejectMainOnRed`, a constant of this build: nothing the vault, a partner or a
@@ -1242,7 +1244,10 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     // away): not approved. A vault that answers every result: wait for its word. An older vault, which never
     // answers: as before.
     if (!delivered || vaultGone()) {
+      // Nothing reached a vault at the press: it can't have been signed. A word for it (it can't come from a vault
+      // that is gone; kept only so a mistaken "gone" can't hide an approval) still counts.
       showNotApproved();
+      notApprovedFor = c;
       return;
     }
     if (!vaultConfirms) {
@@ -1256,13 +1261,17 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     awaiting = { c, timer: setTimeout(() => showStillChecking(c), ANSWER_WAIT_MS), check: setTimeout(checkVaultGone, VAULT_CHECK_MS) };
   }
 
-  /** D1055: while waiting, the vault verifiably gone (same strict rule as at the press) → Not approved; else check again. */
+  /**
+   * D1055: while waiting, the vault verifiably gone (same strict rule as at the press). The answer was delivered at the
+   * press, so the vault may have taken it and signed before it went: never "Nothing was sent" here. The window says it
+   * is still checking at once (with Close now) and keeps the id, so a late word for it still counts.
+   */
   function checkVaultGone(): void {
     const a = awaiting;
     if (!a || stopped) return;
     if (vaultGone()) {
-      endAwaiting();
-      showNotApproved();
+      clearTimeout(a.timer);
+      showStillChecking(a.c);
       return;
     }
     a.check = setTimeout(checkVaultGone, VAULT_CHECK_MS);
@@ -1284,6 +1293,12 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
 
   /** D1054: the vault's word on the answer awaited; other ids are not this window's. */
   function onAnswered(id: string, outcome: 'approved' | 'rejected'): void {
+    const late = notApprovedFor;
+    if (late && late.msg.id === id && outcome === 'approved') {
+      notApprovedFor = null;
+      showAnswered(late, true);
+      return;
+    }
     const a = awaiting;
     if (!a || a.c.msg.id !== id) return;
     endAwaiting();
@@ -1292,6 +1307,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   }
 
   function endAwaiting(): void {
+    notApprovedFor = null;
     if (awaiting) {
       clearTimeout(awaiting.timer);
       clearTimeout(awaiting.check);

@@ -302,7 +302,7 @@ test('a sponsored action: the calls’ own summary and warnings, the fee line, t
 
   // Another relayer than the build's: refused, no Approve.
   await injectSponsored(popup, subject({ relayer: '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC' }));
-  await expect(popup.getByText('Journear can’t read this request, so it can’t be approved.')).toBeVisible();
+  await expect(popup.getByText('Journear can’t read this request, so it can’t be approved.', { exact: true })).toBeVisible();
   await expect(popup.locator('button.primary')).toHaveCount(0);
   await popup.close();
 });

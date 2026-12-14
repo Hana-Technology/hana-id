@@ -79,6 +79,13 @@ describe('admin owner:call', () => {
     for (const s of secretFragments(keys)) expect(out.join('\n')).not.toContain(s);
   });
 
+  it('accepts set_retire_delay_ms, the v7 removal wait the upgrade steps set (docs/operations.md)', async () => {
+    await ownerCallCmd(daoOwned, 'set_retire_delay_ms', argv(['--args', '{"retire_delay_ms":600000}', '--member', A]), deps());
+    expect(out.join('\n')).toContain(`set_retire_delay_ms({"retire_delay_ms":600000}) [DAO proposal on ${dao} by ${A}, then 2 of 3 council approvals] on ${base.signer}`);
+    expect(out.at(-1)).toBe(OWNER_DRY_RUN_LINE);
+    expect(rpcCalls).toBe(0);
+  });
+
   it('refuses unknown methods, non-object args, bad gas and positionals', async () => {
     await expect(ownerCallCmd(daoOwned, 'create_session', argv([]), deps())).rejects.toThrow('not an owner method');
     await expect(ownerCallCmd(daoOwned, 'pause', argv(['--args', '[1]']), deps())).rejects.toThrow('--args must be a JSON object');

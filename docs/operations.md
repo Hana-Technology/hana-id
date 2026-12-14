@@ -858,8 +858,9 @@ corepack pnpm deploy:env sandbox-dev       # 4. the Workers ("One-command deploy
 The person still approves each step that changes something: `deploy:migrate` and `deploy:env` each ask for the env name
 to be typed. Secrets stay a separate, deliberate step. Neither new command deploys a Worker or a contract, uploads a
 secret or pushes a tag; a contract upgrade is its own steps through the council (`contract:prepare` and the steps after
-it, D991, "Upgrading the contract", between `deploy:migrate` and `deploy:env`), and `deploy:prepare` repeats
-`deploy:env`'s warning, which names `contract:prepare`, when `contracts/hana-signer` changed since the last deploy tag.
+it, D991, "Upgrading the contract", between `deploy:migrate` and `deploy:env` unless the release's own section says
+otherwise: the v5 → v7 upgrade goes after `deploy:env`), and `deploy:prepare` repeats `deploy:env`'s warning, which
+names `contract:prepare`, when `contracts/hana-signer` changed since the last deploy tag.
 
 **`deploy:prepare <env>`** changes nothing on the env. First `deploy:env`'s own checks, from local files and git only (a
 testnet env, never mainnet; a clean tree; HEAD on `origin/develop` or a deploy tag; a recorded `verify --full` pass on
@@ -1387,7 +1388,7 @@ corepack pnpm contract:verify sandbox-dev                                       
 ```
 
 In a deploy it goes where the hand steps went on 2026-12-08: after `deploy:migrate`, before `deploy:env`, unless the
-release's own section says otherwise. Every step that sends something shows exactly what it will send and which key
+release's own section says otherwise (the v5 → v7 upgrade: after `deploy:env`, "Upgrading the signer to v7"). Every step that sends something shows exactly what it will send and which key
 file it signs with (by its path only), asks you to type the env name, reads the chain again after your answer, and
 sends **one** transaction. There is no `--yes`: without a terminal (an assistant's shell, a pipe) a step refuses before
 it reads anything. `--dry-run` does every check and shows the plan, asks nothing and sends nothing (no terminal needed).
@@ -1417,6 +1418,7 @@ views only:
 | the balance | free = `amount` − `storage_usage` × 10¹⁹; needed = (new code bytes − live code bytes + 2,000) × 10¹⁹ (the whole new code when the live size can't be read). Short is a loud warning, with how much to send |
 | the migration flag | `get_config().unrecorded_wallets` (kept for `contract:verify`) |
 | paused | `get_config().paused` (`execute_upgrade` works while paused) |
+| passkey checks (code of layout v6 or later only) | `get_issuer("passkey")`, `get_self_issued("passkey")` and `get_config()`'s console audiences and shared clients, in force and waiting, plus the exit clients on a state below v6: any use of the name `passkey` stops prepare with no record (the new `migrate` would refuse it, `The provider name passkey is taken`, and use up the proposal); `get_config().sponsors` must list the manifest's `relayer` (from v6 a passkey sign-up's storage is charged to a caller that is not a sponsor), or prepare stops and names the `set_sponsors` call |
 | relay keys to replace | `view_access_key_list` of the relayer: each function-call key for the signer whose methods match no pool of this build (`SESSION_RELAYER_METHODS`, `OWNER_RELAYER_METHODS`, `HOME_RELAYER_METHODS` in `scripts/lib/contract.ts`), with what it lacks or has too; from the chain only, no key file is read |
 
 It prints one summary and writes `.secrets/<env>/contract-upgrade.json` (0600; no secret: the commit, the time, the
@@ -1484,6 +1486,8 @@ passes.
 same member. These commands keep it so: one vote per run, the member named each time, never a default. On sandbox-dev
 all three members' keys sit in `.secrets/sandbox-dev/council/` on one machine (D81, `council-setup`), so nothing in the
 tool can tell two people apart there: the rule that two different people run the two approvals is kept by the people.
+The same holds for `admin owner:call` and `owner:vote`, which have no terminal check (`--yes` alone sends): on
+sandbox-dev four eyes there is by convention only (`mainnet-readiness.md` 3.9).
 `deploy-contract --upgrade --approve-with` (below) still approves as two members in one run on dev envs; use it only as
 the fallback. What the tool does **not** give, plainly:
 
@@ -1513,6 +1517,17 @@ reached the chain, and one with no answer may still land. When a hash was printe
 `corepack pnpm contract:prepare <env>` to see where things stand before running any step again. Otherwise fix the cause
 it names and run the same command again; `contract:prepare` again prints where the upgrade stands and the next command. After `execute` reports the old code
 stayed, the proposal is used up: propose again (a fixed build, or the same once the balance is topped up).
+
+**To stop an upgrade on purpose**:
+
+- *Proposed, not yet passed* (fewer than two approvals): reject the proposal. Rejecting takes two members, as
+  approving does, each in their own run: `corepack pnpm --filter @hana-id/scripts run admin <env> owner:vote <id>
+  --member <m> --reject --yes`. Or let it expire. Until it is closed, `contract:propose` refuses a new proposal.
+- *Passed* (the upgrade is pending, `get_governance().pending_upgrade`): cancel it through the council, then do not
+  run `contract:execute`. One person proposes `corepack pnpm --filter @hana-id/scripts run admin <env> owner:call
+  cancel_upgrade --member <m> --yes` (proposing is not a vote), then approves the number it prints with `admin <env>
+  owner:vote <id> --member <m> --yes`, and a second, different person runs the same vote with their own `--member`. Once the wait is over anyone holding the wasm may execute it, so do this
+  promptly. `get_governance().pending_upgrade` reads `null` afterwards.
 
 **Still not seen on a real run**: every step is tested against the simulated chain (`scripts/test/sim-chain.ts`) with
 stand-ins for git, the build, the question and the terminal; the RPC's `view_code` and `block` answers are tested
@@ -3333,8 +3348,15 @@ not apply, and `why-slow` is ruled out. The numbers before it, on
 marked `hana-match:why-pin-other-root` again, the email check took 1.1 to 4.5 s, and in several runs the early
 display waited for it (the addresses are let out only once the sign-in reaches its chain step). D1040 noted that
 these numbers meet D1016's bar for looking again; the Tech Lead then decided to build the skip (D1043, next).
+**Measured after the deploy of 2026-12-14** (`50746418a35e`, tag `sandbox-dev-2026-12-14`, D1043 live; the same
+linked Google account, Chrome 158 on macOS, the demo's diagnostics; sign-ins 2 to 5, the first not captured): `verify`
+455 / 470 / 457 / 476 ms, with `matchLate` 804 / 2,052 / 1,944 / 2,392 ms (the email check answering in the
+background after the sign-in went ahead); Google's token to the wallet ready (`verify` + `chainPrep` + `chain` +
+`decrypt`) about 9.2 / 8.1 / 7.5 / 7.9 s, median about 8.0 s (10.0 to 10.8 s on 2026-12-11); `loginServerWait` (NEAR
+and the MPC) 6,634 / 5,991 / 5,863 / 5,496 ms, most of what is left.
 
-**A linked account (D1043; decided 2026-12-11, not deployed).** Measured again on 2026-12-11, a linked account
+**A linked account (D1043; decided 2026-12-11, on sandbox-dev since 2026-12-14).** Measured again on 2026-12-11, a
+linked account
 waited 1.1 to 4.5 s for the email check on every sign-in. From the deploy that carries D1043, a Google sign-in
 that opens a linked wallet goes ahead like a returning user's when this browser has signed in to that wallet before
 and remembers how the link's notice is worded. To check it on an environment, with a Google account linked to an
@@ -10202,9 +10224,8 @@ are how the first four are checked):
 **Do not start until all four are true:**
 
 - the Tech Lead has decided question 4 of `passkey-spec.md` "Notes from the build of piece 3": whether removing a
-  passkey's state (`retired`, `retire_delay_ms`) must be part of v6. The builder says decide first; the security
-  reviewer says it is not needed (a v7 `migrate` can append the fields) **on condition that no real user's passkey
-  wallet exists before v7**. Open. A layout is fixed once it is deployed;
+  passkey's state (`retired`, `retire_delay_ms`) must be part of v6. **Settled** (D1005 b, D1013): it is in v7, and
+  an env on v5 goes straight to v7, so no env runs v6 without it;
 - the independent security review of the contract change is done and its findings are closed;
 - this branch is merged and `corepack pnpm verify --full` passes on the commit being deployed;
 - step 1 below is done.
@@ -10214,7 +10235,8 @@ and no passkey client can be registered. No path, key or address changes; sessio
 The only difference for today's sign-ins is that the contract would now take a session of up to 7 days, which the
 API does not ask for (it asks for 24 hours less a minute at most).
 
-**The order.** The API first, then the contract, then (later, a separate release) the longer sessions.
+**The order.** The API first, then the contract, then (later, a separate release) the longer sessions. For the v5 →
+v7 upgrade the exact list is at the top of "Upgrading the signer to v7" below.
 
 1. **Deploy the API release that carries this branch** (`deploy:prepare`, `deploy:migrate` if it lists database
    changes, `deploy:env`: "Simpler deploy"). It holds the contract's new refusal texts (`Session expiry must be
@@ -10243,9 +10265,10 @@ API does not ask for (it asks for 24 hours less a minute at most).
    of `shared_clients`, `pending_shared_clients`, `console_audiences`, `pending_console_audiences`, `exit_clients`
    or `pending_exit_clients` has the provider `passkey`. **If any of them does, stop:** `migrate` refuses (`The
    provider name passkey is taken`), the deploy reverts, the proposal is used up, and the v5 code has no method
-   that removes an issuer, so tell the Tech Lead before anything else. The balance: the v6 code is 63,247 bytes
-   larger (+23 bytes of state), about **0.64 NEAR** more locked; `contract:prepare` shows the free balance against
-   what the new code needs and `contract:execute` refuses while it is short.
+   that removes an issuer, so tell the Tech Lead before anything else. The balance: when this was written the v6 code
+   was about 63,000 bytes larger (+23 bytes of state), about **0.64 NEAR** more locked (for v7 see the v7 section);
+   these are only about: `contract:prepare` shows the real figure, the free balance against what the new code needs,
+   and `contract:execute` refuses while it is short.
 4. **Check the relayer is a sponsor** (`get_config().sponsors` lists the manifest's `relayer`). The two session
    methods are payable from v6 and a passkey sign-up's storage is charged to a caller that is not a sponsor; the
    relayer's function-call keys can attach nothing. Token sign-ins are charged nothing either way.
@@ -10259,7 +10282,10 @@ API does not ask for (it asks for 24 hours less a minute at most).
    corepack pnpm contract:verify sandbox-dev
    ```
    `contract:prepare` should show layout version 5 now and 6 after, and no relay key to replace (v6 adds no method
-   the relayer calls).
+   the relayer calls; for v7 see the v7 section). **The second approver runs `contract:approve` on the same machine
+   and in the same checkout as the proposer**: the build is not reproducible, so a different machine builds a
+   different hash and is refused, and `.secrets/` (the record and the council keys) is not in a fresh worktree or
+   clone.
 6. **Read the result** (public views):
    ```sh
    near contract call-function as-read-only $SIGNER get_governance json-args '{}' network-config testnet now
@@ -10270,7 +10296,9 @@ API does not ask for (it asks for 24 hours less a minute at most).
    in with Google and with email on the env's demo, and open a wallet whose session was opened before the upgrade:
    the same address as before.
 7. **Record it**: the proposal number, the two approvers, the `execute_upgrade` transaction, the code hash and size,
-   in `contract-interface.md` "Changed in the passkey upgrade" and here.
+   in `contract-interface.md` "Changed in the passkey upgrade" and here. **From now on the API is never rolled back
+   below the PR 292 build** (the passkey contract work, D1004): an older build has no guard against a session that
+   ends more than 24 hours ahead and must not run against a v6 or later contract ("Longer sessions", rollbacks).
 
 **If `execute_upgrade` fails** the old code and its state are still in use (the deploy and `migrate` are one
 receipt), and the proposal is used up: read the failure, fix the cause, propose again and wait the delay again.
@@ -10440,10 +10468,30 @@ Testnet only, never mainnet.
 **An env on v5 (sandbox-dev) takes one upgrade, v5 → v7.** Layout v6 was never deployed, and the v7 code's `migrate`
 reads a v5 state through the v6 step and leaves exactly the bytes two upgrades would (tested in the
 crate's unit tests and in the sandbox, `tests/passkeys.rs`). So **everything in "Upgrading the signer to v6 (passkeys)" above
-applies to this upgrade as written**, with 7 where it says 6: its list of what must be true, its order (the API
-release first), its steps 1 to 7, the 7-day session cap, the check that nothing is named `passkey`. This section
-lists only what v7 adds. An env already on v6 (none today) takes v6 → v7 the same way; its name check is not
-repeated by `migrate`.
+applies to this upgrade as written**, with 7 where it says 6: its list of what must be true, its steps 1 to 7, the
+7-day session cap, the check that nothing is named `passkey`. The order below is the one to follow; the rest of this
+section lists only what v7 adds. An env already on v6 (none today) takes v6 → v7 the same way; `migrate` repeats the
+name check there too (`migrate.rs`, `assert_passkey_name_free`), except for the exit clients, where v6 lets
+`["passkey","hana-home"]` in.
+
+**The order on sandbox-dev (v5 → v7), one list.** The API release first, the contract after it, each command run by a
+person in their own terminal from the checkout being deployed, after `corepack pnpm verify --full` on that commit:
+
+1. `corepack pnpm deploy:prepare sandbox-dev` (reads only; "Simpler deploy").
+2. `corepack pnpm deploy:migrate sandbox-dev`, only if step 1 lists database changes.
+3. `corepack pnpm deploy:env sandbox-dev`: the API release that carries this build (the v6 section's step 1). Its
+   warning `contracts/hana-signer changed since … a contract upgrade is manual …` **is expected for this release**:
+   the contract comes after this deploy here, so go on.
+4. The session pool's relay key swap ("Removing a passkey: the API's part", item 1): `corepack pnpm --filter
+   @hana-id/scripts run deploy-contract sandbox-dev` (read the plan: it should list only the session-pool key step,
+   adding `retire_root` and `cancel_retire_root`; if it lists any other step, stop and tell the Tech Lead; never pass
+   `--upgrade`, `--approve-with` or `--transfer-owner`), then the same with `--yes`. `deploy:env` does not do this.
+5. The contract steps (the v6 section's steps 3 to 6, with what v7 adds below): `contract:prepare`, `contract:propose`,
+   `contract:approve` twice (two different people, same machine), `contract:execute`, `contract:verify`.
+6. On sandbox-dev only, the removal wait (below), then the record (the v6 section's step 7).
+
+**Do not add the manifest's `passkey` block yet**, in this release or with the upgrade: it sets the API's `PASSKEYS`
+and opens the vault's passkey wallets (`passkeyWalletsOpen`), which wait for the steps at the end of the v6 section.
 
 **No path, key or address changes.** Sessions opened before the upgrade keep working and derive the keys they did.
 
@@ -10463,28 +10511,45 @@ proof is accepted anywhere, and no removal can be asked.
 
 **What v7 adds to the v6 section's steps:**
 
-- **Step 3, the balance.** The v7 code built here is 722,935 bytes, 32,004 more than the v6 code and 96,336
-  more than the v5 code on sandbox-dev (626,599): about **0.96 NEAR** more locked than today. `contract:prepare` shows the free
-  balance against what the new code needs.
-- **Step 5.** `contract:prepare` should show layout version 5 now and **7** after, and no relay key to replace: v7
-  adds no method to the relayer's pools. (`retire_root` and `cancel_retire_root` join a pool with the removal's API
-  piece; until then only a full-access key or a user's own account can send them.)
+- **Step 3, the balance.** When this was first written (2026-12-10) the v7 code built here was 722,935 bytes, 32,004
+  more than the v6 code and 96,336 more than the v5 code on sandbox-dev (626,599): about **0.96 NEAR** more locked
+  than today. The build has changed since (it now carries `signup_link`, D1030). **The build this upgrade carries is
+  on serde_json 1.0.157** (D975, D981; 2026-12-14, `next` @ `54b91303` plus the lockfile change, Rust 1.95.0,
+  cargo-near 0.22.0, macOS arm64, `cargo near build non-reproducible-wasm --no-abi`): 724,329 bytes, sha256
+  `0429b4aed4ee4211025cf122fec88defcd150654584e55369d3857ce4f25f5ef`, code hash
+  `HFWuVq9Jb27GXgW22ZAFgtTHRNeWjkyreBv3VcsxapE` (the same source on 1.0.154 built to 724,028 bytes). Other machines
+  may build other bytes, so the figures here are only about: `contract:prepare` builds and shows the real size, the
+  hash it proposes, the free balance and what the new code needs, and `contract:execute` refuses while it is short.
+- **Steps 3 and 4, by the tool too.** For code of layout v6 or later `contract:prepare` itself checks that the name
+  `passkey` is free (by `migrate`'s own rule) and that the relayer is a sponsor, and stops with no record if not, so
+  `contract:propose` refuses. The hand reads of steps 3 and 4 stay as the cross-check.
+- **Step 5.** `contract:prepare` should show layout version 5 now and **7** after, and "every relay key's methods
+  match this build". That holds only after the key swap of the order's step 4: `retire_root` and `cancel_retire_root`
+  are in the session pool's methods (`SESSION_RELAYER_METHODS`, `scripts/lib/contract.ts`). **If `contract:prepare`
+  lists session-pool keys to replace, step 4 was not done: stop**, do step 4 (it works before the upgrade: a key may
+  name a method the contract does not have yet), and run `contract:prepare` again before `contract:propose`.
 - **Step 6, the result.** `state_version` 7; the deploy receipt logs `state_migrated
   {"from_version":5,"to_version":7}`; `get_config` shows `"retire_delay_ms": 604800000` and `"pending_retire_delay":
   null`; `get_passkey_config` is empty.
-- **After step 6, on sandbox-dev only: set the removal wait to that env's link wait** (10 minutes; the design's
-  section 3; a mainnet deployment keeps 7 days, D966). It is a decrease, so it takes force after the governance
-  delay. Through the council, as any owner call:
+- **After step 6, on sandbox-dev only: set the removal wait to 10 minutes** (decided in D1005, question 9; the
+  design's section 3; a mainnet deployment keeps 7 days, D966). sandbox-dev's link wait is 1 minute
+  (`changeDelayMs` 60000 in `envs/sandbox-dev.json`), so 10 minutes is above it, as the contract requires. It is a
+  decrease from 7 days, so it takes force after the governance delay. Through the council, as any owner call: one
+  person proposes (proposing is not a vote) and approves the number it prints, then a second, different person
+  approves it too:
   ```sh
-  corepack pnpm --filter @hana-id/scripts run admin sandbox-dev owner:call set_retire_delay_ms --args '{"retire_delay_ms":600000}' --member <your council account>
+  corepack pnpm --filter @hana-id/scripts run admin sandbox-dev owner:call set_retire_delay_ms --args '{"retire_delay_ms":600000}' --member <your council account> --yes
+  corepack pnpm --filter @hana-id/scripts run admin sandbox-dev owner:vote <id> --member <your council account> --yes
+  corepack pnpm --filter @hana-id/scripts run admin sandbox-dev owner:vote <id> --member <the second person's council account> --yes
   near contract call-function as-read-only $SIGNER get_config json-args '{}' network-config testnet now
   ```
-  Expected, once a second member approved and the call ran: `pending_retire_delay` `{"change_delay_ms":600000,
+  Expected, once the second member approved and the call ran: `pending_retire_delay` `{"change_delay_ms":600000,
   "effective_at_ms":…}`, and after that time `"retire_delay_ms": 600000`. The contract refuses a value below the
   link wait in force or above 30 days (`Retire delay must be between the link wait and 30 days`). From v7 the link
   wait can't be raised above the removal wait (`The link wait can't be longer than the removal wait`): raise the
   removal wait first.
-- **Step 7, record it** in `contract-interface.md` "Changed in the removal upgrade" and here.
+- **Step 7, record it** in `contract-interface.md` "Changed in the removal upgrade" and here. From then on the API
+  is never rolled back below the PR 292 build (the v6 section's step 7).
 
 **There is no way back to the v5 or the v6 code**: neither's `migrate` can read a v7 state. A fault found after the
 upgrade is fixed by a newer build. To stop removals and every link change without an upgrade: `pause` (a removal
@@ -10504,9 +10569,10 @@ contract of layout v7 (sandbox-dev runs v5). Testnet only.
 **What a deploy of this build changes on an env below v7 (sandbox-dev):**
 
 1. **The session pool's relayer keys are replaced.** `retire_root` and `cancel_retire_root` are in the session
-   pool's method list, and a key's methods can't be edited. `pnpm deploy:prepare <env>` shows, under the session
-   pool, each key "has methods …; expected …, retire_root, cancel_retire_root: replaced", and the key step swaps them
-   in one transaction (no gap), as when `record_wallet_fingerprints` was added. A key may name a method the contract
+   pool's method list, and a key's methods can't be edited. The plan of `deploy-contract <env>` (a dry run) shows,
+   under the session pool, each key "has methods …; expected …, retire_root, cancel_retire_root: replaced", and its
+   key step (`--yes`) swaps them in one transaction (no gap), as when `record_wallet_fingerprints` was added.
+   `deploy:prepare` and `deploy:env` do not show or do this. A key may name a method the contract
    does not have yet: nothing can call it. `admin <env> instant-signin:check` and `contract:prepare` compare against
    the same list.
 2. **The email issuer's migration 0006** (`apps/email-issuer/migrations/0006_removal_notices.sql`): two new tables,
@@ -10526,7 +10592,7 @@ contract of layout v7 (sandbox-dev runs v5). Testnet only.
    usage ledger.
 4. Nothing else: no new var, no new secret, no new binding in a generated config.
 
-**To switch removals on in an env (by hand, until the manifest has a passkey switch; not done anywhere):**
+**To switch removals on in an env (by hand; not done anywhere):**
 
 1. The contract is layout v7 ("Upgrading the signer to v7" above) and the session keys carry the two methods (1).
 2. The issuer is deployed with migration 0006.
@@ -10535,7 +10601,8 @@ contract of layout v7 (sandbox-dev runs v5). Testnet only.
    In a brand-new env that means: deploy the API without the flag, deploy the issuer, then deploy the API again with
    it. A later plain `gen <env>` writes a config without the binding, and the notices then stop (an error line
    `removal_notice_asked` with `no_issuer_binding` on every request): keep the flag on every `gen` of that env.
-4. `PASSKEYS` on, as for passkey sign-in ("Passkey brakes").
+4. `PASSKEYS` on, as for passkey sign-in ("Passkey brakes"): the manifest's `passkey` block (P5-a) sets it, with the
+   vault's gate, only after the steps at the end of "Upgrading the signer to v6".
 
 **A notice is tried once.** A failed send, an empty budget or a request not final on both providers within about
 4.5 s is only the log line below: nothing sends it later (`mainnet-readiness.md` 4.31). On testnet, staff who see
@@ -10960,14 +11027,14 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
   D857 there is no nightly run on `next`, so CI re-checks advisories only on a push or a PR (with `develop` frozen,
   that means `next`'s pushes and PRs); an advisory published on a quiet day waits for the next one. GitHub's
   Dependabot alerts are on for the repository (read 2026-11-18) and report new advisories against the lockfiles in
-  between. **Due on or after 2026-12-14 03:08 UTC, before 2026-12-15 ends (D975, D981):** the three serde_json
-  entries (RUSTSEC-2026-0650, -0649, -0659) expire on 2026-12-15. Run `cargo update -p serde_json --precise 1.0.157` in
-  `contracts/hana-signer`, `contracts/mock-mpc`, `contracts/integration-tests` and, since 2026-12-09,
-  `contracts/webauthn-probe` (nothing else moves; the probe's lockfile must stay a subset of hana-signer's), rebuild
-  hana-signer and record its new code hash where `2Vv9ihza…` is recorded (`contract-interface.md`, D969), take
-  those lockfiles (four with the probe's) out of all three entries and renew the guestbook's and the stamps' to 2027-03-31 (their lockfiles
-  are pinned by the reviewed-contract records and stay as they are; 2026-12-31 before the review below). `2Vv9ihza…` has run on sandbox-dev since
-  2026-12-08, so the new build reaches sandbox-dev only by a later governed upgrade of its own.
+  between. **serde_json 1.0.157 (D975, D981), done 2026-12-14** (branch `chore/contracts-serde-json-1-0-157`):
+  `contracts/hana-signer`, `contracts/mock-mpc`, `contracts/integration-tests` and `contracts/webauthn-probe` moved
+  from 1.0.154 by `cargo update -p serde_json --precise 1.0.157` (crates.io: published 2026-12-07T03:08:15Z, so 7 days
+  old at 2026-12-14 03:08 UTC; nothing else moved, and the probe's lockfile is still a subset of hana-signer's). Those
+  four lockfiles left the three serde_json entries (RUSTSEC-2026-0650, -0649, -0659); the guestbook's and the stamps'
+  stay on 1.0.154 (their lockfiles are pinned by the reviewed-contract records) and were renewed to 2027-03-31.
+  hana-signer's new build is recorded in "Upgrading the signer to v7" (step 3): sandbox-dev still runs v5
+  (`7VG1jN2v…`), so it reaches sandbox-dev with the v5 → v7 upgrade.
   **Reviewed 2026-12-11** (the entries due 2026-12-31, branch `chore/advisory-triage-2026-12`): the sandbox tests'
   lockfile moved to zstd 0.13.4 and zstd-safe 7.4.0 (RUSTSEC-2026-0391, -0403, -0398 gone; nothing else there moved)
   and mock-mpc's to time 0.3.47 with time-core 0.1.8, time-macros 0.2.27 and num-conv 0.2.2 (RUSTSEC-2026-0009 now

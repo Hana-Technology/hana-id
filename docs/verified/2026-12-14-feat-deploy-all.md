@@ -4,3 +4,4 @@
 - `docs/README.md`: the `operations.md` row names `deploy:all` and the tag made and pushed, checked against the same code (not merged, not deployed)
 - `docs/roadmap.md`: "A shorter deploy" row: the 2026-12-14 cuts built (D1051) and what of the proposal is not built, checked against this branch (not merged, not deployed)
 - `envs/README.md`: `deployConfirmations` checked against `packages/env/src/schema.ts` and `deploy-confirmations.test.ts` (not merged, not deployed)
+- `CLAUDE.md`: the Commands line for deploying an env now names `pnpm deploy:all <env>` first, as the Tech Lead approved on 2026-12-14, checked against `scripts/deploy-all.ts` and `scripts/package.json` (not merged, not deployed)

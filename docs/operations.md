@@ -3333,8 +3333,15 @@ not apply, and `why-slow` is ruled out. The numbers before it, on
 marked `hana-match:why-pin-other-root` again, the email check took 1.1 to 4.5 s, and in several runs the early
 display waited for it (the addresses are let out only once the sign-in reaches its chain step). D1040 noted that
 these numbers meet D1016's bar for looking again; the Tech Lead then decided to build the skip (D1043, next).
+**Measured after the deploy of 2026-12-14** (`50746418a35e`, tag `sandbox-dev-2026-12-14`, D1043 live; the same
+linked Google account, Chrome 158 on macOS, the demo's diagnostics; sign-ins 2 to 5, the first not captured): `verify`
+455 / 470 / 457 / 476 ms, with `matchLate` 804 / 2,052 / 1,944 / 2,392 ms (the email check answering in the
+background after the sign-in went ahead); Google's token to the wallet ready (`verify` + `chainPrep` + `chain` +
+`decrypt`) about 9.2 / 8.1 / 7.5 / 7.9 s, median about 8.0 s (10.0 to 10.8 s on 2026-12-11); `loginServerWait` (NEAR
+and the MPC) 6,634 / 5,991 / 5,863 / 5,496 ms, most of what is left.
 
-**A linked account (D1043; decided 2026-12-11, not deployed).** Measured again on 2026-12-11, a linked account
+**A linked account (D1043; decided 2026-12-11, on sandbox-dev since 2026-12-14).** Measured again on 2026-12-11, a
+linked account
 waited 1.1 to 4.5 s for the email check on every sign-in. From the deploy that carries D1043, a Google sign-in
 that opens a linked wallet goes ahead like a returning user's when this browser has signed in to that wallet before
 and remembers how the link's notice is worded. To check it on an environment, with a Google account linked to an

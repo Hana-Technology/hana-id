@@ -1390,13 +1390,13 @@ export interface WindowMessageMap {
    */
   'hana:approve-close': Record<string, never>;
   /**
-   * D1054. Vault → approval popup: this vault answers every result (hana:approve-answered). Sent once per popup, after
+   * Vault → approval popup: this vault answers every result (hana:approve-answered). Sent once per popup, after
    * the first request it shows (again after a reload's hello). A popup told so says "Approved" / "Allowed" only on the
    * vault's `approved`; a popup never told (an older vault) answers as before. A page that predates it drops it.
    */
   'hana:approve-confirms': Record<string, never>;
   /**
-   * D1054. Vault → approval popup: what the vault made of the popup's answer for `id` (hana:approve-result or
+   * Vault → approval popup: what the vault made of the popup's answer for `id` (hana:approve-result or
    * hana:consent-result): `approved` only when it took an approval with a matching digest within the request's 5 min;
    * `rejected` for everything else (a rejection, a mismatch, too late, an id it no longer has on show). For the consent
    * screen, an Allow taken is answered only once the consent is recorded and stored: `approved` then, or

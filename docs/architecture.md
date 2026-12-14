@@ -2083,9 +2083,9 @@ first active app has a plain `https://host[:port]` web address on Journear's rec
 cancel it** opens that address in a new tab (`noopener noreferrer`, nothing added), says where it goes and what to do
 there; otherwise the line is as before. No path, key or derivation changes.
 
-**Ways to sign in against a layout v7 contract (D1013; branch `feat/passkey-removal-contract`, not deployed).** The
-table's rules are copied from `links.rs` and `retire.rs` (a test pins the lines). Against the deployed v5 or v6 contract
-nothing changes: `get_account` has no `retirement`, and no wallet there has both a passkey and another sign-in. From
+**Ways to sign in against a layout v7 contract (D1013; branch `feat/passkey-removal-contract`; sandbox-dev's contract
+since 2026-12-14).** The table's rules are copied from `links.rs` and `retire.rs` (a test pins the lines). Against a
+v5 or v6 contract nothing changes: `get_account` has no `retirement`, and no wallet there has both a passkey and another sign-in. From
 v7, `parseAccountView` (`packages/core/src/links.ts`) keeps `retirement` when the contract sends one. While a removal
 only waits, the rules are the old ones (the passkey still holds the root's power) and Home shows nothing about it yet.
 Once it is in force the passkey has no row and isn't counted, the oldest added sign-in that opens the wallet holds
@@ -2420,7 +2420,7 @@ there.)*
 Piece 2 of `passkey-spec.md`'s build plan: `contracts/hana-signer/src/webauthn.rs`. Since piece 3 (2026-12-09, not
 deployed) **one function reaches it**: `HanaSigner::verify_passkey` in `passkeys.rs`, called only from
 `verify_session_proof`, which is called only where a session is opened (a unit test fails if any other file names
-`webauthn::verify`). [Passkeys in the contract](#passkeys-in-the-contract-layout-v6-d998-piece-3-built-not-deployed)
+`webauthn::verify`). [Passkeys in the contract](#passkeys-in-the-contract-layout-v6-d998-piece-3-on-sandbox-dev-since-2026-12-14-switched-off)
 is what stands around it. ADDRESS IMPACT of the verifier: none for any existing wallet.
 
 The module is pure: no state, no storage, no promise, no log. Its only host calls are `sha256` and `p256_verify`;
@@ -2485,7 +2485,7 @@ verification against a budget (`contract-interface.md` "Gas of a passkey verific
 outside a sandbox; its `Cargo.lock` is in the advisory check's list. Whole sign-ins on a real node are in
 `tests/passkeys.rs` (below).
 
-### Passkeys in the contract (layout v6, D998; piece 3; built, not deployed)
+### Passkeys in the contract (layout v6, D998; piece 3; on sandbox-dev since 2026-12-14, switched off)
 
 Piece 3 of `passkey-spec.md`'s build plan, in part (2026-12-09, D1001 to D1004): the contract accepts a passkey
 proof where a session is opened. Not built in piece 3: links with a passkey party, the sign-up backup, removing a
@@ -2497,7 +2497,7 @@ sign-up backup on 2026-12-11, both below). Nothing uses it: no env has the contr
 
 1. `open_session` makes the session's own checks (not paused, the session key, the salt, the expiry within 7 days,
    `max_uses`, `key_index`, the session key not in use). With a passkey proof a `link_jwt` is only ever the backup
-   chosen at sign-up (`signup_link`, [below](#the-backup-chosen-at-sign-up-in-the-contract-d1029-built-not-deployed)),
+   chosen at sign-up (`signup_link`, [below](#the-backup-chosen-at-sign-up-in-the-contract-d1030-on-sandbox-dev-since-2026-12-14-unreachable)),
    and `link_immediate` is refused.
 2. `verify_session_proof`: a text that starts `passkey:` goes to `verify_passkey`; anything else to `verify_token`
    as before. `verify_passkey` calls `webauthn::verify` with the block time, the pairs of passkey domain and web
@@ -2537,12 +2537,13 @@ use and its refusal, gas, storage and size against budgets). A by-hand mutation 
 in D1001. The API's side: `apps/api/src/passkey/verifier-panics.ts` is generated from the contract's
 `Refusal::message` and a test fails when it is stale (D1003).
 
-### Removing a passkey in the contract (layout v7, D1013; built, not deployed)
+### Removing a passkey in the contract (layout v7, D1013; on sandbox-dev since 2026-12-14, unreachable)
 
 The contract part of the removal piece (`passkey-spec.md` "Removing a passkey: the design of its own piece", D1005),
 built 2026-12-10 on branch `feat/passkey-removal-contract`, with the smallest change that lets a passkey wallet have
-a backup (option A, the Tech Lead, 2026-12-10). Nothing uses it: no env has the contract, there is no API route or
-page for it, and `PASSKEYS` is off everywhere. The reference is `contract-interface.md` "Removing a passkey (v7)".
+a backup (option A, the Tech Lead, 2026-12-10). Nothing uses it: sandbox-dev's contract has it since 2026-12-14
+(v5 → v7, `operations.md` "What sandbox-dev runs"), but `PASSKEYS` is off everywhere, so no passkey wallet exists.
+The reference is `contract-interface.md` "Removing a passkey (v7)".
 **No path and no key derivation changes.**
 
 **How a passkey wallet gets a backup.** `link_identity`, `cancel_link` and `unlink_identity` take, as the proof of
@@ -2592,12 +2593,12 @@ passkey verifier mismatch.
 `contracts/integration-tests/tests/passkeys.rs`, the shared vectors
 `packages/core/test/vectors/passkey-removal-v1.json` (D1013 lists what each covers).
 
-### The backup chosen at sign-up in the contract (D1030; built, not deployed)
+### The backup chosen at sign-up in the contract (D1030; on sandbox-dev since 2026-12-14, unreachable)
 
 The contract part of PR L of `passkey-spec.md`'s piece 6 design (D966 decision 6; the Tech Lead approved building it
 on 2026-12-11). Code: `links.rs` (`signup_link`, `signup_backup_preimage`) and `sessions.rs` (`open_session` sends a
 passkey login's `link_jwt` there, never to `auto_link`). **No new public method, no layout change** (v7), no path or
-key derivation change; it reaches an env only with a governed upgrade. Nothing calls it yet: the API refuses a
+key derivation change; it reaches an env only with a governed upgrade (sandbox-dev's, 2026-12-14, carried it). Nothing calls it yet: the API refuses a
 `linkJwt` with a passkey proof, and no page offers the step. The reference is `contract-interface.md` "The backup
 chosen at sign-up".
 

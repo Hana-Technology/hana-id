@@ -1846,8 +1846,8 @@ withdrawn by the vault's own check at the next sign-in.
 ### Passkey proofs in the contract (D964, D966; piece 2: `contracts/hana-signer/src/webauthn.rs`; reached by one funnel since piece 3)
 
 The contract's check of a passkey proof is the one that counts: a wallet's key is derived only for an identity this
-module accepted. Since piece 3 (2026-12-09, layout v6, **not deployed anywhere**) one function reaches it, where a
-session is opened; [Passkeys in the contract's sign-in](#passkeys-in-the-contracts-sign-in-layout-v6-piece-3-built-not-deployed)
+module accepted. Since piece 3 (2026-12-09, layout v6; on sandbox-dev in the v7 code since 2026-12-14, with passkeys off) one function reaches it, where a
+session is opened; [Passkeys in the contract's sign-in](#passkeys-in-the-contracts-sign-in-layout-v6-piece-3-on-sandbox-dev-since-2026-12-14-switched-off)
 says what stands around it. No existing sign-in, path or address is touched.
 
 **What it verifies**, in this order; any failure is a refusal and nothing is returned:
@@ -1928,7 +1928,7 @@ credential id. The identity is `key_id` / `sub` only; the field's own comment sa
   before the relay is what keeps such proofs from being relayed at all.
 - **The fuzzing is seeded, not coverage-guided** (`passkey-spec.md` "To confirm" 30).
 
-### Passkeys in the contract's sign-in (layout v6; piece 3; built, not deployed)
+### Passkeys in the contract's sign-in (layout v6; piece 3; on sandbox-dev since 2026-12-14, switched off)
 
 What the contract holds around the verifier since piece 3 (`contracts/hana-signer/src/passkeys.rs`, and the changes
 to `sessions.rs`, `issuers.rs`, `registry.rs`, `exit.rs`, `lib.rs`, `migrate.rs`; D1001 to D1004). The reference is
@@ -2078,7 +2078,7 @@ a token's payload or the reverse; (4) `verify_token`'s refusal of a proof, for e
 and the timelock folding (`passkey_origins_at`, `fold_matured_passkey_origins`); (6) `migrate`'s name check and the
 v5 struct copy; (7) the charge: a refund on a call that later panics, or a caller made to pay for nothing.
 
-### Removing a passkey in the contract (layout v7, D1013; built, not deployed)
+### Removing a passkey in the contract (layout v7, D1013; on sandbox-dev since 2026-12-14, unreachable)
 
 What the contract holds since the removal's contract part (`contracts/hana-signer/src/retire.rs`, and the changes
 to `links.rs`, `sessions.rs`, `fingerprints.rs`, `passkeys.rs`, `migrate.rs`). The reference is
@@ -2153,7 +2153,7 @@ any sequence that leaves a wallet with no sign-in, or that voids a removal an at
 who gains the power to unlink, and whether a waiting member can; (6) `open_session`'s order (settle, record, the
 refusal) for a removed root through the exit client; (7) `migrate`'s v6 struct copy and the chain from v5.
 
-### The backup chosen at sign-up in the contract (D1030; built, not deployed)
+### The backup chosen at sign-up in the contract (D1030; on sandbox-dev since 2026-12-14, unreachable)
 
 A passkey's combined login may carry a backup's token (Google or email) as `link_jwt`; `signup_link` makes it a
 member of the passkey's new account **active at once**, where a link made later waits `change_delay_ms` (24 hours in
@@ -7085,7 +7085,7 @@ Fixed:
   (published 2026-12-07T03:08:15Z, so past the 7-day release age; nothing else moved), which fixes RUSTSEC-2026-0650,
   -0649 and -0659; those four lockfiles left the three entries. The guestbook and the stamps stay on 1.0.154 (pinned
   lockfiles, locked deployed code; the advisories don't reach them, as above), renewed to 2027-03-31. hana-signer's
-  new build (code hash `HFWuVq9J…`, `contract-interface.md`) reaches sandbox-dev with the v5 → v7 upgrade. The audit
+  new build (code hash `HFWuVq9J…`, `contract-interface.md`) reached sandbox-dev with the v5 → v7 upgrade of 2026-12-14. The audit
   then read 21 advisories, 21 triaged, 0 failing.
   **Still to do by a person**: turn on Dependabot alerts (off on 2026-11-09). Open decision: zod
   3 → 4 (D451).

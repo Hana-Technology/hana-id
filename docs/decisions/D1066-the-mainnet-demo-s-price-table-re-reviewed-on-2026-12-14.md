@@ -1,5 +1,5 @@
 ### D1066. The mainnet demo's price table re-reviewed on 2026-12-14: same prices, valid until 2027-01-28
-- Date 2026-12-14 · Status: **prepared, awaiting the Tech Lead's check of the numbers** (asked for by the Tech Lead
+- Date 2026-12-14 · Status: **confirmed by the Tech Lead 2026-12-14** (option A; asked for by the Tech Lead
   2026-12-14: a refreshed table with a new end date, checked before it merges) · Branch:
   `chore/mainnet-demo-prices-2026-12` · Amends D429 (point 1: the review date and the end date)
 - **Decision.** Option A, built on the branch: keep the fixed table (ETH $8,000, XLM $1.00, USDC $1.05, EURC $1.35;

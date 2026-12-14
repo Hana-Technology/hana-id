@@ -320,6 +320,15 @@ export function earlyLineSpoken(line: EarlyLine, confirmed: boolean): string {
 export const LINK_DELAY_TEXT =
   '“Link and continue” lets this email open the same wallet too. If this isn’t a Gmail or Google Workspace address, the link starts working after a waiting period (24 hours; shorter in a test version), and you can cancel it until then.';
 
+/** Case B's sentence: the address's Google account made the wallet. */
+export const GOOGLE_WALLET_TEXT = 'This email belongs to a wallet you created by signing in with Google. Continue with Google to open it.';
+/**
+ * D1061 (the Tech Lead's line, 2026-12-14): case B where that Google account is a backup of a wallet made with a
+ * passkey (the issuer's `root: 'passkey'`), in a build with passkeys. Such a wallet takes no automatic link, so only
+ * "Continue with Google" is offered.
+ */
+export const PASSKEY_GOOGLE_WALLET_TEXT = 'This email’s Google account opens a wallet here. Continue with Google.';
+
 /**
  * D875: the wallet's own sign-in sees its older ways to sign in (past their first 7 days) as plain lines with Remove,
  * until Done is pressed on them in this browser. What a line says (by kind only, as the banners do), and the note
@@ -966,7 +975,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         // Only a login's first step continues to Google; elsewhere this address opens no wallet of its own.
         return void abandon('email_unavailable', 'Sign in with Google', 'This email belongs to a wallet you created with Google. Sign in with Google instead.', 'login_method_unavailable');
       }
-      return showGoogleWallet(verified.link ?? null);
+      // D1061: the passkey wallet's own sentence only in a build with passkeys (elsewhere no such wallet opens here).
+      return showGoogleWallet(verified.link ?? null, false, verified.passkeyRoot === true && !!env.passkey);
     }
     // Piece 6-4 (D1038): the sign-up's backup: the passkey step sends it with the sign-up's registering answer.
     if (startAs.kind === 'link' && startAs.purpose === 'signup_backup') return signupResume(verified.idToken);
@@ -983,7 +993,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
    * Case B: the address belongs to a wallet created with Google here. With the issuer's ticket: "Link and continue"
    * (this email joins that wallet, D139) or "Sign in with Google"; without it: "Continue with Google".
    */
-  function showGoogleWallet(link: { linkTicket: string; emailSub: string } | null, cancelled = false): void {
+  function showGoogleWallet(link: { linkTicket: string; emailSub: string } | null, cancelled = false, passkeyRoot = false): void {
     enter(null);
     const clientId = ctx.clientId;
     if (!clientId) {
@@ -1007,7 +1017,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       // token_first: an attempt under a fresh `state` that answers this login's slot, and whose cancel comes back to
       // these choices (D341); the link, when picked, rides in its entry (D139).
       if (google.tokenFirst) {
-        restartGoogle({ back: 'case_b', offer: link, caseB: withLink ? link : null });
+        restartGoogle({ back: 'case_b', offer: link, caseB: withLink ? link : null, passkeyRoot });
         return;
       }
       // The relay key entry stays for /login/callback; with the link, the ticket and the `sub` ride in it (D139).
@@ -1063,7 +1073,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         d.h('h1', {}, 'Sign in with Google'),
         header(),
         cancelled ? alert(d, 'info', { class: 'note', attrs: { role: 'status', id: 'google-cancelled' } }, GOOGLE_CANCELLED_TEXT) : null,
-        d.h('p', {}, 'This email belongs to a wallet you created by signing in with Google. Continue with Google to open it.'),
+        d.h('p', {}, passkeyRoot ? PASSKEY_GOOGLE_WALLET_TEXT : GOOGLE_WALLET_TEXT),
         link
           ? d.h(
               'p',
@@ -1085,7 +1095,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
    * that account's access token) it is that retry again: the openid ID token of that account; otherwise token_first's
    * first request, with the account chooser.
    */
-  function restartGoogle(o: { back: 'chooser' | 'case_b'; offer?: { linkTicket: string; emailSub: string } | null; caseB?: { linkTicket: string; emailSub: string } | null }): void {
+  function restartGoogle(o: { back: 'chooser' | 'case_b'; offer?: { linkTicket: string; emailSub: string } | null; caseB?: { linkTicket: string; emailSub: string } | null; passkeyRoot?: boolean }): void {
     // Past the login's limit the vault has stopped waiting: no new attempt (the page says the sign-in took too long).
     if (pastDeadline()) return;
     const clientId = ctx.clientId;
@@ -1106,6 +1116,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         slot: rid,
         back: o.back,
         ...(o.offer ? { offer: o.offer } : {}),
+        ...(o.passkeyRoot ? { passkeyRoot: true } : {}),
         ...(o.caseB ? { caseB: o.caseB } : {}),
         ...(taken.record ? { record: true } : {}),
         ...(hint ? { leg: 'id' as const, loginHint: hint, interactive: true } : {}),
@@ -2886,7 +2897,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     deadlineTimer = setT(() => {
       if (stage !== 'done' && stage !== 'error' && stage !== 'relaying' && !follow) pastDeadline();
     }, Math.max(0, deadlineAt - now()));
-    if (taken.back === 'case_b') showGoogleWallet(taken.offer ?? null, true);
+    if (taken.back === 'case_b') showGoogleWallet(taken.offer ?? null, true, taken.passkeyRoot === true && !!env.passkey);
     else showChooser();
     return page;
   }

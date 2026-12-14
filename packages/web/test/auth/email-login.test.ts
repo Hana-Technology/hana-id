@@ -5,8 +5,8 @@
 import { ApiError, type RelayCiphertext, decryptRelayPayload, relayIdFor, sessionNonce } from '@hana-id/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthApi } from '../../src/auth/api.ts';
-import type { EmailApi } from '../../src/auth/email-api.ts';
-import { type EmailPage, startEmailPage } from '../../src/auth/email-page.ts';
+import { type EmailApi, emailApi } from '../../src/auth/email-api.ts';
+import { type EmailPage, GOOGLE_WALLET_TEXT, PASSKEY_GOOGLE_WALLET_TEXT, startEmailPage } from '../../src/auth/email-page.ts';
 import { DEVICE_TICKET_PREFIX, EMAIL_ENTRY_PREFIX, deviceTicketFor, deviceTicketKey, readEmailContext, saveDeviceTicket } from '../../src/auth/email-storage.ts';
 import { EMAIL_PATH, startLoginPage } from '../../src/auth/login-page.ts';
 import { LOGIN_ENTRY_PREFIX, storeLoginEntry } from '../../src/auth/login-storage.ts';
@@ -743,6 +743,59 @@ describe('/login/email', () => {
     expect(url.searchParams.get('scope')).toBe('openid');
     // The relay key stays for /login/callback.
     expect(s.win.sessionStorage.getItem(LOGIN_ENTRY_PREFIX + s.relayId)).not.toBeNull();
+  });
+
+  describe('D1061: case B into a wallet made with a passkey (the issuer’s `root: passkey`)', () => {
+    const PK_EMAIL_ENV: HanaEnv = Object.freeze({ ...EMAIL_ENV, passkey: { rpId: 'auth.hana.test' } });
+    const toCaseB = async (s: EmailSetup, verified: Record<string, unknown>) => {
+      s.f.issuer.verify.mockResolvedValueOnce(verified as never);
+      await toCode(s);
+      typeInto('email-code', '123456');
+      submit('email-verify');
+      await flush();
+      expect(s.page.stage).toBe('google_wallet');
+    };
+
+    it('in a build with passkeys: the Tech Lead’s line and “Continue with Google” only; the Google step is a plain Google login', async () => {
+      const s = emailSetup({ env: PK_EMAIL_ENV });
+      await toCaseB(s, { kind: 'google_wallet', deviceTicket: null, passkeyRoot: true });
+      expect(pageText()).toContain(PASSKEY_GOOGLE_WALLET_TEXT);
+      expect(PASSKEY_GOOGLE_WALLET_TEXT).toBe('This email’s Google account opens a wallet here. Continue with Google.');
+      expect(pageText()).not.toContain(GOOGLE_WALLET_TEXT);
+      expect(document.getElementById('email-link-google')).toBeNull();
+      expect(document.getElementById('email-google')?.textContent).toBe('Continue with Google');
+      click('email-google');
+      await flush();
+      const url = new URL(s.win.location.assigned[0] as string);
+      expect(url.origin).toBe('https://accounts.google.com');
+      expect(s.f.api.writeRelay).not.toHaveBeenCalled();
+    });
+
+    it('a build without passkeys, or no `root` from the issuer: today’s sentence, word for word', async () => {
+      for (const [env, verified] of [
+        [EMAIL_ENV, { kind: 'google_wallet', deviceTicket: null, passkeyRoot: true }],
+        [PK_EMAIL_ENV, { kind: 'google_wallet', deviceTicket: null }],
+      ] as const) {
+        resetDom();
+        const s = emailSetup({ env });
+        await toCaseB(s, verified);
+        expect(pageText()).toContain('This email belongs to a wallet you created by signing in with Google. Continue with Google to open it.');
+        expect(pageText()).not.toContain(PASSKEY_GOOGLE_WALLET_TEXT);
+      }
+    });
+
+    it('emailApi.verify: `root: passkey` reads as passkeyRoot; anything else, or none, as before', async () => {
+      const answers: Record<string, unknown>[] = [
+        { googleWallet: true, deviceTicket: null, root: 'passkey' },
+        { googleWallet: true, deviceTicket: null, root: 'google' },
+        { googleWallet: true, deviceTicket: null, root: true },
+        { googleWallet: true, deviceTicket: null },
+      ];
+      const f = (async () => new Response(JSON.stringify(answers.shift()), { status: 200 })) as unknown as typeof fetch;
+      const api = emailApi('https://issuer.example', f);
+      expect(await api.verify('C'.repeat(43), '123456')).toEqual({ kind: 'google_wallet', deviceTicket: null, passkeyRoot: true });
+      for (let i = 0; i < 3; i++) expect(await api.verify('C'.repeat(43), '123456')).toEqual({ kind: 'google_wallet', deviceTicket: null });
+    });
   });
 
   it('refuses to run framed, without its context, or without an email issuer', () => {

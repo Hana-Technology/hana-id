@@ -50,13 +50,13 @@ fn signup(proof: String, link: String, s: Sess) -> impl FnOnce(&mut HanaSigner) 
 }
 
 /// A sign-up of `key` at `ms` with session key `seed` that carries the email `e` as its backup.
-fn signup_email(key: &Passkey, e: &str, seed: u8, ms: u64) -> impl FnOnce(&mut HanaSigner) {
+pub(super) fn signup_email(key: &Passkey, e: &str, seed: u8, ms: u64) -> impl FnOnce(&mut HanaSigner) {
     let s = sess_at(seed, ms);
     signup(proof_at(key, s, ms, true), etok(e, &backup_nonce(key, s), ms), s)
 }
 
 /// The same with the Google identity `g`.
-fn signup_google(key: &Passkey, g: &str, seed: u8, ms: u64) -> impl FnOnce(&mut HanaSigner) {
+pub(super) fn signup_google(key: &Passkey, g: &str, seed: u8, ms: u64) -> impl FnOnce(&mut HanaSigner) {
     let s = sess_at(seed, ms);
     signup(proof_at(key, s, ms, true), gtok(g, &backup_nonce(key, s), ms), s)
 }

@@ -10716,6 +10716,21 @@ hex characters in the wallet's path. Playbook: `passkey-removal-disputed`.
 **Erasing a person** (`uid:erase`) also deletes their rows of `email_identity_keys` for the scope, where the table
 exists. `removal_notices` holds identity keys only (public on chain) and is left.
 
+## No automatic link into a passkey wallet (D1061)
+
+`architecture.md` "A backup opens the passkey wallet", `security.md` (the same section). **Built, not deployed, and
+inert after a deploy:** every rule keys on an account whose root is a passkey, and no env has one while no manifest
+has the `passkey` block. Three Workers carry a part: the email issuer (no token, challenge or ticket for such a
+join; `verify`'s new optional `root: 'passkey'`), the API (`/v1/login` refuses such a link, `409 link_refused`,
+`passkey_root`) and the vault and auth pages (`judgeLink` as before; the email step's sentence for `root:
+'passkey'`).
+
+**Deploy order: any.** Each layer only refuses, and each is enough alone: an old vault with the new issuer gets
+`linkable: false` and shows its existing screens (`use_email`; case B's "Continue with Google" with today's sentence);
+a new vault with an old issuer keeps its own refusal (`root_unsupported`); the API's refusal comes after every refusal
+it gave before. No migration, var, secret or binding; no contract change (the contract still takes such a link, so
+the issuer is the gate: a contract test pins that, for the optional rule of a later upgrade to flip).
+
 ## Restoring a D1 database (Time Travel)
 
 Both D1 databases, the API's `DB` (`cloudflare.d1Name`) and the watchdog's (`watchdog.cloudflare.d1Name`, on the

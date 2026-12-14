@@ -34,8 +34,10 @@ export type Verified =
   /**
    * Case B (D119): a Google identity that reported this address has the wallet in this scope, the email identity has
    * none, so no token is minted: the popup continues with Google (batch 8a: a plain Google login, no link).
+   * `passkeyRoot` (D1061): that Google identity is a backup of a wallet made with a passkey (the issuer's `root:
+   * 'passkey'`); such a wallet takes no automatic link, so the issuer gives no ticket for it.
    */
-  | { kind: 'google_wallet'; deviceTicket: string | null; link?: CaseBProof };
+  | { kind: 'google_wallet'; deviceTicket: string | null; link?: CaseBProof; passkeyRoot?: true };
 
 /** A link purpose's commitment, as the vault prepared it (the issuer computes the nonce, D195). */
 export type LinkPurpose = 'link_new' | 'link_account' | 'link_change' | 'signup_backup';
@@ -118,7 +120,9 @@ export function emailApi(issuerUrl: string, fetchFn: Fetch = (...args) => fetch(
         // Case B with a ticket: the address's `sub` comes with it, for the vault's D139 check (batch 8b).
         const { linkTicket, sub } = body;
         const link = typeof linkTicket === 'string' && /^[A-Za-z0-9_-]{43}$/u.test(linkTicket) && typeof sub === 'string' && /^e1\.[A-Za-z0-9_-]{43}$/u.test(sub) ? { linkTicket, emailSub: sub } : null;
-        return link ? { kind: 'google_wallet', deviceTicket, link } : { kind: 'google_wallet', deviceTicket };
+        // D1061: an issuer before it sends no `root`; anything but exactly 'passkey' reads as none.
+        const root = body.root === 'passkey' ? { passkeyRoot: true as const } : {};
+        return link ? { kind: 'google_wallet', deviceTicket, link, ...root } : { kind: 'google_wallet', deviceTicket, ...root };
       }
       if (body.googleWallet !== false || typeof body.idToken !== 'string' || !body.idToken.startsWith('{')) throw bad('verify');
       return { kind: 'token', idToken: body.idToken, deviceTicket, ...(isSealedEmailText(body.sealedEmail) ? { sealedEmail: body.sealedEmail } : {}) };

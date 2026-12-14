@@ -329,6 +329,7 @@ function goBack(deps: CallbackRun, taken: TakenLogin, slot: string, loginHint: s
       back: taken.back ?? 'chooser',
       cancelled: true,
       ...(taken.offer ? { offer: taken.offer } : {}),
+      ...(taken.passkeyRoot ? { passkeyRoot: true } : {}),
       ...(taken.record ? { record: true } : {}),
       ...(loginHint ? { loginHint } : {}),
     });
@@ -510,6 +511,7 @@ function idLegEntry(taken: TakenLogin, sub: string, interactive: boolean): Param
     ...(taken.slot ? { slot: taken.slot } : {}),
     ...(taken.back ? { back: taken.back } : {}),
     ...(taken.offer ? { offer: taken.offer } : {}),
+    ...(taken.passkeyRoot ? { passkeyRoot: true } : {}),
   };
 }
 

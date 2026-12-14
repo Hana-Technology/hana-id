@@ -4,7 +4,7 @@
 // definition, so a person trying the stack by hand meets exactly the routes the tests run with.
 import type { APIResponse, BrowserContext, Route } from '@playwright/test';
 import { GOOGLE_AUTH_URL, GOOGLE_CERTS_URL, GOOGLE_TOKENINFO_URL, type GoogleStub } from './google-stub.ts';
-import { API_URL, AUTH_ORIGIN, EVIL_ORIGIN, EVM_RPC, ISSUER_URL, LIVE_UPSTREAMS, NEAR_RPC, NEAR_RPC_FALLBACK, REJECT_FIRST_UPSTREAM, SECOND_REQUEST_UPSTREAM } from './stack.ts';
+import { API_URL, AUTH_ORIGIN, EVIL_ORIGIN, EVM_RPC, ISSUER_URL, LIVE_UPSTREAMS, NEAR_RPC, NEAR_RPC_FALLBACK, REJECT_FIRST_UPSTREAM, SECOND_REQUEST_UPSTREAM, SIGNIN_FIRST_UPSTREAM } from './stack.ts';
 
 /** The page script of a foreign site (EVIL_ORIGIN): never Hana code, served only by a route in the test's context. */
 const EVIL_HTML = `<!doctype html><meta charset="utf-8"><title>evil</title><script>
@@ -53,6 +53,15 @@ export async function routeRejectFirst(context: RouteTarget): Promise<void> {
  */
 export async function routeSecondRequest(context: RouteTarget): Promise<void> {
   await routeAuthPages(context, SECOND_REQUEST_UPSTREAM);
+}
+
+/**
+ * Sign-in first, email permission second, switched on (D1057), in `context` only: the e2e auth origin's requests go to
+ * the sign-in-first env's auth pages (src/stack.ts SIGNIN_FIRST_ENV: E2E_ENV's pages with SIGNIN_FIRST_FOR_RETURNING
+ * on), so a returning browser signs in first. Every other context keeps E2E_ENV's own pages, switch off.
+ */
+export async function routeSigninFirst(context: RouteTarget): Promise<void> {
+  await routeAuthPages(context, SIGNIN_FIRST_UPSTREAM);
 }
 
 /** The e2e auth origin's requests to `upstream`, and the origins its pages call to themselves (above). */

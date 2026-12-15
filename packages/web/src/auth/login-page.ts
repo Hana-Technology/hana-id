@@ -9,9 +9,9 @@
 // and uses (name, parent origin, scope, Google client) are the authenticated preparer's, which read them from the API
 // itself, and the API checks them again on POST /v1/login before anything is relayed (docs/security.md "The login
 // popup trusts the vault's app facts"). The one exception is the passkey step (piece 6-2, passkey-page.ts): when the
-// vault offered a passkey and this build has a passkey domain, a third button runs it here, without a navigation, and
-// it writes the device's answer to the login relay and reads the vault's notices itself (the login relay only; the
-// page's CSP opens `connect-src` to the API only in such a build).
+// vault offered a passkey and this build has a passkey domain, two more buttons (sign in, create: D1083) run it here,
+// without a navigation, and it writes the device's answer to the login relay and reads the vault's notices itself (the
+// login relay only; the page's CSP opens `connect-src` to the API only in such a build).
 //
 // Opener modes:
 //   partner  /login?v=<vault frame name>  opened by the partner page; the vault is window.opener.frames[v]
@@ -678,15 +678,28 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
         state = { stage: 'passkey', mode, step };
         return step;
       };
+      /**
+       * D1083: the two passkey buttons, from the start: "Sign in with a passkey" (W1, the key icon) and "Create a
+       * passkey" (W6, the plus icon), and W7 to go under them, so the new-wallet warning costs no click. `primary`: the
+       * sign-in button is the screen's primary (the page asked for a passkey by name).
+       */
+      const passkeyButtons = (primary: boolean): { signIn: HTMLButtonElement; create: HTMLButtonElement; note: HTMLElement } => ({
+        signIn: d.h('button', { class: primary ? 'jp-provider primary' : 'jp-provider', attrs: { type: 'button', id: 'continue-passkey' } }, icon(d, 'key'), PASSKEY_TEXT.button, icon(d, 'chev-r', 'chev')) as HTMLButtonElement,
+        create: d.h('button', { class: 'jp-provider', attrs: { type: 'button', id: 'create-passkey' } }, icon(d, 'plus'), PASSKEY_TEXT.create, icon(d, 'chev-r', 'chev')) as HTMLButtonElement,
+        note: d.h('p', { class: 'muted', attrs: { id: 'create-passkey-note' } }, PASSKEY_TEXT.createNote),
+      });
       const showChooser = (): void => {
-        // The login modal pattern (D765): one primary provider (Google), email second, a passkey last (W1).
+        // The login modal pattern (D765): one primary provider (Google), email second, then the two passkey buttons
+        // from the start (D1083): "Sign in with a passkey" (W1) and "Create a passkey" (W6), with W7 under them.
         const buttons: HTMLElement[] = [];
         const google = d.h('button', { class: 'jp-provider primary', attrs: { type: 'button', id: 'continue-google' } }, icon(d, 'google'), 'Continue with Google', icon(d, 'chev-r', 'chev'));
         buttons.push(google);
         const email = methods.includes('email') ? d.h('button', { class: 'jp-provider', attrs: { type: 'button', id: 'continue-email' } }, icon(d, 'mail'), 'Continue with email', icon(d, 'chev-r', 'chev')) : null;
         if (email) buttons.push(email);
-        const key = passkeyOn && webauthn && !switched ? d.h('button', { class: 'jp-provider', attrs: { type: 'button', id: 'continue-passkey' } }, icon(d, 'key'), PASSKEY_TEXT.button, icon(d, 'chev-r', 'chev')) : null;
-        if (key) buttons.push(key);
+        const keys = passkeyOn && webauthn && !switched ? passkeyButtons(false) : null;
+        const key = keys?.signIn ?? null;
+        const make = keys?.create ?? null;
+        if (key && make) buttons.push(key, make);
         const off = () => {
           for (const b of buttons) b.setAttribute('disabled', '');
         };
@@ -702,33 +715,46 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
           passkeyFollow?.fill(0);
           toEmail();
         });
+        // The device's sheet opens in the click (the step calls WebAuthn before it draws anything).
         key?.addEventListener('click', () => {
           off();
           chosen();
-          // The device's sheet opens in this click (the step calls WebAuthn before it draws anything).
           (passkey ??= startPasskey()).signIn();
+        });
+        make?.addEventListener('click', () => {
+          off();
+          chosen();
+          (passkey ??= startPasskey()).create();
         });
         // W23: a browser without WebAuthn gets no passkey button, and one muted line under the others.
         const noPasskeys = passkeyOn && !webauthn && !switched ? d.h('p', { class: 'muted', attrs: { id: 'no-passkeys' } }, PASSKEY_TEXT.noWebAuthn) : null;
-        d.show(d.h('section', { class: 'panel' }, d.h('h1', {}, 'Sign in'), intro(), shared(), d.h('div', { class: 'providers' }, ...buttons), noPasskeys));
+        d.show(d.h('section', { class: 'panel' }, d.h('h1', {}, 'Sign in'), intro(), shared(), d.h('div', { class: 'providers' }, ...buttons), keys?.note ?? null, noPasskeys));
         state = { stage: 'choosing', mode };
       };
       /**
        * Piece 6-3: the page asked for a passkey by name (`login({method: 'passkey'})`): the passkey step's first screen,
-       * "Signing in" with W2 and W1's button, since the device's sheet still waits for a click in this window (6.12
-       * Q8). W5 goes to the chooser. Nothing is asked of the device or relayed until the click.
+       * "Sign in" with the chooser's two passkey buttons (D1083: W1 first, W6 with W7 under it) and no other method,
+       * since the device's sheet still waits for a click in this window (6.12 Q8). W5 goes to the chooser. Nothing is
+       * asked of the device or relayed until a click.
        */
       const showPasskeyFirst = (): void => {
-        const key = d.h('button', { class: 'jp-provider primary', attrs: { type: 'button', id: 'continue-passkey' } }, icon(d, 'key'), PASSKEY_TEXT.button, icon(d, 'chev-r', 'chev'));
+        const { signIn: key, create: make, note } = passkeyButtons(true);
         const other = d.h('button', { class: `${BTN.ghost} jp-btn-lg`, attrs: { type: 'button', id: 'passkey-other' } }, PASSKEY_TEXT.anotherWay);
+        const off = () => {
+          for (const b of [key, make, other]) b.setAttribute('disabled', '');
+        };
         key.addEventListener('click', () => {
-          key.setAttribute('disabled', '');
-          other.setAttribute('disabled', '');
+          off();
           chosen();
           (passkey ??= startPasskey()).signIn();
         });
+        make.addEventListener('click', () => {
+          off();
+          chosen();
+          (passkey ??= startPasskey()).create();
+        });
         other.addEventListener('click', () => showChooser());
-        d.show(d.h('section', { class: 'panel' }, d.h('h1', {}, PASSKEY_TEXT.signingIn), intro(), shared(), d.h('p', { class: 'muted', attrs: { id: 'passkey-first' } }, PASSKEY_TEXT.useYours), d.h('div', { class: 'providers' }, key), d.h('div', { class: 'actions stack' }, other)));
+        d.show(d.h('section', { class: 'panel', attrs: { id: 'passkey-first' } }, d.h('h1', {}, 'Sign in'), intro(), shared(), d.h('div', { class: 'providers' }, key, make), note, d.h('div', { class: 'actions stack' }, other)));
         state = { stage: 'choosing', mode };
       };
       // A passkey by name, in a browser with WebAuthn; without it (W23), the chooser, which says so.

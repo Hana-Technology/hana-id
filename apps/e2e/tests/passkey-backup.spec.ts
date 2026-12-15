@@ -306,10 +306,12 @@ test.describe('a passkey wallet’s backup added later (piece 6-4)', () => {
     const l = await secondSignIn(context, page);
     const rootIk = identityKeyHex(SCOPE, 'passkey', l.sub);
     await vaultSays(l, 2, { t: 'leave', banners: [], backup: { deviceBound: true } });
-    // The passkey step hands over to the email step's follow-up mode, which shows the offer.
-    await expect(heading(l)).toHaveText('Add a backup');
+    // The passkey step hands over to the email step's follow-up mode, which shows the offer (D1084's words: the
+    // question, "Signed in to", the button that says what it adds).
+    await expect(heading(l)).toHaveText('Add a backup?');
+    await expect(l.popup.locator('#backup-offer .asker')).toHaveText('Signed in to Passkey Demo at http://localhost:4410');
     await expect(l.popup.locator('#backup-why')).toHaveText('This passkey is only on this device. Lose the device, lose the wallet.');
-    await expect(l.popup.locator('section button')).toHaveText(['Continue with Google', 'Not now']);
+    await expect(l.popup.locator('section button')).toHaveText(['Add Google as backup', 'Not now']);
     await shot(l, 'offer-device-bound');
     await l.popup.locator('#backup-google').click();
     await vaultSays(l, 4, backupDone(true, rootIk));
@@ -342,8 +344,9 @@ test.describe('a passkey wallet’s backup added later (piece 6-4)', () => {
     // Shown once in this browser more than a week ago.
     await l.popup.evaluate(() => localStorage.setItem('hana.bk', JSON.stringify({ at: Date.now() - 8 * 86_400_000, n: 1, never: false })));
     await vaultSays(l, 2, { t: 'leave', banners: [], backup: { deviceBound: false } });
+    await expect(heading(l)).toHaveText('Add a backup?');
     await expect(l.popup.locator('#backup-why')).toHaveText('If you lose this passkey, you lose this wallet. Nobody can get it back.');
-    await expect(l.popup.locator('section button')).toHaveText(['Continue with Google', 'Not now', 'Don’t ask again']);
+    await expect(l.popup.locator('section button')).toHaveText(['Add Google as backup', 'Not now', 'Don’t ask again']);
     await shot(l, 'offer-synced-second');
     await l.popup.locator('#backup-google').click();
     await vaultSays(l, 4, backupDone(false, rootIk));

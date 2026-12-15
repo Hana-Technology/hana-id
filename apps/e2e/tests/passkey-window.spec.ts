@@ -244,16 +244,15 @@ test.describe('the sign-in window’s passkey step (piece 6-2)', () => {
     const harness = await openWindow(context, page, null as never, '');
     const { cdp, authenticatorId } = await authenticator(harness.popup);
     const l = { ...harness, cdp, authenticatorId };
-    await expect(l.popup.locator('#continue-passkey')).toHaveText('Continue with a passkey');
+    // D1083: two passkey buttons from the start, W7 under them.
+    await expect(l.popup.locator('#continue-passkey')).toHaveText('Sign in with a passkey');
+    await expect(l.popup.locator('#create-passkey')).toHaveText('Create a passkey');
+    await expect(l.popup.locator('#create-passkey-note')).toHaveText('This makes a new, empty wallet.');
     await expect(l.popup.locator('#continue-google')).toBeVisible();
     // The auth host's headers allow WebAuthn on /login only (6-1's Permissions-Policy), and its CSP lets it reach the API.
     await shot(l, 'chooser');
-    // No passkey yet: the device says so, the window offers to make one.
-    await l.popup.locator('#continue-passkey').click();
-    await expect(heading(l)).toHaveText('No passkey here?');
-    await expect(l.popup.locator('#passkey-create-note')).toHaveText('This makes a new, empty wallet.');
-    await shot(l, 'no-passkey-here');
-    await l.popup.locator('#passkey-create').click();
+    // Create, from the chooser: the device's create sheet in the same click.
+    await l.popup.locator('#create-passkey').click();
     await expect(heading(l)).toHaveText('Passkey created');
     await shot(l, 'created');
     const creds = (await cdp.send('WebAuthn.getCredentials', { authenticatorId })).credentials;
@@ -295,8 +294,14 @@ test.describe('the sign-in window’s passkey step (piece 6-2)', () => {
     const harness = await openWindow(context, page, null as never, '');
     const { cdp, authenticatorId } = await authenticator(harness.popup);
     const l = { ...harness, cdp, authenticatorId };
-    // Make one, and let the vault say the record isn't there yet: Continue (the saved key) finishes it.
+    // No passkey yet: Sign in finds none, and "No passkey here?" (W3, W4) offers Try again, Create (W6 with W7) and
+    // Use another way, exactly as before D1083.
     await l.popup.locator('#continue-passkey').click();
+    await expect(heading(l)).toHaveText('No passkey here?');
+    await expect(l.popup.locator('#passkey-create-note')).toHaveText('This makes a new, empty wallet.');
+    await expect(l.popup.locator('.passkey-step button')).toHaveText(['Try again', 'Create a passkey', 'Use another way']);
+    await shot(l, 'no-passkey-here');
+    // Make one, and let the vault say the record isn't there yet: Continue (the saved key) finishes it.
     await l.popup.locator('#passkey-create').click();
     await l.popup.locator('#passkey-continue').click();
     await vaultReads(l, 'first');
@@ -323,7 +328,8 @@ test.describe('the sign-in window’s passkey step (piece 6-2)', () => {
     await vaultSays(l, 8, { t: 'leave', banners: [] });
     await l.popup.waitForEvent('close');
 
-    // The same browser asks to make another: the device refuses (excludeCredentials), the window says W8.
+    // The same browser asks to make another, from the chooser's Create (D1083): the device refuses
+    // (excludeCredentials), the window says W8 with "Sign in with a passkey" and "Use another way".
     const next = await openWindow(context, page, cdp, authenticatorId, l.chain);
     const cdp2 = await next.popup.context().newCDPSession(next.popup);
     await cdp2.send('WebAuthn.enable');
@@ -331,24 +337,16 @@ test.describe('the sign-in window’s passkey step (piece 6-2)', () => {
       options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
     });
     await cdp2.send('WebAuthn.addCredential', { authenticatorId: id2, credential: made });
-    // The first sheet is cancelled by the person (no presence): "No passkey here?", then Create.
-    await cdp2.send('WebAuthn.setAutomaticPresenceSimulation', { authenticatorId: id2, enabled: false });
-    await cdp2.send('WebAuthn.setUserVerified', { authenticatorId: id2, isUserVerified: false });
-    await next.popup.evaluate(() => {
-      // The first sheet times out at once in the test (the person closed it).
-      const get = navigator.credentials.get.bind(navigator.credentials);
-      navigator.credentials.get = (o?: CredentialRequestOptions) => {
-        navigator.credentials.get = get;
-        return get({ ...o, publicKey: { ...(o?.publicKey as PublicKeyCredentialRequestOptions), timeout: 1 } });
-      };
-    });
-    await next.popup.locator('#continue-passkey').click();
-    await expect(next.popup.locator('h1').first()).toHaveText('No passkey here?', { timeout: 15_000 });
-    await cdp2.send('WebAuthn.setAutomaticPresenceSimulation', { authenticatorId: id2, enabled: true });
-    await cdp2.send('WebAuthn.setUserVerified', { authenticatorId: id2, isUserVerified: true });
-    await next.popup.locator('#passkey-create').click();
+    await next.popup.locator('#create-passkey').click();
     await expect(next.popup.locator('#passkey-exists')).toHaveText('This device already has a passkey here. Use it to sign in.');
+    await expect(next.popup.locator('.passkey-step button')).toHaveText(['Sign in with a passkey', 'Use another way']);
     await shot({ ...next, cdp: cdp2, authenticatorId: id2 }, 'exists');
+    // Use another way: the chooser again, nothing relayed; then Create once more, and this time sign in from W8.
+    await next.popup.locator('#passkey-other').click();
+    await expect(next.popup.locator('#continue-google')).toBeVisible();
+    expect(next.relay.written).toEqual([]);
+    await next.popup.locator('#create-passkey').click();
+    await expect(next.popup.locator('#passkey-exists')).toBeVisible();
     await next.popup.locator('#passkey-again').click();
     const found = await vaultReads(next, 'first');
     // CDP's id is standard base64; the relay's is base64url.
@@ -416,6 +414,8 @@ test.describe('the sign-in window’s passkey step (piece 6-2)', () => {
     const l = await openWindow(context, page, null as never, '');
     await expect(l.popup.locator('#continue-google')).toBeVisible();
     await expect(l.popup.locator('#continue-passkey')).toHaveCount(0);
+    await expect(l.popup.locator('#create-passkey')).toHaveCount(0);
+    await expect(l.popup.locator('#create-passkey-note')).toHaveCount(0);
     await expect(l.popup.locator('#no-passkeys')).toHaveText('Passkeys don’t work in this browser.');
     await shot(l, 'no-webauthn');
   });
@@ -439,6 +439,7 @@ test.describe('the sign-in window’s passkey step (piece 6-2)', () => {
     expect((await vaultReads(l, 3)).payload).toEqual({ choice: 'other' });
     await expect(l.popup.locator('#continue-google')).toBeVisible();
     await expect(l.popup.locator('#continue-passkey')).toHaveCount(0);
+    await expect(l.popup.locator('#create-passkey')).toHaveCount(0);
     await expect(heading(l)).toHaveText('Sign in');
     await shot(l, 'other-way-chooser');
     // Google (the stub), as a first Google sign-in of this login: its state is the leg's slot, its nonce the login's.
@@ -466,9 +467,13 @@ test.describe('the sign-in window’s passkey step (piece 6-2)', () => {
     const harness = await openWindow(context, page, null as never, '', new Chain(), { method: 'passkey' });
     const { cdp, authenticatorId } = await authenticator(harness.popup);
     const l = { ...harness, cdp, authenticatorId };
-    await expect(heading(l)).toHaveText('Signing in');
-    await expect(l.popup.locator('#passkey-first')).toHaveText('Use your passkey.');
-    await expect(l.popup.locator('#continue-passkey')).toHaveText('Continue with a passkey');
+    // D1083: "Sign in" with the chooser's two passkey buttons and W7, Use another way; no other method.
+    await expect(heading(l)).toHaveText('Sign in');
+    await expect(l.popup.locator('#passkey-first')).toBeVisible();
+    await expect(l.popup.locator('#continue-passkey')).toHaveText('Sign in with a passkey');
+    await expect(l.popup.locator('#create-passkey')).toHaveText('Create a passkey');
+    await expect(l.popup.locator('#create-passkey-note')).toHaveText('This makes a new, empty wallet.');
+    await expect(l.popup.locator('#passkey-other')).toHaveText('Use another way');
     await expect(l.popup.locator('#continue-google')).toHaveCount(0);
     await shot(l, 'by-name');
     // Use another way: the chooser; the passkey is still there.
@@ -478,12 +483,11 @@ test.describe('the sign-in window’s passkey step (piece 6-2)', () => {
     await expect(heading(l)).toHaveText('No passkey here?');
     await l.popup.close();
 
-    // Asked for by name and made on the first screen's click: the sheet, then the answer relayed.
+    // Asked for by name and made on the first screen's Create (D1083): the create sheet, then the answer relayed.
     const again = await openWindow(context, page, null as never, '', new Chain(), { method: 'passkey' });
     const a = await authenticator(again.popup);
     const m = { ...again, ...a };
-    await m.popup.locator('#continue-passkey').click();
-    await m.popup.locator('#passkey-create').click();
+    await m.popup.locator('#create-passkey').click();
     await m.popup.locator('#passkey-continue').click();
     expect((await vaultReads(m, 'first')).outcome?.kind).toBe('ok');
     await vaultSays(m, 2, { t: 'leave', banners: [] });

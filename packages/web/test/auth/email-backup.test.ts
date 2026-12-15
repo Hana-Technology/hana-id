@@ -175,13 +175,14 @@ async function onOffer(o: { deviceBound?: boolean } = {}): Promise<Setup> {
 }
 
 describe('the offer (W12 to W16)', () => {
-  it('at `leave`: Add a backup, W14 for a passkey only on this device, Google, email, Not now; no Don’t ask again the first time', async () => {
+  it('at `leave`: Add a backup? under “Signed in to”, W14 for a passkey only on this device, Add Google as backup, Add email as backup, Not now; no Don’t ask again the first time (D1084)', async () => {
     const s = await onOffer();
-    expect(document.querySelector('h1')?.textContent).toBe('Add a backup');
+    expect(document.querySelector('h1')?.textContent).toBe('Add a backup?');
+    expect(document.querySelector('#backup-offer .asker')?.textContent).toBe(`Signed in to Partner App at ${PARTNER}`);
     expect(document.getElementById('backup-why')?.textContent).toBe('This passkey is only on this device. Lose the device, lose the wallet.');
     expect(buttons()).toEqual([
-      ['backup-google', 'Continue with Google'],
-      ['backup-email', 'Continue with email'],
+      ['backup-google', 'Add Google as backup'],
+      ['backup-email', 'Add email as backup'],
       ['backup-not-now', 'Not now'],
     ]);
     // This browser remembers it showed the offer once (no key, id or address).
@@ -207,7 +208,7 @@ describe('the offer (W12 to W16)', () => {
   it('from the second time (a week on), Don’t ask again; it is never offered here after that', async () => {
     window.localStorage.setItem(BACKUP_OFFER_KEY, JSON.stringify({ at: NOW - BACKUP_OFFER_EVERY_MS, n: 1, never: false }));
     const s = await onOffer();
-    expect(buttons().map((b) => b[1])).toEqual(['Continue with Google', 'Continue with email', 'Not now', 'Don’t ask again']);
+    expect(buttons().map((b) => b[1])).toEqual(['Add Google as backup', 'Add email as backup', 'Not now', 'Don’t ask again']);
     click('backup-never');
     await vi.waitFor(() => expect(s.win.closed).toBe(true));
     expect(readBackupSeen(window.localStorage)?.never).toBe(true);

@@ -18,7 +18,7 @@ email* (most reviewers use it: Google sign-in is limited to the Google client's 
 - **Sign in with email** (`hana.login({ method: 'email' })`, batch 8a): the Journear popup's email step (address, mailed
   code). It works once the demo app's `login_methods` include email and its scope holds its email client
   (`docs/operations.md` "Email login demo on sandbox-dev (batch 8a)"); until then it says email isn't turned on.
-- **Sign in with a passkey** (`hana.login({ method: 'passkey' })`, passkey piece 6-3, its words D1036), shown only when the demo's
+- **Use a passkey** (`hana.login({ method: 'passkey' })`, passkey piece 6-3, its words D1083, which replaced D1036's), shown only when the demo's
   build has `passkey: true` (the build sets it from the manifest's `passkey` block: sandbox-dev's since D1068) **and**
   the page's own `GET /v1/app` for its key lists `passkey` (`appOffersPasskey`, read once at start; any failure reads
   as no). So the public demo, whose app stays `google,email` (D1068 point 1), never shows it; the staff test app run

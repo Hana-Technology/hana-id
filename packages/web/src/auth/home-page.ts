@@ -30,14 +30,14 @@
 // the chain's email keys. Then every API call is signed with that key (home-api.ts). A new sign-in always makes a new
 // key. Two methods are two accounts, even with the same id (D559).
 //
-// A passkey (piece 6-6, D1028, D1032, D1039): "Continue with a passkey" where this build has a passkey domain on the
-// auth origin's own host and the API says Home's passkey exit client is in force (`passkeySignIn`). No child window:
-// the page asks the device for an ordinary proof for `hana-home` over the Home key's nonce, ending when the Home sign-in
-// ends, and checks it as the contract will (home-passkey.ts) before it signs anything with it. The passkey's wallets
-// come from the chain, not the API's list (the directory keeps no passkey row): `get_identity` on both NEAR providers
-// for each wallet Home lists. Opening a wallet and its move are one passkey prompt each (home-export.ts); a waiting
-// removal has "Keep this passkey" on the passkey's row (home-passkey-keep.ts). A passkey has no name on Home (the Tech
-// Lead, 2026-12-11, D1032): the name parts are hidden.
+// A passkey (piece 6-6, D1028, D1032, D1039, D1083): "Sign in with a passkey" (no create: Home makes no wallet) where
+// this build has a passkey domain on the auth origin's own host and the API says Home's passkey exit client is in force
+// (`passkeySignIn`). No child window: the page asks the device for an ordinary proof for `hana-home` over the Home
+// key's nonce, ending when the Home sign-in ends, and checks it as the contract will (home-passkey.ts) before it signs
+// anything with it. The passkey's wallets come from the chain, not the API's list (the directory keeps no passkey row):
+// `get_identity` on both NEAR providers for each wallet Home lists. Opening a wallet and its move are one passkey
+// prompt each (home-export.ts); a waiting removal has "Keep this passkey" on the passkey's row (home-passkey-keep.ts).
+// A passkey has no name on Home (the Tech Lead, 2026-12-11, D1032): the name parts are hidden.
 //
 // The sign-in lasts 15 minutes. The page tells its end from the identity's own end and from a 401; it warns two
 // minutes before; when it ends, everything on screen stays and nothing is fetched until the user signs in again; no
@@ -1973,10 +1973,10 @@ export function startHomePage(deps: HomePageDeps): HomePage {
   }
 
   /**
-   * "Continue with a passkey" (piece 6-6): no child window and no code. This sign-in's key is made, then at once (inside
-   * the click's activation) the device is asked for an ordinary proof for `hana-home` over that key's nonce, ending when
-   * the sign-in ends (D1032); the proof is checked as the contract will (home-passkey.ts) before it is attached.
-   * Signing in again with a passkey offers any passkey: another one is another account (D559).
+   * "Sign in with a passkey" (piece 6-6, D1083): no child window and no code. This sign-in's key is made, then at once
+   * (inside the click's activation) the device is asked for an ordinary proof for `hana-home` over that key's nonce,
+   * ending when the sign-in ends (D1032); the proof is checked as the contract will (home-passkey.ts) before it is
+   * attached. Signing in again with a passkey offers any passkey: another one is another account (D559).
    */
   function beginPasskeySignIn(): void {
     if (signingIn || !passkeyOpen() || stage === 'loading' || stage === 'stopped' || stage === 'unavailable') return;
@@ -2263,7 +2263,8 @@ export function startHomePage(deps: HomePageDeps): HomePage {
       });
       return b;
     };
-    // Piece 6-6: "Continue with a passkey" (W1) last, with W33 under it; W23 instead where the browser has no WebAuthn.
+    // Piece 6-6: "Sign in with a passkey" (W1, D1083; no create) last, with W33 under it; W23 instead where the browser
+    // has no WebAuthn.
     const passkey = passkeyOpen();
     const webAuthn = passkey && homeHasWebAuthn(win);
     const buttons = [

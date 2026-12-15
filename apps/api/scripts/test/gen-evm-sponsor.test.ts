@@ -18,7 +18,8 @@ import { SPONSOR_DELEGATES } from '@hana-id/core/evm-sponsor';
 const devVar = (content: string, name: string): string | undefined => new RegExp(`^${name}='([^']*)'$`, 'mu').exec(content)?.[1];
 
 // sandbox-dev's API-only shape (as gen-wrangler.test.ts strips it), plus the fixture block, in memory only.
-const { identityToken: _i, emailIssuer: _e, console: _c, files: _f, admin: _a, usage: _u, email: _m, ownerGrantDelayMs: _o, ...base } = loadEnv('sandbox-dev');
+// Without its EVM preview too (D1076): `evm` here is the sponsorship fixture's alone.
+const { identityToken: _i, emailIssuer: _e, console: _c, files: _f, admin: _a, usage: _u, email: _m, ownerGrantDelayMs: _o, evm: _v, ...base } = loadEnv('sandbox-dev');
 const withSponsor = (sponsor: unknown = sponsorFixture(), m: Record<string, unknown> = base): Manifest => manifestSchema.parse({ ...m, evm: { sponsor } });
 const vars = (m: Manifest, opts: Parameters<typeof wranglerConfig>[2] = {}) => (wranglerConfig(m, LOCAL_D1_ID, opts) as { vars: Record<string, string> }).vars;
 
@@ -144,7 +145,8 @@ describe('the two packages’ shared rules are the same functions', () => {
 
 describe('EVM_SPONSOR (D834)', () => {
   it('is not written without the block (sponsorship off), and the tests’ config has none', () => {
-    expect(base.evm).toBeUndefined();
+    expect((base as { evm?: unknown }).evm).toBeUndefined();
+    expect(loadEnv('sandbox-dev').evm?.sponsor).toBeUndefined();
     expect(vars(manifestSchema.parse(base))).not.toHaveProperty('EVM_SPONSOR');
     expect(vars(manifestSchema.parse(base), { sponsorDelegates: FIXTURE_PINNED_DELEGATES })).not.toHaveProperty('EVM_SPONSOR');
     expect(vars(TEST_MANIFEST)).not.toHaveProperty('EVM_SPONSOR');

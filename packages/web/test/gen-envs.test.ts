@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { TEST_EVM_CHAINS } from '@hana-id/core';
-import { type Manifest, LOCAL_EVM_CHAIN_IDS, loadEnv, manifestSchema, OP_STACK_TEST_CHAIN_IDS, PREVIEW_TEST_EVM_CHAIN_IDS, SPONSOR_TEST_EVM_CHAIN_IDS } from '@hana-id/env';
-import { PREVIEW_CHAINS } from '@hana-id/core/evm-preview';
+import { type Manifest, evmPreviewPageChains, LOCAL_EVM_CHAIN_IDS, loadEnv, manifestSchema, OP_STACK_TEST_CHAIN_IDS, PREVIEW_TEST_EVM_CHAIN_IDS, SPONSOR_TEST_EVM_CHAIN_IDS } from '@hana-id/env';
+import { PERMIT2_CODE_HASHES, PREVIEW_CHAINS } from '@hana-id/core/evm-preview';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ckdKeyProblem } from '../scripts/ckd-key.ts';
 import { GENERATED_PATH, envsModule, hanaEnv, loadManifests, main, nearReviewedOf, packageEnvsProblem, placeholderProblems, previewProblems, sponsorProblems, writeAtomically } from '../scripts/gen-envs.ts';
@@ -18,10 +18,13 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-/** sandbox-dev's checked-in manifest (D1070: its `approvalWindow` block has `simplerConsent` and `queueLine` on). */
+/**
+ * sandbox-dev's checked-in manifest (D1070: its `approvalWindow` block has `simplerConsent` and `queueLine` on; D1076:
+ * its `evm` block has the EVM preview on).
+ */
 const checkedInSandbox = loadEnv('sandbox-dev');
-/** sandbox-dev without its `approvalWindow` block: the base the other cases are built on, so they test one thing each. */
-const sandbox: Manifest = manifestSchema.parse(Object.fromEntries(Object.entries(checkedInSandbox).filter(([k]) => k !== 'approvalWindow')));
+/** sandbox-dev without its dev-env switches (`approvalWindow`, `evm`): the base the other cases are built on, so they test one thing each. */
+const sandbox: Manifest = manifestSchema.parse(Object.fromEntries(Object.entries(checkedInSandbox).filter(([k]) => k !== 'approvalWindow' && k !== 'evm')));
 
 /** A validated manifest: sandbox-dev with overrides (undefined drops a field). */
 function manifest(overrides: Record<string, unknown>): Manifest {
@@ -47,7 +50,8 @@ async function generated(manifests: Manifest[]): Promise<Readonly<Record<string,
 describe('hanaEnv', () => {
   it('takes exactly the page constants from the manifest', () => {
     // D1070: two of sandbox-dev's approval-window switches are on; "Reject" first stays off until piece 6 (D1049).
-    expect(hanaEnv(checkedInSandbox)).toEqual({ ...hanaEnv(sandbox), simplerConsent: true, queueLine: true });
+    // D1076: its EVM preview is on (both chains, the design's two providers each).
+    expect(hanaEnv(checkedInSandbox)).toEqual({ ...hanaEnv(sandbox), simplerConsent: true, queueLine: true, evmPreview: evmPreviewPageChains(checkedInSandbox.evm!.preview!) });
     expect(hanaEnv(sandbox)).toEqual({
       name: 'sandbox-dev',
       network: 'testnet',
@@ -240,10 +244,42 @@ describe('the EVM transaction preview’s switch in the build (D976 phase 2)', (
     expect([...PREVIEW_TEST_EVM_CHAIN_IDS].sort()).toEqual(Object.keys(PREVIEW_CHAINS).map(Number).sort());
   });
 
-  it('off: no `evmPreview` in any env’s page constants (sandbox-dev and every manifest in envs/)', async () => {
+  it('off without the block: no `evmPreview` in the page constants', async () => {
     expect(hanaEnv(sandbox)).not.toHaveProperty('evmPreview');
-    for (const m of loadManifests()) expect(hanaEnv(m) ?? {}, m.name).not.toHaveProperty('evmPreview');
-    expect(JSON.stringify(await generated(loadManifests()))).not.toContain('evmPreview');
+    expect(JSON.stringify(await generated([sandbox]))).not.toContain('evmPreview');
+  });
+
+  it('D1076: on in sandbox-dev’s pages only, with both chains’ two providers, and its build passes every check', async () => {
+    const want = {
+      '84532': { rpc: 'https://sepolia.base.org', rpcFallback: 'https://base-sepolia-rpc.publicnode.com' },
+      '11155111': { rpc: 'https://ethereum-sepolia-rpc.publicnode.com', rpcFallback: 'https://sepolia.drpc.org' },
+    };
+    expect(hanaEnv(checkedInSandbox)?.evmPreview).toEqual(want);
+    expect(previewProblems(checkedInSandbox)).toEqual([]);
+    const all = await generated(loadManifests());
+    expect(Object.keys(all).filter((n) => all[n]?.evmPreview !== undefined)).toEqual(['sandbox-dev']);
+    expect(all['sandbox-dev']?.evmPreview).toEqual(want);
+  });
+
+  it('D1076: refused in a testnet env not named local*/sandbox* (a manifest that skipped the schema), naming the decision', () => {
+    const staging = { ...on, name: 'staging' } as Manifest;
+    expect(previewProblems(staging)).toEqual(['envs/staging.json: evm.preview is for local*/sandbox* envs only (D1076): switching the EVM transaction preview on for staging needs its own decision first.']);
+    expect(() => envsModule([staging])).toThrow(/evm\.preview is for local\*\/sandbox\* envs only \(D1076\)/u);
+  });
+
+  it('D1076: refused when a chain it names has no Permit2 pin, so the build and the deploy (which builds the pages) stop', () => {
+    const both = { ...on, evm: { preview: checkedInSandbox.evm!.preview! } } as Manifest;
+    // Core's table has both chains (re-derived by the Tech Lead, 2026-12-15).
+    expect(Object.keys(PERMIT2_CODE_HASHES).map(Number).sort()).toEqual(Object.keys(PREVIEW_CHAINS).map(Number).sort());
+    expect(previewProblems(both)).toEqual([]);
+    const missing = (id: number) => `envs/sandbox-preview.json evm.preview.chains.${id}: no Permit2 code hash is pinned for chain ${id} (PERMIT2_CODE_HASHES, docs/operations.md "Permit2 code hash pins"): pin it in a reviewed change before the preview is switched on for that chain.`;
+    expect(previewProblems(both, {})).toEqual([missing(84532), missing(11155111)]);
+    expect(previewProblems(both, { 84532: PERMIT2_CODE_HASHES[84532]! })).toEqual([missing(11155111)]);
+    expect(() => envsModule([both], { permit2Pins: { 84532: PERMIT2_CODE_HASHES[84532]! } })).toThrow(/no Permit2 code hash is pinned for chain 11155111/u);
+    expect(() => envsModule([checkedInSandbox], { permit2Pins: {} })).toThrow(/Can't build the Hana pages:\n.*chain 84532/u);
+    // A manifest without the block needs no pin.
+    expect(previewProblems(sandbox, {})).toEqual([]);
+    expect(() => envsModule([sandbox], { permit2Pins: {} })).not.toThrow();
   });
 
   it('on: the two providers per chain, as written', async () => {
@@ -259,6 +295,7 @@ describe('the EVM transaction preview’s switch in the build (D976 phase 2)', (
     expect(previewProblems(bad)).toEqual([
       "envs/sandbox-preview.json evm.preview.chains.8453: the preview's engine doesn't run on chain 8453.",
       "envs/sandbox-preview.json evm.preview.chains.8453.rpcFallback is not an endpoint the preview's engine accepts.",
+      'envs/sandbox-preview.json evm.preview.chains.8453: no Permit2 code hash is pinned for chain 8453 (PERMIT2_CODE_HASHES, docs/operations.md "Permit2 code hash pins"): pin it in a reviewed change before the preview is switched on for that chain.',
     ]);
     expect(() => envsModule([bad])).toThrow(/the preview's engine doesn't run on chain 8453/u);
     // No pages, nothing to check.

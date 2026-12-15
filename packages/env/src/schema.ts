@@ -873,7 +873,8 @@ export const manifestSchema = z
      * and the pinned EIP-7702 delegate (`evm-sponsor.ts`: `evmSponsorSchema`, `evmSponsorProblems`); absent, the
      * feature is off everywhere. Testnet only. `preview`: the approval window's EVM transaction preview (D976 phase 2,
      * `evm-preview.ts`: `evmPreviewSchema`, `evmPreviewProblems`), two public providers per chain; absent, the window
-     * has no preview and its CSP no provider. Testnet only.
+     * has no preview and its CSP no provider. Testnet `local*`/`sandbox*` envs only (D1076; on in sandbox-dev's manifest),
+     * each chain with a pinned Permit2 code hash (checked at build and deploy, `evmPreviewPinProblems`).
      */
     evm: evmSchema.optional(),
   })

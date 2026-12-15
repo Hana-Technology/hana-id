@@ -3,11 +3,15 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { PERMIT2_CODE_HASHES } from '@hana-id/core/evm-preview/permit2-pins';
 import { type Manifest, loadEnv, manifestSchema } from '@hana-id/env';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CUSTOM_DOMAIN, customDomainManifest } from '../../../../packages/env/src/custom-domain.fixture.ts';
-import { COMPATIBILITY_DATE } from '../gen-wrangler.ts';
-import { PAGES_CONFIG_FILES, pagesAssetsDir, pagesPlacement, pagesWranglerConfig, workersDevHost, writePagesWranglerConfigs } from '../pages-wrangler.ts';
+import { COMPATIBILITY_DATE, cli, main } from '../gen-wrangler.ts';
+import { PAGES_CONFIG_FILES, evmPreviewGenProblem, pagesAssetsDir, pagesPlacement, pagesWranglerConfig, workersDevHost, writePagesWranglerConfigs } from '../pages-wrangler.ts';
+
+/** Core's pinned Permit2 table, as gen-wrangler's CLI passes it: needed with sandbox-dev's own manifest (its EVM preview is on, D1076). */
+const pins = { permit2Pins: PERMIT2_CODE_HASHES };
 
 const apiDir = resolve(fileURLToPath(import.meta.url), '..', '..', '..');
 // sandbox-dev without its identity token block: these tests move apiUrl and list exact vars; the identity vars
@@ -15,7 +19,9 @@ const apiDir = resolve(fileURLToPath(import.meta.url), '..', '..', '..');
 // Also without its emailIssuer block (the live manifest may or may not carry one); the email test adds a fixture block.
 // And without its dashboard blocks (sandbox-dev has them since M4): the exact-vars tests are for an env that runs the API
 // only; the batch C tests add a fixture set, and "sandbox-dev's own" cases below read the real manifest.
-const { identityToken: _identity, emailIssuer: _emailIssuer, console: _console, files: _files, admin: _admin, usage: _usage, email: _email, ownerGrantDelayMs: _ownerGrant, ...manifest } =
+// And without its EVM preview (on in sandbox-dev since D1076): the exact-vars tests are for an env without it, and the
+// preview's own cases below read the real manifest.
+const { identityToken: _identity, emailIssuer: _emailIssuer, console: _console, files: _files, admin: _admin, usage: _usage, email: _email, ownerGrantDelayMs: _ownerGrant, evm: _evm, ...manifest } =
   loadEnv('sandbox-dev');
 
 const dirs: string[] = [];
@@ -88,14 +94,18 @@ describe('page Worker configs', () => {
     expect(pagesWranglerConfig({ ...manifest, network: 'mainnet' } as unknown as Manifest, 'auth', COMPATIBILITY_DATE).vars).not.toHaveProperty('MAINNET_DEMO_BALANCE');
     // With the dashboard blocks (sandbox-dev's own, M4) the logo pages' img-src gets the files origin.
     const real = loadEnv('sandbox-dev');
-    expect(pagesWranglerConfig(real, 'auth', COMPATIBILITY_DATE).vars).toMatchObject({ FILES_ORIGIN: real.files!.origin });
-    expect(pagesWranglerConfig(real, 'vault', COMPATIBILITY_DATE).vars).not.toHaveProperty('FILES_ORIGIN');
+    expect(pagesWranglerConfig(real, 'auth', COMPATIBILITY_DATE, pins).vars).toMatchObject({ FILES_ORIGIN: real.files!.origin });
+    expect(pagesWranglerConfig(real, 'vault', COMPATIBILITY_DATE, pins).vars).not.toHaveProperty('FILES_ORIGIN');
   });
 
   it('auth: EVM_PREVIEW_ORIGINS, /approve’s connect-src for the preview’s providers, only with an `evm.preview` block (D976 phase 2)', () => {
-    // Off (sandbox-dev today, and every manifest without the block): no such var, so /approve's policy is as before.
+    // Off (every manifest without the block): no such var, so /approve's policy is as before.
     expect(pagesWranglerConfig(manifest, 'auth', COMPATIBILITY_DATE).vars).not.toHaveProperty('EVM_PREVIEW_ORIGINS');
-    expect(pagesWranglerConfig(loadEnv('sandbox-dev'), 'auth', COMPATIBILITY_DATE).vars).not.toHaveProperty('EVM_PREVIEW_ORIGINS');
+    // On in sandbox-dev's manifest (D1076): its four providers, sorted; the vault's page never gets them.
+    expect((pagesWranglerConfig(loadEnv('sandbox-dev'), 'auth', COMPATIBILITY_DATE, pins).vars as Record<string, string>).EVM_PREVIEW_ORIGINS).toBe(
+      'https://base-sepolia-rpc.publicnode.com https://ethereum-sepolia-rpc.publicnode.com https://sepolia.base.org https://sepolia.drpc.org',
+    );
+    expect(pagesWranglerConfig(loadEnv('sandbox-dev'), 'vault', COMPATIBILITY_DATE, pins).vars).not.toHaveProperty('EVM_PREVIEW_ORIGINS');
     const on = variant({
       evm: {
         preview: {
@@ -106,16 +116,52 @@ describe('page Worker configs', () => {
         },
       },
     });
-    expect((pagesWranglerConfig(on, 'auth', COMPATIBILITY_DATE).vars as Record<string, string>).EVM_PREVIEW_ORIGINS).toBe(
+    expect((pagesWranglerConfig(on, 'auth', COMPATIBILITY_DATE, pins).vars as Record<string, string>).EVM_PREVIEW_ORIGINS).toBe(
       'https://base-sepolia-rpc.publicnode.com https://ethereum-sepolia-rpc.publicnode.com https://sepolia.base.org https://sepolia.drpc.org',
     );
     // The vault's page never gets it.
-    expect(pagesWranglerConfig(on, 'vault', COMPATIBILITY_DATE).vars).not.toHaveProperty('EVM_PREVIEW_ORIGINS');
+    expect(pagesWranglerConfig(on, 'vault', COMPATIBILITY_DATE, pins).vars).not.toHaveProperty('EVM_PREVIEW_ORIGINS');
+  });
+
+  it('D1076: refuses the preview without the Permit2 pin table, with a chain it names unpinned, or outside local*/sandbox* envs; both configs or neither', () => {
+    const real = loadEnv('sandbox-dev');
+    expect(evmPreviewGenProblem(real, PERMIT2_CODE_HASHES)).toBeNull();
+    expect(evmPreviewGenProblem(manifest as Manifest, undefined)).toBeNull();
+    // No table given (a caller that forgot it): refused, never written unchecked.
+    expect(() => pagesWranglerConfig(real, 'auth', COMPATIBILITY_DATE)).toThrow(/has evm\.preview, but no Permit2 pin table was given/u);
+    expect(() => pagesWranglerConfig(real, 'vault', COMPATIBILITY_DATE)).toThrow(/no Permit2 pin table/u);
+    // A chain without a pin.
+    const one = { permit2Pins: { 84532: PERMIT2_CODE_HASHES[84532]! } };
+    expect(() => pagesWranglerConfig(real, 'auth', COMPATIBILITY_DATE, one)).toThrow(/evm\.preview\.chains\.11155111: no Permit2 code hash is pinned for chain 11155111/u);
+    expect(() => pagesWranglerConfig(real, 'auth', COMPATIBILITY_DATE, { permit2Pins: {} })).toThrow(/chains\.84532: no Permit2 code hash is pinned.*; .*chains\.11155111: no Permit2/u);
+    const dir = tmp();
+    expect(() => writePagesWranglerConfigs(real, COMPATIBILITY_DATE, dir, one)).toThrow(/chain 11155111/u);
+    for (const f of Object.values(PAGES_CONFIG_FILES)) expect(existsSync(join(dir, f)), f).toBe(false);
+    expect(writePagesWranglerConfigs(real, COMPATIBILITY_DATE, dir, pins)).toHaveLength(2);
+    // A testnet env not named local*/sandbox* (a copy that skipped the schema, which refuses it too).
+    const staging = { ...real, name: 'staging' } as Manifest;
+    expect(evmPreviewGenProblem(staging, PERMIT2_CODE_HASHES)).toBe('envs/staging.json: evm.preview is for local*/sandbox* envs only (D1076): switching the EVM transaction preview on for staging needs its own decision first');
+    expect(() => pagesWranglerConfig(staging, 'auth', COMPATIBILITY_DATE, pins)).toThrow(/local\*\/sandbox\* envs only \(D1076\)/u);
+  });
+
+  it('D1076: `gen sandbox-dev` (the CLI) passes core’s pins, so its auth config gets the providers; `main` without them writes nothing', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const real = loadEnv('sandbox-dev');
+    const bare = tmp();
+    expect(() => main(['sandbox-dev', '--usage-hyperdrive-id', 'off'], { dir: bare, loadManifest: () => real })).toThrow(/no Permit2 pin table was given/u);
+    for (const f of [...Object.values(PAGES_CONFIG_FILES), 'wrangler.jsonc']) expect(existsSync(join(bare, f)), f).toBe(false);
+    const dir = tmp();
+    await cli(['sandbox-dev', '--usage-hyperdrive-id', 'off'], { dir, loadManifest: () => real });
+    expect((readConfig(join(dir, PAGES_CONFIG_FILES.auth)).vars as Record<string, string>).EVM_PREVIEW_ORIGINS).toBe(
+      'https://base-sepolia-rpc.publicnode.com https://ethereum-sepolia-rpc.publicnode.com https://sepolia.base.org https://sepolia.drpc.org',
+    );
+    expect(readConfig(join(dir, PAGES_CONFIG_FILES.vault)).vars).not.toHaveProperty('EVM_PREVIEW_ORIGINS');
+    vi.restoreAllMocks();
   });
 
   it('auth: PASSKEYS = "on", /login’s connect-src for the login relay, only with a `passkey` block (piece 6-2)', () => {
     expect(pagesWranglerConfig(manifest, 'auth', COMPATIBILITY_DATE).vars).not.toHaveProperty('PASSKEYS');
-    expect(pagesWranglerConfig(loadEnv('sandbox-dev'), 'auth', COMPATIBILITY_DATE).vars).not.toHaveProperty('PASSKEYS');
+    expect(pagesWranglerConfig(loadEnv('sandbox-dev'), 'auth', COMPATIBILITY_DATE, pins).vars).not.toHaveProperty('PASSKEYS');
     // A `passkey` block needs an email issuer (D1062): sandbox-dev's own.
     const on = variant({ passkey: { rpId: new URL(manifest.authOrigin as string).hostname }, emailIssuer: loadEnv('sandbox-dev').emailIssuer });
     expect((pagesWranglerConfig(on, 'auth', COMPATIBILITY_DATE).vars as Record<string, string>).PASSKEYS).toBe('on');
@@ -250,8 +296,8 @@ describe('page Workers on custom domains in another account (D404)', () => {
   it('each page origin is a Custom Domain, named after the API Worker, on the manifest account', () => {
     vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', '');
     const m = customDomainManifest();
-    const vault = pagesWranglerConfig(m, 'vault', COMPATIBILITY_DATE);
-    const auth = pagesWranglerConfig(m, 'auth', COMPATIBILITY_DATE);
+    const vault = pagesWranglerConfig(m, 'vault', COMPATIBILITY_DATE, pins);
+    const auth = pagesWranglerConfig(m, 'auth', COMPATIBILITY_DATE, pins);
     expect(vault).toMatchObject({
       name: `${m.cloudflare.workerName}-vault`,
       account_id: CUSTOM_DOMAIN.accountId,

@@ -175,8 +175,8 @@ function withoutPasskey(e: HanaEnv): HanaEnv {
 
 // ---- the EVM transaction preview, switched on (D976 phase 2) ----
 //
-// The preview is off in every env (no manifest has `evm.preview`), and E2E_ENV keeps it off, so every other spec sees
-// today's approval window. PREVIEW_ENV is E2E_ENV with the switch on, its auth pages built and served on an origin of
+// The preview is off in every env but sandbox-dev (its manifest's `evm.preview`, D1076), and E2E_ENV keeps it off, so
+// every other spec sees today's approval window. PREVIEW_ENV is E2E_ENV with the switch on, its auth pages built and served on an origin of
 // their own (PORTS.previewAuth); the vault, API and chain are E2E_ENV's. Its two providers per chain are https names
 // under the reserved `.test` domain (two registrable domains, as the manifest's rule asks): nothing resolves them,
 // tests/approval-preview.spec.ts answers them in its browser context's routes with recorded answers (core's scripted

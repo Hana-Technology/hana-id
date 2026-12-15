@@ -1,5 +1,6 @@
 // Manifest `evm.sponsor` (D834–D836): EVM gas sponsorship's schema, its rules and bounds, the pinned-delegate check
-// and the vault build's table. sandbox-dev carries no such block: every case adds the fixture to a copy in memory.
+// and the vault build's table. sandbox-dev carries no such block (its `evm` holds only the preview, D1076): every case
+// adds the fixture to a copy in memory.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
@@ -40,9 +41,9 @@ const target = (fields: Record<string, unknown>) => ({ address: FIXTURE_CHECK_IN
 const problems = (sponsor: EvmSponsor, name = 'sandbox-dev', network = 'testnet') => evmSponsorProblems({ name, network, evm: { sponsor } }).map((p) => p.message);
 
 describe('evm.sponsor: optional, off when absent (D834)', () => {
-  it('sandbox-dev has no evm block, so sponsorship is off there', () => {
-    expect(loadEnv('sandbox-dev').evm).toBeUndefined();
-    expect(raw()).not.toHaveProperty('evm');
+  it('sandbox-dev has no evm.sponsor block, so sponsorship is off there (its evm block holds only the preview, D1076)', () => {
+    expect(loadEnv('sandbox-dev').evm?.sponsor).toBeUndefined();
+    expect(Object.keys((raw() as { evm?: object }).evm ?? {})).toEqual(['preview']);
   });
 
   it('accepts no block, an empty evm block, and the spec’s block', () => {

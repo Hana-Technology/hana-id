@@ -543,10 +543,11 @@ export function writeWranglerConfig(manifest: Manifest, d1Arg: string | undefine
 
 /**
  * `root`/`dir` override the repo root (for .secrets/) and the output directory; `loadManifest` the manifest (tests);
- * `sponsorDelegates` the pinned delegate table an `evm.sponsor` block is checked against (evmSponsorVars); the CLI
- * (`cli`) passes core's SPONSOR_DELEGATES.
+ * `sponsorDelegates` the pinned delegate table an `evm.sponsor` block is checked against (evmSponsorVars), and
+ * `permit2Pins` the pinned Permit2 code hashes an `evm.preview` block is (pages-wrangler evmPreviewGenProblem); the CLI
+ * (`cli`) passes core's SPONSOR_DELEGATES and PERMIT2_CODE_HASHES.
  */
-export function main(argv: string[], opts: { root?: string; dir?: string; loadManifest?: (name: string) => Manifest; sponsorDelegates?: PinnedSponsorDelegates } = {}): void {
+export function main(argv: string[], opts: { root?: string; dir?: string; loadManifest?: (name: string) => Manifest; sponsorDelegates?: PinnedSponsorDelegates; permit2Pins?: Readonly<Record<number, string>> } = {}): void {
   const valueFlags = ['--d1-id', '--d1-name', '--usage-hyperdrive-id'];
   const envName = argv.find((a, i) => !a.startsWith('--') && !valueFlags.includes(argv[i - 1] ?? ''));
   if (!envName) {
@@ -581,7 +582,7 @@ export function main(argv: string[], opts: { root?: string; dir?: string; loadMa
   }
   if (d1Name) console.log(rehearsalLine(loaded.name, d1Name));
   // The page Workers first: they refuse more envs (workers.dev outside dev envs), and a refusal then writes nothing.
-  const pages = writePagesWranglerConfigs(manifest, COMPATIBILITY_DATE, opts.dir);
+  const pages = writePagesWranglerConfigs(manifest, COMPATIBILITY_DATE, opts.dir, opts.permit2Pins ? { permit2Pins: opts.permit2Pins } : {});
   const { path, d1Id, usageHyperdriveId } = writeWranglerConfig(manifest, d1Arg, opts.dir, usageArg, opts.sponsorDelegates, loaded.cloudflare.d1Name, argv.includes('--issuer-binding'));
   console.log(`wrote ${path} (env ${manifest.name}, worker ${manifest.cloudflare.workerName}${d1Id === LOCAL_D1_ID ? LOCAL_D1_PLACEHOLDER : ''})`);
   console.log(usageCaptureLine(usageHyperdriveId));
@@ -596,13 +597,15 @@ export function main(argv: string[], opts: { root?: string; dir?: string; loadMa
 }
 
 /**
- * The command line: `main` with core's pinned delegate table (`@hana-id/core/evm-sponsor` SPONSOR_DELEGATES), loaded
- * here rather than at module load because vitest.config.ts imports this file under Node's own type stripping, which
- * core's sources don't support.
+ * The command line: `main` with core's pinned delegate table (`@hana-id/core/evm-sponsor` SPONSOR_DELEGATES) and its
+ * pinned Permit2 code hashes (`@hana-id/core/evm-preview/permit2-pins` PERMIT2_CODE_HASHES, D1076), loaded here rather than at
+ * module load because vitest.config.ts imports this file under Node's own type stripping, which core's sources don't
+ * support.
  */
-export async function cli(argv: string[], opts: Omit<Parameters<typeof main>[1] & object, 'sponsorDelegates'> = {}): Promise<void> {
+export async function cli(argv: string[], opts: Omit<Parameters<typeof main>[1] & object, 'sponsorDelegates' | 'permit2Pins'> = {}): Promise<void> {
   const { SPONSOR_DELEGATES } = await import('@hana-id/core/evm-sponsor');
-  main(argv, { ...opts, sponsorDelegates: SPONSOR_DELEGATES });
+  const { PERMIT2_CODE_HASHES } = await import('@hana-id/core/evm-preview/permit2-pins');
+  main(argv, { ...opts, sponsorDelegates: SPONSOR_DELEGATES, permit2Pins: PERMIT2_CODE_HASHES });
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) await cli(process.argv.slice(2));

@@ -1,9 +1,10 @@
 // Manifest `evm.preview` (D976 phase 2): the approval window's EVM transaction preview switch, its schema and rules.
-// Off by default: no manifest in envs/ has the block. Every case adds it to a copy in memory.
+// Off by default; of the checked-in manifests exactly sandbox-dev has the block (D1076, decision D3: on for sandbox-dev
+// after phase 4). Every other case adds it to a copy in memory.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { evmPreviewOrigins, evmPreviewPageChains, evmPreviewProblems, loadEnv, manifestPath, manifestSchema, PREVIEW_TEST_EVM_CHAIN_IDS, repoRoot, SPONSOR_TEST_EVM_CHAIN_IDS, type EvmPreview } from './index.ts';
+import { evmPreviewDevEnvProblem, evmPreviewOrigins, evmPreviewPageChains, evmPreviewPinProblems, evmPreviewProblems, loadEnv, manifestPath, manifestSchema, PREVIEW_TEST_EVM_CHAIN_IDS, repoRoot, SPONSOR_TEST_EVM_CHAIN_IDS, type EvmPreview } from './index.ts';
 
 const raw = (): Record<string, unknown> => JSON.parse(readFileSync(manifestPath('sandbox-dev'), 'utf8')) as Record<string, unknown>;
 const withPreview = (preview: unknown, base: Record<string, unknown> = raw()) => ({ ...base, evm: { preview } });
@@ -22,14 +23,44 @@ const chain = (rpc: string, rpcFallback: string, id = '84532'): EvmPreview => ({
 const problems = (preview: EvmPreview, name = 'sandbox-dev', network = 'testnet') => evmPreviewProblems({ name, network, evm: { preview } }).map((p) => p.message);
 
 describe('evm.preview: the switch, off when absent (D976 phase 2)', () => {
-  it('no manifest in envs/ has it: the preview is off in every env', () => {
+  it('D1076: of the checked-in manifests exactly sandbox-dev has it, with the design’s two providers per chain; off in every other env', () => {
     const names = readdirSync(join(repoRoot, 'envs')).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5));
     expect(names.length).toBeGreaterThan(0);
-    for (const n of names) {
-      expect(loadEnv(n).evm?.preview, n).toBeUndefined();
-      expect(JSON.stringify(JSON.parse(readFileSync(manifestPath(n), 'utf8'))), n).not.toContain('"preview"');
-    }
+    expect(names.filter((n) => loadEnv(n).evm?.preview !== undefined)).toEqual(['sandbox-dev']);
+    for (const n of names.filter((x) => x !== 'sandbox-dev')) expect(JSON.stringify(JSON.parse(readFileSync(manifestPath(n), 'utf8'))), n).not.toContain('"preview"');
+    expect(loadEnv('sandbox-dev').evm?.preview).toEqual(BLOCK);
+    expect(evmPreviewProblems(loadEnv('sandbox-dev'))).toEqual([]);
+    expect(evmPreviewDevEnvProblem(loadEnv('sandbox-dev'))).toBeNull();
     expect(evmPreviewOrigins(undefined)).toEqual([]);
+  });
+
+  it('D1076: outside local* and sandbox* envs it is refused by the schema, and again by the generators and deploy:env (evmPreviewDevEnvProblem), naming the decision it needs', () => {
+    for (const name of ['local', 'local-e2e-preview', 'sandbox-dev', 'sandbox-x']) expect(evmPreviewDevEnvProblem({ name, evm: { preview: BLOCK } }), name).toBeNull();
+    for (const name of ['staging', 'prod-testnet', 'testnet-sandbox', 'dev']) {
+      expect(evmPreviewDevEnvProblem({ name, evm: { preview: BLOCK } }), name).toBe(`envs/${name}.json: evm.preview is for local*/sandbox* envs only (D1076): switching the EVM transaction preview on for ${name} needs its own decision first`);
+      expect(evmPreviewDevEnvProblem({ name }), name).toBeNull();
+      expect(evmPreviewDevEnvProblem({ name, evm: {} }), name).toBeNull();
+    }
+    // The schema refuses it too (as approvalWindow's switches, D1070), testnet or not.
+    for (const name of ['staging', 'prod-testnet']) expect(problems(BLOCK, name), name).toEqual([`evm.preview is for a testnet dev env (local*, sandbox*) only (D1076): switching the EVM transaction preview on for ${name} needs its own decision first`]);
+    for (const name of ['local-e2e', 'sandbox-x']) expect(problems(BLOCK, name), name).toEqual([]);
+    expect(problems(BLOCK, 'staging', 'mainnet')).toEqual(['evm.preview is testnet only (network mainnet)']);
+  });
+
+  it('D1076: every chain the block names needs a Permit2 pin, a lowercase keccak-256 (evmPreviewPinProblems)', () => {
+    const pins = { 11155111: `0x${'a'.repeat(64)}`, 84532: `0x${'b'.repeat(64)}` };
+    const m = (preview?: EvmPreview, name = 'sandbox-dev') => ({ name, ...(preview ? { evm: { preview } } : {}) });
+    expect(evmPreviewPinProblems(m(BLOCK), pins)).toEqual([]);
+    expect(evmPreviewPinProblems(m(), {})).toEqual([]);
+    expect(evmPreviewPinProblems(m(chain('https://a.example', 'https://b.example.net')), { 84532: pins[84532] })).toEqual([]);
+    const missing = (id: number) => `envs/sandbox-dev.json evm.preview.chains.${id}: no Permit2 code hash is pinned for chain ${id} (PERMIT2_CODE_HASHES, docs/operations.md "Permit2 code hash pins"): pin it in a reviewed change before the preview is switched on for that chain`;
+    expect(evmPreviewPinProblems(m(BLOCK), {})).toEqual([missing(84532), missing(11155111)]);
+    expect(evmPreviewPinProblems(m(BLOCK), { 84532: pins[84532] })).toEqual([missing(11155111)]);
+    for (const bad of ['', '0x', `0x${'A'.repeat(64)}`, `0x${'a'.repeat(63)}`, `${'a'.repeat(64)}`, `0x${'g'.repeat(64)}`]) {
+      expect(evmPreviewPinProblems(m(BLOCK), { ...pins, 84532: bad }), bad).toEqual(['envs/sandbox-dev.json evm.preview.chains.84532: the Permit2 pin for chain 84532 is not a keccak-256 in lowercase hex (PERMIT2_CODE_HASHES)']);
+    }
+    // An inherited key is no pin.
+    expect(evmPreviewPinProblems(m(chain('https://a.example', 'https://b.example.net')), Object.create({ 84532: pins[84532] }) as Record<number, string>)).toEqual([missing(84532)]);
   });
 
   it('accepts the block with two providers per chain, from two companies, and keeps it as written', () => {

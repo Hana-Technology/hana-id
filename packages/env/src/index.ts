@@ -32,8 +32,10 @@ export {
 } from './evm-sponsor.ts';
 export {
   evmPreviewChainSchema,
+  evmPreviewDevEnvProblem,
   evmPreviewOrigins,
   evmPreviewPageChains,
+  evmPreviewPinProblems,
   evmPreviewProblems,
   evmPreviewSchema,
   evmSchema,

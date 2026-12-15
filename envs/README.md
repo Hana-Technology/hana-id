@@ -394,7 +394,8 @@ with the same bounds (`apps/api/src/evm/sponsor-config.ts`) and treats anything 
   pages. A `__proto__`, `constructor` or `prototype` key anywhere in the block
   is refused.
 
-`evm.preview` (optional, D976 phase 2; **off**: no env sets it). The approval window's EVM transaction preview: for an
+`evm.preview` (optional, D976 phase 2; testnet `local*`/`sandbox*` envs only; **on in `sandbox-dev`** since D1076,
+2026-12-15, with the block below, off in every other env). The approval window's EVM transaction preview: for an
 EVM transaction it can't read exactly, the window tries it out first on two public providers and shows what that run
 moved, as an estimate (`docs/architecture.md` "EVM transaction preview: the approval window"; switching it on:
 `docs/operations.md` "EVM transaction preview"). `packages/env/src/evm-preview.ts` holds the schema and its rules.
@@ -406,7 +407,11 @@ moved, as an estimate (`docs/architecture.md` "EVM transaction preview: the appr
 } } }
 ```
 
-- Testnet only. One or two chains, each Sepolia (11155111) or Base Sepolia (84532), the engine's own list.
+- Testnet only, and there a `local*` or `sandbox*` env only (D1076: the schema, both `gen`s and deploy:env refuse it in
+  any other env, which needs a decision of its own). One or two chains, each Sepolia (11155111) or Base Sepolia
+  (84532), the engine's own list, each with its Permit2 code hash pinned in `PERMIT2_CODE_HASHES`
+  (`packages/core/src/evm-preview/permit2-pins.ts`): the page build, `gen` and deploy:env refuse a chain without one
+  (`docs/operations.md` "Permit2 code hash pins").
 - `rpc` and `rpcFallback`: public, key-free endpoints of two different providers: https (plain http to loopback
   only in `local*` envs), no path, query, fragment, credentials or IP address; different origins, and outside
   `local*` envs different registrable domains (two companies: the window shows an estimate only when both agree).

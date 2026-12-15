@@ -140,10 +140,12 @@ describe('dashboard blocks', () => {
   });
 
   it('outside dev envs no dashboard origin shares the vault site (D38)', () => {
-    // sandbox-dev's approval-window switches (D1070) are refused under a non-dev name: dropped, as this case is about origins.
+    // sandbox-dev's approval-window switches (D1070) and its EVM preview (D1076) are refused under a non-dev name:
+    // dropped, as this case is about origins.
     const prod = (patch: (d: Raw) => void) => ({
       ...withDashboard(patch),
       approvalWindow: undefined,
+      evm: undefined,
       name: 'staging',
       apiUrl: 'https://api.hanaapi.example',
       vaultOrigin: 'https://vault.hanavault.example',

@@ -6610,7 +6610,8 @@ What the engine guarantees (each a test in `packages/core/test/evm-preview/` or 
   `previewView` only reads the summary (a property over random runs checks it unchanged) and carries no reassuring
   words. It returns line codes, not sentences: the wording comes with phase 2 and goes to the Tech Lead first.
 - **Rows only from a successful run two providers agreed on**, exactly: the same base block, the same outcome, gas,
-  fee and every balance before and after for the same assets; any difference is `disagree`, one answer alone is
+  fee and every balance before and after for the same assets (since phase 3 every permission, since phase 4 every
+  item, its id, owner or count, and every accounted-for collection count); any difference is `disagree`, one answer alone is
   `unavailable` (properties over random pairs). Two providers reporting different blocks at the same height is
   `stale` (quiet), since one provider can always cause it.
 - **Only what it measures, and it says so**: the engine reads coin and ERC-20 balances and, since phase 3, the
@@ -6619,8 +6620,16 @@ What the engine guarantees (each a test in `packages/core/test/evm-preview/` or 
   after the call, never from the log. The log is used only to distrust the read (review M1 of PR 270): a permission
   log counts as measured only when the read after the call equals what its last log says was set (Permit2: the same
   expiry, the amount no larger), so a contract that logs a grant its own view hides keeps the run partial. Every coin and ERC-20 balance it read and that changed is a row (completeness
-  property), and every permission given or enlarged is a "You allow" row. It does NOT measure ownership, roles,
-  collectibles or a permission it couldn't read, so a run is `partial` (its rows and an amber "not every change was
+  property), and every permission given or enlarged is a "You allow" row. Since phase 4 (D1076) it reads the
+  collectibles the logs name, each from its collection's own state before and after the call: an ERC-721 item's
+  `ownerOf(id)`, an ERC-1155 item's `balanceOf(user, id)` and a single item's `getApproved(id)`; the log only chooses
+  the read (a test changes a log's value: no row moves), and it counts as measured only when the read agrees with
+  it. A failed read means "no owner" (or "nobody approved") only on the side the log's zero address explains (before
+  a mint, after a burn), so a contract can't fail `ownerOf` before the call to fake a "You get" for an item the user
+  already had; anywhere else the item is left out and the run partial. A collection's own count leaves the rows only
+  when its change is exactly the net of its read items (D2), so a contract logging collectible-shaped `Transfer`s
+  while an ERC-20 balance falls still shows that balance row. It does NOT measure ownership, roles, collectibles no
+  log names or a permission it couldn't read, so a run is `partial` (its rows and an amber "not every change was
   measured", never "nothing found") when the user's call logs anything naming the user's address in any topic other
   than an ERC-20 `Transfer` or a permission it read (or a standard event it can't attribute), and the view is always partial for a call whose
   selector may change something other than a balance (`approve`, `increaseAllowance`, `decreaseAllowance`,
@@ -6634,11 +6643,16 @@ What the engine guarantees (each a test in `packages/core/test/evm-preview/` or 
   balance change found", never "nothing changes", and the window's own red line for an unknown call stays. A failure
   is never "nothing found"; more than 20 tokens is `too_many` with no rows, only when each provider nominates that
   many (one alone gets `unavailable`); a listed or `Transfer`-nominated token whose balance can't be read makes the
-  run unavailable, never a partial list; more than 20 permissions is `too_many` on the same rule; "short of funds" only
+  run unavailable, never a partial list; more than 20 permissions, or (phase 4) more than 20 items, is `too_many` on
+  the same rule (`TransferBatch` is parsed only in its canonical encoding, its length checked against the cap before
+  anything else, so a hostile array costs no more than its size; after the security review of PR 419, a batch from or
+  to the user declaring more than 20 ids, zero-value padding counted, is "too many" for the whole run, and any other
+  ERC-1155 log from or to the user out of its standard shape makes the run unavailable: an honest drain padded past
+  the cap can't lose its "You send" while a fake "You get" still shows, an anvil fixture each way); "short of funds" only
   when the provider's message names the user's address or, when it names nobody (anvil's and the spec's texts), when
   the account's coin at the base block, read from that provider, is below the value plus gas limit × fee cap (the
   node's own check before it runs anything; otherwise unavailable).
-- **Amounts never come from logs**: logs only nominate tokens and permissions; every amount is a balance read just before and just
+- **Amounts never come from logs**: logs only nominate tokens, permissions and items; every amount is a balance read just before and just
   after the user's call in one simulated block (fee-on-transfer, rebasing and lying-log fixtures on anvil). The reads
   are STATICCALLs: a token can't write or log while being read. Each read comes from its own fresh sender, both
   funded alike, so a token reading `BALANCE(ORIGIN)` sees the same in both (a fixture on anvil).
@@ -6659,6 +6673,10 @@ What the engine guarantees (each a test in `packages/core/test/evm-preview/` or 
   `credentials: 'omit'`, `referrerPolicy: 'no-referrer'`, `cache: 'no-store'`, `redirect: 'error'`, to https
   endpoints, or plain http to the loopback only (`localhost`, `127.0.0.1`, `[::1]`: tests and the probe on a local
   node), never with credentials in the address.
+- **Nothing a collection says about itself** (D1 of D1076): the engine never asks a collection for `tokenURI`,
+  `uri`, `name` or `symbol` (a test reads the engine's source for their selectors, and the anvil lane records every
+  request for a collection that calls itself "USDC" and has a `data:` picture); a collectible's only name is one on
+  Journear's reviewed list (none today).
 - **Test networks only**: the engine refuses any chain but Sepolia and Base Sepolia before any call.
 
 **In force only once an env's manifest switches it on (built, none does): who sees what** (decisions 1 and 2 of
@@ -6687,6 +6705,20 @@ guarantees (each a test in `packages/web/test/auth/approval-preview.test.ts`, th
   collectibles, which this request doesn't say.", first; at Approve's re-check, a permission given that wasn't, a
   larger one, or a Permit2 one lasting longer at the same or a larger amount (review L2 of PR 270) is worse. A run with a permission row is never "nothing found". A call whose selector is a permission
   call (`approve`, `setApprovalForAll`, Permit2's) stays partial whatever the run read.
+- **Collectibles shown without anything the collection supplies** (phase 4, D1076): a row is the "#" disc,
+  "Collectible", "Item 42", "Not on Journear’s list" (a real name only from the list), the count, and the
+  collection's address written out whole once; never a picture, a link, or a name or symbol the collection gives
+  itself (D1). A picture could say "Verified by Journear" or "+1,000 USDC", and fetching one would tell a stranger
+  who is approving what, and when. `/approve`'s CSP allows `img-src 'self' data:` (Journear's own icons), so an
+  on-chain `data:` picture would load if drawn: the rule is the renderer's, tested over every fixture and outcome (no
+  image, link, frame, `src`, `srcset` or `style` in the slot or its fold; only Journear's own inline icons), and the
+  CSP is unchanged. An item number is digits only; past 12 digits it is its first 6 and last 4 in view and whole
+  once in the folded details, so a 78-digit number can't push Approve or break the layout. Items leaving are always
+  in view; arriving ones fold past 2 like unlisted tokens. A single item's approval is a "You allow" row with "Who
+  can take it". Collectible calls by their selector keep the amber line even when every item was read (D4). At
+  Approve's re-check a collectible is its collection and its item number together: another item of the same
+  collection leaving, fewer arriving, or an item's approval to someone else is worse. A run with a collectible row
+  is never "nothing found".
 - **Never sounds safe**: no "safe", "verified", "secure", "no risk", "checked" or "nothing changes" in its words; a
   listed token in the estimate reads "Real USDC (on Journear's list)" with no check mark (two bad providers, or a
   contract that behaves differently under test, could show a fake "+1,000 USDC": the list vouches for the token, not
@@ -6767,6 +6799,20 @@ machine, operations.md "Permit2 code hash pins"; a chain without Permit2 has no 
 nominate it). The pin is checked by the probe only: the engine itself doesn't read Permit2's code at run time. "Would fail, short of
 funds" is worded as a caution, not as harmless: an app holding the signed transaction can send it later, once the
 account has the funds (review L1 of PR 270). A provider that invents a permission log only adds a read, which the other provider must match.
+Phase 4's known gaps (D1076, each a fixture on the anvil lane): a collection whose own `ownerOf` or `balanceOf` lies
+can show a false "You get" or hide its own item leaving (only its own items: an honest collection's standard code
+can't move the user's item without the log, and the row is an anonymous "Collectible" below outflows and
+permissions, with the window's red line for an unknown call); an ERC-1155 that moves an item and logs another id, or
+logs nothing, is not seen for that item (no aggregate count to check against; logging another id keeps the run
+partial); an `ownerOf` needing more than the reader's 100,000 gas (ERC721A scanning back through a large batch mint)
+is left out, partial; a change with no log at all, as in phases 1 and 3. A long item number in view is its first 6
+and last 4 digits, which hides its length: someone can grind a different item whose number looks the same there (the
+whole number is written out once under "More details", and the collection's address is whole in view). An app
+chooses the transaction's gas limit: within 13.4 million gas of the base block's limit (the room the reads at every
+cap need) there is no test run, only the quiet "couldn't try this out first." line (fail-safe: no rows, the window's
+own warnings stay). The recipient of an item leaving isn't
+shown (the run reads the user's side only, as for tokens). "Nothing found" still says "coins or tokens" only (W8):
+it makes no claim about collectibles.
 The security review of PR 230, its re-review and their fixes: D976's dated blocks.
 
 ## The mainnet demo and key export (D428–D430)

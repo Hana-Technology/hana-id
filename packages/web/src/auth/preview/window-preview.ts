@@ -68,22 +68,24 @@ export async function runWithin(source: PreviewSource, req: Parameters<PreviewSo
 /** A run whose result can be compared at Approve: it said what the transaction would do (or that it would fail). */
 const comparable = (run: PreviewRun): boolean => run.kind === 'ok' || run.kind === 'partial' || run.kind === 'reverted';
 
-/** What a row is about: the coin, or a token by its contract. */
-const assetKey = (m: PreviewView['rows'][number]): string => (m.token.kind === 'native' ? 'native' : m.token.id.toLowerCase());
-/** What a permission is about: how, on what, for whom. */
-const permissionKey = (p: PreviewView['permissions'][number]): string => `${p.via}:${p.token.id.toLowerCase()}:${p.spender.toLowerCase()}`;
+/** What a row is about: the coin, a token by its contract, or (phase 4) a collectible by its collection AND its item. */
+const assetKey = (m: PreviewView['rows'][number]): string =>
+  m.token.kind === 'native' ? 'native' : m.token.kind === 'collectible' ? `collectible:${m.token.id.toLowerCase()}:${m.token.item}` : m.token.id.toLowerCase();
+/** What a permission is about: how, on what (a single item by its number too, phase 4), for whom. */
+const permissionKey = (p: PreviewView['permissions'][number]): string => `${p.via}:${p.token.id.toLowerCase()}${p.token.kind === 'collectible' ? `:${p.token.item}` : ''}:${p.spender.toLowerCase()}`;
 
 /**
  * Approve's re-check verdict (decision 5 of D976), comparing the fresh run with the result on show:
  *   - 'cannot': the re-check gave nothing (unavailable, its 3 s limit included): the press goes through, the result on
  *     show stays (there is no fresh one);
  *   - 'worse': the transaction now behaves differently in a way that can cost the user: it now fails; it now involves
- *     more tokens than can be listed, or the two providers now disagree (unless the result on show already said so:
+ *     more items than can be listed, or the two providers now disagree (unless the result on show already said so:
  *     one bad provider can then cost an extra press, never an unsafe answer); a red or amber line it didn't have; a
  *     token leaving that wasn't, or more of one; a token arriving that no longer does, or less of one (review M1 of PR
  *     265: a "You get" card must not be approved after what it promised went away); a permission given that wasn't, or
  *     a larger one (D976 phase 3; no limit is the largest), or a Permit2 one lasting longer at the same or a larger
- *     amount (review L2 of PR 270);
+ *     amount (review L2 of PR 270); since phase 4 a collectible is its collection and its item number together, so a
+ *     different item of the same collection leaving, or a single item's approval to someone else, is new (worse);
  *   - 'same': not worse (the same, fewer or smaller outflows, more or larger inflows): the press goes through, with the
  *     fresh result on show.
  */

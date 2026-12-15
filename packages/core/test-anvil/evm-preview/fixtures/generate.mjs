@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-export const CONTRACTS = ['PlainToken', 'FeeToken', 'LyingToken', 'RebasingToken', 'UnreadableToken', 'ClaimsUsdc', 'Router', 'RedPill', 'TimeBomb', 'Reverter', 'Collectible', 'MultiToken', 'OriginToken', 'NamedDrainer', 'Registry', 'WrappedCoin', 'OzV4Token', 'HidingApprover', 'MiniPermit2', 'PermitRouter'];
+export const CONTRACTS = ['PlainToken', 'FeeToken', 'LyingToken', 'RebasingToken', 'UnreadableToken', 'ClaimsUsdc', 'Router', 'RedPill', 'TimeBomb', 'Reverter', 'Collectible', 'MultiToken', 'OriginToken', 'NamedDrainer', 'Registry', 'WrappedCoin', 'OzV4Token', 'HidingApprover', 'MiniPermit2', 'PermitRouter', 'Marketplace', 'LyingCollectible', 'HidingCollectible', 'TwoForOne', 'GasHeavyCollectible', 'ClaimsUsdcCollectible', 'IndexedToken', 'PaddedDrainer'];
 
 /** The artifacts from a forge out/ directory. */
 export function artifacts(outDir) {

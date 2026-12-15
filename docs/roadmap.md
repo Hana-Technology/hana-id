@@ -3,8 +3,8 @@
 What is planned, deferred or parked for Journear Passport (Hana ID), in one place. Each row points to where the item
 is decided or studied; this page holds no decision of its own (D957).
 
-**The order is proposed, not yet confirmed by the Tech Lead.** The horizons and the order within them were proposed on
-2026-12-03 and are for the Tech Lead to correct.
+**The order is confirmed by the Tech Lead** (2026-12-15, D1072). The horizons and the order within them were proposed on
+2026-12-03 (D957); later moves are the Tech Lead's.
 
 Last verified: one note per branch in `docs/verified/`; `pnpm docs:verified <file>` prints the newest.
 
@@ -154,7 +154,7 @@ funding are still being arranged (the Tech Lead: "it may be in the next 3-4 week
 
 ## Open decisions for the Tech Lead
 
-1. Confirm or correct this order and the horizons.
+1. ~~Confirm or correct this order and the horizons.~~ Confirmed as it stands 2026-12-15 (D1072).
 2. ~~Passkey sign-in: the questions still open above.~~ Answered 2026-12-04 (D964, and the passkey spec's 14
    decisions in D966). What is left is production's passkey domain name, with the production auth domain (5).
 3. Which chains come next, and in what order (to confirm with Sodax's numbers).

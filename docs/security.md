@@ -6659,8 +6659,10 @@ behaviour is unverified until a person runs the probe (`gasUsed` after refunds, 
 `balanceOf` lies shows none, and stays partial when its own log names the grant (the anvil lane's fixture; the
 window's red line for an unknown call stays); one that lies in its log and its view alike can't be caught by reading
 it; a permission given with no standard log isn't read; Permit2's expiry isn't shown; Permit2's code at its address
-is checked by the probe against a pinned hash per chain (none pinned yet: a person pins it after comparing it with
-the verified Permit2; a chain without it has no Permit2 rows, since only its logs nominate it). "Would fail, short of
+is checked by the probe against a pinned hash per chain (Sepolia and Base Sepolia pinned 2026-12-15, each read from
+three public providers and matched with the explorer's verified Permit2; a second person re-derives them before the
+pin merges, operations.md "Permit2 code hash pins"; a chain without Permit2 has no Permit2 rows, since only its logs
+nominate it). The pin is checked by the probe only: the engine itself doesn't read Permit2's code at run time. "Would fail, short of
 funds" is worded as a caution, not as harmless: an app holding the signed transaction can send it later, once the
 account has the funds (review L1 of PR 270). A provider that invents a permission log only adds a read, which the other provider must match.
 The security review of PR 230, its re-review and their fixes: D976's dated blocks.

@@ -111,12 +111,16 @@ export function describeFeeRun(run: PreviewRun): { ok: boolean; line: string } {
 /** What an endpoint's CORS answers say: whether the window (on `origin`) may call it, and why not. */
 /**
  * The keccak-256 of Permit2's runtime code at its address, per chain, once a person has checked it (D976 phase 3).
- * Its code differs by chain (its EIP-712 domain is built in), so each chain has its own. None is pinned yet: no one has
- * read it from a real network (this repository's agents make no calls to outside services). To pin one: run the probe,
- * compare the code it reports with the deployed code a block explorer shows for Uniswap's verified Permit2 on that
- * chain, and add the hash here.
+ * Its code differs by chain (its EIP-712 domain is built in: the chain id and the domain separator are two 32-byte
+ * immutables, the only bytes that differ), so each chain has its own. Read on 2026-12-15 from three public endpoints
+ * per chain (all agreeing) and matched against Blockscout's verified Permit2 on each chain (D976's dated line of that
+ * day); a second person re-derives each with docs/operations.md "Permit2 code hash pins" before the pin merges. A new
+ * chain, or Permit2's code changing at its address (it can't: it has no upgrade path), needs the same again.
  */
-export const PERMIT2_CODE_HASHES: Readonly<Record<number, string>> = Object.freeze({});
+export const PERMIT2_CODE_HASHES: Readonly<Record<number, string>> = Object.freeze({
+  11155111: '0x96d9f5c3f0fb0423426b7f970186235b7347027f4e5c19c40c412b7d97fc3751', // Ethereum Sepolia
+  84532: '0xdcde65555316946c298e4c60c6213eb5c3aeab4354d1f3fac5427236bcbb9ebe', // Base Sepolia
+});
 
 /** The probe's Permit2 line: its code from both endpoints (`0x…` each), against the pinned hash for the chain. */
 export function describePermit2(chainId: number, codes: readonly [string, string], pinned: Readonly<Record<number, string>> = PERMIT2_CODE_HASHES): { ok: boolean; line: string } {

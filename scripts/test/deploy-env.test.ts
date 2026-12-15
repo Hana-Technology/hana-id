@@ -49,7 +49,9 @@ const TREE = '266ac008bdae0000000000000000000000000000';
 const OTHER = '0db0232781b3000000000000000000000000abcd';
 const KEY = 'pk_test_Krd4BctwkZYeHB2yTqnV3HgAGX6huXXWZ';
 const MANIFEST = readFileSync(manifestPath(ENV), 'utf8');
-const T0 = Date.parse('2026-12-03T10:00:00Z');
+// Noon UTC: 3 December's local day in every zone from UTC−12 to UTC+11, and never 2 December (the last deploy tag the
+// fake git lists), so the deploy tag's tests (named by the local day, `localDay`) pass in any zone.
+const T0 = Date.parse('2026-12-03T12:00:00Z');
 
 /** sandbox-dev's main Cloudflare account (envs/sandbox-dev.json cloudflare.accountId): every command on it names it. */
 const ACCOUNT = 'f0b1e2c42c3e5bd63992958a19d4abca';

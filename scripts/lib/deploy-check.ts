@@ -494,6 +494,8 @@ export interface DeployCheckDeps {
   vaultIntegrity?: (vaultOrigin: string, fetchFn: typeof fetch, opts: { pagePk?: string }) => Promise<IntegrityResult>;
   /** The `reviewed-programs` group's record (default lib/reviewed-programs-record.ts). */
   programRecord?: ReviewedProgramRecord;
+  /** The `reviewed-programs` group's clock, for the providers' head-age rule (default the real time; tests pin it). */
+  now?: () => Date;
 }
 
 function defaultPnpm(dir: string, argv: string[], env: Readonly<Record<string, string>> = {}): RunResult {
@@ -781,7 +783,7 @@ export async function deployCheck(argv: readonly string[], deps: DeployCheckDeps
   // Sodax's programs (piece E): only with --only reviewed-programs; mainnet reads, nothing sent.
   const programsRead = selection.groups.includes('reviewed-programs');
   if (programsRead) {
-    const r = await checkReviewedPrograms({ fetch: deps.fetch ?? fetch, ...(deps.programRecord ? { record: deps.programRecord } : {}) });
+    const r = await checkReviewedPrograms({ fetch: deps.fetch ?? fetch, ...(deps.now ? { now: deps.now } : {}), ...(deps.programRecord ? { record: deps.programRecord } : {}) });
     for (const l of r.lines) log(l);
     failures.push(...r.failures);
   }

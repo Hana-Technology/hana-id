@@ -1547,8 +1547,8 @@ are yours.
   a moment, then a mouse move, a tap or a key press, so a stray double-click can't approve. Until then a line under
   the buttons says what turns Approve on ("Approve turns on when you move your mouse.", "Approve turns on after one tap
   on the screen."). After an answer the window
-  says "Approved" or "Rejected" and stays open 15 seconds for a follow-up request. On sandbox-dev (on there since
-  D1070; off in every other environment, D1049): on a window with a red risk, **Reject** becomes the main button and the other reads
+  says "Approved" or "Rejected" and stays open 15 seconds for a follow-up request. Coming later (built, switched off
+  in every environment, D1049): on a window with a red risk, **Reject** becomes the main button and the other reads
   **Approve anyway**, in the same places; your app gets the same answers (`4001` on Reject).
 - **A network fee row** in the main view means the user pays it. A fee the user doesn't pay (a sponsored action, a
   relayed NEAR action) is only behind **More details**, first: "Network fee: Free. Sponsored by {your app's name}."

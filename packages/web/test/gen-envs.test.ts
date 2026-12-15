@@ -18,7 +18,7 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-/** sandbox-dev's checked-in manifest (D1070: its `approvalWindow` block has all three switches on). */
+/** sandbox-dev's checked-in manifest (D1070: its `approvalWindow` block has `simplerConsent` and `queueLine` on). */
 const checkedInSandbox = loadEnv('sandbox-dev');
 /** sandbox-dev without its `approvalWindow` block: the base the other cases are built on, so they test one thing each. */
 const sandbox: Manifest = manifestSchema.parse(Object.fromEntries(Object.entries(checkedInSandbox).filter(([k]) => k !== 'approvalWindow')));
@@ -46,8 +46,8 @@ async function generated(manifests: Manifest[]): Promise<Readonly<Record<string,
 
 describe('hanaEnv', () => {
   it('takes exactly the page constants from the manifest', () => {
-    // D1070: sandbox-dev's three approval-window switches are on.
-    expect(hanaEnv(checkedInSandbox)).toEqual({ ...hanaEnv(sandbox), rejectMainOnRed: true, simplerConsent: true, queueLine: true });
+    // D1070: two of sandbox-dev's approval-window switches are on; "Reject" first stays off until piece 6 (D1049).
+    expect(hanaEnv(checkedInSandbox)).toEqual({ ...hanaEnv(sandbox), simplerConsent: true, queueLine: true });
     expect(hanaEnv(sandbox)).toEqual({
       name: 'sandbox-dev',
       network: 'testnet',
@@ -331,20 +331,11 @@ describe('the reject-first switch in the build (D1049, simpler approvals piece 3
   const on = manifest({ approvalWindow: { rejectMainOnRed: true } });
   const explicitOff = manifest({ approvalWindow: { rejectMainOnRed: false } });
 
-  it('on in sandbox-dev’s page constants only (D1070); off without the block and in every other manifest in envs/', async () => {
+  it('off: no `rejectMainOnRed` in any env’s page constants (sandbox-dev and every manifest in envs/; off until piece 6, D1049 as kept by D1070)', async () => {
     expect(hanaEnv(sandbox)).not.toHaveProperty('rejectMainOnRed');
-    expect(hanaEnv(checkedInSandbox)?.rejectMainOnRed).toBe(true);
-    const manifests = loadManifests();
-    expect(manifests.map((m) => m.name)).toContain('sandbox-dev');
-    for (const m of manifests) {
-      if (m.name === 'sandbox-dev') expect(hanaEnv(m)?.rejectMainOnRed, m.name).toBe(true);
-      else expect(hanaEnv(m) ?? {}, m.name).not.toHaveProperty('rejectMainOnRed');
-    }
-    const built = await generated(manifests);
-    for (const [name, env] of Object.entries(built)) {
-      if (name === 'sandbox-dev') expect(env.rejectMainOnRed, name).toBe(true);
-      else expect(env, name).not.toHaveProperty('rejectMainOnRed');
-    }
+    expect(hanaEnv(checkedInSandbox)).not.toHaveProperty('rejectMainOnRed');
+    for (const m of loadManifests()) expect(hanaEnv(m) ?? {}, m.name).not.toHaveProperty('rejectMainOnRed');
+    expect(JSON.stringify(await generated(loadManifests()))).not.toContain('rejectMainOnRed');
   });
 
   it('explicitly off (false): the same constants as without the block', () => {

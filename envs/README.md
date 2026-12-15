@@ -214,8 +214,8 @@ block, never as off. Alert only: it refuses and pauses nothing. sandbox-dev sets
 `approvalWindow` (optional; simpler approvals piece 3, D1049): `{ "rejectMainOnRed": true }` makes "Reject" the main
 button on an approval or automatic-approvals window with a red line, the other reading "Approve anyway" ("Allow
 anyway"), in the same places. Only the auth pages' build changes (`HanaEnv.rejectMainOnRed`); no Worker var or CSP.
-Absent or `false`: off, the window as before. sandbox-dev has it on (the Tech Lead, D1070, before piece 6); no
-other manifest has it (`docs/operations.md` "Reject first on red windows").
+Absent or `false`: off, the window as before. No manifest has it; the Tech Lead turns it on after piece 6 (D1070
+kept it off on sandbox-dev; `docs/operations.md` "Reject first on red windows").
 `{ "simplerConsent": true }` (simpler approvals piece 5, D1058) gives the automatic-approvals window a short main view
 with its technical rows under "More details" (`HanaEnv.simplerConsent`, the auth pages' build only). Absent or
 `false`: the window as before. The keys are independent, each optional, and the block names at least one (`{}` is

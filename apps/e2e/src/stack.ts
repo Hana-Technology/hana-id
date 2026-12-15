@@ -218,8 +218,8 @@ export const PASSKEY_ENV: HanaEnv = Object.freeze({
 
 // ---- "Reject" first on red windows, switched on (D1049, simpler approvals piece 3) ----
 //
-// The switch is on in sandbox-dev's manifest only (D1070); E2E_ENV (its own constants, not a manifest's) keeps it
-// off, so every other spec sees today's buttons.
+// The switch is off in every env (no manifest has `rejectMainOnRed`; D1070 kept it off until piece 6), and E2E_ENV
+// keeps it off, so every other spec sees today's buttons.
 // REJECT_FIRST_ENV is E2E_ENV with the switch on and nothing else changed: the same auth origin, so the
 // partner page's SDK, the vault and the API are E2E_ENV's, unchanged. Its auth pages are built into a folder of their
 // own and served on PORTS.rejectFirstAuth as if at AUTH_ORIGIN (src/server/main.ts `servedAt`); a spec that wants them
@@ -290,7 +290,7 @@ export function withSigninFirst(source: string): string {
 
 // ---- the shorter automatic-approvals window, switched on (D1058, simpler approvals piece 5) ----
 //
-// As "Reject" first above: the switch is on in sandbox-dev's manifest only (D1070), and E2E_ENV keeps it off. SIMPLER_CONSENT_ENV is E2E_ENV
+// The switch is on in sandbox-dev's manifest only (D1070); E2E_ENV keeps it off. SIMPLER_CONSENT_ENV is E2E_ENV
 // with `simplerConsent` on and nothing else changed; SIMPLER_CONSENT_REJECT_FIRST_ENV has both switches on (piece 3's
 // and piece 5's are independent). Each env's auth pages are built into a folder of their own and served on a port of
 // their own as if at AUTH_ORIGIN; a spec routes AUTH_ORIGIN there in its own browser context (src/browser-routes.ts
@@ -307,7 +307,7 @@ export const SIMPLER_CONSENT_REJECT_FIRST_ENV: HanaEnv = Object.freeze({ ...E2E_
 
 // ---- The line for queued requests, switched on (D1056, simpler approvals piece 7) ----
 //
-// Off in E2E_ENV, as reject-first is (on in sandbox-dev's manifest only, D1070). QUEUE_LINE_ENV is REJECT_FIRST_ENV with `queueLine` on too (so the line is
+// Off in E2E_ENV (on in sandbox-dev's manifest only, D1070). QUEUE_LINE_ENV is REJECT_FIRST_ENV with `queueLine` on too (so the line is
 // tested beside the red form) and nothing else changed; its auth pages are served on PORTS.queueLineAuth as if at
 // AUTH_ORIGIN, and a spec that wants them routes AUTH_ORIGIN there in its own browser context (`QUEUE_LINE_UPSTREAM`).
 

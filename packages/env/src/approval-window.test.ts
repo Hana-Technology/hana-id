@@ -3,8 +3,8 @@
 // object with a boolean.
 // D1056 (piece 7): `approvalWindow.queueLine`, the line for queued requests, the same way: optional, off when absent or
 // false, independent of the other switches; the block still needs one key.
-// D1070 (the Tech Lead, 2026-12-15): all three switches on for sandbox-dev only; every other checked-in manifest leaves
-// them off.
+// D1070 (the Tech Lead, 2026-12-15): `simplerConsent` and `queueLine` on for sandbox-dev only; `rejectMainOnRed` stays
+// off in every checked-in manifest, sandbox-dev included, until piece 6 (D1049).
 import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { manifestPath, manifestSchema } from './index.ts';
@@ -44,8 +44,12 @@ describe('approvalWindow.rejectMainOnRed (D1049)', () => {
     }
   });
 
-  it('on in sandbox-dev only (D1070); no other checked-in manifest turns it on', () => {
-    onOnlyInSandboxDev('rejectMainOnRed');
+  it('no checked-in manifest turns it on (sandbox-dev included: off until piece 6, D1049 as kept by D1070)', () => {
+    const dir = new URL('../../../envs/', import.meta.url);
+    for (const f of readdirSync(dir).filter((x) => x.endsWith('.json'))) {
+      const m = JSON.parse(readFileSync(new URL(f, dir), 'utf8')) as { approvalWindow?: { rejectMainOnRed?: unknown } };
+      expect(m.approvalWindow?.rejectMainOnRed, f).not.toBe(true);
+    }
   });
 });
 

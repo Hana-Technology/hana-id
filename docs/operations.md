@@ -3262,15 +3262,16 @@ TypeScript job too. Without `anvil`/`cast` every test skips and says so; `HANA_A
 failure. After editing `Fixtures.sol`: `cd packages/core/test-anvil/evm-preview/fixtures && forge build && node
 generate.mjs` (the lane's `artifacts.test.ts` fails on a stale `artifacts.json`).
 
-## Reject first on red windows (D1049; built; on in sandbox-dev's manifest since D1070, off in every other env)
+## Reject first on red windows (D1049; built, switched off in every env)
 
 Simpler approvals piece 3 (`architecture.md` "\"Reject\" first on red windows"): on a window with a red line,
 "Reject" is the main button and the other reads "Approve anyway". The switch is the manifest's
-`approvalWindow.rejectMainOnRed`. Who turns it on: the Tech Lead. For sandbox-dev they did on 2026-12-15, before
-piece 6 (D1070): its manifest has the switch on, and the pages carry it from sandbox-dev's next page deploy (step 2
-and step 3 below). No other manifest has it. Its code is on sandbox-dev since 2026-12-15 (PR 374, tag `sandbox-dev-2026-12-15`), switched off until that deploy.
+`approvalWindow.rejectMainOnRed`, which no manifest has: nothing to deploy for it until an env switches it on. Who
+turns it on: the Tech Lead, after piece 6 (until then it stays off everywhere, sandbox-dev included; the Tech Lead kept
+it off there on 2026-12-15 when the other two went on, D1070). Its code is on sandbox-dev since 2026-12-15 (PR 374,
+tag `sandbox-dev-2026-12-15`), switched off.
 
-### Switching it on for a testnet env (done for sandbox-dev's manifest, D1070; decided by the Tech Lead)
+### Switching it on for a testnet env (not done yet; after piece 6, decided by the Tech Lead)
 
 1. Add `"approvalWindow": { "rejectMainOnRed": true }` to `envs/<env>.json` (`envs/README.md` "approvalWindow").
    `pnpm --filter @hana-id/env test` and `pnpm --filter @hana-id/web gen` refuse anything but a boolean.

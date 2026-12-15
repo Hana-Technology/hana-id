@@ -4520,8 +4520,8 @@ handshake removes the frame and closes its port, as `destroy()` does.
   coaching page nothing the public code doesn't. The details' "Your account" row has Copy (D876): it writes
   only the public account, answers nothing, and is ordinary content for the guard (a press of it arms exactly as a
   press of the text beside it would).
-- "Reject" first on red windows (simpler approvals piece 3, D1049; built; the manifest's
-  `approvalWindow.rejectMainOnRed`, on for sandbox-dev since D1070, before piece 6, off in every other env). Switched on, a window with a red line (the approval window's
+- "Reject" first on red windows (simpler approvals piece 3, D1049; built, switched off in every env by the manifest's
+  `approvalWindow.rejectMainOnRed`, off until piece 6; D1070 kept it off on sandbox-dev). Switched on, a window with a red line (the approval window's
   red box, a red preview line, or the automatic-approvals window's red line) shows "Reject" (or "Don’t allow") as the
   filled button and the approving one outlined, reading "Approve anyway" (or "Allow anyway"). It changes only the
   looks and that one word: the buttons keep their places (Reject first, as on every window, so a hand that has learnt

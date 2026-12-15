@@ -1,4 +1,4 @@
-# Simpler approvals spec (design of 2026-12-10; decided by the Tech Lead the same day; built piece by piece; pieces 1 and 2 live on sandbox-dev since 2026-12-10; pieces 3, 5 and 7 built, on in sandbox-dev's manifest since 2026-12-15 (D1070), off in every other env)
+# Simpler approvals spec (design of 2026-12-10; decided by the Tech Lead the same day; built piece by piece; pieces 1 and 2 live on sandbox-dev since 2026-12-10; pieces 3, 5 and 7 built; 5 and 7 on in sandbox-dev's manifest since 2026-12-15 (D1070), off in every other env; 3 off in every env until piece 6)
 
 Last verified: one note per branch in `docs/verified/`; `pnpm docs:verified <file>` prints the newest.
 

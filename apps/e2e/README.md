@@ -954,7 +954,7 @@ tests/approval-preview.spec.ts`.
 
 ## "Reject" first on red windows switched on: `local-e2e-reject-first` (D1049)
 
-The switch (`approvalWindow.rejectMainOnRed`) is on in sandbox-dev's manifest only (D1070); the e2e env keeps it off, so every other spec
+The switch (`approvalWindow.rejectMainOnRed`) is off in every env (until piece 6; D1070 kept it off), and the e2e env keeps it off, so every other spec
 sees today's buttons. A fifth env, `local-e2e-reject-first` (`REJECT_FIRST_ENV` in `src/stack.ts`), is the e2e env with
 only that switch on: only its auth pages are built (`pages/local-e2e-reject-first/auth`) and served on a port of their
 own (`PORTS.rejectFirstAuth`, base + 24) as if at the e2e auth origin. A spec that wants them calls

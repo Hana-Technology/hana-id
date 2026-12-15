@@ -105,7 +105,7 @@
   "issuerKeyDelayMs": 120000,
   "governanceDelayMs": 60000,
   "removalAlarm": { "requests": { "warn": { "hour": 10, "day": 30 }, "alarm": { "hour": 30, "day": 100 } }, "disputedCancels": { "warn": 3, "alarm": 10 } },
-  "approvalWindow": { "rejectMainOnRed": true, "simplerConsent": true, "queueLine": true },
+  "approvalWindow": { "simplerConsent": true, "queueLine": true },
   "googleClientIds": ["875896396522-g5q9419kksfvn7gdshlgae7t3buab12a.apps.googleusercontent.com"],
   "sharedGoogleClientIds": ["875896396522-f86rqsi6hbfr6nluld75nc03ugehbhit.apps.googleusercontent.com"],
   "consoleAudiences": [["google", "875896396522-rs47huh97fq46l19gvl991d1kkua76op.apps.googleusercontent.com"]],

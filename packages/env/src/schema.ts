@@ -703,9 +703,10 @@ export const manifestSchema = z
      * D1049 (simpler approvals, piece 3): the approval window's buttons on a window with a red box.
      * `rejectMainOnRed: true` puts `HanaEnv.rejectMainOnRed` into the auth pages' build: on a request window with a red
      * box "Reject" is the main (filled) button and the other reads "Approve anyway" (outlined); on an
-     * automatic-approvals window with a red line, "Don't allow" and "Allow anyway". Absent or false: the buttons are as
-     * before. Turned on per env only on the Tech Lead's word (docs/operations.md "Reject first on red windows"); on for
-     * sandbox-dev since D1070 (before piece 6, D1007), off in every other env.
+     * automatic-approvals window with a red line, "Don't allow" and "Allow anyway". Absent or false (every env until
+     * piece 6 has reviewed that env's pilot partners' programs and tokens, D1007; D1070 kept it off on sandbox-dev):
+     * the buttons are as before. Turned on per env only on the Tech Lead's word (docs/operations.md "Reject first on
+     * red windows").
      *
      * D1058 (simpler approvals, piece 5): `simplerConsent: true` puts `HanaEnv.simplerConsent` into the auth pages'
      * build: the automatic-approvals window shows a short main view and today's rows word for word under "More

@@ -3402,11 +3402,11 @@ recording fetch: only the two providers, no credentials, referrer or cache, noth
 `apps/e2e/tests/approval-preview.spec.ts` (the e2e stack's `local-e2e-preview` env, providers answered by the
 browser context's routes with core's scripted node).
 
-### "Reject" first on red windows (simpler approvals piece 3, D1049; built, on in sandbox-dev's manifest since D1070, off in every other env)
+### "Reject" first on red windows (simpler approvals piece 3, D1049; built, switched off in every env)
 
 **The switch** is the manifest's `approvalWindow.rejectMainOnRed` (`envs/README.md`; `packages/env/src/schema.ts`), a
-boolean, absent by default. sandbox-dev's manifest has it on (the Tech Lead, D1070, before piece 6); no other
-manifest has it; `docs/operations.md` "Reject first on red windows" says how to turn it on. `gen-envs` writes `rejectMainOnRed: true` into the pages' env only when
+boolean, absent by default. No manifest has it, so it is off everywhere until piece 6 (D1070 kept it off on
+sandbox-dev); `docs/operations.md` "Reject first on red windows" says how to turn it on. `gen-envs` writes `rejectMainOnRed: true` into the pages' env only when
 it is `true` (false and absent give the same build). No CSP, Worker var, API or vault change.
 
 **With it on**, the approval window (`packages/web/src/auth/approve-page.ts`) and the automatic-approvals window:

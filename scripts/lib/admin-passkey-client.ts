@@ -1,4 +1,4 @@
-// admin.ts scope:add-passkey-client --scope <id> [--yes]: adds a scope's passkey client ("passkey", "passkey:<scope>")
+// admin.ts scope:add-passkey-client --scope <id> [--allow-demo-scope] [--yes]: adds a scope's passkey client ("passkey", "passkey:<scope>")
 // on chain (gap G2 of the passkey go-live checklist, D1068 point 3), modelled on scope:add-email-client.
 //
 // A passkey client takes no client proof (contracts/hana-signer/src/registry.rs `propose_change`: "A passkey client
@@ -18,10 +18,14 @@
 //    `execute_change` and checks that `get_scope` lists the client. An AddClient already pending is executed, not
 //    proposed again; one that unlocks later is left pending (re-run with --yes once due).
 //
+// Refused before any read (D1069): an env that is not a dev env (`local*`, `sandbox*`) on testnet; a manifest without
+// the `passkey` block (the switch-on branch adds it, docs/operations.md "Switching passkeys on (sandbox-dev)"); and a
+// scope the manifest's `demoScopes` lists (the public demo keeps Google and email only), unless --allow-demo-scope.
+//
 // Testnet only: passkeys are testnet only (packages/env `passkeyProblems`). The client alone turns nothing on for
 // users: `GET /v1/app` lists `passkey` only with the env's `PASSKEYS` (the manifest's `passkey` block) and the app's
 // `login_methods` naming it (`app:settings <app> --passkey on`).
-import { type Manifest } from '@hana-id/env';
+import { isDevEnv, type Manifest } from '@hana-id/env';
 import { PASSKEY_PROVIDER, passkeyAud } from '@hana-id/core/passkey';
 import { actionCreators } from '@near-js/transactions';
 import { isScopeId } from '../../apps/email-issuer/src/commitment.ts';
@@ -92,8 +96,13 @@ const iso = (ms: number) => new Date(ms).toISOString();
 /** Runs `scope:add-passkey-client`. */
 export async function scopeAddPasskeyClient(m: Manifest, args: Args, deps: PasskeyClientDeps): Promise<void> {
   if (m.network !== 'testnet') throw new CliError(`scope:add-passkey-client is for testnet envs only (passkeys are testnet only): envs/${m.name}.json is ${m.network}`);
+  if (!isDevEnv(m.name)) throw new CliError(`scope:add-passkey-client is for dev envs only (local*, sandbox*): ${m.name} is not one (D1069)`);
+  if (!m.passkey) throw new CliError(`envs/${m.name}.json has no passkey block: passkeys are off in ${m.name}, so a passkey client would be for nothing. The switch-on branch adds the block first (docs/operations.md "Switching passkeys on (sandbox-dev)")`);
   const scopeId = args.required('scope');
   if (!isScopeId(scopeId)) throw new CliError('--scope must be a scope id (s1, s2, …)');
+  if (m.demoScopes?.includes(scopeId) && !args.flag('allow-demo-scope')) {
+    throw new CliError(`${scopeId} is the public demo's scope (envs/${m.name}.json demoScopes): the demo keeps Google and email only (D1069 point 6). Use the staff test scope, or add --allow-demo-scope if this is really meant`);
+  }
   const pair = authPasskeyPair(m);
   const { rpc, log } = deps;
   const now = deps.now ?? Date.now;

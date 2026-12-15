@@ -15,8 +15,10 @@
      the admin feed reads a `settings.changed` row that has `loginMethods` as email turned on or off, and would mail
      "Email login turned off" for `google,passkey`. The partner reads the row in the app's history (console Audit page
      and feed digest), so the reason is written for them, as for `passkey:stop:set`.
-  3. **`admin <env> scope:add-passkey-client --scope <id> [--yes]`** (gap G2), modelled on `scope:add-email-client`:
-     testnet envs only; refused while paused, unless `get_passkey_config` has the env's auth origin pair in force
+  3. **`admin <env> scope:add-passkey-client --scope <id> [--allow-demo-scope] [--yes]`** (gap G2), modelled on
+     `scope:add-email-client`: dev envs (`local*`, `sandbox*`) on testnet with the manifest's `passkey` block only, and
+     refused for a scope in the manifest's new optional `demoScopes` (`["s2"]` on sandbox-dev) without
+     `--allow-demo-scope` (security review of PR 413); refused while paused, unless `get_passkey_config` has the env's auth origin pair in force
      (`<manifest passkey.rpId, else the auth origin's host> <authOrigin>`), and when the client is already there; signed
      by the scope's `Owner::Near` with the same key loader (`~/.near-credentials/<network>/`; the email command does not
      read `.secrets/` for the owner either); `propose_change({scope_id, auth: "Near", change: {AddClient: {provider:
@@ -27,7 +29,17 @@
      out is retired for good (D483), so typing the list into `owner:call` could lose the Google or email exit client
      forever. The command reads `get_config` (in force and waiting), appends the one client, and refuses one not in
      the manifest's `watchdog.pinnedExitClients`, a passkey client other than `hana-home`, a passkey client with no
-     passkey address in force, and a fifth client; it reads the list again before sending.
+     passkey address in force, and a fifth client; it reads the list again before sending. After the security review
+     of PR 413 it also refuses a client the **deployed** watchdog does not pin (its `/status` gains `exit.pinned`, read
+     with the status token; unreadable refuses), and refuses while another `set_exit_clients` proposal is open (each
+     freezes the whole list, so a second or stale one approved later would retire what the other added).
+  7. **The scripts check a `set_exit_clients` list at every approval** (security review of PR 413). A council
+     proposal freezes its list and the contract compares nothing, so `owner:vote` refuses to approve a
+     `set_exit_clients` proposal whose list leaves out an exit client on chain at vote time (in force or waiting), and
+     `owner:call set_exit_clients` refuses the same before proposing. An emergency removal (D483) names each client to
+     drop with `--retire-exit-client "<provider> <aud>"`; a rejection is never refused. A vote cast outside the scripts
+     is not checked: a contract-side `expected` list (as `set_passkey_origins` has) would close that, in a later
+     contract upgrade.
   5. **`gen` binds the API to the email issuer whenever the manifest has both `passkey` and `emailIssuer`** (gap G3;
      amends D1021 point 4, "no deploy command passes it"). D1021 kept the binding off by default because removals were
      unreachable without the passkey switch ("It goes on with passkey sign-in"), and the issuer Worker must exist
@@ -47,7 +59,9 @@
   feed must not tell a partner that email was turned off.
 - **Rejected.** `--login-methods <list>` on `app:settings` (it would also let staff turn email on without the email
   feed's mail, and the console owns that part). Re-using `settings.changed` for the row (the feed's email mail, above).
-  Leaving the exit client to `owner:call set_exit_clients` (a typo retires a client forever). Binding the issuer in
+  Leaving the exit client to `owner:call set_exit_clients` (a typo retires a client forever). Checking the pin only
+  in the local manifest (the watchdog that matters is the deployed one). Hard-coding `s2` in the command (the manifest
+  names the demo's scopes, so another env can list its own). Binding the issuer in
   every env that has `emailIssuer` (an env without passkeys has no removals to notify, and D1021's order for a new env
   still applies there). Scope `s2` for the test app (above). A second hosted demo Worker for the test app (the demo's
   Worker name is fixed per env, so it would replace the public demo).

@@ -9,7 +9,8 @@ const SCRIPTS = 'corepack pnpm --filter @hana-id/scripts run';
  * council proposal (dev envs: add `--approve-with <second member>` to approve it in the same command; elsewhere each
  * member signs the printed `act_proposal` command).
  */
-export const ownerCall = (method: string, args?: string): string => `${SCRIPTS} admin <env> owner:call ${method}${args ? ` --args '${args}'` : ''} --yes`;
+/** `extra`: flags before `--yes`, e.g. set_exit_clients' `--retire-exit-client "<provider> <aud>"` (D1069). */
+export const ownerCall = (method: string, args?: string, extra?: string): string => `${SCRIPTS} admin <env> owner:call ${method}${args ? ` --args '${args}'` : ''}${extra ? ` ${extra}` : ''} --yes`;
 
 /** Drop one passkey address (`docs/operations.md` "Passkey addresses (`admin <env> passkey:origins`)"): immediate; the rest is kept. */
 export const passkeyOriginsRemove = `${SCRIPTS} admin <env> passkey:origins --remove "<rp_id> <origin>" --yes`;

@@ -11,11 +11,13 @@ import { parseCli } from '../lib/cli.ts';
 import { TGAS, type TxSigner } from '../lib/near.ts';
 import { fullEntry, keychainKey, secretFragments, tempRoots } from './sim-fixtures.ts';
 
-const base = loadEnv('sandbox-dev');
+const sandbox = loadEnv('sandbox-dev');
 const OWNER = 'hana-id-admin-dev1.testnet';
 const NOW = 1_800_000_000_000;
-const RP = new URL(base.authOrigin!).hostname;
-const ORIGIN = new URL(base.authOrigin!).origin;
+const RP = new URL(sandbox.authOrigin!).hostname;
+const ORIGIN = new URL(sandbox.authOrigin!).origin;
+/** sandbox-dev as the switch-on branch makes it: with the passkey block (docs/operations.md "Switching passkeys on"). */
+const base: Manifest = { ...sandbox, passkey: { rpId: RP } };
 
 interface Sent {
   signer: string;
@@ -91,15 +93,15 @@ class FakeChain {
   }
 }
 
-const argv = (a: string[]) => parseCli(a, { strings: ['scope'], booleans: ['yes'] });
+const argv = (a: string[]) => parseCli(a, { strings: ['scope'], booleans: ['yes', 'allow-demo-scope'] });
 
 describe('authPasskeyPair', () => {
   it("is the auth origin's host and the auth origin; the manifest's passkey.rpId when the block is there", () => {
-    expect(authPasskeyPair(base)).toEqual({ rpId: RP, origin: ORIGIN });
+    expect(authPasskeyPair(sandbox)).toEqual({ rpId: RP, origin: ORIGIN });
     expect(RP).toBe('hana-id-auth-sandbox-dev.tingtc.workers.dev');
     expect(authPasskeyPair({ ...base, passkey: { rpId: RP } })).toEqual({ rpId: RP, origin: ORIGIN });
-    expect(authPasskeyPair({ ...base, authOrigin: `${ORIGIN}/` })).toEqual({ rpId: RP, origin: ORIGIN });
-    expect(() => authPasskeyPair({ ...base, authOrigin: undefined })).toThrow(/no authOrigin/u);
+    expect(authPasskeyPair({ ...sandbox, authOrigin: `${ORIGIN}/` })).toEqual({ rpId: RP, origin: ORIGIN });
+    expect(() => authPasskeyPair({ ...sandbox, authOrigin: undefined })).toThrow(/no authOrigin/u);
   });
 });
 
@@ -202,6 +204,22 @@ describe('scope:add-passkey-client', () => {
     it('a manifest that is not testnet, before reading anything', async () => {
       await refuses(/testnet envs only/u, ['--scope', 's7', '--yes'], { ...base, network: 'mainnet' as 'testnet' });
       expect(chain.reads).toBe(0);
+    });
+
+    it('not a dev env, or no passkey block in the manifest, before reading anything (D1069)', async () => {
+      await refuses(/dev envs only \(local\*, sandbox\*\): staging is not one/u, ['--scope', 's7', '--yes'], { ...base, name: 'staging' });
+      await refuses(/envs\/sandbox-dev\.json has no passkey block: passkeys are off/u, ['--scope', 's7', '--yes'], sandbox);
+      expect(chain.reads).toBe(0);
+    });
+
+    it("the public demo's scope (the manifest's demoScopes) without --allow-demo-scope, before reading anything (D1069)", async () => {
+      expect(sandbox.demoScopes).toEqual(['s2']);
+      await refuses(/s2 is the public demo's scope \(envs\/sandbox-dev\.json demoScopes\): the demo keeps Google and email only .*--allow-demo-scope/u, ['--scope', 's2', '--yes']);
+      expect(chain.reads).toBe(0);
+      // With the flag it goes on to the chain (here: no such scope on the fake).
+      await refuses(/No scope s2/u, ['--scope', 's2', '--allow-demo-scope']);
+      // A scope not listed is not the demo's.
+      await refuses(/No scope s2/u, ['--scope', 's2'], { ...base, demoScopes: undefined });
     });
 
     it('a missing or malformed --scope, an unknown scope', async () => {

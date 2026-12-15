@@ -291,6 +291,9 @@ schema and `deploy-check` refuse it. Nothing but those three reads it, so a chan
 another network**, as for `rpcOperator`; and **a declaration, not proof**: a reviewer reading the manifest is the
 check that each name is who really runs the host.
 
+`demoScopes` (optional, D1069): the scope ids the env's public demo pages use (`["s2"]` on sandbox-dev), each once,
+at most 16. `scope:add-passkey-client` refuses them without `--allow-demo-scope`: the demo keeps Google and email only.
+
 `near` (optional, D740): NEAR as a wallet chain. `near.demoGuestbook` (optional) is the account of the hackathon demo
 contract `contracts/hana-guestbook`, which `deploy-guestbook <env>` deploys (`docs/operations.md` "Hackathon demo
 guestbook (NEAR)"). On testnet it must end in `.testnet` (a named account, never an implicit or `.near` one), and it

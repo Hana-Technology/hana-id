@@ -248,7 +248,73 @@ Register on each client:
 Changes in Google Cloud can take a few minutes to apply. Changing `authOrigin` later breaks every own-client
 partner's redirect registration (not addresses).
 
-### What sandbox-dev runs (2026-12-14; the pieces since M4, 2026-11-06)
+### What sandbox-dev runs (2026-12-15; the pieces since M4, 2026-11-06)
+
+**2026-12-15 (the day's second deploy): `develop` @ `8fcf414a3583`** (`8fcf414a3583965c2a77066a9dfc841763a8c0a8`),
+the merge of PR 405 (`next` @ `a3e64278`, tree `df73906b2507`, into `develop`). Every Worker and site runs it.
+Tagged `sandbox-dev-2026-12-15b` on this commit (`sandbox-dev-2026-12-15` stays on `7f1e2dd387eb`), made and pushed
+by `deploy:env`. The Tech Lead deployed it. The contract is unchanged (v7, below).
+
+- **What it adds** to `7f1e2dd387eb` (below), PRs 403 and 404:
+  - **Under the hood:** the watchdog fetches over the public internet on every env (`global_fetch_strictly_public`)
+    and a failed fetch's alert carries its reason in `details.last_error` (D1067, PR 404; "Identity token: pins and
+    the JWKS check").
+  - The rest is tests (PR 403: the layout e2e specs wait for the window's opening animation).
+- **Databases:** no migrations (the pre-flight read every migration applied on the API's, the email issuer's, the
+  console's and the watchdog's D1 and the ledger). **Secrets:** none new. **Contract:** unchanged.
+- **Before it:** `verify --full` passed on `a3e64278` (12 min 19 s).
+- **Commands:** `corepack pnpm deploy:env sandbox-dev`: every step passed, 3 min 00 s in all. The rollback point it
+  read first: every piece on `7f1e2dd387eb`. Its checks after the deploy (`deploy-check`, `--only watchdog` and
+  `--only near-reviewed`) passed: every piece runs `8fcf414a3583`.
+- **Alerts #53 to #55** (open since 2026-12-14 22:50 UTC, the first deploy below): **to be confirmed** whether they
+  closed on the watchdog's first good read after this deploy. Closed at: _to be recorded (time UTC, or "still open"
+  with the alert's `details.last_error`)_.
+- **The rollback point:** every Worker and site on `7f1e2dd387eb` (below); only the watchdog's code differs.
+- No wallet address changed. `envs/sandbox-dev.json` unchanged.
+
+**2026-12-15 (the day's first deploy): `develop` @ `7f1e2dd387eb`** (`7f1e2dd387ebda6955c5550380d9fe7968321a7d`),
+the merge of PR 402 (`next` @ `31a4611a`, tree `35581d303bb9`, into `develop`). Every Worker and site ran it, until
+the deploy tagged `sandbox-dev-2026-12-15b`. Tagged `sandbox-dev-2026-12-15` on this commit (its message as
+`deploy:env` drafts it: "30 pull requests merged since sandbox-dev-2026-12-14"). The Tech Lead deployed it.
+
+- **What it adds** to `50746418a35e` (tag `sandbox-dev-2026-12-14`), PRs 374 to 401:
+  - **Users notice:** an approval window announces a replaced request to screen readers (PR 384); an ended request
+    closes its window, and "Approved" shows only on the vault's word (PR 385, D1053 to D1055); "Allowed" shows only
+    after the consent is saved (PR 395, D1064); the mainnet demo's fixed price table re-reviewed, the same prices,
+    valid until 2027-01-28 (PR 399, D1066); the hosted demo and stamps sites build the SDK at 0.8.0 (PR 378, D1050):
+    with passkeys off it behaves as 0.7.0 and the passkey button stays hidden.
+  - **Built, switched off:** "Reject" first on red windows (PR 374, D1049), the automatic-approvals window's "More
+    details" (PR 388, D1058) and the line for queued requests (PR 386, D1056): no manifest has `approvalWindow`.
+    Sign-in first, email permission second (PR 387, D1057): off by the code constant
+    `SIGNIN_FIRST_FOR_RETURNING = false`.
+  - **In the code, inert while passkeys are off** (no manifest `passkey` block): passkey linking pieces 1 to 5 (PRs
+    389, 391, 393, 394 and 397; D1059, D1061 to D1063, D1065) and the removal burst alarm's phase 1 (PR 390, D1060:
+    it counts relayed removals, and nothing can be relayed).
+  - **Operations:** `pnpm deploy:all` (PR 381, D1051; not used for this deploy, below), and `deploy:env` makes and
+    pushes the deploy tag. The watchdog pages the v7 removal wait and the passkey addresses (PR 382), which closes
+    the 2026-12-14 gap (below).
+  - The rest is tests and docs (PRs 375, 377, 379, 380, 383, 392, 396, 398, 400 and 401).
+- **Databases:** the API's D1 migration 0049 (`0049_removal_burst_alarm.sql`, D1060), applied before the API, with
+  `ledger-check`'s snapshot before and a comparison after that read `identical`. No console, ledger, issuer or
+  watchdog migration. **Settings:** the API's plain var `REMOVAL_ALARM`, written by `gen` (testnet's levels).
+  **Secrets:** none new. **Relayer and session pool:** unchanged.
+- **Contract:** no code change and no owner call; still v7. PRs 393 and 397 add contract tests, so
+  `contracts/hana-signer` differs from the last deploy tag and `deploy:all`'s contract check would refuse: deployed
+  step by step.
+- **SDK:** no release: no `sdk-v0.8.0` tag and no tarballs (D1024). Partners stay on 0.7.0.
+- **Before it:** `verify --full` passed on `31a4611a` (all 20 steps, three browsers, 20 min 49 s).
+- **Commands:** the Tech Lead ran `corepack pnpm deploy:prepare sandbox-dev`, `corepack pnpm deploy:migrate
+  sandbox-dev` (0049 and the ledger comparison) and `corepack pnpm deploy:env sandbox-dev`.
+- **The watchdog after it:** alert #56 (`governance_change`: `retire_delay_ms`, critical), PR 382's first run seeing
+  the removal wait changed from 7 days to 10 minutes (proposal #22, 2026-12-14): raised and resolved as expected.
+  Alerts #53 to #55 (`identity_jwks_unreadable:jwks:sustained`, `identity_jwks_unreadable:discovery:sustained` and
+  `email_jwks_mismatch:fetch`: the identity JWKS, the identity discovery document and the email JWKS unfetchable)
+  were open before this deploy, since 2026-12-14 22:50 UTC (the fetches failing from about 22:35 UTC), most likely
+  Cloudflare's error 1042 for a same-account `workers.dev` fetch (D1067); the fix went out in the second deploy
+  (above).
+- **The rollback point:** every Worker and site on `50746418a35e` (tag `sandbox-dev-2026-12-14`). Migration 0049 can
+  stay (it only adds a kind to `security_events`). Never below the PR 292 build.
+- No wallet address changed. `envs/sandbox-dev.json` unchanged.
 
 **Since 2026-12-14: the contract is layout v7** (code hash `HFWuVq9Jb27GXgW22ZAFgtTHRNeWjkyreBv3VcsxapE`, 724,329
 bytes, `state_version` 7; it was v5, `7VG1jN2v…`, 626,599 bytes). The Tech Lead upgraded it v5 → v7 in one governed
@@ -273,7 +339,7 @@ passed on `next` @ `95572a8d` (tree `4122c6903301`). Each step and transaction i
   acknowledged by the Tech Lead in the portal. Its deliveries: email ok; the pager (ntfy.sh) HTTP 429, then "network
   error or timeout" (the known shared-IP rate limit); Slack not configured. **No alert was raised for the removal
   wait change** (proposal #22): the watchdog does not watch `retire_delay_ms` or `pending_retire_delay` (not in
-  `CRITICAL_CONFIG`, `apps/watchdog/src/diff.ts`), a gap.
+  `CRITICAL_CONFIG`, `apps/watchdog/src/diff.ts`), a gap, closed by PR 382 (live since 2026-12-15: alert #56, above).
 - **The rollback point:** none for the contract (no way back to v5 by upgrade; a fault is fixed by a newer build).
   From now on the API is never rolled back below the PR 292 build.
 
@@ -1067,8 +1133,11 @@ tag (said loudly). A commit already tagged, here or on origin, gets no new tag. 
 fails it says so loudly, with the command to run by hand, and the deploy still passes. A run that left out the `check`
 step (`--only api`, say) makes no tag.
 
-**Still not seen on a real run**: both commands are tested with stand-ins for wrangler, `usage-migrate` and
-`ledger-check` (`scripts/test/deploy-prepare.test.ts`); the first real run is the next sandbox-dev deploy.
+**Real runs**: on sandbox-dev, 2026-12-10 (three migrations) and 2026-12-15 (migration 0049, the comparison
+`identical`), each by the Tech Lead ("What sandbox-dev runs"). Both commands are also tested with stand-ins for
+wrangler, `usage-migrate` and `ledger-check` (`scripts/test/deploy-prepare.test.ts`). `deploy:env`'s tag, made and
+pushed, was seen on a real run on 2026-12-15 (`sandbox-dev-2026-12-15b`, pushed to origin). `deploy:all` itself has not run on a
+real env yet.
 
 **The fallback: the same steps by hand** (as on 2026-12-09; use them when a command refuses something you have checked,
 or to run one step alone), from the repository root, wrangler logged in to the env's account:
@@ -3198,7 +3267,8 @@ generate.mjs` (the lane's `artifacts.test.ts` fails on a stale `artifacts.json`)
 Simpler approvals piece 3 (`architecture.md` "\"Reject\" first on red windows"): on a window with a red line,
 "Reject" is the main button and the other reads "Approve anyway". The switch is the manifest's
 `approvalWindow.rejectMainOnRed`, which no manifest has: nothing to deploy for it until an env switches it on. Who
-turns it on: the Tech Lead, after piece 6 (until then it stays off everywhere, sandbox-dev included).
+turns it on: the Tech Lead, after piece 6 (until then it stays off everywhere, sandbox-dev included). Its code is on
+sandbox-dev since 2026-12-15 (PR 374, tag `sandbox-dev-2026-12-15`), switched off.
 
 ### Switching it on for a testnet env (not done yet; after piece 6, decided by the Tech Lead)
 
@@ -3221,7 +3291,7 @@ field or a staff switch (D1057 answer 2): `SIGNIN_FIRST_FOR_RETURNING` in `packa
 `false` as it ships. With it off the auth pages neither read nor write the browser marker and every sign-in is
 today's token_first, in every env. It changes the auth pages only: no Worker var, CSP, API, vault, contract or SDK
 change, no migration, no deploy order (a tab with an older `vault.js` reads the swapped order as it reads
-second_request's).
+second_request's). Its code is on sandbox-dev since 2026-12-15 (PR 387, tag `sandbox-dev-2026-12-15`), switched off.
 
 ### Before switching it on (the go-live steps, D1057 answer 4; not done yet)
 
@@ -3267,7 +3337,8 @@ Simpler approvals piece 5 (`architecture.md` "The shorter automatic-approvals wi
 approvals?" window shows a short main view and its technical rows under "More details". The switch is the manifest's
 `approvalWindow.simplerConsent`, which no manifest has: nothing to deploy for it until an env switches it on. It is
 independent of `rejectMainOnRed` (either, both or neither). Who turns it on: the Tech Lead, for sandbox-dev at a deploy
-after seeing the builder's screenshots (it doesn't wait for piece 6).
+after seeing the builder's screenshots (it doesn't wait for piece 6). Its code is on sandbox-dev since 2026-12-15
+(PR 388, tag `sandbox-dev-2026-12-15`), switched off.
 
 ### Switching it on for a testnet env (not done yet; decided by the Tech Lead)
 
@@ -3292,7 +3363,7 @@ Simpler approvals piece 7 (`architecture.md` "The line for queued requests"): a 
 screen between two requests says "Loading the request…". The switch is the manifest's `approvalWindow.queueLine`,
 which no manifest has: nothing to deploy for it until an env switches it on. Who turns it on: the Tech Lead, for
 sandbox-dev at the first deploy after seeing the built screenshots. It doesn't need piece 6, and it is independent of
-`rejectMainOnRed`.
+`rejectMainOnRed`. Its code is on sandbox-dev since 2026-12-15 (PR 386, tag `sandbox-dev-2026-12-15`), switched off.
 
 ### Switching it on for a testnet env (not done yet; decided by the Tech Lead)
 
@@ -3946,7 +4017,7 @@ value, and the wallet's balance (a warning above $10, never a block). Anything H
 `mainnet_demo_unknown_call` / `mainnet_demo_unpriced`; over the cap `mainnet_demo_over_cap`; a Sodax deposit bound for anyone but the user `mainnet_demo_wrong_destination`). It exists only in a
 dev env (`local*`, `sandbox*`) on testnet: the CLI, the admin console, the API and the vault's own build all refuse it
 anywhere else. Requests are valued with CoinGecko's live prices when the API can get them, see below; the fixed price
-table (`packages/core/src/mainnet-demo.ts` `MAINNET_DEMO`) stands in per asset and expires on **2027-01-28** (re-reviewed 2026-12-14, D1066): after
+table (`packages/core/src/mainnet-demo.ts` `MAINNET_DEMO`) stands in per asset and expires on **2027-01-28** (re-reviewed 2026-12-14, D1066; on sandbox-dev's pages since 2026-12-15): after
 that a request that depends on a fixed price is refused (`mainnet_demo_prices_stale`) until someone reviews the prices
 and redeploys the pages. Live prices don't depend on that date.
 
@@ -8684,7 +8755,8 @@ them as `IDENTITY_PINS` and `identityToken.iss` as `IDENTITY_ISS`; an env withou
   ASCII, at most 120 characters). Never a body or a header value. The check's note (`/status` `last_run.checks`) says
   the same code, and each failed fetch logs one `identity_fetch` or `email_jwks_fetch` line with `code` only. A
   watchdog deployed before D1067 has neither: regenerate and redeploy it (`watchdog gen <env>`, then `run deploy`); the
-  open alerts resolve on the next good read.
+  open alerts resolve on the next good read. sandbox-dev's runs it since 2026-12-15 (tag `sandbox-dev-2026-12-15b`;
+  whether alerts #53 to #55 closed is to be confirmed, "What sandbox-dev runs").
 - **What that catches, and what it doesn't** (D210): an attacker who publishes the same JWKS to everyone. Someone who
   controls Hana's Cloudflare account can recognise the watchdog's fetches (they come from Cloudflare's network) and
   serve them a clean JWKS while partners get another, or publish a key for less than a run. The **outside probe**
@@ -10824,10 +10896,13 @@ env's record is in "What sandbox-dev runs"):
    `state_version`, critical, 05:25 UTC), acknowledged by the Tech Lead in the portal (email delivered; the pager,
    ntfy.sh, failed with HTTP 429 then "network error or timeout", the known shared-IP rate limit; Slack not
    configured). It raised **no alert for proposal #22**: it does not watch `retire_delay_ms` or
-   `pending_retire_delay` (`CRITICAL_CONFIG` in `apps/watchdog/src/diff.ts`), a gap.
+   `pending_retire_delay` (`CRITICAL_CONFIG` in `apps/watchdog/src/diff.ts`), a gap. Closed by PR 382
+   (`fix/watchdog-v7-fields`), deployed 2026-12-15: its first run raised alert #56 (`governance_change`:
+   `retire_delay_ms`), as expected ("What sandbox-dev runs").
 
 Passkeys stay off: no manifest `passkey` block (so the steps at the end of the v6 section are still to do), and the
-SDK is still 0.7.0 (0.8.0 is prepared in PR 378, not released).
+SDK release is still 0.7.0 (0.8.0 merged with PR 378 and built into the hosted demo and stamps sites since
+2026-12-15, not tagged or released, D1024).
 
 **There is no way back to the v5 or the v6 code**: neither's `migrate` can read a v7 state. A fault found after the
 upgrade is fixed by a newer build. To stop removals and every link change without an upgrade: `pause` (a removal
@@ -10841,7 +10916,8 @@ and pages, which are not built.
 ## Removing a passkey: the API's part
 
 D1021; `api.md` "Removing a passkey", `security.md` "Removing a passkey at the API and the email issuer". **Built,
-not deployed, and unreachable after a deploy:** the routes need `PASSKEYS` on (only a manifest's `passkey` block sets it; none has one) and a
+on sandbox-dev since the deploy tagged `sandbox-dev-2026-12-14` (the issuer's 0006 and the ledger's 0013 applied:
+`deploy:env`'s pre-flight read every migration applied on 2026-12-15), and unreachable:** the routes need `PASSKEYS` on (only a manifest's `passkey` block sets it; none has one) and a
 contract of layout v7 (sandbox-dev's since 2026-12-14). Testnet only.
 
 **What a deploy of this build changes on an env below v7** (sandbox-dev until 2026-12-14; its key swap, item 1, was
@@ -10915,7 +10991,8 @@ exists. `removal_notices` holds identity keys only (public on chain) and is left
 the removal requests and cancels it relayed (a cancel by another sign-in than the one that asked is a disputed one)
 and writes one `passkey_removal_burst` security event per counter, level and window when a count reaches a level.
 The admin feed emails it to the security alias (testnet: email only, no page). It refuses nothing and never pauses:
-a pause also stops every cancel, so a pause stays the council's call (the playbook). Inert while passkeys are off.
+a pause also stops every cancel, so a pause stays the council's call (the playbook). Inert while passkeys are off. On
+sandbox-dev since 2026-12-15 (PR 390, migration 0049 applied, tag `sandbox-dev-2026-12-15`).
 
 - **Levels** come from the manifest's `removalAlarm` (`envs/README.md`; sandbox-dev sets testnet's: requests warn at
   10 an hour or 30 a day, alarm at 30 an hour or 100 a day; disputed cancels 3 and 10 a day), written by the API's `gen` as the
@@ -10941,8 +11018,8 @@ a pause also stops every cancel, so a pause stays the council's call (the playbo
 
 ## No automatic link into a passkey wallet (D1061)
 
-`architecture.md` "A backup opens the passkey wallet", `security.md` (the same section). **Built, not deployed, and
-inert after a deploy:** every rule keys on an account whose root is a passkey, and no env has one while no manifest
+`architecture.md` "A backup opens the passkey wallet", `security.md` (the same section). **Built, on sandbox-dev
+since 2026-12-15 (tag `sandbox-dev-2026-12-15`, PR 393), and inert:** every rule keys on an account whose root is a passkey, and no env has one while no manifest
 has the `passkey` block. Three Workers carry a part: the email issuer (no token, challenge or ticket for such a
 join; `verify`'s new optional `root: 'passkey'`), the API (`/v1/login` refuses such a link, `409 link_refused`,
 `passkey_root`) and the vault and auth pages (`judgeLink` as before; the email step's sentence for `root:

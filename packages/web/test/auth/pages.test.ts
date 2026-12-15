@@ -43,8 +43,9 @@ import type { HanaEnv } from '../../src/hana-env.ts';
 const sandboxEnv = hanaEnv(loadEnv('sandbox-dev')) as HanaEnv;
 // Without the files origin: the policies below are the base ones; the batch C11 tests add a files origin themselves
 // (sandbox-dev's manifest has one since M4, checked against its build at the end). Without the passkey domain too:
-// sandbox-dev has one since D1068, and the passkey test below adds its own (and checks sandbox-dev's).
-const { filesOrigin: _sandboxFiles, passkey: _sandboxPasskey, ...sandbox } = sandboxEnv;
+// sandbox-dev has one since D1068, and the passkey test below adds its own (and checks sandbox-dev's). Without the EVM
+// preview's providers too (on in sandbox-dev's manifest since D1076, checked against its build at the end).
+const { filesOrigin: _sandboxFiles, passkey: _sandboxPasskey, evmPreview: _sandboxPreview, ...sandbox } = sandboxEnv;
 const BASE = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'";
 
 /** The pages that show no app, so load no image from the files origin: the callbacks, and D866's support pages. */
@@ -400,6 +401,16 @@ describe('per-env build', () => {
       const html = readFileSync(join(built.dir, page.file), 'utf8');
       expect(html.includes(`img-src 'self' data: ${sandboxEnv.filesOrigin};`), page.name).toBe(!NO_LOGO.includes(page.name));
     }
+  });
+
+  it('D1076: sandbox-dev’s build has the EVM preview on: /approve’s meta connect-src names its four providers, and no other page does', () => {
+    const providers = ['https://base-sepolia-rpc.publicnode.com', 'https://ethereum-sepolia-rpc.publicnode.com', 'https://sepolia.base.org', 'https://sepolia.drpc.org'];
+    expect(Object.keys(sandboxEnv.evmPreview ?? {}).sort()).toEqual(['11155111', '84532']);
+    for (const page of AUTH_PAGES) {
+      const html = readFileSync(join(built.dir, page.file), 'utf8');
+      for (const o of providers) expect(html.includes(o), `${page.name} ${o}`).toBe(page.name === 'approve');
+    }
+    expect(authPageMetaCsp(sandboxEnv, 'approve')).toContain(`connect-src https://mainnet.base.org https://horizon.stellar.org ${providers.join(' ')}`);
   });
 
   it('loads no third-party script: bundles import only their own chunks', () => {

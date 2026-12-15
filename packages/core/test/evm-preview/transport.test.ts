@@ -57,6 +57,10 @@ describe('the module in the package', () => {
   it('is a workspace subpath, not published, not in the root entry, and left out of the published build', () => {
     expect(pkg.exports['./evm-preview']).toBe('./src/evm-preview/index.ts');
     expect(pkg.publishConfig.exports).not.toHaveProperty('./evm-preview');
+    // D1076: the pinned Permit2 table alone, a subpath of its own (it imports nothing), equally unpublished.
+    expect(pkg.exports['./evm-preview/permit2-pins']).toBe('./src/evm-preview/permit2-pins.ts');
+    expect(pkg.publishConfig.exports).not.toHaveProperty('./evm-preview/permit2-pins');
+    expect(readFileSync(join(root, 'src', 'evm-preview', 'permit2-pins.ts'), 'utf8')).not.toMatch(/\bimport\b|\brequire\s*\(/u);
     expect(readFileSync(join(root, 'src', 'index.ts'), 'utf8')).not.toMatch(/evm-preview/u);
     expect(readFileSync(join(root, 'tsconfig.build.json'), 'utf8')).toMatch(/"exclude": \[[^\]]*"src\/evm-preview"/u);
   });
@@ -90,7 +94,9 @@ describe('the module in the package', () => {
   });
 
   // D976 phase 2: the approval window (packages/web src/auth/preview/, and the page build's env check in
-  // scripts/gen-envs.ts) is its one caller, with that package's tests and the e2e suite's preview spec.
+  // scripts/gen-envs.ts) is its one caller, with that package's tests and the e2e suite's preview spec. D1076: the
+  // auth Worker's config generator and deploy:env's pre-flight read the pinned Permit2 table only (PINS_ONLY).
+  const PINS_ONLY: readonly string[] = ['apps/api/scripts/gen-wrangler.ts', 'apps/api/scripts/test/gen-wrangler.test.ts', 'apps/api/scripts/test/pages-wrangler.test.ts', 'scripts/lib/deploy-env.ts'];
   it('nothing else in the repository imports it but its tests, the probe script and the approval window', () => {
     const repo = join(root, '..', '..');
     const users: string[] = [];
@@ -117,7 +123,19 @@ describe('the module in the package', () => {
       p.startsWith('packages/web/test/auth/') ||
       p === 'packages/web/test/gen-envs.test.ts' ||
       p === 'apps/e2e/test/stack.test.ts' ||
-      p === 'apps/e2e/tests/approval-preview.spec.ts';
+      p === 'apps/e2e/tests/approval-preview.spec.ts' ||
+      PINS_ONLY.includes(p);
     expect(users.filter((p) => !allowed(p))).toEqual([]);
+    // D1076: the checks that refuse to build or deploy the switch without a Permit2 pin take the pinned table and
+    // nothing else of the engine.
+    for (const p of PINS_ONLY) {
+      const text = readFileSync(join(repo, p), 'utf8');
+      const specifiers = [...text.matchAll(new RegExp(PREVIEW_IMPORT.source, 'gu'))].map((m) => /(['"`])([^'"`]*)\1/u.exec(m[0])![2]);
+      expect(specifiers.length, p).toBeGreaterThan(0);
+      for (const sp of specifiers) expect(sp, p).toBe('@hana-id/core/evm-preview/permit2-pins');
+      const named = [...text.matchAll(/\{([^}]*)\}\s*(?:from\s*|=\s*await\s+import\s*\(\s*)['"`]@hana-id\/core\/evm-preview\/permit2-pins['"`]/gu)].map((m) => m[1]!.trim());
+      expect(named.length, p).toBe(specifiers.length);
+      for (const n of named) expect(n, p).toBe('PERMIT2_CODE_HASHES');
+    }
   });
 });

@@ -377,3 +377,11 @@
   chain), and Ethereum mainnet's only there too: one Permit2. The read code is committed as a test fixture. This
   settles item 2 of the switch-on list, not item 1: the provider probe is still a person's to run. The preview stays
   off in every env. Address impact: none.
+- 2026-12-15, **the provider probe passed on both chains** (item 1 of the switch-on list; run by the Tech Lead on
+  `next` at 2d2cf706, against sandbox-dev's auth origin, operations.md "EVM transaction preview"): Base Sepolia
+  through `sepolia.base.org` and `base-sepolia-rpc.publicnode.com`, Ethereum Sepolia through
+  `ethereum-sepolia-rpc.publicnode.com` and `sepolia.drpc.org`; for each, CORS ok for the auth origin on both
+  endpoints, Permit2 the pinned code, the no-fee and base-fee runs ok for each endpoint alone and both together, and
+  `result: both endpoints support the preview on this chain`. No check was left "not tried". Its recordings are
+  committed as `packages/core/test/evm-preview/recordings-real.json` (both chains, item 3), so the parser's tests now
+  run over real answers. The switch itself is D1076's (PR 423). Address impact: none.

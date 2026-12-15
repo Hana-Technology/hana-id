@@ -141,6 +141,14 @@
     "adminHyperdrive": "hana-id-usage-admin-sandbox-dev",
     "neonPlan": { "computeHoursPerMonth": 100, "computeUnits": 0.25 }
   },
+  "evm": {
+    "preview": {
+      "chains": {
+        "84532": { "rpc": "https://sepolia.base.org", "rpcFallback": "https://base-sepolia-rpc.publicnode.com" },
+        "11155111": { "rpc": "https://ethereum-sepolia-rpc.publicnode.com", "rpcFallback": "https://sepolia.drpc.org" }
+      }
+    }
+  },
   "email": { "from": "Journear Passport <team@hanawallet.io>", "securityAlias": "hello@ting.rocks" },
   "ownerGrantDelayMs": 60000,
   "longSessions": { "enabled": true },

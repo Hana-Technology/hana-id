@@ -33,7 +33,8 @@ import { constants as osConstants, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { LOGIN_RELAY_PATH, RELAY_ID_HEADER, REVIEWED_NEAR_DEPLOYS } from '@hana-id/core';
-import { type Manifest, isDevEnv, parseManifest, repoRoot } from '@hana-id/env';
+import { PERMIT2_CODE_HASHES } from '@hana-id/core/evm-preview/permit2-pins';
+import { type Manifest, evmPreviewDevEnvProblem, evmPreviewPinProblems, isDevEnv, parseManifest, repoRoot } from '@hana-id/env';
 import { WRANGLER_ENV_REFUSED } from '@hana-id/env/local-build';
 import { type Stamp, checkoutState, gitIn, readStamp, stampProblem } from '../verify-stamp.mjs';
 import { CliError, parseCli } from './cli.ts';
@@ -474,6 +475,8 @@ export function preflight(o: {
   stampsSelected: boolean;
   /** The command named in the testnet refusal (deploy:prepare and deploy:migrate share these checks, D989). */
   command?: string;
+  /** Tests only: the pinned Permit2 code hashes an `evm.preview` block is checked against (default core's PERMIT2_CODE_HASHES). */
+  permit2Pins?: Readonly<Record<number, string>>;
 }): Preflight {
   const out: Preflight = { refusals: [], warnings: [], manifest: null, head: null, tree: null, why: null, stamp: null, notes: [] };
   const { env } = o;
@@ -501,6 +504,16 @@ export function preflight(o: {
       out.refusals.push(`envs/${env}.json is not testnet`);
       out.manifest = null;
     }
+  }
+
+  // The EVM preview's switch (D1076, on for sandbox-dev): only in a local*/sandbox* env, and only on chains whose
+  // Permit2 code hash is pinned. The auth Worker's config (`gen api`, pages-wrangler) and the pages' build (packages/web
+  // gen-envs, inside the pages step, after the API is deployed) refuse the same at their steps: refused here, nothing
+  // runs. deploy:prepare, deploy:migrate and deploy:all share this pre-flight.
+  if (out.manifest) {
+    // evmPreviewPinProblems repeats the dev-env refusal (defence in depth): each message once.
+    const devEnv = evmPreviewDevEnvProblem(out.manifest);
+    out.refusals.push(...new Set([...(devEnv ? [devEnv] : []), ...evmPreviewPinProblems(out.manifest, o.permit2Pins ?? PERMIT2_CODE_HASHES)]));
   }
 
   for (const k of WRANGLER_ENV_REFUSED) if (o.processEnv[k] !== undefined) out.refusals.push(`${k} is set: it changes what wrangler deploys from a config; unset it`);
@@ -592,6 +605,8 @@ export interface RunOptions {
 export interface DeployEnvDeps {
   /** envs/<env>.json's text, or null when there is none. */
   readManifestText?: (env: string) => string | null;
+  /** Tests only: the pinned Permit2 code hashes the pre-flight checks an `evm.preview` block against (default core's). */
+  permit2Pins?: Readonly<Record<number, string>>;
   git?: GitRun;
   /** The recorded `verify --full` pass of a tree. */
   readStamp?: (tree: string) => Stamp | null;
@@ -784,6 +799,7 @@ export async function deployEnv(argv: readonly string[], deps: DeployEnvDeps = {
     now: now(),
     skipVerifyReason: skipVerify?.trim(),
     stampsSelected,
+    ...(deps.permit2Pins ? { permit2Pins: deps.permit2Pins } : {}),
   });
 
   if (deps.expect && (pre.head !== deps.expect.head || pre.tree !== deps.expect.tree)) {

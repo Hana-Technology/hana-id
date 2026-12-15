@@ -2894,7 +2894,8 @@ challenges, the answer's form, what a refusal means), `passkey-store.ts` (the sa
 W26 and the reused lines; W1's words and the two buttons from the start, D1083). **No user reaches it** before sandbox-dev's switch-on (the only manifest with the `passkey` block, D1068; `operations.md` "Switching passkeys on (sandbox-dev)"; it also needs SDK 0.8.0, prepared on `release/sdk-0.8.0`, D1050).
 
 - **The chooser** gains two passkey buttons from the start (D1083), last: **Sign in with a passkey** (W1, the key
-  icon) and **Create a passkey** (W6, the plus icon), with "This makes a new, empty wallet." (W7) under them, only
+  icon) and **Create a passkey** (W6, the plus icon), with "This makes a new, empty wallet." (W7) under them (Create's
+  `aria-describedby`, so a screen reader reaching it says W7 too), only
   behind two locks: the vault's auth-params offer `passkey` (6-1's gate) and this build's `HanaEnv.passkey.rpId` is
   the auth origin's host. Not in export mode or a link task. A browser without WebAuthn gets neither button, no W7,
   and one muted line, "Passkeys don't work in this browser." (W23). Otherwise `/login` is unchanged: the follow-up

@@ -176,6 +176,8 @@ describe('the chooser’s passkey buttons: two locks', () => {
     const note = document.getElementById('create-passkey-note');
     expect(note?.textContent).toBe('This makes a new, empty wallet.');
     expect(note?.previousElementSibling?.classList.contains('providers')).toBe(true);
+    // A screen reader that reaches Create hears W7 too.
+    expect(document.getElementById('create-passkey')?.getAttribute('aria-describedby')).toBe('create-passkey-note');
     expect(pageText()).not.toContain(PASSKEY_TEXT.noWebAuthn);
     // Nothing fetched, nothing asked of the device, until the click.
     expect(s.relay.api.writeRelay).not.toHaveBeenCalled();
@@ -249,6 +251,7 @@ describe('a passkey asked for by name (`login({method: passkey})`, piece 6-3)', 
     expect(document.getElementById('continue-google')).toBeNull();
     expect(Array.from(document.querySelectorAll('button')).map((b) => b.textContent)).toEqual(['Sign in with a passkey', 'Create a passkey', 'Use another way']);
     expect(document.getElementById('create-passkey-note')?.textContent).toBe('This makes a new, empty wallet.');
+    expect(document.getElementById('create-passkey')?.getAttribute('aria-describedby')).toBe('create-passkey-note');
     expect(s.device.calls).toEqual([]);
     expect(s.relay.api.writeRelay).not.toHaveBeenCalled();
     s.device.passkeys.push(await soft());

@@ -681,11 +681,12 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
       /**
        * D1083: the two passkey buttons, from the start: "Sign in with a passkey" (W1, the key icon) and "Create a
        * passkey" (W6, the plus icon), and W7 to go under them, so the new-wallet warning costs no click. `primary`: the
-       * sign-in button is the screen's primary (the page asked for a passkey by name).
+       * sign-in button is the screen's primary (the page asked for a passkey by name). Create names W7 as its
+       * description (`aria-describedby`), so a screen reader that reaches the button says the warning too.
        */
       const passkeyButtons = (primary: boolean): { signIn: HTMLButtonElement; create: HTMLButtonElement; note: HTMLElement } => ({
         signIn: d.h('button', { class: primary ? 'jp-provider primary' : 'jp-provider', attrs: { type: 'button', id: 'continue-passkey' } }, icon(d, 'key'), PASSKEY_TEXT.button, icon(d, 'chev-r', 'chev')) as HTMLButtonElement,
-        create: d.h('button', { class: 'jp-provider', attrs: { type: 'button', id: 'create-passkey' } }, icon(d, 'plus'), PASSKEY_TEXT.create, icon(d, 'chev-r', 'chev')) as HTMLButtonElement,
+        create: d.h('button', { class: 'jp-provider', attrs: { type: 'button', id: 'create-passkey', 'aria-describedby': 'create-passkey-note' } }, icon(d, 'plus'), PASSKEY_TEXT.create, icon(d, 'chev-r', 'chev')) as HTMLButtonElement,
         note: d.h('p', { class: 'muted', attrs: { id: 'create-passkey-note' } }, PASSKEY_TEXT.createNote),
       });
       const showChooser = (): void => {

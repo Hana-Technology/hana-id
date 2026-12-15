@@ -1761,7 +1761,12 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    older than 10 s (`freshMainnetDemo`; a failed read refuses), then `approvalSubject` runs
    `assessMainnetDemo(subject, serverNow)` (`packages/core/src/mainnet-demo.ts`): the request must decode into
    shapes Hana can value with its reviewed price table (in date), and the sum, fee included, be at most $9.99.
-   Otherwise `4100` with the reason, before any popup, and the launcher flashes it.
+   Otherwise `4100` with the reason, before any popup, and the launcher flashes it. A Sodax deposit (Base or
+   Stellar) is read by the shared Sodax reader (`packages/core/src/sodax-deposit.ts`: `readSodaxEvmDeposit`,
+   `readSodaxStellarDeposit`, `readSodaxDeposit` for a whole request; the pinned Sodax programs in `SODAX`; the hub
+   wallet derived offline). It never throws: a deposit is read completely (`deposit`, `swap`, `bridge`) or not
+   (`unread`, with the reason and the words), and the demo turns `unread` into its refusal. The approval window
+   reads Sodax deposits only through `assessMainnetDemo` for now.
 3. The approval popup decodes the bytes itself, shows the red banner with its own valuation and the cap, and reads the
    wallet's balance from Hana's pinned endpoints (`auth/demo-balance.ts`; `/approve`'s CSP lists them in dev builds).
    Never auto-approved.

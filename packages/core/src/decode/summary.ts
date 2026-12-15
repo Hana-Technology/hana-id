@@ -93,9 +93,9 @@ export type SummaryWarningCode =
   | 'acts_as_you'
   /** A Stellar asset whose code is a listed token's (USDC) but whose issuer isn't the listed one: it may be a copy. */
   | 'token_lookalike'
-  /** Piece 6 (D1078, W8): a reviewed Sodax call whose money goes to someone else (red). */
+  /** A reviewed Sodax call whose money goes to someone else (red). */
   | 'pays_someone_else'
-  /** Piece 6 (D1078, W7): a reviewed Sodax call that pays out on a chain Journear has no reading for (red). */
+  /** A reviewed Sodax call that pays out on a chain Journear has no reading for (red). */
   | 'receiver_unchecked';
 
 export interface SummaryWarning {
@@ -171,11 +171,11 @@ export interface SummaryMovement {
   /** A permission that can be used once (a Permit2 one-time transfer signature), not "now or later". */
   readonly once?: true;
   /**
-   * Piece 6 (a reviewed call, D1078): the network what reaches the user arrives on, when it isn't the request's own
+   * A reviewed call: the network what reaches the user arrives on, when it isn't the request's own
    * ("Stellar" for a swap signed on Base). Its row says "On Stellar", and its "To" row shows the user's account whole.
    */
   readonly network?: string;
-  /** Piece 6: Journear's own name for the program `counterparty` is, from its verified list (never the request's). */
+  /** A reviewed call: Journear's own name for the program `counterparty` is, from its verified list (never the request's). */
   readonly counterpartyName?: string;
 }
 
@@ -226,7 +226,7 @@ export interface ApprovalSummary {
   /** What the request moves or allows, exactly; absent when Journear can't read it in full. */
   readonly movements?: readonly SummaryMovement[];
   /**
-   * Piece 6 (D1078): the request is exactly one of Journear's reviewed program calls, signed by both reviewers (a
+   * The request is exactly one of Journear's reviewed program calls, signed by both reviewers (a
    * Sodax swap or bridge read completely): what the window's details add about it. Absent otherwise.
    */
   readonly reviewedCall?: { readonly id: ReviewedProgramCall['id']; readonly hubWallet: string; readonly intentId?: bigint; readonly deadline?: bigint };
@@ -245,7 +245,7 @@ export interface SummaryContext {
    */
   readonly nowMs?: number;
   /**
-   * Piece 6 (D1078; only with the build's switch on, `HanaEnv.reviewedPrograms`): read a request against Journear's
+   * Only with the build's switch on (`HanaEnv.reviewedPrograms`): read a request against Journear's
    * reviewed program calls (reviewed-programs.ts), with the user's own addresses as the vault sent them (piece B's
    * `ownAddresses`, null when it sent none). Needs `nowMs`. Absent: exactly as before. An entry that isn't signed by
    * both reviewers, or that waits on an open question, is absent (reviewed-programs.ts).
@@ -2546,9 +2546,9 @@ function summarize(decoded: DecodedApproval, ctx: SummaryContext): ApprovalSumma
 
 // ---- piece 6: reviewed program calls (D1078) ----
 
-/** W7 (D1078): a reviewed Sodax call that pays out on a chain Journear has no reading for. */
+/** W7: a reviewed Sodax call that pays out on a chain Journear has no reading for. */
 export const RECEIVER_UNCHECKED_TEXT = 'Journear can’t check who gets paid.';
-/** W8 (D1078): a reviewed Sodax call whose money goes to someone else; then the receiver, whole, when it is known. */
+/** W8: a reviewed Sodax call whose money goes to someone else; then the receiver, whole, when it is known. */
 export const PAYS_SOMEONE_ELSE_TEXT = 'This pays someone else, not you.';
 
 /**

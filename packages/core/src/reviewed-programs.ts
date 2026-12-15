@@ -26,11 +26,11 @@ import { SODAX, type SodaxBridge, type SodaxDepositFacts, type SodaxSwap, readSo
 import { REVIEWED_SODAX_LISTING, type ReviewedSodaxAsset, SODAX_HUB_ASSETS, type SodaxHubAsset, type SodaxHubAssetChain } from './sodax-hub-assets.ts';
 import type { ContractChain } from './verified-contracts.ts';
 
-/** The two people who review a program call (docs/program-review.md "Who"; D1078). An agent is neither. */
+/** The two people who review a program call (the review procedure's "Who"). An agent is neither. */
 export const PROGRAM_REVIEWERS = Object.freeze(['Ting Tze Chuen', 'Mark Jones'] as const);
 export type ProgramReviewer = (typeof PROGRAM_REVIEWERS)[number];
 
-/** The four-eyes record of one reviewed call (docs/program-review.md step 3). */
+/** The four-eyes record of one reviewed call (the review procedure's step 3). */
 export interface ProgramReview {
   /** Gathered the evidence and wrote the note. */
   readonly reviewer: ProgramReviewer;
@@ -38,7 +38,7 @@ export interface ProgramReview {
   readonly second: ProgramReviewer;
   /** ISO date of the reads. */
   readonly date: string;
-  /** The note, `docs/program-reviews/<partner>/<date>-<entry>.md`, from the repository's root. */
+  /** The review note's path in Journear's repository (under its program-reviews folder, per partner and date). */
   readonly note: string;
   /** sha256 of the note's bytes, lowercase hex (test/reviewed-programs.test.ts checks it against the file). */
   readonly noteSha256: string;
@@ -46,7 +46,7 @@ export interface ProgramReview {
   readonly decision: string;
 }
 
-/** An open question an entry waits on (D1078): S1, what happens to a swap that expires unfilled. */
+/** An open question an entry waits on: S1, what happens to a swap that expires unfilled. */
 export type ReviewedCallWait = 'S1';
 
 export interface ReviewedProgramCall {
@@ -62,7 +62,7 @@ export interface ReviewedProgramCall {
   readonly reading: 'swap' | 'bridge';
   /** The chain what comes out arrives on: the entry covers only that direction. */
   readonly deliversOn: SodaxHubAssetChain;
-  /** Journear's own words for the window's title, approved by the Tech Lead (D1078, W1 and W2). */
+  /** Journear's own words for the window's title, approved by the Tech Lead (W1 and W2). */
   readonly title: string;
   /** Where the address, role and call shape come from (https; packages at an exact version). */
   readonly sources: readonly string[];
@@ -154,7 +154,7 @@ const DECISION = /^D\d+$/u;
 
 /**
  * Whether `review` is a whole four-eyes record: two different people of PROGRAM_REVIEWERS, a date, a note under
- * docs/program-reviews/ with its sha256, and a decision. Anything less (null included) is no review.
+ * Journear's program-reviews folder with its sha256, and a decision. Anything less (null included) is no review.
  */
 export function isSignedReview(review: ProgramReview | null | undefined): review is ProgramReview {
   if (review === null || review === undefined || typeof review !== 'object') return false;

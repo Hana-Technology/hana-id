@@ -10,12 +10,16 @@
   that failed) is cut off while `created_at` is before floor + 7 days + 2 minutes. This is the safe rule: it can only
   end more shares, never fewer. The cut-off condition sits in the statement that slides or wakes the share, so a raise
   that lands between the read and the counter move still refuses. A cut-off share is answered as any revoked share is
-  (`410 share_revoked`), and it is revoked with its wrapped key blanked (D1008).
+  (`410 share_revoked`), and it is revoked with its wrapped key blanked (D1008). After PR 422's security review: a
+  consent's register and the auto-approve status carry the same condition (a cut-off share starts no auto-approval and
+  its consent reads revoked at once), the open time is never taken past the API's now (a value past now + 2 minutes
+  is NULL, one within that is held to now), and "refresh now" is audited with the staff member's email.
   The five answers, all (a):
   1. **When the chain can't be read.** Under 3 minutes since the last good read, the stored floor alone decides, with
-     no chain call. From 3 to 15 minutes, the request reads `get_config` itself (1.5 s per provider, all in parallel)
-     and lets the unlock through on the stored floor if that read fails. After 15 minutes (or with no row) and no good
-     read, unlock, wake and touch answer `503 sessions_floor_unavailable` ("try again"). Nothing is revoked and nobody
+     no chain call. From 3 to 15 minutes, the stored floor still decides at once and a refresh runs behind the answer
+     (after PR 422's review: the design had the request read the chain itself, which could add seconds to an unlock).
+     After 15 minutes (or with no row) the request reads `get_config` itself (1.5 s in all, every provider side by
+     side), and with no good read unlock, wake and touch answer `503 sessions_floor_unavailable` ("try again"). Nothing is revoked and nobody
      is signed out: the vault treats it as "no answer". `share-status` never refuses: it says what the stored floor
      says. The sign-out routes (`revoke`, `revoke-all`, Home's) never read the floor or the chain.
   2. **How fresh.** The API's cron runs every minute (`* * * * *`; the 15-minute jobs keep their quarter hours and the

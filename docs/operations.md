@@ -4040,7 +4040,7 @@ that sign-in stays in its tab only. Neither ever happens on an env whose value i
    **requires 0050** (`--require-migrations DB:0050_sessions_floor.sql`).
 3. `pnpm deploy:env <env>`: the API, whose cron is now `* * * * *` (every minute; `gen` writes it, and the 15-minute
    and hourly jobs keep their times). The check is live at once; the first minute's run writes the row (until then
-   the first unlock reads the chain itself).
+   the first unlock reads the chain itself, 1.5 s at most).
 4. **After it**: `corepack pnpm --filter @hana-id/scripts run admin <env> floor:refresh` shows the stored value,
    when it was read and from how many providers (`goodReads` 0 is a failure: read the alerts below). The admin
    Worker must be deployed from this build too (its `POST /api/sessions-floor/refresh`).
@@ -4055,7 +4055,8 @@ cloudflared access login <admin origin>     # once a day or so: the command uses
 corepack pnpm --filter @hana-id/scripts run admin <env> floor:refresh
 ```
 
-It reads the value from the chain now (it sends no value: nobody can set or lower the API's copy), records it, and
+It is audited (Security & monitoring's audit view: `sessions_floor.refresh` with the staff member, then its result). It
+reads the value from the chain now (it sends no value: nobody can set or lower the API's copy), records it, and
 ends the shares it cuts off (their wrapped keys emptied), and prints the value, the reads and the shares ended. Without
 it the minute's run does the same within about a minute (up to about 75 s). A browser that still holds the key in
 memory ends at its next API contact (about a minute while its tab is shown; at the latest its 2-hour in-memory limit).
@@ -4067,7 +4068,7 @@ shares ended. The playbooks (forged-active-key, the email policy alert, the emai
 | Log line (level) | Means | Do |
 |---|---|---|
 | `sessions_floor_read_failed` (error) | No provider gave a good read this minute: all down, lagging (block over 60 s old), or answering a wrong shape | Nothing while it is alone; check the env's RPC providers if it repeats |
-| `sessions_floor_stale` `stale` (error) | No good read for 3 minutes: each unlock now reads the chain itself (about 0.3 s slower) | Check the providers (`rpc`, `apiRpcFallbacks`) and the API's cron (Workers dashboard, Triggers) |
+| `sessions_floor_stale` `stale` (error) | No good read for 3 minutes: unlocks still answer from the row at once, each starting a refresh behind it | Check the providers (`rpc`, `apiRpcFallbacks`) and the API's cron (Workers dashboard, Triggers) |
 | `sessions_floor_stale` `unavailable` (error) | No good read for 15 minutes (or no row): an unlock that can't read the chain itself is answered `503 sessions_floor_unavailable`; nobody is signed out, and tabs with the key in memory keep working | Restore an RPC provider; `floor:refresh` shows when a read works again, and unlocks work from that read |
 | `sessions_floor_unavailable` (error) | One unlock, wake or touch was answered 503 for that | As above |
 | `sessions_floor_raised` (warn) | The value rose and the sweep finished | Expected after the owner's call; if nobody made one, follow the watchdog's `governance_change` alert |

@@ -1137,12 +1137,15 @@ chain's clock), or, for a share with no open time (made before 0050, or the read
 "Cron" below), read in the same statement as the share row, and the same condition is in the statement that moves the
 counter. A cut-off share is revoked with its key blanked and answered `410 share_revoked` ("This share was revoked"),
 with nothing else to tell it from any other sign-out. By the age of the copy's last good read: under 3 minutes, no
-chain call; 3 to 15 minutes, the request reads `get_config` itself from every endpoint (1.5 s each; its own
-`floorRead` timing phase), records a good read, and goes on with the stored value if none; over 15 minutes (or no row)
-with no good read, **`503 sessions_floor_unavailable`** ("Could not check the session, try again"), after the
-signature and before anything changes (the vault keeps the session and tries again; log `sessions_floor_unavailable`).
-`revoke`, `revoke-all`, the consent routes and `share-status` never wait for it (`share-status` and GET /v1/app's
-`share` say `revoked` for a cut-off share).
+chain call; 3 to 15 minutes, the stored value at once and a refresh behind the answer (`waitUntil`, one at a time per
+isolate: no added wait); over 15 minutes (or no row) the request reads `get_config` itself from every endpoint (1.5 s
+in all; its own `floorRead` timing phase) and records a good read, and with no good read answers
+**`503 sessions_floor_unavailable`** ("Could not check the session, try again"), after the signature and before
+anything changes (the vault keeps the session and tries again; log `sessions_floor_unavailable`). `revoke`,
+`revoke-all`, a consent's revoke and `share-status` never wait for it (`share-status` and GET /v1/app's `share` say
+`revoked` for a cut-off share). A consent's register (Allow) carries the stored floor's condition in each of its
+statements (a cut-off share registers nothing: `410 share_revoked`), and GET /v1/app's `consent` reads `revoked` for a
+consent under a cut-off share, in its one statement.
 
 **A share action that changes nothing names the share's state** (`refusal`, `src/vault/endpoints.ts`), in this order:
 `404 unknown_share` (no row: never made, another app's, or pruned, whatever happened to it; "After the row is pruned"
@@ -1219,7 +1222,8 @@ re-read every 300 ms for up to 2 s while missing or not used up (`404 unknown_se
 `403 session_too_long`, `409 session_not_spent`, `502 near_unavailable`) → insert (`409 share_exists`: one share
 per session key, for as long as the row is kept: 7 days from the share's creation at least, D1008). Beside the first
 `get_session` it reads `get_session_opened` (D1077; read again once if that first read failed) and stores it as
-`session_opened_at`, or NULL when the view fails or a v4 contract has none (never a refusal). The insert is
+`session_opened_at`, held to the API's now, or NULL when the view fails, a v4 contract has none, or the value is past
+now + 2 minutes (log `session_opened_future`; never a refusal by itself). The insert is
 conditional on the share not being cut off by the stored floor (above): one that is gets `404 unknown_session`, as a
 session the chain no longer shows.
 
@@ -4383,7 +4387,7 @@ binding throws; `405` with `allow`; `413` over 64 KiB (16 KiB without a `Content
 | `GET /api/retention` (C13) | → `{month, dueAt, done, state, nextRunAt, maxCallsPerRun, warning, runs, due, erasures}`: the month's state (`due`, `continuing`, `done`, `not_yet`, `running`, `retry_later`), a `warning` while the last run failed or the month has no complete run an hour after its due time, the last 24 runs (`id`, `month`, `startedAt`, `finishedAt`, `status`, `rows` per table, `error`), the latest `retention_due` counts and the last 20 erasures (ticket, operator, scope, counts) | `ops.retention_runs`, `ops.erasures`, the job's `dueState` |
 | `GET /api/evm-relay/:chain` (D843) | → `{chainId, title, chainName, plain, readAt, relayerAddress, nextSlot, seen, token, apps, records, tools, closeBilling, staffLog}` (an older API: `503 api_outdated`): the "Gas sponsorship" page in words (`src/evm-relay.ts`): the state, why and numbered steps, the code for engineers, each record's state in words with block-explorer links built here for well-formed hashes only (the slot of a `nonce_consumed_elsewhere` pause: state `used_elsewhere`, no Cancel, D873), and the tools that may apply now | `AdminRpc.evmRelayDetail` |
 | `POST /api/evm-relay/:chain/act` (D843) | `{token, tool, slot?, note, seen, keyConfirmed?}` (`token`: the page's one-time `evmact_…` token from the GET, the audit rows' request id; checked with `evmRelayActInput` before anything; an extra field is `400`) → `{result: {done, refused}, words: {tone, title, text, steps, code}}` (`steps`: after a refusal, the relayer's latest condition's steps); a stale page `409 version_conflict`. Order: `AdminRpc.evmRelayVersion` (an older API: `503 api_outdated`, nothing recorded), the audit row `evm_relay.staff_action` (no row, no action: `503`/`500`; an older console `503 console_outdated`; the same token again `409 already_applied`), the tool, the row `evm_relay.staff_result` | `evmRelayVersion`, `recordStaffAction`, `AdminRpc.evmRelayAct` |
-| `POST /api/sessions-floor/refresh` (D1077) | `{}` (any field ignored) → `{floor: {floorMs, checkedAt, goodReads, failedReads, sharesEnded, sweepDone}}`: staff's "refresh now" (`admin <env> floor:refresh`, which sends the staff member's own Access token as `cf-access-token` with the CSRF headers) | `AdminRpc.refreshSessionsFloor` |
+| `POST /api/sessions-floor/refresh` (D1077) | `{}` (any field ignored) → `{floor: {floorMs, checkedAt, goodReads, failedReads, sharesEnded, sweepDone}}`: staff's "refresh now" (`admin <env> floor:refresh`, which sends the staff member's own Access token as `cf-access-token` with the CSRF headers). Audited, org-less: the row `sessions_floor.refresh` (the staff member's email) first, no row no call (an older console: `503 console_outdated`); then `sessions_floor.refresh_result` (`result`, `floorMs`, `goodReads`, `failedReads`, `sharesEnded`, `sweepDone`) | `recordStaffAction`, `AdminRpc.refreshSessionsFloor` |
 | `GET /api/labels` (D894) | → `{items, controls, orgNames, token}`: the Partner labels screen: every label change waiting (for its whole wait) and those decided in the last 14 days (`AdminRpc.labelQueue`: each `{change, labelsVersion, entryVersion, preview, diff}`), the switches, the orgs' names, and a one-time `lblact_…` token for one tool | `AdminRpc.labelQueue`, `StaffRpc.listOrgs` |
 | `GET /api/labels/:changeId` (D894) | → `{item, orgName, token}`: one change's page | `AdminRpc.labelDetail` |
 | `POST /api/labels/:changeId/act` (D894) | `{token, tool: 'block'\|'allow', note, seen: {labelsVersion, state}}` → `{result, words}`. Order: `AdminRpc.labelControls` (an older API: `503 api_outdated`, nothing recorded), the audit row `labels.staff_action` (no row, no action; the same token again `409 already_applied`), `AdminRpc.labelStaffAct` (a stale page `409 version_conflict`, in plain words), the row `labels.staff_result` | `labelControls`, `recordStaffAction`, `labelStaffAct` |

@@ -3648,12 +3648,18 @@ What still limits a person at an unlocked browser:
     cut off while it was made before the floor + 7 days + 2 minutes. That rule can only end more shares, never fewer.
   - The condition is in the statement that moves the share (`advanceShare`'s slide and wake), and in the share row's
     read, which carries the stored floor in the same statement: a raise that lands between the read and the counter
-    move still refuses, and the normal unlock makes no extra D1 statement and no chain call. `share-status` and
-    Passport Home read the same condition, so a cut-off share reads `revoked` before the sweep reaches it.
+    move still refuses, and the normal unlock makes no extra D1 statement and no chain call. `share-status`,
+    Passport Home and the auto-approve consent's status read the same condition, so a cut-off share and its consent
+    read `revoked` before the sweep reaches it, and a new consent (Allow) under a cut-off share is refused in its own
+    statements (`410 share_revoked`; PR 422's review).
+  - The open time comes from one provider when the share is made: a value past the API's now + 2 minutes is not
+    taken (NULL: the safe rule), and one within that skew is held to now (`trustedOpenedAt`), so no answer from the
+    future puts a share past every floor.
   - **When the chain can't be read**: under 3 minutes since the last good read the row decides; from 3 to 15 minutes
-    the request reads the chain itself (1.5 s per provider) and lets the unlock through on the row if that fails;
-    past 15 minutes (or with no row) and no good read, unlock, wake and touch answer `503 sessions_floor_unavailable`
-    ("try again"): nothing is revoked, nobody is signed out, and the vault keeps the session for the next try.
+    the row still decides at once and a refresh starts behind the answer (one at a time per isolate), so no unlock
+    waits for the chain; past 15 minutes (or with no row) the request reads the chain itself (1.5 s in all) and with
+    no good read unlock, wake and touch answer `503 sessions_floor_unavailable` ("try again"): nothing is revoked,
+    nobody is signed out, and the vault keeps the session for the next try.
     Sign-outs never wait for the row or the chain. Logs: `sessions_floor_read_failed`, `sessions_floor_stale` (at 3
     and 15 minutes), `sessions_floor_unavailable`; none names an RPC URL.
   - **How soon** after the owner's call executes a stolen profile's unlock is refused: about a minute (up to about

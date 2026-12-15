@@ -219,6 +219,9 @@ export const ACTION_TITLES: Readonly<Record<string, string>> = {
   'evm_relay.staff_result': 'Gas sponsorship tool result',
   'labels.staff_action': 'Partner labels tool used',
   'labels.staff_result': 'Partner labels tool result',
+  // D1077: staff's "refresh now" after the owner ended every session.
+  'sessions_floor.refresh': 'Sessions end time read again (refresh now)',
+  'sessions_floor.refresh_result': 'Sessions end time refresh result',
 };
 
 /** An action or change code in words: its title from `ACTION_TITLES`, else its own words (`some_new.kind` → "Some new kind"). */

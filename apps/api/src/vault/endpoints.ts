@@ -24,7 +24,8 @@ import { isTestApp } from '../origins.ts';
 import { beginUsage, finishUsageOnThrow } from '../usage/event.ts';
 import { parentOriginAllowed } from './origins.ts';
 import { type SettingsRow, effectiveSettings, getSettingsRow, sessionTtlMaxMs } from './settings.ts';
-import { cutOff, floorFresh, judgeFloor } from './floor.ts';
+import { cutOff, floorWaits, judgeFloor } from './floor.ts';
+import { trustedOpenedAt } from './floor-sql.ts';
 import { type ShareRow, type ShareUpdate, advanceShare, capExpiry, getShare, insertShare, markRevoked, revokeAllFrom, shareBlank } from './shares.ts';
 
 export const VAULT_ENDPOINTS = ['/v1/vault/shares', '/v1/vault/unlock', '/v1/vault/touch', '/v1/vault/revoke', '/v1/vault/revoke-all'] as const;
@@ -331,17 +332,21 @@ async function createShare(env: Env, ctx: Ctx, app: App, parentOrigin: string, b
 
   // 3. The session is live, in the app's scope and used up. (4, the parent origin, was checked by the gate.)
   // D1077: the session's open time on the chain's clock, read beside it (no added wait in the normal case). Read again
-  // once after a session the first reads didn't show yet; a failed read stores NULL (the safe rule) and never fails the
-  // sign-in.
+  // once after a session the first reads didn't show yet; a failed read, or a value from the future
+  // (`trustedOpenedAt`), stores NULL, which the safe rule judges. That never fails the request by itself, but for
+  // 7 days + 2 minutes after a raise of the owner's floor the safe rule cuts such a share off, so the insert below
+  // refuses it (404 `unknown_session`): the sign-in then stays in its tab only, with nothing saved for a reload.
   const openedRead = sessionOpenedAt(env, req.sessionPk);
   const spent = await spentSession(env, req.sessionPk, app.scope_id);
   lap(ctx, 'session');
   if (!spent.ok) return reject(ctx, spent.status, spent.code, spent.error);
   const { session } = spent;
-  const sessionOpened = (await openedRead) ?? (await sessionOpenedAt(env, req.sessionPk));
+  const openedRaw = (await openedRead) ?? (await sessionOpenedAt(env, req.sessionPk));
 
   // 5. One share per session key (the insert is the check, so two concurrent requests can't both create one).
   const now = Date.now();
+  const sessionOpened = trustedOpenedAt(openedRaw, now);
+  if (openedRaw !== null && sessionOpened === null) log({ event: 'session_opened_future', requestId: ctx.requestId, appId: ctx.appId, endpoint: ctx.endpoint, code: 'future_value' }, 'warn');
   const shareId = crypto.getRandomValues(new Uint8Array(SHARE_ID_BYTES));
   const ks = crypto.getRandomValues(new Uint8Array(SHARE_KEY_BYTES));
   const absExpiresAt = Math.min(session.expires_at_ms, now + settings.sessionTtlMs);
@@ -414,14 +419,14 @@ async function settingsRefusal(env: Env, ctx: Ctx, app: App, row: ShareRow, now:
  * `404 unknown_share`, as at the first read; a row that is still there answers by its own state, so a revoked share is
  * `410 share_revoked` for as long as its row is kept (SHARE_TOMBSTONE_MS, cron.ts).
  */
-export async function refusal(env: Env, ctx: Ctx, app: App, shareId: Uint8Array, now: number, checkSettings = false): Promise<Response> {
+export async function refusal(env: Env, ctx: Ctx, app: App, shareId: Uint8Array, now: number, checkSettings = false, checkFloor = checkSettings): Promise<Response> {
   const row = await getShare(env.DB, app.id, shareId, env.SIGNER_ACCOUNT);
   if (!row) return reject(ctx, 404, 'unknown_share', 'Unknown share');
   if (row.revoked_at !== null) return reject(ctx, 410, 'share_revoked', 'This share was revoked');
   if (now >= row.abs_expires_at || now >= row.idle_until) return reject(ctx, 410, 'share_expired', 'This share has expired');
-  // D1077 (unlock, wake and touch only: a sign-out never depends on the floor): a raise recorded after the action's
-  // first read, which the advance's own condition refused.
-  if (checkSettings && row.floor_ms !== null && cutOff(row, row.floor_ms)) return floorRevoked(env, ctx, app, shareId, now);
+  // D1077 (unlock, wake, touch and a consent's register only: a sign-out never depends on the floor): a share the
+  // owner's stored floor cuts off, which the statement's own condition refused.
+  if (checkFloor && row.floor_ms !== null && cutOff(row, row.floor_ms)) return floorRevoked(env, ctx, app, shareId, now);
   const refused = checkSettings ? await settingsRefusal(env, ctx, app, row, now, await timed(ctx, 'settingsRow', getSettingsRow(env.DB, app.id))) : null;
   if (refused) return refused;
   return done(ctx, 409, { error: 'Wrong counter (replayed or out of order)', code: 'bad_counter', expected: row.counter + 1 });
@@ -472,8 +477,11 @@ async function shareAction(env: Env, ctx: Ctx, app: App, action: ShareAction, re
     // for it). The floor came with the share's row; only a stale row makes this request read the chain itself.
     if (keepsAlive) {
       const stored = { floorMs: row.floor_ms, checkedAt: row.floor_checked_at };
-      // A fresh row is judged in place (no chain call, no added phase); a stale one's own read is the `floorRead` part.
-      const floor = floorFresh(stored, now) ? await judgeFloor(env, stored, now) : await timed(ctx, 'floorRead', judgeFloor(env, stored, now));
+      // A fresh row is judged in place (no chain call, no added phase); so is a stale one inside the grace, whose refresh
+      // runs behind the answer (`waitUntil`). Only a read the request must wait for (past the grace, or no row) is the
+      // `floorRead` part.
+      const background = exec ? (p: Promise<unknown>) => exec.waitUntil(p) : undefined;
+      const floor = floorWaits(stored, now) ? await timed(ctx, 'floorRead', judgeFloor(env, stored, now, undefined, background)) : await judgeFloor(env, stored, now, undefined, background);
       if (floor.readChain) now = Date.now();
       if (!floor.ok) {
         // Nobody is signed out for a read failure: the share is untouched and the vault keeps the session.

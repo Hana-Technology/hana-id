@@ -21,6 +21,19 @@ export const cutOffSql = (opened: string, created: string, floor: string): strin
 /** The condition every statement that keeps a share alive carries (slide, wake), on `vault_shares`' own columns. */
 export const notCutOffSql = (signerParam: string): string => `NOT ${cutOffSql('session_opened_at', 'created_at', floorSql(signerParam))}`;
 
+/** How far past the API's clock a session's open time from the chain may be and still be taken (clock skew). */
+export const OPENED_FUTURE_MARGIN_MS = 2 * 60_000;
+
+/**
+ * The open time a share stores, from one provider's `get_session_opened` answer (PR 422's review): a value past
+ * now + 2 minutes is not taken (null: the safe rule judges the share), and one within the skew is held to now, so no
+ * answer from the future can put a share past every floor the owner may set. Never later than the API's clock.
+ */
+export function trustedOpenedAt(raw: number | null, now: number): number | null {
+  if (raw === null || raw > now + OPENED_FUTURE_MARGIN_MS) return null;
+  return Math.min(raw, now);
+}
+
 /** Whether a share is cut off by `floorMs` (the SQL's twin). */
 export function cutOff(row: { session_opened_at: number | null; created_at: number }, floorMs: number): boolean {
   if (row.session_opened_at !== null) return row.session_opened_at < floorMs;

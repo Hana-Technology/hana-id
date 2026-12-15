@@ -17,6 +17,7 @@ import { ACCESS_JWT_HEADER } from '@hana-id/oidc';
 import { type AppChange, type AuditRow, DIRECTORY_AUDIT_ACTIONS, type DirectoryAuditRow, type MemberView, NEW_ORG_INVITES_MAX, PLATFORM_CALLS_PAGE, PLATFORM_QUEUE_LIMIT, SHARED_SCOPE_TEST_ONLY } from '@hana-id/console-core';
 import type { Env } from './env.ts';
 import { auditCsv } from './export.ts';
+import { floorRefreshRoute } from './sessions-floor.ts';
 import { errorResponse, json, readJson } from './http.ts';
 import { errorName, log } from './log.ts';
 import { exportFileRoute, exportRoute, issueRoute, rateOverrideRoute, ratesRoute, reportsRoute, statementRoute, statementsListRoute } from './report-routes.ts';
@@ -248,8 +249,8 @@ const ROUTES: Route[] = [
   },
   // ---- the System status page (D425): read-only, cached 30 s in the isolate ----
   { method: 'GET', pattern: '/api/status', handler: (c) => statusRoute(c.env, c.staff, c.request) },
-  // ---- D1077, "refresh now": the API reads the owner's sessions floor from the chain at once (no value is sent) ----
-  { method: 'POST', pattern: '/api/sessions-floor/refresh', handler: (c) => answer('POST /api/sessions-floor/refresh', c.staff, () => c.env.API.refreshSessionsFloor(staffCtx(c.staff))) },
+  // ---- D1077, "refresh now": the API reads the owner's sessions floor from the chain at once (no value is sent; audited) ----
+  { method: 'POST', pattern: '/api/sessions-floor/refresh', handler: floorRefreshRoute },
   // ---- Gas sponsorship (D843): EVM gas sponsorship's relayer and its staff tools (audited before and after) ----
   { method: 'GET', pattern: '/api/evm-relay/:chain', handler: evmRelayDetailRoute },
   { method: 'POST', pattern: '/api/evm-relay/:chain/act', handler: evmRelayActRoute },

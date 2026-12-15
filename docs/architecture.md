@@ -979,10 +979,10 @@ open time written when the share is made; a share without one is judged as cut o
 API's cron each minute (`refreshSessionsFloor`: `get_config` from every RPC provider on its own, the highest good read
 wins, never lowered), which then sweeps the cut-off live shares in pages (`sweepFloor`, one `sessions_floor_raised`
 security event). Staff's "refresh now" runs the same job (`AdminRpc.refreshSessionsFloor` through the admin Worker's
-`POST /api/sessions-floor/refresh`, `admin <env> floor:refresh`). A row 3 to 15 minutes old makes the request read the
-chain itself (its own `floorRead` phase, 1.5 s per provider; let through if that fails); a row older than 15 minutes,
-or none, with no good read, answers 503 and changes nothing. `share-status` and Passport Home's device list read the
-same condition. Share creation reads `get_session_opened` beside `get_session` and refuses (404 `unknown_session`) a
+`POST /api/sessions-floor/refresh`, `admin <env> floor:refresh`; audited). A row 3 to 15 minutes old is used at once
+and refreshed behind the answer (`waitUntil`); a row older than 15 minutes, or none, makes the request read the chain
+itself (its own `floorRead` phase, 1.5 s in all) and with no good read answers 503 and changes nothing.
+`share-status`, Passport Home's device list, a consent's register and its status read the same condition. Share creation reads `get_session_opened` beside `get_session` and refuses (404 `unknown_session`) a
 session the stored floor already cuts off.
 
 `/v1/vault/touch` follows the same settings rules and slides `idle_until` without returning `K_s` (the vault sends it

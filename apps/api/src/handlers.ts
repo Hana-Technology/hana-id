@@ -553,7 +553,7 @@ export async function handleAppConfig(request: Request, env: Env, requestId: str
 function readConsentStatus(env: Env, app: App, header: string): Promise<ConsentStatus> {
   const consentId = parseConsentHeader(header);
   if (!consentId) return Promise.resolve('unknown');
-  return consentStatus(env.DB, app.id, consentId, Date.now(), (origin) => parentOriginAllowed(env.ENV_NAME, app, origin));
+  return consentStatus(env.DB, app.id, consentId, Date.now(), (origin) => parentOriginAllowed(env.ENV_NAME, app, origin), env.SIGNER_ACCOUNT);
 }
 
 /** `x-hana-share` → whether the share was taken away. A malformed value names no share: no answer (undefined), no read. */

@@ -15,9 +15,11 @@
 //   primary key, no added round trip), and the statement that moves the share carries the same condition
 //   (`advanceShare`), so a raise that lands in between still refuses. A cut-off share is revoked with its wrapped key
 //   blanked and answered `410 share_revoked`, as any revoked share.
-// - When the row is stale (FLOOR_FRESH_MS) the request reads the chain itself (REQUEST_READ_TIMEOUT_MS per provider,
-//   all at once); no good read: let through on the stored floor while the last good read is under FLOOR_GRACE_MS old,
-//   past it `503 sessions_floor_unavailable` (nothing revoked, nobody signed out: the vault treats it as no answer).
+// - When the row is stale (FLOOR_FRESH_MS) but inside FLOOR_GRACE_MS, the request is judged by the stored floor at once
+//   and a refresh starts behind it (`waitUntil`, one at a time per isolate), so the unlock waits for no chain call (PR
+//   422's review: unlock must feel instant). Only past the grace, or with no row, does the request wait for its own
+//   read, all providers side by side and REQUEST_READ_TIMEOUT_MS in all; no good read then: `503
+//   sessions_floor_unavailable` (nothing revoked, nobody signed out: the vault treats it as no answer).
 // - A raise ends what already exists (`sweepFloor`): every live share cut off by the new floor is revoked and blanked,
 //   in pages, then `swept_ms` moves up; a run that stops half way is continued by the next.
 import { eventId } from '../changes/guard.ts';
@@ -37,7 +39,10 @@ export const FLOOR_GRACE_MS = 15 * 60_000;
 export const FLOOR_BLOCK_MAX_AGE_MS = 60_000;
 /** A value past now + this is refused (the contract never lets the floor pass the block time). */
 export const FLOOR_FUTURE_MARGIN_MS = 2 * 60_000;
-/** A request's own read waits this long per provider (the providers are asked side by side). */
+/**
+ * A request's own read (only past the grace, or with no row) waits at most this long in all: the view and its block's
+ * time together, every provider side by side. The design's 1.5 s, as a total, not per call.
+ */
 export const REQUEST_READ_TIMEOUT_MS = 1_500;
 /** The sweep's page and its pages per run (a run that doesn't finish leaves `swept_ms`; the next run continues). */
 export const SWEEP_PAGE = 2_000;
@@ -88,9 +93,20 @@ export interface FloorReads {
   failed: number;
 }
 
-/** Every configured provider read side by side (`rpcEndpoints`: NEAR_RPC and each fallback); the highest good read. */
+/**
+ * Every configured provider read side by side (`rpcEndpoints`: NEAR_RPC and each fallback); the highest good read.
+ * `timeoutMs` bounds each provider's whole read (its view and its block's time), so the call returns by then.
+ */
 export async function readFloor(env: Env, now: number, timeoutMs: number, read: typeof readFloorAt = readFloorAt): Promise<FloorReads> {
-  const reads = await Promise.all(rpcEndpoints(env).map((url) => read(url, env.SIGNER_ACCOUNT, now, timeoutMs).catch((): FloorRead => ({ ok: false, reason: 'unreachable' }))));
+  const unreachable: FloorRead = { ok: false, reason: 'unreachable' };
+  const bounded = (url: string): Promise<FloorRead> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<FloorRead>((resolve) => {
+      timer = setTimeout(() => resolve(unreachable), timeoutMs);
+    });
+    return Promise.race([read(url, env.SIGNER_ACCOUNT, now, timeoutMs).catch((): FloorRead => unreachable), late]).finally(() => clearTimeout(timer));
+  };
+  const reads = await Promise.all(rpcEndpoints(env).map(bounded));
   let best: number | null = null;
   let good = 0;
   for (const r of reads) {
@@ -208,19 +224,60 @@ export async function refreshSessionsFloor(env: Env, now: number = Date.now(), r
 export const floorFresh = (stored: { floorMs: number | null; checkedAt: number | null }, now: number): boolean =>
   stored.floorMs !== null && stored.checkedAt !== null && now - stored.checkedAt < FLOOR_FRESH_MS;
 
+/** Whether a request must wait for its own chain read (past the grace, or no row): only then is it timed apart. */
+export const floorWaits = (stored: { floorMs: number | null; checkedAt: number | null }, now: number): boolean =>
+  stored.floorMs === null || stored.checkedAt === null || now - stored.checkedAt >= FLOOR_GRACE_MS;
+
 /** What a share action may go on with: the floor to judge the share by, or the 503 to answer. */
 export type FloorJudgement = { ok: true; floorMs: number; readChain: boolean } | { ok: false; readChain: true };
 
+/** The refresh a stale request started in this isolate, if one is running (one at a time). */
+let backgroundRefresh: Promise<unknown> | null = null;
+
+/** Tests only. */
+export function backgroundRefreshRunning(): Promise<unknown> | null {
+  return backgroundRefresh;
+}
+
+/** Reads every provider and records a good read; never throws (a stale request's refresh, behind its answer). */
+async function refreshQuietly(env: Env, now: number, read: typeof readFloorAt): Promise<void> {
+  try {
+    const reads = await readFloor(env, now, REQUEST_READ_TIMEOUT_MS, read);
+    if (reads.best !== null) await recordFloor(env.DB, env.SIGNER_ACCOUNT, reads.best, now);
+  } catch {
+    // The minute's run reads again; the next stale request tries again.
+  }
+}
+
 /**
  * The floor an unlock, wake or touch judges its share by, from the floor columns its share row was read with
- * (`floorMs`/`checkedAt`, null when there is no row). Fresh (under FLOOR_FRESH_MS): used as it is, no chain call.
- * Otherwise the request reads the chain itself (REQUEST_READ_TIMEOUT_MS per provider) and records a good read; no good
- * read: the stored floor while the last good read is under FLOOR_GRACE_MS old, else `{ ok: false }` (the caller's 503:
- * nothing is revoked). A missing row counts as older than the grace.
+ * (`floorMs`/`checkedAt`, null when there is no row).
+ * - Fresh (under FLOOR_FRESH_MS): used as it is, no chain call.
+ * - Stale but inside FLOOR_GRACE_MS: used as it is at once, and a refresh of the row starts behind the answer
+ *   (`background`, the request's `waitUntil`; one at a time per isolate): the request waits for no chain call, and the
+ *   next request after the read sees a raise it found. (A missing `background` reads inline, as below.)
+ * - Past the grace, or no row: the request reads the chain itself (REQUEST_READ_TIMEOUT_MS in all) and records a good
+ *   read; no good read: `{ ok: false }` (the caller's 503: nothing is revoked).
  */
-export async function judgeFloor(env: Env, stored: { floorMs: number | null; checkedAt: number | null }, now: number, read: typeof readFloorAt = readFloorAt): Promise<FloorJudgement> {
+export async function judgeFloor(
+  env: Env,
+  stored: { floorMs: number | null; checkedAt: number | null },
+  now: number,
+  read: typeof readFloorAt = readFloorAt,
+  background?: (p: Promise<unknown>) => void,
+): Promise<FloorJudgement> {
   const age = stored.checkedAt === null ? Infinity : now - stored.checkedAt;
   if (floorFresh(stored, now)) return { ok: true, floorMs: stored.floorMs!, readChain: false };
+  if (age < FLOOR_GRACE_MS && stored.floorMs !== null && background) {
+    if (!backgroundRefresh) {
+      const p = refreshQuietly(env, now, read).finally(() => {
+        backgroundRefresh = null;
+      });
+      backgroundRefresh = p;
+      background(p);
+    }
+    return { ok: true, floorMs: stored.floorMs, readChain: false };
+  }
   const reads = await readFloor(env, now, REQUEST_READ_TIMEOUT_MS, read);
   if (reads.best !== null) {
     try {

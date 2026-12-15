@@ -20,16 +20,22 @@ import {
   NULL_OPENED_MARGIN_MS,
   REQUEST_READ_TIMEOUT_MS,
   type FloorRead,
+  backgroundRefreshRunning,
   getFloorRow,
+  readFloor,
   readFloorAt,
   refreshSessionsFloor,
   sweepFloor,
 } from '../src/vault/floor.ts';
 import { clearKekCache } from '../src/vault/kek.ts';
+import { OPENED_FUTURE_MARGIN_MS, trustedOpenedAt } from '../src/vault/floor-sql.ts';
 import { AdminRpc } from '../src/rpc/admin.ts';
 import { hana, system } from './rpc-helpers.ts';
 import { type Chain, ORIGIN, type SeededApp, call, chain, seedApp } from './helpers.ts';
-import { HOUR, act, createShareBody, spentSession, storedShare, vaultHeaders, watchedD1 } from './vault-helpers.ts';
+import { HOUR, VAULT, act, autoApprovePolicy, createShareBody, setSettings, signVault, spentSession, storedShare, vaultHeaders, watchedD1 } from './vault-helpers.ts';
+import { consentRegisterPayload } from '@hana-id/core/home';
+import { policyId as computePolicyId } from '@hana-id/core/policy';
+import { base64UrlEncode, fromHex } from '../src/bytes.ts';
 
 const SIGNER = env.SIGNER_ACCOUNT;
 const MIN = 60_000;
@@ -74,6 +80,14 @@ const setup = async (): Promise<{ app: SeededApp; near: Chain }> => {
   const near = chain({}, { fingerprints: true });
   return { app: await seedApp(), near };
 };
+
+async function until(cond: () => boolean | Promise<boolean>, what: string): Promise<void> {
+  for (let i = 0; i < 200; i++) {
+    if (await cond()) return;
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  throw new Error(`Timed out waiting for ${what}`);
+}
 
 const getConfigReads = (near: Chain): number => near.viewCalls.filter((v) => v.method === 'get_config').length;
 
@@ -199,6 +213,24 @@ describe('unlock, wake and touch judge the share by the stored floor', () => {
 });
 
 describe('share creation records the session’s open time', () => {
+  it('an open time from the future is never taken as it is (PR 422 review): past now + 2 min stores NULL (the safe rule), within the skew it is held to the API’s now', async () => {
+    const { app, near } = await setup();
+    const far = await made(app, near, Date.now() + OPENED_FUTURE_MARGIN_MS + MIN);
+    expect((await rawShare(far.shareId)).session_opened_at).toBeNull();
+    const before = Date.now();
+    const near30 = await made(app, near, before + 30_000);
+    const stored = (await rawShare(near30.shareId)).session_opened_at!;
+    expect(stored).toBeGreaterThanOrEqual(before);
+    expect(stored).toBeLessThanOrEqual(Date.now());
+    // So a floor at any time the owner can set (never past the block time) still cuts it off.
+    await setFloor(Date.now() + 1);
+    expect((await act(app, near30, 'unlock', 1)).status).toBe(410);
+    expect(trustedOpenedAt(null, 5)).toBeNull();
+    expect(trustedOpenedAt(5 + OPENED_FUTURE_MARGIN_MS + 1, 5)).toBeNull();
+    expect(trustedOpenedAt(5 + OPENED_FUTURE_MARGIN_MS, 5)).toBe(5);
+    expect(trustedOpenedAt(3, 5)).toBe(3);
+  });
+
   it('stores the chain’s open time; NULL when the view fails or isn’t there; never fails the share for it', async () => {
     const { app, near } = await setup();
     const opened = Date.now() - 5 * MIN;
@@ -318,7 +350,7 @@ describe('the sweep', () => {
     await env.DB.prepare("INSERT INTO vault_consents (consent_id, app_id, share_id, session_pk, path_hash, partner_origin, policy_id, label, granted_at, expires_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'p', 'Policy', ?7, ?8)")
       .bind(consentId, app.id, share, row!.session_pk, row!.path_hash, ORIGIN, Date.now(), Date.now() + HOUR)
       .run();
-    expect(await consentStatus(env.DB, app.id, consentId, Date.now(), () => true)).not.toBe('revoked');
+    expect(await consentStatus(env.DB, app.id, consentId, Date.now(), () => true, SIGNER)).not.toBe('revoked');
     await setFloor(opened + 1);
     const now = Date.now();
     const lines = await linesOf(() => sweepFloor(env.DB, SIGNER, now).then((r) => expect(r).toEqual({ ended: 2, done: true })));
@@ -329,7 +361,7 @@ describe('the sweep', () => {
     const events = (await env.DB.prepare("SELECT detail_json FROM security_events WHERE kind = 'sessions_floor_raised'").all<{ detail_json: string }>()).results;
     expect(events.map((e) => JSON.parse(e.detail_json))).toEqual([{ signer: SIGNER, fromMs: 0, toMs: opened + 1, sharesEndedThisRun: 2 }]);
     expect(lines.filter((l) => l.event === 'sessions_floor_raised')).toEqual([expect.objectContaining({ floorMs: opened + 1, previousFloorMs: 0, ended: 2 })]);
-    expect(await consentStatus(env.DB, app.id, consentId, Date.now(), () => true)).toBe('revoked');
+    expect(await consentStatus(env.DB, app.id, consentId, Date.now(), () => true, SIGNER)).toBe('revoked');
     // Done: a second run does nothing, and writes no second event.
     expect(await sweepFloor(env.DB, SIGNER, Date.now())).toBeNull();
   });
@@ -377,35 +409,50 @@ describe('when the chain can’t be read (D1077 answer 1a)', () => {
     expect(near.rpcMethods.length).toBe(rpcBefore);
   });
 
-  it('3 to 15 minutes old: the request reads the chain itself (one read per provider, 1.5 s each) and records it; a failed read lets it through on the stored floor', async () => {
-    expect(REQUEST_READ_TIMEOUT_MS).toBe(1500);
+  it('3 to 15 minutes old: judged by the stored row at once (no chain call waited for, no floorRead phase), and a refresh runs behind the answer and records a good read; a failed refresh changes nothing and lets the next through', async () => {
     const { app, near } = await setup();
     const s = await made(app, near, Date.now());
     const stale = Date.now() - FLOOR_FRESH_MS - 1000;
     await setFloor(0, stale);
     let reads = getConfigReads(near);
-    expect((await act(app, s, 'unlock', 1)).status).toBe(200);
+    const res = await act(app, s, 'unlock', 1);
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { timings: { phases: Record<string, number> } }).timings.phases).not.toHaveProperty('floorRead');
+    await until(async () => (await getFloorRow(env.DB, SIGNER))!.checkedAt > stale, 'the background refresh recorded');
     expect(getConfigReads(near)).toBe(reads + 1);
-    expect((await getFloorRow(env.DB, SIGNER))!.checkedAt).toBeGreaterThan(stale);
-    // The read fails: let through (nothing revoked).
-    await setFloor(0, Date.now() - FLOOR_GRACE_MS + 30_000);
+    // The refresh fails: let through (nothing revoked), the row as it was.
+    const older = Date.now() - FLOOR_GRACE_MS + 30_000;
+    await setFloor(0, older);
     near.views.get_config = () => {
       throw new Error('rpc down');
     };
     reads = getConfigReads(near);
-    for (const [action, n] of [['wake', 2], ['touch', 3]] as const) expect((await act(app, s, action, n)).status, action).toBe(200);
-    expect(getConfigReads(near)).toBe(reads + 2);
+    for (const [action, n] of [['wake', 2], ['touch', 3]] as const) {
+      expect((await act(app, s, action, n)).status, action).toBe(200);
+      await until(() => backgroundRefreshRunning() === null && getConfigReads(near) > reads, 'the refresh tried');
+    }
+    expect((await getFloorRow(env.DB, SIGNER))!.checkedAt).toBe(older);
+    expect((await rawShare(s.shareId)).revoked_at).toBeNull();
   });
 
-  it('3 to 15 minutes old, and the read shows a raise: the share is cut off at once', async () => {
+  it('3 to 15 minutes old, and the background read finds a raise: that unlock goes through on the row, the next is refused', async () => {
     const { app, near } = await setup();
     const opened = Date.now() - HOUR;
     const s = await made(app, near, opened);
     await setFloor(0, Date.now() - 5 * MIN);
     near.sessionsValidFromMs = opened + 1;
-    const res = await act(app, s, 'unlock', 1);
+    expect((await act(app, s, 'unlock', 1)).status).toBe(200);
+    await until(async () => (await getFloorRow(env.DB, SIGNER))!.floorMs === opened + 1, 'the raise recorded');
+    const res = await act(app, s, 'unlock', 2);
     expect([res.status, ((await res.json()) as { code: string }).code]).toEqual([410, 'share_revoked']);
-    expect((await getFloorRow(env.DB, SIGNER))!.floorMs).toBe(opened + 1);
+  });
+
+  it('a request that must read the chain itself waits at most REQUEST_READ_TIMEOUT_MS in all, every provider side by side', async () => {
+    expect(REQUEST_READ_TIMEOUT_MS).toBe(1500);
+    const hung = (): Promise<FloorRead> => new Promise(() => undefined);
+    const t0 = Date.now();
+    expect(await readFloor(threeProviders, t0, 60, hung)).toEqual({ best: null, good: 0, failed: 3 });
+    expect(Date.now() - t0).toBeLessThan(1000);
   });
 
   it('over 15 minutes old and the read fails: 503 sessions_floor_unavailable on unlock, wake and touch, the share untouched (nobody signed out)', async () => {
@@ -504,10 +551,10 @@ describe('unlock latency stays on the existing statement', () => {
     expect(near.rpcMethods.length).toBe(rpcBefore);
   });
 
-  it('a stale row: the request’s own read is its own phase (floorRead)', async () => {
+  it('only a read the request waits for (a row past the grace, or none) is its own phase (floorRead)', async () => {
     const { app, near } = await setup();
     const s = await made(app, near, Date.now());
-    await setFloor(0, Date.now() - 5 * MIN);
+    await setFloor(0, Date.now() - FLOOR_GRACE_MS - MIN);
     const body = (await (await act(app, s, 'unlock', 1)).json()) as { timings: { phases: Record<string, number> } };
     expect(body.timings.phases).toHaveProperty('floorRead');
   });
@@ -529,5 +576,58 @@ describe('AdminRpc.refreshSessionsFloor ("refresh now")', () => {
     expect(await rawShare(s.shareId)).toMatchObject({ share_enc_len: 0 });
     // Again: nothing more to sweep.
     expect(await rpc.refreshSessionsFloor(hana())).toMatchObject({ ok: true, floor: { sharesEnded: 0, sweepDone: null } });
+  });
+});
+
+describe('consents follow the stored floor at once (security review of PR 422)', () => {
+  const POLICY = autoApprovePolicy('Swaps on Base');
+  const policyApp = async (): Promise<SeededApp> => {
+    const app = await seedApp();
+    await setSettings(app.id, { auto_approve_policy: JSON.stringify(POLICY) });
+    return app;
+  };
+  async function register(app: SeededApp, s: Made, counter: number): Promise<{ res: Response; consentId: number[] }> {
+    const { sessionTtlMs } = (await env.DB.prepare('SELECT session_ttl_ms AS sessionTtlMs FROM apps WHERE id = ?1').bind(app.id).first<{ sessionTtlMs: number }>())!;
+    const policyId = [...fromHex(computePolicyId(POLICY, { sessionTtlMs }))];
+    const consentId = [...crypto.getRandomValues(new Uint8Array(16))];
+    const expiresAtMs = Date.now() + HOUR;
+    const payload = consentRegisterPayload({ consentId: Uint8Array.from(consentId), policyId: Uint8Array.from(policyId), expiresAtMs, parentOrigin: ORIGIN });
+    const signature = await signVault(s.spk, app.id, Uint8Array.from(s.shareId), counter, payload);
+    const res = await call('/v1/vault/consents', { headers: vaultHeaders(app), body: { shareId: s.shareId, sessionPublicKey: s.spk, counter, signature, consentId, policyId, expiresAtMs } });
+    return { res, consentId };
+  }
+
+  it('an Allow under a share the stored floor cuts off registers nothing and moves nothing: 410 share_revoked, the share revoked and blanked', async () => {
+    const app = await policyApp();
+    const near = chain({}, { fingerprints: true });
+    const opened = Date.now() - HOUR;
+    const s = await made(app, near, opened);
+    await setFloor(opened + 1);
+    const { res, consentId } = await register(app, s, 1);
+    expect([res.status, ((await res.json()) as { code: string }).code]).toEqual([410, 'share_revoked']);
+    expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM vault_consents WHERE consent_id = ?1').bind(Uint8Array.from(consentId)).first()).toEqual({ n: 0 });
+    expect(await rawShare(s.shareId)).toMatchObject({ counter: 0, share_enc_len: 0 });
+    expect((await rawShare(s.shareId)).revoked_at).not.toBeNull();
+    // At the floor: registered as before.
+    const live = await made(app, near, opened + 1);
+    expect((await register(app, live, 1)).res.status).toBe(201);
+  });
+
+  it('a consent registered before the raise reads revoked from the raise on, before the sweep, through GET /v1/app', async () => {
+    const app = await policyApp();
+    const near = chain({}, { fingerprints: true });
+    const opened = Date.now() - HOUR;
+    const s = await made(app, near, opened);
+    const { res, consentId } = await register(app, s, 1);
+    expect(res.status).toBe(201);
+    near.clients[`client-${app.scope}`] = app.scope;
+    const sees = async () => {
+      const r = await call('/v1/app', { method: 'GET', headers: { 'x-hana-key': app.key, origin: VAULT, 'x-hana-parent-origin': ORIGIN, 'x-hana-consent': base64UrlEncode(Uint8Array.from(consentId)) } });
+      return ((await r.json()) as { consent?: unknown }).consent;
+    };
+    expect(await sees()).toBe('active');
+    await setFloor(opened + 1);
+    expect(await sees()).toBe('revoked');
+    expect((await rawShare(s.shareId)).revoked_at).toBeNull();
   });
 });

@@ -902,8 +902,9 @@ describe('GET /v1/app’s share field (H9: an open tab learns it was signed out)
     // settings read joins the app's scope (one row more), so a shared-wallet app is never served a policy.
     // The gate's two statements as one batch (2026-12-09, D982's dated line): the origins statement finds the app by
     // the key, through the key's row and the app's, so it reads 2 rows more than it did by the row's id. D1077: the
-    // share's statement also reads the owner's stored floor (one row, by primary key), in the same statement.
-    expect(counted.rowsRead()).toBeLessThanOrEqual(withConsent ? 21 : 18);
+    // share's statement also reads the owner's stored floor (one row, by primary key), in the same statement, and so
+    // does the consent's (PR 422's review).
+    expect(counted.rowsRead()).toBeLessThanOrEqual(withConsent ? 22 : 18);
   });
 
   it('an idle share still reads live: time-based ends stay the vault’s own (D55), and the read moves nothing', async () => {

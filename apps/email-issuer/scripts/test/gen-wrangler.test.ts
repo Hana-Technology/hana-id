@@ -79,11 +79,20 @@ describe('wranglerConfig', () => {
     expect(JSON.parse(v.EMAIL_TIGHTER_LIMITS!)).toEqual(tighterLimits);
   });
 
-  it('writes LONG_SESSIONS = "on" only when the manifest turns longer sessions on (D1008); sandbox-dev’s has none', () => {
+  it('writes LONG_SESSIONS = "on" only when the manifest turns longer sessions on (D1008); sandbox-dev’s has it (D1074)', () => {
     const vars = (top: Record<string, unknown>) => (wranglerConfig(manifest({}, top), LOCAL_D1_ID) as { vars: Record<string, string> }).vars;
-    expect(vars({})).not.toHaveProperty('LONG_SESSIONS');
+    expect(base.longSessions).toEqual({ enabled: true });
+    expect(vars({}).LONG_SESSIONS).toBe('on');
+    expect(vars({ longSessions: undefined })).not.toHaveProperty('LONG_SESSIONS');
     expect(vars({ longSessions: { enabled: false } })).not.toHaveProperty('LONG_SESSIONS');
     expect(vars({ longSessions: { enabled: true } }).LONG_SESSIONS).toBe('on');
+  });
+
+  it('D1074: refuses longSessions on outside local*/sandbox* envs, as the API’s gen', () => {
+    for (const name of ['staging', 'prod-testnet']) {
+      expect(() => wranglerConfig(manifest({}, { name }), LOCAL_D1_ID), name).toThrow(/longSessions\.enabled is for local\*\/sandbox\* envs only \(D1074\)/u);
+      expect((wranglerConfig(manifest({}, { name, longSessions: { enabled: false } }), LOCAL_D1_ID) as { vars: Record<string, string> }).vars, name).not.toHaveProperty('LONG_SESSIONS');
+    }
   });
 
   it('writes the issuer’s Worker, its D1, the API’s IssuerRpc, the Durable Objects and the public vars (no secret)', () => {

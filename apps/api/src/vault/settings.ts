@@ -8,6 +8,7 @@
 // scope row, or a creator other than Journear staff), whatever D1 holds: such a policy can only be a direct D1 write.
 import type { AutoApprovePolicyV1 } from '@hana-id/core/policy';
 import { log } from '../log.ts';
+import { type LongSessionsVars, longSessionsOn } from '../validate.ts';
 
 export type Persistence = 'session' | 'none';
 export type RawSign = 'off' | 'approval';
@@ -24,7 +25,7 @@ export const SESSION_TTL_MAX_MS = 23 * 60 * 60 * 1000 + 50 * 60 * 1000;
 export const LONG_SESSION_TTL_MAX_MS = 7 * 24 * 60 * 60 * 1000 - 10 * 60 * 1000;
 export const IDLE_TTL_MIN_MS = 15 * 60 * 1000;
 /** The longest session length an app may hold, and be served, in this env (D1008). */
-export const sessionTtlMaxMs = (env: { LONG_SESSIONS?: string }): number => (env.LONG_SESSIONS === 'on' ? LONG_SESSION_TTL_MAX_MS : SESSION_TTL_MAX_MS);
+export const sessionTtlMaxMs = (env: LongSessionsVars): number => (longSessionsOn(env) ? LONG_SESSION_TTL_MAX_MS : SESSION_TTL_MAX_MS);
 
 export interface SettingsRow {
   persistence: string;

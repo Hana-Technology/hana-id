@@ -366,9 +366,18 @@ describe('HTTP surface', () => {
       expect({ status: r.status, ...((await r.json()) as { code: string; error: string }) }, String(ahead)).toMatchObject({ status: 400, code: 'bad_request', error: 'commitment.expiresAtMs must be in the next 24 hours' });
     }
     expect(off.sender.sent).toHaveLength(0);
-    // On: taken up to 7 days, refused past them.
+    // D1074: the var alone, outside a local*/sandbox* env, is still off.
+    const notDev = await harness();
+    notDev.deps.env = { ...notDev.deps.env, LONG_SESSIONS: 'on' };
+    expect(notDev.deps.env.ENV_NAME).toMatch(/^t-/u);
+    const notDevApp = await seedApp(notDev);
+    const refused = await notDev.call('/v1/email/start', body(notDev, notDevApp, 'long-notdev@example.com', 3 * DAY));
+    expect({ status: refused.status, ...((await refused.json()) as { code: string; error: string }) }).toMatchObject({ status: 400, code: 'bad_request', error: 'commitment.expiresAtMs must be in the next 24 hours' });
+    expect(notDev.sender.sent).toHaveLength(0);
+    // On (in a local* env on testnet): taken up to 7 days, refused past them.
     const on = await harness();
-    on.deps.env = { ...on.deps.env, LONG_SESSIONS: 'on' };
+    on.deps.env = { ...on.deps.env, LONG_SESSIONS: 'on', ENV_NAME: `local-${on.deps.env.ENV_NAME}` };
+    expect(on.deps.env.NEAR_NETWORK).toBe('testnet');
     const onApp = await seedApp(on);
     const over = await on.call('/v1/email/start', body(on, onApp, 'long-on@example.com', 7 * DAY + 6 * 60_000));
     expect({ status: over.status, ...((await over.json()) as { code: string; error: string }) }).toMatchObject({ status: 400, code: 'bad_request', error: 'commitment.expiresAtMs must be in the next 7 days' });

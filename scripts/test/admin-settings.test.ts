@@ -108,7 +108,9 @@ const policy = (label = 'Approvals', extra: Record<string, unknown> = {}) => ({
 });
 
 // Without the dashboard blocks (sandbox-dev has them since M4): an env with no admin Worker, so the CLI announces.
-const { console: _console, files: _files, admin: _admin, usage: _usage, email: _email, ownerGrantDelayMs: _ownerGrant, ...sandbox } = loadEnv('sandbox-dev');
+// And without its longSessions switch (on in sandbox-dev since D1074): the ranges' cases set it themselves.
+const { console: _console, files: _files, admin: _admin, usage: _usage, email: _email, ownerGrantDelayMs: _ownerGrant, longSessions: _longSessions, ...withoutSwitch } = loadEnv('sandbox-dev');
+const sandbox: typeof withoutSwitch & { longSessions?: { enabled: boolean } } = withoutSwitch;
 const DELAY = sandbox.appChangeDelayMs;
 
 interface Harness {
@@ -220,6 +222,7 @@ describe('app:settings ranges', () => {
 
   it('D1008: with the manifest’s longSessions on, --session-ttl goes up to 167h50m (7 days less 10 minutes), and no further; off or absent, 23h50m', async () => {
     expect([sessionTtlMaxOf({}), sessionTtlMaxOf({ longSessions: { enabled: false } }), sessionTtlMaxOf({ longSessions: { enabled: true } })]).toEqual([SESSION_TTL_MAX_MS, SESSION_TTL_MAX_MS, LONG_SESSION_TTL_MAX_MS]);
+    expect(sessionTtlMaxOf(loadEnv('sandbox-dev'))).toBe(LONG_SESSION_TTL_MAX_MS); // D1074: on in sandbox-dev
     expect(LONG_SESSION_TTL_MAX_MS).toBe(7 * 24 * HOUR - 10 * 60_000);
     expect(formatDuration(LONG_SESSION_TTL_MAX_MS)).toBe('167h50m');
     expect(parseDuration('167h50m', 'x')).toBe(LONG_SESSION_TTL_MAX_MS);

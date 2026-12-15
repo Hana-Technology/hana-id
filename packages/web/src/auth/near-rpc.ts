@@ -3,8 +3,8 @@
 // API could not report. Both go to the manifest `rpc` (and `rpcFallback` when the primary fails), build constants; tx
 // polling uses the pinned RELAYER as `sender_account_id`.
 import { type CkdResult, type SessionView, base64Decode, base64Encode, fromUtf8, isCkdResult, isSessionView, utf8 } from '@hana-id/core';
-import { type NearEndpoints, independentEndpoints, isPendingTxError, nearCall, nearCallAt } from '../near-call.ts';
-import type { IndependentViews } from '../path-check.ts';
+import { NEAR_RPC_TIMEOUT_MS, type NearEndpoints, independentEndpoints, independentViewValue, isPendingTxError, nearCall, nearCallAt } from '../near-call.ts';
+import type { IndependentViews, ViewReadOptions } from '../path-check.ts';
 
 export type TxOutcome = { readonly status: 'success'; readonly result: CkdResult } | { readonly status: 'failed' } | { readonly status: 'pending' };
 
@@ -75,7 +75,8 @@ export function nearReader(endpoints: NearEndpoints | string, fetchFn: typeof fe
     independent(signer) {
       const pair = independentEndpoints(ends);
       if (!pair) return null;
-      const at = (url: string) => async (method: string, args: unknown) => viewValue((await nearCallAt(url, fetchFn, 'query', viewParams(signer, method, args), { id: 'hana-auth', usable: viewUsable })) as RpcBody, method);
+      const at = (url: string) => async (method: string, args: unknown, o?: ViewReadOptions) =>
+        independentViewValue(await nearCallAt(url, fetchFn, 'query', viewParams(signer, method, args), { id: 'hana-auth', timeoutMs: Math.min(NEAR_RPC_TIMEOUT_MS, o?.timeoutMs ?? Number.POSITIVE_INFINITY) }), method);
       return { primary: at(pair[0]), second: at(pair[1]) };
     },
 

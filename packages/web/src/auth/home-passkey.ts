@@ -24,6 +24,7 @@ import { PASSKEY_HOME_AUD, ordinaryChallenge } from '@hana-id/core/passkey';
 import type { HanaEnv } from '../hana-env.ts';
 import { type KnownPasskey, PASSKEY_PROVIDER, checkPasskeyProof, readPasskeyIdentityOrDoubt, readPasskeyOrigins } from '../vault/passkey.ts';
 import type { NearReader } from './near-rpc.ts';
+import { retryAfterPause } from '../path-check.ts';
 import { deviceErrorCode, deviceRefusal, getOptions, promptTimeout, relayAnswer, webAuthnIn } from './passkey-device.ts';
 import { PASSKEY_TEXT } from './passkey-page.ts';
 import type { PageWindow } from './page-window.ts';
@@ -151,8 +152,8 @@ export async function homePasskeyProof(deps: HomePasskeyDeps, claims: HomePasske
     } finally {
       challenge.fill(0);
     }
-    // The passkey domains in force, on both providers, read while the sheet is up.
-    const views = deps.near.independent(deps.env.signer);
+    // The passkey domains in force, on both providers, read while the sheet is up (a failed read made once more).
+    const views = retryAfterPause(deps.near.independent(deps.env.signer));
     const origins = readPasskeyOrigins(views, deps.now);
     let c: Credential | null;
     try {

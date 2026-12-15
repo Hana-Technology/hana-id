@@ -80,6 +80,7 @@ import { removalDateText } from '@hana-id/core/removal-text';
 import { BRAND } from '@hana-id/brand';
 import type { HanaEnv } from '../hana-env.ts';
 import { PASSKEY_REMOVAL_MARGIN_MS, type PasskeySignIn, type SettingsRead, checkPasskeyAnswer, startSettingsRead } from '../vault/passkey.ts';
+import { retryAfterPause } from '../path-check.ts';
 import type { AuthApi } from './api.ts';
 import { ChainLoginError, loginOnChain } from './chain-login.ts';
 import { ServerClock } from './clock.ts';
@@ -833,7 +834,7 @@ export function startExportPage(deps: ExportPageDeps): ExportPage {
     }
     passkeyScreen(EXPORT_PASSKEY_TEXT.useYours, 'export-passkey-prompt');
     // The passkey settings, on both providers, read while the sheet is up (a failed read is made once more).
-    const views = near.independent(env.signer);
+    const views = retryAfterPause(near.independent(env.signer));
     const read = (): SettingsRead => startSettingsRead(views, ctx.scopeId, () => clock.now());
     let settings = read();
     let c: Credential | null;

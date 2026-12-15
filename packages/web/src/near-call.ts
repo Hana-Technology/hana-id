@@ -13,6 +13,8 @@
 // One request goes to `rpcFallback` while the primary works, and is not a read: the vault's warm-up (D994,
 // vault/near.ts `warmSecond`), once per Google sign-in, to open the connection; its answer is never read.
 
+import { fromUtf8 } from '@hana-id/core';
+
 type Fetch = typeof fetch;
 
 /** How long an endpoint gets to answer before the call moves to the fallback (or fails). */
@@ -37,6 +39,13 @@ export interface NearCallOptions {
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
+/**
+ * An endpoint answered, but not in shape: a body that isn't JSON or isn't an object, or (for a view read alone) a
+ * result that isn't one. An answer, not a failed read: a read made once more after a failure
+ * (../path-check.ts `retryAfterPause`) is never made again for it.
+ */
+export class NearMalformedAnswer extends Error {}
+
 /** The endpoints a call tries, in order: the primary, then the fallback (unless it is the same URL). */
 export function nearEndpoints(e: NearEndpoints): string[] {
   return e.rpcFallback && e.rpcFallback !== e.rpc ? [e.rpc, e.rpcFallback] : [e.rpc];
@@ -56,8 +65,14 @@ async function callOne(fetchFn: Fetch, url: string, body: string, timeoutMs: num
       signal: signal ? AbortSignal.any([signal, ctl.signal]) : ctl.signal,
     });
     if (!res.ok) throw new Error(`NEAR RPC HTTP ${res.status}`);
-    const parsed: unknown = await res.json();
-    if (!isObj(parsed)) throw new Error('NEAR RPC: malformed response');
+    let parsed: unknown;
+    try {
+      parsed = await res.json();
+    } catch (e) {
+      // A body that isn't JSON is an answer out of shape; a body cut off (a network failure, a timeout) is a failure.
+      throw e instanceof SyntaxError ? new NearMalformedAnswer('NEAR RPC: malformed response') : e;
+    }
+    if (!isObj(parsed)) throw new NearMalformedAnswer('NEAR RPC: malformed response');
     return parsed;
   } finally {
     globalThis.clearTimeout(timer);
@@ -89,6 +104,22 @@ export async function nearCallAt(url: string, fetchFn: Fetch, method: string, pa
   const answer = await callOne(fetchFn, url, JSON.stringify({ jsonrpc: '2.0', id: o.id, method, params }), o.timeoutMs ?? NEAR_RPC_TIMEOUT_MS, o.signal);
   if (!(o.usable ?? (() => true))(answer)) throw new Error(`NEAR RPC: ${method} failed`);
   return answer;
+}
+
+/**
+ * A view's value from one endpoint's body, read alone (`independent()`'s reads): the contract's JSON. An error answer
+ * is a failed read (throws Error); a body with no error and no result bytes, or bytes that aren't JSON, is an answer
+ * out of shape (throws NearMalformedAnswer).
+ */
+export function independentViewValue(body: Record<string, unknown>, method: string): unknown {
+  if (body.error !== undefined) throw new Error(`NEAR RPC: ${method} failed`);
+  const raw = isObj(body.result) ? body.result.result : undefined;
+  if (!Array.isArray(raw) || !raw.every((b) => Number.isInteger(b) && b >= 0 && b <= 255)) throw new NearMalformedAnswer(`NEAR RPC: ${method} returned no result`);
+  try {
+    return JSON.parse(fromUtf8(Uint8Array.from(raw as number[]))) as unknown;
+  } catch {
+    throw new NearMalformedAnswer(`NEAR RPC: ${method} returned no JSON`);
+  }
 }
 
 /** The body of the first endpoint that answers usably; throws when none does. */

@@ -460,7 +460,7 @@ None changes what is decoded, signed, or bound by the approval digest; none chan
 | 2 | Titles without method names or program addresses for unknown programs and NEAR calls; the name moves into the fold | Titles are plain sentences; a friendly method name can no longer sit in the title | Every fixture: no partner- or program-chosen word in the title; the name is present in the fold; the red box's new text | **Security review** (it changes what is in view on the riskiest window) |
 | 3 | Red windows: "Reject" main, "Approve anyway" | A red window feels different at the moment of tapping | Every fixture with a red item gets the label, none without; the Approve guard's tests unchanged and passing; end-to-end tap test | **Security review**; the Tech Lead's ok on timing relative to piece 6 |
 | 4 | Switch the test run on for sandbox-dev (built; needs a person to run the provider probe and the Tech Lead's go) | On EVM, unknown-program windows show what would leave and arrive | Already written (D976 phases 1 to 3); the probe's recorded answers as fixtures | The pending re-check of phase 3; the Tech Lead's go |
-| 5 | Automatic-approvals window: mockups and picture first, then build (built 2026-12-14, D1058, behind `approvalWindow.simplerConsent`, off in every env; "Piece 5 as built" below) | The standing permission is readable: what, how much, until when; technical rows folded | Every fact of a policy is in view or in the fold (a test over every policy fixture: nothing dropped); red lines always in view; consent digest and policy id unchanged; the Allow guard unchanged; plain-words watch extended to this window | **Security review** (highest-stakes window); wording and screenshots to the Tech Lead |
+| 5 | Automatic-approvals window: mockups and picture first, then build (built 2026-12-14, D1058, behind `approvalWindow.simplerConsent`, off in every env at build; on in sandbox-dev's manifest since 2026-12-15, D1070; "Piece 5 as built" below) | The standing permission is readable: what, how much, until when; technical rows folded | Every fact of a policy is in view or in the fold (a test over every policy fixture: nothing dropped); red lines always in view; consent digest and policy id unchanged; the Allow guard unchanged; plain-words watch extended to this window | **Security review** (highest-stakes window); wording and screenshots to the Tech Lead |
 | 6 | Reviewed programs and tokens per partner at onboarding (a written review step, then list entries) | The red box becomes rare, so it means something; amounts read as normal numbers | Each entry pinned to its source as today's entries are; the fixture test that a listed program on the wrong network is not trusted | **Security review per entry**; a short written procedure in `docs/` |
 | 7 | "More coming" line for queued requests ("2 of 3" gains "1 more after this") | The person knows the sequence | Queue unit tests; end-to-end with three requests | Standard review |
 
@@ -594,6 +594,8 @@ Journear's list; token calls on a program Journear doesn't know (their reading, 
 
 ## Piece 3 as built: "Reject" main and "Approve anyway" on red windows (D1049; built, switched off in every env)
 
+> **Note 2026-12-15 (D1070):** this section records the piece as built on 2026-12-14 and is kept as written. Since 2026-12-15 the switch is still off in every env, sandbox-dev included: the Tech Lead kept it off until piece 6 when pieces 5 and 7 went on.
+
 Branch `feat/approvals-reject-first` (2026-12-14). Decision 4 of section 5, with the Tech Lead's answers of
 2026-12-14: the automatic-approvals window is in this piece, its approving button reading "Allow anyway"; the amber
 "can't read this message" window stays as it is (amber is not red); the switch (`approvalWindow.rejectMainOnRed`) is
@@ -615,6 +617,8 @@ every changed window (420 and 320 px, switch on) were taken for the review; `app
 makes them again.
 
 ## Piece 5 as built: the automatic-approvals window gets "More details" (D1058; built, switched off in every env)
+
+> **Note 2026-12-15 (D1070):** this section records the piece as built on 2026-12-14 and is kept as written. Since 2026-12-15 the switch is on in sandbox-dev's manifest (live there from its next page deploy) and off in every other env.
 
 Branch `feat/approvals-simpler-consent` (2026-12-14), from the piece 5 design (mockups, second-by-second picture,
 wording table) with the Tech Lead's answers of 2026-12-14: all ten recommendations, the wording's recommended column
@@ -665,6 +669,8 @@ in policies; the test-app note beside a real-money network; the header's tile an
 `apps/e2e/tests/consent-fold-shots.spec.ts` makes them again.
 
 ## Piece 7 as built: the line for queued requests (D1056; built, switched off in every env)
+
+> **Note 2026-12-15 (D1070):** this section records the piece as built on 2026-12-14 and is kept as written. Since 2026-12-15 the switch is on in sandbox-dev's manifest (live there from its next page deploy) and off in every other env.
 
 Branch `feat/approvals-queue-line` (2026-12-14), from the design of that day; the Tech Lead approved its eleven
 recommendations as listed (D1056). Reference: `architecture.md` "The line for queued requests", `security.md` (the

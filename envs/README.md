@@ -225,6 +225,8 @@ automatic-approvals window").
 "who is asking" box, each request after the first start with "New request.", and the screen between two requests say
 "Loading the request…". Only the auth pages' build changes (`HanaEnv.queueLine`). Absent or `false`: off. sandbox-dev
 has it on (D1070); no other manifest has it (`docs/operations.md` "The line for queued requests").
+Each of the three is refused `true` outside a testnet dev env (`local*`, `sandbox*`): turning one on for another env
+needs its own decision first (`approvalWindowProblems`).
 
 `rpcFallback` (optional): a second NEAR JSON-RPC endpoint, `https` only and not `rpc` itself, ideally from another
 provider. The vault and the export window read from it (session re-syncs, the login's registry check, transaction

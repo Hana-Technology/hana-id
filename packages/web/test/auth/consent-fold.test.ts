@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 // D1058 (simpler approvals, piece 5): the automatic-approvals window's short main view and its "More details" fold,
-// behind the build's switch (`HanaEnv.simplerConsent`, manifest `approvalWindow.simplerConsent`, off in every env).
+// behind the build's switch (`HanaEnv.simplerConsent`, manifest `approvalWindow.simplerConsent`; on in sandbox-dev's
+// manifest only, D1070).
 // Held here: the switch off is byte for byte the window before piece 5 (golden HTML, alone and with piece 3's switch);
 // nothing is dropped (today's rows word for word, in order, in the fold); nothing on the "never hidden" list is folded;
 // the fold is closed at first whatever the policy holds, its words, its place (the view's last element, right above the

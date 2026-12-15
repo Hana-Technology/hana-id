@@ -7,7 +7,7 @@
 // off in every checked-in manifest, sandbox-dev included, until piece 6 (D1049).
 import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { manifestPath, manifestSchema } from './index.ts';
+import { approvalWindowProblems, manifestPath, manifestSchema } from './index.ts';
 
 /** sandbox-dev's manifest without its `approvalWindow` block (D1070 turned it on there), as the base for the cases. */
 const sandbox = (): Record<string, unknown> => {
@@ -92,5 +92,35 @@ describe('approvalWindow.queueLine (D1056)', () => {
 
   it('on in sandbox-dev only (D1070); no other checked-in manifest turns it on', () => {
     onOnlyInSandboxDev('queueLine');
+  });
+});
+
+// Security review of PR 412: the schema itself, not only the checked-in manifests, keeps the switches to testnet dev
+// envs (`local*`, `sandbox*`), as other dev-only switches are kept.
+describe('approvalWindow outside a testnet dev env', () => {
+  const keys = ['rejectMainOnRed', 'simplerConsent', 'queueLine'] as const;
+  const message = (k: string, name: string, network: string) => `approvalWindow.${k} is for a testnet dev env (local*, sandbox*) only: turning it on for ${name} on ${network} needs its own decision first`;
+
+  it('each switch on is refused on mainnet and on a non-dev testnet env, with one message each', () => {
+    for (const k of keys) {
+      expect(approvalWindowProblems({ name: 'prod', network: 'mainnet', approvalWindow: { [k]: true } })).toEqual([message(k, 'prod', 'mainnet')]);
+      expect(approvalWindowProblems({ name: 'sandbox-dev', network: 'mainnet', approvalWindow: { [k]: true } })).toEqual([message(k, 'sandbox-dev', 'mainnet')]);
+      expect(approvalWindowProblems({ name: 'staging', network: 'testnet', approvalWindow: { [k]: true } })).toEqual([message(k, 'staging', 'testnet')]);
+    }
+    expect(approvalWindowProblems({ name: 'prod', network: 'mainnet', approvalWindow: { rejectMainOnRed: true, simplerConsent: true, queueLine: true } })).toHaveLength(3);
+  });
+
+  it('through the schema: a non-dev name with a switch on is refused; the same manifest renamed sandbox-* or local-* passes', () => {
+    const base = sandbox();
+    for (const k of keys) {
+      expect(messages({ ...base, name: 'staging', approvalWindow: { [k]: true } })).toContain(message(k, 'staging', 'testnet'));
+      expect(messages({ ...base, name: 'sandbox-other', approvalWindow: { [k]: true } }).filter((x) => x.startsWith('approvalWindow'))).toEqual([]);
+    }
+  });
+
+  it('allowed: a testnet dev env with any switch, and false or absent anywhere', () => {
+    for (const name of ['sandbox-dev', 'local-e2e']) expect(approvalWindowProblems({ name, network: 'testnet', approvalWindow: { rejectMainOnRed: true, simplerConsent: true, queueLine: true } })).toEqual([]);
+    expect(approvalWindowProblems({ name: 'prod', network: 'mainnet', approvalWindow: { rejectMainOnRed: false, simplerConsent: false, queueLine: false } })).toEqual([]);
+    expect(approvalWindowProblems({ name: 'prod', network: 'mainnet' })).toEqual([]);
   });
 });

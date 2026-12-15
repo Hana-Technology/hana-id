@@ -6798,7 +6798,9 @@ Code: `packages/core/src/policy/` (validator, matcher, `policyId`, usage); the v
   Everything is rendered with `textContent` (`dom.ts`). A verified mark says which contract it is, not that the listed
   functions or limits are safe.
 - **The shorter consent window (simpler approvals piece 5, D1058; built; the manifest's
-  `approvalWindow.simplerConsent`, on for sandbox-dev since D1070, off in every other env).** Switched on, the window shows a short main view and today's rows word for word
+  `approvalWindow.simplerConsent`, on for sandbox-dev since D1070, off in every other env; the schema refuses it, and
+  the other two approval-window switches, `true` outside a testnet `local*` or `sandbox*` env,
+  `approvalWindowProblems`).** Switched on, the window shows a short main view and today's rows word for word
   under "More details" (`render-consent.ts` `simpleRows`, `technicalRows`). What stays in view, for every policy (a
   test holds each item outside `<details>`, over every fixture and generated policies): the app's name and website, the
   shared-wallet line, the test-app or real-money demo note, both red lines (now before the amber line), the amber line,
@@ -6813,7 +6815,10 @@ Code: `packages/core/src/policy/` (validator, matcher, `policyId`, usage); the v
   red, how many can send to anyone, the number of signature kinds and of tokens to hold, the note that approvals
   already given keep working, both buttons and the guard's line. What is folded: the app's own label (the app's
   wording, now not directly above "Allow"; the later "Auto-approving under {label} is on." names it), the actions'
-  technical names, raw amounts, known networks' passphrases, network numbers, the explorer links, D116's full note. A test also holds
+  technical names, raw amounts, on EVM the "Most network fee each time" row and the amount rows' ", fees included"
+  (the main view's "Most it can send each time" and "a day" are the same limits, `value + max fee`, without those
+  words; the fee limit is in view on Stellar only), known networks' passphrases, network numbers, the explorer links,
+  D116's full note. A test also holds
   that the fold holds today's rows word for word and in order, so nothing is dropped. **"Tokens: No limit"** is said
   in view on every network because no policy rule caps a token amount: `match.ts` checks `value + max fee`, the fee
   and the count only, and the decoder registry is empty, so a listed `deposit(uint256)` or `approve(address,uint256)`

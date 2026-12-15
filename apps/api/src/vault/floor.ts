@@ -19,8 +19,10 @@
 //   and a refresh starts behind it (`waitUntil`, one at a time per isolate), so the unlock waits for no chain call (PR
 //   422's review: unlock must feel instant). Only past the grace, or with no row, does the request wait for its own
 //   read, all providers side by side and REQUEST_READ_TIMEOUT_MS in all, no 429 retried, done REQUEST_SETTLE_MS after
-//   all providers but one have answered with a good read among them (never one provider alone while others may still
-//   answer; a read only one provider made good keeps the row fresh ONE_READ_FRESH_MS, not FLOOR_FRESH_MS), and its
+//   all providers but one have answered and at least two of the answers are good reads (failures never count toward
+//   it: while fewer than two reads are good every provider still in flight gets the whole bound; never one provider
+//   alone while others may still answer; a read with one good read, or with a provider not waited for, keeps the row
+//   fresh ONE_READ_FRESH_MS, not FLOOR_FRESH_MS, so the next read comes soon), and its
 //   result reused by the isolate's requests for REQUEST_SHARE_MS (`requestRead`: a value, never another request's
 //   promise; D1082); no good
 //   read then: `503 sessions_floor_unavailable` (nothing revoked, nobody signed out: the vault treats it as no answer).
@@ -109,15 +111,18 @@ export const FLOOR_429_RETRIES = 2;
 export const FLOOR_RUN_RETRIES = 2;
 /**
  * A request's own read (D1082, PR 429's reviews): once every provider but one has answered (all of them with two or
- * fewer) and one of the answers is a good read, the last gets at most this much longer, so a provider slower than the
- * request's bound (Intear: about 1.3 s a call) never holds the request up, and no single provider decides while
- * others may still answer.
+ * fewer) and at least two answers (REQUEST_GOOD_QUORUM, or all of them with fewer providers) are good reads, the last
+ * gets at most this much longer, so a provider slower than the request's bound (Intear: about 1.3 s a call) never
+ * holds the request up, and no single provider decides while others may still answer. A failed read never counts
+ * toward the good ones: two fast failures and one good read wait for the rest (the security review after PR 429).
  */
 export const REQUEST_SETTLE_MS = 250;
+/** Good reads a request's read needs before it stops waiting for a provider still in flight (fewer providers: all). */
+export const REQUEST_GOOD_QUORUM = 2;
 /**
- * A request's read whose good read came from one provider alone, with others configured, keeps the row fresh this
- * long, not FLOOR_FRESH_MS (its `checked_at` is recorded as if made FLOOR_FRESH_MS - this earlier): one provider's
- * word, maybe a lagging one, is read again soon.
+ * A request's read whose good read came from one provider alone, with others configured, or that stopped waiting for
+ * a provider, keeps the row fresh this long, not FLOOR_FRESH_MS (its `checked_at` is recorded as if made
+ * FLOOR_FRESH_MS - this earlier): a read that may have missed a provider's raise is read again soon.
  */
 export const ONE_READ_FRESH_MS = 30_000;
 /** How long a request's read result is reused by the isolate's other requests (a value with its time, never a promise). */
@@ -243,9 +248,10 @@ export type FloorRun = 'cron' | 'request';
  * then. `run`:
  * - `cron`: every provider is waited for (the highest of every good read, so one lagging provider can't hide a raise);
  *   429s retried, FLOOR_RUN_RETRIES over the run.
- * - `request`: nothing retried; once every provider but one has answered (every one, with two or fewer) and a read is
- *   good, the last gets REQUEST_SETTLE_MS more: a provider slower than the bound never holds a request up, and the
- *   fastest provider never decides alone while the others may still answer (PR 429's reviews).
+ * - `request`: nothing retried; once every provider but one has answered (every one, with two or fewer) and
+ *   REQUEST_GOOD_QUORUM of the answers are good reads (failures don't count), the last gets REQUEST_SETTLE_MS more: a
+ *   provider slower than the bound never holds a request up, and the fastest provider never decides alone while the
+ *   others may still answer (PR 429's reviews).
  * Each failed provider is logged (`sessions_floor_provider_failed`, warn) with its index, host, reason and the run and
  * bound it had (D1082), also when another read was good; one a request stopped waiting for is not.
  */
@@ -259,10 +265,14 @@ export async function readFloor(env: Env, now: number, timeoutMs: number, read: 
     settle = resolve;
   });
   let settleTimer: ReturnType<typeof setTimeout> | undefined;
-  /** Answers needed before the last provider is given only REQUEST_SETTLE_MS: all but one, or all of one or two. */
+  /**
+   * Before the last provider is given only REQUEST_SETTLE_MS: answers from all but one (all of one or two), and of
+   * them REQUEST_GOOD_QUORUM good reads (all, with fewer providers). A failure is an answer, never a good read.
+   */
   const quorum = urls.length <= 2 ? urls.length : urls.length - 1;
+  const goodQuorum = Math.min(REQUEST_GOOD_QUORUM, urls.length);
   let answered = 0;
-  let anyGood = false;
+  let goodSoFar = 0;
   const bounded = (url: string, i: number): Promise<void> => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const bound = new Promise<FloorRead>((resolve) => {
@@ -272,8 +282,8 @@ export async function readFloor(env: Env, now: number, timeoutMs: number, read: 
       .then((r) => {
         reads[i] = r;
         answered++;
-        anyGood ||= r.ok;
-        if (run === 'request' && anyGood && answered >= quorum && settleTimer === undefined) settleTimer = setTimeout(settle, REQUEST_SETTLE_MS);
+        if (r.ok) goodSoFar++;
+        if (run === 'request' && goodSoFar >= goodQuorum && answered >= quorum && settleTimer === undefined) settleTimer = setTimeout(settle, REQUEST_SETTLE_MS);
       })
       .finally(() => clearTimeout(timer));
   };
@@ -344,10 +354,12 @@ export async function requestRead(env: Env, now: number, read: typeof readFloorA
 
 /**
  * When a request's read is recorded as made (`checked_at`): `now`, unless its good read came from one provider alone
- * while others are configured, then as if made FLOOR_FRESH_MS - ONE_READ_FRESH_MS earlier, so the row is fresh for
- * ONE_READ_FRESH_MS only (PR 429's review).
+ * while others are configured, or it stopped waiting for a provider (`not_waited`, which may have held a raise), then
+ * as if made FLOOR_FRESH_MS - ONE_READ_FRESH_MS earlier, so the row is fresh for ONE_READ_FRESH_MS only and the next
+ * read (the cron's, if it runs) comes soon (PR 429's reviews).
  */
-export const requestCheckedAt = (reads: FloorReads, now: number): number => (reads.good === 1 && reads.providers.length > 1 ? now - FLOOR_FRESH_MS + ONE_READ_FRESH_MS : now);
+export const requestCheckedAt = (reads: FloorReads, now: number): number =>
+  (reads.good === 1 && reads.providers.length > 1) || reads.providers.some((p) => p.reason === 'not_waited') ? now - FLOOR_FRESH_MS + ONE_READ_FRESH_MS : now;
 
 /**
  * Records a good read: the stored floor becomes MAX(stored, value) and `checked_at` the read's time (never moved back

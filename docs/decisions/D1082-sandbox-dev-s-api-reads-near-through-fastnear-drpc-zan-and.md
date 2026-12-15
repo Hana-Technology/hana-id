@@ -25,6 +25,10 @@
   re-review); a read one provider alone made good keeps the row fresh 30 s, not 3 minutes; its result is reused by the
   isolate's requests for 2 s (a value, never another request's promise); the log names the run and its bound
   (`floorRun` `cron`/`request`, `boundMs`).
+  (4b, the security review after PR 429's merge, branch `fix/floor-quorum-good-reads`) Only good reads count toward
+  the settle: two of them (all, with fewer providers) besides all-but-one answers, so two fast failures and one good
+  old floor wait for a slower provider's raise; a read that stopped waiting for a provider also keeps the row fresh
+  30 s only.
   The floor's worst case is 10 of a run's 50 outside fetches; the hourly run about 28 (`operations.md`).
 - **Measured** (2026-12-15, from Malaysia, read-only, a generic User-Agent; one read is `get_config` optimistic plus
   that `block`): ZAN about 0.07 s a read, about 20 good of 40 back to back, then 429 (a burst limit; a lone 429 also

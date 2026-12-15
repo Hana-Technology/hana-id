@@ -8,7 +8,7 @@
 //
 // SECURITY: no schema here has a field for key bytes, S, PRK, a CKD response, a Google token or a session secret. The
 // one session secret that crosses postMessage is `relayKey` (hana:auth-params, vault → login popup on authOrigin).
-import { isEvmAddress, isNearAccountId, isNearImplicitAccountId, isStellarAddress } from './addresses.ts';
+import { checksumEvmAddress, isEvmAddress, isNearAccountId, isNearImplicitAccountId, isStellarAddress, parseEvmAddress } from './addresses.ts';
 import { base58 } from '@scure/base';
 import { APPROVAL_KINDS, type ApprovalContext, type ApprovalKind, type NearNetwork, approvalKindChain, isNearNetwork, validateApprovalSubject } from './approval.ts';
 import { base64Decode, from0xHex, toHex, utf8, utf8Length } from './bytes.ts';
@@ -1382,6 +1382,14 @@ export interface WindowMessageMap {
     otherAppsUnknown?: true;
     /** Where the page asking sits (FrameSite), only when it is framed. */
     frame?: FrameSite;
+    /**
+     * The session's own addresses (OwnAddresses), from the vault's own session: present only on a request the vault
+     * itself reads completely as a Sodax deposit with hub calls (a swap or the bridge, core sodaxOwnAddresses), so
+     * every other request sends exactly the message older pages take. The window takes it only as the validator
+     * allows (isOwnAddresses: the signing chain's address equal to `address`). It is no part of what is approved: the
+     * digest, the bytes and the Approve button are the same with it or without it. Only the reviewed program calls read it (with the window's switch `reviewedPrograms` on).
+     */
+    ownAddresses?: OwnAddresses;
   };
   'hana:approve-result': { id: string; approved: boolean; digest: Uint8Array };
   'hana:approve-bye': Record<string, never>;
@@ -1669,8 +1677,9 @@ const FIELDS: { [K in WindowMessageType]: (m: Obj) => boolean } = {
   'hana:auth-progress-ack': (m) => exactKeys(m, ['v', 't', 'stage']) && isAuthProgressStage(m.stage),
   'hana:approve-hello': (m) => exactKeys(m, ['v', 't']),
   'hana:approve-request': (m) => {
-    if (!exactKeys(m, ['v', 't', 'id', 'appName', 'parentOrigin', 'kind', 'chain', 'address', 'bytes', 'context', 'position', 'queued'], ['autoApprove', 'testApp', 'mainnetDemo', 'logoUrl', 'supportId', 'emailShared', 'demoPrices', 'partnerLabels', 'partnerLabelFacts', 'otherApps', 'otherAppsUnknown', 'frame', 'autoApprovePaused'])) return false;
+    if (!exactKeys(m, ['v', 't', 'id', 'appName', 'parentOrigin', 'kind', 'chain', 'address', 'bytes', 'context', 'position', 'queued'], ['autoApprove', 'testApp', 'mainnetDemo', 'logoUrl', 'supportId', 'emailShared', 'demoPrices', 'partnerLabels', 'partnerLabelFacts', 'otherApps', 'otherAppsUnknown', 'frame', 'autoApprovePaused', 'ownAddresses'])) return false;
     if (!otherAppsFields(m)) return false;
+    if (m.ownAddresses !== undefined && !isOwnAddresses(m.ownAddresses, m.kind, m.chain, m.address)) return false;
     if (m.frame !== undefined && !isFrameSite(m.frame, m.parentOrigin)) return false;
     if (m.autoApprovePaused !== undefined && (m.autoApprovePaused !== true || m.autoApprove !== undefined)) return false;
     if (m.partnerLabels !== undefined && !isLabelTexts(m.partnerLabels)) return false;
@@ -1801,6 +1810,43 @@ function isLabelFacts(v: unknown): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * The user's own addresses on the two chains a Sodax deposit can deliver to, as the vault's session holds them: the
+ * EVM address in its EIP-55 form and the Stellar account (G…). The vault sends them beside a request it reads as a
+ * Sodax deposit with hub calls (sodaxOwnAddresses), so the approval window can prove with its own reading of the bytes
+ * that what comes out is delivered to the user (the Sodax rows).
+ */
+export interface OwnAddresses {
+  readonly evm: string;
+  readonly stellar: string;
+}
+
+/**
+ * `ownAddresses` on an approve request: exactly `{evm, stellar}`, the EVM address in its EIP-55 form only (no
+ * lowercase or uppercase spelling), a Stellar account (G…, canonical StrKey; no contract or muxed address), on an EVM
+ * or Stellar transaction only, and the signing chain's own equal to the request's `address`, which the digest binds
+ * (so the field can't disagree with what is approved). Anything else and the whole message is refused: a window drops
+ * a request it can't parse, so nothing is approved from it.
+ */
+export function isOwnAddresses(v: unknown, kind: unknown, chain: unknown, address: unknown): v is OwnAddresses {
+  if (!isPlainObject(v) || !exactKeys(v, ['evm', 'stellar'])) return false;
+  if (typeof v.evm !== 'string' || typeof v.stellar !== 'string' || !isStellarAddress(v.stellar) || !isEvmAddress(v.evm)) return false;
+  if (checksumEvmAddress(parseEvmAddress(v.evm)) !== v.evm) return false;
+  if (!((kind === 'evm_tx' && chain === 'evm') || (kind === 'stellar_tx' && chain === 'stellar'))) return false;
+  return (chain === 'evm' ? v.evm : v.stellar) === address;
+}
+
+/**
+ * The window's one way to read `ownAddresses` (for the Sodax rows): a copy, only when the message carries
+ * them and they pass isOwnAddresses again (a parsed message already did; this keeps the rule where it is used). Null
+ * otherwise: an older vault sends none, and the window then reads the request as it does today.
+ */
+export function ownAddressesOf(msg: Pick<WindowMessage<'hana:approve-request'>, 'kind' | 'chain' | 'address' | 'ownAddresses'>): OwnAddresses | null {
+  const own = msg.ownAddresses;
+  if (own === undefined || !isOwnAddresses(own, msg.kind, msg.chain, msg.address)) return null;
+  return { evm: own.evm, stellar: own.stellar };
 }
 
 function isAutoApproveNote(v: unknown): v is AutoApproveNote {

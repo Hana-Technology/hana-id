@@ -430,7 +430,7 @@ describe('the member’s notice comes first (D865, D961, D962)', () => {
     }
   });
 
-  it('“I didn’t do this”: the sign-in ends and nothing opens; the backup’s own removal takes the channel', async () => {
+  it('“Remove this link”: the sign-in ends and nothing opens; the backup’s own removal takes the channel', async () => {
     const b = walletBrowser();
     const d = esDevice();
     wallet(b, d, [{ who: E }]);

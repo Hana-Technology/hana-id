@@ -450,7 +450,8 @@ describe('drift detection', () => {
     chain();
     const app = await orgApp({ live: true });
     await env.DB.prepare("UPDATE apps SET raw_sign_pending = 'approval', raw_sign_effective_at = 1 WHERE id = ?1").bind(app.id).run();
-    const hourly = Math.floor(Date.now() / HOUR) * HOUR + 60_000;
+    // The hourly run is the one at minute 0 (D1077's 1-minute cron).
+    const hourly = Math.floor(Date.now() / HOUR) * HOUR;
     const ctx = createExecutionContext();
     await worker.scheduled(createScheduledController({ cron: '*/15 * * * *', scheduledTime: hourly }), env, ctx).catch(() => undefined);
     await waitOnExecutionContext(ctx);

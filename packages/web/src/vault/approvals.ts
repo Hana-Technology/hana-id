@@ -52,6 +52,7 @@ import {
   digestsEqual,
   newRequestId,
   type OtherApps,
+  type OwnAddresses,
   parseWindowMessage,
   type FrameSite,
 } from '@hana-id/core';
@@ -121,6 +122,11 @@ interface SignItem extends BaseItem {
   paused?: () => boolean;
   /** The mainnet demo's prices this request was decided with (the popup shows its value with the same book). */
   demoPrices?: MainnetDemoPriceBook;
+  /**
+   * The session's own addresses, only for a request the vault read itself as a Sodax swap or bridge (core
+   * sodaxOwnAddresses): sent as `ownAddresses`, so every other request is the message older windows take.
+   */
+  ownAddresses?: OwnAddresses;
   /** D896: its partner labels were stale once and a fresh read was asked for (only once per request). */
   labelsRead?: true;
 }
@@ -266,8 +272,16 @@ export class Approvals {
   constructor(private readonly d: ApprovalDeps) {}
 
   /** Queues a sign request for approval. */
-  requestApproval(subject: ApprovalSubject, note?: AutoApproveNote, demoPrices?: MainnetDemoPriceBook, paused?: () => boolean): Promise<ApprovalOutcome> {
-    return this.enqueue((base) => ({ ...base, type: 'sign', subject, ...(note ? { note } : {}), ...(demoPrices ? { demoPrices } : {}), ...(paused && !note ? { paused } : {}) }));
+  requestApproval(subject: ApprovalSubject, note?: AutoApproveNote, demoPrices?: MainnetDemoPriceBook, paused?: () => boolean, ownAddresses?: OwnAddresses | null): Promise<ApprovalOutcome> {
+    return this.enqueue((base) => ({
+      ...base,
+      type: 'sign',
+      subject,
+      ...(note ? { note } : {}),
+      ...(demoPrices ? { demoPrices } : {}),
+      ...(paused && !note ? { paused } : {}),
+      ...(ownAddresses ? { ownAddresses: { evm: ownAddresses.evm, stellar: ownAddresses.stellar } } : {}),
+    }));
   }
 
   /**
@@ -717,6 +731,8 @@ export class Approvals {
       ...(supportId ? { supportId } : {}),
       ...(this.d.emailShared?.() ? { emailShared: true } : {}),
       ...(item.demoPrices ? { demoPrices: item.demoPrices } : {}),
+      // Sodax rows piece B: the session's own addresses, only beside a Sodax swap or bridge the vault read itself.
+      ...(item.ownAddresses ? { ownAddresses: { evm: item.ownAddresses.evm, stellar: item.ownAddresses.stellar } } : {}),
       // D896: only when there are fresh labels for this request's chain, so every other request is the older message.
       ...(labels.texts.length > 0 ? { partnerLabels: [...labels.texts] } : {}),
       // D900: a NEAR receiver's code hash as both of the vault's providers agreed on it, only beside its labels.

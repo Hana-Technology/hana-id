@@ -4,7 +4,12 @@ import { readdirSync } from 'node:fs';
 import { isDisplaySafeLine } from '@hana-id/core/display-safe';
 import { apiRpcFallbacksOf, ckdSourceOperatorProblems, duplicateJsonKey, loadEnv, MAX_API_RPC_FALLBACKS, MAX_CKD_SOURCE_OPERATORS, MIN_CKD_SOURCES, manifestPath, manifestSchema, nearOperatorProblems, operatorConflictProblems, operatorKey, parseManifest } from './index.ts';
 
-const raw = () => JSON.parse(readFileSync(manifestPath('sandbox-dev'), 'utf8')) as Record<string, unknown>;
+// Without the passkey block: sandbox-dev has one (D1068) and its rules (passkey.test.ts) follow the auth origin.
+const raw = (): Record<string, unknown> => {
+  const m = JSON.parse(readFileSync(manifestPath('sandbox-dev'), 'utf8')) as Record<string, unknown>;
+  delete m.passkey;
+  return m;
+};
 
 describe('loadEnv', () => {
   it('loads and validates sandbox-dev', () => {
@@ -631,5 +636,17 @@ describe('manifestSchema: near (D733)', () => {
     expect(issues(withRelay({ ...ok, requireKnownAccount: false }))).toEqual([]);
     expect(manifestSchema.safeParse(withRelay({ ...ok, requireKnownAccount: 'no' })).success).toBe(false);
     expect(manifestSchema.safeParse({ ...withRelay({ ...ok, requireKnownAccount: false }), network: 'mainnet' }).success).toBe(false);
+  });
+});
+
+describe('manifestSchema: demoScopes (D1069)', () => {
+  it("is sandbox-dev's demo scope; optional; scope ids only, each once", () => {
+    expect(loadEnv('sandbox-dev').demoScopes).toEqual(['s2']);
+    const { demoScopes: _, ...without } = raw();
+    expect(manifestSchema.safeParse(without).success).toBe(true);
+    expect(manifestSchema.safeParse({ ...raw(), demoScopes: ['s2', 's10'] }).success).toBe(true);
+    for (const bad of [[], ['s0'], ['S2'], ['2'], ['s2', 's2'], ['s2 '], Array.from({ length: 17 }, (_, i) => `s${i + 1}`)]) {
+      expect(manifestSchema.safeParse({ ...raw(), demoScopes: bad }).success, JSON.stringify(bad)).toBe(false);
+    }
   });
 });

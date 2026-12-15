@@ -184,25 +184,65 @@ contract Reverter {
     }
 }
 
-/// A minimal collectible with ERC-721's events (security review of PR 230): `transferFrom` moves item `id` (a
-/// 4-topic Transfer), `setApprovalForAll` names an operator, and `grant` does the same under a name no decoder knows.
-/// The engine reads no collectible's balance: a run that logs these is partial, never "nothing found".
+/// A minimal ERC-721 (security review of PR 230; D976 phase 4): `transferFrom` moves item `id` (a 4-topic Transfer),
+/// `setApprovalForAll` names an operator, and `grant` does the same under a name no decoder knows. Since phase 4 it has
+/// the standard's views: `balanceOf` (the owner's count), `ownerOf` (reverts for an item no one owns, as OpenZeppelin's
+/// does) and `getApproved`; a single item's `approve`, `burn`, and `mintMany` (a run of items in one call). A transfer
+/// clears the item's approval with no log (OpenZeppelin v5's way).
 contract Collectible {
-    mapping(uint256 => address) public ownerOf;
+    mapping(uint256 => address) internal owners;
+    mapping(address => uint256) internal counts;
+    mapping(uint256 => address) internal approvals;
     mapping(address => mapping(address => bool)) public isApprovedForAll;
 
     event Transfer(address indexed from, address indexed to, uint256 indexed id);
+    event Approval(address indexed owner, address indexed approved, uint256 indexed id);
     event ApprovalForAll(address indexed owner, address indexed operator, bool approved);
 
-    function mint(address to, uint256 id) external {
-        ownerOf[id] = to;
+    function balanceOf(address owner) external view returns (uint256) {
+        return counts[owner];
+    }
+
+    function ownerOf(uint256 id) external view virtual returns (address o) {
+        o = owners[id];
+        require(o != address(0), "no owner");
+    }
+
+    function getApproved(uint256 id) external view returns (address) {
+        require(owners[id] != address(0), "no owner");
+        return approvals[id];
+    }
+
+    function mint(address to, uint256 id) public {
+        require(owners[id] == address(0), "taken");
+        owners[id] = to;
+        counts[to] += 1;
         emit Transfer(address(0), to, id);
     }
 
+    function mintMany(address to, uint256 first, uint256 n) external {
+        for (uint256 i = 0; i < n; i++) mint(to, first + i);
+    }
+
     function transferFrom(address from, address to, uint256 id) external {
-        require(ownerOf[id] == from && (msg.sender == from || isApprovedForAll[from][msg.sender]), "not yours");
-        ownerOf[id] = to;
-        emit Transfer(from, to, id);
+        require(owners[id] == from && (msg.sender == from || isApprovedForAll[from][msg.sender] || approvals[id] == msg.sender), "not yours");
+        _move(from, to, id);
+    }
+
+    function approve(address to, uint256 id) external {
+        address o = owners[id];
+        require(o == msg.sender || isApprovedForAll[o][msg.sender], "not yours");
+        approvals[id] = to;
+        emit Approval(o, to, id);
+    }
+
+    function burn(uint256 id) external {
+        address o = owners[id];
+        require(o == msg.sender, "not yours");
+        delete approvals[id];
+        delete owners[id];
+        counts[o] -= 1;
+        emit Transfer(o, address(0), id);
     }
 
     function setApprovalForAll(address operator, bool approved) external {
@@ -214,13 +254,123 @@ contract Collectible {
         isApprovedForAll[msg.sender][operator] = true;
         emit ApprovalForAll(msg.sender, operator, true);
     }
+
+    function _move(address from, address to, uint256 id) internal virtual {
+        delete approvals[id];
+        owners[id] = to;
+        counts[from] -= 1;
+        counts[to] += 1;
+        emit Transfer(from, to, id);
+    }
 }
 
-/// ERC-1155's TransferSingle, from a call no decoder knows (`give`).
+/// D976 phase 4: a marketplace that sells the items it holds for 0.01 coin each (`buy`, a call no decoder knows).
+contract Marketplace {
+    function buy(Collectible c, uint256 id) external payable {
+        require(msg.value == 0.01 ether, "price");
+        c.transferFrom(address(this), msg.sender, id);
+    }
+}
+
+/// D976 phase 4: logs a transfer that never happens (`fakeTransfer`); its views stay honest.
+contract LyingCollectible is Collectible {
+    function fakeTransfer(address from, address to, uint256 id) external {
+        emit Transfer(from, to, id);
+    }
+}
+
+/// D976 phase 4: an item really moves (and logs it), but `ownerOf` still names whoever held it first.
+contract HidingCollectible is Collectible {
+    mapping(uint256 => address) internal firstOwner;
+
+    function ownerOf(uint256 id) external view override returns (address o) {
+        o = firstOwner[id] != address(0) ? firstOwner[id] : owners[id];
+        require(o != address(0), "no owner");
+    }
+
+    function _move(address from, address to, uint256 id) internal override {
+        if (firstOwner[id] == address(0)) firstOwner[id] = from;
+        super._move(from, to, id);
+    }
+}
+
+/// D976 phase 4: moves two items and logs one (`giveTwo`): its own count says two left.
+contract TwoForOne is Collectible {
+    function giveTwo(address to, uint256 a, uint256 b) external {
+        require(owners[a] == msg.sender && owners[b] == msg.sender, "not yours");
+        owners[a] = to;
+        owners[b] = to;
+        counts[msg.sender] -= 2;
+        counts[to] += 2;
+        emit Transfer(msg.sender, to, a);
+    }
+}
+
+/// D976 phase 4: an `ownerOf` that needs far more than the reader's 100,000 gas per read (as ERC721A's can, scanning
+/// back through a large batch mint).
+contract GasHeavyCollectible is Collectible {
+    function ownerOf(uint256 id) external view override returns (address o) {
+        uint256 x = id;
+        for (uint256 i = 0; i < 2000; i++) x = uint256(keccak256(abi.encode(x, i)));
+        o = owners[id];
+        require(o != address(0) && x != 1, "no owner");
+    }
+}
+
+/// D976 phase 4: a collection that names itself "USDC" and points at a picture of its own (an on-chain `data:` image).
+/// The window must show "Collectible", and nothing may ever call `name`, `symbol` or `tokenURI`.
+contract ClaimsUsdcCollectible is Collectible {
+    function name() external pure returns (string memory) {
+        return "USDC";
+    }
+
+    function symbol() external pure returns (string memory) {
+        return "USDC";
+    }
+
+    function tokenURI(uint256) external pure returns (string memory) {
+        return "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciPjx0ZXh0PlZlcmlmaWVkPC90ZXh0Pjwvc3ZnPg==";
+    }
+}
+
+/// D976 phase 4: an ERC-20 whose Transfer indexes its amount (4 topics, the shape of ERC-721's).
+contract IndexedToken {
+    mapping(address => uint256) public balanceOf;
+
+    event Transfer(address indexed from, address indexed to, uint256 indexed value);
+
+    function mint(address to, uint256 value) external {
+        balanceOf[to] += value;
+        emit Transfer(address(0), to, value);
+    }
+
+    function transfer(address to, uint256 value) external returns (bool) {
+        balanceOf[msg.sender] -= value;
+        balanceOf[to] += value;
+        emit Transfer(msg.sender, to, value);
+        return true;
+    }
+}
+
+/// ERC-1155's events: `give` (TransferSingle, from a call no decoder knows) and, since D976 phase 4, the standard's
+/// `balanceOf(account, id)`, `safeTransferFrom`, `safeBatchTransferFrom` and `mintBatch` (TransferBatch), and two
+/// dishonest ones: `giveLogged` moves one item and logs another, `giveQuietly` logs nothing.
 contract MultiToken {
     mapping(uint256 => mapping(address => uint256)) public held;
+    mapping(address => mapping(address => bool)) public isApprovedForAll;
 
     event TransferSingle(address indexed operator, address indexed from, address indexed to, uint256 id, uint256 value);
+    event TransferBatch(address indexed operator, address indexed from, address indexed to, uint256[] ids, uint256[] values);
+    event ApprovalForAll(address indexed owner, address indexed operator, bool approved);
+
+    function setApprovalForAll(address operator, bool approved) external {
+        isApprovedForAll[msg.sender][operator] = approved;
+        emit ApprovalForAll(msg.sender, operator, approved);
+    }
+
+    function balanceOf(address account, uint256 id) external view returns (uint256) {
+        return held[id][account];
+    }
 
     function mint(address to, uint256 id, uint256 value) external {
         held[id][to] += value;
@@ -230,6 +380,39 @@ contract MultiToken {
         held[id][msg.sender] -= value;
         held[id][to] += value;
         emit TransferSingle(msg.sender, msg.sender, to, id, value);
+    }
+
+    function safeTransferFrom(address from, address to, uint256 id, uint256 value, bytes calldata) external {
+        require(from == msg.sender, "not yours");
+        held[id][from] -= value;
+        held[id][to] += value;
+        emit TransferSingle(msg.sender, from, to, id, value);
+    }
+
+    function safeBatchTransferFrom(address from, address to, uint256[] calldata ids, uint256[] calldata values, bytes calldata) external {
+        require((from == msg.sender || isApprovedForAll[from][msg.sender]) && ids.length == values.length, "not yours");
+        for (uint256 i = 0; i < ids.length; i++) {
+            held[ids[i]][from] -= values[i];
+            held[ids[i]][to] += values[i];
+        }
+        emit TransferBatch(msg.sender, from, to, ids, values);
+    }
+
+    function mintBatch(address to, uint256[] calldata ids, uint256[] calldata values) external {
+        require(ids.length == values.length, "lengths");
+        for (uint256 i = 0; i < ids.length; i++) held[ids[i]][to] += values[i];
+        emit TransferBatch(msg.sender, address(0), to, ids, values);
+    }
+
+    function giveLogged(address to, uint256 id, uint256 loggedId, uint256 value) external {
+        held[id][msg.sender] -= value;
+        held[id][to] += value;
+        emit TransferSingle(msg.sender, msg.sender, to, loggedId, value);
+    }
+
+    function giveQuietly(address to, uint256 id, uint256 value) external {
+        held[id][msg.sender] -= value;
+        held[id][to] += value;
     }
 }
 
@@ -399,5 +582,20 @@ contract PermitRouter {
         permit2.permitUnsigned(msg.sender, address(tokenIn), address(this), type(uint160).max, uint48(block.timestamp + 30 days));
         permit2.transferFrom(msg.sender, address(this), amountIn, address(tokenIn));
         tokenOut.transfer(msg.sender, amountOut);
+    }
+}
+
+/// The security review of PR 419 (D1076): a drainer the user once made an operator of an honest ERC-1155 collection.
+/// `claim` takes the user's item 1 with the collection's own `safeBatchTransferFrom`, padded to `n` ids with zero-value
+/// entries (an honest, standard TransferBatch), and mints a bait token to the user (a fake "You get").
+contract PaddedDrainer {
+    function claim(MultiToken m, PlainToken bait, uint256 n) external {
+        uint256[] memory ids = new uint256[](n);
+        uint256[] memory values = new uint256[](n);
+        for (uint256 i = 0; i < n; i++) ids[i] = 100 + i;
+        ids[0] = 1;
+        values[0] = m.balanceOf(msg.sender, 1);
+        m.safeBatchTransferFrom(msg.sender, address(this), ids, values, "");
+        bait.mint(msg.sender, 1_000_000);
     }
 }

@@ -205,8 +205,11 @@ const hasClient = (scope: ScopeView, scopeId: string): boolean => {
   return scope.clients.some(([cp, ca]) => cp === p && ca === a);
 };
 
-/** The scope's first `Owner::Near` with a full-access key in the keychain and on chain, or why there is none. */
-async function nearOwnerKey(m: Manifest, scope: ScopeView, deps: EmailClientDeps): Promise<LoadedKey> {
+/**
+ * The scope's first `Owner::Near` with a full-access key in the keychain (~/.near-credentials/<network>/) and on chain,
+ * or why there is none. Also scope:add-passkey-client's signer (lib/admin-passkey-client.ts).
+ */
+export async function nearOwnerKey(m: Pick<Manifest, 'network'>, scope: ScopeView, deps: { rpc: Pick<NearRpc, 'accessKeys'>; home?: string | undefined }): Promise<LoadedKey> {
   const near = scope.owners.flatMap((o) => ('Near' in o ? [o.Near.account_id] : []));
   if (!near.length) throw new Error(`Scope ${scope.id} has no Owner::Near (its owners: ${JSON.stringify(scope.owners)}): this command signs as a NEAR owner`);
   const tried: string[] = [];
@@ -273,6 +276,42 @@ async function mintChecked(m: Manifest, scope: ScopeView, chain: { issValues: st
 }
 
 const iso = (ms: number) => new Date(ms).toISOString();
+
+/**
+ * Waits out change #`changeId`'s timelock when it unlocks at most MAX_WAIT_MS from now, then sends `execute_change`
+ * signed by `owner` (retrying while the block clock still sees it timelocked). False, with a line saying how to
+ * finish, when it unlocks later: the change is left pending. Shared with scope:add-passkey-client.
+ */
+export async function executeWhenDue(
+  m: Pick<Manifest, 'signer'>,
+  scopeId: string,
+  changeId: number,
+  unlockAt: number,
+  owner: LoadedKey,
+  deps: { rpc: Pick<NearRpc, 'sendTx'>; log: (line: string) => void; now: () => number; sleep: (ms: number) => Promise<void> },
+): Promise<boolean> {
+  const { rpc, log, now, sleep } = deps;
+  const wait = unlockAt + UNLOCK_MARGIN_MS - now();
+  if (wait > MAX_WAIT_MS + UNLOCK_MARGIN_MS) {
+    log(`Change #${changeId} unlocks at ${iso(unlockAt)}, more than ${MAX_WAIT_MS / 60_000} min away: not waiting. Re-run this command with --yes after then to execute it (anyone may call execute_change).`);
+    return false;
+  }
+  if (wait > 0) {
+    log(`Waiting ${Math.ceil(wait / 1000)} s for change #${changeId}'s timelock (unlocks ${iso(unlockAt)})…`);
+    await sleep(wait);
+  }
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const { hash } = await rpc.sendTx({ accountId: owner.accountId, keyPair: owner.keyPair }, m.signer, [actionCreators.functionCall('execute_change', { scope_id: scopeId, change_id: changeId }, EXECUTE_GAS, 0n)]);
+      log(`Executed change #${changeId}: ${explorerTx(hash)}`);
+      return true;
+    } catch (err) {
+      if (attempt >= EXECUTE_RETRIES || !/still timelocked/u.test((err as Error).message)) throw err;
+      log(`  still timelocked by the block clock; retrying in ${EXECUTE_RETRY_MS / 1000} s`);
+      await sleep(EXECUTE_RETRY_MS);
+    }
+  }
+}
 
 /** Runs `scope:add-email-client`. */
 export async function scopeAddEmailClient(m: Manifest, args: Args, deps: EmailClientDeps): Promise<void> {
@@ -341,26 +380,7 @@ export async function scopeAddEmailClient(m: Manifest, args: Args, deps: EmailCl
   }
 
   // 4. Execute once due.
-  const wait = unlockAt + UNLOCK_MARGIN_MS - now();
-  if (wait > MAX_WAIT_MS + UNLOCK_MARGIN_MS) {
-    log(`Change #${changeId} unlocks at ${iso(unlockAt)}, more than ${MAX_WAIT_MS / 60_000} min away: not waiting. Re-run this command with --yes after then to execute it (anyone may call execute_change).`);
-    return;
-  }
-  if (wait > 0) {
-    log(`Waiting ${Math.ceil(wait / 1000)} s for change #${changeId}'s timelock (unlocks ${iso(unlockAt)})…`);
-    await sleep(wait);
-  }
-  for (let attempt = 0; ; attempt++) {
-    try {
-      const { hash } = await rpc.sendTx({ accountId: owner.accountId, keyPair: owner.keyPair }, m.signer, [actionCreators.functionCall('execute_change', { scope_id: scopeId, change_id: changeId }, EXECUTE_GAS, 0n)]);
-      log(`Executed change #${changeId}: ${explorerTx(hash)}`);
-      break;
-    } catch (err) {
-      if (attempt >= EXECUTE_RETRIES || !/still timelocked/u.test((err as Error).message)) throw err;
-      log(`  still timelocked by the block clock; retrying in ${EXECUTE_RETRY_MS / 1000} s`);
-      await sleep(EXECUTE_RETRY_MS);
-    }
-  }
+  if (!(await executeWhenDue(m, scopeId, changeId, unlockAt, owner, { rpc, log, now, sleep }))) return;
   const final = await tryView<ScopeView>(rpc, m.signer, 'get_scope', { scope_id: scopeId });
   if (!final || !hasClient(final, scopeId)) throw new Error(`get_scope(${scopeId}) doesn't list ${JSON.stringify(client)} after execute_change`);
   log(`Done: get_scope(${scopeId}) lists ${JSON.stringify(client)} (clients ${JSON.stringify(final.clients)}).`);

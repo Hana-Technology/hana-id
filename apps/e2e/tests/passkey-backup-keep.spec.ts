@@ -310,7 +310,7 @@ test('the passkey’s removal is in force: the member’s notice says “A passk
   await expect(popup.locator('h1')).toHaveText('A passkey was removed');
   await expect(popup.locator('#member-link-what')).toHaveText(`On ${removalDateText(w.at, 7 * DAY)}. Whoever had it may still be able to use this wallet’s money.`);
   await expect(popup.getByText('open the same wallet')).toHaveCount(0);
-  await expect(popup.locator('.actions button')).toHaveText(['That was me', 'I didn’t do this']);
+  await expect(popup.locator('.actions button')).toHaveText(['That was me', 'Remove this link']);
   await shot(popup, '14-member-passkey-removed');
   await popup.click('#member-was-me');
   await signedIn(page, popup, w, sub);

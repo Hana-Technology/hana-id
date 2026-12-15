@@ -379,6 +379,17 @@ Since 0.7.0, from Journear Passport's side (every SDK release, on sandbox-dev si
    passkey" button that calls `hana.login({ method: 'passkey' })` in its click if you want one (the window offers a
    passkey anyway), and show `passkeyRemoval` where you show the wallet's sign-in methods.
 
+**2026-12-15: stay signed in for up to 7 days on `sandbox-dev`** (a change on Journear's side, not an SDK release:
+nothing to install, and no code of yours changes. From `sandbox-dev`'s next deploy.)
+
+- On **Login & sessions**, the session limit can now be set up to 6 days 23 h 50 min (7 days less 10 minutes). Your
+  app's limit doesn't change by itself: it stays at what it is (23 h 50 min by default).
+- **Please keep it at 23 h 50 min or less for now.** A safety check comes first; Journear will tell you when.
+- A longer limit means a user who comes back within it opens the wallet with no sign-in. It also means someone with
+  that user's unlocked browser can use the wallet for that long.
+- Auto-approve still asks the user again at least once a day.
+- Other environments: unchanged (at most 23 h 50 min).
+
 **0.7.0** (after 0.5.3, **sent 2026-12-11**; same
 environments: `sandbox-dev`). There is no 0.6.0: it was a draft that was never sent out, and everything in it is in
 0.7.0. Code written for 0.5.3 builds as it is. Two things the SDK does changed (a repeat `login()`, signing while
@@ -1163,7 +1174,7 @@ button.addEventListener('click', async () => {
   nothing else reaches your page. A method linked to someone's wallet (it opens that wallet but isn't its first
   sign-in) is asked, before its sign-in opens the wallet, whether to keep the link or remove itself (not for a Gmail
   address linked automatically to its own Google account). **That was me** (not asked again about that link in that
-  browser), or **I didn't do this** then **Sign in to move money out**: `login()` goes on as usual. **I didn't do this** then
+  browser), or **Remove this link** then **Sign in to move money out**: `login()` goes on as usual. **Remove this link** then
   **Yes, remove it**: `login()` rejects with `login_cancelled` and `data.reason: 'link_remove'`,
   and the popup finishes the removal (one more code, or Google); a later sign-in with that method opens a new wallet
   of its own. Otherwise the popup closes itself once the sign-in reaches its last step on NEAR ("The window closes
@@ -1414,7 +1425,7 @@ You set these per app in the partner portal: **Login & sessions** for the first 
 | Setting | Values | Default |
 |---|---|---|
 | Persistence | `'session'` (the wallet survives reloads under a server-held share) or `'none'` (every page load logs in) | `'session'` |
-| Session limit | 1 h to 23 h 50 min | 23 h 50 min |
+| Session limit | 1 h to 23 h 50 min; on `sandbox-dev`, up to 6 days 23 h 50 min (7 days less 10 minutes) | 23 h 50 min |
 | Idle limit | 15 min to the session limit | the session limit (23 h 50 min) |
 | Raw signing | `'off'` or `'approval'` | `'off'` |
 | Auto-approve policy | none, or a policy ([section 9](#9-auto-approve-policies)) | none |
@@ -1440,7 +1451,7 @@ EIP-2612, DAI and Permit2 signatures), collectible transfers and `setApprovalFor
 path payments, Soroban token transfers and approvals, several steps when each is one of these, and sponsored calls)
 with the recipient, spender or program written out whole; then the user's account, the network and the most the
 network fee can be as rows (since 2026-12-07). The window's header shows your app's logo (or its first letter in a
-tile), its name and website, and "2 of 3" when more requests are waiting (in an env with the queue line on, D1056,
+tile), its name and website, and "2 of 3" when more requests are waiting (on sandbox-dev, where the queue line is on, D1056 and D1070,
 also "2 more after this." and, from the second request in the window on, "New request."; the count is what was
 waiting when that request was shown, so requests you send one after the other show no line on the first). An address or key in a
 sentence is shortened (`0x3333…3333`) and written out whole once, in its own labelled row right under it (two that
@@ -1532,8 +1543,7 @@ and you don't need to: your app's name and logo (**Branding**, [section 1](#your
 are yours.
 
 - **The sign-in window** asks how to sign in (Google or email), then shows its progress. A sign-in method linked to
-  someone's wallet is first told that both sign-ins open the same wallet, and asked **That was me** or **I didn't do
-  this** (which asks before it removes the link, and lets the user sign in once first to move money out); a pending link shows a banner with a small **Cancel
+  someone's wallet is first told that both sign-ins open the same wallet, and asked **That was me** or **Remove this link** (which asks before it removes the link, and lets the user sign in once first to move money out); a pending link shows a banner with a small **Cancel
   this link** button (alone on the sign-in that just made the link; at later sign-ins, "Don't recognise it?" before
   it). The sign-in a wallet was made with sees each other sign-in with "Don't recognise it?" and a small **Remove it**
   button, which asks before it removes anything: as a banner at every sign-in for 7 days after it was added, then as
@@ -2419,8 +2429,8 @@ example repeated deposits into your contract. It needs two opt-ins:
 1. **You** set a policy for your app. It takes effect after the delay (24 h; 60 s on sandbox-dev).
 2. **Each user** accepts that exact policy once, in a Journear Passport popup that shows your app, your verified origin, the
    policy's label, every contract (its name, short address and explorer link: see "Contract names" below), the
-   functions, the address rule and the limits. A changed policy asks every user again. Coming later (built, switched
-   off in every environment, D1058): a shorter window that shows the limits, each network ("Tokens: No limit", as no
+   functions, the address rule and the limits. A changed policy asks every user again. On sandbox-dev (on there since
+   D1070; off in every other environment, D1058): a shorter window that shows the limits, each network ("Tokens: No limit", as no
    policy caps a token amount), each contract by name and how many of its functions can send to anyone, with your
    label, the function names, exact amounts and explorer links under **More details**. Your app gets the same answer.
 

@@ -372,13 +372,17 @@ describe('passkey linking piece 2: the gate (the passkey switch and SDK 0.8.0)',
     expect(await notice(t, run, 2)).toMatchObject({ t: 'link_waiting', provider: 'google', prove: { commitment: { rootIk: keyOf(G) } } });
   });
 
-  it('inert in every env today: no manifest in envs/ switches passkeys on, so no page there is ever offered this', () => {
+  it('only sandbox-dev switches passkeys on (D1068): its pages on SDK 0.8.0 or later get this, every other env’s none', () => {
     const manifests = loadManifests();
     expect(manifests.length).toBeGreaterThan(0);
     for (const m of manifests) {
       const env = hanaEnv(m);
-      expect(env ?? {}, m.name).not.toHaveProperty('passkey');
-      for (const sdk of [SDK, '0.9.0', '1.0.0']) expect(passkeyWalletsOpen((env ?? {}) as HanaEnv, sdk), `${m.name} ${sdk}`).toBe(false);
+      const on = m.name === 'sandbox-dev';
+      if (on) expect(env?.passkey, m.name).toEqual({ rpId: new URL(m.authOrigin!).hostname });
+      else expect(env ?? {}, m.name).not.toHaveProperty('passkey');
+      for (const sdk of [SDK, '0.9.0', '1.0.0']) expect(passkeyWalletsOpen((env ?? {}) as HanaEnv, sdk), `${m.name} ${sdk}`).toBe(on);
+      for (const sdk of OLD_SDKS) expect(passkeyWalletsOpen((env ?? {}) as HanaEnv, sdk), `${m.name} ${sdk}`).toBe(false);
     }
+    expect(manifests.map((m) => m.name)).toContain('sandbox-dev');
   });
 });

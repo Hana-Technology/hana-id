@@ -376,6 +376,31 @@ export function longSessionsProblem(m: { network: string; longSessions?: { enabl
 }
 
 /**
+ * D1074: longer sessions on is for dev envs only (`local*`, `sandbox*`; on in sandbox-dev since 2026-12-15) until a
+ * go-live decision (`mainnet-readiness.md` 1.24, 1.26): a testnet env of any other name (staging, a production-like
+ * testnet env) needs that decision too. Not a schema rule, as the dev-env rule of `allowSignerFullAccessKey` and the
+ * watchdog's `sameAccountAsApi` are not (a schema refusal would break every fixture that renames sandbox-dev): the
+ * two generators that write the var (`LONG_SESSIONS`, the API's and the email issuer's `gen-wrangler`) refuse it.
+ */
+export function longSessionsDevEnvProblem(m: { name: string; longSessions?: { enabled: boolean } | undefined }): string | null {
+  if (m.longSessions?.enabled !== true || isDevEnv(m.name)) return null;
+  return `envs/${m.name}.json: longSessions.enabled is for local*/sandbox* envs only (D1074): turning sessions of up to 7 days on for ${m.name} needs its own decision first`;
+}
+
+/**
+ * The approval window's switches (D1049, D1056, D1058; on for sandbox-dev since D1070) are for a testnet dev env
+ * (`local*`, `sandbox*`) only until a go-live decision: any one set to `true` elsewhere is refused (false is the same
+ * build as absent, so it passes). One message per switch that is on.
+ */
+export function approvalWindowProblems(m: { name: string; network: string; approvalWindow?: { rejectMainOnRed?: boolean | undefined; simplerConsent?: boolean | undefined; queueLine?: boolean | undefined; reviewedPrograms?: boolean | undefined } | undefined }): string[] {
+  const w = m.approvalWindow;
+  if (!w || (isDevEnv(m.name) && m.network === 'testnet')) return [];
+  return (['rejectMainOnRed', 'simplerConsent', 'queueLine', 'reviewedPrograms'] as const)
+    .filter((k) => w[k] === true)
+    .map((k) => `approvalWindow.${k} is for a testnet dev env (local*, sandbox*) only: turning it on for ${m.name} on ${m.network} needs its own decision first`);
+}
+
+/**
  * passkey-spec.md piece 6, P5-a: the manifest's passkey switch. Its passkey domain must be the auth origin's exact host
  * ("Domains and pages": `rp_id = host(authOrigin)`, never a parent name), so a changed `authOrigin` can't move it
  * unseen; and it is testnet only until production's passkey domain is chosen (D966 decision 14) and passkeys are
@@ -672,18 +697,31 @@ export const manifestSchema = z
      * until its contract is layout v6): 24 hours and 23 h 50 min, as before. Turn it on only AFTER the env's API of
      * that build is deployed and the contract there is upgraded to layout v6 (docs/operations.md "Longer sessions":
      * an older contract refuses a session over 24 hours, at the relayer's cost). An auto-approve consent stays at
-     * 23 h 50 min at most either way. Refused on any network but testnet until that decision (`longSessionsProblem`).
+     * 23 h 50 min at most either way. Refused on any network but testnet until that decision (`longSessionsProblem`),
+     * and by the generators outside `local*`/`sandbox*` envs (`longSessionsDevEnvProblem`, D1074). On in sandbox-dev
+     * since D1074 (2026-12-15).
      */
     longSessions: z.object({ enabled: z.boolean() }).strict().optional(),
     /**
      * Passkey sign-in (passkey-spec.md piece 6, P5-a): `{ "rpId": "<the auth origin's host>" }`. Present: the API gets
      * the var `PASSKEYS = "on"` (`POST /v1/login` takes a passkey proof, `GET /v1/app` may list `passkey` for an app
      * that has it and whose scope's passkey client is in force) and the pages' build gets `HanaEnv.passkey` with this
-     * passkey domain. Absent (every env today): all of it is off. Turn it on only after the env's contract is layout
-     * v7 with this `(rp_id, origin)` pair in force (docs/operations.md "Passkey brakes"). Its limits are piece 7's. Rules:
+     * passkey domain. Absent: all of it is off. Only sandbox-dev's manifest has it (D1068); deploy it only with the
+     * env's contract at layout v7 (fail closed until this `(rp_id, origin)` pair is in force; docs/operations.md
+     * "Passkey brakes", "Switching passkeys on (sandbox-dev)"). Its limits are piece 7's. Rules:
      * `passkeyProblems` (testnet only; the auth origin's exact host) and `passkeyEmailIssuerProblem` (needs `emailIssuer`, D1062).
      */
     passkey: z.object({ rpId: z.string().min(1).max(253) }).strict().optional(),
+    /**
+     * D1069: the scopes the env's public demo pages use (`["s2"]` on sandbox-dev). Staff tools that would change who can
+     * sign in to a scope refuse these unless told otherwise (`scope:add-passkey-client --allow-demo-scope`). Absent: none.
+     */
+    demoScopes: z
+      .array(z.string().regex(/^s[1-9]\d{0,9}$/u, 'a scope id (s1, s2, …)'))
+      .min(1)
+      .max(16)
+      .refine((v) => new Set(v).size === v.length, 'each scope once')
+      .optional(),
     /**
      * D1060: the passkey removal burst alarm's levels (`removal-alarm.ts`): `{ requests: { warn: {hour?, day?, week?},
      * alarm: {hour?, day?, week?} }, disputedCancels: { warn, alarm } }`. The API counts, env-wide, the removal requests
@@ -704,27 +742,37 @@ export const manifestSchema = z
      * `rejectMainOnRed: true` puts `HanaEnv.rejectMainOnRed` into the auth pages' build: on a request window with a red
      * box "Reject" is the main (filled) button and the other reads "Approve anyway" (outlined); on an
      * automatic-approvals window with a red line, "Don't allow" and "Allow anyway". Absent or false (every env until
-     * piece 6 has reviewed that env's pilot partners' programs and tokens, D1007): the buttons are as before. Turned on
-     * per env only on the Tech Lead's word (docs/operations.md "Reject first on red windows").
+     * piece 6 has reviewed that env's pilot partners' programs and tokens, D1007; D1070 kept it off on sandbox-dev):
+     * the buttons are as before. Turned on per env only on the Tech Lead's word (docs/operations.md "Reject first on
+     * red windows").
      *
      * D1058 (simpler approvals, piece 5): `simplerConsent: true` puts `HanaEnv.simplerConsent` into the auth pages'
      * build: the automatic-approvals window shows a short main view and today's rows word for word under "More
-     * details". Absent or false (every env at merge): the window is as before. Turned on per env only on the Tech
-     * Lead's word (docs/operations.md "The shorter automatic-approvals window").
+     * details". Absent or false: the window is as before. Turned on per env only on the Tech Lead's word
+     * (docs/operations.md "The shorter automatic-approvals window"); on for sandbox-dev since D1070.
      *
      * The line for queued requests: `queueLine: true` puts `HanaEnv.queueLine` into the auth pages' build: a
      * request window with more requests waiting says so as the last row of the "who is asking" box ("2 more after
      * this."), every request after the first in the window starts with "New request.", and the screen between two
      * requests says "Loading the request…" in place of "Go back to {App}.". Absent or false: the windows are as before.
-     * Turned on per env only on the Tech Lead's word.
+     * Turned on per env only on the Tech Lead's word; on for sandbox-dev since D1070.
      *
-     * The three switches are independent; each is optional, but the block names at least one (`{}` is refused).
+     * D1078 (simpler approvals piece 6, piece C): `reviewedPrograms: true` puts `HanaEnv.reviewedPrograms` into the
+     * auth pages' build: the approval window reads a request against Journear's reviewed program calls
+     * (packages/core/src/reviewed-programs.ts; a Sodax swap or bridge read completely, with the vault's ownAddresses,
+     * gets its own title and card, and one whose money goes to someone else a red line of its own). An entry counts
+     * only once both reviewers have signed it (docs/program-review.md), so with every entry unsigned the switch
+     * changes nothing on screen. Absent or false: the window is as before. Off in every env at merge; turned on per env
+     * only on the Tech Lead's word (docs/operations.md "Reviewed program calls").
+     *
+     * The four switches are independent; each is optional, but the block names at least one (`{}` is refused). Each
+     * is refused `true` outside a testnet dev env (`local*`, `sandbox*`): `approvalWindowProblems`.
      */
     // queueLine: D1056 (simpler approvals piece 7); how to turn it on: docs/operations.md "The line for queued requests".
     approvalWindow: z
-      .object({ rejectMainOnRed: z.boolean().optional(), simplerConsent: z.boolean().optional(), queueLine: z.boolean().optional() })
+      .object({ rejectMainOnRed: z.boolean().optional(), simplerConsent: z.boolean().optional(), queueLine: z.boolean().optional(), reviewedPrograms: z.boolean().optional() })
       .strict()
-      .refine((w) => w.rejectMainOnRed !== undefined || w.simplerConsent !== undefined || w.queueLine !== undefined, { message: 'approvalWindow names at least one switch (rejectMainOnRed, simplerConsent, queueLine)' })
+      .refine((w) => w.rejectMainOnRed !== undefined || w.simplerConsent !== undefined || w.queueLine !== undefined || w.reviewedPrograms !== undefined, { message: 'approvalWindow names at least one switch (rejectMainOnRed, simplerConsent, queueLine, reviewedPrograms)' })
       .optional(),
     /** Hana Home derives per UTC day across the env; 0 turns them off. Absent: the API's default (500). */
     homeDerivesPerDay: z.number().int().min(0).max(9_999_999).optional(),
@@ -877,6 +925,7 @@ export const manifestSchema = z
     const confirmations = deployConfirmationsProblem(m);
     if (confirmations) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['deployConfirmations'], message: confirmations });
     for (const message of passkeyProblems(m)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['passkey'], message });
+    for (const message of approvalWindowProblems(m)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['approvalWindow'], message });
     if (m.removalAlarm !== undefined) for (const message of removalAlarmProblems(m.removalAlarm)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['removalAlarm'], message });
     const noNotice = passkeyEmailIssuerProblem(m);
     if (noNotice) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['passkey'], message: noNotice });

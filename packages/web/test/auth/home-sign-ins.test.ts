@@ -378,7 +378,7 @@ describe('what it shows', () => {
     await shown(h);
     const me = rows()[0]!;
     expect([me.kind, me.role, me.you]).toEqual(['email', 'member', true]);
-    expect(me.text).toContain('Didn’t link it yourself? Sign in to this app with it, choose “I didn’t do this”, then “Yes, remove it”. After that, it no longer opens this wallet, and signing in with it opens a new, empty wallet.');
+    expect(me.text).toContain('Didn’t link it yourself, or want it gone? Sign in to this app with it, choose “Remove this link”, then “Yes, remove it”. After that, it no longer opens this wallet, and signing in with it opens a new, empty wallet.');
     expect(me.text).toContain(SIGN_IN_TEXT.removeOwnMoney);
     expect(me.text).toContain(SIGN_IN_TEXT.removeOwnNotAsked);
   });
@@ -1115,13 +1115,13 @@ describe('a wallet made with a passkey (layout v7, D1013): the table follows ret
 describe('the lines that send the user to sign in (D874 as amended)', () => {
   it('an added sign-in’s own removal: two sentences naming the notice’s answer (D961), the money advice, and what to do when it isn’t asked (an automatic same-address link, or “That was me” before)', () => {
     for (const [kind, auto, label] of [
-      ['email', false, '“I didn’t do this”'],
-      ['email', true, '“I didn’t do this”'],
-      ['google', false, '“I didn’t do this”'],
-      ['google', true, '“I didn’t do this” or “I don’t recognise it”'],
+      ['email', false, '“Remove this link”'],
+      ['email', true, '“Remove this link”'],
+      ['google', false, '“Remove this link”'],
+      ['google', true, '“Remove this link” or “I don’t recognise it”'],
     ] as const) {
       const lines = pointerText({ kind: 'remove_own' }, row('member', 'e', { kind, you: true, auto })).lines;
-      expect(lines[0]).toBe(`Didn’t link it yourself? Sign in to this app with it, choose ${label}, then “Yes, remove it”. After that, it no longer opens this wallet, and signing in with it opens a new, empty wallet.`);
+      expect(lines[0]).toBe(`Didn’t link it yourself, or want it gone? Sign in to this app with it, choose ${label}, then “Yes, remove it”. After that, it no longer opens this wallet, and signing in with it opens a new, empty wallet.`);
       for (const sentence of lines[0]!.split(/(?<=[.?]) /u)) expect(sentence.split(' ').length, sentence).toBeLessThanOrEqual(22);
       expect(lines).toContain(SIGN_IN_TEXT.removeOwnMoney);
       expect(lines).toContain('Not asked? You may have answered “That was me” in that browser before. Try signing in in a private window. If this was added automatically because both use the same address, you won’t be asked.');

@@ -218,8 +218,9 @@ export const PASSKEY_ENV: HanaEnv = Object.freeze({
 
 // ---- "Reject" first on red windows, switched on (D1049, simpler approvals piece 3) ----
 //
-// The switch is off in every env (no manifest has `approvalWindow`), and E2E_ENV keeps it off, so every other spec sees
-// today's buttons. REJECT_FIRST_ENV is E2E_ENV with the switch on and nothing else changed: the same auth origin, so the
+// The switch is off in every env (no manifest has `rejectMainOnRed`; D1070 kept it off until piece 6), and E2E_ENV
+// keeps it off, so every other spec sees today's buttons.
+// REJECT_FIRST_ENV is E2E_ENV with the switch on and nothing else changed: the same auth origin, so the
 // partner page's SDK, the vault and the API are E2E_ENV's, unchanged. Its auth pages are built into a folder of their
 // own and served on PORTS.rejectFirstAuth as if at AUTH_ORIGIN (src/server/main.ts `servedAt`); a spec that wants them
 // routes AUTH_ORIGIN there in its own browser context (`REJECT_FIRST_UPSTREAM`), as live mode's routes do, so the real
@@ -289,7 +290,7 @@ export function withSigninFirst(source: string): string {
 
 // ---- the shorter automatic-approvals window, switched on (D1058, simpler approvals piece 5) ----
 //
-// As "Reject" first above: the switch is off in every env, and E2E_ENV keeps it off. SIMPLER_CONSENT_ENV is E2E_ENV
+// The switch is on in sandbox-dev's manifest only (D1070); E2E_ENV keeps it off. SIMPLER_CONSENT_ENV is E2E_ENV
 // with `simplerConsent` on and nothing else changed; SIMPLER_CONSENT_REJECT_FIRST_ENV has both switches on (piece 3's
 // and piece 5's are independent). Each env's auth pages are built into a folder of their own and served on a port of
 // their own as if at AUTH_ORIGIN; a spec routes AUTH_ORIGIN there in its own browser context (src/browser-routes.ts
@@ -306,7 +307,7 @@ export const SIMPLER_CONSENT_REJECT_FIRST_ENV: HanaEnv = Object.freeze({ ...E2E_
 
 // ---- The line for queued requests, switched on (D1056, simpler approvals piece 7) ----
 //
-// Off in every env, as reject-first is. QUEUE_LINE_ENV is REJECT_FIRST_ENV with `queueLine` on too (so the line is
+// Off in E2E_ENV (on in sandbox-dev's manifest only, D1070). QUEUE_LINE_ENV is REJECT_FIRST_ENV with `queueLine` on too (so the line is
 // tested beside the red form) and nothing else changed; its auth pages are served on PORTS.queueLineAuth as if at
 // AUTH_ORIGIN, and a spec that wants them routes AUTH_ORIGIN there in its own browser context (`QUEUE_LINE_UPSTREAM`).
 
@@ -314,6 +315,37 @@ export const QUEUE_LINE_ENV_NAME = 'local-e2e-queue-line';
 /** Where the queue-line env's auth pages are served (a spec's route sends AUTH_ORIGIN's requests here). */
 export const QUEUE_LINE_UPSTREAM = `http://127.0.0.1:${PORTS.queueLineAuth}`;
 export const QUEUE_LINE_ENV: HanaEnv = Object.freeze({ ...REJECT_FIRST_ENV, name: QUEUE_LINE_ENV_NAME, queueLine: true as const });
+
+// ---- Journear's reviewed program calls, switched on and test-signed (D1078, simpler approvals piece 6, piece C) ----
+//
+// Off in E2E_ENV and every env. Every real entry of core's list is unsigned (no two-person review yet), so with the
+// switch alone nothing on screen changes. REVIEWED_PROGRAMS_ENV is REJECT_FIRST_ENV with `reviewedPrograms` on, and its
+// auth pages are built from a copy of @hana-id/web in which the window's list (src/auth/reviewed-list.ts) is core's
+// with every entry given a test-only review and no open question (`withSignedReviewedCalls`), so the card, its red
+// lines and its buttons can be seen and tested in the real window (src/reviewed-calls-fixture.ts, test only).
+// Only this e2e build does that; nothing deployed is built from the copy. Its pages are served on PORTS.reviewedProgramsAuth as if at AUTH_ORIGIN
+// (`REVIEWED_PROGRAMS_UPSTREAM`, src/browser-routes.ts `routeReviewedPrograms`).
+
+export const REVIEWED_PROGRAMS_ENV_NAME = 'local-e2e-reviewed-programs';
+/** Where the reviewed-programs env's auth pages are served (a spec's route sends AUTH_ORIGIN's requests here). */
+export const REVIEWED_PROGRAMS_UPSTREAM = `http://127.0.0.1:${PORTS.reviewedProgramsAuth}`;
+export const REVIEWED_PROGRAMS_ENV: HanaEnv = Object.freeze({ ...REJECT_FIRST_ENV, name: REVIEWED_PROGRAMS_ENV_NAME, reviewedPrograms: true as const });
+/** The window's two lines in packages/web/src/auth/reviewed-list.ts, as built. */
+export const WINDOW_LIST_LINES =
+  'export const WINDOW_REVIEWED_PROGRAMS: readonly ReviewedProgramCall[] = REVIEWED_PROGRAMS;\nexport const WINDOW_REVIEW_NOTES: Readonly<Record<string, string>> = PROGRAM_REVIEW_NOTES;';
+/** The test-only fixture the e2e copy re-exports in their place (src/reviewed-calls-fixture.ts). */
+export const REVIEWED_CALLS_FIXTURE = decodeURIComponent(new URL('./reviewed-calls-fixture.ts', import.meta.url).pathname);
+/** The lines in the e2e copy: the fixture's signed list and notes. Not a real review. */
+export const WINDOW_LIST_SIGNED = `export { WINDOW_REVIEWED_PROGRAMS, WINDOW_REVIEW_NOTES } from ${JSON.stringify(REVIEWED_CALLS_FIXTURE)};`;
+/**
+ * reviewed-list.ts re-exporting the test-only fixture (WINDOW_LIST_SIGNED) in place of core's list and notes. The two
+ * lines must be there exactly once: anything else (a rename, no line, two) fails the build instead of building
+ * something else under this env's name.
+ */
+export function withSignedReviewedCalls(source: string): string {
+  if (source.split(WINDOW_LIST_LINES).length !== 2) throw new Error(`packages/web/src/auth/reviewed-list.ts must contain ${WINDOW_LIST_LINES} exactly once`);
+  return source.replace(WINDOW_LIST_LINES, WINDOW_LIST_SIGNED);
+}
 
 // ---- live mode: a pk_live_ app end to end ----
 //

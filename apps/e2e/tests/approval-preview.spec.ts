@@ -6,6 +6,8 @@
 // from its own values, as a provider does (a fixed file can't: every run asks with fresh random values). No request
 // leaves the machine. D976 phase 3: the "You allow" rows (a permission the run reads from the contract), the red "more
 // allowed" line, a larger permission at Approve, and "short of funds" when the provider's error doesn't name the account.
+// D976 phase 4 (D1076): collectibles (`p4-*`): one leaving, one bought, one allowed, 20 arriving folded, 20 leaving, an
+// item number of 78 digits, and more than Journear can list.
 //
 // With HANA_SHOTS_DIR set, the states are also saved as PNGs at the real popup's size, for the Tech Lead (Chromium):
 //
@@ -18,7 +20,7 @@
 import type { BrowserContext, Page, Route } from '@playwright/test';
 import { approvalContent } from '@hana-id/core';
 import { parseFunctionSignature } from '@hana-id/core/decode';
-import { type World, answer, approvalLog, operatorLog, permit2Log, permKey, transferLog, world } from '../../../packages/core/test/evm-preview/fake-node.ts';
+import { type World, ZERO, addressAnswer, answer, approvalLog, itemReadKey, nftApprovalLog, nftTransferLog, operatorLog, permit2Log, permKey, transferLog, world } from '../../../packages/core/test/evm-preview/fake-node.ts';
 import { AUTH_ORIGIN, PARTNER_ORIGIN, PREVIEW_AUTH_ORIGIN, PREVIEW_ORIGINS, PREVIEW_RPCS, VAULT_ORIGIN } from '../src/stack.ts';
 import { animationsDone, expect, fontsLoaded, test, whoWhereOnFirstScreen } from './fixtures.ts';
 
@@ -55,6 +57,8 @@ const SPENDER = '0x9b5e6c5a1cbd0c5b1e3bd4d61e4c1b4f8b3a2c10';
 /** A collection not on Journear's list. */
 const COLLECTION = '0x5555555555555555555555555555555555555555';
 const MAX = 2n ** 256n - 1n;
+/** A collection not on Journear's list (phase 4: its items are read, ownerOf and getApproved). */
+const NFT = '0x6a6a000000000000000000000000000000000001';
 
 const word = (v: bigint | string) => (typeof v === 'string' ? v.slice(2).toLowerCase().padStart(64, '0') : v.toString(16).padStart(64, '0'));
 const call = (sig: string, ...args: (bigint | string)[]) => `${parseFunctionSignature(sig).selector}${args.map(word).join('')}`;
@@ -162,7 +166,8 @@ async function shot(popup: Page, name: string): Promise<void> {
   // `-v3`: phase 2's screens after PR 265's re-check (2 inflows in view, arriving tokens' addresses in the folded
   // details), beside the earlier sets; `-v4` for the one PR 270's review reworded (short of funds). Phase 3's (`p3-*`):
   // `-v2`, after PR 270's review; `-v3` for the folded allowances (`p3-6*`), 1 in view after PR 270's failed verify.
-  const suffix = name === 'p2-6-would-fail-funds' ? '-v4' : name.startsWith('p2-') ? '-v3' : '-v2';
+  // Phase 4's (`p4-*`): no suffix (their first set).
+  const suffix = name === 'p2-6-would-fail-funds' ? '-v4' : name.startsWith('p2-') ? '-v3' : name.startsWith('p4-') ? '' : '-v2';
   const file = VARIANT_SHOTS[name] ? `${VARIANT_SHOTS[name]}-${VARIANT}` : `${name}${suffix}`;
   await popup.screenshot({ path: `${SHOTS}/${file}.png`, fullPage: true, animations: 'disabled' });
 }
@@ -386,7 +391,7 @@ test.describe('the EVM transaction preview, switched on (PREVIEW_ENV)', () => {
     const many = Array.from({ length: 21 }, (_, i) => `0x7a3c${(i + 1).toString(16).padStart(36, '0')}`);
     const tooMany = baseWorld(BASE_SEPOLIA, { user: { kind: 'ok', gasUsed: 150_000n, logs: many.map((t) => transferLog(t, UNKNOWN, ME, 1n)) } });
     await scene('p2-8-too-many', same(tooMany), BASE_SEPOLIA, unknownCall(BASE_SEPOLIA, USDC_BASE_SEPOLIA), async () => {
-      await expect(card(popup).locator('.preview-line.too-many')).toHaveText('The test run involved more tokens than Journear can list. No estimate is shown.');
+      await expect(card(popup).locator('.preview-line.too-many')).toHaveText('The test run involved more items than Journear can list. No estimate is shown.');
     });
 
     // Something it can't measure (a permission whose contract can't be read: its `allowance` read fails): its rows, and
@@ -573,6 +578,120 @@ test.describe('the EVM transaction preview, switched on (PREVIEW_ENV)', () => {
       'Northern Lights Decentralised Exchange Pro',
       'https://app.northern-lights-decentralised-exchange-staging.example.co.uk',
     );
+
+    // ---- D976 phase 4 (D1076): collectibles, each item read from its collection before and after the call ----
+    const owner = (id: bigint, before: string | null, after: string | null): [string, { before: bigint[] | null; after: bigint[] | null }] => [itemReadKey('owner', NFT, id), { before: before === null ? null : [addressAnswer(before)], after: after === null ? null : [addressAnswer(after)] }];
+    const listCall = (id: bigint) => evmTx(BASE_SEPOLIA, { data: call('list(address,uint256)', NFT, id) });
+
+    // One item leaving: the exact card's look and words, its collection once; the collection's count (3 to 2) is
+    // accounted for by the item, so no "Unlisted token" row (D2).
+    const sendOne = baseWorld(BASE_SEPOLIA, {
+      before: { native: 10n ** 18n, [NFT]: 3n },
+      change: { [NFT]: -1n },
+      user: { kind: 'ok', gasUsed: 90_000n, logs: [nftTransferLog(NFT, ME, UNKNOWN, 42n)] },
+      perms: new Map([owner(42n, ME, UNKNOWN)]),
+    });
+    await scene('p4-1-send-collectible', same(sendOne), BASE_SEPOLIA, listCall(42n), async () => {
+      const row = popup.getByRole('group', { name: 'Estimate: You send collectible 42' });
+      await expect(row).toBeVisible();
+      await expect(row.locator('.name')).toHaveText('Collectible');
+      await expect(row.locator('.move-sub')).toHaveText(['Item 42', 'Not on Journear’s list']);
+      await expect(row.locator('.amt-main')).toHaveText('−1 item');
+      await expect(card(popup).locator('dl.preview-collection dt')).toHaveText('Collection');
+      await expect(card(popup).locator('dl.preview-collection code.id-full')).toHaveText(/^0x6a6a/iu);
+      await expect(card(popup)).not.toContainText('Unlisted token');
+      await expect(card(popup).locator('.preview-line')).toHaveCount(0);
+      await firstScreen(popup);
+    });
+
+    // A marketplace buy: 0.01 ETH out, item 7 in (a mint: no owner before).
+    const buy = baseWorld(BASE_SEPOLIA, {
+      before: { native: 10n ** 18n, [NFT]: 0n },
+      change: { native: -(10n ** 16n), [NFT]: 1n },
+      user: { kind: 'ok', gasUsed: 110_000n, logs: [nftTransferLog(NFT, ZERO, ME, 7n)] },
+      perms: new Map([owner(7n, null, ME)]),
+    });
+    await scene('p4-2-get-collectible', same(buy), BASE_SEPOLIA, evmTx(BASE_SEPOLIA, { value: 10n ** 16n, data: call('buy(address,uint256)', NFT, 7n) }), async () => {
+      await expect(popup.getByRole('group', { name: 'Estimate: You send 0.01 ETH' })).toBeVisible();
+      const row = popup.getByRole('group', { name: 'Estimate: You get collectible 7' });
+      await expect(row.locator('.amt-main')).toHaveText('+1 item');
+      await expect(row.locator('.preview-pointer')).toHaveText(' Its address is under “More details”.');
+      await expect(card(popup).locator('.jp-alert-danger')).toHaveCount(0);
+      // Not measured for the first screen: coin sent with a call Journear can't read puts the exact card ("and maybe
+      // more") and the red box above the test run, as in window B.
+    });
+
+    // A single item allowed: who can take it.
+    const allowOne = baseWorld(BASE_SEPOLIA, {
+      user: { kind: 'ok', gasUsed: 60_000n, logs: [nftApprovalLog(NFT, ME, SPENDER, 42n)] },
+      perms: new Map([[itemReadKey('approved', NFT, 42n), { before: [addressAnswer(ZERO)], after: [addressAnswer(SPENDER)] }]]),
+    });
+    await scene('p4-3-allow-collectible', same(allowOne), BASE_SEPOLIA, listCall(42n), async () => {
+      const row = popup.getByRole('group', { name: 'Estimate: You allow collectible 42' });
+      await expect(row.locator('.amt-main')).toHaveText('1 item');
+      await expect(card(popup).locator('dl.preview-allow-id dt')).toHaveText(['Collection', 'Who can take it']);
+    });
+
+    // 20 items arriving (the most it lists, D5): one summary row, every one in the folded details.
+    const twenty = Array.from({ length: 20 }, (_, i) => BigInt(i + 1));
+    const airdropItems = baseWorld(BASE_SEPOLIA, {
+      before: { native: 10n ** 18n, [NFT]: 0n },
+      change: { [NFT]: 20n },
+      user: { kind: 'ok', gasUsed: 180_000n, logs: twenty.map((id) => nftTransferLog(NFT, ZERO, ME, id)) },
+      perms: new Map(twenty.map((id) => owner(id, null, ME))),
+    });
+    await scene('p4-4-many-arriving-folded', same(airdropItems), BASE_SEPOLIA, listCall(1n), async () => {
+      await expect(card(popup).locator('.group.in h4')).toHaveText('You get 20 items');
+      const summary = popup.getByRole('button', { name: 'Estimate: You get 20 items; all listed under “More details”' });
+      await expect(summary.locator('.what')).toHaveText('20 itemsNot on Journear’s list');
+      await expect(summary.locator('.preview-summary-end')).toHaveText('See all 20 ›');
+      await firstScreen(popup);
+    });
+    await seeAll(popup, popup.locator('.preview-slot button.preview-summary.in'), 'section.preview-more:not(.preview-more-allowed)', 'click');
+    await expect(popup.locator('.preview-fold .preview-more .preview-row.in')).toHaveCount(20);
+    await expect(popup.locator('.preview-fold .preview-more dl.preview-collection')).toHaveCount(1);
+    await shot(popup, 'p4-4b-many-arriving-fold-open');
+    await popup.locator('summary.details-toggle').click();
+
+    // 20 items leaving: every one a row in view (what leaves is never folded), the collection once after them.
+    const sweep = baseWorld(BASE_SEPOLIA, {
+      before: { native: 10n ** 18n, [NFT]: 20n },
+      change: { [NFT]: -20n },
+      user: { kind: 'ok', gasUsed: 180_000n, logs: twenty.map((id) => nftTransferLog(NFT, ME, UNKNOWN, id)) },
+      perms: new Map(twenty.map((id) => owner(id, ME, UNKNOWN))),
+    });
+    await scene('p4-5-many-leaving', same(sweep), BASE_SEPOLIA, listCall(1n), async () => {
+      await expect(card(popup).locator('.preview-row.out')).toHaveCount(20);
+      await expect(card(popup).locator('dl.preview-collection')).toHaveCount(1);
+    });
+
+    // An item number of 78 digits (D6): its first 6 and last 4 in view, the whole number once under "More details".
+    const longId = MAX;
+    const sendLong = baseWorld(BASE_SEPOLIA, {
+      before: { native: 10n ** 18n, [NFT]: 1n },
+      change: { [NFT]: -1n },
+      user: { kind: 'ok', gasUsed: 90_000n, logs: [nftTransferLog(NFT, ME, UNKNOWN, longId)] },
+      perms: new Map([owner(longId, ME, UNKNOWN)]),
+    });
+    await scene('p4-6-long-item-number', same(sendLong), BASE_SEPOLIA, listCall(longId), async () => {
+      const row = popup.getByRole('group', { name: 'Estimate: You send collectible 115792…9935' });
+      await expect(row.locator('.preview-item code')).toHaveText('115792…9935');
+      await expect(row.locator('.preview-pointer')).toHaveText(' Full number under “More details”.');
+    });
+    await popup.locator('summary.details-toggle').click();
+    await expect(popup.locator('.preview-fold dl.preview-item-ids code.id-full')).toHaveText(longId.toString());
+    await popup.locator('.preview-fold dl.preview-item-ids').scrollIntoViewIfNeeded();
+    await shot(popup, 'p4-6b-long-item-number-fold-open');
+    await popup.locator('summary.details-toggle').click();
+
+    // More items than it can list (21): the amber line, no rows (W4).
+    const tooManyItems = baseWorld(BASE_SEPOLIA, {
+      user: { kind: 'ok', gasUsed: 190_000n, logs: Array.from({ length: 21 }, (_, i) => nftTransferLog(NFT, ZERO, ME, BigInt(i + 1))) },
+    });
+    await scene('p4-7-too-many', same(tooManyItems), BASE_SEPOLIA, listCall(1n), async () => {
+      await expect(card(popup).locator('.preview-line.too-many')).toHaveText('The test run involved more items than Journear can list. No estimate is shown.');
+      await expect(card(popup).locator('.preview-row')).toHaveCount(0);
+    });
 
     // Window E: the providers can't run it: one quiet line, no card.
     const refuses = baseWorld(BASE_SEPOLIA, { user: { kind: 'error', code: -32601, message: 'the method eth_simulateV1 does not exist/is not available' } });

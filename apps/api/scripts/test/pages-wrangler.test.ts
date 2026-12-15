@@ -15,7 +15,9 @@ const apiDir = resolve(fileURLToPath(import.meta.url), '..', '..', '..');
 // Also without its emailIssuer block (the live manifest may or may not carry one); the email test adds a fixture block.
 // And without its dashboard blocks (sandbox-dev has them since M4): the exact-vars tests are for an env that runs the API
 // only; the batch C tests add a fixture set, and "sandbox-dev's own" cases below read the real manifest.
-const { identityToken: _identity, emailIssuer: _emailIssuer, console: _console, files: _files, admin: _admin, usage: _usage, email: _email, ownerGrantDelayMs: _ownerGrant, ...manifest } =
+// Without its passkey block too (sandbox-dev's since D1068), which needs the emailIssuer block dropped here; the
+// passkey cases add their own and read sandbox-dev's own.
+const { identityToken: _identity, emailIssuer: _emailIssuer, console: _console, files: _files, admin: _admin, usage: _usage, email: _email, ownerGrantDelayMs: _ownerGrant, passkey: _passkey, ...manifest } =
   loadEnv('sandbox-dev');
 
 const dirs: string[] = [];
@@ -29,7 +31,8 @@ afterEach(() => {
 });
 
 /** A manifest variant, validated by the real schema (so every case is one the schema accepts). */
-const variant = (patch: Partial<Manifest>): Manifest => manifestSchema.parse({ ...manifest, ...patch });
+// Without sandbox-dev's approval-window switches (D1070, refused under a non-dev name; they only change the auth pages' build).
+const variant = (patch: Partial<Manifest>): Manifest => manifestSchema.parse({ ...manifest, approvalWindow: undefined, ...patch });
 
 const readConfig = (path: string): Record<string, unknown> => {
   const text = readFileSync(path, 'utf8');
@@ -114,7 +117,9 @@ describe('page Worker configs', () => {
 
   it('auth: PASSKEYS = "on", /login’s connect-src for the login relay, only with a `passkey` block (piece 6-2)', () => {
     expect(pagesWranglerConfig(manifest, 'auth', COMPATIBILITY_DATE).vars).not.toHaveProperty('PASSKEYS');
-    expect(pagesWranglerConfig(loadEnv('sandbox-dev'), 'auth', COMPATIBILITY_DATE).vars).not.toHaveProperty('PASSKEYS');
+    // sandbox-dev's manifest has the block since D1068.
+    expect((pagesWranglerConfig(loadEnv('sandbox-dev'), 'auth', COMPATIBILITY_DATE).vars as Record<string, string>).PASSKEYS).toBe('on');
+    expect(pagesWranglerConfig(loadEnv('sandbox-dev'), 'vault', COMPATIBILITY_DATE).vars).not.toHaveProperty('PASSKEYS');
     // A `passkey` block needs an email issuer (D1062): sandbox-dev's own.
     const on = variant({ passkey: { rpId: new URL(manifest.authOrigin as string).hostname }, emailIssuer: loadEnv('sandbox-dev').emailIssuer });
     expect((pagesWranglerConfig(on, 'auth', COMPATIBILITY_DATE).vars as Record<string, string>).PASSKEYS).toBe('on');

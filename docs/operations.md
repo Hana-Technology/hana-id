@@ -248,7 +248,73 @@ Register on each client:
 Changes in Google Cloud can take a few minutes to apply. Changing `authOrigin` later breaks every own-client
 partner's redirect registration (not addresses).
 
-### What sandbox-dev runs (2026-12-14; the pieces since M4, 2026-11-06)
+### What sandbox-dev runs (2026-12-15; the pieces since M4, 2026-11-06)
+
+**2026-12-15 (the day's second deploy): `develop` @ `8fcf414a3583`** (`8fcf414a3583965c2a77066a9dfc841763a8c0a8`),
+the merge of PR 405 (`next` @ `a3e64278`, tree `df73906b2507`, into `develop`). Every Worker and site runs it.
+Tagged `sandbox-dev-2026-12-15b` on this commit (`sandbox-dev-2026-12-15` stays on `7f1e2dd387eb`), made and pushed
+by `deploy:env`. The Tech Lead deployed it. The contract is unchanged (v7, below).
+
+- **What it adds** to `7f1e2dd387eb` (below), PRs 403 and 404:
+  - **Under the hood:** the watchdog fetches over the public internet on every env (`global_fetch_strictly_public`)
+    and a failed fetch's alert carries its reason in `details.last_error` (D1067, PR 404; "Identity token: pins and
+    the JWKS check").
+  - The rest is tests (PR 403: the layout e2e specs wait for the window's opening animation).
+- **Databases:** no migrations (the pre-flight read every migration applied on the API's, the email issuer's, the
+  console's and the watchdog's D1 and the ledger). **Secrets:** none new. **Contract:** unchanged.
+- **Before it:** `verify --full` passed on `a3e64278` (12 min 19 s).
+- **Commands:** `corepack pnpm deploy:env sandbox-dev`: every step passed, 3 min 00 s in all. The rollback point it
+  read first: every piece on `7f1e2dd387eb`. Its checks after the deploy (`deploy-check`, `--only watchdog` and
+  `--only near-reviewed`) passed: every piece runs `8fcf414a3583`.
+- **Alerts #53 to #55** (open since 2026-12-14 22:50 UTC, the first deploy below): **closed** on the watchdog's good reads after
+  this deploy (the Tech Lead saw them resolved in the admin console on 2026-12-15),
+  which supports D1067's diagnosis (Cloudflare error 1042 on a same-account `workers.dev` fetch).
+- **The rollback point:** every Worker and site on `7f1e2dd387eb` (below); only the watchdog's code differs.
+- No wallet address changed. `envs/sandbox-dev.json` unchanged.
+
+**2026-12-15 (the day's first deploy): `develop` @ `7f1e2dd387eb`** (`7f1e2dd387ebda6955c5550380d9fe7968321a7d`),
+the merge of PR 402 (`next` @ `31a4611a`, tree `35581d303bb9`, into `develop`). Every Worker and site ran it, until
+the deploy tagged `sandbox-dev-2026-12-15b`. Tagged `sandbox-dev-2026-12-15` on this commit (its message as
+`deploy:env` drafts it: "30 pull requests merged since sandbox-dev-2026-12-14"). The Tech Lead deployed it.
+
+- **What it adds** to `50746418a35e` (tag `sandbox-dev-2026-12-14`), PRs 374 to 401:
+  - **Users notice:** an approval window announces a replaced request to screen readers (PR 384); an ended request
+    closes its window, and "Approved" shows only on the vault's word (PR 385, D1053 to D1055); "Allowed" shows only
+    after the consent is saved (PR 395, D1064); the mainnet demo's fixed price table re-reviewed, the same prices,
+    valid until 2027-01-28 (PR 399, D1066); the hosted demo and stamps sites build the SDK at 0.8.0 (PR 378, D1050):
+    with passkeys off it behaves as 0.7.0 and the passkey button stays hidden.
+  - **Built, switched off:** "Reject" first on red windows (PR 374, D1049), the automatic-approvals window's "More
+    details" (PR 388, D1058) and the line for queued requests (PR 386, D1056): no manifest has `approvalWindow`.
+    Sign-in first, email permission second (PR 387, D1057): off by the code constant
+    `SIGNIN_FIRST_FOR_RETURNING = false`.
+  - **In the code, inert while passkeys are off** (no manifest `passkey` block): passkey linking pieces 1 to 5 (PRs
+    389, 391, 393, 394 and 397; D1059, D1061 to D1063, D1065) and the removal burst alarm's phase 1 (PR 390, D1060:
+    it counts relayed removals, and nothing can be relayed).
+  - **Operations:** `pnpm deploy:all` (PR 381, D1051; not used for this deploy, below), and `deploy:env` makes and
+    pushes the deploy tag. The watchdog pages the v7 removal wait and the passkey addresses (PR 382), which closes
+    the 2026-12-14 gap (below).
+  - The rest is tests and docs (PRs 375, 377, 379, 380, 383, 392, 396, 398, 400 and 401).
+- **Databases:** the API's D1 migration 0049 (`0049_removal_burst_alarm.sql`, D1060), applied before the API, with
+  `ledger-check`'s snapshot before and a comparison after that read `identical`. No console, ledger, issuer or
+  watchdog migration. **Settings:** the API's plain var `REMOVAL_ALARM`, written by `gen` (testnet's levels).
+  **Secrets:** none new. **Relayer and session pool:** unchanged.
+- **Contract:** no code change and no owner call; still v7. PRs 393 and 397 add contract tests, so
+  `contracts/hana-signer` differs from the last deploy tag and `deploy:all`'s contract check would refuse: deployed
+  step by step.
+- **SDK:** no release: no `sdk-v0.8.0` tag and no tarballs (D1024). Partners stay on 0.7.0.
+- **Before it:** `verify --full` passed on `31a4611a` (all 20 steps, three browsers, 20 min 49 s).
+- **Commands:** the Tech Lead ran `corepack pnpm deploy:prepare sandbox-dev`, `corepack pnpm deploy:migrate
+  sandbox-dev` (0049 and the ledger comparison) and `corepack pnpm deploy:env sandbox-dev`.
+- **The watchdog after it:** alert #56 (`governance_change`: `retire_delay_ms`, critical), PR 382's first run seeing
+  the removal wait changed from 7 days to 10 minutes (proposal #22, 2026-12-14): raised and resolved as expected.
+  Alerts #53 to #55 (`identity_jwks_unreadable:jwks:sustained`, `identity_jwks_unreadable:discovery:sustained` and
+  `email_jwks_mismatch:fetch`: the identity JWKS, the identity discovery document and the email JWKS unfetchable)
+  were open before this deploy, since 2026-12-14 22:50 UTC (the fetches failing from about 22:35 UTC), most likely
+  Cloudflare's error 1042 for a same-account `workers.dev` fetch (D1067); the fix went out in the second deploy
+  (above).
+- **The rollback point:** every Worker and site on `50746418a35e` (tag `sandbox-dev-2026-12-14`). Migration 0049 can
+  stay (it only adds a kind to `security_events`). Never below the PR 292 build.
+- No wallet address changed. `envs/sandbox-dev.json` unchanged.
 
 **Since 2026-12-14: the contract is layout v7** (code hash `HFWuVq9Jb27GXgW22ZAFgtTHRNeWjkyreBv3VcsxapE`, 724,329
 bytes, `state_version` 7; it was v5, `7VG1jN2v…`, 626,599 bytes). The Tech Lead upgraded it v5 → v7 in one governed
@@ -273,7 +339,7 @@ passed on `next` @ `95572a8d` (tree `4122c6903301`). Each step and transaction i
   acknowledged by the Tech Lead in the portal. Its deliveries: email ok; the pager (ntfy.sh) HTTP 429, then "network
   error or timeout" (the known shared-IP rate limit); Slack not configured. **No alert was raised for the removal
   wait change** (proposal #22): the watchdog does not watch `retire_delay_ms` or `pending_retire_delay` (not in
-  `CRITICAL_CONFIG`, `apps/watchdog/src/diff.ts`), a gap.
+  `CRITICAL_CONFIG`, `apps/watchdog/src/diff.ts`), a gap, closed by PR 382 (live since 2026-12-15: alert #56, above).
 - **The rollback point:** none for the contract (no way back to v5 by upgrade; a fault is fixed by a newer build).
   From now on the API is never rolled back below the PR 292 build.
 
@@ -794,6 +860,7 @@ migrations list … --remote`), so they need the account's credentials and read 
 | `watchdog` | watchdog Worker | the same, on `watchdog.cloudflare.accountId`; **only with `--only watchdog`** | `pnpm --filter @hana-id/watchdog run deploy` |
 | `evm` | EVM sponsorship (only with the manifest's `evm.sponsor`; nothing new for an env without it) | JSON-RPC to each chain's `rpc` and `rpcFallback` (D849): `eth_chainId`, the delegate's code hash against `contracts/evm-delegate/artifacts` and core's pinned table, the relayer's balance (a failure below one transaction's worst execution cost, doubled on an OP Stack chain for the L1 data fee, which is extra; a warning below `lowBalanceEth`), each allowlisted target's code; and, through `wrangler secret list --name <API Worker> --format json` from `apps/api` (secret **names** only: Cloudflare never returns a value), that the API Worker has each chain's `EVM_SPONSOR_RPC_<chainId>`, a failure without it (D851 as amended) | `deploy-evm-delegate`, its follow-up PR, `evm-relay-keys`, the read endpoint's `wrangler secret put` ("EVM sponsorship relay (not live)" step 9) |
 | `near-reviewed` | Journear's reviewed NEAR contracts (only for an env core's `REVIEWED_NEAR_DEPLOYS` records; **only with `--only near-reviewed`**: it reads a chain, not a build) | `status`, `view_account` and `view_access_key_list` on the manifest's `rpc` and `rpcFallback` (D885): no access key, the recorded code hash, no global contract, both endpoints agreeing; the same as `check-reviewed-near <env>` | nothing: the contracts are locked |
+| `reviewed-programs` | Sodax's programs on mainnet (every env: one record; **only with `--only reviewed-programs`**: it reads chains, not a build) | `eth_chainId`, `eth_blockNumber`, `eth_getStorageAt` and `eth_getCode` on two public providers each of Sonic and Base, `getNetwork` and `getLedgerEntries` on two Soroban RPC providers: each program's implementation, code hashes, owner and the owning Safe, the Stellar asset manager's Wasm hash and admin, against `scripts/lib/reviewed-programs-record.ts`, both providers agreeing; the same as `check-reviewed-programs <env>` ("Sodax upgrade watch") | nothing: Sodax deploys them |
 | `--d1` | each D1 of the groups read | `wrangler d1 migrations list <db> --remote` from `apps/api` (`cloudflare.d1Name`), `apps/email-issuer` (`emailIssuer.cloudflare.d1Name`), `apps/console` (`console.d1Name`), `apps/watchdog` (`watchdog.cloudflare.d1Name`) | needs each `wrangler.jsonc` generated for `<env>` (`gen`) |
 
 **The usage ledger's binding** (`deploy-check <env> --usage-binding`, D924, after PR 151's review; only this check):
@@ -1067,8 +1134,11 @@ tag (said loudly). A commit already tagged, here or on origin, gets no new tag. 
 fails it says so loudly, with the command to run by hand, and the deploy still passes. A run that left out the `check`
 step (`--only api`, say) makes no tag.
 
-**Still not seen on a real run**: both commands are tested with stand-ins for wrangler, `usage-migrate` and
-`ledger-check` (`scripts/test/deploy-prepare.test.ts`); the first real run is the next sandbox-dev deploy.
+**Real runs**: on sandbox-dev, 2026-12-10 (three migrations) and 2026-12-15 (migration 0049, the comparison
+`identical`), each by the Tech Lead ("What sandbox-dev runs"). Both commands are also tested with stand-ins for
+wrangler, `usage-migrate` and `ledger-check` (`scripts/test/deploy-prepare.test.ts`). `deploy:env`'s tag, made and
+pushed, was seen on a real run on 2026-12-15 (`sandbox-dev-2026-12-15b`, pushed to origin). `deploy:all` itself has not run on a
+real env yet.
 
 **The fallback: the same steps by hand** (as on 2026-12-09; use them when a command refuses something you have checked,
 or to run one step alone), from the repository root, wrangler logged in to the env's account:
@@ -1241,7 +1311,7 @@ check-watchdog, check-near-reviewed. Install, the gens and the pre-flight run ev
   steps still to run). To go back instead, roll back each Worker this run deployed, newest first, with `wrangler
   rollback` from its app's folder (the API's page Workers with `--name`), as `go-live-after-freeze.md` "Rollback",
   phase 3, lists them, the partly deployed step included; then `deploy-check <env> --skip-head` shows whether every piece agrees again (below D994, run it from a checkout at the rollback point's commit: D1012).
-  **Before rolling the API back, check its two floors:** batch C3 ("Rolling the API back below batch C3") and, once any app has a session length over 23h50m, D1008 ("Longer sessions (up to 7 days)", "Rolling the API back below this build": not until 7 days after the last longer session was opened).
+  **Before rolling the API back, check its two floors:** batch C3 ("Rolling the API back below batch C3") and, once any app has a session length over 23h50m, D1008 ("Longer sessions (up to 7 days)", "Rolling the API back below this build": not until 7 days after the last longer session was opened). Below D1077's build the owner's "end every session" no longer ends the unlock ("Ending every session reaches the unlock", its rollback paragraph).
 - **At the read before the pages** (`relay-route`): the live API doesn't answer the login relay's fixed route, so the
   pages weren't deployed (in a full run the files and the API were). A network error or a 404 is asked three times
   over about 30 s first, since an API deployed a moment before may not answer everywhere yet. With the API deployed in
@@ -3169,16 +3239,60 @@ content-type`) and a POST with that `Origin`, and a pass is `CORS ok for <origin
 says what the answer lacked). Permit2 (D976 phase 3: the preview trusts the logs and reads of Permit2's address as
 Permit2's): a pass is `Permit2: the known code (<hash>)`, the same code from both endpoints whose keccak-256 is the
 chain's pin in `PERMIT2_CODE_HASHES` (`scripts/lib/evm-preview-probe.ts`); `no code at its address` also passes (no
-Permit2 row can show). None is pinned yet, so the first run on each chain fails with `code hash <hash> (both
-endpoints) is not pinned for chain <id> yet`: compare that code with the deployed code a block explorer shows for
-Uniswap's verified Permit2 on the chain (its code differs by chain: its EIP-712 domain is built in), and if it
-matches, pin the hash in a reviewed change; two endpoints returning different code fail. Exit code 1 on any gap. `--record <dir>` writes each request and raw answer (only the
+Permit2 row can show). Both chains are pinned (Sepolia and Base Sepolia, 2026-12-15, "Permit2 code hash pins"
+below); other code at the address fails with `code hash <hash>, expected <pin>: not the known Permit2`, and a chain
+without a pin with `code hash <hash> (both endpoints) is not pinned for chain <id> yet`; two endpoints returning
+different code fail. Exit code 1 on any gap. `--record <dir>` writes each request and raw answer (only the
 burn address and public block data) and `recordings.json`, the bundle of them all marked as recorded by the probe
 (`"real": true`, the date, the CORS answers): copy it to `packages/core/test/evm-preview/recordings-real.json` and
 commit it, and the parser's tests then run over every real answer (`parse.test.ts` "recorded answers"; the committed
 `recordings.json` beside it stays synthetic and says so). Record the outcome and its date under D976.
 `--timeout-ms` (default 15,000) bounds each run. Not run by CI or `pnpm verify`; its tests
 (`scripts/test/evm-preview-probe.test.ts`) run it against a local anvil only.
+
+### Permit2 code hash pins (a second person re-derives them)
+
+`PERMIT2_CODE_HASHES` (`scripts/lib/evm-preview-probe.ts`) holds the keccak-256 of Permit2's runtime code (the bytes
+`eth_getCode` returns, hashed as bytes, not as text) at `0x000000000022D473030F116dDEE9F6B43aC78BA3` per chain. The
+address is Uniswap's: their deployments page (`https://developers.uniswap.org/contracts/v4/deployments`, the
+Sepolia and Base Sepolia tables) and `PERMIT2_ADDRESS` in `test/utils/DeployPermit2.sol` of `github.com/Uniswap/permit2`.
+The code differs by chain only in two 32-byte immutables, the chain id and the EIP-712 domain separator (a test
+checks this on the committed code, `scripts/test/fixtures/permit2-code.json`).
+
+| Chain | Pin | Read on 2026-12-15 from (all agreed) | Explorer that matched |
+|---|---|---|---|
+| Ethereum Sepolia (11155111) | `0x96d9f5c3f0fb0423426b7f970186235b7347027f4e5c19c40c412b7d97fc3751` | `ethereum-sepolia-rpc.publicnode.com`, `sepolia.drpc.org`, `sepolia.gateway.tenderly.co` | `eth-sepolia.blockscout.com` (verified as `Permit2`, `src/Permit2.sol`, solc 0.8.17) |
+| Base Sepolia (84532) | `0xdcde65555316946c298e4c60c6213eb5c3aeab4354d1f3fac5427236bcbb9ebe` | `sepolia.base.org`, `base-sepolia-rpc.publicnode.com`, `base-sepolia.drpc.org` | `base-sepolia.blockscout.com` (the same) |
+
+Re-derived by the Tech Lead on 2026-12-15, on their own machine with the commands below: Sepolia's three providers
+and `eth-sepolia.blockscout.com` (verified `Permit2`, `src/Permit2.sol`) printed its pin; Base Sepolia's
+`sepolia.base.org`, `base-sepolia-rpc.publicnode.com` and `base-sepolia.blockscout.com` printed its pin, and
+`base-sepolia.drpc.org` returned no code (a failed read, not a different hash: its free plan can time out on
+`eth_getCode` for Base Sepolia, error code 30 "Request timeout"; run it again, or rely on the others).
+
+To re-derive them (read-only public calls, no key; needs `curl`, `jq` and Foundry's `cast`): each line prints the
+chain id, then the hash, and every line of a chain must print its pin. A failed read (an error, a timeout, an empty
+answer) prints `no code (provider error)` instead of a hash: that source didn't answer, so retry it or use another.
+
+```
+P=0x000000000022D473030F116dDEE9F6B43aC78BA3
+code() { curl -s -H 'content-type: application/json' --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_getCode\",\"params\":[\"$P\",\"latest\"]}" "$1" | jq -r .result; }
+codehash() { case "$1" in ''|null|0x) echo 'no code (provider error)' ;; *) cast keccak "$1" ;; esac; }
+chain() { curl -s -H 'content-type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' "$1" | jq -r .result; }
+for u in https://ethereum-sepolia-rpc.publicnode.com https://sepolia.drpc.org https://sepolia.gateway.tenderly.co \
+         https://sepolia.base.org https://base-sepolia-rpc.publicnode.com https://base-sepolia.drpc.org; do
+  echo "$u $(cast to-dec "$(chain "$u")" 2>/dev/null || echo '?') $(codehash "$(code "$u")")"; done
+# The explorer's verified contract: name, verified, and the hash of its deployed code.
+for h in eth-sepolia.blockscout.com base-sepolia.blockscout.com; do
+  curl -s "https://$h/api/v2/smart-contracts/$P" | jq -r '"\(.name) verified=\(.is_verified) \(.file_path)", .deployed_bytecode' \
+    | { read -r l; echo "$h $l $(codehash "$(cat)")"; }; done
+```
+
+`cast keccak 0x…` hashes the bytes, as the probe does (`keccak_256(hexToBytes(code))`). Then compare, by eye on the
+explorers' pages, that the contract at the address is verified as Uniswap's Permit2 (`sepolia.etherscan.io` and
+`sepolia.basescan.org`, the address's "Contract" tab, linked from Uniswap's deployments page). Any mismatch: don't
+merge, and say which source differed. A new chain gets a pin the same way, from two providers of different companies
+and an explorer, in a PR a second person re-derives before it merges.
 
 ### The anvil lane (tests only)
 
@@ -3198,7 +3312,9 @@ generate.mjs` (the lane's `artifacts.test.ts` fails on a stale `artifacts.json`)
 Simpler approvals piece 3 (`architecture.md` "\"Reject\" first on red windows"): on a window with a red line,
 "Reject" is the main button and the other reads "Approve anyway". The switch is the manifest's
 `approvalWindow.rejectMainOnRed`, which no manifest has: nothing to deploy for it until an env switches it on. Who
-turns it on: the Tech Lead, after piece 6 (until then it stays off everywhere, sandbox-dev included).
+turns it on: the Tech Lead, after piece 6 (until then it stays off everywhere, sandbox-dev included; the Tech Lead kept
+it off there on 2026-12-15 when the other two went on, D1070). Its code is on sandbox-dev since 2026-12-15 (PR 374,
+tag `sandbox-dev-2026-12-15`), switched off.
 
 ### Switching it on for a testnet env (not done yet; after piece 6, decided by the Tech Lead)
 
@@ -3221,7 +3337,7 @@ field or a staff switch (D1057 answer 2): `SIGNIN_FIRST_FOR_RETURNING` in `packa
 `false` as it ships. With it off the auth pages neither read nor write the browser marker and every sign-in is
 today's token_first, in every env. It changes the auth pages only: no Worker var, CSP, API, vault, contract or SDK
 change, no migration, no deploy order (a tab with an older `vault.js` reads the swapped order as it reads
-second_request's).
+second_request's). Its code is on sandbox-dev since 2026-12-15 (PR 387, tag `sandbox-dev-2026-12-15`), switched off.
 
 ### Before switching it on (the go-live steps, D1057 answer 4; not done yet)
 
@@ -3261,15 +3377,15 @@ are then never read; nothing needs clearing. A single browser can be put back on
 `hana.signin-first.*` entry; the pages do the same by themselves for 30 days when Google needs the user for the
 silent email request (a transient Google error leaves the marker as it is).
 
-## The shorter automatic-approvals window (D1058; built, switched off in every env)
+## The shorter automatic-approvals window (D1058; built; on in sandbox-dev's manifest since D1070, off in every other env)
 
 Simpler approvals piece 5 (`architecture.md` "The shorter automatic-approvals window"): the "Allow automatic
 approvals?" window shows a short main view and its technical rows under "More details". The switch is the manifest's
-`approvalWindow.simplerConsent`, which no manifest has: nothing to deploy for it until an env switches it on. It is
-independent of `rejectMainOnRed` (either, both or neither). Who turns it on: the Tech Lead, for sandbox-dev at a deploy
-after seeing the builder's screenshots (it doesn't wait for piece 6).
+`approvalWindow.simplerConsent`. It is independent of `rejectMainOnRed` (either, both or neither). Who turns it on:
+the Tech Lead. For sandbox-dev they did on 2026-12-15 (D1070): its manifest has the switch on, and the pages carry it
+from sandbox-dev's next page deploy (steps 2 and 3 below). No other manifest has it. Its code is on sandbox-dev since 2026-12-15 (PR 388, tag `sandbox-dev-2026-12-15`), switched off until that deploy.
 
-### Switching it on for a testnet env (not done yet; decided by the Tech Lead)
+### Switching it on for a testnet env (done for sandbox-dev's manifest, D1070; decided by the Tech Lead)
 
 1. Add `"approvalWindow": { "simplerConsent": true }` to `envs/<env>.json`, or add `"simplerConsent": true` beside an
    existing `rejectMainOnRed` (`envs/README.md` "approvalWindow"). `pnpm --filter @hana-id/env test` and
@@ -3285,16 +3401,16 @@ after seeing the builder's screenshots (it doesn't wait for piece 6).
 To switch it off: remove the key (or set it to `false`; the block needs at least one key) and deploy again; the window
 is then byte for byte as before.
 
-## The line for queued requests (D1056; built, switched off in every env)
+## The line for queued requests (D1056; built; on in sandbox-dev's manifest since D1070, off in every other env)
 
 Simpler approvals piece 7 (`architecture.md` "The line for queued requests"): a request window with more waiting says
 "{n} more after this." in its "who is asking" box, each request after the first starts with "New request.", and the
 screen between two requests says "Loading the request…". The switch is the manifest's `approvalWindow.queueLine`,
-which no manifest has: nothing to deploy for it until an env switches it on. Who turns it on: the Tech Lead, for
-sandbox-dev at the first deploy after seeing the built screenshots. It doesn't need piece 6, and it is independent of
-`rejectMainOnRed`.
+independent of `rejectMainOnRed` and of piece 6. Who turns it on: the Tech Lead. For sandbox-dev they did on
+2026-12-15 (D1070): its manifest has the switch on, and the pages carry it from sandbox-dev's next page deploy (steps
+2 and 3 below). No other manifest has it. Its code is on sandbox-dev since 2026-12-15 (PR 386, tag `sandbox-dev-2026-12-15`), switched off until that deploy.
 
-### Switching it on for a testnet env (not done yet; decided by the Tech Lead)
+### Switching it on for a testnet env (done for sandbox-dev's manifest, D1070; decided by the Tech Lead)
 
 1. Add `"queueLine": true` to the env's `approvalWindow` block in `envs/<env>.json` (create the block if it isn't
    there: `"approvalWindow": { "queueLine": true }`; `envs/README.md` "approvalWindow"). `pnpm --filter @hana-id/env
@@ -3308,6 +3424,51 @@ sandbox-dev at the first deploy after seeing the built screenshots. It doesn't n
 
 To switch it off: remove the key (or set it to `false`; remove the block if it was the only key) and deploy again; the
 window is then byte for byte as before.
+
+## Reviewed program calls (D1078, simpler approvals piece 6, piece C; built; off in every env)
+
+`architecture.md` "Reviewed program calls". The approval window can read a Sodax swap or bridge against Journear's
+reviewed list (`packages/core/src/reviewed-programs.ts`, four entries: a swap and a bridge from Base and from
+Stellar) and show its own card, or a red line of its own when the money goes to someone else. Two gates, both closed
+today:
+
+- **The switch**: the manifest's `approvalWindow.reviewedPrograms`, independent of the other three. No manifest has it.
+  Who turns it on: the Tech Lead.
+- **The review**: an entry counts only once its `review` names both reviewers (the Tech Lead and Mark Jones), a date,
+  the entry itself (id, program, `code` records), its note at `docs/program-reviews/<partner>/<date>-<entry>.md` with
+  that note's sha-256, and its decision (`docs/program-review.md`, the procedure), and the note is in the build's
+  notes table `PROGRAM_REVIEW_NOTES` with the same hash. All four are `review: null` today. The two swap entries also wait on
+  Sodax's answer S1 (`waitsOn: ['S1']`, the refund line) and count only once that is cleared. With the switch on and
+  nothing signed the window is byte for byte as before.
+
+### Signing an entry (after the two-person review, by people)
+
+1. Follow `docs/program-review.md` for the entry: both reviewers read the program at the pinned source, write the note,
+   and record a decision.
+2. In `reviewed-programs.ts`, add the note to `PROGRAM_REVIEW_NOTES` (its path and sha-256) and set the entry's
+   `review` (both names, the date, the note's path and sha-256, the decision, and the entry's `entry`, `program` and
+   `code`). For a swap, empty `waitsOn` only once S1 is answered. `pnpm --filter @hana-id/core test` pins every field
+   (`test/reviewed-programs.test.ts`: the table must be exactly the notes on disk, each note must match its sha-256,
+   the decision file must exist, and both reviewers must be named in the procedure).
+3. Merge as usual, then deploy the env's page Workers (only the auth pages change).
+
+### Removing an entry (a program upgrade, a bug, a doubt)
+
+Set its `review` back to `null` (or delete the entry), merge and deploy the auth pages: from that build the window shows
+that call as before (red "can't check"). Nothing else needs changing; no vault, API or SDK change.
+
+### Switching it on for a testnet env (decided by the Tech Lead)
+
+1. Add `"reviewedPrograms": true` to the env's `approvalWindow` block in `envs/<env>.json` (`envs/README.md`
+   "approvalWindow"); `pnpm --filter @hana-id/env test` and `pnpm --filter @hana-id/web gen` refuse anything but a
+   boolean, and `true` outside `local*`/`sandbox*`.
+2. Deploy the env's page Workers (`pnpm deploy:env <env> --dry-run`, then without): only the auth pages change.
+3. Check from the Sodax sample (with a signed entry): a 10 USDC swap from Base to Stellar shows "Swap on Sodax", "−10
+   USDC" to Sodax Asset Manager, and "+ at least … XLM · On Stellar · To: Your account" with no red line; the demo
+   banner keeps its warning but not its "Swaps on Sodax…" and "Minimum you receive…" lines. The e2e suite shows the same
+   with a test-only fixture (`apps/e2e/tests/approval-reviewed-programs.spec.ts`, REVIEWED_PROGRAMS_ENV).
+
+To switch it off: remove the key (or set it to `false`) and deploy again.
 
 ## Instant sign-in: switching on early addresses (D982; live on sandbox-dev since 2026-12-09)
 
@@ -3935,6 +4096,79 @@ the request log (`request` lines, `phases`; "Logs and latency" above), over a da
 The amounts are estimates from reading the code, not measurements: none of this was run against a deployed
 environment.
 
+## Ending every session reaches the unlock (hot-DB migration 0050, D1077)
+
+**Built 2026-12-15 (`feat/unlock-sessions-valid-from`); deployed nowhere yet.** The owner's
+`set_sessions_valid_from_ms` ("end every session", the council) ends every session on chain. Before this build it did
+not end the unlock: a browser still unlocked kept opening the wallet from its saved sign-in until that sign-in's own
+end. With this build the API keeps a copy of the value (`sessions_floor`, read every minute from every RPC provider,
+the highest good read kept) and the unlock, wake and touch refuse a share whose session was opened before it (`410
+share_revoked`: the user sees the usual "signed out"). `security.md` "The owner's end every session" has the rules,
+`api.md` the endpoints and the cron. **This is deployed on an env before any app there is raised above 23 h 50 min**
+(D1077 answer 4; the hold of PR 416, 7-day stays on sandbox-dev, stays until then).
+
+**Before the deploy: read the env's current value.** Shares made before migration 0050 have no open time and are
+judged by the safe rule (cut off while made before the value + 7 days + 2 minutes). So if the value was raised in the
+last 7 days, the deploy signs out every share made in the 7 days + 2 minutes after that raise.
+
+```sh
+near contract call-function as-read-only <signer> get_config json-args '{}' network-config testnet now   # sessions_valid_from_ms
+```
+
+`0`, or a time more than 7 days ago: nothing changes for anyone at the deploy. A time in the last 7 days: the
+sign-ins made up to 7 days + 2 minutes after it are signed out at the deploy (they sign in again); deploy after that
+window ends if that matters. While the window lasts, a new share whose open time can't be read is also refused, and
+that sign-in stays in its tab only. Neither ever happens on an env whose value is `0`.
+
+**Deploy** (`pnpm deploy:all <env>`, or step by step):
+
+1. `pnpm deploy:prepare <env>` lists migration 0050 (`0050_sessions_floor.sql`): it adds `vault_shares.session_opened_at`
+   (NULL on every existing row), creates `sessions_floor`, and rebuilds `security_events` with the kind
+   `sessions_floor_raised` (as 0049 did: every row and both indexes kept, the copy checking itself first;
+   `ledger-check` knows the step).
+2. `pnpm deploy:migrate <env>` applies it (a Time Travel bookmark first) before the API. The API of this build
+   **requires 0050** (`--require-migrations DB:0050_sessions_floor.sql`).
+3. `pnpm deploy:env <env>`: the API, whose cron is now `* * * * *` (every minute; `gen` writes it, and the 15-minute
+   and hourly jobs keep their times). The check is live at once; the first minute's run writes the row (until then
+   the first unlock reads the chain itself, 1.5 s at most).
+4. **After it**: `corepack pnpm --filter @hana-id/scripts run admin <env> floor:refresh` shows the stored value,
+   when it was read and from how many providers (`goodReads` 0 is a failure: read the alerts below). The admin
+   Worker must be deployed from this build too (its `POST /api/sessions-floor/refresh`).
+
+Either API runs on either schema: an API from before this build ignores the column and the table.
+
+**After the owner raises the value ("refresh now").** The council's `set_sessions_valid_from_ms` call is the action;
+then a staff member runs, at once:
+
+```sh
+cloudflared access login <admin origin>     # once a day or so: the command uses this staff sign-in
+corepack pnpm --filter @hana-id/scripts run admin <env> floor:refresh
+```
+
+It is audited (Security & monitoring's audit view: `sessions_floor.refresh` with the staff member, then its result). It
+reads the value from the chain now (it sends no value: nobody can set or lower the API's copy), records it, and
+ends the shares it cuts off (their wrapped keys emptied), and prints the value, the reads and the shares ended. Without
+it the minute's run does the same within about a minute (up to about 75 s). A browser that still holds the key in
+memory ends at its next API contact (about a minute while its tab is shown; at the latest its 2-hour in-memory limit).
+The sweep writes one `sessions_floor_raised` security event (Security & monitoring) with the old and new value and the
+shares ended. The playbooks (forged-active-key, the email policy alert, the email-key incident) carry the step.
+
+**Alerts and what to do.**
+
+| Log line (level) | Means | Do |
+|---|---|---|
+| `sessions_floor_read_failed` (error) | No provider gave a good read this minute: all down, lagging (block over 60 s old), or answering a wrong shape | Nothing while it is alone; check the env's RPC providers if it repeats |
+| `sessions_floor_stale` `stale` (error) | No good read for 3 minutes: unlocks still answer from the row at once, each starting a refresh behind it | Check the providers (`rpc`, `apiRpcFallbacks`) and the API's cron (Workers dashboard, Triggers) |
+| `sessions_floor_stale` `unavailable` (error) | No good read for 15 minutes (or no row): an unlock that can't read the chain itself is answered `503 sessions_floor_unavailable`; nobody is signed out, and tabs with the key in memory keep working | Restore an RPC provider; `floor:refresh` shows when a read works again, and unlocks work from that read |
+| `sessions_floor_unavailable` (error) | One unlock, wake or touch was answered 503 for that | As above |
+| `sessions_floor_raised` (warn) | The value rose and the sweep finished | Expected after the owner's call; if nobody made one, follow the watchdog's `governance_change` alert |
+
+**Rolling the API back below this build** reopens the gap: an older API reads neither the column nor the table, so a
+browser unlocked from before a raise opens the wallet again until its sign-in's end. Before a rollback, check that no
+raise of `sessions_valid_from_ms` is within the longest session of any app (23 h 50 min, or 7 days on an app raised);
+if one is, don't roll back below this build. Migration 0050 stays (rows from it are harmless to an older API, and
+shares made by the older API meanwhile have no open time, so this build judges them by the safe rule again).
+
 ## Mainnet demo and key export events (hot-DB migration 0013, D428–D430)
 
 Merged into `develop` (from `feat/mainnet-demo-key-export`); live on sandbox-dev, migration 0013 applied. Spec: `docs/mainnet-demo-and-key-export-spec.md`.
@@ -3946,7 +4180,7 @@ value, and the wallet's balance (a warning above $10, never a block). Anything H
 `mainnet_demo_unknown_call` / `mainnet_demo_unpriced`; over the cap `mainnet_demo_over_cap`; a Sodax deposit bound for anyone but the user `mainnet_demo_wrong_destination`). It exists only in a
 dev env (`local*`, `sandbox*`) on testnet: the CLI, the admin console, the API and the vault's own build all refuse it
 anywhere else. Requests are valued with CoinGecko's live prices when the API can get them, see below; the fixed price
-table (`packages/core/src/mainnet-demo.ts` `MAINNET_DEMO`) stands in per asset and expires on **2027-01-28** (re-reviewed 2026-12-14, D1066): after
+table (`packages/core/src/mainnet-demo.ts` `MAINNET_DEMO`) stands in per asset and expires on **2027-01-28** (re-reviewed 2026-12-14, D1066; on sandbox-dev's pages since 2026-12-15): after
 that a request that depends on a fixed price is refused (`mainnet_demo_prices_stale`) until someone reviews the prices
 and redeploys the pages. Live prices don't depend on that date.
 
@@ -4973,10 +5207,14 @@ Rollback:
 
 The API can check a passkey proof at `POST /v1/login` before it relays it, with limits on first-time passkeys, an alarm
 when the contract refuses a proof the API accepted, and a stop (docs/api.md "`POST /v1/login`", docs/security.md
-"Passkey proofs at the API", docs/passkey-spec.md "Abuse"). **It is switched off in every env:** the Worker's
+"Passkey proofs at the API", docs/passkey-spec.md "Abuse"). **The switch:** the Worker's
 `PASSKEYS` var must be `"on"`, and only the manifest's `passkey` block makes `gen-wrangler` write it (passkey-spec.md
-piece 6, P5-a; `envs/README.md`); no manifest has one, and a test holds sandbox-dev's to that. sandbox-dev's contract
-is layout v7 since 2026-12-14, but passkeys stay off there, and the pages that make them are not built. **Applied on sandbox-dev on 2026-12-08** (with 0036
+piece 6, P5-a; `envs/README.md`); only sandbox-dev's manifest has one (D1068; a test refuses it in any other).
+**Any sandbox-dev deploy of the API or the pages made after that block merged sets `PASSKEYS` on** (and
+`HanaEnv.passkey`), whatever the deploy was for. That fails closed: every passkey proof is refused until the
+on-chain steps of "Switching passkeys on (sandbox-dev)" are done (the pair in force, then the exit and scope
+clients, then an app's `login_methods`), and no app offers a passkey before them. sandbox-dev's contract
+is layout v7 since 2026-12-14; deployed sandbox-dev keeps passkeys off until its next deploy. **Applied on sandbox-dev on 2026-12-08** (with 0036
 to 0039, "What sandbox-dev runs"): the tables and kinds are there, unused while the switch is off.
 
 - `apps/api/migrations/0039_passkey_limits.sql` creates `passkey_seen` (which passkeys have signed in to an app, as a
@@ -5002,8 +5240,9 @@ to 0039, "What sandbox-dev runs"): the tables and kinds are there, unused while 
 the old one dropped and the new renamed, as 0046 did), so no row of any table changes and `login_methods` becomes
 `apps`' last column. `GET /v1/app` lists `passkey` only with `PASSKEYS` on, the app's row naming it and the scope's
 `passkey:<scope_id>` client in force, and `POST /v1/login` takes a passkey proof only for an app whose row names it
-(`403 login_method_disabled` otherwise); nothing writes `passkey` into a row yet (the console's and admin CLI's switch
-is piece 7), and a partner's settings change keeps one that is there. **Deploy:** the API of this build requires 0048
+(`403 login_method_disabled` otherwise); staff write `passkey` into a row with `admin <env> app:settings <app> --passkey
+on|off --reason "…"` (D1069: a staff test app in a dev env on testnet with the manifest's block only; the console's
+switch is piece 7), and a partner's settings change keeps one that is there. **Deploy:** the API of this build requires 0048
 (`--require-migrations DB:0048_passkey_login_method.sql`); `pnpm deploy:prepare <env>` lists it, a person applies it
 with `pnpm deploy:migrate <env>` (a Time Travel bookmark first), then `pnpm deploy:env <env>`. Either API runs on
 either schema: the older one never writes `passkey` and ignores the name when it reads one. **When the switch goes
@@ -6789,14 +7028,17 @@ admin <env> app:settings <app id | publishable key> [--persistence session|none]
              # --session-ttl: 1h to 23h50m; to 167h50m in an env whose manifest has longSessions on (D1008)
              [--raw-sign off|approval] [--google-web-client <client id>|default] [--auto-approve <policy.json>|off]
              [--identity-email off|on_request|at_login] [--remote]
+admin <env> app:settings <app id | publishable key> --passkey on|off --reason "<why>" [--yes] [--remote]   # alone, D1069
 admin <env> scope:register [--client <google client id> …] [--allow-shared] (--owner-near <account> | --owner-google <sub>) […]
              [--member <council member>] [--approve-with <council member>] [--yes]
 admin <env> scope:add-email-client --scope <scope id> [--yes]      # dev envs only (local*, sandbox*), D253
+admin <env> scope:add-passkey-client --scope <scope id> [--allow-demo-scope --reason "<why>"] [--yes] [--remote]    # dev envs with the passkey block, D1069
+admin <env> exit-clients:add --provider <p> --aud <aud> [--member <m>] [--approve-with <m>] [--yes]   # keeps every exit client, D1069
 admin <env> issuer-keys:lead-times [--remote]
-admin <env> owner:call <method> [--args '<json>'] [--gas <Tgas>] [--member <m>] [--approve-with <m>] [--yes]
+admin <env> owner:call <method> [--args '<json>'] [--gas <Tgas>] [--member <m>] [--approve-with <m>] [--retire-exit-client "<provider> <aud>"]... [--yes]
 admin <env> issuer:iss <provider> --add <iss> | --remove <iss> [--member <m>] [--approve-with <m>] [--yes]   # D404
 admin <env> console:remove-audience <aud> [--provider google] [--member <m>] [--approve-with <m>] [--yes]   # retire a console client from its sink, D416
-admin <env> owner:vote <proposal id> --member <m> [--reject] [--yes]
+admin <env> owner:vote <proposal id> --member <m> [--reject] [--retire-exit-client "<provider> <aud>"]... [--yes]
 admin <env> owner:proposals [--limit 20] [--json]
 admin <env> governance:status [--json]
 admin <env> council:replace-member --remove <old member> --add <new member> [--member <m>] [--approve-with <m>] [--yes]
@@ -6805,6 +7047,7 @@ admin <env> user:find [--email <address> | --sub <sub> | --address <G…|0x…> 
 admin <env> retention:issuer [--yes] [--remote]      # the issuer's part of the monthly retention (C13, D365)
 admin <env> support:lookup <HANA-XXXX-XXXX | u1_… | hu_… | -> [--request-id <id>]… [--days 30] [--json] [--remote]   # C15, D397
 admin <env> watchdog:test-page [--yes]   # a labelled test critical page through the deployed watchdog, D449 (dry run without --yes)
+admin <env> floor:refresh                # "refresh now" after set_sessions_valid_from_ms: the API reads it from the chain and ends the browsers unlocked from before it (D1077)
 ```
 
 The `user:*` commands read the user directory in the email issuer's own D1, read only: "User directory (D269)" under
@@ -6825,6 +7068,42 @@ Run as `corepack pnpm --filter @hana-id/scripts run admin <env> <command> …`. 
 - `scope:add-email-client --scope <id>` (dev envs only, D253): adds the scope's email client `("email",
   "email:<id>")` with a locally minted client proof, signed by the scope's NEAR owner; prints the plan without
   `--yes`. Steps and checks: "Email login demo on sandbox-dev (batch 8a)" step 3.
+- `scope:add-passkey-client --scope <id>` (D1069): adds the scope's passkey client `("passkey",
+  "passkey:<id>")`, which takes no client proof. Refused before any read in an env that is not a dev env (`local*`,
+  `sandbox*`) on testnet, without the manifest's `passkey` block, and for a scope in the manifest's `demoScopes` (the
+  public demo's, `s2` on sandbox-dev: it keeps Google and email) unless `--allow-demo-scope --reason "<why>"`: an
+  override prints `DEMO SCOPE OVERRIDE` and, before anything is sent, writes a scope-level `app_changes` row
+  `passkey.demo_scope_override` (`{ command, client, reason, demoScopeOverride }`) to the API's D1 (`--remote` for a
+  deployed env); if the row isn't there after, nothing is sent. Read only first: the contract not paused, `get_passkey_config` with
+  the env's auth origin pair **in force** (the manifest's `passkey.rpId`, else the auth origin's host, and the auth
+  origin; waiting is not enough), the client not there yet, and a NEAR owner of the scope with a full-access key in
+  `~/.near-credentials/<network>/` and on chain (the email command's loader). The dry run prints the exact
+  `propose_change` arguments (`client_proof: null`, 0.01 NEAR, 100 Tgas) and the `execute_change`; `--yes` sends the
+  first, waits the scope's timelock when it is ≤ 10 min (60 s on sandbox-dev), sends the second and checks
+  `get_scope`. A pending AddClient is executed, never proposed twice. Steps: "Switching passkeys on (sandbox-dev)".
+- `exit-clients:add --provider <p> --aud <aud>` (D1069): one `set_exit_clients` owner call with every exit client on
+  chain (in force and waiting) and the new one last. Use it instead of `owner:call set_exit_clients`: that call
+  replaces the whole list, and a client left out is retired for good (D483). Refused: a client not in the manifest's
+  `watchdog.pinnedExitClients` (pin it and deploy the watchdog first), a `passkey` client other than `hana-home` or
+  while no passkey address is in force, a fifth client; a client the **deployed** watchdog does not pin (its `/status`
+  `exit.pinned`, read with the status token; unreadable refuses too, so deploy the watchdog with the pin first: an
+  exit client it doesn't pin pages critical, and in force makes it pause the contract); and while another
+  `set_exit_clients` proposal is open on the council (each one freezes the whole list: reject the other first). The
+  list is read again before sending.
+- `set_exit_clients` guard (D1069): `owner:vote` refuses to approve a `set_exit_clients` proposal whose list leaves out
+  an exit client on chain at vote time (in force or waiting; a proposal freezes its list and the contract compares
+  nothing), and `owner:call set_exit_clients` refuses the same before proposing. An emergency removal names each client
+  to drop: `--retire-exit-client "<provider> <aud>"` (one per client; refused for a client the call keeps or one not
+  on chain). A rejection is never refused.
+- `app:settings <app> --passkey on|off --reason "<why>" [--yes]` (D1069): adds or drops `passkey` in the app's
+  `login_methods`, keeping its Google and email part. Alone, a dry run without `--yes`, refused without a one-line
+  reason. `on` only for a `pk_test_` app with Google among its methods, in a dev env (`local*`, `sandbox*`) on testnet
+  whose manifest has the `passkey` block, and not for an app on a `demoScopes` scope unless `--allow-demo-scope`
+  (printed as `DEMO SCOPE OVERRIDE`, and the row's detail gets `demoScopeOverride: true`); `off` always. It also prints whether the scope's passkey client is on chain
+  (`GET /v1/app` lists `passkey` only with it, the env's `PASSKEYS` and the row). One write: `settings_version` + 1 and
+  an `app_changes` row `passkey.login_on` / `passkey.login_off` with `{ loginMethods, reason }`, which **the partner
+  reads** in the app's history ("Passkey sign-in turned on by Journear"): write the reason for them. Needs migration
+  0048.
 
   ```sh
   corepack pnpm --filter @hana-id/scripts run admin <env> scope:register --client <id>.apps.googleusercontent.com --allow-shared --owner-near <account> --yes
@@ -7878,6 +8157,81 @@ Changing any of a reviewed contract's four files fails `packages/core/test/revie
 change, then update the hashes. A changed contract is a new deploy to a new account, so its env needs the env check
 too.
 
+## Sodax upgrade watch (`check-reviewed-programs`, simpler approvals piece 6, piece E)
+
+Sodax can replace the code of the programs a Sodax deposit goes through, at any time, with no notice (`security.md`
+open issue (u)). The approval window can't see that: it reads the request's bytes, not the program behind them. This
+check tells a person when the code, or who can change it, is no longer what was reviewed. It is read-only, run by a
+person, and never part of the approval window.
+
+What it reads, for every program in `scripts/lib/reviewed-programs-record.ts` (one record for every env: Sodax runs
+on mainnet only), on **two public providers per network** that must both answer and agree:
+
+| Network | Providers | What |
+|---|---|---|
+| Sonic (Sodax's hub) | `rpc.soniclabs.com`, `sonic-rpc.publicnode.com` | Intents `0x6382…96ef`, Hub Asset Manager `0x60c5…37C0`, Hub Wallet Factory `0xA0ed…B544`: the EIP-1967 implementation slot, the code hash of the proxy and of the implementation, the EIP-1967 admin and beacon slots (empty for these UUPS proxies), the owner (OpenZeppelin v5 Ownable slot); the owning Safe's code, singleton, threshold, owners, modules, guard and fallback handler |
+| Base | `mainnet.base.org`, `base-rpc.publicnode.com` | Asset Manager `0x348B…7Bc3`, the same reads; the same Safe on Base |
+| Stellar | `soroban-rpc.mainnet.stellar.gateway.fm`, `rpc.lightsail.network` | Asset Manager `CCGF…HCJ3`: the contract instance's Wasm hash, its stored `Admin`, and that account's signers and thresholds |
+
+Only `eth_chainId`, `eth_getBlockByNumber`, `eth_getStorageAt`, `eth_getCode`, `getNetwork`, `getHealth` and
+`getLedgerEntries`: nothing signs and nothing is sent. Before reading, each provider's latest block (EVM) or ledger
+(Stellar) must be at most 5 minutes old, and the two providers' latest heights at most `maxHeightGap` apart (60
+blocks on Sonic and Base, 24 ledgers on Stellar: about two minutes), so a provider stuck on an old state can't pass.
+The EVM reads are then made at one block, the lower of the two latest, which both providers must name by the same
+hash. Stellar's reads are of the latest state (Soroban RPC can't read an older one); the ledgers both answers come
+from must be within the same gap.
+
+```sh
+corepack pnpm --filter @hana-id/scripts run check-reviewed-programs sandbox-dev
+# the same check: corepack pnpm --filter @hana-id/scripts run deploy-check sandbox-dev --only reviewed-programs
+```
+
+**When to run it:** before every deploy of the vault and sign-in pages that carries reviewed Sodax calls (once piece C
+adds them), and at least once a week while any is switched on. Until then, before each mainnet demo session. Keep the
+output with the deploy's notes.
+
+**It fails (exit 1)** when any value differs from the record, when the two providers disagree, when a provider is
+down, refuses, is on another chain, is stuck (its latest block or ledger more than 5 minutes old) or behind the other
+(more than the gap), when they name different blocks at the height read, or when one answers empty. An empty answer is never read as a value: no code (`0x`) is never
+hashed, a storage word must be 32 bytes, a missing ledger entry fails. Each `FAIL` line names the program, the value,
+the provider and what the record says.
+
+**What a failure means and what to do:**
+
+1. `FAIL reviewed-programs <program>: <value> is X on <both providers>, the record says Y`: Sodax changed the program
+   or who controls it (an upgrade, a new owner or signer set, a module, a new Wasm, a new admin). What was reviewed no
+   longer describes what runs. **Switch the reviewed calls off at once:** set `approvalWindow.reviewedPrograms` to
+   `false` in every env's manifest and deploy the pages (piece C adds the switch; until it merges, no reviewed call
+   exists: the Tech Lead decides whether to pause the mainnet demo's Sodax swaps and bridges). Tell the Tech Lead either way. Then
+   re-review the new code (`docs/program-review.md`, piece C) before anything is switched back on.
+2. `the two providers disagree`: one provider is wrong, behind, or lying. Don't trust either: treat it as 1 until a
+   third, independent provider and a block explorer agree with one of them, and say which in the deploy's notes.
+3. A provider down, refusing, on another chain, stuck, behind, or answering empty: the check has not run. Run it again later; if a
+   provider stays broken, replace it in the record with another operator's public endpoint (a reviewed change, in its
+   own PR). Never deploy reviewed Sodax calls on a check that didn't pass.
+
+**Never edit the record to make the check pass.** A new value goes in only with a re-review by the two people of the
+program review, in the same PR as their note, with the new block, ledger and date in `read`.
+
+**Recorded values** (read 2026-12-15, by this check from both providers of each network, all agreeing; Sonic block
+84,106,936, Base block 70,631,196, Stellar ledger 66,005,064):
+
+| Program | Code behind it | Owner / admin |
+|---|---|---|
+| Sodax Intents (Sonic) | implementation `0x6695855f185e917b593d29b49fffeca02df6b512`, code `0xf5b99b66…cdce4dd` | Safe `0x36bb43be…fdbfd6f` |
+| Hub Asset Manager (Sonic) | `0xe2cac39dc98b690e96aa0926ed48dbc8933b427b`, code `0x63232785…92ebd8ca` | the same Safe |
+| Hub Wallet Factory (Sonic) | `0x0b45be992010f95d428c03cc67751827ed65cf9a`, code `0xaaebc7a3…a5537492` | the same Safe |
+| Asset Manager (Base) | `0x79f9b344bb64af1e89b0c3d20ded4f299f4ff262`, code `0x08ff6916…2d289986` | the same Safe on Base |
+| The Safe (Sonic and Base) | Safe v1.4.1 L2 singleton `0x29fcb43b…1900c762`; no module, no guard; fallback handler `0xfd0732dc…3459ec99` | **3 of 4**, the same four signers on both chains |
+| Asset Manager (Stellar) | Wasm `4e75c12b…bdc025d9` | `GDNTVBAY…Z7LJ6AHGBJ`: master key weight 0, three signers of weight 1, thresholds 2: **2 of 3** |
+
+The four EVM proxies share one proxy code hash (`0x139b461b…03f1d5b2`); the full values are in the record file.
+
+**Not watched:** the owner's other powers (choosing solvers, adding spoke chains), the Stellar asset manager's other
+stored settings (`Connection`, the cross-chain messaging contract; `Executor`; `RateLimit`; `HubAssetManager`;
+`HubChainId`), and anything not in the record. The watchdog probe of the same values comes later, when the watchdog's alert
+channel exists; until then nothing alerts by itself.
+
 ## Smoke test (`apps/smoke`)
 
 Needs a deployed env (contract, Google keys, API with secrets and `VAULT_KEK`, the vault and auth page Workers,
@@ -8170,8 +8524,8 @@ you can do them in any order. Where a step says "Ben's address", copy it from th
    works now." (On the stack this stands in for waiting 24 hours.)
 3. In the demo, press **Sign out**. Press **Sign in with email**.
 4. Type Dev's address, press **Send code**, get the code, type it in **Code**, press **Continue**.
-5. The window says "This email address and a Google account open the same wallet", with **That was me** and **I didn’t
-   do this**. Press **I didn’t do this**.
+5. The window says "This email address and a Google account open the same wallet", with **That was me** and **Remove
+   this link**. Press **Remove this link**.
 6. The window asks "Remove this email address from this wallet?". Press **Yes, remove it**.
 7. A second code is sent. Get it, type it in **Code**, press **Continue**.
 8. The window says "This email address was removed". Press **Close**. The demo says "Sign-in cancelled." Signing in with Dev's
@@ -8684,7 +9038,8 @@ them as `IDENTITY_PINS` and `identityToken.iss` as `IDENTITY_ISS`; an env withou
   ASCII, at most 120 characters). Never a body or a header value. The check's note (`/status` `last_run.checks`) says
   the same code, and each failed fetch logs one `identity_fetch` or `email_jwks_fetch` line with `code` only. A
   watchdog deployed before D1067 has neither: regenerate and redeploy it (`watchdog gen <env>`, then `run deploy`); the
-  open alerts resolve on the next good read.
+  open alerts resolve on the next good read. sandbox-dev's runs it since 2026-12-15 (tag `sandbox-dev-2026-12-15b`;
+  alerts #53 to #55 closed after it, "What sandbox-dev runs").
 - **What that catches, and what it doesn't** (D210): an attacker who publishes the same JWKS to everyone. Someone who
   controls Hana's Cloudflare account can recognise the watchdog's fetches (they come from Cloudflare's network) and
   serve them a clean JWKS while partners get another, or publish a key for less than a run. The **outside probe**
@@ -9266,7 +9621,9 @@ admin <env>` (owner calls take the council's approvals as usual, `--approve-with
    `run deploy` (the API checks email tokens against `EMAIL_PUBLIC_KEYS`, so it stops accepting the leaked key's
    tokens even before the chain refuses them) and the issuer's `gen` and `run deploy` (its JWKS stops listing it).
 6. **Session floor**: `$A owner:call set_sessions_valid_from_ms --args '{"sessions_valid_from_ms": <a time after the
-   pause began>}' --yes`, before unpausing, so sessions the leaked key opened can't derive.
+   pause began>}' --yes`, before unpausing, so sessions the leaked key opened can't derive. Then `$A floor:refresh`
+   (staff, D1077): the API ends the browsers still unlocked from those sessions at once, not at its next minute's read
+   ("Ending every session reaches the unlock").
 7. **The other Worker secrets**, when the Worker's secrets were exposed. Of the HMAC keys, **K_sub can't be rotated**
    (privacy only: it would move every email address); **K_code and K_rl can be**. Revoke the SendGrid key in SendGrid and paste a
    new one into its file; replace K_code and K_rl (`(umask 077; openssl rand -base64 32 > .secrets/<env>/email-code-key)`,
@@ -9654,12 +10011,12 @@ Checklist, in order (each check before the next):
    it in that browser: a private window shows it again, and Passport Home's "Ways to sign in" says so, D875), and the email's holder should not sign in with it (the notice mail says the
    same). Then (D865) an email
    login of an active member (B hosted above, or B not hosted after the wait): "This email now also opens another
-   wallet" before anything opens (D961: "This email address and a Google account open the same wallet"), **I didn't do
-   this** (a confirmation, then **Yes, remove it**: a second code, then `unlink_identity`; or **Sign in to move money out**,
+   wallet" before anything opens (D961: "This email address and a Google account open the same wallet"), **Remove this
+   link** (D1071; a confirmation, then **Yes, remove it**: a second code, then `unlink_identity`; or **Sign in to move money out**,
    asked again next time) or **That was me** (not asked again about that link in that browser; a later link asks
    again); no time limit; none for a Gmail address linked automatically to its own Google account (case A hosted).
    Support: someone whose email opens a wallet they don't recognise should sign in with that email (in a browser where
-   they didn't choose That was me, or a private window) and choose **I didn't do this**, then **Yes, remove it**; after a D864 cancel came too late, the "can't be cancelled any more" screen offers it too; their
+   they didn't choose That was me, or a private window) and choose **Remove this link**, then **Yes, remove it**; after a D864 cancel came too late, the "can't be cancelled any more" screen offers it too; their
    next email sign-in opens a new, empty wallet of their own. What is in the shared wallet stays with the Google
    account's holder: Journear can't move it.
 6. **Watch**: the watchdog's link alarms (`link_threshold_reached`, `link_volume_high`, D200) count these links; a
@@ -10197,6 +10554,12 @@ source with the toolchain step and D969, `2Vv9ihzaKq1fWbP3isJgTtZJy8cJjUEg2PkVc7
 through the council's `set_exit_clients`, the same Google user ID through the exit client confirmed by the user (D484). Testnet
 only; the steps below are for the user and the council (they stand for another testnet env).
 
+**Passport Home's passkey exit client** `("passkey", "hana-home")` (D1068 point 2): sandbox-dev's manifest pins it
+beside the two since D1068 (`watchdog.pinnedExitClients`), and the watchdog with that pin is deployed before the
+council adds it (`exit-clients:add`, never a hand `set_exit_clients`). Until it is on chain the watchdog warns
+`exit_client_missing` for it on every run (email, no page), which is expected; the steps: "Switching passkeys on
+(sandbox-dev)".
+
 ### Creating the Google client (the user, once per env)
 
 1. Google Cloud Console → the project that owns the shared Google client ("Google Cloud (the project that owns the OAuth
@@ -10487,7 +10850,8 @@ v7 upgrade the exact list is at the top of "Upgrading the signer to v7" below.
    takes one (`403 session_too_long`; 7 days in an env with longer sessions on), and since D1008 a dead share's row
    is kept **7 days** after the share was made, in every env, so no row is deleted before its session's end
    whatever the session's length. On chain a directly opened session can still derive for its whole 7 days, and
-   `set_sessions_valid_from_ms` (the owner's lever that ends every session) is the only way to end it early: the
+   `set_sessions_valid_from_ms` (the owner's lever that ends every session; since D1077 it also ends the unlock of a
+   browser kept unlocked from before it, "Ending every session reaches the unlock") is the only way to end it early: the
    incident playbooks say "up to 7 days once the contract is layout v6" since D1008.
 3. **Check the contract is v5, nothing is pending, the name `passkey` is free, and the signer can pay for the
    bigger code.** `ENV=sandbox-dev`, `SIGNER` = the manifest's `signer`.
@@ -10550,8 +10914,9 @@ passkeys alone, without an upgrade: `set_passkey_origins` with an empty list (im
 added (waits the same; Passport Home's passkey sign-in and derive refuse every passkey until it is in force, and stop
 within 60 s of its removal: P5-c, D1032), then each app's owner adds the client `passkey:<scope_id>` (waits `change_delay_ms`), and
 only then the API's `PASSKEYS` switch (the manifest's `passkey` block, P5-a), and for each app `passkey` in its
-`login_methods` (piece 7's switch), which `GET /v1/app` lists only once all of these are in force; until an app's row
-names `passkey`, `POST /v1/login` refuses its passkey proofs.
+`login_methods` (staff: `app:settings <app> --passkey on`, D1069; the console's switch is piece 7), which `GET /v1/app`
+lists only once all of these are in force; until an app's row names `passkey`, `POST /v1/login` refuses its passkey
+proofs. The exact commands, in order, for sandbox-dev: "Switching passkeys on (sandbox-dev)" below.
 
 **TO CHECK ON THE LIVE PROVIDERS, once, before `PASSKEYS` goes on in an env (not yet done anywhere).** The API
 settles a passkey address refusal against the block the failed receipt ran in, read from the `tx` answer's
@@ -10570,9 +10935,17 @@ Every entry must show a `block_hash`. If a provider leaves it out, every address
 
 ### Longer sessions (up to 7 days): the switch and the order (D1008)
 
-**Built 2026-12-10; on in no env.** On sandbox-dev steps 1 and 2 below are done (migration 0046 and this API, the
-second deploy of 2026-12-10; the contract went v5 → v7 on 2026-12-14, "Upgrading the signer to v7"); steps 3 and 4
-are not. A user stays signed in for at most 23 h 50 min today. The
+**Built 2026-12-10; switched on for sandbox-dev (D1074, decided by the Tech Lead 2026-12-15), on in no other env.**
+On sandbox-dev steps 1 and 2 below are done (migration 0046 and this API, the second deploy of 2026-12-10; the
+contract went v5 → v7 on 2026-12-14, "Upgrading the signer to v7"). Step 3 is committed (`envs/sandbox-dev.json` has
+`"longSessions": { "enabled": true }`) and takes effect at sandbox-dev's next `deploy:env` (or `deploy:all`) of the
+API and the email issuer: the switch itself needs no migration, secret or contract step (a deploy from `next` also
+carries D1077's migration 0050). Step 4 is not done, and is held (D1074): no app is raised above 23 h 50 min until
+the unlock's check of the owner's "end every session" time (D1077) is deployed to sandbox-dev (the Tech Lead's
+deploy; step 4's row), so until then a user stays signed in for at most 23 h 50 min. A partner's console member can still raise their own app (the console
+takes it once the switch is on); staff don't, and ask partners not to yet. The manifest's switch is
+refused on any network but testnet (the schema) and outside `local*`/`sandbox*` envs (both generators, D1074), and
+at run time the API and the email issuer ignore the var outside a `local*`/`sandbox*` env on testnet. The
 Tech Lead decided on 2026-12-09 that this may become 7 days (D999). Three things must all be true before any user
 gets it, and they are done in this order. **Doing them in another order breaks sign-in for the apps that were
 given a longer length** (the contract or the email issuer refuses the sign-in), never anyone's wallet.
@@ -10581,8 +10954,8 @@ given a longer length** (the contract or the email issuer refuses the sign-in), 
 |---|---|---|---|
 | 1 | Apply migration `0046_session_ttl_week.sql` to the API's D1, then deploy the API of this build or later. The switch is **off**: nothing a user or partner sees changes | A person: `pnpm deploy:prepare <env>`, `pnpm deploy:migrate <env>`, `pnpm deploy:env <env>` ("Simpler deploy") | `deploy:prepare` lists no pending migration; `deploy:env` ends with its own checks passed |
 | 2 | Upgrade the contract to layout v6 ("Upgrading the signer to v6", above). Before it the contract refuses any session longer than 24 hours | The council, the five `contract:*` commands | `get_governance` shows `state_version` 6, or 7 for an env that went v5 → v7 (sandbox-dev) |
-| 3 | Turn the switch on: add `"longSessions": { "enabled": true }` to `envs/<env>.json` (testnet only: the manifest is refused on any other network), commit it, and deploy **the email issuer and the API** from that commit (`pnpm deploy:env <env>` does both) | A person | The generated `wrangler.jsonc` of `apps/api` and of `apps/email-issuer` each has `"LONG_SESSIONS": "on"` |
-| 4 | Only now give apps a longer length, one app at a time: the partner on **Login & sessions** in the console (the row then reads "1 hour to 6 days 23 hours"; the field is in hours and says a day or more in days and hours beside it; the most it takes is 167.83, which is 7 days less 10 minutes), or staff with `admin <env> app:settings <app> --session-ttl 167h50m [--idle-ttl …] --remote` | The app's owner, or staff | Sign in on that app; `get_session` for the new session shows an end about 7 days ahead; the wallet opens without a sign-in the next day |
+| 3 | Turn the switch on: add `"longSessions": { "enabled": true }` to `envs/<env>.json` (testnet `local*`/`sandbox*` envs only: the manifest is refused on any other network, and `gen` refuses it in any other env), commit it, and deploy **the email issuer and the API** from that commit (`pnpm deploy:env <env>` does both) | A person | The generated `wrangler.jsonc` of `apps/api` and of `apps/email-issuer` each has `"LONG_SESSIONS": "on"` |
+| 4 | **Not before the unlock's check of the owner's "end every session" time (D1077, migration 0050) is deployed to the env (D1074): no app is raised above 23 h 50 min until then** (on sandbox-dev the deploy is the Tech Lead's; without it the unlock reads only the share's row, so `set_sessions_valid_from_ms` doesn't stop a still-unlocked browser: `security.md` "Sessions of up to 7 days through Journear"). After that, give apps a longer length, one app at a time: the partner on **Login & sessions** in the console (the row then reads "1 hour to 6 days 23 hours"; the field is in hours and says a day or more in days and hours beside it; the most it takes is 167.83, which is 7 days less 10 minutes), or staff with `admin <env> app:settings <app> --session-ttl 167h50m [--idle-ttl …] --remote` | The app's owner, or staff | Sign in on that app; `get_session` for the new session shows an end about 7 days ahead; the wallet opens without a sign-in the next day |
 
 - **Step 1 is safe by itself and safe to leave for any length of time.** With the switch off the API accepts what
   it accepted before (a session ending at most 24 hours ahead, an app length of at most 23 h 50 min). What this
@@ -10624,7 +10997,9 @@ again: the sign-out is undone for that day. So:
 - **If a rollback is needed sooner**, first set every longer app back (`admin <env> app:settings <app>
   --session-ttl 23h50m --remote`, or turn the switch off, which serves every app at most 23 h 50 min) so no new
   longer session opens, and then either wait out the 7 days or end every session at once with the contract's
-  `set_sessions_valid_from_ms` (the council; every user signs in again). Only then roll back.
+  `set_sessions_valid_from_ms` (the council; every user signs in again; then `admin <env> floor:refresh`, D1077).
+  Only then roll back. A rollback below D1077's build also reopens the unlock's gap ("Ending every session reaches
+  the unlock").
 - Before step 4 (no app was ever set longer) a rollback to the build before this one is safe: that build refuses a
   session with more than 24 hours left and keeps a row 24 hours, which fit each other. A build from before the
   passkey contract work (PR 292) has no such guard and must not run against a v6 contract at all (D1004).
@@ -10646,7 +11021,8 @@ not from the session length, and a policy valid under a longer length is valid u
 `maxConsentMs` never exceeds that), so no user is asked to allow again because the switch moved. Passport Home
 keeps showing such a sign-in as a signed-in device until its own end, so the user can still sign it out there. To avoid that: first set each longer app back to 23h50m (`app:settings --session-ttl 23h50m`, which also
 shortens its live sign-ins to their start + the new length), wait 7 days, then turn the switch off. To end every
-session at once in an emergency the lever is the contract's `set_sessions_valid_from_ms`, as before.
+session at once in an emergency the lever is the contract's `set_sessions_valid_from_ms`, as before, followed by
+`admin <env> floor:refresh` (D1077).
 
 ### Passkey addresses (`admin <env> passkey:origins`)
 
@@ -10824,10 +11200,14 @@ env's record is in "What sandbox-dev runs"):
    `state_version`, critical, 05:25 UTC), acknowledged by the Tech Lead in the portal (email delivered; the pager,
    ntfy.sh, failed with HTTP 429 then "network error or timeout", the known shared-IP rate limit; Slack not
    configured). It raised **no alert for proposal #22**: it does not watch `retire_delay_ms` or
-   `pending_retire_delay` (`CRITICAL_CONFIG` in `apps/watchdog/src/diff.ts`), a gap.
+   `pending_retire_delay` (`CRITICAL_CONFIG` in `apps/watchdog/src/diff.ts`), a gap. Closed by PR 382
+   (`fix/watchdog-v7-fields`), deployed 2026-12-15: its first run raised alert #56 (`governance_change`:
+   `retire_delay_ms`), as expected ("What sandbox-dev runs").
 
-Passkeys stay off: no manifest `passkey` block (so the steps at the end of the v6 section are still to do), and the
-SDK is still 0.7.0 (0.8.0 is prepared in PR 378, not released).
+Passkeys stay off: the manifest's `passkey` block is in the code since D1068 but not deployed, and the on-chain steps
+are still to do ("Switching passkeys on (sandbox-dev)"), and the
+SDK release is still 0.7.0 (0.8.0 merged with PR 378 and built into the hosted demo and stamps sites since
+2026-12-15, not tagged or released, D1024).
 
 **There is no way back to the v5 or the v6 code**: neither's `migrate` can read a v7 state. A fault found after the
 upgrade is fixed by a newer build. To stop removals and every link change without an upgrade: `pause` (a removal
@@ -10841,7 +11221,8 @@ and pages, which are not built.
 ## Removing a passkey: the API's part
 
 D1021; `api.md` "Removing a passkey", `security.md` "Removing a passkey at the API and the email issuer". **Built,
-not deployed, and unreachable after a deploy:** the routes need `PASSKEYS` on (only a manifest's `passkey` block sets it; none has one) and a
+on sandbox-dev since the deploy tagged `sandbox-dev-2026-12-14` (the issuer's 0006 and the ledger's 0013 applied:
+`deploy:env`'s pre-flight read every migration applied on 2026-12-15), and unreachable:** the routes need `PASSKEYS` on (only a manifest's `passkey` block sets it; none has one) and a
 contract of layout v7 (sandbox-dev's since 2026-12-14). Testnet only.
 
 **What a deploy of this build changes on an env below v7** (sandbox-dev until 2026-12-14; its key swap, item 1, was
@@ -10875,13 +11256,15 @@ done that day, "Upgrading the signer to v7"):
 
 1. The contract is layout v7 ("Upgrading the signer to v7" above) and the session keys carry the two methods (1).
 2. The issuer is deployed with migration 0006.
-3. Generate the API's config with the binding and deploy the API: `corepack pnpm --filter @hana-id/api gen <env>
-   --issuer-binding`. The issuer Worker must already exist (Cloudflare refuses a binding to a Worker that does not).
-   In a brand-new env that means: deploy the API without the flag, deploy the issuer, then deploy the API again with
-   it. A later plain `gen <env>` writes a config without the binding, and the notices then stop (an error line
-   `removal_notice_asked` with `no_issuer_binding` on every request): keep the flag on every `gen` of that env.
-   `deploy:env` and `deploy:all` both run the plain `gen <env>`, so in such an env either one drops the binding: deploy
-   the API by hand there until the manifest has a passkey switch.
+3. The API's config with the binding (`EMAIL_ISSUER`). **Since D1069 the plain `gen <env>` writes it whenever the
+   manifest has both the `passkey` block and `emailIssuer`** (a `passkey` block needs `emailIssuer`, D1062), so
+   `deploy:env` and `deploy:all`, which run the plain `gen <env>`, keep it; `gen` then prints `email issuer binding:
+   EMAIL_ISSUER → <issuer Worker> (passkey removal notices; from the manifest's passkey block)`. `corepack pnpm --filter
+   @hana-id/api gen <env> --issuer-binding` still writes it in an env with an issuer and no block (removals are off
+   there, so it only matters for a test). The issuer Worker must already exist (Cloudflare refuses a binding to a
+   Worker that does not): in a brand-new env with the block, deploy the issuer once before the API (`deploy:env`
+   deploys the API first). Without the binding the notices stop (an error line `removal_notice_asked` with
+   `no_issuer_binding` on every request).
 4. `PASSKEYS` on, as for passkey sign-in ("Passkey brakes"): the manifest's `passkey` block (P5-a) sets it, with the
    vault's gate, only after the steps at the end of "Upgrading the signer to v6".
 
@@ -10915,7 +11298,8 @@ exists. `removal_notices` holds identity keys only (public on chain) and is left
 the removal requests and cancels it relayed (a cancel by another sign-in than the one that asked is a disputed one)
 and writes one `passkey_removal_burst` security event per counter, level and window when a count reaches a level.
 The admin feed emails it to the security alias (testnet: email only, no page). It refuses nothing and never pauses:
-a pause also stops every cancel, so a pause stays the council's call (the playbook). Inert while passkeys are off.
+a pause also stops every cancel, so a pause stays the council's call (the playbook). Inert while passkeys are off. On
+sandbox-dev since 2026-12-15 (PR 390, migration 0049 applied, tag `sandbox-dev-2026-12-15`).
 
 - **Levels** come from the manifest's `removalAlarm` (`envs/README.md`; sandbox-dev sets testnet's: requests warn at
   10 an hour or 30 a day, alarm at 30 an hour or 100 a day; disputed cancels 3 and 10 a day), written by the API's `gen` as the
@@ -10939,11 +11323,57 @@ a pause also stops every cancel, so a pause stays the council's call (the playbo
 - **What it can't see:** removals sent straight to the contract. The contract counter that sees them (layout v8, read
   by the watchdog) is planned for the next contract upgrade that happens anyway (D1060, `mainnet-readiness.md` 4.34).
 
+## Switching passkeys on (sandbox-dev)
+
+**Not done yet.** The order D1068 chose (a staff-only test app first, Passport Home at once, commands rather than hand
+statements) with the commands of D1069. Testnet only. **The Tech Lead runs every step that signs, deploys or writes
+the remote D1**, in their own terminal in the main checkout (where `.secrets/` and `~/.near-credentials/` are); the
+"2nd" is a second, different person who reads the dry run before `--yes` and, for council calls, casts the second
+vote (four eyes). An agent prepares the branches (step 2) and reads the results. Admin commands are
+`corepack pnpm --filter @hana-id/scripts run admin sandbox-dev <command>` (below: `admin <command>`); every one of
+them prints its plan and sends nothing without `--yes`.
+
+Names used below: the auth origin `https://hana-id-auth-sandbox-dev.tingtc.workers.dev`, so the passkey pair is
+`hana-id-auth-sandbox-dev.tingtc.workers.dev https://hana-id-auth-sandbox-dev.tingtc.workers.dev`; the council
+members `$A`, `$B` (`council.members` in `envs/sandbox-dev.json`); `$OWNER` the NEAR account that will own the test
+scope (`hana-id-admin-dev1.testnet`, as for `s2`: its full-access key is in `~/.near-credentials/testnet/`).
+
+| # | Step | Who | Commands | Check |
+|---|---|---|---|---|
+| 1 | **The staff test app, on a new test scope** (not the demo's `s2`, D1069 point 6: the demo stays `google,email`, its scope never gets a passkey client, and the test app's passkey wallets are not the demo's). Its only web address is `http://localhost:5174`, the demo page run on a staff machine with the test app's key | TL | `admin scope:register --allow-shared --owner-near $OWNER --member $A --approve-with $B` (dry run; a new, empty test scope, so the second council key on the same machine, D81), then the same with `--yes`: prints `Registered scope: sN`. Then `admin app:create --org org_legacy --name "Passkey staff test" --scope sN --environment test --origin http://localhost:5174 --remote` (prints the `pk_test_` key; the origin is a staff proposal: announced by the admin Worker's next notice run, in force about 60 s later). Later, to use it: `HANA_DEMO_ENV=sandbox-dev HANA_DEMO_PUBLISHABLE_KEY=<the key> corepack pnpm --filter @hana-id/demo dev` | `admin app:list --remote` shows the app, `pk_test_`, scope `sN`, the origin in force; `get_scope("sN")` lists `$OWNER` and no passkey client |
+| 2 | **The switch-on branch** into `next`, then the `next` → `develop` release: the manifest's `passkey` block `{ "rpId": "hana-id-auth-sandbox-dev.tingtc.workers.dev" }`, `watchdog.pinnedExitClients` gains `["passkey","hana-home"]` (keep both existing entries), `packages/env/src/passkey.test.ts`'s "no checked-in manifest turns it on" changed, the demo's passkey button gated on its app's `GET /v1/app` and its line "Passkeys made here are temporary.", the docs (PR 414). **No full deploy of it until step 6 is done**: once it is merged, **any sandbox-dev deploy of the API or the pages sets `PASSKEYS` on**, whatever it is for; that fails closed (every passkey proof refused, nothing offered) until steps 4 to 9 | agent (PR), TL merges and pulls | `git pull --ff-only` in the main checkout | `corepack pnpm verify --full` passes (one at a time) |
+| 3 | **The watchdog with the new pin, deployed first** (D1068 point 2: an exit client on chain that the watchdog has not pinned pages critical, and in force pauses the contract). Only the watchdog, from the step-2 commit | TL | `corepack pnpm --filter @hana-id/watchdog gen sandbox-dev`, then `corepack pnpm --filter @hana-id/watchdog run deploy` | `corepack pnpm --filter @hana-id/scripts run deploy-check sandbox-dev --only watchdog --d1` OK; `/status` healthy, and its `exit.pinned` lists `["passkey","hana-home"]` (step 6's command reads it there and refuses without it). A warning `exit_client_missing` for `passkey/hana-home` until step 6 is expected |
+| 4 | **The passkey address on chain** (each new address waits `governance_delay_ms`, 60 s) | TL + 2nd (council) | `admin passkey:origins` (read); `admin passkey:origins --add "hana-id-auth-sandbox-dev.tingtc.workers.dev https://hana-id-auth-sandbox-dev.tingtc.workers.dev" --member $A` (dry run: the 2nd reads it), then with `--yes`; the 2nd votes: `admin owner:vote <proposal id> --member $B --yes`. Wait 60 s | `admin passkey:origins` shows the pair `(in force)`, nothing waiting. Acknowledge the watchdog's critical `governance_change` for it ("Governance change" playbook) |
+| 5 | **The NEAR providers check** (end of "Upgrading the signer to v6"): the `curl … "method":"tx" …` line on `rpc`, `rpcFallback` and each `apiRpcFallbacks` URL with any failed relayer transaction | TL | the `curl` line there | every entry shows `block_hash` |
+| 6 | **Passport Home's passkey exit client** `("passkey","hana-home")`, only after step 3's watchdog is live and step 4's pair is in force (the contract refuses it before: "Unknown issuer"). `set_exit_clients` replaces the whole list and a client left out is retired for good (D483), so never `owner:call set_exit_clients`. **If the deployed watchdog does not pin it, stop**: the command refuses (it reads the watchdog's `/status`), because an exit client in force that the watchdog has not pinned makes it pause the contract. It also refuses while another `set_exit_clients` proposal is open, and the 2nd's `owner:vote` refuses if the exit list on chain changed since the proposal | TL + 2nd (council) | `admin exit-clients:add --provider passkey --aud hana-home --member $A` (dry run: it lists the Google and email exit clients as `keep` and the call with all three; the 2nd reads it), then with `--yes`; `admin owner:vote <proposal id> --member $B --yes`. Wait 60 s | `get_config().exit_clients` has three entries, `pending_exit_clients` none; the watchdog's `exit_client_missing` clears, no `exit_client_unpinned`; acknowledge its `governance_change` |
+| 7 | **The test scope's passkey client** `("passkey","passkey:sN")` (needs step 4's pair in force and step 2's `passkey` block in the checkout; waits `change_delay_ms`, 60 s; refused for the demo's `s2`, the manifest's `demoScopes`) | TL (+2nd reads) | `admin scope:add-passkey-client --scope sN` (dry run: prints `propose_change({"scope_id":"sN","auth":"Near","change":{"AddClient":{"provider":"passkey","aud":"passkey:sN"}},"client_proof":null})`, 0.01 NEAR, 100 Tgas, signed by `$OWNER`, then `execute_change`), then with `--yes` (it waits the 60 s and executes) | it ends `Done: get_scope(sN) lists ["passkey","passkey:sN"]` |
+| 8 | **The deploy** of the step-2 commit: the API gets `PASSKEYS = "on"` and the `EMAIL_ISSUER` binding (D1069: the plain `gen` writes it with the block), the pages get `HanaEnv.passkey` | TL | COOP canary ("Before each release"); `corepack pnpm deploy:all sandbox-dev` (read the one summary, type the code) | its checks pass; the API gen's line `email issuer binding: EMAIL_ISSUER → …`; `deploy-check sandbox-dev --d1` and `--only watchdog --d1` OK |
+| 9 | **The test app's sign-in methods**, last, so nothing is offered before everything else is in force | TL (+2nd reads) | `admin app:settings <app id> --passkey on --reason "Staff passkey testing. Passkeys made here are temporary." --remote` (dry run: `login_methods google → google,passkey`, and whether `sN`'s passkey client is on chain: it must say `yes`), then the same with `--yes`. **The partner reads the reason** in the app's history | `GET /v1/app` for the test app's key lists `"passkey"` in `loginMethods`; the demo's key does not |
+| 10 | **Checks after** | TL, agent reads | see below | |
+
+Checks after (step 10): `admin passkey:origins` (one pair, none waiting); the public demo shows no passkey button and no "Passkeys made here are temporary." line; `get_scope("sN")` has `passkey:sN` and
+`get_scope("s2")` does not; `instant-signin:check` passes; Google and email sign-in on the public demo unchanged (same
+addresses); on the local test page, "Continue with a passkey" → "Create a passkey" makes a new, empty wallet (Chrome,
+then Safari/iOS; take the diagnostics JSON), sign out and back in with it gives the same addresses; the API logs show
+no CPU-limit error and no `passkey_address_refusal`; a backup by email at sign-up, and one added later, each with
+their notice mail; a removal asked from the backup sends its notice (`removal_notice_asked` `ok`, not
+`no_issuer_binding`), `admin passkey:removal:show --scope sN --key <key id>` shows it waiting, and "Keep this passkey"
+cancels it; Passport Home signs in with the passkey and lists the wallet; `admin passkey:stop:set --app <app id>
+--reason "test" --remote --yes` stops only passkey sign-in for the app and `passkey:stop:clear` restores it.
+
+**Switching off, fastest first** (nothing is lost; no address changes): `admin passkey:stop:set --app <app id> --reason
+"…" --remote --yes` (that app's passkey sign-in, until cleared); `admin app:settings <app id> --passkey off --reason "…"
+--remote --yes` (the app no longer offers passkeys; its passkey proofs get `403 login_method_disabled`); the scope's
+owner removes the client (`remove_client`; adding it back waits 60 s); `admin passkey:origins --remove "<pair>"` (every
+passkey proof refused at once; the 2nd confirms); removing the manifest block and redeploying (also closes Google and
+email backups of passkey wallets: prefer the levers above); `pause` (last resort). Passkeys made on the `workers.dev`
+auth host stop working when testnet moves to its own domain (D1068 point 4).
+
 ## No automatic link into a passkey wallet (D1061)
 
-`architecture.md` "A backup opens the passkey wallet", `security.md` (the same section). **Built, not deployed, and
-inert after a deploy:** every rule keys on an account whose root is a passkey, and no env has one while no manifest
-has the `passkey` block. Three Workers carry a part: the email issuer (no token, challenge or ticket for such a
+`architecture.md` "A backup opens the passkey wallet", `security.md` (the same section). **Built, on sandbox-dev
+since 2026-12-15 (tag `sandbox-dev-2026-12-15`, PR 393), and inert:** every rule keys on an account whose root is a passkey, and no env has one before sandbox-dev's
+switch-on (the only manifest with the `passkey` block, D1068; "Switching passkeys on (sandbox-dev)"). Three Workers carry a part: the email issuer (no token, challenge or ticket for such a
 join; `verify`'s new optional `root: 'passkey'`), the API (`/v1/login` refuses such a link, `409 link_refused`,
 `passkey_root`) and the vault and auth pages (`judgeLink` as before; the email step's sentence for `root:
 'passkey'`).

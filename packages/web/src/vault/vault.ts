@@ -199,7 +199,7 @@ import {
   wireCalls,
   withSessionProof,
 } from './evm-sponsor.ts';
-import { type MainnetDemoPriceBook, assessMainnetDemo, fixedMainnetDemoPrices, mainnetDemoState, parseMainnetDemoPrices } from '@hana-id/core/mainnet-demo';
+import { MAINNET_DEMO, type MainnetDemoPriceBook, assessMainnetDemo, fixedMainnetDemoPrices, mainnetDemoState, parseMainnetDemoPrices, sodaxOwnAddresses } from '@hana-id/core/mainnet-demo';
 
 /** performance.now where there is one (browsers, workers), else Date.now. */
 /** The card's marks (signin-card.ts CARD_MARKS) and the sign-in's, on the frame's own User Timing, as the early part's marks. */
@@ -4730,7 +4730,11 @@ export class Vault {
     // click; usually the minute's read already answered) and again after it when the popup stayed up past the bound.
     await this.shareConfirmed(s);
     if (this.live() !== s) throw sessionEnded(s);
-    const outcome = await this.approvals!.requestApproval(subject, note, mainnetDemo?.prices, paused);
+    // Sodax rows piece B: the session's own addresses go to the window only beside a request the vault reads itself, with
+    // the shared reader's full checks, as a Sodax swap or bridge to the user's own wallets (core sodaxOwnAddresses), for
+    // every app. They are the session's, never the page's; the window's reviewed program calls (piece C, D1078) are their only reader.
+    const ownAddresses = sodaxOwnAddresses(subject, { evm: s.addresses.evm, stellar: s.addresses.stellar }, { listing: MAINNET_DEMO, nowMs: this.clock.now() });
+    const outcome = await this.approvals!.requestApproval(subject, note, mainnetDemo?.prices, paused, ownAddresses);
     if (outcome === 'cancelled' || this.live() !== s) throw sessionEnded(s);
     if (outcome !== 'approved') throw userRejected();
     await this.shareConfirmed(s);

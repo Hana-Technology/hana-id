@@ -168,9 +168,11 @@ async function registerRequest(env: Env, ctx: Ctx, app: App, parentOrigin: strin
     { consentId: b.consentId, appId: app.id, shareId: b.shareId, sessionPk: b.sessionPk, pathHash, partnerOrigin: parentOrigin, policyId: b.policyId, label: policy.label, grantedAt: now, expiresAt: b.expiresAtMs },
     b.counter,
     now,
+    env.SIGNER_ACCOUNT,
   );
   lap(ctx, 'insert');
-  if (b.shareId && advanced === null) return await refusal(env, ctx, app, b.shareId, now);
+  // A refusal names the share's state; a share the owner's floor cut off is `410 share_revoked` (D1077).
+  if (b.shareId && advanced === null) return await refusal(env, ctx, app, b.shareId, now, false, true);
   if (!created) return exists(ctx);
   return done(ctx, 201, { counter: advanced, grantedAtMs: now, expiresAtMs: b.expiresAtMs });
 }

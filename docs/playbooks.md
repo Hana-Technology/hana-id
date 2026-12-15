@@ -142,11 +142,12 @@ A key Google doesn't publish, or an email key that isn't pinned, is active on ch
    corepack pnpm --filter @hana-id/scripts run admin <env> owner:call remove_issuer_key --args '{"provider":"<google | email>","kid":"<kid>"}' --yes
    ```
 
-3. **Raise the session floor past the pause** (who: council (2 of 3)). `set_sessions_valid_from_ms` to the block time (ms) of the `paused` event + 1: the `pause` row in the watchdog's `GET /actions` has its transaction hash. Every session opened before the pause is then gone (`No such session`): users log in again. It can only be raised and never past the current block time.
+3. **Raise the session floor past the pause** (who: council (2 of 3)). `set_sessions_valid_from_ms` to the block time (ms) of the `paused` event + 1: the `pause` row in the watchdog's `GET /actions` has its transaction hash. Every session opened before the pause is then gone (`No such session`): users log in again. It can only be raised and never past the current block time. Then `admin <env> floor:refresh` (staff): the API ends the browsers' stays unlocked from before it at once, not at its next minute's read (D1077).
 
    ```sh
    curl -H "authorization: Bearer $(jq -r .WATCHDOG_STATUS_TOKEN .secrets/<env>/watchdog-secrets.json)" https://<workerName>.<subdomain>.workers.dev/actions
    corepack pnpm --filter @hana-id/scripts run admin <env> owner:call set_sessions_valid_from_ms --args '{"sessions_valid_from_ms":<pause block time ms + 1>}' --yes
+   corepack pnpm --filter @hana-id/scripts run admin <env> floor:refresh
    ```
 
 4. **Install a fresh updater key** (who: council (2 of 3)). Only after the key is removed (an updater key added while the forged key is still active is deleted again by the watchdog). The Tech Lead moves the key file aside and runs `deploy-contract` (generates a new key, plans the owner's `add_updater_key` as a council proposal), then uploads it as `KEYS_UPDATER_KEY` (needs `apps/api/wrangler.jsonc` for the env).
@@ -1099,6 +1100,7 @@ The email issuer on chain (`get_issuer("email")`, `get_self_issued("email")`) do
    ```sh
    corepack pnpm --filter @hana-id/scripts run admin <env> owner:call remove_issuer_key --args '{"provider":"email","kid":"<kid>"}' --yes
    corepack pnpm --filter @hana-id/scripts run admin <env> owner:call set_sessions_valid_from_ms --args '{"sessions_valid_from_ms":<pause block time ms + 1>}' --yes
+   corepack pnpm --filter @hana-id/scripts run admin <env> floor:refresh
    ```
 
 **Verify**
@@ -1278,17 +1280,17 @@ An exit client (D468) reaches every scope, even those with shared login off, so 
    curl -H "authorization: Bearer $(jq -r .WATCHDOG_STATUS_TOKEN .secrets/<env>/watchdog-secrets.json)" 'https://<workerName>.<subdomain>.workers.dev/alerts?severity=critical'
    ```
 
-2. **Unplanned: remove it at once (free, and retired forever)** (who: council (2 of 3)). `set_exit_clients` with the list minus the client: a removal is immediate and permanent (D483), the client can never return. Then treat the council's keys or the code path that added it as compromised ([unexpected-owner-action](#unexpected-owner-action)). Other exit clients listed in the call are unaffected; a pending one stays pending.
+2. **Unplanned: remove it at once (free, and retired forever)** (who: council (2 of 3)). `set_exit_clients` with the list minus the client, the client named with `--retire-exit-client` (the scripts refuse a list that drops an unnamed client, D1069): a removal is immediate and permanent (D483), the client can never return. Then treat the council's keys or the code path that added it as compromised ([unexpected-owner-action](#unexpected-owner-action)). Other exit clients listed in the call are unaffected; a pending one stays pending.
 
    ```sh
-   corepack pnpm --filter @hana-id/scripts run admin <env> owner:call set_exit_clients --args '{"clients":[["google","<the exit clients to keep>"]]}' --yes
+   corepack pnpm --filter @hana-id/scripts run admin <env> owner:call set_exit_clients --args '{"clients":[["google","<the exit clients to keep>"]]}' --retire-exit-client "<provider> <aud of the client to remove>" --yes
    ```
 
-3. **A compromised Home: remove the exit client or pause** (who: council (2 of 3)). Removing the exit client at once stops exit logins without touching any partner (D483); it also takes Home's rescue route away from every user until a new client has waited its delay, so weigh it. A watchdog pause stops everything; the council unpauses after the fix. Check which scopes the `exit_session_opened` events name.
+3. **A compromised Home: remove the exit client or pause** (who: council (2 of 3)). Removing the exit client at once (the empty list below names each exit client on chain with its own `--retire-exit-client`) stops exit logins without touching any partner (D483); it also takes Home's rescue route away from every user until a new client has waited its delay, so weigh it. A watchdog pause stops everything; the council unpauses after the fix. Check which scopes the `exit_session_opened` events name.
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run admin <env> owner:call pause --yes
-   corepack pnpm --filter @hana-id/scripts run admin <env> owner:call set_exit_clients --args '{"clients":[]}' --yes
+   corepack pnpm --filter @hana-id/scripts run admin <env> owner:call set_exit_clients --args '{"clients":[]}' --retire-exit-client "<provider> <aud>" --yes
    ```
 
 4. **Only if the alarm level is wrong for real traffic: change the threshold** (who: the Tech Lead). A rescue rush needs nothing (nothing was refused). If ordinary traffic, or someone inflating the counter on their own identity, keeps crossing the level, raise `watchdog.exitAlertPerHour` in the manifest and redeploy the watchdog (the combined level moves with it, at 1.5 times). 20 is provisional: raise it once real traffic is known.
@@ -2148,7 +2150,7 @@ A `home_address_mismatch` security event: Passport Home opened a wallet (to show
 
 `passkey-first-time-high` · warning
 
-A `passkey_first_time_high` security event: in one clock hour an app passed 80% of its limit on first-time passkey sign-ins (a passkey the app has not seen before, or any sign-up). A passkey costs nothing to make, so a script can make “users” without limit; the limit is what keeps that from spending the relayer's NEAR. Written only where passkey sign-in is on (the API's `PASSKEYS` switch, off in every env today, D972).
+A `passkey_first_time_high` security event: in one clock hour an app passed 80% of its limit on first-time passkey sign-ins (a passkey the app has not seen before, or any sign-up). A passkey costs nothing to make, so a script can make “users” without limit; the limit is what keeps that from spending the relayer's NEAR. Written only where passkey sign-in is on (the API's `PASSKEYS` switch, which only sandbox-dev's manifest sets, D972, D1068).
 
 **Signals**
 
@@ -2185,7 +2187,7 @@ A `passkey_first_time_high` security event: in one clock hour an app passed 80% 
 
 `passkey-verifier-mismatch` · critical
 
-A `passkey_verifier_mismatch` security event: the API checked a passkey sign-in, found it good, paid to relay it, and the contract refused it. The two checks are held to the same test vectors, so this should not happen: either they have drifted apart (a bug, or a contract upgrade the API does not match), or someone has found an input they read differently and is using it to spend the relayer's NEAR. Five for one app in a clock hour stop the app's passkey sign-in for an hour (the Tech Lead, 2026-12-07, D972; on since the contract's passkey refusals are listed in the API, D1003). Written only where passkey sign-in is on (the API's `PASSKEYS` switch, off in every env today).
+A `passkey_verifier_mismatch` security event: the API checked a passkey sign-in, found it good, paid to relay it, and the contract refused it. The two checks are held to the same test vectors, so this should not happen: either they have drifted apart (a bug, or a contract upgrade the API does not match), or someone has found an input they read differently and is using it to spend the relayer's NEAR. Five for one app in a clock hour stop the app's passkey sign-in for an hour (the Tech Lead, 2026-12-07, D972; on since the contract's passkey refusals are listed in the API, D1003). Written only where passkey sign-in is on (the API's `PASSKEYS` switch, which only sandbox-dev's manifest sets, D1068).
 
 **Signals**
 
@@ -3874,7 +3876,12 @@ Email login isn't built (`docs/email-login-spec.md`). When it is: whoever can ma
 
 2. **Remove the key on chain** (who: council (2 of 3)). Immediate: `remove_issuer_key` for the email provider and the primary kid; email logins continue on the standby key while a replacement waits its delay. Not built yet: the email issuer, so the provider id isn't final.
 
-3. **Retire sessions it opened** (who: council (2 of 3)). `set_sessions_valid_from_ms` past the detection: it retires every session opened before it, Google ones too (every user logs in again).
+3. **Retire sessions it opened** (who: council (2 of 3)). `set_sessions_valid_from_ms` past the detection: it retires every session opened before it, Google ones too (every user logs in again). Then `admin <env> floor:refresh` (staff), so browsers kept unlocked from before it are signed out at once (D1077).
+
+   ```sh
+   corepack pnpm --filter @hana-id/scripts run admin <env> owner:call set_sessions_valid_from_ms --args '{"sessions_valid_from_ms":<detection time ms>}' --yes
+   corepack pnpm --filter @hana-id/scripts run admin <env> floor:refresh
+   ```
 
 4. **Instant sign-in: switch it off, wait out the sessions, then clean the records** (who: the Tech Lead). Only if instant sign-in has been on in the env (`instant-signin:status`). Forged email tokens open sessions on any email wallet: withdraw its records, and write wrong entries on chain for wallets that had none yet. Retiring the sessions (the step above) ends the wait at once. First switch the env off: every lookup then answers "not known", so nothing is shown early anywhere and the API writes no record. Then wait 7 days (the longest a session lives on chain once the contract is layout v6; 24 hours before it), or retire every session at once with `set_sessions_valid_from_ms` (council): the contract takes a record from anyone holding a live session on the wallet, whatever the env’s switch says, so a session opened during the window could still write. Then choose: `instant-signin:stop-sending '*'` (no record counts as confirmed any more: a partner page gets a record only after a later full sign-in confirms it again, and a wrong record then fails that check and is withdrawn, though the sign-in window may show it for a few seconds first), or, if records may have been written or changed during the window, raise the generation (docs/operations.md "Instant sign-in: raising the generation": a release of the contract and the API, not a command), which starts every record afresh. Only then `instant-signin:on`.
 

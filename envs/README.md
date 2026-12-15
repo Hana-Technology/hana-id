@@ -156,9 +156,10 @@ D1 database). Per-IP limiters always stay near their client. Changing it creates
   `watchdog gen` and a redeploy (on the watchdog's own account: a pin change is the operator's, outside Hana's main
   account).
 - `pinnedExitClients` (optional; the exit client, D468, D493): Hana Home's exit clients the watchdog expects on chain,
-  `[["google","<client id>"],["email","hana-home"]]`, 1–4, each once. An exit client on chain that isn't pinned pages
-  critical, and pauses the contract when it is in force; absent means nothing is pinned. Pin before `set_exit_clients`
-  (`docs/operations.md` "Hana Home exit client"). `exitAlertPerHour` (optional, default 20): exit sessions per hour that page
+  `[["google","<client id>"],["email","hana-home"]]`, 1–4, each once (sandbox-dev also pins `["passkey","hana-home"]`
+  since D1068, before it goes on chain: a pinned client on neither list warns `exit_client_missing` until then). An
+  exit client on chain that isn't pinned pages critical, and pauses the contract when it is in force; absent means
+  nothing is pinned. Pin before `set_exit_clients` (`docs/operations.md` "Hana Home exit client"). `exitAlertPerHour` (optional, default 20): exit sessions per hour that page
   `exit_volume_high` (the contract never refuses). A change needs `watchdog gen` and a redeploy.
 - `pinnedIdentityKeys` (optional; the partner identity token, `docs/identity-token-spec.md` "JWKS and discovery",
   D210, D211): the RFC 7638 thumbprints (43 base64url characters; the kids) of the identity token's P-256 keys the
@@ -181,10 +182,11 @@ in `local*` envs), and optionally `dailySendBudget` (default 1000), `access` (`{
 client proofs) and `sendgridWebhookPublicKey`. A change needs `email-issuer gen` and a redeploy; a key change is also an
 owner proposal on chain and a watchdog pin change.
 
-`longSessions` (optional, testnet only; D1008): `{ "enabled": true }` lets the env's API and email issuer accept a
+`longSessions` (optional, testnet `local*`/`sandbox*` envs only; D1008, D1074): `{ "enabled": true }` lets the env's API and email issuer accept a
 sign-in that lasts up to 7 days (24 hours without it) and an app's session length of up to 7 days less 10 minutes
 (23 h 50 min without it); both get the var `LONG_SESSIONS = "on"`. Absent or `false`: off. A manifest on any other
-network with it on is refused. It changes no app by itself, and it must not go on before the env's contract is at
+network with it on is refused, and both `gen`s refuse it in a testnet env not named `local*` or `sandbox*`. On in
+`sandbox-dev` (D1074, 2026-12-15). It changes no app by itself, and it must not go on before the env's contract is at
 layout v6: `docs/operations.md` "Longer sessions (up to 7 days): the switch and the order" has the order.
 
 `passkey` (optional, testnet only; passkey-spec.md piece 6, P5-a): `{ "rpId": "<host>" }`, the env's passkey domain,
@@ -195,9 +197,10 @@ that channel; without it, a person who lost the passkey would find their backup 
 it the API gets the var `PASSKEYS = "on"` (`POST /v1/login` takes a passkey proof; `GET /v1/app` lists `passkey` for
 an app whose `login_methods` has it and whose scope's `passkey:<scope_id>` client is in force) and the pages' build
 gets `HanaEnv.passkey` (the vault's passkey sign-in, for pages on SDK 0.8.0 or later; the sign-in window draws no
-passkey until piece 6-2). Absent: all of it is off. No manifest has it; it must not go
-on before the env's contract is layout v7 with the `(rp_id, origin)` pair in force (`docs/operations.md` "Passkey
-brakes"). Its limits come with piece 7.
+passkey until piece 6-2), and the API's config binds the email issuer as `EMAIL_ISSUER` for removal notices (D1069;
+the plain `gen <env>` writes it, so `deploy:env` and `deploy:all` keep it). Absent: all of it is off. Only sandbox-dev's manifest has it (D1068, its auth origin's
+host; a test refuses it in any other checked-in manifest); it must not be deployed before the env's contract is layout
+v7 with the `(rp_id, origin)` pair in force (`docs/operations.md` "Passkey brakes"; the order: `docs/operations.md` "Switching passkeys on (sandbox-dev)"). Its limits come with piece 7.
 
 `removalAlarm` (optional; D1060): the passkey removal burst alarm's levels, `{ "requests": { "warn": {"hour"?,
 "day"?, "week"?}, "alarm": {…} }, "disputedCancels": { "warn": n, "alarm": n } }`. The API counts, across the env,
@@ -214,17 +217,25 @@ block, never as off. Alert only: it refuses and pauses nothing. sandbox-dev sets
 `approvalWindow` (optional; simpler approvals piece 3, D1049): `{ "rejectMainOnRed": true }` makes "Reject" the main
 button on an approval or automatic-approvals window with a red line, the other reading "Approve anyway" ("Allow
 anyway"), in the same places. Only the auth pages' build changes (`HanaEnv.rejectMainOnRed`); no Worker var or CSP.
-Absent or `false`: off, the window as before. No manifest has it; the Tech Lead turns it on after piece 6
-(`docs/operations.md` "Reject first on red windows").
+Absent or `false`: off, the window as before. No manifest has it; the Tech Lead turns it on after piece 6 (D1070
+kept it off on sandbox-dev; `docs/operations.md` "Reject first on red windows").
 `{ "simplerConsent": true }` (simpler approvals piece 5, D1058) gives the automatic-approvals window a short main view
 with its technical rows under "More details" (`HanaEnv.simplerConsent`, the auth pages' build only). Absent or
 `false`: the window as before. The keys are independent, each optional, and the block names at least one (`{}` is
-refused). No manifest has it; the Tech Lead turns it on for sandbox-dev after seeing the screenshots
-(`docs/operations.md` "The shorter automatic-approvals window").
+refused). sandbox-dev has it on (D1070); no other manifest has it (`docs/operations.md` "The shorter
+automatic-approvals window").
 `{ "queueLine": true }` (piece 7, D1056) makes a request window with more waiting say "{n} more after this." in its
 "who is asking" box, each request after the first start with "New request.", and the screen between two requests say
-"Loading the request…". Only the auth pages' build changes (`HanaEnv.queueLine`). Absent or `false`: off. No manifest
-has it (`docs/operations.md` "The line for queued requests").
+"Loading the request…". Only the auth pages' build changes (`HanaEnv.queueLine`). Absent or `false`: off. sandbox-dev
+has it on (D1070); no other manifest has it (`docs/operations.md` "The line for queued requests").
+`{ "reviewedPrograms": true }` (piece 6, piece C, D1078) has the approval window read a request against Journear's
+reviewed program calls (`packages/core/src/reviewed-programs.ts`): a Sodax swap or bridge read in full, paying the
+user's own account, gets its own title and card; one whose money goes elsewhere gets a red line of its own. Only an
+entry both reviewers have signed (`docs/program-review.md`) counts, and none is signed yet, so for now it changes
+nothing on screen. The auth pages' build only (`HanaEnv.reviewedPrograms`). Absent or `false`: off. No manifest has it
+(`docs/operations.md` "Reviewed program calls").
+Each of the four is refused `true` outside a testnet dev env (`local*`, `sandbox*`): turning one on for another env
+needs its own decision first (`approvalWindowProblems`).
 
 `rpcFallback` (optional): a second NEAR JSON-RPC endpoint, `https` only and not `rpc` itself, ideally from another
 provider. The vault and the export window read from it (session re-syncs, the login's registry check, transaction
@@ -289,6 +300,9 @@ On every network, a host named in two places (`rpc`'s, `rpcFallback`'s or an `ap
 schema and `deploy-check` refuse it. Nothing but those three reads it, so a change needs no `gen` or redeploy. **Not in force until the schema admits
 another network**, as for `rpcOperator`; and **a declaration, not proof**: a reviewer reading the manifest is the
 check that each name is who really runs the host.
+
+`demoScopes` (optional, D1069): the scope ids the env's public demo pages use (`["s2"]` on sandbox-dev), each once,
+at most 16. `scope:add-passkey-client` refuses them without `--allow-demo-scope`: the demo keeps Google and email only.
 
 `near` (optional, D740): NEAR as a wallet chain. `near.demoGuestbook` (optional) is the account of the hackathon demo
 contract `contracts/hana-guestbook`, which `deploy-guestbook <env>` deploys (`docs/operations.md` "Hackathon demo

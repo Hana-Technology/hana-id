@@ -4,7 +4,7 @@
 // definition, so a person trying the stack by hand meets exactly the routes the tests run with.
 import type { APIResponse, BrowserContext, Route } from '@playwright/test';
 import { GOOGLE_AUTH_URL, GOOGLE_CERTS_URL, GOOGLE_TOKENINFO_URL, type GoogleStub } from './google-stub.ts';
-import { API_URL, AUTH_ORIGIN, EVIL_ORIGIN, EVM_RPC, ISSUER_URL, LIVE_UPSTREAMS, NEAR_RPC, NEAR_RPC_FALLBACK, QUEUE_LINE_UPSTREAM, REJECT_FIRST_UPSTREAM, SECOND_REQUEST_UPSTREAM, SIGNIN_FIRST_UPSTREAM, SIMPLER_CONSENT_REJECT_FIRST_UPSTREAM, SIMPLER_CONSENT_UPSTREAM } from './stack.ts';
+import { API_URL, AUTH_ORIGIN, EVIL_ORIGIN, EVM_RPC, ISSUER_URL, LIVE_UPSTREAMS, NEAR_RPC, NEAR_RPC_FALLBACK, QUEUE_LINE_UPSTREAM, REJECT_FIRST_UPSTREAM, REVIEWED_PROGRAMS_UPSTREAM, SECOND_REQUEST_UPSTREAM, SIGNIN_FIRST_UPSTREAM, SIMPLER_CONSENT_REJECT_FIRST_UPSTREAM, SIMPLER_CONSENT_UPSTREAM } from './stack.ts';
 
 /** The page script of a foreign site (EVIL_ORIGIN): never Hana code, served only by a route in the test's context. */
 const EVIL_HTML = `<!doctype html><meta charset="utf-8"><title>evil</title><script>
@@ -70,6 +70,15 @@ export async function routeSigninFirst(context: RouteTarget): Promise<void> {
  */
 export async function routeQueueLine(context: RouteTarget): Promise<void> {
   await routeAuthPages(context, QUEUE_LINE_UPSTREAM);
+}
+
+/**
+ * Journear's reviewed program calls, switched on and test-signed, with reject-first (D1078), in `context` only: as
+ * `routeRejectFirst`, to the reviewed-programs env's auth pages (src/stack.ts REVIEWED_PROGRAMS_ENV). Every other
+ * context keeps E2E_ENV's own pages.
+ */
+export async function routeReviewedPrograms(context: RouteTarget): Promise<void> {
+  await routeAuthPages(context, REVIEWED_PROGRAMS_UPSTREAM);
 }
 
 /** The e2e auth origin's requests to `upstream`, and the origins its pages call to themselves (above). */

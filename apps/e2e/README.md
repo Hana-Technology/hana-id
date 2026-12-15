@@ -483,10 +483,11 @@ confirms the root's path on `rpc` and on `rpcFallback` (`:4451`, the same chain 
 test checks both answered its `get_identity` reads, so an export page CSP without the fallback fails it
 (`path_unconfirmed`). A member's own notice (D865, words D961): "That was me" is kept for that one link, so after the
 link's start time moves (`POST /__e2e/links/age`, standing in for a removal and a new link) the same browser is asked
-again. `tests/link-notice-shots.spec.ts` saves the notice and its "I didn't do this" confirmation for the email
+again. `tests/link-notice-shots.spec.ts` saves the notice and its "Remove this link" confirmation for the email
 member, the Google member and the possibly automatic Google member (google-match routed to fail for that sign-in), at
-390 × 760 and the sign-in window's 480 × 640, with `HANA_SHOTS_DIR=<dir>` (Chromium only, skipped otherwise; its
-selectors take D865's ids too, so it saves the screens before D961 as well).
+390 × 760 and the sign-in window's 480 × 640, and Passport Home's "Ways to sign in" signed in with the Google member
+(its own row's line, at 390 wide), with `HANA_SHOTS_DIR=<dir>` (Chromium only, skipped otherwise; its selectors take
+D865's ids too, so it saves the screens before D961 as well).
 `tests/early-window-shots.spec.ts` (instant sign-in, D982 piece 4b) saves the sign-in window's early states the same
 way: the plain wait, "Loading your wallet" with shortened lines still loading, confirmed, back to the plain wait,
 "Creating your wallet", no line, one chain, and the stop after a wallet check, at 390 × 760, 480 × 640 and
@@ -954,7 +955,7 @@ tests/approval-preview.spec.ts`.
 
 ## "Reject" first on red windows switched on: `local-e2e-reject-first` (D1049)
 
-The switch (`approvalWindow.rejectMainOnRed`) is off in every env, and the e2e env keeps it off, so every other spec
+The switch (`approvalWindow.rejectMainOnRed`) is off in every env (until piece 6; D1070 kept it off), and the e2e env keeps it off, so every other spec
 sees today's buttons. A fifth env, `local-e2e-reject-first` (`REJECT_FIRST_ENV` in `src/stack.ts`), is the e2e env with
 only that switch on: only its auth pages are built (`pages/local-e2e-reject-first/auth`) and served on a port of their
 own (`PORTS.rejectFirstAuth`, base + 24) as if at the e2e auth origin. A spec that wants them calls
@@ -1026,7 +1027,7 @@ the address with google-record. A pk_test_ app's timings for a swapped sign-in h
 
 ## The shorter automatic-approvals window switched on: `local-e2e-simpler-consent` (D1058)
 
-The switch (`approvalWindow.simplerConsent`) is off in every env, and the e2e env keeps it off, so every other spec
+The switch (`approvalWindow.simplerConsent`) is on in sandbox-dev's manifest only (D1070); the e2e env keeps it off, so every other spec
 sees today's window (`tests/consent.spec.ts` included). Two more envs, built and served as the reject-first one is:
 `local-e2e-simpler-consent` (`SIMPLER_CONSENT_ENV`, only that switch on; `PORTS.simplerConsentAuth`, base + 28) and
 `local-e2e-simpler-consent-reject-first` (`SIMPLER_CONSENT_REJECT_FIRST_ENV`, both switches on;
@@ -1046,9 +1047,28 @@ off and on, and the switch off:
 
     HANA_SHOTS_DIR=<dir> corepack pnpm exec playwright test --project=chromium tests/consent-fold-shots.spec.ts
 
+## Reviewed program calls switched on and test-signed: `local-e2e-reviewed-programs` (D1078, D1080)
+
+The switch (`approvalWindow.reviewedPrograms`) is off in every env, and every real entry of core's reviewed list is
+unsigned, so no build shows a card. Another env, `local-e2e-reviewed-programs` (`REVIEWED_PROGRAMS_ENV` in
+`src/stack.ts`), is the reject-first env with `reviewedPrograms` on; its auth pages are built from a copy of
+`@hana-id/web` (`web-reviewed-programs/`, like the second-request copy) in which only `src/auth/reviewed-list.ts`
+differs: its two lines `WINDOW_LIST_LINES` become `WINDOW_LIST_SIGNED`, a re-export of the test-only fixture
+`src/reviewed-calls-fixture.ts` (core's entries, each with a test-only record of itself, no open question, and a notes
+table holding the record's fixed test hash; `withSignedReviewedCalls` fails the build unless the lines are there
+exactly once). Served on a port of their
+own (`PORTS.reviewedProgramsAuth`, base + 45, also in `scripts/verify.mjs`'s port list) as if at the e2e auth origin; a
+spec calls `routeReviewedPrograms(context)`.
+
+`tests/approval-reviewed-programs.spec.ts` (Chromium) posts the Sodax SDK's own requests to the window as the vault
+would: with the user's own addresses, the four cards and the sample partner's own swap and bridge (titles, "On
+Stellar"/"On Base", "Your account", no red), and a partner fee and another network red as today; without them (as the
+vault sends those), a receiver that isn't the user's (today's red), a hub wallet that isn't (W8) and a chain Journear
+can't read (W7). With `HANA_SHOTS_DIR` set it saves each window at 420 and 320 px, details folded and open.
+
 ## The line for queued requests switched on: `local-e2e-queue-line` (D1056)
 
-The switch (`approvalWindow.queueLine`) is off in every env, and the e2e env keeps it off. Another env,
+The switch (`approvalWindow.queueLine`) is on in sandbox-dev's manifest only (D1070); the e2e env keeps it off. Another env,
 `local-e2e-queue-line` (`QUEUE_LINE_ENV` in `src/stack.ts`), is the reject-first env with `queueLine` on too, so the
 line is tested beside the red form: only its auth pages are built (`pages/local-e2e-queue-line/auth`) and served on a
 port of their own (`PORTS.queueLineAuth`, base + 27, also in `scripts/verify.mjs`'s port list) as if at the e2e auth

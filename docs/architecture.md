@@ -652,8 +652,8 @@ message.
    started working, so a later link of the same pair or into another wallet has another id; `how`, below). The popup
    (D961) says the other sign-in opens the same wallet since when, that it may not be the user's (named by its kind
    only), and that whoever can sign in with it can use the money, and answers `{choice: 'keep'}` (at once when its
-   `localStorage` on `authOrigin` holds `hana.ml.<linkId>`; else after "That was me", which stores it, or "I didn't
-   do this" then "Sign in to move money out", which stores nothing): the login goes on as before. No time limit: shown for any age of link until "That was me"
+   `localStorage` on `authOrigin` holds `hana.ml.<linkId>`; else after "That was me", which stores it, or "Remove this
+   link" then "Sign in to move money out", which stores nothing): the login goes on as before. No time limit: shown for any age of link until "That was me"
    in that browser. `how`
    (`memberLinkHow`): an email member is `chosen` (case B's "Link and continue", or `linkAccount`); a Google member of
    an email root reads `Member.auto` from `get_account` and google-match's answer for this login: `auto` and `linked`
@@ -676,8 +676,7 @@ message.
    its result is compared with the last one for `linkChanged`: an older read that ends after a newer one answers its
    own callers and says nothing (it would report a change backwards, such as a `removed` for a link the newer read
    saw). A change the vault reports itself (`linkAccount`'s new link, a banner's Cancel or Remove) is written into
-   that comparison's snapshot, so the fresh read after it doesn't report it a second time. A link change this tab relays (a banner's Cancel or Remove, D864's cancel, D865's removal after "I didn't do
-   this"), whatever the API answers, drops this tab's cache and the read in flight and broadcasts `links` on the
+   that comparison's snapshot, so the fresh read after it doesn't report it a second time. A link change this tab relays (a banner's Cancel or Remove, D864's cancel, D865's removal after "Remove this link"), whatever the API answers, drops this tab's cache and the read in flight and broadcasts `links` on the
    app's channel (`hana-vault:<appId>`); every other tab of the app drops its own the same way, so its next
    `hana.account()` reads the chain. `links` carries nothing (`{v, t}` only, anything more is refused): it can only
    clear a cache, never supply a list, end a session or start a read. Tabs of other apps on a shared wallet aren't

@@ -485,7 +485,7 @@ test checks both answered its `get_identity` reads, so an export page CSP withou
 link's start time moves (`POST /__e2e/links/age`, standing in for a removal and a new link) the same browser is asked
 again. `tests/link-notice-shots.spec.ts` saves the notice and its "Remove this link" confirmation for the email
 member, the Google member and the possibly automatic Google member (google-match routed to fail for that sign-in), at
-390 × 760 and the sign-in window's 480 × 640, and Passport Home's "Ways to sign in" signed in with the email member
+390 × 760 and the sign-in window's 480 × 640, and Passport Home's "Ways to sign in" signed in with the Google member
 (its own row's line, at 390 wide), with `HANA_SHOTS_DIR=<dir>` (Chromium only, skipped otherwise; its selectors take
 D865's ids too, so it saves the screens before D961 as well).
 `tests/early-window-shots.spec.ts` (instant sign-in, D982 piece 4b) saves the sign-in window's early states the same

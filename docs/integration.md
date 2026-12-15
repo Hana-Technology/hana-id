@@ -1532,8 +1532,7 @@ and you don't need to: your app's name and logo (**Branding**, [section 1](#your
 are yours.
 
 - **The sign-in window** asks how to sign in (Google or email), then shows its progress. A sign-in method linked to
-  someone's wallet is first told that both sign-ins open the same wallet, and asked **That was me** or **I didn't do
-  this** (which asks before it removes the link, and lets the user sign in once first to move money out); a pending link shows a banner with a small **Cancel
+  someone's wallet is first told that both sign-ins open the same wallet, and asked **That was me** or **Remove this link** (which asks before it removes the link, and lets the user sign in once first to move money out); a pending link shows a banner with a small **Cancel
   this link** button (alone on the sign-in that just made the link; at later sign-ins, "Don't recognise it?" before
   it). The sign-in a wallet was made with sees each other sign-in with "Don't recognise it?" and a small **Remove it**
   button, which asks before it removes anything: as a banner at every sign-in for 7 days after it was added, then as

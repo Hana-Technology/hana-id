@@ -183,7 +183,7 @@ setting (staff, `earlyAddresses`) and the partner's own code all ask for it.
 **Design choices made, not asked** (after the re-review of PR 240): the confirm route reads when a session was opened
 from a new contract view, `get_session_opened`, added in B's own upgrade, rather than from the API's own records
 ([Contract changes](#contract-changes-contractshana-signer)); the fingerprint view is read at optimistic finality,
-like the vault's other views; the vault deletes a member's pin after "I didn't do this" or a link removal in its
+like the vault's other views; the vault deletes a member's pin after "Remove this link" or a link removal in its
 notice. After the Tech Lead's answers of the evening: the window is sent only the already-shortened forms, never a
 full unconfirmed address; and the vault's element in the partner's page keeps fixed words only, because its words
 reach the partner's page ([What the sign-in window shows](#what-the-sign-in-window-shows-meanwhile-decision-2)). Three
@@ -356,7 +356,7 @@ and 9 closed. Each point was checked against the code on `next` @ `bd5c7796`; ea
 | 2 (medium/low) | With decision 15, a faulty release could quietly withdraw every true record | Holds | A `disputed` state over a withdrawal threshold, the environment switched off, a playbook for both outcomes (decision 19); the no-send withdrawal runs in the background: [Withdrawals held](#withdrawals-held-when-too-many-arrive) |
 | 3 (low) | The lookup's budget was per app only | Holds | Per identity too, with an alert when a budget runs out: [the read](#the-read-post-v1walletslookup) step 6 |
 | 4 (low) | The pin is per browser and per partner site, not per device; private windows and Safari's short-lived frame storage have none | Holds (the vault frame's storage is partitioned by top-level site) | Condition 6's wording, decision 16's cost, threat B2, the residual risk |
-| 5 (low) | Signing out keeps pins, and a pin naming a root the identity left stays | Holds (`vault.ts` `dropRecordAt`) | The pin is deleted after "I didn't do this" or a removal from the vault's notice: [Clearing a pin](#the-event); the residual risk names what is left |
+| 5 (low) | Signing out keeps pins, and a pin naming a root the identity left stays | Holds (`vault.ts` `dropRecordAt`) | The pin is deleted after "Remove this link" or a removal from the vault's notice: [Clearing a pin](#the-event); the residual risk names what is left |
 | 6 | Contradictions: the withdrawal "records which address"; `writer_session_pk` defined two ways; an own-client partner can also confirm | Hold | No address recorded anywhere; `writer_session_pk` is the session whose payload is on chain, set once in step 5; the own-client partner named in "What it buys" |
 | 7 | A leaked salt secret needs nothing else (paths are public); the view's finality was wrong (the vault reads at optimistic, `near.ts:68`); the window text still described short forms | Hold | [Privacy under B](#privacy-under-b); [Contract changes](#contract-changes-contractshana-signer) "Finality"; [What each surface shows](#what-each-surface-shows-and-when) rewritten to words only |
 
@@ -1356,7 +1356,7 @@ therefore covers, with no case of its own:
 - **A linked sign-in.** Nothing shows before the linked-wallet notice has been answered "That was me" (a device
   that remembered the answer is still asked, and the window answers at once), or passed without asking because the
   sign-in has no follow-up channel (`login.ts:1557`) or the link was made silently for the same person's hosted
-  address (`:1564`). "I didn't do this" ends the sign-in before `chain`, and nothing is ever shown.
+  address (`:1564`). "Remove this link" ends the sign-in before `chain`, and nothing is ever shown.
 - **A sign-in that makes a link** (automatic linking, or a link the user asked for). A link is attached: nothing is
   shown.
 - **A Google sign-in that turns out to open an email wallet.** The check sees a Google identity that has never
@@ -1740,7 +1740,7 @@ check's result through, and only if all of these hold:
 
 So **the linked-wallet notice always comes first**: a sign-in that opens another identity's wallet reaches `chain`
 only after `memberNotice` has been answered "That was me", or passed without asking in its two existing cases
-(`login.ts` `memberNotice`; D961, D962). "I didn't do this" ends the sign-in before `chain`, and nothing is sent. A
+(`login.ts` `memberNotice`; D961, D962). "Remove this link" ends the sign-in before `chain`, and nothing is sent. A
 sign-in that makes a link, or a Google sign-in that google-match turns into an email wallet, has a link attached:
 nothing is sent. A path that changes in the pinned-root check (`checkPin`) is decided before `chain`.
 
@@ -1788,8 +1788,7 @@ opted-in port, its `End` in every exit.
 **Clearing a pin** (added after the re-review; done whether decision 16's switch is on or off, so that switching it
 on later finds no stale pin). Signing out keeps pins today (`vault.ts` `dropRecordAt`: "what a
 logout … leaves is only the root pins"), and a pin naming a root the identity has since left stays until the next
-successful sign-in rewrites it. Under B the vault **deletes this identity's pin** when the user answers "I didn't do
-this" in the linked-wallet notice, and when a link removal starts from the vault's own notice (`MemberRemove`). A
+successful sign-in rewrites it. Under B the vault **deletes this identity's pin** when the user answers "Remove this link" in the linked-wallet notice, and when a link removal starts from the vault's own notice (`MemberRemove`). A
 removal made elsewhere (in Home, or from the other sign-in method) can't reach this site's frame storage; that pin
 stays until the next sign-in on this site, which reads the chain, finds no member link and rewrites it. The
 remaining risk is in the residual-risk text below.
@@ -2022,7 +2021,7 @@ To the [threat model](#threat-model) below. "Sent" means sent to an opted-in par
 |---|---|---|
 | B1 | **A partner ignores the rules** and shows an unconfirmed address as a deposit address, or copies it | For a correct address, nothing is lost (it is the wallet's). For a wrong one (B2), a user could send funds to it in the seconds before `discard`. Journear can't prevent this technically: mitigated by the opt-in by staff, the terms clause, the docs, and the event's name and shape. The residual of B |
 | B2 | **A wrong address is sent** (corrected after the review of PR 240) | Three ways. (a) The check passes for a wrong address on the user's own wallet: both RPC providers wrong together (or one operator behind both, decision 8) **together with** the database or API. (b) A first record poisoned by someone with a session on the path (row 6), **together with** the API marking it `confirmed` (the confirm route refuses the writing session, finding 1). (c) **Both RPC providers alone** point a member's sign-in at another genuine wallet (the attacker's, whose records are true and `confirmed`). **With decision 16's switch off (the default, the Tech Lead's choice of 2026-12-08) this is open**: the protection then rests on the two providers being run separately, so that both lying together is unlikely; that makes decision 18's written confirmation of who runs the second provider more important before production, and on testnet dRPC's operator is not yet confirmed (decision 8). With the switch on, it is closed by condition 6, a pin naming that root; a browser that has such a pin opened that wallet before on the same partner site. Staff switch it on per environment if the providers look doubtful. In each case the page has it until the key disagrees or the pairing check fails (seconds), receives `discard`, and staff are alerted with `sentToPage: true` and the reason |
-| B3 | **A hostile partner page** | Learns the user's addresses about 7 seconds sooner than today; it learns them at the end of every successful sign-in today. New: for a sign-in that then fails (a mismatch, a cancel, the user closing the window after `chain`), it has the addresses of the wallet the person was signing into without a completed sign-in. That person chose to sign in on that page, and the linked-wallet notice still comes first, so nothing is learned about a wallet the person said "I didn't do this" to |
+| B3 | **A hostile partner page** | Learns the user's addresses about 7 seconds sooner than today; it learns them at the end of every successful sign-in today. New: for a sign-in that then fails (a mismatch, a cancel, the user closing the window after `chain`), it has the addresses of the wallet the person was signing into without a completed sign-in. That person chose to sign in on that page, and the linked-wallet notice still comes first, so nothing is learned about a wallet the person said "Remove this link" to |
 | B4 | **Script injected into the partner's page** | As today: it sees everything the page sees, including the confirmed addresses seconds later |
 | B5 | **The API is controlled** | As row 2, and it can mark rows `confirmed` or turn an app's setting on. Turning the setting on sends nothing to a page that didn't opt in (layer 2). Marking a row `confirmed` helps only together with a poisoned or colluding record (B2) |
 | B6 | **A page holds on to unconfirmed addresses** after `discard` or a failed sign-in | Against the terms; the SDK clears `hana.unconfirmedAddresses` and never let them into its address state, so the page's own code must have copied them |
@@ -2071,7 +2070,7 @@ In addition to [Tests](#tests):
   lookup's answer carries it; the pin clearing below happens with the switch off too.
 - **The member rule** (condition 6, with the switch on): a member's sign-in with no pin, or a pin naming another root, sends no addresses
   (words only); with a pin naming that root, it does; a pin made on another partner site is not seen (the frame's
-  storage is per site); after "I didn't do this" or a link removal in the vault's notice the pin is gone; two faked
+  storage is per site); after "Remove this link" or a link removal in the vault's notice the pin is gone; two faked
   providers that agree on a member link to a root with genuine, `confirmed` records send nothing without that pin,
   and with it the
   later pairing failure ends in `discard` and the `early_addresses_discarded` alert with `path_moved` or
@@ -2081,7 +2080,7 @@ In addition to [Tests](#tests):
 - **The gates**: the app's setting off and the page opted in, nothing; the setting on and the page not opted in,
   nothing; an SDK older than 0.6.0, nothing (the hello's version); an older vault (a 4200 answer) leaves the SDK
   working, with no event; a record that is `on_chain` but not `confirmed`, not sent (the window still gets "found").
-- **The order**: a linked sign-in sends nothing before the notice's answer and nothing after "I didn't do this"; a link
+- **The order**: a linked sign-in sends nothing before the notice's answer and nothing after "Remove this link"; a link
   attached, nothing; a Google sign-in matched to an email wallet, nothing; a path that differs from the check's,
   nothing; the event comes after `loginProgress: chain`.
 - **The end**: every `unconfirmedAddresses` is followed by exactly one `unconfirmedAddressesEnd` before `login()`
@@ -2133,7 +2132,7 @@ In addition to [Tests](#tests):
   nobody and blocks a new write; a report on it changes nothing; the playbook's two resolutions give `withdrawn` or
   the prior state; below the threshold nothing is held. On the path where nothing was sent the sign-in finishes
   without waiting for the withdrawal.
-- **Pins** (the re-review): "I didn't do this" and a removal started from the vault's notice delete the identity's
+- **Pins** (the re-review): "Remove this link" and a removal started from the vault's notice delete the identity's
   pin; signing out still keeps it; a pin from another partner site is not visible.
 - **Playwright**, in three browsers: an opted-in page shows the unconfirmed addresses, then the confirmed ones; a
   seeded wrong (and `confirmed`) record ends in `discard`, a refused sign-in, and a normal sign-in after; a page that
@@ -2167,7 +2166,7 @@ In addition to [What changes where](#what-changes-where):
 | `packages/core` | `shortAddress(chain, address)`, shared by the window and the SDK; the window's two notices (shortened strings only); the two events and their validators; `hana_unconfirmedAddresses` and its answer; `UNCONFIRMED_SDK_MIN`; `earlyAddresses` in `AppConfig`; the confirm message's bytes |
 | API | The `earlyAddresses` app setting (a migration, the admin command, `GET /v1/app`); the environment's switch (off by default) and its commands; the `confirmed` state, `writer_session_pk` and `POST /v1/wallets/fingerprints/confirm` with its six rules; the lookup's own budget (per app and per identity, with its alert), its record of what each session looked up; the `disputed` state, `prior_state` and the withdrawal threshold (decision 19); the member pin switch per environment (decision 16), its command and `memberPinRule` in the lookup's answer; and each chain's state in its answer; the withdrawal's derived address; `sentToPage` in the mismatch alert and the `early_addresses_discarded` alert |
 | Contract | `get_session_opened` beside the fingerprint map, method and view (the re-review) |
-| Vault | The opt-in per port; the gates, with the 10-second re-read and the member pin rule; deleting the pin after "I didn't do this" or a removal from the notice; the no-send withdrawal in the background; the event and its end in every exit, with the alert after sending; the shared reads with D980; the confirm call after a matching sign-in; the mismatch split |
+| Vault | The opt-in per port; the gates, with the 10-second re-read and the member pin rule; deleting the pin after "Remove this link" or a removal from the notice; the no-send withdrawal in the background; the event and its end in every exit, with the alert after sending; the shared reads with D980; the confirm call after a matching sign-in; the mismatch split |
 | Sign-in window | The shortened lines, marked "still loading", no copy, the screen-reader names, replaced at `confirmed`; sent only the shortened strings |
 | Playbooks | "Instant sign-in: stop sending addresses" (the three off switches); the restore step over `confirmed` rows; the salt secret's leak |
 | SDK 0.6.0 and bindings | `unconfirmedAddresses` in `HanaConfig`; the two events; the `UnconfirmedAddress` objects (`status`, `display`, `readOnlyAddress`, the shortened `toString()` and `toJSON()`), frozen; `hana.unconfirmedAddresses`; the synthetic `discard`; `useHana().unconfirmedAddresses`; release notes. No adapter change |
@@ -2440,7 +2439,7 @@ transaction, derivation.
   failing and two passing, the time limit, a late answer dropped. **The rule for showing:** nothing before `chain`;
   nothing when a link is attached; nothing when the sign-in's path differs from the check's; a Google identity with
   `opened` false that is matched to an email wallet never shows "Creating your wallet"; a linked sign-in shows
-  nothing before the notice's answer and nothing at all after "I didn't do this", and shows when the notice passes
+  nothing before the notice's answer and nothing at all after "Remove this link", and shows when the notice passes
   without asking; a moved path hides what was shown with no comparison and no report (under B, once a page had
   addresses, a moved path sends `discard` and raises the `early_addresses_discarded` alert: [Tests for
   B](#tests-for-b)). The mismatch path in order

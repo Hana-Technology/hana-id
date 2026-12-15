@@ -3370,7 +3370,7 @@ messages and other chains get none, and with the switch off `ctx.preview` is nev
   ("20 items", "15 more items", the title's pill "20 items"), with a pointer to their collection in the folded details.
   A single item's permission: "You allow" "Collectible" "Item 42", "1 item", then "Collection" and "Who can take it".
   An item number longer than 12 digits is its first 6 and last 4 in view ("115792…9935", in the screen-reader name
-  too, with "Its whole number is under “More details”."), whole once in the folded details (`dl.preview-item-ids`).
+  too, with "Full number under “More details”."), whole once in the folded details (`dl.preview-item-ids`).
   "Too many" reads "The test run involved more items than Journear can list." (tokens, permissions and items alike).
   No picture, name or link a collection gives is ever fetched or drawn (D1 of D1076): `/approve`'s `img-src` allows
   `data:` for Journear's own icons, so the rule is the renderer's, and a test over every fixture and outcome checks

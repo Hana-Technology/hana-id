@@ -1119,7 +1119,7 @@ describe('D976 phase 4: collectibles (D1076)', () => {
     expect(long).toHaveLength(78);
     expect(out?.getAttribute('aria-label')).toBe('Estimate: You send collectible 115792…9935');
     expect(out?.querySelector('.preview-item code')?.textContent).toBe('115792…9935');
-    expect(out?.querySelector('.preview-pointer')?.textContent).toBe(` ${PREVIEW_TEXT.itemIn}`);
+    expect(out?.querySelector('.preview-pointer')?.textContent).toBe(' Full number under “More details”.');
     const ids = document.querySelector('.preview-fold dl.preview-item-ids');
     expect([...(ids?.querySelectorAll('dt') ?? [])].map((e) => e.textContent)).toEqual(['Item', 'Item']);
     expect([...(ids?.querySelectorAll('code.id-full') ?? [])].map((e) => e.textContent)).toEqual([long, (LONG_ID - 1n).toString()]);

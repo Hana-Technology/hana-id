@@ -117,10 +117,10 @@ export const PREVIEW_TEXT = Object.freeze({
   /** D976 phase 3: the row under a collection permission: the collection's contract (phase 4: under a collectible's rows too). */
   collection: 'Collection',
   /**
-   * D976 phase 4, for screen readers, on a collectible row whose item number is shortened in view: where it is whole.
-   * [new, screen readers only: needs the Tech Lead's ok]
+   * D976 phase 4, for screen readers, on a collectible row whose item number is shortened in view: where it is whole
+   * (the Tech Lead's choice, 2026-12-15, D1076).
    */
-  itemIn: `Its whole number is under “${DETAILS_LABELS.show}”.`,
+  itemIn: `Full number under “${DETAILS_LABELS.show}”.`,
   /**
    * D976 phase 3: under a permission given through Permit2 (the exact card's "through Permit2"), said plainly first
    * (review of PR 270: the name alone is jargon), the name after it so it can be looked up.

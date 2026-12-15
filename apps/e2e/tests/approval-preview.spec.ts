@@ -676,7 +676,7 @@ test.describe('the EVM transaction preview, switched on (PREVIEW_ENV)', () => {
     await scene('p4-6-long-item-number', same(sendLong), BASE_SEPOLIA, listCall(longId), async () => {
       const row = popup.getByRole('group', { name: 'Estimate: You send collectible 115792…9935' });
       await expect(row.locator('.preview-item code')).toHaveText('115792…9935');
-      await expect(row.locator('.preview-pointer')).toHaveText(' Its whole number is under “More details”.');
+      await expect(row.locator('.preview-pointer')).toHaveText(' Full number under “More details”.');
     });
     await popup.locator('summary.details-toggle').click();
     await expect(popup.locator('.preview-fold dl.preview-item-ids code.id-full')).toHaveText(longId.toString());

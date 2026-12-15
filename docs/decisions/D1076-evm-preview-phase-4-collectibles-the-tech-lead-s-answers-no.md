@@ -38,8 +38,9 @@
      at 60 queries (20 tokens, 20 permissions, 20 items): 13.4 million gas, 4.4 million more than phase 3's, so a
      transaction whose gas limit is within 13.4 million of the base block's gas limit is now "unavailable" (no test
      run) rather than tried.
-  3. **One new screen-reader sentence**, on a row whose item number is shortened: "Its whole number is under “More
-     details”." (in the pattern of "Its address is under “More details”."). Awaiting the Tech Lead's ok.
+  3. **One new screen-reader sentence**, on a row whose item number is shortened: "Full number under “More
+     details”." (the Tech Lead's choice on 2026-12-15, answer "2", approved in place of the proposed "Its whole number
+     is under “More details”.").
   4. **Arriving collectibles come after the coin, listed and unlisted tokens** in "You get", and with any collectible
      among the folded arrivals the summary row and the pill say "items" (W2, W3); a group of permissions with a single
      item's permission among them is counted as "permissions".

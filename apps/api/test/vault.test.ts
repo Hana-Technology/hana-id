@@ -801,15 +801,15 @@ describe('unlock and touch follow the app’s current settings', () => {
     const share = await createShare(app, near);
     const id = Uint8Array.from(share.shareId);
     await setSettings(app.id, { persistence: 'none' });
-    expect(await advanceShare(env.DB, app.id, id, 1, Date.now(), { kind: 'slide', use: 'opened' })).toBeNull();
+    expect(await advanceShare(env.DB, app.id, id, 1, Date.now(), { kind: 'slide', use: 'opened' }, env.SIGNER_ACCOUNT)).toBeNull();
     await setSettings(app.id, { persistence: 'session' });
     const created = (await storedShare(share.shareId))!.created_at;
     await setSettings(app.id, { session_ttl_ms: HOUR, idle_ttl_ms: HOUR });
-    expect(await advanceShare(env.DB, app.id, id, 1, created + HOUR, { kind: 'slide', use: 'opened' })).toBeNull();
-    expect(await advanceShare(env.DB, app.id, id, 1, created + HOUR - 1, { kind: 'slide', use: 'opened' })).toMatchObject({ counter: 1, absExpiresAt: created + HOUR, idleUntil: created + HOUR });
+    expect(await advanceShare(env.DB, app.id, id, 1, created + HOUR, { kind: 'slide', use: 'opened' }, env.SIGNER_ACCOUNT)).toBeNull();
+    expect(await advanceShare(env.DB, app.id, id, 1, created + HOUR - 1, { kind: 'slide', use: 'opened' }, env.SIGNER_ACCOUNT)).toMatchObject({ counter: 1, absExpiresAt: created + HOUR, idleUntil: created + HOUR });
     // revoke still works on a share whose app no longer keeps logins.
     await setSettings(app.id, { persistence: 'none' });
-    expect(await advanceShare(env.DB, app.id, id, 2, Date.now(), { kind: 'revoke' })).toMatchObject({ counter: 2 });
+    expect(await advanceShare(env.DB, app.id, id, 2, Date.now(), { kind: 'revoke' }, env.SIGNER_ACCOUNT)).toMatchObject({ counter: 2 });
   });
 
   it('revoke and revoke-all are not refused by the settings', async () => {
@@ -905,10 +905,10 @@ describe('D967: the default limits, 23 h 50 min after the sign-in at most and as
     await setShare(share.shareId, { created_at: created, abs_expires_at: created + DAY, idle_until: created + DAY });
     const id = Uint8Array.from(share.shareId);
     // Slides are capped by the end, so a use at any moment leaves idle_until at created + 23 h 50 min.
-    expect(await advanceShare(env.DB, app.id, id, 1, created + 12 * HOUR, { kind: 'slide', use: 'opened' })).toEqual({ counter: 1, idleUntil: created + DAY, absExpiresAt: created + DAY });
-    expect(await advanceShare(env.DB, app.id, id, 2, created + DAY - 1, { kind: 'slide', use: 'opened' })).toEqual({ counter: 2, idleUntil: created + DAY, absExpiresAt: created + DAY });
-    expect(await advanceShare(env.DB, app.id, id, 3, created + DAY, { kind: 'slide', use: 'opened' })).toBeNull();
-    expect(await advanceShare(env.DB, app.id, id, 3, created + DAY + 1, { kind: 'slide', use: 'opened' })).toBeNull();
+    expect(await advanceShare(env.DB, app.id, id, 1, created + 12 * HOUR, { kind: 'slide', use: 'opened' }, env.SIGNER_ACCOUNT)).toEqual({ counter: 1, idleUntil: created + DAY, absExpiresAt: created + DAY });
+    expect(await advanceShare(env.DB, app.id, id, 2, created + DAY - 1, { kind: 'slide', use: 'opened' }, env.SIGNER_ACCOUNT)).toEqual({ counter: 2, idleUntil: created + DAY, absExpiresAt: created + DAY });
+    expect(await advanceShare(env.DB, app.id, id, 3, created + DAY, { kind: 'slide', use: 'opened' }, env.SIGNER_ACCOUNT)).toBeNull();
+    expect(await advanceShare(env.DB, app.id, id, 3, created + DAY + 1, { kind: 'slide', use: 'opened' }, env.SIGNER_ACCOUNT)).toBeNull();
     expect((await storedShare(share.shareId))!.counter).toBe(2);
   });
 
@@ -1063,13 +1063,13 @@ describe('D971: a share’s last use is stored, and a quiet tab’s wake is nobo
     const { app, share, created } = await aged(HOUR);
     const id = Uint8Array.from(share.shareId);
     const at = created + HOUR;
-    expect(await advanceShare(env.DB, app.id, id, 1, at, { kind: 'wake' })).toEqual({ counter: 1, idleUntil: created + 6 * HOUR, absExpiresAt: created + 12 * HOUR });
+    expect(await advanceShare(env.DB, app.id, id, 1, at, { kind: 'wake' }, env.SIGNER_ACCOUNT)).toEqual({ counter: 1, idleUntil: created + 6 * HOUR, absExpiresAt: created + 12 * HOUR });
     expect(await times(share.shareId)).toMatchObject({ opened: created, approved: created });
-    expect(await advanceShare(env.DB, app.id, id, 2, at + 1, { kind: 'slide', use: 'opened' })).toMatchObject({ idleUntil: at + 1 + 6 * HOUR });
+    expect(await advanceShare(env.DB, app.id, id, 2, at + 1, { kind: 'slide', use: 'opened' }, env.SIGNER_ACCOUNT)).toMatchObject({ idleUntil: at + 1 + 6 * HOUR });
     expect(await times(share.shareId)).toMatchObject({ opened: at + 1, approved: created });
-    expect(await advanceShare(env.DB, app.id, id, 3, at + 2, { kind: 'slide', use: 'approved' })).toMatchObject({ idleUntil: at + 2 + 6 * HOUR });
+    expect(await advanceShare(env.DB, app.id, id, 3, at + 2, { kind: 'slide', use: 'approved' }, env.SIGNER_ACCOUNT)).toMatchObject({ idleUntil: at + 2 + 6 * HOUR });
     expect(await times(share.shareId)).toMatchObject({ opened: at + 1, approved: at + 2 });
-    expect(await advanceShare(env.DB, app.id, id, 4, at + 3, { kind: 'revoke' })).toMatchObject({ counter: 4 });
+    expect(await advanceShare(env.DB, app.id, id, 4, at + 3, { kind: 'revoke' }, env.SIGNER_ACCOUNT)).toMatchObject({ counter: 4 });
     expect(await times(share.shareId)).toMatchObject({ opened: at + 1, approved: at + 2 });
   });
 

@@ -14,7 +14,7 @@ const db = env.FRESH_DB;
 const FILE = '0041_instant_signin_alerts.sql';
 const NEW_KINDS: readonly string[] = ['fingerprint_record_unverified', 'fingerprint_write_volume'];
 // Kinds of later migrations (D1060's 0049): not in the table at 0041.
-const LATER_KINDS: readonly string[] = ['passkey_removal_burst'];
+const LATER_KINDS: readonly string[] = ['passkey_removal_burst', 'sessions_floor_raised'];
 const OLD_KINDS = SECURITY_EVENT_KINDS.filter((k) => !NEW_KINDS.includes(k) && !LATER_KINDS.includes(k));
 type Obj = { type: string; name: string; tbl_name: string; sql: string | null };
 const schema = async (): Promise<Map<string, Obj>> =>

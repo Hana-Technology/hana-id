@@ -143,7 +143,7 @@ directory, D269; dev-env limits, D340), the demo with email login and linking, a
  ┌─────────────────────────────────────────────────────────────────────────────┐
  │ API Worker (apiUrl; also renders GET {vaultOrigin}/vault)                   │
  │  /v1/app /v1/login /v1/login-relay /v1/vault/* /v1/sessions /v1/derive      │
- │  /v1/sessions/revoke /v1/owner-actions /v1/health        cron: 15 min       │
+ │  /v1/sessions/revoke /v1/owner-actions /v1/health        cron: 1 min        │
  │  DOs: RelayerKey (per key) · RateLimiter (per subject) · LoginRelay (per id)│
  │  D1: apps, app_origins, plans, vault_shares, issuer_key_missing, …          │
  │  USAGE_DB (Hyperdrive → Neon): usage events, after the response (optional)  │
@@ -966,9 +966,24 @@ is no longer allowed, mark revoked, 410 → the app's settings as they are now: 
 counter moves) → one atomic `UPDATE … WHERE counter = n AND now < idle_until AND now < abs_expires_at AND revoked_at
 IS NULL` that re-checks persistence and the TTL cap in the same statement, caps `abs_expires_at`, slides `idle_until`
 to `min(now + current idle_ttl_ms, the cap)` and re-wraps under the current KEK if needed
-(`apps/api/src/vault/shares.ts`, `advanceShare`) → `{ks, counter, idleUntilMs, absExpiresAtMs}`. No chain RPC. Errors:
-404 `unknown_share`, 409 `bad_counter {expected}`, 410 `share_expired` / `share_revoked`. A 410 means a full login,
-never a derive.
+(`apps/api/src/vault/shares.ts`, `advanceShare`) → `{ks, counter, idleUntilMs, absExpiresAtMs}`. No chain RPC on the
+request while the floor row is fresh. Errors: 404 `unknown_share`, 409 `bad_counter {expected}`, 410 `share_expired`
+/ `share_revoked`, 503 `sessions_floor_unavailable`. A 410 means a full login, never a derive.
+
+The owner's "end every session" (D1077, migration 0050; `apps/api/src/vault/floor.ts`, `floor-sql.ts`): the share row
+is read with the stored copy of the contract's `sessions_valid_from_ms` beside it, in the same statement (the
+`sessions_floor` row, one per signer). A share whose session was opened before it (`session_opened_at`, the chain's
+open time written when the share is made; a share without one is judged as cut off while `created_at` < floor +
+7 days + 2 min) is revoked with its key blanked and answered 410 `share_revoked`, and the same condition is in the
+`advanceShare` statement, so a raise between the read and the counter move still refuses. The row is refreshed by the
+API's cron each minute (`refreshSessionsFloor`: `get_config` from every RPC provider on its own, the highest good read
+wins, never lowered), which then sweeps the cut-off live shares in pages (`sweepFloor`, one `sessions_floor_raised`
+security event). Staff's "refresh now" runs the same job (`AdminRpc.refreshSessionsFloor` through the admin Worker's
+`POST /api/sessions-floor/refresh`, `admin <env> floor:refresh`; audited). A row 3 to 15 minutes old is used at once
+and refreshed behind the answer (`waitUntil`); a row older than 15 minutes, or none, makes the request read the chain
+itself (its own `floorRead` phase, 1.5 s in all) and with no good read answers 503 and changes nothing.
+`share-status`, Passport Home's device list, a consent's register and its status read the same condition. Share creation reads `get_session_opened` beside `get_session` and refuses (404 `unknown_session`) a
+session the stored floor already cuts off.
 
 `/v1/vault/touch` follows the same settings rules and slides `idle_until` without returning `K_s` (the vault sends it
 at most every 10 min after an approved signature, `TOUCH_EVERY_MS`). The hourly cron deletes shares past
@@ -4630,7 +4645,7 @@ deterministic ones); nothing in Hana depends on a session signature's bytes.
   and as `devEnv` in the web build). They allow loopback partner origins and partner-origin session endpoints for
   `pk_test_` keys, and same-site Hana origins. No flag can turn these on elsewhere.
 - `apps/api/scripts/gen-wrangler.ts` writes `apps/api/wrangler.jsonc` (vars from the manifest, D1 binding, DO bindings
-  and migrations `v1` RelayerKey/RateLimiter, `v2` LoginRelay, the vault's two `ratelimits` bindings, the 15-min cron whose :00 run is the hourly one) and, with `--dev-vars`, `.dev.vars` from
+  and migrations `v1` RelayerKey/RateLimiter, `v2` LoginRelay, the vault's two `ratelimits` bindings, the 1-minute cron (D1077) whose quarter-hour runs do the 15-minute jobs and whose :00 run is the hourly one) and, with `--dev-vars`, `.dev.vars` from
   `.secrets/<env>/`, plus the page Workers' `wrangler.vault.jsonc` / `wrangler.auth.jsonc`. It refuses an env without
   both Hana origins. All three are per env and gitignored (the deployed D1 id is passed with `--d1-id` and never
   committed); the API tests generate their own `wrangler.vitest.jsonc` from a fixed test manifest.

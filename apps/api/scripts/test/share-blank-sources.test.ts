@@ -37,7 +37,8 @@ describe('revoking a vault share blanks its wrapped key (D1008)', () => {
       }
     }
     expect(missing).toEqual([]);
-    // markRevoked, advanceShare's revoke, revokeAllFrom, the account's link change, Home's sign-out.
-    expect(found.map((f) => f.split(':')[0]).sort()).toEqual(['apps/api/src/home/revoke.ts', 'apps/api/src/links.ts', 'apps/api/src/vault/shares.ts', 'apps/api/src/vault/shares.ts', 'apps/api/src/vault/shares.ts']);
+    // markRevoked, advanceShare's revoke, revokeAllFrom, the account's link change, Home's sign-out, and (D1077) the
+    // sweep after the owner raised the sessions floor.
+    expect(found.map((f) => f.split(':')[0]).sort()).toEqual(['apps/api/src/home/revoke.ts', 'apps/api/src/links.ts', 'apps/api/src/vault/floor.ts', 'apps/api/src/vault/shares.ts', 'apps/api/src/vault/shares.ts', 'apps/api/src/vault/shares.ts']);
   });
 });

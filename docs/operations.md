@@ -1311,7 +1311,7 @@ check-watchdog, check-near-reviewed. Install, the gens and the pre-flight run ev
   steps still to run). To go back instead, roll back each Worker this run deployed, newest first, with `wrangler
   rollback` from its app's folder (the API's page Workers with `--name`), as `go-live-after-freeze.md` "Rollback",
   phase 3, lists them, the partly deployed step included; then `deploy-check <env> --skip-head` shows whether every piece agrees again (below D994, run it from a checkout at the rollback point's commit: D1012).
-  **Before rolling the API back, check its two floors:** batch C3 ("Rolling the API back below batch C3") and, once any app has a session length over 23h50m, D1008 ("Longer sessions (up to 7 days)", "Rolling the API back below this build": not until 7 days after the last longer session was opened).
+  **Before rolling the API back, check its two floors:** batch C3 ("Rolling the API back below batch C3") and, once any app has a session length over 23h50m, D1008 ("Longer sessions (up to 7 days)", "Rolling the API back below this build": not until 7 days after the last longer session was opened). Below D1077's build the owner's "end every session" no longer ends the unlock ("Ending every session reaches the unlock", its rollback paragraph).
 - **At the read before the pages** (`relay-route`): the live API doesn't answer the login relay's fixed route, so the
   pages weren't deployed (in a full run the files and the API were). A network error or a 404 is asked three times
   over about 30 s first, since an API deployed a moment before may not answer everywhere yet. With the API deployed in
@@ -4050,6 +4050,79 @@ the request log (`request` lines, `phases`; "Logs and latency" above), over a da
 
 The amounts are estimates from reading the code, not measurements: none of this was run against a deployed
 environment.
+
+## Ending every session reaches the unlock (hot-DB migration 0050, D1077)
+
+**Built 2026-12-15 (`feat/unlock-sessions-valid-from`); deployed nowhere yet.** The owner's
+`set_sessions_valid_from_ms` ("end every session", the council) ends every session on chain. Before this build it did
+not end the unlock: a browser still unlocked kept opening the wallet from its saved sign-in until that sign-in's own
+end. With this build the API keeps a copy of the value (`sessions_floor`, read every minute from every RPC provider,
+the highest good read kept) and the unlock, wake and touch refuse a share whose session was opened before it (`410
+share_revoked`: the user sees the usual "signed out"). `security.md` "The owner's end every session" has the rules,
+`api.md` the endpoints and the cron. **This is deployed on an env before any app there is raised above 23 h 50 min**
+(D1077 answer 4; the hold of PR 416, 7-day stays on sandbox-dev, stays until then).
+
+**Before the deploy: read the env's current value.** Shares made before migration 0050 have no open time and are
+judged by the safe rule (cut off while made before the value + 7 days + 2 minutes). So if the value was raised in the
+last 7 days, the deploy signs out every share made in the 7 days + 2 minutes after that raise.
+
+```sh
+near contract call-function as-read-only <signer> get_config json-args '{}' network-config testnet now   # sessions_valid_from_ms
+```
+
+`0`, or a time more than 7 days ago: nothing changes for anyone at the deploy. A time in the last 7 days: the
+sign-ins made up to 7 days + 2 minutes after it are signed out at the deploy (they sign in again); deploy after that
+window ends if that matters. While the window lasts, a new share whose open time can't be read is also refused, and
+that sign-in stays in its tab only. Neither ever happens on an env whose value is `0`.
+
+**Deploy** (`pnpm deploy:all <env>`, or step by step):
+
+1. `pnpm deploy:prepare <env>` lists migration 0050 (`0050_sessions_floor.sql`): it adds `vault_shares.session_opened_at`
+   (NULL on every existing row), creates `sessions_floor`, and rebuilds `security_events` with the kind
+   `sessions_floor_raised` (as 0049 did: every row and both indexes kept, the copy checking itself first;
+   `ledger-check` knows the step).
+2. `pnpm deploy:migrate <env>` applies it (a Time Travel bookmark first) before the API. The API of this build
+   **requires 0050** (`--require-migrations DB:0050_sessions_floor.sql`).
+3. `pnpm deploy:env <env>`: the API, whose cron is now `* * * * *` (every minute; `gen` writes it, and the 15-minute
+   and hourly jobs keep their times). The check is live at once; the first minute's run writes the row (until then
+   the first unlock reads the chain itself, 1.5 s at most).
+4. **After it**: `corepack pnpm --filter @hana-id/scripts run admin <env> floor:refresh` shows the stored value,
+   when it was read and from how many providers (`goodReads` 0 is a failure: read the alerts below). The admin
+   Worker must be deployed from this build too (its `POST /api/sessions-floor/refresh`).
+
+Either API runs on either schema: an API from before this build ignores the column and the table.
+
+**After the owner raises the value ("refresh now").** The council's `set_sessions_valid_from_ms` call is the action;
+then a staff member runs, at once:
+
+```sh
+cloudflared access login <admin origin>     # once a day or so: the command uses this staff sign-in
+corepack pnpm --filter @hana-id/scripts run admin <env> floor:refresh
+```
+
+It is audited (Security & monitoring's audit view: `sessions_floor.refresh` with the staff member, then its result). It
+reads the value from the chain now (it sends no value: nobody can set or lower the API's copy), records it, and
+ends the shares it cuts off (their wrapped keys emptied), and prints the value, the reads and the shares ended. Without
+it the minute's run does the same within about a minute (up to about 75 s). A browser that still holds the key in
+memory ends at its next API contact (about a minute while its tab is shown; at the latest its 2-hour in-memory limit).
+The sweep writes one `sessions_floor_raised` security event (Security & monitoring) with the old and new value and the
+shares ended. The playbooks (forged-active-key, the email policy alert, the email-key incident) carry the step.
+
+**Alerts and what to do.**
+
+| Log line (level) | Means | Do |
+|---|---|---|
+| `sessions_floor_read_failed` (error) | No provider gave a good read this minute: all down, lagging (block over 60 s old), or answering a wrong shape | Nothing while it is alone; check the env's RPC providers if it repeats |
+| `sessions_floor_stale` `stale` (error) | No good read for 3 minutes: unlocks still answer from the row at once, each starting a refresh behind it | Check the providers (`rpc`, `apiRpcFallbacks`) and the API's cron (Workers dashboard, Triggers) |
+| `sessions_floor_stale` `unavailable` (error) | No good read for 15 minutes (or no row): an unlock that can't read the chain itself is answered `503 sessions_floor_unavailable`; nobody is signed out, and tabs with the key in memory keep working | Restore an RPC provider; `floor:refresh` shows when a read works again, and unlocks work from that read |
+| `sessions_floor_unavailable` (error) | One unlock, wake or touch was answered 503 for that | As above |
+| `sessions_floor_raised` (warn) | The value rose and the sweep finished | Expected after the owner's call; if nobody made one, follow the watchdog's `governance_change` alert |
+
+**Rolling the API back below this build** reopens the gap: an older API reads neither the column nor the table, so a
+browser unlocked from before a raise opens the wallet again until its sign-in's end. Before a rollback, check that no
+raise of `sessions_valid_from_ms` is within the longest session of any app (23 h 50 min, or 7 days on an app raised);
+if one is, don't roll back below this build. Migration 0050 stays (rows from it are harmless to an older API, and
+shares made by the older API meanwhile have no open time, so this build judges them by the safe rule again).
 
 ## Mainnet demo and key export events (hot-DB migration 0013, D428–D430)
 
@@ -6929,6 +7002,7 @@ admin <env> user:find [--email <address> | --sub <sub> | --address <G…|0x…> 
 admin <env> retention:issuer [--yes] [--remote]      # the issuer's part of the monthly retention (C13, D365)
 admin <env> support:lookup <HANA-XXXX-XXXX | u1_… | hu_… | -> [--request-id <id>]… [--days 30] [--json] [--remote]   # C15, D397
 admin <env> watchdog:test-page [--yes]   # a labelled test critical page through the deployed watchdog, D449 (dry run without --yes)
+admin <env> floor:refresh                # "refresh now" after set_sessions_valid_from_ms: the API reads it from the chain and ends the browsers unlocked from before it (D1077)
 ```
 
 The `user:*` commands read the user directory in the email issuer's own D1, read only: "User directory (D269)" under
@@ -9502,7 +9576,9 @@ admin <env>` (owner calls take the council's approvals as usual, `--approve-with
    `run deploy` (the API checks email tokens against `EMAIL_PUBLIC_KEYS`, so it stops accepting the leaked key's
    tokens even before the chain refuses them) and the issuer's `gen` and `run deploy` (its JWKS stops listing it).
 6. **Session floor**: `$A owner:call set_sessions_valid_from_ms --args '{"sessions_valid_from_ms": <a time after the
-   pause began>}' --yes`, before unpausing, so sessions the leaked key opened can't derive.
+   pause began>}' --yes`, before unpausing, so sessions the leaked key opened can't derive. Then `$A floor:refresh`
+   (staff, D1077): the API ends the browsers still unlocked from those sessions at once, not at its next minute's read
+   ("Ending every session reaches the unlock").
 7. **The other Worker secrets**, when the Worker's secrets were exposed. Of the HMAC keys, **K_sub can't be rotated**
    (privacy only: it would move every email address); **K_code and K_rl can be**. Revoke the SendGrid key in SendGrid and paste a
    new one into its file; replace K_code and K_rl (`(umask 077; openssl rand -base64 32 > .secrets/<env>/email-code-key)`,
@@ -10729,7 +10805,8 @@ v7 upgrade the exact list is at the top of "Upgrading the signer to v7" below.
    takes one (`403 session_too_long`; 7 days in an env with longer sessions on), and since D1008 a dead share's row
    is kept **7 days** after the share was made, in every env, so no row is deleted before its session's end
    whatever the session's length. On chain a directly opened session can still derive for its whole 7 days, and
-   `set_sessions_valid_from_ms` (the owner's lever that ends every session) is the only way to end it early: the
+   `set_sessions_valid_from_ms` (the owner's lever that ends every session; since D1077 it also ends the unlock of a
+   browser kept unlocked from before it, "Ending every session reaches the unlock") is the only way to end it early: the
    incident playbooks say "up to 7 days once the contract is layout v6" since D1008.
 3. **Check the contract is v5, nothing is pending, the name `passkey` is free, and the signer can pay for the
    bigger code.** `ENV=sandbox-dev`, `SIGNER` = the manifest's `signer`.
@@ -10867,7 +10944,9 @@ again: the sign-out is undone for that day. So:
 - **If a rollback is needed sooner**, first set every longer app back (`admin <env> app:settings <app>
   --session-ttl 23h50m --remote`, or turn the switch off, which serves every app at most 23 h 50 min) so no new
   longer session opens, and then either wait out the 7 days or end every session at once with the contract's
-  `set_sessions_valid_from_ms` (the council; every user signs in again). Only then roll back.
+  `set_sessions_valid_from_ms` (the council; every user signs in again; then `admin <env> floor:refresh`, D1077).
+  Only then roll back. A rollback below D1077's build also reopens the unlock's gap ("Ending every session reaches
+  the unlock").
 - Before step 4 (no app was ever set longer) a rollback to the build before this one is safe: that build refuses a
   session with more than 24 hours left and keeps a row 24 hours, which fit each other. A build from before the
   passkey contract work (PR 292) has no such guard and must not run against a v6 contract at all (D1004).
@@ -10889,7 +10968,8 @@ not from the session length, and a policy valid under a longer length is valid u
 `maxConsentMs` never exceeds that), so no user is asked to allow again because the switch moved. Passport Home
 keeps showing such a sign-in as a signed-in device until its own end, so the user can still sign it out there. To avoid that: first set each longer app back to 23h50m (`app:settings --session-ttl 23h50m`, which also
 shortens its live sign-ins to their start + the new length), wait 7 days, then turn the switch off. To end every
-session at once in an emergency the lever is the contract's `set_sessions_valid_from_ms`, as before.
+session at once in an emergency the lever is the contract's `set_sessions_valid_from_ms`, as before, followed by
+`admin <env> floor:refresh` (D1077).
 
 ### Passkey addresses (`admin <env> passkey:origins`)
 

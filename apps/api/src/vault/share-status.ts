@@ -67,7 +67,7 @@ export async function handleShareStatus(request: Request, env: Env, requestId: s
   lap(ctx, 'limits');
   let share: 'live' | 'revoked';
   try {
-    share = await shareStatus(env.DB, app.id, shareId, (origin) => parentOriginAllowed(env.ENV_NAME, app, origin));
+    share = await shareStatus(env.DB, app.id, shareId, (origin) => parentOriginAllowed(env.ENV_NAME, app, origin), env.SIGNER_ACCOUNT);
   } catch {
     log({ event: 'share_status_unavailable', requestId, appId: app.id, endpoint: ctx.endpoint }, 'warn');
     return reject(ctx, 503, 'share_status_unavailable', 'The share’s status could not be read, try again');

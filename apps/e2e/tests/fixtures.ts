@@ -631,6 +631,7 @@ export function seenText(l: Locator): Promise<string> {
  * the button, Done is the one primary button, and the button's hidden words take no room.
  */
 export async function actionUnderSentence(page: Page, sentence: Locator, button: Locator): Promise<void> {
+  await animationsDone(page);
   const s = (await sentence.boundingBox())!;
   const b = (await button.boundingBox())!;
   const done = (await page.locator('#banner-done').boundingBox())!;
@@ -638,6 +639,29 @@ export async function actionUnderSentence(page: Page, sentence: Locator, button:
   expect(done.y, 'Done starts below the button').toBeGreaterThanOrEqual(b.y + b.height - 0.5);
   expect(await page.locator('#app .jp-btn-primary').evaluateAll((els) => els.map((e) => e.id))).toEqual(['banner-done']);
   for (const hidden of await button.locator('.sr-only').all()) expect((await hidden.boundingBox())?.width ?? 0).toBeLessThanOrEqual(1);
+}
+
+/**
+ * Before measuring a box or a position: nothing on the page is still moving into place. A popup's card rises as it
+ * opens (the brand's `jp-modal-in`: 320 ms, from `translateY(10px) scale(.98)`), which moves every box on it; measured
+ * mid-rise a box is a few px off where it stays, and a later measurement then "moves" (PR 400: the consent fold's
+ * toggle, "Reject" first's button edges). Every spec that measures boxes or positions calls this first. It waits for
+ * the running animations and transitions that change a box's place or size (transform, size, spacing, position), not
+ * for colour or opacity ones, nor endless ones (a spinner), and for 2 s at most: a page that draws no new frame (a
+ * colour transition after `emulateMedia` in a popup headless Chromium doesn't repaint) never ends its transitions, and
+ * a wait for them would hang the test. With nothing moving it returns at once.
+ */
+export async function animationsDone(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    const moves = /^(transform|translate|scale|rotate|width|height|min-|max-|margin|padding|top|left|right|bottom|inset|font-size|line-height|gap|row-gap|column-gap|border-width|flex|grid)/u;
+    const property = (k: string) => k.replace(/[A-Z]/gu, (c) => `-${c.toLowerCase()}`);
+    const moving = document.getAnimations().filter((a) => {
+      if (a.playState !== 'running' || !Number.isFinite(a.effect?.getComputedTiming().endTime ?? Number.POSITIVE_INFINITY)) return false;
+      const frames = a.effect instanceof KeyframeEffect ? a.effect.getKeyframes() : [];
+      return frames.some((f) => Object.keys(f).some((k) => !['offset', 'computedOffset', 'easing', 'composite'].includes(k) && moves.test(property(k))));
+    });
+    await Promise.race([Promise.all(moving.map((a) => a.finished.catch(() => undefined))), new Promise((r) => setTimeout(r, 2_000))]);
+  });
 }
 
 /**
@@ -659,6 +683,7 @@ export async function fontsLoaded(page: Page): Promise<void> {
 export async function whoWhereOnFirstScreen(popup: Page): Promise<Record<number, Record<string, [number, number]>>> {
   const out: Record<number, Record<string, [number, number]>> = {};
   await fontsLoaded(popup);
+  await animationsDone(popup);
   const labels = await popup.locator('div.request > dl.account-facts dt').allTextContents();
   expect(labels[0], 'the account first, in the block under the header').toBe('Your account');
   for (const width of [420, 403]) {

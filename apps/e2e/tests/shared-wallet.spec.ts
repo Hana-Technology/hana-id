@@ -15,7 +15,7 @@
 // the names open (`after-<window>-open-…`).
 import type { BrowserContext, Page } from '@playwright/test';
 import { API_URL, PARTNER_ORIGIN, VAULT_ORIGIN } from '../src/stack.ts';
-import { chooseAccount, clickAction, clickLauncher, expect, fontsLoaded, newApp, okValue, openPartner, reject, runAction, settled, test, vaultFrame } from './fixtures.ts';
+import { animationsDone, chooseAccount, clickAction, clickLauncher, expect, fontsLoaded, newApp, okValue, openPartner, reject, runAction, settled, test, vaultFrame } from './fixtures.ts';
 
 const SHOTS = process.env.HANA_SHOTS_DIR;
 
@@ -113,6 +113,7 @@ const summary = (popup: Page) => popup.locator('#shared-wallet > summary');
  * when a long name wraps), never outside its border with the box's padding between them and the name.
  */
 async function marksHugNames(popup: Page): Promise<void> {
+  await animationsDone(popup);
   const off = await popup.evaluate(() => {
     const out: string[] = [];
     const boxes = [...document.querySelectorAll('.shared-wallet-apps li:not(.shared-wallet-more)')].map((li) => {

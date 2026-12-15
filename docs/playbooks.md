@@ -1167,7 +1167,7 @@ Journear's published email JWKS (`{emailIssuer.url}/v1/email/jwks.json`, the wat
 
 **Signals**
 
-- Warning `email_jwks_mismatch` (Slack, email): `details.problems` lists each key; `email_jwks_mismatch:fetch` after 3 failed fetches.
+- Warning `email_jwks_mismatch` (Slack, email): `details.problems` lists each key; `email_jwks_mismatch:fetch` after 3 failed fetches, with why the fetch that raised it failed in its title and `details.last_error` (`http_<status>`, `http_<status>:cf_<code>` for a Cloudflare error page, `timeout`, `too_large`, `not_json`, `type_error` or `error`, the last two with `details.last_error_message`; kept while the warning stays open; D1067).
 
 **Impact**
 
@@ -1183,7 +1183,7 @@ Journear's published email JWKS (`{emailIssuer.url}/v1/email/jwks.json`, the wat
 
 2. **An unknown published key** (who: the Tech Lead). Nobody on the team added it: the issuer Worker or Journear's Cloudflare account may be compromised. Follow [email-issuer-key-compromised](#email-issuer-key-compromised) and [api-or-cloudflare-compromised](#api-or-cloudflare-compromised).
 
-3. **Fetch failing** (who: the Tech Lead). The issuer Worker is down or its route moved (email logins then fail too). Check the issuer's deployment; if the URL changed on purpose, set `jwksUrl` in the pins and redeploy the watchdog.
+3. **Fetch failing** (who: the Tech Lead). Read `details.last_error`. `http_404:cf_1042`: Cloudflare refused the watchdog's fetch of a workers.dev URL on its own account, so the watchdog's build lacks `global_fetch_strictly_public` (D1067): regenerate and redeploy the watchdog. Otherwise the issuer Worker is down or its route moved (email logins then fail too): check the issuer's deployment, and `curl` the JWKS from outside Cloudflare. If the URL changed on purpose, set `jwksUrl` in the pins and redeploy the watchdog.
 
    ```sh
    corepack pnpm --filter @hana-id/watchdog gen <env>
@@ -1194,7 +1194,7 @@ Journear's published email JWKS (`{emailIssuer.url}/v1/email/jwks.json`, the wat
 
 - The next run resolves the warning.
 
-**Refs:** [`docs/email-login-spec.md#issuer-configuration`](email-login-spec.md#issuer-configuration), [`docs/email-login-spec.md#watchdog-appswatchdog`](email-login-spec.md#watchdog-appswatchdog), D190 (`docs/decisions.md`) · **See also:** [email-issuer-key-compromised](#email-issuer-key-compromised), [api-or-cloudflare-compromised](#api-or-cloudflare-compromised)
+**Refs:** [`docs/email-login-spec.md#issuer-configuration`](email-login-spec.md#issuer-configuration), [`docs/email-login-spec.md#watchdog-appswatchdog`](email-login-spec.md#watchdog-appswatchdog), D190 (`docs/decisions.md`), D1067 (`docs/decisions.md`) · **See also:** [email-issuer-key-compromised](#email-issuer-key-compromised), [api-or-cloudflare-compromised](#api-or-cloudflare-compromised)
 
 <a id="link-volume"></a>
 
@@ -1354,6 +1354,7 @@ The partner identity token's JWKS (`{iss}/jwks.json`) lists a key whose RFC 7638
 - Critical `identity_key_unpinned` (`details.keys`: each kid, thumbprint and `reason`: `not_pinned`, `not_p256`, `extra_members`, or `pins_unreadable` while `IDENTITY_PINS` is malformed, which also pages `pins_invalid:identity`). With nothing pinned at all, every published key is unpinned.
 - Critical `identity_private_key_published` (`details.keys[].private`: the member names, never the values) and `identity_discovery_mismatch` (`details.field`: `issuer` or `jwks_uri`, with `expected` and `published`).
 - Critical `identity_jwks_unreadable:<jwks|discovery>:answer:<reason>` (`redirect`, `too_large`, `not_json`, `duplicate_members`, `bad_shape`) at once, or `:sustained` after 3 failed fetches in a row: each can hide a key from the watchdog that partners still see.
+- A `:sustained` page says why the fetch that raised it failed, in its title and `details.last_error` (D1067; kept while it stays open, the check's note says each run's): `http_<status>`, `http_<status>:cf_<code>` for a Cloudflare error page, `timeout`, `too_large`, `not_json`, `type_error` or `error` (the last two with `details.last_error_message`). Never a body.
 - `/status` `identity`: the pins in force and the last good reads, each key judged. The outside probe (GitHub Actions workflow `identity-probe`, every 3 hours, from outside Cloudflare; turned off while only testnet runs, D387) failing on the same env is a second view: the watchdog's own fetch comes from Cloudflare's network and can be told apart.
 
 **Impact**
@@ -1364,7 +1365,14 @@ The partner identity token's JWKS (`{iss}/jwks.json`) lists a key whose RFC 7638
 
 **Steps**
 
-1. **Rule out a rotation deployed in the wrong order, or a page expected during an incident** (who: the Tech Lead). Compare the published kids with `identity-key show` and the manifest's `watchdog.pinnedIdentityKeys`. After `next` (or `init`) the watchdog must be deployed before the API: if the API went first, deploy the watchdog now (the manifest already pins the key: `identity-key` writes both). After `retire` the API must be deployed before the watchdog: if the watchdog went first, the retired key is unpinned but still published until the API deploy, so deploy the API now. During an incident rotation that retires one key and publishes another (both keys exposed), this page is expected until both deploys are done (`docs/operations.md` "Identity token keys"): acknowledge it once both are deployed and the next run resolves it. Anything else is an incident.
+1. **A `:sustained` page with `last_error` `http_404:cf_1042`** (who: the Tech Lead). Cloudflare's error 1042: a Worker fetched a workers.dev URL of its own Cloudflare account without `global_fetch_strictly_public` (sandbox* envs whose watchdog shares the API's account, D125). `gen` sets the flag on every watchdog since D1067: regenerate and redeploy the watchdog, then check the JWKS from outside Cloudflare (next step). Other codes, or 1042 from a watchdog that has the flag: go on below.
+
+   ```sh
+   corepack pnpm --filter @hana-id/watchdog gen <env>
+   corepack pnpm --filter @hana-id/watchdog run deploy
+   ```
+
+2. **Rule out a rotation deployed in the wrong order, or a page expected during an incident** (who: the Tech Lead). Compare the published kids with `identity-key show` and the manifest's `watchdog.pinnedIdentityKeys`. After `next` (or `init`) the watchdog must be deployed before the API: if the API went first, deploy the watchdog now (the manifest already pins the key: `identity-key` writes both). After `retire` the API must be deployed before the watchdog: if the watchdog went first, the retired key is unpinned but still published until the API deploy, so deploy the API now. During an incident rotation that retires one key and publishes another (both keys exposed), this page is expected until both deploys are done (`docs/operations.md` "Identity token keys"): acknowledge it once both are deployed and the next run resolves it. Anything else is an incident.
 
    ```sh
    curl -H "authorization: Bearer $(jq -r .WATCHDOG_STATUS_TOKEN .secrets/<env>/watchdog-secrets.json)" https://<workerName>.<subdomain>.workers.dev/status
@@ -1375,7 +1383,7 @@ The partner identity token's JWKS (`{iss}/jwks.json`) lists a key whose RFC 7638
    corepack pnpm --filter @hana-id/api run deploy
    ```
 
-2. **Read what is published, from outside Cloudflare** (who: the Tech Lead). Fetch the JWKS and the discovery document yourself and keep a copy for the post-mortem; run the outside probe too. Never paste a published private member anywhere: the key is burned either way. An unreadable answer whose cause you can't see from here (a redirect, padding, a failure only the watchdog gets) is treated as an unpinned key.
+3. **Read what is published, from outside Cloudflare** (who: the Tech Lead). Fetch the JWKS and the discovery document yourself and keep a copy for the post-mortem; run the outside probe too. Never paste a published private member anywhere: the key is burned either way. An unreadable answer whose cause you can't see from here (a redirect, padding, a failure only the watchdog gets) is treated as an unpinned key.
 
    ```sh
    curl -s <apiUrl>/v1/identity/jwks.json
@@ -1383,21 +1391,21 @@ The partner identity token's JWKS (`{iss}/jwks.json`) lists a key whose RFC 7638
    corepack pnpm --filter @hana-id/scripts run identity-probe <env>
    ```
 
-3. **Treat the API Worker or the Cloudflare account as compromised** (who: the Tech Lead). The JWKS and the discovery document come from the manifest at deploy time, so a key nobody on the team added means a deploy nobody made, a changed Worker, or a taken account. Follow [api-or-cloudflare-compromised](#api-or-cloudflare-compromised): take the account back and redeploy known-good code from the repo; the redeploy restores the pinned JWKS.
+4. **Treat the API Worker or the Cloudflare account as compromised** (who: the Tech Lead). The JWKS and the discovery document come from the manifest at deploy time, so a key nobody on the team added means a deploy nobody made, a changed Worker, or a taken account. Follow [api-or-cloudflare-compromised](#api-or-cloudflare-compromised): take the account back and redeploy known-good code from the repo; the redeploy restores the pinned JWKS.
 
    ```sh
    corepack pnpm --filter @hana-id/api run gen <env>
    corepack pnpm --filter @hana-id/api run deploy
    ```
 
-4. **Rotate the identity signing keys** (who: the Tech Lead). Whoever could change what the API serves could also read its secrets, the active identity key among them: follow [identity-signing-key-compromised](#identity-signing-key-compromised) (switch to the offline standby, or a fresh key if both may be exposed; unpublish the exposed ones; the watchdog's pins follow in the order it gives). A published private member: that key is exposed whatever else happened.
+5. **Rotate the identity signing keys** (who: the Tech Lead). Whoever could change what the API serves could also read its secrets, the active identity key among them: follow [identity-signing-key-compromised](#identity-signing-key-compromised) (switch to the offline standby, or a fresh key if both may be exposed; unpublish the exposed ones; the watchdog's pins follow in the order it gives). A published private member: that key is exposed whatever else happened.
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run identity-key <env> switch --to standby --yes
    corepack pnpm --filter @hana-id/scripts run identity-key <env> retire --key previous --yes
    ```
 
-5. **Tell partners** (who: the Tech Lead). Their security contacts: the kids that were published, the window, and what to re-check (tokens accepted with an unknown kid). Partners that pin thumbprints were not exposed; tell them the new pins after the rotation.
+6. **Tell partners** (who: the Tech Lead). Their security contacts: the kids that were published, the window, and what to re-check (tokens accepted with an unknown kid). Partners that pin thumbprints were not exposed; tell them the new pins after the rotation.
 
 **Verify**
 
@@ -1408,7 +1416,7 @@ The partner identity token's JWKS (`{iss}/jwks.json`) lists a key whose RFC 7638
 
 - Write the post-mortem: how the key got into the JWKS. Check that the watchdog's own Cloudflare account wasn't touched ([watchdog-compromised](#watchdog-compromised)).
 
-**Refs:** [`docs/identity-token-spec.md#jwks-and-discovery`](identity-token-spec.md#jwks-and-discovery), [`docs/operations.md#identity-token-keys`](operations.md#identity-token-keys), [`apps/watchdog/README.md#what-a-run-does-every-5-min`](../apps/watchdog/README.md#what-a-run-does-every-5-min), D210 (`docs/decisions.md`), D211 (`docs/decisions.md`) · **See also:** [api-or-cloudflare-compromised](#api-or-cloudflare-compromised), [identity-signing-key-compromised](#identity-signing-key-compromised), [identity-jwks-degraded](#identity-jwks-degraded), [watchdog-compromised](#watchdog-compromised)
+**Refs:** [`docs/identity-token-spec.md#jwks-and-discovery`](identity-token-spec.md#jwks-and-discovery), [`docs/operations.md#identity-token-keys`](operations.md#identity-token-keys), [`apps/watchdog/README.md#what-a-run-does-every-5-min`](../apps/watchdog/README.md#what-a-run-does-every-5-min), D210 (`docs/decisions.md`), D211 (`docs/decisions.md`), D1067 (`docs/decisions.md`) · **See also:** [api-or-cloudflare-compromised](#api-or-cloudflare-compromised), [identity-signing-key-compromised](#identity-signing-key-compromised), [identity-jwks-degraded](#identity-jwks-degraded), [watchdog-compromised](#watchdog-compromised)
 
 <a id="identity-jwks-degraded"></a>
 

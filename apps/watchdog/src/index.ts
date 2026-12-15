@@ -4,7 +4,7 @@
 import { GOOGLE_JWKS_URL, type Jwk, usableJwks } from '@hana-id/jwks';
 import { type Notifier, notifierFromEnv } from './channels.ts';
 import { type Env, digestHourUtc, isDevEnvName } from './env.ts';
-import { BODY_LIMITS, BodyTooLarge, readCapped, readJsonCapped } from './http.ts';
+import { BODY_LIMITS, BodyTooLarge, httpStatusError, readCapped, readJsonCapped } from './http.ts';
 import { log } from './log.ts';
 import { NearChain, NearWriter, Rpc } from './near.ts';
 import { identityDiscoveryUrl, identityJwksUrl, type IdentityResponse, parseIdentityPins } from './identity.ts';
@@ -31,14 +31,16 @@ export async function fetchGoogleJwks(): Promise<Jwk[]> {
  */
 export async function fetchEmailJwks(url: string): Promise<Jwk[]> {
   const res = await fetch(url, { headers: { accept: 'application/json' }, cache: 'no-store', signal: AbortSignal.timeout(10_000) });
-  if (!res.ok) throw new Error(`email JWKS HTTP ${res.status}`);
+  // The status (and Cloudflare's error code, when its error page says one) for the alert's `last_error` (D1067).
+  if (!res.ok) throw await httpStatusError('email JWKS', res);
   return usableJwks(await readJsonCapped<unknown>(res, BODY_LIMITS.jwks));
 }
 
 /**
  * One of Hana's identity documents (the JWKS or the discovery document), fetched with no cache, `redirect: 'manual'`
  * and its body capped (64 KB). A redirect or an oversized 200 body is returned as such (a finding at once, D210); any
- * other status or a network error throws (counted toward a sustained failure). Never trusted: compared with the pins
+ * other status or a network error throws (counted toward a sustained failure; an `HttpStatusError` names the status
+ * and Cloudflare's error code, D1067). Never trusted: compared with the pins
  * and the configured issuer only.
  */
 export async function fetchIdentityDocument(url: string): Promise<IdentityResponse> {
@@ -47,10 +49,7 @@ export async function fetchIdentityDocument(url: string): Promise<IdentityRespon
     await res.body?.cancel().catch(() => undefined);
     return { kind: 'redirect', status: res.status, location: res.headers.get('location') };
   }
-  if (res.status !== 200) {
-    await res.body?.cancel().catch(() => undefined);
-    throw new Error(`identity document HTTP ${res.status}`);
-  }
+  if (res.status !== 200) throw await httpStatusError('identity document', res);
   try {
     return { kind: 'body', text: await readCapped(res, BODY_LIMITS.jwks) };
   } catch (err) {

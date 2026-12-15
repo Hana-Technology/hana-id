@@ -34,6 +34,9 @@ describe('wranglerConfig', () => {
       name: 'hana-id-watchdog-test',
       account_id: '0'.repeat(32),
       main: 'src/index.ts',
+      // global_fetch_strictly_public: Hana's documents read as partners read them; a workers.dev URL on the same
+      // account answers instead of Cloudflare's error 1042 page (D1067).
+      compatibility_flags: ['nodejs_compat', 'global_fetch_strictly_public'],
       workers_dev: true,
       preview_urls: false,
       triggers: { crons: [CRON] },
@@ -79,6 +82,14 @@ describe('wranglerConfig', () => {
     expect(() => wranglerConfig(shared('staging'), D1, {})).toThrow("envs/staging.json watchdog.cloudflare.sameAccountAsApi is for local*/sandbox* envs only: staging's watchdog runs on its own Cloudflare account (D86)");
     // sandbox-dev's own manifest (the main account named, the watchdog sharing it) generates.
     expect(wranglerConfig(loadEnv('sandbox-dev'), D1, {})).toMatchObject({ account_id: 'f0b1e2c42c3e5bd63992958a19d4abca' });
+  });
+
+  it('fetches over the public internet in every env, sharing the API account or not, and in the Worker tests (D1067)', () => {
+    const flags = ['nodejs_compat', 'global_fetch_strictly_public'];
+    const shared: Manifest = { ...TEST_MANIFEST, watchdog: { ...TEST_MANIFEST.watchdog!, cloudflare: { ...TEST_MANIFEST.watchdog!.cloudflare, sameAccountAsApi: true } } };
+    const own: Manifest = { ...TEST_MANIFEST, name: 'staging', cloudflare: { ...TEST_MANIFEST.cloudflare, accountId: 'a'.repeat(32) } };
+    for (const m of [TEST_MANIFEST, shared, own, loadEnv('sandbox-dev')]) expect(wranglerConfig(m, D1, {}).compatibility_flags).toEqual(flags);
+    expect(testWranglerConfig().compatibility_flags).toEqual(flags);
   });
 
   it("outside local*/sandbox* envs the API's account must be named, so D86 can be checked (PR 273's review)", () => {

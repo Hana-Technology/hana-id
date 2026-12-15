@@ -1,0 +1,6 @@
+# Verified on 2026-12-15: `fix/watchdog-public-fetch`
+
+- `docs/operations.md`: "Identity token: pins and the JWKS check" (new point: `global_fetch_strictly_public` on every watchdog, error 1042 on a shared account as seen on sandbox-dev 2026-12-14, the raising failure's reason in the title, `details.last_error` and `last_error_message` (kept while open), the check's note and the log lines; redeploy to get it), the alert table's `email_jwks_mismatch` and `identity_jwks_unreadable` rows, and the admin portal note's pointer, against `apps/watchdog/scripts/gen-wrangler.ts`, `src/http.ts` `fetchFailure`, `src/run.ts` `readIdentityDoc` and `emailJwks` (D1067; not merged, not deployed)
+- `docs/security.md`: the watchdog and partner identity token point: fetches over the public internet on every env, a service binding rejected, a failed fetch records only its reason, against the same code (D1067)
+- `docs/playbooks.md`: regenerated; `identity-jwks-forged` (the new signal and first step for `last_error` `http_404:cf_1042`) and `email-jwks-mismatch` (the signal and "Fetch failing" step read `details.last_error`), against `packages/playbooks/src/alerts.ts` (D1067)
+- `apps/watchdog/README.md`: the email JWKS and identity `:sustained` rules now name `details.last_error`, its codes and the log lines, against `src/http.ts` and `src/run.ts` (D1067)

@@ -20,7 +20,7 @@ import { approvalContent } from '@hana-id/core';
 import { parseFunctionSignature } from '@hana-id/core/decode';
 import { type World, answer, approvalLog, operatorLog, permit2Log, permKey, transferLog, world } from '../../../packages/core/test/evm-preview/fake-node.ts';
 import { AUTH_ORIGIN, PARTNER_ORIGIN, PREVIEW_AUTH_ORIGIN, PREVIEW_ORIGINS, PREVIEW_RPCS, VAULT_ORIGIN } from '../src/stack.ts';
-import { expect, fontsLoaded, test, whoWhereOnFirstScreen } from './fixtures.ts';
+import { animationsDone, expect, fontsLoaded, test, whoWhereOnFirstScreen } from './fixtures.ts';
 
 test.describe.configure({ retries: 0 });
 
@@ -177,6 +177,7 @@ async function firstScreen(popup: Page): Promise<void> {
   for (const width of [POPUP.width, POPUP.width - 17]) {
     await popup.setViewportSize({ width, height: POPUP.height });
     await popup.evaluate(() => window.scrollTo(0, 0));
+    await animationsDone(popup);
     for (const label of ['Your account', 'Network', 'Network fee']) await expect(popup.locator('.request dt:not(details *)', { hasText: new RegExp(`^${label}$`, 'u') }).locator('xpath=following-sibling::dd[1]'), `${label} at ${width} px`).toBeInViewport({ ratio: 1 });
     const fee = await popup.locator('.request dt:not(details *)', { hasText: /^Network fee$/u }).locator('xpath=following-sibling::dd[1]').boundingBox();
     expect(POPUP.height - (fee?.y ?? 0) - (fee?.height ?? 0), `room under the fee at ${width} px`).toBeGreaterThanOrEqual(20);
@@ -190,6 +191,7 @@ async function firstScreen(popup: Page): Promise<void> {
  */
 async function seeAll(popup: Page, summary: ReturnType<Page['locator']>, cardSelector: string, by: 'click' | 'keyboard'): Promise<void> {
   await popup.evaluate(() => window.scrollTo(0, 0));
+  await animationsDone(popup);
   const box = await summary.boundingBox();
   if (!box) throw new Error('no summary row');
   if (by === 'click') await summary.click();
@@ -721,6 +723,7 @@ test.describe('the EVM transaction preview, switched on (PREVIEW_ENV)', () => {
     await expect(approveButton(popup)).toBeEnabled();
     // Scrolled as far down as the page goes (the row as low in the window as it can be), then pressed there.
     await popup.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await animationsDone(popup);
     const box = (await summary.boundingBox())!;
     const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
     await popup.mouse.click(at.x, at.y);

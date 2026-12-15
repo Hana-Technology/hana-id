@@ -105,8 +105,13 @@ describe('layouts against the contract fixtures', () => {
     const at = (ahead: number, maxMs?: number) => parseSessionCommitment({ ...base, expiresAtMs: now + ahead }, now, maxMs);
     expect([MAX_SESSION_MS, LONG_MAX_SESSION_MS]).toEqual([24 * 3_600_000, 7 * 24 * 3_600_000]);
     // The switch: only the generated value turns it on.
-    for (const off of [{}, { LONG_SESSIONS: '' }, { LONG_SESSIONS: 'off' }, { LONG_SESSIONS: 'true' }, { LONG_SESSIONS: 'ON' }]) expect(maxSessionMs(off), JSON.stringify(off)).toBe(MAX_SESSION_MS);
-    expect(maxSessionMs({ LONG_SESSIONS: 'on' })).toBe(LONG_MAX_SESSION_MS);
+    const dev = { ENV_NAME: 'sandbox-dev', NEAR_NETWORK: 'testnet' };
+    for (const off of [{}, { LONG_SESSIONS: '' }, { LONG_SESSIONS: 'off' }, { LONG_SESSIONS: 'true' }, { LONG_SESSIONS: 'ON' }]) expect(maxSessionMs({ ...dev, ...off }), JSON.stringify(off)).toBe(MAX_SESSION_MS);
+    for (const ENV_NAME of ['sandbox-dev', 'local-test']) expect(maxSessionMs({ LONG_SESSIONS: 'on', ENV_NAME, NEAR_NETWORK: 'testnet' }), ENV_NAME).toBe(LONG_MAX_SESSION_MS);
+    // D1074: the var alone is not enough: only in a local*/sandbox* env on testnet.
+    for (const other of [{}, { ENV_NAME: 'staging', NEAR_NETWORK: 'testnet' }, { ENV_NAME: 'prod', NEAR_NETWORK: 'testnet' }, { ENV_NAME: 'sandbox-dev', NEAR_NETWORK: 'mainnet' }, { ENV_NAME: 'sandbox-dev' }]) {
+      expect(maxSessionMs({ ...other, LONG_SESSIONS: 'on' }), JSON.stringify(other)).toBe(MAX_SESSION_MS);
+    }
     // Off (no figure given, and the default figure): to the millisecond.
     for (const maxMs of [undefined, MAX_SESSION_MS]) {
       for (const ahead of [1, 3_600_000, MAX_SESSION_MS, MAX_SESSION_MS + SKEW]) expect(at(ahead, maxMs).ok, String(ahead)).toBe(true);

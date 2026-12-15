@@ -376,14 +376,26 @@ export function longSessionsProblem(m: { network: string; longSessions?: { enabl
 }
 
 /**
+ * D1074: longer sessions on is for dev envs only (`local*`, `sandbox*`; on in sandbox-dev since 2026-12-15) until a
+ * go-live decision (`mainnet-readiness.md` 1.24, 1.26): a testnet env of any other name (staging, a production-like
+ * testnet env) needs that decision too. Not a schema rule, as the dev-env rule of `allowSignerFullAccessKey` and the
+ * watchdog's `sameAccountAsApi` are not (a schema refusal would break every fixture that renames sandbox-dev): the
+ * two generators that write the var (`LONG_SESSIONS`, the API's and the email issuer's `gen-wrangler`) refuse it.
+ */
+export function longSessionsDevEnvProblem(m: { name: string; longSessions?: { enabled: boolean } | undefined }): string | null {
+  if (m.longSessions?.enabled !== true || isDevEnv(m.name)) return null;
+  return `envs/${m.name}.json: longSessions.enabled is for local*/sandbox* envs only (D1074): turning sessions of up to 7 days on for ${m.name} needs its own decision first`;
+}
+
+/**
  * The approval window's switches (D1049, D1056, D1058; on for sandbox-dev since D1070) are for a testnet dev env
  * (`local*`, `sandbox*`) only until a go-live decision: any one set to `true` elsewhere is refused (false is the same
  * build as absent, so it passes). One message per switch that is on.
  */
-export function approvalWindowProblems(m: { name: string; network: string; approvalWindow?: { rejectMainOnRed?: boolean | undefined; simplerConsent?: boolean | undefined; queueLine?: boolean | undefined } | undefined }): string[] {
+export function approvalWindowProblems(m: { name: string; network: string; approvalWindow?: { rejectMainOnRed?: boolean | undefined; simplerConsent?: boolean | undefined; queueLine?: boolean | undefined; reviewedPrograms?: boolean | undefined } | undefined }): string[] {
   const w = m.approvalWindow;
   if (!w || (isDevEnv(m.name) && m.network === 'testnet')) return [];
-  return (['rejectMainOnRed', 'simplerConsent', 'queueLine'] as const)
+  return (['rejectMainOnRed', 'simplerConsent', 'queueLine', 'reviewedPrograms'] as const)
     .filter((k) => w[k] === true)
     .map((k) => `approvalWindow.${k} is for a testnet dev env (local*, sandbox*) only: turning it on for ${m.name} on ${m.network} needs its own decision first`);
 }
@@ -685,7 +697,9 @@ export const manifestSchema = z
      * until its contract is layout v6): 24 hours and 23 h 50 min, as before. Turn it on only AFTER the env's API of
      * that build is deployed and the contract there is upgraded to layout v6 (docs/operations.md "Longer sessions":
      * an older contract refuses a session over 24 hours, at the relayer's cost). An auto-approve consent stays at
-     * 23 h 50 min at most either way. Refused on any network but testnet until that decision (`longSessionsProblem`).
+     * 23 h 50 min at most either way. Refused on any network but testnet until that decision (`longSessionsProblem`),
+     * and by the generators outside `local*`/`sandbox*` envs (`longSessionsDevEnvProblem`, D1074). On in sandbox-dev
+     * since D1074 (2026-12-15).
      */
     longSessions: z.object({ enabled: z.boolean() }).strict().optional(),
     /**
@@ -743,14 +757,22 @@ export const manifestSchema = z
      * requests says "Loading the request…" in place of "Go back to {App}.". Absent or false: the windows are as before.
      * Turned on per env only on the Tech Lead's word; on for sandbox-dev since D1070.
      *
-     * The three switches are independent; each is optional, but the block names at least one (`{}` is refused). Each
+     * D1078 (simpler approvals piece 6, piece C): `reviewedPrograms: true` puts `HanaEnv.reviewedPrograms` into the
+     * auth pages' build: the approval window reads a request against Journear's reviewed program calls
+     * (packages/core/src/reviewed-programs.ts; a Sodax swap or bridge read completely, with the vault's ownAddresses,
+     * gets its own title and card, and one whose money goes to someone else a red line of its own). An entry counts
+     * only once both reviewers have signed it (docs/program-review.md), so with every entry unsigned the switch
+     * changes nothing on screen. Absent or false: the window is as before. Off in every env at merge; turned on per env
+     * only on the Tech Lead's word (docs/operations.md "Reviewed program calls").
+     *
+     * The four switches are independent; each is optional, but the block names at least one (`{}` is refused). Each
      * is refused `true` outside a testnet dev env (`local*`, `sandbox*`): `approvalWindowProblems`.
      */
     // queueLine: D1056 (simpler approvals piece 7); how to turn it on: docs/operations.md "The line for queued requests".
     approvalWindow: z
-      .object({ rejectMainOnRed: z.boolean().optional(), simplerConsent: z.boolean().optional(), queueLine: z.boolean().optional() })
+      .object({ rejectMainOnRed: z.boolean().optional(), simplerConsent: z.boolean().optional(), queueLine: z.boolean().optional(), reviewedPrograms: z.boolean().optional() })
       .strict()
-      .refine((w) => w.rejectMainOnRed !== undefined || w.simplerConsent !== undefined || w.queueLine !== undefined, { message: 'approvalWindow names at least one switch (rejectMainOnRed, simplerConsent, queueLine)' })
+      .refine((w) => w.rejectMainOnRed !== undefined || w.simplerConsent !== undefined || w.queueLine !== undefined || w.reviewedPrograms !== undefined, { message: 'approvalWindow names at least one switch (rejectMainOnRed, simplerConsent, queueLine, reviewedPrograms)' })
       .optional(),
     /** Hana Home derives per UTC day across the env; 0 turns them off. Absent: the API's default (500). */
     homeDerivesPerDay: z.number().int().min(0).max(9_999_999).optional(),

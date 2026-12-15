@@ -3201,7 +3201,7 @@ code no person has checked.
 |---|---|---|
 | 1 | PR 415 merged (the Permit2 pins, re-derived by the Tech Lead 2026-12-15); done 2026-12-15 (5e28a068) | `PERMIT2_CODE_HASHES` on `next` has 11155111 and 84532 |
 | 2 | PR 419 merged (phase 4, collectibles; D3: the switch goes on after it), with the Tech Lead's answer on its one open wording; done 2026-12-15 (05ba7f15) | 419 is merged into `next`; D1076 records the answer |
-| 3 | The provider probe, both chains, against sandbox-dev's auth origin (below); outcome recorded under D976 | each run prints `Permit2: the known code (<hash>)` with that chain's pin (84532 `0xdcde6555…b9ebe`, 11155111 `0x96d9f5c3…c3751`; `no code` or another hash fails), every other line passes, and it ends `result: both endpoints support the preview on this chain`, exit 0 |
+| 3 | The provider probe, both chains, against sandbox-dev's auth origin (below); outcome recorded under D976; done 2026-12-15, run by the Tech Lead on `next` at 2d2cf706, both chains passed (below) | each run prints `Permit2: the known code (<hash>)` with that chain's pin (84532 `0xdcde6555…b9ebe`, 11155111 `0x96d9f5c3…c3751`; `no code` or another hash fails), every other line passes, and it ends `result: both endpoints support the preview on this chain`, exit 0 |
 | 4 | This branch merged, `next` released to `develop` as usual, `pnpm verify --full` on that commit | the verify record for the tree (`deploy:env` refuses without it) |
 
 **Step 3, the probe** (about a minute; read-only public calls, no key: "The provider probe" below says exactly what
@@ -3221,6 +3221,19 @@ not tried (…)` line still passes the run but leaves that check owed: say so in
 gap ("The provider probe" lists them): don't deploy; the Tech Lead picks other endpoints (a manifest change, then the
 probe again). Then copy each `recordings.json` to `packages/core/test/evm-preview/recordings-real.json` (one chain's,
 or both merged by hand) in a small reviewed change, so the parser's tests run over real answers.
+
+**The 2026-12-15 run** (run by the Tech Lead, on `next` at 2d2cf706; recorded under D976): both chains passed.
+
+| Chain | Endpoints | Result lines |
+|---|---|---|
+| Base Sepolia (84532) | `https://sepolia.base.org`, `https://base-sepolia-rpc.publicnode.com` | `CORS ok for https://hana-id-auth-sandbox-dev.tingtc.workers.dev` for both; `Permit2: the known code (0xdcde6555…b9ebe)`, the pin; no fee and base fee each ok for each endpoint alone and both together; `result: both endpoints support the preview on this chain` |
+| Ethereum Sepolia (11155111) | `https://ethereum-sepolia-rpc.publicnode.com`, `https://sepolia.drpc.org` | the same: CORS ok for both; `Permit2: the known code (0x96d9f5c3…c3751)`, the pin; no fee and base fee each ok alone and together (drpc didn't time out this time); `result: both endpoints support the preview on this chain` |
+
+Both runs' `recordings.json` are committed, merged as written with each record tagged with its chain, as
+`packages/core/test/evm-preview/recordings-real.json` (checked first: only hex chain data, the burn address, the
+engine's random reader addresses, the two public endpoints per chain, their CORS headers and the public auth origin;
+no key, token or personal data). `parse.test.ts` "recorded answers" checks the same on every run and reads every
+answer as the engine does.
 
 ### What turns on at that deploy
 
@@ -3316,7 +3329,8 @@ different code fail. Exit code 1 on any gap. `--record <dir>` writes each reques
 burn address and public block data) and `recordings.json`, the bundle of them all marked as recorded by the probe
 (`"real": true`, the date, the CORS answers): copy it to `packages/core/test/evm-preview/recordings-real.json` and
 commit it, and the parser's tests then run over every real answer (`parse.test.ts` "recorded answers"; the committed
-`recordings.json` beside it stays synthetic and says so). Record the outcome and its date under D976.
+`recordings.json` beside it stays synthetic and says so; the one committed is the 2026-12-15 run's, both chains, step
+3 above). Record the outcome and its date under D976.
 `--timeout-ms` (default 15,000) bounds each run. Not run by CI or `pnpm verify`; its tests
 (`scripts/test/evm-preview-probe.test.ts`) run it against a local anvil only.
 
@@ -3495,6 +3509,51 @@ independent of `rejectMainOnRed` and of piece 6. Who turns it on: the Tech Lead.
 
 To switch it off: remove the key (or set it to `false`; remove the block if it was the only key) and deploy again; the
 window is then byte for byte as before.
+
+## Reviewed program calls (D1078, simpler approvals piece 6, piece C; built; off in every env)
+
+`architecture.md` "Reviewed program calls". The approval window can read a Sodax swap or bridge against Journear's
+reviewed list (`packages/core/src/reviewed-programs.ts`, four entries: a swap and a bridge from Base and from
+Stellar) and show its own card, or a red line of its own when the money goes to someone else. Two gates, both closed
+today:
+
+- **The switch**: the manifest's `approvalWindow.reviewedPrograms`, independent of the other three. No manifest has it.
+  Who turns it on: the Tech Lead.
+- **The review**: an entry counts only once its `review` names both reviewers (the Tech Lead and Mark Jones), a date,
+  the entry itself (id, program, `code` records), its note at `docs/program-reviews/<partner>/<date>-<entry>.md` with
+  that note's sha-256, and its decision (`docs/program-review.md`, the procedure), and the note is in the build's
+  notes table `PROGRAM_REVIEW_NOTES` with the same hash. All four are `review: null` today. The two swap entries also wait on
+  Sodax's answer S1 (`waitsOn: ['S1']`, the refund line) and count only once that is cleared. With the switch on and
+  nothing signed the window is byte for byte as before.
+
+### Signing an entry (after the two-person review, by people)
+
+1. Follow `docs/program-review.md` for the entry: both reviewers read the program at the pinned source, write the note,
+   and record a decision.
+2. In `reviewed-programs.ts`, add the note to `PROGRAM_REVIEW_NOTES` (its path and sha-256) and set the entry's
+   `review` (both names, the date, the note's path and sha-256, the decision, and the entry's `entry`, `program` and
+   `code`). For a swap, empty `waitsOn` only once S1 is answered. `pnpm --filter @hana-id/core test` pins every field
+   (`test/reviewed-programs.test.ts`: the table must be exactly the notes on disk, each note must match its sha-256,
+   the decision file must exist, and both reviewers must be named in the procedure).
+3. Merge as usual, then deploy the env's page Workers (only the auth pages change).
+
+### Removing an entry (a program upgrade, a bug, a doubt)
+
+Set its `review` back to `null` (or delete the entry), merge and deploy the auth pages: from that build the window shows
+that call as before (red "can't check"). Nothing else needs changing; no vault, API or SDK change.
+
+### Switching it on for a testnet env (decided by the Tech Lead)
+
+1. Add `"reviewedPrograms": true` to the env's `approvalWindow` block in `envs/<env>.json` (`envs/README.md`
+   "approvalWindow"); `pnpm --filter @hana-id/env test` and `pnpm --filter @hana-id/web gen` refuse anything but a
+   boolean, and `true` outside `local*`/`sandbox*`.
+2. Deploy the env's page Workers (`pnpm deploy:env <env> --dry-run`, then without): only the auth pages change.
+3. Check from the Sodax sample (with a signed entry): a 10 USDC swap from Base to Stellar shows "Swap on Sodax", "−10
+   USDC" to Sodax Asset Manager, and "+ at least … XLM · On Stellar · To: Your account" with no red line; the demo
+   banner keeps its warning but not its "Swaps on Sodax…" and "Minimum you receive…" lines. The e2e suite shows the same
+   with a test-only fixture (`apps/e2e/tests/approval-reviewed-programs.spec.ts`, REVIEWED_PROGRAMS_ENV).
+
+To switch it off: remove the key (or set it to `false`) and deploy again.
 
 ## Instant sign-in: switching on early addresses (D982; live on sandbox-dev since 2026-12-09)
 
@@ -10961,9 +11020,17 @@ Every entry must show a `block_hash`. If a provider leaves it out, every address
 
 ### Longer sessions (up to 7 days): the switch and the order (D1008)
 
-**Built 2026-12-10; on in no env.** On sandbox-dev steps 1 and 2 below are done (migration 0046 and this API, the
-second deploy of 2026-12-10; the contract went v5 → v7 on 2026-12-14, "Upgrading the signer to v7"); steps 3 and 4
-are not. A user stays signed in for at most 23 h 50 min today. The
+**Built 2026-12-10; switched on for sandbox-dev (D1074, decided by the Tech Lead 2026-12-15), on in no other env.**
+On sandbox-dev steps 1 and 2 below are done (migration 0046 and this API, the second deploy of 2026-12-10; the
+contract went v5 → v7 on 2026-12-14, "Upgrading the signer to v7"). Step 3 is committed (`envs/sandbox-dev.json` has
+`"longSessions": { "enabled": true }`) and takes effect at sandbox-dev's next `deploy:env` (or `deploy:all`) of the
+API and the email issuer: the switch itself needs no migration, secret or contract step (a deploy from `next` also
+carries D1077's migration 0050). Step 4 is not done, and is held (D1074): no app is raised above 23 h 50 min until
+the unlock's check of the owner's "end every session" time (D1077) is deployed to sandbox-dev (the Tech Lead's
+deploy; step 4's row), so until then a user stays signed in for at most 23 h 50 min. A partner's console member can still raise their own app (the console
+takes it once the switch is on); staff don't, and ask partners not to yet. The manifest's switch is
+refused on any network but testnet (the schema) and outside `local*`/`sandbox*` envs (both generators, D1074), and
+at run time the API and the email issuer ignore the var outside a `local*`/`sandbox*` env on testnet. The
 Tech Lead decided on 2026-12-09 that this may become 7 days (D999). Three things must all be true before any user
 gets it, and they are done in this order. **Doing them in another order breaks sign-in for the apps that were
 given a longer length** (the contract or the email issuer refuses the sign-in), never anyone's wallet.
@@ -10972,8 +11039,8 @@ given a longer length** (the contract or the email issuer refuses the sign-in), 
 |---|---|---|---|
 | 1 | Apply migration `0046_session_ttl_week.sql` to the API's D1, then deploy the API of this build or later. The switch is **off**: nothing a user or partner sees changes | A person: `pnpm deploy:prepare <env>`, `pnpm deploy:migrate <env>`, `pnpm deploy:env <env>` ("Simpler deploy") | `deploy:prepare` lists no pending migration; `deploy:env` ends with its own checks passed |
 | 2 | Upgrade the contract to layout v6 ("Upgrading the signer to v6", above). Before it the contract refuses any session longer than 24 hours | The council, the five `contract:*` commands | `get_governance` shows `state_version` 6, or 7 for an env that went v5 → v7 (sandbox-dev) |
-| 3 | Turn the switch on: add `"longSessions": { "enabled": true }` to `envs/<env>.json` (testnet only: the manifest is refused on any other network), commit it, and deploy **the email issuer and the API** from that commit (`pnpm deploy:env <env>` does both) | A person | The generated `wrangler.jsonc` of `apps/api` and of `apps/email-issuer` each has `"LONG_SESSIONS": "on"` |
-| 4 | Only now give apps a longer length, one app at a time: the partner on **Login & sessions** in the console (the row then reads "1 hour to 6 days 23 hours"; the field is in hours and says a day or more in days and hours beside it; the most it takes is 167.83, which is 7 days less 10 minutes), or staff with `admin <env> app:settings <app> --session-ttl 167h50m [--idle-ttl …] --remote` | The app's owner, or staff | Sign in on that app; `get_session` for the new session shows an end about 7 days ahead; the wallet opens without a sign-in the next day |
+| 3 | Turn the switch on: add `"longSessions": { "enabled": true }` to `envs/<env>.json` (testnet `local*`/`sandbox*` envs only: the manifest is refused on any other network, and `gen` refuses it in any other env), commit it, and deploy **the email issuer and the API** from that commit (`pnpm deploy:env <env>` does both) | A person | The generated `wrangler.jsonc` of `apps/api` and of `apps/email-issuer` each has `"LONG_SESSIONS": "on"` |
+| 4 | **Not before the unlock's check of the owner's "end every session" time (D1077, migration 0050) is deployed to the env (D1074): no app is raised above 23 h 50 min until then** (on sandbox-dev the deploy is the Tech Lead's; without it the unlock reads only the share's row, so `set_sessions_valid_from_ms` doesn't stop a still-unlocked browser: `security.md` "Sessions of up to 7 days through Journear"). After that, give apps a longer length, one app at a time: the partner on **Login & sessions** in the console (the row then reads "1 hour to 6 days 23 hours"; the field is in hours and says a day or more in days and hours beside it; the most it takes is 167.83, which is 7 days less 10 minutes), or staff with `admin <env> app:settings <app> --session-ttl 167h50m [--idle-ttl …] --remote` | The app's owner, or staff | Sign in on that app; `get_session` for the new session shows an end about 7 days ahead; the wallet opens without a sign-in the next day |
 
 - **Step 1 is safe by itself and safe to leave for any length of time.** With the switch off the API accepts what
   it accepted before (a session ending at most 24 hours ahead, an app length of at most 23 h 50 min). What this

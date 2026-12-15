@@ -182,10 +182,11 @@ in `local*` envs), and optionally `dailySendBudget` (default 1000), `access` (`{
 client proofs) and `sendgridWebhookPublicKey`. A change needs `email-issuer gen` and a redeploy; a key change is also an
 owner proposal on chain and a watchdog pin change.
 
-`longSessions` (optional, testnet only; D1008): `{ "enabled": true }` lets the env's API and email issuer accept a
+`longSessions` (optional, testnet `local*`/`sandbox*` envs only; D1008, D1074): `{ "enabled": true }` lets the env's API and email issuer accept a
 sign-in that lasts up to 7 days (24 hours without it) and an app's session length of up to 7 days less 10 minutes
 (23 h 50 min without it); both get the var `LONG_SESSIONS = "on"`. Absent or `false`: off. A manifest on any other
-network with it on is refused. It changes no app by itself, and it must not go on before the env's contract is at
+network with it on is refused, and both `gen`s refuse it in a testnet env not named `local*` or `sandbox*`. On in
+`sandbox-dev` (D1074, 2026-12-15). It changes no app by itself, and it must not go on before the env's contract is at
 layout v6: `docs/operations.md` "Longer sessions (up to 7 days): the switch and the order" has the order.
 
 `passkey` (optional, testnet only; passkey-spec.md piece 6, P5-a): `{ "rpId": "<host>" }`, the env's passkey domain,
@@ -227,7 +228,13 @@ automatic-approvals window").
 "who is asking" box, each request after the first start with "New request.", and the screen between two requests say
 "Loading the request…". Only the auth pages' build changes (`HanaEnv.queueLine`). Absent or `false`: off. sandbox-dev
 has it on (D1070); no other manifest has it (`docs/operations.md` "The line for queued requests").
-Each of the three is refused `true` outside a testnet dev env (`local*`, `sandbox*`): turning one on for another env
+`{ "reviewedPrograms": true }` (piece 6, piece C, D1078) has the approval window read a request against Journear's
+reviewed program calls (`packages/core/src/reviewed-programs.ts`): a Sodax swap or bridge read in full, paying the
+user's own account, gets its own title and card; one whose money goes elsewhere gets a red line of its own. Only an
+entry both reviewers have signed (`docs/program-review.md`) counts, and none is signed yet, so for now it changes
+nothing on screen. The auth pages' build only (`HanaEnv.reviewedPrograms`). Absent or `false`: off. No manifest has it
+(`docs/operations.md` "Reviewed program calls").
+Each of the four is refused `true` outside a testnet dev env (`local*`, `sandbox*`): turning one on for another env
 needs its own decision first (`approvalWindowProblems`).
 
 `rpcFallback` (optional): a second NEAR JSON-RPC endpoint, `https` only and not `rpc` itself, ideally from another

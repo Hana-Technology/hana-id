@@ -56,6 +56,8 @@ export function hanaEnv(m: Manifest): HanaEnv | null {
     ...(m.approvalWindow?.simplerConsent === true ? { simplerConsent: true as const } : {}),
     // D1056: the line for queued requests, only with the manifest's switch on. Absent or false: off.
     ...(m.approvalWindow?.queueLine === true ? { queueLine: true as const } : {}),
+    // D1078: Journear's reviewed program calls in the approval window, only with the manifest's switch on. Absent or false: off.
+    ...(m.approvalWindow?.reviewedPrograms === true ? { reviewedPrograms: true as const } : {}),
     // Journear's reviewed NEAR contracts (D885): only those core records as deployed and locked on this env.
     ...nearReviewedOf(m),
   };

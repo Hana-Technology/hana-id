@@ -397,6 +397,19 @@ export class SimChain {
         for (const p of pairs) if (!has(cfg.origins, p) && !has(cfg.pending, p)) cfg.pending.push([p[0], p[1], this.now + G()]);
         return null;
       }
+      case 'set_exit_clients': {
+        // As exit.rs: the list is replaced; a client left out (in force or waiting) is dropped at once; a new one waits
+        // the governance delay. Kept in get_config's `exit_clients` and `pending_exit_clients`.
+        this.assertOwner(predecessor);
+        const clients = args.clients as [string, string][];
+        if (clients.length > 4) throw new Error('Smart contract panicked: Too many exit clients');
+        const cfg = this.config as { exit_clients?: [string, string][]; pending_exit_clients?: { provider: string; aud: string; effective_at_ms: number }[] };
+        const inForce = (cfg.exit_clients ?? []).filter((c) => clients.some((n) => n[0] === c[0] && n[1] === c[1]));
+        const waiting = (cfg.pending_exit_clients ?? []).filter((w) => clients.some((n) => n[0] === w.provider && n[1] === w.aud));
+        for (const c of clients) if (!inForce.some((x) => x[0] === c[0] && x[1] === c[1]) && !waiting.some((w) => w.provider === c[0] && w.aud === c[1])) waiting.push({ provider: c[0], aud: c[1], effective_at_ms: this.now + G() });
+        this.config = { ...this.config, exit_clients: inForce, pending_exit_clients: waiting };
+        return null;
+      }
       case 'set_issuer': {
         this.assertOwner(predecessor);
         const seeded = this.issuersByProvider[String(args.provider)];

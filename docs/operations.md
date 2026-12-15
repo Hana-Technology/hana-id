@@ -3267,8 +3267,9 @@ generate.mjs` (the lane's `artifacts.test.ts` fails on a stale `artifacts.json`)
 Simpler approvals piece 3 (`architecture.md` "\"Reject\" first on red windows"): on a window with a red line,
 "Reject" is the main button and the other reads "Approve anyway". The switch is the manifest's
 `approvalWindow.rejectMainOnRed`, which no manifest has: nothing to deploy for it until an env switches it on. Who
-turns it on: the Tech Lead, after piece 6 (until then it stays off everywhere, sandbox-dev included). Its code is on
-sandbox-dev since 2026-12-15 (PR 374, tag `sandbox-dev-2026-12-15`), switched off.
+turns it on: the Tech Lead, after piece 6 (until then it stays off everywhere, sandbox-dev included; the Tech Lead kept
+it off there on 2026-12-15 when the other two went on, D1070). Its code is on sandbox-dev since 2026-12-15 (PR 374,
+tag `sandbox-dev-2026-12-15`), switched off.
 
 ### Switching it on for a testnet env (not done yet; after piece 6, decided by the Tech Lead)
 
@@ -3331,16 +3332,15 @@ are then never read; nothing needs clearing. A single browser can be put back on
 `hana.signin-first.*` entry; the pages do the same by themselves for 30 days when Google needs the user for the
 silent email request (a transient Google error leaves the marker as it is).
 
-## The shorter automatic-approvals window (D1058; built, switched off in every env)
+## The shorter automatic-approvals window (D1058; built; on in sandbox-dev's manifest since D1070, off in every other env)
 
 Simpler approvals piece 5 (`architecture.md` "The shorter automatic-approvals window"): the "Allow automatic
 approvals?" window shows a short main view and its technical rows under "More details". The switch is the manifest's
-`approvalWindow.simplerConsent`, which no manifest has: nothing to deploy for it until an env switches it on. It is
-independent of `rejectMainOnRed` (either, both or neither). Who turns it on: the Tech Lead, for sandbox-dev at a deploy
-after seeing the builder's screenshots (it doesn't wait for piece 6). Its code is on sandbox-dev since 2026-12-15
-(PR 388, tag `sandbox-dev-2026-12-15`), switched off.
+`approvalWindow.simplerConsent`. It is independent of `rejectMainOnRed` (either, both or neither). Who turns it on:
+the Tech Lead. For sandbox-dev they did on 2026-12-15 (D1070): its manifest has the switch on, and the pages carry it
+from sandbox-dev's next page deploy (steps 2 and 3 below). No other manifest has it. Its code is on sandbox-dev since 2026-12-15 (PR 388, tag `sandbox-dev-2026-12-15`), switched off until that deploy.
 
-### Switching it on for a testnet env (not done yet; decided by the Tech Lead)
+### Switching it on for a testnet env (done for sandbox-dev's manifest, D1070; decided by the Tech Lead)
 
 1. Add `"approvalWindow": { "simplerConsent": true }` to `envs/<env>.json`, or add `"simplerConsent": true` beside an
    existing `rejectMainOnRed` (`envs/README.md` "approvalWindow"). `pnpm --filter @hana-id/env test` and
@@ -3356,16 +3356,16 @@ after seeing the builder's screenshots (it doesn't wait for piece 6). Its code i
 To switch it off: remove the key (or set it to `false`; the block needs at least one key) and deploy again; the window
 is then byte for byte as before.
 
-## The line for queued requests (D1056; built, switched off in every env)
+## The line for queued requests (D1056; built; on in sandbox-dev's manifest since D1070, off in every other env)
 
 Simpler approvals piece 7 (`architecture.md` "The line for queued requests"): a request window with more waiting says
 "{n} more after this." in its "who is asking" box, each request after the first starts with "New request.", and the
 screen between two requests says "Loading the request…". The switch is the manifest's `approvalWindow.queueLine`,
-which no manifest has: nothing to deploy for it until an env switches it on. Who turns it on: the Tech Lead, for
-sandbox-dev at the first deploy after seeing the built screenshots. It doesn't need piece 6, and it is independent of
-`rejectMainOnRed`. Its code is on sandbox-dev since 2026-12-15 (PR 386, tag `sandbox-dev-2026-12-15`), switched off.
+independent of `rejectMainOnRed` and of piece 6. Who turns it on: the Tech Lead. For sandbox-dev they did on
+2026-12-15 (D1070): its manifest has the switch on, and the pages carry it from sandbox-dev's next page deploy (steps
+2 and 3 below). No other manifest has it. Its code is on sandbox-dev since 2026-12-15 (PR 386, tag `sandbox-dev-2026-12-15`), switched off until that deploy.
 
-### Switching it on for a testnet env (not done yet; decided by the Tech Lead)
+### Switching it on for a testnet env (done for sandbox-dev's manifest, D1070; decided by the Tech Lead)
 
 1. Add `"queueLine": true` to the env's `approvalWindow` block in `envs/<env>.json` (create the block if it isn't
    there: `"approvalWindow": { "queueLine": true }`; `envs/README.md` "approvalWindow"). `pnpm --filter @hana-id/env
@@ -5073,8 +5073,9 @@ to 0039, "What sandbox-dev runs"): the tables and kinds are there, unused while 
 the old one dropped and the new renamed, as 0046 did), so no row of any table changes and `login_methods` becomes
 `apps`' last column. `GET /v1/app` lists `passkey` only with `PASSKEYS` on, the app's row naming it and the scope's
 `passkey:<scope_id>` client in force, and `POST /v1/login` takes a passkey proof only for an app whose row names it
-(`403 login_method_disabled` otherwise); nothing writes `passkey` into a row yet (the console's and admin CLI's switch
-is piece 7), and a partner's settings change keeps one that is there. **Deploy:** the API of this build requires 0048
+(`403 login_method_disabled` otherwise); staff write `passkey` into a row with `admin <env> app:settings <app> --passkey
+on|off --reason "…"` (D1069: a staff test app in a dev env on testnet with the manifest's block only; the console's
+switch is piece 7), and a partner's settings change keeps one that is there. **Deploy:** the API of this build requires 0048
 (`--require-migrations DB:0048_passkey_login_method.sql`); `pnpm deploy:prepare <env>` lists it, a person applies it
 with `pnpm deploy:migrate <env>` (a Time Travel bookmark first), then `pnpm deploy:env <env>`. Either API runs on
 either schema: the older one never writes `passkey` and ignores the name when it reads one. **When the switch goes
@@ -6860,14 +6861,17 @@ admin <env> app:settings <app id | publishable key> [--persistence session|none]
              # --session-ttl: 1h to 23h50m; to 167h50m in an env whose manifest has longSessions on (D1008)
              [--raw-sign off|approval] [--google-web-client <client id>|default] [--auto-approve <policy.json>|off]
              [--identity-email off|on_request|at_login] [--remote]
+admin <env> app:settings <app id | publishable key> --passkey on|off --reason "<why>" [--yes] [--remote]   # alone, D1069
 admin <env> scope:register [--client <google client id> …] [--allow-shared] (--owner-near <account> | --owner-google <sub>) […]
              [--member <council member>] [--approve-with <council member>] [--yes]
 admin <env> scope:add-email-client --scope <scope id> [--yes]      # dev envs only (local*, sandbox*), D253
+admin <env> scope:add-passkey-client --scope <scope id> [--allow-demo-scope --reason "<why>"] [--yes] [--remote]    # dev envs with the passkey block, D1069
+admin <env> exit-clients:add --provider <p> --aud <aud> [--member <m>] [--approve-with <m>] [--yes]   # keeps every exit client, D1069
 admin <env> issuer-keys:lead-times [--remote]
-admin <env> owner:call <method> [--args '<json>'] [--gas <Tgas>] [--member <m>] [--approve-with <m>] [--yes]
+admin <env> owner:call <method> [--args '<json>'] [--gas <Tgas>] [--member <m>] [--approve-with <m>] [--retire-exit-client "<provider> <aud>"]... [--yes]
 admin <env> issuer:iss <provider> --add <iss> | --remove <iss> [--member <m>] [--approve-with <m>] [--yes]   # D404
 admin <env> console:remove-audience <aud> [--provider google] [--member <m>] [--approve-with <m>] [--yes]   # retire a console client from its sink, D416
-admin <env> owner:vote <proposal id> --member <m> [--reject] [--yes]
+admin <env> owner:vote <proposal id> --member <m> [--reject] [--retire-exit-client "<provider> <aud>"]... [--yes]
 admin <env> owner:proposals [--limit 20] [--json]
 admin <env> governance:status [--json]
 admin <env> council:replace-member --remove <old member> --add <new member> [--member <m>] [--approve-with <m>] [--yes]
@@ -6896,6 +6900,42 @@ Run as `corepack pnpm --filter @hana-id/scripts run admin <env> <command> …`. 
 - `scope:add-email-client --scope <id>` (dev envs only, D253): adds the scope's email client `("email",
   "email:<id>")` with a locally minted client proof, signed by the scope's NEAR owner; prints the plan without
   `--yes`. Steps and checks: "Email login demo on sandbox-dev (batch 8a)" step 3.
+- `scope:add-passkey-client --scope <id>` (D1069): adds the scope's passkey client `("passkey",
+  "passkey:<id>")`, which takes no client proof. Refused before any read in an env that is not a dev env (`local*`,
+  `sandbox*`) on testnet, without the manifest's `passkey` block, and for a scope in the manifest's `demoScopes` (the
+  public demo's, `s2` on sandbox-dev: it keeps Google and email) unless `--allow-demo-scope --reason "<why>"`: an
+  override prints `DEMO SCOPE OVERRIDE` and, before anything is sent, writes a scope-level `app_changes` row
+  `passkey.demo_scope_override` (`{ command, client, reason, demoScopeOverride }`) to the API's D1 (`--remote` for a
+  deployed env); if the row isn't there after, nothing is sent. Read only first: the contract not paused, `get_passkey_config` with
+  the env's auth origin pair **in force** (the manifest's `passkey.rpId`, else the auth origin's host, and the auth
+  origin; waiting is not enough), the client not there yet, and a NEAR owner of the scope with a full-access key in
+  `~/.near-credentials/<network>/` and on chain (the email command's loader). The dry run prints the exact
+  `propose_change` arguments (`client_proof: null`, 0.01 NEAR, 100 Tgas) and the `execute_change`; `--yes` sends the
+  first, waits the scope's timelock when it is ≤ 10 min (60 s on sandbox-dev), sends the second and checks
+  `get_scope`. A pending AddClient is executed, never proposed twice. Steps: "Switching passkeys on (sandbox-dev)".
+- `exit-clients:add --provider <p> --aud <aud>` (D1069): one `set_exit_clients` owner call with every exit client on
+  chain (in force and waiting) and the new one last. Use it instead of `owner:call set_exit_clients`: that call
+  replaces the whole list, and a client left out is retired for good (D483). Refused: a client not in the manifest's
+  `watchdog.pinnedExitClients` (pin it and deploy the watchdog first), a `passkey` client other than `hana-home` or
+  while no passkey address is in force, a fifth client; a client the **deployed** watchdog does not pin (its `/status`
+  `exit.pinned`, read with the status token; unreadable refuses too, so deploy the watchdog with the pin first: an
+  exit client it doesn't pin pages critical, and in force makes it pause the contract); and while another
+  `set_exit_clients` proposal is open on the council (each one freezes the whole list: reject the other first). The
+  list is read again before sending.
+- `set_exit_clients` guard (D1069): `owner:vote` refuses to approve a `set_exit_clients` proposal whose list leaves out
+  an exit client on chain at vote time (in force or waiting; a proposal freezes its list and the contract compares
+  nothing), and `owner:call set_exit_clients` refuses the same before proposing. An emergency removal names each client
+  to drop: `--retire-exit-client "<provider> <aud>"` (one per client; refused for a client the call keeps or one not
+  on chain). A rejection is never refused.
+- `app:settings <app> --passkey on|off --reason "<why>" [--yes]` (D1069): adds or drops `passkey` in the app's
+  `login_methods`, keeping its Google and email part. Alone, a dry run without `--yes`, refused without a one-line
+  reason. `on` only for a `pk_test_` app with Google among its methods, in a dev env (`local*`, `sandbox*`) on testnet
+  whose manifest has the `passkey` block, and not for an app on a `demoScopes` scope unless `--allow-demo-scope`
+  (printed as `DEMO SCOPE OVERRIDE`, and the row's detail gets `demoScopeOverride: true`); `off` always. It also prints whether the scope's passkey client is on chain
+  (`GET /v1/app` lists `passkey` only with it, the env's `PASSKEYS` and the row). One write: `settings_version` + 1 and
+  an `app_changes` row `passkey.login_on` / `passkey.login_off` with `{ loginMethods, reason }`, which **the partner
+  reads** in the app's history ("Passkey sign-in turned on by Journear"): write the reason for them. Needs migration
+  0048.
 
   ```sh
   corepack pnpm --filter @hana-id/scripts run admin <env> scope:register --client <id>.apps.googleusercontent.com --allow-shared --owner-near <account> --yes
@@ -10622,8 +10662,9 @@ passkeys alone, without an upgrade: `set_passkey_origins` with an empty list (im
 added (waits the same; Passport Home's passkey sign-in and derive refuse every passkey until it is in force, and stop
 within 60 s of its removal: P5-c, D1032), then each app's owner adds the client `passkey:<scope_id>` (waits `change_delay_ms`), and
 only then the API's `PASSKEYS` switch (the manifest's `passkey` block, P5-a), and for each app `passkey` in its
-`login_methods` (piece 7's switch), which `GET /v1/app` lists only once all of these are in force; until an app's row
-names `passkey`, `POST /v1/login` refuses its passkey proofs.
+`login_methods` (staff: `app:settings <app> --passkey on`, D1069; the console's switch is piece 7), which `GET /v1/app`
+lists only once all of these are in force; until an app's row names `passkey`, `POST /v1/login` refuses its passkey
+proofs. The exact commands, in order, for sandbox-dev: "Switching passkeys on (sandbox-dev)" below.
 
 **TO CHECK ON THE LIVE PROVIDERS, once, before `PASSKEYS` goes on in an env (not yet done anywhere).** The API
 settles a passkey address refusal against the block the failed receipt ran in, read from the `tx` answer's
@@ -10951,13 +10992,15 @@ done that day, "Upgrading the signer to v7"):
 
 1. The contract is layout v7 ("Upgrading the signer to v7" above) and the session keys carry the two methods (1).
 2. The issuer is deployed with migration 0006.
-3. Generate the API's config with the binding and deploy the API: `corepack pnpm --filter @hana-id/api gen <env>
-   --issuer-binding`. The issuer Worker must already exist (Cloudflare refuses a binding to a Worker that does not).
-   In a brand-new env that means: deploy the API without the flag, deploy the issuer, then deploy the API again with
-   it. A later plain `gen <env>` writes a config without the binding, and the notices then stop (an error line
-   `removal_notice_asked` with `no_issuer_binding` on every request): keep the flag on every `gen` of that env.
-   `deploy:env` and `deploy:all` both run the plain `gen <env>`, so in such an env either one drops the binding: deploy
-   the API by hand there until the manifest has a passkey switch.
+3. The API's config with the binding (`EMAIL_ISSUER`). **Since D1069 the plain `gen <env>` writes it whenever the
+   manifest has both the `passkey` block and `emailIssuer`** (a `passkey` block needs `emailIssuer`, D1062), so
+   `deploy:env` and `deploy:all`, which run the plain `gen <env>`, keep it; `gen` then prints `email issuer binding:
+   EMAIL_ISSUER → <issuer Worker> (passkey removal notices; from the manifest's passkey block)`. `corepack pnpm --filter
+   @hana-id/api gen <env> --issuer-binding` still writes it in an env with an issuer and no block (removals are off
+   there, so it only matters for a test). The issuer Worker must already exist (Cloudflare refuses a binding to a
+   Worker that does not): in a brand-new env with the block, deploy the issuer once before the API (`deploy:env`
+   deploys the API first). Without the binding the notices stop (an error line `removal_notice_asked` with
+   `no_issuer_binding` on every request).
 4. `PASSKEYS` on, as for passkey sign-in ("Passkey brakes"): the manifest's `passkey` block (P5-a) sets it, with the
    vault's gate, only after the steps at the end of "Upgrading the signer to v6".
 
@@ -11015,6 +11058,52 @@ sandbox-dev since 2026-12-15 (PR 390, migration 0049 applied, tag `sandbox-dev-2
   next count past the level tries again).
 - **What it can't see:** removals sent straight to the contract. The contract counter that sees them (layout v8, read
   by the watchdog) is planned for the next contract upgrade that happens anyway (D1060, `mainnet-readiness.md` 4.34).
+
+## Switching passkeys on (sandbox-dev)
+
+**Not done yet.** The order D1068 chose (a staff-only test app first, Passport Home at once, commands rather than hand
+statements) with the commands of D1069. Testnet only. **The Tech Lead runs every step that signs, deploys or writes
+the remote D1**, in their own terminal in the main checkout (where `.secrets/` and `~/.near-credentials/` are); the
+"2nd" is a second, different person who reads the dry run before `--yes` and, for council calls, casts the second
+vote (four eyes). An agent prepares the branches (step 2) and reads the results. Admin commands are
+`corepack pnpm --filter @hana-id/scripts run admin sandbox-dev <command>` (below: `admin <command>`); every one of
+them prints its plan and sends nothing without `--yes`.
+
+Names used below: the auth origin `https://hana-id-auth-sandbox-dev.tingtc.workers.dev`, so the passkey pair is
+`hana-id-auth-sandbox-dev.tingtc.workers.dev https://hana-id-auth-sandbox-dev.tingtc.workers.dev`; the council
+members `$A`, `$B` (`council.members` in `envs/sandbox-dev.json`); `$OWNER` the NEAR account that will own the test
+scope (`hana-id-admin-dev1.testnet`, as for `s2`: its full-access key is in `~/.near-credentials/testnet/`).
+
+| # | Step | Who | Commands | Check |
+|---|---|---|---|---|
+| 1 | **The staff test app, on a new test scope** (not the demo's `s2`, D1069 point 6: the demo stays `google,email`, its scope never gets a passkey client, and the test app's passkey wallets are not the demo's). Its only web address is `http://localhost:5174`, the demo page run on a staff machine with the test app's key | TL | `admin scope:register --allow-shared --owner-near $OWNER --member $A --approve-with $B` (dry run; a new, empty test scope, so the second council key on the same machine, D81), then the same with `--yes`: prints `Registered scope: sN`. Then `admin app:create --org org_legacy --name "Passkey staff test" --scope sN --environment test --origin http://localhost:5174 --remote` (prints the `pk_test_` key; the origin is a staff proposal: announced by the admin Worker's next notice run, in force about 60 s later). Later, to use it: `HANA_DEMO_ENV=sandbox-dev HANA_DEMO_PUBLISHABLE_KEY=<the key> corepack pnpm --filter @hana-id/demo dev` | `admin app:list --remote` shows the app, `pk_test_`, scope `sN`, the origin in force; `get_scope("sN")` lists `$OWNER` and no passkey client |
+| 2 | **The switch-on branch** into `next`, then the `next` → `develop` release: the manifest's `passkey` block `{ "rpId": "hana-id-auth-sandbox-dev.tingtc.workers.dev" }`, `watchdog.pinnedExitClients` gains `["passkey","hana-home"]` (keep both existing entries), `packages/env/src/passkey.test.ts`'s "no checked-in manifest turns it on" changed, the docs. **No full deploy of it until step 6 is done** | agent (PR), TL merges and pulls | `git pull --ff-only` in the main checkout | `corepack pnpm verify --full` passes (one at a time) |
+| 3 | **The watchdog with the new pin, deployed first** (D1068 point 2: an exit client on chain that the watchdog has not pinned pages critical, and in force pauses the contract). Only the watchdog, from the step-2 commit | TL | `corepack pnpm --filter @hana-id/watchdog gen sandbox-dev`, then `corepack pnpm --filter @hana-id/watchdog run deploy` | `corepack pnpm --filter @hana-id/scripts run deploy-check sandbox-dev --only watchdog --d1` OK; `/status` healthy, and its `exit.pinned` lists `["passkey","hana-home"]` (step 6's command reads it there and refuses without it). A warning `exit_client_missing` for `passkey/hana-home` until step 6 is expected |
+| 4 | **The passkey address on chain** (each new address waits `governance_delay_ms`, 60 s) | TL + 2nd (council) | `admin passkey:origins` (read); `admin passkey:origins --add "hana-id-auth-sandbox-dev.tingtc.workers.dev https://hana-id-auth-sandbox-dev.tingtc.workers.dev" --member $A` (dry run: the 2nd reads it), then with `--yes`; the 2nd votes: `admin owner:vote <proposal id> --member $B --yes`. Wait 60 s | `admin passkey:origins` shows the pair `(in force)`, nothing waiting. Acknowledge the watchdog's critical `governance_change` for it ("Governance change" playbook) |
+| 5 | **The NEAR providers check** (end of "Upgrading the signer to v6"): the `curl … "method":"tx" …` line on `rpc`, `rpcFallback` and each `apiRpcFallbacks` URL with any failed relayer transaction | TL | the `curl` line there | every entry shows `block_hash` |
+| 6 | **Passport Home's passkey exit client** `("passkey","hana-home")`, only after step 3's watchdog is live and step 4's pair is in force (the contract refuses it before: "Unknown issuer"). `set_exit_clients` replaces the whole list and a client left out is retired for good (D483), so never `owner:call set_exit_clients`. **If the deployed watchdog does not pin it, stop**: the command refuses (it reads the watchdog's `/status`), because an exit client in force that the watchdog has not pinned makes it pause the contract. It also refuses while another `set_exit_clients` proposal is open, and the 2nd's `owner:vote` refuses if the exit list on chain changed since the proposal | TL + 2nd (council) | `admin exit-clients:add --provider passkey --aud hana-home --member $A` (dry run: it lists the Google and email exit clients as `keep` and the call with all three; the 2nd reads it), then with `--yes`; `admin owner:vote <proposal id> --member $B --yes`. Wait 60 s | `get_config().exit_clients` has three entries, `pending_exit_clients` none; the watchdog's `exit_client_missing` clears, no `exit_client_unpinned`; acknowledge its `governance_change` |
+| 7 | **The test scope's passkey client** `("passkey","passkey:sN")` (needs step 4's pair in force and step 2's `passkey` block in the checkout; waits `change_delay_ms`, 60 s; refused for the demo's `s2`, the manifest's `demoScopes`) | TL (+2nd reads) | `admin scope:add-passkey-client --scope sN` (dry run: prints `propose_change({"scope_id":"sN","auth":"Near","change":{"AddClient":{"provider":"passkey","aud":"passkey:sN"}},"client_proof":null})`, 0.01 NEAR, 100 Tgas, signed by `$OWNER`, then `execute_change`), then with `--yes` (it waits the 60 s and executes) | it ends `Done: get_scope(sN) lists ["passkey","passkey:sN"]` |
+| 8 | **The deploy** of the step-2 commit: the API gets `PASSKEYS = "on"` and the `EMAIL_ISSUER` binding (D1069: the plain `gen` writes it with the block), the pages get `HanaEnv.passkey` | TL | COOP canary ("Before each release"); `corepack pnpm deploy:all sandbox-dev` (read the one summary, type the code) | its checks pass; the API gen's line `email issuer binding: EMAIL_ISSUER → …`; `deploy-check sandbox-dev --d1` and `--only watchdog --d1` OK |
+| 9 | **The test app's sign-in methods**, last, so nothing is offered before everything else is in force | TL (+2nd reads) | `admin app:settings <app id> --passkey on --reason "Staff passkey testing. Passkeys made here are temporary." --remote` (dry run: `login_methods google → google,passkey`, and whether `sN`'s passkey client is on chain: it must say `yes`), then the same with `--yes`. **The partner reads the reason** in the app's history | `GET /v1/app` for the test app's key lists `"passkey"` in `loginMethods`; the demo's key does not |
+| 10 | **Checks after** | TL, agent reads | see below | |
+
+Checks after (step 10): `admin passkey:origins` (one pair, none waiting); `get_scope("sN")` has `passkey:sN` and
+`get_scope("s2")` does not; `instant-signin:check` passes; Google and email sign-in on the public demo unchanged (same
+addresses); on the local test page, "Continue with a passkey" → "Create a passkey" makes a new, empty wallet (Chrome,
+then Safari/iOS; take the diagnostics JSON), sign out and back in with it gives the same addresses; the API logs show
+no CPU-limit error and no `passkey_address_refusal`; a backup by email at sign-up, and one added later, each with
+their notice mail; a removal asked from the backup sends its notice (`removal_notice_asked` `ok`, not
+`no_issuer_binding`), `admin passkey:removal:show --scope sN --key <key id>` shows it waiting, and "Keep this passkey"
+cancels it; Passport Home signs in with the passkey and lists the wallet; `admin passkey:stop:set --app <app id>
+--reason "test" --remote --yes` stops only passkey sign-in for the app and `passkey:stop:clear` restores it.
+
+**Switching off, fastest first** (nothing is lost; no address changes): `admin passkey:stop:set --app <app id> --reason
+"…" --remote --yes` (that app's passkey sign-in, until cleared); `admin app:settings <app id> --passkey off --reason "…"
+--remote --yes` (the app no longer offers passkeys; its passkey proofs get `403 login_method_disabled`); the scope's
+owner removes the client (`remove_client`; adding it back waits 60 s); `admin passkey:origins --remove "<pair>"` (every
+passkey proof refused at once; the 2nd confirms); removing the manifest block and redeploying (also closes Google and
+email backups of passkey wallets: prefer the levers above); `pause` (last resort). Passkeys made on the `workers.dev`
+auth host stop working when testnet moves to its own domain (D1068 point 4).
 
 ## No automatic link into a passkey wallet (D1061)
 

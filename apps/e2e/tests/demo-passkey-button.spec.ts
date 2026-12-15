@@ -1,7 +1,8 @@
 // Passkey piece 6-3: the hosted demo's passkey button, on a stack whose env has passkeys switched on (the demo's build
 // takes it from the env, as a deploy takes the manifest's `passkey` block; src/build.ts DEMO_CONFIG) and whose demo app
 // lists a passkey (src/site-apps.ts DEMO_APP). The button says the chosen words (D1036) and asks for a passkey by
-// name. A page on SDK 0.8.0 (named in its hello) opens Journear's window with the passkey named; a page naming 0.7.0
+// name. The button needs both the env's switch and the app's own `GET /v1/app` naming `passkey` (D1068 point 1: the
+// public demo's app keeps Google and email while sandbox-dev's manifest has the block). A page on SDK 0.8.0 (named in its hello) opens Journear's window with the passkey named; a page naming 0.7.0
 // (an app that stayed on that release) is refused, and the demo shows the SDK's own sentence for it. The window opens on
 // its passkey step (piece 6-2, D1035 item 9): the two halves of `method: 'passkey'` joined end to end. The sheet
 // itself isn't opened here (this env's domain is an IP address, which WebAuthn refuses; tests/passkey-window.spec.ts
@@ -11,7 +12,7 @@
 //
 //   HANA_SHOTS_DIR=<dir> corepack pnpm exec playwright test --project=chromium tests/demo-passkey-button.spec.ts
 import type { Page } from '@playwright/test';
-import { AUTH_ORIGIN, DEMO_ORIGIN } from '../src/stack.ts';
+import { API_URL, AUTH_ORIGIN, DEMO_ORIGIN } from '../src/stack.ts';
 import { DEMO_APP, expect, newApp, test } from './fixtures.ts';
 import { nameSdk } from './instant-signin-steps.ts';
 
@@ -87,5 +88,24 @@ test.describe('the demo’s passkey button', () => {
     const popup = await popupP;
     await expect(page.locator('#error-text')).toHaveText('This way of signing in isn’t available for this app. Choose another one.');
     if (!popup.isClosed()) await popup.close();
+  });
+
+  test('the page’s own GET /v1/app without passkey (the public demo’s app, D1068 point 1): no button, the other two as before', async ({ page }) => {
+    await nameSdk(page, '0.8.0');
+    // Only the demo page's own read loses `passkey`; the vault's read (from the vault's origin) is left as it is.
+    let pageReads = 0;
+    await page.route(`${API_URL}/v1/app`, async (route) => {
+      const req = route.request();
+      if (req.method() !== 'GET' || req.headers().origin !== DEMO_ORIGIN) return route.continue();
+      pageReads += 1;
+      const res = await route.fetch();
+      const body = (await res.json()) as { loginMethods?: string[] };
+      await route.fulfill({ response: res, json: { ...body, loginMethods: (body.loginMethods ?? []).filter((m) => m !== 'passkey') } });
+    });
+    await openDemo(page);
+    await expect.poll(() => pageReads).toBe(1);
+    await expect(page.getByRole('button', { name: 'Sign in with email', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Sign in with Google', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: BUTTON, exact: true })).toBeHidden();
   });
 });

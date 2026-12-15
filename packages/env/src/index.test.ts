@@ -4,7 +4,12 @@ import { readdirSync } from 'node:fs';
 import { isDisplaySafeLine } from '@hana-id/core/display-safe';
 import { apiRpcFallbacksOf, ckdSourceOperatorProblems, duplicateJsonKey, loadEnv, MAX_API_RPC_FALLBACKS, MAX_CKD_SOURCE_OPERATORS, MIN_CKD_SOURCES, manifestPath, manifestSchema, nearOperatorProblems, operatorConflictProblems, operatorKey, parseManifest } from './index.ts';
 
-const raw = () => JSON.parse(readFileSync(manifestPath('sandbox-dev'), 'utf8')) as Record<string, unknown>;
+// Without the passkey block: sandbox-dev has one (D1068) and its rules (passkey.test.ts) follow the auth origin.
+const raw = (): Record<string, unknown> => {
+  const m = JSON.parse(readFileSync(manifestPath('sandbox-dev'), 'utf8')) as Record<string, unknown>;
+  delete m.passkey;
+  return m;
+};
 
 describe('loadEnv', () => {
   it('loads and validates sandbox-dev', () => {

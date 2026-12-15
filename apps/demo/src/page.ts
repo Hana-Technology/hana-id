@@ -62,6 +62,35 @@ export interface DemoDeps {
   sleep?: (ms: number) => Promise<void>;
   /** The toasts' timers (setTimeout and performance.now by default). */
   timers?: Timers;
+  /**
+   * Whether the page's app offers passkey sign-in (`appOffersPasskey` against the env's API by default). Asked only
+   * with the env's passkey block.
+   */
+  offersPasskey?: () => Promise<boolean>;
+}
+
+/**
+ * Whether the app behind `publishableKey` offers passkey sign-in (D1068 point 1): `GET /v1/app`'s `loginMethods`, which
+ * names `passkey` only where the API's `PASSKEYS` is on, the app's `login_methods` has it and its scope's passkey
+ * client is in force. The env's passkey block alone shows nothing: the public demo's app stays Google and email. Any
+ * failure reads as no.
+ */
+export async function appOffersPasskey(apiUrl: string, publishableKey: string, fetchFn: FetchLike): Promise<boolean> {
+  try {
+    const res = await fetchFn(new URL('/v1/app', apiUrl).href, {
+      method: 'GET',
+      headers: { 'x-hana-key': publishableKey },
+      credentials: 'omit',
+      cache: 'no-store',
+      referrerPolicy: 'no-referrer',
+    });
+    if (!res.ok) return false;
+    const body: unknown = await res.json();
+    const methods = typeof body === 'object' && body !== null ? (body as { loginMethods?: unknown }).loginMethods : undefined;
+    return Array.isArray(methods) && methods.includes('passkey');
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -291,6 +320,8 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
   /** `signOuts` when the running request started: a sign-out since then ends it with no words (D1029). */
   let runOuts = 0;
   let unlockMs: number | null = null;
+  /** The app offers passkey sign-in (`offersPasskey`); false until it says so. */
+  let passkeyOffered = false;
   const logins: LoginTiming[] = [];
   const errors: ErrorRecord[] = [];
 
@@ -394,8 +425,9 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
     disable('login', c === null || status === 'unlocking' || status === 'error' || signingOut);
     show('login-email', !usable);
     disable('login-email', c === null || status === 'unlocking' || status === 'error' || signingOut);
-    // Only where the env's pages have passkeys (its manifest's `passkey` block); like the other two otherwise.
-    show('login-passkey', !usable && config.passkey === true);
+    // Only where the env's pages have passkeys (its manifest's `passkey` block) and the app offers them (`GET /v1/app`,
+    // D1068 point 1); like the other two otherwise.
+    show('login-passkey', !usable && config.passkey === true && passkeyOffered);
     disable('login-passkey', c === null || status === 'unlocking' || status === 'error' || signingOut);
     show('cancel-login', status === 'logging_in' && !loading);
     show('logout', usable);
@@ -951,6 +983,17 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
 
   // D867: only for an env whose manifest has an `evm.sponsor` block; otherwise null and nothing is added to the page.
   gasFreeCard = startGasFreeCard({ config, client: c, after: el('wallet'), run, clock, endedBySignOut, toast });
+
+  if (config.passkey === true) {
+    const offers = deps.offersPasskey ?? (() => appOffersPasskey(config.apiUrl, config.publishableKey, (url, init) => fetch(url, init)));
+    void offers().then(
+      (on) => {
+        passkeyOffered = on;
+        render();
+      },
+      () => {},
+    );
+  }
 
   // The status line's "in N min" stays current.
   setInterval(render, 30_000);

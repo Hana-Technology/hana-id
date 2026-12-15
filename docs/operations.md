@@ -5046,8 +5046,9 @@ The API can check a passkey proof at `POST /v1/login` before it relays it, with 
 when the contract refuses a proof the API accepted, and a stop (docs/api.md "`POST /v1/login`", docs/security.md
 "Passkey proofs at the API", docs/passkey-spec.md "Abuse"). **It is switched off in every env:** the Worker's
 `PASSKEYS` var must be `"on"`, and only the manifest's `passkey` block makes `gen-wrangler` write it (passkey-spec.md
-piece 6, P5-a; `envs/README.md`); no manifest has one, and a test holds sandbox-dev's to that. sandbox-dev's contract
-is layout v7 since 2026-12-14, but passkeys stay off there, and the pages that make them are not built. **Applied on sandbox-dev on 2026-12-08** (with 0036
+piece 6, P5-a; `envs/README.md`); only sandbox-dev's manifest has one (D1068; a test refuses it in any other), and it
+is switched on there only by "Switching passkeys on (sandbox-dev)". sandbox-dev's contract
+is layout v7 since 2026-12-14, but passkeys stay off there until then, and the pages that make them are not built. **Applied on sandbox-dev on 2026-12-08** (with 0036
 to 0039, "What sandbox-dev runs"): the tables and kinds are there, unused while the switch is off.
 
 - `apps/api/migrations/0039_passkey_limits.sql` creates `passkey_seen` (which passkeys have signed in to an app, as a
@@ -10269,6 +10270,12 @@ source with the toolchain step and D969, `2Vv9ihzaKq1fWbP3isJgTtZJy8cJjUEg2PkVc7
 through the council's `set_exit_clients`, the same Google user ID through the exit client confirmed by the user (D484). Testnet
 only; the steps below are for the user and the council (they stand for another testnet env).
 
+**Passport Home's passkey exit client** `("passkey", "hana-home")` (D1068 point 2): sandbox-dev's manifest pins it
+beside the two since D1068 (`watchdog.pinnedExitClients`), and the watchdog with that pin is deployed before the
+council adds it (`exit-clients:add`, never a hand `set_exit_clients`). Until it is on chain the watchdog warns
+`exit_client_missing` for it on every run (email, no page), which is expected; the steps: "Switching passkeys on
+(sandbox-dev)".
+
 ### Creating the Google client (the user, once per env)
 
 1. Google Cloud Console → the project that owns the shared Google client ("Google Cloud (the project that owns the OAuth
@@ -10900,7 +10907,8 @@ env's record is in "What sandbox-dev runs"):
    (`fix/watchdog-v7-fields`), deployed 2026-12-15: its first run raised alert #56 (`governance_change`:
    `retire_delay_ms`), as expected ("What sandbox-dev runs").
 
-Passkeys stay off: no manifest `passkey` block (so the steps at the end of the v6 section are still to do), and the
+Passkeys stay off: the manifest's `passkey` block is in the code since D1068 but not deployed, and the on-chain steps
+are still to do ("Switching passkeys on (sandbox-dev)"), and the
 SDK release is still 0.7.0 (0.8.0 merged with PR 378 and built into the hosted demo and stamps sites since
 2026-12-15, not tagged or released, D1024).
 
@@ -11019,8 +11027,8 @@ sandbox-dev since 2026-12-15 (PR 390, migration 0049 applied, tag `sandbox-dev-2
 ## No automatic link into a passkey wallet (D1061)
 
 `architecture.md` "A backup opens the passkey wallet", `security.md` (the same section). **Built, on sandbox-dev
-since 2026-12-15 (tag `sandbox-dev-2026-12-15`, PR 393), and inert:** every rule keys on an account whose root is a passkey, and no env has one while no manifest
-has the `passkey` block. Three Workers carry a part: the email issuer (no token, challenge or ticket for such a
+since 2026-12-15 (tag `sandbox-dev-2026-12-15`, PR 393), and inert:** every rule keys on an account whose root is a passkey, and no env has one before sandbox-dev's
+switch-on (the only manifest with the `passkey` block, D1068; "Switching passkeys on (sandbox-dev)"). Three Workers carry a part: the email issuer (no token, challenge or ticket for such a
 join; `verify`'s new optional `root: 'passkey'`), the API (`/v1/login` refuses such a link, `409 link_refused`,
 `passkey_root`) and the vault and auth pages (`judgeLink` as before; the email step's sentence for `root:
 'passkey'`).

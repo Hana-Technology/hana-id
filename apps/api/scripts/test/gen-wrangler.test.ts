@@ -69,7 +69,9 @@ const updaterKey = KeyPair.fromRandom('ed25519').toString();
 // tests assume none, and the email login tests add their own fixture block.
 // And without its dashboard blocks (sandbox-dev has them since M4): the exact-vars tests are for an env that runs the API
 // only; the batch C tests add a fixture set, and "sandbox-dev's own" cases below read the real manifest.
-const { identityToken: _identity, emailIssuer: _emailIssuer, console: _console, files: _files, admin: _admin, usage: _usage, email: _email, ownerGrantDelayMs: _ownerGrant, ...manifest } =
+// Without its passkey block too (sandbox-dev's since D1068), which needs the emailIssuer block dropped here; the
+// passkey cases add their own and read sandbox-dev's own.
+const { identityToken: _identity, emailIssuer: _emailIssuer, console: _console, files: _files, admin: _admin, usage: _usage, email: _email, ownerGrantDelayMs: _ownerGrant, passkey: _passkey, ...manifest } =
   loadEnv('sandbox-dev');
 
 /** `main`'s manifest for the cases that aren't about the usage ledger: sandbox-dev without its `usage` block (gen refuses to drop a ledger silently, D924). */
@@ -307,17 +309,19 @@ describe('wrangler.jsonc', () => {
 
   it('writes PASSKEYS = "on" only from the manifest’s `passkey` block (passkey-spec.md piece 6, P5-a; off since D972 until then)', () => {
     const vars = (m: unknown) => (wranglerConfig(manifestSchema.parse(m), LOCAL_D1_ID) as { vars: Record<string, string> }).vars;
-    // No block: no var, whatever else is on (every env today; sandbox-dev's manifest keeps it off).
+    // No block: no var, whatever else is on.
     for (const m of [manifest, { ...manifest, partnerLabels: { enabled: true } }, { ...manifest, longSessions: { enabled: true } }]) expect(vars(m)).not.toHaveProperty('PASSKEYS');
+    // sandbox-dev's manifest has the block since D1068: exactly "on", and nothing else changes against it without one.
     const sandbox = loadEnv('sandbox-dev');
-    expect(sandbox.passkey).toBeUndefined();
-    expect((wranglerConfig(sandbox, LOCAL_D1_ID) as { vars: Record<string, string> }).vars).not.toHaveProperty('PASSKEYS');
-    // With it: exactly "on", and nothing else changes.
     const rpId = new URL(sandbox.authOrigin!).hostname;
-    const on = (wranglerConfig(manifestSchema.parse({ ...sandbox, passkey: { rpId } }), LOCAL_D1_ID) as { vars: Record<string, string> }).vars;
+    expect(sandbox.passkey).toEqual({ rpId });
+    const { passkey: _p, ...sandboxOff } = sandbox;
+    const off = (wranglerConfig(manifestSchema.parse(sandboxOff), LOCAL_D1_ID) as { vars: Record<string, string> }).vars;
+    expect(off).not.toHaveProperty('PASSKEYS');
+    const on = (wranglerConfig(sandbox, LOCAL_D1_ID) as { vars: Record<string, string> }).vars;
     expect(on.PASSKEYS).toBe('on');
     const { PASSKEYS: _on, ...rest } = on;
-    expect(rest).toEqual((wranglerConfig(sandbox, LOCAL_D1_ID) as { vars: Record<string, string> }).vars);
+    expect(rest).toEqual(off);
     // The generator names the variable once, behind the block.
     const source = readFileSync(new URL('../gen-wrangler.ts', import.meta.url), 'utf8');
     expect(source.match(/PASSKEYS/gu)).toHaveLength(1);

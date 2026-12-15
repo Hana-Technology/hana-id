@@ -156,9 +156,10 @@ D1 database). Per-IP limiters always stay near their client. Changing it creates
   `watchdog gen` and a redeploy (on the watchdog's own account: a pin change is the operator's, outside Hana's main
   account).
 - `pinnedExitClients` (optional; the exit client, D468, D493): Hana Home's exit clients the watchdog expects on chain,
-  `[["google","<client id>"],["email","hana-home"]]`, 1–4, each once. An exit client on chain that isn't pinned pages
-  critical, and pauses the contract when it is in force; absent means nothing is pinned. Pin before `set_exit_clients`
-  (`docs/operations.md` "Hana Home exit client"). `exitAlertPerHour` (optional, default 20): exit sessions per hour that page
+  `[["google","<client id>"],["email","hana-home"]]`, 1–4, each once (sandbox-dev also pins `["passkey","hana-home"]`
+  since D1068, before it goes on chain: a pinned client on neither list warns `exit_client_missing` until then). An
+  exit client on chain that isn't pinned pages critical, and pauses the contract when it is in force; absent means
+  nothing is pinned. Pin before `set_exit_clients` (`docs/operations.md` "Hana Home exit client"). `exitAlertPerHour` (optional, default 20): exit sessions per hour that page
   `exit_volume_high` (the contract never refuses). A change needs `watchdog gen` and a redeploy.
 - `pinnedIdentityKeys` (optional; the partner identity token, `docs/identity-token-spec.md` "JWKS and discovery",
   D210, D211): the RFC 7638 thumbprints (43 base64url characters; the kids) of the identity token's P-256 keys the
@@ -195,9 +196,9 @@ that channel; without it, a person who lost the passkey would find their backup 
 it the API gets the var `PASSKEYS = "on"` (`POST /v1/login` takes a passkey proof; `GET /v1/app` lists `passkey` for
 an app whose `login_methods` has it and whose scope's `passkey:<scope_id>` client is in force) and the pages' build
 gets `HanaEnv.passkey` (the vault's passkey sign-in, for pages on SDK 0.8.0 or later; the sign-in window draws no
-passkey until piece 6-2). Absent: all of it is off. No manifest has it; it must not go
-on before the env's contract is layout v7 with the `(rp_id, origin)` pair in force (`docs/operations.md` "Passkey
-brakes"). Its limits come with piece 7.
+passkey until piece 6-2). Absent: all of it is off. Only sandbox-dev's manifest has it (D1068, its auth origin's
+host; a test refuses it in any other checked-in manifest); it must not be deployed before the env's contract is layout
+v7 with the `(rp_id, origin)` pair in force (`docs/operations.md` "Passkey brakes"; the order: `docs/operations.md` "Switching passkeys on (sandbox-dev)"). Its limits come with piece 7.
 
 `removalAlarm` (optional; D1060): the passkey removal burst alarm's levels, `{ "requests": { "warn": {"hour"?,
 "day"?, "week"?}, "alarm": {…} }, "disputedCancels": { "warn": n, "alarm": n } }`. The API counts, across the env,

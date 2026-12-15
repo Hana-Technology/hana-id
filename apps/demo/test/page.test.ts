@@ -11,7 +11,7 @@ import { base58 } from '@scure/base';
 import type { HanaAddresses, HanaConfig, HanaStatus, UnconfirmedAddresses } from '@hana-id/web';
 import { loadEnv } from '@hana-id/env';
 import { demoConfigFromVars } from '../src/config.ts';
-import { ALMOST_READY, type DemoClient, SEND_WAIT_MS, SIGNIN_FAILED, mayHaveGoneThrough, startDemo, statusText, untilText } from '../src/page.ts';
+import { ALMOST_READY, type DemoClient, appOffersPasskey, SEND_WAIT_MS, SIGNIN_FAILED, mayHaveGoneThrough, startDemo, statusText, untilText } from '../src/page.ts';
 import type { Timers } from '../src/toast.ts';
 import { TEST_MESSAGE, utf8Hex } from '../src/requests.ts';
 import { ADDRESSES, CONFIG, NEAR_ACCOUNT } from './fixtures.ts';
@@ -160,12 +160,15 @@ let copyFails = false;
 let t = 0;
 let rpc: FakeNearRpc;
 let wall = Date.UTC(2026, 9, 29, 12);
+/** The app's `GET /v1/app` answer to `offersPasskey` (only asked with the env's passkey block). */
+let offers = true;
 
 function boot(config = CONFIG, timers?: Timers): void {
   copied = [];
   rpc = new FakeNearRpc();
   startDemo({
     ...(timers ? { timers } : {}),
+    offersPasskey: async () => offers,
     fetch: rpc.fetch,
     sleep: async () => {},
     config,
@@ -188,6 +191,7 @@ beforeEach(() => {
   t = 0;
   wall = Date.UTC(2026, 9, 29, 12);
   copyFails = false;
+  offers = true;
   vi.useFakeTimers({ toFake: ['setInterval'] });
 });
 
@@ -270,6 +274,40 @@ describe('demo page', () => {
     expect(last.querySelector('.v')!.textContent).toBe('3.0s');
     expect(last.querySelector('.muted')!.textContent).toBe('');
     expect($('timings').textContent).toContain('passkey');
+  });
+
+  it('the passkey button needs the app to offer passkeys too (D1068 point 1): the env’s passkey block alone shows nothing', async () => {
+    offers = false;
+    boot({ ...CONFIG, passkey: true });
+    fake.readyWith(null);
+    await flush();
+    expect($('login-passkey').hidden).toBe(true);
+    expect($('login').hidden).toBe(false);
+    expect($('login-email').hidden).toBe(false);
+  });
+
+  it('appOffersPasskey: GET /v1/app with the page’s key; yes only when loginMethods names passkey, no on any failure', async () => {
+    const calls: { url: string; init: RequestInit }[] = [];
+    const answer = (r: Response | Error) => async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      if (r instanceof Error) throw r;
+      return r;
+    };
+    const api = 'https://api.test.invalid';
+    expect(await appOffersPasskey(api, 'pk_test_x', answer(Response.json({ loginMethods: ['google', 'passkey'] })))).toBe(true);
+    expect(calls[0]!.url).toBe('https://api.test.invalid/v1/app');
+    expect(calls[0]!.init).toMatchObject({ method: 'GET', headers: { 'x-hana-key': 'pk_test_x' }, credentials: 'omit' });
+    for (const r of [
+      Response.json({ loginMethods: ['google', 'email'] }),
+      Response.json({ loginMethods: 'passkey' }),
+      Response.json({}),
+      Response.json(null),
+      Response.json({ loginMethods: ['google', 'passkey'] }, { status: 403 }),
+      new Response('not json'),
+      new Error('offline'),
+    ]) {
+      expect(await appOffersPasskey(api, 'pk_test_x', answer(r))).toBe(false);
+    }
   });
 
   it('a passkey click the app can’t take yet (login_method_unavailable): the SDK’s own sentence, not the demo’s email one', async () => {

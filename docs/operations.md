@@ -5044,11 +5044,14 @@ Rollback:
 
 The API can check a passkey proof at `POST /v1/login` before it relays it, with limits on first-time passkeys, an alarm
 when the contract refuses a proof the API accepted, and a stop (docs/api.md "`POST /v1/login`", docs/security.md
-"Passkey proofs at the API", docs/passkey-spec.md "Abuse"). **It is switched off in every env:** the Worker's
+"Passkey proofs at the API", docs/passkey-spec.md "Abuse"). **The switch:** the Worker's
 `PASSKEYS` var must be `"on"`, and only the manifest's `passkey` block makes `gen-wrangler` write it (passkey-spec.md
-piece 6, P5-a; `envs/README.md`); only sandbox-dev's manifest has one (D1068; a test refuses it in any other), and it
-is switched on there only by "Switching passkeys on (sandbox-dev)". sandbox-dev's contract
-is layout v7 since 2026-12-14, but passkeys stay off there until then, and the pages that make them are not built. **Applied on sandbox-dev on 2026-12-08** (with 0036
+piece 6, P5-a; `envs/README.md`); only sandbox-dev's manifest has one (D1068; a test refuses it in any other).
+**Any sandbox-dev deploy of the API or the pages made after that block merged sets `PASSKEYS` on** (and
+`HanaEnv.passkey`), whatever the deploy was for. That fails closed: every passkey proof is refused until the
+on-chain steps of "Switching passkeys on (sandbox-dev)" are done (the pair in force, then the exit and scope
+clients, then an app's `login_methods`), and no app offers a passkey before them. sandbox-dev's contract
+is layout v7 since 2026-12-14; deployed sandbox-dev keeps passkeys off until its next deploy. **Applied on sandbox-dev on 2026-12-08** (with 0036
 to 0039, "What sandbox-dev runs"): the tables and kinds are there, unused while the switch is off.
 
 - `apps/api/migrations/0039_passkey_limits.sql` creates `passkey_seen` (which passkeys have signed in to an app, as a

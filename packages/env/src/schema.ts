@@ -679,8 +679,9 @@ export const manifestSchema = z
      * Passkey sign-in (passkey-spec.md piece 6, P5-a): `{ "rpId": "<the auth origin's host>" }`. Present: the API gets
      * the var `PASSKEYS = "on"` (`POST /v1/login` takes a passkey proof, `GET /v1/app` may list `passkey` for an app
      * that has it and whose scope's passkey client is in force) and the pages' build gets `HanaEnv.passkey` with this
-     * passkey domain. Absent (every env today): all of it is off. Turn it on only after the env's contract is layout
-     * v7 with this `(rp_id, origin)` pair in force (docs/operations.md "Passkey brakes"). Its limits are piece 7's. Rules:
+     * passkey domain. Absent: all of it is off. Only sandbox-dev's manifest has it (D1068); deploy it only with the
+     * env's contract at layout v7 (fail closed until this `(rp_id, origin)` pair is in force; docs/operations.md
+     * "Passkey brakes", "Switching passkeys on (sandbox-dev)"). Its limits are piece 7's. Rules:
      * `passkeyProblems` (testnet only; the auth origin's exact host) and `passkeyEmailIssuerProblem` (needs `emailIssuer`, D1062).
      */
     passkey: z.object({ rpId: z.string().min(1).max(253) }).strict().optional(),

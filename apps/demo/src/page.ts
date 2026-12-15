@@ -428,6 +428,9 @@ export function startDemo(deps: DemoDeps): { client: DemoClient | null } {
     // Only where the env's pages have passkeys (its manifest's `passkey` block) and the app offers them (`GET /v1/app`,
     // D1068 point 1); like the other two otherwise.
     show('login-passkey', !usable && config.passkey === true && passkeyOffered);
+    // D1068 point 4 (the Tech Lead's words, 2026-12-15): with the button only, so only an app that offers passkeys
+    // (the staff test app) shows it, never the public demo. Its passkeys stop working when testnet moves domain.
+    show('passkey-hint', !usable && config.passkey === true && passkeyOffered);
     disable('login-passkey', c === null || status === 'unlocking' || status === 'error' || signingOut);
     show('cancel-login', status === 'logging_in' && !loading);
     show('logout', usable);

@@ -47,6 +47,9 @@ test.describe('the demo’s passkey button', () => {
     const button = page.getByRole('button', { name: BUTTON, exact: true });
     await expect(button).toBeVisible();
     await expect(button).toBeEnabled();
+    // D1068 point 4: an app that offers passkeys (the staff test app) says they are temporary.
+    await expect(page.locator('#passkey-hint')).toHaveText('Passkeys made here are temporary.');
+    await expect(page.locator('#passkey-hint')).toBeVisible();
     // Not a second primary action: the email button stays the one.
     await expect(page.locator('#h-account ~ .row .jp-btn-primary')).toHaveCount(1);
 
@@ -107,5 +110,6 @@ test.describe('the demo’s passkey button', () => {
     await expect(page.getByRole('button', { name: 'Sign in with email', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Sign in with Google', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: BUTTON, exact: true })).toBeHidden();
+    await expect(page.locator('#passkey-hint')).toBeHidden();
   });
 });

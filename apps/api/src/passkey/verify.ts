@@ -10,9 +10,10 @@
 // Only the contract's check counts. This one exists so the relayer never pays for a proof the contract would refuse.
 //
 // THE SWITCH. `PASSKEYS` must be `on`, else every passkey proof is refused before it is read. Only the manifest's
-// `passkey` block writes it (gen-wrangler; passkey-spec.md piece 6, P5-a), and no checked-in manifest has one: no env
-// runs a contract that checks passkeys (layout v7) and the pages that make them (piece 6) are not built. The limits
-// in the manifest come with piece 7.
+// `passkey` block writes it (gen-wrangler; passkey-spec.md piece 6, P5-a). Of the checked-in manifests only
+// sandbox-dev's has one (D1068); with the switch on, a proof is still refused until the env's contract (layout v7) has
+// the passkey pair in force and the app and its scope have passkeys (docs/operations.md "Switching passkeys on
+// (sandbox-dev)"). The limits in the manifest come with piece 7.
 //
 // SECURITY: a proof is a credential while it is fresh. Nothing here logs it, and no answer carries any part of it:
 // a refusal names a fixed code and a fixed sentence (core's errors.ts), never a value.

@@ -22,7 +22,8 @@ email* (most reviewers use it: Google sign-in is limited to the Google client's 
   build has `passkey: true` (the build sets it from the manifest's `passkey` block: sandbox-dev's since D1068) **and**
   the page's own `GET /v1/app` for its key lists `passkey` (`appOffersPasskey`, read once at start; any failure reads
   as no). So the public demo, whose app stays `google,email` (D1068 point 1), never shows it; the staff test app run
-  locally with its own key shows it once its sign-in methods name `passkey`. It opens Journear's window on its passkey step for a page on SDK 0.8.0 or later whose app
+  locally with its own key shows it once its sign-in methods name `passkey`, with the line "Passkeys made here are
+  temporary." under it (D1068 point 4, the Tech Lead's words; shown and hidden with the button). It opens Journear's window on its passkey step for a page on SDK 0.8.0 or later whose app
   lists `passkey` (the demo's own SDK is 0.8.0 from the release commit on, D1050); a page on an older SDK, or an app
   without passkeys, is refused (`login_method_unavailable`) and the page shows the SDK's own sentence ("This way of signing in isn’t available for this app. Choose another one."), not the
   email one. Its progress line is "Use your passkey."; its stats note is empty (no chosen line yet).

@@ -247,6 +247,7 @@ describe('demo page', () => {
     fake.readyWith(null);
     await flush();
     expect($('login-passkey').hidden).toBe(true);
+    expect($('passkey-hint').hidden).toBe(true);
 
     document.body.innerHTML = body;
     boot({ ...CONFIG, passkey: true });
@@ -258,6 +259,9 @@ describe('demo page', () => {
     // The chosen words (D1027, W1), and not a second primary action.
     expect(button.textContent).toBe('Sign in with a passkey');
     expect(button.classList.contains('jp-btn-primary')).toBe(false);
+    // D1068 point 4: the staff test app says its passkeys are temporary, beside the button only.
+    expect($('passkey-hint').hidden).toBe(false);
+    expect($('passkey-hint').textContent).toBe('Passkeys made here are temporary.');
     t = 1000;
     click('login-passkey');
     expect(fake.loginOptions).toEqual([{ method: 'passkey' }]);
@@ -268,6 +272,7 @@ describe('demo page', () => {
     fake.finishLogin!({ addresses: ADDRESSES, expiresAtMs: Date.UTC(2026, 9, 29, 23), persistence: 'session', timings: TIMINGS });
     await flush();
     expect(button.hidden).toBe(true);
+    expect($('passkey-hint').hidden).toBe(true);
     // The timings keep the method; the stats cell shows the time with no note (no words chosen for one yet).
     const last = [...$('login-stats').querySelectorAll('.jp-statcell')][0]!;
     expect(last.querySelector('.k')!.textContent).toBe('Last login');
@@ -282,6 +287,7 @@ describe('demo page', () => {
     fake.readyWith(null);
     await flush();
     expect($('login-passkey').hidden).toBe(true);
+    expect($('passkey-hint').hidden).toBe(true);
     expect($('login').hidden).toBe(false);
     expect($('login-email').hidden).toBe(false);
   });

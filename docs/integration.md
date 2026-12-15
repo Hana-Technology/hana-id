@@ -319,17 +319,6 @@ at the top). A new environment means a new release.
 
 ### Release notes
 
-**2026-12-15: stay signed in for up to 7 days on `sandbox-dev`** (a change on Journear's side, not an SDK release:
-nothing to install, and no code of yours changes. From `sandbox-dev`'s next deploy.)
-
-- On **Login & sessions**, the session limit can now be set up to 6 days 23 h 50 min (7 days less 10 minutes). Your
-  app's limit doesn't change by itself: it stays at what it is (23 h 50 min by default).
-- **Please keep it at 23 h 50 min or less for now.** A safety check comes first; Journear will tell you when.
-- A longer limit means a user who comes back within it opens the wallet with no sign-in. It also means someone with
-  that user's unlocked browser can use the wallet for that long.
-- Auto-approve still asks the user again at least once a day.
-- Other environments: unchanged (at most 23 h 50 min).
-
 **0.8.0** (after 0.7.0, **not yet published**: until Journear sends you its tarballs, stay on 0.7.0; same
 environments: `sandbox-dev`). Code written for 0.7.0 builds as it is, unless it lists every sign-in method or every
 `loginProgress` step in a `switch` or a type of its own: add `'passkey'`. Nothing the SDK already did changed.
@@ -389,6 +378,17 @@ Since 0.7.0, from Journear Passport's side (every SDK release, on sandbox-dev si
 4. Nothing else. To offer passkeys later: ask Journear to switch them on for your app, add a "Sign in with a
    passkey" button that calls `hana.login({ method: 'passkey' })` in its click if you want one (the window offers a
    passkey anyway), and show `passkeyRemoval` where you show the wallet's sign-in methods.
+
+**2026-12-15: stay signed in for up to 7 days on `sandbox-dev`** (a change on Journear's side, not an SDK release:
+nothing to install, and no code of yours changes. From `sandbox-dev`'s next deploy.)
+
+- On **Login & sessions**, the session limit can now be set up to 6 days 23 h 50 min (7 days less 10 minutes). Your
+  app's limit doesn't change by itself: it stays at what it is (23 h 50 min by default).
+- **Please keep it at 23 h 50 min or less for now.** A safety check comes first; Journear will tell you when.
+- A longer limit means a user who comes back within it opens the wallet with no sign-in. It also means someone with
+  that user's unlocked browser can use the wallet for that long.
+- Auto-approve still asks the user again at least once a day.
+- Other environments: unchanged (at most 23 h 50 min).
 
 **0.7.0** (after 0.5.3, **sent 2026-12-11**; same
 environments: `sandbox-dev`). There is no 0.6.0: it was a draft that was never sent out, and everything in it is in

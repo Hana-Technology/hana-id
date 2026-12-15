@@ -267,7 +267,7 @@ by `deploy:env`. The Tech Lead deployed it. The contract is unchanged (v7, below
   read first: every piece on `7f1e2dd387eb`. Its checks after the deploy (`deploy-check`, `--only watchdog` and
   `--only near-reviewed`) passed: every piece runs `8fcf414a3583`.
 - **Alerts #53 to #55** (open since 2026-12-14 22:50 UTC, the first deploy below): **closed** on the watchdog's good reads after
-  this deploy (the Tech Lead saw them resolved in the admin console on 2026-12-15, within about an hour of the deploy),
+  this deploy (the Tech Lead saw them resolved in the admin console on 2026-12-15),
   which supports D1067's diagnosis (Cloudflare error 1042 on a same-account `workers.dev` fetch).
 - **The rollback point:** every Worker and site on `7f1e2dd387eb` (below); only the watchdog's code differs.
 - No wallet address changed. `envs/sandbox-dev.json` unchanged.

@@ -901,8 +901,10 @@ describe('GET /v1/app’s share field (H9: an open tab learns it was signed out)
     // D912's statement reads the app's own row through the scope index (3 rows alone; about 2 more per other app); D915's
     // settings read joins the app's scope (one row more), so a shared-wallet app is never served a policy.
     // The gate's two statements as one batch (2026-12-09, D982's dated line): the origins statement finds the app by
-    // the key, through the key's row and the app's, so it reads 2 rows more than it did by the row's id.
-    expect(counted.rowsRead()).toBeLessThanOrEqual(withConsent ? 20 : 17);
+    // the key, through the key's row and the app's, so it reads 2 rows more than it did by the row's id. D1077: the
+    // share's statement also reads the owner's stored floor (one row, by primary key), in the same statement, and so
+    // does the consent's (PR 422's review).
+    expect(counted.rowsRead()).toBeLessThanOrEqual(withConsent ? 22 : 18);
   });
 
   it('an idle share still reads live: time-based ends stay the vault’s own (D55), and the read moves nothing', async () => {
@@ -1031,7 +1033,7 @@ describe('GET /v1/app’s share field (H9: an open tab learns it was signed out)
     expect(after.body.share).toBe('revoked');
   });
 
-  it('share-status: no chain call (answers while NEAR is down), one D1 statement and 2 rows once the app is cached, and it moves nothing', async () => {
+  it('share-status: no chain call (answers while NEAR is down), one D1 statement and 3 rows (the floor row, D1077) once the app is cached, and it moves nothing', async () => {
     const app = await seedApp();
     const me = await home();
     const d = await device(app, me.sub);
@@ -1043,7 +1045,8 @@ describe('GET /v1/app’s share field (H9: an open tab learns it was signed out)
     const r = await statusRead(app, d.shareId, { env: { DB: counted.db } });
     expect(r.body.share).toBe('live');
     expect(counted.statements).toHaveLength(1);
-    expect(counted.rowsRead()).toBeLessThanOrEqual(2);
+    // The share and its app, and (D1077) the owner's stored floor row, read inside the same statement.
+    expect(counted.rowsRead()).toBeLessThanOrEqual(3);
     expect(await storedShare(d.shareId)).toEqual(before);
   });
 });

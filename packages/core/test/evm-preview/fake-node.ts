@@ -52,10 +52,11 @@ export interface World {
   /** Tokens whose balanceOf fails. */
   unreadable: Set<string>;
   /**
-   * Permissions the reader may read (D976 phase 3), by `permKey` (lowercase addresses): their answer words before and
-   * after the user's call (1 word, or Permit2's 3). Any other permission's read fails.
+   * Permissions the reader may read (D976 phase 3), by `permKey` (lowercase addresses), and since phase 4 collectible
+   * items, by `itemReadKey`: their answer words before and after the user's call (1 word, or Permit2's 3); null on a
+   * side: that read fails there (an item not minted yet, or burnt). Any other permission's or item's read fails.
    */
-  perms: Map<string, { before: bigint[]; after: bigint[] }>;
+  perms: Map<string, { before: bigint[] | null; after: bigint[] | null }>;
   user:
     | { kind: 'ok'; gasUsed: bigint; logs: Log[] }
     | { kind: 'revert'; gasUsed: bigint; returnData: string; message: string }
@@ -105,6 +106,39 @@ export const permit2Log = (owner: string, token: string, spender: string, amount
 /** The world's key for a permission (lowercase addresses). */
 export const permKey = (kind: 'allowance' | 'operator' | 'permit2', contract: string, who: string): string => `${kind}:${contract.toLowerCase()}:${who.toLowerCase()}`;
 
+// ---- D976 phase 4: collectibles ----
+export const TRANSFER_SINGLE = '0xc3d58168c5ae7397731d063d5bbf3d657854427343f4c083240f7aacaa2d0f62';
+export const TRANSFER_BATCH = '0x4a39dc06d4c0dbc64b70af90fd698a233a518aa5d07e595d983b8c0526c8f7fb';
+export const ZERO = '0x0000000000000000000000000000000000000000';
+
+/**
+ * The world's key for an item read: an ERC-721 item's `ownerOf(id)` ('owner'), the user's ERC-1155 `balanceOf(user, id)`
+ * ('held'), an ERC-721 item's `getApproved(id)` ('approved').
+ */
+export const itemReadKey = (kind: 'owner' | 'held' | 'approved', collection: string, id: bigint): string => `${kind}:${collection.toLowerCase()}:${id}`;
+/** An address as an answer word. */
+export const addressAnswer = (a: string): bigint => BigInt(a);
+
+/** ERC-721's Transfer(from, to, id): 4 topics, no data. */
+export const nftTransferLog = (collection: string, from: string, to: string, id: bigint): Log => ({ address: collection, topics: [TRANSFER, word(from), word(to), `0x${w(id)}`], data: '0x' });
+/** ERC-721's Approval(owner, approved, id): 4 topics, no data. */
+export const nftApprovalLog = (collection: string, owner: string, approved: string, id: bigint): Log => ({ address: collection, topics: [APPROVAL, word(owner), word(approved), `0x${w(id)}`], data: '0x' });
+/** ERC-1155's TransferSingle(operator, from, to, id, value). */
+export const transferSingleLog = (collection: string, operator: string, from: string, to: string, id: bigint, value: bigint): Log => ({
+  address: collection,
+  topics: [TRANSFER_SINGLE, word(operator), word(from), word(to)],
+  data: `0x${w(id)}${w(value)}`,
+});
+/** ERC-1155's TransferBatch(operator, from, to, ids, values), canonically encoded (or `data` as given). */
+export const transferBatchLog = (collection: string, operator: string, from: string, to: string, ids: readonly bigint[], values: readonly bigint[], data?: string): Log => ({
+  address: collection,
+  topics: [TRANSFER_BATCH, word(operator), word(from), word(to)],
+  data: data ?? batchData(ids, values),
+});
+/** abi.encode(uint256[] ids, uint256[] values). */
+export const batchData = (ids: readonly bigint[], values: readonly bigint[]): string =>
+  `0x${w(0x40n)}${w(BigInt(0x60 + 32 * ids.length))}${w(BigInt(ids.length))}${ids.map(w).join('')}${w(BigInt(values.length))}${values.map(w).join('')}`;
+
 type Json = Record<string, unknown>;
 
 function headerJson(h: Header): Json {
@@ -148,9 +182,13 @@ export function answer(world: World, body: string): Json {
   const words = (r0.input as string).slice(2 + 64).match(/.{64}/gu) ?? [];
   const addr = (x: string | undefined) => `0x${(x ?? '').slice(24)}`;
   const queries = Array.from({ length: words.length / 7 }, (_, k) => {
-    const [contract, selector, , , , a2, a3] = words.slice(7 * k, 7 * k + 7);
+    const [contract, selector, , , a1, a2, a3] = words.slice(7 * k, 7 * k + 7);
     const sel = (selector ?? '').slice(0, 8);
     if (sel === '70a08231') return { kind: 'balance' as const, token: addr(contract) };
+    // Phase 4: ownerOf(id), balanceOf(user, id), getApproved(id).
+    if (sel === '6352211e') return { kind: 'perm' as const, key: itemReadKey('owner', addr(contract), BigInt(`0x${a1}`)), n: 1 };
+    if (sel === '00fdd58e') return { kind: 'perm' as const, key: itemReadKey('held', addr(contract), BigInt(`0x${a2}`)), n: 1 };
+    if (sel === '081812fc') return { kind: 'perm' as const, key: itemReadKey('approved', addr(contract), BigInt(`0x${a1}`)), n: 1 };
     if (sel === 'dd62ed3e') return { kind: 'perm' as const, key: permKey('allowance', addr(contract), addr(a2)), n: 1 };
     if (sel === 'e985e9c5') return { kind: 'perm' as const, key: permKey('operator', addr(contract), addr(a2)), n: 1 };
     if (sel === '927da105') return { kind: 'perm' as const, key: permKey('permit2', addr(a2), addr(a3)), n: 3 };
@@ -182,6 +220,7 @@ export function answer(world: World, body: string): Json {
         const p = world.perms.get(qy.key);
         if (!p) return [w(0n), w(0n), w(0n), w(0n)];
         const v = after && ok ? p.after : p.before;
+        if (v === null) return [w(0n), w(0n), w(0n), w(0n)];
         return [w(1n), ...[0, 1, 2].map((i) => w(i < qy.n ? (v[i] ?? 0n) : 0n))];
       }),
     ].join('');

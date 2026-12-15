@@ -2020,7 +2020,9 @@ provider name can't contain `#`.
     of 23 h 50 min. The Tech Lead accepted this trade on 2026-12-09 (D999). The limits that end it earlier are
     unchanged: the user's sign-out of that device or of every device (Passport Home), the app's idle limit, the
     2-hour limit on the key in an open tab's memory, a change of the account's sign-in methods, and the owner's
-    `set_sessions_valid_from_ms`. Revoking on chain (`revoke_session`) works for the session's whole life.
+    `set_sessions_valid_from_ms`, which since D1077 also stops the unlock (about a minute after it executes; "The
+    owner's end every session" under "How long a browser stays unlocked"; **no app is raised above 23 h 50 min on an
+    env before that build is deployed there**). Revoking on chain (`revoke_session`) works for the session's whole life.
   - **Auto-approve consents do not follow** (decided 2026-12-10): a consent ends at most 23 h 50 min after it is
     given (`MAX_CONSENT_MS`, `packages/core/src/policy/validate.ts`), less if the policy's `maxConsentMs` or the
     session's end is sooner, whatever the session's length. Until D1008 only the vault applied that cap; **the API
@@ -3640,6 +3642,44 @@ What still limits a person at an unlocked browser:
 - **"Sign out this device" in Passport Home**, from any other device, revokes the share: the next unlock is refused at
   once. A tab that holds the key ends within about a minute (a few minutes in a tab nobody is using; `share-status`,
   D690); a dormant tab doesn't ask, and ends at its next request that uses the key or its next identity token.
+- **The owner's "end every session"** (`set_sessions_valid_from_ms`, the council; D1077, migration 0050). Before
+  D1077 it ended every session on chain but not an unlock: a still-unlocked browser kept opening the wallet from its
+  saved sign-in until the share's own end. Now the unlock (page load and wake) and the touch refuse a share whose
+  session was opened before that time (`410 share_revoked`, the usual "signed out"; the record is deleted), and the
+  API revokes those shares and blanks their wrapped keys. How it holds:
+  - The API keeps the chain's value in one D1 row (`sessions_floor`), read by its cron **every minute** from every
+    RPC provider on its own; the highest good read wins, so one lagging provider can't hide a raise. A good read has
+    the right shape, comes from a block under 60 s old, and is no more than now + 2 minutes; the row is never
+    lowered. Staff's `admin <env> floor:refresh` reads it at once (it carries no value: nobody can set or lower the
+    row through the API). `apps/api/src/vault/floor.ts`.
+  - Each share records its session's **open time on the chain's clock** (`session_opened_at`, from the contract's
+    `get_session_opened` when the share is made), compared with the floor as the contract compares it (equality is
+    live). A share with no open time (made before migration 0050, or the read failed) is judged by the safe rule:
+    cut off while it was made before the floor + 7 days + 2 minutes. That rule can only end more shares, never fewer.
+  - The condition is in the statement that moves the share (`advanceShare`'s slide and wake), and in the share row's
+    read, which carries the stored floor in the same statement: a raise that lands between the read and the counter
+    move still refuses, and the normal unlock makes no extra D1 statement and no chain call. `share-status`,
+    Passport Home and the auto-approve consent's status read the same condition, so a cut-off share and its consent
+    read `revoked` before the sweep reaches it, and a new consent (Allow) under a cut-off share is refused in its own
+    statements (`410 share_revoked`; PR 422's review).
+  - The open time comes from one provider when the share is made: a value past the API's now + 2 minutes is not
+    taken (NULL: the safe rule), and one within that skew is held to now (`trustedOpenedAt`), so no answer from the
+    future puts a share past every floor.
+  - **When the chain can't be read**: under 3 minutes since the last good read the row decides; from 3 to 15 minutes
+    the row still decides at once and a refresh starts behind the answer (one at a time per isolate), so no unlock
+    waits for the chain; past 15 minutes (or with no row) the request reads the chain itself (1.5 s in all) and with
+    no good read unlock, wake and touch answer `503 sessions_floor_unavailable` ("try again"): nothing is revoked,
+    nobody is signed out, and the vault keeps the session for the next try.
+    Sign-outs never wait for the row or the chain. Logs: `sessions_floor_read_failed`, `sessions_floor_stale` (at 3
+    and 15 minutes), `sessions_floor_unavailable`; none names an RPC URL.
+  - **How soon** after the owner's call executes a stolen profile's unlock is refused: about a minute (up to about
+    75 s); a few seconds after `floor:refresh`; 3 minutes if the cron stopped; 15 minutes if every provider is down
+    (then no unlock until a read works). A tab with the key already in memory ends at its next API contact
+    (`share-status` about a minute while shown; at the latest the 2-hour in-memory limit).
+  - **Not covered:** an API rolled back below D1077 reopens the gap (`operations.md`). While the safe rule applies (7
+    days after a raise), a new share whose open time can't be read is refused (`404 unknown_session`) and that
+    sign-in stays in its tab only. Tests: `apps/api/test/sessions-floor.test.ts`, `migration-0050.test.ts`,
+    `apps/api/scripts/test/floor-sources.test.ts`.
 - **Taking the private key out** needs a new sign-in of its own (Google asked again, or a new email code) in the
   export window; an unlocked browser alone can't export.
 - **The app's owner can choose shorter limits** on **Login & sessions** (down to 15 minutes without use and 1 hour
@@ -3816,8 +3856,9 @@ Other effects of an idle limit as long as the session, each accepted with the de
 - **Identity tokens** are minted for as long as the share is live (a dormant session mints without the key), so a
   partner's backend session built on them now lasts the day without the user doing anything; `sid` and the 1 h token
   life are unchanged.
-- **Share revocation after a link change, the session floor** and anything else described as "until the share's
-  absolute limit" is now up to 23 h 50 min by default, not 12 h.
+- **Share revocation after a link change** and anything else described as "until the share's absolute limit" is now
+  up to 23 h 50 min by default, not 12 h. The owner's session floor no longer is (D1077: the unlock checks it,
+  "The owner's end every session" above).
 - **Passport Home's "Last opened or approved here"** no longer comes from the idle limit's slide
   (`idle_until − idle_ttl_ms`, D610), which says nothing once the slide is at the share's end. It is the later of the
   share's two stored times (D971): the last page load or sign-in, or the last approval or Allow. A page can make it
@@ -6608,7 +6649,8 @@ What the engine guarantees (each a test in `packages/core/test/evm-preview/` or 
   `previewView` only reads the summary (a property over random runs checks it unchanged) and carries no reassuring
   words. It returns line codes, not sentences: the wording comes with phase 2 and goes to the Tech Lead first.
 - **Rows only from a successful run two providers agreed on**, exactly: the same base block, the same outcome, gas,
-  fee and every balance before and after for the same assets; any difference is `disagree`, one answer alone is
+  fee and every balance before and after for the same assets (since phase 3 every permission, since phase 4 every
+  item, its id, owner or count, and every accounted-for collection count); any difference is `disagree`, one answer alone is
   `unavailable` (properties over random pairs). Two providers reporting different blocks at the same height is
   `stale` (quiet), since one provider can always cause it.
 - **Only what it measures, and it says so**: the engine reads coin and ERC-20 balances and, since phase 3, the
@@ -6617,8 +6659,16 @@ What the engine guarantees (each a test in `packages/core/test/evm-preview/` or 
   after the call, never from the log. The log is used only to distrust the read (review M1 of PR 270): a permission
   log counts as measured only when the read after the call equals what its last log says was set (Permit2: the same
   expiry, the amount no larger), so a contract that logs a grant its own view hides keeps the run partial. Every coin and ERC-20 balance it read and that changed is a row (completeness
-  property), and every permission given or enlarged is a "You allow" row. It does NOT measure ownership, roles,
-  collectibles or a permission it couldn't read, so a run is `partial` (its rows and an amber "not every change was
+  property), and every permission given or enlarged is a "You allow" row. Since phase 4 (D1076) it reads the
+  collectibles the logs name, each from its collection's own state before and after the call: an ERC-721 item's
+  `ownerOf(id)`, an ERC-1155 item's `balanceOf(user, id)` and a single item's `getApproved(id)`; the log only chooses
+  the read (a test changes a log's value: no row moves), and it counts as measured only when the read agrees with
+  it. A failed read means "no owner" (or "nobody approved") only on the side the log's zero address explains (before
+  a mint, after a burn), so a contract can't fail `ownerOf` before the call to fake a "You get" for an item the user
+  already had; anywhere else the item is left out and the run partial. A collection's own count leaves the rows only
+  when its change is exactly the net of its read items (D2), so a contract logging collectible-shaped `Transfer`s
+  while an ERC-20 balance falls still shows that balance row. It does NOT measure ownership, roles, collectibles no
+  log names or a permission it couldn't read, so a run is `partial` (its rows and an amber "not every change was
   measured", never "nothing found") when the user's call logs anything naming the user's address in any topic other
   than an ERC-20 `Transfer` or a permission it read (or a standard event it can't attribute), and the view is always partial for a call whose
   selector may change something other than a balance (`approve`, `increaseAllowance`, `decreaseAllowance`,
@@ -6632,11 +6682,16 @@ What the engine guarantees (each a test in `packages/core/test/evm-preview/` or 
   balance change found", never "nothing changes", and the window's own red line for an unknown call stays. A failure
   is never "nothing found"; more than 20 tokens is `too_many` with no rows, only when each provider nominates that
   many (one alone gets `unavailable`); a listed or `Transfer`-nominated token whose balance can't be read makes the
-  run unavailable, never a partial list; more than 20 permissions is `too_many` on the same rule; "short of funds" only
+  run unavailable, never a partial list; more than 20 permissions, or (phase 4) more than 20 items, is `too_many` on
+  the same rule (`TransferBatch` is parsed only in its canonical encoding, its length checked against the cap before
+  anything else, so a hostile array costs no more than its size; after the security review of PR 419, a batch from or
+  to the user declaring more than 20 ids, zero-value padding counted, is "too many" for the whole run, and any other
+  ERC-1155 log from or to the user out of its standard shape makes the run unavailable: an honest drain padded past
+  the cap can't lose its "You send" while a fake "You get" still shows, an anvil fixture each way); "short of funds" only
   when the provider's message names the user's address or, when it names nobody (anvil's and the spec's texts), when
   the account's coin at the base block, read from that provider, is below the value plus gas limit × fee cap (the
   node's own check before it runs anything; otherwise unavailable).
-- **Amounts never come from logs**: logs only nominate tokens and permissions; every amount is a balance read just before and just
+- **Amounts never come from logs**: logs only nominate tokens, permissions and items; every amount is a balance read just before and just
   after the user's call in one simulated block (fee-on-transfer, rebasing and lying-log fixtures on anvil). The reads
   are STATICCALLs: a token can't write or log while being read. Each read comes from its own fresh sender, both
   funded alike, so a token reading `BALANCE(ORIGIN)` sees the same in both (a fixture on anvil).
@@ -6657,6 +6712,10 @@ What the engine guarantees (each a test in `packages/core/test/evm-preview/` or 
   `credentials: 'omit'`, `referrerPolicy: 'no-referrer'`, `cache: 'no-store'`, `redirect: 'error'`, to https
   endpoints, or plain http to the loopback only (`localhost`, `127.0.0.1`, `[::1]`: tests and the probe on a local
   node), never with credentials in the address.
+- **Nothing a collection says about itself** (D1 of D1076): the engine never asks a collection for `tokenURI`,
+  `uri`, `name` or `symbol` (a test reads the engine's source for their selectors, and the anvil lane records every
+  request for a collection that calls itself "USDC" and has a `data:` picture); a collectible's only name is one on
+  Journear's reviewed list (none today).
 - **Test networks only**: the engine refuses any chain but Sepolia and Base Sepolia before any call.
 
 **In force only once an env's manifest switches it on (built, none does): who sees what** (decisions 1 and 2 of
@@ -6685,6 +6744,20 @@ guarantees (each a test in `packages/web/test/auth/approval-preview.test.ts`, th
   collectibles, which this request doesn't say.", first; at Approve's re-check, a permission given that wasn't, a
   larger one, or a Permit2 one lasting longer at the same or a larger amount (review L2 of PR 270) is worse. A run with a permission row is never "nothing found". A call whose selector is a permission
   call (`approve`, `setApprovalForAll`, Permit2's) stays partial whatever the run read.
+- **Collectibles shown without anything the collection supplies** (phase 4, D1076): a row is the "#" disc,
+  "Collectible", "Item 42", "Not on Journear’s list" (a real name only from the list), the count, and the
+  collection's address written out whole once; never a picture, a link, or a name or symbol the collection gives
+  itself (D1). A picture could say "Verified by Journear" or "+1,000 USDC", and fetching one would tell a stranger
+  who is approving what, and when. `/approve`'s CSP allows `img-src 'self' data:` (Journear's own icons), so an
+  on-chain `data:` picture would load if drawn: the rule is the renderer's, tested over every fixture and outcome (no
+  image, link, frame, `src`, `srcset` or `style` in the slot or its fold; only Journear's own inline icons), and the
+  CSP is unchanged. An item number is digits only; past 12 digits it is its first 6 and last 4 in view and whole
+  once in the folded details, so a 78-digit number can't push Approve or break the layout. Items leaving are always
+  in view; arriving ones fold past 2 like unlisted tokens. A single item's approval is a "You allow" row with "Who
+  can take it". Collectible calls by their selector keep the amber line even when every item was read (D4). At
+  Approve's re-check a collectible is its collection and its item number together: another item of the same
+  collection leaving, fewer arriving, or an item's approval to someone else is worse. A run with a collectible row
+  is never "nothing found".
 - **Never sounds safe**: no "safe", "verified", "secure", "no risk", "checked" or "nothing changes" in its words; a
   listed token in the estimate reads "Real USDC (on Journear's list)" with no check mark (two bad providers, or a
   contract that behaves differently under test, could show a fake "+1,000 USDC": the list vouches for the token, not
@@ -6765,6 +6838,20 @@ machine, operations.md "Permit2 code hash pins"; a chain without Permit2 has no 
 nominate it). The pin is checked by the probe only: the engine itself doesn't read Permit2's code at run time. "Would fail, short of
 funds" is worded as a caution, not as harmless: an app holding the signed transaction can send it later, once the
 account has the funds (review L1 of PR 270). A provider that invents a permission log only adds a read, which the other provider must match.
+Phase 4's known gaps (D1076, each a fixture on the anvil lane): a collection whose own `ownerOf` or `balanceOf` lies
+can show a false "You get" or hide its own item leaving (only its own items: an honest collection's standard code
+can't move the user's item without the log, and the row is an anonymous "Collectible" below outflows and
+permissions, with the window's red line for an unknown call); an ERC-1155 that moves an item and logs another id, or
+logs nothing, is not seen for that item (no aggregate count to check against; logging another id keeps the run
+partial); an `ownerOf` needing more than the reader's 100,000 gas (ERC721A scanning back through a large batch mint)
+is left out, partial; a change with no log at all, as in phases 1 and 3. A long item number in view is its first 6
+and last 4 digits, which hides its length: someone can grind a different item whose number looks the same there (the
+whole number is written out once under "More details", and the collection's address is whole in view). An app
+chooses the transaction's gas limit: within 13.4 million gas of the base block's limit (the room the reads at every
+cap need) there is no test run, only the quiet "couldn't try this out first." line (fail-safe: no rows, the window's
+own warnings stay). The recipient of an item leaving isn't
+shown (the run reads the user's side only, as for tokens). "Nothing found" still says "coins or tokens" only (W8):
+it makes no claim about collectibles.
 The security review of PR 230, its re-review and their fixes: D976's dated blocks.
 
 ## The mainnet demo and key export (D428–D430)

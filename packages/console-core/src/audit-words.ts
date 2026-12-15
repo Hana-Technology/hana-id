@@ -227,6 +227,9 @@ export const ACTION_TITLES: Readonly<Record<string, string>> = {
   'evm_relay.staff_result': 'Gas sponsorship tool result',
   'labels.staff_action': 'Partner labels tool used',
   'labels.staff_result': 'Partner labels tool result',
+  // D1077: staff's "refresh now" after the owner ended every session.
+  'sessions_floor.refresh': 'Sessions end time read again by staff',
+  'sessions_floor.refresh_result': 'Sessions end time refresh result',
 };
 
 /** An action or change code in words: its title from `ACTION_TITLES`, else its own words (`some_new.kind` → "Some new kind"). */
@@ -307,6 +310,8 @@ export const SECURITY_EVENT_TITLES: Readonly<Record<(typeof SECURITY_EVENT_KINDS
   fingerprint_write_volume: 'Instant sign-in: many more wallet records written in an hour than usual',
   // D1060: the passkey removal burst alarm (migration 0049).
   passkey_removal_burst: 'Passkeys: many passkey removals asked, or cancelled by another sign-in, across the environment',
+  // D1077: the owner's "end every session" time raised, and the vault's sign-ins from before it ended (migration 0050).
+  sessions_floor_raised: 'Every session ended by the owner: sign-ins from before it were signed out',
 };
 
 /** A security event's kind in words; an unknown kind reads as its own words. */

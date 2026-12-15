@@ -12,6 +12,12 @@ const SCRIPTS = 'corepack pnpm --filter @hana-id/scripts run';
 /** `extra`: flags before `--yes`, e.g. set_exit_clients' `--retire-exit-client "<provider> <aud>"` (D1069). */
 export const ownerCall = (method: string, args?: string, extra?: string): string => `${SCRIPTS} admin <env> owner:call ${method}${args ? ` --args '${args}'` : ''}${extra ? ` ${extra}` : ''} --yes`;
 
+/**
+ * Staff's "refresh now" for the API's copy of the owner's "end every session" time (D1077, `docs/operations.md`
+ * "Ending every session"): reads it from every RPC provider now and ends the shares it cuts off, without waiting for
+ * the next minute's run. Needs a staff Access sign-in (`cloudflared access login <admin origin>`).
+ */
+export const floorRefresh = `${SCRIPTS} admin <env> floor:refresh`;
 /** Drop one passkey address (`docs/operations.md` "Passkey addresses (`admin <env> passkey:origins`)"): immediate; the rest is kept. */
 export const passkeyOriginsRemove = `${SCRIPTS} admin <env> passkey:origins --remove "<rp_id> <origin>" --yes`;
 export const governanceStatus = `${SCRIPTS} admin <env> governance:status`;

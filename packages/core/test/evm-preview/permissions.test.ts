@@ -87,11 +87,13 @@ describe('discovery: which permission a log names', () => {
   it('Permit2\'s own Approval or Permit by the user: Permit2\'s allowance for that token and spender', () => {
     for (const kind of ['approval', 'permit'] as const) expect(permissionOf(permit2Log(USER, LISTED_USDC, SPENDER, 5n, 9n, kind), USER)).toEqual({ kind: 'permit2', token: LISTED_USDC, spender: SPENDER });
   });
-  it('none: another owner, the user as spender, a Permit2-shaped log from another contract, an ERC-721 Approval, a dirty address word', () => {
+  it('none: another owner, the user as spender, a Permit2-shaped log from another contract, a dirty address word (an ERC-721 Approval: phase 4, its item\'s approval)', () => {
     expect(permissionOf(approvalLog(UNLISTED, OTHER, SPENDER, 5n), USER)).toBeNull();
     expect(permissionOf(approvalLog(UNLISTED, OTHER, USER, 5n), USER)).toBeNull();
     expect(permissionOf(permit2Log(USER, LISTED_USDC, SPENDER, 5n, 9n, 'approval', UNLISTED), USER)).toBeNull();
-    expect(permissionOf({ address: UNLISTED, topics: [APPROVAL_TOPIC, word(USER), word(SPENDER), word(OTHER)], data: '0x' }, USER)).toBeNull();
+    // D976 phase 4: an ERC-721 Approval by the user names that item's getApproved (its id the topic 3 word).
+    expect(permissionOf({ address: UNLISTED, topics: [APPROVAL_TOPIC, word(USER), word(SPENDER), word(OTHER)], data: '0x' }, USER)).toEqual({ kind: 'item_approval', collection: UNLISTED, id: BigInt(OTHER) });
+    expect(permissionOf({ address: UNLISTED, topics: [APPROVAL_TOPIC, word(OTHER), word(SPENDER), word(OTHER)], data: '0x' }, USER)).toBeNull();
     expect(permissionOf({ address: UNLISTED, topics: [APPROVAL_TOPIC, word(USER), `0x${'f'.repeat(24)}${SPENDER.slice(2)}`], data: '0x' }, USER)).toBeNull();
     expect(permissionOf({ address: PERMIT2, topics: [PERMIT2_PERMIT_TOPIC, word(USER), `0x01${'0'.repeat(22)}${UNLISTED.slice(2)}`, word(SPENDER)], data: '0x' }, USER)).toBeNull();
   });
@@ -281,7 +283,7 @@ describe('the run reads the permissions its logs name', () => {
 
 describe('the view of permissions', () => {
   const base = { kind: 'ok' as const, baseBlock: 1n, gasUsed: 1n, feePaidWei: 0n, deltas: [{ asset: { kind: 'native' as const }, before: 1n, after: 1n }] };
-  const withPerms = (permissions: PermissionChange[], kind: 'ok' | 'partial' = 'ok'): PreviewRun => ({ ...base, kind, permissions });
+  const withPerms = (permissions: PermissionChange[], kind: 'ok' | 'partial' = 'ok'): PreviewRun => ({ ...base, kind, permissions, items: [], counts: [] });
   const allowance = (before: bigint, after: bigint, token = UNLISTED_CS): PermissionChange => ({ kind: 'erc20_allowance', token, spender: SPENDER_CS, before, after });
   const p2 = (before: [bigint, bigint], after: [bigint, bigint]): PermissionChange => ({ kind: 'permit2_allowance', token: USDC_CS, spender: SPENDER_CS, before: { amount: before[0], expiration: before[1] }, after: { amount: after[0], expiration: after[1] } });
 
@@ -328,7 +330,7 @@ describe('agreement over permissions', () => {
     expect(samePermissions([a], [a, b])).toBe(false);
     expect(samePermissions([a, a], [a, b])).toBe(false);
     expect(samePermissions([a], [{ ...a, spender: OTHER }])).toBe(false);
-    const run = (permissions: PermissionChange[]): PreviewRun => ({ kind: 'ok', baseBlock: 1n, gasUsed: 1n, feePaidWei: 0n, deltas: [], permissions });
+    const run = (permissions: PermissionChange[]): PreviewRun => ({ kind: 'ok', baseBlock: 1n, gasUsed: 1n, feePaidWei: 0n, deltas: [], permissions, items: [], counts: [] });
     expect(agreeRuns(run([a]), run([{ ...a, after: 2n }]))).toEqual({ kind: 'disagree' });
   });
 });

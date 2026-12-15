@@ -100,6 +100,10 @@ export const AUDIT_DETAIL_KEYS = {
   // (a change, an entry, an org or every org) and the staffer's note; after it, the API's answer.
   'labels.staff_action': ['tool', 'target', 'note'],
   'labels.staff_result': ['tool', 'target', 'result'],
+  // D1077: staff's "refresh now" of the owner's sessions floor, org-less: before the call (no details: it sends no
+  // value), and after it what the API read and ended.
+  'sessions_floor.refresh': [],
+  'sessions_floor.refresh_result': ['result', 'floorMs', 'goodReads', 'failedReads', 'sharesEnded', 'sweepDone'],
 } as const satisfies Record<string, readonly string[]>;
 
 export type AuditAction = keyof typeof AUDIT_DETAIL_KEYS;

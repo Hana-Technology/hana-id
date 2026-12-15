@@ -21,9 +21,11 @@ const LOGIN_PARTS = ['tokenCheck', 'standing', 'counter', 'scope', 'sessionKey',
 /** D1040: the views behind `scope` and `chainGate`, each its own wait (`audScope` only when the scope check asks for the scope's view). */
 const LOGIN_VIEWS = ['audClient', 'audConfig', 'audIssuer'];
 const VAULT_PARTS = ['ipLimit', 'appLimit', 'shareLimit', 'shareRow', 'settingsRow'];
+/** D1077: a stale floor row's own chain read (only then; never in the normal case). */
+const VAULT_FLOOR_PART = 'floorRead';
 /** D1006: /v1/login's two warm-ups, each there only when it ran and settled before the line was written. */
 const LOGIN_WARMS = ['keysWarm', 'relayWarm'];
-const PHASES = new Set([...LAPS, ...LOGIN_PARTS, ...LOGIN_VIEWS, 'audScope', ...LOGIN_WARMS, 'link', ...VAULT_PARTS]);
+const PHASES = new Set([...LAPS, ...LOGIN_PARTS, ...LOGIN_VIEWS, 'audScope', ...LOGIN_WARMS, 'link', ...VAULT_PARTS, VAULT_FLOOR_PART]);
 /** What the vault accepts as a timings record (core timings.ts `isTimings`): more keys, or another kind of name, and it drops them all. */
 const TIMINGS_MAX_KEYS = 48;
 const TIMINGS_KEY = /^[a-zA-Z]{1,32}$/u;

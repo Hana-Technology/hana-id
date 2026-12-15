@@ -27,7 +27,14 @@
 //     except allowances on unlisted tokens the user doesn't have: two or more of those are one summary row (review L3
 //     of PR 270 and the Tech Lead's note on it), all of them listed with their contracts in the folded details;
 //   - a group of more than one ("You allow" always, "You get" when folded) says its whole count beside its title;
-//   - a permission beside a "maybe more" card, which names none, is the red "more_allowed" line, first.
+//   - a permission beside a "maybe more" card, which names none, is the red "more_allowed" line, first;
+//   - D976 phase 4 (D1076): a collectible is a row in the exact card's look and words: the "#" disc, "Collectible",
+//     "Item 42" and "Not on Journear’s list" (a real name only from Journear's list), "−1 item", then the row naming its
+//     collection (once after that collection's rows, the address whole once on the window, D859). Leaving, every one in
+//     view; arriving, like a token (collectibles last; past IN_VIEW_INFLOWS in the summary row and the folded card). An
+//     item number longer than ITEM_DIGITS is its first 6 and last 4 digits in view, whole once in the folded details.
+//     A collectible row never shows anything a collection says about itself: no picture, name or link is ever fetched
+//     or drawn (decision D1; `/approve`'s `img-src` allows `data:`, so the rule is here, and tested).
 // Every string reaches the page as text (dom.ts), the failing contract's own words included (the fold only).
 import { checksumAddress, displayUnits, groupDigits, parseHex0x, shortId } from '@hana-id/core/decode';
 import type { EstimatedMovement, EstimatedPermission, PreviewLine, PreviewLineCode, PreviewView } from '@hana-id/core/evm-preview';
@@ -58,14 +65,17 @@ export const PREVIEW_TEXT = Object.freeze({
    * to coins and tokens, so it can't read as an answer to the window's red box.
    */
   nothingFound: 'In the test run none of your coins or tokens moved, apart from the network fee. It can’t see every kind of change.',
-  /** A listed token's line under its name, in the estimate card (no check mark: the exact card keeps its own). */
+  /**
+   * A listed token's line under its name, in the estimate card (no check mark: the exact card keeps its own); since
+   * phase 4 also a listed collection's, by its name on the list.
+   */
   listed: (symbol: string) => `Real ${symbol} (on ${BRAND.company}’s list)`,
   /**
    * The Tech Lead's note on p3-6 (2026-12-09): a group's whole count, in a small pill beside its title ("You allow ·
    * 18 tokens"): "tokens" when each is a different token, "collections" likewise, else "permissions"; arrivals with the
    * coin among them are "coins and tokens".
    */
-  groupCount: (n: number, noun: 'tokens' | 'collections' | 'permissions' | 'coins and tokens') => `${n} ${noun}`,
+  groupCount: (n: number, noun: 'tokens' | 'collections' | 'permissions' | 'coins and tokens' | 'items') => `${n} ${noun}`,
   /** The summary row of the folded allowances: its main line ("more" when one of them is in view above it). */
   foldedAllowed: (n: number, more: boolean) => `${n} ${more ? 'more ' : ''}unlisted tokens`,
   /** Under it. */
@@ -84,8 +94,12 @@ export const PREVIEW_TEXT = Object.freeze({
   /** Its words for screen readers (the row is a button): how much, then which. */
   foldedAllowedName: (how: 'all' | 'some' | 'differ' | { each: string }, tokens: string) =>
     `Estimate: ${MOVE_TEXT.allow} ${how === 'all' ? 'no limit on' : how === 'some' ? 'no limit on some of' : how === 'differ' ? 'a different limit on each of' : `up to ${how.each} each on`} ${tokens} you don’t have; all listed under “${DETAILS_LABELS.show}”`,
-  /** The summary row of the folded arrivals: its main line. */
-  foldedArriving: (n: number, more: boolean, unlisted: boolean, coin: boolean) => `${n} ${more ? 'more ' : ''}${unlisted ? 'unlisted ' : ''}${coin ? 'coins and tokens' : n === 1 ? 'token' : 'tokens'}`,
+  /**
+   * The summary row of the folded arrivals: its main line. Phase 4 (W2 of D1076): with a collectible among them,
+   * "15 more items" ("item" for one).
+   */
+  foldedArriving: (n: number, more: boolean, unlisted: boolean, coin: boolean, items = false) =>
+    items ? `${n} ${more ? 'more ' : ''}${n === 1 ? 'item' : 'items'}` : `${n} ${more ? 'more ' : ''}${unlisted ? 'unlisted ' : ''}${coin ? 'coins and tokens' : n === 1 ? 'token' : 'tokens'}`,
   /** Under it, when only some of them are unlisted. */
   someUnlisted: `Some not on ${BRAND.company}’s list`,
   /** Its words for screen readers. */
@@ -100,8 +114,13 @@ export const PREVIEW_TEXT = Object.freeze({
   rowPrefix: 'Estimate: ',
   /** The row under an unlisted token's rows: its contract, written out whole. */
   token: 'Token',
-  /** D976 phase 3: the row under a collection permission: the collection's contract. */
+  /** D976 phase 3: the row under a collection permission: the collection's contract (phase 4: under a collectible's rows too). */
   collection: 'Collection',
+  /**
+   * D976 phase 4, for screen readers, on a collectible row whose item number is shortened in view: where it is whole
+   * (the Tech Lead's choice, 2026-12-15, D1076).
+   */
+  itemIn: `Full number under “${DETAILS_LABELS.show}”.`,
   /**
    * D976 phase 3: under a permission given through Permit2 (the exact card's "through Permit2"), said plainly first
    * (review of PR 270: the name alone is jargon), the name after it so it can be looked up.
@@ -125,7 +144,8 @@ export const PREVIEW_TEXT = Object.freeze({
       rest: (symbol: string, app: Child) => [`Your account doesn’t have enough ${symbol} for it and its fee. It could still go through later, so approve only if you expected this from `, app, '.'],
     },
     disagree: { lead: `${BRAND.company}’s two test runs didn’t agree.`, rest: (app: Child) => ['No estimate is shown. Approve only if you expected this from ', app, '.'] },
-    too_many: { lead: `The test run involved more tokens than ${BRAND.company} can list.`, rest: 'No estimate is shown.' },
+    // W4 of D1076: "items" (tokens, permissions and collectibles alike).
+    too_many: { lead: `The test run involved more items than ${BRAND.company} can list.`, rest: 'No estimate is shown.' },
     not_measured: { lead: 'This test run may not show everything.', rest: `It may miss other changes, such as a permission or a collectible, that ${BRAND.company} can’t list.` },
     changed: { lead: 'This changed since you opened it.', rest: 'Check the test run again before you approve.' },
   }),
@@ -193,12 +213,33 @@ export function splitPermissions(ps: readonly EstimatedPermission[], sample: num
   return { inView: ps.filter((p) => !rest.includes(p)), rest, folded: all };
 }
 
-/** The count's noun for "You allow": "tokens" or "collections" when each permission is on a different one, else "permissions". */
+/**
+ * The count's noun for "You allow": "tokens" or "collections" when each permission is on a different one, else
+ * "permissions" (always with a single item's permission among them, phase 4).
+ */
 function allowNoun(ps: readonly EstimatedPermission[]): 'tokens' | 'collections' | 'permissions' {
-  if (new Set(ps.map((p) => p.token.id.toLowerCase())).size !== ps.length) return 'permissions';
+  if (ps.some((p) => p.token.kind === 'collectible') || new Set(ps.map((p) => p.token.id.toLowerCase())).size !== ps.length) return 'permissions';
   if (ps.every((p) => p.token.kind === 'collection')) return 'collections';
   return ps.every((p) => p.token.kind !== 'collection') ? 'tokens' : 'permissions';
 }
+
+/** Item numbers up to this many digits are whole in view; longer ones are their first 6 and last 4 (decision D6 of D1076). */
+export const ITEM_DIGITS = 12;
+
+/** An item number as the row shows it: whole up to ITEM_DIGITS digits, else "123456…7890" (whole once in the folded details). */
+export const itemShort = (item: string): string => (item.length <= ITEM_DIGITS ? item : `${item.slice(0, 6)}…${item.slice(-4)}`);
+
+/** Whether an item number is shortened in view (so the folded details write it out whole). */
+const isLongItem = (item: string): boolean => item.length > ITEM_DIGITS;
+
+/** "Item 42" under a collectible's name: the exact card's words, the number in mono (shortened when long). */
+const itemLine = (d: Dom, item: string): HTMLElement => d.h('span', { class: 'move-sub preview-item' }, `${MOVE_TEXT.item} `, d.h('code', { class: 'mono' }, itemShort(item)));
+
+/** A row that isn't a coin or a listed token: an unlisted token, or a collectible (phase 4). Folded like unlisted tokens when arriving. */
+const notNamed = (m: EstimatedMovement): boolean => m.token.kind === 'unlisted' || m.token.kind === 'collectible';
+
+/** Whether a row's thing is "not on Journear's list": an unlisted token, or a collectible whose collection isn't on it. */
+const offList = (m: EstimatedMovement): boolean => m.token.kind === 'unlisted' || (m.token.kind === 'collectible' && m.token.name === null);
 
 /** A group's title, with its whole count in a pill when given. */
 const groupTitle = (d: Dom, title: string, count: string | null): HTMLElement =>
@@ -272,12 +313,12 @@ function allowSummary(d: Dom, ps: readonly EstimatedPermission[], more: boolean,
 
 /** The summary row of the folded arrivals: lighter (no amount: they are different tokens), the same look otherwise. */
 function arrivingSummary(d: Dom, ms: readonly EstimatedMovement[], more: boolean, all: number, fold: HTMLElement, onJump: (() => void) | undefined): HTMLElement {
-  const unlisted = ms.filter((m) => m.token.kind === 'unlisted').length;
-  const what = PREVIEW_TEXT.foldedArriving(ms.length, more, unlisted === ms.length, ms.some((m) => m.token.kind === 'native'));
+  const unlisted = ms.filter(offList).length;
+  const what = PREVIEW_TEXT.foldedArriving(ms.length, more, unlisted === ms.length, ms.some((m) => m.token.kind === 'native'), ms.some((m) => m.token.kind === 'collectible'));
   const some = unlisted > 0 && unlisted < ms.length;
   return summaryRow(d, {
     dir: 'in',
-    discs: ms.map((m) => (m.token.kind === 'unlisted' ? { letter: '?', cls: 'unlisted' } : { letter: m.token.symbol.charAt(0).toUpperCase(), cls: m.token.kind })),
+    discs: ms.map((m) => (m.token.kind === 'unlisted' ? { letter: '?', cls: 'unlisted' } : m.token.kind === 'collectible' ? { letter: '#', cls: 'collectible' } : { letter: m.token.symbol.charAt(0).toUpperCase(), cls: m.token.kind })),
     name: what,
     sub: unlisted === ms.length ? MOVE_TEXT.unlistedSub : some ? PREVIEW_TEXT.someUnlisted : null,
     amount: null,
@@ -296,6 +337,8 @@ const statusLine = (d: Dom, cls: string, text: string): HTMLElement => d.h('p', 
 function amountText(m: EstimatedMovement): { main: string; words: string | null } {
   const sign = m.direction === 'out' ? '−' : '+';
   if (m.token.kind === 'unlisted') return { main: `${sign}${groupDigits(m.units.toString())} ${m.units === 1n ? 'unit' : 'units'}`, words: null };
+  // Phase 4 (W1): "−1 item", "+3 items", the exact card's unit.
+  if (m.token.kind === 'collectible') return { main: `${sign}${groupDigits(m.units.toString())} ${m.units === 1n ? 'item' : 'items'}`, words: null };
   const shown = displayUnits(m.units, m.token.decimals, m.direction);
   const words = /^(about |less than |a tiny amount )/u.exec(shown);
   // As the exact card: "about" and "less than" small above the figure.
@@ -308,6 +351,8 @@ function amountText(m: EstimatedMovement): { main: string; words: string | null 
  * precision is "less than 0.000001", never "up to less than".
  */
 function allowAmount(p: EstimatedPermission & { units: bigint }): { small: string; main: string } {
+  // Phase 4: one item (no "up to": it is that item).
+  if (p.token.kind === 'collectible') return { small: '', main: `${groupDigits(p.units.toString())} ${p.units === 1n ? 'item' : 'items'}` };
   if (p.token.kind !== 'listed') return { small: 'up to', main: `${groupDigits(p.units.toString())} ${p.units === 1n ? 'unit' : 'units'}` };
   const shown = displayUnits(p.units, p.token.decimals, 'out');
   if (shown.startsWith('less than ')) return { small: 'less than', main: shown.slice('less than '.length) };
@@ -323,6 +368,8 @@ export function estimateAllowName(p: EstimatedPermission): string {
   const via = p.via === 'permit2' ? ` ${PREVIEW_TEXT.viaPermit2.charAt(0).toLowerCase()}${PREVIEW_TEXT.viaPermit2.slice(1)}` : '';
   const t = p.token;
   const unit = t.kind === 'listed' ? ` ${t.symbol}` : ' of an unlisted token';
+  // Phase 4 (W5): "Estimate: You allow collectible 42".
+  if (t.kind === 'collectible') return `${PREVIEW_TEXT.rowPrefix}${MOVE_TEXT.allow} ${MOVE_TEXT.collectible.toLowerCase()} ${itemShort(t.item)}`;
   const what =
     t.kind === 'collection'
       ? MOVE_TEXT.allCollectibles.toLowerCase()
@@ -332,8 +379,8 @@ export function estimateAllowName(p: EstimatedPermission): string {
   return `${PREVIEW_TEXT.rowPrefix}${MOVE_TEXT.allow} ${what}${via}`;
 }
 
-/** The label of the row naming who may take it. */
-const allowWho = (p: EstimatedPermission): string => (p.token.kind === 'collection' ? MOVE_TEXT.takesThem : MOVE_TEXT.spender);
+/** The label of the row naming who may take it ("Who can take it" for one item, phase 4). */
+const allowWho = (p: EstimatedPermission): string => (p.token.kind === 'collection' ? MOVE_TEXT.takesThem : p.token.kind === 'collectible' ? MOVE_TEXT.takesIt : MOVE_TEXT.spender);
 
 /**
  * One permission's row, in the exact card's look for "You allow": the disc, the token (or "All your collectibles"), and
@@ -341,22 +388,23 @@ const allowWho = (p: EstimatedPermission): string => (p.token.kind === 'collecti
  */
 function allowRow(d: Dom, p: EstimatedPermission, pointer: string | null = null): HTMLElement {
   const t = p.token;
-  const name = t.kind === 'unlisted' ? MOVE_TEXT.unlisted : t.kind === 'collection' ? MOVE_TEXT.allCollectibles : t.symbol;
-  const letter = t.kind === 'unlisted' ? '?' : t.kind === 'collection' ? '#' : t.symbol.charAt(0).toUpperCase();
+  const name = t.kind === 'unlisted' ? MOVE_TEXT.unlisted : t.kind === 'collection' ? MOVE_TEXT.allCollectibles : t.kind === 'collectible' ? MOVE_TEXT.collectible : t.symbol;
+  const letter = t.kind === 'unlisted' ? '?' : t.kind === 'collection' || t.kind === 'collectible' ? '#' : t.symbol.charAt(0).toUpperCase();
   const subs: Child[] = [
-    t.kind === 'listed' ? d.h('span', { class: 'move-sub' }, PREVIEW_TEXT.listed(t.symbol)) : t.kind === 'unlisted' ? d.h('span', { class: 'move-sub' }, MOVE_TEXT.unlistedSub) : null,
+    t.kind === 'listed' ? d.h('span', { class: 'move-sub' }, PREVIEW_TEXT.listed(t.symbol)) : t.kind === 'unlisted' ? d.h('span', { class: 'move-sub' }, MOVE_TEXT.unlistedSub) : t.kind === 'collectible' ? itemLine(d, t.item) : null,
     p.via === 'permit2' ? d.h('span', { class: 'move-sub preview-via' }, PREVIEW_TEXT.viaPermit2) : null,
   ];
+  const sr = [pointer, t.kind === 'collectible' && isLongItem(t.item) ? PREVIEW_TEXT.itemIn : null].filter(Boolean).join(' ');
   const limited = p.units === null ? null : allowAmount({ ...p, units: p.units });
   const amount =
     limited === null
       ? d.h('span', { class: 'amt allow no-limit' }, d.h('span', { class: 'amt-main' }, MOVE_TEXT.noLimit), d.h('small', {}, t.kind === 'collection' ? MOVE_TEXT.noLimitItemsSub : MOVE_TEXT.noLimitSub))
-      : d.h('span', { class: 'amt allow' }, d.h('small', {}, limited.small), d.h('span', { class: 'amt-main' }, limited.main));
+      : d.h('span', { class: 'amt allow' }, limited.small ? d.h('small', {}, limited.small) : null, d.h('span', { class: 'amt-main' }, limited.main));
   return d.h(
     'div',
     { class: `move preview-row allow${limited !== null && limited.main.length > 16 ? ' stack' : ''}`, attrs: { role: 'group', 'aria-label': estimateAllowName(p) } },
-    d.h('span', { class: `tok ${t.kind === 'collection' ? 'collectible' : t.kind}`, attrs: { 'aria-hidden': 'true' } }, letter),
-    d.h('span', { class: 'what' }, d.h('span', { class: 'name' }, name), ...subs, pointer ? d.h('span', { class: 'sr-only preview-pointer' }, ` ${pointer}`) : null),
+    d.h('span', { class: `tok ${t.kind === 'collection' || t.kind === 'collectible' ? 'collectible' : t.kind}`, attrs: { 'aria-hidden': 'true' } }, letter),
+    d.h('span', { class: 'what' }, d.h('span', { class: 'name' }, name), ...subs, sr ? d.h('span', { class: 'sr-only preview-pointer' }, ` ${sr}`) : null),
     amount,
   );
 }
@@ -365,13 +413,15 @@ function allowRow(d: Dom, p: EstimatedPermission, pointer: string | null = null)
 const allowRows = (d: Dom, ps: readonly EstimatedPermission[], at: HTMLElement, written: Set<string>): (HTMLElement | null)[] =>
   ps.flatMap((p) => [
     allowRow(d, p),
-    p.token.kind === 'listed' ? null : idRow(d, p.token.kind === 'collection' ? PREVIEW_TEXT.collection : PREVIEW_TEXT.token, p.token.id, at, written, 'preview-allow-id'),
+    p.token.kind === 'listed' ? null : idRow(d, p.token.kind === 'collection' || p.token.kind === 'collectible' ? PREVIEW_TEXT.collection : PREVIEW_TEXT.token, p.token.id, at, written, 'preview-allow-id'),
     idRow(d, allowWho(p), p.spender, at, written, 'preview-allow-id'),
   ]);
 
 /** The row's words for screen readers, after "Estimate: ": "You send 25 USDC", "You get 5 units of an unlisted token". */
 export function estimateName(m: EstimatedMovement): string {
   const verb = MOVE_TEXT[m.direction];
+  // Phase 4 (W5): "Estimate: You send collectible 42", "Estimate: You get 3 of collectible 7".
+  if (m.token.kind === 'collectible') return `${PREVIEW_TEXT.rowPrefix}${verb} ${m.units === 1n ? '' : `${groupDigits(m.units.toString())} of `}${MOVE_TEXT.collectible.toLowerCase()} ${itemShort(m.token.item)}`;
   if (m.token.kind === 'unlisted') return `${PREVIEW_TEXT.rowPrefix}${verb} ${groupDigits(m.units.toString())} ${m.units === 1n ? 'unit' : 'units'} of an unlisted token`;
   return `${PREVIEW_TEXT.rowPrefix}${verb} ${displayUnits(m.units, m.token.decimals, m.direction)} ${m.token.symbol}`;
 }
@@ -382,15 +432,24 @@ export function estimateName(m: EstimatedMovement): string {
  */
 function estimateRow(d: Dom, m: EstimatedMovement, pointer: string | null = null): HTMLElement {
   const t = m.token;
-  const name = t.kind === 'unlisted' ? MOVE_TEXT.unlisted : t.symbol;
-  const letter = t.kind === 'unlisted' ? '?' : t.symbol.charAt(0).toUpperCase();
-  const sub: Child[] = t.kind === 'listed' ? [PREVIEW_TEXT.listed(t.symbol)] : t.kind === 'unlisted' ? [MOVE_TEXT.unlistedSub] : [];
+  const name = t.kind === 'unlisted' ? MOVE_TEXT.unlisted : t.kind === 'collectible' ? MOVE_TEXT.collectible : t.symbol;
+  const letter = t.kind === 'unlisted' ? '?' : t.kind === 'collectible' ? '#' : t.symbol.charAt(0).toUpperCase();
+  // A collectible (phase 4): "Item 42", then whether its collection is on Journear's list (by the list's name only).
+  const subs: HTMLElement[] =
+    t.kind === 'collectible'
+      ? [itemLine(d, t.item), d.h('span', { class: 'move-sub' }, t.name === null ? MOVE_TEXT.unlistedSub : PREVIEW_TEXT.listed(t.name))]
+      : t.kind === 'listed'
+        ? [d.h('span', { class: 'move-sub' }, PREVIEW_TEXT.listed(t.symbol))]
+        : t.kind === 'unlisted'
+          ? [d.h('span', { class: 'move-sub' }, MOVE_TEXT.unlistedSub)]
+          : [];
+  const sr = [pointer, t.kind === 'collectible' && isLongItem(t.item) ? PREVIEW_TEXT.itemIn : null].filter(Boolean).join(' ');
   const a = amountText(m);
   return d.h(
     'div',
     { class: `move preview-row ${m.direction}${a.main.length > 16 ? ' stack' : ''}`, attrs: { role: 'group', 'aria-label': estimateName(m) } },
-    d.h('span', { class: `tok ${t.kind === 'unlisted' ? 'unlisted' : t.kind}`, attrs: { 'aria-hidden': 'true' } }, letter),
-    d.h('span', { class: 'what' }, d.h('span', { class: 'name' }, name), sub.length > 0 ? d.h('span', { class: 'move-sub' }, ...sub) : null, pointer ? d.h('span', { class: 'sr-only preview-pointer' }, ` ${pointer}`) : null),
+    d.h('span', { class: `tok ${t.kind}`, attrs: { 'aria-hidden': 'true' } }, letter),
+    d.h('span', { class: 'what' }, d.h('span', { class: 'name' }, name), ...subs, sr ? d.h('span', { class: 'sr-only preview-pointer' }, ` ${sr}`) : null),
     d.h('span', { class: `amt ${m.direction}` }, a.words ? d.h('small', {}, a.words) : null, d.h('span', { class: 'amt-main' }, a.main)),
   );
 }
@@ -478,10 +537,12 @@ function card(d: Dom, view: PreviewView, changed: boolean, ctx: PreviewSlotConte
   // before it already has it whole).
   const ins = inView.filter((m) => m.direction === 'in');
   const pointer = (id: string): Parameters<typeof PREVIEW_TEXT.addressIn>[0] => (written.has(id.toLowerCase()) ? 'above' : (wholeElsewhere(id, slot, fold)?.where ?? 'fold'));
-  // Folded arrivals: one summary row, and the whole group's count beside its title.
+  // Folded arrivals: one summary row, and the whole group's count beside its title ("items" with a collectible among
+  // them, W3 of D1076).
   const allIns = [...ins, ...rest];
-  const insCount = rest.length > 0 ? PREVIEW_TEXT.groupCount(allIns.length, allIns.some((m) => m.token.kind === 'native') ? 'coins and tokens' : 'tokens') : null;
-  if (allIns.length > 0) groups.push(group('in', ins.map((m) => estimateRow(d, m, m.token.kind === 'unlisted' ? PREVIEW_TEXT.addressIn(pointer(m.token.id)) : null)), rest.length > 0 ? arrivingSummary(d, rest, ins.length > 0, allIns.length, fold, ctx.onJump) : null, insCount));
+  const insNoun = allIns.some((m) => m.token.kind === 'collectible') ? 'items' : allIns.some((m) => m.token.kind === 'native') ? 'coins and tokens' : 'tokens';
+  const insCount = rest.length > 0 ? PREVIEW_TEXT.groupCount(allIns.length, insNoun) : null;
+  if (allIns.length > 0) groups.push(group('in', ins.map((m) => estimateRow(d, m, notNamed(m) && m.token.kind !== 'native' ? PREVIEW_TEXT.addressIn(pointer((m.token as { id: string }).id)) : null)), rest.length > 0 ? arrivingSummary(d, rest, ins.length > 0, allIns.length, fold, ctx.onJump) : null, insCount));
   return d.h(
     'section',
     { class: 'preview-card', attrs: { 'data-basis': 'estimate', 'data-complete': String(view.complete), 'aria-label': `${PREVIEW_TEXT.title} (${PREVIEW_TEXT.tag.toLowerCase()})` } },
@@ -495,9 +556,19 @@ function card(d: Dom, view: PreviewView, changed: boolean, ctx: PreviewSlotConte
 
 const cardHead = (d: Dom, title: string): HTMLElement => d.h('div', { class: 'preview-head' }, d.h('h3', { class: 'preview-title' }, title), ' ', d.h('span', { class: 'jp-badge preview-tag' }, PREVIEW_TEXT.tag));
 
-/** Rows, each unlisted token's followed by its contract. */
+/**
+ * Rows, each unlisted token's followed by its contract; a collection's collectibles (consecutive: the view orders them
+ * by collection) followed once by their collection (phase 4).
+ */
 const rowsWithTokens = (d: Dom, ms: readonly EstimatedMovement[], at: HTMLElement, written: Set<string>): (HTMLElement | null)[] =>
-  ms.flatMap((m) => [estimateRow(d, m), m.token.kind === 'unlisted' ? idRow(d, PREVIEW_TEXT.token, m.token.id, at, written) : null]);
+  ms.flatMap((m, i) => {
+    const t = m.token;
+    if (t.kind === 'unlisted') return [estimateRow(d, m), idRow(d, PREVIEW_TEXT.token, t.id, at, written)];
+    if (t.kind !== 'collectible') return [estimateRow(d, m)];
+    const next = ms[i + 1]?.token;
+    const last = !(next?.kind === 'collectible' && next.id.toLowerCase() === t.id.toLowerCase());
+    return [estimateRow(d, m), last ? idRow(d, PREVIEW_TEXT.collection, t.id, at, written, 'preview-collection') : null];
+  });
 
 /**
  * The rows in view (every outflow, then the inflows: the coin and Journear's listed tokens first, in the view's order
@@ -509,12 +580,13 @@ const rowsWithTokens = (d: Dom, ms: readonly EstimatedMovement[], at: HTMLElemen
 export function splitInflows(rows: readonly EstimatedMovement[], sample: number = SAMPLE_ROWS): { inView: EstimatedMovement[]; rest: EstimatedMovement[] } {
   const outs = rows.filter((m) => m.direction === 'out');
   const ins = rows.filter((m) => m.direction === 'in');
-  const named = (m: EstimatedMovement) => (m.token.kind === 'unlisted' ? 1 : 0);
+  // The coin and listed tokens first, then unlisted tokens, then collectibles (phase 4).
+  const named = (m: EstimatedMovement) => (m.token.kind === 'collectible' ? 2 : m.token.kind === 'unlisted' ? 1 : 0);
   const ordered = [...ins].sort((a, b) => named(a) - named(b));
   if (ordered.length <= IN_VIEW_INFLOWS) return { inView: [...outs, ...ordered], rest: [] };
   const first = ordered.slice(0, IN_VIEW_INFLOWS);
-  const kept = first.filter((m) => m.token.kind !== 'unlisted');
-  const samples = first.filter((m) => m.token.kind === 'unlisted').slice(0, sample);
+  const kept = first.filter((m) => !notNamed(m));
+  const samples = first.filter(notNamed).slice(0, sample);
   const keep = ordered.length - kept.length - samples.length >= 2 ? [...kept, ...samples] : kept;
   return { inView: [...outs, ...keep], rest: ordered.filter((m) => !keep.includes(m)) };
 }
@@ -583,10 +655,14 @@ export function previewSlot(d: Dom, ctx: PreviewSlotContext): PreviewSlot {
       // One set for both folded cards (D859: an address written out whole once on the window, the folded details
       // included: wholeElsewhere looks outside the fold only).
       const foldWritten = new Set<string>();
-      if (rest.length > 0 || ins.some((m) => m.token.kind === 'unlisted' && !wholeElsewhere(m.token.id, el, fold) && !wholeIn(el, m.token.id))) fold.append(moreCard(d, ins, fold, foldWritten));
+      const idOf = (m: EstimatedMovement) => (m.token.kind === 'native' ? '' : m.token.id);
+      if (rest.length > 0 || ins.some((m) => notNamed(m) && !wholeElsewhere(idOf(m), el, fold) && !wholeIn(el, idOf(m)))) fold.append(moreCard(d, ins, fold, foldWritten));
       // The permissions folded away (review L3 of PR 270).
       const allowed = splitPermissions(view.permissions);
       if (allowed.folded.length > 0) fold.append(moreAllowedCard(d, allowed.folded, fold, foldWritten));
+      // Phase 4 (D6 of D1076): every item number shortened anywhere above, whole once.
+      const long = [...new Set([...view.rows.map((m) => (m.token.kind === 'collectible' ? m.token.item : '')), ...view.permissions.map((p) => (p.token.kind === 'collectible' ? p.token.item : ''))].filter(isLongItem))];
+      if (long.length > 0) fold.append(rows(d, long.map((item) => row(d, MOVE_TEXT.item, fullId(d, item))), 'jp-kv id-rows preview-item-ids'));
     },
   };
 }

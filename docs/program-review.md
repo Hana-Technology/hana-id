@@ -1,0 +1,138 @@
+# Program review: how a partner's program call is reviewed, pinned and removed
+
+The written procedure two people follow before Journear reads one of a partner's program calls plainly, without the
+red "Journear can't check what this does" box. Written for the Sodax approvals plan (piece C, decided in D1078); it
+applies to every partner the same way.
+
+**Status (2026-12-15).** The procedure is decided; nothing it describes is built. There are **no entries and no
+review notes yet**: the reviewed-call list (`packages/core/src/reviewed-programs.ts`), the notes under
+`docs/program-reviews/` and the window's reading come with piece C's code, behind the switch
+`approvalWindow.reviewedPrograms`, off in every env at merge. The upgrade check, `scripts/check-reviewed-programs.ts`,
+is being built (piece E). The questions to Sodax, S1 to S4 (D1078), are open, and **no swap entry merges until S1 is
+answered in writing**.
+
+Last verified: one note per branch in `docs/verified/`; `pnpm docs:verified <file>` prints the newest.
+
+## What can be listed
+
+Three kinds of entry, each exact to one network (an EVM chain id or a Stellar network passphrase):
+
+| Kind | List | What it does |
+|---|---|---|
+| A program | `packages/core/src/verified-contracts.ts` (D44, as today) | Gives the address Journear's name for it; lets a *standard* function on it (`approve`, `transfer`) read without the red line (D978) |
+| A token | `packages/core/src/known-tokens.ts` (D860, as today) | Symbol and decimals from the issuer's own page |
+| A reviewed call | `packages/core/src/reviewed-programs.ts` (piece C, not built) | One function of a listed program on one network, with the exact argument shape Journear reads, Journear's own plain sentence, and the checks that bound it. **Only this kind removes the red box** from a program's own function; a program entry never does (D1007) |
+
+A token a partner's call uses is listed together with its Sodax hub asset (the hub-asset table, piece C), never alone.
+
+## Who
+
+Two different people, four eyes (D1078):
+
+- **Ting Tze Chuen** (the Tech Lead) and **Mark Jones** (Hana Tech owner).
+- For each entry one of them is the **reviewer**, who gathers the evidence and writes the note; the other is the
+  **second person**, who reads every source again from its link (not from the note) and confirms each item below.
+  The note records who took which role.
+- An agent may draft evidence or a note. It is neither of the two people, and its draft is not a source.
+- The Tech Lead approves the user-facing name and sentence of every reviewed call.
+- What a partner says (Sodax included, in writing or not) is a lead to check, never a source.
+
+## When
+
+- At a pilot partner's onboarding, before their users see the red-first buttons (simpler approvals piece 3).
+- **Again at each Sodax SDK version bump**: when the `@sodax/sdk` or `@sodax/types` version the repository or the
+  sample partner pins changes (2.2.0 today). Every Sodax entry is re-reviewed before the bump merges; the bump's
+  branch carries the new notes.
+- Again when the partner ships a new flow, and on any trigger under "Removal".
+- A review has no dated expiry (D1078, decision 6): it lasts until the next version bump or until the upgrade check
+  finds a difference.
+
+## Step 1: record what the app really sends
+
+Run the partner's app (or their sample) end to end on the networks they use and record every request the window
+shows: network, program, function, a captured payload. The entries come from this record, not from the partner's
+deployment table. A function the app does not send is not listed.
+
+## Step 2: the evidence, per entry
+
+| Entry | Evidence, all required | Sources that count | Never a source |
+|---|---|---|---|
+| Program | The address and its role on that exact network from **two independent official sources that agree**; who can upgrade it or change its code (an admin, a multisig and its threshold, a timelock or none), read from the chain; its code identity (EVM: the implementation behind the proxy and its runtime code hash; Stellar: the Wasm hash), with the block or ledger it was read at | The protocol's published package at an exact version (with the lockfile integrity), its own docs page, its own verified source repository; the chain itself for code identity and admin. One docs site is one source, however many pages | An explorer's label, an aggregator, a blog, a chat message, the partner's own app registration, a test run that looked harmless |
+| Token | The id on that exact network on **the issuer's own page**; the issuer's decimals (or the standard's, saying which) | The issuer's docs | The token's own `symbol()` or `decimals()`, any third party's list |
+| Reviewed call | The function's source or published ABI at the pinned version; a payload from step 1 decoded by Journear's own decoder; a written answer to each question below | As for the program | The function's name |
+
+The questions a reviewed call's note answers, in plain words:
+
+1. What can leave the user's account in this call, at most, and is every amount of it in the bytes Journear reads?
+2. Where does it go first, and can the request point that somewhere that is not the user's? (If yes: which exact
+   check ties it to the user, computed without a network read.)
+3. What comes back, to whom, and by when? Who decides the receiver (including where an unfilled swap refunds to), and
+   is it shown whole?
+4. What can the call's free-form parts (bytes, nested calls, hooks, fee data) do? Each is either read exactly or the
+   entry is refused.
+5. What happens when it fails halfway or times out: where is the money, and what does the user do to get it back?
+6. What standing permission does it leave behind (allowances, operators, keys)? None, or it is shown.
+7. If the operator upgraded the program tomorrow, what could change, and how would Journear notice?
+
+A call is listed only when 1 to 4 have exact answers the window checks on the request's own bytes, and 6 is "none" or
+shown. Otherwise it stays red. 5 and 7 are written down; they decide the entry's one plain line and its re-review
+trigger. For Sodax swaps, 5 is S1: until Sodax answers it in writing and the two people have checked the answer, swap
+entries do not merge.
+
+## Step 3: what the two people record and confirm
+
+Each item is recorded by the reviewer and confirmed by the second person, in the same code release:
+
+| Item | Where it is pinned | The second person confirms |
+|---|---|---|
+| **The two agreeing official sources** for the program's address and role on that network | The entry's `sources` (https links; a package at its exact version with the lockfile integrity) | Opened each link, found the same address and role, on the same network, in both |
+| **The pin, with its sources**: the reviewed call's exact argument shape and checks, tied to the program entry | The entry in `reviewed-programs.ts`, and a test against the partner's installed package at the pinned version (as `packages/sodax/test/verified-contracts.test.ts` does), so a bump that moves an address fails the build | The shape matches the ABI or source at that version and the captured payload |
+| **The date** the sources and the chain were read | The entry's date, and the note's file name | The date is the day of the reads, not of the merge |
+| **The code identity**: implementation and runtime code hash (EVM) or Wasm hash (Stellar), the admin or owner and its threshold, the block or ledger | The program's `code` record, the one `scripts/check-reviewed-programs.ts` compares | Read the same values again from a second provider |
+| **The review note, hashed** | `docs/program-reviews/<partner>/<date>-<entry>.md`, its sha256 in the entry, so the note cannot change without a test failing (the way `reviewed-near-calls.ts` pins its source files) | Read the note; every answer to the seven questions holds against the sources |
+| **The fixture tests** | The captured payload reads plainly; the same payload on every other network is not trusted (another mainnet listing the same address, a test network, a network listing the address under another role); each argument that matters, changed, reads red again | Ran them |
+| **The decision** | A decision file (`pnpm decision:new`) naming the entries, the two people, their roles and the date | Agrees with the file |
+
+## Step 4: the security review, per entry
+
+On the pull request, before merge: one security review per reviewed call (a program or token entry gets a shorter
+one: sources and network only). It tries to break the entry: a payload that passes the reader and moves value
+somewhere the window does not show; a look-alike on another network; an encoding Journear's decoder accepts and the
+chain reads differently. Findings are fixed, or the entry is dropped. The wording and screenshots go to the Tech Lead
+before merge.
+
+## The upgrade check
+
+An upgrade in place behind the same address is the one change a pinned list cannot see. `scripts/check-reviewed-programs.ts <env>`
+(piece E, being built), with a group of the same name in deploy-check, reads each recorded program's implementation,
+code hash and owner from two providers that must agree, or the Stellar contract's Wasm hash, and compares them with
+the `code` record. A difference fails the check and names the entry: re-review it or remove it.
+
+- Run by a person, read-only, before each deploy of an env that has entries; never in the window.
+- A watchdog probe of the same values comes later, once the watchdog's alert channel exists (D1078, decision 5).
+- What is known today (from the Sodax approvals plan, to be read again by the two people): Sodax's four programs the
+  pilot uses on Sonic and Base are upgradeable proxies owned by a 3-of-4 Safe with no timelock, so an upgrade can take
+  effect in one transaction with no notice (S4 asks Sodax who the signers are and whether upgrades are announced).
+
+## Removal
+
+One-line deletion in a code release, then a page deploy; the request then reads as an unknown program's call (red).
+There is no remote switch on purpose: a list a server could change is a list an attacker could change (D44). The
+per-env switch `approvalWindow.reviewedPrograms` in `envs/<env>.json` turns every reviewed reading off at once (D1078,
+decision 5); like piece 3's switch it is built into the auth pages, so turning it off is a page deploy too.
+
+Remove an entry when:
+
+- `scripts/check-reviewed-programs.ts` finds a code identity or owner that differs from the record;
+- either of its two sources drops or changes the address;
+- a Sodax SDK version bump changes the call's shape, or its re-review is not done before the bump merges;
+- the partner reports an incident or leaves.
+
+Two changes already fail closed with no one acting: a redeploy to a new address (the old entry matches nothing) and a
+changed call shape (the exact reader refuses it).
+
+## What "checked by Journear" claims
+
+That this is the program the name says, on this network, and that this call was read completely. Not that the
+protocol is safe, solvent or honest, and not that its operator will never change it (`security.md` says so for the
+verified list).

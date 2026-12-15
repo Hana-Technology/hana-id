@@ -4974,6 +4974,55 @@ providers; a linked member's export on both is e2e-tested, `apps/e2e/tests/linki
   nothing about whether an address has a wallet; case B's screen appears only after the user proved the address with
   its code.
 
+### The approval window trusts the vault for the user's own addresses (Sodax rows piece B; built, nothing reads it yet)
+
+The vault sends `ownAddresses: { evm, stellar }` on `hana:approve-request` beside a request its own reading takes as a
+Sodax swap or bridge to the user's own wallets (`docs/architecture.md` "The user's own addresses for the Sodax
+rows"). The Sodax rows (piece C) will use them to prove, from the window's own decoding, that a swap pays the user.
+Until then nothing on screen reads them, so this branch changes no word, row or button.
+
+- **What the window newly trusts**: that these two addresses are the user's. It already trusts the vault for
+  `address` (the "Your account" row of every window), over the same authenticated channel (`event.origin ===
+  vaultOrigin` and the exact vault window, "The popup accepts nothing from the partner page" above), so this is the
+  same kind of fact from the same source. It takes no statement about the request itself: no "the receiver is fine"
+  flag. A compromised vault origin is out of scope as before (it holds every key already).
+- **Only the vault can set them** (SR R10, T15): the window takes requests only from the authenticated vault, so a
+  message the partner page posts with addresses of its choosing is neither shown nor answered; the partner's port
+  takes exact keys, so a sign request carrying an `ownAddresses` in its params or beside them is dropped before any
+  window; and the vault fills the field from its session (`s.addresses`), never from the request. A page that builds
+  a swap paying an account of its choosing gets no field at all (the vault's reading with the session's addresses
+  calls it someone else's).
+- **The vault and the window can't disagree on the account** (T14): the validator refuses the whole message unless
+  the signing chain's address in the pair is exactly the request's `address`, which the approval digest binds; the
+  vault checks the same before sending. The other chain's address is not in the digest: it only ever decides what the
+  window shows, never what is signed, and putting it in the digest would change the digest of every Sodax request
+  and break approvals between older and newer bundles. Decided not to (D1079, decided while building, to confirm with the
+  Tech Lead; the plan's R10 question).
+- **Strict validator**: exactly `evm` and `stellar`; the EVM address only in its EIP-55 form (no lowercase or
+  uppercase spelling, no bad checksum); a G… account only (no contract, muxed account or seed); only on an `evm_tx`
+  or `stellar_tx` request; never on the consent screen. Anything else refuses the whole message.
+- **When it is sent**: only for a request the shared reader's full checks (`readSodaxDeposit` with the session's own
+  addresses as receivers, never the window's display-only mode or a per-chain helper) read as a swap or the bridge,
+  for every app. Every other request is the older message byte for byte. The decision never refuses or throws, so
+  signing is unchanged for every app (R11). The hub-call reading behind it is internal now (`hubCalls`): the exported
+  `readSodaxHubCalls` and the demo's `checkSodaxHubCalls`, which read hub calls with no contract or network check,
+  were removed (a low from piece A's review).
+- **Older and newer bundles** (fail closed): a new window with an older vault gets no field and shows the request as
+  today. An older window with a new vault refuses the message (its exact keys) and shows nothing, so nothing is
+  approved from it; the request ends when the user closes the window (4001) or at 5 min. Only a window loaded from
+  the older bundle while the vault is newer can hit this, during a deploy. No SDK version gate is needed (D393's is
+  for the partner's port; this message never reaches the partner's SDK).
+- **Not covered yet** (piece C's to settle): a swap paying someone else carries no field, so the window can't say
+  whose account it is (it reads as today: red, "Journear can't check what this does"); the reading uses the mainnet
+  demo's reviewed Sodax assets (Base and Stellar; ETH, USDC, EURC and XLM) until piece C's reviewed calls and hub-asset
+  table; a swap's deadline is checked on the vault's clock, and the window will check on its own.
+
+Tests: `packages/core/test/sodax-own-addresses.test.ts` (when it is sent, every shape the validator refuses, an older
+window's exact keys frozen, not in the digest), `packages/web/test/vault/sodax-own-addresses.test.ts` (a demo and a
+live app, the bridge, no field elsewhere, the partner's port can't add it), `packages/web/test/auth/approve-page.test.ts`
+(no visible change, a mismatched pair, the partner page, an older vault), `apps/e2e/tests/approval-own-addresses.spec.ts`
+(the real pages, both bundle mixes).
+
 ### The login popup trusts the vault's app facts
 
 `/login` (D77) gets the app's name, parent origin, scope and Google client from `hana:auth-params` and makes no API
@@ -6692,7 +6741,7 @@ sign on Base (8453) and Stellar's public network, at most $9.99 per transaction,
 | A partner (or any script on its page) turns it on | No partner method or control; ConsoleRpc has none; a member actor is refused by AdminRpc; partners don't see the flag | `rpc/admin.ts`, `rpc/console.ts` |
 | A page drains the wallet | Every demo request goes through the approval popup (never auto-approved, whatever policy) with the red banner and its value; at most $9.99 each. There is no daily cap (the user's choice): a user who approves N requests can lose N × $9.99, up to the balance, so the popup warns when the wallet holds more than $10 | `vault/vault.ts` `sign`, `auth/approve-page.ts` |
 | Something moves more than it shows | Fail closed: only listed shapes are valued (plain sends, USDC transfers and approvals, Sodax deposits with exactly the expected hub calls (a swap's two, or a USDC bridge's four, D476), Stellar payments, account creation, a USDC trustline, Sodax's Soroban deposit with exactly its auth); every movement and the maximum fee are counted, rounded up; decoders are the approval page's canonical ones, so the vault values what the chain executes. An unknown call, token, operation, typed data or auth entry is refused | `packages/core/src/mainnet-demo.ts`; a Sodax deposit's shape: `packages/core/src/sodax-deposit.ts` |
-| Earlier funds in the user's Sodax hub wallet are spent by a crafted deposit | A deposit's hub calls must be exactly `approve(intents, g ≤ amount)` on the deposited asset's hub asset and `createIntent` with that input and an amount ≤ g, or exactly the four calls of a USDC ⇄ USDC bridge (D476): `approve(sodaUSDC, amount)` and `deposit(srcHub, amount)` of exactly the deposited amount, `withdraw(dstHub, amount × 10^(18−srcDecimals))` and the hub asset manager's `transfer(dstHub, recipient, delivered, 0x)` with delivered the exact conversion, every `value` 0. So the bridge can spend only the deposit: it withdraws exactly the shares its deposit minted and delivers exactly what that withdrawal yields, as long as the vault charges no fee: `tokenInfo` read zero deposit and withdrawal fees for both hub assets on 2026-11-09 (D476), to read again before enabling. A non-zero fee would make it revert and strand the funds, or draw that fee from earlier sodaUSDC or destination hub-asset balance | `packages/core/src/sodax-deposit.ts` (`hubCalls`, `checkBridgeCalls`), through `mainnet-demo.ts` `checkSodaxHubCalls` |
+| Earlier funds in the user's Sodax hub wallet are spent by a crafted deposit | A deposit's hub calls must be exactly `approve(intents, g ≤ amount)` on the deposited asset's hub asset and `createIntent` with that input and an amount ≤ g, or exactly the four calls of a USDC ⇄ USDC bridge (D476): `approve(sodaUSDC, amount)` and `deposit(srcHub, amount)` of exactly the deposited amount, `withdraw(dstHub, amount × 10^(18−srcDecimals))` and the hub asset manager's `transfer(dstHub, recipient, delivered, 0x)` with delivered the exact conversion, every `value` 0. So the bridge can spend only the deposit: it withdraws exactly the shares its deposit minted and delivers exactly what that withdrawal yields, as long as the vault charges no fee: `tokenInfo` read zero deposit and withdrawal fees for both hub assets on 2026-11-09 (D476), to read again before enabling. A non-zero fee would make it revert and strand the funds, or draw that fee from earlier sodaUSDC or destination hub-asset balance | `packages/core/src/sodax-deposit.ts` (`hubCalls`, `checkBridgeCalls`; internal, reached only through `readSodaxDeposit` and the per-chain readers, which check the contract and network first) |
 | A page sends a bridge to someone else | The bridge's recipient must be canonical for the destination (20 bytes on Base; 44 bytes on Stellar with the `00000012` account prefix) and equal to the session's own address on that chain, compared in the encoded form the hub receives; the vault passes both session addresses (`{ wallets }`) and refuses before any popup. The popup holds only the signing chain's address, so it shows the recipient from the bytes instead (a popup-only `'shown'` mode that doesn't bind; without either a bridge is refused). EURC, ETH and XLM are refused: both hub assets must be the pinned USDC pair and differ. The deposit's spoke `to`, the hub wallet the funds reach first, must be exactly the signing address's own hub wallet, computed offline from the signing address (the vault and the popup both check it, so the popup names a recipient only once it's verified; D476, issue (r)). This binds a request of the bridge's shape only: a plain send, or a Sodax swap or plain deposit whose spoke `to` is another hub wallet, can still move up to the cap elsewhere, as before | `packages/core/src/sodax-deposit.ts` `checkBridgeCalls`, `ownRecipient`; `vault/signing.ts` |
 | A page sends a swap or a deposit to someone else | Every Sodax deposit the demo signs, on Base and Stellar (a swap's two hub calls, a bridge's four, an empty-data deposit), must have exactly the signing address's own hub wallet as its spoke `to`, computed offline. A swap's intent must be the user's own: `creator` the own hub wallet, `srcChain` and `srcAddress` the signing chain and address, `dstChain` a demo chain with `dstAddress` canonical for it and equal to the session's own address there, `solver` zero, `data` empty, `outputToken` a listed asset of the destination chain, `allowPartialFill` false, and `deadline` non-zero and at most an hour ahead, so an intent can't lock the funds with no expiry (the demo won't sign a cancel). The vault refuses before any popup (`mainnet_demo_wrong_destination`, or `mainnet_demo_unknown_call` for the solver, data, output asset, partial fill and deadline). The popup checks everything but the other chain's address, which it doesn't hold, and names the recipient only once its checks pass (D492). The minimum output isn't enforced, so a compromised page can make a swap worth almost nothing to the user, under the $9.99 cap; the popup shows it (`Minimum you receive: …`, from its own decoding, with the pinned decimals and symbol) so the user can see that before approving | `packages/core/src/sodax-deposit.ts` `checkSpokeHubWallet`, `checkSwapIntent`, through `mainnet-demo.ts`; D492 |
 | A bridge's funds get stuck | Accepted for the demo (D476), under the $9.99 cap: unlike a swap there is no solver refund path. A hub revert (for example no destination liquidity) leaves the funds in the user's hub wallet, where key export applies, since `sodax.recovery.withdrawHubAsset` (a `sendMessage` to the connection contract) stays refused; this assumes the hub wallet runs the four calls atomically, which is the SDK's comment, not verified. A missing Stellar trustline or an unfunded destination account fails after the hub transfer, so key export likely can't help and recovery depends on Sodax re-delivering (unconfirmed). Only the sample page blocks a missing trustline; the vault doesn't check the destination account. A Sodax redeploy of a pinned address fails closed (bridges are refused) | `MAINNET_DEMO.sodaxBridge` (the shared reader's `SODAX.bridge`); D476 |

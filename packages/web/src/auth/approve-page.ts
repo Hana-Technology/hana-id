@@ -34,9 +34,11 @@
 import {
   type ApprovalDigestInput,
   DecodeError,
+  type OwnAddresses,
   type WindowMessage,
   approvalDigest,
   consentDigest,
+  ownAddressesOf,
   parseWindowMessage,
   type FrameSite,
 } from '@hana-id/core';
@@ -458,13 +460,26 @@ export interface ApprovePageDeps {
 }
 
 type Current =
-  | { readonly kind: 'request'; readonly msg: WindowMessage<'hana:approve-request'>; readonly input: ApprovalDigestInput; readonly decodable: boolean }
+  | {
+      readonly kind: 'request';
+      readonly msg: WindowMessage<'hana:approve-request'>;
+      readonly input: ApprovalDigestInput;
+      readonly decodable: boolean;
+      /**
+       * Sodax rows piece B: the user's own addresses as the authenticated vault sent them (core ownAddressesOf: the
+       * signing chain's equal to `address`), only beside a request the vault read as a Sodax swap or bridge; null
+       * otherwise (an older vault sends none). No part of the digest. Nothing reads it yet: the rows (piece C) will.
+       */
+      readonly ownAddresses: OwnAddresses | null;
+    }
   | { readonly kind: 'consent'; readonly msg: WindowMessage<'hana:consent-request'>; readonly valid: boolean };
 
 export type ApprovePageState = 'connecting' | 'signin-wait' | 'request' | 'consent' | 'answering' | 'waiting' | 'closed' | 'error';
 
 export interface ApprovePage {
   readonly state: ApprovePageState;
+  /** The request on screen's `ownAddresses` as the window took them (Current), or null: what piece C's rows will read. */
+  readonly ownAddresses: OwnAddresses | null;
   readonly guard: ApproveGuard;
   stop(): void;
 }
@@ -1190,7 +1205,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
       screen = d.h('section', { class: 'panel approve' }, head, d.h('div', { class: 'request' }, ...unreadable('The request could not be shown.', msg.appName)), row.el);
       refusalForm(row, screen);
     }
-    current = { kind: 'request', msg, input, decodable: approvable };
+    current = { kind: 'request', msg, input, decodable: approvable, ownAddresses: ownAddressesOf(msg) };
     state = 'request';
     d.show(screen);
     guard.rendered();
@@ -1499,6 +1514,9 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   return {
     get state() {
       return state;
+    },
+    get ownAddresses() {
+      return current?.kind === 'request' ? current.ownAddresses : null;
     },
     guard,
     stop,

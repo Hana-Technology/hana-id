@@ -1766,7 +1766,8 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    `readSodaxStellarDeposit`, `readSodaxDeposit` for a whole request; the pinned Sodax programs in `SODAX`; the hub
    wallet derived offline). It never throws: a deposit is read completely (`deposit`, `swap`, `bridge`) or not
    (`unread`, with the reason and the words), and the demo turns `unread` into its refusal. The approval window
-   reads Sodax deposits only through `assessMainnetDemo` for now.
+   reads Sodax deposits only through `assessMainnetDemo` for now. The vault also reads every app's request with it
+   to decide whether to send the user's own addresses ("The user's own addresses for the Sodax rows").
 3. The approval popup decodes the bytes itself, shows the red banner with its own valuation and the cap, and reads the
    wallet's balance from Hana's pinned endpoints (`auth/demo-balance.ts`; `/approve`'s CSP lists them in dev builds).
    Never auto-approved.
@@ -3512,6 +3513,42 @@ places in a queue, with golden HTML written from the code before piece 7 (`packa
 Tests: `packages/web/test/auth/queue-line.test.ts`, `packages/web/test/gen-envs.test.ts`,
 `packages/env/src/approval-window.test.ts`, and `apps/e2e/tests/approvals-queue-line.spec.ts` (the e2e env
 `local-e2e-queue-line`, `apps/e2e/README.md`).
+
+### The user's own addresses for the Sodax rows (simpler approvals piece 6 with the Sodax rows, piece B; built, nothing reads it yet)
+
+The vault tells the approval window the user's own two addresses, so that the Sodax rows (piece C, not built) can
+prove from the window's own reading of the bytes that what a swap or bridge pays out goes to the user. Nothing on
+screen changes yet: no row, line or word reads the field until piece C.
+
+- **The field**: `ownAddresses: { evm, stellar }` on `hana:approve-request` (`packages/core/src/protocol.ts`
+  `OwnAddresses`), the session's own EVM address (EIP-55) and Stellar account (G…). Not on the consent screen, not in
+  the approval digest, never sent to the partner page or its SDK.
+- **When the vault sends it** (`packages/web/src/vault/vault.ts` `sign`, for every app; carried by
+  `vault/approvals.ts` `requestApproval` and the message it builds): only beside a request that
+  `packages/core/src/sodax-own-addresses.ts` `sodaxOwnAddresses` reads, with the shared Sodax reader's full checks
+  (`readSodaxDeposit` with the session's two addresses as receivers, the reviewed Sodax assets of `MAINNET_DEMO`, the
+  vault's server-corrected time), as a Sodax swap or the USDC bridge on Base or Stellar paying the user's own wallet,
+  signed by the session's own address on that chain. Every other request (a plain deposit with no hub calls, a fee, a
+  swap to someone else, a deadline over an hour away, anything that isn't Sodax) carries no field, so its message is
+  exactly the one older windows take. It never refuses or throws; signing is unchanged. Sponsored EVM actions never
+  carry it.
+- **What the window takes** (`isOwnAddresses`, in the message's validator): exactly the two keys, the EVM address in
+  its EIP-55 form only, a G… account (no contract, muxed account or seed), on an `evm_tx` or `stellar_tx` request, and
+  the signing chain's address equal to the request's `address`. Anything else and the whole message is refused (not
+  shown, not answered). The window keeps what it took with the request on screen (`approve-page.ts` `Current`, read
+  through `ownAddressesOf`, `ApprovePage.ownAddresses`), from the authenticated vault only, like every request.
+- **Bundles of two ages**: an older vault sends no field and the window reads the request as today. An older window
+  refuses a message with the field (its exact keys), so it shows nothing and approves nothing for that request; the
+  vault's request ends when the window closes (4001) or at 5 min.
+- The shared reader's hub-call reading is internal now (`sodax-deposit.ts` `hubCalls`; the exported
+  `readSodaxHubCalls` and the demo's `checkSodaxHubCalls`, which took hub calls with no contract or network check,
+  are gone): every caller goes through `readSodaxDeposit` or a per-chain reader that checks the contract and network
+  first.
+
+Tests: `packages/core/test/sodax-own-addresses.test.ts`, `packages/web/test/vault/sodax-own-addresses.test.ts`,
+`packages/web/test/auth/approve-page.test.ts` ("the user’s own addresses from the vault"),
+`apps/e2e/tests/approval-own-addresses.spec.ts`. `docs/security.md` "The approval window trusts the vault for the
+user's own addresses" has the trust and its limits.
 
 ### Instant sign-in: the API's part (D982 piece 3; migration 0040; live on sandbox-dev since 2026-12-09, behind its switch)
 

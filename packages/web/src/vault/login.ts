@@ -166,7 +166,7 @@ import { type GoogleMatch, type IssuerApi, MatchBusy, type MatchRequest } from '
 import { GOOGLE_CANCELLED_RELAY_ERROR, GOOGLE_EMAIL_FLOW, type GoogleEmailFlow } from '../auth/google.ts';
 import { type NearView, ckdResultOf } from './near.ts';
 import { readServedOtherApps, windowOtherApps } from './other-apps.ts';
-import { type IndependentViews, PathCheckError, type ViewRead, confirmPath } from '../path-check.ts';
+import { type IndependentViews, PathCheckError, type ViewRead, confirmPath, retryAfterPause } from '../path-check.ts';
 import { sharedViews } from './early-check.ts';
 import { type EarlyObserver, type EarlyOutcome, type EarlyWritePlan, type EarlyPage, type EarlySignin, earlyStop, startEarlySignin } from './early-signin.ts';
 import { earlyCloseOn, earlySwitches, lateMatchOn } from './early-wire.ts';
@@ -1869,7 +1869,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
   private passkeySettings: SettingsRead | null = null;
 
   private passkeySettingsRead(fresh = false): SettingsRead {
-    if (!this.passkeySettings || fresh) this.passkeySettings = startSettingsRead(this.ctx.near.independent(this.abortCtl.signal), this.ctx.config.scopeId, () => this.ctx.clock.now());
+    if (!this.passkeySettings || fresh) this.passkeySettings = startSettingsRead(passkeyViews(this.ctx, this.abortCtl.signal), this.ctx.config.scopeId, () => this.ctx.clock.now());
     return this.passkeySettings;
   }
 
@@ -2562,7 +2562,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         nonce,
         expiresAtMs: x.passkeyExpiresAtMs,
         nowMs: () => ctx.clock.now(),
-        views: ctx.near.independent(this.abortCtl.signal),
+        views: passkeyViews(ctx, this.abortCtl.signal),
         settings: (fresh: boolean) => this.passkeySettingsRead(fresh),
       };
       let answer = first;
@@ -4843,7 +4843,7 @@ class Afterword {
     const { ctx, follow } = this;
     const pk = this.passkey as PasskeyBannerSignIn;
     const scopeId = ctx.config.scopeId;
-    const views = ctx.near.independent(this.signal.signal);
+    const views = passkeyViews(ctx, this.signal.signal);
     // One settings read for every action tried (a failed one is read once more, as a sign-in's).
     let read: SettingsRead | null = null;
     const settings = (fresh: boolean): SettingsRead => {
@@ -5100,6 +5100,15 @@ interface PasskeyLinkInput {
 }
 
 /**
+ * The env's two providers for a passkey's check (its settings, its record, its identity), each read alone, a read
+ * that failed made once more on the same provider after a short pause (`retryAfterPause`, within the read's own time
+ * bound; never for an answer, whatever it says). Null without a second provider (every passkey is then refused).
+ */
+export function passkeyViews(ctx: Pick<LoginContext, 'near' | 'timers' | 'perfNow'>, signal: AbortSignal): IndependentViews | null {
+  return retryAfterPause(ctx.near.independent(signal), { timers: ctx.timers, now: () => ctx.perfNow(), signal });
+}
+
+/**
  * What the passkey's step came to. `refused` and `api_refused` carry the window's `stop` code (the 6-4 offer's, as
  * before); `why` says which check refused, for `hana.linkAccount()`'s own rejection. `unknown`: `/v1/link` gave no
  * refusal and the chain doesn't show the link on both providers (it may still land: never "it failed").
@@ -5141,7 +5150,7 @@ async function passkeyLinkStep(ctx: LoginContext, follow: FollowChannel, i: Pass
   const nonce = base64UrlDecode(accountNonce);
   let outcome: PasskeyOutcome;
   try {
-    const views = ctx.near.independent(i.signal);
+    const views = passkeyViews(ctx, i.signal);
     outcome = await checkPasskeyAnswer(reply.passkey, {
       env: ctx.env,
       scopeId,

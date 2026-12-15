@@ -29,7 +29,7 @@ import {
   parseSelfIssuedView,
   utf8,
 } from '@hana-id/core';
-import { type NearEndpoints, independentEndpoints, isPendingTxError, nearCall, nearCallAt } from '../near-call.ts';
+import { NEAR_RPC_TIMEOUT_MS, type NearEndpoints, independentEndpoints, independentViewValue, isPendingTxError, nearCall, nearCallAt } from '../near-call.ts';
 import type { IndependentViews, ViewRead } from '../path-check.ts';
 
 type Fetch = typeof fetch;
@@ -91,9 +91,10 @@ export class NearView {
     if (!ends) return null;
     const at =
       (url: string): ViewRead =>
-      async (method, args) => {
-        const body = await nearCallAt(url, this.fetchFn, 'query', this.viewParams(method, args), { id: 'hana-vault', usable: viewAnswered, ...(this.timeoutMs ? { timeoutMs: this.timeoutMs } : {}), ...(signal ? { signal } : {}) });
-        return JSON.parse(fromUtf8(Uint8Array.from((body.result as { result: number[] }).result))) as unknown;
+      async (method, args, o) => {
+        const limit = Math.min(this.timeoutMs || NEAR_RPC_TIMEOUT_MS, o?.timeoutMs ?? Number.POSITIVE_INFINITY);
+        const body = await nearCallAt(url, this.fetchFn, 'query', this.viewParams(method, args), { id: 'hana-vault', timeoutMs: limit, ...(signal ? { signal } : {}) });
+        return independentViewValue(body, method);
       };
     return { primary: at(ends[0]), second: at(ends[1]) };
   }

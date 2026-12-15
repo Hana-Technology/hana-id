@@ -1,0 +1,4 @@
+# Verified on 2026-12-15: `fix/passkey-check-retry`
+
+- `docs/architecture.md`: "A failed read is made once more" in the passkey sign-in checked against `path-check.ts` `retryAfterPause`, `near-call.ts` `NearMalformedAnswer` and `independentViewValue`, `login.ts` `passkeyViews` (the settings read, `passkeyLogin`'s input, `passkeyLinkStep`, `Afterword.passkeyChange`), `home-passkey.ts` `homePasskeyProof` and `export-page.ts`'s passkey step; one read per view per provider in one check (not merged, not deployed)
+- `docs/security.md`: the new passkey sign-in row (a failed read once more on the same provider, within the 8 s bound; never an answer, a malformed answer or an ended sign-in; both providers still required) checked against `retryAfterPause` and `view-retry.test.ts`, `passkey-signin.test.ts`, `passkey-link-account.test.ts`, `home-passkey.test.ts` (not merged, not deployed)

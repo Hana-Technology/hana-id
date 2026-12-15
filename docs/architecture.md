@@ -2820,6 +2820,19 @@ the next section (piece 6-2). The vault never calls WebAuthn.
   if that read failed): `get_passkey_config`'s pairs, plus each waiting addition 60 s after its time (the API's
   margin), and `scope_for_client("passkey", "passkey:<scope_id>")` naming this scope. Both providers must answer and
   agree; an env with one provider refuses every passkey.
+- **A failed read is made once more** (`retryAfterPause`, `path-check.ts`; 2026-12-15, after a sandbox-dev sign-in
+  said "Journear couldn't check your passkey" when one provider's per-IP limit answered a burst of reads with HTTP
+  429): every view of the check (the settings, each record, the identity, the RSA list, and the account reads of a
+  waiting removal's offer) that FAILS (a network error, an HTTP error such as 429 or 5xx, an error answer) is asked
+  again on the same provider, never the other, after 300 ms plus up to 400 ms at random. All inside the read's own
+  8 s (`NEAR_RPC_TIMEOUT_MS`): the retry is made only when the pause and 1 s still fit, and gets only the time left,
+  so a read that timed out is not made again and the check never waits longer than before. An answer is never asked
+  again, whatever it says (a disagreement is still `providers_disagree`), nor a malformed one (`NearMalformedAnswer`:
+  a body that isn't JSON or an object, a result that isn't JSON; or a shape the parser refuses). The same reads serve
+  the passkey's other checks: a backup's `link_account` proof (`passkeyLinkStep`), a banner's Cancel or Remove
+  (`Afterword.passkeyChange`), Passport Home's passkey sign-in (`homePasskeyProof`) and the export window's passkey
+  step. Each sign-in's check reads each view once per provider (no view is read twice in one check; a try again
+  reads afresh, since a record may have landed meanwhile).
 - **Finding the key** (passkey-spec.md "How the contract gets the public key"): ES256, the two (rarely four) keys the
   signature verifies under, and for each its record (`get_passkey`) and identity (`get_identity`) read side by side
   on both providers; RS256, `get_rsa_passkeys(cred, 0, 20)` (`RSA_PASSKEYS_READ_MAX`) and each listed record, one at

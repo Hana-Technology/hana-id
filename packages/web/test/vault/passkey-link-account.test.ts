@@ -207,6 +207,24 @@ describe('hana.linkAccount() on a passkey wallet: the wallet’s passkey proves 
     expect(JSON.stringify(x.t.portMessages)).not.toContain(subOf(x.d));
   });
 
+  it('the passkey’s check: a provider’s failed read (a 429) is made once more after a pause, and the backup is added', async () => {
+    const x = await upToProve();
+    const seen = new Set<string>();
+    x.b.backend.rpcStatus = (body, at) => {
+      const m = body.params.method_name as string | undefined;
+      if (at !== ENV.rpc || (m !== 'get_passkey_config' && m !== 'get_passkey')) return undefined;
+      const key = `${m}|${String(body.params.args_base64)}`;
+      if (seen.has(key)) return undefined;
+      seen.add(key);
+      return 429;
+    };
+    await reply(x.t, x.run, 2, { passkey: await linkAnswer(x.d, x.p) });
+    const r = await x.pending;
+    expect(r.error).toBeUndefined();
+    expect(x.b.backend.passkeyLinks.map((l) => l.outcome)).toEqual(['linked']);
+    expect(x.b.backend.rpcCalls.filter((c) => c.status === 429).length).toBeGreaterThan(0);
+  });
+
   it('email: the new address over its commitment, then the passkey', async () => {
     const x = await upToProve({ email: true, method: 'email' });
     expect(x.task).toMatchObject({ provider: 'email', backup: true, prove: { method: 'email', purpose: 'link_new', commitment: { scopeId: SCOPE, rootIk: rootKey(x.d), epoch: 0 } } });

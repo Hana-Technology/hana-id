@@ -25,7 +25,9 @@
 //     anything is sent, so a waiting removal is shown before the wallet opens and a done one sends nothing.
 //
 // Every doubt is a refusal: a provider that fails or disagrees, a second provider missing, a record that isn't its
-// key's, a proof the verifier refuses. The window is told which kind (`passkey_check`) and may try again.
+// key's, a proof the verifier refuses. The window is told which kind (`passkey_check`) and may try again. The callers
+// hand in views whose failed reads are made once more on the same provider (../path-check.ts `retryAfterPause`, within
+// the read's own time bound); an answer, a malformed one or a disagreement never is, so `both` judges as before.
 //
 // SECURITY: an answer and a proof are credentials while fresh: nothing here logs them, and no error or result carries
 // one, a credential id, a key, a `sub` or a path; a refusal carries a code only. The decoded parts are zeroed after the

@@ -1,6 +1,6 @@
 // Size-capped body reads (H1, M1): a huge or endless body fails as a fetch failure, whatever its headers say.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { BodyTooLarge, readCapped, readJsonCapped } from '../src/http.ts';
+import { BodyTooLarge, fetchFailure, HttpStatusError, MAX_FETCH_ERROR_CHARS, readCapped, readJsonCapped } from '../src/http.ts';
 import { fetchEmailJwks, fetchGoogleJwks, fetchIdentityDocument } from '../src/index.ts';
 import { Rpc, RpcError } from '../src/near.ts';
 
@@ -59,5 +59,49 @@ describe('every third-party read is capped', () => {
     expect(err).toBeInstanceOf(RpcError);
     expect((err as RpcError).transient).toBe(true);
     expect(urls).toEqual(['https://a.invalid', 'https://b.invalid']);
+  });
+});
+
+describe('why a fetch of Hana\'s documents failed (D1067)', () => {
+  it("a non-OK status throws an HttpStatusError with Cloudflare's error code from its error page, never the body", async () => {
+    const bodies: Record<string, () => Response> = {
+      '/cf1042': () => new Response('error code: 1042', { status: 404 }),
+      '/cf1042-nl': () => new Response('error code: 1042\n', { status: 404 }),
+      '/down': () => new Response('down', { status: 503 }),
+      '/secret': () => new Response('error code: 1042 token=abc', { status: 404 }),
+      '/long': () => new Response(`error code: 1042${' '.repeat(100)}`, { status: 404 }),
+      '/endless': () => new Response(endless(), { status: 500 }),
+      '/digits': () => new Response('error code: 1234567', { status: 404 }),
+    };
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL) => bodies[new URL(String(input)).pathname]!());
+    const failed = async (path: string, read: (url: string) => Promise<unknown>) => fetchFailure(await read(`https://api.test${path}`).catch((e: unknown) => e));
+    for (const read of [fetchIdentityDocument, fetchEmailJwks]) {
+      expect(await failed('/cf1042', read)).toEqual({ code: 'http_404:cf_1042' });
+      expect(await failed('/cf1042-nl', read)).toEqual({ code: 'http_404:cf_1042' });
+      expect(await failed('/down', read)).toEqual({ code: 'http_503' });
+      // Anything beyond the bare code, a body over 64 bytes or an endless one: the status alone.
+      expect(await failed('/secret', read)).toEqual({ code: 'http_404' });
+      expect(await failed('/long', read)).toEqual({ code: 'http_404' });
+      expect(await failed('/endless', read)).toEqual({ code: 'http_500' });
+      expect(await failed('/digits', read)).toEqual({ code: 'http_404' });
+    }
+    const err = await fetchIdentityDocument('https://api.test/secret').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(HttpStatusError);
+    expect((err as Error).message).toBe('identity document HTTP 404');
+  });
+
+  it('a timeout, a cap, bad JSON, a TypeError and anything else: a fixed code, the message only for the last two', async () => {
+    expect(fetchFailure(new DOMException('The operation was aborted due to timeout', 'TimeoutError'))).toEqual({ code: 'timeout' });
+    expect(fetchFailure(new DOMException('aborted', 'AbortError'))).toEqual({ code: 'timeout' });
+    expect(fetchFailure(new BodyTooLarge(10))).toEqual({ code: 'too_large' });
+    expect(fetchFailure(new SyntaxError('Unexpected token'))).toEqual({ code: 'not_json' });
+    expect(fetchFailure(new TypeError('Network connection lost.'))).toEqual({ code: 'type_error', message: 'TypeError: Network connection lost.' });
+    expect(fetchFailure(new Error('internal error'))).toEqual({ code: 'error', message: 'Error: internal error' });
+    expect(fetchFailure('a string')).toEqual({ code: 'error', message: 'a string' });
+    // Printable and capped: control and non-ASCII characters escaped, cut at MAX_FETCH_ERROR_CHARS.
+    expect(fetchFailure(new Error('line\nbreak \u00e9'))).toEqual({ code: 'error', message: 'Error: line\\nbreak \\u00e9' });
+    const long = fetchFailure(new TypeError('x'.repeat(500)));
+    expect(long.message).toHaveLength(MAX_FETCH_ERROR_CHARS);
+    expect(long.message?.endsWith('...')).toBe(true);
   });
 });

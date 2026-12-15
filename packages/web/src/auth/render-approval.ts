@@ -1703,7 +1703,7 @@ export interface ApprovalRenderContext extends NearRenderContext {
    * `ownAddresses`, null when none) and the window's list (reviewed-list.ts: core's own). Absent: the view is exactly
    * as before.
    */
-  readonly reviewedPrograms?: { readonly own: OwnAddresses | null; readonly list: readonly ReviewedProgramCall[] };
+  readonly reviewedPrograms?: { readonly own: OwnAddresses | null; readonly list: readonly ReviewedProgramCall[]; readonly notes: Readonly<Record<string, string>> };
 }
 
 /** D1049: the id of the red box's bold first sentence (else its lead), only with `markRed`. */
@@ -1868,7 +1868,7 @@ export function renderApproval(d: Dom, decoded: DecodedApproval, appName: string
     ...(ctx.parentOrigin ? { parentOrigin: ctx.parentOrigin } : {}),
     ...(ctx.reviewedNear ? { reviewedNear: ctx.reviewedNear } : {}),
     ...(ctx.nowMs !== undefined ? { nowMs: ctx.nowMs } : {}),
-    ...(ctx.reviewedPrograms ? { reviewedPrograms: { own: ctx.reviewedPrograms.own, list: ctx.reviewedPrograms.list } } : {}),
+    ...(ctx.reviewedPrograms ? { reviewedPrograms: { own: ctx.reviewedPrograms.own, list: ctx.reviewedPrograms.list, notes: ctx.reviewedPrograms.notes } } : {}),
   });
   const k = kindParts(d, decoded, appName, ctx, summary, ctx.nowMs);
   // D896: the app's labels. A match adds the partner's box after every warning box; a request that doesn't meet its

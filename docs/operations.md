@@ -3435,8 +3435,9 @@ today:
 - **The switch**: the manifest's `approvalWindow.reviewedPrograms`, independent of the other three. No manifest has it.
   Who turns it on: the Tech Lead.
 - **The review**: an entry counts only once its `review` names both reviewers (the Tech Lead and Mark Jones), a date,
-  its note under `docs/program-reviews/<partner>/` with that note's sha-256, and its decision
-  (`docs/program-review.md`, the procedure). All four are `review: null` today. The two swap entries also wait on
+  the entry itself (id, program, `code` records), its note at `docs/program-reviews/<partner>/<date>-<entry>.md` with
+  that note's sha-256, and its decision (`docs/program-review.md`, the procedure), and the note is in the build's
+  notes table `PROGRAM_REVIEW_NOTES` with the same hash. All four are `review: null` today. The two swap entries also wait on
   Sodax's answer S1 (`waitsOn: ['S1']`, the refund line) and count only once that is cleared. With the switch on and
   nothing signed the window is byte for byte as before.
 
@@ -3444,9 +3445,11 @@ today:
 
 1. Follow `docs/program-review.md` for the entry: both reviewers read the program at the pinned source, write the note,
    and record a decision.
-2. In `reviewed-programs.ts`, set the entry's `review` (both names, the date, the note's path and sha-256, the decision)
-   and, for a swap, empty `waitsOn` only once S1 is answered. `pnpm --filter @hana-id/core test` pins every field
-   (`test/reviewed-programs.test.ts`: the note must exist and match its sha-256).
+2. In `reviewed-programs.ts`, add the note to `PROGRAM_REVIEW_NOTES` (its path and sha-256) and set the entry's
+   `review` (both names, the date, the note's path and sha-256, the decision, and the entry's `entry`, `program` and
+   `code`). For a swap, empty `waitsOn` only once S1 is answered. `pnpm --filter @hana-id/core test` pins every field
+   (`test/reviewed-programs.test.ts`: the table must be exactly the notes on disk, each note must match its sha-256,
+   the decision file must exist, and both reviewers must be named in the procedure).
 3. Merge as usual, then deploy the env's page Workers (only the auth pages change).
 
 ### Removing an entry (a program upgrade, a bug, a doubt)
@@ -3463,7 +3466,7 @@ that call as before (red "can't check"). Nothing else needs changing; no vault, 
 3. Check from the Sodax sample (with a signed entry): a 10 USDC swap from Base to Stellar shows "Swap on Sodax", "−10
    USDC" to Sodax Asset Manager, and "+ at least … XLM · On Stellar · To: Your account" with no red line; the demo
    banner keeps its warning but not its "Swaps on Sodax…" and "Minimum you receive…" lines. The e2e suite shows the same
-   with a test-signed copy (`apps/e2e/tests/approval-reviewed-programs.spec.ts`, REVIEWED_PROGRAMS_ENV).
+   with a test-only fixture (`apps/e2e/tests/approval-reviewed-programs.spec.ts`, REVIEWED_PROGRAMS_ENV).
 
 To switch it off: remove the key (or set it to `false`) and deploy again.
 

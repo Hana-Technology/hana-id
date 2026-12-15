@@ -9,6 +9,7 @@ import { SODAX } from '../src/sodax-deposit.ts';
 import { USER, feeBumpBytes, i128, invocation, sorobanData, sourceAuth, txBytes } from './stellar-fixtures.ts';
 // A module import, not a file read: the window's tests (happy-dom) load this too.
 import CAPTURED from './fixtures/sodax-sdk-requests.json' with { type: 'json' };
+import SAMPLE_CAPTURED from './fixtures/sodax-sample-requests.json' with { type: 'json' };
 
 export interface EvmTx {
   readonly to: Hex;
@@ -35,6 +36,19 @@ export const SDK_FIXTURES = CAPTURED as unknown as {
   deadline: string;
   swaps: Captured[];
   bridges: Captured[];
+};
+
+/**
+ * The sample partner's own unsigned requests (fixtures/sodax-sample-requests.json, capture-sample-requests.mjs): its
+ * buildSwap and buildBridge for ten of each input, its 1% slippage and 10-minute deadline, offline.
+ */
+export const SAMPLE_FIXTURES = SAMPLE_CAPTURED as unknown as {
+  source: string;
+  user: string;
+  evmUser: string;
+  deadline: string;
+  swaps: (Captured & { readonly minOutput: string })[];
+  bridges: (Captured & { readonly delivered: string })[];
 };
 
 /** The fixtures' clock: the deadline the SDK was given is NOW + 10 minutes (the sample's DEADLINE_SECONDS). */
@@ -120,4 +134,37 @@ export function baseDepositTo(c: Captured, hubWallet: Hex): EvmTx {
   const tx = c.tx as EvmTx;
   const [token, , amount, data] = decodeFunctionData({ abi: SPOKE, data: tx.data }).args;
   return { ...tx, data: encodeFunctionData({ abi: SPOKE, functionName: 'transfer', args: [token, hubWallet, amount, data] }) };
+}
+
+/** One hub call: its target, its value and its calldata. */
+export type HubCall = readonly [Hex, bigint, Hex];
+const ERC20_APPROVE = parseAbi(['function approve(address spender, uint256 amount)']);
+const VAULT = parseAbi(['function deposit(address token, uint256 amount)', 'function withdraw(address token, uint256 amount)']);
+export { ERC20_APPROVE as HUB_APPROVE_ABI, SPOKE as HUB_TRANSFER_ABI, VAULT as HUB_VAULT_ABI };
+const callsOf = (data: Hex): HubCall[] => (decodeAbiParameters(CALLS, data) as unknown as [HubCall[]])[0].map((c) => [c[0], c[1], c[2]] as const);
+const encodeCalls = (calls: readonly HubCall[]): Hex => encodeAbiParameters(CALLS, [calls.map((c) => [c[0], c[1], c[2]] as [Hex, bigint, Hex])]);
+
+/** The outer deposit of a Base capture: its spoke token, `to` (the hub wallet), amount and hub data. */
+export interface BaseOuter {
+  readonly token: Hex;
+  readonly to: Hex;
+  readonly amount: bigint;
+  readonly data: Hex;
+}
+/** A Base capture with its outer deposit changed by `change` (the hub calls as they are). */
+export function baseOuterWith(c: Captured, change: (o: BaseOuter) => BaseOuter): EvmTx {
+  const tx = c.tx as EvmTx;
+  const [token, to, amount, data] = decodeFunctionData({ abi: SPOKE, data: tx.data }).args;
+  const o = change({ token, to, amount, data });
+  return { ...tx, data: encodeFunctionData({ abi: SPOKE, functionName: 'transfer', args: [o.token, o.to, o.amount, o.data] }) };
+}
+/** A Base capture with its hub calls changed by `change` (the outer deposit as it is). */
+export const baseCallsWith = (c: Captured, change: (calls: HubCall[]) => HubCall[]): EvmTx => baseOuterWith(c, (o) => ({ ...o, data: encodeCalls(change(callsOf(o.data))) }));
+
+/** A Stellar capture's five deposit arguments with its hub calls (the fifth, bytes) changed by `change`. */
+export function stellarCallsWith(c: Captured, change: (calls: HubCall[]) => HubCall[]): xdr.ScVal[] {
+  const args = scArgs(c.tx as StellarCall);
+  const data = `0x${Buffer.from(args[4]!.bytes()).toString('hex')}` as Hex;
+  const changed = encodeCalls(change(callsOf(data)));
+  return [...args.slice(0, 4), xdr.ScVal.scvBytes(Buffer.from(changed.slice(2), 'hex'))];
 }

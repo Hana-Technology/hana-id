@@ -1053,15 +1053,18 @@ The switch (`approvalWindow.reviewedPrograms`) is off in every env, and every re
 unsigned, so no build shows a card. Another env, `local-e2e-reviewed-programs` (`REVIEWED_PROGRAMS_ENV` in
 `src/stack.ts`), is the reject-first env with `reviewedPrograms` on; its auth pages are built from a copy of
 `@hana-id/web` (`web-reviewed-programs/`, like the second-request copy) in which only `src/auth/reviewed-list.ts`
-differs: its line `WINDOW_LIST_LINE` becomes `WINDOW_LIST_SIGNED` (core's entries with a test-only review and no open
-question; `withSignedReviewedCalls` fails the build unless the line is there exactly once). Served on a port of their
+differs: its two lines `WINDOW_LIST_LINES` become `WINDOW_LIST_SIGNED`, a re-export of the test-only fixture
+`src/reviewed-calls-fixture.ts` (core's entries, each with a test-only record of itself, no open question, and a notes
+table holding the record's fixed test hash; `withSignedReviewedCalls` fails the build unless the lines are there
+exactly once). Served on a port of their
 own (`PORTS.reviewedProgramsAuth`, base + 45, also in `scripts/verify.mjs`'s port list) as if at the e2e auth origin; a
 spec calls `routeReviewedPrograms(context)`.
 
 `tests/approval-reviewed-programs.spec.ts` (Chromium) posts the Sodax SDK's own requests to the window as the vault
-would, with the user's own addresses: the four cards (titles, "On Stellar"/"On Base", "Your account", no red), W8 for a
-receiver and for a hub wallet that aren't the user's, W7 for a chain Journear can't read, and a partner fee and another
-network red as today. With `HANA_SHOTS_DIR` set it saves each window at 420 and 320 px, details folded and open.
+would: with the user's own addresses, the four cards and the sample partner's own swap and bridge (titles, "On
+Stellar"/"On Base", "Your account", no red), and a partner fee and another network red as today; without them (as the
+vault sends those), a receiver that isn't the user's (today's red), a hub wallet that isn't (W8) and a chain Journear
+can't read (W7). With `HANA_SHOTS_DIR` set it saves each window at 420 and 320 px, details folded and open.
 
 ## The line for queued requests switched on: `local-e2e-queue-line` (D1056)
 

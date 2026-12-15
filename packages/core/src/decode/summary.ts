@@ -250,7 +250,7 @@ export interface SummaryContext {
    * `ownAddresses`, null when it sent none). Needs `nowMs`. Absent: exactly as before. An entry that isn't signed by
    * both reviewers, or that waits on an open question, is absent (reviewed-programs.ts).
    */
-  readonly reviewedPrograms?: { readonly own: OwnAddresses | null; readonly list?: readonly ReviewedProgramCall[] };
+  readonly reviewedPrograms?: { readonly own: OwnAddresses | null; readonly list?: readonly ReviewedProgramCall[]; readonly notes?: Readonly<Record<string, string>> };
 }
 
 const APP = { kind: 'app' } as const;
@@ -2145,7 +2145,7 @@ export const UNEXPLAINED_SUMMARY: ApprovalSummary = Object.freeze({
 export function summarizeApproval(decoded: DecodedApproval, ctx: SummaryContext): ApprovalSummary {
   try {
     const generic = summarize(decoded, ctx);
-    const reviewed = ctx.reviewedPrograms && ctx.nowMs !== undefined ? sodaxReviewedReading(decoded, ctx.address, { own: ctx.reviewedPrograms.own, nowMs: ctx.nowMs, ...(ctx.reviewedPrograms.list ? { list: ctx.reviewedPrograms.list } : {}) }) : null;
+    const reviewed = ctx.reviewedPrograms && ctx.nowMs !== undefined ? sodaxReviewedReading(decoded, ctx.address, { own: ctx.reviewedPrograms.own, nowMs: ctx.nowMs, ...(ctx.reviewedPrograms.list ? { list: ctx.reviewedPrograms.list } : {}), ...(ctx.reviewedPrograms.notes ? { notes: ctx.reviewedPrograms.notes } : {}) }) : null;
     if (reviewed) return reviewedSummary(reviewed, generic, decoded);
     return withMovements(generic, decoded, ctx);
   } catch {

@@ -1,10 +1,11 @@
 // Journear's reviewed program calls in the real approval window (D1078, simpler approvals piece 6, piece C), with the
 // switch on and the window's list test-signed (src/stack.ts REVIEWED_PROGRAMS_ENV: reject-first on too; every real
 // entry is unsigned, so no deployed window shows a card yet). The Sodax SDK's own requests
-// (packages/core/test/fixtures/sodax-sdk-requests.json) are posted to the window as the vault posts them, with the
-// user's own addresses beside them (piece B's ownAddresses): the four cards, a swap whose money goes to someone else
-// (W8), one to a chain Journear has no reading for (W7), a swap with a partner fee (red as today) and the same swap on
-// another network (red as today). With HANA_SHOTS_DIR set it also saves each window, at the popup's size (420 × 680)
+// (packages/core/test/fixtures/sodax-sdk-requests.json) are posted to the window as the vault posts them: with the
+// user's own addresses beside them (piece B's ownAddresses) for the four cards, a partner fee and another network
+// (both red as today), and without them where the vault sends none: a swap paying another account (today's red: the
+// vault withholds ownAddresses, so no W8 there), one into another hub wallet (W8, from the bytes alone) and one to a
+// chain Journear has no reading for (W7, from the bytes alone). With HANA_SHOTS_DIR set it also saves each window, at the popup's size (420 × 680)
 // and at 320 px, details folded and open:
 //
 //   HANA_SHOTS_DIR=<dir> corepack pnpm exec playwright test --project=chromium tests/approval-reviewed-programs.spec.ts
@@ -15,8 +16,7 @@ import type { ApprovalSubject } from '@hana-id/core';
 import { routeReviewedPrograms } from '../src/browser-routes.ts';
 import { EVM_CHAIN_ID, PARTNER_ORIGIN, VAULT_ORIGIN } from '../src/stack.ts';
 import { clickLauncher, expect, fontsLoaded, login, newApp, openPartner, runAction, test } from './fixtures.ts';
-import { EVM_USER, WALLETS, baseDepositTo, baseSwapWith, bridgeFixture, evmSubject, subjectOf, swapFixture } from '../../../packages/core/test/sodax-subjects.ts';
-import { OTHER, USER } from '../../../packages/core/test/stellar-fixtures.ts';
+import { EVM_USER, SAMPLE_FIXTURES, WALLETS, baseDepositTo, baseSwapWith, bridgeFixture, evmSubject, subjectOf, swapFixture } from '../../../packages/core/test/sodax-subjects.ts';
 
 const SHOTS = process.env.HANA_SHOTS_DIR;
 const SIZES = { popup: { width: 420, height: 680 }, narrow: { width: 320, height: 680 } } as const;
@@ -71,6 +71,9 @@ test('reviewed program calls: the Sodax cards and their red lines in the real wi
     ['swap-stellar-xlm-to-base-usdc', subjectOf(swapFixture('Stellar XLM → Base USDC')), 'Swap on Sodax', 'On Base'],
     ['bridge-base-usdc-to-stellar', subjectOf(bridgeFixture('Base USDC → Stellar USDC')), 'Move USDC to Stellar', 'On Stellar'],
     ['bridge-stellar-usdc-to-base', subjectOf(bridgeFixture('Stellar USDC → Base USDC')), 'Move USDC to Base', 'On Base'],
+    // The sample partner's own request (its buildSwap): 10 USDC for at least 9.8703 XLM.
+    ['sample-swap-base-usdc-to-stellar-xlm', subjectOf(SAMPLE_FIXTURES.swaps.find((x) => x.name === 'Base USDC → Stellar XLM')!), 'Swap on Sodax', 'On Stellar'],
+    ['sample-bridge-base-usdc-to-stellar', subjectOf(SAMPLE_FIXTURES.bridges[0]!), 'Move USDC to Stellar', 'On Stellar'],
   ];
   for (const [name, s, t, on] of cards) {
     await inject(popup, s, { ...WALLETS });
@@ -83,22 +86,23 @@ test('reviewed program calls: the Sodax cards and their red lines in the real wi
     await save(popup, `card-${name}`);
   }
 
-  // W8: the swap pays out to a Stellar account that isn't the user's.
-  await inject(popup, subjectOf(swapFixture('Base USDC → Stellar XLM')), { evm: EVM_USER, stellar: OTHER });
-  await expect(popup.locator('.risk-title').first()).toHaveText('This pays someone else, not you.');
-  await expect(popup.locator('div.request')).toContainText(USER);
+  // A swap paying a Stellar account that isn't the user's: the vault sends no ownAddresses (it reads the receiver
+  // against the session's own), so the window shows today's red, not W8.
+  await inject(popup, subjectOf(swapFixture('Base USDC → Stellar XLM')), null);
+  await expect(popup.locator('.risk-title').first()).toContainText('Journear can’t check what this does');
+  await expect(popup.getByText('This pays someone else, not you.')).toHaveCount(0);
   await expect(popup.locator('section.moves')).toHaveCount(0);
   await expect(anyway).toBeVisible();
-  await save(popup, 'red-w8-receiver-not-yours');
+  await save(popup, 'red-today-receiver-not-yours');
 
-  // W8: the deposit goes to a hub wallet that isn't the user's (decided from the bytes alone).
-  await inject(popup, evmSubject(baseDepositTo(swapFixture('Base USDC → Stellar XLM'), '0xe72338645575223efA8c6063246e07D952F2514C')), { ...WALLETS });
+  // W8: the deposit goes to a hub wallet that isn't the user's (from the bytes alone; the vault sends nothing).
+  await inject(popup, evmSubject(baseDepositTo(swapFixture('Base USDC → Stellar XLM'), '0xe72338645575223efA8c6063246e07D952F2514C')), null);
   await expect(popup.locator('.risk-title').first()).toHaveText('This pays someone else, not you.');
   await expect(anyway).toBeVisible();
   await save(popup, 'red-w8-hub-wallet-not-yours');
 
   // W7: what it pays out arrives on a chain Journear has no reading for.
-  await inject(popup, evmSubject(baseSwapWith(swapFixture('Base USDC → Stellar XLM'), (i) => ({ ...i, dstChain: 23n, dstAddress: EVM_USER.toLowerCase() as `0x${string}` }))), { ...WALLETS });
+  await inject(popup, evmSubject(baseSwapWith(swapFixture('Base USDC → Stellar XLM'), (i) => ({ ...i, dstChain: 23n, dstAddress: EVM_USER.toLowerCase() as `0x${string}` }))), null);
   await expect(popup.locator('.risk-title').first()).toHaveText('Journear can’t check who gets paid.');
   await expect(anyway).toBeVisible();
   await save(popup, 'red-w7-chain-not-checked');

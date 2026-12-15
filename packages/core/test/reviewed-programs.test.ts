@@ -1,29 +1,46 @@
 // Journear's reviewed program calls (src/reviewed-programs.ts; simpler approvals piece 6, piece C; D1078) and the
 // summary's reading of them (src/decode/summary.ts, behind the window's switch `reviewedPrograms`):
 // - the four entries as pinned, all unsigned and the swaps waiting on S1, so every one is absent: nothing changes;
-// - the review gate (two different people of the two, a note and its hash, a decision; no open question);
+// - the review gate (two different people of the two, the entry's own identity, its note in the checked-in table with
+//   a non-zero hash, a decision; no open question);
 // - with the entries signed (a test list only), the SDK's own requests for all 18 pairs and both bridges read as the
 //   card, and every other shape (a fee, a wrong network, someone else's money) reads red;
 // - P6's wrong-network test: the four payloads on test networks, OP, BNB, Polygon, Arbitrum, Ethereum and an unnamed
 //   chain, all red in today's words;
 // - one-byte mutation of a Base and a Stellar swap: every change reads as the same card, red, or today's reading.
+// - the review records against the real files (the notes table is exactly docs/program-reviews/; each signed entry's
+//   note, decision and reviewers);
+// - what the vault sends decides what can show: no ownAddresses for someone else's receiver (so today's red there),
+//   W8 for another hub wallet and W7 from the bytes alone, and the hour that counts is the vault's;
+// - the sample partner's own unsigned requests (its buildSwap and buildBridge), and the bridge one field at a time.
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
-import { xdr } from '@stellar/stellar-base';
-import type { Hex } from 'viem';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { StrKey, xdr } from '@stellar/stellar-base';
+import { type Hex, decodeFunctionData, encodeFunctionData } from 'viem';
 import { describe, expect, it } from 'vitest';
 import { decodeApprovalRequest } from '../src/decode/request.ts';
 import { type ApprovalSummary, PAYS_SOMEONE_ELSE_TEXT, RECEIVER_UNCHECKED_TEXT, type SummaryContext, summarizeApproval, summaryString, summaryTitle } from '../src/decode/summary.ts';
 import type { ApprovalSubject } from '../src/approval.ts';
 import { KNOWN_TOKENS, knownToken } from '../src/known-tokens.ts';
-import { MAINNET_DEMO } from '../src/mainnet-demo.ts';
+import { MAINNET_DEMO, sodaxOwnAddresses } from '../src/mainnet-demo.ts';
 import { STELLAR_MAINNET_PASSPHRASE } from '../src/networks.ts';
-import { PROGRAM_REVIEWERS, type ProgramReview, REVIEWED_PROGRAMS, type ReviewedProgramCall, isLiveReviewedCall, isSignedReview, liveReviewedCalls, sodaxReviewedReading } from '../src/reviewed-programs.ts';
+import { PROGRAM_REVIEWERS, PROGRAM_REVIEW_NOTES, type ProgramReview, REVIEWED_PROGRAMS, type ReviewedProgramCall, isLiveReviewedCall, isSignedReview, liveReviewedCalls, reviewNotePath, sodaxReviewedReading } from '../src/reviewed-programs.ts';
 import { REVIEWED_SODAX_LISTING, SODAX_HUB_ASSETS, SODAX_HUB_ASSET_NETWORKS } from '../src/sodax-hub-assets.ts';
 import { STELLAR_TESTNET_PASSPHRASE, verifiedContract } from '../src/verified-contracts.ts';
 import {
   AM_STELLAR,
   type Captured,
+  type HubCall,
+  HUB_APPROVE_ABI,
+  HUB_TRANSFER_ABI,
+  HUB_VAULT_ABI,
+  SAMPLE_FIXTURES,
+  baseCallsWith,
+  baseOuterWith,
+  stellarCallsWith,
   EVM_USER,
   type EvmTx,
   FEE_SWAPS,
@@ -47,15 +64,21 @@ import { OTHER, USER } from './stellar-fixtures.ts';
 
 const REPO = new URL('../../../', import.meta.url);
 /** A review record of the right shape, for tests only: no entry of the build carries it. */
-const TEST_REVIEW: ProgramReview = Object.freeze({ reviewer: 'Ting Tze Chuen', second: 'Mark Jones', date: '2026-12-15', note: 'docs/program-reviews/sodax/2026-12-15-test-only.md', noteSha256: '0'.repeat(64), decision: 'D1' });
-const signed = (e: ReviewedProgramCall): ReviewedProgramCall => ({ ...e, review: TEST_REVIEW, waitsOn: [] });
+const TEST_DATE = '2026-12-15';
+/** A test-only note hash (the hash of no note) and the test notes table that holds it for each entry's path. */
+const TEST_HASH = 'ab'.repeat(32);
+const reviewOf = (e: ReviewedProgramCall): ProgramReview => Object.freeze({ reviewer: 'Ting Tze Chuen', second: 'Mark Jones', date: TEST_DATE, note: reviewNotePath(e, TEST_DATE), noteSha256: TEST_HASH, decision: 'D1', entry: e.id, program: e.program, code: e.code });
+const TEST_NOTES: Readonly<Record<string, string>> = Object.freeze(Object.fromEntries(REVIEWED_PROGRAMS.map((e) => [reviewNotePath(e, TEST_DATE), TEST_HASH])));
+const signed = (e: ReviewedProgramCall): ReviewedProgramCall => ({ ...e, review: reviewOf(e), waitsOn: [] });
 /** Every entry signed and waiting on nothing: what the build would be once both people have signed and S1 is answered. */
 const SIGNED: readonly ReviewedProgramCall[] = REVIEWED_PROGRAMS.map(signed);
+const E0 = REVIEWED_PROGRAMS[0]!;
+const TEST_REVIEW = reviewOf(E0);
 
 const decode = (s: ApprovalSubject) => decodeApprovalRequest(s);
-const reading = (s: ApprovalSubject, own: typeof WALLETS | { evm: string; stellar: string } | null = WALLETS, list: readonly ReviewedProgramCall[] = SIGNED) => sodaxReviewedReading(decode(s), s.address, { own, nowMs: NOW, list });
+const reading = (s: ApprovalSubject, own: typeof WALLETS | { evm: string; stellar: string } | null = WALLETS, list: readonly ReviewedProgramCall[] = SIGNED) => sodaxReviewedReading(decode(s), s.address, { own, nowMs: NOW, list, notes: TEST_NOTES });
 const ctx = (s: ApprovalSubject, extra: Partial<SummaryContext> = {}): SummaryContext => ({ address: s.address, nowMs: NOW, ...extra });
-const summary = (s: ApprovalSubject, own: { evm: string; stellar: string } | null = WALLETS, list: readonly ReviewedProgramCall[] = SIGNED): ApprovalSummary => summarizeApproval(decode(s), ctx(s, { reviewedPrograms: { own, list } }));
+const summary = (s: ApprovalSubject, own: { evm: string; stellar: string } | null = WALLETS, list: readonly ReviewedProgramCall[] = SIGNED): ApprovalSummary => summarizeApproval(decode(s), ctx(s, { reviewedPrograms: { own, list, notes: TEST_NOTES } }));
 const today = (s: ApprovalSubject): ApprovalSummary => summarizeApproval(decode(s), ctx(s));
 const title = (s: ApprovalSummary) => summaryString(summaryTitle(s.headline), 'App');
 const TOKENS: Record<string, { symbol: string; decimals: number }> = {
@@ -100,7 +123,7 @@ describe('the entries as the build pins them', () => {
   it('keeps both swap entries waiting on S1 (what happens to a swap that expires unfilled), the bridges on nothing', () => {
     expect(Object.fromEntries(REVIEWED_PROGRAMS.map((e) => [e.id, e.waitsOn]))).toEqual({ 'sodax-base-swap': ['S1'], 'sodax-base-bridge': [], 'sodax-stellar-swap': ['S1'], 'sodax-stellar-bridge': [] });
     // Signed but still waiting: still absent.
-    for (const e of REVIEWED_PROGRAMS.filter((x) => x.reading === 'swap')) expect(isLiveReviewedCall({ ...e, review: TEST_REVIEW })).toBe(false);
+    for (const e of REVIEWED_PROGRAMS.filter((x) => x.reading === 'swap')) expect(isLiveReviewedCall({ ...e, review: reviewOf(e) }, TEST_NOTES)).toBe(false);
   });
 
   it('names a program on Journear’s verified list for that exact network, with https sources at the pinned SDK version', () => {
@@ -117,43 +140,120 @@ describe('the entries as the build pins them', () => {
     for (const e of REVIEWED_PROGRAMS) for (const id of e.code) expect(record, `${e.id}: ${id}`).toContain(`id: '${id}'`);
   });
 
-  it('a signed entry’s note exists and its sha256 matches (none signed yet: then nothing to check)', () => {
-    for (const e of REVIEWED_PROGRAMS.filter((x) => x.review !== null)) {
-      const path = new URL(e.review!.note, REPO);
-      expect(existsSync(path), e.id).toBe(true);
-      expect(createHash('sha256').update(readFileSync(path)).digest('hex'), e.id).toBe(e.review!.noteSha256);
-      expect(existsSync(new URL(`docs/decisions/`, REPO))).toBe(true);
+});
+
+// The real files: the notes table is exactly the notes on disk, and every signed entry's record matches its note, its
+// decision and the procedure's two named reviewers. None is signed yet, so the per-entry part checks nothing today;
+// `reviewFileProblems` is shown working on a note written to a temporary folder below.
+const PROCEDURE = readFileSync(new URL('docs/program-review.md', REPO), 'utf8');
+const sha256 = (b: Uint8Array | string) => createHash('sha256').update(b).digest('hex');
+function notesOnDisk(root: URL): Record<string, string> {
+  const dir = new URL('docs/program-reviews/', root);
+  if (!existsSync(dir)) return {};
+  const out: Record<string, string> = {};
+  for (const partner of readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory())) {
+    for (const f of readdirSync(new URL(`${partner.name}/`, dir)).filter((x) => x.endsWith('.md'))) out[`docs/program-reviews/${partner.name}/${f}`] = sha256(readFileSync(new URL(`${partner.name}/${f}`, dir)));
+  }
+  return out;
+}
+/** Why `e`'s review doesn't hold against the files under `root`: [] when it does. */
+function reviewFileProblems(e: ReviewedProgramCall, root: URL, notes: Readonly<Record<string, string>>): string[] {
+  const r = e.review;
+  if (r === null) return ['unsigned'];
+  const problems: string[] = [];
+  if (!isSignedReview(r, e, notes)) problems.push('the record fails the gate');
+  const note = new URL(r.note, root);
+  if (!existsSync(note)) problems.push(`no note at ${r.note}`);
+  else if (sha256(readFileSync(note)) !== r.noteSha256) problems.push('the note’s sha256 differs');
+  const decisions = readdirSync(new URL('docs/decisions/', root));
+  if (!decisions.some((f) => f.startsWith(`${r.decision}-`))) problems.push(`no decision file ${r.decision}`);
+  for (const who of [r.reviewer, r.second]) if (!PROCEDURE.includes(who)) problems.push(`${who} isn’t named in the procedure`);
+  return problems;
+}
+
+describe('the review records against the real files', () => {
+  it('the build’s notes table is exactly the notes under docs/program-reviews/, by sha256 (none yet)', () => {
+    expect(PROGRAM_REVIEW_NOTES).toEqual(notesOnDisk(REPO));
+    for (const h of Object.values(PROGRAM_REVIEW_NOTES)) expect(h).not.toBe('0'.repeat(64));
+  });
+
+  it('the procedure names the two reviewers', () => {
+    for (const who of PROGRAM_REVIEWERS) expect(PROCEDURE, who).toContain(who);
+  });
+
+  it('every signed entry’s record holds against its note, its decision and the procedure (none signed yet)', () => {
+    for (const e of REVIEWED_PROGRAMS.filter((x) => x.review !== null)) expect(reviewFileProblems(e, REPO, PROGRAM_REVIEW_NOTES), e.id).toEqual([]);
+  });
+
+  it('the check works: a note written to a folder, then changed, missing, or with a decision that doesn’t exist', () => {
+    const root = pathToFileURL(`${mkdtempSync(join(tmpdir(), 'program-review-'))}/`);
+    try {
+      mkdirSync(new URL('docs/decisions/', root), { recursive: true });
+      writeFileSync(new URL('docs/decisions/D7-test.md', root), 'x');
+      const note = reviewNotePath(E0, TEST_DATE);
+      mkdirSync(new URL('docs/program-reviews/sodax/', root), { recursive: true });
+      writeFileSync(new URL(note, root), '# A test note\n');
+      const review = { ...reviewOf(E0), noteSha256: sha256('# A test note\n'), decision: 'D7' };
+      const e = { ...E0, review };
+      const notes = notesOnDisk(root);
+      expect(notes).toEqual({ [note]: review.noteSha256 });
+      expect(reviewFileProblems(e, root, notes)).toEqual([]);
+      expect(reviewFileProblems({ ...e, review: { ...review, decision: 'D8' } }, root, notes)).toEqual(['no decision file D8']);
+      writeFileSync(new URL(note, root), '# A changed note\n');
+      expect(reviewFileProblems(e, root, notesOnDisk(root))).toEqual(['the record fails the gate', 'the note’s sha256 differs']);
+      rmSync(new URL(note, root));
+      expect(reviewFileProblems(e, root, notesOnDisk(root))).toEqual(['the record fails the gate', `no note at ${note}`]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });
 
 describe('the review gate', () => {
-  it('takes only a whole four-eyes record', () => {
+  it('takes only a whole four-eyes record of the entry itself, with its note in the checked-in table', () => {
     expect(PROGRAM_REVIEWERS).toEqual(['Ting Tze Chuen', 'Mark Jones']);
-    expect(isSignedReview(TEST_REVIEW)).toBe(true);
-    expect(isSignedReview({ ...TEST_REVIEW, reviewer: 'Mark Jones', second: 'Ting Tze Chuen' })).toBe(true);
+    expect(isSignedReview(TEST_REVIEW, E0, TEST_NOTES)).toBe(true);
+    expect(isSignedReview({ ...TEST_REVIEW, reviewer: 'Mark Jones', second: 'Ting Tze Chuen' }, E0, TEST_NOTES)).toBe(true);
     const broken: readonly Partial<Record<keyof ProgramReview, unknown>>[] = [
       { second: 'Ting Tze Chuen' }, // the same person twice
       { reviewer: 'An agent' },
       { second: 'Someone else' },
       { date: '15 Dec 2026' },
+      { date: '2026-12-16' }, // the note's path names another date
       { note: 'notes/review.md' },
       { note: 'docs/program-reviews/sodax/review.md' },
+      { note: reviewNotePath(REVIEWED_PROGRAMS[1]!, TEST_DATE) }, // another entry's note
       { noteSha256: 'ABC' },
       { noteSha256: '0'.repeat(63) },
+      { noteSha256: '0'.repeat(64) }, // the zero hash
+      { noteSha256: 'cd'.repeat(32) }, // not the table's hash for that note
       { decision: 'none' },
+      { entry: 'sodax-base-bridge' }, // another entry's record
+      { program: AM_STELLAR },
+      { code: [] },
+      { code: [...E0.code].reverse() },
     ];
-    for (const b of broken) expect(isSignedReview({ ...TEST_REVIEW, ...b } as ProgramReview), JSON.stringify(b)).toBe(false);
-    expect(isSignedReview(null)).toBe(false);
-    expect(isSignedReview(undefined)).toBe(false);
+    for (const b of broken) expect(isSignedReview({ ...TEST_REVIEW, ...b } as ProgramReview, E0, TEST_NOTES), JSON.stringify(b)).toBe(false);
+    expect(isSignedReview(null, E0)).toBe(false);
+    expect(isSignedReview(undefined, E0)).toBe(false);
+  });
+
+  it('a record whose note isn’t in the build’s table (empty today) is no review, whatever it says', () => {
+    expect(isSignedReview(TEST_REVIEW, E0)).toBe(false);
+    expect(isSignedReview(TEST_REVIEW, E0, PROGRAM_REVIEW_NOTES)).toBe(false);
+    expect(isLiveReviewedCall({ ...E0, review: TEST_REVIEW, waitsOn: [] })).toBe(false);
+    for (const [, c] of FOUR) expect(sodaxReviewedReading(decode(subjectOf(c)), subjectOf(c).address, { own: WALLETS, nowMs: NOW, list: SIGNED })).toBeNull();
   });
 
   it('an entry missing either person, or waiting on anything, matches nothing', () => {
-    const half = REVIEWED_PROGRAMS.map((e) => ({ ...e, waitsOn: [], review: { ...TEST_REVIEW, second: TEST_REVIEW.reviewer } }));
-    const waiting = REVIEWED_PROGRAMS.map((e) => ({ ...e, review: TEST_REVIEW, waitsOn: ['S1' as const] }));
+    const half = REVIEWED_PROGRAMS.map((e) => ({ ...e, waitsOn: [], review: { ...reviewOf(e), second: reviewOf(e).reviewer } }));
+    const waiting = REVIEWED_PROGRAMS.map((e) => ({ ...e, review: reviewOf(e), waitsOn: ['S1' as const] }));
+    // One entry's record on another entry: none counts.
+    const swapped = REVIEWED_PROGRAMS.map((e, i) => ({ ...e, waitsOn: [], review: reviewOf(REVIEWED_PROGRAMS[(i + 1) % 4]!) }));
     for (const [, c] of FOUR) {
       expect(reading(subjectOf(c), WALLETS, half)).toBeNull();
       expect(reading(subjectOf(c), WALLETS, waiting)).toBeNull();
+      expect(reading(subjectOf(c), WALLETS, swapped)).toBeNull();
     }
   });
 });
@@ -297,6 +397,137 @@ describe('with the entries signed: someone else’s money is red', () => {
     const op = depositOp(scArgs(STELLAR_SWAP.tx as StellarCall));
     expect(reading(stellarSubject([op], { feeBump: true }))).toBeNull();
     expect(reading(stellarSubject([op, op]))).toBeNull();
+  });
+});
+
+describe('what the vault sends decides what can show (the vault’s sodaxOwnAddresses, then the window)', () => {
+  const vaultSends = (s: ApprovalSubject, wallets: { evm: string; stellar: string }, nowMs = NOW) => sodaxOwnAddresses(s, wallets, { listing: MAINNET_DEMO, nowMs });
+
+  it('a swap paying another account: the vault sends no ownAddresses, so the window shows today’s red, not W8', () => {
+    // The session's wallets are EVM_USER and OTHER; the swap pays USER, someone else's account for this session.
+    const s = subjectOf(BASE_SWAP);
+    const session = { evm: EVM_USER, stellar: OTHER };
+    expect(vaultSends(s, session)).toBeNull();
+    expect(reading(s, vaultSends(s, session))).toBeNull();
+    expect(summary(s, vaultSends(s, session))).toEqual(today(s));
+    // W8 for a receiver shows only if ownAddresses came with it, which the vault never sends for such a swap.
+    expect(reading(s, session)).toMatchObject({ kind: 'red', line: 'someone_else' });
+  });
+
+  it('W8 for another hub wallet and W7 come from the bytes alone: they show although the vault sends nothing', () => {
+    const hub = evmSubject(baseDepositTo(BASE_SWAP, '0xe72338645575223efA8c6063246e07D952F2514C'));
+    expect(vaultSends(hub, WALLETS)).toBeNull();
+    expect(reading(hub, vaultSends(hub, WALLETS))).toMatchObject({ kind: 'red', line: 'someone_else' });
+    const w7 = evmSubject(baseSwapWith(BASE_SWAP, (i) => ({ ...i, dstChain: 23n, dstAddress: EVM_USER.toLowerCase() as Hex })));
+    expect(vaultSends(w7, WALLETS)).toBeNull();
+    expect(reading(w7, vaultSends(w7, WALLETS))).toMatchObject({ kind: 'red', line: 'unchecked_chain' });
+  });
+
+  it('the hour that counts is the vault’s: a deadline over an hour away by its clock gets no ownAddresses, so no card, whatever the device’s clock says', () => {
+    const s = evmSubject(baseSwapWith(BASE_SWAP, (i) => ({ ...i, deadline: BigInt(NOW / 1000 + 3601) })));
+    expect(vaultSends(s, WALLETS)).toBeNull();
+    const deviceFast = NOW + 3_600_000;
+    const r = sodaxReviewedReading(decode(s), s.address, { own: vaultSends(s, WALLETS), nowMs: deviceFast, list: SIGNED, notes: TEST_NOTES });
+    expect(r).toBeNull();
+    // Had ownAddresses come with it, a device clock an hour fast would pass the window's own check: the vault's is
+    // the one that holds.
+    expect(sodaxReviewedReading(decode(s), s.address, { own: WALLETS, nowMs: deviceFast, list: SIGNED, notes: TEST_NOTES })?.kind).toBe('card');
+    // Within the hour, the vault sends them and the card shows.
+    const ok = subjectOf(BASE_SWAP);
+    expect(vaultSends(ok, WALLETS)).toEqual(WALLETS);
+    expect(reading(ok, vaultSends(ok, WALLETS))?.kind).toBe('card');
+  });
+});
+
+describe('the sample partner’s own unsigned requests (its buildSwap and buildBridge, fixtures/sodax-sample-requests.json)', () => {
+  const all = [...SAMPLE_FIXTURES.swaps, ...SAMPLE_FIXTURES.bridges];
+
+  it('holds all 18 swaps and both bridges, built by the sample at the pinned SDK', () => {
+    expect(SAMPLE_FIXTURES.swaps).toHaveLength(18);
+    expect(SAMPLE_FIXTURES.bridges.map((b) => b.name)).toEqual(['Base USDC → Stellar USDC', 'Stellar USDC → Base USDC']);
+    expect(SAMPLE_FIXTURES.source).toMatch(/^the sample partner @ [0-9a-f]{8} \(its buildSwap and buildBridge\), @sodax\/sdk 2\.2\.0/u);
+    expect([SAMPLE_FIXTURES.user, SAMPLE_FIXTURES.evmUser]).toEqual([USER, EVM_USER]);
+  });
+
+  it.each(all.map((c) => [c.name, c] as const))('%s: the vault sends ownAddresses; unsigned, today’s window; signed, the card', (name, c) => {
+    const s = subjectOf(c);
+    expect(sodaxOwnAddresses(s, WALLETS, { listing: MAINNET_DEMO, nowMs: NOW })).toEqual(WALLETS);
+    expect(reading(s, WALLETS, REVIEWED_PROGRAMS)).toBeNull();
+    expect(summarizeApproval(decode(s), ctx(s, { reviewedPrograms: { own: WALLETS } }))).toEqual(today(s));
+    const r = reading(s);
+    expect(r?.kind, name).toBe('card');
+    if (r?.kind !== 'card') return;
+    const [fromName, toName] = name.split(' → ') as [string, string];
+    expect([r.send.symbol, r.send.amount]).toEqual([TOKENS[fromName]!.symbol, BigInt(c.amount)]);
+    expect(r.get.symbol).toBe(TOKENS[toName]!.symbol);
+    expect(r.receiver).toBe(c.chain === 'base' ? USER : EVM_USER);
+    if ('minOutput' in c) expect([r.get.amount, r.get.atLeast]).toEqual([BigInt(c.minOutput as string), true]);
+    if ('delivered' in c) expect([r.get.amount, r.get.atLeast]).toEqual([BigInt(c.delivered as string), false]);
+  });
+
+  it('the plan’s example: 10 USDC from Base to XLM reads "−10 USDC" and "at least 9.8703 XLM"', () => {
+    const c = SAMPLE_FIXTURES.swaps.find((x) => x.name === 'Base USDC → Stellar XLM')!;
+    const r = reading(subjectOf(c));
+    expect(r).toMatchObject({ kind: 'card', send: { symbol: 'USDC', amount: 10_000_000n }, get: { symbol: 'XLM', amount: 98_703_000n, atLeast: true, chain: 'Stellar' } });
+  });
+});
+
+describe('the bridge, one field at a time: each change reads red or today’s, never a card', () => {
+  type Out = 'today' | 'someone_else';
+  const decodeAny = decodeFunctionData as unknown as (o: { abi: readonly unknown[]; data: Hex }) => { args: readonly unknown[] };
+  const encodeAny = encodeFunctionData as unknown as (o: { abi: readonly unknown[]; functionName: string; args: readonly unknown[] }) => Hex;
+  const recode = (call: HubCall, abi: readonly unknown[], name: string, f: (args: unknown[]) => unknown[]): HubCall => [call[0], call[1], encodeAny({ abi, functionName: name, args: f([...decodeAny({ abi, data: call[2] }).args]) })];
+  const at = (i: number, f: (c: HubCall) => HubCall) => (calls: HubCall[]) => calls.map((c, j) => (j === i ? f(c) : c));
+  const plusOne = (k: number) => (a: unknown[]) => a.map((v, i) => (i === k ? (v as bigint) + 1n : v));
+  const set = (k: number, x: unknown) => (a: unknown[]) => a.map((v, i) => (i === k ? x : v));
+  const EURC_HUB = SODAX_HUB_ASSETS.find((h) => h.chain === 'Base' && h.symbol === 'EURC')!.hubAsset as Hex;
+  /** Another account in the recipient's own form: for Stellar, the same prefix and OTHER's key; for Base, OTHER_EVM. */
+  const anotherAccount = (v: unknown): Hex => {
+    const hex = (v as Hex).toLowerCase();
+    return (hex.length === 2 + 40 ? OTHER_EVM.toLowerCase() : `${hex.slice(0, hex.length - 64)}${Buffer.from(StrKey.decodeEd25519PublicKey(OTHER)).toString('hex')}`) as Hex;
+  };
+  const withRecipient = (f: (v: unknown) => unknown) => at(3, (c) => recode(c, HUB_TRANSFER_ABI, 'transfer', (a) => a.map((v, i) => (i === 1 ? f(v) : v))));
+  const callCases: readonly (readonly [string, (calls: HubCall[]) => HubCall[], Out])[] = [
+    ['the approval’s amount', at(0, (c) => recode(c, HUB_APPROVE_ABI, 'approve', plusOne(1))), 'today'],
+    ['the approval’s spender', at(0, (c) => recode(c, HUB_APPROVE_ABI, 'approve', set(0, OTHER_EVM))), 'today'],
+    ['the vault deposit’s amount', at(1, (c) => recode(c, HUB_VAULT_ABI, 'deposit', plusOne(1))), 'today'],
+    ['the withdrawal’s amount', at(2, (c) => recode(c, HUB_VAULT_ABI, 'withdraw', plusOne(1))), 'today'],
+    ['the withdrawal’s asset', at(2, (c) => recode(c, HUB_VAULT_ABI, 'withdraw', set(0, EURC_HUB))), 'today'],
+    ['the delivered asset', at(3, (c) => recode(c, HUB_TRANSFER_ABI, 'transfer', set(0, EURC_HUB))), 'today'],
+    ['the delivered amount', at(3, (c) => recode(c, HUB_TRANSFER_ABI, 'transfer', plusOne(2))), 'today'],
+    ['the recipient, another account', withRecipient(anotherAccount), 'someone_else'],
+    ['the recipient, in another form', withRecipient((v) => (v as Hex).slice(0, -2) as Hex), 'someone_else'],
+    ['a call with value', at(1, (c) => [c[0], 1n, c[2]]), 'today'],
+    ['a call on another contract', at(1, (c) => [OTHER_EVM as Hex, c[1], c[2]]), 'today'],
+    ['a fifth call', (calls) => [...calls, calls[3]!], 'today'],
+    ['a call missing', (calls) => calls.slice(0, 3), 'today'],
+  ];
+  const cases: readonly (readonly [string, () => ApprovalSubject, Out])[] = [
+    ...callCases.map(([n, f, out]) => [`Base: ${n}`, () => evmSubject(baseCallsWith(BASE_BRIDGE, f)), out] as const),
+    ...callCases.map(([n, f, out]) => [`Stellar: ${n}`, () => stellarSubject([depositOp(stellarCallsWith(STELLAR_BRIDGE, f))]), out] as const),
+    ['Base: the deposit’s amount', () => evmSubject(baseOuterWith(BASE_BRIDGE, (o) => ({ ...o, amount: o.amount + 1n }))), 'today'],
+    ['Base: the deposit’s token (EURC)', () => evmSubject(baseOuterWith(BASE_BRIDGE, (o) => ({ ...o, token: SODAX_HUB_ASSETS.find((h) => h.chain === 'Base' && h.symbol === 'EURC')!.spoke as Hex }))), 'today'],
+    ['Base: another hub wallet', () => evmSubject(baseDepositTo(BASE_BRIDGE, '0xe72338645575223efA8c6063246e07D952F2514C')), 'someone_else'],
+    ['Base: native value beside it', () => evmSubject({ ...(BASE_BRIDGE.tx as EvmTx), value: '1' }), 'today'],
+    ['Base: another program', () => subjectOf(BASE_BRIDGE, { to: OTHER_EVM as Hex }), 'today'],
+    ['Base: Base Sepolia', () => subjectOf(BASE_BRIDGE, { chainId: 84532 }), 'today'],
+    ['Stellar: the testnet', () => subjectOf(STELLAR_BRIDGE, { passphrase: STELLAR_TESTNET_PASSPHRASE }), 'today'],
+  ];
+
+  it.each(cases)('%s', (_n, make, out) => {
+    const s = make();
+    const r = reading(s);
+    if (out === 'today') {
+      expect(r).toBeNull();
+      expect(summary(s)).toEqual(today(s));
+    } else {
+      expect(r).toMatchObject({ kind: 'red', line: 'someone_else' });
+      // The vault sends no ownAddresses for these. The hub wallet's W8 comes from the bytes alone, so it still shows;
+      // the recipient's needs them, so in the real flow that one is today's red.
+      const sent = sodaxOwnAddresses(s, WALLETS, { listing: MAINNET_DEMO, nowMs: NOW });
+      expect(sent).toBeNull();
+      expect(reading(s, sent)?.kind ?? 'today').toBe(_n.includes('another account') ? 'today' : 'red');
+    }
   });
 });
 

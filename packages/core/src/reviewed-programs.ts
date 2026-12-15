@@ -44,7 +44,18 @@ export interface ProgramReview {
   readonly noteSha256: string;
   /** The decision file naming the entry, the two people and their roles (a "D" and its number). */
   readonly decision: string;
+  /** What was reviewed, which must be the entry itself: its id, its program and its upgrade-watch records. */
+  readonly entry: string;
+  readonly program: string;
+  readonly code: readonly string[];
 }
+
+/**
+ * The checked-in review notes: each note's path in Journear's repository and the sha256 of its bytes. A review counts
+ * only when its note is here with the same hash. The core tests check that this table is exactly the files under the
+ * repository's program-reviews folder, read from disk. Empty: no note yet, so no review counts.
+ */
+export const PROGRAM_REVIEW_NOTES: Readonly<Record<string, string>> = Object.freeze({});
 
 /** An open question an entry waits on: S1, what happens to a swap that expires unfilled. */
 export type ReviewedCallWait = 'S1';
@@ -149,14 +160,20 @@ export const REVIEWED_PROGRAMS: readonly ReviewedProgramCall[] = Object.freeze([
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/u;
 const SHA256_HEX = /^[0-9a-f]{64}$/u;
-const NOTE = /^docs\/program-reviews\/[a-z0-9-]+\/\d{4}-\d{2}-\d{2}-[a-z0-9-]+\.md$/u;
+const ZERO_SHA256 = '0'.repeat(64);
 const DECISION = /^D\d+$/u;
+const hasOwn = (o: object, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k);
+
+/** Where an entry's review note must be: the partner's folder, named by the review's date and the entry's id. */
+export const reviewNotePath = (entry: Pick<ReviewedProgramCall, 'id' | 'partner'>, date: string): string => `docs/program-reviews/${entry.partner.toLowerCase()}/${date}-${entry.id}.md`;
 
 /**
- * Whether `review` is a whole four-eyes record: two different people of PROGRAM_REVIEWERS, a date, a note under
- * Journear's program-reviews folder with its sha256, and a decision. Anything less (null included) is no review.
+ * Whether `review` is a whole four-eyes record of `entry`: two different people of PROGRAM_REVIEWERS, an ISO date, the
+ * entry's own id, program and upgrade-watch records, its note at `reviewNotePath` with a non-zero sha256 that `notes`
+ * (the checked-in notes, PROGRAM_REVIEW_NOTES) holds for that path, and a decision. Anything less (null included) is
+ * no review.
  */
-export function isSignedReview(review: ProgramReview | null | undefined): review is ProgramReview {
+export function isSignedReview(review: ProgramReview | null | undefined, entry: ReviewedProgramCall, notes: Readonly<Record<string, string>> = PROGRAM_REVIEW_NOTES): review is ProgramReview {
   if (review === null || review === undefined || typeof review !== 'object') return false;
   const people: readonly string[] = PROGRAM_REVIEWERS;
   return (
@@ -165,24 +182,32 @@ export function isSignedReview(review: ProgramReview | null | undefined): review
     review.reviewer !== review.second &&
     typeof review.date === 'string' &&
     ISO_DATE.test(review.date) &&
-    typeof review.note === 'string' &&
-    NOTE.test(review.note) &&
+    review.entry === entry.id &&
+    typeof review.program === 'string' &&
+    sameProgram(entry.chain, review.program, entry.program) &&
+    Array.isArray(review.code) &&
+    review.code.length === entry.code.length &&
+    review.code.every((c, i) => c === entry.code[i]) &&
+    review.note === reviewNotePath(entry, review.date) &&
     typeof review.noteSha256 === 'string' &&
     SHA256_HEX.test(review.noteSha256) &&
+    review.noteSha256 !== ZERO_SHA256 &&
+    hasOwn(notes, review.note) &&
+    notes[review.note] === review.noteSha256 &&
     typeof review.decision === 'string' &&
     DECISION.test(review.decision)
   );
 }
 
 /** An entry counts only when signed by two people and waiting on nothing (SECURITY above). */
-export const isLiveReviewedCall = (e: ReviewedProgramCall): boolean => isSignedReview(e.review) && e.waitsOn.length === 0;
+export const isLiveReviewedCall = (e: ReviewedProgramCall, notes: Readonly<Record<string, string>> = PROGRAM_REVIEW_NOTES): boolean => isSignedReview(e.review, e, notes) && e.waitsOn.length === 0;
 
 const sameChain = (a: ContractChain, b: ContractChain): boolean => (a.kind === 'evm' && b.kind === 'evm' ? a.chainId === b.chainId : a.kind === 'stellar' && b.kind === 'stellar' ? a.networkPassphrase === b.networkPassphrase : false);
 const sameProgram = (chain: ContractChain, a: string, b: string): boolean => (chain.kind === 'evm' ? a.toLowerCase() === b.toLowerCase() : a === b);
 
 /** The live entries for one network and program (unsigned or waiting ones are absent). */
-export function liveReviewedCalls(chain: ContractChain, program: string, list: readonly ReviewedProgramCall[] = REVIEWED_PROGRAMS): ReviewedProgramCall[] {
-  return list.filter((e) => isLiveReviewedCall(e) && sameChain(e.chain, chain) && sameProgram(chain, e.program, program));
+export function liveReviewedCalls(chain: ContractChain, program: string, list: readonly ReviewedProgramCall[] = REVIEWED_PROGRAMS, notes: Readonly<Record<string, string>> = PROGRAM_REVIEW_NOTES): ReviewedProgramCall[] {
+  return list.filter((e) => isLiveReviewedCall(e, notes) && sameChain(e.chain, chain) && sameProgram(chain, e.program, program));
 }
 
 /** One side of a read Sodax deposit, as the card shows it: the token on its own chain, from the hub-asset table. */
@@ -233,10 +258,17 @@ export type SodaxReviewedReading = SodaxReviewedCard | SodaxReviewedRed;
 export interface SodaxReviewedOptions {
   /** The user's own addresses (piece B's `ownAddresses`, as the window took them), or null: no card. */
   readonly own: OwnAddresses | null;
-  /** The window's server-corrected clock: a swap's deadline is held to at most an hour from it. */
+  /**
+   * The window's clock (the device's): a swap's deadline is also held to at most an hour from it. The check that
+   * counts is the vault's, on its server-corrected clock: it sends `own` only for a swap whose deadline is at most an
+   * hour away (sodax-own-addresses.ts), and without `own` there is no card. A device clock that is off can only take a
+   * card away, never give one.
+   */
   readonly nowMs: number;
   /** The reviewed list; the default is the build's own. Only tests pass another. */
   readonly list?: readonly ReviewedProgramCall[];
+  /** The checked-in review notes; the default is the build's own (PROGRAM_REVIEW_NOTES). Only tests pass another. */
+  readonly notes?: Readonly<Record<string, string>>;
 }
 
 /** The reader's `why` for a swap to a chain it has no reading for (sodax-deposit.ts checkSwapIntent). */
@@ -275,7 +307,7 @@ export function sodaxReviewedReading(decoded: DecodedApproval, signer: string, o
 function reviewed(decoded: DecodedApproval, signer: string, options: SodaxReviewedOptions): SodaxReviewedReading | null {
   const at = chainOf(decoded);
   if (!at || at.program === null) return null;
-  const entries = liveReviewedCalls(at.chain, at.program, options.list ?? REVIEWED_PROGRAMS);
+  const entries = liveReviewedCalls(at.chain, at.program, options.list ?? REVIEWED_PROGRAMS, options.notes ?? PROGRAM_REVIEW_NOTES);
   if (entries.length === 0) return null;
   const signingFamily = at.chain.kind;
   // Piece B: the signing chain's own address must be the one the request (and its digest) names.

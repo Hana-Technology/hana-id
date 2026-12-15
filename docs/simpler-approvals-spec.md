@@ -706,9 +706,10 @@ wait on S1.
 
 | Request (signed entry, switch on, the user's own addresses from the vault) | Shown | Today |
 |---|---|---|
-| A Sodax swap from Base to Stellar (or back), no fee | "Swap on Sodax"; "You send −10 USDC", Program "Sodax Asset Manager" and its address; "You get + at least 9.87 XLM", "On Stellar", To "Your account" and the whole account | "Use the program 0x348B…7Bc3" and the red "can't check" box |
+| A Sodax swap from Base to Stellar (or back), no fee | "Swap on Sodax"; "You send −10 USDC", Program "Sodax Asset Manager" and its address; "You get + at least 9.8703 XLM" (the sample's own request), "On Stellar", To "Your account" and the whole account | "Use the program 0x348B…7Bc3" and the red "can't check" box |
 | The USDC bridge, Base to Stellar / Stellar to Base | "Move USDC to Stellar" / "Move USDC to Base", the exact amount both sides | the same red box |
-| Its payout to someone else (receiver, hub wallet, creator or source not the user's) | red: "This pays someone else, not you. It goes to {address}." | the red box |
+| Its deposit to a hub wallet, or an intent creator or source, that isn't the user's (from the bytes) | red: "This pays someone else, not you." | the red box |
+| Its payout to another account (the vault sends no `ownAddresses` then) | today's red box (W8 here would need a fact from the vault, not built; D1080) | the red box |
 | Its payout to a chain Journear can't read | red: "Journear can't check who gets paid." | the red box |
 | A partner fee, another network, no `ownAddresses`, anything else | today's window | |
 

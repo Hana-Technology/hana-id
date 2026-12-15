@@ -322,26 +322,29 @@ export const QUEUE_LINE_ENV: HanaEnv = Object.freeze({ ...REJECT_FIRST_ENV, name
 // switch alone nothing on screen changes. REVIEWED_PROGRAMS_ENV is REJECT_FIRST_ENV with `reviewedPrograms` on, and its
 // auth pages are built from a copy of @hana-id/web in which the window's list (src/auth/reviewed-list.ts) is core's
 // with every entry given a test-only review and no open question (`withSignedReviewedCalls`), so the card, its red
-// lines and its buttons can be seen and tested in the real window. Only this e2e build does that; nothing deployed is
-// built from the copy. Its pages are served on PORTS.reviewedProgramsAuth as if at AUTH_ORIGIN
+// lines and its buttons can be seen and tested in the real window (src/reviewed-calls-fixture.ts, test only).
+// Only this e2e build does that; nothing deployed is built from the copy. Its pages are served on PORTS.reviewedProgramsAuth as if at AUTH_ORIGIN
 // (`REVIEWED_PROGRAMS_UPSTREAM`, src/browser-routes.ts `routeReviewedPrograms`).
 
 export const REVIEWED_PROGRAMS_ENV_NAME = 'local-e2e-reviewed-programs';
 /** Where the reviewed-programs env's auth pages are served (a spec's route sends AUTH_ORIGIN's requests here). */
 export const REVIEWED_PROGRAMS_UPSTREAM = `http://127.0.0.1:${PORTS.reviewedProgramsAuth}`;
 export const REVIEWED_PROGRAMS_ENV: HanaEnv = Object.freeze({ ...REJECT_FIRST_ENV, name: REVIEWED_PROGRAMS_ENV_NAME, reviewedPrograms: true as const });
-/** The window's list line in packages/web/src/auth/reviewed-list.ts, as built. */
-export const WINDOW_LIST_LINE = 'export const WINDOW_REVIEWED_PROGRAMS: readonly ReviewedProgramCall[] = REVIEWED_PROGRAMS;';
-/** The same line in the e2e copy: every entry test-signed, nothing waiting. Not a real review: it names no note that exists. */
-export const WINDOW_LIST_SIGNED =
-  "export const WINDOW_REVIEWED_PROGRAMS: readonly ReviewedProgramCall[] = REVIEWED_PROGRAMS.map((e) => ({ ...e, waitsOn: [], review: { reviewer: 'Ting Tze Chuen', second: 'Mark Jones', date: '2026-12-15', note: 'docs/program-reviews/sodax/2026-12-15-e2e-test-only.md', noteSha256: '0'.repeat(64), decision: 'D1078' } }));";
+/** The window's two lines in packages/web/src/auth/reviewed-list.ts, as built. */
+export const WINDOW_LIST_LINES =
+  'export const WINDOW_REVIEWED_PROGRAMS: readonly ReviewedProgramCall[] = REVIEWED_PROGRAMS;\nexport const WINDOW_REVIEW_NOTES: Readonly<Record<string, string>> = PROGRAM_REVIEW_NOTES;';
+/** The test-only fixture the e2e copy re-exports in their place (src/reviewed-calls-fixture.ts). */
+export const REVIEWED_CALLS_FIXTURE = decodeURIComponent(new URL('./reviewed-calls-fixture.ts', import.meta.url).pathname);
+/** The lines in the e2e copy: the fixture's signed list and notes. Not a real review. */
+export const WINDOW_LIST_SIGNED = `export { WINDOW_REVIEWED_PROGRAMS, WINDOW_REVIEW_NOTES } from ${JSON.stringify(REVIEWED_CALLS_FIXTURE)};`;
 /**
- * reviewed-list.ts with its entries test-signed (WINDOW_LIST_SIGNED). The line must be there exactly once: anything
- * else (a rename, no line, two) fails the build instead of building something else under this env's name.
+ * reviewed-list.ts re-exporting the test-only fixture (WINDOW_LIST_SIGNED) in place of core's list and notes. The two
+ * lines must be there exactly once: anything else (a rename, no line, two) fails the build instead of building
+ * something else under this env's name.
  */
 export function withSignedReviewedCalls(source: string): string {
-  if (source.split(WINDOW_LIST_LINE).length !== 2) throw new Error(`packages/web/src/auth/reviewed-list.ts must contain ${WINDOW_LIST_LINE} exactly once`);
-  return source.replace(WINDOW_LIST_LINE, WINDOW_LIST_SIGNED);
+  if (source.split(WINDOW_LIST_LINES).length !== 2) throw new Error(`packages/web/src/auth/reviewed-list.ts must contain ${WINDOW_LIST_LINES} exactly once`);
+  return source.replace(WINDOW_LIST_LINES, WINDOW_LIST_SIGNED);
 }
 
 // ---- live mode: a pk_live_ app end to end ----

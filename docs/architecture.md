@@ -3562,28 +3562,33 @@ entry without its two-person review counts as absent.
   the reader's results it takes (`swap` or `bridge`), the chain it delivers on (the other one), its title ("Swap on
   Sodax", "Move USDC to Stellar", "Move USDC to Base"), its pinned sources (`@sodax/types` and `@sodax/sdk` 2.2.0),
   the verified-contract records it rests on (`scripts/lib/reviewed-programs-record.ts`), what it still waits on and its
-  review. `isSignedReview` takes a review only with both `PROGRAM_REVIEWERS` (the Tech Lead and Mark Jones, different
-  people), an ISO date, a note under `docs/program-reviews/<partner>/`, its sha-256 and a decision; `isLiveReviewedCall`
-  also needs `waitsOn` empty. All four are `review: null`; the two swaps wait on Sodax's S1 too.
+  review. `isSignedReview(review, entry, notes)` takes a review only with both `PROGRAM_REVIEWERS` (the Tech Lead and
+  Mark Jones, different people), an ISO date, the entry's own id, program and `code` records, its note at
+  `reviewNotePath` (`docs/program-reviews/<partner>/<date>-<entry>.md`) with a non-zero sha-256 that the checked-in
+  notes table `PROGRAM_REVIEW_NOTES` holds for that path, and a decision; `isLiveReviewedCall` also needs `waitsOn`
+  empty. The core tests check the table against the files on disk. All four are `review: null` and the table is
+  empty; the two swaps wait on Sodax's S1 too.
 - **The hub-asset table** (`packages/core/src/sodax-hub-assets.ts` `SODAX_HUB_ASSETS`, `REVIEWED_SODAX_LISTING`): the
   six assets the entries cover (ETH, USDC, EURC on Base; XLM, USDC, EURC on Stellar), each with its spoke token,
   decimals and hub asset, pinned against `@sodax/types` (`packages/sodax/test/sodax-hub-assets.test.ts`) and the demo's
   table. Base is 8453 only: the same bytes on any other EVM chain or Stellar's test network match no entry.
-- **The reading** (`sodaxReviewedReading(decoded, signer, { own, nowMs, list })`, pure, never throws): the shared reader
+- **The reading** (`sodaxReviewedReading(decoded, signer, { own, nowMs, list, notes })`, pure, never throws): the shared reader
   (`readSodaxDeposit`, piece A) over the table, with the user's own addresses (piece B's `ownAddresses`, used only when
   the signing chain's one is the request's `address`). A card needs a live entry for the program and the reading's
   kind, delivery on the entry's chain to the user's own account, no extra native value, and for a swap the deposit,
   the approved amount and the intent's input equal (a bridge: the exact amount delivered). Its own red lines: W7
   "Journear can't check who gets paid." when the payout goes to a chain the table doesn't list; W8 "This pays someone
-  else, not you." (with the address) when the hub wallet, intent creator or source isn't the signer's own or (with
-  `ownAddresses`) the receiver isn't the user's. Anything else (a partner fee, a second operation, a fee-bump, another
-  network, no `ownAddresses`) is today's window.
+  else, not you." when the hub wallet, intent creator or source isn't the signer's own (from the bytes alone). A
+  receiver that isn't the user's would be W8 too, but only with `ownAddresses`, which the vault never sends for one,
+  so in practice that request shows today's red. Anything else (a partner fee, a second operation, a fee-bump,
+  another network, no `ownAddresses`) is today's window. `nowMs` is the device's clock; the deadline check that counts
+  is the vault's, made before it sends `ownAddresses`.
 - **In the summary** (`summarizeApproval` with `ctx.reviewedPrograms` and `nowMs`; `reviewedSummary`): a card replaces the
   generic warning with the entry's title and two movements: what leaves to the program by its verified name, and what
   arrives (`at least` for a swap) with `network` and the user's account there; `reviewedCall` carries the hub wallet,
   intent id and deadline for the details. A red reading keeps today's view but its own line in place of "can't check".
 - **In the window** (`approve-page.ts`, `render-approval.ts`, the switch `HanaEnv.reviewedPrograms`): with the switch on
-  it passes the request's `ownAddresses` and the window's list (`auth/reviewed-list.ts`, core's own) to the renderer;
+  it passes the request's `ownAddresses` and the window's list and notes (`auth/reviewed-list.ts`, core's own) to the renderer;
   the card's "To" shows "Your account" with the whole address, "On Stellar"/"On Base" under what arrives, the details
   "Your Sodax hub wallet", "Intent ID" and "Deadline". When the card shows, the mainnet demo banner drops its "Swaps on
   Sodax…", "Moves … from Base to Stellar…" and "Minimum you receive…" lines (its warning stays). Piece 3's buttons follow
@@ -3591,8 +3596,11 @@ entry without its two-person review counts as absent.
   it: the fee row (piece D, waits on S2) and "If it can't finish, Sodax sends your money back." (waits on S1).
 
 Tests: `packages/core/test/reviewed-programs.test.ts` (the SDK's own bytes for every pair with each fee mode and both
-bridges; unsigned is today's; P6's wrong networks; one-byte mutations), `packages/web/test/auth/reviewed-programs.test.ts`,
-`apps/e2e/tests/approval-reviewed-programs.spec.ts` (a test-signed copy of the window's list, REVIEWED_PROGRAMS_ENV).
+bridges; the sample partner's own requests, `fixtures/sodax-sample-requests.json` from `capture-sample-requests.mjs`;
+unsigned is today's; the review records against the real files; what the vault sends; P6's wrong networks; one-byte
+mutations; the bridge one field at a time), `packages/web/test/auth/reviewed-programs.test.ts`,
+`apps/e2e/tests/approval-reviewed-programs.spec.ts` (a test-only fixture re-exported by a copy of the window's list,
+REVIEWED_PROGRAMS_ENV).
 `docs/operations.md` "Reviewed program calls" has signing, removing and the switch; D1080 the choices made while building.
 
 ### Instant sign-in: the API's part (D982 piece 3; migration 0040; live on sandbox-dev since 2026-12-09, behind its switch)

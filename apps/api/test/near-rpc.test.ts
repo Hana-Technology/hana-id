@@ -334,3 +334,25 @@ describe('the endpoint list (NEAR_RPC_FALLBACKS)', () => {
     expect(nearRpc({ NEAR_RPC: A })).toBeInstanceOf(Rpc);
   });
 });
+
+describe('the error says why an endpoint gave no answer (RpcError.failover, D1082: the sessions floor logs it)', () => {
+  it('the transport\'s reason for no answer; none for a node\'s own JSON-RPC error', async () => {
+    const reason = async (reply: Reply): Promise<[string | undefined, number | undefined]> => {
+      vi.restoreAllMocks();
+      stubRpc({ [A]: [reply] });
+      const err = (await rpcOf([A]).view(env.SIGNER_ACCOUNT, 'get_config', {}).catch((e: unknown) => e)) as RpcError;
+      expect(err).toBeInstanceOf(RpcError);
+      return [err.failover, err.httpStatus];
+    };
+    expect(await reason('network')).toEqual(['network', undefined]);
+    expect(await reason('hang')).toEqual(['timeout', undefined]);
+    expect(await reason(new Response('Rate limits exceeded', { status: 429 }))).toEqual(['http_429', 429]);
+    expect(await reason(jsonrpc({ error: { code: -429, message: 'busy' } }, 429))).toEqual(['http_429', 429]);
+    expect(await reason(new Response('<html>bad gateway</html>', { status: 502 }))).toEqual(['http_5xx', 502]);
+    expect(await reason(new Response('<html>hi</html>', { status: 200 }))).toEqual(['not_jsonrpc', 200]);
+    expect(await reason(jsonrpc({}))).toEqual(['not_jsonrpc', 200]);
+    expect(await reason(handlerError('NO_SYNCED_BLOCKS'))).toEqual(['not_synced', 200]);
+    expect(await reason(handlerError('UNKNOWN_ACCOUNT'))).toEqual([undefined, 200]);
+    expect(await reason(jsonrpc({ error: { code: -429, message: 'THIS ENDPOINT IS DEPRECATED!' } }, 403))).toEqual([undefined, 403]);
+  });
+});

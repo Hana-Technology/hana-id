@@ -3662,6 +3662,13 @@ What still limits a person at an unlocked browser:
     the right shape, comes from a block under 60 s old, and is no more than now + 2 minutes; the row is never
     lowered. Staff's `admin <env> floor:refresh` reads it at once (it carries no value: nobody can set or lower the
     row through the API). `apps/api/src/vault/floor.ts`.
+  - The providers are `rpc` and every `apiRpcFallbacks` URL (sandbox-dev since D1082: FastNear, dRPC, ZAN, Intear,
+    four companies; one good read is enough). The other side of "the highest wins": **any one listed provider can,
+    by lying, raise the row** (to at most now + 2 minutes, never lower it), which ends every share made before that
+    time (everyone signed out, nothing exposed: a denial of service, as a lying provider already can by refusing
+    derives). So list only providers trusted like `rpc`; each one added is one more party able to do that. A
+    provider's 429 is retried up to twice within its own time bound and never counts against another provider (each
+    read has its own health record).
   - Each share records its session's **open time on the chain's clock** (`session_opened_at`, from the contract's
     `get_session_opened` when the share is made), compared with the floor as the contract compares it (equality is
     live). A share with no open time (made before migration 0050, or the read failed) is judged by the safe rule:
@@ -3680,8 +3687,9 @@ What still limits a person at an unlocked browser:
     waits for the chain; past 15 minutes (or with no row) the request reads the chain itself (1.5 s in all) and with
     no good read unlock, wake and touch answer `503 sessions_floor_unavailable` ("try again"): nothing is revoked,
     nobody is signed out, and the vault keeps the session for the next try.
-    Sign-outs never wait for the row or the chain. Logs: `sessions_floor_read_failed`, `sessions_floor_stale` (at 3
-    and 15 minutes), `sessions_floor_unavailable`; none names an RPC URL.
+    Sign-outs never wait for the row or the chain. Logs: `sessions_floor_provider_failed` (each failed provider: its
+    host and reason, D1082), `sessions_floor_read_failed`, `sessions_floor_stale` (at 3 and 15 minutes),
+    `sessions_floor_unavailable`; none names an RPC URL (a host only: a path or query can carry an API key).
   - **How soon** after the owner's call executes a stolen profile's unlock is refused: about a minute (up to about
     75 s); a few seconds after `floor:refresh`; 3 minutes if the cron stopped; 15 minutes if every provider is down
     (then no unlock until a read works). A tab with the key already in memory ends at its next API contact

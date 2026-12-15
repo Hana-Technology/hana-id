@@ -16,7 +16,11 @@ import {
   FLOOR_BLOCK_MAX_AGE_MS,
   FLOOR_FRESH_MS,
   FLOOR_FUTURE_MARGIN_MS,
+  FLOOR_429_JITTER_MS,
+  FLOOR_429_RETRIES,
+  FLOOR_429_WAIT_MS,
   FLOOR_GRACE_MS,
+  FLOOR_RETRY_MIN_LEFT_MS,
   NULL_OPENED_MARGIN_MS,
   REQUEST_READ_TIMEOUT_MS,
   type FloorRead,
@@ -25,8 +29,10 @@ import {
   readFloor,
   readFloorAt,
   refreshSessionsFloor,
+  rpcHost,
   sweepFloor,
 } from '../src/vault/floor.ts';
+import { rpcHealth } from '../src/near/rpc.ts';
 import { clearKekCache } from '../src/vault/kek.ts';
 import { OPENED_FUTURE_MARGIN_MS, trustedOpenedAt } from '../src/vault/floor-sql.ts';
 import { AdminRpc } from '../src/rpc/admin.ts';
@@ -267,16 +273,44 @@ describe('share creation records the session’s open time', () => {
  * own). `at`: the clock the block's age is counted from; a test that judges at a fixed `now` passes it, so the age the
  * refresher sees is exactly `blockAgeMs` (with the real clock it shrinks by whatever time passes before the fetch).
  */
-type Provider = { floor?: number; blockAgeMs?: number; down?: boolean; shape?: unknown };
+type Provider = {
+  floor?: number;
+  blockAgeMs?: number;
+  down?: boolean;
+  shape?: unknown;
+  /** Answer HTTP 429 to this many calls (`method`: only to that method's), then answer as usual. */
+  limited?: number;
+  limitedMethod?: 'query' | 'block';
+  /** Answer this status with this body to every call. */
+  answer?: { status: number; body: string };
+  /** The fetch fails (a network error), or never answers (until its signal aborts). */
+  unreachable?: boolean;
+  hang?: boolean;
+  /** The block read answers no time. */
+  noTime?: boolean;
+};
 function providers(map: Record<string, Provider>, at?: number): { calls: string[] } {
   const calls: string[] = [];
+  const limitedLeft = new Map(Object.entries(map).map(([u, p]) => [u, p.limited ?? 0]));
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = input instanceof Request ? input.url : String(input);
     const p = map[url];
     if (!p) throw new Error(`Unexpected fetch to ${url}`);
     const body = JSON.parse(String(init?.body)) as { id: string; method: string };
     calls.push(`${url} ${body.method}`);
+    if (p.unreachable) throw new TypeError('fetch failed');
+    if (p.hang) {
+      return new Promise<Response>((_, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal!.reason));
+      });
+    }
+    if ((limitedLeft.get(url) ?? 0) > 0 && (!p.limitedMethod || p.limitedMethod === body.method)) {
+      limitedLeft.set(url, limitedLeft.get(url)! - 1);
+      return new Response('Rate limits exceeded', { status: 429 });
+    }
+    if (p.answer) return new Response(p.answer.body, { status: p.answer.status });
     if (p.down) return new Response('<html>502</html>', { status: 502 });
+    if (body.method === 'block' && p.noTime) return Response.json({ jsonrpc: '2.0', id: body.id, result: { header: { hash: 'B' } } });
     if (body.method === 'query') {
       const value = p.shape ?? { paused: false, sessions_valid_from_ms: p.floor };
       return Response.json({ jsonrpc: '2.0', id: body.id, result: { result: [...new TextEncoder().encode(JSON.stringify(value))], block_hash: 'B', block_height: 1 } });
@@ -311,11 +345,11 @@ describe('the refresher', () => {
     providers({ [A]: { floor: now + FLOOR_FUTURE_MARGIN_MS - 30_000 } }, now);
     expect(await readFloorAt(A, SIGNER, now, 1000)).toEqual({ ok: true, floorMs: now + FLOOR_FUTURE_MARGIN_MS - 30_000 });
     providers({ [A]: { shape: [1] } }, now);
-    expect(await readFloorAt(A, SIGNER, now, 1000)).toEqual({ ok: false, reason: 'shape' });
+    expect(await readFloorAt(A, SIGNER, now, 1000)).toEqual({ ok: false, reason: 'shape', step: 'view' });
     // The exact edges: a block a minute old is old, one a millisecond younger is good; a value at now + 2 min is good,
     // one a millisecond past it is not.
     providers({ [A]: { floor: 1, blockAgeMs: FLOOR_BLOCK_MAX_AGE_MS } }, now);
-    expect(await readFloorAt(A, SIGNER, now, 1000)).toEqual({ ok: false, reason: 'old_block' });
+    expect(await readFloorAt(A, SIGNER, now, 1000)).toEqual({ ok: false, reason: 'old_block', blockAgeMs: FLOOR_BLOCK_MAX_AGE_MS });
     providers({ [A]: { floor: 1, blockAgeMs: FLOOR_BLOCK_MAX_AGE_MS - 1 } }, now);
     expect(await readFloorAt(A, SIGNER, now, 1000)).toEqual({ ok: true, floorMs: 1 });
     providers({ [A]: { floor: now + FLOOR_FUTURE_MARGIN_MS } }, now);
@@ -337,17 +371,113 @@ describe('the refresher', () => {
     // Swept already: these runs have no sweep to do.
     await setFloor(7, t0, 7);
     const down = async (r: (url: string) => Promise<FloorRead>, at: number) => linesOf(() => refreshSessionsFloor(env, at, r));
-    const fail = async (): Promise<FloorRead> => ({ ok: false, reason: 'unreachable' });
+    const fail = async (): Promise<FloorRead> => ({ ok: false, reason: 'timeout' });
     const at = (ms: number) => down(fail, t0 + ms);
     const one = await at(MIN);
-    expect(one.map((l) => l.event)).toEqual(['sessions_floor_read_failed']);
-    expect(one[0]).toMatchObject({ level: 'error', code: 'near_unavailable', failedReads: 1, floorAgeMs: MIN });
+    expect(one.map((l) => l.event)).toEqual(['sessions_floor_provider_failed', 'sessions_floor_read_failed']);
+    expect(one[0]).toMatchObject({ level: 'warn', event: 'sessions_floor_provider_failed', code: 'timeout', rpcEndpoint: 0, rpcHost: new URL(env.NEAR_RPC).host });
+    expect(one[1]).toMatchObject({ level: 'error', code: 'near_unavailable', failedReads: 1, floorAgeMs: MIN });
     expect((await at(FLOOR_FRESH_MS)).filter((l) => l.event === 'sessions_floor_stale')).toEqual([expect.objectContaining({ level: 'error', code: 'stale' })]);
     expect((await at(FLOOR_FRESH_MS + MIN)).filter((l) => l.event === 'sessions_floor_stale')).toEqual([]);
     expect((await at(FLOOR_GRACE_MS)).filter((l) => l.event === 'sessions_floor_stale')).toEqual([expect.objectContaining({ code: 'unavailable' })]);
     expect(await getFloorRow(env.DB, SIGNER)).toEqual({ floorMs: 7, checkedAt: t0, sweptMs: 7 });
-    // No line names a URL (they can carry an API key).
-    expect(JSON.stringify(await at(2 * MIN))).not.toContain('rpc.test');
+    // No line names a URL (they can carry an API key): the host alone (D1082).
+    const later = JSON.stringify(await at(2 * MIN));
+    expect(later).toContain(`"rpcHost":"${new URL(env.NEAR_RPC).host}"`);
+    expect(later).not.toContain(env.NEAR_RPC.includes('://') ? '://' : env.NEAR_RPC);
+  });
+});
+
+describe('each provider\'s failure, logged and returned (D1082)', () => {
+  const now = Date.UTC(2026, 11, 15, 10, 0);
+  const noWait = { sleep: async () => undefined, random: () => 0 };
+
+  it('names why a read failed: timeout, network, HTTP status, no JSON-RPC answer, a node\'s JSON-RPC error, no block time, and the call it stopped at', async () => {
+    providers({ [A]: { hang: true } }, now);
+    expect(await readFloorAt(A, SIGNER, now, 50)).toEqual({ ok: false, reason: 'timeout', step: 'view' });
+    providers({ [A]: { unreachable: true } }, now);
+    expect(await readFloorAt(A, SIGNER, now, 1000)).toEqual({ ok: false, reason: 'network', step: 'view' });
+    providers({ [A]: { down: true } }, now);
+    expect(await readFloorAt(A, SIGNER, now, 1000)).toEqual({ ok: false, reason: 'http_5xx', status: 502, step: 'view' });
+    providers({ [A]: { answer: { status: 200, body: '<html>hello</html>' } } }, now);
+    expect(await readFloorAt(A, SIGNER, now, 1000)).toEqual({ ok: false, reason: 'not_jsonrpc', status: 200, step: 'view' });
+    // rpc.testnet.near.org's and rpc.testnet.pagoda.co's answer once deprecated: a JSON-RPC error on a 403.
+    providers({ [A]: { answer: { status: 403, body: JSON.stringify({ jsonrpc: '2.0', id: 'x', error: { code: -429, message: 'THIS ENDPOINT IS DEPRECATED!' } }) } } }, now);
+    expect(await readFloorAt(A, SIGNER, now, 1000)).toEqual({ ok: false, reason: 'rpc_error', status: 403, step: 'view' });
+    providers({ [A]: { floor: 1, noTime: true } }, now);
+    expect(await readFloorAt(A, SIGNER, now, 1000)).toEqual({ ok: false, reason: 'no_block_time', step: 'block' });
+    providers({ [A]: { floor: 1, limited: 9, limitedMethod: 'block' } }, now);
+    expect(await readFloorAt(A, SIGNER, now, 1000, noWait)).toEqual({ ok: false, reason: 'http_429', status: 429, step: 'block', retries: 2 });
+  });
+
+  it('a 429 is retried after a jittered wait, at most twice, only while the bound leaves room', async () => {
+    const waits: number[] = [];
+    const sleep = async (ms: number) => void waits.push(ms);
+    const { calls } = providers({ [A]: { floor: 9, limited: 1 } }, now);
+    expect(await readFloorAt(A, SIGNER, now, 1000, { sleep, random: () => 0.5 })).toEqual({ ok: true, floorMs: 9, retries: 1 });
+    expect(waits).toEqual([FLOOR_429_WAIT_MS + FLOOR_429_JITTER_MS / 2]);
+    expect(calls).toEqual([`${A} query`, `${A} query`, `${A} block`]);
+    // A 429 on the block read is retried on its own (the view is not asked again); the retries are counted across both.
+    const both = providers({ [A]: { floor: 9, limited: 1, limitedMethod: 'block' } }, now);
+    expect(await readFloorAt(A, SIGNER, now, 1000, noWait)).toEqual({ ok: true, floorMs: 9, retries: 1 });
+    expect(both.calls).toEqual([`${A} query`, `${A} block`, `${A} block`]);
+    // Always limited: two retries, then the 429 is the answer.
+    const always = providers({ [A]: { floor: 9, limited: 99 } }, now);
+    expect(await readFloorAt(A, SIGNER, now, 1000, noWait)).toEqual({ ok: false, reason: 'http_429', status: 429, step: 'view', retries: FLOOR_429_RETRIES });
+    expect(always.calls).toHaveLength(1 + FLOOR_429_RETRIES);
+    // No room left in the bound after the wait: no retry (a bound of 400 ms minus a 150 ms wait leaves under 300 ms).
+    const tight = providers({ [A]: { floor: 9, limited: 1 } }, now);
+    expect(await readFloorAt(A, SIGNER, now, FLOOR_429_WAIT_MS + FLOOR_RETRY_MIN_LEFT_MS - 1, noWait)).toEqual({ ok: false, reason: 'http_429', status: 429, step: 'view' });
+    expect(tight.calls).toHaveLength(1);
+    // Other failures are never retried.
+    const down = providers({ [A]: { down: true } }, now);
+    await readFloorAt(A, SIGNER, now, 1000, noWait);
+    expect(down.calls).toHaveLength(1);
+  });
+
+  it('one provider\'s 429 never counts against another: each read has its own health record, and the isolate\'s is untouched', async () => {
+    rpcHealth.clear();
+    providers({ [A]: { limited: 99, floor: 5 }, [B]: { floor: 7 }, [C]: { floor: 6 } }, now);
+    const r = await readFloor(threeProviders, now, 1000, (url, signer, at, t) => readFloorAt(url, signer, at, t, noWait));
+    expect(r).toMatchObject({ best: 7, good: 2, failed: 1 });
+    expect(r.providers).toEqual([
+      { host: 'a.rpc.test', ok: false, reason: 'http_429', status: 429, step: 'view', retries: 2 },
+      { host: 'b.rpc.test', ok: true },
+      { host: 'c.rpc.test', ok: true },
+    ]);
+    expect(rpcHealth.order([A, B, C])).toEqual([0, 1, 2]);
+  });
+
+  it('logs every failed provider (warn) with its index, host and reason, also when another read was good; never the path or query (they can carry a key)', async () => {
+    const KEYED = 'https://d.rpc.test/v1/secret-path?apikey=key-7f3a9c';
+    const withKey = { ...env, NEAR_RPC: A, NEAR_RPC_FALLBACKS: JSON.stringify([B, C, KEYED]) } as typeof env;
+    providers({ [A]: { floor: 50 }, [B]: { floor: 1, blockAgeMs: 90_000 }, [C]: { answer: { status: 429, body: 'Rate limits exceeded' } }, [KEYED]: { down: true } }, now);
+    let r: Awaited<ReturnType<typeof refreshSessionsFloor>> | undefined;
+    const lines = await linesOf(async () => {
+      r = await refreshSessionsFloor(withKey, now, (url, signer, at, t) => readFloorAt(url, signer, at, t, noWait));
+    });
+    expect(r).toMatchObject({ floorMs: 50, good: 1, failed: 3 });
+    expect(r!.providers.map((p) => [p.host, p.ok, p.reason])).toEqual([
+      ['a.rpc.test', true, undefined],
+      ['b.rpc.test', false, 'old_block'],
+      ['c.rpc.test', false, 'http_429'],
+      ['d.rpc.test', false, 'http_5xx'],
+    ]);
+    const failed = lines.filter((l) => l.event === 'sessions_floor_provider_failed');
+    expect(failed).toEqual([
+      expect.objectContaining({ level: 'warn', outcome: 'error', code: 'old_block', rpcEndpoint: 1, rpcHost: 'b.rpc.test', blockAgeMs: 90_000 }),
+      expect.objectContaining({ level: 'warn', code: 'http_429', rpcEndpoint: 2, rpcHost: 'c.rpc.test', status: 429, floorStep: 'view', retries: 2 }),
+      expect.objectContaining({ level: 'warn', code: 'http_5xx', rpcEndpoint: 3, rpcHost: 'd.rpc.test', status: 502, floorStep: 'view' }),
+    ]);
+    // A good read with failures beside it is no read failure.
+    expect(lines.filter((l) => l.event === 'sessions_floor_read_failed')).toEqual([]);
+    const text = JSON.stringify(lines) + JSON.stringify(r);
+    for (const secret of ['secret-path', 'apikey', 'key-7f3a9c', 'https://']) expect(text).not.toContain(secret);
+  });
+
+  it('rpcHost: the host alone, port kept, credentials and path dropped', () => {
+    expect(rpcHost('https://user:pass@rpc.example:8443/v1/key-1?x=y')).toBe('rpc.example:8443');
+    expect(rpcHost('not a url')).toBe('invalid');
   });
 });
 
@@ -467,7 +597,12 @@ describe('when the chain can’t be read (D1077 answer 1a)', () => {
     expect(REQUEST_READ_TIMEOUT_MS).toBe(1500);
     const hung = (): Promise<FloorRead> => new Promise(() => undefined);
     const t0 = Date.now();
-    expect(await readFloor(threeProviders, t0, 60, hung)).toEqual({ best: null, good: 0, failed: 3 });
+    expect(await readFloor(threeProviders, t0, 60, hung)).toEqual({
+      best: null,
+      good: 0,
+      failed: 3,
+      providers: [A, B, C].map((u) => ({ host: new URL(u).host, ok: false, reason: 'timeout' })),
+    });
     expect(Date.now() - t0).toBeLessThan(1000);
   });
 
@@ -588,7 +723,7 @@ describe('AdminRpc.refreshSessionsFloor ("refresh now")', () => {
     expect(await rpc.refreshSessionsFloor({ ...hana(), floorMs: 1 })).toMatchObject({ ok: false, code: 'bad_request' });
     expect(await getFloorRow(env.DB, SIGNER)).toBeNull();
     const r = await rpc.refreshSessionsFloor(hana());
-    expect(r).toEqual({ ok: true, floor: { floorMs: opened + 1, checkedAt: expect.any(Number), goodReads: 1, failedReads: 0, sharesEnded: 1, sweepDone: true } });
+    expect(r).toEqual({ ok: true, floor: { floorMs: opened + 1, checkedAt: expect.any(Number), goodReads: 1, failedReads: 0, providers: [{ host: new URL(env.NEAR_RPC).host, ok: true }], sharesEnded: 1, sweepDone: true } });
     expect(await rawShare(s.shareId)).toMatchObject({ share_enc_len: 0 });
     // Again: nothing more to sweep.
     expect(await rpc.refreshSessionsFloor(hana())).toMatchObject({ ok: true, floor: { sharesEnded: 0, sweepDone: null } });

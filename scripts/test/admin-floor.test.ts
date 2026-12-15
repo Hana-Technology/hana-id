@@ -3,7 +3,7 @@
 // value, reports what the API read and swept, and says what to do when it can't; the token never reaches the terminal.
 import type { Manifest } from '@hana-id/env';
 import { describe, expect, it } from 'vitest';
-import { FLOOR_REFRESH_PATH, type FloorRefreshDeps, floorRefresh } from '../lib/admin-floor.ts';
+import { FLOOR_REFRESH_PATH, type FloorRefreshDeps, floorRefresh, providerLine } from '../lib/admin-floor.ts';
 import { CliError } from '../lib/cli.ts';
 
 const TOKEN = 'access-token-for-tests-only-0123456789abcdef';
@@ -54,6 +54,43 @@ describe('admin floor:refresh (D1077)', () => {
     const { d, lines } = deps(() => floor({ goodReads: 0, failedReads: 3, checkedAt: NOW - 5 * 60_000 }));
     await expect(floorRefresh(m, d)).rejects.toThrow('The chain could not be read');
     expect(lines.join('\n')).toContain('Last good read 300 s ago');
+  });
+
+  it('prints each provider\'s result under the summary (D1082): host, and why a read failed', async () => {
+    const providers = [
+      { host: 'test.rpc.fastnear.com', ok: true, retries: 1 },
+      { host: 'near-testnet.drpc.org', ok: false, reason: 'http_429', status: 429, step: 'view', retries: 2 },
+      { host: 'api.zan.top', ok: false, reason: 'old_block', blockAgeMs: 75_400 },
+      { host: 'testnet-rpc.intea.rs', ok: false, reason: 'timeout', step: 'block' },
+    ];
+    const { d, lines } = deps(() => floor({ goodReads: 1, failedReads: 3, providers }));
+    await floorRefresh(m, d);
+    expect(lines).toEqual([
+      expect.stringContaining('read now from 1 provider(s), 3 failed'),
+      '  test.rpc.fastnear.com: good read, after 1 retry on HTTP 429',
+      '  near-testnet.drpc.org: failed (http_429, HTTP 429, at the view call), after 2 retries on HTTP 429',
+      '  api.zan.top: failed (old_block, block 75 s old)',
+      '  testnet-rpc.intea.rs: failed (timeout, at the block call)',
+      'Sweep: 4 share(s) ended, done.',
+    ]);
+    // No good read: the providers are listed before the failure.
+    const none = deps(() => floor({ goodReads: 0, failedReads: 1, providers: [providers[3]] }));
+    await expect(floorRefresh(m, none.d)).rejects.toThrow('The chain could not be read');
+    expect(none.lines).toContain('  testnet-rpc.intea.rs: failed (timeout, at the block call)');
+    // An API before D1082 sends no list: the summary alone, as before.
+    const old = deps(() => floor());
+    await floorRefresh(m, old.d);
+    expect(old.lines.some((l) => l.startsWith('  '))).toBe(false);
+  });
+
+  it('prints only host- and code-shaped text from the answer (anything else as ?), and at most 8 providers', async () => {
+    expect(providerLine({ host: 'evil.example/path?key=1', ok: false, reason: 'x\u001b[31m', step: 'view; rm -rf', status: -1 })).toBe('  ?: failed (?)');
+    expect(providerLine(null)).toBe('  ?: failed (?)');
+    expect(providerLine({ host: 'rpc.example:8443', ok: false, reason: 'rpc_error', status: 403 })).toBe('  rpc.example:8443: failed (rpc_error, HTTP 403)');
+    const many = Array.from({ length: 12 }, (_, i) => ({ host: `p${i}.example`, ok: true }));
+    const { d, lines } = deps(() => floor({ providers: many }));
+    await floorRefresh(m, d);
+    expect(lines.filter((l) => l.startsWith('  '))).toHaveLength(8);
   });
 
   it('refuses without an admin Worker or an Access sign-in, before any request; names each refusal; never prints the token', async () => {

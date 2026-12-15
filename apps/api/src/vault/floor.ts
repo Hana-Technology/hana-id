@@ -25,7 +25,7 @@
 import { eventId } from '../changes/guard.ts';
 import type { Env } from '../env.ts';
 import { log } from '../log.ts';
-import { RpcHealth, nearRpcEndpoint, rpcEndpoints } from '../near/rpc.ts';
+import { type Rpc, RpcError, RpcHealth, nearRpcEndpoint, rpcEndpoints } from '../near/rpc.ts';
 import { NULL_OPENED_MARGIN_MS, cutOff, cutOffSql, floorSql, notCutOffSql } from './floor-sql.ts';
 import { BLANK_SHARE } from './shares.ts';
 
@@ -59,31 +59,124 @@ export async function getFloorRow(db: D1Database, signer: string): Promise<Floor
   return r ? { floorMs: r.floor_ms, checkedAt: r.checked_at, sweptMs: r.swept_ms } : null;
 }
 
-/** Why one provider's read was not good (logged as counts only, never the URL: it can carry an API key). */
-export type FloorReadFailure = 'unreachable' | 'shape' | 'no_block_time' | 'old_block' | 'future_value';
-export type FloorRead = { ok: true; floorMs: number } | { ok: false; reason: FloorReadFailure };
+/**
+ * Why one provider's read was not good (D1082: logged per provider with its host, never the URL: its path or query can
+ * carry an API key). From the transport (as near/rpc.ts fails over): `timeout` (its own or the read's whole bound),
+ * `network`, `http_429`, `http_5xx`, `not_jsonrpc` (no JSON-RPC answer, e.g. an HTML page), `not_synced`; `rpc_error`
+ * (the node answered a JSON-RPC error, e.g. "THIS ENDPOINT IS DEPRECATED" on a 403); or from the answer: `shape`,
+ * `no_block_time`, `old_block`, `future_value`; `internal` for anything else.
+ */
+export type FloorReadFailure =
+  | 'timeout'
+  | 'network'
+  | 'http_429'
+  | 'http_5xx'
+  | 'not_jsonrpc'
+  | 'not_synced'
+  | 'rpc_error'
+  | 'shape'
+  | 'no_block_time'
+  | 'old_block'
+  | 'future_value'
+  | 'internal';
+/** Which call a failed read stopped at: the `get_config` view or the `block` read for its time. */
+export type FloorReadStep = 'view' | 'block';
+export type FloorRead =
+  | { ok: true; floorMs: number; retries?: number }
+  | {
+      ok: false;
+      reason: FloorReadFailure;
+      /** The HTTP status, when the provider answered one. */
+      status?: number;
+      step?: FloorReadStep;
+      /** `old_block`: how old the block was (ms). */
+      blockAgeMs?: number;
+      /** How many times a 429 was retried before this result (D1082). */
+      retries?: number;
+    };
+
+/** D1082: a provider's 429 is retried at most this many times within the read's bound, after a jittered wait. */
+export const FLOOR_429_RETRIES = 2;
+/** The wait before a 429's retry: FLOOR_429_WAIT_MS plus up to FLOOR_429_JITTER_MS at random. */
+export const FLOOR_429_WAIT_MS = 150;
+export const FLOOR_429_JITTER_MS = 250;
+/** A retry is made only when this long is left of the bound after its wait (a call needs time to answer). */
+export const FLOOR_RETRY_MIN_LEFT_MS = 300;
+
+export interface FloorReadOptions {
+  /** The wall clock for the bound (default Date.now; `now` stays the judge's time). */
+  clock?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+  /** 0 ≤ x < 1 (default Math.random): the jitter. */
+  random?: () => number;
+}
+
+const sleepMs = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** A failed call's reason: the transport's when it gave no answer, `rpc_error` for a node's JSON-RPC error, else `shape`. */
+function failureOf(err: unknown, step: FloorReadStep, retries: number): Extract<FloorRead, { ok: false }> {
+  const extra = { step, ...(retries ? { retries } : {}) };
+  if (!(err instanceof RpcError)) return { ok: false, reason: 'shape', ...extra };
+  const status = err.httpStatus !== undefined ? { status: err.httpStatus } : {};
+  if (err.failover === undefined) return { ok: false, reason: err.rpc ? 'rpc_error' : 'internal', ...status, ...extra };
+  return { ok: false, reason: err.failover, ...status, ...extra };
+}
 
 /**
  * One provider's `get_config().sessions_valid_from_ms`, with its block's own time. Its own Rpc over that one URL with
- * its own health record: no failover inside it, and nothing marked down for the isolate's other calls.
+ * its own health record: no failover inside it, and nothing marked down for the isolate's other calls or the other
+ * providers, so one provider's 429 never counts against another. A 429 (on the view or the block read) is retried up
+ * to FLOOR_429_RETRIES times after a jittered wait while the bound leaves room (D1082): a provider that limits bursts
+ * (shared Workers egress addresses) usually answers the next call. Never throws.
  */
-export async function readFloorAt(url: string, signer: string, now: number, timeoutMs: number): Promise<FloorRead> {
-  const rpc = nearRpcEndpoint(url, { viewTimeoutMs: timeoutMs, health: new RpcHealth() });
-  let value: unknown;
-  let blockHash: string | null;
-  let blockTime: number | null;
-  try {
-    ({ value, blockHash } = await rpc.viewInBlock<unknown>(signer, 'get_config', {}, 'optimistic'));
-    blockTime = blockHash === null ? null : await rpc.blockTime(blockHash);
-  } catch {
-    return { ok: false, reason: 'unreachable' };
-  }
+export async function readFloorAt(url: string, signer: string, now: number, timeoutMs: number, opts: FloorReadOptions = {}): Promise<FloorRead> {
+  const clock = opts.clock ?? Date.now;
+  const sleep = opts.sleep ?? sleepMs;
+  const random = opts.random ?? Math.random;
+  const deadline = clock() + timeoutMs;
+  let retries = 0;
+  /** One call with the time left, retried on a 429 while the bound allows. */
+  const attempt = async <T>(step: FloorReadStep, run: (rpc: Rpc) => Promise<T>): Promise<{ ok: true; value: T } | { ok: false; failure: Extract<FloorRead, { ok: false }> }> => {
+    for (;;) {
+      const left = deadline - clock();
+      if (left <= 0) return { ok: false, failure: { ok: false, reason: 'timeout', step, ...(retries ? { retries } : {}) } };
+      try {
+        return { ok: true, value: await run(nearRpcEndpoint(url, { viewTimeoutMs: left, health: new RpcHealth() })) };
+      } catch (err) {
+        const failure = failureOf(err, step, retries);
+        const wait = FLOOR_429_WAIT_MS + Math.floor(random() * FLOOR_429_JITTER_MS);
+        if (failure.reason !== 'http_429' || retries >= FLOOR_429_RETRIES || deadline - clock() - wait < FLOOR_RETRY_MIN_LEFT_MS) return { ok: false, failure };
+        retries++;
+        await sleep(wait);
+      }
+    }
+  };
+  const view = await attempt('view', (rpc) => rpc.viewInBlock<unknown>(signer, 'get_config', {}, 'optimistic'));
+  if (!view.ok) return view.failure;
+  const { value, blockHash } = view.value;
+  const done = retries ? { retries } : {};
   const floor = typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as { sessions_valid_from_ms?: unknown }).sessions_valid_from_ms : undefined;
-  if (!Number.isSafeInteger(floor) || (floor as number) < 0) return { ok: false, reason: 'shape' };
-  if (blockTime === null) return { ok: false, reason: 'no_block_time' };
-  if (now - blockTime >= FLOOR_BLOCK_MAX_AGE_MS) return { ok: false, reason: 'old_block' };
-  if ((floor as number) > now + FLOOR_FUTURE_MARGIN_MS) return { ok: false, reason: 'future_value' };
-  return { ok: true, floorMs: floor as number };
+  if (!Number.isSafeInteger(floor) || (floor as number) < 0) return { ok: false, reason: 'shape', step: 'view', ...done };
+  if (blockHash === null) return { ok: false, reason: 'no_block_time', step: 'view', ...done };
+  const block = await attempt('block', (rpc) => rpc.blockTime(blockHash));
+  if (!block.ok) return block.failure;
+  const blockTime = block.value;
+  const after = retries ? { retries } : {};
+  if (blockTime === null) return { ok: false, reason: 'no_block_time', step: 'block', ...after };
+  if (now - blockTime >= FLOOR_BLOCK_MAX_AGE_MS) return { ok: false, reason: 'old_block', blockAgeMs: now - blockTime, ...after };
+  if ((floor as number) > now + FLOOR_FUTURE_MARGIN_MS) return { ok: false, reason: 'future_value', ...after };
+  return { ok: true, floorMs: floor as number, ...after };
+}
+
+/** One provider's result, as the refresher returns it (and `floor:refresh` prints): its host only, never the URL. */
+export interface FloorProviderResult {
+  host: string;
+  ok: boolean;
+  reason?: FloorReadFailure;
+  status?: number;
+  step?: FloorReadStep;
+  blockAgeMs?: number;
+  retries?: number;
 }
 
 export interface FloorReads {
@@ -91,30 +184,65 @@ export interface FloorReads {
   best: number | null;
   good: number;
   failed: number;
+  /** Every provider's result, in the API's endpoint order (NEAR_RPC first). */
+  providers: FloorProviderResult[];
+}
+
+/** A URL's host (no path, query or credentials: they can carry an API key); `invalid` when it isn't one. */
+export function rpcHost(url: string): string {
+  try {
+    return new URL(url).host || 'invalid';
+  } catch {
+    return 'invalid';
+  }
 }
 
 /**
  * Every configured provider read side by side (`rpcEndpoints`: NEAR_RPC and each fallback); the highest good read.
- * `timeoutMs` bounds each provider's whole read (its view and its block's time), so the call returns by then.
+ * `timeoutMs` bounds each provider's whole read (its view, its block's time and any 429 retry), so the call returns by
+ * then. Each failed provider is logged (`sessions_floor_provider_failed`, warn) with its index, host and reason, also
+ * when another provider's read was good (D1082), so a provider that keeps failing shows before the last one does.
  */
 export async function readFloor(env: Env, now: number, timeoutMs: number, read: typeof readFloorAt = readFloorAt): Promise<FloorReads> {
-  const unreachable: FloorRead = { ok: false, reason: 'unreachable' };
+  const late: FloorRead = { ok: false, reason: 'timeout' };
   const bounded = (url: string): Promise<FloorRead> => {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<FloorRead>((resolve) => {
-      timer = setTimeout(() => resolve(unreachable), timeoutMs);
+    const bound = new Promise<FloorRead>((resolve) => {
+      timer = setTimeout(() => resolve(late), timeoutMs);
     });
-    return Promise.race([read(url, env.SIGNER_ACCOUNT, now, timeoutMs).catch((): FloorRead => unreachable), late]).finally(() => clearTimeout(timer));
+    return Promise.race([read(url, env.SIGNER_ACCOUNT, now, timeoutMs).catch((): FloorRead => ({ ok: false, reason: 'internal' })), bound]).finally(() => clearTimeout(timer));
   };
-  const reads = await Promise.all(rpcEndpoints(env).map(bounded));
+  const urls = rpcEndpoints(env);
+  const reads = await Promise.all(urls.map(bounded));
   let best: number | null = null;
   let good = 0;
-  for (const r of reads) {
-    if (!r.ok) continue;
-    good++;
-    best = best === null ? r.floorMs : Math.max(best, r.floorMs);
-  }
-  return { best, good, failed: reads.length - good };
+  const providers: FloorProviderResult[] = [];
+  reads.forEach((r, i) => {
+    const host = rpcHost(urls[i] as string);
+    if (r.ok) {
+      good++;
+      best = best === null ? r.floorMs : Math.max(best, r.floorMs);
+      providers.push({ host, ok: true, ...(r.retries ? { retries: r.retries } : {}) });
+      return;
+    }
+    const { ok: _ok, ...why } = r;
+    providers.push({ host, ok: false, ...why });
+    log(
+      {
+        event: 'sessions_floor_provider_failed',
+        outcome: 'error',
+        code: r.reason,
+        rpcEndpoint: i,
+        rpcHost: host,
+        ...(r.status !== undefined ? { status: r.status } : {}),
+        ...(r.step ? { floorStep: r.step } : {}),
+        ...(r.blockAgeMs !== undefined ? { blockAgeMs: r.blockAgeMs } : {}),
+        ...(r.retries ? { retries: r.retries } : {}),
+      },
+      'warn',
+    );
+  });
+  return { best, good, failed: reads.length - good, providers };
 }
 
 /**
@@ -186,6 +314,8 @@ export interface FloorRefresh {
   checkedAt: number | null;
   good: number;
   failed: number;
+  /** Each provider's result, NEAR_RPC first (hosts only): what `floor:refresh` prints (D1082). */
+  providers: FloorProviderResult[];
   /** The sweep's result when the floor was above `swept_ms`. */
   sweep: SweepResult | null;
 }
@@ -196,9 +326,9 @@ const crossed = (ageMs: number, level: number): boolean => ageMs >= level && age
 /**
  * The refresher: every provider read (VIEW_TIMEOUT_MS each, side by side), the highest good read recorded, then the
  * sweep when the floor is above `swept_ms` (also after a run with no good read: a sweep a failure stopped goes on).
- * Run by the 1-minute cron and by staff's "refresh now". Never throws for a failed read: it logs
- * `sessions_floor_read_failed` (error), and `sessions_floor_stale` (error) when the last good read turns 3 and 15
- * minutes old.
+ * Run by the 1-minute cron and by staff's "refresh now". Never throws for a failed read: each failed provider is logged
+ * (`sessions_floor_provider_failed`, warn: readFloor), and with no good read `sessions_floor_read_failed` (error), and
+ * `sessions_floor_stale` (error) when the last good read turns 3 and 15 minutes old.
  */
 export async function refreshSessionsFloor(env: Env, now: number = Date.now(), read: typeof readFloorAt = readFloorAt, timeoutMs?: number): Promise<FloorRefresh> {
   const signer = env.SIGNER_ACCOUNT;
@@ -217,7 +347,7 @@ export async function refreshSessionsFloor(env: Env, now: number = Date.now(), r
     }
   }
   const sweep = row && row.floorMs > row.sweptMs ? await sweepFloor(env.DB, signer, now) : null;
-  return { floorMs: row?.floorMs ?? null, checkedAt: row?.checkedAt ?? null, good: reads.good, failed: reads.failed, sweep };
+  return { floorMs: row?.floorMs ?? null, checkedAt: row?.checkedAt ?? null, good: reads.good, failed: reads.failed, providers: reads.providers, sweep };
 }
 
 /** Whether the stored floor is used as it is (a row whose last good read is under FLOOR_FRESH_MS old). */

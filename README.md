@@ -106,7 +106,7 @@ out after sending: it may still land, and the passport shows it on the next read
 ```sh
 S=hana-id-stamps-dev1.testnet          # the stamps contract: near.demoStamps in envs/sandbox-dev.json
 A=cceaf5d33b7b0fff98c15d9c3669dcfb2e0b2d1d20282382dcbfd3ad93d770c4   # a traveller who holds all six
-RPC=https://rpc.testnet.near.org
+RPC=https://test.rpc.fastnear.com      # rpc.testnet.near.org is deprecated (D1082)
 view() { curl -s $RPC -H 'content-type: application/json' -d "{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"method\":\"query\",\"params\":{\"request_type\":\"call_function\",\"finality\":\"final\",\"account_id\":\"$1\",\"method_name\":\"$2\",\"args_base64\":\"$(printf '%s' "$3" | base64)\"}}" | jq -r '.result.result | implode'; }
 
 view $S catalog '{}'
@@ -221,7 +221,7 @@ and, for the write, `{"to":"cceaf5d3…","by":"hana-id-near-relay-dev1.testnet",
 View calls on the guestbook and the signer contract, anyone can run (read-only, public RPC, as in A):
 
 ```sh
-RPC=https://rpc.testnet.near.org
+RPC=https://test.rpc.fastnear.com      # rpc.testnet.near.org is deprecated (D1082)
 view() { curl -s $RPC -H 'content-type: application/json' -d "{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"method\":\"query\",\"params\":{\"request_type\":\"call_function\",\"finality\":\"final\",\"account_id\":\"$1\",\"method_name\":\"$2\",\"args_base64\":\"$(printf '%s' "$3" | base64)\"}}" | jq -r '.result.result | implode'; }
 
 # The guestbook: how many messages, and the latest (newest first)

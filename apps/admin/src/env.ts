@@ -124,9 +124,20 @@ export interface AdminRpcClient {
   systemStatus(c: unknown): Answer<ApiSystemStatus>;
   /**
    * D1077, "refresh now": the API reads the owner's "end every session" floor from the chain at once and sweeps after a
-   * raise. Carries no value. `sweepDone` null: no sweep was due.
+   * raise. Carries no value. `sweepDone` null: no sweep was due. `providers` (D1082; absent from an older API): each
+   * provider's result by host (never a URL), passed to `floor:refresh` as it is.
    */
-  refreshSessionsFloor(c: unknown): Answer<{ floor: { floorMs: number | null; checkedAt: number | null; goodReads: number; failedReads: number; sharesEnded: number; sweepDone: boolean | null } }>;
+  refreshSessionsFloor(c: unknown): Answer<{
+    floor: {
+      floorMs: number | null;
+      checkedAt: number | null;
+      goodReads: number;
+      failedReads: number;
+      providers?: { host: string; ok: boolean; reason?: string; status?: number; step?: string; blockAgeMs?: number; retries?: number }[];
+      sharesEnded: number;
+      sweepDone: boolean | null;
+    };
+  }>;
   /** "Gas sponsorship" (D843): one sponsored chain's relayer, its waiting transactions and staff log. */
   evmRelayDetail(c: unknown): Answer<{ detail: EvmRelayDetail }>;
   /** One relayer staff tool (D843): done, or the relayer's reason. */

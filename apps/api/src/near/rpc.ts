@@ -16,6 +16,11 @@ export class RpcError extends Error {
     message: string,
     readonly rpc: RpcErrorBody | null,
     readonly httpStatus?: number,
+    /**
+     * Why the endpoint gave no answer (the same reason `call` fails over for), or undefined for an answer the node gave
+     * (a JSON-RPC error). Read by the sessions floor's per-provider log (vault/floor.ts); never a URL.
+     */
+    readonly failover?: FailoverReason,
   ) {
     super(message);
     this.name = 'RpcError';
@@ -389,7 +394,8 @@ async function callOne<T>(url: string, body: string, timeoutMs: number): Promise
     res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body, signal: AbortSignal.timeout(timeoutMs) });
   } catch (err) {
     const timedOut = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
-    return { ok: false, error: new RpcError(`NEAR RPC unreachable: ${err instanceof Error ? err.message : String(err)}`, null), failover: timedOut ? 'timeout' : 'network' };
+    const failover: FailoverReason = timedOut ? 'timeout' : 'network';
+    return { ok: false, error: new RpcError(`NEAR RPC unreachable: ${err instanceof Error ? err.message : String(err)}`, null, undefined, failover), failover };
   }
   const status = res.status;
   const transport: FailoverReason | null = status === 429 ? 'http_429' : status >= 500 ? 'http_5xx' : null;
@@ -398,15 +404,20 @@ async function callOne<T>(url: string, body: string, timeoutMs: number): Promise
     parsed = await res.json();
   } catch {
     // 408/504 from the RPC proxy means it gave up waiting, like the TIMEOUT error.
-    return { ok: false, error: new RpcError(status === 408 || status === 504 ? 'TIMEOUT' : `NEAR RPC answered HTTP ${status}`, null, status), failover: transport ?? 'not_jsonrpc' };
+    const failover = transport ?? 'not_jsonrpc';
+    return { ok: false, error: new RpcError(status === 408 || status === 504 ? 'TIMEOUT' : `NEAR RPC answered HTTP ${status}`, null, status, failover), failover };
   }
   const answer = (typeof parsed === 'object' && parsed !== null ? parsed : {}) as { result?: T; error?: RpcErrorBody };
   if (answer.error) {
     const notSynced = NOT_SYNCED.has(answer.error.cause?.name ?? '') || NOT_SYNCED.has(answer.error.name ?? '');
-    return { ok: false, error: new RpcError(rpcErrorText(answer.error), answer.error, status), failover: transport ?? (notSynced ? 'not_synced' : null) };
+    const failover = transport ?? (notSynced ? 'not_synced' : null);
+    return { ok: false, error: new RpcError(rpcErrorText(answer.error), answer.error, status, failover ?? undefined), failover };
   }
-  if (answer.result === undefined) return { ok: false, error: new RpcError(`NEAR RPC answered HTTP ${status} without a result`, null, status), failover: transport ?? 'not_jsonrpc' };
-  if (transport) return { ok: false, error: new RpcError(`NEAR RPC answered HTTP ${status}`, null, status), failover: transport };
+  if (answer.result === undefined) {
+    const failover = transport ?? 'not_jsonrpc';
+    return { ok: false, error: new RpcError(`NEAR RPC answered HTTP ${status} without a result`, null, status, failover), failover };
+  }
+  if (transport) return { ok: false, error: new RpcError(`NEAR RPC answered HTTP ${status}`, null, status, transport), failover: transport };
   return { ok: true, value: answer.result };
 }
 

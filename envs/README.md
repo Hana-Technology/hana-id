@@ -273,9 +273,12 @@ synced block), never for an answer, a JSON-RPC error included. Unset, the API fa
 the API reads it (`NEAR_RPC_FALLBACKS` in its generated config): a change needs the API's `gen` and a redeploy, no page
 build. Every provider listed is trusted like `rpc` for the API's views whenever the ones before it fail, so list only
 providers you would accept as `rpc`; keep provider API keys out of these URLs (the manifest is committed). sandbox-dev:
-`https://near-testnet.drpc.org`, then `https://rpc.testnet.near.org` last (D977, 2026-12-08; the other way round before:
-both answered `status` with `chain_id` testnet and the signer's `view_account` when added, 2026-11-06). The API's
-first two endpoints are also the passkey pair, read side by side (D972): fastnear and dRPC.
+`https://near-testnet.drpc.org`, then `https://api.zan.top/near-testnet` (ZAN) and `https://testnet-rpc.intea.rs`
+(Intear) since D1082 (2026-12-15; `https://rpc.testnet.near.org` last before, from D977: deprecated, about 3.2 s a
+call, then 429 "THIS ENDPOINT IS DEPRECATED", and run by FastNear as `rpc` is). The API's first two endpoints are also
+the passkey pair, read side by side (D972): fastnear and dRPC. The sessions floor reads every one of them at once
+(D1077, D1082): four companies, one good read is enough; docs/operations.md "Ending every session reaches the unlock"
+has the measurements and the playbook.
 
 `apiRpcFallbackOperators` (optional on testnet; on a production network required with `apiRpcFallbacks`; D903): who runs
 each `apiRpcFallbacks` URL, one name per URL in the same order. They may share an operator with `rpc` (the API only

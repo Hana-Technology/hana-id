@@ -1,7 +1,7 @@
 ### D1082. sandbox-dev's API reads NEAR through FastNear, dRPC, ZAN and Intear: rpc.testnet.near.org is dropped, and a provider's 429 is retried within its time bound
 - Date 2026-12-15 · Status: **asked for by the main session after a live failure (the brief: replace near.org with a
   better provider from another company, log each failed provider, consider a 429 retry); built here, not merged, not
-  deployed; for the Tech Lead to confirm at review** · Branch: `fix/sessions-floor-providers` · Relates to D435 (the
+  deployed; PR 429's security review: no high or medium, its lows fixed (4 below), its point 1 left to confirm; for the Tech Lead to confirm at review** · Branch: `fix/sessions-floor-providers` · Relates to D435 (the
   API's failover), D903 and D904 (operators), D972 (the passkey pair, unchanged)
 - **What failed.** After the deploy of tag `sandbox-dev-2026-12-15c` the sessions floor's `floor:refresh` read
   "read now from 1 provider(s), 2 failed". Not a code bug: `rpc.testnet.near.org` is deprecated (about 3.2 s a call,
@@ -17,8 +17,12 @@
   (never the URL) and reason (timeout, network, HTTP status, no JSON-RPC answer, the node's JSON-RPC error, shape, no
   block time, block age, future value), also when another read was good, and `floor:refresh` prints one line per
   provider. (3) A provider's 429, on the view or on the block read, is retried up to twice after 150 to 400 ms while at
-  least 300 ms of its bound is left; it never counts against another provider (each read has its own health record:
-  already true, now tested).
+  least 300 ms of its bound is left, honouring a longer `Retry-After`, at most 2 retries a run over every provider;
+  it never counts against another provider (each read has its own health record: already true, now tested).
+  (4, after PR 429's security review) A request's own read (past the grace, and the background refresh) retries
+  nothing, stops 250 ms after its first good read (so Intear, about 1.3 s a call, never holds a request up), and is
+  single-flighted per isolate; the log names the run and its bound (`floorRun` `cron`/`request`, `boundMs`).
+  The floor's worst case is 10 of a run's 50 outside fetches; the hourly run about 28 (`operations.md`).
 - **Measured** (2026-12-15, from Malaysia, read-only, a generic User-Agent; one read is `get_config` optimistic plus
   that `block`): ZAN about 0.07 s a read, about 20 good of 40 back to back, then 429 (a burst limit; a lone 429 also
   at 1 call a second; CORS allowed); Intear 3.6 to 3.9 s a read (about 1.3 s of a call in the server, the rest
@@ -33,6 +37,9 @@
   limited", FastNear behind it); `rpc.testnet.pagoda.co` (403 deprecated); OnFinality, BlockPI, Blast, Pocket,
   PublicNode, NodeReal, Grove (no public NEAR testnet endpoint answered). Keeping `rpc.testnet.near.org` as a fourth
   (it fails every read). A paid key (keys don't belong in the committed manifest; D417's free tier).
+- **To confirm (the Tech Lead), from PR 429's security review:** `Rpc.call` takes the first answer it gets, so every
+  other API view (one provider's answer, moving on only when one gives none) now trusts up to four companies, where it
+  trusted two before (`rpc.testnet.near.org` is FastNear's).
 - **Security.** Every listed provider can, by lying, raise the floor (at most now + 2 minutes) and so sign everyone
   out; adding two providers adds two such parties (`security.md` "Ending every session"). They are also trusted like
   `rpc` for the API's views when the earlier ones fail (D435). Testnet only.

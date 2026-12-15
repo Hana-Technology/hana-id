@@ -17,6 +17,7 @@ import {
   isTimeout,
   isTransient,
   nearRpc,
+  retryAfterMs,
   rpcEndpoints,
   rpcHealth,
 } from '../src/near/rpc.ts';
@@ -354,5 +355,23 @@ describe('the error says why an endpoint gave no answer (RpcError.failover, D108
     expect(await reason(handlerError('NO_SYNCED_BLOCKS'))).toEqual(['not_synced', 200]);
     expect(await reason(handlerError('UNKNOWN_ACCOUNT'))).toEqual([undefined, 200]);
     expect(await reason(jsonrpc({ error: { code: -429, message: 'THIS ENDPOINT IS DEPRECATED!' } }, 403))).toEqual([undefined, 403]);
+  });
+});
+
+describe('a 429\'s Retry-After (D1082)', () => {
+  it('seconds or an HTTP date, as ms from now; anything else is none', async () => {
+    const now = Date.UTC(2026, 11, 15, 10, 0, 0);
+    expect(retryAfterMs('2', now)).toBe(2000);
+    expect(retryAfterMs(' 0 ', now)).toBe(0);
+    expect(retryAfterMs(new Date(now + 3000).toUTCString(), now)).toBe(3000);
+    expect(retryAfterMs(new Date(now - 3000).toUTCString(), now)).toBe(0);
+    for (const bad of [null, '', '-1', '1.5', 'soon', '9999999']) expect(retryAfterMs(bad, now), String(bad)).toBeUndefined();
+    stubRpc({ [A]: [new Response('slow down', { status: 429, headers: { 'retry-after': '4' } })] });
+    const err = (await rpcOf([A]).view(env.SIGNER_ACCOUNT, 'get_config', {}).catch((e: unknown) => e)) as RpcError;
+    expect([err.failover, err.retryAfterMs]).toEqual(['http_429', 4000]);
+    vi.restoreAllMocks();
+    stubRpc({ [A]: [new Response('<html>down</html>', { status: 503, headers: { 'retry-after': '4' } })] });
+    const other = (await rpcOf([A]).view(env.SIGNER_ACCOUNT, 'get_config', {}).catch((e: unknown) => e)) as RpcError;
+    expect(other.retryAfterMs).toBeUndefined();
   });
 });

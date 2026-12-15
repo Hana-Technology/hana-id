@@ -4241,11 +4241,26 @@ The sweep writes one `sessions_floor_raised` security event (Security & monitori
 shares ended. The playbooks (forged-active-key, the email policy alert, the email-key incident) carry the step.
 
 **The providers it reads (D1082).** Every run reads `get_config` (optimistic) and that block's time from every
-provider the API has, side by side: `rpc`, then each `apiRpcFallbacks` URL (`NEAR_RPC`, `NEAR_RPC_FALLBACKS`). The
-cron's run gives each 8 s in all, a request's own read 1.5 s. One good read is enough; the highest is kept. A
-provider's 429 is retried up to twice after a 150 to 400 ms wait while its time allows, and never counts against
-another provider (each read has its own health record). sandbox-dev's, measured from Malaysia on 2026-12-15 (one
-read is the view plus the block; "40 back to back" is 40 reads in a row):
+provider the API has, side by side: `rpc`, then each `apiRpcFallbacks` URL (`NEAR_RPC`, `NEAR_RPC_FALLBACKS`). One
+good read is enough; the highest is kept. A 429 never counts against another provider (each read has its own health
+record). Two kinds of read:
+
+- **The cron's** (every minute, and `floor:refresh`): 8 s per provider, every provider waited for. A provider's 429
+  is retried up to twice, after 150 to 400 ms or its `Retry-After` if longer, while 300 ms of its 8 s are left; at
+  most 2 retries in the whole run.
+- **A request's own** (past the 15 minutes, or the background refresh of a 3 to 15 minute old row): 1.5 s, no
+  retry, done 250 ms after the first good read (so a provider slower than 1.5 s, Intear, never holds it up), and one
+  read per isolate at a time, shared by every unlock, wake or touch that needs one meanwhile.
+
+**Fetches a run.** Each run is one invocation; the free plan allows it 50 outside fetches (D1 and the other bindings
+count apart, up to 1,000). The floor takes 2 per provider plus at most 2 retries: **10** with four providers (6
+before D1082). The hourly run (minute 0, also a quarter-hour run) adds, with every provider up: the issuer-key sync
+6 (3 JWKS fetches, 3 views; a key change's transaction adds about 3 to 6), the owner pool's key list 1, the relay
+funds check 1, the NEAR billing job at most 10, EVM sponsorship 1 per chain when on (off on sandbox-dev): about
+**28**, under 50. Each failing endpoint can add one fetch to a read that fails over past it.
+
+sandbox-dev's, measured from Malaysia on 2026-12-15 (one read is the view plus the block; "40 back to back" is 40
+reads in a row):
 
 | Provider | Host | One read | 40 back to back |
 |---|---|---|---|
@@ -4257,13 +4272,13 @@ read is the view plus the block; "40 back to back" is 40 reads in a row):
 `rpc.testnet.near.org` was dropped (D1082): deprecated, about 3.2 s a call, 6.5 to 7.2 s a read against the 8 s bound,
 then 429 "THIS ENDPOINT IS DEPRECATED"; it is FastNear's too. Lava's endpoints are discontinued (410); Tatum 429s at
 3 a second. NEAR's list of providers: https://docs.near.org/api/rpc/providers. Intear can't meet a request's 1.5 s; it
-is there for the cron's 8 s. Four companies, so the floor needs only one of them to answer.
+is there for the cron's 8 s (a request doesn't wait for it once another read is good). Four companies, so the floor needs only one of them to answer.
 
 **Alerts and what to do.**
 
 | Log line (level) | Means | Do |
 |---|---|---|
-| `sessions_floor_provider_failed` (warn: `rpcEndpoint`, `rpcHost`, `code`, `status`, `floorStep`, `blockAgeMs`, `retries`) | One provider's read this run was no good; another may still have been (D1082). `code`: `timeout`, `network`, `http_429`, `http_5xx`, `not_jsonrpc`, `not_synced`, `rpc_error` (the node's own JSON-RPC error, e.g. a deprecated endpoint's 403), `shape`, `no_block_time`, `old_block` (`blockAgeMs` over 60 s), `future_value`, `internal`. The host only, never the URL | Nothing while it comes and goes. The same host failing every minute: replace it (below) before it is the last one |
+| `sessions_floor_provider_failed` (warn: `rpcEndpoint`, `rpcHost`, `code`, `floorRun`, `boundMs`, `status`, `floorStep`, `blockAgeMs`, `retries`) | One provider's read was no good; another may still have been (D1082). `floorRun` is `cron` (`boundMs` 8000) or `request` (1500); a request stops waiting 250 ms after a good read and doesn't log the providers it stopped waiting for. `code`: `timeout`, `network`, `http_429`, `http_5xx`, `not_jsonrpc`, `not_synced`, `rpc_error` (the node's own JSON-RPC error, e.g. a deprecated endpoint's 403), `shape`, `no_block_time`, `old_block` (`blockAgeMs` over 60 s), `future_value`, `internal`. The host only, never the URL | Nothing while it comes and goes. The same host failing every minute: replace it (below) before it is the last one |
 | `sessions_floor_read_failed` (error) | No provider gave a good read this minute: all down, lagging (block over 60 s old), or answering a wrong shape | Read the `sessions_floor_provider_failed` lines of the same minute for each provider's reason; nothing while it is alone; check the providers if it repeats |
 | `sessions_floor_stale` `stale` (error) | No good read for 3 minutes: unlocks still answer from the row at once, each starting a refresh behind it | Run `floor:refresh` and read its per-provider lines; check the API's cron (Workers dashboard, Triggers) |
 | `sessions_floor_stale` `unavailable` (error) | No good read for 15 minutes (or no row): an unlock that can't read the chain itself is answered `503 sessions_floor_unavailable`; nobody is signed out, and tabs with the key in memory keep working | Restore an RPC provider; `floor:refresh` shows when a read works again, and unlocks work from that read |
@@ -4274,13 +4289,20 @@ is there for the cron's 8 s. Four companies, so the floor needs only one of them
 
 1. Run `admin <env> floor:refresh`. Each provider's line says why its read failed. A good read anywhere ends the
    alert at once.
-2. `http_429` on one host with good reads beside it: a rate limit (Workers share egress addresses), nothing to do.
-   The same host on 429 or `timeout` every minute, or `rpc_error` with a 403 (a retired endpoint): replace it.
+2. Read `floorRun` first. A `timeout` on `request` (`boundMs` 1500) from a slow provider (Intear takes about 1.3 s a
+   call) is expected and says nothing about the cron; judge a provider by its `cron` lines (`boundMs` 8000).
+   `http_429` on one host with good reads beside it: a rate limit (Workers share egress addresses), nothing to do.
+   The same host on `cron` with 429 (after its retries) or `timeout` every minute, or `rpc_error` with a 403 (a
+   retired endpoint): replace it.
 3. Every host failing with `timeout` or `network`: check NEAR's status and each provider's own, and the API's cron.
    `old_block` on every host: the chain or the providers are behind; wait.
-4. To replace a provider: pick one from NEAR's list run by a company not yet in the env, check it read-only (the
-   view, its block, 40 reads in a row with no 429), change `apiRpcFallbacks` in `envs/<env>.json` (at most 3, none of
-   them `rpc`), and deploy the API (`pnpm deploy:env <env>`). Then `floor:refresh` again.
+4. To replace a provider: pick one from NEAR's list run by a company not yet in the env and check it read-only: the
+   `get_config` view (optimistic) and its `block` answer with a block under 60 s old, a read fits 8 s (the cron's
+   bound; under 1.5 s if it should also serve requests), and reads one a minute, like the cron, all succeed, a lone
+   429 at most (the retry covers it). Bursts of 429 like ZAN's and FastNear's after about 20 reads in a row are fine:
+   the floor needs one good read of four, and the cron makes 2 calls a provider a minute. Then change
+   `apiRpcFallbacks` in `envs/<env>.json` (at most 3, none of them `rpc`), and deploy the API (`pnpm deploy:env
+   <env>`). Then `floor:refresh` again.
 5. Past 15 minutes unlocks are 503 until a read works: keep going down the list until one does.
 
 **Rolling the API back below this build** reopens the gap: an older API reads neither the column nor the table, so a

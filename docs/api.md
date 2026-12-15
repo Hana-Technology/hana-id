@@ -3711,11 +3711,15 @@ before. Independent jobs (one failing doesn't skip the others):
   `get_config().sessions_valid_from_ms` from every RPC endpoint of the env (`NEAR_RPC` and its fallbacks) on its own,
   in parallel (8 s each), and keeps the highest good read: an answer of the right shape (a non-negative integer),
   from a block under 60 s old (its `timestamp_nanosec` read with `block`), and no more than now + 2 minutes. A
-  provider's HTTP 429 is retried up to twice (after 150 to 400 ms) while its 8 s leave at least 300 ms (D1082). It
+  provider's HTTP 429 is retried up to twice (after 150 to 400 ms, or its `Retry-After` when longer) while its 8 s
+  leave at least 300 ms, at most 2 retries a run over every provider (D1082). A request's own read (the vault
+  endpoints' floor check past the grace, and the background refresh) retries nothing, stops 250 ms after its first
+  good read, and is shared by every request in the isolate while it runs (`requestRead`). It
   writes `sessions_floor` with `floor_ms = MAX(floor_ms, read)` and `checked_at`, so the value is never lowered.
   Each provider whose read was no good logs `sessions_floor_provider_failed` (warn: `rpcEndpoint`, `rpcHost` (the
   host only), `code` (`timeout`, `network`, `http_429`, `http_5xx`, `not_jsonrpc`, `not_synced`, `rpc_error`,
-  `shape`, `no_block_time`, `old_block`, `future_value`, `internal`), `status`, `floorStep` (`view` or `block`),
+  `shape`, `no_block_time`, `old_block`, `future_value`, `internal`), `floorRun` (`cron` or `request`), `boundMs`
+  (8000 or 1500), `status`, `floorStep` (`view` or `block`),
   `blockAgeMs`, `retries`), also when another read was good (D1082).
   No good read writes nothing and logs `sessions_floor_read_failed` (error, `failedReads`, `floorAgeMs`; never a
   URL), with `sessions_floor_stale` (error) once the last good read turns 3 minutes old (`stale`) and once at 15

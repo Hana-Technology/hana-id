@@ -18,8 +18,9 @@
 // - When the row is stale (FLOOR_FRESH_MS) but inside FLOOR_GRACE_MS, the request is judged by the stored floor at once
 //   and a refresh starts behind it (`waitUntil`, one at a time per isolate), so the unlock waits for no chain call (PR
 //   422's review: unlock must feel instant). Only past the grace, or with no row, does the request wait for its own
-//   read, all providers side by side and REQUEST_READ_TIMEOUT_MS in all; no good read then: `503
-//   sessions_floor_unavailable` (nothing revoked, nobody signed out: the vault treats it as no answer).
+//   read, all providers side by side and REQUEST_READ_TIMEOUT_MS in all, no 429 retried, done REQUEST_SETTLE_MS after
+//   the first good read, and one read per isolate shared by every request meanwhile (`requestRead`, D1082); no good
+//   read then: `503 sessions_floor_unavailable` (nothing revoked, nobody signed out: the vault treats it as no answer).
 // - A raise ends what already exists (`sweepFloor`): every live share cut off by the new floor is revoked and blanked,
 //   in pages, then `swept_ms` moves up; a run that stops half way is continued by the next.
 import { eventId } from '../changes/guard.ts';
@@ -97,6 +98,17 @@ export type FloorRead =
 
 /** D1082: a provider's 429 is retried at most this many times within the read's bound, after a jittered wait. */
 export const FLOOR_429_RETRIES = 2;
+/**
+ * D1082 (PR 429's review): at most this many 429 retries in one run, over every provider together, so the cron's
+ * worst case is 2 fetches per provider + this (10 with four providers) of the free plan's 50 outside fetches a run
+ * (docs/operations.md "The providers it reads"). A request's own read retries nothing.
+ */
+export const FLOOR_RUN_RETRIES = 2;
+/**
+ * A request's own read (D1082, PR 429's review): once one provider gave a good read, the others get at most this
+ * much longer, so a provider slower than the request's bound (Intear: about 1.3 s a call) never holds the request up.
+ */
+export const REQUEST_SETTLE_MS = 250;
 /** The wait before a 429's retry: FLOOR_429_WAIT_MS plus up to FLOOR_429_JITTER_MS at random. */
 export const FLOOR_429_WAIT_MS = 150;
 export const FLOOR_429_JITTER_MS = 250;
@@ -104,6 +116,10 @@ export const FLOOR_429_JITTER_MS = 250;
 export const FLOOR_RETRY_MIN_LEFT_MS = 300;
 
 export interface FloorReadOptions {
+  /** How many 429s this provider may retry (default FLOOR_429_RETRIES; 0 on a request's read). */
+  max429Retries?: number;
+  /** The run's retries left over every provider (default: no run limit); each retry takes one. */
+  runRetries?: { left: number };
   /** The wall clock for the bound (default Date.now; `now` stays the judge's time). */
   clock?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -144,9 +160,15 @@ export async function readFloorAt(url: string, signer: string, now: number, time
         return { ok: true, value: await run(nearRpcEndpoint(url, { viewTimeoutMs: left, health: new RpcHealth() })) };
       } catch (err) {
         const failure = failureOf(err, step, retries);
-        const wait = FLOOR_429_WAIT_MS + Math.floor(random() * FLOOR_429_JITTER_MS);
-        if (failure.reason !== 'http_429' || retries >= FLOOR_429_RETRIES || deadline - clock() - wait < FLOOR_RETRY_MIN_LEFT_MS) return { ok: false, failure };
+        // A Retry-After longer than the jittered wait is honoured; one the bound can't hold means no retry.
+        const asked = err instanceof RpcError ? (err.retryAfterMs ?? 0) : 0;
+        const wait = Math.max(asked, FLOOR_429_WAIT_MS + Math.floor(random() * FLOOR_429_JITTER_MS));
+        const budget = opts.runRetries;
+        if (failure.reason !== 'http_429' || retries >= (opts.max429Retries ?? FLOOR_429_RETRIES) || (budget && budget.left <= 0) || deadline - clock() - wait < FLOOR_RETRY_MIN_LEFT_MS) {
+          return { ok: false, failure };
+        }
         retries++;
+        if (budget) budget.left--;
         await sleep(wait);
       }
     }
@@ -172,7 +194,8 @@ export async function readFloorAt(url: string, signer: string, now: number, time
 export interface FloorProviderResult {
   host: string;
   ok: boolean;
-  reason?: FloorReadFailure;
+  /** `not_waited`: a request's read had a good read already and stopped waiting for this one (not a failure). */
+  reason?: FloorReadFailure | 'not_waited';
   status?: number;
   step?: FloorReadStep;
   blockAgeMs?: number;
@@ -183,6 +206,7 @@ export interface FloorReads {
   /** The highest good read, or null when no read was good. */
   best: number | null;
   good: number;
+  /** Reads that failed (one a request stopped waiting for is neither good nor failed). */
   failed: number;
   /** Every provider's result, in the API's endpoint order (NEAR_RPC first). */
   providers: FloorProviderResult[];
@@ -197,34 +221,62 @@ export function rpcHost(url: string): string {
   }
 }
 
+/** Which read: the cron's or staff's (`cron`, 8 s, 429s retried) or a request's own (`request`, 1.5 s, no retry). */
+export type FloorRun = 'cron' | 'request';
+
 /**
  * Every configured provider read side by side (`rpcEndpoints`: NEAR_RPC and each fallback); the highest good read.
  * `timeoutMs` bounds each provider's whole read (its view, its block's time and any 429 retry), so the call returns by
- * then. Each failed provider is logged (`sessions_floor_provider_failed`, warn) with its index, host and reason, also
- * when another provider's read was good (D1082), so a provider that keeps failing shows before the last one does.
+ * then. `run`:
+ * - `cron`: every provider is waited for (the highest of every good read, so one lagging provider can't hide a raise);
+ *   429s retried, FLOOR_RUN_RETRIES over the run.
+ * - `request`: nothing retried, and once a read is good the rest get REQUEST_SETTLE_MS more: a provider slower than
+ *   the bound never holds a request up (PR 429's review). The highest of the reads in by then; a raise only a slower
+ *   provider has seen is picked up by the next read (the cron's, within a minute).
+ * Each failed provider is logged (`sessions_floor_provider_failed`, warn) with its index, host, reason and the run and
+ * bound it had (D1082), also when another read was good; one a request stopped waiting for is not.
  */
-export async function readFloor(env: Env, now: number, timeoutMs: number, read: typeof readFloorAt = readFloorAt): Promise<FloorReads> {
+export async function readFloor(env: Env, now: number, timeoutMs: number, read: typeof readFloorAt = readFloorAt, run: FloorRun = 'cron'): Promise<FloorReads> {
   const late: FloorRead = { ok: false, reason: 'timeout' };
-  const bounded = (url: string): Promise<FloorRead> => {
+  const opts: FloorReadOptions = run === 'request' ? { max429Retries: 0 } : { runRetries: { left: FLOOR_RUN_RETRIES } };
+  const urls = rpcEndpoints(env);
+  const reads: (FloorRead | null)[] = urls.map(() => null);
+  let settle: () => void = () => undefined;
+  const settled = new Promise<void>((resolve) => {
+    settle = resolve;
+  });
+  let settleTimer: ReturnType<typeof setTimeout> | undefined;
+  const bounded = (url: string, i: number): Promise<void> => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const bound = new Promise<FloorRead>((resolve) => {
       timer = setTimeout(() => resolve(late), timeoutMs);
     });
-    return Promise.race([read(url, env.SIGNER_ACCOUNT, now, timeoutMs).catch((): FloorRead => ({ ok: false, reason: 'internal' })), bound]).finally(() => clearTimeout(timer));
+    return Promise.race([read(url, env.SIGNER_ACCOUNT, now, timeoutMs, opts).catch((): FloorRead => ({ ok: false, reason: 'internal' })), bound])
+      .then((r) => {
+        reads[i] = r;
+        if (run === 'request' && r.ok && settleTimer === undefined) settleTimer = setTimeout(settle, REQUEST_SETTLE_MS);
+      })
+      .finally(() => clearTimeout(timer));
   };
-  const urls = rpcEndpoints(env);
-  const reads = await Promise.all(urls.map(bounded));
+  await Promise.race([Promise.all(urls.map(bounded)), settled]);
+  clearTimeout(settleTimer);
   let best: number | null = null;
   let good = 0;
+  let failed = 0;
   const providers: FloorProviderResult[] = [];
   reads.forEach((r, i) => {
     const host = rpcHost(urls[i] as string);
+    if (r === null) {
+      providers.push({ host, ok: false, reason: 'not_waited' });
+      return;
+    }
     if (r.ok) {
       good++;
       best = best === null ? r.floorMs : Math.max(best, r.floorMs);
       providers.push({ host, ok: true, ...(r.retries ? { retries: r.retries } : {}) });
       return;
     }
+    failed++;
     const { ok: _ok, ...why } = r;
     providers.push({ host, ok: false, ...why });
     log(
@@ -234,6 +286,8 @@ export async function readFloor(env: Env, now: number, timeoutMs: number, read: 
         code: r.reason,
         rpcEndpoint: i,
         rpcHost: host,
+        floorRun: run,
+        boundMs: timeoutMs,
         ...(r.status !== undefined ? { status: r.status } : {}),
         ...(r.step ? { floorStep: r.step } : {}),
         ...(r.blockAgeMs !== undefined ? { blockAgeMs: r.blockAgeMs } : {}),
@@ -242,7 +296,24 @@ export async function readFloor(env: Env, now: number, timeoutMs: number, read: 
       'warn',
     );
   });
-  return { best, good, failed: reads.length - good, providers };
+  return { best, good, failed, providers };
+}
+
+/** A request's own read in flight, per signer and endpoint list: every request that needs one meanwhile shares it. */
+const requestReads = new Map<string, Promise<FloorReads>>();
+
+/**
+ * A request's own read (`request`, REQUEST_READ_TIMEOUT_MS), single-flighted per isolate (PR 429's review): while one
+ * is in flight, another unlock, wake or touch, or the stale row's background refresh, waits for the same read instead
+ * of starting its own, so a burst of requests past the grace costs one read's fetches, not one per request.
+ */
+export function requestRead(env: Env, now: number, read: typeof readFloorAt = readFloorAt): Promise<FloorReads> {
+  const key = `${env.SIGNER_ACCOUNT}|${rpcEndpoints(env).join('|')}`;
+  const running = requestReads.get(key);
+  if (running) return running;
+  const p = readFloor(env, now, REQUEST_READ_TIMEOUT_MS, read, 'request').finally(() => requestReads.delete(key));
+  requestReads.set(key, p);
+  return p;
 }
 
 /**
@@ -372,7 +443,7 @@ export function backgroundRefreshRunning(): Promise<unknown> | null {
 /** Reads every provider and records a good read; never throws (a stale request's refresh, behind its answer). */
 async function refreshQuietly(env: Env, now: number, read: typeof readFloorAt): Promise<void> {
   try {
-    const reads = await readFloor(env, now, REQUEST_READ_TIMEOUT_MS, read);
+    const reads = await requestRead(env, now, read);
     if (reads.best !== null) await recordFloor(env.DB, env.SIGNER_ACCOUNT, reads.best, now);
   } catch {
     // The minute's run reads again; the next stale request tries again.
@@ -408,7 +479,7 @@ export async function judgeFloor(
     }
     return { ok: true, floorMs: stored.floorMs, readChain: false };
   }
-  const reads = await readFloor(env, now, REQUEST_READ_TIMEOUT_MS, read);
+  const reads = await requestRead(env, now, read);
   if (reads.best !== null) {
     try {
       const row = await recordFloor(env.DB, env.SIGNER_ACCOUNT, reads.best, now);

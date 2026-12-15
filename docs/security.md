@@ -3667,8 +3667,11 @@ What still limits a person at an unlocked browser:
     by lying, raise the row** (to at most now + 2 minutes, never lower it), which ends every share made before that
     time (everyone signed out, nothing exposed: a denial of service, as a lying provider already can by refusing
     derives). So list only providers trusted like `rpc`; each one added is one more party able to do that. A
-    provider's 429 is retried up to twice within its own time bound and never counts against another provider (each
-    read has its own health record).
+    provider's 429 is retried up to twice within its own time bound (the cron's read only, at most 2 a run) and never
+    counts against another provider (each read has its own health record). A request's own read (past 15 minutes, or
+    the background refresh of a stale row) stops 250 ms after its first good read, so a raise only a slower provider
+    has seen can be missed by that read; the cron's next read, which waits for every provider, picks it up (about a
+    minute). One such read per isolate is in flight at a time, shared by the requests meanwhile.
   - Each share records its session's **open time on the chain's clock** (`session_opened_at`, from the contract's
     `get_session_opened` when the share is made), compared with the floor as the contract compares it (equality is
     live). A share with no open time (made before migration 0050, or the read failed) is judged by the safe rule:

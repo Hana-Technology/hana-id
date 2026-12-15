@@ -21,6 +21,7 @@ import {
   FLOOR_429_WAIT_MS,
   FLOOR_GRACE_MS,
   FLOOR_RETRY_MIN_LEFT_MS,
+  FLOOR_RUN_RETRIES,
   NULL_OPENED_MARGIN_MS,
   REQUEST_READ_TIMEOUT_MS,
   type FloorRead,
@@ -29,6 +30,7 @@ import {
   readFloor,
   readFloorAt,
   refreshSessionsFloor,
+  requestRead,
   rpcHost,
   sweepFloor,
 } from '../src/vault/floor.ts';
@@ -473,6 +475,88 @@ describe('each provider\'s failure, logged and returned (D1082)', () => {
     expect(lines.filter((l) => l.event === 'sessions_floor_read_failed')).toEqual([]);
     const text = JSON.stringify(lines) + JSON.stringify(r);
     for (const secret of ['secret-path', 'apikey', 'key-7f3a9c', 'https://']) expect(text).not.toContain(secret);
+  });
+
+  it('a request\'s own read: a provider slower than the bound never holds it up once a read is good, and is not logged as failed (PR 429\'s review)', async () => {
+    const { calls } = providers({ [A]: { floor: 40 }, [B]: { hang: true }, [C]: { floor: 30 } }, now);
+    const t0 = Date.now();
+    let r: Awaited<ReturnType<typeof readFloor>> | undefined;
+    const lines = await linesOf(async () => {
+      r = await readFloor(threeProviders, now, REQUEST_READ_TIMEOUT_MS, readFloorAt, 'request');
+    });
+    expect(Date.now() - t0).toBeLessThan(REQUEST_READ_TIMEOUT_MS - 500);
+    expect(r).toEqual({
+      best: 40,
+      good: 2,
+      failed: 0,
+      providers: [
+        { host: 'a.rpc.test', ok: true },
+        { host: 'b.rpc.test', ok: false, reason: 'not_waited' },
+        { host: 'c.rpc.test', ok: true },
+      ],
+    });
+    expect(lines.filter((l) => l.event === 'sessions_floor_provider_failed')).toEqual([]);
+    expect(calls.filter((c) => c.startsWith(B))).toEqual([`${B} query`]);
+  });
+
+  it('a request\'s own read retries no 429, and its log names the request\'s bound; the cron\'s names its own', async () => {
+    const { calls } = providers({ [A]: { floor: 1, limited: 99 } }, now);
+    const one = { ...env, NEAR_RPC: A, NEAR_RPC_FALLBACKS: undefined } as typeof env;
+    const req = await linesOf(() => readFloor(one, now, REQUEST_READ_TIMEOUT_MS, (u, sg, at, t, o) => readFloorAt(u, sg, at, t, { ...o, ...noWait }), 'request'));
+    expect(calls).toEqual([`${A} query`]);
+    expect(req).toEqual([expect.objectContaining({ event: 'sessions_floor_provider_failed', code: 'http_429', floorRun: 'request', boundMs: REQUEST_READ_TIMEOUT_MS })]);
+    providers({ [A]: { hang: true } }, now);
+    const cron = await linesOf(() => readFloor(one, now, 60));
+    expect(cron).toEqual([expect.objectContaining({ code: 'timeout', floorRun: 'cron', boundMs: 60 })]);
+  });
+
+  it('the cron\'s run retries at most FLOOR_RUN_RETRIES 429s over every provider together (the free plan\'s 50 fetches a run)', async () => {
+    expect(FLOOR_RUN_RETRIES).toBe(2);
+    const D = 'https://d.rpc.test';
+    const four = { ...env, NEAR_RPC: A, NEAR_RPC_FALLBACKS: JSON.stringify([B, C, D]) } as typeof env;
+    const { calls } = providers({ [A]: { limited: 99 }, [B]: { limited: 99 }, [C]: { limited: 99 }, [D]: { limited: 99 } }, now);
+    const r = await readFloor(four, now, 1000, (u, sg, at, t, o) => readFloorAt(u, sg, at, t, { ...o, ...noWait }));
+    expect(r.good).toBe(0);
+    expect(calls).toHaveLength(4 + FLOOR_RUN_RETRIES);
+    expect(r.providers.reduce((n, p) => n + (p.retries ?? 0), 0)).toBe(FLOOR_RUN_RETRIES);
+  });
+
+  it('a 429\'s Retry-After is honoured when the bound holds it, and means no retry when it doesn\'t', async () => {
+    const waits: number[] = [];
+    const sleep = async (ms: number) => void waits.push(ms);
+    let n = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { id: string; method: string };
+      if (n++ === 0) return new Response('slow down', { status: 429, headers: { 'retry-after': '1' } });
+      if (body.method === 'query') return Response.json({ jsonrpc: '2.0', id: body.id, result: { result: [...new TextEncoder().encode(JSON.stringify({ sessions_valid_from_ms: 3 }))], block_hash: 'B' } });
+      return Response.json({ jsonrpc: '2.0', id: body.id, result: { header: { hash: 'B', timestamp_nanosec: String(BigInt(now) * 1_000_000n) } } });
+    });
+    expect(await readFloorAt(A, SIGNER, now, 8_000, { sleep, random: () => 0 })).toEqual({ ok: true, floorMs: 3, retries: 1 });
+    expect(waits).toEqual([1000]);
+    n = 0;
+    expect(await readFloorAt(A, SIGNER, now, 1_200, { sleep, random: () => 0 })).toEqual({ ok: false, reason: 'http_429', status: 429, step: 'view' });
+    expect(waits).toEqual([1000]);
+  });
+
+  it('a request\'s own read is single-flighted per isolate: requests meanwhile share it, the next one after it reads again', async () => {
+    let reads = 0;
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const slow = async (): Promise<FloorRead> => {
+      reads++;
+      await gate;
+      return { ok: true, floorMs: 11 };
+    };
+    const first = requestRead(threeProviders, now, slow);
+    const second = requestRead(threeProviders, now, slow);
+    expect(second).toBe(first);
+    release();
+    expect((await first).best).toBe(11);
+    expect(reads).toBe(3);
+    await requestRead(threeProviders, now, slow);
+    expect(reads).toBe(6);
   });
 
   it('rpcHost: the host alone, port kept, credentials and path dropped', () => {

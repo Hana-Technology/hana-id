@@ -108,6 +108,9 @@ export interface LogFields {
    * `code` (the reason) and `status` (the HTTP status, when there was one).
    */
   rpcHost?: string;
+  /** Which read it was (`cron`: the minute's run or staff's, `request`: a request's own) and its bound in ms (8000, 1500). */
+  floorRun?: 'cron' | 'request';
+  boundMs?: number;
   floorStep?: 'view' | 'block';
   blockAgeMs?: number;
   retries?: number;

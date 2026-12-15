@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // D1056 (simpler approvals, piece 7): the line for queued requests, behind the build's switch (`HanaEnv.queueLine`,
-// manifest `approvalWindow.queueLine`, off in every env). Held here, through the real approval page: the switch off is
-// byte for byte the page before piece 7 (golden HTML), the words, the element (the header's last row, plain text, no
+// manifest `approvalWindow.queueLine`, on in sandbox-dev's manifest only, D1070). Held here, through the real
+// approval page: the switch off is byte for byte the page before piece 7 (golden HTML), the words, the element (the header's last row, plain text, no
 // control), nothing hidden (the request's view, its red mark and the buttons are the same with the line on or off,
 // piece 3's switch on or off), nothing moves after the window is drawn, the guard unchanged in a queue, a request the
 // window can't read or show, a fault while building the line, the automatic-approvals window untouched, and the

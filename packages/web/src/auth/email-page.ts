@@ -70,7 +70,7 @@
 //   the notice mail's stronger advice), or wasn't cancelled (what to do next, with the code for support).
 // - `member_link` (D865, words D961): before the sign-in goes on, this sign-in is an active member of a wallet another
 //   sign-in opens: "That was me" (`{choice: 'keep'}`: the sign-in goes on, and this browser isn't asked again about
-//   this link: `localStorage` on authOrigin, `hana.ml.<linkId>`) or "I didn't do this" (a confirmation step that says
+//   this link: `localStorage` on authOrigin, `hana.ml.<linkId>`) or "Remove this link" (D1071; a confirmation step that says
 //   what removing does and doesn't do: "Yes, remove it" answers `{choice: 'remove'}`: the sign-in stops, and
 //   `member_remove` asks for one more code, or Google, over the vault's `link_change` "unlink" commitment; "Sign in
 //   to move money out" answers `{choice: 'keep'}` and stores nothing, so it asks again next time). Then `member_removed`:
@@ -2528,7 +2528,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
    * another sign-in (the wallet's first) opens the same wallet as this one; it may not be the user's (the page can't
    * show which one), and anyone who can sign in with it can use the money. Two answers of equal weight: "That was me"
    * goes on with the sign-in and remembers it for this link in this browser (`hana.ml.<linkId>`, as D865's "Don't ask
-   * again on this device" did); "I didn't do this" (also for anyone unsure) goes to the removal's confirmation, which
+   * again on this device" did); "Remove this link" (D1071: also for anyone unsure, and for whoever made the link and now
+   * wants it gone) goes to the removal's confirmation, which
    * removes nothing until confirmed. A link that may have been made automatically (`how: 'automatic'`) gets a blue box,
    * the likely reason, and "Only I read that email" / "I don't recognise it". No time limit: the notice shows until
    * "That was me" in this browser, however old the link (a hard end would let whoever made the link wait it out).
@@ -2546,7 +2547,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     // D1048: the wallet's passkey was removed (its removal is in force): said so, with its date (the Tech Lead's words).
     const removed = n.rootProvider === 'passkey' ? (n.rootRemoved ?? null) : null;
     const keepLabel = automatic ? 'Only I read that email' : 'That was me';
-    const leaveLabel = automatic ? 'I don’t recognise it' : 'I didn’t do this';
+    const leaveLabel = automatic ? 'I don’t recognise it' : 'Remove this link';
     const wasMeB = d.h('button', { class: `${BTN.secondary} jp-btn-lg`, attrs: { type: 'button', id: 'member-was-me' } }, keepLabel);
     const notMeB = d.h('button', { class: `${BTN.secondary} jp-btn-lg`, attrs: { type: 'button', id: 'member-not-me' } }, leaveLabel);
     const all = [wasMeB, notMeB];
@@ -2582,7 +2583,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
           { attrs: { id: 'member-link-advice' } },
           automatic
             ? `This usually happens when that ${w.other} is your own Gmail or Google Workspace address, and only you can read its mail. If so, there’s nothing to do. If not, or you’re not sure, choose ${leaveLabel}. Nothing is removed until you confirm.`
-            : `If you linked this ${w.self} to ${w.otherA} yourself, choose That was me. If you didn’t, or you’re not sure, choose ${leaveLabel}. Nothing is removed until you confirm.`,
+            : `If you linked this ${w.self} to ${w.otherA} yourself and want to keep the link, choose That was me. If not, or you’re not sure, choose ${leaveLabel}. Nothing is removed until you confirm.`,
         ),
         d.h('div', { class: 'actions stack' }, wasMeB, notMeB),
         d.h('p', { class: 'muted', attrs: { id: 'member-link-keep' } }, `If you choose ${keepLabel}, this browser won’t ask about this link again.`),

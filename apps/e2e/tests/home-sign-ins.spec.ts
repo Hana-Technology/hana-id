@@ -300,7 +300,7 @@ test('a link that took effect: listed with where to remove it; removed from its 
   expect(await sectionButtons(home)).toEqual(['Show again']);
   await shot(home, 'home-sign-ins-member', browserName);
 
-  // The email's own sign-in asks first (D865); "I didn't do this" (D961), its confirmation, one more code.
+  // The email's own sign-in asks first (D865); "Remove this link" (D961), its confirmation, one more code.
   const p = page.waitForEvent('popup');
   await clickAction(page, 'member', 'loginWith', { method: 'email' });
   const popup = await p;

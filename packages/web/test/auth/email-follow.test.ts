@@ -730,7 +730,7 @@ describe('D865, words D961: an active member’s own notice', () => {
       expect(document.getElementById('member-link')?.getAttribute('data-root')).toBe('removed');
       expect(pageText()).not.toContain('open the same wallet');
       expect(pageText()).not.toContain('opens the same wallet');
-      expect(buttons()).toEqual([['member-was-me', 'That was me', false], ['member-not-me', 'I didn’t do this', false]]);
+      expect(buttons()).toEqual([['member-was-me', 'That was me', false], ['member-not-me', 'Remove this link', false]]);
       click('member-was-me');
       expect(await s.answerIn(3)).toEqual({ choice: 'keep' });
     }
@@ -743,7 +743,7 @@ describe('D865, words D961: an active member’s own notice', () => {
     expect(document.getElementById('member-link')?.hasAttribute('data-root')).toBe(false);
   });
 
-  it('D961: says, before the sign-in goes on, that this email address and a Google account open the same wallet, since when, and who else can use it; That was me or I didn’t do this, of equal weight', async () => {
+  it('D961: says, before the sign-in goes on, that this email address and a Google account open the same wallet, since when, and who else can use it; That was me or Remove this link, of equal weight', async () => {
     const s = await onNotice();
     expect(document.querySelector('h1')?.textContent).toBe('This email address and a Google account open the same wallet');
     const what = document.getElementById('member-link-what')!;
@@ -753,12 +753,12 @@ describe('D865, words D961: an active member’s own notice', () => {
       `Since ${new Date(SINCE).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}, a Google account opens the same wallet as this email address. It may not be yours: we can’t show which one. Anyone who can sign in with it can use the money in this wallet.`,
     );
     expect(document.getElementById('member-link-advice')?.textContent).toBe(
-      'If you linked this email address to a Google account yourself, choose That was me. If you didn’t, or you’re not sure, choose I didn’t do this. Nothing is removed until you confirm.',
+      'If you linked this email address to a Google account yourself and want to keep the link, choose That was me. If not, or you’re not sure, choose Remove this link. Nothing is removed until you confirm.',
     );
     expect(document.getElementById('member-link-keep')?.textContent).toBe('If you choose That was me, this browser won’t ask about this link again.');
     expect(buttons()).toEqual([
       ['member-was-me', 'That was me', false],
-      ['member-not-me', 'I didn’t do this', false],
+      ['member-not-me', 'Remove this link', false],
     ]);
     // D865's three choices are gone: one lasting answer, one way out.
     for (const id of ['member-not-now', 'member-dont-ask', 'member-remove']) expect(document.getElementById(id), id).toBeNull();
@@ -830,7 +830,7 @@ describe('D865, words D961: an active member’s own notice', () => {
     await vi.waitFor(() => expect(t.page.stage).toBe('member_link'));
   });
 
-  it('I didn’t do this asks first, saying what removing does and doesn’t do; Go back returns; Yes, remove it answers remove, then the code goes to the same address over the unlink commitment', async () => {
+  it('Remove this link asks first, saying what removing does and doesn’t do; Go back returns; Yes, remove it answers remove, then the code goes to the same address over the unlink commitment', async () => {
     const s = await onNotice();
     click('member-not-me');
     expect(s.page.stage).toBe('member_confirm');
@@ -975,11 +975,11 @@ describe('D865, words D961: an active member’s own notice', () => {
     expect(document.getElementById('member-link-what')?.className).toContain('jp-alert-warning');
     expect(document.getElementById('member-link-what')?.textContent).toMatch(/^Since .+, an email address opens the same wallet as this Google account\. It may not be yours: we can’t show which one\. Anyone who can sign in with it can use the money in this wallet\.$/u);
     expect(document.getElementById('member-link-advice')?.textContent).toBe(
-      'If you linked this Google account to an email address yourself, choose That was me. If you didn’t, or you’re not sure, choose I didn’t do this. Nothing is removed until you confirm.',
+      'If you linked this Google account to an email address yourself and want to keep the link, choose That was me. If not, or you’re not sure, choose Remove this link. Nothing is removed until you confirm.',
     );
     expect(buttons()).toEqual([
       ['member-was-me', 'That was me', false],
-      ['member-not-me', 'I didn’t do this', false],
+      ['member-not-me', 'Remove this link', false],
     ]);
     click('member-not-me');
     expect(document.querySelector('h1')?.textContent).toBe('Remove this Google account from this wallet?');

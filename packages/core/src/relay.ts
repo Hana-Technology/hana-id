@@ -335,8 +335,8 @@ export interface PasskeyChangeProve {
  *   `link_change` nonce for this member) or to keep it.
  * - `link_cancel`: what became of that cancel (`code`, for support, when it wasn't made or can't be told).
  * - `member_link`: before the sign-in goes on, this sign-in (`method`) is an active member of an account whose root
- *   signs in with `rootProvider`, since `sinceMs`, made as `how` says; the popup asks "That was me" or "I didn't do
- *   this" (answered `{choice}`), and skips the question in a browser where the user chose "That was me" (formerly
+ *   signs in with `rootProvider`, since `sinceMs`, made as `how` says; the popup asks "That was me" or "Remove this
+ *   link" (answered `{choice}`), and skips the question in a browser where the user chose "That was me" (formerly
  *   "Don't ask again on this device") for this link (`linkId`, an opaque hash of the link).
  *   `rootRemoved` (a passkey root only): that passkey's removal is in force since `atMs`, so the popup says the
  *   passkey was removed instead of saying it opens the wallet.

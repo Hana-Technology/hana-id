@@ -1,12 +1,17 @@
 // passkey-spec.md piece 6, P5-a: the manifest's `passkey` block, the switch that writes the API's `PASSKEYS = "on"` and
 // the pages' `HanaEnv.passkey`: optional, off when absent, its passkey domain exactly the auth origin's host, refused
-// on any network but testnet, never without an email issuer (D1062); no checked-in manifest turns it on (sandbox-dev's
-// keeps it off).
+// on any network but testnet, never without an email issuer (D1062); of the checked-in manifests only sandbox-dev's turns
+// it on (D1068), with its auth origin's host.
 import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { manifestPath, manifestSchema, passkeyEmailIssuerProblem, passkeyProblems } from './index.ts';
 
-const sandbox = (): Record<string, unknown> => JSON.parse(readFileSync(manifestPath('sandbox-dev'), 'utf8')) as Record<string, unknown>;
+/** sandbox-dev's manifest without its passkey block (D1068), the base each case adds its own block to. */
+const sandbox = (): Record<string, unknown> => {
+  const m = JSON.parse(readFileSync(manifestPath('sandbox-dev'), 'utf8')) as Record<string, unknown>;
+  delete m.passkey;
+  return m;
+};
 const messages = (m: unknown): string[] => {
   const r = manifestSchema.safeParse(m);
   return r.success ? [] : r.error.issues.map((i) => i.message);
@@ -82,8 +87,21 @@ describe('passkey (P5-a)', () => {
     for (const f of files) expect(messages(JSON.parse(readFileSync(new URL(f, dir), 'utf8'))), f).toEqual([]);
   });
 
-  it('no checked-in manifest turns it on', () => {
+  it('of the checked-in manifests only sandbox-dev turns it on (D1068), with exactly its auth origin’s host', () => {
     const dir = new URL('../../../envs/', import.meta.url);
-    for (const f of readdirSync(dir).filter((x) => x.endsWith('.json'))) expect((JSON.parse(readFileSync(new URL(f, dir), 'utf8')) as { passkey?: unknown }).passkey, f).toBeUndefined();
+    const on: string[] = [];
+    for (const f of readdirSync(dir).filter((x) => x.endsWith('.json'))) {
+      const m = JSON.parse(readFileSync(new URL(f, dir), 'utf8')) as { passkey?: unknown };
+      if (m.passkey !== undefined) on.push(f);
+    }
+    expect(on).toEqual(['sandbox-dev.json']);
+    const m = JSON.parse(readFileSync(manifestPath('sandbox-dev'), 'utf8')) as { passkey?: unknown; authOrigin: string };
+    expect(m.passkey).toEqual({ rpId: 'hana-id-auth-sandbox-dev.tingtc.workers.dev' });
+    expect(new URL(m.authOrigin).hostname).toBe('hana-id-auth-sandbox-dev.tingtc.workers.dev');
+  });
+
+  it('sandbox-dev pins Passport Home’s passkey exit client beside the two it had (D1068 point 2: pinned before it goes on chain)', () => {
+    const m = JSON.parse(readFileSync(manifestPath('sandbox-dev'), 'utf8')) as { watchdog: { pinnedExitClients: [string, string][] } };
+    expect(m.watchdog.pinnedExitClients.map(([p, a]) => `${p}/${a}`)).toEqual(['google/875896396522-n0ekvvusgt889or6gi6og211qvjii0pc.apps.googleusercontent.com', 'email/hana-home', 'passkey/hana-home']);
   });
 });

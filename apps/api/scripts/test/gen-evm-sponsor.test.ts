@@ -18,7 +18,7 @@ import { SPONSOR_DELEGATES } from '@hana-id/core/evm-sponsor';
 const devVar = (content: string, name: string): string | undefined => new RegExp(`^${name}='([^']*)'$`, 'mu').exec(content)?.[1];
 
 // sandbox-dev's API-only shape (as gen-wrangler.test.ts strips it), plus the fixture block, in memory only.
-const { identityToken: _i, emailIssuer: _e, console: _c, files: _f, admin: _a, usage: _u, email: _m, ownerGrantDelayMs: _o, ...base } = loadEnv('sandbox-dev');
+const { identityToken: _i, emailIssuer: _e, console: _c, files: _f, admin: _a, usage: _u, email: _m, ownerGrantDelayMs: _o, passkey: _p, ...base } = loadEnv('sandbox-dev');
 const withSponsor = (sponsor: unknown = sponsorFixture(), m: Record<string, unknown> = base): Manifest => manifestSchema.parse({ ...m, evm: { sponsor } });
 const vars = (m: Manifest, opts: Parameters<typeof wranglerConfig>[2] = {}) => (wranglerConfig(m, LOCAL_D1_ID, opts) as { vars: Record<string, string> }).vars;
 

@@ -97,7 +97,7 @@ directory, D269; dev-env limits, D340), the demo with email login and linking, a
 | Partner backend | partner's own (guide: `examples/identity-verify`) | partner servers | Verifies identity tokens against the API's JWKS with any JOSE library; never calls Hana |
 | Vault | `packages/web/src/vault`; page HTML `apps/api/src/vault/page.ts` | hidden iframe on `vaultOrigin` | Holds the session key and PRK, computes nonces and paths, signs |
 | Auth pages | `packages/web/src/auth` (styles: `auth.css`, which imports the brand's tokens, components and fonts, then `css/{base,sign-in,approval,export,home}.css`, written with tokens only; shared UI helpers `ui.ts` and `toast.ts`: `toaster`, `TOAST_MS` 5000, `TOAST_MAX` 3); page HTML from `packages/web/scripts/build-auth-pages.ts` (the popup shell's `PASSPORT_BADGE`, Home's `HOME_HEADER`) | popups / top-level windows on `authOrigin` | Login (the method chooser, Google, `/login/email`'s code step against the email issuer), approval, consent, key export, Passport Home; on the Journear Passport design system (D765). Exported for the pages and their tests: `key-reveal.ts`'s `EXPORT_STEPS`, `exportSteps`, `EXPORT_ACK`; `render-approval.ts`'s `amountHeadline()`; `home-email.ts`'s `checkedField`, `plausibleAddress`; `email-page.ts`'s `validAddress` |
-| `@hana-id/core` | `packages/core` | everywhere (no DOM) | Layouts, CKD, derivation v1, signers, approval decoders, policy validator/matcher, ID-token check, message schemas; the passkey proof module (`src/passkey`, not in the root entry or the published build; inside the repository `@hana-id/core/passkey`, used by the API at `POST /v1/login` behind the `PASSKEYS` switch, off in every env, D972: "Passkey proofs: core module") |
+| `@hana-id/core` | `packages/core` | everywhere (no DOM) | Layouts, CKD, derivation v1, signers, approval decoders, policy validator/matcher, ID-token check, message schemas; the passkey proof module (`src/passkey`, not in the root entry or the published build; inside the repository `@hana-id/core/passkey`, used by the API at `POST /v1/login` behind the `PASSKEYS` switch, which only sandbox-dev's manifest sets (D1068), D972: "Passkey proofs: core module") |
 | API Worker | `apps/api/src/index.ts` | Cloudflare Workers (`apiUrl`) | Gate (key, origin, limits), verify-before-relay, relayer, vault shares, login relay, vault page HTML, crons; the identity token issuer (`src/identity/`: mint, JWKS, discovery; the signer behind `IdentitySigner`: a Worker-secret P-256 key on testnet, AWS KMS `Sign` on staging and mainnet, picked by `IDENTITY_SIGNER`); the `ConsoleRpc` and `AdminRpc` entrypoints (`src/rpc/`, `src/changes/`: the only writers of app config besides the CLI, no route); the email issuer's read-only `IssuerRpc` (`src/rpc/issuer.ts`, `src/issuer-apps.ts`: three app lookups, no route, D434); the wallet directory (`src/directory/`: the vault's wallet records, identities from its own chain reads, the RPC user reads; branch `feat/wallet-directory`) |
 | Console Worker | `apps/console/src/index.ts` (`staff-rpc.ts`, `invites.ts`, `members.ts`, `grants.ts`, `cron.ts`; C9: `auth-flow.ts`, `auth-token.ts`, `auth-google.ts`, `auth-handler.ts`, `sign-in.ts`, `bff.ts`) | Cloudflare Workers (`console.origin`; the route on in the config from C9; on sandbox-dev since M4) | Runs first on every request (assets with `run_worker_first`): its own origin only, the console's CSP and headers on every response, CSRF on every non-GET; partner sign-in (C9: `/api/auth/*`, and the `AuthHandler` entrypoint for the auth origin's `/start` and `/callback`), `GET /api/me` and the read-only org views over `ConsoleRpc`; the emailed-link confirms (`POST /api/cancel` through the `API` → `ConsoleRpc` binding, `POST /api/owner-grants/cancel`); the `StaffRpc` entrypoint for the admin Worker (orgs, members, invites, owner grants, the audit feed); the hourly cron (invite expiry, matured owner grants, housekeeping purges, replaced logos) |
 | Partner console SPA | `apps/console/web/` (React 18.3.1, React Router 7, Vite; built to `apps/console/dist`) | The console Worker's assets | Sign-in, invite and cancel pages; a sidebar frame; the org's apps; an app's overview (IDs, key, getting-started checklist) and sections (origins, keys, login and sessions, signing, branding, suspend) with the guarded changes; the fresh sign-in page; members and invites; the scope; users, usage, statements, pending upgrades and the audit (D297, D421). A dev-only preview with fake answers is `apps/console/preview` (never built or deployed) |
@@ -2496,7 +2496,7 @@ played by the spec, the login body judged by the core verifier).
 
 Piece 4 of `passkey-spec.md`'s build plan. **No sign-in flow uses it yet:** the contract has no `passkey` provider, no
 page makes a proof, and no Google or email path changes. One caller exists, switched off: the API verifies a passkey
-proof at `POST /v1/login` with it when its `PASSKEYS` var is `"on"`, which no env has (D972; `api.md`
+proof at `POST /v1/login` with it when its `PASSKEYS` var is `"on"`, which only sandbox-dev's manifest sets (D972, D1068; `api.md`
 "`POST /v1/login`", `security.md` "Passkey proofs at the API"). The module is not in the root entry of
 `@hana-id/core` and is left out of its published build (`packages/core/tsconfig.build.json` excludes it); inside the
 repository it is `@hana-id/core/passkey`, straight from source (a test checks all three, and that nothing else in
@@ -2606,7 +2606,7 @@ Piece 3 of `passkey-spec.md`'s build plan, in part (2026-12-09, D1001 to D1004):
 proof where a session is opened. Not built in piece 3: links with a passkey party, the sign-up backup, removing a
 passkey (`passkey-spec.md` "Notes from the build of piece 3"; removal and a passkey root's links came with v7, the
 sign-up backup on 2026-12-11, both below). Nothing uses it: no env has the contract, and the API's
-`PASSKEYS` switch is off everywhere. The reference is `contract-interface.md` "Passkeys (v6)".
+`PASSKEYS` switch is set only by sandbox-dev's manifest (D1068), whose switch-on is still to do. The reference is `contract-interface.md` "Passkeys (v6)".
 
 **The flow of one passkey sign-in** (`create_session_and_derive`, or `create_session` then `derive_key`):
 
@@ -2657,7 +2657,7 @@ in D1001. The API's side: `apps/api/src/passkey/verifier-panics.ts` is generated
 The contract part of the removal piece (`passkey-spec.md` "Removing a passkey: the design of its own piece", D1005),
 built 2026-12-10 on branch `feat/passkey-removal-contract`, with the smallest change that lets a passkey wallet have
 a backup (option A, the Tech Lead, 2026-12-10). Nothing uses it: sandbox-dev's contract has it since 2026-12-14
-(v5 → v7, `operations.md` "What sandbox-dev runs"), but `PASSKEYS` is off everywhere, so no passkey wallet exists.
+(v5 → v7, `operations.md` "What sandbox-dev runs"), but no passkey wallet exists before its switch-on (`operations.md` "Switching passkeys on (sandbox-dev)"; the manifest's block since D1068).
 The reference is `contract-interface.md` "Removing a passkey (v7)".
 **No path and no key derivation changes.**
 
@@ -2745,10 +2745,12 @@ against budgets), `packages/core/test/passkey-signup-backup.test.ts` with the ve
 `packages/core/test/vectors/passkey-signup-backup-v1.json`. **Not built:** the API's `linkJwt` on a passkey login,
 the email issuer's code purpose and mail, the window's step (PR L's later part and piece 6's 6-4).
 
-### `passkey` as a sign-in method (passkey-spec.md piece 6, P5-a; built, off in every env)
+### `passkey` as a sign-in method (passkey-spec.md piece 6, P5-a; built, in sandbox-dev's manifest since D1068)
 
 What the pages' passkey sign-in (piece 6) needs from the protocol, the API and the manifest. **Nothing changes for
-any user or partner:** every switch below is off, and with any one off every answer and message is today's.
+any user or partner** until every switch below is on, and with any one off every answer and message is today's.
+sandbox-dev's manifest has the switch since D1068; its apps' `login_methods` and the scopes' passkey clients are
+still to set (`operations.md` "Switching passkeys on (sandbox-dev)").
 
 - **The protocol** (`packages/core/src/protocol.ts`): `LOGIN_METHODS` is `google`, `email`, `passkey`.
   `AccountMethod.provider` and `LinkChange.provider` (`hana.account()`, `linkChanged`, `hana_linkAccount`'s answer)
@@ -2775,14 +2777,14 @@ any user or partner:** every switch below is off, and with any one off every ans
   required beside it since piece 6-1: the vault refuses every passkey with one NEAR provider; `emailIssuer` too since
   D1062: a backup's notice needs the issuer, and without it the backup is refused): `gen-wrangler` writes
   `PASSKEYS = "on"` and `gen-envs` puts `HanaEnv.passkey = { rpId }` in the pages' build, which the vault's passkey
-  sign-in reads (below). No manifest has it.
+  sign-in reads (below). Only sandbox-dev's manifest has it (D1068; a test holds it so).
 
 **Address impact: none.** No path, key or derivation input changes.
 
 ### The vault's passkey sign-in (passkey-spec.md piece 6, PR 6-1, D1033; built, unreachable in every env)
 
 What the vault does with a passkey's answer (`packages/web/src/vault/passkey.ts`, `login.ts` `passkeyLogin`). **No
-user or partner reaches it:** no manifest has the switch (SDK 0.8.0, which a passkey needs, is prepared on `release/sdk-0.8.0`, D1050). The window's side is
+user or partner reaches it:** only sandbox-dev's manifest has the switch (D1068), and no app there offers a passkey before the last step of `operations.md` "Switching passkeys on (sandbox-dev)" (SDK 0.8.0, which a passkey needs, is prepared on `release/sdk-0.8.0`, D1050). The window's side is
 the next section (piece 6-2). The vault never calls WebAuthn.
 
 - **The gate** (`passkeyOffered`): the env's build has `HanaEnv.passkey` whose `rpId` is the auth origin's exact host,
@@ -2853,7 +2855,7 @@ verifier in `harness.ts`), `packages/core/test/passkey-relay.test.ts`, the windo
 `packages/web/src/auth/passkey-page.ts` (screens, relay, notices), `passkey-device.ts` (the WebAuthn options, the
 challenges, the answer's form, what a refusal means), `passkey-store.ts` (the saved passkeys), wired into
 `login-page.ts`. Every line is the Tech Lead's choice (D1027, `passkey-spec.md` 6.13: W1 to W11, W20 to W23, W25,
-W26 and the reused lines). **No user reaches it** while no manifest has the `passkey` block (it also needs SDK 0.8.0, prepared on `release/sdk-0.8.0`, D1050).
+W26 and the reused lines). **No user reaches it** before sandbox-dev's switch-on (the only manifest with the `passkey` block, D1068; `operations.md` "Switching passkeys on (sandbox-dev)"; it also needs SDK 0.8.0, prepared on `release/sdk-0.8.0`, D1050).
 
 - **The chooser** gains **Continue with a passkey** (W1, last, the key icon) only behind two locks: the vault's
   auth-params offer `passkey` (6-1's gate) and this build's `HanaEnv.passkey.rpId` is the auth origin's host. Not in
@@ -2916,7 +2918,7 @@ each answer checked by the vault's own `checkPasskeyAnswer`).
 ### A backup opens the passkey wallet (passkey-spec.md "Linking and recovery", D1045; built, unreachable in every env)
 
 A Google or email sign-in that is an active member of a wallet made with a passkey (its backup) opens that wallet.
-**No user reaches it** while no manifest has the `passkey` block (it also needs SDK 0.8.0, prepared on `release/sdk-0.8.0`, D1050). The contract and the API are
+**No user reaches it** before sandbox-dev's switch-on (the only manifest with the `passkey` block, D1068; `operations.md` "Switching passkeys on (sandbox-dev)"; it also needs SDK 0.8.0, prepared on `release/sdk-0.8.0`, D1050). The contract and the API are
 unchanged: the contract already gives such a session the root's path (`sessions.rs` `settle`), and `/v1/login`
 relays the backup's token as any member's.
 
@@ -2976,7 +2978,7 @@ relays the backup's token as any member's.
 
 The vault drives it (`packages/web/src/vault/login.ts`, `BackupAfterword`); the window shows it (`/login/email`'s
 follow-up mode, `email-page.ts`; the offer's policy in `backup-offer.ts`). Words: W11 to W19, W34, W35 (D1027) and
-D881's reused lines. **No user reaches it** while no manifest has the `passkey` block (it also needs SDK 0.8.0, prepared on `release/sdk-0.8.0`, D1050).
+D881's reused lines. **No user reaches it** before sandbox-dev's switch-on (the only manifest with the `passkey` block, D1068; `operations.md` "Switching passkeys on (sandbox-dev)"; it also needs SDK 0.8.0, prepared on `release/sdk-0.8.0`, D1050).
 
 - **When the vault offers it**: a passkey sign-in with an ordinary proof (never the sign-up's registering run), to a
   wallet already opened (`get_identity`'s `opened`), whose account has no member, active or waiting, and no removal

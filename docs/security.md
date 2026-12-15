@@ -2206,7 +2206,7 @@ can't be used outside the sign-up. How the contract holds it there (`links.rs` `
   nothing.
 
 **At the API** (`POST /v1/login`, `apps/api/src/login.ts` `precheckSignupLink`, `link-precheck.ts`
-`precheckSignupBackup`; D1034; behind `PASSKEYS`, so off in every env). The API only refuses early; the contract
+`precheckSignupBackup`; D1034; behind `PASSKEYS`, which only sandbox-dev's manifest sets, D1068). The API only refuses early; the contract
 decides. Each with a test in `apps/api/test/passkey-signup-backup.test.ts`:
 
 - **Only a passkey sign-up carries a backup, and only with the switch on.** With `PASSKEYS` off (and on Passport
@@ -2383,11 +2383,12 @@ The API checks a passkey proof before it relays it, so the relayer does not pay 
 refuse. **Only the contract's check counts** (not built yet: `passkey-spec.md` pieces 2 and 3; *2026-12-09: piece
 2, the verifier, is built and called by nothing, the section above; piece 3 makes it the check*); the API's protects the
 relayer's NEAR, the MPC's work and the contract's storage, never a wallet. The whole path is behind the Worker's
-`PASSKEYS` var, which only the manifest's `passkey` block sets (passkey-spec.md piece 6, P5-a), and no manifest has one.
+`PASSKEYS` var, which only the manifest's `passkey` block sets (passkey-spec.md piece 6, P5-a); only sandbox-dev's
+manifest has one (D1068), for a staff-only test app first.
 
 | Invariant | Enforced by |
 |---|---|
-| With `PASSKEYS` not exactly `"on"`, a passkey proof is refused before it is read; `gen-wrangler` sets the var only from a manifest's `passkey` block (testnet only, its passkey domain the auth origin's exact host), and no checked-in manifest has one | `verifyPasskeyLogin`; "the switch" tests; `gen-wrangler.test.ts` "writes PASSKEYS = "on" only from the manifest's `passkey` block"; `packages/env/src/passkey.test.ts` |
+| With `PASSKEYS` not exactly `"on"`, a passkey proof is refused before it is read; `gen-wrangler` sets the var only from a manifest's `passkey` block (testnet only, its passkey domain the auth origin's exact host), and of the checked-in manifests only sandbox-dev's has one (D1068). There the public demo gets no passkey: its app's `login_methods` stay `google,email` and its scope gets no passkey client (D1068 point 1), so `GET /v1/app` never lists `passkey` for it and `POST /v1/login` refuses its passkey proofs; the demo page also draws its passkey button only when its own `GET /v1/app` lists `passkey` | `verifyPasskeyLogin`; "the switch" tests; `gen-wrangler.test.ts` "writes PASSKEYS = "on" only from the manifest's `passkey` block"; `packages/env/src/passkey.test.ts`; `apps/demo/test/page.test.ts` "the passkey button needs the app to offer passkeys too"; e2e `demo-passkey-button.spec.ts` |
 | `GET /v1/app` lists `passkey` only with `PASSKEYS` on, the app's `login_methods` naming it and the scope's own `passkey:<scope_id>` client in force, beside Google; otherwise its answer is the one without passkeys, field for field (P5-a) | `handlers.ts` `handleAppConfig`; `test/passkey-app-config.test.ts` |
 | With `PASSKEYS` on, a passkey proof at `POST /v1/login` is taken only for an app whose own `login_methods` names `passkey` (`403 login_method_disabled`, D1 down `503 config_unavailable`), checked before the app's stop, the address block and any chain read: the scope's passkey client in force (another app's in a shared scope, or staff's) never signs users in to an app that did not choose passkeys, nor charges first-time sign-ups to its limits. Removing a passkey is not gated on it (as removing email is not) (P5-a) | `login.ts`; `passkey-login.test.ts` "the app's own login_methods"; `retire.test.ts` "is not gated on the app naming passkey" |
 | Only staff put `passkey` in an app's `login_methods` (D1069; the console sets only its Google and email part): `admin app:settings <app> --passkey on` is refused unless the manifest has the `passkey` block, the env is a dev env on testnet, the app is `pk_test_` and Google is among its methods, and for an app on a scope the manifest's `demoScopes` lists unless `--allow-demo-scope` (printed, and recorded as `demoScopeOverride: true` in the row); `off` always works. One guarded write (version and column as read) with an `app_changes` row `passkey.login_on` / `passkey.login_off` that names the reason, which the partner reads, never `settings.changed` (the feed would mail it as email turned off) | `scripts/lib/admin-settings.ts` `planPasskeyLogin`; `scripts/test/admin-settings.test.ts` "app:settings --passkey" |
@@ -6743,8 +6744,10 @@ behaviour is unverified until a person runs the probe (`gasUsed` after refunds, 
 `balanceOf` lies shows none, and stays partial when its own log names the grant (the anvil lane's fixture; the
 window's red line for an unknown call stays); one that lies in its log and its view alike can't be caught by reading
 it; a permission given with no standard log isn't read; Permit2's expiry isn't shown; Permit2's code at its address
-is checked by the probe against a pinned hash per chain (none pinned yet: a person pins it after comparing it with
-the verified Permit2; a chain without it has no Permit2 rows, since only its logs nominate it). "Would fail, short of
+is checked by the probe against a pinned hash per chain (Sepolia and Base Sepolia pinned 2026-12-15, each read from
+three public providers and matched with the explorer's verified Permit2; re-derived by the Tech Lead the same day on their own
+machine, operations.md "Permit2 code hash pins"; a chain without Permit2 has no Permit2 rows, since only its logs
+nominate it). The pin is checked by the probe only: the engine itself doesn't read Permit2's code at run time. "Would fail, short of
 funds" is worded as a caution, not as harmless: an app holding the signed transaction can send it later, once the
 account has the funds (review L1 of PR 270). A provider that invents a permission log only adds a read, which the other provider must match.
 The security review of PR 230, its re-review and their fixes: D976's dated blocks.

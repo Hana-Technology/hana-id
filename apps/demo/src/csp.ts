@@ -5,7 +5,8 @@
 // - one frame: the env's vaultOrigin (docs/integration.md section 5: the SDK reports `vault_unavailable` otherwise);
 // - connections to exactly these origins: the EVM chain's RPC, where the SDK forwards read-only calls; the env's NEAR
 //   RPC (and its fallback), where the NEAR card reads the user's access key, the latest block and the guestbook; and
-//   the env's Hana API, which the SDK's `hana.near.relay` and `hana.near.activate` call from the page. Every other
+//   the env's Hana API, which the SDK's `hana.near.relay` and `hana.near.activate` call from the page, and the page's
+//   own `GET /v1/app` (only in an env with the passkey block: whether its app offers passkeys, D1068). Every other
 //   Hana API call is the vault frame's, under the vault page's own CSP;
 // - nothing may frame it, and Trusted Types are required (the page writes text only, never HTML).
 //

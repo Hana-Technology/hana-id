@@ -514,7 +514,9 @@ describe('app:settings --passkey (D1069: passkey sign-in for a staff test app)',
   });
 
   it('on is refused without the manifest block, outside a dev env on testnet, for a live app, or without Google', async () => {
-    await expect(h.run(['--passkey', 'on', '--reason', 'x', '--yes'])).rejects.toThrow(/has no passkey block/u);
+    // sandbox-dev's manifest has the block since D1068: the refusal is for one without it.
+    const { passkey: _block, ...noBlock } = sandbox;
+    await expect(h.run(['--passkey', 'on', '--reason', 'x', '--yes'], noBlock)).rejects.toThrow(/has no passkey block/u);
     await expect(h.run(['--passkey', 'on', '--reason', 'x', '--yes'], { ...pk, name: 'staging' })).rejects.toThrow(/dev env \(local\*, sandbox\*\) on testnet/u);
     await expect(h.run(['--passkey', 'on', '--reason', 'x', '--yes'], { ...pk, network: 'mainnet' as 'testnet' })).rejects.toThrow(/dev env \(local\*, sandbox\*\) on testnet/u);
     await expect(h.run([LIVE, '--passkey', 'on', '--reason', 'x', '--yes'], pk)).rejects.toThrow(/test apps \(pk_test_\) only/u);

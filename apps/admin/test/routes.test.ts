@@ -381,11 +381,12 @@ describe('audit and CSV', () => {
 });
 
 describe('the route table', () => {
-  it('is the spec’s C8 routes, C12’s, C13’s, C14’s, C8b’s Users routes, C15’s lookup (POST), the System status (D425), Gas sponsorship (D843), Partner labels (D894) and the staff member’s own read count (D951); no user export', () => {
+  it('is the spec’s C8 routes, C12’s, C13’s, C14’s, C8b’s Users routes, C15’s lookup (POST), the System status (D425), Gas sponsorship (D843), Partner labels (D894), the sessions floor’s refresh now (D1077) and the staff member’s own read count (D951); no user export', () => {
     expect(ROUTE_TABLE).toMatchInlineSnapshot(`
       [
         "GET /api/me",
         "GET /api/status",
+        "POST /api/sessions-floor/refresh",
         "GET /api/evm-relay/:chain",
         "POST /api/evm-relay/:chain/act",
         "GET /api/labels",

@@ -158,13 +158,13 @@ describe('D1008: the hourly cron blanks shares that ran out, and only those', ()
     const stale = now - 3 * 60_000;
     await env.DB.prepare(`UPDATE vault_shares SET ${BLANK_SHARE} WHERE share_id = ?1`).bind(Uint8Array.from(blanked.shareId)).run();
     for (const update of [{ kind: 'slide', use: 'opened' }, { kind: 'slide', use: 'approved' }, { kind: 'wake' }] as const) {
-      expect(await advanceShare(env.DB, app.id, Uint8Array.from(blanked.shareId), 1, stale, update), JSON.stringify(update)).toBeNull();
+      expect(await advanceShare(env.DB, app.id, Uint8Array.from(blanked.shareId), 1, stale, update, env.SIGNER_ACCOUNT), JSON.stringify(update)).toBeNull();
     }
     expect(await storedShare(blanked.shareId)).toMatchObject({ counter: 0, share_enc: [], idle_until: now - 2 * 60_000 });
     // The control shows the stale reading would otherwise have moved the row: only the blank stops it.
-    expect(await advanceShare(env.DB, app.id, Uint8Array.from(control.shareId), 1, stale, { kind: 'slide', use: 'approved' })).not.toBeNull();
+    expect(await advanceShare(env.DB, app.id, Uint8Array.from(control.shareId), 1, stale, { kind: 'slide', use: 'approved' }, env.SIGNER_ACCOUNT)).not.toBeNull();
     // A blank row can still be given its revoke time (nothing to keep alive there).
-    expect(await advanceShare(env.DB, app.id, Uint8Array.from(blanked.shareId), 1, stale, { kind: 'revoke' })).not.toBeNull();
+    expect(await advanceShare(env.DB, app.id, Uint8Array.from(blanked.shareId), 1, stale, { kind: 'revoke' }, env.SIGNER_ACCOUNT)).not.toBeNull();
   });
 
   it('the column: `share_enc` is NOT NULL, and the blank is a zero-length blob, which D1 returns as an empty array of bytes', async () => {
@@ -181,7 +181,7 @@ describe('D1008: the hourly cron blanks shares that ran out, and only those', ()
     expect(Array.isArray(row.share_enc) || row.share_enc instanceof ArrayBuffer).toBe(true);
     expect(blob(row.share_enc)).toEqual(new Uint8Array(0));
     expect(shareBlank({ share_enc: blob(row.share_enc) })).toBe(true);
-    expect(shareBlank((await getShare(env.DB, app.id, id))!)).toBe(true);
+    expect(shareBlank((await getShare(env.DB, app.id, id, env.SIGNER_ACCOUNT))!)).toBe(true);
   });
 
   it('`vaultMaintenance` runs it and reports the count', async () => {

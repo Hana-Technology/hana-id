@@ -115,6 +115,7 @@ import { sessionTtlMaxMs } from '../vault/settings.ts';
 import { deleteApp, setSuspensionBit, suspendOrg } from '../changes/suspension.ts';
 import { governanceSnapshot } from '../governance-status.ts';
 import { systemStatus } from '../system-status.ts';
+import { refreshSessionsFloor } from '../vault/floor.ts';
 import { evmRelayerStaffAct, evmRelayerStaffDetail, evmRelayerStaffOverview } from '../evm-relayer-staff.ts';
 import { adminAppNames, adminFindUsers, adminGetUser, adminListUsers, adminProfileNames } from '../directory/read.ts';
 import { supportLookup, userShares } from '../directory/support.ts';
@@ -519,6 +520,18 @@ export class AdminRpc extends WorkerEntrypoint<Env> {
    */
   systemStatus(c: unknown) {
     return runRpc(this.env, 'admin.systemStatus', systemStatusInput, c, { actors: HANA }, ({ db }) => systemStatus(this.env, db, () => evmRelayerStaffOverview(this.env)));
+  }
+
+  /**
+   * D1077, staff's "refresh now": the API reads the owner's "end every session" floor from the chain at once (every
+   * provider, highest good read wins) and sweeps after a raise, as its 1-minute cron does. It takes no value and can't
+   * set, keep or lower anything: it only makes the API read the chain. Staff only.
+   */
+  refreshSessionsFloor(c: unknown) {
+    return runRpc(this.env, 'admin.refreshSessionsFloor', systemStatusInput, c, { actors: HANA }, async () => {
+      const r = await refreshSessionsFloor(this.env);
+      return { floor: { floorMs: r.floorMs, checkedAt: r.checkedAt, goodReads: r.good, failedReads: r.failed, sharesEnded: r.sweep?.ended ?? 0, sweepDone: r.sweep ? r.sweep.done : null } };
+    });
   }
 
   // ---- EVM gas sponsorship's relayer (D843, D851): staff only; the admin Worker audits each tool call before and after ----

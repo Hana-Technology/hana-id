@@ -160,14 +160,16 @@ describe('first token per kid', () => {
 });
 
 describe('cron', () => {
-  it('runs hourly work only in the first quarter of a UTC hour', () => {
+  it('runs hourly work only in the run of minute 0 of a UTC hour (D1077: the cron runs every minute)', () => {
     expect(isHourlyRun(T)).toBe(true);
-    expect(isHourlyRun(T + 14 * 60_000 + 59_999)).toBe(true);
+    expect(isHourlyRun(T + 59_999)).toBe(true);
+    expect(isHourlyRun(T + 60_000)).toBe(false);
+    expect(isHourlyRun(T + 14 * 60_000)).toBe(false);
     expect(isHourlyRun(T + 15 * 60_000)).toBe(false);
     expect(isHourlyRun(T + 45 * 60_000)).toBe(false);
   });
 
-  it('a quarter-hour run records the JWKS; without the keys-updater key it makes no chain call', async () => {
+  it('a quarter-hour run records the JWKS; without the keys-updater key its only chain call is the sessions floor’s read (D1077)', async () => {
     const near = new NearMock();
     near.jwks = { keys: [jwk('q1'), jwk('q2')] };
     near.jwksCacheControl = 'public, max-age=19000, must-revalidate, no-transform';
@@ -177,7 +179,9 @@ describe('cron', () => {
     await waitOnExecutionContext(ctx);
     // JWKS_FETCHES_PER_RUN fetches a run (D422).
     expect(near.jwksFetches).toBe(JWKS_FETCHES_PER_RUN);
-    expect(near.rpcMethods).toEqual([]);
+    // The every-minute floor refresh reads get_config (this mock has no such view: one failed read, nothing else).
+    expect(near.viewCalls.map((v) => v.method)).toEqual(['get_config']);
+    expect(near.rpcMethods).toEqual(['query']);
     const r = await rows();
     expect(Object.keys(r).sort()).toEqual(['q1', 'q2']);
     expect(r.q1!.max_age_s_last).toBe(19000);

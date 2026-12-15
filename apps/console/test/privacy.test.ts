@@ -237,6 +237,15 @@ describe('audit details', () => {
           "invite",
         ],
         "session.signed_out": [],
+        "sessions_floor.refresh": [],
+        "sessions_floor.refresh_result": [
+          "result",
+          "floorMs",
+          "goodReads",
+          "failedReads",
+          "sharesEnded",
+          "sweepDone",
+        ],
         "signin.refused": [
           "code",
           "emailSha256",

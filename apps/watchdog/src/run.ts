@@ -1212,13 +1212,14 @@ async function emailJwks(run: Run, s: ChainSnapshot): Promise<void> {
     failures = 0;
   } catch (err) {
     failures++;
-    // Why it failed (D1067): the status, Cloudflare's error code or the error, never the body.
+    // Why it failed (D1067): the status, Cloudflare's error code or the error, never the body. An open alert keeps the
+    // reason it was raised with (`condition` doesn't update it); the check's note and the log line say each run's.
     const why = fetchFailure(err);
     log({ event: 'email_jwks_fetch', outcome: 'error', code: why.code, runId: run.id }, 'warn');
     await store.setMeta(META.emailJwksFailures, failures);
     run.evaluatePrefix('email_jwks_mismatch', 'email_jwks_mismatch:fetch');
     if (failures >= FAILING_RUNS && active.length) {
-      await run.condition('email_jwks_mismatch', 'email_jwks_mismatch:fetch', `Journear's email JWKS fetch failed ${failures} runs in a row (last: ${why.code}) while ${active.length} email key(s) are active`, {
+      await run.condition('email_jwks_mismatch', 'email_jwks_mismatch:fetch', `Journear's email JWKS fetch failed ${failures} runs in a row (reason when raised: ${why.code}) while ${active.length} email key(s) are active`, {
         failures,
         active_kids: active,
         ...failureDetails(why),
@@ -1304,7 +1305,7 @@ async function readIdentityDoc(run: Run, what: 'jwks' | 'discovery', fetch: () =
   run.evaluatePrefix('identity_jwks_unreadable', sustainedKey);
   if (!res) {
     if (failures >= FAILING_RUNS) {
-      await run.condition('identity_jwks_unreadable', sustainedKey, `Journear's identity ${DOC_NAME[what]} failed ${failures} fetches in a row (last: ${failure!.code}): the watchdog can't see what partners are served`, {
+      await run.condition('identity_jwks_unreadable', sustainedKey, `Journear's identity ${DOC_NAME[what]} failed ${failures} fetches in a row (reason when raised: ${failure!.code}): the watchdog can't see what partners are served`, {
         document: what,
         url,
         reason: 'sustained',
@@ -1328,7 +1329,10 @@ async function readIdentityDoc(run: Run, what: 'jwks' | 'discovery', fetch: () =
   return { doc: r.parsed ? { value: r.value } : null, failure: null };
 }
 
-/** A failed fetch's reason in an alert's details: `last_error` (fixed vocabulary), and `last_error_message` when kept. */
+/**
+ * A failed fetch's reason in an alert's details: `last_error` (fixed vocabulary) and `last_error_message` when kept.
+ * Set when the alert is raised and kept while it stays open: the reason of the failure that raised it.
+ */
 const failureDetails = (f: FetchFailure): Record<string, string> => ({ last_error: f.code, ...(f.message !== undefined ? { last_error_message: f.message } : {}) });
 
 /** A shape problem of a parsed document: critical at once, like the other unreadable answers. */

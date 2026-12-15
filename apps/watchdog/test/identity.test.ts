@@ -184,7 +184,7 @@ describe("Journear's identity JWKS and discovery document (advisory, no pause)",
     expect((await alertsOf(w.store, 'identity_jwks_unreadable')).find((a) => a.resolved_at === null)?.key).toBe('identity_jwks_unreadable:discovery:sustained');
   });
 
-  it("a sustained failure says why the last fetch failed (D1067): Cloudflare's 1042, a status, a timeout, a network error", async () => {
+  it("a sustained failure says why the fetch that raised it failed (D1067): Cloudflare's 1042, a status, a timeout, a TypeError", async () => {
     const { w } = await live();
     w.identity.failJwks = true;
     w.identity.jwksError = new HttpStatusError('identity document', 404, '1042');
@@ -195,11 +195,14 @@ describe("Journear's identity JWKS and discovery document (advisory, no pause)",
     const [a] = await alertsOf(w.store, 'identity_jwks_unreadable');
     expect(a).toMatchObject({ key: 'identity_jwks_unreadable:jwks:sustained', severity: 'critical', details: { document: 'jwks', reason: 'sustained', failures: 3, last_error: 'http_404:cf_1042' } });
     expect(a!.details).not.toHaveProperty('last_error_message');
-    expect(a!.title).toContain('failed 3 fetches in a row (last: http_404:cf_1042)');
-    // The key and the 3-in-a-row rule are unchanged: a different reason on the next failure is the same open alert.
+    expect(a!.title).toContain('failed 3 fetches in a row (reason when raised: http_404:cf_1042)');
+    // The key and the 3-in-a-row rule are unchanged: a different reason on the next failure is the same open alert,
+    // which keeps the reason it was raised with; the check's note says this run's.
     w.identity.jwksError = new HttpStatusError('identity document', 503, null);
-    await w.run();
-    expect((await alertsOf(w.store, 'identity_jwks_unreadable')).map((x) => x.key)).toEqual(['identity_jwks_unreadable:jwks:sustained']);
+    r = await w.run();
+    const still = await alertsOf(w.store, 'identity_jwks_unreadable');
+    expect(still.map((x) => [x.key, x.details.last_error])).toEqual([['identity_jwks_unreadable:jwks:sustained', 'http_404:cf_1042']]);
+    expect(checkOf(r, 'identity_jwks')?.detail).toContain('JWKS not readable (http_503)');
     w.identity.failJwks = false;
     await w.run();
     expect((await alertsOf(w.store, 'identity_jwks_unreadable'))[0]?.resolved_at).not.toBeNull();
@@ -209,8 +212,8 @@ describe("Journear's identity JWKS and discovery document (advisory, no pause)",
     w.identity.discoveryError = new TypeError('Network connection lost.\n');
     for (let i = 0; i < 3; i++) r = await w.run();
     const open = (await alertsOf(w.store, 'identity_jwks_unreadable')).find((x) => x.resolved_at === null);
-    expect(open?.details).toMatchObject({ document: 'discovery', last_error: 'network', last_error_message: 'TypeError: Network connection lost.\\n' });
-    expect(checkOf(r, 'identity_jwks')?.detail).toContain('discovery not readable (network)');
+    expect(open?.details).toMatchObject({ document: 'discovery', last_error: 'type_error', last_error_message: 'TypeError: Network connection lost.\\n' });
+    expect(checkOf(r, 'identity_jwks')?.detail).toContain('discovery not readable (type_error)');
     w.identity.discoveryError = new DOMException('timed out', 'TimeoutError');
     r = await w.run();
     expect(checkOf(r, 'identity_jwks')?.detail).toContain('discovery not readable (timeout)');

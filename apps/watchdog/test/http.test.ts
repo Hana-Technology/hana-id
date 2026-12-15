@@ -90,12 +90,12 @@ describe('why a fetch of Hana\'s documents failed (D1067)', () => {
     expect((err as Error).message).toBe('identity document HTTP 404');
   });
 
-  it('a timeout, a cap, bad JSON, a network error and anything else: a fixed code, the message only for the last two', async () => {
+  it('a timeout, a cap, bad JSON, a TypeError and anything else: a fixed code, the message only for the last two', async () => {
     expect(fetchFailure(new DOMException('The operation was aborted due to timeout', 'TimeoutError'))).toEqual({ code: 'timeout' });
     expect(fetchFailure(new DOMException('aborted', 'AbortError'))).toEqual({ code: 'timeout' });
     expect(fetchFailure(new BodyTooLarge(10))).toEqual({ code: 'too_large' });
     expect(fetchFailure(new SyntaxError('Unexpected token'))).toEqual({ code: 'not_json' });
-    expect(fetchFailure(new TypeError('Network connection lost.'))).toEqual({ code: 'network', message: 'TypeError: Network connection lost.' });
+    expect(fetchFailure(new TypeError('Network connection lost.'))).toEqual({ code: 'type_error', message: 'TypeError: Network connection lost.' });
     expect(fetchFailure(new Error('internal error'))).toEqual({ code: 'error', message: 'Error: internal error' });
     expect(fetchFailure('a string')).toEqual({ code: 'error', message: 'a string' });
     // Printable and capped: control and non-ASCII characters escaped, cut at MAX_FETCH_ERROR_CHARS.

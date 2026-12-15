@@ -154,8 +154,8 @@ Last verified: one note per branch in `docs/verified/`; `pnpm docs:verified <fil
    - Hana's JWKS (check `email_jwks`, only with pins and a URL, and only after a chain read): `EMAIL_JWKS_URL`
      (manifest `jwksUrl`, default `{emailIssuer.url}/v1/email/jwks.json`, else under `apiUrl`, D230), fetched with no cache; a published key not pinned
      (or kid ≠ thumbprint) or an active email key not published → warning `email_jwks_mismatch`; 3 failed fetches
-     while an email key is active → the same warning (`:fetch`, with the last failure's reason in its title and
-     `details.last_error`, below). Never trusted, never acted on.
+     while an email key is active → the same warning (`:fetch`, with the reason of the failure that raised it in its
+     title and `details.last_error`, below). Never trusted, never acted on.
    - **The partner identity token's JWKS and discovery document** (check `identity_jwks`, D210, D213, D214; needs no
      chain read, so it runs without one; skipped without `IDENTITY_ISS`, and then nothing is resolved):
      `{IDENTITY_ISS}/jwks.json` and `{IDENTITY_ISS}/.well-known/openid-configuration`, no cache, `redirect: 'manual'`,
@@ -179,9 +179,9 @@ Last verified: one note per branch in `docs/verified/`; `pnpm docs:verified <fil
      - a network error or a status other than 200 or 3xx, 3 runs in a row → critical
        `identity_jwks_unreadable:<document>:sustained` (one counter each; a failure only the watchdog gets is a way to
        hide a key from it); a failed read resolves nothing it would judge. The alert's title and `details.last_error`
-       say why the last fetch failed (D1067, `fetchFailure` in `src/http.ts`): `http_<status>`,
+       say why the fetch that raised it failed (D1067, `fetchFailure` in `src/http.ts`; kept while it stays open, the check's note says each run's): `http_<status>`,
        `http_<status>:cf_<code>` for Cloudflare's own error page (only its digits, from a body of at most 64 bytes),
-       `timeout`, `too_large`, `not_json`, `network` (a TypeError) or `error`; the last two add
+       `timeout`, `too_large`, `not_json`, `type_error` (a TypeError: fetch's network failures, or a bug) or `error`; the last two add
        `details.last_error_message` (name and message, printable, at most 120 characters). Never a body or a header
        value. The check's note says the code, and each failed fetch logs `identity_fetch` / `email_jwks_fetch` with
        `code` only;

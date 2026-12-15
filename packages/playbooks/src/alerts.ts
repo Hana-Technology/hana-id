@@ -947,7 +947,7 @@ const emailJwksMismatch: Playbook = {
   summary:
     "Journear's published email JWKS (`{emailIssuer.url}/v1/email/jwks.json`, the watchdog's `jwksUrl`) lists a key that isn't pinned, or lacks an active email key, or can't be fetched while email keys are active. Informational: the contract never reads it and the watchdog doesn't trust it.",
   signals: [
-    'Warning `email_jwks_mismatch` (Slack, email): `details.problems` lists each key; `email_jwks_mismatch:fetch` after 3 failed fetches, with why the last one failed in its title and `details.last_error` (`http_<status>`, `http_<status>:cf_<code>` for a Cloudflare error page, `timeout`, `too_large`, `not_json`, `network` or `error`, the last two with `details.last_error_message`; D1067).',
+    'Warning `email_jwks_mismatch` (Slack, email): `details.problems` lists each key; `email_jwks_mismatch:fetch` after 3 failed fetches, with why the fetch that raised it failed in its title and `details.last_error` (`http_<status>`, `http_<status>:cf_<code>` for a Cloudflare error page, `timeout`, `too_large`, `not_json`, `type_error` or `error`, the last two with `details.last_error_message`; kept while the warning stays open; D1067).',
   ],
   impact: [
     "No direct risk: logins check the keys on chain. A published key that isn't pinned means the issuer Worker holds (or advertises) a key the watchdog would cancel or pause on if the council posted it; a missing active key means the issuer and the chain disagree about which keys sign.",
@@ -1125,7 +1125,7 @@ const identityJwksForged: Playbook = {
     'Critical `identity_key_unpinned` (`details.keys`: each kid, thumbprint and `reason`: `not_pinned`, `not_p256`, `extra_members`, or `pins_unreadable` while `IDENTITY_PINS` is malformed, which also pages `pins_invalid:identity`). With nothing pinned at all, every published key is unpinned.',
     'Critical `identity_private_key_published` (`details.keys[].private`: the member names, never the values) and `identity_discovery_mismatch` (`details.field`: `issuer` or `jwks_uri`, with `expected` and `published`).',
     'Critical `identity_jwks_unreadable:<jwks|discovery>:answer:<reason>` (`redirect`, `too_large`, `not_json`, `duplicate_members`, `bad_shape`) at once, or `:sustained` after 3 failed fetches in a row: each can hide a key from the watchdog that partners still see.',
-    "A `:sustained` page says why the last fetch failed, in its title and `details.last_error` (D1067): `http_<status>`, `http_<status>:cf_<code>` for a Cloudflare error page, `timeout`, `too_large`, `not_json`, `network` or `error` (the last two with `details.last_error_message`). Never a body.",
+    "A `:sustained` page says why the fetch that raised it failed, in its title and `details.last_error` (D1067; kept while it stays open, the check's note says each run's): `http_<status>`, `http_<status>:cf_<code>` for a Cloudflare error page, `timeout`, `too_large`, `not_json`, `type_error` or `error` (the last two with `details.last_error_message`). Never a body.",
     "`/status` `identity`: the pins in force and the last good reads, each key judged. The outside probe (GitHub Actions workflow `identity-probe`, every 3 hours, from outside Cloudflare; turned off while only testnet runs, D387) failing on the same env is a second view: the watchdog's own fetch comes from Cloudflare's network and can be told apart.",
   ],
   impact: [

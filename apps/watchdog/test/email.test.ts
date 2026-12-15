@@ -419,7 +419,7 @@ describe("Hana's email JWKS (warning only)", () => {
     expect((await alertsOf(w.store, 'email_jwks_mismatch'))[0]).toMatchObject({ key: 'email_jwks_mismatch:fetch', severity: 'warning' });
   });
 
-  it("a failed fetch's warning says why the last one failed (D1067), never the body", async () => {
+  it("a failed fetch's warning says why the fetch that raised it failed (D1067), never the body", async () => {
     const hana = await emailJwk(201);
     const w = await initialized({ pins: pinsOf({ hana: [hana] }), before: (x) => void x.chain.emailIssuer([hana]) });
     w.emailJwks.fail = true;
@@ -430,7 +430,7 @@ describe("Hana's email JWKS (warning only)", () => {
     r = await w.run();
     const [a] = await alertsOf(w.store, 'email_jwks_mismatch');
     expect(a).toMatchObject({ key: 'email_jwks_mismatch:fetch', severity: 'warning', details: { failures: 3, active_kids: [hana.kid], last_error: 'http_404:cf_1042' } });
-    expect(a!.title).toContain('failed 3 runs in a row (last: http_404:cf_1042)');
+    expect(a!.title).toContain('failed 3 runs in a row (reason when raised: http_404:cf_1042)');
     expect(a!.details).not.toHaveProperty('last_error_message');
 
     w.emailJwks.fail = false;

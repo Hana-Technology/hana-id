@@ -99,8 +99,9 @@ export const MAX_FETCH_ERROR_CHARS = 120;
 /**
  * Why a fetch of one of Hana's documents failed, for an alert's details, a check's note and a log line (D1067):
  * `code` is a fixed vocabulary (`http_<status>`, `http_<status>:cf_<digits>`, `timeout`, `too_large`, `not_json`,
- * `network` for a TypeError, else `error`); `message` is the error's name and message, printable and capped, only for
- * `network` and `error` (the others say all there is). Never a body or a header value.
+ * `type_error` for a TypeError: fetch's own failures (DNS, connection, TLS) are TypeErrors, but so is a bug, so the
+ * name doesn't claim more; else `error`); `message` is the error's name and message, printable and capped, only for
+ * `type_error` and `error` (the others say all there is). Never a body or a header value.
  */
 export interface FetchFailure {
   code: string;
@@ -116,5 +117,5 @@ export function fetchFailure(err: unknown): FetchFailure {
   const raw = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
   const text = printable(raw);
   const message = text.length <= MAX_FETCH_ERROR_CHARS ? text : `${text.slice(0, MAX_FETCH_ERROR_CHARS - 3)}...`;
-  return { code: name === 'TypeError' ? 'network' : 'error', message };
+  return { code: name === 'TypeError' ? 'type_error' : 'error', message };
 }

@@ -7098,8 +7098,8 @@ plan (D33; built, and deployed on sandbox-dev 2026-10-30), specified in `docs/go
   block (`watchdog.pinnedIdentityKeys`, a redeploy on its own account to change; no pins = nothing pinned) and reads
   the JWKS and the discovery document every run, after every protective step, with bodies capped and no redirect
   followed, over the public internet on every env (`global_fetch_strictly_public`, D1067: on an account it shares
-  with the API it reads the public URL as partners do, not Cloudflare's same-account error 1042 or the origin past
-  the zone's Workers and security settings; a service binding was rejected for the same reason). A sustained fetch
+  with the API it reads the public URL as partners do, not Cloudflare's same-account error 1042 or, for a same-zone
+  URL that a Worker route serves, the zone's origin past that Worker and the zone's security settings; a service binding was rejected for the same reason). A sustained fetch
   failure records only its reason (a status, Cloudflare's error code digits, or a capped printable error message),
   never a body or a header value. Each key is judged by its material, never its kid, and only the public members are allowed. Unpinned keys,
   private members, a wrong `issuer` or `jwks_uri`, and any answer that can't be judged (a redirect, padding, not JSON,

@@ -316,6 +316,34 @@ export const QUEUE_LINE_ENV_NAME = 'local-e2e-queue-line';
 export const QUEUE_LINE_UPSTREAM = `http://127.0.0.1:${PORTS.queueLineAuth}`;
 export const QUEUE_LINE_ENV: HanaEnv = Object.freeze({ ...REJECT_FIRST_ENV, name: QUEUE_LINE_ENV_NAME, queueLine: true as const });
 
+// ---- Journear's reviewed program calls, switched on and test-signed (D1078, simpler approvals piece 6, piece C) ----
+//
+// Off in E2E_ENV and every env. Every real entry of core's list is unsigned (no two-person review yet), so with the
+// switch alone nothing on screen changes. REVIEWED_PROGRAMS_ENV is REJECT_FIRST_ENV with `reviewedPrograms` on, and its
+// auth pages are built from a copy of @hana-id/web in which the window's list (src/auth/reviewed-list.ts) is core's
+// with every entry given a test-only review and no open question (`withSignedReviewedCalls`), so the card, its red
+// lines and its buttons can be seen and tested in the real window. Only this e2e build does that; nothing deployed is
+// built from the copy. Its pages are served on PORTS.reviewedProgramsAuth as if at AUTH_ORIGIN
+// (`REVIEWED_PROGRAMS_UPSTREAM`, src/browser-routes.ts `routeReviewedPrograms`).
+
+export const REVIEWED_PROGRAMS_ENV_NAME = 'local-e2e-reviewed-programs';
+/** Where the reviewed-programs env's auth pages are served (a spec's route sends AUTH_ORIGIN's requests here). */
+export const REVIEWED_PROGRAMS_UPSTREAM = `http://127.0.0.1:${PORTS.reviewedProgramsAuth}`;
+export const REVIEWED_PROGRAMS_ENV: HanaEnv = Object.freeze({ ...REJECT_FIRST_ENV, name: REVIEWED_PROGRAMS_ENV_NAME, reviewedPrograms: true as const });
+/** The window's list line in packages/web/src/auth/reviewed-list.ts, as built. */
+export const WINDOW_LIST_LINE = 'export const WINDOW_REVIEWED_PROGRAMS: readonly ReviewedProgramCall[] = REVIEWED_PROGRAMS;';
+/** The same line in the e2e copy: every entry test-signed, nothing waiting. Not a real review: it names no note that exists. */
+export const WINDOW_LIST_SIGNED =
+  "export const WINDOW_REVIEWED_PROGRAMS: readonly ReviewedProgramCall[] = REVIEWED_PROGRAMS.map((e) => ({ ...e, waitsOn: [], review: { reviewer: 'Ting Tze Chuen', second: 'Mark Jones', date: '2026-12-15', note: 'docs/program-reviews/sodax/2026-12-15-e2e-test-only.md', noteSha256: '0'.repeat(64), decision: 'D1078' } }));";
+/**
+ * reviewed-list.ts with its entries test-signed (WINDOW_LIST_SIGNED). The line must be there exactly once: anything
+ * else (a rename, no line, two) fails the build instead of building something else under this env's name.
+ */
+export function withSignedReviewedCalls(source: string): string {
+  if (source.split(WINDOW_LIST_LINE).length !== 2) throw new Error(`packages/web/src/auth/reviewed-list.ts must contain ${WINDOW_LIST_LINE} exactly once`);
+  return source.replace(WINDOW_LIST_LINE, WINDOW_LIST_SIGNED);
+}
+
 // ---- live mode: a pk_live_ app end to end ----
 //
 // Every env allows loopback partner origins only for pk_test_ keys (apps/api origins.ts, the vault's parentAllowed),

@@ -87,4 +87,11 @@ export interface HanaEnv {
    * change it. Absent: the windows are as before.
    */
   readonly queueLine?: true;
+  /**
+   * Journear's reviewed program calls (the env manifest's `approvalWindow.reviewedPrograms`, D1078): the approval
+   * window reads a request against core's reviewed list (reviewed-programs.ts) with the vault's `ownAddresses`. Only
+   * an entry both reviewers have signed counts, so with every entry unsigned nothing on screen changes. A build
+   * constant: no page, vault message or partner can change it. Absent: the window is as before.
+   */
+  readonly reviewedPrograms?: true;
 }

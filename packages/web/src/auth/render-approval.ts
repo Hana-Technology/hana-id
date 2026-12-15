@@ -9,7 +9,7 @@
 // Tech Lead's decision, D810): a request Journear can't explain states its risk in plain words above them instead.
 // Nothing a partner controls decides what is folded.
 import { isDisplaySafeLine } from '@hana-id/core';
-import { type ApprovalSummary, type IdRole, type SummaryMovement, type SummaryPart, type SummaryText, type SummaryWarning, displayUnits, isLongId, isRealTokenLine, nearDisplay, shortId, summarizeApproval, summaryString, summaryTitle } from '@hana-id/core/decode';
+import { type ApprovalSummary, type IdRole, type ReviewedProgramCall, type SummaryMovement, type SummaryPart, type SummaryText, type SummaryWarning, displayUnits, isLongId, isRealTokenLine, nearDisplay, shortId, summarizeApproval, summaryString, summaryTitle } from '@hana-id/core/decode';
 import {
   type AbiValue,
   type DecodedApproval,
@@ -43,7 +43,7 @@ import {
   stellarAccountControl,
   stellarFlagNames,
 } from '@hana-id/core/decode';
-import { DEMO_CHECK_IN_CALLDATA, EVM_NATIVE_DECIMALS, type NearAction, type ReviewedNearAccounts, evmChainInfo, evmNativeUnits, isDemoCheckInCall, toHex } from '@hana-id/core';
+import { DEMO_CHECK_IN_CALLDATA, EVM_NATIVE_DECIMALS, type NearAction, type OwnAddresses, type ReviewedNearAccounts, evmChainInfo, evmNativeUnits, isDemoCheckInCall, toHex } from '@hana-id/core';
 import { BRAND } from '@hana-id/brand';
 import type { LabelDocument } from '@hana-id/core/partner-labels';
 import { APP_AT_START, APP_IN_LINE, appTitle } from './app-name.ts';
@@ -1505,6 +1505,8 @@ export const MOVE_TEXT = Object.freeze({
   takesThem: 'Who can take them',
   program: 'Program',
   yourAccount: 'Your account',
+  /** Piece 6 (D1078): the network what the user gets arrives on, when it isn't the request's own. */
+  on: (network: string) => `On ${network}`,
 } as const);
 
 /** The words of one movement for screen readers: "You send 25 USDC", "You allow no limit on USDC". */
@@ -1595,13 +1597,18 @@ function movementsCard(d: Dom, moves: readonly SummaryMovement[], book: IdBook, 
   const arrived = whosOf('arrive');
   const arriveSilent = sent.length === 1 && arrived.length === 1 && sent[0] === arrived[0];
   const whole = new Set<string>();
-  const whoRow = (who: string, dir: SummaryMovement['direction'], label: string): HTMLElement => {
+  const whoRow = (who: string, dir: SummaryMovement['direction'], label: string, m?: SummaryMovement): HTMLElement => {
     const n = book.number(who);
+    // Piece 6 (D1078): what arrives on another network, at the user's own account there (a reviewed call's reading
+    // proved it from the bytes): "To: Your account", that account whole under it, since it isn't the one above.
+    if (dir === 'in' && m?.network !== undefined) return rows(d, [row(d, label, d.h('span', { class: 'own-elsewhere' }, MOVE_TEXT.yourAccount, fullId(d, who, COUNTERPARTY_GROUPS)))], 'jp-kv id-rows move-who');
     if (dir === 'in' || idKey(who) === idKey(me)) return rows(d, [row(d, label, MOVE_TEXT.yourAccount)], 'jp-kv move-who');
     if (!isLongId(who)) return rows(d, [row(d, label, mono(d, who))], 'jp-kv move-who');
     const named = n ? `${label} (${n})` : label;
     if (whole.has(idKey(who))) return rows(d, [row(d, named, d.h('code', { class: 'mono short-id', attrs: { 'aria-hidden': 'true' } }, shortId(who)), d.h('span', { class: 'sr-only' }, ' (written out above)'))], 'jp-kv move-who');
     whole.add(idKey(who));
+    // Piece 6: a program by Journear's own name for it (its verified list), then its address whole.
+    if (m?.counterpartyName !== undefined) return rows(d, [row(d, named, d.h('span', { class: 'program-named' }, d.h('strong', {}, m.counterpartyName), fullId(d, who, COUNTERPARTY_GROUPS)))], 'jp-kv id-rows move-who');
     return rows(d, [row(d, named, fullId(d, who, COUNTERPARTY_GROUPS))], 'jp-kv id-rows move-who');
   };
   const groups = (['out', 'arrive', 'in', 'allow'] as const).flatMap((dir) => {
@@ -1616,10 +1623,15 @@ function movementsCard(d: Dom, moves: readonly SummaryMovement[], book: IdBook, 
       if (run) run.ms.push(m);
       else runs.push({ who: m.counterparty, label, ms: [m] });
     }
-    const body = runs.flatMap((r) => [
-      ...r.ms.map((m) => movementRow(d, m, movementWho(m, r.label, me, book.number(r.who)))),
-      dir === 'arrive' && arriveSilent ? null : whoRow(r.who, dir, r.label),
-    ]);
+    const body = runs.flatMap((r) => {
+      const network = r.ms.find((m) => m.network !== undefined)?.network;
+      return [
+        ...r.ms.map((m) => movementRow(d, m, movementWho(m, r.label, me, book.number(r.who)))),
+        // Piece 6: where it arrives, when it isn't the request's own network ("On Stellar").
+        network !== undefined ? d.h('p', { class: 'move-network' }, MOVE_TEXT.on(network)) : null,
+        dir === 'arrive' && arriveSilent ? null : whoRow(r.who, dir, r.label, r.ms[0]),
+      ];
+    });
     return [d.h('div', { class: `group ${dir}` }, d.h('h3', { class: 'group-title' }, MOVE_TEXT[dir]), ...body)];
   });
   book.place(moves.map((m) => ({ role: 'to', full: m.counterparty })));
@@ -1685,6 +1697,13 @@ export interface ApprovalRenderContext extends NearRenderContext {
    * `aria-describedby`. Absent: the view is exactly as before.
    */
   readonly markRed?: true;
+  /**
+   * D1078 (simpler approvals piece 6, piece C; only with the build's switch on, `HanaEnv.reviewedPrograms`): read the
+   * request against Journear's reviewed program calls, with the user's own addresses as the vault sent them (piece B's
+   * `ownAddresses`, null when none) and the window's list (reviewed-list.ts: core's own). Absent: the view is exactly
+   * as before.
+   */
+  readonly reviewedPrograms?: { readonly own: OwnAddresses | null; readonly list: readonly ReviewedProgramCall[] };
 }
 
 /** D1049: the id of the red box's bold first sentence (else its lead), only with `markRed`. */
@@ -1824,9 +1843,33 @@ export function guardedLabelBox(build: () => HTMLElement): HTMLElement | null {
 /** Typed data whose domain names no chain (D35). */
 export const TYPED_DATA_NO_CHAIN = 'This signature names no network, so it may work on any of them, real-money ones included.';
 
+/** D1078: the folded facts of a reviewed Sodax call (with the function, the hub calls and the raw data below them). */
+export const REVIEWED_CALL_LABELS = Object.freeze({ hubWallet: 'Your Sodax hub wallet', intentId: 'Intent ID', deadline: 'Deadline' } as const);
+
+/** D1078: a reviewed call's hub wallet, intent id and deadline, in the details. Null for any other request. */
+function reviewedCallFacts(d: Dom, summary: ApprovalSummary, nowMs?: number): HTMLElement | null {
+  const r = summary.reviewedCall;
+  if (!r) return null;
+  return rows(
+    d,
+    [
+      row(d, REVIEWED_CALL_LABELS.hubWallet, mono(d, r.hubWallet)),
+      r.intentId !== undefined ? row(d, REVIEWED_CALL_LABELS.intentId, mono(d, r.intentId.toString())) : null,
+      r.deadline !== undefined ? row(d, REVIEWED_CALL_LABELS.deadline, ...validUntilView(d, r.deadline, nowMs)) : null,
+    ],
+    'jp-kv facts reviewed-call-facts',
+  );
+}
+
 /** The body of the approval screen for a decoded request. */
 export function renderApproval(d: Dom, decoded: DecodedApproval, appName: string, ctx: ApprovalRenderContext = { envNetwork: 'testnet', testApp: false }): HTMLElement {
-  const summary: ApprovalSummary = summarizeApproval(decoded, { address: ctx.address ?? '', ...(ctx.parentOrigin ? { parentOrigin: ctx.parentOrigin } : {}), ...(ctx.reviewedNear ? { reviewedNear: ctx.reviewedNear } : {}), ...(ctx.nowMs !== undefined ? { nowMs: ctx.nowMs } : {}) });
+  const summary: ApprovalSummary = summarizeApproval(decoded, {
+    address: ctx.address ?? '',
+    ...(ctx.parentOrigin ? { parentOrigin: ctx.parentOrigin } : {}),
+    ...(ctx.reviewedNear ? { reviewedNear: ctx.reviewedNear } : {}),
+    ...(ctx.nowMs !== undefined ? { nowMs: ctx.nowMs } : {}),
+    ...(ctx.reviewedPrograms ? { reviewedPrograms: { own: ctx.reviewedPrograms.own, list: ctx.reviewedPrograms.list } } : {}),
+  });
   const k = kindParts(d, decoded, appName, ctx, summary, ctx.nowMs);
   // D896: the app's labels. A match adds the partner's box after every warning box; a request that doesn't meet its
   // description adds one line in Journear's voice to the box of its colour, last (the box's lead never changes);
@@ -1940,7 +1983,7 @@ export function renderApproval(d: Dom, decoded: DecodedApproval, appName: string
     // warning of any source included, and only the folded details below it. Its one place, for every request.
     label.kind === 'match' ? guardedLabelBox(() => labelBox(d, label.match, appName)) : null,
     // D974: after a free fee (first, D884), why Journear can't check it and a listed token's contract.
-    detailsSection(d, [free ? rows(d, [free], 'jp-kv facts fee-facts') : null, ...reasons, ...foldLines, preview?.fold ?? null, ...(ctx.detailsExtra ?? []), ...k.details]),
+    detailsSection(d, [free ? rows(d, [free], 'jp-kv facts fee-facts') : null, ...reasons, ...foldLines, reviewedCallFacts(d, summary, ctx.nowMs), preview?.fold ?? null, ...(ctx.detailsExtra ?? []), ...k.details]),
   );
   // No list without rows: its rules would be drawn around nothing (approval.css "the dividers").
   return withoutEmptyLists(view);

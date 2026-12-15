@@ -1047,6 +1047,22 @@ off and on, and the switch off:
 
     HANA_SHOTS_DIR=<dir> corepack pnpm exec playwright test --project=chromium tests/consent-fold-shots.spec.ts
 
+## Reviewed program calls switched on and test-signed: `local-e2e-reviewed-programs` (D1078, D1080)
+
+The switch (`approvalWindow.reviewedPrograms`) is off in every env, and every real entry of core's reviewed list is
+unsigned, so no build shows a card. Another env, `local-e2e-reviewed-programs` (`REVIEWED_PROGRAMS_ENV` in
+`src/stack.ts`), is the reject-first env with `reviewedPrograms` on; its auth pages are built from a copy of
+`@hana-id/web` (`web-reviewed-programs/`, like the second-request copy) in which only `src/auth/reviewed-list.ts`
+differs: its line `WINDOW_LIST_LINE` becomes `WINDOW_LIST_SIGNED` (core's entries with a test-only review and no open
+question; `withSignedReviewedCalls` fails the build unless the line is there exactly once). Served on a port of their
+own (`PORTS.reviewedProgramsAuth`, base + 45, also in `scripts/verify.mjs`'s port list) as if at the e2e auth origin; a
+spec calls `routeReviewedPrograms(context)`.
+
+`tests/approval-reviewed-programs.spec.ts` (Chromium) posts the Sodax SDK's own requests to the window as the vault
+would, with the user's own addresses: the four cards (titles, "On Stellar"/"On Base", "Your account", no red), W8 for a
+receiver and for a hub wallet that aren't the user's, W7 for a chain Journear can't read, and a partner fee and another
+network red as today. With `HANA_SHOTS_DIR` set it saves each window at 420 and 320 px, details folded and open.
+
 ## The line for queued requests switched on: `local-e2e-queue-line` (D1056)
 
 The switch (`approvalWindow.queueLine`) is on in sandbox-dev's manifest only (D1070); the e2e env keeps it off. Another env,

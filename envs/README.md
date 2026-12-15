@@ -226,7 +226,13 @@ automatic-approvals window").
 "who is asking" box, each request after the first start with "New request.", and the screen between two requests say
 "Loading the request…". Only the auth pages' build changes (`HanaEnv.queueLine`). Absent or `false`: off. sandbox-dev
 has it on (D1070); no other manifest has it (`docs/operations.md` "The line for queued requests").
-Each of the three is refused `true` outside a testnet dev env (`local*`, `sandbox*`): turning one on for another env
+`{ "reviewedPrograms": true }` (piece 6, piece C, D1078) has the approval window read a request against Journear's
+reviewed program calls (`packages/core/src/reviewed-programs.ts`): a Sodax swap or bridge read in full, paying the
+user's own account, gets its own title and card; one whose money goes elsewhere gets a red line of its own. Only an
+entry both reviewers have signed (`docs/program-review.md`) counts, and none is signed yet, so for now it changes
+nothing on screen. The auth pages' build only (`HanaEnv.reviewedPrograms`). Absent or `false`: off. No manifest has it
+(`docs/operations.md` "Reviewed program calls").
+Each of the four is refused `true` outside a testnet dev env (`local*`, `sandbox*`): turning one on for another env
 needs its own decision first (`approvalWindowProblems`).
 
 `rpcFallback` (optional): a second NEAR JSON-RPC endpoint, `https` only and not `rpc` itself, ideally from another

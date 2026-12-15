@@ -948,6 +948,23 @@ section.moves h3.group-title {
   padding: 0;
 }
 
+/* D1078 (piece 6, a reviewed program call): the program by its name over its address; the user's own account on the
+   other network over that account; and the network what arrives lands on, a quiet line under what arrives. */
+.request section.moves .program-named,
+.request section.moves .own-elsewhere {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.request section.moves p.move-network {
+  margin: 0;
+  padding-left: 44px;
+  font-size: var(--jp-text-xs);
+  color: var(--jp-fg-muted);
+}
+
 /* ---- D976 phase 2: the test run's slot (an estimate, never mixed into the exact card) ----
    One box after the exact card. It keeps the loading line's height from the first frame, so the card's arrival only
    grows the slot: nothing above it moves. The card looks like the exact one but dashed and on the subtle background,

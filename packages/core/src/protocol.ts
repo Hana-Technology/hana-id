@@ -1387,7 +1387,7 @@ export interface WindowMessageMap {
      * itself reads completely as a Sodax deposit with hub calls (a swap or the bridge, core sodaxOwnAddresses), so
      * every other request sends exactly the message older pages take. The window takes it only as the validator
      * allows (isOwnAddresses: the signing chain's address equal to `address`). It is no part of what is approved: the
-     * digest, the bytes and the Approve button are the same with it or without it. Nothing reads it for rows yet.
+     * digest, the bytes and the Approve button are the same with it or without it. Only the reviewed program calls read it (piece C, D1078: the window's switch `reviewedPrograms`).
      */
     ownAddresses?: OwnAddresses;
   };

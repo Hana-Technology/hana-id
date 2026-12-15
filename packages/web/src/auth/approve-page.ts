@@ -42,10 +42,11 @@ import {
   parseWindowMessage,
   type FrameSite,
 } from '@hana-id/core';
-import { type DecodedApproval, decodeApprovalRequest, shortId } from '@hana-id/core/decode';
+import { type DecodedApproval, decodeApprovalRequest, shortId, sodaxReviewedReading } from '@hana-id/core/decode';
 import { type AutoApprovePolicyV1, type AutoApproveReason, policyId, validateAutoApprovePolicy } from '@hana-id/core/policy';
 import { BRAND } from '@hana-id/brand';
 import type { HanaEnv } from '../hana-env.ts';
+import { WINDOW_REVIEWED_PROGRAMS } from './reviewed-list.ts';
 import { ApproveGuard, GUARD_DELAY_MS, type GuardInput, guardInputOf } from './approve-guard.ts';
 import { type Dom, appWords, dom, errorView, frameNote, originText, row, rows, spokenText } from './dom.ts';
 import { APP_IN_LINE, appAtStart, appInLine, appTitle, shownAppName } from './app-name.ts';
@@ -468,7 +469,7 @@ type Current =
       /**
        * Sodax rows piece B: the user's own addresses as the authenticated vault sent them (core ownAddressesOf: the
        * signing chain's equal to `address`), only beside a request the vault read as a Sodax swap or bridge; null
-       * otherwise (an older vault sends none). No part of the digest. Nothing reads it yet: the rows (piece C) will.
+       * otherwise (an older vault sends none). No part of the digest. The reviewed program calls read it, with the build's switch on (piece C, D1078).
        */
       readonly ownAddresses: OwnAddresses | null;
     }
@@ -478,7 +479,7 @@ export type ApprovePageState = 'connecting' | 'signin-wait' | 'request' | 'conse
 
 export interface ApprovePage {
   readonly state: ApprovePageState;
-  /** The request on screen's `ownAddresses` as the window took them (Current), or null: what piece C's rows will read. */
+  /** The request on screen's `ownAddresses` as the window took them (Current), or null: what the reviewed program calls read (piece C, D1078). */
   readonly ownAddresses: OwnAddresses | null;
   readonly guard: ApproveGuard;
   stop(): void;
@@ -529,6 +530,13 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
    * the header and the answered screens are exactly as before.
    */
   const queueLine = env.queueLine === true;
+  /**
+   * D1078 (simpler approvals piece 6, piece C): the build's switch for Journear's reviewed program calls
+   * (`HanaEnv.reviewedPrograms`, a constant of this build). On: a request is read against core's reviewed list with the
+   * vault's `ownAddresses` (a card for a Sodax swap or bridge read completely, a red line of its own for one whose money
+   * goes to someone else; only entries both reviewers have signed count). Off: the window exactly as before.
+   */
+  const reviewedOn = env.reviewedPrograms === true;
   let stopped = false;
   /** A request or consent screen was drawn in this window: from then on hana:approve-wait is ignored. */
   let shownAny = false;
@@ -989,7 +997,9 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
    * value it could show), Hana's per-transaction limit, and the wallet's balance once read. A warning, never a block:
    * the vault has already refused anything over the limit.
    */
-  function demoBanner(input: ApprovalDigestInput, network: DemoNetwork, id: string, demoPrices: unknown): HTMLElement {
+  // D1078: `cardShown`: the request's reviewed-call card says where its bridge or swap delivers and its minimum, so the
+  // banner leaves out its own two lines for them (they would say it twice). Its warning, value and balance stay.
+  function demoBanner(input: ApprovalDigestInput, network: DemoNetwork, id: string, demoPrices: unknown, cardShown = false): HTMLElement {
     const cap = formatUsd(MAINNET_DEMO.txCapUsdMicros);
     const prices = parseMainnetDemoPrices(demoPrices, null) ?? fixedMainnetDemoPrices();
     // `shown`: this page holds the signing chain's address only, so it shows a bridge's or swap's recipient (the vault
@@ -1020,9 +1030,9 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
       { tag: 'div', class: 'mainnet-demo', attrs: { role: 'alert' } },
       d.h('p', { class: 'danger takeover' }, MAINNET_DEMO_BANNER),
       d.h('p', { class: 'danger' }, value),
-      assessed.ok && assessed.bridge ? bridgeLine(assessed.bridge) : null,
-      assessed.ok && assessed.swap ? swapLine(assessed.swap) : null,
-      assessed.ok && assessed.swap ? d.h('p', { class: 'demo-swap-minimum' }, `Minimum you receive: ${assessed.swap.minimumOutput} ${assessed.swap.outputSymbol}`) : null,
+      assessed.ok && assessed.bridge && !cardShown ? bridgeLine(assessed.bridge) : null,
+      assessed.ok && assessed.swap && !cardShown ? swapLine(assessed.swap) : null,
+      assessed.ok && assessed.swap && !cardShown ? d.h('p', { class: 'demo-swap-minimum' }, `Minimum you receive: ${assessed.swap.minimumOutput} ${assessed.swap.outputSymbol}`) : null,
       d.h('p', { class: 'muted' }, MAINNET_DEMO_WHY),
       balance,
     );
@@ -1157,8 +1167,12 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
       const marks = marksFor(msg, decoded, demo !== null);
       // D896: the app's partner labels the vault sent (its own fresh read, checked there), parsed again here.
       const labels = windowLabelDocuments(msg.partnerLabels, env.network);
+      // D1078: with the switch on, the vault's ownAddresses (piece B, as the validator took them) for the reviewed
+      // reading, and whether it gives this request its card (the same pure reading the summary makes).
+      const own = reviewedOn ? ownAddressesOf(msg) : null;
+      const cardShown = reviewedOn && decoded !== null && sodaxReviewedReading(decoded, msg.address, { own, nowMs: now(), list: WINDOW_REVIEWED_PROGRAMS })?.kind === 'card';
       const notes = [
-        demo ? demoBanner(input, demo, msg.id, msg.demoPrices) : marks.inView === null ? null : alert(d, 'info', { class: 'note test-app' }, marks.inView),
+        demo ? demoBanner(input, demo, msg.id, msg.demoPrices, cardShown) : marks.inView === null ? null : alert(d, 'info', { class: 'note test-app' }, marks.inView),
         // The out-of-policy case (the confirm pattern's warning alert): why the app's rules didn't sign this one.
         auto?.reason ? alert(d, 'warning', { class: 'note out-of-policy' }, d.h('span', {}, OUT_OF_POLICY_TEXT[0], appWords(d, msg.appName, APP_IN_LINE), OUT_OF_POLICY_TEXT[1]), ' ', d.h('span', {}, `Why: ${autoApproveReasonText(auto.reason)}.`)) : null,
         // The paused case, in the out-of-policy line's place (the two never come together): an information line among
@@ -1166,7 +1180,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
         msg.autoApprovePaused === true && decoded ? alert(d, 'info', { class: 'note auto-approve-paused' }, AUTO_APPROVE_PAUSED_TEXT) : null,
       ];
       const view = decoded
-        ? renderRequest(d, decoded, msg.appName, { envNetwork: env.network, testApp: msg.testApp === true, testAppNoteHere: msg.testApp === true && !demo && !demoOn(msg), parentOrigin: msg.parentOrigin, address: msg.address, accountFact: accountValue(d, msg.chain, msg.address), notes, detailsExtra: [accountRow(msg.address), testAppDetails(marks.inDetails), supportId], nowMs: now(), ...(env.nearReviewed ? { reviewedNear: env.nearReviewed } : {}), ...(labels.length > 0 ? { partnerLabels: labels, ...(msg.partnerLabelFacts ? { labelFacts: msg.partnerLabelFacts } : {}) } : {}), ...(forThis ? { preview: (summary: Parameters<WindowPreview['place']>[0]) => forThis.place(summary) } : {}), ...(rejectFirst ? { markRed: true as const } : {}) })
+        ? renderRequest(d, decoded, msg.appName, { envNetwork: env.network, testApp: msg.testApp === true, testAppNoteHere: msg.testApp === true && !demo && !demoOn(msg), parentOrigin: msg.parentOrigin, address: msg.address, accountFact: accountValue(d, msg.chain, msg.address), notes, detailsExtra: [accountRow(msg.address), testAppDetails(marks.inDetails), supportId], nowMs: now(), ...(env.nearReviewed ? { reviewedNear: env.nearReviewed } : {}), ...(labels.length > 0 ? { partnerLabels: labels, ...(msg.partnerLabelFacts ? { labelFacts: msg.partnerLabelFacts } : {}) } : {}), ...(forThis ? { preview: (summary: Parameters<WindowPreview['place']>[0]) => forThis.place(summary) } : {}), ...(rejectFirst ? { markRed: true as const } : {}), ...(reviewedOn ? { reviewedPrograms: { own, list: WINDOW_REVIEWED_PROGRAMS } } : {}) })
         : d.h('div', { class: 'request' }, supportId, ...notes, ...unreadable(problem, msg.appName, msg.address, testAppDetails(marks.inDetails)));
       // D1049: plain only when the window read the request and its view says it has no red box.
       plain = decoded !== null && viewIsPlain(view);

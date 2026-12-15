@@ -3512,11 +3512,11 @@ Tests: `packages/web/test/auth/queue-line.test.ts`, `packages/web/test/gen-envs.
 `packages/env/src/approval-window.test.ts`, and `apps/e2e/tests/approvals-queue-line.spec.ts` (the e2e env
 `local-e2e-queue-line`, `apps/e2e/README.md`).
 
-### The user's own addresses for the Sodax rows (simpler approvals piece 6 with the Sodax rows, piece B; built, nothing reads it yet)
+### The user's own addresses for the Sodax rows (simpler approvals piece 6 with the Sodax rows, piece B; built, read by piece C's reviewed calls)
 
-The vault tells the approval window the user's own two addresses, so that the Sodax rows (piece C, not built) can
-prove from the window's own reading of the bytes that what a swap or bridge pays out goes to the user. Nothing on
-screen changes yet: no row, line or word reads the field until piece C.
+The vault tells the approval window the user's own two addresses, so that the reviewed program calls (piece C, below)
+can prove from the window's own reading of the bytes that what a swap or bridge pays out goes to the user. Only they
+read the field, with their switch on ("Reviewed program calls").
 
 - **The field**: `ownAddresses: { evm, stellar }` on `hana:approve-request` (`packages/core/src/protocol.ts`
   `OwnAddresses`), the session's own EVM address (EIP-55) and Stellar account (G…). Not on the consent screen, not in
@@ -3547,6 +3547,51 @@ Tests: `packages/core/test/sodax-own-addresses.test.ts`, `packages/web/test/vaul
 `packages/web/test/auth/approve-page.test.ts` ("the user’s own addresses from the vault"),
 `apps/e2e/tests/approval-own-addresses.spec.ts`. `docs/security.md` "The approval window trusts the vault for the
 user's own addresses" has the trust and its limits.
+
+### Reviewed program calls (simpler approvals piece 6, piece C, D1078; built, off in every env, every entry unsigned)
+
+Journear's own list of program calls it has read in full and two people have reviewed: a call on it gets a title and
+a "What changes" card of its own instead of the red "can't check" box. Today it holds Sodax's four (a swap and the USDC
+bridge, from Base and from Stellar). Nothing on screen changes yet: the window's switch is off in every env, and an
+entry without its two-person review counts as absent.
+
+- **The list** (`packages/core/src/reviewed-programs.ts` `REVIEWED_PROGRAMS`, frozen): each entry names its partner,
+  chain, program (Base's Sodax Asset Manager `0x348B…7Bc3`, Stellar's `CCGF33…WHCJ3`), function (`transfer`), which of
+  the reader's results it takes (`swap` or `bridge`), the chain it delivers on (the other one), its title ("Swap on
+  Sodax", "Move USDC to Stellar", "Move USDC to Base"), its pinned sources (`@sodax/types` and `@sodax/sdk` 2.2.0),
+  the verified-contract records it rests on (`scripts/lib/reviewed-programs-record.ts`), what it still waits on and its
+  review. `isSignedReview` takes a review only with both `PROGRAM_REVIEWERS` (the Tech Lead and Mark Jones, different
+  people), an ISO date, a note under `docs/program-reviews/<partner>/`, its sha-256 and a decision; `isLiveReviewedCall`
+  also needs `waitsOn` empty. All four are `review: null`; the two swaps wait on Sodax's S1 too.
+- **The hub-asset table** (`packages/core/src/sodax-hub-assets.ts` `SODAX_HUB_ASSETS`, `REVIEWED_SODAX_LISTING`): the
+  six assets the entries cover (ETH, USDC, EURC on Base; XLM, USDC, EURC on Stellar), each with its spoke token,
+  decimals and hub asset, pinned against `@sodax/types` (`packages/sodax/test/sodax-hub-assets.test.ts`) and the demo's
+  table. Base is 8453 only: the same bytes on any other EVM chain or Stellar's test network match no entry.
+- **The reading** (`sodaxReviewedReading(decoded, signer, { own, nowMs, list })`, pure, never throws): the shared reader
+  (`readSodaxDeposit`, piece A) over the table, with the user's own addresses (piece B's `ownAddresses`, used only when
+  the signing chain's one is the request's `address`). A card needs a live entry for the program and the reading's
+  kind, delivery on the entry's chain to the user's own account, no extra native value, and for a swap the deposit,
+  the approved amount and the intent's input equal (a bridge: the exact amount delivered). Its own red lines: W7
+  "Journear can't check who gets paid." when the payout goes to a chain the table doesn't list; W8 "This pays someone
+  else, not you." (with the address) when the hub wallet, intent creator or source isn't the signer's own or (with
+  `ownAddresses`) the receiver isn't the user's. Anything else (a partner fee, a second operation, a fee-bump, another
+  network, no `ownAddresses`) is today's window.
+- **In the summary** (`summarizeApproval` with `ctx.reviewedPrograms` and `nowMs`; `reviewedSummary`): a card replaces the
+  generic warning with the entry's title and two movements: what leaves to the program by its verified name, and what
+  arrives (`at least` for a swap) with `network` and the user's account there; `reviewedCall` carries the hub wallet,
+  intent id and deadline for the details. A red reading keeps today's view but its own line in place of "can't check".
+- **In the window** (`approve-page.ts`, `render-approval.ts`, the switch `HanaEnv.reviewedPrograms`): with the switch on
+  it passes the request's `ownAddresses` and the window's list (`auth/reviewed-list.ts`, core's own) to the renderer;
+  the card's "To" shows "Your account" with the whole address, "On Stellar"/"On Base" under what arrives, the details
+  "Your Sodax hub wallet", "Intent ID" and "Deadline". When the card shows, the mainnet demo banner drops its "Swaps on
+  Sodax…", "Moves … from Base to Stellar…" and "Minimum you receive…" lines (its warning stays). Piece 3's buttons follow
+  the card: plain on a card, "Reject" first on W7/W8. The approval digest and the bytes are the same either way. Not in
+  it: the fee row (piece D, waits on S2) and "If it can't finish, Sodax sends your money back." (waits on S1).
+
+Tests: `packages/core/test/reviewed-programs.test.ts` (the SDK's own bytes for every pair with each fee mode and both
+bridges; unsigned is today's; P6's wrong networks; one-byte mutations), `packages/web/test/auth/reviewed-programs.test.ts`,
+`apps/e2e/tests/approval-reviewed-programs.spec.ts` (a test-signed copy of the window's list, REVIEWED_PROGRAMS_ENV).
+`docs/operations.md` "Reviewed program calls" has signing, removing and the switch; D1080 the choices made while building.
 
 ### Instant sign-in: the API's part (D982 piece 3; migration 0040; live on sandbox-dev since 2026-12-09, behind its switch)
 

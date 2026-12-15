@@ -37,6 +37,8 @@ import { nearCodeHash, nearHash58, nearKeyText, nearMethodName } from './near.ts
 import { MuxedAccount } from '@stellar/stellar-base';
 import type { StellarContractCall, StellarInvocation, StellarOperation, StellarScVal } from './stellar.ts';
 import type { TypedDataStruct, TypedDataValue } from '../typed-data.ts';
+import type { OwnAddresses } from '../protocol.ts';
+import { type ReviewedProgramCall, type SodaxReviewedReading, sodaxReviewedReading } from '../reviewed-programs.ts';
 
 /**
  * One piece of a summary's text: plain words, the requesting app's name (filled in by the page from the vault's app
@@ -90,7 +92,11 @@ export type SummaryWarningCode =
   /** A relayed NEAR action that calls another account's contract: it acts as the user there. */
   | 'acts_as_you'
   /** A Stellar asset whose code is a listed token's (USDC) but whose issuer isn't the listed one: it may be a copy. */
-  | 'token_lookalike';
+  | 'token_lookalike'
+  /** Piece 6 (D1078, W8): a reviewed Sodax call whose money goes to someone else (red). */
+  | 'pays_someone_else'
+  /** Piece 6 (D1078, W7): a reviewed Sodax call that pays out on a chain Journear has no reading for (red). */
+  | 'receiver_unchecked';
 
 export interface SummaryWarning {
   /** `danger`: red, the popup's strongest style; `warning`: amber. Both always visible, never folded. */
@@ -164,6 +170,13 @@ export interface SummaryMovement {
   readonly program?: true;
   /** A permission that can be used once (a Permit2 one-time transfer signature), not "now or later". */
   readonly once?: true;
+  /**
+   * Piece 6 (a reviewed call, D1078): the network what reaches the user arrives on, when it isn't the request's own
+   * ("Stellar" for a swap signed on Base). Its row says "On Stellar", and its "To" row shows the user's account whole.
+   */
+  readonly network?: string;
+  /** Piece 6: Journear's own name for the program `counterparty` is, from its verified list (never the request's). */
+  readonly counterpartyName?: string;
 }
 
 export interface ApprovalSummary {
@@ -212,6 +225,11 @@ export interface ApprovalSummary {
   readonly shownSteps?: readonly number[];
   /** What the request moves or allows, exactly; absent when Journear can't read it in full. */
   readonly movements?: readonly SummaryMovement[];
+  /**
+   * Piece 6 (D1078): the request is exactly one of Journear's reviewed program calls, signed by both reviewers (a
+   * Sodax swap or bridge read completely): what the window's details add about it. Absent otherwise.
+   */
+  readonly reviewedCall?: { readonly id: ReviewedProgramCall['id']; readonly hubWallet: string; readonly intentId?: bigint; readonly deadline?: bigint };
 }
 
 export interface SummaryContext {
@@ -226,6 +244,13 @@ export interface SummaryContext {
    * expired can't be told.
    */
   readonly nowMs?: number;
+  /**
+   * Piece 6 (D1078; only with the build's switch on, `HanaEnv.reviewedPrograms`): read a request against Journear's
+   * reviewed program calls (reviewed-programs.ts), with the user's own addresses as the vault sent them (piece B's
+   * `ownAddresses`, null when it sent none). Needs `nowMs`. Absent: exactly as before. An entry that isn't signed by
+   * both reviewers, or that waits on an open question, is absent (reviewed-programs.ts).
+   */
+  readonly reviewedPrograms?: { readonly own: OwnAddresses | null; readonly list?: readonly ReviewedProgramCall[] };
 }
 
 const APP = { kind: 'app' } as const;
@@ -2119,7 +2144,10 @@ export const UNEXPLAINED_SUMMARY: ApprovalSummary = Object.freeze({
  */
 export function summarizeApproval(decoded: DecodedApproval, ctx: SummaryContext): ApprovalSummary {
   try {
-    return withMovements(summarize(decoded, ctx), decoded, ctx);
+    const generic = summarize(decoded, ctx);
+    const reviewed = ctx.reviewedPrograms && ctx.nowMs !== undefined ? sodaxReviewedReading(decoded, ctx.address, { own: ctx.reviewedPrograms.own, nowMs: ctx.nowMs, ...(ctx.reviewedPrograms.list ? { list: ctx.reviewedPrograms.list } : {}) }) : null;
+    if (reviewed) return reviewedSummary(reviewed, generic, decoded);
+    return withMovements(generic, decoded, ctx);
   } catch {
     return UNEXPLAINED_SUMMARY;
   }
@@ -2514,6 +2542,72 @@ function summarize(decoded: DecodedApproval, ctx: SummaryContext): ApprovalSumma
       return { ...generic, headline, lines, reviewed: true };
     }
   }
+}
+
+// ---- piece 6: reviewed program calls (D1078) ----
+
+/** W7 (D1078): a reviewed Sodax call that pays out on a chain Journear has no reading for. */
+export const RECEIVER_UNCHECKED_TEXT = 'Journear can’t check who gets paid.';
+/** W8 (D1078): a reviewed Sodax call whose money goes to someone else; then the receiver, whole, when it is known. */
+export const PAYS_SOMEONE_ELSE_TEXT = 'This pays someone else, not you.';
+
+/**
+ * A request read by a live reviewed call (reviewed-programs.ts sodaxReviewedReading). A card: Journear's own title
+ * (the entry's, approved by the Tech Lead), no lines, the "What changes" card from the reading (the whole deposit to
+ * the program, by Journear's name for it; what comes out, at least or exactly, on its chain, to the user's own account
+ * whole), and every warning the generic reading had except its "can't check" line (which the reading answers). A red
+ * line: the generic reading with W7 or W8 in place of its "can't check" line, still not explainable, no card. The
+ * network, the fee and the account are the generic reading's.
+ */
+function reviewedSummary(r: SodaxReviewedReading, generic: ApprovalSummary, decoded: DecodedApproval): ApprovalSummary {
+  const others = generic.warnings.filter((w) => w.code !== 'cannot_explain');
+  if (r.kind === 'red') {
+    const line: SummaryWarning =
+      r.line === 'unchecked_chain'
+        ? { level: 'danger', code: 'receiver_unchecked', text: [RECEIVER_UNCHECKED_TEXT], short: [RECEIVER_UNCHECKED_TEXT] }
+        : r.address !== undefined
+          ? { level: 'danger', code: 'pays_someone_else', text: [PAYS_SOMEONE_ELSE_TEXT, ' It goes to ', code(r.address, 'to'), '.'], short: [PAYS_SOMEONE_ELSE_TEXT], spoken: [PAYS_SOMEONE_ELSE_TEXT] }
+          : { level: 'danger', code: 'pays_someone_else', text: [PAYS_SOMEONE_ELSE_TEXT], short: [PAYS_SOMEONE_ELSE_TEXT] };
+    const { movements: _m, ...rest } = generic;
+    return { ...rest, warnings: [line, ...others], explainable: false };
+  }
+  const family = decoded.kind === 'stellar_tx' ? 'stellar' : 'evm';
+  const tokenOf = (side: { readonly token: string; readonly symbol: string }): SummaryMovement['token'] => (side.token === 'native' ? { kind: 'native', symbol: side.symbol } : { kind: 'listed', symbol: side.symbol, id: side.token });
+  const name = verifiedContract(r.entry.chain, r.program)?.name;
+  const send: SummaryMovement = {
+    direction: 'out',
+    chain: family,
+    token: tokenOf(r.send),
+    amount: displayUnits(r.send.amount, r.send.decimals, 'out'),
+    unit: r.send.symbol,
+    counterparty: r.program,
+    basis: 'exact',
+    program: true,
+    ...(name ? { counterpartyName: name } : {}),
+  };
+  const get: SummaryMovement = {
+    direction: 'in',
+    chain: r.get.chain === 'Stellar' ? 'stellar' : 'evm',
+    ...(r.get.atLeast ? { bound: 'at_least' as const } : {}),
+    token: tokenOf(r.get),
+    amount: displayUnits(r.get.amount, r.get.decimals, 'in'),
+    unit: r.get.symbol,
+    counterparty: r.receiver,
+    basis: 'exact',
+    network: r.get.chain,
+  };
+  const title = r.entry.title;
+  const { programRow: _p, movements: _mv, ...base } = generic;
+  return {
+    ...base,
+    headline: [APP, ` wants to ${title.charAt(0).toLowerCase()}${title.slice(1)}`],
+    lines: [],
+    warnings: others,
+    explainable: true,
+    reviewed: true,
+    movements: [send, get],
+    reviewedCall: { id: r.entry.id, hubWallet: r.hubWallet, ...(r.intentId !== undefined ? { intentId: r.intentId } : {}), ...(r.deadline !== undefined ? { deadline: r.deadline } : {}) },
+  };
 }
 
 /** A summary text as one string, with `appName` in place of the app part (tests, logs of the page's own text). */

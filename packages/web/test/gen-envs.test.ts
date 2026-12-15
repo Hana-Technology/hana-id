@@ -440,3 +440,27 @@ describe('the queue-line switch in the build (D1056, simpler approvals piece 7)'
     expect(() => manifest({ approvalWindow: {} })).toThrow();
   });
 });
+
+describe('the reviewed-programs switch in the build (D1078, simpler approvals piece 6, piece C)', () => {
+  const on = manifest({ approvalWindow: { reviewedPrograms: true } });
+  const explicitOff = manifest({ approvalWindow: { reviewedPrograms: false } });
+
+  it('off: no `reviewedPrograms` in any env’s page constants (sandbox-dev and every manifest in envs/; off at merge)', async () => {
+    expect(hanaEnv(sandbox)).not.toHaveProperty('reviewedPrograms');
+    expect(hanaEnv(checkedInSandbox)).not.toHaveProperty('reviewedPrograms');
+    for (const m of loadManifests()) expect(hanaEnv(m) ?? {}, m.name).not.toHaveProperty('reviewedPrograms');
+    expect(JSON.stringify(await generated(loadManifests()))).not.toContain('reviewedPrograms');
+  });
+
+  it('explicitly off (false): the same constants as without the block', () => {
+    expect(hanaEnv(explicitOff)).toEqual(hanaEnv(sandbox));
+  });
+
+  it('on: `reviewedPrograms: true`; every other constant as without it', async () => {
+    expect(hanaEnv(on)?.reviewedPrograms).toBe(true);
+    const { reviewedPrograms: _r, ...rest } = hanaEnv(on)!;
+    expect(rest).toEqual(hanaEnv(sandbox));
+    expect((await generated([on]))['sandbox-dev']?.reviewedPrograms).toBe(true);
+    expect(() => manifest({ approvalWindow: { reviewedPrograms: 'yes' } })).toThrow();
+  });
+});

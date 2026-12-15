@@ -41,7 +41,7 @@ import '../port-env.ts'; // first: this checkout's port base, before stack.ts re
 import './stack-clock-install.ts'; // then the stack's clock (stack-clock.ts), before any other module reads the time
 import { buildAll } from '../build.ts';
 import { stackFingerprint } from '../fingerprint.ts';
-import { ADMIN_LANES, CONSOLE_LANES, EMAIL_ISS, LIVE_API_URL, LIVE_AUTH_ORIGIN, LIVE_ENV_NAME, LIVE_NEAR_RPC, LIVE_VAULT_ORIGIN, PASSKEY_AUTH_ORIGIN, PASSKEY_ENV_NAME, PORTS, PREVIEW_AUTH_ORIGIN, PREVIEW_ENV_NAME, PREVIEW_ORIGINS, QUEUE_LINE_ENV_NAME, REJECT_FIRST_ENV_NAME, SECOND_REQUEST_ENV_NAME, SIGNIN_FIRST_ENV_NAME, SIMPLER_CONSENT_ENV_NAME, SIMPLER_CONSENT_REJECT_FIRST_ENV_NAME } from '../stack.ts';
+import { ADMIN_LANES, CONSOLE_LANES, EMAIL_ISS, LIVE_API_URL, LIVE_AUTH_ORIGIN, LIVE_ENV_NAME, LIVE_NEAR_RPC, LIVE_VAULT_ORIGIN, PASSKEY_AUTH_ORIGIN, PASSKEY_ENV_NAME, PORTS, PREVIEW_AUTH_ORIGIN, PREVIEW_ENV_NAME, PREVIEW_ORIGINS, QUEUE_LINE_ENV_NAME, REJECT_FIRST_ENV_NAME, REVIEWED_PROGRAMS_ENV_NAME, SECOND_REQUEST_ENV_NAME, SIGNIN_FIRST_ENV_NAME, SIMPLER_CONSENT_ENV_NAME, SIMPLER_CONSENT_REJECT_FIRST_ENV_NAME } from '../stack.ts';
 import { MockApi } from './api.ts';
 import { GoogleBackend } from './google-backend.ts';
 import { installClockPropagation } from './stack-clock.ts';
@@ -98,6 +98,8 @@ export async function startStack(fingerprint: string): Promise<void> {
   await serve(PORTS.signinFirstAuth, loopback, servedAt(E2E_PAGES.authOrigin, authHost(modules, { ...E2E_PAGES, envName: SIGNIN_FIRST_ENV_NAME })));
   // The line for queued requests (D1056), with reject-first on: the same way, over its own build.
   await serve(PORTS.queueLineAuth, loopback, servedAt(E2E_PAGES.authOrigin, authHost(modules, { ...E2E_PAGES, envName: QUEUE_LINE_ENV_NAME })));
+  // Journear's reviewed program calls (D1078), test-signed, with reject-first on: the same way, over its own build.
+  await serve(PORTS.reviewedProgramsAuth, loopback, servedAt(E2E_PAGES.authOrigin, authHost(modules, { ...E2E_PAGES, envName: REVIEWED_PROGRAMS_ENV_NAME })));
   // The shorter automatic-approvals window (D1058), alone and with "Reject" first: the same, over their own builds.
   await serve(PORTS.simplerConsentAuth, loopback, servedAt(E2E_PAGES.authOrigin, authHost(modules, { ...E2E_PAGES, envName: SIMPLER_CONSENT_ENV_NAME })));
   await serve(PORTS.simplerConsentRejectFirstAuth, loopback, servedAt(E2E_PAGES.authOrigin, authHost(modules, { ...E2E_PAGES, envName: SIMPLER_CONSENT_REJECT_FIRST_ENV_NAME })));

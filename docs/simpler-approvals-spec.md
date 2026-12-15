@@ -695,3 +695,24 @@ buttons or what is signed changed; no "Reject all" (a follow-up with its own des
 caution for many waiting requests. With the switch off the window is byte for byte as before (golden HTML). The
 screenshots (420 and 320 px, switch on with piece 3's on too) were taken for the review;
 `apps/e2e/tests/approvals-queue-line-shots.spec.ts` makes them again.
+
+## Piece 6 as built, piece C: Journear's reviewed program calls (D1078; built, switched off in every env, every entry unsigned)
+
+Branch `feat/sodax-reviewed-calls` (2026-12-15), from the Sodax approvals plan the Tech Lead accepted that day (D1078);
+choices made while building are D1080 (to confirm). Reference: `architecture.md` "Reviewed program calls",
+`security.md` "Reviewed program calls", `operations.md` "Reviewed program calls". Two gates, both closed: the switch
+(`approvalWindow.reviewedPrograms`) and each entry's two-person review (`docs/program-review.md`); the two swaps also
+wait on S1.
+
+| Request (signed entry, switch on, the user's own addresses from the vault) | Shown | Today |
+|---|---|---|
+| A Sodax swap from Base to Stellar (or back), no fee | "Swap on Sodax"; "You send −10 USDC", Program "Sodax Asset Manager" and its address; "You get + at least 9.87 XLM", "On Stellar", To "Your account" and the whole account | "Use the program 0x348B…7Bc3" and the red "can't check" box |
+| The USDC bridge, Base to Stellar / Stellar to Base | "Move USDC to Stellar" / "Move USDC to Base", the exact amount both sides | the same red box |
+| Its payout to someone else (receiver, hub wallet, creator or source not the user's) | red: "This pays someone else, not you. It goes to {address}." | the red box |
+| Its payout to a chain Journear can't read | red: "Journear can't check who gets paid." | the red box |
+| A partner fee, another network, no `ownAddresses`, anything else | today's window | |
+
+With piece 3 on, a card has the usual buttons and W7/W8 put "Reject" first. When the card shows, the mainnet demo
+banner keeps its warning and drops the lines the card now says. Not in it: the fee row (piece D, S2) and "If it can't
+finish, Sodax sends your money back." (S1). Screenshots (420 and 320 px, a test-signed list):
+`apps/e2e/tests/approval-reviewed-programs.spec.ts` with `HANA_SHOTS_DIR`.

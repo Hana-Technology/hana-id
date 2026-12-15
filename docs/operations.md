@@ -3381,6 +3381,48 @@ independent of `rejectMainOnRed` and of piece 6. Who turns it on: the Tech Lead.
 To switch it off: remove the key (or set it to `false`; remove the block if it was the only key) and deploy again; the
 window is then byte for byte as before.
 
+## Reviewed program calls (D1078, simpler approvals piece 6, piece C; built; off in every env)
+
+`architecture.md` "Reviewed program calls". The approval window can read a Sodax swap or bridge against Journear's
+reviewed list (`packages/core/src/reviewed-programs.ts`, four entries: a swap and a bridge from Base and from
+Stellar) and show its own card, or a red line of its own when the money goes to someone else. Two gates, both closed
+today:
+
+- **The switch**: the manifest's `approvalWindow.reviewedPrograms`, independent of the other three. No manifest has it.
+  Who turns it on: the Tech Lead.
+- **The review**: an entry counts only once its `review` names both reviewers (the Tech Lead and Mark Jones), a date,
+  its note under `docs/program-reviews/<partner>/` with that note's sha-256, and its decision
+  (`docs/program-review.md`, the procedure). All four are `review: null` today. The two swap entries also wait on
+  Sodax's answer S1 (`waitsOn: ['S1']`, the refund line) and count only once that is cleared. With the switch on and
+  nothing signed the window is byte for byte as before.
+
+### Signing an entry (after the two-person review, by people)
+
+1. Follow `docs/program-review.md` for the entry: both reviewers read the program at the pinned source, write the note,
+   and record a decision.
+2. In `reviewed-programs.ts`, set the entry's `review` (both names, the date, the note's path and sha-256, the decision)
+   and, for a swap, empty `waitsOn` only once S1 is answered. `pnpm --filter @hana-id/core test` pins every field
+   (`test/reviewed-programs.test.ts`: the note must exist and match its sha-256).
+3. Merge as usual, then deploy the env's page Workers (only the auth pages change).
+
+### Removing an entry (a program upgrade, a bug, a doubt)
+
+Set its `review` back to `null` (or delete the entry), merge and deploy the auth pages: from that build the window shows
+that call as before (red "can't check"). Nothing else needs changing; no vault, API or SDK change.
+
+### Switching it on for a testnet env (decided by the Tech Lead)
+
+1. Add `"reviewedPrograms": true` to the env's `approvalWindow` block in `envs/<env>.json` (`envs/README.md`
+   "approvalWindow"); `pnpm --filter @hana-id/env test` and `pnpm --filter @hana-id/web gen` refuse anything but a
+   boolean, and `true` outside `local*`/`sandbox*`.
+2. Deploy the env's page Workers (`pnpm deploy:env <env> --dry-run`, then without): only the auth pages change.
+3. Check from the Sodax sample (with a signed entry): a 10 USDC swap from Base to Stellar shows "Swap on Sodax", "−10
+   USDC" to Sodax Asset Manager, and "+ at least … XLM · On Stellar · To: Your account" with no red line; the demo
+   banner keeps its warning but not its "Swaps on Sodax…" and "Minimum you receive…" lines. The e2e suite shows the same
+   with a test-signed copy (`apps/e2e/tests/approval-reviewed-programs.spec.ts`, REVIEWED_PROGRAMS_ENV).
+
+To switch it off: remove the key (or set it to `false`) and deploy again.
+
 ## Instant sign-in: switching on early addresses (D982; live on sandbox-dev since 2026-12-09)
 
 On sandbox-dev the environment's switch and the "Sodax Demo" app's `earlyAddresses` were switched on on 2026-12-09

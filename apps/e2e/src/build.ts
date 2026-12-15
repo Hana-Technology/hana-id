@@ -17,6 +17,9 @@
 //                                                 second, D1057), built from web-signin-first/ below
 //   web-signin-first/                             the same kind of copy with SIGNIN_FIRST_FOR_RETURNING on
 //   pages/local-e2e-queue-line/auth               the auth pages of QUEUE_LINE_ENV (reject-first and the queue line, D1056)
+//   pages/local-e2e-reviewed-programs/auth        the auth pages of REVIEWED_PROGRAMS_ENV (reject-first and the reviewed
+//                                                 program calls, D1078), built from web-reviewed-programs/ below
+//   web-reviewed-programs/                        the same kind of copy with the window's list test-signed
 //   partner/app.js, partner/index.html            the partner test app (partner/app.ts): createHana from @hana-id/web,
 //                                                 with the two e2e envs as its only known environments
 //   demo/                                         the hosted demo (apps/demo): its page and src/main.ts, configured
@@ -40,7 +43,7 @@ import { buildVault } from '../../../packages/web/scripts/build-vault.ts';
 import { DEFAULT_STELLAR, type DemoConfig, demoEvmSponsor, validateDemoConfig } from '../../demo/src/config.ts';
 import { type StampsConfig, validateStampsConfig } from '../../stamps/src/config.ts';
 import { e2eRelayer } from './relayer-key.ts';
-import { BUILD_DIR, CONSOLE_DIR, DEMO_PK, E2E_ENV as E2E_ENV_BASE, E2E_GUESTBOOK, E2E_STAMPS, ENV_NAME, EVM_CHAIN_ID, EVM_RPC, LIVE_ENV as LIVE_ENV_BASE, PASSKEY_ENV, PREVIEW_ENV, QUEUE_LINE_ENV, REJECT_FIRST_ENV, SECOND_REQUEST_ENV, SIGNIN_FIRST_ENV, STAMPS_PK, withSecondRequest, withSigninFirst, VAULT_ORIGIN, e2eEvmSponsor, e2eEvmSponsorVar, portBase, SIMPLER_CONSENT_ENV, SIMPLER_CONSENT_REJECT_FIRST_ENV } from './stack.ts';
+import { BUILD_DIR, CONSOLE_DIR, DEMO_PK, E2E_ENV as E2E_ENV_BASE, E2E_GUESTBOOK, E2E_STAMPS, ENV_NAME, EVM_CHAIN_ID, EVM_RPC, LIVE_ENV as LIVE_ENV_BASE, PASSKEY_ENV, PREVIEW_ENV, QUEUE_LINE_ENV, REJECT_FIRST_ENV, REVIEWED_PROGRAMS_ENV, withSignedReviewedCalls, SECOND_REQUEST_ENV, SIGNIN_FIRST_ENV, STAMPS_PK, withSecondRequest, withSigninFirst, VAULT_ORIGIN, e2eEvmSponsor, e2eEvmSponsorVar, portBase, SIMPLER_CONSENT_ENV, SIMPLER_CONSENT_REJECT_FIRST_ENV } from './stack.ts';
 
 /** An env with gas sponsorship on the mocked chain, its relayer the stack's own (src/relayer-key.ts, D834). */
 const sponsored = (e: HanaEnv): HanaEnv => Object.freeze({ ...e, evmSponsor: e2eEvmSponsor(e2eRelayer().address) });
@@ -214,6 +217,17 @@ export async function buildSigninFirstPages(): Promise<void> {
   await buildCopiedPages(SIGNIN_FIRST_WEB_DIR, 'src/auth/signin-first.ts', withSigninFirst, SIGNIN_FIRST_ENV);
 }
 
+/** Where the copy of @hana-id/web with the window's reviewed list test-signed is made (D1078). */
+export const REVIEWED_PROGRAMS_WEB_DIR = fileURLToPath(new URL('web-reviewed-programs/', BUILD_DIR));
+/**
+ * REVIEWED_PROGRAMS_ENV's auth pages (src/stack.ts), built the same way from a copy in which only the window's list
+ * differs (auth/reviewed-list.ts: core's entries test-signed, `withSignedReviewedCalls`), so the card runs while every
+ * real entry is unsigned.
+ */
+export async function buildReviewedProgramsPages(): Promise<void> {
+  await buildCopiedPages(REVIEWED_PROGRAMS_WEB_DIR, 'src/auth/reviewed-list.ts', withSignedReviewedCalls, REVIEWED_PROGRAMS_ENV);
+}
+
 /** A copy of @hana-id/web's src and scripts in `root` with `file` changed by `change`, then its own auth-page build for `env`. */
 async function buildCopiedPages(root: string, file: string, change: (source: string) => string, env: HanaEnv): Promise<void> {
   rmSync(root, { recursive: true, force: true });
@@ -244,6 +258,8 @@ export async function buildAll(): Promise<void> {
   await buildSigninFirstPages();
   // The line for queued requests (D1056), with reject-first on: its auth pages only, behind E2E_ENV's auth origin.
   await buildAuthPages(QUEUE_LINE_ENV, PAGES_DIR);
+  // Journear's reviewed program calls (D1078), test-signed, with reject-first on: its auth pages only, as above.
+  await buildReviewedProgramsPages();
   // The shorter automatic-approvals window (D1058), alone and with "Reject" first: their auth pages only.
   await buildAuthPages(SIMPLER_CONSENT_ENV, PAGES_DIR);
   await buildAuthPages(SIMPLER_CONSENT_REJECT_FIRST_ENV, PAGES_DIR);

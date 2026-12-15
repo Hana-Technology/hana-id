@@ -27,7 +27,7 @@ import {
   vaultPayload,
   verifyGoogleIdToken,
 } from '@hana-id/core';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -83,6 +83,13 @@ import {
   QUEUE_LINE_ENV,
   QUEUE_LINE_ENV_NAME,
   QUEUE_LINE_UPSTREAM,
+  REVIEWED_PROGRAMS_ENV,
+  REVIEWED_PROGRAMS_ENV_NAME,
+  REVIEWED_PROGRAMS_UPSTREAM,
+  REVIEWED_CALLS_FIXTURE,
+  WINDOW_LIST_LINES,
+  WINDOW_LIST_SIGNED,
+  withSignedReviewedCalls,
   REJECT_FIRST_ENV,
   REJECT_FIRST_ENV_NAME,
   REJECT_FIRST_UPSTREAM,
@@ -161,7 +168,7 @@ describe('the e2e env', () => {
     }
     expect(portBase('')).toBe(DEFAULT_PORT_BASE);
     expect(portBase('4510')).toBe(4510);
-    expect(portsFrom(4510)).toEqual({ partner: 4510, siteB: 4511, demo: 4512, stamps: 4513, vault: 4520, liveVault: 4521, auth: 4530, liveAuth: 4531, previewAuth: 4532, passkeyAuth: 4533, rejectFirstAuth: 4534, secondRequestAuth: 4535, signinFirstAuth: 4536, queueLineAuth: 4537, simplerConsentAuth: 4538, simplerConsentRejectFirstAuth: 4539, api: 4540, liveApi: 4541, issuer: 4542, admin: 4543, adminChromium: 4544, adminFirefox: 4545, adminWebkit: 4546, consoleChromium: 4547, consoleFirefox: 4548, consoleWebkit: 4549, consoleAuthChromium: 4552, consoleAuthFirefox: 4553, consoleAuthWebkit: 4554, near: 4550, nearFallback: 4551, evm: 4560 });
+    expect(portsFrom(4510)).toEqual({ partner: 4510, siteB: 4511, demo: 4512, stamps: 4513, vault: 4520, liveVault: 4521, auth: 4530, liveAuth: 4531, previewAuth: 4532, passkeyAuth: 4533, rejectFirstAuth: 4534, secondRequestAuth: 4535, signinFirstAuth: 4536, queueLineAuth: 4537, simplerConsentAuth: 4538, simplerConsentRejectFirstAuth: 4539, api: 4540, liveApi: 4541, issuer: 4542, admin: 4543, adminChromium: 4544, adminFirefox: 4545, adminWebkit: 4546, consoleChromium: 4547, consoleFirefox: 4548, consoleWebkit: 4549, consoleAuthChromium: 4552, consoleAuthFirefox: 4553, consoleAuthWebkit: 4554, reviewedProgramsAuth: 4555, near: 4550, nearFallback: 4551, evm: 4560 });
     for (const bad of ['80', '65500', '45.5', '4510x', '-1', ' 0x1000']) expect(() => portBase(bad)).toThrow(/HANA_E2E_PORT_BASE/u);
     // A base that puts a port on one browsers refuse (5010 + 50 = 5060, SIP) fails at once, not in the tests.
     expect(() => portBase('5010')).toThrow(/port 5060, which browsers refuse/u);
@@ -174,7 +181,7 @@ describe('the e2e env', () => {
     expect(Number(new URL(STAMPS_ORIGIN).port)).toBe(base + 3);
     // The admin portal's lanes (D873): the hand-test lane, then one per browser project.
     expect(Object.values(ADMIN_LANES).map((o) => Number(new URL(o).port))).toEqual([base + 33, base + 34, base + 35, base + 36]);
-    expect(new Set(Object.values(PORTS)).size).toBe(32);
+    expect(new Set(Object.values(PORTS)).size).toBe(33);
   });
 
   it('gives live mode an env of its own whose every origin is https, not loopback, and routed to the stack', () => {
@@ -324,6 +331,39 @@ describe('the e2e env', () => {
     expect(queueLine).toBe(true);
     expect(name).toBe(QUEUE_LINE_ENV_NAME);
     expect(Number(new URL(QUEUE_LINE_UPSTREAM).port)).toBe(PORTS.queueLineAuth);
+  });
+
+  it('gives the reviewed program calls an env of their own (D1078): reject-first’s env with `reviewedPrograms` on and nothing else, served behind its auth origin', () => {
+    for (const e of [E2E_ENV, LIVE_ENV, PREVIEW_ENV, PASSKEY_ENV, REJECT_FIRST_ENV, QUEUE_LINE_ENV]) expect(e).not.toHaveProperty('reviewedPrograms');
+    const { name, reviewedPrograms, ...rest } = REVIEWED_PROGRAMS_ENV;
+    const { name: _rn, ...rejectFirstRest } = REJECT_FIRST_ENV;
+    expect(rest).toEqual(rejectFirstRest);
+    expect(reviewedPrograms).toBe(true);
+    expect(name).toBe(REVIEWED_PROGRAMS_ENV_NAME);
+    expect(Number(new URL(REVIEWED_PROGRAMS_UPSTREAM).port)).toBe(PORTS.reviewedProgramsAuth);
+  });
+
+  it('test-signs the window’s list in the e2e copy only, by re-exporting the test-only fixture in place of the two lines as built', () => {
+    const real = readFileSync(new URL('../../../packages/web/src/auth/reviewed-list.ts', import.meta.url), 'utf8');
+    expect(real.split(WINDOW_LIST_LINES)).toHaveLength(2);
+    const copy = withSignedReviewedCalls(real);
+    expect(copy).toContain(WINDOW_LIST_SIGNED);
+    expect(copy).not.toContain(WINDOW_LIST_LINES);
+    expect(existsSync(REVIEWED_CALLS_FIXTURE)).toBe(true);
+    expect(() => withSignedReviewedCalls(real.replace(WINDOW_LIST_LINES, ''))).toThrow(/exactly once/u);
+    expect(() => withSignedReviewedCalls(`${real}\n${WINDOW_LIST_LINES}`)).toThrow(/exactly once/u);
+  });
+
+  it('the fixture’s records pass the gate only with its own notes table, and name notes that don’t exist (so they can’t pass for real reviews)', async () => {
+    const { WINDOW_REVIEWED_PROGRAMS, WINDOW_REVIEW_NOTES } = await import('../src/reviewed-calls-fixture.ts');
+    const { PROGRAM_REVIEW_NOTES, isLiveReviewedCall } = await import('@hana-id/core/decode');
+    expect(WINDOW_REVIEWED_PROGRAMS).toHaveLength(4);
+    for (const e of WINDOW_REVIEWED_PROGRAMS) {
+      expect(isLiveReviewedCall(e, WINDOW_REVIEW_NOTES), e.id).toBe(true);
+      expect(isLiveReviewedCall(e, PROGRAM_REVIEW_NOTES), e.id).toBe(false);
+      expect(isLiveReviewedCall(e), e.id).toBe(false);
+      expect(existsSync(new URL(`../../../${e.review!.note}`, import.meta.url)), e.review!.note).toBe(false);
+    }
   });
 
   it("the stack's fingerprint covers the port base the bundles are built for", () => {

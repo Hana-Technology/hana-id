@@ -121,6 +121,14 @@ export function portsFrom(base: number) {
      * confirmed on (D263).
      */
     nearFallback: base + 41,
+    /**
+     * The auth pages of the reviewed-programs env (REVIEWED_PROGRAMS_ENV, D1078, simpler approvals piece 6 piece C):
+     * the reject-first env with `reviewedPrograms` on, built from a copy of @hana-id/web whose window list has its
+     * entries test-signed (src/stack.ts `withSignedReviewedCalls`), so the card can be seen running while every real
+     * entry is unsigned; served behind E2E_ENV's auth origin like the reject-first pages
+     * (tests/approval-reviewed-programs.spec.ts routes that origin here).
+     */
+    reviewedProgramsAuth: base + 45,
     evm: base + 50,
   });
 }

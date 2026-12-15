@@ -291,7 +291,9 @@ describe('admin exit-clients:add (D1069: an exit client added without retyping t
   });
 
   it('refuses, sending nothing: an unpinned client, another passkey audience, no passkey address in force, a fifth client, a list that changed, bad flags', async () => {
-    await expect(exitClientsAddCmd(daoOwned, exArgv(['--provider', 'passkey', '--aud', 'hana-home', '--yes']), exDeps())).rejects.toThrow(/is not in envs\/sandbox-dev\.json watchdog\.pinnedExitClients: pin it there and deploy the watchdog first/u);
+    // sandbox-dev pins the passkey exit client since D1068: the refusal is for a manifest without that pin.
+    const unpinned: Manifest = { ...daoOwned, watchdog: { ...base.watchdog!, pinnedExitClients: [GOOGLE, EMAIL] } };
+    await expect(exitClientsAddCmd(unpinned, exArgv(['--provider', 'passkey', '--aud', 'hana-home', '--yes']), exDeps())).rejects.toThrow(/is not in envs\/sandbox-dev\.json watchdog\.pinnedExitClients: pin it there and deploy the watchdog first/u);
     await expect(exitClientsAddCmd(pinned, exArgv(['--provider', 'passkey', '--aud', 'passkey:s2', '--yes']), exDeps())).rejects.toThrow(/A passkey exit client must be passkey hana-home/u);
     chain.passkeyConfig = { origins: [], pending: [['auth.example', 'https://auth.example', NOW + 30_000]] };
     await expect(exitClientsAddCmd(pinned, exArgv(['--provider', 'passkey', '--aud', 'hana-home', '--yes']), exDeps())).rejects.toThrow(/No passkey address is in force/u);

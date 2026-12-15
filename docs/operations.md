@@ -5089,10 +5089,14 @@ Rollback:
 
 The API can check a passkey proof at `POST /v1/login` before it relays it, with limits on first-time passkeys, an alarm
 when the contract refuses a proof the API accepted, and a stop (docs/api.md "`POST /v1/login`", docs/security.md
-"Passkey proofs at the API", docs/passkey-spec.md "Abuse"). **It is switched off in every env:** the Worker's
+"Passkey proofs at the API", docs/passkey-spec.md "Abuse"). **The switch:** the Worker's
 `PASSKEYS` var must be `"on"`, and only the manifest's `passkey` block makes `gen-wrangler` write it (passkey-spec.md
-piece 6, P5-a; `envs/README.md`); no manifest has one, and a test holds sandbox-dev's to that. sandbox-dev's contract
-is layout v7 since 2026-12-14, but passkeys stay off there, and the pages that make them are not built. **Applied on sandbox-dev on 2026-12-08** (with 0036
+piece 6, P5-a; `envs/README.md`); only sandbox-dev's manifest has one (D1068; a test refuses it in any other).
+**Any sandbox-dev deploy of the API or the pages made after that block merged sets `PASSKEYS` on** (and
+`HanaEnv.passkey`), whatever the deploy was for. That fails closed: every passkey proof is refused until the
+on-chain steps of "Switching passkeys on (sandbox-dev)" are done (the pair in force, then the exit and scope
+clients, then an app's `login_methods`), and no app offers a passkey before them. sandbox-dev's contract
+is layout v7 since 2026-12-14; deployed sandbox-dev keeps passkeys off until its next deploy. **Applied on sandbox-dev on 2026-12-08** (with 0036
 to 0039, "What sandbox-dev runs"): the tables and kinds are there, unused while the switch is off.
 
 - `apps/api/migrations/0039_passkey_limits.sql` creates `passkey_seen` (which passkeys have signed in to an app, as a
@@ -10429,6 +10433,12 @@ source with the toolchain step and D969, `2Vv9ihzaKq1fWbP3isJgTtZJy8cJjUEg2PkVc7
 through the council's `set_exit_clients`, the same Google user ID through the exit client confirmed by the user (D484). Testnet
 only; the steps below are for the user and the council (they stand for another testnet env).
 
+**Passport Home's passkey exit client** `("passkey", "hana-home")` (D1068 point 2): sandbox-dev's manifest pins it
+beside the two since D1068 (`watchdog.pinnedExitClients`), and the watchdog with that pin is deployed before the
+council adds it (`exit-clients:add`, never a hand `set_exit_clients`). Until it is on chain the watchdog warns
+`exit_client_missing` for it on every run (email, no page), which is expected; the steps: "Switching passkeys on
+(sandbox-dev)".
+
 ### Creating the Google client (the user, once per env)
 
 1. Google Cloud Console → the project that owns the shared Google client ("Google Cloud (the project that owns the OAuth
@@ -11061,7 +11071,8 @@ env's record is in "What sandbox-dev runs"):
    (`fix/watchdog-v7-fields`), deployed 2026-12-15: its first run raised alert #56 (`governance_change`:
    `retire_delay_ms`), as expected ("What sandbox-dev runs").
 
-Passkeys stay off: no manifest `passkey` block (so the steps at the end of the v6 section are still to do), and the
+Passkeys stay off: the manifest's `passkey` block is in the code since D1068 but not deployed, and the on-chain steps
+are still to do ("Switching passkeys on (sandbox-dev)"), and the
 SDK release is still 0.7.0 (0.8.0 merged with PR 378 and built into the hosted demo and stamps sites since
 2026-12-15, not tagged or released, D1024).
 
@@ -11197,7 +11208,7 @@ scope (`hana-id-admin-dev1.testnet`, as for `s2`: its full-access key is in `~/.
 | # | Step | Who | Commands | Check |
 |---|---|---|---|---|
 | 1 | **The staff test app, on a new test scope** (not the demo's `s2`, D1069 point 6: the demo stays `google,email`, its scope never gets a passkey client, and the test app's passkey wallets are not the demo's). Its only web address is `http://localhost:5174`, the demo page run on a staff machine with the test app's key | TL | `admin scope:register --allow-shared --owner-near $OWNER --member $A --approve-with $B` (dry run; a new, empty test scope, so the second council key on the same machine, D81), then the same with `--yes`: prints `Registered scope: sN`. Then `admin app:create --org org_legacy --name "Passkey staff test" --scope sN --environment test --origin http://localhost:5174 --remote` (prints the `pk_test_` key; the origin is a staff proposal: announced by the admin Worker's next notice run, in force about 60 s later). Later, to use it: `HANA_DEMO_ENV=sandbox-dev HANA_DEMO_PUBLISHABLE_KEY=<the key> corepack pnpm --filter @hana-id/demo dev` | `admin app:list --remote` shows the app, `pk_test_`, scope `sN`, the origin in force; `get_scope("sN")` lists `$OWNER` and no passkey client |
-| 2 | **The switch-on branch** into `next`, then the `next` → `develop` release: the manifest's `passkey` block `{ "rpId": "hana-id-auth-sandbox-dev.tingtc.workers.dev" }`, `watchdog.pinnedExitClients` gains `["passkey","hana-home"]` (keep both existing entries), `packages/env/src/passkey.test.ts`'s "no checked-in manifest turns it on" changed, the docs. **No full deploy of it until step 6 is done** | agent (PR), TL merges and pulls | `git pull --ff-only` in the main checkout | `corepack pnpm verify --full` passes (one at a time) |
+| 2 | **The switch-on branch** into `next`, then the `next` → `develop` release: the manifest's `passkey` block `{ "rpId": "hana-id-auth-sandbox-dev.tingtc.workers.dev" }`, `watchdog.pinnedExitClients` gains `["passkey","hana-home"]` (keep both existing entries), `packages/env/src/passkey.test.ts`'s "no checked-in manifest turns it on" changed, the demo's passkey button gated on its app's `GET /v1/app` and its line "Passkeys made here are temporary.", the docs (PR 414). **No full deploy of it until step 6 is done**: once it is merged, **any sandbox-dev deploy of the API or the pages sets `PASSKEYS` on**, whatever it is for; that fails closed (every passkey proof refused, nothing offered) until steps 4 to 9 | agent (PR), TL merges and pulls | `git pull --ff-only` in the main checkout | `corepack pnpm verify --full` passes (one at a time) |
 | 3 | **The watchdog with the new pin, deployed first** (D1068 point 2: an exit client on chain that the watchdog has not pinned pages critical, and in force pauses the contract). Only the watchdog, from the step-2 commit | TL | `corepack pnpm --filter @hana-id/watchdog gen sandbox-dev`, then `corepack pnpm --filter @hana-id/watchdog run deploy` | `corepack pnpm --filter @hana-id/scripts run deploy-check sandbox-dev --only watchdog --d1` OK; `/status` healthy, and its `exit.pinned` lists `["passkey","hana-home"]` (step 6's command reads it there and refuses without it). A warning `exit_client_missing` for `passkey/hana-home` until step 6 is expected |
 | 4 | **The passkey address on chain** (each new address waits `governance_delay_ms`, 60 s) | TL + 2nd (council) | `admin passkey:origins` (read); `admin passkey:origins --add "hana-id-auth-sandbox-dev.tingtc.workers.dev https://hana-id-auth-sandbox-dev.tingtc.workers.dev" --member $A` (dry run: the 2nd reads it), then with `--yes`; the 2nd votes: `admin owner:vote <proposal id> --member $B --yes`. Wait 60 s | `admin passkey:origins` shows the pair `(in force)`, nothing waiting. Acknowledge the watchdog's critical `governance_change` for it ("Governance change" playbook) |
 | 5 | **The NEAR providers check** (end of "Upgrading the signer to v6"): the `curl … "method":"tx" …` line on `rpc`, `rpcFallback` and each `apiRpcFallbacks` URL with any failed relayer transaction | TL | the `curl` line there | every entry shows `block_hash` |
@@ -11207,7 +11218,7 @@ scope (`hana-id-admin-dev1.testnet`, as for `s2`: its full-access key is in `~/.
 | 9 | **The test app's sign-in methods**, last, so nothing is offered before everything else is in force | TL (+2nd reads) | `admin app:settings <app id> --passkey on --reason "Staff passkey testing. Passkeys made here are temporary." --remote` (dry run: `login_methods google → google,passkey`, and whether `sN`'s passkey client is on chain: it must say `yes`), then the same with `--yes`. **The partner reads the reason** in the app's history | `GET /v1/app` for the test app's key lists `"passkey"` in `loginMethods`; the demo's key does not |
 | 10 | **Checks after** | TL, agent reads | see below | |
 
-Checks after (step 10): `admin passkey:origins` (one pair, none waiting); `get_scope("sN")` has `passkey:sN` and
+Checks after (step 10): `admin passkey:origins` (one pair, none waiting); the public demo shows no passkey button and no "Passkeys made here are temporary." line; `get_scope("sN")` has `passkey:sN` and
 `get_scope("s2")` does not; `instant-signin:check` passes; Google and email sign-in on the public demo unchanged (same
 addresses); on the local test page, "Continue with a passkey" → "Create a passkey" makes a new, empty wallet (Chrome,
 then Safari/iOS; take the diagnostics JSON), sign out and back in with it gives the same addresses; the API logs show
@@ -11228,8 +11239,8 @@ auth host stop working when testnet moves to its own domain (D1068 point 4).
 ## No automatic link into a passkey wallet (D1061)
 
 `architecture.md` "A backup opens the passkey wallet", `security.md` (the same section). **Built, on sandbox-dev
-since 2026-12-15 (tag `sandbox-dev-2026-12-15`, PR 393), and inert:** every rule keys on an account whose root is a passkey, and no env has one while no manifest
-has the `passkey` block. Three Workers carry a part: the email issuer (no token, challenge or ticket for such a
+since 2026-12-15 (tag `sandbox-dev-2026-12-15`, PR 393), and inert:** every rule keys on an account whose root is a passkey, and no env has one before sandbox-dev's
+switch-on (the only manifest with the `passkey` block, D1068; "Switching passkeys on (sandbox-dev)"). Three Workers carry a part: the email issuer (no token, challenge or ticket for such a
 join; `verify`'s new optional `root: 'passkey'`), the API (`/v1/login` refuses such a link, `409 link_refused`,
 `passkey_root`) and the vault and auth pages (`judgeLink` as before; the email step's sentence for `root:
 'passkey'`).

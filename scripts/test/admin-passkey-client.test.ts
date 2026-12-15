@@ -249,7 +249,9 @@ describe('scope:add-passkey-client', () => {
 
     it('not a dev env, or no passkey block in the manifest, before reading anything (D1069)', async () => {
       await refuses(/dev envs only \(local\*, sandbox\*\): staging is not one/u, ['--scope', 's7', '--yes'], { ...base, name: 'staging' });
-      await refuses(/envs\/sandbox-dev\.json has no passkey block: passkeys are off/u, ['--scope', 's7', '--yes'], sandbox);
+      // sandbox-dev's manifest has the block since D1068: the refusal is for one without it.
+      const { passkey: _block, ...noBlock } = sandbox;
+      await refuses(/envs\/sandbox-dev\.json has no passkey block: passkeys are off/u, ['--scope', 's7', '--yes'], noBlock);
       expect(chain.reads).toBe(0);
     });
 

@@ -15,6 +15,8 @@ const NAME = 'sandbox-eit-test';
 const baseText = (name = NAME): string => {
   const raw = JSON.parse(readFileSync(manifestPath('sandbox-dev'), 'utf8')) as Record<string, unknown>;
   delete raw.emailIssuer;
+  // sandbox-dev's passkey block (D1068) needs the issuer: an env without one has none.
+  delete raw.passkey;
   return `${JSON.stringify({ ...raw, name, cloudflare: { workerName: `hana-id-api-${name}`, d1Name: `hana-id-${name}` } }, null, 2)}\n`;
 };
 const mode = (p: string) => statSync(p).mode & 0o777;

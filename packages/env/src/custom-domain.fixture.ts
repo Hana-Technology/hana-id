@@ -25,6 +25,8 @@ export function customDomainRaw(): Record<string, unknown> {
     apiUrl: c.apiUrl,
     vaultOrigin: c.vaultOrigin,
     authOrigin: c.authOrigin,
+    // sandbox-dev's passkey block (D1068) follows the auth origin: the passkey domain is its exact host.
+    ...(m.passkey ? { passkey: { rpId: new URL(c.authOrigin).hostname } } : {}),
     cloudflare: { ...m.cloudflare, accountId: c.accountId },
     // Its watchdog on an account of its own (D86): sandbox-dev's sharing flag (D125) is not carried over.
     watchdog: { ...m.watchdog, url: c.watchdogUrl, cloudflare: { ...m.watchdog.cloudflare, accountId: c.watchdogAccountId, sameAccountAsApi: undefined } },

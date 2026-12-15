@@ -3200,7 +3200,7 @@ code no person has checked.
 |---|---|---|
 | 1 | PR 415 merged (the Permit2 pins, re-derived by the Tech Lead 2026-12-15; the switch-on branch carries its commits until then) | `PERMIT2_CODE_HASHES` on `next` has 11155111 and 84532 |
 | 2 | PR 419 merged (phase 4, collectibles; D3: the switch goes on after it), with the Tech Lead's answer on its one open wording | 419 is merged into `next`; D1076 records the answer |
-| 3 | The provider probe, both chains, against sandbox-dev's auth origin (below); outcome recorded under D976 | both runs end `result: both endpoints support the preview on this chain` and exit 0 |
+| 3 | The provider probe, both chains, against sandbox-dev's auth origin (below); outcome recorded under D976 | each run prints `Permit2: the known code (<hash>)` with that chain's pin (84532 `0xdcde6555…b9ebe`, 11155111 `0x96d9f5c3…c3751`; `no code` or another hash fails), every other line passes, and it ends `result: both endpoints support the preview on this chain`, exit 0 |
 | 4 | This branch merged, `next` released to `develop` as usual, `pnpm verify --full` on that commit | the verify record for the tree (`deploy:env` refuses without it) |
 
 **Step 3, the probe** (about a minute; read-only public calls, no key: "The provider probe" below says exactly what
@@ -3211,7 +3211,9 @@ it sends). In this repository's Claude Code session, at a checkout of `next` wit
 ```
 
 A pass, for each chain: `CORS ok for https://hana-id-auth-sandbox-dev.tingtc.workers.dev` once per endpoint;
-`Permit2: the known code (0xdcde6555…b9ebe)` (84532) or `(0x96d9f5c3…c3751)` (11155111); `no fee, … alone: ok: block
+`Permit2: the known code (0xdcde6555…b9ebe)` (84532) or `(0x96d9f5c3…c3751)` (11155111), the chain's pin exactly
+(both chains are pinned, so `Permit2: no code at its address, expected …` fails, as does any other hash: those
+endpoints don't serve the chain's real Permit2); `no fee, … alone: ok: block
 …, none changed` for each endpoint and `no fee, both together: ok …`; the same three for `base fee … wei: ok: …,
 exactly what left the account`; and last `result: both endpoints support the preview on this chain`. A `base fee:
 not tried (…)` line still passes the run but leaves that check owed: say so in the D976 record. Anything else is a
@@ -3243,12 +3245,22 @@ that browser; switch it off (below) and look (the browser's console names a CORS
 
 ### Switching it off again
 
-Remove the `evm` block from `envs/sandbox-dev.json` (it holds only `preview`), merge that through `next` and
-`develop`, and deploy sandbox-dev again (`pnpm deploy:env sandbox-dev`; only the auth pages and the auth Worker's
-var change): the window and `/approve`'s CSP are then as before, byte for byte. In a hurry, before that change is
-merged: `corepack pnpm --dir apps/api exec wrangler rollback --name hana-id-auth-sandbox-dev` puts the auth pages back
-to the previous version (everything else that deploy changed on the auth pages goes back with them; wrangler shows
-the version and asks first). Then make the manifest change, so the next deploy doesn't switch it on again.
+**The proper way** (a manifest change and a page deploy): remove the `evm` block from `envs/sandbox-dev.json` (it
+holds only `preview`), merge that through `next` and `develop`, then deploy sandbox-dev from that commit as usual
+(`pnpm verify --full`, then `pnpm deploy:env sandbox-dev --dry-run` and without; only the auth pages and the auth
+Worker's `EVM_PREVIEW_ORIGINS` change). The window and `/approve`'s CSP are then as before, byte for byte; check with
+the `curl` above that `connect-src` no longer names the four providers.
+
+**In a hurry, before that change is merged** (no code change): roll the auth page Worker back to its previous
+version, on sandbox-dev's own Cloudflare account (pinned: the login sees two accounts):
+
+```
+CLOUDFLARE_ACCOUNT_ID=f0b1e2c42c3e5bd63992958a19d4abca corepack pnpm --dir apps/api exec wrangler rollback --name hana-id-auth-sandbox-dev
+```
+
+wrangler shows the version it goes back to and asks first; everything else that deploy changed on the auth pages goes
+back with them. It lasts only until the next page deploy, so make the manifest change above straight after: a deploy
+from a commit that still has the block switches the preview on again.
 
 ### What the watchdog and the alerts see
 
@@ -3294,8 +3306,9 @@ browser's preflight (`OPTIONS` with `Origin`, `Access-Control-Request-Method: PO
 content-type`) and a POST with that `Origin`, and a pass is `CORS ok for <origin>` for both endpoints (anything else
 says what the answer lacked). Permit2 (D976 phase 3: the preview trusts the logs and reads of Permit2's address as
 Permit2's): a pass is `Permit2: the known code (<hash>)`, the same code from both endpoints whose keccak-256 is the
-chain's pin in `PERMIT2_CODE_HASHES` (`packages/core/src/evm-preview/permit2-pins.ts`, which the probe reads); `no code at its address` also passes (no
-Permit2 row can show). Both chains are pinned (Sepolia and Base Sepolia, 2026-12-15, "Permit2 code hash pins"
+chain's pin in `PERMIT2_CODE_HASHES` (`packages/core/src/evm-preview/permit2-pins.ts`, which the probe reads); on a
+pinned chain `no code at its address` fails too (`Permit2: no code at its address, expected <pin>`, review of PR 423);
+it passes only on a chain without a pin (a local node), where no Permit2 row can show. Both chains are pinned (Sepolia and Base Sepolia, 2026-12-15, "Permit2 code hash pins"
 below); other code at the address fails with `code hash <hash>, expected <pin>: not the known Permit2`, and a chain
 without a pin with `code hash <hash> (both endpoints) is not pinned for chain <id> yet`; two endpoints returning
 different code fail. Exit code 1 on any gap. `--record <dir>` writes each request and raw answer (only the

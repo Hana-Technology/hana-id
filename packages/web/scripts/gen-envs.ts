@@ -105,7 +105,8 @@ export function sponsorProblems(m: Manifest, pinned: PinnedSponsorDelegates | un
 export function previewProblems(m: Manifest, permit2Pins: Readonly<Record<number, string>> = PERMIT2_CODE_HASHES): string[] {
   if (!m.evm?.preview || hanaEnv(m) === null) return [];
   const devEnv = evmPreviewDevEnvProblem(m);
-  return [
+  // evmPreviewPinProblems repeats the dev-env refusal (defence in depth): each message once.
+  const all = [
     ...(devEnv ? [`${devEnv}.`] : []),
     ...Object.entries(m.evm.preview.chains).flatMap(([id, c]) => [
       ...(isPreviewChain(Number(id)) ? [] : [`envs/${m.name}.json evm.preview.chains.${id}: the preview's engine doesn't run on chain ${id}.`]),
@@ -113,6 +114,7 @@ export function previewProblems(m: Manifest, permit2Pins: Readonly<Record<number
     ]),
     ...evmPreviewPinProblems(m, permit2Pins).map((p) => `${p}.`),
   ];
+  return [...new Set(all)];
 }
 
 /**

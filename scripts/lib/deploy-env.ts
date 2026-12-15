@@ -511,9 +511,9 @@ export function preflight(o: {
   // gen-envs, inside the pages step, after the API is deployed) refuse the same at their steps: refused here, nothing
   // runs. deploy:prepare, deploy:migrate and deploy:all share this pre-flight.
   if (out.manifest) {
+    // evmPreviewPinProblems repeats the dev-env refusal (defence in depth): each message once.
     const devEnv = evmPreviewDevEnvProblem(out.manifest);
-    if (devEnv) out.refusals.push(devEnv);
-    out.refusals.push(...evmPreviewPinProblems(out.manifest, o.permit2Pins ?? PERMIT2_CODE_HASHES));
+    out.refusals.push(...new Set([...(devEnv ? [devEnv] : []), ...evmPreviewPinProblems(out.manifest, o.permit2Pins ?? PERMIT2_CODE_HASHES)]));
   }
 
   for (const k of WRANGLER_ENV_REFUSED) if (o.processEnv[k] !== undefined) out.refusals.push(`${k} is set: it changes what wrangler deploys from a config; unset it`);

@@ -84,10 +84,19 @@ describe('evm-preview-probe: arguments', () => {
     expect(describeFeeRun(coin(100n, 100n, 0n)).ok).toBe(false); // the base fee override not applied
   });
 
-  it('Permit2 (review of PR 270): the same code from both endpoints, and the pinned hash for the chain; no code is harmless', () => {
+  it('Permit2 (review of PR 270): the same code from both endpoints, and the pinned hash for the chain; no code is harmless only on a chain without a pin', () => {
     const code = '0x6080604052';
     const hash = `0x${bytesToHex(keccak_256(hexToBytes(code.slice(2))))}`;
-    expect(describePermit2(BASE_SEPOLIA, ['0x', '0x'])).toEqual({ ok: true, line: 'Permit2: no code at its address on this chain (no Permit2 row can show: harmless)' });
+    // Review of PR 423: on a pinned chain (both test chains) no code fails, naming the pin.
+    for (const chain of [BASE_SEPOLIA, SEPOLIA]) {
+      expect(describePermit2(chain, ['0x', '0x']), String(chain)).toEqual({ ok: false, line: `Permit2: no code at its address, expected ${PERMIT2_CODE_HASHES[chain]}: chain ${chain} has a pinned Permit2, so these endpoints don't serve its real state` });
+      expect(describePermit2(chain, ['0X', '0x']).ok, String(chain)).toBe(false);
+    }
+    expect(describePermit2(BASE_SEPOLIA, ['0x', '0x'], { [BASE_SEPOLIA]: hash }).ok).toBe(false);
+    // Without a pin for the chain (a local node), no code is harmless; an inherited key is no pin.
+    expect(describePermit2(BASE_SEPOLIA, ['0x', '0x'], {})).toEqual({ ok: true, line: 'Permit2: no code at its address on this chain (no Permit2 row can show: harmless)' });
+    expect(describePermit2(BASE_SEPOLIA, ['0x', '0x'], Object.create({ [BASE_SEPOLIA]: hash }) as Record<number, string>).ok).toBe(true);
+    expect(describePermit2(BASE_SEPOLIA, [code, code], Object.create({ [BASE_SEPOLIA]: hash }) as Record<number, string>).ok).toBe(false);
     expect(describePermit2(BASE_SEPOLIA, [code, '0x']).ok).toBe(false);
     expect(describePermit2(BASE_SEPOLIA, [code, '0x6080604053']).ok).toBe(false);
     // Other code at Permit2's address fails against the real pin, and says both hashes.
@@ -164,13 +173,17 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
     // Both on the loopback: different ports are different origins.
     // Unfunded, the burn address can't pay the base fee: that check is said not to be tried.
     const unfunded: string[] = [];
-    expect(await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => unfunded.push(l) })).toBe(0);
+    // A local node has no Permit2: against the real pins (84532 is pinned) that fails (review of PR 423) ...
+    const pinnedEmpty: string[] = [];
+    expect(await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => pinnedEmpty.push(l) })).toBe(1);
+    expect(pinnedEmpty.join('\n')).toContain(`Permit2: no code at its address, expected ${PERMIT2_CODE_HASHES[BASE_SEPOLIA]}`);
+    // ... and without a pin for the chain it is harmless, said; the other checks run as they would.
+    expect(await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => unfunded.push(l), permit2Hashes: {} })).toBe(0);
     expect(unfunded.join('\n')).toContain('base fee: not tried (the burn address holds too little coin on this chain to pay it)');
-    // A local node has no Permit2: harmless, said.
     expect(unfunded.join('\n')).toContain('Permit2: no code at its address on this chain');
     // Funded (on these local nodes only), both checks run.
     for (const node of [a, b]) await node.rpc('anvil_setBalance', [BURN_ADDRESS, `0x${(10n ** 18n).toString(16)}`]);
-    const code = await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, record: dir, log: (l) => lines.push(l), fetchImpl });
+    const code = await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, record: dir, log: (l) => lines.push(l), fetchImpl, permit2Hashes: {} });
     expect(lines.join('\n')).toContain(`${new URL(a.url).origin}: CORS ok for ${ORIGIN}`);
     expect(lines.join('\n')).toContain('no fee, both together: ok');
     expect(lines.join('\n')).toMatch(/base fee [1-9][0-9]* wei, both together: ok: block [0-9]+, gas 21000, fee [1-9][0-9]* wei, exactly what left the account/u);

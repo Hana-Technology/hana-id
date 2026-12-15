@@ -4,8 +4,9 @@
 //
 // What it sends, and nothing else: `eth_chainId`, `eth_getBlockByNumber`, `eth_getBalance` of the burn address,
 // `eth_getCode` of Permit2's public address (D976 phase 3, review of PR 270: the preview trusts Permit2's own logs and
-// reads, so its code there must be the known Permit2: the same from both endpoints and, once a person has pinned it,
-// the pinned hash for the chain; no code at all is harmless, no Permit2 row can then show), and
+// reads, so its code there must be the known Permit2: the same from both endpoints and, on a chain with a pin, the
+// pinned hash; no code at all fails on a pinned chain and is harmless only on one without a pin, where no Permit2 row
+// can show), and
 // the engine's own `eth_simulateV1` rounds for TWO harmless transactions from the burn address 0x…dEaD to itself, with
 // no value and no data: one with no fee, and one paying exactly the latest block's base fee (no tip). No key, no
 // project data, no user address, no app or session. `eth_simulateV1` sends nothing to the network: it runs on a copy.
@@ -112,14 +113,24 @@ export function describeFeeRun(run: PreviewRun): { ok: boolean; line: string } {
 /** The pinned Permit2 code hashes, per chain: @hana-id/core's (evm-preview/permit2-pins.ts), re-exported for the probe's callers. */
 export { PERMIT2_CODE_HASHES };
 
-/** The probe's Permit2 line: its code from both endpoints (`0x…` each), against the pinned hash for the chain. */
+/**
+ * The probe's Permit2 line: its code from both endpoints (`0x…` each), against the pinned hash for the chain. On a
+ * chain with a pin (every chain the preview covers, D1076's switch-on), only code whose hash is the pin passes: no code
+ * there fails too (review of PR 423: Permit2 is deployed on both test chains, so an empty answer means a provider that
+ * doesn't serve the chain's real state). No code passes only on a chain with no pin (a local node), where no Permit2
+ * row can show.
+ */
 export function describePermit2(chainId: number, codes: readonly [string, string], pinned: Readonly<Record<number, string>> = PERMIT2_CODE_HASHES): { ok: boolean; line: string } {
   const [a, b] = codes.map((c) => c.toLowerCase());
   if (a !== b) return { ok: false, line: 'Permit2: the two endpoints return different code at its address' };
-  if (a === '0x' || a === undefined) return { ok: true, line: 'Permit2: no code at its address on this chain (no Permit2 row can show: harmless)' };
+  const want = Object.hasOwn(pinned, chainId) ? pinned[chainId] : undefined;
+  if (a === '0x' || a === undefined) {
+    return want === undefined
+      ? { ok: true, line: 'Permit2: no code at its address on this chain (no Permit2 row can show: harmless)' }
+      : { ok: false, line: `Permit2: no code at its address, expected ${want}: chain ${chainId} has a pinned Permit2, so these endpoints don't serve its real state` };
+  }
   if (!/^0x([0-9a-f]{2})+$/u.test(a)) return { ok: false, line: 'Permit2: the code returned is not hex' };
   const hash = `0x${bytesToHex(keccak_256(hexToBytes(a.slice(2))))}`;
-  const want = pinned[chainId];
   if (want === undefined) return { ok: false, line: `Permit2: code hash ${hash} (both endpoints) is not pinned for chain ${chainId} yet: check it against the verified Permit2 and pin it in PERMIT2_CODE_HASHES` };
   return want.toLowerCase() === hash ? { ok: true, line: `Permit2: the known code (${hash})` } : { ok: false, line: `Permit2: code hash ${hash}, expected ${want}: not the known Permit2` };
 }

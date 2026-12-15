@@ -126,11 +126,16 @@ const PIN_RE = /^0x[0-9a-f]{64}$/u;
  * The preview trusts the logs and reads of Permit2's address as Permit2's own (D976 phase 3), and the pin is what the
  * provider probe checks the providers' code there against: without it the probe can't pass on that chain, so the
  * switch is refused rather than shipped unchecked (D1076's switch-on for sandbox-dev; docs/operations.md
- * "Permit2 code hash pins").
+ * "Permit2 code hash pins"). Defence in depth (review of PR 423): a block on any network but testnet, or in an env not
+ * named `local*`/`sandbox*`, is refused here too, first, whatever the pins say, so a caller that checks only the pins
+ * still can't build or deploy the switch where the schema would refuse it.
  */
-export function evmPreviewPinProblems(m: { name: string; evm?: { preview?: EvmPreview | undefined } | undefined }, pinned: Readonly<Record<number, string>>): string[] {
+export function evmPreviewPinProblems(m: { name: string; network: string; evm?: { preview?: EvmPreview | undefined } | undefined }, pinned: Readonly<Record<number, string>>): string[] {
   const p = m.evm?.preview;
   if (!p) return [];
+  if (m.network !== 'testnet') return [`envs/${m.name}.json: evm.preview is testnet only (network ${m.network}): nothing is checked against the Permit2 pins until that is fixed`];
+  const devEnv = evmPreviewDevEnvProblem(m);
+  if (devEnv) return [devEnv];
   return Object.keys(p.chains)
     .sort((a, b) => Number(a) - Number(b))
     .flatMap((id) => {

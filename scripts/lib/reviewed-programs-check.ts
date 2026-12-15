@@ -3,20 +3,24 @@
 // against BOTH of its network's public providers:
 //
 //   EVM (Sonic, the hub; Base), every read at one block, the lower of the two providers' latest:
-//     - the provider is on the recorded chain (`eth_chainId`);
+//     - the provider is on the recorded chain (`eth_chainId`), its latest block is at most MAX_HEAD_AGE_S old, the
+//       two latest heights are within the network's `maxHeightGap`, and both name the same block hash at the height
+//       read;
 //     - a proxy: its own code hash, the EIP-1967 implementation slot and that implementation's code hash, the EIP-1967
 //       admin and beacon slots, the OpenZeppelin v5 Ownable slot (its owner);
 //     - the owning Safe: its code hash, singleton (slot 0), threshold (slot 4), owners (slot 2's list), modules (slot
-//       1's list) and guard;
-//   Stellar (Soroban RPC): the network passphrase (`getNetwork`), the contract instance's Wasm hash and its stored
-//     `Admin`, and that admin account's thresholds and signers;
+//       1's list), guard and fallback handler;
+//   Stellar (Soroban RPC): the network passphrase (`getNetwork`), the latest ledger's age and the two providers' gap
+//     (`getHealth`, and each answer's `latestLedger`), the contract instance's Wasm hash and its stored `Admin`,
+//     and that admin account's thresholds and signers;
 //
-// and compares each with the record, and the two providers with each other. Only `eth_chainId`, `eth_blockNumber`,
-// `eth_getStorageAt`, `eth_getCode`, `getNetwork` and `getLedgerEntries`: nothing signs, nothing is sent.
+// and compares each with the record, and the two providers with each other. Only `eth_chainId`,
+// `eth_getBlockByNumber`, `eth_getStorageAt`, `eth_getCode`, `getNetwork`, `getHealth` and `getLedgerEntries`:
+// nothing signs, nothing is sent.
 //
-// Any difference from the record, the providers disagreeing, a provider down, refusing or answering empty fails the
-// check (exit 1). An empty answer is never treated as a value: no code (`0x`) is never hashed, a storage word must be
-// 32 bytes, a missing ledger entry is a failure. Run by a person (docs/operations.md "Sodax upgrade watch"), also as
+// Any difference from the record, the providers disagreeing, a provider down, refusing, behind or stuck on an old
+// block or ledger, or answering empty fails the check (exit 1). An empty answer is never treated as a value: no code
+// (`0x`) is never hashed, a storage word must be 32 bytes, a missing ledger entry is a failure. Run by a person (docs/operations.md "Sodax upgrade watch"), also as
 // deploy-check's `reviewed-programs` group; never in the approval window. It holds no secret and prints only public
 // chain values and provider hosts.
 import { keccak_256 } from '@noble/hashes/sha3';
@@ -48,6 +52,10 @@ export const EIP1967_BEACON_SLOT = '0xa3f0ad74e5423aebfd80d3ef4346578335a9a72aea
 export const OZ_OWNABLE_SLOT = '0x9016d09d72d40fdae2fd8ceac6b6234c7706214fd39c1cd1e609a0528c199300';
 /** Safe v1.x storage: slot 0 singleton, 1 modules, 2 owners, 3 owner count, 4 threshold; the guard's own slot. */
 export const SAFE_GUARD_SLOT = '0x4a204f620c8c5ccdca3fd54d003badd85ba500436a431f0cbda4f558c93c34c8';
+/** keccak256("fallback_manager.handler.address"): the Safe's fallback handler. */
+export const SAFE_FALLBACK_HANDLER_SLOT = '0x6c9a6c4a39284e37ed1cf53d337577d14212a4870fb976a4366c693b939918d5';
+/** The oldest a provider's latest block or ledger may be: older, and it may be stuck on a state from before a change. */
+export const MAX_HEAD_AGE_S = 300;
 const SAFE_SENTINEL = '0x0000000000000000000000000000000000000001';
 /** The longest owners or modules list read (a Safe with more is a change anyway). */
 const SAFE_LIST_LIMIT = 32;
@@ -194,6 +202,7 @@ export interface SafeRead {
   owners: string[];
   modules: string[];
   guard: string;
+  fallbackHandler: string;
 }
 
 export interface StellarContractRead {
@@ -227,7 +236,7 @@ export async function readSafe(r: EvmReader, s: SafeRecord): Promise<SafeRead> {
   if (threshold === 0n || threshold > BigInt(SAFE_LIST_LIMIT)) throw new ProgramReadError(`${r.label}: ${s.address} has threshold ${threshold}`);
   const owners = await safeList(r, s.address, 2, 'owners');
   if (BigInt(owners.length) !== count) throw new ProgramReadError(`${r.label}: ${s.address} lists ${owners.length} owners but counts ${count}`);
-  return { codeHash: codeHashValue, singleton, threshold: Number(threshold), owners, modules: await safeList(r, s.address, 1, 'modules'), guard: await r.address(s.address, SAFE_GUARD_SLOT) };
+  return { codeHash: codeHashValue, singleton, threshold: Number(threshold), owners, modules: await safeList(r, s.address, 1, 'modules'), guard: await r.address(s.address, SAFE_GUARD_SLOT), fallbackHandler: await r.address(s.address, SAFE_FALLBACK_HANDLER_SLOT) };
 }
 
 /** The base64 XDR LedgerKey of a contract's instance. */
@@ -344,17 +353,32 @@ function providersProblem(n: { name: string; providers: readonly ProgramProvider
   return null;
 }
 
-async function checkEvmNetwork(out: ReviewedProgramsResult, key: 'sonic' | 'base', net: EvmNetworkRecord, programs: readonly (EvmProxyRecord | SafeRecord)[], fetchFn: typeof fetch): Promise<void> {
+/** A block's number, timestamp and hash (`eth_getBlockByNumber`, no transactions). Never an empty answer. */
+async function evmBlock(fetchFn: typeof fetch, url: string, at: 'latest' | number): Promise<{ number: number; timestamp: number; hash: string }> {
+  const label = providerLabel(url);
+  const b = (await rpc(fetchFn, url, 'eth_getBlockByNumber', [at === 'latest' ? 'latest' : `0x${at.toString(16)}`, false])) as { number?: unknown; timestamp?: unknown; hash?: unknown };
+  if (typeof b !== 'object') throw new ProgramReadError(`${label} eth_getBlockByNumber: an empty answer`);
+  const number = quantity(b.number, label, 'eth_getBlockByNumber');
+  if (at !== 'latest' && number !== at) throw new ProgramReadError(`${label} eth_getBlockByNumber: block ${number} for ${at}`);
+  if (typeof b.hash !== 'string' || !WORD_RE.test(b.hash)) throw new ProgramReadError(`${label} eth_getBlockByNumber: no block hash`);
+  return { number, timestamp: quantity(b.timestamp, label, 'eth_getBlockByNumber'), hash: b.hash.toLowerCase() };
+}
+
+async function checkEvmNetwork(out: ReviewedProgramsResult, key: 'sonic' | 'base', net: EvmNetworkRecord, programs: readonly (EvmProxyRecord | SafeRecord)[], fetchFn: typeof fetch, nowS: number): Promise<void> {
   const problem = providersProblem(net);
   if (problem) out.failures.push(problem);
-  // Each provider on the recorded chain, and its latest block; every read then at the lower of the two.
+  // Each provider on the recorded chain, its latest block fresh, the two close; every read then at the lower one,
+  // which both must name by the same hash.
   const heads: { url: string; label: string; block: number | null }[] = [];
   for (const p of net.providers) {
     const label = providerLabel(p.url);
     try {
       const chain = quantity(await rpc(fetchFn, p.url, 'eth_chainId', []), label, 'eth_chainId');
       if (chain !== net.chainId) throw new ProgramReadError(`${label} is on chain ${chain}, the record says ${net.name} (${net.chainId})`);
-      heads.push({ url: p.url, label, block: quantity(await rpc(fetchFn, p.url, 'eth_blockNumber', []), label, 'eth_blockNumber') });
+      const head = await evmBlock(fetchFn, p.url, 'latest');
+      const age = nowS - head.timestamp;
+      if (age > MAX_HEAD_AGE_S) throw new ProgramReadError(`${label}'s latest block ${head.number} is ${age} s old (more than ${MAX_HEAD_AGE_S} s): the provider may be stuck`);
+      heads.push({ url: p.url, label, block: head.number });
     } catch (e) {
       out.failures.push(`${TAG} ${net.name}: ${(e as Error).message}`);
       heads.push({ url: p.url, label, block: null });
@@ -366,7 +390,27 @@ async function checkEvmNetwork(out: ReviewedProgramsResult, key: 'sonic' | 'base
     return;
   }
   const block = Math.min(...blocks);
-  if (blocks.length === heads.length) out.at[key] = block;
+  let headsOk = blocks.length === heads.length;
+  if (headsOk && Math.max(...blocks) - block > net.maxHeightGap) {
+    out.failures.push(`${TAG} ${net.name}: the providers' latest blocks are ${Math.max(...blocks) - block} apart (${heads.map((h) => `${h.block} on ${h.label}`).join(', ')}; at most ${net.maxHeightGap}): one is behind`);
+    headsOk = false;
+  }
+  if (headsOk) {
+    const hashes: string[] = [];
+    for (const h of heads) {
+      try {
+        hashes.push((await evmBlock(fetchFn, h.url, block)).hash);
+      } catch (e) {
+        out.failures.push(`${TAG} ${net.name}: ${(e as Error).message}`);
+        headsOk = false;
+      }
+    }
+    if (hashes.length === 2 && hashes[0] !== hashes[1]) {
+      out.failures.push(`${TAG} ${net.name}: the providers name different blocks at height ${block} (${hashes[0]} on ${heads[0]!.label}, ${hashes[1]} on ${heads[1]!.label})`);
+      headsOk = false;
+    }
+  }
+  if (headsOk) out.at[key] = block;
   for (const p of programs) {
     const reads: { label: string; read: object | null }[] = [];
     for (const h of heads) {
@@ -382,7 +426,7 @@ async function checkEvmNetwork(out: ReviewedProgramsResult, key: 'sonic' | 'base
           reads.push({ label: h.label, read: v });
         } else {
           const v = await readSafe(r, p);
-          out.lines.push(`  ${TAG}  owner Safe ${p.address} on ${net.name} via ${h.label} at block ${block}: ${v.threshold} of ${v.owners.length} (${v.owners.join(' ')}), singleton ${v.singleton}, code ${v.codeHash}, modules ${show(v.modules)}, guard ${show(v.guard)}`);
+          out.lines.push(`  ${TAG}  owner Safe ${p.address} on ${net.name} via ${h.label} at block ${block}: ${v.threshold} of ${v.owners.length} (${v.owners.join(' ')}), singleton ${v.singleton}, code ${v.codeHash}, modules ${show(v.modules)}, guard ${show(v.guard)}, fallback handler ${show(v.fallbackHandler)}`);
           reads.push({ label: h.label, read: v });
         }
       } catch (e) {
@@ -394,20 +438,35 @@ async function checkEvmNetwork(out: ReviewedProgramsResult, key: 'sonic' | 'base
   }
 }
 
-async function checkStellar(out: ReviewedProgramsResult, net: StellarNetworkRecord, programs: readonly StellarContractRecord[], fetchFn: typeof fetch): Promise<void> {
+async function checkStellar(out: ReviewedProgramsResult, net: StellarNetworkRecord, programs: readonly StellarContractRecord[], fetchFn: typeof fetch, nowS: number): Promise<void> {
   const problem = providersProblem(net);
   if (problem) out.failures.push(problem);
-  const live: { url: string; label: string; ok: boolean }[] = [];
+  const live: { url: string; label: string; ok: boolean; ledger: number }[] = [];
   for (const p of net.providers) {
     const label = providerLabel(p.url);
     try {
       const n = (await rpc(fetchFn, p.url, 'getNetwork', {})) as { passphrase?: unknown };
       if (typeof n !== 'object' || n.passphrase !== net.networkPassphrase) throw new ProgramReadError(`${label} is on network ${JSON.stringify(typeof n === 'object' ? n.passphrase : n)}, the record says ${net.name}`);
-      live.push({ url: p.url, label, ok: true });
+      // getHealth, not getLatestLedger: the latter carries the whole ledger's metadata (about 1.7 MB on 2026-12-15).
+      const l = (await rpc(fetchFn, p.url, 'getHealth', {})) as { status?: unknown; latestLedger?: unknown; latestLedgerCloseTime?: unknown };
+      const seq = typeof l === 'object' && typeof l.latestLedger === 'number' && Number.isSafeInteger(l.latestLedger) && l.latestLedger > 0 ? l.latestLedger : null;
+      const close = typeof l === 'object' && typeof l.latestLedgerCloseTime === 'string' && /^[1-9]\d{0,15}$/u.test(l.latestLedgerCloseTime) ? Number(l.latestLedgerCloseTime) : null;
+      if (seq === null || close === null) throw new ProgramReadError(`${label} getHealth: an empty answer (no latest ledger or close time)`);
+      if (l.status !== 'healthy') throw new ProgramReadError(`${label} getHealth: status ${JSON.stringify(l.status)}, not healthy`);
+      const age = nowS - close;
+      if (age > MAX_HEAD_AGE_S) throw new ProgramReadError(`${label}'s latest ledger ${seq} is ${age} s old (more than ${MAX_HEAD_AGE_S} s): the provider may be stuck`);
+      live.push({ url: p.url, label, ok: true, ledger: seq });
     } catch (e) {
       out.failures.push(`${TAG} ${net.name}: ${(e as Error).message}`);
-      live.push({ url: p.url, label, ok: false });
+      live.push({ url: p.url, label, ok: false, ledger: 0 });
     }
+  }
+  // getLedgerEntries reads the latest state only: the two providers must be close, at the start and in each answer.
+  const gap = (ls: readonly number[]) => (ls.length < 2 ? 0 : Math.max(...ls) - Math.min(...ls));
+  let ledgersOk = live.every((l) => l.ok);
+  if (ledgersOk && gap(live.map((l) => l.ledger)) > net.maxHeightGap) {
+    out.failures.push(`${TAG} ${net.name}: the providers' latest ledgers are ${gap(live.map((l) => l.ledger))} apart (${live.map((l) => `${l.ledger} on ${l.label}`).join(', ')}; at most ${net.maxHeightGap}): one is behind`);
+    ledgersOk = false;
   }
   const latest: number[] = [];
   for (const c of programs) {
@@ -431,19 +490,26 @@ async function checkStellar(out: ReviewedProgramsResult, net: StellarNetworkReco
       }
     }
     judge(out, c.id, c, reads);
+    const answered = reads.filter((r) => r.read !== null).map((r) => (r.read as StellarContractRead).latest);
+    if (answered.length === 2 && gap(answered) > net.maxHeightGap) {
+      out.failures.push(`${TAG} ${c.id}: the providers answered from ledgers ${gap(answered)} apart (${answered.join(', ')}; at most ${net.maxHeightGap}): one is behind`);
+      ledgersOk = false;
+    }
   }
-  if (latest.length === programs.length * live.length && latest.length > 0) out.at.stellar = Math.min(...latest);
+  if (ledgersOk && latest.length === programs.length * live.length && latest.length > 0) out.at.stellar = Math.min(...latest);
 }
 
 /** Every program in the record, on both providers of its network. Never throws for what a provider answers. */
 export async function checkReviewedPrograms(opts: { fetch: typeof fetch; now?: () => Date; record?: ReviewedProgramRecord }): Promise<ReviewedProgramsResult> {
   const record = opts.record ?? REVIEWED_PROGRAM_RECORD;
   const out: ReviewedProgramsResult = { lines: [], failures: [], at: {} };
-  out.lines.push(`  ${TAG}  checked at ${(opts.now ?? (() => new Date()))().toISOString()} against the record of ${record.read.date}`);
+  const now = (opts.now ?? (() => new Date()))();
+  const nowS = Math.floor(now.getTime() / 1000);
+  out.lines.push(`  ${TAG}  checked at ${now.toISOString()} against the record of ${record.read.date}`);
   const evm = (k: 'sonic' | 'base') => record.programs.filter((p): p is EvmProxyRecord | SafeRecord => p.kind !== 'stellar-contract' && p.network === k);
-  for (const k of ['sonic', 'base'] as const) if (evm(k).length > 0) await checkEvmNetwork(out, k, record.networks[k], evm(k), opts.fetch);
+  for (const k of ['sonic', 'base'] as const) if (evm(k).length > 0) await checkEvmNetwork(out, k, record.networks[k], evm(k), opts.fetch, nowS);
   const stellar = record.programs.filter((p): p is StellarContractRecord => p.kind === 'stellar-contract');
-  if (stellar.length > 0) await checkStellar(out, record.networks.stellar, stellar, opts.fetch);
+  if (stellar.length > 0) await checkStellar(out, record.networks.stellar, stellar, opts.fetch, nowS);
   if (record.programs.length === 0) out.failures.push(`${TAG}: the record lists no program`);
   return out;
 }
@@ -451,9 +517,10 @@ export async function checkReviewedPrograms(opts: { fetch: typeof fetch; now?: (
 export const CHECK_REVIEWED_PROGRAMS_USAGE = `Usage: check-reviewed-programs.ts <env>
   Read-only. For every Sodax program in scripts/lib/reviewed-programs-record.ts (mainnet: the same record for every
   env), on both recorded public providers of its network: EVM (Sonic, Base) the proxy's EIP-1967 implementation and
-  its code hash, the owner and the owning Safe's signers, threshold, modules and guard; Stellar the contract's Wasm
-  hash and its Admin's signers. Any difference from the record, the providers disagreeing, or a provider down or
-  answering empty is a failure (exit 1). Nothing signs, nothing is sent.`;
+  its code hash, the owner and the owning Safe's signers, threshold, modules, guard and fallback handler; Stellar the
+  contract's Wasm hash and its Admin's signers. Any difference from the record, the providers disagreeing, a provider
+  down, behind, stuck on an old block or ledger, or answering empty is a failure (exit 1). Nothing signs, nothing is
+  sent.`;
 
 /** check-reviewed-programs.ts's body: 0 when every check passes, 1 otherwise. */
 export async function checkReviewedProgramsMain(argv: readonly string[], deps: { fetch?: typeof fetch; log?: (line: string) => void; loadManifest?: (name: string) => Manifest; now?: () => Date; record?: ReviewedProgramRecord } = {}): Promise<number> {

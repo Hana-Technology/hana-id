@@ -28,6 +28,8 @@ export interface EvmNetworkRecord {
   readonly kind: 'evm';
   readonly name: string;
   readonly chainId: number;
+  /** The most the two providers' latest blocks may differ by (about two minutes of blocks): more, and one is behind. */
+  readonly maxHeightGap: number;
   /** Exactly two, each run by a different operator; both must answer, and agree, for the check to pass. */
   readonly providers: readonly [ProgramProvider, ProgramProvider];
 }
@@ -36,6 +38,8 @@ export interface StellarNetworkRecord {
   readonly kind: 'stellar';
   readonly name: string;
   readonly networkPassphrase: string;
+  /** The most the two providers' latest ledgers may differ by (about two minutes of ledgers). */
+  readonly maxHeightGap: number;
   /** Soroban RPC endpoints: exactly two, different operators. */
   readonly providers: readonly [ProgramProvider, ProgramProvider];
 }
@@ -78,6 +82,8 @@ export interface SafeRecord {
   readonly modules: readonly string[];
   /** The transaction guard slot. */
   readonly guard: string;
+  /** The fallback handler slot (called by the Safe, never acting as it; watched as one more change). */
+  readonly fallbackHandler: string;
 }
 
 /** A Stellar account's signing rules (a stored `Admin` that is an account). Signers sorted. */
@@ -119,6 +125,8 @@ export const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
 const SODAX_SAFE = '0x36bb43bed1338ab7d9f07e06bf5e330d4fdbfd6f';
 /** Safe v1.4.1's L2 singleton, the same on both chains. */
 const SAFE_L2_141 = '0x29fcb43b46531bca003ddc8fcb67ffe91900c762';
+/** The Safe's fallback handler on both chains (read 2026-12-15, both providers). */
+const SAFE_FALLBACK_HANDLER = '0xfd0732dc9e303f09fcef3a7388ad10a83459ec99';
 /** The Safe proxy's runtime code hash (the same proxy bytecode on both chains). */
 const SAFE_PROXY_CODE_HASH = '0xd7d408ebcd99b2b70be43e20253d6d92a8ea8fab29bd3be7f55b10032331fb4c';
 /** The four Sodax proxies' own runtime code hash (one proxy bytecode on both chains). */
@@ -142,6 +150,7 @@ const safe = (network: 'sonic' | 'base'): SafeRecord => ({
   owners: SAFE_OWNERS,
   modules: [],
   guard: ZERO_ADDRESS,
+  fallbackHandler: SAFE_FALLBACK_HANDLER,
 });
 
 export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord = {
@@ -150,6 +159,8 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord = {
       kind: 'evm',
       name: 'Sonic',
       chainId: 146,
+      // Sonic: about 1.7 s a block on 2026-12-15.
+      maxHeightGap: 60,
       providers: [
         { url: 'https://rpc.soniclabs.com', operator: 'Sonic Labs' },
         { url: 'https://sonic-rpc.publicnode.com', operator: 'Allnodes (PublicNode)' },
@@ -159,6 +170,8 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord = {
       kind: 'evm',
       name: 'Base',
       chainId: 8453,
+      // Base: 2 s a block.
+      maxHeightGap: 60,
       providers: [
         { url: 'https://mainnet.base.org', operator: 'Coinbase (Base)' },
         { url: 'https://base-rpc.publicnode.com', operator: 'Allnodes (PublicNode)' },
@@ -168,6 +181,8 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord = {
       kind: 'stellar',
       name: 'Stellar',
       networkPassphrase: 'Public Global Stellar Network ; September 2015',
+      // Stellar: about 5 s a ledger.
+      maxHeightGap: 24,
       providers: [
         { url: 'https://soroban-rpc.mainnet.stellar.gateway.fm', operator: 'Gateway.fm' },
         { url: 'https://rpc.lightsail.network', operator: 'Lightsail Network' },

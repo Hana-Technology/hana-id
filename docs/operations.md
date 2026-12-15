@@ -7962,12 +7962,17 @@ on mainnet only), on **two public providers per network** that must both answer 
 
 | Network | Providers | What |
 |---|---|---|
-| Sonic (Sodax's hub) | `rpc.soniclabs.com`, `sonic-rpc.publicnode.com` | Intents `0x6382…96ef`, Hub Asset Manager `0x60c5…37C0`, Hub Wallet Factory `0xA0ed…B544`: the EIP-1967 implementation slot, the code hash of the proxy and of the implementation, the EIP-1967 admin and beacon slots (empty for these UUPS proxies), the owner (OpenZeppelin v5 Ownable slot); the owning Safe's code, singleton, threshold, owners, modules and guard |
+| Sonic (Sodax's hub) | `rpc.soniclabs.com`, `sonic-rpc.publicnode.com` | Intents `0x6382…96ef`, Hub Asset Manager `0x60c5…37C0`, Hub Wallet Factory `0xA0ed…B544`: the EIP-1967 implementation slot, the code hash of the proxy and of the implementation, the EIP-1967 admin and beacon slots (empty for these UUPS proxies), the owner (OpenZeppelin v5 Ownable slot); the owning Safe's code, singleton, threshold, owners, modules, guard and fallback handler |
 | Base | `mainnet.base.org`, `base-rpc.publicnode.com` | Asset Manager `0x348B…7Bc3`, the same reads; the same Safe on Base |
 | Stellar | `soroban-rpc.mainnet.stellar.gateway.fm`, `rpc.lightsail.network` | Asset Manager `CCGF…HCJ3`: the contract instance's Wasm hash, its stored `Admin`, and that account's signers and thresholds |
 
-Only `eth_chainId`, `eth_blockNumber`, `eth_getStorageAt`, `eth_getCode`, `getNetwork` and `getLedgerEntries`: nothing
-signs and nothing is sent. The EVM reads are made at one block, the lower of the two providers' latest.
+Only `eth_chainId`, `eth_getBlockByNumber`, `eth_getStorageAt`, `eth_getCode`, `getNetwork`, `getHealth` and
+`getLedgerEntries`: nothing signs and nothing is sent. Before reading, each provider's latest block (EVM) or ledger
+(Stellar) must be at most 5 minutes old, and the two providers' latest heights at most `maxHeightGap` apart (60
+blocks on Sonic and Base, 24 ledgers on Stellar: about two minutes), so a provider stuck on an old state can't pass.
+The EVM reads are then made at one block, the lower of the two latest, which both providers must name by the same
+hash. Stellar's reads are of the latest state (Soroban RPC can't read an older one); the ledgers both answers come
+from must be within the same gap.
 
 ```sh
 corepack pnpm --filter @hana-id/scripts run check-reviewed-programs sandbox-dev
@@ -7979,7 +7984,8 @@ adds them), and at least once a week while any is switched on. Until then, befor
 output with the deploy's notes.
 
 **It fails (exit 1)** when any value differs from the record, when the two providers disagree, when a provider is
-down, refuses, is on another chain, or answers empty. An empty answer is never read as a value: no code (`0x`) is never
+down, refuses, is on another chain, is stuck (its latest block or ledger more than 5 minutes old) or behind the other
+(more than the gap), when they name different blocks at the height read, or when one answers empty. An empty answer is never read as a value: no code (`0x`) is never
 hashed, a storage word must be 32 bytes, a missing ledger entry fails. Each `FAIL` line names the program, the value,
 the provider and what the record says.
 
@@ -7993,7 +7999,7 @@ the provider and what the record says.
    re-review the new code (`docs/program-review.md`, piece C) before anything is switched back on.
 2. `the two providers disagree`: one provider is wrong, behind, or lying. Don't trust either: treat it as 1 until a
    third, independent provider and a block explorer agree with one of them, and say which in the deploy's notes.
-3. A provider down, refusing, on another chain, or answering empty: the check has not run. Run it again later; if a
+3. A provider down, refusing, on another chain, stuck, behind, or answering empty: the check has not run. Run it again later; if a
    provider stays broken, replace it in the record with another operator's public endpoint (a reviewed change, in its
    own PR). Never deploy reviewed Sodax calls on a check that didn't pass.
 
@@ -8009,13 +8015,14 @@ program review, in the same PR as their note, with the new block, ledger and dat
 | Hub Asset Manager (Sonic) | `0xe2cac39dc98b690e96aa0926ed48dbc8933b427b`, code `0x63232785…92ebd8ca` | the same Safe |
 | Hub Wallet Factory (Sonic) | `0x0b45be992010f95d428c03cc67751827ed65cf9a`, code `0xaaebc7a3…a5537492` | the same Safe |
 | Asset Manager (Base) | `0x79f9b344bb64af1e89b0c3d20ded4f299f4ff262`, code `0x08ff6916…2d289986` | the same Safe on Base |
-| The Safe (Sonic and Base) | Safe v1.4.1 L2 singleton `0x29fcb43b…1900c762`; no module, no guard | **3 of 4**, the same four signers on both chains |
+| The Safe (Sonic and Base) | Safe v1.4.1 L2 singleton `0x29fcb43b…1900c762`; no module, no guard; fallback handler `0xfd0732dc…3459ec99` | **3 of 4**, the same four signers on both chains |
 | Asset Manager (Stellar) | Wasm `4e75c12b…bdc025d9` | `GDNTVBAY…Z7LJ6AHGBJ`: master key weight 0, three signers of weight 1, thresholds 2: **2 of 3** |
 
 The four EVM proxies share one proxy code hash (`0x139b461b…03f1d5b2`); the full values are in the record file.
 
-**Not watched:** the owner's other powers (choosing solvers, adding spoke chains), the Stellar contract's other
-settings, and anything not in the record. The watchdog probe of the same values comes later, when the watchdog's alert
+**Not watched:** the owner's other powers (choosing solvers, adding spoke chains), the Stellar asset manager's other
+stored settings (`Connection`, the cross-chain messaging contract; `Executor`; `RateLimit`; `HubAssetManager`;
+`HubChainId`), and anything not in the record. The watchdog probe of the same values comes later, when the watchdog's alert
 channel exists; until then nothing alerts by itself.
 
 ## Smoke test (`apps/smoke`)

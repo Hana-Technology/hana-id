@@ -13,7 +13,9 @@ import {
   EIP1967_ADMIN_SLOT,
   EIP1967_BEACON_SLOT,
   EIP1967_IMPLEMENTATION_SLOT,
+  MAX_HEAD_AGE_S,
   OZ_OWNABLE_SLOT,
+  SAFE_FALLBACK_HANDLER_SLOT,
   SAFE_GUARD_SLOT,
   checkReviewedPrograms,
   checkReviewedProgramsMain,
@@ -31,6 +33,7 @@ import {
 
 const env = loadEnv('sandbox-dev');
 const NOW = () => new Date('2026-12-15T12:00:00.000Z');
+const NOW_S = Math.floor(NOW().getTime() / 1000);
 const SENTINEL = '0x0000000000000000000000000000000000000001';
 const ZERO_WORD = `0x${'0'.repeat(64)}`;
 
@@ -63,12 +66,16 @@ const slotKey = (slot: string) => BigInt(slot).toString(16);
 interface EvmState {
   chainId: number;
   block: number;
+  /** The latest block's time (seconds). */
+  timestamp: number;
+  /** A tag mixed into every block hash: providers with different tags are on different forks. */
+  fork: string;
   storage: Map<string, Map<string, string>>;
   code: Map<string, string>;
 }
 
 function evmState(network: 'sonic' | 'base'): EvmState {
-  const s: EvmState = { chainId: RECORD.networks[network].chainId, block: network === 'sonic' ? 84_106_936 : 70_631_196, storage: new Map(), code: new Map() };
+  const s: EvmState = { chainId: RECORD.networks[network].chainId, block: network === 'sonic' ? 84_106_936 : 70_631_196, timestamp: NOW_S - 10, fork: '', storage: new Map(), code: new Map() };
   const put = (a: string, slot: string, v: string) => {
     if (!s.storage.has(a)) s.storage.set(a, new Map());
     s.storage.get(a)!.set(slotKey(slot), v);
@@ -93,12 +100,17 @@ function evmState(network: 'sonic' | 'base'): EvmState {
     }
     put(f.address, mappingSlot(prev, 2), word(SENTINEL));
     put(f.address, mappingSlot(SENTINEL, 1), word(SENTINEL));
+    put(f.address, SAFE_FALLBACK_HANDLER_SLOT, word(f.fallbackHandler));
   }
   return s;
 }
 
 interface StellarState {
   passphrase: string;
+  /** The latest ledger and its close time (seconds). */
+  ledger: number;
+  closeTime: number;
+  healthy: boolean;
   wasm: string;
   admin: string;
   thresholds: [number, number, number, number];
@@ -109,6 +121,9 @@ interface StellarState {
 
 const stellarState = (): StellarState => ({
   passphrase: STELLAR_MAINNET_PASSPHRASE,
+  ledger: 66_005_064,
+  closeTime: NOW_S - 5,
+  healthy: true,
   wasm: stellar.wasmHash,
   admin: stellar.admin,
   thresholds: [stellar.adminAccount!.masterWeight, stellar.adminAccount!.low, stellar.adminAccount!.medium, stellar.adminAccount!.high],
@@ -190,22 +205,28 @@ function world(tweak: (hosts: Record<string, HostStub>) => void = () => undefine
       const s = stub.evm;
       const p = params as string[];
       if (method === 'eth_chainId') return ok(`0x${s.chainId.toString(16)}`);
-      if (method === 'eth_blockNumber') return ok(`0x${s.block.toString(16)}`);
+      if (method === 'eth_getBlockByNumber') {
+        const at = p[0] === 'latest' ? s.block : Number(BigInt(p[0]!));
+        if (at > s.block) return ok(null);
+        const hash = `0x${Buffer.from(`${s.chainId}:${at}:${s.fork}`).toString('hex').padEnd(64, '0').slice(0, 64)}`;
+        return ok({ number: `0x${at.toString(16)}`, timestamp: `0x${(s.timestamp - (s.block - at)).toString(16)}`, hash, transactions: [] });
+      }
       if (method === 'eth_getStorageAt') return ok(s.storage.get(p[0]!.toLowerCase())?.get(slotKey(p[1]!)) ?? ZERO_WORD);
       if (method === 'eth_getCode') return ok(s.code.get(p[0]!.toLowerCase()) ?? '0x');
       return Response.json({ jsonrpc: '2.0', id: 1, error: { code: -32601, message: 'method not found' } });
     }
     const s = stub.stellar!;
     if (method === 'getNetwork') return ok({ passphrase: s.passphrase, protocolVersion: 23 });
+    if (method === 'getHealth') return ok({ status: s.healthy ? 'healthy' : 'unhealthy', latestLedger: s.ledger, latestLedgerCloseTime: String(s.closeTime), oldestLedger: s.ledger - 120_960, ledgerRetentionWindow: 120_960 });
     if (method === 'getLedgerEntries') {
       const key = (params as { keys: string[] }).keys[0]!;
       const k = xdr.LedgerKey.fromXDR(key, 'base64');
       if (k.switch().name === 'contractData') {
-        if (s.noInstance) return ok({ entries: [], latestLedger: 66_005_064 });
-        return ok({ entries: [{ key, xdr: instanceXdr(s), lastModifiedLedgerSeq: 64_329_098, liveUntilLedgerSeq: 67_605_379 }], latestLedger: 66_005_064 });
+        if (s.noInstance) return ok({ entries: [], latestLedger: s.ledger });
+        return ok({ entries: [{ key, xdr: instanceXdr(s), lastModifiedLedgerSeq: 64_329_098, liveUntilLedgerSeq: 67_605_379 }], latestLedger: s.ledger });
       }
       const account = StrKey.encodeEd25519PublicKey(k.account().accountId().ed25519());
-      return ok({ entries: [{ key, xdr: accountXdr(s, account), lastModifiedLedgerSeq: 66_002_180 }], latestLedger: 66_005_064 });
+      return ok({ entries: [{ key, xdr: accountXdr(s, account), lastModifiedLedgerSeq: 66_002_180 }], latestLedger: s.ledger });
     }
     return Response.json({ jsonrpc: '2.0', id: 1, error: { code: -32601, message: 'method not found' } });
   }) as typeof fetch;
@@ -225,7 +246,7 @@ describe('checkReviewedPrograms: the record on both providers', () => {
     for (const h of [XLM_A, XLM_B]) expect(r.lines.some((l) => l.includes(stellar.contract) && l.includes(`via ${h} `))).toBe(true);
     expect(r.lines.join('\n')).toContain('3 of 4');
     // Only reads: nothing signs, nothing is sent.
-    expect(new Set(w.seen.map((s) => s.method))).toEqual(new Set(['eth_chainId', 'eth_blockNumber', 'eth_getStorageAt', 'eth_getCode', 'getNetwork', 'getLedgerEntries']));
+    expect(new Set(w.seen.map((s) => s.method))).toEqual(new Set(['eth_chainId', 'eth_getBlockByNumber', 'eth_getStorageAt', 'eth_getCode', 'getNetwork', 'getHealth', 'getLedgerEntries']));
     // Every EVM read names the block, the lower of the two providers' latest, never "latest".
     for (const s of w.seen.filter((x) => x.method === 'eth_getStorageAt' || x.method === 'eth_getCode')) {
       const at = (s.params as string[]).at(-1);
@@ -303,8 +324,10 @@ describe('a difference from the record fails, on every provider that shows it', 
           s.set(slotKey(mappingSlot(MODULE, 1)), word(SENTINEL));
           s.set(slotKey(SAFE_GUARD_SLOT), word(MODULE));
           s.set(slotKey('0x0'), word(MODULE));
+          s.set(slotKey(SAFE_FALLBACK_HANDLER_SLOT), word(MODULE));
         }
       },
+      new RegExp(`sodax-owner-safe-base: fallbackHandler is ${MODULE}`, 'u'),
       /sodax-owner-safe-base: threshold is 1 on mainnet\.base\.org, the record says 3/u,
       new RegExp(`sodax-owner-safe-base: modules is ${MODULE} on ${BASE_A}, the record says none`, 'u'),
       new RegExp(`sodax-owner-safe-base: guard is ${MODULE}`, 'u'),
@@ -364,8 +387,53 @@ describe('the two providers must agree', () => {
     expect(http.failures.some((f) => f.includes('sodax-asset-manager-stellar: only 1 of the 2 providers answered'))).toBe(true);
     const chain = await check(world((h) => (h[BASE_A]!.evm!.chainId = 84532)));
     expect(chain.failures).toContain(`reviewed-programs Base: ${BASE_A} is on chain 84532, the record says Base (8453)`);
+    const sick = await check(world((h) => (h[XLM_A]!.stellar!.healthy = false)));
+    expect(sick.failures.some((f) => f.includes(`${XLM_A} getHealth: status "unhealthy", not healthy`))).toBe(true);
     const net = await check(world((h) => (h[XLM_B]!.stellar!.passphrase = 'Test SDF Network ; September 2015')));
     expect(net.failures.some((f) => f.includes(`${XLM_B} is on network "Test SDF Network ; September 2015"`))).toBe(true);
+  });
+});
+
+describe('a provider stuck on old state, or behind the other, fails', () => {
+  it('EVM: a latest block older than MAX_HEAD_AGE_S (an "OK" on stale state otherwise)', async () => {
+    const r = await check(world((h) => (h[SONIC_B]!.evm!.timestamp = NOW_S - MAX_HEAD_AGE_S - 1)));
+    expect(r.failures).toContain(`reviewed-programs Sonic: ${SONIC_B}'s latest block 84106939 is ${MAX_HEAD_AGE_S + 1} s old (more than ${MAX_HEAD_AGE_S} s): the provider may be stuck`);
+    expect(r.failures.some((f) => f.includes('sodax-intents: only 1 of the 2 providers answered'))).toBe(true);
+    expect(r.at.sonic).toBeUndefined();
+    // Both stuck the same way: they agree with each other and the record, and still fail.
+    const both = await check(world((h) => {
+      for (const x of [BASE_A, BASE_B]) h[x]!.evm!.timestamp = NOW_S - 3600;
+    }));
+    expect(both.failures.filter((f) => /Base: .* s old/u.test(f))).toHaveLength(2);
+    expect(both.failures.some((f) => f.includes('sodax-asset-manager-base: no provider of Base answered'))).toBe(true);
+  });
+
+  it('EVM: latest heights further apart than maxHeightGap', async () => {
+    const gap = RECORD.networks.base.maxHeightGap;
+    const r = await check(world((h) => (h[BASE_B]!.evm!.block = h[BASE_A]!.evm!.block + gap + 1)));
+    expect(r.failures).toContain(`reviewed-programs Base: the providers' latest blocks are ${gap + 1} apart (70631196 on ${BASE_A}, ${70_631_196 + gap + 1} on ${BASE_B}; at most ${gap}): one is behind`);
+    expect(r.at.base).toBeUndefined();
+    // Within the margin it passes, read at the lower block.
+    const ok = await check(world((h) => (h[BASE_B]!.evm!.block = h[BASE_A]!.evm!.block + gap)));
+    expect(ok.failures).toEqual([]);
+    expect(ok.at.base).toBe(70_631_196);
+  });
+
+  it('EVM: the two providers name different blocks at the height read (another fork, or one lying)', async () => {
+    const r = await check(world((h) => (h[SONIC_A]!.evm!.fork = 'other')));
+    expect(r.failures.some((f) => f.startsWith('reviewed-programs Sonic: the providers name different blocks at height 84106936'))).toBe(true);
+    expect(r.at.sonic).toBeUndefined();
+  });
+
+  it('Stellar: a latest ledger older than MAX_HEAD_AGE_S, and ledgers further apart than maxHeightGap', async () => {
+    const stale = await check(world((h) => (h[XLM_B]!.stellar!.closeTime = NOW_S - MAX_HEAD_AGE_S - 30)));
+    expect(stale.failures).toContain(`reviewed-programs Stellar: ${XLM_B}'s latest ledger 66005064 is ${MAX_HEAD_AGE_S + 30} s old (more than ${MAX_HEAD_AGE_S} s): the provider may be stuck`);
+    expect(stale.failures.some((f) => f.includes('sodax-asset-manager-stellar: only 1 of the 2 providers answered'))).toBe(true);
+    const gap = RECORD.networks.stellar.maxHeightGap;
+    const behind = await check(world((h) => (h[XLM_A]!.stellar!.ledger -= gap + 1)));
+    expect(behind.failures.some((f) => f.startsWith(`reviewed-programs Stellar: the providers' latest ledgers are ${gap + 1} apart`))).toBe(true);
+    expect(behind.failures.some((f) => f.startsWith(`reviewed-programs sodax-asset-manager-stellar: the providers answered from ledgers ${gap + 1} apart`))).toBe(true);
+    expect(behind.at.stellar).toBeUndefined();
   });
 });
 
@@ -400,6 +468,10 @@ describe('an empty answer is a loud failure, never a value', () => {
     const word0x = await check(world(both([SONIC_A, SONIC_B], (m) => (m === 'eth_getStorageAt' ? empty('0x') : undefined))));
     expect(word0x.failures.some((f) => /eth_getStorageAt 0x[0-9a-f]{40} 0x[0-9a-f]+: an empty answer/u.test(f))).toBe(true);
     expect(word0x.failures.filter((f) => /only 0 of the 2 providers answered/u.test(f)).length).toBe(4);
+    const noBlock = await check(world(both([BASE_B], (m) => (m === 'eth_getBlockByNumber' ? empty(null) : undefined))));
+    expect(noBlock.failures).toContain(`reviewed-programs Base: ${BASE_B} eth_getBlockByNumber: an empty answer`);
+    const noHealth = await check(world(both([XLM_A], (m) => (m === 'getHealth' ? empty({}) : undefined))));
+    expect(noHealth.failures.some((f) => f.includes(`${XLM_A} getHealth: an empty answer`))).toBe(true);
     const short = await check(world(both([SONIC_A], (m) => (m === 'eth_getStorageAt' ? empty('0x01') : undefined))));
     expect(short.failures.some((f) => f.includes('not a 32-byte word'))).toBe(true);
   });
@@ -438,6 +510,7 @@ describe('the record', () => {
       }
     }
     expect(R.networks.stellar.networkPassphrase).toBe(STELLAR_MAINNET_PASSPHRASE);
+    for (const n of Object.values(R.networks)) expect(n.maxHeightGap).toBeGreaterThan(0);
   });
 
   it('every program is on the verified list for that exact chain, and is what the mainnet demo reads', () => {
@@ -469,7 +542,7 @@ describe('the record', () => {
         expect(p.implementation).not.toBe(ZERO_ADDRESS);
         expect(R.programs.some((s) => s.kind === 'evm-safe' && s.network === p.network && s.address === p.owner), `${p.id}'s owner Safe`).toBe(true);
       } else if (p.kind === 'evm-safe') {
-        for (const a of [p.address, p.singleton, p.guard, ...p.owners, ...p.modules]) expect(a).toMatch(addr);
+        for (const a of [p.address, p.singleton, p.guard, p.fallbackHandler, ...p.owners, ...p.modules]) expect(a).toMatch(addr);
         expect(p.codeHash).toMatch(hash);
         expect([...p.owners].sort()).toEqual(p.owners);
         expect(p.threshold).toBeGreaterThan(0);

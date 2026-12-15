@@ -7241,10 +7241,12 @@ agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.
   can replace the contract's Wasm is assumed, not confirmed (no public source).
 - What it gives: after an upgrade the same request bytes can do something else (send the deposit elsewhere, let
   anyone fill an intent), and the window would read them exactly as before. The owner can also choose which solvers
-  fill and add spoke chains; those are not watched.
+  fill and add spoke chains; those are not watched, nor the Stellar contract's `Connection`, `Executor` and `RateLimit`
+  settings.
 - What exists: `check-reviewed-programs <env>` (also `deploy-check <env> --only reviewed-programs`) compares the
-  implementation, code hashes, owner and the Safe's signers (EVM) and the Wasm hash and admin's signers (Stellar) with
-  the record, read-only; any difference, a disagreement or an empty answer fails, and the runbook says to switch the
+  implementation, code hashes, owner and the Safe's signers, modules, guard and fallback handler (EVM) and the Wasm
+  hash and admin's signers (Stellar) with the record, read-only, after checking that both providers are fresh and
+  close to each other; any difference, a disagreement, a stale or lagging provider or an empty answer fails, and the runbook says to switch the
   reviewed calls off (simpler approvals piece 6's `approvalWindow.reviewedPrograms`, once built) until a re-review. It
   detects only when someone runs it; nothing alerts by itself until a watchdog probe exists. Not known (asked of
   Sodax, S4): who the signers are, and whether upgrades are announced.

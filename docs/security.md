@@ -5064,9 +5064,9 @@ pays the user; only with their switch on and an entry signed does anything on sc
   the older bundle while the vault is newer can hit this, during a deploy. No SDK version gate is needed (D393's is
   for the partner's port; this message never reaches the partner's SDK).
 - **Not covered yet** (piece C's to settle): a swap paying someone else carries no field, so the window can't say
-  whose account it is (it reads as today: red, "Journear can't check what this does"); the reading uses the mainnet
-  demo's reviewed Sodax assets (Base and Stellar; ETH, USDC, EURC and XLM) until piece C's reviewed calls and hub-asset
-  table; a swap's deadline is checked on the vault's clock, and the window will check on its own.
+  whose account it is (it reads as today: red, "Journear can't check what this does"; kept so, D1081); the reading
+  uses the mainnet demo's reviewed Sodax assets (Base and Stellar; ETH, USDC, EURC and XLM) until piece C's reviewed
+  calls and hub-asset table; a swap's deadline is checked on the vault's clock, and the window will check on its own.
 
 Tests: `packages/core/test/sodax-own-addresses.test.ts` (when it is sent, every shape the validator refuses, an older
 window's exact keys frozen, not in the digest), `packages/web/test/vault/sodax-own-addresses.test.ts` (a demo and a
@@ -5100,8 +5100,8 @@ call, so it rests on gates that all fail closed:
   another account on Base or Stellar shows today's red ("Journear can't check what this does"), not W8: the vault
   sends `ownAddresses` only when the receiver is the user's own (`sodax-own-addresses.ts`), and the window can't
   tell another account from the user's without them. W8 there would need the vault to send a "someone else's
-  receiver" fact it computed itself, a product choice not made (D1080). With piece 3 on, W7, W8 and today's red all
-  make "Reject" the main button.
+  receiver" fact it computed itself; the Tech Lead chose to keep today's red there (D1080, D1081). With piece 3 on,
+  W7, W8 and today's red all make "Reject" the main button.
 - **The deadline hour that counts is the vault's**: the window reads with the device's clock, but the vault checks a
   swap's deadline (at most an hour away) on its server-corrected clock before it sends `ownAddresses`, and without
   them there is no card. A wrong device clock can only take a card away (test).

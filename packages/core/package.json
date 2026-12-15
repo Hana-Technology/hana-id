@@ -35,6 +35,7 @@
     "./passkey": "./src/passkey/index.ts",
     "./removal-text": "./src/removal-text.ts",
     "./evm-preview": "./src/evm-preview/index.ts",
+    "./evm-preview/permit2-pins": "./src/evm-preview/permit2-pins.ts",
     "./wallet-fingerprint": "./src/wallet-fingerprint/index.ts"
   },
   "files": [

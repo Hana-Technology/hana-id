@@ -6641,15 +6641,25 @@ limits; a fork test of the gas constants on Base; success answered at head befor
 relayer or the fees caused is billed like any other (the billing record doesn't say whose doing it was); a reconciler
 outage longer than the relayer's memory past a deadline leaves rows `lost` (errs high).
 
-## The EVM transaction preview (D976; engine and window built, switched off in every env)
+## The EVM transaction preview (D976; engine and window built; on in sandbox-dev's manifest since D1076, off in every other env)
 
-**In force today: nothing reaches a user.** The engine (`packages/core/src/evm-preview/`, `architecture.md` "EVM
+**In force today: nothing reaches a user yet.** The engine (`packages/core/src/evm-preview/`, `architecture.md` "EVM
 transaction preview: core engine") and the approval window's part (phase 2, "EVM transaction preview: the approval
-window") are built, behind the manifest's `evm.preview` switch, which no manifest has. With it off (tests for each):
-the window shows no slot and calls nothing for it, `gen-envs` writes no `evmPreview`, the auth Worker gets no
+window") are built, behind the manifest's `evm.preview` switch. Only sandbox-dev's manifest has it (D1076, decision
+D3 of 2026-12-15: on for sandbox-dev after phase 4), and it reaches sandbox-dev's users only from its next page
+deploy (PRs 415 and 419 are merged, and the Tech Lead's provider probe passed on both chains on 2026-12-15:
+`operations.md` "EVM transaction preview"). Every other env is off, and only a testnet `local*`/`sandbox*` env can turn it on: the schema refuses the
+block anywhere else, and so do both generators that write it and deploy:env's pre-flight (`evmPreviewDevEnvProblem`).
+**A chain without a checked Permit2 pin can't be switched on**: the pages' build (`gen-envs`), the auth Worker's
+config (`gen api`) and `deploy:env`/`deploy:all` refuse a block naming a chain with no keccak-256 in
+`PERMIT2_CODE_HASHES` (`packages/core/src/evm-preview/permit2-pins.ts`, `evmPreviewPinProblems`; tests in
+`packages/env`, `packages/web`, `apps/api` and `scripts`), since the preview trusts the logs and reads of Permit2's
+address as Permit2's and the pin is what the probe checks the providers' code there against. With it off (tests for
+each): the window shows no slot and calls nothing for it, `gen-envs` writes no `evmPreview`, the auth Worker gets no
 `EVM_PREVIEW_ORIGINS`, and `/approve`'s CSP is as before (a production `/approve` still fetches nothing). The engine
 is not in `@hana-id/core`'s published build, and a test fails if anything but its tests, the probe script, the
-window's preview code, the build's env check and their tests imports it. The only other way to send anything is a
+window's preview code, the build's env check and their tests imports it, or if the API's config generator and
+deploy:env's pre-flight take anything from it but the pinned Permit2 table. The only other way to send anything is a
 person running `scripts/evm-preview-probe.ts` against endpoints they name (`operations.md`), which sends zero-value
 calls from the burn address `0x…dEaD` to itself (one with no fee, one paying the base fee) and nothing else.
 
@@ -6728,8 +6738,8 @@ What the engine guarantees (each a test in `packages/core/test/evm-preview/` or 
   Journear's reviewed list (none today).
 - **Test networks only**: the engine refuses any chain but Sepolia and Base Sepolia before any call.
 
-**In force only once an env's manifest switches it on (built, none does): who sees what** (decisions 1 and 2 of
-D976). For an EVM transaction the window can't fully read (no exact card, or one that says "and maybe more"), on
+**In force once an env's manifest switches it on and its pages are deployed (sandbox-dev's manifest does, D1076; live
+from its next page deploy): who sees what** (decisions 1 and 2 of D976). For an EVM transaction the window can't fully read (no exact card, or one that says "and maybe more"), on
 Sepolia or Base Sepolia in the manifest's list, the window sends the user's address and the unsigned transaction to
 the two public providers the manifest names for that chain (from two companies: different registrable domains, a
 manifest rule). With them go the user's internet address and the auth page's origin (the browser's `Origin` header);
@@ -6845,7 +6855,8 @@ it; a permission given with no standard log isn't read; Permit2's expiry isn't s
 is checked by the probe against a pinned hash per chain (Sepolia and Base Sepolia pinned 2026-12-15, each read from
 three public providers and matched with the explorer's verified Permit2; re-derived by the Tech Lead the same day on their own
 machine, operations.md "Permit2 code hash pins"; a chain without Permit2 has no Permit2 rows, since only its logs
-nominate it). The pin is checked by the probe only: the engine itself doesn't read Permit2's code at run time. "Would fail, short of
+nominate it; on a pinned chain the probe fails endpoints that return no code there, review of PR 423). The pin is
+checked by the probe only: the engine itself doesn't read Permit2's code at run time. "Would fail, short of
 funds" is worded as a caution, not as harmless: an app holding the signed transaction can send it later, once the
 account has the funds (review L1 of PR 270). A provider that invents a permission log only adds a read, which the other provider must match.
 Phase 4's known gaps (D1076, each a fixture on the anvil lane): a collection whose own `ownerOf` or `balanceOf` lies

@@ -3269,12 +3269,14 @@ window / vault page ── POST /v1/link/retire {jwt, epoch, salt} ──▶ API
 The EVM transaction preview: when the approval window can't say exactly what an EVM transaction does, it tries the
 transaction out on a copy of the network first and shows what that run moved, as an estimate beside the exact card.
 Phase 1 is the engine (this section), phase 3 its permissions (read from the contracts' own state, shown as "You
-allow"), phase 4 its collectibles (each item read from its collection's own state, D1076); phase 2 is the window's part, behind a manifest switch that is **off in every
-env** ("EVM transaction preview: the approval window" below). The engine is `@hana-id/core/evm-preview` inside the
+allow"), phase 4 its collectibles (each item read from its collection's own state, D1076); phase 2 is the window's part, behind a manifest switch that is **on in sandbox-dev's manifest only**
+(D1076, from its next page deploy; off in every other env: "EVM transaction preview: the approval window" below). The engine is `@hana-id/core/evm-preview` inside the
 repository (`packages/core/src/evm-preview/`, pure, `fetch` injected), not in the root entry and left out of the
 published build (`tsconfig.build.json` excludes it, as `src/passkey`); a test checks that only its tests, the probe
 script, the approval window's preview code (`packages/web/src/auth/preview/`, `approve-page.ts`), the build's env
-check (`gen-envs.ts`) and their tests import it.
+check (`gen-envs.ts`) and their tests import it; the auth Worker's config generator (`apps/api/scripts/gen-wrangler.ts`)
+and deploy:env's pre-flight (`scripts/lib/deploy-env.ts`) take its pinned Permit2 table (`PERMIT2_CODE_HASHES`,
+`permit2-pins.ts`) and nothing else.
 
 | File | What |
 |---|---|
@@ -3313,16 +3315,22 @@ Set-up transactions wait for their receipt (`lane.test.ts`).
 `packages/core/test/evm-preview/collectibles.test.ts`. Not built: phases 5 and 6 (a cross-check of every card, more
 chains), and the move to the server before mainnet (D976).
 
-### EVM transaction preview: the approval window (D976 phases 2 to 4; built, switched off in every env)
+### EVM transaction preview: the approval window (D976 phases 2 to 4; built; on in sandbox-dev's manifest since D1076, off in every other env)
 
 **The switch** is the manifest's `evm.preview` block (`envs/README.md`; `packages/env/src/evm-preview.ts`): per chain
 (Sepolia 11155111 and Base Sepolia 84532 only, the engine's `PREVIEW_CHAINS`), the two public providers' endpoints
 `rpc` and `rpcFallback` (https, no path, query or credentials; different origins, and outside `local*` envs different
-registrable domains: two companies); testnet only. No manifest has it, so the preview is off everywhere. When a
-manifest has it:
+registrable domains: two companies); testnet only, and there only in a `local*`/`sandbox*` env (D1076: the schema,
+both generators below and deploy:env's pre-flight refuse it elsewhere, `evmPreviewDevEnvProblem`). Only sandbox-dev's
+manifest has it (D1076, decision D3 of 2026-12-15: both chains, the design's providers), live from sandbox-dev's next
+page deploy after the steps in `operations.md` "EVM transaction preview"; every other env is off. When a manifest has
+it:
 
 - `gen-envs` writes it into the pages' env as `evmPreview` (`HanaEnv`, chain id → `{ rpc, rpcFallback }`), after
-  checking each chain and URL against the engine itself (`isPreviewChain`, `isEndpointUrl`).
+  checking each chain and URL against the engine itself (`isPreviewChain`, `isEndpointUrl`), and that each chain it
+  names has its Permit2 code hash pinned in core's `PERMIT2_CODE_HASHES` (`evmPreviewPinProblems`); `gen api`
+  (`pages-wrangler.ts`, given the table by gen-wrangler's CLI) and deploy:env's pre-flight refuse the same, so a chain
+  whose Permit2 code no person has checked never builds or deploys.
 - The auth pages' CSP: `/approve`'s `connect-src` gains exactly the providers' origins, sorted, after the mainnet
   demo's balance origins (`pages.ts` `previewOrigins`, the build's meta policy), and the auth Worker's header policy
   the same from its `EVM_PREVIEW_ORIGINS` var (`scripts/pages-wrangler.ts` writes it; `apps/api/src/pages/host.ts`

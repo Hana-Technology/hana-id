@@ -932,7 +932,7 @@ stack's own SDK from the 0.8.0 release commit on (D1050); no spec drives it end 
 
 ## The EVM transaction preview switched on: `local-e2e-preview` (D976 phase 2)
 
-The preview is off in every env, and the e2e env keeps it off, so every other spec sees today's approval window. A
+The preview is off in every env but sandbox-dev (D1076), and the e2e env keeps it off, so every other spec sees today's approval window. A
 third env, `local-e2e-preview` (`PREVIEW_ENV` in `src/stack.ts`), is the e2e env with `evmPreview` set: only its auth
 pages are built (`pages/local-e2e-preview/auth`) and served on a port of their own (`PORTS.previewAuth`, base + 22),
 with `EVM_PREVIEW_ORIGINS` for `/approve`'s CSP; its vault, API and chain are the e2e env's. Its two providers per

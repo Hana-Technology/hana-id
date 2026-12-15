@@ -1,5 +1,5 @@
 ### D1076. EVM preview phase 4, collectibles: the Tech Lead's answers (no pictures or names from a collection, the count rule, at most 20 items, long item numbers shortened)
-- Date 2026-12-15 · Status: **decided by the Tech Lead 2026-12-15; built on `feat/evm-preview-p4`, switched off in every env** · Branch: `feat/evm-preview-p4`
+- Date 2026-12-15 · Status: **decided by the Tech Lead 2026-12-15; built (PR 419, merged); on in sandbox-dev's manifest via PR 423 (the provider probe passed on both chains 2026-12-15), live from its next page deploy** · Branch: `feat/evm-preview-p4`
 - **Decision.** The Tech Lead answered section 6 of the phase 4 design (an internal design note, not in the
   repository) on 2026-12-15, in their words "all as recommended":
   - **D1, yes**: no picture, name or link from a collection is ever fetched or shown; a real name comes only from

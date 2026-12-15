@@ -16,8 +16,8 @@ import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { type Manifest, type PinnedSponsorDelegates, emailIssuerUrl, evmPreviewPageChains, evmSponsorDelegateProblems, evmSponsorPageChains, isDevEnv, isLocalEnv, loadEnv, repoRoot } from '@hana-id/env';
-import { isEndpointUrl, isPreviewChain } from '@hana-id/core/evm-preview';
+import { type Manifest, type PinnedSponsorDelegates, emailIssuerUrl, evmPreviewDevEnvProblem, evmPreviewPageChains, evmPreviewPinProblems, evmSponsorDelegateProblems, evmSponsorPageChains, isDevEnv, isLocalEnv, loadEnv, repoRoot } from '@hana-id/env';
+import { PERMIT2_CODE_HASHES, isEndpointUrl, isPreviewChain } from '@hana-id/core/evm-preview';
 import { SPONSOR_DELEGATES } from '@hana-id/core/evm-sponsor';
 import { REVIEWED_NEAR_DEPLOYS } from '@hana-id/core';
 import type { HanaEnv } from '../src/hana-env.ts';
@@ -100,14 +100,23 @@ export function sponsorProblems(m: Manifest, pinned: PinnedSponsorDelegates | un
 /**
  * Why an env's `evm.preview` can't go into the pages, one message each (empty = fine, or no block): the manifest's own
  * rules (packages/env) are checked again against the engine's (@hana-id/core/evm-preview): every chain one it runs on
- * and every endpoint a URL its transport accepts, so a block the window couldn't use never builds.
+ * and every endpoint a URL its transport accepts, so a block the window couldn't use never builds. And (D1076, the
+ * switch-on for sandbox-dev) only in a `local*`/`sandbox*` env (evmPreviewDevEnvProblem), and only on chains whose
+ * Permit2 code hash is pinned in `permit2Pins` (evmPreviewPinProblems; default core's PERMIT2_CODE_HASHES).
  */
-export function previewProblems(m: Manifest): string[] {
+export function previewProblems(m: Manifest, permit2Pins: Readonly<Record<number, string>> = PERMIT2_CODE_HASHES): string[] {
   if (!m.evm?.preview || hanaEnv(m) === null) return [];
-  return Object.entries(m.evm.preview.chains).flatMap(([id, c]) => [
-    ...(isPreviewChain(Number(id)) ? [] : [`envs/${m.name}.json evm.preview.chains.${id}: the preview's engine doesn't run on chain ${id}.`]),
-    ...(['rpc', 'rpcFallback'] as const).flatMap((f) => (isEndpointUrl(c[f]) ? [] : [`envs/${m.name}.json evm.preview.chains.${id}.${f} is not an endpoint the preview's engine accepts.`])),
-  ]);
+  const devEnv = evmPreviewDevEnvProblem(m);
+  // evmPreviewPinProblems repeats the dev-env refusal (defence in depth): each message once.
+  const all = [
+    ...(devEnv ? [`${devEnv}.`] : []),
+    ...Object.entries(m.evm.preview.chains).flatMap(([id, c]) => [
+      ...(isPreviewChain(Number(id)) ? [] : [`envs/${m.name}.json evm.preview.chains.${id}: the preview's engine doesn't run on chain ${id}.`]),
+      ...(['rpc', 'rpcFallback'] as const).flatMap((f) => (isEndpointUrl(c[f]) ? [] : [`envs/${m.name}.json evm.preview.chains.${id}.${f} is not an endpoint the preview's engine accepts.`])),
+    ]),
+    ...evmPreviewPinProblems(m, permit2Pins).map((p) => `${p}.`),
+  ];
+  return [...new Set(all)];
 }
 
 /**
@@ -138,12 +147,13 @@ function includedEnvs(manifests: readonly Manifest[]): HanaEnv[] {
 
 /**
  * envs.generated.ts for these manifests, sorted by name. Throws if an included env's CKD key has a problem, a value
- * is still a placeholder or its `evm.sponsor` delegates aren't `sponsorDelegates`' (sponsorProblems); with
- * `forPackage`, also if packageEnvsProblem refuses the set.
+ * is still a placeholder, its `evm.sponsor` delegates aren't `sponsorDelegates`' (sponsorProblems) or its
+ * `evm.preview` can't go in (previewProblems: the engine's rules, a dev env, a Permit2 pin in `permit2Pins` for every
+ * chain it names); with `forPackage`, also if packageEnvsProblem refuses the set.
  */
-export function envsModule(manifests: readonly Manifest[], opts: { forPackage?: boolean; sponsorDelegates?: PinnedSponsorDelegates } = {}): string {
+export function envsModule(manifests: readonly Manifest[], opts: { forPackage?: boolean; sponsorDelegates?: PinnedSponsorDelegates; permit2Pins?: Readonly<Record<number, string>> } = {}): string {
   const envs = includedEnvs(manifests);
-  const problems = [...envs.flatMap((e) => [ckdKeyProblem(e), ...placeholderProblems(e)]), ...manifests.flatMap((m) => [...sponsorProblems(m, opts.sponsorDelegates), ...previewProblems(m)])].filter((p): p is string => p !== null);
+  const problems = [...envs.flatMap((e) => [ckdKeyProblem(e), ...placeholderProblems(e)]), ...manifests.flatMap((m) => [...sponsorProblems(m, opts.sponsorDelegates), ...previewProblems(m, opts.permit2Pins)])].filter((p): p is string => p !== null);
   if (problems.length > 0) throw new Error(`Can't build the Hana pages:\n${problems.join('\n')}`);
   const packageProblem = opts.forPackage ? packageEnvsProblem(envs) : null;
   if (packageProblem) throw new Error(`Can't build the @hana-id/web package: ${packageProblem}`);

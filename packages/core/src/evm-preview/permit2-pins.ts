@@ -1,0 +1,19 @@
+// Permit2's pinned code hashes (D976 phase 3). Here, beside PERMIT2_ADDRESS and PREVIEW_CHAINS, so that the probe
+// (scripts/lib/evm-preview-probe.ts, which checks a provider's code against them) and the checks that refuse to build
+// or deploy the switch without them (packages/web gen-envs, apps/api pages-wrangler, deploy:env's pre-flight, through
+// @hana-id/env `evmPreviewPinProblems`) read one table.
+
+/**
+ * The keccak-256 of Permit2's runtime code at its address, per chain, once a person has checked it (D976 phase 3).
+ * Its code differs by chain (its EIP-712 domain is built in: the chain id and the domain separator are two 32-byte
+ * immutables, the only bytes that differ), so each chain has its own. Read on 2026-12-15 from three public endpoints
+ * per chain (all agreeing) and matched against Blockscout's verified Permit2 on each chain (D976's dated line of that
+ * day); re-derived by the Tech Lead the same day with docs/operations.md "Permit2 code hash pins" (four eyes). A new
+ * chain, or Permit2's code changing at its address (it can't: it has no upgrade path), needs the same again. A chain
+ * an env's `evm.preview` names without a pin here is refused at build and deploy (D1076: the switch-on for
+ * sandbox-dev).
+ */
+export const PERMIT2_CODE_HASHES: Readonly<Record<number, string>> = Object.freeze({
+  11155111: '0x96d9f5c3f0fb0423426b7f970186235b7347027f4e5c19c40c412b7d97fc3751', // Ethereum Sepolia
+  84532: '0xdcde65555316946c298e4c60c6213eb5c3aeab4354d1f3fac5427236bcbb9ebe', // Base Sepolia
+});

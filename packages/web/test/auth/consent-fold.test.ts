@@ -27,6 +27,7 @@ import { CONSENT_POLICIES, CONSENT_RED, EXTRA, IMPOSTOR, PERMIT2, SODAX } from '
 import { GOLDEN_ENVS, GOLDEN_T0, consentMessage, goldenConsentWindows } from './consent-fold-golden.ts';
 import { FIXTURES, SPONSOR_ENV, SPONSOR_NOW_MS } from './reject-first-fixtures.ts';
 import { ENV, FakeWindow, PARTNER, type RemoteWindow, asWindow, remoteWindow, resetDom } from './helpers.ts';
+import { onGoldenDevice } from './golden-device.ts';
 import { plainAboveFold, retiredWording } from './plain-words.ts';
 
 const T0 = GOLDEN_T0;
@@ -159,6 +160,8 @@ describe('the switch off: byte for byte the window before piece 5 (golden HTML w
   const GOLDEN = JSON.parse(readFileSync(GOLDEN_PATH, 'utf8')) as Record<string, string>;
   let now: Record<string, string> | null = null;
   const today = () => (now ??= goldenConsentWindows());
+  // Drawn in the golden file's zone and language, whatever the machine's (golden-device.ts).
+  onGoldenDevice();
 
   it('the golden file holds every window in both envs (every switch off; piece 3 alone), none with a piece 5 mark', () => {
     expect(Object.keys(today()).sort()).toEqual(Object.keys(GOLDEN).sort());

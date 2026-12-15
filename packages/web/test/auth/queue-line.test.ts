@@ -14,6 +14,7 @@ import { GUARD_DELAY_MS } from '../../src/auth/approve-guard.ts';
 import { ANSWERED_BACK, ANSWER_WAIT_MS, KEEP_OPEN_MS, NOT_APPROVED_TEXT, QUEUE_LINE_TEXT, STILL_CHECKING_TEXT, queueLineParts, startApprovePage } from '../../src/auth/approve-page.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { ENV, FakeWindow, type RemoteWindow, asWindow, flush, remoteWindow, resetDom } from './helpers.ts';
+import { onGoldenDevice } from './golden-device.ts';
 import { jargonWatch } from './plain-words.ts';
 import { FIXTURES, SPONSOR_ENV, SPONSOR_NOW_MS, coinSend, evmTx, unknownProgram } from './reject-first-fixtures.ts';
 import { PLACES, VARIANTS, answeredScreens, consentAt, drawWindow, keptWhole, placeName, queueWindows, sha256 } from './queue-line-golden.ts';
@@ -139,6 +140,9 @@ describe('the element: the header’s last row, a plain paragraph', () => {
     expect(header()?.className).toBe('app app-head');
   });
 });
+
+// Every window drawn in the golden file's zone and language, whatever the machine's (golden-device.ts).
+onGoldenDevice();
 
 /** The golden file (happy-dom replaces `URL`: the path from node's own helpers). */
 const GOLDEN_PATH = fileURLToPath(import.meta.url).replace(/queue-line\.test\.ts$/u, 'queue-line-golden.json');

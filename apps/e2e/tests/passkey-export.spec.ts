@@ -296,11 +296,13 @@ test.describe('the export window’s passkey step (D1041)', () => {
 
   test('a removal waiting is said first (D1017), then Continue exports; a removal in force sends nothing', async ({ context, page }) => {
     const waiting = new Backend(newPasskey());
-    const at = Date.UTC(2026, 11, 17, 9);
+    // Two days from now (the page compares it with its clock: a fixed date would be past, so "removed", once it came).
+    const at = Date.now() + 2 * 86_400_000;
+    const atText = new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' });
     waiting.retirement = { requested_by: 'ab'.repeat(32), requested_at_ms: at - 7 * 86_400_000, effective_at_ms: at, in_force: false, in_force_at_ms: null, recorded: false };
     const x = await openExport(context, page, waiting, { chain: 'evm' });
     await x.win.getByRole('button', { name: START }).click();
-    await expect(x.win.locator('#export-passkey-removal-waiting')).toHaveText('Another sign-in asked to remove the passkey. It stops working on 17 December.');
+    await expect(x.win.locator('#export-passkey-removal-waiting')).toHaveText(`Another sign-in asked to remove the passkey. It stops working on ${atText}.`);
     await expect(heading(x)).toHaveText('Signing in');
     expect(waiting.logins).toEqual([]);
     await shot(x, 'removal-waiting');

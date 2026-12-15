@@ -262,9 +262,13 @@ describe('share creation records the session’s open time', () => {
   });
 });
 
-/** Providers by URL, each answering get_config with `floor` from a block `blockAgeMs` old (or down, or a shape of its own). */
+/**
+ * Providers by URL, each answering get_config with `floor` from a block `blockAgeMs` old (or down, or a shape of its
+ * own). `at`: the clock the block's age is counted from; a test that judges at a fixed `now` passes it, so the age the
+ * refresher sees is exactly `blockAgeMs` (with the real clock it shrinks by whatever time passes before the fetch).
+ */
 type Provider = { floor?: number; blockAgeMs?: number; down?: boolean; shape?: unknown };
-function providers(map: Record<string, Provider>): { calls: string[] } {
+function providers(map: Record<string, Provider>, at?: number): { calls: string[] } {
   const calls: string[] = [];
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = input instanceof Request ? input.url : String(input);
@@ -277,7 +281,7 @@ function providers(map: Record<string, Provider>): { calls: string[] } {
       const value = p.shape ?? { paused: false, sessions_valid_from_ms: p.floor };
       return Response.json({ jsonrpc: '2.0', id: body.id, result: { result: [...new TextEncoder().encode(JSON.stringify(value))], block_hash: 'B', block_height: 1 } });
     }
-    return Response.json({ jsonrpc: '2.0', id: body.id, result: { header: { hash: 'B', timestamp_nanosec: String(BigInt(Date.now() - (p.blockAgeMs ?? 0)) * 1_000_000n) } } });
+    return Response.json({ jsonrpc: '2.0', id: body.id, result: { header: { hash: 'B', timestamp_nanosec: String(BigInt((at ?? Date.now()) - (p.blockAgeMs ?? 0)) * 1_000_000n) } } });
   });
   return { calls };
 }
@@ -297,15 +301,27 @@ describe('the refresher', () => {
   });
 
   it('a provider answering from a block a minute old or more is no good read; nor is a wrong shape or a value past now + 2 min', async () => {
-    const now = Date.now();
-    providers({ [A]: { floor: 900, blockAgeMs: FLOOR_BLOCK_MAX_AGE_MS + 1000 }, [B]: { floor: 50, blockAgeMs: FLOOR_BLOCK_MAX_AGE_MS - 5000 }, [C]: { shape: { sessions_valid_from_ms: '7' } } });
+    // One frozen clock for the judge and the blocks (the refresher takes `now`), so no edge depends on elapsed time.
+    const now = Date.UTC(2026, 11, 15, 10, 0);
+    // Well clear of the edges: 90 s old, 10 s old, a wrong shape.
+    providers({ [A]: { floor: 900, blockAgeMs: FLOOR_BLOCK_MAX_AGE_MS + 30_000 }, [B]: { floor: 50, blockAgeMs: 10_000 }, [C]: { shape: { sessions_valid_from_ms: '7' } } }, now);
     expect(await refreshSessionsFloor(threeProviders, now)).toMatchObject({ floorMs: 50, good: 1, failed: 2 });
-    providers({ [A]: { floor: now + FLOOR_FUTURE_MARGIN_MS + 1000 } });
+    providers({ [A]: { floor: now + FLOOR_FUTURE_MARGIN_MS + 30_000 } }, now);
     expect(await readFloorAt(A, SIGNER, now, 1000)).toEqual({ ok: false, reason: 'future_value' });
-    providers({ [A]: { floor: 1, blockAgeMs: FLOOR_BLOCK_MAX_AGE_MS } });
-    expect(await readFloorAt(A, SIGNER, Date.now(), 1000)).toEqual({ ok: false, reason: 'old_block' });
-    providers({ [A]: { shape: [1] } });
-    expect(await readFloorAt(A, SIGNER, Date.now(), 1000)).toEqual({ ok: false, reason: 'shape' });
+    providers({ [A]: { floor: now + FLOOR_FUTURE_MARGIN_MS - 30_000 } }, now);
+    expect(await readFloorAt(A, SIGNER, now, 1000)).toEqual({ ok: true, floorMs: now + FLOOR_FUTURE_MARGIN_MS - 30_000 });
+    providers({ [A]: { shape: [1] } }, now);
+    expect(await readFloorAt(A, SIGNER, now, 1000)).toEqual({ ok: false, reason: 'shape' });
+    // The exact edges: a block a minute old is old, one a millisecond younger is good; a value at now + 2 min is good,
+    // one a millisecond past it is not.
+    providers({ [A]: { floor: 1, blockAgeMs: FLOOR_BLOCK_MAX_AGE_MS } }, now);
+    expect(await readFloorAt(A, SIGNER, now, 1000)).toEqual({ ok: false, reason: 'old_block' });
+    providers({ [A]: { floor: 1, blockAgeMs: FLOOR_BLOCK_MAX_AGE_MS - 1 } }, now);
+    expect(await readFloorAt(A, SIGNER, now, 1000)).toEqual({ ok: true, floorMs: 1 });
+    providers({ [A]: { floor: now + FLOOR_FUTURE_MARGIN_MS } }, now);
+    expect(await readFloorAt(A, SIGNER, now, 1000)).toEqual({ ok: true, floorMs: now + FLOOR_FUTURE_MARGIN_MS });
+    providers({ [A]: { floor: now + FLOOR_FUTURE_MARGIN_MS + 1 } }, now);
+    expect(await readFloorAt(A, SIGNER, now, 1000)).toEqual({ ok: false, reason: 'future_value' });
   });
 
   it('never lowers the stored floor; one provider down is still a good read', async () => {

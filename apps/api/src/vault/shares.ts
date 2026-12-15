@@ -9,6 +9,11 @@
 //   - `last_approved_at`: the sign-in, an approval a person pressed (its touch) and an Allow of auto-approve. Nothing
 //     a page does alone moves it. The auto-approve person check reads it (consent-store.ts `consentStatus`).
 // A quiet tab's wake (`{ kind: 'wake' }`) writes neither and doesn't slide `idle_until`: it is not a person's use.
+//
+// D1077: a share's session open time (`session_opened_at`, migration 0050, the chain's clock; NULL when unknown) and the
+// owner's "end every session" floor (`sessions_floor`, vault/floor.ts). A share the floor cuts off (floor-sql.ts) is
+// never slid or woken: `advanceShare` carries the condition, and `getShare` reads the stored floor in its own statement.
+import { cutOffSql, floorSql, notCutOffSql } from './floor-sql.ts';
 
 export interface ShareRow {
   share_id: Uint8Array;
@@ -22,6 +27,14 @@ export interface ShareRow {
   idle_until: number;
   abs_expires_at: number;
   revoked_at: number | null;
+  /** D1077: the chain's open time of the share's session (ms), or null (a row from before migration 0050, or unread). */
+  session_opened_at: number | null;
+}
+
+/** A share row with the signer's stored floor beside it (`getShare`): null floor columns when there is no floor row. */
+export interface ShareRowWithFloor extends ShareRow {
+  floor_ms: number | null;
+  floor_checked_at: number | null;
 }
 
 /** D1 returns BLOBs as number arrays or ArrayBuffers depending on the runtime version; this accepts both. */
@@ -32,7 +45,7 @@ export function blob(v: unknown): Uint8Array {
   throw new Error('Expected a BLOB');
 }
 
-const SHARE_COLUMNS = 'share_id, session_pk, path_hash, partner_origin, share_enc, kek_id, counter, created_at, idle_until, abs_expires_at, revoked_at';
+const SHARE_COLUMNS = 'share_id, session_pk, path_hash, partner_origin, share_enc, kek_id, counter, created_at, idle_until, abs_expires_at, revoked_at, session_opened_at';
 
 function toShareRow(r: Record<string, unknown>): ShareRow {
   return {
@@ -47,6 +60,7 @@ function toShareRow(r: Record<string, unknown>): ShareRow {
     idle_until: r.idle_until as number,
     abs_expires_at: r.abs_expires_at as number,
     revoked_at: (r.revoked_at as number | null) ?? null,
+    session_opened_at: (r.session_opened_at as number | null) ?? null,
   };
 }
 
@@ -63,26 +77,49 @@ export interface NewShare {
   absExpiresAt: number;
   /** A coarse "Chrome on macOS" from the vault (D98 item 10), or null. Deleted with the share. */
   deviceLabel: string | null;
+  /** D1077: the chain's open time of the session (`get_session_opened`), or null when it couldn't be read. */
+  sessionOpenedAt: number | null;
+  /** The signer whose stored floor the insert is judged by (env.SIGNER_ACCOUNT). */
+  signer: string;
 }
 
-/** Inserts a share; false if the session key already has one (the UNIQUE `session_pk`). */
-export async function insertShare(db: D1Database, s: NewShare): Promise<boolean> {
+/**
+ * Inserts a share: `'created'`; `'exists'` if the session key already has one (the UNIQUE `session_pk`); `'cut_off'`
+ * when the signer's stored floor already cuts it off (D1077: a raise seen after the session was read).
+ */
+export async function insertShare(db: D1Database, s: NewShare): Promise<'created' | 'exists' | 'cut_off'> {
   const res = await db
     .prepare(
       // A sign-in is both an opening and a person's own action: the two last-use times start at `created_at`.
       // D1014: `revoked_key` and `revoked_pk` (migration 0044, D996) are no longer written: they stay NULL.
-      `INSERT INTO vault_shares (share_id, app_id, session_pk, path_hash, partner_origin, share_enc, kek_id, counter, created_at, idle_until, abs_expires_at, device_label, last_opened_at, last_approved_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9, ?10, ?11, ?8, ?8)
+      // The WHERE also keeps SQLite's upsert after an INSERT … SELECT unambiguous.
+      `INSERT INTO vault_shares (share_id, app_id, session_pk, path_hash, partner_origin, share_enc, kek_id, counter, created_at, idle_until, abs_expires_at, device_label, last_opened_at, last_approved_at, session_opened_at)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9, ?10, ?11, ?8, ?8, ?12
+        WHERE NOT ${cutOffSql('?12', '?8', floorSql('?13'))}
        ON CONFLICT (session_pk) DO NOTHING`,
     )
-    .bind(s.shareId, s.appId, s.sessionPk, s.pathHash, s.partnerOrigin, s.shareEnc, s.kekId, s.createdAt, s.idleUntil, s.absExpiresAt, s.deviceLabel)
+    .bind(s.shareId, s.appId, s.sessionPk, s.pathHash, s.partnerOrigin, s.shareEnc, s.kekId, s.createdAt, s.idleUntil, s.absExpiresAt, s.deviceLabel, s.sessionOpenedAt, s.signer)
     .run();
-  return res.meta.changes === 1;
+  if (res.meta.changes === 1) return 'created';
+  const existing = await db.prepare('SELECT 1 AS x FROM vault_shares WHERE session_pk = ?1').bind(s.sessionPk).first();
+  return existing ? 'exists' : 'cut_off';
 }
 
-export async function getShare(db: D1Database, appId: string, shareId: Uint8Array): Promise<ShareRow | null> {
-  const row = await db.prepare(`SELECT ${SHARE_COLUMNS} FROM vault_shares WHERE share_id = ?1 AND app_id = ?2`).bind(shareId, appId).first<Record<string, unknown>>();
-  return row ? toShareRow(row) : null;
+/**
+ * The share, with `signer`'s stored floor and the time of its last good read in the same statement (two sub-selects
+ * by primary key: no added round trip, D1077).
+ */
+export async function getShare(db: D1Database, appId: string, shareId: Uint8Array, signer: string): Promise<ShareRowWithFloor | null> {
+  const row = await db
+    .prepare(
+      `SELECT ${SHARE_COLUMNS},
+              (SELECT floor_ms FROM sessions_floor WHERE signer = ?3) AS floor_ms,
+              (SELECT checked_at FROM sessions_floor WHERE signer = ?3) AS floor_checked_at
+         FROM vault_shares WHERE share_id = ?1 AND app_id = ?2`,
+    )
+    .bind(shareId, appId, signer)
+    .first<Record<string, unknown>>();
+  return row ? { ...toShareRow(row), floor_ms: (row.floor_ms as number | null) ?? null, floor_checked_at: (row.floor_checked_at as number | null) ?? null } : null;
 }
 
 /**
@@ -149,9 +186,10 @@ export type ShareUpdate =
 
 /**
  * Sets the share's counter to `counter` if it is `counter - 1` and the share is live at `now`, with the action's
- * other changes, in one statement. Null when nothing changed (wrong counter, expired, revoked, or gone).
+ * other changes, in one statement. Null when nothing changed (wrong counter, expired, revoked, cut off by the floor,
+ * or gone). `signer` names the stored floor a slide or wake is judged by (D1077); a revoke never reads it.
  */
-export async function advanceShare(db: D1Database, appId: string, shareId: Uint8Array, counter: number, now: number, update: ShareUpdate): Promise<Advanced | null> {
+export async function advanceShare(db: D1Database, appId: string, shareId: Uint8Array, counter: number, now: number, update: ShareUpdate, signer: string): Promise<Advanced | null> {
   const sets = ['counter = ?3'];
   const binds: unknown[] = [shareId, appId, counter, now];
   const where = ['share_id = ?1', 'app_id = ?2', 'counter = ?3 - 1', '?4 < idle_until', '?4 < abs_expires_at', 'revoked_at IS NULL'];
@@ -170,10 +208,11 @@ export async function advanceShare(db: D1Database, appId: string, shareId: Uint8
     // `length(share_enc) > 0` (D1008): a share whose wrapped key was blanked is dead for good and is never slid or
     // woken, whatever `now` the caller holds (a request in flight past the share's end by more than the cron's margin).
     where.push(`?4 < ${CAPPED_ABS}`, "(SELECT persistence FROM apps WHERE id = ?2) = 'session'", 'length(share_enc) > 0');
-    if (update.rewrap) {
-      sets.push('share_enc = ?5', 'kek_id = ?6');
-      binds.push(update.rewrap.shareEnc, update.rewrap.kekId);
-    }
+    // D1077: the owner's floor as stored now, in the statement itself, so a raise recorded after the caller's first
+    // read still refuses. The signer is ?7 whether or not the share is re-wrapped (?5, ?6 are then NULL and unused).
+    where.push(notCutOffSql('?7'));
+    binds.push(update.rewrap?.shareEnc ?? null, update.rewrap?.kekId ?? null, signer);
+    if (update.rewrap) sets.push('share_enc = ?5', 'kek_id = ?6');
   } else if (update.kind === 'revoke') {
     sets.push('revoked_at = ?4', BLANK_SHARE);
   }

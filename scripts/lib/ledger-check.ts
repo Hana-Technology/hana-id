@@ -127,6 +127,9 @@ export const SECURITY_EVENT_KIND_STEPS: readonly { migration: string; added: rea
   { migration: '0041', added: ['fingerprint_record_unverified', 'fingerprint_write_volume'] },
   // D1060: the passkey removal burst alarm (a rebuild of security_events alone; 0041's kind/scope index re-created).
   { migration: '0049', added: ['passkey_removal_burst'] },
+  // D1077: the owner's "end every session" floor raised and swept (0050 also adds sessions_floor and a vault_shares
+  // column, neither a ledger table).
+  { migration: '0050', added: ['sessions_floor_raised'] },
 ];
 
 /** The kind list after each level: index 0 is 0021's, index i the list after SECURITY_EVENT_KIND_STEPS[i - 1]. */

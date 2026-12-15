@@ -1121,7 +1121,8 @@ const emailIssuerKey: Playbook = {
     {
       title: 'Retire sessions it opened',
       who: 'council (2 of 3)',
-      detail: "`set_sessions_valid_from_ms` past the detection: it retires every session opened before it, Google ones too (every user logs in again).",
+      detail: "`set_sessions_valid_from_ms` past the detection: it retires every session opened before it, Google ones too (every user logs in again). Then `admin <env> floor:refresh` (staff), so browsers kept unlocked from before it are signed out at once (D1077).",
+      commands: [c.ownerCall('set_sessions_valid_from_ms', '{"sessions_valid_from_ms":<detection time ms>}'), c.floorRefresh],
     },
     instantSigninAfterCompromise(
       'Forged email tokens open sessions on any email wallet: withdraw its records, and write wrong entries on chain for wallets that had none yet. Retiring the sessions (the step above) ends the wait at once.',
@@ -1431,7 +1432,7 @@ const passkeyFirstTimeHigh: Playbook = {
   severity: 'warning',
   status: 'live',
   summary:
-    "A `passkey_first_time_high` security event: in one clock hour an app passed 80% of its limit on first-time passkey sign-ins (a passkey the app has not seen before, or any sign-up). A passkey costs nothing to make, so a script can make “users” without limit; the limit is what keeps that from spending the relayer's NEAR. Written only where passkey sign-in is on (the API's `PASSKEYS` switch, off in every env today, D972).",
+    "A `passkey_first_time_high` security event: in one clock hour an app passed 80% of its limit on first-time passkey sign-ins (a passkey the app has not seen before, or any sign-up). A passkey costs nothing to make, so a script can make “users” without limit; the limit is what keeps that from spending the relayer's NEAR. Written only where passkey sign-in is on (the API's `PASSKEYS` switch, which only sandbox-dev's manifest sets, D972, D1068).",
   signals: [
     "A `passkey_first_time_high` row in the admin's security events, emailed by the feed: the app, its scope and org, `window` (`hour`), `windowStart`, `max` (the hour's limit) and `thresholdPct` (80). One per app and clock hour. Nothing of a passkey.",
     'At the limit itself, new passkey sign-ups for the app answer 429 `rate_limited` (reason `passkey_first_time`) until the hour ends; people whose passkey has signed in to the app before are not affected.',
@@ -1459,7 +1460,7 @@ const passkeyVerifierMismatch: Playbook = {
   severity: 'critical',
   status: 'live',
   summary:
-    "A `passkey_verifier_mismatch` security event: the API checked a passkey sign-in, found it good, paid to relay it, and the contract refused it. The two checks are held to the same test vectors, so this should not happen: either they have drifted apart (a bug, or a contract upgrade the API does not match), or someone has found an input they read differently and is using it to spend the relayer's NEAR. Five for one app in a clock hour stop the app's passkey sign-in for an hour (the Tech Lead, 2026-12-07, D972; on since the contract's passkey refusals are listed in the API, D1003). Written only where passkey sign-in is on (the API's `PASSKEYS` switch, off in every env today).",
+    "A `passkey_verifier_mismatch` security event: the API checked a passkey sign-in, found it good, paid to relay it, and the contract refused it. The two checks are held to the same test vectors, so this should not happen: either they have drifted apart (a bug, or a contract upgrade the API does not match), or someone has found an input they read differently and is using it to spend the relayer's NEAR. Five for one app in a clock hour stop the app's passkey sign-in for an hour (the Tech Lead, 2026-12-07, D972; on since the contract's passkey refusals are listed in the API, D1003). Written only where passkey sign-in is on (the API's `PASSKEYS` switch, which only sandbox-dev's manifest sets, D1068).",
   signals: [
     "A `passkey_verifier_mismatch` row in the admin's security events, emailed by the feed: the app, its scope and org, `nearTx` (the refused transaction, public on chain), `overThreshold` (true from the fifth for the app in a clock hour), `threshold` (5) and `stopped`. One per refused transaction. Nothing of the passkey or its proof.",
     'Three from one network address in a clock hour: that address’s passkey sign-ins answer 429 for an hour.',

@@ -31,6 +31,8 @@ function manifest(overrides: Record<string, unknown>): Manifest {
   const m: Record<string, unknown> = { ...sandbox, ...overrides };
   // A moved apiUrl would no longer match sandbox-dev's identity issuer; this test isn't about the identity token.
   if ('apiUrl' in overrides && !('identityToken' in overrides)) delete m.identityToken;
+  // A moved (or dropped) authOrigin would no longer match sandbox-dev's passkey domain (D1068); tested below.
+  if ('authOrigin' in overrides && !('passkey' in overrides)) delete m.passkey;
   for (const [k, v] of Object.entries(overrides)) if (v === undefined) delete m[k];
   return manifestSchema.parse(m);
 }
@@ -70,6 +72,8 @@ describe('hanaEnv', () => {
       ...(sandbox.files ? { filesOrigin: sandbox.files.origin } : {}),
       // D885: the reviewed, locked demo contracts core records for sandbox-dev.
       nearReviewed: { stamps: sandbox.near?.demoStamps, guestbook: sandbox.near?.demoGuestbook },
+      // Present exactly when the manifest has the passkey block (sandbox-dev since D1068).
+      ...(sandbox.passkey ? { passkey: { rpId: sandbox.passkey.rpId } } : {}),
     });
   });
 
@@ -82,8 +86,9 @@ describe('hanaEnv', () => {
   it('passes rpcFallback through when the manifest sets it, and leaves it out otherwise', async () => {
     // D977: sandbox-dev's second provider is dRPC (rpc.testnet.near.org until 2026-12-08: about 3.3 s a read).
     expect(sandbox.rpcFallback).toBe('https://near-testnet.drpc.org');
-    // With an emailIssuer block rpcFallback is required (D263), so the no-fallback case drops the block too.
-    expect(hanaEnv(manifest({ name: 'sandbox-nofb', rpcFallback: undefined, emailIssuer: undefined }))).not.toHaveProperty('rpcFallback');
+    // With an emailIssuer block rpcFallback is required (D263), so the no-fallback case drops the block too (and the
+    // passkey block, which needs both).
+    expect(hanaEnv(manifest({ name: 'sandbox-nofb', rpcFallback: undefined, emailIssuer: undefined, passkey: undefined }))).not.toHaveProperty('rpcFallback');
     const withFallback = manifest({ name: 'sandbox-fb', rpcFallback: 'https://rpc.fallback.example' });
     expect(hanaEnv(withFallback)?.rpcFallback).toBe('https://rpc.fallback.example');
     expect((await generated([withFallback]))['sandbox-fb']?.rpcFallback).toBe('https://rpc.fallback.example');
@@ -345,21 +350,25 @@ describe('Journear’s reviewed NEAR contracts in the build (D885)', () => {
 
 describe('the passkey switch in the build (passkey-spec.md piece 6, P5-a)', () => {
   const rpId = new URL(sandbox.authOrigin!).hostname;
-  // sandbox-dev's own constants with the block added (its name kept: its reviewed NEAR contracts are recorded by name).
-  const on = manifest({ passkey: { rpId } });
+  // sandbox-dev has the block (D1068); its constants without it (its name kept: its reviewed NEAR contracts are
+  // recorded by name).
+  const on = sandbox;
+  const off = manifest({ passkey: undefined });
 
-  it('off: no `passkey` in any env’s page constants (sandbox-dev and every manifest in envs/)', async () => {
-    expect(hanaEnv(sandbox)).not.toHaveProperty('passkey');
-    for (const m of loadManifests()) expect(hanaEnv(m) ?? {}, m.name).not.toHaveProperty('passkey');
-    expect(JSON.stringify(await generated(loadManifests()))).not.toMatch(/"passkey"/u);
+  it('off: no `passkey` in the page constants of a manifest without the block, nor of any env in envs/ but sandbox-dev', async () => {
+    expect(hanaEnv(off)).not.toHaveProperty('passkey');
+    expect(JSON.stringify(await generated([off]))).not.toMatch(/"passkey"/u);
+    for (const m of loadManifests()) if (m.name !== 'sandbox-dev') expect(hanaEnv(m) ?? {}, m.name).not.toHaveProperty('passkey');
   });
 
-  it('on: the passkey domain, the auth origin’s exact host; every other constant as without it', async () => {
+  it('on (sandbox-dev): the passkey domain, the auth origin’s exact host; every other constant as without it', async () => {
+    expect(rpId).toBe('hana-id-auth-sandbox-dev.tingtc.workers.dev');
     expect(hanaEnv(on)?.passkey).toEqual({ rpId });
     expect(rpId).toBe(new URL(hanaEnv(on)!.authOrigin).hostname);
     const { passkey: _p, ...rest } = hanaEnv(on)!;
-    expect(rest).toEqual(hanaEnv(sandbox));
+    expect(rest).toEqual(hanaEnv(off));
     expect((await generated([on]))['sandbox-dev']?.passkey).toEqual({ rpId });
+    expect((await generated(loadManifests()))['sandbox-dev']?.passkey).toEqual({ rpId });
   });
 });
 

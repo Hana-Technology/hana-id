@@ -38,6 +38,11 @@
 //                                     locked, runs the recorded code and no global contract, both endpoints agreeing.
 //                                     Only when core records the env, and only with `--only near-reviewed` (it reads a
 //                                     chain, not a build: the go-live gate and the runbook run it, as check-reviewed-near)
+//   reviewed-programs Sodax's programs JSON-RPC to two public providers per network (lib/reviewed-programs-check.ts):
+//                                     every program in lib/reviewed-programs-record.ts still runs the recorded code
+//                                     under the recorded owner, both providers agreeing (Sonic and Base: the EIP-1967
+//                                     implementation, code hashes, the owning Safe; Stellar: the Wasm hash and Admin).
+//                                     Mainnet reads, the same for every env; only with `--only reviewed-programs`
 //
 // The admin's origin is behind Cloudflare Access, which this script can't (and mustn't) pass, and the watchdog serves
 // nothing without its bearer token; neither gets a public route (D406). For both, wrangler reads the deployed version's
@@ -75,6 +80,8 @@ import { mainAccountEnv, watchdogAccountEnv } from './cloudflare-account.ts';
 import { type PinnedDelegatesWithHash, checkEvmSponsor } from './deploy-check-evm.ts';
 import { type IntegrityResult, checkPageIntegrity, checkVaultIntegrity } from './deploy-check-integrity.ts';
 import { checkReviewedNear } from './reviewed-near-check.ts';
+import { checkReviewedPrograms } from './reviewed-programs-check.ts';
+import type { ReviewedProgramRecord } from './reviewed-programs-record.ts';
 import { REVIEWED_NEAR_DEPLOYS } from '@hana-id/core';
 
 export const DEPLOY_CHECK_USAGE = `Usage: deploy-check.ts <env> [--only <groups>] [--skip <groups>] [--d1] [--skip-head] [--strict]
@@ -86,7 +93,8 @@ export const DEPLOY_CHECK_USAGE = `Usage: deploy-check.ts <env> [--only <groups>
   own account: read only when --only names it, logged in to that account), evm (only with the manifest's evm.sponsor:
   each chain's RPC, the delegate's code against its artifact and core's pin, the relayer's balance, the targets' code),
   near-reviewed (only when core records reviewed NEAR contracts for the env, and only when --only names it: on both
-  NEAR endpoints, each is locked, runs the recorded code and no global contract).
+  NEAR endpoints, each is locked, runs the recorded code and no global contract), reviewed-programs (only when --only
+  names it: Sodax's mainnet programs on two public providers per network, the recorded code and owners).
   --only <g,…> read only these groups (comma-separated or repeated)
   --skip <g,…> read every group but these
   --d1         also list the D1 migrations of this checkout that the env's databases lack (the API's, the issuer's,
@@ -105,10 +113,13 @@ export const BODY_LIMIT = 16_384;
 export const BANNER_LIMIT = 256;
 
 /** What `--only` and `--skip` name, in the order the pieces are read and printed. */
-export const GROUPS = ['api', 'pages', 'issuer', 'console', 'console-auth', 'files', 'admin', 'watchdog', 'evm', 'near-reviewed'] as const;
+export const GROUPS = ['api', 'pages', 'issuer', 'console', 'console-auth', 'files', 'admin', 'watchdog', 'evm', 'near-reviewed', 'reviewed-programs'] as const;
 export type Group = (typeof GROUPS)[number];
-/** Read only when `--only` names them: the watchdog's Cloudflare account has its own login (D86). */
-export const OPT_IN_GROUPS: readonly Group[] = ['watchdog', 'near-reviewed'];
+/**
+ * Read only when `--only` names them: the watchdog's Cloudflare account has its own login (D86); the reviewed NEAR
+ * contracts and Sodax's programs are chain reads, not a build.
+ */
+export const OPT_IN_GROUPS: readonly Group[] = ['watchdog', 'near-reviewed', 'reviewed-programs'];
 
 export type TargetKind = 'json' | 'vault-js' | 'html-meta' | 'wrangler';
 
@@ -198,7 +209,8 @@ export function selectGroups(m: Manifest, targets: readonly Target[], only: read
   if (only.length > 0 && skip.length > 0) throw new CliError('Pass --only or --skip, not both');
   // `evm` has no build id to read: it is there when the manifest has evm.sponsor (D849).
   // `near-reviewed` neither: it is there when core records reviewed NEAR contracts for the env (D885).
-  const present = GROUPS.filter((g) => targets.some((t) => t.group === g) || (g === 'evm' && m.evm?.sponsor !== undefined) || (g === 'near-reviewed' && hasReviewedNear(m)));
+  // `reviewed-programs` reads Sodax's mainnet programs, the same record for every env: always there.
+  const present = GROUPS.filter((g) => targets.some((t) => t.group === g) || (g === 'evm' && m.evm?.sponsor !== undefined) || (g === 'near-reviewed' && hasReviewedNear(m)) || g === 'reviewed-programs');
   for (const g of only) if (!present.includes(g)) throw new CliError(`envs/${m.name}.json has no ${g}: nothing of it is deployed to check`);
   const groups = only.length > 0 ? present.filter((g) => only.includes(g)) : present.filter((g) => !skip.includes(g) && !OPT_IN_GROUPS.includes(g));
   if (groups.length === 0) throw new CliError('Nothing to check: every group is skipped');
@@ -211,6 +223,9 @@ export function selectGroups(m: Manifest, targets: readonly Target[], only: read
   }
   if (only.length === 0 && notRead.includes('near-reviewed') && !skip.includes('near-reviewed')) {
     notes.push(`${m.name}'s reviewed NEAR contracts (D885) are not read by default: check them with \`deploy-check ${m.name} --only near-reviewed\` (or \`check-reviewed-near ${m.name}\`)`);
+  }
+  if (only.length === 0 && notRead.includes('reviewed-programs') && !skip.includes('reviewed-programs')) {
+    notes.push(`Sodax's programs (mainnet) are not read by default: check them with \`deploy-check ${m.name} --only reviewed-programs\` (or \`check-reviewed-programs ${m.name}\`)`);
   }
   return { groups, notRead, notes };
 }
@@ -477,6 +492,8 @@ export interface DeployCheckDeps {
   pageIntegrity?: (authOrigin: string, fetchFn: typeof fetch) => Promise<IntegrityResult>;
   /** The `pages` group's integrity read of the vault origin (default lib/deploy-check-integrity.ts, through `fetch`). */
   vaultIntegrity?: (vaultOrigin: string, fetchFn: typeof fetch, opts: { pagePk?: string }) => Promise<IntegrityResult>;
+  /** The `reviewed-programs` group's record (default lib/reviewed-programs-record.ts). */
+  programRecord?: ReviewedProgramRecord;
 }
 
 function defaultPnpm(dir: string, argv: string[], env: Readonly<Record<string, string>> = {}): RunResult {
@@ -680,7 +697,7 @@ export async function deployCheck(argv: readonly string[], deps: DeployCheckDeps
   const targets = all.filter((t) => selection.groups.includes(t.group));
   // The API's account for wrangler (the manifest's, when it names one), checked against the shell before anything is
   // read whenever a group on that account is: a watchdog-only run (its own account, D86) doesn't need it.
-  const onMainAccount = selection.groups.some((g) => g !== 'watchdog' && g !== 'near-reviewed');
+  const onMainAccount = selection.groups.some((g) => g !== 'watchdog' && g !== 'near-reviewed' && g !== 'reviewed-programs');
   const main: Record<string, string> = onMainAccount ? mainAccountEnv(m, shellEnv) : {};
   // The watchdog's own account, for its D1 list (PR 273's review: wrangler's `d1 migrations list --remote` asks the
   // login before it reads the config's account_id), checked against the shell the same way when the watchdog is read.
@@ -761,6 +778,13 @@ export async function deployCheck(argv: readonly string[], deps: DeployCheckDeps
     for (const l of r.lines) log(l);
     failures.push(...r.failures);
   }
+  // Sodax's programs (piece E): only with --only reviewed-programs; mainnet reads, nothing sent.
+  const programsRead = selection.groups.includes('reviewed-programs');
+  if (programsRead) {
+    const r = await checkReviewedPrograms({ fetch: deps.fetch ?? fetch, ...(deps.programRecord ? { record: deps.programRecord } : {}) });
+    for (const l of r.lines) log(l);
+    failures.push(...r.failures);
+  }
 
   if (args.flag('d1')) {
     const pnpm = deps.pnpm ?? defaultPnpm;
@@ -801,7 +825,8 @@ export async function deployCheck(argv: readonly string[], deps: DeployCheckDeps
   for (const f of failures) log(`FAIL: ${f}`);
   const scope = selection.notRead.length > 0 ? `; not read: ${selection.notRead.join(', ')}` : '';
   const evmOk = evmRead ? '; EVM sponsorship checked' : '';
-  const ok = observed.length === 0 ? `OK: ${m.name}'s ${[evmRead ? 'EVM sponsorship' : '', nearReviewedRead ? 'reviewed NEAR contracts' : ''].filter(Boolean).join(' and ')} ${nearReviewedRead ? 'check' : 'checks'} out${scope}` : `OK: every piece of ${m.name} runs ${observed[0]?.build?.id ?? ''}${args.flag('skip-head') ? '' : ' (this checkout)'}${evmOk}${scope}`;
+  const chainReads = [evmRead ? 'EVM sponsorship' : '', nearReviewedRead ? 'reviewed NEAR contracts' : '', programsRead ? 'Sodax programs' : ''].filter(Boolean);
+  const ok = observed.length === 0 ? `OK: ${m.name}'s ${chainReads.join(' and ')} ${chainReads.length === 1 && evmRead ? 'checks' : 'check'} out${scope}` : `OK: every piece of ${m.name} runs ${observed[0]?.build?.id ?? ''}${args.flag('skip-head') ? '' : ' (this checkout)'}${evmOk}${scope}`;
   log(failures.length === 0 ? ok : `${failures.length} failure(s)`);
   return failures.length === 0 ? 0 : 1;
 }

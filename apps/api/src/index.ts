@@ -51,6 +51,7 @@ import { syncEmailUsage } from './usage/email-sync.ts';
 import { syncIdentityUsage } from './usage/identity-sync.ts';
 import { ensureUsagePartitions } from './usage/partitions.ts';
 import { vaultMaintenance } from './vault/cron.ts';
+import { refreshSessionsFloor } from './vault/floor.ts';
 import { handleVaultConsent, isConsentEndpoint } from './vault/consents.ts';
 import { handleVaultEndpoint, isVaultEndpoint, vaultPreflight } from './vault/endpoints.ts';
 import { SHARE_STATUS_ENDPOINT, handleShareStatus } from './vault/share-status.ts';
@@ -71,18 +72,26 @@ export type { Env } from './env.ts';
 const ID_RE = /^[A-Za-z0-9-]{1,64}$/u;
 
 /**
- * The cron fires every 15 min (one quarter-hourly trigger from gen-wrangler.ts: the free plan allows 5 per
- * account). Every run syncs Google's JWKS with hana-signer (proposals and matured executions, issuer-keys.ts; the
- * governance spec's P = 15 min). The run in the first quarter of each UTC hour also does vault maintenance, prunes
- * the identity token's counts past their retention, records guarded changes' activations and expiries
- * (guarded/cron.ts), runs drift detection (changes/drift.ts), keeps the usage ledger's monthly partitions 12
- * months ahead (usage/partitions.ts), copies the recent identity token counts to it (usage/identity-sync.ts) and
- * checks the owner pool's allowance (owner-pool.ts) and the NEAR relay account's balance (near/relay-funds.ts), neither
- * ever failing the run. A Worker
- * still on the old `0 * * * *` trigger only ever gets hourly runs.
+ * The cron fires every minute (one trigger from gen-wrangler.ts, `* * * * *`: the free plan allows 5 per account, and
+ * this is still one; D1077). Every run refreshes the owner's "end every session" floor from the chain
+ * (vault/floor.ts `refreshSessionsFloor`). The jobs from before keep their cadence behind explicit gates on the run's
+ * scheduled minute: every quarter hour (`isQuarterHourRun`) the Google JWKS sync with hana-signer (proposals and
+ * matured executions, issuer-keys.ts; the governance spec's P = 15 min), EVM sponsorship's relay check and the NEAR
+ * relay's billing; once an hour (`isHourlyRun`, minute 0) vault maintenance, the identity token's counts past their
+ * retention, guarded changes' activations and expiries (guarded/cron.ts), drift detection (changes/drift.ts), the usage
+ * ledger's monthly partitions 12 months ahead (usage/partitions.ts), the recent identity token counts to it
+ * (usage/identity-sync.ts) and the owner pool's allowance (owner-pool.ts) and the NEAR relay account's balance
+ * (near/relay-funds.ts), neither ever failing the run. A Worker still on the old quarter-hourly trigger only ever gets runs at
+ * minutes 0, 15, 30 and 45: every quarter-hour job runs as before, the hourly ones at minute 0, and the floor every 15
+ * minutes (the request path covers the rest, FLOOR_FRESH_MS).
  */
 export function isHourlyRun(scheduledTime: number): boolean {
-  return new Date(scheduledTime).getUTCMinutes() < 15;
+  return new Date(scheduledTime).getUTCMinutes() === 0;
+}
+
+/** The quarter-hourly jobs' gate (minutes 0, 15, 30, 45 of the run's scheduled time). */
+export function isQuarterHourRun(scheduledTime: number): boolean {
+  return new Date(scheduledTime).getUTCMinutes() % 15 === 0;
 }
 
 /** The router's own JSON errors (404, 405, 500), with `x-request-id` like every handled response. */
@@ -335,8 +344,13 @@ export default {
   },
 
   async scheduled(controller, env, _ctx): Promise<void> {
+    // D1077, every run: the owner's floor from the chain, and the sweep after a raise. Outside `jobs` (read by position);
+    // it logs its own failures and never fails the run.
+    const floor = refreshSessionsFloor(env).catch(() => log({ event: 'sessions_floor_refresh', outcome: 'error', code: 'internal' }, 'error'));
+    const quarter = isQuarterHourRun(controller.scheduledTime);
     // Independent jobs: one failing must not skip the other. The sync records the JWKS observation from its fetch.
-    const jobs: Promise<unknown>[] = [syncIssuerKeys(env)];
+    // `undefined` keeps the positions of the hourly jobs below on a run without the sync.
+    const jobs: Promise<unknown>[] = [quarter ? syncIssuerKeys(env) : Promise.resolve(undefined)];
     if (isHourlyRun(controller.scheduledTime)) {
       jobs.push(vaultMaintenance(env), identityMaintenance(env), guardedChangesMaintenance(env), detectDrift(env), labelsMaintenance(env), detectLabelDrift(env));
       // Usage fails open: these log their own failures and never fail the run (the next hour tries again). Partitions
@@ -345,12 +359,12 @@ export default {
       // Log their own failures too; also positional-last.
       jobs.push(checkOwnerPoolAllowance(env), checkNearRelayFunds(env));
     }
-    // Every run (EVM sponsorship, D848): the relayer's balance and stuck transactions; nothing without its config. Outside
+    // Every quarter hour (EVM sponsorship, D848): the relayer's balance and stuck transactions; nothing without its config. Outside
     // `jobs` (whose results are read by position) and never failing the run.
-    const evmRelayCheck = checkEvmSponsorRelay(env).catch(() => undefined);
-    // Every run (D863): the NEAR relay's billing records read at FINAL, copied to the usage ledger, lateness checked.
+    const evmRelayCheck = quarter ? checkEvmSponsorRelay(env).catch(() => undefined) : undefined;
+    // Every quarter hour (D863): the NEAR relay's billing records read at FINAL, copied to the usage ledger, lateness checked.
     // Also outside `jobs`; never fails the run (nothing to do before migration 0023).
-    const nearBilling = nearBillingMaintenance(env).catch(() => undefined);
+    const nearBilling = quarter ? nearBillingMaintenance(env).catch(() => undefined) : undefined;
     // D918: platform keys' activation, expiry and lapse (hourly). Outside `jobs` too; it logs its own failures and does
     // nothing before migration 0028.
     const platformKeys = isHourlyRun(controller.scheduledTime) ? platformKeysMaintenance(env).catch(() => log({ event: 'platform_keys_cron', outcome: 'error', code: 'internal' }, 'error')) : undefined;
@@ -380,6 +394,7 @@ export default {
     await evmRelayCheck;
     await nearBilling;
     await platformKeys;
+    await floor;
     if (vault?.status === 'rejected') log({ event: 'vault_maintenance', outcome: 'error', code: 'internal' }, 'error');
     if (identity?.status === 'rejected') log({ event: 'identity_maintenance', outcome: 'error', code: 'internal' }, 'error');
     if (guarded?.status === 'rejected') log({ event: 'guarded_change_cron', outcome: 'error', code: 'internal' }, 'error');

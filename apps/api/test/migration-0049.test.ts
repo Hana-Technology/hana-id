@@ -11,7 +11,9 @@ import { beforeAll, describe, expect, it } from 'vitest';
 const db = env.FRESH_DB;
 const FILE = '0049_removal_burst_alarm.sql';
 const NEW_KIND = 'passkey_removal_burst';
-const OLD_KINDS = SECURITY_EVENT_KINDS.filter((k) => k !== NEW_KIND);
+// D1077's 0050 adds one more kind after it.
+const LATER_KINDS: readonly string[] = ['sessions_floor_raised'];
+const OLD_KINDS = SECURITY_EVENT_KINDS.filter((k) => k !== NEW_KIND && !LATER_KINDS.includes(k));
 type Obj = { type: string; name: string; tbl_name: string; sql: string | null };
 const schema = async (): Promise<Map<string, Obj>> =>
   new Map((await db.prepare("SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE name NOT LIKE '_cf_%' AND name NOT LIKE 'sqlite_%' ORDER BY name").all<Obj>()).results.map((r) => [r.name, r]));
@@ -33,8 +35,8 @@ beforeAll(async () => {
   const migrations = env.TEST_MIGRATIONS;
   const at = migrations.findIndex((m) => m.name === FILE);
   expect(at).toBeGreaterThan(0);
-  // The last migration: the API's deploy requires this file's name (package.json `deploy`).
-  expect(at).toBe(migrations.length - 1);
+  // Followed by 0050 (D1077), the last migration, which the API's deploy now requires (package.json `deploy`).
+  expect(at).toBe(migrations.length - 2);
   await applyD1Migrations(db, migrations.slice(0, at));
   const now = Date.now();
   await db.batch(
@@ -69,7 +71,7 @@ describe('migration 0049_removal_burst_alarm', () => {
   it('the CHECK list is console-core’s SECURITY_EVENT_KINDS; the new kind is taken, an unknown one refused, and so is a detail that is not JSON', async () => {
     const sql = (await schema()).get('security_events')!.sql!;
     const kinds = [.../kind\s+TEXT NOT NULL CHECK \(kind IN \(([^)]*)\)\)/u.exec(sql)![1]!.matchAll(/'([^']*)'/gu)].map((m) => m[1]);
-    expect([...kinds].sort()).toEqual([...SECURITY_EVENT_KINDS].sort());
+    expect([...kinds].sort()).toEqual(SECURITY_EVENT_KINDS.filter((k) => !LATER_KINDS.includes(k)).sort());
     expect(await accepted("INSERT INTO security_events (id, detected_at, kind, detail_json) VALUES ('se_new', 1, ?1, '{}')", NEW_KIND)).toBe(true);
     expect(await accepted("INSERT INTO security_events (id, detected_at, kind, detail_json) VALUES ('se_x', 1, 'passkey_other', '{}')")).toBe(false);
     expect(await accepted("INSERT INTO security_events (id, detected_at, kind, detail_json) VALUES ('se_y', 1, ?1, 'not json')", NEW_KIND)).toBe(false);

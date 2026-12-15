@@ -270,10 +270,10 @@ export function wranglerConfig(m: Manifest, d1Id: string, opts: { usageHyperdriv
     // platform API's per-IP flood brake and its self-revoke allowance (D943), counted where the request runs with no
     // network hop (D95).
     ratelimits: [...VAULT_RATE_LIMITS, ...IDENTITY_RATE_LIMITS, ...PLATFORM_RATE_LIMITS].map((r) => ({ name: r.name, namespace_id: r.namespace_id, simple: { ...r.simple } })),
-    // Every 15 min, one trigger (the free plan allows 5 per account): every run syncs Google's JWKS with hana-signer
-    // (proposals and matured executions, src/issuer-keys.ts) and records the JWKS kids; the run at :00 also does
-    // vault maintenance (src/index.ts isHourlyRun).
-    triggers: { crons: ['*/15 * * * *'] },
+    // Every minute since D1077, one trigger (the free plan allows 5 per account): every run refreshes the sessions floor;
+    // the quarter-hour runs sync Google's JWKS with hana-signer (proposals and matured executions, src/issuer-keys.ts)
+    // and record the JWKS kids; the run at :00 also does vault maintenance (src/index.ts isHourlyRun).
+    triggers: { crons: ['* * * * *'] },
   };
 }
 

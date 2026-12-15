@@ -39,6 +39,7 @@
     "deploy-evm-delegate": "tsx deploy-evm-delegate.ts",
     "evm-relay-keys": "tsx evm-relay-keys.ts",
     "check-reviewed-near": "tsx check-reviewed-near.ts",
+    "check-reviewed-programs": "tsx check-reviewed-programs.ts",
     "check-instant-signin": "tsx check-instant-signin.ts",
     "reviewed-near-rebuild": "tsx reviewed-near-rebuild.ts",
     "evm-preview-probe": "tsx evm-preview-probe.ts"
@@ -54,6 +55,7 @@
     "@near-js/utils": "2.5.1",
     "@noble/curves": "1.9.7",
     "@noble/hashes": "1.8.0",
+    "@stellar/stellar-base": "15.0.0",
     "pg": "8.23.1",
     "tsx": "4.23.15"
   },

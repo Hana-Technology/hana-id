@@ -122,6 +122,11 @@ export interface AdminRpcClient {
   neonAdminRun(c: unknown): Answer<{ run: { value: string; updatedAt: number } | null }>;
   /** The System status page (D425): the API's build, hot DB, crons, notice backlog, pool keys and governance. */
   systemStatus(c: unknown): Answer<ApiSystemStatus>;
+  /**
+   * D1077, "refresh now": the API reads the owner's "end every session" floor from the chain at once and sweeps after a
+   * raise. Carries no value. `sweepDone` null: no sweep was due.
+   */
+  refreshSessionsFloor(c: unknown): Answer<{ floor: { floorMs: number | null; checkedAt: number | null; goodReads: number; failedReads: number; sharesEnded: number; sweepDone: boolean | null } }>;
   /** "Gas sponsorship" (D843): one sponsored chain's relayer, its waiting transactions and staff log. */
   evmRelayDetail(c: unknown): Answer<{ detail: EvmRelayDetail }>;
   /** One relayer staff tool (D843): done, or the relayer's reason. */

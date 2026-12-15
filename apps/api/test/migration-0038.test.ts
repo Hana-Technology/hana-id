@@ -112,20 +112,24 @@ describe('migration 0038_share_last_use', () => {
     expect(personRecent({ last_approved_at: null, created_at: NOW - 2 * HOUR + MIN }, DAY, NOW)).toBe(true);
     expect(personRecent({ last_approved_at: null, created_at: NOW - 2 * HOUR }, DAY, NOW)).toBe(false);
     const allowed = () => true;
-    expect(await consentStatus(db, 'app_day', consentId(1), NOW, allowed)).toBe('idle');
-    expect(await consentStatus(db, 'app_day', consentId(2), NOW, allowed)).toBe('idle');
+    // This build's status read (D1077's 0050 adds what it reads): the later migrations first.
+    await applyD1Migrations(db, env.TEST_MIGRATIONS);
+    expect(await consentStatus(db, 'app_day', consentId(1), NOW, allowed, env.SIGNER_ACCOUNT)).toBe('idle');
+    expect(await consentStatus(db, 'app_day', consentId(2), NOW, allowed, env.SIGNER_ACCOUNT)).toBe('idle');
   });
 
   it('its next uses write their times: a wake none, a page load’s unlock the opening, a touch the approval; then the consent is active again', async () => {
+    // The API's own statements, on this build's schema (D1077's 0050 adds the column they read): the later migrations first.
+    await applyD1Migrations(db, env.TEST_MIGRATIONS);
     const id = shareId(1);
-    expect(await advanceShare(db, 'app_day', id, 5, NOW, { kind: 'wake' })).toEqual({ counter: 5, idleUntil: USED.idle, absExpiresAt: USED.created + DAY });
+    expect(await advanceShare(db, 'app_day', id, 5, NOW, { kind: 'wake' }, env.SIGNER_ACCOUNT)).toEqual({ counter: 5, idleUntil: USED.idle, absExpiresAt: USED.created + DAY });
     expect(await times(1)).toEqual({ opened: null, approved: null, idle: USED.idle, counter: 5 });
-    expect(await advanceShare(db, 'app_day', id, 6, NOW + 1, { kind: 'slide', use: 'opened' })).toMatchObject({ counter: 6 });
+    expect(await advanceShare(db, 'app_day', id, 6, NOW + 1, { kind: 'slide', use: 'opened' }, env.SIGNER_ACCOUNT)).toMatchObject({ counter: 6 });
     expect(await times(1)).toMatchObject({ opened: NOW + 1, approved: null });
-    expect(await consentStatus(db, 'app_day', consentId(1), NOW + 2, () => true)).toBe('idle');
-    expect(await advanceShare(db, 'app_day', id, 7, NOW + 3, { kind: 'slide', use: 'approved' })).toMatchObject({ counter: 7 });
+    expect(await consentStatus(db, 'app_day', consentId(1), NOW + 2, () => true, env.SIGNER_ACCOUNT)).toBe('idle');
+    expect(await advanceShare(db, 'app_day', id, 7, NOW + 3, { kind: 'slide', use: 'approved' }, env.SIGNER_ACCOUNT)).toMatchObject({ counter: 7 });
     expect(await times(1)).toMatchObject({ opened: NOW + 1, approved: NOW + 3 });
-    expect(await consentStatus(db, 'app_day', consentId(1), NOW + 4, () => true)).toBe('active');
+    expect(await consentStatus(db, 'app_day', consentId(1), NOW + 4, () => true, env.SIGNER_ACCOUNT)).toBe('active');
     // The share nobody used is untouched by all of that.
     expect(await times(2)).toEqual({ opened: null, approved: null, idle: QUIET.created + DAY, counter: 0 });
   });
@@ -145,10 +149,12 @@ describe('migration 0038_share_last_use', () => {
       idleUntil: NOW + 10 + DAY,
       absExpiresAt: NOW + 10 + DAY,
       deviceLabel: null,
+      sessionOpenedAt: null,
+      signer: env.SIGNER_ACCOUNT,
     };
-    expect(await insertShare(db, s)).toBe(true);
+    expect(await insertShare(db, s)).toBe('created');
     expect(await share(9)).toMatchObject({ created_at: NOW + 10, last_opened_at: NOW + 10, last_approved_at: NOW + 10, counter: 0 });
-    expect(await insertShare(db, { ...s, shareId: shareId(10) })).toBe(false);
+    expect(await insertShare(db, { ...s, shareId: shareId(10) })).toBe('exists');
   });
 
   it('the migrations applied again change nothing', async () => {

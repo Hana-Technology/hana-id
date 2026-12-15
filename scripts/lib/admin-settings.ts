@@ -23,7 +23,9 @@
 // its Google and email part, as the API's `withTokenMethods` keeps a passkey when the partner sets that part. Alone,
 // with a dry run and a reason, like `--early-addresses`. `on` is refused unless the manifest has a `passkey` block,
 // the env is a dev env (local*, sandbox*) on testnet and the app is a test app (pk_test_) whose methods include
-// Google (migration 0048's CHECK: a passkey only beside Google); `off` always works. Its `app_changes` row is
+// Google (migration 0048's CHECK: a passkey only beside Google), and for an app on a scope the manifest's `demoScopes`
+// lists (the public demo's) without `--allow-demo-scope`, whose use is printed and recorded in the row
+// (`demoScopeOverride: true`); `off` always works. Its `app_changes` row is
 // `passkey.login_on` / `passkey.login_off` with `{ loginMethods, reason }`: not `settings.changed`, whose
 // `loginMethods` the admin feed reads as email turned on or off.
 import { readFileSync, statSync } from 'node:fs';
@@ -662,17 +664,22 @@ export function loginMethodsOf(raw: string | null | undefined): string[] {
 export const PASSKEY_ON_NOTE =
   "GET /v1/app lists passkey for this app only while the env's PASSKEYS is on (the manifest's passkey block, deployed) and the scope's passkey client is in force on chain (scope:add-passkey-client). Passkeys made on a workers.dev sign-in host stop working when the env moves to its own domain (D1068).";
 
+/** The loud line every use of --allow-demo-scope prints (D1069), in app:settings and scope:add-passkey-client. */
+export function demoScopeOverrideLine(command: string, scopeId: string, reason: string | undefined): string {
+  return `DEMO SCOPE OVERRIDE (--allow-demo-scope): ${command} on ${scopeId}, the public demo's scope; reason: ${reason ?? '(none)'}. Recorded in app_changes.`;
+}
+
 /**
  * Plans `--passkey on|off` (D1069): one guarded write (the version and the column as read) with its `app_changes` row,
  * like the early addresses'. Refusals for `on` as the doc comment at the top of this file says; null write when the
  * column already says so.
  */
 export function planPasskeyLogin(
-  m: Pick<Manifest, 'name' | 'network' | 'passkey'>,
+  m: Pick<Manifest, 'name' | 'network' | 'passkey' | 'demoScopes'>,
   row: SettingsRow,
   currentRaw: string,
   on: boolean,
-  ctx: { now: number; actor?: CliActor; requestId?: string; reason?: string },
+  ctx: { now: number; actor?: CliActor; requestId?: string; reason?: string; allowDemoScope?: boolean },
 ): SettingsPlan {
   const methods = loginMethodsOf(currentRaw);
   const has = methods.includes('passkey');
@@ -682,7 +689,14 @@ export function planPasskeyLogin(
     if (row.environment !== 'test') throw new CliError('--passkey on is for test apps (pk_test_) only (D1068: a staff test app first; partners get the console switch, piece 7)');
     if (!methods.includes('google')) throw new CliError(`--passkey on needs Google among the app's sign-in methods (now ${methods.join(',')}): a passkey is offered only beside Google (migration 0048)`);
   }
+  // D1069: the public demo's scopes (the manifest's demoScopes) keep Google and email only, unless overridden; an
+  // override is printed and recorded in the change's own app_changes row (`demoScopeOverride: true`).
+  const demoOverride = on && !!m.demoScopes?.includes(row.scope_id);
+  if (demoOverride && !ctx.allowDemoScope) {
+    throw new CliError(`--passkey on is refused for ${row.id}: its scope ${row.scope_id} is the public demo's (envs/${m.name}.json demoScopes), which keeps Google and email only (D1069 point 6). Add --allow-demo-scope if this is really meant: it is recorded in the app's history`);
+  }
   const warnings = on ? [PASSKEY_ON_NOTE] : [];
+  if (demoOverride) warnings.push(demoScopeOverrideLine('app:settings --passkey on', row.scope_id, ctx.reason));
   if (has === on) return { write: null, lines: [`passkey sign-in: already ${on ? 'on' : 'off'} (login_methods ${methods.join(',')})`], warnings };
   const next = (on ? [...methods, 'passkey'] : methods.filter((x) => x !== 'passkey')).join(',');
   const actor = ctx.actor ?? { id: 'cli' };
@@ -691,7 +705,7 @@ export function planPasskeyLogin(
     where: `${sql`id = ${row.id}`} AND ${sql`settings_version = ${row.settings_version}`} AND ${sql`login_methods = ${currentRaw}`} AND deleted_at IS NULL`,
     set: [sql`settings_version = ${row.settings_version + 1}`, sql`login_methods = ${next}`],
   };
-  const detail = ctx.reason === undefined ? { loginMethods: next } : { loginMethods: next, reason: ctx.reason };
+  const detail = { loginMethods: next, ...(ctx.reason === undefined ? {} : { reason: ctx.reason }), ...(demoOverride ? { demoScopeOverride: true } : {}) };
   const write = settingsWrite(row, guard, { kind: on ? 'passkey.login_on' : 'passkey.login_off', detail }, [], { now: ctx.now, actor, requestId });
   return {
     write,
@@ -814,7 +828,7 @@ export async function appSettings(m: Manifest, idOrKey: string, args: Args, wher
     const current = readLoginMethods(deps, row.id);
     if (current === null) throw new Error('This env’s D1 does not take passkey in apps.login_methods yet: apply migration 0048 first (docs/operations.md)');
     const reason = parseReason(args.str('reason'));
-    const plan = planPasskeyLogin(m, row, current, passkey, { now, actor: deps.actor, requestId: deps.newRequestId?.(), reason });
+    const plan = planPasskeyLogin(m, row, current, passkey, { now, actor: deps.actor, requestId: deps.newRequestId?.(), reason, allowDemoScope: args.flag('allow-demo-scope') });
     for (const w of plan.warnings) deps.log(w);
     if (passkey) {
       // Read only, for the operator: whether the scope's passkey client is on chain yet (GET /v1/app needs it).

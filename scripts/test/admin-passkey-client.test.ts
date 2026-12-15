@@ -10,6 +10,7 @@ import { PASSKEY_CLIENT_DRY_RUN_LINE, PASSKEY_PROPOSE_GAS, authPasskeyPair, pass
 import { parseCli } from '../lib/cli.ts';
 import { TGAS, type TxSigner } from '../lib/near.ts';
 import { fullEntry, keychainKey, secretFragments, tempRoots } from './sim-fixtures.ts';
+import { d1Of, newHotDb, seedHotApp } from './hot-db.ts';
 
 const sandbox = loadEnv('sandbox-dev');
 const OWNER = 'hana-id-admin-dev1.testnet';
@@ -93,7 +94,7 @@ class FakeChain {
   }
 }
 
-const argv = (a: string[]) => parseCli(a, { strings: ['scope'], booleans: ['yes', 'allow-demo-scope'] });
+const argv = (a: string[]) => parseCli(a, { strings: ['scope', 'reason'], booleans: ['yes', 'allow-demo-scope'] });
 
 describe('authPasskeyPair', () => {
   it("is the auth origin's host and the auth origin; the manifest's passkey.rpId when the block is there", () => {
@@ -172,6 +173,46 @@ describe('scope:add-passkey-client', () => {
     noSecrets();
   });
 
+  it('--allow-demo-scope on a demo scope: printed, recorded in app_changes before the first send, then the usual flow (D1069)', async () => {
+    const db = newHotDb();
+    seedHotApp(db, { id: 'app_demo', key: 'pk_test_demo', scope: 's2' });
+    chain.scopes.set('s2', { id: 's2', owners: [{ Near: { account_id: OWNER } }], clients: [['google', 'demo.apps.googleusercontent.com']], allow_shared: true, pending: [], action_nonce: 9 });
+    const d1 = d1Of(db);
+    const order: string[] = [];
+    const d = { ...deps(), d1: (st: string) => (order.push(`d1:${st.slice(0, 6)}`), d1(st)), actor: { id: 'cli:tester' }, newRequestId: () => 'req_demo_1' };
+    const ledger = () => db.prepare("SELECT org_id, app_id, scope_id, kind, detail_json, actor_kind, actor_id, request_id FROM app_changes WHERE kind = 'passkey.demo_scope_override'").all();
+    const a = ['--scope', 's2', '--allow-demo-scope', '--reason', 'demo passkey drill'];
+    // The dry run prints the override and records nothing.
+    await scopeAddPasskeyClient(base, argv(a), d);
+    expect(out).toContain("DEMO SCOPE OVERRIDE (--allow-demo-scope): scope:add-passkey-client on s2, the public demo's scope; reason: demo passkey drill. Recorded in app_changes.");
+    expect(ledger()).toEqual([]);
+    expect(chain.sent).toEqual([]);
+    await scopeAddPasskeyClient(base, argv([...a, '--yes']), { ...d, rpc: { ...d.rpc, sendTx: async (...x: Parameters<typeof d.rpc.sendTx>) => (order.push('send'), d.rpc.sendTx(...x)) } });
+    expect(order.slice(0, 3)).toEqual(['d1:INSERT', 'd1:SELECT', 'send']);
+    expect(ledger()).toEqual([
+      {
+        org_id: 'org_legacy',
+        app_id: null,
+        scope_id: 's2',
+        kind: 'passkey.demo_scope_override',
+        detail_json: JSON.stringify({ command: 'scope:add-passkey-client', client: ['passkey', 'passkey:s2'], reason: 'demo passkey drill', demoScopeOverride: true }),
+        actor_kind: 'hana',
+        actor_id: 'cli:tester',
+        request_id: 'req_demo_1',
+      },
+    ]);
+    expect(out).toContain('Recorded the override in app_changes (passkey.demo_scope_override, request req_demo_1).');
+    expect(chain.scopes.get('s2')!.clients).toContainEqual(passkeyClient('s2'));
+  });
+
+  it('--allow-demo-scope whose record cannot be written sends nothing (D1069)', async () => {
+    chain.scopes.set('s2', { id: 's2', owners: [{ Near: { account_id: OWNER } }], clients: [], allow_shared: true, pending: [], action_nonce: 1 });
+    // No scopes row for s2 in this D1: the INSERT writes nothing, the read-back says so.
+    const d1 = d1Of(newHotDb());
+    await expect(scopeAddPasskeyClient(base, argv(['--scope', 's2', '--allow-demo-scope', '--reason', 'x', '--yes']), { ...deps(), d1 })).rejects.toThrow(/could not be recorded .*nothing sent/u);
+    expect(chain.sent).toEqual([]);
+  });
+
   it('retries an execute_change the block clock still sees as timelocked', async () => {
     chain.lagMs = 6_000;
     await run(['--scope', 's7', '--yes']);
@@ -216,13 +257,17 @@ describe('scope:add-passkey-client', () => {
       expect(sandbox.demoScopes).toEqual(['s2']);
       await refuses(/s2 is the public demo's scope \(envs\/sandbox-dev\.json demoScopes\): the demo keeps Google and email only .*--allow-demo-scope/u, ['--scope', 's2', '--yes']);
       expect(chain.reads).toBe(0);
-      // With the flag it goes on to the chain (here: no such scope on the fake).
-      await refuses(/No scope s2/u, ['--scope', 's2', '--allow-demo-scope']);
+      // The flag needs a reason, and somewhere to record it: still before any read.
+      await refuses(/--reason "<why>" is required/u, ['--scope', 's2', '--allow-demo-scope']);
+      await refuses(/--allow-demo-scope needs the API D1 to record the override/u, ['--scope', 's2', '--allow-demo-scope', '--reason', 'drill']);
+      expect(chain.reads).toBe(0);
       // A scope not listed is not the demo's.
       await refuses(/No scope s2/u, ['--scope', 's2'], { ...base, demoScopes: undefined });
     });
 
     it('a missing or malformed --scope, an unknown scope', async () => {
+      // (A demo scope with the override goes on to the chain like any other: here no such scope on the fake.)
+      await expect(scopeAddPasskeyClient(base, argv(['--scope', 's2', '--allow-demo-scope', '--reason', 'drill']), { ...deps(), d1: () => [] })).rejects.toThrow(/No scope s2/u);
       await refuses(/--scope is required/u, ['--yes']);
       await refuses(/--scope must be a scope id/u, ['--scope', 'S7#x']);
       await refuses(/No scope s9/u, ['--scope', 's9']);

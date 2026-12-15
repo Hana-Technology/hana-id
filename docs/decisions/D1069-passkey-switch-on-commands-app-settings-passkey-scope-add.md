@@ -8,7 +8,8 @@
      `apps.login_methods` and keeps the Google and email part (as the API's `withTokenMethods` keeps a passkey when a
      partner sets that part). `on` is refused unless the manifest has a `passkey` block, the env is a dev env
      (`local*`, `sandbox*`) on testnet, the app is a test app (`pk_test_`), and Google is among its methods (migration
-     0048's CHECK). `off` always works. It prints, read only, whether the scope's passkey client is on chain yet. The
+     0048's CHECK), and for an app on a `demoScopes` scope without `--allow-demo-scope` (re-review of PR 413; a use is
+     printed and its row's detail gets `demoScopeOverride: true`). `off` always works. It prints, read only, whether the scope's passkey client is on chain yet. The
      console's schema is unchanged: partners still set only `google` / `google,email` (piece 7 is not built).
   2. **Its `app_changes` row is a new kind, `passkey.login_on` / `passkey.login_off`**, with detail `{ loginMethods,
      reason }`, titled "Passkey sign-in turned on by Journear" / "turned off by Journear". Not `settings.changed`:
@@ -18,7 +19,10 @@
   3. **`admin <env> scope:add-passkey-client --scope <id> [--allow-demo-scope] [--yes]`** (gap G2), modelled on
      `scope:add-email-client`: dev envs (`local*`, `sandbox*`) on testnet with the manifest's `passkey` block only, and
      refused for a scope in the manifest's new optional `demoScopes` (`["s2"]` on sandbox-dev) without
-     `--allow-demo-scope` (security review of PR 413); refused while paused, unless `get_passkey_config` has the env's auth origin pair in force
+     `--allow-demo-scope` (security review of PR 413). Any use of the override (re-review) needs `--reason`, prints
+     `DEMO SCOPE OVERRIDE` and is recorded before anything is sent: a scope-level `app_changes` row
+     `passkey.demo_scope_override` (new kind, titled "Passkeys allowed for the public demo by Journear"), read back,
+     else nothing is sent; refused while paused, unless `get_passkey_config` has the env's auth origin pair in force
      (`<manifest passkey.rpId, else the auth origin's host> <authOrigin>`), and when the client is already there; signed
      by the scope's `Owner::Near` with the same key loader (`~/.near-credentials/<network>/`; the email command does not
      read `.secrets/` for the owner either); `propose_change({scope_id, auth: "Near", change: {AddClient: {provider:

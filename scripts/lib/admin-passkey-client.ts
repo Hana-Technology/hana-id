@@ -1,4 +1,4 @@
-// admin.ts scope:add-passkey-client --scope <id> [--allow-demo-scope] [--yes]: adds a scope's passkey client ("passkey", "passkey:<scope>")
+// admin.ts scope:add-passkey-client --scope <id> [--allow-demo-scope --reason <why>] [--yes]: adds a scope's passkey client ("passkey", "passkey:<scope>")
 // on chain (gap G2 of the passkey go-live checklist, D1068 point 3), modelled on scope:add-email-client.
 //
 // A passkey client takes no client proof (contracts/hana-signer/src/registry.rs `propose_change`: "A passkey client
@@ -20,7 +20,9 @@
 //
 // Refused before any read (D1069): an env that is not a dev env (`local*`, `sandbox*`) on testnet; a manifest without
 // the `passkey` block (the switch-on branch adds it, docs/operations.md "Switching passkeys on (sandbox-dev)"); and a
-// scope the manifest's `demoScopes` lists (the public demo keeps Google and email only), unless --allow-demo-scope.
+// scope the manifest's `demoScopes` lists (the public demo keeps Google and email only), unless --allow-demo-scope
+// --reason "<why>": an override is printed and, before anything is sent, recorded as a scope-level `app_changes` row
+// (`passkey.demo_scope_override`) in the API's D1 (--remote for a deployed env).
 //
 // Testnet only: passkeys are testnet only (packages/env `passkeyProblems`). The client alone turns nothing on for
 // users: `GET /v1/app` lists `passkey` only with the env's `PASSKEYS` (the manifest's `passkey` block) and the app's
@@ -33,6 +35,10 @@ import { type Args, CliError } from './cli.ts';
 import { tryView } from './contract.ts';
 import { EXECUTE_GAS, MAX_WAIT_MS, PROPOSE_DEPOSIT, type ScopeView, executeWhenDue, nearOwnerKey } from './admin-email-client.ts';
 import { explorerTx, type NearRpc, TGAS } from './near.ts';
+import { parseReason } from './admin-instant-signin.ts';
+import { demoScopeOverrideLine } from './admin-settings.ts';
+import type { CliActor } from './admin-sql.ts';
+import { sql } from './sql.ts';
 
 export const PASSKEY_CLIENT_DRY_RUN_LINE = 'Dry run: re-run with --yes to send.';
 
@@ -45,6 +51,13 @@ export const PASSKEY_PROPOSE_GAS = 100n * TGAS;
 export interface PasskeyClientDeps {
   rpc: Pick<NearRpc, 'chainId' | 'view' | 'sendTx' | 'accessKeys'>;
   log: (line: string) => void;
+  /**
+   * The API's D1, only to record a --allow-demo-scope override (D1069) before anything is sent. Absent: an override
+   * is refused.
+   */
+  d1?: (statement: string) => Record<string, unknown>[];
+  actor?: CliActor;
+  newRequestId?: () => string;
   /** Home directory holding ~/.near-credentials (default: the user's home). */
   home?: string | undefined;
   now?: () => number;
@@ -100,9 +113,13 @@ export async function scopeAddPasskeyClient(m: Manifest, args: Args, deps: Passk
   if (!m.passkey) throw new CliError(`envs/${m.name}.json has no passkey block: passkeys are off in ${m.name}, so a passkey client would be for nothing. The switch-on branch adds the block first (docs/operations.md "Switching passkeys on (sandbox-dev)")`);
   const scopeId = args.required('scope');
   if (!isScopeId(scopeId)) throw new CliError('--scope must be a scope id (s1, s2, …)');
-  if (m.demoScopes?.includes(scopeId) && !args.flag('allow-demo-scope')) {
-    throw new CliError(`${scopeId} is the public demo's scope (envs/${m.name}.json demoScopes): the demo keeps Google and email only (D1069 point 6). Use the staff test scope, or add --allow-demo-scope if this is really meant`);
+  const demoOverride = !!m.demoScopes?.includes(scopeId);
+  if (demoOverride && !args.flag('allow-demo-scope')) {
+    throw new CliError(`${scopeId} is the public demo's scope (envs/${m.name}.json demoScopes): the demo keeps Google and email only (D1069 point 6). Use the staff test scope, or add --allow-demo-scope --reason "<why>" if this is really meant (it is recorded in app_changes)`);
   }
+  // An override needs a reason and somewhere to record it, both checked before any read.
+  const overrideReason = demoOverride ? parseReason(args.str('reason')) : undefined;
+  if (demoOverride && !deps.d1) throw new CliError('--allow-demo-scope needs the API D1 to record the override: nothing read, nothing sent');
   const pair = authPasskeyPair(m);
   const { rpc, log } = deps;
   const now = deps.now ?? Date.now;
@@ -135,6 +152,19 @@ export async function scopeAddPasskeyClient(m: Manifest, args: Args, deps: Passk
   log(`  owner ${owner.accountId} (Owner::Near; full-access key ${owner.publicKey} from ${owner.source})`);
   log(`  scope: action_nonce ${scope.action_nonce}; clients ${JSON.stringify(scope.clients)}; ${scope.pending.length} pending change(s)`);
   log(`  passkey address in force: ${shown} (get_passkey_config)`);
+  if (demoOverride) log(demoScopeOverrideLine('scope:add-passkey-client', scopeId, overrideReason));
+  /** Records the override in app_changes before the first send (D1069); refuses when the row isn't there after. */
+  const recordOverride = (): void => {
+    if (!demoOverride) return;
+    const requestId = deps.newRequestId?.() ?? `cli_${now()}`;
+    for (const statement of demoScopeOverrideSql({ at: now(), scopeId, client, reason: overrideReason!, actor: deps.actor ?? { id: 'cli' }, requestId })) {
+      const rows = deps.d1!(statement);
+      if (statement.startsWith('SELECT') && Number(rows[rows.length - 1]?.recorded ?? 0) !== 1) {
+        throw new Error(`The override could not be recorded (no scope ${scopeId} row in the API D1?): nothing sent`);
+      }
+    }
+    log(`Recorded the override in app_changes (passkey.demo_scope_override, request ${requestId}).`);
+  };
 
   let changeId: number;
   let unlockAt: number;
@@ -144,6 +174,7 @@ export async function scopeAddPasskeyClient(m: Manifest, args: Args, deps: Passk
     log(`  AddClient ${JSON.stringify(client)} is already pending as change #${changeId} (unlocks ${iso(unlockAt)}): not proposing it again`);
     log(`Plan:\n  1. execute_change({"scope_id":"${scopeId}","change_id":${changeId}}) once due, signed by ${owner.accountId}, ${EXECUTE_GAS / TGAS} Tgas, no deposit\n  2. check get_scope lists ${JSON.stringify(client)}`);
     if (!args.flag('yes')) return void log(PASSKEY_CLIENT_DRY_RUN_LINE);
+    recordOverride();
   } else {
     const callArgs = { scope_id: scopeId, auth: 'Near', change: { AddClient: { provider: client[0], aud: client[1] } }, client_proof: null };
     log(
@@ -152,6 +183,7 @@ export async function scopeAddPasskeyClient(m: Manifest, args: Args, deps: Passk
         `\n  3. check get_scope lists ${JSON.stringify(client)}`,
     );
     if (!args.flag('yes')) return void log(PASSKEY_CLIENT_DRY_RUN_LINE);
+    recordOverride();
     const { hash, value } = await rpc.sendTx({ accountId: owner.accountId, keyPair: owner.keyPair }, m.signer, [actionCreators.functionCall('propose_change', callArgs, PASSKEY_PROPOSE_GAS, PROPOSE_DEPOSIT)]);
     if (typeof value !== 'number' || !Number.isSafeInteger(value)) throw new Error(`propose_change returned ${JSON.stringify(value)}, not a change id (tx ${hash})`);
     changeId = value;
@@ -166,4 +198,16 @@ export async function scopeAddPasskeyClient(m: Manifest, args: Args, deps: Passk
   const final = await tryView<ScopeView>(rpc, m.signer, 'get_scope', { scope_id: scopeId });
   if (!final || !hasClient(final, scopeId)) throw new Error(`get_scope(${scopeId}) doesn't list ${JSON.stringify(client)} after execute_change`);
   log(`Done: get_scope(${scopeId}) lists ${JSON.stringify(client)} (clients ${JSON.stringify(final.clients)}).`);
+}
+
+/**
+ * The `app_changes` row for a --allow-demo-scope use (D1069): scope-level (no app), org from the API's `scopes` row,
+ * kind `passkey.demo_scope_override`, actor Hana staff; then a read-back of that row by its request id.
+ */
+export function demoScopeOverrideSql(r: { at: number; scopeId: string; client: [string, string]; reason: string; actor: CliActor; requestId: string }): [string, string] {
+  const detail = JSON.stringify({ command: 'scope:add-passkey-client', client: r.client, reason: r.reason, demoScopeOverride: true });
+  return [
+    sql`INSERT INTO app_changes (at, org_id, app_id, scope_id, kind, detail_json, actor_kind, actor_id, request_id) SELECT ${r.at}, org_id, NULL, scope_id, ${'passkey.demo_scope_override'}, ${detail}, ${'hana'}, ${r.actor.id}, ${r.requestId} FROM scopes WHERE scope_id = ${r.scopeId}`,
+    sql`SELECT COUNT(*) AS recorded FROM app_changes WHERE request_id = ${r.requestId}`,
+  ];
 }

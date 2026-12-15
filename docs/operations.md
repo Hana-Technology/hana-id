@@ -6865,7 +6865,7 @@ admin <env> app:settings <app id | publishable key> --passkey on|off --reason "<
 admin <env> scope:register [--client <google client id> …] [--allow-shared] (--owner-near <account> | --owner-google <sub>) […]
              [--member <council member>] [--approve-with <council member>] [--yes]
 admin <env> scope:add-email-client --scope <scope id> [--yes]      # dev envs only (local*, sandbox*), D253
-admin <env> scope:add-passkey-client --scope <scope id> [--allow-demo-scope] [--yes]    # dev envs with the passkey block, D1069
+admin <env> scope:add-passkey-client --scope <scope id> [--allow-demo-scope --reason "<why>"] [--yes] [--remote]    # dev envs with the passkey block, D1069
 admin <env> exit-clients:add --provider <p> --aud <aud> [--member <m>] [--approve-with <m>] [--yes]   # keeps every exit client, D1069
 admin <env> issuer-keys:lead-times [--remote]
 admin <env> owner:call <method> [--args '<json>'] [--gas <Tgas>] [--member <m>] [--approve-with <m>] [--retire-exit-client "<provider> <aud>"]... [--yes]
@@ -6903,7 +6903,10 @@ Run as `corepack pnpm --filter @hana-id/scripts run admin <env> <command> …`. 
 - `scope:add-passkey-client --scope <id>` (D1069): adds the scope's passkey client `("passkey",
   "passkey:<id>")`, which takes no client proof. Refused before any read in an env that is not a dev env (`local*`,
   `sandbox*`) on testnet, without the manifest's `passkey` block, and for a scope in the manifest's `demoScopes` (the
-  public demo's, `s2` on sandbox-dev: it keeps Google and email) unless `--allow-demo-scope`. Read only first: the contract not paused, `get_passkey_config` with
+  public demo's, `s2` on sandbox-dev: it keeps Google and email) unless `--allow-demo-scope --reason "<why>"`: an
+  override prints `DEMO SCOPE OVERRIDE` and, before anything is sent, writes a scope-level `app_changes` row
+  `passkey.demo_scope_override` (`{ command, client, reason, demoScopeOverride }`) to the API's D1 (`--remote` for a
+  deployed env); if the row isn't there after, nothing is sent. Read only first: the contract not paused, `get_passkey_config` with
   the env's auth origin pair **in force** (the manifest's `passkey.rpId`, else the auth origin's host, and the auth
   origin; waiting is not enough), the client not there yet, and a NEAR owner of the scope with a full-access key in
   `~/.near-credentials/<network>/` and on chain (the email command's loader). The dry run prints the exact
@@ -6927,7 +6930,8 @@ Run as `corepack pnpm --filter @hana-id/scripts run admin <env> <command> …`. 
 - `app:settings <app> --passkey on|off --reason "<why>" [--yes]` (D1069): adds or drops `passkey` in the app's
   `login_methods`, keeping its Google and email part. Alone, a dry run without `--yes`, refused without a one-line
   reason. `on` only for a `pk_test_` app with Google among its methods, in a dev env (`local*`, `sandbox*`) on testnet
-  whose manifest has the `passkey` block; `off` always. It also prints whether the scope's passkey client is on chain
+  whose manifest has the `passkey` block, and not for an app on a `demoScopes` scope unless `--allow-demo-scope`
+  (printed as `DEMO SCOPE OVERRIDE`, and the row's detail gets `demoScopeOverride: true`); `off` always. It also prints whether the scope's passkey client is on chain
   (`GET /v1/app` lists `passkey` only with it, the env's `PASSKEYS` and the row). One write: `settings_version` + 1 and
   an `app_changes` row `passkey.login_on` / `passkey.login_off` with `{ loginMethods, reason }`, which **the partner
   reads** in the app's history ("Passkey sign-in turned on by Journear"): write the reason for them. Needs migration

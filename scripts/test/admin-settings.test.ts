@@ -145,7 +145,7 @@ beforeEach(() => {
     run: async (argv, m = sandbox) => {
       const args = parseCli(argv, {
         strings: ['app', 'persistence', 'session-ttl', 'idle-ttl', 'raw-sign', 'google-web-client', 'auto-approve', 'identity-email', 'mainnet-demo', 'early-addresses', 'passkey', 'reason'],
-        booleans: ['remote', 'yes'],
+        booleans: ['remote', 'yes', 'allow-demo-scope'],
       });
       const deps: AppSettingsDeps = {
         // The harness's database as it is now (a test may swap in one at an older migration).
@@ -522,6 +522,26 @@ describe('app:settings --passkey (D1069: passkey sign-in for a staff test app)',
     await expect(h.run(['--passkey', 'on', '--reason', 'x', '--yes'], pk)).rejects.toThrow(/needs Google/u);
     expect(ledger(h.db)).toEqual([]);
     expect(ledger(h.db, LIVE)).toEqual([]);
+  });
+
+  it("on is refused for an app on the public demo's scope (demoScopes) unless --allow-demo-scope, which is printed and recorded (D1069)", async () => {
+    const demo = { ...pk, demoScopes: [SCOPE] };
+    await expect(h.run(['--passkey', 'on', '--reason', 'x', '--yes'], demo)).rejects.toThrow(new RegExp(`its scope ${SCOPE} is the public demo's \\(envs/sandbox-dev\\.json demoScopes\\).*--allow-demo-scope`, 'u'));
+    expect(methods()).toBe('google');
+    expect(ledger(h.db)).toEqual([]);
+    // Off is never refused for it.
+    set({ login_methods: 'google,passkey' });
+    await h.run(['--passkey', 'off', '--reason', 'demo stays off', '--yes'], demo);
+    expect(methods()).toBe('google');
+    h.out.length = 0;
+    await h.run(['--passkey', 'on', '--reason', 'demo passkey drill', '--allow-demo-scope', '--yes'], demo);
+    expect(h.out).toContain(`DEMO SCOPE OVERRIDE (--allow-demo-scope): app:settings --passkey on on ${SCOPE}, the public demo's scope; reason: demo passkey drill. Recorded in app_changes.`);
+    expect(methods()).toBe('google,passkey');
+    expect(JSON.parse(String(ledger(h.db).at(-1)!.detail_json))).toEqual({ loginMethods: 'google,passkey', reason: 'demo passkey drill', demoScopeOverride: true });
+    // The flag on a scope that is not the demo's changes nothing in the row.
+    set({ login_methods: 'google' });
+    await h.run(['--passkey', 'on', '--reason', 'plain', '--allow-demo-scope', '--yes'], pk);
+    expect(JSON.parse(String(ledger(h.db).at(-1)!.detail_json))).toEqual({ loginMethods: 'google,passkey', reason: 'plain' });
   });
 
   it('goes alone, takes only on or off, and needs a one-line reason', async () => {

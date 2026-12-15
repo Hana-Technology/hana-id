@@ -109,9 +109,10 @@ const USAGE = `Usage: admin.ts <env> <command> [options] [--remote]
                [--mainnet-demo on|off]   (alone; a test app in a dev env on testnet only: D428)
                [--early-addresses on|off --reason "<why>" [--yes]]   (alone; instant sign-in's per-app switch, D982;
                needs migration 0040; a dry run without --yes; the reason goes in its app_changes row)
-               [--passkey on|off --reason "<why>" [--yes]]   (alone; D1069: adds or drops \`passkey\` in the app's
-               login_methods, keeping its Google and email part; on only for a pk_test_ app with Google, in a dev env
-               (local*, sandbox*) on testnet whose manifest has a \`passkey\` block; off always; needs migration 0048;
+               [--passkey on|off --reason "<why>" [--allow-demo-scope] [--yes]]   (alone; D1069: adds or drops
+               \`passkey\` in the app's login_methods, keeping its Google and email part; on only for a pk_test_ app
+               with Google, in a dev env (local*, sandbox*) on testnet whose manifest has a \`passkey\` block, and not
+               on a demoScopes scope without --allow-demo-scope (printed and recorded in the row); off always; needs migration 0048;
                a dry run without --yes; the reason goes in its app_changes row, passkey.login_on / passkey.login_off,
                which the partner reads)
   scope:register [--client <google client id> …] [--allow-shared] (--owner-near <account> | --owner-google <sub>) […]
@@ -122,10 +123,11 @@ const USAGE = `Usage: admin.ts <env> <command> [options] [--remote]
                and the chain's email keys), the scope's NEAR owner sends propose_change (0.01 NEAR), then once due
                (waited here up to 10 min) execute_change, and get_scope is checked. Elsewhere the proof comes from the
                issuer's staff route behind Cloudflare Access
-  scope:add-passkey-client --scope <scope id> [--allow-demo-scope] [--yes]
+  scope:add-passkey-client --scope <scope id> [--allow-demo-scope --reason "<why>"] [--yes] [--remote]
                dev envs (local*, sandbox*) on testnet with the manifest's passkey block only, D1069: adds the scope's
                passkey client ("passkey", "passkey:<scope>"), which takes no client proof. Refused for a scope in the
-               manifest's demoScopes (the public demo's) without --allow-demo-scope, and unless get_passkey_config
+               manifest's demoScopes (the public demo's) without --allow-demo-scope and a --reason (an override is
+               printed and recorded in the API D1's app_changes before anything is sent), and unless get_passkey_config
                has the env's auth origin pair in force; the scope's
                NEAR owner (key from ~/.near-credentials) sends propose_change (0.01 NEAR, 100 Tgas), then once due
                (waited here up to 10 min) execute_change, and get_scope is checked. Dry run without --yes prints the
@@ -469,7 +471,7 @@ async function main(): Promise<void> {
       await scopeAddEmailClient(m, args, ownerDeps(m));
       return;
     case 'scope:add-passkey-client':
-      await scopeAddPasskeyClient(m, args, ownerDeps(m));
+      await scopeAddPasskeyClient(m, args, { ...ownerDeps(m), d1: (statement) => d1Execute(m, statement, { remote }), actor: cliActor(), newRequestId: cliIds.request });
       return;
     case 'issuer-keys:lead-times':
       for (const line of leadTimesReport(d1Execute<ObservationRow>(m, LEAD_TIMES_SQL, { remote }), Date.now(), where)) console.log(line);

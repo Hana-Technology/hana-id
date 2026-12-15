@@ -80,6 +80,7 @@ export const APP_CHANGE_KINDS = [
   // `detail_json` is `{ loginMethods, reason }`, the column's new value and staff's own words, which the partner reads).
   'passkey.login_on',
   'passkey.login_off',
+  'passkey.demo_scope_override',
 ] as const;
 export type AppChangeKind = (typeof APP_CHANGE_KINDS)[number];
 
@@ -122,6 +123,7 @@ export const ACTION_TITLES: Readonly<Record<string, string>> = {
   'passkey.stop_cleared': 'Passkey sign-in turned back on by Journear',
   'passkey.login_on': 'Passkey sign-in turned on by Journear',
   'passkey.login_off': 'Passkey sign-in turned off by Journear',
+  'passkey.demo_scope_override': 'Passkeys allowed for the public demo by Journear',
   'suspension.set': 'App suspended',
   'suspension.cleared': 'Suspension lifted',
   'suspension.org_set': 'All apps suspended',

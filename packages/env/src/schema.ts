@@ -698,6 +698,16 @@ export const manifestSchema = z
      */
     passkey: z.object({ rpId: z.string().min(1).max(253) }).strict().optional(),
     /**
+     * D1069: the scopes the env's public demo pages use (`["s2"]` on sandbox-dev). Staff tools that would change who can
+     * sign in to a scope refuse these unless told otherwise (`scope:add-passkey-client --allow-demo-scope`). Absent: none.
+     */
+    demoScopes: z
+      .array(z.string().regex(/^s[1-9]\d{0,9}$/u, 'a scope id (s1, s2, …)'))
+      .min(1)
+      .max(16)
+      .refine((v) => new Set(v).size === v.length, 'each scope once')
+      .optional(),
+    /**
      * D1060: the passkey removal burst alarm's levels (`removal-alarm.ts`): `{ requests: { warn: {hour?, day?, week?},
      * alarm: {hour?, day?, week?} }, disputedCancels: { warn, alarm } }`. The API counts, env-wide, the removal requests
      * and cancels it relayed; a count reaching a level writes one `passkey_removal_burst` security event for that

@@ -250,12 +250,11 @@ function decodeOr(fnAbi: ReturnType<typeof fn>, data: Uint8Array, what: string):
  * the intent's input the hub asset and its input amount ≤ g, and the intent itself the user's own (checkSwapIntent);
  * or exactly the four calls of a USDC ⇄ USDC bridge (checkBridgeCalls). So the funds reach the signer's own hub wallet,
  * the hub calls can spend at most the deposited amount of the deposited asset, and what comes out is delivered to the
- * user's own wallet. Returns the bridge or swap it found, `null` for empty `data`, or why it isn't read.
+ * user's own wallet. Returns the bridge or swap it found, or `null` for empty `data`; throws Unread for anything else.
+ * Internal: only the entry points that first check the contract and the network (readSodaxDeposit,
+ * readSodaxEvmDeposit, readSodaxStellarDeposit) reach it, so no caller can read hub calls without those checks (the
+ * export that checked neither was removed after the reader's review).
  */
-export function readSodaxHubCalls(dataHex: string, hubAsset: string | undefined, amount: bigint, listing: SodaxAssetListing, receivers?: SodaxReceivers, spoke?: SodaxSpokeDeposit): SodaxRoute | null | SodaxUnread {
-  return reading(() => hubCalls(dataHex, hubAsset, amount, listing, receivers, spoke));
-}
-
 function hubCalls(dataHex: string, hubAsset: string | undefined, amount: bigint, listing: SodaxAssetListing, receivers?: SodaxReceivers, spoke?: SodaxSpokeDeposit): SodaxRoute | null {
   if (!spoke) return unknownCall('a Sodax deposit whose hub wallet can’t be checked');
   checkSpokeHubWallet(spoke);

@@ -31,7 +31,6 @@ import {
   type SodaxSpokeDeposit,
   type SodaxUnread,
   readSodaxEvmDeposit,
-  readSodaxHubCalls,
   readSodaxStellarDeposit,
 } from './sodax-deposit.ts';
 import { MAINNET_DEMO_BALANCE_ENDPOINTS, MAINNET_DEMO_EVM_CHAINS, MAINNET_DEMO_TX_CAP_USD_MICROS, STELLAR_MAINNET_PASSPHRASE } from './networks.ts';
@@ -39,6 +38,7 @@ import { MAINNET_DEMO_ASSETS, MAINNET_DEMO_PRICE_BOUNDS, type MainnetDemoAsset, 
 
 export { MAINNET_DEMO_ASSETS, MAINNET_DEMO_PRICE_BOUNDS, type MainnetDemoAsset, type MainnetDemoPriceBook, type MainnetDemoPriceEntry, type MainnetDemoPriceSource, fixedMainnetDemoPrices, parseMainnetDemoPrices } from './mainnet-demo-prices.ts';
 export { sodaxHubWallet, sodaxHubWalletOf } from './sodax-deposit.ts';
+export { type SodaxOwnAddressesOptions, sodaxOwnAddresses } from './sodax-own-addresses.ts';
 
 /** USD in millionths of a dollar. */
 export type UsdMicros = bigint;
@@ -269,17 +269,6 @@ function demoRoute(route: SodaxRoute): DemoRoute {
   if ('bridge' in route) return { bridge: route.bridge };
   const { toChain, recipient, minimumOutput, outputSymbol } = route.swap;
   return { swap: { toChain, recipient, minimumOutput, outputSymbol } };
-}
-
-/**
- * A Sodax deposit's spoke side and `data`, read by the shared reader (readSodaxHubCalls, which says what each shape
- * is): the bridge or swap it found, else null. Throws the demo's refusal for anything the reader doesn't read.
- */
-export function checkSodaxHubCalls(dataHex: string, hubAsset: string | undefined, amount: bigint, recipients?: DemoBridgeRecipients, spoke?: DemoSpokeDeposit): DemoRoute | null {
-  const r = readSodaxHubCalls(dataHex, hubAsset, amount, MAINNET_DEMO, recipients, spoke);
-  if (r === null) return null;
-  if ('kind' in r) return refuse(r);
-  return demoRoute(r);
 }
 
 /** A deposit's spoke side, for the hub wallet and intent checks (sodax-deposit.ts). */

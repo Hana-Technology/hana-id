@@ -1869,7 +1869,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
   private passkeySettings: SettingsRead | null = null;
 
   private passkeySettingsRead(fresh = false): SettingsRead {
-    if (!this.passkeySettings || fresh) this.passkeySettings = startSettingsRead(passkeyViews(this.ctx, this.abortCtl.signal), this.ctx.config.scopeId, () => this.ctx.clock.now());
+    if (!this.passkeySettings || fresh) this.passkeySettings = startSettingsRead(retriedViews(this.ctx, this.abortCtl.signal), this.ctx.config.scopeId, () => this.ctx.clock.now());
     return this.passkeySettings;
   }
 
@@ -2562,7 +2562,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         nonce,
         expiresAtMs: x.passkeyExpiresAtMs,
         nowMs: () => ctx.clock.now(),
-        views: passkeyViews(ctx, this.abortCtl.signal),
+        views: retriedViews(ctx, this.abortCtl.signal),
         settings: (fresh: boolean) => this.passkeySettingsRead(fresh),
       };
       let answer = first;
@@ -3689,7 +3689,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
    */
   private async confirmed(via: IdentityRef, viaView: IdentityView, path: IdentityRef, early: EarlyPath | null = null): Promise<void> {
     const snap = early && sameRef(early.self, via) ? await early.confirm : null;
-    const views = snap && snap.view === viaView && sameRef(snap.root, path) ? earlyViews(this.ctx.config.scopeId, snap.raw) : this.ctx.near.independent(this.abortCtl.signal);
+    const views = snap && snap.view === viaView && sameRef(snap.root, path) ? earlyViews(this.ctx.config.scopeId, snap.raw) : retriedViews(this.ctx, this.abortCtl.signal);
     try {
       await confirmPath({ scopeId: this.ctx.config.scopeId, via, viaView, path, views });
     } catch (e) {
@@ -4486,7 +4486,7 @@ export class PendingLink extends PopupTask<MadeLink> {
     try {
       [open, account] = await Promise.all([
         ctx.near.linksOpen(),
-        passkeyRoot ? readPasskeyAccount(ctx.near.independent(this.abortCtl.signal), scopeId, root.sub) : ctx.near.account(scopeId, root.provider, root.sub),
+        passkeyRoot ? readPasskeyAccount(retriedViews(ctx, this.abortCtl.signal), scopeId, root.sub) : ctx.near.account(scopeId, root.provider, root.sub),
       ]);
     } catch {
       this.check();
@@ -4843,7 +4843,7 @@ class Afterword {
     const { ctx, follow } = this;
     const pk = this.passkey as PasskeyBannerSignIn;
     const scopeId = ctx.config.scopeId;
-    const views = passkeyViews(ctx, this.signal.signal);
+    const views = retriedViews(ctx, this.signal.signal);
     // One settings read for every action tried (a failed one is read once more, as a sign-in's).
     let read: SettingsRead | null = null;
     const settings = (fresh: boolean): SettingsRead => {
@@ -5100,12 +5100,13 @@ interface PasskeyLinkInput {
 }
 
 /**
- * The env's two providers for a passkey's check (its settings, its record, its identity), each read alone, a read
- * that failed made once more on the same provider after a short pause (`retryAfterPause`, within the read's own time
- * bound; never for an answer, whatever it says). Null without a second provider (every passkey is then refused).
+ * The env's two providers, each read alone, a read that failed made once more on the same provider after a short
+ * pause (`retryAfterPause`, within the NearView's own per-request limit; never for an answer, whatever it says): for
+ * the reads that stop a sign-in when they fail (a passkey's check, D263's confirmation of a member's path, a passkey
+ * wallet's account at the link gate). Under any `sharedViews`, never over it. Null without a second provider.
  */
-export function passkeyViews(ctx: Pick<LoginContext, 'near' | 'timers' | 'perfNow'>, signal: AbortSignal): IndependentViews | null {
-  return retryAfterPause(ctx.near.independent(signal), { timers: ctx.timers, now: () => ctx.perfNow(), signal });
+export function retriedViews(ctx: Pick<LoginContext, 'near' | 'timers' | 'perfNow'>, signal: AbortSignal): IndependentViews | null {
+  return retryAfterPause(ctx.near.independent(signal), { timers: ctx.timers, now: () => ctx.perfNow(), boundMs: ctx.near.viewTimeoutMs, signal });
 }
 
 /**
@@ -5150,7 +5151,7 @@ async function passkeyLinkStep(ctx: LoginContext, follow: FollowChannel, i: Pass
   const nonce = base64UrlDecode(accountNonce);
   let outcome: PasskeyOutcome;
   try {
-    const views = passkeyViews(ctx, i.signal);
+    const views = retriedViews(ctx, i.signal);
     outcome = await checkPasskeyAnswer(reply.passkey, {
       env: ctx.env,
       scopeId,

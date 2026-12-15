@@ -109,8 +109,12 @@ export async function confirmPath(i: PathConfirmInput): Promise<void> {
 
 /** The least pause before a failed read is made once more (`retryAfterPause`). */
 export const VIEW_RETRY_PAUSE_MS = 300;
-/** Up to this much more, at random, so reads that failed together are not all made again at the same moment. */
-export const VIEW_RETRY_JITTER_MS = 400;
+/**
+ * Up to this much more, at random, so reads that failed together (one sign-in's burst) are spread over more than a
+ * second when they are made again, not all inside one rate-limit window. Pause and jitter still leave the retry at
+ * least VIEW_RETRY_MIN_MS of an 8 s read.
+ */
+export const VIEW_RETRY_JITTER_MS = 1_200;
 /** A retry is made only when at least this much of the read's time is left after the pause. */
 export const VIEW_RETRY_MIN_MS = 1_000;
 
@@ -119,7 +123,10 @@ export interface RetryAfterPauseOptions {
   timers?: { setTimeout(fn: () => void, ms: number): unknown; clearTimeout(handle: unknown): void };
   /** A monotonic clock (ms). Default performance.now. */
   now?: () => number;
-  /** A read's whole time, first try, pause and retry together. Default NEAR_RPC_TIMEOUT_MS: one request's own limit. */
+  /**
+   * A read's whole time, first try, pause and retry together: the reader's own per-request limit (the vault passes
+   * its NearView's `viewTimeoutMs`, which may be shorter). Default NEAR_RPC_TIMEOUT_MS.
+   */
   boundMs?: number;
   /** [0, 1): the jitter. Default Math.random. */
   random?: () => number;
@@ -137,9 +144,11 @@ export interface RetryAfterPauseOptions {
  * read alone, never one through the other), so the two-provider rule is exactly as strong: both providers' answers,
  * agreeing, or nothing.
  *
- * All within one read's existing time bound (`boundMs`, NEAR_RPC_TIMEOUT_MS): the retry is made only when the pause
- * and VIEW_RETRY_MIN_MS still fit, and it gets only the time left (passed as its own limit, and enforced here too). A
- * read that used its whole time (a timeout) is therefore not made again: the sign-in never waits longer than before.
+ * All within one read's existing time bound (`boundMs`: the reader's own per-request limit): the retry is made only
+ * when the pause and VIEW_RETRY_MIN_MS still fit, and the time left is measured again AFTER the pause (a hidden tab's
+ * throttled timer can stretch it), so the retry gets only what is really left (passed as its own limit, and enforced
+ * here too) or is not made. A read that used its whole time (a timeout) is therefore not made again: the sign-in
+ * never waits longer than before.
  */
 export function retryAfterPause(views: IndependentViews, o?: RetryAfterPauseOptions): IndependentViews;
 export function retryAfterPause(views: IndependentViews | null, o?: RetryAfterPauseOptions): IndependentViews | null;
@@ -184,10 +193,12 @@ export function retryAfterPause(views: IndependentViews | null, o: RetryAfterPau
       } catch (e) {
         if (e instanceof NearMalformedAnswer || o.signal?.aborted) throw e;
         const wait = VIEW_RETRY_PAUSE_MS + Math.floor(Math.min(Math.max(random(), 0), 0.999) * VIEW_RETRY_JITTER_MS);
-        const left = bound - (now() - began) - wait;
-        if (left < VIEW_RETRY_MIN_MS) throw e;
+        if (bound - (now() - began) - wait < VIEW_RETRY_MIN_MS) throw e;
         await pause(wait);
         if (o.signal?.aborted) throw e;
+        // Measured again: the pause may have lasted longer than asked (a throttled timer in a hidden tab).
+        const left = bound - (now() - began);
+        if (left < VIEW_RETRY_MIN_MS) throw e;
         return limited(read(method, args, { timeoutMs: left }), left);
       }
     };

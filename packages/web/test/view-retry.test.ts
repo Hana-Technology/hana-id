@@ -6,6 +6,7 @@ import { nearReader } from '../src/auth/near-rpc.ts';
 import { NEAR_RPC_TIMEOUT_MS, NearMalformedAnswer, independentViewValue } from '../src/near-call.ts';
 import { type IndependentViews, VIEW_RETRY_JITTER_MS, VIEW_RETRY_MIN_MS, VIEW_RETRY_PAUSE_MS, type ViewRead, type ViewReadOptions, retryAfterPause } from '../src/path-check.ts';
 import { NearView } from '../src/vault/near.ts';
+import { retriedViews } from '../src/vault/login.ts';
 import { readPasskeySettings } from '../src/vault/passkey.ts';
 
 /** A fake clock and timers: a timer fires on the next real tick, and moves the clock to its time. */
@@ -124,6 +125,38 @@ describe('retryAfterPause', { retry: 0 }, () => {
     expect(e.t).toBeLessThanOrEqual(NEAR_RPC_TIMEOUT_MS);
   });
 
+  it('the time left is measured again after the pause: a pause stretched by a throttled timer (a hidden tab) leaves no retry', async () => {
+    const c = clock();
+    const p = provider(c, ['fail', 'ok']);
+    // The pause fires seven seconds late.
+    const throttled = { setTimeout: (fn: () => void, ms: number) => c.timers.setTimeout(fn, ms + 7_000), clearTimeout: c.timers.clearTimeout };
+    await expect(retryAfterPause(views(p.read, p.read), { timers: throttled, now: c.now, random: () => 0 }).primary('m', {})).rejects.toThrow('429');
+    expect(p.calls.length).toBe(1);
+    expect(c.t).toBeLessThanOrEqual(NEAR_RPC_TIMEOUT_MS);
+    // Stretched, but with enough left: the retry gets only what is really left.
+    const d = clock();
+    const q = provider(d, ['fail', 'ok']);
+    const late = { setTimeout: (fn: () => void, ms: number) => d.timers.setTimeout(fn, ms + 3_000), clearTimeout: d.timers.clearTimeout };
+    expect(await retryAfterPause(views(q.read, q.read), { timers: late, now: d.now, random: () => 0 }).primary('m', {})).toBe('answer');
+    expect(q.calls[1]!.timeoutMs).toBe(NEAR_RPC_TIMEOUT_MS - VIEW_RETRY_PAUSE_MS - 3_000);
+  });
+
+  it('retries of one burst are spread over more than a second, and always leave the retry its least time', () => {
+    const pauses = [0, 0.25, 0.5, 0.75, 0.9999].map((r) => VIEW_RETRY_PAUSE_MS + Math.floor(r * VIEW_RETRY_JITTER_MS));
+    expect(Math.max(...pauses) - Math.min(...pauses)).toBeGreaterThanOrEqual(1_000);
+    expect(VIEW_RETRY_PAUSE_MS + VIEW_RETRY_JITTER_MS + VIEW_RETRY_MIN_MS).toBeLessThan(NEAR_RPC_TIMEOUT_MS);
+  });
+
+  it('a shorter bound (a reader built with a shorter limit) is the bound', async () => {
+    const c = clock();
+    const p = provider(c, ['fail', 'ok']);
+    await expect(retryAfterPause(views(p.read, p.read), { timers: c.timers, now: c.now, boundMs: VIEW_RETRY_PAUSE_MS + VIEW_RETRY_MIN_MS - 1, random: () => 0 }).primary('m', {})).rejects.toThrow('429');
+    expect(p.calls.length).toBe(1);
+    const q = provider(c, ['fail', 'ok']);
+    expect(await retryAfterPause(views(q.read, q.read), { timers: c.timers, now: c.now, boundMs: 3_000, random: () => 0 }).primary('m', {})).toBe('answer');
+    expect(q.calls[1]!.timeoutMs).toBe(3_000 - VIEW_RETRY_PAUSE_MS);
+  });
+
   it('no second provider stays no second provider', () => {
     expect(retryAfterPause(null)).toBeNull();
   });
@@ -222,6 +255,26 @@ describe('what a view read alone counts as failed (retried) or malformed (not)',
       expect(await make(answering(200, '[1]')).primary('m', {}).catch((x: unknown) => x)).toBeInstanceOf(NearMalformedAnswer);
       expect(await make(answering(200, JSON.stringify({ result: { result: bytes('ok') } }))).second('m', {})).toBe('ok');
     }
+  });
+
+  it('the vault’s retried views take the NearView’s own limit as their bound when it is shorter', async () => {
+    let n = 0;
+    const flaky = (async () => {
+      n += 1;
+      return n % 2 === 1 ? new Response('{}', { status: 429 }) : new Response(JSON.stringify({ result: { result: bytes('ok') } }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const c = clock();
+    const ctx = (near: NearView) => ({ near, timers: c.timers, perfNow: c.now });
+    expect(new NearView(ENDS, 's', 'r', flaky).viewTimeoutMs).toBe(NEAR_RPC_TIMEOUT_MS);
+    // A NearView whose limit leaves no room for a pause and a retry: not made again.
+    const short = new NearView(ENDS, 's', 'r', flaky, VIEW_RETRY_PAUSE_MS + VIEW_RETRY_MIN_MS - 1);
+    expect(short.viewTimeoutMs).toBe(VIEW_RETRY_PAUSE_MS + VIEW_RETRY_MIN_MS - 1);
+    n = 0;
+    await expect(retriedViews(ctx(short), new AbortController().signal)!.primary('m', {})).rejects.toThrow('429');
+    expect(n).toBe(1);
+    n = 0;
+    expect(await retriedViews(ctx(new NearView(ENDS, 's', 'r', flaky)), new AbortController().signal)!.primary('m', {})).toBe('ok');
+    expect(n).toBe(2);
   });
 
   it('a view read takes a shorter limit for its retry, never a longer one', async () => {

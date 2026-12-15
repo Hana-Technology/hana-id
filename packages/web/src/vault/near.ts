@@ -75,6 +75,11 @@ export class NearView {
     return { request_type: 'call_function', finality: 'optimistic', account_id: this.signer, method_name: methodName, args_base64: base64Encode(utf8(JSON.stringify(args))) };
   }
 
+  /** One view request's time limit: the one this reader was built with, else NEAR_RPC_TIMEOUT_MS. */
+  get viewTimeoutMs(): number {
+    return this.timeoutMs || NEAR_RPC_TIMEOUT_MS;
+  }
+
   /** A view of the pinned signer contract at optimistic finality, as parsed JSON. Throws when no endpoint answers. */
   async view(methodName: string, args: unknown): Promise<unknown> {
     const body = await this.call('query', this.viewParams(methodName, args), viewAnswered);
@@ -92,7 +97,7 @@ export class NearView {
     const at =
       (url: string): ViewRead =>
       async (method, args, o) => {
-        const limit = Math.min(this.timeoutMs || NEAR_RPC_TIMEOUT_MS, o?.timeoutMs ?? Number.POSITIVE_INFINITY);
+        const limit = Math.min(this.viewTimeoutMs, o?.timeoutMs ?? Number.POSITIVE_INFINITY);
         const body = await nearCallAt(url, this.fetchFn, 'query', this.viewParams(method, args), { id: 'hana-vault', timeoutMs: limit, ...(signal ? { signal } : {}) });
         return independentViewValue(body, method);
       };

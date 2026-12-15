@@ -8,6 +8,8 @@ import { DASHBOARD_BLOCKS, envAlertLabel, hanaOriginProblem, isDevEnv, isLocalEn
 const raw = (): Record<string, unknown> => {
   const m = JSON.parse(readFileSync(manifestPath('sandbox-dev'), 'utf8')) as Record<string, unknown>;
   delete m.identityToken;
+  // A testnet dev env's switches (D1070): refused under the non-dev names these cases use.
+  delete m.approvalWindow;
   for (const k of DASHBOARD_BLOCKS) delete m[k];
   return m;
 };

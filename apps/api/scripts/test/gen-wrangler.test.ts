@@ -538,6 +538,7 @@ describe('wrangler.jsonc', () => {
     // workers.dev page origins outside dev envs: the schema accepts them, the page Workers don't.
     const refused = manifestSchema.parse({
       ...manifest,
+      approvalWindow: undefined, // sandbox-dev's dev-only switches (D1070), refused under a non-dev name
       name: 'prod-test',
       apiUrl: 'https://api.hana.example',
       vaultOrigin: 'https://v.acct1.workers.dev',

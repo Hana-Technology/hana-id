@@ -139,7 +139,7 @@ test.describe('switched on (with "Reject" first on red windows)', () => {
   });
 });
 
-test('switched off (every env today): a queue as before, no line, today’s words between', async ({ page }) => {
+test('switched off (the e2e env; every env but sandbox-dev, D1070): a queue as before, no line, today’s words between', async ({ page }) => {
   await signedIn(page, { off: true });
   await runAction(page, 'one', 'ethSignTx', evmTx());
   await runAction(page, 'two', 'ethSignTx', evmTx({ nonce: 1 }));

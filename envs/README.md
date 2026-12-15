@@ -196,7 +196,8 @@ that channel; without it, a person who lost the passkey would find their backup 
 it the API gets the var `PASSKEYS = "on"` (`POST /v1/login` takes a passkey proof; `GET /v1/app` lists `passkey` for
 an app whose `login_methods` has it and whose scope's `passkey:<scope_id>` client is in force) and the pages' build
 gets `HanaEnv.passkey` (the vault's passkey sign-in, for pages on SDK 0.8.0 or later; the sign-in window draws no
-passkey until piece 6-2). Absent: all of it is off. Only sandbox-dev's manifest has it (D1068, its auth origin's
+passkey until piece 6-2), and the API's config binds the email issuer as `EMAIL_ISSUER` for removal notices (D1069;
+the plain `gen <env>` writes it, so `deploy:env` and `deploy:all` keep it). Absent: all of it is off. Only sandbox-dev's manifest has it (D1068, its auth origin's
 host; a test refuses it in any other checked-in manifest); it must not be deployed before the env's contract is layout
 v7 with the `(rp_id, origin)` pair in force (`docs/operations.md` "Passkey brakes"; the order: `docs/operations.md` "Switching passkeys on (sandbox-dev)"). Its limits come with piece 7.
 
@@ -215,17 +216,19 @@ block, never as off. Alert only: it refuses and pauses nothing. sandbox-dev sets
 `approvalWindow` (optional; simpler approvals piece 3, D1049): `{ "rejectMainOnRed": true }` makes "Reject" the main
 button on an approval or automatic-approvals window with a red line, the other reading "Approve anyway" ("Allow
 anyway"), in the same places. Only the auth pages' build changes (`HanaEnv.rejectMainOnRed`); no Worker var or CSP.
-Absent or `false`: off, the window as before. No manifest has it; the Tech Lead turns it on after piece 6
-(`docs/operations.md` "Reject first on red windows").
+Absent or `false`: off, the window as before. No manifest has it; the Tech Lead turns it on after piece 6 (D1070
+kept it off on sandbox-dev; `docs/operations.md` "Reject first on red windows").
 `{ "simplerConsent": true }` (simpler approvals piece 5, D1058) gives the automatic-approvals window a short main view
 with its technical rows under "More details" (`HanaEnv.simplerConsent`, the auth pages' build only). Absent or
 `false`: the window as before. The keys are independent, each optional, and the block names at least one (`{}` is
-refused). No manifest has it; the Tech Lead turns it on for sandbox-dev after seeing the screenshots
-(`docs/operations.md` "The shorter automatic-approvals window").
+refused). sandbox-dev has it on (D1070); no other manifest has it (`docs/operations.md` "The shorter
+automatic-approvals window").
 `{ "queueLine": true }` (piece 7, D1056) makes a request window with more waiting say "{n} more after this." in its
 "who is asking" box, each request after the first start with "New request.", and the screen between two requests say
-"Loading the request…". Only the auth pages' build changes (`HanaEnv.queueLine`). Absent or `false`: off. No manifest
-has it (`docs/operations.md` "The line for queued requests").
+"Loading the request…". Only the auth pages' build changes (`HanaEnv.queueLine`). Absent or `false`: off. sandbox-dev
+has it on (D1070); no other manifest has it (`docs/operations.md` "The line for queued requests").
+Each of the three is refused `true` outside a testnet dev env (`local*`, `sandbox*`): turning one on for another env
+needs its own decision first (`approvalWindowProblems`).
 
 `rpcFallback` (optional): a second NEAR JSON-RPC endpoint, `https` only and not `rpc` itself, ideally from another
 provider. The vault and the export window read from it (session re-syncs, the login's registry check, transaction
@@ -290,6 +293,9 @@ On every network, a host named in two places (`rpc`'s, `rpcFallback`'s or an `ap
 schema and `deploy-check` refuse it. Nothing but those three reads it, so a change needs no `gen` or redeploy. **Not in force until the schema admits
 another network**, as for `rpcOperator`; and **a declaration, not proof**: a reviewer reading the manifest is the
 check that each name is who really runs the host.
+
+`demoScopes` (optional, D1069): the scope ids the env's public demo pages use (`["s2"]` on sandbox-dev), each once,
+at most 16. `scope:add-passkey-client` refuses them without `--allow-demo-scope`: the demo keeps Google and email only.
 
 `near` (optional, D740): NEAR as a wallet chain. `near.demoGuestbook` (optional) is the account of the hackathon demo
 contract `contracts/hana-guestbook`, which `deploy-guestbook <env>` deploys (`docs/operations.md` "Hackathon demo

@@ -638,3 +638,15 @@ describe('manifestSchema: near (D733)', () => {
     expect(manifestSchema.safeParse({ ...withRelay({ ...ok, requireKnownAccount: false }), network: 'mainnet' }).success).toBe(false);
   });
 });
+
+describe('manifestSchema: demoScopes (D1069)', () => {
+  it("is sandbox-dev's demo scope; optional; scope ids only, each once", () => {
+    expect(loadEnv('sandbox-dev').demoScopes).toEqual(['s2']);
+    const { demoScopes: _, ...without } = raw();
+    expect(manifestSchema.safeParse(without).success).toBe(true);
+    expect(manifestSchema.safeParse({ ...raw(), demoScopes: ['s2', 's10'] }).success).toBe(true);
+    for (const bad of [[], ['s0'], ['S2'], ['2'], ['s2', 's2'], ['s2 '], Array.from({ length: 17 }, (_, i) => `s${i + 1}`)]) {
+      expect(manifestSchema.safeParse({ ...raw(), demoScopes: bad }).success, JSON.stringify(bad)).toBe(false);
+    }
+  });
+});

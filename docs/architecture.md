@@ -579,7 +579,7 @@ message.
    both again, as is any path but the identity's own when the pin read fails or doesn't answer within 1 s. A pin
    outlives a logout; the vault deletes the identity's pin (memory at once, then this app's store, not waited for: a
    stuck store never holds up the removal) when a
-   removal starts from its own notice (`MemberRemove`: "I didn't do this" in the linked-wallet notice, or "Remove this
+   removal starts from its own notice (`MemberRemove`: "Remove this link" in the linked-wallet notice, or "Remove this
    email" after a cancel found the link active), whatever comes of the removal and whatever D982 decision 16's switch
    says (D982, "Clearing a pin"). The confirming reads and google-match
    also end when the login does (its abort signal). With a link (D133): fresh `get_config` (links open only when
@@ -652,8 +652,8 @@ message.
    started working, so a later link of the same pair or into another wallet has another id; `how`, below). The popup
    (D961) says the other sign-in opens the same wallet since when, that it may not be the user's (named by its kind
    only), and that whoever can sign in with it can use the money, and answers `{choice: 'keep'}` (at once when its
-   `localStorage` on `authOrigin` holds `hana.ml.<linkId>`; else after "That was me", which stores it, or "I didn't
-   do this" then "Sign in to move money out", which stores nothing): the login goes on as before. No time limit: shown for any age of link until "That was me"
+   `localStorage` on `authOrigin` holds `hana.ml.<linkId>`; else after "That was me", which stores it, or "Remove this
+   link" then "Sign in to move money out", which stores nothing): the login goes on as before. No time limit: shown for any age of link until "That was me"
    in that browser. `how`
    (`memberLinkHow`): an email member is `chosen` (case B's "Link and continue", or `linkAccount`); a Google member of
    an email root reads `Member.auto` from `get_account` and google-match's answer for this login: `auto` and `linked`
@@ -676,8 +676,7 @@ message.
    its result is compared with the last one for `linkChanged`: an older read that ends after a newer one answers its
    own callers and says nothing (it would report a change backwards, such as a `removed` for a link the newer read
    saw). A change the vault reports itself (`linkAccount`'s new link, a banner's Cancel or Remove) is written into
-   that comparison's snapshot, so the fresh read after it doesn't report it a second time. A link change this tab relays (a banner's Cancel or Remove, D864's cancel, D865's removal after "I didn't do
-   this"), whatever the API answers, drops this tab's cache and the read in flight and broadcasts `links` on the
+   that comparison's snapshot, so the fresh read after it doesn't report it a second time. A link change this tab relays (a banner's Cancel or Remove, D864's cancel, D865's removal after "Remove this link"), whatever the API answers, drops this tab's cache and the read in flight and broadcasts `links` on the
    app's channel (`hana-vault:<appId>`); every other tab of the app drops its own the same way, so its next
    `hana.account()` reads the chain. `links` carries nothing (`{v, t}` only, anything more is refused): it can only
    clear a cache, never supply a list, end a session or start a read. Tabs of other apps on a shared wallet aren't
@@ -1283,8 +1282,8 @@ and a "View on {explorer}" link when the chain's explorer is known. The list and
 `packages/core/src/verified-contracts.ts`, built into the popup bundle; nothing reads them from D1 or the API. Besides
 Sodax's contracts, the list has Journear's demo check-in on each chain where `packages/core/src/demo-check-in.ts` pins
 it (31337 today; Base Sepolia's line comes with the delegate's deploy), whose `checkIn()` the approval summary reads
-in plain words (D854). With the build's switch `approvalWindow.simplerConsent` on (D1058, off in every
-env today) the window shows a short main view and these rows word for word under "More details": "The shorter
+in plain words (D854). With the build's switch `approvalWindow.simplerConsent` on (D1058; on in sandbox-dev's
+manifest since D1070, off in every other env) the window shows a short main view and these rows word for word under "More details": "The shorter
 automatic-approvals window" below.
 
 **Journear's reviewed NEAR calls (D885).** The NEAR side of the check-in: `packages/core/src/reviewed-near-calls.ts`
@@ -3237,8 +3236,8 @@ window / vault page ── POST /v1/link/retire {jwt, epoch, salt} ──▶ API
   `REMOVAL_ALARM` (manifest `removalAlarm`, `@hana-id/env/removal-alarm`). Alert only. Phase 2 (a contract counter
   read by the watchdog, layout v8) is planned, not built.
 - The API and the issuer already had one binding, issuer to API (`IssuerRpc`, read only). This adds the other
-  direction, API to the issuer's default entrypoint, for the one notice request. It is generated only with
-  `gen --issuer-binding` (`operations.md`).
+  direction, API to the issuer's default entrypoint, for the one notice request. `gen` writes it whenever the manifest
+  has both the `passkey` block and `emailIssuer` (D1069), or with `gen --issuer-binding` (`operations.md`).
 - A code for a removal is an ordinary `link_change` code: the same challenge, limits and token, with two more
   values of `action`.
 - Not built here: the pages (the window's and Home's removal screens), the vault and SDK parts, and a watcher of
@@ -3407,8 +3406,8 @@ browser context's routes with core's scripted node).
 ### "Reject" first on red windows (simpler approvals piece 3, D1049; built, switched off in every env)
 
 **The switch** is the manifest's `approvalWindow.rejectMainOnRed` (`envs/README.md`; `packages/env/src/schema.ts`), a
-boolean, absent by default. No manifest has it, so it is off everywhere until piece 6; `docs/operations.md` "Reject
-first on red windows" says how to turn it on. `gen-envs` writes `rejectMainOnRed: true` into the pages' env only when
+boolean, absent by default. No manifest has it, so it is off everywhere until piece 6 (D1070 kept it off on
+sandbox-dev); `docs/operations.md` "Reject first on red windows" says how to turn it on. `gen-envs` writes `rejectMainOnRed: true` into the pages' env only when
 it is `true` (false and absent give the same build). No CSP, Worker var, API or vault change.
 
 **With it on**, the approval window (`packages/web/src/auth/approve-page.ts`) and the automatic-approvals window:
@@ -3435,11 +3434,11 @@ before piece 3 (`packages/web/test/auth/reject-first-golden.json`). Tests: `pack
 marks in `approval-glance.test.ts`, `packages/web/test/gen-envs.test.ts`, `packages/env/src/approval-window.test.ts`,
 and `apps/e2e/tests/approvals-reject-first.spec.ts` (the e2e env `local-e2e-reject-first`, `apps/e2e/README.md`).
 
-### The shorter automatic-approvals window (simpler approvals piece 5, D1058; built, switched off in every env)
+### The shorter automatic-approvals window (simpler approvals piece 5, D1058; built, on in sandbox-dev's manifest since D1070, off in every other env)
 
 **The switch** is the manifest's `approvalWindow.simplerConsent` (`envs/README.md`; `packages/env/src/schema.ts`), a
-boolean, absent by default; `approvalWindow` now takes either switch or both (`{}` is refused). No manifest has it;
-`docs/operations.md` "The shorter automatic-approvals window" says how to turn it on. `gen-envs` writes
+boolean, absent by default; `approvalWindow` now takes either switch or both (`{}` is refused). sandbox-dev's manifest
+has it on (D1070), no other; `docs/operations.md` "The shorter automatic-approvals window" says how to turn it on. `gen-envs` writes
 `simplerConsent: true` into the pages' env only when it is `true`. No CSP, Worker var, API or vault change.
 
 **With it on**, `showConsent` (`packages/web/src/auth/approve-page.ts`) passes `simple` to `renderConsent`
@@ -3472,11 +3471,11 @@ words), `packages/env/src/approval-window.test.ts`, `packages/web/test/gen-envs.
 `apps/e2e/tests/consent-fold.spec.ts` (the e2e envs `local-e2e-simpler-consent` and
 `local-e2e-simpler-consent-reject-first`, `apps/e2e/README.md`).
 
-### The line for queued requests (simpler approvals piece 7, D1056; built, switched off in every env)
+### The line for queued requests (simpler approvals piece 7, D1056; built, on in sandbox-dev's manifest since D1070, off in every other env)
 
 **The switch** is the manifest's `approvalWindow.queueLine` (`envs/README.md`; `packages/env/src/schema.ts`: both of
 `approvalWindow`'s keys are optional now, the block strict and holding at least one), a boolean, absent by default and
-independent of `rejectMainOnRed` and of piece 6. No manifest has it; `docs/operations.md` "The line for queued
+independent of `rejectMainOnRed` and of piece 6. sandbox-dev's manifest has it on (D1070), no other; `docs/operations.md` "The line for queued
 requests" says how to turn it on. `gen-envs` writes `queueLine: true` into the pages' env only when it is `true`. No
 CSP, Worker var, API, vault, protocol or SDK change.
 

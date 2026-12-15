@@ -2308,6 +2308,11 @@ do not:
   the app's. What is left is the caller's own: the address's link-change window, and for a passkey proof the
   address's block after refused proofs and the address's open-relay slots, which protect the relayer and which a
   backup's token or another network is not held by. `api.md` has the full table.
+- **The notice's binding follows the passkey switch** (D1069, amending D1021): `gen` writes the API's `EMAIL_ISSUER`
+  binding whenever the manifest has both the `passkey` block and `emailIssuer`, so a plain `deploy:env` or
+  `deploy:all` no longer drops it and leaves every removal silent (`no_issuer_binding`). Removals are reachable only
+  with the switch on, and the block needs `emailIssuer` (D1062), so no passkey env is without it
+  (`apps/api/scripts/gen-wrangler.ts` `issuerBindingOf`; `gen-wrangler.test.ts`).
 - **A notice at issue never silences the real one** (review of PR 332, finding 2). Notices are told apart by the
   request's own time on chain, not by the epoch: a code asked for and left unused sends its notice, and the removal
   made later at the same epoch sends another.
@@ -2386,6 +2391,8 @@ manifest has one (D1068), for a staff-only test app first.
 | With `PASSKEYS` not exactly `"on"`, a passkey proof is refused before it is read; `gen-wrangler` sets the var only from a manifest's `passkey` block (testnet only, its passkey domain the auth origin's exact host), and of the checked-in manifests only sandbox-dev's has one (D1068). There the public demo gets no passkey: its app's `login_methods` stay `google,email` and its scope gets no passkey client (D1068 point 1), so `GET /v1/app` never lists `passkey` for it and `POST /v1/login` refuses its passkey proofs; the demo page also draws its passkey button only when its own `GET /v1/app` lists `passkey` | `verifyPasskeyLogin`; "the switch" tests; `gen-wrangler.test.ts` "writes PASSKEYS = "on" only from the manifest's `passkey` block"; `packages/env/src/passkey.test.ts`; `apps/demo/test/page.test.ts` "the passkey button needs the app to offer passkeys too"; e2e `demo-passkey-button.spec.ts` |
 | `GET /v1/app` lists `passkey` only with `PASSKEYS` on, the app's `login_methods` naming it and the scope's own `passkey:<scope_id>` client in force, beside Google; otherwise its answer is the one without passkeys, field for field (P5-a) | `handlers.ts` `handleAppConfig`; `test/passkey-app-config.test.ts` |
 | With `PASSKEYS` on, a passkey proof at `POST /v1/login` is taken only for an app whose own `login_methods` names `passkey` (`403 login_method_disabled`, D1 down `503 config_unavailable`), checked before the app's stop, the address block and any chain read: the scope's passkey client in force (another app's in a shared scope, or staff's) never signs users in to an app that did not choose passkeys, nor charges first-time sign-ups to its limits. Removing a passkey is not gated on it (as removing email is not) (P5-a) | `login.ts`; `passkey-login.test.ts` "the app's own login_methods"; `retire.test.ts` "is not gated on the app naming passkey" |
+| Only staff put `passkey` in an app's `login_methods` (D1069; the console sets only its Google and email part): `admin app:settings <app> --passkey on` is refused unless the manifest has the `passkey` block, the env is a dev env on testnet, the app is `pk_test_` and Google is among its methods, and for an app on a scope the manifest's `demoScopes` lists unless `--allow-demo-scope` (printed, and recorded as `demoScopeOverride: true` in the row); `off` always works. One guarded write (version and column as read) with an `app_changes` row `passkey.login_on` / `passkey.login_off` that names the reason, which the partner reads, never `settings.changed` (the feed would mail it as email turned off) | `scripts/lib/admin-settings.ts` `planPasskeyLogin`; `scripts/test/admin-settings.test.ts` "app:settings --passkey" |
+| A scope's passkey client is added by a command that first reads, without sending, that the env's own auth origin pair is in force in `get_passkey_config` (not waiting, not another pair) and the contract is not paused, and sends only `AddClient {passkey, passkey:<scope>}` with no client proof, signed by a NEAR owner of the scope (D1069). Before any read it refuses an env that is not a dev env on testnet, a manifest without the `passkey` block, and a scope the manifest's `demoScopes` lists (the public demo's) without `--allow-demo-scope` and a reason; an override is printed and recorded first, as a scope-level `app_changes` row `passkey.demo_scope_override` read back before anything is sent | `scripts/lib/admin-passkey-client.ts`; `scripts/test/admin-passkey-client.test.ts` |
 | No page on an SDK of 0.7.0 or earlier (which refuses one) is sent a message naming a passkey: the vault offers the window a passkey only for an SDK of 0.8.0 or later with the env's switch on (piece 6-1, the next section), and reports a wallet's members as Google or email only; a passkey asked for by name (`hana_login`, piece 6-3) is refused `login_method_unavailable` unless every lock is open, and `hana_linkAccount` never takes one; `hana.account()`'s `passkeyRemoval` key goes only to 0.8.0 or later (an older SDK refuses an answer with an extra key) | `TOKEN_LOGIN_METHODS` in core's request checks, `passkeyOffered`, `readAccount`; `packages/web/test/vault/passkey-method.test.ts`, `passkey-signin.test.ts` "the gate" and "hana.login({method: \"passkey\"})"; `packages/core/test/passkey-login-method.test.ts`; the e2e `passkey-old-sdk.spec.ts` (a page naming 0.7.0 on an app and stack with passkeys on) |
 | A passkey proof is taken at `POST /v1/login`, at the removal routes (`retire.ts`), as the acting side at the three link routes (below), and at Passport Home's gate and derive (`hana-home` only, P5-c, D1032); `POST /v1/sessions` and every other route still refuse it | `toCreateSession`'s `passkey` option, set by `toLogin` alone; "POST /v1/sessions never takes a passkey proof" |
 | **The link routes with a passkey** (piece 6, P5-b; contract v7, D1013): `/v1/link`'s `accountJwt` and `/v1/link/cancel`'s and `/unlink`'s `jwt` may be the passkey's **ordinary** proof for `passkey:<the app's scope>`, carrying the same nonce's 32 bytes a token would; `newJwt` is always a token. Only with `PASSKEYS` on **and** a v7 contract (`get_config` lists `retire_delay_ms`); otherwise the body is refused with the words from before passkeys, and with the switch off nothing more is read. Before any relay: a registering proof (`422 registering_proof`), a `hana-home` or another scope's proof (`403 scope_mismatch`), a broken signature (`401`), an unknown passkey (`409 passkey_not_set_up`), a nonce for another action, epoch or salt (`422 link_mismatch`), and a passkey whose removal is in force (`409 sign_in_removed`, retire.rs `assert_not_removed`) are refused. An **add** is gated like a sign-in: the app's `login_methods` must name `passkey` (as an email token needs `email` there), the app's stop applies, and the open-relay slot is the app's. A **cancel or unlink** is not (as email's removal and `retire.ts` are not): a hostile link can be cancelled and a hostile backup removed after a partner turns passkeys off or staff stop them, and its slot comes from the wallet's own pool, which other wallets' relays can't fill. Every route: the address's block after refused proofs, its open-relay slots, and a contract refusal of the proof settled as a sign-in's (mismatch event, block, the app's automatic stop) | `links.ts`, `passkey/relay.ts`; `test/passkey-links.test.ts` (every refusal asserts nothing was sent; "off" asserts the byte-identical answers and no reads) |
@@ -3047,6 +3054,8 @@ A quiet scope isn't found by a `scopeId` (they're sequential): its link is an `a
 | Only `open_session` accepts an exit token: `exit_scope` is private to `sessions.rs` and `session_scope`, shared by `link_identity`, `cancel_link`, `unlink_identity`, `auto_link` and the shared-client path, is unchanged, and owner auth checks console audiences only. Each of those refuses an exit token | `sessions.rs`; `links.rs`; `registry.rs` `authenticate`; `src/tests/email/exit.rs` `an_exit_token_is_refused_by_every_link_method_and_by_owner_auth` |
 | On-chain limits (D486): an exit session lasts ≤ 30 minutes and ≤ 3 uses and can't carry a `link_jwt`. A pending link's member is refused as at any login | `sessions.rs` `open_session`; `exit.rs` tests |
 | Adding an exit client waits `governance_delay_ms` (D482) and is public; a removal is immediate and retires the client forever (D483) | `exit.rs` `set_exit_clients`; `registry.rs` `RETIRED_EXIT` |
+| Staff add an exit client with `exit-clients:add`, never by typing the whole list into `owner:call set_exit_clients` (D1069): it sends every exit client on chain, in force and waiting, plus the new one, so none is retired by a typo; refused for a client the manifest's `watchdog.pinnedExitClients` does not pin (an unpinned exit client in force makes the watchdog pause the contract), a passkey client other than `hana-home` or with no passkey address in force, a client the **deployed** watchdog does not pin (its `/status` `exit.pinned`; unreadable refuses), while another `set_exit_clients` proposal is open on the council, and a list that changed between the reading and the send | `scripts/lib/admin-owner.ts` `exitClientsAddCmd`; `scripts/lib/admin-test-page.ts` `watchdogExitPins`; `apps/watchdog/src/status.ts`; `scripts/test/admin-owner.test.ts` "exit-clients:add" |
+| A council proposal freezes its `set_exit_clients` list and the contract checks no expected list, so the scripts check it: `owner:vote` refuses to approve one whose list leaves out an exit client on chain at vote time (in force or waiting), and `owner:call set_exit_clients` refuses the same before proposing, unless each client to drop is named with `--retire-exit-client` (the emergency removal); a rejection is never refused (D1069). A vote cast outside the scripts (the DAO's own UI, a raw `act_proposal`) is not checked | `scripts/lib/admin-owner.ts` `assertExitListKeeps`, `ownerVoteCmd`, `ownerCallCmd`; `scripts/test/admin-owner.test.ts` "owner:vote and owner:call on set_exit_clients" |
 | Exit clients are disjoint from scope clients, shared clients and console audiences, both ways, including pending and retired entries, at `set_exit_clients`, `set_shared_clients`, `set_console_audiences`, registration, propose and execute | `exit.rs`, `lib.rs`, `registry.rs` `assert_client_available`, `assert_not_quarantined`; unit tests |
 | A self-issued provider's client must be exactly `{provider}:{scope_id}`, at registration, propose and execute, by provider name (not the on-chain mark), so `("email", "hana-home")` can't be a scope client even with a valid proof or before the exit list is set | `registry.rs` `assert_client_shape`; `src/tests/email/exit.rs` |
 | Pause still stops every exit (`verify_token`); no partner method touches the exit list | `issuers.rs`; `src/tests/email/exit.rs` |
@@ -4522,7 +4531,7 @@ handshake removes the frame and closes its port, as `destroy()` does.
   only the public account, answers nothing, and is ordinary content for the guard (a press of it arms exactly as a
   press of the text beside it would).
 - "Reject" first on red windows (simpler approvals piece 3, D1049; built, switched off in every env by the manifest's
-  `approvalWindow.rejectMainOnRed`, off until piece 6). Switched on, a window with a red line (the approval window's
+  `approvalWindow.rejectMainOnRed`, off until piece 6; D1070 kept it off on sandbox-dev). Switched on, a window with a red line (the approval window's
   red box, a red preview line, or the automatic-approvals window's red line) shows "Reject" (or "Don’t allow") as the
   filled button and the approving one outlined, reading "Approve anyway" (or "Allow anyway"). It changes only the
   looks and that one word: the buttons keep their places (Reject first, as on every window, so a hand that has learnt
@@ -4538,8 +4547,8 @@ handshake removes the frame and closes its port, as `destroy()` does.
   wants to approve still can, with the same one click; it changes which button looks like the way on, not what
   either does (`packages/web/src/auth/approve-page.ts` `buttons`, `decideForm`; tests
   `packages/web/test/auth/reject-first.test.ts`, `apps/e2e/tests/approvals-reject-first.spec.ts`).
-- The line for queued requests (simpler approvals piece 7, D1056; built, switched off in every env by the manifest's
-  `approvalWindow.queueLine`). Switched on, a request window with more waiting says "{n} more after this." as the
+- The line for queued requests (simpler approvals piece 7, D1056; built; the manifest's
+  `approvalWindow.queueLine`, on for sandbox-dev since D1070, off in every other env). Switched on, a request window with more waiting says "{n} more after this." as the
   last row of the "who is asking" box, and every request after the first in the window starts with "New request."
   (its job: a person who thinks a tap didn't work can't take the next request for the same one). It is built with
   the window from the two numbers the request already carries and never changes after the first frame (no live count,
@@ -4675,7 +4684,7 @@ handshake removes the frame and closes its port, as `destroy()` does.
   parent origin and expiry (`recordAad`, `packages/core/src/layouts.ts:143`); records, Web Lock and BroadcastChannel
   are per app.
 - Another tab's message is never trusted as data. Each is parsed with exact keys (`parseVaultBroadcast`). `links` (a
-  tab relayed a link change: a Cancel, a Remove, D864's cancel or D865's removal after "I didn't do this") carries
+  tab relayed a link change: a Cancel, a Remove, D864's cancel or D865's removal after "Remove this link") carries
   nothing and only drops the cached list of the wallet's sign-in methods and the read in flight
   (`dropAccountCache`): no list, session end, event or chain read comes from it. The worst forged ones do, sent over
   and over, is defeat the 5 s cache: one `get_account` read per `hana.account()` call, nothing more. Tests `packages/web/test/vault/linking.test.ts`
@@ -4728,7 +4737,7 @@ providers; a linked member's export on both is e2e-tested, `apps/e2e/tests/linki
   activating (own → member) is confirmed on both providers again, or refused. A pin read that fails or doesn't answer
   within 1 s (`PIN_READ_TIMEOUT_MS`, a stuck IndexedDB) fails closed: a path that isn't the identity's own is
   confirmed on both providers again, as on a pin mismatch, or refused; the own path goes on (the pairing check covers
-  it). **Clearing** (D982): a removal started from the vault's own notice (`MemberRemove`: "I didn't do this", or
+  it). **Clearing** (D982): a removal started from the vault's own notice (`MemberRemove`: "Remove this link", or
   "Remove this email" after a cancel) deletes that identity's pin first (memory synchronously, then the store, not
   waited for: a store that fails or never answers never stops the removal), whatever decision 16's switch says; another app's pin has another key and
   is neither read nor deleted; a removal made in Home or from the other sign-in method can't reach this site's
@@ -4907,13 +4916,15 @@ providers; a linked member's export on both is e2e-tested, `apps/e2e/tests/linki
   the … from this wallet?", Remove it / Go back) and ends on what became of it; removing ends that sign-in's access from
   now on only, so its result tells a user who didn't add it to move the money to a wallet only they can open.
   "That was me" (D961; D865's "Don't ask again on this device", which it replaces, stored the same) is remembered per
-  browser in `localStorage` on `authOrigin` (`hana.ml.<linkId>`, an opaque hash; "I didn't do this" then "Sign in to
+  browser in `localStorage` on `authOrigin` (`hana.ml.<linkId>`, an opaque hash; "Remove this link" then "Sign in to
   move money out" stores nothing): anyone with script there could set or clear it, which only hides or shows the
   question. The partner's page can't (another origin), and neither can whoever made the link from their own device;
   but on a browser they share with the member (a family computer, an unlocked laptop) they can press "That was me"
   themselves, or set the key, and the member isn't asked there again about that link (another browser, a private
   window, or a new link still asks). The notice says the other sign-in "may not be yours" and sends anyone unsure to
-  "I didn't do this", which removes nothing until confirmed. It is kept per link: `linkId` hashes both identity keys and the
+  "Remove this link" (D1071; before it, "I didn't do this"), which removes nothing until confirmed. The same button serves
+  someone who made the link and now wants it gone, and the removal is the same either way: the answer never said who
+  made the link, and nothing (no event, alert or mail) ever depended on it. It is kept per link: `linkId` hashes both identity keys and the
   link's on-chain start time (`effective_at_ms`), never the browser's clock, so a later link of the same pair, or a
   link into another wallet, asks again in that browser. No time limit on the notice: an end after N days would let
   whoever made a link wait it out until the member's first sign-in, and would leave a member past it no way to remove
@@ -6798,8 +6809,10 @@ Code: `packages/core/src/policy/` (validator, matcher, `policyId`, usage); the v
   own demo check-in is listed on each chain where `demo-check-in.ts` pins it, from its checked-in artifact (D854).
   Everything is rendered with `textContent` (`dom.ts`). A verified mark says which contract it is, not that the listed
   functions or limits are safe.
-- **The shorter consent window (simpler approvals piece 5, D1058; built, switched off in every env by the manifest's
-  `approvalWindow.simplerConsent`).** Switched on, the window shows a short main view and today's rows word for word
+- **The shorter consent window (simpler approvals piece 5, D1058; built; the manifest's
+  `approvalWindow.simplerConsent`, on for sandbox-dev since D1070, off in every other env; the schema refuses it, and
+  the other two approval-window switches, `true` outside a testnet `local*` or `sandbox*` env,
+  `approvalWindowProblems`).** Switched on, the window shows a short main view and today's rows word for word
   under "More details" (`render-consent.ts` `simpleRows`, `technicalRows`). What stays in view, for every policy (a
   test holds each item outside `<details>`, over every fixture and generated policies): the app's name and website, the
   shared-wallet line, the test-app or real-money demo note, both red lines (now before the amber line), the amber line,
@@ -6814,7 +6827,10 @@ Code: `packages/core/src/policy/` (validator, matcher, `policyId`, usage); the v
   red, how many can send to anyone, the number of signature kinds and of tokens to hold, the note that approvals
   already given keep working, both buttons and the guard's line. What is folded: the app's own label (the app's
   wording, now not directly above "Allow"; the later "Auto-approving under {label} is on." names it), the actions'
-  technical names, raw amounts, known networks' passphrases, network numbers, the explorer links, D116's full note. A test also holds
+  technical names, raw amounts, on EVM the "Most network fee each time" row and the amount rows' ", fees included"
+  (the main view's "Most it can send each time" and "a day" are the same limits, `value + max fee`, without those
+  words; the fee limit is in view on Stellar only), known networks' passphrases, network numbers, the explorer links,
+  D116's full note. A test also holds
   that the fold holds today's rows word for word and in order, so nothing is dropped. **"Tokens: No limit"** is said
   in view on every network because no policy rule caps a token amount: `match.ts` checks `value + max fee`, the fee
   and the count only, and the decoder registry is empty, so a listed `deposit(uint256)` or `approve(address,uint256)`

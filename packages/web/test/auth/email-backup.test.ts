@@ -403,7 +403,7 @@ describe('a passkey is named as a passkey (W34)', () => {
       `Since ${new Date(since).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}, a passkey opens the same wallet as this email address. It may not be yours: we can’t show which one. Anyone who can sign in with it can use the money in this wallet.`,
     );
     expect(document.getElementById('member-link-advice')?.textContent).toBe(
-      'If you linked this email address to a passkey yourself, choose That was me. If you didn’t, or you’re not sure, choose I didn’t do this. Nothing is removed until you confirm.',
+      'If you linked this email address to a passkey yourself and want to keep the link, choose That was me. If not, or you’re not sure, choose Remove this link. Nothing is removed until you confirm.',
     );
     expect(pageText()).not.toContain('email address and an email address');
   });

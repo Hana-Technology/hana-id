@@ -31,7 +31,8 @@ afterEach(() => {
 });
 
 /** A manifest variant, validated by the real schema (so every case is one the schema accepts). */
-const variant = (patch: Partial<Manifest>): Manifest => manifestSchema.parse({ ...manifest, ...patch });
+// Without sandbox-dev's approval-window switches (D1070, refused under a non-dev name; they only change the auth pages' build).
+const variant = (patch: Partial<Manifest>): Manifest => manifestSchema.parse({ ...manifest, approvalWindow: undefined, ...patch });
 
 const readConfig = (path: string): Record<string, unknown> => {
   const text = readFileSync(path, 'utf8');

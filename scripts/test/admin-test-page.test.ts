@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import type { Manifest } from '@hana-id/env';
 import { afterEach, describe, expect, it } from 'vitest';
 import { assertCommandPositionals } from '../lib/admin-args.ts';
-import { type TestPageDeps, statusTokenFromSecrets, watchdogTestPage } from '../lib/admin-test-page.ts';
+import { type TestPageDeps, statusTokenFromSecrets, watchdogExitPins, watchdogTestPage } from '../lib/admin-test-page.ts';
 import { CliError } from '../lib/cli.ts';
 
 const TOKEN = 'status-token-for-tests-only-0123456789abcdef';
@@ -182,5 +182,42 @@ describe('statusTokenFromSecrets', () => {
     }
     expect(message).not.toBe('');
     expect(message).not.toContain(TOKEN);
+  });
+});
+
+describe('watchdogExitPins (D1069: exit-clients:add reads the deployed watchdog\'s pins)', () => {
+  const PINS = [['google', 'g.apps.googleusercontent.com'], ['email', 'hana-home'], ['passkey', 'hana-home']];
+  const answer = (status: number, body: unknown) => {
+    const calls: { url: string; auth: string | null; redirect: RequestRedirect | undefined; method: string | undefined }[] = [];
+    const fetch = (async (url: string, init?: RequestInit) => {
+      calls.push({ url, auth: new Headers(init?.headers).get('authorization'), redirect: init?.redirect, method: init?.method });
+      return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    }) as unknown as typeof globalThis.fetch;
+    return { calls, deps: { fetch, token: () => TOKEN } };
+  };
+
+  it('reads GET /status exit.pinned with the bearer only, redirects not followed', async () => {
+    const { calls, deps } = answer(200, { env: 'sandbox-test', exit: { pinned: PINS } });
+    expect(await watchdogExitPins(m, deps)).toEqual(PINS);
+    expect(calls).toEqual([{ url: `${ORIGIN}/status`, auth: `Bearer ${TOKEN}`, redirect: 'manual', method: undefined }]);
+    expect(await watchdogExitPins(m, answer(200, { env: 'sandbox-test', exit: { pinned: null } }).deps)).toBeNull();
+  });
+
+  it('throws, never with the token, for anything it cannot trust', async () => {
+    const cases: [number, unknown, RegExp][] = [
+      [401, { error: 'unauthorized' }, /answered HTTP 401 to \/status/u],
+      [200, { env: 'sandbox-other', exit: { pinned: PINS } }, /is not sandbox-test's \(its \/status env: sandbox-other\)/u],
+      [200, { env: 'sandbox-test' }, /has no exit pins in its \/status: it needs a redeploy/u],
+      [200, { env: 'sandbox-test', exit: { pinned: [['google']] } }, /not \[\[provider, aud\], …\]/u],
+    ];
+    for (const [status, body, re] of cases) {
+      const err = await watchdogExitPins(m, answer(status, body).deps).then(() => null, (e: unknown) => e as Error);
+      expect(err?.message, JSON.stringify(body)).toMatch(re);
+      expect(err?.message).not.toContain(TOKEN);
+    }
+    await expect(watchdogExitPins(m, { ...answer(200, {}).deps, token: () => undefined })).rejects.toThrow(/no WATCHDOG_STATUS_TOKEN/u);
+    await expect(watchdogExitPins({ ...m, watchdog: undefined } as Manifest, answer(200, {}).deps)).rejects.toThrow(/has no watchdog\.url/u);
+    const down = (async () => Promise.reject(new TypeError('fetch failed'))) as unknown as typeof globalThis.fetch;
+    await expect(watchdogExitPins(m, { fetch: down, token: () => TOKEN })).rejects.toThrow(/could not reach the watchdog/u);
   });
 });

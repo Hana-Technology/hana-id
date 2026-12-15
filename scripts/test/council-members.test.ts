@@ -20,9 +20,10 @@ const [A, B, C] = council.members as [string, string, string];
 const D = 'hana-id-council-d-dev1.testnet';
 const dao = council.dao;
 /** The same council on a non-dev env: members sign with their own keys, no --approve-with. (Without the dev-only
- * workers.dev origins and the dev-only longer admin session, which a non-dev manifest refuses, D437; and so without
- * sandbox-dev's passkey block, D1068, whose domain is the auth origin's host.) */
-const { vaultOrigin: _v, authOrigin: _a, passkey: _p, ...noOrigins } = base;
+ * workers.dev origins, the dev-only longer admin session, D437, and the dev-only approval-window switches, D1070,
+ * which a non-dev manifest refuses; and so without sandbox-dev's passkey block, D1068, whose domain is the auth
+ * origin's host.) */
+const { vaultOrigin: _v, authOrigin: _a, approvalWindow: _w, passkey: _p, ...noOrigins } = base;
 const staging: Manifest = { ...noOrigins, name: 'staging', admin: { ...noOrigins.admin!, accessSessionDuration: undefined } };
 
 let roots: ReturnType<typeof tempRoots>;

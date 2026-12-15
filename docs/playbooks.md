@@ -1278,17 +1278,17 @@ An exit client (D468) reaches every scope, even those with shared login off, so 
    curl -H "authorization: Bearer $(jq -r .WATCHDOG_STATUS_TOKEN .secrets/<env>/watchdog-secrets.json)" 'https://<workerName>.<subdomain>.workers.dev/alerts?severity=critical'
    ```
 
-2. **Unplanned: remove it at once (free, and retired forever)** (who: council (2 of 3)). `set_exit_clients` with the list minus the client: a removal is immediate and permanent (D483), the client can never return. Then treat the council's keys or the code path that added it as compromised ([unexpected-owner-action](#unexpected-owner-action)). Other exit clients listed in the call are unaffected; a pending one stays pending.
+2. **Unplanned: remove it at once (free, and retired forever)** (who: council (2 of 3)). `set_exit_clients` with the list minus the client, the client named with `--retire-exit-client` (the scripts refuse a list that drops an unnamed client, D1069): a removal is immediate and permanent (D483), the client can never return. Then treat the council's keys or the code path that added it as compromised ([unexpected-owner-action](#unexpected-owner-action)). Other exit clients listed in the call are unaffected; a pending one stays pending.
 
    ```sh
-   corepack pnpm --filter @hana-id/scripts run admin <env> owner:call set_exit_clients --args '{"clients":[["google","<the exit clients to keep>"]]}' --yes
+   corepack pnpm --filter @hana-id/scripts run admin <env> owner:call set_exit_clients --args '{"clients":[["google","<the exit clients to keep>"]]}' --retire-exit-client "<provider> <aud of the client to remove>" --yes
    ```
 
-3. **A compromised Home: remove the exit client or pause** (who: council (2 of 3)). Removing the exit client at once stops exit logins without touching any partner (D483); it also takes Home's rescue route away from every user until a new client has waited its delay, so weigh it. A watchdog pause stops everything; the council unpauses after the fix. Check which scopes the `exit_session_opened` events name.
+3. **A compromised Home: remove the exit client or pause** (who: council (2 of 3)). Removing the exit client at once (the empty list below names each exit client on chain with its own `--retire-exit-client`) stops exit logins without touching any partner (D483); it also takes Home's rescue route away from every user until a new client has waited its delay, so weigh it. A watchdog pause stops everything; the council unpauses after the fix. Check which scopes the `exit_session_opened` events name.
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run admin <env> owner:call pause --yes
-   corepack pnpm --filter @hana-id/scripts run admin <env> owner:call set_exit_clients --args '{"clients":[]}' --yes
+   corepack pnpm --filter @hana-id/scripts run admin <env> owner:call set_exit_clients --args '{"clients":[]}' --retire-exit-client "<provider> <aud>" --yes
    ```
 
 4. **Only if the alarm level is wrong for real traffic: change the threshold** (who: the Tech Lead). A rescue rush needs nothing (nothing was refused). If ordinary traffic, or someone inflating the counter on their own identity, keeps crossing the level, raise `watchdog.exitAlertPerHour` in the manifest and redeploy the watchdog (the combined level moves with it, at 1.5 times). 20 is provisional: raise it once real traffic is known.

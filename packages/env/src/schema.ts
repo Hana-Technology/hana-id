@@ -376,6 +376,19 @@ export function longSessionsProblem(m: { network: string; longSessions?: { enabl
 }
 
 /**
+ * The approval window's switches (D1049, D1056, D1058; on for sandbox-dev since D1070) are for a testnet dev env
+ * (`local*`, `sandbox*`) only until a go-live decision: any one set to `true` elsewhere is refused (false is the same
+ * build as absent, so it passes). One message per switch that is on.
+ */
+export function approvalWindowProblems(m: { name: string; network: string; approvalWindow?: { rejectMainOnRed?: boolean | undefined; simplerConsent?: boolean | undefined; queueLine?: boolean | undefined } | undefined }): string[] {
+  const w = m.approvalWindow;
+  if (!w || (isDevEnv(m.name) && m.network === 'testnet')) return [];
+  return (['rejectMainOnRed', 'simplerConsent', 'queueLine'] as const)
+    .filter((k) => w[k] === true)
+    .map((k) => `approvalWindow.${k} is for a testnet dev env (local*, sandbox*) only: turning it on for ${m.name} on ${m.network} needs its own decision first`);
+}
+
+/**
  * passkey-spec.md piece 6, P5-a: the manifest's passkey switch. Its passkey domain must be the auth origin's exact host
  * ("Domains and pages": `rp_id = host(authOrigin)`, never a parent name), so a changed `authOrigin` can't move it
  * unseen; and it is testnet only until production's passkey domain is chosen (D966 decision 14) and passkeys are
@@ -686,6 +699,16 @@ export const manifestSchema = z
      */
     passkey: z.object({ rpId: z.string().min(1).max(253) }).strict().optional(),
     /**
+     * D1069: the scopes the env's public demo pages use (`["s2"]` on sandbox-dev). Staff tools that would change who can
+     * sign in to a scope refuse these unless told otherwise (`scope:add-passkey-client --allow-demo-scope`). Absent: none.
+     */
+    demoScopes: z
+      .array(z.string().regex(/^s[1-9]\d{0,9}$/u, 'a scope id (s1, s2, …)'))
+      .min(1)
+      .max(16)
+      .refine((v) => new Set(v).size === v.length, 'each scope once')
+      .optional(),
+    /**
      * D1060: the passkey removal burst alarm's levels (`removal-alarm.ts`): `{ requests: { warn: {hour?, day?, week?},
      * alarm: {hour?, day?, week?} }, disputedCancels: { warn, alarm } }`. The API counts, env-wide, the removal requests
      * and cancels it relayed; a count reaching a level writes one `passkey_removal_burst` security event for that
@@ -705,21 +728,23 @@ export const manifestSchema = z
      * `rejectMainOnRed: true` puts `HanaEnv.rejectMainOnRed` into the auth pages' build: on a request window with a red
      * box "Reject" is the main (filled) button and the other reads "Approve anyway" (outlined); on an
      * automatic-approvals window with a red line, "Don't allow" and "Allow anyway". Absent or false (every env until
-     * piece 6 has reviewed that env's pilot partners' programs and tokens, D1007): the buttons are as before. Turned on
-     * per env only on the Tech Lead's word (docs/operations.md "Reject first on red windows").
+     * piece 6 has reviewed that env's pilot partners' programs and tokens, D1007; D1070 kept it off on sandbox-dev):
+     * the buttons are as before. Turned on per env only on the Tech Lead's word (docs/operations.md "Reject first on
+     * red windows").
      *
      * D1058 (simpler approvals, piece 5): `simplerConsent: true` puts `HanaEnv.simplerConsent` into the auth pages'
      * build: the automatic-approvals window shows a short main view and today's rows word for word under "More
-     * details". Absent or false (every env at merge): the window is as before. Turned on per env only on the Tech
-     * Lead's word (docs/operations.md "The shorter automatic-approvals window").
+     * details". Absent or false: the window is as before. Turned on per env only on the Tech Lead's word
+     * (docs/operations.md "The shorter automatic-approvals window"); on for sandbox-dev since D1070.
      *
      * The line for queued requests: `queueLine: true` puts `HanaEnv.queueLine` into the auth pages' build: a
      * request window with more requests waiting says so as the last row of the "who is asking" box ("2 more after
      * this."), every request after the first in the window starts with "New request.", and the screen between two
      * requests says "Loading the request…" in place of "Go back to {App}.". Absent or false: the windows are as before.
-     * Turned on per env only on the Tech Lead's word.
+     * Turned on per env only on the Tech Lead's word; on for sandbox-dev since D1070.
      *
-     * The three switches are independent; each is optional, but the block names at least one (`{}` is refused).
+     * The three switches are independent; each is optional, but the block names at least one (`{}` is refused). Each
+     * is refused `true` outside a testnet dev env (`local*`, `sandbox*`): `approvalWindowProblems`.
      */
     // queueLine: D1056 (simpler approvals piece 7); how to turn it on: docs/operations.md "The line for queued requests".
     approvalWindow: z
@@ -878,6 +903,7 @@ export const manifestSchema = z
     const confirmations = deployConfirmationsProblem(m);
     if (confirmations) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['deployConfirmations'], message: confirmations });
     for (const message of passkeyProblems(m)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['passkey'], message });
+    for (const message of approvalWindowProblems(m)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['approvalWindow'], message });
     if (m.removalAlarm !== undefined) for (const message of removalAlarmProblems(m.removalAlarm)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['removalAlarm'], message });
     const noNotice = passkeyEmailIssuerProblem(m);
     if (noNotice) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['passkey'], message: noNotice });

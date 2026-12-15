@@ -133,6 +133,11 @@ describe('GET /status', () => {
     // Without pins: nothing pinned.
     const bare = (await call('/status', {}, w.clock.t)).body;
     expect(bare.email).toMatchObject({ pinned: null, jwks_url: null });
+    // D1069: the exit pins this Worker was deployed with (the admin CLI's exit-clients:add reads them); null without.
+    expect(bare.exit).toEqual({ pinned: null });
+    const exitPins = [['google', 'g.apps.googleusercontent.com'], ['email', 'hana-home'], ['passkey', 'hana-home']];
+    expect((await call('/status', {}, w.clock.t, testEnv({ EXIT_PINS: JSON.stringify(exitPins) }))).body.exit).toEqual({ pinned: exitPins });
+    expect((await call('/status', {}, w.clock.t, testEnv({ EXIT_PINS: '{nope' }))).body.exit).toEqual({ pinned: null });
   });
 
   it('says silent when the last run is older than two intervals', async () => {

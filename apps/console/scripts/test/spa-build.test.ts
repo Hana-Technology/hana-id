@@ -17,10 +17,14 @@ import { buildStamp, stampIndexHtml } from '../build-stamp.ts';
 const appDir = new URL('../../', import.meta.url).pathname;
 const webSrc = join(appDir, 'web', 'src');
 let out: string;
+// This checkout's build id, read from git once, beside the build (60 s): each localBuild() runs `git rev-parse` and
+// `git status`, which on a loaded machine can take seconds, and once per asset inside the test took it past its 5 s.
+let local: ReturnType<typeof localBuild>;
 
 beforeAll(async () => {
   out = mkdtempSync(join(tmpdir(), 'console-spa-'));
   await build({ configFile: join(appDir, 'vite.config.ts'), logLevel: 'silent', build: { outDir: out, emptyOutDir: true } });
+  local = localBuild();
 }, 60_000);
 afterAll(() => rmSync(out, { recursive: true, force: true }));
 
@@ -38,10 +42,10 @@ describe('the SPA build', () => {
 
   it('index.html carries this checkout’s build id, once (D406), for deploy-check', () => {
     const html = readFileSync(join(out, 'index.html'), 'utf8');
-    expect(parseBuildMeta(html)?.id).toBe(localBuild().id);
+    expect(parseBuildMeta(html)?.id).toBe(local.id);
     expect(html.match(/name="hana-build"/gu)).toHaveLength(1);
     // Only index.html: the content-hashed assets don't change with each commit.
-    for (const f of readdirSync(join(out, 'assets'))) expect(readFileSync(join(out, 'assets', f), 'utf8'), f).not.toContain(localBuild().commit);
+    for (const f of readdirSync(join(out, 'assets'))) expect(readFileSync(join(out, 'assets', f), 'utf8'), f).not.toContain(local.commit);
   });
 
   it('every asset is a file under /assets: scripts, styles, the fonts and their licences; no source map, no data: script', () => {

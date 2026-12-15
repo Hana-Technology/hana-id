@@ -973,8 +973,10 @@ describe('D1064: the window says "Allowed" only once the consent is recorded and
     const { popup, reply } = await allow(s);
     expect(reply.error).toBeDefined();
     expect(answered(popup)).toEqual(['not_recorded']);
-    await eventually(() => revokes(s) === 1, 'the row was revoked');
-    expect(s.t.browser.backend.consents.get(consentId(s))).toMatchObject({ revoked: true });
+    // Wait on the row itself, not the call count: the fake backend logs the call before its (async) signature check
+    // and only then marks the row, so a count of 1 can be seen with the row not revoked yet.
+    await eventually(() => s.t.browser.backend.consents.get(consentId(s))?.revoked === true, 'the row was revoked');
+    expect(revokes(s)).toBe(1);
   });
 
   it("Don't allow is answered rejected at once, as before (no register)", async () => {

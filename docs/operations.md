@@ -266,9 +266,9 @@ by `deploy:env`. The Tech Lead deployed it. The contract is unchanged (v7, below
 - **Commands:** `corepack pnpm deploy:env sandbox-dev`: every step passed, 3 min 00 s in all. The rollback point it
   read first: every piece on `7f1e2dd387eb`. Its checks after the deploy (`deploy-check`, `--only watchdog` and
   `--only near-reviewed`) passed: every piece runs `8fcf414a3583`.
-- **Alerts #53 to #55** (open since 2026-12-14 22:50 UTC, the first deploy below): **to be confirmed** whether they
-  closed on the watchdog's first good read after this deploy. Closed at: _to be recorded (time UTC, or "still open"
-  with the alert's `details.last_error`)_.
+- **Alerts #53 to #55** (open since 2026-12-14 22:50 UTC, the first deploy below): **closed** on the watchdog's good reads after
+  this deploy (the Tech Lead saw them resolved in the admin console on 2026-12-15),
+  which supports D1067's diagnosis (Cloudflare error 1042 on a same-account `workers.dev` fetch).
 - **The rollback point:** every Worker and site on `7f1e2dd387eb` (below); only the watchdog's code differs.
 - No wallet address changed. `envs/sandbox-dev.json` unchanged.
 
@@ -8756,7 +8756,7 @@ them as `IDENTITY_PINS` and `identityToken.iss` as `IDENTITY_ISS`; an env withou
   the same code, and each failed fetch logs one `identity_fetch` or `email_jwks_fetch` line with `code` only. A
   watchdog deployed before D1067 has neither: regenerate and redeploy it (`watchdog gen <env>`, then `run deploy`); the
   open alerts resolve on the next good read. sandbox-dev's runs it since 2026-12-15 (tag `sandbox-dev-2026-12-15b`;
-  whether alerts #53 to #55 closed is to be confirmed, "What sandbox-dev runs").
+  alerts #53 to #55 closed after it, "What sandbox-dev runs").
 - **What that catches, and what it doesn't** (D210): an attacker who publishes the same JWKS to everyone. Someone who
   controls Hana's Cloudflare account can recognise the watchdog's fetches (they come from Cloudflare's network) and
   serve them a clean JWKS while partners get another, or publish a key for less than a run. The **outside probe**

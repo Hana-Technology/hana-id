@@ -50,7 +50,46 @@ export type PermissionChange =
       readonly before: Permit2Allowance;
       readonly after: Permit2Allowance;
     }
-  | { readonly kind: 'operator'; readonly collection: string; readonly operator: string; readonly before: boolean; readonly after: boolean };
+  | { readonly kind: 'operator'; readonly collection: string; readonly operator: string; readonly before: boolean; readonly after: boolean }
+  /**
+   * D976 phase 4: one ERC-721 item's `getApproved(id)`, from an `Approval(user, approved, id)` log (4 topics). The
+   * approved address (EIP-55), or null for nobody (the zero address; or a read that failed where the item's own logs
+   * explain it: before a mint, after a burn).
+   */
+  | { readonly kind: 'item_approval'; readonly collection: string; readonly id: bigint; readonly before: string | null; readonly after: string | null };
+
+/**
+ * D976 phase 4: one collectible item the run's logs named, read from its collection's own state just before and just
+ * after the user's call (the log only says which item to read, never who owns it or how many):
+ *   - `erc721`: `ownerOf(id)`, EIP-55, or null for no owner (the zero address answered; or a read that failed where the
+ *     item's own logs explain it: before, when its first log is a mint; after, when its last is a burn). `mineBefore` and
+ *     `mineAfter`: whether that owner is the user;
+ *   - `erc1155`: the user's `balanceOf(user, id)`.
+ * Nothing a collection says about itself is ever read: no name, symbol, picture or link (decision D1 of D1076).
+ */
+export type ItemChange =
+  | {
+      readonly kind: 'erc721';
+      readonly collection: string;
+      readonly id: bigint;
+      readonly before: string | null;
+      readonly after: string | null;
+      readonly mineBefore: boolean;
+      readonly mineAfter: boolean;
+    }
+  | { readonly kind: 'erc1155'; readonly collection: string; readonly id: bigint; readonly before: bigint; readonly after: bigint };
+
+/**
+ * D976 phase 4: an ERC-721 collection's own count of the user's items (`balanceOf(user)`), when the items the run read
+ * account for its change exactly (owned after minus owned before): compared between providers, never shown (its item
+ * rows say it). A count they don't account for stays a balance (`AssetDelta`), shown, and the run is partial.
+ */
+export interface CountChange {
+  /** EIP-55. */
+  readonly collection: string;
+  readonly before: bigint;
+  readonly after: bigint;
+}
 
 /** One Permit2 allowance: how much (at most 2^160 - 1) and until when (seconds since 1970; Permit2 refuses after it). */
 export interface Permit2Allowance {
@@ -70,7 +109,7 @@ export type PreviewUnavailableWhy =
   | 'refused'
   /**
    * A provider's answer broke the rules (shape, ids, sizes, overrides not applied, inconsistent rounds; nominations
-   * past the token cap that only one provider makes).
+   * past a cap that only one provider makes).
    */
   | 'malformed'
   /** The chain isn't covered, or a provider simulated another chain. */
@@ -88,7 +127,8 @@ export type PreviewFailWhy = 'revert' | 'out_of_gas' | 'insufficient_funds';
 export type PreviewRun =
   /**
    * The run succeeded: every balance read (the coin, every token on Journear's list for the chain, every token the
-   * run's logs nominated), every permission its logs named (read from state), its gas and the fee it charged.
+   * run's logs nominated), every permission and collectible item its logs named (read from state), its gas and the fee
+   * it charged.
    */
   | {
       readonly kind: 'ok';
@@ -98,10 +138,15 @@ export type PreviewRun =
       readonly deltas: readonly AssetDelta[];
       /** Every permission the logs named and the run could read (phase 3), changed or not. */
       readonly permissions: readonly PermissionChange[];
+      /** Every collectible item the logs named and the run could read (phase 4), changed or not. */
+      readonly items: readonly ItemChange[];
+      /** The collections' counts the items account for (phase 4): not shown. */
+      readonly counts: readonly CountChange[];
     }
   /**
-   * The run succeeded, but its logs show a change the engine doesn't measure (a collectible or multi-token moving from
-   * or to the user, a permission it couldn't read, any other log naming the user, or such a log it can't attribute):
+   * The run succeeded, but its logs show a change the engine doesn't measure (a collectible it couldn't read or whose
+   * collection's view disagrees with its own log, a permission likewise, any other log naming the user, or such a log
+   * it can't attribute):
    * the balances and permissions are read as for `ok`, and they are NOT the whole story. Never "nothing found".
    */
   | {
@@ -111,8 +156,10 @@ export type PreviewRun =
       readonly feePaidWei: bigint;
       readonly deltas: readonly AssetDelta[];
       readonly permissions: readonly PermissionChange[];
+      readonly items: readonly ItemChange[];
+      readonly counts: readonly CountChange[];
     }
-  /** The run touched more tokens than the preview reads: nothing is listed. */
+  /** The run touched more tokens, permissions or collectible items than the preview reads: nothing is listed. */
   | { readonly kind: 'too_many'; readonly baseBlock: bigint }
   /** The transaction would fail if sent now. `reason`: the contract's own words, when they decode as plain text. */
   | { readonly kind: 'reverted'; readonly baseBlock: bigint; readonly why: PreviewFailWhy; readonly reason?: string }

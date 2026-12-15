@@ -494,6 +494,8 @@ describe('the test run: a red line it brings turns the buttons in place, for goo
   const okRun = (deltas: [string, bigint][]): PreviewRun => ({
     kind: 'ok',
     permissions: [],
+    items: [],
+    counts: [],
     baseBlock: 1000n,
     gasUsed: 42_000n,
     feePaidWei: FEE,

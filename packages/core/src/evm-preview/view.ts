@@ -6,8 +6,14 @@
 //     changed (apart from the network fee) is a row: never a silent drop. The engine reads only those balances and
 //     the permissions the run's logs named (phase 3), so:
 //   - Every permission the run read that it gives or enlarges (an allowance or a Permit2 allowance now above what it
-//     was, or lasting longer; a collection operator switched on) is a "You allow" row naming who may take it; one
-//     made smaller, ended or unchanged is none (it gives nothing new).
+//     was, or lasting longer; a collection operator switched on; since phase 4 one item's approval given to someone
+//     new) is a "You allow" row naming who may take it; one made smaller, ended or unchanged is none (it gives nothing
+//     new).
+//   - Phase 4: every collectible item the run read that changed is a row: an ERC-721 item the user owned before and
+//     not after leaves ("You send" 1), one they didn't and then do arrives; an ERC-1155 item by the difference in the
+//     user's count. A collection's own count that its items account for exactly is no row (it says the same); one
+//     they don't stays a token row (the run is then partial). Rows carry the collection's address and the item's
+//     number only: never a name, picture or link a collection gives itself (a real name only from Journear's list).
 //   - A call whose effect may not be only a balance (an allowance, an operator, a permit, Permit2, a transfer of a
 //     collectible or of a token Journear can't tell from one: by its selector) is previewed like any other, and its
 //     view is always partial: "nothing found" there could be false. Skipping it instead would let any contract opt out
@@ -26,13 +32,14 @@
 //     design's rule R7). Fewer outflows or more inflows add nothing.
 //   - Lines in order: danger, warning, quiet.
 //
-// Token names: only from Journear's list for that chain and contract; any other token is "unlisted" by its contract.
+// Token and collection names: only from Journear's list for that chain and contract; any other token is "unlisted" by
+// its contract, any other collection's item a "Collectible".
 import type { DecodedApproval } from '../decode/request.ts';
 import { PINNED_UNLIMITED_WHOLE, PRACTICALLY_UNLIMITED, type ApprovalSummary } from '../decode/summary.ts';
 import { KNOWN_TOKENS, type KnownTokenList, knownToken } from '../known-tokens.ts';
 import { evmChainInfo } from '../networks.ts';
 import { isPreviewChain } from './limits.ts';
-import type { AssetDelta, PermissionChange, PreviewFailWhy, PreviewRun } from './types.ts';
+import type { AssetDelta, ItemChange, PermissionChange, PreviewFailWhy, PreviewRun } from './types.ts';
 
 /** The coin's decimals on every EVM chain. */
 const NATIVE_DECIMALS = 18;
@@ -47,8 +54,13 @@ export interface EstimatedMovement {
   readonly token:
     | { readonly kind: 'native'; readonly symbol: string; readonly decimals: number }
     | { readonly kind: 'listed'; readonly symbol: string; readonly id: string; readonly decimals: number }
-    | { readonly kind: 'unlisted'; readonly id: string };
-  /** How much, in the token's smallest units: always above zero. */
+    | { readonly kind: 'unlisted'; readonly id: string }
+    /**
+     * D976 phase 4: an item of the collection `id` (EIP-55), `item` its number (decimal digits only). `name`: the
+     * collection's name from Journear's list (a `collectible` entry), else null; never the collection's own.
+     */
+    | { readonly kind: 'collectible'; readonly id: string; readonly item: string; readonly standard: 'erc721' | 'erc1155'; readonly name: string | null };
+  /** How much, in the token's smallest units (a collectible's: how many of the item, 1 for ERC-721): always above zero. */
   readonly units: bigint;
 }
 
@@ -62,15 +74,20 @@ export interface EstimatedPermission {
   readonly basis: 'estimate';
   readonly direction: 'allow';
   readonly chain: 'evm';
-  /** The token's own allowance, an allowance through Permit2, or every item of a collection. */
-  readonly via: 'token' | 'permit2' | 'collection';
+  /** The token's own allowance, an allowance through Permit2, every item of a collection, or one item (phase 4). */
+  readonly via: 'token' | 'permit2' | 'collection' | 'item';
   readonly token:
     | { readonly kind: 'listed'; readonly symbol: string; readonly id: string; readonly decimals: number }
     | { readonly kind: 'unlisted'; readonly id: string }
-    | { readonly kind: 'collection'; readonly id: string };
+    | { readonly kind: 'collection'; readonly id: string }
+    /** Phase 4: the item `item` (decimal digits) of the collection `id`. */
+    | { readonly kind: 'collectible'; readonly id: string; readonly item: string };
   /** EIP-55. */
   readonly spender: string;
-  /** Up to how much, in the token's smallest units (above zero); null: no practical limit, and always for a collection. */
+  /**
+   * Up to how much, in the token's smallest units (above zero); null: no practical limit, and always for a collection;
+   * 1 for one item.
+   */
   readonly units: bigint | null;
   /**
    * Permit2's: until when it can be used, seconds since 1970 (not shown; Approve's re-check compares it: review L2 of
@@ -224,6 +241,10 @@ function permissionRow(p: PermissionChange, chainId: number, complete: boolean, 
   if (p.kind === 'operator') {
     return !p.before && p.after ? { ...base, via: 'collection', token: { kind: 'collection', id: p.collection }, spender: p.operator, units: null } : null;
   }
+  // Phase 4: one item's approval, given to someone (an address now) who didn't have it.
+  if (p.kind === 'item_approval') {
+    return p.after !== null && p.after.toLowerCase() !== p.before?.toLowerCase() ? { ...base, via: 'item', token: { kind: 'collectible', id: p.collection, item: p.id.toString() }, spender: p.after, units: 1n } : null;
+  }
   const entry = knownToken({ kind: 'evm', chainId }, p.token, list);
   const token: EstimatedPermission['token'] = entry && entry.kind === 'token' ? { kind: 'listed', symbol: entry.symbol, id: p.token, decimals: entry.decimals } : { kind: 'unlisted', id: p.token };
   const decimals = token.kind === 'listed' ? token.decimals : null;
@@ -237,6 +258,20 @@ function permissionRow(p: PermissionChange, chainId: number, complete: boolean, 
 }
 
 const failCode = (why: PreviewFailWhy): PreviewLineCode => (why === 'insufficient_funds' ? 'would_fail_funds' : 'would_fail');
+
+/**
+ * A collectible item's change as the user sees it (phase 4): how many left (negative) or arrived. ERC-721: owned before
+ * and not after, -1; not before and after, 1; else 0. ERC-1155: the difference in the user's count.
+ */
+const itemChange = (i: ItemChange): bigint => (i.kind === 'erc1155' ? i.after - i.before : i.mineBefore === i.mineAfter ? 0n : i.mineAfter ? 1n : -1n);
+
+/** Orders two ids of the same kind: addresses as text (lowercase), item numbers as numbers. */
+const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+const byNumber = (a: string, b: string): number => {
+  const x = BigInt(a);
+  const y = BigInt(b);
+  return x < y ? -1 : x > y ? 1 : 0;
+};
 
 /**
  * The view of a run (or of the wait for one) for this request. Reads `summary` and `decoded` only. A request the
@@ -272,10 +307,12 @@ export function previewView(summary: ApprovalSummary, decoded: DecodedApproval, 
     if (change !== 0n) rows.push({ basis: 'estimate', complete, direction: change < 0n ? 'out' : 'in', chain: 'evm', token, units: change < 0n ? -change : change });
   };
   const permissions = run.permissions.map((p) => permissionRow(p, chainId, complete, list, run.deltas)).filter((p): p is EstimatedPermission => p !== null);
-  // Tokens (listed, then unlisted), then collections; by contract, then by who may take it.
-  const pRank = (p: EstimatedPermission) => (p.token.kind === 'listed' ? 0 : p.token.kind === 'unlisted' ? 1 : 2);
-  const pKey = (p: EstimatedPermission) => `${p.token.id.toLowerCase()}:${p.via}:${p.spender.toLowerCase()}`;
-  permissions.sort((a, b) => pRank(a) - pRank(b) || (pKey(a) < pKey(b) ? -1 : pKey(a) > pKey(b) ? 1 : 0));
+  // Tokens (listed, then unlisted), then collections, then single items (phase 4); by contract, then by item, then by
+  // who may take it.
+  const P_RANK = { listed: 0, unlisted: 1, collection: 2, collectible: 3 } as const;
+  const pKey = (p: EstimatedPermission) => `${p.via}:${p.spender.toLowerCase()}`;
+  const pItem = (p: EstimatedPermission) => (p.token.kind === 'collectible' ? p.token.item : '0');
+  permissions.sort((a, b) => P_RANK[a.token.kind] - P_RANK[b.token.kind] || byText(a.token.id.toLowerCase(), b.token.id.toLowerCase()) || byNumber(pItem(a), pItem(b)) || byText(pKey(a), pKey(b)));
   for (const d of run.deltas) {
     if (d.asset.kind === 'native') {
       // The fee isn't a row (the window's fee row is the decoder's): what else left or arrived.
@@ -285,14 +322,22 @@ export function previewView(summary: ApprovalSummary, decoded: DecodedApproval, 
       row(d.after - d.before, entry && entry.kind === 'token' ? { kind: 'listed', symbol: entry.symbol, id: d.asset.token, decimals: entry.decimals } : { kind: 'unlisted', id: d.asset.token });
     }
   }
-  // Out before in; the coin, then listed, then unlisted tokens; by contract.
-  const rank = (m: EstimatedMovement) => (m.direction === 'out' ? 0 : 3) + (m.token.kind === 'native' ? 0 : m.token.kind === 'listed' ? 1 : 2);
+  // Phase 4: each collectible item that changed (its collection's name only from Journear's list).
+  for (const i of run.items) {
+    const entry = knownToken({ kind: 'evm', chainId }, i.collection, list);
+    row(itemChange(i), { kind: 'collectible', id: i.collection, item: i.id.toString(), standard: i.kind, name: entry && entry.kind === 'collectible' ? entry.name : null });
+  }
+  // Out before in; the coin, then listed, then unlisted tokens, then collectibles; by contract, then by item.
+  const KIND_RANK = { native: 0, listed: 1, unlisted: 2, collectible: 3 } as const;
+  const rank = (m: EstimatedMovement) => (m.direction === 'out' ? 0 : 4) + KIND_RANK[m.token.kind];
   const id = (m: EstimatedMovement) => (m.token.kind === 'native' ? '' : m.token.id.toLowerCase());
-  rows.sort((a, b) => rank(a) - rank(b) || (id(a) < id(b) ? -1 : id(a) > id(b) ? 1 : 0));
+  const item = (m: EstimatedMovement) => (m.token.kind === 'collectible' ? m.token.item : '0');
+  rows.sort((a, b) => rank(a) - rank(b) || byText(id(a), id(b)) || byNumber(item(a), item(b)));
 
   const lines: PreviewLine[] = [];
   if (card === 'maybe_more') {
-    // The card names only the coin sent with the call: any token leaving, or more coin than that, is more than it says.
+    // The card names only the coin sent with the call: any token or collectible leaving, or more coin than that, is more
+    // than it says.
     const value = decoded.tx.value;
     const more = rows.some((r) => r.direction === 'out' && (r.token.kind !== 'native' || r.units > value));
     if (more) lines.push({ level: 'danger', code: 'more_leaving' });

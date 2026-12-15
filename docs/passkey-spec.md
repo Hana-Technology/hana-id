@@ -2702,6 +2702,8 @@ loading flag, and nothing about the passkey.
 Times are estimates for a phone or laptop on a good connection [estimate]; the device's own sheet (Face ID, Touch ID,
 Windows Hello, a PIN) is the user's time and is shown as such. "Window" is the sign-in window; "card" is D1009's.
 The chooser described is [question 2](#612-open-questions-for-the-tech-lead)'s recommendation (one passkey button).
+**Changed by the Tech Lead on 2026-12-15 (D1083, not built): two passkey buttons from the start, "Sign in with a
+passkey" and "Create a passkey"; the flows below still describe the one button that is built.**
 
 **A. Sign in, a device that has the passkey (the common case).** One click in the window, one device prompt.
 
@@ -3361,7 +3363,8 @@ working days, and to partner-ready (everything above, L included, screens approv
 **Answered by the Tech Lead on 2026-12-11 (D1028): questions 1 to 9 all as recommended** (question 10, the wording:
 D1027). Also confirmed the same day: the backup at sign-up stays optional, and wallets whose only sign-in is a passkey
 are allowed (D964, D966). Question 9 supersedes D1005 question 6 for Home's route (below). The right-hand column is
-therefore the decision.
+therefore the decision. **Question 2 was changed by the Tech Lead on 2026-12-15 (D1083): (b), two buttons from the
+start; not built, its wording to confirm.**
 
 Each with a recommendation. None changes an address.
 
@@ -3387,6 +3390,8 @@ today (a placeholder, D789).
 **Chosen by the Tech Lead on 2026-12-11 (D1027): the recommended option of every row, except W27, W29, W30 and
 W31, which the removal flow's set replaces** (section 6, "The removal flow's words": W27 is its E, W29 its A in
 the window and "Remove this passkey" on Home's row, W30 its F, W31 its G and the reused failure lines).
+**D1083 (2026-12-15, proposed, to confirm, not built): W1 becomes "Sign in with a passkey"; W6 and W7 move onto the
+chooser; W8's button reads W1.**
 
 **The lines:**
 

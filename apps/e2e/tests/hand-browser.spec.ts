@@ -292,7 +292,7 @@ test('a waiting link made to take effect, the shared-wallet question and Remove 
   await emailCode(h, popup, dev);
   await expect(popup.getByRole('heading', { name: 'This email address and a Google account open the same wallet' })).toBeVisible();
   await expect(popup.getByRole('button', { name: 'That was me' })).toBeVisible();
-  await popup.getByRole('button', { name: 'I didn’t do this' }).click();
+  await popup.getByRole('button', { name: 'Remove this link' }).click();
   await expect(popup.getByRole('heading', { name: 'Remove this email address from this wallet?' })).toBeVisible();
   await nextCode(h, popup, dev, () => popup.getByRole('button', { name: 'Yes, remove it' }).click());
   await expect(popup.getByRole('heading', { name: 'This email address was removed' })).toBeVisible();

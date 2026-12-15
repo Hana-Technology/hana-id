@@ -92,6 +92,8 @@
   D962.
 - 2026-12-08: **deployed to sandbox-dev** with D962 (PR 192, in `develop` @ `11f0c820`; `operations.md` "What
   sandbox-dev runs"). Point (d) is still open (`roadmap.md`, open decision 9).
+- 2026-12-15: point (d) **settled by the Tech Lead**: the answer reads "Remove this link", and the lines around it
+  serve both someone who didn't make the link and someone who did and wants it gone (D1071).
 - Address impact: **none.** No contract, key, path or derivation change.
 
 

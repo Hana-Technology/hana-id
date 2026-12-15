@@ -96,11 +96,13 @@ export const itemKey = (q: ItemQuery): string => `${q.kind}:${q.collection}:${q.
  * What a collectible log moves (D976 phase 4), or null when it isn't one: an ERC-721 `Transfer(from, to, id)` (4
  * topics: one item), an ERC-1155 `TransferSingle(operator, from, to, id, value)` (data exactly 2 words) or
  * `TransferBatch(operator, from, to, ids, values)` (data exactly the canonical encoding of two arrays of equal length,
- * at most MAX_ITEMS: offsets 0x40 and 0x60 + 32n, nothing after). 'bad': an ERC-1155 log whose data is not that (it
- * can't be attributed). `from` and `to` are the topic words as logged. The ids only choose which item to read; the
+ * at most MAX_ITEMS: offsets 0x40 and 0x60 + 32n, nothing after). 'over': a TransferBatch of more than MAX_ITEMS ids
+ * (its declared length, or data longer than MAX_ITEMS can fill, counted before anything else: zero values too).
+ * 'bad': any other ERC-1155 log whose data is not that (it can't be attributed). `from` and `to` are the topic words
+ * as logged. The ids only choose which item to read; the
  * values are compared with what is read, never shown.
  */
-export function itemMoves(log: SimLog): { readonly standard: 'erc721' | 'erc1155'; readonly from: string; readonly to: string; readonly moves: readonly { readonly id: bigint; readonly value: bigint }[] } | 'bad' | null {
+export function itemMoves(log: SimLog): { readonly standard: 'erc721' | 'erc1155'; readonly from: string; readonly to: string; readonly moves: readonly { readonly id: bigint; readonly value: bigint }[] } | 'over' | 'bad' | null {
   const [t0, t1, t2, t3] = log.topics;
   if (log.topics.length !== 4 || t1 === undefined || t2 === undefined || t3 === undefined) return null;
   if (t0 === TRANSFER_TOPIC) return { standard: 'erc721', from: t1, to: t2, moves: [{ id: BigInt(t3), value: 1n }] };
@@ -110,24 +112,54 @@ export function itemMoves(log: SimLog): { readonly standard: 'erc721' | 'erc1155
   }
   if (t0 === TRANSFER_BATCH_TOPIC) {
     const b = batchOf(log.data);
-    return b === null ? 'bad' : { standard: 'erc1155', from: t2, to: t3, moves: b };
+    return b === null ? 'bad' : b === 'over' ? 'over' : { standard: 'erc1155', from: t2, to: t3, moves: b };
   }
   return null;
 }
 
 /**
  * A TransferBatch's (id, value) pairs, or null unless its data is exactly `abi.encode(uint256[] ids, uint256[] values)`
- * with equal lengths of at most MAX_ITEMS. Bounded: its length is checked before anything else is read.
+ * with equal lengths of at most MAX_ITEMS; 'over' when it says it holds more (its declared length, or more data than
+ * MAX_ITEMS pairs fill: the security review of PR 419, a drain padded with zero-value ids must not lose its row while
+ * other rows show). Bounded: its length is checked before anything else is read.
  */
-export function batchOf(data: string): { readonly id: bigint; readonly value: bigint }[] | null {
+export function batchOf(data: string): { readonly id: bigint; readonly value: bigint }[] | 'over' | null {
   const hex = data.length - 2;
-  if (!data.startsWith('0x') || hex % 64 !== 0 || hex < 4 * 64 || hex > (4 + 2 * MAX_ITEMS) * 64 || !/^0x[0-9a-f]*$/u.test(data)) return null;
+  if (!data.startsWith('0x') || hex % 64 !== 0 || hex < 4 * 64) return null;
+  if (hex > (4 + 2 * MAX_ITEMS) * 64) return 'over';
+  if (!/^0x[0-9a-f]*$/u.test(data)) return null;
   const at = (i: number): bigint => BigInt(`0x${data.slice(2 + 64 * i, 66 + 64 * i)}`);
   const n = at(2);
-  if (n > BigInt(MAX_ITEMS)) return null;
+  if (n > BigInt(MAX_ITEMS)) return 'over';
   const k = Number(n);
   if (at(0) !== 0x40n || at(1) !== BigInt(0x60 + 32 * k) || hex / 64 !== 4 + 2 * k || at(3 + k) !== n) return null;
   return Array.from({ length: k }, (_, i) => ({ id: at(3 + i), value: at(4 + k + i) }));
+}
+
+/**
+ * Whether the user's call's ERC-1155 logs move the user's items in a way that can't be read item by item (the security
+ * review of PR 419): 'too_many' when a TransferBatch from or to the user holds more than MAX_ITEMS ids (the whole
+ * preview is "too many", as for any cap: no row shows beside a send it couldn't read); 'malformed' when a
+ * TransferSingle or TransferBatch from or to the user isn't in its canonical encoding, or one with the wrong number of
+ * topics names the user anywhere (nothing is shown: the run is unavailable). Null otherwise: a log naming the user
+ * only as the operator moves no item of theirs and only keeps the run partial.
+ */
+export function unreadableItems(logs: readonly SimLog[], user: string): 'too_many' | 'malformed' | null {
+  const me = word(user);
+  let over = false;
+  for (const log of logs) {
+    if (log.address === NATIVE_LOG_ADDRESS) continue;
+    if (log.topics[0] !== TRANSFER_SINGLE_TOPIC && log.topics[0] !== TRANSFER_BATCH_TOPIC) continue;
+    if (log.topics.length !== 4) {
+      if (namesUser(log, me)) return 'malformed';
+      continue;
+    }
+    const m = itemMoves(log);
+    const mine = log.topics[2] === me || log.topics[3] === me;
+    if (m === 'bad' && mine) return 'malformed';
+    if (m === 'over' && mine) over = true;
+  }
+  return over ? 'too_many' : null;
 }
 
 /**
@@ -142,7 +174,7 @@ export function nominateItems(logs: readonly SimLog[], user: string): ItemQuery[
   for (const log of logs) {
     if (log.address === NATIVE_LOG_ADDRESS) continue;
     const m = itemMoves(log);
-    if (m === null || m === 'bad' || (m.from !== me && m.to !== me)) continue;
+    if (m === null || typeof m === 'string' || (m.from !== me && m.to !== me)) continue;
     for (const { id } of m.moves) {
       const q: ItemQuery = m.standard === 'erc721' ? { kind: 'owner', collection: log.address, id } : { kind: 'held', collection: log.address, id };
       if (seen.has(itemKey(q))) continue;
@@ -162,7 +194,7 @@ export function erc721Collections(logs: readonly SimLog[], user: string): string
   const out: string[] = [];
   for (const log of logs) {
     const m = itemMoves(log);
-    if (m !== null && m !== 'bad' && m.standard === 'erc721' && (m.from === me || m.to === me) && !out.includes(log.address)) out.push(log.address);
+    if (m !== null && typeof m !== 'string' && m.standard === 'erc721' && (m.from === me || m.to === me) && !out.includes(log.address)) out.push(log.address);
   }
   return out;
 }
@@ -177,7 +209,7 @@ export function itemHistory(logs: readonly SimLog[]): Map<string, { readonly min
   for (const log of logs) {
     if (log.address === NATIVE_LOG_ADDRESS) continue;
     const m = itemMoves(log);
-    if (m === null || m === 'bad' || m.standard !== 'erc721') continue;
+    if (m === null || typeof m === 'string' || m.standard !== 'erc721') continue;
     const k = itemKey({ kind: 'owner', collection: log.address, id: (m.moves[0] as { id: bigint }).id });
     const was = out.get(k);
     out.set(k, { mint: was ? was.mint : m.from === ZERO_WORD, burn: m.to === ZERO_WORD, lastTo: m.to });
@@ -204,7 +236,7 @@ function coveredItems(logs: readonly SimLog[], user: string, read: ReadonlyMap<s
   for (const log of logs) {
     if (log.address === NATIVE_LOG_ADDRESS) continue;
     const m = itemMoves(log);
-    if (m === null || m === 'bad' || m.standard !== 'erc1155' || (m.from !== me && m.to !== me)) continue;
+    if (m === null || typeof m === 'string' || m.standard !== 'erc1155' || (m.from !== me && m.to !== me)) continue;
     for (const { id, value } of m.moves) {
       const k = itemKey({ kind: 'held', collection: log.address, id });
       sums.set(k, (sums.get(k) ?? 0n) + (m.to === me ? value : 0n) - (m.from === me ? value : 0n));
@@ -226,7 +258,7 @@ function coveredItems(logs: readonly SimLog[], user: string, read: ReadonlyMap<s
 /** Whether a collectible log naming the user is wholly accounted for: every item it moves of theirs is covered. */
 function itemLogCovered(log: SimLog, me: string, covered: ReadonlySet<string>): boolean {
   const m = itemMoves(log);
-  if (m === null || m === 'bad' || (m.from !== me && m.to !== me)) return false;
+  if (m === null || typeof m === 'string' || (m.from !== me && m.to !== me)) return false;
   return m.moves.every(({ id }) => covered.has(itemKey(m.standard === 'erc721' ? { kind: 'owner', collection: log.address, id } : { kind: 'held', collection: log.address, id })));
 }
 

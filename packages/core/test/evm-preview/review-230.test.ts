@@ -147,9 +147,6 @@ describe('finding 1b: logs of changes the engine doesn\'t measure make the run "
     ['an ApprovalForAll by the user', log([TOPIC.approvalForAll, word(USER), word(SPENDER)])],
     ['an ERC-721 Transfer from the user', log([TOPIC.transfer, word(USER), word(OTHER), one])],
     ['an ERC-721 Transfer to the user', log([TOPIC.transfer, word(OTHER), word(USER), one])],
-    ['a TransferSingle from the user', log([TOPIC.transferSingle, word(OTHER), word(USER), word(OTHER)])],
-    ['a TransferSingle to the user', log([TOPIC.transferSingle, word(OTHER), word(OTHER), word(USER)])],
-    ['a TransferBatch from the user', log([TOPIC.transferBatch, word(OTHER), word(USER), word(OTHER)])],
     ['a Permit2 Approval by the user', log([TOPIC.permit2Approval, word(USER), word(LISTED_USDC), word(SPENDER)])],
     ['a Permit2 Permit by the user', log([TOPIC.permit2Permit, word(USER), word(LISTED_USDC), word(SPENDER)])],
     ['an Approval it can\'t attribute (2 topics)', log([TOPIC.approval, word(OTHER)])],
@@ -166,6 +163,18 @@ describe('finding 1b: logs of changes the engine doesn\'t measure make the run "
       const v = previewView(summaryOf(d), d, r);
       expect(v.lines).toEqual([{ level: 'warning', code: 'not_measured' }]);
       expect(v.lines.map((x) => x.code)).not.toContain('nothing_found');
+    });
+  }
+  // Since the security review of PR 419 (D1076): an ERC-1155 log moving the user's items that can't be read item by item
+  // (here, no data at all) shows nothing: unavailable, never rows beside a send it couldn't read.
+  for (const [what, l] of [
+    ['a TransferSingle from the user, its data not 2 words', log([TOPIC.transferSingle, word(OTHER), word(USER), word(OTHER)])],
+    ['a TransferSingle to the user, its data not 2 words', log([TOPIC.transferSingle, word(OTHER), word(OTHER), word(USER)])],
+    ['a TransferBatch from the user, its data not canonical', log([TOPIC.transferBatch, word(OTHER), word(USER), word(OTHER)])],
+    ['a TransferBatch naming the user with 3 topics', log([TOPIC.transferBatch, word(OTHER), word(USER)])],
+  ] as [string, Log][]) {
+    it(what, async () => {
+      expect(await run(pair(okWith([l, transferLog(UNLISTED, OTHER, USER, 7n)], { change: { [UNLISTED]: 7n } })))).toEqual({ kind: 'unavailable', why: 'malformed' });
     });
   }
   it('logs that don\'t name the user, and ERC-20 Transfers, leave the run complete', async () => {

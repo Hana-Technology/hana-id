@@ -41,6 +41,8 @@ const TWO_FOR_ONE = at('two-for-one');
 const GAS_HEAVY = at('gas-heavy-collectible');
 const CLAIMS_USDC_C = at('claims-usdc-collectible');
 const INDEXED = at('indexed-token');
+const PADDED = at('padded-drainer');
+const BAIT = at('bait-token');
 const MAX = (1n << 256n) - 1n;
 const ETH = 10n ** 18n;
 
@@ -661,6 +663,26 @@ describe.skipIf(SKIP !== null)('EVM preview engine on anvil', () => {
       const run = await preview(twenty);
       expect(run.kind).toBe('ok');
       expect(view(twenty, run).rows).toHaveLength(20);
+    });
+
+    it('the security review of PR 419: an honest ERC-1155 drain padded to 21 ids (zero-value entries) beside a fake "You get": too many, no rows at all; at 20 ids, the item leaving and the bait arriving are both rows', async () => {
+      await chain.place('PaddedDrainer', PADDED);
+      await chain.place('PlainToken', BAIT);
+      await chain.call('MultiToken', MULTI, 'mint', [USER, 1n, 6n]);
+      await chain.call('MultiToken', MULTI, 'setApprovalForAll', [PADDED, true]);
+      const padded = await chain.tx(PADDED, data('PaddedDrainer', 'claim', [MULTI, BAIT, 21n]), 0n, { gas: 3_000_000n });
+      const run = await preview(padded);
+      expect(run).toEqual({ kind: 'too_many', baseBlock: expect.any(BigInt) });
+      expect(view(padded, run).rows).toEqual([]);
+      const twenty = await chain.tx(PADDED, data('PaddedDrainer', 'claim', [MULTI, BAIT, 20n]), 0n, { gas: 3_000_000n });
+      const fits = await preview(twenty);
+      expect(fits.kind).toBe('ok');
+      const v = view(twenty, fits);
+      expect(items(v)).toEqual([['out', 'collectible', `${lc(MULTI)}#1`, 6n], ['in', 'unlisted', lc(BAIT), 1_000_000n]]);
+      // The real transaction takes exactly what the run showed leaving.
+      await chain.send(USER, PADDED, twenty.data);
+      const left = await chain.anvil.rpc<string>('eth_call', [{ to: MULTI, data: data('MultiToken', 'balanceOf', [USER, 1n]) }, 'latest']);
+      expect(BigInt(left)).toBe(0n);
     });
 
     it('decision D1: a collection that names itself "USDC" and has a tokenURI is "Collectible" with no name, and nothing it says about itself is ever asked for', async () => {

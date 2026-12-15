@@ -204,6 +204,7 @@ describe('one provider\'s round', () => {
       emitters: [],
       named: [],
       namedItems: [],
+      itemsOver: false,
       logsOther: false,
       unmeasured: false,
       deltas: [

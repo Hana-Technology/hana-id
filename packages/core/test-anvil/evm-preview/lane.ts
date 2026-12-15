@@ -58,7 +58,8 @@ export type Fixture =
   | 'TwoForOne'
   | 'GasHeavyCollectible'
   | 'ClaimsUsdcCollectible'
-  | 'IndexedToken';
+  | 'IndexedToken'
+  | 'PaddedDrainer';
 
 export const abi = (name: Fixture): Abi => (ARTIFACTS.contracts[name] as { abi: Abi }).abi;
 

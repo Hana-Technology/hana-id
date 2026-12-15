@@ -17,6 +17,7 @@ import {
   permissionKey,
   revertReason,
   unmeasuredChange,
+  unreadableItems,
 } from './discover.ts';
 import { Malformed, type RpcError, type SimBlock } from './parse.ts';
 import { type ReadQuery, type Reading, parseReading } from './reader.ts';
@@ -40,6 +41,8 @@ export type RoundOutcome =
       readonly named: readonly PermissionQuery[];
       /** The collectible items the user's call's logs move from or to the user (discover.ts `nominateItems`; phase 4): read in round 2. */
       readonly namedItems: readonly ItemQuery[];
+      /** An ERC-1155 batch from or to the user holds more than MAX_ITEMS ids (discover.ts `unreadableItems`): too many. */
+      readonly itemsOver: boolean;
       /**
        * Whether any log names the user other than an ERC-20 Transfer (or can't be attributed), whatever was read: the
        * same call on the same state must give the same in both rounds.
@@ -171,6 +174,10 @@ export function readRound(
     const reason = outOfGas ? undefined : revertReason(user.returnData);
     return { kind: 'failed', why: outOfGas ? 'out_of_gas' : 'revert', ...(reason === undefined ? {} : { reason }) };
   }
+  // An ERC-1155 log moving the user's items that can't be read item by item: nothing is shown beside it (the security
+  // review of PR 419). Malformed: unavailable; more ids than the cap: too many (source.ts, each provider's own).
+  const blocked = unreadableItems(user.logs, plan.user);
+  if (blocked === 'malformed') return { kind: 'unavailable', why: 'malformed' };
   // A listed or Transfer-nominated token we can't read is a movement we can't measure: nothing is shown rather than a
   // partial list. An emitter we can't read is left out: the log that nominated it already makes the run partial.
   const balance = (r: Reading, i: number) => r.answers[i]?.[0] ?? null;
@@ -245,6 +252,7 @@ export function readRound(
     emitters: nominateEmitters(user.logs, plan.user),
     named: nominatePermissions(user.logs, plan.user),
     namedItems: nominateItems(user.logs, plan.user),
+    itemsOver: blocked === 'too_many',
     logsOther: unmeasuredChange(user.logs, plan.user),
     unmeasured: countUnaccounted || unmeasuredChange(user.logs, plan.user, read, b.timestamp, itemRead),
     deltas,

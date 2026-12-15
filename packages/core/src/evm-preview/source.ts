@@ -226,16 +226,18 @@ export function previewSource(opts: PreviewSourceOptions): PreviewSource {
     const namedItems = new Map<string, ItemQuery>();
     for (const q of [...ra.namedItems, ...rb.namedItems]) if (!namedItems.has(itemKey(q))) namedItems.set(itemKey(q), q);
     const items = [...namedItems.values()];
-    if (firm.length + soft.length + permissions.length + items.length === 0) return agreeRuns(asRun(ra, n), asRun(rb, n));
 
-    // 4. Round 2: the nominated tokens, the named permissions and the moved items too.
+    // 4. Round 2: the nominated tokens, the named permissions and the moved items too. First the caps, before anything
+    // can be shown: an ERC-1155 batch of more ids than the cap is too many however few the other nominations (the
+    // security review of PR 419: a drain padded with zero-value ids must not lose its row beside a fake "You get").
     const tokens = [...listed, ...firm, ...soft];
-    if (tokens.length > MAX_TOKENS || permissions.length > MAX_PERMISSIONS || items.length > MAX_ITEMS) {
+    if (tokens.length > MAX_TOKENS || permissions.length > MAX_PERMISSIONS || items.length > MAX_ITEMS || ra.itemsOver || rb.itemsOver) {
       // Too many only when each provider is over a cap on its own; otherwise one of them nominated what the other
       // didn't (their logs differ), which alone can't be allowed to turn into the amber line.
-      const over = (o: Ok) => listed.length + new Set([...ownFirm(o), ...ownSoft(o)]).size > MAX_TOKENS || o.named.length > MAX_PERMISSIONS || o.namedItems.length > MAX_ITEMS;
+      const over = (o: Ok) => listed.length + new Set([...ownFirm(o), ...ownSoft(o)]).size > MAX_TOKENS || o.named.length > MAX_PERMISSIONS || o.namedItems.length > MAX_ITEMS || o.itemsOver;
       return over(ra) && over(rb) ? { kind: 'too_many', baseBlock: n } : { kind: 'unavailable', why: 'malformed' };
     }
+    if (firm.length + soft.length + permissions.length + items.length === 0) return agreeRuns(asRun(ra, n), asRun(rb, n));
     const softSet = new Set(soft);
     const [sa, sb] = await both(eps, (e) => e.round(plan, tokens, signal, softSet, permissions, items));
     const firmRead = [...listed, ...firm];
@@ -246,6 +248,7 @@ export function previewSource(opts: PreviewSourceOptions): PreviewSource {
       if (
         s.kind !== 'ok' ||
         s.logsOther !== r.logsOther ||
+        s.itemsOver !== r.itemsOver ||
         s.nominated.some((t) => !firmRead.includes(t)) ||
         s.emitters.some((t) => !tokens.includes(t)) ||
         s.named.some((q) => !named.has(permissionKey(q))) ||

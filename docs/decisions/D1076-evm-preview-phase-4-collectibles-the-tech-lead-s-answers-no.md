@@ -55,5 +55,16 @@
   keeping "tokens" in the "too many" line (no longer true); "or collectibles" in the "nothing found" line (claims more
   than the engine checks: it reads only the items the logs name).
 - Address impact: **none**: no path, key or derivation changes.
+- 2026-12-15, **after the security review of PR 419** (one medium, two lows; fixed on the same branch, each with
+  tests): **M**: a `TransferBatch` of more than 20 ids was "can't attribute", nominated nothing and left the run
+  partial, so an honest ERC-1155 drain padded to 21 ids with zero-value entries showed no "You send" and no red line
+  while a fake "You get" still showed. Now a batch from or to the user declaring more than 20 ids (counted before
+  anything else, zero values too) makes the whole run "too many" (each provider's own, as for every cap), and any other
+  ERC-1155 log from or to the user out of its standard shape (data not canonical, or the wrong number of topics naming
+  the user) makes it unavailable: a malformed or oversized event never drops a send while other rows show. Anvil
+  fixtures: the padded drain at 21 ids (too many) and at 20 (both rows). **L**: "first 6…last 4" hides an item
+  number's length (look-alikes can be ground out); the wording stays (D6), the gap and its mitigation (the whole
+  number under "More details") are in `security.md`. **L**: an app-chosen gas limit near the block's skips the test
+  run (fail-safe), in `security.md` too. Address impact: none.
 
 Amends: D976

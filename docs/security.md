@@ -6545,7 +6545,10 @@ What the engine guarantees (each a test in `packages/core/test/evm-preview/` or 
   many (one alone gets `unavailable`); a listed or `Transfer`-nominated token whose balance can't be read makes the
   run unavailable, never a partial list; more than 20 permissions, or (phase 4) more than 20 items, is `too_many` on
   the same rule (`TransferBatch` is parsed only in its canonical encoding, its length checked against the cap before
-  anything else, so a hostile array costs no more than its size); "short of funds" only
+  anything else, so a hostile array costs no more than its size; after the security review of PR 419, a batch from or
+  to the user declaring more than 20 ids, zero-value padding counted, is "too many" for the whole run, and any other
+  ERC-1155 log from or to the user out of its standard shape makes the run unavailable: an honest drain padded past
+  the cap can't lose its "You send" while a fake "You get" still shows, an anvil fixture each way); "short of funds" only
   when the provider's message names the user's address or, when it names nobody (anvil's and the spec's texts), when
   the account's coin at the base block, read from that provider, is below the value plus gas limit × fee cap (the
   node's own check before it runs anything; otherwise unavailable).
@@ -6700,7 +6703,12 @@ can't move the user's item without the log, and the row is an anonymous "Collect
 permissions, with the window's red line for an unknown call); an ERC-1155 that moves an item and logs another id, or
 logs nothing, is not seen for that item (no aggregate count to check against; logging another id keeps the run
 partial); an `ownerOf` needing more than the reader's 100,000 gas (ERC721A scanning back through a large batch mint)
-is left out, partial; a change with no log at all, as in phases 1 and 3. The recipient of an item leaving isn't
+is left out, partial; a change with no log at all, as in phases 1 and 3. A long item number in view is its first 6
+and last 4 digits, which hides its length: someone can grind a different item whose number looks the same there (the
+whole number is written out once under "More details", and the collection's address is whole in view). An app
+chooses the transaction's gas limit: within 13.4 million gas of the base block's limit (the room the reads at every
+cap need) there is no test run, only the quiet "couldn't try this out first." line (fail-safe: no rows, the window's
+own warnings stay). The recipient of an item leaving isn't
 shown (the run reads the user's side only, as for tokens). "Nothing found" still says "coins or tokens" only (W8):
 it makes no claim about collectibles.
 The security review of PR 230, its re-review and their fixes: D976's dated blocks.

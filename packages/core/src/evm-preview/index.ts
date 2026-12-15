@@ -13,6 +13,7 @@ export {
   TRANSFER_TOPIC,
   nominateEmitters,
   nominateItems,
+  unreadableItems,
   nominatePermissions,
   nominateTokens,
   permissionOf,

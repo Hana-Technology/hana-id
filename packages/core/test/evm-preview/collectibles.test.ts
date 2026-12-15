@@ -12,7 +12,7 @@ import { summarizeApproval } from '../../src/decode/summary.ts';
 import type { DecodedApproval } from '../../src/decode/request.ts';
 import { checksumAddress, parseHex0x } from '../../src/decode/hex.ts';
 import { agreeRuns, sameCounts, sameItems } from '../../src/evm-preview/agree.ts';
-import { TRANSFER_BATCH_TOPIC, TRANSFER_SINGLE_TOPIC, TRANSFER_TOPIC, batchOf, itemMoves, nominateItems, nominatePermissions, unmeasuredChange } from '../../src/evm-preview/discover.ts';
+import { TRANSFER_BATCH_TOPIC, TRANSFER_SINGLE_TOPIC, TRANSFER_TOPIC, batchOf, itemMoves, nominateItems, nominatePermissions, unmeasuredChange, unreadableItems } from '../../src/evm-preview/discover.ts';
 import { MAX_CALLS_PER_ENDPOINT, MAX_ITEMS, MAX_PERMISSIONS, MAX_TOKENS, readerGas } from '../../src/evm-preview/limits.ts';
 import { READER_CODE, READ_SELECTORS, readerInput } from '../../src/evm-preview/reader.ts';
 import { previewSource } from '../../src/evm-preview/source.ts';
@@ -167,8 +167,6 @@ describe('discovery: which item a log names', () => {
       ['unequal lengths', join([...words.slice(0, 5), w(3n), ...words.slice(6)])],
       ['trailing bytes', `${good}${w(0n)}`],
       ['a word cut short', good.slice(0, -2)],
-      ['over the cap', batchData(Array.from({ length: MAX_ITEMS + 1 }, (_, i) => BigInt(i)), Array.from({ length: MAX_ITEMS + 1 }, () => 1n))],
-      ['a length past the data', join([...words.slice(0, 2), w(1n << 200n), ...words.slice(3)])],
     ];
     for (const [what, data] of bad) {
       expect(batchOf(data), what).toBeNull();
@@ -181,12 +179,38 @@ describe('discovery: which item a log names', () => {
     const single = { ...transferSingleLog(MULTI, USER, USER, OTHER, 7n, 1n), data: `0x${w(7n)}` };
     expect(itemMoves(single)).toBe('bad');
     expect(unmeasuredChange([single], USER)).toBe(true);
+    // The security review of PR 419: one from or to the user can't be read item by item, so the run shows nothing.
+    expect(unreadableItems([single], USER)).toBe('malformed');
+    expect(unreadableItems([transferBatchLog(MULTI, USER, USER, OTHER, [], [], bad[0]?.[1])], USER)).toBe('malformed');
+    expect(unreadableItems([{ ...single, topics: single.topics.slice(0, 3) }], USER)).toBe('malformed');
+    // The user only as the operator: none of their items moved; partial, as before.
+    expect(unreadableItems([transferBatchLog(MULTI, USER, OTHER, SPENDER, [], [], bad[0]?.[1])], USER)).toBeNull();
+  });
+
+  it('the security review of PR 419: a TransferBatch of more than MAX_ITEMS ids (zero values counted too) is "over", never dropped', () => {
+    const ids = Array.from({ length: MAX_ITEMS + 1 }, (_, i) => BigInt(i));
+    const over: [string, string][] = [
+      ['21 ids', batchData(ids, ids.map(() => 1n))],
+      ['1 real, 20 zero-value', batchData(ids, ids.map((_, i) => (i === 0 ? 1n : 0n)))],
+      ['a declared length past the data', `0x${w(0x40n)}${w(0x60n)}${w(1n << 200n)}${w(0n)}`],
+      ['more data than 20 pairs fill', `0x${'0'.repeat(64 * (5 + 2 * MAX_ITEMS))}`],
+    ];
+    for (const [what, data] of over) {
+      expect(batchOf(data), what).toBe('over');
+      const out = transferBatchLog(MULTI, USER, USER, OTHER, [], [], data);
+      expect(itemMoves(out), what).toBe('over');
+      expect(unreadableItems([out], USER), what).toBe('too_many');
+      expect(unreadableItems([transferBatchLog(MULTI, OTHER, OTHER, USER, [], [], data)], USER), what).toBe('too_many');
+      expect(unreadableItems([transferBatchLog(MULTI, USER, OTHER, SPENDER, [], [], data)], USER), what).toBeNull();
+      expect(unmeasuredChange([out], USER), what).toBe(true);
+    }
+    expect(batchOf(batchData(ids.slice(1), ids.slice(1)))).toHaveLength(MAX_ITEMS);
   });
 
   it('bounded: a batch over the cap is refused by its length before anything is parsed', () => {
     const huge = `0x${'0'.repeat(64 * 10_000)}`;
     const t0 = performance.now();
-    for (let i = 0; i < 1_000; i++) expect(batchOf(huge)).toBeNull();
+    for (let i = 0; i < 1_000; i++) expect(batchOf(huge)).toBe('over');
     expect(performance.now() - t0).toBeLessThan(500);
   });
 });
@@ -413,6 +437,30 @@ describe('two providers over items', () => {
     // Single-item approvals count under the permissions' cap.
     const approvals = okWith(Array.from({ length: MAX_PERMISSIONS + 1 }, (_, i) => nftApprovalLog(COL, USER, SPENDER, BigInt(i + 1))));
     expect(await run(pair(approvals))).toEqual({ kind: 'too_many', baseBlock: 1000n });
+  });
+
+  it('the security review of PR 419: an honest ERC-1155 drain padded to 21 ids (zero-value entries) beside a fake "You get": too many, no rows; 20 ids: every row', async () => {
+    const TOKEN_IN = '0x8888888888888888888888888888888888888888';
+    const ids = Array.from({ length: MAX_ITEMS + 1 }, (_, i) => BigInt(i + 1));
+    const values = ids.map((_, i) => (i === 0 ? 5n : 0n));
+    const padded = okWith([transferBatchLog(MULTI, SPENDER, USER, SPENDER, ids, values), transferLog(TOKEN_IN, OTHER, USER, 1_000n)], [held(1n, 5n, 0n)], { change: { [TOKEN_IN]: 1_000n } });
+    const eps = pair(padded);
+    expect(await run(eps)).toEqual({ kind: 'too_many', baseBlock: 1000n });
+    expect(eps.map((e) => e.bodies.length)).toEqual([2, 2]);
+    // On one provider only: unavailable (one provider can't force the amber line).
+    expect(await run(pair(padded, okWith([transferLog(TOKEN_IN, OTHER, USER, 1_000n)], [], { change: { [TOKEN_IN]: 1_000n } })))).toEqual({ kind: 'unavailable', why: 'malformed' });
+    // Exactly 20 ids: read, every one that changed a row.
+    const twenty = ids.slice(0, MAX_ITEMS);
+    const fits = okWith([transferBatchLog(MULTI, SPENDER, USER, SPENDER, twenty, twenty.map((_, i) => (i === 0 ? 5n : 0n))), transferLog(TOKEN_IN, OTHER, USER, 1_000n)], twenty.map((id) => held(id, id === 1n ? 5n : 0n, 0n)), { change: { [TOKEN_IN]: 1_000n } });
+    const r = await run(pair(fits));
+    expect(r.kind).toBe('ok');
+    expect(rowsOf(r)).toEqual([['out', 'collectible', `${MULTI}#1`, 5n], ['in', 'unlisted', TOKEN_IN, 1_000n]]);
+  });
+
+  it('the security review of PR 419: a malformed ERC-1155 log from the user beside a fake "You get": unavailable, no rows', async () => {
+    const TOKEN_IN = '0x8888888888888888888888888888888888888888';
+    const bent = { ...transferSingleLog(MULTI, USER, USER, SPENDER, 7n, 5n), data: `0x${w(7n)}` };
+    expect(await run(pair(okWith([bent, transferLog(TOKEN_IN, OTHER, USER, 1_000n)], [], { change: { [TOKEN_IN]: 1_000n } })))).toEqual({ kind: 'unavailable', why: 'malformed' });
   });
 
   it('round 2 naming an item round 1 didn\'t (the same call on the same state): unavailable', async () => {

@@ -36,6 +36,7 @@ import {
   readIdentityResponse,
   sha256b64url,
 } from './identity.ts';
+import { type FetchFailure, fetchFailure } from './http.ts';
 import { log } from './log.ts';
 import { EMAIL_KEY_WHY, EMAIL_PROVIDER, type EmailKeyReason, emailKeyVerdict, type ExitPins, pinnedSignersOf, policyFindings, policyId, type SignerPins, signerOfKid } from './pins.ts';
 import { formatNear, level, RELAYER_POOLS, type RelayerFunds, type RelayerThresholds, type Threshold } from './relayer.ts';
@@ -1209,14 +1210,21 @@ async function emailJwks(run: Run, s: ChainSnapshot): Promise<void> {
   try {
     keys = await fetchJwks();
     failures = 0;
-  } catch {
+  } catch (err) {
     failures++;
+    // Why it failed (D1067): the status, Cloudflare's error code or the error, never the body.
+    const why = fetchFailure(err);
+    log({ event: 'email_jwks_fetch', outcome: 'error', code: why.code, runId: run.id }, 'warn');
     await store.setMeta(META.emailJwksFailures, failures);
     run.evaluatePrefix('email_jwks_mismatch', 'email_jwks_mismatch:fetch');
     if (failures >= FAILING_RUNS && active.length) {
-      await run.condition('email_jwks_mismatch', 'email_jwks_mismatch:fetch', `Journear's email JWKS fetch failed ${failures} runs in a row while ${active.length} email key(s) are active`, { failures, active_kids: active });
+      await run.condition('email_jwks_mismatch', 'email_jwks_mismatch:fetch', `Journear's email JWKS fetch failed ${failures} runs in a row (last: ${why.code}) while ${active.length} email key(s) are active`, {
+        failures,
+        active_kids: active,
+        ...failureDetails(why),
+      });
     }
-    run.check('email_jwks', active.length ? 'error' : 'skipped', `fetch failed (${failures} run(s) in a row)${active.length ? '' : '; no email key active'}`);
+    run.check('email_jwks', active.length ? 'error' : 'skipped', `fetch failed (${failures} run(s) in a row, last: ${why.code})${active.length ? '' : '; no email key active'}`);
     return;
   }
   await store.setMeta(META.emailJwksFailures, failures);
@@ -1275,31 +1283,36 @@ const DOC_NAME = { jwks: 'JWKS', discovery: 'discovery document' } as const;
  *     `identity_jwks_unreadable:<what>:sustained` (selective failure is a way to hide a key from the watchdog);
  *   - an answer that is a redirect (never followed), over the cap, not JSON, or with duplicate members is critical at
  *     once (`identity_jwks_unreadable:<what>:answer:<reason>`): padding or malformed content never downgrades a finding.
- * Returns the parsed value to judge (null when there is none). A failed fetch resolves none of the answer findings.
+ * Returns the parsed value to judge (null when there is none) and, for a failed fetch, why (D1067: the status,
+ * Cloudflare's error code or the error, never the body). A failed fetch resolves none of the answer findings.
  */
-async function readIdentityDoc(run: Run, what: 'jwks' | 'discovery', fetch: () => Promise<IdentityResponse>, url: string): Promise<{ value: unknown } | null> {
+async function readIdentityDoc(run: Run, what: 'jwks' | 'discovery', fetch: () => Promise<IdentityResponse>, url: string): Promise<{ doc: { value: unknown } | null; failure: FetchFailure | null }> {
   const metaKey = what === 'jwks' ? META.identityJwksFailures : META.identityDiscoveryFailures;
   const sustainedKey = `identity_jwks_unreadable:${what}:sustained`;
   let failures = (await run.d.store.getMeta<number>(metaKey)) ?? 0;
   let res: IdentityResponse | null = null;
+  let failure: FetchFailure | null = null;
   try {
     res = await fetch();
     failures = 0;
-  } catch {
+  } catch (err) {
     failures++;
+    failure = fetchFailure(err);
+    log({ event: 'identity_fetch', outcome: 'error', code: `${what}:${failure.code}`, runId: run.id }, 'warn');
   }
   await run.d.store.setMeta(metaKey, failures);
   run.evaluatePrefix('identity_jwks_unreadable', sustainedKey);
   if (!res) {
     if (failures >= FAILING_RUNS) {
-      await run.condition('identity_jwks_unreadable', sustainedKey, `Journear's identity ${DOC_NAME[what]} failed ${failures} fetches in a row: the watchdog can't see what partners are served`, {
+      await run.condition('identity_jwks_unreadable', sustainedKey, `Journear's identity ${DOC_NAME[what]} failed ${failures} fetches in a row (last: ${failure!.code}): the watchdog can't see what partners are served`, {
         document: what,
         url,
         reason: 'sustained',
         failures,
+        ...failureDetails(failure!),
       });
     }
-    return null;
+    return { doc: null, failure };
   }
   const answerPrefix = `identity_jwks_unreadable:${what}:answer:`;
   run.evaluatePrefix('identity_jwks_unreadable', answerPrefix);
@@ -1312,8 +1325,11 @@ async function readIdentityDoc(run: Run, what: 'jwks' | 'discovery', fetch: () =
       detail: f.detail,
     });
   }
-  return r.parsed ? { value: r.value } : null;
+  return { doc: r.parsed ? { value: r.value } : null, failure: null };
 }
+
+/** A failed fetch's reason in an alert's details: `last_error` (fixed vocabulary), and `last_error_message` when kept. */
+const failureDetails = (f: FetchFailure): Record<string, string> => ({ last_error: f.code, ...(f.message !== undefined ? { last_error_message: f.message } : {}) });
 
 /** A shape problem of a parsed document: critical at once, like the other unreadable answers. */
 async function badShape(run: Run, what: 'jwks' | 'discovery', url: string, problems: string[]): Promise<void> {
@@ -1347,12 +1363,12 @@ async function identityJwks(run: Run): Promise<void> {
 
   // ---- the JWKS ----
   const jwksUrl = identityJwksUrl(iss);
-  const doc = await readIdentityDoc(run, 'jwks', f.jwks, jwksUrl);
+  const { doc, failure: jwksFailure } = await readIdentityDoc(run, 'jwks', f.jwks, jwksUrl);
   const v = doc ? await judgeIdentityJwks(doc.value, pins) : null;
   if (v && v.shapeProblems.length) await badShape(run, 'jwks', jwksUrl, v.shapeProblems);
   if (!v || !v.shapeOk) {
     failed = true;
-    notes.push(doc ? 'JWKS has the wrong shape' : 'JWKS not readable');
+    notes.push(doc ? 'JWKS has the wrong shape' : jwksFailure ? `JWKS not readable (${jwksFailure.code})` : 'JWKS not readable');
   } else {
     run.evaluate('identity_key_unpinned', 'identity_private_key_published', 'identity_key_missing');
     await store.setMeta(META.identityJwks, {
@@ -1393,12 +1409,12 @@ async function identityJwks(run: Run): Promise<void> {
 
   // ---- the discovery document ----
   const discoveryUrl = identityDiscoveryUrl(iss);
-  const ddoc = await readIdentityDoc(run, 'discovery', f.discovery, discoveryUrl);
+  const { doc: ddoc, failure: discoveryFailure } = await readIdentityDoc(run, 'discovery', f.discovery, discoveryUrl);
   const dv = ddoc ? judgeDiscovery(ddoc.value, iss) : null;
   if (ddoc && dv && !dv.shapeOk) await badShape(run, 'discovery', discoveryUrl, ['the discovery document is not a JSON object']);
   if (!dv || !dv.shapeOk) {
     failed = true;
-    notes.push(ddoc ? 'discovery has the wrong shape' : 'discovery not readable');
+    notes.push(ddoc ? 'discovery has the wrong shape' : discoveryFailure ? `discovery not readable (${discoveryFailure.code})` : 'discovery not readable');
   } else {
     run.evaluate('identity_discovery_mismatch');
     await store.setMeta(META.identityDiscovery, { at, url: discoveryUrl, issuer: dv.issuer, jwks_uri: dv.jwks_uri, problems: dv.problems } satisfies IdentityDiscoveryStatus);

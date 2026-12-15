@@ -2,6 +2,7 @@
 // unpinned email keys per signer (cancel, pause), no confirm for self-issued keys, the signer-policy diff, Hana's
 // email JWKS, the link alarm thresholds (get_link_stats, D200), D139's unrecorded_wallets, and a v2 contract read as "no email issuer".
 import { describe, expect, it } from 'vitest';
+import { HttpStatusError, MAX_FETCH_ERROR_CHARS } from '../src/http.ts';
 import { runWatchdog } from '../src/run.ts';
 import { alertsOf, emailJwk, HOUR, initialized, jwk, linkStats, linkWindow, MIN, OWNER, pinsOf, retiredLongAgo, runsOverRetiredSpan, SIGNER, T0, UPDATER_KEYS, world } from './helpers.ts';
 
@@ -416,6 +417,30 @@ describe("Hana's email JWKS (warning only)", () => {
     w.chain.emailIssuer([hana]);
     await w.run();
     expect((await alertsOf(w.store, 'email_jwks_mismatch'))[0]).toMatchObject({ key: 'email_jwks_mismatch:fetch', severity: 'warning' });
+  });
+
+  it("a failed fetch's warning says why the last one failed (D1067), never the body", async () => {
+    const hana = await emailJwk(201);
+    const w = await initialized({ pins: pinsOf({ hana: [hana] }), before: (x) => void x.chain.emailIssuer([hana]) });
+    w.emailJwks.fail = true;
+    w.emailJwks.error = new HttpStatusError('email JWKS', 404, '1042');
+    let r = await w.run();
+    expect(checkOf(r, 'email_jwks')?.detail).toBe('fetch failed (1 run(s) in a row, last: http_404:cf_1042)');
+    await w.run();
+    r = await w.run();
+    const [a] = await alertsOf(w.store, 'email_jwks_mismatch');
+    expect(a).toMatchObject({ key: 'email_jwks_mismatch:fetch', severity: 'warning', details: { failures: 3, active_kids: [hana.kid], last_error: 'http_404:cf_1042' } });
+    expect(a!.title).toContain('failed 3 runs in a row (last: http_404:cf_1042)');
+    expect(a!.details).not.toHaveProperty('last_error_message');
+
+    w.emailJwks.fail = false;
+    await w.run();
+    w.emailJwks.fail = true;
+    w.emailJwks.error = new Error('x'.repeat(500));
+    for (let i = 0; i < 3; i++) await w.run();
+    const open = (await alertsOf(w.store, 'email_jwks_mismatch')).find((x) => x.resolved_at === null);
+    expect(open?.details).toMatchObject({ last_error: 'error' });
+    expect(String(open?.details.last_error_message)).toHaveLength(MAX_FETCH_ERROR_CHARS);
   });
 
   it('is skipped (no fetch) with nothing pinned', async () => {

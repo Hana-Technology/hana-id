@@ -402,11 +402,13 @@ export class StubEmailJwks {
   /** null: an honest issuer, publishing exactly the chain's active email keys. */
   keys: Jwk[] | null = null;
   fail = false;
+  /** What a failing fetch throws (null: a plain Error). */
+  error: unknown = null;
   fetches = 0;
   constructor(private readonly chain: StubChain) {}
   fetch = async (): Promise<Jwk[]> => {
     this.fetches++;
-    if (this.fail) throw new Error('email JWKS down');
+    if (this.fail) throw this.error ?? new Error('email JWKS down');
     const keys = this.keys ?? [...this.chain.emailActive].map(([kid, k]) => ({ kid, kty: 'RSA', alg: 'RS256', use: 'sig', n: k.n, e: k.e }));
     return keys.map((k) => ({ ...k }));
   };
@@ -437,15 +439,18 @@ export class StubIdentity {
   discoveryResponse: IdentityResponse | null = null;
   failJwks = false;
   failDiscovery = false;
+  /** What a failing fetch throws (null: a plain Error). */
+  jwksError: unknown = null;
+  discoveryError: unknown = null;
   fetches = { jwks: 0, discovery: 0 };
   fetchJwks = async (): Promise<IdentityResponse> => {
     this.fetches.jwks++;
-    if (this.failJwks) throw new Error('identity JWKS down');
+    if (this.failJwks) throw this.jwksError ?? new Error('identity JWKS down');
     return this.jwksResponse ?? { kind: 'body', text: JSON.stringify(this.jwks ?? { keys: this.keys }) };
   };
   fetchDiscovery = async (): Promise<IdentityResponse> => {
     this.fetches.discovery++;
-    if (this.failDiscovery) throw new Error('identity discovery down');
+    if (this.failDiscovery) throw this.discoveryError ?? new Error('identity discovery down');
     return (
       this.discoveryResponse ?? {
         kind: 'body',

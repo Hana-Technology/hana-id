@@ -6201,7 +6201,8 @@ main checkout; nothing below prints the token):
    The admin Worker reaches the watchdog over the public internet (`global_fetch_strictly_public`, set by `gen`): a
    Worker fetching a `workers.dev` URL on its own Cloudflare account otherwise gets Cloudflare's error 1042 page, which
    the Security & monitoring screen shows as `watchdog_bad_answer` (sandbox-dev, where the watchdog shares the API's
-   account until the move, 2026-11-06).
+   account until the move, 2026-11-06). The watchdog has the same flag since D1067, for its own reads of the API and
+   the email issuer ("Identity token: pins and the JWKS check").
 
 3. **Config and deploy.** The API first (it gains `AdminRpc.governance` and both `pendingUpgrades`), then the admin
    (`gen` writes the `WATCHDOG_URL` and `NEAR_NETWORK` vars; the token is never in the config):
@@ -8669,6 +8670,21 @@ them as `IDENTITY_PINS` and `identityToken.iss` as `IDENTITY_ISS`; an env withou
   duplicate members, the wrong shape) pages critical at once; 3 failed fetches in a row page critical too; a pinned key
   not published (or under another kid) warns. **It never pauses for these**: partners verify identity tokens, the
   contract never does.
+- **It fetches over the public internet, and says why a fetch failed** (D1067). `gen` sets the compatibility flag
+  `global_fetch_strictly_public` on every env's watchdog, so its fetches go through Cloudflare's public front door and
+  it reads what partners read. Without the flag a Worker fetching a `workers.dev` URL of its own Cloudflare account
+  gets Cloudflare's **error 1042** page (a 404 whose whole body is `error code: 1042`): on sandbox-dev, where the
+  watchdog shares the API's account (D125), that paged `identity_jwks_unreadable:jwks:sustained`,
+  `:discovery:sustained` and `email_jwks_mismatch:fetch` from 2026-12-14 about 22:35 UTC while `curl` from outside got
+  200 (the admin Worker got the same flag for the same reason on 2026-11-06, "Watchdog status for the admin portal").
+  A `:sustained` page and the `email_jwks_mismatch:fetch` warning now carry the last failure's reason in their title
+  and `details.last_error`: `http_<status>`, `http_<status>:cf_<code>` when the answer is Cloudflare's own error page
+  (only the digits are kept, from a body of at most 64 bytes), `timeout`, `too_large`, `not_json`, `network` (a
+  TypeError) or `error`; for the last two also `details.last_error_message` (the error's name and message, printable
+  ASCII, at most 120 characters). Never a body or a header value. The check's note (`/status` `last_run.checks`) says
+  the same code, and each failed fetch logs one `identity_fetch` or `email_jwks_fetch` line with `code` only. A
+  watchdog deployed before D1067 has neither: regenerate and redeploy it (`watchdog gen <env>`, then `run deploy`); the
+  open alerts resolve on the next good read.
 - **What that catches, and what it doesn't** (D210): an attacker who publishes the same JWKS to everyone. Someone who
   controls Hana's Cloudflare account can recognise the watchdog's fetches (they come from Cloudflare's network) and
   serve them a clean JWKS while partners get another, or publish a key for less than a run. The **outside probe**
@@ -8766,8 +8782,8 @@ This table only says what each kind means:
 | warning `config_change` | Shared clients, sponsors or public registration changed | [`config-change`](playbooks.md#config-change) |
 | `relayer_balance_critical`, `relayer_allowance_critical`, `relayer_pool_empty`; warning `relayer_balance_low`, `relayer_allowance_low` | The relayer account's available balance, or a pool key's remaining allowance, is below its threshold (defaults: balance 5 / 1 NEAR; session key 0.5 / 0.1; owner key 0.1 / 0.02; manifest `watchdog.relayerFunds`), or a pool has no key: relays from it fail once it runs out. Read-only: the watchdog never tops up | [`relayer-out-of-funds`](playbooks.md#relayer-out-of-funds) |
 | warning `confirm_failed` | A confirmation of a key that matches Google's JWKS failed: it goes live only after the full delay | [`confirm-failed`](playbooks.md#confirm-failed) |
-| warning `email_jwks_mismatch` | Hana's published email JWKS lists a key that isn't pinned (or whose kid isn't its thumbprint), lacks an active email key, or failed 3 fetches while email keys are active. Informational: the contract never reads it | [`email-jwks-mismatch`](playbooks.md#email-jwks-mismatch) |
-| `identity_key_unpinned`, `identity_private_key_published`, `identity_discovery_mismatch`, `identity_jwks_unreadable` | Hana's partner identity JWKS (`{iss}/jwks.json`) publishes a key whose RFC 7638 thumbprint isn't in `watchdog.pinnedIdentityKeys` (or that isn't P-256, or has members beyond `kty crv x y kid use alg`; with nothing pinned every key is unpinned), or private key material, or its discovery document names another `issuer` or `jwks_uri` (D210, D213); or an answer can't be judged: a redirect, a 200 over 64 KB, not JSON, duplicate members, the wrong shape (at once), or 3 failed fetches in a row (`:sustained`). Partners trusting the JWKS URL would accept tokens for any user. Alert only, **no pause** (the chain isn't involved). A rotation deployed in the wrong order (API before the watchdog after `next`, the watchdog before the API after `retire`) also raises it | [`identity-jwks-forged`](playbooks.md#identity-jwks-forged) |
+| warning `email_jwks_mismatch` | Hana's published email JWKS lists a key that isn't pinned (or whose kid isn't its thumbprint), lacks an active email key, or failed 3 fetches while email keys are active (the reason in `details.last_error`, D1067). Informational: the contract never reads it | [`email-jwks-mismatch`](playbooks.md#email-jwks-mismatch) |
+| `identity_key_unpinned`, `identity_private_key_published`, `identity_discovery_mismatch`, `identity_jwks_unreadable` | Hana's partner identity JWKS (`{iss}/jwks.json`) publishes a key whose RFC 7638 thumbprint isn't in `watchdog.pinnedIdentityKeys` (or that isn't P-256, or has members beyond `kty crv x y kid use alg`; with nothing pinned every key is unpinned), or private key material, or its discovery document names another `issuer` or `jwks_uri` (D210, D213); or an answer can't be judged: a redirect, a 200 over 64 KB, not JSON, duplicate members, the wrong shape (at once), or 3 failed fetches in a row (`:sustained`, the last one's reason in `details.last_error`; `http_404:cf_1042` is Cloudflare's same-account error, fixed by redeploying the watchdog with `global_fetch_strictly_public`, D1067). Partners trusting the JWKS URL would accept tokens for any user. Alert only, **no pause** (the chain isn't involved). A rotation deployed in the wrong order (API before the watchdog after `next`, the watchdog before the API after `retire`) also raises it | [`identity-jwks-forged`](playbooks.md#identity-jwks-forged) |
 | warning `identity_key_missing` | A pinned identity key isn't in the JWKS under its thumbprint as kid with public members only (a rotation half deployed, a kid changed, or extra members: then also `identity_key_unpinned`) | [`identity-jwks-degraded`](playbooks.md#identity-jwks-degraded) |
 | `identity_key_on_chain` | An active Google or email issuer key, or a pending key addition, has an identity token key's thumbprint as its kid (D212). Alert only: the same run's issuer-key rules cancel or pause on it | [`identity-key-on-chain`](playbooks.md#identity-key-on-chain) |
 | `link_threshold_reached`; warning `link_volume_high`, `link_stats_unavailable` | `get_link_stats()` (D200): links reached an alarm threshold in the current or previous UTC hour, in one scope or in all; they went through (the contract refuses nothing): a partner launch, or a stolen email key taking over Google wallets by linking (alert only; the council decides whether to pause); the current hour at half the total threshold; or the view is missing with an email issuer on chain, malformed or failing (`link_stats_unavailable:missing` / `:malformed` / `:read_failed`; only the link check is affected, every protective step still runs) | [`link-volume`](playbooks.md#link-volume) |

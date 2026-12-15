@@ -1,7 +1,7 @@
 ### D1082. sandbox-dev's API reads NEAR through FastNear, dRPC, ZAN and Intear: rpc.testnet.near.org is dropped, and a provider's 429 is retried within its time bound
 - Date 2026-12-15 · Status: **asked for by the main session after a live failure (the brief: replace near.org with a
   better provider from another company, log each failed provider, consider a 429 retry); built here, not merged, not
-  deployed; PR 429's security review: no high or medium, its lows fixed (4 below), its point 1 left to confirm; for the Tech Lead to confirm at review** · Branch: `fix/sessions-floor-providers` · Relates to D435 (the
+  deployed; PR 429's security review: no high or medium, its lows fixed (4 below), its point 1 left to confirm; confirmed by the Tech Lead 2026-12-15 (asked "Shall I merge `next` into `develop` and prepare the deploy with these four?", after the provider list and the point that the API's single-answer reads trust whichever of the four answers first; their words: "yes")** · Branch: `fix/sessions-floor-providers` · Relates to D435 (the
   API's failover), D903 and D904 (operators), D972 (the passkey pair, unchanged)
 - **What failed.** After the deploy of tag `sandbox-dev-2026-12-15c` the sessions floor's `floor:refresh` read
   "read now from 1 provider(s), 2 failed". Not a code bug: `rpc.testnet.near.org` is deprecated (about 3.2 s a call,

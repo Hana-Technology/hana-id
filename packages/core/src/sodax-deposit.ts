@@ -19,7 +19,7 @@
 import { type AbiType, type AbiValue, decodeAbiParameters, decodeFunctionData, parseFunctionSignature } from './decode/abi.ts';
 import type { DecodedEvmTx } from './decode/evm.ts';
 import type { DecodedApproval } from './decode/request.ts';
-import type { StellarAuthEntry, StellarContractCall, StellarInvocation, StellarScVal } from './decode/stellar.ts';
+import type { StellarContractCall, StellarInvocation, StellarScVal, StellarTransaction } from './decode/stellar.ts';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { STRKEY_VERSION, checksumEvmAddress, decodeStrKey, encodeStrKey } from './addresses.ts';
 import { concatBytes, from0xHex, toHex } from './bytes.ts';
@@ -90,10 +90,13 @@ export interface SodaxAssetListing<A extends SodaxListedAsset = SodaxListedAsset
 
 /**
  * Who a bridge or a swap may deliver to. `wallets`: the user's own addresses, which the recipient must be (compared in
- * the encoded form the hub receives). `'shown'`: the recipient is only read, canonically, for a caller that holds the
- * signing chain's address alone and shows it (the vault has already checked it), and a swap's deadline isn't held to
- * the hour (the device's clock could disagree). Omitted: a bridge or a swap is `unread`. Whichever is given, every
- * Sodax deposit's spoke `to` must be the signing address's own hub wallet (checked offline from the signing address).
+ * the encoded form the hub receives). This is the only mode that checks where the output goes.
+ *
+ * `'shown'` is NOT a safety check: it skips two checks. The recipient is only read (canonically, so it can be shown),
+ * never bound to the user's wallets, and a swap's deadline isn't held to the hour (the device's clock could disagree).
+ * It is only for a caller that shows the recipient and the deadline to the user after another party (the vault) has
+ * read the same bytes with `wallets` and refused anything else. Omitted: a bridge or a swap is `unread`. In every mode
+ * the deposit's spoke `to` must be the signing address's own hub wallet (checked offline from the signing address).
  */
 export type SodaxReceivers = { readonly wallets: { readonly evm: string; readonly stellar: string } } | 'shown';
 
@@ -162,6 +165,14 @@ export interface SodaxDepositFacts<A extends SodaxListedAsset = SodaxListedAsset
   readonly amount: bigint;
   /** The signing address's own hub wallet, EIP-55: the deposit's spoke `to`. */
   readonly hubWallet: string;
+  /**
+   * Native value the transaction sends beside the deposit, in the native asset's smallest unit: on EVM a token
+   * deposit's `value` (it goes to the asset manager too; 0 for a native deposit, whose value is its amount), on
+   * Stellar 0 (the call moves only the deposit).
+   */
+  readonly extraNativeValue: bigint;
+  /** The most the transaction's network fee can be, in the native asset's smallest unit (wei, stroops). */
+  readonly maxFee: bigint;
 }
 
 export type SodaxDepositReading<A extends SodaxListedAsset = SodaxListedAsset> =
@@ -312,7 +323,8 @@ function checkSwapIntent(items: readonly AbiValue[], gross: bigint, spoke: Sodax
   if (!partial || partial.kind !== 'bool' || partial.value) unknownCall('a swap that can be partly filled');
   const deadline = uintOf(items[6]);
   // The popup's clock is the device's: it could disagree with the vault's and hide a swap's details, so only the vault
-  // applies the upper limit (it has already done so by the time the popup shows the request).
+  // applies the upper limit (it has already done so by the time the popup shows the request). 'shown' skips it: it is
+  // not a check (SodaxReceivers).
   if (deadline === 0n || (receivers !== 'shown' && deadline > BigInt(Math.floor(spoke.nowMs / 1000) + SWAP_DEADLINE_LIMIT_SECONDS))) unknownCall('a swap with no deadline, or one more than an hour away');
   const minOutputAmount = uintOf(items[5]);
   return {
@@ -425,6 +437,7 @@ function ownRecipient(hex: string, dst: SodaxBridgeAsset, receivers: SodaxReceiv
   if (dst.chain === 'evm') {
     const bytes = from0xHex(hex);
     if (bytes.length !== 20) return wrongDestination('a recipient of the wrong length');
+    // 'shown' reads the recipient without binding it: not a check (SodaxReceivers).
     if (receivers !== 'shown' && !eq(hex, receivers.wallets.evm)) wrongDestination('a recipient that isn’t yours');
     return checksumEvmAddress(bytes);
   }
@@ -449,11 +462,14 @@ function depositReading<A extends SodaxListedAsset>(facts: SodaxDepositFacts<A>,
 // ---- EVM ----
 
 /**
- * A call to Sodax's spoke asset manager on an EVM chain (the caller has matched `tx.to` to SODAX.assetManagers.evm):
- * `transfer(token, to, amount, data)`, a deposit of native ETH (value == amount) or of a listed token, then its hub
- * calls. A token deposit's `value` isn't read here (the caller values any as a send).
+ * An EVM transaction to Sodax's spoke asset manager: `not_sodax` unless `chainId` is a chain Sodax's asset manager is
+ * pinned on and `tx.to` is exactly it. Then `transfer(token, to, amount, data)`, a deposit of native ETH
+ * (value == amount) or of a listed token, then its hub calls. A token deposit's `value` is returned
+ * (`extraNativeValue`), not refused: it is sent to the asset manager as well, and the caller counts it.
  */
 export function readSodaxEvmDeposit<A extends SodaxListedAsset>(tx: DecodedEvmTx, chainId: number, signer: string, options: SodaxReadOptions<A>): SodaxDepositReading<A> {
+  const assetManager = Object.hasOwn(SODAX.assetManagers.evm, chainId) ? SODAX.assetManagers.evm[chainId] : undefined;
+  if (!assetManager || tx.to === null || !eq(tx.to, assetManager)) return { kind: 'not_sodax' };
   return reading(() => {
     const chain = options.listing.evm[chainId] ?? unknownCall('a Sodax deposit on a chain Journear doesn’t list');
     if (tx.selector !== SODAX_SPOKE_TRANSFER.selector) unknownCall('a Sodax call other than a deposit');
@@ -465,7 +481,7 @@ export function readSodaxEvmDeposit<A extends SodaxListedAsset>(tx: DecodedEvmTx
     const asset = native ? chain.native : tokenOf(chain.tokens, tokenAddress);
     const to = bytesOf(spokeTo);
     const route = hubCalls(bytesOf(hubData), asset.sodaxHubAsset, amount, options.listing, options.receivers, { chain: 'evm', to, signer, nowMs: options.nowMs });
-    return depositReading({ chain: 'evm', asset, native, amount, hubWallet: sodaxHubWalletOf('evm', signer) }, route);
+    return depositReading({ chain: 'evm', asset, native, amount, hubWallet: sodaxHubWalletOf('evm', signer), extraNativeValue: native ? 0n : tx.value, maxFee: tx.maxFeeWei }, route);
   });
 }
 
@@ -500,14 +516,20 @@ export interface SodaxStellarReadOptions<A extends SodaxListedAsset = SodaxListe
 }
 
 /**
- * The Sodax Stellar deposit (the caller has matched the call's contract to SODAX.assetManagers.stellar):
+ * Operation `index` of a Stellar transaction, as a Sodax deposit: `not_sodax` unless the network is the one Sodax's
+ * Stellar asset manager is pinned on and the operation invokes exactly that contract. Then
  * `transfer(from, token, amount: u128, to: bytes, data: bytes)` on the asset manager, from the signing account, of a
  * listed token; its hub calls; and every auth entry for exactly that call, with at most the token's own
- * `transfer(from, assetManager, amount: i128)` under it. At most one bridge or swap per request (`anotherRoute`).
+ * `transfer(from, assetManager, amount: i128)` under it. At most one bridge or swap per request (`anotherRoute`). The
+ * envelope (a fee bump) and the other operations are the caller's to read (readSodaxDeposit refuses both).
  */
-export function readSodaxStellarDeposit<A extends SodaxListedAsset>(call: StellarContractCall, auth: readonly StellarAuthEntry[], signer: string, options: SodaxStellarReadOptions<A>): SodaxDepositReading<A> {
+export function readSodaxStellarDeposit<A extends SodaxListedAsset>(tx: StellarTransaction, networkPassphrase: string, index: number, signer: string, options: SodaxStellarReadOptions<A>): SodaxDepositReading<A> {
+  const assetManager = SODAX.assetManagers.stellar;
+  const op = tx.operations[index];
+  if (networkPassphrase !== SODAX.stellarNetworkPassphrase || !op || op.type !== 'invokeHostFunction' || op.hostFunction.type !== 'invokeContract' || op.hostFunction.contract !== assetManager) return { kind: 'not_sodax' };
+  const call = op.hostFunction as StellarContractCall;
+  const auth = op.auth;
   return reading(() => {
-    const assetManager = SODAX.assetManagers.stellar;
     if (call.function !== 'transfer' || call.args.length !== 5) unknownCall('a Sodax call other than a deposit');
     const from = scAddress(call.args[0], 'account');
     if (from !== signer) unknownCall('a Sodax deposit from another account');
@@ -522,7 +544,8 @@ export function readSodaxStellarDeposit<A extends SodaxListedAsset>(call: Stella
       if (entry.credentials.type === 'address' && entry.credentials.address !== signer) unknownCall('an authorization for another account');
       checkInvocation(entry.rootInvocation, call, tokenContract, from, assetManager, amount);
     }
-    return depositReading({ chain: 'stellar', asset: token, native: tokenContract === options.listing.stellar.native.assetContract, amount, hubWallet: sodaxHubWalletOf('stellar', signer) }, route);
+    if (!/^\d{1,20}$/u.test(tx.fee)) unknownCall('a malformed amount');
+    return depositReading({ chain: 'stellar', asset: token, native: tokenContract === options.listing.stellar.native.assetContract, amount, hubWallet: sodaxHubWalletOf('stellar', signer), extraNativeValue: 0n, maxFee: BigInt(tx.fee) }, route);
   });
 }
 
@@ -552,8 +575,6 @@ function checkInvocation(root: StellarInvocation, call: StellarContractCall, tok
  */
 export function readSodaxDeposit<A extends SodaxListedAsset>(decoded: DecodedApproval, signer: string, options: SodaxReadOptions<A>): SodaxDepositReading<A> {
   if (decoded.kind === 'evm_tx') {
-    const assetManager = Object.hasOwn(SODAX.assetManagers.evm, decoded.chainId) ? SODAX.assetManagers.evm[decoded.chainId] : undefined;
-    if (!assetManager || decoded.tx.to === null || !eq(decoded.tx.to, assetManager)) return { kind: 'not_sodax' };
     return readSodaxEvmDeposit(decoded.tx, decoded.chainId, signer, options);
   }
   if (decoded.kind === 'stellar_tx') {
@@ -562,9 +583,7 @@ export function readSodaxDeposit<A extends SodaxListedAsset>(decoded: DecodedApp
     const sodax = ops.filter((op) => op.type === 'invokeHostFunction' && op.hostFunction.type === 'invokeContract' && op.hostFunction.contract === SODAX.assetManagers.stellar);
     if (sodax.length === 0) return { kind: 'not_sodax' };
     if (decoded.envelope.envelope === 'fee_bump' || ops.length !== 1) return { kind: 'unread', reason: 'unknown_call', why: 'a Sodax deposit inside a fee-bump transaction or beside other operations' };
-    const op = sodax[0]!;
-    if (op.type !== 'invokeHostFunction') return { kind: 'not_sodax' };
-    return readSodaxStellarDeposit(op.hostFunction as StellarContractCall, op.auth, signer, options);
+    return readSodaxStellarDeposit(decoded.envelope.tx, decoded.networkPassphrase, 0, signer, options);
   }
   return { kind: 'not_sodax' };
 }

@@ -18,7 +18,7 @@ import { decodeFunctionData, parseFunctionSignature } from './decode/abi.ts';
 import { DecodeError } from './decode/errors.ts';
 import type { DecodedEvmTx } from './decode/evm.ts';
 import { type DecodedApproval, decodeApprovalRequest } from './decode/request.ts';
-import type { StellarAuthEntry, StellarContractCall, StellarTransaction } from './decode/stellar.ts';
+import type { StellarTransaction } from './decode/stellar.ts';
 import { from0xHex } from './bytes.ts';
 import {
   SODAX,
@@ -334,10 +334,10 @@ function assessEvm(tx: DecodedEvmTx, chain: DemoEvmChain, value: Valuer, ctx: Br
   }
   // Sodax's spoke asset manager: a deposit of native ETH (value == amount) or of a priced token.
   if (eq(to, chain.sodaxAssetManager)) {
-    const { asset, amount, native: isNative } = readDeposit(ctx, readSodaxEvmDeposit(tx, chain.chainId, ctx.signer, { listing: MAINNET_DEMO, receivers: ctx.recipients, nowMs: ctx.nowMs }));
+    const { asset, amount, extraNativeValue } = readDeposit(ctx, readSodaxEvmDeposit(tx, chain.chainId, ctx.signer, { listing: MAINNET_DEMO, receivers: ctx.recipients, nowMs: ctx.nowMs }));
     out.push({ what: 'deposit', symbol: asset.symbol, amount, usdMicros: value(amount, asset) });
-    // A native deposit's value is its amount (the reader checked); a token deposit's is a send of its own.
-    if (!isNative && tx.value > 0n) out.push({ what: 'send', symbol: native.symbol, amount: tx.value, usdMicros: value(tx.value, native) });
+    // A native deposit's value is its amount (the reader checked); a token deposit's value is a send of its own.
+    if (extraNativeValue > 0n) out.push({ what: 'send', symbol: native.symbol, amount: extraNativeValue, usdMicros: value(extraNativeValue, native) });
     return out;
   }
   // ERC-20 transfers and approvals of a priced token.
@@ -370,18 +370,18 @@ function stellarAsset(code: string): DemoAsset & { assetContract: string } {
   return s.assets[code] ?? unpriced(`the asset ${code}`);
 }
 
-/** The Sodax Stellar deposit, read by the shared reader (readSodaxStellarDeposit, which says what it accepts). */
-function assessSodaxStellar(call: StellarContractCall, auth: readonly StellarAuthEntry[], signer: string, value: Valuer, ctx: BridgeContext): DemoMovement {
-  const { asset: token, amount } = readDeposit(ctx, readSodaxStellarDeposit(call, auth, signer, { listing: MAINNET_DEMO, receivers: ctx.recipients, nowMs: ctx.nowMs, anotherRoute: ctx.found !== null }));
+/** Operation `index`, the Sodax Stellar deposit, read by the shared reader (readSodaxStellarDeposit, which says what it accepts). */
+function assessSodaxStellar(tx: StellarTransaction, networkPassphrase: string, index: number, signer: string, value: Valuer, ctx: BridgeContext): DemoMovement {
+  const { asset: token, amount } = readDeposit(ctx, readSodaxStellarDeposit(tx, networkPassphrase, index, signer, { listing: MAINNET_DEMO, receivers: ctx.recipients, nowMs: ctx.nowMs, anotherRoute: ctx.found !== null }));
   return { what: 'deposit', symbol: token.symbol, amount, usdMicros: value(amount, token) };
 }
 
-function assessStellar(tx: StellarTransaction, signer: string, value: Valuer, ctx: BridgeContext): DemoMovement[] {
+function assessStellar(tx: StellarTransaction, networkPassphrase: string, signer: string, value: Valuer, ctx: BridgeContext): DemoMovement[] {
   const s = MAINNET_DEMO.stellar;
   const out: DemoMovement[] = [];
   const fee = STROOPS(tx.fee);
   out.push({ what: 'fee', symbol: s.native.symbol, amount: fee, usdMicros: value(fee, s.native) });
-  for (const op of tx.operations) {
+  for (const [index, op] of tx.operations.entries()) {
     switch (op.type) {
       case 'payment': {
         const a = stellarAsset(op.asset);
@@ -401,7 +401,7 @@ function assessStellar(tx: StellarTransaction, signer: string, value: Valuer, ct
       case 'invokeHostFunction': {
         const hf = op.hostFunction;
         if (hf.type !== 'invokeContract' || hf.contract !== s.sodaxAssetManager) unknownCall('a Soroban call Journear can’t read');
-        out.push(assessSodaxStellar(hf as StellarContractCall, op.auth, signer, value, ctx));
+        out.push(assessSodaxStellar(tx, networkPassphrase, index, signer, value, ctx));
         break;
       }
       default:
@@ -455,7 +455,7 @@ export function assessMainnetDemo(subject: ApprovalSubject, nowMs: number, price
     if (decoded.kind === 'evm_tx') movements = assessEvm(decoded.tx, MAINNET_DEMO.evm[decoded.chainId] as DemoEvmChain, value, ctx);
     else if (decoded.kind === 'stellar_tx') {
       if (decoded.envelope.envelope === 'fee_bump') unknownCall('a fee-bump transaction');
-      movements = assessStellar(decoded.envelope.tx, subject.address, value, ctx);
+      movements = assessStellar(decoded.envelope.tx, decoded.networkPassphrase, subject.address, value, ctx);
     } else if (decoded.kind === 'eip712') movements = unknownCall('typed data, which can authorize token moves');
     else movements = unknownCall('a Soroban authorization');
   } catch (e) {

@@ -13,7 +13,7 @@ import { decodeApprovalRequest } from '../src/decode/request.ts';
 import type { DecodedApproval } from '../src/decode/request.ts';
 import { MAINNET_DEMO, type DemoBridgeRecipients, assessMainnetDemo, fixedMainnetDemoPrices } from '../src/mainnet-demo.ts';
 import { STELLAR_MAINNET_PASSPHRASE } from '../src/networks.ts';
-import { SODAX, type SodaxDepositReading, type SodaxReadOptions, readSodaxDeposit, readSodaxEvmDeposit, readSodaxStellarDeposit, sodaxHubWalletOf } from '../src/sodax-deposit.ts';
+import { SODAX, type SodaxDepositReading, type SodaxReadOptions, readSodaxDeposit, readSodaxEvmDeposit, readSodaxStellarDeposit, sodaxHubWallet, sodaxHubWalletOf } from '../src/sodax-deposit.ts';
 import { assessMainnetDemoBefore } from './mainnet-demo-before-reader.ts';
 import { OTHER, USER, addressAuth, feeBumpBytes, i128, invocation, paymentOp, sorobanData, sourceAuth, txBytes } from './stellar-fixtures.ts';
 
@@ -142,6 +142,43 @@ describe('the fixtures are the SDK’s own requests', () => {
   });
 });
 
+describe('the shared module’s own pins', () => {
+  it('pins Sodax’s programs as @sodax/sdk 2.2.0 packages them', () => {
+    expect(SODAX).toEqual({
+      assetManagers: { evm: { 8453: '0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3' }, stellar: 'CCGF33A4CO6D3BXFEKPXVCFCZBK76I3AQOZK6KIKRPAWAZR3632WHCJ3' },
+      stellarNetworkPassphrase: 'Public Global Stellar Network ; September 2015',
+      intents: '0x6382D6ccD780758C5e8A6123c33ee8F4472F96ef',
+      hubWalletFactory: '0xA0ed3047D358648F2C0583B415CffCA571FDB544',
+      bridge: {
+        vault: '0xAbbb91c0617090F0028BDC27597Cd0D038F3A833',
+        hubAssetManager: '0x60c5681bD1DB4e50735c4cA3386005A4BA4937C0',
+        usdc: [
+          { hubAsset: '0x72E852545B024ddCbc5b70C1bCBDAA025164259C', decimals: 6, chain: 'evm', chainName: 'Base', relayChainId: 30 },
+          { hubAsset: '0x348007B53F25A9A857aB8eA81ec9E3CCBCf440f2', decimals: 7, chain: 'stellar', chainName: 'Stellar', relayChainId: 27 },
+        ],
+      },
+    });
+    expect(Object.isFrozen(SODAX) && Object.isFrozen(SODAX.assetManagers) && Object.isFrozen(SODAX.assetManagers.evm) && Object.isFrozen(SODAX.bridge) && Object.isFrozen(SODAX.bridge.usdc)).toBe(true);
+    expect(SODAX.bridge.usdc.every((side) => Object.isFrozen(side))).toBe(true);
+  });
+
+  // The factory's own answers through rpc.soniclabs.com (read-only `getDeployedAddress`, 2026-11-09).
+  it.each([
+    ['a Base address', 30, EVM_USER, '0xF05e4fB1A3917A7Fd722749047c2f6795Fa1368B'],
+    ['another Base address', 30, OTHER_EVM, '0xe72338645575223efA8c6063246e07D952F2514C'],
+    ['an EVM address under Stellar’s relay id', 27, EVM_USER, '0xD146a78303b3Dc78a1061c4DcCB3f3B0e6F8d391'],
+  ] as const)('derives the hub wallet offline exactly as the factory answers: %s', (_name, relay, user, wallet) => {
+    expect(sodaxHubWallet(relay, Uint8Array.from(Buffer.from(user.slice(2), 'hex')))).toBe(wallet);
+  });
+
+  it('derives each side’s hub wallet from its relay id and the address as Sodax encodes it', () => {
+    expect(sodaxHubWalletOf('evm', EVM_USER)).toBe(BASE_HUB_WALLET);
+    expect(sodaxHubWalletOf('stellar', USER)).toBe(STELLAR_HUB_WALLET);
+    expect(sodaxHubWalletOf('stellar', OTHER)).toBe('0xB19704b8F84Ba567d36A643BD61fa0ed8A624417');
+    expect(sodaxHubWallet(27, Uint8Array.from(Buffer.from(new Address(USER).toScVal().toXDR('hex'), 'hex')))).toBe(STELLAR_HUB_WALLET);
+  });
+});
+
 describe('readSodaxDeposit: what it reads', () => {
   it.each(NO_FEE.map((c) => [c.name, c] as const))('reads %s as a swap to the user’s own wallet, in the vault’s mode and the popup’s', (name, c) => {
     const [from, to] = pairOf(name);
@@ -188,6 +225,22 @@ describe('readSodaxDeposit: what it reads', () => {
       hubWallet: STELLAR_HUB_WALLET,
       bridge: { symbol: 'USDC', amount: '1', fromChain: 'Stellar', toChain: 'Base', recipient: EVM_USER },
     });
+  });
+
+  it('returns the native value sent beside a token deposit and the transaction’s maximum fee', () => {
+    const fees = (tx: EvmTx, value: bigint) => ({
+      kind: 'evm_tx' as const,
+      chain: 'evm' as const,
+      address: EVM_USER,
+      context: { chainId: 8453 },
+      bytes: Buffer.from(serializeTransaction({ type: 'eip1559', chainId: 8453, nonce: 1, maxFeePerGas: 2_000_000_000n, maxPriorityFeePerGas: 1n, gas: 300_000n, to: tx.to, value, data: tx.data }).slice(2), 'hex'),
+    });
+    const token = fixture('Base USDC → Stellar XLM').tx as EvmTx;
+    expect(read(fees(token, 0n))).toMatchObject({ kind: 'swap', native: false, extraNativeValue: 0n, maxFee: 600_000_000_000_000n });
+    expect(read(fees(token, 7n))).toMatchObject({ kind: 'swap', native: false, extraNativeValue: 7n, maxFee: 600_000_000_000_000n });
+    const eth = fixture('Base ETH → Stellar XLM').tx as EvmTx;
+    expect(read(fees(eth, 10n ** 15n))).toMatchObject({ kind: 'swap', native: true, amount: 10n ** 15n, extraNativeValue: 0n });
+    expect(read(subjectOf(fixture('Stellar USDC → Base ETH')))).toMatchObject({ kind: 'swap', extraNativeValue: 0n, maxFee: 105_000n }); // the envelope's fee: 100,000 bid plus the 5,000 resource fee
   });
 
   it('reads a deposit with no hub calls as a plain deposit, which needs no wallets', () => {
@@ -273,8 +326,26 @@ describe('readSodaxDeposit: what it doesn’t read', () => {
     expect(readSodaxEvmDeposit(decoded.tx, 8453, 'not an address', OPTIONS)).toEqual(unread('malformed', null));
     const s = fixture('Stellar USDC → Base ETH');
     const stellar = decodeApprovalRequest(subjectOf(s)) as Extract<DecodedApproval, { kind: 'stellar_tx' }>;
-    const op = stellar.envelope.tx.operations[0] as Extract<(typeof stellar.envelope.tx.operations)[number], { type: 'invokeHostFunction' }>;
-    expect(readSodaxStellarDeposit(op.hostFunction as never, op.auth, 'GNOTANADDRESS', OPTIONS)).toEqual(unread('unknown_call', 'a Sodax deposit from another account'));
+    expect(readSodaxStellarDeposit(stellar.envelope.tx, STELLAR_MAINNET_PASSPHRASE, 0, 'GNOTANADDRESS', OPTIONS)).toEqual(unread('unknown_call', 'a Sodax deposit from another account'));
+  });
+
+  it('reads nothing through the per-chain readers either, unless the contract and the network are Sodax’s', () => {
+    const c = fixture('Base USDC → Stellar XLM');
+    const evm = (decodeApprovalRequest(subjectOf(c)) as Extract<DecodedApproval, { kind: 'evm_tx' }>).tx;
+    expect(readSodaxEvmDeposit(evm, 8453, EVM_USER, OPTIONS).kind).toBe('swap');
+    for (const chainId of [1, 10, 56, 137, 42161, 84532]) expect(readSodaxEvmDeposit(evm, chainId, EVM_USER, OPTIONS), String(chainId)).toEqual({ kind: 'not_sodax' });
+    expect(readSodaxEvmDeposit({ ...evm, to: OTHER_EVM }, 8453, EVM_USER, OPTIONS)).toEqual({ kind: 'not_sodax' });
+    expect(readSodaxEvmDeposit({ ...evm, to: null }, 8453, EVM_USER, OPTIONS)).toEqual({ kind: 'not_sodax' });
+    const s = fixture('Stellar USDC → Base ETH');
+    const tx = (decodeApprovalRequest(subjectOf(s)) as Extract<DecodedApproval, { kind: 'stellar_tx' }>).envelope.tx;
+    expect(readSodaxStellarDeposit(tx, STELLAR_MAINNET_PASSPHRASE, 0, USER, OPTIONS).kind).toBe('swap');
+    expect(readSodaxStellarDeposit(tx, 'Test SDF Network ; September 2015', 0, USER, OPTIONS)).toEqual({ kind: 'not_sodax' });
+    expect(readSodaxStellarDeposit(tx, STELLAR_MAINNET_PASSPHRASE, 1, USER, OPTIONS)).toEqual({ kind: 'not_sodax' });
+    const other = (decodeApprovalRequest(stellarSubject([paymentOp(), depositOp(scArgs(s.tx as StellarCall))])) as Extract<DecodedApproval, { kind: 'stellar_tx' }>).envelope.tx;
+    expect(readSodaxStellarDeposit(other, STELLAR_MAINNET_PASSPHRASE, 0, USER, OPTIONS)).toEqual({ kind: 'not_sodax' });
+    expect(readSodaxStellarDeposit(other, STELLAR_MAINNET_PASSPHRASE, 1, USER, OPTIONS).kind).toBe('swap');
+    const elsewhere = { ...tx, operations: tx.operations.map((op) => (op.type === 'invokeHostFunction' ? { ...op, hostFunction: { ...op.hostFunction, contract: 'CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA' } } : op)) } as typeof tx;
+    expect(readSodaxStellarDeposit(elsewhere, STELLAR_MAINNET_PASSPHRASE, 0, USER, OPTIONS)).toEqual({ kind: 'not_sodax' });
   });
 });
 

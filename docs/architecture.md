@@ -3620,9 +3620,9 @@ entry without its two-person review counts as absent.
   "Journear can't check who gets paid." when the payout goes to a chain the table doesn't list; W8 "This pays someone
   else, not you." when the hub wallet, intent creator or source isn't the signer's own (from the bytes alone). A
   receiver that isn't the user's would be W8 too, but only with `ownAddresses`, which the vault never sends for one,
-  so in practice that request shows today's red. Anything else (a partner fee, a second operation, a fee-bump,
-  another network, no `ownAddresses`) is today's window. `nowMs` is the device's clock; the deadline check that counts
-  is the vault's, made before it sends `ownAddresses`.
+  so in practice that request shows today's red (kept so by the Tech Lead, D1081). Anything else (a partner fee, a
+  second operation, a fee-bump, another network, no `ownAddresses`) is today's window. `nowMs` is the device's clock;
+  the deadline check that counts is the vault's, made before it sends `ownAddresses`.
 - **In the summary** (`summarizeApproval` with `ctx.reviewedPrograms` and `nowMs`; `reviewedSummary`): a card replaces the
   generic warning with the entry's title and two movements: what leaves to the program by its verified name, and what
   arrives (`at least` for a swap) with `network` and the user's account there; `reviewedCall` carries the hub wallet,

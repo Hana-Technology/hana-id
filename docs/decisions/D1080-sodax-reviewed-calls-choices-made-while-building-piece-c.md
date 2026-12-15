@@ -1,5 +1,6 @@
 ### D1080. Sodax reviewed calls: choices made while building piece C
-- Date 2026-12-15 · Status: **decided while building; to confirm with the Tech Lead** · Branch:
+- Date 2026-12-15 · Status: **decided while building; to confirm with the Tech Lead** (point 4 confirmed
+  2026-12-15, D1081) · Branch:
   `feat/sodax-reviewed-calls`
 - **Decision.** Building piece C of the Sodax approvals plan (D1078), these were chosen where the plan left them open:
   1. The Stellar-to-Base bridge's title is "Move USDC to Base", by symmetry with the accepted "Move USDC to Stellar".
@@ -13,7 +14,7 @@
      receiver that isn't the user's needs `ownAddresses`, which the vault never sends for such a request, so that
      request shows today's red (red, no card, as the plan's decision 1 asks, in today's words). Making W8 show there
      needs the vault to send a "someone else's receiver" fact of its own: a product choice for the Tech Lead, not
-     built.
+     built. **Confirmed by the Tech Lead 2026-12-15: "keep"** (today's red box stays, W8 unused there; D1081).
   5. W7 or W8 replaces the generic "Journear can't check what this does" line, so the red box says one thing. W8 adds
      " It goes to {address}." with the whole address.
   6. The card's details add "Your Sodax hub wallet", "Intent ID" and "Deadline", folded.

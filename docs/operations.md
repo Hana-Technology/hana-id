@@ -860,6 +860,7 @@ migrations list … --remote`), so they need the account's credentials and read 
 | `watchdog` | watchdog Worker | the same, on `watchdog.cloudflare.accountId`; **only with `--only watchdog`** | `pnpm --filter @hana-id/watchdog run deploy` |
 | `evm` | EVM sponsorship (only with the manifest's `evm.sponsor`; nothing new for an env without it) | JSON-RPC to each chain's `rpc` and `rpcFallback` (D849): `eth_chainId`, the delegate's code hash against `contracts/evm-delegate/artifacts` and core's pinned table, the relayer's balance (a failure below one transaction's worst execution cost, doubled on an OP Stack chain for the L1 data fee, which is extra; a warning below `lowBalanceEth`), each allowlisted target's code; and, through `wrangler secret list --name <API Worker> --format json` from `apps/api` (secret **names** only: Cloudflare never returns a value), that the API Worker has each chain's `EVM_SPONSOR_RPC_<chainId>`, a failure without it (D851 as amended) | `deploy-evm-delegate`, its follow-up PR, `evm-relay-keys`, the read endpoint's `wrangler secret put` ("EVM sponsorship relay (not live)" step 9) |
 | `near-reviewed` | Journear's reviewed NEAR contracts (only for an env core's `REVIEWED_NEAR_DEPLOYS` records; **only with `--only near-reviewed`**: it reads a chain, not a build) | `status`, `view_account` and `view_access_key_list` on the manifest's `rpc` and `rpcFallback` (D885): no access key, the recorded code hash, no global contract, both endpoints agreeing; the same as `check-reviewed-near <env>` | nothing: the contracts are locked |
+| `reviewed-programs` | Sodax's programs on mainnet (every env: one record; **only with `--only reviewed-programs`**: it reads chains, not a build) | `eth_chainId`, `eth_blockNumber`, `eth_getStorageAt` and `eth_getCode` on two public providers each of Sonic and Base, `getNetwork` and `getLedgerEntries` on two Soroban RPC providers: each program's implementation, code hashes, owner and the owning Safe, the Stellar asset manager's Wasm hash and admin, against `scripts/lib/reviewed-programs-record.ts`, both providers agreeing; the same as `check-reviewed-programs <env>` ("Sodax upgrade watch") | nothing: Sodax deploys them |
 | `--d1` | each D1 of the groups read | `wrangler d1 migrations list <db> --remote` from `apps/api` (`cloudflare.d1Name`), `apps/email-issuer` (`emailIssuer.cloudflare.d1Name`), `apps/console` (`console.d1Name`), `apps/watchdog` (`watchdog.cloudflare.d1Name`) | needs each `wrangler.jsonc` generated for `<env>` (`gen`) |
 
 **The usage ledger's binding** (`deploy-check <env> --usage-binding`, D924, after PR 151's review; only this check):
@@ -7988,6 +7989,81 @@ with the records (`reviewed-near-rebuild`; it skips, passing, without cargo-near
 Changing any of a reviewed contract's four files fails `packages/core/test/reviewed-near-calls.test.ts`: review the
 change, then update the hashes. A changed contract is a new deploy to a new account, so its env needs the env check
 too.
+
+## Sodax upgrade watch (`check-reviewed-programs`, simpler approvals piece 6, piece E)
+
+Sodax can replace the code of the programs a Sodax deposit goes through, at any time, with no notice (`security.md`
+open issue (u)). The approval window can't see that: it reads the request's bytes, not the program behind them. This
+check tells a person when the code, or who can change it, is no longer what was reviewed. It is read-only, run by a
+person, and never part of the approval window.
+
+What it reads, for every program in `scripts/lib/reviewed-programs-record.ts` (one record for every env: Sodax runs
+on mainnet only), on **two public providers per network** that must both answer and agree:
+
+| Network | Providers | What |
+|---|---|---|
+| Sonic (Sodax's hub) | `rpc.soniclabs.com`, `sonic-rpc.publicnode.com` | Intents `0x6382…96ef`, Hub Asset Manager `0x60c5…37C0`, Hub Wallet Factory `0xA0ed…B544`: the EIP-1967 implementation slot, the code hash of the proxy and of the implementation, the EIP-1967 admin and beacon slots (empty for these UUPS proxies), the owner (OpenZeppelin v5 Ownable slot); the owning Safe's code, singleton, threshold, owners, modules, guard and fallback handler |
+| Base | `mainnet.base.org`, `base-rpc.publicnode.com` | Asset Manager `0x348B…7Bc3`, the same reads; the same Safe on Base |
+| Stellar | `soroban-rpc.mainnet.stellar.gateway.fm`, `rpc.lightsail.network` | Asset Manager `CCGF…HCJ3`: the contract instance's Wasm hash, its stored `Admin`, and that account's signers and thresholds |
+
+Only `eth_chainId`, `eth_getBlockByNumber`, `eth_getStorageAt`, `eth_getCode`, `getNetwork`, `getHealth` and
+`getLedgerEntries`: nothing signs and nothing is sent. Before reading, each provider's latest block (EVM) or ledger
+(Stellar) must be at most 5 minutes old, and the two providers' latest heights at most `maxHeightGap` apart (60
+blocks on Sonic and Base, 24 ledgers on Stellar: about two minutes), so a provider stuck on an old state can't pass.
+The EVM reads are then made at one block, the lower of the two latest, which both providers must name by the same
+hash. Stellar's reads are of the latest state (Soroban RPC can't read an older one); the ledgers both answers come
+from must be within the same gap.
+
+```sh
+corepack pnpm --filter @hana-id/scripts run check-reviewed-programs sandbox-dev
+# the same check: corepack pnpm --filter @hana-id/scripts run deploy-check sandbox-dev --only reviewed-programs
+```
+
+**When to run it:** before every deploy of the vault and sign-in pages that carries reviewed Sodax calls (once piece C
+adds them), and at least once a week while any is switched on. Until then, before each mainnet demo session. Keep the
+output with the deploy's notes.
+
+**It fails (exit 1)** when any value differs from the record, when the two providers disagree, when a provider is
+down, refuses, is on another chain, is stuck (its latest block or ledger more than 5 minutes old) or behind the other
+(more than the gap), when they name different blocks at the height read, or when one answers empty. An empty answer is never read as a value: no code (`0x`) is never
+hashed, a storage word must be 32 bytes, a missing ledger entry fails. Each `FAIL` line names the program, the value,
+the provider and what the record says.
+
+**What a failure means and what to do:**
+
+1. `FAIL reviewed-programs <program>: <value> is X on <both providers>, the record says Y`: Sodax changed the program
+   or who controls it (an upgrade, a new owner or signer set, a module, a new Wasm, a new admin). What was reviewed no
+   longer describes what runs. **Switch the reviewed calls off at once:** set `approvalWindow.reviewedPrograms` to
+   `false` in every env's manifest and deploy the pages (piece C adds the switch; until it merges, no reviewed call
+   exists: the Tech Lead decides whether to pause the mainnet demo's Sodax swaps and bridges). Tell the Tech Lead either way. Then
+   re-review the new code (`docs/program-review.md`, piece C) before anything is switched back on.
+2. `the two providers disagree`: one provider is wrong, behind, or lying. Don't trust either: treat it as 1 until a
+   third, independent provider and a block explorer agree with one of them, and say which in the deploy's notes.
+3. A provider down, refusing, on another chain, stuck, behind, or answering empty: the check has not run. Run it again later; if a
+   provider stays broken, replace it in the record with another operator's public endpoint (a reviewed change, in its
+   own PR). Never deploy reviewed Sodax calls on a check that didn't pass.
+
+**Never edit the record to make the check pass.** A new value goes in only with a re-review by the two people of the
+program review, in the same PR as their note, with the new block, ledger and date in `read`.
+
+**Recorded values** (read 2026-12-15, by this check from both providers of each network, all agreeing; Sonic block
+84,106,936, Base block 70,631,196, Stellar ledger 66,005,064):
+
+| Program | Code behind it | Owner / admin |
+|---|---|---|
+| Sodax Intents (Sonic) | implementation `0x6695855f185e917b593d29b49fffeca02df6b512`, code `0xf5b99b66…cdce4dd` | Safe `0x36bb43be…fdbfd6f` |
+| Hub Asset Manager (Sonic) | `0xe2cac39dc98b690e96aa0926ed48dbc8933b427b`, code `0x63232785…92ebd8ca` | the same Safe |
+| Hub Wallet Factory (Sonic) | `0x0b45be992010f95d428c03cc67751827ed65cf9a`, code `0xaaebc7a3…a5537492` | the same Safe |
+| Asset Manager (Base) | `0x79f9b344bb64af1e89b0c3d20ded4f299f4ff262`, code `0x08ff6916…2d289986` | the same Safe on Base |
+| The Safe (Sonic and Base) | Safe v1.4.1 L2 singleton `0x29fcb43b…1900c762`; no module, no guard; fallback handler `0xfd0732dc…3459ec99` | **3 of 4**, the same four signers on both chains |
+| Asset Manager (Stellar) | Wasm `4e75c12b…bdc025d9` | `GDNTVBAY…Z7LJ6AHGBJ`: master key weight 0, three signers of weight 1, thresholds 2: **2 of 3** |
+
+The four EVM proxies share one proxy code hash (`0x139b461b…03f1d5b2`); the full values are in the record file.
+
+**Not watched:** the owner's other powers (choosing solvers, adding spoke chains), the Stellar asset manager's other
+stored settings (`Connection`, the cross-chain messaging contract; `Executor`; `RateLimit`; `HubAssetManager`;
+`HubChainId`), and anything not in the record. The watchdog probe of the same values comes later, when the watchdog's alert
+channel exists; until then nothing alerts by itself.
 
 ## Smoke test (`apps/smoke`)
 

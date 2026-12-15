@@ -967,6 +967,9 @@ importers:
       '@noble/hashes':
         specifier: 1.8.0
         version: 1.8.0
+      '@stellar/stellar-base':
+        specifier: 15.0.0
+        version: 15.0.0
       pg:
         specifier: 8.23.1
         version: 8.23.1

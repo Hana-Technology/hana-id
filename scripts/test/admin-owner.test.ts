@@ -4,7 +4,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import { loadEnv, type Manifest, rsaJwkThumbprint } from '@hana-id/env';
 import { KeyPair } from '@near-js/crypto';
 import { assertCommandPositionals } from '../lib/admin-args.ts';
-import { emailKeyProblem, governanceStatus, governanceStatusCmd, isLocalhostPair, issuerIssCmd, OWNER_DRY_RUN_LINE, ownerCallCmd, ownerProposalsCmd, ownerVoteCmd, PASSKEY_LIST_CHANGED, PASSKEY_REMOVAL_LINE, passkeyExpectedList, passkeyOriginsCmd, passkeyPairProblem } from '../lib/admin-owner.ts';
+import { emailKeyProblem, EXIT_CLIENT_RETIRE_LINE, exitClientsAddCmd, governanceStatus, governanceStatusCmd, isLocalhostPair, issuerIssCmd, OWNER_DRY_RUN_LINE, ownerCallCmd, ownerProposalsCmd, ownerVoteCmd, PASSKEY_LIST_CHANGED, PASSKEY_REMOVAL_LINE, passkeyExpectedList, passkeyOriginsCmd, passkeyPairProblem } from '../lib/admin-owner.ts';
 import { parseCli } from '../lib/cli.ts';
 import { writeCouncilKey } from '../lib/council.ts';
 import { councilPolicy, readPin } from '../lib/sputnik.ts';
@@ -239,6 +239,87 @@ describe('admin passkey:origins (the contract’s passkey addresses, changed wit
     expect(sets()).toBe(0);
     chain.passkeyConfig = null;
     await expect(passkeyOriginsCmd(daoOwned, pkArgv([]), deps())).rejects.toThrow();
+  });
+});
+
+describe('admin exit-clients:add (D1069: an exit client added without retyping the list)', () => {
+  const exArgv = (a: string[]) => parseCli(a, { strings: ['gas', 'member', 'approve-with', 'provider', 'aud'], booleans: ['yes'] });
+  const GOOGLE: [string, string] = base.watchdog!.pinnedExitClients![0]! as [string, string];
+  const EMAIL: [string, string] = ['email', 'hana-home'];
+  const PASSKEY: [string, string] = ['passkey', 'hana-home'];
+  const pinned: Manifest = { ...daoOwned, watchdog: { ...base.watchdog!, pinnedExitClients: [GOOGLE, EMAIL, PASSKEY] } };
+  // Every transaction (a DAO proposal's args are encoded, so count them all: this command sends nothing else).
+  const sets = () => chain.sent.length;
+  const exits = () => ({ inForce: (chain.config as { exit_clients: unknown }).exit_clients, pending: (chain.config as { pending_exit_clients: unknown }).pending_exit_clients });
+  beforeEach(() => {
+    chain.config = { ...chain.config, exit_clients: [GOOGLE, EMAIL], pending_exit_clients: [] };
+    chain.passkeyConfig = { origins: [['auth.example', 'https://auth.example']], pending: [] };
+  });
+
+  it('a dry run shows the list and the whole call; --yes keeps both clients there are and adds passkey hana-home', async () => {
+    expect(GOOGLE[0]).toBe('google');
+    await exitClientsAddCmd(pinned, exArgv(['--provider', 'passkey', '--aud', 'hana-home', '--approve-with', B]), deps());
+    const text = out.join('\n');
+    expect(text).toContain(`  ${GOOGLE[0]} ${GOOGLE[1]} (in force)`);
+    expect(text).toContain('  ADD    passkey hana-home: counts only after the governance delay');
+    expect(text).toContain(EXIT_CLIENT_RETIRE_LINE);
+    expect(text).toContain(`set_exit_clients(${JSON.stringify({ clients: [GOOGLE, EMAIL, PASSKEY] })})`);
+    expect(out.at(-1)).toBe(OWNER_DRY_RUN_LINE);
+    expect(sets()).toBe(0);
+    await exitClientsAddCmd(pinned, exArgv(['--provider', 'passkey', '--aud', 'hana-home', '--approve-with', B, '--yes']), deps());
+    expect(exits()).toEqual({ inForce: [GOOGLE, EMAIL], pending: [{ provider: 'passkey', aud: 'hana-home', effective_at_ms: chain.now + 60_000 }] });
+    expect(out.at(-1)).toMatch(/approved and executed; passkey hana-home counts after the governance delay/u);
+    // Again: already there (waiting), nothing sent.
+    out.length = 0;
+    const sent = sets();
+    expect(sent).toBeGreaterThan(0);
+    await exitClientsAddCmd(pinned, exArgv(['--provider', 'passkey', '--aud', 'hana-home', '--yes']), deps());
+    expect(out.at(-1)).toMatch(/already an exit client \(waiting until/u);
+    expect(sets()).toBe(sent);
+    for (const f of secretFragments(keys)) expect(out.join('\n')).not.toContain(f);
+  });
+
+  it('keeps a waiting client too, with its time', async () => {
+    chain.config = { ...chain.config, exit_clients: [GOOGLE], pending_exit_clients: [{ provider: 'email', aud: 'hana-home', effective_at_ms: NOW + 30_000 }] };
+    await exitClientsAddCmd(pinned, exArgv(['--provider', 'passkey', '--aud', 'hana-home']), deps());
+    expect(out.join('\n')).toContain(`  keep   email hana-home (waiting until ${new Date(NOW + 30_000).toISOString()})`);
+    expect(out.join('\n')).toContain(`set_exit_clients(${JSON.stringify({ clients: [GOOGLE, EMAIL, PASSKEY] })})`);
+  });
+
+  it('refuses, sending nothing: an unpinned client, another passkey audience, no passkey address in force, a fifth client, a list that changed, bad flags', async () => {
+    await expect(exitClientsAddCmd(daoOwned, exArgv(['--provider', 'passkey', '--aud', 'hana-home', '--yes']), deps())).rejects.toThrow(/is not in envs\/sandbox-dev\.json watchdog\.pinnedExitClients: pin it there and deploy the watchdog first/u);
+    await expect(exitClientsAddCmd(pinned, exArgv(['--provider', 'passkey', '--aud', 'passkey:s2', '--yes']), deps())).rejects.toThrow(/A passkey exit client must be passkey hana-home/u);
+    chain.passkeyConfig = { origins: [], pending: [['auth.example', 'https://auth.example', NOW + 30_000]] };
+    await expect(exitClientsAddCmd(pinned, exArgv(['--provider', 'passkey', '--aud', 'hana-home', '--yes']), deps())).rejects.toThrow(/No passkey address is in force/u);
+    chain.passkeyConfig = { origins: [['auth.example', 'https://auth.example']], pending: [] };
+    const full: Manifest = { ...pinned, watchdog: { ...base.watchdog!, pinnedExitClients: [GOOGLE, EMAIL, PASSKEY, ['google', 'x'], ['google', 'y']] } };
+    chain.config = { ...chain.config, exit_clients: [GOOGLE, EMAIL, ['google', 'x'], ['google', 'y']] };
+    await expect(exitClientsAddCmd(full, exArgv(['--provider', 'passkey', '--aud', 'hana-home', '--yes']), deps())).rejects.toThrow('That would be 5 exit clients: the contract takes at most 4');
+    chain.config = { ...chain.config, exit_clients: undefined };
+    await expect(exitClientsAddCmd(pinned, exArgv(['--provider', 'passkey', '--aud', 'hana-home']), deps())).rejects.toThrow(/layout v4 or later/u);
+    await expect(exitClientsAddCmd(pinned, exArgv(['--aud', 'hana-home']), deps())).rejects.toThrow(/--provider is required/u);
+    await expect(exitClientsAddCmd(pinned, exArgv(['--provider', 'Passkey', '--aud', 'hana-home']), deps())).rejects.toThrow(/--provider is a provider name/u);
+    expect(sets()).toBe(0);
+    // The list changes between the reading and the send.
+    chain.config = { ...chain.config, exit_clients: [GOOGLE, EMAIL], pending_exit_clients: [] };
+    const d = deps();
+    let reads = 0;
+    const racing = {
+      ...d,
+      rpc: {
+        ...d.rpc,
+        chainId: d.rpc.chainId,
+        sendTx: d.rpc.sendTx,
+        accessKeys: d.rpc.accessKeys,
+        account: d.rpc.account,
+        view: async <T,>(account: string, method: string, a?: unknown): Promise<T> => {
+          if (method === 'get_config' && ++reads === 2) chain.config = { ...chain.config, exit_clients: [GOOGLE] };
+          return d.rpc.view<T>(account, method, a as never);
+        },
+      },
+    };
+    await expect(exitClientsAddCmd(pinned, exArgv(['--provider', 'passkey', '--aud', 'hana-home', '--approve-with', B, '--yes']), racing)).rejects.toThrow('changed since they were read: nothing was sent');
+    expect(sets()).toBe(0);
   });
 });
 

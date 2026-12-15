@@ -76,6 +76,10 @@ export const APP_CHANGE_KINDS = [
   // `passkey:stop:clear`; `detail_json` is `{ reason }`, staff's own words, which the partner reads).
   'passkey.stop_set',
   'passkey.stop_cleared',
+  // D1069: Journear staff turned passkey sign-in on or off for an app (scripts `app:settings <app> --passkey on|off`;
+  // `detail_json` is `{ loginMethods, reason }`, the column's new value and staff's own words, which the partner reads).
+  'passkey.login_on',
+  'passkey.login_off',
 ] as const;
 export type AppChangeKind = (typeof APP_CHANGE_KINDS)[number];
 
@@ -116,6 +120,8 @@ export const ACTION_TITLES: Readonly<Record<string, string>> = {
   // The short titles (the staff SPA, and a row that has no reason); a partner reads `entryLabel`'s whole sentence.
   'passkey.stop_set': 'Passkey sign-in paused by Journear',
   'passkey.stop_cleared': 'Passkey sign-in turned back on by Journear',
+  'passkey.login_on': 'Passkey sign-in turned on by Journear',
+  'passkey.login_off': 'Passkey sign-in turned off by Journear',
   'suspension.set': 'App suspended',
   'suspension.cleared': 'Suspension lifted',
   'suspension.org_set': 'All apps suspended',

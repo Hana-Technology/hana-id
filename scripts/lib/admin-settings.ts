@@ -17,6 +17,15 @@
 // D915 (migration 0026): a new `--auto-approve` policy is refused for an app on a shared scope or created by the
 // platform ("Auto-approve is off for apps that share a wallet"), in the plan and again in the write's guard; on a hot
 // D1 without 0026 a new policy is refused too (the rule can't be checked there). `--auto-approve off` always works.
+//
+// `--passkey on|off --reason "<why>" [--yes]` (D1069, the passkey go-live checklist's gap G1; staff's part of
+// passkey-spec.md piece 7, whose console switch is not built): adds or drops `passkey` in `apps.login_methods`, keeping
+// its Google and email part, as the API's `withTokenMethods` keeps a passkey when the partner sets that part. Alone,
+// with a dry run and a reason, like `--early-addresses`. `on` is refused unless the manifest has a `passkey` block,
+// the env is a dev env (local*, sandbox*) on testnet and the app is a test app (pk_test_) whose methods include
+// Google (migration 0048's CHECK: a passkey only beside Google); `off` always works. Its `app_changes` row is
+// `passkey.login_on` / `passkey.login_off` with `{ loginMethods, reason }`: not `settings.changed`, whose
+// `loginMethods` the admin feed reads as email turned on or off.
 import { readFileSync, statSync } from 'node:fs';
 import { isDevEnv } from '@hana-id/env';
 import { isAbsolute, resolve } from 'node:path';
@@ -37,6 +46,7 @@ import {
 import { type Args, CliError } from './cli.ts';
 import { parseReason } from './admin-instant-signin.ts';
 import { GOOGLE_PROVIDER, tryView } from './contract.ts';
+import { PASSKEY_PROVIDER, passkeyAud } from '@hana-id/core/passkey';
 import { d1Execute } from './d1.ts';
 import { NearRpc } from './near.ts';
 import { sql, sqlValue } from './sql.ts';
@@ -624,6 +634,79 @@ function readEarlyAddresses(deps: Pick<AppSettingsDeps, 'd1'>, appId: string): b
   }
 }
 
+// ---- passkey sign-in for one app (D1069): `--passkey on|off`, alone ----
+
+/** The flag's value, or undefined when it isn't given. */
+export function parsePasskeyArg(args: Args): boolean | undefined {
+  const v = args.str('passkey');
+  if (v === undefined) return undefined;
+  if (v !== 'on' && v !== 'off') throw new CliError("--passkey must be 'on' or 'off'");
+  return v === 'on';
+}
+
+/** The app's sign-in methods column (migration 0010; `passkey` allowed from 0048). */
+export function loginMethodsSql(appId: string): string {
+  return sql`SELECT login_methods FROM apps WHERE id = ${appId}`;
+}
+
+/** 1 when the hot D1's `apps.login_methods` CHECK takes `passkey` (migration 0048), else 0. */
+export const PASSKEY_LOGIN_METHOD_SQL = "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'apps' AND instr(sql, 'google,email,passkey') > 0";
+
+/** The column's methods in their fixed order (google, email, passkey); a missing or empty value is `google`. */
+export function loginMethodsOf(raw: string | null | undefined): string[] {
+  if (raw === null || raw === undefined || raw.trim() === '') return ['google'];
+  const named = raw.split(',').map((x) => x.trim());
+  return ['google', 'email', 'passkey'].filter((x) => named.includes(x));
+}
+
+export const PASSKEY_ON_NOTE =
+  "GET /v1/app lists passkey for this app only while the env's PASSKEYS is on (the manifest's passkey block, deployed) and the scope's passkey client is in force on chain (scope:add-passkey-client). Passkeys made on a workers.dev sign-in host stop working when the env moves to its own domain (D1068).";
+
+/**
+ * Plans `--passkey on|off` (D1069): one guarded write (the version and the column as read) with its `app_changes` row,
+ * like the early addresses'. Refusals for `on` as the doc comment at the top of this file says; null write when the
+ * column already says so.
+ */
+export function planPasskeyLogin(
+  m: Pick<Manifest, 'name' | 'network' | 'passkey'>,
+  row: SettingsRow,
+  currentRaw: string,
+  on: boolean,
+  ctx: { now: number; actor?: CliActor; requestId?: string; reason?: string },
+): SettingsPlan {
+  const methods = loginMethodsOf(currentRaw);
+  const has = methods.includes('passkey');
+  if (on) {
+    if (!m.passkey) throw new CliError(`--passkey on is refused in ${m.name}: envs/${m.name}.json has no passkey block, so the env's API and pages have passkeys off (the switch-on branch adds it)`);
+    if (!(isDevEnv(m.name) && m.network === 'testnet')) throw new CliError(`--passkey on is refused in ${m.name}: passkeys go on only for staff test apps in a dev env (local*, sandbox*) on testnet (D1068)`);
+    if (row.environment !== 'test') throw new CliError('--passkey on is for test apps (pk_test_) only (D1068: a staff test app first; partners get the console switch, piece 7)');
+    if (!methods.includes('google')) throw new CliError(`--passkey on needs Google among the app's sign-in methods (now ${methods.join(',')}): a passkey is offered only beside Google (migration 0048)`);
+  }
+  const warnings = on ? [PASSKEY_ON_NOTE] : [];
+  if (has === on) return { write: null, lines: [`passkey sign-in: already ${on ? 'on' : 'off'} (login_methods ${methods.join(',')})`], warnings };
+  const next = (on ? [...methods, 'passkey'] : methods.filter((x) => x !== 'passkey')).join(',');
+  const actor = ctx.actor ?? { id: 'cli' };
+  const requestId = ctx.requestId ?? `cli_${ctx.now}`;
+  const guard = {
+    where: `${sql`id = ${row.id}`} AND ${sql`settings_version = ${row.settings_version}`} AND ${sql`login_methods = ${currentRaw}`} AND deleted_at IS NULL`,
+    set: [sql`settings_version = ${row.settings_version + 1}`, sql`login_methods = ${next}`],
+  };
+  const detail = ctx.reason === undefined ? { loginMethods: next } : { loginMethods: next, reason: ctx.reason };
+  const write = settingsWrite(row, guard, { kind: on ? 'passkey.login_on' : 'passkey.login_off', detail }, [], { now: ctx.now, actor, requestId });
+  return {
+    write,
+    lines: [`passkey sign-in: ${has ? 'on' : 'off'} → ${on ? 'on' : 'off'} (login_methods ${methods.join(',')} → ${next}; immediate: the next GET /v1/app${on ? '' : ', and POST /v1/login refuses the app\'s passkey proofs'})`],
+    warnings,
+  };
+}
+
+/** The app's login_methods as stored, or null when the hot D1 has no `passkey` in the column's CHECK (before 0048). */
+function readLoginMethods(deps: Pick<AppSettingsDeps, 'd1'>, appId: string): string | null {
+  if (Number(deps.d1(PASSKEY_LOGIN_METHOD_SQL)[0]?.n ?? 0) === 0) return null;
+  const raw = deps.d1(loginMethodsSql(appId))[0]?.login_methods;
+  return typeof raw === 'string' ? raw : 'google';
+}
+
 /** The settings as stored and in force, for `app:settings <app>` with no setting flags. */
 export function describeSettings(row: SettingsRow, now: number, openChanges: readonly ChangeRow[] = []): string[] {
   const out = [
@@ -724,6 +807,35 @@ export async function appSettings(m: Manifest, idOrKey: string, args: Args, wher
   const openChanges = deps.d1(openChangesSql(row.id)) as unknown as ChangeRow[];
   const earlyAddresses = parseEarlyAddressesArg(args);
   const mainnetDemo = parseMainnetDemoArg(args);
+  const passkey = parsePasskeyArg(args);
+  if (passkey !== undefined) {
+    if (Object.keys(change).length || mainnetDemo !== undefined || earlyAddresses !== undefined) throw new CliError('--passkey goes alone: set the other settings in another call');
+    if (row.deleted_at !== null) throw new Error(`App ${row.id} is deleted`);
+    const current = readLoginMethods(deps, row.id);
+    if (current === null) throw new Error('This env’s D1 does not take passkey in apps.login_methods yet: apply migration 0048 first (docs/operations.md)');
+    const reason = parseReason(args.str('reason'));
+    const plan = planPasskeyLogin(m, row, current, passkey, { now, actor: deps.actor, requestId: deps.newRequestId?.(), reason });
+    for (const w of plan.warnings) deps.log(w);
+    if (passkey) {
+      // Read only, for the operator: whether the scope's passkey client is on chain yet (GET /v1/app needs it).
+      const clients = await deps.scopeClients(row.scope_id);
+      const inForce = clients?.some(([p, a]) => p === PASSKEY_PROVIDER && a === passkeyAud(row.scope_id)) ?? false;
+      deps.log(`scope ${row.scope_id}'s passkey client ("${PASSKEY_PROVIDER}", "${passkeyAud(row.scope_id)}") on chain: ${clients === null ? 'scope not registered' : inForce ? 'yes' : 'not yet (scope:add-passkey-client)'}`);
+    }
+    if (plan.write && !args.flag('yes')) {
+      deps.log(`Dry run: app:settings ${header}, reason: ${reason}`);
+      for (const line of plan.lines) deps.log(`  ${line}`);
+      deps.log('Run again with --yes to write it.');
+      return;
+    }
+    if (plan.write) {
+      const result = deps.d1(writeCommand(plan.write));
+      if (Number(result[result.length - 1]?.committed ?? 0) !== 1) throw new Error(SETTINGS_CHANGED);
+    }
+    deps.log(`${at(now)} app:settings ${header}${plan.write ? '' : ': no change'}`);
+    for (const line of plan.lines) deps.log(`  ${line}`);
+    return;
+  }
   if (earlyAddresses !== undefined) {
     if (Object.keys(change).length || mainnetDemo !== undefined) throw new CliError('--early-addresses goes alone: set the other settings in another call');
     if (row.deleted_at !== null) throw new Error(`App ${row.id} is deleted`);
@@ -770,6 +882,8 @@ export async function appSettings(m: Manifest, idOrKey: string, args: Args, wher
     deps.log(`  mainnet demo: ${demo === null ? 'unknown (migration 0013 not applied)' : demo ? 'on (Base and Stellar, up to $9.99 per transaction)' : 'off'}`);
     const early = readEarlyAddresses(deps, row.id);
     deps.log(`  early addresses (instant sign-in): ${early === null ? 'unknown (migration 0040 not applied)' : early ? 'on' : 'off'}`);
+    const methods = readLoginMethods(deps, row.id);
+    deps.log(`  sign-in methods: ${methods === null ? 'unknown (migration 0048 not applied)' : loginMethodsOf(methods).join(',')}`);
     return;
   }
   if (row.deleted_at !== null) throw new Error(`App ${row.id} is deleted`);

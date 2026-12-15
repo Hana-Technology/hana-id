@@ -3263,20 +3263,28 @@ checks this on the committed code, `scripts/test/fixtures/permit2-code.json`).
 | Ethereum Sepolia (11155111) | `0x96d9f5c3f0fb0423426b7f970186235b7347027f4e5c19c40c412b7d97fc3751` | `ethereum-sepolia-rpc.publicnode.com`, `sepolia.drpc.org`, `sepolia.gateway.tenderly.co` | `eth-sepolia.blockscout.com` (verified as `Permit2`, `src/Permit2.sol`, solc 0.8.17) |
 | Base Sepolia (84532) | `0xdcde65555316946c298e4c60c6213eb5c3aeab4354d1f3fac5427236bcbb9ebe` | `sepolia.base.org`, `base-sepolia-rpc.publicnode.com`, `base-sepolia.drpc.org` | `base-sepolia.blockscout.com` (the same) |
 
+Re-derived by the Tech Lead on 2026-12-15, on their own machine with the commands below: Sepolia's three providers
+and `eth-sepolia.blockscout.com` (verified `Permit2`, `src/Permit2.sol`) printed its pin; Base Sepolia's
+`sepolia.base.org`, `base-sepolia-rpc.publicnode.com` and `base-sepolia.blockscout.com` printed its pin, and
+`base-sepolia.drpc.org` returned no code (a failed read, not a different hash: its free plan can time out on
+`eth_getCode` for Base Sepolia, error code 30 "Request timeout"; run it again, or rely on the others).
+
 To re-derive them (read-only public calls, no key; needs `curl`, `jq` and Foundry's `cast`): each line prints the
-chain id, then the hash, and every line of a chain must print its pin.
+chain id, then the hash, and every line of a chain must print its pin. A failed read (an error, a timeout, an empty
+answer) prints `no code (provider error)` instead of a hash: that source didn't answer, so retry it or use another.
 
 ```
 P=0x000000000022D473030F116dDEE9F6B43aC78BA3
 code() { curl -s -H 'content-type: application/json' --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_getCode\",\"params\":[\"$P\",\"latest\"]}" "$1" | jq -r .result; }
+codehash() { case "$1" in ''|null|0x) echo 'no code (provider error)' ;; *) cast keccak "$1" ;; esac; }
 chain() { curl -s -H 'content-type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' "$1" | jq -r .result; }
 for u in https://ethereum-sepolia-rpc.publicnode.com https://sepolia.drpc.org https://sepolia.gateway.tenderly.co \
          https://sepolia.base.org https://base-sepolia-rpc.publicnode.com https://base-sepolia.drpc.org; do
-  echo "$u $(cast to-dec "$(chain "$u")") $(cast keccak "$(code "$u")")"; done
+  echo "$u $(cast to-dec "$(chain "$u")" 2>/dev/null || echo '?') $(codehash "$(code "$u")")"; done
 # The explorer's verified contract: name, verified, and the hash of its deployed code.
 for h in eth-sepolia.blockscout.com base-sepolia.blockscout.com; do
   curl -s "https://$h/api/v2/smart-contracts/$P" | jq -r '"\(.name) verified=\(.is_verified) \(.file_path)", .deployed_bytecode' \
-    | { read -r l; echo "$h $l $(cast keccak "$(cat)")"; }; done
+    | { read -r l; echo "$h $l $(codehash "$(cat)")"; }; done
 ```
 
 `cast keccak 0x…` hashes the bytes, as the probe does (`keccak_256(hexToBytes(code))`). Then compare, by eye on the

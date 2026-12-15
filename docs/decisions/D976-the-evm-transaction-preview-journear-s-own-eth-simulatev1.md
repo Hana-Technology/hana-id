@@ -366,8 +366,8 @@
   a shared permission service (Permit2)" in its headlines and "…through a shared permission service (Permit2)" /
   "…, once" in its warnings, where it said "through Permit2". Words only: the checks, codes and levels are unchanged.
   Address impact: none.
-- 2026-12-15, **Permit2's code hash pinned for both test chains** (branch `chore/permit2-code-hash-pins`, PR pending
-  a second person's re-derivation before merge): `PERMIT2_CODE_HASHES` now has Sepolia
+- 2026-12-15, **Permit2's code hash pinned for both test chains** (branch `chore/permit2-code-hash-pins`, PR 415; re-derived
+  by the Tech Lead the same day on their own machine, operations.md): `PERMIT2_CODE_HASHES` now has Sepolia
   `0x96d9f5c3…c3751` and Base Sepolia `0xdcde6555…b9ebe` (full values in `scripts/lib/evm-preview-probe.ts` and
   operations.md "Permit2 code hash pins"). Each is the keccak-256 of `eth_getCode` at
   `0x000000000022D473030F116dDEE9F6B43aC78BA3` (the address from Uniswap's deployments page and its `permit2` repo),

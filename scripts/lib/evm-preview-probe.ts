@@ -114,7 +114,7 @@ export function describeFeeRun(run: PreviewRun): { ok: boolean; line: string } {
  * Its code differs by chain (its EIP-712 domain is built in: the chain id and the domain separator are two 32-byte
  * immutables, the only bytes that differ), so each chain has its own. Read on 2026-12-15 from three public endpoints
  * per chain (all agreeing) and matched against Blockscout's verified Permit2 on each chain (D976's dated line of that
- * day); a second person re-derives each with docs/operations.md "Permit2 code hash pins" before the pin merges. A new
+ * day); re-derived by the Tech Lead the same day with docs/operations.md "Permit2 code hash pins" (four eyes). A new
  * chain, or Permit2's code changing at its address (it can't: it has no upgrade path), needs the same again.
  */
 export const PERMIT2_CODE_HASHES: Readonly<Record<number, string>> = Object.freeze({

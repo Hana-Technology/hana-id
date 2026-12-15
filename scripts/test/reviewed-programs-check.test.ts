@@ -569,6 +569,7 @@ describe("deploy-check's reviewed-programs group", () => {
     env: {},
     localBuild: () => ({ id: 'aaaaaaaaaaaa', head: 'a'.repeat(40), dirty: false }) as never,
     programRecord: RECORD,
+    now: NOW,
     wrangler: () => {
       throw new Error('no wrangler for a chain read');
     },

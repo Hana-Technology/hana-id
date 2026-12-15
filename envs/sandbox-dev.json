@@ -12,7 +12,7 @@
   },
   "watchdogs": ["hana-id-watchdog-dev1.testnet"],
   "watchdog": {
-    "pinnedExitClients": [["google", "875896396522-n0ekvvusgt889or6gi6og211qvjii0pc.apps.googleusercontent.com"], ["email", "hana-home"]],
+    "pinnedExitClients": [["google", "875896396522-n0ekvvusgt889or6gi6og211qvjii0pc.apps.googleusercontent.com"], ["email", "hana-home"], ["passkey", "hana-home"]],
     "account": "hana-id-watchdog-dev1.testnet",
     "cloudflare": { "accountId": "f0b1e2c42c3e5bd63992958a19d4abca", "sameAccountAsApi": true, "workerName": "hana-id-watchdog-sandbox-dev", "d1Name": "hana-id-watchdog-sandbox-dev" },
     "url": "https://hana-id-watchdog-sandbox-dev.tingtc.workers.dev",
@@ -100,6 +100,7 @@
   },
   "vaultOrigin": "https://hana-id-vault-sandbox-dev.tingtc.workers.dev",
   "authOrigin": "https://hana-id-auth-sandbox-dev.tingtc.workers.dev",
+  "passkey": { "rpId": "hana-id-auth-sandbox-dev.tingtc.workers.dev" },
   "changeDelayMs": 60000,
   "appChangeDelayMs": 60000,
   "issuerKeyDelayMs": 120000,

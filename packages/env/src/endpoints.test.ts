@@ -5,8 +5,9 @@ import { describe, expect, it } from 'vitest';
 import { endpointUrlProblem, LOCALHOST_WILDCARD, MIN_CKD_SOURCES, manifestPath, manifestSchema, partnerOriginProblem } from './index.ts';
 
 // Without identityToken: these tests move apiUrl, and the identity issuer must follow it (tested in identity.test.ts).
+// Without the passkey block: sandbox-dev has one (D1068) and its rules (passkey.test.ts) follow the auth origin.
 const raw = (): Record<string, unknown> => {
-  const { identityToken: _i, ...m } = JSON.parse(readFileSync(manifestPath('sandbox-dev'), 'utf8')) as Record<string, unknown>;
+  const { identityToken: _i, passkey: _p, ...m } = JSON.parse(readFileSync(manifestPath('sandbox-dev'), 'utf8')) as Record<string, unknown>;
   return m;
 };
 const issues = (m: Record<string, unknown>) => manifestSchema.safeParse(m).error?.issues.map((i) => `${i.path.join('.')}: ${i.message}`) ?? [];

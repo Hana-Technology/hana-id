@@ -4,7 +4,7 @@
 // is no request's (the Tech Lead, 2026-12-07, D972).
 //
 // - Only where passkey sign-in is on (`PASSKEYS = "on"`, read from the Worker's bindings at startup): an env with the
-//   switch off, every env today, pays nothing.
+//   switch off (every env but sandbox-dev, whose manifest turns it on, D1068) pays nothing.
 // - It can never take the Worker down: a wrong answer or a throw is noted and logged once, and the tables are then
 //   built by the first real check, as they were before.
 // - Nothing here is secret: the key is a throwaway test key (the secret bytes 01…20, in no wallet), the message a

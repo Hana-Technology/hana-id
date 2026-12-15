@@ -5,9 +5,11 @@ import { DASHBOARD_BLOCKS, envAlertLabel, hanaOriginProblem, isDevEnv, isLocalEn
 // Without identityToken: these tests move apiUrl, and the identity issuer must follow it (tested in identity.test.ts).
 // Without the dashboard blocks: these tests rename the env and move vaultOrigin/authOrigin, and the dashboard's own
 // origin rules (D38 against the vault's site, tested in dashboard.test.ts) would add issues of their own.
+// Without the passkey block: sandbox-dev has one (D1068) and its rules (passkey.test.ts) follow the auth origin.
 const raw = (): Record<string, unknown> => {
   const m = JSON.parse(readFileSync(manifestPath('sandbox-dev'), 'utf8')) as Record<string, unknown>;
   delete m.identityToken;
+  delete m.passkey;
   // A testnet dev env's switches (D1070): refused under the non-dev names these cases use.
   delete m.approvalWindow;
   for (const k of DASHBOARD_BLOCKS) delete m[k];

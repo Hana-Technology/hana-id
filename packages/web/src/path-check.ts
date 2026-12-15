@@ -13,9 +13,15 @@
 //
 // SECURITY: views are public; nothing secret passes here. The answer is a refusal or nothing.
 import { type IdentityRef, type IdentityView, identityKeyHex, parseIdentityView } from '@hana-id/core';
+import { NEAR_RPC_TIMEOUT_MS, NearMalformedAnswer } from './near-call.ts';
+
+/** A view call's own options: `timeoutMs` shortens that one request's time limit (never lengthens it). */
+export interface ViewReadOptions {
+  timeoutMs?: number;
+}
 
 /** One provider's view call: a view of the signer at optimistic finality, as parsed JSON, from that provider only. */
-export type ViewRead = (method: string, args: unknown) => Promise<unknown>;
+export type ViewRead = (method: string, args: unknown, o?: ViewReadOptions) => Promise<unknown>;
 
 /** The two providers a path is confirmed on, each read alone (no fallback from one to the other). */
 export interface IndependentViews {
@@ -99,4 +105,102 @@ export async function confirmPath(i: PathConfirmInput): Promise<void> {
   } else if (i.viaView.status !== 'own') {
     throw new PathCheckError('path_disputed');
   }
+}
+
+/** The least pause before a failed read is made once more (`retryAfterPause`). */
+export const VIEW_RETRY_PAUSE_MS = 300;
+/**
+ * Up to this much more, at random, so reads that failed together (one sign-in's burst) are spread over more than a
+ * second when they are made again, not all inside one rate-limit window. Pause and jitter still leave the retry at
+ * least VIEW_RETRY_MIN_MS of an 8 s read.
+ */
+export const VIEW_RETRY_JITTER_MS = 1_200;
+/** A retry is made only when at least this much of the read's time is left after the pause. */
+export const VIEW_RETRY_MIN_MS = 1_000;
+
+export interface RetryAfterPauseOptions {
+  /** Timers for the pause and the retry's own limit (the vault's, or a test's). Default the global ones. */
+  timers?: { setTimeout(fn: () => void, ms: number): unknown; clearTimeout(handle: unknown): void };
+  /** A monotonic clock (ms). Default performance.now. */
+  now?: () => number;
+  /**
+   * A read's whole time, first try, pause and retry together: the reader's own per-request limit (the vault passes
+   * its NearView's `viewTimeoutMs`, which may be shorter). Default NEAR_RPC_TIMEOUT_MS.
+   */
+  boundMs?: number;
+  /** [0, 1): the jitter. Default Math.random. */
+  random?: () => number;
+  /** The caller's (a sign-in's): once aborted, nothing is made again. */
+  signal?: AbortSignal;
+}
+
+/**
+ * Each provider's read made once more, after a short pause with jitter, when it FAILED (the passkey check's reads,
+ * 2026-12-15: one provider's per-IP limit, HTTP 429, answered a burst of reads with failures and the check said
+ * `chain_unreadable`). A failure is a read that gave no answer: a network error, an HTTP error (429, 5xx), an error
+ * answer, the request's own time limit. Never made again: an answer (whatever its content: a disagreement is judged
+ * by the caller, after both answers are in), a malformed answer (`NearMalformedAnswer`, or a shape the caller's parser
+ * refuses: parsing happens after this), an aborted sign-in. The second try goes to the SAME provider (each is still
+ * read alone, never one through the other), so the two-provider rule is exactly as strong: both providers' answers,
+ * agreeing, or nothing.
+ *
+ * All within one read's existing time bound (`boundMs`: the reader's own per-request limit): the retry is made only
+ * when the pause and VIEW_RETRY_MIN_MS still fit, and the time left is measured again AFTER the pause (a hidden tab's
+ * throttled timer can stretch it), so the retry gets only what is really left (passed as its own limit, and enforced
+ * here too) or is not made. A read that used its whole time (a timeout) is therefore not made again: the sign-in
+ * never waits longer than before.
+ */
+export function retryAfterPause(views: IndependentViews, o?: RetryAfterPauseOptions): IndependentViews;
+export function retryAfterPause(views: IndependentViews | null, o?: RetryAfterPauseOptions): IndependentViews | null;
+export function retryAfterPause(views: IndependentViews | null, o: RetryAfterPauseOptions = {}): IndependentViews | null {
+  if (!views) return null;
+  const bound = o.boundMs ?? NEAR_RPC_TIMEOUT_MS;
+  const random = o.random ?? Math.random;
+  const timers = o.timers ?? { setTimeout: (fn: () => void, ms: number): unknown => globalThis.setTimeout(fn, ms), clearTimeout: (h: unknown) => globalThis.clearTimeout(h as ReturnType<typeof globalThis.setTimeout>) };
+  const now = o.now ?? (() => performance.now());
+  const pause = (ms: number): Promise<void> =>
+    new Promise((resolve) => {
+      const handle = timers.setTimeout(() => {
+        o.signal?.removeEventListener('abort', onAbort);
+        resolve();
+      }, ms);
+      const onAbort = () => {
+        timers.clearTimeout(handle);
+        resolve();
+      };
+      o.signal?.addEventListener('abort', onAbort, { once: true });
+    });
+  const limited = <T>(p: Promise<T>, ms: number): Promise<T> =>
+    new Promise<T>((resolve, reject) => {
+      const handle = timers.setTimeout(() => reject(new Error('NEAR RPC: no answer in time')), ms);
+      p.then(
+        (v) => {
+          timers.clearTimeout(handle);
+          resolve(v);
+        },
+        (e: unknown) => {
+          timers.clearTimeout(handle);
+          reject(e);
+        },
+      );
+    });
+  const again =
+    (read: ViewRead): ViewRead =>
+    async (method, args) => {
+      const began = now();
+      try {
+        return await read(method, args);
+      } catch (e) {
+        if (e instanceof NearMalformedAnswer || o.signal?.aborted) throw e;
+        const wait = VIEW_RETRY_PAUSE_MS + Math.floor(Math.min(Math.max(random(), 0), 0.999) * VIEW_RETRY_JITTER_MS);
+        if (bound - (now() - began) - wait < VIEW_RETRY_MIN_MS) throw e;
+        await pause(wait);
+        if (o.signal?.aborted) throw e;
+        // Measured again: the pause may have lasted longer than asked (a throttled timer in a hidden tab).
+        const left = bound - (now() - began);
+        if (left < VIEW_RETRY_MIN_MS) throw e;
+        return limited(read(method, args, { timeoutMs: left }), left);
+      }
+    };
+  return { primary: again(views.primary), second: again(views.second) };
 }

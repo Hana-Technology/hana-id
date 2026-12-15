@@ -625,9 +625,9 @@ describe('usage capture and Hana’s own org (Hana Home’s billing, D596, D597)
   const production = { ...full, network: 'mainnet' } as unknown as Manifest;
   /** D903: who runs each NEAR provider, as a production manifest must say; D904: and each host the CKD key was read from (synthetic names). */
   const CKD_OPERATORS = { 'test.rpc.fastnear.com': 'FastNear', 'rpc.testnet.near.org': 'Lava', 'near-testnet.drpc.org': 'dRPC' };
-  // apiRpcFallbacks[0] is rpcFallback's host (near-testnet.drpc.org since D977), [1] rpc.testnet.near.org: one host, one
-  // operator (D904 after PR 133's review).
-  const OPERATORS = { rpcOperator: 'FastNear', rpcFallbackOperator: 'dRPC', apiRpcFallbackOperators: ['dRPC', 'Lava'], ckdSourceOperators: CKD_OPERATORS };
+  // apiRpcFallbacks[0] is rpcFallback's host (near-testnet.drpc.org since D977): one host, one operator (D904 after PR
+  // 133's review); then ZAN and Intear (D1082).
+  const OPERATORS = { rpcOperator: 'FastNear', rpcFallbackOperator: 'dRPC', apiRpcFallbackOperators: ['dRPC', 'ZAN', 'Intear'], ckdSourceOperators: CKD_OPERATORS };
   const api = (usageCapture?: boolean) => fullServer(ID).fetchFn && ((async (input: string | URL | Request, init?: RequestInit) => (String(input) === URLS.api ? Response.json({ ok: true, build: ID, ...(usageCapture === undefined ? {} : { usageCapture }) }) : fullServer(ID).fetchFn(input, init))) as typeof fetch);
 
   it('reads usageCapture from the API’s health answer; anything else is "doesn’t say"', async () => {
@@ -687,7 +687,7 @@ describe('usage capture and Hana’s own org (Hana Home’s billing, D596, D597)
     expect(none.code).toBe(1);
     expect(none.out).toMatch(/FAIL: manifest: ckdSourceOperators: ckdSourceOperators must name who runs every ckdNetworkKeySource host on a production network \(mainnet\); none for test\.rpc\.fastnear\.com, rpc\.testnet\.near\.org, near-testnet\.drpc\.org/u);
     // sandbox-dev's real operators: FastNear runs two of its three hosts (test.rpc.fastnear.com, rpc.testnet.near.org).
-    const two = await runFull(['prod'], api(true), { loadManifest: () => prod({ apiRpcFallbackOperators: ['dRPC', 'FastNear'], ckdSourceOperators: { ...CKD_OPERATORS, 'rpc.testnet.near.org': 'Fast Near' } }) });
+    const two = await runFull(['prod'], api(true), { loadManifest: () => prod({ ckdSourceOperators: { ...CKD_OPERATORS, 'rpc.testnet.near.org': 'Fast Near' } }) });
     expect(two.code).toBe(1);
     expect(two.out).toMatch(/FAIL: manifest: ckdSourceOperators: the pinned CKD key's sources must be run by at least 3 different operators on a production network \(mainnet\), got 2 \(FastNear, dRPC\)/u);
     expect(two.out).not.toMatch(/one host has one operator/u);
@@ -695,11 +695,11 @@ describe('usage capture and Hana’s own org (Hana Home’s billing, D596, D597)
     const onlyApi = await runFull(['prod', '--only', 'api'], api(true), { loadManifest: () => prod({ ckdSourceOperators: { ...CKD_OPERATORS, 'rpc.testnet.near.org': 'dRPC' } }) });
     expect(onlyApi.out).toMatch(/at least 3 different operators/u);
     // One host, one operator, on every network (D904 after PR 133's review): the review's case.
-    const conflict = await runFull(['prod'], api(true), { loadManifest: () => prod({ apiRpcFallbackOperators: ['FastNear', 'Lava'], ckdSourceOperators: { ...CKD_OPERATORS, 'near-testnet.drpc.org': 'Pagoda' } }) });
+    const conflict = await runFull(['prod'], api(true), { loadManifest: () => prod({ apiRpcFallbackOperators: ['FastNear', 'ZAN', 'Intear'], ckdSourceOperators: { ...CKD_OPERATORS, 'near-testnet.drpc.org': 'Pagoda' } }) });
     expect(conflict.code).toBe(1);
     expect(conflict.out).toMatch(/FAIL: manifest: apiRpcFallbackOperators\.0: near-testnet\.drpc\.org is run by dRPC in rpcFallbackOperator but by FastNear in apiRpcFallbackOperators\.0/u);
     expect(conflict.out).toMatch(/FAIL: manifest: ckdSourceOperators\.near-testnet\.drpc\.org: near-testnet\.drpc\.org is run by dRPC in rpcFallbackOperator but by Pagoda/u);
-    const testnetConflict = await runFull(['sandbox-dev'], api(true), { loadManifest: () => ({ ...full, rpcFallbackOperator: 'Lava', apiRpcFallbackOperators: ['FastNear', 'dRPC'] }) as Manifest });
+    const testnetConflict = await runFull(['sandbox-dev'], api(true), { loadManifest: () => ({ ...full, rpcFallbackOperator: 'Lava', apiRpcFallbackOperators: ['FastNear', 'ZAN', 'Intear'] }) as Manifest });
     expect(testnetConflict.code).toBe(1);
     expect(testnetConflict.out).toMatch(/one host has one operator/u);
     // A pinned key with no recorded source.

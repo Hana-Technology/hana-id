@@ -367,6 +367,87 @@ describe('RS256: the list under a credential id', () => {
   });
 });
 
+describe('a provider’s failed read is made once more, after a pause (2026-12-15: a 429 said chain_unreadable)', () => {
+  /** The passkey check's own views (the settings, the record, the passkey's identity). */
+  const checkView = (body: { params: Record<string, unknown> }): string | null => {
+    const m = body.params.method_name as string | undefined;
+    if (m === 'get_passkey_config' || m === 'scope_for_client' || m === 'get_passkey') return m;
+    if (m === 'get_identity' && (JSON.parse(Buffer.from(String(body.params.args_base64), 'base64').toString()) as { provider: string }).provider === 'passkey') return m;
+    return null;
+  };
+  const argsOf = (c: { params: Record<string, unknown> }) => String(c.params.args_base64);
+  /** Per view and arguments, how many requests `endpoint` got. */
+  const asked = (b: Browser, endpoint: string): number[] => {
+    const n = new Map<string, number>();
+    for (const c of b.backend.rpcCalls) if (c.endpoint === endpoint && checkView(c)) n.set(`${String(c.params.method_name)}|${argsOf(c)}`, (n.get(`${String(c.params.method_name)}|${argsOf(c)}`) ?? 0) + 1);
+    return [...n.values()];
+  };
+
+  it('a 429 (or a 503) on each view’s first request: the sign-in opens the wallet, each failed read asked once more on the same provider', async () => {
+    for (const [endpoint, status] of [[ENV.rpc, 429], [RPC_FALLBACK, 503]] as const) {
+      const b = passkeyBrowser();
+      const d = esDevice();
+      record(b, d);
+      const seen = new Set<string>();
+      b.backend.rpcStatus = (body, at) => {
+        const m = checkView(body);
+        if (at !== endpoint || !m) return undefined;
+        const key = `${m}|${argsOf(body)}`;
+        if (seen.has(key)) return undefined;
+        seen.add(key);
+        return status;
+      };
+      const t = await tab(b);
+      const { reply: r } = await passkeyLogin(t, d);
+      expect(r.error).toBeUndefined();
+      expect(sessionPaths(b)).toEqual([pathOf(d)]);
+      expect(b.backend.rpcCalls.filter((c) => c.status === status).length).toBeGreaterThanOrEqual(4);
+      // Every view of the check: twice on the provider that failed, once on the other (never asked in its place).
+      expect(asked(b, endpoint).every((n) => n === 2)).toBe(true);
+      expect(asked(b, endpoint === ENV.rpc ? RPC_FALLBACK : ENV.rpc).every((n) => n === 1)).toBe(true);
+    }
+  });
+
+  it('a 429 twice is still chain_unreadable, and nothing is sent', async () => {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    record(b, d);
+    b.backend.rpcStatus = (body, at) => (at === ENV.rpc && body.params.method_name === 'get_passkey' ? 429 : undefined);
+    const t = await tab(b);
+    const { run, pending } = await start(t);
+    await relay(t, run, await answer(d, run));
+    expect(await notice(t, run, 2)).toEqual({ t: 'passkey_check', result: 'unchecked', code: 'chain_unreadable' });
+    await reply(t, run, 2, { error: 'passkey_cancelled' });
+    expect((await pending).error?.code).toBe('login_cancelled');
+    expect(b.backend.passkeyLogins).toEqual([]);
+    expect(b.backend.sessions.size).toBe(0);
+    // Each record asked exactly twice on the failing provider: one retry, never a third request.
+    const onPrimary = viewCalls(b, 'get_passkey').filter((c) => c.endpoint === ENV.rpc);
+    expect(onPrimary.length).toBeGreaterThan(0);
+    expect(new Set(onPrimary.map(argsOf)).size * 2).toBe(onPrimary.length);
+  });
+
+  it('a disagreement is never asked again into a pass (with or without a failed read beside it)', async () => {
+    for (const failToo of [false, true]) {
+      const b = passkeyBrowser();
+      const d = esDevice();
+      record(b, d);
+      b.backend.viewLies.set(RPC_FALLBACK, (method) => (method === 'get_passkey' ? null : undefined));
+      if (failToo) b.backend.rpcStatus = (body, at) => (at === ENV.rpc && body.params.method_name === 'get_passkey' && !b.backend.rpcCalls.some((c) => c.status === 429 && argsOf(c) === argsOf(body)) ? 429 : undefined);
+      const t = await tab(b);
+      const { run, pending } = await start(t);
+      await relay(t, run, await answer(d, run));
+      expect(await notice(t, run, 2)).toEqual({ t: 'passkey_check', result: 'unchecked', code: 'providers_disagree' });
+      await reply(t, run, 2, { error: 'passkey_cancelled' });
+      await pending;
+      expect(b.backend.passkeyLogins).toEqual([]);
+      // The lying provider's answers were judged as they came: each asked once.
+      const lied = viewCalls(b, 'get_passkey').filter((c) => c.endpoint === RPC_FALLBACK);
+      expect(new Set(lied.map(argsOf)).size).toBe(lied.length);
+    }
+  });
+});
+
 describe('every doubt is a refusal before anything is sent', () => {
   async function refused(b: Browser, d: Device, o: AnswerOptions = {}, env: HanaEnv = PK_ENV): Promise<FollowNotice> {
     const t = await tab(b, { env });

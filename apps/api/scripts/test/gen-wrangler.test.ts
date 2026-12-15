@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { KeyPair } from '@near-js/crypto';
 import { loadEnv, manifestSchema, parseRemovalAlarm, REMOVAL_ALARM_TESTNET, repoRoot } from '@hana-id/env';
+import { PERMIT2_CODE_HASHES } from '@hana-id/core/evm-preview/permit2-pins';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { nearRelayVar, parseNearRelayConfig } from '../../src/near/relay-config.ts';
 import { parseRelayerKeys } from '../../src/relayer-config.ts';
@@ -73,7 +74,9 @@ const updaterKey = KeyPair.fromRandom('ed25519').toString();
 // Without its passkey block too (sandbox-dev's since D1068), which needs the emailIssuer block dropped here; the
 // passkey cases add their own and read sandbox-dev's own.
 // And without its longSessions switch (on in sandbox-dev since D1074): the exact-vars tests are for an env without it.
-const { identityToken: _identity, emailIssuer: _emailIssuer, console: _console, files: _files, admin: _admin, usage: _usage, email: _email, ownerGrantDelayMs: _ownerGrant, passkey: _passkey, longSessions: _longSessions, ...manifest } =
+// And without its EVM preview (on in sandbox-dev since D1076): its page configs need the Permit2 pins, which the CLI
+// passes (`cli`); the cases that run `main` on the real manifest pass them too.
+const { identityToken: _identity, emailIssuer: _emailIssuer, console: _console, files: _files, admin: _admin, usage: _usage, email: _email, ownerGrantDelayMs: _ownerGrant, passkey: _passkey, longSessions: _longSessions, evm: _evm, ...manifest } =
   loadEnv('sandbox-dev');
 
 /** `main`'s manifest for the cases that aren't about the usage ledger: sandbox-dev without its `usage` block (gen refuses to drop a ledger silently, D924). */
@@ -380,8 +383,8 @@ describe('wrangler.jsonc', () => {
     expect(vars({ ...neither, apiRpcFallbacks: ['https://rpc.two.example', 'https://rpc.one.example'] }).NEAR_RPC_FALLBACKS).toBe(JSON.stringify(['https://rpc.two.example', 'https://rpc.one.example']));
     expect(vars({ ...neither, rpcFallback: 'https://rpc.fallback.example' }).NEAR_RPC_FALLBACKS).toBe(JSON.stringify(['https://rpc.fallback.example']));
     expect(vars(neither)).not.toHaveProperty('NEAR_RPC_FALLBACKS');
-    // sandbox-dev's own: its rpcFallback (dRPC, D977) first, then NEAR's public endpoint last; all testnet.
-    expect(JSON.parse(vars(manifest).NEAR_RPC_FALLBACKS!)).toEqual(['https://near-testnet.drpc.org', 'https://rpc.testnet.near.org']);
+    // sandbox-dev's own: its rpcFallback (dRPC, D977) first, then ZAN and Intear (D1082); all testnet.
+    expect(JSON.parse(vars(manifest).NEAR_RPC_FALLBACKS!)).toEqual(['https://near-testnet.drpc.org', 'https://api.zan.top/near-testnet', 'https://testnet-rpc.intea.rs']);
     expect(vars(manifest).NEAR_RPC_FALLBACK).toBe('https://near-testnet.drpc.org');
   });
 
@@ -504,10 +507,10 @@ describe('wrangler.jsonc', () => {
     const { passkey: _block, ...offRaw } = on;
     const sandbox = manifestSchema.parse(offRaw);
     const read = () => JSON.parse(readFileSync(join(dir, 'wrangler.jsonc'), 'utf8').replace(/^\/\/.*\n/u, '')) as { services?: unknown };
-    main([sandbox.name, '--usage-hyperdrive-id', 'off'], { dir, loadManifest: () => sandbox });
+    main([sandbox.name, '--usage-hyperdrive-id', 'off'], { dir, loadManifest: () => sandbox, permit2Pins: PERMIT2_CODE_HASHES });
     expect(read()).not.toHaveProperty('services');
     expect(logs.join('\n')).not.toMatch(/email issuer binding/u);
-    main([sandbox.name, '--usage-hyperdrive-id', 'off'], { dir, loadManifest: () => on });
+    main([sandbox.name, '--usage-hyperdrive-id', 'off'], { dir, loadManifest: () => on, permit2Pins: PERMIT2_CODE_HASHES });
     expect(read().services).toEqual([{ binding: 'EMAIL_ISSUER', service: sandbox.emailIssuer!.cloudflare.workerName }]);
     expect(logs.join('\n')).toContain(`email issuer binding: EMAIL_ISSUER → ${sandbox.emailIssuer!.cloudflare.workerName} (passkey removal notices; from the manifest's passkey block)`);
     // The line never reads as one deploy:env stops on (": off", "placeholder").
@@ -553,7 +556,7 @@ describe('wrangler.jsonc', () => {
     const scratchId = '22222222-2222-4222-8222-222222222222';
     const hd = 'abcdef0123456789abcdef0123456789';
     const read = () => JSON.parse(readFileSync(join(dir, 'wrangler.jsonc'), 'utf8').replace(/^\/\/.*\n/u, '')) as { hyperdrive?: { id: string }[]; d1_databases: { database_name: string; database_id: string }[] };
-    const opts = { dir, loadManifest: () => real };
+    const opts = { dir, loadManifest: () => real, permit2Pins: PERMIT2_CODE_HASHES };
     // A fresh folder: no id known, so gen refuses (nothing written) unless given the id or `off`.
     expect(() => main(['sandbox-dev', '--d1-id', envId], opts)).toThrow(/has a usage ledger .*pass --usage-hyperdrive-id <writer id>: the id of the config named hana-id-usage-writer-sandbox-dev \(never hana-id-usage-admin-sandbox-dev\) in `corepack pnpm --dir apps\/api exec wrangler hyperdrive list` \(read-only\), or --usage-hyperdrive-id off.*Nothing written/u);
     for (const f of ['wrangler.jsonc', 'wrangler.vault.jsonc', 'wrangler.auth.jsonc']) expect(existsSync(join(dir, f)), f).toBe(false);

@@ -51,7 +51,7 @@ directory, D269; dev-env limits, D340), the demo with email login and linking, a
 | Page Workers serving `vaultOrigin`/`authOrigin` (`apps/api/src/pages/`, `scripts/pages-wrangler.ts`) | `develop` | Deployed on sandbox-dev 2026-10-29 (both origins in `envs/sandbox-dev.json`) |
 | `@hana-id/core` (layouts, CKD, derivation v1, signers, decoders, policies, verified contracts) | `develop` | In the deployed API and page Workers |
 | `packages/env` `vaultOrigin`/`authOrigin`, `rpcFallback` | `develop` | In use (sandbox-dev's manifest sets all three; its `rpcFallback` is dRPC's `near-testnet.drpc.org` since D977, live since 2026-12-08) |
-| `packages/env` `apiRpcFallbacks`, the API's RPC failover (`apps/api/src/near/rpc.ts`, D435) | `develop` (from `feat/api-near-rpc-fallback`) | Live on sandbox-dev (since D977, live since 2026-12-08: `near-testnet.drpc.org`, then `rpc.testnet.near.org`) |
+| `packages/env` `apiRpcFallbacks`, the API's RPC failover (`apps/api/src/near/rpc.ts`, D435) | `develop` (from `feat/api-near-rpc-fallback`) | Live on sandbox-dev (since D977, live since 2026-12-08: `near-testnet.drpc.org`, then `rpc.testnet.near.org`; D1082 replaces the latter with `api.zan.top/near-testnet` and `testnet-rpc.intea.rs`, not deployed yet) |
 | `@hana-id/web`: vault, auth pages `/login`, `/login/callback`, `/approve`, `/export`, partner client `createHana` (EIP-1193, Stellar, SWK module) | `develop` (packaging from `feat/sdk-packaging`) | Deployed in sandbox-dev's page Workers; built as installable tarballs (`pnpm run pack:check`, D71), not published (registry and licence open, D72) |
 | `@hana-id/react` (`HanaProvider`, `useHana`, `useWallet`), `@hana-id/sodax` (Stellar and EVM wallet-provider adapters) | `develop` (packaging from `feat/sdk-packaging`) | Code done; tarballs as `@hana-id/web`, not published |
 | `admin app:settings` | `develop` | Code done |
@@ -568,7 +568,9 @@ message.
    on both, and the root `own` on both; else `api_unavailable` with `path_unconfirmed` or `path_disputed`, never the
    own path instead (D263). The two providers are read side by side (`confirmPath`, `packages/web/src/path-check.ts`:
    the view and the root on both at once, the verdict after every answer), in the vault and in the export window, so a
-   slow second provider costs one round, not one per read; still, that round is as slow as the slower provider
+   slow second provider costs one round, not one per read; a read of that round that fails (a 429, a 5xx, a network
+   error; never an answer) is asked once more on the same provider after a pause, within its 8 s (`retryAfterPause`,
+   the vault's `retriedViews`; see the passkey sign-in's "A failed read is made once more"); still, that round is as slow as the slower provider
    (`rpc.testnet.near.org`, sandbox-dev's until D977: about 3.3 s on every member's sign-in; dRPC since, about
    0.25 s). These reads are inside the vault's `chain` timing stage, before `POST /v1/login`. D980: for a Google
    sign-in where google-match runs, they start beside it, right after the ID token's check, in one round:
@@ -2820,6 +2822,25 @@ the next section (piece 6-2). The vault never calls WebAuthn.
   if that read failed): `get_passkey_config`'s pairs, plus each waiting addition 60 s after its time (the API's
   margin), and `scope_for_client("passkey", "passkey:<scope_id>")` naming this scope. Both providers must answer and
   agree; an env with one provider refuses every passkey.
+- **A failed read is made once more** (`retryAfterPause`, `path-check.ts`; 2026-12-15, after a sandbox-dev sign-in
+  said "Journear couldn't check your passkey" when one provider's per-IP limit answered a burst of reads with HTTP
+  429): every view of the check (the settings, each record, the identity, the RSA list, and the account reads of a
+  waiting removal's offer) that FAILS (a network error, an HTTP error such as 429 or 5xx, an error answer) is asked
+  again on the same provider, never the other, after 300 ms plus up to 1.2 s at random (so one burst's retries are
+  spread over more than a second). All inside the read's own limit (the NearView's `viewTimeoutMs`, 8 s,
+  `NEAR_RPC_TIMEOUT_MS`, or the reader's shorter one): the retry is made only when the pause and 1 s still fit, and
+  the time left is measured again after the pause (a hidden tab's throttled timer can stretch it), so the retry gets
+  only what is really left, or is not made. A read that timed out is not made again and the check never waits longer
+  than before. An answer is never asked again, whatever it says (a disagreement is still `providers_disagree`), nor a
+  malformed one (`NearMalformedAnswer`: a body that isn't JSON or an object, a result that isn't JSON; or a shape the
+  parser refuses). The same reads (the vault's `retriedViews`) serve the passkey's other checks: a backup's
+  `link_account` proof (`passkeyLinkStep`), a banner's Cancel or Remove (`Afterword.passkeyChange`), Passport Home's
+  passkey sign-in (`homePasskeyProof`) and the export window's passkey step; and the other reads that stop a sign-in
+  when they fail: D263's `confirmPath` of a member's path (the vault's `confirmed`, the export window's `exportPath`)
+  and a passkey wallet's account at the link gate (`hana.linkAccount()`). Where views are shared (`sharedViews`) the
+  retry goes beneath, never above. Home's lists and `hana.account()` are not retried. Each sign-in's check reads each
+  view once per provider (no view is read twice in one check; a try again reads afresh, since a record may have
+  landed meanwhile).
 - **Finding the key** (passkey-spec.md "How the contract gets the public key"): ES256, the two (rarely four) keys the
   signature verifies under, and for each its record (`get_passkey`) and identity (`get_identity`) read side by side
   on both providers; RS256, `get_rsa_passkeys(cred, 0, 20)` (`RSA_PASSKEYS_READ_MAX`) and each listed record, one at
@@ -3269,12 +3290,14 @@ window / vault page ── POST /v1/link/retire {jwt, epoch, salt} ──▶ API
 The EVM transaction preview: when the approval window can't say exactly what an EVM transaction does, it tries the
 transaction out on a copy of the network first and shows what that run moved, as an estimate beside the exact card.
 Phase 1 is the engine (this section), phase 3 its permissions (read from the contracts' own state, shown as "You
-allow"), phase 4 its collectibles (each item read from its collection's own state, D1076); phase 2 is the window's part, behind a manifest switch that is **off in every
-env** ("EVM transaction preview: the approval window" below). The engine is `@hana-id/core/evm-preview` inside the
+allow"), phase 4 its collectibles (each item read from its collection's own state, D1076); phase 2 is the window's part, behind a manifest switch that is **on in sandbox-dev's manifest only**
+(D1076, from its next page deploy; off in every other env: "EVM transaction preview: the approval window" below). The engine is `@hana-id/core/evm-preview` inside the
 repository (`packages/core/src/evm-preview/`, pure, `fetch` injected), not in the root entry and left out of the
 published build (`tsconfig.build.json` excludes it, as `src/passkey`); a test checks that only its tests, the probe
 script, the approval window's preview code (`packages/web/src/auth/preview/`, `approve-page.ts`), the build's env
-check (`gen-envs.ts`) and their tests import it.
+check (`gen-envs.ts`) and their tests import it; the auth Worker's config generator (`apps/api/scripts/gen-wrangler.ts`)
+and deploy:env's pre-flight (`scripts/lib/deploy-env.ts`) take its pinned Permit2 table (`PERMIT2_CODE_HASHES`,
+`permit2-pins.ts`) and nothing else.
 
 | File | What |
 |---|---|
@@ -3313,16 +3336,22 @@ Set-up transactions wait for their receipt (`lane.test.ts`).
 `packages/core/test/evm-preview/collectibles.test.ts`. Not built: phases 5 and 6 (a cross-check of every card, more
 chains), and the move to the server before mainnet (D976).
 
-### EVM transaction preview: the approval window (D976 phases 2 to 4; built, switched off in every env)
+### EVM transaction preview: the approval window (D976 phases 2 to 4; built; on in sandbox-dev's manifest since D1076, off in every other env)
 
 **The switch** is the manifest's `evm.preview` block (`envs/README.md`; `packages/env/src/evm-preview.ts`): per chain
 (Sepolia 11155111 and Base Sepolia 84532 only, the engine's `PREVIEW_CHAINS`), the two public providers' endpoints
 `rpc` and `rpcFallback` (https, no path, query or credentials; different origins, and outside `local*` envs different
-registrable domains: two companies); testnet only. No manifest has it, so the preview is off everywhere. When a
-manifest has it:
+registrable domains: two companies); testnet only, and there only in a `local*`/`sandbox*` env (D1076: the schema,
+both generators below and deploy:env's pre-flight refuse it elsewhere, `evmPreviewDevEnvProblem`). Only sandbox-dev's
+manifest has it (D1076, decision D3 of 2026-12-15: both chains, the design's providers), live from sandbox-dev's next
+page deploy after the steps in `operations.md` "EVM transaction preview"; every other env is off. When a manifest has
+it:
 
 - `gen-envs` writes it into the pages' env as `evmPreview` (`HanaEnv`, chain id → `{ rpc, rpcFallback }`), after
-  checking each chain and URL against the engine itself (`isPreviewChain`, `isEndpointUrl`).
+  checking each chain and URL against the engine itself (`isPreviewChain`, `isEndpointUrl`), and that each chain it
+  names has its Permit2 code hash pinned in core's `PERMIT2_CODE_HASHES` (`evmPreviewPinProblems`); `gen api`
+  (`pages-wrangler.ts`, given the table by gen-wrangler's CLI) and deploy:env's pre-flight refuse the same, so a chain
+  whose Permit2 code no person has checked never builds or deploys.
 - The auth pages' CSP: `/approve`'s `connect-src` gains exactly the providers' origins, sorted, after the mainnet
   demo's balance origins (`pages.ts` `previewOrigins`, the build's meta policy), and the auth Worker's header policy
   the same from its `EVM_PREVIEW_ORIGINS` var (`scripts/pages-wrangler.ts` writes it; `apps/api/src/pages/host.ts`
@@ -3612,9 +3641,9 @@ entry without its two-person review counts as absent.
   "Journear can't check who gets paid." when the payout goes to a chain the table doesn't list; W8 "This pays someone
   else, not you." when the hub wallet, intent creator or source isn't the signer's own (from the bytes alone). A
   receiver that isn't the user's would be W8 too, but only with `ownAddresses`, which the vault never sends for one,
-  so in practice that request shows today's red. Anything else (a partner fee, a second operation, a fee-bump,
-  another network, no `ownAddresses`) is today's window. `nowMs` is the device's clock; the deadline check that counts
-  is the vault's, made before it sends `ownAddresses`.
+  so in practice that request shows today's red (kept so by the Tech Lead, D1081). Anything else (a partner fee, a
+  second operation, a fee-bump, another network, no `ownAddresses`) is today's window. `nowMs` is the device's clock;
+  the deadline check that counts is the vault's, made before it sends `ownAddresses`.
 - **In the summary** (`summarizeApproval` with `ctx.reviewedPrograms` and `nowMs`; `reviewedSummary`): a card replaces the
   generic warning with the entry's title and two movements: what leaves to the program by its verified name, and what
   arrives (`at least` for a swap) with `network` and the user's account there; `reviewedCall` carries the hub wallet,

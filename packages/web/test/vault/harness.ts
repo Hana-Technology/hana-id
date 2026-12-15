@@ -302,12 +302,17 @@ export class FakeBackend {
   jwksStatus = 200;
   jwksHold: Promise<void> | null = null;
   readonly jwksFetches: number[] = [];
-  readonly rpcCalls: { method: string; params: Record<string, unknown>; endpoint: string }[] = [];
+  readonly rpcCalls: { method: string; params: Record<string, unknown>; endpoint: string; status?: number }[] = [];
   /**
    * Called for every RPC call before it is answered: a promise returned holds the answer (a rejection fails it).
    * `endpoint`: the origin asked (ENV.rpc or RPC_FALLBACK), for a test that holds one provider's read.
    */
   rpcGate: ((body: { method: string; params: Record<string, unknown> }, endpoint: string) => Promise<unknown> | undefined) | null = null;
+  /**
+   * Called for every RPC call before it is answered: an HTTP status to answer with instead (a provider's 429 or 503),
+   * or undefined to answer normally. Such a call is recorded in `rpcCalls` with its `status`.
+   */
+  rpcStatus: ((body: { method: string; params: Record<string, unknown> }, endpoint: string) => number | undefined) | null = null;
   readonly overrides = new Map<string, Handler>();
   /**
    * The fake relay's long-poll: a GET on an empty slot waits up to two rounds of this many ms (real time) before its 204,
@@ -777,6 +782,11 @@ export class FakeBackend {
       // A test's hold or failure of one view call (the answer waits for the returned promise; a rejection is a network failure).
       const gate = this.rpcGate?.(body as { method: string; params: Record<string, unknown> }, url.origin);
       if (gate) await gate;
+      const status = this.rpcStatus?.(body as { method: string; params: Record<string, unknown> }, url.origin);
+      if (status !== undefined) {
+        this.rpcCalls.push({ ...(body as { method: string; params: Record<string, unknown> }), endpoint: url.origin, status });
+        return json(status, { error: 'rate limited' });
+      }
       if (this.rpcHang.has(url.origin)) {
         const signal = init?.signal;
         return new Promise<Response>((_, reject) => signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))));

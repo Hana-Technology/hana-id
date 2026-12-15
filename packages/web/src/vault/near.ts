@@ -29,7 +29,7 @@ import {
   parseSelfIssuedView,
   utf8,
 } from '@hana-id/core';
-import { type NearEndpoints, independentEndpoints, isPendingTxError, nearCall, nearCallAt } from '../near-call.ts';
+import { NEAR_RPC_TIMEOUT_MS, type NearEndpoints, independentEndpoints, independentViewValue, isPendingTxError, nearCall, nearCallAt } from '../near-call.ts';
 import type { IndependentViews, ViewRead } from '../path-check.ts';
 
 type Fetch = typeof fetch;
@@ -75,6 +75,11 @@ export class NearView {
     return { request_type: 'call_function', finality: 'optimistic', account_id: this.signer, method_name: methodName, args_base64: base64Encode(utf8(JSON.stringify(args))) };
   }
 
+  /** One view request's time limit: the one this reader was built with, else NEAR_RPC_TIMEOUT_MS. */
+  get viewTimeoutMs(): number {
+    return this.timeoutMs || NEAR_RPC_TIMEOUT_MS;
+  }
+
   /** A view of the pinned signer contract at optimistic finality, as parsed JSON. Throws when no endpoint answers. */
   async view(methodName: string, args: unknown): Promise<unknown> {
     const body = await this.call('query', this.viewParams(methodName, args), viewAnswered);
@@ -91,9 +96,10 @@ export class NearView {
     if (!ends) return null;
     const at =
       (url: string): ViewRead =>
-      async (method, args) => {
-        const body = await nearCallAt(url, this.fetchFn, 'query', this.viewParams(method, args), { id: 'hana-vault', usable: viewAnswered, ...(this.timeoutMs ? { timeoutMs: this.timeoutMs } : {}), ...(signal ? { signal } : {}) });
-        return JSON.parse(fromUtf8(Uint8Array.from((body.result as { result: number[] }).result))) as unknown;
+      async (method, args, o) => {
+        const limit = Math.min(this.viewTimeoutMs, o?.timeoutMs ?? Number.POSITIVE_INFINITY);
+        const body = await nearCallAt(url, this.fetchFn, 'query', this.viewParams(method, args), { id: 'hana-vault', timeoutMs: limit, ...(signal ? { signal } : {}) });
+        return independentViewValue(body, method);
       };
     return { primary: at(ends[0]), second: at(ends[1]) };
   }

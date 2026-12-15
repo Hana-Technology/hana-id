@@ -16,10 +16,27 @@ export class RpcError extends Error {
     message: string,
     readonly rpc: RpcErrorBody | null,
     readonly httpStatus?: number,
+    /**
+     * Why the endpoint gave no answer (the same reason `call` fails over for), or undefined for an answer the node gave
+     * (a JSON-RPC error). Read by the sessions floor's per-provider log (vault/floor.ts); never a URL.
+     */
+    readonly failover?: FailoverReason,
   ) {
     super(message);
     this.name = 'RpcError';
   }
+
+  /** A 429's `Retry-After`, in ms from when it was read (seconds or an HTTP date), when it had a usable one (D1082). */
+  retryAfterMs?: number;
+}
+
+/** A `Retry-After` value (delay seconds or an HTTP date) as ms from `now`, or undefined when absent or unreadable. */
+export function retryAfterMs(value: string | null, now: number = Date.now()): number | undefined {
+  if (value === null) return undefined;
+  const v = value.trim();
+  if (/^\d{1,6}$/u.test(v)) return Number(v) * 1000;
+  const at = Date.parse(v);
+  return Number.isNaN(at) || !/[a-z]/iu.test(v) ? undefined : Math.max(0, at - now);
 }
 
 export function rpcErrorText(e: RpcErrorBody): string {
@@ -389,24 +406,37 @@ async function callOne<T>(url: string, body: string, timeoutMs: number): Promise
     res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body, signal: AbortSignal.timeout(timeoutMs) });
   } catch (err) {
     const timedOut = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
-    return { ok: false, error: new RpcError(`NEAR RPC unreachable: ${err instanceof Error ? err.message : String(err)}`, null), failover: timedOut ? 'timeout' : 'network' };
+    const failover: FailoverReason = timedOut ? 'timeout' : 'network';
+    return { ok: false, error: new RpcError(`NEAR RPC unreachable: ${err instanceof Error ? err.message : String(err)}`, null, undefined, failover), failover };
   }
   const status = res.status;
   const transport: FailoverReason | null = status === 429 ? 'http_429' : status >= 500 ? 'http_5xx' : null;
+  const wait = status === 429 ? retryAfterMs(res.headers.get('retry-after')) : undefined;
+  /** This answer's error, a 429's Retry-After on it. */
+  const error = (message: string, rpc: RpcErrorBody | null, failover: FailoverReason | undefined): RpcError => {
+    const e = new RpcError(message, rpc, status, failover);
+    if (wait !== undefined) e.retryAfterMs = wait;
+    return e;
+  };
   let parsed: unknown;
   try {
     parsed = await res.json();
   } catch {
     // 408/504 from the RPC proxy means it gave up waiting, like the TIMEOUT error.
-    return { ok: false, error: new RpcError(status === 408 || status === 504 ? 'TIMEOUT' : `NEAR RPC answered HTTP ${status}`, null, status), failover: transport ?? 'not_jsonrpc' };
+    const failover = transport ?? 'not_jsonrpc';
+    return { ok: false, error: error(status === 408 || status === 504 ? 'TIMEOUT' : `NEAR RPC answered HTTP ${status}`, null, failover), failover };
   }
   const answer = (typeof parsed === 'object' && parsed !== null ? parsed : {}) as { result?: T; error?: RpcErrorBody };
   if (answer.error) {
     const notSynced = NOT_SYNCED.has(answer.error.cause?.name ?? '') || NOT_SYNCED.has(answer.error.name ?? '');
-    return { ok: false, error: new RpcError(rpcErrorText(answer.error), answer.error, status), failover: transport ?? (notSynced ? 'not_synced' : null) };
+    const failover = transport ?? (notSynced ? 'not_synced' : null);
+    return { ok: false, error: error(rpcErrorText(answer.error), answer.error, failover ?? undefined), failover };
   }
-  if (answer.result === undefined) return { ok: false, error: new RpcError(`NEAR RPC answered HTTP ${status} without a result`, null, status), failover: transport ?? 'not_jsonrpc' };
-  if (transport) return { ok: false, error: new RpcError(`NEAR RPC answered HTTP ${status}`, null, status), failover: transport };
+  if (answer.result === undefined) {
+    const failover = transport ?? 'not_jsonrpc';
+    return { ok: false, error: error(`NEAR RPC answered HTTP ${status} without a result`, null, failover), failover };
+  }
+  if (transport) return { ok: false, error: error(`NEAR RPC answered HTTP ${status}`, null, transport), failover: transport };
   return { ok: true, value: answer.result };
 }
 

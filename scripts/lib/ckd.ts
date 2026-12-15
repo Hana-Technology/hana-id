@@ -28,11 +28,14 @@ export function ckdKeyFromState(state: MpcState, domainId: number): string {
 
 /**
  * Public RPC endpoints of independent providers, per network, used to top the manifest's endpoints up to
- * MIN_CKD_SOURCES providers. Checked live on 2026-10-29 (Lava's NEAR endpoints were discontinued). A mainnet list is
- * added with mainnet support (the manifest network enum is testnet-only today, so the type asks for it then).
+ * MIN_CKD_SOURCES providers. Checked live on 2026-10-29 (Lava's NEAR endpoints were discontinued) and again on
+ * 2026-12-15 (D1082): rpc.testnet.near.org is deprecated (about 3.2 s a call, then 429 "THIS ENDPOINT IS
+ * DEPRECATED") and run by FastNear anyway, so ZAN and Intear (NEAR's provider list, docs.near.org/api/rpc/providers)
+ * replace it. A mainnet list is added with mainnet support (the manifest network enum is testnet-only today, so the
+ * type asks for it then).
  */
 export const WELL_KNOWN_RPCS: Readonly<Record<Manifest['network'], readonly string[]>> = {
-  testnet: ['https://rpc.testnet.near.org', 'https://test.rpc.fastnear.com', 'https://near-testnet.drpc.org'],
+  testnet: ['https://test.rpc.fastnear.com', 'https://near-testnet.drpc.org', 'https://api.zan.top/near-testnet', 'https://testnet-rpc.intea.rs'],
 };
 
 /** An endpoint's host (what the script prints and records: never the path or query, which may carry an API key). */

@@ -1,6 +1,6 @@
 // The strict readers of provider answers: envelopes, values, headers, simulations; and the recorded answer shapes
 // (recordings.json: synthetic, shaped per the execution-apis spec and anvil 1.5.1's observed answers).
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { MAX_ANSWER_BYTES } from '../../src/evm-preview/limits.ts';
 import { Malformed, address, data, hash32, parseEnvelope, parseHeader, parseSimulation, quantity, utf8Bytes } from '../../src/evm-preview/parse.ts';
@@ -128,9 +128,22 @@ describe('parseSimulation', () => {
 });
 
 // Real answers (review L4 of PR 265): recordings.json is synthetic, and says so; real ones come only from a person
-// running `scripts/evm-preview-probe.ts --record` against public endpoints, whose bundle is copied here as
-// recordings-real.json (operations.md). This repository holds none yet: the test below runs once it exists.
+// running `scripts/evm-preview-probe.ts --record` against public endpoints. recordings-real.json is the Tech Lead's
+// probe run of 2026-12-15 against sandbox-dev's providers (both chains passed): the two bundles the probe wrote, merged
+// as they were, each record tagged with its chain (operations.md "EVM transaction preview").
 const REAL = new URL('./recordings-real.json', import.meta.url);
+
+interface RealRecord { chainId: number; url: string; request: { jsonrpc: string; id: number; method: string; params: unknown[] }; answer: string }
+interface RealBundle { real: unknown; _about: string; chains: Record<string, { _about: string; origin: string; cors: Record<string, unknown> }>; records: RealRecord[] }
+
+/** Every string in a value that isn't 0x-hex, with its path. */
+function nonHex(v: unknown, path: string, out: string[]): string[] {
+  if (typeof v === 'string') {
+    if (!/^0x[0-9a-fA-F]*$/u.test(v)) out.push(`${path}=${v}`);
+  } else if (Array.isArray(v)) v.forEach((x) => nonHex(x, `${path}[]`, out));
+  else if (v !== null && typeof v === 'object') for (const [k, x] of Object.entries(v)) nonHex(x, `${path}.${k}`, out);
+  return out;
+}
 
 describe('recorded answers', () => {
   it('recordings.json says it is synthetic (it is: no answer in it was recorded from a provider)', () => {
@@ -138,20 +151,53 @@ describe('recorded answers', () => {
     expect(RECORDINGS).not.toHaveProperty('real');
   });
 
-  it.skipIf(!existsSync(REAL))('every real recorded answer reads as the engine reads it', () => {
-    const bundle = JSON.parse(readFileSync(REAL, 'utf8')) as { real: unknown; _about: string; records: { request: { id: number; method: string; params: unknown[] }; answer: string }[] };
+  const bundle = JSON.parse(readFileSync(REAL, 'utf8')) as RealBundle;
+
+  it('recordings-real.json is a record the probe wrote, for both preview chains and two endpoints each', () => {
     // Only a bundle the probe wrote counts as real.
     expect(bundle.real).toBe(true);
     expect(bundle._about).toMatch(/^REAL answers recorded by scripts\/evm-preview-probe\.ts --record on \d{4}-\d{2}-\d{2}/u);
+    expect(Object.keys(bundle.chains).sort()).toEqual(['11155111', '84532']);
+    for (const [id, chain] of Object.entries(bundle.chains)) {
+      expect(chain._about).toMatch(new RegExp(`^REAL answers recorded by scripts/evm-preview-probe\\.ts --record on \\d{4}-\\d{2}-\\d{2} \\(chain ${id};`, 'u'));
+      const urls = [...new Set(bundle.records.filter((r) => String(r.chainId) === id).map((r) => r.url))].sort();
+      expect(urls).toHaveLength(2);
+      expect(Object.keys(chain.cors).sort()).toEqual(urls);
+      for (const url of urls) expect(new URL(url).origin).toBe(url);
+    }
+  });
+
+  it('it holds public chain data only: every string is hex but the JSON-RPC words, and every user call is from the burn address', () => {
+    const words = new Set(['jsonrpc=2.0', 'method=eth_getBlockByNumber', 'method=eth_simulateV1', 'params[]=latest']);
+    for (const r of bundle.records) {
+      const odd = [...nonHex(r.request, '', []), ...nonHex(JSON.parse(r.answer), '', [])].map((x) => x.replace(/^\./u, ''));
+      expect(odd.filter((x) => !words.has(x)), `${r.url} #${r.request.id}`).toEqual([]);
+      if (r.request.method !== 'eth_simulateV1') continue;
+      // The run's own call (the one the probe asked about) is the burn address's; the others are the engine's reader,
+      // from fresh random addresses.
+      const calls = (r.request.params[0] as { blockStateCalls: { calls: { from: string; to: string }[] }[] }).blockStateCalls.flatMap((b) => b.calls);
+      expect(calls.some((c) => c.from === '0x000000000000000000000000000000000000dead'), `${r.url} #${r.request.id}`).toBe(true);
+    }
+  });
+
+  it('every real recorded answer reads as the engine reads it, with a result (no provider error in this run)', () => {
     expect(bundle.records.length).toBeGreaterThan(0);
+    const seen = { header: 0, simulation: 0 };
     for (const r of bundle.records) {
       const env = parseEnvelope(r.answer, r.request.id);
-      if (!('result' in env)) continue; // a provider's error is an answer too (the probe reported it)
-      if (r.request.method === 'eth_getBlockByNumber') parseHeader(env.result);
-      else if (r.request.method === 'eth_simulateV1') {
+      expect('result' in env, `${r.url} #${r.request.id}`).toBe(true);
+      if (!('result' in env)) continue;
+      if (r.request.method === 'eth_getBlockByNumber') {
+        parseHeader(env.result);
+        seen.header++;
+      } else if (r.request.method === 'eth_simulateV1') {
         const calls = (r.request.params[0] as { blockStateCalls: { calls: { gas: string }[] }[] }).blockStateCalls[0]?.calls ?? [];
-        parseSimulation(env.result, calls.map((c) => BigInt(c.gas)));
-      }
+        const block = parseSimulation(env.result, calls.map((c) => BigInt(c.gas)));
+        expect(block.calls).toHaveLength(calls.length);
+        seen.simulation++;
+      } else throw new Error(`unexpected method ${r.request.method}`);
     }
+    expect(seen.header).toBeGreaterThan(0);
+    expect(seen.simulation).toBeGreaterThan(0);
   });
 });

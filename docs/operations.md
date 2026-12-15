@@ -193,7 +193,7 @@ Every name comes from `envs/<env>.json` (schema: `packages/env/src/schema.ts`; n
 | `ckdSourceOperators` (optional on testnet) | who runs each CKD source host: `{"<host>": "<operator>"}`, keyed as `rpcs` records it (D904) | required on a production network for every recorded host, three different operators among them (not in force until the schema admits another network); declare a host before pinning from it; one operator per host across every field that names it, on every network; a declaration a reviewer checks, not proof |
 | `rpc`, `apiUrl` | NEAR RPC; the deployed Worker URL | https (the schema allows http only for a loopback host in `local*` envs); `apiUrl` is known only after the first deploy |
 | `rpcFallback` (optional) | a second NEAR RPC from another provider, https; the vault and the export window read from it only when `rpc` fails or times out | not `rpc` itself; built into the vault and auth bundles and in the API's and auth Worker's CSP (`NEAR_RPC_FALLBACK`), so a change needs `gen`, a page build and a redeploy of the API and both page Workers, and it is also in the email issuer's, the admin's and the watchdog's config and the demo and stamps sites' CSP: `deploy:env` covers all of it (D65). A provider must answer browsers (CORS) and the reads within its own request limit. sandbox-dev: `near-testnet.drpc.org` (dRPC, about 0.25 s a read; its free plan ends a request after about 2 s with HTTP 408), since D977; before, `rpc.testnet.near.org` (3.2 to 3.7 s a read) |
-| `apiRpcFallbacks` (optional) | the API's own NEAR RPC fallbacks, 1–3 https URLs asked in order after `rpc` when an endpoint gives no JSON-RPC answer (network, timeout, 5xx, 429, not JSON-RPC, not synced), never for an answer (D435) | unset: the API falls back to `rpcFallback` alone. The API's alone (`NEAR_RPC_FALLBACKS`): a change needs only `gen` and an API redeploy. Not `rpc`, no repeats; each is trusted like `rpc` for the API's views when the ones before it fail. sandbox-dev: `near-testnet.drpc.org`, then `rpc.testnet.near.org` last (D977; before, the other way round), so the API's first two endpoints, the passkey pair, are fastnear and dRPC |
+| `apiRpcFallbacks` (optional) | the API's own NEAR RPC fallbacks, 1–3 https URLs asked in order after `rpc` when an endpoint gives no JSON-RPC answer (network, timeout, 5xx, 429, not JSON-RPC, not synced), never for an answer (D435) | unset: the API falls back to `rpcFallback` alone. The API's alone (`NEAR_RPC_FALLBACKS`): a change needs only `gen` and an API redeploy. Not `rpc`, no repeats; each is trusted like `rpc` for the API's views when the ones before it fail. sandbox-dev: `near-testnet.drpc.org`, `api.zan.top/near-testnet`, `testnet-rpc.intea.rs` (D1082; `rpc.testnet.near.org` until then, deprecated), so the API's first two endpoints, the passkey pair, are fastnear and dRPC; the sessions floor reads all four ("Ending every session reaches the unlock") |
 | `vaultOrigin`, `authOrigin` | Hana page origins (batch B) | both or neither; `gen` refuses an env without them |
 | `googleClientIds` | Hana's own app clients → reserved `global` scope | |
 | `sharedGoogleClientIds` | Hana's shared login clients (≤ 5) | never also in `googleClientIds` / `consoleAudiences` |
@@ -706,8 +706,9 @@ the signer is part of every address. Dev-only privileges (loopback origins, part
    ```
 
    It reads the key at one final block from at least three independent providers (distinct registrable domains: the
-   manifest's `rpc` and `rpcFallback`, each `--rpc`, then the built-in public endpoints `rpc.testnet.near.org`,
-   `test.rpc.fastnear.com`, `near-testnet.drpc.org`) and refuses to write unless every one reports the env's chain,
+   manifest's `rpc` and `rpcFallback`, each `--rpc`, then the built-in public endpoints `test.rpc.fastnear.com`,
+   `near-testnet.drpc.org`, `api.zan.top/near-testnet`, `testnet-rpc.intea.rs`; no longer the deprecated
+   `rpc.testnet.near.org`, D1082) and refuses to write unless every one reports the env's chain,
    the same block hash and the same key (D100, security sweep OPER-1). A provider that is down or disagrees stops it:
    find out why before pinning, never drop the disagreeing source. Different domains are only a proxy for different
    operators: on a production network the manifest must also name who runs each host it will read
@@ -3176,34 +3177,116 @@ so on Base Sepolia this should never fire). Also seen on anvil: sending again a 
 rising base fee has overtaken is refused `max fee per gas less than block base fee` (the relayer ignores refusals of
 a transaction a node already took).
 
-## EVM transaction preview (D976; engine and window built, switched off in every env)
+## EVM transaction preview (D976; built; on in sandbox-dev's manifest since D1076, off in every other env)
 
 Phase 1 is the engine, phase 2 the approval window's part (`architecture.md` "EVM transaction preview: core engine"
-and "…: the approval window"). The switch is the manifest's `evm.preview` block, which no manifest has: there is
-nothing to deploy for it until an env switches it on.
+and "…: the approval window"). The switch is the manifest's `evm.preview` block. The Tech Lead decided on 2026-12-15
+to switch it on for sandbox-dev after phase 4 (D1076, decision D3): `envs/sandbox-dev.json` has the block, for both
+chains with the design's providers (Base Sepolia 84532: `sepolia.base.org` and `base-sepolia-rpc.publicnode.com`;
+Sepolia 11155111: `ethereum-sepolia-rpc.publicnode.com` and `sepolia.drpc.org`). It reaches users from sandbox-dev's
+next page deploy, and only after the steps below. No other manifest has it, and any other env needs a decision of its
+own: the schema refuses the block outside a testnet `local*`/`sandbox*` env, and so do both generators that write it
+(`gen-envs`, `pages-wrangler.ts`) and deploy:env's pre-flight (`evmPreviewDevEnvProblem`).
 
-### Switching it on for a testnet env (not done yet; a later step, decided by the Tech Lead)
+**The Permit2 pin check.** Every chain the block names must have its Permit2 code hash pinned in
+`PERMIT2_CODE_HASHES` (`packages/core/src/evm-preview/permit2-pins.ts`; "Permit2 code hash pins" below). Without it
+the pages' build (`gen-envs`: `Can't build the Hana pages: … no Permit2 code hash is pinned for chain <id>`), the auth
+Worker's config (`gen api`) and `deploy:env` / `deploy:all` (`REFUSED: … no Permit2 code hash is pinned …`, before
+anything runs, dry runs too; `deploy:prepare` and `deploy:migrate` share that pre-flight) all stop
+(`evmPreviewPinProblems`). So the switch can't ship on a chain whose Permit2
+code no person has checked.
 
-1. Run the provider probe below for each chain to be listed, with the endpoints the manifest will name, and record
-   the outcome under D976. Only endpoints that pass go in.
-2. The Tech Lead approves the window's wording (D976's dated line of 2026-12-09 has the table and screenshots).
-3. Add the block to `envs/<env>.json` (`envs/README.md` "evm.preview"), for example:
-   `"evm": { "preview": { "chains": { "84532": { "rpc": "https://sepolia.base.org", "rpcFallback":
-   "https://base-sepolia-rpc.publicnode.com" } } } }` (Sepolia 11155111 and Base Sepolia 84532 only; https, no path
-   or key; the two from different companies). `pnpm --filter @hana-id/env test` and `pnpm --filter @hana-id/web gen`
-   refuse a block the rules or the engine don't accept.
-4. Deploy the env's page Workers as usual (`pnpm deploy:env <env> --dry-run`, then without): the auth pages are
-   rebuilt with `evmPreview`, and the auth Worker gets `EVM_PREVIEW_ORIGINS` (the providers' origins, sorted).
-5. Check: `curl -sI https://<authOrigin>/approve` shows `connect-src` with exactly those origins (after the mainnet
-   demo's two in a dev env), and no other page changed. Then, in Chromium, Firefox and WebKit each, an approval window
-   for a known-good test transaction on each listed chain (an unknown call that moves a listed token, such as a small
-   swap on a test-network pool) must show "Checking what this would do…", then the "Test run" card with its rows.
-   "Journear couldn't try this out first." is **not** a pass: it means a provider refused, blocked CORS or ran out of
-   quota in that browser; switch it off again and look (the browser's console names a CORS or CSP refusal).
+### Before sandbox-dev's deploy (each step a person's; in this order)
 
-To switch it off: remove the block and deploy again (the pages and the CSP go back as before). If the auth Worker
-logs `preview_origins_misconfigured`, its `EVM_PREVIEW_ORIGINS` var isn't the list `pages-wrangler.ts` writes: the
-window's fetches are then blocked by the CSP and it shows the quiet line; deploy again from the manifest.
+| # | What | How to tell it is done |
+|---|---|---|
+| 1 | PR 415 merged (the Permit2 pins, re-derived by the Tech Lead 2026-12-15); done 2026-12-15 (5e28a068) | `PERMIT2_CODE_HASHES` on `next` has 11155111 and 84532 |
+| 2 | PR 419 merged (phase 4, collectibles; D3: the switch goes on after it), with the Tech Lead's answer on its one open wording; done 2026-12-15 (05ba7f15) | 419 is merged into `next`; D1076 records the answer |
+| 3 | The provider probe, both chains, against sandbox-dev's auth origin (below); outcome recorded under D976; done 2026-12-15, run by the Tech Lead on `next` at 2d2cf706, both chains passed (below) | each run prints `Permit2: the known code (<hash>)` with that chain's pin (84532 `0xdcde6555…b9ebe`, 11155111 `0x96d9f5c3…c3751`; `no code` or another hash fails), every other line passes, and it ends `result: both endpoints support the preview on this chain`, exit 0 |
+| 4 | This branch merged, `next` released to `develop` as usual, `pnpm verify --full` on that commit | the verify record for the tree (`deploy:env` refuses without it) |
+
+**Step 3, the probe** (about a minute; read-only public calls, no key: "The provider probe" below says exactly what
+it sends). In this repository's Claude Code session, at a checkout of `next`:
+
+```
+! corepack pnpm --filter @hana-id/scripts run evm-preview-probe --chain 84532 --origin https://hana-id-auth-sandbox-dev.tingtc.workers.dev --rpc https://sepolia.base.org --rpc https://base-sepolia-rpc.publicnode.com --record /tmp/evm-preview-84532; corepack pnpm --filter @hana-id/scripts run evm-preview-probe --chain 11155111 --origin https://hana-id-auth-sandbox-dev.tingtc.workers.dev --rpc https://ethereum-sepolia-rpc.publicnode.com --rpc https://sepolia.drpc.org --record /tmp/evm-preview-11155111
+```
+
+A pass, for each chain: `CORS ok for https://hana-id-auth-sandbox-dev.tingtc.workers.dev` once per endpoint;
+`Permit2: the known code (0xdcde6555…b9ebe)` (84532) or `(0x96d9f5c3…c3751)` (11155111), the chain's pin exactly
+(both chains are pinned, so `Permit2: no code at its address, expected …` fails, as does any other hash: those
+endpoints don't serve the chain's real Permit2); `no fee, … alone: ok: block
+…, none changed` for each endpoint and `no fee, both together: ok …`; the same three for `base fee … wei: ok: …,
+exactly what left the account`; and last `result: both endpoints support the preview on this chain`. A `base fee:
+not tried (…)` line still passes the run but leaves that check owed: say so in the D976 record. Anything else is a
+gap ("The provider probe" lists them): don't deploy; the Tech Lead picks other endpoints (a manifest change, then the
+probe again). Then copy each `recordings.json` to `packages/core/test/evm-preview/recordings-real.json` (one chain's,
+or both merged by hand) in a small reviewed change, so the parser's tests run over real answers.
+
+**The 2026-12-15 run** (run by the Tech Lead, on `next` at 2d2cf706; recorded under D976): both chains passed.
+
+| Chain | Endpoints | Result lines |
+|---|---|---|
+| Base Sepolia (84532) | `https://sepolia.base.org`, `https://base-sepolia-rpc.publicnode.com` | `CORS ok for https://hana-id-auth-sandbox-dev.tingtc.workers.dev` for both; `Permit2: the known code (0xdcde6555…b9ebe)`, the pin; no fee and base fee each ok for each endpoint alone and both together; `result: both endpoints support the preview on this chain` |
+| Ethereum Sepolia (11155111) | `https://ethereum-sepolia-rpc.publicnode.com`, `https://sepolia.drpc.org` | the same: CORS ok for both; `Permit2: the known code (0x96d9f5c3…c3751)`, the pin; no fee and base fee each ok alone and together (drpc didn't time out this time); `result: both endpoints support the preview on this chain` |
+
+Both runs' `recordings.json` are committed, merged as written with each record tagged with its chain, as
+`packages/core/test/evm-preview/recordings-real.json` (checked first: only hex chain data, the burn address, the
+engine's random reader addresses, the two public endpoints per chain, their CORS headers and the public auth origin;
+no key, token or personal data). `parse.test.ts` "recorded answers" checks the same on every run and reads every
+answer as the engine does.
+
+### What turns on at that deploy
+
+`pnpm deploy:env sandbox-dev` (or `deploy:all`) as usual: the pre-flight checks the pins; `gen api` writes
+`EVM_PREVIEW_ORIGINS` into `wrangler.auth.jsonc` (the four providers' origins, sorted); the `pages` step rebuilds the
+auth pages with `evmPreview` (`HanaEnv`) and deploys them. Only `/approve` changes: its CSP `connect-src` (the meta
+policy and the auth Worker's header) gains the four origins after the mainnet demo's two. No API, vault, SDK,
+contract, migration, secret or Worker var outside the auth page Worker. For users: an approval window for an EVM
+transaction on Sepolia or Base Sepolia that Journear can't read exactly (no exact card, or one that says "and maybe
+more") shows "Checking what this would do…" and then the "Test run" card, or a quiet line ("Journear couldn't try
+this out first." when a provider fails); every other window is as before. From then on the user's browser sends the
+user's address and the unsigned transaction to those two providers for such windows (`security.md` "The EVM
+transaction preview").
+
+**Check after the deploy**: `curl -s -D - -o /dev/null https://hana-id-auth-sandbox-dev.tingtc.workers.dev/approve |
+grep -i content-security-policy` shows `connect-src https://mainnet.base.org https://horizon.stellar.org
+https://base-sepolia-rpc.publicnode.com https://ethereum-sepolia-rpc.publicnode.com https://sepolia.base.org
+https://sepolia.drpc.org`, and `/login`'s policy is unchanged. Then, in Chromium, Firefox and WebKit each, an
+approval window for a known-good test transaction on each chain (an unknown call that moves a listed token, such as a
+small swap on a test-network pool) must show "Checking what this would do…", then the "Test run" card with its rows.
+"Journear couldn't try this out first." is **not** a pass: a provider refused, blocked CORS or ran out of quota in
+that browser; switch it off (below) and look (the browser's console names a CORS or CSP refusal).
+
+### Switching it off again
+
+**The proper way** (a manifest change and a page deploy): remove the `evm` block from `envs/sandbox-dev.json` (it
+holds only `preview`), merge that through `next` and `develop`, then deploy sandbox-dev from that commit as usual
+(`pnpm verify --full`, then `pnpm deploy:env sandbox-dev --dry-run` and without; only the auth pages and the auth
+Worker's `EVM_PREVIEW_ORIGINS` change). The window and `/approve`'s CSP are then as before, byte for byte; check with
+the `curl` above that `connect-src` no longer names the four providers.
+
+**In a hurry, before that change is merged** (no code change): roll the auth page Worker back to its previous
+version, on sandbox-dev's own Cloudflare account (pinned: the login sees two accounts):
+
+```
+CLOUDFLARE_ACCOUNT_ID=f0b1e2c42c3e5bd63992958a19d4abca corepack pnpm --dir apps/api exec wrangler rollback --name hana-id-auth-sandbox-dev
+```
+
+wrangler shows the version it goes back to and asks first; everything else that deploy changed on the auth pages goes
+back with them. It lasts only until the next page deploy, so make the manifest change above straight after: a deploy
+from a commit that still has the block switches the preview on again.
+
+### What the watchdog and the alerts see
+
+Nothing new. The preview runs in the user's browser and calls the providers from there: no Journear server sees those
+calls, no watchdog check reads the auth origin, and no alert or security event is raised for a failed, slow or
+disagreeing provider (the user sees the quiet line instead). deploy:env's own checks after the deploy (build ids,
+the pages' integrity read) cover the rebuilt pages as any page deploy. The one server-side line: if the auth Worker's
+`EVM_PREVIEW_ORIGINS` isn't the sorted list `pages-wrangler.ts` writes, it logs `auth_page` `preview_origins_misconfigured`
+(error, in `wrangler tail` and the Workers logs only) and serves `/approve` with the stricter policy, so the window's
+fetches are blocked and it shows the quiet line; deploy again from the manifest. A provider's outage or quota limit
+shows only in users' windows and the browser console: ask for a screenshot or the console line.
 
 Two things a person runs:
 
@@ -3238,21 +3321,24 @@ browser's preflight (`OPTIONS` with `Origin`, `Access-Control-Request-Method: PO
 content-type`) and a POST with that `Origin`, and a pass is `CORS ok for <origin>` for both endpoints (anything else
 says what the answer lacked). Permit2 (D976 phase 3: the preview trusts the logs and reads of Permit2's address as
 Permit2's): a pass is `Permit2: the known code (<hash>)`, the same code from both endpoints whose keccak-256 is the
-chain's pin in `PERMIT2_CODE_HASHES` (`scripts/lib/evm-preview-probe.ts`); `no code at its address` also passes (no
-Permit2 row can show). Both chains are pinned (Sepolia and Base Sepolia, 2026-12-15, "Permit2 code hash pins"
+chain's pin in `PERMIT2_CODE_HASHES` (`packages/core/src/evm-preview/permit2-pins.ts`, which the probe reads); on a
+pinned chain `no code at its address` fails too (`Permit2: no code at its address, expected <pin>`, review of PR 423);
+it passes only on a chain without a pin (a local node), where no Permit2 row can show. Both chains are pinned (Sepolia and Base Sepolia, 2026-12-15, "Permit2 code hash pins"
 below); other code at the address fails with `code hash <hash>, expected <pin>: not the known Permit2`, and a chain
 without a pin with `code hash <hash> (both endpoints) is not pinned for chain <id> yet`; two endpoints returning
 different code fail. Exit code 1 on any gap. `--record <dir>` writes each request and raw answer (only the
 burn address and public block data) and `recordings.json`, the bundle of them all marked as recorded by the probe
 (`"real": true`, the date, the CORS answers): copy it to `packages/core/test/evm-preview/recordings-real.json` and
 commit it, and the parser's tests then run over every real answer (`parse.test.ts` "recorded answers"; the committed
-`recordings.json` beside it stays synthetic and says so). Record the outcome and its date under D976.
+`recordings.json` beside it stays synthetic and says so; the one committed is the 2026-12-15 run's, both chains, step
+3 above). Record the outcome and its date under D976.
 `--timeout-ms` (default 15,000) bounds each run. Not run by CI or `pnpm verify`; its tests
 (`scripts/test/evm-preview-probe.test.ts`) run it against a local anvil only.
 
 ### Permit2 code hash pins (a second person re-derives them)
 
-`PERMIT2_CODE_HASHES` (`scripts/lib/evm-preview-probe.ts`) holds the keccak-256 of Permit2's runtime code (the bytes
+`PERMIT2_CODE_HASHES` (`packages/core/src/evm-preview/permit2-pins.ts`, since D1076's switch-on; the probe, the pages'
+build and deploy:env read it) holds the keccak-256 of Permit2's runtime code (the bytes
 `eth_getCode` returns, hashed as bytes, not as text) at `0x000000000022D473030F116dDEE9F6B43aC78BA3` per chain. The
 address is Uniswap's: their deployments page (`https://developers.uniswap.org/contracts/v4/deployments`, the
 Sepolia and Base Sepolia tables) and `PERMIT2_ADDRESS` in `test/utils/DeployPermit2.sol` of `github.com/Uniswap/permit2`.
@@ -4132,7 +4218,8 @@ that sign-in stays in its tab only. Neither ever happens on an env whose value i
    and hourly jobs keep their times). The check is live at once; the first minute's run writes the row (until then
    the first unlock reads the chain itself, 1.5 s at most).
 4. **After it**: `corepack pnpm --filter @hana-id/scripts run admin <env> floor:refresh` shows the stored value,
-   when it was read and from how many providers (`goodReads` 0 is a failure: read the alerts below). The admin
+   when it was read and from how many providers, then one line per provider (its host, and why a read failed; D1082).
+   `goodReads` 0 is a failure: read the alerts below. The admin
    Worker must be deployed from this build too (its `POST /api/sessions-floor/refresh`).
 
 Either API runs on either schema: an API from before this build ignores the column and the table.
@@ -4153,15 +4240,74 @@ memory ends at its next API contact (about a minute while its tab is shown; at t
 The sweep writes one `sessions_floor_raised` security event (Security & monitoring) with the old and new value and the
 shares ended. The playbooks (forged-active-key, the email policy alert, the email-key incident) carry the step.
 
+**The providers it reads (D1082).** Every run reads `get_config` (optimistic) and that block's time from every
+provider the API has, side by side: `rpc`, then each `apiRpcFallbacks` URL (`NEAR_RPC`, `NEAR_RPC_FALLBACKS`). One
+good read is enough; the highest is kept. A 429 never counts against another provider (each read has its own health
+record). Two kinds of read:
+
+- **The cron's** (every minute, and `floor:refresh`): 8 s per provider, every provider waited for. A provider's 429
+  is retried up to twice, after 150 to 400 ms or its `Retry-After` if longer, while 300 ms of its 8 s are left; at
+  most 2 retries in the whole run.
+- **A request's own** (past the 15 minutes, or the background refresh of a 3 to 15 minute old row): 1.5 s, no
+  retry. Once every provider but one has answered (both, with two) and two of the answers are good reads (failures
+  don't count), the last gets 250 ms more: a provider slower than 1.5 s (Intear) never holds it up, and the fastest
+  provider (ZAN) never decides alone. With fewer than two good reads, every provider still in flight gets the whole
+  1.5 s. A read with one good read, or that stopped waiting for a provider, keeps the row fresh 30 s, not 3 minutes,
+  so the next read comes soon. Its result is reused by the isolate's other
+  requests for 2 s (a result, never another request's wait), so after an outage the first good read can be 2 s late.
+
+**Fetches a run.** Each run is one invocation; the free plan allows it 50 outside fetches (D1 and the other bindings
+count apart, up to 1,000). The floor takes 2 per provider plus at most 2 retries: **10** with four providers (6
+before D1082). The hourly run (minute 0, also a quarter-hour run) adds, with every provider up: the issuer-key sync
+6 (3 JWKS fetches, 3 views; a key change's transaction adds about 3 to 6), the owner pool's key list 1, the relay
+funds check 1, the NEAR billing job at most 10, EVM sponsorship 1 per chain when on (off on sandbox-dev): about
+**28**, under 50. Each failing endpoint can add one fetch to a read that fails over past it.
+
+sandbox-dev's, measured from Malaysia on 2026-12-15 (one read is the view plus the block; "40 back to back" is 40
+reads in a row):
+
+| Provider | Host | One read | 40 back to back |
+|---|---|---|---|
+| FastNear (`rpc`) | `test.rpc.fastnear.com` | about 0.9 s | 21 good, then 429 "Rate limits exceeded" |
+| dRPC | `near-testnet.drpc.org` | about 0.43 s | 40 good |
+| ZAN | `api.zan.top/near-testnet` | about 0.07 s | about 20 good, then 429 (it also 429s now and then at 1 call a second): the retry covers a lone 429 |
+| Intear | `testnet-rpc.intea.rs` | 3.6 to 3.9 s (about 1.3 s of it in the server) | 40 good |
+
+`rpc.testnet.near.org` was dropped (D1082): deprecated, about 3.2 s a call, 6.5 to 7.2 s a read against the 8 s bound,
+then 429 "THIS ENDPOINT IS DEPRECATED"; it is FastNear's too. Lava's endpoints are discontinued (410); Tatum 429s at
+3 a second. NEAR's list of providers: https://docs.near.org/api/rpc/providers. Intear can't meet a request's 1.5 s; it
+is there for the cron's 8 s (a request doesn't wait for it once the others have answered). Four companies, so the floor needs only one of them to answer.
+
 **Alerts and what to do.**
 
 | Log line (level) | Means | Do |
 |---|---|---|
-| `sessions_floor_read_failed` (error) | No provider gave a good read this minute: all down, lagging (block over 60 s old), or answering a wrong shape | Nothing while it is alone; check the env's RPC providers if it repeats |
-| `sessions_floor_stale` `stale` (error) | No good read for 3 minutes: unlocks still answer from the row at once, each starting a refresh behind it | Check the providers (`rpc`, `apiRpcFallbacks`) and the API's cron (Workers dashboard, Triggers) |
+| `sessions_floor_provider_failed` (warn: `rpcEndpoint`, `rpcHost`, `code`, `floorRun`, `boundMs`, `status`, `floorStep`, `blockAgeMs`, `retries`) | One provider's read was no good; another may still have been (D1082). `floorRun` is `cron` (`boundMs` 8000) or `request` (1500); a request gives the last provider 250 ms once the others have answered with two good reads among them, and doesn't log the one it stopped waiting for. `code`: `timeout`, `network`, `http_429`, `http_5xx`, `not_jsonrpc`, `not_synced`, `rpc_error` (the node's own JSON-RPC error, e.g. a deprecated endpoint's 403), `shape`, `no_block_time`, `old_block` (`blockAgeMs` over 60 s), `future_value`, `internal`. The host only, never the URL | Nothing while it comes and goes. The same host failing every minute: replace it (below) before it is the last one |
+| `sessions_floor_read_failed` (error) | No provider gave a good read this minute: all down, lagging (block over 60 s old), or answering a wrong shape | Read the `sessions_floor_provider_failed` lines of the same minute for each provider's reason; nothing while it is alone; check the providers if it repeats |
+| `sessions_floor_stale` `stale` (error) | No good read for 3 minutes: unlocks still answer from the row at once, each starting a refresh behind it | Run `floor:refresh` and read its per-provider lines; check the API's cron (Workers dashboard, Triggers) |
 | `sessions_floor_stale` `unavailable` (error) | No good read for 15 minutes (or no row): an unlock that can't read the chain itself is answered `503 sessions_floor_unavailable`; nobody is signed out, and tabs with the key in memory keep working | Restore an RPC provider; `floor:refresh` shows when a read works again, and unlocks work from that read |
 | `sessions_floor_unavailable` (error) | One unlock, wake or touch was answered 503 for that | As above |
 | `sessions_floor_raised` (warn) | The value rose and the sweep finished | Expected after the owner's call; if nobody made one, follow the watchdog's `governance_change` alert |
+
+**Playbook: `sessions_floor_read_failed` or `sessions_floor_stale`.**
+
+1. Run `admin <env> floor:refresh`. Each provider's line says why its read failed. A good read anywhere ends the
+   alert at once.
+2. Read `floorRun` first. A `timeout` on `request` (`boundMs` 1500) from a slow provider (Intear takes about 1.3 s a
+   call) is expected and says nothing about the cron; judge a provider by its `cron` lines (`boundMs` 8000).
+   `http_429` on one host with good reads beside it: a rate limit (Workers share egress addresses), nothing to do.
+   The same host on `cron` with 429 (after its retries) or `timeout` every minute, or `rpc_error` with a 403 (a
+   retired endpoint): replace it.
+3. Every host failing with `timeout` or `network`: check NEAR's status and each provider's own, and the API's cron.
+   `old_block` on every host: the chain or the providers are behind; wait.
+4. To replace a provider: pick one from NEAR's list run by a company not yet in the env and check it read-only: the
+   `get_config` view (optimistic) and its `block` answer with a block under 60 s old, a read fits 8 s (the cron's
+   bound; under 1.5 s if it should also serve requests), and reads one a minute, like the cron, all succeed, a lone
+   429 at most (the retry covers it). Bursts of 429 like ZAN's and FastNear's after about 20 reads in a row are fine:
+   the floor needs one good read of four, and the cron makes 2 calls a provider a minute. Then change
+   `apiRpcFallbacks` in `envs/<env>.json` (at most 3, none of them `rpc`), and deploy the API (`pnpm deploy:env
+   <env>`). Then `floor:refresh` again.
+5. Past 15 minutes unlocks are 503 until a read works: keep going down the list until one does.
 
 **Rolling the API back below this build** reopens the gap: an older API reads neither the column nor the table, so a
 browser unlocked from before a raise opens the wallet again until its sign-in's end. Before a rollback, check that no

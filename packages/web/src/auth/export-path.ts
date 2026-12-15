@@ -11,7 +11,7 @@
 //
 // SECURITY: views are public. A `sub` goes to the NEAR RPC in the view's arguments, as in every login.
 import { type IdentityView, identityKeyHex, parseIdentityView, pathIdentity } from '@hana-id/core';
-import { PathCheckError, type PathCheckReason, confirmPath } from '../path-check.ts';
+import { PathCheckError, type PathCheckReason, confirmPath, retryAfterPause } from '../path-check.ts';
 import { PageError } from './errors.ts';
 import type { NearReader } from './near-rpc.ts';
 
@@ -78,7 +78,7 @@ export async function exportPath(i: ExportPathInput): Promise<ExportPath> {
   if (p.kind === 'unsupported') throw new ExportPathError('login_method_unavailable', 'This wallet’s sign-in method isn’t supported here.', 'root_unsupported');
   if (p.linked) {
     try {
-      await confirmPath({ scopeId: i.scopeId, via: i.who, viaView: view, path: p.identity, views: i.near.independent(i.signer) });
+      await confirmPath({ scopeId: i.scopeId, via: i.who, viaView: view, path: p.identity, views: retryAfterPause(i.near.independent(i.signer)) });
     } catch (e) {
       if (!(e instanceof PathCheckError)) throw e;
       throw new ExportPathError(

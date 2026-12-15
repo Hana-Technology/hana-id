@@ -163,7 +163,7 @@ interface Harness {
   writes: string[][];
 }
 
-async function harness(argv: string[], o: { git?: GitOpts; manifest?: string | null; env?: NodeJS.ProcessEnv; stamp?: Stamp | null; answer?: string; interactive?: boolean; respond?: (c: Cmd, shown: string) => RunResult | undefined; interruptAfter?: number; relayRoute?: () => Response | Promise<Response>; write?: GitWrite } = {}): Promise<Harness> {
+async function harness(argv: string[], o: { git?: GitOpts; manifest?: string | null; pins?: Readonly<Record<number, string>>; env?: NodeJS.ProcessEnv; stamp?: Stamp | null; answer?: string; interactive?: boolean; respond?: (c: Cmd, shown: string) => RunResult | undefined; interruptAfter?: number; relayRoute?: () => Response | Promise<Response>; write?: GitWrite } = {}): Promise<Harness> {
   const writes: string[][] = [];
   const ran: string[] = [];
   const fetched: Fetched[] = [];
@@ -176,6 +176,7 @@ async function harness(argv: string[], o: { git?: GitOpts; manifest?: string | n
   let t = T0;
   const deps: DeployEnvDeps = {
     readManifestText: () => (o.manifest === undefined ? MANIFEST : o.manifest),
+    ...(o.pins ? { permit2Pins: o.pins } : {}),
     git: fakeGit(o.git),
     readStamp: () => (o.stamp === undefined ? stampOf() : o.stamp),
     env: o.env ?? {},
@@ -639,6 +640,24 @@ describe('deploy:env: refusals before anything runs', () => {
     await refused(harness([ENV, '--yes'], { manifest: MANIFEST.replace(KEY, `pk_live_${'1'.repeat(32)}`) }), /does not pass the manifest schema/u);
     await refused(harness([ENV, '--yes'], { manifest: null }), /envs\/sandbox-dev\.json does not exist/u);
     await refused(harness([ENV, '--yes'], { manifest: '{' }), /is not JSON/u);
+  });
+
+  it('D1076: the EVM preview with a chain whose Permit2 pin is missing (the pages’ build would refuse it after the API is deployed)', async () => {
+    // sandbox-dev's manifest has the preview on for both chains, and core pins both: no refusal (the other cases pass).
+    expect(JSON.parse(MANIFEST).evm.preview.chains).toHaveProperty('84532');
+    const pin = (id: number) => `REFUSED: envs/sandbox-dev.json evm.preview.chains.${id}: no Permit2 code hash is pinned for chain ${id} (PERMIT2_CODE_HASHES, docs/operations.md "Permit2 code hash pins"): pin it in a reviewed change before the preview is switched on for that chain`;
+    const none = await harness([ENV, '--yes'], { pins: {} });
+    await refused(Promise.resolve(none), /no Permit2 code hash is pinned for chain 84532/u);
+    expect(none.out).toContain(pin(84532));
+    expect(none.out).toContain(pin(11155111));
+    const one = await harness([ENV, '--yes', '--dry-run'], { pins: { 84532: `0x${'a'.repeat(64)}` } });
+    expect(one.code).toBe(1);
+    expect(one.out).toContain(pin(11155111));
+    expect(one.out).not.toContain(pin(84532));
+    expect(one.out).toContain('Dry run: a real run would refuse.');
+    // Without the block, no pin is needed.
+    const off = JSON.stringify({ ...JSON.parse(MANIFEST), evm: undefined }, null, 2);
+    expect((await harness([ENV, '--yes'], { manifest: off, pins: {} })).code).toBe(0);
   });
 
   it('a dirty tree', async () => {

@@ -2527,6 +2527,7 @@ removed passkey's, from being sent at all, and makes the wallet's key the MPC's 
 | Unreachable unless every lock is open: the env's build has `HanaEnv.passkey` (`rpId` the auth origin's exact host), the app's `GET /v1/app` lists `passkey`, the page's SDK is 0.8.0 or later, no method or `passkey` was asked for by name (`login({method: 'passkey'})` with a lock shut is refused `login_method_unavailable`). Otherwise auth-params are today's and a relayed `{passkey}` is refused `token_invalid`; the `passkey` stage, a passkey wallet's saved session and its `hana.account()` reach only such an SDK (an older page leaves the record alone) | `passkeyOffered`, `readRelay`, `recordHeldBack`, `readAccount`; `passkey-signin.test.ts` "the gate" (SDKs 0.0.0, 0.5.2, 0.7.0; the switch off; the app not listing it) |
 | No claim is taken from the window: the vault builds the proof from its own audience `passkey:<scope_id>`, the end time it sent and the session nonce, from the answer's parts only. A challenge built from anything else fails | `checkPasskeyAnswer`; "a proof for another session, another audience or an end time the vault did not send" |
 | Every chain read the decision rests on is made on both NEAR providers and must agree: the passkey domains, the scope's passkey client, the record (every candidate), the RSA list, the identity. One provider (or one down) refuses every passkey; the manifest refuses the switch without `rpcFallback` | `both()`, `readPasskeySettings`; the disagreement, provider-down and one-provider tests; `packages/env/src/passkey.test.ts` |
+| A read that failed (a network error, an HTTP 429 or 5xx, an error answer) is made once more on the same provider after a pause of 300 ms plus up to 1.2 s at random, never on the other in its place, and within the read's own limit (the NearView's, 8 s or shorter): no retry when the pause and 1 s don't fit, the time left measured again after the pause (a throttled timer), the retry given only that. Never retried: an answer, whatever it says (a disagreement stays `providers_disagree`, `path_disputed`), a malformed answer (`NearMalformedAnswer`) or a shape the parser refuses, an ended sign-in. Both providers' answers, agreeing, are still required: a retry can only turn a failed read into an answer to be judged, never let one provider decide. The same holds for D263's `confirmPath` (the vault and the export window) and a passkey wallet's account at the link gate | `path-check.ts` `retryAfterPause` (the vault's `retriedViews`: the passkey check, `confirmed`, the link gate; `homePasskeyProof`, the export window's passkey step, `exportPath`), `near-call.ts` `independentViewValue`; `view-retry.test.ts`; `passkey-signin.test.ts` "a provider’s failed read is made once more"; `passkey-link-account.test.ts`, `linking.test.ts`, `export-path.test.ts`, `home-passkey.test.ts` (the 429 tests) |
 | Exactly one record, filed under its own key, is the proof's: two ES256 candidates with records, or a record whose key is not its place's, is a doubt; RSA entries that don't verify are skipped (anyone may add one), at most 20 read. The verifier is given only that record, only under its place | `findRecord`; "a record filed under another key's id", "skips other keys listed under the same id", "reads at most 20" |
 | The proof is the core verifier's (the shared vectors hold it equal to the contract's), on the server-corrected clock, and must name this env's passkey domain and auth origin's exact address, even where the chain lists another | `verifyPasskeyProofFor`; "a statement from another web address, even one the chain lists"; "without user verification" |
 | The wallet opened is the passkey identity's own (`{scope}#passkey#{sub}#0`, `sub` from the verified key): the identity must be `own` with no root on both providers; a removal in force sends nothing; a waiting one is shown before the wallet opens. The key is decrypted under the pairing check for that path only (no moved path) | `checkPasskeyAnswer`, `passkeyLogin`; "a passkey identity that the chain calls a member", the removal tests, "a key for another path fails its check" |
@@ -3662,6 +3663,19 @@ What still limits a person at an unlocked browser:
     the right shape, comes from a block under 60 s old, and is no more than now + 2 minutes; the row is never
     lowered. Staff's `admin <env> floor:refresh` reads it at once (it carries no value: nobody can set or lower the
     row through the API). `apps/api/src/vault/floor.ts`.
+  - The providers are `rpc` and every `apiRpcFallbacks` URL (sandbox-dev since D1082: FastNear, dRPC, ZAN, Intear,
+    four companies; one good read is enough). The other side of "the highest wins": **any one listed provider can,
+    by lying, raise the row** (to at most now + 2 minutes, never lower it), which ends every share made before that
+    time (everyone signed out, nothing exposed: a denial of service, as a lying provider already can by refusing
+    derives). So list only providers trusted like `rpc`; each one added is one more party able to do that. A
+    provider's 429 is retried up to twice within its own time bound (the cron's read only, at most 2 a run) and never
+    counts against another provider (each read has its own health record). A request's own read (past 15 minutes, or
+    the background refresh of a stale row) waits for every provider but one (both, with two), two of them with good
+    reads (a failure never counts toward it), before giving the last 250 ms, so no single provider decides while
+    others may still answer; a raise only the slowest provider has seen can be missed by that read, and the next
+    read picks it up: a read with one good read, or that stopped waiting for a provider, keeps the row fresh 30 s,
+    not 3 minutes. A request's result is
+    reused by the isolate's requests for 2 s (a finished result, never another request's promise).
   - Each share records its session's **open time on the chain's clock** (`session_opened_at`, from the contract's
     `get_session_opened` when the share is made), compared with the floor as the contract compares it (equality is
     live). A share with no open time (made before migration 0050, or the read failed) is judged by the safe rule:
@@ -3680,8 +3694,9 @@ What still limits a person at an unlocked browser:
     waits for the chain; past 15 minutes (or with no row) the request reads the chain itself (1.5 s in all) and with
     no good read unlock, wake and touch answer `503 sessions_floor_unavailable` ("try again"): nothing is revoked,
     nobody is signed out, and the vault keeps the session for the next try.
-    Sign-outs never wait for the row or the chain. Logs: `sessions_floor_read_failed`, `sessions_floor_stale` (at 3
-    and 15 minutes), `sessions_floor_unavailable`; none names an RPC URL.
+    Sign-outs never wait for the row or the chain. Logs: `sessions_floor_provider_failed` (each failed provider: its
+    host and reason, D1082), `sessions_floor_read_failed`, `sessions_floor_stale` (at 3 and 15 minutes),
+    `sessions_floor_unavailable`; none names an RPC URL (a host only: a path or query can carry an API key).
   - **How soon** after the owner's call executes a stolen profile's unlock is refused: about a minute (up to about
     75 s); a few seconds after `floor:refresh`; 3 minutes if the cron stopped; 15 minutes if every provider is down
     (then no unlock until a read works). A tab with the key already in memory ends at its next API contact
@@ -5064,9 +5079,9 @@ pays the user; only with their switch on and an entry signed does anything on sc
   the older bundle while the vault is newer can hit this, during a deploy. No SDK version gate is needed (D393's is
   for the partner's port; this message never reaches the partner's SDK).
 - **Not covered yet** (piece C's to settle): a swap paying someone else carries no field, so the window can't say
-  whose account it is (it reads as today: red, "Journear can't check what this does"); the reading uses the mainnet
-  demo's reviewed Sodax assets (Base and Stellar; ETH, USDC, EURC and XLM) until piece C's reviewed calls and hub-asset
-  table; a swap's deadline is checked on the vault's clock, and the window will check on its own.
+  whose account it is (it reads as today: red, "Journear can't check what this does"; kept so, D1081); the reading
+  uses the mainnet demo's reviewed Sodax assets (Base and Stellar; ETH, USDC, EURC and XLM) until piece C's reviewed
+  calls and hub-asset table; a swap's deadline is checked on the vault's clock, and the window will check on its own.
 
 Tests: `packages/core/test/sodax-own-addresses.test.ts` (when it is sent, every shape the validator refuses, an older
 window's exact keys frozen, not in the digest), `packages/web/test/vault/sodax-own-addresses.test.ts` (a demo and a
@@ -5100,8 +5115,8 @@ call, so it rests on gates that all fail closed:
   another account on Base or Stellar shows today's red ("Journear can't check what this does"), not W8: the vault
   sends `ownAddresses` only when the receiver is the user's own (`sodax-own-addresses.ts`), and the window can't
   tell another account from the user's without them. W8 there would need the vault to send a "someone else's
-  receiver" fact it computed itself, a product choice not made (D1080). With piece 3 on, W7, W8 and today's red all
-  make "Reject" the main button.
+  receiver" fact it computed itself; the Tech Lead chose to keep today's red there (D1080, D1081). With piece 3 on,
+  W7, W8 and today's red all make "Reject" the main button.
 - **The deadline hour that counts is the vault's**: the window reads with the device's clock, but the vault checks a
   swap's deadline (at most an hour away) on its server-corrected clock before it sends `ownAddresses`, and without
   them there is no card. A wrong device clock can only take a card away (test).
@@ -6641,15 +6656,25 @@ limits; a fork test of the gas constants on Base; success answered at head befor
 relayer or the fees caused is billed like any other (the billing record doesn't say whose doing it was); a reconciler
 outage longer than the relayer's memory past a deadline leaves rows `lost` (errs high).
 
-## The EVM transaction preview (D976; engine and window built, switched off in every env)
+## The EVM transaction preview (D976; engine and window built; on in sandbox-dev's manifest since D1076, off in every other env)
 
-**In force today: nothing reaches a user.** The engine (`packages/core/src/evm-preview/`, `architecture.md` "EVM
+**In force today: nothing reaches a user yet.** The engine (`packages/core/src/evm-preview/`, `architecture.md` "EVM
 transaction preview: core engine") and the approval window's part (phase 2, "EVM transaction preview: the approval
-window") are built, behind the manifest's `evm.preview` switch, which no manifest has. With it off (tests for each):
-the window shows no slot and calls nothing for it, `gen-envs` writes no `evmPreview`, the auth Worker gets no
+window") are built, behind the manifest's `evm.preview` switch. Only sandbox-dev's manifest has it (D1076, decision
+D3 of 2026-12-15: on for sandbox-dev after phase 4), and it reaches sandbox-dev's users only from its next page
+deploy (PRs 415 and 419 are merged, and the Tech Lead's provider probe passed on both chains on 2026-12-15:
+`operations.md` "EVM transaction preview"). Every other env is off, and only a testnet `local*`/`sandbox*` env can turn it on: the schema refuses the
+block anywhere else, and so do both generators that write it and deploy:env's pre-flight (`evmPreviewDevEnvProblem`).
+**A chain without a checked Permit2 pin can't be switched on**: the pages' build (`gen-envs`), the auth Worker's
+config (`gen api`) and `deploy:env`/`deploy:all` refuse a block naming a chain with no keccak-256 in
+`PERMIT2_CODE_HASHES` (`packages/core/src/evm-preview/permit2-pins.ts`, `evmPreviewPinProblems`; tests in
+`packages/env`, `packages/web`, `apps/api` and `scripts`), since the preview trusts the logs and reads of Permit2's
+address as Permit2's and the pin is what the probe checks the providers' code there against. With it off (tests for
+each): the window shows no slot and calls nothing for it, `gen-envs` writes no `evmPreview`, the auth Worker gets no
 `EVM_PREVIEW_ORIGINS`, and `/approve`'s CSP is as before (a production `/approve` still fetches nothing). The engine
 is not in `@hana-id/core`'s published build, and a test fails if anything but its tests, the probe script, the
-window's preview code, the build's env check and their tests imports it. The only other way to send anything is a
+window's preview code, the build's env check and their tests imports it, or if the API's config generator and
+deploy:env's pre-flight take anything from it but the pinned Permit2 table. The only other way to send anything is a
 person running `scripts/evm-preview-probe.ts` against endpoints they name (`operations.md`), which sends zero-value
 calls from the burn address `0x…dEaD` to itself (one with no fee, one paying the base fee) and nothing else.
 
@@ -6728,8 +6753,8 @@ What the engine guarantees (each a test in `packages/core/test/evm-preview/` or 
   Journear's reviewed list (none today).
 - **Test networks only**: the engine refuses any chain but Sepolia and Base Sepolia before any call.
 
-**In force only once an env's manifest switches it on (built, none does): who sees what** (decisions 1 and 2 of
-D976). For an EVM transaction the window can't fully read (no exact card, or one that says "and maybe more"), on
+**In force once an env's manifest switches it on and its pages are deployed (sandbox-dev's manifest does, D1076; live
+from its next page deploy): who sees what** (decisions 1 and 2 of D976). For an EVM transaction the window can't fully read (no exact card, or one that says "and maybe more"), on
 Sepolia or Base Sepolia in the manifest's list, the window sends the user's address and the unsigned transaction to
 the two public providers the manifest names for that chain (from two companies: different registrable domains, a
 manifest rule). With them go the user's internet address and the auth page's origin (the browser's `Origin` header);
@@ -6845,7 +6870,8 @@ it; a permission given with no standard log isn't read; Permit2's expiry isn't s
 is checked by the probe against a pinned hash per chain (Sepolia and Base Sepolia pinned 2026-12-15, each read from
 three public providers and matched with the explorer's verified Permit2; re-derived by the Tech Lead the same day on their own
 machine, operations.md "Permit2 code hash pins"; a chain without Permit2 has no Permit2 rows, since only its logs
-nominate it). The pin is checked by the probe only: the engine itself doesn't read Permit2's code at run time. "Would fail, short of
+nominate it; on a pinned chain the probe fails endpoints that return no code there, review of PR 423). The pin is
+checked by the probe only: the engine itself doesn't read Permit2's code at run time. "Would fail, short of
 funds" is worded as a caution, not as harmless: an app holding the signed transaction can send it later, once the
 account has the funds (review L1 of PR 270). A provider that invents a permission log only adds a read, which the other provider must match.
 Phase 4's known gaps (D1076, each a fixture on the anvil lane): a collection whose own `ownerOf` or `balanceOf` lies

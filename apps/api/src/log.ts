@@ -102,6 +102,18 @@ export interface LogFields {
   floorAgeMs?: number;
   failedReads?: number;
   ended?: number;
+  /**
+   * D1082, `sessions_floor_provider_failed`: the provider's host (never its URL: the path or query can carry an API key),
+   * the call its read stopped at, its block's age (`old_block`) and how many 429s were retried. With `rpcEndpoint`,
+   * `code` (the reason) and `status` (the HTTP status, when there was one).
+   */
+  rpcHost?: string;
+  /** Which read it was (`cron`: the minute's run or staff's, `request`: a request's own) and its bound in ms (8000, 1500). */
+  floorRun?: 'cron' | 'request';
+  boundMs?: number;
+  floorStep?: 'view' | 'block';
+  blockAgeMs?: number;
+  retries?: number;
 }
 
 /**

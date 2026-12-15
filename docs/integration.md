@@ -2065,7 +2065,7 @@ import { nearImplicitPublicKey, utf8 } from '@hana-id/core';
 import { encodeNearDelegateAction, nearDelegateNonce } from '@hana-id/core/near';
 
 const GUESTBOOK = 'hana-id-guestbook-dev1.testnet'; // on sandbox-dev's relay allowlist
-const RPC = 'https://rpc.testnet.near.org';
+const RPC = 'https://test.rpc.fastnear.com'; // any testnet RPC (rpc.testnet.near.org is deprecated)
 
 async function rpc(method: string, params: unknown) {
   const res = await fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });

@@ -71,7 +71,13 @@ export function wranglerConfig(m: Manifest, d1Id: string, env: Readonly<Record<s
     ...accountIdFields(w.cloudflare.accountId, 'watchdog.cloudflare.accountId', env),
     main: 'src/index.ts',
     compatibility_date: COMPATIBILITY_DATE,
-    compatibility_flags: ['nodejs_compat'],
+    // global_fetch_strictly_public, on every env (D1067): every fetch goes over the public internet, so the watchdog
+    // reads Hana's documents as partners do. Without it a Worker fetching a workers.dev URL of its own account gets
+    // Cloudflare's error 1042 page (sandbox* envs sharing the API's account, D125; `identity_jwks_unreadable` and
+    // `email_jwks_mismatch:fetch` on sandbox-dev from 2026-12-14), and a URL on a zone of its own account that a Worker
+    // route serves would go to the zone's origin, skipping that Worker and the zone's security settings. Every fetch is to a public service (NEAR RPC, Google,
+    // Hana's API and email issuer, SendGrid, Slack, the pager, the heartbeat), and none is to the watchdog itself.
+    compatibility_flags: ['nodejs_compat', 'global_fetch_strictly_public'],
     // @near-js/crypto imports secp256k1 (CJS/native, unused: the watchdog key is ed25519).
     alias: { secp256k1: './src/shims/secp256k1.ts' },
     // Its workers.dev URL, or a Custom Domain on a zone of its own account when `watchdog.url` names another host (D404).

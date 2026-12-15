@@ -946,7 +946,9 @@ const emailJwksMismatch: Playbook = {
   status: 'live',
   summary:
     "Journear's published email JWKS (`{emailIssuer.url}/v1/email/jwks.json`, the watchdog's `jwksUrl`) lists a key that isn't pinned, or lacks an active email key, or can't be fetched while email keys are active. Informational: the contract never reads it and the watchdog doesn't trust it.",
-  signals: ['Warning `email_jwks_mismatch` (Slack, email): `details.problems` lists each key; `email_jwks_mismatch:fetch` after 3 failed fetches.'],
+  signals: [
+    'Warning `email_jwks_mismatch` (Slack, email): `details.problems` lists each key; `email_jwks_mismatch:fetch` after 3 failed fetches, with why the fetch that raised it failed in its title and `details.last_error` (`http_<status>`, `http_<status>:cf_<code>` for a Cloudflare error page, `timeout`, `too_large`, `not_json`, `type_error` or `error`, the last two with `details.last_error_message`; kept while the warning stays open; D1067).',
+  ],
   impact: [
     "No direct risk: logins check the keys on chain. A published key that isn't pinned means the issuer Worker holds (or advertises) a key the watchdog would cancel or pause on if the council posted it; a missing active key means the issuer and the chain disagree about which keys sign.",
   ],
@@ -965,13 +967,14 @@ const emailJwksMismatch: Playbook = {
     {
       title: 'Fetch failing',
       who: 'the Tech Lead',
-      detail: "The issuer Worker is down or its route moved (email logins then fail too). Check the issuer's deployment; if the URL changed on purpose, set `jwksUrl` in the pins and redeploy the watchdog.",
+      detail:
+        "Read `details.last_error`. `http_404:cf_1042`: Cloudflare refused the watchdog's fetch of a workers.dev URL on its own account, so the watchdog's build lacks `global_fetch_strictly_public` (D1067): regenerate and redeploy the watchdog. Otherwise the issuer Worker is down or its route moved (email logins then fail too): check the issuer's deployment, and `curl` the JWKS from outside Cloudflare. If the URL changed on purpose, set `jwksUrl` in the pins and redeploy the watchdog.",
       commands: [c.watchdogGen, c.watchdogDeploy],
     },
   ],
   verify: ['The next run resolves the warning.'],
   followUps: [],
-  refs: ['docs/email-login-spec.md#issuer-configuration', 'docs/email-login-spec.md#watchdog-appswatchdog', 'D190'],
+  refs: ['docs/email-login-spec.md#issuer-configuration', 'docs/email-login-spec.md#watchdog-appswatchdog', 'D190', 'D1067'],
   related: ['email-issuer-key-compromised', 'api-or-cloudflare-compromised'],
 };
 
@@ -1122,6 +1125,7 @@ const identityJwksForged: Playbook = {
     'Critical `identity_key_unpinned` (`details.keys`: each kid, thumbprint and `reason`: `not_pinned`, `not_p256`, `extra_members`, or `pins_unreadable` while `IDENTITY_PINS` is malformed, which also pages `pins_invalid:identity`). With nothing pinned at all, every published key is unpinned.',
     'Critical `identity_private_key_published` (`details.keys[].private`: the member names, never the values) and `identity_discovery_mismatch` (`details.field`: `issuer` or `jwks_uri`, with `expected` and `published`).',
     'Critical `identity_jwks_unreadable:<jwks|discovery>:answer:<reason>` (`redirect`, `too_large`, `not_json`, `duplicate_members`, `bad_shape`) at once, or `:sustained` after 3 failed fetches in a row: each can hide a key from the watchdog that partners still see.',
+    "A `:sustained` page says why the fetch that raised it failed, in its title and `details.last_error` (D1067; kept while it stays open, the check's note says each run's): `http_<status>`, `http_<status>:cf_<code>` for a Cloudflare error page, `timeout`, `too_large`, `not_json`, `type_error` or `error` (the last two with `details.last_error_message`). Never a body.",
     "`/status` `identity`: the pins in force and the last good reads, each key judged. The outside probe (GitHub Actions workflow `identity-probe`, every 3 hours, from outside Cloudflare; turned off while only testnet runs, D387) failing on the same env is a second view: the watchdog's own fetch comes from Cloudflare's network and can be told apart.",
   ],
   impact: [
@@ -1130,6 +1134,13 @@ const identityJwksForged: Playbook = {
     'Detection, not prevention: someone who controls Journear\'s Cloudflare account can serve the watchdog a clean JWKS and partners another, or publish a key between two runs. Only partners that pin thumbprints are safe from that.',
   ],
   steps: [
+    {
+      title: 'A `:sustained` page with `last_error` `http_404:cf_1042`',
+      who: 'the Tech Lead',
+      detail:
+        "Cloudflare's error 1042: a Worker fetched a workers.dev URL of its own Cloudflare account without `global_fetch_strictly_public` (sandbox* envs whose watchdog shares the API's account, D125). `gen` sets the flag on every watchdog since D1067: regenerate and redeploy the watchdog, then check the JWKS from outside Cloudflare (next step). Other codes, or 1042 from a watchdog that has the flag: go on below.",
+      commands: [c.watchdogGen, c.watchdogDeploy],
+    },
     {
       title: 'Rule out a rotation deployed in the wrong order, or a page expected during an incident',
       who: 'the Tech Lead',
@@ -1165,7 +1176,7 @@ const identityJwksForged: Playbook = {
   ],
   verify: ["The next run resolves the alert: every published key pinned and clean, no private member, the discovery document's issuer and jwks_uri as configured, both answers readable.", '`/status` `identity.jwks.unpinned` and `identity.jwks.private` are 0, and the outside probe passes.'],
   followUps: ["Write the post-mortem: how the key got into the JWKS. Check that the watchdog's own Cloudflare account wasn't touched (watchdog-compromised)."],
-  refs: ['docs/identity-token-spec.md#jwks-and-discovery', 'docs/operations.md#identity-token-keys', 'apps/watchdog/README.md#what-a-run-does-every-5-min', 'D210', 'D211'],
+  refs: ['docs/identity-token-spec.md#jwks-and-discovery', 'docs/operations.md#identity-token-keys', 'apps/watchdog/README.md#what-a-run-does-every-5-min', 'D210', 'D211', 'D1067'],
   related: ['api-or-cloudflare-compromised', 'identity-signing-key-compromised', 'identity-jwks-degraded', 'watchdog-compromised'],
 };
 

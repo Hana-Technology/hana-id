@@ -3714,8 +3714,8 @@ before. Independent jobs (one failing doesn't skip the others):
   provider's HTTP 429 is retried up to twice (after 150 to 400 ms, or its `Retry-After` when longer) while its 8 s
   leave at least 300 ms, at most 2 retries a run over every provider (D1082). A request's own read (the vault
   endpoints' floor check past the grace, and the background refresh) retries nothing, gives the last provider 250 ms
-  once all the others have answered with a good read among them (both, with two), records a read one provider alone
-  made good as fresh for 30 s only, and its result is reused by the isolate's requests for 2 s (`requestRead`). It
+  once all the others have answered with two good reads among them (both, with two providers; failures don't
+  count), records a read with one good read, or one that stopped waiting for a provider, as fresh for 30 s only, and its result is reused by the isolate's requests for 2 s (`requestRead`). It
   writes `sessions_floor` with `floor_ms = MAX(floor_ms, read)` and `checked_at`, so the value is never lowered.
   Each provider whose read was no good logs `sessions_floor_provider_failed` (warn: `rpcEndpoint`, `rpcHost` (the
   host only), `code` (`timeout`, `network`, `http_429`, `http_5xx`, `not_jsonrpc`, `not_synced`, `rpc_error`,

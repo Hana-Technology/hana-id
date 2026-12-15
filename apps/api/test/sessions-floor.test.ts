@@ -24,6 +24,7 @@ import {
   FLOOR_RUN_RETRIES,
   NULL_OPENED_MARGIN_MS,
   ONE_READ_FRESH_MS,
+  REQUEST_GOOD_QUORUM,
   REQUEST_SHARE_MS,
   type FloorReads,
   floorFresh,
@@ -604,6 +605,47 @@ describe('each provider\'s failure, logged and returned (D1082)', () => {
     const row = (await getFloorRow(env.DB, SIGNER))!;
     expect(row.checkedAt).toBe(t - FLOOR_FRESH_MS + ONE_READ_FRESH_MS);
     expect(floorFresh(row, t + ONE_READ_FRESH_MS - 1)).toBe(true);
+    expect(floorFresh(row, t + ONE_READ_FRESH_MS)).toBe(false);
+  });
+
+  it('a failed read never counts toward a request\'s settle: two fast failures and one good old floor wait for a slower provider\'s raise (review after PR 429)', async () => {
+    expect(REQUEST_GOOD_QUORUM).toBe(2);
+    const D = 'https://d.rpc.test';
+    const four = { ...env, NEAR_RPC: A, NEAR_RPC_FALLBACKS: JSON.stringify([B, C, D]) } as typeof env;
+    const after = (ms: number, r: FloorRead): typeof readFloorAt => async () => (await new Promise((res) => setTimeout(res, ms)), r);
+    // FastNear's and ZAN's 429s at once, an old floor at once, the raise 600 ms later (past the 250 ms settle).
+    const byUrl: Record<string, typeof readFloorAt> = {
+      [A]: after(0, { ok: false, reason: 'http_429', status: 429 }),
+      [B]: after(0, { ok: false, reason: 'http_429', status: 429 }),
+      [C]: after(0, { ok: true, floorMs: 100 }),
+      [D]: after(600, { ok: true, floorMs: 200 }),
+    };
+    const r = await readFloor(four, now, REQUEST_READ_TIMEOUT_MS, (u, ...rest) => byUrl[u]!(u, ...rest), 'request');
+    expect(r).toMatchObject({ best: 200, good: 2, failed: 2 });
+    expect(r.providers.some((p) => p.reason === 'not_waited')).toBe(false);
+    expect(requestCheckedAt(r, now)).toBe(now);
+    // One good read and nothing else in time: the full bound is waited, never 250 ms.
+    const slow: Record<string, typeof readFloorAt> = { ...byUrl, [D]: () => new Promise<FloorRead>(() => undefined) };
+    const t0 = Date.now();
+    const lone = await readFloor(four, now, 400, (u, ...rest) => slow[u]!(u, ...rest), 'request');
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(390);
+    expect(lone).toMatchObject({ best: 100, good: 1, failed: 3 });
+  });
+
+  it('a request\'s read that stopped waiting for a provider keeps the row fresh ONE_READ_FRESH_MS only, even with two good reads', async () => {
+    const twoAndCut: FloorReads = {
+      best: 5,
+      good: 2,
+      failed: 1,
+      providers: [{ host: 'a', ok: true }, { host: 'b', ok: false, reason: 'http_429' }, { host: 'c', ok: true }, { host: 'd', ok: false, reason: 'not_waited' }],
+    };
+    expect(requestCheckedAt(twoAndCut, now)).toBe(now - FLOOR_FRESH_MS + ONE_READ_FRESH_MS);
+    // Through the judge: A and C good, B hangs (not waited for): the row is fresh 30 s, not 3 minutes.
+    providers({ [A]: { floor: 9 }, [B]: { hang: true }, [C]: { floor: 8 } });
+    const t = Date.now();
+    expect(await judgeFloor(threeProviders, { floorMs: null, checkedAt: null }, t)).toEqual({ ok: true, floorMs: 9, readChain: true });
+    const row = (await getFloorRow(env.DB, SIGNER))!;
+    expect(row.checkedAt).toBe(t - FLOOR_FRESH_MS + ONE_READ_FRESH_MS);
     expect(floorFresh(row, t + ONE_READ_FRESH_MS)).toBe(false);
   });
 

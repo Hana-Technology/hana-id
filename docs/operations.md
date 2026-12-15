@@ -4249,9 +4249,11 @@ record). Two kinds of read:
   is retried up to twice, after 150 to 400 ms or its `Retry-After` if longer, while 300 ms of its 8 s are left; at
   most 2 retries in the whole run.
 - **A request's own** (past the 15 minutes, or the background refresh of a 3 to 15 minute old row): 1.5 s, no
-  retry. Once every provider but one has answered (both, with two) and one answer is good, the last gets 250 ms more:
-  a provider slower than 1.5 s (Intear) never holds it up, and the fastest provider (ZAN) never decides alone. A good
-  read from one provider alone keeps the row fresh 30 s, not 3 minutes. Its result is reused by the isolate's other
+  retry. Once every provider but one has answered (both, with two) and two of the answers are good reads (failures
+  don't count), the last gets 250 ms more: a provider slower than 1.5 s (Intear) never holds it up, and the fastest
+  provider (ZAN) never decides alone. With fewer than two good reads, every provider still in flight gets the whole
+  1.5 s. A read with one good read, or that stopped waiting for a provider, keeps the row fresh 30 s, not 3 minutes,
+  so the next read comes soon. Its result is reused by the isolate's other
   requests for 2 s (a result, never another request's wait), so after an outage the first good read can be 2 s late.
 
 **Fetches a run.** Each run is one invocation; the free plan allows it 50 outside fetches (D1 and the other bindings
@@ -4280,7 +4282,7 @@ is there for the cron's 8 s (a request doesn't wait for it once the others have 
 
 | Log line (level) | Means | Do |
 |---|---|---|
-| `sessions_floor_provider_failed` (warn: `rpcEndpoint`, `rpcHost`, `code`, `floorRun`, `boundMs`, `status`, `floorStep`, `blockAgeMs`, `retries`) | One provider's read was no good; another may still have been (D1082). `floorRun` is `cron` (`boundMs` 8000) or `request` (1500); a request gives the last provider 250 ms once the others have answered with a good read among them, and doesn't log the one it stopped waiting for. `code`: `timeout`, `network`, `http_429`, `http_5xx`, `not_jsonrpc`, `not_synced`, `rpc_error` (the node's own JSON-RPC error, e.g. a deprecated endpoint's 403), `shape`, `no_block_time`, `old_block` (`blockAgeMs` over 60 s), `future_value`, `internal`. The host only, never the URL | Nothing while it comes and goes. The same host failing every minute: replace it (below) before it is the last one |
+| `sessions_floor_provider_failed` (warn: `rpcEndpoint`, `rpcHost`, `code`, `floorRun`, `boundMs`, `status`, `floorStep`, `blockAgeMs`, `retries`) | One provider's read was no good; another may still have been (D1082). `floorRun` is `cron` (`boundMs` 8000) or `request` (1500); a request gives the last provider 250 ms once the others have answered with two good reads among them, and doesn't log the one it stopped waiting for. `code`: `timeout`, `network`, `http_429`, `http_5xx`, `not_jsonrpc`, `not_synced`, `rpc_error` (the node's own JSON-RPC error, e.g. a deprecated endpoint's 403), `shape`, `no_block_time`, `old_block` (`blockAgeMs` over 60 s), `future_value`, `internal`. The host only, never the URL | Nothing while it comes and goes. The same host failing every minute: replace it (below) before it is the last one |
 | `sessions_floor_read_failed` (error) | No provider gave a good read this minute: all down, lagging (block over 60 s old), or answering a wrong shape | Read the `sessions_floor_provider_failed` lines of the same minute for each provider's reason; nothing while it is alone; check the providers if it repeats |
 | `sessions_floor_stale` `stale` (error) | No good read for 3 minutes: unlocks still answer from the row at once, each starting a refresh behind it | Run `floor:refresh` and read its per-provider lines; check the API's cron (Workers dashboard, Triggers) |
 | `sessions_floor_stale` `unavailable` (error) | No good read for 15 minutes (or no row): an unlock that can't read the chain itself is answered `503 sessions_floor_unavailable`; nobody is signed out, and tabs with the key in memory keep working | Restore an RPC provider; `floor:refresh` shows when a read works again, and unlocks work from that read |

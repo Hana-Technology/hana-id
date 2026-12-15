@@ -10642,9 +10642,13 @@ Every entry must show a `block_hash`. If a provider leaves it out, every address
 
 ### Longer sessions (up to 7 days): the switch and the order (D1008)
 
-**Built 2026-12-10; on in no env.** On sandbox-dev steps 1 and 2 below are done (migration 0046 and this API, the
-second deploy of 2026-12-10; the contract went v5 → v7 on 2026-12-14, "Upgrading the signer to v7"); steps 3 and 4
-are not. A user stays signed in for at most 23 h 50 min today. The
+**Built 2026-12-10; switched on for sandbox-dev (D1074, decided by the Tech Lead 2026-12-15), on in no other env.**
+On sandbox-dev steps 1 and 2 below are done (migration 0046 and this API, the second deploy of 2026-12-10; the
+contract went v5 → v7 on 2026-12-14, "Upgrading the signer to v7"). Step 3 is committed (`envs/sandbox-dev.json` has
+`"longSessions": { "enabled": true }`) and takes effect at sandbox-dev's next `deploy:env` (or `deploy:all`) of the
+API and the email issuer: no migration, no secret, no contract step. Step 4 is not done: every app stays at 23 h 50
+min until it is raised, so until then a user stays signed in for at most 23 h 50 min. The manifest's switch is
+refused on any network but testnet (the schema) and outside `local*`/`sandbox*` envs (both generators, D1074). The
 Tech Lead decided on 2026-12-09 that this may become 7 days (D999). Three things must all be true before any user
 gets it, and they are done in this order. **Doing them in another order breaks sign-in for the apps that were
 given a longer length** (the contract or the email issuer refuses the sign-in), never anyone's wallet.
@@ -10653,7 +10657,7 @@ given a longer length** (the contract or the email issuer refuses the sign-in), 
 |---|---|---|---|
 | 1 | Apply migration `0046_session_ttl_week.sql` to the API's D1, then deploy the API of this build or later. The switch is **off**: nothing a user or partner sees changes | A person: `pnpm deploy:prepare <env>`, `pnpm deploy:migrate <env>`, `pnpm deploy:env <env>` ("Simpler deploy") | `deploy:prepare` lists no pending migration; `deploy:env` ends with its own checks passed |
 | 2 | Upgrade the contract to layout v6 ("Upgrading the signer to v6", above). Before it the contract refuses any session longer than 24 hours | The council, the five `contract:*` commands | `get_governance` shows `state_version` 6, or 7 for an env that went v5 → v7 (sandbox-dev) |
-| 3 | Turn the switch on: add `"longSessions": { "enabled": true }` to `envs/<env>.json` (testnet only: the manifest is refused on any other network), commit it, and deploy **the email issuer and the API** from that commit (`pnpm deploy:env <env>` does both) | A person | The generated `wrangler.jsonc` of `apps/api` and of `apps/email-issuer` each has `"LONG_SESSIONS": "on"` |
+| 3 | Turn the switch on: add `"longSessions": { "enabled": true }` to `envs/<env>.json` (testnet `local*`/`sandbox*` envs only: the manifest is refused on any other network, and `gen` refuses it in any other env), commit it, and deploy **the email issuer and the API** from that commit (`pnpm deploy:env <env>` does both) | A person | The generated `wrangler.jsonc` of `apps/api` and of `apps/email-issuer` each has `"LONG_SESSIONS": "on"` |
 | 4 | Only now give apps a longer length, one app at a time: the partner on **Login & sessions** in the console (the row then reads "1 hour to 6 days 23 hours"; the field is in hours and says a day or more in days and hours beside it; the most it takes is 167.83, which is 7 days less 10 minutes), or staff with `admin <env> app:settings <app> --session-ttl 167h50m [--idle-ttl …] --remote` | The app's owner, or staff | Sign in on that app; `get_session` for the new session shows an end about 7 days ahead; the wallet opens without a sign-in the next day |
 
 - **Step 1 is safe by itself and safe to leave for any length of time.** With the switch off the API accepts what

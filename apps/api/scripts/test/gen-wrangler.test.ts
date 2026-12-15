@@ -69,7 +69,8 @@ const updaterKey = KeyPair.fromRandom('ed25519').toString();
 // tests assume none, and the email login tests add their own fixture block.
 // And without its dashboard blocks (sandbox-dev has them since M4): the exact-vars tests are for an env that runs the API
 // only; the batch C tests add a fixture set, and "sandbox-dev's own" cases below read the real manifest.
-const { identityToken: _identity, emailIssuer: _emailIssuer, console: _console, files: _files, admin: _admin, usage: _usage, email: _email, ownerGrantDelayMs: _ownerGrant, ...manifest } =
+// And without its longSessions switch (on in sandbox-dev since D1074): the exact-vars tests are for an env without it.
+const { identityToken: _identity, emailIssuer: _emailIssuer, console: _console, files: _files, admin: _admin, usage: _usage, email: _email, ownerGrantDelayMs: _ownerGrant, longSessions: _longSessions, ...manifest } =
   loadEnv('sandbox-dev');
 
 /** `main`'s manifest for the cases that aren't about the usage ledger: sandbox-dev without its `usage` block (gen refuses to drop a ledger silently, D924). */
@@ -285,12 +286,21 @@ describe('wrangler.jsonc', () => {
     expect((wranglerConfig(loadEnv('sandbox-dev'), LOCAL_D1_ID) as { vars: Record<string, string> }).vars.PARTNER_LABELS).toBeUndefined();
   });
 
-  it('writes LONG_SESSIONS = "on" only when the manifest turns longer sessions on (D1008); sandbox-dev’s config has none', () => {
+  it('writes LONG_SESSIONS = "on" only when the manifest turns longer sessions on (D1008); sandbox-dev’s config has it (D1074)', () => {
     const vars = (m: unknown) => (wranglerConfig(manifestSchema.parse(m), LOCAL_D1_ID) as { vars: Record<string, string> }).vars;
     expect(vars(manifest).LONG_SESSIONS).toBeUndefined();
     expect(vars({ ...manifest, longSessions: { enabled: false } }).LONG_SESSIONS).toBeUndefined();
     expect(vars({ ...manifest, longSessions: { enabled: true } }).LONG_SESSIONS).toBe('on');
-    expect((wranglerConfig(loadEnv('sandbox-dev'), LOCAL_D1_ID) as { vars: Record<string, string> }).vars.LONG_SESSIONS).toBeUndefined();
+    expect((wranglerConfig(loadEnv('sandbox-dev'), LOCAL_D1_ID) as { vars: Record<string, string> }).vars.LONG_SESSIONS).toBe('on');
+  });
+
+  it('D1074: refuses longSessions on outside local*/sandbox* envs, and writes nothing then', () => {
+    const gen = (name: string, enabled: boolean) => wranglerConfig({ ...manifest, name, longSessions: { enabled } } as Manifest, LOCAL_D1_ID) as { vars: Record<string, string> };
+    for (const name of ['other-env', 'staging', 'prod-testnet']) {
+      expect(() => gen(name, true), name).toThrow(/longSessions\.enabled is for local\*\/sandbox\* envs only \(D1074\)/u);
+      expect(gen(name, false).vars.LONG_SESSIONS, name).toBeUndefined();
+    }
+    expect(gen('sandbox-x', true).vars.LONG_SESSIONS).toBe('on');
   });
 
   it('binds the email issuer only when asked (--issuer-binding), and only where there is one: no deploy config has the binding', () => {

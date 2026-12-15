@@ -376,6 +376,18 @@ export function longSessionsProblem(m: { network: string; longSessions?: { enabl
 }
 
 /**
+ * D1074: longer sessions on is for dev envs only (`local*`, `sandbox*`; on in sandbox-dev since 2026-12-15) until a
+ * go-live decision (`mainnet-readiness.md` 1.24, 1.26): a testnet env of any other name (staging, a production-like
+ * testnet env) needs that decision too. Not a schema rule, as the dev-env rule of `allowSignerFullAccessKey` and the
+ * watchdog's `sameAccountAsApi` are not (a schema refusal would break every fixture that renames sandbox-dev): the
+ * two generators that write the var (`LONG_SESSIONS`, the API's and the email issuer's `gen-wrangler`) refuse it.
+ */
+export function longSessionsDevEnvProblem(m: { name: string; longSessions?: { enabled: boolean } | undefined }): string | null {
+  if (m.longSessions?.enabled !== true || isDevEnv(m.name)) return null;
+  return `envs/${m.name}.json: longSessions.enabled is for local*/sandbox* envs only (D1074): turning sessions of up to 7 days on for ${m.name} needs its own decision first`;
+}
+
+/**
  * passkey-spec.md piece 6, P5-a: the manifest's passkey switch. Its passkey domain must be the auth origin's exact host
  * ("Domains and pages": `rp_id = host(authOrigin)`, never a parent name), so a changed `authOrigin` can't move it
  * unseen; and it is testnet only until production's passkey domain is chosen (D966 decision 14) and passkeys are
@@ -672,7 +684,9 @@ export const manifestSchema = z
      * until its contract is layout v6): 24 hours and 23 h 50 min, as before. Turn it on only AFTER the env's API of
      * that build is deployed and the contract there is upgraded to layout v6 (docs/operations.md "Longer sessions":
      * an older contract refuses a session over 24 hours, at the relayer's cost). An auto-approve consent stays at
-     * 23 h 50 min at most either way. Refused on any network but testnet until that decision (`longSessionsProblem`).
+     * 23 h 50 min at most either way. Refused on any network but testnet until that decision (`longSessionsProblem`),
+     * and by the generators outside `local*`/`sandbox*` envs (`longSessionsDevEnvProblem`, D1074). On in sandbox-dev
+     * since D1074 (2026-12-15).
      */
     longSessions: z.object({ enabled: z.boolean() }).strict().optional(),
     /**

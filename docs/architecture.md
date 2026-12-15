@@ -1007,7 +1007,7 @@ and 2 h: SQLite can't change one without rebuilding `apps`) are reached by no wr
 `apps/api/scripts/test/hot-db-reads.test.ts` holds (the Playwright stack's seeds use the constants too). Migration
 0036 sets the same values on every existing app that isn't deleted (data only, no ledger row). 23 h 50 min is the top
 of the range an app may choose (1 h to 23 h 50 min; idle from 15 min to the session length) and 10 minutes under the
-contract's 24 h cap (in an env whose manifest has `longSessions.enabled`, D1008, on nowhere: 1 h to 7 days less 10
+contract's 24 h cap (in an env whose manifest has `longSessions.enabled`, D1008, on in sandbox-dev only, D1074: 1 h to 7 days less 10
 minutes, 10 minutes under the v6 contract's 7-day cap; the API serves every app's length held to the env's limit,
 `effectiveSettings`, and no default moved). The on-chain session is asked for the same length, so the share, the record and the session end
 at the same moment. With both limits equal, a share's `idle_until` equals its `abs_expires_at` from creation and no
@@ -2634,8 +2634,8 @@ a verified passkey proof, and a token identity's path can never equal a passkey 
 
 **The longest session is 7 days** (D999) for every sign-in method, in the same layout. The API still asks for at
 most 24 hours less a minute (`apps/api/src/validate.ts`) unless the env's manifest turns longer sessions on
-(`longSessions.enabled` → the var `LONG_SESSIONS`, D1008: then 7 days less a minute, and an app's session length up
-to 7 days less 10 minutes); the order of deploys is in `operations.md` "Longer sessions (up to 7 days): the switch
+(`longSessions.enabled` → the var `LONG_SESSIONS`, D1008, on in sandbox-dev since D1074: then 7 days less a minute,
+and an app's session length up to 7 days less 10 minutes); the order of deploys is in `operations.md` "Longer sessions (up to 7 days): the switch
 and the order".
 
 **Tests:** `src/tests/email/passkeys.rs` (41 unit tests: the shared vectors through the real methods, every refusal

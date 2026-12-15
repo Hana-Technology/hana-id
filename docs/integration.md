@@ -319,6 +319,16 @@ at the top). A new environment means a new release.
 
 ### Release notes
 
+**2026-12-15: stay signed in for up to 7 days on `sandbox-dev`** (a change on Journear's side, not an SDK release:
+nothing to install, and no code of yours changes. From `sandbox-dev`'s next deploy.)
+
+- On **Login & sessions**, the session limit can now be set up to 6 days 23 h 50 min (7 days less 10 minutes). Your
+  app's limit doesn't change by itself: it stays at what it is (23 h 50 min by default) until you raise it.
+- A longer limit means a user who comes back within it opens the wallet with no sign-in. It also means someone with
+  that user's unlocked browser can use the wallet for that long.
+- Auto-approve still asks the user again at least once a day.
+- Other environments: unchanged (at most 23 h 50 min).
+
 **0.8.0** (after 0.7.0, **not yet published**: until Journear sends you its tarballs, stay on 0.7.0; same
 environments: `sandbox-dev`). Code written for 0.7.0 builds as it is, unless it lists every sign-in method or every
 `loginProgress` step in a `switch` or a type of its own: add `'passkey'`. Nothing the SDK already did changed.
@@ -1414,7 +1424,7 @@ You set these per app in the partner portal: **Login & sessions** for the first 
 | Setting | Values | Default |
 |---|---|---|
 | Persistence | `'session'` (the wallet survives reloads under a server-held share) or `'none'` (every page load logs in) | `'session'` |
-| Session limit | 1 h to 23 h 50 min | 23 h 50 min |
+| Session limit | 1 h to 23 h 50 min; on `sandbox-dev`, up to 6 days 23 h 50 min (7 days less 10 minutes) | 23 h 50 min |
 | Idle limit | 15 min to the session limit | the session limit (23 h 50 min) |
 | Raw signing | `'off'` or `'approval'` | `'off'` |
 | Auto-approve policy | none, or a policy ([section 9](#9-auto-approve-policies)) | none |

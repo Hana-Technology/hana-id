@@ -299,6 +299,8 @@ export const SECURITY_EVENT_TITLES: Readonly<Record<(typeof SECURITY_EVENT_KINDS
   fingerprint_write_volume: 'Instant sign-in: many more wallet records written in an hour than usual',
   // D1060: the passkey removal burst alarm (migration 0049).
   passkey_removal_burst: 'Passkeys: many passkey removals asked, or cancelled by another sign-in, across the environment',
+  // D1077: the owner's "end every session" time raised, and the vault's sign-ins from before it ended (migration 0050).
+  sessions_floor_raised: 'Every session ended by the owner: sign-ins from before it were signed out',
 };
 
 /** A security event's kind in words; an unknown kind reads as its own words. */

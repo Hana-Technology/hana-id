@@ -2020,7 +2020,9 @@ provider name can't contain `#`.
     of 23 h 50 min. The Tech Lead accepted this trade on 2026-12-09 (D999). The limits that end it earlier are
     unchanged: the user's sign-out of that device or of every device (Passport Home), the app's idle limit, the
     2-hour limit on the key in an open tab's memory, a change of the account's sign-in methods, and the owner's
-    `set_sessions_valid_from_ms`. Revoking on chain (`revoke_session`) works for the session's whole life.
+    `set_sessions_valid_from_ms`, which since D1077 also stops the unlock (about a minute after it executes; "The
+    owner's end every session" under "How long a browser stays unlocked"; **no app is raised above 23 h 50 min on an
+    env before that build is deployed there**). Revoking on chain (`revoke_session`) works for the session's whole life.
   - **Auto-approve consents do not follow** (decided 2026-12-10): a consent ends at most 23 h 50 min after it is
     given (`MAX_CONSENT_MS`, `packages/core/src/policy/validate.ts`), less if the policy's `maxConsentMs` or the
     session's end is sooner, whatever the session's length. Until D1008 only the vault applied that cap; **the API
@@ -3630,6 +3632,38 @@ What still limits a person at an unlocked browser:
 - **"Sign out this device" in Passport Home**, from any other device, revokes the share: the next unlock is refused at
   once. A tab that holds the key ends within about a minute (a few minutes in a tab nobody is using; `share-status`,
   D690); a dormant tab doesn't ask, and ends at its next request that uses the key or its next identity token.
+- **The owner's "end every session"** (`set_sessions_valid_from_ms`, the council; D1077, migration 0050). Before
+  D1077 it ended every session on chain but not an unlock: a still-unlocked browser kept opening the wallet from its
+  saved sign-in until the share's own end. Now the unlock (page load and wake) and the touch refuse a share whose
+  session was opened before that time (`410 share_revoked`, the usual "signed out"; the record is deleted), and the
+  API revokes those shares and blanks their wrapped keys. How it holds:
+  - The API keeps the chain's value in one D1 row (`sessions_floor`), read by its cron **every minute** from every
+    RPC provider on its own; the highest good read wins, so one lagging provider can't hide a raise. A good read has
+    the right shape, comes from a block under 60 s old, and is no more than now + 2 minutes; the row is never
+    lowered. Staff's `admin <env> floor:refresh` reads it at once (it carries no value: nobody can set or lower the
+    row through the API). `apps/api/src/vault/floor.ts`.
+  - Each share records its session's **open time on the chain's clock** (`session_opened_at`, from the contract's
+    `get_session_opened` when the share is made), compared with the floor as the contract compares it (equality is
+    live). A share with no open time (made before migration 0050, or the read failed) is judged by the safe rule:
+    cut off while it was made before the floor + 7 days + 2 minutes. That rule can only end more shares, never fewer.
+  - The condition is in the statement that moves the share (`advanceShare`'s slide and wake), and in the share row's
+    read, which carries the stored floor in the same statement: a raise that lands between the read and the counter
+    move still refuses, and the normal unlock makes no extra D1 statement and no chain call. `share-status` and
+    Passport Home read the same condition, so a cut-off share reads `revoked` before the sweep reaches it.
+  - **When the chain can't be read**: under 3 minutes since the last good read the row decides; from 3 to 15 minutes
+    the request reads the chain itself (1.5 s per provider) and lets the unlock through on the row if that fails;
+    past 15 minutes (or with no row) and no good read, unlock, wake and touch answer `503 sessions_floor_unavailable`
+    ("try again"): nothing is revoked, nobody is signed out, and the vault keeps the session for the next try.
+    Sign-outs never wait for the row or the chain. Logs: `sessions_floor_read_failed`, `sessions_floor_stale` (at 3
+    and 15 minutes), `sessions_floor_unavailable`; none names an RPC URL.
+  - **How soon** after the owner's call executes a stolen profile's unlock is refused: about a minute (up to about
+    75 s); a few seconds after `floor:refresh`; 3 minutes if the cron stopped; 15 minutes if every provider is down
+    (then no unlock until a read works). A tab with the key already in memory ends at its next API contact
+    (`share-status` about a minute while shown; at the latest the 2-hour in-memory limit).
+  - **Not covered:** an API rolled back below D1077 reopens the gap (`operations.md`). While the safe rule applies (7
+    days after a raise), a new share whose open time can't be read is refused (`404 unknown_session`) and that
+    sign-in stays in its tab only. Tests: `apps/api/test/sessions-floor.test.ts`, `migration-0050.test.ts`,
+    `apps/api/scripts/test/floor-sources.test.ts`.
 - **Taking the private key out** needs a new sign-in of its own (Google asked again, or a new email code) in the
   export window; an unlocked browser alone can't export.
 - **The app's owner can choose shorter limits** on **Login & sessions** (down to 15 minutes without use and 1 hour
@@ -3806,8 +3840,9 @@ Other effects of an idle limit as long as the session, each accepted with the de
 - **Identity tokens** are minted for as long as the share is live (a dormant session mints without the key), so a
   partner's backend session built on them now lasts the day without the user doing anything; `sid` and the 1 h token
   life are unchanged.
-- **Share revocation after a link change, the session floor** and anything else described as "until the share's
-  absolute limit" is now up to 23 h 50 min by default, not 12 h.
+- **Share revocation after a link change** and anything else described as "until the share's absolute limit" is now
+  up to 23 h 50 min by default, not 12 h. The owner's session floor no longer is (D1077: the unlock checks it,
+  "The owner's end every session" above).
 - **Passport Home's "Last opened or approved here"** no longer comes from the idle limit's slide
   (`idle_until − idle_ttl_ms`, D610), which says nothing once the slide is at the share's end. It is the later of the
   share's two stored times (D971): the last page load or sign-in, or the last approval or Allow. A page can make it

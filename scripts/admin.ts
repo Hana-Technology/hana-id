@@ -74,6 +74,7 @@ import { apiPrivateD1Execute, d1Execute, issuerD1Execute } from './lib/d1.ts';
 import { type UserCmdDeps, userFindCommand, userList } from './lib/admin-users.ts';
 import { retentionIssuer } from './lib/admin-retention.ts';
 import { statusTokenFromSecrets, watchdogTestPage } from './lib/admin-test-page.ts';
+import { cloudflaredAccessToken, floorRefresh } from './lib/admin-floor.ts';
 import { type SupportLedgerConn, supportLookupCommand } from './lib/admin-support.ts';
 import { LABELS_CHECK_USAGE, labelsCheck, readBaselineFile, writeNewSecretJson } from './lib/admin-labels-check.ts';
 import { apiSecretNames, observe } from './lib/deploy-check.ts';
@@ -203,6 +204,11 @@ const USAGE = `Usage: admin.ts <env> <command> [options] [--remote]
                a clearly labelled test critical page, sent by the deployed watchdog on every critical channel (D449):
                the channels it would use without --yes; with it, one send, each channel's result reported, and no
                alert opened (no ack, no re-send). At most one per 5 min. Reads .secrets/<env>/watchdog-secrets.json
+  floor:refresh
+               "refresh now" for the owner's "end every session" floor (D1077): the API reads
+               get_config().sessions_valid_from_ms from the chain at once and ends the shares a raise cut off, instead
+               of at its next 1-minute run. Sends no value. Through the admin Worker, as you: needs \`cloudflared access
+               login <admin origin>\` first. Run it right after set_sessions_valid_from_ms executes
   council:replace-member --remove <old member> --add <new member> [--member <m>] [--approve-with <m>] [--yes]
                replace a council member: a RemoveMemberFromRole and an AddMemberToRole proposal on the council DAO
                (2 of 3 kept); --approve-with (dev envs on testnet only) approves both in the same command; elsewhere
@@ -259,6 +265,7 @@ const COMMANDS = [
   'retention:issuer',
   'support:lookup',
   'watchdog:test-page',
+  'floor:refresh',
   'home:client:add',
   'home:listing',
   'labels:check',
@@ -465,6 +472,9 @@ async function main(): Promise<void> {
       return;
     case 'council:replace-member':
       await councilReplaceMemberCmd(m, args, ownerDeps(m));
+      return;
+    case 'floor:refresh':
+      await floorRefresh(m, { fetch, accessToken: cloudflaredAccessToken, log: (line) => console.log(line), now: () => Date.now() });
       return;
     case 'watchdog:test-page':
       await watchdogTestPage(m, args.flag('yes'), { fetch, token: () => statusTokenFromSecrets(m.name), log: (line) => console.log(line) });

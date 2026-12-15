@@ -248,6 +248,8 @@ const ROUTES: Route[] = [
   },
   // ---- the System status page (D425): read-only, cached 30 s in the isolate ----
   { method: 'GET', pattern: '/api/status', handler: (c) => statusRoute(c.env, c.staff, c.request) },
+  // ---- D1077, "refresh now": the API reads the owner's sessions floor from the chain at once (no value is sent) ----
+  { method: 'POST', pattern: '/api/sessions-floor/refresh', handler: (c) => answer('POST /api/sessions-floor/refresh', c.staff, () => c.env.API.refreshSessionsFloor(staffCtx(c.staff))) },
   // ---- Gas sponsorship (D843): EVM gas sponsorship's relayer and its staff tools (audited before and after) ----
   { method: 'GET', pattern: '/api/evm-relay/:chain', handler: evmRelayDetailRoute },
   { method: 'POST', pattern: '/api/evm-relay/:chain/act', handler: evmRelayActRoute },

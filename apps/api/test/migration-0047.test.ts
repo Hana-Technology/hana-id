@@ -92,8 +92,10 @@ describe('migration 0047_empty_revoked_shares', () => {
 
   it('afterwards a revoke writes no record, whether the share came from the old API’s insert (keyed) or this one’s (NULL columns)', async () => {
     await run(OLD_INSERT, shareId(5), 'app_a', fill(5), fill(9), 'https://partner.example', new Uint8Array(60).fill(7), T0, T0 + HOUR, fill(105), fill(205));
-    const s = { shareId: shareId(6), appId: 'app_b', sessionPk: fill(6), pathHash: fill(9), partnerOrigin: 'https://other.example', shareEnc: new Uint8Array(60).fill(7), kekId: 1, createdAt: T0, idleUntil: T0 + HOUR, absExpiresAt: T0 + HOUR, deviceLabel: null };
-    expect(await insertShare(db, s)).toBe(true);
+    // This build's insert, on this build's schema (D1077's 0050 adds the column it writes): the later migrations first.
+    await applyD1Migrations(db, env.TEST_MIGRATIONS);
+    const s = { shareId: shareId(6), appId: 'app_b', sessionPk: fill(6), pathHash: fill(9), partnerOrigin: 'https://other.example', shareEnc: new Uint8Array(60).fill(7), kekId: 1, createdAt: T0, idleUntil: T0 + HOUR, absExpiresAt: T0 + HOUR, deviceLabel: null, sessionOpenedAt: null, signer: env.SIGNER_ACCOUNT };
+    expect(await insertShare(db, s)).toBe('created');
     expect(await db.prepare('SELECT revoked_key, revoked_pk FROM vault_shares WHERE share_id = ?1').bind(shareId(6)).first()).toEqual({ revoked_key: null, revoked_pk: null });
     await run('UPDATE vault_shares SET revoked_at = ?1 WHERE share_id IN (?2, ?3, ?4)', T0 + 2 * 60_000, shareId(1), shareId(5), shareId(6));
     expect((await db.prepare('SELECT COUNT(*) AS n FROM vault_shares WHERE revoked_at = ?1').bind(T0 + 2 * 60_000).first<{ n: number }>())!.n).toBe(3);

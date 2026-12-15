@@ -1121,7 +1121,8 @@ const emailIssuerKey: Playbook = {
     {
       title: 'Retire sessions it opened',
       who: 'council (2 of 3)',
-      detail: "`set_sessions_valid_from_ms` past the detection: it retires every session opened before it, Google ones too (every user logs in again).",
+      detail: "`set_sessions_valid_from_ms` past the detection: it retires every session opened before it, Google ones too (every user logs in again). Then `admin <env> floor:refresh` (staff), so browsers kept unlocked from before it are signed out at once (D1077).",
+      commands: [c.ownerCall('set_sessions_valid_from_ms', '{"sessions_valid_from_ms":<detection time ms>}'), c.floorRefresh],
     },
     instantSigninAfterCompromise(
       'Forged email tokens open sessions on any email wallet: withdraw its records, and write wrong entries on chain for wallets that had none yet. Retiring the sessions (the step above) ends the wait at once.',

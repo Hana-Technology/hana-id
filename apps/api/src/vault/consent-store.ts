@@ -7,6 +7,7 @@
 // an import cycle through vault/endpoints.ts.
 import { AUTO_APPROVE_PERSON_MS, CONSENT_ID_BYTES } from '@hana-id/core/home';
 import { base64UrlDecode } from '../bytes.ts';
+import { cutOffSql, floorSql } from './floor-sql.ts';
 import { blob } from './shares.ts';
 
 /** Sent by the vault on GET /v1/app (`Origin: VAULT_ORIGIN` only); carries the 128-bit consent id. */
@@ -21,12 +22,17 @@ export const SHARE_HEADER = 'x-hana-share';
  * the next unlock or touch (D55), so this read can end a session only where unlock would refuse it for good, and never
  * slides or extends anything (D539). One uncached D1 statement.
  */
-export async function shareStatus(db: D1Database, appId: string, shareId: Uint8Array, originAllowed: (origin: string) => boolean): Promise<'live' | 'revoked'> {
+export async function shareStatus(db: D1Database, appId: string, shareId: Uint8Array, originAllowed: (origin: string) => boolean, signer: string): Promise<'live' | 'revoked'> {
+  // D1077: a share the owner's stored floor cuts off is `revoked` here at once, before the sweep reaches its row, so an
+  // open, shown tab ends at its next check. The stored floor only: this read never waits for the chain or refuses.
   const r = await db
-    .prepare('SELECT s.revoked_at, s.partner_origin, a.persistence FROM vault_shares s JOIN apps a ON a.id = s.app_id WHERE s.share_id = ?1 AND s.app_id = ?2')
-    .bind(shareId, appId)
-    .first<{ revoked_at: number | null; partner_origin: string; persistence: string }>();
-  if (!r || r.revoked_at !== null || r.persistence !== 'session' || !originAllowed(r.partner_origin)) return 'revoked';
+    .prepare(
+      `SELECT s.revoked_at, s.partner_origin, a.persistence, ${cutOffSql('s.session_opened_at', 's.created_at', floorSql('?3'))} AS cut_off
+         FROM vault_shares s JOIN apps a ON a.id = s.app_id WHERE s.share_id = ?1 AND s.app_id = ?2`,
+    )
+    .bind(shareId, appId, signer)
+    .first<{ revoked_at: number | null; partner_origin: string; persistence: string; cut_off: number }>();
+  if (!r || r.revoked_at !== null || r.cut_off || r.persistence !== 'session' || !originAllowed(r.partner_origin)) return 'revoked';
   return 'live';
 }
 /** Revoked rows are kept this long, then pruned (a share-mode row's replay is stopped by the share's counter). */

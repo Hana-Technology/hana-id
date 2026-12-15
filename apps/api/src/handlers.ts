@@ -560,7 +560,7 @@ function readConsentStatus(env: Env, app: App, header: string): Promise<ConsentS
 async function readShareStatus(env: Env, app: App, header: string): Promise<'live' | 'revoked' | undefined> {
   const shareId = parseConsentHeader(header);
   if (!shareId) return undefined;
-  return shareStatus(env.DB, app.id, shareId, (origin) => parentOriginAllowed(env.ENV_NAME, app, origin));
+  return shareStatus(env.DB, app.id, shareId, (origin) => parentOriginAllowed(env.ENV_NAME, app, origin), env.SIGNER_ACCOUNT);
 }
 
 // ---- App endpoints ----

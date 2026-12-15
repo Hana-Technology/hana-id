@@ -706,7 +706,8 @@ describe('after the security review (D894)', () => {
         return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(t) : v;
       },
     });
-    const hourly = Math.floor(Date.now() / 3_600_000) * 3_600_000 + 60_000;
+    // The hourly run is the one at minute 0 (D1077's 1-minute cron).
+    const hourly = Math.floor(Date.now() / 3_600_000) * 3_600_000;
     const ctx = createExecutionContext();
     await expect(worker.scheduled(createScheduledController({ cron: '*/15 * * * *', scheduledTime: hourly }), { ...env, DB: broken } as typeof env, ctx)).rejects.toThrow();
     await waitOnExecutionContext(ctx);

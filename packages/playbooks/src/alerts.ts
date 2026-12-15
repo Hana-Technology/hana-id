@@ -123,8 +123,8 @@ const forgedActiveKey: Playbook = {
       title: 'Raise the session floor past the pause',
       who: 'council (2 of 3)',
       detail:
-        "`set_sessions_valid_from_ms` to the block time (ms) of the `paused` event + 1: the `pause` row in the watchdog's `GET /actions` has its transaction hash. Every session opened before the pause is then gone (`No such session`): users log in again. It can only be raised and never past the current block time.",
-      commands: [c.watchdogActions, c.ownerCall('set_sessions_valid_from_ms', '{"sessions_valid_from_ms":<pause block time ms + 1>}')],
+        "`set_sessions_valid_from_ms` to the block time (ms) of the `paused` event + 1: the `pause` row in the watchdog's `GET /actions` has its transaction hash. Every session opened before the pause is then gone (`No such session`): users log in again. It can only be raised and never past the current block time. Then `admin <env> floor:refresh` (staff): the API ends the browsers' stays unlocked from before it at once, not at its next minute's read (D1077).",
+      commands: [c.watchdogActions, c.ownerCall('set_sessions_valid_from_ms', '{"sessions_valid_from_ms":<pause block time ms + 1>}'), c.floorRefresh],
     },
     {
       title: 'Install a fresh updater key',
@@ -889,7 +889,7 @@ const signerPolicyMismatch: Playbook = {
       who: 'council (2 of 3)',
       detail:
         "A weaker policy can only come from an executed upgrade: follow unexpected-owner-action. Remove every email key that isn't Journear's own pinned key at once (`remove_issuer_key`, immediate), then raise the session floor past the pause before any unpause, as for a forged active key (follow forged-active-key).",
-      commands: [c.ownerCall('remove_issuer_key', '{"provider":"email","kid":"<kid>"}'), c.ownerCall('set_sessions_valid_from_ms', '{"sessions_valid_from_ms":<pause block time ms + 1>}')],
+      commands: [c.ownerCall('remove_issuer_key', '{"provider":"email","kid":"<kid>"}'), c.ownerCall('set_sessions_valid_from_ms', '{"sessions_valid_from_ms":<pause block time ms + 1>}'), c.floorRefresh],
     },
   ],
   verify: ["The next run resolves the alert (`/status` `email.differences` empty) and doesn't pause again.", '`admin <env> governance:status`: no findings.'],

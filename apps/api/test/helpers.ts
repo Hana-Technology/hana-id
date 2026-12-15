@@ -336,6 +336,8 @@ export function chain(clients: Record<string, string> = {}, opts: { shared?: str
     change_delay_ms: 0,
     public_registration: false,
     paused: near.paused,
+    // The owner's floor, as the contract's ConfigView has it (D1077: the API's refresher reads it).
+    sessions_valid_from_ms: near.sessionsValidFromMs,
     ...(near.sponsors ? { sponsors: near.sponsors } : {}),
   });
   near.views.get_scope = (a) => {

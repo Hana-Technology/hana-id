@@ -1874,6 +1874,44 @@ describe('D967: the default limits, 23 h 50 min after the sign-in at most and as
     }
   });
 
+  it('D1077: a 503 sessions_floor_unavailable (the API could not check the owner’s "end every session" time) is no answer: a wake stays dormant and is refused api_unavailable, a page load starts signed out keeping the record, and each works once the API answers; a 410 share_revoked for that cause ends the session as any revoked share’s does (no vault change)', async () => {
+    // A wake.
+    const { browser, first, addresses } = await loggedIn(new Browser(), day(), { fakePerf: true });
+    await persisted(first);
+    browser.timers.advance(3 * HOUR);
+    const seen = ends(first).length;
+    browser.backend.overrides.set('/v1/vault/unlock', () => apiError(503, 'sessions_floor_unavailable'));
+    expect((await first.request('stellar_signMessage', { message: 'during the outage' })).error).toMatchObject({ code: 'api_unavailable', data: { reason: 'share_unconfirmed' } });
+    await sleepReal(20);
+    expect(ends(first)).toHaveLength(seen);
+    expect(dormantOf(first)).not.toBeNull();
+    expect(await stored(browser)).toBeDefined();
+    expect(shareOf(browser).revoked).toBe(false);
+    // A page load meanwhile: signed out in that tab only, the record kept.
+    const loaded = await tab(browser, { config: day(browser.timers.now) });
+    expect(await loaded.ready()).toMatchObject({ status: 'logged_out' });
+    await sleepReal(20);
+    expect(await stored(browser)).toBeDefined();
+    loaded.close();
+    // The API can check again: the wake and the next page load open the wallet, no sign-in.
+    browser.backend.overrides.delete('/v1/vault/unlock');
+    browser.timers.advance(SHARE_NO_ANSWER_REUSE_MS);
+    expect(await signMessage(first, 'after the outage')).toBe(addresses.stellar);
+    const again = await tab(browser, { config: day(browser.timers.now) });
+    expect(await again.ready()).toMatchObject({ status: 'logged_in', addresses });
+    again.close();
+
+    // The owner's floor cuts the share off: the API's 410 share_revoked, the same answer as any sign-out.
+    const cut = await loggedIn(new Browser(), day(), { fakePerf: true });
+    await persisted(cut.first);
+    cut.browser.timers.advance(3 * HOUR);
+    cut.browser.backend.overrides.set('/v1/vault/unlock', () => apiError(410, 'share_revoked'));
+    expect((await cut.first.request('stellar_signMessage', { message: 'after the owner acted' })).error).toMatchObject({ code: 4100 });
+    expect(await cut.first.waitEvent('sessionExpired')).toBeNull();
+    expect(await statusOf(cut.first)).toBe('logged_out');
+    await until(async () => (await stored(cut.browser)) === undefined, 'the record deleted');
+  });
+
   /** Every K_s the API's JSON gave and every copy the vault made of it (as the zeroization test tracks them). */
   function trackKs(): { all: Set<unknown>; zeroed: () => boolean } {
     const all = new Set<unknown>();

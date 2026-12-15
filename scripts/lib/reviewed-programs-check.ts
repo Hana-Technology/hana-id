@@ -1,0 +1,470 @@
+// check-reviewed-programs (simpler approvals piece 6, piece E: the upgrade watch). Read-only: has Sodax changed a
+// program a reviewed call goes through, or who can change it? For every program in lib/reviewed-programs-record.ts,
+// against BOTH of its network's public providers:
+//
+//   EVM (Sonic, the hub; Base), every read at one block, the lower of the two providers' latest:
+//     - the provider is on the recorded chain (`eth_chainId`);
+//     - a proxy: its own code hash, the EIP-1967 implementation slot and that implementation's code hash, the EIP-1967
+//       admin and beacon slots, the OpenZeppelin v5 Ownable slot (its owner);
+//     - the owning Safe: its code hash, singleton (slot 0), threshold (slot 4), owners (slot 2's list), modules (slot
+//       1's list) and guard;
+//   Stellar (Soroban RPC): the network passphrase (`getNetwork`), the contract instance's Wasm hash and its stored
+//     `Admin`, and that admin account's thresholds and signers;
+//
+// and compares each with the record, and the two providers with each other. Only `eth_chainId`, `eth_blockNumber`,
+// `eth_getStorageAt`, `eth_getCode`, `getNetwork` and `getLedgerEntries`: nothing signs, nothing is sent.
+//
+// Any difference from the record, the providers disagreeing, a provider down, refusing or answering empty fails the
+// check (exit 1). An empty answer is never treated as a value: no code (`0x`) is never hashed, a storage word must be
+// 32 bytes, a missing ledger entry is a failure. Run by a person (docs/operations.md "Sodax upgrade watch"), also as
+// deploy-check's `reviewed-programs` group; never in the approval window. It holds no secret and prints only public
+// chain values and provider hosts.
+import { keccak_256 } from '@noble/hashes/sha3';
+import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
+import { Address, Keypair, StrKey, xdr } from '@stellar/stellar-base';
+import { type Manifest, loadEnv } from '@hana-id/env';
+import { CliError, parseCli } from './cli.ts';
+import {
+  type EvmNetworkRecord,
+  type EvmProxyRecord,
+  type ProgramProvider,
+  type ReviewedProgramRecord,
+  type SafeRecord,
+  type StellarAccountRules,
+  type StellarContractRecord,
+  type StellarNetworkRecord,
+  REVIEWED_PROGRAM_RECORD,
+  ZERO_ADDRESS,
+} from './reviewed-programs-record.ts';
+
+export const PROGRAM_CHECK_TIMEOUT_MS = 10_000;
+/** The most read of an answer: EVM code is at most 24 KiB (48 KiB of hex) under EIP-170; a ledger entry far less. */
+export const PROGRAM_CHECK_BODY_LIMIT = 256 * 1024;
+
+export const EIP1967_IMPLEMENTATION_SLOT = '0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc';
+export const EIP1967_ADMIN_SLOT = '0xb53127684a568b3173ae13b9f8a6016e243e63b6e8ee1178d6a717850b5d6103';
+export const EIP1967_BEACON_SLOT = '0xa3f0ad74e5423aebfd80d3ef4346578335a9a72aeaee59ff6cb3582b35133d50';
+/** ERC-7201 `openzeppelin.storage.Ownable` (OwnableUpgradeable v5). */
+export const OZ_OWNABLE_SLOT = '0x9016d09d72d40fdae2fd8ceac6b6234c7706214fd39c1cd1e609a0528c199300';
+/** Safe v1.x storage: slot 0 singleton, 1 modules, 2 owners, 3 owner count, 4 threshold; the guard's own slot. */
+export const SAFE_GUARD_SLOT = '0x4a204f620c8c5ccdca3fd54d003badd85ba500436a431f0cbda4f558c93c34c8';
+const SAFE_SENTINEL = '0x0000000000000000000000000000000000000001';
+/** The longest owners or modules list read (a Safe with more is a change anyway). */
+const SAFE_LIST_LIMIT = 32;
+
+const WORD_RE = /^0x[0-9a-fA-F]{64}$/u;
+const HEX_RE = /^0x(?:[0-9a-fA-F]{2})*$/u;
+const QUANTITY_RE = /^0x(?:0|[1-9a-fA-F][0-9a-fA-F]*)$/u;
+const TAG = 'reviewed-programs';
+
+export class ProgramReadError extends Error {}
+
+/** `https://rpc.example/path` → `rpc.example`: what the output names a provider by. */
+export const providerLabel = (url: string): string => {
+  try {
+    return new URL(url).host;
+  } catch {
+    return '(not a URL)';
+  }
+};
+
+/** keccak256 of runtime code. Never of nothing: an empty answer is a failure, not the hash of no code. */
+export function codeHash(code: string, what: string): string {
+  if (typeof code !== 'string' || code === '' || code === '0x' || code === '0x0') throw new ProgramReadError(`no code at ${what} (an empty answer is never hashed)`);
+  if (!HEX_RE.test(code)) throw new ProgramReadError(`malformed code at ${what}`);
+  return `0x${bytesToHex(keccak_256(hexToBytes(code.slice(2))))}`;
+}
+
+/** One JSON-RPC call; throws ProgramReadError naming the provider's host and the method. The result is never empty. */
+async function rpc(fetchFn: typeof fetch, url: string, method: string, params: unknown): Promise<unknown> {
+  const label = providerLabel(url);
+  let res: Response;
+  try {
+    res = await fetchFn(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'user-agent': 'hana-deploy-scripts' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+      redirect: 'error',
+      signal: AbortSignal.timeout(PROGRAM_CHECK_TIMEOUT_MS),
+    });
+  } catch (e) {
+    throw new ProgramReadError(`${label} ${method}: ${(e as Error).name === 'TimeoutError' || (e as Error).name === 'AbortError' ? 'timed out' : 'unreachable'}`);
+  }
+  if (res.status !== 200) {
+    await res.body?.cancel().catch(() => undefined);
+    throw new ProgramReadError(`${label} ${method}: HTTP ${res.status}`);
+  }
+  const text = await res.text().catch(() => '');
+  if (text.length > PROGRAM_CHECK_BODY_LIMIT) throw new ProgramReadError(`${label} ${method}: answer too large`);
+  if (text.trim() === '') throw new ProgramReadError(`${label} ${method}: an empty answer`);
+  let body: { result?: unknown; error?: { code?: unknown } } | null;
+  try {
+    body = JSON.parse(text) as typeof body;
+  } catch {
+    throw new ProgramReadError(`${label} ${method}: an answer that is not JSON`);
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new ProgramReadError(`${label} ${method}: an empty answer`);
+  if (body.error !== undefined && body.error !== null) throw new ProgramReadError(`${label} ${method}: refused (error${typeof body.error.code === 'number' ? ` ${body.error.code}` : ''})`);
+  if (body.result === undefined || body.result === null || body.result === '') throw new ProgramReadError(`${label} ${method}: an empty answer`);
+  return body.result;
+}
+
+const quantity = (v: unknown, label: string, method: string): number => {
+  if (typeof v !== 'string' || !QUANTITY_RE.test(v)) throw new ProgramReadError(`${label} ${method}: a malformed number`);
+  const n = BigInt(v);
+  if (n <= 0n || n > BigInt(Number.MAX_SAFE_INTEGER)) throw new ProgramReadError(`${label} ${method}: ${n}`);
+  return Number(n);
+};
+
+/** An EVM provider pinned to one block. */
+interface EvmReader {
+  readonly label: string;
+  word(address: string, slot: string): Promise<string>;
+  address(address: string, slot: string): Promise<string>;
+  codeHash(address: string): Promise<string>;
+}
+
+function evmReader(fetchFn: typeof fetch, url: string, block: number): EvmReader {
+  const label = providerLabel(url);
+  const at = `0x${block.toString(16)}`;
+  const word = async (address: string, slot: string): Promise<string> => {
+    const v = await rpc(fetchFn, url, 'eth_getStorageAt', [address, slot, at]);
+    if (typeof v !== 'string' || v === '0x') throw new ProgramReadError(`${label} eth_getStorageAt ${address} ${slot}: an empty answer`);
+    if (!WORD_RE.test(v)) throw new ProgramReadError(`${label} eth_getStorageAt ${address} ${slot}: not a 32-byte word`);
+    return v.toLowerCase();
+  };
+  return {
+    label,
+    word,
+    async address(address, slot) {
+      const w = await word(address, slot);
+      if (!/^0x0{24}/u.test(w)) throw new ProgramReadError(`${label} eth_getStorageAt ${address} ${slot}: not an address`);
+      return `0x${w.slice(26)}`;
+    },
+    async codeHash(address) {
+      const v = await rpc(fetchFn, url, 'eth_getCode', [address, at]);
+      if (typeof v !== 'string') throw new ProgramReadError(`${label} eth_getCode ${address}: malformed code`);
+      try {
+        return codeHash(v, address);
+      } catch (e) {
+        throw new ProgramReadError(`${label} eth_getCode ${address}: ${(e as Error).message}`);
+      }
+    },
+  };
+}
+
+/** `keccak256(pad32(key) . pad32(slot))`: a Solidity mapping's entry. */
+export function mappingSlot(key: string, slot: number): string {
+  const pad = (h: string) => h.replace(/^0x/u, '').toLowerCase().padStart(64, '0');
+  return `0x${bytesToHex(keccak_256(hexToBytes(pad(key) + pad(slot.toString(16)))))}`;
+}
+
+/** A Safe's linked list (owners at slot 2, modules at slot 1), from the sentinel back to it; sorted. */
+async function safeList(r: EvmReader, safe: string, slot: number, what: string): Promise<string[]> {
+  const out: string[] = [];
+  let cur = SAFE_SENTINEL;
+  for (let i = 0; i <= SAFE_LIST_LIMIT; i++) {
+    const next = await r.address(safe, mappingSlot(cur, slot));
+    if (next === SAFE_SENTINEL) return out.sort();
+    if (next === ZERO_ADDRESS) {
+      // modules[SENTINEL] is zero only on a Safe that never set up its modules: no module either way.
+      if (i === 0 && slot === 1) return out;
+      throw new ProgramReadError(`${r.label}: ${safe}'s ${what} list is broken (ends at zero)`);
+    }
+    if (out.includes(next)) throw new ProgramReadError(`${r.label}: ${safe}'s ${what} list loops`);
+    out.push(next);
+    cur = next;
+  }
+  throw new ProgramReadError(`${r.label}: ${safe}'s ${what} list is longer than ${SAFE_LIST_LIMIT}`);
+}
+
+export interface EvmProxyRead {
+  proxyCodeHash: string;
+  implementation: string;
+  implementationCodeHash: string;
+  owner: string;
+  eip1967Admin: string;
+  eip1967Beacon: string;
+}
+
+export interface SafeRead {
+  codeHash: string;
+  singleton: string;
+  threshold: number;
+  owners: string[];
+  modules: string[];
+  guard: string;
+}
+
+export interface StellarContractRead {
+  wasmHash: string;
+  admin: string;
+  adminAccount: StellarAccountRules | null;
+  /** The ledger the instance entry was last changed in, and the provider's latest: printed, not compared. */
+  lastModified: number;
+  latest: number;
+}
+
+export async function readEvmProxy(r: EvmReader, p: EvmProxyRecord): Promise<EvmProxyRead> {
+  const proxyCodeHash = await r.codeHash(p.proxy);
+  const implementation = await r.address(p.proxy, EIP1967_IMPLEMENTATION_SLOT);
+  if (implementation === ZERO_ADDRESS) throw new ProgramReadError(`${r.label}: ${p.proxy} names no implementation (EIP-1967 slot is zero)`);
+  return {
+    proxyCodeHash,
+    implementation,
+    implementationCodeHash: await r.codeHash(implementation),
+    owner: await r.address(p.proxy, OZ_OWNABLE_SLOT),
+    eip1967Admin: await r.address(p.proxy, EIP1967_ADMIN_SLOT),
+    eip1967Beacon: await r.address(p.proxy, EIP1967_BEACON_SLOT),
+  };
+}
+
+export async function readSafe(r: EvmReader, s: SafeRecord): Promise<SafeRead> {
+  const codeHashValue = await r.codeHash(s.address);
+  const singleton = await r.address(s.address, '0x0');
+  const count = BigInt(await r.word(s.address, '0x3'));
+  const threshold = BigInt(await r.word(s.address, '0x4'));
+  if (threshold === 0n || threshold > BigInt(SAFE_LIST_LIMIT)) throw new ProgramReadError(`${r.label}: ${s.address} has threshold ${threshold}`);
+  const owners = await safeList(r, s.address, 2, 'owners');
+  if (BigInt(owners.length) !== count) throw new ProgramReadError(`${r.label}: ${s.address} lists ${owners.length} owners but counts ${count}`);
+  return { codeHash: codeHashValue, singleton, threshold: Number(threshold), owners, modules: await safeList(r, s.address, 1, 'modules'), guard: await r.address(s.address, SAFE_GUARD_SLOT) };
+}
+
+/** The base64 XDR LedgerKey of a contract's instance. */
+export const instanceKey = (contract: string): string =>
+  xdr.LedgerKey.contractData(new xdr.LedgerKeyContractData({ contract: new Address(contract).toScAddress(), key: xdr.ScVal.scvLedgerKeyContractInstance(), durability: xdr.ContractDataDurability.persistent() })).toXDR('base64');
+
+/** The base64 XDR LedgerKey of an account. */
+export const accountKey = (account: string): string => xdr.LedgerKey.account(new xdr.LedgerKeyAccount({ accountId: Keypair.fromPublicKey(account).xdrAccountId() })).toXDR('base64');
+
+/** One ledger entry's XDR, never an empty answer. */
+async function ledgerEntry(fetchFn: typeof fetch, url: string, key: string, what: string): Promise<{ entry: xdr.LedgerEntryData; lastModified: number; latest: number }> {
+  const label = providerLabel(url);
+  const result = (await rpc(fetchFn, url, 'getLedgerEntries', { keys: [key] })) as { entries?: unknown; latestLedger?: unknown };
+  const entries = typeof result === 'object' ? result.entries : undefined;
+  if (!Array.isArray(entries) || entries.length === 0) throw new ProgramReadError(`${label} getLedgerEntries ${what}: an empty answer (no entry)`);
+  if (entries.length !== 1) throw new ProgramReadError(`${label} getLedgerEntries ${what}: ${entries.length} entries for one key`);
+  const e = entries[0] as { key?: unknown; xdr?: unknown; lastModifiedLedgerSeq?: unknown };
+  if (typeof e?.xdr !== 'string' || e.xdr === '') throw new ProgramReadError(`${label} getLedgerEntries ${what}: an empty answer (no XDR)`);
+  if (e.key !== undefined && e.key !== key) throw new ProgramReadError(`${label} getLedgerEntries ${what}: an entry for another key`);
+  let entry: xdr.LedgerEntryData;
+  try {
+    entry = xdr.LedgerEntryData.fromXDR(e.xdr, 'base64');
+  } catch {
+    throw new ProgramReadError(`${label} getLedgerEntries ${what}: XDR that does not parse`);
+  }
+  const num = (v: unknown) => (typeof v === 'number' && Number.isSafeInteger(v) && v > 0 ? v : 0);
+  return { entry, lastModified: num(e.lastModifiedLedgerSeq), latest: num(result.latestLedger) };
+}
+
+const accountRules = (a: xdr.AccountEntry): StellarAccountRules => {
+  const t = [...a.thresholds()];
+  return {
+    masterWeight: t[0] ?? -1,
+    low: t[1] ?? -1,
+    medium: t[2] ?? -1,
+    high: t[3] ?? -1,
+    signers: a
+      .signers()
+      .map((s) => {
+        const k = s.key();
+        const signer = k.switch().name === 'signerKeyTypeEd25519' ? StrKey.encodeEd25519PublicKey(k.ed25519()) : `${k.switch().name}:${k.toXDR('base64')}`;
+        return { signer, weight: s.weight() };
+      })
+      .sort((x, y) => (x.signer < y.signer ? -1 : x.signer > y.signer ? 1 : 0)),
+  };
+};
+
+export async function readStellarContract(fetchFn: typeof fetch, url: string, c: StellarContractRecord): Promise<StellarContractRead> {
+  const label = providerLabel(url);
+  const inst = await ledgerEntry(fetchFn, url, instanceKey(c.contract), c.contract);
+  if (inst.entry.switch().name !== 'contractData') throw new ProgramReadError(`${label}: ${c.contract}'s instance entry is not contract data`);
+  const val = inst.entry.contractData().val();
+  if (val.switch().name !== 'scvContractInstance') throw new ProgramReadError(`${label}: ${c.contract} has no contract instance`);
+  const instance = val.instance();
+  const exec = instance.executable();
+  if (exec.switch().name !== 'contractExecutableWasm') throw new ProgramReadError(`${label}: ${c.contract} runs no Wasm (${exec.switch().name})`);
+  const wasmHash = Buffer.from(exec.wasmHash()).toString('hex');
+  if (!/^[0-9a-f]{64}$/u.test(wasmHash) || /^0+$/u.test(wasmHash)) throw new ProgramReadError(`${label}: ${c.contract}'s Wasm hash is empty`);
+  // The admin: instance storage key `Admin` as Soroban's `#[contracttype] enum DataKey { Admin, … }` stores it (a vec of
+  // one symbol), or a bare symbol.
+  const isAdminKey = (k: xdr.ScVal): boolean =>
+    (k.switch().name === 'scvSymbol' && k.sym().toString() === 'Admin') ||
+    (k.switch().name === 'scvVec' && (k.vec() ?? []).length === 1 && k.vec()![0]!.switch().name === 'scvSymbol' && k.vec()![0]!.sym().toString() === 'Admin');
+  const admins = (instance.storage() ?? []).filter((e) => isAdminKey(e.key()));
+  if (admins.length !== 1) throw new ProgramReadError(`${label}: ${c.contract}'s instance stores ${admins.length === 0 ? 'no' : admins.length} Admin`);
+  const adminVal = admins[0]!.val();
+  if (adminVal.switch().name !== 'scvAddress') throw new ProgramReadError(`${label}: ${c.contract}'s Admin is not an address`);
+  const admin = Address.fromScAddress(adminVal.address()).toString();
+  let adminAccount: StellarAccountRules | null = null;
+  if (admin.startsWith('G')) {
+    const acc = await ledgerEntry(fetchFn, url, accountKey(admin), admin);
+    if (acc.entry.switch().name !== 'account') throw new ProgramReadError(`${label}: ${admin}'s entry is not an account`);
+    adminAccount = accountRules(acc.entry.account());
+  }
+  return { wasmHash, admin, adminAccount, lastModified: inst.lastModified, latest: inst.latest };
+}
+
+export interface ReviewedProgramsResult {
+  lines: string[];
+  failures: string[];
+  /** The block (EVM) or latest ledger (Stellar) read at, per network, when every provider of it answered. */
+  at: Partial<Record<'sonic' | 'base' | 'stellar', number>>;
+}
+
+const show = (v: unknown): string => (v === ZERO_ADDRESS ? 'none' : Array.isArray(v) ? (v.length === 0 ? 'none' : v.join(' ')) : typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v));
+const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+/** The fields of `read` that differ from `want` (the record's fields of the same names; the record's others are not read). */
+function differences(want: object, read: object): string[] {
+  return Object.keys(read).filter((k) => k !== 'lastModified' && k !== 'latest' && !same((want as Record<string, unknown>)[k], (read as Record<string, unknown>)[k]));
+}
+
+/** Checks one program's reads (one per provider, null for a failed read) against its record and each other. */
+function judge(out: ReviewedProgramsResult, id: string, record: object, reads: readonly { label: string; read: object | null }[]): void {
+  const ok = reads.filter((r): r is { label: string; read: object } => r.read !== null);
+  for (const r of ok) {
+    for (const k of differences(record, r.read)) {
+      out.failures.push(`${TAG} ${id}: ${k} is ${show((r.read as Record<string, unknown>)[k])} on ${r.label}, the record says ${show((record as Record<string, unknown>)[k])}`);
+    }
+  }
+  if (ok.length < 2) out.failures.push(`${TAG} ${id}: only ${ok.length} of the 2 providers answered: the check needs both`);
+  else {
+    const [a, b] = ok as [{ label: string; read: object }, { label: string; read: object }];
+    const diff = differences(a.read, b.read);
+    if (diff.length > 0) out.failures.push(`${TAG} ${id}: the two providers disagree (${diff.map((k) => `${k}: ${show((a.read as Record<string, unknown>)[k])} on ${a.label}, ${show((b.read as Record<string, unknown>)[k])} on ${b.label}`).join('; ')})`);
+  }
+}
+
+function providersProblem(n: { name: string; providers: readonly ProgramProvider[] }): string | null {
+  const hosts = new Set(n.providers.map((p) => providerLabel(p.url)));
+  const operators = new Set(n.providers.map((p) => p.operator));
+  if (n.providers.length !== 2 || hosts.size !== 2 || operators.size !== 2) return `${TAG}: the record must name two providers of ${n.name}, on different hosts and run by different operators`;
+  if (n.providers.some((p) => !p.url.startsWith('https://'))) return `${TAG}: ${n.name}'s providers must be https`;
+  return null;
+}
+
+async function checkEvmNetwork(out: ReviewedProgramsResult, key: 'sonic' | 'base', net: EvmNetworkRecord, programs: readonly (EvmProxyRecord | SafeRecord)[], fetchFn: typeof fetch): Promise<void> {
+  const problem = providersProblem(net);
+  if (problem) out.failures.push(problem);
+  // Each provider on the recorded chain, and its latest block; every read then at the lower of the two.
+  const heads: { url: string; label: string; block: number | null }[] = [];
+  for (const p of net.providers) {
+    const label = providerLabel(p.url);
+    try {
+      const chain = quantity(await rpc(fetchFn, p.url, 'eth_chainId', []), label, 'eth_chainId');
+      if (chain !== net.chainId) throw new ProgramReadError(`${label} is on chain ${chain}, the record says ${net.name} (${net.chainId})`);
+      heads.push({ url: p.url, label, block: quantity(await rpc(fetchFn, p.url, 'eth_blockNumber', []), label, 'eth_blockNumber') });
+    } catch (e) {
+      out.failures.push(`${TAG} ${net.name}: ${(e as Error).message}`);
+      heads.push({ url: p.url, label, block: null });
+    }
+  }
+  const blocks = heads.map((h) => h.block).filter((b): b is number => b !== null);
+  if (blocks.length === 0) {
+    for (const p of programs) out.failures.push(`${TAG} ${p.id}: no provider of ${net.name} answered: the check needs both`);
+    return;
+  }
+  const block = Math.min(...blocks);
+  if (blocks.length === heads.length) out.at[key] = block;
+  for (const p of programs) {
+    const reads: { label: string; read: object | null }[] = [];
+    for (const h of heads) {
+      if (h.block === null) {
+        reads.push({ label: h.label, read: null });
+        continue;
+      }
+      const r = evmReader(fetchFn, h.url, block);
+      try {
+        if (p.kind === 'evm-proxy') {
+          const v = await readEvmProxy(r, p);
+          out.lines.push(`  ${TAG}  ${p.name} ${p.proxy} on ${net.name} via ${h.label} at block ${block}: implementation ${v.implementation} (code ${v.implementationCodeHash}), owner ${v.owner}, proxy code ${v.proxyCodeHash}, EIP-1967 admin ${show(v.eip1967Admin)}, beacon ${show(v.eip1967Beacon)}`);
+          reads.push({ label: h.label, read: v });
+        } else {
+          const v = await readSafe(r, p);
+          out.lines.push(`  ${TAG}  owner Safe ${p.address} on ${net.name} via ${h.label} at block ${block}: ${v.threshold} of ${v.owners.length} (${v.owners.join(' ')}), singleton ${v.singleton}, code ${v.codeHash}, modules ${show(v.modules)}, guard ${show(v.guard)}`);
+          reads.push({ label: h.label, read: v });
+        }
+      } catch (e) {
+        out.failures.push(`${TAG} ${p.id}: ${(e as Error).message}`);
+        reads.push({ label: h.label, read: null });
+      }
+    }
+    judge(out, p.id, p, reads);
+  }
+}
+
+async function checkStellar(out: ReviewedProgramsResult, net: StellarNetworkRecord, programs: readonly StellarContractRecord[], fetchFn: typeof fetch): Promise<void> {
+  const problem = providersProblem(net);
+  if (problem) out.failures.push(problem);
+  const live: { url: string; label: string; ok: boolean }[] = [];
+  for (const p of net.providers) {
+    const label = providerLabel(p.url);
+    try {
+      const n = (await rpc(fetchFn, p.url, 'getNetwork', {})) as { passphrase?: unknown };
+      if (typeof n !== 'object' || n.passphrase !== net.networkPassphrase) throw new ProgramReadError(`${label} is on network ${JSON.stringify(typeof n === 'object' ? n.passphrase : n)}, the record says ${net.name}`);
+      live.push({ url: p.url, label, ok: true });
+    } catch (e) {
+      out.failures.push(`${TAG} ${net.name}: ${(e as Error).message}`);
+      live.push({ url: p.url, label, ok: false });
+    }
+  }
+  const latest: number[] = [];
+  for (const c of programs) {
+    const reads: { label: string; read: object | null }[] = [];
+    for (const l of live) {
+      if (!l.ok) {
+        reads.push({ label: l.label, read: null });
+        continue;
+      }
+      try {
+        const v = await readStellarContract(fetchFn, l.url, c);
+        latest.push(v.latest);
+        const a = v.adminAccount;
+        out.lines.push(
+          `  ${TAG}  ${c.name} ${c.contract} on ${net.name} via ${l.label} at ledger ${v.latest} (instance last changed ${v.lastModified}): wasm ${v.wasmHash}, Admin ${v.admin}${a ? ` (master weight ${a.masterWeight}, thresholds ${a.low}/${a.medium}/${a.high}, signers ${a.signers.map((s) => `${s.signer}:${s.weight}`).join(' ')})` : ''}`,
+        );
+        reads.push({ label: l.label, read: v });
+      } catch (e) {
+        out.failures.push(`${TAG} ${c.id}: ${(e as Error).message}`);
+        reads.push({ label: l.label, read: null });
+      }
+    }
+    judge(out, c.id, c, reads);
+  }
+  if (latest.length === programs.length * live.length && latest.length > 0) out.at.stellar = Math.min(...latest);
+}
+
+/** Every program in the record, on both providers of its network. Never throws for what a provider answers. */
+export async function checkReviewedPrograms(opts: { fetch: typeof fetch; now?: () => Date; record?: ReviewedProgramRecord }): Promise<ReviewedProgramsResult> {
+  const record = opts.record ?? REVIEWED_PROGRAM_RECORD;
+  const out: ReviewedProgramsResult = { lines: [], failures: [], at: {} };
+  out.lines.push(`  ${TAG}  checked at ${(opts.now ?? (() => new Date()))().toISOString()} against the record of ${record.read.date}`);
+  const evm = (k: 'sonic' | 'base') => record.programs.filter((p): p is EvmProxyRecord | SafeRecord => p.kind !== 'stellar-contract' && p.network === k);
+  for (const k of ['sonic', 'base'] as const) if (evm(k).length > 0) await checkEvmNetwork(out, k, record.networks[k], evm(k), opts.fetch);
+  const stellar = record.programs.filter((p): p is StellarContractRecord => p.kind === 'stellar-contract');
+  if (stellar.length > 0) await checkStellar(out, record.networks.stellar, stellar, opts.fetch);
+  if (record.programs.length === 0) out.failures.push(`${TAG}: the record lists no program`);
+  return out;
+}
+
+export const CHECK_REVIEWED_PROGRAMS_USAGE = `Usage: check-reviewed-programs.ts <env>
+  Read-only. For every Sodax program in scripts/lib/reviewed-programs-record.ts (mainnet: the same record for every
+  env), on both recorded public providers of its network: EVM (Sonic, Base) the proxy's EIP-1967 implementation and
+  its code hash, the owner and the owning Safe's signers, threshold, modules and guard; Stellar the contract's Wasm
+  hash and its Admin's signers. Any difference from the record, the providers disagreeing, or a provider down or
+  answering empty is a failure (exit 1). Nothing signs, nothing is sent.`;
+
+/** check-reviewed-programs.ts's body: 0 when every check passes, 1 otherwise. */
+export async function checkReviewedProgramsMain(argv: readonly string[], deps: { fetch?: typeof fetch; log?: (line: string) => void; loadManifest?: (name: string) => Manifest; now?: () => Date; record?: ReviewedProgramRecord } = {}): Promise<number> {
+  const args = parseCli(argv, {});
+  if (args.positionals.length !== 1) throw new CliError('Name one env');
+  const m = (deps.loadManifest ?? loadEnv)(args.positionals[0]!);
+  const log = deps.log ?? ((line: string) => console.log(line));
+  log(`${m.name}: Sodax's programs are on mainnet; the record is the same for every env`);
+  const r = await checkReviewedPrograms({ fetch: deps.fetch ?? fetch, ...(deps.now ? { now: deps.now } : {}), ...(deps.record ? { record: deps.record } : {}) });
+  for (const l of r.lines) log(l);
+  for (const f of r.failures) log(`FAIL ${f}`);
+  log(r.failures.length === 0 ? "OK: Sodax's recorded programs run the recorded code under the recorded owners, on both providers" : `FAILED: ${r.failures.length} problem${r.failures.length === 1 ? '' : 's'}: see docs/operations.md "Sodax upgrade watch" (switch the reviewed calls off)`);
+  return r.failures.length === 0 ? 0 : 1;
+}

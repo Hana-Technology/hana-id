@@ -1,0 +1,526 @@
+// check-reviewed-programs (simpler approvals piece 6, piece E), against stub JSON-RPC answers: every recorded Sodax
+// program passes when both providers of its network answer the record; anything else fails, naming the program and
+// the provider: another implementation, owner, code, Safe signer set, module, Wasm hash or Stellar admin; the two
+// providers disagreeing; a provider down, on another chain, refusing; an empty answer of any kind (never hashed, never
+// read as zero). Plus the record's own rules, and deploy-check's `reviewed-programs` group.
+import { Address, Keypair, StrKey, xdr } from '@stellar/stellar-base';
+import { type Manifest, loadEnv } from '@hana-id/env';
+import { STELLAR_MAINNET_PASSPHRASE, VERIFIED_CONTRACTS } from '@hana-id/core';
+import { MAINNET_DEMO } from '@hana-id/core/mainnet-demo';
+import { describe, expect, it } from 'vitest';
+import { deployCheck } from '../lib/deploy-check.ts';
+import {
+  EIP1967_ADMIN_SLOT,
+  EIP1967_BEACON_SLOT,
+  EIP1967_IMPLEMENTATION_SLOT,
+  OZ_OWNABLE_SLOT,
+  SAFE_GUARD_SLOT,
+  checkReviewedPrograms,
+  checkReviewedProgramsMain,
+  codeHash,
+  mappingSlot,
+} from '../lib/reviewed-programs-check.ts';
+import {
+  type EvmProxyRecord,
+  type ReviewedProgramRecord,
+  type SafeRecord,
+  type StellarContractRecord,
+  REVIEWED_PROGRAM_RECORD,
+  ZERO_ADDRESS,
+} from '../lib/reviewed-programs-record.ts';
+
+const env = loadEnv('sandbox-dev');
+const NOW = () => new Date('2026-12-15T12:00:00.000Z');
+const SENTINEL = '0x0000000000000000000000000000000000000001';
+const ZERO_WORD = `0x${'0'.repeat(64)}`;
+
+// The stub's code: made-up bytes (a hash can't be run backwards), and a record whose code hashes are theirs. Every
+// other value is the real record's.
+const PROXY_CODE = '0x60806040523661001357610011610017565b005b';
+const SAFE_CODE = '0x608060405273ffffffffffffffffffffffffffffffffffffffff600054';
+const implCode = (impl: string) => `0x6080${impl.slice(2, 10)}`;
+const RECORD: ReviewedProgramRecord = {
+  ...REVIEWED_PROGRAM_RECORD,
+  programs: REVIEWED_PROGRAM_RECORD.programs.map((p) =>
+    p.kind === 'evm-proxy' ? { ...p, proxyCodeHash: codeHash(PROXY_CODE, 'proxy'), implementationCodeHash: codeHash(implCode(p.implementation), 'impl') } : p.kind === 'evm-safe' ? { ...p, codeHash: codeHash(SAFE_CODE, 'safe') } : p,
+  ),
+};
+const proxies = RECORD.programs.filter((p): p is EvmProxyRecord => p.kind === 'evm-proxy');
+const safes = RECORD.programs.filter((p): p is SafeRecord => p.kind === 'evm-safe');
+const stellar = RECORD.programs.find((p): p is StellarContractRecord => p.kind === 'stellar-contract')!;
+const INTENTS = proxies.find((p) => p.id === 'sodax-intents')!;
+const BASE_AM = proxies.find((p) => p.id === 'sodax-asset-manager-base')!;
+
+const host = (url: string) => new URL(url).host;
+const [SONIC_A, SONIC_B] = RECORD.networks.sonic.providers.map((p) => host(p.url)) as [string, string];
+const [BASE_A, BASE_B] = RECORD.networks.base.providers.map((p) => host(p.url)) as [string, string];
+const [XLM_A, XLM_B] = RECORD.networks.stellar.providers.map((p) => host(p.url)) as [string, string];
+
+const word = (v: string | bigint | number) => `0x${(typeof v === 'string' ? v.replace(/^0x/u, '') : v.toString(16)).toLowerCase().padStart(64, '0')}`;
+const slotKey = (slot: string) => BigInt(slot).toString(16);
+
+/** One network's chain state, as the stub serves it. */
+interface EvmState {
+  chainId: number;
+  block: number;
+  storage: Map<string, Map<string, string>>;
+  code: Map<string, string>;
+}
+
+function evmState(network: 'sonic' | 'base'): EvmState {
+  const s: EvmState = { chainId: RECORD.networks[network].chainId, block: network === 'sonic' ? 84_106_936 : 70_631_196, storage: new Map(), code: new Map() };
+  const put = (a: string, slot: string, v: string) => {
+    if (!s.storage.has(a)) s.storage.set(a, new Map());
+    s.storage.get(a)!.set(slotKey(slot), v);
+  };
+  for (const p of proxies.filter((x) => x.network === network)) {
+    s.code.set(p.proxy, PROXY_CODE);
+    s.code.set(p.implementation, implCode(p.implementation));
+    put(p.proxy, EIP1967_IMPLEMENTATION_SLOT, word(p.implementation));
+    put(p.proxy, OZ_OWNABLE_SLOT, word(p.owner));
+  }
+  for (const f of safes.filter((x) => x.network === network)) {
+    s.code.set(f.address, SAFE_CODE);
+    put(f.address, '0x0', word(f.singleton));
+    put(f.address, '0x3', word(f.owners.length));
+    put(f.address, '0x4', word(f.threshold));
+    // The chain keeps the owners in its own order (Base's differs from Sonic's): the check sorts.
+    const order = network === 'base' ? [...f.owners].reverse() : [...f.owners];
+    let prev = SENTINEL;
+    for (const o of order) {
+      put(f.address, mappingSlot(prev, 2), word(o));
+      prev = o;
+    }
+    put(f.address, mappingSlot(prev, 2), word(SENTINEL));
+    put(f.address, mappingSlot(SENTINEL, 1), word(SENTINEL));
+  }
+  return s;
+}
+
+interface StellarState {
+  passphrase: string;
+  wasm: string;
+  admin: string;
+  thresholds: [number, number, number, number];
+  signers: { signer: string; weight: number }[];
+  /** No instance entry at all (an empty `entries`). */
+  noInstance?: boolean;
+}
+
+const stellarState = (): StellarState => ({
+  passphrase: STELLAR_MAINNET_PASSPHRASE,
+  wasm: stellar.wasmHash,
+  admin: stellar.admin,
+  thresholds: [stellar.adminAccount!.masterWeight, stellar.adminAccount!.low, stellar.adminAccount!.medium, stellar.adminAccount!.high],
+  signers: stellar.adminAccount!.signers.map((s) => ({ ...s })),
+});
+
+function instanceXdr(s: StellarState): string {
+  return xdr.LedgerEntryData.contractData(
+    new xdr.ContractDataEntry({
+      ext: new xdr.ExtensionPoint(0),
+      contract: new Address(stellar.contract).toScAddress(),
+      key: xdr.ScVal.scvLedgerKeyContractInstance(),
+      durability: xdr.ContractDataDurability.persistent(),
+      val: xdr.ScVal.scvContractInstance(
+        new xdr.ScContractInstance({
+          executable: xdr.ContractExecutable.contractExecutableWasm(Buffer.from(s.wasm, 'hex')),
+          storage: [
+            new xdr.ScMapEntry({ key: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol('Admin')]), val: new Address(s.admin).toScVal() }),
+            new xdr.ScMapEntry({ key: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol('HubChainId')]), val: xdr.ScVal.scvU32(146) }),
+          ],
+        }),
+      ),
+    }),
+  ).toXDR('base64');
+}
+
+function accountXdr(s: StellarState, account: string): string {
+  return xdr.LedgerEntryData.account(
+    new xdr.AccountEntry({
+      accountId: Keypair.fromPublicKey(account).xdrAccountId(),
+      balance: xdr.Int64.fromString('100000000'),
+      seqNum: xdr.Int64.fromString('1'),
+      numSubEntries: s.signers.length,
+      inflationDest: null,
+      flags: 0,
+      homeDomain: '',
+      thresholds: Buffer.from(s.thresholds),
+      // The ledger keeps signers in its own order: the check sorts.
+      signers: [...s.signers].reverse().map((g) => new xdr.Signer({ key: xdr.SignerKey.signerKeyTypeEd25519(StrKey.decodeEd25519PublicKey(g.signer)), weight: g.weight })),
+      ext: new xdr.AccountEntryExt(0),
+    }),
+  ).toXDR('base64');
+}
+
+/** Per host: its state, and optionally a hook that replaces the result of one call (`undefined`: no change). */
+interface HostStub {
+  evm?: EvmState;
+  stellar?: StellarState;
+  down?: boolean;
+  /** Return a Response to answer the call with, or undefined for the normal answer. */
+  raw?: (method: string, params: unknown) => Response | undefined;
+}
+
+function world(tweak: (hosts: Record<string, HostStub>) => void = () => undefined) {
+  const hosts: Record<string, HostStub> = {
+    [SONIC_A]: { evm: evmState('sonic') },
+    [SONIC_B]: { evm: evmState('sonic') },
+    [BASE_A]: { evm: evmState('base') },
+    [BASE_B]: { evm: evmState('base') },
+    [XLM_A]: { stellar: stellarState() },
+    [XLM_B]: { stellar: stellarState() },
+  };
+  // The second provider of each EVM network is a few blocks ahead: every read must be at the lower one.
+  hosts[SONIC_B]!.evm!.block += 3;
+  hosts[BASE_B]!.evm!.block += 2;
+  tweak(hosts);
+  const seen: { host: string; method: string; params: unknown }[] = [];
+  const fetchFn = (async (url: string | URL, init?: RequestInit) => {
+    const h = host(String(url));
+    const stub = hosts[h];
+    if (init?.method !== 'POST') throw new Error('only POST');
+    const { method, params } = JSON.parse(String(init.body)) as { method: string; params: unknown };
+    seen.push({ host: h, method, params });
+    if (!stub || stub.down) throw new TypeError('fetch failed');
+    const raw = stub.raw?.(method, params);
+    if (raw) return raw;
+    const ok = (result: unknown) => Response.json({ jsonrpc: '2.0', id: 1, result });
+    if (stub.evm) {
+      const s = stub.evm;
+      const p = params as string[];
+      if (method === 'eth_chainId') return ok(`0x${s.chainId.toString(16)}`);
+      if (method === 'eth_blockNumber') return ok(`0x${s.block.toString(16)}`);
+      if (method === 'eth_getStorageAt') return ok(s.storage.get(p[0]!.toLowerCase())?.get(slotKey(p[1]!)) ?? ZERO_WORD);
+      if (method === 'eth_getCode') return ok(s.code.get(p[0]!.toLowerCase()) ?? '0x');
+      return Response.json({ jsonrpc: '2.0', id: 1, error: { code: -32601, message: 'method not found' } });
+    }
+    const s = stub.stellar!;
+    if (method === 'getNetwork') return ok({ passphrase: s.passphrase, protocolVersion: 23 });
+    if (method === 'getLedgerEntries') {
+      const key = (params as { keys: string[] }).keys[0]!;
+      const k = xdr.LedgerKey.fromXDR(key, 'base64');
+      if (k.switch().name === 'contractData') {
+        if (s.noInstance) return ok({ entries: [], latestLedger: 66_005_064 });
+        return ok({ entries: [{ key, xdr: instanceXdr(s), lastModifiedLedgerSeq: 64_329_098, liveUntilLedgerSeq: 67_605_379 }], latestLedger: 66_005_064 });
+      }
+      const account = StrKey.encodeEd25519PublicKey(k.account().accountId().ed25519());
+      return ok({ entries: [{ key, xdr: accountXdr(s, account), lastModifiedLedgerSeq: 66_002_180 }], latestLedger: 66_005_064 });
+    }
+    return Response.json({ jsonrpc: '2.0', id: 1, error: { code: -32601, message: 'method not found' } });
+  }) as typeof fetch;
+  return { fetch: fetchFn, seen, hosts };
+}
+
+const check = (w: ReturnType<typeof world>) => checkReviewedPrograms({ fetch: w.fetch, now: NOW, record: RECORD });
+
+describe('checkReviewedPrograms: the record on both providers', () => {
+  it('passes when both providers of every network answer the record, reading only, every EVM read at the lower block', async () => {
+    const w = world();
+    const r = await check(w);
+    expect(r.failures).toEqual([]);
+    expect(r.at).toEqual({ sonic: 84_106_936, base: 70_631_196, stellar: 66_005_064 });
+    // Each program read from both providers.
+    for (const p of proxies) for (const h of p.network === 'sonic' ? [SONIC_A, SONIC_B] : [BASE_A, BASE_B]) expect(r.lines.some((l) => l.includes(p.proxy) && l.includes(`via ${h} `))).toBe(true);
+    for (const h of [XLM_A, XLM_B]) expect(r.lines.some((l) => l.includes(stellar.contract) && l.includes(`via ${h} `))).toBe(true);
+    expect(r.lines.join('\n')).toContain('3 of 4');
+    // Only reads: nothing signs, nothing is sent.
+    expect(new Set(w.seen.map((s) => s.method))).toEqual(new Set(['eth_chainId', 'eth_blockNumber', 'eth_getStorageAt', 'eth_getCode', 'getNetwork', 'getLedgerEntries']));
+    // Every EVM read names the block, the lower of the two providers' latest, never "latest".
+    for (const s of w.seen.filter((x) => x.method === 'eth_getStorageAt' || x.method === 'eth_getCode')) {
+      const at = (s.params as string[]).at(-1);
+      expect(at).toBe([SONIC_A, SONIC_B].includes(s.host) ? '0x' + (84_106_936).toString(16) : '0x' + (70_631_196).toString(16));
+    }
+  });
+
+  it('the CLI prints the checks and exits 0; it needs exactly one env', async () => {
+    const lines: string[] = [];
+    const code = await checkReviewedProgramsMain(['sandbox-dev'], { fetch: world().fetch, log: (l) => lines.push(l), loadManifest: () => env, now: NOW, record: RECORD });
+    expect(code).toBe(0);
+    expect(lines[0]).toBe("sandbox-dev: Sodax's programs are on mainnet; the record is the same for every env");
+    expect(lines.at(-1)).toMatch(/^OK: /u);
+    await expect(checkReviewedProgramsMain([], { loadManifest: () => env })).rejects.toThrow(/Name one env/u);
+    await expect(checkReviewedProgramsMain(['a', 'b'], { loadManifest: () => env })).rejects.toThrow(/Name one env/u);
+  });
+});
+
+describe('a difference from the record fails, on every provider that shows it', () => {
+  const failsWith = async (tweak: (h: Record<string, HostStub>) => void, ...want: RegExp[]) => {
+    const r = await check(world(tweak));
+    for (const re of want) expect(r.failures.some((f) => re.test(f)), `${re} in\n${r.failures.join('\n')}`).toBe(true);
+    const lines: string[] = [];
+    expect(await checkReviewedProgramsMain(['sandbox-dev'], { fetch: world(tweak).fetch, log: (l) => lines.push(l), loadManifest: () => env, now: NOW, record: RECORD })).toBe(1);
+    expect(lines.at(-1)).toMatch(/^FAILED: .*Sodax upgrade watch.*switch the reviewed calls off/u);
+    return r;
+  };
+  const upgrade = (h: Record<string, HostStub>, hosts: string[], proxy: string, impl: string) => {
+    for (const x of hosts) {
+      h[x]!.evm!.storage.get(proxy)!.set(slotKey(EIP1967_IMPLEMENTATION_SLOT), word(impl));
+      h[x]!.evm!.code.set(impl, '0x60806040deadbeef');
+    }
+  };
+  const NEW_IMPL = '0x1111111111111111111111111111111111111111';
+
+  it('an upgrade: a new implementation behind the proxy (both providers agree, so it is real)', async () => {
+    const r = await failsWith((h) => upgrade(h, [SONIC_A, SONIC_B], INTENTS.proxy, NEW_IMPL), new RegExp(`sodax-intents: implementation is ${NEW_IMPL} on ${SONIC_A}, the record says ${INTENTS.implementation}`, 'u'), new RegExp(`sodax-intents: implementation is ${NEW_IMPL} on ${SONIC_B}`, 'u'), /sodax-intents: implementationCodeHash is 0x/u);
+    expect(r.failures.some((f) => /disagree/u.test(f))).toBe(false);
+  });
+
+  it('the same implementation address with other code (e.g. a CREATE2 redeploy)', async () => {
+    await failsWith((h) => {
+      for (const x of [BASE_A, BASE_B]) h[x]!.evm!.code.set(BASE_AM.implementation, '0x6080600099');
+    }, /sodax-asset-manager-base: implementationCodeHash is 0x[0-9a-f]{64} on mainnet\.base\.org, the record says 0x/u);
+  });
+
+  it('a new owner, a beacon or an EIP-1967 admin set, other proxy code', async () => {
+    const OTHER = '0x2222222222222222222222222222222222222222';
+    await failsWith(
+      (h) => {
+        for (const x of [SONIC_A, SONIC_B]) {
+          const s = h[x]!.evm!;
+          s.storage.get(INTENTS.proxy)!.set(slotKey(OZ_OWNABLE_SLOT), word(OTHER));
+          s.storage.get(INTENTS.proxy)!.set(slotKey(EIP1967_ADMIN_SLOT), word(OTHER));
+          s.storage.get(INTENTS.proxy)!.set(slotKey(EIP1967_BEACON_SLOT), word(OTHER));
+          s.code.set(INTENTS.proxy, '0x6080600055');
+        }
+      },
+      new RegExp(`sodax-intents: owner is ${OTHER} on ${SONIC_A}, the record says ${INTENTS.owner}`, 'u'),
+      new RegExp(`sodax-intents: eip1967Admin is ${OTHER} on ${SONIC_A}, the record says none`, 'u'),
+      /sodax-intents: eip1967Beacon is 0x2{40}/u,
+      /sodax-intents: proxyCodeHash is/u,
+    );
+  });
+
+  it("the owning Safe: a lower threshold, a new signer, a module, a guard, another singleton", async () => {
+    const SAFE = safes[0]!.address;
+    const MODULE = '0x3333333333333333333333333333333333333333';
+    await failsWith(
+      (h) => {
+        for (const x of [BASE_A, BASE_B]) {
+          const s = h[x]!.evm!.storage.get(SAFE)!;
+          s.set(slotKey('0x4'), word(1));
+          s.set(slotKey(mappingSlot(SENTINEL, 1)), word(MODULE));
+          s.set(slotKey(mappingSlot(MODULE, 1)), word(SENTINEL));
+          s.set(slotKey(SAFE_GUARD_SLOT), word(MODULE));
+          s.set(slotKey('0x0'), word(MODULE));
+        }
+      },
+      /sodax-owner-safe-base: threshold is 1 on mainnet\.base\.org, the record says 3/u,
+      new RegExp(`sodax-owner-safe-base: modules is ${MODULE} on ${BASE_A}, the record says none`, 'u'),
+      new RegExp(`sodax-owner-safe-base: guard is ${MODULE}`, 'u'),
+      new RegExp(`sodax-owner-safe-base: singleton is ${MODULE}`, 'u'),
+    );
+    const NEW_OWNER = '0x4444444444444444444444444444444444444444';
+    await failsWith((h) => {
+      for (const x of [SONIC_A, SONIC_B]) {
+        const s = h[x]!.evm!.storage.get(SAFE)!;
+        const last = safes[0]!.owners.at(-1)!;
+        s.set(slotKey(mappingSlot(last, 2)), word(NEW_OWNER));
+        s.set(slotKey(mappingSlot(NEW_OWNER, 2)), word(SENTINEL));
+        s.set(slotKey('0x3'), word(5));
+      }
+    }, new RegExp(`sodax-owner-safe-sonic: owners is .*${NEW_OWNER}.* on ${SONIC_A}`, 'u'));
+  });
+
+  it('Stellar: another Wasm hash, another Admin, other signers or thresholds', async () => {
+    await failsWith((h) => {
+      for (const x of [XLM_A, XLM_B]) h[x]!.stellar!.wasm = 'ab'.repeat(32);
+    }, new RegExp(`sodax-asset-manager-stellar: wasmHash is ${'ab'.repeat(32)} on ${XLM_A.replace(/\./gu, '\\.')}, the record says ${stellar.wasmHash}`, 'u'));
+    const OTHER = Keypair.random().publicKey();
+    await failsWith((h) => {
+      for (const x of [XLM_A, XLM_B]) {
+        h[x]!.stellar!.thresholds = [0, 1, 1, 1];
+        h[x]!.stellar!.signers.push({ signer: OTHER, weight: 1 });
+      }
+    }, /sodax-asset-manager-stellar: adminAccount is \{"masterWeight":0,"low":1/u);
+    await failsWith((h) => {
+      for (const x of [XLM_A, XLM_B]) h[x]!.stellar!.admin = OTHER;
+    }, new RegExp(`sodax-asset-manager-stellar: admin is ${OTHER}`, 'u'));
+  });
+});
+
+describe('the two providers must agree', () => {
+  it('fails when they disagree, naming both answers, even when one matches the record', async () => {
+    const r = await check(world((h) => h[SONIC_B]!.evm!.code.set(INTENTS.implementation, '0x60806040cafe')));
+    expect(r.failures.some((f) => new RegExp(`sodax-intents: the two providers disagree \\(implementationCodeHash: 0x[0-9a-f]{64} on ${SONIC_A}, 0x[0-9a-f]{64} on ${SONIC_B}\\)`, 'u').test(f))).toBe(true);
+    expect(r.failures.some((f) => f.includes(`implementationCodeHash is`) && f.includes(`on ${SONIC_B}`))).toBe(true);
+    expect(r.failures.every((f) => !f.includes(`on ${SONIC_A}, the record`))).toBe(true);
+  });
+
+  it('Stellar too', async () => {
+    const r = await check(world((h) => (h[XLM_B]!.stellar!.wasm = 'cd'.repeat(32))));
+    expect(r.failures.some((f) => /sodax-asset-manager-stellar: the two providers disagree \(wasmHash/u.test(f))).toBe(true);
+  });
+
+  it('a provider down, refusing, on another chain or network: the check needs both', async () => {
+    const down = await check(world((h) => (h[BASE_B]!.down = true)));
+    expect(down.failures).toContain(`reviewed-programs Base: ${BASE_B} eth_chainId: unreachable`);
+    expect(down.failures.some((f) => f === 'reviewed-programs sodax-asset-manager-base: only 1 of the 2 providers answered: the check needs both')).toBe(true);
+    expect(down.at.base).toBeUndefined();
+    const refused = await check(world((h) => (h[SONIC_A]!.raw = (m) => (m === 'eth_getCode' ? Response.json({ jsonrpc: '2.0', id: 1, error: { code: -32000, message: 'missing trie node' } }) : undefined))));
+    expect(refused.failures.some((f) => f.includes(`${SONIC_A} eth_getCode: refused (error -32000)`))).toBe(true);
+    const http = await check(world((h) => (h[XLM_A]!.raw = () => new Response('busy', { status: 429 }))));
+    expect(http.failures.some((f) => f.includes(`${XLM_A} getNetwork: HTTP 429`))).toBe(true);
+    expect(http.failures.some((f) => f.includes('sodax-asset-manager-stellar: only 1 of the 2 providers answered'))).toBe(true);
+    const chain = await check(world((h) => (h[BASE_A]!.evm!.chainId = 84532)));
+    expect(chain.failures).toContain(`reviewed-programs Base: ${BASE_A} is on chain 84532, the record says Base (8453)`);
+    const net = await check(world((h) => (h[XLM_B]!.stellar!.passphrase = 'Test SDF Network ; September 2015')));
+    expect(net.failures.some((f) => f.includes(`${XLM_B} is on network "Test SDF Network ; September 2015"`))).toBe(true);
+  });
+});
+
+describe('an empty answer is a loud failure, never a value', () => {
+  const both = (hosts: string[], raw: HostStub['raw']) => (h: Record<string, HostStub>) => {
+    for (const x of hosts) h[x]!.raw = raw;
+  };
+  const empty = (result: unknown) => Response.json({ jsonrpc: '2.0', id: 1, result });
+
+  it('no code (`0x`) at an implementation is never hashed', async () => {
+    expect(() => codeHash('0x', 'x')).toThrow(/never hashed/u);
+    expect(() => codeHash('', 'x')).toThrow(/never hashed/u);
+    const r = await check(world(both([SONIC_A, SONIC_B], (m, p) => (m === 'eth_getCode' && (p as string[])[0] === INTENTS.implementation ? empty('0x') : undefined))));
+    expect(r.failures.some((f) => f.includes(`eth_getCode ${INTENTS.implementation}: no code at ${INTENTS.implementation} (an empty answer is never hashed)`))).toBe(true);
+    expect(r.failures.some((f) => f.includes('sodax-intents: only 0 of the 2 providers answered'))).toBe(true);
+    // keccak256 of no code (0xc5d2…a470) appears nowhere.
+    expect(r.lines.join('\n')).not.toContain('c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470');
+  });
+
+  it('a null or missing result, an empty body, an empty storage word', async () => {
+    for (const [raw, want] of [
+      [() => empty(null), 'an empty answer'],
+      [() => Response.json({ jsonrpc: '2.0', id: 1 }), 'an empty answer'],
+      [() => new Response('', { status: 200 }), 'an empty answer'],
+      [() => Response.json(null), 'an empty answer'],
+      [() => new Response('not json', { status: 200 }), 'an answer that is not JSON'],
+    ] as const) {
+      const r = await check(world(both([BASE_A], raw)));
+      expect(r.failures.some((f) => f.includes(`${BASE_A} eth_chainId: ${want}`)), want).toBe(true);
+      expect(r.failures.some((f) => f.includes('sodax-asset-manager-base: only 1 of the 2 providers answered'))).toBe(true);
+    }
+    const word0x = await check(world(both([SONIC_A, SONIC_B], (m) => (m === 'eth_getStorageAt' ? empty('0x') : undefined))));
+    expect(word0x.failures.some((f) => /eth_getStorageAt 0x[0-9a-f]{40} 0x[0-9a-f]+: an empty answer/u.test(f))).toBe(true);
+    expect(word0x.failures.filter((f) => /only 0 of the 2 providers answered/u.test(f)).length).toBe(4);
+    const short = await check(world(both([SONIC_A], (m) => (m === 'eth_getStorageAt' ? empty('0x01') : undefined))));
+    expect(short.failures.some((f) => f.includes('not a 32-byte word'))).toBe(true);
+  });
+
+  it('an implementation slot of zero (no implementation) fails; it is not "the zero address"', async () => {
+    const r = await check(world((h) => {
+      for (const x of [BASE_A, BASE_B]) h[x]!.evm!.storage.get(BASE_AM.proxy)!.set(slotKey(EIP1967_IMPLEMENTATION_SLOT), ZERO_WORD);
+    }));
+    expect(r.failures.some((f) => f.includes(`${BASE_AM.proxy} names no implementation (EIP-1967 slot is zero)`))).toBe(true);
+  });
+
+  it('Stellar: no entry, an entry without XDR, an instance without an Admin', async () => {
+    const none = await check(world((h) => (h[XLM_A]!.stellar!.noInstance = true)));
+    expect(none.failures.some((f) => f.includes(`${XLM_A} getLedgerEntries ${stellar.contract}: an empty answer (no entry)`))).toBe(true);
+    expect(none.failures.some((f) => f.includes('sodax-asset-manager-stellar: only 1 of the 2 providers answered'))).toBe(true);
+    const noXdr = await check(world(both([XLM_B], (m) => (m === 'getLedgerEntries' ? empty({ entries: [{ xdr: '' }], latestLedger: 1 }) : undefined))));
+    expect(noXdr.failures.some((f) => f.includes(`${XLM_B} getLedgerEntries ${stellar.contract}: an empty answer (no XDR)`))).toBe(true);
+    const nothing = await check(world(both([XLM_B], (m) => (m === 'getLedgerEntries' ? empty({}) : undefined))));
+    expect(nothing.failures.some((f) => f.includes('an empty answer (no entry)'))).toBe(true);
+  });
+});
+
+describe('the record', () => {
+  const R = REVIEWED_PROGRAM_RECORD;
+
+  it('names two https providers per network, on different hosts and run by different operators, with no key in the URL', () => {
+    for (const n of Object.values(R.networks)) {
+      expect(n.providers).toHaveLength(2);
+      expect(new Set(n.providers.map((p) => host(p.url))).size).toBe(2);
+      expect(new Set(n.providers.map((p) => p.operator)).size).toBe(2);
+      for (const p of n.providers) {
+        const u = new URL(p.url);
+        expect(u.protocol).toBe('https:');
+        expect(u.search + u.hash + u.username + u.password).toBe('');
+        expect(u.pathname).toBe('/');
+      }
+    }
+    expect(R.networks.stellar.networkPassphrase).toBe(STELLAR_MAINNET_PASSPHRASE);
+  });
+
+  it('every program is on the verified list for that exact chain, and is what the mainnet demo reads', () => {
+    const chainId = { sonic: 146, base: 8453 } as const;
+    for (const p of R.programs) {
+      if (p.kind === 'evm-safe') continue;
+      const on = VERIFIED_CONTRACTS.find((v) =>
+        p.kind === 'evm-proxy' ? v.chain.kind === 'evm' && v.chain.chainId === chainId[p.network] && v.address.toLowerCase() === p.proxy : v.chain.kind === 'stellar' && v.chain.networkPassphrase === STELLAR_MAINNET_PASSPHRASE && v.address === p.contract,
+      );
+      expect(on?.name, p.id).toBe(p.name);
+    }
+    const ids = (p: (typeof R.programs)[number]) => (p.kind === 'evm-proxy' ? p.proxy : p.kind === 'stellar-contract' ? p.contract : p.address);
+    const all = R.programs.map(ids);
+    expect(all).toContain(MAINNET_DEMO.sodaxIntents.toLowerCase());
+    expect(all).toContain(MAINNET_DEMO.sodaxBridge.hubAssetManager.toLowerCase());
+    expect(all).toContain(MAINNET_DEMO.sodaxBridge.hubWalletFactory.toLowerCase());
+    expect(all).toContain(MAINNET_DEMO.evm[8453]!.sodaxAssetManager.toLowerCase());
+    expect(all).toContain(MAINNET_DEMO.stellar.sodaxAssetManager);
+  });
+
+  it('every value is well formed: lowercase addresses, 32-byte hashes, ids unique, the owner Safe recorded on each chain', () => {
+    const addr = /^0x[0-9a-f]{40}$/u;
+    const hash = /^0x[0-9a-f]{64}$/u;
+    expect(new Set(R.programs.map((p) => p.id)).size).toBe(R.programs.length);
+    for (const p of R.programs) {
+      if (p.kind === 'evm-proxy') {
+        for (const a of [p.proxy, p.implementation, p.owner, p.eip1967Admin, p.eip1967Beacon]) expect(a).toMatch(addr);
+        for (const h of [p.proxyCodeHash, p.implementationCodeHash]) expect(h).toMatch(hash);
+        expect(p.implementation).not.toBe(ZERO_ADDRESS);
+        expect(R.programs.some((s) => s.kind === 'evm-safe' && s.network === p.network && s.address === p.owner), `${p.id}'s owner Safe`).toBe(true);
+      } else if (p.kind === 'evm-safe') {
+        for (const a of [p.address, p.singleton, p.guard, ...p.owners, ...p.modules]) expect(a).toMatch(addr);
+        expect(p.codeHash).toMatch(hash);
+        expect([...p.owners].sort()).toEqual(p.owners);
+        expect(p.threshold).toBeGreaterThan(0);
+        expect(p.threshold).toBeLessThanOrEqual(p.owners.length);
+      } else {
+        expect(StrKey.isValidContract(p.contract)).toBe(true);
+        expect(p.wasmHash).toMatch(/^[0-9a-f]{64}$/u);
+        expect(StrKey.isValidEd25519PublicKey(p.admin) || StrKey.isValidContract(p.admin)).toBe(true);
+        for (const s of p.adminAccount?.signers ?? []) expect(StrKey.isValidEd25519PublicKey(s.signer)).toBe(true);
+      }
+    }
+    expect(R.read.date).toMatch(/^\d{4}-\d{2}-\d{2}$/u);
+    for (const n of ['sonic', 'base', 'stellar'] as const) expect(R.read.at[n]).toBeGreaterThan(0);
+    for (const s of R.sources) expect(s).toMatch(/^https:\/\//u);
+  });
+});
+
+describe("deploy-check's reviewed-programs group", () => {
+  const m = { ...env, name: 'sandbox-dev' } as Manifest;
+  const deps = (fetchFn: typeof fetch, lines: string[]) => ({
+    fetch: fetchFn,
+    loadManifest: () => m,
+    log: (l: string) => lines.push(l),
+    env: {},
+    localBuild: () => ({ id: 'aaaaaaaaaaaa', head: 'a'.repeat(40), dirty: false }) as never,
+    programRecord: RECORD,
+    wrangler: () => {
+      throw new Error('no wrangler for a chain read');
+    },
+    pnpm: () => {
+      throw new Error('no pnpm for a chain read');
+    },
+  });
+
+  it('--only reviewed-programs reads the chains only (no Worker, no wrangler) and passes on the record', async () => {
+    const w = world();
+    const lines: string[] = [];
+    expect(await deployCheck(['sandbox-dev', '--only', 'reviewed-programs'], deps(w.fetch, lines))).toBe(0);
+    expect(lines.at(-1)).toBe("OK: sandbox-dev's Sodax programs check out; not read: api, pages, issuer, console, console-auth, files, admin, watchdog, near-reviewed");
+    expect(w.seen.every((s) => [SONIC_A, SONIC_B, BASE_A, BASE_B, XLM_A, XLM_B].includes(s.host))).toBe(true);
+  });
+
+  it('fails on an upgrade', async () => {
+    const w = world((h) => {
+      for (const x of [SONIC_A, SONIC_B]) {
+        h[x]!.evm!.storage.get(INTENTS.proxy)!.set(slotKey(EIP1967_IMPLEMENTATION_SLOT), word('0x5555555555555555555555555555555555555555'));
+        h[x]!.evm!.code.set('0x5555555555555555555555555555555555555555', '0x6080604055');
+      }
+    });
+    const lines: string[] = [];
+    expect(await deployCheck(['sandbox-dev', '--only', 'reviewed-programs'], deps(w.fetch, lines))).toBe(1);
+    expect(lines.some((l) => l.startsWith('FAIL: reviewed-programs sodax-intents: implementation is 0x5555'))).toBe(true);
+  });
+});

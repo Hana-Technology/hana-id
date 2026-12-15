@@ -3,13 +3,13 @@
 // migrations' CHECKs and triggers. Raw signing and new policies are staff proposals, announced here with
 // app:changes:announce (on sandbox-dev without its dashboard blocks: an env with no admin Worker). `--identity-email`
 // (D411) against migration 0014's column, and against a database still at 0013 (no column: shown so, a write refused).
-import { rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { policyId } from '@hana-id/core/policy';
 import { SHARED_WALLET_NO_AUTO_APPROVE } from '@hana-id/console-core';
 import { loadEnv } from '@hana-id/env';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { type AppCmdDeps, appChangesAnnounce } from '../lib/admin-apps.ts';
 import { openChangesSql, type ChangeRow, writeCommand } from '../lib/admin-sql.ts';
 import {
@@ -888,33 +888,36 @@ describe('app:settings writes only over the row it read', () => {
 });
 
 describe('app:settings --auto-approve path', () => {
+  // The directory and its policy file are made here, once, not in the test (D985): the test's 5 s is for the resolving
+  // and the logging, and a loaded machine once held its directory, write and removal past it (passed on its retry).
+  // temp.ts removes the directory with the file's others.
+  let dir: string;
+  beforeAll(() => {
+    dir = testTempDir('hana-settings-cwd-');
+    writeFileSync(join(dir, 'policy.json'), JSON.stringify(policy()));
+  });
+
   it('a relative path is resolved against the directory the command was run from (INIT_CWD), and logged', async () => {
-    const dir = testTempDir('hana-settings-cwd-');
-    try {
-      writeFileSync(join(dir, 'policy.json'), JSON.stringify(policy()));
-      expect(invocationDir({ INIT_CWD: dir }, '/elsewhere')).toBe(dir);
-      expect(invocationDir({}, '/elsewhere')).toBe('/elsewhere');
-      expect(invocationDir({ INIT_CWD: 'relative' }, '/elsewhere')).toBe('/elsewhere');
-      expect(resolvePolicyPath('./policy.json', dir)).toBe(join(dir, 'policy.json'));
-      expect(resolvePolicyPath('/abs/p.json', dir)).toBe('/abs/p.json');
-      const args = parseCli(['--auto-approve', './policy.json'], { strings: ['auto-approve'] });
-      const change = parseSettingsArgs(args, readPolicyFile, invocationDir({ INIT_CWD: dir }, '/elsewhere'));
-      expect(change.autoApprove).toEqual({ text: JSON.stringify(policy()), file: join(dir, 'policy.json') });
-      // Through appSettings, with the real file reader.
-      const deps: AppSettingsDeps = {
-        d1: d1Of(h.db),
-        scopeClients: async () => null,
-        readFile: readPolicyFile,
-        baseDir: dir,
-        now: () => NOW,
-        log: (line) => h.out.push(line),
-      };
-      await appSettings(sandbox, APP, args, 'local D1 test', deps);
-      expect(output()).toContain(`from ${join(dir, 'policy.json')}, proposed as`);
-      expect(changes(h.db)).toHaveLength(1);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    expect(invocationDir({ INIT_CWD: dir }, '/elsewhere')).toBe(dir);
+    expect(invocationDir({}, '/elsewhere')).toBe('/elsewhere');
+    expect(invocationDir({ INIT_CWD: 'relative' }, '/elsewhere')).toBe('/elsewhere');
+    expect(resolvePolicyPath('./policy.json', dir)).toBe(join(dir, 'policy.json'));
+    expect(resolvePolicyPath('/abs/p.json', dir)).toBe('/abs/p.json');
+    const args = parseCli(['--auto-approve', './policy.json'], { strings: ['auto-approve'] });
+    const change = parseSettingsArgs(args, readPolicyFile, invocationDir({ INIT_CWD: dir }, '/elsewhere'));
+    expect(change.autoApprove).toEqual({ text: JSON.stringify(policy()), file: join(dir, 'policy.json') });
+    // Through appSettings, with the real file reader.
+    const deps: AppSettingsDeps = {
+      d1: d1Of(h.db),
+      scopeClients: async () => null,
+      readFile: readPolicyFile,
+      baseDir: dir,
+      now: () => NOW,
+      log: (line) => h.out.push(line),
+    };
+    await appSettings(sandbox, APP, args, 'local D1 test', deps);
+    expect(output()).toContain(`from ${join(dir, 'policy.json')}, proposed as`);
+    expect(changes(h.db)).toHaveLength(1);
   });
 });
 

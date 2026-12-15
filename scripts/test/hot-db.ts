@@ -9,13 +9,43 @@ import { repoRoot } from '@hana-id/env';
 
 export const MIGRATIONS_DIR = join(repoRoot, 'apps', 'api', 'migrations');
 
-/** `before`: only the migrations whose file name sorts before it (`'0014'`: a database still at 0013). */
-export function newHotDb(opts: { before?: string } = {}): DatabaseSync {
-  const db = new DatabaseSync(':memory:');
+function migrate(db: DatabaseSync, before: string | undefined): void {
   const files = readdirSync(MIGRATIONS_DIR)
-    .filter((n) => n.endsWith('.sql') && (opts.before === undefined || n < opts.before))
+    .filter((n) => n.endsWith('.sql') && (before === undefined || n < before))
     .sort();
   for (const f of files) db.exec(readFileSync(join(MIGRATIONS_DIR, f), 'utf8'));
+}
+
+/** node:sqlite's serialize/deserialize (Node 24; not in @types/node 22, nor in Node 22's node:sqlite). */
+type Imageable = DatabaseSync & { serialize?: () => Uint8Array; deserialize?: (image: Uint8Array) => void };
+
+/** The migrated database's image, per `before`: built once per test file, then copied. */
+const images = new Map<string, Uint8Array>();
+
+/**
+ * `before`: only the migrations whose file name sorts before it (`'0014'`: a database still at 0013).
+ *
+ * The migrations run once per test file and `before`; each call gets its own copy of that image (deserialize copies the
+ * bytes, so no database shares state with another). Applying all ~50 migrations takes ~70 ms idle and seconds on a
+ * loaded machine, so a test that built several databases ran past its 5 s (D985). Without deserialize (Node 22), the
+ * migrations run each time, as before.
+ */
+export function newHotDb(opts: { before?: string } = {}): DatabaseSync {
+  const db = new DatabaseSync(':memory:') as Imageable;
+  if (typeof db.deserialize !== 'function') {
+    migrate(db, opts.before);
+    return db;
+  }
+  const key = opts.before ?? '';
+  let image = images.get(key);
+  if (image === undefined) {
+    const template = new DatabaseSync(':memory:') as Imageable;
+    migrate(template, opts.before);
+    image = template.serialize!();
+    template.close();
+    images.set(key, image);
+  }
+  db.deserialize(image);
   return db;
 }
 

@@ -18,7 +18,10 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-const sandbox = loadEnv('sandbox-dev');
+/** sandbox-dev's checked-in manifest (D1070: its `approvalWindow` block has all three switches on). */
+const checkedInSandbox = loadEnv('sandbox-dev');
+/** sandbox-dev without its `approvalWindow` block: the base the other cases are built on, so they test one thing each. */
+const sandbox: Manifest = manifestSchema.parse(Object.fromEntries(Object.entries(checkedInSandbox).filter(([k]) => k !== 'approvalWindow')));
 
 /** A validated manifest: sandbox-dev with overrides (undefined drops a field). */
 function manifest(overrides: Record<string, unknown>): Manifest {
@@ -43,6 +46,8 @@ async function generated(manifests: Manifest[]): Promise<Readonly<Record<string,
 
 describe('hanaEnv', () => {
   it('takes exactly the page constants from the manifest', () => {
+    // D1070: sandbox-dev's three approval-window switches are on.
+    expect(hanaEnv(checkedInSandbox)).toEqual({ ...hanaEnv(sandbox), rejectMainOnRed: true, simplerConsent: true, queueLine: true });
     expect(hanaEnv(sandbox)).toEqual({
       name: 'sandbox-dev',
       network: 'testnet',
@@ -146,7 +151,7 @@ describe('envs.generated.ts', () => {
     expect(loadManifests().map((m) => m.name)).toContain('sandbox-dev');
     expect(readFileSync(GENERATED_PATH, 'utf8')).toBe(envsModule(loadManifests()));
     const { HANA_ENVS } = (await import('../src/envs.generated.ts')) as { HANA_ENVS: Readonly<Record<string, HanaEnv>> };
-    expect(HANA_ENVS['sandbox-dev']).toEqual(hanaEnv(sandbox));
+    expect(HANA_ENVS['sandbox-dev']).toEqual(hanaEnv(checkedInSandbox));
   });
 });
 
@@ -326,10 +331,20 @@ describe('the reject-first switch in the build (D1049, simpler approvals piece 3
   const on = manifest({ approvalWindow: { rejectMainOnRed: true } });
   const explicitOff = manifest({ approvalWindow: { rejectMainOnRed: false } });
 
-  it('off: no `rejectMainOnRed` in any env’s page constants (sandbox-dev and every manifest in envs/)', async () => {
+  it('on in sandbox-dev’s page constants only (D1070); off without the block and in every other manifest in envs/', async () => {
     expect(hanaEnv(sandbox)).not.toHaveProperty('rejectMainOnRed');
-    for (const m of loadManifests()) expect(hanaEnv(m) ?? {}, m.name).not.toHaveProperty('rejectMainOnRed');
-    expect(JSON.stringify(await generated(loadManifests()))).not.toContain('rejectMainOnRed');
+    expect(hanaEnv(checkedInSandbox)?.rejectMainOnRed).toBe(true);
+    const manifests = loadManifests();
+    expect(manifests.map((m) => m.name)).toContain('sandbox-dev');
+    for (const m of manifests) {
+      if (m.name === 'sandbox-dev') expect(hanaEnv(m)?.rejectMainOnRed, m.name).toBe(true);
+      else expect(hanaEnv(m) ?? {}, m.name).not.toHaveProperty('rejectMainOnRed');
+    }
+    const built = await generated(manifests);
+    for (const [name, env] of Object.entries(built)) {
+      if (name === 'sandbox-dev') expect(env.rejectMainOnRed, name).toBe(true);
+      else expect(env, name).not.toHaveProperty('rejectMainOnRed');
+    }
   });
 
   it('explicitly off (false): the same constants as without the block', () => {
@@ -350,10 +365,20 @@ describe('the shorter automatic-approvals window’s switch in the build (D1058,
   const explicitOff = manifest({ approvalWindow: { simplerConsent: false } });
   const both = manifest({ approvalWindow: { rejectMainOnRed: true, simplerConsent: true } });
 
-  it('off: no `simplerConsent` in any env’s page constants (sandbox-dev and every manifest in envs/)', async () => {
+  it('on in sandbox-dev’s page constants only (D1070); off without the block and in every other manifest in envs/', async () => {
     expect(hanaEnv(sandbox)).not.toHaveProperty('simplerConsent');
-    for (const m of loadManifests()) expect(hanaEnv(m) ?? {}, m.name).not.toHaveProperty('simplerConsent');
-    expect(JSON.stringify(await generated(loadManifests()))).not.toContain('simplerConsent');
+    expect(hanaEnv(checkedInSandbox)?.simplerConsent).toBe(true);
+    const manifests = loadManifests();
+    expect(manifests.map((m) => m.name)).toContain('sandbox-dev');
+    for (const m of manifests) {
+      if (m.name === 'sandbox-dev') expect(hanaEnv(m)?.simplerConsent, m.name).toBe(true);
+      else expect(hanaEnv(m) ?? {}, m.name).not.toHaveProperty('simplerConsent');
+    }
+    const built = await generated(manifests);
+    for (const [name, env] of Object.entries(built)) {
+      if (name === 'sandbox-dev') expect(env.simplerConsent, name).toBe(true);
+      else expect(env, name).not.toHaveProperty('simplerConsent');
+    }
   });
 
   it('explicitly off (false): the same constants as without the block', () => {
@@ -380,10 +405,20 @@ describe('the queue-line switch in the build (D1056, simpler approvals piece 7)'
   const explicitOff = manifest({ approvalWindow: { queueLine: false } });
   const both = manifest({ approvalWindow: { rejectMainOnRed: true, queueLine: true } });
 
-  it('off: no `queueLine` in any env’s page constants (sandbox-dev and every manifest in envs/)', async () => {
+  it('on in sandbox-dev’s page constants only (D1070); off without the block and in every other manifest in envs/', async () => {
     expect(hanaEnv(sandbox)).not.toHaveProperty('queueLine');
-    for (const m of loadManifests()) expect(hanaEnv(m) ?? {}, m.name).not.toHaveProperty('queueLine');
-    expect(JSON.stringify(await generated(loadManifests()))).not.toContain('queueLine');
+    expect(hanaEnv(checkedInSandbox)?.queueLine).toBe(true);
+    const manifests = loadManifests();
+    expect(manifests.map((m) => m.name)).toContain('sandbox-dev');
+    for (const m of manifests) {
+      if (m.name === 'sandbox-dev') expect(hanaEnv(m)?.queueLine, m.name).toBe(true);
+      else expect(hanaEnv(m) ?? {}, m.name).not.toHaveProperty('queueLine');
+    }
+    const built = await generated(manifests);
+    for (const [name, env] of Object.entries(built)) {
+      if (name === 'sandbox-dev') expect(env.queueLine, name).toBe(true);
+      else expect(env, name).not.toHaveProperty('queueLine');
+    }
   });
 
   it('explicitly off (false): the same constants as without the block', () => {

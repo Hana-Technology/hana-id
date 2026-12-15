@@ -703,20 +703,20 @@ export const manifestSchema = z
      * D1049 (simpler approvals, piece 3): the approval window's buttons on a window with a red box.
      * `rejectMainOnRed: true` puts `HanaEnv.rejectMainOnRed` into the auth pages' build: on a request window with a red
      * box "Reject" is the main (filled) button and the other reads "Approve anyway" (outlined); on an
-     * automatic-approvals window with a red line, "Don't allow" and "Allow anyway". Absent or false (every env until
-     * piece 6 has reviewed that env's pilot partners' programs and tokens, D1007): the buttons are as before. Turned on
-     * per env only on the Tech Lead's word (docs/operations.md "Reject first on red windows").
+     * automatic-approvals window with a red line, "Don't allow" and "Allow anyway". Absent or false: the buttons are as
+     * before. Turned on per env only on the Tech Lead's word (docs/operations.md "Reject first on red windows"); on for
+     * sandbox-dev since D1070 (before piece 6, D1007), off in every other env.
      *
      * D1058 (simpler approvals, piece 5): `simplerConsent: true` puts `HanaEnv.simplerConsent` into the auth pages'
      * build: the automatic-approvals window shows a short main view and today's rows word for word under "More
-     * details". Absent or false (every env at merge): the window is as before. Turned on per env only on the Tech
-     * Lead's word (docs/operations.md "The shorter automatic-approvals window").
+     * details". Absent or false: the window is as before. Turned on per env only on the Tech Lead's word
+     * (docs/operations.md "The shorter automatic-approvals window"); on for sandbox-dev since D1070.
      *
      * The line for queued requests: `queueLine: true` puts `HanaEnv.queueLine` into the auth pages' build: a
      * request window with more requests waiting says so as the last row of the "who is asking" box ("2 more after
      * this."), every request after the first in the window starts with "New request.", and the screen between two
      * requests says "Loading the request…" in place of "Go back to {App}.". Absent or false: the windows are as before.
-     * Turned on per env only on the Tech Lead's word.
+     * Turned on per env only on the Tech Lead's word; on for sandbox-dev since D1070.
      *
      * The three switches are independent; each is optional, but the block names at least one (`{}` is refused).
      */

@@ -1440,7 +1440,7 @@ EIP-2612, DAI and Permit2 signatures), collectible transfers and `setApprovalFor
 path payments, Soroban token transfers and approvals, several steps when each is one of these, and sponsored calls)
 with the recipient, spender or program written out whole; then the user's account, the network and the most the
 network fee can be as rows (since 2026-12-07). The window's header shows your app's logo (or its first letter in a
-tile), its name and website, and "2 of 3" when more requests are waiting (in an env with the queue line on, D1056,
+tile), its name and website, and "2 of 3" when more requests are waiting (on sandbox-dev, where the queue line is on, D1056 and D1070,
 also "2 more after this." and, from the second request in the window on, "New request."; the count is what was
 waiting when that request was shown, so requests you send one after the other show no line on the first). An address or key in a
 sentence is shortened (`0x3333…3333`) and written out whole once, in its own labelled row right under it (two that
@@ -1547,8 +1547,8 @@ are yours.
   a moment, then a mouse move, a tap or a key press, so a stray double-click can't approve. Until then a line under
   the buttons says what turns Approve on ("Approve turns on when you move your mouse.", "Approve turns on after one tap
   on the screen."). After an answer the window
-  says "Approved" or "Rejected" and stays open 15 seconds for a follow-up request. Coming later (built, switched off
-  in every environment, D1049): on a window with a red risk, **Reject** becomes the main button and the other reads
+  says "Approved" or "Rejected" and stays open 15 seconds for a follow-up request. On sandbox-dev (on there since
+  D1070; off in every other environment, D1049): on a window with a red risk, **Reject** becomes the main button and the other reads
   **Approve anyway**, in the same places; your app gets the same answers (`4001` on Reject).
 - **A network fee row** in the main view means the user pays it. A fee the user doesn't pay (a sponsored action, a
   relayed NEAR action) is only behind **More details**, first: "Network fee: Free. Sponsored by {your app's name}."
@@ -2419,8 +2419,8 @@ example repeated deposits into your contract. It needs two opt-ins:
 1. **You** set a policy for your app. It takes effect after the delay (24 h; 60 s on sandbox-dev).
 2. **Each user** accepts that exact policy once, in a Journear Passport popup that shows your app, your verified origin, the
    policy's label, every contract (its name, short address and explorer link: see "Contract names" below), the
-   functions, the address rule and the limits. A changed policy asks every user again. Coming later (built, switched
-   off in every environment, D1058): a shorter window that shows the limits, each network ("Tokens: No limit", as no
+   functions, the address rule and the limits. A changed policy asks every user again. On sandbox-dev (on there since
+   D1070; off in every other environment, D1058): a shorter window that shows the limits, each network ("Tokens: No limit", as no
    policy caps a token amount), each contract by name and how many of its functions can send to anyone, with your
    label, the function names, exact amounts and explorer links under **More details**. Your app gets the same answer.
 

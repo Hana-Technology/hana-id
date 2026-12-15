@@ -3193,14 +3193,15 @@ TypeScript job too. Without `anvil`/`cast` every test skips and says so; `HANA_A
 failure. After editing `Fixtures.sol`: `cd packages/core/test-anvil/evm-preview/fixtures && forge build && node
 generate.mjs` (the lane's `artifacts.test.ts` fails on a stale `artifacts.json`).
 
-## Reject first on red windows (D1049; built, switched off in every env)
+## Reject first on red windows (D1049; built; on in sandbox-dev's manifest since D1070, off in every other env)
 
 Simpler approvals piece 3 (`architecture.md` "\"Reject\" first on red windows"): on a window with a red line,
 "Reject" is the main button and the other reads "Approve anyway". The switch is the manifest's
-`approvalWindow.rejectMainOnRed`, which no manifest has: nothing to deploy for it until an env switches it on. Who
-turns it on: the Tech Lead, after piece 6 (until then it stays off everywhere, sandbox-dev included).
+`approvalWindow.rejectMainOnRed`. Who turns it on: the Tech Lead. For sandbox-dev they did on 2026-12-15, before
+piece 6 (D1070): its manifest has the switch on, and the pages carry it from sandbox-dev's next page deploy (step 2
+and step 3 below). No other manifest has it.
 
-### Switching it on for a testnet env (not done yet; after piece 6, decided by the Tech Lead)
+### Switching it on for a testnet env (done for sandbox-dev's manifest, D1070; decided by the Tech Lead)
 
 1. Add `"approvalWindow": { "rejectMainOnRed": true }` to `envs/<env>.json` (`envs/README.md` "approvalWindow").
    `pnpm --filter @hana-id/env test` and `pnpm --filter @hana-id/web gen` refuse anything but a boolean.
@@ -3261,15 +3262,15 @@ are then never read; nothing needs clearing. A single browser can be put back on
 `hana.signin-first.*` entry; the pages do the same by themselves for 30 days when Google needs the user for the
 silent email request (a transient Google error leaves the marker as it is).
 
-## The shorter automatic-approvals window (D1058; built, switched off in every env)
+## The shorter automatic-approvals window (D1058; built; on in sandbox-dev's manifest since D1070, off in every other env)
 
 Simpler approvals piece 5 (`architecture.md` "The shorter automatic-approvals window"): the "Allow automatic
 approvals?" window shows a short main view and its technical rows under "More details". The switch is the manifest's
-`approvalWindow.simplerConsent`, which no manifest has: nothing to deploy for it until an env switches it on. It is
-independent of `rejectMainOnRed` (either, both or neither). Who turns it on: the Tech Lead, for sandbox-dev at a deploy
-after seeing the builder's screenshots (it doesn't wait for piece 6).
+`approvalWindow.simplerConsent`. It is independent of `rejectMainOnRed` (either, both or neither). Who turns it on:
+the Tech Lead. For sandbox-dev they did on 2026-12-15 (D1070): its manifest has the switch on, and the pages carry it
+from sandbox-dev's next page deploy (steps 2 and 3 below). No other manifest has it.
 
-### Switching it on for a testnet env (not done yet; decided by the Tech Lead)
+### Switching it on for a testnet env (done for sandbox-dev's manifest, D1070; decided by the Tech Lead)
 
 1. Add `"approvalWindow": { "simplerConsent": true }` to `envs/<env>.json`, or add `"simplerConsent": true` beside an
    existing `rejectMainOnRed` (`envs/README.md` "approvalWindow"). `pnpm --filter @hana-id/env test` and
@@ -3285,16 +3286,16 @@ after seeing the builder's screenshots (it doesn't wait for piece 6).
 To switch it off: remove the key (or set it to `false`; the block needs at least one key) and deploy again; the window
 is then byte for byte as before.
 
-## The line for queued requests (D1056; built, switched off in every env)
+## The line for queued requests (D1056; built; on in sandbox-dev's manifest since D1070, off in every other env)
 
 Simpler approvals piece 7 (`architecture.md` "The line for queued requests"): a request window with more waiting says
 "{n} more after this." in its "who is asking" box, each request after the first starts with "New request.", and the
 screen between two requests says "Loading the request…". The switch is the manifest's `approvalWindow.queueLine`,
-which no manifest has: nothing to deploy for it until an env switches it on. Who turns it on: the Tech Lead, for
-sandbox-dev at the first deploy after seeing the built screenshots. It doesn't need piece 6, and it is independent of
-`rejectMainOnRed`.
+independent of `rejectMainOnRed` and of piece 6. Who turns it on: the Tech Lead. For sandbox-dev they did on
+2026-12-15 (D1070): its manifest has the switch on, and the pages carry it from sandbox-dev's next page deploy (steps
+2 and 3 below). No other manifest has it.
 
-### Switching it on for a testnet env (not done yet; decided by the Tech Lead)
+### Switching it on for a testnet env (done for sandbox-dev's manifest, D1070; decided by the Tech Lead)
 
 1. Add `"queueLine": true` to the env's `approvalWindow` block in `envs/<env>.json` (create the block if it isn't
    there: `"approvalWindow": { "queueLine": true }`; `envs/README.md` "approvalWindow"). `pnpm --filter @hana-id/env

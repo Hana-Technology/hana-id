@@ -1,14 +1,32 @@
 // D1049 (simpler approvals, piece 3): `approvalWindow.rejectMainOnRed`, the manifest switch that makes "Reject" the
 // main button on a window with a red box ("Approve anyway" the second): optional, off when absent or false, a strict
-// object with a boolean; no checked-in manifest turns it on (it stays off in every env, sandbox-dev included, until
-// piece 6 has reviewed that env's pilot partners' programs and tokens, D1007; the Tech Lead's decision of 2026-12-14).
+// object with a boolean.
 // D1056 (piece 7): `approvalWindow.queueLine`, the line for queued requests, the same way: optional, off when absent or
-// false, independent of the other switches; the block still needs one key; off in every checked-in manifest.
+// false, independent of the other switches; the block still needs one key.
+// D1070 (the Tech Lead, 2026-12-15): all three switches on for sandbox-dev only; every other checked-in manifest leaves
+// them off.
 import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { manifestPath, manifestSchema } from './index.ts';
 
-const sandbox = (): Record<string, unknown> => JSON.parse(readFileSync(manifestPath('sandbox-dev'), 'utf8')) as Record<string, unknown>;
+/** sandbox-dev's manifest without its `approvalWindow` block (D1070 turned it on there), as the base for the cases. */
+const sandbox = (): Record<string, unknown> => {
+  const { approvalWindow: _w, ...rest } = JSON.parse(readFileSync(manifestPath('sandbox-dev'), 'utf8')) as Record<string, unknown>;
+  return rest;
+};
+type Switch = 'rejectMainOnRed' | 'simplerConsent' | 'queueLine';
+/** D1070: the switch is on in sandbox-dev's checked-in manifest and in no other. */
+function onOnlyInSandboxDev(key: Switch): void {
+  const dir = new URL('../../../envs/', import.meta.url);
+  const files = readdirSync(dir).filter((x) => x.endsWith('.json'));
+  expect(files).toContain('sandbox-dev.json');
+  for (const f of files) {
+    const m = JSON.parse(readFileSync(new URL(f, dir), 'utf8')) as { approvalWindow?: Partial<Record<Switch, unknown>> };
+    if (f === 'sandbox-dev.json') expect(m.approvalWindow?.[key], f).toBe(true);
+    else expect(m.approvalWindow?.[key], f).not.toBe(true);
+  }
+  expect(manifestSchema.parse(JSON.parse(readFileSync(manifestPath('sandbox-dev'), 'utf8'))).approvalWindow?.[key]).toBe(true);
+}
 const messages = (m: unknown): string[] => {
   const r = manifestSchema.safeParse(m);
   return r.success ? [] : r.error.issues.map((i) => i.message);
@@ -26,17 +44,13 @@ describe('approvalWindow.rejectMainOnRed (D1049)', () => {
     }
   });
 
-  it('no checked-in manifest turns it on (sandbox-dev included)', () => {
-    const dir = new URL('../../../envs/', import.meta.url);
-    for (const f of readdirSync(dir).filter((x) => x.endsWith('.json'))) {
-      const m = JSON.parse(readFileSync(new URL(f, dir), 'utf8')) as { approvalWindow?: { rejectMainOnRed?: unknown } };
-      expect(m.approvalWindow?.rejectMainOnRed, f).not.toBe(true);
-    }
+  it('on in sandbox-dev only (D1070); no other checked-in manifest turns it on', () => {
+    onOnlyInSandboxDev('rejectMainOnRed');
   });
 });
 
 // D1058 (simpler approvals, piece 5): `approvalWindow.simplerConsent`, the manifest switch for the shorter
-// automatic-approvals window ("More details"): optional, independent of `rejectMainOnRed`, off in every env at merge.
+// automatic-approvals window ("More details"): optional, independent of `rejectMainOnRed`, off in every env at merge (on for sandbox-dev since D1070).
 describe('approvalWindow.simplerConsent (D1058)', () => {
   it('is optional; each switch alone or both, true or false; `{}`, unknown keys and non-booleans refused', () => {
     for (const simplerConsent of [true, false]) {
@@ -52,12 +66,8 @@ describe('approvalWindow.simplerConsent (D1058)', () => {
     }
   });
 
-  it('no checked-in manifest turns it on (sandbox-dev included: on only after the Tech Lead has seen the screenshots)', () => {
-    const dir = new URL('../../../envs/', import.meta.url);
-    for (const f of readdirSync(dir).filter((x) => x.endsWith('.json'))) {
-      const m = JSON.parse(readFileSync(new URL(f, dir), 'utf8')) as { approvalWindow?: { simplerConsent?: unknown } };
-      expect(m.approvalWindow?.simplerConsent, f).not.toBe(true);
-    }
+  it('on in sandbox-dev only (D1070); no other checked-in manifest turns it on', () => {
+    onOnlyInSandboxDev('simplerConsent');
   });
 });
 
@@ -76,11 +86,7 @@ describe('approvalWindow.queueLine (D1056)', () => {
     }
   });
 
-  it('no checked-in manifest turns it on (sandbox-dev included)', () => {
-    const dir = new URL('../../../envs/', import.meta.url);
-    for (const f of readdirSync(dir).filter((x) => x.endsWith('.json'))) {
-      const m = JSON.parse(readFileSync(new URL(f, dir), 'utf8')) as { approvalWindow?: { queueLine?: unknown } };
-      expect(m.approvalWindow?.queueLine, f).not.toBe(true);
-    }
+  it('on in sandbox-dev only (D1070); no other checked-in manifest turns it on', () => {
+    onOnlyInSandboxDev('queueLine');
   });
 });

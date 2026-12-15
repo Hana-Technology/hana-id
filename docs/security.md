@@ -4986,7 +4986,8 @@ Until then nothing on screen reads them, so this branch changes no word, row or 
   the signing chain's address in the pair is exactly the request's `address`, which the approval digest binds; the
   vault checks the same before sending. The other chain's address is not in the digest: it only ever decides what the
   window shows, never what is signed, and putting it in the digest would change the digest of every Sodax request
-  and break approvals between older and newer bundles. Decided not to (this branch; the plan's R10 question).
+  and break approvals between older and newer bundles. Decided not to (D1079, decided while building, to confirm with the
+  Tech Lead; the plan's R10 question).
 - **Strict validator**: exactly `evm` and `stellar`; the EVM address only in its EIP-55 form (no lowercase or
   uppercase spelling, no bad checksum); a G… account only (no contract, muxed account or seed); only on an `evm_tx`
   or `stellar_tx` request; never on the consent screen. Anything else refuses the whole message.

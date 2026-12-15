@@ -3239,16 +3239,60 @@ content-type`) and a POST with that `Origin`, and a pass is `CORS ok for <origin
 says what the answer lacked). Permit2 (D976 phase 3: the preview trusts the logs and reads of Permit2's address as
 Permit2's): a pass is `Permit2: the known code (<hash>)`, the same code from both endpoints whose keccak-256 is the
 chain's pin in `PERMIT2_CODE_HASHES` (`scripts/lib/evm-preview-probe.ts`); `no code at its address` also passes (no
-Permit2 row can show). None is pinned yet, so the first run on each chain fails with `code hash <hash> (both
-endpoints) is not pinned for chain <id> yet`: compare that code with the deployed code a block explorer shows for
-Uniswap's verified Permit2 on the chain (its code differs by chain: its EIP-712 domain is built in), and if it
-matches, pin the hash in a reviewed change; two endpoints returning different code fail. Exit code 1 on any gap. `--record <dir>` writes each request and raw answer (only the
+Permit2 row can show). Both chains are pinned (Sepolia and Base Sepolia, 2026-12-15, "Permit2 code hash pins"
+below); other code at the address fails with `code hash <hash>, expected <pin>: not the known Permit2`, and a chain
+without a pin with `code hash <hash> (both endpoints) is not pinned for chain <id> yet`; two endpoints returning
+different code fail. Exit code 1 on any gap. `--record <dir>` writes each request and raw answer (only the
 burn address and public block data) and `recordings.json`, the bundle of them all marked as recorded by the probe
 (`"real": true`, the date, the CORS answers): copy it to `packages/core/test/evm-preview/recordings-real.json` and
 commit it, and the parser's tests then run over every real answer (`parse.test.ts` "recorded answers"; the committed
 `recordings.json` beside it stays synthetic and says so). Record the outcome and its date under D976.
 `--timeout-ms` (default 15,000) bounds each run. Not run by CI or `pnpm verify`; its tests
 (`scripts/test/evm-preview-probe.test.ts`) run it against a local anvil only.
+
+### Permit2 code hash pins (a second person re-derives them)
+
+`PERMIT2_CODE_HASHES` (`scripts/lib/evm-preview-probe.ts`) holds the keccak-256 of Permit2's runtime code (the bytes
+`eth_getCode` returns, hashed as bytes, not as text) at `0x000000000022D473030F116dDEE9F6B43aC78BA3` per chain. The
+address is Uniswap's: their deployments page (`https://developers.uniswap.org/contracts/v4/deployments`, the
+Sepolia and Base Sepolia tables) and `PERMIT2_ADDRESS` in `test/utils/DeployPermit2.sol` of `github.com/Uniswap/permit2`.
+The code differs by chain only in two 32-byte immutables, the chain id and the EIP-712 domain separator (a test
+checks this on the committed code, `scripts/test/fixtures/permit2-code.json`).
+
+| Chain | Pin | Read on 2026-12-15 from (all agreed) | Explorer that matched |
+|---|---|---|---|
+| Ethereum Sepolia (11155111) | `0x96d9f5c3f0fb0423426b7f970186235b7347027f4e5c19c40c412b7d97fc3751` | `ethereum-sepolia-rpc.publicnode.com`, `sepolia.drpc.org`, `sepolia.gateway.tenderly.co` | `eth-sepolia.blockscout.com` (verified as `Permit2`, `src/Permit2.sol`, solc 0.8.17) |
+| Base Sepolia (84532) | `0xdcde65555316946c298e4c60c6213eb5c3aeab4354d1f3fac5427236bcbb9ebe` | `sepolia.base.org`, `base-sepolia-rpc.publicnode.com`, `base-sepolia.drpc.org` | `base-sepolia.blockscout.com` (the same) |
+
+Re-derived by the Tech Lead on 2026-12-15, on their own machine with the commands below: Sepolia's three providers
+and `eth-sepolia.blockscout.com` (verified `Permit2`, `src/Permit2.sol`) printed its pin; Base Sepolia's
+`sepolia.base.org`, `base-sepolia-rpc.publicnode.com` and `base-sepolia.blockscout.com` printed its pin, and
+`base-sepolia.drpc.org` returned no code (a failed read, not a different hash: its free plan can time out on
+`eth_getCode` for Base Sepolia, error code 30 "Request timeout"; run it again, or rely on the others).
+
+To re-derive them (read-only public calls, no key; needs `curl`, `jq` and Foundry's `cast`): each line prints the
+chain id, then the hash, and every line of a chain must print its pin. A failed read (an error, a timeout, an empty
+answer) prints `no code (provider error)` instead of a hash: that source didn't answer, so retry it or use another.
+
+```
+P=0x000000000022D473030F116dDEE9F6B43aC78BA3
+code() { curl -s -H 'content-type: application/json' --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_getCode\",\"params\":[\"$P\",\"latest\"]}" "$1" | jq -r .result; }
+codehash() { case "$1" in ''|null|0x) echo 'no code (provider error)' ;; *) cast keccak "$1" ;; esac; }
+chain() { curl -s -H 'content-type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' "$1" | jq -r .result; }
+for u in https://ethereum-sepolia-rpc.publicnode.com https://sepolia.drpc.org https://sepolia.gateway.tenderly.co \
+         https://sepolia.base.org https://base-sepolia-rpc.publicnode.com https://base-sepolia.drpc.org; do
+  echo "$u $(cast to-dec "$(chain "$u")" 2>/dev/null || echo '?') $(codehash "$(code "$u")")"; done
+# The explorer's verified contract: name, verified, and the hash of its deployed code.
+for h in eth-sepolia.blockscout.com base-sepolia.blockscout.com; do
+  curl -s "https://$h/api/v2/smart-contracts/$P" | jq -r '"\(.name) verified=\(.is_verified) \(.file_path)", .deployed_bytecode' \
+    | { read -r l; echo "$h $l $(codehash "$(cat)")"; }; done
+```
+
+`cast keccak 0x…` hashes the bytes, as the probe does (`keccak_256(hexToBytes(code))`). Then compare, by eye on the
+explorers' pages, that the contract at the address is verified as Uniswap's Permit2 (`sepolia.etherscan.io` and
+`sepolia.basescan.org`, the address's "Contract" tab, linked from Uniswap's deployments page). Any mismatch: don't
+merge, and say which source differed. A new chain gets a pin the same way, from two providers of different companies
+and an explorer, in a PR a second person re-derives before it merges.
 
 ### The anvil lane (tests only)
 

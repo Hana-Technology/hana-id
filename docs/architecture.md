@@ -579,7 +579,7 @@ message.
    both again, as is any path but the identity's own when the pin read fails or doesn't answer within 1 s. A pin
    outlives a logout; the vault deletes the identity's pin (memory at once, then this app's store, not waited for: a
    stuck store never holds up the removal) when a
-   removal starts from its own notice (`MemberRemove`: "I didn't do this" in the linked-wallet notice, or "Remove this
+   removal starts from its own notice (`MemberRemove`: "Remove this link" in the linked-wallet notice, or "Remove this
    email" after a cancel found the link active), whatever comes of the removal and whatever D982 decision 16's switch
    says (D982, "Clearing a pin"). The confirming reads and google-match
    also end when the login does (its abort signal). With a link (D133): fresh `get_config` (links open only when

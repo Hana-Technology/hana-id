@@ -483,10 +483,11 @@ confirms the root's path on `rpc` and on `rpcFallback` (`:4451`, the same chain 
 test checks both answered its `get_identity` reads, so an export page CSP without the fallback fails it
 (`path_unconfirmed`). A member's own notice (D865, words D961): "That was me" is kept for that one link, so after the
 link's start time moves (`POST /__e2e/links/age`, standing in for a removal and a new link) the same browser is asked
-again. `tests/link-notice-shots.spec.ts` saves the notice and its "I didn't do this" confirmation for the email
+again. `tests/link-notice-shots.spec.ts` saves the notice and its "Remove this link" confirmation for the email
 member, the Google member and the possibly automatic Google member (google-match routed to fail for that sign-in), at
-390 × 760 and the sign-in window's 480 × 640, with `HANA_SHOTS_DIR=<dir>` (Chromium only, skipped otherwise; its
-selectors take D865's ids too, so it saves the screens before D961 as well).
+390 × 760 and the sign-in window's 480 × 640, and Passport Home's "Ways to sign in" signed in with the email member
+(its own row's line, at 390 wide), with `HANA_SHOTS_DIR=<dir>` (Chromium only, skipped otherwise; its selectors take
+D865's ids too, so it saves the screens before D961 as well).
 `tests/early-window-shots.spec.ts` (instant sign-in, D982 piece 4b) saves the sign-in window's early states the same
 way: the plain wait, "Loading your wallet" with shortened lines still loading, confirmed, back to the plain wait,
 "Creating your wallet", no line, one chain, and the stop after a wallet check, at 390 × 760, 480 × 640 and

@@ -8241,8 +8241,8 @@ you can do them in any order. Where a step says "Ben's address", copy it from th
    works now." (On the stack this stands in for waiting 24 hours.)
 3. In the demo, press **Sign out**. Press **Sign in with email**.
 4. Type Dev's address, press **Send code**, get the code, type it in **Code**, press **Continue**.
-5. The window says "This email address and a Google account open the same wallet", with **That was me** and **I didn’t
-   do this**. Press **I didn’t do this**.
+5. The window says "This email address and a Google account open the same wallet", with **That was me** and **Remove
+   this link**. Press **Remove this link**.
 6. The window asks "Remove this email address from this wallet?". Press **Yes, remove it**.
 7. A second code is sent. Get it, type it in **Code**, press **Continue**.
 8. The window says "This email address was removed". Press **Close**. The demo says "Sign-in cancelled." Signing in with Dev's
@@ -9726,12 +9726,12 @@ Checklist, in order (each check before the next):
    it in that browser: a private window shows it again, and Passport Home's "Ways to sign in" says so, D875), and the email's holder should not sign in with it (the notice mail says the
    same). Then (D865) an email
    login of an active member (B hosted above, or B not hosted after the wait): "This email now also opens another
-   wallet" before anything opens (D961: "This email address and a Google account open the same wallet"), **I didn't do
-   this** (a confirmation, then **Yes, remove it**: a second code, then `unlink_identity`; or **Sign in to move money out**,
+   wallet" before anything opens (D961: "This email address and a Google account open the same wallet"), **Remove this
+   link** (D1071; a confirmation, then **Yes, remove it**: a second code, then `unlink_identity`; or **Sign in to move money out**,
    asked again next time) or **That was me** (not asked again about that link in that browser; a later link asks
    again); no time limit; none for a Gmail address linked automatically to its own Google account (case A hosted).
    Support: someone whose email opens a wallet they don't recognise should sign in with that email (in a browser where
-   they didn't choose That was me, or a private window) and choose **I didn't do this**, then **Yes, remove it**; after a D864 cancel came too late, the "can't be cancelled any more" screen offers it too; their
+   they didn't choose That was me, or a private window) and choose **Remove this link**, then **Yes, remove it**; after a D864 cancel came too late, the "can't be cancelled any more" screen offers it too; their
    next email sign-in opens a new, empty wallet of their own. What is in the shared wallet stays with the Google
    account's holder: Journear can't move it.
 6. **Watch**: the watchdog's link alarms (`link_threshold_reached`, `link_volume_high`, D200) count these links; a

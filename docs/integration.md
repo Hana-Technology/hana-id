@@ -1163,7 +1163,7 @@ button.addEventListener('click', async () => {
   nothing else reaches your page. A method linked to someone's wallet (it opens that wallet but isn't its first
   sign-in) is asked, before its sign-in opens the wallet, whether to keep the link or remove itself (not for a Gmail
   address linked automatically to its own Google account). **That was me** (not asked again about that link in that
-  browser), or **I didn't do this** then **Sign in to move money out**: `login()` goes on as usual. **I didn't do this** then
+  browser), or **Remove this link** then **Sign in to move money out**: `login()` goes on as usual. **Remove this link** then
   **Yes, remove it**: `login()` rejects with `login_cancelled` and `data.reason: 'link_remove'`,
   and the popup finishes the removal (one more code, or Google); a later sign-in with that method opens a new wallet
   of its own. Otherwise the popup closes itself once the sign-in reaches its last step on NEAR ("The window closes

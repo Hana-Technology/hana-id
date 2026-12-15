@@ -1942,6 +1942,26 @@ describe('D263: a path through another identity, confirmed on two providers', ()
     expect((reply.result as { addresses: unknown }).addresses).toEqual(addressesOf(pathOf(E)));
   });
 
+  it('a member path: a provider’s 429 on each fresh read is asked again after a pause, and the member logs in (D263 unchanged)', async () => {
+    const b = new Browser();
+    b.backend.opened.add(Buffer.from(ik(E)).toString('hex'));
+    b.backend.link(E, G);
+    // Every first, third, … get_identity request (per identity) to the second provider is refused: each read fails once, then answers.
+    const tries = new Map<string, number>();
+    b.backend.rpcStatus = (body, at) => {
+      if (at !== RPC_FALLBACK || body.params.method_name !== 'get_identity') return undefined;
+      const key = String(body.params.args_base64);
+      const n = tries.get(key) ?? 0;
+      tries.set(key, n + 1);
+      return n % 2 === 0 ? 429 : undefined;
+    };
+    const t = await tab(b, ENV2);
+    const { reply } = await login(t, g);
+    expect(reply.error).toBeUndefined();
+    expect((reply.result as { addresses: unknown }).addresses).toEqual(addressesOf(pathOf(E)));
+    expect(b.backend.rpcCalls.some((c) => c.status === 429)).toBe(true);
+  });
+
   it('both providers must show the root as an account root (own, its own key)', async () => {
     const b = new Browser();
     b.backend.opened.add(Buffer.from(ik(E)).toString('hex'));

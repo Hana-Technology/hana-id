@@ -568,7 +568,9 @@ message.
    on both, and the root `own` on both; else `api_unavailable` with `path_unconfirmed` or `path_disputed`, never the
    own path instead (D263). The two providers are read side by side (`confirmPath`, `packages/web/src/path-check.ts`:
    the view and the root on both at once, the verdict after every answer), in the vault and in the export window, so a
-   slow second provider costs one round, not one per read; still, that round is as slow as the slower provider
+   slow second provider costs one round, not one per read; a read of that round that fails (a 429, a 5xx, a network
+   error; never an answer) is asked once more on the same provider after a pause, within its 8 s (`retryAfterPause`,
+   the vault's `retriedViews`; see the passkey sign-in's "A failed read is made once more"); still, that round is as slow as the slower provider
    (`rpc.testnet.near.org`, sandbox-dev's until D977: about 3.3 s on every member's sign-in; dRPC since, about
    0.25 s). These reads are inside the vault's `chain` timing stage, before `POST /v1/login`. D980: for a Google
    sign-in where google-match runs, they start beside it, right after the ID token's check, in one round:
@@ -2820,6 +2822,25 @@ the next section (piece 6-2). The vault never calls WebAuthn.
   if that read failed): `get_passkey_config`'s pairs, plus each waiting addition 60 s after its time (the API's
   margin), and `scope_for_client("passkey", "passkey:<scope_id>")` naming this scope. Both providers must answer and
   agree; an env with one provider refuses every passkey.
+- **A failed read is made once more** (`retryAfterPause`, `path-check.ts`; 2026-12-15, after a sandbox-dev sign-in
+  said "Journear couldn't check your passkey" when one provider's per-IP limit answered a burst of reads with HTTP
+  429): every view of the check (the settings, each record, the identity, the RSA list, and the account reads of a
+  waiting removal's offer) that FAILS (a network error, an HTTP error such as 429 or 5xx, an error answer) is asked
+  again on the same provider, never the other, after 300 ms plus up to 1.2 s at random (so one burst's retries are
+  spread over more than a second). All inside the read's own limit (the NearView's `viewTimeoutMs`, 8 s,
+  `NEAR_RPC_TIMEOUT_MS`, or the reader's shorter one): the retry is made only when the pause and 1 s still fit, and
+  the time left is measured again after the pause (a hidden tab's throttled timer can stretch it), so the retry gets
+  only what is really left, or is not made. A read that timed out is not made again and the check never waits longer
+  than before. An answer is never asked again, whatever it says (a disagreement is still `providers_disagree`), nor a
+  malformed one (`NearMalformedAnswer`: a body that isn't JSON or an object, a result that isn't JSON; or a shape the
+  parser refuses). The same reads (the vault's `retriedViews`) serve the passkey's other checks: a backup's
+  `link_account` proof (`passkeyLinkStep`), a banner's Cancel or Remove (`Afterword.passkeyChange`), Passport Home's
+  passkey sign-in (`homePasskeyProof`) and the export window's passkey step; and the other reads that stop a sign-in
+  when they fail: D263's `confirmPath` of a member's path (the vault's `confirmed`, the export window's `exportPath`)
+  and a passkey wallet's account at the link gate (`hana.linkAccount()`). Where views are shared (`sharedViews`) the
+  retry goes beneath, never above. Home's lists and `hana.account()` are not retried. Each sign-in's check reads each
+  view once per provider (no view is read twice in one check; a try again reads afresh, since a record may have
+  landed meanwhile).
 - **Finding the key** (passkey-spec.md "How the contract gets the public key"): ES256, the two (rarely four) keys the
   signature verifies under, and for each its record (`get_passkey`) and identity (`get_identity`) read side by side
   on both providers; RS256, `get_rsa_passkeys(cred, 0, 20)` (`RSA_PASSKEYS_READ_MAX`) and each listed record, one at

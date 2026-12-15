@@ -152,13 +152,14 @@ async function newSignIn(t: Tab, d: Device, run: LoginRun, task: Task, o: { sub?
 }
 
 /** Up to the passkey's `prove` (slot 2). */
-async function upToProve(o: { email?: boolean; prepare?: (b: Browser, d: Device) => void; method?: 'google' | 'email' } = {}) {
+async function upToProve(o: { email?: boolean; prepare?: (b: Browser, d: Device) => void; method?: 'google' | 'email'; after?: (b: Browser) => void } = {}) {
   const b = passkeyBrowser({ email: !!o.email });
   const d = esDevice();
   record(b, d);
   o.prepare?.(b, d);
   const t = await tab(b, o.email ? PK_EMAIL_ENV : PK_ENV);
   await signedIn(t, d);
+  o.after?.(b);
   const { pending, run, task } = await linkStart(t, o.method ?? 'google');
   await newSignIn(t, d, run, task);
   const prove = (await notice(t, run, 2)) as Extract<FollowNotice, { t: 'prove' }>;
@@ -205,6 +206,41 @@ describe('hana.linkAccount() on a passkey wallet: the wallet’s passkey proves 
       ['google', 'pending', false],
     ]);
     expect(JSON.stringify(x.t.portMessages)).not.toContain(subOf(x.d));
+  });
+
+  it('the passkey’s check: a provider’s failed read (a 429) is made once more after a pause, and the backup is added', async () => {
+    const x = await upToProve();
+    const seen = new Set<string>();
+    x.b.backend.rpcStatus = (body, at) => {
+      const m = body.params.method_name as string | undefined;
+      if (at !== ENV.rpc || (m !== 'get_passkey_config' && m !== 'get_passkey')) return undefined;
+      const key = `${m}|${String(body.params.args_base64)}`;
+      if (seen.has(key)) return undefined;
+      seen.add(key);
+      return 429;
+    };
+    await reply(x.t, x.run, 2, { passkey: await linkAnswer(x.d, x.p) });
+    const r = await x.pending;
+    expect(r.error).toBeUndefined();
+    expect(x.b.backend.passkeyLinks.map((l) => l.outcome)).toEqual(['linked']);
+    expect(x.b.backend.rpcCalls.filter((c) => c.status === 429).length).toBeGreaterThan(0);
+  });
+
+  it('the link gate: a provider’s 429 on the account read is asked again after a pause, and the link goes on', async () => {
+    const x = await upToProve({
+      after: (b) => {
+        let failed = false;
+        b.backend.rpcStatus = (body, at) => {
+          if (failed || at !== RPC_FALLBACK || body.params.method_name !== 'get_account') return undefined;
+          failed = true;
+          return 429;
+        };
+      },
+    });
+    expect(x.prove).toMatchObject({ t: 'prove', why: 'link_account' });
+    expect(x.b.backend.rpcCalls.filter((c) => c.status === 429 && c.params.method_name === 'get_account').length).toBe(1);
+    await reply(x.t, x.run, 2, { passkey: await linkAnswer(x.d, x.p) });
+    expect((await x.pending).error).toBeUndefined();
   });
 
   it('email: the new address over its commitment, then the passkey', async () => {

@@ -184,6 +184,25 @@ describe('homePasskeyProof: Home’s sign-in proof, built and checked on the pag
     expect(await homePasskeyProof(deps(webAuthnWindow(auth), ENV), homeClaims())).toEqual({ kind: 'unchecked', code: 'passkeys_off' });
   });
 
+  it('a provider’s failed read (a 429) is made once more after a pause: once passes; twice is `chain_unreadable`', async () => {
+    let failures = 1;
+    chain.second = (method, _a, v) => {
+      if (method === 'get_passkey' && failures-- > 0) throw new Error('NEAR RPC HTTP 429');
+      return v;
+    };
+    expect((await homePasskeyProof(deps(), homeClaims())).kind).toBe('ok');
+    const seconds = () => chain.calls.filter((c) => c.method === 'get_passkey' && c.which === 'second');
+    expect(seconds().length).toBe(chain.calls.filter((c) => c.method === 'get_passkey' && c.which === 'primary').length + 1);
+    chain.calls.length = 0;
+    chain.second = (method, _a, v) => {
+      if (method === 'get_passkey_config') throw new Error('NEAR RPC HTTP 429');
+      return v;
+    };
+    expect(await homePasskeyProof(deps(), homeClaims())).toEqual({ kind: 'unchecked', code: 'chain_unreadable' });
+    expect(chain.calls.filter((c) => c.method === 'get_passkey_config').map((c) => c.which).sort()).toEqual(['primary', 'second', 'second']);
+    chain.second = null;
+  });
+
   it('after the sign-in: only that passkey is offered (allowCredentials), it is not read again, and another passkey’s answer is `mismatch`', async () => {
     const first = await homePasskeyProof(deps(), homeClaims());
     if (first.kind !== 'ok') throw new Error('no sign-in');

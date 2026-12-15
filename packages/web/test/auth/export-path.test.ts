@@ -98,6 +98,21 @@ describe('exportPath', () => {
     }
   });
 
+  it('a provider that fails once (a 429) is asked again after a pause, on its own: the path is confirmed', async () => {
+    const r = reader(memberOf(PK));
+    const second = r.near.independent(SIGNER)!.second;
+    let failures = 1;
+    const flaky = async (method: string, args: unknown) => {
+      if (failures-- > 0) throw new Error('NEAR RPC HTTP 429');
+      return second(method, args);
+    };
+    const near: NearReader = { ...r.near, independent: () => ({ primary: r.near.independent(SIGNER)!.primary, second: flaky }) };
+    const out = await exportPath({ near, signer: SIGNER, scopeId: SCOPE, who: G, keyIndex: 0, passkeyRoot: true });
+    expect(out.linked).toBe(true);
+    // One failure, its retry, then the root's own read on that provider.
+    expect(failures).toBe(-2);
+  });
+
   it('a waiting backup: link_pending', async () => {
     const e = await failure(exportPath({ near: reader(memberOf(PK, 'pending')).near, signer: SIGNER, scopeId: SCOPE, who: G, keyIndex: 0, passkeyRoot: true }));
     expect(e.code).toBe('link_pending');

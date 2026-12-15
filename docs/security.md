@@ -4674,7 +4674,7 @@ handshake removes the frame and closes its port, as `destroy()` does.
   parent origin and expiry (`recordAad`, `packages/core/src/layouts.ts:143`); records, Web Lock and BroadcastChannel
   are per app.
 - Another tab's message is never trusted as data. Each is parsed with exact keys (`parseVaultBroadcast`). `links` (a
-  tab relayed a link change: a Cancel, a Remove, D864's cancel or D865's removal after "I didn't do this") carries
+  tab relayed a link change: a Cancel, a Remove, D864's cancel or D865's removal after "Remove this link") carries
   nothing and only drops the cached list of the wallet's sign-in methods and the read in flight
   (`dropAccountCache`): no list, session end, event or chain read comes from it. The worst forged ones do, sent over
   and over, is defeat the 5 s cache: one `get_account` read per `hana.account()` call, nothing more. Tests `packages/web/test/vault/linking.test.ts`
@@ -4727,7 +4727,7 @@ providers; a linked member's export on both is e2e-tested, `apps/e2e/tests/linki
   activating (own → member) is confirmed on both providers again, or refused. A pin read that fails or doesn't answer
   within 1 s (`PIN_READ_TIMEOUT_MS`, a stuck IndexedDB) fails closed: a path that isn't the identity's own is
   confirmed on both providers again, as on a pin mismatch, or refused; the own path goes on (the pairing check covers
-  it). **Clearing** (D982): a removal started from the vault's own notice (`MemberRemove`: "I didn't do this", or
+  it). **Clearing** (D982): a removal started from the vault's own notice (`MemberRemove`: "Remove this link", or
   "Remove this email" after a cancel) deletes that identity's pin first (memory synchronously, then the store, not
   waited for: a store that fails or never answers never stops the removal), whatever decision 16's switch says; another app's pin has another key and
   is neither read nor deleted; a removal made in Home or from the other sign-in method can't reach this site's
@@ -4906,13 +4906,15 @@ providers; a linked member's export on both is e2e-tested, `apps/e2e/tests/linki
   the … from this wallet?", Remove it / Go back) and ends on what became of it; removing ends that sign-in's access from
   now on only, so its result tells a user who didn't add it to move the money to a wallet only they can open.
   "That was me" (D961; D865's "Don't ask again on this device", which it replaces, stored the same) is remembered per
-  browser in `localStorage` on `authOrigin` (`hana.ml.<linkId>`, an opaque hash; "I didn't do this" then "Sign in to
+  browser in `localStorage` on `authOrigin` (`hana.ml.<linkId>`, an opaque hash; "Remove this link" then "Sign in to
   move money out" stores nothing): anyone with script there could set or clear it, which only hides or shows the
   question. The partner's page can't (another origin), and neither can whoever made the link from their own device;
   but on a browser they share with the member (a family computer, an unlocked laptop) they can press "That was me"
   themselves, or set the key, and the member isn't asked there again about that link (another browser, a private
   window, or a new link still asks). The notice says the other sign-in "may not be yours" and sends anyone unsure to
-  "I didn't do this", which removes nothing until confirmed. It is kept per link: `linkId` hashes both identity keys and the
+  "Remove this link" (D1071; before it, "I didn't do this"), which removes nothing until confirmed. The same button serves
+  someone who made the link and now wants it gone, and the removal is the same either way: the answer never said who
+  made the link, and nothing (no event, alert or mail) ever depended on it. It is kept per link: `linkId` hashes both identity keys and the
   link's on-chain start time (`effective_at_ms`), never the browser's clock, so a later link of the same pair, or a
   link into another wallet, asks again in that browser. No time limit on the notice: an end after N days would let
   whoever made a link wait it out until the member's first sign-in, and would leave a member past it no way to remove

@@ -4521,7 +4521,7 @@ handshake removes the frame and closes its port, as `destroy()` does.
   only the public account, answers nothing, and is ordinary content for the guard (a press of it arms exactly as a
   press of the text beside it would).
 - "Reject" first on red windows (simpler approvals piece 3, D1049; built, switched off in every env by the manifest's
-  `approvalWindow.rejectMainOnRed`, off until piece 6). Switched on, a window with a red line (the approval window's
+  `approvalWindow.rejectMainOnRed`, off until piece 6; D1070 kept it off on sandbox-dev). Switched on, a window with a red line (the approval window's
   red box, a red preview line, or the automatic-approvals window's red line) shows "Reject" (or "Don’t allow") as the
   filled button and the approving one outlined, reading "Approve anyway" (or "Allow anyway"). It changes only the
   looks and that one word: the buttons keep their places (Reject first, as on every window, so a hand that has learnt
@@ -4537,8 +4537,8 @@ handshake removes the frame and closes its port, as `destroy()` does.
   wants to approve still can, with the same one click; it changes which button looks like the way on, not what
   either does (`packages/web/src/auth/approve-page.ts` `buttons`, `decideForm`; tests
   `packages/web/test/auth/reject-first.test.ts`, `apps/e2e/tests/approvals-reject-first.spec.ts`).
-- The line for queued requests (simpler approvals piece 7, D1056; built, switched off in every env by the manifest's
-  `approvalWindow.queueLine`). Switched on, a request window with more waiting says "{n} more after this." as the
+- The line for queued requests (simpler approvals piece 7, D1056; built; the manifest's
+  `approvalWindow.queueLine`, on for sandbox-dev since D1070, off in every other env). Switched on, a request window with more waiting says "{n} more after this." as the
   last row of the "who is asking" box, and every request after the first in the window starts with "New request."
   (its job: a person who thinks a tap didn't work can't take the next request for the same one). It is built with
   the window from the two numbers the request already carries and never changes after the first frame (no live count,
@@ -6799,8 +6799,10 @@ Code: `packages/core/src/policy/` (validator, matcher, `policyId`, usage); the v
   own demo check-in is listed on each chain where `demo-check-in.ts` pins it, from its checked-in artifact (D854).
   Everything is rendered with `textContent` (`dom.ts`). A verified mark says which contract it is, not that the listed
   functions or limits are safe.
-- **The shorter consent window (simpler approvals piece 5, D1058; built, switched off in every env by the manifest's
-  `approvalWindow.simplerConsent`).** Switched on, the window shows a short main view and today's rows word for word
+- **The shorter consent window (simpler approvals piece 5, D1058; built; the manifest's
+  `approvalWindow.simplerConsent`, on for sandbox-dev since D1070, off in every other env; the schema refuses it, and
+  the other two approval-window switches, `true` outside a testnet `local*` or `sandbox*` env,
+  `approvalWindowProblems`).** Switched on, the window shows a short main view and today's rows word for word
   under "More details" (`render-consent.ts` `simpleRows`, `technicalRows`). What stays in view, for every policy (a
   test holds each item outside `<details>`, over every fixture and generated policies): the app's name and website, the
   shared-wallet line, the test-app or real-money demo note, both red lines (now before the amber line), the amber line,
@@ -6815,7 +6817,10 @@ Code: `packages/core/src/policy/` (validator, matcher, `policyId`, usage); the v
   red, how many can send to anyone, the number of signature kinds and of tokens to hold, the note that approvals
   already given keep working, both buttons and the guard's line. What is folded: the app's own label (the app's
   wording, now not directly above "Allow"; the later "Auto-approving under {label} is on." names it), the actions'
-  technical names, raw amounts, known networks' passphrases, network numbers, the explorer links, D116's full note. A test also holds
+  technical names, raw amounts, on EVM the "Most network fee each time" row and the amount rows' ", fees included"
+  (the main view's "Most it can send each time" and "a day" are the same limits, `value + max fee`, without those
+  words; the fee limit is in view on Stellar only), known networks' passphrases, network numbers, the explorer links,
+  D116's full note. A test also holds
   that the fold holds today's rows word for word and in order, so nothing is dropped. **"Tokens: No limit"** is said
   in view on every network because no policy rule caps a token amount: `match.ts` checks `value + max fee`, the fee
   and the count only, and the decoder registry is empty, so a listed `deposit(uint256)` or `approve(address,uint256)`

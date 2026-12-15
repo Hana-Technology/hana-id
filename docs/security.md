@@ -5025,12 +5025,12 @@ providers; a linked member's export on both is e2e-tested, `apps/e2e/tests/linki
   nothing about whether an address has a wallet; case B's screen appears only after the user proved the address with
   its code.
 
-### The approval window trusts the vault for the user's own addresses (Sodax rows piece B; built, nothing reads it yet)
+### The approval window trusts the vault for the user's own addresses (Sodax rows piece B; built, read by piece C's reviewed calls)
 
 The vault sends `ownAddresses: { evm, stellar }` on `hana:approve-request` beside a request its own reading takes as a
 Sodax swap or bridge to the user's own wallets (`docs/architecture.md` "The user's own addresses for the Sodax
-rows"). The Sodax rows (piece C) will use them to prove, from the window's own decoding, that a swap pays the user.
-Until then nothing on screen reads them, so this branch changes no word, row or button.
+rows"). The reviewed program calls (piece C, below) use them to prove, from the window's own decoding, that a swap
+pays the user; only with their switch on and an entry signed does anything on screen read them.
 
 - **What the window newly trusts**: that these two addresses are the user's. It already trusts the vault for
   `address` (the "Your account" row of every window), over the same authenticated channel (`event.origin ===
@@ -5073,6 +5073,45 @@ window's exact keys frozen, not in the digest), `packages/web/test/vault/sodax-o
 live app, the bridge, no field elsewhere, the partner's port can't add it), `packages/web/test/auth/approve-page.test.ts`
 (no visible change, a mismatched pair, the partner page, an older vault), `apps/e2e/tests/approval-own-addresses.spec.ts`
 (the real pages, both bundle mixes).
+
+### Reviewed program calls: what a card claims and what keeps it honest (piece C, D1078; built, off in every env, every entry unsigned)
+
+A card (`docs/architecture.md` "Reviewed program calls") says, without the red "can't check" box, what a Sodax swap or
+bridge takes and where its payout lands. That is a stronger statement than any other window makes about a program
+call, so it rests on gates that all fail closed:
+
+- **Two people, not code, put an entry live**: an entry counts only with a review naming both reviewers (different
+  people), the entry's own id, program and upgrade-watch records, a date, a decision, and its note at
+  `docs/program-reviews/<partner>/<date>-<entry>.md` with a non-zero sha-256 that the build's checked-in notes table
+  (`PROGRAM_REVIEW_NOTES`) holds for that path; the gate checks all of it at run time (`isSignedReview`). The core
+  tests read the real files: the table is exactly the notes on disk, and each signed record's note, decision and
+  reviewers (`docs/program-review.md`) are there. Every entry is unsigned and the table is empty today; the swaps also
+  wait on Sodax's S1. With anything missing the window is today's, byte for byte (tests).
+- **The window's own reading only**: the card comes from the window's decoding of the bytes it signs (the shared
+  reader, piece A), checked against the pinned table and the entry's program and chain; nothing from the partner page
+  is read. The user's own addresses come from the vault (above, piece B); without them there's no card.
+- **Exact or not at all**: a swap's deposit, approved amount and intent input must be equal, the payout on the entry's
+  chain to the user's own account, no partner fee, no extra native value, one operation (no fee-bump). The same bytes
+  on any other network (Base Sepolia, OP, BNB, Polygon, Arbitrum, Ethereum, an unknown chain, Stellar's testnet) match
+  no entry (P6's test). A one-byte change to the calldata or the hub data never gives a card that says something else.
+- **Money that leaves the user is never shown as theirs** (the plan's decision 1: red, no card): a deposit into a hub
+  wallet that isn't the signer's own, or an intent whose creator or source isn't, is red with W8 ("This pays someone
+  else, not you."), decided from the bytes alone; a payout to a chain Journear can't read is red with W7. A payout to
+  another account on Base or Stellar shows today's red ("Journear can't check what this does"), not W8: the vault
+  sends `ownAddresses` only when the receiver is the user's own (`sodax-own-addresses.ts`), and the window can't
+  tell another account from the user's without them. W8 there would need the vault to send a "someone else's
+  receiver" fact it computed itself, a product choice not made (D1080). With piece 3 on, W7, W8 and today's red all
+  make "Reject" the main button.
+- **The deadline hour that counts is the vault's**: the window reads with the device's clock, but the vault checks a
+  swap's deadline (at most an hour away) on its server-corrected clock before it sends `ownAddresses`, and without
+  them there is no card. A wrong device clock can only take a card away (test).
+- **What isn't claimed**: that Sodax's solver fills the intent, the refund path (S1), or any fee beyond the partner fee
+  being zero (S2). The digest is unchanged: the card decides what is shown, never what is signed.
+- **The e2e suite's test-signed list** lives in `apps/e2e/src/reviewed-calls-fixture.ts` (its records name notes that
+  don't exist, with a fixed test hash its own notes table holds). Only a copy of the web package built for one e2e env
+  re-exports it (`apps/e2e/src/stack.ts` `withSignedReviewedCalls`); no deployed build is made from it. Tests check
+  that the shipped `reviewed-list.ts` is exactly core's list and notes and that no package source imports the e2e
+  suite.
 
 ### The login popup trusts the vault's app facts
 

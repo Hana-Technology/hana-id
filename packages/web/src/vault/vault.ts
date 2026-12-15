@@ -4732,7 +4732,7 @@ export class Vault {
     if (this.live() !== s) throw sessionEnded(s);
     // Sodax rows piece B: the session's own addresses go to the window only beside a request the vault reads itself, with
     // the shared reader's full checks, as a Sodax swap or bridge to the user's own wallets (core sodaxOwnAddresses), for
-    // every app. They are the session's, never the page's; the window's rows (piece C) are their only reader.
+    // every app. They are the session's, never the page's; the window's reviewed program calls (piece C, D1078) are their only reader.
     const ownAddresses = sodaxOwnAddresses(subject, { evm: s.addresses.evm, stellar: s.addresses.stellar }, { listing: MAINNET_DEMO, nowMs: this.clock.now() });
     const outcome = await this.approvals!.requestApproval(subject, note, mainnetDemo?.prices, paused, ownAddresses);
     if (outcome === 'cancelled' || this.live() !== s) throw sessionEnded(s);

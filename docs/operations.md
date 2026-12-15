@@ -4249,8 +4249,10 @@ record). Two kinds of read:
   is retried up to twice, after 150 to 400 ms or its `Retry-After` if longer, while 300 ms of its 8 s are left; at
   most 2 retries in the whole run.
 - **A request's own** (past the 15 minutes, or the background refresh of a 3 to 15 minute old row): 1.5 s, no
-  retry, done 250 ms after the first good read (so a provider slower than 1.5 s, Intear, never holds it up), and one
-  read per isolate at a time, shared by every unlock, wake or touch that needs one meanwhile.
+  retry. Once every provider but one has answered (both, with two) and one answer is good, the last gets 250 ms more:
+  a provider slower than 1.5 s (Intear) never holds it up, and the fastest provider (ZAN) never decides alone. A good
+  read from one provider alone keeps the row fresh 30 s, not 3 minutes. Its result is reused by the isolate's other
+  requests for 2 s (a result, never another request's wait), so after an outage the first good read can be 2 s late.
 
 **Fetches a run.** Each run is one invocation; the free plan allows it 50 outside fetches (D1 and the other bindings
 count apart, up to 1,000). The floor takes 2 per provider plus at most 2 retries: **10** with four providers (6
@@ -4272,13 +4274,13 @@ reads in a row):
 `rpc.testnet.near.org` was dropped (D1082): deprecated, about 3.2 s a call, 6.5 to 7.2 s a read against the 8 s bound,
 then 429 "THIS ENDPOINT IS DEPRECATED"; it is FastNear's too. Lava's endpoints are discontinued (410); Tatum 429s at
 3 a second. NEAR's list of providers: https://docs.near.org/api/rpc/providers. Intear can't meet a request's 1.5 s; it
-is there for the cron's 8 s (a request doesn't wait for it once another read is good). Four companies, so the floor needs only one of them to answer.
+is there for the cron's 8 s (a request doesn't wait for it once the others have answered). Four companies, so the floor needs only one of them to answer.
 
 **Alerts and what to do.**
 
 | Log line (level) | Means | Do |
 |---|---|---|
-| `sessions_floor_provider_failed` (warn: `rpcEndpoint`, `rpcHost`, `code`, `floorRun`, `boundMs`, `status`, `floorStep`, `blockAgeMs`, `retries`) | One provider's read was no good; another may still have been (D1082). `floorRun` is `cron` (`boundMs` 8000) or `request` (1500); a request stops waiting 250 ms after a good read and doesn't log the providers it stopped waiting for. `code`: `timeout`, `network`, `http_429`, `http_5xx`, `not_jsonrpc`, `not_synced`, `rpc_error` (the node's own JSON-RPC error, e.g. a deprecated endpoint's 403), `shape`, `no_block_time`, `old_block` (`blockAgeMs` over 60 s), `future_value`, `internal`. The host only, never the URL | Nothing while it comes and goes. The same host failing every minute: replace it (below) before it is the last one |
+| `sessions_floor_provider_failed` (warn: `rpcEndpoint`, `rpcHost`, `code`, `floorRun`, `boundMs`, `status`, `floorStep`, `blockAgeMs`, `retries`) | One provider's read was no good; another may still have been (D1082). `floorRun` is `cron` (`boundMs` 8000) or `request` (1500); a request gives the last provider 250 ms once the others have answered with a good read among them, and doesn't log the one it stopped waiting for. `code`: `timeout`, `network`, `http_429`, `http_5xx`, `not_jsonrpc`, `not_synced`, `rpc_error` (the node's own JSON-RPC error, e.g. a deprecated endpoint's 403), `shape`, `no_block_time`, `old_block` (`blockAgeMs` over 60 s), `future_value`, `internal`. The host only, never the URL | Nothing while it comes and goes. The same host failing every minute: replace it (below) before it is the last one |
 | `sessions_floor_read_failed` (error) | No provider gave a good read this minute: all down, lagging (block over 60 s old), or answering a wrong shape | Read the `sessions_floor_provider_failed` lines of the same minute for each provider's reason; nothing while it is alone; check the providers if it repeats |
 | `sessions_floor_stale` `stale` (error) | No good read for 3 minutes: unlocks still answer from the row at once, each starting a refresh behind it | Run `floor:refresh` and read its per-provider lines; check the API's cron (Workers dashboard, Triggers) |
 | `sessions_floor_stale` `unavailable` (error) | No good read for 15 minutes (or no row): an unlock that can't read the chain itself is answered `503 sessions_floor_unavailable`; nobody is signed out, and tabs with the key in memory keep working | Restore an RPC provider; `floor:refresh` shows when a read works again, and unlocks work from that read |

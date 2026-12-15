@@ -20,8 +20,11 @@
   least 300 ms of its bound is left, honouring a longer `Retry-After`, at most 2 retries a run over every provider;
   it never counts against another provider (each read has its own health record: already true, now tested).
   (4, after PR 429's security review) A request's own read (past the grace, and the background refresh) retries
-  nothing, stops 250 ms after its first good read (so Intear, about 1.3 s a call, never holds a request up), and is
-  single-flighted per isolate; the log names the run and its bound (`floorRun` `cron`/`request`, `boundMs`).
+  nothing; once every provider but one has answered (both, with two) with a good read among them the last gets 250 ms
+  (so Intear, about 1.3 s a call, never holds a request up, and the fastest provider never decides alone: the
+  re-review); a read one provider alone made good keeps the row fresh 30 s, not 3 minutes; its result is reused by the
+  isolate's requests for 2 s (a value, never another request's promise); the log names the run and its bound
+  (`floorRun` `cron`/`request`, `boundMs`).
   The floor's worst case is 10 of a run's 50 outside fetches; the hourly run about 28 (`operations.md`).
 - **Measured** (2026-12-15, from Malaysia, read-only, a generic User-Agent; one read is `get_config` optimistic plus
   that `block`): ZAN about 0.07 s a read, about 20 good of 40 back to back, then 429 (a burst limit; a lone 429 also

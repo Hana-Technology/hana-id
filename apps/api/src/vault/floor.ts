@@ -19,7 +19,10 @@
 //   and a refresh starts behind it (`waitUntil`, one at a time per isolate), so the unlock waits for no chain call (PR
 //   422's review: unlock must feel instant). Only past the grace, or with no row, does the request wait for its own
 //   read, all providers side by side and REQUEST_READ_TIMEOUT_MS in all, no 429 retried, done REQUEST_SETTLE_MS after
-//   the first good read, and one read per isolate shared by every request meanwhile (`requestRead`, D1082); no good
+//   all providers but one have answered with a good read among them (never one provider alone while others may still
+//   answer; a read only one provider made good keeps the row fresh ONE_READ_FRESH_MS, not FLOOR_FRESH_MS), and its
+//   result reused by the isolate's requests for REQUEST_SHARE_MS (`requestRead`: a value, never another request's
+//   promise; D1082); no good
 //   read then: `503 sessions_floor_unavailable` (nothing revoked, nobody signed out: the vault treats it as no answer).
 // - A raise ends what already exists (`sweepFloor`): every live share cut off by the new floor is revoked and blanked,
 //   in pages, then `swept_ms` moves up; a run that stops half way is continued by the next.
@@ -105,10 +108,20 @@ export const FLOOR_429_RETRIES = 2;
  */
 export const FLOOR_RUN_RETRIES = 2;
 /**
- * A request's own read (D1082, PR 429's review): once one provider gave a good read, the others get at most this
- * much longer, so a provider slower than the request's bound (Intear: about 1.3 s a call) never holds the request up.
+ * A request's own read (D1082, PR 429's reviews): once every provider but one has answered (all of them with two or
+ * fewer) and one of the answers is a good read, the last gets at most this much longer, so a provider slower than the
+ * request's bound (Intear: about 1.3 s a call) never holds the request up, and no single provider decides while
+ * others may still answer.
  */
 export const REQUEST_SETTLE_MS = 250;
+/**
+ * A request's read whose good read came from one provider alone, with others configured, keeps the row fresh this
+ * long, not FLOOR_FRESH_MS (its `checked_at` is recorded as if made FLOOR_FRESH_MS - this earlier): one provider's
+ * word, maybe a lagging one, is read again soon.
+ */
+export const ONE_READ_FRESH_MS = 30_000;
+/** How long a request's read result is reused by the isolate's other requests (a value with its time, never a promise). */
+export const REQUEST_SHARE_MS = 2_000;
 /** The wait before a 429's retry: FLOOR_429_WAIT_MS plus up to FLOOR_429_JITTER_MS at random. */
 export const FLOOR_429_WAIT_MS = 150;
 export const FLOOR_429_JITTER_MS = 250;
@@ -230,9 +243,9 @@ export type FloorRun = 'cron' | 'request';
  * then. `run`:
  * - `cron`: every provider is waited for (the highest of every good read, so one lagging provider can't hide a raise);
  *   429s retried, FLOOR_RUN_RETRIES over the run.
- * - `request`: nothing retried, and once a read is good the rest get REQUEST_SETTLE_MS more: a provider slower than
- *   the bound never holds a request up (PR 429's review). The highest of the reads in by then; a raise only a slower
- *   provider has seen is picked up by the next read (the cron's, within a minute).
+ * - `request`: nothing retried; once every provider but one has answered (every one, with two or fewer) and a read is
+ *   good, the last gets REQUEST_SETTLE_MS more: a provider slower than the bound never holds a request up, and the
+ *   fastest provider never decides alone while the others may still answer (PR 429's reviews).
  * Each failed provider is logged (`sessions_floor_provider_failed`, warn) with its index, host, reason and the run and
  * bound it had (D1082), also when another read was good; one a request stopped waiting for is not.
  */
@@ -246,6 +259,10 @@ export async function readFloor(env: Env, now: number, timeoutMs: number, read: 
     settle = resolve;
   });
   let settleTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Answers needed before the last provider is given only REQUEST_SETTLE_MS: all but one, or all of one or two. */
+  const quorum = urls.length <= 2 ? urls.length : urls.length - 1;
+  let answered = 0;
+  let anyGood = false;
   const bounded = (url: string, i: number): Promise<void> => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const bound = new Promise<FloorRead>((resolve) => {
@@ -254,7 +271,9 @@ export async function readFloor(env: Env, now: number, timeoutMs: number, read: 
     return Promise.race([read(url, env.SIGNER_ACCOUNT, now, timeoutMs, opts).catch((): FloorRead => ({ ok: false, reason: 'internal' })), bound])
       .then((r) => {
         reads[i] = r;
-        if (run === 'request' && r.ok && settleTimer === undefined) settleTimer = setTimeout(settle, REQUEST_SETTLE_MS);
+        answered++;
+        anyGood ||= r.ok;
+        if (run === 'request' && anyGood && answered >= quorum && settleTimer === undefined) settleTimer = setTimeout(settle, REQUEST_SETTLE_MS);
       })
       .finally(() => clearTimeout(timer));
   };
@@ -299,22 +318,36 @@ export async function readFloor(env: Env, now: number, timeoutMs: number, read: 
   return { best, good, failed, providers };
 }
 
-/** A request's own read in flight, per signer and endpoint list: every request that needs one meanwhile shares it. */
-const requestReads = new Map<string, Promise<FloorReads>>();
+/** The isolate's last request read per signer and endpoint list: its result and when it was made. */
+const requestReads = new Map<string, { at: number; reads: FloorReads }>();
+
+/** Tests only. */
+export function clearRequestReads(): void {
+  requestReads.clear();
+}
 
 /**
- * A request's own read (`request`, REQUEST_READ_TIMEOUT_MS), single-flighted per isolate (PR 429's review): while one
- * is in flight, another unlock, wake or touch, or the stale row's background refresh, waits for the same read instead
- * of starting its own, so a burst of requests past the grace costs one read's fetches, not one per request.
+ * A request's own read (`request`, REQUEST_READ_TIMEOUT_MS). A result another request in the isolate got under
+ * REQUEST_SHARE_MS ago (by `now`) is reused, so a burst of requests during an outage costs one read's fetches every 2 s, not
+ * one per request; after an outage the first good read can be up to that late. Only a finished result is shared, never a promise (PR 429's review: a promise made in
+ * another request's context can hang or be cancelled in Workers): a request that finds none does its own read.
  */
-export function requestRead(env: Env, now: number, read: typeof readFloorAt = readFloorAt): Promise<FloorReads> {
+export async function requestRead(env: Env, now: number, read: typeof readFloorAt = readFloorAt): Promise<{ at: number; reads: FloorReads }> {
   const key = `${env.SIGNER_ACCOUNT}|${rpcEndpoints(env).join('|')}`;
-  const running = requestReads.get(key);
-  if (running) return running;
-  const p = readFloor(env, now, REQUEST_READ_TIMEOUT_MS, read, 'request').finally(() => requestReads.delete(key));
-  requestReads.set(key, p);
-  return p;
+  const last = requestReads.get(key);
+  if (last && now >= last.at && now - last.at < REQUEST_SHARE_MS) return last;
+  const result = { at: now, reads: await readFloor(env, now, REQUEST_READ_TIMEOUT_MS, read, 'request') };
+  const newer = requestReads.get(key);
+  if (!newer || newer.at <= now) requestReads.set(key, result);
+  return result;
 }
+
+/**
+ * When a request's read is recorded as made (`checked_at`): `now`, unless its good read came from one provider alone
+ * while others are configured, then as if made FLOOR_FRESH_MS - ONE_READ_FRESH_MS earlier, so the row is fresh for
+ * ONE_READ_FRESH_MS only (PR 429's review).
+ */
+export const requestCheckedAt = (reads: FloorReads, now: number): number => (reads.good === 1 && reads.providers.length > 1 ? now - FLOOR_FRESH_MS + ONE_READ_FRESH_MS : now);
 
 /**
  * Records a good read: the stored floor becomes MAX(stored, value) and `checked_at` the read's time (never moved back
@@ -443,8 +476,8 @@ export function backgroundRefreshRunning(): Promise<unknown> | null {
 /** Reads every provider and records a good read; never throws (a stale request's refresh, behind its answer). */
 async function refreshQuietly(env: Env, now: number, read: typeof readFloorAt): Promise<void> {
   try {
-    const reads = await requestRead(env, now, read);
-    if (reads.best !== null) await recordFloor(env.DB, env.SIGNER_ACCOUNT, reads.best, now);
+    const { at, reads } = await requestRead(env, now, read);
+    if (reads.best !== null) await recordFloor(env.DB, env.SIGNER_ACCOUNT, reads.best, requestCheckedAt(reads, at));
   } catch {
     // The minute's run reads again; the next stale request tries again.
   }
@@ -479,10 +512,10 @@ export async function judgeFloor(
     }
     return { ok: true, floorMs: stored.floorMs, readChain: false };
   }
-  const reads = await requestRead(env, now, read);
+  const { at, reads } = await requestRead(env, now, read);
   if (reads.best !== null) {
     try {
-      const row = await recordFloor(env.DB, env.SIGNER_ACCOUNT, reads.best, now);
+      const row = await recordFloor(env.DB, env.SIGNER_ACCOUNT, reads.best, requestCheckedAt(reads, at));
       return { ok: true, floorMs: row.floorMs, readChain: true };
     } catch {
       // The read is still the chain's: judge by it (the statement's own condition reads the stored row).

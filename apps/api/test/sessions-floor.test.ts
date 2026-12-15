@@ -23,9 +23,16 @@ import {
   FLOOR_RETRY_MIN_LEFT_MS,
   FLOOR_RUN_RETRIES,
   NULL_OPENED_MARGIN_MS,
+  ONE_READ_FRESH_MS,
+  REQUEST_SHARE_MS,
+  type FloorReads,
+  floorFresh,
+  judgeFloor,
+  requestCheckedAt,
   REQUEST_READ_TIMEOUT_MS,
   type FloorRead,
   backgroundRefreshRunning,
+  clearRequestReads,
   getFloorRow,
   readFloor,
   readFloorAt,
@@ -51,6 +58,7 @@ const DAY = 24 * HOUR;
 
 // Each test starts with no floor row and no shares (the file's tests share one database; the sweep reads every row).
 beforeEach(async () => {
+  clearRequestReads();
   await env.DB.batch([env.DB.prepare('DELETE FROM sessions_floor'), env.DB.prepare('DELETE FROM vault_consents'), env.DB.prepare('DELETE FROM vault_shares'), env.DB.prepare("DELETE FROM security_events WHERE kind = 'sessions_floor_raised'")]);
 });
 afterEach(() => {
@@ -538,25 +546,65 @@ describe('each provider\'s failure, logged and returned (D1082)', () => {
     expect(waits).toEqual([1000]);
   });
 
-  it('a request\'s own read is single-flighted per isolate: requests meanwhile share it, the next one after it reads again', async () => {
+  it('a request\'s read result (a value with its time, never a promise) is reused by the isolate\'s requests for REQUEST_SHARE_MS; none: a read of its own', async () => {
     let reads = 0;
+    const counted = async (): Promise<FloorRead> => (reads++, { ok: true, floorMs: 11 });
+    const first = await requestRead(threeProviders, now, counted);
+    expect(first).toEqual({ at: now, reads: expect.objectContaining({ best: 11, good: 3 }) });
+    expect(reads).toBe(3);
+    // Within REQUEST_SHARE_MS: the same result, no read.
+    expect(await requestRead(threeProviders, now + REQUEST_SHARE_MS - 1, counted)).toBe(first);
+    expect(reads).toBe(3);
+    // Past it, or another endpoint list: a read of its own.
+    expect((await requestRead(threeProviders, now + REQUEST_SHARE_MS, counted)).at).toBe(now + REQUEST_SHARE_MS);
+    expect(reads).toBe(6);
+    await requestRead({ ...threeProviders, NEAR_RPC_FALLBACKS: JSON.stringify([B]) } as typeof env, now + REQUEST_SHARE_MS, counted);
+    expect(reads).toBe(8);
+    // Two requests at once each read (neither awaits the other's promise).
     let release: () => void = () => undefined;
     const gate = new Promise<void>((r) => {
       release = r;
     });
-    const slow = async (): Promise<FloorRead> => {
-      reads++;
-      await gate;
-      return { ok: true, floorMs: 11 };
-    };
-    const first = requestRead(threeProviders, now, slow);
-    const second = requestRead(threeProviders, now, slow);
-    expect(second).toBe(first);
+    const gated = async (): Promise<FloorRead> => (reads++, await gate, { ok: true, floorMs: 12 });
+    const later = now + 10 * REQUEST_SHARE_MS;
+    const a = requestRead(threeProviders, later, gated);
+    const b = requestRead(threeProviders, later, gated);
     release();
-    expect((await first).best).toBe(11);
-    expect(reads).toBe(3);
-    await requestRead(threeProviders, now, slow);
-    expect(reads).toBe(6);
+    expect((await a).reads.best).toBe(12);
+    expect((await b).reads.best).toBe(12);
+    expect(reads).toBe(14);
+  });
+
+  it('a request\'s read waits for all providers but one: a fast provider with the old floor never hides a slower one\'s raise', async () => {
+    const D = 'https://d.rpc.test';
+    const four = { ...env, NEAR_RPC: A, NEAR_RPC_FALLBACKS: JSON.stringify([B, C, D]) } as typeof env;
+    // A answers at once with the old floor; B (raised) and C (old) 300 ms later; D never.
+    const at = (ms: number, floor: number): typeof readFloorAt => async () => (await new Promise((r) => setTimeout(r, ms)), { ok: true, floorMs: floor });
+    const byUrl: Record<string, typeof readFloorAt> = { [A]: at(0, 100), [B]: at(300, 200), [C]: at(300, 100), [D]: () => new Promise(() => undefined) };
+    const t0 = Date.now();
+    const r = await readFloor(four, now, REQUEST_READ_TIMEOUT_MS, (u, ...rest) => byUrl[u]!(u, ...rest), 'request');
+    expect(r.best).toBe(200);
+    expect(r.providers.map((p) => p.reason ?? 'good')).toEqual(['good', 'good', 'good', 'not_waited']);
+    expect(Date.now() - t0).toBeLessThan(REQUEST_READ_TIMEOUT_MS - 400);
+    // Two providers: both are waited for.
+    const two = { ...env, NEAR_RPC: A, NEAR_RPC_FALLBACKS: JSON.stringify([B]) } as typeof env;
+    expect((await readFloor(two, now, REQUEST_READ_TIMEOUT_MS, (u, ...rest) => byUrl[u]!(u, ...rest), 'request')).best).toBe(200);
+  });
+
+  it('a request\'s read made good by one provider alone keeps the row fresh ONE_READ_FRESH_MS, not FLOOR_FRESH_MS; two or more: FLOOR_FRESH_MS', async () => {
+    const one = (r: Partial<FloorReads>): FloorReads => ({ best: 5, good: 1, failed: 2, providers: [{ host: 'a', ok: true }, { host: 'b', ok: false }, { host: 'c', ok: false }], ...r });
+    expect(requestCheckedAt(one({}), now)).toBe(now - FLOOR_FRESH_MS + ONE_READ_FRESH_MS);
+    expect(requestCheckedAt(one({ good: 2 }), now)).toBe(now);
+    expect(requestCheckedAt(one({ providers: [{ host: 'a', ok: true }] }), now)).toBe(now);
+    // Through the judge: past the grace, only A answers; the row it writes is fresh for ONE_READ_FRESH_MS.
+    providers({ [A]: { floor: 9 }, [B]: { down: true }, [C]: { down: true } });
+    const t = Date.now();
+    const judged = await judgeFloor(threeProviders, { floorMs: null, checkedAt: null }, t);
+    expect(judged).toEqual({ ok: true, floorMs: 9, readChain: true });
+    const row = (await getFloorRow(env.DB, SIGNER))!;
+    expect(row.checkedAt).toBe(t - FLOOR_FRESH_MS + ONE_READ_FRESH_MS);
+    expect(floorFresh(row, t + ONE_READ_FRESH_MS - 1)).toBe(true);
+    expect(floorFresh(row, t + ONE_READ_FRESH_MS)).toBe(false);
   });
 
   it('rpcHost: the host alone, port kept, credentials and path dropped', () => {
@@ -658,6 +706,8 @@ describe('when the chain can’t be read (D1077 answer 1a)', () => {
     };
     reads = getConfigReads(near);
     for (const [action, n] of [['wake', 2], ['touch', 3]] as const) {
+      // Each its own read: the last result is reused only for REQUEST_SHARE_MS (as if that long had passed).
+      clearRequestReads();
       expect((await act(app, s, action, n)).status, action).toBe(200);
       await until(() => backgroundRefreshRunning() === null && getConfigReads(near) > reads, 'the refresh tried');
     }
@@ -706,8 +756,9 @@ describe('when the chain can’t be read (D1077 answer 1a)', () => {
       expect(lines.filter((l) => l.event === 'sessions_floor_unavailable')).toEqual([expect.objectContaining({ level: 'error' })]);
     }
     expect(await storedShare(s.shareId)).toEqual(before);
-    // The chain is back: the next try works.
+    // The chain is back: the next try past REQUEST_SHARE_MS works (the failed result is no longer reused).
     near.views.get_config = () => ({ sessions_valid_from_ms: 0 });
+    clearRequestReads();
     expect((await act(app, s, 'unlock', 1)).status).toBe(200);
   });
 
@@ -720,6 +771,9 @@ describe('when the chain can’t be read (D1077 answer 1a)', () => {
     expect((await act(app, s, 'unlock', 1)).status).toBe(503);
     expect(await getFloorRow(env.DB, SIGNER)).toBeNull();
     near.views.get_config = () => ({ sessions_valid_from_ms: 0 });
+    // Within REQUEST_SHARE_MS the failed result is reused (no read): still 503; past it, a read of its own.
+    expect((await act(app, s, 'unlock', 1)).status).toBe(503);
+    clearRequestReads();
     expect((await act(app, s, 'unlock', 1)).status).toBe(200);
     expect(await getFloorRow(env.DB, SIGNER)).toMatchObject({ floorMs: 0 });
   });

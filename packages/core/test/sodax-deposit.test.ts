@@ -1,0 +1,402 @@
+// The shared Sodax deposit reader (src/sodax-deposit.ts; D476, D492): every request @sodax/sdk 2.2.0 builds for the
+// sample partner's six tokens (fixtures/sodax-sdk-requests.json: all 18 cross-chain swaps with no fee, with a
+// percentage fee and with a fixed fee, and the USDC bridge both ways), what the reader makes of each, what it doesn't
+// read, and that it never throws. Then the move's proof: the mainnet demo after the move (src/mainnet-demo.ts) and
+// its logic before it (mainnet-demo-before-reader.ts) agree on every fixture, every crafted case and every one-byte
+// mutation, in the vault's mode, the popup's mode and with no wallets given.
+import { readFileSync } from 'node:fs';
+import { Address, Asset, Operation, xdr } from '@stellar/stellar-base';
+import { type Hex, decodeAbiParameters, decodeFunctionData, encodeFunctionData, parseAbi, parseAbiParameters, serializeTransaction } from 'viem';
+import { describe, expect, it } from 'vitest';
+import type { ApprovalSubject } from '../src/approval.ts';
+import { decodeApprovalRequest } from '../src/decode/request.ts';
+import type { DecodedApproval } from '../src/decode/request.ts';
+import { MAINNET_DEMO, type DemoBridgeRecipients, assessMainnetDemo, fixedMainnetDemoPrices } from '../src/mainnet-demo.ts';
+import { STELLAR_MAINNET_PASSPHRASE } from '../src/networks.ts';
+import { SODAX, type SodaxDepositReading, type SodaxReadOptions, readSodaxDeposit, readSodaxEvmDeposit, readSodaxStellarDeposit, sodaxHubWalletOf } from '../src/sodax-deposit.ts';
+import { assessMainnetDemoBefore } from './mainnet-demo-before-reader.ts';
+import { OTHER, USER, addressAuth, feeBumpBytes, i128, invocation, paymentOp, sorobanData, sourceAuth, txBytes } from './stellar-fixtures.ts';
+
+interface EvmTx {
+  readonly to: Hex;
+  readonly value: string;
+  readonly data: Hex;
+}
+interface StellarCall {
+  readonly to: string;
+  /** The deposit call's five arguments, as the SDK's buildDepositCall gives them (base64 ScVal XDR). */
+  readonly args: readonly string[];
+}
+interface Captured {
+  readonly name: string;
+  readonly chain: 'base' | 'stellar';
+  readonly amount: string;
+  readonly tx: EvmTx | StellarCall;
+  readonly fee?: 'none' | 'percentage' | 'amount';
+  readonly feeAmount?: string;
+}
+const FIXTURES = JSON.parse(readFileSync(new URL('./fixtures/sodax-sdk-requests.json', import.meta.url), 'utf8')) as {
+  source: string;
+  user: string;
+  evmUser: string;
+  deadline: string;
+  swaps: Captured[];
+  bridges: Captured[];
+};
+
+// The fixtures' clock: the deadline the SDK was given is NOW + 10 minutes (the sample's DEADLINE_SECONDS).
+const NOW = Date.UTC(2026, 10, 6, 12);
+const EVM_USER = '0xCD2a3d9F938E13CD947Ec05AbC7FE734Df8DD826';
+const OTHER_EVM = '0xbBbBBBBbbBBBbbbBbbBbbbbBBbBbbbbBbBbbBBbB';
+const WALLETS = { evm: EVM_USER, stellar: USER };
+// The factory's own answers (rpc.soniclabs.com, `getDeployedAddress`, 2026-11-09; D476), as the capture was given them.
+const BASE_HUB_WALLET = '0xF05e4fB1A3917A7Fd722749047c2f6795Fa1368B';
+const STELLAR_HUB_WALLET = '0x00504aAc4AfF32F24E4dD77b6b81d6aF2d936B6E';
+const AM_STELLAR = SODAX.assetManagers.stellar;
+const AM_BASE = SODAX.assetManagers.evm[8453] as Hex;
+const PRICES = fixedMainnetDemoPrices();
+const MODES: ReadonlyArray<DemoBridgeRecipients | undefined> = [{ wallets: WALLETS }, 'shown', undefined];
+
+const evmSubject = (tx: EvmTx, chainId = 8453, address = EVM_USER): ApprovalSubject => ({
+  kind: 'evm_tx',
+  chain: 'evm',
+  address,
+  context: { chainId },
+  bytes: Buffer.from(serializeTransaction({ type: 'eip1559', chainId, nonce: 1, maxFeePerGas: 0n, maxPriorityFeePerGas: 0n, gas: 21_000n, to: tx.to, value: BigInt(tx.value), data: tx.data }).slice(2), 'hex'),
+});
+
+const scArgs = (call: StellarCall) => call.args.map((a) => xdr.ScVal.fromXDR(a, 'base64'));
+const amountOf = (v: xdr.ScVal) => BigInt(v.u128().lo().toString()) + (BigInt(v.u128().hi().toString()) << 64n);
+/** The deposit operation, with the source-account authorization a simulation gives it (the token's transfer under it). */
+function depositOp(args: xdr.ScVal[], auth?: xdr.SorobanAuthorizationEntry[]): xdr.Operation {
+  const token = Address.fromScVal(args[1]!).toString();
+  const root = invocation(AM_STELLAR, 'transfer', args, [invocation(token, 'transfer', [args[0]!, new Address(AM_STELLAR).toScVal(), i128(amountOf(args[2]!))])]);
+  return Operation.invokeContractFunction({ contract: AM_STELLAR, function: 'transfer', args, auth: auth ?? [sourceAuth(root)] });
+}
+const stellarSubject = (ops: xdr.Operation[], o: { passphrase?: string; feeBump?: boolean; address?: string } = {}): ApprovalSubject => {
+  // A fee bump must bid at least the inner fee per operation (feeBumpBytes bids 1000).
+  const bytes = txBytes(ops, { soroban: sorobanData(), fee: o.feeBump ? '1000' : '100000' });
+  return { kind: 'stellar_tx', chain: 'stellar', address: o.address ?? USER, context: { networkPassphrase: o.passphrase ?? STELLAR_MAINNET_PASSPHRASE }, bytes: o.feeBump ? feeBumpBytes(bytes) : bytes };
+};
+const subjectOf = (c: Captured, o: { chainId?: number; address?: string; passphrase?: string } = {}): ApprovalSubject =>
+  c.chain === 'base' ? evmSubject(c.tx as EvmTx, o.chainId, o.address) : stellarSubject([depositOp(scArgs(c.tx as StellarCall))], o);
+
+const OPTIONS: SodaxReadOptions = { listing: MAINNET_DEMO, receivers: { wallets: WALLETS }, nowMs: NOW };
+const read = (s: ApprovalSubject, options: Partial<SodaxReadOptions> = {}): SodaxDepositReading => readSodaxDeposit(decodeApprovalRequest(s), s.address, { ...OPTIONS, ...options });
+
+const NO_FEE = FIXTURES.swaps.filter((s) => s.fee === 'none');
+const WITH_FEE = FIXTURES.swaps.filter((s) => s.fee !== 'none');
+const ALL = [...FIXTURES.swaps, ...FIXTURES.bridges];
+const fixture = (name: string, fee = 'none') => FIXTURES.swaps.find((s) => s.name === name && s.fee === fee)!;
+const bridge = (name: string) => FIXTURES.bridges.find((s) => s.name === name)!;
+
+// What each of the sample's six tokens is in the demo's listing (pinned by mainnet-demo.test.ts).
+const TOKENS: Record<string, { symbol: string; decimals: number; native: boolean }> = {
+  'Base ETH': { symbol: 'ETH', decimals: 18, native: true },
+  'Base USDC': { symbol: 'USDC', decimals: 6, native: false },
+  'Base EURC': { symbol: 'EURC', decimals: 6, native: false },
+  'Stellar XLM': { symbol: 'XLM', decimals: 7, native: true },
+  'Stellar USDC': { symbol: 'USDC', decimals: 7, native: false },
+  'Stellar EURC': { symbol: 'EURC', decimals: 7, native: false },
+};
+const pairOf = (name: string) => name.split(' → ') as [string, string];
+/** 900,000 units of the output (what the capture asked for), in its decimals. */
+const MIN_SHOWN: Record<number, string> = { 18: '0.0000000000009', 7: '0.09', 6: '0.9' };
+
+describe('the fixtures are the SDK’s own requests', () => {
+  it('has all 18 cross-chain pairs of the six tokens, each with no fee, a percentage fee and a fixed fee, and both bridges', () => {
+    expect(FIXTURES.source).toMatch(/^@sodax\/sdk 2\.2\.0, offline/u);
+    expect(FIXTURES.user).toBe(USER);
+    expect(FIXTURES.evmUser).toBe(EVM_USER);
+    expect(FIXTURES.deadline).toBe(String(NOW / 1000 + 600));
+    for (const fee of ['none', 'percentage', 'amount']) {
+      const names = FIXTURES.swaps.filter((s) => s.fee === fee).map((s) => s.name);
+      expect(new Set(names).size).toBe(18);
+      for (const name of names) expect(TOKENS[pairOf(name)[0]]!.symbol && TOKENS[pairOf(name)[1]]).toBeTruthy();
+    }
+    expect(FIXTURES.bridges.map((b) => b.name)).toEqual(['Base USDC → Stellar USDC', 'Stellar USDC → Base USDC']);
+  });
+
+  it('sends every request to the asset manager the reader pins (the SDK’s packaged config)', () => {
+    for (const c of ALL) expect(c.tx.to, c.name).toBe(c.chain === 'base' ? AM_BASE : AM_STELLAR);
+    expect(MAINNET_DEMO.evm[8453]!.sodaxAssetManager).toBe(AM_BASE);
+    expect(MAINNET_DEMO.stellar.sodaxAssetManager).toBe(AM_STELLAR);
+    expect(MAINNET_DEMO.sodaxIntents).toBe(SODAX.intents);
+    expect(MAINNET_DEMO.sodaxBridge).toEqual({ ...SODAX.bridge, hubWalletFactory: SODAX.hubWalletFactory });
+  });
+
+  it('carries a partner fee as Sodax does: the approval is the whole deposit, the intent’s input is the deposit less the fee', () => {
+    const intentsAbi = parseAbi([
+      'function createIntent((uint256 intentId, address creator, address inputToken, address outputToken, uint256 inputAmount, uint256 minOutputAmount, uint256 deadline, bool allowPartialFill, uint256 srcChain, uint256 dstChain, bytes srcAddress, bytes dstAddress, address solver, bytes data) intent)',
+    ]);
+    const spokeAbi = parseAbi(['function transfer(address token, bytes to, uint256 amount, bytes data) payable']);
+    for (const c of FIXTURES.swaps) {
+      const hubData = c.chain === 'base' ? (decodeFunctionData({ abi: spokeAbi, data: (c.tx as EvmTx).data }).args[3] as Hex) : (`0x${scArgs(c.tx as StellarCall)[4]!.bytes().toString('hex')}` as Hex);
+      const [calls] = decodeAbiParameters(parseAbiParameters('(address,uint256,bytes)[]'), hubData) as unknown as [[Hex, bigint, Hex][]];
+      const gross = decodeFunctionData({ abi: parseAbi(['function approve(address,uint256)']), data: calls[0]![2] }).args[1];
+      const intent = decodeFunctionData({ abi: intentsAbi, data: calls[1]![2] }).args[0];
+      expect(gross, c.name).toBe(BigInt(c.amount));
+      expect(intent.inputAmount + BigInt(c.feeAmount!), c.name).toBe(gross);
+      expect(intent.data === '0x', c.name).toBe(c.fee === 'none');
+    }
+  });
+});
+
+describe('readSodaxDeposit: what it reads', () => {
+  it.each(NO_FEE.map((c) => [c.name, c] as const))('reads %s as a swap to the user’s own wallet, in the vault’s mode and the popup’s', (name, c) => {
+    const [from, to] = pairOf(name);
+    const src = TOKENS[from]!;
+    const dst = TOKENS[to]!;
+    const evm = c.chain === 'base';
+    for (const receivers of [{ wallets: WALLETS }, 'shown'] as const) {
+      const r = read(subjectOf(c), { receivers });
+      expect(r).toMatchObject({
+        kind: 'swap',
+        chain: evm ? 'evm' : 'stellar',
+        asset: { symbol: src.symbol, decimals: src.decimals },
+        native: src.native,
+        amount: BigInt(c.amount),
+        hubWallet: evm ? BASE_HUB_WALLET : STELLAR_HUB_WALLET,
+        swap: {
+          toChain: evm ? 'Stellar' : 'Base',
+          recipient: evm ? USER : EVM_USER,
+          minimumOutput: MIN_SHOWN[dst.decimals],
+          outputSymbol: dst.symbol,
+          approved: BigInt(c.amount),
+          inputAmount: BigInt(c.amount),
+          minOutputAmount: 900_000n,
+          deadline: BigInt(FIXTURES.deadline),
+        },
+      });
+    }
+  });
+
+  it('reads the USDC bridge both ways, exactly 1:1, to the user’s own wallet', () => {
+    expect(read(subjectOf(bridge('Base USDC → Stellar USDC')))).toMatchObject({
+      kind: 'bridge',
+      chain: 'evm',
+      asset: { symbol: 'USDC', decimals: 6 },
+      amount: 1_000_000n,
+      hubWallet: BASE_HUB_WALLET,
+      bridge: { symbol: 'USDC', amount: '1', fromChain: 'Base', toChain: 'Stellar', recipient: USER },
+    });
+    expect(read(subjectOf(bridge('Stellar USDC → Base USDC')))).toMatchObject({
+      kind: 'bridge',
+      chain: 'stellar',
+      asset: { symbol: 'USDC', decimals: 7 },
+      amount: 10_000_000n,
+      hubWallet: STELLAR_HUB_WALLET,
+      bridge: { symbol: 'USDC', amount: '1', fromChain: 'Stellar', toChain: 'Base', recipient: EVM_USER },
+    });
+  });
+
+  it('reads a deposit with no hub calls as a plain deposit, which needs no wallets', () => {
+    const spokeAbi = parseAbi(['function transfer(address token, bytes to, uint256 amount, bytes data) payable']);
+    const usdc = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
+    const base = evmSubject({ to: AM_BASE, value: '0', data: encodeFunctionData({ abi: spokeAbi, functionName: 'transfer', args: [usdc, BASE_HUB_WALLET, 1_000_000n, '0x'] }) });
+    expect(read(base, { receivers: undefined })).toMatchObject({ kind: 'deposit', chain: 'evm', asset: { symbol: 'USDC' }, amount: 1_000_000n, native: false, hubWallet: BASE_HUB_WALLET });
+    const args = scArgs(fixture('Stellar XLM → Base USDC').tx as StellarCall);
+    args[4] = xdr.ScVal.scvBytes(Buffer.alloc(0));
+    expect(read(stellarSubject([depositOp(args)]), { receivers: undefined })).toMatchObject({ kind: 'deposit', chain: 'stellar', asset: { symbol: 'XLM' }, native: true, hubWallet: STELLAR_HUB_WALLET });
+  });
+});
+
+describe('readSodaxDeposit: what it doesn’t read', () => {
+  const unread = (reason: string, why: string | null) => ({ kind: 'unread', reason, why });
+
+  it.each(WITH_FEE.map((c) => [`${c.name} (${c.fee} fee)`, c] as const))('does not read %s: a partner fee isn’t read yet', (_name, c) => {
+    for (const receivers of [{ wallets: WALLETS }, 'shown'] as const) expect(read(subjectOf(c), { receivers })).toEqual(unread('unknown_call', 'a swap carrying a fee or delivery data'));
+  });
+
+  it('does not read a swap or a bridge with no wallets and no ‘shown’', () => {
+    for (const c of NO_FEE) expect(read(subjectOf(c), { receivers: undefined }), c.name).toEqual(unread('unknown_call', 'a swap whose recipient can’t be checked'));
+    for (const c of FIXTURES.bridges) expect(read(subjectOf(c), { receivers: undefined }), c.name).toEqual(unread('unknown_call', 'a bridge whose recipient can’t be checked'));
+  });
+
+  it('does not read a swap whose output goes to another wallet of the user’s in the vault’s mode, and names it in the popup’s', () => {
+    const c = fixture('Base USDC → Stellar XLM');
+    expect(read(subjectOf(c), { receivers: { wallets: { evm: EVM_USER, stellar: OTHER } } })).toEqual(unread('wrong_destination', 'a recipient that isn’t yours'));
+    expect(read(subjectOf(c), { receivers: 'shown' })).toMatchObject({ kind: 'swap', swap: { recipient: USER } });
+  });
+
+  it('does not read a deposit signed by someone whose hub wallet it doesn’t go to', () => {
+    expect(read(subjectOf(fixture('Base USDC → Stellar XLM'), { address: OTHER_EVM }))).toEqual(unread('wrong_destination', 'a Sodax deposit to a hub wallet that isn’t yours'));
+    // On Stellar the deposit names its `from`, which must be the signer: not read there, before the hub wallet.
+    expect(read(subjectOf(fixture('Stellar USDC → Base ETH'), { address: OTHER }))).toEqual(unread('unknown_call', 'a Sodax deposit from another account'));
+  });
+
+  it('does not read a swap whose deadline is more than an hour away for the vault’s clock (the popup doesn’t apply it)', () => {
+    const c = fixture('Stellar EURC → Base EURC');
+    const later = NOW - 3_600_000;
+    expect(read(subjectOf(c), { nowMs: later })).toEqual(unread('unknown_call', 'a swap with no deadline, or one more than an hour away'));
+    expect(read(subjectOf(c), { nowMs: later, receivers: 'shown' })).toMatchObject({ kind: 'swap' });
+  });
+
+  it('does not read a deposit of an asset the listing doesn’t have, and says which', () => {
+    const empty = { evm: { 8453: { native: MAINNET_DEMO.evm[8453]!.native, tokens: {} } }, stellar: { native: MAINNET_DEMO.stellar.native, assets: {} } };
+    expect(read(subjectOf(fixture('Base USDC → Stellar XLM')), { listing: empty })).toEqual(unread('unlisted_asset', 'the token 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913'));
+    expect(read(subjectOf(fixture('Stellar USDC → Base ETH')), { listing: empty })).toEqual(unread('unlisted_asset', 'the token contract CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75'));
+    // A swap into an asset the listing doesn't have.
+    expect(read(subjectOf(fixture('Stellar XLM → Base USDC')), { listing: empty })).toEqual(unread('unknown_call', 'a swap into an asset the demo doesn’t list'));
+  });
+
+  it('does not read a Stellar deposit inside a fee-bump envelope or beside other operations', () => {
+    const args = scArgs(fixture('Stellar USDC → Base ETH').tx as StellarCall);
+    const why = 'a Sodax deposit inside a fee-bump transaction or beside other operations';
+    expect(read(stellarSubject([depositOp(args)], { feeBump: true }))).toEqual(unread('unknown_call', why));
+    expect(read(stellarSubject([depositOp(args), paymentOp()]))).toEqual(unread('unknown_call', why));
+  });
+
+  it('does not read a Stellar deposit without its authorization, or one authorized for another call', () => {
+    const args = scArgs(fixture('Stellar USDC → Base ETH').tx as StellarCall);
+    expect(read(stellarSubject([depositOp(args, [])]))).toEqual(unread('unknown_call', 'a Sodax deposit without its authorization'));
+    const other = invocation(AM_STELLAR, 'transfer', [args[0]!, args[1]!, args[2]!, args[3]!, xdr.ScVal.scvBytes(Buffer.alloc(0))]);
+    expect(read(stellarSubject([depositOp(args, [sourceAuth(other)])]))).toEqual(unread('unknown_call', 'an authorization for another call'));
+    expect(read(stellarSubject([depositOp(args, [addressAuth(OTHER, other)])]))).toEqual(unread('unknown_call', 'an authorization for another account'));
+  });
+
+  it('reads nothing but a pinned asset manager on its own network', () => {
+    const c = fixture('Base ETH → Stellar USDC');
+    // The same bytes to the same address on other networks: Ethereum, OP, BNB, Polygon, Arbitrum, Base Sepolia.
+    for (const chainId of [1, 10, 56, 137, 42161, 84532]) expect(read(subjectOf(c, { chainId })), String(chainId)).toEqual({ kind: 'not_sodax' });
+    expect(read(subjectOf(fixture('Stellar XLM → Base ETH'), { passphrase: 'Test SDF Network ; September 2015' }))).toEqual({ kind: 'not_sodax' });
+    // Another contract on Base, a plain send, an ERC-20 transfer.
+    expect(read(evmSubject({ ...(c.tx as EvmTx), to: OTHER_EVM }))).toEqual({ kind: 'not_sodax' });
+    expect(read(evmSubject({ to: OTHER_EVM, value: '1', data: '0x' }))).toEqual({ kind: 'not_sodax' });
+    expect(read(stellarSubject([paymentOp()]))).toEqual({ kind: 'not_sodax' });
+    expect(readSodaxDeposit({ kind: 'personal_sign' } as DecodedApproval, EVM_USER, OPTIONS)).toEqual({ kind: 'not_sodax' });
+  });
+
+  it('says `malformed`, with no words, for a signer that isn’t an address, and never throws', () => {
+    const c = fixture('Base USDC → Stellar XLM');
+    const decoded = decodeApprovalRequest(subjectOf(c)) as Extract<DecodedApproval, { kind: 'evm_tx' }>;
+    expect(readSodaxEvmDeposit(decoded.tx, 8453, 'not an address', OPTIONS)).toEqual(unread('malformed', null));
+    const s = fixture('Stellar USDC → Base ETH');
+    const stellar = decodeApprovalRequest(subjectOf(s)) as Extract<DecodedApproval, { kind: 'stellar_tx' }>;
+    const op = stellar.envelope.tx.operations[0] as Extract<(typeof stellar.envelope.tx.operations)[number], { type: 'invokeHostFunction' }>;
+    expect(readSodaxStellarDeposit(op.hostFunction as never, op.auth, 'GNOTANADDRESS', OPTIONS)).toEqual(unread('unknown_call', 'a Sodax deposit from another account'));
+  });
+});
+
+// ---- the move's proof ----
+
+/** The demo after the move and before it, on the same request, in every mode and at two clocks. */
+function same(s: ApprovalSubject, label: string): void {
+  for (const now of [NOW, NOW - 3_600_000]) {
+    for (const mode of MODES) {
+      expect(assessMainnetDemo(s, now, PRICES, mode), `${label} ${String(mode && (mode === 'shown' ? mode : 'wallets'))} ${now}`).toEqual(assessMainnetDemoBefore(s, now, PRICES, mode));
+    }
+  }
+}
+
+/** Every byte of `bytes` flipped by each mask, one at a time. */
+function* flips(bytes: Uint8Array, masks: readonly number[]): Generator<[number, number, Uint8Array]> {
+  for (let i = 0; i < bytes.length; i++) {
+    for (const mask of masks) {
+      const m = Uint8Array.from(bytes);
+      m[i]! ^= mask;
+      yield [i, mask, m];
+    }
+  }
+}
+
+describe('the mainnet demo is unchanged by the move (differential, against its logic before it)', () => {
+  it.each(ALL.map((c) => [`${c.name}${c.fee && c.fee !== 'none' ? ` (${c.fee} fee)` : ''}`, c] as const))('agrees on %s', (name, c) => {
+    same(subjectOf(c), name);
+    // Signed by someone else, too.
+    same(subjectOf(c, { address: c.chain === 'base' ? OTHER_EVM : OTHER }), `${name}, another signer`);
+  });
+
+  it('agrees on the shapes around a deposit: plain sends, token calls, other contracts, other networks and other envelopes', () => {
+    const erc20 = parseAbi(['function transfer(address,uint256)', 'function approve(address,uint256)', 'function permit(address,address,uint256,uint256,uint8,bytes32,bytes32)']);
+    const spokeAbi = parseAbi(['function transfer(address token, bytes to, uint256 amount, bytes data) payable']);
+    const usdc = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' as Hex;
+    const swap = fixture('Base USDC → Stellar XLM').tx as EvmTx;
+    const hubData = decodeFunctionData({ abi: spokeAbi, data: swap.data }).args[3] as Hex;
+    const cases: Array<[string, ApprovalSubject]> = [
+      ['a plain ETH send', evmSubject({ to: OTHER_EVM, value: '1000', data: '0x' })],
+      ['a plain ETH send to the asset manager', evmSubject({ to: AM_BASE, value: '1000', data: '0x' })],
+      ['a USDC transfer', evmSubject({ to: usdc, value: '0', data: encodeFunctionData({ abi: erc20, functionName: 'transfer', args: [OTHER_EVM, 5n] }) })],
+      ['a USDC approval of the asset manager', evmSubject({ to: usdc, value: '0', data: encodeFunctionData({ abi: erc20, functionName: 'approve', args: [AM_BASE, 10n ** 30n] }) })],
+      ['a USDC permit', evmSubject({ to: usdc, value: '0', data: encodeFunctionData({ abi: erc20, functionName: 'permit', args: [EVM_USER, OTHER_EVM, 1n, 1n, 27, `0x${'11'.repeat(32)}`, `0x${'22'.repeat(32)}`] }) })],
+      ['another call to the asset manager', evmSubject({ to: AM_BASE, value: '0', data: encodeFunctionData({ abi: erc20, functionName: 'approve', args: [OTHER_EVM, 1n] }) })],
+      ['a USDC deposit with ETH value too', evmSubject({ ...swap, value: '7' })],
+      ['an ETH deposit whose value differs', evmSubject({ ...(fixture('Base ETH → Stellar XLM').tx as EvmTx), value: '1' })],
+      ['a deposit of an unlisted token', evmSubject({ to: AM_BASE, value: '0', data: encodeFunctionData({ abi: spokeAbi, functionName: 'transfer', args: [OTHER_EVM, BASE_HUB_WALLET, 1_000_000n, hubData] }) })],
+      ['a deposit whose calls spend more than it', evmSubject({ to: AM_BASE, value: '0', data: encodeFunctionData({ abi: spokeAbi, functionName: 'transfer', args: [usdc, BASE_HUB_WALLET, 999_999n, hubData] }) })],
+      ['an over-cap deposit', evmSubject({ to: AM_BASE, value: '0', data: encodeFunctionData({ abi: spokeAbi, functionName: 'transfer', args: [usdc, BASE_HUB_WALLET, 10_000_000n, '0x'] }) })],
+      ['a deposit on Ethereum', subjectOf(fixture('Base USDC → Stellar XLM'), { chainId: 1 })],
+      ['a contract creation', { ...evmSubject({ to: OTHER_EVM, value: '0', data: '0x' }), bytes: Buffer.from(serializeTransaction({ type: 'eip1559', chainId: 8453, nonce: 1, maxFeePerGas: 0n, maxPriorityFeePerGas: 0n, gas: 21_000n, data: '0x6000' }).slice(2), 'hex') }],
+      ['a signer that isn’t an address', subjectOf(fixture('Base USDC → Stellar XLM'), { address: 'not an address' })],
+    ];
+    const stellarSwap = scArgs(fixture('Stellar USDC → Base ETH').tx as StellarCall);
+    const stellarEmpty = [...stellarSwap.slice(0, 4), xdr.ScVal.scvBytes(Buffer.alloc(0))];
+    const otherCall = invocation(AM_STELLAR, 'transfer', stellarEmpty);
+    cases.push(
+      ['a Stellar payment', stellarSubject([paymentOp()])],
+      ['a Stellar deposit beside a payment', stellarSubject([depositOp(stellarSwap), paymentOp()])],
+      ['two Stellar swaps', stellarSubject([depositOp(stellarSwap), depositOp(stellarSwap)])],
+      ['a plain deposit, then a swap', stellarSubject([depositOp(stellarEmpty), depositOp(stellarSwap)])],
+      ['a swap, then a swap authorized for another call', stellarSubject([depositOp(stellarSwap), depositOp(stellarSwap, [sourceAuth(otherCall)])])],
+      ['a swap, then a swap from another account', stellarSubject([depositOp(stellarSwap), depositOp([new Address(OTHER).toScVal(), ...stellarSwap.slice(1)])])],
+      ['a Stellar deposit in a fee bump', stellarSubject([depositOp(stellarSwap)], { feeBump: true })],
+      ['a Stellar deposit without its authorization', stellarSubject([depositOp(stellarSwap, [])])],
+      ['a Stellar deposit authorized for another call', stellarSubject([depositOp(stellarSwap, [sourceAuth(otherCall)])])],
+      ['a Stellar deposit authorized by another account', stellarSubject([depositOp(stellarSwap, [addressAuth(OTHER, otherCall)])])],
+      ['a Stellar deposit of an unlisted token', stellarSubject([depositOp([stellarSwap[0]!, new Address(Asset.native().contractId('Test SDF Network ; September 2015')).toScVal(), ...stellarSwap.slice(2)])])],
+      ['a Stellar deposit on testnet', stellarSubject([depositOp(stellarSwap)], { passphrase: 'Test SDF Network ; September 2015' })],
+    );
+    for (const [label, s] of cases) same(s, label);
+  });
+
+  // The vault's mode and the popup's (with no wallets, every swap and bridge is refused before its bytes matter).
+  it('agrees on every one-byte change to a Base swap’s and a Base bridge’s calldata', { timeout: 120_000 }, () => {
+    for (const c of [fixture('Base USDC → Stellar XLM'), bridge('Base USDC → Stellar USDC')]) {
+      const name = c.name;
+      const tx = c.tx as EvmTx;
+      const data = Buffer.from(tx.data.slice(2), 'hex');
+      for (const [i, mask, m] of flips(data, [0xff])) {
+        const s = evmSubject({ ...tx, data: `0x${Buffer.from(m).toString('hex')}` });
+        for (const mode of MODES.slice(0, 2)) expect(assessMainnetDemo(s, NOW, PRICES, mode), `${name} byte ${i} mask ${mask}`).toEqual(assessMainnetDemoBefore(s, NOW, PRICES, mode));
+        // The reader never throws, and what it reads in the vault's mode still goes to the user's own wallets.
+        const r = readSodaxDeposit(decodeApprovalRequest(s), EVM_USER, OPTIONS);
+        if (r.kind === 'swap') expect([r.hubWallet, r.swap.recipient], `${name} byte ${i}`).toEqual([BASE_HUB_WALLET, USER]);
+        if (r.kind === 'bridge') expect([r.hubWallet, r.bridge.recipient], `${name} byte ${i}`).toEqual([BASE_HUB_WALLET, USER]);
+      }
+    }
+  });
+
+  // The hub calls' own reading is the same code as on Base (above): here the hub wallet in full, the hub calls in the
+  // vault's mode.
+  it('agrees on every one-byte change to a Stellar swap’s and a Stellar bridge’s hub wallet and hub calls', { timeout: 120_000 }, () => {
+    for (const c of [fixture('Stellar USDC → Base ETH'), bridge('Stellar USDC → Base USDC')]) {
+      const name = c.name;
+      const args = scArgs(c.tx as StellarCall);
+      for (const at of [3, 4]) {
+        for (const [i, mask, m] of flips(args[at]!.bytes(), [0xff])) {
+          const changed = args.map((a, n) => (n === at ? xdr.ScVal.scvBytes(Buffer.from(m)) : a));
+          const s = stellarSubject([depositOp(changed)]);
+          for (const mode of at === 3 ? MODES : MODES.slice(0, 1)) expect(assessMainnetDemo(s, NOW, PRICES, mode), `${name} arg ${at} byte ${i} mask ${mask}`).toEqual(assessMainnetDemoBefore(s, NOW, PRICES, mode));
+          const r = readSodaxDeposit(decodeApprovalRequest(s), USER, OPTIONS);
+          if (r.kind === 'swap') expect([r.hubWallet, r.swap.recipient], `${name} arg ${at} byte ${i}`).toEqual([STELLAR_HUB_WALLET, EVM_USER]);
+          if (r.kind === 'bridge') expect([r.hubWallet, r.bridge.recipient], `${name} arg ${at} byte ${i}`).toEqual([STELLAR_HUB_WALLET, EVM_USER]);
+        }
+      }
+    }
+  });
+
+  it('agrees on every one-byte change to a whole Stellar swap envelope (its auth tree included)', { timeout: 120_000 }, () => {
+    const s = subjectOf(fixture('Stellar XLM → Base EURC'));
+    for (const [i, mask, m] of flips(s.bytes, [0x01])) {
+      const changed = { ...s, bytes: m };
+      expect(assessMainnetDemo(changed, NOW, PRICES, { wallets: WALLETS }), `byte ${i} mask ${mask}`).toEqual(assessMainnetDemoBefore(changed, NOW, PRICES, { wallets: WALLETS }));
+      let decoded: DecodedApproval | null = null;
+      try {
+        decoded = decodeApprovalRequest(changed);
+      } catch {
+        // Not a request: nothing to read.
+      }
+      if (decoded) expect(() => readSodaxDeposit(decoded, USER, OPTIONS)).not.toThrow();
+    }
+  });
+});

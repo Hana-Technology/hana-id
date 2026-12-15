@@ -5,12 +5,13 @@
 //   2. block N, only from the provider that was ahead. Both must report exactly the same block N, else "stale": a
 //      reorganisation or a lagging provider is ordinary, and one provider can always cause it, so it is quiet
 //   3. round 1: in one simulated block on N, the reader (the coin and Journear's listed tokens for the chain), the
-//      user's transaction, the reader again (request.ts). Its logs nominate further tokens, and the permissions they
-//      name (D976 phase 3: allowances, Permit2 allowances, collection operators; discover.ts)
-//   4. round 2, only when either provider's logs nominated a token not yet read or named a permission: the same with
-//      those too. More than MAX_TOKENS tokens or MAX_PERMISSIONS permissions: "too many" only when EACH provider's own
-//      nominations are over a cap; when only their union is (one provider nominating what the other doesn't),
-//      nothing: one provider can't force the amber line
+//      user's transaction, the reader again (request.ts). Its logs nominate further tokens, the permissions they
+//      name (D976 phase 3: allowances, Permit2 allowances, collection operators; phase 4: single-item approvals) and
+//      the collectible items they move from or to the user (phase 4: ERC-721 owners, ERC-1155 counts; discover.ts)
+//   4. round 2, only when either provider's logs nominated a token not yet read, named a permission or moved an item:
+//      the same with those too. More than MAX_TOKENS tokens, MAX_PERMISSIONS permissions or MAX_ITEMS items: "too
+//      many" only when EACH provider's own nominations are over a cap; when only their union is (one provider
+//      nominating what the other doesn't), nothing: one provider can't force the amber line
 //   4'. instead of round 2, when round 1 answered "insufficient funds" without naming whose (the spec's and anvil's
 //      texts): the user's coin at block N (`eth_getBalance`). Short of the transaction's value plus its gas limit at
 //      its fee cap (what every node checks before running it): "would fail, short of funds"; else nothing can be said
@@ -20,8 +21,8 @@ import type { DecodedEvmTx } from '../decode/evm.ts';
 import { toHex0x } from '../decode/hex.ts';
 import { KNOWN_TOKENS, type KnownTokenList } from '../known-tokens.ts';
 import { agreeRuns } from './agree.ts';
-import { type PermissionQuery, permissionKey } from './discover.ts';
-import { MAX_BLOCK_GAP, MAX_CALLS_PER_ENDPOINT, MAX_PERMISSIONS, MAX_TOKENS, PREVIEW_CHAINS, isPreviewChain, readerGas } from './limits.ts';
+import { type ItemQuery, type PermissionQuery, itemKey, permissionKey } from './discover.ts';
+import { MAX_BLOCK_GAP, MAX_CALLS_PER_ENDPOINT, MAX_ITEMS, MAX_PERMISSIONS, MAX_TOKENS, PREVIEW_CHAINS, isPreviewChain, readerGas } from './limits.ts';
 import { classifyError, readRound, type RoundOutcome, roundQueries } from './measure.ts';
 import { type BlockHeader, Malformed, parseEnvelope, parseHeader, parseSimulation, quantity } from './parse.ts';
 import { balanceBody, blockBody, feeCap, type RoundPlan, roundBody, roundGasLimits } from './request.ts';
@@ -75,11 +76,11 @@ export class Endpoint {
     return h;
   }
 
-  async round(plan: RoundPlan, tokens: readonly string[], signal: AbortSignal, soft: ReadonlySet<string> = new Set(), permissions: readonly PermissionQuery[] = []): Promise<RoundOutcome> {
-    const queries = roundQueries(tokens, permissions);
+  async round(plan: RoundPlan, tokens: readonly string[], signal: AbortSignal, soft: ReadonlySet<string> = new Set(), permissions: readonly PermissionQuery[] = [], items: readonly ItemQuery[] = []): Promise<RoundOutcome> {
+    const queries = roundQueries(tokens, permissions, items);
     const answer = await this.call((id) => roundBody(id, plan, queries), signal);
     if ('error' in answer) return classifyError(answer.error, plan.user);
-    return readRound(parseSimulation(answer.result, roundGasLimits(plan, queries)), plan, tokens, soft, permissions);
+    return readRound(parseSimulation(answer.result, roundGasLimits(plan, queries)), plan, tokens, soft, permissions, items);
   }
 
   /** `address`'s coin at block `n`. */
@@ -126,7 +127,7 @@ function asRun(o: RoundOutcome, baseBlock: bigint): PreviewRun {
   // Not confirmed by the user's own coin (flow 4' above): nothing can be said.
   if (o.kind === 'maybe_short') return { kind: 'unavailable', why: 'refused' };
   if (o.kind === 'failed') return { kind: 'reverted', baseBlock, why: o.why, ...(o.reason === undefined ? {} : { reason: o.reason }) };
-  return { kind: o.unmeasured ? 'partial' : 'ok', baseBlock, gasUsed: o.gasUsed, feePaidWei: o.feePaidWei, deltas: o.deltas, permissions: o.permissions };
+  return { kind: o.unmeasured ? 'partial' : 'ok', baseBlock, gasUsed: o.gasUsed, feePaidWei: o.feePaidWei, deltas: o.deltas, permissions: o.permissions, items: o.items, counts: o.counts };
 }
 
 /** Journear's listed tokens on the chain (tokens, not collectibles), lowercase, sorted. */
@@ -177,7 +178,8 @@ export function previewSource(opts: PreviewSourceOptions): PreviewSource {
     if (!sameHeader(ha, hb)) return { kind: 'unavailable', why: 'stale' };
 
     const tx = req.tx as DecodedEvmTx & { readonly to: string };
-    if (tx.gasLimit + 2n * readerGas(MAX_TOKENS + MAX_PERMISSIONS) > ha.gasLimit) return { kind: 'unavailable', why: 'unsupported' };
+    // Room for both reads at their largest (every cap full: 13.4 million gas since phase 4) beside the user's call.
+    if (tx.gasLimit + 2n * readerGas(MAX_TOKENS + MAX_PERMISSIONS + MAX_ITEMS) > ha.gasLimit) return { kind: 'unavailable', why: 'unsupported' };
     const user = req.from.toLowerCase();
     // The user as the block's fee recipient would get their own call's tip back: a false coin "in" row.
     if (ha.miner === user) return { kind: 'unavailable', why: 'unsupported' };
@@ -211,8 +213,8 @@ export function previewSource(opts: PreviewSourceOptions): PreviewSource {
     }
     if (ra.kind !== 'ok' || rb.kind !== 'ok') return agreeRuns(asRun(ra, n), asRun(rb, n));
     // Tokens a Transfer log nominated (firm: unreadable means unavailable), then contracts only another log naming the
-    // user nominated (soft: unreadable means left out), each provider's own and then both together; and the
-    // permissions the logs name (unreadable: left out, the run stays partial).
+    // user nominated (soft: unreadable means left out), each provider's own and then both together; the permissions
+    // the logs name, and the items they move (unreadable: left out, the run stays partial).
     type Ok = Extract<RoundOutcome, { kind: 'ok' }>;
     const ownFirm = (o: Ok) => o.nominated.filter((t) => !listed.includes(t));
     const ownSoft = (o: Ok) => o.emitters.filter((t) => !listed.includes(t) && !o.nominated.includes(t));
@@ -221,29 +223,33 @@ export function previewSource(opts: PreviewSourceOptions): PreviewSource {
     const named = new Map<string, PermissionQuery>();
     for (const q of [...ra.named, ...rb.named]) if (!named.has(permissionKey(q))) named.set(permissionKey(q), q);
     const permissions = [...named.values()];
-    if (firm.length + soft.length + permissions.length === 0) return agreeRuns(asRun(ra, n), asRun(rb, n));
+    const namedItems = new Map<string, ItemQuery>();
+    for (const q of [...ra.namedItems, ...rb.namedItems]) if (!namedItems.has(itemKey(q))) namedItems.set(itemKey(q), q);
+    const items = [...namedItems.values()];
+    if (firm.length + soft.length + permissions.length + items.length === 0) return agreeRuns(asRun(ra, n), asRun(rb, n));
 
-    // 4. Round 2: the nominated tokens and the named permissions too.
+    // 4. Round 2: the nominated tokens, the named permissions and the moved items too.
     const tokens = [...listed, ...firm, ...soft];
-    if (tokens.length > MAX_TOKENS || permissions.length > MAX_PERMISSIONS) {
+    if (tokens.length > MAX_TOKENS || permissions.length > MAX_PERMISSIONS || items.length > MAX_ITEMS) {
       // Too many only when each provider is over a cap on its own; otherwise one of them nominated what the other
       // didn't (their logs differ), which alone can't be allowed to turn into the amber line.
-      const over = (o: Ok) => listed.length + new Set([...ownFirm(o), ...ownSoft(o)]).size > MAX_TOKENS || o.named.length > MAX_PERMISSIONS;
+      const over = (o: Ok) => listed.length + new Set([...ownFirm(o), ...ownSoft(o)]).size > MAX_TOKENS || o.named.length > MAX_PERMISSIONS || o.namedItems.length > MAX_ITEMS;
       return over(ra) && over(rb) ? { kind: 'too_many', baseBlock: n } : { kind: 'unavailable', why: 'malformed' };
     }
     const softSet = new Set(soft);
-    const [sa, sb] = await both(eps, (e) => e.round(plan, tokens, signal, softSet, permissions));
+    const [sa, sb] = await both(eps, (e) => e.round(plan, tokens, signal, softSet, permissions, items));
     const firmRead = [...listed, ...firm];
     for (const [s, r] of [[sa, ra], [sb, rb]] as const) {
       if (s.kind === 'unavailable') return s;
-      // The same call on the same state: it can't fail now, nominate a token or name a permission it didn't before,
-      // or change its logs.
+      // The same call on the same state: it can't fail now, nominate a token, name a permission or move an item it
+      // didn't before, or change its logs.
       if (
         s.kind !== 'ok' ||
         s.logsOther !== r.logsOther ||
         s.nominated.some((t) => !firmRead.includes(t)) ||
         s.emitters.some((t) => !tokens.includes(t)) ||
-        s.named.some((q) => !named.has(permissionKey(q)))
+        s.named.some((q) => !named.has(permissionKey(q))) ||
+        s.namedItems.some((q) => !namedItems.has(itemKey(q)))
       ) {
         throw new Malformed('round 2 differs from round 1');
       }

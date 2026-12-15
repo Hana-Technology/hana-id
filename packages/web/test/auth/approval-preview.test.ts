@@ -9,7 +9,7 @@
 import { type ApprovalDigestInput, approvalDigest, evmTxSigningPayload, KNOWN_TOKENS, type KnownTokenList, newRequestId, parseEvmTxRequest, utf8 } from '@hana-id/core';
 import { type ApprovalSummary, type DecodedApproval, decodeApprovalRequest, parseFunctionSignature, summarizeApproval } from '@hana-id/core/decode';
 import { MAINNET_DEMO_BALANCE_ORIGINS } from '@hana-id/core/demo-config';
-import { type PermissionChange, type PreviewRun, type PreviewSource, previewView } from '@hana-id/core/evm-preview';
+import { type CountChange, type ItemChange, type PermissionChange, type PreviewRun, type PreviewSource, previewView } from '@hana-id/core/evm-preview';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GUARD_DELAY_MS } from '../../src/auth/approve-guard.ts';
 import { startApprovePage } from '../../src/auth/approve-page.ts';
@@ -59,9 +59,11 @@ const evmRequest = (over: Record<string, string> = {}, chainId = 84532, extra: R
 
 // ---- scripted runs ----
 const FEE = 42_000_000_000_000n;
-const ok = (deltas: [string, bigint][], kind: 'ok' | 'partial' = 'ok', permissions: PermissionChange[] = []): PreviewRun => ({
+const ok = (deltas: [string, bigint][], kind: 'ok' | 'partial' = 'ok', permissions: PermissionChange[] = [], items: ItemChange[] = [], counts: CountChange[] = []): PreviewRun => ({
   kind,
   permissions,
+  items,
+  counts,
   baseBlock: 1000n,
   gasUsed: 42_000n,
   feePaidWei: FEE,
@@ -94,6 +96,25 @@ const PERMIT2_UNLISTED: PermissionChange = { kind: 'permit2_allowance', token: U
 const OPERATOR: PermissionChange = { kind: 'operator', collection: COLLECTION, operator: SPENDER_LC, before: false, after: true };
 /** A swap that also gives three permissions to one spender: no limit on USDC, 5,000 units of an unlisted token through Permit2, a collection. */
 const ALLOW = ok([[USDC, -25_000_000n]], 'ok', [allowUsdc(MAX), PERMIT2_UNLISTED, OPERATOR]);
+// ---- D976 phase 4: collectibles the run reads (D1076) ----
+const NFT = '0x6666666666666666666666666666666666666666';
+const MULTI = '0x7777777777777777777777777777777777777777';
+const NFT_B = '0x8888888888888888888888888888888888888888';
+const ME_LC = ME.toLowerCase();
+const nftOut = (id: bigint, collection = NFT): ItemChange => ({ kind: 'erc721', collection, id, before: ME_LC, after: OTHER, mineBefore: true, mineAfter: false });
+const nftIn = (id: bigint, collection = NFT): ItemChange => ({ kind: 'erc721', collection, id, before: OTHER, after: ME_LC, mineBefore: false, mineAfter: true });
+const multi = (id: bigint, before: bigint, after: bigint): ItemChange => ({ kind: 'erc1155', collection: MULTI, id, before, after });
+const itemApproval = (id: bigint, after: string | null = SPENDER_LC, collection = NFT): PermissionChange => ({ kind: 'item_approval', collection, id, before: null, after });
+/** The largest item number there is: 78 digits. */
+const LONG_ID = 2n ** 256n - 1n;
+const withItems = (items: ItemChange[], deltas: [string, bigint][] = [], permissions: PermissionChange[] = []) => ok(deltas, 'ok', permissions, items);
+const ITEM_OUT = withItems([nftOut(42n)]);
+const BUY = withItems([nftIn(42n)], [['native', -(10n ** 16n)]]);
+const ITEMS_IN = withItems(Array.from({ length: 20 }, (_, i) => nftIn(BigInt(i + 1))));
+const ITEMS_OUT = withItems(Array.from({ length: 20 }, (_, i) => nftOut(BigInt(i + 1))));
+const ITEM_LONG = withItems([nftOut(LONG_ID), nftIn(LONG_ID - 1n, NFT_B)]);
+const ITEM_ALLOW = ok([], 'ok', [itemApproval(42n)]);
+const MULTI_IN = withItems([multi(7n, 0n, 3n)]);
 const RUNS: Readonly<Record<string, PreviewRun>> = {
   swap: SWAP,
   nothing: NOTHING,
@@ -107,6 +128,14 @@ const RUNS: Readonly<Record<string, PreviewRun>> = {
   refused: { kind: 'unavailable', why: 'refused' },
   allow: ALLOW,
   allowOnly: ok([], 'ok', [allowUsdc(100_000_000n)]),
+  itemOut: ITEM_OUT,
+  buy: BUY,
+  itemsIn: ITEMS_IN,
+  itemsOut: ITEMS_OUT,
+  itemLong: ITEM_LONG,
+  itemAllow: ITEM_ALLOW,
+  multiIn: MULTI_IN,
+  itemsPartial: ok([[UNKNOWN.toLowerCase(), -1n]], 'partial', [], [nftOut(42n), multi(7n, 5n, 3n)]),
 };
 
 /** A source answering `runs` in turn (the last one again after that), counting its calls and seeing their signals. */
@@ -629,7 +658,7 @@ describe('switched on: the slot’s states', () => {
       // Review L1 of PR 270: not harmless (an app holding the signed transaction can send it later).
       [RUNS.funds as PreviewRun, 'would-fail-funds', 'This would fail if sent now. Your account doesn’t have enough ETH for it and its fee. It could still go through later, so approve only if you expected this from this app.'],
       [RUNS.disagree as PreviewRun, 'disagree', 'Journear’s two test runs didn’t agree. No estimate is shown. Approve only if you expected this from this app.'],
-      [RUNS.tooMany as PreviewRun, 'too-many', 'The test run involved more tokens than Journear can list. No estimate is shown.'],
+      [RUNS.tooMany as PreviewRun, 'too-many', 'The test run involved more items than Journear can list. No estimate is shown.'],
     ];
     for (const [run, cls, text] of cases) {
       start(PREVIEW_ENV, scripted(run));
@@ -999,6 +1028,156 @@ describe('switched on: Approve’s re-check (decision 5 of D976, R9)', () => {
   });
 });
 
+describe('D976 phase 4: collectibles (D1076)', () => {
+  const rowsIn = (sel = '.preview-slot') => [...document.querySelectorAll<HTMLElement>(`${sel} .preview-row`)];
+  const show = async (run: PreviewRun, over: Record<string, string> = {}) => {
+    start(PREVIEW_ENV, scripted(run));
+    send(evmRequest(over));
+    await flush();
+  };
+
+  it('one item leaving: the exact card’s look and words (the “#” disc, “Collectible”, “Item 42”, “Not on Journear’s list”, “−1 item”), its collection once, whole', async () => {
+    await show(ITEM_OUT);
+    const [row] = rowsIn();
+    expect(row?.getAttribute('aria-label')).toBe('Estimate: You send collectible 42');
+    expect(row?.querySelector('.tok')?.textContent).toBe('#');
+    expect(row?.querySelector('.tok')?.classList.contains('collectible')).toBe(true);
+    expect(row?.querySelector('.name')?.textContent).toBe('Collectible');
+    expect([...(row?.querySelectorAll('.move-sub') ?? [])].map((e) => e.textContent)).toEqual(['Item 42', 'Not on Journear’s list']);
+    expect(row?.querySelector('.preview-item code.mono')?.textContent).toBe('42');
+    expect(row?.querySelector('.amt-main')?.textContent).toBe('−1 item');
+    const col = document.querySelector('.preview-slot dl.preview-collection');
+    expect(col?.querySelector('dt')?.textContent).toBe('Collection');
+    expect(col?.querySelector('dd code.id-full')?.textContent?.toLowerCase()).toBe(NFT);
+    // No "Unlisted token" row for the collection (D2 of D1076), and no "nothing found".
+    expect(document.querySelector('.preview-slot')?.textContent).not.toContain('Unlisted token');
+    expect(document.querySelector('.preview-slot')?.textContent).not.toContain(PREVIEW_TEXT.nothingFound);
+    watch(document.querySelector('.request')!);
+  });
+
+  it('several items of one collection: its row once, after the last of them; another collection’s after its own', async () => {
+    await show(withItems([nftOut(2n), nftOut(1n), nftOut(5n, NFT_B)]));
+    const kids = [...document.querySelectorAll('.preview-slot .group.out > *')].map((e) => (e.matches('.preview-row') ? e.getAttribute('aria-label') : e.matches('dl.preview-collection') ? `Collection ${e.querySelector('dd')?.textContent?.toLowerCase()}` : null)).filter(Boolean);
+    expect(kids).toEqual(['Estimate: You send collectible 1', 'Estimate: You send collectible 2', `Collection ${NFT}`, 'Estimate: You send collectible 5', `Collection ${NFT_B}`]);
+  });
+
+  it('a count of one item (ERC-1155): “+3 items”, “You get 3 of collectible 7”, the collection under “More details”', async () => {
+    await show(MULTI_IN);
+    const [row] = rowsIn();
+    expect(row?.getAttribute('aria-label')).toBe('Estimate: You get 3 of collectible 7');
+    expect(row?.querySelector('.amt-main')?.textContent).toBe('+3 items');
+    expect(row?.querySelector('.preview-pointer')?.textContent).toBe(' Its address is under “More details”.');
+    expect(document.querySelector('.preview-fold .preview-more dl.preview-collection dd')?.textContent?.toLowerCase()).toBe(MULTI);
+  });
+
+  it('a buy: the coin leaving and the item arriving; nothing red (no more leaving than the exact card says)', async () => {
+    await show(BUY, { value: '0x2386f26fc10000' });
+    expect(rowsIn().map((r) => r.getAttribute('aria-label'))).toEqual(['Estimate: You send 0.01 ETH', 'Estimate: You get collectible 42']);
+    expect(document.querySelector('.preview-slot .jp-alert-danger')).toBeNull();
+  });
+
+  it('a single item allowed: “You allow” it (“1 item”), its collection, and who can take it', async () => {
+    await show(ITEM_ALLOW);
+    const [row] = rowsIn();
+    expect(row?.getAttribute('aria-label')).toBe('Estimate: You allow collectible 42');
+    expect(row?.querySelector('.name')?.textContent).toBe('Collectible');
+    expect(row?.querySelector('.move-sub')?.textContent).toBe('Item 42');
+    expect(row?.querySelector('.amt-main')?.textContent).toBe('1 item');
+    expect(row?.querySelector('.amt small')).toBeNull();
+    const labels = [...document.querySelectorAll('.preview-slot dl.preview-allow-id dt')].map((e) => e.textContent);
+    expect(labels).toEqual(['Collection', 'Who can take it']);
+    watch(document.querySelector('.request')!);
+  });
+
+  it('decision D5: 20 items arriving: one summary row (“20 items”, the count beside the title), every one in the folded details', async () => {
+    await show(ITEMS_IN);
+    const summary = document.querySelector('.preview-slot button.preview-summary.in');
+    expect(summary?.getAttribute('aria-label')).toBe('Estimate: You get 20 items; all listed under “More details”');
+    expect(document.querySelector('.preview-slot .group.in h4 .preview-count')?.textContent).toBe('20 items');
+    expect(summary?.querySelectorAll('.tok')[0]?.textContent).toBe('#');
+    expect(rowsIn('.preview-fold')).toHaveLength(20);
+    // The collection, whole once, in the fold (after its last item).
+    expect([...document.querySelectorAll('code.id-full')].filter((c) => (c.textContent ?? '').toLowerCase() === NFT)).toHaveLength(1);
+  });
+
+  it('W2 of D1076: with an item in view first, “15 more items”', () => {
+    expect(PREVIEW_TEXT.foldedArriving(15, true, true, false, true)).toBe('15 more items');
+    expect(PREVIEW_TEXT.foldedArriving(1, true, true, false, true)).toBe('1 more item');
+    expect(PREVIEW_TEXT.groupCount(15, 'items')).toBe('15 items');
+  });
+
+  it('20 items leaving: every one a row in view (what leaves is never folded)', async () => {
+    await show(ITEMS_OUT);
+    expect(rowsIn().filter((r) => r.classList.contains('out'))).toHaveLength(20);
+    expect(document.querySelector('.preview-slot button.preview-summary')).toBeNull();
+  });
+
+  it('decision D6: an item number over 12 digits is its first 6 and last 4 in view; whole once under “More details”, with a screen-reader pointer', async () => {
+    await show(ITEM_LONG);
+    const long = LONG_ID.toString();
+    const out = rowsIn().find((r) => r.classList.contains('out'));
+    expect(long).toHaveLength(78);
+    expect(out?.getAttribute('aria-label')).toBe('Estimate: You send collectible 115792…9935');
+    expect(out?.querySelector('.preview-item code')?.textContent).toBe('115792…9935');
+    expect(out?.querySelector('.preview-pointer')?.textContent).toBe(` ${PREVIEW_TEXT.itemIn}`);
+    const ids = document.querySelector('.preview-fold dl.preview-item-ids');
+    expect([...(ids?.querySelectorAll('dt') ?? [])].map((e) => e.textContent)).toEqual(['Item', 'Item']);
+    expect([...(ids?.querySelectorAll('code.id-full') ?? [])].map((e) => e.textContent)).toEqual([long, (LONG_ID - 1n).toString()]);
+    expect([...document.querySelectorAll('code.id-full')].filter((c) => c.textContent === long)).toHaveLength(1);
+    // 12 digits stay whole.
+    const twelve = previewView(summaryOf(decode()), decode(), withItems([nftOut(123_456_789_012n)]));
+    const d = dom(document);
+    const s = previewSlot(d, { appName: 'SwapDemo', nativeSymbol: 'ETH' });
+    s.show(twelve);
+    expect(s.el.querySelector('.preview-item code')?.textContent).toBe('123456789012');
+    expect(s.fold.querySelector('dl.preview-item-ids')).toBeNull();
+  });
+
+  it('W4 of D1076: too many: “more items than Journear can list”, no rows', async () => {
+    await show({ kind: 'too_many', baseBlock: 1n });
+    expect(document.querySelector('.preview-line.too-many')?.textContent).toBe('The test run involved more items than Journear can list. No estimate is shown.');
+    expect(rowsIn()).toEqual([]);
+  });
+
+  it('decision D1: a collection on Journear’s list (a test list) is named by the list; otherwise “Collectible” with “Not on Journear’s list”, whatever the collection calls itself', () => {
+    const list = { ...KNOWN_TOKENS, evm: { ...KNOWN_TOKENS.evm, 84532: { ...KNOWN_TOKENS.evm[84532], '0x6666666666666666666666666666666666666666': { symbol: 'TEST', name: 'Test Club', decimals: 0, kind: 'collectible', sources: ['test'], read: '2026-12-15' } } } } as unknown as KnownTokenList;
+    const d = dom(document);
+    const s = previewSlot(d, { appName: 'SwapDemo', nativeSymbol: 'ETH' });
+    s.show(previewView(summaryOf(decode()), decode(), ITEM_OUT, list));
+    expect([...s.el.querySelectorAll('.preview-row .move-sub')].map((e) => e.textContent)).toEqual(['Item 42', 'Real Test Club (on Journear’s list)']);
+    expect(s.el.querySelector('.preview-row .name')?.textContent).toBe('Collectible');
+  });
+
+  it('the guard restarts when item rows land; a partial run of items keeps the amber line', async () => {
+    const source = scripted(ITEM_OUT);
+    start(PREVIEW_ENV, source);
+    send(evmRequest());
+    arm();
+    expect(primary()?.disabled).toBe(false);
+    await flush();
+    expect(primary()?.disabled).toBe(true);
+    page.stop();
+    resetDom();
+    await show(RUNS.itemsPartial as PreviewRun);
+    expect(document.querySelector('.preview-line.not-measured, .preview-card .jp-alert-warning')).not.toBeNull();
+  });
+
+  it('re-check: a different item of the same collection, one fewer arriving, or an item allowed to someone else is worse; the same is the same', () => {
+    const v = (run: PreviewRun) => ({ run, view: previewView(summaryOf(decode()), decode(), run) });
+    expect(recheckVerdict(v(ITEM_OUT), v(ITEM_OUT))).toBe('same');
+    expect(recheckVerdict(v(ITEM_OUT), v(withItems([nftOut(43n)])))).toBe('worse');
+    expect(recheckVerdict(v(ITEM_OUT), v(withItems([nftOut(42n), nftOut(43n)])))).toBe('worse');
+    expect(recheckVerdict(v(ITEMS_IN), v(withItems(Array.from({ length: 19 }, (_, i) => nftIn(BigInt(i + 1))))))).toBe('worse');
+    expect(recheckVerdict(v(BUY), v(withItems([nftIn(43n)], [['native', -(10n ** 16n)]])))).toBe('worse');
+    expect(recheckVerdict(v(MULTI_IN), v(withItems([multi(7n, 0n, 2n)])))).toBe('worse');
+    expect(recheckVerdict(v(MULTI_IN), v(withItems([multi(7n, 0n, 4n)])))).toBe('same');
+    expect(recheckVerdict(v(ITEM_ALLOW), v(ok([], 'ok', [itemApproval(42n, OTHER)])))).toBe('worse');
+    expect(recheckVerdict(v(ITEM_ALLOW), v(ok([], 'ok', [itemApproval(43n)])))).toBe('worse');
+    expect(recheckVerdict(v(ITEM_ALLOW), v(ITEM_ALLOW))).toBe('same');
+    expect(recheckVerdict(v(ITEM_ALLOW), v(ok([], 'ok', [])))).toBe('same');
+  });
+});
+
 /** The summary the renderer reads (as renderApproval computes it). */
 const summaryOf = (decoded: DecodedApproval): ApprovalSummary => summarizeApproval(decoded, { address: ME });
 
@@ -1089,7 +1268,10 @@ describe('the safety rules over every fixture × every outcome', () => {
       // Contract rows in view: the unlisted outflows' only.
       const unlistedOut = view.rows.filter((m) => m.direction === 'out' && m.token.kind === 'unlisted').length;
       expect(s.querySelectorAll('dl.preview-token').length, `${name} × ${o}`).toBe(unlistedOut);
-      for (const r of s.querySelectorAll('.preview-row.in')) expect(r.querySelector('.preview-pointer') !== null, `${name} × ${o}`).toBe(r.getAttribute('aria-label')?.includes('unlisted') === true);
+      for (const r of s.querySelectorAll('.preview-row.in')) expect(r.querySelector('.preview-pointer') !== null, `${name} × ${o}`).toBe(/unlisted|collectible/u.test(r.getAttribute('aria-label') ?? ''));
+      // Phase 4: a collection leaving is named once after its rows, in view.
+      const collectionsOut = new Set(view.rows.filter((m) => m.direction === 'out' && m.token.kind === 'collectible').map((m) => (m.token as { id: string }).id.toLowerCase()));
+      expect(s.querySelectorAll('dl.preview-collection').length, `${name} × ${o}`).toBe(collectionsOut.size);
       // The folded details: every inflow, when any is left out of view or an unlisted one's contract is nowhere else.
       const fold = withPreview.querySelector('details .preview-fold')!;
       const foldIns = fold.querySelectorAll('.preview-row.in').length;
@@ -1097,10 +1279,18 @@ describe('the safety rules over every fixture × every outcome', () => {
       if (ins > 2) expect(foldIns).toBe(ins);
       expect(fold.querySelectorAll('.preview-row.out').length).toBe(0);
       // Each unlisted token's contract is written out whole on the window (D859): in view, in the fold or elsewhere.
-      for (const m of view.rows.filter((r) => r.token.kind === 'unlisted')) {
+      for (const m of view.rows.filter((r) => r.token.kind === 'unlisted' || r.token.kind === 'collectible')) {
         const id = (m.token as { id: string }).id;
         const wholes = [...withPreview.querySelectorAll('code.id-full')].filter((c) => (c.textContent ?? '').toLowerCase() === id);
         expect(wholes.length, `${name} × ${o}: ${id}`).toBe(1);
+      }
+      // Phase 4 (D6 of D1076): an item number longer than 12 digits is shortened in its rows and whole once, in the
+      // folded details.
+      for (const m of view.rows) {
+        if (m.token.kind !== 'collectible' || m.token.item.length <= 12) continue;
+        const item = m.token.item;
+        expect([...withPreview.querySelectorAll('code.id-full')].filter((c) => c.textContent === item), `${name} × ${o}: ${item}`).toHaveLength(1);
+        expect(fold.querySelector('dl.preview-item-ids')?.textContent, `${name} × ${o}`).toContain(item);
       }
       // Phase 3: every permission is a row in view, and each spender, unlisted token and collection it names is written
       // out whole once on the window.
@@ -1116,7 +1306,7 @@ describe('the safety rules over every fixture × every outcome', () => {
       const summaryIn = s.querySelector('button.preview-summary.in');
       if (ins > 2) {
         expect(summaryIn?.querySelector('.preview-see-all')?.textContent, `${name} × ${o}`).toBe(`See all ${ins} ›`);
-        expect(s.querySelector('.group.in h4 .preview-count')?.textContent).toMatch(new RegExp(`^${ins} (tokens|coins and tokens)$`, 'u'));
+        expect(s.querySelector('.group.in h4 .preview-count')?.textContent).toMatch(new RegExp(`^${ins} (tokens|coins and tokens|items)$`, 'u'));
       } else expect(summaryIn).toBeNull();
     }
   });
@@ -1196,6 +1386,36 @@ describe('the safety rules over every fixture × every outcome', () => {
     }
   });
 
+  it.each(FIXTURES)('D1 of D1076: nothing a collection says about itself reaches the window: no picture, link, frame or style in the slot or its fold, only Journear’s words, digits and addresses: %s', (name, make) => {
+    for (const [o, run] of OUTCOMES) {
+      const { withPreview } = both(make(), run);
+      for (const part of withPreview.querySelectorAll('.preview-slot, .preview-fold')) {
+        // Journear's own icons are inline shapes drawn from its own code (svg.ic of paths, no link, no text).
+        const icons = [...part.querySelectorAll('svg')];
+        for (const svg of icons) {
+          expect(svg.getAttribute('class'), `${name} × ${o}`).toBe('ic');
+          for (const el of svg.querySelectorAll('*')) expect(['path', 'circle', 'rect', 'line', 'polyline'], `${name} × ${o}`).toContain(el.tagName.toLowerCase());
+          for (const el of [svg, ...svg.querySelectorAll('*')]) for (const a of el.getAttributeNames()) expect(['class', 'viewBox', 'viewbox', 'aria-hidden', 'focusable', 'd', 'cx', 'cy', 'r', 'x', 'y', 'width', 'height', 'rx', 'points', 'x1', 'x2', 'y1', 'y2'], `${name} × ${o}: svg ${a}`).toContain(a);
+        }
+        expect([...part.querySelectorAll('img, picture, image, iframe, object, embed, video, audio, source, a, link, use, foreignObject, [src], [srcset], [href], [style], [background]')].map((e) => e.outerHTML.slice(0, 200)), `${name} × ${o}`).toEqual([]);
+        for (const el of part.querySelectorAll('*')) {
+          if (el.closest('svg')) continue;
+          for (const a of el.getAttributeNames()) expect(['class', 'role', 'aria-label', 'aria-hidden', 'aria-expanded', 'aria-controls', 'aria-live', 'tabindex', 'data-basis', 'data-complete', 'type', 'id', 'dir'], `${name} × ${o}: ${el.tagName} ${a}`).toContain(a);
+        }
+      }
+    }
+  });
+
+  it('D1 of D1076: `/approve`’s `img-src data:` is never fed collection data: the CSP is unchanged, and a run naming the largest ids draws text only', () => {
+    expect(authPageMetaCsp({ ...PREVIEW_ENV, devEnv: false }, 'approve')).toContain("img-src 'self' data:");
+    // The only image sources are the page's own files and `data:` (Journear's own icons); the preview adds connect-src only.
+    const img = (env: HanaEnv) => authPageMetaCsp(env, 'approve').split(';').map((d) => d.trim()).filter((d) => d.startsWith('img-src'));
+    expect(img({ ...PREVIEW_ENV, devEnv: false })).toEqual(img({ ...ENV, devEnv: false }));
+    const { withPreview } = both(decode(), ok([], 'ok', [itemApproval(LONG_ID, SPENDER_LC, NFT_B)], [nftOut(LONG_ID), nftIn(1n, NFT_B), multi(LONG_ID, 0n, LONG_ID)]));
+    const html = [...withPreview.querySelectorAll('.preview-slot, .preview-fold')].map((e) => e.outerHTML).join('');
+    expect(html).not.toMatch(/data:|url\(|https?:|ipfs:|ar:\/\//iu);
+  });
+
   it('D859: an arriving unlisted token that is also the program is written out whole once, in the program’s row; its row points there', () => {
     const { withPreview } = both(decode({ to: UNLISTED_TOKEN }), ok([[UNLISTED_TOKEN, 7n]]));
     const wholes = [...withPreview.querySelectorAll('code.id-full')].filter((c) => (c.textContent ?? '').toLowerCase() === UNLISTED_TOKEN);
@@ -1238,6 +1458,8 @@ describe('R12 bounded and private: the build’s providers only, over a recordin
       expect(c.init).toMatchObject({ method: 'POST', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', redirect: 'error' });
       const body = String(c.init.body);
       for (const secret of ['HANA-7Q2M-K9TX', '7Q2M', 'Secret App Name', PARTNER, 'partner.example']) expect(body).not.toContain(secret);
+      // D1 of D1076: never a read of what a collection says about itself (tokenURI, uri, name, symbol), as a reader word.
+      for (const sel of ['c87b56dd', '0e89341c', '06fdde03', '95d89b41']) expect(body).not.toContain(`${sel}${'0'.repeat(56)}`);
     }
     expect(slot()?.textContent).toBe(PREVIEW_TEXT.unavailable);
   });

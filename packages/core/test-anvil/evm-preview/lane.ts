@@ -51,7 +51,14 @@ export type Fixture =
   | 'OzV4Token'
   | 'HidingApprover'
   | 'MiniPermit2'
-  | 'PermitRouter';
+  | 'PermitRouter'
+  | 'Marketplace'
+  | 'LyingCollectible'
+  | 'HidingCollectible'
+  | 'TwoForOne'
+  | 'GasHeavyCollectible'
+  | 'ClaimsUsdcCollectible'
+  | 'IndexedToken';
 
 export const abi = (name: Fixture): Abi => (ARTIFACTS.contracts[name] as { abi: Abi }).abi;
 

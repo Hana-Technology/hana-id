@@ -2,6 +2,7 @@
 // the real transaction then does; dishonest ones (fee on transfer, rebasing, lying logs, a "red pill", unreadable
 // balances) can't make the rows say less than the balances; failures are failures. The fixtures are
 // fixtures/src/Fixtures.sol. Nothing here talks to a public network.
+import { keccak256, toHex } from 'viem';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { summarizeApproval } from '../../src/decode/summary.ts';
 import type { DecodedEvmTx } from '../../src/decode/evm.ts';
@@ -33,6 +34,13 @@ const OZ4 = at('oz-v4-token');
 const HIDING = at('hiding-approver');
 const PERMIT_ROUTER = at('permit-router');
 const PERMIT2 = PERMIT2_ADDRESS;
+const MARKET = at('marketplace');
+const LYING_C = at('lying-collectible');
+const HIDING_C = at('hiding-collectible');
+const TWO_FOR_ONE = at('two-for-one');
+const GAS_HEAVY = at('gas-heavy-collectible');
+const CLAIMS_USDC_C = at('claims-usdc-collectible');
+const INDEXED = at('indexed-token');
 const MAX = (1n << 256n) - 1n;
 const ETH = 10n ** 18n;
 
@@ -334,14 +342,16 @@ describe.skipIf(SKIP !== null)('EVM preview engine on anvil', () => {
       expect(v.view.permissions.map((p) => [p.via, p.token.kind, lc(p.spender), p.units])).toEqual([['token', 'unlisted', lc(OTHER), null]]);
     });
 
-    it('a collectible leaving with transferFrom: the preview runs, partial, never "nothing found"', async () => {
+    it('a collectible leaving with transferFrom: the preview runs, partial by its selector (D4 of D1076), never "nothing found"; since phase 4 the item is a row', async () => {
       const tx = await chain.tx(COLLECTIBLE, data('Collectible', 'transferFrom', [USER, OTHER, 1n]));
       const run = await preview(tx);
-      expect(run.kind).toBe('partial');
+      // Phase 4: the item was read (ownerOf before and after), its collection's count accounted for: the run is complete.
+      expect(run.kind).toBe('ok');
       const v = view(tx, run);
       expect(v.wanted).toBe(true);
       expect(v.view.lines).toEqual([{ level: 'warning', code: 'not_measured' }]);
       expect(v.view.complete).toBe(false);
+      expect(v.view.rows.map((r) => [r.direction, r.token.kind, r.units])).toEqual([['out', 'collectible', 1n]]);
     });
 
     it('a listed token\'s own approve: the decoder\'s exact card, so still no preview beside it', async () => {
@@ -359,11 +369,13 @@ describe.skipIf(SKIP !== null)('EVM preview engine on anvil', () => {
       expect(v.view.permissions.map((p) => [p.via, lc(p.token.id), lc(p.spender), p.units])).toEqual([['collection', lc(COLLECTIBLE), lc(OTHER), null]]);
     });
 
-    it('a multi-token moving under an unknown name: partial', async () => {
+    it('a multi-token moving under an unknown name: since phase 4 its count is read (balanceOf(user, id)): complete, a "You send" row', async () => {
       const tx = await chain.tx(MULTI, data('MultiToken', 'give', [OTHER, 7n, 1n]));
       const run = await preview(tx);
-      expect(run.kind).toBe('partial');
-      expect(view(tx, run).view.lines.map((l) => l.code)).toEqual(['not_measured']);
+      expect(run.kind).toBe('ok');
+      const v = view(tx, run).view;
+      expect(v.lines).toEqual([]);
+      expect(v.rows.map((r) => [r.direction, r.token.kind, r.token.kind === 'collectible' && r.token.item, r.units])).toEqual([['out', 'collectible', '7', 1n]]);
     });
 
     it('a listed token that reads its reader\'s origin coin shows no row on a plain coin send (the two reads have two senders)', async () => {
@@ -506,6 +518,164 @@ describe.skipIf(SKIP !== null)('EVM preview engine on anvil', () => {
       expect(v.permissions).toEqual([]);
       expect(v.lines).toEqual([{ level: 'warning', code: 'not_measured' }]);
       expect(summarizeApproval(decodedByTheDecoder(tx), { address: USER }).warnings.some((w) => w.level === 'danger')).toBe(true);
+    });
+  });
+  describe('D976 phase 4: collectibles (D1076)', () => {
+    const view = (tx: Awaited<ReturnType<Chain['tx']>>, run: PreviewRun) => {
+      const d = decodedByTheDecoder(tx);
+      return previewView(summarizeApproval(d, { address: USER }), d, run);
+    };
+    const items = (v: ReturnType<typeof view>) => v.rows.map((r) => [r.direction, r.token.kind, r.token.kind === 'collectible' ? `${lc(r.token.id)}#${r.token.item}` : r.token.kind === 'native' ? 'native' : lc(r.token.id), r.units]);
+    const ownerOf = async (collection: string, id: bigint) => lc(`0x${(await chain.anvil.rpc<string>('eth_call', [{ to: collection, data: data('Collectible', 'ownerOf', [id]) }, 'latest'])).slice(26)}`);
+
+    beforeAll(async () => {
+      for (const [name, address] of [['Marketplace', MARKET], ['LyingCollectible', LYING_C], ['HidingCollectible', HIDING_C], ['TwoForOne', TWO_FOR_ONE], ['GasHeavyCollectible', GAS_HEAVY], ['ClaimsUsdcCollectible', CLAIMS_USDC_C], ['IndexedToken', INDEXED]] as const) await chain.place(name, address);
+      for (const id of [2n, 3n, 4n]) await chain.call('Collectible', COLLECTIBLE, 'mint', [USER, id]);
+      await chain.call('Collectible', COLLECTIBLE, 'mint', [MARKET, 10n]);
+      await chain.call('LyingCollectible', LYING_C, 'mint', [OTHER, 5n]);
+      await chain.call('HidingCollectible', HIDING_C, 'mint', [USER, 1n]);
+      for (const id of [1n, 2n]) await chain.call('TwoForOne', TWO_FOR_ONE, 'mint', [USER, id]);
+      await chain.call('GasHeavyCollectible', GAS_HEAVY, 'mint', [USER, 1n]);
+      await chain.call('IndexedToken', INDEXED, 'mint', [USER, 1_000n]);
+      await chain.call('MultiToken', MULTI, 'mint', [USER, 8n, 5n]);
+      await chain.call('MultiToken', MULTI, 'mint', [USER, 9n, 2n]);
+    });
+
+    it('a transfer out: "You send" 1 item, the run complete, no "Unlisted token" row (its count accounted for); the real transaction then moves exactly it', async () => {
+      const tx = await chain.tx(COLLECTIBLE, data('Collectible', 'transferFrom', [USER, OTHER, 2n]));
+      const run = await preview(tx);
+      expect(run.kind).toBe('ok');
+      if (run.kind !== 'ok') return;
+      expect(run.items).toEqual([{ kind: 'erc721', collection: COLLECTIBLE, id: 2n, before: USER, after: OTHER, mineBefore: true, mineAfter: false }]);
+      expect(run.counts.map((c) => [lc(c.collection), c.after - c.before])).toEqual([[lc(COLLECTIBLE), -1n]]);
+      expect(run.deltas.some((d) => d.asset.kind === 'erc20' && lc(d.asset.token) === lc(COLLECTIBLE))).toBe(false);
+      expect(items(view(tx, run))).toEqual([['out', 'collectible', `${lc(COLLECTIBLE)}#2`, 1n]]);
+      await chain.send(USER, COLLECTIBLE, tx.data);
+      expect(await ownerOf(COLLECTIBLE, 2n)).toBe(lc(OTHER));
+    });
+
+    it('a marketplace buy (coin out, item in, a call no decoder knows): the coin leaving and "You get" 1 item, complete; no red line (no more coin than the card says); the real buy then gives it', async () => {
+      const tx = await chain.tx(MARKET, data('Marketplace', 'buy', [COLLECTIBLE, 10n]), ETH / 100n);
+      const run = await preview(tx);
+      expect(run.kind).toBe('ok');
+      const v = view(tx, run);
+      expect(items(v)).toEqual([['out', 'native', 'native', ETH / 100n], ['in', 'collectible', `${lc(COLLECTIBLE)}#10`, 1n]]);
+      expect(v.complete).toBe(true);
+      expect(v.lines).toEqual([]);
+      await chain.send(USER, MARKET, tx.data, ETH / 100n);
+      expect(await ownerOf(COLLECTIBLE, 10n)).toBe(lc(USER));
+    });
+
+    it('a mint to the user ("You get") and a burn by the user ("You send"): the failed read on the side the zero address explains is "no owner"; both complete', async () => {
+      const mint = await chain.tx(COLLECTIBLE, data('Collectible', 'mint', [USER, 50n]));
+      const minted = await preview(mint);
+      expect(minted.kind).toBe('ok');
+      expect(items(view(mint, minted))).toEqual([['in', 'collectible', `${lc(COLLECTIBLE)}#50`, 1n]]);
+      const burn = await chain.tx(COLLECTIBLE, data('Collectible', 'burn', [3n]));
+      const burnt = await preview(burn);
+      expect(burnt.kind).toBe('ok');
+      expect(items(view(burn, burnt))).toEqual([['out', 'collectible', `${lc(COLLECTIBLE)}#3`, 1n]]);
+      expect(view(burn, burnt).complete).toBe(true);
+    });
+
+    it('a single-item approve: "You allow" that item, who can take it (partial by its selector, D4); the real approve then sets exactly it', async () => {
+      const tx = await chain.tx(COLLECTIBLE, data('Collectible', 'approve', [OTHER, 4n]));
+      const run = await preview(tx);
+      expect(run.kind).toBe('ok');
+      const v = view(tx, run);
+      expect(v.permissions.map((p) => [p.via, p.token.kind === 'collectible' && `${lc(p.token.id)}#${p.token.item}`, lc(p.spender), p.units])).toEqual([['item', `${lc(COLLECTIBLE)}#4`, lc(OTHER), 1n]]);
+      expect(v.lines).toEqual([{ level: 'warning', code: 'not_measured' }]);
+      await chain.send(USER, COLLECTIBLE, tx.data);
+      const got = await chain.anvil.rpc<string>('eth_call', [{ to: COLLECTIBLE, data: data('Collectible', 'getApproved', [4n]) }, 'latest']);
+      expect(lc(`0x${got.slice(26)}`)).toBe(lc(OTHER));
+    });
+
+    it('ERC-1155: counts read (balanceOf(user, id)), a batch out and a batch in', async () => {
+      const out = await chain.tx(MULTI, data('MultiToken', 'safeBatchTransferFrom', [USER, OTHER, [8n, 9n], [1n, 2n], '0x']));
+      const sent = await preview(out);
+      expect(sent.kind).toBe('ok');
+      expect(items(view(out, sent))).toEqual([['out', 'collectible', `${lc(MULTI)}#8`, 1n], ['out', 'collectible', `${lc(MULTI)}#9`, 2n]]);
+      const mint = await chain.tx(MULTI, data('MultiToken', 'mintBatch', [USER, [11n, 12n], [4n, 1n]]));
+      const got = await preview(mint);
+      expect(got.kind).toBe('ok');
+      const v = view(mint, got);
+      expect(items(v)).toEqual([['in', 'collectible', `${lc(MULTI)}#11`, 4n], ['in', 'collectible', `${lc(MULTI)}#12`, 1n]]);
+      expect(v.complete).toBe(true);
+    });
+
+    it('LyingCollectible (logs a transfer to the user that never happens): no row, partial', async () => {
+      const tx = await chain.tx(LYING_C, data('LyingCollectible', 'fakeTransfer', [OTHER, USER, 5n]));
+      const run = await preview(tx);
+      expect(run.kind).toBe('partial');
+      const v = view(tx, run);
+      expect(v.rows).toEqual([]);
+      expect(v.lines.map((l) => l.code)).toEqual(['not_measured']);
+    });
+
+    it('HidingCollectible (ownerOf still names the user after the item left): no item row, partial; its own count, which fell, stays a row', async () => {
+      const tx = await chain.tx(HIDING_C, data('HidingCollectible', 'transferFrom', [USER, OTHER, 1n]));
+      const run = await preview(tx);
+      expect(run.kind).toBe('partial');
+      expect(items(view(tx, run))).toEqual([['out', 'unlisted', lc(HIDING_C), 1n]]);
+    });
+
+    it('TwoForOne (moves two items, logs one): the one item row, the count row stays (-2 units), partial', async () => {
+      const tx = await chain.tx(TWO_FOR_ONE, data('TwoForOne', 'giveTwo', [OTHER, 1n, 2n]));
+      const run = await preview(tx);
+      expect(run.kind).toBe('partial');
+      expect(items(view(tx, run))).toEqual([['out', 'unlisted', lc(TWO_FOR_ONE), 2n], ['out', 'collectible', `${lc(TWO_FOR_ONE)}#1`, 1n]]);
+    });
+
+    it('the documented gaps (D1076, security.md): an ERC-1155 that moves an item and logs another id shows nothing for the real item (its log disagrees: partial); one that logs nothing is not seen at all', async () => {
+      const logged = await chain.tx(MULTI, data('MultiToken', 'giveLogged', [OTHER, 7n, 70n, 1n]));
+      const r1 = await preview(logged);
+      expect(r1.kind).toBe('partial');
+      expect(view(logged, r1).rows).toEqual([]);
+      const quiet = await chain.tx(MULTI, data('MultiToken', 'giveQuietly', [OTHER, 7n, 1n]));
+      const r2 = await preview(quiet);
+      expect(r2.kind).toBe('ok');
+      expect(view(quiet, r2).lines.map((l) => l.code)).toEqual(['nothing_found']);
+    });
+
+    it('GasHeavyCollectible (ownerOf over 100,000 gas): the item left out, partial; its count, not accounted for, stays a row', async () => {
+      const tx = await chain.tx(GAS_HEAVY, data('GasHeavyCollectible', 'transferFrom', [USER, OTHER, 1n]));
+      const run = await preview(tx);
+      expect(run.kind).toBe('partial');
+      if (run.kind === 'partial') expect(run.items).toEqual([]);
+      expect(items(view(tx, run))).toEqual([['out', 'unlisted', lc(GAS_HEAVY), 1n]]);
+      // A real eth_call with ordinary gas answers it: the read is only too heavy for the reader's cap.
+      expect(await ownerOf(GAS_HEAVY, 1n)).toBe(lc(USER));
+    });
+
+    it('an ERC-20 with an indexed amount (a 4-topic Transfer): its balance row, partial, no item row', async () => {
+      const tx = await chain.tx(INDEXED, data('IndexedToken', 'transfer', [OTHER, 500n]));
+      const run = await preview(tx);
+      expect(run.kind).toBe('partial');
+      expect(items(view(tx, run))).toEqual([['out', 'unlisted', lc(INDEXED), 500n]]);
+    });
+
+    it('21 items in one call: too many, no rows; 20: every one a row', async () => {
+      const many = await chain.tx(COLLECTIBLE, data('Collectible', 'mintMany', [USER, 100n, 21n]), 0n, { gas: 3_000_000n });
+      expect(await preview(many)).toEqual({ kind: 'too_many', baseBlock: expect.any(BigInt) });
+      const twenty = await chain.tx(COLLECTIBLE, data('Collectible', 'mintMany', [USER, 200n, 20n]), 0n, { gas: 3_000_000n });
+      const run = await preview(twenty);
+      expect(run.kind).toBe('ok');
+      expect(view(twenty, run).rows).toHaveLength(20);
+    });
+
+    it('decision D1: a collection that names itself "USDC" and has a tokenURI is "Collectible" with no name, and nothing it says about itself is ever asked for', async () => {
+      const bodies: string[] = [];
+      const ts = chain.transports().map((t) => ({ name: t.name, send: (b: string, s: AbortSignal) => (bodies.push(b), t.send(b, s)) })) as [PreviewTransport, PreviewTransport];
+      const tx = await chain.tx(CLAIMS_USDC_C, data('ClaimsUsdcCollectible', 'mint', [USER, 9n]));
+      const run = await preview(tx, USER, ts);
+      expect(run.kind).toBe('ok');
+      const v = view(tx, run);
+      expect(v.rows.map((r) => r.token)).toEqual([{ kind: 'collectible', id: CLAIMS_USDC_C, item: '9', standard: 'erc721', name: null }]);
+      expect(bodies.length).toBeGreaterThan(0);
+      for (const s of ['name()', 'symbol()', 'tokenURI(uint256)', 'uri(uint256)']) {
+        const sel = keccak256(toHex(s)).slice(2, 10);
+        for (const b of bodies) expect(b, s).not.toContain(`${sel}${'0'.repeat(56)}`);
+      }
     });
   });
 });

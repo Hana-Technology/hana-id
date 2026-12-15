@@ -205,7 +205,7 @@ describe('switch on: nothing hidden (the request’s view, its red mark and the 
 describe('switch on: nothing moves once the window is drawn', () => {
   const ME = '0x2c7536E3605D9C16a7a3D7b1898e529396a65c23';
   const FEE = 42_000_000_000_000n;
-  const run: PreviewRun = { kind: 'ok', permissions: [], baseBlock: 1000n, gasUsed: 42_000n, feePaidWei: FEE, deltas: [{ asset: { kind: 'native' }, before: 10n ** 18n, after: 10n ** 18n - FEE - 10n ** 17n }] };
+  const run: PreviewRun = { kind: 'ok', permissions: [], items: [], counts: [], baseBlock: 1000n, gasUsed: 42_000n, feePaidWei: FEE, deltas: [{ asset: { kind: 'native' }, before: 10n ** 18n, after: 10n ** 18n - FEE - 10n ** 17n }] };
   const source: PreviewSource = { name: 'scripted', run: () => Promise.resolve(run) };
   const PREVIEW_ON: HanaEnv = Object.freeze({ ...ON, rejectMainOnRed: true as const, evmPreview: Object.freeze({ '84532': Object.freeze({ rpc: 'https://preview-a.example', rpcFallback: 'https://preview-b.example.net' }) }) });
 

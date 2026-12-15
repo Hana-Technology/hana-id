@@ -50,7 +50,7 @@ function decodedOf(data: string, value = 0n, to = UNLISTED): DecodedApproval {
 }
 const enc = (signature: string, args: readonly unknown[]): string => encodeFunctionData({ abi: [parseAbiItem(`function ${signature}`)], args } as unknown as Parameters<typeof encodeFunctionData>[0]);
 const summaryOf = (d: DecodedApproval): ApprovalSummary => summarizeApproval(d, { address: USER });
-const NOTHING: PreviewRun = { kind: 'ok', permissions: [], baseBlock: 1n, gasUsed: 30_000n, feePaidWei: 30_000n, deltas: [{ asset: { kind: 'native' }, before: 10n ** 18n, after: 10n ** 18n - 30_000n }] };
+const NOTHING: PreviewRun = { kind: 'ok', permissions: [], items: [], counts: [], baseBlock: 1n, gasUsed: 30_000n, feePaidWei: 30_000n, deltas: [{ asset: { kind: 'native' }, before: 10n ** 18n, after: 10n ** 18n - 30_000n }] };
 
 describe('finding 1a, as amended by the re-review: calls whose effect isn\'t only a balance get the preview, always partial', () => {
   const zeroWords = (n: number) => '00'.repeat(32 * n);

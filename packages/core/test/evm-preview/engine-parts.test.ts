@@ -67,7 +67,16 @@ describe('the reader', () => {
     const { keccak256, toHex } = await import('viem');
     const { READ_SELECTORS } = await import('../../src/evm-preview/reader.ts');
     const sig = (s: string) => keccak256(toHex(s)).slice(0, 10);
-    expect(READ_SELECTORS).toEqual({ balance: sig('balanceOf(address)'), allowance: sig('allowance(address,address)'), operator: sig('isApprovedForAll(address,address)'), permit2: sig('allowance(address,address,address)') });
+    expect(READ_SELECTORS).toEqual({
+      balance: sig('balanceOf(address)'),
+      allowance: sig('allowance(address,address)'),
+      operator: sig('isApprovedForAll(address,address)'),
+      permit2: sig('allowance(address,address,address)'),
+      // D976 phase 4.
+      owner: sig('ownerOf(uint256)'),
+      held: sig('balanceOf(address,uint256)'),
+      item_approval: sig('getApproved(uint256)'),
+    });
   });
 });
 
@@ -194,6 +203,7 @@ describe('one provider\'s round', () => {
       nominated: [],
       emitters: [],
       named: [],
+      namedItems: [],
       logsOther: false,
       unmeasured: false,
       deltas: [
@@ -201,6 +211,8 @@ describe('one provider\'s round', () => {
         { asset: { kind: 'erc20', token: USDC_CHECKSUMMED }, before: 7n, after: 2n },
       ],
       permissions: [],
+      items: [],
+      counts: [],
     });
   });
 

@@ -2,11 +2,26 @@
 // checked twice: in the block the provider returns, and from inside the EVM by the reader (before and after the
 // user's call). A provider that didn't apply an override, simulated another chain or another base block is refused.
 import { checksumAddress, parseHex0x } from '../decode/hex.ts';
-import { type PermissionAfter, type PermissionQuery, nominateEmitters, nominatePermissions, nominateTokens, permissionKey, revertReason, unmeasuredChange } from './discover.ts';
+import {
+  type ItemAfter,
+  type ItemQuery,
+  type PermissionAfter,
+  type PermissionQuery,
+  erc721Collections,
+  itemHistory,
+  itemKey,
+  nominateEmitters,
+  nominateItems,
+  nominatePermissions,
+  nominateTokens,
+  permissionKey,
+  revertReason,
+  unmeasuredChange,
+} from './discover.ts';
 import { Malformed, type RpcError, type SimBlock } from './parse.ts';
 import { type ReadQuery, type Reading, parseReading } from './reader.ts';
 import { effectiveGasPrice, type RoundPlan, simulatedBlock } from './request.ts';
-import type { AssetDelta, PermissionChange, Permit2Allowance, PreviewFailWhy, PreviewUnavailableWhy } from './types.ts';
+import type { AssetDelta, CountChange, ItemChange, PermissionChange, Permit2Allowance, PreviewFailWhy, PreviewUnavailableWhy } from './types.ts';
 
 /** One provider's reading of one round. */
 export type RoundOutcome =
@@ -23,6 +38,8 @@ export type RoundOutcome =
       readonly emitters: readonly string[];
       /** The permissions the user's call's logs name (discover.ts `nominatePermissions`; phase 3): read in round 2. */
       readonly named: readonly PermissionQuery[];
+      /** The collectible items the user's call's logs move from or to the user (discover.ts `nominateItems`; phase 4): read in round 2. */
+      readonly namedItems: readonly ItemQuery[];
       /**
        * Whether any log names the user other than an ERC-20 Transfer (or can't be attributed), whatever was read: the
        * same call on the same state must give the same in both rounds.
@@ -37,6 +54,10 @@ export type RoundOutcome =
       readonly deltas: readonly AssetDelta[];
       /** Each permission asked that could be read before and after, in the order asked. */
       readonly permissions: readonly PermissionChange[];
+      /** Each item asked that could be read before and after (or whose failed read its logs explain), in the order asked. */
+      readonly items: readonly ItemChange[];
+      /** The ERC-721 collections' counts the items account for exactly (taken out of `deltas`; never shown). */
+      readonly counts: readonly CountChange[];
     }
   | { readonly kind: 'failed'; readonly why: PreviewFailWhy; readonly reason?: string }
   /**
@@ -68,36 +89,68 @@ function checkReading(r: Reading, plan: RoundPlan): 'chain' | null {
 const UINT160 = 1n << 160n;
 const UINT48 = 1n << 48n;
 
-/** A permission's value from a read's answer words, or null when it isn't one (a bool that isn't 0 or 1, a value too wide). */
-function permissionValue(q: PermissionQuery, words: readonly bigint[] | null): bigint | boolean | Permit2Allowance | null {
+/** An address word's address (lowercase), null for the zero address, undefined when the word isn't an address. */
+function addressWord(w: bigint): string | null | undefined {
+  if (w >= UINT160) return undefined;
+  return w === 0n ? null : `0x${w.toString(16).padStart(40, '0')}`;
+}
+
+/**
+ * A permission's value from a read's answer words, or null when it isn't one (a bool that isn't 0 or 1, a value too
+ * wide, an approved "address" that isn't a clean address word).
+ */
+function permissionValue(q: PermissionQuery, words: readonly bigint[] | null): PermissionAfter | null {
   if (words === null) return null;
   const [a = 0n, b = 0n, c = 0n] = words;
   if (q.kind === 'allowance') return a;
   if (q.kind === 'operator') return a === 0n ? false : a === 1n ? true : null;
+  if (q.kind === 'item_approval') {
+    const who = addressWord(a);
+    return who === undefined ? null : { approved: who };
+  }
   // Permit2's (uint160 amount, uint48 expiration, uint48 nonce): the nonce is checked for shape and not kept.
   return a < UINT160 && b < UINT48 && c < UINT48 ? { amount: a, expiration: b } : null;
 }
 
 const checksum = (a: string): string => checksumAddress(parseHex0x(a, 20));
+const checksumOrNull = (a: string | null): string | null => (a === null ? null : checksum(a));
 
 /** The permission as the run reports it, from its two readings. */
-function permissionChange(q: PermissionQuery, before: bigint | boolean | Permit2Allowance, after: bigint | boolean | Permit2Allowance): PermissionChange {
+function permissionChange(q: PermissionQuery, before: PermissionAfter, after: PermissionAfter): PermissionChange {
   if (q.kind === 'allowance') return { kind: 'erc20_allowance', token: checksum(q.token), spender: checksum(q.spender), before: before as bigint, after: after as bigint };
   if (q.kind === 'operator') return { kind: 'operator', collection: checksum(q.collection), operator: checksum(q.operator), before: before as boolean, after: after as boolean };
+  if (q.kind === 'item_approval') {
+    const who = (v: PermissionAfter) => checksumOrNull((v as { approved: string | null }).approved);
+    return { kind: 'item_approval', collection: checksum(q.collection), id: q.id, before: who(before), after: who(after) };
+  }
   return { kind: 'permit2_allowance', token: checksum(q.token), spender: checksum(q.spender), before: before as Permit2Allowance, after: after as Permit2Allowance };
 }
 
-/** The reader's queries for a round: each token's balance, then each permission. */
-export const roundQueries = (tokens: readonly string[], permissions: readonly PermissionQuery[] = []): ReadQuery[] => [...tokens.map((token): ReadQuery => ({ kind: 'balance', token })), ...permissions];
+/** The reader's queries for a round: each token's balance, then each permission, then each item (phase 4). */
+export const roundQueries = (tokens: readonly string[], permissions: readonly PermissionQuery[] = [], items: readonly ItemQuery[] = []): ReadQuery[] => [
+  ...tokens.map((token): ReadQuery => ({ kind: 'balance', token })),
+  ...permissions,
+  ...items,
+];
 
 /**
- * Checks a provider's simulated block for a round that read `tokens` and `permissions` and reads it. Throws Malformed
- * when the answer breaks a rule. `soft`: tokens only an emitter's log nominated (not listed, no Transfer log): one whose
- * balance can't be read is left out (it may not be a token at all) instead of making the run unavailable. A permission
- * that can't be read, before or after, is left out the same way: the log that named it then still makes the run
- * partial.
+ * Checks a provider's simulated block for a round that read `tokens`, `permissions` and `items` and reads it. Throws
+ * Malformed when the answer breaks a rule. `soft`: tokens only an emitter's log nominated (not listed, no Transfer log):
+ * one whose balance can't be read is left out (it may not be a token at all) instead of making the run unavailable. A
+ * permission or an item that can't be read, before or after, is left out the same way: the log that named it then still
+ * makes the run partial. Phase 4: an ERC-721 item's (or its approval's) failed read counts as "no owner" ("nobody")
+ * only where the item's own logs explain it: before, when its first `Transfer` is a mint; after, when its last is a
+ * burn. And an ERC-721 collection's own count (a soft emitter's balance) that the items read account for exactly is
+ * moved from `deltas` to `counts`; one they don't stays in `deltas` (shown) and makes the run partial.
  */
-export function readRound(sim: SimBlock, plan: RoundPlan, tokens: readonly string[], soft: ReadonlySet<string> = new Set(), permissions: readonly PermissionQuery[] = []): RoundOutcome {
+export function readRound(
+  sim: SimBlock,
+  plan: RoundPlan,
+  tokens: readonly string[],
+  soft: ReadonlySet<string> = new Set(),
+  permissions: readonly PermissionQuery[] = [],
+  items: readonly ItemQuery[] = [],
+): RoundOutcome {
   const b = simulatedBlock(plan);
   if (sim.number !== b.number || sim.timestamp !== b.timestamp || sim.gasLimit !== b.gasLimit || sim.baseFee !== b.baseFee || sim.miner !== b.feeRecipient) {
     malformed('simulated block');
@@ -106,7 +159,7 @@ export function readRound(sim: SimBlock, plan: RoundPlan, tokens: readonly strin
   if (!first || !user || !last) return malformed('calls');
   // The reads can't fail, log or be refused: they are ours.
   if (!first.ok || !last.ok || first.logs.length > 0 || last.logs.length > 0) malformed('reader call');
-  const queries = roundQueries(tokens, permissions);
+  const queries = roundQueries(tokens, permissions, items);
   const before = parseReading(first.returnData, queries);
   const after = parseReading(last.returnData, queries);
   if (!before || !after) return malformed('reader output');
@@ -123,20 +176,66 @@ export function readRound(sim: SimBlock, plan: RoundPlan, tokens: readonly strin
   const balance = (r: Reading, i: number) => r.answers[i]?.[0] ?? null;
   const unread = (i: number) => balance(before, i) === null || balance(after, i) === null;
   if (tokens.some((t, i) => unread(i) && !soft.has(t))) return { kind: 'unavailable', why: 'unsupported' };
-  const deltas: AssetDelta[] = [{ asset: { kind: 'native' }, before: before.native, after: after.native }];
-  tokens.forEach((t, i) => {
-    if (unread(i)) return;
-    deltas.push({ asset: { kind: 'erc20', token: checksum(t) }, before: balance(before, i) as bigint, after: balance(after, i) as bigint });
-  });
+  // Each ERC-721 item's first and last Transfer: a failed read is "no owner" only on the side they explain.
+  const history = itemHistory(user.logs);
+  const historyOf = (collection: string, id: bigint) => history.get(itemKey({ kind: 'owner', collection, id }));
   const changes: PermissionChange[] = [];
   const read = new Map<string, PermissionAfter>();
   permissions.forEach((q, j) => {
     const i = tokens.length + j;
-    const was = permissionValue(q, before.answers[i] ?? null);
-    const now = permissionValue(q, after.answers[i] ?? null);
+    let was = permissionValue(q, before.answers[i] ?? null);
+    let now = permissionValue(q, after.answers[i] ?? null);
+    if (q.kind === 'item_approval') {
+      const h = historyOf(q.collection, q.id);
+      if (was === null && h?.mint === true) was = { approved: null };
+      if (now === null && h?.burn === true) now = { approved: null };
+    }
     if (was === null || now === null) return;
     read.set(permissionKey(q), now);
     changes.push(permissionChange(q, was, now));
+  });
+  const itemChanges: ItemChange[] = [];
+  const itemRead = new Map<string, ItemAfter>();
+  items.forEach((q, j) => {
+    const i = tokens.length + permissions.length + j;
+    const a = before.answers[i]?.[0];
+    const z = after.answers[i]?.[0];
+    if (q.kind === 'held') {
+      if (a === undefined || z === undefined) return;
+      itemRead.set(itemKey(q), { kind: 'held', change: z - a });
+      itemChanges.push({ kind: 'erc1155', collection: checksum(q.collection), id: q.id, before: a, after: z });
+      return;
+    }
+    const h = historyOf(q.collection, q.id);
+    // undefined: failed (or not an address); null: no owner.
+    let was = a === undefined ? undefined : addressWord(a);
+    let now = z === undefined ? undefined : addressWord(z);
+    if (was === undefined && h?.mint === true) was = null;
+    if (now === undefined && h?.burn === true) now = null;
+    if (was === undefined || now === undefined) return;
+    itemRead.set(itemKey(q), { kind: 'owner', owner: now });
+    itemChanges.push({ kind: 'erc721', collection: checksum(q.collection), id: q.id, before: checksumOrNull(was), after: checksumOrNull(now), mineBefore: was === plan.user, mineAfter: now === plan.user });
+  });
+  // The coin and each token read; an ERC-721 collection's own count (an emitter's balance, never a Transfer-nominated
+  // or listed token's) that its items account for exactly is a count, not a row (the design's 1.5).
+  const own721 = new Set(erc721Collections(user.logs, plan.user));
+  const transferred = new Set(nominateTokens(user.logs, plan.user));
+  const deltas: AssetDelta[] = [{ asset: { kind: 'native' }, before: before.native, after: after.native }];
+  const counts: CountChange[] = [];
+  let countUnaccounted = false;
+  tokens.forEach((t, i) => {
+    if (unread(i)) return;
+    const was = balance(before, i) as bigint;
+    const now = balance(after, i) as bigint;
+    if (soft.has(t) && own721.has(t) && !transferred.has(t)) {
+      const net = itemChanges.reduce((n, c) => (c.kind === 'erc721' && c.collection.toLowerCase() === t ? n + (c.mineAfter ? 1n : 0n) - (c.mineBefore ? 1n : 0n) : n), 0n);
+      if (now - was === net) {
+        counts.push({ collection: checksum(t), before: was, after: now });
+        return;
+      }
+      countUnaccounted = true;
+    }
+    deltas.push({ asset: { kind: 'erc20', token: checksum(t) }, before: was, after: now });
   });
   return {
     kind: 'ok',
@@ -145,10 +244,13 @@ export function readRound(sim: SimBlock, plan: RoundPlan, tokens: readonly strin
     nominated: nominateTokens(user.logs, plan.user),
     emitters: nominateEmitters(user.logs, plan.user),
     named: nominatePermissions(user.logs, plan.user),
+    namedItems: nominateItems(user.logs, plan.user),
     logsOther: unmeasuredChange(user.logs, plan.user),
-    unmeasured: unmeasuredChange(user.logs, plan.user, read, b.timestamp),
+    unmeasured: countUnaccounted || unmeasuredChange(user.logs, plan.user, read, b.timestamp, itemRead),
     deltas,
     permissions: changes,
+    items: itemChanges,
+    counts,
   };
 }
 

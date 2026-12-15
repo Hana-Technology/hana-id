@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { toHomeLogin } from '../src/home/login.ts';
 import { toLogin } from '../src/login.ts';
-import { LONG_MAX_SESSION_MS, LONG_SESSION_EXPIRY_ERROR, MAX_SESSION_MS, SESSION_EDGE_MARGIN_MS, SESSION_EXPIRY_ERROR, SESSION_TOO_LONG_ERROR, longSessionsOn, maxSessionMs, sessionExpiryError, sessionTooLong, toCreateSession } from '../src/validate.ts';
+import { LONG_MAX_SESSION_MS, LONG_SESSION_EXPIRY_ERROR, type LongSessionsVars, MAX_SESSION_MS, SESSION_EDGE_MARGIN_MS, SESSION_EXPIRY_ERROR, SESSION_TOO_LONG_ERROR, longSessionsOn, maxSessionMs, sessionExpiryError, sessionTooLong, toCreateSession } from '../src/validate.ts';
 import { SHARE_TOMBSTONE_MS } from '../src/vault/cron.ts';
 import { LONG_SESSION_TTL_MAX_MS, SESSION_TTL_MAX_MS, sessionTtlMaxMs } from '../src/vault/settings.ts';
 import { appHeaders, call, chain, seedApp, sessionBody, uid } from './helpers.ts';
@@ -33,14 +33,26 @@ describe('the session-end rule, at each edge to the millisecond', () => {
     expect(LONG_SESSION_EXPIRY_ERROR).toBe('expiresAtMs must be at least 1 minute and at most 6 days 23 hours 59 minutes from now');
     expect([sessionExpiryError(MAX_SESSION_MS), sessionExpiryError(LONG_MAX_SESSION_MS)]).toEqual([SESSION_EXPIRY_ERROR, LONG_SESSION_EXPIRY_ERROR]);
     // Off by default, and for every value that is not the generated one.
-    for (const off of [{}, { LONG_SESSIONS: undefined }, { LONG_SESSIONS: '' }, { LONG_SESSIONS: 'off' }, { LONG_SESSIONS: 'ON' }, { LONG_SESSIONS: 'true' }, { LONG_SESSIONS: '1' }, { LONG_SESSIONS: ' on' }]) {
-      expect(longSessionsOn(off as { LONG_SESSIONS?: string }), JSON.stringify(off)).toBe(false);
-      expect(maxSessionMs(off as { LONG_SESSIONS?: string }), JSON.stringify(off)).toBe(MAX_SESSION_MS);
-      expect(sessionTtlMaxMs(off as { LONG_SESSIONS?: string }), JSON.stringify(off)).toBe(SESSION_TTL_MAX_MS);
+    const dev = { ENV_NAME: 'sandbox-dev', NETWORK: 'testnet' };
+    for (const v of [{}, { LONG_SESSIONS: undefined }, { LONG_SESSIONS: '' }, { LONG_SESSIONS: 'off' }, { LONG_SESSIONS: 'ON' }, { LONG_SESSIONS: 'true' }, { LONG_SESSIONS: '1' }, { LONG_SESSIONS: ' on' }]) {
+      const off = { ...dev, ...v } as LongSessionsVars;
+      expect(longSessionsOn(off), JSON.stringify(off)).toBe(false);
+      expect(maxSessionMs(off), JSON.stringify(off)).toBe(MAX_SESSION_MS);
+      expect(sessionTtlMaxMs(off), JSON.stringify(off)).toBe(SESSION_TTL_MAX_MS);
     }
-    expect(longSessionsOn({ LONG_SESSIONS: 'on' })).toBe(true);
-    expect(maxSessionMs({ LONG_SESSIONS: 'on' })).toBe(LONG_MAX_SESSION_MS);
-    expect(sessionTtlMaxMs({ LONG_SESSIONS: 'on' })).toBe(LONG_SESSION_TTL_MAX_MS);
+    for (const ENV_NAME of ['sandbox-dev', 'sandbox-test', 'local', 'local-e2e']) {
+      const on = { LONG_SESSIONS: 'on', ENV_NAME, NETWORK: 'testnet' };
+      expect(longSessionsOn(on), ENV_NAME).toBe(true);
+      expect(maxSessionMs(on), ENV_NAME).toBe(LONG_MAX_SESSION_MS);
+      expect(sessionTtlMaxMs(on), ENV_NAME).toBe(LONG_SESSION_TTL_MAX_MS);
+    }
+    // D1074: the var alone is not enough: only in a local*/sandbox* env on testnet. A var set by hand elsewhere is off.
+    for (const other of [{}, { ENV_NAME: 'staging', NETWORK: 'testnet' }, { ENV_NAME: 'prod', NETWORK: 'testnet' }, { ENV_NAME: 'testnet-sandbox', NETWORK: 'testnet' }, { ENV_NAME: 'sandbox-dev', NETWORK: 'mainnet' }, { ENV_NAME: 'sandbox-dev' }, { NETWORK: 'testnet' }]) {
+      const on = { ...other, LONG_SESSIONS: 'on' };
+      expect(longSessionsOn(on), JSON.stringify(on)).toBe(false);
+      expect(maxSessionMs(on), JSON.stringify(on)).toBe(MAX_SESSION_MS);
+      expect(sessionTtlMaxMs(on), JSON.stringify(on)).toBe(SESSION_TTL_MAX_MS);
+    }
     // The vault asks for the app's length from the API's clock: 10 minutes inside the API's own bound, 9 inside its margin.
     expect(SESSION_TTL_MAX_MS).toBe(MAX_SESSION_MS - 10 * 60_000);
     expect(LONG_SESSION_TTL_MAX_MS).toBe(LONG_MAX_SESSION_MS - 10 * 60_000);
@@ -58,7 +70,7 @@ describe('the session-end rule, at each edge to the millisecond', () => {
     expect(SHARE_TOMBSTONE_MS).toBe(7 * 24 * 3_600_000);
     expect(SHARE_TOMBSTONE_MS).toBeGreaterThanOrEqual(MAX_SESSION_MS);
     expect(SHARE_TOMBSTONE_MS).toBeGreaterThanOrEqual(LONG_MAX_SESSION_MS);
-    for (const e of [{}, { LONG_SESSIONS: 'on' }, { LONG_SESSIONS: 'off' }]) expect(SHARE_TOMBSTONE_MS).toBeGreaterThanOrEqual(maxSessionMs(e));
+    for (const e of [{}, { LONG_SESSIONS: 'on', ENV_NAME: 'sandbox-dev', NETWORK: 'testnet' }, { LONG_SESSIONS: 'off' }]) expect(SHARE_TOMBSTONE_MS).toBeGreaterThanOrEqual(maxSessionMs(e));
     // The guard under the longer figure, to the millisecond, and the default when no figure is given is the shorter.
     for (const ahead of [-1, 0, MAX_SESSION_MS + 1, LONG_MAX_SESSION_MS - 1, LONG_MAX_SESSION_MS]) expect(sessionTooLong(now + ahead, now, LONG_MAX_SESSION_MS), String(ahead)).toBe(false);
     for (const ahead of [LONG_MAX_SESSION_MS + 1, LONG_MAX_SESSION_MS + 60_000, 2 * LONG_MAX_SESSION_MS]) expect(sessionTooLong(now + ahead, now, LONG_MAX_SESSION_MS), String(ahead)).toBe(true);

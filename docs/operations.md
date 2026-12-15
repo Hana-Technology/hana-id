@@ -10646,9 +10646,12 @@ Every entry must show a `block_hash`. If a provider leaves it out, every address
 On sandbox-dev steps 1 and 2 below are done (migration 0046 and this API, the second deploy of 2026-12-10; the
 contract went v5 → v7 on 2026-12-14, "Upgrading the signer to v7"). Step 3 is committed (`envs/sandbox-dev.json` has
 `"longSessions": { "enabled": true }`) and takes effect at sandbox-dev's next `deploy:env` (or `deploy:all`) of the
-API and the email issuer: no migration, no secret, no contract step. Step 4 is not done: every app stays at 23 h 50
-min until it is raised, so until then a user stays signed in for at most 23 h 50 min. The manifest's switch is
-refused on any network but testnet (the schema) and outside `local*`/`sandbox*` envs (both generators, D1074). The
+API and the email issuer: no migration, no secret, no contract step. Step 4 is not done, and is held (D1074): no app is
+raised above 23 h 50 min until the unlock checks the owner's "end every session" time (step 4's row), so a user
+stays signed in for at most 23 h 50 min. A partner's console member can still raise their own app (the console
+takes it once the switch is on); staff don't, and ask partners not to yet. The manifest's switch is
+refused on any network but testnet (the schema) and outside `local*`/`sandbox*` envs (both generators, D1074), and
+at run time the API and the email issuer ignore the var outside a `local*`/`sandbox*` env on testnet. The
 Tech Lead decided on 2026-12-09 that this may become 7 days (D999). Three things must all be true before any user
 gets it, and they are done in this order. **Doing them in another order breaks sign-in for the apps that were
 given a longer length** (the contract or the email issuer refuses the sign-in), never anyone's wallet.
@@ -10658,7 +10661,7 @@ given a longer length** (the contract or the email issuer refuses the sign-in), 
 | 1 | Apply migration `0046_session_ttl_week.sql` to the API's D1, then deploy the API of this build or later. The switch is **off**: nothing a user or partner sees changes | A person: `pnpm deploy:prepare <env>`, `pnpm deploy:migrate <env>`, `pnpm deploy:env <env>` ("Simpler deploy") | `deploy:prepare` lists no pending migration; `deploy:env` ends with its own checks passed |
 | 2 | Upgrade the contract to layout v6 ("Upgrading the signer to v6", above). Before it the contract refuses any session longer than 24 hours | The council, the five `contract:*` commands | `get_governance` shows `state_version` 6, or 7 for an env that went v5 → v7 (sandbox-dev) |
 | 3 | Turn the switch on: add `"longSessions": { "enabled": true }` to `envs/<env>.json` (testnet `local*`/`sandbox*` envs only: the manifest is refused on any other network, and `gen` refuses it in any other env), commit it, and deploy **the email issuer and the API** from that commit (`pnpm deploy:env <env>` does both) | A person | The generated `wrangler.jsonc` of `apps/api` and of `apps/email-issuer` each has `"LONG_SESSIONS": "on"` |
-| 4 | Only now give apps a longer length, one app at a time: the partner on **Login & sessions** in the console (the row then reads "1 hour to 6 days 23 hours"; the field is in hours and says a day or more in days and hours beside it; the most it takes is 167.83, which is 7 days less 10 minutes), or staff with `admin <env> app:settings <app> --session-ttl 167h50m [--idle-ttl …] --remote` | The app's owner, or staff | Sign in on that app; `get_session` for the new session shows an end about 7 days ahead; the wallet opens without a sign-in the next day |
+| 4 | **Not yet on any env (D1074): no app is raised above 23 h 50 min until the unlock checks the owner's "end every session" time** (`set_sessions_valid_from_ms`; today the unlock reads only the share's row, so that lever doesn't stop a still-unlocked browser: `security.md` "Sessions of up to 7 days through Journear"; a separate design follows). After that, give apps a longer length, one app at a time: the partner on **Login & sessions** in the console (the row then reads "1 hour to 6 days 23 hours"; the field is in hours and says a day or more in days and hours beside it; the most it takes is 167.83, which is 7 days less 10 minutes), or staff with `admin <env> app:settings <app> --session-ttl 167h50m [--idle-ttl …] --remote` | The app's owner, or staff | Sign in on that app; `get_session` for the new session shows an end about 7 days ahead; the wallet opens without a sign-in the next day |
 
 - **Step 1 is safe by itself and safe to leave for any length of time.** With the switch off the API accepts what
   it accepted before (a session ending at most 24 hours ahead, an app length of at most 23 h 50 min). What this
@@ -10722,7 +10725,10 @@ not from the session length, and a policy valid under a longer length is valid u
 `maxConsentMs` never exceeds that), so no user is asked to allow again because the switch moved. Passport Home
 keeps showing such a sign-in as a signed-in device until its own end, so the user can still sign it out there. To avoid that: first set each longer app back to 23h50m (`app:settings --session-ttl 23h50m`, which also
 shortens its live sign-ins to their start + the new length), wait 7 days, then turn the switch off. To end every
-session at once in an emergency the lever is the contract's `set_sessions_valid_from_ms`, as before.
+session at once in an emergency the lever is the contract's `set_sessions_valid_from_ms`, as before. It ends every
+session on chain, but **not an unlock**: a browser that is still unlocked keeps opening the wallet from its saved
+sign-in until that sign-in's own end, because the unlock does not re-check the chain's sessions-valid-from time
+(`security.md` "Sessions of up to 7 days through Journear"). That is why no app is raised until the check exists.
 
 ### Passkey addresses (`admin <env> passkey:origins`)
 

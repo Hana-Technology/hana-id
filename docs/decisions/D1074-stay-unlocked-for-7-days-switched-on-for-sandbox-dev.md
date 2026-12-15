@@ -9,11 +9,18 @@
 - **What it changes, and what it doesn't.** No migration, secret or contract step. No app's length moves and a new
   app still gets 23 h 50 min (D1008's per-app rule stands): users see nothing different until an app is raised,
   by its owner on **Login & sessions** (up to 6 days 23 h 50 min) or by staff with `app:settings --session-ttl`
-  (step 4). Sessions already open keep their end. Auto-approve consents stay at 23 h 50 min at most. Passport
+  (step 4, held: below). Sessions already open keep their end. Auto-approve consents stay at 23 h 50 min at most. Passport
   Home's own sign-in stays 24 hours (`/v1/home/login` never takes the longer figure) and its wording ("a short
   time") is unchanged. The API reads no cap from the chain: its 7-day figure is a constant equal to the v6+
   contract's `MAX_SESSION_MS`, and it asks for at most that less 60 seconds. The watchdog and `deploy-check` read
   nothing of the switch.
+- **Held after the security review of PR 416: no app is raised yet.** The unlock, `wake` and the touch read only
+  the share's row, never the chain's sessions-valid-from time, so the owner's `set_sessions_valid_from_ms` ("end
+  every session") does not stop a still-unlocked browser (an older gap, up to seven times longer on an app raised).
+  The 2026-12-09 decision (D999) included that check; it is not built here (a separate design follows). Until it
+  exists no sandbox-dev app is raised above 23 h 50 min, by staff, and partners are asked not to (their console
+  members can, audited). The runtime also reads `LONG_SESSIONS` only in a `local*`/`sandbox*` env on testnet
+  (`longSessionsOn`, API and email issuer), not from the var alone.
 - **Also, while doing it.** The switch is refused in a testnet env not named `local*` or `sandbox*`, by both
   generators that write the var (`longSessionsDevEnvProblem`, `packages/env`), as `allowSignerFullAccessKey`'s and
   the watchdog's dev-env rules are: not in the schema, where it would break every fixture that renames sandbox-dev.

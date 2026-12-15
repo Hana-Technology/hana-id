@@ -3,6 +3,7 @@
 // of numbers (as the API's bodies and the contract's arguments); identity keys are 64 lowercase hex characters (as the
 // contract's views and arguments).
 import { HOME_IDENTITY_MAX_LIFETIME_MS, HOME_KEY_BYTES, HOME_SALT_BYTES, homeNonce } from '@hana-id/core/home';
+import { isDevEnv } from '@hana-id/env/origins';
 import { KEY_INDEX_LIMIT, MAX_USES_LIMIT, fromHex, sha256 } from './bytes.ts';
 import { isObj, onlyKeys } from './http.ts';
 import { EMAIL_PROVIDER, LINK_CHANGE_ACTIONS, RETIRE_ROOT_ACTION, type LinkChangeAction, type SessionCommitment, isRemovalAction, linkAccountPreimage, linkChangePreimage, linkNewPreimage, nonceOf, sessionNonceOf, sessionPreimage, signupBackupPreimage } from './layouts.ts';
@@ -66,7 +67,10 @@ export const homeRetireNonce = (signer: string, c: HomeRetireCommitment, actorIk
  */
 export const MAX_SESSION_MS = 24 * 60 * 60_000;
 export const LONG_MAX_SESSION_MS = 7 * 24 * 60 * 60_000;
-export const maxSessionMs = (env: { LONG_SESSIONS?: string }): number => (env.LONG_SESSIONS === 'on' ? LONG_MAX_SESSION_MS : MAX_SESSION_MS);
+/** Only in a dev env on testnet (`ENV_NAME` `local*`/`sandbox*`, `NEAR_NETWORK` `testnet`, D1074), as the API's `longSessionsOn`. */
+export const longSessionsOn = (env: { LONG_SESSIONS?: string; ENV_NAME?: string; NEAR_NETWORK?: string }): boolean =>
+  env.LONG_SESSIONS === 'on' && env.NEAR_NETWORK === 'testnet' && isDevEnv(env.ENV_NAME ?? '');
+export const maxSessionMs = (env: { LONG_SESSIONS?: string; ENV_NAME?: string; NEAR_NETWORK?: string }): number => (longSessionsOn(env) ? LONG_MAX_SESSION_MS : MAX_SESSION_MS);
 const SKEW_MS = 5 * 60_000;
 
 const isBytes = (v: unknown, min: number, max: number): v is number[] =>

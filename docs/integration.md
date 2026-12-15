@@ -323,7 +323,8 @@ at the top). A new environment means a new release.
 nothing to install, and no code of yours changes. From `sandbox-dev`'s next deploy.)
 
 - On **Login & sessions**, the session limit can now be set up to 6 days 23 h 50 min (7 days less 10 minutes). Your
-  app's limit doesn't change by itself: it stays at what it is (23 h 50 min by default) until you raise it.
+  app's limit doesn't change by itself: it stays at what it is (23 h 50 min by default).
+- **Please keep it at 23 h 50 min or less for now.** A safety check comes first; Journear will tell you when.
 - A longer limit means a user who comes back within it opens the wallet with no sign-in. It also means someone with
   that user's unlocked browser can use the wallet for that long.
 - Auto-approve still asks the user again at least once a day.

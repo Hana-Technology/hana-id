@@ -2013,8 +2013,10 @@ provider name can't contain `#`.
     chain has ended, so `spentSession` and `checkChainSession` refuse it as expired.
   - **The longest session the API accepts is per env**: 24 hours, or 7 days where the manifest has
     `longSessions.enabled` (`maxSessionMs(env)`, `apps/api/src/validate.ts`; the var `LONG_SESSIONS = "on"`; testnet
-    `local*`/`sandbox*` envs only until a decision for mainnet: the schema refuses it off testnet and both
-    generators refuse it in any other env, D1074; on in sandbox-dev). The figure is the API's own constant, not read
+    `local*`/`sandbox*` envs only until a decision for mainnet: the schema refuses it off testnet, both
+    generators refuse it in any other env, and at run time the API and the email issuer read the var only where
+    `ENV_NAME` is `local*`/`sandbox*` and the network is testnet (`longSessionsOn`, D1074), so a var set by hand on
+    any other Worker is ignored; on in sandbox-dev). The figure is the API's own constant, not read
     from the chain: it equals the contract's `MAX_SESSION_MS` from layout v6, and the API asks for at most that
     less 60 seconds, so it never asks for more than a v6 or later contract allows; under v5 or earlier the contract
     refuses the sign-in (the relayer's gas), which is why the switch goes on only after the upgrade. It bounds a new session's end (`/v1/sessions`, `/v1/login`: at most the
@@ -2024,8 +2026,17 @@ provider name can't contain `#`.
     good until the session's end: up to 7 days less 10 minutes after the sign-in on an app set that long, instead
     of 23 h 50 min. The Tech Lead accepted this trade on 2026-12-09 (D999). The limits that end it earlier are
     unchanged: the user's sign-out of that device or of every device (Passport Home), the app's idle limit, the
-    2-hour limit on the key in an open tab's memory, a change of the account's sign-in methods, and the owner's
-    `set_sessions_valid_from_ms`. Revoking on chain (`revoke_session`) works for the session's whole life.
+    2-hour limit on the key in an open tab's memory, and a change of the account's sign-in methods. Revoking on
+    chain (`revoke_session`) works for the session's whole life. **The owner's `set_sessions_valid_from_ms` ("end
+    every session") does not stop an unlock today**: it ends every session on chain (no derive, and the API routes
+    that read the on-chain session refuse it), but the unlock, `wake` and the touch (`apps/api/src/vault/endpoints.ts`)
+    read only the share's row, never the chain's sessions-valid-from time, so a stolen profile that is still unlocked
+    keeps opening the wallet until the share's own end (23 h 50 min at most today; up to 7 days less 10 minutes on an
+    app raised). The gap is older than D1008; a longer length makes it up to seven times longer. The 2026-12-09
+    decision (D999) included that check, and it is not built (a separate design follows). **Until it is, no
+    sandbox-dev app is raised above 23 h 50 min** (D1074; `operations.md` "Longer sessions" step 4). A partner's
+    console member can still raise their own app's length (audited, `apps/api/src/rpc/console.ts`), and the idle
+    limit can go as high as the session length.
   - **Auto-approve consents do not follow** (decided 2026-12-10): a consent ends at most 23 h 50 min after it is
     given (`MAX_CONSENT_MS`, `packages/core/src/policy/validate.ts`), less if the policy's `maxConsentMs` or the
     session's end is sooner, whatever the session's length. Until D1008 only the vault applied that cap; **the API
@@ -2067,7 +2078,8 @@ provider name can't contain `#`.
   keeps bad proofs from being relayed.
 - **The longest session is 7 days for every sign-in method** (D999), from the moment a deployment runs v6. The API
   still asks for at most 24 hours less a minute unless the env's manifest turns longer sessions on (D1008, above; on
-  in no env), so nothing a user does through Journear changes yet. Someone
+  in sandbox-dev since D1074, from its next deploy, with no app raised yet), so nothing a user does through Journear
+  changes until an app's length is raised. Someone
   calling the contract directly with a valid token or proof can open a 7-day session: a stolen session key, or a
   session opened with a forged issuer key, is then good for up to 7 days instead of 1, bounded as before by
   `max_uses`, by revocation and by the owner's `set_sessions_valid_from_ms`. The incident playbooks that said "up to

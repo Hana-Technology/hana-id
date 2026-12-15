@@ -60,6 +60,19 @@ describe('POST /api/sessions-floor/refresh (D1077)', () => {
     expect(rows[0]!.request_id).toBe(calls[0]!.requestId);
   });
 
+  it('passes each provider\'s result (D1082: hosts and reasons) to the caller, and keeps it out of the audit row', async () => {
+    const providers = [
+      { host: 'test.rpc.fastnear.com', ok: true },
+      { host: 'near-testnet.drpc.org', ok: false, reason: 'http_429', status: 429, step: 'view', retries: 2 },
+      { host: 'api.zan.top', ok: false, reason: 'old_block', blockAgeMs: 75_000 },
+    ];
+    const api = overrideBinding(env.API, { refreshSessionsFloor: async () => ({ ok: true, floor: { ...FLOOR, providers } }) });
+    const res = await post(envWith({ API: api }));
+    expect(await json(res)).toEqual({ floor: { ...FLOOR, providers } });
+    const rows = await audit();
+    expect(rows.at(-1)!.details_json).toBe(JSON.stringify({ result: 'read', floorMs: FLOOR.floorMs, goodReads: 2, failedReads: 1, sharesEnded: 3, sweepDone: true }));
+  });
+
   it('no audit row, no call: a console that refuses or is older answers before the API is asked', async () => {
     let called = 0;
     const api = overrideBinding(env.API, { refreshSessionsFloor: async () => (called++, { ok: true, floor: FLOOR }) });

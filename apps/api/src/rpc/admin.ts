@@ -530,7 +530,7 @@ export class AdminRpc extends WorkerEntrypoint<Env> {
   refreshSessionsFloor(c: unknown) {
     return runRpc(this.env, 'admin.refreshSessionsFloor', systemStatusInput, c, { actors: HANA }, async () => {
       const r = await refreshSessionsFloor(this.env);
-      return { floor: { floorMs: r.floorMs, checkedAt: r.checkedAt, goodReads: r.good, failedReads: r.failed, sharesEnded: r.sweep?.ended ?? 0, sweepDone: r.sweep ? r.sweep.done : null } };
+      return { floor: { floorMs: r.floorMs, checkedAt: r.checkedAt, goodReads: r.good, failedReads: r.failed, providers: r.providers, sharesEnded: r.sweep?.ended ?? 0, sweepDone: r.sweep ? r.sweep.done : null } };
     });
   }
 

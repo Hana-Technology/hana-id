@@ -64,17 +64,22 @@ describe('ckdSources', () => {
 
   it('starts from rpc and rpcFallback and tops up with well-known providers to three', () => {
     expect(ckdSources(nearOrgPair())).toEqual(URLS);
-    // sandbox-dev since D977: rpc, rpcFallback (dRPC), then NEAR's public endpoint topped up.
-    expect(ckdSources(base())).toEqual([URLS[0], URLS[2], URLS[1]]);
+    // sandbox-dev since D977: rpc, rpcFallback (dRPC), then ZAN topped up (D1082: no longer the deprecated near.org).
+    expect(ckdSources(base())).toEqual([URLS[0], URLS[2], 'https://api.zan.top/near-testnet']);
     expect(new Set(ckdSources(base()).map(providerOf)).size).toBe(3);
     expect(WELL_KNOWN_RPCS.testnet.every((u) => u.startsWith('https://'))).toBe(true);
+  });
+
+  it('never tops up with rpc.testnet.near.org (D1082: deprecated, and run by FastNear like rpc)', () => {
+    expect(WELL_KNOWN_RPCS.testnet.some((u) => new URL(u).host.endsWith('near.org'))).toBe(false);
+    expect(WELL_KNOWN_RPCS.testnet.map((u) => new URL(u).host)).toEqual(['test.rpc.fastnear.com', 'near-testnet.drpc.org', 'api.zan.top', 'testnet-rpc.intea.rs']);
   });
 
   it('adds every --rpc and skips well-known endpoints of providers already present', () => {
     const urls = ckdSources(nearOrgPair(), ['https://near-testnet.drpc.org/?key=rpc-key-7f3a9c']);
     expect(urls).toEqual([URLS[0], URLS[1], 'https://near-testnet.drpc.org/?key=rpc-key-7f3a9c']);
     const noFallback = { ...base(), rpcFallback: undefined };
-    expect(ckdSources(noFallback).map(providerOf)).toEqual(['https://fastnear.com', 'https://near.org', 'https://drpc.org']);
+    expect(ckdSources(noFallback).map(providerOf)).toEqual(['https://fastnear.com', 'https://drpc.org', 'https://zan.top']);
   });
 
   it('refuses http endpoints and too few providers', () => {

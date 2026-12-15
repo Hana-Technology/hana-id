@@ -5525,7 +5525,7 @@ class MemberRemove {
       const { ctx, who } = this;
       const scopeId = ctx.config.scopeId;
       const memberKey = identityKeyHex(scopeId, who.ref.provider, who.ref.sub);
-      // D982 ("Clearing a pin"): the user said "I didn't do this" (or chose the removal from the vault's own notice), so
+      // D982 ("Clearing a pin"): the user chose "Remove this link" (or chose the removal from the vault's own notice), so
       // this identity's pinned root goes now, before anything else and whatever comes of the removal, and whatever
       // decision 16's switch says. The memory copy goes synchronously inside `delete`; the store's delete is not waited
       // for (a stuck IndexedDB must never hold up the removal). Best effort: storage that fails leaves the pin for the

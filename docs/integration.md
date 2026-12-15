@@ -1163,7 +1163,7 @@ button.addEventListener('click', async () => {
   nothing else reaches your page. A method linked to someone's wallet (it opens that wallet but isn't its first
   sign-in) is asked, before its sign-in opens the wallet, whether to keep the link or remove itself (not for a Gmail
   address linked automatically to its own Google account). **That was me** (not asked again about that link in that
-  browser), or **I didn't do this** then **Sign in to move money out**: `login()` goes on as usual. **I didn't do this** then
+  browser), or **Remove this link** then **Sign in to move money out**: `login()` goes on as usual. **Remove this link** then
   **Yes, remove it**: `login()` rejects with `login_cancelled` and `data.reason: 'link_remove'`,
   and the popup finishes the removal (one more code, or Google); a later sign-in with that method opens a new wallet
   of its own. Otherwise the popup closes itself once the sign-in reaches its last step on NEAR ("The window closes
@@ -1532,8 +1532,7 @@ and you don't need to: your app's name and logo (**Branding**, [section 1](#your
 are yours.
 
 - **The sign-in window** asks how to sign in (Google or email), then shows its progress. A sign-in method linked to
-  someone's wallet is first told that both sign-ins open the same wallet, and asked **That was me** or **I didn't do
-  this** (which asks before it removes the link, and lets the user sign in once first to move money out); a pending link shows a banner with a small **Cancel
+  someone's wallet is first told that both sign-ins open the same wallet, and asked **That was me** or **Remove this link** (which asks before it removes the link, and lets the user sign in once first to move money out); a pending link shows a banner with a small **Cancel
   this link** button (alone on the sign-in that just made the link; at later sign-ins, "Don't recognise it?" before
   it). The sign-in a wallet was made with sees each other sign-in with "Don't recognise it?" and a small **Remove it**
   button, which asks before it removes anything: as a banner at every sign-in for 7 days after it was added, then as

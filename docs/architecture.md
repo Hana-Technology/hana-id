@@ -3234,8 +3234,8 @@ window / vault page ── POST /v1/link/retire {jwt, epoch, salt} ──▶ API
   `REMOVAL_ALARM` (manifest `removalAlarm`, `@hana-id/env/removal-alarm`). Alert only. Phase 2 (a contract counter
   read by the watchdog, layout v8) is planned, not built.
 - The API and the issuer already had one binding, issuer to API (`IssuerRpc`, read only). This adds the other
-  direction, API to the issuer's default entrypoint, for the one notice request. It is generated only with
-  `gen --issuer-binding` (`operations.md`).
+  direction, API to the issuer's default entrypoint, for the one notice request. `gen` writes it whenever the manifest
+  has both the `passkey` block and `emailIssuer` (D1069), or with `gen --issuer-binding` (`operations.md`).
 - A code for a removal is an ordinary `link_change` code: the same challenge, limits and token, with two more
   values of `action`.
 - Not built here: the pages (the window's and Home's removal screens), the vault and SDK parts, and a watcher of

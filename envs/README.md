@@ -195,9 +195,10 @@ that channel; without it, a person who lost the passkey would find their backup 
 it the API gets the var `PASSKEYS = "on"` (`POST /v1/login` takes a passkey proof; `GET /v1/app` lists `passkey` for
 an app whose `login_methods` has it and whose scope's `passkey:<scope_id>` client is in force) and the pages' build
 gets `HanaEnv.passkey` (the vault's passkey sign-in, for pages on SDK 0.8.0 or later; the sign-in window draws no
-passkey until piece 6-2). Absent: all of it is off. No manifest has it; it must not go
+passkey until piece 6-2), and the API's config binds the email issuer as `EMAIL_ISSUER` for removal notices (D1069;
+the plain `gen <env>` writes it, so `deploy:env` and `deploy:all` keep it). Absent: all of it is off. No manifest has it; it must not go
 on before the env's contract is layout v7 with the `(rp_id, origin)` pair in force (`docs/operations.md` "Passkey
-brakes"). Its limits come with piece 7.
+brakes", and the order in "Switching passkeys on (sandbox-dev)"). Its limits come with piece 7.
 
 `removalAlarm` (optional; D1060): the passkey removal burst alarm's levels, `{ "requests": { "warn": {"hour"?,
 "day"?, "week"?}, "alarm": {…} }, "disputedCancels": { "warn": n, "alarm": n } }`. The API counts, across the env,
@@ -291,6 +292,9 @@ On every network, a host named in two places (`rpc`'s, `rpcFallback`'s or an `ap
 schema and `deploy-check` refuse it. Nothing but those three reads it, so a change needs no `gen` or redeploy. **Not in force until the schema admits
 another network**, as for `rpcOperator`; and **a declaration, not proof**: a reviewer reading the manifest is the
 check that each name is who really runs the host.
+
+`demoScopes` (optional, D1069): the scope ids the env's public demo pages use (`["s2"]` on sandbox-dev), each once,
+at most 16. `scope:add-passkey-client` refuses them without `--allow-demo-scope`: the demo keeps Google and email only.
 
 `near` (optional, D740): NEAR as a wallet chain. `near.demoGuestbook` (optional) is the account of the hackathon demo
 contract `contracts/hana-guestbook`, which `deploy-guestbook <env>` deploys (`docs/operations.md` "Hackathon demo

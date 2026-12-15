@@ -5,7 +5,12 @@ import { z } from 'zod';
 import { emailIssuerRules } from './email-issuer.ts';
 import { emailIssuerFor, emailIssuerUrl, emailJwksUrl, manifestPath, manifestSchema, rsaJwkThumbprint, rsaModulusBits, workersDevIssuerUrl } from './index.ts';
 
-const raw = () => JSON.parse(readFileSync(manifestPath('sandbox-dev'), 'utf8')) as Record<string, unknown>;
+// Without the passkey block: sandbox-dev has one (D1068) and its rules (passkey.test.ts) follow the auth origin.
+const raw = (): Record<string, unknown> => {
+  const m = JSON.parse(readFileSync(manifestPath('sandbox-dev'), 'utf8')) as Record<string, unknown>;
+  delete m.passkey;
+  return m;
+};
 
 /** A fresh public JWKS entry (throwaway RSA key; the private half is discarded). */
 function publicKey(bits = 2048) {

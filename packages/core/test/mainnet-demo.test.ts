@@ -6,7 +6,7 @@ import { Address, Asset, Networks, Operation, xdr } from '@stellar/stellar-base'
 import { type Hex, decodeAbiParameters, decodeFunctionData, encodeAbiParameters, encodeFunctionData, parseAbi, parseAbiParameters, serializeTransaction } from 'viem';
 import { describe, expect, it } from 'vitest';
 import type { ApprovalSubject } from '../src/approval.ts';
-import { MAINNET_DEMO, MAINNET_DEMO_BALANCE_ORIGINS, assessMainnetDemo, checkSodaxHubCalls, fixedMainnetDemoPrices, formatUsd, mainnetDemoState, sodaxHubWallet, sodaxHubWalletOf, usdOf } from '../src/mainnet-demo.ts';
+import { MAINNET_DEMO, MAINNET_DEMO_BALANCE_ORIGINS, assessMainnetDemo, fixedMainnetDemoPrices, formatUsd, mainnetDemoState, sodaxHubWallet, sodaxHubWalletOf, usdOf } from '../src/mainnet-demo.ts';
 import { MAINNET_DEMO_STELLAR_PASSPHRASE } from '../src/demo-config.ts';
 import { MAINNET_DEMO_EVM_CHAINS, STELLAR_MAINNET_PASSPHRASE } from '../src/networks.ts';
 import { parsePortEvent } from '../src/protocol.ts';
@@ -645,8 +645,11 @@ describe('the Sodax USDC ⇄ USDC bridge between Base and Stellar (D476)', () =>
       }
     });
 
-    it('refuses a bridge whose spoke side wasn’t given to the check', () => {
-      expect(() => checkSodaxHubCalls(SDK_BASE_TO_STELLAR, BASE_HUB, 1_000_000n, { wallets: WALLETS })).toThrow();
+    it('offers no way to read hub calls without the spoke side and the contract check (piece B: no hub-calls export)', async () => {
+      const demo = await import('../src/mainnet-demo.ts');
+      const reader = await import('../src/sodax-deposit.ts');
+      expect('checkSodaxHubCalls' in demo).toBe(false);
+      expect('readSodaxHubCalls' in reader).toBe(false);
     });
 
     it('binds the hub wallet to the signing address in the popup too (which holds that address alone)', () => {
@@ -765,11 +768,6 @@ describe('the Sodax USDC ⇄ USDC bridge between Base and Stellar (D476)', () =>
         const s = assess({ ...stellarSwap(), address: OTHER }, 'shown');
         // Stellar's deposit names its `from`, which must be the signer: refused there, before the hub wallet.
         expect(s.ok ? null : s.reason).toBe('mainnet_demo_unknown_call');
-      });
-
-      it('refuses a swap or an empty deposit whose spoke side wasn’t given to the check', () => {
-        expect(() => checkSodaxHubCalls('0x', BASE_HUB, 1_000_000n, { wallets: WALLETS })).toThrow();
-        expect(() => checkSodaxHubCalls(SDK_SWAP_BASE_TO_STELLAR, BASE_HUB, 1_000_000n, { wallets: WALLETS })).toThrow();
       });
 
       describe('a swap’s intent is the user’s own (D492)', () => {

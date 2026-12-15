@@ -29,6 +29,7 @@ import {
   writeDevVars,
   writeWranglerConfig,
   wranglerConfig,
+  issuerBindingOf,
 } from '../gen-wrangler.ts';
 
 /**
@@ -69,7 +70,9 @@ const updaterKey = KeyPair.fromRandom('ed25519').toString();
 // tests assume none, and the email login tests add their own fixture block.
 // And without its dashboard blocks (sandbox-dev has them since M4): the exact-vars tests are for an env that runs the API
 // only; the batch C tests add a fixture set, and "sandbox-dev's own" cases below read the real manifest.
-const { identityToken: _identity, emailIssuer: _emailIssuer, console: _console, files: _files, admin: _admin, usage: _usage, email: _email, ownerGrantDelayMs: _ownerGrant, ...manifest } =
+// Without its passkey block too (sandbox-dev's since D1068), which needs the emailIssuer block dropped here; the
+// passkey cases add their own and read sandbox-dev's own.
+const { identityToken: _identity, emailIssuer: _emailIssuer, console: _console, files: _files, admin: _admin, usage: _usage, email: _email, ownerGrantDelayMs: _ownerGrant, passkey: _passkey, ...manifest } =
   loadEnv('sandbox-dev');
 
 /** `main`'s manifest for the cases that aren't about the usage ledger: sandbox-dev without its `usage` block (gen refuses to drop a ledger silently, D924). */
@@ -293,31 +296,54 @@ describe('wrangler.jsonc', () => {
     expect((wranglerConfig(loadEnv('sandbox-dev'), LOCAL_D1_ID) as { vars: Record<string, string> }).vars.LONG_SESSIONS).toBeUndefined();
   });
 
-  it('binds the email issuer only when asked (--issuer-binding), and only where there is one: no deploy config has the binding', () => {
-    const issuer = loadEnv('sandbox-dev');
+  it('binds the email issuer when asked (--issuer-binding) or with the manifest’s passkey block (D1069), and only where there is one', () => {
+    // sandbox-dev without its passkey block (D1068 put one there; it is `on` below, and sandbox-dev's own last).
+    const sandbox = loadEnv('sandbox-dev');
+    const { passkey: _block, ...issuerRaw } = sandbox;
+    const issuer = manifestSchema.parse(issuerRaw);
     expect(issuer.emailIssuer).toBeDefined();
-    // As every deploy command generates it: no binding to another Worker.
+    expect(issuer.passkey).toBeUndefined();
+    const binding = [{ binding: 'EMAIL_ISSUER', service: issuer.emailIssuer!.cloudflare.workerName }];
+    // No passkey block: as every deploy command generates it today, no binding to another Worker.
     expect(wranglerConfig(issuer, LOCAL_D1_ID)).not.toHaveProperty('services');
     expect(wranglerConfig(issuer, LOCAL_D1_ID, { issuerBinding: false })).not.toHaveProperty('services');
+    expect(issuerBindingOf(issuer, false)).toBe(false);
     // Asked for: the issuer's default entrypoint (no `entrypoint`), under the name the API reads.
-    expect((wranglerConfig(issuer, LOCAL_D1_ID, { issuerBinding: true }) as { services: unknown }).services).toEqual([{ binding: 'EMAIL_ISSUER', service: issuer.emailIssuer!.cloudflare.workerName }]);
-    // An env without an issuer has nothing to bind: refused, nothing written.
+    expect((wranglerConfig(issuer, LOCAL_D1_ID, { issuerBinding: true }) as { services: unknown }).services).toEqual(binding);
+    expect(issuerBindingOf(issuer, true)).toBe(true);
+    // D1069: with the passkey block (which needs emailIssuer, D1062) the plain `gen <env>` binds it, the flag or not,
+    // so deploy:env and deploy:all keep removal notices working; nothing else in the config changes beyond PASSKEYS.
+    const on = manifestSchema.parse({ ...issuer, passkey: { rpId: new URL(issuer.authOrigin!).hostname } });
+    expect(issuerBindingOf(on, false)).toBe(true);
+    for (const opts of [{}, { issuerBinding: false }, { issuerBinding: true }]) expect((wranglerConfig(on, LOCAL_D1_ID, opts) as { services: unknown }).services).toEqual(binding);
+    const { services: _s, vars: onVars, ...onRest } = wranglerConfig(on, LOCAL_D1_ID) as { services: unknown; vars: Record<string, string> };
+    const { vars: offVars, ...offRest } = wranglerConfig(issuer, LOCAL_D1_ID) as { vars: Record<string, string> };
+    expect(onRest).toEqual(offRest);
+    const { PASSKEYS: _p, ...onOther } = onVars;
+    expect(onOther).toEqual(offVars);
+    // An env without an issuer has nothing to bind: refused when asked, never written otherwise.
     expect(() => wranglerConfig(manifestSchema.parse(manifest), LOCAL_D1_ID, { issuerBinding: true })).toThrow('no emailIssuer block');
+    expect(issuerBindingOf({ passkey: { rpId: 'x.example' }, emailIssuer: undefined }, true)).toBe(false);
+    // sandbox-dev's own manifest has the block since D1068: its plain gen binds the issuer (switch-on step 8).
+    expect(sandbox.passkey).toEqual(on.passkey);
+    expect((wranglerConfig(sandbox, LOCAL_D1_ID) as { services: unknown }).services).toEqual(binding);
   });
 
   it('writes PASSKEYS = "on" only from the manifest’s `passkey` block (passkey-spec.md piece 6, P5-a; off since D972 until then)', () => {
     const vars = (m: unknown) => (wranglerConfig(manifestSchema.parse(m), LOCAL_D1_ID) as { vars: Record<string, string> }).vars;
-    // No block: no var, whatever else is on (every env today; sandbox-dev's manifest keeps it off).
+    // No block: no var, whatever else is on.
     for (const m of [manifest, { ...manifest, partnerLabels: { enabled: true } }, { ...manifest, longSessions: { enabled: true } }]) expect(vars(m)).not.toHaveProperty('PASSKEYS');
+    // sandbox-dev's manifest has the block since D1068: exactly "on", and nothing else changes against it without one.
     const sandbox = loadEnv('sandbox-dev');
-    expect(sandbox.passkey).toBeUndefined();
-    expect((wranglerConfig(sandbox, LOCAL_D1_ID) as { vars: Record<string, string> }).vars).not.toHaveProperty('PASSKEYS');
-    // With it: exactly "on", and nothing else changes.
     const rpId = new URL(sandbox.authOrigin!).hostname;
-    const on = (wranglerConfig(manifestSchema.parse({ ...sandbox, passkey: { rpId } }), LOCAL_D1_ID) as { vars: Record<string, string> }).vars;
+    expect(sandbox.passkey).toEqual({ rpId });
+    const { passkey: _p, ...sandboxOff } = sandbox;
+    const off = (wranglerConfig(manifestSchema.parse(sandboxOff), LOCAL_D1_ID) as { vars: Record<string, string> }).vars;
+    expect(off).not.toHaveProperty('PASSKEYS');
+    const on = (wranglerConfig(sandbox, LOCAL_D1_ID) as { vars: Record<string, string> }).vars;
     expect(on.PASSKEYS).toBe('on');
     const { PASSKEYS: _on, ...rest } = on;
-    expect(rest).toEqual((wranglerConfig(sandbox, LOCAL_D1_ID) as { vars: Record<string, string> }).vars);
+    expect(rest).toEqual(off);
     // The generator names the variable once, behind the block.
     const source = readFileSync(new URL('../gen-wrangler.ts', import.meta.url), 'utf8');
     expect(source.match(/PASSKEYS/gu)).toHaveLength(1);
@@ -454,6 +480,26 @@ describe('wrangler.jsonc', () => {
     const other = { ...manifest, name: 'other-env', cloudflare: { ...manifest.cloudflare, d1Name: 'hana-id-other-env' } };
     expect(existingD1Id(path, other.cloudflare.d1Name)).toBeNull();
     expect(writeWranglerConfig(other, undefined, dir).d1Id).toBe(LOCAL_D1_ID);
+  });
+
+  it('the plain `gen <env>` of a manifest with a passkey block writes the issuer binding and says so (D1069); without it, neither', () => {
+    const logs: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((...a: unknown[]) => void logs.push(a.join(' ')));
+    const dir = tmp();
+    // sandbox-dev's own manifest has the block since D1068 (`on`); `off` is it without the block.
+    const on = loadEnv('sandbox-dev');
+    expect(on.passkey).toEqual({ rpId: new URL(on.authOrigin!).hostname });
+    const { passkey: _block, ...offRaw } = on;
+    const sandbox = manifestSchema.parse(offRaw);
+    const read = () => JSON.parse(readFileSync(join(dir, 'wrangler.jsonc'), 'utf8').replace(/^\/\/.*\n/u, '')) as { services?: unknown };
+    main([sandbox.name, '--usage-hyperdrive-id', 'off'], { dir, loadManifest: () => sandbox });
+    expect(read()).not.toHaveProperty('services');
+    expect(logs.join('\n')).not.toMatch(/email issuer binding/u);
+    main([sandbox.name, '--usage-hyperdrive-id', 'off'], { dir, loadManifest: () => on });
+    expect(read().services).toEqual([{ binding: 'EMAIL_ISSUER', service: sandbox.emailIssuer!.cloudflare.workerName }]);
+    expect(logs.join('\n')).toContain(`email issuer binding: EMAIL_ISSUER → ${sandbox.emailIssuer!.cloudflare.workerName} (passkey removal notices; from the manifest's passkey block)`);
+    // The line never reads as one deploy:env stops on (": off", "placeholder").
+    expect(logs.filter((l) => l.startsWith('email issuer binding')).join('\n')).not.toMatch(/: off|placeholder/u);
   });
 
   it('--usage-hyperdrive-id binds USAGE_DB (batch C4); kept on regeneration for the same Worker and database only; `off` drops it', () => {

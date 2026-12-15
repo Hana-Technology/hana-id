@@ -7,12 +7,15 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
-import { PERMIT2_ADDRESS } from '@hana-id/core/evm-preview';
+import { PERMIT2_ADDRESS, PREVIEW_CHAINS } from '@hana-id/core/evm-preview';
 import { BURN_ADDRESS, PERMIT2_CODE_HASHES, corsCheck, describeFeeRun, describePermit2, describeRun, evmPreviewProbe, evmPreviewProbeCli, probeTx } from '../lib/evm-preview-probe.ts';
 import { CliError } from '../lib/cli.ts';
 import { type Anvil, FOUNDRY_MISSING, startAnvil } from './anvil.ts';
 
 const BASE_SEPOLIA = 84532;
+const SEPOLIA = 11155111;
+/** Permit2's runtime code as public endpoints returned it on 2026-12-15 (public chain data; docs/operations.md "Permit2 code hash pins"). */
+const PERMIT2_CODE = (JSON.parse(readFileSync(new URL('./fixtures/permit2-code.json', import.meta.url), 'utf8')) as { code: Record<number, string> }).code;
 /** The auth pages' origin the window calls from (any bare origin: anvil allows every origin). */
 const ORIGIN = 'https://auth.example';
 const LISTED = ['0x036CbD53842c5426634e7929541eC2318f3dCF7e', '0x808456652fdb597867f38412077A9182bf77359F'];
@@ -84,17 +87,53 @@ describe('evm-preview-probe: arguments', () => {
   it('Permit2 (review of PR 270): the same code from both endpoints, and the pinned hash for the chain; no code is harmless', () => {
     const code = '0x6080604052';
     const hash = `0x${bytesToHex(keccak_256(hexToBytes(code.slice(2))))}`;
-    // None is pinned yet: no one has read it from a real network.
-    expect(PERMIT2_CODE_HASHES).toEqual({});
     expect(describePermit2(BASE_SEPOLIA, ['0x', '0x'])).toEqual({ ok: true, line: 'Permit2: no code at its address on this chain (no Permit2 row can show: harmless)' });
     expect(describePermit2(BASE_SEPOLIA, [code, '0x']).ok).toBe(false);
     expect(describePermit2(BASE_SEPOLIA, [code, '0x6080604053']).ok).toBe(false);
-    const unpinned = describePermit2(BASE_SEPOLIA, [code, code.toUpperCase().replace('0X', '0x')]);
+    // Other code at Permit2's address fails against the real pin, and says both hashes.
+    expect(describePermit2(BASE_SEPOLIA, [code, code])).toEqual({ ok: false, line: `Permit2: code hash ${hash}, expected ${PERMIT2_CODE_HASHES[BASE_SEPOLIA]}: not the known Permit2` });
+    const unpinned = describePermit2(BASE_SEPOLIA, [code, code.toUpperCase().replace('0X', '0x')], {});
     expect(unpinned.ok).toBe(false);
     expect(unpinned.line).toContain(`code hash ${hash} (both endpoints) is not pinned for chain 84532 yet`);
     expect(describePermit2(BASE_SEPOLIA, [code, code], { [BASE_SEPOLIA]: hash })).toEqual({ ok: true, line: `Permit2: the known code (${hash})` });
     expect(describePermit2(BASE_SEPOLIA, [code, code], { [BASE_SEPOLIA]: `0x${'0'.repeat(64)}` }).ok).toBe(false);
     expect(describePermit2(BASE_SEPOLIA, [code, code], { 11155111: hash }).ok).toBe(false);
+  });
+
+  it('the Permit2 pins (2026-12-15): one per chain the preview covers, each the keccak-256 of the code read from the network', () => {
+    expect(PERMIT2_CODE_HASHES).toEqual({
+      11155111: '0x96d9f5c3f0fb0423426b7f970186235b7347027f4e5c19c40c412b7d97fc3751',
+      84532: '0xdcde65555316946c298e4c60c6213eb5c3aeab4354d1f3fac5427236bcbb9ebe',
+    });
+    expect(Object.isFrozen(PERMIT2_CODE_HASHES)).toBe(true);
+    expect(Object.keys(PERMIT2_CODE_HASHES).map(Number).sort()).toEqual(Object.keys(PREVIEW_CHAINS).map(Number).sort());
+    for (const [chain, pin] of Object.entries(PERMIT2_CODE_HASHES)) {
+      expect(pin).toMatch(/^0x[0-9a-f]{64}$/u);
+      const code = PERMIT2_CODE[Number(chain)]!;
+      expect(`0x${bytesToHex(keccak_256(hexToBytes(code.slice(2))))}`).toBe(pin);
+      // The probe passes the read code with the default pins, and only on its own chain.
+      expect(describePermit2(Number(chain), [code, code.toUpperCase().replace('0X', '0x')])).toEqual({ ok: true, line: `Permit2: the known code (${pin})` });
+      const other = Number(chain) === BASE_SEPOLIA ? SEPOLIA : BASE_SEPOLIA;
+      expect(describePermit2(other, [code, code]).ok).toBe(false);
+    }
+  });
+
+  it('the pinned codes are one Permit2: they differ only in its built-in chain id and EIP-712 domain separator', () => {
+    const word = (n: bigint) => n.toString(16).padStart(64, '0');
+    const kec = (b: Uint8Array) => keccak_256(b);
+    const utf8 = (s: string) => new TextEncoder().encode(s);
+    // Permit2's EIP712.sol: keccak256(abi.encode(keccak256("EIP712Domain(string name,uint256 chainId,address verifyingContract)"), keccak256("Permit2"), chainId, address(this))).
+    const domain = (chainId: number) =>
+      bytesToHex(kec(hexToBytes(bytesToHex(kec(utf8('EIP712Domain(string name,uint256 chainId,address verifyingContract)'))) + bytesToHex(kec(utf8('Permit2'))) + word(BigInt(chainId)) + word(BigInt(PERMIT2_ADDRESS)))));
+    const blanked = (chainId: number) => {
+      const code = PERMIT2_CODE[chainId]!.slice(2);
+      // PUSH32 <chain id> and PUSH32 <domain separator>, once each.
+      const pushes = [`7f${word(BigInt(chainId))}`, `7f${domain(chainId)}`];
+      for (const p of pushes) expect(code.split(p).length).toBe(2);
+      return pushes.reduce((c, p) => c.replace(p, `7f${'0'.repeat(64)}`), code);
+    };
+    expect(PERMIT2_CODE[SEPOLIA]).not.toBe(PERMIT2_CODE[BASE_SEPOLIA]);
+    expect(blanked(SEPOLIA)).toBe(blanked(BASE_SEPOLIA));
   });
 });
 
@@ -168,12 +207,15 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
     }
   });
 
-  it('Permit2\'s code on both nodes: unpinned fails the probe and says its hash; pinned passes; on one node only fails', async () => {
+  it('Permit2\'s code on both nodes: other code fails the real pin; unpinned fails and says its hash; pinned passes; on one node only fails; the real code passes', async () => {
     const hash = `0x${bytesToHex(keccak_256(hexToBytes(TOKEN_CODE.slice(2))))}`;
     try {
       for (const node of [a, b]) await node.rpc('anvil_setCode', [PERMIT2_ADDRESS, TOKEN_CODE]);
+      const wrong: string[] = [];
+      expect(await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => wrong.push(l) })).toBe(1);
+      expect(wrong.join('\n')).toContain(`Permit2: code hash ${hash}, expected ${PERMIT2_CODE_HASHES[BASE_SEPOLIA]}: not the known Permit2`);
       const lines: string[] = [];
-      expect(await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => lines.push(l) })).toBe(1);
+      expect(await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => lines.push(l), permit2Hashes: {} })).toBe(1);
       expect(lines.join('\n')).toContain(`Permit2: code hash ${hash} (both endpoints) is not pinned for chain 84532 yet`);
       const pinned: string[] = [];
       expect(await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => pinned.push(l), permit2Hashes: { [BASE_SEPOLIA]: hash } })).toBe(0);
@@ -182,6 +224,11 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
       const one: string[] = [];
       expect(await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => one.push(l), permit2Hashes: { [BASE_SEPOLIA]: hash } })).toBe(1);
       expect(one.join('\n')).toContain('Permit2: the two endpoints return different code at its address');
+      // Base Sepolia's real Permit2 code (the fixture) on both nodes passes against the committed pin.
+      for (const node of [a, b]) await node.rpc('anvil_setCode', [PERMIT2_ADDRESS, PERMIT2_CODE[BASE_SEPOLIA]]);
+      const real: string[] = [];
+      expect(await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => real.push(l) })).toBe(0);
+      expect(real.join('\n')).toContain(`Permit2: the known code (${PERMIT2_CODE_HASHES[BASE_SEPOLIA]})`);
     } finally {
       for (const node of [a, b]) await node.rpc('anvil_setCode', [PERMIT2_ADDRESS, '0x']);
     }

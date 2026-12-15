@@ -39,6 +39,9 @@ import {
   planMainnetDemo,
   planEarlyAddresses,
   EARLY_ADDRESSES_NOTE,
+  planPasskeyLogin,
+  PASSKEY_ON_NOTE,
+  loginMethodsOf,
   RAW_SIGN_WARNING,
   rawSignInForce,
   readPolicyFile,
@@ -141,8 +144,8 @@ beforeEach(() => {
     ids: testIds(),
     run: async (argv, m = sandbox) => {
       const args = parseCli(argv, {
-        strings: ['app', 'persistence', 'session-ttl', 'idle-ttl', 'raw-sign', 'google-web-client', 'auto-approve', 'identity-email', 'mainnet-demo', 'early-addresses', 'reason'],
-        booleans: ['remote', 'yes'],
+        strings: ['app', 'persistence', 'session-ttl', 'idle-ttl', 'raw-sign', 'google-web-client', 'auto-approve', 'identity-email', 'mainnet-demo', 'early-addresses', 'passkey', 'reason'],
+        booleans: ['remote', 'yes', 'allow-demo-scope'],
       });
       const deps: AppSettingsDeps = {
         // The harness's database as it is now (a test may swap in one at an older migration).
@@ -463,6 +466,111 @@ describe('app:settings --early-addresses (instant sign-in, D982)', () => {
     const result = d1Of(h.db)(writeCommand(plan.write!));
     expect(Number(result[result.length - 1]?.committed ?? 0)).toBe(0);
     expect(early()).toBe(0);
+  });
+});
+
+describe('app:settings --passkey (D1069: passkey sign-in for a staff test app)', () => {
+  const methods = (id = APP) => String((h.db.prepare('SELECT login_methods AS m FROM apps WHERE id = ?').get(id) as { m: string }).m);
+  const pk = { ...sandbox, passkey: { rpId: new URL(sandbox.authOrigin!).hostname } };
+
+  it('on and off: a dry run first, then one write each (version bump, the column, a passkey.login_on/off row with the reason), the Google and email part kept', async () => {
+    set({ login_methods: 'google,email' });
+    await h.run(['--passkey', 'on', '--reason', 'staff test app'], pk);
+    expect(output()).toContain('Dry run: app:settings');
+    expect(output()).toContain('passkey sign-in: off → on (login_methods google,email → google,email,passkey');
+    expect(output()).toContain('Run again with --yes to write it.');
+    expect(h.out).toContain(PASSKEY_ON_NOTE);
+    expect(methods()).toBe('google,email');
+    expect(ledger(h.db)).toEqual([]);
+    await h.run(['--passkey', 'on', '--reason', 'staff test app', '--yes'], pk);
+    expect(methods()).toBe('google,email,passkey');
+    expect(row(h.db).settings_version).toBe(1);
+    expect(ledger(h.db)).toEqual([{ kind: 'passkey.login_on', detail_json: JSON.stringify({ loginMethods: 'google,email,passkey', reason: 'staff test app' }), actor_kind: 'hana', actor_id: 'cli:tester' }]);
+    h.out.length = 0;
+    await h.run(['--passkey', 'on', '--reason', 'again', '--yes'], pk);
+    expect(output()).toContain('passkey sign-in: already on (login_methods google,email,passkey)');
+    expect(row(h.db).settings_version).toBe(1);
+    h.out.length = 0;
+    await h.run([], pk);
+    expect(output()).toContain('sign-in methods: google,email,passkey');
+    // Off: always allowed, even where on is refused (no passkey block here).
+    await h.run(['--passkey', 'off', '--reason', 'done', '--yes']);
+    expect(methods()).toBe('google,email');
+    expect(ledger(h.db).map((r) => r.kind)).toEqual(['passkey.login_on', 'passkey.login_off']);
+    expect(JSON.parse(String(ledger(h.db)[1]!.detail_json))).toEqual({ loginMethods: 'google,email', reason: 'done' });
+    // A Google-only app becomes google,passkey (the column's CHECK, migration 0048).
+    set({ login_methods: 'google' });
+    await h.run(['--passkey', 'on', '--reason', 'g only', '--yes'], pk);
+    expect(methods()).toBe('google,passkey');
+  });
+
+  it("tells the operator whether the scope's passkey client is on chain yet (read only)", async () => {
+    await h.run(['--passkey', 'on', '--reason', 'x'], pk);
+    expect(output()).toContain(`scope ${SCOPE}'s passkey client ("passkey", "passkey:${SCOPE}") on chain: not yet (scope:add-passkey-client)`);
+    h.clients = [['google', WEB], ['passkey', `passkey:${SCOPE}`]];
+    h.out.length = 0;
+    await h.run(['--passkey', 'on', '--reason', 'x'], pk);
+    expect(output()).toContain('on chain: yes');
+  });
+
+  it('on is refused without the manifest block, outside a dev env on testnet, for a live app, or without Google', async () => {
+    // sandbox-dev's manifest has the block since D1068: the refusal is for one without it.
+    const { passkey: _block, ...noBlock } = sandbox;
+    await expect(h.run(['--passkey', 'on', '--reason', 'x', '--yes'], noBlock)).rejects.toThrow(/has no passkey block/u);
+    await expect(h.run(['--passkey', 'on', '--reason', 'x', '--yes'], { ...pk, name: 'staging' })).rejects.toThrow(/dev env \(local\*, sandbox\*\) on testnet/u);
+    await expect(h.run(['--passkey', 'on', '--reason', 'x', '--yes'], { ...pk, network: 'mainnet' as 'testnet' })).rejects.toThrow(/dev env \(local\*, sandbox\*\) on testnet/u);
+    await expect(h.run([LIVE, '--passkey', 'on', '--reason', 'x', '--yes'], pk)).rejects.toThrow(/test apps \(pk_test_\) only/u);
+    set({ login_methods: 'email' });
+    await expect(h.run(['--passkey', 'on', '--reason', 'x', '--yes'], pk)).rejects.toThrow(/needs Google/u);
+    expect(ledger(h.db)).toEqual([]);
+    expect(ledger(h.db, LIVE)).toEqual([]);
+  });
+
+  it("on is refused for an app on the public demo's scope (demoScopes) unless --allow-demo-scope, which is printed and recorded (D1069)", async () => {
+    const demo = { ...pk, demoScopes: [SCOPE] };
+    await expect(h.run(['--passkey', 'on', '--reason', 'x', '--yes'], demo)).rejects.toThrow(new RegExp(`its scope ${SCOPE} is the public demo's \\(envs/sandbox-dev\\.json demoScopes\\).*--allow-demo-scope`, 'u'));
+    expect(methods()).toBe('google');
+    expect(ledger(h.db)).toEqual([]);
+    // Off is never refused for it.
+    set({ login_methods: 'google,passkey' });
+    await h.run(['--passkey', 'off', '--reason', 'demo stays off', '--yes'], demo);
+    expect(methods()).toBe('google');
+    h.out.length = 0;
+    await h.run(['--passkey', 'on', '--reason', 'demo passkey drill', '--allow-demo-scope', '--yes'], demo);
+    expect(h.out).toContain(`DEMO SCOPE OVERRIDE (--allow-demo-scope): app:settings --passkey on on ${SCOPE}, the public demo's scope; reason: demo passkey drill. Recorded in app_changes.`);
+    expect(methods()).toBe('google,passkey');
+    expect(JSON.parse(String(ledger(h.db).at(-1)!.detail_json))).toEqual({ loginMethods: 'google,passkey', reason: 'demo passkey drill', demoScopeOverride: true });
+    // The flag on a scope that is not the demo's changes nothing in the row.
+    set({ login_methods: 'google' });
+    await h.run(['--passkey', 'on', '--reason', 'plain', '--allow-demo-scope', '--yes'], pk);
+    expect(JSON.parse(String(ledger(h.db).at(-1)!.detail_json))).toEqual({ loginMethods: 'google,passkey', reason: 'plain' });
+  });
+
+  it('goes alone, takes only on or off, and needs a one-line reason', async () => {
+    await expect(h.run(['--passkey', 'on', '--persistence', 'none', '--reason', 'x'], pk)).rejects.toThrow('--passkey goes alone');
+    await expect(h.run(['--passkey', 'on', '--early-addresses', 'on', '--reason', 'x'], pk)).rejects.toThrow('--passkey goes alone');
+    await expect(h.run(['--passkey', 'on', '--mainnet-demo', 'on', '--reason', 'x'], pk)).rejects.toThrow('--passkey goes alone');
+    await expect(h.run(['--passkey', 'yes', '--reason', 'x'], pk)).rejects.toThrow("--passkey must be 'on' or 'off'");
+    await expect(h.run(['--passkey', 'on', '--yes'], pk)).rejects.toThrow(/--reason "<why>" is required/u);
+    await expect(h.run(['--passkey', 'on', '--reason', 'a\nb', '--yes'], pk)).rejects.toThrow(/one line/u);
+    expect(methods()).toBe('google');
+    expect(ledger(h.db)).toEqual([]);
+  });
+
+  it('writes only over the row it read: a concurrent change makes it write nothing', { retry: 0 }, () => {
+    const r = row(h.db);
+    const plan = planPasskeyLogin(pk, r, 'google', true, { now: NOW, requestId: 'cli_race_pk' });
+    set({ login_methods: 'google,email' });
+    const result = d1Of(h.db)(writeCommand(plan.write!));
+    expect(Number(result[result.length - 1]?.committed ?? 0)).toBe(0);
+    expect(methods()).toBe('google,email');
+  });
+
+  it('reads the column as the API does', () => {
+    expect(loginMethodsOf(null)).toEqual(['google']);
+    expect(loginMethodsOf('')).toEqual(['google']);
+    expect(loginMethodsOf('passkey,google')).toEqual(['google', 'passkey']);
+    expect(loginMethodsOf('google, email,x')).toEqual(['google', 'email']);
   });
 });
 

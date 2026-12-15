@@ -15,7 +15,7 @@ import type { LinkStatsView } from './chain.ts';
 import type { Env } from './env.ts';
 import { log } from './log.ts';
 import { identityDiscoveryUrl, identityJwksUrl, parseIdentityPins } from './identity.ts';
-import { parsePins } from './pins.ts';
+import { parseExitPins, parsePins } from './pins.ts';
 import { type EmailPolicyStatus, type HeartbeatState, type IdentityDiscoveryStatus, type IdentityJwksStatus, META, type RelayerFundsStatus } from './run.ts';
 import { type AlertRow, type Store, TEST_PAGE_META } from './store.ts';
 import { sendTestPage, TEST_PAGE_COOLDOWN_MS, testPagePlan } from './test-page.ts';
@@ -197,6 +197,10 @@ async function status(d: StatusDeps) {
     // The email pins in force (thumbprints: public), Hana's JWKS URL, and the chain's email issuer and signer policy
     // with every difference at the last run (null before one).
     email: { pinned: parsePins(d.env.EMAIL_PINS).pins, jwks_url: d.env.EMAIL_JWKS_URL ?? null, last: await d.store.getMeta<EmailPolicyStatus>(META.emailPolicy) },
+    // The exit clients this Worker pins (watchdog.pinnedExitClients, D493; public client ids), or null when none or the
+    // var is unreadable (then every exit client reads as unpinned). The admin CLI's exit-clients:add reads it (D1069):
+    // an exit client is proposed only once the deployed watchdog pins it.
+    exit: { pinned: parseExitPins(d.env.EXIT_PINS).pins },
     // The last get_link_stats() (D200): thresholds, pending raise, the current and previous hour (null before one, or
     // on a contract without the view).
     link_stats: await d.store.getMeta<LinkStatsView & { at: number }>(META.linkStats),

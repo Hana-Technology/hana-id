@@ -228,7 +228,7 @@ export const ACTION_TITLES: Readonly<Record<string, string>> = {
   'labels.staff_action': 'Partner labels tool used',
   'labels.staff_result': 'Partner labels tool result',
   // D1077: staff's "refresh now" after the owner ended every session.
-  'sessions_floor.refresh': 'Sessions end time read again (refresh now)',
+  'sessions_floor.refresh': 'Sessions end time read again by staff',
   'sessions_floor.refresh_result': 'Sessions end time refresh result',
 };
 

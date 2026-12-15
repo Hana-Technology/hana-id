@@ -2001,8 +2001,9 @@ provider name can't contain `#`.
   clock moved), `identity.test.ts`, and `session-expiry-margins.test.ts`, which states the rule "the tombstone is
   never shorter than the longest session the API accepts". `/v1/derive` and `/v1/sessions/revoke` are not guarded:
   they relay the contract's own calls and keep no state of the API's, and a revoke must always go through.
-- **Sessions of up to 7 days through Journear: what holds a sign-out for the whole week** (D1008, 2026-12-10; built,
-  on in no env; the API side on sandbox-dev since 2026-12-10's second deploy, switched off). Two numbers, raised in one change and held together by tests:
+- **Sessions of up to 7 days through Journear: what holds a sign-out for the whole week** (D1008, 2026-12-10; built;
+  switched on for sandbox-dev by D1074, 2026-12-15, live from its next deploy, every app still at 23 h 50 min until
+  it is raised, and none is raised before D1077's unlock check is deployed there; on in no other env). Two numbers, raised in one change and held together by tests:
   - **The row of a signed-out or ended sign-in is kept 7 days after the sign-in, in every env**
     (`SHARE_TOMBSTONE_MS` = `LONG_MAX_SESSION_MS`, `apps/api/src/vault/cron.ts`), whether or not the env has longer
     sessions on. It is the longest session the contract can hold from layout v6, so no row is deleted while the
@@ -2012,7 +2013,13 @@ provider name can't contain `#`.
     chain has ended, so `spentSession` and `checkChainSession` refuse it as expired.
   - **The longest session the API accepts is per env**: 24 hours, or 7 days where the manifest has
     `longSessions.enabled` (`maxSessionMs(env)`, `apps/api/src/validate.ts`; the var `LONG_SESSIONS = "on"`; testnet
-    only until a decision for mainnet). It bounds a new session's end (`/v1/sessions`, `/v1/login`: at most the
+    `local*`/`sandbox*` envs only until a decision for mainnet: the schema refuses it off testnet, both
+    generators refuse it in any other env, and at run time the API and the email issuer read the var only where
+    `ENV_NAME` is `local*`/`sandbox*` and the network is testnet (`longSessionsOn`, D1074), so a var set by hand on
+    any other Worker is ignored; on in sandbox-dev). The figure is the API's own constant, not read
+    from the chain: it equals the contract's `MAX_SESSION_MS` from layout v6, and the API asks for at most that
+    less 60 seconds, so it never asks for more than a v6 or later contract allows; under v5 or earlier the contract
+    refuses the sign-in (the relayer's gas), which is why the switch goes on only after the upgrade. It bounds a new session's end (`/v1/sessions`, `/v1/login`: at most the
     figure less 60 seconds) and is the `session_too_long` guard's figure. It is never above the tombstone: the
     test "the tombstone covers the longest session of every env" fails if either moves alone.
   - **What a 7-day session changes for a thief.** A stolen session key, or a stolen unlocked browser profile, is
@@ -2022,7 +2029,9 @@ provider name can't contain `#`.
     2-hour limit on the key in an open tab's memory, a change of the account's sign-in methods, and the owner's
     `set_sessions_valid_from_ms`, which since D1077 also stops the unlock (about a minute after it executes; "The
     owner's end every session" under "How long a browser stays unlocked"; **no app is raised above 23 h 50 min on an
-    env before that build is deployed there**). Revoking on chain (`revoke_session`) works for the session's whole life.
+    env before that build is deployed there**; on sandbox-dev, where `longSessions` is on since D1074, it is not deployed
+    yet, and the deploy is the Tech Lead's). A partner's console member can still raise their own app's length
+    (audited, `apps/api/src/rpc/console.ts`), and the idle limit can go as high as the session length. Revoking on chain (`revoke_session`) works for the session's whole life.
   - **Auto-approve consents do not follow** (decided 2026-12-10): a consent ends at most 23 h 50 min after it is
     given (`MAX_CONSENT_MS`, `packages/core/src/policy/validate.ts`), less if the policy's `maxConsentMs` or the
     session's end is sooner, whatever the session's length. Until D1008 only the vault applied that cap; **the API
@@ -2064,7 +2073,8 @@ provider name can't contain `#`.
   keeps bad proofs from being relayed.
 - **The longest session is 7 days for every sign-in method** (D999), from the moment a deployment runs v6. The API
   still asks for at most 24 hours less a minute unless the env's manifest turns longer sessions on (D1008, above; on
-  in no env), so nothing a user does through Journear changes yet. Someone
+  in sandbox-dev since D1074, from its next deploy, with no app raised yet), so nothing a user does through Journear
+  changes until an app's length is raised. Someone
   calling the contract directly with a valid token or proof can open a 7-day session: a stolen session key, or a
   session opened with a forged issuer key, is then good for up to 7 days instead of 1, bounded as before by
   `max_uses`, by revocation and by the owner's `set_sessions_valid_from_ms`. The incident playbooks that said "up to
@@ -3603,7 +3613,7 @@ while to reach the chain still fits; nothing is alive after the share. Everythin
 the browser is unlocked. A longer limit would need a contract change or a share that outlives its session, and was
 turned down.
 
-**Since D1008 (2026-12-10; on in no env)** the contract change exists (layout v6, 7 days), and an env whose manifest
+**Since D1008 (2026-12-10; on in sandbox-dev since D1074, 2026-12-15, from its next deploy; no app raised yet)** the contract change exists (layout v6, 7 days), and an env whose manifest
 has `longSessions.enabled` lets an app choose up to **7 days less 10 minutes** (604,200,000 ms; the same 10 minutes
 of headroom, now under the contract's 7-day cap). Everything in the paragraph above holds with that figure in place
 of 23 h 50 min: the vault asks for a session that ends at the sign-in + `min(session_ttl_ms, the cap)`, where the

@@ -143,6 +143,7 @@
   },
   "email": { "from": "Journear Passport <team@hanawallet.io>", "securityAlias": "hello@ting.rocks" },
   "ownerGrantDelayMs": 60000,
+  "longSessions": { "enabled": true },
   "demoScopes": ["s2"],
   "near": {
     "demoGuestbook": "hana-id-guestbook-dev1.testnet",

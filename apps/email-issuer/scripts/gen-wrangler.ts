@@ -17,7 +17,7 @@
 import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { EMAIL_ISSUER_SECRET_FILES, IDENTITY_SECRET_FILES, identitySealKeyId, type Manifest, accountIdFields, customDomainPlacement, envAlertLabel, isLocalEnv, loadEnv, repoRoot, rsaJwkThumbprint } from '@hana-id/env';
+import { EMAIL_ISSUER_SECRET_FILES, IDENTITY_SECRET_FILES, identitySealKeyId, type Manifest, accountIdFields, customDomainPlacement, envAlertLabel, isLocalEnv, loadEnv, longSessionsDevEnvProblem, repoRoot, rsaJwkThumbprint } from '@hana-id/env';
 import { LOCAL_D1_PLACEHOLDER } from '@hana-id/env/gen-report';
 import { assertPrivate, secretsDir } from '../../../scripts/lib/secrets.ts';
 
@@ -45,6 +45,9 @@ export function wranglerConfig(m: Manifest, d1Id: string): Record<string, unknow
   if (t.signer.kind === 'worker-secret' && m.network !== 'testnet') throw new Error(`envs/${m.name}.json: a Worker-secret email signing key is testnet only (D121)`);
   if (t.signer.kind !== 'worker-secret') throw new Error(`envs/${m.name}.json: emailIssuer.signer.kind "${t.signer.kind}" is not wired yet (build plan batch 10)`);
   if (t.sender === 'outbox' && !isLocalEnv(m.name)) throw new Error(`envs/${m.name}.json: the outbox sender is for local* envs only`);
+  // D1074: LONG_SESSIONS only in local*/sandbox* envs (the schema refuses it off testnet), as the API's gen.
+  const longSessions = longSessionsDevEnvProblem(m);
+  if (longSessions) throw new Error(longSessions);
   const outbox = t.sender === 'outbox';
   return {
     $schema: 'node_modules/wrangler/config-schema.json',

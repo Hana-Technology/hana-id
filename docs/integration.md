@@ -379,6 +379,17 @@ Since 0.7.0, from Journear Passport's side (every SDK release, on sandbox-dev si
    passkey" button that calls `hana.login({ method: 'passkey' })` in its click if you want one (the window offers a
    passkey anyway), and show `passkeyRemoval` where you show the wallet's sign-in methods.
 
+**2026-12-15: stay signed in for up to 7 days on `sandbox-dev`** (a change on Journear's side, not an SDK release:
+nothing to install, and no code of yours changes. From `sandbox-dev`'s next deploy.)
+
+- On **Login & sessions**, the session limit can now be set up to 6 days 23 h 50 min (7 days less 10 minutes). Your
+  app's limit doesn't change by itself: it stays at what it is (23 h 50 min by default).
+- **Please keep it at 23 h 50 min or less for now.** A safety check comes first; Journear will tell you when.
+- A longer limit means a user who comes back within it opens the wallet with no sign-in. It also means someone with
+  that user's unlocked browser can use the wallet for that long.
+- Auto-approve still asks the user again at least once a day.
+- Other environments: unchanged (at most 23 h 50 min).
+
 **0.7.0** (after 0.5.3, **sent 2026-12-11**; same
 environments: `sandbox-dev`). There is no 0.6.0: it was a draft that was never sent out, and everything in it is in
 0.7.0. Code written for 0.5.3 builds as it is. Two things the SDK does changed (a repeat `login()`, signing while
@@ -1414,7 +1425,7 @@ You set these per app in the partner portal: **Login & sessions** for the first 
 | Setting | Values | Default |
 |---|---|---|
 | Persistence | `'session'` (the wallet survives reloads under a server-held share) or `'none'` (every page load logs in) | `'session'` |
-| Session limit | 1 h to 23 h 50 min | 23 h 50 min |
+| Session limit | 1 h to 23 h 50 min; on `sandbox-dev`, up to 6 days 23 h 50 min (7 days less 10 minutes) | 23 h 50 min |
 | Idle limit | 15 min to the session limit | the session limit (23 h 50 min) |
 | Raw signing | `'off'` or `'approval'` | `'off'` |
 | Auto-approve policy | none, or a policy ([section 9](#9-auto-approve-policies)) | none |

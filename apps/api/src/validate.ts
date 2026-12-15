@@ -1,6 +1,7 @@
 // Request shape checks (as the legacy relayer did). The contract re-checks everything; these reject junk before it
 // costs gas, and make sure only allowlisted methods with well-formed arguments are ever relayed.
 import type { ContractCall } from './near/tx.ts';
+import { isDevEnv } from './origins.ts';
 
 export const MAX_JWT = 7168;
 export const MAX_BODY = 16 * 1024;
@@ -20,10 +21,16 @@ export const MAX_SESSION_MS = 24 * 60 * 60 * 1000;
  * (test/session-expiry-margins.test.ts fails if the tombstone is ever shorter than this).
  */
 export const LONG_MAX_SESSION_MS = 7 * 24 * 60 * 60 * 1000;
-/** Whether the env turned longer sessions on (D1008). Anything but the exact value `"on"` is off. */
-export const longSessionsOn = (env: { LONG_SESSIONS?: string }): boolean => env.LONG_SESSIONS === 'on';
+/** The vars that decide whether longer sessions are on (D1008, D1074). */
+export type LongSessionsVars = { LONG_SESSIONS?: string; ENV_NAME?: string; NETWORK?: string };
+/**
+ * Whether the env turned longer sessions on (D1008): the var exactly `"on"` (anything else is off), and only in a dev
+ * env on testnet (`ENV_NAME` `local*`/`sandbox*` and `NETWORK` `testnet`, D1074), so a var set by hand on any other
+ * Worker is ignored. The manifest's schema and both generators refuse the switch elsewhere too.
+ */
+export const longSessionsOn = (env: LongSessionsVars): boolean => env.LONG_SESSIONS === 'on' && env.NETWORK === 'testnet' && isDevEnv(env.ENV_NAME ?? '');
 /** The longest session this API accepts in this env: 24 hours, or 7 days with longer sessions on (D1008). */
-export const maxSessionMs = (env: { LONG_SESSIONS?: string }): number => (longSessionsOn(env) ? LONG_MAX_SESSION_MS : MAX_SESSION_MS);
+export const maxSessionMs = (env: LongSessionsVars): number => (longSessionsOn(env) ? LONG_MAX_SESSION_MS : MAX_SESSION_MS);
 /** The refusal of a session on chain that ends further ahead than this API accepts (`403 session_too_long`). */
 export const SESSION_TOO_LONG_ERROR = 'This session lasts longer than Journear accepts';
 /**

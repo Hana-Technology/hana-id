@@ -2003,7 +2003,7 @@ provider name can't contain `#`.
   they relay the contract's own calls and keep no state of the API's, and a revoke must always go through.
 - **Sessions of up to 7 days through Journear: what holds a sign-out for the whole week** (D1008, 2026-12-10; built;
   switched on for sandbox-dev by D1074, 2026-12-15, live from its next deploy, every app still at 23 h 50 min until
-  it is raised; on in no other env). Two numbers, raised in one change and held together by tests:
+  it is raised, and none is raised before D1077's unlock check is deployed there; on in no other env). Two numbers, raised in one change and held together by tests:
   - **The row of a signed-out or ended sign-in is kept 7 days after the sign-in, in every env**
     (`SHARE_TOMBSTONE_MS` = `LONG_MAX_SESSION_MS`, `apps/api/src/vault/cron.ts`), whether or not the env has longer
     sessions on. It is the longest session the contract can hold from layout v6, so no row is deleted while the
@@ -2026,17 +2026,12 @@ provider name can't contain `#`.
     good until the session's end: up to 7 days less 10 minutes after the sign-in on an app set that long, instead
     of 23 h 50 min. The Tech Lead accepted this trade on 2026-12-09 (D999). The limits that end it earlier are
     unchanged: the user's sign-out of that device or of every device (Passport Home), the app's idle limit, the
-    2-hour limit on the key in an open tab's memory, and a change of the account's sign-in methods. Revoking on
-    chain (`revoke_session`) works for the session's whole life. **The owner's `set_sessions_valid_from_ms` ("end
-    every session") does not stop an unlock today**: it ends every session on chain (no derive, and the API routes
-    that read the on-chain session refuse it), but the unlock, `wake` and the touch (`apps/api/src/vault/endpoints.ts`)
-    read only the share's row, never the chain's sessions-valid-from time, so a stolen profile that is still unlocked
-    keeps opening the wallet until the share's own end (23 h 50 min at most today; up to 7 days less 10 minutes on an
-    app raised). The gap is older than D1008; a longer length makes it up to seven times longer. The 2026-12-09
-    decision (D999) included that check, and it is not built (a separate design follows). **Until it is, no
-    sandbox-dev app is raised above 23 h 50 min** (D1074; `operations.md` "Longer sessions" step 4). A partner's
-    console member can still raise their own app's length (audited, `apps/api/src/rpc/console.ts`), and the idle
-    limit can go as high as the session length.
+    2-hour limit on the key in an open tab's memory, a change of the account's sign-in methods, and the owner's
+    `set_sessions_valid_from_ms`, which since D1077 also stops the unlock (about a minute after it executes; "The
+    owner's end every session" under "How long a browser stays unlocked"; **no app is raised above 23 h 50 min on an
+    env before that build is deployed there**; on sandbox-dev, where `longSessions` is on since D1074, it is not deployed
+    yet, and the deploy is the Tech Lead's). A partner's console member can still raise their own app's length
+    (audited, `apps/api/src/rpc/console.ts`), and the idle limit can go as high as the session length. Revoking on chain (`revoke_session`) works for the session's whole life.
   - **Auto-approve consents do not follow** (decided 2026-12-10): a consent ends at most 23 h 50 min after it is
     given (`MAX_CONSENT_MS`, `packages/core/src/policy/validate.ts`), less if the policy's `maxConsentMs` or the
     session's end is sooner, whatever the session's length. Until D1008 only the vault applied that cap; **the API
@@ -2223,7 +2218,7 @@ can't be used outside the sign-up. How the contract holds it there (`links.rs` `
   nothing.
 
 **At the API** (`POST /v1/login`, `apps/api/src/login.ts` `precheckSignupLink`, `link-precheck.ts`
-`precheckSignupBackup`; D1034; behind `PASSKEYS`, so off in every env). The API only refuses early; the contract
+`precheckSignupBackup`; D1034; behind `PASSKEYS`, which only sandbox-dev's manifest sets, D1068). The API only refuses early; the contract
 decides. Each with a test in `apps/api/test/passkey-signup-backup.test.ts`:
 
 - **Only a passkey sign-up carries a backup, and only with the switch on.** With `PASSKEYS` off (and on Passport
@@ -2325,6 +2320,11 @@ do not:
   the app's. What is left is the caller's own: the address's link-change window, and for a passkey proof the
   address's block after refused proofs and the address's open-relay slots, which protect the relayer and which a
   backup's token or another network is not held by. `api.md` has the full table.
+- **The notice's binding follows the passkey switch** (D1069, amending D1021): `gen` writes the API's `EMAIL_ISSUER`
+  binding whenever the manifest has both the `passkey` block and `emailIssuer`, so a plain `deploy:env` or
+  `deploy:all` no longer drops it and leaves every removal silent (`no_issuer_binding`). Removals are reachable only
+  with the switch on, and the block needs `emailIssuer` (D1062), so no passkey env is without it
+  (`apps/api/scripts/gen-wrangler.ts` `issuerBindingOf`; `gen-wrangler.test.ts`).
 - **A notice at issue never silences the real one** (review of PR 332, finding 2). Notices are told apart by the
   request's own time on chain, not by the epoch: a code asked for and left unused sends its notice, and the removal
   made later at the same epoch sends another.
@@ -2395,13 +2395,16 @@ The API checks a passkey proof before it relays it, so the relayer does not pay 
 refuse. **Only the contract's check counts** (not built yet: `passkey-spec.md` pieces 2 and 3; *2026-12-09: piece
 2, the verifier, is built and called by nothing, the section above; piece 3 makes it the check*); the API's protects the
 relayer's NEAR, the MPC's work and the contract's storage, never a wallet. The whole path is behind the Worker's
-`PASSKEYS` var, which only the manifest's `passkey` block sets (passkey-spec.md piece 6, P5-a), and no manifest has one.
+`PASSKEYS` var, which only the manifest's `passkey` block sets (passkey-spec.md piece 6, P5-a); only sandbox-dev's
+manifest has one (D1068), for a staff-only test app first.
 
 | Invariant | Enforced by |
 |---|---|
-| With `PASSKEYS` not exactly `"on"`, a passkey proof is refused before it is read; `gen-wrangler` sets the var only from a manifest's `passkey` block (testnet only, its passkey domain the auth origin's exact host), and no checked-in manifest has one | `verifyPasskeyLogin`; "the switch" tests; `gen-wrangler.test.ts` "writes PASSKEYS = "on" only from the manifest's `passkey` block"; `packages/env/src/passkey.test.ts` |
+| With `PASSKEYS` not exactly `"on"`, a passkey proof is refused before it is read; `gen-wrangler` sets the var only from a manifest's `passkey` block (testnet only, its passkey domain the auth origin's exact host), and of the checked-in manifests only sandbox-dev's has one (D1068). There the public demo gets no passkey: its app's `login_methods` stay `google,email` and its scope gets no passkey client (D1068 point 1), so `GET /v1/app` never lists `passkey` for it and `POST /v1/login` refuses its passkey proofs; the demo page also draws its passkey button only when its own `GET /v1/app` lists `passkey` | `verifyPasskeyLogin`; "the switch" tests; `gen-wrangler.test.ts` "writes PASSKEYS = "on" only from the manifest's `passkey` block"; `packages/env/src/passkey.test.ts`; `apps/demo/test/page.test.ts` "the passkey button needs the app to offer passkeys too"; e2e `demo-passkey-button.spec.ts` |
 | `GET /v1/app` lists `passkey` only with `PASSKEYS` on, the app's `login_methods` naming it and the scope's own `passkey:<scope_id>` client in force, beside Google; otherwise its answer is the one without passkeys, field for field (P5-a) | `handlers.ts` `handleAppConfig`; `test/passkey-app-config.test.ts` |
 | With `PASSKEYS` on, a passkey proof at `POST /v1/login` is taken only for an app whose own `login_methods` names `passkey` (`403 login_method_disabled`, D1 down `503 config_unavailable`), checked before the app's stop, the address block and any chain read: the scope's passkey client in force (another app's in a shared scope, or staff's) never signs users in to an app that did not choose passkeys, nor charges first-time sign-ups to its limits. Removing a passkey is not gated on it (as removing email is not) (P5-a) | `login.ts`; `passkey-login.test.ts` "the app's own login_methods"; `retire.test.ts` "is not gated on the app naming passkey" |
+| Only staff put `passkey` in an app's `login_methods` (D1069; the console sets only its Google and email part): `admin app:settings <app> --passkey on` is refused unless the manifest has the `passkey` block, the env is a dev env on testnet, the app is `pk_test_` and Google is among its methods, and for an app on a scope the manifest's `demoScopes` lists unless `--allow-demo-scope` (printed, and recorded as `demoScopeOverride: true` in the row); `off` always works. One guarded write (version and column as read) with an `app_changes` row `passkey.login_on` / `passkey.login_off` that names the reason, which the partner reads, never `settings.changed` (the feed would mail it as email turned off) | `scripts/lib/admin-settings.ts` `planPasskeyLogin`; `scripts/test/admin-settings.test.ts` "app:settings --passkey" |
+| A scope's passkey client is added by a command that first reads, without sending, that the env's own auth origin pair is in force in `get_passkey_config` (not waiting, not another pair) and the contract is not paused, and sends only `AddClient {passkey, passkey:<scope>}` with no client proof, signed by a NEAR owner of the scope (D1069). Before any read it refuses an env that is not a dev env on testnet, a manifest without the `passkey` block, and a scope the manifest's `demoScopes` lists (the public demo's) without `--allow-demo-scope` and a reason; an override is printed and recorded first, as a scope-level `app_changes` row `passkey.demo_scope_override` read back before anything is sent | `scripts/lib/admin-passkey-client.ts`; `scripts/test/admin-passkey-client.test.ts` |
 | No page on an SDK of 0.7.0 or earlier (which refuses one) is sent a message naming a passkey: the vault offers the window a passkey only for an SDK of 0.8.0 or later with the env's switch on (piece 6-1, the next section), and reports a wallet's members as Google or email only; a passkey asked for by name (`hana_login`, piece 6-3) is refused `login_method_unavailable` unless every lock is open, and `hana_linkAccount` never takes one; `hana.account()`'s `passkeyRemoval` key goes only to 0.8.0 or later (an older SDK refuses an answer with an extra key) | `TOKEN_LOGIN_METHODS` in core's request checks, `passkeyOffered`, `readAccount`; `packages/web/test/vault/passkey-method.test.ts`, `passkey-signin.test.ts` "the gate" and "hana.login({method: \"passkey\"})"; `packages/core/test/passkey-login-method.test.ts`; the e2e `passkey-old-sdk.spec.ts` (a page naming 0.7.0 on an app and stack with passkeys on) |
 | A passkey proof is taken at `POST /v1/login`, at the removal routes (`retire.ts`), as the acting side at the three link routes (below), and at Passport Home's gate and derive (`hana-home` only, P5-c, D1032); `POST /v1/sessions` and every other route still refuse it | `toCreateSession`'s `passkey` option, set by `toLogin` alone; "POST /v1/sessions never takes a passkey proof" |
 | **The link routes with a passkey** (piece 6, P5-b; contract v7, D1013): `/v1/link`'s `accountJwt` and `/v1/link/cancel`'s and `/unlink`'s `jwt` may be the passkey's **ordinary** proof for `passkey:<the app's scope>`, carrying the same nonce's 32 bytes a token would; `newJwt` is always a token. Only with `PASSKEYS` on **and** a v7 contract (`get_config` lists `retire_delay_ms`); otherwise the body is refused with the words from before passkeys, and with the switch off nothing more is read. Before any relay: a registering proof (`422 registering_proof`), a `hana-home` or another scope's proof (`403 scope_mismatch`), a broken signature (`401`), an unknown passkey (`409 passkey_not_set_up`), a nonce for another action, epoch or salt (`422 link_mismatch`), and a passkey whose removal is in force (`409 sign_in_removed`, retire.rs `assert_not_removed`) are refused. An **add** is gated like a sign-in: the app's `login_methods` must name `passkey` (as an email token needs `email` there), the app's stop applies, and the open-relay slot is the app's. A **cancel or unlink** is not (as email's removal and `retire.ts` are not): a hostile link can be cancelled and a hostile backup removed after a partner turns passkeys off or staff stop them, and its slot comes from the wallet's own pool, which other wallets' relays can't fill. Every route: the address's block after refused proofs, its open-relay slots, and a contract refusal of the proof settled as a sign-in's (mismatch event, block, the app's automatic stop) | `links.ts`, `passkey/relay.ts`; `test/passkey-links.test.ts` (every refusal asserts nothing was sent; "off" asserts the byte-identical answers and no reads) |
@@ -3063,6 +3066,8 @@ A quiet scope isn't found by a `scopeId` (they're sequential): its link is an `a
 | Only `open_session` accepts an exit token: `exit_scope` is private to `sessions.rs` and `session_scope`, shared by `link_identity`, `cancel_link`, `unlink_identity`, `auto_link` and the shared-client path, is unchanged, and owner auth checks console audiences only. Each of those refuses an exit token | `sessions.rs`; `links.rs`; `registry.rs` `authenticate`; `src/tests/email/exit.rs` `an_exit_token_is_refused_by_every_link_method_and_by_owner_auth` |
 | On-chain limits (D486): an exit session lasts ≤ 30 minutes and ≤ 3 uses and can't carry a `link_jwt`. A pending link's member is refused as at any login | `sessions.rs` `open_session`; `exit.rs` tests |
 | Adding an exit client waits `governance_delay_ms` (D482) and is public; a removal is immediate and retires the client forever (D483) | `exit.rs` `set_exit_clients`; `registry.rs` `RETIRED_EXIT` |
+| Staff add an exit client with `exit-clients:add`, never by typing the whole list into `owner:call set_exit_clients` (D1069): it sends every exit client on chain, in force and waiting, plus the new one, so none is retired by a typo; refused for a client the manifest's `watchdog.pinnedExitClients` does not pin (an unpinned exit client in force makes the watchdog pause the contract), a passkey client other than `hana-home` or with no passkey address in force, a client the **deployed** watchdog does not pin (its `/status` `exit.pinned`; unreadable refuses), while another `set_exit_clients` proposal is open on the council, and a list that changed between the reading and the send | `scripts/lib/admin-owner.ts` `exitClientsAddCmd`; `scripts/lib/admin-test-page.ts` `watchdogExitPins`; `apps/watchdog/src/status.ts`; `scripts/test/admin-owner.test.ts` "exit-clients:add" |
+| A council proposal freezes its `set_exit_clients` list and the contract checks no expected list, so the scripts check it: `owner:vote` refuses to approve one whose list leaves out an exit client on chain at vote time (in force or waiting), and `owner:call set_exit_clients` refuses the same before proposing, unless each client to drop is named with `--retire-exit-client` (the emergency removal); a rejection is never refused (D1069). A vote cast outside the scripts (the DAO's own UI, a raw `act_proposal`) is not checked | `scripts/lib/admin-owner.ts` `assertExitListKeeps`, `ownerVoteCmd`, `ownerCallCmd`; `scripts/test/admin-owner.test.ts` "owner:vote and owner:call on set_exit_clients" |
 | Exit clients are disjoint from scope clients, shared clients and console audiences, both ways, including pending and retired entries, at `set_exit_clients`, `set_shared_clients`, `set_console_audiences`, registration, propose and execute | `exit.rs`, `lib.rs`, `registry.rs` `assert_client_available`, `assert_not_quarantined`; unit tests |
 | A self-issued provider's client must be exactly `{provider}:{scope_id}`, at registration, propose and execute, by provider name (not the on-chain mark), so `("email", "hana-home")` can't be a scope client even with a valid proof or before the exit list is set | `registry.rs` `assert_client_shape`; `src/tests/email/exit.rs` |
 | Pause still stops every exit (`verify_token`); no partner method touches the exit list | `issuers.rs`; `src/tests/email/exit.rs` |
@@ -3647,6 +3652,44 @@ What still limits a person at an unlocked browser:
 - **"Sign out this device" in Passport Home**, from any other device, revokes the share: the next unlock is refused at
   once. A tab that holds the key ends within about a minute (a few minutes in a tab nobody is using; `share-status`,
   D690); a dormant tab doesn't ask, and ends at its next request that uses the key or its next identity token.
+- **The owner's "end every session"** (`set_sessions_valid_from_ms`, the council; D1077, migration 0050). Before
+  D1077 it ended every session on chain but not an unlock: a still-unlocked browser kept opening the wallet from its
+  saved sign-in until the share's own end. Now the unlock (page load and wake) and the touch refuse a share whose
+  session was opened before that time (`410 share_revoked`, the usual "signed out"; the record is deleted), and the
+  API revokes those shares and blanks their wrapped keys. How it holds:
+  - The API keeps the chain's value in one D1 row (`sessions_floor`), read by its cron **every minute** from every
+    RPC provider on its own; the highest good read wins, so one lagging provider can't hide a raise. A good read has
+    the right shape, comes from a block under 60 s old, and is no more than now + 2 minutes; the row is never
+    lowered. Staff's `admin <env> floor:refresh` reads it at once (it carries no value: nobody can set or lower the
+    row through the API). `apps/api/src/vault/floor.ts`.
+  - Each share records its session's **open time on the chain's clock** (`session_opened_at`, from the contract's
+    `get_session_opened` when the share is made), compared with the floor as the contract compares it (equality is
+    live). A share with no open time (made before migration 0050, or the read failed) is judged by the safe rule:
+    cut off while it was made before the floor + 7 days + 2 minutes. That rule can only end more shares, never fewer.
+  - The condition is in the statement that moves the share (`advanceShare`'s slide and wake), and in the share row's
+    read, which carries the stored floor in the same statement: a raise that lands between the read and the counter
+    move still refuses, and the normal unlock makes no extra D1 statement and no chain call. `share-status`,
+    Passport Home and the auto-approve consent's status read the same condition, so a cut-off share and its consent
+    read `revoked` before the sweep reaches it, and a new consent (Allow) under a cut-off share is refused in its own
+    statements (`410 share_revoked`; PR 422's review).
+  - The open time comes from one provider when the share is made: a value past the API's now + 2 minutes is not
+    taken (NULL: the safe rule), and one within that skew is held to now (`trustedOpenedAt`), so no answer from the
+    future puts a share past every floor.
+  - **When the chain can't be read**: under 3 minutes since the last good read the row decides; from 3 to 15 minutes
+    the row still decides at once and a refresh starts behind the answer (one at a time per isolate), so no unlock
+    waits for the chain; past 15 minutes (or with no row) the request reads the chain itself (1.5 s in all) and with
+    no good read unlock, wake and touch answer `503 sessions_floor_unavailable` ("try again"): nothing is revoked,
+    nobody is signed out, and the vault keeps the session for the next try.
+    Sign-outs never wait for the row or the chain. Logs: `sessions_floor_read_failed`, `sessions_floor_stale` (at 3
+    and 15 minutes), `sessions_floor_unavailable`; none names an RPC URL.
+  - **How soon** after the owner's call executes a stolen profile's unlock is refused: about a minute (up to about
+    75 s); a few seconds after `floor:refresh`; 3 minutes if the cron stopped; 15 minutes if every provider is down
+    (then no unlock until a read works). A tab with the key already in memory ends at its next API contact
+    (`share-status` about a minute while shown; at the latest the 2-hour in-memory limit).
+  - **Not covered:** an API rolled back below D1077 reopens the gap (`operations.md`). While the safe rule applies (7
+    days after a raise), a new share whose open time can't be read is refused (`404 unknown_session`) and that
+    sign-in stays in its tab only. Tests: `apps/api/test/sessions-floor.test.ts`, `migration-0050.test.ts`,
+    `apps/api/scripts/test/floor-sources.test.ts`.
 - **Taking the private key out** needs a new sign-in of its own (Google asked again, or a new email code) in the
   export window; an unlocked browser alone can't export.
 - **The app's owner can choose shorter limits** on **Login & sessions** (down to 15 minutes without use and 1 hour
@@ -3823,8 +3866,9 @@ Other effects of an idle limit as long as the session, each accepted with the de
 - **Identity tokens** are minted for as long as the share is live (a dormant session mints without the key), so a
   partner's backend session built on them now lasts the day without the user doing anything; `sid` and the 1 h token
   life are unchanged.
-- **Share revocation after a link change, the session floor** and anything else described as "until the share's
-  absolute limit" is now up to 23 h 50 min by default, not 12 h.
+- **Share revocation after a link change** and anything else described as "until the share's absolute limit" is now
+  up to 23 h 50 min by default, not 12 h. The owner's session floor no longer is (D1077: the unlock checks it,
+  "The owner's end every session" above).
 - **Passport Home's "Last opened or approved here"** no longer comes from the idle limit's slide
   (`idle_until − idle_ttl_ms`, D610), which says nothing once the slide is at the share's end. It is the later of the
   share's two stored times (D971): the last page load or sign-in, or the last approval or Allow. A page can make it
@@ -4538,7 +4582,7 @@ handshake removes the frame and closes its port, as `destroy()` does.
   only the public account, answers nothing, and is ordinary content for the guard (a press of it arms exactly as a
   press of the text beside it would).
 - "Reject" first on red windows (simpler approvals piece 3, D1049; built, switched off in every env by the manifest's
-  `approvalWindow.rejectMainOnRed`, off until piece 6). Switched on, a window with a red line (the approval window's
+  `approvalWindow.rejectMainOnRed`, off until piece 6; D1070 kept it off on sandbox-dev). Switched on, a window with a red line (the approval window's
   red box, a red preview line, or the automatic-approvals window's red line) shows "Reject" (or "Don’t allow") as the
   filled button and the approving one outlined, reading "Approve anyway" (or "Allow anyway"). It changes only the
   looks and that one word: the buttons keep their places (Reject first, as on every window, so a hand that has learnt
@@ -4554,8 +4598,8 @@ handshake removes the frame and closes its port, as `destroy()` does.
   wants to approve still can, with the same one click; it changes which button looks like the way on, not what
   either does (`packages/web/src/auth/approve-page.ts` `buttons`, `decideForm`; tests
   `packages/web/test/auth/reject-first.test.ts`, `apps/e2e/tests/approvals-reject-first.spec.ts`).
-- The line for queued requests (simpler approvals piece 7, D1056; built, switched off in every env by the manifest's
-  `approvalWindow.queueLine`). Switched on, a request window with more waiting says "{n} more after this." as the
+- The line for queued requests (simpler approvals piece 7, D1056; built; the manifest's
+  `approvalWindow.queueLine`, on for sandbox-dev since D1070, off in every other env). Switched on, a request window with more waiting says "{n} more after this." as the
   last row of the "who is asking" box, and every request after the first in the window starts with "New request."
   (its job: a person who thinks a tap didn't work can't take the next request for the same one). It is built with
   the window from the two numbers the request already carries and never changes after the first frame (no live count,
@@ -4691,7 +4735,7 @@ handshake removes the frame and closes its port, as `destroy()` does.
   parent origin and expiry (`recordAad`, `packages/core/src/layouts.ts:143`); records, Web Lock and BroadcastChannel
   are per app.
 - Another tab's message is never trusted as data. Each is parsed with exact keys (`parseVaultBroadcast`). `links` (a
-  tab relayed a link change: a Cancel, a Remove, D864's cancel or D865's removal after "I didn't do this") carries
+  tab relayed a link change: a Cancel, a Remove, D864's cancel or D865's removal after "Remove this link") carries
   nothing and only drops the cached list of the wallet's sign-in methods and the read in flight
   (`dropAccountCache`): no list, session end, event or chain read comes from it. The worst forged ones do, sent over
   and over, is defeat the 5 s cache: one `get_account` read per `hana.account()` call, nothing more. Tests `packages/web/test/vault/linking.test.ts`
@@ -4744,7 +4788,7 @@ providers; a linked member's export on both is e2e-tested, `apps/e2e/tests/linki
   activating (own → member) is confirmed on both providers again, or refused. A pin read that fails or doesn't answer
   within 1 s (`PIN_READ_TIMEOUT_MS`, a stuck IndexedDB) fails closed: a path that isn't the identity's own is
   confirmed on both providers again, as on a pin mismatch, or refused; the own path goes on (the pairing check covers
-  it). **Clearing** (D982): a removal started from the vault's own notice (`MemberRemove`: "I didn't do this", or
+  it). **Clearing** (D982): a removal started from the vault's own notice (`MemberRemove`: "Remove this link", or
   "Remove this email" after a cancel) deletes that identity's pin first (memory synchronously, then the store, not
   waited for: a store that fails or never answers never stops the removal), whatever decision 16's switch says; another app's pin has another key and
   is neither read nor deleted; a removal made in Home or from the other sign-in method can't reach this site's
@@ -4923,13 +4967,15 @@ providers; a linked member's export on both is e2e-tested, `apps/e2e/tests/linki
   the … from this wallet?", Remove it / Go back) and ends on what became of it; removing ends that sign-in's access from
   now on only, so its result tells a user who didn't add it to move the money to a wallet only they can open.
   "That was me" (D961; D865's "Don't ask again on this device", which it replaces, stored the same) is remembered per
-  browser in `localStorage` on `authOrigin` (`hana.ml.<linkId>`, an opaque hash; "I didn't do this" then "Sign in to
+  browser in `localStorage` on `authOrigin` (`hana.ml.<linkId>`, an opaque hash; "Remove this link" then "Sign in to
   move money out" stores nothing): anyone with script there could set or clear it, which only hides or shows the
   question. The partner's page can't (another origin), and neither can whoever made the link from their own device;
   but on a browser they share with the member (a family computer, an unlocked laptop) they can press "That was me"
   themselves, or set the key, and the member isn't asked there again about that link (another browser, a private
   window, or a new link still asks). The notice says the other sign-in "may not be yours" and sends anyone unsure to
-  "I didn't do this", which removes nothing until confirmed. It is kept per link: `linkId` hashes both identity keys and the
+  "Remove this link" (D1071; before it, "I didn't do this"), which removes nothing until confirmed. The same button serves
+  someone who made the link and now wants it gone, and the removal is the same either way: the answer never said who
+  made the link, and nothing (no event, alert or mail) ever depended on it. It is kept per link: `linkId` hashes both identity keys and the
   link's on-chain start time (`effective_at_ms`), never the browser's clock, so a later link of the same pair, or a
   link into another wallet, asks again in that browser. No time limit on the notice: an end after N days would let
   whoever made a link wait it out until the member's first sign-in, and would leave a member past it no way to remove
@@ -4978,6 +5024,55 @@ providers; a linked member's export on both is e2e-tested, `apps/e2e/tests/linki
 - **Enumeration**: the popup shows one generic "Too many attempts. Try again later." for every limit and says
   nothing about whether an address has a wallet; case B's screen appears only after the user proved the address with
   its code.
+
+### The approval window trusts the vault for the user's own addresses (Sodax rows piece B; built, nothing reads it yet)
+
+The vault sends `ownAddresses: { evm, stellar }` on `hana:approve-request` beside a request its own reading takes as a
+Sodax swap or bridge to the user's own wallets (`docs/architecture.md` "The user's own addresses for the Sodax
+rows"). The Sodax rows (piece C) will use them to prove, from the window's own decoding, that a swap pays the user.
+Until then nothing on screen reads them, so this branch changes no word, row or button.
+
+- **What the window newly trusts**: that these two addresses are the user's. It already trusts the vault for
+  `address` (the "Your account" row of every window), over the same authenticated channel (`event.origin ===
+  vaultOrigin` and the exact vault window, "The popup accepts nothing from the partner page" above), so this is the
+  same kind of fact from the same source. It takes no statement about the request itself: no "the receiver is fine"
+  flag. A compromised vault origin is out of scope as before (it holds every key already).
+- **Only the vault can set them** (SR R10, T15): the window takes requests only from the authenticated vault, so a
+  message the partner page posts with addresses of its choosing is neither shown nor answered; the partner's port
+  takes exact keys, so a sign request carrying an `ownAddresses` in its params or beside them is dropped before any
+  window; and the vault fills the field from its session (`s.addresses`), never from the request. A page that builds
+  a swap paying an account of its choosing gets no field at all (the vault's reading with the session's addresses
+  calls it someone else's).
+- **The vault and the window can't disagree on the account** (T14): the validator refuses the whole message unless
+  the signing chain's address in the pair is exactly the request's `address`, which the approval digest binds; the
+  vault checks the same before sending. The other chain's address is not in the digest: it only ever decides what the
+  window shows, never what is signed, and putting it in the digest would change the digest of every Sodax request
+  and break approvals between older and newer bundles. Decided not to (D1079, decided while building, to confirm with the
+  Tech Lead; the plan's R10 question).
+- **Strict validator**: exactly `evm` and `stellar`; the EVM address only in its EIP-55 form (no lowercase or
+  uppercase spelling, no bad checksum); a G… account only (no contract, muxed account or seed); only on an `evm_tx`
+  or `stellar_tx` request; never on the consent screen. Anything else refuses the whole message.
+- **When it is sent**: only for a request the shared reader's full checks (`readSodaxDeposit` with the session's own
+  addresses as receivers, never the window's display-only mode or a per-chain helper) read as a swap or the bridge,
+  for every app. Every other request is the older message byte for byte. The decision never refuses or throws, so
+  signing is unchanged for every app (R11). The hub-call reading behind it is internal now (`hubCalls`): the exported
+  `readSodaxHubCalls` and the demo's `checkSodaxHubCalls`, which read hub calls with no contract or network check,
+  were removed (a low from piece A's review).
+- **Older and newer bundles** (fail closed): a new window with an older vault gets no field and shows the request as
+  today. An older window with a new vault refuses the message (its exact keys) and shows nothing, so nothing is
+  approved from it; the request ends when the user closes the window (4001) or at 5 min. Only a window loaded from
+  the older bundle while the vault is newer can hit this, during a deploy. No SDK version gate is needed (D393's is
+  for the partner's port; this message never reaches the partner's SDK).
+- **Not covered yet** (piece C's to settle): a swap paying someone else carries no field, so the window can't say
+  whose account it is (it reads as today: red, "Journear can't check what this does"); the reading uses the mainnet
+  demo's reviewed Sodax assets (Base and Stellar; ETH, USDC, EURC and XLM) until piece C's reviewed calls and hub-asset
+  table; a swap's deadline is checked on the vault's clock, and the window will check on its own.
+
+Tests: `packages/core/test/sodax-own-addresses.test.ts` (when it is sent, every shape the validator refuses, an older
+window's exact keys frozen, not in the digest), `packages/web/test/vault/sodax-own-addresses.test.ts` (a demo and a
+live app, the bridge, no field elsewhere, the partner's port can't add it), `packages/web/test/auth/approve-page.test.ts`
+(no visible change, a mismatched pair, the partner page, an older vault), `apps/e2e/tests/approval-own-addresses.spec.ts`
+(the real pages, both bundle mixes).
 
 ### The login popup trusts the vault's app facts
 
@@ -6676,8 +6771,10 @@ behaviour is unverified until a person runs the probe (`gasUsed` after refunds, 
 `balanceOf` lies shows none, and stays partial when its own log names the grant (the anvil lane's fixture; the
 window's red line for an unknown call stays); one that lies in its log and its view alike can't be caught by reading
 it; a permission given with no standard log isn't read; Permit2's expiry isn't shown; Permit2's code at its address
-is checked by the probe against a pinned hash per chain (none pinned yet: a person pins it after comparing it with
-the verified Permit2; a chain without it has no Permit2 rows, since only its logs nominate it). "Would fail, short of
+is checked by the probe against a pinned hash per chain (Sepolia and Base Sepolia pinned 2026-12-15, each read from
+three public providers and matched with the explorer's verified Permit2; re-derived by the Tech Lead the same day on their own
+machine, operations.md "Permit2 code hash pins"; a chain without Permit2 has no Permit2 rows, since only its logs
+nominate it). The pin is checked by the probe only: the engine itself doesn't read Permit2's code at run time. "Would fail, short of
 funds" is worded as a caution, not as harmless: an app holding the signed transaction can send it later, once the
 account has the funds (review L1 of PR 270). A provider that invents a permission log only adds a read, which the other provider must match.
 The security review of PR 230, its re-review and their fixes: D976's dated blocks.
@@ -6694,11 +6791,11 @@ sign on Base (8453) and Stellar's public network, at most $9.99 per transaction,
 | The demo reaches a production env | Four independent layers, all on the env's own facts: the vault's build constants (`devEnv`, `network`), the API (`isDevEnv(ENV_NAME)` and `NETWORK = testnet`) before it serves `mainnetDemo: true`, the writers (CLI and `AdminRpc.setMainnetDemo` refuse outside a dev testnet env), and a D1 trigger that refuses the switch for a live scope. The manifest schema accepts only testnet today | `vault/vault.ts` `demoBuild`, `src/mainnet-demo-setting.ts`, `changes/settings.ts`, `scripts/lib/admin-settings.ts`, migration 0013 |
 | A partner (or any script on its page) turns it on | No partner method or control; ConsoleRpc has none; a member actor is refused by AdminRpc; partners don't see the flag | `rpc/admin.ts`, `rpc/console.ts` |
 | A page drains the wallet | Every demo request goes through the approval popup (never auto-approved, whatever policy) with the red banner and its value; at most $9.99 each. There is no daily cap (the user's choice): a user who approves N requests can lose N × $9.99, up to the balance, so the popup warns when the wallet holds more than $10 | `vault/vault.ts` `sign`, `auth/approve-page.ts` |
-| Something moves more than it shows | Fail closed: only listed shapes are valued (plain sends, USDC transfers and approvals, Sodax deposits with exactly the expected hub calls (a swap's two, or a USDC bridge's four, D476), Stellar payments, account creation, a USDC trustline, Sodax's Soroban deposit with exactly its auth); every movement and the maximum fee are counted, rounded up; decoders are the approval page's canonical ones, so the vault values what the chain executes. An unknown call, token, operation, typed data or auth entry is refused | `packages/core/src/mainnet-demo.ts` |
-| Earlier funds in the user's Sodax hub wallet are spent by a crafted deposit | A deposit's hub calls must be exactly `approve(intents, g ≤ amount)` on the deposited asset's hub asset and `createIntent` with that input and an amount ≤ g, or exactly the four calls of a USDC ⇄ USDC bridge (D476): `approve(sodaUSDC, amount)` and `deposit(srcHub, amount)` of exactly the deposited amount, `withdraw(dstHub, amount × 10^(18−srcDecimals))` and the hub asset manager's `transfer(dstHub, recipient, delivered, 0x)` with delivered the exact conversion, every `value` 0. So the bridge can spend only the deposit: it withdraws exactly the shares its deposit minted and delivers exactly what that withdrawal yields, as long as the vault charges no fee: `tokenInfo` read zero deposit and withdrawal fees for both hub assets on 2026-11-09 (D476), to read again before enabling. A non-zero fee would make it revert and strand the funds, or draw that fee from earlier sodaUSDC or destination hub-asset balance | `checkSodaxHubCalls`, `checkBridgeCalls` |
-| A page sends a bridge to someone else | The bridge's recipient must be canonical for the destination (20 bytes on Base; 44 bytes on Stellar with the `00000012` account prefix) and equal to the session's own address on that chain, compared in the encoded form the hub receives; the vault passes both session addresses (`{ wallets }`) and refuses before any popup. The popup holds only the signing chain's address, so it shows the recipient from the bytes instead (a popup-only `'shown'` mode that doesn't bind; without either a bridge is refused). EURC, ETH and XLM are refused: both hub assets must be the pinned USDC pair and differ. The deposit's spoke `to`, the hub wallet the funds reach first, must be exactly the signing address's own hub wallet, computed offline from the signing address (the vault and the popup both check it, so the popup names a recipient only once it's verified; D476, issue (r)). This binds a request of the bridge's shape only: a plain send, or a Sodax swap or plain deposit whose spoke `to` is another hub wallet, can still move up to the cap elsewhere, as before | `checkBridgeCalls`, `bridgeRecipient`, `vault/signing.ts` |
-| A page sends a swap or a deposit to someone else | Every Sodax deposit the demo signs, on Base and Stellar (a swap's two hub calls, a bridge's four, an empty-data deposit), must have exactly the signing address's own hub wallet as its spoke `to`, computed offline. A swap's intent must be the user's own: `creator` the own hub wallet, `srcChain` and `srcAddress` the signing chain and address, `dstChain` a demo chain with `dstAddress` canonical for it and equal to the session's own address there, `solver` zero, `data` empty, `outputToken` a listed asset of the destination chain, `allowPartialFill` false, and `deadline` non-zero and at most an hour ahead, so an intent can't lock the funds with no expiry (the demo won't sign a cancel). The vault refuses before any popup (`mainnet_demo_wrong_destination`, or `mainnet_demo_unknown_call` for the solver, data, output asset, partial fill and deadline). The popup checks everything but the other chain's address, which it doesn't hold, and names the recipient only once its checks pass (D492). The minimum output isn't enforced, so a compromised page can make a swap worth almost nothing to the user, under the $9.99 cap; the popup shows it (`Minimum you receive: …`, from its own decoding, with the pinned decimals and symbol) so the user can see that before approving | `packages/core/src/mainnet-demo.ts` `checkSodaxHubCalls`, `checkSwapIntent`; D492 |
-| A bridge's funds get stuck | Accepted for the demo (D476), under the $9.99 cap: unlike a swap there is no solver refund path. A hub revert (for example no destination liquidity) leaves the funds in the user's hub wallet, where key export applies, since `sodax.recovery.withdrawHubAsset` (a `sendMessage` to the connection contract) stays refused; this assumes the hub wallet runs the four calls atomically, which is the SDK's comment, not verified. A missing Stellar trustline or an unfunded destination account fails after the hub transfer, so key export likely can't help and recovery depends on Sodax re-delivering (unconfirmed). Only the sample page blocks a missing trustline; the vault doesn't check the destination account. A Sodax redeploy of a pinned address fails closed (bridges are refused) | `MAINNET_DEMO.sodaxBridge`; D476 |
+| Something moves more than it shows | Fail closed: only listed shapes are valued (plain sends, USDC transfers and approvals, Sodax deposits with exactly the expected hub calls (a swap's two, or a USDC bridge's four, D476), Stellar payments, account creation, a USDC trustline, Sodax's Soroban deposit with exactly its auth); every movement and the maximum fee are counted, rounded up; decoders are the approval page's canonical ones, so the vault values what the chain executes. An unknown call, token, operation, typed data or auth entry is refused | `packages/core/src/mainnet-demo.ts`; a Sodax deposit's shape: `packages/core/src/sodax-deposit.ts` |
+| Earlier funds in the user's Sodax hub wallet are spent by a crafted deposit | A deposit's hub calls must be exactly `approve(intents, g ≤ amount)` on the deposited asset's hub asset and `createIntent` with that input and an amount ≤ g, or exactly the four calls of a USDC ⇄ USDC bridge (D476): `approve(sodaUSDC, amount)` and `deposit(srcHub, amount)` of exactly the deposited amount, `withdraw(dstHub, amount × 10^(18−srcDecimals))` and the hub asset manager's `transfer(dstHub, recipient, delivered, 0x)` with delivered the exact conversion, every `value` 0. So the bridge can spend only the deposit: it withdraws exactly the shares its deposit minted and delivers exactly what that withdrawal yields, as long as the vault charges no fee: `tokenInfo` read zero deposit and withdrawal fees for both hub assets on 2026-11-09 (D476), to read again before enabling. A non-zero fee would make it revert and strand the funds, or draw that fee from earlier sodaUSDC or destination hub-asset balance | `packages/core/src/sodax-deposit.ts` (`hubCalls`, `checkBridgeCalls`; internal, reached only through `readSodaxDeposit` and the per-chain readers, which check the contract and network first) |
+| A page sends a bridge to someone else | The bridge's recipient must be canonical for the destination (20 bytes on Base; 44 bytes on Stellar with the `00000012` account prefix) and equal to the session's own address on that chain, compared in the encoded form the hub receives; the vault passes both session addresses (`{ wallets }`) and refuses before any popup. The popup holds only the signing chain's address, so it shows the recipient from the bytes instead (a popup-only `'shown'` mode that doesn't bind; without either a bridge is refused). EURC, ETH and XLM are refused: both hub assets must be the pinned USDC pair and differ. The deposit's spoke `to`, the hub wallet the funds reach first, must be exactly the signing address's own hub wallet, computed offline from the signing address (the vault and the popup both check it, so the popup names a recipient only once it's verified; D476, issue (r)). This binds a request of the bridge's shape only: a plain send, or a Sodax swap or plain deposit whose spoke `to` is another hub wallet, can still move up to the cap elsewhere, as before | `packages/core/src/sodax-deposit.ts` `checkBridgeCalls`, `ownRecipient`; `vault/signing.ts` |
+| A page sends a swap or a deposit to someone else | Every Sodax deposit the demo signs, on Base and Stellar (a swap's two hub calls, a bridge's four, an empty-data deposit), must have exactly the signing address's own hub wallet as its spoke `to`, computed offline. A swap's intent must be the user's own: `creator` the own hub wallet, `srcChain` and `srcAddress` the signing chain and address, `dstChain` a demo chain with `dstAddress` canonical for it and equal to the session's own address there, `solver` zero, `data` empty, `outputToken` a listed asset of the destination chain, `allowPartialFill` false, and `deadline` non-zero and at most an hour ahead, so an intent can't lock the funds with no expiry (the demo won't sign a cancel). The vault refuses before any popup (`mainnet_demo_wrong_destination`, or `mainnet_demo_unknown_call` for the solver, data, output asset, partial fill and deadline). The popup checks everything but the other chain's address, which it doesn't hold, and names the recipient only once its checks pass (D492). The minimum output isn't enforced, so a compromised page can make a swap worth almost nothing to the user, under the $9.99 cap; the popup shows it (`Minimum you receive: …`, from its own decoding, with the pinned decimals and symbol) so the user can see that before approving | `packages/core/src/sodax-deposit.ts` `checkSpokeHubWallet`, `checkSwapIntent`, through `mainnet-demo.ts`; D492 |
+| A bridge's funds get stuck | Accepted for the demo (D476), under the $9.99 cap: unlike a swap there is no solver refund path. A hub revert (for example no destination liquidity) leaves the funds in the user's hub wallet, where key export applies, since `sodax.recovery.withdrawHubAsset` (a `sendMessage` to the connection contract) stays refused; this assumes the hub wallet runs the four calls atomically, which is the SDK's comment, not verified. A missing Stellar trustline or an unfunded destination account fails after the hub transfer, so key export likely can't help and recovery depends on Sodax re-delivering (unconfirmed). Only the sample page blocks a missing trustline; the vault doesn't check the destination account. A Sodax redeploy of a pinned address fails closed (bridges are refused) | `MAINNET_DEMO.sodaxBridge` (the shared reader's `SODAX.bridge`); D476 |
 | The price feed lies or fails (D436) | CoinGecko is trusted only within a per-asset band. The API takes live × 1.05, rounded up, clamped to floor (ETH $1,000, XLM $0.07, USDC $0.95, EURC $1.00) and ceiling (the fixed table); the vault re-checks every book against the same band and age limit (`parseMainnetDemoPrices`) and values with the fixed table for anything it refuses, or for an asset with no usable live price. **Worst case:** a lying feed makes the real value of a request worth at most ceiling ÷ floor more than the cap suggests: 8× for ETH (0.00999 ETH passes the cap; about $14.61 at the 2026-12-14 market, at most $79.92 with ETH at the band's top), about 14× for XLM (142.7 XLM; about $17.53 at the market, at most $142.71), about 1.1× for USDC ($11.04), 1.35× for EURC ($13.49) (D1066). It cannot lift the $9.99 cap or sign anything the valuation refuses. The balance warning uses the same prices, so it can be understated by the same ratio | `packages/core/src/mainnet-demo-prices.ts`, `apps/api/src/mainnet-demo-prices.ts`, `vault.ts` `appConfig` |
 | The CoinGecko key leaks | The key (`COINGECKO_API_KEY`, optional) only ever goes in CoinGecko's own header to its own hosts; redirects aren't followed, it is never in a URL, cache key, log or answer, and CoinGecko's error text isn't logged. It's only used for a request about an app with the demo on, in a dev testnet env. Leaked anyway: CoinGecko's billing and quota for that key, nothing of Hana's | `apps/api/src/mainnet-demo-prices.ts` |
 | The price table goes stale (the market rises above it) | Prices set well above the market; a request that depends on a fixed price is refused after the table's expiry (45 days after review) | `MAINNET_DEMO.validUntilMs` |
@@ -6814,8 +6911,10 @@ Code: `packages/core/src/policy/` (validator, matcher, `policyId`, usage); the v
   own demo check-in is listed on each chain where `demo-check-in.ts` pins it, from its checked-in artifact (D854).
   Everything is rendered with `textContent` (`dom.ts`). A verified mark says which contract it is, not that the listed
   functions or limits are safe.
-- **The shorter consent window (simpler approvals piece 5, D1058; built, switched off in every env by the manifest's
-  `approvalWindow.simplerConsent`).** Switched on, the window shows a short main view and today's rows word for word
+- **The shorter consent window (simpler approvals piece 5, D1058; built; the manifest's
+  `approvalWindow.simplerConsent`, on for sandbox-dev since D1070, off in every other env; the schema refuses it, and
+  the other two approval-window switches, `true` outside a testnet `local*` or `sandbox*` env,
+  `approvalWindowProblems`).** Switched on, the window shows a short main view and today's rows word for word
   under "More details" (`render-consent.ts` `simpleRows`, `technicalRows`). What stays in view, for every policy (a
   test holds each item outside `<details>`, over every fixture and generated policies): the app's name and website, the
   shared-wallet line, the test-app or real-money demo note, both red lines (now before the amber line), the amber line,
@@ -6830,7 +6929,10 @@ Code: `packages/core/src/policy/` (validator, matcher, `policyId`, usage); the v
   red, how many can send to anyone, the number of signature kinds and of tokens to hold, the note that approvals
   already given keep working, both buttons and the guard's line. What is folded: the app's own label (the app's
   wording, now not directly above "Allow"; the later "Auto-approving under {label} is on." names it), the actions'
-  technical names, raw amounts, known networks' passphrases, network numbers, the explorer links, D116's full note. A test also holds
+  technical names, raw amounts, on EVM the "Most network fee each time" row and the amount rows' ", fees included"
+  (the main view's "Most it can send each time" and "a day" are the same limits, `value + max fee`, without those
+  words; the fee limit is in view on Stellar only), known networks' passphrases, network numbers, the explorer links,
+  D116's full note. A test also holds
   that the fold holds today's rows word for word and in order, so nothing is dropped. **"Tokens: No limit"** is said
   in view on every network because no policy rule caps a token amount: `match.ts` checks `value + max fee`, the fee
   and the count only, and the decoder registry is empty, so a listed `deposit(uint256)` or `approve(address,uint256)`
@@ -7243,6 +7345,28 @@ $9.99 through per transaction (by the ratio). Review them against a live source 
 **(s) The NEAR relay pays for anyone holding a publishable key while `requireKnownAccount` is off. Accepted on testnet only, open before mainnet (D735).** With the setting on (the default, sandbox-dev included) only accounts the wallet directory holds for one user of the app's scope are served, and every spend is bounded per directory user. Off (testnet only), anyone with an app's public key can activate fresh implicit accounts and relay zero-deposit calls to the allowlisted contracts from keys they make up, bounded by the per-IP, per-sender, per-app and env-wide limits and the NEAR budgets ("The NEAR meta-transaction relay"). With it on, sybil users with real sessions remain, bounded by the per-app and env budgets (about 18 users fill an app's day on sandbox-dev). Before mainnet: who pays and the budgets (readiness 1.21).
 
 **(t) The `key_exported` row is best effort. Open, decision needed before mainnet (readiness 1.23, D781).** The export window's `/v1/login` and a Home derive write it with `inBackground` after the answer is built (`waitUntil`, errors swallowed): the key can reach the page before the row exists; a failed insert, or an env missing `USER_ID_KEY` or `IDENTITY_SUB_KEY`, is logged `key_export_unrecorded` (warn, request id only) and never retried; and when the API's answer is lost or it fails after the relay, the page recovers the outcome from NEAR (D581) and shows the key while the API wrote no row. So staff's "Key exports" list can miss an export; it is never written for a derive that didn't happen. The same for every chain; older than NEAR. Options: await the insert before the 200 (a D1 outage then fails exports), or keep best effort and alert on `key_export_unrecorded`.
+
+**(u) Sodax can change its programs at any time, with no notice. Open (Sodax's design; watched by a person-run check,
+not prevented).** Read from the chain on 2026-12-15 by `check-reviewed-programs`, two public providers per network
+agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.md` "Sodax upgrade watch"):
+- Sonic's Intents, Hub Asset Manager and Hub Wallet Factory and Base's Asset Manager, the programs every Sodax deposit
+  the mainnet demo signs goes through, are upgradeable proxies (UUPS). Their owner is a Safe (v1.4.1) needing **3 of
+  4** signatures, the same four signers on Sonic and on Base, no module and no guard. **No timelock** sits between the
+  Safe and the programs: three signatures replace a program's code in one transaction, effective at once.
+- Stellar's Asset Manager (`CCGF…HCJ3`, a Soroban contract) stores as its `Admin` an account whose own key has weight
+  0 and whose three signers of weight 1 meet thresholds of 2: **2 of 3**, no timelock seen. That this `Admin` is what
+  can replace the contract's Wasm is assumed, not confirmed (no public source).
+- What it gives: after an upgrade the same request bytes can do something else (send the deposit elsewhere, let
+  anyone fill an intent), and the window would read them exactly as before. The owner can also choose which solvers
+  fill and add spoke chains; those are not watched, nor the Stellar contract's `Connection`, `Executor` and `RateLimit`
+  settings.
+- What exists: `check-reviewed-programs <env>` (also `deploy-check <env> --only reviewed-programs`) compares the
+  implementation, code hashes, owner and the Safe's signers, modules, guard and fallback handler (EVM) and the Wasm
+  hash and admin's signers (Stellar) with the record, read-only, after checking that both providers are fresh and
+  close to each other; any difference, a disagreement, a stale or lagging provider or an empty answer fails, and the runbook says to switch the
+  reviewed calls off (simpler approvals piece 6's `approvalWindow.reviewedPrograms`, once built) until a re-review. It
+  detects only when someone runs it; nothing alerts by itself until a watchdog probe exists. Not known (asked of
+  Sodax, S4): who the signers are, and whether upgrades are announced.
 
 **(r) The mainnet demo's USDC bridge didn't bind the spoke `to` (the hub wallet). Fixed, live on sandbox-dev (D476; security review of 2026-11-09, High).** A compromised page on the allowed app could build a correct bridge with the user's own recipient and set `to` to another hub wallet: the funds are delivered there first, and the popup still showed the user's own recipient. `checkBridgeCalls` now requires `to` to be exactly the signing address's own hub wallet, computed offline (`sodaxHubWallet`, the same maths in the vault and the popup, no network read at signing), so the vault refuses before any popup and the popup names a recipient only once the hub wallet is verified. Tests: `packages/core/test/mainnet-demo.test.ts` (the factory's own answers as vectors; empty, wrong length, another user's, the wrong chain's relay id, both directions and both modes), `packages/web/test/vault/mainnet-demo.test.ts`, `packages/web/test/auth/approve-page.test.ts`. Residual: the formula is what the factory's UUPS implementation `0x0b45be992010f95d428c03cc67751827ed65cf9a` computes on 2026-11-09; the owner can upgrade it, and a change that alters the derivation makes bridges refused until the formula is reviewed and rebuilt (fail closed). The check proves the address, not the wallet's code. Extended to swaps and plain deposits (from `fix/demo-swap-hub-wallet`, live on sandbox-dev, D492): the check now sits in `checkSodaxHubCalls` and covers every Sodax deposit, so a factory upgrade that changes the derivation refuses them all. A swap's intent is bound with it: creator, source, destination, solver, data and output asset (D492), closing the spec's R5 for where a swap's output goes. Still open: the intent's minimum output isn't enforced, so a compromised page can set it to almost nothing and a filler could take the deposit for dust, bounded by the $9.99 cap. The popup shows the minimum, so the user can see it before approving.
 

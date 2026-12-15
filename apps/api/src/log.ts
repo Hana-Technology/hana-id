@@ -92,6 +92,16 @@ export interface LogFields {
   priceSource?: 'pro' | 'demo' | 'public';
   /** The login relay (login-relay.ts, D984): which route carried the relayId (never the relayId itself). */
   relayIdIn?: 'header' | 'path';
+  /**
+   * D1077, the owner's "end every session" floor (vault/floor.ts): the stored floor and the one before it (chain times,
+   * ms, public on chain), the age of the last good read, how many providers' reads failed (counts, never a URL), and
+   * the shares a sweep ended.
+   */
+  floorMs?: number;
+  previousFloorMs?: number;
+  floorAgeMs?: number;
+  failedReads?: number;
+  ended?: number;
 }
 
 /**

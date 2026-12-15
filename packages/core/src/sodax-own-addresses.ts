@@ -1,0 +1,43 @@
+// When the vault tells the approval window the user's own addresses (for the Sodax rows of the approval window):
+// `ownAddresses` on hana:approve-request (protocol.ts OwnAddresses, isOwnAddresses). The vault sends them
+// only beside a request it reads itself, with the shared reader's full checking entry point (sodax-deposit.ts
+// readSodaxDeposit, never its display-only mode or a per-chain helper), as a Sodax deposit with hub calls: a swap or
+// the bridge, read completely and delivered to the user's own wallets. Every other request (a plain deposit with no
+// hub calls, a Sodax call the reader doesn't vouch for, anything else at all) carries no field, so its message is
+// exactly the one older windows take.
+//
+// SECURITY: the addresses are the session's own, never anything from the request or the partner page; and the signing
+// chain's address must be the request's `address` (the one the approval digest binds), in the form the window's
+// validator takes, or nothing is sent. Nothing here decides whether the request is signed: it never throws, and a
+// request it can't read just carries no field.
+import type { ApprovalSubject } from './approval.ts';
+import { decodeApprovalRequest } from './decode/request.ts';
+import { type OwnAddresses, isOwnAddresses } from './protocol.ts';
+import { type SodaxAssetListing, readSodaxDeposit } from './sodax-deposit.ts';
+
+export interface SodaxOwnAddressesOptions {
+  /** The assets the reader may read (the vault passes MAINNET_DEMO, the reviewed list of Sodax's assets on Base and Stellar). */
+  readonly listing: SodaxAssetListing;
+  /** The vault's server-corrected time, which a swap's deadline is checked against. */
+  readonly nowMs: number;
+}
+
+/**
+ * The session's own addresses to send beside `subject`, or null to send none. Non-null only for an EVM or Stellar
+ * transaction signed by the session's own address on that chain that the shared reader reads, with `wallets` as the
+ * receivers, as a Sodax swap or bridge. Never throws.
+ */
+export function sodaxOwnAddresses(subject: ApprovalSubject, wallets: OwnAddresses, options: SodaxOwnAddressesOptions): OwnAddresses | null {
+  try {
+    if (!((subject.kind === 'evm_tx' && subject.chain === 'evm') || (subject.kind === 'stellar_tx' && subject.chain === 'stellar'))) return null;
+    if (subject.address !== (subject.chain === 'evm' ? wallets.evm : wallets.stellar)) return null;
+    const own: OwnAddresses = { evm: wallets.evm, stellar: wallets.stellar };
+    // Only what the window's validator takes: a field it would refuse would drop the whole request there.
+    if (!isOwnAddresses(own, subject.kind, subject.chain, subject.address)) return null;
+    const reading = readSodaxDeposit(decodeApprovalRequest(subject), subject.address, { listing: options.listing, receivers: { wallets: own }, nowMs: options.nowMs });
+    return reading.kind === 'swap' || reading.kind === 'bridge' ? own : null;
+  } catch {
+    // A request that doesn't decode is the window's to show as unreadable; it carries no field.
+    return null;
+  }
+}

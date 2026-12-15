@@ -7,6 +7,7 @@
 // an import cycle through vault/endpoints.ts.
 import { AUTO_APPROVE_PERSON_MS, CONSENT_ID_BYTES } from '@hana-id/core/home';
 import { base64UrlDecode } from '../bytes.ts';
+import { cutOffSql, floorSql, notCutOffSql } from './floor-sql.ts';
 import { blob } from './shares.ts';
 
 /** Sent by the vault on GET /v1/app (`Origin: VAULT_ORIGIN` only); carries the 128-bit consent id. */
@@ -21,12 +22,17 @@ export const SHARE_HEADER = 'x-hana-share';
  * the next unlock or touch (D55), so this read can end a session only where unlock would refuse it for good, and never
  * slides or extends anything (D539). One uncached D1 statement.
  */
-export async function shareStatus(db: D1Database, appId: string, shareId: Uint8Array, originAllowed: (origin: string) => boolean): Promise<'live' | 'revoked'> {
+export async function shareStatus(db: D1Database, appId: string, shareId: Uint8Array, originAllowed: (origin: string) => boolean, signer: string): Promise<'live' | 'revoked'> {
+  // D1077: a share the owner's stored floor cuts off is `revoked` here at once, before the sweep reaches its row, so an
+  // open, shown tab ends at its next check. The stored floor only: this read never waits for the chain or refuses.
   const r = await db
-    .prepare('SELECT s.revoked_at, s.partner_origin, a.persistence FROM vault_shares s JOIN apps a ON a.id = s.app_id WHERE s.share_id = ?1 AND s.app_id = ?2')
-    .bind(shareId, appId)
-    .first<{ revoked_at: number | null; partner_origin: string; persistence: string }>();
-  if (!r || r.revoked_at !== null || r.persistence !== 'session' || !originAllowed(r.partner_origin)) return 'revoked';
+    .prepare(
+      `SELECT s.revoked_at, s.partner_origin, a.persistence, ${cutOffSql('s.session_opened_at', 's.created_at', floorSql('?3'))} AS cut_off
+         FROM vault_shares s JOIN apps a ON a.id = s.app_id WHERE s.share_id = ?1 AND s.app_id = ?2`,
+    )
+    .bind(shareId, appId, signer)
+    .first<{ revoked_at: number | null; partner_origin: string; persistence: string; cut_off: number }>();
+  if (!r || r.revoked_at !== null || r.cut_off || r.persistence !== 'session' || !originAllowed(r.partner_origin)) return 'revoked';
   return 'live';
 }
 /** Revoked rows are kept this long, then pruned (a share-mode row's replay is stopped by the share's counter). */
@@ -80,21 +86,25 @@ export interface NewConsent {
   expiresAt: number;
 }
 
-/** The share is live and its counter is `counter - 1`: the condition of a signed, in-order use (shares.ts). */
-const liveAt = (share: string, app: string, counter: string, now: string): string =>
-  `EXISTS (SELECT 1 FROM vault_shares s WHERE s.share_id = ${share} AND s.app_id = ${app} AND s.counter = ${counter} - 1 AND s.revoked_at IS NULL AND ${now} < s.idle_until AND ${now} < s.abs_expires_at)`;
+/**
+ * The share is live and its counter is `counter - 1`: the condition of a signed, in-order use (shares.ts). With
+ * `signer` (the register, D1077) the share must also not be cut off by the owner's stored floor, in the same statement:
+ * a sign-in the owner ended can't start auto-approving in the minute before the sweep. A revoke never takes it.
+ */
+const liveAt = (share: string, app: string, counter: string, now: string, signer?: string): string =>
+  `EXISTS (SELECT 1 FROM vault_shares s WHERE s.share_id = ${share} AND s.app_id = ${app} AND s.counter = ${counter} - 1 AND s.revoked_at IS NULL AND ${now} < s.idle_until AND ${now} < s.abs_expires_at${signer ? ` AND NOT ${cutOffSql('s.session_opened_at', 's.created_at', floorSql(signer))}` : ''})`;
 
 /**
  * The counter move of a consent call. `approved`: the call is the Allow a person just pressed in Journear's window
  * (the register), so the share's `last_approved_at` is written with it (D971, migration 0038), in this same
  * statement. The device's revoke proves no person (the partner page can ask for it) and writes no time.
  */
-const advance = (db: D1Database, appId: string, shareId: Uint8Array, counter: number, now: number, approved: boolean): D1PreparedStatement =>
+const advance = (db: D1Database, appId: string, shareId: Uint8Array, counter: number, now: number, approved: boolean, signer?: string): D1PreparedStatement =>
   db
     .prepare(
-      `UPDATE vault_shares SET counter = ?3${approved ? ', last_approved_at = ?4' : ''} WHERE share_id = ?1 AND app_id = ?2 AND counter = ?3 - 1 AND ?4 < idle_until AND ?4 < abs_expires_at AND revoked_at IS NULL RETURNING counter`,
+      `UPDATE vault_shares SET counter = ?3${approved ? ', last_approved_at = ?4' : ''} WHERE share_id = ?1 AND app_id = ?2 AND counter = ?3 - 1 AND ?4 < idle_until AND ?4 < abs_expires_at AND revoked_at IS NULL${signer ? ` AND ${notCutOffSql('?5')}` : ''} RETURNING counter`,
     )
-    .bind(shareId, appId, counter, now);
+    .bind(...[shareId, appId, counter, now, ...(signer ? [signer] : [])]);
 
 /**
  * Registers a consent and revokes the session key's previous one (`revoked_by = 'device'`), in one D1 batch (one
@@ -103,20 +113,22 @@ const advance = (db: D1Database, appId: string, shareId: Uint8Array, counter: nu
  * primary key is the replay check, and prune keeps those rows until they expire (D510). `advanced` is null when the
  * counter did not move (a 'session'-mode refusal).
  */
-export async function registerConsent(db: D1Database, c: NewConsent, counter: number, now: number): Promise<{ created: boolean; advanced: number | null }> {
+export async function registerConsent(db: D1Database, c: NewConsent, counter: number, now: number, signer: string): Promise<{ created: boolean; advanced: number | null }> {
   if (c.shareId) {
+    // D1077: each statement also needs the share not cut off by the owner's stored floor (`signer`), so a sign-in the
+    // owner ended registers nothing and moves nothing; the refusal then names it (endpoints.ts `refusal`).
     const [, inserted, advanced] = await db.batch<{ counter: number }>([
       db
-        .prepare(`UPDATE vault_consents SET revoked_at = ?1, revoked_by = 'device' WHERE session_pk = ?2 AND revoked_at IS NULL AND NOT EXISTS (SELECT 1 FROM vault_consents x WHERE x.consent_id = ?3) AND ${liveAt('?4', '?5', '?6', '?1')}`)
-        .bind(now, c.sessionPk, c.consentId, c.shareId, c.appId, counter),
+        .prepare(`UPDATE vault_consents SET revoked_at = ?1, revoked_by = 'device' WHERE session_pk = ?2 AND revoked_at IS NULL AND NOT EXISTS (SELECT 1 FROM vault_consents x WHERE x.consent_id = ?3) AND ${liveAt('?4', '?5', '?6', '?1', '?7')}`)
+        .bind(now, c.sessionPk, c.consentId, c.shareId, c.appId, counter, signer),
       db
         .prepare(
           `INSERT INTO vault_consents (consent_id, app_id, share_id, session_pk, path_hash, partner_origin, policy_id, label, granted_at, expires_at)
-           SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10 WHERE ${liveAt('?3', '?2', '?11', '?9')}
+           SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10 WHERE ${liveAt('?3', '?2', '?11', '?9', '?12')}
            ON CONFLICT (consent_id) DO NOTHING`,
         )
-        .bind(c.consentId, c.appId, c.shareId, c.sessionPk, c.pathHash, c.partnerOrigin, c.policyId, c.label, c.grantedAt, c.expiresAt, counter),
-      advance(db, c.appId, c.shareId, counter, now, true),
+        .bind(c.consentId, c.appId, c.shareId, c.sessionPk, c.pathHash, c.partnerOrigin, c.policyId, c.label, c.grantedAt, c.expiresAt, counter, signer),
+      advance(db, c.appId, c.shareId, counter, now, true, signer),
     ]);
     const row = advanced?.results[0];
     return { created: (inserted?.meta.changes ?? 0) === 1, advanced: row ? row.counter : null };
@@ -205,6 +217,7 @@ interface StatusRow {
   persistence: string;
   session_ttl_ms: number;
   idle_ttl_ms: number;
+  cut_off: number | null;
 }
 
 /**
@@ -241,19 +254,23 @@ export function consentActive(c: { revoked_at: number | null; expires_at: number
  * enforced, on the API's clock. The read writes nothing, so asking can't move it. A consent with no share (`'none'`
  * mode) has no stored time and is not checked here: it lives in one tab's memory and ends with it, as before D967.
  */
-export async function consentStatus(db: D1Database, appId: string, consentId: Uint8Array, now: number, originAllowed: (origin: string) => boolean): Promise<ConsentStatus> {
+export async function consentStatus(db: D1Database, appId: string, consentId: Uint8Array, now: number, originAllowed: (origin: string) => boolean, signer: string): Promise<ConsentStatus> {
   const r = await db
     .prepare(
       `SELECT c.revoked_at, c.expires_at, c.share_id, s.share_id AS live_share, s.revoked_at AS share_revoked_at, s.idle_until, s.abs_expires_at, s.created_at, s.last_approved_at,
-              s.partner_origin, a.persistence, a.session_ttl_ms, a.idle_ttl_ms
+              s.partner_origin, a.persistence, a.session_ttl_ms, a.idle_ttl_ms,
+              ${cutOffSql('s.session_opened_at', 's.created_at', floorSql('?3'))} AS cut_off
          FROM vault_consents c
          JOIN apps a ON a.id = c.app_id
          LEFT JOIN vault_shares s ON s.share_id = c.share_id AND s.app_id = c.app_id
         WHERE c.consent_id = ?1 AND c.app_id = ?2`,
     )
-    .bind(consentId, appId)
+    .bind(consentId, appId, signer)
     .first<StatusRow>();
   if (!r) return 'unknown';
+  // D1077: a consent under a share the owner's stored floor cuts off is revoked from that moment, before the sweep
+  // reaches the share (in the same statement: no second read). NULL for a 'none'-mode consent or a pruned share.
+  if (r.share_id !== null && r.live_share !== null && r.cut_off === 1) return 'revoked';
   const share: ShareLiveness | null | 'gone' =
     r.share_id === null
       ? null

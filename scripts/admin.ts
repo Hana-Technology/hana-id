@@ -11,7 +11,9 @@
 // the governance contract (lib/admin-owner.ts); council:replace-member proposes a council member change
 // (lib/council-members.ts). issuer-keys:lead-times reads the issuer key observations
 // (lib/admin-lead-times.ts) for D33's issuer-key delay. scope:add-email-client (dev envs only, D253) adds a scope's
-// email client with a locally minted client proof through the scope's NEAR owner (lib/admin-email-client.ts).
+// email client with a locally minted client proof through the scope's NEAR owner (lib/admin-email-client.ts);
+// scope:add-passkey-client (testnet only, D1069) adds a scope's passkey client, which takes no proof, through the same
+// owner once the env's passkey address is in force on chain (lib/admin-passkey-client.ts).
 // user:list and user:find read the user directory (D269) from the email issuer's own D1, read only, with each
 // identity's user id, Support ID and wallets from the wallet directory in the API's D1 (D310, D316; both read without
 // the statement in a process argument), and user:find --address / --user start from the wallet directory
@@ -65,15 +67,17 @@ import {
 import { CliError, parseCli, run } from './lib/cli.ts';
 import { scopeRegister } from './lib/admin-scope.ts';
 import { scopeAddEmailClient } from './lib/admin-email-client.ts';
+import { scopeAddPasskeyClient } from './lib/admin-passkey-client.ts';
 import { homeClientAdd, homeListing } from './lib/admin-home.ts';
 import { consoleRemoveAudienceCmd } from './lib/admin-console-sink.ts';
-import { governanceStatusCmd, issuerIssCmd, ownerCallCmd, passkeyOriginsCmd, ownerProposalsCmd, ownerVoteCmd } from './lib/admin-owner.ts';
+import { exitClientsAddCmd, governanceStatusCmd, issuerIssCmd, ownerCallCmd, passkeyOriginsCmd, ownerProposalsCmd, ownerVoteCmd } from './lib/admin-owner.ts';
 import { councilReplaceMemberCmd } from './lib/council-members.ts';
 import { tryView } from './lib/contract.ts';
 import { apiPrivateD1Execute, d1Execute, issuerD1Execute } from './lib/d1.ts';
 import { type UserCmdDeps, userFindCommand, userList } from './lib/admin-users.ts';
 import { retentionIssuer } from './lib/admin-retention.ts';
-import { statusTokenFromSecrets, watchdogTestPage } from './lib/admin-test-page.ts';
+import { statusTokenFromSecrets, watchdogExitPins, watchdogTestPage } from './lib/admin-test-page.ts';
+import { cloudflaredAccessToken, floorRefresh } from './lib/admin-floor.ts';
 import { type SupportLedgerConn, supportLookupCommand } from './lib/admin-support.ts';
 import { LABELS_CHECK_USAGE, labelsCheck, readBaselineFile, writeNewSecretJson } from './lib/admin-labels-check.ts';
 import { apiSecretNames, observe } from './lib/deploy-check.ts';
@@ -106,6 +110,12 @@ const USAGE = `Usage: admin.ts <env> <command> [options] [--remote]
                [--mainnet-demo on|off]   (alone; a test app in a dev env on testnet only: D428)
                [--early-addresses on|off --reason "<why>" [--yes]]   (alone; instant sign-in's per-app switch, D982;
                needs migration 0040; a dry run without --yes; the reason goes in its app_changes row)
+               [--passkey on|off --reason "<why>" [--allow-demo-scope] [--yes]]   (alone; D1069: adds or drops
+               \`passkey\` in the app's login_methods, keeping its Google and email part; on only for a pk_test_ app
+               with Google, in a dev env (local*, sandbox*) on testnet whose manifest has a \`passkey\` block, and not
+               on a demoScopes scope without --allow-demo-scope (printed and recorded in the row); off always; needs migration 0048;
+               a dry run without --yes; the reason goes in its app_changes row, passkey.login_on / passkey.login_off,
+               which the partner reads)
   scope:register [--client <google client id> …] [--allow-shared] (--owner-near <account> | --owner-google <sub>) […]
                  [--member <council member>] [--approve-with <council member>] [--yes]
   scope:add-email-client --scope <scope id> [--yes]
@@ -114,6 +124,15 @@ const USAGE = `Usage: admin.ts <env> <command> [options] [--remote]
                and the chain's email keys), the scope's NEAR owner sends propose_change (0.01 NEAR), then once due
                (waited here up to 10 min) execute_change, and get_scope is checked. Elsewhere the proof comes from the
                issuer's staff route behind Cloudflare Access
+  scope:add-passkey-client --scope <scope id> [--allow-demo-scope --reason "<why>"] [--yes] [--remote]
+               dev envs (local*, sandbox*) on testnet with the manifest's passkey block only, D1069: adds the scope's
+               passkey client ("passkey", "passkey:<scope>"), which takes no client proof. Refused for a scope in the
+               manifest's demoScopes (the public demo's) without --allow-demo-scope and a --reason (an override is
+               printed and recorded in the API D1's app_changes before anything is sent), and unless get_passkey_config
+               has the env's auth origin pair in force; the scope's
+               NEAR owner (key from ~/.near-credentials) sends propose_change (0.01 NEAR, 100 Tgas), then once due
+               (waited here up to 10 min) execute_change, and get_scope is checked. Dry run without --yes prints the
+               exact arguments
   issuer-keys:lead-times   per Google kid: first seen in the JWKS, first token, lead time, lifetime in the JWKS
   home:client:add --scope <scope id> --client <google client id> [--yes]
                records that Hana holds this Google client for the scope (Enterprise onboarding), which Hana Home's
@@ -186,23 +205,39 @@ const USAGE = `Usage: admin.ts <env> <command> [options] [--remote]
   owner:call <method> [--args '<json>'] [--gas <Tgas, default 100>] [--member <m>] [--approve-with <m>] [--yes]
                an owner call on the contract through the manifest's owner: signed by the owner account, or a
                council DAO proposal by --member; --approve-with (dev envs on testnet only) approves it with a
-               second member in the same command, so it executes; elsewhere it prints what members must sign
+               second member in the same command, so it executes; elsewhere it prints what members must sign.
+               set_exit_clients is refused when its list leaves out an exit client on chain now, unless each is
+               named with --retire-exit-client "<provider> <aud>" (an emergency removal: for good, D483)
   issuer:iss <provider> --add <iss> | --remove <iss> [--member <m>] [--approve-with <m>] [--yes]
   passkey:origins [--add "<rp_id> <origin>"]... [--remove "<rp_id> <origin>"]... [--member <m>] [--approve-with <m>] [--yes]
                one set_issuer owner call that adds an iss beside the provider's values on chain, or removes one
                (keys and addresses unchanged: paths name the provider, not the iss); moving an issuer's URL (D404)
+  exit-clients:add --provider <provider> --aud <aud> [--member <m>] [--approve-with <m>] [--yes]
+               D1069: one set_exit_clients owner call that keeps every exit client on chain (in force and waiting)
+               and adds this one (a client left out would be retired for good, D483). Refused unless the manifest's
+               watchdog.pinnedExitClients has it AND the deployed watchdog's /status pins it (deploy the watchdog
+               first: an exit client it doesn't pin pages critical, and in force pauses the contract), and while
+               another set_exit_clients proposal is open; a passkey client must be "passkey hana-home" and needs a
+               passkey address in force. Passport Home's passkey sign-in: --provider passkey --aud hana-home
   console:remove-audience <aud> [--provider google] [--member <m>] [--approve-with <m>] [--yes]
                retire a console client from its console sink scope (D416): one remove_client through the manifest's
                owner, only once the audience is out of consoleAudiences, its scope is a Hana console sink owned by
                the manifest's owner, and another client stays; then deploy-contract sets console_audiences
   owner:vote <proposal id> --member <m> [--reject] [--yes]
-               approve (or with --reject, reject) a council proposal (dev envs: key from .secrets)
+               approve (or with --reject, reject) a council proposal (dev envs: key from .secrets). Approving a
+               set_exit_clients proposal is refused when its list leaves out an exit client on chain now (read at
+               vote time, D1069), unless each is named with --retire-exit-client "<provider> <aud>"
   owner:proposals [--limit 20] [--json]           the council's recent proposals, decoded
   governance:status [--json]                       contract governance state, signer keys, council, findings
   watchdog:test-page [--yes]
                a clearly labelled test critical page, sent by the deployed watchdog on every critical channel (D449):
                the channels it would use without --yes; with it, one send, each channel's result reported, and no
                alert opened (no ack, no re-send). At most one per 5 min. Reads .secrets/<env>/watchdog-secrets.json
+  floor:refresh
+               "refresh now" for the owner's "end every session" floor (D1077): the API reads
+               get_config().sessions_valid_from_ms from the chain at once and ends the shares a raise cut off, instead
+               of at its next 1-minute run. Sends no value. Through the admin Worker, as you: needs \`cloudflared access
+               login <admin origin>\` first. Run it right after set_sessions_valid_from_ms executes
   council:replace-member --remove <old member> --add <new member> [--member <m>] [--approve-with <m>] [--yes]
                replace a council member: a RemoveMemberFromRole and an AddMemberToRole proposal on the council DAO
                (2 of 3 kept); --approve-with (dev envs on testnet only) approves both in the same command; elsewhere
@@ -213,7 +248,7 @@ ${LABELS_CHECK_USAGE}
   --remote   act on the deployed D1 database (default: local, apps/api/.wrangler/state; user:*: the issuer's,
              apps/email-issuer/.wrangler/state, and the API's for the wallet directory)
   --d1-name <name>  act on a rehearsal database (name containing "rehearsal") instead of the env's
-  --yes      scope:register, scope:add-email-client, owner:call, issuer:iss, console:remove-audience, owner:vote, council:replace-member: send the transaction (without it, only
+  --yes      scope:register, scope:add-email-client, scope:add-passkey-client, owner:call, exit-clients:add, issuer:iss, console:remove-audience, owner:vote, council:replace-member: send the transaction (without it, only
              print it); app:origins:park, app:origins:unpark, retention:issuer: write (without it, only list);
              watchdog:test-page: send the page (without it, only show the channels)
   --allow-shared  scope:register only: the app may log in through Hana's shared Google client; with it, --client is
@@ -245,10 +280,12 @@ const COMMANDS = [
   'app:settings',
   'scope:register',
   'scope:add-email-client',
+  'scope:add-passkey-client',
   'issuer-keys:lead-times',
   'owner:call',
   'issuer:iss',
   'passkey:origins',
+  'exit-clients:add',
   'console:remove-audience',
   'owner:vote',
   'owner:proposals',
@@ -259,6 +296,7 @@ const COMMANDS = [
   'retention:issuer',
   'support:lookup',
   'watchdog:test-page',
+  'floor:refresh',
   'home:client:add',
   'home:listing',
   'labels:check',
@@ -345,9 +383,9 @@ async function scopeExists(m: Manifest, scopeId: string): Promise<boolean> {
 
 async function main(): Promise<void> {
   const args = parseCli(process.argv.slice(2), {
-    strings: ['name', 'scope', 'plan', 'app', 'org', 'environment', 'persistence', 'session-ttl', 'idle-ttl', 'raw-sign', 'google-web-client', 'auto-approve', 'identity-email', 'mainnet-demo', 'early-addresses', 'reason', 'set', 'args', 'gas', 'member', 'approve-with', 'limit', 'd1-name', 'provider', 'search', 'email', 'sub', 'address', 'user', 'days', 'baseline', 'out'],
-    multiple: ['origin', 'client', 'owner-near', 'owner-google', 'request-id', 'remove', 'add'],
-    booleans: ['remote', 'yes', 'allow-shared', 'shared-wallet', 'json', 'reject', 'help', 'quiet', 'normal', 'save', 'same-build', 'release'],
+    strings: ['name', 'scope', 'plan', 'app', 'org', 'environment', 'persistence', 'session-ttl', 'idle-ttl', 'raw-sign', 'google-web-client', 'auto-approve', 'identity-email', 'mainnet-demo', 'early-addresses', 'passkey', 'aud', 'reason', 'set', 'args', 'gas', 'member', 'approve-with', 'limit', 'd1-name', 'provider', 'search', 'email', 'sub', 'address', 'user', 'days', 'baseline', 'out'],
+    multiple: ['origin', 'client', 'owner-near', 'owner-google', 'request-id', 'remove', 'add', 'retire-exit-client'],
+    booleans: ['allow-demo-scope', 'remote', 'yes', 'allow-shared', 'shared-wallet', 'json', 'reject', 'help', 'quiet', 'normal', 'save', 'same-build', 'release'],
   });
   if (args.flag('help')) return void console.log(USAGE);
   const [envName, command, ...rest] = args.positionals;
@@ -439,6 +477,9 @@ async function main(): Promise<void> {
     case 'scope:add-email-client':
       await scopeAddEmailClient(m, args, ownerDeps(m));
       return;
+    case 'scope:add-passkey-client':
+      await scopeAddPasskeyClient(m, args, { ...ownerDeps(m), d1: (statement) => d1Execute(m, statement, { remote }), actor: cliActor(), newRequestId: cliIds.request });
+      return;
     case 'issuer-keys:lead-times':
       for (const line of leadTimesReport(d1Execute<ObservationRow>(m, LEAD_TIMES_SQL, { remote }), Date.now(), where)) console.log(line);
       return;
@@ -450,6 +491,9 @@ async function main(): Promise<void> {
       return;
     case 'passkey:origins':
       await passkeyOriginsCmd(m, args, ownerDeps(m));
+      return;
+    case 'exit-clients:add':
+      await exitClientsAddCmd(m, args, { ...ownerDeps(m), watchdogExitPins: () => watchdogExitPins(m, { fetch, token: () => statusTokenFromSecrets(m.name) }) });
       return;
     case 'console:remove-audience':
       await consoleRemoveAudienceCmd(m, rest[0]!, args, ownerDeps(m));
@@ -465,6 +509,9 @@ async function main(): Promise<void> {
       return;
     case 'council:replace-member':
       await councilReplaceMemberCmd(m, args, ownerDeps(m));
+      return;
+    case 'floor:refresh':
+      await floorRefresh(m, { fetch, accessToken: cloudflaredAccessToken, log: (line) => console.log(line), now: () => Date.now() });
       return;
     case 'watchdog:test-page':
       await watchdogTestPage(m, args.flag('yes'), { fetch, token: () => statusTokenFromSecrets(m.name), log: (line) => console.log(line) });

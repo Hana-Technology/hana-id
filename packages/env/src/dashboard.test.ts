@@ -7,9 +7,11 @@ type Raw = Record<string, unknown>;
 // Without identityToken: these tests move apiUrl, and the identity issuer must follow it (tested in identity.test.ts).
 // Without the dashboard blocks: sandbox-dev has them (M4), and these tests add their own set (`dashboard()` below) or
 // none, so they hold whatever the real manifest's blocks say.
+// Without the passkey block: sandbox-dev has one (D1068) and its rules (passkey.test.ts) follow the auth origin.
 const raw = (): Raw => {
   const m = JSON.parse(readFileSync(manifestPath('sandbox-dev'), 'utf8')) as Raw;
   delete m.identityToken;
+  delete m.passkey;
   for (const k of DASHBOARD_BLOCKS) delete m[k];
   return m;
 };
@@ -140,8 +142,10 @@ describe('dashboard blocks', () => {
   });
 
   it('outside dev envs no dashboard origin shares the vault site (D38)', () => {
+    // sandbox-dev's approval-window switches (D1070) are refused under a non-dev name: dropped, as this case is about origins.
     const prod = (patch: (d: Raw) => void) => ({
       ...withDashboard(patch),
+      approvalWindow: undefined,
       name: 'staging',
       apiUrl: 'https://api.hanaapi.example',
       vaultOrigin: 'https://vault.hanavault.example',

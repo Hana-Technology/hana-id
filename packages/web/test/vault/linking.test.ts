@@ -1354,7 +1354,7 @@ describe('D865: an active member’s own notice, and its removal of itself', () 
     expect(m.b.backend.count('/v1/login')).toBe(0);
   });
 
-  describe('D982 (instant sign-in, “Clearing a pin”): “I didn’t do this” forgets this identity’s pinned root', () => {
+  describe('D982 (instant sign-in, “Clearing a pin”): “Remove this link” forgets this identity’s pinned root', () => {
     const pinKey = (app: string) => `pin|${ENV.signer}|${app}|${SCOPE}|${hex(ik(E))}`;
     const PIN = { v: 1 as const, t: 'root-pin' as const, root: hex(ik(G)) };
 
@@ -1368,7 +1368,7 @@ describe('D865: an active member’s own notice, and its removal of itself', () 
       return { run, pending };
     }
 
-    it('kept through a logout; gone from the store and the vault’s memory at “I didn’t do this”, even with the removal unfinished', async () => {
+    it('kept through a logout; gone from the store and the vault’s memory at “Remove this link”, even with the removal unfinished', async () => {
       const b = emailBrowser();
       b.backend.opened.add(hex(ik(G)));
       b.backend.link(G, E, { active: true, effectiveAtMs: SINCE });
@@ -1383,7 +1383,7 @@ describe('D865: an active member’s own notice, and its removal of itself', () 
       // Signing out keeps it.
       expect((await t.request('hana_logout')).error).toBeUndefined();
       expect(await store.get(pinKey(APP_ID))).toEqual(PIN);
-      // "I didn't do this": the pin goes at once, before the removal's proof (never given here).
+      // "Remove this link": the pin goes at once, before the removal's proof (never given here).
       const two = await emailLoginIn(b, t);
       await answer(t, two.run, 2, { choice: 'remove' });
       expect((await two.pending).error?.code).toBe('login_cancelled');
@@ -1460,7 +1460,7 @@ describe('D865: an active member’s own notice, and its removal of itself', () 
       const one = await emailLoginIn(b, t);
       await answer(t, one.run, 2, { choice: 'keep' });
       expect((await one.pending).error).toBeUndefined();
-      // "I didn't do this": member_remove arrives although the store's delete never settles.
+      // "Remove this link": member_remove arrives although the store's delete never settles.
       const two = await emailLoginIn(b, t);
       await answer(t, two.run, 2, { choice: 'remove' });
       expect((await two.pending).error?.code).toBe('login_cancelled');
@@ -2301,7 +2301,7 @@ describe('another tab’s link change drops this tab’s cached sign-in methods 
   const reads = (b: Browser) => b.backend.rpcCalls.filter((c) => c.params.method_name === 'get_account').length;
   const disconnects = (t: Tab) => t.events.filter((e) => e.event === 'disconnect').length;
 
-  it('“I didn’t do this” in tab B (D865’s removal): tab A’s next hana.account() reads the chain, within its 5 s, and drops the email', async () => {
+  it('“Remove this link” in tab B (D865’s removal): tab A’s next hana.account() reads the chain, within its 5 s, and drops the email', async () => {
     const { b, a } = await rootTab({ active: true, effectiveAtMs: SINCE });
     expect((await a.request('hana_account')).result).toEqual({ methods: [GOOGLE_ROOT, EMAIL_ACTIVE] });
     const m = await emailLoginOn(b);

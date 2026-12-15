@@ -267,7 +267,7 @@ export type SignInPointer =
   | { readonly kind: 'cancel_own_warn' }
   /** D259: the sign-in window's banner offers "Cancel this link" to every sign-in that opens the wallet. */
   | { readonly kind: 'cancel_at_sign_in' }
-  /** D865: the member's own sign-in asks first ("I didn't do this", then "Yes, remove it", D961). */
+  /** D865: the member's own sign-in asks first ("Remove this link", then "Yes, remove it", D961, D1071). */
   | { readonly kind: 'remove_own' }
   /** D259: the banner offers the wallet's own sign-in "Remove it" (D887) at every sign-in for 7 days after it started. */
   | { readonly kind: 'remove_at_sign_in' }
@@ -437,9 +437,9 @@ export function rowFacts(row: SignInRow): string[] {
 
 /** What a pointer says, in order: `lines` (the main sentence first). `risk`: shown in the amber box. */
 export function pointerText(p: SignInPointer, row: SignInRow): { lines: string[]; risk: boolean } {
-  // D961: the member's own notice answers "I didn't do this" (an automatic Google link may read "I don't recognise it"),
-  // then "Yes, remove it". Said to someone who didn't link it: nobody who did is told to say they didn't.
-  const removeLabel = row.kind === 'google' && row.auto === true ? '“I didn’t do this” or “I don’t recognise it”' : '“I didn’t do this”';
+  // D961, D1071: the member's own notice answers "Remove this link" (an automatic Google link may read "I don't
+  // recognise it"), then "Yes, remove it". Said to someone who didn't link it, and to someone who did and wants it gone.
+  const removeLabel = row.kind === 'google' && row.auto === true ? '“Remove this link” or “I don’t recognise it”' : '“Remove this link”';
   switch (p.kind) {
     case 'cancel_own_email':
       return { lines: [SIGN_IN_TEXT.cancelOwnEmail], risk: true };
@@ -452,7 +452,7 @@ export function pointerText(p: SignInPointer, row: SignInRow): { lines: string[]
     case 'remove_own':
       return {
         lines: [
-          `Didn’t link it yourself? Sign in to this app with it, choose ${removeLabel}, then “Yes, remove it”. After that, it no longer opens this wallet, and signing in with it opens a new, empty wallet.`,
+          `Didn’t link it yourself, or want it gone? Sign in to this app with it, choose ${removeLabel}, then “Yes, remove it”. After that, it no longer opens this wallet, and signing in with it opens a new, empty wallet.`,
           SIGN_IN_TEXT.removeOwnMoney,
           SIGN_IN_TEXT.removeOwnNotAsked,
         ],

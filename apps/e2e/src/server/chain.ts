@@ -391,6 +391,9 @@ export class Chain {
             pending_exit_clients: [],
             // Contract v5's storage sponsors: the stack's relayer, so the API's write pre-flight relays (D982 piece 4c).
             sponsors: [E2E_ENV.relayer],
+            // The owner's "end every session" time: never raised on the stack. The API reads it every minute and on an
+            // unlock whose stored copy is stale (D1077), and refuses the unlock while it can't read it.
+            sessions_valid_from_ms: 0,
           },
         };
       case 'get_identity':

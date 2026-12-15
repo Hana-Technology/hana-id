@@ -651,6 +651,7 @@ describe('identity-key email-keys (D438, D439)', () => {
   it('an env without an email issuer: the API only, the issuer skipped with a line', () => {
     const raw = JSON.parse(baseText()) as Record<string, unknown>;
     delete raw.emailIssuer;
+    delete raw.passkey; // sandbox-dev's passkey block (D1068) needs the issuer
     text = `${JSON.stringify(raw, null, 2)}\n`;
     runEmail('--yes');
     expect(puts.map((p) => p.name)).toEqual(['IDENTITY_SEAL_KEY', 'EMAIL_CONSENT_KEY']);

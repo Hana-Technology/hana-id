@@ -2528,6 +2528,21 @@ describe('/approve opened by the partner page in the click (D99)', () => {
     expect(results()).toEqual([]);
   });
 
+  it('Sodax rows piece B: the partner page can’t hand its own popup ownAddresses, whatever it claims', () => {
+    const forged = evmRequest({ ownAddresses: { evm: EVM, stellar: USER } });
+    send(forged, PARTNER, partner);
+    send(forged, ENV.vaultOrigin, partner);
+    send(forged, PARTNER, vaultFrame);
+    vi.advanceTimersByTime(LOADING_DELAY_MS);
+    expect(page.state).toBe('connecting');
+    expect(page.ownAddresses).toBeNull();
+    expect(results()).toEqual([]);
+    // The vault frame itself can.
+    send(forged, ENV.vaultOrigin, vaultFrame);
+    expect(page.state).toBe('request');
+    expect(page.ownAddresses).toEqual({ evm: EVM, stellar: USER });
+  });
+
   it('a frame whose parent is not the opener is not the vault, even at opener.frames[v]', () => {
     vaultFrame.parent = remoteWindow();
     send(evmRequest(), ENV.vaultOrigin, vaultFrame);
@@ -3399,5 +3414,91 @@ describe('/approve: the mainnet demo banner (D428, D429)', () => {
     await settle();
     expect(pageText()).not.toContain(MAINNET_DEMO_BANNER);
     expect(calls).toEqual([]);
+  });
+});
+
+describe('/approve: the user’s own addresses from the vault (Sodax rows piece B)', () => {
+  const OWN = { evm: EVM, stellar: USER };
+  /** What the window shows, with the request's id (the only per-request text) taken out. */
+  const shown = (r: Req) => {
+    page.stop();
+    resetDom();
+    start();
+    vi.advanceTimersByTime(LOADING_DELAY_MS);
+    send(r);
+    return document.body.innerHTML.split(r.id).join('<id>');
+  };
+
+  it('takes them from the vault beside an EVM or Stellar transaction whose address is the signing chain’s own', () => {
+    send(evmRequest({ ownAddresses: OWN }));
+    expect(page.state).toBe('request');
+    expect(page.ownAddresses).toEqual(OWN);
+    send(stellarRequest({ ownAddresses: OWN }));
+    expect(page.ownAddresses).toEqual(OWN);
+  });
+
+  it('changes nothing on screen yet: the same window with them or without them (the rows come with piece C)', () => {
+    const id = newRequestId();
+    const evmWith = shown(evmRequest({ id, ownAddresses: OWN }));
+    expect(evmWith).toBe(shown(evmRequest({ id })));
+    const stellarWith = shown(stellarRequest({ id, ownAddresses: OWN }));
+    expect(stellarWith).toBe(shown(stellarRequest({ id })));
+  });
+
+  it('is no part of what is approved: Approve sends the same digest with them or without them', () => {
+    const r = evmRequest({ ownAddresses: OWN });
+    send(r);
+    arm();
+    click(primary());
+    expect(results()[0]).toMatchObject({ t: 'hana:approve-result', id: r.id, approved: true, digest: approvalDigest(digestInput(r)) });
+  });
+
+  it.each([
+    ['another EVM address than the request’s', { evm: '0xbBbBBBBbbBBBbbbBbbBbbbbBBbBbbbbBbBbbBBbB', stellar: USER }, evmRequest],
+    ['a Stellar contract in place of the account', { evm: EVM, stellar: POOL }, stellarRequest],
+    ['another Stellar account than the request’s', { evm: EVM, stellar: OTHER }, stellarRequest],
+    ['the EVM address in lowercase', { evm: EVM.toLowerCase(), stellar: USER }, evmRequest],
+    ['an extra key', { ...OWN, near: 'a'.repeat(64) }, evmRequest],
+  ] as const)('a mismatched or malformed pair (%s): the request isn’t shown, nothing is answered', (_, own, make) => {
+    send(make({ ownAddresses: own }));
+    vi.advanceTimersByTime(LOADING_DELAY_MS);
+    expect(page.state).toBe('connecting');
+    expect(primary()).toBeNull();
+    expect(page.ownAddresses).toBeNull();
+    expect(results()).toEqual([]);
+  });
+
+  it('on anything but an EVM or Stellar transaction: the request isn’t shown', () => {
+    send(evmRequest({ kind: 'personal_sign', bytes: utf8('hello'), context: {}, ownAddresses: OWN }));
+    expect(page.state).toBe('connecting');
+  });
+
+  it('from another origin or window than the vault: ignored', () => {
+    const r = evmRequest({ ownAddresses: OWN });
+    send(r, EVIL);
+    send(r, ENV.authOrigin);
+    send(r, ENV.vaultOrigin, remoteWindow());
+    expect(page.state).toBe('connecting');
+    expect(page.ownAddresses).toBeNull();
+  });
+
+  it('an older vault sends none: the request is shown as today and the window reads no addresses', () => {
+    send(evmRequest());
+    expect(page.state).toBe('request');
+    expect(page.ownAddresses).toBeNull();
+  });
+
+  it('belongs to its request only: a next request without them has none', () => {
+    send(evmRequest({ ownAddresses: OWN }));
+    expect(page.ownAddresses).toEqual(OWN);
+    send(evmRequest());
+    expect(page.ownAddresses).toBeNull();
+  });
+
+  it('a newer vault field this window doesn’t know drops the request, as an older window drops ownAddresses (fail closed)', () => {
+    send(evmRequest({ ownAddresses: OWN, somethingNewer: true }));
+    vi.advanceTimersByTime(LOADING_DELAY_MS);
+    expect(page.state).toBe('connecting');
+    expect(results()).toEqual([]);
   });
 });

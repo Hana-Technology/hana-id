@@ -42,8 +42,9 @@ import type { HanaEnv } from '../../src/hana-env.ts';
 
 const sandboxEnv = hanaEnv(loadEnv('sandbox-dev')) as HanaEnv;
 // Without the files origin: the policies below are the base ones; the batch C11 tests add a files origin themselves
-// (sandbox-dev's manifest has one since M4, checked against its build at the end).
-const { filesOrigin: _sandboxFiles, ...sandbox } = sandboxEnv;
+// (sandbox-dev's manifest has one since M4, checked against its build at the end). Without the passkey domain too:
+// sandbox-dev has one since D1068, and the passkey test below adds its own (and checks sandbox-dev's).
+const { filesOrigin: _sandboxFiles, passkey: _sandboxPasskey, ...sandbox } = sandboxEnv;
 const BASE = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'";
 
 /** The pages that show no app, so load no image from the files origin: the callbacks, and D866's support pages. */
@@ -117,6 +118,9 @@ describe('auth page policies', () => {
     expect(authPageCsp({ ...sandbox, passkey: undefined }, 'login')).toBe(`${BASE}; frame-ancestors 'none'`);
     // No other page's policy changes with it.
     for (const p of AUTH_PAGES.filter((x) => x.name !== 'login')) expect(authPageCsp(on, p.name), p.name).toBe(authPageCsp({ ...sandbox, passkey: undefined }, p.name));
+    // sandbox-dev's own build (D1068): the sign-in window reaches its API.
+    expect(sandboxEnv.passkey).toEqual({ rpId: new URL(sandboxEnv.authOrigin).hostname });
+    expect(authPageCsp(sandboxEnv, 'login')).toContain(`; connect-src ${sandboxEnv.apiUrl}; frame-ancestors 'none'`);
   });
 
   it('token_first (D270): with an email issuer the callback’s meta policy also lists Google’s tokeninfo, as the header does', () => {

@@ -5,9 +5,14 @@
 //   --approve-with <member> (dev envs on testnet only) the proposer and that member approve in the same command, so
 //   it executes; elsewhere it only proposes and prints the vote each member must sign.
 // owner:vote <id> --member <m> [--reject]   one VoteApprove, or VoteReject (dev envs: key from .secrets/<env>/council/).
+//   An approval of a set_exit_clients proposal is refused when its frozen list leaves out an exit client on chain now
+//   (D1069); owner:call set_exit_clients likewise. Each client meant to go is named with --retire-exit-client.
 // owner:proposals [--json]            the council's recent proposals, decoded.
 // passkey:origins [--add "<rp_id> <origin>"]… [--remove "<rp_id> <origin>"]…   the contract's passkey addresses:
 //   shows them; adds and removes only what is named (set_passkey_origins replaces the whole list).
+// exit-clients:add --provider <p> --aud <aud>   adds one exit client (D468) beside those on chain: set_exit_clients
+//   replaces the whole list and a client left out is retired FOR GOOD (D483), so the list is never typed (D1069).
+//   Only once the deployed watchdog pins it (its /status), and never beside another open set_exit_clients proposal.
 // governance:status [--json]          get_config / get_governance / get_key_changes / the signer's keys / the council,
 //   with findings. Its --json output is the machine-readable source batch C's "Security & monitoring" view starts
 //   from (docs/operations.md "Governance status for the admin portal").
@@ -25,6 +30,11 @@ export const OWNER_DRY_RUN_LINE = 'Dry run: re-run with --yes to send.';
 
 export interface AdminOwnerDeps extends Omit<OwnerTxDeps, 'rpc'> {
   rpc: Pick<NearRpc, 'chainId' | 'view' | 'sendTx' | 'accessKeys' | 'account'>;
+  /**
+   * The exit clients the DEPLOYED watchdog pins (its `/status` `exit.pinned`, D1069), for exit-clients:add; throws when
+   * they can't be read. Absent: exit-clients:add refuses (it never proposes on the local manifest's word alone).
+   */
+  watchdogExitPins?: () => Promise<[string, string][] | null>;
   /** Google's JWKS (default: fetched), to check the contract's google keys against what Google publishes. */
   fetchJwks?: () => Promise<{ keys?: unknown }>;
 }
@@ -54,6 +64,8 @@ export async function ownerCallCmd(m: Manifest, method: string, args: Args, deps
   if (!callArgs || typeof callArgs !== 'object' || Array.isArray(callArgs)) throw new CliError('--args must be a JSON object');
   const keyProblem = emailKeyProblem(m, method, callArgs as Record<string, unknown>);
   if (keyProblem) throw new CliError(keyProblem);
+  // D1069: a set_exit_clients that leaves out a client on chain retires it for good (D483): only with each one named.
+  if (method === 'set_exit_clients') await assertExitListKeeps(m, (callArgs as { clients?: unknown }).clients, args.list('retire-exit-client'), deps);
   const gas = BigInt(args.int('gas', 100, { min: 1, max: 250 })) * TGAS;
   const call = { method, args: callArgs, gas };
   const opts = ownerTxOptions(args);
@@ -257,6 +269,163 @@ export async function passkeyOriginsCmd(m: Manifest, args: Args, deps: AdminOwne
   else deps.log(`Proposed #${r.proposalId}: waiting for ${r.needed - r.approvals.length} more approval(s). If the list on chain changes before it executes, the contract refuses it ("${PASSKEY_LIST_CHANGED}") and changes nothing; that proposal has then failed: run this command again for a new one.`);
 }
 
+/** The contract's limit on exit clients (contracts/hana-signer/src/exit.rs MAX_EXIT_CLIENTS). */
+export const MAX_EXIT_CLIENTS = 4;
+/** Passport Home's passkey exit client: the only one the contract takes for `passkey` (exit.rs, PASSKEY_EXIT_AUD). */
+export const PASSKEY_EXIT_CLIENT: [string, string] = ['passkey', 'hana-home'];
+
+interface ExitClientsRead {
+  inForce: [string, string][];
+  pending: { client: [string, string]; effectiveAtMs: number }[];
+}
+
+/** `get_config`'s exit lists (contract v4 or later), read strictly; anything else is refused. */
+function readExitClients(cfg: unknown): ExitClientsRead {
+  const bad = (): never => {
+    throw new CliError('get_config has no exit_clients and pending_exit_clients in the v4 shape: is the contract at layout v4 or later?');
+  };
+  if (!cfg || typeof cfg !== 'object') return bad();
+  const { exit_clients: e, pending_exit_clients: p } = cfg as { exit_clients?: unknown; pending_exit_clients?: unknown };
+  if (!Array.isArray(e) || !Array.isArray(p)) return bad();
+  const inForce = e.map((c): [string, string] => (Array.isArray(c) && c.length === 2 && typeof c[0] === 'string' && typeof c[1] === 'string' ? [c[0], c[1]] : bad()));
+  const pending = p.map((w) => {
+    const { provider, aud, effective_at_ms: at } = (w ?? {}) as { provider?: unknown; aud?: unknown; effective_at_ms?: unknown };
+    return typeof provider === 'string' && typeof aud === 'string' && typeof at === 'number' && Number.isSafeInteger(at) ? { client: [provider, aud] as [string, string], effectiveAtMs: at } : bad();
+  });
+  return { inForce, pending };
+}
+
+const sameClient = (a: readonly [string, string], b: readonly [string, string]): boolean => a[0] === b[0] && a[1] === b[1];
+const showClient = (c: readonly [string, string]): string => `${c[0]} ${c[1]}`;
+
+/**
+ * D1069: refuses a `set_exit_clients(clients)` that would leave out an exit client on chain now (in force or waiting),
+ * unless each such client is named in `retire` (`--retire-exit-client "<provider> <aud>"`, an emergency removal, D483:
+ * immediate and for good). A `retire` naming a client the call keeps, or one not on chain, is refused too. Reads
+ * `get_config` fresh.
+ */
+export async function assertExitListKeeps(m: Manifest, clients: unknown, retire: readonly string[], deps: Pick<AdminOwnerDeps, 'rpc' | 'log'>): Promise<void> {
+  if (!Array.isArray(clients) || !clients.every((c): c is [string, string] => Array.isArray(c) && c.length === 2 && typeof c[0] === 'string' && typeof c[1] === 'string')) {
+    throw new CliError('set_exit_clients needs {"clients": [["<provider>","<aud>"], …]}');
+  }
+  const named = retire.map((v) => {
+    const parts = v.split(' ');
+    if (parts.length !== 2 || !parts[0] || !parts[1]) throw new CliError(`--retire-exit-client takes one quoted value, "<provider> <aud>" (got ${JSON.stringify(v)})`);
+    return [parts[0], parts[1]] as [string, string];
+  });
+  const read = readExitClients(await deps.rpc.view<unknown>(m.signer, 'get_config', {}));
+  const current: [string, string][] = [...read.inForce, ...read.pending.map((w) => w.client)];
+  const dropped = current.filter((c) => !clients.some((n) => sameClient(n, c)));
+  for (const r of named) {
+    if (!current.some((c) => sameClient(c, r))) throw new CliError(`--retire-exit-client ${showClient(r)} is not an exit client on chain now`);
+    if (!dropped.some((c) => sameClient(c, r))) throw new CliError(`--retire-exit-client ${showClient(r)}: the call keeps it`);
+  }
+  const unnamed = dropped.filter((c) => !named.some((r) => sameClient(r, c)));
+  if (unnamed.length) {
+    throw new CliError(
+      `This set_exit_clients leaves out ${unnamed.map(showClient).join(', ')}, on chain now: that retires ${unnamed.length === 1 ? 'it' : 'them'} for good (D483). The list may have changed since the call was written: write a new one (exit-clients:add), or, for an emergency removal, name each with --retire-exit-client "<provider> <aud>"`,
+    );
+  }
+  for (const r of named) deps.log(`RETIRE ${showClient(r)}: removed at once and for good (D483).`);
+}
+
+/** The open council proposals that call `set_exit_clients` on the signer, with their client lists. */
+async function openExitProposals(m: Manifest, deps: Pick<AdminOwnerDeps, 'rpc' | 'now'>): Promise<{ id: number; clients: unknown }[]> {
+  if (m.ownerKind !== 'sputnik') return [];
+  const dao = m.owner;
+  const policy = await deps.rpc.view<SputnikPolicy>(dao, 'get_policy');
+  const nowMs = deps.now?.() ?? Date.now();
+  const out: { id: number; clients: unknown }[] = [];
+  for (const p of await recentProposals(deps.rpc, dao, 100)) {
+    if (!isOpen(p, policy, nowMs)) continue;
+    for (const c of decodeFunctionCall(p.kind) ?? []) if (c.receiver === m.signer && c.method === 'set_exit_clients') out.push({ id: p.id, clients: (c.args as { clients?: unknown } | null)?.clients });
+  }
+  return out;
+}
+
+/** Why exit-clients:add can't confirm the deployed watchdog's pins. */
+export const WATCHDOG_PINS_UNREAD =
+  "Can't read the deployed watchdog's exit pins (its /status exit.pinned, with .secrets/<env>/watchdog-secrets.json's WATCHDOG_STATUS_TOKEN): nothing proposed. The watchdog must be deployed with the pin BEFORE the exit client goes on chain: an exit client it has not pinned pages critical, and in force makes it pause the contract";
+
+/** The line every exit-clients:add prints: what dropping a client would do, and why the list is never typed. */
+export const EXIT_CLIENT_RETIRE_LINE =
+  'set_exit_clients replaces the whole list, and a client left out is retired for good (D483): this command keeps every client on chain, in force or waiting, and adds only the one named.';
+
+/**
+ * `exit-clients:add --provider <p> --aud <aud>` (D1069; for Passport Home's passkey client `passkey hana-home`, D1068):
+ * one `set_exit_clients` owner call with the list read from `get_config` (in force and waiting) and the new client last.
+ * Refused: a client already there, one not in the manifest's `watchdog.pinnedExitClients` (an exit client the deployed
+ * watchdog has not pinned pages critical, and in force pauses the contract: pin it and deploy the watchdog first), a
+ * fifth client, a `passkey` client other than `hana-home`, and a `passkey` client while no passkey address is in force
+ * (the contract's "Unknown issuer"). Also refused (D1069): a client the DEPLOYED watchdog does not pin (its /status
+ * `exit.pinned`, read through `deps.watchdogExitPins`; unreadable refuses too), and while another `set_exit_clients`
+ * proposal is open on the council (each freezes the whole list). The list is read again just before sending; a change in
+ * between sends nothing. `owner:vote` checks the list again at approval time (`assertExitListKeeps`).
+ */
+export async function exitClientsAddCmd(m: Manifest, args: Args, deps: AdminOwnerDeps): Promise<void> {
+  const provider = args.required('provider');
+  const aud = args.required('aud');
+  if (!/^[a-z0-9_-]{1,32}$/u.test(provider) || !aud || aud.length > 256 || /\s/u.test(aud)) throw new CliError('--provider is a provider name (lowercase) and --aud an audience with no whitespace');
+  const client: [string, string] = [provider, aud];
+  if (provider === PASSKEY_EXIT_CLIENT[0] && aud !== PASSKEY_EXIT_CLIENT[1]) throw new CliError(`A passkey exit client must be ${showClient(PASSKEY_EXIT_CLIENT)} (the contract's rule: only Passport Home's reaches every scope)`);
+  const pins = m.watchdog?.pinnedExitClients ?? [];
+  if (!pins.some((p) => sameClient(p, client))) {
+    throw new CliError(`${showClient(client)} is not in envs/${m.name}.json watchdog.pinnedExitClients: pin it there and deploy the watchdog first (an exit client the watchdog has not pinned pages critical, and in force pauses the contract)`);
+  }
+  // The DEPLOYED watchdog must pin it, not only this checkout's manifest (D1069): its /status `exit.pinned`.
+  if (!deps.watchdogExitPins) throw new CliError(WATCHDOG_PINS_UNREAD);
+  let deployed: [string, string][] | null;
+  try {
+    deployed = await deps.watchdogExitPins();
+  } catch (err) {
+    throw new CliError(`${WATCHDOG_PINS_UNREAD} (${(err as Error).message})`);
+  }
+  if (!deployed?.some((p) => sameClient(p, client))) {
+    throw new CliError(`The deployed watchdog does not pin ${showClient(client)} (its /status exit.pinned: ${JSON.stringify(deployed)}). Deploy the watchdog from this manifest first (corepack pnpm --filter @hana-id/watchdog gen ${m.name}, then run deploy): an exit client it has not pinned pages critical, and in force makes it PAUSE THE CONTRACT`);
+  }
+  deps.log(`The deployed watchdog pins ${showClient(client)} (its /status).`);
+  const read = readExitClients(await deps.rpc.view<unknown>(m.signer, 'get_config', {}));
+  const current: [string, string][] = [...read.inForce, ...read.pending.map((w) => w.client)];
+  const state = (c: readonly [string, string]): string => {
+    const w = read.pending.find((x) => sameClient(x.client, c));
+    return w ? `waiting until ${new Date(w.effectiveAtMs).toISOString()}` : 'in force';
+  };
+  deps.log(`Exit clients on ${m.signer}: ${current.length ? '' : 'none'}`);
+  for (const c of current) deps.log(`  ${showClient(c)} (${state(c)})`);
+  if (current.some((c) => sameClient(c, client))) return void deps.log(`${showClient(client)} is already an exit client (${state(client)}): nothing to do.`);
+  for (const c of current) if (!pins.some((p) => sameClient(p, c))) deps.log(`Note: ${showClient(c)} is on chain but not in watchdog.pinnedExitClients (kept: this command never drops a client).`);
+  const next = [...current, client];
+  if (next.length > MAX_EXIT_CLIENTS) throw new CliError(`That would be ${next.length} exit clients: the contract takes at most ${MAX_EXIT_CLIENTS}`);
+  if (provider === PASSKEY_EXIT_CLIENT[0]) {
+    const pk = await deps.rpc.view<{ origins?: unknown }>(m.signer, 'get_passkey_config', {});
+    if (!Array.isArray(pk?.origins) || pk.origins.length === 0) throw new CliError(`No passkey address is in force on ${m.signer} (get_passkey_config): the contract refuses a passkey exit client until one is ("Unknown issuer"). Add it first (passkey:origins --add) and wait the governance delay`);
+  }
+  // D1069: one set_exit_clients proposal at a time. Each freezes the whole list when it is made, so a second one (or a
+  // stale one) approved later would retire what the other added. One with exactly this list may stay: sendOwnerCall
+  // reuses an open proposal for the identical call rather than proposing it again.
+  const open = await openExitProposals(m, deps);
+  const other = open.filter((o) => JSON.stringify(o.clients) !== JSON.stringify(next));
+  if (other.length) {
+    throw new CliError(`Another set_exit_clients proposal is open (#${other.map((o) => o.id).join(', #')}): reject it first (owner:vote <id> --member <m> --reject --yes, by enough members) or let it expire. Two open lists would retire each other's clients`);
+  }
+  deps.log('The change:');
+  deps.log(`  ADD    ${showClient(client)}: counts only after the governance delay, from the block that executes this`);
+  for (const c of current) deps.log(`  keep   ${showClient(c)} (${state(c)})`);
+  deps.log(EXIT_CLIENT_RETIRE_LINE);
+  const call: OwnerCall = { method: 'set_exit_clients', args: { clients: next }, gas: BigInt(args.int('gas', 100, { min: 1, max: 250 })) * TGAS };
+  const opts = ownerTxOptions(args);
+  deps.log(`${describeOwnerCall(m, call, opts)} on ${m.signer}`);
+  if (!args.flag('yes')) return void deps.log(OWNER_DRY_RUN_LINE);
+  await assertTestnet(deps.rpc, m);
+  const again = readExitClients(await deps.rpc.view<unknown>(m.signer, 'get_config', {}));
+  const nowList: [string, string][] = [...again.inForce, ...again.pending.map((w) => w.client)];
+  if (nowList.length !== current.length || !current.every((c) => nowList.some((n) => sameClient(n, c)))) throw new CliError('The exit clients on chain changed since they were read: nothing was sent. Run the command again.');
+  const r = await sendOwnerCall(m, call, opts, deps);
+  if (r.kind === 'executed') deps.log(`Done: ${next.length} exit client(s); ${showClient(client)} counts after the governance delay.`);
+  else if (r.kind === 'approved') deps.log(`Done: proposal #${r.proposalId} approved and executed; ${showClient(client)} counts after the governance delay.`);
+  else deps.log(`Proposed #${r.proposalId}: waiting for ${r.needed - r.approvals.length} more approval(s). It sends the whole list as read now: owner:vote refuses to approve it if the list on chain has changed by then (D1069).`);
+}
+
 /**
  * Why an owner `set_issuer_key` for the email issuer must not be sent, or null (batch 6 review M3). The watchdog cancels
  * (pending) or pauses on (active) any email key it hasn't pinned, so the key must be pinned for its signer in the
@@ -319,6 +488,14 @@ export async function ownerVoteCmd(m: Manifest, idText: string, args: Args, deps
   if (prior === 'Approve') return void deps.log(`${member} already approved #${id}.`);
   if (prior) return void deps.log(`${member} already voted ${prior} on #${id}.`);
   const action = args.flag('reject') ? 'VoteReject' : 'VoteApprove';
+  // D1069: an approval of a set_exit_clients proposal is checked against the exit list on chain NOW: the proposal froze
+  // the list when it was made, the contract compares nothing, and a client it leaves out is retired for good (D483). A
+  // rejection is always allowed.
+  if (action === 'VoteApprove') {
+    for (const c of decodeFunctionCall(p.kind) ?? []) {
+      if (c.receiver === m.signer && c.method === 'set_exit_clients') await assertExitListKeeps(m, (c.args as { clients?: unknown } | null)?.clients, args.list('retire-exit-client'), deps);
+    }
+  }
   deps.log(`${action} #${id} on ${dao} by ${member}`);
   if (!args.flag('yes')) return void deps.log(OWNER_DRY_RUN_LINE);
   await assertTestnet(deps.rpc, m);

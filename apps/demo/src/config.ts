@@ -53,10 +53,10 @@ export interface DemoConfig {
   evmSponsor?: DemoEvmSponsor;
   /**
    * The manifest has the `passkey` block (passkeys switched on for the env's pages): the page shows its passkey
-   * button. Absent when it has none: the key is then left out altogether, so the baked configuration of an env
-   * without passkeys (every env today) is exactly what it was before the button. The button works when the demo app
-   * lists passkeys and the page runs SDK 0.8.0 or later (its own SDK from the 0.8.0 release on); otherwise a click is
-   * refused (`login_method_unavailable`).
+   * button only if its own `GET /v1/app` also lists `passkey` (page.ts `appOffersPasskey`, D1068 point 1). Absent
+   * when it has none: the key is then left out altogether, so the baked configuration of an env without passkeys
+   * (every env but sandbox-dev, D1068) is exactly what it was before the button. A click works when the page runs SDK
+   * 0.8.0 or later (its own SDK from the 0.8.0 release on); otherwise it is refused (`login_method_unavailable`).
    */
   passkey?: true;
 }

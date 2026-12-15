@@ -459,16 +459,16 @@ async function toMemberNotice(page: Page, to: string, name: string): Promise<Pag
   return popup;
 }
 
-test('D865, D961: an active email member is asked first; I didn’t do this, then Sign in to move money out, opens the shared wallet and asks again next time; That was me doesn’t', async ({ page, google, browserName }, info) => {
+test('D865, D961: an active email member is asked first; Remove this link, then Sign in to move money out, opens the shared wallet and asks again next time; That was me doesn’t', async ({ page, google, browserName }, info) => {
   const { to, wallet } = await activeMember(page, info, google, 'mk');
   const popup = await toMemberNotice(page, to, 'member');
   await expect(popup.locator('h1')).toHaveText('This email address and a Google account open the same wallet');
   await expect(popup.locator('#member-link-what')).toContainText('a Google account opens the same wallet as this email address. It may not be yours: we can’t show which one. Anyone who can sign in with it can use the money in this wallet.');
   await expect(popup.locator('#member-was-me')).toHaveText('That was me');
-  await expect(popup.locator('#member-not-me')).toHaveText('I didn’t do this');
+  await expect(popup.locator('#member-not-me')).toHaveText('Remove this link');
   await expect(popup.locator('#member-not-now, #member-dont-ask')).toHaveCount(0);
   await shot(popup, 'member-notice', browserName);
-  // To move money out first: I didn't do this, then Sign in to move money out (stores nothing).
+  // To move money out first: Remove this link, then Sign in to move money out (stores nothing).
   await popup.click('#member-not-me');
   await popup.click('#member-remove-later');
   expect(await okValue(page, 'member')).toEqual(wallet);
@@ -578,7 +578,7 @@ test('D865: a link that became active after its waiting period, long ago, is sti
   await logout(page, 'out2');
   expect((await (await fetch(`${API_URL}/__e2e/links/expire`, { method: 'POST', body: JSON.stringify({ rootSub: sub }) })).json()) as unknown).toEqual({ moved: 1 });
   const popup = await toMemberNotice(page, to, 'member');
-  await expect(popup.locator('#member-not-me')).toHaveText('I didn’t do this');
+  await expect(popup.locator('#member-not-me')).toHaveText('Remove this link');
 });
 
 test.describe('never retried (D985)', () => {

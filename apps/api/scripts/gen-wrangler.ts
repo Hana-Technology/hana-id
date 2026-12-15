@@ -6,8 +6,10 @@
 //   pnpm --filter @hana-id/api gen <env> [--d1-id <uuid>] [--usage-hyperdrive-id <id>|off] [--dev-vars] [--issuer-binding]
 //
 // --issuer-binding  Also bind the env's email issuer Worker as EMAIL_ISSUER (removal notices, src/retire.ts). Refused
-//              in an env without an `emailIssuer` block. No deploy command passes it: it goes on with passkey
-//              sign-in, by hand, until the manifest has a passkey switch.
+//              in an env without an `emailIssuer` block. Since D1069 the binding is written without the flag whenever
+//              the manifest has both a `passkey` block and `emailIssuer` (`issuerBindingOf`), so `deploy:env` and
+//              `deploy:all`, which run the plain `gen <env>`, keep removal notices working; the flag stays for an env
+//              with an issuer and no passkey block (removals are off there: the routes are 404 without the passkey switch).
 //
 // --d1-id      D1 database id (`wrangler d1 create <cloudflare.d1Name>` prints it). Without it, the id already in
 //              wrangler.jsonc is kept only when that file was generated for the same D1 database (same
@@ -155,15 +157,27 @@ export function durableObjectsConfig(withEvmRelayer: boolean): { durable_objects
 }
 
 /**
+ * Whether the API's config binds the email issuer as `EMAIL_ISSUER` (D1021's removal notices): always when the manifest
+ * has both a `passkey` block and `emailIssuer` (D1069: removals are reachable only with the passkey switch on, and a passkey block
+ * needs `emailIssuer` since D1062, so every passkey env gets the binding from the plain `gen <env>` every deploy command
+ * runs), else only with `--issuer-binding` (`asked`). Never without an issuer.
+ */
+export function issuerBindingOf(m: Pick<Manifest, 'passkey' | 'emailIssuer'>, asked: boolean): boolean {
+  if (!m.emailIssuer) return false;
+  return asked || m.passkey !== undefined;
+}
+
+/**
  * `usageHyperdriveId`: the usage ledger writer's Hyperdrive config (docs/batch-c-spec.md "Bindings"), bound as
  * `USAGE_DB`. Without it the Worker has no binding and capture is off (logins are unaffected either way).
  * `sponsorDelegates`: the pinned delegate table `evm.sponsor` is checked against (evmSponsorVars).
  */
 export function wranglerConfig(m: Manifest, d1Id: string, opts: { usageHyperdriveId?: string; sponsorDelegates?: PinnedSponsorDelegates; issuerBinding?: boolean } = {}): Record<string, unknown> {
-  // The binding to the email issuer (removal notices, src/retire.ts `tellIssuer`): only when asked for
-  // (`--issuer-binding`), and only in an env that has an issuer. No deploy command passes the flag: like passkey
-  // sign-in itself, it waits for the manifest's passkey switch (docs/operations.md "Removing a passkey: the API's part").
+  // The binding to the email issuer (removal notices, src/retire.ts `tellIssuer`): with the manifest's passkey switch
+  // and an issuer (D1069), or when asked for (`--issuer-binding`), and only in an env that has an issuer
+  // (docs/operations.md "Removing a passkey: the API's part").
   if (opts.issuerBinding && !m.emailIssuer) throw new Error(`envs/${m.name}.json has no emailIssuer block: there is no issuer Worker to bind (--issuer-binding)`);
+  const bindIssuer = issuerBindingOf(m, opts.issuerBinding === true);
   if (opts.usageHyperdriveId !== undefined && !HYPERDRIVE_ID_RE.test(opts.usageHyperdriveId)) throw new Error('A Hyperdrive id is 32 lowercase hex characters');
   // The API checks callers against both Hana origins (and the login relay serves only them).
   if (!m.vaultOrigin || !m.authOrigin) throw new Error(`envs/${m.name}.json needs vaultOrigin and authOrigin`);
@@ -245,7 +259,7 @@ export function wranglerConfig(m: Manifest, d1Id: string, opts: { usageHyperdriv
     d1_databases: [{ binding: 'DB', database_name: m.cloudflare.d1Name, database_id: d1Id, migrations_dir: 'migrations' }],
     // The email issuer's default entrypoint (its fetch handler), for the one request the API makes to it. The issuer
     // Worker must already be deployed when a config with this binding is.
-    ...(opts.issuerBinding && m.emailIssuer ? { services: [{ binding: 'EMAIL_ISSUER', service: m.emailIssuer.cloudflare.workerName }] } : {}),
+    ...(bindIssuer && m.emailIssuer ? { services: [{ binding: 'EMAIL_ISSUER', service: m.emailIssuer.cloudflare.workerName }] } : {}),
     // The usage ledger's writer (role usage_writer, caching disabled on the config), batch C4; optional. `wrangler dev`
     // needs a local connection string for a Hyperdrive binding: an unroutable placeholder, so local capture fails open
     // (usage_write_failed in the dev log) and never reaches a real ledger.
@@ -256,10 +270,9 @@ export function wranglerConfig(m: Manifest, d1Id: string, opts: { usageHyperdriv
     // platform API's per-IP flood brake and its self-revoke allowance (D943), counted where the request runs with no
     // network hop (D95).
     ratelimits: [...VAULT_RATE_LIMITS, ...IDENTITY_RATE_LIMITS, ...PLATFORM_RATE_LIMITS].map((r) => ({ name: r.name, namespace_id: r.namespace_id, simple: { ...r.simple } })),
-    // Every minute, one trigger (the free plan allows 5 per account; D1077): every run refreshes the owner's "end every
-    // session" floor (src/vault/floor.ts); the runs at :00, :15, :30 and :45 sync Google's JWKS with hana-signer
-    // (src/issuer-keys.ts) and run the relay checks, and the run at :00 also does vault maintenance and the other hourly
-    // jobs (src/index.ts isQuarterHourRun, isHourlyRun).
+    // Every minute since D1077, one trigger (the free plan allows 5 per account): every run refreshes the sessions floor;
+    // the quarter-hour runs sync Google's JWKS with hana-signer (proposals and matured executions, src/issuer-keys.ts)
+    // and record the JWKS kids; the run at :00 also does vault maintenance (src/index.ts isHourlyRun).
     triggers: { crons: ['* * * * *'] },
   };
 }
@@ -572,6 +585,8 @@ export function main(argv: string[], opts: { root?: string; dir?: string; loadMa
   const { path, d1Id, usageHyperdriveId } = writeWranglerConfig(manifest, d1Arg, opts.dir, usageArg, opts.sponsorDelegates, loaded.cloudflare.d1Name, argv.includes('--issuer-binding'));
   console.log(`wrote ${path} (env ${manifest.name}, worker ${manifest.cloudflare.workerName}${d1Id === LOCAL_D1_ID ? LOCAL_D1_PLACEHOLDER : ''})`);
   console.log(usageCaptureLine(usageHyperdriveId));
+  // D1069: say so when the API is bound to the issuer (removal notices); nothing is printed without it.
+  if (issuerBindingOf(manifest, argv.includes('--issuer-binding'))) console.log(`email issuer binding: EMAIL_ISSUER → ${manifest.emailIssuer!.cloudflare.workerName} (passkey removal notices${manifest.passkey ? '; from the manifest\'s passkey block' : '; --issuer-binding'})`);
   for (const p of pages) console.log(`wrote ${p}`);
 
   if (argv.includes('--dev-vars')) {

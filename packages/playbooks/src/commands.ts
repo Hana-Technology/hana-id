@@ -9,7 +9,8 @@ const SCRIPTS = 'corepack pnpm --filter @hana-id/scripts run';
  * council proposal (dev envs: add `--approve-with <second member>` to approve it in the same command; elsewhere each
  * member signs the printed `act_proposal` command).
  */
-export const ownerCall = (method: string, args?: string): string => `${SCRIPTS} admin <env> owner:call ${method}${args ? ` --args '${args}'` : ''} --yes`;
+/** `extra`: flags before `--yes`, e.g. set_exit_clients' `--retire-exit-client "<provider> <aud>"` (D1069). */
+export const ownerCall = (method: string, args?: string, extra?: string): string => `${SCRIPTS} admin <env> owner:call ${method}${args ? ` --args '${args}'` : ''}${extra ? ` ${extra}` : ''} --yes`;
 
 /**
  * Staff's "refresh now" for the API's copy of the owner's "end every session" time (D1077, `docs/operations.md`

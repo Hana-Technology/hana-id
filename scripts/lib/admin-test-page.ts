@@ -126,3 +126,32 @@ export async function watchdogTestPage(m: Manifest, send: boolean, deps: TestPag
   if (!sent.ok || failed > 0) throw new Error(`${failed} of ${sent.results.length} channels failed: paging is not proven until every channel works (docs/operations.md "Test page").`);
   deps.log('Now confirm with both founders that it arrived on the phone, in Slack and in email: only that proves delivery (SendGrid and the paging app answer "accepted").');
 }
+
+/**
+ * D1069: the exit clients the DEPLOYED watchdog pins, from its `GET /status` `exit.pinned` (public client ids; the
+ * status token goes only in the Authorization header of a call to the manifest's watchdog.url, redirects not
+ * followed). Null: the Worker pins none. Throws, in this command's own words, when it can't be read: no watchdog.url,
+ * no token, an error answer, another env's Worker, or a watchdog deployed before `exit` was in its /status.
+ */
+export async function watchdogExitPins(m: Manifest, deps: Pick<TestPageDeps, 'fetch' | 'token'>): Promise<[string, string][] | null> {
+  const url = m.watchdog?.url;
+  if (!url) throw new Error(`envs/${m.name}.json has no watchdog.url`);
+  const token = deps.token();
+  if (!token) throw new Error(`no WATCHDOG_STATUS_TOKEN in .secrets/${m.name}/watchdog-secrets.json`);
+  let res: Response;
+  try {
+    res = await deps.fetch(`${url}/status`, { headers: { authorization: `Bearer ${token}` }, redirect: 'manual', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+  } catch {
+    throw new Error(`could not reach the watchdog at ${url} (network error or timeout)`);
+  }
+  if (res.status !== 200) throw new Error(`the watchdog at ${url} answered HTTP ${res.status} to /status`);
+  const body = (await res.json().catch(() => null)) as { env?: unknown; exit?: { pinned?: unknown } } | null;
+  if (!body || body.env !== m.name) throw new Error(`the watchdog at ${url} is not ${m.name}'s (its /status env: ${clean(body?.env ?? 'none')})`);
+  const pinned = body.exit?.pinned;
+  if (body.exit === undefined || pinned === undefined) throw new Error(`the watchdog at ${url} has no exit pins in its /status: it needs a redeploy from a branch with D1069`);
+  if (pinned === null) return null;
+  if (!Array.isArray(pinned) || !pinned.every((e): e is [string, string] => Array.isArray(e) && e.length === 2 && typeof e[0] === 'string' && typeof e[1] === 'string')) {
+    throw new Error(`the watchdog at ${url} answered exit pins that are not [[provider, aud], …]`);
+  }
+  return pinned;
+}

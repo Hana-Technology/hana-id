@@ -1060,15 +1060,15 @@ const exitClientUnpinned: Playbook = {
       title: 'Unplanned: remove it at once (free, and retired forever)',
       who: 'council (2 of 3)',
       detail:
-        "`set_exit_clients` with the list minus the client: a removal is immediate and permanent (D483), the client can never return. Then treat the council's keys or the code path that added it as compromised (unexpected-owner-action). Other exit clients listed in the call are unaffected; a pending one stays pending.",
-      commands: [c.ownerCall('set_exit_clients', '{"clients":[["google","<the exit clients to keep>"]]}')],
+        "`set_exit_clients` with the list minus the client, the client named with `--retire-exit-client` (the scripts refuse a list that drops an unnamed client, D1069): a removal is immediate and permanent (D483), the client can never return. Then treat the council's keys or the code path that added it as compromised (unexpected-owner-action). Other exit clients listed in the call are unaffected; a pending one stays pending.",
+      commands: [c.ownerCall('set_exit_clients', '{"clients":[["google","<the exit clients to keep>"]]}', '--retire-exit-client "<provider> <aud of the client to remove>"')],
     },
     {
       title: 'A compromised Home: remove the exit client or pause',
       who: 'council (2 of 3)',
       detail:
-        "Removing the exit client at once stops exit logins without touching any partner (D483); it also takes Home's rescue route away from every user until a new client has waited its delay, so weigh it. A watchdog pause stops everything; the council unpauses after the fix. Check which scopes the `exit_session_opened` events name.",
-      commands: [c.ownerCall('pause'), c.ownerCall('set_exit_clients', '{"clients":[]}')],
+        "Removing the exit client at once (the empty list below names each exit client on chain with its own `--retire-exit-client`) stops exit logins without touching any partner (D483); it also takes Home's rescue route away from every user until a new client has waited its delay, so weigh it. A watchdog pause stops everything; the council unpauses after the fix. Check which scopes the `exit_session_opened` events name.",
+      commands: [c.ownerCall('pause'), c.ownerCall('set_exit_clients', '{"clients":[]}', '--retire-exit-client "<provider> <aud>"')],
     },
     {
       title: 'Only if the alarm level is wrong for real traffic: change the threshold',

@@ -483,6 +483,11 @@ describe('user:list and user:find with the wallet directory', () => {
     // A NEAR implicit account id (D755), any case, lowercased.
     expect(walletQuery('AB'.repeat(32))).toEqual({ kind: 'address', chain: 'near', address: 'ab'.repeat(32) });
     expect(walletQuery('ab'.repeat(31))).toBeNull();
+    // A Sui address: 0x and 64 hex characters, any case, lowercased; 63 is none.
+    expect(walletQuery(`0x${'CD'.repeat(32)}`)).toEqual({ kind: 'address', chain: 'sui', address: `0x${'cd'.repeat(32)}` });
+    expect(walletQuery(`0x${'c'.repeat(63)}`)).toBeNull();
+    // Sui after NEAR (and before any chain this CLI doesn't know).
+    expect(parseWalletUserRow({ ...row, wallets_json: JSON.stringify([w('zeta', 'z1'), w('sui', `0x${'cd'.repeat(32)}`), w('near', 'ab'.repeat(32)), w('stellar', 'G1')]) }, 0).wallets.map((x) => x.chain)).toEqual(['stellar', 'near', 'sui', 'zeta']);
     h.deps.d1 = null;
     h.out.length = 0;
     await findAny('--address', G_BOB);

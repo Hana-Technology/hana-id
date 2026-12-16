@@ -3787,6 +3787,52 @@ TypeScript job too. Without `anvil`/`cast` every test skips and says so; `HANA_A
 failure. After editing `Fixtures.sol`: `cd packages/core/test-anvil/evm-preview/fixtures && forge build && node
 generate.mjs` (the lane's `artifacts.test.ts` fails on a stale `artifacts.json`).
 
+## Solana test run (Solana phase 2, D1104, D1109; built, switched off in every env)
+
+The approval window can test-run a plain SOL send with two providers, silently unless something is wrong
+(`docs/architecture.md` "Solana test run"). It is switched on per env by `solana.preview` in the manifest (beside the
+`solana` block, so testnet `local*`/`sandbox*` envs only; `envs/README.md`), then `gen`, a page build and a redeploy
+of the auth Worker (by a person, `pnpm deploy:all <env>`). Switch it off by removing the block the same way. No
+checked-in manifest has it.
+
+### The provider probe (by hand; read-only, no key, nothing sent)
+
+Before a pair goes into a manifest, a person runs the probe from their own machine. It asks each endpoint only public
+reads: `getGenesisHash` (must be devnet's), a CORS preflight and POST from the env's `authOrigin`, the validator list
+(to pick two quiet System accounts: delinquent validators' identities, at least 0.01 SOL each), a recent blockhash,
+`getMultipleAccounts` of the two, and `simulateTransaction` of an unsigned plain send of 1 lamport built locally
+(`sigVerify: false`). It also sends one preflight and POST back to back, as a browser does, and reports what each
+endpoint does with it (not a failure). Then it runs the window's own engine on both together and Approve's re-check.
+Every other call to one endpoint is spaced (`--spacing-ms`, 1200 by default). Nothing is signed or sent.
+
+```sh
+corepack pnpm --filter @hana-id/scripts run solana-provider-probe \
+  --rpc https://api.devnet.solana.com --rpc https://solana-devnet.api.onfinality.io/public \
+  --origin https://hana-id-auth-sandbox-dev.tingtc.workers.dev --record /tmp/solana-probe
+```
+
+It ends with `result: both endpoints support the Solana test run` (exit 0) or names what failed (exit 1). `--from
+<address> --to <address>` probes a send between two accounts of your choice instead; `--record <dir>` writes every
+request and answer (public data only). Its tests (`scripts/test/solana-provider-probe.test.ts`) use a scripted fetch.
+
+**2026-12-16 (Claude, read-only):** the Solana Foundation's `https://api.devnet.solana.com` and OnFinality's
+`https://solana-devnet.api.onfinality.io/public`, origin sandbox-dev's `authOrigin`: both devnet, CORS ok for both,
+each alone simulated the 1-lamport send correctly (sender −5,001 lamports, recipient +1; OnFinality returns the
+accounts, the fee and the pre-balances, `replacementBlockhash` null), both together agreed (about 3.6 s), and the
+re-check was ok. A second read-only run the same day: back to back, as a browser, the Foundation answered both
+(preflight cached 86,400 s); OnFinality answered the preflight and refused the POST (429, preflight cached 600 s), so
+the window's first call there each 10 minutes uses its one retry. OnFinality's keyless limits, from its response headers: **one request a second** (a fixed window, the
+CORS preflight counted; two calls at once get 429) and **1,000 a day per IP**. A window uses about 5 or 6 of them, so
+about 170 approvals a day per user's IP before the test run goes quiet (unavailable: the window then shows nothing).
+The person's own run is still owed before the block goes into sandbox-dev's manifest.
+
+**Known gap: another page can silence it** (`docs/security.md` "Solana test run, phase 2"; mainnet-readiness row
+7.27). OnFinality's keyless endpoint answers any origin with one request a second per IP, so any page open in the
+user's browser (or anything else on the same network address) that calls it about once a second makes the window's
+call and its retry both get 429, and the window shows nothing. Expect this too on a shared office or VPN address
+that spends the 1,000-a-day budget. It is accepted while the run backs only a plain SOL send. When a tester reports
+the window never warns, check first whether OnFinality answers 429 from their network (run the probe there).
+
 ## Reject first on red windows (D1049; built, switched off in every env)
 
 Simpler approvals piece 3 (`architecture.md` "\"Reject\" first on red windows"): on a window with a red line,

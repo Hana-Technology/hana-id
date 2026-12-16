@@ -43,9 +43,9 @@ describe('each chain’s per-transaction gas limit (MAX_TX_GAS)', () => {
     expect(Object.isFrozen(MAX_TX_GAS)).toBe(true);
   });
 
-  it('every chain the engine runs on, and every candidate, carries its own value; Arbitrum Sepolia is not one yet', () => {
+  it('every chain the engine runs on, and every candidate, carries its own value; Arbitrum Sepolia is a candidate', () => {
     const profiles = { ...PREVIEW_CHAINS, ...PREVIEW_CANDIDATE_CHAINS };
-    expect(Object.keys(profiles).map(Number).sort()).toEqual([BASE_SEPOLIA, SEPOLIA, OP_SEPOLIA].sort());
+    expect(Object.keys(profiles).map(Number).sort()).toEqual([BASE_SEPOLIA, SEPOLIA, OP_SEPOLIA, ARBITRUM_SEPOLIA].sort());
     for (const [id, p] of Object.entries(profiles)) {
       expect(p.maxTxGas, id).toBe(MAX_TX_GAS[Number(id)]);
       expect(Object.isFrozen(p), id).toBe(true);
@@ -54,7 +54,8 @@ describe('each chain’s per-transaction gas limit (MAX_TX_GAS)', () => {
     expect(PREVIEW_CHAINS[SEPOLIA]?.blockSeconds).toBe(12);
     expect(PREVIEW_CHAINS[BASE_SEPOLIA]?.blockSeconds).toBe(2);
     expect(PREVIEW_CANDIDATE_CHAINS[OP_SEPOLIA]?.blockSeconds).toBe(2);
-    expect(Object.hasOwn(PREVIEW_CHAINS, ARBITRUM_SEPOLIA) || Object.hasOwn(PREVIEW_CANDIDATE_CHAINS, ARBITRUM_SEPOLIA)).toBe(false);
+    expect(PREVIEW_CANDIDATE_CHAINS[ARBITRUM_SEPOLIA]?.blockSeconds).toBe(1);
+    expect(Object.hasOwn(PREVIEW_CHAINS, ARBITRUM_SEPOLIA)).toBe(false);
   });
 
   it('every value leaves room: a read at its largest is under it, and a whole round (the user’s call at the limit, both reads at their largest) fits in the lowest provider cap seen', () => {
@@ -73,6 +74,7 @@ describe('the engine refuses a transaction asking for more (the transaction’s 
     ['Sepolia', SEPOLIA, false],
     ['Base Sepolia', BASE_SEPOLIA, false],
     ['OP Sepolia (probe only)', OP_SEPOLIA, true],
+    ['Arbitrum Sepolia (probe only)', ARBITRUM_SEPOLIA, true],
   ] as const)('%s: one gas over the limit, EIP-1559 or legacy, or far over it: unavailable, the transaction’s cause, no call made', async (_name, chainId, candidate) => {
     const max = maxOf(chainId);
     for (const tx of [txOf({ gasLimit: max + 1n }), legacyTxOf({ gasLimit: max + 1n }), txOf({ gasLimit: 1n << 63n })]) {

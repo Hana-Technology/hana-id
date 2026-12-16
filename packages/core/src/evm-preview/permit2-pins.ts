@@ -16,4 +16,18 @@
 export const PERMIT2_CODE_HASHES: Readonly<Record<number, string>> = Object.freeze({
   11155111: '0x96d9f5c3f0fb0423426b7f970186235b7347027f4e5c19c40c412b7d97fc3751', // Ethereum Sepolia
   84532: '0xdcde65555316946c298e4c60c6213eb5c3aeab4354d1f3fac5427236bcbb9ebe', // Base Sepolia
+  // Arbitrum Sepolia, a candidate (probe only; no manifest can name it): read on 2026-12-16 from seven public endpoints
+  // (all equal) and matched with Sourcify's verified Permit2 for chain 421614. Awaiting the second person's re-derive
+  // (docs/operations.md "Permit2 code hash pins"); it can't reach a window before the chain moves to PREVIEW_CHAINS.
+  421614: '0x055d90ff6146107f315c7c306b841138ec59c541a8e4e04df787c38ce400a1e4',
 });
+
+/**
+ * The chains whose pin in PERMIT2_CODE_HASHES one person has read but no second person has re-derived yet (four
+ * eyes, docs/operations.md "Permit2 code hash pins"). The pages' build refuses to run while any chain the engine
+ * covers (PREVIEW_CHAINS) is on it, and the build and deploy checks refuse an env's `evm.preview` naming one. A chain
+ * leaves it in the reviewed change that records the second person's re-derive.
+ */
+export const PERMIT2_PINS_AWAITING_SECOND_PERSON: readonly number[] = Object.freeze([
+  421614, // Arbitrum Sepolia
+]);

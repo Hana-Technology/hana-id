@@ -9,7 +9,7 @@
 // estimate's windows; this file is apart because that one's heap is near vitest's default limit.)
 import { type ApprovalDigestInput, approvalDigest, evmTxSigningPayload, newRequestId, parseEvmTxRequest } from '@hana-id/core';
 import { type ApprovalSummary, type DecodedApproval, decodeApprovalRequest, parseFunctionSignature } from '@hana-id/core/decode';
-import { MAX_TX_GAS, type PermissionChange, type PreviewRun, type PreviewSource, previewKind, previewView } from '@hana-id/core/evm-preview';
+import { MAX_TX_GAS, PREVIEW_CANDIDATE_CHAINS, type PermissionChange, type PreviewRun, type PreviewSource, previewKind, previewView } from '@hana-id/core/evm-preview';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -178,6 +178,18 @@ describe('test networks only', () => {
     const files = readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ts'));
     expect(files.length).toBeGreaterThan(10);
     for (const f of files) expect(readFileSync(join(dir, f), 'utf8'), f).not.toMatch(/probeCandidate|PREVIEW_CANDIDATE_CHAINS|isPreviewCandidateChain/u);
+  });
+
+  it('the pages’ source never names a candidate chain (OP Sepolia, Arbitrum Sepolia), nor the Arbitrum reader’s parts', () => {
+    const dir = join(process.cwd(), 'src');
+    const files = readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ts'));
+    const ids = Object.keys(PREVIEW_CANDIDATE_CHAINS);
+    expect(ids.sort()).toEqual(['11155420', '421614']);
+    for (const f of files) {
+      const text = readFileSync(join(dir, f), 'utf8');
+      for (const id of ids) expect(text, `${f} names ${id}`).not.toMatch(new RegExp(`(?<![0-9])${id}(?![0-9])`, 'u'));
+      expect(text, f).not.toMatch(/ARBITRUM_|readerGasOn|maxReaderGas|ChainFamily/u);
+    }
   });
 });
 

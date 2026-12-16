@@ -114,7 +114,7 @@ describe.skipIf(!bin)('NEAR meta transactions on near-sandbox (D731)', () => {
     // Who ran what, once settled: the user's account (the Delegate action), the contract, and the two gas refunds (the
     // Delegate receipt's and the call's), both to the relayer, never to the user. At EXECUTED the refunds are there or
     // not by timing: read there, a busy machine's answer had both and an idle one's only the first. The count is the
-    // pinned sandbox's refund rules (near-sandbox from near-workspaces =0.23.0, or NEAR_SANDBOX_BIN_PATH): a node that
+    // pinned sandbox's refund rules (near-sandbox from near-workspaces =0.24.1, or NEAR_SANDBOX_BIN_PATH): a node that
     // skips small refunds would give fewer. The product never counts them (finalStatus reads receipts by id; refunds
     // burn no tokens).
     expect(final.receipts_outcome?.map((r) => r.outcome.executor_id)).toEqual([user.accountId, contract.accountId, relayer.accountId, relayer.accountId]);

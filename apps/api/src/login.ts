@@ -9,7 +9,7 @@ import { countLinkUsage } from './link-usage.ts';
 import { isPasskeyProofText, passkeyCkdPayload, type VerifiedPasskeyProof } from '@hana-id/core/passkey';
 import type { Env } from './env.ts';
 import { hex, sha256 } from './bytes.ts';
-import { type Ctx, appGate, appQuota, chainGate, chainGateResponse, checkClientScope, done, firstLogin, firstSession, lap, lapRelay, limiter, loginTokenRefusal, newCtx, reject, settle, timed } from './handlers.ts';
+import { type Ctx, appGate, appQuota, chainGate, chainGateResponse, checkClientScope, done, firstLogin, firstSession, lap, lapRelay, limiter, loginTokenRefusal, newCtx, reject, settle, timed, timedCall } from './handlers.ts';
 import { readJson } from './http.ts';
 import { type LinkRefusal, autoLinkRoot, checkKey, precheckAutoLink, precheckSignupBackup } from './link-precheck.ts';
 import { sessionSupportId } from './directory/store.ts';
@@ -318,12 +318,13 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     // Google token (D1030), so the gate checks the backup's kid then. Every other login gates on its own token's.
     const gateKid = token.kid !== null ? { provider: token.provider, kid: token.kid } : passkey && link?.kid ? { provider: link.provider, kid: link.kid } : null;
     // D1040: the session token's scope check and the chain gate time their own views (`audClient`, `audConfig`,
-    // `audScope`, `audIssuer`: parts of `scope` and `chainGate`, not added up). The link token's check is not timed.
+    // `audScope`, `audIssuer`: parts of `scope` and `chainGate`, not added up; the whole's clock starts first, timedCall).
+    // The link token's check is not timed.
     const part = <T>(name: string, p: Promise<T>): Promise<T> => timed(ctx, name, p);
     const [scope, inUse, gov, linkScope, standing] = await Promise.all([
-      settle(timed(ctx, 'scope', checkClientScope(env, token.provider, token.aud, app.scope_id, now, exec, part))),
+      settle(timedCall(ctx, 'scope', () => checkClientScope(env, token.provider, token.aud, app.scope_id, now, exec, part))),
       settle(timed(ctx, 'sessionKey', sessionKeyInUse(env, req.sessionPublicKey, now))),
-      timed(ctx, 'chainGate', chainGate(env, gateKid, requestId, part)),
+      timedCall(ctx, 'chainGate', () => chainGate(env, gateKid, requestId, part)),
       link ? settle(checkClientScope(env, link.provider, link.aud, app.scope_id, now, exec)) : Promise.resolve(null),
       standingRead,
     ]);

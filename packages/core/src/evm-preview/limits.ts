@@ -21,23 +21,37 @@ export const MAX_TX_GAS: Readonly<Record<number, bigint>> = Object.freeze({
   // OP Sepolia (OP Stack, a candidate): the same rule and value as Base Sepolia.
   11155420: 16_777_216n,
   // Arbitrum Sepolia: Nitro's per-transaction limit, 32,000,000 (`ArbGasInfo.getGasAccountingParams()` answers
-  // 7,000,000 / 32,000,000 / 32,000,000; every Nitro endpoint tried applies it in a simulation as on the chain). Not a
-  // chain the engine covers yet: ready for its profile when it is added.
+  // 7,000,000 / 32,000,000 / 32,000,000; every Nitro endpoint tried applies it in a simulation as on the chain). A
+  // candidate (probe only).
   421614: 32_000_000n,
 });
 
-/** A chain the engine may run on: its block time and the most gas one transaction may ask for there. */
+/**
+ * How a chain's simulated block looks from inside the EVM, which decides the reader program (reader.ts) and the checks
+ * on what it reads (measure.ts):
+ *   - `ethereum`: Ethereum and the OP Stack. `NUMBER` is the simulated block's, `BLOCKHASH(NUMBER - 1)` the base
+ *     block's hash, `PREVRANDAO` the randomness sent, `BLOBBASEFEE` readable;
+ *   - `arbitrum`: Arbitrum's Nitro. `NUMBER` is the L1 block number (the base block's `l1BlockNumber`), and the L2
+ *     block's number and hashes come from the ArbSys precompile (`arbBlockNumber()`, `arbBlockHash(n)`); `PREVRANDAO`
+ *     is the constant 1, on the chain and in a simulation (an override is ignored); `BLOBBASEFEE` fails the call; the
+ *     L1 data fee is charged as extra gas, taken from each call's gas limit before it runs.
+ */
+export type ChainFamily = 'ethereum' | 'arbitrum';
+
+/** A chain the engine may run on: its block time, the most gas one transaction may ask for there, its family. */
 export interface PreviewChain {
   /** The chain's block time: the simulated block's timestamp is the base block's plus this. */
   readonly blockSeconds: number;
   /** MAX_TX_GAS's value for the chain. */
   readonly maxTxGas: bigint;
+  /** How its simulated block looks from inside the EVM. */
+  readonly family: ChainFamily;
 }
 
-const chain = (blockSeconds: number, id: number): PreviewChain => {
+const chain = (blockSeconds: number, id: number, family: ChainFamily = 'ethereum'): PreviewChain => {
   const maxTxGas = Object.hasOwn(MAX_TX_GAS, id) ? MAX_TX_GAS[id] : undefined;
   if (maxTxGas === undefined) throw new TypeError(`evm-preview: chain ${id} has no MAX_TX_GAS`);
-  return Object.freeze({ blockSeconds, maxTxGas });
+  return Object.freeze({ blockSeconds, maxTxGas, family });
 };
 
 /**
@@ -63,6 +77,9 @@ export const isPreviewChain = (chainId: number): boolean => Object.hasOwn(PREVIE
  */
 export const PREVIEW_CANDIDATE_CHAINS: Readonly<Record<number, PreviewChain>> = Object.freeze({
   11155420: chain(2, 11155420), // OP Sepolia
+  // Arbitrum Sepolia: about 0.33 s a block, timestamps in whole seconds (the next block's is the base block's or one
+  // more), so 1 s; Nitro's family.
+  421614: chain(1, 421614, 'arbitrum'),
 });
 
 /** Whether the probe may try this chain before the preview runs there. */
@@ -101,6 +118,35 @@ export const READ_GAS = 100_000;
 export const readerGas = (queries: number): bigint => BigInt(100_000 + queries * (READ_GAS + 10_000));
 /** The reader call's gas at every cap full: 6.7 million, what each of a round's two reads may ask for at most (13.4 million together). */
 export const MAX_READER_GAS = readerGas(MAX_TOKENS + MAX_PERMISSIONS + MAX_ITEMS);
+/**
+ * On an Arbitrum chain, the reader's two ArbSys calls (`arbBlockNumber()`, `arbBlockHash(n)`): the most gas each may
+ * use. A precompile's own price, far under this.
+ */
+export const ARBSYS_CALL_GAS = 50_000;
+/**
+ * On an Arbitrum chain, gas each reader call gets on top of `readerGas`: its two ArbSys calls, and 2,000,000 for the L1
+ * data fee, which Nitro takes out of a call's gas limit (as gas, at the call's price) before the call runs, the reads
+ * included. Arbitrum Sepolia's L1 price was 0 when this was set (2026-12-16); the most L1 gas seen in a receipt there
+ * was 31,567 for a small transaction (2024-10-12), and the largest reader calldata (60 queries) is about 13,500 bytes,
+ * some 70 times a small transaction's. If a read still runs short, it fails: the run is unavailable, never a false
+ * result. Both reads of a round get the same.
+ */
+export const ARBITRUM_READER_EXTRA_GAS = BigInt(2 * ARBSYS_CALL_GAS) + 2_000_000n;
+/** The reader call's gas on a chain of `family`: `readerGas`, plus ARBITRUM_READER_EXTRA_GAS on Arbitrum. */
+export const readerGasOn = (family: ChainFamily, queries: number): bigint => readerGas(queries) + (family === 'arbitrum' ? ARBITRUM_READER_EXTRA_GAS : 0n);
+/** MAX_READER_GAS on a chain of `family`: 6.7 million, 8.8 million on Arbitrum. */
+export const maxReaderGas = (family: ChainFamily): bigint => readerGasOn(family, MAX_TOKENS + MAX_PERMISSIONS + MAX_ITEMS);
+/**
+ * Arbitrum's batch poster (the sequencer), `0xA4B000000000000000000073657175656e636572` ("sequencer" in ASCII), lowercase:
+ * every block the sequencer makes has it as its `miner`. Nitro charges the L1 data fee only when it is the poster
+ * (`OffchainLabs/nitro` `arbos/l1pricing/l1pricing.go`: `BatchPosterAddress`, and `getPosterUnitsWithoutCache` /
+ * `GetPosterInfo` return 0 for any other; `arbos/tx_processor.go` `GasChargingHook` takes it from the block's coinbase,
+ * and on its `master` of 2026-12-16 uses it outright for a call not executed on the chain). A block made from a delayed
+ * message has its L1 sender as `miner`, so the engine sends this as the simulated block's fee recipient on an Arbitrum
+ * chain whatever the base block's, and requires `COINBASE` to read it back: a run then charges the L1 data fee as a
+ * sequencer-made block does, which is how a user's transaction is sent.
+ */
+export const ARBITRUM_SEQUENCER = '0xa4b000000000000000000073657175656e636572';
 /**
  * The lowest RPC gas cap measured on a public provider (50,000,000: geth's and reth's default, PublicNode's and dRPC's
  * on Base Sepolia). A provider takes the calls of one `eth_simulateV1` request from one pool of this size, so a whole

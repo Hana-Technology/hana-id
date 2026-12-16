@@ -126,8 +126,8 @@ describe('the module in the package', () => {
       p === 'apps/e2e/tests/approval-preview.spec.ts' ||
       PINS_ONLY.includes(p);
     expect(users.filter((p) => !allowed(p))).toEqual([]);
-    // D1076: the checks that refuse to build or deploy the switch without a Permit2 pin take the pinned table and
-    // nothing else of the engine.
+    // D1076: the checks that refuse to build or deploy the switch without a Permit2 pin take the pinned table (and the
+    // list of pins awaiting a second person's re-derive) and nothing else of the engine.
     for (const p of PINS_ONLY) {
       const text = readFileSync(join(repo, p), 'utf8');
       const specifiers = [...text.matchAll(new RegExp(PREVIEW_IMPORT.source, 'gu'))].map((m) => /(['"`])([^'"`]*)\1/u.exec(m[0])![2]);
@@ -135,7 +135,7 @@ describe('the module in the package', () => {
       for (const sp of specifiers) expect(sp, p).toBe('@hana-id/core/evm-preview/permit2-pins');
       const named = [...text.matchAll(/\{([^}]*)\}\s*(?:from\s*|=\s*await\s+import\s*\(\s*)['"`]@hana-id\/core\/evm-preview\/permit2-pins['"`]/gu)].map((m) => m[1]!.trim());
       expect(named.length, p).toBe(specifiers.length);
-      for (const n of named) expect(n, p).toBe('PERMIT2_CODE_HASHES');
+      for (const n of named) expect(['PERMIT2_CODE_HASHES', 'PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_SECOND_PERSON'], p).toContain(n);
     }
   });
 });

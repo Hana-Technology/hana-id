@@ -468,8 +468,8 @@ describe('test networks only', () => {
     }
   });
 
-  it('phase 6’s candidate (OP Sepolia): a test network, not a mainnet, not a chain the preview runs on; the engine runs there only for the probe, which asks for it by name', async () => {
-    expect(Object.keys(PREVIEW_CANDIDATE_CHAINS).map(Number)).toEqual([11155420]);
+  it('phase 6’s candidates (OP Sepolia, Arbitrum Sepolia): test networks, not mainnets, not chains the preview runs on; the engine runs there only for the probe, which asks for it by name', async () => {
+    expect(Object.keys(PREVIEW_CANDIDATE_CHAINS).map(Number).sort((x, y) => x - y)).toEqual([421614, 11155420]);
     for (const id of Object.keys(PREVIEW_CANDIDATE_CHAINS).map(Number)) {
       expect(Object.hasOwn(TEST_EVM_CHAINS, id), String(id)).toBe(true);
       expect(Object.hasOwn(KNOWN_EVM_MAINNETS, id), String(id)).toBe(false);

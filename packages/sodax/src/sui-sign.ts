@@ -37,8 +37,8 @@ export const SUI_OFF_MESSAGE = 'Not logged in, or Sui isn’t on in this Journea
 /** The words `hana.sui` uses for another network (web client/sui.ts). */
 export const networkMessage = (network: SodaxSuiNetwork): string => `network must be '${network}'`;
 
-/** Developer-facing (the plan's list): a node of another network. */
-export const SUI_GRPC_WRONG_NETWORK = 'grpcUrl is not a Sui testnet node';
+/** Developer-facing (the plan's list): a node of another network than `network` ("grpcUrl is not a Sui testnet node"). */
+export const grpcWrongNetwork = (network: SodaxSuiNetwork): string => `grpcUrl is not a Sui ${network} node`;
 
 const isNetwork = (v: unknown): v is SodaxSuiNetwork => typeof v === 'string' && Object.hasOwn(SODAX_SUI_CHAINS, v);
 
@@ -81,6 +81,7 @@ export interface SuiLibrary {
  */
 export function suiNode(network: SodaxSuiNetwork, grpcUrl: string): (lib: SuiLibrary) => Promise<SuiNodeClient> {
   let checked: Promise<SuiNodeClient> | null = null;
+  const wrong = grpcWrongNetwork(network);
   return (lib) => {
     checked ??= (async () => {
       const client = new lib.SuiGrpcClient({ network, baseUrl: grpcUrl });
@@ -91,12 +92,12 @@ export function suiNode(network: SodaxSuiNetwork, grpcUrl: string): (lib: SuiLib
         // The node's own fault (unreachable, an error): developer-facing, its message kept; asked again next time.
         throw new HanaError(RpcCode.internal, e instanceof Error ? e.message : 'The Sui node could not be reached');
       }
-      if (chainIdentifier !== SUI_CHAIN_IDENTIFIERS[network]) throw new HanaError(RpcCode.internal, SUI_GRPC_WRONG_NETWORK);
+      if (chainIdentifier !== SUI_CHAIN_IDENTIFIERS[network]) throw new HanaError(RpcCode.internal, wrong);
       return client;
     })();
     const attempt = checked;
     attempt.catch((e: unknown) => {
-      if (checked === attempt && !(e instanceof HanaError && e.message === SUI_GRPC_WRONG_NETWORK)) checked = null;
+      if (checked === attempt && !(e instanceof HanaError && e.message === wrong)) checked = null;
     });
     return attempt;
   };

@@ -120,6 +120,10 @@ const UNREGISTERED = 'This Journear Passport wallet was unregistered';
 const NOT_OURS = 'The address is not the Journear Passport account';
 /** Developer-facing: a `sui:signTransaction` input of the wrong shape. */
 const SIGN_TRANSACTION_SHAPE = 'signTransaction takes { transaction, account, chain }';
+/** Developer-facing: the transaction's `toJSON()` resolved something that isn't a string. */
+const TRANSACTION_JSON = 'transaction.toJSON() must resolve a string (Transaction JSON or base64 bytes)';
+/** Developer-facing: the Wallet Standard message is bytes only (hana.sui also takes text; this path doesn't). */
+const MESSAGE_BYTES = 'message must be bytes (a Uint8Array)';
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
 
@@ -265,7 +269,7 @@ export function createSodaxSuiWallet(hana: SodaxSuiHana, config: SodaxSuiWalletC
     const run = (async (): Promise<SodaxSuiSigned> => {
       const serialized = await toJSON();
       still();
-      if (typeof serialized !== 'string') throw new HanaError(RpcCode.invalidParams, SIGN_TRANSACTION_SHAPE);
+      if (typeof serialized !== 'string') throw new HanaError(RpcCode.invalidParams, TRANSACTION_JSON);
       const lib = await deps.loadSui();
       still();
       const client = await node(lib);
@@ -287,7 +291,7 @@ export function createSodaxSuiWallet(hana: SodaxSuiHana, config: SodaxSuiWalletC
     alive();
     const address = ours(input);
     const { message } = input;
-    if (!(message instanceof Uint8Array)) throw new HanaError(RpcCode.invalidParams, 'signPersonalMessage takes { message }');
+    if (!(message instanceof Uint8Array)) throw new HanaError(RpcCode.invalidParams, MESSAGE_BYTES);
     // No await before this call: the rule, then the vault's request, in the caller's click.
     const r = await signSuiMessage(hana, address, Uint8Array.from(message));
     // After the await: still registered and still the connected account, as signTransaction checks.

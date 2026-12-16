@@ -7,7 +7,9 @@ import type { SuiSignPersonalMessageFeature, SuiSignTransactionFeature, Standard
 import { verifyPersonalMessageSignature, verifyTransactionSignature } from '@mysten/sui/verify';
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { MYSTEN_SUI_MISSING, mystenSuiLoader } from '../src/sui-peer.ts';
-import { SUI_GRPC_WRONG_NETWORK, SUI_OFF_MESSAGE, type SuiLibrary } from '../src/sui-sign.ts';
+import { SUI_OFF_MESSAGE, type SuiLibrary, grpcWrongNetwork } from '../src/sui-sign.ts';
+
+const SUI_GRPC_WRONG_NETWORK = 'grpcUrl is not a Sui testnet node';
 import { type SodaxSuiWalletDeps, createSodaxSuiWallet } from '../src/sui-wallet.ts';
 import type { SodaxSuiStandardWallet, SodaxSuiWalletRegistration } from '../src/sui.ts';
 import { STANDARD_WALLET_ICON } from '../src/wallet-standard.ts';
@@ -328,7 +330,7 @@ describe('sui:signTransaction: what is refused', () => {
   it('a transaction whose toJSON gives no string: -32602, the window let go', async () => {
     const c = await connected();
     const e = await refusal(c.f['sui:signTransaction'].signTransaction({ transaction: { toJSON: async () => 42 }, account: c.account, chain: 'sui:testnet' } as never));
-    expect(e).toMatchObject({ code: -32602 });
+    expect(e).toMatchObject({ code: -32602, message: 'transaction.toJSON() must resolve a string (Transaction JSON or base64 bytes)' });
     expect(c.hana.tickets[0]!.cancel).toHaveBeenCalled();
   });
 
@@ -348,6 +350,7 @@ describe('sui:signTransaction: what is refused', () => {
   it('a node of another network: refused before anything is built or asked, and stays refused', async () => {
     FakeNode.chainIdentifier = '4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S'; // mainnet's
     const c = await connected();
+    expect(grpcWrongNetwork('testnet')).toBe(SUI_GRPC_WRONG_NETWORK);
     expect(await refusal(c.sign(plainSend()))).toMatchObject({ code: -32603, message: SUI_GRPC_WRONG_NETWORK });
     expect(await refusal(c.sign(plainSend()))).toMatchObject({ message: SUI_GRPC_WRONG_NETWORK });
     expect(FakeNode.asked).toBe(1);
@@ -409,7 +412,7 @@ describe('sui:signPersonalMessage', () => {
   it('refuses another account, none connected, and a message that isn’t bytes', async () => {
     const { f, account } = await connected();
     expect(await refusal(f['sui:signPersonalMessage'].signPersonalMessage({ message: utf8('hi'), account: { ...account, address: OTHER_SUI } }))).toMatchObject({ code: 4100, message: NOT_OURS });
-    expect(await refusal(f['sui:signPersonalMessage'].signPersonalMessage({ message: 'hi' as never, account }))).toMatchObject({ code: -32602, message: 'signPersonalMessage takes { message }' });
+    expect(await refusal(f['sui:signPersonalMessage'].signPersonalMessage({ message: 'hi' as never, account }))).toMatchObject({ code: -32602, message: 'message must be bytes (a Uint8Array)' });
     await f['standard:disconnect'].disconnect();
     expect(await refusal(f['sui:signPersonalMessage'].signPersonalMessage({ message: utf8('hi'), account }))).toMatchObject({ code: 4100, message: NOT_OURS });
   });

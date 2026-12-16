@@ -5602,6 +5602,30 @@ Tests: `packages/sodax/test/solana-wallet.test.ts` (every refusal before any req
 unregister, disconnect, a user change and sign-out while the window is open), `solana-wallet.dom.test.ts` (through
 `@solana/wallet-standard-wallet-adapter-base`'s adapter), `wallet-standard.test.ts` (re-sent and fake `app-ready`).
 
+### The Sodax add-on's Sui wallet-list entry (D1130, D1133, part 2 of the Solana and Sui providers; `packages/sodax/src/sui-wallet.ts`, `sui-sign.ts`, `sui-peer.ts`; built, not merged, Sui off in every env)
+
+`registerSodaxSuiWallet(hana, { network: 'testnet', grpcUrl })` puts Journear Passport in the page's Sui wallet lists
+for Sodax's `@mysten/dapp-kit`. The page-wide surface, the unregister boundary, requests in flight and the register
+helper are as for the Solana entry above: every feature refuses with 4900 after `unregister`, and a request is
+checked again after every await (the build, the node check, the window), so its signature never reaches the page
+after unregister, disconnect or a user change. What differs:
+
+- **The app's transaction is built here.** dapp-kit hands over a `Transaction` (its `toJSON()`); the wallet builds it
+  with the app's own `@mysten/sui` against `grpcUrl`, then sets the sender only if unset. The built bytes then go
+  through core's `suiTransaction` rule (what the vault runs), and only a plain SUI or token send reaches the vault,
+  which decodes and checks the same bytes again before its window. A wrong or hostile node, or a tampered
+  `@mysten/sui`, can only change the bytes the rule and the vault see, not get anything past them. The node's chain
+  identifier must be Sui testnet's, checked once; a node of another network stays refused.
+- **The public key.** The account's key is `hana.sui.publicKey`, which the vault derives from PRK with the address and
+  sends only beside it; core's port check drops a key whose Sui address isn't that address, and every signature the
+  wallet returns must be by that key (its last 32 bytes hash to the account). No address or key derivation changes.
+- **@mysten/sui 2.x only.** A 1.x or 3.x copy is refused before use (export markers, `sui-peer.ts`), so an API that
+  changed meaning can't build something else than the app meant.
+
+Tests: `packages/sodax/test/sui-wallet.test.ts` (every refusal and its reason, Sodax fixtures, the node checks,
+unregister and user changes while the window is open), `sui-wallet.dom.test.ts` (through `@mysten/dapp-kit-core`),
+`sui-peer.test.ts` (both ends of the peer range), `packages/core/test/protocol.test.ts` (the key beside its address).
+
 ### The login popup trusts the vault's app facts
 
 `/login` (D77) gets the app's name, parent origin, scope and Google client from `hana:auth-params` and makes no API

@@ -2584,6 +2584,7 @@ their other addresses: your console's Users page and the user's Passport Home sh
 
 ```ts
 hana.sui.address;        // '0x666b9116…f5962ef1' ("0x" and 64 lowercase hex), or null
+hana.sui.publicKey;      // its 32-byte public key (a Uint8Array copy each read), or null; SDK releases after 0.8.0
 hana.addresses;          // { stellar, evm, near, sui } where Sui is on
 ```
 
@@ -3071,6 +3072,22 @@ const evmProvider = createSodaxEvmProvider(hana, { chainId: 8453, rpcUrl });    
   live Sodax app the wallet is listed and its sends are refused. After `unregister()` every request to the wallet
   object is refused with `4900`, whoever still holds it; a request whose window is still open then, or when the
   list disconnects or another user signs in, is refused when the window answers.
+- **The Sui wallet list (SDK releases after 0.8.0).** `registerSodaxSuiWallet(hana, { network: 'testnet', grpcUrl })`
+  from `@hana-id/sodax/sui` puts Journear Passport in every Sui wallet list on the page that reads the Wallet
+  Standard, Sodax's wallet kit (`@mysten/dapp-kit`) among them, and returns `{ wallet, unregister }`. `grpcUrl` is
+  your app's Sui testnet gRPC node (for example `https://fullnode.testnet.sui.io:443`): the wallet builds your app's
+  transaction there with your `@mysten/sui`, and refuses a node of another network (`-32603`, "grpcUrl is not a Sui
+  testnet node"). Call it once after `createHana`, only where Journear has told you Sui is on. Connect and
+  disconnect behave as for Solana (above); where Sui is off connect rejects with `4100`. Its account carries the
+  user's Sui address and public key, on `sui:testnet` only. `sui:signTransaction` and `sui:signPersonalMessage`, one per
+  call, each in the approval window; `signAndExecuteTransaction` isn't offered (dapp-kit sends through your app's own
+  client). Only a plain SUI send or a token send (`hana.sui.tokenSend` builds one) is signed: anything else, every
+  Sodax swap, deposit or message among them, is refused before the vault with `4100` and the same `data.reason` and
+  words as `hana.sui.signTransaction` ([section 8](#8-signing); Sodax's calls are `sui_move_call`), and another chain
+  with `sui_other_network`. Sodax itself runs on Sui mainnet, and dapp-kit lists only wallets on the app's network,
+  so a mainnet Sodax app doesn't list it. `unregister()` and requests in flight behave as for Solana. Needs `@mysten/sui` 2.x in your app
+  (`-32603` otherwise: "@hana-id/sodax/sui needs @mysten/sui installed", or "… needs @mysten/sui 2.x (^2.23.2)" for
+  another major version).
 
 ## 12. Test and live keys
 

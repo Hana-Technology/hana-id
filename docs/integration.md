@@ -2422,18 +2422,21 @@ hana.addresses;          // { stellar, evm, near, solana } where Solana is on
 
 | Call | What | Popup | Resolves |
 |---|---|---|---|
-| `hana.solana.signTransaction({ network: 'devnet', transaction })` | signs a plain SOL send on devnet | yes | `{ signature, signedTransaction }` |
+| `hana.solana.signTransaction({ network: 'devnet', transaction })` | signs a plain SOL send or a token send on devnet | yes | `{ signature, signedTransaction }` |
+| `hana.solana.tokenSend({ mint, to, amount, decimals, recentBlockhash })` | builds a token send for `signTransaction` (sends nothing) | no | the unsigned transaction (`Uint8Array`), synchronously |
 | `hana.solana.signMessage({ message })` | signs readable text, or an off-chain message for the user alone | yes | `{ signature, signedMessage, publicKey }` (bytes) |
 | `hana.solana.offchainMessage(text)` | builds the version 1 off-chain message of `text` for the user alone | no | bytes for `signMessage` |
 
-For now Journear signs **one kind of Solana transaction: a plain SOL send on devnet.** That is one System Program
+For now Journear signs **two kinds of Solana transaction on devnet: a plain SOL send, and a token send** (below). A
+plain SOL send is one System Program
 transfer from `hana.solana.address` (its fee payer and only signer) to another account, in a legacy or v0
 transaction without lookup tables, as `SystemProgram.transfer` of `@solana/web3.js` or `getTransferSolInstruction` of
 `@solana/kit` makes it. Anything else is refused before the window opens (`4100`, `data.reason` says why:
 `solana_other_program`, `solana_not_one_instruction`, `solana_not_a_transfer`, `solana_lookup_tables`,
-`solana_other_fee_payer`, `solana_other_signers`, `solana_send_to_self`, `solana_zero_amount`). Token sends (open the recipient's token account if needed, then `TransferChecked`, classic Token program) are
-signed only in an environment where Journear checks them first: the window keeps Approve off for a few seconds while
-two providers confirm the send does exactly what it shows, and keeps it off if they can't ("Check again"). Elsewhere
+`solana_other_fee_payer`, `solana_other_signers`, `solana_send_to_self`, `solana_zero_amount`). Token sends (open
+the recipient's token account if needed, then `TransferChecked`, classic Token program; below) are signed only in an
+environment where Journear checks them first: the window keeps Approve off for a few seconds while two providers
+confirm the send does exactly what it shows, and keeps it off if they can't ("Check again"). Elsewhere
 one is refused with `solana_token_check_off` (or a `solana_token_*` reason when the send itself is wrong).
 
 `transaction` is the serialized transaction (`tx.serialize({ requireAllSignatures: false })`), as a `Uint8Array` or
@@ -2458,6 +2461,76 @@ button.onclick = async () => {
   await connection.sendRawTransaction(Uint8Array.from(atob(signedTransaction), (c) => c.charCodeAt(0)));
 };
 ```
+
+**Token sends aren't on yet.** They need Journear's check (above), which isn't on in any environment yet: until
+Journear tells you it is on for yours, `signTransaction` refuses every token send before the window opens (`4100`,
+`solana_token_check_off`). You can build and test your code now.
+
+A token send moves a token such as USDC from the user to another wallet. Journear signs one shape only: one
+transaction that first opens the recipient's token account if they don't have one yet (they need one to receive the
+token), then sends the token. So who receives it is always in what the user signs. Opening an account costs the
+user a small one-time setup fee in SOL; if the account already exists it costs nothing more.
+
+`hana.solana.tokenSend` builds that transaction for you, so you need no Solana library:
+
+| Argument | What |
+|---|---|
+| `mint` | the token's mint address (base58). USDC on devnet is `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU` |
+| `to` | the recipient's **wallet** address (base58), not their token account |
+| `amount` | in the token's smallest units, 1 up to 2^64−1: `1_000_000n` is 1 USDC (6 decimals). A `bigint`, a safe integer `number` (up to 2^53−1) or a string of digits |
+| `decimals` | the token's decimals, as its mint states them (6 for USDC and EURC) |
+| `recentBlockhash` | a current devnet blockhash, from `getLatestBlockhash()` just before |
+
+It returns the unsigned transaction as a `Uint8Array` (pass it straight to `signTransaction`). It is synchronous and
+sends nothing: it reads no network and signs nothing. It throws `-32602` for arguments of the wrong form, with one of
+these messages: `tokenSend takes { mint, to, amount, decimals, recentBlockhash }`, `amount must be a whole number of
+units above 0`, `decimals must be 0 to 255`. It throws `4100` (`data.reason` as below) for a send Journear would
+refuse anyway, so you find out before the click; and `4100` while logged out or where Solana is off.
+
+If you build the transaction yourself instead, it must be exactly that shape: the Associated Token Account program's
+`CreateIdempotent` (or `Create`) for the recipient, then the Token program's `TransferChecked` from the user's own
+token account, as `createAssociatedTokenAccountIdempotentInstruction` and `createTransferCheckedInstruction` of
+`@solana/spl-token` make them, with the user the fee payer and only signer, and nothing else in it (no compute
+budget or memo step). Anything else is refused before the window opens (`4100`, `data.reason`):
+
+| `data.reason` | Why |
+|---|---|
+| `solana_token_no_recipient` | a bare `TransferChecked` or `Transfer`, without the open step |
+| `solana_not_a_token_send` | any other token instruction or layout (an approval, a close, a burn, several sends) |
+| `solana_token_2022` | a transaction that calls the Token-2022 program (not signed for now, PYUSD among them). `tokenSend` doesn't refuse a Token-2022 mint: it builds the send under the classic Token program, which would fail if sent, and Journear's check of the send keeps Approve off |
+| `solana_token_wrapped_sol` | wrapped SOL (send SOL as a plain SOL send) |
+| `solana_token_other_source` | the tokens don't come from the user's own token account |
+| `solana_token_wrong_account` | the receiving account isn't the recipient's own |
+| `solana_token_bad_recipient` | the recipient is the mint, a program or a token account: tokens sent there are lost |
+| `solana_token_wrong_decimals` | the wrong decimals for a token Journear lists (USDC, EURC) |
+| `solana_token_send_to_self`, `solana_token_zero_amount` | to the user's own address, or 0 units |
+| `solana_token_check_off` | token sends aren't on in this environment yet |
+
+A token Journear doesn't list still works: the window shows its amount as "units of an unlisted token". Before the
+click, with the same devnet `connection` as above:
+
+```ts
+const { blockhash } = await connection.getLatestBlockhash();
+const tokenTx = hana.solana.tokenSend({
+  mint: '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU', // USDC on devnet
+  to: recipient,                                       // their wallet address
+  amount: 2_500_000n,                                  // 2.5 USDC
+  decimals: 6,
+  recentBlockhash: blockhash,
+});
+```
+
+In the click, as for a plain SOL send:
+
+```ts
+tokenButton.onclick = async () => {
+  const { signature, signedTransaction } = await hana.solana.signTransaction({ network: 'devnet', transaction: tokenTx });
+  await connection.sendRawTransaction(Uint8Array.from(atob(signedTransaction), (c) => c.charCodeAt(0)));
+  console.log('sent', signature);
+};
+```
+
+A blockhash is good for about a minute: build the transaction again if the user waits longer before the click.
 
 **Messages.** `hana.solana.signMessage({ message })` signs `message` (a `Uint8Array`, or a string signed as its UTF-8)
 exactly as given: Journear adds no prefix, as every Solana wallet signs a message, and `signedMessage` is always

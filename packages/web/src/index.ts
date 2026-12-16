@@ -83,7 +83,8 @@ export {
   type NearSignTransactionResult,
 } from './client/near.ts';
 export type { NearNetwork } from '@hana-id/core';
-// `hana.solana`: the Solana address, a plain SOL send on devnet and messages (only where Journear has switched Solana on).
+// `hana.solana`: the Solana address, a plain SOL send, a token send and messages on devnet (only where Journear has
+// switched Solana on).
 export {
   HanaSolana,
   type SolanaBytes,
@@ -91,6 +92,7 @@ export {
   type SolanaSignMessageResult,
   type SolanaSignTransactionParams,
   type SolanaSignTransactionResult,
+  type SolanaTokenSendParams,
 } from './client/solana.ts';
 // `hana.sui`: the Sui address, a plain SUI send on Sui testnet and personal messages (only where Journear has switched Sui on).
 export {

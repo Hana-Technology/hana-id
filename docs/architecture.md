@@ -1612,7 +1612,8 @@ reason: `solana_other_program`, `solana_not_one_instruction` (also a durable non
 AdvanceNonceAccount), `solana_not_a_transfer`, `solana_lookup_tables`, `solana_other_fee_payer`,
 `solana_other_signers`, `solana_send_to_self`, `solana_zero_amount`; bytes that don't decode are `invalid_request`.
 A Solana message names no network, so before any popup the vault asks every provider in the block (`vault/solana.ts`
-`SolanaView`), each time and at once: `getGenesisHash` (must be devnet's, `SOLANA_DEVNET_GENESIS_HASH` in core) and
+`SolanaView`), each time, the providers side by side and each one's two calls one after the other (nothing more of a
+provider that isn't devnet): `getGenesisHash` (must be devnet's, `SOLANA_DEVNET_GENESIS_HASH` in core) and
 `isBlockhashValid(recentBlockhash, {commitment: 'processed'})` (must be true on every one), with no credentials, no
 referrer and no redirects, each answer read up to `SOLANA_RPC_MAX_BYTES` (16 KiB) and refused past it; a provider that fails, answers out of shape or is another cluster is `api_unavailable`
 (`solana_rpc_unavailable`), a blockhash any of them doesn't vouch for is 4100 `solana_blockhash_unknown`. One
@@ -1621,6 +1622,46 @@ provider is enough (D1098 point 4). The window shows the EVM plain send's words 
 row, and in the folded details "Solana transaction": To, Amount (SOL and lamports) and Block hash. The signer
 (`solana/sign.ts`) re-decodes and re-checks the message against its own key's address, signs it and returns
 `{signature: base58, signedTransaction: base64}` (the one signature slot filled), ready for `sendTransaction`.
+
+### Solana test run (phase 2, D1104, D1109; built, switched off in every env)
+
+The approval window can test-run a plain SOL send with two providers and say only when something is wrong. It is
+behind its own manifest block, `solana.preview` (`{rpc, rpcFallback}`, `packages/env/src/solana.ts`; with the
+`solana` switch, so only in a testnet `local*`/`sandbox*` env; no checked-in manifest has it). The build puts it into
+`HanaEnv.solanaPreview` (`gen-envs.ts`; the auth pages only, never the vault's envs) and its two origins into the
+auth Worker's `EVM_PREVIEW_ORIGINS` beside the EVM preview's (`pages-wrangler.ts` `previewOriginsVar`), so only
+`/approve`'s `connect-src` names them (`pages.ts` `previewOrigins`). It backs nothing: the vault's own devnet check
+(above) gates signing, and the test run never holds Approve.
+
+The engine is `@hana-id/core/solana-preview` (workspace only, not published): `solanaTestRunSource` asks each
+provider devnet's genesis hash (once per window page), `getMultipleAccounts([from, to])` and `simulateTransaction` of
+the unsigned transaction (the window's own bytes, re-decoded and checked against the transfer; `sigVerify: false`,
+`replaceRecentBlockhash: false`, both accounts asked back, `minContextSlot` the read's slot, commitment `confirmed`),
+each call to one provider at least `SOLANA_PROVIDER_SPACING_MS` (1.2 s) after the one before and never overlapping
+(OnFinality's keyless endpoint takes one request a second, its CORS preflight counted), one failed call tried once
+more, the two providers side by side, through the EVM preview's `fetchTransport` (no credentials, referrer or cache;
+answers size-capped). `parse.ts` is strict (lamports past 2^53, a non-null `replacementBlockhash`, a simulation slot
+below the read's, or a wrong shape are malformed). `agreeSolanaReads` (`agree.ts`) is the rule:
+
+| The two answers | Result |
+|---|---|
+| either unavailable (network, timeout, refused, malformed, unsupported, not devnet), or more than 32 slots apart | unavailable |
+| one fails, the other succeeds | disagree |
+| both fail | would fail (for want of funds only when both name the same funds error) |
+| both succeed, every watched account (lamports, owner, data, executable) the same before and after, the same pre-balances and fee | the run |
+| both succeed, anything else differs | asked once more at the larger of the four slots; then disagree |
+
+`solanaTestRunView` (`view.ts`) turns it into the EVM preview's view: nothing for a run unless more would leave than
+shown (the sender falls by more than the amount and the fee, counted from the simulation's own pre-balance, or an
+account's owner, data or executable flag changes), then the red "more leaving" line with one SOL row; would fail is
+the amber would-fail line (its SOL wording for funds); disagree the amber "didn't agree" line; unavailable nothing.
+The window's side is `packages/web/src/auth/preview/solana-test-run.ts` (`solanaWindowPreview`, a `WindowPreview` as
+the EVM one): its slot is hidden until there is a line (no loading or quiet line), the run has 10 s, a red line
+raises the buttons to red (D1049) and restarts the Approve guard. Approve's re-check, only after a run older than
+`RECHECK_AFTER_MS` (10 s), simulates once more per provider within 3 s with "Checking it again before you approve…";
+only both now failing stops the press (would fail, "This changed since you opened it"), and the next press goes
+through. The digest and what is signed are never touched. The probe `scripts/solana-provider-probe.ts`
+(docs/operations.md "Solana test run") checks a pair of endpoints by hand.
 
 ### EVM sponsored actions: core module (D833, D846)
 

@@ -34,7 +34,7 @@ function fakeFetch(per: Record<string, Opts>, now: () => number) {
   const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
     const o = per[url.origin] ?? {};
-    const cors = o.cors === false ? {} : { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET,POST,OPTIONS' };
+    const cors: Record<string, string> = o.cors === false ? {} : { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET,POST,OPTIONS' };
     if (init?.method === 'OPTIONS') {
       calls.push({ origin: url.origin, method: 'OPTIONS', params: [], at: now(), kind: 'OPTIONS' });
       return new Response(null, { status: 200, headers: cors });

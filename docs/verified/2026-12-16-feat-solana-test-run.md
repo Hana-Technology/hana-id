@@ -1,0 +1,7 @@
+# Verified on 2026-12-16: `feat/solana-test-run`
+
+- `docs/architecture.md`: "Solana test run" checked against packages/core/src/solana-preview (agree, parse, source, view), packages/web/src/auth/preview/solana-test-run.ts, approve-page.ts, pages.ts previewOrigins, gen-envs.ts and apps/api/scripts/pages-wrangler.ts previewOriginsVar; the vault's devnet check now one call after the other per provider (vault/solana.ts) (not merged, not deployed)
+- `docs/security.md`: "Solana test run, phase 2" checked against the same code: backs nothing, silent unless wrong, both providers must agree, what leaves the browser, only /approve's CSP names them, row 7.24's manifest rule in packages/env/src/solana.ts (not merged, not deployed)
+- `docs/operations.md`: "Solana test run" and its provider probe checked against scripts/lib/solana-provider-probe.ts and a read-only run of the documented command on 2026-12-16 (both endpoints passed) (not merged, not deployed)
+- `docs/mainnet-readiness.md`: row 7.24 checked against packages/env/src/solana.ts solanaProblems (rpcFallback required outside local*/sandbox*, another registrable domain); the vault's two-provider agreement still not built (not merged, not deployed)
+- `envs/README.md`: "solana" checked against packages/env/src/solana.ts: row 7.24's rule and the `preview` block's schema, URL path rule and where the build puts it (not merged, not deployed)

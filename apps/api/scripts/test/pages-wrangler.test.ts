@@ -126,7 +126,7 @@ describe('page Worker configs', () => {
   });
 
   it('auth: the Solana test run’s two providers join EVM_PREVIEW_ORIGINS, only with a `solana.preview` block (Solana phase 2)', () => {
-    const solana = { network: 'devnet', rpc: 'https://api.devnet.solana.com', preview: { rpc: 'https://api.devnet.solana.com', rpcFallback: 'https://solana-devnet.api.onfinality.io/public' } };
+    const solana = { network: 'devnet' as const, rpc: 'https://api.devnet.solana.com', preview: { rpc: 'https://api.devnet.solana.com', rpcFallback: 'https://solana-devnet.api.onfinality.io/public' } };
     const alone = variant({ solana });
     expect((pagesWranglerConfig(alone, 'auth', COMPATIBILITY_DATE, pins).vars as Record<string, string>).EVM_PREVIEW_ORIGINS).toBe('https://api.devnet.solana.com https://solana-devnet.api.onfinality.io');
     expect(pagesWranglerConfig(alone, 'vault', COMPATIBILITY_DATE, pins).vars).not.toHaveProperty('EVM_PREVIEW_ORIGINS');

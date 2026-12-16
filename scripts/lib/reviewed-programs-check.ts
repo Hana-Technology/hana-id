@@ -410,7 +410,7 @@ export async function readStellarContract(fetchFn: typeof fetch, url: string, c:
   const adminVal = admins[0]!.val();
   if (adminVal.switch().name !== 'scvAddress') throw new ProgramReadError(`${label}: ${c.contract}'s Admin is not an address`);
   const admin = Address.fromScAddress(adminVal.address()).toString();
-  const settings: Record<string, string> = {};
+  const settings: Record<string, string> = Object.create(null) as Record<string, string>; // no prototype: a key named __proto__ is kept
   for (const e of instance.storage() ?? []) {
     if (isAdminKey(e.key())) continue;
     const k = stellarSettingKey(e.key());

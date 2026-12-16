@@ -2,6 +2,7 @@
 // relay account's balance below the manifest's `near.relay.lowBalanceNear` (default 2 NEAR), or the account missing,
 // writes one `near_relay_balance_low` security event per UTC day (a fixed id), which the admin's Security &
 // monitoring view shows and its feed emails. Amounts only; the account is a public name from the manifest.
+import { nearFailureCode } from '../call-limit.ts';
 import { eventId } from '../changes/guard.ts';
 import type { Env } from '../env.ts';
 import { log } from '../log.ts';
@@ -23,7 +24,8 @@ export async function checkNearRelayFunds(env: Env, now: number = Date.now()): P
   } catch (e) {
     if (isUnknownAccount(e)) balance = null;
     else {
-      log({ event: 'near_relay_funds_check', outcome: 'error', code: 'near_unavailable' }, 'error');
+      // D1141: the invocation's subrequests spent is `subrequest_limit`, never blamed on NEAR.
+      log({ event: 'near_relay_funds_check', outcome: 'error', code: nearFailureCode(e) }, 'error');
       return 0;
     }
   }

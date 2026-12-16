@@ -2,6 +2,7 @@
 // GET /v1/app, through the ConsoleRpc and AdminRpc entrypoints as the console and the admin Worker call them, with real
 // step-up tokens (rpc-helpers.ts) and a frozen clock that each test moves itself (D712: never the real clock across a
 // boundary; the cron and drift take the test's `now`).
+import { HOURLY_MINUTE } from '../src/cron-schedule.ts';
 import { type LabelControlTarget, base58, labelChangeDigest, nonceOf, sha256, utf8 } from '@hana-id/console-core';
 import { clearJwksCache } from '@hana-id/oidc';
 import { createExecutionContext } from 'cloudflare:test';
@@ -706,8 +707,8 @@ describe('after the security review (D894)', () => {
         return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(t) : v;
       },
     });
-    // The hourly run is the one at minute 0 (D1077's 1-minute cron).
-    const hourly = Math.floor(Date.now() / 3_600_000) * 3_600_000;
+    // The hourly run is the one at minute 10 (D1077's 1-minute cron, D1141's spread).
+    const hourly = Math.floor(Date.now() / 3_600_000) * 3_600_000 + HOURLY_MINUTE * 60_000;
     const ctx = createExecutionContext();
     await expect(worker.scheduled(createScheduledController({ cron: '*/15 * * * *', scheduledTime: hourly }), { ...env, DB: broken } as typeof env, ctx)).rejects.toThrow();
     await waitOnExecutionContext(ctx);

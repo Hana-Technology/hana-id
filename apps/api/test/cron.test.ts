@@ -9,6 +9,8 @@ import { base64UrlEncode } from '../src/bytes.ts';
 import worker from '../src/index.ts';
 import {
   GOOGLE_JWKS_URL,
+  ISSUER_TX_FETCHES,
+  ISSUER_VIEWS_PER_RUN,
   type Jwk,
   type KeyChange,
   JWKS_FETCHES_PER_RUN,
@@ -595,5 +597,70 @@ describe('updater key', () => {
     ]);
     expect(near.sent.every((t) => (UPDATER_METHODS as readonly string[]).includes(t.method))).toBe(true);
     expect([...near.active.keys()]).toEqual(['k2']);
+  });
+});
+
+describe('the call cap on key changes (D1141)', () => {
+  const capture = (): Record<string, unknown>[] => {
+    const lines: Record<string, unknown>[] = [];
+    for (const level of ['log', 'warn', 'error'] as const) {
+      vi.spyOn(console, level).mockImplementation((...a: unknown[]) => {
+        const t = a.map(String).join(' ');
+        if (t.startsWith('{')) lines.push(JSON.parse(t) as Record<string, unknown>);
+      });
+    }
+    return lines;
+  };
+
+  it('a node that never reports the outcome stops the polls at ISSUER_TX_FETCHES; the next run finishes the rotation without a second proposal', async () => {
+    const near = govChain(['k1'], { jwks: ['k1', 'k2', 'k3'] });
+    // The send is included but answers TIMEOUT, and every status poll gets a proxy's 503 (it would spin for 60 s).
+    near.sendTxTimesOut = true;
+    near.txPollFailures = 1_000;
+    const lines = capture();
+    const started = Date.now();
+    const first = await run(near);
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(first).toMatchObject({ proposed: [], failed: [], deferred: ['set_issuer_key:k2', 'set_issuer_key:k3'] });
+    // The three views, then exactly the cap: the nonce read, the send and six polls.
+    expect(near.rpcMethods.slice(ISSUER_VIEWS_PER_RUN)).toEqual(['query', 'send_tx', ...Array<string>(ISSUER_TX_FETCHES - 2).fill('tx')]);
+    expect(lines).toContainEqual(expect.objectContaining({ level: 'warn', event: 'jwks_tx', method: 'set_issuer_key', code: 'out_of_budget' }));
+    expect(lines).toContainEqual(expect.objectContaining({ level: 'warn', event: 'jwks_sync_deferred', code: 'out_of_budget', deferred: 2 }));
+    // A deferral is not a failure.
+    expect(await env.DB.prepare("SELECT outcome FROM issuer_key_sync_runs WHERE provider = 'google'").first()).toEqual({ outcome: 'ok' });
+    // k2's proposal landed; the next quarter hour sees it pending (adopted, never proposed again) and proposes k3.
+    near.sendTxTimesOut = false;
+    near.txPollFailures = 0;
+    const second = await run(near);
+    expect(second).toMatchObject({ proposed: ['k3'], failed: [] });
+    expect(second.deferred).toBeUndefined();
+    expect(methods(near)).toEqual([
+      ['set_issuer_key', 'k2'],
+      ['set_issuer_key', 'k3'],
+    ]);
+    expect((await proposals()).map((p) => [p.kid, p.op])).toEqual([
+      ['k2', 'Add'],
+      ['k3', 'Add'],
+    ]);
+  });
+
+  it('a transaction starts only when its send and a poll fit; removals wait while an Add is deferred', async () => {
+    const near = govChain(['k1', 'k0'], { jwks: ['k1', 'k2', 'k3', 'k4', 'k5'] });
+    const first = await run(near);
+    // Typical answers: the nonce read and one send each (EXECUTED answers at once) take 1 + 4 of the 8.
+    expect(first.proposed).toEqual(['k2', 'k3', 'k4', 'k5']);
+    expect(near.rpcMethods.slice(ISSUER_VIEWS_PER_RUN)).toEqual(['query', 'send_tx', 'send_tx', 'send_tx', 'send_tx']);
+  });
+
+  it('the platform’s limit on the views is named as such', async () => {
+    const near = govChain(['k1']);
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input: RequestInfo | URL) => {
+      const url = input instanceof Request ? input.url : String(input);
+      return url === GOOGLE_JWKS_URL ? Promise.resolve(Response.json(near.jwks)) : Promise.reject(new Error('Too many subrequests.'));
+    });
+    expect((await run(near)).skipped).toBe('subrequest_limit');
+    // Google's fetches refused too: the same name, not `jwks_fetch_failed`.
+    vi.spyOn(globalThis, 'fetch').mockImplementation(() => Promise.reject(new Error('Too many subrequests.')));
+    expect((await run(near)).skipped).toBe('subrequest_limit');
   });
 });

@@ -1,0 +1,88 @@
+// Which minute of the API's one-minute trigger runs which job, and what each job may cost (D1141, phase 1; D1077 for
+// the trigger). Cloudflare's free plan allows an invocation 50 outside subrequests, and sandbox-dev's account has no
+// trigger left (5 of 5), so the jobs are spread over the minutes of the one trigger instead: no minute's declared
+// worst case passes CRON_CALL_BUDGET, 40 of the 50, the margin the admin crons keep (redirect hops and miscounts fit in
+// the other 10). docs/operations.md "The API cron's call budget" has the table; test/cron-budget.test.ts recounts it
+// from these constants and measures it, so a call added to any job fails there until both are updated.
+//
+// | Minute (of each hour)  | Jobs                                                                         |
+// | every                  | the sessions floor                                                           |
+// | :00 :15 :30 :45        | + the Google JWKS sync with hana-signer (issuer keys; no late outcomes)      |
+// | :01 :16 :31 :46        | + the NEAR relay's billing, EVM sponsorship's relay check (no late outcomes) |
+// | :01                    | + the usage ledger: partitions, the identity and email copies, the roll-up   |
+// | :05                    | + the owner pool's allowance and the NEAR relay account's funds               |
+// | :10                    | + the hourly jobs that read only D1, and the late-outcome prune               |
+// | every other minute     | + the passkey relay outcomes nobody heard (late outcomes)                    |
+//
+// Each job's worst case is its cap: an RPC read counts once per configured endpoint (a failover may ask each), a
+// ledger statement once (Hyperdrive isn't documented as a subrequest: counted to be safe), D1 queries not at all, and
+// Durable Object calls only where the job's own cap counts them (late outcomes). The usage copies follow the
+// partitions at :01, a minute after the admin Worker's quarter-hour run opened the ledger, so they share its Neon
+// window instead of waking it (D872). Moving a job to another minute needs no deploy step: every env's Worker has the
+// one-minute trigger (scripts/gen-wrangler.ts).
+import { MIRROR_BATCHES } from './evm/sponsor-billing.ts';
+import { issuerKeysRunCalls } from './issuer-keys.ts';
+import { nearBillingRunCalls } from './near/relay-billing.ts';
+import { lateCallBudget } from './passkey/late.ts';
+import { EMAIL_SYNC_MAX_CALLS } from './usage/email-sync.ts';
+import { IDENTITY_SYNC_MAX_CALLS } from './usage/identity-sync.ts';
+import { USAGE_PARTITION_CALLS } from './usage/partitions.ts';
+import { floorRunCalls } from './vault/floor.ts';
+
+/** Outside calls a minute's run may make at most, of the free plan's 50 (D1141: the Tech Lead's 40). */
+export const CRON_CALL_BUDGET = 40;
+
+/** The run's minute of the hour (UTC), from its scheduled time. */
+export const cronMinute = (scheduledTime: number): number => new Date(scheduledTime).getUTCMinutes();
+
+/** The issuer-key sync's minutes: 0, 15, 30, 45 (the governance spec's P = 15 min). */
+export const isQuarterHourRun = (scheduledTime: number): boolean => cronMinute(scheduledTime) % 15 === 0;
+/** The NEAR relay billing's and EVM relay check's minutes: 1, 16, 31, 46 (a minute after the issuer keys). */
+export const isBillingRun = (scheduledTime: number): boolean => cronMinute(scheduledTime) % 15 === 1;
+/** The usage ledger's hourly minute: 1. */
+export const USAGE_MINUTE = 1;
+export const isUsageRun = (scheduledTime: number): boolean => cronMinute(scheduledTime) === USAGE_MINUTE;
+/** The owner pool's allowance and the relay account's funds: minute 5, a quiet minute of their own. */
+export const SAFETY_MINUTE = 5;
+export const isSafetyRun = (scheduledTime: number): boolean => cronMinute(scheduledTime) === SAFETY_MINUTE;
+/** The hourly jobs that read only D1 (vault, identity, guarded changes, drift, labels, platform keys, instant sign-in): minute 10. */
+export const HOURLY_MINUTE = 10;
+export const isHourlyRun = (scheduledTime: number): boolean => cronMinute(scheduledTime) === HOURLY_MINUTE;
+/** Late passkey outcomes: every minute but the issuer-key and billing minutes (8 an hour; D1141 answer 3). */
+export const isLateOutcomesRun = (scheduledTime: number): boolean => !isQuarterHourRun(scheduledTime) && !isBillingRun(scheduledTime);
+
+/**
+ * EVM sponsorship's relay check with sponsorship off (every env today; D848): the billing copy's ledger statements.
+ * With sponsorship on it also reads each chain's balance and its relayer: not capped yet (phase 2's shared budget).
+ */
+export const EVM_RELAY_CHECK_CALLS_OFF = MIRROR_BATCHES;
+
+/** One job of the cron: when it runs and its worst case with this many RPC endpoints. */
+export interface CronJob {
+  job: string;
+  runs: (scheduledTime: number) => boolean;
+  worst: (endpoints: number) => number;
+}
+
+export const CRON_JOBS: readonly CronJob[] = [
+  { job: 'sessions_floor', runs: () => true, worst: floorRunCalls },
+  { job: 'issuer_keys', runs: isQuarterHourRun, worst: issuerKeysRunCalls },
+  { job: 'late_outcomes', runs: isLateOutcomesRun, worst: lateCallBudget },
+  { job: 'near_billing', runs: isBillingRun, worst: nearBillingRunCalls },
+  { job: 'evm_relay_check', runs: isBillingRun, worst: () => EVM_RELAY_CHECK_CALLS_OFF },
+  { job: 'usage', runs: isUsageRun, worst: () => USAGE_PARTITION_CALLS + IDENTITY_SYNC_MAX_CALLS + EMAIL_SYNC_MAX_CALLS + ROLLUP_CALLS },
+  { job: 'owner_allowance', runs: isSafetyRun, worst: (endpoints) => endpoints },
+  { job: 'relay_funds', runs: isSafetyRun, worst: (endpoints) => endpoints },
+  { job: 'hourly_d1', runs: isHourlyRun, worst: () => 0 },
+];
+
+/** The usage roll-up's ledger statements a run (D1132; usage/rollup.ts once merged). */
+export const ROLLUP_CALLS = 0;
+
+/** Each job a run at `scheduledTime` starts, with its worst case. */
+export function cronJobsAt(scheduledTime: number, endpoints: number): { job: string; worst: number }[] {
+  return CRON_JOBS.filter((j) => j.runs(scheduledTime)).map((j) => ({ job: j.job, worst: j.worst(endpoints) }));
+}
+
+/** A run's declared worst case: the sum of its jobs'. */
+export const cronWorstCalls = (scheduledTime: number, endpoints: number): number => cronJobsAt(scheduledTime, endpoints).reduce((n, j) => n + j.worst, 0);

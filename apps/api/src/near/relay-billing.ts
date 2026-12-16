@@ -15,9 +15,10 @@
 //   timeout; an RPC error; an `ok` without figures) is read again by the cron. A write that fails is parked in a
 //   RateLimiter queue (bounded) for the cron to write later; a result that may have been sent but has no hash, or a
 //   park that fails, is counted as a miss.
-// - The cron (every run, its own budget of NEAR_BILLING_FETCHES outside fetches, its own RPC client and health so it can
-//   never mark an endpoint down for the relay): drains the parked records; once a UTC day checks each relay key's nonce
-//   on chain against the recorded nonces; reads due records with `tx` `wait_until: 'NONE'` (an answer at once), final
+// - The cron (at :01, :16, :31 and :46, D1141; its own budget of NEAR_BILLING_FETCHES outside fetches, its own RPC
+//   client and health so it can never mark an endpoint down for the relay): drains the parked records; once a UTC day
+//   checks each relay key's nonce on chain against the recorded nonces (a key is done for the day only once its nonce
+//   was read: an unread one is logged and read again by the next run); reads due records with `tx` `wait_until: 'NONE'` (an answer at once), final
 //   only when the node says FINAL, else tried again later (doubling from a minute); fills block heights and times with
 //   whatever budget is left; copies final records to the usage ledger (`usage.near_relayed_txs`, migrations-usage 0010).
 //   A record is `unknown` only after GIVE_UP_TRIES actual reads and six hours.
@@ -28,6 +29,7 @@
 //
 // SECURITY: nothing here logs a hash, an account or an amount.
 import type { App } from '../apps.ts';
+import { CallBudgetSpent, callStop, nearFailureCode } from '../call-limit.ts';
 import { eventId } from '../changes/guard.ts';
 import type { Env } from '../env.ts';
 import { limiter } from '../handlers.ts';
@@ -176,6 +178,10 @@ export function recordAfterAnswer(env: Env, exec: Pick<ExecutionContext, 'waitUn
 
 /** Outside fetches one cron run of this job may make (the free plan's 50 a run are shared with the other jobs). */
 export const NEAR_BILLING_FETCHES = 10;
+/** Ledger connections a run makes besides them: the copy (mirrorNearBilling, one statement of up to MIRROR_BATCH records). */
+export const NEAR_BILLING_LEDGER_CALLS = 1;
+/** A run's outside calls at most (docs/operations.md "The API cron's call budget"). */
+export const nearBillingRunCalls = (): number => NEAR_BILLING_FETCHES + NEAR_BILLING_LEDGER_CALLS;
 /** Actual FINAL reads, and age, before a record is given up as `unknown` (its provisional figures kept). */
 export const GIVE_UP_TRIES = 8;
 export const FINALIZE_GIVE_UP_MS = 6 * HOUR;
@@ -188,11 +194,15 @@ const READ_TIMEOUT_MS = 5_000;
 /**
  * The cron's own NEAR client: at most `max` fetches a run (each call is exactly one: one endpoint, no failover inside),
  * its own RpcHealth (it never marks an endpoint down for the relay), the next endpoint after one that gave no answer.
+ * A call past the budget throws CallBudgetSpent (nothing sent). The platform's limit (D1141) spends what is left: every
+ * later fetch of the invocation would fail the same way, and no endpoint is blamed for it.
  */
 export class BudgetedRpc {
   private used = 0;
   private at = 0;
   private readonly health = new RpcHealth();
+  /** Why the run's reads stopped early: the platform's limit, or null. */
+  stopped: 'subrequest_limit' | null = null;
 
   constructor(
     private readonly urls: readonly string[],
@@ -208,12 +218,17 @@ export class BudgetedRpc {
   }
 
   async call<T>(method: string, params: unknown): Promise<T> {
-    if (this.left === 0) throw new Error('near billing: fetch budget spent');
+    if (this.left === 0) throw new CallBudgetSpent();
     this.used++;
     const url = this.urls[this.at % this.urls.length] as string;
     try {
       return await nearRpcEndpoint(url, { health: this.health, viewTimeoutMs: READ_TIMEOUT_MS, txTimeoutMs: READ_TIMEOUT_MS }).call<T>(method, params, READ_TIMEOUT_MS);
     } catch (e) {
+      if (callStop(e) === 'subrequest_limit') {
+        this.stopped = 'subrequest_limit';
+        this.used = this.max;
+        throw e;
+      }
       // No JSON-RPC answer (network, timeout, 5xx): the next call asks the next endpoint.
       if (!(e instanceof RpcError) || e.rpc === null) this.at++;
       throw e;
@@ -323,6 +338,10 @@ async function drainParked(env: Env, now: number): Promise<number> {
  * check. Changed: that transaction must have a record (any outcome but `not_executed`, which says it never ran); if none
  * has its nonce, ONE "last included transaction has no record" is counted for the key that day.
  *
+ * A key is done for the day only once its nonce was read (D1141): its day's marker is set after the read, never before,
+ * so a read that failed, that the budget had no room for or that the platform's limit refused is read again by the
+ * next run, and logged (`near_billing_nonce_unread`, warn, with the count and why) rather than skipped in silence.
+ *
  * What it can't prove: it looks only at the most recent included transaction per key per day, so an unrecorded one
  * followed by a recorded one the same day goes unseen. Nonces themselves jump (the relay key object reserves them in
  * blocks and resumes past its reservation after a restart; a refused transaction's nonce is skipped), so counting the
@@ -335,21 +354,33 @@ async function checkNonces(env: Env, rpc: BudgetedRpc, now: number): Promise<num
   if (!config || keys.state !== 'ok') return 0;
   const day = Math.floor(now / DAY);
   const store = limiter(env, BILLING_SUBJECT);
-  let unrecorded = 0;
+  const mark = (pk: string): string => `near-billing-nonce:${day}:${pk}`;
+  let due: string[];
   try {
     // Nothing recorded yet (or no table before migration 0023): nothing to compare, no chain read.
     const any = await env.DB.prepare('SELECT EXISTS (SELECT 1 FROM near_relay_billing) AS n').first<{ n: number }>();
     if (any?.n !== 1) return 0;
-    if (!(await store.reserve(`near-billing-nonces:${day}`, (day + 2) * DAY, now))) return 0;
+    due = [];
+    for (const pk of keys.publicKeys) if (!(await store.marked(mark(pk), now))) due.push(pk);
   } catch {
+    log({ event: 'near_billing_nonce_unread', outcome: 'error', code: 'store_unavailable', deferred: keys.publicKeys.length }, 'warn');
     return 0;
   }
-  for (const pk of keys.publicKeys) {
-    if (rpc.left === 0) break;
+  let unrecorded = 0;
+  let unread = 0;
+  let why: string | null = null;
+  for (const pk of due) {
+    if (rpc.left === 0) {
+      unread++;
+      why ??= rpc.stopped ?? 'out_of_budget';
+      continue;
+    }
     let onChain: bigint;
     try {
       onChain = BigInt((await rpc.call<{ nonce: number | string }>('query', { request_type: 'view_access_key', finality: 'final', account_id: config.account, public_key: pk })).nonce);
-    } catch {
+    } catch (e) {
+      unread++;
+      why ??= nearFailureCode(e);
       continue;
     }
     try {
@@ -361,10 +392,12 @@ async function checkNonces(env: Env, rpc: BudgetedRpc, now: number): Promise<num
         if (!hit) unrecorded++;
       }
       await store.raiseFloor(`near-billing:seen:${pk}`, onChain.toString());
+      await store.reserve(mark(pk), (day + 2) * DAY, now);
     } catch {
-      // the next day
+      // the next run (the marker is set last: an unfinished key is checked again)
     }
   }
+  if (unread > 0) log({ event: 'near_billing_nonce_unread', outcome: 'error', code: why ?? 'near_unavailable', deferred: unread }, why === 'subrequest_limit' ? 'error' : 'warn');
   if (unrecorded > 0) await store.charge(UNRECORDED_LAST, DAY, String(unrecorded), now, now).catch(() => undefined);
   return unrecorded;
 }
@@ -392,7 +425,9 @@ export async function finalizeNearBilling(env: Env, rpc: BudgetedRpc, now: numbe
     let o: FinalOutcome | null = null;
     try {
       o = await rpc.call<FinalOutcome>('tx', { tx_hash: r.tx_hash, sender_account_id: config.account, wait_until: 'NONE' });
-    } catch {
+    } catch (e) {
+      // D1141: the platform's limit (or the budget) means the record was never read: no try counted, no wait doubled.
+      if (callStop(e)) break;
       o = null;
     }
     const gas = o && o.final_execution_status === 'FINAL' ? burntGas(o) : null;
@@ -445,8 +480,9 @@ async function fillBlocks(env: Env, rpc: BudgetedRpc): Promise<number> {
       if (b.height === null) continue;
       await env.DB.prepare('UPDATE near_relay_billing SET block_height = ?3, block_time = ?4 WHERE network = ?1 AND tx_hash = ?2').bind(r.network, r.tx_hash, b.height, b.time).run();
       filled++;
-    } catch {
-      // the money is what matters; the ledger can take the block later
+    } catch (e) {
+      // the money is what matters; the ledger can take the block later (after the platform's limit, nothing more)
+      if (callStop(e)) break;
     }
   }
   return filled;
@@ -570,5 +606,7 @@ export async function nearBillingMaintenance(env: Env, now: number = Date.now())
   } catch {
     log({ event: 'near_billing_maintenance', outcome: 'error', code: 'internal' }, 'error');
   }
+  // D1141: reads the platform refused are said by name; the records they would have read wait with their tries intact.
+  if (rpc.stopped) log({ event: 'near_billing_maintenance', outcome: 'error', code: rpc.stopped }, 'error');
   return rpc.fetches;
 }

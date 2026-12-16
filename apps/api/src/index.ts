@@ -57,6 +57,7 @@ import { handleVaultConsent, isConsentEndpoint } from './vault/consents.ts';
 import { handleVaultEndpoint, isVaultEndpoint, vaultPreflight } from './vault/endpoints.ts';
 import { SHARE_STATUS_ENDPOINT, handleShareStatus } from './vault/share-status.ts';
 import { BASE_CSP, handleVaultPage, isVaultPageRequest } from './vault/page.ts';
+import { isBillingRun, isHourlyRun, isLateOutcomesRun, isQuarterHourRun, isSafetyRun, isUsageRun } from './cron-schedule.ts';
 
 export { LoginRelay } from './login-relay.ts';
 // The EVM relayer (D851): exported in every env, bound (with its migration) only where the manifest has evm.sponsor.
@@ -75,25 +76,19 @@ const ID_RE = /^[A-Za-z0-9-]{1,64}$/u;
 /**
  * The cron fires every minute (one trigger from gen-wrangler.ts, `* * * * *`: the free plan allows 5 per account, and
  * this is still one; D1077). Every run refreshes the owner's "end every session" floor from the chain
- * (vault/floor.ts `refreshSessionsFloor`). The jobs from before keep their cadence behind explicit gates on the run's
- * scheduled minute: every quarter hour (`isQuarterHourRun`) the Google JWKS sync with hana-signer (proposals and
- * matured executions, issuer-keys.ts; the governance spec's P = 15 min), EVM sponsorship's relay check and the NEAR
- * relay's billing; every run, too, the passkey relay outcomes nobody heard (passkey/late.ts, D1097); once an hour (`isHourlyRun`, minute 0) vault maintenance, the identity token's counts past their
- * retention, guarded changes' activations and expiries (guarded/cron.ts), drift detection (changes/drift.ts), the usage
- * ledger's monthly partitions 12 months ahead (usage/partitions.ts), the recent identity token counts to it
- * (usage/identity-sync.ts) and the owner pool's allowance (owner-pool.ts) and the NEAR relay account's balance
- * (near/relay-funds.ts), neither ever failing the run. A Worker still on the old quarter-hourly trigger only ever gets runs at
- * minutes 0, 15, 30 and 45: every quarter-hour job runs as before, the hourly ones at minute 0, and the floor every 15
- * minutes (the request path covers the rest, FLOOR_FRESH_MS).
+ * (vault/floor.ts `refreshSessionsFloor`). The other jobs are spread over the hour's minutes so no run passes the
+ * free plan's 50 outside calls (D1141; cron-schedule.ts has the table and each job's cap, test/cron-budget.test.ts the
+ * recount): at :00, :15, :30 and :45 the Google JWKS sync with hana-signer (proposals and matured executions,
+ * issuer-keys.ts; the governance spec's P = 15 min); at :01, :16, :31 and :46 the NEAR relay's billing and EVM
+ * sponsorship's relay check; at :01 the usage ledger (its monthly partitions 12 months ahead, the recent identity
+ * token and email counts, usage/*.ts); at :05 the owner pool's allowance (owner-pool.ts) and the NEAR relay account's
+ * balance (near/relay-funds.ts), neither ever failing the run; at :10 the hourly jobs that read only D1 (vault
+ * maintenance, the identity token's counts past their retention, guarded changes' activations and expiries
+ * (guarded/cron.ts), drift detection (changes/drift.ts), partner labels, platform keys, instant sign-in's prune and
+ * record count) and the late-outcome queue's prune; every other minute the passkey relay outcomes nobody heard
+ * (passkey/late.ts, D1097).
  */
-export function isHourlyRun(scheduledTime: number): boolean {
-  return new Date(scheduledTime).getUTCMinutes() === 0;
-}
-
-/** The quarter-hourly jobs' gate (minutes 0, 15, 30, 45 of the run's scheduled time). */
-export function isQuarterHourRun(scheduledTime: number): boolean {
-  return new Date(scheduledTime).getUTCMinutes() % 15 === 0;
-}
+export { HOURLY_MINUTE, isBillingRun, isHourlyRun, isLateOutcomesRun, isQuarterHourRun, isSafetyRun, isUsageRun } from './cron-schedule.ts';
 
 /** The router's own JSON errors (404, 405, 500), with `x-request-id` like every handled response. */
 function routeError(status: number, code: string, error: string, requestId: string, extra: Record<string, string> = {}): Response {
@@ -345,33 +340,34 @@ export default {
   },
 
   async scheduled(controller, env, _ctx): Promise<void> {
+    const at = controller.scheduledTime;
     // D1077, every run: the owner's floor from the chain, and the sweep after a raise. Outside `jobs` (read by position);
     // it logs its own failures and never fails the run.
     const floor = refreshSessionsFloor(env).catch(() => log({ event: 'sessions_floor_refresh', outcome: 'error', code: 'internal' }, 'error'));
-    const quarter = isQuarterHourRun(controller.scheduledTime);
+    // D1141: each job on its own minutes (cron-schedule.ts), so no run passes the call budget.
+    const hourly = isHourlyRun(at);
     // Independent jobs: one failing must not skip the other. The sync records the JWKS observation from its fetch.
     // `undefined` keeps the positions of the hourly jobs below on a run without the sync.
-    const jobs: Promise<unknown>[] = [quarter ? syncIssuerKeys(env) : Promise.resolve(undefined)];
-    if (isHourlyRun(controller.scheduledTime)) {
-      jobs.push(vaultMaintenance(env), identityMaintenance(env), guardedChangesMaintenance(env), detectDrift(env), labelsMaintenance(env), detectLabelDrift(env));
-      // Usage fails open: these log their own failures and never fail the run (the next hour tries again). Partitions
-      // first, so the copy and the hour's events have their months. Pushed last: the destructuring below is positional.
-      jobs.push(ensureUsagePartitions(env).then(() => Promise.all([syncIdentityUsage(env), syncEmailUsage(env)])));
-      // Log their own failures too; also positional-last.
-      jobs.push(checkOwnerPoolAllowance(env), checkNearRelayFunds(env));
-    }
-    // Every quarter hour (EVM sponsorship, D848): the relayer's balance and stuck transactions; nothing without its config. Outside
-    // `jobs` (whose results are read by position) and never failing the run.
-    const evmRelayCheck = quarter ? checkEvmSponsorRelay(env).catch(() => undefined) : undefined;
-    // Every quarter hour (D863): the NEAR relay's billing records read at FINAL, copied to the usage ledger, lateness checked.
-    // Also outside `jobs`; never fails the run (nothing to do before migration 0023).
-    const nearBilling = quarter ? nearBillingMaintenance(env).catch(() => undefined) : undefined;
+    const jobs: Promise<unknown>[] = [isQuarterHourRun(at) ? syncIssuerKeys(env) : Promise.resolve(undefined)];
+    if (hourly) jobs.push(vaultMaintenance(env), identityMaintenance(env), guardedChangesMaintenance(env), detectDrift(env), labelsMaintenance(env), detectLabelDrift(env));
+    // Usage fails open: these log their own failures and never fail the run (the next hour tries again). Partitions
+    // first, so the copy and the hour's events have their months. Outside `jobs` (read by position).
+    const usage = isUsageRun(at) ? ensureUsagePartitions(env).then(() => Promise.all([syncIdentityUsage(env), syncEmailUsage(env)])).catch(() => undefined) : undefined;
+    // The safety checks, on a quiet minute of their own (D1141); both log their own failures and never throw.
+    const safety = isSafetyRun(at) ? Promise.all([checkOwnerPoolAllowance(env), checkNearRelayFunds(env)]).catch(() => undefined) : undefined;
+    // EVM sponsorship (D848): the relayer's balance and stuck transactions; nothing without its config. Outside `jobs`
+    // and never failing the run.
+    const billingMinute = isBillingRun(at);
+    const evmRelayCheck = billingMinute ? checkEvmSponsorRelay(env).catch(() => undefined) : undefined;
+    // D863: the NEAR relay's billing records read at FINAL, copied to the usage ledger, lateness checked. Also outside
+    // `jobs`; never fails the run (nothing to do before migration 0023).
+    const nearBilling = billingMinute ? nearBillingMaintenance(env).catch(() => undefined) : undefined;
     // D918: platform keys' activation, expiry and lapse (hourly). Outside `jobs` too; it logs its own failures and does
     // nothing before migration 0028.
-    const platformKeys = isHourlyRun(controller.scheduledTime) ? platformKeysMaintenance(env).catch(() => log({ event: 'platform_keys_cron', outcome: 'error', code: 'internal' }, 'error')) : undefined;
+    const platformKeys = hourly ? platformKeysMaintenance(env).catch(() => log({ event: 'platform_keys_cron', outcome: 'error', code: 'internal' }, 'error')) : undefined;
     // D982: instant sign-in's lookups and withdrawals past their retention (hourly); never fails the run, nothing before
     // migration 0040.
-    const fingerprintLogs = isHourlyRun(controller.scheduledTime)
+    const fingerprintLogs = hourly
       ? pruneFingerprintLogs(env).then((r) => {
           // Before migration 0040 there is nothing to prune: no line at all (review of PR 246, item 10).
           if (r === 'missing') return;
@@ -381,27 +377,33 @@ export default {
       : undefined;
     // D982, the alerts piece: the hourly count of records written, a spike alerted once per hour; nothing while the
     // env's switch is off. Never fails the run.
-    const recordVolume = isHourlyRun(controller.scheduledTime)
-      ? checkRecordVolume(env, controller.scheduledTime)
+    const recordVolume = hourly
+      ? checkRecordVolume(env, at)
           .then((r) => {
             if (r === 'off') return;
             log({ event: 'fingerprint_record_volume', outcome: r ? 'ok' : 'error', code: r ? (r.alerted ? 'spike' : undefined) : 'internal', records: r ? r.records : 0 }, r?.alerted ? 'warn' : r ? 'info' : 'warn');
           })
           .catch(() => log({ event: 'fingerprint_record_volume', outcome: 'error', code: 'internal' }, 'warn'))
       : undefined;
-    // D1097 (D972 T8), every run: passkey relay outcomes nobody heard, read from the chain and recorded (passkey/late.ts);
-    // hourly, rows past their 7 days deleted. Outside `jobs`; logs its own failures and never fails the run. Nothing
-    // before migration 0051, and no line while the queue is empty.
-    const lateOutcomes = settleLatePasskeyOutcomes(env)
-      .then((r) => {
-        if (r === 'missing' || r.read === 0) return;
-        log({ event: 'passkey_late_outcomes', outcome: 'ok', lateOutcomes: r }, r.gaveUp || r.unreadable ? 'warn' : 'info');
-      })
-      .catch(() => log({ event: 'passkey_late_outcomes', outcome: 'error', code: 'internal' }, 'error'))
-      .then(() => (isHourlyRun(controller.scheduledTime) ? pruneLatePasskeyOutcomes(env) : undefined))
+    // D1097 (D972 T8): passkey relay outcomes nobody heard, read from the chain and recorded (passkey/late.ts), on every
+    // minute but the issuer-key and billing ones (D1141); hourly, rows past their 7 days deleted. Outside `jobs`; logs
+    // its own failures and never fails the run. Nothing before migration 0051, and no line while the queue is empty.
+    const lateOutcomes = (
+      isLateOutcomesRun(at)
+        ? settleLatePasskeyOutcomes(env)
+            .then((r) => {
+              if (r === 'missing' || r.read === 0) return;
+              log({ event: 'passkey_late_outcomes', outcome: 'ok', lateOutcomes: r }, r.gaveUp || r.unreadable ? 'warn' : 'info');
+            })
+            .catch(() => log({ event: 'passkey_late_outcomes', outcome: 'error', code: 'internal' }, 'error'))
+        : Promise.resolve()
+    )
+      .then(() => (hourly ? pruneLatePasskeyOutcomes(env) : undefined))
       .catch(() => log({ event: 'passkey_late_outcomes_prune', outcome: 'error', code: 'internal' }, 'warn'));
     const [issuerKeys, vault, identity, guarded, drift, labels, labelDrift] = await Promise.allSettled(jobs);
     await lateOutcomes;
+    await usage;
+    await safety;
     await fingerprintLogs;
     await recordVolume;
     await evmRelayCheck;

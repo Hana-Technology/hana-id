@@ -5,6 +5,7 @@
 // key below 25% of its initial allowance, or missing from the account, once per key and UTC day (a deterministic id);
 // the admin Worker's feed emails it. Public keys only: no secret is read beyond the pool's own parsing.
 import { KeyPair, type KeyPairString } from '@near-js/crypto';
+import { nearFailureCode } from './call-limit.ts';
 import { eventId } from './changes/guard.ts';
 import type { Env } from './env.ts';
 import { log } from './log.ts';
@@ -54,8 +55,9 @@ export async function checkOwnerPoolAllowance(env: Env, now: number = Date.now()
   let findings: AllowanceFinding[];
   try {
     findings = await lowOwnerAllowances(env);
-  } catch {
-    log({ event: 'owner_allowance_check', outcome: 'error', code: 'near_unavailable' }, 'error');
+  } catch (e) {
+    // D1141: the invocation's subrequests spent is `subrequest_limit`, never blamed on NEAR.
+    log({ event: 'owner_allowance_check', outcome: 'error', code: nearFailureCode(e) }, 'error');
     return 0;
   }
   const day = Math.floor(now / DAY_MS) * DAY_MS;

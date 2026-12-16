@@ -114,6 +114,8 @@ export interface LogFields {
   floorStep?: 'view' | 'block';
   blockAgeMs?: number;
   retries?: number;
+  /** D1141, the API cron's call budget: how many of a job's units (records, keys, rows, changes) wait for its next run. */
+  deferred?: number;
   /** D1097: a passkey refusal recorded by the late-outcome queue's cron, after its request was gone. */
   late?: boolean;
   /** D1097, `passkey_late_outcomes`: one cron run's counts (rows read, recorded, no verdict, waiting, given up, unreadable, left for the next run). */

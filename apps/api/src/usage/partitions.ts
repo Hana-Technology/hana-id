@@ -10,6 +10,8 @@ import { classifyWriteError, usageTransport } from './record.ts';
 
 /** Months kept ahead of the current one (the function allows 0..24); 0003 created this many. */
 export const USAGE_PARTITION_MONTHS = 12;
+/** Ledger statements a run makes (D1141): one. */
+export const USAGE_PARTITION_CALLS = 1;
 export const ENSURE_PARTITIONS_SQL = 'SELECT usage.ensure_partitions($1) AS created';
 
 /** Never throws. True when the call succeeded (or there is no binding). */

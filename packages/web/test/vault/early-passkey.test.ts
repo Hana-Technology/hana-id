@@ -394,26 +394,32 @@ describe('a passkey sign-in, instant sign-in on (D1088)', { retry: 0 }, () => {
 describe('decision 4: nothing early while a passkey notice is unanswered (D1088)', { retry: 0 }, () => {
   const waiting = (effectiveAtMs: number) => ({ requested_by: 'ab'.repeat(32), requested_at_ms: effectiveAtMs - 7 * 86_400_000, effective_at_ms: effectiveAtMs, in_force: false, in_force_at_ms: null, recorded: false });
 
-  it('a waiting removal: no lookup, no read, no mark while its notice is open; once answered (`keep`) the early part runs as for any sign-in', async () => {
+  it('a waiting removal: nothing early while its notice is open, and still nothing after `keep` (the Tech Lead, 2026-12-16): no lookup, no read, no mark, no record write; the key’s addresses as today', async () => {
     const results: EarlyResult[] = [];
     const marks: string[] = [];
+    const works: Promise<unknown>[] = [];
     const r = returning();
     const effectiveAtMs = r.b.timers.now + 86_400_000;
     r.b.backend.retirements.set(identityKeyHex(SCOPE, 'passkey', subOf(r.d)), waiting(effectiveAtMs));
-    const t = await tab(r.b, { results, marks });
+    r.b.backend.walletRecord = () => ({ recorded: true, fingerprints: FINGERPRINT_CHAINS.map((chain) => ({ chain, address: r.key[chain], state: 'pending', salt: saltHex(chain) })) });
+    const t = await tab(r.b, { results, marks, works, hold: false });
     const { run, pending } = await start(t);
     await relay(t, run, await answer(r.d, run));
     expect(await notice(t, run, 2)).toMatchObject({ t: 'passkey_check', result: 'removal_waiting', effectiveAtMs });
-    // The notice is on screen and unanswered: nothing of the early part has started.
     await new Promise((res) => setTimeout(res, 50));
     expect(earlyCalls(r.b)).toEqual([]);
-    expect(fingerprintReads(r.b)).toEqual([]);
-    expect([results, marks]).toEqual([[], []]);
     await reply(t, run, 2, { choice: 'keep' });
     const out = await pending;
     expect(out.error).toBeUndefined();
-    expect(marks[0]).toBe(EARLY_MARKS.start);
-    expect(r.sent.map((s) => s.path)).toContain('/v1/wallets/lookup');
+    expect(addressesOf(out)).toMatchObject({ stellar: r.key.stellar, evm: r.key.evm, near: r.key.near });
+    await persisted(t);
+    await t.waitUntil(() => r.b.backend.count('/v1/wallets/record') === 1, 'the record');
+    await idle(works);
+    await new Promise((res) => setTimeout(res, 20));
+    expect(earlyCalls(r.b)).toEqual([]);
+    expect(fingerprintReads(r.b)).toEqual([]);
+    expect([results, marks]).toEqual([[], []]);
+    expect(timingsOf(out)).not.toHaveProperty('early');
   });
 
   it('a removal in force: the sign-in is refused at its notice and nothing early is ever sent or read', async () => {

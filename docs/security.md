@@ -3442,8 +3442,9 @@ What the vault holds to (`architecture.md` "Instant sign-in: the vault's early c
   other value, `earlyAddresses: true` alone, absent, or no second provider), not one extra request is made and the
   sign-in's requests are the same as before. An unlock never makes one.
 - **A passkey sign-in (D1088) gets the same part, under every rule here**, started only after the passkey's answer
-  passed the vault's check and every notice it led to was answered: nothing early while a waiting removal's notice
-  is open, nothing at all for a removed passkey or a refused proof. A sign-up carrying its backup counts as a link
+  passed the vault's check and every notice it led to was answered: nothing early while a removal of the passkey
+  waits, even after `keep` (then no early part and no record write; the Tech Lead, 2026-12-16), nothing at all for a
+  removed passkey or a refused proof. A sign-up carrying its backup counts as a link
   (nothing early, no write). Tests: `packages/web/test/vault/early-passkey.test.ts`.
 - **The page only with the app's setting.** With the env's switch alone the result is for the sign-in window's lines:
   nothing is sendable, a caller's "sent to page" is ignored, and a mismatch never refuses or reports a discard.

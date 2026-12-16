@@ -2534,8 +2534,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
    * 10. The key: decrypted under the pairing check for that path; no moved path is taken (a passkey has no link to move it).
    *
    * Instant sign-in (D1088, option A of the passkey study): the same early part as a token's (early-signin.ts), started
-   * once the answer passed step 7 and every notice it led to was answered (decision 4: nothing early while a passkey
-   * notice, such as a waiting removal, is unanswered; a removed passkey never gets this far), from the passkey's own
+   * once the answer passed step 7 and every notice it led to was answered (decision 4: nothing early while a removal
+   * of the passkey waits, even after "keep", and then no record write; a removed passkey never gets this far), from the passkey's own
    * identity and the exact proof text /v1/login gets. The one rule at `chain` as for a token: the passkey's own path, no
    * link (a sign-up carrying its backup counts as a link: nothing early, no record write); the key compared and, on a
    * mismatch the page was sent, the sign-in stopped (decision 15); the record written after the key (early-write.ts).
@@ -2653,7 +2653,9 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     const who: Who = { ref: { provider: PASSKEY_PROVIDER, sub: signIn.sub }, token: signIn.proof, expMs: signIn.expiresAtMs };
     // D1088: the early part starts now, beside the rest of the sign-in: the check passed and no notice waits for an
     // answer (every one was answered in the loop above). Off unless this sign-in's GET /v1/app said `instantSignin`.
-    this.instant = this.startEarly(x.app, who, sessionKey, x.session);
+    // Never while a removal of this passkey waits, even after "keep" (the Tech Lead, 2026-12-16): nothing early and,
+    // with no early part, no record write either; the full addresses come with the key as today.
+    this.instant = removalWaits ? null : this.startEarly(x.app, who, sessionKey, x.session);
     const instant = this.instant;
     x.mark('verify');
 

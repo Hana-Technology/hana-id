@@ -328,6 +328,38 @@ describe('POST /v1/wallets/lookup with a passkey proof (D1088)', { retry: 0 }, (
     expect((await json(await lookup(s, await lookupBody(s), PASSKEYS_ENV, newIp()))).known).toBe(true);
   });
 
+  it('the stop or the block that cannot be read: `{known: false}` (fail closed, quietly), before any chain read', async () => {
+    const s = await setup();
+    await withRecord(s);
+    const codes = lookupCodes();
+    // D1 refusing the stop's one statement.
+    const real = env.DB;
+    const db = new Proxy(real, {
+      get(t, k) {
+        if (k === 'prepare') return (q: string) => (q.includes('passkey_relay_stops') ? { bind: () => ({ first: () => Promise.reject(new Error('D1_ERROR: Network connection lost.')) }) } : t.prepare(q));
+        const v = Reflect.get(t, k) as unknown;
+        return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+      },
+    });
+    expect(await json(await lookup(s, await lookupBody(s), { ...PASSKEYS_ENV, DB: db as D1Database }))).toEqual({ known: false });
+    // The address's limiter object unreachable for the block's read (every other use of the binding as it is).
+    const ns = env.RATE_LIMITER;
+    const rateLimiter = new Proxy(ns, {
+      get(t, k) {
+        if (k === 'get')
+          return (id: DurableObjectId) => {
+            const stub = t.get(id);
+            return new Proxy(stub, { get: (st, m) => (m === 'marked' ? () => Promise.reject(new Error('unreachable')) : (Reflect.get(st, m) as unknown)) });
+          };
+        const v = Reflect.get(t, k) as unknown;
+        return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+      },
+    });
+    expect(await json(await lookup(s, await lookupBody(s), { ...PASSKEYS_ENV, RATE_LIMITER: rateLimiter }))).toEqual({ known: false });
+    expect(codes()).toEqual(['lookup_passkey_stop_unread', 'lookup_passkey_block_unread']);
+    expect([...passkeyReads(s), ...fingerprintWork(s)]).toEqual([]);
+  });
+
   it(`the passkey identity’s budget (${LOOKUP_IDENTITY_PER_HOUR} an hour, as a token’s): past it \`{known: false}\`; another passkey of the app is answered`, async () => {
     const s = await setup();
     await withRecord(s);

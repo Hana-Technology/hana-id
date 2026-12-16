@@ -2864,7 +2864,8 @@ the next section (piece 6-2). The vault never calls WebAuthn.
   pairing check for that path only. No email sheet.
 - **Instant sign-in** (D1088, option A of the passkey study; the same early part as a token's, "Instant sign-in: the
   vault's early check" below): started once the answer passed the vault's check and every notice it led to was
-  answered (nothing early while a waiting removal's notice is open; a removed passkey never gets that far), from the
+  answered (never while a removal of the passkey waits, even after `keep`: then no early part and no record write;
+  a removed passkey never gets that far), from the
   passkey's identity and the exact proof text `/v1/login` gets (the lookup carries it in `jwt`). The one rule at the
   chain step as for a token: the passkey's own path, no link (a sign-up carrying its backup counts as a link: nothing
   early and no record write). After the key: settle, a mismatch the page was sent stops the sign-in
@@ -3757,7 +3758,7 @@ On, a full sign-in:
 
 1. **Once the ID token passed its local check** (login step 7), starts the check beside the rest of the sign-in;
    nothing waits for it. For a passkey sign-in (D1088): once the passkey's answer passed the vault's check and any
-   notice it led to was answered; the passkey proof's text stands in the token's place in the lookup. All at once: `POST /v1/wallets/lookup` (the sign-in's own session parameters and token,
+   notice it led to was answered, and never while a removal of the passkey waits; the passkey proof's text stands in the token's place in the lookup. All at once: `POST /v1/wallets/lookup` (the sign-in's own session parameters and token,
    signed by the session key; no retry), `get_identity` of the signed-in identity and
    `get_wallet_fingerprints(path, 1)` of its own path on **each provider alone**. Since step 0 (D982, 2026-12-09)
    there is no display deadline: the lookup is the sign-in's early part's own (`EarlySignin.startLookup`), not the

@@ -19,7 +19,9 @@
   3. **Q2: the same rule as Google.** Short addresses from the third passkey sign-in: the first writes, the second
      confirms, the third shows them.
   4. **Q3:** the 32 reserved bytes in what a passkey signs stay zero.
-  5. **Q4:** nothing early while a passkey notice (a waiting removal) is unanswered.
+  5. **Q4 (amended by the Tech Lead the same day, after the review's item 6):** nothing early while a removal of the
+     passkey waits, even after "keep": no early part, so no record write either; the full addresses come with the key
+     as today.
   6. **Q5:** no saved copy in the browser (option C) now; decided after A is measured.
   7. **Q6:** the baseline is measured (the relay, 6.4 to 7.7 s, is most of the wait; the passkey check about 1 s).
      Target: short addresses about 1 to 2 s after Face ID; full addresses unchanged. The per-app opt-in

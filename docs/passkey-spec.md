@@ -431,7 +431,8 @@ optional, so a proof still has exactly one byte form
 
 **Instant sign-in for a passkey (D1088, 2026-12-16).** A passkey sign-in now gets instant sign-in by the record a token
 sign-in uses (option A of the Tech Lead's passkey study, D1087), not by this field: the vault starts the same early
-part once the passkey's answer passed its check and any notice it led to was answered, the API's
+part once the passkey's answer passed its check and any notice it led to was answered (never while a removal of the
+passkey waits, even after Continue: then nothing early and no record write), the API's
 `POST /v1/wallets/lookup` takes the passkey proof in the token's place, and the record is written after the key, under
 the passkey's own path. The reserved bytes stay zero (the Tech Lead's Q3). No contract change, no address change.
 Where it runs: `architecture.md` (the passkey sign-in and "Instant sign-in: the vault's early check"), `api.md`

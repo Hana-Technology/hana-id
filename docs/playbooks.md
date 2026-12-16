@@ -2687,7 +2687,7 @@ A `usage_rollup_stale` security event: the API's hourly copy of each platform-ma
    corepack pnpm --filter @hana-id/scripts usage-migrate <env> --yes
    ```
 
-3. **Rebuild days that went final during the outage** (who: the Tech Lead). Only after an outage of more than 7 days. The backfill rebuilds the rows from the usage database (it never changes a final row): run it on the env from the first day of the outage. It reads the usage database as the admin role and writes the hot database; a dry run first.
+3. **Rebuild days that went final during the outage** (who: the Tech Lead). Only after an outage of more than 7 days. The backfill rebuilds the rows from the usage database (it never changes a final row): run it on the env from the 1st of the month the outage began in (a month row is only rebuilt when the backfill covers the whole month). It reads the usage database as the admin role and writes the hot database; a dry run first.
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run admin <env> usage:rollup --from <YYYY-MM-DD> --remote

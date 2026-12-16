@@ -61,3 +61,17 @@ export function solanaSignedBy(signed: Uint8Array, messageBytes: Uint8Array, add
     return null;
   }
 }
+
+/**
+ * The id a signed wire transaction lands under (base58 of its first signature, as the network names it), or null
+ * when the bytes don't decode or the first signature is still empty (all zeroes). Nothing is verified: it names a
+ * transaction, it doesn't vouch for it.
+ */
+export function solanaTransactionId(signed: Uint8Array): string | null {
+  try {
+    const [sig] = decodeSolanaTransaction(signed).signatures;
+    return sig === undefined || sig.every((b) => b === 0) ? null : base58.encode(sig);
+  } catch {
+    return null;
+  }
+}

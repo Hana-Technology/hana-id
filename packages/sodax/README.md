@@ -132,10 +132,10 @@ const solana = createSodaxSolanaProvider(hana, { network: 'devnet', rpcUrl: 'htt
   or a token send is refused before any network call or window (`4100`; Sodax's calls are
   `solana_not_one_instruction`). Then the approval window, a fresh blockhash, and the signature.
 - `signAndSendTransaction({ from, data })`: `from` must be the user's (`4100`), then signed as above and broadcast.
-  `sendTransaction(bytes)` only broadcasts.
+  `sendTransaction(bytes)` only broadcasts; a failure carries the transaction's `data.signature`.
 - `waitForConfirmation` polls every 2 s for 60 s (`receipt_timeout` after). `getAssociatedTokenAddress` needs no
   network; `getBalance` and `getTokenAccountBalance` read `rpcUrl`.
-- `dispose()` ends it: every call then rejects with `4900`. A signature is never returned after it, a sign-out or
+- `dispose()` ends it: every call then rejects with `4900`. A signature is never returned or sent after it, a sign-out or
   another user's sign-in.
 
 ### Sui provider (apps that call `@sodax/sdk` themselves)

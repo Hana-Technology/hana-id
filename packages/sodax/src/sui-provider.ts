@@ -10,7 +10,7 @@
 // | signAndExecuteTxn(txn) | the wallet-list entry's `sui:signTransaction` path (sui-sign.ts signSuiAppTransaction): the approval window opens in the call, the app's transaction is built with its @mysten/sui on `grpcUrl` (sender: the user), core's rule, `hana.sui.signTransaction`. Then `executeTransaction` on `grpcUrl`. Returns the digest; an error naming it when the chain reports a failure |
 // | viewContract(tx, package, module, function, args, typeArgs) | a read-only simulation on `grpcUrl` (the Move call added to the app's transaction, sender the user, checks off), as Sodax's own provider does it. Nothing is signed and no window opens |
 // | getCoins(address, coinType) | `listCoins` on `grpcUrl` (10 coins), in Sodax's SuiPaginatedCoins shape |
-// | dispose() | from then on every member refuses (4900), and a request still running ends at once |
+// | dispose() | from then on every member refuses (4900). A request still running ends at once while it is being built, broadcast or read; one waiting on the approval window waits for the user's answer, which is then dropped (4900): nothing it signed is returned or broadcast |
 //
 // `grpcUrl` must be the network's: its chain identifier is checked once before the node is used (sui-sign.ts suiNode),
 // and every node call has its own 20 s limit. @mysten/sui is the app's, loaded on first use (sui-peer.ts, through
@@ -47,7 +47,7 @@ export type SodaxSuiProviderHana = Pick<HanaClient, 'sui' | 'login'> & Partial<P
 
 /** `ISuiWalletProvider` and `dispose`. */
 export type SodaxSuiProvider = ISuiWalletProvider & {
-  /** Ends the provider: from then on every member refuses (4900), and a request still running ends at once. Calling it again does nothing. */
+  /** Ends the provider: from then on every member refuses (4900). A request still running ends at once, but one waiting on the approval window gets the user's answer first, then refuses (4900) without returning or sending anything signed. Calling it again does nothing. */
   dispose(): void;
 };
 
@@ -144,7 +144,7 @@ export function createSuiProvider(hana: SodaxSuiProviderHana, config: SodaxSuiPr
     if (address === null) throw new HanaError(ErrorCode.unauthorized, SUI_OFF_MESSAGE);
     return address;
   };
-  /** A wait that dispose() ends at once. */
+  /** A wait that dispose() ends at once (every wait but the vault's: the window is the user's to answer). */
   const call = <T>(p: Promise<T>): Promise<T> => unlessAborted(p, signal);
   const prepare = (): ApprovalTicket | null => (typeof hana.prepareApproval === 'function' ? hana.prepareApproval() : null);
   const toJSONOf = (txn: unknown): (() => Promise<unknown>) => {

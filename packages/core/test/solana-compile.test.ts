@@ -4,7 +4,7 @@
 import { ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, TransactionInstruction, TransactionMessage } from '@solana/web3.js';
 import { describe, expect, it } from 'vitest';
 import { base64Decode } from '../src/bytes.ts';
-import { SOLANA_MAX_MESSAGE_KEYS, compileSolanaMessage, encodeSolanaTransaction, signSolanaTransfer, solanaShortvec, solanaSignedBy } from '../src/solana/index.ts';
+import { SOLANA_MAX_MESSAGE_KEYS, compileSolanaMessage, encodeSolanaTransaction, signSolanaTransfer, solanaShortvec, solanaSignedBy, solanaTransactionId } from '../src/solana/index.ts';
 import { BLOCKHASH, MEMO_PROGRAM, OTHER, RECIPIENT, USER, USER_ADDRESS, USER_SEED, transfer } from './solana-fixtures.ts';
 
 const ours = (ixs: TransactionInstruction[], version: 'legacy' | 0, payer: PublicKey = USER.publicKey): Uint8Array =>
@@ -92,5 +92,23 @@ describe('solanaSignedBy', () => {
     const two = ours([memo('two', OTHER.publicKey), transfer(5)], 0);
     const one = base64Decode(signSolanaTransfer(USER_SEED, message()).signedTransaction);
     expect(solanaSignedBy(encodeSolanaTransaction([one.subarray(1, 65), new Uint8Array(64)], two), two, USER_ADDRESS)).toBeNull();
+  });
+});
+
+describe('solanaTransactionId', () => {
+  const message = () => ours([transfer(5)], 0);
+
+  it('is the first signature, base58, without checking it', () => {
+    const signed = signSolanaTransfer(USER_SEED, message());
+    expect(solanaTransactionId(base64Decode(signed.signedTransaction))).toBe(signed.signature);
+    const two = ours([memo('two', OTHER.publicKey), transfer(5)], 0);
+    const first = base64Decode(signed.signedTransaction).subarray(1, 65);
+    expect(solanaTransactionId(encodeSolanaTransaction([first, new Uint8Array(64)], two))).toBe(signed.signature);
+  });
+
+  it('is null for a transaction not signed yet (a zero first signature) or bytes that don’t decode', () => {
+    expect(solanaTransactionId(encodeSolanaTransaction([new Uint8Array(64)], message()))).toBeNull();
+    expect(solanaTransactionId(Uint8Array.of(1, 2, 3))).toBeNull();
+    expect(solanaTransactionId(new Uint8Array())).toBeNull();
   });
 });

@@ -5686,7 +5686,8 @@ after unregister, disconnect or a user change. What differs:
   dropped, never returned.
 - **The public key.** The account's key is `hana.sui.publicKey`, which the vault derives from PRK with the address and
   sends only beside it; core's port check drops a key whose Sui address isn't that address, and every signature the
-  wallet returns must be by that key (its last 32 bytes hash to the account). No address or key derivation changes.
+  wallet returns must be by that key (its last 32 bytes hash to the account); a transaction's must also be exactly the
+  bytes built, and verify over them (core `suiTransactionSignedBy`). No address or key derivation changes.
 - **@mysten/sui 2.x only.** A 1.x or 3.x copy is refused before use (export markers, `sui-peer.ts`), so an API that
   changed meaning can't build something else than the app meant.
 
@@ -5710,9 +5711,10 @@ user's Approve, and the add-on holds no key. What is new:
   window. Instructions that don't compile (too large, more than 256 accounts) are refused with `-32602`.
 - **Every signature is checked.** The signed Solana transaction must be exactly the message asked for, with one
   signature that verifies under the user's key (core `solanaSignedBy`), and its id must be the vault's; the Sui
-  signature must carry the user's key (`signedBy`). After every await (the node check, the blockhash, the build, the
-  window, the broadcast or execute) the request is checked again: not disposed, the same user as at its start.
-  So nothing signed reaches the caller after `dispose()`, a sign-out or another user's sign-in.
+  answer must be exactly the bytes built, their digest, and an Ed25519 signature that verifies under the key of the
+  user's address (core `suiTransactionSignedBy`; the Sui wallet-list entry checks the same, on the same path).
+  After every await (the node check, the blockhash, the build, the window, the broadcast or execute) the request is
+  checked again: not disposed, the same user as at its start. So nothing signed reaches the caller after `dispose()`, a sign-out or another user's sign-in.
 - **The nodes are the app's, checked once.** `rpcUrl`'s genesis hash must be devnet's and `grpcUrl`'s chain
   identifier testnet's, before the first signature, broadcast or read; another network stays refused, a fault is
   asked again. Every node call has a 20 s limit, so a node that never answers can't hold a request (and its window).
@@ -5722,10 +5724,12 @@ user's Approve, and the add-on holds no key. What is new:
   `getTokenAccountBalance`, Sui's `viewContract` (a simulation, checks off as Sodax's own provider does) and
   `getCoins` open no window and make no vault request. Sui's result mappers are our own (checked against
   `@sodax/types`' functions), so `@sodax/types` stays a type-only peer.
-- **`dispose()` is the boundary**, as `unregister` is for the wallet lists: after it every member refuses (4900),
-  and a request still running ends at once; its prepared window is let go. Every request that fails at any step lets
+- **`dispose()` is the boundary**, as `unregister` is for the wallet lists: after it every member refuses (4900).
+  A request still being built, broadcast or read ends at once, and its prepared window is let go. One already
+  waiting on the approval window is not ended there (the window is the user's to answer; the add-on can't close it):
+  its answer is dropped when it comes, refused with 4900, and nothing it signed is returned, broadcast or executed. Every request that fails at any step lets
   its window go. A failure after the signature names the transaction (`data.signature`, `data.digest`), since it
-  may still land.
+  may still land; so does a failed `sendTransaction`, from the bytes it was given.
 
 Tests: `packages/sodax/test/solana-provider.test.ts` (every refusal before any RPC call or window, rule drift
 against the vault, the node checks and timeouts, dispose and user changes at each await, tampered vault answers),

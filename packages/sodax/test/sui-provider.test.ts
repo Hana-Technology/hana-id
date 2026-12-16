@@ -32,6 +32,8 @@ import {
   sodaxDepositNative,
   sodaxDepositToken,
   sodaxSendMessage,
+  suiAnswerTampers,
+  tamperSuiAnswers,
   tokenSendBase64,
   wrap,
 } from './sui-helpers.ts';
@@ -318,6 +320,21 @@ describe('signAndExecuteTxn: what is refused', () => {
     const hana = new FakeHana(vault);
     expect(await refusal(setup(hana).provider.signAndExecuteTxn(wrap(plainSend())))).toMatchObject({ code: 4100, message: NOT_OURS });
     expect(ProviderNode.executed).toEqual([]);
+  });
+});
+
+describe('signAndExecuteTxn: the vault’s answer is checked before executing', () => {
+  it('must be exactly the bytes built, their digest, and a signature that verifies under the account’s key', async () => {
+    for (const [name, tamper] of await suiAnswerTampers()) {
+      ProviderNode.reset();
+      const vault = new FakeSuiVault();
+      tamperSuiAnswers(vault, tamper);
+      const hana = new FakeHana(vault);
+      const e = await refusal(setup(hana).provider.signAndExecuteTxn(wrap(plainSend())));
+      expect([e.code, e.message], name).toEqual([4100, NOT_OURS]);
+      expect(ProviderNode.executed, name).toEqual([]);
+      expect(hana.tickets[0]!.cancel, name).toHaveBeenCalled();
+    }
   });
 });
 

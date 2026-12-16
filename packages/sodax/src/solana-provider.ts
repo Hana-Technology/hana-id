@@ -9,12 +9,12 @@
 // | getWalletAddress() | `hana.login()` in the call (so from a click the sign-in window opens in it; at once if signed in), then the user's Solana address; 4100 where Solana is off |
 // | getWalletBase58PublicKey() | the user's Solana address, or 4100 (synchronous: it can't sign in) |
 // | buildV0Txn(instructions) | in Sodax's interface this one **signs**: a v0 message of the instructions, the user paying, no lookup table. Core's rule runs on it first, with a placeholder blockhash, so a refusal needs no network call and no window. Then the approval window opens, `rpcUrl`'s check, a fresh blockhash, the message compiled again, `hana.solana.signTransaction`. Returns the signed transaction |
-// | sendTransaction(bytes) | broadcast only (`sendTransaction` on `rpcUrl`); the signature. Nothing is signed |
+// | sendTransaction(bytes) | broadcast only (`sendTransaction` on `rpcUrl`); the signature, which must be the transaction's first. Nothing is signed. A failure names the transaction's signature (`data.signature`) |
 // | signAndSendTransaction({ from, data }) | `from` must be the user's (4100 otherwise); the rule on `data` (base64 of the transaction), then as buildV0Txn from the window on, then broadcast |
 // | waitForConfirmation(signature, commitment) | polls `getSignatureStatuses` every 2 s for 60 s; `{ context, value: { err } }` once the commitment is reached; `receipt_timeout` after |
 // | getAssociatedTokenAddress(mint) | the user's token account for the mint under the classic Token program (core's solanaTokenAccount): no network |
 // | getBalance(address), getTokenAccountBalance(account) | read from `rpcUrl` (commitment `confirmed`), passed through |
-// | dispose() | from then on every member refuses (4900), and a request still running ends at once |
+// | dispose() | from then on every member refuses (4900). A request still running ends at once while it is being built, broadcast or read; one waiting on the approval window waits for the user's answer, which is then dropped (4900): nothing it signed is returned or broadcast |
 //
 // `rpcUrl` must be the network's: its getGenesisHash is checked once against the network's genesis hash before the
 // first signature, broadcast or read; another network stays refused, a fault is asked again on the next call. Every
@@ -29,7 +29,7 @@
 // checked to be exactly the message asked for, signed by the user's key (core's solanaSignedBy). A request that fails
 // at any step lets the approval window prepared for it go. A failure after the signature names it (`data.signature`),
 // since the transaction may still land.
-import { ErrorCode, base64Decode, base64Encode, compileSolanaMessage, decodeSolanaMessage, decodeSolanaTransaction, encodeSolanaTransaction, parseSolanaAddress, solanaSignedBy, solanaTokenAccount, type SolanaCompileInstruction } from '@hana-id/core';
+import { ErrorCode, base64Decode, base64Encode, compileSolanaMessage, decodeSolanaMessage, decodeSolanaTransaction, encodeSolanaTransaction, parseSolanaAddress, solanaSignedBy, solanaTokenAccount, solanaTransactionId, type SolanaCompileInstruction } from '@hana-id/core';
 import type { ApprovalTicket, HanaClient } from '@hana-id/web';
 import { HanaError, RpcCode } from '@hana-id/web';
 import type { Commitment, ISolanaWalletProvider, SolanaRawTransaction, SolanaRawTransactionInstruction, SolanaRpcResponseAndContext, SolanaSignatureResult } from '@sodax/types';
@@ -54,7 +54,7 @@ export type SodaxSolanaProviderHana = Pick<HanaClient, 'solana' | 'login'> & Par
 /** `ISolanaWalletProvider` with its optional `signAndSendTransaction`, and `dispose`. */
 export type SodaxSolanaProvider = ISolanaWalletProvider &
   Required<Pick<ISolanaWalletProvider, 'signAndSendTransaction'>> & {
-    /** Ends the provider: from then on every member refuses (4900), and a request still running ends at once. Calling it again does nothing. */
+    /** Ends the provider: from then on every member refuses (4900). A request still running ends at once, but one waiting on the approval window gets the user's answer first, then refuses (4900) without returning or sending anything signed. Calling it again does nothing. */
     dispose(): void;
   };
 
@@ -160,7 +160,7 @@ export function createSodaxSolanaProvider(hana: SodaxSolanaProviderHana, config:
   const alive = (): void => {
     if (!live) throw disposed;
   };
-  /** A wait that dispose() ends at once. */
+  /** A wait that dispose() ends at once (every wait but the vault's: the window is the user's to answer). */
   const call = <T>(p: Promise<T>): Promise<T> => unlessAborted(p, ended.signal);
   /** After an await: not disposed, and the user who started the request. */
   const still = (address: string): void => {
@@ -293,7 +293,16 @@ export function createSodaxSolanaProvider(hana: SodaxSolanaProviderHana, config:
   const sendTransaction = async (raw: Uint8Array | number[]): Promise<string> => {
     alive();
     const bytes = transactionBytes(raw);
-    return call(broadcast(bytes));
+    // The id the bytes land under, so a failure (a timeout, a fault) names it: the transaction may still land, and
+    // the app can look it up before signing again.
+    const id = solanaTransactionId(bytes);
+    try {
+      const sent = await call(broadcast(bytes));
+      if (id !== null && sent !== id) throw new HanaError(RpcCode.internal, 'Solana RPC returned another signature');
+      return sent;
+    } catch (e) {
+      throw id === null ? e : naming(e, 'signature', id);
+    }
   };
 
   /** One getSignatureStatuses answer: how far the transaction is and its error, or null while the node doesn't know it. */

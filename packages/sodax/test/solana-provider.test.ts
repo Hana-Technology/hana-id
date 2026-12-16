@@ -576,6 +576,60 @@ describe('signAndSendTransaction', () => {
   });
 });
 
+describe('signAndSendTransaction: the node and the window', () => {
+  const params = (from = SOLANA) => ({ from, to: RECIPIENT.toBase58(), value: 1n, data: base64Encode(v0([transfer()]).serialize()) });
+
+  it('an rpcUrl of another network: refused before the vault, nothing broadcast, the window let go', async () => {
+    rpc({ getGenesisHash: MAINNET_GENESIS });
+    const { provider, vault, hana } = setup();
+    const e = await refusal(provider.signAndSendTransaction(params()));
+    expect([e.code, e.message]).toEqual([-32603, WRONG_NETWORK]);
+    expect(vault.calls).toEqual([]);
+    expect(rpcMethods()).toEqual(['getGenesisHash']);
+    expect(hana.tickets[0]!.cancel).toHaveBeenCalled();
+  });
+
+  it('dispose(), a sign-out or another user while the window is open: refused once answered, nothing broadcast', { retry: 0 }, async () => {
+    for (const change of ['dispose', 'signout', 'other'] as const) {
+      started = [];
+      const hana = new ProviderHana();
+      const { answer } = windowGate(hana.vault);
+      const { provider } = setup(hana);
+      const p = provider.signAndSendTransaction(params());
+      await vi.waitFor(() => expect(hana.vault.seen('solana_signTransaction')).toHaveLength(1));
+      if (change === 'dispose') provider.dispose();
+      if (change === 'signout') hana.set(null);
+      if (change === 'other') hana.set(SIGNED_IN_OTHER);
+      answer();
+      const e = await refusal(p);
+      expect(e.code, change).toBe(change === 'dispose' ? 4900 : 4100);
+      expect(started, change).not.toContain('sendTransaction');
+      expect(hana.tickets[0]!.cancel, change).toHaveBeenCalled();
+    }
+  });
+
+  it('a broadcast that never answers fails after 20 s, naming the signature it may still land under', async () => {
+    const controllers: AbortController[] = [];
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => {
+      const c = new AbortController();
+      controllers.push(c);
+      return c.signal;
+    });
+    hangs.sendTransaction = 1;
+    const { provider, hana } = setup();
+    const p = provider.signAndSendTransaction(params());
+    await vi.waitFor(() => expect(rpcMethods()).toContain('sendTransaction'));
+    controllers.at(-1)!.abort(new DOMException('The operation timed out.', 'TimeoutError'));
+    const e = await refusal(p);
+    expect(e.code).toBe(-32603);
+    expect(e.message).toMatch(/^Solana RPC request failed/u);
+    // The same message signed again (Ed25519 is deterministic): the id the broadcast would have landed under.
+    const signed = await provider.buildV0Txn([raw(transfer())]);
+    expect((e.data as { signature: string }).signature).toBe(solanaIdOf(signed));
+    expect(hana.tickets[0]!.cancel).toHaveBeenCalled();
+  });
+});
+
 describe('sendTransaction', () => {
   it('broadcasts the bytes as given (bytes or an array of byte values) and signs nothing', async () => {
     const { provider, vault, hana } = setup();
@@ -599,6 +653,64 @@ describe('sendTransaction', () => {
     const e = await refusal(setup().provider.sendTransaction(bytes as never));
     expect([e.code, e.message]).toEqual([-32602, 'sendTransaction takes a signed transaction (bytes)']);
     expect(net.calls).toEqual([]);
+  });
+
+  it('an rpcUrl of another network, with nothing built first: refused, nothing broadcast', async () => {
+    const signed = await setup().provider.buildV0Txn([raw(transfer())]);
+    net.calls.length = 0;
+    rpc({ getGenesisHash: MAINNET_GENESIS });
+    const e = await refusal(setup().provider.sendTransaction(signed));
+    expect([e.code, e.message]).toEqual([-32603, WRONG_NETWORK]);
+    expect(rpcMethods()).toEqual(['getGenesisHash']);
+  });
+
+  it('a failure names the signature the bytes land under (data.signature), so the app can look it up', async () => {
+    const signed = await setup().provider.buildV0Txn([raw(transfer())]);
+    const id = solanaIdOf(signed);
+    // The node refuses it.
+    rpc({ sendTransaction: () => { throw { code: -32002, message: 'Blockhash not found' }; } });
+    const refused = await refusal(setup().provider.sendTransaction(signed));
+    expect(refused.message).toBe('Solana RPC refused the transaction');
+    expect(refused.data).toMatchObject({ rpcCode: -32002, signature: id });
+    // It answers another signature.
+    rpc({ sendTransaction: bs58(new Uint8Array(64).fill(2)) });
+    const other = await refusal(setup().provider.sendTransaction(signed));
+    expect([other.message, (other.data as { signature: string }).signature]).toEqual(['Solana RPC returned another signature', id]);
+    // It never answers (20 s).
+    rpc();
+    const controllers: AbortController[] = [];
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => {
+      const c = new AbortController();
+      controllers.push(c);
+      return c.signal;
+    });
+    hangs.sendTransaction = 1;
+    const p = setup().provider.sendTransaction(signed);
+    await vi.waitFor(() => expect(started.filter((m) => m === 'sendTransaction')).toHaveLength(3));
+    controllers.at(-1)!.abort(new DOMException('The operation timed out.', 'TimeoutError'));
+    const timedOut = await refusal(p);
+    expect(timedOut.message).toMatch(/^Solana RPC request failed/u);
+    expect((timedOut.data as { signature: string }).signature).toBe(id);
+  });
+
+  it('dispose() during the broadcast: 4900 at once, naming the signature', { retry: 0 }, async () => {
+    const signed = await setup().provider.buildV0Txn([raw(transfer())]);
+    started = [];
+    hangs.sendTransaction = 1;
+    const { provider } = setup();
+    const p = provider.sendTransaction(signed);
+    await vi.waitFor(() => expect(started).toContain('sendTransaction'));
+    provider.dispose();
+    expect(await refusal(p)).toMatchObject({ code: 4900, data: { signature: solanaIdOf(signed) } });
+  });
+
+  it('bytes with no signature yet, or that don’t decode: a failure names none', async () => {
+    rpc({ sendTransaction: () => { throw { code: -32003, message: 'Transaction signature verification failure' }; } });
+    for (const bytes of [v0([transfer()]).serialize(), Uint8Array.of(1)]) {
+      const e = await refusal(setup().provider.sendTransaction(bytes));
+      expect(e.message).toBe('Solana RPC refused the transaction');
+      expect(e.data).not.toHaveProperty('signature');
+    }
   });
 
   it('a malformed answer is -32603', async () => {

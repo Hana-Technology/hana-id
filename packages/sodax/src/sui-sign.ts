@@ -16,7 +16,7 @@
 //
 // The Sui library is described here by the few members used (SuiLibrary), never by @mysten/sui's own types: those
 // stay in sui-peer.ts, out of every published declaration, so a partner's TypeScript never needs @mysten/sui.
-import { ErrorCode, SUI_TESTNET_CHAIN_IDENTIFIER, base64Decode, classifySuiMessage, decodeSuiTransactionData, suiAddress, suiTransaction } from '@hana-id/core';
+import { ErrorCode, SUI_TESTNET_CHAIN_IDENTIFIER, base64Decode, classifySuiMessage, decodeSuiTransactionData, suiAddress, suiTransaction, suiTransactionSignedBy } from '@hana-id/core';
 import type { HanaClient, SuiSignPersonalMessageResult, SuiSignTransactionParams } from '@hana-id/web';
 import { HanaError, RpcCode } from '@hana-id/web';
 import { unlessAborted } from './http.ts';
@@ -216,8 +216,9 @@ export interface SuiAppTransactionSigned {
 
 /**
  * Steps 1 to 3 for an app's transaction from `address`: its JSON, the app's @mysten/sui, the node (checked to be the
- * network's), the build (sender `address` if unset), core's rule, then `hana.sui.signTransaction`. `still()` runs after
- * each await, the vault's included, so nothing signed reaches a caller that is gone or a user who changed. Before the
+ * network's), the build (sender `address` if unset), core's rule, then `hana.sui.signTransaction`, whose answer must be
+ * exactly the built bytes signed by `address`'s key. `still()` runs after each await, the vault's included, so nothing
+ * signed reaches a caller that is gone or a user who changed. Before the
  * vault, `signal` ends the wait at once; once the vault shows the request, its window is the user's to answer, and an
  * abort only drops the answer (`still()` after it). The caller opens the approval window before calling this, in its
  * click, and lets it go when this rejects.
@@ -235,7 +236,8 @@ export async function signSuiAppTransaction(steps: SuiAppTransactionSteps): Prom
   still();
   const signed = await signSuiTransaction(hana, network, address, bytes);
   still();
-  // The vault signs with the session's key: a user switched meanwhile is not the account asked for.
-  if (!signedBy(signed.signature, address)) throw new HanaError(ErrorCode.unauthorized, NOT_OURS);
+  // The vault signs with the session's key: a user switched meanwhile is not the account asked for. And the answer must
+  // be exactly the bytes built here, its digest theirs, its signature valid under that key (core suiTransactionSignedBy).
+  if (!suiTransactionSignedBy(signed, bytes, address)) throw new HanaError(ErrorCode.unauthorized, NOT_OURS);
   return { signed, client };
 }

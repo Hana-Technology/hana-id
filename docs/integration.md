@@ -3101,11 +3101,12 @@ const evmProvider = createSodaxEvmProvider(hana, { chainId: 8453, rpcUrl });    
   `solana_not_one_instruction`). Only then does the approval window open; the provider fetches a fresh blockhash and
   `hana.solana` signs. `signAndSendTransaction({ from, data })` refuses a `from` other than the user's (`4100`), then
   signs the same way and broadcasts. `sendTransaction(bytes)` only broadcasts ("Solana RPC refused the transaction",
-  `-32603`, with the node's code and message in `data`). `waitForConfirmation` polls every 2 s for 60 s, then
+  `-32603`, with the node's code and message in `data`); its failures carry the transaction's `data.signature`, so
+  after a timeout you can look it up before signing again. `waitForConfirmation` polls every 2 s for 60 s, then
   rejects with `data.reason: 'receipt_timeout'`. `getAssociatedTokenAddress` needs no network; `getBalance` and
   `getTokenAccountBalance` read `rpcUrl`. `dispose()` ends it: every call then rejects with `4900`, and a request
-  still running ends at once (a signature is never returned after it, nor after a sign-out or another user's
-  sign-in). A failure after the signature carries `data.signature`, as the transaction may still land.
+  still running ends at once, except one waiting on the user in the approval window, which rejects with `4900` once
+  they answer. A signature is never returned or broadcast after `dispose()`, a sign-out or another user's sign-in. A failure after the signature carries `data.signature`, as the transaction may still land.
 - **The Sui provider (SDK releases after 0.8.0).** `createSodaxSuiProvider(hana, { network: 'testnet', grpcUrl })`
   from `@hana-id/sodax/sui` is an `ISuiWalletProvider`. `signAndExecuteTxn(txn)` takes the wallet list's path: the
   approval window opens in the call, your transaction is built with your `@mysten/sui` on `grpcUrl` (checked to be

@@ -85,6 +85,9 @@ describe('creation', () => {
     expect(base.chainType).toBe('EVM');
     for (const m of ['getWalletAddress', 'sendTransaction', 'waitForTransactionReceipt'] as const) expect(typeof base[m]).toBe('function');
     expect(Object.isFrozen(base)).toBe(true);
+    // No optional signMessage: @sodax/sdk 2.4.0's withdrawals and borrows paid out on Monad (an MPC-relay chain) need
+    // it, and refuse before signing anything with a provider that lacks it.
+    expect('signMessage' in base).toBe(false);
   });
 
   it('refuses a plaintext http receipts RPC outside loopback unless the client is a test app (PART-3, D115)', () => {

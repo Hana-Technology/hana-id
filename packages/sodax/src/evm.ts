@@ -1,4 +1,4 @@
-// createSodaxEvmProvider: a Sodax `IEvmWalletProvider` (@sodax/types 2.2.0) over `hana.ethereum`, one per spoke chain
+// createSodaxEvmProvider: a Sodax `IEvmWalletProvider` (@sodax/types 2.4.0) over `hana.ethereum`, one per spoke chain
 // (docs/batch-b-spec.md "Sodax adapter"):
 //
 //   const base = createSodaxEvmProvider(hana, { chainId: 8453, rpcUrl });   // 8453 must be in createHana's evm.chains
@@ -9,7 +9,7 @@
 // | chainType | 'EVM' |
 // | (creation) | throws 4902 if `chainId` isn't in the client's `evm.chains` |
 // | getWalletAddress() | eth_requestAccounts: logs in if needed (call it from a click; the launcher is the fallback) |
-// | sendTransaction(rawTx, options?) | `options.expectedChainId` (@sodax/types 2.2.0), when given, must be the bound chain (4902 `expected_chain_mismatch` before any popup otherwise); the SDK's call `{from, to, value: bigint, data}`, no chain ID: `from` must be the vault's address (4100); pins hana.ethereum to the bound chain, then eth_sendTransaction (fill from the chain's RPC, sign with approval, broadcast) |
+// | sendTransaction(rawTx, options?) | `options.expectedChainId` (@sodax/types since 2.2.0), when given, must be the bound chain (4902 `expected_chain_mismatch` before any popup otherwise); the SDK's call `{from, to, value: bigint, data}`, no chain ID: `from` must be the vault's address (4100); pins hana.ethereum to the bound chain, then eth_sendTransaction (fill from the chain's RPC, sign with approval, broadcast) |
 // | waitForTransactionReceipt(hash) | polls this provider's `rpcUrl` (eth_getTransactionReceipt) every 2 s for up to 180 s; number fields stringified |
 //
 // `rpcUrl` must be the bound chain's: the provider checks its eth_chainId once, before its first transaction is signed

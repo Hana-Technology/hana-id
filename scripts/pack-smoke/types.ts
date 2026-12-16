@@ -8,7 +8,7 @@ import { type AutoApprovePolicyV1, validateAutoApprovePolicy } from '@hana-id/co
 import { parseStellarEnvelope } from '@hana-id/core/signers/stellar';
 import { type HanaProfile as ReactHanaProfile, HanaProvider, type UseHanaResult, type UseProfileResult, useHana, useProfile, useWallet } from '@hana-id/react';
 import { createSodaxEvmProvider, createSodaxStellarProvider } from '@hana-id/sodax';
-import { SODAX_SOLANA_CHAINS, type SodaxSolanaNetwork } from '@hana-id/sodax/solana';
+import { SODAX_SOLANA_CHAINS, type SodaxSolanaNetwork, type SodaxSolanaStandardWallet, registerSodaxSolanaWallet } from '@hana-id/sodax/solana';
 import { SODAX_SUI_CHAINS, type SodaxSuiNetwork } from '@hana-id/sodax/sui';
 import {
   HANA_ENVIRONMENTS,
@@ -103,3 +103,5 @@ export type Policy = AutoApprovePolicyV1;
 const solanaNetwork: SodaxSolanaNetwork = 'devnet';
 const suiNetwork: SodaxSuiNetwork = 'testnet';
 export const sodaxChains: readonly [string, string] = [SODAX_SOLANA_CHAINS[solanaNetwork], SODAX_SUI_CHAINS[suiNetwork]];
+// The Solana wallet-list entry takes the client createHana returns.
+export const registerSolana = (hana: ReturnType<typeof createHana>): SodaxSolanaStandardWallet => registerSodaxSolanaWallet(hana, { network: 'devnet' }).wallet;

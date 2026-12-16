@@ -6,7 +6,7 @@
 import type { Wallet, WalletAccount } from '@wallet-standard/base';
 import { HANA_ID_ICON, HANA_ID_NAME } from '@hana-id/web';
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
-import { STANDARD_WALLET_ICON, type StandardWallet, type StandardWalletAccount, type StandardWalletWindow, registerStandardWallet } from '../src/wallet-standard.ts';
+import { MAX_STANDARD_APPS, STANDARD_WALLET_ICON, type StandardWallet, type StandardWalletAccount, type StandardWalletWindow, registerStandardWallet } from '../src/wallet-standard.ts';
 
 type Apps = Awaited<typeof import('@wallet-standard/app')>;
 
@@ -33,6 +33,7 @@ function wallet(name = HANA_ID_NAME): StandardWallet {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe('registerStandardWallet', () => {
@@ -132,8 +133,9 @@ describe('registerStandardWallet', () => {
     expect(register).toHaveBeenCalledWith(w);
   });
 
-  it('an app whose unregister throws doesn’t keep the wallet in the others; its error comes after', async () => {
+  it('an app whose unregister throws doesn’t keep the wallet in the others or break the caller; its error is reported after', async () => {
     const win = page();
+    const timers = vi.spyOn(globalThis, 'setTimeout').mockImplementation((() => 0) as never);
     const boom = new Error('app unregister failed');
     win.dispatchEvent(Object.assign(new Event('wallet-standard:app-ready'), { detail: {} })); // nothing registered yet
     const w = wallet();
@@ -149,8 +151,43 @@ describe('registerStandardWallet', () => {
     );
     const app = (await appCopy()).getWallets();
     expect(app.get()).toEqual([w]);
-    expect(() => unregister()).toThrow(boom);
+    expect(() => unregister()).not.toThrow();
     expect(app.get()).toEqual([]);
+    expect(timers).toHaveBeenCalledTimes(1);
+    expect(timers.mock.calls[0]?.[0] as () => void).toThrow(boom);
+  });
+
+  it('a re-sent app-ready from the same app, or the kept callback called again with it, registers once', async () => {
+    const win = page();
+    let kept: ((api: unknown) => void) | undefined;
+    win.addEventListener('wallet-standard:register-wallet', (e) => {
+      kept = (e as unknown as { detail: (api: unknown) => void }).detail;
+    });
+    const w = wallet();
+    const unregister = registerStandardWallet(w, win);
+    const left = vi.fn();
+    const api = { register: vi.fn(() => left) };
+    for (let i = 0; i < 5; i++) win.dispatchEvent(Object.assign(new Event('wallet-standard:app-ready'), { detail: api }));
+    kept?.(api);
+    expect(api.register).toHaveBeenCalledTimes(1);
+    const app = (await appCopy()).getWallets(); // a real app, once
+    win.dispatchEvent(Object.assign(new Event('wallet-standard:app-ready'), { detail: Object.freeze({ register: app.register }) }));
+    expect(app.get()).toEqual([w]);
+    unregister();
+    expect(left).toHaveBeenCalledTimes(1);
+    expect(app.get()).toEqual([]);
+  });
+
+  it(`joins at most ${MAX_STANDARD_APPS} apps, so fake app-ready events can't grow it without end`, () => {
+    const win = page();
+    const unregister = registerStandardWallet(wallet(), win);
+    const apis = Array.from({ length: MAX_STANDARD_APPS + 10 }, () => ({ register: vi.fn(() => vi.fn()) }));
+    for (const api of apis) win.dispatchEvent(Object.assign(new Event('wallet-standard:app-ready'), { detail: api }));
+    expect(apis.filter((a) => a.register.mock.calls.length === 1)).toHaveLength(MAX_STANDARD_APPS);
+    expect(apis.slice(MAX_STANDARD_APPS).every((a) => a.register.mock.calls.length === 0)).toBe(true);
+    unregister();
+    const lefts = apis.slice(0, MAX_STANDARD_APPS).map((a) => a.register.mock.results[0]?.value as ReturnType<typeof vi.fn>);
+    expect(lefts.every((l) => l.mock.calls.length === 1)).toBe(true);
   });
 
   it('keeps two wallets apart', async () => {

@@ -13,6 +13,10 @@
 // Updating the record is a re-review, never a way to make the check pass: change a value here only after the two
 // people of the program review (docs/program-review.md, once piece C adds it) have read what changed, in the same PR as
 // their note. docs/operations.md "Sodax upgrade watch" says what to do when the check fails.
+//
+// The partner fee row (piece D, D1089) rests on the `sodax-intents` implementation and code hash below: core's
+// SODAX_FEE_READING pins the same two values (packages/core/test/reviewed-programs.test.ts holds them equal), so a new
+// value here changes that pin in the same PR, after the two people have read the new code's fee lines.
 
 /** How the record names a network: two EVM chains and Stellar's public network. */
 export type ProgramNetwork = 'sonic' | 'base' | 'stellar';

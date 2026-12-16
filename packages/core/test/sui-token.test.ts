@@ -5,17 +5,18 @@
 // default (built here by its own resolver from an offline fake client); the empty-payment gas form; the signer; the
 // reviewed list's Sui entry. sui-token-fuzz.test.ts has the property tests.
 import { ed25519 } from '@noble/curves/ed25519';
+import { base58 } from '@scure/base';
 import { bcs } from '@mysten/sui/bcs';
 import { verifyPersonalMessageSignature, verifyTransactionSignature } from '@mysten/sui/verify';
 import { describe, expect, it } from 'vitest';
 import { base64Decode, base64Encode, toHex } from '../src/bytes.ts';
 import { DecodeError } from '../src/decode/errors.ts';
 import { KNOWN_TOKENS, codeShape, imitatedSymbolOn, knownToken } from '../src/known-tokens.ts';
-import { SUI_REFUSALS, SUI_TESTNET_CHAIN_IDENTIFIER, decodeSuiTransactionData, suiPersonalMessageSigningDigest, suiTransactionSigningDigest, suiTypeText } from '../src/sui/index.ts';
+import { SUI_EMPTY_PAYMENT_MAX_EPOCHS, SUI_REFUSALS, SUI_TESTNET_CHAIN_IDENTIFIER, decodeSuiTransactionData, suiPersonalMessageSigningDigest, suiTransactionSigningDigest, suiTypeText } from '../src/sui/index.ts';
 import { signSuiPersonalMessage, signSuiTransfer } from '../src/sui/sign.ts';
 import { SUI_COIN_TYPE, SUI_FRAMEWORK, SUI_MAX_TOKEN_COINS, SUI_TOKEN_REFUSALS, SUI_TRANSACTION_REFUSALS, suiTokenSend, suiTransaction } from '../src/sui/token.ts';
 import { BUDGET, GAS_COIN, GAS_COIN_2, OTHER_ADDRESS, PLAIN, PRICE, RECIPIENT, USER_ADDRESS, USER_SEED, plainData, serialize as serializePlain } from './sui-fixtures.ts';
-import { COIN_A, COIN_B, COIN_C, COPY_USDC, TESTNET_USDC, UNLISTED, VALID_DURING, coins, edited, librarySend, ptbOf, serialize, tokenData, tokenSend } from './sui-token-fixtures.ts';
+import { COIN_A, COIN_B, COIN_C, COPY_USDC, RESERVED_DIGEST, TESTNET_USDC, UNLISTED, VALID_DURING, coins, edited, librarySend, ptbOf, serialize, tokenData, tokenSend, validDuring } from './sui-token-fixtures.ts';
 
 const { createCoinReservationRef } = (await import(new URL('../node_modules/@mysten/sui/dist/utils/coin-reservation.mjs', import.meta.url).href)) as {
   createCoinReservationRef: (reserved: bigint, owner: string, chainIdentifier: string, epoch: string | number) => { objectId: string; version: string; digest: string };
@@ -178,6 +179,24 @@ describe('the gas: phase 1’s forms, and the empty payment (the fee from the SU
     expect(reason(await tokenSend({ payment: [], expiration: VALID_DURING(SUI_MAINNET_CHAIN_IDENTIFIER) }))).toBe('sui_other_network');
     expect(reason(await tokenSend({ payment: [], expiration: { None: true } }))).toBe('sui_no_gas_payment');
     expect(reason(await tokenSend({ payment: [], expiration: { Epoch: 12 } }))).toBe('sui_no_gas_payment');
+  });
+
+  it('an empty payment must be bounded in time: both epochs, in order, at most one apart (this epoch and the next)', async () => {
+    expect(SUI_EMPTY_PAYMENT_MAX_EPOCHS).toBe(1n);
+    for (const [min, max] of [['10', '10'], ['10', '11'], ['0', '1']] as const) expect(reason(await tokenSend({ payment: [], expiration: validDuring(min, max) })), `${min}..${max}`).toBe('ok:token');
+    for (const [min, max] of [[null, null], ['10', null], [null, '11'], ['11', '10'], ['10', '12'], ['0', '18446744073709551615']] as const) {
+      const b = await tokenSend({ payment: [], expiration: validDuring(min, max) });
+      expect(reason(b), `${min}..${max}`).toBe('sui_no_gas_payment');
+      expect(() => signSuiTransfer(USER_SEED, b), `${min}..${max}`).toThrow(SUI_REFUSALS.sui_no_gas_payment);
+    }
+    // Validity's bounds, the same rule.
+    const open = edited((d) => {
+      d.V1.gasData.payment = [];
+      d.V1.expiration = { Validity: { minEpoch: '10', maxEpoch: null, minTimestamp: null, maxTimestamp: null, chain: SUI_TESTNET_CHAIN_IDENTIFIER, nonce: 1, allowedProposers: null } };
+    });
+    expect(reason(open)).toBe('sui_no_gas_payment');
+    // With a gas coin the window isn't needed: an open ValidDuring stays as phase 1 had it.
+    expect(reason(await tokenSend({ expiration: validDuring(null, null) }))).toBe('ok:token');
   });
 
   it('a plain SUI send with an empty payment is still refused, even naming testnet (no library builds one)', () => {
@@ -367,6 +386,29 @@ describe('the refusals of table 1.5, each with its own reason', () => {
   it('suiTokenSend on a plain SUI send says what it is (a coin split from the gas coin isn’t a token send)', async () => {
     const r = suiTokenSend(decode(await PLAIN()), USER_ADDRESS);
     expect(r.ok ? 'ok' : r.reason).toBe('sui_not_a_send');
+  });
+});
+
+describe('a token coin in the coin reservation form (the address balance as an object ref)', () => {
+  it('is sui_token_address_balance, whichever coin it is and however it is marked, in the rule and the signer', async () => {
+    const reserved = { objectId: COIN_B.objectId, version: '0', digest: RESERVED_DIGEST };
+    const real = createCoinReservationRef(9_000_000n, USER_ADDRESS, SUI_TESTNET_CHAIN_IDENTIFIER, 10);
+    for (const cs of [[reserved], [COIN_A, reserved], [reserved, COIN_A], [real], [COIN_A, real]]) {
+      const b = await tokenSend({ coins: cs });
+      expect(reason(b)).toBe('sui_token_address_balance');
+      expect(() => signSuiTransfer(USER_SEED, b)).toThrow(SUI_TOKEN_REFUSALS.sui_token_address_balance);
+    }
+    // Before the shape: with the call doubled (otherwise sui_not_a_token_send), the reservation is still the reason.
+    const doubled = edited((d) => {
+      const p = ptbOf(d);
+      p.inputs[0] = { Object: { ImmOrOwnedObject: reserved } };
+      p.commands.push(p.commands[p.commands.length - 1]!);
+    });
+    expect(reason(doubled)).toBe('sui_token_address_balance');
+    // A digest one byte off the marker is an ordinary coin.
+    const near = base58.decode(RESERVED_DIGEST);
+    near[31] = 0xab;
+    expect(reason(await tokenSend({ coins: [{ ...reserved, digest: base58.encode(near) }] }))).toBe('ok:token');
   });
 });
 

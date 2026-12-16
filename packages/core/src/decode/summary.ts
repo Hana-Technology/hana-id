@@ -2681,16 +2681,31 @@ function solanaTokenSendSummary(t: SolanaTokenSend, network: SolanaTokenNetwork)
 }
 
 /**
+ * The listed symbol an unlisted Sui type imitates, or null: its module or its struct name, each read with every `_`
+ * taken out (case is already folded by the shape), compared by shape with the network's listed symbols. So
+ * `::usdc::USDC`, `::USDC::Coin`, `::x::USD_C` and `::x::_USDC_` all read as USDC.
+ */
+export function suiImitatedSymbol(network: SuiTokenNetwork, coinType: string, list: KnownTokenList = KNOWN_TOKENS): string | null {
+  const parts = coinType.split('::');
+  if (parts.length !== 3) return null;
+  for (const part of [parts[1] as string, parts[2] as string]) {
+    const symbol = imitatedSymbolOn({ kind: 'sui', network }, part.replaceAll('_', ''), list);
+    if (symbol !== null) return symbol;
+  }
+  return null;
+}
+
+/**
  * Sui phase 3: a token send, in Solana's token send's words: "{App} wants to send 25 USDC to {recipient}" and "This is
  * the real USDC token ({type})." for a listed type; "… 25,000,000 units of an unlisted token to {recipient}" and the
  * unlisted line otherwise. The token is its type in the signed bytes, compared exactly with the list; decimals come
  * only from the list. On Sui a token's name is part of its type and anyone can publish `0x<their package>::usdc::USDC`:
- * an unlisted type whose name has a listed symbol's shape gets Stellar's copy warning. The fee is "Up to" the gas
- * budget, as a plain SUI send's (the recipient's new coin's storage is inside it).
+ * an unlisted type whose module or name has a listed symbol's shape gets Stellar's copy warning (suiImitatedSymbol).
+ * The fee is "Up to" the gas budget, as a plain SUI send's (the recipient's new coin's storage is inside it).
  */
 function suiTokenSendSummary(t: SuiTokenSend, network: SuiTokenNetwork): ApprovalSummary {
   const token = knownSuiToken(network, t.coinType);
-  const copied = token === null ? imitatedSymbolOn({ kind: 'sui', network }, t.coinName) : null;
+  const copied = token === null ? suiImitatedSymbol(network, t.coinType) : null;
   return {
     headline: [APP, ' wants to send ', ...amountOf(t.amount, token), ' to ', code(t.to, 'to')],
     lines: [token ? realTokenLine(t.coinType, token) : unlistedLine(t.amount, t.coinType)],

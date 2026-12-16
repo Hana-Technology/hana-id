@@ -86,6 +86,13 @@ describe('renderApproval: a Sui token send', () => {
     expect(el.querySelector('.alert-warning, [class*="warning"]')).not.toBeNull();
   });
 
+  it.each([`0x${'de'.repeat(32)}::USDC::Coin`, `0x${'de'.repeat(32)}::token::USD_C`, `0x${'de'.repeat(32)}::token::_USDC_`])('a copy by its module or with `_` (%s): the amber copy line', (type) => {
+    const text = shownText(view({ coinType: type }))!;
+    expect(text).toContain('units of an unlisted token');
+    expect(text).toContain('This is not the USDC Journear knows (0xdede…');
+    expect(text).toContain('It may be a copy.');
+  });
+
   it('the fee from the SUI address balance (no gas coin) reads the same', () => {
     const text = shownText(view({ gasCoins: [], validDuring: true }))!;
     expect(text).toContain(`Send 25 USDC to ${short}`);

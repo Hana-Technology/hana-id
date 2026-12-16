@@ -90,10 +90,10 @@ describe('decodeSuiTransactionData against @mysten/sui', () => {
     expect(tx.inputs.map((i) => i.kind)).toEqual(['Pure', 'Pure', 'ImmOrOwnedObject', 'SharedObject', 'Receiving', 'FundsWithdrawal']);
     expect(tx.commands.map((c) => c.kind)).toEqual(['SplitCoins', 'TransferObjects', 'MoveCall', 'MergeCoins', 'Publish', 'MakeMoveVec', 'MakeMoveVec', 'Upgrade']);
     expect(tx.commands[2]).toMatchObject({ module: 'coin', function: 'join' });
-    expect(tx.expiration).toEqual({ kind: 'Validity', chain: SUI_TESTNET_CHAIN_IDENTIFIER });
+    expect(tx.expiration).toEqual({ kind: 'Validity', chain: SUI_TESTNET_CHAIN_IDENTIFIER, minEpoch: null, maxEpoch: 3n });
     expect(reason(all)).toBe('sui_move_call');
     expect(decodeSuiTransactionData(serialize({ V1: { ...d.V1, expiration: { Epoch: 12 } } })).expiration).toEqual({ kind: 'Epoch', epoch: 12n });
-    expect(decodeSuiTransactionData(serialize({ V1: { ...d.V1, expiration: VALID_DURING() } })).expiration).toEqual({ kind: 'ValidDuring', chain: SUI_TESTNET_CHAIN_IDENTIFIER });
+    expect(decodeSuiTransactionData(serialize({ V1: { ...d.V1, expiration: VALID_DURING() } })).expiration).toEqual({ kind: 'ValidDuring', chain: SUI_TESTNET_CHAIN_IDENTIFIER, minEpoch: 10n, maxEpoch: 11n });
   });
 
   it('pins that @mysten/sui’s variant lists haven’t grown (protocol drift: look before widening the decoder)', () => {

@@ -1583,7 +1583,7 @@ Addresses (D725): `PortAddresses` gains an optional `near`, sent only to an SDK 
 at every unlock and never stores it: the record's `addresses`, the identity token's wallet proofs and
 `POST /v1/wallets/record` stay exactly Stellar and EVM.
 
-### Solana requests (phase 1, D1095, D1098; built, switched off in every env)
+### Solana requests (phase 1, D1095, D1098; phase 3a token sends, D1113; built, switched off in every env)
 
 The user's Solana address is the `("solana", "ed25519")` key's public key in base58 (Key derivation, below): its own
 key, never the Stellar or NEAR one. Everything Solana is behind the manifest's `solana` block (`packages/env/src/
@@ -1622,6 +1622,28 @@ provider is enough (D1098 point 4). The window shows the EVM plain send's words 
 row, and in the folded details "Solana transaction": To, Amount (SOL and lamports) and Block hash. The signer
 (`solana/sign.ts`) re-decodes and re-checks the message against its own key's address, signs it and returns
 `{signature: base58, signedTransaction: base64}` (the one signature slot filled), ready for `sendTransaction`.
+
+**Token sends (phase 3a, D1113, D1115; built, refused in every build until phase 3b's check).** The vault, the
+window and the signer all call `solanaTransaction` (`packages/core/src/solana/token.ts`): a message any of whose
+instructions calls Token, Token-2022 or the ATA program goes to `solanaTokenSend`, anything else to
+`solanaPlainTransfer` as above. The one token shape: the user the fee payer and only signer, no lookup tables, ATA
+`Create` (data empty or 00) or `CreateIdempotent` (01) with accounts [the user, the recipient's token account, the
+recipient's wallet, the mint, System Program, Token program], then Token `TransferChecked` (0c ‖ u64le amount ‖ u8
+decimals) with [source, mint, destination, the user]; exactly those 8 keys, the two token accounts the only writable
+non-signers, in any order. Both token accounts are computed (`solanaTokenAccount`, the associated token account
+address on `@noble/*`) and must be the request's. Refusals (4100, the rule's words): `solana_token_2022`,
+`solana_token_wrapped_sol`, `solana_token_no_recipient`, `solana_not_a_token_send`, `solana_token_other_source`,
+`solana_token_wrong_account`, `solana_token_bad_recipient`, `solana_token_wrong_decimals`,
+`solana_token_send_to_self`, `solana_token_zero_amount`, and phase 1's. The decoded request is `solana_tx` with
+`send: 'token'` and `tokenSend` (`{from, to, mint, source, destination, amount, decimals, open, feeLamports,
+recentBlockhash, version}`; a plain send is `send: 'sol'` with `transfer`). The window: "{App} wants to send 25 USDC
+to {recipient}" and "This is the real USDC token ({mint})." for a mint on `KNOWN_TOKENS.solana` (devnet: Circle's
+USDC and EURC; mainnet: none), or "25,000,000 units of an unlisted token" and the unlisted line; one "What changes"
+row to the recipient's wallet; the fee 5,000 lamports; no big "Sends" figure; in the fold To, Token, Amount (units),
+"Token account", "Recipient’s token account" and Block hash. The vault refuses every token send before any popup
+(`solana_token_check_off`) unless its `SubjectRules.solanaTokenSends` is set, which nothing does yet: phase 3b sets it
+in `vault.ts` with the two-provider check that reads the setup fee and holds Approve until the send is exact. The
+signer (`signSolanaTransfer`) signs either shape, re-checked from its key's own address.
 
 ### Solana test run (phase 2, D1104, D1109; built, switched off in every env)
 

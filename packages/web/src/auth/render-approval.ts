@@ -9,7 +9,7 @@
 // Tech Lead's decision, D810): a request Journear can't explain states its risk in plain words above them instead.
 // Nothing a partner controls decides what is folded.
 import { isDisplaySafeLine } from '@hana-id/core';
-import { type ApprovalSummary, type IdRole, type ReviewedProgramCall, type SummaryMovement, type SummaryPart, type SummaryText, type SummaryWarning, displayUnits, isLongId, isRealTokenLine, nearDisplay, shortId, summarizeApproval, summaryString, summaryTitle } from '@hana-id/core/decode';
+import { type ApprovalSummary, type IdRole, type ReviewedProgramCall, type SummaryMovement, type SummaryPart, type SummaryText, type SummaryWarning, displayUnits, isLongId, isRealTokenLine, knownSolanaToken, nearDisplay, shortId, summarizeApproval, summaryString, summaryTitle } from '@hana-id/core/decode';
 import {
   type AbiValue,
   type DecodedApproval,
@@ -43,7 +43,7 @@ import {
   stellarAccountControl,
   stellarFlagNames,
 } from '@hana-id/core/decode';
-import { DEMO_CHECK_IN_CALLDATA, EVM_NATIVE_DECIMALS, type NearAction, type OwnAddresses, type ReviewedNearAccounts, evmChainInfo, evmNativeUnits, isDemoCheckInCall, toHex } from '@hana-id/core';
+import { DEMO_CHECK_IN_CALLDATA, EVM_NATIVE_DECIMALS, type NearAction, type OwnAddresses, type ReviewedNearAccounts, type SolanaNetwork, type SolanaPlainTransfer, type SolanaTokenSend, evmChainInfo, evmNativeUnits, isDemoCheckInCall, toHex } from '@hana-id/core';
 import { BRAND } from '@hana-id/brand';
 import type { LabelDocument } from '@hana-id/core/partner-labels';
 import { APP_AT_START, APP_IN_LINE, appTitle } from './app-name.ts';
@@ -1151,8 +1151,8 @@ export function amountHeadline(decoded: DecodedApproval): AmountHeadline | null 
       return { value: displayUnits(nearDeposits(actions).total, 24), unit: 'NEAR' };
     }
     case 'solana_tx':
-      // Phase 1's only Solana request is a plain SOL send (the decoder refused anything else).
-      return { value: displayUnits(decoded.transfer.lamports, 9), unit: 'SOL' };
+      // A plain SOL send. A token send has none (as an EVM or Stellar token send): its rows name the token in full.
+      return decoded.send === 'sol' ? { value: displayUnits(decoded.transfer.lamports, 9), unit: 'SOL' } : null;
     default:
       return null;
   }
@@ -1822,17 +1822,35 @@ function kindParts(d: Dom, decoded: DecodedApproval, appName: string, near: Appr
         alerts: NO_ALERTS,
         network: null,
         visible: [],
-        details: [
-          d.h('h3', {}, 'Solana transaction'),
-          facts(d, [
-            row(d, 'To', mono(d, decoded.transfer.to)),
-            row(d, 'Amount', mono(d, `${formatUnits(decoded.transfer.lamports, 9)} SOL (${decoded.transfer.lamports} lamports)`)),
-            row(d, 'Block hash', mono(d, decoded.transfer.recentBlockhash)),
-          ]),
-        ],
+        details: [d.h('h3', {}, 'Solana transaction'), facts(d, decoded.send === 'sol' ? solanaSendRows(d, decoded.transfer) : solanaTokenSendRows(d, decoded.tokenSend, decoded.network))],
       };
   }
 }
+
+/** A plain SOL send's rows in the fold. */
+const solanaSendRows = (d: Dom, t: SolanaPlainTransfer): ReturnType<typeof row>[] => [
+  row(d, 'To', mono(d, t.to)),
+  row(d, 'Amount', mono(d, `${formatUnits(t.lamports, 9)} SOL (${t.lamports} lamports)`)),
+  row(d, 'Block hash', mono(d, t.recentBlockhash)),
+];
+
+/**
+ * A token send's rows in the fold (Solana phase 3): the recipient's wallet (from the signed bytes), the mint, the
+ * amount (in the listed token's own decimals, or in units only: decimals come from the list, never the bytes), and the
+ * two token accounts the rule computed, which are the request's own (D1113 point 10: "Token account", "Recipient’s
+ * token account").
+ */
+const solanaTokenSendRows = (d: Dom, t: SolanaTokenSend, network: SolanaNetwork): ReturnType<typeof row>[] => {
+  const token = knownSolanaToken(network, t.mint);
+  return [
+    row(d, ID_LABELS.to, mono(d, t.to)),
+    row(d, ID_LABELS.token, mono(d, t.mint)),
+    row(d, 'Amount', mono(d, token ? `${formatUnits(t.amount, token.decimals)} ${token.symbol} (${t.amount} units)` : `${t.amount} units`)),
+    row(d, 'Token account', mono(d, t.source)),
+    row(d, 'Recipient’s token account', mono(d, t.destination)),
+    row(d, 'Block hash', mono(d, t.recentBlockhash)),
+  ];
+};
 
 /** The request's own facts and the page's notes: what follows the amber box, before the partner's box (D896). */
 const journearAfterWarnings = (k: Parts, ctx: ApprovalRenderContext): (HTMLElement | null)[] => [...k.visible, ...(ctx.notes ?? [])];

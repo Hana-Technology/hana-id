@@ -3,7 +3,8 @@
 // `raw` is never decoded, even when its bytes happen to be a valid transaction or hash.
 import { isNearImplicitAccountId, isSolanaAddress, nearImplicitPublicKey } from '../addresses.ts';
 import { type ApprovalSubject, type NearNetwork, type SolanaNetwork, validateApprovalSubject } from '../approval.ts';
-import { type SolanaMessage, type SolanaPlainTransfer, decodeSolanaMessage, solanaPlainTransfer } from '../solana/codec.ts';
+import { type SolanaMessage, type SolanaPlainTransfer, decodeSolanaMessage } from '../solana/codec.ts';
+import { type SolanaTokenSend, solanaTransaction } from '../solana/token.ts';
 import { bytesEqual } from '../bytes.ts';
 import { type NearPublicKey, decodeNearDelegateAction, decodeNearTransaction, decodeNep413Message, nearRelaysDelegate, nearTransactionHashString } from '../near/codec.ts';
 import { type DecodedNearDelegate, type DecodedNearMessage, type DecodedNearTx, nearMessageView } from './near.ts';
@@ -44,8 +45,13 @@ export type DecodedApproval =
   | ({ readonly kind: 'near_delegate' } & DecodedNearDelegate)
   | ({ readonly kind: 'near_message' } & DecodedNearMessage)
   | ({ readonly kind: 'evm_sponsored' } & DecodedSponsoredAction)
-  /** Phase 1: a plain SOL send from the user's address, the only Solana transaction the popup shows. */
-  | { readonly kind: 'solana_tx'; readonly network: SolanaNetwork; readonly transfer: SolanaPlainTransfer; readonly message: SolanaMessage };
+  /**
+   * The two Solana transactions the popup shows, told apart by `send`: a plain SOL send from the user's address
+   * (phase 1, `transfer`), or a token send in the one shape (phase 3, `tokenSend`: solana/token.ts). A reader of one
+   * must never read the other (a plain send's test run does not check a token send).
+   */
+  | { readonly kind: 'solana_tx'; readonly send: 'sol'; readonly network: SolanaNetwork; readonly transfer: SolanaPlainTransfer; readonly message: SolanaMessage }
+  | { readonly kind: 'solana_tx'; readonly send: 'token'; readonly network: SolanaNetwork; readonly tokenSend: SolanaTokenSend; readonly message: SolanaMessage };
 
 /** What the popup knows besides the request: the build's own settings. */
 export interface DecodeOptions {
@@ -85,7 +91,8 @@ export function typedDataFromBytes(bytes: Uint8Array): NormalizedTypedData {
  * or delegate action must be signed by the subject's account with its key (`invalid_value` otherwise); NEAR bytes
  * name no network, so the context is the request's claim (the vault checks a test app's transaction's block hash).
  * A sponsored EVM action is refused unless `options.sponsorChains` has its chain (decode/evm-sponsored.ts). A Solana
- * message must be a plain SOL send from the subject's address (`unsupported` with the rule's words otherwise); its bytes
+ * message must be a plain SOL send or a token send from the subject's address (solana/token.ts solanaTransaction;
+ * `unsupported` with the rule's words otherwise); its bytes
  * name no network either, so the context is devnet, the only one the vault signs for (it checks the blockhash there).
  */
 export function decodeApprovalRequest(s: ApprovalSubject, options: DecodeOptions = {}): DecodedApproval {
@@ -146,9 +153,10 @@ export function decodeApprovalRequest(s: ApprovalSubject, options: DecodeOptions
     case 'solana_tx': {
       if (!isSolanaAddress(s.address)) fail('malformed', 'The Solana address is not canonical');
       const message = decodeSolanaMessage(s.bytes);
-      const checked = solanaPlainTransfer(message, s.address);
+      const network = ctx.solanaNetwork as SolanaNetwork;
+      const checked = solanaTransaction(message, s.address, network);
       if (!checked.ok) fail('unsupported', checked.message);
-      return { kind: s.kind, network: ctx.solanaNetwork as SolanaNetwork, transfer: checked.transfer, message };
+      return checked.send === 'sol' ? { kind: s.kind, send: 'sol', network, transfer: checked.transfer, message } : { kind: s.kind, send: 'token', network, tokenSend: checked.tokenSend, message };
     }
     default:
       throw new DecodeError('unsupported', 'Unknown approval kind');

@@ -4110,7 +4110,8 @@ handshake removes the frame and closes its port, as `destroy()` does.
   a testnet `local*`/`sandbox*` env may have (schema, `gen-envs`, `gen-wrangler`; no checked-in manifest has it).
   The Solana key is its own HKDF output (`("solana", "ed25519")`, account 0), never the Stellar or NEAR key, so a
   signature one chain asks for can't be valid on another (Stellar raw signing can't make a Solana transaction
-  signature). The vault signs exactly one shape, checked by the same function (`solanaPlainTransfer`) in the vault
+  signature). Phase 1 signs one shape, checked by the same function (`solanaPlainTransfer`, reached through
+  `solanaTransaction`, below) in the vault
   before any popup, in the window on its own decode, and in the signer on the bytes it signs: one System Program
   `Transfer` of more than 0 lamports from the user's address, which is the fee payer and the only signer, to another
   account, legacy or v0 without lookup tables. Every other program, a second instruction (so a durable nonce's
@@ -4130,6 +4131,38 @@ handshake removes the frame and closes its port, as `destroy()` does.
   build without the switch (its own check); a provider's answer is read up to 16 KiB; no Solana kind is auto-approved;
   an export's `key_exported` row names `solana` (to an API that lists it in `walletChains`; migration 0052); the export shows base58(seed ‖ public key) only in a build with the
   switch (the window refuses a Solana context otherwise, `config_mismatch`).
+- Solana token sends, phase 3a (D1113, D1115; built, **refused in every build**: no build has the check yet). The
+  second shape, read by `solanaTokenSend` (`packages/core/src/solana/token.ts`); `solanaTransaction` picks phase 1's
+  or this rule for a message (this one when any instruction calls Token, Token-2022 or the ATA program) and is the one
+  function the vault (before any popup), the window (on its own decode) and the signer (from its key's own address)
+  call. The shape: the user the fee payer and only signer, no lookup tables, exactly ATA `Create` (data empty or 00)
+  or `CreateIdempotent` (01) for the recipient's token account, then Token `TransferChecked`, classic Token program
+  only. So **the recipient's wallet address is in the signed bytes**; no provider names anyone. Both token accounts
+  are computed by Journear (the associated token account address: sha256 over wallet, Token program, mint, bump,
+  the ATA program and "ProgramDerivedAddress", the first result off the Ed25519 curve, on the pinned `@noble/*`,
+  tested against `@solana/spl-token`); the source must be the user's own for that mint, the destination the
+  recipient's, the authority the user, and the keys exactly the 8 of those roles with the two token accounts the
+  only writable non-signers (roles, not positions: every key order a library can choose is accepted). Refused, each
+  with its reason and approved words (D1113 point 10): `solana_token_2022` (Token-2022 anywhere in the keys),
+  `solana_token_wrapped_sol` (the native mint), `solana_token_no_recipient` (Transfer, or a lone TransferChecked),
+  `solana_not_a_token_send` (any other Token or ATA instruction, RecoverNested, a multisig authority, an extra
+  account or key, instructions that don't match, a System Program step such as a durable nonce), `solana_token_other_source`,
+  `solana_token_wrong_account`, `solana_token_bad_recipient` (the recipient is the mint, a program or a token account
+  of the request: tokens sent there are lost), `solana_token_wrong_decimals` (a listed mint with other decimals),
+  `solana_token_send_to_self`, `solana_token_zero_amount`; phase 1's refusals stay (another program, such as compute
+  budget or memo, is `solana_other_program`), and its two "plain SOL send" lines now read "plain SOL or token send".
+  The window names a token only from Journear's list (`known-tokens.ts` `solana`, by cluster: devnet USDC and EURC
+  from Circle's pages, 6 decimals; a devnet entry never answers for mainnet, which has none): "25 USDC" and "This is
+  the real USDC token ({mint})."; any other mint is "25,000,000 units of an unlisted token" with the unlisted line
+  (decimals never from the bytes). The headline and the card name the recipient's wallet; the token accounts are
+  only in the fold. **No check, no token send (D1113 points 5 and 7):** the vault refuses every token send before any
+  popup with `solana_token_check_off` unless the build runs the two-provider check that holds Approve
+  (`SubjectRules.solanaTokenSends`, `packages/web/src/vault/signing.ts`; phase 3b sets it, nothing does yet). The
+  rule's own refusals come first. What the bytes can't show and phase 3b's check must: the setup fee an opened account
+  locks (not in the bytes, never a constant), whether the recipient's address is itself a mint or token account not
+  in the request, and whether the send does exactly what the window says. A delegate on the recipient's existing token
+  account is their own earlier choice and isn't shown. No token send is auto-approved (`solana_tx` stays in
+  `NEVER_AUTO_APPROVED_KINDS`).
 - Solana test run, phase 2 (D1104, D1109; built, switched off in every env): only with the manifest's `solana.preview`
   block beside `solana` (so a testnet `local*`/`sandbox*` env only; no checked-in manifest has it). The approval window
   test-runs a plain SOL send with two providers and **backs nothing**: the vault's devnet check gates signing, the

@@ -996,8 +996,8 @@ describe('the record', () => {
         const u = new URL(p.url);
         expect(u.protocol).toBe('https:');
         expect(u.search + u.hash + u.username + u.password).toBe('');
-        // No path but one the provider needs: Offchain Labs' Arbitrum endpoint answers on /rpc only.
-        expect(['/', '/rpc']).toContain(u.pathname);
+        // No path, but for the one provider that needs one: Offchain Labs' Arbitrum endpoint answers on /rpc only.
+        expect(u.pathname, p.url).toBe(u.host === 'arb1.arbitrum.io' ? '/rpc' : '/');
       }
     }
     expect(R.networks.stellar.networkPassphrase).toBe(STELLAR_MAINNET_PASSPHRASE);

@@ -15,7 +15,9 @@
 -- the two rate limiter objects and the open-relay lease to settle. No proof, token, key, `sub` or IP address: the
 -- limiter objects are named by their Durable Object id, never by the address (a test reads every row).
 --
--- Rows are deleted 7 days after they were queued (the hourly cron). Nothing reads or writes the table while an env's
+-- `attempts` counts the cron's reads that found no outcome yet; `dropped_seen` the runs that found the transaction
+-- unknown with the relayer key's nonce already past it (two such runs, a minute or more apart, are "dropped": it
+-- never ran). Rows are deleted 7 days after they were queued (the hourly cron, on the `queued_at` index). Nothing reads or writes the table while an env's
 -- `PASSKEYS` is off, except that cron finding it empty. An API from before this build never names the table, so it
 -- runs unchanged on top of this file.
 --
@@ -31,6 +33,8 @@ CREATE TABLE passkey_late_outcomes (
   ticket        TEXT CHECK (ticket IS NULL OR (length(ticket) <= 2048 AND json_valid(ticket))),
   state         TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'on_time', 'recorded', 'no_verdict', 'gave_up', 'unreadable')),
   attempts      INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  dropped_seen  INTEGER NOT NULL DEFAULT 0 CHECK (dropped_seen >= 0),
   settled_at    INTEGER
 );
 CREATE INDEX passkey_late_outcomes_pending ON passkey_late_outcomes (state, queued_at);
+CREATE INDEX passkey_late_outcomes_queued ON passkey_late_outcomes (queued_at);

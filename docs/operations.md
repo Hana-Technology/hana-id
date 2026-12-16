@@ -5523,7 +5523,9 @@ the step-1 bookmark.
     (error: the relayer could not write its row, so a refusal nobody heard stays unrecorded; D1 trouble),
     `passkey_late_outcome_unread` (error: a transaction still unreadable 24 h on; look it up by `nearTx`) and
     `passkey_late_outcome_unreadable` (error: a row whose ticket this API did not write; never acted on, tell the
-    developer team). `passkey_late_outcomes` (info) is the run's counts.
+    developer team), `passkey_late_outcome_dropped` (warn: the transaction never ran, nothing to record).
+    `passkey_late_outcomes` (info) is the run's counts; a `deferred` above 0 run after run means more rows than the
+    call budget takes ("The API cron's call budget"): tell the developer team.
   (No new event kind: `security_events.kind` is fixed by a migration, and this is the same alarm's uncounted form.)
   The fifth for one app in a clock hour says `overThreshold: true` and `stopped: true` and writes a stop with
   `expires_at` one hour ahead: it lifts by itself, and it never replaces a stop a person wrote. Follow the playbook
@@ -6350,7 +6352,7 @@ the repo root of the main checkout, logged in to the API's Cloudflare account. N
 - **Plan limits on sandbox-dev** (Workers Free plan, the user 2026-11-05; checked 2026-11-05 against Cloudflare's
   docs): sandbox-dev's API, console, admin and watchdog all run on the one account `f0b1e2c42c3e5bd63992958a19d4abca`
   (`watchdog.cloudflare.accountId`, the only account the operator's `wrangler whoami` lists; D125), so M4 puts it at
-  exactly **5 cron triggers** (API `*/15`, console `0 * * * *`, admin `*/5` and `*/15`, watchdog `*/5`), the Free
+  exactly **5 cron triggers** (API `* * * * *` since D1077, `*/15` before; console `0 * * * *`, admin `*/5` and `*/15`, watchdog `*/5`), the Free
   plan's limit ([Workers limits](https://developers.cloudflare.com/workers/platform/limits/): 5 per account): any other
   cron Worker on that account (another project's included) must go first. Also on Free: 10 ms CPU per request and per
   cron run, 50 subrequests (the crons' budget of 40 is under it); Hyperdrive, with 100 000 queries a day
@@ -6612,6 +6614,15 @@ days, it reads the last 10) and the 5-minute worst case's notices 36 (still nine
 (D425: `{at, budgetLeft, calls, failed}`, written on the run's open connection, a query, not a call; the System status
 page reads both). The System status page's NEAR relay tile (D784) takes nothing from these budgets: it reads only
 when staff open the page, and the API's hourly `near_relay_balance_low` check is unchanged.
+
+### The API cron's call budget (D1097)
+
+The API's minute cron is one invocation too, with the same 50 subrequests. Its jobs have no shared budget yet; the
+late-outcome job (`passkey/late.ts`, "Passkey brakes") has its own cap of **20 outbound calls a run**
+(`LATE_CALL_BUDGET`): one `tx` read per row (counted once per configured RPC endpoint, since a failover may ask each),
+one access key read for an unknown transaction, the address second look (the env's endpoints + 8) and a record's
+5 rate limiter calls (D1 queries not counted). A row starts a step only when that step's worst case fits; the rest
+wait for the next run untouched. So after an RPC incident it takes at most 20 of the 50, whatever the backlog.
 
 ### What to watch (Worker logs)
 

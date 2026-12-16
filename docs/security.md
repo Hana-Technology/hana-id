@@ -2491,8 +2491,11 @@ Known limits, all open while the switch is off:
     wait takes the row when it hears a refusal (`claimOnTime`) and records it as before. The API's minute cron reads
     what is still `pending` a minute on (`passkey/late.ts`): it reads the transaction's outcome from the chain,
     judges it with the request's rules (an address refusal looked at again on both providers), takes the row with a
-    conditional UPDATE, settles the slot's lease (the address's held an hour from then on a mismatch, as on time)
-    and records the event, the address's count and the app's count with `late: true`. **One record per refusal:**
+    conditional UPDATE, on a mismatch holds the address's slot an hour from then (as on time), and records the event,
+    the address's count and the app's count with `late: true`. **The cron never gives a slot back** (leases end by
+    themselves after 180 s): a hold the request already placed under the same lease is never lifted by a later,
+    weaker verdict, and a second look that could not read the address list is no verdict yet (the row waits for the
+    next run, never filed as uncounted on a read failure). After the security review of PR 453. **One record per refusal:**
     whoever takes the row records it; the relayer's write lands as `ON CONFLICT DO NOTHING`, so it can't reopen a
     row already taken; two cron runs take a row once. **What the row holds:** the public transaction hash, the
     relayer key's public key and nonce, the relayer's answer code (never the contract's text, which can echo the
@@ -2505,9 +2508,19 @@ Known limits, all open while the switch is off:
     readable 24 h after its write (`passkey_late_outcome_unread`, error); a ticket this API did not write
     (`passkey_late_outcome_unreadable`, error, never acted on). When the request's claim can't be written (D1 down)
     the request records the refusal itself (`passkey_late_claim_failed`, warn), so the cron may count it a second
-    time: stricter, never laxer. The cron reads at most 10 rows a minute; a mismatch recorded late keeps the
-    address's slot for an hour from the record, not from the refusal. Up to then, between the refusal and the
+    time: stricter, never laxer. The request waits at most 3 s for its claim's write. **The cron's calls are
+    bounded:** one read of each transaction a run (no polling) and at most 20 outbound calls a run (an RPC call
+    counted once per configured endpoint, a limiter call once), so it can't use up the run's 50 subrequests that the
+    floor refresh and the other jobs share (`operations.md` "The API cron's call budget"); rows that don't fit wait,
+    untouched. **A late record counts at the moment it is written**, not at the refusal's: a mismatch recorded late
+    keeps the address's slot for an hour from the record, and late records land in the clock hour of the record, so
+    refusals from earlier (a backlog after an RPC incident, a transaction that landed late) can together reach an
+    address's block or an app's automatic stop in one hour. That is the stricter side. Between the refusal and the
     cron's run (about 1 to 2 minutes), an address can still have up to 3 unrecorded mismatches.
+  - **The ticket's limiter id is a pseudonym of the IP address.** `lease.ipLimiter` is the Durable Object id of the
+    address's limiter, derived from `ip:<address>` (an IPv6 address by its /64): not the address, but the same for
+    every row from that address (or /64), so rows can be linked to each other, and anyone who can compute the
+    namespace's ids from an address can match them. It is kept 7 days with its row.
   - The address's slot after a **recorded mismatch** is kept on purpose for an hour, so one address gets at most 3
     recorded mismatches an hour however it times its requests.
 - **A waiting passkey address is read as an addition** to the list in force. If the contract piece makes a waiting

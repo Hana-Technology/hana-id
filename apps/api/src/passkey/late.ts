@@ -8,34 +8,43 @@
 // caller had hung up and whose `waitUntil` allowance ran out; a relay ended by its 150 s deadline after the send (the
 // wait said "no verdict", the transaction may land later); an outcome the relayer could not read. For each, this:
 //
-// 1. reads the transaction's outcome FROM THE CHAIN (the queue stores no refusal text: a contract's text can echo the
-//    request), as the relayer reads it (near/tx.ts `waitForOutcome`, with the dropped check on the relayer key's
-//    nonce); not known yet: the row waits for the next run, and is given up 24 h after it was queued;
+// 1. reads the transaction's outcome FROM THE CHAIN, ONCE a run (the queue stores no refusal text: a contract's text
+//    can echo the request). Not known yet: the row waits for the next run. Unknown with the relayer key's nonce past
+//    it in two runs: dropped (it never ran), no verdict. Still unknown 24 h after the write: given up;
 // 2. judges it exactly as the request would have (passkey/relay.ts `judgePasskeyRelay`: an address refusal is read
-//    again on both providers);
+//    again on both providers). A second look that could not read the list is no verdict yet: the row waits for the
+//    next run (until the give-up), never finalised as uncounted on a read failure;
 // 3. takes the row with one conditional UPDATE (`pending` to `recorded` or `no_verdict`): if the request's wait took it
 //    meanwhile, nothing more happens here, so a refusal is recorded once;
-// 4. settles the slot's leases (the app's given back; the address's given back, or held an hour from now on a
-//    mismatch, limits.ts `settleLease`) and writes the record with `late: true` (`recordPasskeyRefusal`).
+// 4. on a mismatch keeps the address's slot an hour from now (limits.ts `holdLeaseLate`) and writes the record with
+//    `late: true` (`recordPasskeyRefusal`). It never gives a slot back: a lease ends by itself, and a hold the request
+//    placed must not be lifted by a later, weaker verdict.
 //
-// Bounded: at most LATE_BATCH rows a run, read side by side, fewest attempts first (a row that keeps failing to read
-// never holds up a newer one). Rows are deleted LATE_KEEP_MS after they were queued (hourly).
+// THE CALL BUDGET. The cron is one invocation, which the Workers free plan allows 50 subrequests, shared with the floor
+// refresh and the quarter-hourly and hourly jobs. This job takes at most LATE_CALL_BUDGET outbound calls a run,
+// counting an RPC call as one per configured endpoint (its failover may ask each) and a rate limiter call as one;
+// D1 queries are not counted. Rows are taken one after another, and a row starts a step only when that step's worst
+// case fits; the rest wait for the next run (`deferred`). Rows are deleted LATE_KEEP_MS after they were queued (hourly).
 import type { Env } from '../env.ts';
 import { log } from '../log.ts';
-import { nearRpc } from '../near/rpc.ts';
-import { waitForOutcome } from '../near/tx.ts';
+import { type FinalOutcome, isUnknownTx, nearRpc, rpcEndpoints } from '../near/rpc.ts';
+import { isSettled, waitForOutcome } from '../near/tx.ts';
 import type { RelayResult } from '../relayer-key.ts';
-import { settleLease } from './limits.ts';
+import { holdLeaseLate, isPasskeyStateRefusal } from './limits.ts';
 import { judgePasskeyRelay, parseLateTicket, recordPasskeyRefusal, recordsSomething } from './relay.ts';
 
 const HOUR = 3_600_000;
 /** A row is read once it is this old: the request's own wait takes the rows it hears within milliseconds of their write. */
 export const LATE_MIN_AGE_MS = 60_000;
-/** At most this many rows a run. */
+/** At most this many rows are read from D1 a run (the call budget usually stops sooner). */
 export const LATE_BATCH = 10;
-/** How long one row's outcome read may take (room for the dropped check's two answers, 2 s apart). */
-export const LATE_READ_MS = 5_000;
-/** A row whose outcome is still unknown this long after it was queued is given up (logged as an error). */
+/** The most outbound calls this job makes in one cron run (see THE CALL BUDGET above): room for one address refusal's worst case with three RPC endpoints (3 + 11 + 5). */
+export const LATE_CALL_BUDGET = 20;
+/** A record's rate limiter calls at most: the app's two counts, the address's count and block, the address's hold. */
+export const LATE_RECORD_CALLS = 5;
+/** Runs that must find the transaction unknown with the key's nonce past it before it counts as dropped. */
+export const LATE_DROPPED_RUNS = 2;
+/** A row whose outcome is still unknown (or whose second look still can't read the list) this long after it was queued is given up. */
 export const LATE_GIVE_UP_MS = 24 * HOUR;
 /** Rows are deleted this long after they were queued, whatever their state. */
 export const LATE_KEEP_MS = 7 * 24 * HOUR;
@@ -47,6 +56,8 @@ export interface LateRunCounts {
   waiting: number;
   gaveUp: number;
   unreadable: number;
+  /** Rows left for the next run because the call budget ran out. */
+  deferred: number;
 }
 
 interface Row {
@@ -55,9 +66,21 @@ interface Row {
   relayer_pk: string | null;
   relayer_nonce: string | null;
   ticket: string | null;
+  dropped_seen: number;
 }
 
-type RowOutcome = 'recorded' | 'noVerdict' | 'waiting' | 'gaveUp' | 'unreadable' | 'taken';
+type RowOutcome = 'recorded' | 'noVerdict' | 'waiting' | 'gaveUp' | 'unreadable' | 'deferred' | 'taken';
+
+/** The run's outbound calls left. */
+class Budget {
+  constructor(public left: number) {}
+  fits(n: number): boolean {
+    return this.left >= n;
+  }
+  take(n: number): void {
+    this.left -= n;
+  }
+}
 
 const missingTable = (e: unknown): boolean => e instanceof Error && /no such table/iu.test(e.message);
 
@@ -65,6 +88,11 @@ const missingTable = (e: unknown): boolean => e instanceof Error && /no such tab
 async function take(env: Pick<Env, 'DB'>, nearTx: string, state: string, now: number): Promise<boolean> {
   const r = await env.DB.prepare("UPDATE passkey_late_outcomes SET state = ?2, settled_at = ?3 WHERE near_tx = ?1 AND state = 'pending'").bind(nearTx, state, now).run();
   return (r.meta.changes ?? 0) > 0;
+}
+
+/** Leaves a pending row for the next run, one more attempt counted (and one more "dropped" sighting, or the count reset). */
+async function wait(env: Pick<Env, 'DB'>, nearTx: string, droppedSeen: number): Promise<void> {
+  await env.DB.prepare("UPDATE passkey_late_outcomes SET attempts = attempts + 1, dropped_seen = ?2 WHERE near_tx = ?1 AND state = 'pending'").bind(nearTx, droppedSeen).run();
 }
 
 /**
@@ -75,7 +103,9 @@ export async function settleLatePasskeyOutcomes(env: Env, now: number = Date.now
   let rows: Row[];
   try {
     rows = (
-      await env.DB.prepare("SELECT near_tx, queued_at, relayer_pk, relayer_nonce, ticket FROM passkey_late_outcomes WHERE state = 'pending' AND queued_at <= ?1 ORDER BY attempts, queued_at LIMIT ?2")
+      await env.DB.prepare(
+        "SELECT near_tx, queued_at, relayer_pk, relayer_nonce, ticket, dropped_seen FROM passkey_late_outcomes WHERE state = 'pending' AND queued_at <= ?1 ORDER BY attempts, queued_at LIMIT ?2",
+      )
         .bind(now - LATE_MIN_AGE_MS, LATE_BATCH)
         .all<Row>()
     ).results;
@@ -83,55 +113,101 @@ export async function settleLatePasskeyOutcomes(env: Env, now: number = Date.now
     if (missingTable(e)) return 'missing';
     throw e;
   }
-  const counts: LateRunCounts = { read: rows.length, recorded: 0, noVerdict: 0, waiting: 0, gaveUp: 0, unreadable: 0 };
+  const counts: LateRunCounts = { read: rows.length, recorded: 0, noVerdict: 0, waiting: 0, gaveUp: 0, unreadable: 0, deferred: 0 };
   const rpc = nearRpc(env);
-  await Promise.all(
-    rows.map(async (row) => {
-      try {
-        const outcome = await settleRow(env, rpc, row, now);
-        if (outcome !== 'taken') counts[outcome]++;
-      } catch {
-        // D1 or a read failed part way: the row is left as it is (a taken row is never taken again).
-        counts.waiting++;
-        log({ event: 'passkey_late_outcome_failed', nearTx: row.near_tx, code: 'internal' }, 'warn');
-      }
-    }),
-  );
+  const budget = new Budget(LATE_CALL_BUDGET);
+  for (const row of rows) {
+    let outcome: RowOutcome;
+    try {
+      outcome = await settleRow(env, rpc, budget, row, now);
+    } catch {
+      // D1 or a limiter failed part way: the row is left as it is (a taken row is never taken again).
+      outcome = 'waiting';
+      log({ event: 'passkey_late_outcome_failed', nearTx: row.near_tx, code: 'internal' }, 'warn');
+    }
+    if (outcome !== 'taken') counts[outcome]++;
+  }
   return counts;
 }
 
-async function settleRow(env: Env, rpc: ReturnType<typeof nearRpc>, row: Row, now: number): Promise<RowOutcome> {
+async function settleRow(env: Env, rpc: ReturnType<typeof nearRpc>, budget: Budget, row: Row, now: number): Promise<RowOutcome> {
   const ticket = parseLateTicket(row.ticket);
   if (!ticket) {
     if (!(await take(env, row.near_tx, 'unreadable', now))) return 'taken';
     log({ event: 'passkey_late_outcome_unreadable', nearTx: row.near_tx }, 'error');
     return 'unreadable';
   }
-  const { relayer_pk: pk, relayer_nonce: nonce } = row;
-  const superseded = pk && nonce ? async (): Promise<boolean> => BigInt((await rpc.viewAccessKey(env.RELAYER_ACCOUNT, pk)).nonce) >= BigInt(nonce) : undefined;
-  const outcome = await waitForOutcome(rpc, row.near_tx, env.RELAYER_ACCOUNT, null, { timeoutMs: LATE_READ_MS, ...(superseded ? { superseded } : {}) });
-  if (!outcome.ok && (outcome.kind === 'timeout' || outcome.kind === 'rpc')) {
-    if (now - row.queued_at >= LATE_GIVE_UP_MS) {
-      if (!(await take(env, row.near_tx, 'gave_up', now))) return 'taken';
-      // The slot's leases ended long ago; nothing to settle. A refusal, if there was one, stays unrecorded.
-      log({ event: 'passkey_late_outcome_unread', requestId: ticket.requestId, appId: ticket.app?.id, endpoint: ticket.endpoint, nearTx: row.near_tx }, 'error');
-      return 'gaveUp';
+  const endpoints = rpcEndpoints(env).length;
+  const at = { requestId: ticket.requestId, appId: ticket.app?.id, endpoint: ticket.endpoint, nearTx: row.near_tx };
+  const late = now - row.queued_at >= LATE_GIVE_UP_MS;
+  const giveUp = async (): Promise<RowOutcome> => {
+    if (!(await take(env, row.near_tx, 'gave_up', now))) return 'taken';
+    // The slot's leases ended long ago. A refusal, if there was one, stays unrecorded.
+    log({ event: 'passkey_late_outcome_unread', ...at }, 'error');
+    return 'gaveUp';
+  };
+
+  // 1. One read of the transaction, no polling.
+  if (!budget.fits(endpoints)) return 'deferred';
+  budget.take(endpoints);
+  let final: FinalOutcome | null = null;
+  let unknown = false;
+  try {
+    const o = await rpc.txStatus(row.near_tx, env.RELAYER_ACCOUNT);
+    if (isSettled(o)) final = o;
+  } catch (e) {
+    unknown = isUnknownTx(e);
+  }
+  if (!final) {
+    // Unknown to the node: has the key's nonce passed it (it can then never be included)? One read, when it fits.
+    let dropped = row.dropped_seen;
+    if (unknown && row.relayer_pk && row.relayer_nonce && budget.fits(endpoints)) {
+      budget.take(endpoints);
+      try {
+        const passed = BigInt((await rpc.viewAccessKey(env.RELAYER_ACCOUNT, row.relayer_pk)).nonce) >= BigInt(row.relayer_nonce);
+        dropped = passed ? dropped + 1 : 0;
+      } catch {
+        // Unread: the count stays as it was.
+      }
     }
-    await env.DB.prepare("UPDATE passkey_late_outcomes SET attempts = attempts + 1 WHERE near_tx = ?1 AND state = 'pending'").bind(row.near_tx).run();
+    if (dropped >= LATE_DROPPED_RUNS) {
+      if (!(await take(env, row.near_tx, 'no_verdict', now))) return 'taken';
+      log({ event: 'passkey_late_outcome_dropped', ...at }, 'warn');
+      return 'noVerdict';
+    }
+    if (late) return giveUp();
+    await wait(env, row.near_tx, dropped);
     return 'waiting';
   }
+
   // As the relayer would have answered it (relayer-key.ts sendWithRetry): only `contract_rejected` can be a verdict.
+  const outcome = await waitForOutcome(rpc, row.near_tx, env.RELAYER_ACCOUNT, final);
   const res: RelayResult = outcome.ok
     ? { ok: true, result: outcome.value, nearTx: row.near_tx }
     : outcome.kind === 'failure'
       ? { ok: false, status: 422, code: 'contract_rejected', error: outcome.error, nearTx: row.near_tx, executor: outcome.executor, failedBlock: outcome.block }
-      : { ok: false, status: 503, code: 'relayer_busy', error: 'The transaction was dropped', nearTx: row.near_tx };
+      : { ok: false, status: 502, code: 'near_error', error: outcome.error, nearTx: row.near_tx };
+
+  // 2. The judge, and the record, only when their worst case fits (the second look: the refused block's time on the
+  //    env's endpoints, then each of two providers' list and block time, read twice at most).
+  const secondLook = !res.ok && isPasskeyStateRefusal(env, res) ? endpoints + 8 : 0;
+  if (!budget.fits(secondLook + LATE_RECORD_CALLS)) return 'deferred';
+  budget.take(secondLook);
   const verdict = await judgePasskeyRelay(env, res, { proof: { rpId: ticket.rpId, origin: ticket.origin }, pairWasInForce: ticket.pairWasInForce });
+  if (verdict.address === 'address_list_unreadable' && !late) {
+    // A read failure is no verdict on the proof: try again next run rather than file it as uncounted.
+    await wait(env, row.near_tx, row.dropped_seen);
+    return 'waiting';
+  }
   const records = recordsSomething(res, verdict);
+
+  // 3. Taken once, 4. recorded.
   if (!(await take(env, row.near_tx, records ? 'recorded' : 'no_verdict', Date.now()))) return 'taken';
-  await settleLease(env, ticket.lease, verdict.mismatch, Date.now(), ticket.requestId);
-  if (records) await recordPasskeyRefusal(env, { ipLimiter: ticket.lease.ipLimiter }, ticket.app, res, verdict, { requestId: ticket.requestId, endpoint: ticket.endpoint, late: true });
-  return records ? 'recorded' : 'noVerdict';
+  if (!records) return 'noVerdict';
+  budget.take(LATE_RECORD_CALLS);
+  if (verdict.mismatch) await holdLeaseLate(env, ticket.lease, Date.now(), ticket.requestId, ticket.endpoint);
+  await recordPasskeyRefusal(env, { ipLimiter: ticket.lease.ipLimiter }, ticket.app, res, verdict, { requestId: ticket.requestId, endpoint: ticket.endpoint, late: true });
+  return 'recorded';
 }
 
 /** Deletes rows queued more than LATE_KEEP_MS ago (the hourly cron). `'missing'` before migration 0051. */

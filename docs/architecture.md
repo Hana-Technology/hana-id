@@ -2815,11 +2815,14 @@ heard, so a refusal is never lost because nobody was waiting (`security.md` "Slo
    failures that never ran, write nothing; no other caller passes a ticket.
 3. The request's own wait, when it hears a refusal, takes the row (`claimOnTime`: `pending` to `on_time`) and records
    it as before (`settledPasskeyRelayRecorded`).
-4. The API's minute cron (`passkey/late.ts` `settleLatePasskeyOutcomes`) reads up to 10 rows still `pending` a minute
-   after their write, reads each transaction's outcome from the chain (the row holds no refusal text), judges it as
-   the request would have, takes the row (`recorded` or `no_verdict`) and settles the lease and records it, with
-   `late: true` in the event and the log line. An outcome not known yet waits for the next run; after 24 h it is given
-   up (`passkey_late_outcome_unread`). Rows are deleted 7 days after their write (hourly).
+4. The API's minute cron (`passkey/late.ts` `settleLatePasskeyOutcomes`) takes the rows still `pending` a minute
+   after their write, one after another within a budget of 20 outbound calls a run: one read of each transaction's
+   outcome from the chain (no polling; the row holds no refusal text), then judged as the request would have, the row
+   taken (`recorded` or `no_verdict`) and recorded, with `late: true` in the event and the log line; on a mismatch the
+   address's slot is held for an hour. It never gives a slot back (leases end by themselves). An outcome not known
+   yet, or a second look that could not read the address list, waits for the next run; a transaction unknown with
+   the key's nonce past it in two runs is dropped (no verdict); after 24 h a row is given up
+   (`passkey_late_outcome_unread`). Rows are deleted 7 days after their write (hourly).
 
 One conditional UPDATE decides who takes a row, so each refusal is recorded once. **Address impact: none.**
 

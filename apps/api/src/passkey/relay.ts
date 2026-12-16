@@ -10,7 +10,7 @@
 import type { VerifiedPasskeyProof } from '@hana-id/core/passkey';
 import type { Env } from '../env.ts';
 import { log } from '../log.ts';
-import type { ContractCall } from '../near/tx.ts';
+import { type ContractCall, before } from '../near/tx.ts';
 import type { RelayResult } from '../relayer-key.ts';
 import { relay } from '../relayer-pool.ts';
 import { type AddressVerdict, forgetPasskeyConfig, passkeyAddressVerdict } from './chain.ts';
@@ -58,6 +58,7 @@ export const recordsSomething = (res: RelayResult, v: PasskeyVerdict): boolean =
 export async function recordPasskeyRefusal(env: Env, from: PasskeyCaller, app: PasskeyApp, res: RelayResult, v: PasskeyVerdict, at: { requestId?: string; endpoint: string; late?: boolean }): Promise<void> {
   if (res.ok) return;
   const late = at.late === true ? { late: true as const } : {};
+  const opts = { ...late, endpoint: at.endpoint };
   try {
     if (!app) {
       if (v.mismatch) {
@@ -67,13 +68,13 @@ export async function recordPasskeyRefusal(env: Env, from: PasskeyCaller, app: P
       return;
     }
     if (v.address) {
-      if (v.address === 'in_force') await recordPasskeyMismatch(env, from, app, res.nearTx, res.error, Date.now(), at.requestId, PASSKEY_VERIFIER_PANICS_WITH_ADDRESS, late);
-      else await recordPasskeyAddressRefusal(env, app, res.nearTx, v.address, Date.now(), at.requestId, late);
+      if (v.address === 'in_force') await recordPasskeyMismatch(env, from, app, res.nearTx, res.error, Date.now(), at.requestId, PASSKEY_VERIFIER_PANICS_WITH_ADDRESS, opts);
+      else await recordPasskeyAddressRefusal(env, app, res.nearTx, v.address, Date.now(), at.requestId, opts);
       return;
     }
     if (!v.mismatch) return;
     forgetPasskeyConfig();
-    await recordPasskeyMismatch(env, from, app, res.nearTx, res.error, Date.now(), at.requestId, undefined, late);
+    await recordPasskeyMismatch(env, from, app, res.nearTx, res.error, Date.now(), at.requestId, undefined, opts);
   } catch {
     log({ event: 'passkey_alarm_failed', requestId: at.requestId, appId: app?.id, endpoint: at.endpoint, what: 'refusal_record' }, 'error');
   }
@@ -147,24 +148,29 @@ export function parseLateTicket(raw: unknown): LateTicket | null {
  * Takes a queued row for the request's own wait, which heard the relay's refusal in time: `true` when this wait
  * records it, `false` when the cron took the row first (it records it; this wait does not, so a refusal is recorded
  * once). A row the relayer has not written (its write failed) is made here, taken, so a write that lands later
- * changes nothing. When D1 can't answer: `true` (recorded here; should the cron record it too, a count twice is
- * stricter, never laxer), and a warn line `passkey_late_claim_failed`. Never throws.
+ * changes nothing. When D1 can't answer within CLAIM_WRITE_MS: `true` (recorded here; should the cron record it too,
+ * a count twice is stricter, never laxer), and a warn line `passkey_late_claim_failed`. Never throws.
  */
 export async function claimOnTime(env: Pick<Env, 'DB'>, nearTx: string, answered: string, requestId?: string): Promise<boolean> {
   try {
     const now = Date.now();
-    const r = await env.DB.prepare(
+    const write = env.DB.prepare(
       `INSERT INTO passkey_late_outcomes (near_tx, queued_at, answered, state, settled_at) VALUES (?1, ?2, ?3, 'on_time', ?2)
        ON CONFLICT (near_tx) DO UPDATE SET state = 'on_time', settled_at = excluded.settled_at WHERE passkey_late_outcomes.state = 'pending'`,
     )
       .bind(nearTx, now, answered)
       .run();
+    // Bounded: a slow D1 must not hold the request's answer (the refusal is then recorded here, as below).
+    const r = await before(write, now + CLAIM_WRITE_MS);
     return (r.meta.changes ?? 0) > 0;
   } catch {
     log({ event: 'passkey_late_claim_failed', requestId, nearTx }, 'warn');
     return true;
   }
 }
+
+/** How long the request waits for its claim's write. */
+export const CLAIM_WRITE_MS = 3_000;
 
 /** A passkey relay waited for by its request (the slot, the judge, the app, and where the request came in). */
 export interface PasskeyRelayWait extends PasskeyJudge {

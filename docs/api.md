@@ -3716,7 +3716,7 @@ which the partner portal's audit shows to the org's members (the admin form says
 | `email_consents` (I) | (`app_id`, `user_sub` `u1_…`, `email_mac` BLOB(32)) PK, `state` `granted`/`declined`, `email` (the shared copy: set exactly while `granted`), `scope_id`, `decided_at`; indexes on `user_sub` and (`email_mac`, `state`). `email_mac` = HMAC-SHA256(`EMAIL_CONSENT_KEY`, `"hana-id/email-consent/v1" ‖ 0x00 ‖ lowercase address`). Personal data: read by the mint and `ConsoleRpc` (granted rows of the org's live apps), deleted by `uid-erase` and 30 days after the app's deletion (`purgeDirectory`) | 0014 |
 | `vault_shares` | `share_id` BLOB(16) PK, `app_id`, `session_pk` BLOB(32) UNIQUE, `path_hash` = sha256(path), `partner_origin`, `share_enc` = iv ‖ AES-GCM(KEK, K_s, aad = share_id ‖ app_id ‖ session_pk), `kek_id`, `counter`, `created_at`, `idle_until`, `abs_expires_at`, `revoked_at`, `device_label` (0017: a coarse "Chrome on macOS", or null, D512), `last_opened_at` and `last_approved_at` (0038, D971: unix ms on the API's clock or NULL; the sign-in and each page load's unlock, and the sign-in, each approved signature's touch and each Allow; written only inside the share's own INSERT and counter UPDATEs), `revoked_key` and `revoked_pk` BLOB(32) or NULL (0044, D996: the values of the record of revoked shares; nothing reads them since D1014 and this API writes neither, so they are NULL for every share it makes; the values of older shares go with their rows), `session_opened_at` (0050, D1077: the session's open time on the chain's clock from `get_session_opened`, or NULL for a share made before 0050 or when the read failed; written only by the INSERT); indexes (`app_id`, `path_hash`), `abs_expires_at`, `kek_id`, `path_hash` (0017). Its trigger `vault_shares_revoked_record` (0044) was dropped by 0047 (D1014) | 0003, 0017, 0038, 0044, 0047, 0050 |
 | `sessions_floor` (0050, D1077) | `signer` TEXT PK (the contract account), `floor_ms` (≥ 0: the highest `sessions_valid_from_ms` read; only ever raised), `checked_at` (the last good read, API clock), `swept_ms` (≥ 0, default 0: the floor the sweep last finished for). One row per signer, written by the minute's cron, staff's refresh and a stale request's own read | 0050 |
-| `passkey_late_outcomes` (0051, D1097) | `near_tx` TEXT PK (the public transaction hash, 1 to 64 characters), `queued_at` (API clock), `relayer_pk`, `relayer_nonce` (decimal; NULL in a row the request made), `answered` (the relayer's answer code, never the contract's text), `ticket` (JSON ≤ 2,048, NULL in a row the request made: the app or null for Home, `requestId`, `endpoint`, `rpId`, `origin`, `pairWasInForce`, `lease` {`id`, `ipLimiter`, `slotLimiter`: Durable Object ids}; no proof, token, key, `sub` or IP address), `state` `pending`/`on_time`/`recorded`/`no_verdict`/`gave_up`/`unreadable` (default `pending`), `attempts` (≥ 0), `settled_at`; index `(state, queued_at)`. Written by the relayer object for a passkey relay's failure that may have run (`ON CONFLICT DO NOTHING`), taken by the request that heard it (`on_time`) or by the cron (one conditional UPDATE each); deleted 7 days after `queued_at` |
+| `passkey_late_outcomes` (0051, D1097) | `near_tx` TEXT PK (the public transaction hash, 1 to 64 characters), `queued_at` (API clock), `relayer_pk`, `relayer_nonce` (decimal; NULL in a row the request made), `answered` (the relayer's answer code, never the contract's text), `ticket` (JSON ≤ 2,048, NULL in a row the request made: the app or null for Home, `requestId`, `endpoint`, `rpId`, `origin`, `pairWasInForce`, `lease` {`id`, `ipLimiter`, `slotLimiter`: Durable Object ids}; no proof, token, key, `sub` or IP address), `state` `pending`/`on_time`/`recorded`/`no_verdict`/`gave_up`/`unreadable` (default `pending`), `attempts` (≥ 0: reads that found no outcome yet), `dropped_seen` (≥ 0: runs that found it unknown with the key's nonce past it), `settled_at`; indexes `(state, queued_at)` and `(queued_at)`. Written by the relayer object for a passkey relay's failure that may have run (`ON CONFLICT DO NOTHING`), taken by the request that heard it (`on_time`) or by the cron (one conditional UPDATE each); deleted 7 days after `queued_at` |
 | `revoked_shares` (D996; retired, D1014) | `share_key` BLOB(32) PK, `app_id` → apps ON DELETE CASCADE, `masked_pk` BLOB(32), `revoked_at`; WITHOUT ROWID; indexes `revoked_at`, `app_id`. **Empty since 0047**, which deleted every record; written by nothing and read by no code of this build. Kept only so an API from before D1014 still runs (its lookup finds nothing, its cron's delete succeeds); dropped with the two columns above by a later migration | 0044, 0047 |
 | `vault_consents` (H4) | `consent_id` BLOB(16) PK, `app_id` (cascade), `share_id` BLOB(16) or NULL in `'none'` mode (no foreign key: a consent whose share row is pruned reads `revoked`), `session_pk` BLOB(32), `path_hash` = sha256(path), `partner_origin`, `policy_id` BLOB(32), `label` (the policy's, ≤ 80 chars, text only), `granted_at`, `expires_at`, `revoked_at`, `revoked_by` `device`/`home`/`share`; partial UNIQUE (`session_pk`) where not revoked (one active consent per session key); indexes `path_hash`, `expires_at`, partial `revoked_at`. No `sub`, address, key or token | 0017 |
 
@@ -3754,13 +3754,17 @@ before. Independent jobs (one failing doesn't skip the others):
 
 - **Passkey relay outcomes nobody heard, every minute** (`passkey/late.ts` `settleLatePasskeyOutcomes`, D972 T8,
   D1097). Up to 10 `passkey_late_outcomes` rows still `pending` a minute after their write, fewest attempts first,
-  side by side: each transaction's outcome read from the chain (`tx`, at most 5 s, with the dropped check on the
-  relayer key's nonce), judged as the request would have (an address refusal read again on both providers), the row
-  taken (`recorded` or `no_verdict`), the slot's lease settled (the address's held an hour from now on a mismatch) and
-  the record written with `late: true`. An outcome not known yet adds an attempt and waits; 24 h after its write the
-  row is `gave_up` (`passkey_late_outcome_unread`, error); an unreadable ticket is `unreadable`
-  (`passkey_late_outcome_unreadable`, error). A run that read rows logs `passkey_late_outcomes` (`lateOutcomes`
-  counts; warn with a give-up or an unreadable row); a failed read of the table `passkey_late_outcomes` (error). The
+  one after another within **20 outbound calls a run** (`LATE_CALL_BUDGET`: an RPC call counted once per configured
+  endpoint, a limiter call once, D1 not counted; a step starts only when its worst case fits, the rest wait as
+  `deferred`). Each: **one** `tx` read (no polling); unknown, one access key read (the dropped check: the key's nonce
+  past the transaction in two runs is `no_verdict`, `passkey_late_outcome_dropped` warn); then judged as the request
+  would have (an address refusal read again on both providers; a look that could not read the list waits for the
+  next run), the row taken (`recorded` or `no_verdict`), the address's slot held an hour from now on a mismatch (the
+  cron never gives a slot back) and the record written with `late: true`. Not known yet: one more `attempts`, it
+  waits; 24 h after its write the row is `gave_up` (`passkey_late_outcome_unread`, error); an unreadable ticket is
+  `unreadable` (`passkey_late_outcome_unreadable`, error). A run that read rows logs `passkey_late_outcomes`
+  (`lateOutcomes` counts, `deferred` included; warn with a give-up or an unreadable row); a failed read of the table
+  `passkey_late_outcomes` (error). The
   same hourly run (minute 0) deletes rows queued over 7 days ago. Nothing before migration 0051.
 
 - **Google JWKS → contract, every run** (`issuer-keys.ts`, G; the governance spec's P = 15 min). Issuer keys change
@@ -4041,8 +4045,9 @@ Passkey events (D972, `/v1/login`; each with `appId` and `requestId`, never a pr
 could not be written), `passkey_seen_write_failed` (error), `rate_limit_unhit_failed` (warn). The late-outcome queue
 (D1097): `late: true` on `passkey_verifier_mismatch` and `passkey_address_refusal` lines the cron writes,
 `passkey_late_unqueued` (error, from the relayer object: `nearTx`, `code` `write_failed` / `ticket_too_long`),
-`passkey_late_claim_failed` (warn: the request records the refusal itself), `passkey_late_outcome_failed` (warn: a
-row left for the next run), and the cron's lines above.
+`passkey_late_claim_failed` (warn: the claim's write failed or took over 3 s; the request records the refusal
+itself), `passkey_late_outcome_failed` (warn: a row left for the next run), and the cron's lines above. Every
+passkey route's lines carry its own `endpoint` (they all said `/v1/login` before D1097).
 
 Other events: `relay_dispatched` (`pool`, `keyIndex`, `method`, `nearTx`, `nonce`, `attempt`), `relay_retry`
 (`code` `invalid_nonce` / `expired` / `dropped`), `relay_dispatch_failed`, `relay_failover` (`pool`, `keyIndex` the failed

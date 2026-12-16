@@ -12,9 +12,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ipKey, limiter } from '../src/handlers.ts';
 import worker from '../src/index.ts';
 import { addressVerdictTiming, forgetPasskeyConfig } from '../src/passkey/chain.ts';
-import { LATE_GIVE_UP_MS, LATE_KEEP_MS, LATE_MIN_AGE_MS, pruneLatePasskeyOutcomes, settleLatePasskeyOutcomes } from '../src/passkey/late.ts';
+import { LATE_CALL_BUDGET, LATE_GIVE_UP_MS, LATE_KEEP_MS, LATE_MIN_AGE_MS, pruneLatePasskeyOutcomes, settleLatePasskeyOutcomes } from '../src/passkey/late.ts';
 import { queueLateOutcome } from '../src/passkey/late-queue.ts';
-import { PASSKEY_IP_BLOCK_MS, PASSKEY_OPEN_APP_LEASE, PASSKEY_OPEN_IP_LEASE, passkeyIpBlocked, passkeyOpenLimiterKey, reservePasskeyRelay } from '../src/passkey/limits.ts';
+import { PASSKEY_IP_BLOCK_MS, PASSKEY_OPEN_APP_LEASE, PASSKEY_OPEN_IP_LEASE, PASSKEY_OPEN_LEASE_MS, PASSKEY_STATE_REFUSALS, passkeyIpBlocked, passkeyOpenLimiterKey, reservePasskeyRelay } from '../src/passkey/limits.ts';
 import { claimOnTime, lateTicket, parseLateTicket, settledPasskeyRelayRecorded } from '../src/passkey/relay.ts';
 import { relay } from '../src/relayer-pool.ts';
 import type { RelayResult } from '../src/relayer-key.ts';
@@ -24,7 +24,9 @@ import { call, seedApp, startOfMinuteClock, startOfMinuteClockAhead } from './he
 import { hanaHeaders } from './login-helpers.ts';
 import { PASSKEYS_ENV, RP_ID, RP_ORIGIN, allowPasskeyLogin, es256Passkey, passkeyChain, passkeyLoginBody } from './passkey-helpers.ts';
 
-beforeEach(() => {
+beforeEach(async () => {
+  // Each test reads its own rows only (a row left pending would take the next test's call budget).
+  await env.DB.prepare('DELETE FROM passkey_late_outcomes').run();
   addressVerdictTiming.retryWaitMs = 1;
   forgetPasskeyConfig();
   clearViewCaches();
@@ -78,7 +80,7 @@ async function unheardRelay(appRef: { id: string; org_id: string | null; scope_i
 }
 
 describe('a refusal nobody heard: the caller hung up and waitUntil’s allowance ran out', () => {
-  it('the relayer queues it before it answers; the cron records it a minute on, once, as the request would have (the event says late, the address is counted and keeps its slot for an hour, the app’s slot is back)', async () => {
+  it('the relayer queues it before it answers; the cron records it a minute on, once, as the request would have (the event says late, the address is counted and keeps its slot for an hour; the app’s slot ends with its lease)', async () => {
     await startOfMinuteClock();
     const { app, near, target } = await setup();
     near.refuseWith = REFUSAL;
@@ -93,10 +95,12 @@ describe('a refusal nobody heard: the caller hung up and waitUntil’s allowance
     expect(await mismatchEvents(app.id)).toEqual([]);
     // Younger than a minute: the cron leaves it to the request's own wait.
     expect(await settleLatePasskeyOutcomes(env, Date.now())).toMatchObject({ read: 0 });
-    expect(await cronLater()).toEqual({ read: 1, recorded: 1, noVerdict: 0, waiting: 0, gaveUp: 0, unreadable: 0 });
+    expect(await cronLater()).toEqual({ read: 1, recorded: 1, noVerdict: 0, waiting: 0, gaveUp: 0, unreadable: 0, deferred: 0 });
     expect(await mismatchEvents(app.id)).toEqual([{ nearTx: res.nearTx, overThreshold: false, threshold: 5, stopped: false, late: true }]);
     expect(await row(res.nearTx!)).toMatchObject({ state: 'recorded', settled_at: expect.any(Number) });
-    expect(await open(app.id, ip)).toEqual({ ip: 1, app: 0 });
+    // The cron gives nothing back: the app's slot ends with its own lease, the address's is held for the hour.
+    expect(await open(app.id, ip)).toEqual({ ip: 1, app: 1 });
+    expect(await open(app.id, ip, Date.now() + PASSKEY_OPEN_LEASE_MS + 1_000)).toEqual({ ip: 1, app: 0 });
     expect(await ipLimiter(ip).leases(PASSKEY_OPEN_IP_LEASE, Date.now() + PASSKEY_IP_BLOCK_MS - 5_000)).toBe(1);
     expect(await ipLimiter(ip).leases(PASSKEY_OPEN_IP_LEASE, Date.now() + PASSKEY_IP_BLOCK_MS + 5_000)).toBe(0);
     // A second run finds nothing: recorded once.
@@ -111,12 +115,13 @@ describe('a refusal nobody heard: the caller hung up and waitUntil’s allowance
     const ip = newIp();
     for (let i = 0; i < 3; i++) await (await unheardRelay(target, app.id, ip)).relayed;
     expect(await passkeyIpBlocked(env, requestFrom(ip), Date.now())).toBe(false);
-    expect(await cronLater()).toMatchObject({ read: 3, recorded: 3 });
+    // The call budget takes three records a run here (one RPC endpoint: a read and a record's five limiter calls each).
+    expect(await cronLater()).toMatchObject({ read: 3, recorded: 3, deferred: 0 });
     expect(await passkeyIpBlocked(env, requestFrom(ip), Date.now())).toBe(true);
     expect(await mismatchEvents(app.id)).toHaveLength(3);
   });
 
-  it('a refusal that is no verdict on the proof (the contract refused for a reason of its own): nothing recorded, both slots given back before their lease ends', async () => {
+  it('a refusal that is no verdict on the proof (the contract refused for a reason of its own): nothing recorded, nothing given back (both slots end with their lease)', async () => {
     await startOfMinuteClock();
     const { app, near, target } = await setup();
     near.refuseWith = 'Session expiry must be within 7 days';
@@ -125,7 +130,8 @@ describe('a refusal nobody heard: the caller hung up and waitUntil’s allowance
     expect(await open(app.id, ip)).toEqual({ ip: 1, app: 1 });
     expect(await cronLater()).toMatchObject({ read: 1, recorded: 0, noVerdict: 1 });
     expect(await row(res.nearTx!)).toMatchObject({ state: 'no_verdict' });
-    expect(await open(app.id, ip)).toEqual({ ip: 0, app: 0 });
+    expect(await open(app.id, ip)).toEqual({ ip: 1, app: 1 });
+    expect(await open(app.id, ip, Date.now() + PASSKEY_OPEN_LEASE_MS + 1_000)).toEqual({ ip: 0, app: 0 });
     expect(await mismatchEvents(app.id)).toEqual([]);
   });
 
@@ -142,7 +148,7 @@ describe('a refusal nobody heard: the caller hung up and waitUntil’s allowance
     expect(await cronLater()).toMatchObject({ read: 1, recorded: 1 });
     const alarm = lines.map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.event === 'passkey_verifier_mismatch');
     expect(alarm).toEqual([expect.objectContaining({ requestId, endpoint: '/v1/home/login', nearTx: res.nearTx, late: true })]);
-    expect(await open(slotApp, ip)).toEqual({ ip: 1, app: 0 });
+    expect(await open(slotApp, ip, Date.now() + PASSKEY_OPEN_LEASE_MS + 1_000)).toEqual({ ip: 1, app: 0 });
     expect(await mismatchEvents(app.id)).toEqual([]);
   });
 });
@@ -171,7 +177,7 @@ describe('the 150 s deadline ended the wait after the send', () => {
     await vi.waitFor(() => expect(near.sent).toHaveLength(1));
     expect(await cronLater()).toMatchObject({ read: 1, recorded: 1 });
     expect(await mismatchEvents(app.id)).toEqual([expect.objectContaining({ nearTx: res.nearTx, late: true })]);
-    expect(await open(app.id, ip)).toEqual({ ip: 1, app: 0 });
+    expect(await open(app.id, ip, Date.now() + PASSKEY_OPEN_LEASE_MS + 1_000)).toEqual({ ip: 1, app: 0 });
   });
 
   it('heard through the request’s wait: "no verdict" at the deadline, then the cron records the late refusal and takes the address’s slot for the hour from then', { retry: 0 }, async () => {
@@ -197,7 +203,7 @@ describe('the 150 s deadline ended the wait after the send', () => {
     expect(await open(app.id, ip)).toEqual({ ip: 1, app: 0 });
   });
 
-  it('a transaction that never lands and whose nonce was passed by later ones (dropped) is no verdict; one still unknown after 24 h is given up, logged', { retry: 0 }, async () => {
+  it('a transaction still unknown 24 h after its write is given up, logged', async () => {
     await startOfMinuteClock();
     const { target } = await setup();
     const lines: string[] = [];
@@ -208,6 +214,98 @@ describe('the 150 s deadline ended the wait after the send', () => {
     expect(await settleLatePasskeyOutcomes(env, t0)).toMatchObject({ read: 1, gaveUp: 1 });
     expect(await row('tx_never_seen')).toMatchObject({ state: 'gave_up' });
     expect(lines.some((l) => l.includes('"passkey_late_outcome_unread"') && l.includes('"req_old"'))).toBe(true);
+  });
+});
+
+describe('the cron’s calls and the slot’s hold (the security review of PR 453)', () => {
+  const insertUnknown = async (n: number, o: { nonce?: string; pk?: string } = {}) => {
+    const ticket = JSON.stringify({ v: 1, lease: { id: 'l1', ipLimiter: 'a'.repeat(64), slotLimiter: 'b'.repeat(64) }, app: null, requestId: 'req_b', endpoint: '/v1/login', rpId: RP_ID, origin: RP_ORIGIN, pairWasInForce: true });
+    const tag = crypto.randomUUID().slice(0, 8);
+    for (let i = 0; i < n; i++)
+      await env.DB.prepare("INSERT INTO passkey_late_outcomes (near_tx, queued_at, relayer_pk, relayer_nonce, answered, ticket) VALUES (?1, ?2, ?3, ?4, 'timeout', ?5)")
+        .bind(`tx_unknown_${tag}_${i}`, Date.now() - LATE_MIN_AGE_MS - 1_000, o.pk ?? 'ed25519:unknownkey', o.nonce ?? '999999999999', ticket)
+        .run();
+    return Array.from({ length: n }, (_, i) => `tx_unknown_${tag}_${i}`);
+  };
+  const clear = () => env.DB.prepare("DELETE FROM passkey_late_outcomes WHERE near_tx LIKE 'tx_unknown_%'").run();
+
+  it('one read of each transaction a run (no polling), and at most LATE_CALL_BUDGET calls a run: the rows that don’t fit wait, untouched', async () => {
+    const { near } = await setup();
+    await clear();
+    const txs = await insertUnknown(10);
+    const calls = near.rpcMethods.length;
+    const r = await settleLatePasskeyOutcomes(env, Date.now());
+    const made = near.rpcMethods.slice(calls);
+    expect(made.length).toBeLessThanOrEqual(LATE_CALL_BUDGET);
+    // Each row read takes one `tx` and one access key read (the dropped check): 10 rows fit in 20 calls.
+    expect(made.filter((m) => m === 'tx')).toHaveLength(10);
+    expect(r).toMatchObject({ read: 10, waiting: 10, deferred: 0 });
+    expect((await Promise.all(txs.map(row))).every((x) => x!.attempts === 1)).toBe(true);
+    await clear();
+    // With three endpoints a read may take three calls (failover): fewer rows fit, and the rest wait untouched.
+    const THREE = { ...env, NEAR_RPC_FALLBACKS: JSON.stringify([`${env.NEAR_RPC}/b`, `${env.NEAR_RPC}/c`]) } as typeof env;
+    const more = await insertUnknown(10);
+    const before3 = near.rpcMethods.length;
+    const r3 = await settleLatePasskeyOutcomes(THREE, Date.now());
+    expect(near.rpcMethods.length - before3).toBeLessThanOrEqual(LATE_CALL_BUDGET);
+    expect(r3).toMatchObject({ read: 10, deferred: 7, waiting: 3 });
+    const left = await Promise.all(more.map(row));
+    expect(left.filter((x) => x!.attempts === 0)).toHaveLength(7);
+    expect(left.every((x) => x!.state === 'pending')).toBe(true);
+    // The next run takes those that waited first (fewest attempts).
+    await settleLatePasskeyOutcomes(THREE, Date.now());
+    expect((await Promise.all(more.map(row))).filter((x) => x!.attempts === 0)).toHaveLength(4);
+    void txs;
+    await clear();
+  });
+
+  it('a transaction unknown with the key’s nonce past it is dropped only after two runs: no verdict, logged', async () => {
+    const { near } = await setup();
+    await clear();
+    const lines: string[] = [];
+    vi.spyOn(console, 'warn').mockImplementation((...a: unknown[]) => void lines.push(a.map(String).join(' ')));
+    const pk = 'ed25519:droppedkey';
+    near.akNonce.set(pk, 500n);
+    const [tx] = await insertUnknown(1, { pk, nonce: '400' });
+    expect(await settleLatePasskeyOutcomes(env, Date.now())).toMatchObject({ waiting: 1, noVerdict: 0 });
+    expect(await row(tx!)).toMatchObject({ state: 'pending', dropped_seen: 1 });
+    expect(await settleLatePasskeyOutcomes(env, Date.now())).toMatchObject({ noVerdict: 1 });
+    expect(await row(tx!)).toMatchObject({ state: 'no_verdict' });
+    expect(lines.some((l) => l.includes('"passkey_late_outcome_dropped"') && l.includes(tx!))).toBe(true);
+    await clear();
+  });
+
+  it('a hold the request already placed is never lifted: a later no-verdict, or a second look that could not read the list, leaves it; an unreadable look waits for the next run instead of being filed', async () => {
+    await startOfMinuteClock();
+    const { app, near, target } = await setup();
+    const TWO = { ...env, NEAR_RPC_FALLBACKS: JSON.stringify([`${env.NEAR_RPC}/second`]) } as typeof env;
+    for (const refusal of ['Session expiry must be within 7 days', PASSKEY_STATE_REFUSALS[0]!]) {
+      near.refuseWith = refusal;
+      const ip = newIp();
+      const { relayed, slot } = await unheardRelay(target, app.id, ip);
+      const res = await relayed;
+      // The request judged a mismatch and held the address's slot for the hour, then died before its claim.
+      await slot.settle(true);
+      const held = () => ipLimiter(ip).leases(PASSKEY_OPEN_IP_LEASE, Date.now() + PASSKEY_IP_BLOCK_MS / 2);
+      expect(await held()).toBe(1);
+      const config = near.views.get_passkey_config!;
+      near.views.get_passkey_config = () => {
+        throw new Error('provider down');
+      };
+      const first = await settleLatePasskeyOutcomes(TWO, Date.now() + LATE_MIN_AGE_MS + 1_000);
+      near.views.get_passkey_config = config;
+      if (refusal === PASSKEY_STATE_REFUSALS[0]) {
+        expect(first).toMatchObject({ waiting: 1, recorded: 0, noVerdict: 0 });
+        expect(await row(res.nearTx!)).toMatchObject({ state: 'pending', attempts: 1 });
+        expect(await held()).toBe(1);
+        // Readable again: the pair is in force on both providers, so it is a mismatch after all.
+        expect(await settleLatePasskeyOutcomes(TWO, Date.now() + LATE_MIN_AGE_MS + 1_000)).toMatchObject({ recorded: 1 });
+        expect(await mismatchEvents(app.id)).toEqual([expect.objectContaining({ nearTx: res.nearTx, late: true })]);
+      } else {
+        expect(first).toMatchObject({ noVerdict: 1 });
+      }
+      expect(await held()).toBe(1);
+    }
   });
 });
 

@@ -24,11 +24,14 @@ import { SOLANA_DEVNET_GENESIS_HASH, decodeSolanaMessage, isSolanaAddress, parse
 import { type PreviewTransport, type SolanaProviderRead, SOLANA_PROVIDER_SPACING_MS, SolanaReadError, fetchTransport, isEndpointUrl, notAsShown, parseAccounts, parseSimulation, rpcResult, solanaTestRunSource } from '@hana-id/core/solana-preview';
 import { CliError, parseCli } from './cli.ts';
 import { corsCheck } from './evm-preview-probe.ts';
+import { solanaTokenProbe } from './solana-token-probe.ts';
 
-export const SOLANA_PROVIDER_PROBE_USAGE = `Usage: solana-provider-probe.ts --rpc <url> --rpc <url> --origin <authOrigin> [--from <address> --to <address>] [--record <dir>] [--spacing-ms <n>] [--timeout-ms <n>]
+export const SOLANA_PROVIDER_PROBE_USAGE = `Usage: solana-provider-probe.ts --rpc <url> --rpc <url> --origin <authOrigin> [--from <address> --to <address>] [--token-from <address> [--token-to <address>] [--token-handed <address>]] [--record <dir>] [--spacing-ms <n>] [--timeout-ms <n>]
   Checks two Solana devnet endpoints for the approval window's test run: devnet's genesis hash, CORS for --origin,
   getMultipleAccounts and simulateTransaction of an unsigned 1-lamport send (nothing signed or sent), each call to
   one endpoint --spacing-ms apart (default ${SOLANA_PROVIDER_SPACING_MS}); then the window's engine on both together.
+  With --token-from (an address holding devnet USDC and a little SOL): the token-send check's run too (phase 3b):
+  a 1-unit USDC send to a fresh address and to --token-to, through the window's engine, and the programs' refusals.
   Exits 1 when an endpoint or the pair can't give the test run.`;
 
 /** The probe send's amount, in lamports. */
@@ -56,6 +59,12 @@ export interface SolanaProbeOptions {
   origin: string;
   from?: string;
   to?: string;
+  /** Phase 3b's token run: the sender (holds devnet USDC), an existing account's owner, one handed to another owner. */
+  tokenFrom?: string;
+  tokenTo?: string;
+  tokenHanded?: string;
+  /** Tests only: the token run's fresh recipient. */
+  tokenFresh?: string;
   record?: string;
   spacingMs?: number;
   timeoutMs?: number;
@@ -97,6 +106,9 @@ export async function solanaProviderProbe(o: SolanaProbeOptions): Promise<number
   if ((o.from === undefined) !== (o.to === undefined)) throw new CliError('give both --from and --to, or neither');
   for (const a of [o.from, o.to]) if (a !== undefined && !isSolanaAddress(a)) throw new CliError(`${a} is not a Solana address`);
   if (o.from !== undefined && o.from === o.to) throw new CliError('--from and --to must be different addresses');
+  if (o.tokenFrom === undefined && (o.tokenTo !== undefined || o.tokenHanded !== undefined)) throw new CliError('--token-to and --token-handed need --token-from');
+  for (const a of [o.tokenFrom, o.tokenTo, o.tokenHanded]) if (a !== undefined && !isSolanaAddress(a)) throw new CliError(`${a} is not a Solana address`);
+  if (o.tokenFrom !== undefined && (o.tokenFrom === o.tokenTo || o.tokenFrom === o.tokenHanded)) throw new CliError('--token-from must differ from --token-to and --token-handed');
   const spacing = o.spacingMs ?? SOLANA_PROVIDER_SPACING_MS;
   const timeoutMs = o.timeoutMs ?? 15_000;
   const now = o.now ?? (() => Date.now());
@@ -251,24 +263,48 @@ export async function solanaProviderProbe(o: SolanaProbeOptions): Promise<number
   if (recheck === 'ok') o.log('Approve’s re-check: ok (both ran it again; neither says it fails)');
   else fail(`Approve’s re-check: ${recheck}`);
 
+  if (o.tokenFrom !== undefined) {
+    await solanaTokenProbe({
+      transports,
+      ask,
+      log: o.log,
+      fail,
+      now,
+      sleep,
+      spacing,
+      signal,
+      blockhash,
+      from: o.tokenFrom,
+      ...(o.tokenTo !== undefined ? { to: o.tokenTo } : {}),
+      ...(o.tokenHanded !== undefined ? { handed: o.tokenHanded } : {}),
+      ...(o.tokenFresh !== undefined ? { fresh: o.tokenFresh } : {}),
+    });
+  }
+
   if (o.record) {
     const bundle = { _about: `REAL answers recorded by scripts/solana-provider-probe.ts --record on ${new Date().toISOString().slice(0, 10)} (Solana devnet; only public addresses and chain data)`, real: true, origin: o.origin, records: all };
     writeFileSync(join(o.record, 'recordings.json'), `${JSON.stringify(bundle, null, 2)}\n`);
   }
-  o.log(failures === 0 ? 'result: both endpoints support the Solana test run' : `result: ${failures} check(s) failed: see above`);
+  o.log(failures === 0 ? `result: both endpoints support the Solana test run${o.tokenFrom !== undefined ? ' and the token-send check' : ''}` : `result: ${failures} check(s) failed: see above`);
   return failures === 0 ? 0 : 1;
 }
 
 /** The CLI: parses argv and runs the probe. */
 export async function solanaProviderProbeCli(argv: readonly string[], log: (line: string) => void): Promise<number> {
-  const args = parseCli(argv, { strings: ['origin', 'from', 'to', 'record', 'spacing-ms', 'timeout-ms'], multiple: ['rpc'] });
+  const args = parseCli(argv, { strings: ['origin', 'from', 'to', 'token-from', 'token-to', 'token-handed', 'record', 'spacing-ms', 'timeout-ms'], multiple: ['rpc'] });
   const rpcs = args.list('rpc');
   if (rpcs.length !== 2) throw new CliError('give exactly two --rpc endpoints, from different companies');
   const origin = args.required('origin');
   const from = args.str('from');
   const to = args.str('to');
   const record = args.str('record');
+  const tokenFrom = args.str('token-from');
+  const tokenTo = args.str('token-to');
+  const tokenHanded = args.str('token-handed');
   return solanaProviderProbe({
+    ...(tokenFrom ? { tokenFrom } : {}),
+    ...(tokenTo ? { tokenTo } : {}),
+    ...(tokenHanded ? { tokenHanded } : {}),
     rpcs: [rpcs[0] as string, rpcs[1] as string],
     origin,
     ...(from ? { from } : {}),

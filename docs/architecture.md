@@ -1673,7 +1673,7 @@ message"), a v0 message's "App ID" (base58, the app's claim), the size and the b
 `signedMessage` always exactly the bytes sent. `hana.solana.offchainMessage(text)` builds the version 1 off-chain
 message of `text` for the user's address alone (`encodeSolanaOffchainMessageV1`).
 
-**Token sends (phase 3a, D1113, D1115; built, refused in every build until phase 3b's check).** The vault, the
+**Token sends (phase 3a, D1113, D1115; built, refused in every build without phase 3b's check, below).** The vault, the
 window and the signer all call `solanaTransaction` (`packages/core/src/solana/token.ts`): a message any of whose
 instructions calls Token, Token-2022 or the ATA program goes to `solanaTokenSend`, anything else to
 `solanaPlainTransfer` as above. The one token shape: the user the fee payer and only signer, no lookup tables, ATA
@@ -1691,7 +1691,7 @@ to {recipient}" and "This is the real USDC token ({mint})." for a mint on `KNOWN
 USDC and EURC; mainnet: none), or "25,000,000 units of an unlisted token" and the unlisted line; one "What changes"
 row to the recipient's wallet; the fee 5,000 lamports; no big "Sends" figure; in the fold To, Token, Amount (units),
 "Token account", "Recipient’s token account" and Block hash. The vault refuses every token send before any popup
-(`solana_token_check_off`) unless its `SubjectRules.solanaTokenSends` is set, which nothing does yet: phase 3b sets it
+(`solana_token_check_off`) unless its `SubjectRules.solanaTokenSends` is set, which phase 3b does (`vault.ts` `solanaTokenRules`) where `solana.preview` is on, beside
 in `vault.ts` with the two-provider check that reads the setup fee and holds Approve until the send is exact. The
 signer (`signSolanaTransfer`) signs either shape, re-checked from its key's own address.
 
@@ -1789,6 +1789,55 @@ only both now failing stops the press (would fail, "This changed since you opene
 through. The digest and what is signed are never touched. Any page in the browser can silence the run by spending
 OnFinality's one-a-second keyless limit (docs/security.md, mainnet-readiness row 7.27). The probe `scripts/solana-provider-probe.ts`
 (docs/operations.md "Solana test run") checks a pair of endpoints by hand.
+
+### Solana token-send check (phase 3b, D1113; built, switched off in every env)
+
+A token send can open the recipient's token account and lock a setup fee that is not in the signed bytes, so its
+check **holds Approve** (D1113 point 5: no check, no token send), unlike the plain send's test run above. It runs only
+where `solana.preview` is on; the vault takes token sends only there (`vault.ts` `solanaTokenRules` →
+`SubjectRules.solanaTokenSends`, in `refuseEarly` and `sign`).
+
+The engine is the same source, `solanaTestRunSource(...).tokenCheck({send, messageBytes})` (so one window keeps each
+provider's calls spaced across both kinds). It re-reads the bytes with 3a's rule (`token-seam.ts` `readTokenSend`) and
+refuses a request whose send differs, then per provider: `getGenesisHash` every time, `getMultipleAccounts` of six
+accounts (the user, the user's token account, the recipient's, the recipient, the mint, the Rent sysvar) at
+`confirmed`, and `simulateTransaction` of the unsigned send with the first five back (`minContextSlot` the read's).
+`token-parse.ts` reads a mint (82 bytes), a token account (165 bytes; a COption's "none" ignores the bytes after it, as
+spl-token writes only the tag) and the Rent sysvar (17 bytes) from raw bytes, and a success's `preBalances` and
+`preTokenBalances` (required: `unsupported` without them; each balance's amount the exact decimal string, never
+`uiAmount`). `token-check.ts` `tokenVerdict` holds one reading to the exact change:
+
+| Account | Before → after must be exactly (from the run's own start) |
+|---|---|
+| the user (SOL) | −5,000 −setup fee; a plain System account |
+| the user's token account | −amount; every other byte and its lamports the same; its start entry names the mint and the user |
+| the recipient's token account, existing | +amount, the same way; its entry names the mint and the recipient |
+| the recipient's token account, new | before missing or an empty System account; after the exact 165 bytes of a just-opened account, Token-owned, its start + setup fee |
+| the recipient, the mint | lamports as at the start; everything else as read before (the mint's supply aside) |
+| the run's `fee`, when given | 5,000 |
+
+The setup fee is `rentMinimum` of 165 bytes ((128 + 165) × lamports per byte × threshold, only for a threshold of
+exactly 1 or 2) less what the address holds at the start, never below 0. A reading whose two reads don't line up
+(an account there before and not at the start, the recipient's or mint's bytes changed between them) is "unsettled".
+`agreeTokenReads` combines two: either unavailable → unavailable; more than 32 slots apart → stale; both name the
+recipient a mint or token account (`recipientKind`) → lost, before any "can't check" (a node lists every token account
+among the keys in `preTokenBalances`, so such a recipient has an entry of its own, which the rule allows); either "can't
+check" → unavailable; otherwise the same recipient kind and
+verdict (exact with the same setup fee and "new account", not exact, would fail) and the user's two accounts the same
+byte for byte, else one retry at the later slot, then disagree. `token-view.ts` says what Approve may do
+(`solanaTokenCheckHolds`: on only for exact and would fail) and when a re-check says the same (`sameTokenCheck`).
+
+The window's side is `packages/web/src/auth/preview/solana-token-check.ts` (`solanaTokenCheck`, a `WindowPreview`
+with `holds()`; `approve-page.ts` disables Approve while `holds()` is true and checks it again on every press). Its slot
+shows "Checking what this would do…" while it runs (12 s limit); then the "One-time setup fee" row ("Opens the
+recipient's USDC account"; "token" for an unlisted one) when an account is opened, the amber "This isn't a normal
+wallet. Check the address with {App}." (a multisig, a program's account, or an off-curve address), the amber would-fail
+line, the red "more leaving" line, the red "This isn't a wallet address. Tokens sent to it would be lost.", or "Journear's
+two checks didn't agree." / "Journear couldn't check this send." with "Check again" (runs it again, Approve off at
+once). A red line raises the buttons to red (D1049). Approve's re-check, after a result older than 10 s, runs the whole
+check again within 8 s ("Checking it again before you approve…"): the press goes through only when it says the same;
+otherwise the fresh result is on show and the guard restarts; if it can't finish, the press doesn't go through. The
+probe's token run (`scripts/lib/solana-token-probe.ts`, docs/operations.md) checks it on devnet by hand.
 
 ### EVM sponsored actions: core module (D833, D846)
 

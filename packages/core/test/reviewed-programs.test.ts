@@ -138,9 +138,38 @@ describe('the entries as the build pins them', () => {
     }
   });
 
-  it('points at the upgrade watch’s records of every program its reading names (scripts/lib/reviewed-programs-record.ts)', () => {
-    const record = readFileSync(new URL('scripts/lib/reviewed-programs-record.ts', REPO), 'utf8');
-    for (const e of REVIEWED_PROGRAMS) for (const id of e.code) expect(record, `${e.id}: ${id}`).toContain(`id: '${id}'`);
+  it('points at the upgrade watch’s records of every program its reading names (scripts/lib/reviewed-programs-record.ts)', async () => {
+    const { REVIEWED_PROGRAM_RECORD } = await import('../../../scripts/lib/reviewed-programs-record.ts');
+    const ids = new Set(REVIEWED_PROGRAM_RECORD.programs.map((p) => p.id));
+    for (const e of REVIEWED_PROGRAMS) {
+      for (const id of e.code) expect(ids.has(id), `${e.id}: ${id}`).toBe(true);
+      expect(new Set(e.code).size, e.id).toBe(e.code.length);
+    }
+  });
+
+  // The upgrade watch's gaps of 2026-12-16 (a draft review): every contract an entry relies on is in its `code`, so a
+  // change to any of them names the entry as affected.
+  it('names every contract it relies on: both asset managers (the one it goes to and the one that delivers), the hub and its settings, the hub wallet’s code, the message layer and its validators, its hub assets, the vault for a bridge, the owner Safes', () => {
+    const ASSETS: Record<'Base' | 'Stellar', string[]> = {
+      Base: ['sodax-hub-asset-base-eth', 'sodax-hub-asset-base-usdc', 'sodax-hub-asset-base-eurc'],
+      Stellar: ['sodax-hub-asset-stellar-xlm', 'sodax-hub-asset-stellar-usdc', 'sodax-hub-asset-stellar-eurc'],
+    };
+    const MANAGER = { Base: 'sodax-asset-manager-base', Stellar: 'sodax-asset-manager-stellar' } as const;
+    const hub = ['sodax-hub-asset-manager', 'sodax-hub-asset-manager-settings', 'sodax-hub-wallet-factory', 'sodax-hub-wallet', 'sodax-message-layer-sonic', 'sodax-message-validators-sonic', 'sodax-owner-safe-sonic'];
+    for (const e of REVIEWED_PROGRAMS) {
+      const from = e.chain.kind === 'evm' ? 'Base' : 'Stellar';
+      const want = [
+        MANAGER[from],
+        MANAGER[e.deliversOn],
+        'sodax-owner-safe-base',
+        'sodax-message-layer-base',
+        'sodax-message-validators-base',
+        ...hub,
+        ...(e.reading === 'swap' ? ['sodax-intents', ...ASSETS[from], ...ASSETS[e.deliversOn]] : ['sodax-usdc-vault', 'sodax-hub-asset-base-usdc', 'sodax-hub-asset-stellar-usdc']),
+      ];
+      expect([...e.code].sort(), e.id).toEqual([...want].sort());
+      expect(e.deliversOn, e.id).not.toBe(from);
+    }
   });
 
 });

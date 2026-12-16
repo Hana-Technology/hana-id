@@ -125,8 +125,13 @@ describe('the Solana entry (@hana-id/sodax/solana)', () => {
     expect([...bare.keys()].every((s) => ['@hana-id/core', '@hana-id/web', '@sodax/types'].includes(s))).toBe(true);
   });
 
-  it('exports the networks and their Wallet Standard chain ids, frozen', () => {
-    expect(Object.keys(solana)).toEqual(['SODAX_SOLANA_CHAINS']);
+  it('is its own modules and the Wallet Standard helper, nothing else', () => {
+    expect(graph('solana.ts').files).toEqual(['solana-sign.ts', 'solana-wallet.ts', 'solana.ts', 'wallet-standard.ts']);
+  });
+
+  it('exports the networks, their Wallet Standard chain ids (frozen) and registerSodaxSolanaWallet', () => {
+    expect(Object.keys(solana).sort()).toEqual(['SODAX_SOLANA_CHAINS', 'registerSodaxSolanaWallet']);
+    expect(solana.registerSodaxSolanaWallet).toBeTypeOf('function');
     expect(solana.SODAX_SOLANA_CHAINS).toEqual({ devnet: 'solana:devnet' });
     expect(Object.isFrozen(solana.SODAX_SOLANA_CHAINS)).toBe(true);
     expectTypeOf<SodaxSolanaNetwork>().toEqualTypeOf<'devnet'>();

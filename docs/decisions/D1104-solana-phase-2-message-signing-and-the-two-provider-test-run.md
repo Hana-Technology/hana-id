@@ -17,7 +17,7 @@
      with the Solana Foundation's. It goes in only after a person's read-only probe (the phase's probe script) shows
      it answers `simulateTransaction` within its limit.
   6. **On sandbox-dev the second provider backs the test run only**: it does not gate signing. Two agreeing providers
-     from two companies stay a must before any mainnet Solana (`mainnet-readiness.md` row 7.21), and that rule goes
+     from two companies stay a must before any mainnet Solana (`mainnet-readiness.md` row 7.24), and that rule goes
      into the manifest check in this phase.
   7. **The test run on a SOL send is silent unless something is wrong** (more leaving than shown, or it would fail),
      as on EVM.

@@ -7643,7 +7643,7 @@ findings are tracked with their own fixes.
   must never hold mainnet funds (the guide and the partner page say so). Not built, considered: a mainnet RPC read
   that the key doesn't exist there (TOCTOU: the account can be created after signing, and the vault has no mainnet
   RPC). A live app's delegate action, and any NEP-413 message, is valid wherever the account has the key; the popup
-  says so, and a live app's binding is a mainnet-readiness decision (row 1.21).
+  says so, and a live app's binding is a mainnet-readiness decision (row 1.29).
 
 Status: **fixed** (a), (b), (c), (d), (f), (g), (n), (r) ((r) live on sandbox-dev); **fixed in code** (h) (the keys on chain change at each env's next `deploy-contract`); **fixed on sandbox-dev** (e) (the governance contract and watchdog run there
 since 2026-10-30; mainnet ships with them once its delay, council and watchdog account are set up: D80, D81, D86);

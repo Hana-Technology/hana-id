@@ -2,7 +2,7 @@
 // Sui entry itself imports without it.
 import { HanaError, RpcCode } from '@hana-id/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MYSTEN_SUI_MISSING, loadMystenSui, mystenSuiLoader } from '../src/sui-peer.ts';
+import { MYSTEN_SUI_MISSING, MYSTEN_SUI_WRONG_MAJOR, loadMystenSui, mystenSuiLoader } from '../src/sui-peer.ts';
 
 afterEach(() => {
   vi.doUnmock('@mysten/sui/transactions');
@@ -17,7 +17,11 @@ const fakeModules = (): readonly [unknown, unknown] => {
     }
   }
   class SuiGrpcClient {}
-  return [{ Transaction }, { SuiGrpcClient }];
+  // 2.x's markers (sui-peer.ts): isSuiGrpcClient from 2.0, normalizedTypeToMoveTypeSignature until 3.0.
+  return [
+    { Transaction, normalizedTypeToMoveTypeSignature: () => null },
+    { SuiGrpcClient, isSuiGrpcClient: () => true },
+  ];
 };
 
 describe('loadMystenSui', { retry: 0 }, () => {
@@ -72,6 +76,51 @@ describe('loadMystenSui', { retry: 0 }, () => {
     const sui = await load();
     expect(await load()).toBe(sui);
     expect(importer).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('the major version (the peer range, ^2.23.2)', { retry: 0 }, () => {
+  // Each copy is a dev-only alias of the published package at that version (package.json).
+  const real = (v: 'sui' | 'sui-1' | 'sui-2-latest' | 'sui-3') => async (): Promise<readonly [unknown, unknown]> => {
+    switch (v) {
+      case 'sui':
+        return Promise.all([import('@mysten/sui/transactions'), import('@mysten/sui/grpc')]);
+      case 'sui-1':
+        return Promise.all([import('@mysten/sui-1/transactions'), import('@mysten/sui-1/grpc')]);
+      case 'sui-2-latest':
+        return Promise.all([import('@mysten/sui-2-latest/transactions'), import('@mysten/sui-2-latest/grpc')]);
+      case 'sui-3':
+        return Promise.all([import('@mysten/sui-3/transactions'), import('@mysten/sui-3/grpc')]);
+    }
+  };
+
+  it.each([
+    ['2.23.2 (the range’s low end, Sodax’s kit’s)', 'sui'],
+    ['2.39.1 (the last 2.x)', 'sui-2-latest'],
+  ] as const)('takes %s', async (_label, v) => {
+    const [t] = await real(v)();
+    const sui = await mystenSuiLoader(real(v))();
+    expect(sui.Transaction).toBe((t as { Transaction: unknown }).Transaction);
+  });
+
+  it.each([
+    ['1.45.2 (the last 1.x)', 'sui-1'],
+    ['3.1.2', 'sui-3'],
+  ] as const)('refuses %s with -32603 and the major-version message, before anything is built with it', async (_label, v) => {
+    const error = await mystenSuiLoader(real(v))().catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(HanaError);
+    expect(error).toMatchObject({ code: RpcCode.internal, message: MYSTEN_SUI_WRONG_MAJOR });
+    expect(MYSTEN_SUI_WRONG_MAJOR).toBe('@hana-id/sodax/sui needs @mysten/sui 2.x (^2.23.2)');
+  });
+
+  it('refuses a copy with one marker of 2.x but not the other', async () => {
+    const [t, g] = fakeModules() as [Record<string, unknown>, Record<string, unknown>];
+    for (const modules of [
+      [{ ...t, normalizedTypeToMoveTypeSignature: undefined }, g],
+      [t, { ...g, isSuiGrpcClient: 'yes' }],
+    ]) {
+      await expect(mystenSuiLoader(async () => modules as [unknown, unknown])()).rejects.toMatchObject({ message: MYSTEN_SUI_WRONG_MAJOR });
+    }
   });
 });
 

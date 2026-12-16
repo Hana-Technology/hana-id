@@ -64,10 +64,11 @@ Two more entry points, `@hana-id/sodax/solana` and `@hana-id/sodax/sui` (release
 Passport's Solana and Sui wallet for Sodax apps: an entry in the wallet lists of Sodax's wallet kit, and a provider
 for apps that call `@sodax/sdk` themselves. Solana devnet and Sui testnet only, plain and token sends only; Sodax's own
 actions on these chains stay refused. Each exports its wallet-list chain id (`SODAX_SOLANA_CHAINS`,
-`SODAX_SUI_CHAINS`); the Solana wallet-list entry is built (below), the rest is coming. `@hana-id/sodax` itself loads
+`SODAX_SUI_CHAINS`); the Solana and Sui wallet-list entries are built (below), the direct providers are coming. `@hana-id/sodax` itself loads
 neither. The Sui entry uses your app's own `@mysten/sui`, an
 optional peer (`^2.23.2`, tested with 2.23.2): add it to your dependencies, as an optional peer isn't installed for
-you. The Sui entry imports without it; signing through it will reject with `-32603`.
+you. The Sui entry imports without it, and builds in Vite and webpack apps without it; signing through it rejects with
+`-32603` (also for a 1.x or 3.x copy).
 
 ### Solana wallet list
 
@@ -92,6 +93,30 @@ window was already open.
   `data.reason` says why: Sodax's calls are `solana_not_one_instruction`). The vault checks everything again.
 - Sodax runs on Solana mainnet, which Journear doesn't sign for yet: in a mainnet app the wallet is listed and its
   sends are refused.
+
+### Sui wallet list
+
+```ts
+import { registerSodaxSuiWallet } from '@hana-id/sodax/sui';
+
+const { wallet, unregister } = registerSodaxSuiWallet(hana, {
+  network: 'testnet',
+  grpcUrl: 'https://fullnode.testnet.sui.io:443', // your app's Sui testnet node
+});
+```
+
+Call it once after `createHana`, only where Journear has told you Sui is on. Journear Passport then appears in every
+Sui wallet list on the page that reads the Wallet Standard (Sodax's wallet kit, `@mysten/dapp-kit`). Connect,
+disconnect and `unregister()` behave as for Solana (above).
+
+- The account has the user's Sui address and public key (`hana.sui.publicKey`), on `sui:testnet` only.
+- `sui:signTransaction` and `sui:signPersonalMessage`, one per call. Not offered: `signAndExecuteTransaction`
+  (dapp-kit sends through your app's own client).
+- The wallet builds your app's transaction with your `@mysten/sui` on `grpcUrl`, which must be a Sui testnet node.
+  Only a plain SUI send or a token send (`hana.sui.tokenSend` builds one) is signed. Anything else, every Sodax swap,
+  deposit or message among them, is refused before the vault (`4100`; Sodax's calls are `sui_move_call`). The vault
+  checks everything again.
+- Sodax runs on Sui mainnet: in a mainnet app the wallet isn't listed (its chain is `sui:testnet`).
 
 ## What you can test with a test key
 

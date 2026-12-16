@@ -15,6 +15,9 @@
 //      "Solana", its web3.js objects declared), guide-sui.ts (section 8, "Sui", its @mysten/sui objects declared) and
 //      guide-errors.ts (section 13); then runs pack-smoke/run.mjs in Node: every exported subpath imports, createHana
 //      knows exactly the envs/*.json that set both Hana origins, HanaProvider server-renders.
+//   5. Bundles an app that imports @hana-id/sodax/sui with Vite and with webpack (pack-smoke/bundle-sui), still
+//      without @mysten/sui (its optional peer): both build, and each bundle, run in Node, registers the wallet and
+//      names the missing package on the first transaction.
 //
 //   pnpm run pack:check [--keep]      (--keep leaves the temp dir for inspection)
 //
@@ -69,6 +72,8 @@ const expectedEnvs = readdirSync(join(repoRoot, 'envs'))
 
 /** The files tsc checks in the project. */
 const CHECKED = ['types.ts', 'app.tsx', ...GUIDE_PARTS.map((p) => p.file)];
+/** webpack for step 5's bundle (Vite's version is the repo's apps'): webpack 5, as Next.js and most webpack apps use. */
+const BUNDLE_WEBPACK = '5.113.0';
 /** The registry packages the guide's samples import, besides Hana's: the NEAR samples' @near-js packages. */
 const GUIDE_NEAR_JS = ['@near-js/crypto', '@near-js/transactions', '@near-js/utils'] as const;
 
@@ -124,6 +129,8 @@ try {
   const coreDev = readJson(join(repoRoot, 'packages/core/package.json')).devDependencies as Record<string, string>;
   // The NEAR SDK the guide's transaction sample builds with, at the version Hana's own scripts use.
   const scriptsDeps = readJson(join(repoRoot, 'scripts/package.json')).dependencies as Record<string, string>;
+  // The bundlers of step 5: Vite at the version the repo's apps build with, webpack at BUNDLE_WEBPACK.
+  const demoDev = readJson(join(repoRoot, 'apps/demo/package.json')).devDependencies as Record<string, string>;
   const pin = (deps: Record<string, string>, name: string): string => {
     const v = deps[name];
     if (!v || !/^\d+\.\d+\.\d+$/u.test(v)) throw new Error(`${name} must be an exact devDependency (is ${String(v)})`);
@@ -148,6 +155,8 @@ try {
         // @types/node: @stellar/stellar-base's declarations (behind @hana-id/core/signers/stellar and /decode)
         // reference Node's Buffer without depending on it.
         devDependencies: {
+          vite: pin(demoDev, 'vite'),
+          webpack: BUNDLE_WEBPACK,
           '@types/node': pin(coreDev, '@types/node'),
           '@types/react': pin(reactDev, '@types/react'),
           '@types/react-dom': pin(reactDev, '@types/react-dom'),
@@ -158,6 +167,8 @@ try {
     )}\n`,
   );
   for (const f of ['types.ts', 'app.tsx', 'run.mjs']) copyFileSync(join(here, 'pack-smoke', f), join(project, f));
+  mkdirSync(join(project, 'bundle-sui'));
+  for (const f of ['entry.mjs', 'build.mjs', 'run.mjs']) copyFileSync(join(here, 'pack-smoke/bundle-sui', f), join(project, 'bundle-sui', f));
   for (const m of guideModules) writeFileSync(join(project, m.file), m.text);
   const compilerOptions = {
     target: 'ES2022',
@@ -187,6 +198,13 @@ try {
   }
   process.stdout.write('node run.mjs … ');
   console.log(run(process.execPath, ['run.mjs', JSON.stringify(expectedEnvs), JSON.stringify(subpaths)], project).trim());
+
+  // 5. The Sui entry in an app's bundle, without @mysten/sui.
+  const bundles = join(project, 'bundle-sui');
+  process.stdout.write('vite and webpack build of @hana-id/sodax/sui … ');
+  console.log(run(process.execPath, ['build.mjs'], bundles).trim());
+  process.stdout.write('node bundle-sui/run.mjs … ');
+  console.log(run(process.execPath, ['run.mjs', 'dist-vite/entry.js', 'dist-webpack/entry.js'], bundles).trim().split('\n').join('; '));
 
   console.log(`\npack check passed (version ${version}, envs ${expectedEnvs.join(', ')}):\n  ${rows.join('\n  ')}`);
   if (keep) console.log(`kept ${tmp}`);

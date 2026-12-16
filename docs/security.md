@@ -5606,21 +5606,24 @@ call, so it rests on gates that all fail closed:
   (`PROGRAM_REVIEW_NOTES`) holds for that path; the gate checks all of it at run time (`isSignedReview`). The core
   tests read the real files: the table is exactly the notes on disk, and each signed record's note, decision and
   signer (`docs/program-review.md`) are there. Every entry is unsigned and the table is empty today; the swaps also
-  wait on Sodax's S1. With anything missing the window is today's, byte for byte (tests).
+  wait on Sodax's S1, Ethereum's two entries on S5 (the delivery hook, open issue (u)). With anything missing the window is today's, byte for byte (tests).
 - **The window's own reading only**: the card comes from the window's decoding of the bytes it signs (the shared
   reader, piece A), checked against the pinned table and the entry's program and chain; nothing from the partner page
   is read. The user's own addresses come from the vault (above, piece B); without them there's no card.
 - **Both ends reviewed**: an entry is one per source network and reading (`sodax-{network}-{swap|bridge}`); a card
   needs the destination network's own entry of the same reading live too (`destinationCovered`, the only place this
   rule is decided), and a payout on the source's own network matches no entry. A network is on exactly when its
-  entries are signed. Arbitrum's two entries are unsigned: until they are, every route from or to Arbitrum is
-  today's window, whatever else is signed (tests).
+  entries are signed. Arbitrum's two entries and piece F4's nine (Optimism, Polygon, Avalanche and Ethereum a swap and
+  a bridge each, BNB Chain a swap only) are unsigned: until they are, every route from or to those networks is
+  today's window, whatever else is signed (tests). BNB Chain has no bridge entry and no vault member, so no bridge ever
+  reaches it (D1131 point 3).
 - **Exact or not at all**: a swap's deposit, approved amount and intent input must be equal (with a partner fee: the
   input and the fee together), the payout on a covered network to the user's own account, no extra native value, one
   operation (no fee-bump). The same bytes
-  on any other network (Base Sepolia, OP, BNB, Polygon, Ethereum, an unknown chain, Stellar's testnet) match no entry
-  (P6's test); Base's bytes on Arbitrum and Arbitrum's on Base are red (each deposit's hub wallet is derived from its
-  own network's relay id, so the other network's is someone else's). A one-byte change to the calldata or the hub data never gives a card that says something else.
+  on any other network (Base Sepolia, an unknown chain, Stellar's testnet) match no entry (P6's test); Base's bytes on
+  any other Sodax EVM network at the same asset manager address (Arbitrum, Optimism, Polygon, BNB Chain), and each
+  of those networks' on any other, are red or today's window, never a card (each deposit's hub wallet is derived from
+  its own network's relay id, so the other network's is someone else's; tests per network). A one-byte change to the calldata or the hub data never gives a card that says something else.
 - **Money that leaves the user is never shown as theirs** (the plan's decision 1: red, no card): a deposit into a hub
   wallet that isn't the signer's own, or an intent whose creator or source isn't, is red with W8 ("This pays someone
   else, not you."), decided from the bytes alone; a payout to a chain Journear can't read is red with W7. A payout to
@@ -8244,24 +8247,47 @@ not prevented).** Read from the chain on 2026-12-15 by `check-reviewed-programs`
 agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.md` "Sodax upgrade watch"):
 - Sonic's Intents, Hub Asset Manager and Hub Wallet Factory and Base's Asset Manager, the programs every Sodax deposit
   the mainnet demo signs goes through, are upgradeable proxies (UUPS). Their owner is a Safe (v1.4.1) needing **3 of
-  4** signatures, the same four signers on Sonic, on Base and on Arbitrum (read 2026-12-16, where Arbitrum's Asset
-  Manager, one address with Base's, and message layer have the same owner), no module and no guard. **No timelock** sits between the
+  4** signatures, the same four signers on Sonic and on every EVM spoke (read 2026-12-16: Base, Arbitrum, Optimism,
+  Polygon, BNB Chain, Avalanche and Ethereum, each network's Asset Manager and message layer owned by the Safe on
+  that network; Ethereum's runs the L1 singleton), no module and no guard. **No timelock** sits between the
   Safe and the programs: three signatures replace a program's code in one transaction, effective at once. The same
   holds for the code those programs run a deposit through (read 2026-12-16, now on the watch): the sodaUSDC vault (a
-  UUPS proxy owned by the Safe), the eight hub asset tokens (UUPS proxies owned by the Hub Asset Manager, which the Safe
+  UUPS proxy owned by the Safe), the seventeen hub asset tokens (UUPS proxies owned by the Hub Asset Manager, which the Safe
   upgrades through `upgradeToken`), and the hub wallet's code, which every user's hub wallet delegates to and which
   the Safe re-points in one transaction (`updateWalletImplementation`; the code itself has no upgrade opcode). The
-  message layer (`0x4555…88eD`, ConnectionV3, on Sonic, Base and Arbitrum) is a UUPS proxy owned by the same Safe; it
-  accepts a message on **3 of 3** validators on Sonic (from Base, Stellar and Arbitrum) and **2 of 2** on Base and on
-  Arbitrum (every delivery from the hub), sets the Safe can replace with `updatePerChainValidators` and
-  `updateValidators`. Arbitrum's asset manager and message layer implementations (`0x6bc8…079b`, `0x53ea…8165`) are
-  Base's byte for byte but for the places the code holds its own address (compared 2026-12-16); Sourcify has no entry
-  for Arbitrum's message layer address itself, so that it runs Base's verified source rests on this comparison.
+  message layer (`0x4555…88eD`, ConnectionV3, on Sonic and every EVM spoke but BNB Chain, where it is `0xa143…8484`)
+  is a UUPS proxy owned by the same Safe; it accepts a message on **3 of 3** validators on Sonic (from each of the
+  eight networks) and **2 of 2** on each EVM spoke (every delivery from the hub), sets the Safe can replace with
+  `updatePerChainValidators` and `updateValidators`. Arbitrum's, Optimism's, Polygon's and Avalanche's asset manager
+  implementations and every spoke's message layer implementation are Base's byte for byte but for the places the code
+  holds its own address, and BNB Chain's asset manager runs Base's implementation itself (compared 2026-12-16); Base's
+  asset manager implementation is verified on Sourcify (exact match), so that the others run Base's verified source
+  rests on this comparison. **Ethereum's asset manager is another build** (`0x8a52…b17e`,
+  10,538 bytes, a Sourcify "match": the code, not its metadata hash): the same 19 functions; the deposit (`transfer`)
+  is the same source as Base's, so the reading of what a user sends holds; its delivery (`recvMessage`) adds a
+  reentrancy guard and, when a delivery carries data and the receiver is a contract, calls the receiver's
+  `hook(token, amount, data)`. What that means, read from the source and the reader:
+  - The hook runs only when the delivery's `data` is non-empty **and** the recipient has code (`data.length > 0 &&
+    recipient.code.length > 0`): a plain account (an EOA) never triggers it.
+  - A request Journear shows as a card never carries delivery data: the reader refuses a swap whose intent data is
+    anything but one partner-fee entry (a delivery entry, a hook, any other type: `sodax-deposit.ts`
+    `swapFeeEntry`, "a swap carrying intent data other than one partner fee") and a bridge whose transfer carries
+    data ("a bridge transfer carrying data"). So a carded payout on Ethereum reaches the user's account with empty
+    data, and no hook runs.
+  - Open: an EOA with an EIP-7702 delegation has code, and anyone can send it a delivery with data from the hub, so
+    the hook would run the delegate's code with the asset manager as the caller. **Journear never gives a user's
+    account a 7702 delegation on Ethereum**: the only pinned delegate is on a local test chain (31337,
+    `evm-sponsor/delegates.ts`), `signAuthorization` refuses chainId 0, any chain without a pinned delegate and any
+    address but the pinned one, and raw `eth_sign` is refused (4200; `personal_sign` adds the EIP-191 prefix, which
+    no authorization has). A user who exports the key and delegates the account elsewhere is outside this.
+  - Ethereum's two entries wait on S5 (Sodax's written answer on this build, `waitsOn`), so a signature alone can't
+    make them live; every route to Ethereum needs Ethereum's own entry live too, so none goes live before S5 is
+    answered.
 - **The MPC relay: one Safe transaction, no upgrade, gives a stranger the deposits.** `setMpcCaller` plus
   `setRelayMode(30 or 27, MPC)` on the Hub Asset Manager: the manager then mints that chain's hub assets with no
-  message-layer check, and every user's hub wallet runs calls (`recvMessage`) for the MPC caller. All three modes are 0
-  (the message layer) today; the check watches them (`relayMode[30]`, `relayMode[27]`, `relayMode[23]` for Arbitrum),
-  not the caller.
+  message-layer check, and every user's hub wallet runs calls (`recvMessage`) for the MPC caller. All eight modes are 0
+  (the message layer) today; the check watches each (`relayMode[relay id]`: 30, 27, 23, 24, 5, 4, 6, 2), not the
+  caller.
 - Stellar's Asset Manager (`CCGF…HCJ3`, a Soroban contract) stores as its `Admin` an account whose own key has weight
   0 and whose three signers of weight 1 meet thresholds of 2: **2 of 3**, no timelock seen. That this `Admin` is what
   can replace the contract's Wasm is assumed, not confirmed (no public source).
@@ -8269,14 +8295,17 @@ agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.
   anyone fill an intent, take a different partner fee than the bytes say), and the window would read them exactly as
   before. The owner can also choose which solvers fill and add spoke chains, and on the intents contract move what it
   holds for pending intents, their fees included (`ownerCancelIntent`, `rescueToken`, read for piece D), and on the hub
-  re-point a spoke token to another hub asset (`overrideToken`; watched for the eight listed tokens), set the MPC caller
-  and the vault's fees and caps; those are not watched, nor the message layer's executors, or the code behind the
+  re-point a spoke token to another hub asset (`overrideToken`; watched for the seventeen listed tokens), set the MPC
+  caller and the vault's fees and caps; those are not watched, nor the message layer's executors, the rate-limit
+  contracts' own stored limits, or the code behind the
   Stellar contract's `Connection` (Stellar's message layer, with its validators) and `RateLimit`: the addresses it
   stores are compared, the contracts at them are not read.
 - What exists: `check-reviewed-programs <env>` (also `deploy-check <env> --only reviewed-programs`) compares the
   implementation, code hashes, owner and the Safe's signers, modules, guard and fallback handler, the hub wallet's code
   as the factory names it and its lack of upgrade opcodes, the Hub Asset Manager's relay modes, token map, spoke asset
-  managers, message layer and wallet factory, and the message layer's code, owner and validator sets (EVM) and the Wasm
+  managers, message layer and wallet factory, each spoke asset manager's own `connection` and `rateLimit` (which the
+  Safe re-points with no upgrade: a message layer that takes any message would release the spoke's deposits) and its
+  rate-limit contract, and the message layer's code, owner and validator sets (EVM) and the Wasm
   hash, the admin's signers and every other value the instance stores (`Connection`, `Executor`, `HubAssetManager`,
   `HubChainId`, `RateLimit`: a value changed, added or gone fails) (Stellar) with the record, read-only, after checking that both providers are fresh and
   close to each other; any difference, a disagreement, a stale or lagging provider or an empty answer fails, names the

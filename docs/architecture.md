@@ -2273,10 +2273,11 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    Stellar) is read by the shared Sodax reader (`packages/core/src/sodax-deposit.ts`: `readSodaxEvmDeposit`,
    `readSodaxStellarDeposit`, `readSodaxDeposit` for a whole request; the pinned Sodax programs in `SODAX`; the hub
    wallet derived offline). Sodax's networks are one table (`packages/core/src/sodax-networks.ts` `SODAX_NETWORKS`,
-   Base, Stellar and Arbitrum (chain 42161, relay id 23) today: id, name, chain id or passphrase, relay id, asset
-   manager; `SODAX_USDC_VAULT_MEMBERS`, the bridge's USDC on each). The demo's listing names Base and Stellar only, so a
-   deposit on Arbitrum is unread ("a Sodax deposit on a chain Journear doesn't list") and a swap or bridge to it is
-   refused as before. The reader takes a deposit's network from its own chain id (and asset manager), derives the
+   Base, Stellar, Arbitrum (chain 42161, relay id 23), Optimism (10, 24), Polygon (137, 5), BNB Chain (56, 4),
+   Avalanche (43114, 6) and Ethereum (1, 2) today: id, name, chain id or passphrase, relay id, asset manager;
+   `SODAX_USDC_VAULT_MEMBERS`, the bridge's USDC on each but BNB Chain). The demo's listing names Base and Stellar
+   only, so a deposit on any later network is unread ("a Sodax deposit on a chain Journear doesn't list") and a swap
+   or bridge to it is refused as before. The reader takes a deposit's network from its own chain id (and asset manager), derives the
    hub wallet from that network's relay id, and lets a swap or bridge deliver only to a network the caller's listing
    has, a swap's output being one of that destination network's own listed assets. It never throws: a deposit is read completely (`deposit`, `swap`, `bridge`) or not
    (`unread`, with the reason and the words), and the demo turns `unread` into its refusal. The approval window
@@ -4235,15 +4236,17 @@ user's own addresses" has the trust and its limits.
 ### Reviewed program calls (simpler approvals piece 6, piece C, D1078; built, off in every env, every entry unsigned)
 
 Journear's own list of program calls it has read in full and the Tech Lead has signed: a call on it gets a title and
-a "What changes" card of its own instead of the red "can't check" box. Today it holds Sodax's six: one entry per
-source network and reading (a swap and the USDC bridge, from Base, from Stellar and from Arbitrum). Nothing on screen
-changes yet: the window's switch is off in every env, and an entry without its signed review counts as absent.
-Arbitrum's two would show nothing even when signed until the vault sends `ownAddresses` for Arbitrum requests: it
-reads with the demo's listing, which names Base and Stellar only.
+a "What changes" card of its own instead of the red "can't check" box. Today it holds Sodax's fifteen: one entry per
+source network and reading (a swap and the USDC bridge from Base, Stellar, Arbitrum, Optimism, Polygon, Avalanche and
+Ethereum; a swap only from BNB Chain, which has no vault member). Nothing on screen changes yet: the window's switch is
+off in every env, and an entry without its signed review counts as absent. The later networks' entries (Arbitrum's
+since piece F2, the five of piece F4) would show nothing even when signed until the vault sends `ownAddresses` for
+their requests: it reads with the demo's listing, which names Base and Stellar only.
 
 - **The list** (`packages/core/src/reviewed-programs.ts` `REVIEWED_PROGRAMS`, frozen): each entry (`sodax-{network}-{swap|bridge}`)
   names its partner, its source network (`network`, a `SODAX_NETWORKS` id) with that network's chain and program
-  (Base's and Arbitrum's Sodax Asset Manager `0x348B…7Bc3`, one address on both, Stellar's `CCGF33…WHCJ3`), function
+  (Base's, Arbitrum's, Optimism's, Polygon's and BNB Chain's Sodax Asset Manager `0x348B…7Bc3`, one address on all
+  five, Avalanche's `0x5bDD…af86`, Ethereum's `0x39E7…59B4`, Stellar's `CCGF33…WHCJ3`), function
   (`transfer`), which of the reader's
   results it takes (`swap` or `bridge`), its pinned sources (`@sodax/types` and `@sodax/sdk` 2.2.0),
   the upgrade-watch records it rests on (`code`, `scripts/lib/reviewed-programs-record.ts`, built from the tables per
@@ -4255,16 +4258,22 @@ reads with the demo's listing, which names Base and Stellar only.
   agent's re-read, must be non-empty text when present and never signs), an ISO date, the entry's own id, program and `code` records, its note at
   `reviewNotePath` (`docs/program-reviews/<partner>/<date>-<entry>.md`) with a non-zero sha-256 that the checked-in
   notes table `PROGRAM_REVIEW_NOTES` holds for that path, and a decision; `isLiveReviewedCall` also needs `waitsOn`
-  empty. The core tests check the table against the files on disk. All six are `review: null` and the table is
-  empty; the two swaps wait on Sodax's S1 too.
+  empty. The core tests check the table against the files on disk. All fifteen are `review: null` and the table is
+  empty; the eight swaps wait on Sodax's S1 too, and Ethereum's two entries on S5 (its asset manager's delivery hook,
+  `docs/security.md` open issue (u)), which also holds every route to Ethereum. Each EVM network's records in an
+  entry's code list include its asset manager's own settings (`sodax-asset-manager-settings-<network>`) and its rate
+  limit (`sodax-rate-limit-<network>`).
 - **The hub-asset table** (`packages/core/src/sodax-hub-assets.ts` `SODAX_HUB_ASSETS`, `REVIEWED_SODAX_LISTING`): the
-  eight assets the entries cover (ETH, USDC, EURC on Base; XLM, USDC, EURC on Stellar; ETH, USDC on Arbitrum), each
-  with its network (a
+  seventeen assets the entries cover (ETH, USDC, EURC on Base; XLM, USDC, EURC on Stellar; ETH and USDC on Arbitrum,
+  Optimism and Ethereum; POL and USDC on Polygon; AVAX and USDC on Avalanche; BNB on BNB Chain, without its
+  Binance-Peg USDC, D1131 point 3; no USDT), each with its network (a
   `SODAX_NETWORKS` id), spoke token, decimals and hub asset, pinned against `@sodax/types`
   (`packages/sodax/test/sodax-hub-assets.test.ts`, which also checks each network's chain id, asset manager and relay
-  id) and the demo's table (Arbitrum's two from Sonic's `assetInfo`, not in the demo). The listing is built for every
-  network the table has a token on (`sodaxListingOf`): Base is 8453 only and Arbitrum 42161 only, so the same bytes on
-  any other EVM chain or Stellar's test network match no entry.
+  id) and the demo's table (the later networks' from Sonic's `assetInfo`, not in the demo). The listing is built for
+  every network the table has a token on (`sodaxListingOf`): each EVM network by its own chain id only (Base 8453,
+  Arbitrum 42161, Optimism 10, Polygon 137, BNB Chain 56, Avalanche 43114, Ethereum 1), so the same bytes on any other
+  EVM chain or Stellar's test network match no entry. Avalanche's USDC is on the known-token list from Circle's own
+  USDC address page (read 2026-12-17).
 - **The reading** (`sodaxReviewedReading(decoded, signer, { own, nowMs, list, notes })`, pure, never throws): the shared reader
   (`readSodaxDeposit`, piece A) over the table, with the user's own addresses (piece B's `ownAddresses`, used only when
   the signing chain's one is the request's `address`). A card needs a live entry for the program and the reading's

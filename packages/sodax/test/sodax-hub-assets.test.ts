@@ -9,12 +9,21 @@ import { ChainKeys, relayConfig, spokeChainConfig } from '@sodax/types';
 import { describe, expect, it } from 'vitest';
 
 type Token = { symbol: string; address: string; hubAsset: string; decimals: number };
-type Spoke = { chain: { chainId: number | string }; addresses: { assetManager: string }; supportedTokens: Record<string, Token> };
+type Spoke = { chain: { chainId: number | string }; addresses: { assetManager: string; connection?: string }; supportedTokens: Record<string, Token> };
 const configOf = (key: string): Spoke => (spokeChainConfig as unknown as Record<string, Spoke>)[key]!;
 const tokensOf = (key: string) => Object.values(configOf(key).supportedTokens);
 
 /** Each Sodax network of Journear's table, by its id, as @sodax/types keys it. A network missing here fails the test. */
-const SODAX_KEYS: Readonly<Record<string, string>> = { base: ChainKeys.BASE_MAINNET, stellar: ChainKeys.STELLAR_MAINNET, arbitrum: ChainKeys.ARBITRUM_MAINNET };
+const SODAX_KEYS: Readonly<Record<string, string>> = {
+  base: ChainKeys.BASE_MAINNET,
+  stellar: ChainKeys.STELLAR_MAINNET,
+  arbitrum: ChainKeys.ARBITRUM_MAINNET,
+  optimism: ChainKeys.OPTIMISM_MAINNET,
+  polygon: ChainKeys.POLYGON_MAINNET,
+  bnb: ChainKeys.BSC_MAINNET,
+  avalanche: ChainKeys.AVALANCHE_MAINNET,
+  ethereum: ChainKeys.ETHEREUM_MAINNET,
+};
 const keyOf = (network: string): string => {
   const key = Object.hasOwn(SODAX_KEYS, network) ? SODAX_KEYS[network] : undefined;
   if (!key) throw new Error(`no @sodax/types key for the Sodax network ${network}`);
@@ -28,6 +37,18 @@ describe('the Sodax network table vs @sodax/types', () => {
     expect(config.addresses.assetManager).toBe(n.assetManager);
     if (n.kind === 'evm') expect(config.chain.chainId).toBe(n.chainId);
     expect((relayConfig.relayChainIdMap as unknown as Record<string, bigint>)[key]).toBe(BigInt(n.relayChainId));
+  });
+
+  // The upgrade watch's record (scripts/lib/reviewed-programs-record.ts) watches each EVM network's message layer at the
+  // address its network record names, or the hub's: that is Sodax's `connection` on the network (BNB Chain's is its own).
+  it.each(SODAX_NETWORKS.filter((n) => n.kind === 'evm').map((n) => [n.id, n] as const))('%s: the upgrade watch records Sodax’s message layer there', async (_id, n) => {
+    const { REVIEWED_PROGRAM_RECORD: R } = await import('../../../scripts/lib/reviewed-programs-record.ts');
+    const net = R.networks[n.id as keyof typeof R.networks] as { messageLayer?: string };
+    const layer = R.programs.find((p) => p.id === `sodax-message-layer-${n.id}`);
+    expect(layer).toMatchObject({ kind: 'evm-proxy', network: n.id });
+    const connection = configOf(keyOf(n.id)).addresses.connection!.toLowerCase();
+    expect((layer as { proxy: string }).proxy).toBe(connection);
+    expect(net.messageLayer ?? '0x4555ac13d7338d9e671584c1d118c06b2a3c88ed').toBe(connection);
   });
 
   it.each(SODAX_USDC_VAULT_MEMBERS.map((m) => [m.network, m] as const))('the sodaUSDC vault member on %s is Sodax’s USDC there', (_n, m) => {

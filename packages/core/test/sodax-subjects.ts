@@ -23,7 +23,7 @@ export interface StellarCall {
 }
 export interface Captured {
   readonly name: string;
-  readonly chain: 'base' | 'stellar' | 'arbitrum';
+  readonly chain: 'base' | 'stellar' | 'arbitrum' | 'optimism' | 'polygon' | 'bnb' | 'avalanche' | 'ethereum';
   readonly amount: string;
   readonly tx: EvmTx | StellarCall;
   readonly fee?: 'none' | 'percentage' | 'amount';
@@ -39,6 +39,13 @@ export const SDK_FIXTURES = CAPTURED as unknown as {
   /** Piece F2: every swap from or to Arbitrum's ETH and USDC (each fee mode), and the bridges that touch Arbitrum. */
   arbitrumSwaps: Captured[];
   arbitrumBridges: Captured[];
+  /**
+   * Piece F4 (Optimism, Polygon, BNB Chain, Avalanche, Ethereum): each network's tokens to and from Base's, Stellar's
+   * and Arbitrum's, its first token to every other F4 network's, the fee modes to and from Base USDC, and every bridge
+   * direction with a F4 vault member on one side.
+   */
+  f4Swaps: Captured[];
+  f4Bridges: Captured[];
 };
 
 /**
@@ -63,6 +70,16 @@ export const BASE_HUB_WALLET = '0xF05e4fB1A3917A7Fd722749047c2f6795Fa1368B';
 export const STELLAR_HUB_WALLET = '0x00504aAc4AfF32F24E4dD77b6b81d6aF2d936B6E';
 /** EVM_USER's hub wallet under Arbitrum's relay id 23: the factory's answer on both Sonic providers (2026-12-16 UTC). */
 export const ARBITRUM_HUB_WALLET = '0xB55cc9d26eDB051F7182A6C4cd7e9E88f5a29dF3';
+/** EVM_USER's hub wallet under each F4 network's relay id: the factory's answers on both Sonic providers (2026-12-16 about 20:40 UTC). */
+export const F4_HUB_WALLETS = {
+  optimism: '0x625Ca368c3792c9d88Ef3A0bC23322144AE6Ff6e',
+  polygon: '0x23cfE65BbF42aeCc63495Cb17210Ba3274F6d8F4',
+  bnb: '0xbC95838C1c828858B82be7C7266bc728aa4f85ad',
+  avalanche: '0xFACad9370C4e65b19033230785C89E000fAa818A',
+  ethereum: '0x2DdcA6D59DFdC52b8b6A38E6988950c1259E4484',
+} as const;
+/** Each captured EVM chain's chain id. */
+export const CAPTURED_CHAIN_IDS = { base: 8453, arbitrum: 42161, optimism: 10, polygon: 137, bnb: 56, avalanche: 43114, ethereum: 1 } as const;
 export const AM_STELLAR = SODAX.assetManagers.stellar;
 export const AM_BASE = SODAX.assetManagers.evm[8453] as Hex;
 
@@ -95,7 +112,7 @@ export const stellarSubject = (ops: xdr.Operation[], o: { passphrase?: string; f
 };
 
 export const subjectOf = (c: Captured, o: { chainId?: number; address?: string; passphrase?: string; to?: Hex } = {}): ApprovalSubject =>
-  c.chain === 'stellar' ? stellarSubject([depositOp(scArgs(c.tx as StellarCall))], o) : evmSubject({ ...(c.tx as EvmTx), ...(o.to ? { to: o.to } : {}) }, o.chainId ?? (c.chain === 'arbitrum' ? 42161 : 8453), o.address);
+  c.chain === 'stellar' ? stellarSubject([depositOp(scArgs(c.tx as StellarCall))], o) : evmSubject({ ...(c.tx as EvmTx), ...(o.to ? { to: o.to } : {}) }, o.chainId ?? CAPTURED_CHAIN_IDS[c.chain], o.address);
 
 // ---- changing one field of a Base request ----
 

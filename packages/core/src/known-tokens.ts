@@ -77,6 +77,8 @@ const NEAR_API_JS_TOKENS = 'https://github.com/near/near-api-js (src/tokens, mai
 const READ_SOLANA = '2026-12-16';
 /** The day Circle's two pages were read for their Sui Testnet row (Sui phase 3). */
 const READ_SUI = '2026-12-16';
+/** The day Circle's USDC page was read for its Avalanche C-Chain row (Sodax piece F4). */
+const READ_AVALANCHE = '2026-12-17';
 
 const usdc = (sources: readonly string[] = [CIRCLE_USDC, CIRCLE_DECIMALS]): KnownTokenEntry => Object.freeze({ symbol: 'USDC', name: 'USD Coin', decimals: 6, kind: 'token', sources, read: READ });
 const eurc = (): KnownTokenEntry => Object.freeze({ symbol: 'EURC', name: 'Euro Coin', decimals: 6, kind: 'token', sources: [CIRCLE_EURC, CIRCLE_DECIMALS], read: READ });
@@ -108,6 +110,8 @@ export const KNOWN_TOKENS: KnownTokenList = Object.freeze({
     137: Object.freeze({ '0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359': usdc() }), // Polygon PoS
     8453: Object.freeze({ '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913': usdc(), '0x60a3E35Cc302bFA44Cb288Bc5a4F316Fdb1adb42': eurc() }), // Base
     42161: Object.freeze({ '0xaf88d065e77c8cC2239327C5EDb3A432268e5831': usdc() }), // Arbitrum One
+    // Circle's page read again 2026-12-17 for its Avalanche C-Chain row (Sodax piece F4).
+    43114: Object.freeze({ '0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E': Object.freeze({ ...usdc(), read: READ_AVALANCHE }) }), // Avalanche C-Chain
     // Test networks.
     11155111: Object.freeze({ '0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238': usdc(), '0x08210F9170F89Ab7658F0B5E3fF39b0E03C594D4': eurc() }), // Ethereum Sepolia
     84532: Object.freeze({ '0x036CbD53842c5426634e7929541eC2318f3dCF7e': usdc(), '0x808456652fdb597867f38412077A9182bf77359F': eurc() }), // Base Sepolia

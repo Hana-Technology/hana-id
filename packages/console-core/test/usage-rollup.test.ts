@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import {
+  ROLLUP_APPS_PER_RUN,
   ROLLUP_CATCH_UP_DAYS,
   ROLLUP_FAILURES_MAX_CHARS,
   ROLLUP_OPEN_DAYS,
@@ -13,6 +14,8 @@ import {
   finalizeUsageDaysSql,
   isFinalPeriod,
   isUtcDay,
+  rollupSlice,
+  rollupStateCode,
   rollupWindow,
   sqlText,
   upsertUsageDaysSql,
@@ -32,14 +35,38 @@ describe('rollupWindow and finalThrough', () => {
     expect(rollupWindow(at('2032-03-01T00:00:00Z'))).toEqual({ dayFrom: '2032-02-27', monthFrom: '2032-02-01', to: '2032-03-01' });
   });
 
-  it('after an outage, reads from the last good run’s window, at most 31 days back; a last run in the future is ignored', () => {
+  it('after an outage, reads from the last good run’s window, at most 7 days back; a last run in the future is ignored', () => {
     const now = at('2031-03-10T10:00:00Z');
     expect(rollupWindow(now, now - 5 * DAY)).toEqual({ dayFrom: '2031-03-02', monthFrom: '2031-03-01', to: '2031-03-10' });
     expect(rollupWindow(now, at('2031-03-03T00:00:00Z'))).toEqual({ dayFrom: '2031-02-28', monthFrom: '2031-02-01', to: '2031-03-10' });
-    expect(ROLLUP_CATCH_UP_DAYS).toBe(31);
-    expect(rollupWindow(now, now - 400 * DAY)).toEqual(rollupWindow(now, now - 31 * DAY));
+    expect(ROLLUP_CATCH_UP_DAYS).toBe(7);
+    expect(rollupWindow(now, now - 400 * DAY)).toEqual(rollupWindow(now, now - 7 * DAY));
+    expect(rollupWindow(now, now - 400 * DAY).dayFrom).toBe('2031-02-28');
     expect(rollupWindow(now, now + DAY)).toEqual(rollupWindow(now));
     expect(rollupWindow(now, now - 60_000)).toEqual(rollupWindow(now));
+    // With the apps in slices, from the slice's previous turn: `slices` − 1 hours before the last good run.
+    expect(rollupWindow(at('2031-03-10T00:30:00Z'), at('2031-03-09T23:30:00Z'), 3).dayFrom).toBe('2031-03-06');
+  });
+
+  it('a run reads at most 40 apps: the slice of its hour, each slice in turn', () => {
+    expect(ROLLUP_APPS_PER_RUN).toBe(40);
+    const apps = Array.from({ length: 95 }, (_, i) => i);
+    const h = at('2031-03-10T00:00:00Z');
+    const seen = [0, 1, 2].map((k) => rollupSlice(apps, h + k * 3_600_000));
+    expect(seen.map((x) => x.slices)).toEqual([3, 3, 3]);
+    expect(seen.flatMap((x) => x.apps).sort((a, b) => a - b)).toEqual(apps);
+    expect(Math.max(...seen.map((x) => x.apps.length))).toBe(40);
+    expect(rollupSlice(apps.slice(0, 40), h)).toEqual({ apps: apps.slice(0, 40), slices: 1 });
+    expect(rollupSlice([], h)).toEqual({ apps: [], slices: 1 });
+  });
+
+  it('a failure code is stored lower case within the state CHECK (a SQLSTATE may hold capitals)', () => {
+    expect(rollupStateCode('pg_57P01')).toBe('pg_57p01');
+    expect(rollupStateCode('pg_XX000')).toBe('pg_xx000');
+    expect(rollupStateCode('connection')).toBe('connection');
+    expect(rollupStateCode('a-b c')).toBe('a_b_c');
+    expect(rollupStateCode('x'.repeat(80))).toHaveLength(64);
+    expect(rollupStateCode('')).toBe('unknown');
   });
 
   it('a day is final from D+3, a month from the 4th of the next; the window’s first day and the final day are the same', () => {
@@ -116,8 +143,11 @@ describe('the D1 statements, on SQLite with migration 0054', () => {
     expect(d.prepare('SELECT app_id, scope_id, failures_json, computed_at, final FROM app_usage_days').all()).toEqual([{ app_id: 'app_a', scope_id: 's_a', failures_json: '{"a":2,"b":1}', computed_at: 5, final: 0 }]);
     expect(upsert(d, [row()], 6)).toBe(0);
     expect(upsert(d, [row({ sign_ins: 4 })], 7)).toBe(1);
-    expect(d.prepare(finalizeUsageDaysSql('?1', '?2', '?3', '?4')).run('2031-03-09', '2031-03-09', '2031-02', '2031-02').changes).toBe(0);
-    expect(d.prepare(finalizeUsageDaysSql('?1', '?2', '?3', '?4')).run('2031-03-01', '2031-03-08', '2031-02', '2031-02').changes).toBe(1);
+    const fin = d.prepare(finalizeUsageDaysSql('?1', '?2', '?3', '?4', '?5'));
+    expect(fin.run('2031-03-09', '2031-03-09', '2031-02', '2031-02', '["app_a"]').changes).toBe(0);
+    // An app the run didn't read keeps its open row.
+    expect(fin.run('2031-03-01', '2031-03-08', '2031-02', '2031-02', '["app_h","app_x"]').changes).toBe(0);
+    expect(fin.run('2031-03-01', '2031-03-08', '2031-02', '2031-02', '["app_a"]').changes).toBe(1);
     expect(upsert(d, [row({ sign_ins: 5 })], 8)).toBe(0);
     expect(d.prepare('SELECT sign_ins, computed_at, final FROM app_usage_days').get()).toEqual({ sign_ins: 4, computed_at: 7, final: 1 });
     const lit = d.prepare(upsertUsageDaysSql(sqlText(JSON.stringify([row({ period: '2031-03-09', failures: { "it's": 1 } })])), '9'));

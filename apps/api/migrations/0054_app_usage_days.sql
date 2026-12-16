@@ -4,15 +4,17 @@
 -- 1. `app_usage_days`: one row per (app, period), `period` a UTC day `YYYY-MM-DD` or a UTC month `YYYY-MM`, with the
 --    counts of the usage ledger's `usage.platform_report` (migrations-usage 0014) for the platform-made apps of orgs
 --    whose platform switch is on. Counts only: no uid, User ID, Support ID, address, sub, IP, session, hash, amount or
---    web address, so no personal data (an erased person stays inside past totals, as in a frozen statement).
+--    web address, so no personal data (an erased person stays inside the final rows' totals, as in a frozen statement;
+--    an open row recomputed after the erasure counts them as no user any more).
 --    Written only by the API's hourly roll-up (apps/api/src/usage/rollup.ts) and staff's `admin <env> usage:rollup`
 --    backfill; nothing reads it until phase 2's routes. A row is `final` once its period is over by 3 days (a day from
 --    its 3rd day after, a month from the 4th of the next); a final row never changes (a trigger refuses any update and
 --    any insert that would replace it), and `app_id`, `org_id` and `period` never change. Kept 25 months, and 30 days
 --    after its app's deletion; a delete before either is refused by the database's own clock, whoever asks. The
 --    monthly retention job purges it (AdminRpc.purgeUsageDays).
--- 2. `usage_rollup_state`: one row, the roll-up's last good run (`ok_at`) and, while it fails, since when
---    (`failing_since`) and its last code. Times and a code only.
+-- 2. `usage_rollup_state`: one row, inserted here, the roll-up's last good run (`ok_at`) and, while it fails, since
+--    when (`failing_since`) and its last code (lower case: a SQLSTATE's capitals are lowered by the API); `created_at`
+--    starts the stretch before the first good run. Times and a code only.
 -- 3. `security_events` gains `usage_rollup_stale` (no good run for 6 hours, once per stretch; times and a code only).
 --    Rebuilt as 0050 did, every row and both indexes kept; the copy checks itself before the DROP (a difference inserts
 --    0, the CHECK refuses it, and the whole file rolls back with the old table untouched). No trigger or view names
@@ -84,8 +86,13 @@ CREATE TABLE usage_rollup_state (
   ok_at         INTEGER CHECK (ok_at IS NULL OR ok_at > 0),
   failing_since INTEGER CHECK (failing_since IS NULL OR failing_since > 0),
   last_code     TEXT CHECK (last_code IS NULL OR (length(last_code) BETWEEN 1 AND 64 AND last_code NOT GLOB '*[^a-z0-9_]*')),
+  created_at    INTEGER NOT NULL CHECK (created_at > 0),
   updated_at    INTEGER NOT NULL CHECK (updated_at > 0)
 );
+-- The row exists from the migration on: with no good run 6 hours after it (the job never running included), the
+-- API's check at :15 raises the stale notice (`created_at` is where a stretch with no good run yet starts).
+INSERT INTO usage_rollup_state (id, ok_at, failing_since, last_code, created_at, updated_at)
+  VALUES (1, NULL, NULL, NULL, unixepoch('now') * 1000, unixepoch('now') * 1000);
 
 CREATE TABLE security_events_new (
   id          TEXT PRIMARY KEY,

@@ -3,8 +3,12 @@
 // `app_usage_days` (API migration 0054) by the same rules (console-core usage-rollup.ts): the same apps (platform-made,
 // live, of orgs whose switch is on), the same ledger function (`usage.platform_report`, migrations-usage 0014), the same
 // upsert (only rows whose figures changed, never a final row) and the same finality (a day from D+3, a month from the
-// 4th of the next; only rows of its range are marked final). Run once after the migrations, and after an outage longer
-// than the job's 31-day catch-up (the rows the job could not reread stay open until then).
+// 4th of the next). Only whole months get a month row (from their 1st to their last day, or to today for the current
+// month), so a range ending mid-month never writes a partial month; only rows of its own range and apps are marked
+// final. `--from` is at most 24 months back, less a day: the ledger strips older uids and the app_users rows of users
+// last seen before then (D90), so an older day would read lower active and new users than it had. Run once after the
+// migrations, and after an outage longer than the job's 7-day catch-up (the rows the job could not reread stay open or
+// missing until then).
 //
 // The ledger is read as usage_admin over .secrets/<env>/neon-usage-admin.url (as support:lookup reads it; the URL and
 // password never reach a message). The API's D1 is reached privately (lib/d1.ts apiPrivateD1Execute), local by default,
@@ -23,7 +27,7 @@ import {
   sqlText,
   upsertUsageDaysSql,
   usageDayRowOf,
-  usageDaysCutoff,
+  monthsBefore,
   utcDay,
 } from '@hana-id/console-core';
 import { type Args, CliError } from './cli.ts';
@@ -31,9 +35,12 @@ import type { SupportLedgerConn } from './admin-support.ts';
 
 export const USAGE_ROLLUP_USAGE = `  usage:rollup --from <YYYY-MM-DD> [--to <YYYY-MM-DD>] [--yes]
                backfill the per-app usage report's copy (app_usage_days, D1132) from the usage ledger for the days
-               --from to --to (default today, UTC; at most 25 months back) and their months, as the hourly job
-               writes it (a final row is never changed). Reads the ledger as usage_admin
+               --from to --to (default today, UTC; at most 24 months back, less a day) and the months they cover
+               whole, as the hourly job writes it (a final row is never changed). Reads the ledger as usage_admin
                (.secrets/<env>/neon-usage-admin.url). Without --yes: reads and counts only`;
+
+/** The ledger's raw usage period (D90): uids and app_users rows older than this are stripped. */
+export const BACKFILL_MAX_MONTHS = 24;
 
 /** Rows per D1 statement: the rows go in the statement as one JSON literal (well under D1's 100 KB statement size). */
 export const BACKFILL_ROWS_PER_STATEMENT = 150;
@@ -69,13 +76,17 @@ const nextMonth = (month: string): string => {
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}`;
 };
 
-/** One ledger window per calendar month of from..to: its days inside the range, and the whole month. */
-export function backfillWindows(from: string, to: string): { dayFrom: string; monthFrom: string; to: string }[] {
-  const out: { dayFrom: string; monthFrom: string; to: string }[] = [];
+/**
+ * One ledger window per calendar month of from..to: its days inside the range, and whether the range covers the
+ * month whole (from its 1st to its last day, or to `today` for the current month): only then is its month row kept.
+ */
+export function backfillWindows(from: string, to: string, today = to): { dayFrom: string; monthFrom: string; to: string; wholeMonth: boolean }[] {
+  const out: { dayFrom: string; monthFrom: string; to: string; wholeMonth: boolean }[] = [];
   for (let m = from.slice(0, 7); m <= to.slice(0, 7); m = nextMonth(m)) {
     const first = `${m}-01`;
     const last = lastDayOf(m);
-    out.push({ dayFrom: from > first ? from : first, monthFrom: first, to: to < last ? to : last });
+    const end = to < last ? to : last;
+    out.push({ dayFrom: from > first ? from : first, monthFrom: first, to: end, wholeMonth: from <= first && (end === last || (end === today && m === today.slice(0, 7))) });
   }
   return out;
 }
@@ -90,12 +101,12 @@ export async function usageRollup(args: Args, where: string, deps: UsageRollupDe
   if (!isUtcDay(to)) throw new CliError('--to must be a UTC day YYYY-MM-DD');
   if (from > to) throw new CliError('--from must not be after --to');
   if (to > today) throw new CliError(`--to must not be after today (${today}, UTC)`);
-  const oldest = utcDay(usageDaysCutoff(now));
-  if (from < oldest) throw new CliError(`--from must not be before ${oldest}: the copy is kept 25 months (D1132), older rows would be purged`);
+  const oldest = utcDay(monthsBefore(now, BACKFILL_MAX_MONTHS) + 86_400_000);
+  if (from < oldest) throw new CliError(`--from must not be before ${oldest}: older days have lost their uids in the ledger (D90), so their user counts would read low`);
   const yes = args.flag('yes');
 
   const apps = (await deps.apiD1(ROLLUP_APPS_SQL)).map((r) => ({ id: String(r.id), org_id: String(r.org_id) }));
-  const windows = backfillWindows(from, to);
+  const windows = backfillWindows(from, to, today);
   if (apps.length === 0) {
     deps.log(`No platform-made apps of orgs with the platform switch on in ${where}: nothing to copy.`);
     return { apps: 0, months: windows.length, rows: 0, written: 0, finalized: 0 };
@@ -109,10 +120,15 @@ export async function usageRollup(args: Args, where: string, deps: UsageRollupDe
       let n = 0;
       for (let i = 0; i < groups.length; i += ROLLUP_GROUPS_PER_STATEMENT) {
         const got = await conn.query(ROLLUP_LEDGER_SQL, [JSON.stringify(groups.slice(i, i + ROLLUP_GROUPS_PER_STATEMENT)), w.dayFrom, w.monthFrom, w.to]);
-        for (const r of got) rows.push(usageDayRowOf(r as unknown as PlatformReportSqlRow, now));
-        n += got.length;
+        for (const r of got) {
+          const row = usageDayRowOf(r as unknown as PlatformReportSqlRow, now);
+          // A month row only for a month the range covers whole (or the current month through today).
+          if (row.period.length === 7 && !w.wholeMonth) continue;
+          rows.push(row);
+          n++;
+        }
       }
-      deps.log(`  ${w.monthFrom.slice(0, 7)} (days ${w.dayFrom} to ${w.to}): ${n} row(s) in the ledger`);
+      deps.log(`  ${w.monthFrom.slice(0, 7)} (days ${w.dayFrom} to ${w.to}${w.wholeMonth ? '' : '; no month row: not covered whole'}): ${n} row(s) in the ledger`);
     }
   } finally {
     await conn.close();
@@ -126,8 +142,13 @@ export async function usageRollup(args: Args, where: string, deps: UsageRollupDe
     const part = JSON.stringify(rows.slice(i, i + BACKFILL_ROWS_PER_STATEMENT));
     written += (await deps.apiD1(`${upsertUsageDaysSql(sqlText(part), String(now))} RETURNING 1 AS x`)).length;
   }
+  // Only the range's own rows and apps: days --from..--to, the months it covered whole.
   const f = finalThrough(now);
-  const finalized = (await deps.apiD1(`${finalizeUsageDaysSql(sqlText(from), sqlText(f.day), sqlText(from.slice(0, 7)), sqlText(f.month))} RETURNING 1 AS x`)).length;
+  const whole = windows.filter((w) => w.wholeMonth).map((w) => w.monthFrom.slice(0, 7));
+  const dayTo = to < f.day ? to : f.day;
+  const [monthFrom, monthTo] = whole.length ? [whole[0]!, whole.at(-1)! < f.month ? whole.at(-1)! : f.month] : ['9999-12', '0000-01'];
+  const ids = sqlText(JSON.stringify(apps.map((a) => a.id)));
+  const finalized = (await deps.apiD1(`${finalizeUsageDaysSql(sqlText(from), sqlText(dayTo), sqlText(monthFrom), sqlText(monthTo), ids)} RETURNING 1 AS x`)).length;
   deps.log(`Usage roll-up backfill (${where}): ${apps.length} app(s), ${windows.length} month(s), ${rows.length} row(s) read, ${written} written, ${finalized} marked final.`);
   return { apps: apps.length, months: windows.length, rows: rows.length, written, finalized };
 }

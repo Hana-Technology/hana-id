@@ -9,7 +9,8 @@
 // hourly run recomputes the days from today − 3 to today and the current month (with the previous one until its 4th),
 // so the run that makes a row final also recomputes it. After an outage the run reads back from the last good run's
 // window instead (at most ROLLUP_CATCH_UP_DAYS), so the days and months that closed meanwhile are recomputed before
-// they are made final.
+// they are made final. Only rows the run has just recomputed are made final: an app it didn't read keeps its open
+// rows (a day or month it never read stays missing, never a zero), for a later run or the backfill.
 /** Days after its own that a day row stays open (recomputed each hour); on the 3rd it is final. */
 export const ROLLUP_OPEN_DAYS = 3;
 /** No good run this long: one `usage_rollup_stale` security event (once per stretch of failures). */
@@ -22,8 +23,14 @@ export const ROLLUP_FAILURES_MAX_CHARS = 2048;
 export const ROLLUP_APPS_PER_CALL = 100;
 /** `usage.platform_report`'s own limit on its range (days, inclusive). */
 export const ROLLUP_MAX_RANGE_DAYS = 400;
-/** Groups per ledger statement (each one call of the function per window), well inside the writer's 5 s timeout. */
-export const ROLLUP_GROUPS_PER_STATEMENT = 20;
+/** Groups per ledger statement (each one call of the function per window): a run's slice is always one statement. */
+export const ROLLUP_GROUPS_PER_STATEMENT = 40;
+/**
+ * Apps an hourly run recomputes (the free plan's 10 ms CPU and 50 subrequests a run): with more, the apps are cut
+ * into slices of this size and each run takes the slice of its hour (rollupSlice), so each app is recomputed every
+ * `slices` hours (once an hour up to 40 apps, at least once a day up to 960).
+ */
+export const ROLLUP_APPS_PER_RUN = 40;
 
 /**
  * Every org's platform report in one ledger statement: `$1` the groups `[{org, apps}]` (each at most
@@ -52,7 +59,17 @@ export function rollupGroups(apps: readonly { id: string; org_id: string }[]): {
 }
 
 /** How far back an hourly run reads after an outage (from the last good run): longer ones need the backfill. */
-export const ROLLUP_CATCH_UP_DAYS = 31;
+export const ROLLUP_CATCH_UP_DAYS = 7;
+
+/** The apps of the run at `now` (apps sorted by org and id): its hour's slice of ROLLUP_APPS_PER_RUN, and how many. */
+export function rollupSlice<T>(apps: readonly T[], now: number): { apps: T[]; slices: number } {
+  const slices = Math.max(1, Math.ceil(apps.length / ROLLUP_APPS_PER_RUN));
+  const i = Math.floor(now / 3_600_000) % slices;
+  return { apps: apps.slice(i * ROLLUP_APPS_PER_RUN, (i + 1) * ROLLUP_APPS_PER_RUN), slices };
+}
+
+/** A failure code as `usage_rollup_state.last_code` stores it: lower case, `[a-z0-9_]`, at most 64 (pg_57P01 → pg_57p01). */
+export const rollupStateCode = (code: string): string => code.toLowerCase().replace(/[^a-z0-9_]/gu, '_').slice(0, 64) || 'unknown';
 
 const DAY_MS = 86_400_000;
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -71,11 +88,13 @@ export interface RollupWindow {
 }
 
 /**
- * The window of a run at `now` whose last good run was at `lastOkAt` (null: none yet): the window `lastOkAt`'s run read
- * through today, so nothing that closed in between is made final unread; at most ROLLUP_CATCH_UP_DAYS back.
+ * The window of a run at `now` whose last good run was at `lastOkAt` (null: none yet), with the apps cut into `slices`
+ * (rollupSlice): the window of the slice's previous turn (`slices` − 1 hours before `lastOkAt`) through today, so
+ * nothing that closed in between is made final unread; at most ROLLUP_CATCH_UP_DAYS back.
  */
-export function rollupWindow(now: number, lastOkAt: number | null = null): RollupWindow {
-  const from = lastOkAt === null || lastOkAt >= now ? now : Math.max(lastOkAt, now - ROLLUP_CATCH_UP_DAYS * DAY_MS);
+export function rollupWindow(now: number, lastOkAt: number | null = null, slices = 1): RollupWindow {
+  const prev = lastOkAt === null ? null : lastOkAt - (slices - 1) * 3_600_000;
+  const from = prev === null || prev >= now ? now : Math.max(prev, now - ROLLUP_CATCH_UP_DAYS * DAY_MS);
   const d = new Date(from);
   const prevMonth = d.getUTCDate() <= ROLLUP_OPEN_DAYS + 1;
   return {
@@ -229,12 +248,13 @@ ON CONFLICT (app_id, period) DO UPDATE SET ${[...COUNT_COLUMNS, 'failures_json',
 }
 
 /**
- * Marks final every open row of the run's range that is final by now: days `dayFrom`..`day`, months `monthFrom`..`month`
- * (`YYYY-MM`); `?1`..`?4` or literals. A row older than the range (an outage longer than the catch-up) stays open, so
- * the backfill can still rebuild it.
+ * Marks final the open rows that are final by now among those the run has just recomputed: apps `apps` (a JSON array
+ * of ids), days `dayFrom`..`day`, months `monthFrom`..`month` (`YYYY-MM`); `?1`..`?5` or literals. An app the run
+ * didn't read (its org switched off, another slice's) and a row older than the range keep their open rows, so a
+ * later read or the backfill still rebuilds them.
  */
-export const finalizeUsageDaysSql = (dayFrom: string, day: string, monthFrom: string, month: string): string =>
-  `UPDATE app_usage_days SET final = 1 WHERE final = 0 AND ((length(period) = 10 AND period >= ${dayFrom} AND period <= ${day}) OR (length(period) = 7 AND period >= ${monthFrom} AND period <= ${month}))`;
+export const finalizeUsageDaysSql = (dayFrom: string, day: string, monthFrom: string, month: string, apps: string): string =>
+  `UPDATE app_usage_days SET final = 1 WHERE final = 0 AND app_id IN (SELECT value FROM json_each(${apps})) AND ((length(period) = 10 AND period >= ${dayFrom} AND period <= ${day}) OR (length(period) = 7 AND period >= ${monthFrom} AND period <= ${month}))`;
 
 /** A SQLite string literal (for wrangler, which takes no bound values). */
 export const sqlText = (s: string): string => `'${s.replace(/'/gu, "''")}'`;

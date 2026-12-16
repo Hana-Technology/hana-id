@@ -49,7 +49,7 @@ import { LINK_ENDPOINTS, type LinkEndpoint, handleLinkEndpoint } from './links.t
 import { HOME_LINK_RETIRE_ENDPOINT, HOME_RETIRE_ENDPOINTS, RETIRE_ENDPOINTS, type RetireEndpoint, handleHomeRetire, handleHomeRetireCancel, handleRetireEndpoint, removalOn } from './retire.ts';
 import { syncEmailUsage } from './usage/email-sync.ts';
 import { syncIdentityUsage } from './usage/identity-sync.ts';
-import { rollupUsage } from './usage/rollup.ts';
+import { checkRollupStale, rollupUsage } from './usage/rollup.ts';
 import { ensureUsagePartitions } from './usage/partitions.ts';
 import { vaultMaintenance } from './vault/cron.ts';
 import { refreshSessionsFloor } from './vault/floor.ts';
@@ -373,6 +373,9 @@ export default {
     // Every quarter hour (D863): the NEAR relay's billing records read at FINAL, copied to the usage ledger, lateness checked.
     // Also outside `jobs`; never fails the run (nothing to do before migration 0023).
     const nearBilling = quarter ? nearBillingMaintenance(env).catch(() => undefined) : undefined;
+    // D1132: the usage roll-up's stale check at :15, an invocation of its own, so a roll-up that never runs (or hangs
+    // in the hourly run) is noticed too. One D1 read; never fails the run.
+    const rollupStale = new Date(controller.scheduledTime).getUTCMinutes() === 15 ? checkRollupStale(env, controller.scheduledTime) : undefined;
     // D918: platform keys' activation, expiry and lapse (hourly). Outside `jobs` too; it logs its own failures and does
     // nothing before migration 0028.
     const platformKeys = isHourlyRun(controller.scheduledTime) ? platformKeysMaintenance(env).catch(() => log({ event: 'platform_keys_cron', outcome: 'error', code: 'internal' }, 'error')) : undefined;
@@ -414,6 +417,7 @@ export default {
     await evmRelayCheck;
     await nearBilling;
     await platformKeys;
+    await rollupStale;
     await floor;
     if (vault?.status === 'rejected') log({ event: 'vault_maintenance', outcome: 'error', code: 'internal' }, 'error');
     if (identity?.status === 'rejected') log({ event: 'identity_maintenance', outcome: 'error', code: 'internal' }, 'error');

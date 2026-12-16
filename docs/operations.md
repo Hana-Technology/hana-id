@@ -2615,11 +2615,40 @@ identity tokens, rejected and failed requests, and the failure codes with their 
   this build **requires 0054** (`--require-migrations DB:0054_app_usage_days.sql`).
 - The job (`apps/api/src/usage/rollup.ts`), in the hourly cron run (minute 0) after the partitions call and the
   identity and email copies, inside the Neon window they already opened (no wake-up of its own; with `NEON_PLAN` it is
-  noted with them). One D1 read, one ledger statement per 20 groups of up to 100 apps (one org each), one D1 batch.
+  noted with them). One D1 batch read (the apps and the run state), **one** ledger statement, one D1 batch write.
+  It reads at most **40 apps a run**: with more, the apps are cut into slices of 40 and each hour's run takes its
+  slice in turn (each app recomputed every `slices` hours: hourly up to 40 apps, at least daily up to 960).
   Each run recomputes the days from today − 3 to today and the current month (with the previous month through the
-  4th); after an outage it reads back from the last good run's days instead, at most 31 days. A day is final from
-  D + 3, a month from the 4th of the next; a final row never changes. A run writes only the rows whose figures
-  changed, so a second run over the same ledger writes nothing. Without `USAGE_DB` it does nothing.
+  4th); after an outage it reads back from the last good run's days instead (less `slices` − 1 hours), at most
+  **7 days**. A day is final from D + 3, a month from the 4th of the next; a final row never changes. Only rows the
+  run has just recomputed are made final. A run writes only the rows whose figures changed, so a second run over the
+  same ledger writes nothing. Without `USAGE_DB` it does nothing.
+- **An org switched off, then on again** (or an app in a slice not read that hour): the run doesn't read its apps, so
+  their open rows stay open (never frozen with partial figures), and a day the run never read stays **missing**, never
+  a zero row. Back on, the run's window (today − 3 on, or the catch-up) recomputes what it covers and makes the due
+  rows final; an open row older than that (an off stretch longer than about 3 days, or a previous month's row once
+  past the 4th) stays open until the backfill rebuilds it. A phase 2 reader shows what is there: missing days as no
+  data, open rows as not final.
+- **The stale check** (`checkRollupStale`), in the minute cron's run at :15 (an invocation apart from the roll-up's):
+  one D1 read; it raises the same `usage_rollup_stale` notice when no run has been good for 6 hours, whether runs fail
+  or never happen (`code` `not_run` when none failed). Migration 0054 inserts the state row, so a job that never runs
+  at all is noticed 6 hours after the migration. A failing run raises it too, also when its own state write fails. One
+  event a stretch (its id is the last good run's time, or the row's creation before any): the two never double it.
+
+**Cost per run (free plan, D1097's counting: D1 queries not counted, a Hyperdrive connection counted once).** The
+roll-up adds **one** outbound call to the minute-0 run (its one Hyperdrive connection), and D1 work: one batch read,
+one batch write (at most two upsert statements, the finalize and the state), one `noteNeonWake` write with
+`NEON_PLAN`, and on failure a state write and at most one security event; the :15 check one D1 read. CPU: the row
+checks measured about 4 µs a row (Node, warm); a run at the 40-app cap handles at most 40 × 6 = 240 rows normally
+(about 1 ms) and 40 × 13 = 520 after a 7-day catch-up (about 2 ms), plus pg's parsing of the same rows. The ledger
+statement covers at most 40 apps and 11 days and 2 months, inside the writer's 5 s query timeout
+(`REPORT_QUERY_TIMEOUT_MS`). The minute-0 run as a whole (sandbox-dev: four NEAR RPC endpoints, no EVM sponsorship),
+outbound calls typical / worst: the sessions floor 8 / 10, the issuer-key sync 6 / 15 (with RPC failover), the passkey
+late outcomes 0 / 21 (its cap), the NEAR relay billing 0 / 10 (its budget), the owner allowance 1 / 4, the NEAR relay
+funds 1 / 4, the usage partitions and the identity and email copies 3, the roll-up 1: about **20 typical**. The worst
+case of the other jobs together (a late-outcome backlog, a billing backlog and RPC failover in the same run) was already
+past 50 before the roll-up (D1097: "no shared budget yet"); the roll-up's share is fixed at one call whatever the
+number of apps or the outage, so it can't be what pushes a normal run over.
 
 **Deploy** (`pnpm deploy:all <env>`, or step by step), by the Tech Lead: `pnpm deploy:prepare <env>` lists the
 ledger's 0014 and the API's 0054; `pnpm deploy:migrate <env>` applies the ledger's first (`usage-migrate <env> --yes`),
@@ -2630,11 +2659,16 @@ is affected), 0054 before the API (the deploy refuses without it), the API befor
 retention calls `purgeUsageDays`; an older API fails that step only). Nothing new to configure: no binding, var,
 secret or cron trigger (the hourly run already exists, so the free plan's trigger limit is unchanged).
 
-**Backfill** (once after the migrations, to fill the days before the job ran; and after an outage longer than 31
-days, whose older days the job leaves open): `admin <env> usage:rollup --from <YYYY-MM-DD> [--to <YYYY-MM-DD>]
---remote` (a dry run: reads and counts), then the same with `--yes`. It reads the ledger as usage_admin over
-`.secrets/<env>/neon-usage-admin.url` (written by `usage-setup <env> roles`), a month at a time, and writes the same
-rows by the same rules (never a final row; only rows of its range marked final). `--from` at most 25 months back.
+**Backfill** (once after the migrations, to fill the days before the job ran; after an outage longer than 7 days,
+whose older days the job leaves open or missing; and after an org's switch was off for more than about 3 days):
+`admin <env> usage:rollup --from <YYYY-MM-DD> [--to <YYYY-MM-DD>] --remote` (a dry run: reads and counts), then the
+same with `--yes`. It reads the ledger as usage_admin over `.secrets/<env>/neon-usage-admin.url` (written by
+`usage-setup <env> roles`), a month at a time, and writes the same rows by the same rules (never a final row). A month
+row only for a month the range covers whole (its 1st to its last day, or the current month to today): a range ending
+mid-month writes that month's days only. Only rows of its own days, whole months and apps are marked final. `--from`
+at most 24 months back, less a day: the ledger strips older uids and the app_users of users last seen before then
+(D90), so an older day would read lower active and new users than it had (a final row already there is never
+lowered).
 
 ```sh
 corepack pnpm --filter @hana-id/scripts admin <env> usage:rollup --from <YYYY-MM-DD> --remote
@@ -2645,13 +2679,15 @@ corepack pnpm --filter @hana-id/scripts admin <env> usage:rollup --from <YYYY-MM
 
 | Line | Meaning | Action |
 |---|---|---|
-| `usage_rollup` (`outcome: ok`, `rollup: {apps, rows, written, finalized}`) | a good run | none |
-| `usage_rollup_failed` (`code`: `connection`, `pg_…`, `d1_unavailable`, `bad_row`, `state_unwritten`) | a run failed; nothing written; the next hour tries again | after 6 hours the stale notice follows |
-| `usage_rollup_stale` (`code`, `hours`) and a `usage_rollup_stale` security event (emailed by the admin's feed) | no good run for 6 hours; once per stretch of failures | the `usage-rollup-stale` playbook (`docs/playbooks.md`) |
+| `usage_rollup` (`outcome: ok`, `rollup: {apps, slices, rows, written, finalized}`) | a good run | none (`slices` > 1: more than 40 apps, each read every `slices` hours) |
+| `usage_rollup_failed` (`code`: `connection`, `pg_…` as sent, stored lower case, `d1_unavailable`, `bad_row`; then `state_unwritten` or `stale_unwritten` when the state or the notice couldn't be written) | a run failed; nothing written; the next hour tries again | after 6 hours the stale notice follows |
+| `usage_rollup_check` (`code` `d1_unavailable`, warn) | the :15 check couldn't read the state | the hot DB's status |
+| `usage_rollup_stale` (`code`, `hours`) and a `usage_rollup_stale` security event (emailed by the admin's feed) | no good run for 6 hours (`code` `not_run`: none failed, the job didn't run); once per stretch | the `usage-rollup-stale` playbook (`docs/playbooks.md`) |
 
 **Retention**: rows are kept 25 months, and deleted 30 days after their app is deleted, by the admin Worker's monthly
-job (`AdminRpc.purgeUsageDays`, "Retention" below). An erasure request (`uid-erase`) leaves the copy as it is: it holds
-no person, only counts, as the ledger's de-identified rows do.
+job (`AdminRpc.purgeUsageDays`, "Retention" below). An erasure request (`uid-erase`) doesn't touch the copy: it holds
+no person, only counts. Final rows keep counting the erased person; an open row (the last 3 days, the current month)
+recomputed after the erasure no longer counts them among its active and new users (their sign-ins stay counted).
 
 **Checking it** (on an env with a platform-made app of an org whose switch is on): an hour after the deploy,
 `wrangler tail` shows `usage_rollup` with `outcome: ok`, and `SELECT period, sign_ins, final FROM app_usage_days WHERE

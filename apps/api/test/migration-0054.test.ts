@@ -190,12 +190,17 @@ describe('migration 0054_app_usage_days', () => {
     expect(await del('app_gone31', '2026-12-05')).toBe(true);
   });
 
-  it('usage_rollup_state holds one row of times and a code', async () => {
-    expect(await accepted("INSERT INTO usage_rollup_state (id, ok_at, failing_since, last_code, updated_at) VALUES (1, 5, NULL, NULL, 5)")).toBe(true);
-    expect(await accepted("INSERT INTO usage_rollup_state (id, ok_at, failing_since, last_code, updated_at) VALUES (2, 5, NULL, NULL, 5)")).toBe(false);
-    for (const code of ['pg_42883', 'connection', 'd1_unavailable']) expect(await accepted('UPDATE usage_rollup_state SET last_code = ?1', code), code).toBe(true);
-    for (const code of ['', 'Connection refused at 10.0.0.1', 'x'.repeat(65)]) expect(await accepted('UPDATE usage_rollup_state SET last_code = ?1', code), code).toBe(false);
-    await db.prepare('DELETE FROM usage_rollup_state').run();
+  it('usage_rollup_state holds one row, inserted by the migration (the stretch before a first good run starts there), of times and a lower-case code', async () => {
+    const row = await db.prepare('SELECT * FROM usage_rollup_state').all<Record<string, number | null>>();
+    expect(row.results).toHaveLength(1);
+    expect(row.results[0]).toMatchObject({ id: 1, ok_at: null, failing_since: null, last_code: null });
+    expect(Math.abs(Number(row.results[0]!.created_at) - Date.now())).toBeLessThan(10 * 60_000);
+    expect(row.results[0]!.updated_at).toBe(row.results[0]!.created_at);
+    expect(await accepted("INSERT INTO usage_rollup_state (id, ok_at, failing_since, last_code, created_at, updated_at) VALUES (2, 5, NULL, NULL, 5, 5)")).toBe(false);
+    for (const code of ['pg_42883', 'pg_57p01', 'pg_xx000', 'connection', 'd1_unavailable']) expect(await accepted('UPDATE usage_rollup_state SET last_code = ?1', code), code).toBe(true);
+    for (const code of ['', 'pg_57P01', 'Connection refused at 10.0.0.1', 'x'.repeat(65)]) expect(await accepted('UPDATE usage_rollup_state SET last_code = ?1', code), code).toBe(false);
+    expect(await accepted('UPDATE usage_rollup_state SET created_at = 0')).toBe(false);
+    await db.prepare('UPDATE usage_rollup_state SET last_code = NULL').run();
   });
 
   it('applying the migrations again changes nothing', async () => {

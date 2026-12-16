@@ -18,6 +18,7 @@ const DAY = 86_400_000;
 async function ledgerDb(): Promise<PGlite> {
   const db = await migratedLedger();
   for (const [y, m] of [
+    [2026, 10],
     [2026, 11],
     [2026, 12],
     [2027, 1],
@@ -79,14 +80,19 @@ async function event(app: string, org: string, at: string, endpoint = 'login', o
 const stored = (app: string) => api.prepare('SELECT period, sign_ins, wallet_opens, rejected, failures_json, computed_at, final FROM app_usage_days WHERE app_id = ? ORDER BY period').all(app);
 
 describe('backfillWindows', () => {
-  it('one window per calendar month: its days inside the range, its row the whole month', () => {
-    expect(backfillWindows('2026-12-20', '2027-02-10')).toEqual([
-      { dayFrom: '2026-12-20', monthFrom: '2026-12-01', to: '2026-12-31' },
-      { dayFrom: '2027-01-01', monthFrom: '2027-01-01', to: '2027-01-31' },
-      { dayFrom: '2027-02-01', monthFrom: '2027-02-01', to: '2027-02-10' },
+  it('one window per calendar month: its days inside the range, and whether the range covers the month whole', () => {
+    expect(backfillWindows('2026-12-20', '2027-02-10', '2027-02-10')).toEqual([
+      { dayFrom: '2026-12-20', monthFrom: '2026-12-01', to: '2026-12-31', wholeMonth: false },
+      { dayFrom: '2027-01-01', monthFrom: '2027-01-01', to: '2027-01-31', wholeMonth: true },
+      { dayFrom: '2027-02-01', monthFrom: '2027-02-01', to: '2027-02-10', wholeMonth: true },
     ]);
-    expect(backfillWindows('2028-02-29', '2028-02-29')).toEqual([{ dayFrom: '2028-02-29', monthFrom: '2028-02-01', to: '2028-02-29' }]);
-    expect(backfillWindows('2027-02-03', '2027-03-01').map((w) => w.to)).toEqual(['2027-02-28', '2027-03-01']);
+    // A range ending mid-month, not today: that month is partial.
+    expect(backfillWindows('2026-10-01', '2026-10-15', '2026-12-10')).toEqual([{ dayFrom: '2026-10-01', monthFrom: '2026-10-01', to: '2026-10-15', wholeMonth: false }]);
+    expect(backfillWindows('2028-02-01', '2028-02-29', '2028-03-05')).toEqual([{ dayFrom: '2028-02-01', monthFrom: '2028-02-01', to: '2028-02-29', wholeMonth: true }]);
+    expect(backfillWindows('2027-02-03', '2027-03-01', '2027-03-01').map((w) => [w.to, w.wholeMonth])).toEqual([
+      ['2027-02-28', false],
+      ['2027-03-01', true],
+    ]);
     expect(BACKFILL_ROWS_PER_STATEMENT).toBe(150);
   });
 });
@@ -123,7 +129,7 @@ describe('usage:rollup', PGLITE, () => {
 
   it('without --yes reads and counts, and writes nothing', async () => {
     const r = await run(['--from', '2026-12-20']);
-    expect(r).toEqual({ apps: 2, months: 3, rows: 8, written: 0, finalized: 0 });
+    expect(r).toEqual({ apps: 2, months: 3, rows: 7, written: 0, finalized: 0 });
     expect(api.prepare('SELECT COUNT(*) AS n FROM app_usage_days').get()).toEqual({ n: 0 });
     expect(statements.every((s) => /^SELECT/u.test(s))).toBe(true);
     expect(out.join('\n')).toMatch(/Dry run: --yes writes them/u);
@@ -131,11 +137,11 @@ describe('usage:rollup', PGLITE, () => {
 
   it('--yes writes each live platform app’s days and months, final by the job’s rules; a rerun writes nothing', async () => {
     const r = await run(['--from', '2026-12-20', '--yes']);
-    expect(r).toEqual({ apps: 2, months: 3, rows: 8, written: 8, finalized: 0 });
-    // Days 2026-12-25, 2027-01-15 final; 2027-02-09 open (final through Feb 7). Months: December's row counts the whole
-    // month (the 10th's event too), final; January final (the 10th of February is past the 4th); February open.
+    expect(r).toEqual({ apps: 2, months: 3, rows: 7, written: 7, finalized: 0 });
+    // Days 2026-12-25, 2027-01-15 final; 2027-02-09 open (final through Feb 7). Months: December is not covered whole
+    // (from the 20th), so no row; January's whole and final (the 10th of February is past the 4th); February's to
+    // today, open.
     expect(stored('app_p1')).toEqual([
-      { period: '2026-12', sign_ins: 2, wallet_opens: 1, rejected: 0, failures_json: '{}', computed_at: NOW, final: 1 },
       { period: '2026-12-25', sign_ins: 1, wallet_opens: 1, rejected: 0, failures_json: '{}', computed_at: NOW, final: 1 },
       { period: '2027-01', sign_ins: 0, wallet_opens: 0, rejected: 1, failures_json: '{"nonce_mismatch":1}', computed_at: NOW, final: 1 },
       { period: '2027-01-15', sign_ins: 0, wallet_opens: 0, rejected: 1, failures_json: '{"nonce_mismatch":1}', computed_at: NOW, final: 1 },
@@ -144,8 +150,8 @@ describe('usage:rollup', PGLITE, () => {
     ]);
     expect(stored('app_p2').map((x) => (x as { period: string }).period)).toEqual(['2027-02', '2027-02-08']);
     for (const a of ['app_hana', 'app_gone', 'app_off']) expect(stored(a), a).toEqual([]);
-    expect(await run(['--from', '2026-12-20', '--yes'])).toMatchObject({ rows: 8, written: 0, finalized: 0 });
-    expect(out.at(-1)).toMatch(/8 row\(s\) read, 0 written, 0 marked final/u);
+    expect(await run(['--from', '2026-12-20', '--yes'])).toMatchObject({ rows: 7, written: 0, finalized: 0 });
+    expect(out.at(-1)).toMatch(/7 row\(s\) read, 0 written, 0 marked final/u);
   });
 
   it('never changes a final row; an open one takes the ledger’s new figures', async () => {
@@ -155,7 +161,6 @@ describe('usage:rollup', PGLITE, () => {
     expect(await run(['--from', '2026-12-20', '--yes'], { now: () => NOW + 60_000 })).toMatchObject({ written: 2 });
     const rows = stored('app_p1') as { period: string; sign_ins: number; computed_at: number }[];
     expect(rows.map((x) => [x.period, x.sign_ins, x.computed_at])).toEqual([
-      ['2026-12', 2, NOW],
       ['2026-12-25', 1, NOW],
       ['2027-01', 0, NOW],
       ['2027-01-15', 0, NOW],
@@ -180,13 +185,33 @@ describe('usage:rollup', PGLITE, () => {
     ]);
   });
 
-  it('refuses a missing or malformed range, one in the future or older than 25 months, and a missing ledger file', async () => {
-    for (const argv of [[], ['--from', '2027-2-01'], ['--from', '2027-02-30'], ['--from', '2027-02-05', '--to', '2027-02-01'], ['--from', '2027-02-01', '--to', '2027-02-11'], ['--from', '2024-12-31']]) {
+  it('refuses a missing or malformed range, one in the future or older than 24 months less a day, and a missing ledger file', async () => {
+    for (const argv of [[], ['--from', '2027-2-01'], ['--from', '2027-02-30'], ['--from', '2027-02-05', '--to', '2027-02-01'], ['--from', '2027-02-01', '--to', '2027-02-11'], ['--from', '2025-02-10']]) {
       await expect(run(argv), JSON.stringify(argv)).rejects.toThrow(/--from|--to/u);
     }
-    await expect(run(['--from', '2025-01-10'])).resolves.toMatchObject({ months: 26 });
+    await expect(run(['--from', '2025-02-10'])).rejects.toThrow(/lost their uids/u);
+    await expect(run(['--from', '2025-02-11'])).resolves.toMatchObject({ months: 25 });
     await expect(run(['--from', '2027-02-01'], { ledger: async () => null })).rejects.toThrow(/No \.secrets\/sandbox-dev\/neon-usage-admin\.url/u);
     expect(api.prepare('SELECT COUNT(*) AS n FROM app_usage_days').get()).toEqual({ n: 0 });
+  });
+
+  it('a range ending mid-month (--from 2026-10-01 --to 2026-10-15, run in December): its days final, no month row, nothing outside it made final', async () => {
+    const dec = Date.UTC(2026, 11, 10, 12, 0);
+    await event('app_p1', 'org_a', '2026-10-05T10:00:00Z');
+    await event('app_p1', 'org_a', '2026-10-20T10:00:00Z');
+    const ins = api.prepare(
+      "INSERT INTO app_usage_days (app_id, period, org_id, scope_id, sign_ins, wallet_opens, unlocks, sign_outs, new_users, active_users, identity_tokens, rejected, errors, failures_json, computed_at, final) VALUES ('app_p1', ?, 'org_a', 's_app_p1', 1, 0, 0, 0, 0, 0, 0, 0, 0, '{}', 1, 0)",
+    );
+    for (const p of ['2026-10-20', '2026-10', '2026-11-03']) ins.run(p);
+    const r = await run(['--from', '2026-10-01', '--to', '2026-10-15', '--yes'], { now: () => dec });
+    expect(r).toMatchObject({ months: 1, rows: 1, written: 1, finalized: 0 });
+    expect((stored('app_p1') as { period: string; sign_ins: number; final: number }[]).map((x) => [x.period, x.sign_ins, x.final])).toEqual([
+      ['2026-10', 1, 0],
+      ['2026-10-05', 1, 1],
+      ['2026-10-20', 1, 0],
+      ['2026-11-03', 1, 0],
+    ]);
+    expect(out.join('\n')).toMatch(/no month row: not covered whole/u);
   });
 
   it('with no app to copy, says so and never opens the ledger', async () => {

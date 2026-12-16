@@ -2667,18 +2667,18 @@ A `usage_rollup_stale` security event: the API's hourly copy of each platform-ma
 
 **Signals**
 
-- A `usage_rollup_stale` row in the admin's security events, emailed by the feed, with `lastOkAt` (the last good run, or null), `failingSince`, `hours` and `code` (the last failure's code).
+- A `usage_rollup_stale` row in the admin's security events, emailed by the feed, with `lastOkAt` (the last good run, or null), `failingSince`, `hours` and `code` (the last failure's code, or `not_run` when no run failed: the hourly job isn't running at all).
 - The API Worker’s log lines `usage_rollup_failed` once an hour, each with a `code`: `connection` or `pg_…` (the usage database refused or did not answer), `pg_42883` (the usage database lacks its migration 0014), `d1_unavailable` (the hot database), `bad_row` (a figure out of shape).
 
 **Impact**
 
-- The figures a network reads for its apps stay as they were at the last good run. Nothing is lost while the outage is shorter than 31 days: the first good run after it reads back to the last good run's days and months before it marks them final.
-- After a longer outage, the days more than 31 days back stay open (not final) with the figures they had, until a person rebuilds them with the backfill command below.
+- The figures a network reads for its apps stay as they were at the last good run. Nothing is lost while the outage is shorter than 7 days: the first good run after it reads back to the last good run's days and months before it marks them final.
+- After a longer outage, the days more than 7 days back stay open (not final) with the figures they had, or missing, until a person rebuilds them with the backfill command below.
 - How urgent: within a day. Sign-ins, wallets and statements are not affected.
 
 **Steps**
 
-1. **Read the code** (who: anyone). In Cloudflare's dashboard, the API Worker's logs, search for `usage_rollup_failed`. `connection` or a `pg_08…`/`pg_57…` code: the usage database is down or paused (see the `neon-compute-high` playbook, and System status's “Usage ledger (Neon)” tile). `pg_42883`: the usage database's migration 0014 is missing on this env. `d1_unavailable`: the hot database failed (Cloudflare status). `bad_row`: tell an engineer.
+1. **Read the code** (who: anyone). In Cloudflare's dashboard, the API Worker's logs, search for `usage_rollup_failed`. `connection` or a `pg_08…`/`pg_57…` code: the usage database is down or paused (see the `neon-compute-high` playbook, and System status's “Usage ledger (Neon)” tile). `pg_42883`: the usage database's migration 0014 is missing on this env. `d1_unavailable`: the hot database failed (Cloudflare status). `bad_row`: tell an engineer. `not_run` with no `usage_rollup_failed` lines: the hourly job isn't running; check that the API's cron trigger exists and that `usage_rollup` lines appear at minute 0 (an env without `USAGE_DB` never raises this).
 
 2. **Apply the missing usage migration** (who: the Tech Lead). Only for `pg_42883`. List, then apply, the usage ledger migrations of the env; the next hourly run succeeds by itself.
 
@@ -2687,7 +2687,7 @@ A `usage_rollup_stale` security event: the API's hourly copy of each platform-ma
    corepack pnpm --filter @hana-id/scripts usage-migrate <env> --yes
    ```
 
-3. **Rebuild days that went final during the outage** (who: the Tech Lead). Only after an outage of more than 31 days. The backfill rebuilds the rows from the usage database (it never changes a final row): run it on the env from the first day of the outage. It reads the usage database as the admin role and writes the hot database; a dry run first.
+3. **Rebuild days that went final during the outage** (who: the Tech Lead). Only after an outage of more than 7 days. The backfill rebuilds the rows from the usage database (it never changes a final row): run it on the env from the first day of the outage. It reads the usage database as the admin role and writes the hot database; a dry run first.
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run admin <env> usage:rollup --from <YYYY-MM-DD> --remote

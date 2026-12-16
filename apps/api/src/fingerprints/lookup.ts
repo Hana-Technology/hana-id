@@ -80,7 +80,7 @@ import {
 } from '@hana-id/core/wallet-fingerprint';
 import type { App } from '../apps.ts';
 import type { Env } from '../env.ts';
-import { type ChainGateRejection, type Ctx, type ScopeRejection, chainGate, checkClientScope, done, lap, limiter, loginTokenRefusal, newCtx, reject, timed as timedPhase } from '../handlers.ts';
+import { type ChainGateRejection, type Ctx, type ScopeRejection, chainGate, checkClientScope, done, lap, limiter, loginTokenRefusal, newCtx, reject, timed as timedPhase, timedCall } from '../handlers.ts';
 import { GOOGLE_PROVIDER } from '../issuer-keys.ts';
 import { readJson } from '../http.ts';
 import { type LoginToken, verifyLoginToken } from '../login-token.ts';
@@ -278,7 +278,8 @@ async function runBudgets(
     !scope.ok || scope.value ? 'lookup_audience' : gov ? 'lookup_chain_gate' : null;
   // Round 1.
   const overlap = exec !== undefined && audienceKnownGood(env, app, token);
-  const reads = timed('audience', Promise.all([settle(checkClientScope(env, token.provider, token.aud, app.scope_id, now, exec, timed)), chainGate(env, token.kid === null ? null : { provider: token.provider, kid: token.kid }, ctx.requestId, timed)]));
+  // The audience's clock starts before its four parts' (timedCall), so no part is longer than the whole.
+  const reads = timedCall(ctx, 'audience', () => Promise.all([settle(checkClientScope(env, token.provider, token.aud, app.scope_id, now, exec, timed)), chainGate(env, token.kid === null ? null : { provider: token.provider, kid: token.kid }, ctx.requestId, timed)]));
   let id: Awaited<ReturnType<typeof hitIdentity>>;
   if (overlap) {
     const identity = hitIdentity();

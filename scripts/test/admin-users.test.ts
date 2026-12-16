@@ -5,7 +5,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { supportCodeOf, supportIdOf } from '@hana-id/console-core';
-import { deriveAddresses } from '@hana-id/core/derivation';
+import { chainAddress, deriveAddresses } from '@hana-id/core/derivation';
 import { loadEnv, repoRoot } from '@hana-id/env';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { assertCommandPositionals } from '../lib/admin-args.ts';
@@ -337,8 +337,11 @@ const G_ALICE = ALICE_WALLET.stellar;
 const EVM_ALICE = ALICE_WALLET.evm;
 const G_BOB = deriveAddresses(new Uint8Array(32).fill(2)).stellar;
 const G_NOBODY = deriveAddresses(new Uint8Array(32).fill(3)).stellar;
+/** Solana addresses (D1099): Alice's (s2, with `solana`) and one nobody lists. */
+const SOL_ALICE = chainAddress(new Uint8Array(32).fill(1), 'solana');
+const SOL_NOBODY = chainAddress(new Uint8Array(32).fill(3), 'solana');
 
-function walletDb(): DatabaseSync {
+function walletDb(o: { solana?: boolean } = {}): DatabaseSync {
   const db = newHotDb();
   const ins = db.prepare('INSERT INTO end_users (user_id, token_sub, support_code, scope_id, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?)');
   const ids: Record<string, string> = { [ALICE_S2]: ALICE_S2_ID, [ALICE_S3]: ALICE_S3_ID, [BOB_S3]: BOB_S3_ID };
@@ -349,6 +352,7 @@ function walletDb(): DatabaseSync {
   u.run(ALICE_S2, 's2', T, T + 10 * MIN);
   w.run(ALICE_S2, 'stellar', G_ALICE, T, T + 10 * MIN);
   w.run(ALICE_S2, 'evm', EVM_ALICE, T, T + 10 * MIN);
+  if (o.solana) w.run(ALICE_S2, 'solana', SOL_ALICE, T, T + 10 * MIN);
   i.run('s2', '1'.repeat(64), ALICE_S2, 'email', 'e1.alice', 'root', 'active', null, T, T);
   i.run('s2', '2'.repeat(64), ALICE_S2, 'google', '1100', 'member', 'active', T + MIN, T + MIN, T + MIN);
   u.run(ALICE_S3, 's3', T + 5 * MIN, T + 30 * MIN);
@@ -362,8 +366,8 @@ function walletDb(): DatabaseSync {
   return db;
 }
 
-function withWallets(): string[] {
-  const db = walletDb();
+function withWallets(o: { solana?: boolean } = {}): string[] {
+  const db = walletDb(o);
   const apiStatements: string[] = [];
   h.deps.apiD1 = async (s) => {
     apiStatements.push(s);
@@ -430,6 +434,24 @@ describe('user:list and user:find with the wallet directory', () => {
     expect(h.out).toEqual(['No user with that wallet (local D1 hana-id-test)']);
   });
 
+  it('user:find --address with a Solana address (D1099): the user listing it, its wallets in order; one nobody lists finds none; a stdin line too', async () => {
+    withWallets({ solana: true });
+    await findAny('--address', SOL_ALICE, '--json');
+    expect(walletJson().map((x) => x.userId)).toEqual([ALICE_S2_ID]);
+    expect(walletJson()[0]!.wallets.map((x) => [x.chain, x.address])).toEqual([
+      ['stellar', G_ALICE],
+      ['evm', EVM_ALICE],
+      ['solana', SOL_ALICE],
+    ]);
+    h.out.length = 0;
+    await findAny('--address', SOL_NOBODY);
+    expect(h.out).toEqual(['No user with that wallet (local D1 hana-id-test)']);
+    h.out.length = 0;
+    h.stdin.push(SOL_ALICE);
+    await findAny('--json');
+    expect(walletJson().map((x) => x.internalId)).toEqual([ALICE_S2]);
+  });
+
   it('user:find --user takes a User ID, an internal id (any case) or a Support ID in any form; a stdin line is read as whichever it is', async () => {
     withWallets();
     const spaced = SID.a3.toLowerCase().replace(/-/gu, ' ');
@@ -483,6 +505,13 @@ describe('user:list and user:find with the wallet directory', () => {
     // A NEAR implicit account id (D755), any case, lowercased.
     expect(walletQuery('AB'.repeat(32))).toEqual({ kind: 'address', chain: 'near', address: 'ab'.repeat(32) });
     expect(walletQuery('ab'.repeat(31))).toBeNull();
+    // A Solana address (D1099): base58 of exactly 32 bytes, as typed; a 33-byte spelling, a short or non-base58 one is none.
+    expect(walletQuery(` ${SOL_ALICE} `)).toEqual({ kind: 'address', chain: 'solana', address: SOL_ALICE });
+    for (const bad of [`1${SOL_ALICE}`, '2'.repeat(32), SOL_ALICE.slice(0, 31), `${SOL_ALICE.slice(0, -1)}0`]) expect(walletQuery(bad), bad).toBeNull();
+    await expect(findAny('--address', `1${SOL_ALICE}`)).rejects.toThrow('--address takes');
+    await expect(findAny('--user', SOL_ALICE)).rejects.toThrow('--user takes');
+    // Solana after NEAR (and before any chain this CLI doesn't know).
+    expect(parseWalletUserRow({ ...row, wallets_json: JSON.stringify([w('zeta', 'z1'), w('solana', SOL_ALICE), w('near', 'ab'.repeat(32)), w('stellar', 'G1')]) }, 0).wallets.map((x) => x.chain)).toEqual(['stellar', 'near', 'solana', 'zeta']);
     h.deps.d1 = null;
     h.out.length = 0;
     await findAny('--address', G_BOB);

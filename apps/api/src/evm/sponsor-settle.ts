@@ -430,14 +430,14 @@ export const POLL_SWEEP_MS = 6 * HOUR;
 type SweepRead = { kind: 'mined'; receipt: SponsorReceipt } | { kind: 'none' } | { kind: 'error' } | { kind: 'deferred' };
 
 /**
- * The reconciler's receipt reads under the API cron's per-chain share (D1141; migration 0055): resumable across runs. A
+ * The reconciler's receipt reads under the API cron's per-chain share (D1141; migration 0056): resumable across runs. A
  * row's sweep (evm_sponsor_polls) remembers the hashes already read without a receipt, so a run reads only the rest,
  * as far as its share goes, always leaving one read for the block time a settlement records. `mined` as soon as one
  * has a receipt; `none` only once every hash of the sweep was read without one (the sweep then ends, so a row past its
  * deadline can still be given up as `lost`); `deferred` when the share ran out first (the sweep is kept for the next
  * run); `error` when a read failed (kept too: the next run reads only what is left). A sweep older than POLL_SWEEP_MS,
  * or started before `freshFrom` (the moment the row may be given up: every read a `lost` rests on is made after it, as
- * when one run read them all), starts again. Without the table (before 0055) each run starts afresh. Never throws.
+ * when one run read them all), starts again. Without the table (before 0056) each run starts afresh. Never throws.
  */
 async function readReceiptsResumable(env: Env, chain: SponsorChainPort, sendId: string, hashes: readonly Hex[], budget: CallBudget, now: number, freshFrom: number): Promise<SweepRead> {
   let startedAt = now;
@@ -449,7 +449,7 @@ async function readReceiptsResumable(env: Env, chain: SponsorChainPort, sendId: 
       for (const h of parseHashes(had.polled_json)) polled.add(h);
     }
   } catch {
-    // No table yet (before 0055), or D1 refused: this run's sweep starts afresh.
+    // No table yet (before 0056), or D1 refused: this run's sweep starts afresh.
   }
   let failed = false;
   let deferred = false;

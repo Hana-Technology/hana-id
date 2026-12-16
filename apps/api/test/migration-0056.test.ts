@@ -1,14 +1,14 @@
-// Migration 0055 (D1141 phase 2, PR 507's review): `evm_sponsor_polls`, the EVM reconciler's receipt reads carried
+// Migration 0056 (D1141 phase 2, PR 507's review): `evm_sponsor_polls`, the EVM reconciler's receipt reads carried
 // across cron runs. Applied to a database at 0054 holding a send row: the row is untouched, the new table is empty and
 // nothing else in the schema changes; its CHECKs refuse a bad time and a polled list that isn't a JSON array (or is
-// too long); a sweep needs its send row and goes with it. It is the last migration (the API's deploy doesn't require
-// it: an API without it reads afresh each run). Applying the migrations again changes nothing.
+// too long); a sweep needs its send row and goes with it. It is the last migration (the API's deploy requires its
+// name, though an API without it would only read afresh each run). Applying the migrations again changes nothing.
 import { applyD1Migrations } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 const db = env.FRESH_DB;
-const FILE = '0055_evm_sponsor_polls.sql';
+const FILE = '0056_evm_sponsor_polls.sql';
 const SEND = `es_${'p'.repeat(32)}`;
 const OTHER = `es_${'q'.repeat(32)}`;
 type Obj = { type: string; name: string; tbl_name: string; sql: string | null };
@@ -28,7 +28,7 @@ const addSend = (id: string) =>
     .prepare(
       `INSERT INTO evm_sponsor_sends (id, app_id, chain_id, account, digest, execute_nonce, reserved_wei, deadline, gas_limit, fee_cap_wei, l1_bound_wei, op_bound_wei,
          call_count, targets_json, with_setup, status, request_id, created_at, updated_at)
-       VALUES (?1, 'app_1', 31337, '0x1111111111111111111111111111111111111111', ?2, '0', '1000', 1900000000, '200000', '1000000000', '0', '0', 1, '[]', 0, 'sent', 'req_0055', 1, 1)`,
+       VALUES (?1, 'app_1', 31337, '0x1111111111111111111111111111111111111111', ?2, '0', '1000', 1900000000, '200000', '1000000000', '0', '0', 1, '[]', 0, 'sent', 'req_0056', 1, 1)`,
     )
     .bind(id, `0x${(id === SEND ? 'a' : 'b').repeat(64)}`)
     .run();
@@ -50,7 +50,7 @@ beforeAll(async () => {
   await applyD1Migrations(db, migrations.slice(0, at + 1));
 });
 
-describe('migration 0055_evm_sponsor_polls', () => {
+describe('migration 0056_evm_sponsor_polls', () => {
   it('adds only the empty table; the send rows and the rest of the schema are unchanged', async () => {
     const after = await schema();
     expect(after.filter((o) => o.tbl_name !== 'evm_sponsor_polls')).toEqual(schemaBefore);

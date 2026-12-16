@@ -6,9 +6,11 @@
 -- API cron's reconciler (apps/api/src/evm/sponsor-settle.ts); a row's sweep is deleted when it ends (a receipt found,
 -- or every hash read). Transaction hashes are public chain data: no address, user, amount or key.
 --
--- An API from before this build never reads it. One from this build runs without it too (a missing table: each run
--- reads what it can and starts again, as before this file), so the order with the API's deploy doesn't matter and the
--- API's deploy doesn't require it. Running it twice fails on the CREATE TABLE ("already exists"), which `d1_migrations`
+-- An API from before this build never reads it. One from this build would run without it too (a missing table: each
+-- run reads what it can and starts again, as before this file), but its `deploy` requires this file's name in
+-- `d1_migrations`, so it comes after 0055 and before the API of this build. Running it twice fails on the CREATE TABLE
+-- ("already exists"), which `d1_migrations` prevents.
+CREATE TABLE ("already exists"), which `d1_migrations`
 -- prevents.
 CREATE TABLE evm_sponsor_polls (
   send_id     TEXT PRIMARY KEY REFERENCES evm_sponsor_sends (id) ON DELETE CASCADE,

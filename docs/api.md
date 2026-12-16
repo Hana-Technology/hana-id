@@ -3788,7 +3788,7 @@ relay key, then the issuer keys 23); when they are done their unused calls go ba
 or what is left, in order: late outcomes, the billing reads and copy, usage, the roll-up, the EVM relay check (8 reads
 a sponsored chain). A call past a share throws `OutOfBudget` before it is sent: never a failover, never an endpoint
 marked down, never a billing try, a late row `deferred`, an EVM row left open with its receipt reads carried to the
-next run (hot-DB 0055 `evm_sponsor_polls`) and never billed without its block's time. One `api_cron_budget` line a run gives each job's ceiling,
+next run (hot-DB 0056 `evm_sponsor_polls`) and never billed without its block's time. One `api_cron_budget` line a run gives each job's ceiling,
 share, use and refusals and the jobs that left work (operations.md "The API cron's call budget"). Requests never pass
 a budget. Independent jobs (one failing doesn't skip the others):
 

@@ -7376,13 +7376,13 @@ work left, so it never gives a false `deferred`. With sponsorship switched on (D
 8 a chain a run (its balance first, then the reconciler's receipts, the reorg check's and the closed-slot watch's); a
 balance read refused is logged as `evm_sponsor_relay_check` `out_of_budget` (warn), not `evm_rpc_unavailable`. A row
 whose chain has no read left stays open, never settled or lost on a refused read (`evm_sponsor_reconcile`
-`out_of_budget`, warn, counted in `deferred`). A row's receipt reads go on across runs (hot-DB migration 0055,
+`out_of_budget`, warn, counted in `deferred`). A row's receipt reads go on across runs (hot-DB migration 0056,
 `evm_sponsor_polls`: the hashes already read without a receipt, kept up to 6 hours), always leaving one read for the
 block time of a settlement, so a row with more hashes than a run's 8 (up to 80) is read on over a few runs and can
 still be given up as `lost` once every hash was read; a sweep begun before the row may be given up (60 minutes past
 its deadline) is started again past that point, so every read a `lost` rests on is made after it. A receipt found with
-no read left for its block's time leaves the row open for the next run (never billed without the time). Without 0055
-each run starts its reads afresh, as before. Its billing copy takes at most 5 statements, the one-by-one retries
+no read left for its block's time leaves the row open for the next run (never billed without the time). The API's
+deploy requires 0056 (applied after 0055, before the API); without it a run would only start its reads afresh. Its billing copy takes at most 5 statements, the one-by-one retries
 after a refused batch included (before phase 2 those retries could add 20): a refused batch of 4 rows is copied one
 by one, so only 4 rows a run are retried, and the rest wait for the next run. That is enough for testnet and is left
 as it is.

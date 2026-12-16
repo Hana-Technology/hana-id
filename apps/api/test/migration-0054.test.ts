@@ -77,7 +77,7 @@ beforeAll(async () => {
   const migrations = env.TEST_MIGRATIONS;
   const at = migrations.findIndex((m) => m.name === FILE);
   expect(at).toBeGreaterThan(0);
-  // Followed by 0055 (D1141, optional for the API): the API's deploy requires this file's name (package.json `deploy`).
+  // Followed by 0055 (platform apps index) and 0056 (D1141), the last migration, which the API's deploy requires.
   expect(at).toBe(migrations.length - 2);
   await applyD1Migrations(db, migrations.slice(0, at));
   const now = Date.now();
@@ -206,7 +206,7 @@ describe('migration 0054_app_usage_days', () => {
   it('applying the migrations again changes nothing', async () => {
     const now = await schema();
     const kept = await rows('security_events');
-    // Up to this file: a later one (0055) adds its own table.
+    // Up to this file: later ones (0055, 0056) add their own.
     await applyD1Migrations(db, env.TEST_MIGRATIONS.slice(0, env.TEST_MIGRATIONS.findIndex((m) => m.name === FILE) + 1));
     expect(await schema()).toEqual(now);
     expect(await rows('security_events')).toEqual(kept);

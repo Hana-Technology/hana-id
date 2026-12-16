@@ -367,7 +367,7 @@ describe('0006 on a sandbox-dev-shaped database (0001–0005 and 0008 applied, t
         '0052_solana_wallets.sql',
         '0053_sui_wallets.sql',
         '0054_app_usage_days.sql',
-        '0055_evm_sponsor_polls.sql',
+        '0056_evm_sponsor_polls.sql',
     ]);
     const sharing = await db.prepare('SELECT DISTINCT identity_email FROM apps').all<{ identity_email: string }>();
     expect(sharing.results.map((r) => r.identity_email)).toEqual(['off']);
@@ -415,7 +415,7 @@ describe('0006 on an empty database, in order', () => {
         '0052_solana_wallets.sql',
         '0053_sui_wallets.sql',
         '0054_app_usage_days.sql',
-        '0055_evm_sponsor_polls.sql',
+        '0056_evm_sponsor_polls.sql',
     ]);
     await applyD1Migrations(db, ALL);
     await scope('sa', 'test');

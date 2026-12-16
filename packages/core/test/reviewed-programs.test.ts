@@ -153,8 +153,22 @@ describe('the entries as the build pins them', () => {
     expect(liveReviewedCalls({ kind: 'stellar', networkPassphrase: STELLAR_MAINNET_PASSPHRASE }, AM_STELLAR)).toEqual([]);
   });
 
-  it('keeps both swap entries waiting on S1 (what happens to a swap that expires unfilled), the bridges on nothing', () => {
-    expect(Object.fromEntries(REVIEWED_PROGRAMS.map((e) => [e.id, e.waitsOn]))).toEqual(Object.fromEntries(REVIEWED_PROGRAMS.map((e) => [e.id, e.reading === 'swap' ? ['S1'] : []])));
+  it('keeps every swap entry waiting on S1 (what happens to a swap that expires unfilled), Ethereum’s two on S5 too (its delivery hook), the other bridges on nothing', () => {
+    expect(Object.fromEntries(REVIEWED_PROGRAMS.map((e) => [e.id, e.waitsOn]))).toEqual(Object.fromEntries(REVIEWED_PROGRAMS.map((e) => [e.id, [...(e.reading === 'swap' ? ['S1'] : []), ...(e.network === 'ethereum' ? ['S5'] : [])]])));
+    expect(REVIEWED_PROGRAMS.find((e) => e.id === 'sodax-ethereum-bridge')!.waitsOn).toEqual(['S5']);
+    // Signed, Ethereum's bridge is still absent, and so is every route to Ethereum: its entry is the destination's.
+    const eth = REVIEWED_PROGRAMS.find((e) => e.id === 'sodax-ethereum-bridge')!;
+    expect(isLiveReviewedCall({ ...eth, review: reviewOf(eth) }, TEST_NOTES)).toBe(false);
+    expect(isLiveReviewedCall({ ...eth, review: reviewOf(eth), waitsOn: [] }, TEST_NOTES)).toBe(true);
+    // Every entry signed, waits kept: a bridge from Base to Ethereum is no card (Ethereum's entry waits on S5); with
+    // Ethereum's wait cleared it is.
+    const kept = REVIEWED_PROGRAMS.map((e) => ({ ...e, review: reviewOf(e), waitsOn: e.waitsOn.filter((w) => w !== 'S1') }));
+    const toEth = subjectOf(SDK_FIXTURES.f4Bridges.find((c) => c.name === 'Base USDC → Ethereum USDC')!);
+    const fromEth = subjectOf(SDK_FIXTURES.f4Bridges.find((c) => c.name === 'Ethereum USDC → Base USDC')!);
+    for (const s of [toEth, fromEth]) {
+      expect(reading(s, WALLETS, kept)).toBeNull();
+      expect(reading(s, WALLETS, kept.map((e) => ({ ...e, waitsOn: [] })))?.kind).toBe('card');
+    }
     expect(REVIEWED_PROGRAMS.filter((e) => e.reading === 'swap')).toHaveLength(8);
     // Signed but still waiting: still absent.
     for (const e of REVIEWED_PROGRAMS.filter((x) => x.reading === 'swap')) expect(isLiveReviewedCall({ ...e, review: reviewOf(e) }, TEST_NOTES)).toBe(false);

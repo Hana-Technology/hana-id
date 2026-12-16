@@ -4257,7 +4257,8 @@ their requests: it reads with the demo's listing, which names Base and Stellar o
   `reviewNotePath` (`docs/program-reviews/<partner>/<date>-<entry>.md`) with a non-zero sha-256 that the checked-in
   notes table `PROGRAM_REVIEW_NOTES` holds for that path, and a decision; `isLiveReviewedCall` also needs `waitsOn`
   empty. The core tests check the table against the files on disk. All fifteen are `review: null` and the table is
-  empty; the eight swaps wait on Sodax's S1 too. Each EVM network's records in an
+  empty; the eight swaps wait on Sodax's S1 too, and Ethereum's two entries on S5 (its asset manager's delivery hook,
+  `docs/security.md` open issue (u)), which also holds every route to Ethereum. Each EVM network's records in an
   entry's code list include its asset manager's own settings (`sodax-asset-manager-settings-<network>`) and its rate
   limit (`sodax-rate-limit-<network>`).
 - **The hub-asset table** (`packages/core/src/sodax-hub-assets.ts` `SODAX_HUB_ASSETS`, `REVIEWED_SODAX_LISTING`): the

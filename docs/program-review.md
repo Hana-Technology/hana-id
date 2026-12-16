@@ -69,8 +69,12 @@ unsigned:
   compare its code with Base's reviewed one (Arbitrum's, Optimism's, Polygon's and Avalanche's, and every message
   layer's, are Base's byte for byte but for the places the code holds its own address; BNB Chain's asset manager is
   Base's implementation itself; Sourcify has no entry for most of these addresses), or review it whole: Ethereum's
-  asset manager is another build (its deposit function the same source as Base's, its delivery calling a receiving
-  contract's `hook` when the delivery carries data), to be reviewed whole before its entries are signed.
+  asset manager is another build (its deposit function the same source as Base's, its delivery calling the
+  recipient's `hook(token, amount, data)` only when the delivery carries data and the recipient has code). A carded
+  request never carries delivery data (the reader refuses any swap intent data but one fee entry, and bridge transfer
+  data), and Journear never delegates a user's account under EIP-7702 on Ethereum (`docs/security.md` open issue
+  (u)), so the hook can't run on a carded payout; an account delegated elsewhere is the open case. Ethereum's entries
+  wait on S5 (`waitsOn`) until Sodax answers it; the build is reviewed whole before they are signed.
 - **The asset manager's own settings** (since PR 509's security review): a storage record on its asset manager with
   `connection` (slot 0, the network's message layer: `messageLayer` where the network record names one), `rateLimit`
   (slot 1, a rate-limit contract recorded on the network as its own proxy record, owner the Safe), `hubAssetManager`

@@ -5567,7 +5567,7 @@ call, so it rests on gates that all fail closed:
   (`PROGRAM_REVIEW_NOTES`) holds for that path; the gate checks all of it at run time (`isSignedReview`). The core
   tests read the real files: the table is exactly the notes on disk, and each signed record's note, decision and
   signer (`docs/program-review.md`) are there. Every entry is unsigned and the table is empty today; the swaps also
-  wait on Sodax's S1. With anything missing the window is today's, byte for byte (tests).
+  wait on Sodax's S1, Ethereum's two entries on S5 (the delivery hook, open issue (u)). With anything missing the window is today's, byte for byte (tests).
 - **The window's own reading only**: the card comes from the window's decoding of the bytes it signs (the shared
   reader, piece A), checked against the pinned table and the entry's program and chain; nothing from the partner page
   is read. The user's own addresses come from the vault (above, piece B); without them there's no card.
@@ -8186,9 +8186,23 @@ agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.
   10,538 bytes, a Sourcify "match": the code, not its metadata hash): the same 19 functions; the deposit (`transfer`)
   is the same source as Base's, so the reading of what a user sends holds; its delivery (`recvMessage`) adds a
   reentrancy guard and, when a delivery carries data and the receiver is a contract, calls the receiver's
-  `hook(token, amount, data)`. A bridge carrying data is refused by the reader; a swap paying out on Ethereum to a
-  contract account with delivery data would run that hook, which the signed review must cover before Ethereum's
-  entries are signed (open).
+  `hook(token, amount, data)`. What that means, read from the source and the reader:
+  - The hook runs only when the delivery's `data` is non-empty **and** the recipient has code (`data.length > 0 &&
+    recipient.code.length > 0`): a plain account (an EOA) never triggers it.
+  - A request Journear shows as a card never carries delivery data: the reader refuses a swap whose intent data is
+    anything but one partner-fee entry (a delivery entry, a hook, any other type: `sodax-deposit.ts`
+    `swapFeeEntry`, "a swap carrying intent data other than one partner fee") and a bridge whose transfer carries
+    data ("a bridge transfer carrying data"). So a carded payout on Ethereum reaches the user's account with empty
+    data, and no hook runs.
+  - Open: an EOA with an EIP-7702 delegation has code, and anyone can send it a delivery with data from the hub, so
+    the hook would run the delegate's code with the asset manager as the caller. **Journear never gives a user's
+    account a 7702 delegation on Ethereum**: the only pinned delegate is on a local test chain (31337,
+    `evm-sponsor/delegates.ts`), `signAuthorization` refuses chainId 0, any chain without a pinned delegate and any
+    address but the pinned one, and raw `eth_sign` is refused (4200; `personal_sign` adds the EIP-191 prefix, which
+    no authorization has). A user who exports the key and delegates the account elsewhere is outside this.
+  - Ethereum's two entries wait on S5 (Sodax's written answer on this build, `waitsOn`), so a signature alone can't
+    make them live; every route to Ethereum needs Ethereum's own entry live too, so none goes live before S5 is
+    answered.
 - **The MPC relay: one Safe transaction, no upgrade, gives a stranger the deposits.** `setMpcCaller` plus
   `setRelayMode(30 or 27, MPC)` on the Hub Asset Manager: the manager then mints that chain's hub assets with no
   message-layer check, and every user's hub wallet runs calls (`recvMessage`) for the MPC caller. All eight modes are 0

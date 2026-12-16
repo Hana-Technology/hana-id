@@ -58,6 +58,16 @@ const evmProvider = createSodaxEvmProvider(hana, { chainId: 84532, rpcUrl: 'http
 - The adapters' errors are `ProviderRpcError`s (numeric `code`, Journear Passport's string code in `data.code`): show
   `error.userMessage` to your user (0.5.0). Sodax transactions never use gas sponsorship: the user pays the network fee.
 
+## Solana and Sui (coming)
+
+Two more entry points, `@hana-id/sodax/solana` and `@hana-id/sodax/sui` (releases after 0.8.0), will hold Journear
+Passport's Solana and Sui wallet for Sodax apps: an entry in the wallet lists of Sodax's wallet kit, and a provider
+for apps that call `@sodax/sdk` themselves. Solana devnet and Sui testnet only, plain and token sends only; Sodax's own
+actions on these chains stay refused. For now each exports only its wallet-list chain id (`SODAX_SOLANA_CHAINS`,
+`SODAX_SUI_CHAINS`). `@hana-id/sodax` itself loads neither. The Sui entry uses your app's own `@mysten/sui`, an
+optional peer (`^2.23.2`, tested with 2.23.2): add it to your dependencies, as an optional peer isn't installed for
+you. The Sui entry imports without it; signing through it will reject with `-32603`.
+
 ## What you can test with a test key
 
 **Sodax has no testnet**: its hub is Sonic mainnet and every Sodax chain is a mainnet. During the pilot your app has a

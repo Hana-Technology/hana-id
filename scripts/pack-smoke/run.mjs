@@ -53,6 +53,12 @@ assert.equal(html, '<p>unlocking|true|true</p>');
 // Sodax adapters: functions over a client; the type-level check is types.ts.
 assert.equal(typeof sodax.createSodaxEvmProvider, 'function');
 assert.equal(typeof sodax.createSodaxStellarProvider, 'function');
+// The Solana and Sui entries load on their own; the Sui one without @mysten/sui, its optional peer (not installed here).
+const sodaxSolana = await import('@hana-id/sodax/solana');
+const sodaxSui = await import('@hana-id/sodax/sui');
+assert.deepEqual({ ...sodaxSolana.SODAX_SOLANA_CHAINS }, { devnet: 'solana:devnet' });
+assert.deepEqual({ ...sodaxSui.SODAX_SUI_CHAINS }, { testnet: 'sui:testnet' });
+await assert.rejects(import('@mysten/sui/transactions'), /Cannot find (package|module)/u);
 
 // Core's Stellar signer subpath (@stellar/stellar-base, a CommonJS package) loads under Node's ESM loader.
 const stellar = await import('@hana-id/core/signers/stellar');

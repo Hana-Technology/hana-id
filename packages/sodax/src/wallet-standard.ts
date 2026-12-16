@@ -1,0 +1,127 @@
+// Wallet Standard registration, for the Solana and Sui wallet-list entries (`@hana-id/sodax/solana`, `/sui`). Not
+// exported by any entry: each entry's `register…` function builds its wallet and hands it to `registerStandardWallet`.
+//
+// Sodax's wallet kit lists Solana wallets through `@solana/wallet-adapter-react` and Sui wallets through
+// `@mysten/dapp-kit-react`. Both fill their lists from the Wallet Standard (`@wallet-standard/app`'s `getWallets()`),
+// whose page protocol is two window events, so no library is needed at run time:
+//
+// - `wallet-standard:register-wallet`, dispatched by the wallet: its `detail` is a callback that an app already
+//   listening calls with its `{ register }` API.
+// - `wallet-standard:app-ready`, dispatched by an app when it starts: its `detail` is that `{ register }` API, for
+//   wallets that registered before the app was there.
+//
+// So a wallet is listed whether the app starts before or after it, and by every copy of `@wallet-standard/app` on the
+// page (each keeps its own list). `registerStandardWallet` does both halves, as `@wallet-standard/wallet`'s
+// `registerWallet` does, and also returns an `unregister`: it stops answering `app-ready` and calls each app's own
+// unregister, so the wallet leaves every list it joined.
+//
+// The types below are the Wallet Standard's (`@wallet-standard/base` 1.1), written out so that the published
+// declarations need no Wallet Standard package; test/wallet-standard.test.ts checks they fit `@wallet-standard/base`.
+// Registering hands the wallet object to every script on the page, as any Wallet Standard wallet does: the page is
+// the partner's, which already holds the Journear Passport client. What the wallet can be asked is each entry's
+// business (only the requests Journear signs, each through the vault's own rule).
+import { HANA_ID_ICON } from '@hana-id/web';
+
+/** A Wallet Standard identifier: a chain (`solana:devnet`, `sui:testnet`) or a feature (`standard:connect`). */
+export type StandardIdentifier = `${string}:${string}`;
+
+/** The Wallet Standard's icon form: a base64 data URI. */
+export type StandardWalletIcon = `data:image/${'svg+xml' | 'webp' | 'png' | 'gif'};base64,${string}`;
+
+/** A Wallet Standard account (`@wallet-standard/base` `WalletAccount`). */
+export interface StandardWalletAccount {
+  readonly address: string;
+  readonly publicKey: Uint8Array;
+  readonly chains: readonly StandardIdentifier[];
+  readonly features: readonly StandardIdentifier[];
+  readonly label?: string;
+  readonly icon?: StandardWalletIcon;
+}
+
+/** A Wallet Standard wallet (`@wallet-standard/base` `Wallet`). */
+export interface StandardWallet {
+  readonly version: '1.0.0';
+  readonly name: string;
+  readonly icon: StandardWalletIcon;
+  readonly chains: readonly StandardIdentifier[];
+  readonly features: Readonly<Record<StandardIdentifier, unknown>>;
+  readonly accounts: readonly StandardWalletAccount[];
+}
+
+/** What registering needs of the page: its `window`. */
+export interface StandardWalletWindow {
+  addEventListener(type: string, listener: (event: Event) => void): void;
+  removeEventListener(type: string, listener: (event: Event) => void): void;
+  dispatchEvent(event: Event): boolean;
+}
+
+/** An app's half of the protocol: `register(wallet)` lists the wallet and returns its unregister. */
+interface AppRegisterApi {
+  register(wallet: StandardWallet): unknown;
+}
+
+const REGISTER_WALLET = 'wallet-standard:register-wallet';
+const APP_READY = 'wallet-standard:app-ready';
+
+/**
+ * Journear Passport's mark in the Wallet Standard's form: the same SVG as `HANA_ID_ICON` (the EIP-6963 and Stellar
+ * Wallets Kit icon), base64-encoded, since the standard's icon type is a base64 data URI.
+ */
+export const STANDARD_WALLET_ICON: StandardWalletIcon = `data:image/svg+xml;base64,${btoa(decodeURIComponent(HANA_ID_ICON.slice('data:image/svg+xml,'.length)))}`;
+
+/**
+ * The register event. As the standard's own, it doesn't bubble and can't be stopped: a listener that calls
+ * `stopImmediatePropagation()` could otherwise hide the wallet from every app after it, so those calls do nothing.
+ */
+class RegisterWalletEvent extends Event {
+  readonly #detail: (api: unknown) => void;
+
+  constructor(callback: (api: unknown) => void) {
+    super(REGISTER_WALLET, { bubbles: false, cancelable: false, composed: false });
+    this.#detail = callback;
+  }
+
+  get detail(): (api: unknown) => void {
+    return this.#detail;
+  }
+
+  override preventDefault(): void {}
+  override stopImmediatePropagation(): void {}
+  override stopPropagation(): void {}
+}
+
+const isAppApi = (v: unknown): v is AppRegisterApi => typeof v === 'object' && v !== null && typeof (v as { register?: unknown }).register === 'function';
+
+/**
+ * Lists `wallet` with every Wallet Standard app on the page, now and as they start. Returns `unregister`, which takes
+ * it out of every list it joined and stops it joining new ones; calling it again does nothing. An app that throws
+ * while unregistering doesn't stop the others: the first such error is thrown after all have been asked.
+ */
+export function registerStandardWallet(wallet: StandardWallet, target: StandardWalletWindow): () => void {
+  let done = false;
+  const unregisters: (() => void)[] = [];
+  const registerWith = (api: unknown): void => {
+    if (done || !isAppApi(api)) return;
+    const unregister = api.register(wallet);
+    if (typeof unregister === 'function') unregisters.push(unregister as () => void);
+  };
+  const onAppReady = (event: Event): void => registerWith((event as { detail?: unknown }).detail);
+
+  target.dispatchEvent(new RegisterWalletEvent(registerWith));
+  target.addEventListener(APP_READY, onAppReady);
+
+  return () => {
+    if (done) return;
+    done = true;
+    target.removeEventListener(APP_READY, onAppReady);
+    let first: { error: unknown } | null = null;
+    for (const unregister of unregisters.splice(0)) {
+      try {
+        unregister();
+      } catch (error) {
+        first ??= { error };
+      }
+    }
+    if (first) throw first.error;
+  };
+}

@@ -182,6 +182,12 @@ export interface WindowPreview {
   danger(): boolean;
   /** The window moved on (a new request, an answer, closed): abandons any run. */
   stop(): void;
+  /**
+   * Solana phase 3b (D1113): whether Approve must stay off now (a token send's check: running, or a result that keeps
+   * it off). The page reads it whenever the guard changes and on every press; `onAdded` tells it the hold may have
+   * changed. Absent (every other preview): never held.
+   */
+  holds?(): boolean;
 }
 
 export function windowPreview(deps: WindowPreviewDeps): WindowPreview {

@@ -6908,7 +6908,9 @@ the window's own warnings). A re-check the transaction itself stops (`cause: 'tr
 window, unless the result on show already said so (the security review of PR 455): otherwise a contract honest at the
 first run could switch the re-check off by blocking it and let the press through on the old, silent result. It holds
 the answer with "This changed…" and the amber "couldn't try" line, and restarts the guard; a later press goes
-through.
+through. When the only cause is slowness (both providers still out at the re-check's 3 s limit, D1100 point 3) it
+holds the same way with the amber line but without "This changed…" (nothing is known to have changed); the second
+press goes through. A fault of ours fails closed the same way (no "This changed…").
 - **Bounded**: the 8 s limit aborts the run; at most 4 calls per provider per run; a late answer for a request no
   longer shown is dropped; the failing contract's own words only in the folded details, as text, at most 120
   characters.

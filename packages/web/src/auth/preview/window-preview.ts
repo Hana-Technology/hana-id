@@ -323,7 +323,10 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
           showView(s, fresh);
           return 'go';
         }
-        showView(s, fresh, true);
+        // D1100 point 3: blocked only by slowness (both providers still out at the re-check's limit) holds the press
+        // with the amber line but without "This changed since you opened it": nothing is known to have changed.
+        const slowOnly = run.kind === 'unavailable' && run.why === 'timeout';
+        showView(s, fresh, !slowOnly);
         deps.onAdded();
         return 'ask';
       }).catch((): 'ask' => {

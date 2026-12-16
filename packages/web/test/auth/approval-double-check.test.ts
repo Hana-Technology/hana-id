@@ -619,6 +619,40 @@ describe('switched on, Approve’s re-check stays (decision 5 of D976)', () => {
     expect(results()).toEqual([approved(again.r)]);
   });
 
+  it('D1100 point 3: a re-check both providers are still out on at its 3 s limit (slowness only) holds the press once with the amber line and no “This changed…”; the second press goes through', async () => {
+    const SLOW: PreviewRun = { kind: 'unavailable', why: 'timeout', cause: 'transaction' };
+    for (const [first, window] of [
+      [HONEST, 'check'],
+      [ok([['native', 0n], [USDC, -25_000_000n]]), 'estimate'],
+    ] as const) {
+      page?.stop();
+      resetDom();
+      const source = scripted(first, SLOW);
+      start(PREVIEW_ENV, source);
+      const r = window === 'check' ? evmRequest() : evmRequest({ to: SPENDER, value: '0x0', data: call('swap(address,uint256)', USDC, 25_000_000n) });
+      send(r);
+      await flush();
+      await vi.advanceTimersByTimeAsync(RECHECK_AFTER_MS + 1);
+      arm();
+      click(primary());
+      await flush();
+      expect(results(), window).toEqual([]);
+      expect([...(slot()?.querySelectorAll('.jp-alert') ?? [])].map((a) => a.textContent), window).toEqual([NOT_TRIED_TEXT]);
+      arm();
+      click(primary());
+      expect(results(), window).toEqual([approved(r)]);
+      expect(source.calls).toBe(2);
+    }
+  });
+
+  it('D1100 point 3: a real change (the transaction now refused for its own reason) still leads with “This changed…”', async () => {
+    const { source } = await pressLate(HONEST, { kind: 'unavailable', why: 'refused', cause: 'transaction' });
+    await flush();
+    expect(results()).toEqual([]);
+    expect(source.calls).toBe(2);
+    expect([...(slot()?.querySelectorAll('.jp-alert') ?? [])].map((a) => a.textContent)).toEqual(['This changed since you opened it. Check the test run again before you approve.', NOT_TRIED_TEXT]);
+  });
+
   it('the flip on an estimate window too (an unknown call): the press is held with the amber line, not let through on the old card', async () => {
     const swap = ok([['native', 0n], [USDC, -25_000_000n]]);
     const source = scripted(swap, NOT_TRIED);

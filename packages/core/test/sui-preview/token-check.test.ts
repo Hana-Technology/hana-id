@@ -44,6 +44,13 @@ const edit = (f: (t: TokenExecuted) => void): TokenExecuted => {
 };
 const verdict = (f: (t: TokenExecuted) => void = () => undefined, send = TOKEN_SEND) => suiTokenVerdict(send, runOf(edit(f)));
 const changed = (t: TokenExecuted) => t.effects.changedObjects;
+/** A fixture object's id: the generated type leaves it optional, so a fixture without one fails here, not later. */
+function idOf(o: { readonly objectId?: string }): string {
+  const id = o.objectId;
+  if (id === undefined) throw new Error('token-check.test: a fixture object without its id');
+  return id;
+}
+const NEW_COIN_ID = idOf(newCoin());
 const at = (t: TokenExecuted, id: string) => changed(t).find((o) => o.objectId === id) as NonNullable<ReturnType<typeof changed>[number]>;
 const balance = (t: TokenExecuted, i: number) => t.balanceChanges[i] as { address?: string; coinType?: string; amount?: string };
 
@@ -221,10 +228,10 @@ describe('the exact-change rule', () => {
 
   describe('created objects: exactly one Coin<T>, the recipient’s', () => {
     it.each([
-      ['of another type', (t: TokenExecuted) => (at(t, newCoin().objectId).objectType = `${FRAMEWORK}::coin::Coin<${COPY}>`)],
-      ['owned by another address', (t: TokenExecuted) => (at(t, newCoin().objectId).outputOwner = addressOwner(OTHER))],
-      ['owned by the user', (t: TokenExecuted) => (at(t, newCoin().objectId).outputOwner = addressOwner(USER_ADDRESS))],
-      ['shared', (t: TokenExecuted) => (at(t, newCoin().objectId).outputOwner = { kind: 3 })],
+      ['of another type', (t: TokenExecuted) => (at(t, NEW_COIN_ID).objectType = `${FRAMEWORK}::coin::Coin<${COPY}>`)],
+      ['owned by another address', (t: TokenExecuted) => (at(t, NEW_COIN_ID).outputOwner = addressOwner(OTHER))],
+      ['owned by the user', (t: TokenExecuted) => (at(t, NEW_COIN_ID).outputOwner = addressOwner(USER_ADDRESS))],
+      ['shared', (t: TokenExecuted) => (at(t, NEW_COIN_ID).outputOwner = { kind: 3 })],
       ['none', (t: TokenExecuted) => changed(t).splice(3, 1)],
       ['a second one', (t: TokenExecuted) => changed(t).push({ ...newCoin(), objectId: `0x${'cf'.repeat(32)}` })],
       ['a second one of the user’s', (t: TokenExecuted) => changed(t).push({ ...newCoin(), objectId: `0x${'cf'.repeat(32)}`, outputOwner: addressOwner(USER_ADDRESS) })],
@@ -233,13 +240,13 @@ describe('the exact-change rule', () => {
     });
 
     it('its type left out: can’t check', () => {
-      expect(verdict((t) => delete at(t, newCoin().objectId).objectType)).toBe('cannot');
+      expect(verdict((t) => delete at(t, NEW_COIN_ID).objectType)).toBe('cannot');
     });
 
     it('a mismatch elsewhere wins over a type left out (red, not "can’t check")', () => {
       expect(
         verdict((t) => {
-          delete at(t, newCoin().objectId).objectType;
+          delete at(t, NEW_COIN_ID).objectType;
           balance(t, 1).amount = String(AMOUNT - 1n);
         }),
       ).toBe('not_exact');

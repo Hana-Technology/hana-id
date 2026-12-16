@@ -5577,6 +5577,20 @@ either schema: the older one never writes `passkey` and ignores the name when it
 on** (not before piece 6): deploy the vault that takes `passkey` in an app's config before an API with `PASSKEYS` on
 serves a row naming it; an older vault refuses that app's whole config.
 
+**The late-outcome queue (hot-DB migration 0051, D1097; D972 T8).** `apps/api/migrations/0051_passkey_late_outcomes.sql`
+creates `passkey_late_outcomes` and its index, empty; no other table or row changes. With `PASSKEYS` off nothing
+writes it; the minute's cron reads it (one indexed query, nothing found) and deletes rows over 7 days old hourly.
+**Deploy:** the API of this build **requires 0051** (`--require-migrations DB:0051_passkey_late_outcomes.sql`);
+`pnpm deploy:prepare <env>` lists it, a person applies it with `pnpm deploy:migrate <env>` (a Time Travel bookmark
+first), then `pnpm deploy:env <env>` (or all three with `pnpm deploy:all <env>`). Either API runs on either schema:
+the older one never names the table. Afterwards, to see it is there (a person, with the env's D1 name):
+
+```sh
+corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command "SELECT state, COUNT(*) AS n FROM passkey_late_outcomes GROUP BY state"
+```
+
+Rollback: an older API ignores the table; it can stay.
+
 **Deploy steps:** the combined steps in "Longer stay-unlocked limits" above (0036, 0037, 0038 and 0039 in one
 `migrations apply`, with 0039's checks before and after it; the Tech Lead, 2026-12-07). 0039 is not applied by itself.
 The admin Worker goes out in the same run (it names the two kinds and links their playbooks).
@@ -5623,6 +5637,18 @@ the step-1 bookmark.
     lands after it ended (a stalled Worker), the address had its slot back in between; a late "no verdict" then
     changes nothing, and a late mismatch still takes the slot for an hour from that moment and is counted as
     usual. The 20 s bound on the second look keeps an ordinary settle inside the lease.
+  - **A refusal nobody heard** (D972 T8, D1097). The caller hung up and `waitUntil`'s allowance ran out, or the
+    150 s deadline ended the wait after the send: the relayer queued the failure (`passkey_late_outcomes`) and the
+    minute's cron records it a minute or two later, with the same rules, the event's detail saying `late: true`.
+    Read such an event as any other; `late` only says when it was written. Watch for: `passkey_late_unqueued`
+    (error: the relayer could not write its row, so a refusal nobody heard stays unrecorded; D1 trouble),
+    `passkey_late_outcome_unread` (error: a transaction still unreadable 24 h on; look it up by `nearTx`) and
+    `passkey_late_outcome_unreadable` (error: a row whose ticket this API did not write; never acted on, tell the
+    developer team), `passkey_late_outcome_dropped` (warn: the transaction never ran, nothing to record),
+    `passkey_late_pruned_unrecorded` (error: pending rows deleted at 7 days, never recorded; should never show, tell
+    the developer team).
+    `passkey_late_outcomes` (info) is the run's counts; a `deferred` above 0 run after run means more rows than the
+    call budget takes ("The API cron's call budget"): tell the developer team.
   (No new event kind: `security_events.kind` is fixed by a migration, and this is the same alarm's uncounted form.)
   The fifth for one app in a clock hour says `overThreshold: true` and `stopped: true` and writes a stop with
   `expires_at` one hour ahead: it lifts by itself, and it never replaces a stop a person wrote. Follow the playbook
@@ -6449,7 +6475,7 @@ the repo root of the main checkout, logged in to the API's Cloudflare account. N
 - **Plan limits on sandbox-dev** (Workers Free plan, the user 2026-11-05; checked 2026-11-05 against Cloudflare's
   docs): sandbox-dev's API, console, admin and watchdog all run on the one account `f0b1e2c42c3e5bd63992958a19d4abca`
   (`watchdog.cloudflare.accountId`, the only account the operator's `wrangler whoami` lists; D125), so M4 puts it at
-  exactly **5 cron triggers** (API `*/15`, console `0 * * * *`, admin `*/5` and `*/15`, watchdog `*/5`), the Free
+  exactly **5 cron triggers** (API `* * * * *` since D1077, `*/15` before; console `0 * * * *`, admin `*/5` and `*/15`, watchdog `*/5`), the Free
   plan's limit ([Workers limits](https://developers.cloudflare.com/workers/platform/limits/): 5 per account): any other
   cron Worker on that account (another project's included) must go first. Also on Free: 10 ms CPU per request and per
   cron run, 50 subrequests (the crons' budget of 40 is under it); Hyperdrive, with 100 000 queries a day
@@ -6711,6 +6737,21 @@ days, it reads the last 10) and the 5-minute worst case's notices 36 (still nine
 (D425: `{at, budgetLeft, calls, failed}`, written on the run's open connection, a query, not a call; the System status
 page reads both). The System status page's NEAR relay tile (D784) takes nothing from these budgets: it reads only
 when staff open the page, and the API's hourly `near_relay_balance_low` check is unchanged.
+
+### The API cron's call budget (D1097)
+
+The API's minute cron is one invocation too, with the same 50 subrequests. Its jobs have no shared budget yet; the
+late-outcome job (`passkey/late.ts`, "Passkey brakes") has its own cap: **20 outbound calls a run, or one row's
+worst case when that is more** (`lateCallBudget`): one `tx` read per row (`wait_until: NONE`, counted once per
+configured RPC endpoint, since a failover may ask each), one access key read for an unknown transaction, the address
+second look (the env's endpoints + 8) and a record's 5 rate limiter calls (D1 queries not counted). A row's worst
+case is 2 × endpoints + 13, so the cap is 20 with up to three endpoints and **21 with four (sandbox-dev's
+`NEAR_RPC` and its three `apiRpcFallbacks`)**; the first row of a run always fits whole. A row is read only when its
+reads fit and judged only when the judge and the record fit; the rest wait for the next run. One stopped at the
+judge goes first in the next run (oldest first), then rows past 24 h; the budget alone never gives a row up, only
+an outcome still unknown 24 h after its write is. So after an
+RPC incident it takes at most 20 of the 50 (21 with four endpoints), whatever the backlog. Each endpoint added past
+four adds 2.
 
 ### What to watch (Worker logs)
 

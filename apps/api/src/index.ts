@@ -52,6 +52,7 @@ import { syncIdentityUsage } from './usage/identity-sync.ts';
 import { ensureUsagePartitions } from './usage/partitions.ts';
 import { vaultMaintenance } from './vault/cron.ts';
 import { refreshSessionsFloor } from './vault/floor.ts';
+import { pruneLatePasskeyOutcomes, settleLatePasskeyOutcomes } from './passkey/late.ts';
 import { handleVaultConsent, isConsentEndpoint } from './vault/consents.ts';
 import { handleVaultEndpoint, isVaultEndpoint, vaultPreflight } from './vault/endpoints.ts';
 import { SHARE_STATUS_ENDPOINT, handleShareStatus } from './vault/share-status.ts';
@@ -77,7 +78,7 @@ const ID_RE = /^[A-Za-z0-9-]{1,64}$/u;
  * (vault/floor.ts `refreshSessionsFloor`). The jobs from before keep their cadence behind explicit gates on the run's
  * scheduled minute: every quarter hour (`isQuarterHourRun`) the Google JWKS sync with hana-signer (proposals and
  * matured executions, issuer-keys.ts; the governance spec's P = 15 min), EVM sponsorship's relay check and the NEAR
- * relay's billing; once an hour (`isHourlyRun`, minute 0) vault maintenance, the identity token's counts past their
+ * relay's billing; every run, too, the passkey relay outcomes nobody heard (passkey/late.ts, D1097); once an hour (`isHourlyRun`, minute 0) vault maintenance, the identity token's counts past their
  * retention, guarded changes' activations and expiries (guarded/cron.ts), drift detection (changes/drift.ts), the usage
  * ledger's monthly partitions 12 months ahead (usage/partitions.ts), the recent identity token counts to it
  * (usage/identity-sync.ts) and the owner pool's allowance (owner-pool.ts) and the NEAR relay account's balance
@@ -388,7 +389,19 @@ export default {
           })
           .catch(() => log({ event: 'fingerprint_record_volume', outcome: 'error', code: 'internal' }, 'warn'))
       : undefined;
+    // D1097 (D972 T8), every run: passkey relay outcomes nobody heard, read from the chain and recorded (passkey/late.ts);
+    // hourly, rows past their 7 days deleted. Outside `jobs`; logs its own failures and never fails the run. Nothing
+    // before migration 0051, and no line while the queue is empty.
+    const lateOutcomes = settleLatePasskeyOutcomes(env)
+      .then((r) => {
+        if (r === 'missing' || r.read === 0) return;
+        log({ event: 'passkey_late_outcomes', outcome: 'ok', lateOutcomes: r }, r.gaveUp || r.unreadable ? 'warn' : 'info');
+      })
+      .catch(() => log({ event: 'passkey_late_outcomes', outcome: 'error', code: 'internal' }, 'error'))
+      .then(() => (isHourlyRun(controller.scheduledTime) ? pruneLatePasskeyOutcomes(env) : undefined))
+      .catch(() => log({ event: 'passkey_late_outcomes_prune', outcome: 'error', code: 'internal' }, 'warn'));
     const [issuerKeys, vault, identity, guarded, drift, labels, labelDrift] = await Promise.allSettled(jobs);
+    await lateOutcomes;
     await fingerprintLogs;
     await recordVolume;
     await evmRelayCheck;

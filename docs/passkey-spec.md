@@ -2338,6 +2338,9 @@ brakes".)*
    ended the wait after the transaction was sent. The Tech Lead accepted this for testnet on 2026-12-07 (D972 T8;
    `security.md` "Slots nobody settles"). The fix: the relayer writes late outcomes to a queue the API reads and
    records. It does not hold the switch back on testnet.
+   *(2026-12-16: **built** on `feat/passkey-late-relay-outcomes`, D1097, not merged: the relayer queues the failure
+   in D1's `passkey_late_outcomes` (migration 0051) and the API's minute cron records it; `security.md` "Slots
+   nobody settles".)*
 
 ## Threat model
 

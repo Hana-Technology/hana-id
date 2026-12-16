@@ -94,7 +94,7 @@ describe('sui_signTransaction on the port', () => {
 describe('what the popup decodes', () => {
   it('a plain send', () => {
     const d = decodeApprovalRequest(subjectOf(PLAIN_BYTES()));
-    expect(d).toMatchObject({ kind: 'sui_tx', network: 'testnet', send: { from: USER_ADDRESS, to: RECIPIENT, mist: 1_500_000_000n, gasBudget: 5_000_000n } });
+    expect(d).toMatchObject({ kind: 'sui_tx', network: 'testnet', send: 'sui', transfer: { from: USER_ADDRESS, to: RECIPIENT, mist: 1_500_000_000n, gasBudget: 5_000_000n } });
   });
 
   it('refuses a Move call, sponsored gas and another sender, in the rule’s words', async () => {

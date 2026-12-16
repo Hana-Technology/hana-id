@@ -10,6 +10,8 @@
 //   user's own coins or SUI address balance (not sponsored). Anything else is refused (4100, `data.reason` says
 //   why). The gas coins must exist on Sui testnet, owned by `address`. Resolves the bytes (base64), the signature
 //   (base64, Sui's serialized form) and the transaction's digest, ready for `executeTransaction` on a testnet RPC.
+//   Token sends come later: for now one is refused with `sui_token_check_off` (or a `sui_token_*` reason when the
+//   send itself is wrong).
 // - signPersonalMessage({ message }): bytes, or a string taken as text (its UTF-8; unlike signTransaction, a string
 //   here is never base64). Signed as every Sui wallet signs a personal message (Sui's personal-message intent, which
 //   can never be a transaction signature). Journear signs readable text only; anything else is refused before any

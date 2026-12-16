@@ -2593,6 +2593,8 @@ coin and one transfer of the new coin to another address (`tx.splitCoins(tx.gas,
 SUI coins and is the only signer. Anything else is refused before the window opens (`4100`, `data.reason` says why:
 `sui_other_sender`, `sui_sponsored`, `sui_no_gas_payment`, `sui_too_many_gas_coins`, `sui_other_network`,
 `sui_move_call`, `sui_not_a_send`, `sui_other_inputs`, `sui_send_to_self`, `sui_zero_amount`). Messages are below.
+Token sends come later: for now one is refused with `sui_token_check_off` (or a `sui_token_*` reason when the send
+itself is wrong; `coinWithBalance` builds a shape that will stay refused, `sui_token_no_type`).
 
 `transaction` is the built transaction (`await tx.build({ client })`), as a `Uint8Array` or its base64. Its gas coins
 must be the user's Sui testnet coins: build it from a testnet RPC just before. Journear checks them on Sui

@@ -77,8 +77,10 @@ const comparable = (run: SuiTestRun): boolean => run.kind === 'run' || run.kind 
 /** One Sui request's test run. */
 export function suiWindowPreview(deps: SuiWindowPreviewDeps): WindowPreview {
   const decoded = deps.decoded;
-  const sui = decoded.kind === 'sui_tx' ? decoded : null;
-  const req: SuiTestRunRequest | null = sui ? { send: sui.send, txBytes: deps.txBytes } : null;
+  // A plain SUI send only: a token send's check is phase 3b's (its decode is another shape, and this run would not
+  // check what it moves).
+  const sui = decoded.kind === 'sui_tx' && decoded.send === 'sui' ? decoded : null;
+  const req: SuiTestRunRequest | null = sui ? { send: sui.transfer, txBytes: deps.txBytes } : null;
   let slot: PreviewSlot | null = null;
   let started = false;
   let stopped = false;
@@ -93,7 +95,7 @@ export function suiWindowPreview(deps: SuiWindowPreviewDeps): WindowPreview {
     if (changed) s.show(view, true);
     else s.show(view);
   };
-  const viewOf = (run: SuiTestRun): PreviewView => suiTestRunView((sui as NonNullable<typeof sui>).send, run);
+  const viewOf = (run: SuiTestRun): PreviewView => suiTestRunView((sui as NonNullable<typeof sui>).transfer, run);
 
   return {
     get busy() {

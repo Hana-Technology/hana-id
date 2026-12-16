@@ -73,7 +73,7 @@
 //   new signing domain for the Solana key must also start with "hana-id", or be refused by the message rule with a
 //   prefix of its own (solana/message.ts, beside SOLANA_MESSAGE_RESERVED_PREFIX).
 // - Sui transactions and personal messages. The vault's Sui key signs nothing but this statement, a Sui transaction it
-//   decoded as a plain SUI send (sui/codec.ts suiPlainSend) and a personal message the message rule accepts
+//   decoded as a plain SUI send or a token send (sui/token.ts suiTransaction) and a personal message the message rule accepts
 //   (sui/message.ts classifySuiMessage); there is no raw Sui request. Sui checks a transaction signature as Ed25519
 //   over BLAKE2b-256([0, 0, 0] ‖ bcs(TransactionData)) and a personal message's over BLAKE2b-256([3, 0, 0] ‖
 //   ULEB128(length) ‖ message), each a 32-byte digest; a statement is always far longer than 32 bytes, and Ed25519

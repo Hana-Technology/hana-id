@@ -6618,11 +6618,16 @@ when staff open the page, and the API's hourly `near_relay_balance_low` check is
 ### The API cron's call budget (D1097)
 
 The API's minute cron is one invocation too, with the same 50 subrequests. Its jobs have no shared budget yet; the
-late-outcome job (`passkey/late.ts`, "Passkey brakes") has its own cap of **20 outbound calls a run**
-(`LATE_CALL_BUDGET`): one `tx` read per row (counted once per configured RPC endpoint, since a failover may ask each),
-one access key read for an unknown transaction, the address second look (the env's endpoints + 8) and a record's
-5 rate limiter calls (D1 queries not counted). A row starts a step only when that step's worst case fits; the rest
-wait for the next run untouched. So after an RPC incident it takes at most 20 of the 50, whatever the backlog.
+late-outcome job (`passkey/late.ts`, "Passkey brakes") has its own cap: **20 outbound calls a run, or one row's
+worst case when that is more** (`lateCallBudget`): one `tx` read per row (`wait_until: NONE`, counted once per
+configured RPC endpoint, since a failover may ask each), one access key read for an unknown transaction, the address
+second look (the env's endpoints + 8) and a record's 5 rate limiter calls (D1 queries not counted). A row's worst
+case is 2 × endpoints + 13, so the cap is 20 with up to three endpoints and **21 with four (sandbox-dev's
+`NEAR_RPC` and its three `apiRpcFallbacks`)**; the first row of a run always fits whole. A row is read only when its
+reads fit and judged only when the judge and the record fit; the rest wait for the next run (one stopped at the
+judge counts an attempt, so it sorts behind the others), and any row is given up 24 h after its write. So after an
+RPC incident it takes at most 20 of the 50 (21 with four endpoints), whatever the backlog. Each endpoint added past
+four adds 2.
 
 ### What to watch (Worker logs)
 

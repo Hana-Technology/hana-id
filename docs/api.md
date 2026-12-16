@@ -3754,9 +3754,12 @@ before. Independent jobs (one failing doesn't skip the others):
 
 - **Passkey relay outcomes nobody heard, every minute** (`passkey/late.ts` `settleLatePasskeyOutcomes`, D972 T8,
   D1097). Up to 10 `passkey_late_outcomes` rows still `pending` a minute after their write, fewest attempts first,
-  one after another within **20 outbound calls a run** (`LATE_CALL_BUDGET`: an RPC call counted once per configured
-  endpoint, a limiter call once, D1 not counted; a step starts only when its worst case fits, the rest wait as
-  `deferred`). Each: **one** `tx` read (no polling); unknown, one access key read (the dropped check: the key's nonce
+  one after another within **20 outbound calls a run, or one row's worst case when that is more** (`lateCallBudget`:
+  2 × endpoints + 13, so 21 with sandbox-dev's four endpoints; an RPC call counted once per configured endpoint, a
+  limiter call once, D1 not counted). A row is read only when its reads fit and judged only when the judge and the
+  record fit; the rest wait as `deferred` (one stopped at the judge counts an attempt, so it sorts behind the rest;
+  a deferred row is given up 24 h after its write like any other). Each: **one** `tx` read with `wait_until: NONE`
+  (no polling, no waiting on the node; known but not settled resets the dropped count); unknown, one access key read (the dropped check: the key's nonce
   past the transaction in two runs is `no_verdict`, `passkey_late_outcome_dropped` warn); then judged as the request
   would have (an address refusal read again on both providers; a look that could not read the list waits for the
   next run), the row taken (`recorded` or `no_verdict`), the address's slot held an hour from now on a mismatch (the
@@ -4046,7 +4049,8 @@ could not be written), `passkey_seen_write_failed` (error), `rate_limit_unhit_fa
 (D1097): `late: true` on `passkey_verifier_mismatch` and `passkey_address_refusal` lines the cron writes,
 `passkey_late_unqueued` (error, from the relayer object: `nearTx`, `code` `write_failed` / `ticket_too_long`),
 `passkey_late_claim_failed` (warn: the claim's write failed or took over 3 s; the request records the refusal
-itself), `passkey_late_outcome_failed` (warn: a row left for the next run), and the cron's lines above. Every
+itself), `passkey_late_outcome_failed` (warn: a row left for the next run), `passkey_late_hold_failed` (warn: the address's
+hour-long hold after a late mismatch could not be written), and the cron's lines above. Every
 passkey route's lines carry its own `endpoint` (they all said `/v1/login` before D1097).
 
 Other events: `relay_dispatched` (`pool`, `keyIndex`, `method`, `nearTx`, `nonce`, `attempt`), `relay_retry`

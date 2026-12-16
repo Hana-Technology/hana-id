@@ -2509,8 +2509,9 @@ Known limits, all open while the switch is off:
     (`passkey_late_outcome_unreadable`, error, never acted on). When the request's claim can't be written (D1 down)
     the request records the refusal itself (`passkey_late_claim_failed`, warn), so the cron may count it a second
     time: stricter, never laxer. The request waits at most 3 s for its claim's write. **The cron's calls are
-    bounded:** one read of each transaction a run (no polling) and at most 20 outbound calls a run (an RPC call
-    counted once per configured endpoint, a limiter call once), so it can't use up the run's 50 subrequests that the
+    bounded:** one read of each transaction a run (no polling, `wait_until: NONE`) and at most 20 outbound calls a
+    run, or one row's worst case when that is more (21 with four endpoints; an RPC call counted once per configured
+    endpoint, a limiter call once), so it can't use up the run's 50 subrequests that the
     floor refresh and the other jobs share (`operations.md` "The API cron's call budget"); rows that don't fit wait,
     untouched. **A late record counts at the moment it is written**, not at the refusal's: a mismatch recorded late
     keeps the address's slot for an hour from the record, and late records land in the clock hour of the record, so

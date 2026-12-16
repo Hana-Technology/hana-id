@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ipKey, limiter } from '../src/handlers.ts';
 import worker from '../src/index.ts';
 import { addressVerdictTiming, forgetPasskeyConfig } from '../src/passkey/chain.ts';
-import { LATE_CALL_BUDGET, LATE_GIVE_UP_MS, LATE_KEEP_MS, LATE_MIN_AGE_MS, pruneLatePasskeyOutcomes, settleLatePasskeyOutcomes } from '../src/passkey/late.ts';
+import { LATE_CALL_BUDGET, LATE_GIVE_UP_MS, lateCallBudget, LATE_KEEP_MS, LATE_MIN_AGE_MS, pruneLatePasskeyOutcomes, settleLatePasskeyOutcomes } from '../src/passkey/late.ts';
 import { queueLateOutcome } from '../src/passkey/late-queue.ts';
 import { PASSKEY_IP_BLOCK_MS, PASSKEY_OPEN_APP_LEASE, PASSKEY_OPEN_IP_LEASE, PASSKEY_OPEN_LEASE_MS, PASSKEY_STATE_REFUSALS, passkeyIpBlocked, passkeyOpenLimiterKey, reservePasskeyRelay } from '../src/passkey/limits.ts';
 import { claimOnTime, lateTicket, parseLateTicket, settledPasskeyRelayRecorded } from '../src/passkey/relay.ts';
@@ -256,6 +256,61 @@ describe('the cron’s calls and the slot’s hold (the security review of PR 45
     await settleLatePasskeyOutcomes(THREE, Date.now());
     expect((await Promise.all(more.map(row))).filter((x) => x!.attempts === 0)).toHaveLength(4);
     void txs;
+    await clear();
+  });
+
+  it('with four RPC endpoints (sandbox-dev) a late address refusal fits whole as a run’s first row; five of them are recorded one a run, none starved, each run within its budget', async () => {
+    await startOfMinuteClock();
+    const { app, near, target } = await setup();
+    const FOUR = { ...env, NEAR_RPC_FALLBACKS: JSON.stringify([`${env.NEAR_RPC}/b`, `${env.NEAR_RPC}/c`, `${env.NEAR_RPC}/d`]) } as typeof env;
+    expect(lateCallBudget(4)).toBe(21);
+    near.refuseWith = PASSKEY_STATE_REFUSALS[0]!;
+    const txs: string[] = [];
+    for (let i = 0; i < 5; i++) txs.push((await (await unheardRelay(target, app.id, newIp())).relayed).nearTx!);
+    for (let run = 1; run <= 5; run++) {
+      const calls = near.rpcMethods.length;
+      expect(await settleLatePasskeyOutcomes(FOUR, Date.now() + LATE_MIN_AGE_MS + 1_000)).toMatchObject({ recorded: 1, deferred: 5 - run });
+      expect(near.rpcMethods.length - calls).toBeLessThanOrEqual(lateCallBudget(4));
+    }
+    expect((await Promise.all(txs.map(row))).map((r) => r!.state)).toEqual(Array(5).fill('recorded'));
+    expect(await mismatchEvents(app.id)).toHaveLength(5);
+  });
+
+  it('a row stopped at the judge counts an attempt (it sorts behind the rest next run); one stopped 24 h after its write is given up, logged', async () => {
+    await startOfMinuteClock();
+    const { near, target, app } = await setup();
+    near.refuseWith = PASSKEY_STATE_REFUSALS[0]!;
+    const first = (await (await unheardRelay(target, app.id, newIp())).relayed).nearTx!;
+    const second = (await (await unheardRelay(target, app.id, newIp())).relayed).nearTx!;
+    // One endpoint: 20 calls, a row's read 1, its judge and record 14, so the second row is read but not judged.
+    expect(await settleLatePasskeyOutcomes(env, Date.now() + LATE_MIN_AGE_MS + 1_000)).toMatchObject({ recorded: 1, deferred: 1 });
+    expect(await row(first)).toMatchObject({ state: 'recorded' });
+    expect(await row(second)).toMatchObject({ state: 'pending', attempts: 1 });
+    expect(await settleLatePasskeyOutcomes(env, Date.now() + LATE_MIN_AGE_MS + 1_000)).toMatchObject({ recorded: 1 });
+
+    const errors: string[] = [];
+    vi.spyOn(console, 'error').mockImplementation((...a: unknown[]) => void errors.push(a.map(String).join(' ')));
+    const third = (await (await unheardRelay(target, app.id, newIp())).relayed).nearTx!;
+    const fourth = (await (await unheardRelay(target, app.id, newIp())).relayed).nearTx!;
+    expect(await settleLatePasskeyOutcomes(env, Date.now() + LATE_GIVE_UP_MS + 1_000)).toMatchObject({ recorded: 1, gaveUp: 1, deferred: 0 });
+    expect([(await row(third))!.state, (await row(fourth))!.state].sort()).toEqual(['gave_up', 'recorded']);
+    expect(errors.some((l) => l.includes('"passkey_late_outcome_unread"'))).toBe(true);
+  });
+
+  it('the read asks the node what it has now (wait_until NONE); a transaction it knows but has not settled starts the dropped count again', async () => {
+    const { near } = await setup();
+    await clear();
+    const pk = 'ed25519:knownkey';
+    near.akNonce.set(pk, 500n);
+    const [tx] = await insertUnknown(1, { pk, nonce: '400' });
+    const reads = near.waitUntil.length;
+    await settleLatePasskeyOutcomes(env, Date.now());
+    expect(near.waitUntil.slice(reads)).toEqual([{ method: 'tx', waitUntil: 'NONE' }]);
+    expect(await row(tx!)).toMatchObject({ dropped_seen: 1 });
+    near.txOverride.set(tx!, { final_execution_status: 'INCLUDED' });
+    expect(await settleLatePasskeyOutcomes(env, Date.now())).toMatchObject({ waiting: 1 });
+    expect(await row(tx!)).toMatchObject({ state: 'pending', dropped_seen: 0, attempts: 2 });
+    near.txOverride.delete(tx!);
     await clear();
   });
 

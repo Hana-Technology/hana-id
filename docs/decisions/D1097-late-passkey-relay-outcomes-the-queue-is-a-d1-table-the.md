@@ -21,7 +21,8 @@
      contract's text, which can echo the request), and the ticket: the app (null for Home), request id, endpoint,
      the proof's passkey domain and web address, whether that pair was in force, and the slot's lease with the two
      rate limiter objects' Durable Object ids. No proof, token, key, `sub` or IP address.
-  5. **Bounds**: at most 10 rows, one `tx` read each (no polling) and at most 20 outbound calls a run; an outcome
+  5. **Bounds**: at most 10 rows, one `tx` read each (no polling) and at most 20 outbound calls a run (or one row's worst
+     case when that is more: 21 with four RPC endpoints); an outcome
      not known yet, or a second look that could not read the address list, waits for the next run and is given up
      24 h after the write (logged); a transaction unknown with the key's nonce past it in two runs is dropped (no
      verdict, logged); rows are deleted 7 days after the write. If the request can't write its claim (D1 down) it records
@@ -38,7 +39,8 @@
   request (an address that stops sending is never reconciled).
 - **After the security review of PR 453 (2026-12-16; none of it needed a decision).** The first build polled each
   unknown row for 5 s (about 13 calls), so five rows could pass the run's 50 subrequests; it now reads once a run
-  within a 20-call budget. It also gave slots back on a no-verdict, which could lift a one-hour hold the request had
+  within a 20-call budget (on re-review: or one row's worst case, so a late address refusal with four endpoints is
+  never always deferred; a deferred row counts an attempt at the judge and is given up at 24 h). It also gave slots back on a no-verdict, which could lift a one-hour hold the request had
   already placed under the same lease, and filed an unreadable second look as uncounted; it now never gives a slot
   back and retries an unreadable look. Also: a dropped transaction needs two runs and is logged, the claim's write
   is bounded (3 s), a late record's counting time is documented, the limiter id's pseudonymity is stated, the

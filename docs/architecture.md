@@ -2816,7 +2816,8 @@ heard, so a refusal is never lost because nobody was waiting (`security.md` "Slo
 3. The request's own wait, when it hears a refusal, takes the row (`claimOnTime`: `pending` to `on_time`) and records
    it as before (`settledPasskeyRelayRecorded`).
 4. The API's minute cron (`passkey/late.ts` `settleLatePasskeyOutcomes`) takes the rows still `pending` a minute
-   after their write, one after another within a budget of 20 outbound calls a run: one read of each transaction's
+   after their write, one after another within a budget of 20 outbound calls a run (or one row's worst case, 21 with four RPC
+   endpoints): one read of each transaction's
    outcome from the chain (no polling; the row holds no refusal text), then judged as the request would have, the row
    taken (`recorded` or `no_verdict`) and recorded, with `late: true` in the event and the log line; on a mismatch the
    address's slot is held for an hour. It never gives a slot back (leases end by themselves). An outcome not known

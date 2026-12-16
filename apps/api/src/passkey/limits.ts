@@ -282,7 +282,7 @@ export async function holdLeaseLate(env: Env, lease: SlotLease, now: number, req
     const ip = env.RATE_LIMITER.get(env.RATE_LIMITER.idFromString(lease.ipLimiter));
     await ip.holdLease(PASSKEY_OPEN_IP_LEASE, lease.id, now + PASSKEY_IP_BLOCK_MS);
   } catch {
-    log({ event: 'rate_limit_unhit_failed', requestId, endpoint }, 'warn');
+    log({ event: 'passkey_late_hold_failed', requestId, endpoint }, 'warn');
   }
 }
 
@@ -433,7 +433,7 @@ export async function recordPasskeyMismatch(env: Env, from: PasskeyCaller, app: 
       // True only when this call wrote the stop: with a stop already in force (a person's, or a live automatic one)
       // no row is written and the event says so.
       stopped = (written.meta.changes ?? 0) > 0;
-      if (stopped) log({ event: 'passkey_relays_stopped', requestId, appId: app.id, endpoint: '/v1/login' }, 'error');
+      if (stopped) log({ event: 'passkey_relays_stopped', requestId, appId: app.id, endpoint }, 'error');
     }
   } catch {
     log({ event: 'passkey_alarm_failed', requestId, appId: app.id, endpoint, what: 'app_mismatch_count' }, 'error');

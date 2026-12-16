@@ -21,10 +21,14 @@
 //    placed must not be lifted by a later, weaker verdict.
 //
 // THE CALL BUDGET. The cron is one invocation, which the Workers free plan allows 50 subrequests, shared with the floor
-// refresh and the quarter-hourly and hourly jobs. This job takes at most LATE_CALL_BUDGET outbound calls a run,
-// counting an RPC call as one per configured endpoint (its failover may ask each) and a rate limiter call as one;
-// D1 queries are not counted. Rows are taken one after another, and a row starts a step only when that step's worst
-// case fits; the rest wait for the next run (`deferred`). Rows are deleted LATE_KEEP_MS after they were queued (hourly).
+// refresh and the quarter-hourly and hourly jobs. This job takes at most `lateCallBudget(endpoints)` outbound calls a
+// run: LATE_CALL_BUDGET, or one row's worst case (`lateRowCalls`) when that is more, so the first row of a run always
+// fits whole. An RPC call counts once per configured endpoint (its failover may ask each), a rate limiter call once;
+// D1 queries are not counted. Rows are taken one after another. A row starts only when its reads (the `tx` and the
+// dropped check) fit, and is judged only when the judge and the record fit; a row stopped at the judge counts an
+// attempt, so it sorts behind the others next run instead of taking their calls again. Either way it waits for the
+// next run (`deferred`), and 24 h after its write it is given up like any other. Rows are deleted LATE_KEEP_MS after
+// they were queued (hourly).
 import type { Env } from '../env.ts';
 import { log } from '../log.ts';
 import { type FinalOutcome, isUnknownTx, nearRpc, rpcEndpoints } from '../near/rpc.ts';
@@ -38,10 +42,16 @@ const HOUR = 3_600_000;
 export const LATE_MIN_AGE_MS = 60_000;
 /** At most this many rows are read from D1 a run (the call budget usually stops sooner). */
 export const LATE_BATCH = 10;
-/** The most outbound calls this job makes in one cron run (see THE CALL BUDGET above): room for one address refusal's worst case with three RPC endpoints (3 + 11 + 5). */
+/** The most outbound calls this job makes in one cron run, unless one row's worst case is more (see THE CALL BUDGET above). */
 export const LATE_CALL_BUDGET = 20;
 /** A record's rate limiter calls at most: the app's two counts, the address's count and block, the address's hold. */
 export const LATE_RECORD_CALLS = 5;
+/** The address second look's calls at most: the refused block's time (each endpoint), then two providers' list and block time, twice. */
+export const lateSecondLookCalls = (endpoints: number): number => endpoints + 8;
+/** One row's calls at most: the `tx` read, then the second look and the record (the dropped check only when the tx is unknown, so never with them). */
+export const lateRowCalls = (endpoints: number): number => endpoints + lateSecondLookCalls(endpoints) + LATE_RECORD_CALLS;
+/** A run's call budget for this many RPC endpoints: 20, or one row's worst case (21 with four endpoints). */
+export const lateCallBudget = (endpoints: number): number => Math.max(LATE_CALL_BUDGET, lateRowCalls(endpoints));
 /** Runs that must find the transaction unknown with the key's nonce past it before it counts as dropped. */
 export const LATE_DROPPED_RUNS = 2;
 /** A row whose outcome is still unknown (or whose second look still can't read the list) this long after it was queued is given up. */
@@ -115,7 +125,7 @@ export async function settleLatePasskeyOutcomes(env: Env, now: number = Date.now
   }
   const counts: LateRunCounts = { read: rows.length, recorded: 0, noVerdict: 0, waiting: 0, gaveUp: 0, unreadable: 0, deferred: 0 };
   const rpc = nearRpc(env);
-  const budget = new Budget(LATE_CALL_BUDGET);
+  const budget = new Budget(lateCallBudget(rpcEndpoints(env).length));
   for (const row of rows) {
     let outcome: RowOutcome;
     try {
@@ -147,20 +157,23 @@ async function settleRow(env: Env, rpc: ReturnType<typeof nearRpc>, budget: Budg
     return 'gaveUp';
   };
 
-  // 1. One read of the transaction, no polling.
-  if (!budget.fits(endpoints)) return 'deferred';
+  // 1. One read of the transaction, no polling, and no waiting on the node (`NONE`: it answers what it has now).
+  if (!budget.fits(2 * endpoints)) return late ? giveUp() : 'deferred';
   budget.take(endpoints);
   let final: FinalOutcome | null = null;
   let unknown = false;
+  let known = false;
   try {
-    const o = await rpc.txStatus(row.near_tx, env.RELAYER_ACCOUNT);
+    const o = await rpc.txStatus(row.near_tx, env.RELAYER_ACCOUNT, 'NONE');
+    known = true;
     if (isSettled(o)) final = o;
   } catch (e) {
     unknown = isUnknownTx(e);
   }
   if (!final) {
-    // Unknown to the node: has the key's nonce passed it (it can then never be included)? One read, when it fits.
-    let dropped = row.dropped_seen;
+    // Known but not settled: not dropped, the count starts again. Unknown to the node: has the key's nonce passed it
+    // (it can then never be included)? One read, when it fits.
+    let dropped = known ? 0 : row.dropped_seen;
     if (unknown && row.relayer_pk && row.relayer_nonce && budget.fits(endpoints)) {
       budget.take(endpoints);
       try {
@@ -190,8 +203,12 @@ async function settleRow(env: Env, rpc: ReturnType<typeof nearRpc>, budget: Budg
 
   // 2. The judge, and the record, only when their worst case fits (the second look: the refused block's time on the
   //    env's endpoints, then each of two providers' list and block time, read twice at most).
-  const secondLook = !res.ok && isPasskeyStateRefusal(env, res) ? endpoints + 8 : 0;
-  if (!budget.fits(secondLook + LATE_RECORD_CALLS)) return 'deferred';
+  const secondLook = !res.ok && isPasskeyStateRefusal(env, res) ? lateSecondLookCalls(endpoints) : 0;
+  if (!budget.fits(secondLook + LATE_RECORD_CALLS)) {
+    if (late) return giveUp();
+    await wait(env, row.near_tx, 0);
+    return 'deferred';
+  }
   budget.take(secondLook);
   const verdict = await judgePasskeyRelay(env, res, { proof: { rpId: ticket.rpId, origin: ticket.origin }, pairWasInForce: ticket.pairWasInForce });
   if (verdict.address === 'address_list_unreadable' && !late) {

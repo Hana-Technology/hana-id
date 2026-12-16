@@ -8203,8 +8203,8 @@ agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.
   holds for pending intents, their fees included (`ownerCancelIntent`, `rescueToken`, read for piece D), and on the hub
   re-point a spoke token to another hub asset (`overrideToken`; watched for the seventeen listed tokens), set the MPC
   caller and the vault's fees and caps; those are not watched, nor the message layer's executors, each EVM asset
-  manager's own stored settings (its message layer, rate limit and hub asset manager, which a Safe call changes with
-  no upgrade), or the code behind the
+  manager's own stored settings (its message layer and rate limit, which a Safe call changes with no upgrade; its hub
+  asset manager and hub chain have no setter), or the code behind the
   Stellar contract's `Connection` (Stellar's message layer, with its validators) and `RateLimit`: the addresses it
   stores are compared, the contracts at them are not read.
 - What exists: `check-reviewed-programs <env>` (also `deploy-check <env> --only reviewed-programs`) compares the

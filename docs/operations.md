@@ -9322,8 +9322,8 @@ MPC caller (`setMpcCaller`) and the implementation it gives new hub assets; on t
 limits), the message layer's executors (a mapping by address; an executor relays but can't pass a message without
 the validators' signatures) and its spoke chains other than the eight, Stellar's message layer (`CDFQDDPU…OPEP`)
 and its validators (the next step), the user's own hub wallet proxy (one per user; its code is the factory's to create), each EVM asset manager's own
-stored settings (its `connection`, rate limit and hub asset manager: a Safe call changes them with no upgrade; the
-check reads only the proxy, its implementation and owner), the code behind the Stellar asset
+stored settings (its `connection` and rate limit: a Safe call changes them with no upgrade, while its hub asset
+manager and hub chain have no setter; the check reads only the proxy, its implementation and owner), the code behind the Stellar asset
 manager's `Connection` and `RateLimit` (the addresses themselves are compared; the contracts at them are not read), the
 Stellar `Admin` account's own transactions (its signers and thresholds are compared), and anything not in the record. The watchdog probe of the same values comes later, when the watchdog's alert
 channel exists; until then nothing alerts by itself.

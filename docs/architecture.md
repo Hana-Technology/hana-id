@@ -54,6 +54,7 @@ directory, D269; dev-env limits, D340), the demo with email login and linking, a
 | `packages/env` `apiRpcFallbacks`, the API's RPC failover (`apps/api/src/near/rpc.ts`, D435) | `develop` (from `feat/api-near-rpc-fallback`) | Live on sandbox-dev (since D977, live since 2026-12-08: `near-testnet.drpc.org`, then `rpc.testnet.near.org`; D1082 replaces the latter with `api.zan.top/near-testnet` and `testnet-rpc.intea.rs`, not deployed yet) |
 | `@hana-id/web`: vault, auth pages `/login`, `/login/callback`, `/approve`, `/export`, partner client `createHana` (EIP-1193, Stellar, SWK module) | `develop` (packaging from `feat/sdk-packaging`) | Deployed in sandbox-dev's page Workers; built as installable tarballs (`pnpm run pack:check`, D71), not published (registry and licence open, D72) |
 | `@hana-id/react` (`HanaProvider`, `useHana`, `useWallet`), `@hana-id/sodax` (Stellar and EVM wallet-provider adapters) | `develop` (packaging from `feat/sdk-packaging`) | Code done; tarballs as `@hana-id/web`, not published |
+| `@hana-id/sodax/solana` and `/sui` entry points, the Wallet Standard register helper, `@mysten/sui` as an optional peer (D1130, D1133, part 0 of the Solana and Sui providers) | `feat/sodax-solana-sui-entry-points` | Code done, not merged; the entries export only their chain ids until parts 1 to 4 |
 | `admin app:settings` | `develop` | Code done |
 | `apps/smoke` | `develop` | `/` logs in through `@hana-id/web` (the vault); `/direct.html` keeps the split path for the ship gate, signing in with Google's implicit flow, `scope=openid` only (D271) |
 | `apps/e2e` (Playwright: Chromium, WebKit, Firefox; local builds against the real API Worker; CI job: Chromium on a PR, all three after a merge, D857; CI disabled since 2026-11-05, D387, ready for the Tech Lead to switch on) | `develop` | Code done. Since D873 (on `develop` from 2026-12-01): the staff admin portal too, apps/admin's real Worker and SPA per browser in a worker thread of the stack, behind a stand-in for Cloudflare Access whose tokens the Worker's own Access check verifies, bound to the real `AdminRpc` (with the real EVM relayer on a chain the stack's controls drive), `StaffRpc`, the issuer's `DirectoryRpc` and a PGlite ledger over a loopback wire-protocol listener; a hand-test lane and `staff-demo` (`apps/e2e/README.md`). Since D880 (on `develop` from 2026-12-01): `hand-browser`, a headed Chromium with the suite's own Google stub and NEAR relay routes (shared modules the specs use too) for trying sign-ins, links and the NEAR sites by hand; test tooling only, no bundle changes |
@@ -94,7 +95,7 @@ directory, D269; dev-env limits, D340), the demo with email login and linking, a
 |---|---|---|---|
 | Partner page | partner's own | partner origin | Embeds the SDK; never sees keys or tokens |
 | `@hana-id/web` client | `packages/web/src/client` | partner origin | Mounts the vault iframe, opens the login popup and (in the click, D99) the approval popup, exposes EIP-1193, Stellar signer, raw signer, SWK module. Announces the EIP-1193 provider through EIP-6963 with one page-lifetime announcement per environment (a random uuid in memory, and a provider forwarding to the `hana.ethereum` of the newest live client of that environment, else none), shared by every client of it in the page (D936) |
-| `@hana-id/react`, `@hana-id/sodax` | `packages/react`, `packages/sodax` | partner origin | `HanaProvider`/`useHana`/`useWallet`/`useIdentityToken`; Sodax `IStellarWalletProvider`/`IEvmWalletProvider` adapters |
+| `@hana-id/react`, `@hana-id/sodax` | `packages/react`, `packages/sodax` | partner origin | `HanaProvider`/`useHana`/`useWallet`/`useIdentityToken`; Sodax `IStellarWalletProvider`/`IEvmWalletProvider` adapters (the main entry). Two more entries, `@hana-id/sodax/solana` and `/sui` (D1130, D1133), so the main entry loads neither chain (`packages/sodax/test/entries.test.ts` pins each entry's module graph): today only their Wallet Standard chain ids (`solana:devnet`, `sui:testnet`); `src/wallet-standard.ts` registers a wallet with every Wallet Standard app on the page (the `register-wallet` and `app-ready` window events, no library) and unregisters it from each; `src/sui-peer.ts` loads the app's `@mysten/sui` (an optional peer, `^2.23.2`) on first use, never at import |
 | Partner backend | partner's own (guide: `examples/identity-verify`) | partner servers | Verifies identity tokens against the API's JWKS with any JOSE library; never calls Hana |
 | Vault | `packages/web/src/vault`; page HTML `apps/api/src/vault/page.ts` | hidden iframe on `vaultOrigin` | Holds the session key and PRK, computes nonces and paths, signs |
 | Auth pages | `packages/web/src/auth` (styles: `auth.css`, which imports the brand's tokens, components and fonts, then `css/{base,sign-in,approval,export,home}.css`, written with tokens only; shared UI helpers `ui.ts` and `toast.ts`: `toaster`, `TOAST_MS` 5000, `TOAST_MAX` 3); page HTML from `packages/web/scripts/build-auth-pages.ts` (the popup shell's `PASSPORT_BADGE`, Home's `HOME_HEADER`) | popups / top-level windows on `authOrigin` | Login (the method chooser, Google, `/login/email`'s code step against the email issuer), approval, consent, key export, Passport Home; on the Journear Passport design system (D765). Exported for the pages and their tests: `key-reveal.ts`'s `EXPORT_STEPS`, `exportSteps`, `EXPORT_ACK`; `render-approval.ts`'s `amountHeadline()`; `home-email.ts`'s `checkedField`, `plausibleAddress`; `email-page.ts`'s `validAddress` |
@@ -2265,7 +2266,11 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    Otherwise `4100` with the reason, before any popup, and the launcher flashes it. A Sodax deposit (Base or
    Stellar) is read by the shared Sodax reader (`packages/core/src/sodax-deposit.ts`: `readSodaxEvmDeposit`,
    `readSodaxStellarDeposit`, `readSodaxDeposit` for a whole request; the pinned Sodax programs in `SODAX`; the hub
-   wallet derived offline). It never throws: a deposit is read completely (`deposit`, `swap`, `bridge`) or not
+   wallet derived offline). Sodax's networks are one table (`packages/core/src/sodax-networks.ts` `SODAX_NETWORKS`,
+   Base and Stellar today: id, name, chain id or passphrase, relay id, asset manager; `SODAX_USDC_VAULT_MEMBERS`, the
+   bridge's USDC on each). The reader takes a deposit's network from its own chain id (and asset manager), derives the
+   hub wallet from that network's relay id, and lets a swap or bridge deliver only to a network the caller's listing
+   has, a swap's output being one of that destination network's own listed assets. It never throws: a deposit is read completely (`deposit`, `swap`, `bridge`) or not
    (`unread`, with the reason and the words), and the demo turns `unread` into its refusal. The approval window
    reads Sodax deposits only through `assessMainnetDemo` for now. The vault also reads every app's request with it
    to decide whether to send the user's own addresses ("The user's own addresses for the Sodax rows").
@@ -4221,14 +4226,14 @@ user's own addresses" has the trust and its limits.
 ### Reviewed program calls (simpler approvals piece 6, piece C, D1078; built, off in every env, every entry unsigned)
 
 Journear's own list of program calls it has read in full and the Tech Lead has signed: a call on it gets a title and
-a "What changes" card of its own instead of the red "can't check" box. Today it holds Sodax's four (a swap and the USDC
-bridge, from Base and from Stellar). Nothing on screen changes yet: the window's switch is off in every env, and an
+a "What changes" card of its own instead of the red "can't check" box. Today it holds Sodax's four: one entry per
+source network and reading (a swap and the USDC bridge, from Base and from Stellar). Nothing on screen changes yet: the window's switch is off in every env, and an
 entry without its signed review counts as absent.
 
-- **The list** (`packages/core/src/reviewed-programs.ts` `REVIEWED_PROGRAMS`, frozen): each entry names its partner,
-  chain, program (Base's Sodax Asset Manager `0x348B…7Bc3`, Stellar's `CCGF33…WHCJ3`), function (`transfer`), which of
-  the reader's results it takes (`swap` or `bridge`), the chain it delivers on (the other one), its title ("Swap on
-  Sodax", "Move USDC to Stellar", "Move USDC to Base"), its pinned sources (`@sodax/types` and `@sodax/sdk` 2.2.0),
+- **The list** (`packages/core/src/reviewed-programs.ts` `REVIEWED_PROGRAMS`, frozen): each entry (`sodax-{network}-{swap|bridge}`)
+  names its partner, its source network (`network`, a `SODAX_NETWORKS` id) with that network's chain and program
+  (Base's Sodax Asset Manager `0x348B…7Bc3`, Stellar's `CCGF33…WHCJ3`), function (`transfer`), which of the reader's
+  results it takes (`swap` or `bridge`), its pinned sources (`@sodax/types` and `@sodax/sdk` 2.2.0),
   the upgrade-watch records it rests on (`code`, `scripts/lib/reviewed-programs-record.ts`: every contract it relies
   on, both asset managers, the hub programs and their settings, the hub wallet's code, the message layer and its
   validators, its hub assets, the vault for a bridge, the owner Safes), what it still waits on and its
@@ -4240,25 +4245,31 @@ entry without its signed review counts as absent.
   empty. The core tests check the table against the files on disk. All four are `review: null` and the table is
   empty; the two swaps wait on Sodax's S1 too.
 - **The hub-asset table** (`packages/core/src/sodax-hub-assets.ts` `SODAX_HUB_ASSETS`, `REVIEWED_SODAX_LISTING`): the
-  six assets the entries cover (ETH, USDC, EURC on Base; XLM, USDC, EURC on Stellar), each with its spoke token,
-  decimals and hub asset, pinned against `@sodax/types` (`packages/sodax/test/sodax-hub-assets.test.ts`) and the demo's
-  table. Base is 8453 only: the same bytes on any other EVM chain or Stellar's test network match no entry.
+  six assets the entries cover (ETH, USDC, EURC on Base; XLM, USDC, EURC on Stellar), each with its network (a
+  `SODAX_NETWORKS` id), spoke token, decimals and hub asset, pinned against `@sodax/types`
+  (`packages/sodax/test/sodax-hub-assets.test.ts`, which also checks each network's chain id, asset manager and relay
+  id) and the demo's table. The listing is built for every network the table has a token on (`sodaxListingOf`): Base
+  is 8453 only, so the same bytes on any other EVM chain or Stellar's test network match no entry.
 - **The reading** (`sodaxReviewedReading(decoded, signer, { own, nowMs, list, notes })`, pure, never throws): the shared reader
   (`readSodaxDeposit`, piece A) over the table, with the user's own addresses (piece B's `ownAddresses`, used only when
   the signing chain's one is the request's `address`). A card needs a live entry for the program and the reading's
-  kind, delivery on the entry's chain to the user's own account, no extra native value, and for a swap the deposit,
+  kind, delivery to the user's own account on another network whose own entry of the same reading is live too
+  (`destinationCovered`, the one function that decides the entry model; a payout on the source's own network matches
+  no entry), the token that arrives found by its hub asset (a swap's `outputHubAsset`, the bridge's destination vault
+  member; never by symbol), no extra native value, and for a swap the deposit,
   the approved amount and the intent's input equal (a bridge: the exact amount delivered); with a partner fee (piece
   D), the input and the fee together equal to both, and the entry's review covering the fee (`reviewCoversFees`: its
   `fees` names exactly `SODAX_FEE_READING`'s implementation and code hash). Its own red lines: W7
-  "Journear can't check who gets paid." when the payout goes to a chain the table doesn't list; W8 "This pays someone
+  "Journear can't check who gets paid." when the payout goes to a network the listing doesn't have; W8 "This pays someone
   else, not you." when the hub wallet, intent creator or source isn't the signer's own (from the bytes alone). A
   receiver that isn't the user's would be W8 too, but only with `ownAddresses`, which the vault never sends for one,
   so in practice that request shows today's red (kept so by the Tech Lead, D1081). Anything else (a fee the entry's
   review doesn't cover, intent data that isn't one fee entry, a second operation, a fee-bump, another network, no `ownAddresses`) is today's window. `nowMs` is the device's clock;
   the deadline check that counts is the vault's, made before it sends `ownAddresses`.
 - **In the summary** (`summarizeApproval` with `ctx.reviewedPrograms` and `nowMs`; `reviewedSummary`): a card replaces the
-  generic warning with the entry's title and two movements: what leaves to the program by its verified name, and what
-  arrives (`at least` for a swap) with `network` and the user's account there; `reviewedCall` carries the hub wallet,
+  generic warning with the card's title (`cardTitle`: "Swap on Sodax"; "Move USDC to {network}", the destination's
+  name: "Move USDC to Stellar", "Move USDC to Base") and two movements: what leaves to the program by its verified name, and what
+  arrives (`at least` for a swap) with `network` (the destination network's name) and the user's account there; `reviewedCall` carries the hub wallet,
   intent id and deadline for the details. A swap with a partner fee adds a third movement, `direction: 'fee'` (the fee
   in the input token, to its receiver on Sonic, `partOf` what is sent), and the amber warning `high_fee` (W9, "The
   fee is {n}% of what you send.") when the fee is above 1% of the deposit. A red reading keeps today's view but its own

@@ -28,8 +28,11 @@
 // SODAX_FEE_READING pins the same two values (packages/core/test/reviewed-programs.test.ts holds them equal), so a new
 // value here changes that pin in the same PR, after the Tech Lead has read the new code's fee lines.
 
-/** How the record names a network: two EVM chains and Stellar's public network. */
-export type ProgramNetwork = 'sonic' | 'base' | 'stellar';
+/**
+ * How the record names a network: a key of its own `networks` (Sonic, the hub; each Sodax spoke network by its Sodax
+ * network id, as packages/core's sodax-networks.ts names it). A program names the network it is on by that key.
+ */
+export type ProgramNetwork = string;
 
 export interface ProgramProvider {
   /** A public RPC endpoint with no key in it (https, no path beyond what the provider needs). */
@@ -63,7 +66,8 @@ export interface EvmProxyRecord {
   readonly kind: 'evm-proxy';
   readonly id: string;
   readonly name: string;
-  readonly network: 'sonic' | 'base';
+  /** An EVM network of the record (a key of `networks`). */
+  readonly network: ProgramNetwork;
   readonly proxy: string;
   /** keccak256 of the proxy's own runtime code. */
   readonly proxyCodeHash: string;
@@ -82,7 +86,8 @@ export interface EvmProxyRecord {
 export interface SafeRecord {
   readonly kind: 'evm-safe';
   readonly id: string;
-  readonly network: 'sonic' | 'base';
+  /** An EVM network of the record (a key of `networks`). */
+  readonly network: ProgramNetwork;
   readonly address: string;
   /** keccak256 of the Safe proxy's runtime code. */
   readonly codeHash: string;
@@ -114,7 +119,8 @@ export interface StellarContractRecord {
   readonly kind: 'stellar-contract';
   readonly id: string;
   readonly name: string;
-  readonly network: 'stellar';
+  /** A Stellar network of the record (a key of `networks`). */
+  readonly network: ProgramNetwork;
   readonly contract: string;
   /** hex of the instance's Wasm hash. */
   readonly wasmHash: string;
@@ -135,7 +141,7 @@ export interface EvmPointedCodeRecord {
   readonly kind: 'evm-pointed-code';
   readonly id: string;
   readonly name: string;
-  readonly network: 'sonic' | 'base';
+  readonly network: ProgramNetwork;
   /** The recorded proxy whose storage names the code (its `proxy` address). */
   readonly holder: string;
   /** The holder's storage slot that holds the code's address. */
@@ -171,7 +177,7 @@ export interface EvmStorageRecord {
   readonly kind: 'evm-storage';
   readonly id: string;
   readonly name: string;
-  readonly network: 'sonic' | 'base';
+  readonly network: ProgramNetwork;
   /** The recorded proxy whose storage this is. */
   readonly contract: string;
   /** How the slots were derived (for the Tech Lead; not compared). */
@@ -181,18 +187,25 @@ export interface EvmStorageRecord {
 
 export type ProgramRecord = EvmProxyRecord | SafeRecord | EvmPointedCodeRecord | EvmStorageRecord | StellarContractRecord;
 
-export interface ReviewedProgramRecord {
-  readonly networks: { readonly sonic: EvmNetworkRecord; readonly base: EvmNetworkRecord; readonly stellar: StellarNetworkRecord };
+export type ProgramNetworkRecord = EvmNetworkRecord | StellarNetworkRecord;
+
+/** The record, over its own networks `N` (by default any keys: the check reads whichever the record has). */
+export interface ReviewedProgramRecord<N extends Readonly<Record<ProgramNetwork, ProgramNetworkRecord>> = Readonly<Record<ProgramNetwork, ProgramNetworkRecord>>> {
+  /**
+   * Every network a program is on, by the record's own key. The check reads the EVM ones first, then the Stellar ones,
+   * each in the order listed here. A program on a key that isn't here, or on a network of the other kind, fails.
+   */
+  readonly networks: N;
   readonly programs: readonly ProgramRecord[];
-  /** When and where the values were read: the check's own run, from both providers. */
-  readonly read: { readonly date: string; readonly at: Readonly<Record<ProgramNetwork, number>>; readonly by: string };
+  /** When and where the values were read: the check's own run, from both providers, per network. */
+  readonly read: { readonly date: string; readonly at: Readonly<Record<keyof N & string, number>>; readonly by: string };
   /** Where each program's address and role come from (the values themselves come from the chain). */
   readonly sources: readonly string[];
 }
 
 export const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
 const SODAX_SAFE = '0x36bb43bed1338ab7d9f07e06bf5e330d4fdbfd6f';
-/** Safe v1.4.1's L2 singleton, the same on both chains. */
+/** Safe v1.4.1's L2 singleton, the same on Sonic and Base (a network whose Safe runs another singleton passes its own). */
 const SAFE_L2_141 = '0x29fcb43b46531bca003ddc8fcb67ffe91900c762';
 /** The Safe's fallback handler on both chains (read 2026-12-15, both providers). */
 const SAFE_FALLBACK_HANDLER = '0xfd0732dc9e303f09fcef3a7388ad10a83459ec99';
@@ -234,13 +247,14 @@ const proxy = (r: Omit<EvmProxyRecord, 'kind' | 'owner' | 'eip1967Admin' | 'eip1
 /** A hub asset token on Sonic: a UUPS proxy owned by the hub asset manager (the Safe upgrades it through `upgradeToken`). */
 const hubAsset = (r: { id: string; name: string; proxy: string; proxyCodeHash: string }): EvmProxyRecord =>
   proxy({ ...r, network: 'sonic', implementation: HUB_ASSET_IMPLEMENTATION, implementationCodeHash: HUB_ASSET_IMPLEMENTATION_CODE_HASH, owner: HUB_ASSET_MANAGER });
-const safe = (network: 'sonic' | 'base'): SafeRecord => ({
+/** The owner Safe's record on one EVM network of the record; `singleton` is its slot 0 (the code the Safe runs). */
+const safe = (network: ProgramNetwork, singleton: string = SAFE_L2_141): SafeRecord => ({
   kind: 'evm-safe',
   id: `sodax-owner-safe-${network}`,
   network,
   address: SODAX_SAFE,
   codeHash: SAFE_PROXY_CODE_HASH,
-  singleton: SAFE_L2_141,
+  singleton,
   threshold: 3,
   owners: SAFE_OWNERS,
   modules: [],
@@ -248,43 +262,45 @@ const safe = (network: 'sonic' | 'base'): SafeRecord => ({
   fallbackHandler: SAFE_FALLBACK_HANDLER,
 });
 
-export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord = {
-  networks: {
-    sonic: {
-      kind: 'evm',
-      name: 'Sonic',
-      chainId: 146,
-      // Sonic: about 1.7 s a block on 2026-12-15.
-      maxHeightGap: 60,
-      providers: [
-        { url: 'https://rpc.soniclabs.com', operator: 'Sonic Labs' },
-        { url: 'https://sonic-rpc.publicnode.com', operator: 'Allnodes (PublicNode)' },
-      ],
-    },
-    base: {
-      kind: 'evm',
-      name: 'Base',
-      chainId: 8453,
-      // Base: about 0.2 s a block between the reads of 2026-12-15 and 2026-12-16 (614,289 blocks in 34 hours), so 60
-      // blocks is about 12 s, not the two minutes first meant: stricter, left as it is.
-      maxHeightGap: 60,
-      providers: [
-        { url: 'https://mainnet.base.org', operator: 'Coinbase (Base)' },
-        { url: 'https://base-rpc.publicnode.com', operator: 'Allnodes (PublicNode)' },
-      ],
-    },
-    stellar: {
-      kind: 'stellar',
-      name: 'Stellar',
-      networkPassphrase: 'Public Global Stellar Network ; September 2015',
-      // Stellar: about 5 s a ledger.
-      maxHeightGap: 24,
-      providers: [
-        { url: 'https://soroban-rpc.mainnet.stellar.gateway.fm', operator: 'Gateway.fm' },
-        { url: 'https://rpc.lightsail.network', operator: 'Lightsail Network' },
-      ],
-    },
+const NETWORKS = {
+  sonic: {
+    kind: 'evm',
+    name: 'Sonic',
+    chainId: 146,
+    // Sonic: about 1.7 s a block on 2026-12-15.
+    maxHeightGap: 60,
+    providers: [
+      { url: 'https://rpc.soniclabs.com', operator: 'Sonic Labs' },
+      { url: 'https://sonic-rpc.publicnode.com', operator: 'Allnodes (PublicNode)' },
+    ],
   },
+  base: {
+    kind: 'evm',
+    name: 'Base',
+    chainId: 8453,
+    // Base: about 0.2 s a block between the reads of 2026-12-15 and 2026-12-16 (614,289 blocks in 34 hours), so 60
+    // blocks is about 12 s, not the two minutes first meant: stricter, left as it is.
+    maxHeightGap: 60,
+    providers: [
+      { url: 'https://mainnet.base.org', operator: 'Coinbase (Base)' },
+      { url: 'https://base-rpc.publicnode.com', operator: 'Allnodes (PublicNode)' },
+    ],
+  },
+  stellar: {
+    kind: 'stellar',
+    name: 'Stellar',
+    networkPassphrase: 'Public Global Stellar Network ; September 2015',
+    // Stellar: about 5 s a ledger.
+    maxHeightGap: 24,
+    providers: [
+      { url: 'https://soroban-rpc.mainnet.stellar.gateway.fm', operator: 'Gateway.fm' },
+      { url: 'https://rpc.lightsail.network', operator: 'Lightsail Network' },
+    ],
+  },
+} satisfies Readonly<Record<ProgramNetwork, ProgramNetworkRecord>>;
+
+export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
+  networks: NETWORKS,
   programs: [
     proxy({
       id: 'sodax-intents',

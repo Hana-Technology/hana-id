@@ -43,6 +43,7 @@ import type { StellarContractCall, StellarInvocation, StellarOperation, StellarS
 import type { TypedDataStruct, TypedDataValue } from '../typed-data.ts';
 import type { OwnAddresses } from '../protocol.ts';
 import { type ReviewedProgramCall, type SodaxReviewedReading, sodaxReviewedReading } from '../reviewed-programs.ts';
+import { sodaxNetworkById } from '../sodax-deposit.ts';
 
 /**
  * One piece of a summary's text: plain words, the requesting app's name (filled in by the page from the vault's app
@@ -2209,7 +2210,8 @@ export function summarizeApproval(decoded: DecodedApproval, ctx: SummaryContext)
   try {
     const generic = summarize(decoded, ctx);
     const reviewed = ctx.reviewedPrograms && ctx.nowMs !== undefined ? sodaxReviewedReading(decoded, ctx.address, { own: ctx.reviewedPrograms.own, nowMs: ctx.nowMs, ...(ctx.reviewedPrograms.list ? { list: ctx.reviewedPrograms.list } : {}), ...(ctx.reviewedPrograms.notes ? { notes: ctx.reviewedPrograms.notes } : {}) }) : null;
-    if (reviewed) return reviewedSummary(reviewed, generic, decoded);
+    const card = reviewed ? reviewedSummary(reviewed, generic, decoded) : null;
+    if (card) return card;
     return withMovements(generic, decoded, ctx);
   } catch {
     return UNEXPLAINED_SUMMARY;
@@ -2743,9 +2745,10 @@ export function feePercent(fee: bigint, sent: bigint): string {
  * whole; piece D: a swap's partner fee in its own "Fee" row, part of what is sent, to its receiver whole, with the amber
  * W9 above 1%), and every warning the generic reading had except its "can't check" line (which the reading answers). A red
  * line: the generic reading with W7 or W8 in place of its "can't check" line, still not explainable, no card. The
- * network, the fee and the account are the generic reading's.
+ * network, the fee and the account are the generic reading's. Null (today's view) for a card whose payout is on a
+ * network Sodax doesn't have, which the reading never gives.
  */
-function reviewedSummary(r: SodaxReviewedReading, generic: ApprovalSummary, decoded: DecodedApproval): ApprovalSummary {
+function reviewedSummary(r: SodaxReviewedReading, generic: ApprovalSummary, decoded: DecodedApproval): ApprovalSummary | null {
   const others = generic.warnings.filter((w) => w.code !== 'cannot_explain');
   if (r.kind === 'red') {
     const line: SummaryWarning =
@@ -2771,16 +2774,19 @@ function reviewedSummary(r: SodaxReviewedReading, generic: ApprovalSummary, deco
     program: true,
     ...(name ? { counterpartyName: name } : {}),
   };
+  // What comes out, on its own network: that network's family and its name ("On Stellar").
+  const to = sodaxNetworkById(r.get.network);
+  if (!to) return null;
   const get: SummaryMovement = {
     direction: 'in',
-    chain: r.get.chain === 'Stellar' ? 'stellar' : 'evm',
+    chain: to.kind,
     ...(r.get.atLeast ? { bound: 'at_least' as const } : {}),
     token: tokenOf(r.get),
     amount: displayUnits(r.get.amount, r.get.decimals, 'in'),
     unit: r.get.symbol,
     counterparty: r.receiver,
     basis: 'exact',
-    network: r.get.chain,
+    network: to.name,
   };
   // Piece D: the partner fee, part of "You send", in the same token, to its receiver on Sodax's hub, whole.
   const fee: SummaryMovement | null = r.fee
@@ -2796,7 +2802,7 @@ function reviewedSummary(r: SodaxReviewedReading, generic: ApprovalSummary, deco
       }
     : null;
   const highFee: SummaryWarning[] = r.fee?.high ? [{ level: 'warning', code: 'high_fee', text: [highFeeText(feePercent(r.fee.amount, r.send.amount))] }] : [];
-  const title = r.entry.title;
+  const title = r.title;
   const { programRow: _p, movements: _mv, ...base } = generic;
   return {
     ...base,

@@ -23,6 +23,7 @@ beforeAll(async () => {
       '0049_removal_burst_alarm.sql',
       '0050_sessions_floor.sql',
       '0051_passkey_late_outcomes.sql',
+      '0052_solana_wallets.sql',
   ]);
   await applyD1Migrations(db, migrations.slice(0, 2));
   await db.prepare("INSERT INTO apps (id, name, scope_id, publishable_key) VALUES ('old', 'Old', 's1', 'pk_test_old')").run();

@@ -37,10 +37,10 @@ with what became of each.
 | 4. Infrastructure and accounts | 26 | 0 | 3 | 18 | 3 | 2 |
 | 5. Monitoring and paging | 12 | 0 | 6 | 5 | 1 | 0 |
 | 6. Security reviews and drills | 9 | 2 | 2 | 4 | 0 | 1 |
-| 7. Builds not done | 29 | 5 | 14 | 9 | 1 | 0 |
+| 7. Builds not done | 30 | 5 | 14 | 10 | 1 | 0 |
 | 8. Address freeze | 7 | 1 | 1 | 2 | 2 | 1 |
 | 9. Legal and product | 12 | 1 | 0 | 7 | 3 | 1 |
-| **Total** | **146** | **19** | **31** | **60** | **31** | **5** |
+| **Total** | **147** | **19** | **31** | **61** | **31** | **5** |
 
 Counted from each row's Status (its first words). Group 7 counts every row, 7.1b–7.1i included.
 
@@ -245,6 +245,7 @@ readings to confirm came off the list on 2026-11-09: the user settled them.
 | 7.21 | The EVM transaction preview's engine runs on test networks only (`PREVIEW_CHAINS`: Sepolia, Base Sepolia; OP Sepolia a probe-only candidate), and the manifest's switch only in testnet `local*`/`sandbox*` envs; mainnet chains need rows 1.27 and 1.28 decided and a build of their own | So a mainnet window never sends transactions to the testnet design's providers | not built (by design until then; tests hold the rule) | Claude build | D976, D1096; architecture.md "EVM transaction preview" |
 | 7.22 | Permit2 code hash pins for each mainnet chain the preview would cover (two providers of different companies, an explorer, a second person re-deriving) | The preview trusts Permit2's address as Permit2; an unpinned chain can't be switched on | not built | Tech Lead, second person | operations.md "Permit2 code hash pins" |
 | 7.23 | Provider independence for the preview: drpc is an aggregator and Allnodes is in both test-network pairs, so "two companies" is weaker than it reads | Two answers agreeing is the preview's main defence | not built (accepted for testnet; the fix is a node account, decision 6 of D976, or row 1.28) | Tech Lead | D976; security.md "Limits of the providers" |
+| 7.24 | **Solana on mainnet: two providers from different companies must agree.** Today the vault's devnet check (the genesis hash and whether the recent blockhash is valid) may rest on one provider (`solana.rpc` alone) | A Solana message names no cluster: one lying provider could make the vault sign a mainnet transaction the user saw and approved as a test-network send. Accepted for testnet only (D1099 point 3) | not built (before any mainnet Solana: the manifest schema requires `rpcFallback` from another company, and the vault requires both providers to agree on the genesis hash and the blockhash; Solana is devnet only and switched off in every env today) | Claude build, Tech Lead | D1098 point 4, D1099 point 3; security.md "Solana, phase 1" |
 
 Not tracked as blockers: Sign in with Apple (paused, D160) and the native apps spec (`docs/native-apps-spec.md`, a
 draft with 19 open questions, on `develop` since 2026-11-04).

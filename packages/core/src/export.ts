@@ -1,6 +1,7 @@
 // Key export encodings (docs/batch-b-spec.md "Key export", step 5): Stellar SEP-23 `S…` (version 18<<3), EVM `0x`
 // plus 64 lowercase hex characters, and NEAR `ed25519:` + base58(seed ‖ public key), the 64-byte secret key form
-// near-cli, near-api-js and NEAR wallets import (D724). Only the export window calls exportKeyString, from a fresh login's own PRK (never
+// near-cli, near-api-js and NEAR wallets import (D724), and Solana base58(seed ‖ public key), the 64-byte secret key
+// Solana wallets import as a "private key" (@solana/web3.js Keypair.fromSecretKey). Only the export window calls exportKeyString, from a fresh login's own PRK (never
 // the vault's cached one), and shows the result on Show key or copies it on Copy key (D268). No message type carries
 // what it returns.
 //
@@ -9,7 +10,7 @@
 import { ed25519 } from '@noble/curves/ed25519';
 import { secp256k1 } from '@noble/curves/secp256k1';
 import { base58 } from '@scure/base';
-import { STRKEY_VERSION, decodeStrKey, encodeStrKey, evmAddress, nearImplicitAccountId, stellarAddress } from './addresses.ts';
+import { STRKEY_VERSION, decodeStrKey, encodeStrKey, evmAddress, nearImplicitAccountId, solanaAddress, stellarAddress } from './addresses.ts';
 import { type Bytes, bytesEqual, concatBytes, toBytes, toHex } from './bytes.ts';
 import { type DerivationChain, withChainKey } from './derivation.ts';
 
@@ -36,10 +37,25 @@ export function nearSecretKey(seed: Uint8Array): string {
   }
 }
 
-/** The export string of one chain's key, from its private key bytes (the Stellar or NEAR seed, the EVM `d`). */
+/**
+ * base58(seed ‖ public key) of a 32-byte Ed25519 seed: the Solana secret key (64 bytes) wallets import. The 64-byte
+ * buffer is zeroed.
+ */
+export function solanaSecretKey(seed: Uint8Array): string {
+  if (seed.length !== 32) throw new Error('Ed25519 seed must be 32 bytes');
+  const full = concatBytes(seed, ed25519.getPublicKey(seed));
+  try {
+    return base58.encode(full);
+  } finally {
+    full.fill(0);
+  }
+}
+
+/** The export string of one chain's key, from its private key bytes (the Stellar, NEAR or Solana seed, the EVM `d`). */
 export function exportStringOf(chain: DerivationChain, key: Uint8Array): string {
   if (chain === 'stellar') return stellarSecretSeed(key);
   if (chain === 'near') return nearSecretKey(key);
+  if (chain === 'solana') return solanaSecretKey(key);
   return evmPrivateKeyHex(key);
 }
 
@@ -68,6 +84,14 @@ export function addressOfExport(chain: DerivationChain, exported: string): strin
       // The second half must be the first half's public key, as importers assume (they read the key from it).
       if (!bytesEqual(ed25519.getPublicKey(key.subarray(0, 32)), key.subarray(32))) throw new Error('NEAR secret key halves disagree');
       return nearImplicitAccountId(key.subarray(32));
+    }
+    if (chain === 'solana') {
+      if (!/^[1-9A-HJ-NP-Za-km-z]{80,90}$/u.test(exported)) throw new Error('Malformed Solana secret key');
+      key = base58.decode(exported) as Bytes;
+      if (key.length !== 64 || base58.encode(key) !== exported) throw new Error('Malformed Solana secret key');
+      // Wallets read the address from the second half: it must be the first half's public key.
+      if (!bytesEqual(ed25519.getPublicKey(key.subarray(0, 32)), key.subarray(32))) throw new Error('Solana secret key halves disagree');
+      return solanaAddress(key.subarray(32));
     }
     if (!/^0x[0-9a-f]{64}$/u.test(exported)) throw new Error('Malformed EVM private key');
     key = Uint8Array.from({ length: 32 }, (_, i) => Number.parseInt(exported.slice(2 + 2 * i, 4 + 2 * i), 16));

@@ -123,6 +123,11 @@ describe('parseUserSearch', () => {
       expect(parseUserSearch(N.toUpperCase(), { staff })).toEqual({ kind: 'address', chain: 'near', address: N });
       expect(parseUserSearch(N.slice(1), { staff })?.kind).not.toBe('address');
       expect(parseUserSearch(`${N}a`, { staff })?.kind).not.toBe('address');
+      // A Solana address (D1099): base58 of exactly 32 bytes, as typed; a 33-byte spelling or a short base58 string is none.
+      const S = '8gc3JG9t28mPSKuWpMWDZAbAevWtp2ukVQ5ZheDtXap';
+      expect(parseUserSearch(S, { staff })).toEqual({ kind: 'address', chain: 'solana', address: S });
+      expect(parseUserSearch(`1${S}`, { staff })?.kind).not.toBe('address');
+      expect(parseUserSearch('2'.repeat(32), { staff })?.kind).not.toBe('address');
       expect(parseUserSearch(userId, { staff })).toEqual({ kind: 'userId', userId });
       expect(parseUserSearch('HANA-ABCD-1234', { staff })).toEqual({ kind: 'supportId', code: 'ABCD1234' });
     }

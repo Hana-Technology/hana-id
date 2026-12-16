@@ -1,4 +1,4 @@
-// The vault's Sui testnet check (Sui phase 1): before any popup, a transaction's gas coins must be current Sui
+// The vault's Sui testnet check (Sui phase 1): before any popup, a transaction's gas coins must exist as Sui
 // testnet objects on every provider the build names (the manifest's `sui.graphql`, and `graphqlFallback` when set):
 // each coin at exactly the version and digest the transaction names, owned by the user's address. Each provider must
 // first prove it is testnet by its genesis checkpoint's digest (Sui's chain identifier, core's
@@ -22,7 +22,7 @@ export const SUI_GRAPHQL_MAX_BYTES = 16 * 1024;
 export const SUI_GAS_QUERY =
   'query($keys:[ObjectKey!]!){checkpoint(sequenceNumber:0){digest} multiGetObjects(keys:$keys){address version digest owner{__typename ... on AddressOwner{address{address}}}}}';
 
-/** What a check found: every provider vouched for every coin, or at least one said a coin is not current there. */
+/** What a check found: every provider vouched for every coin, or at least one said a coin doesn't exist there. */
 export type SuiGasAnswer = 'valid' | 'not_valid';
 
 /** A provider that failed, timed out, answered out of shape, or is not testnet (its chain identifier): fails closed. */
@@ -135,7 +135,9 @@ export class SuiView {
     if (!Array.isArray(objects) || objects.length > coins.length) throw new SuiRpcUnavailable('Sui GraphQL: multiGetObjects answered out of shape');
     for (const o of objects) if (o !== null && !isObj(o)) throw new SuiRpcUnavailable('Sui GraphQL: multiGetObjects answered out of shape');
     // Each coin must be answered at its own version, with its digest, owned by the user (an object owned by another
-    // address, shared, immutable or wrapped is no gas coin of this sender's). A missing one is not current there.
+    // address, shared, immutable or wrapped is no gas coin of this sender's). A missing one doesn't exist there. The
+    // query is by version, so a version the coin has since moved past still answers: this proves the coin exists on
+    // testnet (so the transaction is testnet's), not that it is unspent; a spent one fails on chain, never signs elsewhere.
     return coins.every((c) =>
       (objects as (Record<string, unknown> | null)[]).some((o) => {
         if (o === null) return false;
@@ -146,7 +148,8 @@ export class SuiView {
   }
 
   /**
-   * Whether every coin is a current Sui testnet gas coin of `owner` on every provider: 'valid' only when all of them
+   * Whether every coin exists as a Sui testnet gas coin of `owner`, at its version and digest, on every provider (not
+   * whether that version is still the latest): 'valid' only when all of them
    * say so; 'not_valid' when every one answered and one didn't vouch for a coin (a version past 2^53 - 1, which no
    * provider can be asked about, is never valid). Throws SuiRpcUnavailable when any provider fails (or is not
    * testnet): no single answer can stand in for a missing one.

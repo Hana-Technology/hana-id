@@ -2487,8 +2487,9 @@ SUI coins and is the only signer. Anything else is refused before the window ope
 later.
 
 `transaction` is the built transaction (`await tx.build({ client })`), as a `Uint8Array` or its base64. Its gas coins
-must be the user's current Sui testnet coins: build it from a testnet RPC just before. Journear checks them on Sui
-testnet before the window opens (`4100`, `sui_gas_unknown`, for mainnet or spent ones). A fee paid from the user's
+must be the user's Sui testnet coins: build it from a testnet RPC just before. Journear checks them on Sui
+testnet before the window opens (`4100`, `sui_gas_unknown`, for coins that don't exist there, such as mainnet ones; a coin spent since you built
+the transaction is not caught, and the transaction then fails on chain). A fee paid from the user's
 address balance instead of coins (which `tx.build` picks when the address has one) is refused for now
 (`sui_address_balance`). It resolves the bytes (base64,
 exactly what you sent), the signature (base64, Sui's serialized form) and the digest (the transaction's id), which you

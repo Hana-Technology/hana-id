@@ -4754,7 +4754,7 @@ export class Vault {
       await this.checkSolanaBlockhash(subject.bytes);
       if (this.live() !== s) throw sessionEnded(s);
     }
-    // Sui phase 1: the transaction names its network only through the objects it spends; its gas coins must be current
+    // Sui phase 1: the transaction names its network only through the objects it spends; its gas coins must exist as
     // Sui testnet coins of this address on every provider the build names, each first proved testnet, before any popup.
     if (request.method === 'sui_signTransaction') {
       await this.checkSuiGasCoins(subject.bytes, subject.address);
@@ -4852,7 +4852,8 @@ export class Vault {
    * spends, so each gas coin must exist, at exactly its version and digest and owned by the sender, on every testnet
    * provider the build names (SuiView: each first proved testnet by its genesis checkpoint). Any provider failing is a
    * failure (`api_unavailable`, reason `sui_rpc_unavailable`); a coin any of them doesn't vouch for is refused (4100
-   * `sui_gas_unknown`): a mainnet transaction's is, or a stale one (the coin moved on since it was built).
+   * `sui_gas_unknown`): a mainnet transaction's is. The check is by version, so it proves the coins exist on testnet,
+   * not that they are unspent (a spent version still answers; that transaction then fails on chain).
    */
   private async checkSuiGasCoins(txBytes: Uint8Array, owner: string): Promise<void> {
     if (!this.sui) throw new VaultError(ErrorCode.unsupportedMethod, 'Sui is off in this Journear Passport environment');

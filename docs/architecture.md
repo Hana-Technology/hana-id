@@ -1666,7 +1666,8 @@ before any popup, 4100 with the rule's words and its reason: `sui_other_sender`,
 transactions name no network, so before any popup the vault asks every provider in the block (`vault/sui.ts`
 `SuiView`), each time and at once, one GraphQL query: `checkpoint(sequenceNumber: 0) { digest }` (must be testnet's
 chain identifier, `SUI_TESTNET_CHAIN_IDENTIFIER` in core) and `multiGetObjects` of the gas coins at their exact versions
-(each must exist with that digest, owned by the sender), with no credentials, no referrer and no redirects, 8 s each,
+(each must exist with that digest, owned by the sender; by version, so this proves the coins exist on testnet, not
+that they are unspent), with no credentials, no referrer and no redirects, 8 s each,
 each answer read up to 16 KiB; a provider that fails, answers out of shape or is another network is `api_unavailable`
 (`sui_rpc_unavailable`), coins any of them doesn't vouch for are 4100 `sui_gas_unknown`. One provider is enough on
 testnet (Mysten's; mainnet-readiness 7.22). The window shows "{App} wants to send 0.5 SUI to {recipient}", the

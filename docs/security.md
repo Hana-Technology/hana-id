@@ -4158,12 +4158,13 @@ handshake removes the frame and closes its port, as `destroy()` does.
   as the most the fee can be. Most Sui transactions name no network, so before any popup every provider in the block
   must answer testnet's chain identifier (the genesis checkpoint's digest, pinned in core) and hold every gas coin at
   exactly its version and digest, owned by the sender (a mainnet coin's object id, version and digest don't exist on
-  testnet), for every app; a failure, a wrong network or one provider that doesn't vouch refuses (fail closed).
+  testnet; the check is by version, so it proves the coins exist on testnet, not that they are unspent), for every app; a failure, a wrong network or one provider that doesn't vouch refuses (fail closed).
   **Accepted for testnet only, never for mainnet (mainnet-readiness row 7.22): the block may name one provider
   (Mysten's GraphQL, the only public one a browser can call today), and then that provider alone vouches.** A provider
   lying about both, with a partner page asking for a mainnet send, gets the user a mainnet signature of a send they saw
   and approved in the window (which shows "Sui (test network)"). **Before any mainnet Sui: two providers from
-  different companies, both required to agree.** The address reaches only an SDK of 0.9.0 or later, and only such an
+  different companies, both required to agree.** The fee shown is the gas budget, a true upper bound, with no cap or
+  warning and no gas price shown: accepted for testnet, a cap or a warning before mainnet (mainnet-readiness 7.23). The address reaches only an SDK of 0.9.0 or later, and only such an
   SDK can sign for or export it; the approval window refuses a Sui request in a build without the switch; a
   provider's answer is read up to 16 KiB with an 8 s limit, no credentials, no referrer and no redirects; no Sui kind is
   auto-approved; an export's `key_exported` row names `sui` (migration 0053); the export shows `suiprivkey1…` only in a

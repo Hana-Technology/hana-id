@@ -314,7 +314,7 @@ describe('checkReviewedPrograms: the record on both providers', () => {
     expect(lines[0]).toBe("sandbox-dev: Sodax's programs are on mainnet; the record is the same for every env");
     expect(lines.at(-1)).toBe("OK: Sodax's recorded programs run the recorded code under the recorded owners, on both providers");
     expect(lines.some((l) => l.startsWith('NOTICE'))).toBe(false);
-    for (const f of safes) expect(lines.filter((l) => l.includes(`owner Safe ${f.address} on ${RECORD.networks[f.network]!.name} via`) && l.endsWith(`, nonce ${f.nonce}`)), f.id).toHaveLength(2);
+    for (const f of safes) expect(lines.filter((l) => l.includes(`owner Safe ${f.address} on ${(RECORD.networks as ReviewedProgramRecord['networks'])[f.network]!.name} via`) && l.endsWith(`, nonce ${f.nonce}`)), f.id).toHaveLength(2);
     await expect(checkReviewedProgramsMain([], { loadManifest: () => env })).rejects.toThrow(/Name one env/u);
     await expect(checkReviewedProgramsMain(['a', 'b'], { loadManifest: () => env })).rejects.toThrow(/Name one env/u);
   });

@@ -1,7 +1,7 @@
 ### D1089. The Sodax partner fee row built from Journear's own reading of the intents contract
 - Date 2026-12-16 · Status: **decided by the Tech Lead 2026-12-16** (relayed via the hana-id-decisions session: build
   the Fee row now from our own reading of the Intents contract, without waiting for Sodax's S2 answer, on five
-  conditions); points 4 to 6 below were **chosen while building; to confirm with the Tech Lead** · Branch:
+  conditions); points 4 to 6 below were chosen while building and **confirmed by the Tech Lead 2026-12-16** (relayed via the hana-id-decisions session: the row's words approved as written, no "On Sonic", the percentage out of amount + fee rounded up to two decimals) · Branch:
   `feat/sodax-fee-row`
 - **Decision.** Piece D of the Sodax approvals plan (the "Fee" row and the amber line above 1%) is built now, before
   Sodax answers S2. This amends D1078 decision 2 ("once Sodax answers S2"). The basis is the intents contract's own
@@ -48,7 +48,7 @@
      …"), so the sub-line never reads "Part of the about 0.001 ETH".
   7. **The two-person review still applies** (condition 4, D1078 decision 4): every entry stays unsigned and off; a
      draft of the fee lines for Mark Jones to re-read is `docs/program-review-drafts/sodax-intents-fee.md`. The Tech
-     Lead approves the entry's name and the row's words before it goes live (the PR lists them).
+     Lead approved the row's words on 2026-12-16 as written: "Fee", "Part of the {amount}", "Part of what you send", "To", "The fee is {n}% of what you send." (no "On Sonic"). The row still stays off until that review, including its recompile of the source.
   8. **When Sodax answers S2** (condition 5), the answer is checked against this reading of the code; any difference
      goes back to the Tech Lead before the row goes live.
 - **Why.** The source answers what S2 asks better than a written reply could (an answer is a lead, not a source), and

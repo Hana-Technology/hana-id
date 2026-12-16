@@ -4251,7 +4251,8 @@ entry without its two-person review counts as absent.
   the signing chain's one is the request's `address`). A card needs a live entry for the program and the reading's
   kind, delivery to the user's own account on another network whose own entry of the same reading is live too
   (`destinationCovered`, the one function that decides the entry model; a payout on the source's own network matches
-  no entry), no extra native value, and for a swap the deposit,
+  no entry), the token that arrives found by its hub asset (a swap's `outputHubAsset`, the bridge's destination vault
+  member; never by symbol), no extra native value, and for a swap the deposit,
   the approved amount and the intent's input equal (a bridge: the exact amount delivered); with a partner fee (piece
   D), the input and the fee together equal to both, and the entry's review covering the fee (`reviewCoversFees`: its
   `fees` names exactly `SODAX_FEE_READING`'s implementation and code hash). Its own red lines: W7

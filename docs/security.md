@@ -5577,12 +5577,19 @@ call, so it rests on gates that all fail closed:
   id among the networks the caller's listing has only, and its output among that destination network's own listed
   assets (a hub asset of one network is never shown as another's token); the bridge moves between two members of
   the sodaUSDC vault on different listed networks, the source bound to the deposit's own network. A network the
-  caller's listing doesn't have reads exactly as one Sodax doesn't have (today's reasons and words). The table's
-  ids, names, chain ids and relay ids are unique (checked when the reader loads), and each row's chain id, asset
-  manager and relay id are pinned against `@sodax/types` (`packages/sodax/test/sodax-hub-assets.test.ts`). The
-  change that made the reader general for many networks changed nothing for Base and Stellar: the code before and
-  after were run side by side over every fixture, crafted case and one-byte mutation, reader, reviewed reading and
-  the window's whole summary (`packages/core/test/sodax-f1-differential.test.ts`).
+  caller's listing doesn't have reads exactly as one Sodax doesn't have (today's reasons and words). A card names a
+  token by its hub asset, never its symbol (a swap's output is the row of the hub asset the reader read its minimum
+  in, `outputHubAsset`; a bridge's is the destination vault member's row), so two tokens with one symbol on a network
+  can't be confused. The table's ids (lower-case letters and digits), names, chain ids and relay ids are unique, there
+  is exactly one Stellar network and one vault member per network, and the hub-asset table lists each hub asset and
+  each token once (all checked when the code loads: a broken table is a build that can't read Sodax); each row's chain
+  id, asset manager and relay id are pinned against `@sodax/types` (`packages/sodax/test/sodax-hub-assets.test.ts`).
+  The change that made the reader general for many networks changed nothing for Base and Stellar with every listing
+  that has Base (the demo's and the reviewed one, the only two any caller reads with): the code before and after were
+  run side by side over every fixture, crafted case and one-byte mutation, reader, reviewed reading and the window's
+  whole summary (`packages/core/test/sodax-f1-differential.test.ts`). With a listing without Base it is stricter, as
+  that test pins: the code before read a Stellar deposit's payout on Base from its own pinned Base row whatever the
+  listing, and now a swap to Base is "a swap to a chain the demo doesn't list" and a bridge to Base isn't read.
 - **The e2e suite's test-signed list** lives in `apps/e2e/src/reviewed-calls-fixture.ts` (its records name notes that
   don't exist, with a fixed test hash its own notes table holds). Only a copy of the web package built for one e2e env
   re-exports it (`apps/e2e/src/stack.ts` `withSignedReviewedCalls`); no deployed build is made from it. Tests check

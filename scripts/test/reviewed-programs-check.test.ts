@@ -7,7 +7,7 @@ import { Address, Keypair, StrKey, xdr } from '@stellar/stellar-base';
 import { type Manifest, loadEnv } from '@hana-id/env';
 import { STELLAR_MAINNET_PASSPHRASE, VERIFIED_CONTRACTS } from '@hana-id/core';
 import { MAINNET_DEMO } from '@hana-id/core/mainnet-demo';
-import { SODAX_FEE_READING } from '@hana-id/core/decode';
+import { SODAX_FEE_READING, SODAX_NETWORKS, type SodaxNetwork } from '@hana-id/core/decode';
 import { describe, expect, it } from 'vitest';
 import { deployCheck } from '../lib/deploy-check.ts';
 import {
@@ -19,6 +19,7 @@ import {
   SAFE_FALLBACK_HANDLER_SLOT,
   SAFE_GUARD_SLOT,
   checkReviewedPrograms,
+  recordNetworkProblems,
   checkReviewedProgramsMain,
   codeHash,
   mappingSlot,
@@ -548,6 +549,32 @@ describe('an empty answer is a loud failure, never a value', () => {
   });
 });
 
+describe('the record’s networks against Sodax’s own table (packages/core sodax-networks.ts)', () => {
+  it('the checked-in record agrees: the hub, then each Sodax network under its id, name and chain, its asset manager recorded', () => {
+    expect(recordNetworkProblems(RECORD)).toEqual([]);
+    expect(Object.keys(RECORD.networks)).toEqual(['sonic', ...SODAX_NETWORKS.map((n) => n.id)]);
+  });
+
+  it('a spoke keyed under another Sodax id, or Stellar on another passphrase, or no hub, is a problem', () => {
+    const { base, stellar: xlm, sonic } = RECORD.networks;
+    const swapped: ReviewedProgramRecord = { ...RECORD, networks: { sonic, base: { ...base, name: 'BNB Chain', chainId: 56 }, stellar: xlm } };
+    expect(recordNetworkProblems(swapped)).toEqual(['reviewed-programs BNB Chain: keyed "base" on chain 56, but Sodax\'s "base" is Base on chain 8453']);
+    const testnet: ReviewedProgramRecord = { ...RECORD, networks: { ...RECORD.networks, stellar: { ...xlm, networkPassphrase: 'Test SDF Network ; September 2015' } } };
+    expect(recordNetworkProblems(testnet)).toEqual(['reviewed-programs Stellar: keyed "stellar" on network "Test SDF Network ; September 2015", but Sodax\'s "stellar" is Stellar on network "Public Global Stellar Network ; September 2015"']);
+    const kind: ReviewedProgramRecord = { ...RECORD, networks: { ...RECORD.networks, stellar: base } };
+    expect(recordNetworkProblems(kind)).toEqual(['reviewed-programs Base: keyed "stellar" on chain 8453, but Sodax\'s "stellar" is Stellar on network "Public Global Stellar Network ; September 2015"']);
+    const noHub: ReviewedProgramRecord = { ...RECORD, networks: { hub: { ...sonic, chainId: 1 }, base, stellar: xlm } };
+    expect(recordNetworkProblems(noHub)).toEqual(['reviewed-programs: the record has no hub network "sonic" on chain 146', 'reviewed-programs Sonic: the record keys it "hub", which is no Sodax network']);
+  });
+
+  it('a wrongly keyed spoke fails the whole check, and its programs are affected', async () => {
+    const { base, stellar: xlm, sonic } = RECORD.networks;
+    const r = await checkReviewedPrograms({ fetch: world().fetch, now: NOW, record: { ...RECORD, networks: { sonic, base: { ...base, name: 'BNB Chain', chainId: 56 }, stellar: xlm } } });
+    expect(r.failures).toContain('reviewed-programs BNB Chain: keyed "base" on chain 56, but Sodax\'s "base" is Base on chain 8453');
+    for (const p of RECORD.programs.filter((x) => x.network === 'base')) expect(r.affects.some((a) => a.startsWith(`${p.id} `))).toBe(true);
+  });
+});
+
 describe('a third EVM network in the record (a fixture record: Testchain, chain 990001)', () => {
   const TESTCHAIN = { kind: 'evm', name: 'Testchain', chainId: 990_001, maxHeightGap: 60, providers: [{ url: 'https://rpc.testchain.example', operator: 'Testchain Labs' }, { url: 'https://testchain-rpc.publicnode.example', operator: 'Allnodes (PublicNode)' }] } as const;
   const OTHER_SINGLETON = '0x41675c099f32341bf84bfc5382af534df5c7461a';
@@ -563,7 +590,9 @@ describe('a third EVM network in the record (a fixture record: Testchain, chain 
       h[T_B] = { evm: evmState('testchain', R3) };
       tweak(h);
     });
-  const check3 = (w: ReturnType<typeof world>, record: ReviewedProgramRecord = R3) => checkReviewedPrograms({ fetch: w.fetch, now: NOW, record });
+  // Sodax's network table with Testchain in it, as a table with a third network would be.
+  const TABLE3: readonly SodaxNetwork[] = [...SODAX_NETWORKS, { id: 'testchain' as never, name: 'Testchain' as never, kind: 'evm', chainId: 990_001, relayChainId: 91, assetManager: testProxy.proxy }];
+  const check3 = (w: ReturnType<typeof world>, record: ReviewedProgramRecord = R3, networks: readonly SodaxNetwork[] = TABLE3) => checkReviewedPrograms({ fetch: w.fetch, now: NOW, record, networks });
 
   it('passes on both of its providers, read in the record’s order, its own Safe singleton recorded', async () => {
     const w = world3();
@@ -596,6 +625,30 @@ describe('a third EVM network in the record (a fixture record: Testchain, chain 
     expect(r.at.testchain).toBeUndefined();
     expect(r.at.sonic).toBe(84_106_936);
     expect(r.affects.map((a) => a.split(' ')[0])).toEqual(['sodax-asset-manager-testchain', 'sodax-owner-safe-testchain']);
+  });
+
+  it('a network keyed wrongly (another chain’s values under a Sodax id), or one Sodax doesn’t have, fails and its programs are affected', async () => {
+    // BNB's values (chain 56) keyed as Testchain: the same proxy and code as Base's would pass every read.
+    const bnb: ReviewedProgramRecord = { ...R3, networks: { ...R3.networks, testchain: { ...TESTCHAIN, name: 'BNB Chain', chainId: 56 } } };
+    const wrong = await check3(world3((h) => {
+      for (const x of [T_A, T_B]) h[x]!.evm!.chainId = 56;
+    }), bnb);
+    expect(wrong.failures).toEqual(['reviewed-programs BNB Chain: keyed "testchain" on chain 56, but Sodax\'s "testchain" is Testchain on chain 990001']);
+    expect(wrong.affects.map((a) => a.split(' ')[0])).toEqual(['sodax-asset-manager-testchain', 'sodax-owner-safe-testchain']);
+    // Under its own name but the wrong chain id, or its name changed: the same.
+    const named = await check3(world3(), { ...R3, networks: { ...R3.networks, testchain: { ...TESTCHAIN, name: 'Testnet' } } });
+    expect(named.failures).toContain('reviewed-programs Testnet: keyed "testchain" on chain 990001, but Sodax\'s "testchain" is Testchain on chain 990001');
+    // Testchain in the record but not in Sodax's table: no Sodax network.
+    const unknown = await check3(world3(), R3, SODAX_NETWORKS);
+    expect(unknown.failures).toEqual(['reviewed-programs Testchain: the record keys it "testchain", which is no Sodax network']);
+    expect(unknown.affects.map((a) => a.split(' ')[0])).toEqual(['sodax-asset-manager-testchain', 'sodax-owner-safe-testchain']);
+    // A Sodax network with no record: nothing of it is watched.
+    const missing = await check3(world3(), RECORD, TABLE3);
+    expect(missing.failures).toEqual(['reviewed-programs: the record has no network for Sodax\'s Testchain ("testchain")']);
+    // The network's asset manager not among its programs (another proxy recorded on it).
+    const other = await check3(world3(), R3, TABLE3.map((n) => (n.id === ('testchain' as never) ? { ...n, assetManager: '0x0000000000000000000000000000000000000abc' } : n)));
+    expect(other.failures).toEqual(['reviewed-programs Testchain: no program on it is Sodax\'s asset manager 0x0000000000000000000000000000000000000abc']);
+    expect(other.affects.map((a) => a.split(' ')[0])).toEqual(['sodax-asset-manager-testchain', 'sodax-owner-safe-testchain']);
   });
 
   it('a program on a network the record doesn’t have, or of the other kind, fails and is affected', async () => {

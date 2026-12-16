@@ -45,7 +45,8 @@ from the chain (two providers), not only from Sodax's SDK config:
   (no longer "Journear can't check who gets paid."), and still shows today's window until its entries are live.
 - **The upgrade record** (`scripts/lib/reviewed-programs-record.ts`): the network (keyed by its id, two providers of
   different operators), its asset manager's proxy record and its owner Safe (`safe(id, singleton)` when its Safe runs
-  another singleton), with the block read in `read.at`.
+  another singleton), with the block read in `read.at`. The check fails until the key, name, chain id and asset
+  manager agree with the network row, and while a network row has no record.
 - **Its entries** (`packages/core/src/reviewed-programs.ts`): `sodax-{id}-swap` and, with a vault member,
   `sodax-{id}-bridge`, unsigned (`review: null`). An entry covers what its network sends; a card shows only when the
   destination network's own entry of the same reading is live too (`destinationCovered`), so both ends are reviewed.

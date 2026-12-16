@@ -65,9 +65,14 @@ function checkedNetworks(): SodaxStellarNetwork {
   if (!unique(SODAX_NETWORKS.map((n) => n.id)) || !unique(SODAX_NETWORKS.map((n) => n.name)) || !unique(SODAX_NETWORKS.map((n) => n.relayChainId)) || !unique(evm.map((n) => n.chainId))) {
     throw new Error('Sodax networks: an id, a name, a relay id or a chain id is listed twice');
   }
-  if (!SODAX_NETWORKS.every((n) => Number.isSafeInteger(n.relayChainId) && n.relayChainId > 0) || !evm.every((n) => Number.isSafeInteger(n.chainId) && n.chainId > 0)) throw new Error('Sodax networks: a malformed chain or relay id');
+  // An id names entries, records and note paths (`sodax-{id}-swap`): lower-case letters and digits only.
+  if (!SODAX_NETWORKS.every((n) => /^[a-z][a-z0-9]*$/u.test(n.id) && Number.isSafeInteger(n.relayChainId) && n.relayChainId > 0) || !evm.every((n) => Number.isSafeInteger(n.chainId) && n.chainId > 0)) {
+    throw new Error('Sodax networks: a malformed id, chain id or relay id');
+  }
   if (stellar.length !== 1) throw new Error('Sodax networks: the reader reads exactly one Stellar network');
-  if (!SODAX_USDC_VAULT_MEMBERS.every((m) => sodaxNetworkById(m.network) !== undefined) || !unique(SODAX_USDC_VAULT_MEMBERS.map((m) => m.hubAsset.toLowerCase()))) throw new Error('Sodax networks: a vault member on no network, or listed twice');
+  // One member per network, each hub asset once: the bridge finds a network's member by its network.
+  const members = SODAX_USDC_VAULT_MEMBERS;
+  if (!members.every((m) => sodaxNetworkById(m.network) !== undefined) || !unique(members.map((m) => m.hubAsset.toLowerCase())) || !unique(members.map((m) => m.network))) throw new Error('Sodax networks: a vault member on no network, or listed twice');
   return stellar[0] as SodaxStellarNetwork;
 }
 const STELLAR_NETWORK = checkedNetworks();
@@ -187,6 +192,12 @@ export interface SodaxSwap {
   readonly minimumOutput: string;
   /** The symbol `minimumOutput` is in. */
   readonly outputSymbol: string;
+  /**
+   * The intent's output token: the hub asset on Sonic (EIP-55, as the caller's listing has it) of the listed asset on
+   * the destination network that `outputSymbol` and `minimumOutput` are read from. What identifies the output; a
+   * symbol alone may name more than one token.
+   */
+  readonly outputHubAsset: string;
   /** The hub approval to the intents contract (at most the deposit), in the deposited asset's smallest unit. */
   readonly approved: bigint;
   /** The intent's input amount (at most `approved`), in the deposited asset's smallest unit. */
@@ -408,6 +419,7 @@ function checkSwapIntent(items: readonly AbiValue[], gross: bigint, spoke: Sodax
     recipient,
     minimumOutput: decimalAmount(minOutputAmount, output.decimals),
     outputSymbol: output.symbol,
+    outputHubAsset: output.sodaxHubAsset as string,
     approved: gross,
     inputAmount: uintOf(items[4]),
     minOutputAmount,

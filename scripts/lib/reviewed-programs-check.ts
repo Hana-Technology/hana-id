@@ -27,7 +27,7 @@
 import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
 import { Address, Keypair, StrKey, xdr } from '@stellar/stellar-base';
-import { REVIEWED_PROGRAMS, SODAX_FEE_READING } from '@hana-id/core/decode';
+import { REVIEWED_PROGRAMS, SODAX_FEE_READING, SODAX_NETWORKS, type SodaxNetwork } from '@hana-id/core/decode';
 import { type Manifest, loadEnv } from '@hana-id/env';
 import { CliError, parseCli } from './cli.ts';
 import {
@@ -514,7 +514,45 @@ async function checkStellar(out: ReviewedProgramsResult, key: ProgramNetwork, ne
 }
 
 /** Every program in the record, on both providers of its network. Never throws for what a provider answers. */
-export async function checkReviewedPrograms(opts: { fetch: typeof fetch; now?: () => Date; record?: ReviewedProgramRecord }): Promise<ReviewedProgramsResult> {
+/** Sodax's hub, as the record keys it: Sonic, chain 146. */
+const HUB = { key: 'sonic', chainId: 146 } as const;
+
+/**
+ * Where the record's networks disagree with Sodax's own network table (packages/core's sodax-networks.ts, what the
+ * reviewed calls read with), before any provider is asked: the hub keyed `sonic` on chain 146; every other key a Sodax
+ * network id, of that network's kind, with its name and its chain id (EVM) or passphrase (Stellar), and a program on it
+ * at that network's asset manager; every Sodax network in the record. A record keyed wrongly (another chain's values
+ * under `base`, say) would otherwise pass: Sodax's EVM spokes share one proxy, implementation and code hash.
+ */
+export function recordNetworkProblems(record: ReviewedProgramRecord, networks: readonly SodaxNetwork[] = SODAX_NETWORKS): string[] {
+  const problems: string[] = [];
+  const hub = Object.hasOwn(record.networks, HUB.key) ? record.networks[HUB.key] : undefined;
+  if (hub?.kind !== 'evm' || hub.chainId !== HUB.chainId) problems.push(`${TAG}: the record has no hub network "${HUB.key}" on chain ${HUB.chainId}`);
+  for (const [key, net] of Object.entries(record.networks)) {
+    if (key === HUB.key) continue;
+    const sodax = networks.find((n) => n.id === key);
+    if (!sodax) {
+      problems.push(`${TAG} ${net.name}: the record keys it ${JSON.stringify(key)}, which is no Sodax network`);
+      continue;
+    }
+    const same = sodax.kind === 'evm' ? net.kind === 'evm' && net.chainId === sodax.chainId : net.kind === 'stellar' && net.networkPassphrase === sodax.networkPassphrase;
+    if (!same || net.name !== sodax.name) {
+      const was = net.kind === 'evm' ? `chain ${net.chainId}` : `network ${JSON.stringify(net.networkPassphrase)}`;
+      const is = sodax.kind === 'evm' ? `chain ${sodax.chainId}` : `network ${JSON.stringify(sodax.networkPassphrase)}`;
+      problems.push(`${TAG} ${net.name}: keyed ${JSON.stringify(key)} on ${was}, but Sodax's ${JSON.stringify(key)} is ${sodax.name} on ${is}`);
+      continue;
+    }
+    const manager = sodax.assetManager.toLowerCase();
+    const onIt = record.programs.filter((p) => p.network === key);
+    if (!onIt.some((p) => (p.kind === 'evm-proxy' ? p.proxy.toLowerCase() === manager : p.kind === 'stellar-contract' ? p.contract.toLowerCase() === manager : false))) {
+      problems.push(`${TAG} ${net.name}: no program on it is Sodax's asset manager ${sodax.assetManager}`);
+    }
+  }
+  for (const n of networks) if (!Object.hasOwn(record.networks, n.id)) problems.push(`${TAG}: the record has no network for Sodax's ${n.name} (${JSON.stringify(n.id)})`);
+  return problems;
+}
+
+export async function checkReviewedPrograms(opts: { fetch: typeof fetch; now?: () => Date; record?: ReviewedProgramRecord; networks?: readonly SodaxNetwork[] }): Promise<ReviewedProgramsResult> {
   const record: ReviewedProgramRecord = opts.record ?? REVIEWED_PROGRAM_RECORD;
   const out: ReviewedProgramsResult = { lines: [], failures: [], at: {}, affects: [] };
   const now = (opts.now ?? (() => new Date()))();
@@ -523,6 +561,8 @@ export async function checkReviewedPrograms(opts: { fetch: typeof fetch; now?: (
   // The record's own networks, by key: EVM first, then Stellar, each in the record's order.
   const networks: readonly [ProgramNetwork, EvmNetworkRecord | StellarNetworkRecord][] = Object.entries(record.networks);
   const networkOf = (key: ProgramNetwork) => (Object.hasOwn(record.networks, key) ? record.networks[key] : undefined);
+  // The record's networks against Sodax's own table: a network keyed wrongly fails, and its programs are affected.
+  out.failures.push(...recordNetworkProblems(record, opts.networks));
   // A program on a network the record doesn't have, or on one of the other kind, can't be checked: that fails.
   for (const p of record.programs) {
     const kind = p.kind === 'stellar-contract' ? 'stellar' : 'evm';

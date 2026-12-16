@@ -2210,7 +2210,8 @@ export function summarizeApproval(decoded: DecodedApproval, ctx: SummaryContext)
   try {
     const generic = summarize(decoded, ctx);
     const reviewed = ctx.reviewedPrograms && ctx.nowMs !== undefined ? sodaxReviewedReading(decoded, ctx.address, { own: ctx.reviewedPrograms.own, nowMs: ctx.nowMs, ...(ctx.reviewedPrograms.list ? { list: ctx.reviewedPrograms.list } : {}), ...(ctx.reviewedPrograms.notes ? { notes: ctx.reviewedPrograms.notes } : {}) }) : null;
-    if (reviewed) return reviewedSummary(reviewed, generic, decoded);
+    const card = reviewed ? reviewedSummary(reviewed, generic, decoded) : null;
+    if (card) return card;
     return withMovements(generic, decoded, ctx);
   } catch {
     return UNEXPLAINED_SUMMARY;
@@ -2744,9 +2745,10 @@ export function feePercent(fee: bigint, sent: bigint): string {
  * whole; piece D: a swap's partner fee in its own "Fee" row, part of what is sent, to its receiver whole, with the amber
  * W9 above 1%), and every warning the generic reading had except its "can't check" line (which the reading answers). A red
  * line: the generic reading with W7 or W8 in place of its "can't check" line, still not explainable, no card. The
- * network, the fee and the account are the generic reading's.
+ * network, the fee and the account are the generic reading's. Null (today's view) for a card whose payout is on a
+ * network Sodax doesn't have, which the reading never gives.
  */
-function reviewedSummary(r: SodaxReviewedReading, generic: ApprovalSummary, decoded: DecodedApproval): ApprovalSummary {
+function reviewedSummary(r: SodaxReviewedReading, generic: ApprovalSummary, decoded: DecodedApproval): ApprovalSummary | null {
   const others = generic.warnings.filter((w) => w.code !== 'cannot_explain');
   if (r.kind === 'red') {
     const line: SummaryWarning =
@@ -2774,7 +2776,7 @@ function reviewedSummary(r: SodaxReviewedReading, generic: ApprovalSummary, deco
   };
   // What comes out, on its own network: that network's family and its name ("On Stellar").
   const to = sodaxNetworkById(r.get.network);
-  if (!to) return generic;
+  if (!to) return null;
   const get: SummaryMovement = {
     direction: 'in',
     chain: to.kind,

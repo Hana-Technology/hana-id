@@ -67,11 +67,17 @@ const asset = (h: SodaxHubAsset): ReviewedSodaxAsset => Object.freeze({ symbol: 
 /**
  * `table` as the shared reader's listing (sodax-deposit.ts SodaxAssetListing): for each Sodax network the table has a
  * token on, its coin and its tokens, keyed as the reader keys them (an EVM network by its chain id, Stellar as
- * `stellar`). A network with tokens but no coin, a token on a network Sodax doesn't have, or no Stellar coin, throws:
+ * `stellar`). A network with tokens but no coin, a token on a network Sodax doesn't have, no Stellar coin, or a hub
+ * asset or token listed twice, throws (two tokens may share a symbol: nothing looks a token up by it):
  * the table is pinned data, so that is a build that doesn't load.
  */
 export function sodaxListingOf(table: readonly SodaxHubAsset[]): SodaxAssetListing<ReviewedSodaxAsset> {
+  const stellar = SODAX_NETWORKS.find((n) => n.kind === 'stellar');
+  if (!stellar) throw new Error('no Stellar network');
   for (const h of table) if (!SODAX_NETWORKS.some((n) => n.id === h.network)) throw new Error(`no Sodax network ${h.network}`);
+  // Each hub asset once, and each token once on its network: a row is never silently replaced by another.
+  const twice = (keys: readonly string[]) => new Set(keys).size !== keys.length;
+  if (twice(table.map((h) => h.hubAsset.toLowerCase())) || twice(table.map((h) => `${h.network} ${h.spoke.toLowerCase()}`))) throw new Error('a hub asset or a token listed twice');
   const on = (network: SodaxNetworkId) => table.filter((h) => h.network === network);
   const nativeOn = (network: SodaxNetworkId): SodaxHubAsset => {
     const n = on(network).find((h) => h.spoke === 'native');
@@ -79,8 +85,6 @@ export function sodaxListingOf(table: readonly SodaxHubAsset[]): SodaxAssetListi
     return n;
   };
   const evm = SODAX_NETWORKS.filter((n): n is SodaxEvmNetwork => n.kind === 'evm' && on(n.id).length > 0);
-  const stellar = SODAX_NETWORKS.find((n) => n.kind === 'stellar');
-  if (!stellar) throw new Error('no Stellar network');
   const stellarNative = nativeOn(stellar.id);
   return Object.freeze({
     evm: Object.freeze(

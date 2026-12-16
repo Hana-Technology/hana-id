@@ -1,7 +1,8 @@
 // Sodax piece F1's proof of no behaviour change (the shared code made general for many EVM networks): the code before
 // F1 (sodax-before-f1/, frozen copies of the reader, the hub-asset table, the reviewed calls, the vault's own-address
 // rule and the summary's reviewed reading at 0d601a63) and the code after it agree on every fixture, every crafted case
-// and every one-byte mutation of the four payloads:
+// and every one-byte mutation of the four payloads, with every listing that has Base (the demo's and the reviewed one,
+// the only two any caller reads with):
 // - the reader's whole result, with the demo's listing and the reviewed one, in every receivers mode, with and
 //   without partner fees, now and two hours later;
 // - the reviewed reading (card or red line) and the window's whole summary, with every entry unsigned, every entry
@@ -10,11 +11,15 @@
 // - the vault's own-address rule, the hub wallets, the hub-asset table and its listing.
 // The only renames between the two are the network's name as a key ('Base', 'Stellar' became the ids 'base' and
 // 'stellar'; `chain` became `network` where it held a name) and the card's title (the entry's own before, the card's
-// after): `before()` maps exactly those and nothing else, so every value still has to match.
+// after): `renamed()` maps exactly those and nothing else, so every value still has to match. One field is new: a read
+// swap's `outputHubAsset` (the hub asset its output was read from), checked on its own and then left out.
 //
-// The one intended difference is the entry model (destinationCovered): a card now needs the destination network's
-// entry of the same reading to be live too. With every entry unsigned (the build today) or both ends signed, nothing
-// differs; the last block shows the difference with one end signed.
+// Two intended differences, both stricter, each pinned in its own block at the end:
+// - the entry model (destinationCovered): a card now needs the destination network's entry of the same reading to be
+//   live too. With every entry unsigned (the build today) or both ends signed, nothing differs;
+// - a listing without Base: the code before read a Stellar deposit's payout on Base from its pinned Base row whatever
+//   the listing; after, a network the listing doesn't have is not read. A swap to Base is `wrong_destination` ("a swap
+//   to a chain the demo doesn’t list") instead of `unknown_call`, a bridge to Base not read instead of a bridge.
 import { xdr } from '@stellar/stellar-base';
 import { type Hex, encodeFunctionData } from 'viem';
 import { describe, expect, it } from 'vitest';
@@ -124,11 +129,23 @@ function sameReadings(s: ApprovalSubject, full = true): void {
           const o = { ...(receivers ? { receivers } : {}), nowMs, ...(fees ? { fees } : {}) };
           const before = readBefore(decoded, s.address, { listing: lb, ...o });
           const after = readSodaxDeposit(decoded, s.address, { listing: la, ...o });
-          expect(after).toStrictEqual(renamed(before));
+          expect(withoutOutputHubAsset(after, la)).toStrictEqual(renamed(before));
         }
       }
     }
   }
+}
+
+/**
+ * A reading after F1 without a swap's new `outputHubAsset`, once checked: it is the hub asset of an asset `listing` has,
+ * with the symbol the swap names.
+ */
+function withoutOutputHubAsset(r: ReturnType<typeof readSodaxDeposit>, listing: SodaxAssetListing): unknown {
+  if (r.kind !== 'swap') return r;
+  const { outputHubAsset, ...swap } = r.swap;
+  const listed = [...Object.values(listing.evm).flatMap((c) => [c.native, ...Object.values(c.tokens)]), listing.stellar.native, ...Object.values(listing.stellar.assets)];
+  expect(listed.some((a) => a.sodaxHubAsset === outputHubAsset && a.symbol === swap.outputSymbol)).toBe(true);
+  return { ...r, swap };
 }
 
 const ctx = (s: ApprovalSubject, extra: Partial<SummaryContext> = {}): SummaryContext => ({ address: s.address, nowMs: NOW, ...extra });
@@ -320,5 +337,36 @@ describe('the one intended difference: a card needs the destination network’s 
     expect(sodaxReviewedReading(decoded, s.address, { own: WALLETS, nowMs: NOW, list: la, notes: NOTES })).toBeNull();
     expect(summarizeApproval(decoded, ctx(s, { reviewedPrograms: { own: WALLETS, list: la, notes: NOTES } }))).toStrictEqual(summarizeApproval(decoded, ctx(s)));
     sameReviewed(s, [LISTS[1]!]);
+  });
+});
+
+describe('the second intended difference: a listing without Base reads no payout on Base (stricter)', () => {
+  const noBase = <L extends SodaxAssetListing>(l: L): L => ({ ...l, evm: {} });
+  const bridges = new Set<Captured>([...SDK_FIXTURES.bridges, ...SAMPLE_FIXTURES.bridges]);
+  const fixtures = [...SDK_FIXTURES.swaps, ...SAMPLE_FIXTURES.swaps, ...bridges];
+  const words = (r: { readonly kind: string; readonly reason?: string; readonly why?: string | null }) => (r.kind === 'unread' ? `${r.reason}: ${r.why}` : r.kind);
+  it.each(fixtures.map((c) => [c.name, c] as const))('%s', (_name, c) => {
+    const s = subjectOf(c);
+    const decoded = decodeApprovalRequest(s);
+    const toBase = c.chain === 'stellar';
+    const pairs: readonly (readonly [SodaxAssetListing, SodaxAssetListing])[] = [[noBase(MAINNET_DEMO), noBase(MAINNET_DEMO)], [noBase(LISTING_BEFORE), noBase(REVIEWED_SODAX_LISTING)]];
+    for (const [lb, la] of pairs) {
+      for (const receivers of [{ wallets: WALLETS }, 'shown'] as const) {
+        const o = { receivers, nowMs: NOW, fees: 'read' } as const;
+        const before = readBefore(decoded, s.address, { listing: lb, ...o });
+        const after = readSodaxDeposit(decoded, s.address, { listing: la, ...o });
+        if (!toBase) {
+          // A Base deposit: not read by either (its own network isn't listed), in the same words.
+          expect(after).toStrictEqual(renamed(before));
+          expect(after).toEqual({ kind: 'unread', reason: 'unknown_call', why: 'a Sodax deposit on a chain Journear doesn’t list' });
+        } else if (bridges.has(c)) {
+          expect(words(before)).toBe('bridge');
+          expect(after).toEqual({ kind: 'unread', reason: 'unknown_call', why: 'a bridge withdrawal that differs from the deposit' });
+        } else {
+          expect(before).toEqual({ kind: 'unread', reason: 'unknown_call', why: 'a swap into an asset the demo doesn’t list' });
+          expect(after).toEqual({ kind: 'unread', reason: 'wrong_destination', why: 'a swap to a chain the demo doesn’t list' });
+        }
+      }
+    }
   });
 });

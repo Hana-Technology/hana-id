@@ -9044,7 +9044,12 @@ from must be within the same gap.
 The networks are the record's own (`networks`, keyed `sonic` and then each Sodax spoke network by its id in
 `packages/core/src/sodax-networks.ts`: `base`, `stellar`): the check reads every EVM network the record has, in the
 record's order, then the Stellar one, each program on the network it names. A program on a network the record
-doesn't have, or on one of the other kind, fails (`the record has no EVM network "…"`). Each network's owner Safe is
+doesn't have, or on one of the other kind, fails (`the record has no EVM network "…"`). Before any provider is
+asked, the record's networks are held against Sodax's table (`recordNetworkProblems`): the hub keyed `sonic` on chain
+146; every other key a Sodax network id with that network's kind, name and chain id or passphrase, and a program on
+it at that network's asset manager; every Sodax network in the record. Sodax's EVM spokes share one proxy,
+implementation and code hash, so a network keyed wrongly (BNB's values under `base`, say) would otherwise pass: it
+fails (`keyed "base" on chain 56, but Sodax's "base" is Base on chain 8453`) and its programs are affected. Each network's owner Safe is
 its own record (`safe(network, singleton)`: a network whose Safe runs another singleton records that one), and each
 proxy its own proxy code hash. A failure on one network names that network and its programs; the others are still
 read.

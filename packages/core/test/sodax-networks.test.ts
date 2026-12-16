@@ -60,9 +60,14 @@ const AM = '0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3' as Hex;
 const TEST_TOKEN = '0x9900000000000000000000000000000000000002' as Hex;
 const TEST_NATIVE_HUB = '0x9999999999999999999999999999999999999901' as Hex;
 const TEST_USDC_HUB = '0x9999999999999999999999999999999999999902' as Hex;
+// A second token named USDC on Testchain, in 6 decimals, listed before the vault's 18-decimal one: nothing may find a
+// token by its symbol.
+const TEST_TOKEN6 = '0x9900000000000000000000000000000000000006' as Hex;
+const TEST_USDC6_HUB = '0x9999999999999999999999999999999999999906' as Hex;
 const TESTCHAIN = Object.freeze({ id: 'testchain', name: 'Testchain', kind: 'evm', chainId: TEST_CHAIN, relayChainId: TEST_RELAY, assetManager: AM });
 const TEST_HUB_ASSETS: readonly SodaxHubAsset[] = [
   { hubAsset: TEST_NATIVE_HUB, network: 'testchain' as never, spoke: 'native', symbol: 'TST', decimals: 18 },
+  { hubAsset: TEST_USDC6_HUB, network: 'testchain' as never, spoke: TEST_TOKEN6, symbol: 'USDC', decimals: 6 },
   { hubAsset: TEST_USDC_HUB, network: 'testchain' as never, spoke: TEST_TOKEN, symbol: 'USDC', decimals: 18 },
 ];
 
@@ -72,12 +77,16 @@ type Modules = {
   reviewed: typeof import('../src/reviewed-programs.ts');
   summary: typeof import('../src/decode/summary.ts');
 };
-/** The shared code, loaded with `rows` as Sodax's networks, Testchain's USDC in the vault, and Testchain's hub assets. */
-async function loadWith(rows: readonly object[]): Promise<Modules> {
+const TEST_MEMBER = { network: 'testchain', hubAsset: TEST_USDC_HUB, decimals: 18 };
+/**
+ * The shared code, loaded with `rows` as Sodax's networks, `members` as the vault's (by default the real two and
+ * Testchain's 18-decimal USDC), and Testchain's hub assets.
+ */
+async function loadWith(rows: readonly object[], members?: readonly object[]): Promise<Modules> {
   vi.resetModules();
   vi.doMock('../src/sodax-networks.ts', async (orig) => {
     const m = await orig<typeof import('../src/sodax-networks.ts')>();
-    return { ...m, SODAX_NETWORKS: Object.freeze([...rows]), SODAX_USDC_VAULT_MEMBERS: Object.freeze([...m.SODAX_USDC_VAULT_MEMBERS, { network: 'testchain', hubAsset: TEST_USDC_HUB, decimals: 18 }]) };
+    return { ...m, SODAX_NETWORKS: Object.freeze([...rows]), SODAX_USDC_VAULT_MEMBERS: Object.freeze([...(members ?? [...m.SODAX_USDC_VAULT_MEMBERS, TEST_MEMBER])]) };
   });
   vi.doMock('../src/sodax-hub-assets.ts', async (orig) => {
     const m = await orig<typeof import('../src/sodax-hub-assets.ts')>();
@@ -180,6 +189,11 @@ describe('with a third network (Testchain, EVM 990001, relay 91), loaded in plac
       expect(read(baseToTest(TEST_USDC_HUB))).toMatchObject({ kind: 'swap', swap: { toChain: 'Testchain', outputSymbol: 'USDC', minimumOutput: '0.99', recipient: EVM_USER } });
     });
 
+    it('two tokens named USDC on Testchain: each read in its own decimals, found by its hub asset', () => {
+      expect(read(baseToTest(TEST_USDC6_HUB))).toMatchObject({ kind: 'swap', swap: { toChain: 'Testchain', outputSymbol: 'USDC', outputHubAsset: TEST_USDC6_HUB, minimumOutput: '990000000000' } });
+      expect(read(baseToTest(TEST_USDC_HUB))).toMatchObject({ kind: 'swap', swap: { outputSymbol: 'USDC', outputHubAsset: TEST_USDC_HUB, minimumOutput: '0.99' } });
+    });
+
     it('Base to Testchain into Base’s USDC or EURC (another network’s token): not read', () => {
       for (const h of [BASE_USDC_HUB, EURC_HUB, STELLAR_USDC_HUB]) expect(read(baseToTest(h))).toEqual({ kind: 'unread', reason: 'unknown_call', why: 'a swap into an asset the demo doesn’t list' });
     });
@@ -272,6 +286,16 @@ describe('with a third network (Testchain, EVM 990001, relay 91), loaded in plac
       expect(card(s, ['sodax-base-bridge', 'sodax-stellar-bridge'])).toMatchObject({ kind: 'card', title: 'Move USDC to Stellar', get: { network: 'stellar' } });
     });
 
+    it('two tokens named USDC on Testchain: a swap’s card names the one its hub asset is, the bridge’s the vault’s', () => {
+      const swapInto = (outputHub: Hex) => evmSubject(evmDeposit(BASE_USDC, BASE_HUB_WALLET, 1_000_000n, swapCalls(m, BASE_USDC_HUB, 1_000_000n, { creator: BASE_HUB_WALLET, srcChain: 30n, srcAddress: EVM_USER.toLowerCase() as Hex, dstChain: BigInt(TEST_RELAY), dstAddress: EVM_USER.toLowerCase() as Hex, outputHub, minOutput: 990_000n })));
+      const both = ['sodax-base-swap', 'sodax-testchain-swap'];
+      expect(card(swapInto(TEST_USDC6_HUB), both)).toMatchObject({ kind: 'card', get: { network: 'testchain', token: TEST_TOKEN6, symbol: 'USDC', decimals: 6, amount: 990_000n, atLeast: true } });
+      expect(card(swapInto(TEST_USDC_HUB), both)).toMatchObject({ kind: 'card', get: { network: 'testchain', token: TEST_TOKEN, symbol: 'USDC', decimals: 18, amount: 990_000n, atLeast: true } });
+      // The bridge pays out the vault's member (18 decimals), never the first row named USDC.
+      expect(card(baseToTest(), ['sodax-base-bridge', 'sodax-testchain-bridge'])).toMatchObject({ kind: 'card', get: { token: TEST_TOKEN, decimals: 18 } });
+      expect(m.assets.SODAX_HUB_ASSETS.filter((h) => h.network === ('testchain' as never) && h.symbol === 'USDC').map((h) => h.decimals)).toEqual([6, 18]);
+    });
+
     it('a swap to Testchain: its output from Testchain’s own table, the swap entries of both ends live', () => {
       const s = evmSubject(evmDeposit(BASE_USDC, BASE_HUB_WALLET, 1_000_000n, swapCalls(m, BASE_USDC_HUB, 1_000_000n, { creator: BASE_HUB_WALLET, srcChain: 30n, srcAddress: EVM_USER.toLowerCase() as Hex, dstChain: BigInt(TEST_RELAY), dstAddress: EVM_USER.toLowerCase() as Hex, outputHub: TEST_NATIVE_HUB })));
       expect(card(s, ['sodax-base-swap'])).toBeNull();
@@ -327,6 +351,90 @@ describe('with Base’s and Testchain’s relay ids swapped in the table (mutati
       [...SODAX_NETWORKS, { ...TESTCHAIN, id: 'base' }],
     ]) {
       await expect(loadWith(bad)).rejects.toThrow(/listed twice/u);
+    }
+    vi.resetModules();
+  });
+
+  it('a malformed id, chain id or relay id does not load', async () => {
+    for (const bad of [{ id: 'test-chain' }, { id: 'Testchain' }, { id: '' }, { id: '9chain' }, { chainId: 0 }, { chainId: 1.5 }, { relayChainId: 0 }, { relayChainId: -91 }, { relayChainId: 2 ** 53 }]) {
+      await expect(loadWith([...SODAX_NETWORKS, { ...TESTCHAIN, ...bad }]), JSON.stringify(bad)).rejects.toThrow('Sodax networks: a malformed id, chain id or relay id');
+    }
+    vi.resetModules();
+  });
+
+  it('no Stellar network, or two, does not load', async () => {
+    const stellar = SODAX_NETWORKS[1]!;
+    await expect(loadWith([SODAX_NETWORKS[0]!, TESTCHAIN])).rejects.toThrow('Sodax networks: the reader reads exactly one Stellar network');
+    await expect(loadWith([...SODAX_NETWORKS, TESTCHAIN, { ...stellar, id: 'stellartwo', name: 'Stellar Two', relayChainId: 92 }])).rejects.toThrow('Sodax networks: the reader reads exactly one Stellar network');
+    vi.resetModules();
+  });
+
+  it('a vault member on no network, the same hub asset twice, or two members on one network, does not load', async () => {
+    const words = 'Sodax networks: a vault member on no network, or listed twice';
+    await expect(loadWith(SODAX_NETWORKS, [...SODAX_USDC_VAULT_MEMBERS, TEST_MEMBER])).rejects.toThrow(words); // Testchain isn't a network here
+    await expect(loadWith([...SODAX_NETWORKS, TESTCHAIN], [...SODAX_USDC_VAULT_MEMBERS, { ...TEST_MEMBER, hubAsset: SODAX_USDC_VAULT_MEMBERS[0]!.hubAsset.toLowerCase() }])).rejects.toThrow(words);
+    await expect(loadWith([...SODAX_NETWORKS, TESTCHAIN], [...SODAX_USDC_VAULT_MEMBERS, TEST_MEMBER, { ...TEST_MEMBER, hubAsset: TEST_USDC6_HUB, decimals: 6 }])).rejects.toThrow(words);
+    // The control: the same table with one member per network loads.
+    await expect(loadWith([...SODAX_NETWORKS, TESTCHAIN])).resolves.toBeDefined();
+    vi.resetModules();
+  });
+});
+
+describe('the hub-asset table’s own checks (sodaxListingOf)', () => {
+  it('a token on a network Sodax doesn’t have, a network with no coin, or a row twice, throws', async () => {
+    const { SODAX_HUB_ASSETS, sodaxListingOf } = await import('../src/sodax-hub-assets.ts');
+    expect(() => sodaxListingOf([...SODAX_HUB_ASSETS, ...TEST_HUB_ASSETS])).toThrow('no Sodax network testchain');
+    expect(() => sodaxListingOf(SODAX_HUB_ASSETS.filter((h) => !(h.network === 'base' && h.spoke === 'native')))).toThrow('no native hub asset on base');
+    expect(() => sodaxListingOf(SODAX_HUB_ASSETS.filter((h) => !(h.network === 'stellar' && h.spoke === 'native')))).toThrow('no native hub asset on stellar');
+    // Without any Base row, Base is simply not listed; Stellar always is.
+    expect(Object.keys(sodaxListingOf(SODAX_HUB_ASSETS.filter((h) => h.network !== 'base')).evm)).toEqual([]);
+    const usdc = SODAX_HUB_ASSETS[1]!;
+    expect(() => sodaxListingOf([...SODAX_HUB_ASSETS, { ...usdc, spoke: TEST_TOKEN6, hubAsset: usdc.hubAsset.toLowerCase() }])).toThrow('a hub asset or a token listed twice');
+    expect(() => sodaxListingOf([...SODAX_HUB_ASSETS, { ...usdc, hubAsset: TEST_USDC6_HUB, spoke: usdc.spoke.toLowerCase() }])).toThrow('a hub asset or a token listed twice');
+    // Two tokens may share a symbol on one network: each is its own row.
+    const listing = sodaxListingOf([...SODAX_HUB_ASSETS, { ...usdc, hubAsset: TEST_USDC6_HUB, spoke: TEST_TOKEN6, decimals: 18 }]);
+    expect(Object.values(listing.evm[8453]!.tokens).filter((t) => t.symbol === 'USDC').map((t) => t.decimals)).toEqual([6, 18]);
+  });
+
+  it('with no Stellar network, the table does not load', async () => {
+    vi.resetModules();
+    vi.doMock('../src/sodax-networks.ts', async (orig) => ({ ...(await orig<typeof import('../src/sodax-networks.ts')>()), SODAX_NETWORKS: Object.freeze([SODAX_NETWORKS[0]!]) }));
+    try {
+      await expect(import('../src/sodax-hub-assets.ts')).rejects.toThrow('no Stellar network');
+    } finally {
+      vi.doUnmock('../src/sodax-networks.ts');
+      vi.resetModules();
+    }
+  });
+});
+
+describe('the summary of a card whose payout is on a network Sodax doesn’t have (never given by the reading)', () => {
+  it('is today’s view, not a card', async () => {
+    vi.resetModules();
+    vi.doMock('../src/reviewed-programs.ts', async (orig) => {
+      const m = await orig<typeof import('../src/reviewed-programs.ts')>();
+      return { ...m, sodaxReviewedReading: (...a: Parameters<typeof m.sodaxReviewedReading>) => {
+        const r = m.sodaxReviewedReading(...a);
+        return r?.kind === 'card' ? { ...r, get: { ...r.get, network: 'nowhere' } } : r;
+      } };
+    });
+    try {
+      const { summarizeApproval } = await import('../src/decode/summary.ts');
+      const reviewed = await import('../src/reviewed-programs.ts');
+      const s = subjectOf(bridgeFixture('Base USDC → Stellar USDC'));
+      const decoded = decodeApprovalRequest(s);
+      const DATE = '2026-12-15';
+      const HASH = 'ab'.repeat(32);
+      const list = reviewed.REVIEWED_PROGRAMS.map((e) => (e.reading === 'bridge' ? { ...e, waitsOn: [], review: { reviewer: 'Ting Tze Chuen', second: 'Mark Jones', date: DATE, note: reviewed.reviewNotePath(e, DATE), noteSha256: HASH, decision: 'D1', entry: e.id, program: e.program, code: e.code } } : e)) as typeof reviewed.REVIEWED_PROGRAMS;
+      const notes = Object.fromEntries(list.map((e) => [reviewed.reviewNotePath(e, DATE), HASH]));
+      // The control: the reading is a card (with its network replaced).
+      expect(reviewed.sodaxReviewedReading(decoded, s.address, { own: WALLETS, nowMs: NOW, list, notes })).toMatchObject({ kind: 'card', get: { network: 'nowhere' } });
+      const sum = summarizeApproval(decoded, { address: s.address, nowMs: NOW, reviewedPrograms: { own: WALLETS, list, notes } });
+      expect(sum).toStrictEqual(summarizeApproval(decoded, { address: s.address, nowMs: NOW }));
+      expect(sum.reviewed).toBeUndefined();
+    } finally {
+      vi.doUnmock('../src/reviewed-programs.ts');
+      vi.resetModules();
     }
     vi.resetModules();
   });

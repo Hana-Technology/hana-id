@@ -353,7 +353,8 @@ const chainOf = (decoded: DecodedApproval): { chain: ContractChain; program: str
 };
 
 const sideOf = (a: ReviewedSodaxAsset, amount: bigint): SodaxCardSide => ({ network: a.network, token: a.token, symbol: a.symbol, decimals: a.decimals, amount });
-const hubAssetOn = (network: SodaxNetworkId, symbol: string): SodaxHubAsset | undefined => SODAX_HUB_ASSETS.find((h) => h.network === network && h.symbol === symbol);
+/** The table's row for `hubAsset` on `network`: a token is found by its hub asset, never by its symbol (two may share one). */
+const hubAssetOn = (network: SodaxNetworkId, hubAsset: string): SodaxHubAsset | undefined => SODAX_HUB_ASSETS.find((h) => h.network === network && h.hubAsset.toLowerCase() === hubAsset.toLowerCase());
 
 /**
  * Whether a live `entry`'s reading may show as a card when what comes out arrives on `to`: only when `to` is another
@@ -460,8 +461,9 @@ function swapCard(entry: ReviewedProgramCall, program: string, d: SodaxDepositFa
   // "You send" is the whole deposit: nothing of it may stay behind in the hub wallet unsaid. The contract pulls exactly
   // inputAmount + fee, so with a fee the two must add up to it; the input must be something (the contract divides by it).
   if (s.approved !== d.amount || s.inputAmount + fee !== s.approved || s.inputAmount <= 0n) return null;
-  const out = hubAssetOn(to.id, s.outputSymbol);
-  if (!out) return null;
+  // The output by its hub asset, the one the reader read the minimum in: its symbol and decimals are that row's.
+  const out = hubAssetOn(to.id, s.outputHubAsset);
+  if (!out || out.symbol !== s.outputSymbol) return null;
   return {
     kind: 'card',
     entry,
@@ -481,11 +483,12 @@ function swapCard(entry: ReviewedProgramCall, program: string, d: SodaxDepositFa
 function bridgeCard(entry: ReviewedProgramCall, program: string, d: SodaxDepositFacts<ReviewedSodaxAsset>, b: SodaxBridge, live: readonly ReviewedProgramCall[]): SodaxReviewedCard | null {
   const to = coveredDestination(entry, d, b.toChain, live);
   if (!to || d.extraNativeValue !== 0n || d.amount <= 0n) return null;
-  const out = hubAssetOn(to.id, b.symbol);
-  // The two vault members by their own network: the deposit's, and the destination's.
+  // The two vault members by their own network: the deposit's, and the destination's; what arrives is the destination
+  // member's own row, found by its hub asset.
   const side = SODAX_USDC_VAULT_MEMBERS.find((u) => u.network === to.id);
   const from = SODAX_USDC_VAULT_MEMBERS.find((u) => u.network === d.asset.network);
-  if (!out || !side || !from || out.decimals !== side.decimals || out.hubAsset.toLowerCase() !== side.hubAsset.toLowerCase() || from.hubAsset.toLowerCase() !== d.asset.sodaxHubAsset.toLowerCase()) return null;
+  const out = side && hubAssetOn(to.id, side.hubAsset);
+  if (!out || !side || !from || out.decimals !== side.decimals || out.symbol !== b.symbol || from.hubAsset.toLowerCase() !== d.asset.sodaxHubAsset.toLowerCase()) return null;
   // Exact: the reader already refused any amount that doesn't convert to whole units of the destination.
   const delivered = (d.amount * 10n ** BigInt(18 - from.decimals)) / 10n ** BigInt(18 - side.decimals);
   return {

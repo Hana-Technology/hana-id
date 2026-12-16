@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 // hana.solana and hana.addresses.solana (Solana phase 1): the address from the vault's addresses (absent where Solana
-// is off), solana_signTransaction (bytes or base64 in, devnet only), and the Solana export guard.
+// is off), solana_signTransaction (bytes or base64 in, devnet only), the Solana export guard, and tokenSend.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { base64Encode } from '@hana-id/core';
+import { SOLANA_TOKEN_REFUSALS, base64Encode, buildSolanaTokenSend, decodeSolanaTransaction, encodeSolanaTokenSend, solanaTransaction } from '@hana-id/core';
 import { base58 } from '@scure/base';
 import { HanaError } from '../../src/client/errors.ts';
 import { EVM, LOGGED_IN, STELLAR, type Setup, flush, setup } from './harness.ts';
@@ -106,5 +106,113 @@ describe('hana.solana.signTransaction', () => {
     s.vault.handle('hana_export', () => ({ result: null }));
     await expect(s.client.exportKey('solana')).resolves.toBeNull();
     expect(s.vault.last('hana_export').params).toEqual({ chain: 'solana' });
+  });
+});
+
+// Solana phase 3c (D1113 point 9): hana.solana.tokenSend builds the one token-send shape the vault signs, for this
+// user, synchronously and without a request; the core builder's own tests check its bytes against @solana/web3.js and
+// @solana/spl-token.
+describe('hana.solana.tokenSend', () => {
+  const USDC = '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU';
+  const TO = base58.encode(new Uint8Array(32).fill(9));
+  const BLOCKHASH = base58.encode(new Uint8Array(32).fill(3));
+  const args = (o: Record<string, unknown> = {}) => ({ mint: USDC, to: TO, amount: 25_000_000n, decimals: 6, recentBlockhash: BLOCKHASH, ...o }) as never;
+
+  function thrown(run: () => unknown): HanaError {
+    let e: unknown = null;
+    try {
+      run();
+    } catch (err) {
+      e = err;
+    }
+    expect(e).toBeInstanceOf(HanaError);
+    return e as HanaError;
+  }
+
+  it('returns an unsigned transaction from this user that the vault’s rule accepts as exactly that send, sending nothing', async () => {
+    s = setup();
+    await s.vault.connect(SOLANA_IN);
+    const before = s.vault.requests.length;
+    const tx = s.client.solana.tokenSend(args());
+    expect(tx).toBeInstanceOf(Uint8Array);
+    const checked = solanaTransaction(decodeSolanaTransaction(tx).message, SOLANA);
+    expect(checked).toMatchObject({ ok: true, send: 'token', tokenSend: { from: SOLANA, to: TO, mint: USDC, amount: 25_000_000n, decimals: 6, open: 'create_idempotent', recentBlockhash: BLOCKHASH } });
+    const input = { from: SOLANA, to: TO, mint: USDC, amount: 25_000_000n, decimals: 6, recentBlockhash: BLOCKHASH };
+    expect(buildSolanaTokenSend(input)).toMatchObject({ ok: true, transaction: tx });
+    expect(tx).toEqual(encodeSolanaTokenSend(input));
+    expect(s.vault.requests.length).toBe(before);
+  });
+
+  it('takes the amount as a bigint, a safe integer or a string of digits, the same bytes each way', async () => {
+    s = setup();
+    await s.vault.connect(SOLANA_IN);
+    const a = s.client.solana.tokenSend(args({ amount: 1_500_000n }));
+    expect(s.client.solana.tokenSend(args({ amount: 1_500_000 }))).toEqual(a);
+    expect(s.client.solana.tokenSend(args({ amount: '1500000' }))).toEqual(a);
+    expect(s.client.solana.tokenSend(args({ amount: '18446744073709551615' }))).toBeInstanceOf(Uint8Array);
+  });
+
+  it('its output goes straight into signTransaction (as base64)', async () => {
+    s = setup();
+    await s.vault.connect(SOLANA_IN);
+    s.vault.handle('solana_signTransaction', () => ({ result: { signature: base58.encode(new Uint8Array(64).fill(1)), signedTransaction: 'AQID' } }));
+    const tx = s.client.solana.tokenSend(args());
+    await s.client.solana.signTransaction({ network: 'devnet', transaction: tx });
+    expect(s.vault.last('solana_signTransaction').params).toEqual({ network: 'devnet', transaction: base64Encode(tx) });
+  });
+
+  it('refuses arguments of the wrong form with -32602, in the approved words', async () => {
+    s = setup();
+    await s.vault.connect(SOLANA_IN);
+    const shape = 'tokenSend takes { mint, to, amount, decimals, recentBlockhash }';
+    const amount = 'amount must be a whole number of units above 0';
+    const decimals = 'decimals must be 0 to 255';
+    const cases: [unknown, string][] = [
+      [null, shape],
+      ['x', shape],
+      [args({ mint: undefined }), shape],
+      [args({ to: 42 }), shape],
+      [args({ to: 'not an address' }), shape],
+      [args({ recentBlockhash: '0x00' }), shape],
+      [args({ amount: 0n }), amount],
+      [args({ amount: -1 }), amount],
+      [args({ amount: 1.5 }), amount],
+      [args({ amount: '1.5' }), amount],
+      [args({ amount: '1e6' }), amount],
+      [args({ amount: '' }), amount],
+      [args({ amount: Number.MAX_SAFE_INTEGER + 1 }), amount],
+      [args({ amount: '18446744073709551616' }), amount],
+      [args({ amount: undefined }), amount],
+      [args({ decimals: -1 }), decimals],
+      [args({ decimals: 256 }), decimals],
+      [args({ decimals: 6.5 }), decimals],
+      [args({ decimals: '6' }), decimals],
+    ];
+    for (const [p, message] of cases) {
+      const e = thrown(() => s.client.solana.tokenSend(p as never));
+      expect([e.code, e.message]).toEqual([-32602, message]);
+    }
+  });
+
+  it('refuses what the vault would refuse with 4100, its reason and words', async () => {
+    s = setup();
+    await s.vault.connect(SOLANA_IN);
+    const cases: [Record<string, unknown>, keyof typeof SOLANA_TOKEN_REFUSALS][] = [
+      [{ to: SOLANA }, 'solana_token_send_to_self'],
+      [{ decimals: 9 }, 'solana_token_wrong_decimals'],
+      [{ to: USDC }, 'solana_token_bad_recipient'],
+      [{ mint: 'So11111111111111111111111111111111111111112', decimals: 9 }, 'solana_token_wrapped_sol'],
+    ];
+    for (const [o, reason] of cases) {
+      const e = thrown(() => s.client.solana.tokenSend(args(o)));
+      expect([e.code, e.message, e.data]).toEqual([4100, SOLANA_TOKEN_REFUSALS[reason], { reason, chain: 'solana' }]);
+    }
+  });
+
+  it('is 4100 while logged out or where Solana is off', async () => {
+    s = setup();
+    expect(thrown(() => s.client.solana.tokenSend(args())).code).toBe(4100);
+    await s.vault.connect(NEAR_IN);
+    expect(thrown(() => s.client.solana.tokenSend(args())).code).toBe(4100);
   });
 });

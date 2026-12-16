@@ -356,6 +356,15 @@ while Playwright still performs the click makes the click reject with "Target pa
 closed"; the helpers drop that error only when the window is in fact closed. `waitForEvent('close')` on a window that
 has already closed waits for its whole timeout.
 
+The machine's own network changing during a run (a Wi-Fi drop, a new DHCP address, a VPN) reaches the stack though it
+is all loopback: Chromium fails every request still waiting for a connection with `net::ERR_NETWORK_CHANGED`, the
+ones to `127.0.0.1` too. A page whose scripts fail that way never runs; on 2026-12-16 it left a sign-in callback
+unrun and `approval.spec`'s D471 test waiting for a close that could not come. Every test's context watches for it
+(the auto fixture `hostNetwork`, `src/host-network.ts`): a failed test that had any such request carries a second
+error, "The machine's network changed during this test …", listing them (without queries or fragments); a test that
+passed anyway gets a `host-network-changed` annotation. It retries and waits for nothing (D985): rerun once the network
+is steady, and don't treat that failure as a flake to fix.
+
 ## Trying sign-ins and NEAR actions by hand: the hand browser (D880)
 
 A person's own browser on the stack can't sign in with Google (the bundles keep Google's real endpoints) or write to

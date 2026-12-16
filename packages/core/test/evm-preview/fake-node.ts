@@ -24,6 +24,8 @@ export interface Header {
   gasLimit: bigint;
   miner: string;
   baseFee: bigint;
+  /** Arbitrum (Nitro) headers only: the L1 block number (`l1BlockNumber`). */
+  l1BlockNumber?: bigint;
 }
 
 export const header = (n: bigint, salt = 'a'): Header => ({
@@ -64,6 +66,14 @@ export interface World {
   dialect: 'geth' | 'anvil';
   /** BLOBBASEFEE inside the simulated block (the node's own; not overridden). */
   blobBaseFee: bigint;
+  /**
+   * 'arbitrum': the node answers as Nitro does (limits.ts `ChainFamily`): the reader's words 1, 2 and 8 are
+   * ArbSys.arbBlockHash(arbBlockNumber() - 1) (the base block's hash), NUMBER (the base block's `l1BlockNumber`) and
+   * ArbSys.arbBlockNumber() (the simulated block's number); PREVRANDAO is 1 whatever was sent.
+   */
+  family: 'ethereum' | 'arbitrum';
+  /** Changes a reading's 10 header words (64 hex each, no `0x`) before they are sent: one test, one lie. */
+  readingWords?: (words: string[], after: boolean) => void;
 }
 
 export function world(over: Partial<World> = {}): World {
@@ -80,8 +90,23 @@ export function world(over: Partial<World> = {}): World {
     user: { kind: 'ok', gasUsed: 50_000n, logs: [] },
     dialect: 'geth',
     blobBaseFee: 1n,
+    family: 'ethereum',
     ...over,
   };
+}
+
+/** Arbitrum Sepolia's chain id, and its sequencer (Nitro's batch poster: every sequencer block's `miner`). */
+export const ARBITRUM_CHAIN = 421614;
+export const SEQUENCER = '0xa4b000000000000000000073657175656e636572';
+
+/** An Arbitrum header: 2^50 gas limit, the sequencer as miner, an L1 block number. */
+export const arbHeader = (n: bigint, salt = 'a'): Header => ({ ...header(n, salt), gasLimit: 1n << 50n, miner: SEQUENCER, baseFee: 20_000_000n, l1BlockNumber: 9_000_000n + n / 40n });
+
+/** A Nitro node's world: Arbitrum Sepolia, Arbitrum headers, Nitro's answers to the reader. */
+export function arbWorld(over: Partial<World> = {}): World {
+  const latest = over.latest ?? 1000n;
+  const headers = over.headers ?? new Map(Array.from({ length: 20 }, (_, i) => [latest - BigInt(i), arbHeader(latest - BigInt(i))]));
+  return world({ chainId: ARBITRUM_CHAIN, family: 'arbitrum', latest, headers, before: { native: 10n ** 18n }, ...over });
 }
 
 export const transferLog = (token: string, from: string, to: string, value: bigint): Log => ({ address: token, topics: [TRANSFER, word(from), word(to)], data: `0x${w(value)}` });
@@ -151,6 +176,7 @@ function headerJson(h: Header): Json {
     gasUsed: '0x0',
     miner: h.miner,
     baseFeePerGas: q(h.baseFee),
+    ...(h.l1BlockNumber === undefined ? {} : { l1BlockNumber: q(h.l1BlockNumber) }),
     mixHash: `0x${'11'.repeat(32)}`,
     extraData: '0x',
     transactions: [],
@@ -202,19 +228,30 @@ export function answer(world: World, body: string): Json {
   const ok = world.user.kind === 'ok';
   const fee = world.user.gasUsed * price;
   const bal = (k: string, after: boolean) => (world.before[k] ?? 0n) + (after && ok ? (world.change[k] ?? 0n) : 0n) - (after && k === 'native' ? fee : 0n);
-  const reading = (after: boolean) =>
-    '0x' +
-    [
+  const arbitrum = world.family === 'arbitrum';
+  const headerWords = (after: boolean): string[] => {
+    const words = [
       w(BigInt(world.chainId)),
       base.hash.slice(2),
-      w(BigInt(o.number as string)),
+      // Nitro: NUMBER is the L1 block number, which the simulated block keeps from the base block.
+      arbitrum ? w(base.l1BlockNumber ?? 0n) : w(BigInt(o.number as string)),
       w(BigInt(o.time as string)),
       w(baseFee),
       word(o.feeRecipient as string).slice(2),
-      (o.prevRandao as string).slice(2),
+      // Nitro ignores a prevRandao override: PREVRANDAO is 1.
+      arbitrum ? w(1n) : (o.prevRandao as string).slice(2),
       w(BigInt(o.gasLimit as string)),
-      w(world.blobBaseFee),
+      // Nitro: word 8 is ArbSys.arbBlockNumber(), the simulated block's number.
+      arbitrum ? w(BigInt(o.number as string)) : w(world.blobBaseFee),
       w(bal('native', after)),
+    ];
+    world.readingWords?.(words, after);
+    return words;
+  };
+  const reading = (after: boolean) =>
+    '0x' +
+    [
+      ...headerWords(after),
       ...queries.flatMap((qy) => {
         if (qy.kind === 'balance') return world.unreadable.has(qy.token) ? [w(0n), w(0n), w(0n), w(0n)] : [w(1n), w(bal(qy.token, after)), w(0n), w(0n)];
         const p = world.perms.get(qy.key);

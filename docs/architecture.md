@@ -56,6 +56,7 @@ directory, D269; dev-env limits, D340), the demo with email login and linking, a
 | `@hana-id/react` (`HanaProvider`, `useHana`, `useWallet`), `@hana-id/sodax` (Stellar and EVM wallet-provider adapters) | `develop` (packaging from `feat/sdk-packaging`) | Code done; tarballs as `@hana-id/web`, not published |
 | `@hana-id/sodax/solana` and `/sui` entry points, the Wallet Standard register helper, `@mysten/sui` as an optional peer (D1130, D1133, part 0 of the Solana and Sui providers) | `feat/sodax-solana-sui-entry-points` | Code done, not merged; the entries export only their chain ids until parts 1 to 4 |
 | `registerSodaxSolanaWallet` in `@hana-id/sodax/solana`: Journear Passport in Solana wallet lists (Wallet Standard), devnet only, plain and token sends only (D1130, D1133, part 1 of the Solana and Sui providers) | `feat/sodax-solana-wallet` | Code done, not merged |
+| `registerSodaxSuiWallet` in `@hana-id/sodax/sui`: Journear Passport in Sui wallet lists (Wallet Standard, Sodax's `@mysten/dapp-kit`), testnet only, plain and token sends only; `hana.sui.publicKey` (D1130, D1133, part 2 of the Solana and Sui providers) | `feat/sodax-sui-wallet` | Code done, not merged |
 | `admin app:settings` | `develop` | Code done |
 | `apps/smoke` | `develop` | `/` logs in through `@hana-id/web` (the vault); `/direct.html` keeps the split path for the ship gate, signing in with Google's implicit flow, `scope=openid` only (D271) |
 | `apps/e2e` (Playwright: Chromium, WebKit, Firefox; local builds against the real API Worker; CI job: Chromium on a PR, all three after a merge, D857; CI disabled since 2026-11-05, D387, ready for the Tech Lead to switch on) | `develop` | Code done. Since D873 (on `develop` from 2026-12-01): the staff admin portal too, apps/admin's real Worker and SPA per browser in a worker thread of the stack, behind a stand-in for Cloudflare Access whose tokens the Worker's own Access check verifies, bound to the real `AdminRpc` (with the real EVM relayer on a chain the stack's controls drive), `StaffRpc`, the issuer's `DirectoryRpc` and a PGlite ledger over a loopback wire-protocol listener; a hand-test lane and `staff-demo` (`apps/e2e/README.md`). Since D880 (on `develop` from 2026-12-01): `hand-browser`, a headed Chromium with the suite's own Google stub and NEAR relay routes (shared modules the specs use too) for trying sign-ins, links and the NEAR sites by hand; test tooling only, no bundle changes |
@@ -96,7 +97,7 @@ directory, D269; dev-env limits, D340), the demo with email login and linking, a
 |---|---|---|---|
 | Partner page | partner's own | partner origin | Embeds the SDK; never sees keys or tokens |
 | `@hana-id/web` client | `packages/web/src/client` | partner origin | Mounts the vault iframe, opens the login popup and (in the click, D99) the approval popup, exposes EIP-1193, Stellar signer, raw signer, SWK module. Announces the EIP-1193 provider through EIP-6963 with one page-lifetime announcement per environment (a random uuid in memory, and a provider forwarding to the `hana.ethereum` of the newest live client of that environment, else none), shared by every client of it in the page (D936) |
-| `@hana-id/react`, `@hana-id/sodax` | `packages/react`, `packages/sodax` | partner origin | `HanaProvider`/`useHana`/`useWallet`/`useIdentityToken`; Sodax `IStellarWalletProvider`/`IEvmWalletProvider` adapters (the main entry). Two more entries, `@hana-id/sodax/solana` and `/sui` (D1130, D1133), so the main entry loads neither chain (`packages/sodax/test/entries.test.ts` pins each entry's module graph): their Wallet Standard chain ids (`solana:devnet`, `sui:testnet`); `/solana`'s `registerSodaxSolanaWallet` (`src/solana-wallet.ts`) lists Journear Passport in the page's Solana wallet lists and signs through `hana.solana` after core's own rule (`src/solana-sign.ts`), refusing every feature after `unregister`; `src/wallet-standard.ts` registers a wallet with every Wallet Standard app on the page (the `register-wallet` and `app-ready` window events, no library) and unregisters it from each (each app once); `src/sui-peer.ts` loads the app's `@mysten/sui` (an optional peer, `^2.23.2`) on first use, never at import |
+| `@hana-id/react`, `@hana-id/sodax` | `packages/react`, `packages/sodax` | partner origin | `HanaProvider`/`useHana`/`useWallet`/`useIdentityToken`; Sodax `IStellarWalletProvider`/`IEvmWalletProvider` adapters (the main entry). Two more entries, `@hana-id/sodax/solana` and `/sui` (D1130, D1133), so the main entry loads neither chain (`packages/sodax/test/entries.test.ts` pins each entry's module graph): their Wallet Standard chain ids (`solana:devnet`, `sui:testnet`); `/solana`'s `registerSodaxSolanaWallet` (`src/solana-wallet.ts`) lists Journear Passport in the page's Solana wallet lists and signs through `hana.solana` after core's own rule (`src/solana-sign.ts`), refusing every feature after `unregister`; `/sui`'s `registerSodaxSuiWallet` (`src/sui-wallet.ts`) does the same for the page's Sui wallet lists, building the app's transaction with its `@mysten/sui` against the partner's node (checked to be Sui testnet) and running core's own rule (`src/sui-sign.ts`) before `hana.sui`; `src/wallet-standard.ts` registers a wallet with every Wallet Standard app on the page (the `register-wallet` and `app-ready` window events, no library) and unregisters it from each (each app once); `src/sui-peer.ts` loads the app's `@mysten/sui` (an optional peer, `^2.23.2`; a 1.x or 3.x copy is refused) on first use, never at import, and `pnpm run pack:check` bundles the Sui entry with Vite and webpack without it |
 | Partner backend | partner's own (guide: `examples/identity-verify`) | partner servers | Verifies identity tokens against the API's JWKS with any JOSE library; never calls Hana |
 | Vault | `packages/web/src/vault`; page HTML `apps/api/src/vault/page.ts` | hidden iframe on `vaultOrigin` | Holds the session key and PRK, computes nonces and paths, signs |
 | Auth pages | `packages/web/src/auth` (styles: `auth.css`, which imports the brand's tokens, components and fonts, then `css/{base,sign-in,approval,export,home}.css`, written with tokens only; shared UI helpers `ui.ts` and `toast.ts`: `toaster`, `TOAST_MS` 5000, `TOAST_MAX` 3); page HTML from `packages/web/scripts/build-auth-pages.ts` (the popup shell's `PASSPORT_BADGE`, Home's `HOME_HEADER`) | popups / top-level windows on `authOrigin` | Login (the method chooser, Google, `/login/email`'s code step against the email issuer), approval, consent, key export, Passport Home; on the Journear Passport design system (D765). Exported for the pages and their tests: `key-reveal.ts`'s `EXPORT_STEPS`, `exportSteps`, `EXPORT_ACK`; `render-approval.ts`'s `amountHeadline()`; `home-email.ts`'s `checkedField`, `plausibleAddress`; `email-page.ts`'s `validAddress` |
@@ -1740,8 +1741,11 @@ and never stores it; the wallet record carries it beside NEAR's (v4 proofs, "Wal
 Home shows, compares and moves it. `PortAddresses` gains an optional `sui`, sent only to an SDK whose hello names
 `SUI_SDK_MIN` (0.9.0, Solana's release) or later; an older SDK can't sign for or export it either. The approval window
 refuses a Sui request itself in a build without the switch. The SDK's `hana.sui` (`packages/web/src/client/sui.ts`) has
-`address`, `signTransaction({ network: 'testnet', transaction })` and `signPersonalMessage({ message })`;
-`hana.exportKey('sui')` exports the key.
+`address`, `publicKey`, `signTransaction({ network: 'testnet', transaction })` and `signPersonalMessage({ message })`;
+`hana.exportKey('sui')` exports the key. Beside `sui` the vault sends `suiPublicKey`, base64 of the 32-byte Ed25519
+public key (derived from PRK with the address, never stored, nothing about either changes); core's `isPortAddresses`
+takes it only as canonical base64 of 32 bytes whose Sui address is the `sui` beside it, and the client keeps it out of
+`hana.addresses` and `accountsChanged` (`hana.sui.publicKey` gives a copy). Wallet Standard accounts carry the key.
 
 `sui_signTransaction {network: 'testnet', transaction}` (base64 of BCS `TransactionData`, at most 16 KiB; approval kind
 `sui_tx`, never auto-approved, context `{suiNetwork: 'testnet'}`, so the digest binds it as `sui:testnet`). The
@@ -3860,7 +3864,7 @@ published build (`tsconfig.build.json` excludes it, as `src/passkey`); a test ch
 script, the approval window's preview code (`packages/web/src/auth/preview/`, `approve-page.ts`), the build's env
 check (`gen-envs.ts`) and their tests import it; the auth Worker's config generator (`apps/api/scripts/gen-wrangler.ts`)
 and deploy:env's pre-flight (`scripts/lib/deploy-env.ts`) take its pinned Permit2 table (`PERMIT2_CODE_HASHES`,
-`permit2-pins.ts`) and its list of pins awaiting a second person's re-derive (`PERMIT2_PINS_AWAITING_SECOND_PERSON`,
+`permit2-pins.ts`) and its list of pins awaiting the Tech Lead's re-derive (`PERMIT2_PINS_AWAITING_TECH_LEAD`,
 counted as no pin; the pages' build refuses to run while a chain in `PREVIEW_CHAINS` is on it) and nothing else.
 
 | File | What |
@@ -4227,10 +4231,10 @@ user's own addresses" has the trust and its limits.
 
 ### Reviewed program calls (simpler approvals piece 6, piece C, D1078; built, off in every env, every entry unsigned)
 
-Journear's own list of program calls it has read in full and two people have reviewed: a call on it gets a title and
+Journear's own list of program calls it has read in full and the Tech Lead has signed: a call on it gets a title and
 a "What changes" card of its own instead of the red "can't check" box. Today it holds Sodax's four: one entry per
 source network and reading (a swap and the USDC bridge, from Base and from Stellar). Nothing on screen changes yet: the window's switch is off in every env, and an
-entry without its two-person review counts as absent.
+entry without its signed review counts as absent.
 
 - **The list** (`packages/core/src/reviewed-programs.ts` `REVIEWED_PROGRAMS`, frozen): each entry (`sodax-{network}-{swap|bridge}`)
   names its partner, its source network (`network`, a `SODAX_NETWORKS` id) with that network's chain and program
@@ -4239,8 +4243,9 @@ entry without its two-person review counts as absent.
   the upgrade-watch records it rests on (`code`, `scripts/lib/reviewed-programs-record.ts`: every contract it relies
   on, both asset managers, the hub programs and their settings, the hub wallet's code, the message layer and its
   validators, its hub assets, the vault for a bridge, the owner Safes), what it still waits on and its
-  review. `isSignedReview(review, entry, notes)` takes a review only with both `PROGRAM_REVIEWERS` (the Tech Lead and
-  Mark Jones, different people), an ISO date, the entry's own id, program and `code` records, its note at
+  review. `isSignedReview(review, entry, notes)` takes a review only signed by `PROGRAM_SIGNER` (the Tech Lead, the
+  only signer; a record with any key but `ProgramReview`'s, a `second` or `reviewer` included, is refused, and an optional `agentRecheck` note, an independent
+  agent's re-read, must be non-empty text when present and never signs), an ISO date, the entry's own id, program and `code` records, its note at
   `reviewNotePath` (`docs/program-reviews/<partner>/<date>-<entry>.md`) with a non-zero sha-256 that the checked-in
   notes table `PROGRAM_REVIEW_NOTES` holds for that path, and a decision; `isLiveReviewedCall` also needs `waitsOn`
   empty. The core tests check the table against the files on disk. All four are `review: null` and the table is
@@ -4287,7 +4292,7 @@ entry without its two-person review counts as absent.
 - **The partner fee's basis** (piece D, D1089): `SODAX_FEE_READING` pins the intents implementation and runtime code
   hash Journear read the fee lines from (Sonicscan's verified source), equal to the upgrade watch's `sodax-intents`
   record (a core test); `check-reviewed-programs` names "the partner fee row" when that program differs. The draft for
-  the two people is `docs/program-review-drafts/sodax-intents-fee.md`.
+  the Tech Lead is `docs/program-review-drafts/sodax-intents-fee.md`.
 
 Tests: `packages/core/test/reviewed-programs.test.ts` (the SDK's own bytes for every pair with each fee mode and both
 bridges; the fee row under a review that covers it, W9, and every fee shape that stays red; the sample partner's own requests, `fixtures/sodax-sample-requests.json` from `capture-sample-requests.mjs`;

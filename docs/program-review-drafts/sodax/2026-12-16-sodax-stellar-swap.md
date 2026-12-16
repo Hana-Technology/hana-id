@@ -1,9 +1,9 @@
 # DRAFT, UNSIGNED: review note for `sodax-stellar-swap` ("Swap on Sodax")
 
 **Not a review and not a source.** Drafted by an agent on 2026-12-16 (UTC; branch `docs/sodax-piece-c-review-drafts`) in the form
-`docs/program-review.md` asks for. An agent is neither of the two people (D1078 decision 4): every line below is a lead
-for Ting Tze Chuen and Mark Jones to check again from the chain and the sources, not evidence. When they review, the
-note is written from their own reads at `docs/program-reviews/sodax/<their date>-sodax-stellar-swap.md`; this file can then be
+`docs/program-review.md` asks for. An agent is not a signer (`docs/program-review.md` "Who"): every line below is a lead for
+Ting Tze Chuen, the Tech Lead and only signer, to check again from the chain and the sources, not evidence. When the
+Tech Lead reviews, the note is written from their own reads at `docs/program-reviews/sodax/<their date>-sodax-stellar-swap.md`; this file can then be
 deleted. It lives under `docs/program-review-drafts/` on purpose: a file under `docs/program-reviews/` that is not in
 `PROGRAM_REVIEW_NOTES` fails `packages/core/test/reviewed-programs.test.ts`.
 
@@ -17,17 +17,17 @@ deleted. It lives under `docs/program-review-drafts/` on purpose: a file under `
 | Upgrade-watch records (`code`) | `['sodax-asset-manager-stellar', 'sodax-intents', 'sodax-hub-asset-manager', 'sodax-hub-wallet-factory']` |
 | Reviewer (gathers the evidence, writes the note) | |
 | Second person (reads every source again) | |
-| Date of the two people's reads | |
+| Date of the Tech Lead's reads | |
 | Decision file (`pnpm decision:new`) | |
 | Title and wording approved by the Tech Lead | |
 | Reviewer sign-off | |
 | Second person sign-off | |
 | `fees` (piece D, D1089), if the review covers the partner fee | |
-| Sodax's written answer S1, and the two people's check of it | |
+| Sodax's written answer S1, and the Tech Lead's check of it | |
 
 **This entry waits on S1.** `waitsOn: ['S1']`: it cannot be signed, and stays absent for every caller, until Sodax has
 answered S1 in writing (what happens to a swap that expires unfilled: is it cancelled for the user, where the money
-lands, how long it takes) and the two people have checked the answer (`docs/program-review.md` step 2; D1078). What
+lands, how long it takes) and the Tech Lead has checked the answer (`docs/program-review.md` step 2; D1078). What
 the contract's source says about it is in question 5 below; it does not answer S1 by itself.
 
 **How each claim is marked.** **[checked on chain]**: read by this draft from public chain state with read-only calls (nothing
@@ -36,14 +36,14 @@ from a source file, named with its lines: Sodax's contract source as its explore
 address (section 8 says how far that source is proven to be the code that runs), Sodax's published package or docs page, or
 Journear's own code at `origin/next` `26f3feda`. **[NOT CHECKED]**: a gap this draft could not close; not a claim.
 
-## 0. Read first: what the two people should know before signing
+## 0. Read first: what the Tech Lead should know before signing
 
 1. **The hub wallet's own code is not on the upgrade watch.** The user's hub wallet is a `MinimalWalletProxy` that asks the wallet factory for `implementation()` on every call and delegates to it (`MinimalWalletProxy.sol` 13 to 31) **[from source]**. That value is a storage variable the owner Safe replaces in one transaction with `updateWalletImplementation` (`WalletFactory.sol` 36 to 38) **[from source]**, without changing the factory's EIP-1967 implementation or code hash, the only things `sodax-hub-wallet-factory` records. Today it is `0xB4C26D67F2D35C96E87cc6f074bDC8b1905fB59e`, runtime code hash `0xd536175051ea717f333eeb215cd711c02c10fb615654eda98cbbd22267a11084` (7,502 bytes) **[checked on chain]**. This is the code that holds the deposit on Sonic and runs the hub calls; a new one could do anything with them. Not in `scripts/lib/reviewed-programs-record.ts`.
 2. **The hub asset tokens are not on the watch either.** Each hub asset is its own UUPS proxy owned by the hub asset manager (implementation `0xaecbee3f1e3dfdf819357a4537da8d00f4140f07`, code hash `0x4e1035f904911a8d2d7c7ac43de6903ca9577b85589a3c702faf1ed910dc62c0`) **[checked on chain]**. The Safe can replace a token's code through `AssetManager.upgradeToken` or re-point a spoke token to another hub asset with `overrideToken` (`AssetManager.sol` 137 to 154) **[from source]**, changing no recorded value.
 3. **The delivering program on Base is not in this entry's `code`.** What comes out is released on Base by the Base asset manager `0x348BE44F…7Bc3` (`sodax-asset-manager-base`), after a message from the hub (`AssetManager.sol` 259 to 288; `SpokeAssetManager.sol` 103 to 132) **[from source]**. A change there fails the whole check, but its `affected:` line would not name this entry.
 4. **A deposit that fails on the hub is not sent back.** The hub mints the hub asset to the deposit's `to` first (`AssetManager.sol` 232 to 234), then runs the hub calls inside `try`/`catch`: on any failure it only emits `HookFailed` (241 to 256) **[from source]**. The hub calls are all-or-nothing (`Wallet.sol` 120, 140 to 155, 170 to 174) **[from source]**, so nothing is half done and no allowance is left, but the whole deposit then sits in the user's hub wallet on Sonic as a hub asset. Getting it out takes another Sodax transaction that this entry does not read (a withdrawal through the hub wallet). For a swap this is beside S1: S1 is about an intent that was created and then not filled; this is about an intent that could not be created at all (a repeated intent, 137; the token pull failing, 145).
 5. **Delivery on Base depends on parts this draft did not read.** The message layer (`connection`, `0x4555aC13D7338D9E671584C1D118c06B2a3C88eD` on Sonic and Base **[checked on chain]**, a 170-byte proxy on Sonic; `CDFQDDPU…OPEP` on Stellar **[checked on chain]**) verifies and carries every message, and whoever controls it can mint hub assets or drive any hub wallet. The Base asset manager checks a rate limit before releasing (`rateLimit.verifyWithdraw`, `SpokeAssetManager.sol` 123 **[from source]**; `0x674A76BE36eE36f201df3F918fe0d30AC969FFaB` **[checked on chain]**): a release that hits it reverts until someone retries. The hub can also switch a spoke to an off-chain "MPC relay" (`setRelayMode`, `AssetManager.sol` 88 to 90, 277 to 281) **[from source]**; both spokes are on the connection relay today (`relayMode(30)` and `relayMode(27)` are 0) **[checked on chain]**. None of these is recorded or watched.
-6. **The Stellar asset manager's source was not read: this is the program the user's transaction calls.** No source for Wasm `4e75c12b…c025d9` was found (it carries no source-repository metadata; its meta says only "Spoke Asset Manager", Rust 1.98.0, Soroban SDK 21.7.7) **[checked on chain]**. This draft read its interface from the Wasm on chain (section 5), not what `transfer` does inside. Everything this note says about the Stellar side's behaviour (that it takes exactly `amount` of `token` from `from`, requires `from`'s authorization, and forwards `from`, `to`, `amount` and `data` unchanged) is an assumption from the EVM contract's source and from Journear's reader requiring the matching authorization entry. The two people need the source and a build that reproduces the Wasm hash, or a decision to rely on the interface and the authorization entry alone.
+6. **The Stellar asset manager's source was not read: this is the program the user's transaction calls.** No source for Wasm `4e75c12b…c025d9` was found (it carries no source-repository metadata; its meta says only "Spoke Asset Manager", Rust 1.98.0, Soroban SDK 21.7.7) **[checked on chain]**. This draft read its interface from the Wasm on chain (section 5), not what `transfer` does inside. Everything this note says about the Stellar side's behaviour (that it takes exactly `amount` of `token` from `from`, requires `from`'s authorization, and forwards `from`, `to`, `amount` and `data` unchanged) is an assumption from the EVM contract's source and from Journear's reader requiring the matching authorization entry. The Tech Lead needs the source and a build that reproduces the Wasm hash, or a decision to rely on the interface and the authorization entry alone.
 7. **The intents source compiles to the code that runs, except for the 32-byte metadata hash.** Section 8: every executable byte is identical; the compiler's metadata hash differs, so this is a partial match, not the "exact match" D1089 took from the explorer's label: compiling exactly what the explorer serves does not reproduce the metadata hash.
 8. **Only allow-listed solvers can fill today, a fill has no deadline check, and nothing cancels by itself.** `solverWhitelistEnabled()` is `true` **[checked on chain]** (the owner sets the list, `Intents.sol` 340 to 361 **[from source]**). `fillIntent` never compares the time with `deadline` (209 to 252) **[from source]**, so a fill after the deadline is possible (S3). After the deadline anyone may call `cancelIntent`, and before it only the creator (177 to 181) **[from source]**, but someone has to call it. A lead for S1, not a source: Sodax's deployments page names an "Intent Canceller" account, `0x7Ec046CEB0C01A2Ef16C77d2e6bB56E3AF3464cf`.
 9. **The owner can take what the intents contract holds.** `ownerCancelIntent` sends an open intent's remaining input to any address, and `rescueToken` any balance (`Intents.sol` 310 to 325, 367 to 369) **[from source]**. Already open issue (u) in `docs/security.md`; it needs no upgrade, so the watch does not see it.
@@ -234,7 +234,7 @@ both providers, after filling the immutable slots (each contract's own address, 
 - The chain's runtime code is 12,467 bytes, keccak256 `0xf5b99b66c28ab974ffb041f3ae09cac9e3b422b04c78bbd7e36c14d60cdce4dd`, the same from both providers **[checked on chain]**: the hash `SODAX_FEE_READING` and the record pin.
 - The compiled runtime code is 12,467 bytes. With the three immutable slots (offsets 5991, 6032, 6351) filled with the implementation's own address, **12,435 bytes are identical and 32 differ, all in one run: bytes 12,424 to 12,455, the IPFS hash inside the compiler's metadata trailer**. The chain has `1220 a849684e56dab9a0627be111f4bc65da1b40d3bfd4009bcfc9c16684bc5cb45c`; the compile gives `1220 266e57b1a7076edee0d6cac91eb4f38ce77a15ab67ab4af54e41a0205d2f74fa`. The trailer's compiler version (`0.8.33`) is the same.
 - **Why it does not match, as far as this draft got.** That hash is of the compiler's metadata file, which names every source file's hash, path and the remappings; it changes with a comment, a space or a remapping and with nothing that changes the code. So the explorer's copy differs from what Sodax compiled in something that does not affect the code. Which thing was not found: the original metadata file (`QmZfa8BfvZugqXaPXZAAx6zjh8K5hN6ArSVmixoke17omV`) could not be fetched from the public IPFS gateways tried (rate-limited, errors or timeouts), and seven guesses did not reproduce the hash (CRLF line endings, a final newline added or removed, trailing whitespace stripped, the remappings sorted, the older deployments' 18 remappings, those plus the newer ones). The hub asset manager and the wallet, also verified with 31 remappings, show the same kind of difference; the four contracts verified with the older 18 match exactly (table below). In the hub asset manager the hash of the OpenZeppelin proxy it embeds differs too, and those library files are unlikely to have been edited, so the likeliest cause is the settings (the remappings list) of Sodax's newer verifications, not this contract's source; not proven.
-- **What it means for D1089.** The fee lines were read from source that compiles to exactly the executable code that runs: the reading holds. The explorer's "Exact Match" label, which D1089 point 2 relied on, is not borne out for the metadata hash by a compile of what the explorer serves. The two people can accept the partial match (the usual meaning of "the source is the code") or ask Sodax for the original build input.
+- **What it means for D1089.** The fee lines were read from source that compiles to exactly the executable code that runs: the reading holds. The explorer's "Exact Match" label, which D1089 point 2 relied on, is not borne out for the metadata hash by a compile of what the explorer serves. The Tech Lead can accept the partial match (the usual meaning of "the source is the code") or ask Sodax for the original build input.
 - The two files the fee rests on, as the explorer serves them, have the sha-256 `SODAX_FEE_READING.sourceSha256` pins: `Intents.sol` `438bed5e4060c5ccab6f10adf66e3181eed83de4e323474a4609254b26d21539`, `IntentDataLib.sol` `cb90a33a4a4c8ba67ca344a98f8a60678baeb3dfdb5d5013812635ee9dfc2fb3` **[from source]**. The explorer's page and its API serve the same 44 files.
 
 **The fee lines, read again from that source** **[from source]** (they agree with `docs/program-review-drafts/sodax-intents-fee.md` and D1089 point 1):
@@ -243,7 +243,7 @@ both providers, after filling the immutable slots (each contract's own address, 
 - Fill: the output goes to `dstAddress` (228, 229); the solver gets `_inputAmount` (248); `fee = data.feeData.fee` only when nothing remains (242 to 246), paid to `data.feeData.receiver` (249 to 251). No cap, no other fee, no comparison of the fee or the receiver with anything.
 - Cancel: the receiver gets `accruedFee` (184 to 188; `IntentDataLib.sol` 42 to 47: the fee's share of what was already filled, 0 with partial fills refused); the rest of the input and the fee go to `srcAddress` on `srcChain` (190 to 196).
 - The `data` envelope: `IntentDataLib.sol` 57 to 104 and 114 to 132, as in the intent `data` rule of section 5.
-- `fees` for this entry, if the two people sign it: implementation `0x6695855f185e917b593d29b49fffeca02df6b512`, code hash `0xf5b99b66c28ab974ffb041f3ae09cac9e3b422b04c78bbd7e36c14d60cdce4dd` (exactly `SODAX_FEE_READING`). Left empty above.
+- `fees` for this entry, if the Tech Lead signs it: implementation `0x6695855f185e917b593d29b49fffeca02df6b512`, code hash `0xf5b99b66c28ab974ffb041f3ae09cac9e3b422b04c78bbd7e36c14d60cdce4dd` (exactly `SODAX_FEE_READING`). Left empty above.
 
 **The other sources this note reads, compiled the same way:**
 
@@ -277,9 +277,9 @@ request, and every rule of section 5 holding **[from source]** (`reviewed-progra
 - Red instead of a card: "This pays someone else, not you." when the hub wallet, the intent's creator or source is not the signer's (from the bytes), with the address when the receiver decodes; "Journear can't check who gets paid." for a payout to a chain with no reading; today's red box for a receiver that is not the user's (the vault sends no `ownAddresses`; D1081) and for anything else the reader refuses.
 - A request delivering on Stellar itself matches no entry (D1080 point 2): today's window.
 
-## 10. What is left for the two people (step 3), all empty
+## 10. What is left for the Tech Lead (step 3), all empty
 
-| Item | Recorded by the reviewer | Confirmed by the second person |
+| Item | Recorded and confirmed by the Tech Lead | The agent re-check (a check, not a signer) |
 |---|---|---|
 | Step 1: the app run end to end, every request the window shows recorded (this draft has only the offline captures `packages/core/test/fixtures/sodax-sample-requests.json` and `sodax-sdk-requests.json`) | | |
 | The two agreeing official sources, each link opened (section 4) | | |
@@ -288,7 +288,7 @@ request, and every rule of section 5 holding **[from source]** (`reviewed-progra
 | The code identity, read again from a second provider (section 2), and a decision on the unrecorded parts (section 0) | | |
 | This note rewritten from their reads at `docs/program-reviews/sodax/<date>-sodax-stellar-swap.md`, its sha-256 in the entry and in `PROGRAM_REVIEW_NOTES` | | |
 | The fixture tests run (`packages/core/test/reviewed-programs.test.ts`, `sodax-deposit.test.ts`, `packages/web/test/auth/reviewed-programs.test.ts`) | | |
-| The decision file naming the entry, the two people, their roles and the date | | |
+| The decision file naming the entry, its signer (the Tech Lead), the agent re-check and the date | | |
 | The partner fee: `fees`, the fee lines read from the source, and the partial match of section 8 accepted or not | | |
 | S1: Sodax's written answer, checked against question 5 | | |
 | S2, if answered by then: agrees with section 8 (D1089 point 8) | | |

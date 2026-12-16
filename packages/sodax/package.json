@@ -62,7 +62,12 @@
     }
   },
   "devDependencies": {
+    "@mysten/dapp-kit-core": "1.6.13",
     "@mysten/sui": "2.23.2",
+    "@mysten/sui-1": "npm:@mysten/sui@1.45.2",
+    "@mysten/sui-2-latest": "npm:@mysten/sui@2.39.1",
+    "@mysten/sui-3": "npm:@mysten/sui@3.1.2",
+    "@mysten/wallet-standard": "0.21.13",
     "@sodax/types": "2.4.0",
     "@solana/spl-token": "0.4.15",
     "@solana/wallet-adapter-base": "0.9.27",

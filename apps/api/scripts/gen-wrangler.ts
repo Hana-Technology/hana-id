@@ -576,8 +576,8 @@ export function writeWranglerConfig(manifest: Manifest, d1Arg: string | undefine
  * `root`/`dir` override the repo root (for .secrets/) and the output directory; `loadManifest` the manifest (tests);
  * `sponsorDelegates` the pinned delegate table an `evm.sponsor` block is checked against (evmSponsorVars), and
  * `permit2Pins` the pinned Permit2 code hashes an `evm.preview` block is (pages-wrangler evmPreviewGenProblem), with
- * `permit2Awaiting` the pins still awaiting a second person's re-derive; the CLI (`cli`) passes core's SPONSOR_DELEGATES,
- * PERMIT2_CODE_HASHES and PERMIT2_PINS_AWAITING_SECOND_PERSON.
+ * `permit2Awaiting` the pins still awaiting the Tech Lead's re-derive; the CLI (`cli`) passes core's SPONSOR_DELEGATES,
+ * PERMIT2_CODE_HASHES and PERMIT2_PINS_AWAITING_TECH_LEAD.
  */
 export function main(argv: string[], opts: { root?: string; dir?: string; loadManifest?: (name: string) => Manifest; sponsorDelegates?: PinnedSponsorDelegates; permit2Pins?: Readonly<Record<number, string>>; permit2Awaiting?: readonly number[] } = {}): void {
   const valueFlags = ['--d1-id', '--d1-name', '--usage-hyperdrive-id'];
@@ -636,8 +636,8 @@ export function main(argv: string[], opts: { root?: string; dir?: string; loadMa
  */
 export async function cli(argv: string[], opts: Omit<Parameters<typeof main>[1] & object, 'sponsorDelegates' | 'permit2Pins' | 'permit2Awaiting'> = {}): Promise<void> {
   const { SPONSOR_DELEGATES } = await import('@hana-id/core/evm-sponsor');
-  const { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_SECOND_PERSON } = await import('@hana-id/core/evm-preview/permit2-pins');
-  main(argv, { ...opts, sponsorDelegates: SPONSOR_DELEGATES, permit2Pins: PERMIT2_CODE_HASHES, permit2Awaiting: PERMIT2_PINS_AWAITING_SECOND_PERSON });
+  const { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD } = await import('@hana-id/core/evm-preview/permit2-pins');
+  main(argv, { ...opts, sponsorDelegates: SPONSOR_DELEGATES, permit2Pins: PERMIT2_CODE_HASHES, permit2Awaiting: PERMIT2_PINS_AWAITING_TECH_LEAD });
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) await cli(process.argv.slice(2));

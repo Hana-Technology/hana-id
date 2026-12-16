@@ -71,6 +71,11 @@ unsigned:
   Base's implementation itself; Sourcify has no entry for most of these addresses), or review it whole: Ethereum's
   asset manager is another build (its deposit function the same source as Base's, its delivery calling a receiving
   contract's `hook` when the delivery carries data), to be reviewed whole before its entries are signed.
+- **The asset manager's own settings** (since PR 509's security review): a storage record on its asset manager with
+  `connection` (slot 0, the network's message layer: `messageLayer` where the network record names one), `rateLimit`
+  (slot 1, a rate-limit contract recorded on the network as its own proxy record, owner the Safe), `hubAssetManager`
+  and `hubChainId` (slots 2 and 3). The Safe changes the first two with no upgrade (`setConnection`,
+  `setRateLimit`); the check fails while either record is missing or points elsewhere.
 - **Its entries** (`packages/core/src/reviewed-programs.ts`): `sodax-{id}-swap` and, with a vault member,
   `sodax-{id}-bridge`, unsigned (`review: null`). Their `code` lists are built from the tables, per destination: the
   source network's own records, the hub's, and each destination's (for a swap, every network with tokens; for a

@@ -176,9 +176,15 @@ const HUB = [
 const EVM_DEPOSIT = 'transfer(address,bytes,uint256,bytes)';
 const STELLAR_DEPOSIT = 'transfer(from: address, token: address, amount: u128, to: bytes, data: bytes)';
 
-/** A network's own records: its asset manager, and on an EVM network its message layer, its validators and its owner Safe. */
+/**
+ * A network's own records: its asset manager, and on an EVM network the asset manager's own settings (its message
+ * layer and rate limit, which the Safe re-points with no upgrade; PR 509's review), its rate-limit contract, its message
+ * layer, its validators and its owner Safe.
+ */
 const spokeCode = (id: SodaxNetworkId): readonly string[] =>
-  (sodaxNetworkById(id) as SodaxNetwork).kind === 'evm' ? [`sodax-asset-manager-${id}`, `sodax-message-layer-${id}`, `sodax-message-validators-${id}`, `sodax-owner-safe-${id}`] : [`sodax-asset-manager-${id}`];
+  (sodaxNetworkById(id) as SodaxNetwork).kind === 'evm'
+    ? [`sodax-asset-manager-${id}`, `sodax-asset-manager-settings-${id}`, `sodax-rate-limit-${id}`, `sodax-message-layer-${id}`, `sodax-message-validators-${id}`, `sodax-owner-safe-${id}`]
+    : [`sodax-asset-manager-${id}`];
 /** A hub asset token's record: `sodax-hub-asset-{network}-{symbol}`. */
 const hubAssetCode = (h: SodaxHubAsset): string => `sodax-hub-asset-${h.network}-${h.symbol.toLowerCase()}`;
 const hubAssetsOn = (id: SodaxNetworkId): readonly string[] => SODAX_HUB_ASSETS.filter((h) => h.network === id).map(hubAssetCode);

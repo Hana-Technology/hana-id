@@ -882,6 +882,25 @@ export function recordNetworkProblems(record: ReviewedProgramRecord, networks: r
       if (net.kind !== 'evm' || !good.has(key)) continue;
       const own = key === HUB.key ? layer : (net.messageLayer?.toLowerCase() ?? layer);
       if (!proxyOn(key, own) || !stored.some((r) => r.network === key && r.contract.toLowerCase() === own)) problems.push(`${TAG} ${net.name}: the message layer ${own} isn't recorded on it (its proxy and its validator set)`);
+      if (key === HUB.key) continue;
+      // The spoke asset manager's own settings (PR 509's review): the Safe re-points `connection` and `rateLimit` with no
+      // upgrade. Its `connection` must be this network's message layer above, its `rateLimit` a proxy recorded here.
+      const sodax = networks.find((n) => n.id === key);
+      if (sodax?.kind !== 'evm') continue;
+      const am = sodax.assetManager.toLowerCase();
+      const mine = stored.find((r) => r.network === key && r.contract.toLowerCase() === am);
+      const conn = mine && wordOf(mine, 'connection');
+      const limit = mine && wordOf(mine, 'rateLimit');
+      if (!mine || !conn || !limit || !wordOf(mine, 'hubAssetManager') || !wordOf(mine, 'hubChainId')) {
+        problems.push(`${TAG} ${net.name}: its asset manager ${sodax.assetManager}'s settings aren't recorded (a storage record with its connection, rateLimit, hubAssetManager and hubChainId words)`);
+        continue;
+      }
+      if (BigInt(conn.slot) !== 0n || conn.value.toLowerCase() !== `0x${own.slice(2).padStart(64, '0')}`) problems.push(`${TAG} ${mine.id}: connection isn't recorded as ${net.name}'s message layer ${own} (slot 0)`);
+      if (BigInt(limit.slot) !== 1n || !/^0x0{24}/u.test(limit.value) || !proxyOn(key, wordAddress(limit.value))) problems.push(`${TAG} ${mine.id}: rateLimit ${wordAddress(limit.value)} (slot 1) is no recorded proxy on ${JSON.stringify(key)}`);
+      const hamWord = wordOf(mine, 'hubAssetManager')!;
+      if (BigInt(hamWord.slot) !== 2n || hamWord.value.toLowerCase() !== shortBytesWord(settings.contract)) problems.push(`${TAG} ${mine.id}: hubAssetManager isn't recorded as the hub asset manager ${settings.contract} (slot 2)`);
+      const chainWord = wordOf(mine, 'hubChainId')!;
+      if (BigInt(chainWord.slot) !== 3n || BigInt(chainWord.value) !== BigInt(HUB.chainId)) problems.push(`${TAG} ${mine.id}: hubChainId isn't recorded as ${HUB.chainId} (slot 3)`);
     }
     const hubValidators = stored.find((r) => r.network === HUB.key && r.contract.toLowerCase() === layer);
     if (hubValidators) {

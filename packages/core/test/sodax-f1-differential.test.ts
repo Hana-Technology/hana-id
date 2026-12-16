@@ -100,7 +100,8 @@ const F1_NETWORKS: readonly string[] = ['base', 'stellar'];
 const F1_HUB_ASSETS = SODAX_HUB_ASSETS.filter((h) => F1_NETWORKS.includes(h.network));
 const F1_LISTING = sodaxListingOf(F1_HUB_ASSETS);
 /** The records of every network pieces F2 and F4 added (Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Ethereum). */
-const LATER_RECORDS = /-(arbitrum|optimism|polygon|bnb|avalanche|ethereum)(-|$)/u;
+// Also every network's asset manager settings and rate limit, watched since PR 509's security review (after F1).
+const LATER_RECORDS = /-(arbitrum|optimism|polygon|bnb|avalanche|ethereum)(-|$)|^sodax-(asset-manager-settings|rate-limit)-/u;
 const F1_PROGRAMS: readonly ReviewedProgramCall[] = REVIEWED_PROGRAMS.filter((e) => F1_NETWORKS.includes(e.network));
 
 const TEST_DATE = '2026-12-15';

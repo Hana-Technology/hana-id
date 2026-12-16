@@ -8202,15 +8202,16 @@ agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.
   before. The owner can also choose which solvers fill and add spoke chains, and on the intents contract move what it
   holds for pending intents, their fees included (`ownerCancelIntent`, `rescueToken`, read for piece D), and on the hub
   re-point a spoke token to another hub asset (`overrideToken`; watched for the seventeen listed tokens), set the MPC
-  caller and the vault's fees and caps; those are not watched, nor the message layer's executors, each EVM asset
-  manager's own stored settings (its message layer and rate limit, which a Safe call changes with no upgrade; its hub
-  asset manager and hub chain have no setter), or the code behind the
+  caller and the vault's fees and caps; those are not watched, nor the message layer's executors, the rate-limit
+  contracts' own stored limits, or the code behind the
   Stellar contract's `Connection` (Stellar's message layer, with its validators) and `RateLimit`: the addresses it
   stores are compared, the contracts at them are not read.
 - What exists: `check-reviewed-programs <env>` (also `deploy-check <env> --only reviewed-programs`) compares the
   implementation, code hashes, owner and the Safe's signers, modules, guard and fallback handler, the hub wallet's code
   as the factory names it and its lack of upgrade opcodes, the Hub Asset Manager's relay modes, token map, spoke asset
-  managers, message layer and wallet factory, and the message layer's code, owner and validator sets (EVM) and the Wasm
+  managers, message layer and wallet factory, each spoke asset manager's own `connection` and `rateLimit` (which the
+  Safe re-points with no upgrade: a message layer that takes any message would release the spoke's deposits) and its
+  rate-limit contract, and the message layer's code, owner and validator sets (EVM) and the Wasm
   hash, the admin's signers and every other value the instance stores (`Connection`, `Executor`, `HubAssetManager`,
   `HubChainId`, `RateLimit`: a value changed, added or gone fails) (Stellar) with the record, read-only, after checking that both providers are fresh and
   close to each other; any difference, a disagreement, a stale or lagging provider or an empty answer fails, names the

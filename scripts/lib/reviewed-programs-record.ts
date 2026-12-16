@@ -285,6 +285,34 @@ const HUB_ASSET_PROXY_CODE_HASH = '0xe02035ad941394e94fb4c4997c7d582c39e9248a553
 const HUB_ASSET_EURC_PROXY_CODE_HASH = '0x60e4e91a18d9ef4bc48f6a6145691777fcc03c6f805c59455d69c23fd808d6a6';
 
 const proxy = (r: Omit<EvmProxyRecord, 'kind' | 'owner' | 'eip1967Admin' | 'eip1967Beacon'> & { owner?: string }): EvmProxyRecord => ({ kind: 'evm-proxy', ...r, owner: r.owner ?? SODAX_SAFE, eip1967Admin: ZERO_ADDRESS, eip1967Beacon: ZERO_ADDRESS });
+/**
+ * A spoke asset manager's own settings (PR 509's security review): the Safe re-points `connection` (`setConnection`)
+ * and `rateLimit` (`setRateLimit`) with no upgrade, and a message layer that takes any message would then release the
+ * spoke's deposits. Slots from the verified source (SpokeAssetManager, Sourcify exact match for Base's implementation;
+ * Ethereum's build declares the same four, a match): OpenZeppelin v5's bases keep their state in namespaced slots, so
+ * its own variables start at slot 0. Each word equals its getter at the block read (eth_call, 2026-12-16).
+ */
+const spokeSettings = (network: ProgramNetwork, r: { assetManager: string; connection: string; rateLimit: string }): EvmStorageRecord => ({
+  kind: 'evm-storage',
+  id: `sodax-asset-manager-settings-${network}`,
+  name: 'Sodax Asset Manager settings',
+  network,
+  contract: r.assetManager,
+  layout:
+    'SpokeAssetManager as verified on Sourcify (Base’s implementation, exact match): slot 0 `connection` (the message layer it takes deliveries from; owner-only `setConnection`), slot 1 `rateLimit` (the contract every withdrawal asks; owner-only `setRateLimit`), slot 2 `hubAssetManager` (bytes, 20 bytes kept in the slot with length 40 in its last byte; no setter), slot 3 `hubChainId` (no setter). OpenZeppelin v5’s Ownable2Step, UUPS and ReentrancyGuard keep their state in namespaced slots, so these four start at 0. Each word equals its getter (eth_call) at the block read.',
+  words: [
+    { label: 'connection', slot: '0x0', value: addressWord(r.connection) },
+    { label: 'rateLimit', slot: '0x1', value: addressWord(r.rateLimit) },
+    { label: 'hubAssetManager', slot: '0x2', value: `0x${HUB_ASSET_MANAGER.slice(2)}${'0'.repeat(22)}28` },
+    { label: 'hubChainId', slot: '0x3', value: numberWord(146) },
+  ],
+});
+/**
+ * The rate-limit contract a spoke asset manager's `rateLimit` names: a UUPS proxy owned by the Safe, called by every
+ * withdrawal (`verifyWithdraw`). Its address and implementation read from the chain (not in `@sodax/types`).
+ */
+const rateLimit = (network: ProgramNetwork, r: { proxy: string; implementation: string; implementationCodeHash: string; proxyCodeHash?: string }): EvmProxyRecord =>
+  proxy({ id: `sodax-rate-limit-${network}`, name: 'Sodax rate limit', network, proxy: r.proxy, proxyCodeHash: r.proxyCodeHash ?? ERC1967_PROXY_CODE_HASH, implementation: r.implementation, implementationCodeHash: r.implementationCodeHash });
 /** A hub asset token on Sonic: a UUPS proxy owned by the hub asset manager (the Safe upgrades it through `upgradeToken`). */
 const hubAsset = (r: { id: string; name: string; proxy: string; proxyCodeHash: string }): EvmProxyRecord =>
   proxy({ ...r, network: 'sonic', implementation: HUB_ASSET_IMPLEMENTATION, implementationCodeHash: HUB_ASSET_IMPLEMENTATION_CODE_HASH, owner: HUB_ASSET_MANAGER });
@@ -643,6 +671,10 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
     },
     // Its nonce read 2026-12-16T19:58Z at Base block 71,303,780, both providers agreeing (D1140).
     safe('base', { nonce: 22 }),
+    // Its settings and rate limit read 2026-12-16 at about 21:52Z (block 71,337,689), both providers agreeing; the rate
+    // limit's implementation is 11,929 bytes.
+    spokeSettings('base', { assetManager: '0x348be44f63a458be9c1b13d6fd8e99048f297bc3', connection: MESSAGE_LAYER, rateLimit: '0x674a76be36ee36f201df3f918fe0d30ac969ffab' }),
+    rateLimit('base', { proxy: '0x674a76be36ee36f201df3f918fe0d30ac969ffab', implementation: '0xed6a8c0bdbd99c7c902be9837cca9ced6cbbeddd', implementationCodeHash: '0xaaafcad56a58749d9956d3fbbf6aa92c12ae5df838b05bf24f9c96c676cfd738' }),
     {
       kind: 'stellar-contract',
       id: 'sodax-asset-manager-stellar',
@@ -720,6 +752,10 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
     // Its nonce read 24 on both providers (nonce() at block 533,940,518; slot 5 at 533,941,660), 2026-12-16 UTC, and
     // again at 21:23Z (block 533,959,115), both agreeing (D1140).
     safe('arbitrum', { nonce: 24 }),
+    // Its settings and rate limit read 2026-12-16 at about 21:52Z (block 533,965,080), both providers agreeing; the rate
+    // limit's implementation is 11,929 bytes.
+    spokeSettings('arbitrum', { assetManager: '0x348be44f63a458be9c1b13d6fd8e99048f297bc3', connection: MESSAGE_LAYER, rateLimit: '0x3919f86cb8de6c5b9d8c6b2be6361d6b9029038c' }),
+    rateLimit('arbitrum', { proxy: '0x3919f86cb8de6c5b9d8c6b2be6361d6b9029038c', implementation: '0xecef079897b633b04c5e9a290e1c567d399a8a4b', implementationCodeHash: '0x90577c804802ecf5b7751adf777d5300296098c06d4393115313c2071ec56e01' }),
     // Optimism (read 2026-12-16 about 20:40 UTC at block 160,927,435, both providers agreeing). Base's asset manager
     // address, proxy build and owner Safe; its implementation's 10,110 bytes differ from Base's reviewed implementation
     // only where the code holds its own address.
@@ -762,6 +798,11 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
     // Its nonce read 22 on both providers (slot 5 and nonce(), block 160,927,435), 2026-12-16 UTC, and again at 21:23Z
     // (block 160,928,719), both agreeing (D1140).
     safe('optimism', { nonce: 22 }),
+    // Its settings and rate limit read 2026-12-16 at about 21:52Z (block 160,929,576), both providers agreeing; the rate
+    // limit's implementation is 11,929 bytes.
+    // The same rate-limit proxy, implementation and code as Arbitrum's (one deployment address on both).
+    spokeSettings('optimism', { assetManager: '0x348be44f63a458be9c1b13d6fd8e99048f297bc3', connection: MESSAGE_LAYER, rateLimit: '0x3919f86cb8de6c5b9d8c6b2be6361d6b9029038c' }),
+    rateLimit('optimism', { proxy: '0x3919f86cb8de6c5b9d8c6b2be6361d6b9029038c', implementation: '0xecef079897b633b04c5e9a290e1c567d399a8a4b', implementationCodeHash: '0x90577c804802ecf5b7751adf777d5300296098c06d4393115313c2071ec56e01' }),
     // Polygon (read 2026-12-16 about 20:40 UTC at block 99,165,433, both providers agreeing). Base's asset manager
     // address, proxy build and owner Safe; its implementation's 10,110 bytes differ from Base's reviewed implementation
     // only where the code holds its own address.
@@ -804,6 +845,10 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
     // Its nonce read 23 on both providers (slot 5 and nonce(), block 99,165,433), 2026-12-16 UTC, and again at 21:23Z
     // (block 99,167,130), both agreeing (D1140).
     safe('polygon', { nonce: 23 }),
+    // Its settings and rate limit read 2026-12-16 at about 21:52Z (block 99,168,279), both providers agreeing; the rate
+    // limit's implementation is 11,929 bytes.
+    spokeSettings('polygon', { assetManager: '0x348be44f63a458be9c1b13d6fd8e99048f297bc3', connection: MESSAGE_LAYER, rateLimit: '0x6958a4cbfe11406e2a1c1d3a71a1971ad8b3b92f' }),
+    rateLimit('polygon', { proxy: '0x6958a4cbfe11406e2a1c1d3a71a1971ad8b3b92f', implementation: '0x390ceed555905ec225da330a188ea04e85570f00', implementationCodeHash: '0xd2e5de428816d71c81a76ca8b5189fc8f99bfa715eebad80e067f889b984d0b3' }),
     // BNB Chain (read 2026-12-16 about 20:40 UTC at block 139,747,034, both providers agreeing). Base's asset manager
     // address, proxy build and owner Safe; its implementation is Base's reviewed one itself (the same address and
     // code).
@@ -846,6 +891,11 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
     // Its nonce read 19 on both providers (slot 5 and nonce(), block 139,747,034), 2026-12-16 UTC, and again at 21:23Z
     // (block 139,752,655), both agreeing (D1140).
     safe('bnb', { nonce: 19 }),
+    // Its settings and rate limit read 2026-12-16 at about 21:52Z (block 139,756,495), both providers agreeing; the rate
+    // limit's implementation is 11,929 bytes.
+    // Its connection is BNB Chain's own message layer (the network record's messageLayer), as the shape check holds.
+    spokeSettings('bnb', { assetManager: '0x348be44f63a458be9c1b13d6fd8e99048f297bc3', connection: BNB_MESSAGE_LAYER, rateLimit: '0x36134a03dcd03bbe858b8f7ed28a71aac608f9e7' }),
+    rateLimit('bnb', { proxy: '0x36134a03dcd03bbe858b8f7ed28a71aac608f9e7', implementation: '0x0a157465b73a194f02740013932269505f58c319', implementationCodeHash: '0x39ef1c28dbf75c4ad0b3e4b95d41a2dd8dfa4b8b685d8d32f827996f639f59b4' }),
     // Avalanche (read 2026-12-16 about 20:40 UTC at block 103,304,276, both providers agreeing). Its own asset manager
     // address, the same proxy build and owner Safe; its implementation's 10,110 bytes differ from Base's reviewed
     // implementation only where the code holds its own address.
@@ -888,6 +938,10 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
     // Its nonce read 23 on both providers (slot 5 and nonce(), block 103,304,276), 2026-12-16 UTC, and again at 21:23Z
     // (block 103,306,707), both agreeing (D1140).
     safe('avalanche', { nonce: 23 }),
+    // Its settings and rate limit read 2026-12-16 at about 21:52Z (block 103,308,431), both providers agreeing; the rate
+    // limit's implementation is 11,929 bytes.
+    spokeSettings('avalanche', { assetManager: '0x5bdd1e1c5173f4c912cc919742fb94a55ecfaf86', connection: MESSAGE_LAYER, rateLimit: '0xc3f44f5cbce27e19f02e66d0584b24767bc6c8be' }),
+    rateLimit('avalanche', { proxy: '0xc3f44f5cbce27e19f02e66d0584b24767bc6c8be', implementation: '0xf87299a271954ef6941f06b210c38b7d9e501422', implementationCodeHash: '0xf48533b17582eb44c6864709e412cd279206e1b035bc125072cec85c9a4a0a43' }),
     // Ethereum (read 2026-12-16 about 20:40 UTC at block 26,645,346, both providers agreeing). Its own asset manager
     // address and proxy build (163 bytes), the same owner Safe. Its implementation is another build: 10,538 bytes,
     // verified on Sourcify (a match: the code, not its metadata hash; solc 0.8.28, evmVersion prague). Its source
@@ -935,6 +989,11 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
     // Its nonce read 20 on both providers (slot 5 and nonce(), block 26,645,346), 2026-12-16 UTC, and again at 21:23Z
     // (block 26,645,553), both agreeing (D1140). It runs Safe v1.4.1's L1 singleton.
     safe('ethereum', { nonce: 20, singleton: SAFE_L1_141 }),
+    // Its settings and rate limit read 2026-12-16 at about 21:52Z (block 26,645,698), both providers agreeing; the rate
+    // limit's implementation is 11,929 bytes.
+    // Its proxy runs the same proxy build as Ethereum's asset manager.
+    spokeSettings('ethereum', { assetManager: '0x39e77f86c1b1f3fbab362a82b49d2e86c09659b4', connection: MESSAGE_LAYER, rateLimit: '0xb25508092cf56eaf32c6919a05d07016dac40a70' }),
+    rateLimit('ethereum', { proxy: '0xb25508092cf56eaf32c6919a05d07016dac40a70', implementation: '0xc3f44f5cbce27e19f02e66d0584b24767bc6c8be', implementationCodeHash: '0xd33153233990ee4425535d85386ac67cb5f32e95b1814034ca2a7a4be954fa8c', proxyCodeHash: ETHEREUM_AM_PROXY_CODE_HASH }),
   ],
   // First read 2026-12-15 (06:36Z: Sonic 84,106,936, Base 70,631,196, Stellar 66,005,064); read again 2026-12-16
   // (17:08Z: Sonic 84,195,621, Base 71,253,073, Stellar 66,029,937) after the hub wallet's code, the vault, the hub
@@ -943,8 +1002,8 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
   // record above, when piece F4's five networks were added (the values below).
   read: {
     date: '2026-12-16',
-    at: { sonic: 84_203_194, base: 71_319_663, stellar: 66_032_618, arbitrum: 533_952_205, optimism: 160_927_781, polygon: 99_165_891, bnb: 139_748_550, avalanche: 103_304_945, ethereum: 26_645_401 },
-    by: 'check-reviewed-programs sandbox-dev, both providers of each network agreeing (2026-12-16T20:50Z)',
+    at: { sonic: 84_205_294, base: 71_340_428, stellar: 66_033_455, arbitrum: 533_966_945, optimism: 160_929_864, polygon: 99_168_672, bnb: 139_757_820, avalanche: 103_309_030, ethereum: 26_645_748 },
+    by: 'check-reviewed-programs sandbox-dev, both providers of each network agreeing, the asset managers\' settings and rate limits included (2026-12-16T22:03Z)',
   },
   sources: [
     'https://unpkg.com/@sodax/types@2.2.0/dist/chains/chains.js',

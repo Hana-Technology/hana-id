@@ -642,6 +642,95 @@ describe('a difference from the record fails, on every provider that shows it', 
   });
 });
 
+// PR 509's security review: each spoke asset manager's owner-only `setConnection` and `setRateLimit` re-point it with
+// no upgrade (a message layer that takes any message would release the spoke's deposits). Every EVM spoke's settings
+// and its rate-limit contract are watched: a change, a disagreement or a missing record fails, naming the entries.
+describe('each EVM spoke asset manager’s own settings and its rate limit (PR 509’s review)', () => {
+  const SPOKES = SODAX_NETWORKS.filter((n) => n.kind === 'evm').map((n) => n.id);
+  const OTHER = '0x9999999999999999999999999999999999999999';
+  const NEW_IMPL = '0x1111111111111111111111111111111111111111';
+  const settingsOf = (n: string) => stored.find((p) => p.id === `sodax-asset-manager-settings-${n}`)!;
+  const limitOf = (n: string) => proxies.find((p) => p.id === `sodax-rate-limit-${n}`)!;
+  const slotOf = (r: EvmStorageRecord, label: string) => r.words.find((w) => w.label === label)!;
+  const esc = (t: string) => t.replace(/[.]/gu, '\\.');
+  const drop = (id: string): ReviewedProgramRecord => ({ ...RECORD, programs: RECORD.programs.filter((p) => p.id !== id) });
+
+  it('every EVM spoke has both records, read on both of its providers, and every entry that reaches it carries them', async () => {
+    expect(SPOKES).toEqual(['base', 'arbitrum', 'optimism', 'polygon', 'bnb', 'avalanche', 'ethereum']);
+    const r = await check(world());
+    expect(r.failures).toEqual([]);
+    for (const n of SPOKES) {
+      const st = settingsOf(n);
+      const rl = limitOf(n);
+      for (const h of EVM_HOSTS[n]!) {
+        const line = r.lines.find((l) => l.includes(`${st.name} ${st.contract} on `) && l.includes(` via ${h} `));
+        expect(line, `${n} via ${h}`).toBeDefined();
+        for (const w of st.words) expect(line, `${n} ${w.label}`).toContain(`${w.label} ${w.value}`);
+        expect(r.lines.some((l) => l.includes(rl.proxy) && l.includes(` via ${h} `) && l.includes(`owner ${rl.owner}`)), `${n} rate limit via ${h}`).toBe(true);
+      }
+      expect(readingsOn(st.id), n).toEqual(readingsOn(`sodax-asset-manager-${n}`));
+      expect(readingsOn(rl.id), n).toEqual(readingsOn(`sodax-asset-manager-${n}`));
+    }
+  });
+
+  it.each(SPOKES)('%s: `setConnection` or `setRateLimit` on both providers fails, naming the setting and every entry that reaches it', async (n) => {
+    const st = settingsOf(n);
+    const [a, b] = EVM_HOSTS[n]!;
+    for (const label of ['connection', 'rateLimit']) {
+      const x = slotOf(st, label);
+      const r = await check(world((h) => {
+        for (const host of [a, b]) h[host]!.evm!.storage.get(st.contract)!.set(slotKey(x.slot), word(OTHER));
+      }));
+      expect(r.failures, `${n} ${label}`).toContain(`reviewed-programs ${st.id}: ${label} is ${word(OTHER)} on ${a}, the record says ${x.value}`);
+      expect(r.failures, `${n} ${label}`).toContain(`reviewed-programs ${st.id}: ${label} is ${word(OTHER)} on ${b}, the record says ${x.value}`);
+      expect(r.failures.every((f) => f.startsWith(`reviewed-programs ${st.id}:`)), `${n} ${label}`).toBe(true);
+      expect(r.affects, `${n} ${label}`).toEqual([`${st.id} differs or wasn’t read: it carries ${readingsOn(st.id).join(', ')}`]);
+    }
+  });
+
+  it.each(SPOKES)('%s: the two providers disagree on its connection, or one answers empty: fails, the check needs both', async (n) => {
+    const st = settingsOf(n);
+    const [a, b] = EVM_HOSTS[n]!;
+    const x = slotOf(st, 'connection');
+    const split = await check(world((h) => h[b]!.evm!.storage.get(st.contract)!.set(slotKey(x.slot), word(OTHER))));
+    expect(split.failures).toContain(`reviewed-programs ${st.id}: the two providers disagree (connection: ${x.value} on ${a}, ${word(OTHER)} on ${b})`);
+    const empty = await check(world((h) => (h[a]!.raw = (m, p) => (m === 'eth_getStorageAt' && (p as string[])[0] === st.contract && BigInt((p as string[])[1]!) === 0n ? Response.json({ jsonrpc: '2.0', id: 1, result: '0x' }) : undefined))));
+    expect(empty.failures.some((f) => f.startsWith(`reviewed-programs ${st.id}: `) && f.includes(`${a} eth_getStorageAt`))).toBe(true);
+    expect(empty.failures).toContain(`reviewed-programs ${st.id}: only 1 of the 2 providers answered: the check needs both`);
+  });
+
+  it.each(SPOKES)('%s: its rate limit upgraded or given a new owner fails, naming it', async (n) => {
+    const rl = limitOf(n);
+    const hosts = EVM_HOSTS[n]!;
+    const up = await check(world((h) => {
+      for (const x of hosts) {
+        h[x]!.evm!.storage.get(rl.proxy)!.set(slotKey(EIP1967_IMPLEMENTATION_SLOT), word(NEW_IMPL));
+        h[x]!.evm!.code.set(NEW_IMPL, '0x60806040deadbeef');
+      }
+    }));
+    expect(up.failures).toContain(`reviewed-programs ${rl.id}: implementation is ${NEW_IMPL} on ${hosts[0]}, the record says ${rl.implementation}`);
+    expect(up.affects).toEqual([`${rl.id} differs or wasn’t read: it carries ${readingsOn(rl.id).join(', ')}`]);
+    const owned = await check(world((h) => {
+      for (const x of hosts) h[x]!.evm!.storage.get(rl.proxy)!.set(slotKey(OZ_OWNABLE_SLOT), word(OTHER));
+    }));
+    expect(owned.failures.some((f) => new RegExp(`^reviewed-programs ${rl.id}: owner is ${OTHER} on ${esc(hosts[0])}, the record says ${rl.owner}$`, 'u').test(f))).toBe(true);
+  });
+
+  it.each(SPOKES)('%s: a record without the settings or the rate limit, or with them pointing elsewhere, is a shape problem', (n) => {
+    const net = RECORD.networks[n as keyof typeof RECORD.networks];
+    const st = settingsOf(n);
+    const rl = limitOf(n);
+    const layer = ((net as EvmNetworkRecord).messageLayer ?? '0x4555ac13d7338d9e671584c1d118c06b2a3c88ed').toLowerCase();
+    expect(recordNetworkProblems(drop(st.id))).toEqual([`reviewed-programs ${net.name}: its asset manager ${SODAX_NETWORKS.find((x) => x.id === n)!.assetManager}'s settings aren't recorded (a storage record with its connection, rateLimit, hubAssetManager and hubChainId words)`]);
+    expect(recordNetworkProblems(drop(rl.id))).toEqual([`reviewed-programs ${st.id}: rateLimit ${rl.proxy} (slot 1) is no recorded proxy on ${JSON.stringify(n)}`]);
+    const reword = (label: string, value: string): ReviewedProgramRecord => ({ ...RECORD, programs: RECORD.programs.map((p) => (p.id === st.id && p.kind === 'evm-storage' ? { ...p, words: p.words.map((w) => (w.label === label ? { ...w, value } : w)) } : p)) });
+    expect(recordNetworkProblems(reword('connection', word(OTHER)))).toEqual([`reviewed-programs ${st.id}: connection isn't recorded as ${net.name}'s message layer ${layer} (slot 0)`]);
+    expect(recordNetworkProblems(reword('rateLimit', word(OTHER)))).toEqual([`reviewed-programs ${st.id}: rateLimit ${OTHER} (slot 1) is no recorded proxy on ${JSON.stringify(n)}`]);
+    expect(recordNetworkProblems(reword('hubChainId', word(1)))).toEqual([`reviewed-programs ${st.id}: hubChainId isn't recorded as 146 (slot 3)`]);
+    expect(recordNetworkProblems(reword('hubAssetManager', word(OTHER)))).toEqual([`reviewed-programs ${st.id}: hubAssetManager isn't recorded as the hub asset manager 0x60c5681bd1db4e50735c4ca3386005a4ba4937c0 (slot 2)`]);
+  });
+});
+
 describe('what a failing program carries (piece D: the partner fee row rests on the intents contract)', () => {
   it('names the reviewed calls whose records include it, and the fee row for the intents contract the fee was read from', () => {
     const ALL = ALL_IDS;
@@ -1243,7 +1332,11 @@ describe('the record’s networks against Sodax’s own table (packages/core sod
     expect(recordNetworkProblems(atHub)).toEqual([`reviewed-programs BNB Chain: the message layer ${bnbLayer} isn't recorded on it (its proxy and its validator set)`]);
     // The network record without its own address: the hub's is expected there, and not found.
     const { messageLayer: _own, ...plain } = RECORD.networks.bnb;
-    expect(recordNetworkProblems({ ...RECORD, networks: { ...RECORD.networks, bnb: plain } })).toEqual([`reviewed-programs BNB Chain: the message layer ${hubLayer} isn't recorded on it (its proxy and its validator set)`]);
+    // …and its asset manager's recorded `connection`, BNB Chain's own layer, isn't that one: the two are tied.
+    expect(recordNetworkProblems({ ...RECORD, networks: { ...RECORD.networks, bnb: plain } })).toEqual([
+      `reviewed-programs BNB Chain: the message layer ${hubLayer} isn't recorded on it (its proxy and its validator set)`,
+      `reviewed-programs sodax-asset-manager-settings-bnb: connection isn't recorded as BNB Chain's message layer ${hubLayer} (slot 0)`,
+    ]);
   });
 
   it('each owner Safe sits at its proxies’ owner on its own network; each proxy’s owner is a Safe or a proxy recorded there', () => {
@@ -1263,7 +1356,7 @@ describe('the record’s networks against Sodax’s own table (packages/core sod
 
   it('Arbitrum’s owner Safe must be recorded on Arbitrum itself: the same Safe address recorded on Base does not count', () => {
     const arbProxies = RECORD.programs.filter((x): x is EvmProxyRecord => x.kind === 'evm-proxy' && x.network === 'arbitrum');
-    expect(arbProxies.map((p) => p.id)).toEqual(['sodax-asset-manager-arbitrum', 'sodax-message-layer-arbitrum']);
+    expect(arbProxies.map((p) => p.id)).toEqual(['sodax-asset-manager-arbitrum', 'sodax-message-layer-arbitrum', 'sodax-rate-limit-arbitrum']);
     const missing = arbProxies.map((x) => `reviewed-programs ${x.id}: its owner ${x.owner} is no Safe or proxy recorded on "arbitrum"`);
     expect(recordNetworkProblems(withPrograms((p) => (p.id === 'sodax-owner-safe-arbitrum' ? null : p)))).toEqual(missing);
     // Its record keyed to Base (a second Base Safe at the same address): Arbitrum's proxies still have no owner record.
@@ -1304,7 +1397,7 @@ describe('a third EVM network in the record (a fixture record: Testchain, chain 
           ? { ...p, words: [...p.words, { label: 'perChain[91] validators length', slot: '0x93', value: ZERO_WORD }, { label: 'perChain[91] threshold', slot: '0x94', value: ZERO_WORD }] }
           : p;
   const layerOn = (id: string) => ({ ...RECORD.programs.find((p) => p.id === `${id}-base`)!, id: `${id}-testchain`, network: 'testchain' }) as (typeof RECORD.programs)[number];
-  const R3: ReviewedProgramRecord = { ...RECORD, networks: { ...evm, testchain: TESTCHAIN, stellar: xlm }, programs: [...RECORD.programs.map(hubWords), testProxy, layerOn('sodax-message-layer'), layerOn('sodax-message-validators'), testSafe] };
+  const R3: ReviewedProgramRecord = { ...RECORD, networks: { ...evm, testchain: TESTCHAIN, stellar: xlm }, programs: [...RECORD.programs.map(hubWords), testProxy, layerOn('sodax-asset-manager-settings'), layerOn('sodax-rate-limit'), layerOn('sodax-message-layer'), layerOn('sodax-message-validators'), testSafe] };
   const [T_A, T_B] = TESTCHAIN.providers.map((p) => host(p.url)) as [string, string];
   const world3 = (tweak: (hosts: Record<string, HostStub>) => void = () => undefined) =>
     world((h) => {
@@ -1316,7 +1409,7 @@ describe('a third EVM network in the record (a fixture record: Testchain, chain 
     });
   // Sodax's network table with Testchain in it, as a table with a third network would be.
   const TABLE3: readonly SodaxNetwork[] = [...SODAX_NETWORKS, { id: 'testchain' as never, name: 'Testchain' as never, kind: 'evm', chainId: 990_001, relayChainId: 91, assetManager: testProxy.proxy }];
-  const TESTCHAIN_PROGRAMS = ['sodax-asset-manager-testchain', 'sodax-message-layer-testchain', 'sodax-message-validators-testchain', 'sodax-owner-safe-testchain'];
+  const TESTCHAIN_PROGRAMS = ['sodax-asset-manager-testchain', 'sodax-asset-manager-settings-testchain', 'sodax-rate-limit-testchain', 'sodax-message-layer-testchain', 'sodax-message-validators-testchain', 'sodax-owner-safe-testchain'];
   const check3 = (w: ReturnType<typeof world>, record: ReviewedProgramRecord = R3, networks: readonly SodaxNetwork[] = TABLE3) => checkReviewedPrograms({ fetch: w.fetch, now: NOW, record, networks });
 
   it('passes on both of its providers, read in the record’s order, its own Safe singleton recorded', async () => {
@@ -1382,6 +1475,8 @@ describe('a third EVM network in the record (a fixture record: Testchain, chain 
       'reviewed-programs Testchain: no program on it is Sodax\'s asset manager 0x0000000000000000000000000000000000000abc',
       // The hub's record of Testchain's asset manager names the old one too.
       'reviewed-programs sodax-hub-asset-manager-settings: spokeAssetManager[91] isn\'t recorded as Sodax\'s Testchain asset manager 0x0000000000000000000000000000000000000abc',
+      // And no settings record sits on the new address.
+      'reviewed-programs Testchain: its asset manager 0x0000000000000000000000000000000000000abc\'s settings aren\'t recorded (a storage record with its connection, rateLimit, hubAssetManager and hubChainId words)',
     ]);
     expect(other.affects.map((a) => a.split(' ')[0])).toEqual(['sodax-hub-asset-manager-settings', ...TESTCHAIN_PROGRAMS]);
   });
@@ -1426,7 +1521,7 @@ describe('the record', () => {
     // The message layer is the address the hub asset manager's own slot 0 names (its `connection`, recorded below).
     const messageLayer = R.programs.find((p): p is EvmStorageRecord => p.id === 'sodax-hub-asset-manager-settings')!.words.find((w) => w.label === 'connection')!.value;
     const inner = (p: (typeof R.programs)[number]) =>
-      p.kind === 'evm-pointed-code' || (p.kind === 'evm-proxy' && (p.proxy === MAINNET_DEMO.sodaxBridge.vault.toLowerCase() || (hubAssets.has(p.proxy) && p.network === 'sonic') || `0x${p.proxy.slice(2).padStart(64, '0')}` === messageLayer || (p.id === `sodax-message-layer-${p.network}` && ownLayers.has(p.proxy))));
+      p.kind === 'evm-pointed-code' || (p.kind === 'evm-proxy' && (p.id === `sodax-rate-limit-${p.network}` || p.proxy === MAINNET_DEMO.sodaxBridge.vault.toLowerCase() || (hubAssets.has(p.proxy) && p.network === 'sonic') || `0x${p.proxy.slice(2).padStart(64, '0')}` === messageLayer || (p.id === `sodax-message-layer-${p.network}` && ownLayers.has(p.proxy))));
     for (const p of R.programs) {
       if (p.kind === 'evm-safe' || p.kind === 'evm-pointed-code' || p.kind === 'evm-storage' || inner(p)) continue;
       const on = VERIFIED_CONTRACTS.find((v) =>
@@ -1438,7 +1533,15 @@ describe('the record', () => {
     // the recorded wallet factory.
     const recordedHubAssets = R.programs.filter((p): p is EvmProxyRecord => p.kind === 'evm-proxy' && hubAssets.has(p.proxy));
     expect(recordedHubAssets.map((p) => p.proxy).sort()).toEqual([...hubAssets].sort());
-    expect(R.programs.filter((p) => inner(p) && !p.id.startsWith('sodax-message-layer-')).every((p) => p.network === 'sonic')).toBe(true);
+    expect(R.programs.filter((p) => inner(p) && !p.id.startsWith('sodax-message-layer-') && !p.id.startsWith('sodax-rate-limit-')).every((p) => p.network === 'sonic')).toBe(true);
+    // Each EVM spoke's rate limit: the one its asset manager's recorded `rateLimit` names, on that network.
+    for (const n of SODAX_NETWORKS.filter((x) => x.kind === 'evm')) {
+      const rl = R.programs.find((p): p is EvmProxyRecord => p.id === `sodax-rate-limit-${n.id}`)!;
+      const settings = R.programs.find((p): p is EvmStorageRecord => p.id === `sodax-asset-manager-settings-${n.id}`)!;
+      expect(rl.network, n.id).toBe(n.id);
+      expect(settings.contract, n.id).toBe(n.assetManager.toLowerCase());
+      expect(settings.words.find((w) => w.label === 'rateLimit')!.value, n.id).toBe(`0x${rl.proxy.slice(2).padStart(64, '0')}`);
+    }
     // The message layer on every EVM network, at the one address, but BNB Chain's at its own.
     expect(R.programs.filter((p) => p.kind === 'evm-proxy' && `0x${p.proxy.slice(2).padStart(64, '0')}` === messageLayer).map((p) => p.network).sort()).toEqual(['arbitrum', 'avalanche', 'base', 'ethereum', 'optimism', 'polygon', 'sonic']);
     expect([...ownLayers]).toEqual([(R.programs.find((p) => p.id === 'sodax-message-layer-bnb') as EvmProxyRecord).proxy]);

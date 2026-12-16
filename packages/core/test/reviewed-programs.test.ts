@@ -193,7 +193,7 @@ describe('the entries as the build pins them', () => {
     };
     const BRIDGED = ['base', 'stellar', 'arbitrum', 'optimism', 'polygon', 'avalanche', 'ethereum'];
     const USDC = BRIDGED.map((n) => `sodax-hub-asset-${n}-usdc`);
-    const evmSpoke = (n: string) => [`sodax-asset-manager-${n}`, `sodax-owner-safe-${n}`, `sodax-message-layer-${n}`, `sodax-message-validators-${n}`];
+    const evmSpoke = (n: string) => [`sodax-asset-manager-${n}`, `sodax-asset-manager-settings-${n}`, `sodax-rate-limit-${n}`, `sodax-owner-safe-${n}`, `sodax-message-layer-${n}`, `sodax-message-validators-${n}`];
     const SPOKE: Record<string, string[]> = Object.fromEntries(Object.keys(ASSETS).map((n) => [n, n === 'stellar' ? ['sodax-asset-manager-stellar'] : evmSpoke(n)]));
     const hub = ['sodax-hub-asset-manager', 'sodax-hub-asset-manager-settings', 'sodax-hub-wallet-factory', 'sodax-hub-wallet', 'sodax-message-layer-sonic', 'sodax-message-validators-sonic', 'sodax-owner-safe-sonic'];
     for (const e of REVIEWED_PROGRAMS) {

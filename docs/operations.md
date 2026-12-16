@@ -12003,9 +12003,9 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
   the reason it can't be reached (`where` lists the places it applies to; a place not listed still fails). Since
   D857 there is no nightly run on `next`, so CI re-checks advisories only on a push or a PR (with `develop` frozen,
   that means `next`'s pushes and PRs); an advisory published on a quiet day waits for the next one. GitHub's
-  Dependabot alerts, which would report new advisories against the lockfiles in between, are off for the repository
-  (`gh api repos/Hana-Technology/hana-id/vulnerability-alerts`: "Vulnerability alerts are disabled", read 2026-12-16;
-  turning them on is the Tech Lead's, `security.md` OPER-9). **serde_json 1.0.157 (D975, D981), done 2026-12-14** (branch `chore/contracts-serde-json-1-0-157`):
+  Dependabot alerts report new advisories against the lockfiles in between: **on** since 2026-12-16 (turned on by the
+  Tech Lead; `gh api repos/Hana-Technology/hana-id/vulnerability-alerts` answers 204). Alerts only: Dependabot
+  security updates (automatic PRs) stay off (`security.md` OPER-9). **serde_json 1.0.157 (D975, D981), done 2026-12-14** (branch `chore/contracts-serde-json-1-0-157`):
   `contracts/hana-signer`, `contracts/mock-mpc`, `contracts/integration-tests` and `contracts/webauthn-probe` moved
   from 1.0.154 by `cargo update -p serde_json --precise 1.0.157` (crates.io: published 2026-12-07T03:08:15Z, so 7 days
   old at 2026-12-14 03:08 UTC; nothing else moved, and the probe's lockfile is still a subset of hana-signer's). Those

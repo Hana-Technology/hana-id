@@ -89,7 +89,9 @@ const ID_RE = /^[A-Za-z0-9-]{1,64}$/u;
  * record count) and the late-outcome queue's prune; every other minute the passkey relay outcomes nobody heard
  * (passkey/late.ts, D1097).
  */
-export { HOURLY_MINUTE, isBillingRun, isHourlyRun, isLateOutcomesRun, isQuarterHourRun, isSafetyRun, isUsageRun } from './cron-schedule.ts';
+// Only functions and classes may be exported here: workerd treats every named export of a Worker's entry as an
+// entrypoint and refuses to load one that is a plain value (a service binding to this Worker then fails to start).
+export { isBillingRun, isHourlyRun, isLateOutcomesRun, isQuarterHourRun, isSafetyRun, isUsageRun } from './cron-schedule.ts';
 
 /** The router's own JSON errors (404, 405, 500), with `x-request-id` like every handled response. */
 function routeError(status: number, code: string, error: string, requestId: string, extra: Record<string, string> = {}): Response {

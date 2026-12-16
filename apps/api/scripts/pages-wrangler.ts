@@ -72,8 +72,8 @@ export function pagesPlacement(m: Manifest, origin: PageOrigin): Placement {
  * Why `/approve` can't be given the EVM preview's origins (D1076, the switch-on for sandbox-dev), or null: the switch
  * in a testnet env not named `local*`/`sandbox*`, or a chain without a Permit2 pin in `permit2Pins` (core's
  * PERMIT2_CODE_HASHES, which gen-wrangler's CLI passes in: this file is loaded where core's sources can't be, as for
- * the sponsor delegates), or a chain whose pin is in `awaiting` (core's PERMIT2_PINS_AWAITING_SECOND_PERSON, passed in
- * the same way: a pin no second person has re-derived), as packages/web gen-envs refuses the pages' build. A block
+ * the sponsor delegates), or a chain whose pin is in `awaiting` (core's PERMIT2_PINS_AWAITING_TECH_LEAD, passed in
+ * the same way: a pin the Tech Lead hasn't re-derived), as packages/web gen-envs refuses the pages' build. A block
  * with no table or no list given is refused.
  */
 export function evmPreviewGenProblem(m: Manifest, permit2Pins: Readonly<Record<number, string>> | undefined, awaiting: readonly number[] | undefined): string | null {
@@ -81,7 +81,7 @@ export function evmPreviewGenProblem(m: Manifest, permit2Pins: Readonly<Record<n
   const devEnv = evmPreviewDevEnvProblem(m);
   if (devEnv) return devEnv;
   if (permit2Pins === undefined) return `envs/${m.name}.json has evm.preview, but no Permit2 pin table was given to check it against (gen-wrangler's CLI passes core's PERMIT2_CODE_HASHES)`;
-  if (awaiting === undefined) return `envs/${m.name}.json has evm.preview, but no list of Permit2 pins awaiting a second person's re-derive was given to check it against (gen-wrangler's CLI passes core's PERMIT2_PINS_AWAITING_SECOND_PERSON)`;
+  if (awaiting === undefined) return `envs/${m.name}.json has evm.preview, but no list of Permit2 pins awaiting the Tech Lead's re-derive was given to check it against (gen-wrangler's CLI passes core's PERMIT2_PINS_AWAITING_TECH_LEAD)`;
   const pins = evmPreviewPinProblems(m, permit2Pins, awaiting);
   return pins.length ? pins.join('; ') : null;
 }

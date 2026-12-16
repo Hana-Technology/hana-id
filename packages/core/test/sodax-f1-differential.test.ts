@@ -27,7 +27,7 @@ import type { ApprovalSubject } from '../src/approval.ts';
 import { decodeApprovalRequest } from '../src/decode/request.ts';
 import { type ApprovalSummary, UNEXPLAINED_SUMMARY, type SummaryContext, summarizeApproval } from '../src/decode/summary.ts';
 import { MAINNET_DEMO } from '../src/mainnet-demo.ts';
-import { PROGRAM_REVIEWERS, REVIEWED_PROGRAMS, type ReviewedProgramCall, SODAX_FEE_READING, reviewNotePath, sodaxReviewedReading } from '../src/reviewed-programs.ts';
+import { PROGRAM_SIGNER, REVIEWED_PROGRAMS, type ReviewedProgramCall, SODAX_FEE_READING, reviewNotePath, sodaxReviewedReading } from '../src/reviewed-programs.ts';
 import { type SodaxAssetListing, type SodaxReceivers, readSodaxDeposit, sodaxHubWalletOf } from '../src/sodax-deposit.ts';
 import { REVIEWED_SODAX_LISTING, SODAX_HUB_ASSETS } from '../src/sodax-hub-assets.ts';
 import { sodaxOwnAddresses } from '../src/sodax-own-addresses.ts';
@@ -95,15 +95,20 @@ interface Signable {
   readonly code: readonly string[];
   readonly reading: 'swap' | 'bridge';
 }
-const sign = <E extends Signable>(e: E, fees: boolean): E => ({
+// The record each side's gate takes: the frozen copy's own (its two-reviewer shape, from its own constant), and the
+// Tech Lead as the only signer after it. The readings are compared; the gates' shapes are not.
+const whoBefore = { reviewer: B.PROGRAM_REVIEWERS[0], second: B.PROGRAM_REVIEWERS[1] };
+const whoAfter = { signer: PROGRAM_SIGNER };
+type Who = typeof whoBefore | typeof whoAfter;
+const sign = <E extends Signable>(e: E, fees: boolean, who: Who): E => ({
   ...e,
   waitsOn: [],
-  review: { reviewer: PROGRAM_REVIEWERS[0], second: PROGRAM_REVIEWERS[1], date: TEST_DATE, note: reviewNotePath(e as never, TEST_DATE), noteSha256: TEST_HASH, decision: 'D1', entry: e.id, program: e.program, code: e.code, ...(fees && e.reading === 'swap' ? { fees: FEES } : {}) },
+  review: { ...who, date: TEST_DATE, note: reviewNotePath(e as never, TEST_DATE), noteSha256: TEST_HASH, decision: 'D1', entry: e.id, program: e.program, code: e.code, ...(fees && e.reading === 'swap' ? { fees: FEES } : {}) },
 });
 const NOTES: Readonly<Record<string, string>> = Object.fromEntries(REVIEWED_PROGRAMS.map((e) => [reviewNotePath(e, TEST_DATE), TEST_HASH]));
 type Lists = readonly (readonly [string, readonly B.ReviewedProgramCall[], readonly ReviewedProgramCall[]])[];
 const listsOf = (which: (e: Signable) => boolean, fees: boolean) =>
-  [B.REVIEWED_PROGRAMS.map((e) => (which(e) ? sign(e, fees) : e)), REVIEWED_PROGRAMS.map((e) => (which(e) ? sign(e, fees) : e))] as const;
+  [B.REVIEWED_PROGRAMS.map((e) => (which(e) ? sign(e, fees, whoBefore) : e)), REVIEWED_PROGRAMS.map((e) => (which(e) ? sign(e, fees, whoAfter) : e))] as const;
 const LISTS: Lists = [
   ['every entry unsigned (the build)', B.REVIEWED_PROGRAMS, REVIEWED_PROGRAMS],
   ['every entry signed', ...listsOf(() => true, false)],
@@ -325,7 +330,7 @@ describe('one-byte mutation of the four payloads reads the same before and after
 });
 
 describe('the one intended difference: a card needs the destination network’s entry live too', () => {
-  const only = (id: string) => [B.REVIEWED_PROGRAMS.map((e) => (e.id === id ? sign(e, false) : e)), REVIEWED_PROGRAMS.map((e) => (e.id === id ? sign(e, false) : e))] as const;
+  const only = (id: string) => [B.REVIEWED_PROGRAMS.map((e) => (e.id === id ? sign(e, false, whoBefore) : e)), REVIEWED_PROGRAMS.map((e) => (e.id === id ? sign(e, false, whoAfter) : e))] as const;
   it.each([
     ['sodax-base-bridge', BASE_BRIDGE],
     ['sodax-stellar-bridge', STELLAR_BRIDGE],

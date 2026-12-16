@@ -3824,7 +3824,7 @@ Permit2 code there (`a chain without Permit2 is left out of the preview`), with 
 fee check (base fee, tipped or data) not tried ("Adding a chain to the preview" below). Since D1101 it also checks each pinned harmless
 note's contract on the chain ("Harmless notes" below).
 
-### Permit2 code hash pins (a second person re-derives them)
+### Permit2 code hash pins (the Tech Lead re-derives them)
 
 `PERMIT2_CODE_HASHES` (`packages/core/src/evm-preview/permit2-pins.ts`, since D1076's switch-on; the probe, the pages'
 build and deploy:env read it) holds the keccak-256 of Permit2's runtime code (the bytes
@@ -3838,7 +3838,7 @@ checks this on the committed code, `scripts/test/fixtures/permit2-code.json`).
 |---|---|---|---|
 | Ethereum Sepolia (11155111) | `0x96d9f5c3f0fb0423426b7f970186235b7347027f4e5c19c40c412b7d97fc3751` | `ethereum-sepolia-rpc.publicnode.com`, `sepolia.drpc.org`, `sepolia.gateway.tenderly.co` | `eth-sepolia.blockscout.com` (verified as `Permit2`, `src/Permit2.sol`, solc 0.8.17) |
 | Base Sepolia (84532) | `0xdcde65555316946c298e4c60c6213eb5c3aeab4354d1f3fac5427236bcbb9ebe` | `sepolia.base.org`, `base-sepolia-rpc.publicnode.com`, `base-sepolia.drpc.org` | `base-sepolia.blockscout.com` (the same) |
-| Arbitrum Sepolia (421614), a candidate: **awaiting the second person's re-derive** | `0x055d90ff6146107f315c7c306b841138ec59c541a8e4e04df787c38ce400a1e4` | read on 2026-12-16 from `sepolia-rollup.arbitrum.io/rpc`, `arbitrum-sepolia-rpc.publicnode.com`, `arbitrum-sepolia.gateway.tenderly.co` (and four more in the design study) | Sourcify (`sourcify.dev`, a `match` as `src/Permit2.sol:Permit2`, solc 0.8.17; `arbitrum-sepolia.blockscout.com`'s API answered 403) |
+| Arbitrum Sepolia (421614), a candidate: **awaiting the Tech Lead's re-derive** | `0x055d90ff6146107f315c7c306b841138ec59c541a8e4e04df787c38ce400a1e4` | read on 2026-12-16 from `sepolia-rollup.arbitrum.io/rpc`, `arbitrum-sepolia-rpc.publicnode.com`, `arbitrum-sepolia.gateway.tenderly.co` (and four more in the design study) | Sourcify (`sourcify.dev`, a `match` as `src/Permit2.sol:Permit2`, solc 0.8.17; `arbitrum-sepolia.blockscout.com`'s API answered 403) |
 
 Re-derived by the Tech Lead on 2026-12-15, on their own machine with the commands below: Sepolia's three providers
 and `eth-sepolia.blockscout.com` (verified `Permit2`, `src/Permit2.sol`) printed its pin; Base Sepolia's
@@ -3864,11 +3864,10 @@ for h in eth-sepolia.blockscout.com base-sepolia.blockscout.com; do
     | { read -r l; echo "$h $l $(codehash "$(cat)")"; }; done
 ```
 
-**Arbitrum Sepolia's pin (D1107) awaits the second person's re-derive.** It is committed so the probe can run the
+**Arbitrum Sepolia's pin (D1107) awaits the Tech Lead's re-derive.** It is committed so the probe can run the
 candidate (it reaches no window: the chain is not in `PREVIEW_CHAINS`), and moving the chain there (step 5 of "Adding
-a chain to the preview") waits for that re-derive. Until then the probe's Permit2 line on it reads `Permit2: the code one
-person pinned (<hash>), awaiting the second person's re-derive …` (a pass of that check, never "the known code"), and
-the pages' build, deploy:env and gen-wrangler all take the list (`PERMIT2_PINS_AWAITING_SECOND_PERSON`) and refuse it. On their own machine, with `P`, `code`, `codehash` and `chain` as
+a chain to the preview") waits for that re-derive. Until then the probe's Permit2 line on it reads `Permit2: the pinned code (<hash>), awaiting the Tech Lead's re-derive …` (a pass of that check, never "the known code"), and
+the pages' build, deploy:env and gen-wrangler all take the list (`PERMIT2_PINS_AWAITING_TECH_LEAD`) and refuse it. On their own machine, with `P`, `code`, `codehash` and `chain` as
 above, every line must print `421614` and the pin:
 
 ```
@@ -3883,14 +3882,15 @@ curl -s "https://sourcify.dev/server/v2/contract/421614/$P?fields=runtimeBytecod
 
 Sourcify's line must read `match src/Permit2.sol:Permit2 0.8.17+commit.8df45f5f` and the pin. Then check by eye
 that `sepolia.arbiscan.io` shows the address's contract verified as `Permit2` (its "Contract" tab), and that Uniswap's
-deployments page lists Permit2 on Arbitrum Sepolia at that address. When all agree, the second person says so in the
+deployments page lists Permit2 on Arbitrum Sepolia at that address. When all agree, the Tech Lead says so in the
 PR (or a later one) and this paragraph and the table's marking are updated to "re-derived by <who> on <date>".
 
 `cast keccak 0x…` hashes the bytes, as the probe does (`keccak_256(hexToBytes(code))`). Then compare, by eye on the
 explorers' pages, that the contract at the address is verified as Uniswap's Permit2 (`sepolia.etherscan.io` and
 `sepolia.basescan.org`, the address's "Contract" tab, linked from Uniswap's deployments page). Any mismatch: don't
 merge, and say which source differed. A new chain gets a pin the same way, from two providers of different companies
-and an explorer, in a PR a second person re-derives before it merges.
+and an explorer, in a PR the Tech Lead re-derives before it merges (the only signer; an agent's read or re-read of
+the pin is a check, never the re-derive).
 
 ### Adding a chain to the preview (D976 phase 6; OP Sepolia first, D1096; Arbitrum Sepolia, D1107)
 
@@ -3904,7 +3904,7 @@ altogether. In order, each step a person's:
 |---|---|---|
 | 1 | The Tech Lead picks two OP Sepolia endpoints from two companies (different registrable domains; the same Allnodes and drpc caveats as `security.md` "Limits of the providers") | two https URLs, no key in them |
 | 2 | The probe on them, against the env's auth origin, with `--record` (as above, `--chain 11155420`) | `chain 11155420 is a candidate …`, `CORS ok` for both, `gas cap: ok`, `gas pool: ok` and `intrinsic gas: ok` for both (D1102), the no-fee and base-fee lines ok for each alone and both together, and `Permit2: code hash <hash> (both endpoints) is not pinned for chain 11155420 yet` (expected at this step: it fails only for that line). `no code at its address` ends the chain's case: it is left out. On a candidate the base-fee check is required: `base fee: not tried (…)` fails the run (`base fee: required on a candidate chain`). A base-fee mismatch or "short of funds" means the provider charges the OP Stack's L1 data fee in its simulation, which the engine doesn't count (every coin send would then show a false red): a gap, the chain stays out until a decision. What a pass does **not** show: a provider whose simulation leaves the L1 data fee out altogether passes, and then the real send costs more than the run (the window's own fee row doesn't count it either); nor a fee that only shows for larger transactions (the probe's call is the smallest there is) |
-| 3 | The pin: that hash read again from a third provider and matched with OP Sepolia's explorer's verified Permit2 (the re-derive commands above, with OP Sepolia's URLs and `optimism-sepolia.blockscout.com`), in a PR adding it to `PERMIT2_CODE_HASHES` and the table above | **two people**: the author and a second person who re-derives it on their own machine before it merges |
+| 3 | The pin: that hash read again from a third provider and matched with OP Sepolia's explorer's verified Permit2 (the re-derive commands above, with OP Sepolia's URLs and `optimism-sepolia.blockscout.com`), in a PR adding it to `PERMIT2_CODE_HASHES` and the table above | **the Tech Lead** re-derives it on their own machine before it merges (an agent may read it first; that read is a check, never the sign-off) |
 | 4 | The probe again with the pin merged | `Permit2: the known code (<hash>)` and `result: both endpoints support the preview on this chain`, exit 0; the outcome recorded under D976, `recordings.json` added to `recordings-real.json` |
 | 5 | A reviewed branch moves the chain from `PREVIEW_CANDIDATE_CHAINS` to `PREVIEW_CHAINS`, adds it to `PREVIEW_TEST_EVM_CHAIN_IDS` and to sandbox-dev's `evm.preview` block with the two endpoints, and updates the docs | the build's and deploy:env's checks pass for sandbox-dev |
 | 6 | sandbox-dev deployed as usual, then the after-deploy check above on OP Sepolia (CSP with the two new origins, an unknown call's test run, a plain send silent) | the check passes in Chromium, Firefox and WebKit |
@@ -3912,8 +3912,7 @@ altogether. In order, each step a person's:
 Arbitrum Sepolia (421614, D1107) is a candidate the same way, with its own reader (the chain's family `'arbitrum'` in
 its profile; a chain of a new kind needs its own family and reader, not just an entry). Its endpoints are decided
 (D1102 Q3: `https://sepolia-rollup.arbitrum.io/rpc`, Offchain Labs, and `https://arbitrum-sepolia-rpc.publicnode.com`),
-its `maxTxGas` is 32,000,000, its block time 1 s, and its Permit2 pin is committed but awaits the second person's
-re-derive ("Permit2 code hash pins" above; it is on `PERMIT2_PINS_AWAITING_SECOND_PERSON`, so the pages' build refuses
+its `maxTxGas` is 32,000,000, its block time 1 s, and its Permit2 pin is committed but awaits the Tech Lead's re-derive ("Permit2 code hash pins" above; it is on `PERMIT2_PINS_AWAITING_TECH_LEAD`, so the pages' build refuses
 to run if the chain is moved into `PREVIEW_CHAINS` first, and the build and deploy checks refuse an env naming it), so
 steps 1 and 3 are done but for that. Its independent security review (D1102 Q4, PR 465) found it fit to merge as a
 probe-only candidate and named the switch-on gates below. Step 2/4's probe is run by a person against the env's
@@ -3933,11 +3932,11 @@ by the Tech Lead's decision:
 | A1, gas at the first opcode | Nitro takes the L1 data fee out of a call's gas before it runs. In a run that fee is estimated from the unsigned call and padded by Nitro itself (`PosterDataCost`: 256 units plus 1 %, at the base block's L1 price), so the call starts short of the real send by (256 units + 1 % of the transaction's units + the few bytes the stand-in signature, nonce and tip add) × the L1 price ÷ the base fee: about 8 to 15 gas on a small call at the 2026-12-16 price (600,588 wei a unit, base fee 0.02 gwei), none while the price is 0, far more where L1 data is dear against L2 gas. A contract reading ArbGasInfo's price and `gasleft()` could behave well only when short. It can't be made exact in the window: the real figure is the brotli-compressed size of the signed transaction, whose signature doesn't exist until the user approves, and matching Nitro's padding would mean reproducing its brotli output byte for byte in the browser (which has no brotli encoder) at the inclusion block's price | the Tech Lead accepts it as a known gap (beside behaviour switched by time), or keeps Arbitrum out |
 | A2, PublicNode's intrinsic-gas replay | PublicNode keeps about the latest 128 blocks of state there (32 s); the probe's transfer search now follows the head and replays each transfer at once on both endpoints, and with that PublicNode passed in 4 of 4 full runs on 2026-12-16 (about half had failed before), but a run that finds no transfer near the head still fails it (`not checked`, never a pass) | the person's probe run shows `intrinsic gas: ok` for both endpoints |
 | A3, the block gap and Stylus | `MAX_BLOCK_GAP` is 8 blocks, about 2 s on Arbitrum (about 0.25 s a block): a provider more than 2 s behind gives stale runs (amber, never wrong), and the 2026-12-16 runs saw at most 3; Stylus (WASM) contracts were not tried in a run | the Tech Lead accepts both, or asks for a larger gap or a Stylus test first |
-| A4, the Permit2 pin | one person's read | the second person's re-derive, then 421614 off `PERMIT2_PINS_AWAITING_SECOND_PERSON` in a reviewed change |
+| A4, the Permit2 pin | an agent's read | the Tech Lead's re-derive, then 421614 off `PERMIT2_PINS_AWAITING_TECH_LEAD` in a reviewed change |
 
 Then steps 5 and 6.
 
-### Harmless notes (D1101; a second person re-derives them)
+### Harmless notes (D1101; the Tech Lead re-derives them)
 
 `HARMLESS_NOTES` (`packages/core/src/evm-preview/harmless-notes.ts`) pins the contracts whose exact note on an honest
 coin send keeps the double-check quiet: today WETH9's `Deposit(address indexed dst, uint256 wad)`.
@@ -3948,15 +3947,15 @@ coin send keeps the double-check quiet: today WETH9's `Deposit(address indexed d
 | Base Sepolia (84532) | `0x4200000000000000000000000000000000000006` (the OP Stack predeploy) | `0x83f731a17e6c0cdd04bc6f60b15d3e789e215b71403087b84b48650a1e5cbb21` | `sepolia.base.org`, `base-sepolia-rpc.publicnode.com` |
 
 Each code contains the Deposit topic itself (it is no proxy); the read code is committed as
-`scripts/test/fixtures/harmless-notes-code.json`, and a test checks each pin against it. **Before PR 455 merges** a
-second person re-derives both, on their own machine, from a third provider and the chain's explorer (the address's
+`scripts/test/fixtures/harmless-notes-code.json`, and a test checks each pin against it. **Before PR 455 merges** the
+Tech Lead re-derives both, on their own machine, from a third provider and the chain's explorer (the address's
 verified WETH9), with the same commands as "Permit2 code hash pins" above with `P` set to the WETH address. The
 provider probe then checks each pinned contract on both endpoints (`harmless note WETH9 (…): the known code (…)`;
 no code, other code or two answers that differ fail). **Re-run the probe on Base Sepolia after every OP Stack network
 upgrade** (Base's upgrade notices): its WETH9 is a predeploy that an upgrade can replace, and the engine reads no code
 at run time, so until the probe runs the old pin keeps counting a new code's `Deposit` as harmless. A failing pin is
-fixed by a PR (the new hash re-derived by two people) or by taking the note out. The notes apply on every window,
-the estimate windows included (a direct `deposit()` to WETH9 is a complete run there). A new note gets a pin the same way, in a PR a second person
+fixed by a PR (the new hash re-derived by the Tech Lead) or by taking the note out. The notes apply on every window,
+the estimate windows included (a direct `deposit()` to WETH9 is a complete run there). A new note gets a pin the same way, in a PR the Tech Lead
 re-derives before it merges; a contract at no fixed address (a Safe) can't be one.
 Re-derived by the Tech Lead on 2026-12-16, on their own machine with those commands: Sepolia's `sepolia.gateway.tenderly.co`, `ethereum-sepolia-rpc.publicnode.com`, `sepolia.drpc.org` and `eth-sepolia.blockscout.com` (verified `WETH9`) all printed its pin; Base Sepolia's `base-sepolia.drpc.org`, `sepolia.base.org`, `base-sepolia-rpc.publicnode.com` and `base-sepolia.blockscout.com` (verified `WETH9`) all printed its pin.
 
@@ -4198,7 +4197,8 @@ All four, in this order, before the constant changes on a branch that real users
    `docs/context.md`. Any failure: stop, the constant stays off.
 2. **A security review** of the built change (the branch's diff: the marker, the per-sign-in choice, the silent
    failure's "not given", the wider D995 standing window; `security.md` "The email scope: two orders").
-3. **A second person confirms** (four eyes) after reading the review, before the switch-on branch is merged.
+3. **The Tech Lead confirms** after reading the review, before the switch-on branch is merged (the only signer; an
+   independent agent's re-read of the review is an extra check, not a person, and never confirms it).
 4. **The switch-on branch**: one line, `SIGNIN_FIRST_FOR_RETURNING: boolean = true`, with its test
    (`packages/web/test/auth/signin-first.test.ts` "ships off") changed to match, a `docs/verified` note and this
    section's status updated. The e2e side needs no change for it: `withSigninFirst` (`apps/e2e/src/stack.ts`) takes
@@ -4281,25 +4281,27 @@ today:
 
 - **The switch**: the manifest's `approvalWindow.reviewedPrograms`, independent of the other three. No manifest has it.
   Who turns it on: the Tech Lead.
-- **The review**: an entry counts only once its `review` names both reviewers (the Tech Lead and Mark Jones), a date,
+- **The review**: an entry counts only once its `review` is signed by the Tech Lead (`signer`, the only signer), a date,
   the entry itself (id, program, `code` records), its note at `docs/program-reviews/<partner>/<date>-<entry>.md` with
   that note's sha-256, and its decision (`docs/program-review.md`, the procedure), and the note is in the build's
   notes table `PROGRAM_REVIEW_NOTES` with the same hash. All four are `review: null` today. The two swap entries also wait on
   Sodax's answer S1 (`waitsOn: ['S1']`, the refund line) and count only once that is cleared. With the switch on and
   nothing signed the window is byte for byte as before.
 
-### Signing an entry (after the two-person review, by people)
+### Signing an entry (after the review, by the Tech Lead)
 
-1. Follow `docs/program-review.md` for the entry: both reviewers read the program at the pinned source, write the note,
-   and record a decision.
+1. Follow `docs/program-review.md` for the entry: the Tech Lead reads the program at the pinned source, writes or
+   approves the note, and records a decision. Before signing, an independent agent re-reads every source as an extra
+   check (a check, not a person: it never signs, and its re-read alone leaves the entry unsigned).
 2. In `reviewed-programs.ts`, add the note to `PROGRAM_REVIEW_NOTES` (its path and sha-256) and set the entry's
-   `review` (both names, the date, the note's path and sha-256, the decision, and the entry's `entry`, `program` and
+   `review` (`signer: 'Ting Tze Chuen'`, optionally `agentRecheck` with a line on the agent's re-read, the date, the note's path and sha-256, the decision, and the entry's `entry`, `program` and
    `code`). For a swap, empty `waitsOn` only once S1 is answered. For a swap whose note also covers the partner fee
-   (piece D, D1089; the draft for the two people is `docs/program-review-drafts/sodax-intents-fee.md`), add `fees`:
+   (piece D, D1089; the draft for the Tech Lead is `docs/program-review-drafts/sodax-intents-fee.md`), add `fees`:
    the implementation and code hash of `SODAX_FEE_READING` exactly; without it a swap with a fee stays red.
    `pnpm --filter @hana-id/core test` pins every field
    (`test/reviewed-programs.test.ts`: the table must be exactly the notes on disk, each note must match its sha-256,
-   the decision file must exist, and both reviewers must be named in the procedure).
+   the decision file must exist, and the signer must be named in the procedure; any other signer, or a `second`
+   person, is refused).
 3. Merge as usual, then deploy the env's page Workers (only the auth pages change).
 
 ### Removing an entry (a program upgrade, a bug, a doubt)
@@ -4316,7 +4318,7 @@ The "Fee" row rests on Journear's reading of Sodax's intents implementation, pin
 `sodax-intents` it prints `affected: sodax-intents … it carries sodax-base-swap, sodax-stellar-swap, the partner fee
 row (SODAX_FEE_READING)`: switch the reviewed calls off as below. Recording the new code (a re-review) means changing
 the record and `SODAX_FEE_READING` together in one PR; a signed `fees` then no longer matches, so the row stays off
-until the two people sign again. **Nothing turns the row off by itself:** the window reads no chain, so after a Sodax
+until the Tech Lead signs again. **Nothing turns the row off by itself:** the window reads no chain, so after a Sodax
 upgrade every deployed window keeps showing the row (and the swap cards) until a person runs the check, switches the
 reviewed calls off and deploys the pages (`security.md` open issue (u)).
 
@@ -9203,9 +9205,9 @@ and both owner Safes; so every record carries at least one reading.
    provider stays broken, replace it in the record with another operator's public endpoint (a reviewed change, in its
    own PR). Never deploy reviewed Sodax calls on a check that didn't pass.
 
-**Never edit the record to make the check pass.** A new value goes in only with a re-review by the two people of the
-program review, in the same PR as their note, with the new block, ledger and date in `read`. A new `sodax-intents` implementation or code hash also changes `SODAX_FEE_READING` in
-`packages/core/src/reviewed-programs.ts` in that PR (a core test holds the two equal), after the two people have read
+**Never edit the record to make the check pass.** A new value goes in only with a re-review signed by the Tech Lead (the
+program review), in the same PR as its note, with the new block, ledger and date in `read`. A new `sodax-intents` implementation or code hash also changes `SODAX_FEE_READING` in
+`packages/core/src/reviewed-programs.ts` in that PR (a core test holds the two equal), after the Tech Lead has read
 the new code's fee lines: every signed `fees` then names the old pin and no longer counts.
 
 **Recorded values** (first read 2026-12-15; every value read again 2026-12-16 at 17:08Z, after the hub wallet's code,

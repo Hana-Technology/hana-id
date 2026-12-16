@@ -5560,12 +5560,13 @@ A card (`docs/architecture.md` "Reviewed program calls") says, without the red "
 bridge takes and where its payout lands. That is a stronger statement than any other window makes about a program
 call, so it rests on gates that all fail closed:
 
-- **Two people, not code, put an entry live**: an entry counts only with a review naming both reviewers (different
-  people), the entry's own id, program and upgrade-watch records, a date, a decision, and its note at
+- **A person, not code, puts an entry live**: an entry counts only with a review signed by the Tech Lead, the only
+  signer (a record naming anyone else, or a `second` person, is refused; an independent agent's re-read before signing
+  is an extra check, recorded at most as the optional `agentRecheck` note, and never signs), the entry's own id, program and upgrade-watch records, a date, a decision, and its note at
   `docs/program-reviews/<partner>/<date>-<entry>.md` with a non-zero sha-256 that the build's checked-in notes table
   (`PROGRAM_REVIEW_NOTES`) holds for that path; the gate checks all of it at run time (`isSignedReview`). The core
   tests read the real files: the table is exactly the notes on disk, and each signed record's note, decision and
-  reviewers (`docs/program-review.md`) are there. Every entry is unsigned and the table is empty today; the swaps also
+  signer (`docs/program-review.md`) are there. Every entry is unsigned and the table is empty today; the swaps also
   wait on Sodax's S1. With anything missing the window is today's, byte for byte (tests).
 - **The window's own reading only**: the card comes from the window's decoding of the bytes it signs (the shared
   reader, piece A), checked against the pinned table and the entry's program and chain; nothing from the partner page
@@ -6426,7 +6427,7 @@ for a second tab without a new message.
   begins (the same notices as without a hold).
 
 **A linked member goes ahead too (D1043, decided by the Tech Lead on 2026-12-11; not deployed; a security review
-of the built rule and a second person's confirmation are required before merge).** `judgeMember` (`standing.ts`) is
+of the built rule and the Tech Lead's confirmation are required before merge).** `judgeMember` (`standing.ts`) is
 a second way to qualify, for a Google identity that is an active member of another identity's wallet (root `R`).
 
 *What the awaited match did for a member, and what replaces it.* It could attach no link (the issuer gives a member
@@ -7364,7 +7365,7 @@ What the engine guarantees (each a test in `packages/core/test/evm-preview/` or 
   asks for them by name (`probeCandidate`); the window never does (web tests read the pages' source for the names and
   the chain ids), and the manifest's list, the build's check and the window still refuse them. The probe fails a
   candidate with no Permit2 code (a chain without Permit2 is left out, D1096) and any candidate whose code hash isn't
-  pinned. Arbitrum Sepolia's pin is committed but awaits the second person's re-derive (operations.md "Permit2 code
+  pinned. Arbitrum Sepolia's pin is committed but awaits the Tech Lead's re-derive (operations.md "Permit2 code
   hash pins"); it reaches no window until the chain moves to `PREVIEW_CHAINS`, which needs that re-derive first. No mainnet is a candidate
   (a test over every mainnet Journear knows).
 - **The double-check compares raw units from the transaction itself** (phase 5, D1096): `cardPromise` pairs each row of
@@ -7619,8 +7620,8 @@ the probe's tipped run fail; the block gap between the two providers was at most
 may run different Nitro builds; Stylus (WASM) contracts were not tried (gate A3); and PublicNode keeps only about the latest 128 blocks of state on
 this chain, so the probe's intrinsic-gas replay passes for it only when a transfer near the head is found (the search
 follows the head and replays at once since the review of PR 465, and then passed in 4 of 4 runs; a run that finds none fails, `not checked`, never a
-pass; gate A2). The Permit2 pin awaits the second person's re-derive and is on
-`PERMIT2_PINS_AWAITING_SECOND_PERSON` (gate A4): the pages' build refuses to run while a chain the engine covers is
+pass; gate A2). The Permit2 pin awaits the Tech Lead's re-derive and is on
+`PERMIT2_PINS_AWAITING_TECH_LEAD` (gate A4): the pages' build refuses to run while a chain the engine covers is
 on it, and the build and deploy checks refuse an env naming one. The L1 data fee was decided to go ahead untested (D1102 Q2); on the 2026-12-16
 probe run its price was in fact non-zero and each fee run matched what left the account to the wei on both
 providers, but the probe says on every run whether it was exercised.

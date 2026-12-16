@@ -30,4 +30,4 @@ export { listedTokens, previewSource, type PreviewSourceOptions } from './source
 export { fetchTransport, isEndpointUrl } from './transport.ts';
 export type { AssetDelta, CountChange, ItemChange, PermissionChange, Permit2Allowance, PreviewAsset, PreviewFailWhy, PreviewRequest, PreviewRun, PreviewSource, PreviewTransport, PreviewUnavailableCause, PreviewUnavailableWhy } from './types.ts';
 export { NO_PREVIEW, notTriedView, previewKind, previewView, previewWanted, type CompleteEstimatedMovement, type CompleteEstimatedPermission, type CompletePreviewView, type EstimatedMovement, type EstimatedPermission, type PartialEstimatedPermission, type PartialPreviewView, type PreviewLine, type PreviewLineCode, type PreviewView } from './view.ts';
-export { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_SECOND_PERSON } from './permit2-pins.ts';
+export { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD } from './permit2-pins.ts';

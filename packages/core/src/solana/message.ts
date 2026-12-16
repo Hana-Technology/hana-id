@@ -23,7 +23,7 @@
 //      direction-changing or invisible character), and holds no default-ignorable code point, no blank-looking
 //      character, no \r but before \n, no enclosing or overlay mark and no more than two combining marks in a row
 //      (stricter than the other chains), so what the window shows is exactly what is signed;
-//   7. if any line reads as a Sign In With Solana header once loosened (signInHeaderIn), the first line ends exactly
+//   7. if the text reads as a Sign In With Solana header once loosened (signInHeaderIn), the first line ends exactly
 //      " wants you to sign in with your Solana account:" and the second is exactly the user's address
 //      (`solana_sign_in_other_address`). The same for an off-chain body.
 //
@@ -161,17 +161,18 @@ export function solanaSignInLines(text: string): { readonly domain: string; read
   return { domain: first.slice(0, -SOLANA_SIGN_IN_FIRST_LINE_END.length).replace(/^https?:\/\//u, ''), address: lines[1] ?? null };
 }
 
-// The header's words as signInHeaderIn compares them: lower case, no spaces.
+// The header's words as signInHeaderIn compares them: lower-case letters only.
 const LOOSE_HEADER = 'wantsyoutosigninwithyoursolanaaccount';
 
 /**
- * True when any line reads as a Sign In With Solana header once loosened: NFKD, combining marks taken out, lower
- * case, every space taken out (so a trailing space or tab, a mark after the colon, another case, a full-width form,
- * a double or thin space, or the header on a later line can't hide it). Look-alike letters of other scripts (a
- * Cyrillic о in "Solana") still read as other words: there is no confusables table here.
+ * True when the text, read as letters only, holds the Sign In With Solana header's words: NFKD, lower case, then every
+ * character that isn't a letter (\P{L}: spaces, line breaks, punctuation, digits, marks) taken out, over the whole
+ * text at once. So a space or tab or mark after the colon, another case, full-width forms, double or thin spaces,
+ * punctuation inside it ("sign-in", "Solana_account") or the header split across lines can't hide it. Look-alike
+ * letters of other scripts (a Cyrillic о in "Solana") still read as other words: there is no confusables table here.
  */
 function signInHeaderIn(text: string): boolean {
-  return text.split('\n').some((line) => line.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s/gu, '').includes(LOOSE_HEADER));
+  return text.normalize('NFKD').toLowerCase().replace(/\P{L}/gu, '').includes(LOOSE_HEADER);
 }
 
 /**

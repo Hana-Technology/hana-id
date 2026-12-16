@@ -37,7 +37,7 @@ import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { IDENTITY_SECRET_FILES, identitySealKeyId, type Manifest, type PinnedSponsorDelegates, accountIdFields, apiRpcFallbacksOf, customDomainPlacement, emailIssuerUrl, evmSponsorDelegateProblems, hanaOwnOrigins, isLocalEnv, isLoopbackHost, loadEnv, longSessionsDevEnvProblem, neonPlanVar, p256Thumbprint, removalAlarmDefaults, repoRoot } from '@hana-id/env';
+import { IDENTITY_SECRET_FILES, identitySealKeyId, type Manifest, type PinnedSponsorDelegates, accountIdFields, apiRpcFallbacksOf, customDomainPlacement, emailIssuerUrl, evmSponsorDelegateProblems, hanaOwnOrigins, isLocalEnv, isLoopbackHost, loadEnv, longSessionsDevEnvProblem, neonPlanVar, p256Thumbprint, removalAlarmDefaults, repoRoot, solanaDevEnvProblem, solanaOrigins } from '@hana-id/env';
 import { LOCAL_D1_PLACEHOLDER, rehearsalLine, usageCaptureLine } from '@hana-id/env/gen-report';
 import { secp256k1 } from '@noble/curves/secp256k1';
 import { keccak_256 } from '@noble/hashes/sha3';
@@ -125,6 +125,18 @@ export function evmSponsorVars(m: Manifest, pinned: PinnedSponsorDelegates | und
   const setting = parseEvmSponsorConfig(value, { network: m.network, envName: m.name, pinnedDelegates: pinned });
   if (setting.status !== 'configured') throw new Error(`envs/${m.name}.json evm.sponsor: the API would refuse it (${setting.problem ?? setting.reason})`);
   return { EVM_SPONSOR: value };
+}
+
+/**
+ * Solana phase 1's var (manifest `solana`): SOLANA_RPC_ORIGINS, the devnet providers' origins as a JSON array, which
+ * the vault page's CSP `connect-src` adds (the vault asks them about a transaction's blockhash). Empty without the
+ * block (Solana off: the CSP is as before). Refused outside a testnet `local*`/`sandbox*` env, as the schema does.
+ */
+export function solanaVars(m: Manifest): Record<string, string> {
+  if (!m.solana) return {};
+  const problem = solanaDevEnvProblem(m);
+  if (problem) throw new Error(problem);
+  return { SOLANA_RPC_ORIGINS: JSON.stringify(solanaOrigins(m.solana)) };
 }
 
 /** The EVM relayer object's binding and the migration that creates its class (D851). */
@@ -255,6 +267,7 @@ export function wranglerConfig(m: Manifest, d1Id: string, opts: { usageHyperdriv
       ...(m.near?.relay ? { NEAR_RELAY: nearRelayVar(m.near.relay) } : {}),
       // EVM gas sponsorship (D834): relayer, chains, limits and the staff-only allowlist; its key is the secret EVM_RELAY_KEYS.
       ...evmSponsorVars(m, opts.sponsorDelegates),
+      ...solanaVars(m),
       // D872: the Neon plan's monthly compute allowance (a free plan), only when the manifest sets one: the API notes
       // each ledger wake-up in D1 and raises `neon_compute_high` at 70% and 90% of the estimate.
       ...(m.usage?.neonPlan ? { NEON_PLAN: neonPlanVar(m.usage.neonPlan) } : {}),

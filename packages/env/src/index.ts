@@ -43,6 +43,7 @@ export {
   type EvmPreview,
   type EvmPreviewProblem,
 } from './evm-preview.ts';
+export { solanaDevEnvProblem, solanaEndpoints, solanaOrigins, solanaProblems, solanaRules, solanaSchema, type SolanaBlock, type SolanaProblem } from './solana.ts';
 export {
   accessSessionDurationOf,
   accessSessionDurationProblem,

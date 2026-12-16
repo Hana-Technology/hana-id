@@ -16,7 +16,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { type Manifest, type PinnedSponsorDelegates, emailIssuerUrl, evmPreviewDevEnvProblem, evmPreviewPageChains, evmPreviewPinProblems, evmSponsorDelegateProblems, evmSponsorPageChains, isDevEnv, isLocalEnv, loadEnv, repoRoot } from '@hana-id/env';
+import { type Manifest, type PinnedSponsorDelegates, emailIssuerUrl, evmPreviewDevEnvProblem, evmPreviewPageChains, evmPreviewPinProblems, evmSponsorDelegateProblems, evmSponsorPageChains, isDevEnv, isLocalEnv, loadEnv, repoRoot, solanaDevEnvProblem } from '@hana-id/env';
 import { PERMIT2_CODE_HASHES, isEndpointUrl, isPreviewChain } from '@hana-id/core/evm-preview';
 import { SPONSOR_DELEGATES } from '@hana-id/core/evm-sponsor';
 import { REVIEWED_NEAR_DEPLOYS } from '@hana-id/core';
@@ -60,6 +60,8 @@ export function hanaEnv(m: Manifest): HanaEnv | null {
     ...(m.approvalWindow?.reviewedPrograms === true ? { reviewedPrograms: true as const } : {}),
     // Journear's reviewed NEAR contracts (D885): only those core records as deployed and locked on this env.
     ...nearReviewedOf(m),
+    // Solana phase 1 (D1095): the switch and its devnet providers. Absent: off (solanaProblems refuses it outside dev envs).
+    ...(m.solana ? { solana: { network: m.solana.network, rpc: m.solana.rpc, ...(m.solana.rpcFallback !== undefined ? { rpcFallback: m.solana.rpcFallback } : {}) } } : {}),
   };
 }
 
@@ -153,7 +155,10 @@ function includedEnvs(manifests: readonly Manifest[]): HanaEnv[] {
  */
 export function envsModule(manifests: readonly Manifest[], opts: { forPackage?: boolean; sponsorDelegates?: PinnedSponsorDelegates; permit2Pins?: Readonly<Record<number, string>> } = {}): string {
   const envs = includedEnvs(manifests);
-  const problems = [...envs.flatMap((e) => [ckdKeyProblem(e), ...placeholderProblems(e)]), ...manifests.flatMap((m) => [...sponsorProblems(m, opts.sponsorDelegates), ...previewProblems(m, opts.permit2Pins)])].filter((p): p is string => p !== null);
+  const problems = [
+    ...envs.flatMap((e) => [ckdKeyProblem(e), ...placeholderProblems(e)]),
+    ...manifests.flatMap((m) => [...sponsorProblems(m, opts.sponsorDelegates), ...previewProblems(m, opts.permit2Pins), ...(hanaEnv(m) === null ? [] : [solanaDevEnvProblem(m)])]),
+  ].filter((p): p is string => p !== null);
   if (problems.length > 0) throw new Error(`Can't build the Hana pages:\n${problems.join('\n')}`);
   const packageProblem = opts.forPackage ? packageEnvsProblem(envs) : null;
   if (packageProblem) throw new Error(`Can't build the @hana-id/web package: ${packageProblem}`);

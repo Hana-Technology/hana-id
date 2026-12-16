@@ -88,6 +88,12 @@ export interface Env {
    * allowlist as JSON (evm/sponsor-config.ts). Absent or unreadable: sponsorship is unconfigured (off).
    */
   EVM_SPONSOR?: string;
+  /**
+   * Optional var (manifest `solana`, Solana phase 1): a JSON array of the devnet providers' origins, which the vault
+   * page's CSP connect-src adds. Absent or unreadable: no Solana origin (the vault's Solana check then can't reach a
+   * provider and refuses; nothing else changes).
+   */
+  SOLANA_RPC_ORIGINS?: string;
   /** Optional secret (D834): JSON array of one `0x`-hex secp256k1 private key, the EVM relayer EOA's (`relayerAddress`). */
   EVM_RELAY_KEYS?: string;
   /**

@@ -167,3 +167,36 @@ export function isNearPublicKey(text: unknown): text is string {
     return false;
   }
 }
+
+// ---- Solana ----
+
+const BASE58_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/u;
+
+/** A Solana address: base58 (Bitcoin alphabet, no checksum) of a 32-byte Ed25519 public key. */
+export function solanaAddress(publicKey: Uint8Array): string {
+  if (publicKey.length !== 32) throw new Error('Solana Ed25519 public key must be 32 bytes');
+  return base58.encode(publicKey);
+}
+
+/**
+ * The 32 bytes of a Solana address, strictly: 32 to 44 base58 characters that decode to exactly 32 bytes and encode
+ * back to the same text (no leading-zero or other second spelling). Off-curve addresses (program-derived ones) pass:
+ * they are valid recipients.
+ */
+export function parseSolanaAddress(text: string): Bytes {
+  if (typeof text !== 'string' || !BASE58_RE.test(text)) throw new Error('Malformed Solana address');
+  const bytes = toBytes(base58.decode(text));
+  if (bytes.length !== 32 || base58.encode(bytes) !== text) throw new Error('Malformed Solana address');
+  return bytes;
+}
+
+/** True for a canonical Solana address (parseSolanaAddress). */
+export function isSolanaAddress(text: unknown): text is string {
+  if (typeof text !== 'string') return false;
+  try {
+    parseSolanaAddress(text);
+    return true;
+  } catch {
+    return false;
+  }
+}

@@ -34,6 +34,10 @@ import {
   signNearTransaction,
   signNep413Message,
   type NearPublicKey,
+  decodeSolanaMessage,
+  isSolanaAddress,
+  signSolanaTransfer,
+  solanaPlainTransfer,
 } from '@hana-id/core';
 import { withChainKey } from '@hana-id/core/derivation';
 import { isSponsorDomain } from '@hana-id/core/evm-sponsor';
@@ -48,11 +52,15 @@ import {
 } from '@hana-id/core/signers/stellar';
 import { VaultError } from './errors.ts';
 
-/** The session's addresses: Stellar and EVM, and NEAR's implicit account id (D720; absent only in old test doubles). */
+/**
+ * The session's addresses: Stellar and EVM, NEAR's implicit account id (D720; absent only in old test doubles), and
+ * the Solana address (only in a build with the manifest's `solana` switch on).
+ */
 export interface SigningAddresses {
   stellar: string;
   evm: string;
   near?: string;
+  solana?: string;
 }
 
 export type SignRequest = Extract<PortRequest, { method: SignMethod }>;
@@ -127,7 +135,8 @@ export function approvalSubject(request: SignRequest, addresses: SigningAddresse
   refuseReservedRaw(request, rules);
   const chain = approvalChain(request);
   if (chain === 'near' && !isNearImplicitAccountId(addresses.near)) throw new VaultError(ErrorCode.unsupportedMethod, 'This session has no NEAR account');
-  const address = chain === 'stellar' ? addresses.stellar : chain === 'near' ? (addresses.near as string) : addresses.evm;
+  if (chain === 'solana' && (addresses.solana === undefined || !isSolanaAddress(addresses.solana))) throw new VaultError(ErrorCode.unsupportedMethod, 'This session has no Solana address');
+  const address = chain === 'stellar' ? addresses.stellar : chain === 'near' ? (addresses.near as string) : chain === 'solana' ? (addresses.solana as string) : addresses.evm;
   switch (request.method) {
     case 'stellar_signTransaction':
     case 'stellar_signAuthEntry':
@@ -161,6 +170,12 @@ export function approvalSubject(request: SignRequest, addresses: SigningAddresse
     throw new VaultError(ErrorCode.unauthorized, 'The request is malformed', { reason: 'invalid_request' });
   }
   if (sponsorDomain) throw sponsorDomainRefusal();
+  // Solana, phase 1: only a plain SOL send from this address, refused here before any popup in the rule's words
+  // (solana/codec.ts solanaPlainTransfer; the window and the signer check the same rule again).
+  if (request.method === 'solana_signTransaction') {
+    const checked = solanaPlainTransfer(decodeSolanaMessage(content.bytes), address);
+    if (!checked.ok) throw new VaultError(ErrorCode.unauthorized, checked.message, { reason: checked.reason, chain: 'solana' });
+  }
   // NEAR: the bytes must decode (codec.ts, strict), and name this account and its key as the signer (D722).
   if (request.method === 'near_signTransaction' || request.method === 'near_signDelegateAction') {
     let signer: { account: string; key: NearPublicKey };
@@ -295,6 +310,12 @@ export function signRequest(prk: Uint8Array, request: SignRequest, subject: Appr
         const signed = withChainKey(prk, 'near', ACCOUNT, (seed) => signNep413Message(seed, bytes));
         if (signed.accountId !== subject.address) throw new Error('The NEAR key is not the session’s account');
         return signed;
+      }
+      case 'solana_signTransaction': {
+        // The approved bytes: the message, re-decoded and re-checked by the signer against the plain-send rule from
+        // this key's own address, so it signs only a message whose fee payer is the key's (the subject's) address.
+        const bytes = again.bytes;
+        return withChainKey(prk, 'solana', ACCOUNT, (seed) => signSolanaTransfer(seed, bytes));
       }
       case 'evm_sendSponsored':
         // Never reached: approvalSubject refuses it; vault/evm-sponsor.ts signs sponsored actions.

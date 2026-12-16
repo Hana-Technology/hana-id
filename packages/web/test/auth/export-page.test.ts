@@ -45,7 +45,7 @@ const SUB = '110248495921238986420';
 const PATH = `${SCOPE}#google#${SUB}#0`;
 
 /** The address the fixed MPC network gives PATH (S doesn't depend on the ephemeral app key). */
-function addressFor(chain: 'stellar' | 'evm' | 'near', path = PATH): string {
+function addressFor(chain: 'stellar' | 'evm' | 'near' | 'solana', path = PATH): string {
   const { expected } = simulateMpc(newAppKey().publicKey.AppPublicKeyPV.pk1, ckdAppId(ENV.signer, path), NET);
   const prk = extractPrk(Uint8Array.from(expected));
   return chainAddress(prk, chain, 0);
@@ -84,7 +84,7 @@ interface Run {
 
 function run(
   o: {
-    chain?: 'stellar' | 'evm' | 'near';
+    chain?: 'stellar' | 'evm' | 'near' | 'solana';
     address?: string;
     config?: AppConfig;
     loginPath?: string;
@@ -875,6 +875,18 @@ describe('/export', () => {
     expect(page.errorCode).toBe('config_mismatch');
   });
 
+  it('refuses (config_mismatch) a Solana export in a build with the Solana switch off', async () => {
+    const win = new FakeWindow('/export');
+    const vault = remoteWindow();
+    win.opener = asWindow(vault);
+    const getApp = vi.fn(async () => appConfig());
+    const page = startExportPage({ win, env: ENV, api: { getApp } as unknown as AuthApi, near: {} as NearReader });
+    win.message({ v: 1, t: 'hana:export-context', pk: PK, appName: 'A', parentOrigin: PARTNER, scopeId: SCOPE, signer: ENV.signer, keyIndex: 0, chain: 'solana', address: addressFor('solana') }, ENV.vaultOrigin, vault);
+    await vi.waitFor(() => expect(page.state).toBe('error'));
+    expect(page.errorCode).toBe('config_mismatch');
+    expect(getApp).not.toHaveBeenCalled();
+  });
+
   it('answers auth-hello only from the child it opened, on authOrigin', async () => {
     const r = run();
     await vi.waitFor(() => expect(r.page.state).toBe('ready'));
@@ -1301,6 +1313,19 @@ describe('/export', () => {
       // Anything else in the field (a malformed or partial answer) is "no NEAR": nothing sent.
       const other = await toReveal({ chain: 'near', address, config: appConfig({ walletChains: 'near' }) });
       expect(Object.keys(other.r.loginBodies[0] as object)).not.toContain('exportChain');
+    });
+
+    it('copies a Solana key as base58(seed ‖ public key), the 64-byte form Phantom and solana-keygen import; names no chain to the API', async () => {
+      const address = addressFor('solana');
+      const env = { ...ENV, solana: { network: 'devnet' as const, rpc: 'https://api.devnet.solana.com' } };
+      const { r, copy } = await toReveal({ chain: 'solana', address, env, config: appConfig({ walletChains: ['stellar', 'evm', 'near'] }) });
+      expect(pageText()).toContain('Your Solana key');
+      click(copy);
+      await flush();
+      expect(r.clipboardWrites[0]).toMatch(/^[1-9A-HJ-NP-Za-km-z]{80,90}$/u);
+      expect(addressOfExport('solana', r.clipboardWrites[0] as string)).toBe(address);
+      // No API takes 'solana' in exportChain yet (it would refuse the value with a 400): none is sent.
+      expect(Object.keys(r.loginBodies[0] as object)).not.toContain('exportChain');
     });
 
     it('copies an EVM key as 0x + 64 lowercase hex', async () => {

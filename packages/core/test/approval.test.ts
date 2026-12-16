@@ -125,13 +125,20 @@ describe('approval subject validation', () => {
       ['near_message', 'near'],
       ['near_delegate', 'near'],
       ['evm_sponsored', 'evm'],
+      ['solana_tx', 'solana'],
     ]);
   });
 
   it.each([
     ['a kind on the wrong chain', { ...base, chain: 'evm', context: { chainId: 1 } }],
     ['an unknown kind', { ...base, kind: 'eth_sign' }],
-    ['an unknown chain', { ...base, chain: 'solana' }],
+    ['an unknown chain', { ...base, chain: 'sui' }],
+    ['a Solana kind on Stellar', { ...base, kind: 'solana_tx', context: { solanaNetwork: 'devnet' } }],
+    ['a Solana transaction without its network', { ...base, kind: 'solana_tx', chain: 'solana', context: {} }],
+    ['a Solana transaction on mainnet', { ...base, kind: 'solana_tx', chain: 'solana', context: { solanaNetwork: 'mainnet' } }],
+    ['a Solana transaction on testnet', { ...base, kind: 'solana_tx', chain: 'solana', context: { solanaNetwork: 'testnet' } }],
+    ['a NEAR network on a Solana transaction', { ...base, kind: 'solana_tx', chain: 'solana', context: { nearNetwork: 'testnet' } }],
+    ['a raw Solana request', { ...base, kind: 'raw', chain: 'solana', context: {}, bytes: new Uint8Array(32) }],
     ['an EVM context on Stellar', { ...base, context: { chainId: 1 } }],
     ['extra context keys', { ...base, context: { networkPassphrase: 'x', chainId: 1 } }],
     ['an empty passphrase', { ...base, context: { networkPassphrase: '' } }],
@@ -179,6 +186,9 @@ describe('approval subject validation', () => {
     expect(approvalContextString('near', { nearNetwork: 'testnet' })).toBe('near:testnet');
     expect(approvalContextString('near', { nearNetwork: 'mainnet' })).toBe('near:mainnet');
     expect(approvalContextString('near', {})).toBe('');
+    expect(approvalContextString('solana', { solanaNetwork: 'devnet' })).toBe('solana:devnet');
+    expect(approvalContextString('solana', {})).toBe('');
+    expect(() => approvalContextString('solana', { nearNetwork: 'testnet' } as never)).toThrow();
   });
 
   it('gives each kind its context: passphrase, chain ID or none', () => {
@@ -194,6 +204,7 @@ describe('approval subject validation', () => {
       ['near_message', 'none'],
       ['near_delegate', 'nearNetwork'],
       ['evm_sponsored', 'chainId'],
+      ['solana_tx', 'solanaNetwork'],
     ]);
   });
 

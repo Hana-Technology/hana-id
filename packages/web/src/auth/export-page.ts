@@ -36,6 +36,7 @@
 import {
   ApiError,
   type AppConfig,
+  type WalletChain,
   type CkdResult,
   EMAIL_PROVIDER,
   type EmailChainKey,
@@ -111,7 +112,18 @@ const RELAY_WAIT_S = 25;
 /** How often the child popup's `closed` is checked until it connects. */
 const CHILD_WATCH_MS = 500;
 /** Each chain's name in the window's words (D853: "Ethereum-style", never "EVM"). */
-const CHAIN_NAMES = { stellar: 'Stellar', evm: 'Ethereum-style', near: 'NEAR' } as const;
+const CHAIN_NAMES = { stellar: 'Stellar', evm: 'Ethereum-style', near: 'NEAR', solana: 'Solana' } as const;
+
+/**
+ * The login body's `exportChain` (the API's key_exported event label, D430): 'near' only to an API that lists it in
+ * walletChains (D755), and never 'solana' (no API takes it yet, and an API refuses a value it doesn't know with a 400
+ * that would fail the export): such an export's event is recorded with no chain, as an older NEAR export's (D724).
+ */
+export function exportChainField(chain: WalletChain, app: AppConfig | null): { exportChain?: 'stellar' | 'evm' | 'near' } {
+  if (chain === 'solana') return {};
+  if (chain === 'near' && !(app && apiTakesNear(app))) return {};
+  return { exportChain: chain };
+}
 
 /**
  * Every line the passkey step adds, as the Tech Lead chose them; nothing else is drawn in words for it. The step's
@@ -416,6 +428,8 @@ export function startExportPage(deps: ExportPageDeps): ExportPage {
   async function checkContext(msg: WindowMessage<'hana:export-context'>): Promise<void> {
     try {
       if (msg.signer !== env.signer) throw new PageError('config_mismatch', safetyStop('the app'));
+      // A Solana export only in a build with the Solana switch on (the vault reports no Solana address otherwise).
+      if (msg.chain === 'solana' && !env.solana) throw new PageError('config_mismatch', safetyStop('the app'));
       try {
         app = await api.getApp(msg.pk, msg.parentOrigin);
       } catch (err) {
@@ -663,7 +677,7 @@ export function startExportPage(deps: ExportPageDeps): ExportPage {
         // The API's key_exported event names the chain (D430): a label only, never relayed or in the nonce. 'near' only
         // to an API that lists it in walletChains (D755): an older one refuses the value with a 400 that would fail the
         // export, so a NEAR export sends none to it and its event is recorded with no chain (D724).
-        ...(ctx.chain !== 'near' || apiTakesNear(app) ? { exportChain: ctx.chain } : {}),
+        ...exportChainField(ctx.chain, app),
       };
       idToken = null;
       let result: CkdResult;
@@ -975,7 +989,7 @@ export function startExportPage(deps: ExportPageDeps): ExportPage {
         signature: jsonBytes(signature),
         pk1,
         pk2,
-        ...(ctx.chain !== 'near' || apiTakesNear(app) ? { exportChain: ctx.chain } : {}),
+        ...exportChainField(ctx.chain, app),
       };
       proof = null;
       let result: CkdResult;

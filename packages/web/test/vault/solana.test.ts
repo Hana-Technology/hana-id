@@ -1,0 +1,244 @@
+// Solana in the vault (phase 1): the address in the addresses (only with the build's `solana` switch and an SDK of
+// SOLANA_SDK_MIN or later), derived again at unlock (never stored), solana_signTransaction behind the approval popup
+// for a plain SOL send only, the devnet blockhash check on every provider (fail closed), and the export's context.
+import { ed25519 } from '@noble/curves/ed25519';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { SOLANA_REFUSALS, SOLANA_SDK_MIN, base64Decode, base64Encode, decodeSolanaTransaction, isSolanaAddress, parseSolanaAddress, sha256, utf8 } from '@hana-id/core';
+import { base58 } from '@scure/base';
+import { openRecordStore, recordKey } from '../../src/vault/record.ts';
+import type { HanaEnv } from '../../src/hana-env.ts';
+import { APP_ID, Browser, ENV, type Google, SCOPE, SOLANA_RPC, SOLANA_RPC_FALLBACK, type Tab, answer, google, login, makeConfig, openApproval, readyTab, waitLauncher } from './harness.ts';
+
+let g: Google;
+const tabs: Tab[] = [];
+beforeAll(async () => {
+  g = await google();
+});
+afterEach(() => {
+  for (const t of tabs.splice(0)) {
+    t.close();
+    t.browser.timers.dispose();
+  }
+});
+
+const SDK = SOLANA_SDK_MIN;
+const SOLANA_ENV: HanaEnv = Object.freeze({ ...ENV, solana: { network: 'devnet' as const, rpc: SOLANA_RPC, rpcFallback: SOLANA_RPC_FALLBACK } });
+const ONE_PROVIDER: HanaEnv = Object.freeze({ ...ENV, solana: { network: 'devnet' as const, rpc: SOLANA_RPC } });
+const LIVE = 'pk_live_1111111111111111111111';
+const BLOCKHASH = sha256(utf8('a devnet blockhash'));
+const RECIPIENT = sha256(utf8('a recipient'));
+const MEMO_PROGRAM = base58.decode('MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr');
+
+interface SolanaSession {
+  t: Tab;
+  addresses: { stellar: string; evm: string; near: string; solana: string };
+}
+
+async function session(o: Parameters<typeof readyTab>[1] = {}, browser = new Browser()): Promise<SolanaSession> {
+  const t = await readyTab(browser, { googleJwk: g.jwk, sdk: SDK, env: SOLANA_ENV, ...o });
+  tabs.push(t);
+  const { reply } = await login(t, g);
+  const addresses = (reply.result as { addresses: SolanaSession['addresses'] }).addresses;
+  for (const p of [SOLANA_RPC, SOLANA_RPC_FALLBACK]) t.browser.backend.solanaBlockhashes.set(p, new Set([base58.encode(BLOCKHASH)]));
+  return { t, addresses };
+}
+
+const u32 = (n: number) => {
+  const b = new Uint8Array(4);
+  new DataView(b.buffer).setUint32(0, n, true);
+  return b;
+};
+const u64 = (n: bigint) => {
+  const b = new Uint8Array(8);
+  new DataView(b.buffer).setBigUint64(0, n, true);
+  return b;
+};
+
+/** A legacy message: one System Program transfer from `from` to `to` (the shape @solana/web3.js makes), or `over`'s variant. */
+function message(from: Uint8Array, over: { to?: Uint8Array; lamports?: bigint; program?: Uint8Array; payer?: Uint8Array; blockhash?: Uint8Array; twice?: boolean } = {}): Uint8Array {
+  const payer = over.payer ?? from;
+  const to = over.to ?? RECIPIENT;
+  const data = [...u32(2), ...u64(over.lamports ?? 250_000_000n)];
+  const ix = [2, 2, 0, 1, data.length, ...data];
+  if (over.payer) {
+    // Another fee payer: [payer, from] both sign.
+    return Uint8Array.from([2, 0, 1, 4, ...payer, ...from, ...to, ...new Uint8Array(32), ...(over.blockhash ?? BLOCKHASH), 1, 3, 2, 1, 2, data.length, ...data]);
+  }
+  return Uint8Array.from([1, 0, 1, 3, ...from, ...to, ...(over.program ?? new Uint8Array(32)), ...(over.blockhash ?? BLOCKHASH), over.twice ? 2 : 1, ...ix, ...(over.twice ? ix : [])]);
+}
+const wire = (msg: Uint8Array, signatures = msg[0] as number): Uint8Array => Uint8Array.from([signatures, ...new Uint8Array(64 * signatures), ...msg]);
+const tx = (s: SolanaSession, over: Parameters<typeof message>[1] = {}) => base64Encode(wire(message(parseSolanaAddress(s.addresses.solana), over)));
+
+/** Sends a sign request and answers the approval popup; returns the request the popup was shown. */
+async function approved(s: SolanaSession, params: unknown, approve = true) {
+  const reply = s.t.request('solana_signTransaction', params);
+  await waitLauncher(s.t, 'Review in Journear Passport');
+  const popup = openApproval(s.t);
+  const m = await popup.next('hana:approve-request');
+  answer(s.t, popup, m, approve);
+  return { m, reply: await reply };
+}
+
+describe('addresses', () => {
+  it(`an SDK of ${SDK} in a build with the switch on gets solana: a canonical address, its own key (not Stellar's or NEAR's)`, async () => {
+    const s = await session();
+    expect(isSolanaAddress(s.addresses.solana)).toBe(true);
+    expect(base58.encode(parseSolanaAddress(s.addresses.solana))).toBe(s.addresses.solana);
+    // A separate key: not NEAR's implicit account (its public key in hex) and not Stellar's.
+    expect(Buffer.from(parseSolanaAddress(s.addresses.solana)).toString('hex')).not.toBe(s.addresses.near);
+    const status = (await s.t.request('hana_status')).result as { addresses: Record<string, string> };
+    expect(status.addresses).toEqual(s.addresses);
+    const changed = s.t.events.filter((e) => e.event === 'accountsChanged').at(-1)!.data as { addresses: Record<string, string> };
+    expect(changed.addresses).toEqual(s.addresses);
+  });
+
+  it.each(['0.8.0', '0.4.0'])('an SDK of %s gets no solana (it would refuse a key it doesn’t know)', async (sdk) => {
+    const t = await readyTab(new Browser(), { googleJwk: g.jwk, sdk, env: SOLANA_ENV });
+    tabs.push(t);
+    const { reply } = await login(t, g);
+    expect(Object.keys((reply.result as { addresses: object }).addresses).sort()).toEqual(['evm', 'near', 'stellar']);
+    expect((await t.request('hana_export', { chain: 'solana' })).error).toMatchObject({ code: 4200 });
+  });
+
+  it('a build with the switch off reports no solana to any SDK, refuses Solana signing and export, and asks no provider', async () => {
+    const t = await readyTab(new Browser(), { googleJwk: g.jwk, sdk: SDK, env: ENV });
+    tabs.push(t);
+    const { reply } = await login(t, g);
+    const addresses = (reply.result as { addresses: { solana?: string } }).addresses;
+    expect(addresses.solana).toBeUndefined();
+    const anyTx = base64Encode(wire(message(new Uint8Array(32).fill(5))));
+    expect((await t.request('solana_signTransaction', { network: 'devnet', transaction: anyTx })).error).toMatchObject({ code: 4200, message: 'This session has no Solana address' });
+    expect((await t.request('hana_export', { chain: 'solana' })).error).toMatchObject({ code: 4200 });
+    expect(t.browser.backend.solanaCalls).toHaveLength(0);
+    expect(t.launcher.label).toBeNull();
+  });
+
+  it('the record keeps exactly {stellar, evm}; a reload derives the same Solana address again at unlock', async () => {
+    const browser = new Browser();
+    const s = await session({}, browser);
+    const record = (await (await openRecordStore(browser.idb)).get(recordKey(ENV.signer, APP_ID, SCOPE, 0))) as { addresses: object };
+    expect(record.addresses).toEqual({ stellar: s.addresses.stellar, evm: s.addresses.evm });
+    const again = await readyTab(browser, { googleJwk: g.jwk, sdk: SDK, env: SOLANA_ENV });
+    tabs.push(again);
+    expect((await again.ready()).addresses).toEqual(s.addresses);
+  });
+});
+
+describe('solana_signTransaction', () => {
+  it('shows a solana_tx request from the Solana address on devnet and signs exactly its message', async () => {
+    const s = await session();
+    const params = { network: 'devnet', transaction: tx(s) };
+    const msg = message(parseSolanaAddress(s.addresses.solana));
+    const { m, reply } = await approved(s, params);
+    expect(m).toMatchObject({ kind: 'solana_tx', chain: 'solana', address: s.addresses.solana, context: { solanaNetwork: 'devnet' } });
+    expect(Buffer.from(m.bytes as Uint8Array).equals(Buffer.from(msg))).toBe(true);
+    const r = reply.result as { signature: string; signedTransaction: string };
+    const sig = base58.decode(r.signature);
+    expect(sig).toHaveLength(64);
+    expect(ed25519.verify(sig, msg, parseSolanaAddress(s.addresses.solana))).toBe(true);
+    const signed = decodeSolanaTransaction(base64Decode(r.signedTransaction));
+    expect(Buffer.from(signed.signatures[0]!).equals(Buffer.from(sig))).toBe(true);
+    expect(Buffer.from(signed.messageBytes).equals(Buffer.from(msg))).toBe(true);
+  });
+
+  it('asks every provider, every time: its genesis hash and the blockhash at processed; no credentials, no referrer', async () => {
+    const s = await session();
+    await approved(s, { network: 'devnet', transaction: tx(s) });
+    // A second request (refused: the blockhash is unknown) asks both again.
+    expect((await s.t.request('solana_signTransaction', { network: 'devnet', transaction: tx(s, { blockhash: sha256(utf8('x')) }) })).error).toMatchObject({ data: { reason: 'solana_blockhash_unknown' } });
+    const calls = s.t.browser.backend.solanaCalls;
+    for (const p of [SOLANA_RPC, SOLANA_RPC_FALLBACK]) {
+      const mine = calls.filter((c) => c.endpoint === p);
+      expect(mine.map((c) => c.method).sort()).toEqual(['getGenesisHash', 'getGenesisHash', 'isBlockhashValid', 'isBlockhashValid']);
+      expect(mine.find((c) => c.method === 'isBlockhashValid')!.params).toEqual([base58.encode(BLOCKHASH), { commitment: 'processed' }]);
+      for (const c of mine) expect(c.init).toMatchObject({ method: 'POST', credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error' });
+    }
+  });
+
+  it('a rejection signs nothing (4001)', async () => {
+    const s = await session();
+    expect((await approved(s, { network: 'devnet', transaction: tx(s) }, false)).reply.error?.code).toBe(4001);
+  });
+
+  it('the same for a live app: devnet only, the same checks', async () => {
+    const s = await session({ config: makeConfig({ publishableKey: LIVE }) });
+    const { m, reply } = await approved(s, { network: 'devnet', transaction: tx(s) });
+    expect(m.context).toEqual({ solanaNetwork: 'devnet' });
+    expect(reply.error).toBeUndefined();
+  });
+
+  it.each([
+    ['another program', { program: MEMO_PROGRAM }, 'solana_other_program'],
+    ['two transfers', { twice: true }, 'solana_not_one_instruction'],
+    ['a zero amount', { lamports: 0n }, 'solana_zero_amount'],
+  ] as const)('refuses %s before any popup or provider read, in the rule’s words (4100)', async (_, over, reason) => {
+    const s = await session();
+    const reply = await s.t.request('solana_signTransaction', { network: 'devnet', transaction: tx(s, over) });
+    expect(reply.error).toEqual({ code: 4100, message: SOLANA_REFUSALS[reason], data: { reason, chain: 'solana' } });
+    expect(s.t.launcher.label).toBeNull();
+    expect(s.t.browser.backend.solanaCalls).toHaveLength(0);
+  });
+
+  it('refuses a transaction whose fee payer is another account, one sent from another address, and bytes that don’t decode', async () => {
+    const s = await session();
+    const me = parseSolanaAddress(s.addresses.solana);
+    const otherPayer = base64Encode(wire(message(me, { payer: new Uint8Array(32).fill(9) })));
+    expect((await s.t.request('solana_signTransaction', { network: 'devnet', transaction: otherPayer })).error).toMatchObject({ code: 4100, data: { reason: 'solana_other_fee_payer' } });
+    const fromOther = base64Encode(wire(message(new Uint8Array(32).fill(9))));
+    expect((await s.t.request('solana_signTransaction', { network: 'devnet', transaction: fromOther })).error).toMatchObject({ code: 4100, data: { reason: 'solana_other_fee_payer' } });
+    expect((await s.t.request('solana_signTransaction', { network: 'devnet', transaction: base64Encode(Uint8Array.of(1, 2, 3)) })).error).toMatchObject({ code: 4100, data: { reason: 'invalid_request' } });
+    // A v0 message (0x80, then the legacy body) with one address lookup table: its key, one writable index, none read-only.
+    const v0 = Uint8Array.from([0x80, ...message(me), 1, ...new Uint8Array(32).fill(3), 1, 0, 0]);
+    expect((await s.t.request('solana_signTransaction', { network: 'devnet', transaction: base64Encode(wire(v0, 1)) })).error).toMatchObject({ code: 4100, data: { reason: 'solana_lookup_tables' } });
+    expect(s.t.launcher.label).toBeNull();
+  });
+
+  it('refuses a blockhash a provider doesn’t vouch for (a mainnet or stale one), before any popup', async () => {
+    const s = await session();
+    expect((await s.t.request('solana_signTransaction', { network: 'devnet', transaction: tx(s, { blockhash: sha256(utf8('a mainnet blockhash')) }) })).error).toMatchObject({
+      code: 4100,
+      data: { reason: 'solana_blockhash_unknown', chain: 'solana' },
+    });
+    // One provider alone can't vouch: the fallback doesn't know it.
+    s.t.browser.backend.solanaBlockhashes.set(SOLANA_RPC_FALLBACK, new Set());
+    expect((await s.t.request('solana_signTransaction', { network: 'devnet', transaction: tx(s) })).error).toMatchObject({ code: 4100, data: { reason: 'solana_blockhash_unknown' } });
+    expect(s.t.launcher.label).toBeNull();
+  });
+
+  it('fails closed when any provider is down or is not devnet (its genesis hash)', async () => {
+    const s = await session();
+    s.t.browser.backend.solanaDown.add(SOLANA_RPC_FALLBACK);
+    expect((await s.t.request('solana_signTransaction', { network: 'devnet', transaction: tx(s) })).error).toMatchObject({ code: 'api_unavailable', data: { reason: 'solana_rpc_unavailable' } });
+    s.t.browser.backend.solanaDown.clear();
+    s.t.browser.backend.solanaGenesis.set(SOLANA_RPC, '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d');
+    expect((await s.t.request('solana_signTransaction', { network: 'devnet', transaction: tx(s) })).error).toMatchObject({ code: 'api_unavailable', data: { reason: 'solana_rpc_unavailable' } });
+    expect(s.t.launcher.label).toBeNull();
+  });
+
+  it('an env with one provider: that provider’s answer is the check', async () => {
+    const s = await session({ env: ONE_PROVIDER });
+    const { reply } = await approved(s, { network: 'devnet', transaction: tx(s) });
+    expect(reply.error).toBeUndefined();
+    expect(new Set(s.t.browser.backend.solanaCalls.map((c) => c.endpoint))).toEqual(new Set([SOLANA_RPC]));
+  });
+
+  it('is never auto-approved: no policy is read for it', async () => {
+    const s = await session();
+    const before = s.t.browser.backend.calls.filter((c) => c.path.startsWith('/v1/policy')).length;
+    await approved(s, { network: 'devnet', transaction: tx(s) });
+    expect(s.t.browser.backend.calls.filter((c) => c.path.startsWith('/v1/policy')).length).toBe(before);
+  });
+});
+
+describe('Solana key export (vault side)', () => {
+  it('hana_export {chain: solana} hands the export window the Solana address', async () => {
+    const s = await session();
+    const reply = s.t.request('hana_export', { chain: 'solana' });
+    await waitLauncher(s.t, 'Export key in Journear Passport');
+    s.t.launcher.click();
+    const w = s.t.opened.at(-1)!;
+    s.t.dispatch({ data: { v: 1, t: 'hana:export-hello' }, origin: ENV.authOrigin, source: w });
+    expect(await w.next('hana:export-context')).toMatchObject({ chain: 'solana', address: s.addresses.solana });
+    expect((await reply).result).toBeNull();
+  });
+});

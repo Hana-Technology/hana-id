@@ -65,7 +65,7 @@ import { type DemoBridge, type DemoNetwork, type DemoSwap, MAINNET_DEMO, assessM
 
 /** How long the popup waits for a follow-up request after an answer before it closes. */
 /** The account line's chain names. */
-const ACCOUNT_CHAIN_NAMES = { stellar: 'Stellar', evm: 'Ethereum-style', near: 'NEAR' } as const;
+const ACCOUNT_CHAIN_NAMES = { stellar: 'Stellar', evm: 'Ethereum-style', near: 'NEAR', solana: 'Solana' } as const;
 
 /**
  * The account line (D859): "Your account: 6e5e4e…f350 (NEAR)", the short form only, hidden from screen readers, which

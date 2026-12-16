@@ -94,4 +94,11 @@ export interface HanaEnv {
    * constant: no page, vault message or partner can change it. Absent: the window is as before.
    */
   readonly reviewedPrograms?: true;
+  /**
+   * Solana (the env manifest's `solana` block): the switch for the Solana row and the devnet providers the vault asks
+   * about a transaction's recent blockhash before any popup (`rpc`, then `rpcFallback` when set; every one must
+   * answer, and agree). A build constant: no page, vault message or partner can change it. Absent: the vault derives
+   * and reports no Solana address, refuses every Solana request and export, and fetches nothing for Solana.
+   */
+  readonly solana?: Readonly<{ readonly network: 'devnet'; readonly rpc: string; readonly rpcFallback?: string }>;
 }

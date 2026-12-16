@@ -1076,7 +1076,7 @@ Code: `packages/web/src/vault/` (queue, signing, policies), `packages/web/src/au
 |---|---|
 | Silent | `hana_status`, `stellar_getAddress`, `eth_accounts`, `eth_chainId`, `getNetwork`, `hana_logout` |
 | Popup unless an accepted auto-approve policy matches | `stellar_signTransaction`, `stellar_signAuthEntry`, `eth_signTransaction` (and `eth_sendTransaction` via it), `eth_signTypedData_v4` |
-| Popup every time | `stellar_signMessage`, `personal_sign`, and every NEAR request: `near_signTransaction`, `near_signMessage`, `near_signDelegateAction` (`NEVER_AUTO_APPROVED_KINDS`, `packages/core/src/approval.ts`; no policy format covers NEAR, D722); `evm_sendSponsored` (D839; no policy is read for it, see "EVM gas sponsorship: the vault and the SDK") |
+| Popup every time | `stellar_signMessage`, `personal_sign`, and every NEAR request: `near_signTransaction`, `near_signMessage`, `near_signDelegateAction` (`NEVER_AUTO_APPROVED_KINDS`, `packages/core/src/approval.ts`; no policy format covers NEAR, D722); `solana_signTransaction` (D1095: never auto-approved at first); `evm_sendSponsored` (D839; no policy is read for it, see "EVM gas sponsorship: the vault and the SDK") |
 | Per app `raw_sign` | `hana_signRaw`: `'off'` → 4100; `'approval'` → popup with the raw warning, never auto-approved. The vault re-reads `rawSign` from `GET /v1/app` before each raw request when its last check is 10 s old (as for the policy); `'off'` there stops raw requests in that tab until a reload, and a failed re-read refuses (`api_unavailable`, `raw_sign_unconfirmed`) |
 
 Test apps (D39, `packages/core/src/networks.ts`): for a `pk_test_` key the vault refuses, before any popup or
@@ -1569,6 +1569,44 @@ Addresses (D725): `PortAddresses` gains an optional `near`, sent only to an SDK 
 (0.4.0) or later (0.3.x SDKs check the object's exact keys). The vault derives the NEAR account from PRK at login and
 at every unlock and never stores it: the record's `addresses`, the identity token's wallet proofs and
 `POST /v1/wallets/record` stay exactly Stellar and EVM.
+
+### Solana requests (phase 1, D1095, D1098; built, switched off in every env)
+
+The user's Solana address is the `("solana", "ed25519")` key's public key in base58 (Key derivation, below): its own
+key, never the Stellar or NEAR one. Everything Solana is behind the manifest's `solana` block (`packages/env/src/
+solana.ts`: `network: 'devnet'`, `rpc`, optional `rpcFallback`; only a testnet `local*`/`sandbox*` env may have it,
+and no checked-in manifest does). The build turns it into `HanaEnv.solana` (`gen-envs.ts`) and the API's
+`SOLANA_RPC_ORIGINS` var (`gen-wrangler.ts`), which the vault page's CSP `connect-src` adds (`apps/api/src/vault/
+page.ts` `solanaRpcOrigins`). Without the block nothing changes anywhere: no address is derived or reported, every
+Solana request and export is refused (4200), no provider is asked.
+
+With it, the vault derives the address from PRK at login and every unlock (`vault.ts` `solanaOf`) and never stores
+it: the record, the wallet proofs and `POST /v1/wallets/record` stay as they were (the record's Solana entry is the
+study's phase S4). `PortAddresses` gains an optional `solana`, sent only to an SDK whose hello names `SOLANA_SDK_MIN`
+(0.9.0) or later. The SDK's `hana.solana` (`packages/web/src/client/solana.ts`) has `address`, `publicKey` and
+`signTransaction({ network: 'devnet', transaction })`; `hana.exportKey('solana')` exports the key.
+
+`solana_signTransaction {network: 'devnet', transaction}` (base64 of a wire transaction, at most 1,232 bytes; approval
+kind `solana_tx`, context `{solanaNetwork: 'devnet'}`, so the digest binds it as `solana:devnet`). The approval bytes
+are the transaction's message (what Ed25519 signs). The codec is `packages/core/src/solana/codec.ts`: strict
+(minimal compact-u16 lengths, no trailing bytes, legacy or v0 only, no duplicate account keys, a sane header, indexes
+in range, the fee payer not a program), tested byte for byte against `@solana/web3.js`. One shape is signed
+(`solanaPlainTransfer`, the same function in the vault, the window and the signer): header 1/0/1, keys [the user,
+the recipient, the System Program], one instruction `Transfer` (u32le 2 ‖ u64le lamports) from key 0 to key 1, more
+than 0 lamports, no lookup tables. Anything else is refused before any popup, 4100 with the rule's words and its
+reason: `solana_other_program`, `solana_not_one_instruction` (also a durable nonce, whose first instruction is
+AdvanceNonceAccount), `solana_not_a_transfer`, `solana_lookup_tables`, `solana_other_fee_payer`,
+`solana_other_signers`, `solana_send_to_self`, `solana_zero_amount`; bytes that don't decode are `invalid_request`.
+A Solana message names no network, so before any popup the vault asks every provider in the block (`vault/solana.ts`
+`SolanaView`), each time and at once: `getGenesisHash` (must be devnet's, `SOLANA_DEVNET_GENESIS_HASH` in core) and
+`isBlockhashValid(recentBlockhash, {commitment: 'processed'})` (must be true on every one), with no credentials, no
+referrer and no redirects; a provider that fails, answers out of shape or is another cluster is `api_unavailable`
+(`solana_rpc_unavailable`), a blockhash any of them doesn't vouch for is 4100 `solana_blockhash_unknown`. One
+provider is enough (D1098 point 4). The window shows the EVM plain send's words ("{App} wants to send 0.5 SOL to
+{recipient}", the network "Solana (test network)", the fee exact: 5,000 lamports per signature), the "What changes"
+row, and in the folded details "Solana transaction": To, Amount (SOL and lamports) and Block hash. The signer
+(`solana/sign.ts`) re-decodes and re-checks the message against its own key's address, signs it and returns
+`{signature: base58, signedTransaction: base64}` (the one signature slot filled), ready for `sendTransaction`.
 
 ### EVM sponsored actions: core module (D833, D846)
 
@@ -2457,7 +2495,9 @@ three export steps (`.jp-steps`, `EXPORT_STEPS` in `key-reveal.ts`: Verify, Unde
 confirmation, Export; D765). On the last step "Show key" (the page's one danger button) and "Copy key" stay disabled
 until the user ticks a `.jp-check` box ("No one can see my screen, and I'll paste this key only into the wallet app
 I'm moving to", `EXPORT_ACK`) with their own click: a scripted change unticks it, unticking hides a shown key, and the
-erase disables the box. It shows the key (SEP-23 `S…`, `0x` hex, or NEAR's `ed25519:` + base58(seed ‖ public key), D724) on a "Show key" / "Hide key" toggle, selectable while shown and
+erase disables the box. It shows the key (SEP-23 `S…`, `0x` hex, NEAR's `ed25519:` + base58(seed ‖ public key), D724, or Solana's
+base58(seed ‖ public key), the 64-byte form Phantom and `solana-keygen` import, only in a build with the `solana`
+switch, the window refusing a Solana context otherwise) on a "Show key" / "Hide key" toggle, selectable while shown and
 hidden again on window blur, a hidden tab and pagehide; "Copy key" writes it with `navigator.clipboard.writeText` in the
 click, shown or not, and says how to copy by hand when the Clipboard API is missing or refuses (no `execCommand`
 fallback). Both act only on real gestures. The window tries to blank the clipboard (an empty `writeText`, never a read)
@@ -2473,7 +2513,7 @@ start an export on its own. Its `/v1/login` is relayer-paid and limited to 3 per
 (`apps/api/src/login.ts`, D59). D430: Continue, Show key and Copy key are behind the approval popup's guard
 (`ApproveGuard`), a shown key hides again 60 s after Show, the first and confirm screens carry the plain warning, and
 the login body names the chain (`exportChain`; a NEAR export sends none, since the API takes `stellar` or `evm` there,
-so its event has no chain, D724); when that login succeeds the API records a `key_exported` row in
+so its event has no chain, D724; a Solana export never sends one, D1098); when that login succeeds the API records a `key_exported` row in
 `user_events` (the account's internal id, the app, the chain, the time), which the admin's Users detail and Support ID
 lookup show; kept 24 months and erased with the user's other records (D433).
 
@@ -3957,13 +3997,19 @@ the MPC's `big_c` would be `S` itself, public in the receipt. The app key decide
 | `("stellar", "ed25519")` | 32 bytes | RFC 8032 seed (`Keypair.fromRawEd25519Seed`) | StrKey `G…` |
 | `("eip155", "secp256k1")` | 48 bytes | `d = (int_be(okm) mod (n − 1)) + 1` (`mapHashToField`, FIPS 186-5 A.2.1) | EIP-55, one key for all EVM chains |
 | `("near", "ed25519")` (D720, added 2026-11-11) | 32 bytes | RFC 8032 seed | NEAR implicit account id: lowercase hex of the public key; key `ed25519:<base58>` |
+| `("solana", "ed25519")` (D1095, added 2026-12-16; account 0 only) | 32 bytes | RFC 8032 seed | base58 (Bitcoin alphabet, no checksum) of the public key; key base58(seed ‖ public key), 64 bytes |
 
 `account = 0` and `key_index = 0` in the MVP. `key_index ≥ 2^31` is refused by the contract (`sessions.rs:27`), the
 API (`apps/api/src/validate.ts:12`) and core (`layouts.ts:18`). Golden vectors: `packages/core/test/vectors/
 derivation-v1.json`, guarded by a SHA-256 constant test that fails with "address-changing edit"
 (`packages/core/test/derivation.test.ts:62`). NEAR's tuple is additive: `DERIVATION_V1_NEAR`, outside the frozen
 `DERIVATION_V1` constants (whose hash is unchanged), with its own vectors (`derivation-v1-near.json`, the same S
-inputs, from an independent generator) and its own guard (`packages/core/test/derivation-near.test.ts`).
+inputs, from an independent generator) and its own guard (`packages/core/test/derivation-near.test.ts`). Solana's is
+additive the same way (D1095): `DERIVATION_V1_SOLANA` beside it, `derivation-v1-solana.json` (the same S inputs, from
+`scripts/gen-derivation-solana-vectors.mjs` on `node:crypto`), its own guard (`derivation-solana.test.ts`, which also
+derives each vector's address and key again with `@solana/web3.js`, a devDependency only, signs with the exported key
+there, and checks that every pinned Stellar, EVM and NEAR vector is unchanged). `solanaSeed` refuses any account
+but 0.
 
 Another provider value, `passkey`, is built in core and, since 2026-12-09, in a contract module that nothing calls
 ("Passkey proofs: core module", "Passkey proofs: the contract's verifier"); it derives nothing yet. Both compute the
@@ -3982,7 +4028,7 @@ What decides an address, and when it freezes:
 | Path format `scope#provider#sub#key_index` | yes, all | fixed now (contract) |
 | Scope id, Google `sub`, `key_index` | yes, per user / app | per login; `sub` is the same across clients, also in different Cloud projects (D42) |
 | HKDF labels, tuples, key rules (derivation v1) | yes, all | names confirmed 2026-10-28; frozen at the address freeze |
-| New chain tuples, new `account` values | no (additive) | open; `("near", "ed25519")` added 2026-11-11 (D720), final before the address freeze |
+| New chain tuples, new `account` values | no (additive) | open; `("near", "ed25519")` added 2026-11-11 (D720), final before the address freeze; `("solana", "ed25519")` added 2026-12-16 (D1095), final once shipped |
 | `vaultOrigin`, `authOrigin`, `create_session_and_derive`, persistence, own vs shared client | no | `authOrigin` still breaks own-client redirect registrations if changed |
 
 Contract v3 (email login, merged on `develop`, live on sandbox-dev since 2026-11-03) adds no input to this table for existing identities:

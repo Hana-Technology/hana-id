@@ -438,7 +438,7 @@ describe('wrangler.jsonc', () => {
     expect((JSON.parse(written.slice(written.indexOf('\n') + 1)) as { ratelimits: unknown }).ratelimits).toEqual(config.ratelimits);
   });
 
-  it('has one cron trigger, every minute (D1077: the sessions floor every run; the JWKS sync each quarter hour, vault maintenance at :00, src/index.ts isQuarterHourRun, isHourlyRun)', () => {
+  it('has one cron trigger, every minute (D1077: the sessions floor every run; D1141: the JWKS sync each quarter hour, vault maintenance at :10, src/cron-schedule.ts)', () => {
     expect((wranglerConfig(manifest, LOCAL_D1_ID) as { triggers: unknown }).triggers).toEqual({ crons: ['* * * * *'] });
     // Still one trigger: the free plan's 5 per account are not touched.
     expect((wranglerConfig(manifest, LOCAL_D1_ID) as { triggers: { crons: unknown[] } }).triggers.crons).toHaveLength(1);

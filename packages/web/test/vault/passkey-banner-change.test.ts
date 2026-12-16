@@ -156,6 +156,9 @@ const proveOf = (done: Extract<FollowNotice, { t: 'done' }>, provider: string): 
 const changeCalls = (b: Browser) => b.backend.calls.filter((c) => c.path === '/v1/link/cancel' || c.path === '/v1/link/unlink');
 const membersOf = (b: Browser, d: Device) => b.backend.accounts.get(rootIkOf(d))?.members.map((m) => m.provider) ?? [];
 const settle = () => new Promise((r) => setTimeout(r, 30));
+/** Until the page has been told `provider`'s sign-in was removed (`linkChanged`). */
+const removedReported = (t: Tab, provider: string) =>
+  t.waitUntil(() => t.events.some((e) => e.event === 'linkChanged' && (e.data as { provider?: string; status?: string }).provider === provider && (e.data as { status?: string }).status === 'removed'), `linkChanged: ${provider} removed`);
 
 describe('the offer', () => {
   it('the wallet’s own passkey: Cancel for the waiting backup, Remove for the active one, each the passkey form of the proof', async () => {
@@ -244,14 +247,15 @@ describe('the offer', () => {
   });
 
   // Security review of PR 389 (M1): the offer rests on both NEAR providers, never the vault's one RPC.
-  it('one provider lying once the wallet has loaded (the backup hidden, or relabelled and redated): banners from the vault’s RPC, no action', async () => {
-    const lies: [string, (v: Record<string, unknown>) => unknown][] = [
-      ['a member hidden', (v) => ({ ...v, members: (v.members as { provider: string }[]).filter((m) => m.provider !== 'google') })],
-      ['a member redated', (v) => ({ ...v, members: (v.members as Record<string, unknown>[]).map((m) => ({ ...m, effective_at_ms: 1 })) })],
-      // The same member key under another label: the waiting Google backup shown as an active email sign-in.
-      ['a member relabelled', (v) => ({ ...v, members: (v.members as Record<string, unknown>[]).map((m) => (m.provider === 'google' ? { ...m, provider: 'email', active: true } : m)) })],
-    ];
-    for (const [what, lie] of lies) {
+  // One lie per test: three whole sign-ins in one test ran past vitest's 5 s on a loaded machine.
+  const lies: [string, (v: Record<string, unknown>) => unknown][] = [
+    ['a member hidden', (v) => ({ ...v, members: (v.members as { provider: string }[]).filter((m) => m.provider !== 'google') })],
+    ['a member redated', (v) => ({ ...v, members: (v.members as Record<string, unknown>[]).map((m) => ({ ...m, effective_at_ms: 1 })) })],
+    // The same member key under another label: the waiting Google backup shown as an active email sign-in.
+    ['a member relabelled', (v) => ({ ...v, members: (v.members as Record<string, unknown>[]).map((m) => (m.provider === 'google' ? { ...m, provider: 'email', active: true } : m)) })],
+  ];
+  for (const [what, lie] of lies) {
+    it(`one provider lying once the wallet has loaded (${what}): banners from the vault’s RPC, no action`, async () => {
       const { done } = await signedIn({
         prepare: (b, d) => {
           b.backend.viewLies.set(RPC_FALLBACK, (method, args) => {
@@ -261,10 +265,10 @@ describe('the offer', () => {
           });
         },
       });
-      expect(done.banners.length, what).toBeGreaterThan(0);
-      expect(done.banners.every((x) => x.action === undefined), what).toBe(true);
-    }
-  });
+      expect(done.banners.length).toBeGreaterThan(0);
+      expect(done.banners.every((x) => x.action === undefined)).toBe(true);
+    });
+  }
 
   it('a provider down once the wallet has loaded (one provider decides nothing): no action', async () => {
     const { done } = await signedIn({
@@ -325,7 +329,8 @@ describe('taking it', () => {
     // Both providers were read after the change.
     const reads = b.backend.rpcCalls.filter((c) => (c.params as { method_name?: string }).method_name === 'get_account').map((c) => c.endpoint);
     expect(new Set(reads)).toEqual(new Set([ENV.rpc, RPC_FALLBACK]));
-    await settle();
+    // The partner hears it after the change's last word reaches the window: wait for that report, not a fixed 30 ms.
+    await removedReported(t, 'google');
     expect(t.events.filter((e) => e.event === 'linkChanged').at(-1)?.data).toMatchObject({ provider: 'google', status: 'removed' });
     expect(JSON.stringify(t.portMessages)).not.toContain(subOf(d));
   });
@@ -338,24 +343,25 @@ describe('taking it', () => {
     expect(b.backend.removalCalls.map((c) => c.outcome)).toEqual(['unlinked']);
     expect(membersOf(b, d)).toEqual(['google']);
     expect(b.backend.accounts.get(rootIkOf(d))!.unlinked).toEqual([keyOf(E)]);
-    await settle();
+    await removedReported(t, 'email');
     expect(t.events.filter((e) => e.event === 'linkChanged').at(-1)?.data).toMatchObject({ provider: 'email', status: 'removed' });
   });
 
-  it('any answer that is not this passkey’s ordinary answer sends nothing (Done’s keep, a token, a registering answer, one with a backup)', async () => {
-    const runs: ((x: Awaited<ReturnType<typeof signedIn>>) => Promise<unknown>)[] = [
-      (x) => reply(x.t, x.run, 4, { choice: 'keep' }),
-      async (x) => reply(x.t, x.run, 4, { idToken: await g.token(tokenClaims(x.run.params, { nonce: 'n'.repeat(43) }, x.t.browser.timers.now)), as: 'proof' }),
-      async (x) => reply(x.t, x.run, 4, { passkey: { ...(await changeAnswer(x.d, proveOf(x.done, 'google'), 'cancel')), form: 'registering', key: { alg: PASSKEY_ALG_ES256, key: base64UrlEncode(x.d.key) } } }),
-    ];
-    for (const go of runs) {
+  // One answer per test: three whole sign-ins in one test ran past vitest's 5 s on a loaded machine.
+  const runs: [string, (x: Awaited<ReturnType<typeof signedIn>>) => Promise<unknown>][] = [
+    ['Done’s keep', (x) => reply(x.t, x.run, 4, { choice: 'keep' })],
+    ['a token', async (x) => reply(x.t, x.run, 4, { idToken: await g.token(tokenClaims(x.run.params, { nonce: 'n'.repeat(43) }, x.t.browser.timers.now)), as: 'proof' })],
+    ['a registering answer', async (x) => reply(x.t, x.run, 4, { passkey: { ...(await changeAnswer(x.d, proveOf(x.done, 'google'), 'cancel')), form: 'registering', key: { alg: PASSKEY_ALG_ES256, key: base64UrlEncode(x.d.key) } } })],
+  ];
+  for (const [what, go] of runs) {
+    it(`any answer that is not this passkey’s ordinary answer sends nothing (${what})`, async () => {
       const x = await signedIn();
       await go(x);
       await settle();
       expect(changeCalls(x.b)).toEqual([]);
       expect(membersOf(x.b, x.d).sort()).toEqual(['email', 'google']);
-    }
-  });
+    });
+  }
 });
 
 describe('every doubt stops it before anything is sent', () => {
@@ -372,13 +378,18 @@ describe('every doubt stops it before anything is sent', () => {
     await refused((x) => changeAnswer(x.d, proveOf(x.done, 'email'), 'cancel'));
   });
 
-  it('a proof for another member, another epoch, another salt, another end time or another signer', async () => {
-    await refused((x) => changeAnswer(x.d, proveOf(x.done, 'google'), 'cancel', { memberIk: 'ab'.repeat(32) }));
-    await refused((x) => changeAnswer(x.d, proveOf(x.done, 'google'), 'cancel', { epoch: proveOf(x.done, 'google').commitment.epoch + 1 }));
-    await refused((x) => changeAnswer(x.d, proveOf(x.done, 'google'), 'cancel', { salt: Array.from({ length: 32 }, () => 7) }));
-    await refused((x) => changeAnswer(x.d, proveOf(x.done, 'google'), 'cancel', { expiresAtMs: proveOf(x.done, 'google').expiresAtMs + 1 }));
-    await refused((x) => changeAnswer(x.d, proveOf(x.done, 'google'), 'cancel', { signer: 'other.testnet' }));
-  });
+  // One wrong proof per test: five whole sign-ins in one test ran past vitest's 5 s on a loaded machine.
+  for (const [what, over] of [
+    ['another member', () => ({ memberIk: 'ab'.repeat(32) })],
+    ['another epoch', (x) => ({ epoch: proveOf(x.done, 'google').commitment.epoch + 1 })],
+    ['another salt', () => ({ salt: Array.from({ length: 32 }, () => 7) })],
+    ['another end time', (x) => ({ expiresAtMs: proveOf(x.done, 'google').expiresAtMs + 1 })],
+    ['another signer', () => ({ signer: 'other.testnet' })],
+  ] as [string, (x: Awaited<ReturnType<typeof signedIn>>) => Parameters<typeof changeAnswer>[3]][]) {
+    it(`a proof for ${what}`, async () => {
+      await refused((x) => changeAnswer(x.d, proveOf(x.done, 'google'), 'cancel', over(x)));
+    });
+  }
 
   it('another passkey than the one that signed in, even one with its own record and wallet: “Wrong passkey.” (`passkey_mismatch`)', async () => {
     await refused(async (x) => {

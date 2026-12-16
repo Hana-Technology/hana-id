@@ -1,6 +1,6 @@
 # Program review: how a partner's program call is reviewed, pinned and removed
 
-The written procedure two people follow before Journear reads one of a partner's program calls plainly, without the
+The written procedure the Tech Lead follows before Journear reads one of a partner's program calls plainly, without the
 red "Journear can't check what this does" box. Written for the Sodax approvals plan (piece C, decided in D1078); it
 applies to every partner the same way.
 
@@ -10,9 +10,9 @@ and the partner fee row (piece D, D1089) are built, behind the switch `approvalW
 env. **No entry is signed and there are no review notes yet** (`docs/program-reviews/` doesn't exist). The questions to
 Sodax, S1 to S4 (D1078), are open, and **no swap entry is signed until S1 is answered in writing**. The partner fee was
 read from the intents contract's own verified source instead of waiting for S2 (D1089); an agent's draft of that
-reading, for the two people to re-read, is `docs/program-review-drafts/sodax-intents-fee.md` (a draft, not a note).
+reading, for the Tech Lead to re-read, is `docs/program-review-drafts/sodax-intents-fee.md` (a draft, not a note).
 An agent's drafts of the four entries' notes, unsigned, with every claim marked "checked on chain" or "from source" and
-the findings the two people should read first (2026-12-16: the hub wallet's code, the sodaUSDC vault and the hub asset
+the findings the Tech Lead should read first (2026-12-16: the hub wallet's code, the sodaUSDC vault and the hub asset
 tokens are not on the upgrade watch; a deposit that fails on the hub is not sent back; the Stellar asset manager's
 source was not read; the intents source compiles to the running code except for its metadata hash), are in
 `docs/program-review-drafts/sodax/` (drafts, not notes).
@@ -34,8 +34,9 @@ A token a partner's call uses is listed together with its Sodax hub asset (the h
 ## Adding a Sodax network
 
 The reader, the card, the hub-asset table and the upgrade check read whichever networks the data lists; a network is
-added with data and tests, no code. Each line below is reviewed like the rest of this page, and its values are read
-from the chain (two providers), not only from Sodax's SDK config:
+added with data and tests, no code. Each line below is reviewed like the rest of this page, signed by the Tech Lead
+alone ("Who"; an agent re-check is a check, not a signer), and its values are read from the chain (two providers),
+not only from Sodax's SDK config:
 
 - **The network row** (`packages/core/src/sodax-networks.ts` `SODAX_NETWORKS`): id, name (what the card says: "On
   {name}", "Move USDC to {name}"), chain id, relay id and asset manager. The relay id is what the user's hub wallet
@@ -55,19 +56,22 @@ from the chain (two providers), not only from Sodax's SDK config:
 - **Its entries** (`packages/core/src/reviewed-programs.ts`): `sodax-{id}-swap` and, with a vault member,
   `sodax-{id}-bridge`, unsigned (`review: null`). An entry covers what its network sends; a card shows only when the
   destination network's own entry of the same reading is live too (`destinationCovered`), so both ends are reviewed.
-  Signing a new network's entries turns on every route between it and the networks already live.
+  The Tech Lead signing a new network's entries turns on every route between it and the networks already live.
 - **The mainnet demo** reads with its own listing (`MAINNET_DEMO`): a network is in the demo only when that listing
   names it, a separate decision.
 
 ## Who
 
-Two different people, four eyes (D1078):
+One signer (D1136, amending D1078 decision 4):
 
-- **Ting Tze Chuen** (the Tech Lead) and **Mark Jones** (Hana Tech owner).
-- For each entry one of them is the **reviewer**, who gathers the evidence and writes the note; the other is the
-  **second person**, who reads every source again from its link (not from the note) and confirms each item below.
-  The note records who took which role.
-- An agent may draft evidence or a note. It is neither of the two people, and its draft is not a source.
+- **Ting Tze Chuen** (the Tech Lead) is the only signer. No one else signs a review, and no one else is needed.
+- The Tech Lead reads every source from its link (not from a draft or the note), confirms each item below, writes or
+  approves the note, and signs the entry (its `review.signer`).
+- **The agent re-check, a check and not a person.** Before the Tech Lead signs, an independent agent (not the one
+  that drafted the evidence) reads every source again from its link and reports what differs. It is an extra check,
+  never a signer: it signs nothing, approves nothing, and an entry with only an agent's re-check stays unsigned. Its
+  report is summed up in the note and may be named in the record's optional `agentRecheck`.
+- An agent may draft evidence or a note. It is not a signer, and its draft is not a source.
 - The Tech Lead approves the user-facing name and sentence of every reviewed call.
 - What a partner says (Sodax included, in writing or not) is a lead to check, never a source.
 
@@ -112,14 +116,15 @@ The questions a reviewed call's note answers, in plain words:
 
 A call is listed only when 1 to 4 have exact answers the window checks on the request's own bytes, and 6 is "none" or
 shown. Otherwise it stays red. 5 and 7 are written down; they decide the entry's one plain line and its re-review
-trigger. For Sodax swaps, 5 is S1: until Sodax answers it in writing and the two people have checked the answer, swap
+trigger. For Sodax swaps, 5 is S1: until Sodax answers it in writing and the Tech Lead has checked the answer, swap
 entries do not merge.
 
-## Step 3: what the two people record and confirm
+## Step 3: what the Tech Lead records and confirms
 
-Each item is recorded by the reviewer and confirmed by the second person, in the same code release:
+Each item is recorded and confirmed by the Tech Lead, in the same code release (the agent re-check reads the same
+items again, as a check):
 
-| Item | Where it is pinned | The second person confirms |
+| Item | Where it is pinned | The Tech Lead confirms |
 |---|---|---|
 | **The two agreeing official sources** for the program's address and role on that network | The entry's `sources` (https links; a package at its exact version with the lockfile integrity) | Opened each link, found the same address and role, on the same network, in both |
 | **The pin, with its sources**: the reviewed call's exact argument shape and checks, tied to the program entry | The entry in `reviewed-programs.ts`, and a test against the partner's installed package at the pinned version (as `packages/sodax/test/verified-contracts.test.ts` does), so a bump that moves an address fails the build | The shape matches the ABI or source at that version and the captured payload |
@@ -127,7 +132,7 @@ Each item is recorded by the reviewer and confirmed by the second person, in the
 | **The code identity**: implementation and runtime code hash (EVM) or Wasm hash (Stellar), the admin or owner and its threshold, the block or ledger | The program's `code` record, the one `scripts/check-reviewed-programs.ts` compares | Read the same values again from a second provider |
 | **The review note, hashed** | `docs/program-reviews/<partner>/<date>-<entry>.md`, its sha256 in the entry, so the note cannot change without a test failing (the way `reviewed-near-calls.ts` pins its source files) | Read the note; every answer to the seven questions holds against the sources |
 | **The fixture tests** | The captured payload reads plainly; the same payload on every other network is not trusted (another mainnet listing the same address, a test network, a network listing the address under another role); each argument that matters, changed, reads red again | Ran them |
-| **The decision** | A decision file (`pnpm decision:new`) naming the entries, the two people, their roles and the date | Agrees with the file |
+| **The decision** | A decision file (`pnpm decision:new`) naming the entries, the signer (the Tech Lead), the agent re-check if one was run, and the date | Agrees with the file |
 | **The partner fee, for a swap entry** (piece D, D1089) | The review's `fees`: the intents implementation and runtime code hash the fee lines were read from, exactly `SODAX_FEE_READING` (`reviewed-programs.ts`, held equal to the upgrade watch's record by a test). Without it, a swap with a fee stays red | Read the fee lines (create, fill, cancel, the `data` envelopes) in the source of exactly that code, and that the source is what runs (the code hash from two providers, the explorer's exact match or their own compile) |
 
 ## Step 4: the security review, per entry
@@ -167,7 +172,7 @@ changes both, and a signed `fees` naming the old pin no longer counts.
 
 - Run by a person, read-only, before each deploy of an env that has entries; never in the window.
 - A watchdog probe of the same values comes later, once the watchdog's alert channel exists (D1078, decision 5).
-- What is known today (from the Sodax approvals plan and the chain, to be read again by the two people): Sodax's
+- What is known today (from the Sodax approvals plan and the chain, to be read again by the Tech Lead): Sodax's
   programs the pilot uses on Sonic and Base, and the vault, are upgradeable proxies owned by a 3-of-4 Safe with no
   timelock; the hub asset tokens are proxies owned by the hub asset manager; so an upgrade can take effect in one
   transaction with no notice (S4 asks Sodax who the signers are and whether upgrades are announced).
@@ -176,7 +181,7 @@ changes both, and a signed `fees` naming the old pin no longer counts.
   every hub wallet), its token-to-hub-asset map, spoke asset managers, message layer and wallet factory, and the
   message layer's validator sets (each slot derived from the program's storage layout and checked against its getter).
   Not watched (docs/operations.md "Sodax upgrade watch" lists it): the MPC caller itself, the vault's fees and caps,
-  the message layer's executors, and Stellar's message layer. The two people weigh these in question 7.
+  the message layer's executors, and Stellar's message layer. The Tech Lead weighs these in question 7.
 
 ## Removal
 

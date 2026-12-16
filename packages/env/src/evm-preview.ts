@@ -129,7 +129,7 @@ const PIN_RE = /^0x[0-9a-f]{64}$/u;
  * "Permit2 code hash pins"). Defence in depth (review of PR 423): a block on any network but testnet, or in an env not
  * named `local*`/`sandbox*`, is refused here too, first, whatever the pins say, so a caller that checks only the pins
  * still can't build or deploy the switch where the schema would refuse it. A chain in `awaiting` (core's
- * `PERMIT2_PINS_AWAITING_SECOND_PERSON`: a pin no second person has re-derived yet) is refused as if it had no pin.
+ * `PERMIT2_PINS_AWAITING_TECH_LEAD`: a pin the Tech Lead hasn't re-derived yet) is refused as if it had no pin.
  */
 export function evmPreviewPinProblems(m: { name: string; network: string; evm?: { preview?: EvmPreview | undefined } | undefined }, pinned: Readonly<Record<number, string>>, awaiting: readonly number[]): string[] {
   const p = m.evm?.preview;
@@ -142,7 +142,7 @@ export function evmPreviewPinProblems(m: { name: string; network: string; evm?: 
     .flatMap((id) => {
       const pin = Object.hasOwn(pinned, id) ? pinned[Number(id)] : undefined;
       if (pin === undefined) return [`envs/${m.name}.json evm.preview.chains.${id}: no Permit2 code hash is pinned for chain ${id} (PERMIT2_CODE_HASHES, docs/operations.md "Permit2 code hash pins"): pin it in a reviewed change before the preview is switched on for that chain`];
-      if (awaiting.includes(Number(id))) return [`envs/${m.name}.json evm.preview.chains.${id}: the Permit2 pin for chain ${id} awaits the second person's re-derive (PERMIT2_PINS_AWAITING_SECOND_PERSON, docs/operations.md "Permit2 code hash pins"): the preview can't be switched on for that chain until then`];
+      if (awaiting.includes(Number(id))) return [`envs/${m.name}.json evm.preview.chains.${id}: the Permit2 pin for chain ${id} awaits the Tech Lead's re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can't be switched on for that chain until then`];
       if (!PIN_RE.test(pin)) return [`envs/${m.name}.json evm.preview.chains.${id}: the Permit2 pin for chain ${id} is not a keccak-256 in lowercase hex (PERMIT2_CODE_HASHES)`];
       return [];
     });

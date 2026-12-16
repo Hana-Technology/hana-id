@@ -117,7 +117,7 @@ const lookupsOf = async (spk: number[]) => (await env.DB.prepare('SELECT app_id,
 
 async function withRecord(s: Setup): Promise<{ addresses: ReturnType<typeof deriveWalletAddresses>; salts: Record<FingerprintChain, Uint8Array> }> {
   const addresses = deriveWalletAddresses(crypto.getRandomValues(new Uint8Array(32)));
-  const salts = { stellar: bytes(32, 1), evm: bytes(32, 2), near: bytes(32, 3) } as Record<FingerprintChain, Uint8Array>;
+  const salts: Record<FingerprintChain, Uint8Array> = { stellar: new Uint8Array(32).fill(1), evm: new Uint8Array(32).fill(2), near: new Uint8Array(32).fill(3) };
   for (const c of ['stellar', 'evm', 'near'] as const) await confirmedRow(s.userId, c, addresses[c], salts[c]);
   return { addresses, salts };
 }

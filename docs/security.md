@@ -3440,7 +3440,7 @@ What the vault holds to (`architecture.md` "Instant sign-in: the vault's early c
 - **A passkey sign-in (D1088) gets the same part, under every rule here**, started only after the passkey's answer
   passed the vault's check and every notice it led to was answered: nothing early while a waiting removal's notice
   is open, nothing at all for a removed passkey or a refused proof. A sign-up carrying its backup counts as a link
-  (nothing early, no write). Tests: `packages/web/test/vault/passkey-early.test.ts`.
+  (nothing early, no write). Tests: `packages/web/test/vault/early-passkey.test.ts`.
 - **The page only with the app's setting.** With the env's switch alone the result is for the sign-in window's lines:
   nothing is sendable, a caller's "sent to page" is ignored, and a mismatch never refuses or reports a discard.
 - **Never one provider alone.** The identity, a member's root and every fingerprint entry are read on each provider

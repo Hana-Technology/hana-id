@@ -1691,8 +1691,8 @@ to {recipient}" and "This is the real USDC token ({mint})." for a mint on `KNOWN
 USDC and EURC; mainnet: none), or "25,000,000 units of an unlisted token" and the unlisted line; one "What changes"
 row to the recipient's wallet; the fee 5,000 lamports; no big "Sends" figure; in the fold To, Token, Amount (units),
 "Token account", "Recipient’s token account" and Block hash. The vault refuses every token send before any popup
-(`solana_token_check_off`) unless its `SubjectRules.solanaTokenSends` is set, which phase 3b does (`vault.ts` `solanaTokenRules`) where `solana.preview` is on, beside
-in `vault.ts` with the two-provider check that reads the setup fee and holds Approve until the send is exact. The
+(`solana_token_check_off`) unless its `SubjectRules.solanaTokenSends` is set, which phase 3b does (`vault.ts` `solanaTokenRules`) where `solana.preview` is on,
+together with the two-provider check that reads the setup fee and holds Approve until the send is exact. The
 signer (`signSolanaTransfer`) signs either shape, re-checked from its key's own address.
 
 **The SDK builds a token send (phase 3c, D1113 point 9; built, usable once token sends are on).**

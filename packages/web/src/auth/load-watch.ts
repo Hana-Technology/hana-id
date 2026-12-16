@@ -9,18 +9,25 @@
 // What it does, in this order: unless `window.__hanaLoad` already exists (then nothing), it records
 // `window.__hanaLoad = { failed, started }` and listens (capture phase) for a load `error` on the build's own
 // `<script>` or `<link rel="stylesheet">`, the tags carrying `data-hana` (LOAD_WATCH_ATTR; not a modulepreload link,
-// a font, an image or a tag someone else added). On the first one, before the page started: `failed`; then, unless `sessionStorage['hana:load-retry']` is
-// already this path (or storage refuses), it sets that mark, waits 1 s (and, while the browser says it is offline,
-// up to 10 s more for `online`) and reloads the window once. Otherwise it fills and shows `#load-failed` ("Couldn’t
-// load." and a "Try again" button that reloads on each click; a healthy page's `#load-failed` is empty). It reads no fragment, holds nothing, posts and fetches nothing.
+// a font, an image or a tag someone else added). On the first one, before the page started: `failed`; then, unless
+// `sessionStorage['hana:load-retry']` is already this path (or storage refuses), it sets that mark, waits 1 s (and,
+// while the browser says it is offline, up to 10 s more for `online`) and reloads the window once. Otherwise it fills
+// and shows `#load-failed` ("Couldn’t load." and a "Try again" button that reloads on each click; a healthy page's
+// `#load-failed` is empty). It reads no fragment, holds nothing, posts and fetches nothing.
 //
 // Why "once" can't loop: a reload needs a failure and no mark for this path; the mark is set before every reload and
-// removed only by a page whose module ran (`pageStarted`, which every entry calls first). A started page can't trigger
-// it again: its script's `error` can fire only before it runs, its stylesheet (earlier in <head>) has settled before a
-// module runs, and the watcher ignores everything once `started`.
+// removed only by a page whose module ran (`startPage`, which every entry calls first). A started page can't trigger
+// it again: its script's `error` can fire only before it runs, and the watcher ignores everything once `started`.
 //
-// Only a page whose module never ran is reloaded, so nothing was read, taken, posted or relayed by that document: the
-// reloaded one is the first to do each thing (the design: docs/architecture.md "When a window's files fail to load").
+// The stylesheet's `error` is not sure to come before the module runs. With a dropped connection Firefox and WebKit
+// (and Chromium at times) run the module first and fire the link's `error` a moment later (PR 481's review, real
+// sockets; Playwright's `route.abort` doesn't show it). So `startPage` starts the page only once the build's own
+// stylesheet (the `data-hana` link) has its rules; until then the page hasn't started, so that late `error` reaches the
+// watcher as any other. It waits for the link's `load` or `error`, at most LOAD_STYLE_WAIT_MS; with neither and still
+// no rules, it hands the watcher the failure itself (an `error` event on the link), so the window is never left blank.
+//
+// Only a page that never started is reloaded (its module never ran, or ran and `startPage` held its page back), so
+// nothing was read, taken, posted or relayed by that document: the reloaded one is the first to do each thing (the design: docs/architecture.md "When a window's files fail to load").
 //
 // Plain ES5, no imports, one line, ASCII only: its bytes are hashed as written. Changing a character changes the hash
 // in both policies (LOAD_WATCH_HASH; the tests compute it and the build refuses a mismatch), which deploy together.
@@ -80,36 +87,112 @@ export const LOAD_WATCH_JS =
  */
 export const LOAD_WATCH_HASH = "'sha256-7WKqN9g6a28+12bt+nukWqrU52PqpRgzIJQMt/Il+gY='";
 
+/**
+ * How long `startPage` waits for the stylesheet's `load` or `error` when the module runs before the stylesheet has its
+ * rules (the late `error` comes within a few milliseconds; this bound is for a browser that never sends either).
+ */
+export const LOAD_STYLE_WAIT_MS = 3_000;
+
 /** What the watcher leaves on the window. */
 interface LoadState {
   failed: boolean;
   started: boolean;
 }
 
-/** The part of the page's window `pageStarted` reads. */
+/** The build's own stylesheet link, as `startPage` reads it. */
+interface StyleLink {
+  readonly sheet: { readonly cssRules: { readonly length: number } } | null;
+  addEventListener(type: 'load' | 'error', fn: () => void): void;
+  removeEventListener(type: 'load' | 'error', fn: () => void): void;
+  dispatchEvent(event: Event): boolean;
+}
+
+/** The part of the page's window `startPage` reads. */
 export interface StartWindow {
   readonly location: { readonly pathname: string };
   readonly sessionStorage: Storage;
+  readonly document?: { querySelector(selectors: string): unknown };
 }
 
+/** The build's own stylesheet tag (pageHtml writes one per page). */
+const OWN_STYLESHEET = `link[rel~="stylesheet"][${LOAD_WATCH_ATTR}]`;
+
 /**
- * D1118: called first by every page's entry (`if (pageStarted(window)) start…`). False, and the page must not start,
- * when the watcher already recorded a failed file (the stylesheet failed but the module loaded: a reload or the line is
- * on its way). Otherwise it tells the watcher the page runs (it then ignores every later `error`), removes the mark so
- * the next failure of this window gets its one reload again, and returns true. No watcher (a unit test, an older
- * page): true. An explicit call, not an import for its effect: the package is `sideEffects: false`.
+ * Whether the stylesheet has loaded: it has a sheet whose rules can be read and aren't none. A failed load leaves no
+ * sheet (WebKit), an empty one (Firefox) or one whose rules can't be read (Chromium). The build's stylesheet is never
+ * empty, and its `integrity` value refuses a cut-off copy.
  */
-export function pageStarted(win: StartWindow): boolean {
-  const state = (win as unknown as { __hanaLoad?: unknown }).__hanaLoad;
-  if (typeof state === 'object' && state !== null) {
-    const s = state as LoadState;
-    if (s.failed === true) return false;
-    s.started = true;
+function styleLoaded(link: StyleLink): boolean {
+  try {
+    const sheet = link.sheet;
+    return sheet !== null && sheet !== undefined && sheet.cssRules.length > 0;
+  } catch {
+    return false;
   }
+}
+
+/** Tells the watcher the page runs, removes the mark, then runs the page. */
+function begin(win: StartWindow, state: LoadState | null, start: () => void): void {
+  if (state) state.started = true;
   try {
     win.sessionStorage.removeItem(LOAD_RETRY_KEY);
   } catch {
     // Storage refused: there is no mark to remove (the watcher then never set one).
   }
-  return true;
+  start();
+}
+
+/**
+ * D1118: called first by every page's entry (`startPage(window, () => { … })`); `start` runs the page, at most once.
+ *
+ * - The watcher already recorded a failed file (the stylesheet failed before the module ran): `start` never runs (a
+ *   reload or the line is on its way).
+ * - The build's stylesheet has its rules (every healthy load): at once, it tells the watcher the page runs (it then
+ *   ignores every later `error`), removes the mark so the next failure of this window gets its one reload again, and
+ *   runs `start`.
+ * - Not yet (the module ran before the stylesheet's `error` arrived): it waits for the link's `load` or `error`, at most
+ *   LOAD_STYLE_WAIT_MS, the page not started, so the watcher acts on that `error`. On `load` with rules, as above. On
+ *   `error`, nothing more (the watcher took it). With neither in time and still no rules, it dispatches an `error` on
+ *   the link, which the watcher takes as the stylesheet's failure: its one reload, or the line.
+ *
+ * No watcher (a unit test, an older page): `start` runs at once. An explicit call, not an import for its effect: the
+ * package is `sideEffects: false`.
+ */
+export function startPage(win: StartWindow, start: () => void): void {
+  const raw = (win as unknown as { __hanaLoad?: unknown }).__hanaLoad;
+  if (typeof raw !== 'object' || raw === null) {
+    begin(win, null, start);
+    return;
+  }
+  const state = raw as LoadState;
+  if (state.failed === true) return;
+  let link: StyleLink | null = null;
+  try {
+    link = (win.document?.querySelector(OWN_STYLESHEET) as StyleLink | null | undefined) ?? null;
+  } catch {
+    link = null;
+  }
+  if (link === null || styleLoaded(link)) {
+    begin(win, state, start);
+    return;
+  }
+  const own = link;
+  let settled = false;
+  const settle = () => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timer);
+    own.removeEventListener('load', settle);
+    own.removeEventListener('error', settle);
+    // The stylesheet's own `error`: the watcher (capture phase, on the window) saw it first, and reloads or shows the line.
+    if (state.failed === true) return;
+    if (styleLoaded(own)) {
+      begin(win, state, start);
+      return;
+    }
+    own.dispatchEvent(new Event('error'));
+  };
+  own.addEventListener('load', settle);
+  own.addEventListener('error', settle);
+  const timer = setTimeout(settle, LOAD_STYLE_WAIT_MS);
 }

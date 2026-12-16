@@ -5,9 +5,13 @@
 // of its own can't put a Solana row in an env whose vault never derives one (whose unique index would then turn the
 // honest vault's later record into a 409 once the switch goes on).
 import type { Env } from '../env.ts';
+import { suiWalletsOn } from '../sui/switch.ts';
 
 export const SOLANA_WALLETS_ON = 'on';
 export const solanaWalletsOn = (env: Pick<Env, 'SOLANA_WALLETS'>): boolean => env.SOLANA_WALLETS === SOLANA_WALLETS_ON;
 
-/** `GET /v1/app`'s `walletChains` (D755, D1099): the chains this API takes in the record and in `exportChain`. */
-export const walletChains = (env: Pick<Env, 'SOLANA_WALLETS'>): readonly string[] => (solanaWalletsOn(env) ? ['stellar', 'evm', 'near', 'solana'] : ['stellar', 'evm', 'near']);
+/**
+ * `GET /v1/app`'s `walletChains` (D755, D1099): the chains this API takes in the record and in `exportChain`; `solana`
+ * and `sui` each only with its own switch (sui/switch.ts).
+ */
+export const walletChains = (env: Pick<Env, 'SOLANA_WALLETS' | 'SUI_WALLETS'>): readonly string[] => ['stellar', 'evm', 'near', ...(solanaWalletsOn(env) ? ['solana'] : []), ...(suiWalletsOn(env) ? ['sui'] : [])];

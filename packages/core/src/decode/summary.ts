@@ -28,6 +28,7 @@ import type { NearAction } from '../near/codec.ts';
 import { isNearAccountId } from '../addresses.ts';
 import { type ContractChain, DEMO_CHECK_IN_NAME, STELLAR_TESTNET_PASSPHRASE, verifiedContract } from '../verified-contracts.ts';
 import { isDemoCheckInCall } from '../demo-check-in.ts';
+import { solanaSignInLines } from '../solana/message.ts';
 import { type ReviewedNearAccounts, type ReviewedNearCall, REVIEWED_NEAR_CONTRACTS, REVIEWED_STAMP_TITLES, reviewedNearCall, reviewedNearMessage } from '../reviewed-near-calls.ts';
 import type { AbiValue } from './abi.ts';
 import type { DecodedApproval } from './request.ts';
@@ -139,7 +140,7 @@ export interface SummaryMovement {
   /** A bound rather than an exact amount: a Stellar path payment's "at most" (out) or "at least" (in). */
   readonly bound?: 'at_most' | 'at_least';
   /** The network family of the request. */
-  readonly chain: 'evm' | 'stellar' | 'near' | 'solana';
+  readonly chain: 'evm' | 'stellar' | 'near' | 'solana' | 'sui';
   /**
    * What moves: the network's own coin (`symbol` "ETH", "XLM", "NEAR"), a token on Journear's reviewed list (its
    * symbol and its id), or a token that isn't (its id only: never a symbol the token claims).
@@ -429,6 +430,12 @@ export const solDisplay = (lamports: bigint, dir: AmountDirection = 'out'): stri
 
 /** The Solana network as the window names it (phase 1: devnet, the only one signed for). */
 export const SOLANA_DEVNET_LABEL = 'Solana (test network)';
+
+/** A SUI amount (MIST, 9 decimals) as the summary shows it. */
+export const suiDisplay = (mist: bigint, dir: AmountDirection = 'out'): string => `${displayUnits(mist, 9, dir)} SUI`;
+
+/** The Sui network as the window names it (phase 1: testnet, the only one signed for). */
+export const SUI_TESTNET_LABEL = 'Sui (test network)';
 
 /** A NEAR amount as the summary shows it. */
 export const nearDisplay = (yocto: bigint, dir: AmountDirection = 'out'): string => `${displayUnits(yocto, 24, dir)} NEAR`;
@@ -1140,6 +1147,14 @@ function typedData(decoded: Extract<DecodedApproval, { kind: 'eip712' }>, me: st
 
 /** EIP-4361's first line: `${scheme?}${domain} wants you to sign in with your Ethereum account:`. */
 const SIWE_FIRST_LINE = /^(?:(https?):\/\/)?([A-Za-z0-9.-]+(?::[0-9]{1,5})?) wants you to sign in with your Ethereum account:$/u;
+/**
+ * The domain a Solana sign-in message signs in to (solana/message.ts solanaSignInLines: any first line ending
+ * " wants you to sign in with your Solana account:", so no spelling of the domain can skip the warning), or null.
+ */
+function solanaSignIn(text: string): string | null {
+  const domain = solanaSignInLines(text)?.domain ?? '';
+  return domain === '' ? null : domain;
+}
 
 function hostOf(origin: string | undefined): string | null {
   if (!origin) return null;
@@ -1150,16 +1165,34 @@ function hostOf(origin: string | undefined): string | null {
   }
 }
 
-function message(kind: 'personal_sign' | 'stellar_message', text: string | null, ctx: SummaryContext): ApprovalSummary {
+/** The sign-in's amber line: the message signs in to `domain`, the page is at `host`. */
+const signInMismatch = (domain: string, host: string): SummaryWarning => ({
+  level: 'warning',
+  code: 'sign_in_mismatch',
+  short: ['Signs you in to ', code(domain), ', not ', code(host)],
+  text: ['This app is at ', code(host), ', but the message signs you in to ', code(domain), '. Sign only if you mean to sign in to ', code(domain), '.'],
+});
+
+function message(kind: 'personal_sign' | 'stellar_message' | 'solana_message', text: string | null, ctx: SummaryContext): ApprovalSummary {
   const base = { fee: null, network: null, lines: [] as SummaryText[] };
   if (text === null) return { ...base, headline: [APP, ' wants you to sign a message Journear can’t read'], warnings: [unreadableMessage()], explainable: false };
-  const siwe = kind === 'personal_sign' ? SIWE_FIRST_LINE.exec(text.split('\n', 1)[0] ?? '') : null;
+  // A sign-in message (EIP-4361 on EVM, Sign In With Solana on Solana): the same headline and domain warning.
+  if (kind === 'solana_message') {
+    const domain = solanaSignIn(text);
+    if (domain === null) return { ...base, headline: [APP, ' wants you to sign a message'], warnings: [], explainable: true };
+    const host = hostOf(ctx.parentOrigin);
+    // Exactly the page's host (its port included), or the warning: no case folding, no look-alike allowance.
+    const warnings: SummaryWarning[] = host !== null && host !== domain ? [signInMismatch(domain, host)] : [];
+    return { ...base, headline: [APP, ' wants you to sign in to ', code(domain)], warnings, explainable: true };
+  }
+  const firstLine = text.split('\n', 1)[0] ?? '';
+  const siwe = kind === 'personal_sign' ? SIWE_FIRST_LINE.exec(firstLine) : null;
   if (siwe) {
     const domain = siwe[2] as string;
     const host = hostOf(ctx.parentOrigin);
     const warnings: SummaryWarning[] = [];
     if (host !== null && host.toLowerCase() !== domain.toLowerCase()) {
-      warnings.push({ level: 'warning', code: 'sign_in_mismatch', short: ['Signs you in to ', code(domain), ', not ', code(host)], text: ['This app is at ', code(host), ', but the message signs you in to ', code(domain), '. Sign only if you mean to sign in to ', code(domain), '.'] });
+      warnings.push(signInMismatch(domain, host));
     }
     return { ...base, headline: [APP, ' wants you to sign in to ', code(domain)], warnings, explainable: true };
   }
@@ -2258,6 +2291,11 @@ function exactMovement(decoded: DecodedApproval, me: string, nowMs?: number): re
       const t = decoded.transfer;
       return [{ direction: 'out', chain: 'solana', token: { kind: 'native', symbol: 'SOL' }, amount: displayUnits(t.lamports, 9), unit: 'SOL', counterparty: t.to, basis: 'exact' }];
     }
+    case 'sui_tx': {
+      // Phase 1's one shape: a plain SUI send, exactly from the bytes (the decoder refused anything else).
+      const t = decoded.send;
+      return [{ direction: 'out', chain: 'sui', token: { kind: 'native', symbol: 'SUI' }, amount: displayUnits(t.mist, 9), unit: 'SUI', counterparty: t.to, basis: 'exact' }];
+    }
     case 'stellar_tx': {
       const env = decoded.envelope;
       const tx = env.tx;
@@ -2537,6 +2575,9 @@ function summarize(decoded: DecodedApproval, ctx: SummaryContext): ApprovalSumma
     case 'personal_sign':
     case 'stellar_message':
       return message(decoded.kind, decoded.message.text, ctx);
+    case 'solana_message':
+      // Always readable (the message rule refused anything else); the text, or an off-chain message's body.
+      return message(decoded.kind, decoded.message.text, ctx);
     case 'stellar_tx':
       return stellarTx(decoded, ctx.address);
     case 'stellar_auth_entry':
@@ -2579,6 +2620,19 @@ function summarize(decoded: DecodedApproval, ctx: SummaryContext): ApprovalSumma
         lines: [],
         fee: [strong(solDisplay(t.feeLamports))],
         network: [SOLANA_DEVNET_LABEL],
+        warnings: [],
+        explainable: true,
+      };
+    }
+    case 'sui_tx': {
+      // Solana's words; the fee in the EVM send's words, "Up to" the gas budget (what Sui charges is known only after
+      // the transaction runs, and never more than the budget).
+      const t = decoded.send;
+      return {
+        headline: [APP, ' wants to send ', strong(suiDisplay(t.mist)), ' to ', code(t.to, 'to')],
+        lines: [],
+        fee: rowValue(upTo(suiDisplay(t.gasBudget))),
+        network: [SUI_TESTNET_LABEL],
         warnings: [],
         explainable: true,
       };

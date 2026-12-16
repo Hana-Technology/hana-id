@@ -2486,8 +2486,8 @@ Solana key export is labelled `solana` in `user_events`. Migration `apps/api/mig
 rebuilds `end_user_wallets` (`chain` may be `solana`, whose address is 32 to 44 characters; the others keep 42 to 64)
 and `user_events` (`chain` may be `solana`, never on a `mainnet_signature` row), each copy checking itself first, as
 0049 did: same columns, rows and indexes, plus one unique index, `end_user_wallets_one_solana` (one Solana address per
-user and key index). Every env gets the migration, switch or not: the API of this build **requires 0052**
-(`--require-migrations DB:0052_solana_wallets.sql`). The API takes Solana only where the manifest has the `solana`
+user and key index). Every env gets the migration, switch or not (the API since Sui requires 0053, which comes after
+it: next section). The API takes Solana only where the manifest has the `solana`
 block (gen-wrangler then writes `SOLANA_WALLETS` `"on"`): only there does `GET /v1/app` list `solana` in
 `walletChains`; elsewhere a Solana record or export label is refused (`400 bad_request`).
 
@@ -2504,6 +2504,36 @@ rows deleted, as NEAR's (`DELETE FROM end_user_wallets WHERE chain = 'solana'`, 
 
 **Checking it** (on an env with the switch on): sign in on a page built with SDK 0.9.0, then `admin <env> user:find
 --remote --address <the Solana address the page shows>`: one user, four wallets.
+
+## Sui in the wallet directory (hot-DB migration 0053, D1103)
+
+**Built 2026-12-16 (`feat/sui-phase-1`); deployed nowhere yet.** With the `sui` switch on (a testnet `local*` /
+`sandbox*` env only; off in every checked-in manifest), a user's Sui address joins their other addresses in the wallet
+directory and Passport Home, and a Sui key export is labelled `sui` in `user_events`. Migration
+`apps/api/migrations/0053_sui_wallets.sql` rebuilds `end_user_wallets` (`chain` may be `sui`, whose address is exactly
+66 characters, `0x` and 64 lowercase hex; Solana keeps 32 to 44, the others 42 to 64) and `user_events` (`chain` may
+be `sui`, never on a `mainnet_signature` row), each copy checking itself first, as 0052 did: same columns, rows and
+indexes, plus one unique index, `end_user_wallets_one_sui` (one Sui address per user and key index). Every env gets
+the migration, switch or not: the API of this build **requires 0053** (`--require-migrations
+DB:0053_sui_wallets.sql`). The API takes Sui only where the manifest has the `sui` block (gen-wrangler then writes
+`SUI_WALLETS` `"on"` and `SUI_GRAPHQL_ORIGINS`): only there does `GET /v1/app` list `sui` in `walletChains`;
+elsewhere a Sui record or export label is refused (`400 bad_request`). The two switches are separate: Solana's never
+opens Sui, nor the reverse.
+
+**Deploy**: as Solana's above, with 0053 (after 0052 on an env that has neither): `pnpm deploy:prepare <env>` lists
+it, `pnpm deploy:migrate <env>` applies it (a Time Travel bookmark first) before the API, then `pnpm deploy:env
+<env>`; the console before the first Sui row; without the migration every Sui record fails alone on the CHECK
+(`directory_sui_unrecorded` `no_migration_0053`, the other rows written) and a Sui export is recorded with no chain
+(`key_export_chain_dropped` `sui_chain_unsupported`). Either API runs on either schema.
+
+**Watch for** `directory_sui_conflict` (a second Sui address for a user, or one another user of the scope lists): it
+never happens for an honest vault. A derivation change before the address freeze needs the old rows deleted
+(`DELETE FROM end_user_wallets WHERE chain = 'sui'`, a bookmark first).
+
+**Checking it** (on an env with the switch on): sign in on a page built with SDK 0.9.0, then `admin <env> user:find
+--remote --address <the Sui address the page shows>`: one user, its wallets with the Sui one last. A plain SUI send
+needs testnet SUI on that address (the Sui testnet faucet) and a page that builds the transaction from a testnet RPC;
+the vault asks the `sui.graphql` provider (Mysten's) before the window opens.
 
 ## NEAR relay (meta transactions, D730–D739)
 

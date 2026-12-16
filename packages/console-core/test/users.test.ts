@@ -128,6 +128,12 @@ describe('parseUserSearch', () => {
       expect(parseUserSearch(S, { staff })).toEqual({ kind: 'address', chain: 'solana', address: S });
       expect(parseUserSearch(`1${S}`, { staff })?.kind).not.toBe('address');
       expect(parseUserSearch('2'.repeat(32), { staff })?.kind).not.toBe('address');
+      // A Sui address: 0x and 64 hex characters, any case, lowercased; 40 is EVM's, 63 or 65 is none.
+      const U = `0x${'cd'.repeat(32)}`;
+      expect(parseUserSearch(U, { staff })).toEqual({ kind: 'address', chain: 'sui', address: U });
+      expect(parseUserSearch(`0x${'CD'.repeat(32)}`, { staff })).toEqual({ kind: 'address', chain: 'sui', address: U });
+      expect(parseUserSearch(U.slice(0, -1), { staff })?.kind).not.toBe('address');
+      expect(parseUserSearch(`${U}a`, { staff })?.kind).not.toBe('address');
       expect(parseUserSearch(userId, { staff })).toEqual({ kind: 'userId', userId });
       expect(parseUserSearch('HANA-ABCD-1234', { staff })).toEqual({ kind: 'supportId', code: 'ABCD1234' });
     }

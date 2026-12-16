@@ -469,6 +469,26 @@ checked-in manifest has it until the Tech Lead approves phase 1's wording). The 
 "solana": { "network": "devnet", "rpc": "https://api.devnet.solana.com", "preview": { "rpc": "https://api.devnet.solana.com", "rpcFallback": "https://solana-devnet.api.onfinality.io/public" } }
 ```
 
+`sui` (optional, Sui phase 1, D1095, D1103; testnet `local*`/`sandbox*` envs only; **off in every env**: no
+checked-in manifest has it until the Tech Lead approves phase 1's wording). The switch for Sui: the address in
+`hana.addresses`, the wallet record and Passport Home, the key export and a plain SUI send on Sui testnet
+(`docs/architecture.md` "Sui requests"). `packages/env/src/sui.ts` holds the schema and its rules.
+
+```json
+"sui": { "network": "testnet", "graphql": "https://graphql.testnet.sui.io/graphql" }
+```
+
+- `network` is `testnet`, the only network phase 1 signs for (its chain identifier is pinned in core, not here).
+- `graphql` (required) and `graphqlFallback` (optional): public, key-free Sui testnet GraphQL endpoints whose path is
+  exactly `/graphql`, otherwise with `evm.sponsor`'s URL rules (https; plain http to loopback only in `local*` envs;
+  no query, fragment, credentials or IP address). The vault asks every one before it signs and all must agree; a
+  second must be another origin, and outside `local*` envs another registrable domain. One (Mysten's) is enough on
+  testnet; mainnet needs two (`docs/mainnet-readiness.md` 7.25).
+- `gen` and the page build put `{ network, graphql, graphqlFallback? }` into the vault's envs (`HanaEnv.sui`), and
+  `gen-wrangler` gives the API Worker `SUI_GRAPHQL_ORIGINS` (the origins, sorted, as JSON) for the vault page's CSP
+  and `SUI_WALLETS` `"on"` (the API then takes Sui records and export labels and lists `sui` in `walletChains`). A
+  change needs `gen`, a page build and a redeploy. Without the block: no Sui anywhere, no var, the CSP as before.
+
 `vaultOrigin` and `authOrigin` (optional in the schema until every deployed env has them; `gen` refuses an env
 without them and the page build skips it): the origins of Hana's key vault page and of its login, approval and export pages. Set both or neither. Each is a bare origin
 (`https://host[:port]`, no path or trailing slash); `https` is required, and loopback (`localhost`, `*.localhost`,

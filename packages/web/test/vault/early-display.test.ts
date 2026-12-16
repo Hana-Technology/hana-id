@@ -93,23 +93,45 @@ interface Run {
   t: Tab;
   results: EarlyResult[];
   outcomes: EarlyOutcome[];
+  /** The early part's background work (`earlyTrack`), for `idle`. */
+  works: Promise<unknown>[];
+}
+
+/**
+ * Waits until every piece of the early part's background work handed to `works` has settled and no more starts: an
+ * idle barrier, so a "nothing more was sent" check doesn't rest on a fixed wait (as early-login's).
+ */
+async function idle(works: Promise<unknown>[]): Promise<void> {
+  for (;;) {
+    const n = works.length;
+    await Promise.allSettled(works);
+    await new Promise((r) => setTimeout(r, 0));
+    if (works.length === n) return;
+  }
 }
 
 /**
  * The tab (SDK `sdk`, the page asking for unconfirmed addresses when `ask`). The fake sign-in is faster than any real
- * one: /v1/login is held until the early check has ended (its `checked` mark) and a moment more, as a real derivation's
- * seconds would; with the check off nothing is held.
+ * one: /v1/login is held until the early check has ended (its `checked` mark) and what it began by then has settled
+ * (the release, which reads the page's marks first, then the display's lines and the page's addresses), as a real
+ * derivation's seconds would; with the check off nothing is held. `until`: held until that too (a test pinning more).
+ * No real-time wait: a fixed 30 ms let the key in first on a loaded machine.
  */
-async function tab(b: Browser, o: { sdk?: string; ask?: boolean; popupWatch?: Partial<PopupWatch> } = {}): Promise<Run> {
+async function tab(b: Browser, o: { sdk?: string; ask?: boolean; popupWatch?: Partial<PopupWatch>; until?: () => Promise<void> } = {}): Promise<Run> {
   const results: EarlyResult[] = [];
   const outcomes: EarlyOutcome[] = [];
+  const works: Promise<unknown>[] = [];
   let checked!: () => void;
   const done = new Promise<void>((r) => (checked = r));
   let started = false;
   b.backend.overrides.set('/v1/login', async () => {
     if (started) {
       await done;
-      await sleepReal(30);
+      // The release is tracked from the chain step (before this request); once it has settled the window's lines are
+      // drawn (synchronously, in onResult), and the next macrotask runs the page's step (its setting read, microtasks).
+      await Promise.allSettled(works.slice());
+      await new Promise((r) => setTimeout(r, 0));
+      await o.until?.();
     }
     return undefined;
   });
@@ -124,11 +146,12 @@ async function tab(b: Browser, o: { sdk?: string; ask?: boolean; popupWatch?: Pa
         if (n === EARLY_MARKS.start) started = true;
         if (n === EARLY_MARKS.checked) checked();
       },
+      earlyTrack: (w) => void works.push(w),
     },
   });
   tabs.push(t);
   if (o.ask) await t.request('hana_unconfirmedAddresses', { mode: 'read-only' });
-  return { t, results, outcomes };
+  return { t, results, outcomes, works };
 }
 
 /** A Google sign-in of an app with email (it has the follow-up channel), the access token beside the ID token. */
@@ -493,7 +516,7 @@ describe('never retried (D985): a mismatch, a failure, a newer sign-in', { retry
 
   it('“Continue signing in” with the window blocked (offerContinue’s abort): no early request, nothing to the page, no end needed', async () => {
     const { b, sent } = world({ app: BOTH });
-    const { t, results, outcomes } = await tab(b, { ask: true });
+    const { t, results, outcomes, works } = await tab(b, { ask: true });
     // The first sign-in's transaction was replayed first: session_consumed, and the vault offers "Continue signing in".
     b.backend.overrides.set('/v1/login', (call) => {
       b.backend.createSession(call.body as Record<string, unknown>, true);
@@ -502,12 +525,17 @@ describe('never retried (D985): a mismatch, a failure, a newer sign-in', { retry
     const { pending } = await startLogin(t);
     expect((await pending).error?.code).toBe('session_consumed');
     await t.waitUntil(() => t.launcher.label === 'Continue signing in', 'the launcher');
-    await sleepReal(50);
+    // The first sign-in's early work (its reports to the API) settled before the count: a fixed 50 ms let one land
+    // after it on a loaded machine.
+    await idle(works);
     const before = { sent: sent.length, results: results.length, outcomes: outcomes.length, page: pageEvents(t).length, events: t.events.length, lookups: b.backend.count('/v1/wallets/lookup'), opened: t.opened.length };
     t.blockPopups = true;
     t.launcher.click();
     await t.waitUntil(() => t.launcher.label === 'Continue signing in', 'offered again');
+    // A moment for anything that should not happen (a negative window: it can only miss, never fail by chance), then
+    // whatever early work began settled.
     await sleepReal(50);
+    await idle(works);
     expect(t.opened.length).toBe(before.opened);
     expect({ sent: sent.length, results: results.length, outcomes: outcomes.length, page: pageEvents(t).length, lookups: b.backend.count('/v1/wallets/lookup') }).toEqual({ sent: before.sent, results: before.results, outcomes: before.outcomes, page: before.page, lookups: before.lookups });
     // An end is owed only for addresses that were sent: every one sent so far has had its one end.
@@ -628,12 +656,17 @@ describe('never retried (D985): the refusal bounded, the window never left behin
   ] as const) {
     it(`${name}: early_found’s three tries all fail; its slot is written again (early_discard), so the window reaches the ${last}; shownInWindow false`, async () => {
       const { b, sent } = world({ app, recorded });
-      const { t } = await tab(b, { ask: true });
+      // The key comes after early_found's third failed try, as a real derivation's seconds would let it: a key first
+      // ends the tries (a fixed 30 ms hold left that to the machine's speed).
+      let thirdFailed!: () => void;
+      const third = new Promise<void>((r) => (thirdFailed = r));
+      const { t } = await tab(b, { ask: true, until: () => third });
       let found: string | null = null;
       let failed = 0;
       b.backend.overrides.set('/v1/login-relay', (call) => {
         if (found && isRelayCall(call, found, 'POST') && failed < 3) {
           failed += 1;
+          if (failed === 3) thirdFailed();
           return Promise.resolve(apiError(503, 'unavailable'));
         }
         return undefined;
@@ -810,10 +843,13 @@ describe('never retried (D1009 piece 3): the card after the window has left draw
   }
 
   it('`shownInWindow` is the window’s alone: a sign-in whose window stayed and got the lines says shown; one whose window had gone before the check answered says not shown, card or no card', async () => {
-    // The window stays (no hold: it never leaves before the key): its early notice carried the lines.
+    // The window stays (it never leaves before the key): its early notice carried the lines. The key comes once that
+    // notice has landed in the window's slot (what `shownInWindow` counts), as a real derivation's seconds would let it.
     const stay = world({ app: ENV_ONLY, recorded: OTHER });
-    const s = await tab(stay.b);
+    let found: string | null = null;
+    const s = await tab(stay.b, { until: () => s.t.waitUntil(() => found !== null && stay.b.backend.relay.has(found), 'the early notice in the window') });
     const first = await startLogin(s.t);
+    found = followSlot(first.run.params.followKey as Uint8Array, 4).id;
     expect((await first.pending).error).toBeUndefined();
     expect(s.t.launcher.cards).toEqual([]);
     await s.t.waitUntil(() => stay.sent.filter((x) => x.path === '/v1/wallets/fingerprints/withdraw').length === 3, 'the withdrawals');

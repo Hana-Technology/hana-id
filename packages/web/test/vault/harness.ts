@@ -77,6 +77,10 @@ export const ENV: HanaEnv = Object.freeze({
 /** A second RPC endpoint, for envs whose manifest sets rpcFallback (tests pass `{...ENV, rpcFallback: RPC_FALLBACK}`). */
 export const RPC_FALLBACK = 'https://rpc-fallback.test';
 
+/** Solana devnet providers of the fake (tests pass `{...ENV, solana: {network: 'devnet', rpc: SOLANA_RPC, ...}}`). */
+export const SOLANA_RPC = 'https://solana-rpc.test';
+export const SOLANA_RPC_FALLBACK = 'https://solana-rpc-fallback.test';
+
 export const HOUR = 3_600_000;
 export const START_MS = 1_800_000_000_000;
 
@@ -299,6 +303,14 @@ export class FakeBackend {
   readonly txs = new Map<string, unknown>();
   /** NEAR block hashes (base58) the fake RPC knows (`block`); any other is UNKNOWN_BLOCK. */
   readonly nearBlocks = new Set<string>();
+  /**
+   * The fake Solana providers: blockhashes (base58) each one calls valid (`isBlockhashValid`), keyed by origin, its
+   * genesis hash (devnet's unless a test sets another), the providers that fail, and every call made.
+   */
+  readonly solanaBlockhashes = new Map<string, Set<string>>();
+  readonly solanaGenesis = new Map<string, string>();
+  readonly solanaDown = new Set<string>();
+  readonly solanaCalls: { endpoint: string; method: string; params: unknown[]; init: RequestInit | undefined }[] = [];
   /** NEAR access keys the fake RPC knows (`view_access_key`): `account|ed25519:…` → nonce, read at `nearHeight`. */
   readonly nearKeys = new Map<string, number>();
   nearHeight = 277_000_000;
@@ -789,6 +801,14 @@ export class FakeBackend {
       headers[k] = v;
     });
     const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined;
+    if (url.origin === SOLANA_RPC || url.origin === SOLANA_RPC_FALLBACK) {
+      const b = body as { id: number; method: string; params: unknown[] };
+      this.solanaCalls.push({ endpoint: url.origin, method: b.method, params: b.params, init });
+      if (this.solanaDown.has(url.origin)) throw new TypeError('Failed to fetch');
+      if (b.method === 'getGenesisHash') return json(200, { jsonrpc: '2.0', id: b.id, result: this.solanaGenesis.get(url.origin) ?? 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG' });
+      if (b.method === 'isBlockhashValid') return json(200, { jsonrpc: '2.0', id: b.id, result: { context: { slot: 1 }, value: this.solanaBlockhashes.get(url.origin)?.has(b.params[0] as string) === true } });
+      return json(200, { jsonrpc: '2.0', id: b.id, error: { code: -32601, message: 'Method not found' } });
+    }
     if (url.origin === ENV.rpc || url.origin === RPC_FALLBACK) {
       if (this.rpcDown.has(url.origin)) throw new TypeError('Failed to fetch');
       // A test's hold or failure of one view call (the answer waits for the returned promise; a rejection is a network failure).

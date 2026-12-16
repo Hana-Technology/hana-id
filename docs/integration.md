@@ -1237,11 +1237,11 @@ button.addEventListener('click', async () => {
   Google's account chooser, so the user can pick another account.
 - `await hana.revokeOtherDevices()` signs the user out of your app everywhere else. It works only within 5 min of a
   fresh login, so offer it right after one.
-- `await hana.exportKey('stellar' | 'evm' | 'near')` lets the user take their key elsewhere. Journear Passport shows a button; the key
+- `await hana.exportKey('stellar' | 'evm' | 'near' | 'solana')` lets the user take their key elsewhere. Journear Passport shows a button; the key
   appears only in a top-level Journear Passport window, after a fresh sign-in (Google, or, in an app with email, a new code to the
   user's email) and a typed confirmation, in three steps (Verify, Understand, Export), and never reaches your page. A wallet with linked methods exports its one
   shared key, whichever method the user signs in with; a pending method exports nothing. That window keeps the key for 5 minutes at most, and erases it as soon as the user's session in your
-  app ends (`logout()`, revoke, expiry); exporting again starts over with a new sign-in. Stellar keys export as `S…`, EVM keys as `0x…` hex, NEAR keys as `ed25519:…` (SDK 0.4.0). There is no recovery phrase. Each export is a NEAR
+  app ends (`logout()`, revoke, expiry); exporting again starts over with a new sign-in. Stellar keys export as `S…`, EVM keys as `0x…` hex, NEAR keys as `ed25519:…` (SDK 0.4.0), Solana keys as the 64-byte base58 secret key Phantom and `solana-keygen` import (where Solana is on, below). There is no recovery phrase. Each export is a NEAR
   transaction Journear pays for, so one account can export at most 3 times an hour per app (`rate_limited` after that).
   A shown key hides again after 60 seconds. Continue, Show key and Copy key need the user's own deliberate click (the
   approval window's guard), and Show key and Copy key work only once the user has ticked a box saying no one can see
@@ -2402,6 +2402,61 @@ function stillConfirming(e: unknown): string | null {
 
 **Key export.** `hana.exportKey('near')` exports the key as `ed25519:<base58>` (near-cli and NEAR wallets import that
 form), with the same safeguards as the other chains ([section 4](#4-log-in-log-out)).
+
+### Solana (off for now)
+
+**Solana is off in every environment for now.** Journear will tell you when it is on for yours. Until then
+`hana.addresses` has no `solana`, `hana.solana.address` is `null` and every Solana call rejects with `4100`. It needs
+an SDK of 0.9.0 or later (not yet published).
+
+**What the user gets:** one Solana address per user in your app's scope, from the same login, with its own key (not
+the Stellar or NEAR one). Like the other addresses it is the same on every device, different in another partner's
+app, and different between your test and live apps. It starts with no SOL. Journear keeps it on the user's record
+with their other addresses: your console's Users page and the user's Passport Home show it.
+
+```ts
+hana.solana.address;     // '8gc3JG9t…DtXap' (base58), or null
+hana.solana.publicKey;   // its 32 bytes, or null
+hana.addresses;          // { stellar, evm, near, solana } where Solana is on
+```
+
+| Call | What | Popup | Resolves |
+|---|---|---|---|
+| `hana.solana.signTransaction({ network: 'devnet', transaction })` | signs a plain SOL send on devnet | yes | `{ signature, signedTransaction }` |
+
+For now Journear signs **one kind of Solana transaction: a plain SOL send on devnet.** That is one System Program
+transfer from `hana.solana.address` (its fee payer and only signer) to another account, in a legacy or v0
+transaction without lookup tables, as `SystemProgram.transfer` of `@solana/web3.js` or `getTransferSolInstruction` of
+`@solana/kit` makes it. Anything else is refused before the window opens (`4100`, `data.reason` says why:
+`solana_other_program`, `solana_not_one_instruction`, `solana_not_a_transfer`, `solana_lookup_tables`,
+`solana_other_fee_payer`, `solana_other_signers`, `solana_send_to_self`, `solana_zero_amount`). Message signing comes
+later.
+
+`transaction` is the serialized transaction (`tx.serialize({ requireAllSignatures: false })`), as a `Uint8Array` or
+its base64. Its recent blockhash must be a current devnet one: get it from a devnet RPC just before. Journear checks it
+on devnet before the window opens (`4100`, `solana_blockhash_unknown`, for a mainnet or stale one). It resolves the
+signature (base58, the transaction's id) and the signed transaction (base64), which you send yourself with
+`sendTransaction` on a devnet RPC. Every signature needs the user's Approve: **no Solana request is ever signed
+automatically.** Call it in your click handler before any `await`, like the other signing methods
+([above](#8-signing)). The window shows the amount, the recipient and the network fee.
+
+Before the click, build the transaction with `@solana/web3.js`: `connection = new Connection('https://api.devnet.solana.com')`,
+`from = new PublicKey(hana.solana.address)`, `{ blockhash } = await connection.getLatestBlockhash()`, then
+`tx = new Transaction({ feePayer: from, recentBlockhash: blockhash }).add(SystemProgram.transfer({ fromPubkey: from,
+toPubkey: new PublicKey(to), lamports: 1_000_000 }))`. In the click:
+
+```ts
+button.onclick = async () => {
+  const { signedTransaction } = await hana.solana.signTransaction({
+    network: 'devnet',
+    transaction: tx.serialize({ requireAllSignatures: false }),
+  });
+  await connection.sendRawTransaction(Uint8Array.from(atob(signedTransaction), (c) => c.charCodeAt(0)));
+};
+```
+
+**Key export.** `hana.exportKey('solana')` exports the key as base58 of its 64 bytes (seed, then public key), the form
+Phantom and `solana-keygen` import.
 
 ### Raw signing
 

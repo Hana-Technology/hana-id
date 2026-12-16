@@ -432,6 +432,24 @@ moved, as an estimate (`docs/architecture.md` "EVM transaction preview: the appr
   Workers. Without the block: no preview, no var, the CSP as before. A `__proto__`, `constructor` or `prototype` key
   anywhere in the block is refused.
 
+`solana` (optional, Solana phase 1, D1095, D1098; testnet `local*`/`sandbox*` envs only; **off in every env**: no
+checked-in manifest has it until the Tech Lead approves phase 1's wording). The switch for Solana: the address in
+`hana.addresses`, the key export and a plain SOL send on devnet (`docs/architecture.md` "Solana requests").
+`packages/env/src/solana.ts` holds the schema and its rules.
+
+```json
+"solana": { "network": "devnet", "rpc": "https://api.devnet.solana.com", "rpcFallback": "https://solana-devnet.gateway.tatum.io" }
+```
+
+- `network` is `devnet`, the only cluster phase 1 signs for (its genesis hash is pinned in core, not here).
+- `rpc` (required) and `rpcFallback` (optional): public, key-free devnet endpoints, with `evm.sponsor`'s URL rules
+  (https; plain http to loopback only in `local*` envs; no path, query, fragment, credentials or IP address). The
+  vault asks every one before it signs and all must agree; a second must be another origin, and outside `local*`
+  envs another registrable domain.
+- `gen` and the page build put `{ network, rpc, rpcFallback? }` into the vault's envs (`HanaEnv.solana`), and
+  `gen-wrangler` gives the API Worker `SOLANA_RPC_ORIGINS` (the origins, sorted, as JSON) for the vault page's CSP.
+  A change needs `gen`, a page build and a redeploy. Without the block: no Solana anywhere, no var, the CSP as before.
+
 `vaultOrigin` and `authOrigin` (optional in the schema until every deployed env has them; `gen` refuses an env
 without them and the page build skips it): the origins of Hana's key vault page and of its login, approval and export pages. Set both or neither. Each is a bare origin
 (`https://host[:port]`, no path or trailing slash); `https` is required, and loopback (`localhost`, `*.localhost`,

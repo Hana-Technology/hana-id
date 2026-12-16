@@ -158,6 +158,29 @@ export function sponsorRpcOrigins(raw: string | undefined): string[] {
   return out.slice(0, 8);
 }
 
+/**
+ * The Solana devnet providers' origins (SOLANA_RPC_ORIGINS, from the manifest's `solana` block): the vault asks them
+ * whether a transaction's blockhash is devnet's before it signs. Read leniently and only for this: a malformed var
+ * adds nothing. Only https origins (http for a loopback host, local envs); at most 4.
+ */
+export function solanaRpcOrigins(raw: string | undefined): string[] {
+  if (!raw) return [];
+  let v: unknown;
+  try {
+    v = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(v)) return [];
+  const out: string[] = [];
+  for (const url of v) {
+    if (typeof url !== 'string' || /\s/u.test(url)) continue;
+    const o = originOf(url);
+    if (o && o === url && /^https?:\/\/[^\s;,']+$/u.test(o) && !out.includes(o)) out.push(o);
+  }
+  return out.slice(0, 4);
+}
+
 export async function handleVaultPage(request: Request, env: Env, requestId: string): Promise<Response> {
   const started = Date.now();
   const head = request.method === 'HEAD';
@@ -172,7 +195,8 @@ export async function handleVaultPage(request: Request, env: Env, requestId: str
   if (!apiOrigin || !rpcOrigin || (env.NEAR_RPC_FALLBACK && !fallbackOrigin) || (env.EMAIL_ISSUER_URL && !issuerOrigin)) return errorPage(503, requestId, undefined, 'misconfigured', head);
   const rpcOrigins = fallbackOrigin && fallbackOrigin !== rpcOrigin ? `${rpcOrigin} ${fallbackOrigin}` : rpcOrigin;
   const sponsorOrigins = sponsorRpcOrigins(env.EVM_SPONSOR).filter((o) => o !== apiOrigin && o !== rpcOrigin && o !== fallbackOrigin && o !== issuerOrigin);
-  const extraOrigins = `${issuerOrigin && issuerOrigin !== apiOrigin ? ` ${issuerOrigin}` : ''}${sponsorOrigins.map((o) => ` ${o}`).join('')}`;
+  const solanaOrigins = solanaRpcOrigins(env.SOLANA_RPC_ORIGINS).filter((o) => o !== apiOrigin && o !== rpcOrigin && o !== fallbackOrigin && o !== issuerOrigin && !sponsorOrigins.includes(o));
+  const extraOrigins = `${issuerOrigin && issuerOrigin !== apiOrigin ? ` ${issuerOrigin}` : ''}${sponsorOrigins.map((o) => ` ${o}`).join('')}${solanaOrigins.map((o) => ` ${o}`).join('')}`;
 
   // The app is read from D1 on every page load, never from the vault endpoints' cache (a suspended app gets no page).
   // Its reads (2026-12-09, D78's dated line): the app's row first; then, for an app that isn't suspended, its

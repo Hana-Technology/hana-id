@@ -10,12 +10,27 @@
   `stop`. It is never shown where nothing is added: "Not now", "Don't ask again", and the offer at `done` in a window
   that stayed (there a choice goes on at once, with nothing to wait for). Amends D1084 item 5 ("everything after a
   choice" unchanged): the wait after the choice now has this line.
-- **Why.** PR 432's security re-review (low 2) found the wait after the choice looked frozen. As built before this
+- **Decision, part 2 (the Tech Lead, 2026-12-16, relayed through the decisions session; PR 440's security review,
+  low 2).** When, after "Adding your backup…", the flow ends with **no backup added** and the wallet may still have
+  none, the finish screen says **"Backup not added. Try again next time you sign in."** (exact words) and the offer is
+  **not counted as shown** (`hana.bk` is put back as it was before this showing), so it comes back at the next sign-in
+  instead of after 7 days. The cases: the vault's plain `done` sent instead of the proofs because a signing call of
+  the page waits or the account couldn't be read again (it now carries `noBackup: true`, which the window takes only
+  as `true`, never beside the proofs or a banner); a `done` with no proof for the method chosen (the window answers
+  `keep`); and the window's follow-up time limit. That screen stays until Close, so the line can be read (the plain
+  finish closes itself). **The exception:** when the wallet got a backup some other way meanwhile (the vault's second
+  read finds a member, active or waiting, or a removal), the vault sends the plain `done` without `noBackup`: the
+  window shows the plain finish, nothing more, and the offer stays counted as shown. A `noBackup` to a window that
+  chose nothing changes nothing. A `stop` after the choice keeps its own error screen.
+- **Why.** Part 2: a finish that says nothing after "Adding your backup…" leaves the person thinking the backup was
+  added; and counting the offer as shown would hide it for a week from someone who said yes. PR 432's security re-review (low 2) found the wait after the choice looked frozen. As built before this
   change, the wait swapped the offer for the plain "Signing in" / "Finishing sign-in…" screen (its box "Signing in to
   {App}"), which reads as a new sign-in rather than the backup just chosen, and says "Signing in to" where D1084 chose
   "Your wallet in". The line says what is happening, on the screen where it was chosen.
-- **Rejected.** A separate wait screen (one more screen change for a few seconds). The old "Finishing sign-in…" wait
+- **Rejected.** For part 2: telling the cases apart in the window alone (it can't: the vault's plain `done` reads the
+  same whether a backup came meanwhile or a signing call waits). A separate wait screen (one more screen change for a few seconds). The old "Finishing sign-in…" wait
   (it doesn't say a backup is being added).
-- Address impact: **none**. No path, key or derivation input changes; wording and one screen's wait only.
+- Address impact: **none**. No path, key or derivation input changes; wording, one screen's wait, one optional field
+  on the vault's `done` notice, and when this browser's offer record is written.
 
 Amends: D1084

@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EmailApi } from '../../src/auth/email-api.ts';
 import { BACKUP_OFFER_EVERY_MS, BACKUP_OFFER_KEY, backupOfferDue, readBackupSeen } from '../../src/auth/backup-offer.ts';
 import { CHANGE_TEXT } from '../../src/auth/change-text.ts';
-import { BACKUP_TEXT, type EmailPage, LEAVE_TEXT, memberKindWords, providerName, startEmailPage } from '../../src/auth/email-page.ts';
+import { BACKUP_TEXT, type EmailPage, FOLLOW_LIMIT_MS, LEAVE_TEXT, memberKindWords, providerName, startEmailPage } from '../../src/auth/email-page.ts';
 import { EMAIL_ENTRY_PREFIX, readEmailContext } from '../../src/auth/email-storage.ts';
 import { EMAIL_PATH } from '../../src/auth/login-page.ts';
 import { LOGIN_ENTRY_PREFIX, storeLoginEntry } from '../../src/auth/login-storage.ts';
@@ -65,7 +65,7 @@ interface Setup {
 const slots = new Map<string, RelayCiphertext>();
 
 /** /login/email in follow-up mode from `next` (as the passkey step hands it over), in an env whose build has passkeys. */
-function setup(o: { next?: number; credentials?: SoftAuthenticator | null; win?: FakeWindow; keys?: { relayId: string; relayKey: Uint8Array; followKey: Uint8Array }; serverNow?: number; context?: Record<string, unknown> } = {}): Setup {
+function setup(o: { next?: number; credentials?: SoftAuthenticator | null; win?: FakeWindow; keys?: { relayId: string; relayKey: Uint8Array; followKey: Uint8Array }; serverNow?: number; context?: Record<string, unknown>; now?: () => number } = {}): Setup {
   const sessionPublicKey = crypto.getRandomValues(new Uint8Array(32));
   const salt = crypto.getRandomValues(new Uint8Array(32));
   const expiresAtMs = 1_900_000_000_000;
@@ -133,7 +133,7 @@ function setup(o: { next?: number; credentials?: SoftAuthenticator | null; win?:
     issuer: issuer as unknown as EmailApi,
     api: api as never,
     tickets: window.localStorage,
-    now: () => NOW,
+    now: o.now ?? (() => NOW),
     setTimeout: (fn, ms) => setTimeout(fn, Math.min(ms, 5)),
     clearTimeout: () => {},
     credentials: o.credentials === null ? null : device,
@@ -167,8 +167,8 @@ const doneWith = (deviceBound = true): FollowNotice => ({
   backup: { deviceBound, google: { method: 'google', nonce: NONCE_G, loginHint: null }, email: { method: 'email', purpose: 'link_new', commitment: { scopeId: 's1', rootIk: ROOT_IK, epoch: 0, salt: SALT } } },
 });
 
-async function onOffer(o: { deviceBound?: boolean } = {}): Promise<Setup> {
-  const s = setup();
+async function onOffer(o: { deviceBound?: boolean; now?: () => number } = {}): Promise<Setup> {
+  const s = setup({ now: o.now });
   await s.vaultSays(2, leaveWith(o.deviceBound ?? true));
   await vi.waitFor(() => expect(s.page.stage).toBe('backup_offer'));
   return s;
@@ -416,7 +416,12 @@ describe('while the backup’s first step is on its way (D1090)', () => {
   for (const method of ['google', 'email'] as const) {
     it(`${method}: “Adding your backup…” on the offer, its buttons off, until the vault’s \`done\` brings the next screen`, async () => {
       const s = await onOffer();
+      // The live region is there before the tap (empty), so filling it is a change a screen reader hears.
+      expect(waitLine()?.getAttribute('role')).toBe('status');
+      expect(waitLine()?.textContent).toBe('');
+      const region = waitLine();
       click(`backup-${method}`);
+      expect(waitLine()).toBe(region);
       expect(waitLine()?.textContent).toBe('Adding your backup…');
       // The wait reads the vault's word on the offer itself: nothing replaces it (no "Signing in" screen).
       await new Promise((r) => setTimeout(r, 20));
@@ -474,6 +479,110 @@ describe('while the backup’s first step is on its way (D1090)', () => {
     expect(waitLine()).toBeNull();
     click('backup-google');
     await vi.waitFor(() => expect(d.win.location.assigned.length).toBe(1));
+    expect(pageText()).not.toContain('Adding your backup');
+  });
+});
+
+// D1090 (the Tech Lead, 2026-12-16): after "Adding your backup…", a finish with nothing added while the wallet may
+// still have no backup says "Backup not added. Try again next time you sign in." and the offer comes back at the next
+// sign-in (not counted as shown). A backup that came some other way: the plain finish, the offer counted as shown.
+describe('a backup chosen, nothing added (D1090)', () => {
+  const NOT_ADDED = 'Backup not added. Try again next time you sign in.';
+  const notAdded = () => document.getElementById('backup-not-added-what');
+  const shownBefore = { at: NOW - BACKUP_OFFER_EVERY_MS - 5, n: 1, never: false };
+
+  it('the words', () => {
+    expect(BACKUP_TEXT.notAdded).toBe(NOT_ADDED);
+  });
+
+  it('the vault’s `done` with `noBackup` (a signing call waits, or the account couldn’t be read): Signed in, the line, Close; the offer comes back next time', async () => {
+    const s = await onOffer();
+    expect(readBackupSeen(window.localStorage)).toEqual({ at: NOW, n: 1, never: false });
+    click('backup-google');
+    await s.vaultSays(4, { t: 'done', banners: [], noBackup: true });
+    await vi.waitFor(() => expect(notAdded()?.textContent).toBe(NOT_ADDED));
+    expect(document.querySelector('h1')?.textContent).toBe('Signed in');
+    expect(notAdded()?.getAttribute('role')).toBe('alert');
+    expect(document.getElementById('backup-wait')).toBeNull();
+    expect(buttons()).toEqual([['backup-close', 'Close']]);
+    // It stays to be read: it closes on Close only.
+    await new Promise((r) => setTimeout(r, 20));
+    expect(s.win.closed).toBe(false);
+    // Not counted as shown: never shown before in this browser, so no record at all, and the offer is due again.
+    expect(window.localStorage.getItem(BACKUP_OFFER_KEY)).toBeNull();
+    expect(backupOfferDue(readBackupSeen(window.localStorage), NOW)).toBe(true);
+    expect(s.api.writeRelay).not.toHaveBeenCalled();
+    click('backup-close');
+    expect(s.win.closed).toBe(true);
+  });
+
+  it('an earlier showing stays as it was (its count too), so Don’t ask again keeps its turn', async () => {
+    window.localStorage.setItem(BACKUP_OFFER_KEY, JSON.stringify(shownBefore));
+    const s = await onOffer();
+    expect(readBackupSeen(window.localStorage)).toEqual({ at: NOW, n: 2, never: false });
+    click('backup-email');
+    await s.vaultSays(4, { t: 'done', banners: [], noBackup: true });
+    await vi.waitFor(() => expect(notAdded()?.textContent).toBe(NOT_ADDED));
+    expect(readBackupSeen(window.localStorage)).toEqual(shownBefore);
+    expect(backupOfferDue(readBackupSeen(window.localStorage), NOW)).toBe(true);
+  });
+
+  it('a plain `done` (a backup came some other way meanwhile): the plain finish, no line, the offer counted as shown', async () => {
+    const s = await onOffer();
+    click('backup-google');
+    await s.vaultSays(4, { t: 'done', banners: [] });
+    await vi.waitFor(() => expect(s.win.closed).toBe(true));
+    expect(document.querySelector('h1')?.textContent).toBe('Signed in');
+    expect(pageText()).not.toContain('Backup not added');
+    expect(readBackupSeen(window.localStorage)).toEqual({ at: NOW, n: 1, never: false });
+  });
+
+  it('`noBackup` to a window that chose nothing (no offer at `leave`): the plain finish', async () => {
+    const s = setup();
+    await s.vaultSays(2, { t: 'done', banners: [], noBackup: true });
+    await vi.waitFor(() => expect(s.win.closed).toBe(true));
+    expect(pageText()).not.toContain('Backup not added');
+  });
+
+  it('a `done` with the offer’s proofs but none for the method chosen: the line, the vault told not to wait, the offer back next time', async () => {
+    const s = await onOffer();
+    click('backup-email');
+    await s.vaultSays(4, { t: 'done', banners: [], backup: { deviceBound: true, google: { method: 'google', nonce: NONCE_G, loginHint: null } } });
+    expect(await s.answerIn(5)).toEqual({ choice: 'keep' });
+    await vi.waitFor(() => expect(notAdded()?.textContent).toBe(NOT_ADDED));
+    expect(document.querySelector('h1')?.textContent).toBe('Signed in');
+    expect(document.getElementById('backup-wait')).toBeNull();
+    expect(s.win.location.assigned).toEqual([]);
+    expect(window.localStorage.getItem(BACKUP_OFFER_KEY)).toBeNull();
+  });
+
+  it('the follow-up’s time limit during the wait: “Signing in”, the line, the offer back next time', async () => {
+    let clock = NOW;
+    const s = await onOffer({ now: () => clock });
+    click('backup-google');
+    expect(document.getElementById('backup-wait')?.textContent).toBe('Adding your backup…');
+    clock = NOW + FOLLOW_LIMIT_MS;
+    await vi.waitFor(() => expect(notAdded()?.textContent).toBe(NOT_ADDED));
+    expect(document.querySelector('h1')?.textContent).toBe('Signing in');
+    expect(document.getElementById('backup-wait')).toBeNull();
+    expect(s.page.stage).toBe('done');
+    expect(window.localStorage.getItem(BACKUP_OFFER_KEY)).toBeNull();
+  });
+
+  it('an instant sign-in notice during the wait (`early_*`): the offer and its line stay; the `done` after it goes on', async () => {
+    const s = await onOffer();
+    click('backup-google');
+    await s.vaultSays(4, { t: 'early_found', lines: [{ chain: 'evm', short: '0x3623…fE72' }] });
+    await vi.waitFor(() => expect(s.api.readRelay.mock.calls.some((c) => c[0] === followSlot(s.followKey, 6).id)).toBe(true));
+    expect(document.querySelector('h1')?.textContent).toBe('Add a backup?');
+    expect(document.getElementById('backup-wait')?.textContent).toBe('Adding your backup…');
+    expect(document.getElementById('early-lines')).toBeNull();
+    await s.vaultSays(6, { t: 'early_discard' });
+    await vi.waitFor(() => expect(s.api.readRelay.mock.calls.some((c) => c[0] === followSlot(s.followKey, 8).id)).toBe(true));
+    expect(document.getElementById('backup-wait')?.textContent).toBe('Adding your backup…');
+    await s.vaultSays(8, doneWith());
+    await vi.waitFor(() => expect(s.win.location.assigned.length).toBe(1));
+    expect(new URL(s.win.location.assigned[0]!).searchParams.get('nonce')).toBe(NONCE_G);
     expect(pageText()).not.toContain('Adding your backup');
   });
 });

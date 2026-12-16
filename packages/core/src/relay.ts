@@ -373,7 +373,10 @@ export interface PasskeyChangeProve {
  *
  * A passkey wallet's backup added later: `leave` may carry `backup` (the window stays to
  * offer a backup), `done` then carries the `link_new` proofs for it (`backup`), and the root's own proof is a `prove`
- * notice whose provider is `passkey` (PasskeyProve). `member_link` may name `passkey` as the other sign-in (a passkey is
+ * notice whose provider is `passkey` (PasskeyProve). A `done` sent instead of the proofs, with nothing added, carries
+ * `noBackup: true` when the wallet may still have no backup (a signing call waits, or the account couldn't be read;
+ * D1090): the window that chose one says "Backup not added." and offers it again at the next sign-in. Without it (the
+ * wallet got a backup some other way meanwhile) the window finishes as a plain `done`. `member_link` may name `passkey` as the other sign-in (a passkey is
  * only ever a root).
  *
  * One notice is a backup's (a Google or email sign-in of a wallet made with a passkey), before its wallet opens:
@@ -400,7 +403,7 @@ export type FollowNotice =
   | { t: 'use_email'; reason: 'provider_taken' | 'account_full' | 'unavailable' }
   | { t: 'email_consent'; reason: 'declined' | 'account_mismatch'; loginHint: string }
   | { t: 'prove'; why: 'link_new' | 'link_account'; prove: FollowProve | PasskeyProve; provider: string }
-  | { t: 'done'; banners: LinkBanner[]; backup?: BackupProves }
+  | { t: 'done'; banners: LinkBanner[]; backup?: BackupProves; noBackup?: true }
   | { t: 'stop'; code: string; effectiveAtMs?: number; banners?: LinkBanner[] }
   | { t: 'link_waiting'; provider: string; effectiveAtMs: number; prove: FollowProve }
   | { t: 'link_cancel'; outcome: LinkCancelOutcome; code?: string }
@@ -649,7 +652,13 @@ export function isFollowNotice(v: unknown): v is FollowNotice {
       if (v.provider === 'passkey') return v.why === 'link_account' && isPasskeyProve(v.prove);
       return isFollowProve(v.prove) && isProvider(v.provider);
     case 'done':
-      return only('t', 'banners', 'backup') && isBanners(v.banners) && (v.backup === undefined || isBackupProves(v.backup));
+      // D1090: `noBackup` is `true` or absent, never beside the offer's proofs or any banner.
+      return (
+        only('t', 'banners', 'backup', 'noBackup') &&
+        isBanners(v.banners) &&
+        (v.backup === undefined || isBackupProves(v.backup)) &&
+        (v.noBackup === undefined || (v.noBackup === true && v.backup === undefined && v.banners.length === 0))
+      );
     case 'stop':
       return only('t', 'code', 'effectiveAtMs', 'banners') && typeof v.code === 'string' && /^[a-z_]{1,64}$/u.test(v.code) && (v.effectiveAtMs === undefined || isMsValue(v.effectiveAtMs)) && (v.banners === undefined || isBanners(v.banners));
     case 'link_waiting':

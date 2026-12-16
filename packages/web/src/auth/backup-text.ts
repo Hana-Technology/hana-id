@@ -29,6 +29,11 @@ export const BACKUP_TEXT = Object.freeze({
    * last word brings the next screen (the Tech Lead, 2026-12-16, D1090): a polite status line on the offer.
    */
   adding: 'Adding your backup…',
+  /**
+   * The finish after a choice on the offer when nothing was added and the wallet may still have no backup (the Tech
+   * Lead, 2026-12-16, D1090); the offer then comes back at the next sign-in.
+   */
+  notAdded: 'Backup not added. Try again next time you sign in.',
   /** W15. */
   notNow: 'Not now',
   /** W16, from the second time the offer is shown in this browser. */

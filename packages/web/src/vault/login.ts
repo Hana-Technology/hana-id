@@ -4976,22 +4976,25 @@ class BackupAfterword {
     };
     const salt = randomBytes(32);
     try {
-      // Never while a signing call of the page waits (or waited) for this sign-in's wallet (6.3 E): a plain last word.
+      // Never while a signing call of the page waits (or waited) for this sign-in's wallet (6.3 E): a plain last word,
+      // marked `noBackup` (D1090: the window that chose one says "Backup not added." and offers it next time).
       if (ctx.signingWaits?.()) {
-        await follow.notice({ t: 'done', banners: [] });
+        await follow.notice({ t: 'done', banners: [], noBackup: true });
         return;
       }
       // The account as it is now: still no backup (the offer was read before the chain step).
       let epoch: number;
       try {
         const account = await ctx.near.account(scopeId, PASSKEY_PROVIDER, who.ref.sub);
+        // A backup came some other way meanwhile: a plain last word (the window says nothing more, D1090).
         if (account && (account.members.length > 0 || account.retirement !== undefined)) {
           await follow.notice({ t: 'done', banners: [] });
           return;
         }
         epoch = account?.epoch ?? 0;
       } catch {
-        await follow.notice({ t: 'done', banners: [] });
+        // The account couldn't be read: it may still have no backup (D1090: "Backup not added.", offered next time).
+        await follow.notice({ t: 'done', banners: [], noBackup: true });
         return;
       }
       const rootIk = identityKey(scopeId, PASSKEY_PROVIDER, who.ref.sub);

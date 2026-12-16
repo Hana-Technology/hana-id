@@ -314,10 +314,15 @@ test.describe('a passkey wallet’s backup added later (piece 6-4)', () => {
     await expect(l.popup.locator('#backup-why')).toHaveText('This passkey is only on this device. Lose the device, lose the wallet.');
     await expect(l.popup.locator('section button')).toHaveText(['Add Google as backup', 'Not now']);
     await shot(l, 'offer-device-bound');
-    // The polite status line is in the page from the start, empty and not shown (D1090).
+    // The polite status line is in the page from the start, empty and taking no room, but rendered (not display:none
+    // or visibility:hidden), so it is in the accessibility tree before its words come (D1090).
     const wait = l.popup.locator('#backup-wait');
     await expect(wait).toHaveAttribute('role', 'status');
-    await expect(wait).toBeHidden();
+    await expect(wait).toBeAttached();
+    await expect(wait).toHaveText('');
+    expect(await wait.evaluate((el) => [getComputedStyle(el).display, getComputedStyle(el).visibility])).toEqual(['block', 'visible']);
+    const opacity = (sel: string) => l.popup.locator(sel).evaluate((el) => getComputedStyle(el).opacity);
+    expect(await opacity('#backup-google')).toBe('1');
     await l.popup.locator('#backup-google').click();
     // Until the vault's `done` (seconds away): the offer stays, its buttons off, with "Adding your backup…".
     await expect(wait).toHaveText('Adding your backup…');
@@ -325,6 +330,10 @@ test.describe('a passkey wallet’s backup added later (piece 6-4)', () => {
     await expect(heading(l)).toHaveText('Add a backup?');
     await expect(l.popup.locator('section button')).toHaveText(['Add Google as backup', 'Not now']);
     for (const b of await l.popup.locator('section button').all()) await expect(b).toBeDisabled();
+    // The tapped provider button looks off too, as Not now does (the system's disabled fade).
+    // (Polled: the provider button's own transition fades it in a few ms.)
+    await expect.poll(() => opacity('#backup-google')).toBe('0.45');
+    await expect.poll(() => opacity('#backup-not-now')).toBe('0.45');
     await shot(l, 'adding');
     await vaultSays(l, 4, backupDone(true, rootIk));
     await chooseGoogle(l, google);
@@ -410,7 +419,8 @@ test.describe('a passkey wallet’s backup added later (piece 6-4)', () => {
     const l = await secondSignIn(context, page);
     await vaultSays(l, 2, { t: 'leave', banners: [], backup: { deviceBound: true } });
     await expect(heading(l)).toHaveText('Add a backup?');
-    await expect(l.popup.locator('#backup-wait')).toBeHidden();
+    await expect(l.popup.locator('#backup-wait')).toBeAttached();
+    await expect(l.popup.locator('#backup-wait')).toHaveText('');
     // Not now closes the window about 10 ms after the click returns (the vault's ack of `left`), sooner under load
     // than Playwright hands the click back: the close is waited for from before the click (clickClosing).
     await clickClosing(l.popup, '#backup-not-now');
@@ -426,6 +436,29 @@ test.describe('a passkey wallet’s backup added later (piece 6-4)', () => {
     await expect(heading(s)).toHaveText('Sign-in stopped');
     await expect(s.popup.locator('#backup-wait')).toHaveCount(0);
     await s.popup.close();
+
+    // D1090: the vault's plain word with nothing added while the wallet may have no backup (`noBackup`): the line,
+    // the window stays for it, and the offer is not counted as shown (it comes back at the next sign-in).
+    const n = await secondSignIn(context, page);
+    await n.popup.evaluate(() => localStorage.removeItem('hana.bk'));
+    await vaultSays(n, 2, { t: 'leave', banners: [], backup: { deviceBound: true } });
+    await n.popup.locator('#backup-google').click();
+    await vaultSays(n, 4, { t: 'done', banners: [], noBackup: true });
+    await expect(n.popup.locator('#backup-not-added-what')).toHaveText('Backup not added. Try again next time you sign in.');
+    await expect(heading(n)).toHaveText('Signed in');
+    await expect(n.popup.locator('section button')).toHaveText(['Close']);
+    expect(await n.popup.evaluate(() => localStorage.getItem('hana.bk'))).toBeNull();
+    await shot(n, 'not-added');
+    await clickClosing(n.popup, '#backup-close');
+
+    // A backup that came some other way meanwhile (a plain `done`): the plain finish, the window closes itself.
+    const p = await secondSignIn(context, page);
+    await p.popup.evaluate(() => localStorage.removeItem('hana.bk'));
+    await vaultSays(p, 2, { t: 'leave', banners: [], backup: { deviceBound: true } });
+    const pClosed = closeOf(p.popup);
+    await p.popup.locator('#backup-google').click();
+    await vaultSays(p, 4, { t: 'done', banners: [] });
+    await pClosed;
 
     const m = await secondSignIn(context, page);
     await vaultSays(m, 2, { t: 'member_link', method: 'google', rootProvider: 'passkey', sinceMs: Date.UTC(2026, 11, 10, 9), linkId: 'f'.repeat(64), how: 'chosen' });

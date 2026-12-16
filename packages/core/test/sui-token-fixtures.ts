@@ -96,6 +96,10 @@ export function edited(edit: (d: Data) => void, o: Parameters<typeof tokenData>[
 export const ptbOf = (d: Data) => d.V1.kind.ProgrammableTransaction as { inputs: unknown[]; commands: Record<string, Record<string, unknown>>[] };
 
 export const VALID_DURING = (chain = SUI_TESTNET_CHAIN_IDENTIFIER) => ({ ValidDuring: { minEpoch: '10', maxEpoch: '11', minTimestamp: null, maxTimestamp: null, chain, nonce: 7 } });
+/** A ValidDuring naming testnet with these epoch bounds (null leaves one open). */
+export const validDuring = (minEpoch: string | null, maxEpoch: string | null) => ({ ValidDuring: { minEpoch, maxEpoch, minTimestamp: null, maxTimestamp: null, chain: SUI_TESTNET_CHAIN_IDENTIFIER, nonce: 7 } });
+/** A digest in the coin reservation form (any 12 bytes, then twenty 0xac): the address balance as an object ref. */
+export const RESERVED_DIGEST = base58.encode(Uint8Array.from([...new Uint8Array(12).fill(5), ...new Uint8Array(20).fill(0xac)]));
 
 /** What the fake client knows of the user: its coins of the token (each with a balance), and its address balances. */
 export interface Holdings {

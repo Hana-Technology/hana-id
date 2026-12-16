@@ -15,6 +15,7 @@ import {
   base64Encode,
   decodeApprovalRequest,
   knownSuiToken,
+  suiImitatedSymbol,
   matchAutoApprovePolicy,
   parsePortRequest,
   summarizeApproval,
@@ -23,7 +24,7 @@ import {
 } from './entries.ts';
 import { policyJson } from './policy-fixtures.ts';
 import { OTHER_ADDRESS, PLAIN, RECIPIENT, USER_ADDRESS } from './sui-fixtures.ts';
-import { COIN_A, COIN_B, COPY_USDC, TESTNET_USDC, UNLISTED, VALID_DURING, librarySend, tokenSend } from './sui-token-fixtures.ts';
+import { COIN_A, COIN_B, COPY_USDC, RESERVED_DIGEST, TESTNET_USDC, UNLISTED, VALID_DURING, librarySend, tokenSend, validDuring } from './sui-token-fixtures.ts';
 
 type SuiRequest = Extract<PortRequest, { method: 'sui_signTransaction' }>;
 const subjectOf = (bytes: Uint8Array, address = USER_ADDRESS): ApprovalSubject => {
@@ -63,6 +64,8 @@ describe('what the popup decodes', () => {
     ['a coin as the recipient', () => tokenSend({ to: COIN_A.objectId }), 'sui_token_bad_recipient'],
     ['0 units', () => tokenSend({ amount: 0n }), 'sui_token_zero_amount'],
     ['to oneself', () => tokenSend({ to: USER_ADDRESS }), 'sui_token_send_to_self'],
+    ['a coin that is a coin reservation', () => tokenSend({ coins: [COIN_A, { objectId: COIN_B.objectId, version: '0', digest: RESERVED_DIGEST }] }), 'sui_token_address_balance'],
+    ['an empty payment with no epoch bounds', () => tokenSend({ payment: [], expiration: validDuring(null, null) }), 'sui_no_gas_payment'],
   ] as const)('refuses %s, in the rule’s words', async (_, build, reason) => {
     const b = await build();
     expect(codeOf(() => decodeApprovalRequest(subjectOf(b)))).toBe(`unsupported: ${SUI_TRANSACTION_REFUSALS[reason]}`);
@@ -109,9 +112,23 @@ describe('the summary and the card (existing words)', () => {
       expect(s.warnings, t).toEqual([expect.objectContaining({ level: 'warning', code: 'token_lookalike' })]);
       expect(say(s.warnings[0]!.text), t).toBe(`This is not the USDC Journear knows (${t}). It may be a copy.`);
     }
-    // The listed one, and a type that only shares its module, get none.
+    // The listed one gets none.
     expect((await summary()).warnings).toEqual([]);
-    expect((await summary({ coinType: `${COPY_USDC.slice(0, 66)}::usdc::POINTS` })).warnings).toEqual([]);
+  });
+
+  it('the copy line reads the module and the struct, `_` taken out and case folded: USDC::Coin, USD_C, _USDC_, usdc::POINTS', async () => {
+    const pkg = COPY_USDC.slice(0, 66);
+    for (const t of [`${pkg}::USDC::Coin`, `${pkg}::usdc::POINTS`, `${pkg}::token::USD_C`, `${pkg}::token::_USDC_`, `${pkg}::u_s_d_c::Coin`, `${pkg}::token::usd_c2`]) {
+      const s = await summary({ coinType: t });
+      expect(s.warnings, t).toEqual([expect.objectContaining({ level: 'warning', code: 'token_lookalike' })]);
+      expect(say(s.warnings[0]!.text), t).toBe(`This is not the USDC Journear knows (${t}). It may be a copy.`);
+    }
+    expect(suiImitatedSymbol('testnet', `${pkg}::USDC::Coin`)).toBe('USDC');
+    // Neither part has USDC's shape: no line. A type that isn't three parts: none. Mainnet lists nothing.
+    for (const t of [UNLISTED, `${pkg}::usdcx::Coin`, `${pkg}::token::X_USDC`]) expect((await summary({ coinType: t })).warnings, t).toEqual([]);
+    expect(suiImitatedSymbol('testnet', 'USDC')).toBeNull();
+    expect(suiImitatedSymbol('testnet', `${pkg}::_::__`)).toBeNull();
+    expect(suiImitatedSymbol('mainnet', `${pkg}::USDC::Coin`)).toBeNull();
   });
 
   it('knownSuiToken: testnet only, exactly', () => {

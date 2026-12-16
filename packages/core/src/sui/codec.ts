@@ -116,8 +116,11 @@ export type SuiCommand =
 export type SuiExpiration =
   | { readonly kind: 'None' }
   | { readonly kind: 'Epoch'; readonly epoch: bigint }
-  /** ValidDuring and Validity: what binds the transaction to one chain is `chain` (base58, a chain identifier). */
-  | { readonly kind: 'ValidDuring' | 'Validity'; readonly chain: string };
+  /**
+   * ValidDuring and Validity: what binds the transaction to one chain is `chain` (base58, a chain identifier); the
+   * epochs it is valid in are `minEpoch` to `maxEpoch` (each null when the bytes leave it open).
+   */
+  | { readonly kind: 'ValidDuring' | 'Validity'; readonly chain: string; readonly minEpoch: bigint | null; readonly maxEpoch: bigint | null };
 
 export interface SuiTransactionData {
   /** "0x" and 64 lowercase hex characters. */
@@ -356,7 +359,9 @@ function expiration(r: Reader): SuiExpiration {
   if (tag === 0) return { kind: 'None' };
   if (tag === 1) return { kind: 'Epoch', epoch: r.u64() };
   if (tag === 2 || tag === 3) {
-    for (let i = 0; i < 4; i++) r.option(() => r.u64()); // min/max epoch, min/max timestamp
+    const minEpoch = r.option(() => r.u64());
+    const maxEpoch = r.option(() => r.u64());
+    for (let i = 0; i < 2; i++) r.option(() => r.u64()); // min/max timestamp
     const chain = r.digest();
     r.u32(); // nonce
     if (tag === 3) {
@@ -367,7 +372,7 @@ function expiration(r: Reader): SuiExpiration {
         for (let i = 1; i < proposers.length; i++) if ((proposers[i] as number) <= (proposers[i - 1] as number)) fail('malformed', 'A Sui proposer list is out of order');
       });
     }
-    return { kind: tag === 2 ? 'ValidDuring' : 'Validity', chain };
+    return { kind: tag === 2 ? 'ValidDuring' : 'Validity', chain, minEpoch: minEpoch ?? null, maxEpoch: maxEpoch ?? null };
   }
   return fail('unsupported', 'Journear doesn’t know this Sui expiration');
 }
@@ -527,6 +532,11 @@ export interface SuiGas {
 }
 
 /**
+ * The widest epoch window a token send with an empty gas payment may name: max − min, so this epoch and the next.
+ */
+export const SUI_EMPTY_PAYMENT_MAX_EPOCHS = 1n;
+
+/**
  * The sender, sponsor, gas and network rules every Sui transaction the vault signs meets, in this order (their reasons
  * come before any rule about the commands): sent from `me`, its fee paid by `me`, from at most SUI_MAX_GAS_COINS entries
  * of its own coins and at most one reservation of its own testnet SUI balance, and an expiration that names a chain
@@ -563,8 +573,11 @@ export function suiGasRule(tx: SuiTransactionData, me: string, payment: 'coins' 
   const exp = tx.expiration;
   const namesChain = exp.kind === 'ValidDuring' || exp.kind === 'Validity';
   if (namesChain && exp.chain !== SUI_TESTNET_CHAIN_IDENTIFIER) return refuse('sui_other_network');
-  // An empty payment with no chain in the bytes: nothing would tie the fee, or the transaction, to testnet.
+  // An empty payment with no chain in the bytes: nothing would tie the fee, or the transaction, to testnet. And it
+  // must be bounded in time: both epochs named, in order, and at most SUI_EMPTY_PAYMENT_MAX_EPOCHS apart (as
+  // `tx.build` makes it: this epoch and the next), so a signature with no gas coin to spend can't be replayed later.
   if (empty && !namesChain) return refuse('sui_no_gas_payment');
+  if (empty && namesChain && (exp.minEpoch === null || exp.maxEpoch === null || exp.minEpoch > exp.maxEpoch || exp.maxEpoch - exp.minEpoch > SUI_EMPTY_PAYMENT_MAX_EPOCHS)) return refuse('sui_no_gas_payment');
   return { ok: true, gasCoins, reservation };
 }
 

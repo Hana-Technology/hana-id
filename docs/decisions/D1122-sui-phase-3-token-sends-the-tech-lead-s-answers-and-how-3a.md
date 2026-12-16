@@ -33,8 +33,12 @@
       test run can't read a token send as a SUI send (as Solana, D1115 point 2).
   15. Phase 1's sender, sponsor, gas and network rules are one function, `suiGasRule`, run first for both shapes; an
       empty payment whose expiration names mainnet is `sui_other_network`, one that names no chain
-      `sui_no_gas_payment`.
-  16. Order: phase 1's, then `sui_token_address_balance` (before `sui_token_no_type`, so the library's address-balance
+      `sui_no_gas_payment`. An empty payment's `ValidDuring` or `Validity` must also name both epochs, min at most
+      max, at most one apart (`SUI_EMPTY_PAYMENT_MAX_EPOCHS` = 1: this epoch and the next, the form the plan's 1.1
+      shows `tx.build` making; the plan names no limit, so the review's fallback of two epochs is read as those two),
+      else `sui_no_gas_payment` (review of PR 482).
+  16. Order: phase 1's, then `sui_token_address_balance` (any `FundsWithdrawal`, or a coin input in the coin
+      reservation form, which the window and the signer refuse too, not only the vault's lookup; review of PR 482; before `sui_token_no_type`, so the library's address-balance
       shape gets its own words), then the shape, `sui_token_is_sui`, the structure (`sui_not_a_token_send`),
       `sui_token_too_many_coins`, the inputs, `sui_token_bad_recipient`, `sui_token_send_to_self`,
       `sui_token_zero_amount`. A call to another function or package, even one named `split_and_transfer`, stays
@@ -46,7 +50,8 @@
   19. The vault's testnet check asks the token's coins in the same GraphQL query as the gas coins; a gas coin keeps
       `sui_gas_unknown`, a token coin is `sui_coin_unknown`. Its answer cap is now 32 KiB (64 objects).
   20. The list's `sui` table is keyed by network, then by the whole type as Sui prints it; the copy warning
-      (`imitatedSymbolOn`) reads the type's struct name.
+      (`suiImitatedSymbol`) reads the type's module and struct name, each with `_` taken out and case folded, against
+      the listed symbols' shapes (review of PR 482: `::USDC::Coin`, `USD_C`, `_USDC_`).
 - **Why.** With the typed shape every fact the window shows is in the signed bytes, so no provider names the token;
   holding Approve on the check (7) keeps one rule for tokens on every chain and is the only net under a new reader.
   One entry keeps the three places from drifting; a discriminant makes a missed case a compile error. Gating in the

@@ -22,6 +22,8 @@ let issuer: EmailIssuer;
 const tabs: Tab[] = [];
 beforeAll(async () => {
   [g, issuer] = await Promise.all([google(), emailIssuer()]);
+  // The wallet every test opens, derived once here (`addressesOf`), not inside the first test's 5 s.
+  addressesOf(pathOf(E));
 });
 afterEach(() => {
   for (const t of tabs.splice(0)) {
@@ -40,9 +42,20 @@ const ACCESS = 'ya29.test';
 const WHY = LATE_MATCH_WHY_MARKS;
 const WORD_KEY = memberLinkKey(ENV.signer, APP_ID, SCOPE, hex(G));
 
+/**
+ * The wallet's addresses for a path, derived once per path: a pure function of it, and each derivation is a CKD answer
+ * and its pairing check. Derived afresh at every check, it was a third of this file's CPU, on top of the sign-ins'
+ * own BLS work, and a loaded machine ran the two- and three-sign-in tests past vitest's 5 s.
+ */
+const derived = new Map<string, ReturnType<typeof deriveWalletAddresses>>();
 function addressesOf(path: string) {
-  const key = newAppKey();
-  return deriveWalletAddresses(extractPrk(decryptCkd(mpcAnswer(key.publicKey.AppPublicKeyPV.pk1, path), key.a, ckdAppId(ENV.signer, path), ENV.ckdNetworkKey)));
+  let a = derived.get(path);
+  if (!a) {
+    const key = newAppKey();
+    a = deriveWalletAddresses(extractPrk(decryptCkd(mpcAnswer(key.publicKey.AppPublicKeyPV.pk1, path), key.a, ckdAppId(ENV.signer, path), ENV.ckdNetworkKey)));
+    derived.set(path, a);
+  }
+  return structuredClone(a);
 }
 
 type Match = { decision: string; googleHosted: boolean; linkable: boolean; sealedEmail?: string; emailToken?: string; linkImmediate?: boolean; challenge?: { challengeId: string; expiresAtMs: number; to: string } };
@@ -924,8 +937,13 @@ describe('everyone else waits for google-match exactly as before', () => {
     expect((await finish(r.t, s)).reply.error).toBeUndefined();
   });
 
-  it('a stored word of another shape, or for another root, is "nothing remembered": `pinOtherRoot` at once', { retry: 0 }, async () => {
-    for (const bad of [{ v: 1, t: 'member-link', root: hex(E), linkId: 'x', how: 'chosen' }, { v: 1, t: 'member-link', root: hex(G), linkId: 'ab'.repeat(32), how: 'chosen' }, 'chosen']) {
+  // One stored word per test: three browsers of two sign-ins each in one test ran past vitest's 5 s on a loaded machine.
+  for (const [name, bad] of [
+    ['a link id of another shape', { v: 1, t: 'member-link', root: hex(E), linkId: 'x', how: 'chosen' }],
+    ['another root', { v: 1, t: 'member-link', root: hex(G), linkId: 'ab'.repeat(32), how: 'chosen' }],
+    ['a bare string', 'chosen'],
+  ] as const) {
+    it(`a stored word of another shape, or for another root (${name}), is "nothing remembered": \`pinOtherRoot\` at once`, { retry: 0 }, async () => {
       const r = await ready();
       await (await store(r.b)).put(WORD_KEY, bad as never);
       const before = accountReads(r.b, RPC_FALLBACK);
@@ -936,7 +954,6 @@ describe('everyone else waits for google-match exactly as before', () => {
       expect(accountReads(r.b, RPC_FALLBACK) - before).toBe(0);
       match.release();
       expect((await finish(r.t, s)).reply.error).toBeUndefined();
-      r.t.close();
-    }
-  });
+    });
+  }
 });

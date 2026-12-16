@@ -156,7 +156,7 @@ const msgSubject = (message: Uint8Array, address = USER_ADDRESS): ApprovalSubjec
   return { kind: APPROVAL_KIND[r.method], chain: approvalChain(r), address, ...approvalContent(r) };
 };
 const enc = (s: string) => new TextEncoder().encode(s);
-const signInText = (domain: string, end = '\n') => enc(`${domain} wants you to sign in with your Sui account:${end}${USER_ADDRESS}\n\nSign in to the app.\n\nNonce: 1234abcd`);
+const signInText = (domain: string, end = '\n', address = USER_ADDRESS) => enc(`${domain} wants you to sign in with your Sui account:${end}${address}\n\nSign in to the app.\n\nNonce: 1234abcd`);
 
 describe('sui_signPersonalMessage on the port', () => {
   it('its subject is the bytes as they are, on Sui, with no network; the digest binds every byte', () => {
@@ -207,6 +207,9 @@ describe('what the popup decodes for a Sui message', () => {
     ['a hana-id statement', enc('hana-id/wallet-record/v1'), 'sui_message_reserved'],
     ['a sign-in header not on line 1', enc(`Hi\n${new TextDecoder().decode(signInText('app.example'))}`), 'sui_message_not_text'],
     ['a sign-in with no domain', signInText(''), 'sui_message_not_text'],
+    ['a sign-in for another address (D1120)', signInText('app.example', '\n', OTHER_ADDRESS), 'sui_sign_in_other_address'],
+    ['a sign-in for the user’s address in capitals', signInText('app.example', '\n', USER_ADDRESS.toUpperCase()), 'sui_sign_in_other_address'],
+    ['a sign-in for the user’s address with a space after it', signInText('app.example', '\n', `${USER_ADDRESS} `), 'sui_sign_in_other_address'],
   ] as const)('refuses %s, in the rule’s words', (_, bytes, reason) => {
     expect(codeOf(() => decodeApprovalRequest(msgSubject(bytes)))).toBe(`unsupported: ${SUI_MESSAGE_REFUSALS[reason]}`);
   });

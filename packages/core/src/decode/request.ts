@@ -199,7 +199,7 @@ export function decodeApprovalRequest(s: ApprovalSubject, options: DecodeOptions
     }
     case 'sui_message': {
       if (!isSuiAddress(s.address)) fail('malformed', 'The Sui address is not canonical');
-      const checked = classifySuiMessage(s.bytes);
+      const checked = classifySuiMessage(s.bytes, s.address);
       if (!checked.ok) fail('unsupported', checked.message);
       return { kind: s.kind, message: Object.freeze({ text: checked.message.text, hex: toHex0x(s.bytes), length: s.bytes.length }) };
     }

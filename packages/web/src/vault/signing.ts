@@ -229,10 +229,10 @@ export function approvalSubject(request: SignRequest, addresses: SigningAddresse
     if (!checked.ok) throw new VaultError(ErrorCode.unauthorized, checked.message, { reason: checked.reason, chain: 'sui' });
     if (checked.send === 'token' && rules.suiTokenSends !== true) throw new VaultError(ErrorCode.unauthorized, SUI_TOKEN_REFUSALS.sui_token_check_off, { reason: 'sui_token_check_off', chain: 'sui' });
   }
-  // Sui, phase 2a: only readable text, refused here before any popup in the rule's words (sui/message.ts
-  // classifySuiMessage; the window and the signer check the same rule again).
+  // Sui, phase 2a: only readable text, and a sign-in only for this address (D1120), refused here before any popup in
+  // the rule's words (sui/message.ts classifySuiMessage; the window and the signer check the same rule again).
   if (request.method === 'sui_signPersonalMessage') {
-    const checked = classifySuiMessage(content.bytes);
+    const checked = classifySuiMessage(content.bytes, address);
     if (!checked.ok) throw new VaultError(ErrorCode.unauthorized, checked.message, { reason: checked.reason, chain: 'sui' });
   }
   // NEAR: the bytes must decode (codec.ts, strict), and name this account and its key as the signer (D722).

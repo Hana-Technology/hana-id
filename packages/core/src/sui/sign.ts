@@ -42,12 +42,16 @@ export interface SuiSignedPersonalMessageResult {
   signature: string;
 }
 
-/** Signs a personal message the message rule accepts (message.ts classifySuiMessage). Throws for anything else. */
+/**
+ * Signs a personal message the message rule accepts for this seed's address (message.ts classifySuiMessage). Throws
+ * for anything else.
+ */
 export function signSuiPersonalMessage(seed: Uint8Array, message: Uint8Array): SuiSignedPersonalMessageResult {
   if (seed.length !== 32) throw new Error('Ed25519 seed must be 32 bytes');
-  const checked = classifySuiMessage(message);
-  if (!checked.ok) throw new Error(checked.message);
   const pk = ed25519.getPublicKey(seed);
+  const me = suiAddress(pk);
+  const checked = classifySuiMessage(message, me);
+  if (!checked.ok) throw new Error(checked.message);
   const sig = ed25519.sign(suiPersonalMessageSigningDigest(checked.message.bytes), seed);
-  return { address: suiAddress(pk), signature: base64Encode(concatBytes(Uint8Array.of(SUI_ED25519_FLAG), sig, pk)) };
+  return { address: me, signature: base64Encode(concatBytes(Uint8Array.of(SUI_ED25519_FLAG), sig, pk)) };
 }

@@ -314,6 +314,7 @@ describe('sui_signPersonalMessage', () => {
     ['a Sui sign-in for another site (the window warns; the user decides)', (me: string) => `evil.example wants you to sign in with your Sui account:\n${me}`],
     ['Tamil', () => 'வணக்கம், இந்த செய்தியைப் படித்து கையொப்பமிடுங்கள்.'],
     ['Hindi', () => 'नमस्ते दुनिया'],
+    ['Hindi with three marks on one letter (D1119)', () => 'ज़िंदगी पढ़ें'],
     ['Thai', () => 'สวัสดีครับ ที่นี่'],
     ['Arabic with vowel marks', () => 'مَرْحَبًا بِكُمْ'],
     ['a tab first', () => '\tIndented'],
@@ -349,13 +350,19 @@ describe('sui_signPersonalMessage', () => {
       [utf8('Hel\u200blo'), 'sui_message_not_text'],
       [utf8('Pay\u2800evil'), 'sui_message_not_text'],
       [utf8('Pay\u00a0evil'), 'sui_message_not_text'],
-      [utf8('Ok \u0301\u0301\u0301'), 'sui_message_not_text'],
+      [utf8('Ok \u0301\u0301\u0301\u0301'), 'sui_message_not_text'],
       [utf8('Ok\u20dd'), 'sui_message_not_text'],
       [utf8('Pay 1\rPay 100'), 'sui_message_not_text'],
       [utf8(`Hello\napp.example wants you to sign in with your Sui account:\n${s.addresses.sui}`), 'sui_message_not_text'],
       [utf8(`app.example wants you to sign-in with\nyour Sui account:\n${s.addresses.sui}`), 'sui_message_not_text'],
       [utf8(` wants you to sign in with your Sui account:\n${s.addresses.sui}`), 'sui_message_not_text'],
       [utf8(`https:// wants you to sign in with your Sui account:\n${s.addresses.sui}`), 'sui_message_not_text'],
+      // D1120: a sign-in for another address, or for the user's in another case or padded, or naming none.
+      [utf8(`app.example wants you to sign in with your Sui account:\n0x${'ab'.repeat(32)}\n\nNonce: 1`), 'sui_sign_in_other_address'],
+      [utf8(`app.example wants you to sign in with your Sui account:\r\n0x${'ab'.repeat(32)}\r\n`), 'sui_sign_in_other_address'],
+      [utf8(`app.example wants you to sign in with your Sui account:\n0x${s.addresses.sui.slice(2).toUpperCase()}`), 'sui_sign_in_other_address'],
+      [utf8(`app.example wants you to sign in with your Sui account:\n${s.addresses.sui} `), 'sui_sign_in_other_address'],
+      [utf8('app.example wants you to sign in with your Sui account:'), 'sui_sign_in_other_address'],
     ];
     for (const [bytes, reason] of cases) {
       const reply = await s.t.request('sui_signPersonalMessage', m64(bytes));

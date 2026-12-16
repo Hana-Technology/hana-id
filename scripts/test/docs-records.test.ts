@@ -124,6 +124,7 @@ const KNOWN_GAPS: Record<string, string> = {
   D565: 'the second signer, on a local branch only (contract-interface.md, D998)',
   D993: "left for a branch that merged with no new number (D994's and D995's notes)",
   D1013: 'the passkey removal, on `feat/passkey-removal-contract` until it merges (D1014 notes it)',
+  D1094: 'deploy console phase 2 and its strict rehearsal, on `docs/decisions-console-p2-chains` (PR 450) until it merges',
 };
 const KNOWN_GAP_RANGES: Record<string, string> = {
   'D630–D639': "the second signer's decisions, on a local branch only (contract-interface.md, D998)",

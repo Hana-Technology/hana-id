@@ -60,6 +60,8 @@ import { sharedWalletLine } from './shared-wallet.ts';
 import { BTN, alert, icon, reservedLine } from './ui.ts';
 import { type BalanceFetch, readDemoBalance } from './demo-balance.ts';
 import { type PreviewFetch, type WindowPreview, previewChains, windowPreview, windowPreviewSource } from './preview/window-preview.ts';
+import { solanaWindowPreview, solanaWindowSource } from './preview/solana-test-run.ts';
+import type { SolanaTestRunSource } from '@hana-id/core/solana-preview';
 import type { PreviewSource } from '@hana-id/core/evm-preview';
 import { type DemoBridge, type DemoNetwork, type DemoSwap, MAINNET_DEMO, assessMainnetDemo, demoNetworkOf, fixedMainnetDemoPrices, formatUsd, parseMainnetDemoPrices } from '@hana-id/core/mainnet-demo';
 
@@ -447,11 +449,13 @@ export interface ApprovePageDeps {
   isGesture?: GestureCheck;
   /**
    * The mainnet demo's balance reads and the EVM transaction preview's calls (default: the browser's fetch); only
-   * Hana's pinned public endpoints and the build's preview providers (`env.evmPreview`).
+   * Hana's pinned public endpoints and the build's preview providers (`env.evmPreview`, `env.solanaPreview`).
    */
   fetch?: BalanceFetch;
   /** The EVM transaction preview's source for a chain (tests inject a scripted one; default: the build's providers). */
   previewSource?: (chainId: number) => PreviewSource | null;
+  /** The Solana test run's source (tests inject a scripted one; default: the build's `solanaPreview` providers). */
+  solanaTestRun?: SolanaTestRunSource | null;
   /** The request's renderer (tests inject one that fails). */
   render?: typeof renderApproval;
   /** The consent's renderer (tests inject one that fails). */
@@ -577,6 +581,12 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   let preview: WindowPreview | null = null;
   const previewOn = env.evmPreview !== undefined && Object.keys(env.evmPreview).length > 0;
   const sourceFor = deps.previewSource ?? ((chainId: number) => windowPreviewSource(env, chainId, balanceFetch as PreviewFetch));
+  /**
+   * The Solana test run's source (Solana phase 2): one per window, so each provider's calls stay spaced across the
+   * requests it shows; only with the build's switch on (`env.solanaPreview`; and the Solana switch, without which no
+   * Solana request is read at all). Null otherwise: nothing of it runs.
+   */
+  const solanaSource: SolanaTestRunSource | null = env.solana && env.solanaPreview ? (deps.solanaTestRun !== undefined ? deps.solanaTestRun : solanaWindowSource(env, balanceFetch as PreviewFetch)) : null;
   const visible = () => win.document.visibilityState !== 'hidden';
   const hasFocus = () => (typeof win.document.hasFocus === 'function' ? win.document.hasFocus() : true);
   const focusedAtStart = visible() && hasFocus() ? now() : null;
@@ -1126,9 +1136,30 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     const auto = msg.autoApprove;
     const supportId = msg.supportId ? supportIdLine(msg.supportId) : null;
     // D976 phase 2: the EVM transaction preview, only with the build's switch on and only for an EVM transaction (the
-    // renderer then asks it for a slot, which it gives only where the preview applies).
+    // renderer then asks it for a slot, which it gives only where the preview applies). Solana phase 2: a plain SOL
+    // send's test run, only with its switch on; silent unless something is wrong.
+    const onAddedFor = (self: () => WindowPreview | null) => () => {
+      // The slot gained something to read, or its "See all" moved the page: a click carried across the change never
+      // approves.
+      if (stopped || current?.msg.id !== msg.id || preview !== self()) return;
+      // D1049: a red line from the test run turns the buttons to the red form, in place and for good (never back,
+      // whatever a later re-check shows), before the guard restarts. A preview that can't say is taken as red.
+      if (raiseToRed) {
+        let red = true;
+        try {
+          red = self()?.danger() ?? true;
+        } catch {
+          red = true;
+        }
+        if (red) quietly(() => raiseToRed?.());
+      }
+      guard.rendered();
+      quietly(() => hint.rendered(primary !== null));
+    };
     const forThis: WindowPreview | null =
-      previewOn && decoded?.kind === 'evm_tx'
+      solanaSource && decoded?.kind === 'solana_tx'
+        ? solanaWindowPreview({ d, decoded, messageBytes: msg.bytes, appName: msg.appName, source: solanaSource, now, onAdded: onAddedFor(() => forThis) })
+        : previewOn && decoded?.kind === 'evm_tx'
         ? windowPreview({
             d,
             decoded,
@@ -1137,24 +1168,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
             chains: previewChains(env),
             source: sourceFor,
             now,
-            onAdded: () => {
-              // The slot gained something to read, or its "See all" moved the page: a click carried across the change never
-              // approves.
-              if (stopped || current?.msg.id !== msg.id || preview !== forThis) return;
-              // D1049: a red line from the test run turns the buttons to the red form, in place and for good (never back,
-              // whatever a later re-check shows), before the guard restarts. A preview that can't say is taken as red.
-              if (raiseToRed) {
-                let red = true;
-                try {
-                  red = forThis?.danger() ?? true;
-                } catch {
-                  red = true;
-                }
-                if (red) quietly(() => raiseToRed?.());
-              }
-              guard.rendered();
-              quietly(() => hint.rendered(primary !== null));
-            },
+            onAdded: onAddedFor(() => forThis),
           })
         : null;
     // The new screen is built off the page first. If anything in it fails, the window shows that this request can't be

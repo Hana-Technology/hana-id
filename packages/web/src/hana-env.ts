@@ -108,4 +108,11 @@ export interface HanaEnv {
    * and reports no Sui address, refuses every Sui request and export, and fetches nothing for Sui.
    */
   readonly sui?: Readonly<{ readonly network: 'testnet'; readonly graphql: string; readonly graphqlFallback?: string }>;
+  /**
+   * The approval window's test run of a plain SOL send (the env manifest's `solana.preview`): the two public devnet
+   * providers, run by different companies, the window asks to try the send out before the user approves it (no keys;
+   * nothing is sent). It never gates signing: the vault never calls them. The window's CSP `connect-src` names exactly
+   * their origins. Absent: no test run, no fetch, and the window's CSP is as without it.
+   */
+  readonly solanaPreview?: Readonly<{ readonly rpc: string; readonly rpcFallback: string }>;
 }

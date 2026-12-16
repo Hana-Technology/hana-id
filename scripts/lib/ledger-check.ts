@@ -661,27 +661,51 @@ export function levelOf(applied: readonly string[] | null | undefined, files: re
  * again, D929, D931).
  */
 export function referenceSchema(dir: string, upTo?: string): LedgerSnapshot['schema'] {
+  return walkReference(dir, upTo);
+}
+
+/**
+ * `referenceSchema` at every level from one walk of `dir`: the function returned answers `upTo` as
+ * `referenceSchema(dir, upTo)` does, each answer its own copy. For a caller that needs several levels (the tests; a walk
+ * applies every migration, ~0.1 s idle).
+ */
+export function referenceSchemas(dir: string): (upTo?: string) => LedgerSnapshot['schema'] {
+  const levels: [string, LedgerSnapshot['schema']][] = [];
+  walkReference(dir, undefined, (file, schema) => levels.push([file, schema]));
+  return (upTo) => {
+    let at: LedgerSnapshot['schema'] = {};
+    for (const [file, schema] of levels) if (upTo === undefined || file <= upTo) at = schema;
+    return structuredClone(at);
+  };
+}
+
+function walkReference(dir: string, upTo: string | undefined, level?: (file: string, schema: LedgerSnapshot['schema']) => void): LedgerSnapshot['schema'] {
   const db = new DatabaseSync(':memory:');
   try {
-    const schema: LedgerSnapshot['schema'] = {};
     const created: Record<string, string> = {};
     const sqlAt: Record<string, string | null> = {};
+    const schemaOf = (rows: readonly Record<string, unknown>[]): LedgerSnapshot['schema'] => {
+      const schema: LedgerSnapshot['schema'] = {};
+      for (const r of rows) {
+        const name = String(r.name);
+        schema[name] = { type: String(r.type), table: String(r.tbl_name), sql: r.sql === null ? null : String(r.sql), file: created[name]! };
+      }
+      return schema;
+    };
     for (const f of readdirSync(dir).filter((n) => n.endsWith('.sql')).sort()) {
       if (upTo !== undefined && f > upTo) break;
       db.exec(readFileSync(join(dir, f), 'utf8'));
-      for (const r of db.prepare(SCHEMA_SQL).all() as Record<string, unknown>[]) {
+      const rows = db.prepare(SCHEMA_SQL).all() as Record<string, unknown>[];
+      for (const r of rows) {
         const name = String(r.name);
         const sql = r.sql === null ? null : String(r.sql);
         // The file that created it, or created it again with other SQL (a replacement).
         if (!(name in created) || sqlAt[name] !== sql) created[name] = f;
         sqlAt[name] = sql;
       }
+      level?.(f, schemaOf(rows));
     }
-    for (const r of db.prepare(SCHEMA_SQL).all() as Record<string, unknown>[]) {
-      const name = String(r.name);
-      schema[name] = { type: String(r.type), table: String(r.tbl_name), sql: r.sql === null ? null : String(r.sql), file: created[name]! };
-    }
-    return schema;
+    return schemaOf(db.prepare(SCHEMA_SQL).all() as Record<string, unknown>[]);
   } finally {
     db.close();
   }

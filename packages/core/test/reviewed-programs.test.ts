@@ -788,31 +788,45 @@ describe('one-byte mutation: every change reads as a card with the same receiver
   // number, shown as it is), never the receiver, what is sent, or the token and chain of what comes out.
   type Card = Extract<NonNullable<ReturnType<typeof reading>>, { kind: 'card' }>;
   const steady = (r: Card, good: Card) => r.entry.id === good.entry.id && r.receiver === good.receiver && r.program === good.program && r.send.amount === good.send.amount && r.send.symbol === good.send.symbol && r.get.symbol === good.get.symbol && r.get.chain === good.get.chain && r.hubWallet === good.hubWallet;
+  // Every byte, MUTATION_SPAN bytes per test (D985): one test decoding all 1,184 bytes of the Stellar swap's hub calls
+  // took 0.54 s idle and ran past vitest's 5 s on a loaded machine (2026-12-16, load 130 on 16 cores). A span takes
+  // under 0.07 s idle; the spans together still cover every byte, and the last test checks that they do.
+  const MUTATION_SPAN = 128;
+  const spans = (length: number): [number, number][] => Array.from({ length: Math.ceil(length / MUTATION_SPAN) }, (_, k) => [k * MUTATION_SPAN, Math.min(length, (k + 1) * MUTATION_SPAN)]);
+  const covered = { base: new Set<number>(), stellar: new Set<number>() };
 
-  it('the Base swap’s calldata', () => {
-    const tx = BASE_SWAP.tx as EvmTx;
+  const baseTx = BASE_SWAP.tx as EvmTx;
+  const baseBytes = Buffer.from(baseTx.data.slice(2), 'hex');
+  it.each(spans(baseBytes.length))('the Base swap’s calldata, bytes %i to %i', (from, to) => {
     const good = reading(subjectOf(BASE_SWAP)) as Card;
     expect(good.kind).toBe('card');
-    const bytes = Buffer.from(tx.data.slice(2), 'hex');
-    for (let i = 0; i < bytes.length; i++) {
-      const b = Buffer.from(bytes);
+    for (let i = from; i < to; i++) {
+      const b = Buffer.from(baseBytes);
       b[i] = b[i]! ^ 0x01;
-      const r = reading(evmSubject({ ...tx, data: `0x${b.toString('hex')}` }));
+      const r = reading(evmSubject({ ...baseTx, data: `0x${b.toString('hex')}` }));
       if (r?.kind === 'card') expect(steady(r, good), `byte ${i}`).toBe(true);
+      covered.base.add(i);
     }
   });
 
-  it('the Stellar swap’s hub calls', () => {
-    const args = scArgs(STELLAR_SWAP.tx as StellarCall);
+  const stellarArgs = scArgs(STELLAR_SWAP.tx as StellarCall);
+  const stellarData = Buffer.from(stellarArgs[4]!.bytes());
+  it.each(spans(stellarData.length))('the Stellar swap’s hub calls, bytes %i to %i', (from, to) => {
     const good = reading(subjectOf(STELLAR_SWAP)) as Card;
     expect(good.kind).toBe('card');
-    const data = Buffer.from(args[4]!.bytes());
-    for (let i = 0; i < data.length; i++) {
-      const b = Buffer.from(data);
+    for (let i = from; i < to; i++) {
+      const b = Buffer.from(stellarData);
       b[i] = b[i]! ^ 0x01;
-      const r = reading(stellarSubject([depositOp([...args.slice(0, 4), xdr.ScVal.scvBytes(b)])]));
+      const r = reading(stellarSubject([depositOp([...stellarArgs.slice(0, 4), xdr.ScVal.scvBytes(b)])]));
       if (r?.kind === 'card') expect(steady(r, good), `byte ${i}`).toBe(true);
+      covered.stellar.add(i);
     }
+  });
+
+  it('the spans covered every byte of both', () => {
+    expect([...covered.base].sort((a, b) => a - b)).toEqual(Array.from({ length: baseBytes.length }, (_, i) => i));
+    expect([...covered.stellar].sort((a, b) => a - b)).toEqual(Array.from({ length: stellarData.length }, (_, i) => i));
+    expect(stellarData.length).toBeGreaterThan(MUTATION_SPAN);
   });
 });
 

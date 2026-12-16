@@ -10,7 +10,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { APP_CHANGE_KINDS, SECURITY_EVENT_KINDS } from '@hana-id/console-core';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { CliError } from '../lib/cli.ts';
-import { type Checkout, type FeedState, type LedgerCheckDeps, type LedgerSnapshot, FEED_CURSOR_KEYS, VERDICT_EXIT, KIND_TRIGGERS, LEDGER_TABLES, SECURITY_EVENT_KINDS_AT_0021, SECURITY_EVENT_KIND_STEPS, compareSnapshots, expectedTableSql, ledgerCheck, levelOf, lifecycleProblem, pageSql, referenceSchema, securityEventsLevel, takeSnapshot } from '../lib/ledger-check.ts';
+import { type Checkout, type FeedState, type LedgerCheckDeps, type LedgerSnapshot, FEED_CURSOR_KEYS, VERDICT_EXIT, KIND_TRIGGERS, LEDGER_TABLES, SECURITY_EVENT_KINDS_AT_0021, SECURITY_EVENT_KIND_STEPS, compareSnapshots, expectedTableSql, ledgerCheck, levelOf, lifecycleProblem, pageSql, referenceSchema, referenceSchemas, securityEventsLevel, takeSnapshot } from '../lib/ledger-check.ts';
 import { MIGRATIONS_DIR, newHotDb } from './hot-db.ts';
 import { repoRoot } from '@hana-id/env';
 
@@ -384,7 +384,11 @@ describe('ledger-check: a snapshot taken at any level from 0021 to 0026 (D924)',
   const applyRange = (db: DatabaseSync, from: string, to: string) => {
     for (const f of FILES) if (f >= from && f < to) db.exec(readFileSync(join(MIGRATIONS_DIR, f), 'utf8'));
   };
-  const REFERENCE = referenceSchema(MIGRATIONS_DIR);
+  // Every level's reference from one walk (D985): each test asked for two to four levels, each a walk of every
+  // migration (~0.09 s idle), and D1060's test, four of them beside two databases migrated to 0049, ran past vitest's
+  // 5 s on a loaded machine (2026-12-16).
+  const REFERENCES = referenceSchemas(MIGRATIONS_DIR);
+  const REFERENCE = REFERENCES();
   const LEVELS = ['0021', '0022', '0023', '0024', '0025', '0026'] as const;
   const next = (level: string) => String(Number(level) + 1).padStart(4, '0');
   const kindsIn = (sql: string): string[] => [...(/CHECK \(kind IN \(([^)]*)\)\)/u.exec(sql)?.[1] ?? '').matchAll(/'([^']+)'/gu)].map((m) => m[1]!);
@@ -462,7 +466,7 @@ describe('ledger-check: a snapshot taken at any level from 0021 to 0026 (D924)',
     expect(compareSnapshots(before, { ...after, applied: upTo27 }, REFERENCE).verdict).toBe('identical');
     // D931: 0034 creates it again (its replacement); at 0033's level it is 0033's.
     expect(REFERENCE.guarded_changes_platform_not_early?.file).toBe(file('0034'));
-    const AT33 = referenceSchema(MIGRATIONS_DIR, file('0033'));
+    const AT33 = REFERENCES(file('0033'));
     expect(AT33.guarded_changes_platform_not_early?.file).toBe(file('0033'));
     const claims33 = compareSnapshots(before, { ...after, applied: [...upTo27, file('0033')] }, AT33);
     expect(claims33.verdict).toBe('roll_back');
@@ -480,7 +484,7 @@ describe('ledger-check: a snapshot taken at any level from 0021 to 0026 (D924)',
     applyRange(db, '0027', '0034');
     const at33 = await snap(db);
     const to33 = FILES.filter((f) => f < '0034');
-    const ref = (applied: readonly string[] | null) => referenceSchema(MIGRATIONS_DIR, levelOf(applied, FILES));
+    const ref = (applied: readonly string[] | null) => REFERENCES(levelOf(applied, FILES));
     // The hazard itself: against the checkout's final schema, 0033's versions read as changed.
     expect(compareSnapshots(before, { ...at33, applied: to33 }, REFERENCE).lines.join('\n')).toMatch(/CHANGED trigger guarded_changes_platform_not_early: its SQL is not the one this checkout/u);
     // At the database's own level: nothing missing, unexpected or changed.
@@ -513,7 +517,7 @@ describe('ledger-check: a snapshot taken at any level from 0021 to 0026 (D924)',
     applyRange(db, '0035', '0036');
     const to35 = FILES.filter((f) => f < '0036');
     const at35 = { ...(await snap(db)), applied: to35 };
-    const ref = (applied: readonly string[]) => referenceSchema(MIGRATIONS_DIR, levelOf(applied, FILES));
+    const ref = (applied: readonly string[]) => REFERENCES(levelOf(applied, FILES));
     const c = compareSnapshots(at34, at35, ref(to35), ref(to34));
     expect(c.verdict, c.lines.join('\n')).toBe('identical');
     expect(c.lines.join('\n')).not.toMatch(/MISSING|UNEXPECTED|CHANGED|Replaced/u);
@@ -533,7 +537,7 @@ describe('ledger-check: a snapshot taken at any level from 0021 to 0026 (D924)',
     const at35 = { ...(await snap(db)), applied: to35 };
     const limits = () => db.prepare('SELECT DISTINCT session_ttl_ms, idle_ttl_ms FROM apps').all();
     expect(limits()).toEqual([{ session_ttl_ms: 43_200_000, idle_ttl_ms: 7_200_000 }]);
-    const ref = (applied: readonly string[]) => referenceSchema(MIGRATIONS_DIR, levelOf(applied, FILES));
+    const ref = (applied: readonly string[]) => REFERENCES(levelOf(applied, FILES));
     applyRange(db, '0036', '0037');
     const to36 = FILES.filter((f) => f < '0037');
     const at36 = { ...(await snap(db)), applied: to36 };
@@ -560,7 +564,7 @@ describe('ledger-check: a snapshot taken at any level from 0021 to 0026 (D924)',
     applyRange(db, '0027', '0036');
     const to35 = FILES.filter((f) => f < '0036');
     const at35 = { ...(await snap(db)), applied: to35 };
-    const ref = (applied: readonly string[]) => referenceSchema(MIGRATIONS_DIR, levelOf(applied, FILES));
+    const ref = (applied: readonly string[]) => REFERENCES(levelOf(applied, FILES));
     const columns = () => (db.prepare("SELECT name FROM pragma_table_info('vault_shares')").all() as { name: string }[]).map((c) => c.name);
     expect(columns()).not.toContain('last_opened_at');
     applyRange(db, '0036', '0038');
@@ -588,7 +592,7 @@ describe('ledger-check: a snapshot taken at any level from 0021 to 0026 (D924)',
     applyRange(db, '0037', '0038');
     const toAfter = FILES.filter((f) => f < '0038');
     const atAfter = { ...(await snap(db)), applied: toAfter };
-    const ref = (applied: readonly string[]) => referenceSchema(MIGRATIONS_DIR, levelOf(applied, FILES));
+    const ref = (applied: readonly string[]) => REFERENCES(levelOf(applied, FILES));
     const c = compareSnapshots(atBefore, atAfter, ref(toAfter), ref(toBefore));
     expect(c.verdict, c.lines.join('\n')).toBe('identical');
     expect(c.lines.join('\n')).toContain("security_events' kinds: at migration 0027 before, 0037 after");
@@ -620,7 +624,7 @@ describe('ledger-check: a snapshot taken at any level from 0021 to 0026 (D924)',
     const toAfter = FILES.filter((f) => f < '0040');
     const atAfter = { ...(await snap(db)), applied: toAfter };
     expect(levelOf(toAfter, FILES)).toBe(file('0039'));
-    const ref = (applied: readonly string[]) => referenceSchema(MIGRATIONS_DIR, levelOf(applied, FILES));
+    const ref = (applied: readonly string[]) => REFERENCES(levelOf(applied, FILES));
     for (const [from, applied, was] of [[atBefore, toBefore, '0037'], [at35, to35, '0027']] as const) {
       const c = compareSnapshots(from, atAfter, ref(toAfter), ref(applied));
       expect(c.verdict, c.lines.join('\n')).toBe('identical');
@@ -653,7 +657,7 @@ describe('ledger-check: a snapshot taken at any level from 0021 to 0026 (D924)',
     const toAfter = FILES.filter((f) => f < '0042');
     const atAfter = { ...(await snap(db)), applied: toAfter };
     expect(levelOf(toAfter, FILES)).toBe(file('0041'));
-    const ref = (applied: readonly string[]) => referenceSchema(MIGRATIONS_DIR, levelOf(applied, FILES));
+    const ref = (applied: readonly string[]) => REFERENCES(levelOf(applied, FILES));
     const c = compareSnapshots(atBefore, atAfter, ref(toAfter), ref(toBefore));
     expect(c.verdict, c.lines.join('\n')).toBe('identical');
     expect(c.lines.join('\n')).toContain("security_events' kinds: at migration 0040 before, 0041 after");
@@ -681,12 +685,22 @@ describe('ledger-check: a snapshot taken at any level from 0021 to 0026 (D924)',
     applyRange(db, '0042', '0043');
     const toAfter = FILES.filter((f) => f < '0043');
     const atAfter = { ...(await snap(db)), applied: toAfter };
-    const ref = (applied: readonly string[]) => referenceSchema(MIGRATIONS_DIR, levelOf(applied, FILES));
+    const ref = (applied: readonly string[]) => REFERENCES(levelOf(applied, FILES));
     const c = compareSnapshots(atBefore, atAfter, ref(toAfter), ref(toBefore));
     expect(c.verdict, c.lines.join('\n')).toBe('identical');
     expect(c.lines.join('\n')).not.toMatch(/MISSING|UNEXPECTED|CHANGED|UNKNOWN LEVEL/u);
     for (const t of LEDGER_TABLES) expect(atAfter.tables[t.name]!.sha256, t.name).toBe(atBefore.tables[t.name]!.sha256);
     expect(securityEventsLevel(atAfter.schema.security_events!.sql!)).toBe('0041');
+  });
+
+  it('the references from one walk are referenceSchema’s own: the whole checkout, a level between two files, a level of 0034’s replaced triggers, and before the first file', () => {
+    for (const upTo of [undefined, '0033', file('0034'), '0000']) expect(REFERENCES(upTo), String(upTo)).toEqual(referenceSchema(MIGRATIONS_DIR, upTo));
+    expect(REFERENCES('0000')).toEqual({});
+    expect(REFERENCES('0033')).not.toEqual(REFERENCES(file('0034')));
+    // Each call its own copy: a caller's change never reaches the next.
+    const one = REFERENCES(file('0049'));
+    for (const k of Object.keys(one)) delete one[k];
+    expect(Object.keys(REFERENCES(file('0049'))).length).toBeGreaterThan(0);
   });
 
   it('D1060 (the passkey removal burst alarm): 0049 (security_events rebuilt with one more kind, both its indexes re-created) leaves every ledger row as it was: a snapshot taken just before 0049 compared after it is identical, the kinds at 0041 before and 0049 after; a kind or an index left out is a rollback', async () => {
@@ -698,7 +712,7 @@ describe('ledger-check: a snapshot taken at any level from 0021 to 0026 (D924)',
     const toAfter = FILES.filter((f) => f < '0050');
     const atAfter = { ...(await snap(db)), applied: toAfter };
     expect(levelOf(toAfter, FILES)).toBe(file('0049'));
-    const ref = (applied: readonly string[]) => referenceSchema(MIGRATIONS_DIR, levelOf(applied, FILES));
+    const ref = (applied: readonly string[]) => REFERENCES(levelOf(applied, FILES));
     const c = compareSnapshots(atBefore, atAfter, ref(toAfter), ref(toBefore));
     expect(c.verdict, c.lines.join('\n')).toBe('identical');
     expect(c.lines.join('\n')).toContain("security_events' kinds: at migration 0041 before, 0049 after");

@@ -166,7 +166,27 @@ export function lap(ctx: Ctx, name: string): void {
  * the timing never rejects and never holds the request.
  */
 export function timed<T>(ctx: Ctx, name: string, p: Promise<T>): Promise<T> {
+  return timedFrom(ctx, name, Date.now(), p);
+}
+
+/**
+ * As `timed`, with the clock started before `start` runs, so the phase holds the reads `start` begins and times as its
+ * parts (D1040: `audClient` … inside `audience`, `scope` and `chainGate`). With `timed(ctx, name, read(…, part))` the
+ * read, and its parts' clocks, start before the whole's clock, so on a busy machine a part could come out longer than
+ * the whole it is part of (2026-12-16). A `start` that throws is a rejected phase, timed as one.
+ */
+export function timedCall<T>(ctx: Ctx, name: string, start: () => Promise<T>): Promise<T> {
   const from = Date.now();
+  let p: Promise<T>;
+  try {
+    p = start();
+  } catch (e) {
+    p = Promise.reject(e);
+  }
+  return timedFrom(ctx, name, from, p);
+}
+
+function timedFrom<T>(ctx: Ctx, name: string, from: number, p: Promise<T>): Promise<T> {
   const stop = (): void => {
     if (ctx.phases) ctx.phases[name] = (ctx.phases[name] ?? 0) + (Date.now() - from);
   };

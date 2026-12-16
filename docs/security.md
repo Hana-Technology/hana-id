@@ -1118,6 +1118,44 @@ again whole (a wider page), and only one still cut waits, logged `request_cut`. 
 Confirm link and the owner's confirmation; until then nothing brings a platform web address into force sooner, and
 the screens say it waits 24 hours.
 
+### The per-app usage roll-up (D1132 phase 1; `apps/api/src/usage/rollup.ts`, hot-DB migration 0054, usage ledger 0014, `scripts/lib/admin-usage-rollup.ts`; tests `apps/api/test/usage-rollup.test.ts`, `migration-0054.test.ts`, `rpc-retention.test.ts`, `apps/api/test-usage/platform-report.test.ts`, console-core `usage-rollup.test.ts`, `scripts/test/admin-usage-rollup.test.ts`, `uid-erase.test.ts`; built, deployed nowhere yet)
+
+**What is counted.** Per platform-made app and UTC day or month: sign-ins, wallet opens, unlocks, sign-outs, new and
+active users (exact counts of the ledger's pseudonymous uids, never the uids), identity tokens, rejected and failed
+requests, and failure codes with counts (the API's own codes; the 30 largest, the rest under `other`; a key that isn't
+a code is summed under `other`). No uid, User ID, sub, address, email, token, key, IP, request id, latency, gas or
+amount reaches the copy: `usage.platform_report` returns no such column (a test reads its column list), and the table
+has none (`migration-0054.test.ts`, `usage-rollup.test.ts`). The job and the backfill log counts and a code only,
+never a connection string or a driver's message.
+
+**Who it reaches.** The copy is written only for apps whose `created_by_kind` is `platform`, live, of an org whose
+platform switch is on, and only with the org and scope of that app's own row (an org switched off keeps its open rows
+open, never frozen: only rows a run has just recomputed are made final): a ledger row naming an app under another
+org is dropped by the D1 statement's join, and the function filters every source by the org it is asked for. Nothing
+reads the copy yet (phase 2's platform read, Sodax only, D1132); billing never reads it (statements read the ledger).
+
+**What can go wrong.** Writing the copy is the API's (its D1 binding) and staff's backfill (`admin <env> usage:rollup`,
+the ledger as usage_admin): neither can make a final row change (a trigger refuses any update or replace of one) or
+delete a row before 25 months or 30 days after its app's deletion (a trigger, by the database's clock). The writer
+role may also call `usage.platform_report`, which reads counts the writer could already read through `org_report`
+(D141's report functions). An outage of the job freezes the figures and raises one `usage_rollup_stale` event after 6
+hours; it can't change a statement.
+
+**Erasure.** `uid-erase` doesn't touch the copy: it holds counts, nothing that names a person (`uid-erase.test.ts`).
+Exactly: a **final** row keeps counting the erased person (never recomputed, as a frozen statement); an **open** row
+(the last 3 days, the current month, or the previous one through the 4th) is recomputed from the ledger, where the
+erasure removed the person's uid and `app_users` rows, so it then counts them among neither its active nor its new
+users (their requests stay counted as sign-ins, wallet opens and failures). The backfill reads at most 24 months back,
+less a day, so it never writes a day whose uids the ledger's retention has already stripped (which would read lower
+active and new users than the day had), and it never changes a final row.
+
+**Limits per run.** A run reads at most 40 apps (the slice of its hour) in one ledger statement, and after an outage
+reads back at most 7 days: its cost in the free plan's 50 outbound calls and 10 ms of CPU a run is fixed at one
+Hyperdrive connection and about 2 ms at worst (`docs/operations.md` "Per-app usage roll-up"), so it can't starve the
+same run's owner-allowance and relay-funds checks. A stale-notice check at :15, an invocation of its own, raises the
+notice even when the roll-up never runs; a SQLSTATE's capitals are lowered before the state's CHECK, so no code can
+keep the state from moving.
+
 ### Owner confirmations and four eyes on shared wallets (D931; `apps/api/src/changes/confirm.ts`, migration 0034, console migration 0007, `apps/console/src/confirmations.ts`; tests `apps/api/test/origin-confirm.test.ts`, `migration-0034.test.ts`, `apps/console/test/confirmations.test.ts`, `migration-0007.test.ts`, `scripts/test/ledger-check.test.ts`, `admin-apps.test.ts`; deployed on sandbox-dev since 2026-12-01)
 
 Piece P10 of `docs/partner-platform-spec.md` (A15, A7, A11; D914, D917). A web address the platform proposed, or one
@@ -5532,8 +5570,12 @@ call, so it rests on gates that all fail closed:
 - **The window's own reading only**: the card comes from the window's decoding of the bytes it signs (the shared
   reader, piece A), checked against the pinned table and the entry's program and chain; nothing from the partner page
   is read. The user's own addresses come from the vault (above, piece B); without them there's no card.
+- **Both ends reviewed**: an entry is one per source network and reading (`sodax-{network}-{swap|bridge}`); a card
+  needs the destination network's own entry of the same reading live too (`destinationCovered`, the only place this
+  rule is decided), and a payout on the source's own network matches no entry. A network is on exactly when its
+  entries are signed.
 - **Exact or not at all**: a swap's deposit, approved amount and intent input must be equal (with a partner fee: the
-  input and the fee together), the payout on the entry's chain to the user's own account, no extra native value, one
+  input and the fee together), the payout on a covered network to the user's own account, no extra native value, one
   operation (no fee-bump). The same bytes
   on any other network (Base Sepolia, OP, BNB, Polygon, Arbitrum, Ethereum, an unknown chain, Stellar's testnet) match
   no entry (P6's test). A one-byte change to the calldata or the hub data never gives a card that says something else.
@@ -5565,11 +5607,63 @@ call, so it rests on gates that all fail closed:
   (and the swap cards) until a person runs `check-reviewed-programs`, switches the reviewed calls off and redeploys
   the pages. The digest is unchanged: the card decides what is shown, never what is
   signed.
+- **One network is never read as another** (the shared reader, `sodax-deposit.ts`, over Sodax's network table
+  `sodax-networks.ts`): a deposit's network comes from its own chain id together with that network's asset manager
+  (several EVM networks share one asset manager address, so an address alone names none); its hub wallet, and a
+  swap's source, derive from that network's own relay id (a wrong relay id would be someone else's hub wallet: a test
+  swaps two networks' relay ids and every deposit turns `wrong_destination`); a swap's destination is found by relay
+  id among the networks the caller's listing has only, and its output among that destination network's own listed
+  assets (a hub asset of one network is never shown as another's token); the bridge moves between two members of
+  the sodaUSDC vault on different listed networks, the source bound to the deposit's own network. A network the
+  caller's listing doesn't have reads exactly as one Sodax doesn't have (today's reasons and words). A card names a
+  token by its hub asset, never its symbol (a swap's output is the row of the hub asset the reader read its minimum
+  in, `outputHubAsset`; a bridge's is the destination vault member's row), so two tokens with one symbol on a network
+  can't be confused. The table's ids (lower-case letters and digits), names, chain ids and relay ids are unique, there
+  is exactly one Stellar network and one vault member per network, and the hub-asset table lists each hub asset and
+  each token once (all checked when the code loads: a broken table is a build that can't read Sodax); each row's chain
+  id, asset manager and relay id are pinned against `@sodax/types` (`packages/sodax/test/sodax-hub-assets.test.ts`).
+  The change that made the reader general for many networks changed nothing for Base and Stellar with every listing
+  that has Base (the demo's and the reviewed one, the only two any caller reads with): the code before and after were
+  run side by side over every fixture, crafted case and one-byte mutation, reader, reviewed reading and the window's
+  whole summary (`packages/core/test/sodax-f1-differential.test.ts`). With a listing without Base it is stricter, as
+  that test pins: the code before read a Stellar deposit's payout on Base from its own pinned Base row whatever the
+  listing, and now a swap to Base is "a swap to a chain the demo doesn't list" and a bridge to Base isn't read.
 - **The e2e suite's test-signed list** lives in `apps/e2e/src/reviewed-calls-fixture.ts` (its records name notes that
   don't exist, with a fixed test hash its own notes table holds). Only a copy of the web package built for one e2e env
   re-exports it (`apps/e2e/src/stack.ts` `withSignedReviewedCalls`); no deployed build is made from it. Tests check
   that the shipped `reviewed-list.ts` is exactly core's list and notes and that no package source imports the e2e
   suite.
+
+### The Sodax add-on's Solana wallet-list entry (D1130, D1133, part 1 of the Solana and Sui providers; `packages/sodax/src/solana-wallet.ts`, `solana-sign.ts`, `wallet-standard.ts`; built, not merged, Solana off in every env)
+
+`registerSodaxSolanaWallet(hana, { network: 'devnet' })` puts Journear Passport in the page's Solana wallet lists
+(Wallet Standard), for Sodax's wallet kit.
+
+- **The signing surface is page-wide.** Registering hands the wallet object to every script on the partner page (the
+  standard's `register-wallet` event goes to any listener, and any script can send `app-ready`), as the EIP-6963
+  entry answers `eip6963:requestProvider` for anyone. A script can therefore ask it to connect and to sign. What it
+  can get is no more than what the client itself already gives that page: connect runs `hana.login()`; signing goes
+  through `hana.solana` and its approval window. Every request runs core's own rule first (`solanaTransaction`,
+  `classifySolanaMessage`, the functions the vault runs), so only a plain SOL send, a token send or a readable message
+  reaches the vault, which checks again before its window; nothing is signed without the user's Approve. It stays
+  inside the "Partner page (incl. XSS, malicious dependency)" row above. One transaction or message per call, on
+  `solana:devnet`, for the connected account only.
+- **Unregister is the boundary, not the lists.** A script that registered the object in a registry of its own keeps
+  it after our `unregister()`, so the object itself refuses: after unregister every feature rejects with 4900,
+  `accounts` is empty and no `change` is sent. A request whose window is open when the wallet is unregistered, the
+  list is disconnected or the user changes or signs out is refused when the window answers: its signature is never
+  returned (the vault signed what the user approved; the add-on broadcasts nothing). "Disconnect" forgets the account
+  in that list only; it doesn't sign the user out.
+- **The register helper** joins each app's API once (a re-sent `app-ready` does nothing) and has no cap: a cap could be
+  filled with fake apps and hide the wallet from a real one that starts later, while fakes sent without end only spend
+  the page's own memory. An app whose unregister throws doesn't stop the others or the partner's cleanup; its error
+  is reported from a timer.
+- Not covered: a script that wraps the object and shows the user something else in its own UI before asking; the
+  approval window is what the user approves, as for every partner-page request.
+
+Tests: `packages/sodax/test/solana-wallet.test.ts` (every refusal before any request, rule drift against the signer,
+unregister, disconnect, a user change and sign-out while the window is open), `solana-wallet.dom.test.ts` (through
+`@solana/wallet-standard-wallet-adapter-base`'s adapter), `wallet-standard.test.ts` (re-sent and fake `app-ready`).
 
 ### The login popup trusts the vault's app facts
 

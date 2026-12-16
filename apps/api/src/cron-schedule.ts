@@ -20,6 +20,7 @@
 // partitions at :01, a minute after the admin Worker's quarter-hour run opened the ledger, so they share its Neon
 // window instead of waking it (D872). Moving a job to another minute needs no deploy step: every env's Worker has the
 // one-minute trigger (scripts/gen-wrangler.ts).
+import { ROLLUP_APPS_PER_RUN, ROLLUP_GROUPS_PER_STATEMENT } from '@hana-id/console-core';
 import { MIRROR_BATCHES } from './evm/sponsor-billing.ts';
 import { issuerKeysRunCalls } from './issuer-keys.ts';
 import { relayFundsRunCalls } from './near/relay-funds.ts';
@@ -51,6 +52,9 @@ export const USAGE_MINUTE = 1;
 export const isUsageRun = (scheduledTime: number): boolean => cronMinute(scheduledTime) === USAGE_MINUTE;
 /** The owner pool's allowance and the relay account's funds: minute 5, a quiet minute of their own. */
 export const SAFETY_MINUTE = 5;
+/** The usage roll-up's stale check (D1132; usage/rollup.ts checkRollupStale): one D1 read, no outside call. */
+export const ROLLUP_STALE_MINUTE = 15;
+export const isRollupStaleRun = (t: number): boolean => cronMinute(t) === ROLLUP_STALE_MINUTE;
 export const isSafetyRun = (scheduledTime: number): boolean => cronMinute(scheduledTime) === SAFETY_MINUTE;
 /** The hourly jobs that read only D1 (vault, identity, guarded changes, drift, labels, platform keys, instant sign-in): minute 10. */
 export const HOURLY_MINUTE = 10;
@@ -71,10 +75,10 @@ export const EVM_RELAY_CHECK_CALLS_OFF = MIRROR_BATCHES;
 export const USAGE_PARTITION_CALLS = 1;
 
 /**
- * The per-app usage roll-up's ledger statements a run (PR 496, after the identity copy at :01): one, since a run reads
- * at most 40 apps and a statement takes 40 groups. Reserved here whether or not the roll-up is in this build.
+ * The per-app usage roll-up's ledger statements a run (D1132, usage/rollup.ts, after the identity copy at :01): one,
+ * since a run reads at most 40 apps (ROLLUP_APPS_PER_RUN) and a statement takes 40 groups (ROLLUP_GROUPS_PER_STATEMENT).
  */
-export const ROLLUP_CALLS = 1;
+export const ROLLUP_CALLS = Math.ceil(ROLLUP_APPS_PER_RUN / ROLLUP_GROUPS_PER_STATEMENT);
 
 /** One job of the cron: when it runs and its worst case with this many RPC endpoints. */
 export interface CronJob {

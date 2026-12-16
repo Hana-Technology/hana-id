@@ -342,3 +342,68 @@ describe('AdminRpc.purgeUserEvents (key exports and mainnet demo signatures: 24 
     }
   });
 });
+
+describe('AdminRpc.purgeUsageDays (the per-app usage roll-up: 25 months, and 30 days after an app’s deletion; D1132)', () => {
+  const COLS = 'app_id, period, org_id, scope_id, sign_ins, wallet_opens, unlocks, sign_outs, new_users, active_users, identity_tokens, rejected, errors, failures_json, computed_at, final';
+  const day = async (modifier: string) => (await db().prepare("SELECT date('now', ?1) AS d").bind(modifier).first<{ d: string }>())!.d;
+  const month = async (modifier: string) => (await db().prepare("SELECT strftime('%Y-%m', 'now', ?1) AS m").bind(modifier).first<{ m: string }>())!.m;
+  async function usage(app: { id: string; org: string; scope: string }, periods: string[]): Promise<void> {
+    for (const p of periods) {
+      await db().prepare(`INSERT INTO app_usage_days (${COLS}) VALUES (?1, ?2, ?3, ?4, 1, 1, 0, 0, 1, 1, 0, 0, 0, '{}', 1, 1)`).bind(app.id, p, app.org, app.scope).run();
+    }
+  }
+  const periodsOf = async (appId: string) => (await db().prepare('SELECT period FROM app_usage_days WHERE app_id = ?1 ORDER BY period').bind(appId).all<{ period: string }>()).results.map((r) => r.period);
+  const purge = (o: { before?: number; deletedBefore?: number; limit?: number } = {}) =>
+    adminRpc().purgeUsageDays({ ...system(), before: o.before ?? now(), deletedBefore: o.deletedBefore ?? now(), limit: o.limit ?? 500 }) as Promise<{ ok: boolean; expired: number; deletedApps: number }>;
+
+  it('only the admin Worker’s cron (a system actor); staff and members are forbidden; the input is exact', async () => {
+    for (const actor of [hana(), member()]) {
+      expect(await adminRpc().purgeUsageDays({ ...actor, before: now(), deletedBefore: now(), limit: 10 })).toMatchObject({ ok: false, code: 'forbidden' });
+    }
+    expect(await adminRpc().purgeUsageDays({ ...system(), before: now(), limit: 10 })).toMatchObject({ ok: false, code: 'bad_request' });
+    expect(await adminRpc().purgeUsageDays({ ...system(), before: now(), deletedBefore: now(), limit: 1001 })).toMatchObject({ ok: false, code: 'bad_request' });
+    expect(await adminRpc().purgeUsageDays({ ...system(), before: now(), deletedBefore: now(), limit: 10, extra: 1 } as never)).toMatchObject({ ok: false, code: 'bad_request' });
+  });
+
+  it('deletes days and months older than 25 months, never a younger one even when `before` is now; in batches of `limit`', async () => {
+    const app = await orgApp();
+    // The day just past 25 months and the month before the 25th month back go; the 25th month's day and month stay.
+    const dayPast = (await db().prepare("SELECT date('now', '-25 months', '-1 day') AS d").first<{ d: string }>())!.d;
+    const keep = [await day('-25 months'), await month('-25 months'), await day('-24 months'), await day('-1 day')];
+    await usage(app, [dayPast, await day('-26 months'), await day('-30 months'), await month('-26 months'), ...keep]);
+    expect(await purge({ limit: 3 })).toMatchObject({ ok: true, expired: 3, deletedApps: 0 });
+    expect(await purge()).toMatchObject({ ok: true, expired: 1, deletedApps: 0 });
+    expect(await periodsOf(app.id)).toEqual([...keep].sort());
+    // A `before` further back than 25 months is honoured; one later than it is clamped.
+    await usage(app, [await day('-40 months'), await day('-34 months')]);
+    expect(await purge({ before: now() - 36 * MONTH })).toMatchObject({ expired: 1 });
+    expect(await periodsOf(app.id)).toContain(await day('-34 months'));
+    expect(await purge({ before: now() + 10 * DAY })).toMatchObject({ expired: 1 });
+    expect(await periodsOf(app.id)).toEqual([...keep].sort());
+  });
+
+  it('deletes every row of an app deleted 30 days ago, whatever its age; never one deleted 60 seconds short of that, even when `deletedBefore` is now', async () => {
+    const t = now();
+    const gone = await orgApp();
+    const nearly = await orgApp();
+    const live = await orgApp();
+    for (const a of [gone, nearly, live]) await usage(a, [await day('-2 days'), await month('-0 days')]);
+    await deleteAppAt(gone.id, t - 30 * DAY - 60_000);
+    await deleteAppAt(nearly.id, t - 30 * DAY + 60_000);
+    expect(await purge({ deletedBefore: t - 40 * DAY })).toMatchObject({ ok: true, deletedApps: 0 });
+    expect(await purge({ limit: 1 })).toMatchObject({ ok: true, deletedApps: 1 });
+    expect(await purge()).toMatchObject({ ok: true, deletedApps: 1 });
+    expect(await periodsOf(gone.id)).toEqual([]);
+    expect(await periodsOf(nearly.id)).toHaveLength(2);
+    expect(await periodsOf(live.id)).toHaveLength(2);
+  });
+
+  it('an env without migration 0054 has nothing to purge: zeros, not a failure', async () => {
+    await db().exec('ALTER TABLE app_usage_days RENAME TO app_usage_days_away');
+    try {
+      expect(await purge()).toEqual({ ok: true, expired: 0, deletedApps: 0 });
+    } finally {
+      await db().exec('ALTER TABLE app_usage_days_away RENAME TO app_usage_days');
+    }
+  });
+});

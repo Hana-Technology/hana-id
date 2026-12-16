@@ -49,6 +49,7 @@ import { LINK_ENDPOINTS, type LinkEndpoint, handleLinkEndpoint } from './links.t
 import { HOME_LINK_RETIRE_ENDPOINT, HOME_RETIRE_ENDPOINTS, RETIRE_ENDPOINTS, type RetireEndpoint, handleHomeRetire, handleHomeRetireCancel, handleRetireEndpoint, removalOn } from './retire.ts';
 import { syncEmailUsage } from './usage/email-sync.ts';
 import { syncIdentityUsage } from './usage/identity-sync.ts';
+import { checkRollupStale, rollupUsage } from './usage/rollup.ts';
 import { ensureUsagePartitions } from './usage/partitions.ts';
 import { vaultMaintenance } from './vault/cron.ts';
 import { refreshSessionsFloor } from './vault/floor.ts';
@@ -57,7 +58,7 @@ import { handleVaultConsent, isConsentEndpoint } from './vault/consents.ts';
 import { handleVaultEndpoint, isVaultEndpoint, vaultPreflight } from './vault/endpoints.ts';
 import { SHARE_STATUS_ENDPOINT, handleShareStatus } from './vault/share-status.ts';
 import { BASE_CSP, handleVaultPage, isVaultPageRequest } from './vault/page.ts';
-import { CRON_TRIGGER, isBillingRun, isHourlyRun, isLateOutcomesRun, isQuarterHourRun, isSafetyRun, isUsageRun } from './cron-schedule.ts';
+import { CRON_TRIGGER, isBillingRun, isRollupStaleRun, isHourlyRun, isLateOutcomesRun, isQuarterHourRun, isSafetyRun, isUsageRun } from './cron-schedule.ts';
 
 export { LoginRelay } from './login-relay.ts';
 // The EVM relayer (D851): exported in every env, bound (with its migration) only where the manifest has evm.sponsor.
@@ -353,8 +354,19 @@ export default {
     const jobs: Promise<unknown>[] = [isQuarterHourRun(at) ? syncIssuerKeys(env) : Promise.resolve(undefined)];
     if (hourly) jobs.push(vaultMaintenance(env), identityMaintenance(env), guardedChangesMaintenance(env), detectDrift(env), labelsMaintenance(env), detectLabelDrift(env));
     // Usage fails open: these log their own failures and never fail the run (the next hour tries again). Partitions
-    // first, so the copy and the hour's events have their months. Outside `jobs` (read by position).
-    const usage = isUsageRun(at) ? ensureUsagePartitions(env).then(() => Promise.all([syncIdentityUsage(env), syncEmailUsage(env)])).catch(() => undefined) : undefined;
+    // first, so the copy and the hour's events have their months. Then (D1132) the per-app usage roll-up, after the
+    // identity copy (it reads the tokens just copied), in the same Neon window: no wake-up of its own. Outside `jobs`
+    // (read by position). None of them throws by design; one that does anyway is logged by the step it came from.
+    let usageStep: 'copies' | 'rollup' = 'copies';
+    const usage = isUsageRun(at)
+      ? ensureUsagePartitions(env)
+          .then(() => Promise.all([syncIdentityUsage(env), syncEmailUsage(env)]))
+          .then(() => {
+            usageStep = 'rollup';
+            return rollupUsage(env, at);
+          })
+          .catch(() => log(usageStep === 'rollup' ? { event: 'usage_rollup_failed', code: 'internal' } : { event: 'usage_sync_failed', code: 'internal' }, 'error'))
+      : undefined;
     // The safety checks, on a quiet minute of their own (D1141); both log their own failures and never throw.
     const safety = isSafetyRun(at) ? Promise.all([checkOwnerPoolAllowance(env), checkNearRelayFunds(env)]).catch(() => undefined) : undefined;
     // EVM sponsorship (D848): the relayer's balance and stuck transactions; nothing without its config. Outside `jobs`
@@ -364,6 +376,9 @@ export default {
     // D863: the NEAR relay's billing records read at FINAL, copied to the usage ledger, lateness checked. Also outside
     // `jobs`; never fails the run (nothing to do before migration 0023).
     const nearBilling = billingMinute ? nearBillingMaintenance(env).catch(() => undefined) : undefined;
+    // D1132: the usage roll-up's stale check at :15 (ROLLUP_STALE_MINUTE), an invocation of its own, so a roll-up that
+    // never runs (or hangs in the :01 run) is noticed too. One D1 read; never fails the run.
+    const rollupStale = isRollupStaleRun(at) ? checkRollupStale(env, at) : undefined;
     // D918: platform keys' activation, expiry and lapse (hourly). Outside `jobs` too; it logs its own failures and does
     // nothing before migration 0028.
     const platformKeys = hourly ? platformKeysMaintenance(env).catch(() => log({ event: 'platform_keys_cron', outcome: 'error', code: 'internal' }, 'error')) : undefined;
@@ -411,6 +426,7 @@ export default {
     await evmRelayCheck;
     await nearBilling;
     await platformKeys;
+    await rollupStale;
     await floor;
     if (vault?.status === 'rejected') log({ event: 'vault_maintenance', outcome: 'error', code: 'internal' }, 'error');
     if (identity?.status === 'rejected') log({ event: 'identity_maintenance', outcome: 'error', code: 'internal' }, 'error');

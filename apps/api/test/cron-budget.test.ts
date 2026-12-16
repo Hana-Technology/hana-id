@@ -40,7 +40,8 @@ import { waitForOutcome } from '../src/near/tx.ts';
 import { EMAIL_SYNC_MAX_CALLS, RECORD_EMAIL_SQL, syncEmailUsage } from '../src/usage/email-sync.ts';
 import { IDENTITY_SYNC_BATCH, IDENTITY_SYNC_MAX_CALLS, RECORD_IDENTITY_SQL, syncIdentityUsage } from '../src/usage/identity-sync.ts';
 import { FLOOR_RUN_RETRIES } from '../src/vault/floor.ts';
-import { seedApp } from './helpers.ts';
+import { newKey, seedApp } from './helpers.ts';
+import { switchOn } from './platform-helpers.ts';
 import { RP_ID, RP_ORIGIN } from './passkey-helpers.ts';
 import { RECORD_EVM_SPONSORED_SQL } from '../src/evm/sponsor-billing.ts';
 import { NearMock } from './near-mock.ts';
@@ -127,6 +128,19 @@ async function seedBillingRows(due: number, final: number): Promise<void> {
        VALUES ('testnet', ?1, 'org_b', 'app_b', 'test', 'delegate', ?2, ?3, ?4, ?5, ?5, '0', 'guestbook.test.near', '[]', ?6, ?7, ?8)`,
     ).bind(`${isFinal ? 'F' : 'P'}${String(i).padStart(43, 'x')}`, isFinal ? 'ok' : 'near_error', isFinal ? 'executed' : 'pending', isFinal ? 'relay' : null, isFinal ? '1' : null, now - HOUR, isFinal ? now - HOUR : null, now - 1_000);
   await env.DB.batch([...Array.from({ length: due }, (_, i) => row(i, false)), ...Array.from({ length: final }, (_, i) => row(i, true))]);
+}
+
+/** A platform-made app of an org whose platform switch is on: the usage roll-up has a slice to read (D1132). */
+async function seedPlatformApp(): Promise<void> {
+  const org = `org_budget_${crypto.randomUUID().slice(0, 8)}`;
+  const scope = `s${crypto.randomUUID().slice(0, 8)}`;
+  const id = `app_budget_${crypto.randomUUID().slice(0, 8)}`;
+  const now = Date.now();
+  await env.DB.prepare("INSERT INTO scopes (scope_id, org_id, environment, first_session_at, created_at, assigned_at) VALUES (?1, ?2, 'test', NULL, ?3, ?3)").bind(scope, org, now).run();
+  await env.DB.prepare("INSERT INTO apps (id, name, scope_id, org_id, publishable_key, status, plan, created_by_kind) VALUES (?1, ?1, ?2, ?3, ?4, 'active', 'free', 'platform')")
+    .bind(id, scope, org, newKey('pk_test_'))
+    .run();
+  await switchOn(org);
 }
 
 /** More identity and email count rows than the copies take in one run (7 days × apps > IDENTITY_SYNC_BATCH × 2). */
@@ -266,21 +280,23 @@ describe('measured: every endpoint gives no answer, every backlog full', () => {
     rpcHealth.clear();
     ledger.calls = [];
     const seen = countingFetch(noNearAnswer);
+    ledger.rollupCalls = [];
     await runAt(minute);
     vi.restoreAllMocks();
-    return { fetches: seen.length, ledger: ledger.calls.length };
+    return { fetches: seen.length, ledger: ledger.calls.length + ledger.rollupCalls.length };
   }
 
   it('each minute class stays within its declared worst case, and makes exactly the calls counted here', async () => {
     await seedLateRows();
     await seedBillingRows(12, 2);
     await seedUsageRows();
+    await seedPlatformApp();
     // floor: four providers' views refused, two of them retried (FLOOR_RUN_RETRIES) = 6. Issuer keys: 3 JWKS fetches and
     // 3 views on 4 endpoints = 15 (no view answered: no transaction). Late outcomes: one `tx` read per row on 4
     // endpoints while two reads fit in 21 = 16. Billing: 2 nonce reads + 8 FINAL reads = 10, and its copy 1. Usage:
     // partitions 1, the identity and email copies 2 each (capped). Allowance and funds: 4 each.
-    // The roll-up's statement (ROLLUP_CALLS, reserved) is not in this build: 1 more at :01 once it is.
-    const MEASURED = { 0: { fetches: 21, ledger: 0 }, 1: { fetches: 16, ledger: 1 + 5 }, 2: { fetches: 22, ledger: 0 }, 5: { fetches: 30, ledger: 0 }, 10: { fetches: 22, ledger: 0 }, 16: { fetches: 16, ledger: 1 } };
+    // The roll-up's statement (ROLLUP_CALLS) after the copies at :01.
+    const MEASURED = { 0: { fetches: 21, ledger: 0 }, 1: { fetches: 16, ledger: 1 + 5 + ROLLUP_CALLS }, 2: { fetches: 22, ledger: 0 }, 5: { fetches: 30, ledger: 0 }, 10: { fetches: 22, ledger: 0 }, 16: { fetches: 16, ledger: 1 } };
     const got: Record<number, { fetches: number; ledger: number }> = {};
     for (const m of [0, 1, 2, 5, 10, 16]) {
       // Each run starts from the same backlog.
@@ -322,6 +338,7 @@ describe('measured: every endpoint answers, every backlog full', () => {
   async function measure(minute: number): Promise<{ fetches: number; ledger: number; reads: Reads }> {
     rpcHealth.clear();
     ledger.calls = [];
+    ledger.rollupCalls = [];
     const lines = logLines();
     const { seen } = answeringChain();
     await runAt(minute, env);
@@ -333,23 +350,24 @@ describe('measured: every endpoint answers, every backlog full', () => {
       const k = x.url === GOOGLE_JWKS_URL ? 'jwks' : [x.method, x.requestType, x.methodName].filter(Boolean).join(':');
       reads[k] = (reads[k] ?? 0) + 1;
     }
-    return { fetches: seen.length, ledger: ledger.calls.length, reads };
+    return { fetches: seen.length, ledger: ledger.calls.length + ledger.rollupCalls.length, reads };
   }
 
   it('each minute makes exactly the reads counted here: an extra read in any job fails it', async () => {
     await seedLateRows();
     await seedBillingRows(12, 2);
     await seedUsageRows();
+    await seedPlatformApp();
     // Every job reads once and stops: the floor its view and block (2); issuer keys 3 JWKS fetches and 3 views (the
     // chain already has Google's kid: no transaction); late outcomes one `tx` per row (10); billing a nonce per relay
     // key (2) and FINAL reads to its budget (8), and its copy (1); usage: partitions 1, the copies 2 each; allowance
-    // and funds one read each. The roll-up's statement (ROLLUP_CALLS, reserved) is not in this build: 1 more at :01.
+    // and funds one read each. The roll-up's statement (ROLLUP_CALLS) after the copies at :01.
     const floor = { block: 1, 'query:call_function:get_config': 1 };
     const late = { tx: LATE_BATCH };
     const billing = { 'query:view_access_key': 2, tx: NEAR_BILLING_FETCHES - 2 };
     const ANSWERED = {
       0: { fetches: 8, ledger: 0, reads: { jwks: 3, block: 1, 'query:call_function:get_config': 2, 'query:call_function:get_issuer': 1, 'query:call_function:get_key_changes': 1 } },
-      1: { fetches: 12, ledger: 1 + 5, reads: { ...floor, ...billing } },
+      1: { fetches: 12, ledger: 1 + 5 + ROLLUP_CALLS, reads: { ...floor, ...billing } },
       2: { fetches: 12, ledger: 0, reads: { ...floor, ...late } },
       5: { fetches: 14, ledger: 0, reads: { ...floor, ...late, 'query:view_access_key_list': 1, 'query:view_account': 1 } },
       10: { fetches: 12, ledger: 0, reads: { ...floor, ...late } },

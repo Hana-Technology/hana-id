@@ -128,9 +128,9 @@ export async function sendMined(rpc: Anvil['rpc'], tx: Record<string, string>, m
   }
 }
 
-/** A local chain with Sepolia's id, a non-zero fee recipient and one block mined. */
-export async function startChain(chainId = SEPOLIA): Promise<Chain> {
-  const anvil = await startAnvil({ chainId });
+/** A local chain with Sepolia's id, a non-zero fee recipient and one block mined. `args`: further anvil flags. */
+export async function startChain(chainId = SEPOLIA, args: readonly string[] = []): Promise<Chain> {
+  const anvil = await startAnvil({ chainId, args });
   await anvil.rpc('anvil_setCoinbase', [COINBASE]);
   await anvil.rpc('evm_mine', []);
   const send = (from: string, to: string, input: string, value = 0n) => sendMined(anvil.rpc, { from, to, data: input, value: q(value), gas: q(3_000_000n) });

@@ -99,7 +99,7 @@ nodes without TEE attestation). sandbox-dev stays on domain 2 for now, as a test
 | CKD network public key | BLS12-381 G2, public | manifest `ckdNetworkKey`; build constant of vault/login/export bundles | public | Pinned with `scripts/fetch-ckd-key.ts` from ≥ 3 independent RPC providers that must agree, with the block recorded (`ckdNetworkKeySource`, D100); never read at runtime by the pages. Providers are counted by registrable domain; on a production network also by declared operator (`ckdSourceOperators`, three different ones, D904: not in force until the schema admits another network, and a declaration checked in review, not proof). sandbox-dev's three hosts are two operators (FastNear twice, dRPC), accepted on testnet. On every network one host carries one operator across the fields that name it, and a manifest with a key twice in one object is refused (D904, after PR 133's review) |
 | S (CKD secret) | 48-byte G1 point | Browser memory only | vault / export window | Zeroed by `extractPrk` (`packages/core/src/derivation.ts:46`) |
 | PRK | 32 bytes | Vault memory; IndexedDB record as AES-GCM under `K_s` | vault | Zeroed at `expiresAtMs` and after the in-memory idle limit, min(the app's `idle_ttl_ms`, 2 h: `MEMORY_IDLE_MAX_MS`, D967), with no request that uses the key (each by a timer, and on the first use past it if the timer is late; after the idle limit a `'session'` record can be unlocked again while its share is alive), logout (any tab of the app), a `revoked` broadcast for its share, a newer login. Rotation: new `key_index` |
-| Chain keys (Stellar seed, EVM `d`; the NEAR seed; the Solana seed, a separate ed25519 key, only with the `solana` switch) | ed25519 seed, secp256k1 scalar | Derived per signature, zeroed in `finally` (`withChainKey`, `derivation.ts:149`) | vault; export window shows one on request, or copies it to the clipboard on the user's click (D268: out of Hana's control from then on, a best-effort blank after 60 s) | In the vault, same as PRK. In the export window (D111, sweep AUTH-1): zeroed and taken off the screen at the first of 5 min after it is derived (`EXPORT_KEY_LIFETIME_MS`, a timer plus a server-clock check on every reveal and copy), the vault session's end (`sessionExpiresAtMs` in the context, or `hana:export-end` from the vault on logout, revoke, expiry or a newer login), the vault frame going away, and the window closing; exporting again needs a new window and a new Google sign-in |
+| Chain keys (Stellar seed, EVM `d`; the NEAR seed; the Solana seed, a separate ed25519 key, only with the `solana` switch; the Sui seed, another, only with the `sui` switch) | ed25519 seed, secp256k1 scalar | Derived per signature, zeroed in `finally` (`withChainKey`, `derivation.ts:149`) | vault; export window shows one on request, or copies it to the clipboard on the user's click (D268: out of Hana's control from then on, a best-effort blank after 60 s) | In the vault, same as PRK. In the export window (D111, sweep AUTH-1): zeroed and taken off the screen at the first of 5 min after it is derived (`EXPORT_KEY_LIFETIME_MS`, a timer plus a server-clock check on every reveal and copy), the vault session's end (`sessionExpiresAtMs` in the context, or `hana:export-end` from the vault on logout, revoke, expiry or a newer login), the vault frame going away, and the window closing; exporting again needs a new window and a new Google sign-in |
 | BLS app key `a` | BLS12-381 scalar | Memory, one login | vault / export window | Made by `newAppKey` (`packages/core/src/ckd.ts`) at the chain step, dropped after `decryptCkd` (a bigint: dropped, not zeroed) |
 | Session key | Ed25519, non-extractable WebCrypto | Vault memory; IndexedDB record in `'session'` mode | vault | ≤ the session (≤ 23 h 50 min app setting, ≤ 24 h on chain; ≤ 7 days less 10 minutes and ≤ 7 days in an env with longer sessions on, D1008) |
 | `K_s` | 32-byte AES-GCM key per share | D1 only as `share_enc` under `VAULT_KEK`; vault memory briefly | API generates, vault uses | Ends with the share (idle ≤ `idle_ttl_ms`, absolute ≤ `session_ttl_ms`, revoke) |
@@ -354,6 +354,17 @@ restricted key with Mail Send only, held by its Worker and one `.secrets/<env>/`
   export label only where the env's manifest has the `solana` block (`SOLANA_WALLETS` `"on"`, `apps/api/src/solana/
   switch.ts`): elsewhere a client of its own can't put a Solana address on a user's record before the vault derives
   one (which would make the honest vault's first record a `409` once the switch goes on).
+  **Sui (D1103):** the Sui entry is the Sui key's Ed25519 signature over the same statement (`chain` `"sui"`, the
+  `0x` address), sent as Sui's 97-byte serialized signature (the API checks that its key hashes to the address), only
+  in a body with NEAR's, and the session signature then covers the v4 proofs domain (v1 to v3 bodies verify exactly as
+  before, pinned in the tests). It is never a Sui transaction or personal-message signature: Sui signs those as
+  Ed25519 over a 32-byte BLAKE2b-256 of an intent-prefixed message and the statement is longer than 32 bytes; the
+  vault's Sui key signs only transactions it decoded as a plain send (no raw Sui request, no personal messages yet;
+  when they come, Sui's own intent prefix `[3, 0, 0]` keeps them apart from transactions). The directory applies
+  NEAR's rules to Sui (`409 sui_address_mismatch`, migration 0053's unique index; `sui_address_taken`); nothing hands
+  out value on a Sui row today. The API takes a Sui record or export label only with `SUI_WALLETS` `"on"` (the
+  manifest's `sui` block, `apps/api/src/sui/switch.ts`), for the same reason as Solana's; the two switches are
+  separate.
   An exported NEAR key in another wallet can sign anything, as an exported Stellar key can: the residual of D179. The vault sends only addresses and signatures, in the background, once, with a 15 s abort
   (D317); the endpoint and the identity syncs never fail or slow a login (`apps/api/test/wallet-directory.test.ts`,
   `packages/web/test/vault/wallet-record.test.ts`). Identities come from the API's own chain reads after its relays
@@ -3582,8 +3593,8 @@ What the vault holds to (`architecture.md` "Instant sign-in: the vault's early c
 - CSP: `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; base-uri
   'none'; form-action 'none'`, plus `frame-ancestors <app origins>` and `connect-src {apiUrl} {rpc} [{rpcFallback}]
   https://www.googleapis.com` (then the email issuer, the sponsored chains' providers and, with the `solana` switch,
-  the Solana devnet providers from `SOLANA_RPC_ORIGINS`: bare http(s) origins only, at most 4, a malformed var adding
-  none); `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `nosniff`,
+  the Solana devnet providers from `SOLANA_RPC_ORIGINS`, and with the `sui` switch the Sui testnet GraphQL providers
+  from `SUI_GRAPHQL_ORIGINS`: bare http(s) origins only, at most 4 each, a malformed var adding none); `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `nosniff`,
   `Cross-Origin-Resource-Policy: cross-origin`, `Permissions-Policy: publickey-credentials-get=(),
   publickey-credentials-create=()` (passkey piece 6-1: the frame can never ask for a passkey). Error pages send
   `frame-ancestors 'none'`.
@@ -4130,6 +4141,38 @@ handshake removes the frame and closes its port, as `destroy()` does.
   build without the switch (its own check); a provider's answer is read up to 16 KiB; no Solana kind is auto-approved;
   an export's `key_exported` row names `solana` (to an API that lists it in `walletChains`; migration 0052); the export shows base58(seed ‖ public key) only in a build with the
   switch (the window refuses a Solana context otherwise, `config_mismatch`).
+- Sui, phase 1 (D1095, D1103; built, switched off in every env): only with the manifest's `sui` block, which only a
+  testnet `local*`/`sandbox*` env may have (schema, `gen-envs`, `gen-wrangler`; no checked-in manifest has it). The
+  Sui key is its own HKDF output (`("sui", "ed25519")`, account 0), never another chain's key; its address is
+  BLAKE2b-256 of `0x00 ‖ public key`, so the derivation adds a tuple and moves no existing address (the vectors are
+  pinned and reproduced by `@mysten/sui`, a devDependency only: the vault has no Sui SDK, only our own BCS reader on
+  `@noble`/`@scure`, checked byte for byte against it). The vault signs exactly one shape, checked by the same function
+  (`suiPlainSend`) in the vault before any popup, in the window on its own decode, and in the signer on the bytes it
+  signs: a programmable transaction of exactly `SplitCoins(GasCoin, [amount])` then `TransferObjects([that coin],
+  recipient)` with exactly two pure inputs, more than 0 MIST, from the user's address, which is the gas owner and so
+  the only signer, paying from 1 to 32 of its own coins, to another address. A Move call, any other command or input
+  (an object, so a token or NFT), a sponsor, another sender, a coin reservation that isn't the sender's own SUI balance
+  masked for testnet (another coin's balance, another address's, mainnet's, one reserving nothing; D1108), an empty gas payment, a send to oneself, an expiration naming another chain, and anything that doesn't decode
+  strictly (`sui/codec.ts`: minimal ULEB128, no trailing bytes, only V1 programmable transactions, an unknown variant
+  refused, never skipped) are refused before any popup. The window shows the amount, the recipient and the gas budget
+  as the most the fee can be. Most Sui transactions name no network, so before any popup every provider in the block
+  must answer testnet's chain identifier (the genesis checkpoint's digest, pinned in core) and hold every gas coin at
+  exactly its version and digest, owned by the sender (a mainnet coin's object id, version and digest don't exist on
+  testnet; the check is by version, so it proves the coins exist on testnet, not that they are unspent), for every app;
+  a reservation of the address balance (D1108) needs no provider: its id is the sender's balance field XOR testnet's
+  chain identifier, and Sui's validators unmask it with their own chain's and need the field to exist and be the
+  sender's (Sui's `coin_reservation.rs`, cross-chain replay protection), so on mainnet it names nothing; the providers
+  must still answer testnet's chain identifier. The user's spend is still at most the amount plus the gas budget; a failure, a wrong network or one provider that doesn't vouch refuses (fail closed).
+  **Accepted for testnet only, never for mainnet (mainnet-readiness row 7.25): the block may name one provider
+  (Mysten's GraphQL, the only public one a browser can call today), and then that provider alone vouches.** A provider
+  lying about both, with a partner page asking for a mainnet send, gets the user a mainnet signature of a send they saw
+  and approved in the window (which shows "Sui (test network)"). **Before any mainnet Sui: two providers from
+  different companies, both required to agree.** The fee shown is the gas budget, a true upper bound, with no cap or
+  warning and no gas price shown: accepted for testnet, a cap or a warning before mainnet (mainnet-readiness 7.26). The address reaches only an SDK of 0.9.0 or later, and only such an
+  SDK can sign for or export it; the approval window refuses a Sui request in a build without the switch; a
+  provider's answer is read up to 16 KiB with an 8 s limit, no credentials, no referrer and no redirects; no Sui kind is
+  auto-approved; an export's `key_exported` row names `sui` (migration 0053); the export shows `suiprivkey1…` only in a
+  build with the switch (`config_mismatch` otherwise).
 - Solana test run, phase 2 (D1104, D1109; built, switched off in every env): only with the manifest's `solana.preview`
   block beside `solana` (so a testnet `local*`/`sandbox*` env only; no checked-in manifest has it). The approval window
   test-runs a plain SOL send with two providers and **backs nothing**: the vault's devnet check gates signing, the

@@ -147,7 +147,7 @@ export async function handleMainnetDemoEvent(request: Request, env: Env, request
  */
 export async function recordKeyExport(
   env: Env,
-  a: { appId: string | null; scopeId: string; root: { provider: string; sub: string }; chain: 'stellar' | 'evm' | 'near' | 'solana' | null; requestId: string },
+  a: { appId: string | null; scopeId: string; root: { provider: string; sub: string }; chain: 'stellar' | 'evm' | 'near' | 'solana' | 'sui' | null; requestId: string },
 ): Promise<void> {
   const user = await directoryUser(env, a.scopeId, a.root).catch(() => 'no_user_id_key' as const);
   if (typeof user === 'string') {
@@ -164,12 +164,12 @@ export async function recordKeyExport(
   try {
     await insert(a.chain);
   } catch {
-    // Before migration 0019 the table's CHECK takes 'stellar' and 'evm' only (D755), before 0052 not 'solana' (D1099):
-    // such an export is then recorded as before the change, with no chain, rather than not at all.
-    if (a.chain === 'near' || a.chain === 'solana') {
+    // Before migration 0019 the table's CHECK takes 'stellar' and 'evm' only (D755), before 0052 not 'solana' (D1099),
+    // before 0053 not 'sui': such an export is then recorded as before the change, with no chain, rather than not at all.
+    if (a.chain === 'near' || a.chain === 'solana' || a.chain === 'sui') {
       try {
         await insert(null);
-        log({ event: 'key_export_chain_dropped', requestId: a.requestId, appId: a.appId ?? undefined, code: a.chain === 'near' ? 'near_chain_unsupported' : 'solana_chain_unsupported' }, 'warn');
+        log({ event: 'key_export_chain_dropped', requestId: a.requestId, appId: a.appId ?? undefined, code: `${a.chain}_chain_unsupported` }, 'warn');
         return;
       } catch {
         // Fall through to the generic note.

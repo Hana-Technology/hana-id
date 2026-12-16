@@ -209,5 +209,9 @@ export function mainnetOfRequest(request: Extract<PortRequest, { method: SignMet
       // Phase 1 (D1095): every app's Solana request names devnet, the only network the port takes; the vault checks
       // the transaction's recent blockhash on the env's devnet providers before any popup.
       return null;
+    case 'sui_signTransaction':
+      // Phase 1 (D1095): every app's Sui request names testnet, the only network the port takes; the vault checks the
+      // transaction's gas coins on the env's testnet provider before any popup.
+      return null;
   }
 }

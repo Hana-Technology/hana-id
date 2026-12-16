@@ -149,6 +149,8 @@ interface Opts {
   withdraw?: () => Response | Promise<Response>;
   /** D1099: the build's Solana switch on. */
   solana?: boolean;
+  /** The build's Sui switch on. */
+  sui?: boolean;
 }
 
 /** A fake issuer Home route (home-email.ts's API): it records the starts and answers tokens of its `sub` for their nonces. */
@@ -239,7 +241,7 @@ interface H {
   /** A click with no pointer movement before it. */
   still(id: string): void;
   type(text: string): void;
-  reveal(chain: 'stellar' | 'evm' | 'near' | 'solana'): { secret: HTMLElement; toggle: HTMLButtonElement; copy: HTMLButtonElement };
+  reveal(chain: 'stellar' | 'evm' | 'near' | 'solana' | 'sui'): { secret: HTMLElement; toggle: HTMLButtonElement; copy: HTMLButtonElement };
 }
 
 let now = T0;
@@ -315,7 +317,7 @@ function start(o: Opts = {}): H {
   };
   const page = startHomePage({
     win,
-    env: { ...(o.email ? { ...HOME_ENV, emailIssuerUrl: 'https://issuer.hana.test', emailIss: EMAIL_ISS } : HOME_ENV), ...(o.solana ? { solana: { network: 'devnet' as const, rpc: 'https://api.devnet.solana.com' } } : {}) },
+    env: { ...(o.email ? { ...HOME_ENV, emailIssuerUrl: 'https://issuer.hana.test', emailIss: EMAIL_ISS } : HOME_ENV), ...(o.solana ? { solana: { network: 'devnet' as const, rpc: 'https://api.devnet.solana.com' } } : {}), ...(o.sui ? { sui: { network: 'testnet' as const, graphql: 'https://graphql.testnet.sui.io/graphql' } } : {}) },
     email: o.email ?? null,
     api: homeApi(ENV.apiUrl, fetchFn as unknown as typeof fetch),
     relay: {
@@ -930,6 +932,84 @@ describe('D967: an address is hidden until the wallet is opened here; “Show my
       await m.unlock();
       expect(document.getElementById('home-export-address-solana')).toBeNull();
       expect(document.getElementById('home-export-solana')).toBeNull();
+    });
+  });
+
+  describe('Sui, only in a build with its switch on', () => {
+    const sui = (): string => chainAddress(Uint8Array.from(Buffer.from(vector(OWN).prkHex, 'hex')), 'sui', 0);
+
+    it('the wallet’s own Sui address is shown after the others, with Copy and a Suiscan testnet link; a Sui record that matches is no difference', async () => {
+      const w = want();
+      const h = start({ sui: true, scopes: [mineScope({ addresses: [...all(w), { chain: 'sui', address: sui() }] })] });
+      await h.toApp();
+      document.getElementById('home-tab-addresses')?.click();
+      expect(hiddenRows().map(([id]) => id)).toEqual(['home-address-hidden-stellar', 'home-address-hidden-evm', 'home-address-hidden-near', 'home-address-hidden-sui']);
+      expectNothingOf(sui());
+      await openForAddresses(h);
+      expect(fullRows()).toEqual([
+        ['home-address-stellar', w.stellar],
+        ['home-address-evm', w.evm],
+        ['home-address-near', w.near],
+        ['home-address-sui', sui()],
+      ]);
+      expect(document.getElementById('home-address-mismatch')).toBeNull();
+      expect(links()).toContain(`https://suiscan.xyz/testnet/account/${sui()}`);
+      expect(h.reports()).toEqual([]);
+      h.click('home-copy-sui');
+      await h.page.idle();
+      expect(h.clipboardWrites).toEqual([sui()]);
+    });
+
+    it('beside Solana: both rows, Solana first', async () => {
+      const w = want();
+      const solana = chainAddress(Uint8Array.from(Buffer.from(vector(OWN).prkHex, 'hex')), 'solana', 0);
+      const h = start({ solana: true, sui: true, scopes: [mineScope({ addresses: [...all(w), { chain: 'sui', address: sui() }, { chain: 'solana', address: solana }] })] });
+      await h.toApp();
+      await openForAddresses(h);
+      expect(fullRows().map(([id]) => id)).toEqual(['home-address-stellar', 'home-address-evm', 'home-address-near', 'home-address-solana', 'home-address-sui']);
+    });
+
+    it('a different Sui address on record: said, reported with the chain, the wallet’s own shown; no fingerprint withdrawal for Sui', async () => {
+      const w = want();
+      const planted = chainAddress(new Uint8Array(32).fill(9), 'sui', 0);
+      const h = start({ sui: true, scopes: [mineScope({ addresses: [...all(w), { chain: 'sui', address: planted }] })] });
+      await h.toApp();
+      await openForAddresses(h);
+      expect(document.getElementById('home-address-mismatch-text')?.textContent).toContain('a different address for this wallet on Sui.');
+      expect(fullRows().at(-1)).toEqual(['home-address-sui', sui()]);
+      expect(document.documentElement.outerHTML).not.toContain(planted.slice(2, 10));
+      await until(() => h.reports().length > 0, 'the report');
+      expect(h.reports()).toEqual([{ scopeId: SCOPE, chains: ['sui'], outcome: 'shown', path: 'own', source: 'api' }]);
+      await flush();
+      expect(h.withdrawals()).toEqual([]);
+    });
+
+    it('moves the Sui key: suiprivkey1…, importing as the address shown', async () => {
+      const h = start({ sui: true });
+      await h.unlock();
+      expect(document.getElementById('home-export-address-sui')?.textContent).toBe(sui());
+      const r = h.reveal('sui');
+      expect(document.querySelector('#home-export .account code')?.textContent).toBe(sui());
+      pressEl(h, r.toggle);
+      expect(addressOfExport('sui', r.secret.textContent as string)).toBe(sui());
+    });
+
+    it('a build without the switch: no Sui row, button or key; a Sui address on record is neither shown, hidden, compared nor reported', async () => {
+      const w = want();
+      const planted = chainAddress(new Uint8Array(32).fill(9), 'sui', 0);
+      const h = start({ scopes: [mineScope({ addresses: [...all(w), { chain: 'sui', address: planted }] })] });
+      await h.toApp();
+      document.getElementById('home-tab-addresses')?.click();
+      expect(hiddenRows().map(([id]) => id)).toEqual(['home-address-hidden-stellar', 'home-address-hidden-evm', 'home-address-hidden-near']);
+      await openForAddresses(h);
+      expect(fullRows().map(([id]) => id)).toEqual(['home-address-stellar', 'home-address-evm', 'home-address-near']);
+      expect(document.getElementById('home-address-mismatch')).toBeNull();
+      await flush();
+      expect(h.reports()).toEqual([]);
+      const m = start({ solana: true });
+      await m.unlock();
+      expect(document.getElementById('home-export-address-sui')).toBeNull();
+      expect(document.getElementById('home-export-sui')).toBeNull();
     });
   });
 

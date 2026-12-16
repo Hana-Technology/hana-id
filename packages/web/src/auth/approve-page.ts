@@ -67,7 +67,7 @@ import { type DemoBridge, type DemoNetwork, type DemoSwap, MAINNET_DEMO, assessM
 
 /** How long the popup waits for a follow-up request after an answer before it closes. */
 /** The account line's chain names. */
-const ACCOUNT_CHAIN_NAMES = { stellar: 'Stellar', evm: 'Ethereum-style', near: 'NEAR', solana: 'Solana' } as const;
+const ACCOUNT_CHAIN_NAMES = { stellar: 'Stellar', evm: 'Ethereum-style', near: 'NEAR', solana: 'Solana', sui: 'Sui' } as const;
 
 /**
  * The account line (D859): "Your account: 6e5e4e…f350 (NEAR)", the short form only, hidden from screen readers, which
@@ -1125,6 +1125,8 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
       // A Solana request only in a build with the Solana switch on (the vault has no Solana address otherwise): this
       // window's own check, not the vault's word. Shown as unreadable, with no Approve.
       if (msg.chain === 'solana' && !env.solana) throw new DecodeError('unsupported', 'Solana is off in this Journear Passport build');
+      // A Sui request likewise only in a build with the Sui switch on.
+      if (msg.chain === 'sui' && !env.sui) throw new DecodeError('unsupported', 'Sui is off in this Journear Passport build');
       // A sponsored action is checked against this build's own sponsor chains (its delegate and relayer) and the page's
       // clock (its deadline), never the vault's word.
       decoded = decodeApprovalRequest(input, { ...(env.evmSponsor ? { sponsorChains: env.evmSponsor } : {}), nowMs: now() });

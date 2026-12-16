@@ -12,9 +12,14 @@
 //   Solana:  Ed25519 (RFC 8032) by the Solana key over the statement itself, 64 bytes (only in a body with NEAR, from a
 //            session of an SDK of 0.9.0 or later in a build with the Solana switch on, to an API whose GET /v1/app
 //            lists `solana` in `walletChains`).
+//   Sui:     Ed25519 (RFC 8032) by the Sui key over the statement itself, sent as Sui's serialized signature: 0x00 ‖
+//            signature(64) ‖ public key(32), 97 bytes (a Sui address is a hash of its key, so the key comes with it
+//            and the API checks the address is that key's). Only in a body with NEAR, the same three conditions with
+//            the Sui switch and `sui` in `walletChains`.
 //
 // borsh(s) is u32 LE byte length ‖ UTF-8. `address` is canonical (G… StrKey; EVM in EIP-55; NEAR the implicit
-// account id, 64 lowercase hex characters; Solana the base58 of the 32-byte key), `path` the on-chain
+// account id, 64 lowercase hex characters; Solana the base58 of the 32-byte key; Sui "0x" and 64 lowercase hex
+// characters), `path` the on-chain
 // session path `scope#provider#sub#key_index` (a linked member's is its account root's), `issued_at_ms` the vault's
 // server-corrected clock.
 //
@@ -59,6 +64,12 @@
 //   message asking for 104 signatures, whose account list alone would need 104 × 32 bytes, far past both a statement
 //   and Solana's 1232-byte packet; the vault signs only messages with exactly one signature. Off-chain message signing
 //   (a later phase) must refuse any text that starts with "hana-id", as raw Stellar does (D179).
+// - Sui transactions. The vault's Sui key signs nothing but this statement and a Sui transaction it decoded as a plain
+//   SUI send (sui/codec.ts suiPlainSend; there is no raw Sui request and no personal-message signing). Sui checks a
+//   transaction signature as Ed25519 over BLAKE2b-256(intent ‖ bcs(TransactionData)), a 32-byte digest; a statement
+//   is always far longer than 32 bytes, and Ed25519 binds the exact message, so a record signature is never a valid
+//   transaction signature, nor the reverse. Personal-message signing (a later phase) is safe by construction: Sui
+//   hashes it under another intent, so its signature is also over a 32-byte digest.
 // - Other Hana signatures. The domain differs from every other Hana signing domain (the session message
 //   "hana-id-session-v1:", the vault message "hana-id-vault-v1:", the identity token's "hana-id-identity-v1:" and
 //   "hana-id/identity-wallet/v1", the approval digest "hana-id/approve/v1"), and the 0x00 after it ends the domain, so
@@ -78,6 +89,10 @@
 //                                                                                     (three chains, D755)
 //                  | "hana-id/wallet-record-proofs/v3" ‖ 0x00 ‖ for stellar, evm, near then solana: the same triple
 //                                                                                     (four chains)
+//                  | "hana-id/wallet-record-proofs/v4" ‖ 0x00 ‖ for stellar, evm, near, solana when the body has
+//                    it, then sui: the same triple                                    (four or five chains)
+//   A body with a Sui record uses v4 (and always carries NEAR's; Solana's too when the body has it: each triple names
+//   its chain, so a v4 hash with Solana's triple is never one without it).
 //   A body with a Solana record uses v3 (and always carries NEAR's), one with NEAR alone v2, one with neither v1: the
 //   domains differ, so a session signature over two chains can't be taken for three (a NEAR record added to a
 //   victim's body) nor three for two (one taken away), and the same between three and four. v1 and v2 bodies verify
@@ -98,7 +113,7 @@
 // SECURITY: the chain keys come from derivation.ts withChainKey, for one signature each, and are zeroed there. A record
 // is not secret (it says "this address is this path's"), but it is never logged, and the API keeps only the address.
 import { concatBytes, borshString, sha256, toBytes, u32le, u64le, utf8, type Bytes } from './bytes.ts';
-import { type ProofChain, IDENTITY_CHAINS, canonicalWalletAddress, ed25519PublicKeyOf, signWalletProof } from './identity.ts';
+import { type ProofChain, IDENTITY_CHAINS, canonicalWalletAddress, ed25519PublicKeyOf, signWalletProof, verifySuiProof } from './identity.ts';
 import { recoverEvmAddress } from './signers/evm.ts';
 import { ed25519 } from '@noble/curves/ed25519';
 
@@ -109,6 +124,8 @@ export const WALLET_RECORD_PROOFS_DOMAIN = 'hana-id/wallet-record-proofs/v1';
 export const WALLET_RECORD_PROOFS_DOMAIN_V2 = 'hana-id/wallet-record-proofs/v2';
 /** The proofs hash of a body that also carries a Solana record (always with NEAR's). */
 export const WALLET_RECORD_PROOFS_DOMAIN_V3 = 'hana-id/wallet-record-proofs/v3';
+/** The proofs hash of a body that also carries a Sui record (always with NEAR's, and Solana's when it has one). */
+export const WALLET_RECORD_PROOFS_DOMAIN_V4 = 'hana-id/wallet-record-proofs/v4';
 /** The API accepts a record whose `issuedAtMs` is within this of its clock (a replay changes nothing: rows only move forward in time). */
 export const WALLET_RECORD_WINDOW_MS = 5 * 60_000;
 /** The vault gives the background report this long, then drops it (one call, no retry). */
@@ -123,8 +140,10 @@ export const WALLET_RECORD_CHAINS: readonly WalletRecordChain[] = IDENTITY_CHAIN
 export const WALLET_RECORD_CHAINS_V2: readonly WalletRecordChain[] = [...IDENTITY_CHAINS, 'near'];
 /** The chains of a body with Solana, in the v3 proofs hash's order. */
 export const WALLET_RECORD_CHAINS_V3: readonly WalletRecordChain[] = [...IDENTITY_CHAINS, 'near', 'solana'];
-/** Each chain's record signature length: Ed25519 64 bytes, EVM r ‖ s ‖ v 65. */
-export const WALLET_RECORD_SIGNATURE_BYTES: Readonly<Record<WalletRecordChain, number>> = { stellar: 64, evm: 65, near: 64, solana: 64 };
+/** The chains of a body with Sui, in the v4 proofs hash's order (Solana only when the body has it). */
+export const WALLET_RECORD_CHAINS_V4: readonly WalletRecordChain[] = [...IDENTITY_CHAINS, 'near', 'solana', 'sui'];
+/** Each chain's record signature length: Ed25519 64 bytes, EVM r ‖ s ‖ v 65, Sui's flag ‖ signature ‖ public key 97. */
+export const WALLET_RECORD_SIGNATURE_BYTES: Readonly<Record<WalletRecordChain, number>> = { stellar: 64, evm: 65, near: 64, solana: 64, sui: 97 };
 
 export interface WalletRecordContext {
   /** The env name (`envs/<env>.json` name; the API's ENV_NAME). */
@@ -155,7 +174,7 @@ function field(s: string, what: string): Bytes {
 export function walletRecordStatement(ctx: WalletRecordContext, chain: WalletRecordChain, address: string): Bytes {
   if (!(ctx.sessionPublicKey instanceof Uint8Array) || ctx.sessionPublicKey.length !== 32) throw new Error('Session public key must be 32 bytes');
   if (!Number.isSafeInteger(ctx.issuedAtMs) || ctx.issuedAtMs < 0) throw new Error('issuedAtMs must be a non-negative integer');
-  if (chain !== 'stellar' && chain !== 'evm' && chain !== 'near' && chain !== 'solana') throw new Error('Unknown chain');
+  if (chain !== 'stellar' && chain !== 'evm' && chain !== 'near' && chain !== 'solana' && chain !== 'sui') throw new Error('Unknown chain');
   if (canonicalWalletAddress(chain, address) !== address) throw new Error('The address must be canonical');
   if (!ctx.path.startsWith(`${ctx.scopeId}#`)) throw new Error('The path is not of this scope');
   return concatBytes(
@@ -186,7 +205,7 @@ export function signWalletRecord(chain: WalletRecordChain, key: Uint8Array, stat
 
 export interface WalletRecordProof {
   address: string;
-  /** Stellar and NEAR: 64 bytes; EVM: 65 bytes r ‖ s ‖ v. */
+  /** Stellar, NEAR and Solana: 64 bytes; EVM: 65 bytes r ‖ s ‖ v; Sui: 97 bytes, 0x00 ‖ signature ‖ public key. */
   signature: Uint8Array;
 }
 
@@ -209,6 +228,7 @@ export function verifyWalletRecord(ctx: WalletRecordContext, chain: WalletRecord
       if (proof.signature.length !== 64) return null;
       return ed25519.verify(proof.signature, statement, ed25519PublicKeyOf(chain, address), { zip215: false }) ? address : null;
     }
+    if (chain === 'sui') return verifySuiProof(address, statement, proof.signature) ? address : null;
     if (proof.signature.length !== 65) return null;
     return recoverEvmAddress(sha256(statement), proof.signature) === address ? address : null;
   } catch {
@@ -218,22 +238,26 @@ export function verifyWalletRecord(ctx: WalletRecordContext, chain: WalletRecord
 
 // ---- the session signature (header: "The session signature") ----
 
-/** The records as they go in the body (addresses canonical): Stellar and EVM always, NEAR when the vault sends it, Solana only beside NEAR. */
-export type WalletRecordProofs = { stellar: WalletRecordProof; evm: WalletRecordProof; near?: WalletRecordProof; solana?: WalletRecordProof };
+/** The records as they go in the body (addresses canonical): Stellar and EVM always, NEAR when the vault sends it, Solana and Sui only beside NEAR. */
+export type WalletRecordProofs = { stellar: WalletRecordProof; evm: WalletRecordProof; near?: WalletRecordProof; solana?: WalletRecordProof; sui?: WalletRecordProof };
 
 const borshBytes = (b: Uint8Array): Bytes => concatBytes(u32le(b.length), toBytes(b));
 
 /**
  * sha256("hana-id/wallet-record-proofs/v1" ‖ 0x00 ‖ for stellar then evm: borsh(chain) ‖ borsh(address) ‖ borsh(Vec<u8>
  * sig)); with a NEAR record, the v2 domain and stellar, evm then near; with a Solana record too, the v3 domain and
- * stellar, evm, near then solana. Throws on a Solana record without NEAR's (no such body).
+ * stellar, evm, near then solana; with a Sui record, the v4 domain and stellar, evm, near, solana (when there) then sui.
+ * Throws on a Solana or Sui record without NEAR's (no such body).
  */
 export function walletRecordProofsHash(proofs: WalletRecordProofs): Bytes {
-  const v3 = proofs.solana !== undefined;
-  const v2 = !v3 && proofs.near !== undefined;
-  if (v3 && proofs.near === undefined) throw new Error('A Solana record comes only with the NEAR record');
-  const parts: Uint8Array[] = [utf8(v3 ? WALLET_RECORD_PROOFS_DOMAIN_V3 : v2 ? WALLET_RECORD_PROOFS_DOMAIN_V2 : WALLET_RECORD_PROOFS_DOMAIN), Uint8Array.of(0)];
-  for (const chain of v3 ? WALLET_RECORD_CHAINS_V3 : v2 ? WALLET_RECORD_CHAINS_V2 : WALLET_RECORD_CHAINS) {
+  const v4 = proofs.sui !== undefined;
+  const v3 = !v4 && proofs.solana !== undefined;
+  const v2 = !v4 && !v3 && proofs.near !== undefined;
+  if (proofs.solana !== undefined && proofs.near === undefined) throw new Error('A Solana record comes only with the NEAR record');
+  if (v4 && proofs.near === undefined) throw new Error('A Sui record comes only with the NEAR record');
+  const parts: Uint8Array[] = [utf8(v4 ? WALLET_RECORD_PROOFS_DOMAIN_V4 : v3 ? WALLET_RECORD_PROOFS_DOMAIN_V3 : v2 ? WALLET_RECORD_PROOFS_DOMAIN_V2 : WALLET_RECORD_PROOFS_DOMAIN), Uint8Array.of(0)];
+  const chains = v4 ? WALLET_RECORD_CHAINS_V4.filter((c) => c !== 'solana' || proofs.solana !== undefined) : v3 ? WALLET_RECORD_CHAINS_V3 : v2 ? WALLET_RECORD_CHAINS_V2 : WALLET_RECORD_CHAINS;
+  for (const chain of chains) {
     const p = proofs[chain];
     if (!p || typeof p.address !== 'string' || !(p.signature instanceof Uint8Array)) throw new Error(`The ${chain} record is missing`);
     parts.push(borshString(chain), borshString(p.address), borshBytes(p.signature));
@@ -284,9 +308,16 @@ export interface WalletRecordBody {
   path: string;
   /**
    * `near` only from a vault serving an SDK of 0.4.0 or later, to an API that lists it in `walletChains`; `solana`
-   * only beside `near`, from an SDK of 0.9.0 or later in a build with the Solana switch on, to an API that lists it.
+   * only beside `near`, from an SDK of 0.9.0 or later in a build with the Solana switch on, to an API that lists it;
+   * `sui` the same way with the Sui switch.
    */
-  wallets: { stellar: { address: string; signature: number[] }; evm: { address: string; signature: number[] }; near?: { address: string; signature: number[] }; solana?: { address: string; signature: number[] } };
+  wallets: {
+    stellar: { address: string; signature: number[] };
+    evm: { address: string; signature: number[] };
+    near?: { address: string; signature: number[] };
+    solana?: { address: string; signature: number[] };
+    sui?: { address: string; signature: number[] };
+  };
   /** The session key's signature over walletRecordSessionMessage (64 bytes). */
   sessionSignature: number[];
 }

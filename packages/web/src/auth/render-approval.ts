@@ -1153,6 +1153,9 @@ export function amountHeadline(decoded: DecodedApproval): AmountHeadline | null 
     case 'solana_tx':
       // Phase 1's only Solana request is a plain SOL send (the decoder refused anything else).
       return { value: displayUnits(decoded.transfer.lamports, 9), unit: 'SOL' };
+    case 'sui_tx':
+      // Phase 1's only Sui request is a plain SUI send (the decoder refused anything else).
+      return { value: displayUnits(decoded.send.mist, 9), unit: 'SUI' };
     default:
       return null;
   }
@@ -1828,6 +1831,21 @@ function kindParts(d: Dom, decoded: DecodedApproval, appName: string, near: Appr
             row(d, 'To', mono(d, decoded.transfer.to)),
             row(d, 'Amount', mono(d, `${formatUnits(decoded.transfer.lamports, 9)} SOL (${decoded.transfer.lamports} lamports)`)),
             row(d, 'Block hash', mono(d, decoded.transfer.recentBlockhash)),
+          ]),
+        ],
+      };
+    case 'sui_tx':
+      return {
+        alerts: NO_ALERTS,
+        network: null,
+        visible: [],
+        details: [
+          d.h('h3', {}, 'Sui transaction'),
+          facts(d, [
+            row(d, 'To', mono(d, decoded.send.to)),
+            row(d, 'Amount', mono(d, `${formatUnits(decoded.send.mist, 9)} SUI (${decoded.send.mist} MIST)`)),
+            row(d, 'Max fee', mono(d, `${formatUnits(decoded.send.gasBudget, 9)} SUI (${decoded.send.gasBudget} MIST)`)),
+            row(d, 'Transaction ID', mono(d, decoded.digest)),
           ]),
         ],
       };

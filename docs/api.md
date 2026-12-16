@@ -387,8 +387,9 @@ answer (a vault from before D971 reads `idle` as no answer: it auto-signs nothin
 `identityEmail` (D411): the app's `identity_email` setting (migration 0014; `off` before it): the vault asks the user to
 share their address at the first login (`at_login`), only from `requestEmailSharing()` (`on_request`), or never.
 `walletChains` (D755, D759): the chains this API takes in the export window's `exportChain` and in `POST
-/v1/wallets/record`'s `wallets`; `["stellar", "evm", "near"]` since `feat/near-directory`, `["stellar", "evm", "near",
-"solana"]` since D1099 (an API of that build requires migration 0052). Older APIs omit it, and a page treats anything
+/v1/wallets/record`'s `wallets`; `["stellar", "evm", "near"]` since `feat/near-directory`, plus `"solana"` since D1099 only where
+the env's Solana switch is on (`SOLANA_WALLETS` `"on"`, which gen-wrangler writes from the manifest's `solana` block;
+an API of that build requires migration 0052 either way). Older APIs omit it, and a page treats anything
 but an array naming `near` as Stellar and EVM only (core `apiTakesNear`), and anything but an array naming `solana` as
 no Solana (`apiTakesSolana`): the export window then sends no `exportChain` for that export, and the vault no record of
 that chain, so a page deployed ahead of the API never sends a value the API refuses.
@@ -589,7 +590,7 @@ signature over counter 1 of the CKD payload), `pk1`, `pk2`, and for email login'
 `linkJwt` (an email token) and `linkImmediate` (a boolean, only with `linkJwt`), and from the export window only
 `exportChain` (`"stellar"`, `"evm"`, `"near"` or `"solana"`, D430, D759, D1099: a label for the `key_exported` event,
 never relayed, not in the nonce or the CKD payload; from any other page `400 bad_request`; an API before D759 refuses
-`"near"`, one before D1099 `"solana"`, which is why the export window sends each only when `GET /v1/app` lists it in
+`"near"`, one before D1099 or with the env's Solana switch off `"solana"`, which is why the export window sends each only when `GET /v1/app` lists it in
 `walletChains`). Any other field: `400 bad_request`.
 Without `linkJwt` the relayed arguments are batch B's exactly; with it, `link_jwt` and `link_immediate` are added, the
 signature must be over the **linked CKD payload** `"hana-id-ckd-link-v1:" ‖ sha256(linkJwt) ‖ u8(linkImmediate) ‖
@@ -1373,7 +1374,8 @@ for an SDK of 0.4.0 or later, once at an unlock until this session's NEAR accoun
 exactly these fields): `{sessionPublicKey: number[32], issuedAtMs, path, wallets: {stellar: {address, signature:
 number[64]}, evm: {address, signature: number[65]}, near?: {address, signature: number[64]}, solana?: {address,
 signature: number[64]}}, sessionSignature: number[64]}`; `wallets` is exactly `{stellar, evm}`, `{stellar, evm, near}`
-or `{stellar, evm, near, solana}` (D1099: Solana only beside NEAR). Each wallet signature is by that
+or `{stellar, evm, near, solana}` (D1099: Solana only beside NEAR, and only where the env's Solana switch is on: off,
+a body with a Solana record is `400 bad_request`, nothing written). Each wallet signature is by that
 address's own key over the record statement (`@hana-id/core/wallet-record`, D311):
 
 ```

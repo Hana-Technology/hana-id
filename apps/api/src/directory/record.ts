@@ -56,6 +56,7 @@ import { vaultApp, vaultLimits } from '../vault/endpoints.ts';
 import { log } from '../log.ts';
 import { fingerprintRowsAfterRecord } from '../fingerprints/rows.ts';
 import { directoryUser, identityKeyHex, noteDirectoryUnavailable, upsertIdentity, upsertUser, upsertUserApp, upsertWallet, userAppIds, writeDirectory } from './store.ts';
+import { solanaWalletsOn } from '../solana/switch.ts';
 
 export const WALLET_RECORD_ENDPOINT = '/v1/wallets/record';
 
@@ -121,6 +122,8 @@ export async function handleWalletRecord(request: Request, env: Env, requestId: 
   if (!parsed.ok) return reject(ctx, parsed.status, 'bad_request', parsed.error);
   const req = toRecordRequest(parsed.body);
   if (!req) return bad(ctx);
+  // D1099: no Solana record where the env's Solana switch is off (its vault derives none; GET /v1/app doesn't list it).
+  if (req.wallets.solana && !solanaWalletsOn(env)) return reject(ctx, 400, 'bad_request', 'Solana records are off in this environment');
 
   const now = Date.now();
   if (Math.abs(now - req.issuedAtMs) > WALLET_RECORD_WINDOW_MS) return done(ctx, 400, { error: 'The record is too old or too new', code: 'stale_record', serverTimeMs: now });

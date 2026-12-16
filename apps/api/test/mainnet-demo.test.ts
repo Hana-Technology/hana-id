@@ -335,10 +335,19 @@ describe('key_exported (D430)', () => {
     expect(got.user.events).toEqual([expect.objectContaining({ kind: 'key_exported', chain: 'near' })]);
   });
 
+  it('with the Solana switch off (every checked-in env), exportChain solana is refused (400) and nothing is recorded', async () => {
+    expect(env.SOLANA_WALLETS).toBeUndefined();
+    const { app, aud } = await demoApp(false);
+    withCombinedCall(chain({ [aud]: app.scope }));
+    const res = await call('/v1/login', { headers: hanaHeaders(app, AUTH), body: { ...(await loginBody(app.scope, aud, {}, { sub: 'solana-export-off' })), exportChain: 'solana' } });
+    expect([res.status, ((await res.json()) as { code: string }).code]).toEqual([400, 'bad_request']);
+    expect(await rows(app.id)).toEqual([]);
+  });
+
   it('a Solana export is labelled solana (D1099), and staff see it so', async () => {
     const { app, aud } = await demoApp(false);
     withCombinedCall(chain({ [aud]: app.scope }));
-    const res = await call('/v1/login', { headers: hanaHeaders(app, AUTH), body: { ...(await loginBody(app.scope, aud, {}, { sub: 'solana-export-1' })), exportChain: 'solana' } });
+    const res = await call('/v1/login', { headers: hanaHeaders(app, AUTH), body: { ...(await loginBody(app.scope, aud, {}, { sub: 'solana-export-1' })), exportChain: 'solana' }, env: { SOLANA_WALLETS: 'on' } });
     expect(res.status).toBe(200);
     const [row] = (await rows(app.id)) as { chain: string; user_id: string }[];
     expect(row).toMatchObject({ kind: 'key_exported', chain: 'solana', network: null, address: null });
@@ -367,7 +376,7 @@ describe('key_exported (D430)', () => {
         };
       },
     });
-    const res = await call('/v1/login', { headers: hanaHeaders(app, AUTH), body: { ...(await loginBody(app.scope, aud, {}, { sub: 'solana-export-2' })), exportChain: 'solana' }, env: { DB: before } });
+    const res = await call('/v1/login', { headers: hanaHeaders(app, AUTH), body: { ...(await loginBody(app.scope, aud, {}, { sub: 'solana-export-2' })), exportChain: 'solana' }, env: { DB: before, SOLANA_WALLETS: 'on' } });
     expect(res.status).toBe(200);
     await vi.waitFor(async () => expect(await rows(app.id)).toMatchObject([{ kind: 'key_exported', chain: null }]));
     expect(logs.mock.calls.map((c) => String(c[0])).some((l) => l.includes('key_export_chain_dropped') && l.includes('solana_chain_unsupported'))).toBe(true);

@@ -128,15 +128,16 @@ export function evmSponsorVars(m: Manifest, pinned: PinnedSponsorDelegates | und
 }
 
 /**
- * Solana phase 1's var (manifest `solana`): SOLANA_RPC_ORIGINS, the devnet providers' origins as a JSON array, which
- * the vault page's CSP `connect-src` adds (the vault asks them about a transaction's blockhash). Empty without the
- * block (Solana off: the CSP is as before). Refused outside a testnet `local*`/`sandbox*` env, as the schema does.
+ * Solana phase 1's vars (manifest `solana`): SOLANA_RPC_ORIGINS, the devnet providers' origins as a JSON array, which
+ * the vault page's CSP `connect-src` adds (the vault asks them about a transaction's blockhash), and SOLANA_WALLETS
+ * `"on"`, the API's own switch for Solana records and export labels (D1099). Empty without the block (Solana off: the
+ * CSP is as before and the API takes no Solana). Refused outside a testnet `local*`/`sandbox*` env, as the schema does.
  */
 export function solanaVars(m: Manifest): Record<string, string> {
   if (!m.solana) return {};
   const problem = solanaDevEnvProblem(m);
   if (problem) throw new Error(problem);
-  return { SOLANA_RPC_ORIGINS: JSON.stringify(solanaOrigins(m.solana)) };
+  return { SOLANA_RPC_ORIGINS: JSON.stringify(solanaOrigins(m.solana)), SOLANA_WALLETS: 'on' };
 }
 
 /** The EVM relayer object's binding and the migration that creates its class (D851). */

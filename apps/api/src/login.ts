@@ -37,6 +37,7 @@ import { beginUsage, finishUsageOnThrow, notePath } from './usage/event.ts';
 import { type Checked, type CreateSessionRequest, MAX_BODY, isError, isToken, maxSessionMs, toCreateSession, toDeriveKey } from './validate.ts';
 import { jwtShape } from './jwt-shape.ts';
 import { forgetSession, getConfig, sessionKeyInUse, warmLoginViews, warmScopeView } from './views.ts';
+import { solanaWalletsOn } from './solana/switch.ts';
 
 export const LOGIN_ENDPOINT = '/v1/login';
 /**
@@ -251,6 +252,8 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
   if (token.nonce !== expected) return reject(ctx, 400, 'nonce_mismatch', 'The ID token nonce does not commit to this session');
   // Only the export window labels its login (D430).
   if (req.exportChain !== null && gate.caller.page !== 'auth') return reject(ctx, 400, 'bad_request', 'Only an export carries exportChain');
+  // D1099: a Solana export label only where the env's Solana switch is on (GET /v1/app lists it then).
+  if (req.exportChain === 'solana' && !solanaWalletsOn(env)) return reject(ctx, 400, 'bad_request', "exportChain 'solana' is off in this environment");
   let link: LoginToken | null = null;
   if (req.linkJwt !== null) {
     // An export window never links (it opens an existing path), and an automatic link comes only from the email

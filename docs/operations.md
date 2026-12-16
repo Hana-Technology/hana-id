@@ -2363,8 +2363,10 @@ Solana key export is labelled `solana` in `user_events`. Migration `apps/api/mig
 rebuilds `end_user_wallets` (`chain` may be `solana`, whose address is 32 to 44 characters; the others keep 42 to 64)
 and `user_events` (`chain` may be `solana`, never on a `mainnet_signature` row), each copy checking itself first, as
 0049 did: same columns, rows and indexes, plus one unique index, `end_user_wallets_one_solana` (one Solana address per
-user and key index). Every env gets the migration, switch or not: the API of this build lists `solana` in
-`walletChains` and **requires 0052** (`--require-migrations DB:0052_solana_wallets.sql`).
+user and key index). Every env gets the migration, switch or not: the API of this build **requires 0052**
+(`--require-migrations DB:0052_solana_wallets.sql`). The API takes Solana only where the manifest has the `solana`
+block (gen-wrangler then writes `SOLANA_WALLETS` `"on"`): only there does `GET /v1/app` list `solana` in
+`walletChains`; elsewhere a Solana record or export label is refused (`400 bad_request`).
 
 **Deploy** (`pnpm deploy:all <env>`, or step by step): `pnpm deploy:prepare <env>` lists 0052; `pnpm deploy:migrate
 <env>` applies it (a Time Travel bookmark first) before the API; then `pnpm deploy:env <env>`. The same order rules

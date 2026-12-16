@@ -6,7 +6,7 @@ import { chainAddress, deriveAddresses, deriveWalletAddresses as walletAddresses
 import { identitySub } from '@hana-id/core/identity';
 import { type WalletRecordChain, signWalletRecord, walletRecordSessionMessage, walletRecordStatement } from '@hana-id/core/wallet-record';
 import { env } from 'cloudflare:workers';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fromHex } from '../src/bytes.ts';
 import { nearAccountUser } from '../src/directory/near.ts';
 import { syncAccount, syncAfterLogin } from '../src/directory/sync.ts';
@@ -858,7 +858,37 @@ describe('NEAR accounts: what a client can list (D762)', () => {
 
 // ---- Solana in the wallet directory (D1099): the fourth chain, NEAR's rules ----
 
+// D1099 (PR 454 review): the API takes Solana only where the env's manifest has the `solana` block.
+describe('Solana in the wallet directory: the switch off (every checked-in env)', () => {
+  it('a body with a Solana record is refused whole (400), nothing written; the same login without it is recorded', async () => {
+    expect(env.SOLANA_WALLETS).toBeUndefined();
+    const { app, spk } = await recorded();
+    const prk = randomPrk();
+    const res = await record(app, spk, { prk, near: true, solana: true });
+    expect([res.status, (await body(res)).code]).toEqual([400, 'bad_request']);
+    expect(await users(app.scope)).toEqual([]);
+    expect(await body(await record(app, spk, { prk, near: true }))).toMatchObject({ recorded: true, near: true });
+    const userId = await expectedInternalId(app.scope, 'google', G_SUB);
+    expect((await wallets(userId)).map((w) => w.chain).sort()).toEqual(['evm', 'near', 'stellar']);
+  });
+
+  it('any value but "on" is off', async () => {
+    const { app, spk } = await recorded();
+    for (const v of ['ON', 'true', '1', '']) {
+      const res = await record(app, spk, { near: true, solana: true, env: { SOLANA_WALLETS: v } });
+      expect(res.status, v).toBe(400);
+    }
+  });
+});
+
 describe('Solana in the wallet directory', () => {
+  beforeEach(() => {
+    env.SOLANA_WALLETS = 'on';
+  });
+  afterEach(() => {
+    delete env.SOLANA_WALLETS;
+  });
+
   it('records the Solana address beside the other three when the body carries it (v3), and says so', async () => {
     const { app, spk } = await recorded();
     const prk = randomPrk();

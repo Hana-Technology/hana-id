@@ -742,7 +742,8 @@ Code: `packages/core/src/wallet-record.ts`, `packages/web/src/vault/wallet-recor
    session less than 30 minutes ago (24 hours for a conflict, D763). Old SDKs never send NEAR: such a user simply has
    no NEAR row. The SDK gate is the vault's: the API takes a three-chain body from any holder of a live session.
    **Solana (D1099).** Only beside NEAR, in a build with the `solana` switch on, for an SDK of 0.9.0 or later, and only
-   when `GET /v1/app` lists `solana` in `walletChains` (an older API refuses a four-chain body): the record also carries
+   when `GET /v1/app` lists `solana` in `walletChains` (an older API refuses a four-chain body, and so does an API
+   whose env has the Solana switch off, `SOLANA_WALLETS`, from the same manifest block): the record also carries
    the Solana address and the Solana key's Ed25519 signature over the same statement with `chain` `"solana"`, and the
    session signature covers `"hana-id/wallet-record-proofs/v3"` over the four (v1 and v2 bodies are unchanged). The
    statement starts with `h`, a message asking for 104 signatures, so it is never a Solana transaction message, and the

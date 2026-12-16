@@ -350,7 +350,10 @@ restricted key with Mail Send only, held by its Worker and one `.secrets/<env>/`
   (there is no raw Solana request and no message signing yet; when message signing comes, it must refuse text that
   starts with `hana-id`). The directory applies NEAR's rules (D762) to Solana: one address per user and key index
   (`409 solana_address_mismatch`, migration 0052's unique index), and an address another user of the scope lists is
-  skipped (`solana_address_taken`); nothing hands out value on a Solana row today.
+  skipped (`solana_address_taken`); nothing hands out value on a Solana row today. The API takes a Solana record or
+  export label only where the env's manifest has the `solana` block (`SOLANA_WALLETS` `"on"`, `apps/api/src/solana/
+  switch.ts`): elsewhere a client of its own can't put a Solana address on a user's record before the vault derives
+  one (which would make the honest vault's first record a `409` once the switch goes on).
   An exported NEAR key in another wallet can sign anything, as an exported Stellar key can: the residual of D179. The vault sends only addresses and signatures, in the background, once, with a 15 s abort
   (D317); the endpoint and the identity syncs never fail or slow a login (`apps/api/test/wallet-directory.test.ts`,
   `packages/web/test/vault/wallet-record.test.ts`). Identities come from the API's own chain reads after its relays

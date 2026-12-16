@@ -152,7 +152,7 @@ describe('decodeSuiTransactionData is strict', () => {
 describe('suiPlainSend: the one shape phase 1 signs', () => {
   it('a plain send as @mysten/sui builds it, nested or whole result', async () => {
     const r = rule(await PLAIN());
-    expect(r).toEqual({ ok: true, send: { from: USER_ADDRESS, to: RECIPIENT, mist: 1_500_000_000n, gasBudget: BigInt(BUDGET), gasPrice: BigInt(PRICE), gasCoins: [{ ...GAS_COIN, version: 5n }] } });
+    expect(r).toEqual({ ok: true, send: { from: USER_ADDRESS, to: RECIPIENT, mist: 1_500_000_000n, gasBudget: BigInt(BUDGET), gasPrice: BigInt(PRICE), gasCoins: [{ ...GAS_COIN, version: 5n }], reservation: null } });
     expect(rule(await build(sendShapeResult(1000)))).toMatchObject({ ok: true, send: { mist: 1000n, to: RECIPIENT } });
     expect(rule(await PLAIN({ payment: [GAS_COIN, GAS_COIN_2] }))).toMatchObject({ ok: true });
     expect(rule(await PLAIN({ expiration: { Epoch: 40 } }))).toMatchObject({ ok: true });
@@ -173,8 +173,8 @@ describe('suiPlainSend: the one shape phase 1 signs', () => {
     const cases: [string, Uint8Array, string][] = [
       ['another sender', await PLAIN({ sender: OTHER_ADDRESS, gasOwner: USER_ADDRESS }), 'sui_other_sender'],
       ['sponsored gas', await PLAIN({ gasOwner: OTHER_ADDRESS }), 'sui_sponsored'],
-      ['the address balance (a reservation)', await PLAIN({ payment: [RESERVATION, GAS_COIN] }), 'sui_address_balance'],
-      ['no gas coin (address balance)', serialize({ V1: { ...d.V1, gasData: { ...d.V1.gasData, payment: [] }, expiration: VALID_DURING() } }), 'sui_address_balance'],
+      ['a reservation of no one’s balance (sui-address-balance.test.ts has the user’s)', await PLAIN({ payment: [RESERVATION, GAS_COIN] }), 'sui_sponsored'],
+      ['no gas payment at all', serialize({ V1: { ...d.V1, gasData: { ...d.V1.gasData, payment: [] }, expiration: VALID_DURING() } }), 'sui_no_gas_payment'],
       [
         'too many gas coins',
         serialize({ V1: { ...d.V1, gasData: { ...d.V1.gasData, payment: Array.from({ length: SUI_MAX_GAS_COINS + 1 }, (_, i) => ({ ...GAS_COIN, objectId: `0x${i.toString(16).padStart(64, '0')}` })) } } }),

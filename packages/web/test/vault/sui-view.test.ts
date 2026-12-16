@@ -2,7 +2,7 @@
 // checkpoint's digest and vouch for every gas coin (its version, digest and owner); anything else fails closed.
 import { SUI_TESTNET_CHAIN_IDENTIFIER } from '@hana-id/core';
 import { describe, expect, it } from 'vitest';
-import { SUI_GAS_QUERY, SUI_GRAPHQL_MAX_BYTES, SuiRpcUnavailable, SuiView } from '../../src/vault/sui.ts';
+import { SUI_CHAIN_QUERY, SUI_GAS_QUERY, SUI_GRAPHQL_MAX_BYTES, SuiRpcUnavailable, SuiView } from '../../src/vault/sui.ts';
 import { coin } from '../sui-bytes.ts';
 
 const A = 'https://a.example/graphql';
@@ -15,12 +15,12 @@ const ok = (data: unknown) => new Response(JSON.stringify({ data }), { status: 2
 const object = (c: (typeof COINS)[number], over: Record<string, unknown> = {}) => ({ address: c.objectId, version: Number(c.version), digest: c.digest, owner: { __typename: 'AddressOwner', address: { address: OWNER } }, ...over });
 
 function fake(per: Record<string, Answer>) {
-  const calls: { url: string; body: { query: string; variables: { keys: Keys } }; init: RequestInit | undefined }[] = [];
+  const calls: { url: string; body: { query: string; variables?: { keys: Keys } }; init: RequestInit | undefined }[] = [];
   const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
-    const body = JSON.parse(String(init?.body)) as { query: string; variables: { keys: Keys } };
+    const body = JSON.parse(String(init?.body)) as { query: string; variables?: { keys: Keys } };
     calls.push({ url, body, init });
-    const r = per[url]!(body.variables.keys);
+    const r = per[url]!(body.variables?.keys ?? []);
     if (r === 'throw') throw new TypeError('Failed to fetch');
     return r;
   }) as typeof fetch;
@@ -64,11 +64,22 @@ describe('SuiView.testnetGasCoins', () => {
     expect(SUI_GAS_QUERY).toContain('checkpoint(sequenceNumber:0){digest}');
   });
 
-  it('never valid for no coins or a version past 2^53 - 1 (no provider is asked)', async () => {
+  it('never valid for a version past 2^53 - 1 (no provider is asked)', async () => {
     const f = fake({ [A]: testnet() });
-    expect(await new SuiView([A], f.fetchFn).testnetGasCoins([], OWNER)).toBe('not_valid');
     expect(await new SuiView([A], f.fetchFn).testnetGasCoins([coin(0x11, 2n ** 53n)], OWNER)).toBe('not_valid');
     expect(f.calls).toEqual([]);
+  });
+
+  it('no coins (the fee from the address balance alone): every provider asked the chain identifier only, and must be testnet', async () => {
+    const f = fake({ [A]: testnet(), [B]: testnet() });
+    expect(await new SuiView([A, B], f.fetchFn).testnetGasCoins([], OWNER)).toBe('valid');
+    expect(f.calls.map((c) => [c.url, c.body])).toEqual([
+      [A, { query: SUI_CHAIN_QUERY }],
+      [B, { query: SUI_CHAIN_QUERY }],
+    ]);
+    const mainnet: Answer = () => ok({ checkpoint: { digest: '4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S' } });
+    await expect(new SuiView([A, B], fake({ [A]: testnet(), [B]: mainnet }).fetchFn).testnetGasCoins([], OWNER)).rejects.toBeInstanceOf(SuiRpcUnavailable);
+    await expect(new SuiView([A], fake({ [A]: () => 'throw' }).fetchFn).testnetGasCoins([], OWNER)).rejects.toBeInstanceOf(SuiRpcUnavailable);
   });
 
   it.each<[string, Answer]>([

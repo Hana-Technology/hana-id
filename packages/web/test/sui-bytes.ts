@@ -1,5 +1,6 @@
 // Sui TransactionData bytes for the web tests, written by hand in BCS (core's sui-codec tests check its decoder byte
 // for byte against @mysten/sui; these only need a plain send and a few variants of it).
+import { SUI_TESTNET_CHAIN_IDENTIFIER, suiCoinReservationId } from '@hana-id/core';
 import { base58 } from '@scure/base';
 
 const uleb = (n: number): number[] => {
@@ -32,6 +33,18 @@ export interface SuiCoin {
 
 /** A coin of `seed`'s making: id 0x{seed}…, version `version`, a digest of the seed byte. */
 export const coin = (seed: number, version = 7n): SuiCoin => ({ objectId: `0x${seed.toString(16).padStart(2, '0').repeat(32)}`, version, digest: base58.encode(new Uint8Array(32).fill(seed)) });
+
+/**
+ * A coin reservation of `owner`'s SUI address balance (Sui's form for a fee paid from it): the id masked by `chain`'s
+ * identifier (testnet by default), version 0, the digest the amount ‖ the epoch ‖ twenty 0xac bytes.
+ */
+export const reservation = (owner: string, amount = 2_000_000_000n, chain = SUI_TESTNET_CHAIN_IDENTIFIER, epoch = 742): SuiCoin => {
+  const d = new Uint8Array(32).fill(0xac);
+  const v = new DataView(d.buffer);
+  v.setBigUint64(0, amount, true);
+  v.setUint32(8, epoch, true);
+  return { objectId: suiCoinReservationId(owner, chain), version: 0n, digest: base58.encode(d) };
+};
 
 export interface SuiTxOver {
   to?: string;

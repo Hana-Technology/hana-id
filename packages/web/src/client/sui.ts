@@ -7,8 +7,8 @@
 // - signTransaction({ network: 'testnet', transaction }): the transaction's bytes (bytes or base64, as @mysten/sui
 //   `await tx.build({ client })` makes them) whose sender and gas owner is `address`. For now Journear signs exactly
 //   one shape: one split of the gas coin and one transfer of that new coin to another address, the fee paid from the
-//   user's own coins (not sponsored, not from the address balance). Anything else is refused (4100, `data.reason` says
-//   why). The gas coins must be current Sui testnet coins of `address`. Resolves the bytes (base64), the signature
+//   user's own coins or SUI address balance (not sponsored). Anything else is refused (4100, `data.reason` says
+//   why). The gas coins must exist on Sui testnet, owned by `address`. Resolves the bytes (base64), the signature
 //   (base64, Sui's serialized form) and the transaction's digest, ready for `executeTransaction` on a testnet RPC.
 //
 // The request is sent synchronously in the call, so a call from a click opens the approval popup in that click

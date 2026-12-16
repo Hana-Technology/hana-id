@@ -101,6 +101,7 @@ import {
   decodeSolanaMessage,
   SUI_SDK_MIN,
   decodeSuiTransactionData,
+  isSuiCoinReservation,
   APPROVAL_WAIT_SDK_MIN,
   EVM_SPONSOR_SDK_MIN,
   UNCONFIRMED_SDK_MIN,
@@ -4857,7 +4858,9 @@ export class Vault {
    */
   private async checkSuiGasCoins(txBytes: Uint8Array, owner: string): Promise<void> {
     if (!this.sui) throw new VaultError(ErrorCode.unsupportedMethod, 'Sui is off in this Journear Passport environment');
-    const coins = decodeSuiTransactionData(txBytes).gas.payment;
+    // The coins only: a coin reservation (the address balance) is no object to look up, and the rule already checked
+    // offline that it is this sender's testnet balance (core suiCoinReservationId).
+    const coins = decodeSuiTransactionData(txBytes).gas.payment.filter((c) => !isSuiCoinReservation(c));
     let answer: 'valid' | 'not_valid';
     try {
       answer = await this.sui.testnetGasCoins(coins, owner);
@@ -4866,7 +4869,7 @@ export class Vault {
       throw new VaultError('api_unavailable', 'Journear couldn’t check this transaction on Sui testnet, try again', { reason: 'sui_rpc_unavailable' });
     }
     if (answer !== 'valid') {
-      throw new VaultError(ErrorCode.unauthorized, 'This transaction’s gas coins are not current Sui testnet ones: build it again from a testnet RPC', { reason: 'sui_gas_unknown', chain: 'sui' });
+      throw new VaultError(ErrorCode.unauthorized, 'This transaction’s gas coins aren’t on Sui testnet: build it again from a testnet RPC', { reason: 'sui_gas_unknown', chain: 'sui' });
     }
   }
 

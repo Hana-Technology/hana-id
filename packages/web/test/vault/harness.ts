@@ -324,7 +324,7 @@ export class FakeBackend {
   readonly suiObjects = new Map<string, Map<string, { digest: string; owner: string }>>();
   readonly suiChain = new Map<string, string>();
   readonly suiDown = new Set<string>();
-  readonly suiCalls: { endpoint: string; query: string; variables: { keys: { address: string; version: number }[] }; init: RequestInit | undefined }[] = [];
+  readonly suiCalls: { endpoint: string; query: string; variables: { keys: { address: string; version: number }[] } | undefined; init: RequestInit | undefined }[] = [];
   /** NEAR access keys the fake RPC knows (`view_access_key`): `account|ed25519:…` → nonce, read at `nearHeight`. */
   readonly nearKeys = new Map<string, number>();
   nearHeight = 277_000_000;
@@ -816,9 +816,11 @@ export class FakeBackend {
     });
     const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined;
     if (url.href === SUI_GRAPHQL || url.href === SUI_GRAPHQL_FALLBACK) {
-      const b = body as { query: string; variables: { keys: { address: string; version: number }[] } };
+      const b = body as { query: string; variables?: { keys: { address: string; version: number }[] } };
       this.suiCalls.push({ endpoint: url.href, query: b.query, variables: b.variables, init });
       if (this.suiDown.has(url.href)) throw new TypeError('Failed to fetch');
+      // The chain-only query (a fee from the address balance alone): no multiGetObjects field asked, none answered.
+      if (b.variables === undefined) return json(200, { data: { checkpoint: { digest: this.suiChain.get(url.href) ?? SUI_TESTNET_ID } } });
       const known = this.suiObjects.get(url.href) ?? new Map<string, { digest: string; owner: string }>();
       const objects = b.variables.keys.flatMap((k) => {
         const o = known.get(`${k.address}@${k.version}`);

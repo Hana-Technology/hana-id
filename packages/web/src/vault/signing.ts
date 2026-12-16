@@ -184,7 +184,7 @@ export function approvalSubject(request: SignRequest, addresses: SigningAddresse
     const checked = solanaPlainTransfer(decodeSolanaMessage(content.bytes), address);
     if (!checked.ok) throw new VaultError(ErrorCode.unauthorized, checked.message, { reason: checked.reason, chain: 'solana' });
   }
-  // Sui, phase 1: only a plain SUI send from this address, its fee from its own coins, refused here before any popup in
+  // Sui, phase 1: only a plain SUI send from this address, its fee from its own coins or testnet SUI balance, refused before any popup in
   // the rule's words (sui/codec.ts suiPlainSend; the window and the signer check the same rule again).
   if (request.method === 'sui_signTransaction') {
     let tx: ReturnType<typeof decodeSuiTransactionData>;

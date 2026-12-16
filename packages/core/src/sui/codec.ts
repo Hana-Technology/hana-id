@@ -23,7 +23,8 @@
 // nothing undecodable is shown or signed.
 //
 // Phase 1's rule (suiPlainSend): a programmable transaction from the user's address, which is also the gas owner (no
-// sponsor) and so the only signer, paying from 1 to SUI_MAX_GAS_COINS of its own coins (never its address balance), of
+// sponsor) and so the only signer, paying from 1 to SUI_MAX_GAS_COINS entries: its own coins and, at most once, its own
+// SUI address balance on testnet (a coin reservation, as `tx.build` adds when the address has one), of
 // exactly two commands: SplitCoins(GasCoin, [amount]) then TransferObjects([that coin], recipient), the two inputs pure
 // (a u64 amount over 0 and a 32-byte recipient other than the sender), nothing else. An expiration that names a chain
 // must name testnet's. Everything else is refused with its own reason: Move calls, other commands or inputs (objects
@@ -44,10 +45,12 @@ export const SUI_TESTNET_CHAIN_IDENTIFIER = '69WiPg3DAQiwdxfncX6wYQ2siKwAe6L9BZt
 
 /** Journear's size cap for a Sui transaction in phase 1 (Sui's own is 128 KiB; a plain send is a few hundred bytes). */
 export const SUI_MAX_TRANSACTION_BYTES = 16 * 1024;
-/** The most gas coins a plain send may pay from (Sui allows 256; each one is checked on testnet before any popup). */
+/** The most gas payment entries a plain send may have (Sui allows 256; each coin is checked on testnet before any popup). */
 export const SUI_MAX_GAS_COINS = 32;
 /** 1 SUI in MIST. */
 export const MIST_PER_SUI = 1_000_000_000n;
+/** Sui mainnet's chain identifier (only to name a mainnet coin reservation as another network). */
+const SUI_MAINNET_CHAIN_IDENTIFIER = '4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S';
 /** The intent a transaction is signed under: TransactionData, version 0, app Sui. */
 export const SUI_TRANSACTION_INTENT: readonly number[] = Object.freeze([0, 0, 0]);
 
@@ -353,18 +356,64 @@ export function suiTransactionSigningDigest(bytes: Uint8Array): Bytes {
 
 /**
  * True when a gas payment entry is a coin reservation (the address balance spent as gas, Sui's newer form): its digest
- * ends in twenty 0xac bytes. Phase 1 pays only from coins.
+ * ends in twenty 0xac bytes (Sui's `COIN_RESERVATION_MAGIC`).
  */
 export function isSuiCoinReservation(ref: SuiObjectRef): boolean {
   const d = base58.decode(ref.digest);
   return d.length === 32 && d.subarray(12).every((b) => b === 0xac);
 }
 
+/** A coin reservation's payload: the amount reserved from the address balance (MIST) and the epoch it is valid in. */
+export interface SuiCoinReservation {
+  readonly amount: bigint;
+  readonly epoch: number;
+}
+
+/** A coin reservation's amount (u64le, digest bytes 0..8) and epoch (u32le, 8..12), or null for any other entry. */
+export function suiCoinReservation(ref: SuiObjectRef): SuiCoinReservation | null {
+  if (!isSuiCoinReservation(ref)) return null;
+  const d = base58.decode(ref.digest);
+  const epoch = ((d[8] as number) | ((d[9] as number) << 8) | ((d[10] as number) << 16)) + (d[11] as number) * 0x1000000;
+  return { amount: u64le(d.subarray(0, 8)), epoch };
+}
+
+/** BCS of the TypeTag `0x2::accumulator::Key<0x2::balance::Balance<0x2::sui::SUI>>`: what a SUI balance is keyed by. */
+const SUI_BALANCE_KEY_TYPE_TAG: Bytes = (() => {
+  const two = new Uint8Array(32);
+  two[31] = 2;
+  const str = (t: string) => concatBytes(Uint8Array.of(t.length), utf8(t));
+  // TypeTag::Struct is variant 7; a StructTag is address, module, name, then a vector of type parameters.
+  const struct = (module: string, name: string, params: Uint8Array[]) => concatBytes(Uint8Array.of(7), two, str(module), str(name), Uint8Array.of(params.length), ...params);
+  return toBytes(struct('accumulator', 'Key', [struct('balance', 'Balance', [struct('sui', 'SUI', [])])]));
+})();
+/** The accumulator root object (`0xacc`), the parent of every address balance's field. */
+const SUI_ACCUMULATOR_ROOT: Bytes = toBytes(Uint8Array.from({ length: 32 }, (_, i) => (i === 30 ? 0x0a : i === 31 ? 0xcc : 0)));
+
+/**
+ * The object id a coin reservation of `owner`'s SUI address balance carries on the network whose chain identifier is
+ * `chainIdentifier`: the balance's accumulator field id (a dynamic field of `0xacc` keyed by the owner) XOR the chain
+ * identifier. Sui masks it so that a reservation made for one network names nothing on another (Sui's
+ * `coin_reservation.rs`: the validator unmasks it with its own chain identifier and the field must exist and be the
+ * sender's). Checked against `@mysten/sui`'s own `createCoinReservationRef` in the tests.
+ */
+export function suiCoinReservationId(owner: string, chainIdentifier: string): string {
+  if (!isSuiAddress(owner)) throw new Error('Malformed Sui address');
+  const key = fromHexAddress(owner);
+  const len = new Uint8Array(8);
+  len[0] = key.length;
+  const field = blake2b(concatBytes(Uint8Array.of(0xf0), SUI_ACCUMULATOR_ROOT, len, key, SUI_BALANCE_KEY_TYPE_TAG), { dkLen: 32 });
+  const chain = base58.decode(chainIdentifier);
+  if (chain.length !== 32) throw new Error('Malformed Sui chain identifier');
+  return `0x${toHex(field.map((b, i) => b ^ (chain[i] as number)))}`;
+}
+
+const fromHexAddress = (a: string): Uint8Array => Uint8Array.from({ length: 32 }, (_, i) => parseInt(a.slice(2 + 2 * i, 4 + 2 * i), 16));
+
 /** Why phase 1 refuses a Sui transaction (stable, the vault's error `reason`). */
 export type SuiRefusalReason =
   | 'sui_other_sender'
   | 'sui_sponsored'
-  | 'sui_address_balance'
+  | 'sui_no_gas_payment'
   | 'sui_too_many_gas_coins'
   | 'sui_other_network'
   | 'sui_move_call'
@@ -382,8 +431,10 @@ export interface SuiPlainSend {
   /** The most the fee can be: the gas budget, in MIST. */
   readonly gasBudget: bigint;
   readonly gasPrice: bigint;
-  /** The coins the fee is paid from (each checked on testnet before any popup). */
+  /** The coins the fee is paid from (each checked on testnet before any popup); none when only the balance pays. */
   readonly gasCoins: readonly SuiObjectRef[];
+  /** The user's SUI address balance reserved for the fee and the send (testnet's, checked offline), or null. */
+  readonly reservation: SuiCoinReservation | null;
 }
 
 export type SuiPlainSendResult = { readonly ok: true; readonly send: SuiPlainSend } | { readonly ok: false; readonly reason: SuiRefusalReason; readonly message: string };
@@ -392,7 +443,7 @@ export type SuiPlainSendResult = { readonly ok: true; readonly send: SuiPlainSen
 export const SUI_REFUSALS: Readonly<Record<SuiRefusalReason, string>> = Object.freeze({
   sui_other_sender: 'Journear signs only Sui transactions sent from your own address',
   sui_sponsored: 'Journear signs only Sui transactions whose fee is paid by your own address',
-  sui_address_balance: 'Journear signs only Sui sends whose fee is paid from your coins for now, not your address balance',
+  sui_no_gas_payment: 'This Sui transaction names nothing to pay its fee from',
   sui_too_many_gas_coins: `Journear signs only Sui sends that pay their fee from at most ${SUI_MAX_GAS_COINS} coins`,
   sui_other_network: 'This Sui transaction is for another network than Sui testnet',
   sui_move_call: 'Journear signs only a plain SUI send on Sui for now: this calls a Move function',
@@ -422,8 +473,23 @@ export function suiPlainSend(tx: SuiTransactionData, me: string): SuiPlainSendRe
   if (!isSuiAddress(me)) throw new Error('Malformed Sui address');
   if (tx.sender !== me) return refuse('sui_other_sender');
   if (tx.gas.owner !== me) return refuse('sui_sponsored');
-  if (tx.gas.payment.length === 0 || tx.gas.payment.some(isSuiCoinReservation)) return refuse('sui_address_balance');
+  if (tx.gas.payment.length === 0) return refuse('sui_no_gas_payment');
   if (tx.gas.payment.length > SUI_MAX_GAS_COINS) return refuse('sui_too_many_gas_coins');
+  // The address balance pays through a coin reservation: it must be this sender's SUI balance on testnet (its id
+  // masked by testnet's chain identifier, so it names nothing on another network) and reserve something. The decoder
+  // refuses an id listed twice, so there is at most one.
+  let reservation: SuiCoinReservation | null = null;
+  const gasCoins: SuiObjectRef[] = [];
+  for (const ref of tx.gas.payment) {
+    const r = suiCoinReservation(ref);
+    if (!r) {
+      gasCoins.push(ref);
+      continue;
+    }
+    if (ref.objectId !== suiCoinReservationId(me, SUI_TESTNET_CHAIN_IDENTIFIER)) return refuse(ref.objectId === suiCoinReservationId(me, SUI_MAINNET_CHAIN_IDENTIFIER) ? 'sui_other_network' : 'sui_sponsored');
+    if (r.amount === 0n) return refuse('sui_no_gas_payment');
+    reservation = r;
+  }
   const exp = tx.expiration;
   if ((exp.kind === 'ValidDuring' || exp.kind === 'Validity') && exp.chain !== SUI_TESTNET_CHAIN_IDENTIFIER) return refuse('sui_other_network');
   if (tx.commands.some((c) => c.kind === 'MoveCall')) return refuse('sui_move_call');
@@ -451,5 +517,5 @@ export function suiPlainSend(tx: SuiTransactionData, me: string): SuiPlainSendRe
   if (recipient === me) return refuse('sui_send_to_self');
   const mist = u64le(amount.bytes);
   if (mist === 0n) return refuse('sui_zero_amount');
-  return { ok: true, send: { from: me, to: recipient, mist, gasBudget: tx.gas.budget, gasPrice: tx.gas.price, gasCoins: tx.gas.payment } };
+  return { ok: true, send: { from: me, to: recipient, mist, gasBudget: tx.gas.budget, gasPrice: tx.gas.price, gasCoins, reservation } };
 }

@@ -10,7 +10,7 @@ import { openRecordStore, recordKey } from '../../src/vault/record.ts';
 import { signWalletRecords } from '../../src/vault/wallet-record.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { APP_ID, Browser, ENV, type Google, SCOPE, SUI_GRAPHQL, SUI_GRAPHQL_FALLBACK, type Tab, answer, google, login, makeConfig, openApproval, readyTab, waitLauncher } from './harness.ts';
-import { type SuiCoin, type SuiTxOver, coin, suiSend } from '../sui-bytes.ts';
+import { type SuiCoin, type SuiTxOver, coin, reservation, suiSend } from '../sui-bytes.ts';
 
 let g: Google;
 const tabs: Tab[] = [];
@@ -187,7 +187,7 @@ describe('sui_signTransaction', () => {
     const s = await session();
     expect((await s.t.request('sui_signTransaction', { network: 'testnet', transaction: tx(s, { coins: [coin(0x11, 8n)] }) })).error).toMatchObject({
       code: 4100,
-      message: 'This transaction’s gas coins are not current Sui testnet ones: build it again from a testnet RPC',
+      message: 'This transaction’s gas coins aren’t on Sui testnet: build it again from a testnet RPC',
       data: { reason: 'sui_gas_unknown', chain: 'sui' },
     });
     // One provider alone can't vouch: the fallback doesn't know it.
@@ -196,6 +196,41 @@ describe('sui_signTransaction', () => {
     // A coin of another owner.
     knows(s.t, `0x${'09'.repeat(32)}`);
     expect((await s.t.request('sui_signTransaction', { network: 'testnet', transaction: tx(s) })).error).toMatchObject({ code: 4100, data: { reason: 'sui_gas_unknown' } });
+    expect(s.t.launcher.label).toBeNull();
+  });
+
+  it('a fee from the address balance beside a coin: only the coin looked up; signed', async () => {
+    const s = await session();
+    const both = await approved(s, { network: 'testnet', transaction: tx(s, { coins: [reservation(s.addresses.sui), GAS] }) });
+    expect(both.reply.result).toMatchObject({ digest: expect.any(String) });
+    for (const p of [SUI_GRAPHQL, SUI_GRAPHQL_FALLBACK]) {
+      expect(s.t.browser.backend.suiCalls.filter((c) => c.endpoint === p).at(-1)!.variables).toEqual({ keys: [{ address: GAS.objectId, version: Number(GAS.version) }] });
+    }
+  });
+
+  it('a fee from the address balance alone: the providers asked the chain only; signed', async () => {
+    const s = await session();
+    const alone = await approved(s, { network: 'testnet', transaction: tx(s, { coins: [reservation(s.addresses.sui)] }) });
+    expect(alone.reply.result).toMatchObject({ digest: expect.any(String) });
+    for (const p of [SUI_GRAPHQL, SUI_GRAPHQL_FALLBACK]) expect(s.t.browser.backend.suiCalls.filter((c) => c.endpoint === p).at(-1)!.variables).toBeUndefined();
+    // Alone, a provider that isn't testnet still fails it closed.
+    s.t.browser.backend.suiChain.set(SUI_GRAPHQL_FALLBACK, '4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S');
+    expect((await s.t.request('sui_signTransaction', { network: 'testnet', transaction: tx(s, { coins: [reservation(s.addresses.sui)] }) })).error).toMatchObject({ data: { reason: 'sui_rpc_unavailable' } });
+  });
+
+  it('refuses a mainnet reservation, another address’s, an empty one, or no payment, before any provider is asked', async () => {
+    const s = await session();
+    const before = s.t.browser.backend.suiCalls.length;
+    const cases: [SuiCoin[], string][] = [
+      [[reservation(s.addresses.sui, 5n, '4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S'), GAS], 'sui_other_network'],
+      [[reservation(`0x${'09'.repeat(32)}`), GAS], 'sui_sponsored'],
+      [[reservation(s.addresses.sui, 0n)], 'sui_no_gas_payment'],
+      [[], 'sui_no_gas_payment'],
+    ];
+    for (const [coins, reason] of cases) {
+      expect((await s.t.request('sui_signTransaction', { network: 'testnet', transaction: tx(s, { coins }) })).error, reason).toEqual({ code: 4100, message: SUI_REFUSALS[reason as keyof typeof SUI_REFUSALS], data: { reason, chain: 'sui' } });
+    }
+    expect(s.t.browser.backend.suiCalls.length).toBe(before);
     expect(s.t.launcher.label).toBeNull();
   });
 

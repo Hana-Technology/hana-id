@@ -21,6 +21,11 @@ export const SUI_GRAPHQL_MAX_BYTES = 16 * 1024;
  */
 export const SUI_GAS_QUERY =
   'query($keys:[ObjectKey!]!){checkpoint(sequenceNumber:0){digest} multiGetObjects(keys:$keys){address version digest owner{__typename ... on AddressOwner{address{address}}}}}';
+/**
+ * The query when the fee comes from the address balance alone (no coin to look up): the chain identifier only. The
+ * reservation itself names testnet offline (core suiCoinReservationId); the provider must still be on testnet.
+ */
+export const SUI_CHAIN_QUERY = 'query{checkpoint(sequenceNumber:0){digest}}';
 
 /** What a check found: every provider vouched for every coin, or at least one said a coin doesn't exist there. */
 export type SuiGasAnswer = 'valid' | 'not_valid';
@@ -87,7 +92,7 @@ export class SuiView {
   }
 
   /** The `data` of the query at `url`; throws SuiRpcUnavailable on any failure, error answer or `errors` entry. */
-  private async query(url: string, variables: unknown): Promise<Record<string, unknown>> {
+  private async query(url: string, query: string, variables: unknown): Promise<Record<string, unknown>> {
     const ctl = new AbortController();
     const timer = globalThis.setTimeout(() => ctl.abort(), this.timeoutMs);
     try {
@@ -96,7 +101,7 @@ export class SuiView {
         res = await this.fetchFn(url, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ query: SUI_GAS_QUERY, variables }),
+          body: JSON.stringify(variables === undefined ? { query } : { query, variables }),
           credentials: 'omit',
           cache: 'no-store',
           redirect: 'error',
@@ -128,9 +133,10 @@ export class SuiView {
    */
   private async validOn(url: string, coins: readonly SuiObjectRef[], owner: string): Promise<boolean> {
     const keys = coins.map((c) => ({ address: c.objectId, version: Number(c.version) }));
-    const data = await this.query(url, { keys });
+    const data = coins.length === 0 ? await this.query(url, SUI_CHAIN_QUERY, undefined) : await this.query(url, SUI_GAS_QUERY, { keys });
     const checkpoint = data.checkpoint;
     if (!isObj(checkpoint) || checkpoint.digest !== SUI_TESTNET_CHAIN_IDENTIFIER) throw new SuiRpcUnavailable('Sui GraphQL: the provider is not on testnet');
+    if (coins.length === 0) return true;
     const objects = data.multiGetObjects;
     if (!Array.isArray(objects) || objects.length > coins.length) throw new SuiRpcUnavailable('Sui GraphQL: multiGetObjects answered out of shape');
     for (const o of objects) if (o !== null && !isObj(o)) throw new SuiRpcUnavailable('Sui GraphQL: multiGetObjects answered out of shape');
@@ -155,7 +161,9 @@ export class SuiView {
    * testnet): no single answer can stand in for a missing one.
    */
   async testnetGasCoins(coins: readonly SuiObjectRef[], owner: string): Promise<SuiGasAnswer> {
-    if (coins.length === 0 || coins.some((c) => c.version > BigInt(Number.MAX_SAFE_INTEGER))) return 'not_valid';
+    // No coins: the fee and the send come from the address balance alone (a reservation, checked offline by the
+    // rule); every provider must still answer testnet's chain identifier.
+    if (coins.some((c) => c.version > BigInt(Number.MAX_SAFE_INTEGER))) return 'not_valid';
     const answers = await Promise.all(this.endpoints.map((url) => this.validOn(url, coins, owner)));
     return answers.every(Boolean) ? 'valid' : 'not_valid';
   }

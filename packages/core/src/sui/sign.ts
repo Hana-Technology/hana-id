@@ -1,11 +1,15 @@
-// The Sui signer (phase 1): Ed25519 over BLAKE2b-256(intent [0, 0, 0] ‖ bcs(TransactionData)), for a plain SUI send
-// only, returned as Sui's serialized signature (flag 0x00 ‖ signature ‖ public key, base64). It takes the 32-byte seed
-// from withChainKey (the caller zeroes it), is synchronous, and returns only public values. The bytes are decoded and
-// checked against the rule again here, so nothing the rule refuses is ever signed, whatever the caller checked.
+// The Sui signers, each returning Sui's serialized signature (flag 0x00 ‖ signature ‖ public key, base64):
+// - signSuiTransfer (phase 1): Ed25519 over BLAKE2b-256(intent [0, 0, 0] ‖ bcs(TransactionData)), a plain SUI send only;
+// - signSuiPersonalMessage (phase 2a): Ed25519 over BLAKE2b-256(intent [3, 0, 0] ‖ bcs(vector<u8>)), a message the
+//   message rule accepts only (message.ts).
+// These are the only two intents the Sui key signs under; nothing else here signs. Each takes the 32-byte seed from
+// withChainKey (the caller zeroes it), is synchronous, and returns only public values. The bytes are checked against
+// their rule again here, so nothing a rule refuses is ever signed, whatever the caller checked.
 import { ed25519 } from '@noble/curves/ed25519';
 import { SUI_ED25519_FLAG, suiAddress } from '../addresses.ts';
 import { base64Encode, concatBytes } from '../bytes.ts';
 import { decodeSuiTransactionData, suiPlainSend, suiTransactionDigest, suiTransactionSigningDigest } from './codec.ts';
+import { classifySuiMessage, suiPersonalMessageSigningDigest } from './message.ts';
 
 export interface SuiSignedTransactionResult {
   /** base64 of the transaction bytes signed (exactly the request's), as Sui wallets return them. */
@@ -24,4 +28,21 @@ export function signSuiTransfer(seed: Uint8Array, txBytes: Uint8Array): SuiSigne
   if (!checked.ok) throw new Error(checked.message);
   const sig = ed25519.sign(suiTransactionSigningDigest(txBytes), seed);
   return { bytes: base64Encode(txBytes), signature: base64Encode(concatBytes(Uint8Array.of(SUI_ED25519_FLAG), sig, pk)), digest: suiTransactionDigest(txBytes) };
+}
+
+export interface SuiSignedPersonalMessageResult {
+  /** The signer's Sui address. */
+  address: string;
+  /** base64 of Sui's serialized signature: 0x00 (Ed25519) ‖ signature (64) ‖ public key (32), 97 bytes. */
+  signature: string;
+}
+
+/** Signs a personal message the message rule accepts (message.ts classifySuiMessage). Throws for anything else. */
+export function signSuiPersonalMessage(seed: Uint8Array, message: Uint8Array): SuiSignedPersonalMessageResult {
+  if (seed.length !== 32) throw new Error('Ed25519 seed must be 32 bytes');
+  const checked = classifySuiMessage(message);
+  if (!checked.ok) throw new Error(checked.message);
+  const pk = ed25519.getPublicKey(seed);
+  const sig = ed25519.sign(suiPersonalMessageSigningDigest(checked.message.bytes), seed);
+  return { address: suiAddress(pk), signature: base64Encode(concatBytes(Uint8Array.of(SUI_ED25519_FLAG), sig, pk)) };
 }

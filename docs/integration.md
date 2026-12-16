@@ -2585,14 +2585,14 @@ hana.addresses;          // { stellar, evm, near, sui } where Sui is on
 | Call | What | Popup | Resolves |
 |---|---|---|---|
 | `hana.sui.signTransaction({ network: 'testnet', transaction })` | signs a plain SUI send on Sui testnet | yes | `{ bytes, signature, digest }` |
+| `hana.sui.signPersonalMessage({ message })` | signs readable text as a Sui personal message | yes | `{ bytes, signature }` (base64) |
 
 For now Journear signs **one kind of Sui transaction: a plain SUI send on Sui testnet.** That is one split of the gas
 coin and one transfer of the new coin to another address (`tx.splitCoins(tx.gas, [amount])` then
 `tx.transferObjects([coin], to)` in `@mysten/sui`), sent from `hana.sui.address`, which also pays the fee from its own
 SUI coins and is the only signer. Anything else is refused before the window opens (`4100`, `data.reason` says why:
 `sui_other_sender`, `sui_sponsored`, `sui_no_gas_payment`, `sui_too_many_gas_coins`, `sui_other_network`,
-`sui_move_call`, `sui_not_a_send`, `sui_other_inputs`, `sui_send_to_self`, `sui_zero_amount`). Message signing comes
-later.
+`sui_move_call`, `sui_not_a_send`, `sui_other_inputs`, `sui_send_to_self`, `sui_zero_amount`). Messages are below.
 
 `transaction` is the built transaction (`await tx.build({ client })`), as a `Uint8Array` or its base64. Its gas coins
 must be the user's Sui testnet coins: build it from a testnet RPC just before. Journear checks them on Sui
@@ -2613,6 +2613,30 @@ Before the click, build the transaction with `@mysten/sui`: `client = new SuiGrp
 button.onclick = async () => {
   const { bytes: signed, signature } = await hana.sui.signTransaction({ network: 'testnet', transaction: bytes });
   await client.executeTransaction({ transaction: Uint8Array.from(atob(signed), (c) => c.charCodeAt(0)), signatures: [signature] });
+};
+```
+
+**Messages.** `hana.sui.signPersonalMessage({ message })` signs `message` as every Sui wallet signs a personal
+message (Sui's personal-message intent, so the signature can never be a transaction's). `message` is a `Uint8Array`,
+or a string signed **as its UTF-8 text** (unlike `signTransaction`, where a string is base64), 1 to 65,535 bytes. It
+resolves `{ bytes, signature }`, both base64, the Wallet Standard's `sui:signPersonalMessage` shape: `bytes` is always
+exactly what you sent; check it with `verifyPersonalMessageSignature(message, signature)` from `@mysten/sui/verify`.
+Journear signs **readable text only**: plain text the user can read in the window, as it will be signed (Tamil,
+Hindi, Thai and Arabic included). Not text that holds invisible or direction-changing characters, blank-looking
+spaces, a line break that is a lone `\r`, a mark that encloses or strikes through a letter, or three or more accent
+marks on one letter. Anything else is refused before the window opens (`4100`, `data.reason` says why):
+`sui_message_empty`, `sui_message_too_long`, `sui_message_reserved` (text starting with `hana-id`),
+`sui_message_not_text` (bytes that aren't readable text: hex or binary messages aren't signed; also a sign-in message
+whose first line isn't exactly the header below, or names no site). A sign-in message (first line
+`example.com wants you to sign in with your Sui account:`) shows "{App} wants you to sign in to example.com", with a
+warning when that isn't your page's site. The window shows the whole text. A message is never signed automatically;
+call it in your click handler before any `await`:
+
+```ts
+button.onclick = async () => {
+  const { bytes: message, signature } = await hana.sui.signPersonalMessage({ message: 'Sign in to Example' });
+  // Your server checks it with @mysten/sui: verifyPersonalMessageSignature(message bytes, signature, { address }).
+  await verifyOnServer(message, signature, hana.sui.address as string);
 };
 ```
 

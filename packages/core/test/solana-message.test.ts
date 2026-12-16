@@ -342,6 +342,19 @@ describe('a Sign In With Solana message names the user’s own address', () => {
     ['"sign·in"', `app.example wants you to sign\u00b7in with your Solana account:\n${OTHER_ADDRESS}`],
     ['digits inside it', `app.example wants you to sign in with your Solana 1 account:\n${OTHER_ADDRESS}`],
     ['no colon', `app.example wants you to sign in with your Solana account\n${OTHER_ADDRESS}`],
+    ...(
+      [
+        ['U+02BC modifier apostrophe', '\u02bc'],
+        ['U+A78C saltillo', '\ua78c'],
+        ['U+0640 Arabic tatweel', '\u0640'],
+        ['U+FF70 half-width prolonged sound mark', '\uff70'],
+        ['U+02C8 modifier vertical line', '\u02c8'],
+        ['U+01C0 dental click', '\u01c0'],
+        ['a CJK letter', '\u4e00'],
+        ['an Arabic letter', '\u0627'],
+        ['a Cyrillic letter', '\u0434'],
+      ] as const
+    ).map(([name, c]): [string, string] => [`${name} inside it`, `app.example wants you to sign${c}in with your Solana${c}account:\n${OTHER_ADDRESS}`]),
   ])('refuses a sign-in with %s (solana_sign_in_other_address), in text and an off-chain body', (_, s) => {
     expect(reasonOf(text(s))).toBe('solana_sign_in_other_address');
     expect(reasonOf(v1(s))).toBe('solana_sign_in_other_address');

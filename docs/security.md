@@ -4164,8 +4164,8 @@ handshake removes the frame and closes its port, as `destroy()` does.
   loss today: the Solana key is its own key, so no NEAR or Stellar account of its public key is ever used. A "Sign In
   With Solana" message (any first line ending " wants you to sign in with your Solana account:") gets EIP-4361's
   sign-in headline and its amber line unless the domain is exactly the page's host. Detected loosely, accepted
-  strictly (D1110): a message whose whole text, read as letters only (NFKD, lower case, everything but letters taken
-  away, line breaks and punctuation included), holds that header's words is **refused** before any window (`solana_sign_in_other_address`, "This sign-in message is for another
+  strictly (D1110): a message whose whole text, read as Latin letters only (NFKD, lower case, everything but a to z
+  taken away: line breaks, punctuation, and other scripts' letters, punctuation look-alikes included), holds that header's words is **refused** before any window (`solana_sign_in_other_address`, "This sign-in message is for another
   Solana address") unless its first line ends with the exact header and its second (a trailing `\r` dropped) is
   exactly the user's address, so the user's signature can't be passed off as another account's login; one with no
   address line is refused too. Known gap: a header in look-alike letters of another script (a Cyrillic о) reads as

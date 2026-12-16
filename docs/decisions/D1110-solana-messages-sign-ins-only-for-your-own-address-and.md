@@ -3,8 +3,10 @@
 - **Decision.**
   1. **A sign-in for another address is refused: detect loosely, accept strictly** (after the security review of
      951a288c and 363640b0). A Solana message (text, or an off-chain message's body) reads as a sign-in when the whole
-     text, made NFKD, lower-cased and with every character that isn't a letter (`\P{L}`: spaces, line breaks,
-     punctuation, digits, marks) taken out, contains `wantsyoutosigninwithyoursolanaaccount` (so a space or tab or
+     text, made NFKD, lower-cased and with every character but `a` to `z` taken out (spaces, line breaks,
+     punctuation, digits, marks, and letters of other scripts, so letters that look like punctuation, such as
+     U+02BC, U+A78C, U+0640, U+FF70, U+02C8 or U+01C0, or a CJK or Arabic letter put inside the header, can't break
+     it up; after the review of cdc703ea, which found `\P{L}` kept them), contains `wantsyoutosigninwithyoursolanaaccount` (so a space or tab or
      mark after the colon, another case, full-width forms, a double or thin space, punctuation inside it such as
      `sign-in` or `Solana_account`, the header split across lines, or the header on a later line can't hide it). Such a message is signed only when its first line, a
      trailing `\r` dropped, ends exactly " wants you to sign in with your Solana account:" and its second line, a

@@ -21,6 +21,7 @@ describe('the list itself', () => {
     ...Object.entries(KNOWN_TOKENS.evm).flatMap(([c, t]) => Object.entries(t).map(([id, e]) => ({ net: `evm:${c}`, id, e }))),
     ...Object.entries(KNOWN_TOKENS.stellar).flatMap(([p, t]) => Object.entries(t).map(([id, e]) => ({ net: `stellar:${p}`, id, e }))),
     ...Object.entries(KNOWN_TOKENS.near).flatMap(([n, t]) => Object.entries(t).map(([id, e]) => ({ net: `near:${n}`, id, e }))),
+    ...Object.entries(KNOWN_TOKENS.solana).flatMap(([n, t]) => Object.entries(t).map(([id, e]) => ({ net: `solana:${n}`, id, e }))),
   ];
 
   it('every entry has a symbol, a name, whole decimals, a kind, a source and the date it was read', () => {
@@ -90,7 +91,7 @@ describe('matching: exact, per network', () => {
   });
 
   it('a collectible on a list is found, but never gives an amount a symbol or decimals', () => {
-    const list: KnownTokenList = { evm: { 84532: { '0x1111111111111111111111111111111111111111': { symbol: 'PASS', name: 'Pass', decimals: 0, kind: 'collectible', sources: ['https://example.invalid'], read: '2026-11-18' } } }, stellar: {}, near: { testnet: {}, mainnet: {} } };
+    const list: KnownTokenList = { evm: { 84532: { '0x1111111111111111111111111111111111111111': { symbol: 'PASS', name: 'Pass', decimals: 0, kind: 'collectible', sources: ['https://example.invalid'], read: '2026-11-18' } } }, stellar: {}, near: { testnet: {}, mainnet: {} }, solana: { devnet: {}, mainnet: {} } };
     expect(knownToken({ kind: 'evm', chainId: 84532 }, '0x1111111111111111111111111111111111111111', list)?.kind).toBe('collectible');
     expect(knownEvmToken(84532, '0x1111111111111111111111111111111111111111', list)).toBeNull();
     // Today's list has none: a collectible's numbers are item ids, so none is seeded until one is reviewed.

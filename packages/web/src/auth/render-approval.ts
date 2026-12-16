@@ -9,7 +9,7 @@
 // Tech Lead's decision, D810): a request Journear can't explain states its risk in plain words above them instead.
 // Nothing a partner controls decides what is folded.
 import { isDisplaySafeLine } from '@hana-id/core';
-import { type ApprovalSummary, type IdRole, type ReviewedProgramCall, type SummaryMovement, type SummaryPart, type SummaryText, type SummaryWarning, displayUnits, isLongId, isRealTokenLine, nearDisplay, shortId, summarizeApproval, summaryString, summaryTitle } from '@hana-id/core/decode';
+import { type ApprovalSummary, type IdRole, type ReviewedProgramCall, type SummaryMovement, type SummaryPart, type SummaryText, type SummaryWarning, displayUnits, isLongId, isRealTokenLine, knownSolanaToken, nearDisplay, shortId, summarizeApproval, summaryString, summaryTitle } from '@hana-id/core/decode';
 import {
   type AbiValue,
   type DecodedApproval,
@@ -43,7 +43,7 @@ import {
   stellarAccountControl,
   stellarFlagNames,
 } from '@hana-id/core/decode';
-import { DEMO_CHECK_IN_CALLDATA, EVM_NATIVE_DECIMALS, type NearAction, type OwnAddresses, type ReviewedNearAccounts, evmChainInfo, evmNativeUnits, isDemoCheckInCall, toHex } from '@hana-id/core';
+import { DEMO_CHECK_IN_CALLDATA, EVM_NATIVE_DECIMALS, type NearAction, type OwnAddresses, type ReviewedNearAccounts, type SolanaNetwork, type SolanaPlainTransfer, type SolanaTokenSend, evmChainInfo, evmNativeUnits, isDemoCheckInCall, toHex } from '@hana-id/core';
 import { BRAND } from '@hana-id/brand';
 import type { LabelDocument } from '@hana-id/core/partner-labels';
 import { APP_AT_START, APP_IN_LINE, appTitle } from './app-name.ts';
@@ -1032,6 +1032,36 @@ function nearMessage(d: Dom, decoded: Extract<DecodedApproval, { kind: 'near_mes
 }
 
 
+/** The fold's words for a Solana message (approved with the phase's other wording). */
+export const SOLANA_MESSAGE_DETAILS = Object.freeze({ title: 'Solana message', kind: 'Kind', text: 'Text', offchain: 'Off-chain message', appId: 'App ID' });
+
+/**
+ * A Solana message (phase 2a): always readable text (the rule refused anything else before the window), shown as a
+ * personal_sign message is: the message right after the headline, then the blue note that a signature counts
+ * everywhere. For an off-chain message the body only. The fold: its kind, a v0 message's app ID (any value: the app's
+ * claim), the size and the bytes signed, exactly.
+ */
+function solanaMessage(d: Dom, decoded: Extract<DecodedApproval, { kind: 'solana_message' }>, ctx: ApprovalRenderContext, appName: string): Parts {
+  const m = decoded.signable;
+  const words = SOLANA_MESSAGE_DETAILS;
+  return {
+    alerts: NO_ALERTS,
+    network: null,
+    visible: [...message(d, decoded.message), noNetworkNote(d, 'message', ctx, appName)],
+    details: [
+      d.h('h3', {}, words.title),
+      ...[noNetworkFold(d, true)].filter((n): n is HTMLElement => n !== null),
+      facts(d, [
+        row(d, words.kind, m.form === 'text' ? words.text : words.offchain),
+        m.form === 'offchain' && m.applicationDomain !== null && row(d, words.appId, mono(d, m.applicationDomain)),
+        row(d, 'Size', `${decoded.message.length} bytes`),
+      ]),
+      d.h('p', {}, 'The message’s bytes:'),
+      mono(d, decoded.message.hex),
+    ],
+  };
+}
+
 /**
  * Shown on message and raw requests: their approval binds no network (an empty context in the approval digest; user
  * decision 2026-10-28, docs/decisions.md). Typed data shows its domain's chain instead.
@@ -1106,6 +1136,7 @@ export function testAppNoteKind(decoded: DecodedApproval): 'here' | 'not_only_te
     case 'personal_sign':
     case 'stellar_message':
     case 'near_message':
+    case 'solana_message':
     case 'raw':
       return 'here';
     case 'eip712':
@@ -1151,8 +1182,8 @@ export function amountHeadline(decoded: DecodedApproval): AmountHeadline | null 
       return { value: displayUnits(nearDeposits(actions).total, 24), unit: 'NEAR' };
     }
     case 'solana_tx':
-      // Phase 1's only Solana request is a plain SOL send (the decoder refused anything else).
-      return { value: displayUnits(decoded.transfer.lamports, 9), unit: 'SOL' };
+      // A plain SOL send. A token send has none (as an EVM or Stellar token send): its rows name the token in full.
+      return decoded.send === 'sol' ? { value: displayUnits(decoded.transfer.lamports, 9), unit: 'SOL' } : null;
     case 'sui_tx':
       // Phase 1's only Sui request is a plain SUI send (the decoder refused anything else).
       return { value: displayUnits(decoded.send.mist, 9), unit: 'SUI' };
@@ -1820,19 +1851,14 @@ function kindParts(d: Dom, decoded: DecodedApproval, appName: string, near: Appr
       return nearDelegate(d, decoded, near, summary, appName);
     case 'near_message':
       return nearMessage(d, decoded, near, summary, appName);
+    case 'solana_message':
+      return solanaMessage(d, decoded, near, appName);
     case 'solana_tx':
       return {
         alerts: NO_ALERTS,
         network: null,
         visible: [],
-        details: [
-          d.h('h3', {}, 'Solana transaction'),
-          facts(d, [
-            row(d, 'To', mono(d, decoded.transfer.to)),
-            row(d, 'Amount', mono(d, `${formatUnits(decoded.transfer.lamports, 9)} SOL (${decoded.transfer.lamports} lamports)`)),
-            row(d, 'Block hash', mono(d, decoded.transfer.recentBlockhash)),
-          ]),
-        ],
+        details: [d.h('h3', {}, 'Solana transaction'), facts(d, decoded.send === 'sol' ? solanaSendRows(d, decoded.transfer) : solanaTokenSendRows(d, decoded.tokenSend, decoded.network))],
       };
     case 'sui_tx':
       return {
@@ -1851,6 +1877,31 @@ function kindParts(d: Dom, decoded: DecodedApproval, appName: string, near: Appr
       };
   }
 }
+
+/** A plain SOL send's rows in the fold. */
+const solanaSendRows = (d: Dom, t: SolanaPlainTransfer): ReturnType<typeof row>[] => [
+  row(d, 'To', mono(d, t.to)),
+  row(d, 'Amount', mono(d, `${formatUnits(t.lamports, 9)} SOL (${t.lamports} lamports)`)),
+  row(d, 'Block hash', mono(d, t.recentBlockhash)),
+];
+
+/**
+ * A token send's rows in the fold (Solana phase 3): the recipient's wallet (from the signed bytes), the mint, the
+ * amount (in the listed token's own decimals, or in units only: decimals come from the list, never the bytes), and the
+ * two token accounts the rule computed, which are the request's own (D1113 point 10: "Token account", "Recipient’s
+ * token account").
+ */
+const solanaTokenSendRows = (d: Dom, t: SolanaTokenSend, network: SolanaNetwork): ReturnType<typeof row>[] => {
+  const token = knownSolanaToken(network, t.mint);
+  return [
+    row(d, ID_LABELS.to, mono(d, t.to)),
+    row(d, ID_LABELS.token, mono(d, t.mint)),
+    row(d, 'Amount', mono(d, token ? `${formatUnits(t.amount, token.decimals)} ${token.symbol} (${t.amount} units)` : `${t.amount} units`)),
+    row(d, 'Token account', mono(d, t.source)),
+    row(d, 'Recipient’s token account', mono(d, t.destination)),
+    row(d, 'Block hash', mono(d, t.recentBlockhash)),
+  ];
+};
 
 /** The request's own facts and the page's notes: what follows the amber box, before the partner's box (D896). */
 const journearAfterWarnings = (k: Parts, ctx: ApprovalRenderContext): (HTMLElement | null)[] => [...k.visible, ...(ctx.notes ?? [])];

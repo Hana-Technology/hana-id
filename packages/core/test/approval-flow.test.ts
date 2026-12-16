@@ -34,6 +34,7 @@ const PARAMS: Record<SignMethod, unknown> = {
   evm_sendSponsored: { chainId: SPONSOR_CHAIN, calls: [{ to: CHECK_IN, value: '0x0', data: CHECK_IN_DATA }] },
   solana_signTransaction: { network: 'devnet', transaction: base64Encode(PLAIN_LEGACY()) },
   sui_signTransaction: { network: 'testnet', transaction: base64Encode(SUI_PLAIN()) },
+  solana_signMessage: { message: base64Encode(new TextEncoder().encode('Sign in to Partner')) },
 };
 
 /** What the vault builds for a sign request: the approval subject of hana:approve-request. */

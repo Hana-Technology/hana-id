@@ -8,10 +8,8 @@
 --
 -- An API from before this build never reads it. One from this build would run without it too (a missing table: each
 -- run reads what it can and starts again, as before this file), but its `deploy` requires this file's name in
--- `d1_migrations`, so it comes after 0055 and before the API of this build. Running it twice fails on the CREATE TABLE
--- ("already exists"), which `d1_migrations` prevents.
-CREATE TABLE ("already exists"), which `d1_migrations`
--- prevents.
+-- `d1_migrations`, so it comes after 0055 and before the API of this build. Running it twice fails on the CREATE
+-- TABLE ("already exists"), which `d1_migrations` prevents.
 CREATE TABLE evm_sponsor_polls (
   send_id     TEXT PRIMARY KEY REFERENCES evm_sponsor_sends (id) ON DELETE CASCADE,
   started_at  INTEGER NOT NULL CHECK (started_at > 0),

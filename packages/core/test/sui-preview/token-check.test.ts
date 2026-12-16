@@ -35,6 +35,7 @@ const FRAMEWORK = `0x${'0'.repeat(63)}2`;
 const SUI = `${FRAMEWORK}::sui::SUI`;
 const OTHER = `0x${'09'.repeat(32)}`;
 const COPY = `0x${'de'.repeat(32)}::usdc::USDC`;
+const MERGE = 1;
 
 const edit = (f: (t: TokenExecuted) => void): TokenExecuted => {
   const t = tokenExecuted();
@@ -256,19 +257,75 @@ describe('the exact-change rule', () => {
       expect(verdict(f)).toBe('not_exact');
     });
 
-    it('an address balance’s own bookkeeping (an accumulator write): allowed, its effect is in the balance changes', () => {
-      expect(verdict((t) => changed(t).push(accumulator()))).toBe('exact');
+    it('an accumulator write on a send that pays its fee with a gas coin: not exact, even one that is the fee’s own shape', () => {
+      expect(verdict((t) => changed(t).push(accumulator()))).toBe('not_exact');
+    });
+
+    it('the review’s forgery: a coin-form send whose run also credits another address 1,000,000,000 USDC through an accumulator write: not exact', () => {
+      const credit = { ...accumulator(), objectId: `0x${'ad'.repeat(32)}`, accumulatorWrite: { address: OTHER, accumulatorType: `${FRAMEWORK}::balance::Balance<${TESTNET_USDC}>`, operation: MERGE, integerValue: 1_000_000_000n, integerTuple: [] } };
+      expect(verdict((t) => changed(t).push(credit))).toBe('not_exact');
+      expect(verdict((t) => changed(t).splice(0, 1, accumulator(), credit), BALANCE_SEND)).toBe('not_exact');
     });
   });
 
-  it('the fee from the SUI address balance (no gas coin): an accumulator write and the SUI change, exact', () => {
-    expect(
-      verdict((t) => {
-        changed(t).splice(0, 1, accumulator());
-      }, BALANCE_SEND),
-    ).toBe('exact');
-    // A gas coin listed then is any other of the user's objects.
-    expect(verdict(() => undefined, BALANCE_SEND)).toBe('not_exact');
+  describe('the fee from the SUI address balance: one accumulator write, read', () => {
+    const draw = (w: Partial<NonNullable<ReturnType<typeof accumulator>['accumulatorWrite']>> = {}, o: Partial<ReturnType<typeof accumulator>> = {}) => {
+      const a = accumulator();
+      return { ...a, accumulatorWrite: { ...(a.accumulatorWrite as object), ...w }, ...o };
+    };
+    const balanceForm = (...objects: ReturnType<typeof accumulator>[]) => verdict((t) => changed(t).splice(0, 1, ...objects), BALANCE_SEND);
+
+    it('no gas coin: the fee’s split from the user’s SUI balance and the SUI change, exact', () => {
+      expect(balanceForm(draw())).toBe('exact');
+      // Short addresses in the type are the same type.
+      expect(balanceForm(draw({ accumulatorType: '0x2::balance::Balance<0x2::sui::SUI>' }))).toBe('exact');
+      // No write at all is exact too (the SUI change alone says what left).
+      expect(balanceForm()).toBe('exact');
+      // A gas coin listed then is any other of the user's objects.
+      expect(verdict(() => undefined, BALANCE_SEND)).toBe('not_exact');
+    });
+
+    it('a coin reservation pays the fee: the same one write allowed', () => {
+      const reserved = { ...TOKEN_SEND, reservation: { amount: TOKEN_FEE, epoch: 1315 } };
+      expect(verdict((t) => changed(t).push(accumulator()), reserved)).toBe('exact');
+    });
+
+    it.each([
+      ['another address’s balance', draw({ address: OTHER })],
+      ['the recipient’s balance', draw({ address: RECIPIENT })],
+      ['another type (the token’s balance)', draw({ accumulatorType: `${FRAMEWORK}::balance::Balance<${TESTNET_USDC}>` })],
+      ['another type (a copy of SUI)', draw({ accumulatorType: `0x${'de'.repeat(32)}::sui::SUI` })],
+      ['a type that doesn’t parse', draw({ accumulatorType: 'Balance<SUI>' })],
+      ['a merge, not a split', draw({ operation: MERGE })],
+      ['an unknown operation', draw({ operation: 0 })],
+      ['the fee + 1', draw({ integerValue: TOKEN_FEE + 1n })],
+      ['the fee − 1', draw({ integerValue: TOKEN_FEE - 1n })],
+      ['no value', draw({ integerValue: undefined })],
+      ['an integer tuple instead', draw({ integerValue: undefined, integerTuple: [TOKEN_FEE, 0n] })],
+      ['a value of another kind', draw({ valueKind: 2 })],
+      ['no write bytes', draw({}, { accumulatorWrite: undefined })],
+      ['a shared owner', draw({}, { inputOwner: { kind: 3 }, outputOwner: { kind: 3 } })],
+      ['an object owner', draw({}, { outputOwner: { kind: 2, address: OTHER } })],
+      ['created', draw({}, { idOperation: 2, outputOwner: addressOwner(RECIPIENT) })],
+      ['deleted', draw({}, { idOperation: 3 })],
+    ])('a write to %s: not exact', (_, o) => {
+      expect(balanceForm(o)).toBe('not_exact');
+    });
+
+    it('two writes, even two of the fee’s own shape: not exact', () => {
+      expect(balanceForm(draw(), draw({}, { objectId: `0x${'ae'.repeat(32)}` }))).toBe('not_exact');
+      expect(balanceForm(draw({ integerValue: TOKEN_FEE / 2n }), draw({ integerValue: TOKEN_FEE / 2n }, { objectId: `0x${'ae'.repeat(32)}` }))).toBe('not_exact');
+    });
+
+    it('a write when the fee is 0: not exact', () => {
+      const free = (t: TokenExecuted, withDraw = true) => {
+        changed(t).splice(0, 1, ...(withDraw ? [draw({ integerValue: 0n })] : []));
+        t.effects.gasUsed = { computationCost: 1_000_000n, storageCost: 1_000_000n, storageRebate: 2_000_000n, nonRefundableStorageFee: 0n };
+        t.balanceChanges.splice(2, 1);
+      };
+      expect(verdict(free, BALANCE_SEND)).toBe('not_exact');
+      expect(verdict((t) => free(t, false), BALANCE_SEND)).toBe('exact');
+    });
   });
 
   it('one coin, no merge: exact; a coin the send doesn’t name deleted: not exact', () => {

@@ -57,9 +57,11 @@ function testnet(name: string, o: Testnet = {}): SuiGrpcTransport & { methods: s
     if (s.amount > s.coins.reduce((n, c) => n + (coins.find((k) => k.objectId === c.objectId)?.balance ?? 0n), 0n)) return fail(10);
     if (s.feeFromBalance && !o.suiAddressBalance) return fail(41);
     const fee = 2_000_000n;
+    // The fee's draw from the SUI address balance: an accumulator write (address, type, SPLIT, INTEGER, the fee).
+    const feeDraw = cat(lenField(1, FROM), lenField(2, '0x2::balance::Balance<0x2::sui::SUI>'), varintField(3, 2), varintField(4, 1), varintField(5, fee));
     const coinT = `${FRAMEWORK}::coin::Coin<${TESTNET_USDC_TYPE}>`;
     const changed = [
-      ...(s.gasCoins.length > 0 ? [cat(lenField(1, GAS.objectId), varintField(2, 2), lenField(5, owner(FROM)), varintField(6, 2), lenField(9, owner(FROM)), varintField(10, 1), lenField(11, `${FRAMEWORK}::coin::Coin<${FRAMEWORK}::sui::SUI>`))] : [cat(lenField(1, `0x${'ac'.repeat(32)}`), varintField(2, 1), varintField(6, 4), varintField(10, 1))]),
+      ...(s.gasCoins.length > 0 ? [cat(lenField(1, GAS.objectId), varintField(2, 2), lenField(5, owner(FROM)), varintField(6, 2), lenField(9, owner(FROM)), varintField(10, 1), lenField(11, `${FRAMEWORK}::coin::Coin<${FRAMEWORK}::sui::SUI>`))] : [cat(lenField(1, `0x${'ac'.repeat(32)}`), varintField(2, 1), varintField(6, 4), varintField(10, 1), lenField(12, feeDraw))]),
       cat(lenField(1, s.coins[0]!.objectId), varintField(2, 2), lenField(5, owner(FROM)), varintField(6, 2), lenField(9, owner(FROM)), varintField(10, 1), lenField(11, coinT)),
       ...s.coins.slice(1).map((c) => cat(lenField(1, c.objectId), varintField(2, 2), lenField(5, owner(FROM)), varintField(6, 1), varintField(10, 3), lenField(11, coinT))),
       cat(lenField(1, `0x${'ce'.repeat(32)}`), varintField(2, 1), varintField(6, 2), lenField(9, owner(s.to)), varintField(10, 2), lenField(11, coinT)),

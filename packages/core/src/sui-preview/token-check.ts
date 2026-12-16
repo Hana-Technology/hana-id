@@ -17,8 +17,10 @@
 //   created objects                    exactly one: a `0x2::coin::Coin<T>` owned by the recipient's address
 //   any other object ending with an    none
 //     address as its owner
-//   anything else                      only an address balance's own bookkeeping (an accumulator write: its effect is
-//                                      in the balance changes above)
+//   anything else                      only when the fee comes from the SUI address balance (no gas coin, or a coin
+//                                      reservation): at most one accumulator write, no owner before or after, that
+//                                      splits exactly f (f over 0) from the user's `0x2::balance::Balance<0x2::sui::SUI>`
+//                                      (its bytes read, never taken unread); nothing else
 //
 // A run that leaves out a type the rule needs (c0's or the new coin's) can't be held to it: "can't check", never a
 // guess.
@@ -31,7 +33,20 @@
 import { SUI_COIN_TYPE, SUI_FRAMEWORK, type SuiTokenSend } from '../sui/token.ts';
 import { type SuiTypeTag, suiTypeText } from '../sui/codec.ts';
 import { SUI_MAX_CHECKPOINT_GAP, agreeSuiRuns } from './agree.ts';
-import { ID_CREATED, ID_DELETED, OUTPUT_ACCUMULATOR_WRITE, OUTPUT_DOES_NOT_EXIST, OUTPUT_OBJECT_WRITE, OWNER_ADDRESS, type SuiOwner, canonicalSuiAddress } from './messages.ts';
+import {
+  ACCUMULATOR_SPLIT,
+  ID_CREATED,
+  ID_DELETED,
+  ID_NONE,
+  OUTPUT_ACCUMULATOR_WRITE,
+  OUTPUT_DOES_NOT_EXIST,
+  OUTPUT_OBJECT_WRITE,
+  OWNER_ADDRESS,
+  type SuiChangedObject,
+  type SuiOwner,
+  canonicalSuiAddress,
+  parseAccumulatorWrite,
+} from './messages.ts';
 import type { SuiTestRun, SuiTokenAgreement, SuiTokenProviderRead } from './types.ts';
 import { suiRunFee } from './view.ts';
 
@@ -107,6 +122,23 @@ export const suiCoinObjectType = (coinType: string): string => `${SUI_FRAMEWORK}
 
 type Run = Extract<SuiTestRun, { kind: 'run' }>;
 
+/** The type an address's SUI balance has: `0x2::balance::Balance<0x2::sui::SUI>`. */
+const SUI_BALANCE_TYPE = `${SUI_FRAMEWORK}::balance::Balance<${SUI_COIN_TYPE}>`;
+
+/**
+ * Whether `o` is exactly the fee's draw from the SUI address balance: no owner before or after, not created or
+ * deleted, and its write (read from its bytes) splits exactly `fee` (over 0) from `from`'s SUI balance.
+ */
+function feeDraw(o: SuiChangedObject, from: string, fee: bigint): boolean {
+  if (o.inputOwner !== null || o.outputOwner !== null || (o.idOperation !== null && o.idOperation !== ID_NONE) || o.accumulatorWrite === null || fee <= 0n) return false;
+  try {
+    const w = parseAccumulatorWrite(o.accumulatorWrite);
+    return w.address === from && canonicalSuiType(w.accumulatorType) === SUI_BALANCE_TYPE && w.operation === ACCUMULATOR_SPLIT && w.integerValue === fee;
+  } catch {
+    return false;
+  }
+}
+
 /** Whether one provider's run, agreed by both, is exactly the send: 'exact', 'not_exact', or 'cannot' (a type left out). */
 export function suiTokenVerdict(send: SuiTokenSend, run: Run): 'exact' | 'not_exact' | 'cannot' {
   const fee = suiRunFee(run);
@@ -138,6 +170,8 @@ export function suiTokenVerdict(send: SuiTokenSend, run: Run): 'exact' | 'not_ex
   let sawC0 = false;
   const sawMerged = new Set<string>();
   let created = 0;
+  let draws = 0;
+  const fromBalance = send.feeFromBalance || send.reservation !== null;
   let cannot = false;
   for (const o of run.changed) {
     if (o.objectId === c0) {
@@ -159,7 +193,11 @@ export function suiTokenVerdict(send: SuiTokenSend, run: Run): 'exact' | 'not_ex
     } else if (o.inputOwner?.kind === OWNER_ADDRESS || o.outputOwner?.kind === OWNER_ADDRESS) {
       // Another of the user's objects changed, or any object ends with (or leaves) an address as its owner.
       return 'not_exact';
-    } else if (o.outputState !== OUTPUT_ACCUMULATOR_WRITE) {
+    } else if (o.outputState === OUTPUT_ACCUMULATOR_WRITE) {
+      // Only the fee's one draw from the SUI address balance, and only when the send pays its fee from there.
+      draws++;
+      if (!fromBalance || draws > 1 || !feeDraw(o, send.from, fee)) return 'not_exact';
+    } else {
       return 'not_exact';
     }
   }

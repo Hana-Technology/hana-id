@@ -2001,7 +2001,9 @@ user −f of SUI (left out when f is 0), types compared parsed (`canonicalSuiTyp
 same), never as text; c0 still the user's, written, its `object_type` `0x2::coin::Coin<T>`; each of c1…ck there and
 deleted; the gas coins still the user's or merged away; no other object of the user's changed; exactly one created
 object, a `0x2::coin::Coin<T>` owned by the recipient; no other object ending with (or leaving) an address as its owner;
-anything else only an address balance's accumulator write (its effect is in the balance changes). `token-view.ts`:
+nothing else, except, when the fee comes from the SUI address balance (no gas coin, or a coin reservation), at most one
+accumulator write with no owner before or after, read from its bytes (`parseAccumulatorWrite`): a split of exactly the
+fee (over 0) from the user's `0x2::balance::Balance<0x2::sui::SUI>`. Any other accumulator write is not exact. `token-view.ts`:
 `suiTokenCheckHolds` (Approve on only for exact and would fail) and `sameSuiTokenCheck` (the same kind: nothing else of
 a result is shown).
 

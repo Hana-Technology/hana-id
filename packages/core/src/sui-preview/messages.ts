@@ -139,6 +139,44 @@ export interface SuiChangedObject {
   readonly accumulatorWrite: string | null;
 }
 
+/** AccumulatorWrite's operation and value kind (`sui.rpc.v2`). */
+export const ACCUMULATOR_MERGE = 1;
+export const ACCUMULATOR_SPLIT = 2;
+export const ACCUMULATOR_VALUE_INTEGER = 1;
+
+/** An accumulator write, read from its kept bytes: whose balance, of what type, split or merged, by how much. */
+export interface SuiAccumulatorWrite {
+  readonly address: string;
+  readonly accumulatorType: string;
+  readonly operation: number;
+  /** The integer value; null when the write carries none (or carries another kind of value). */
+  readonly integerValue: bigint | null;
+}
+
+/**
+ * A changed object's accumulator write (its bytes as `parseSimulation` kept them, hex), read strictly: an address and
+ * a type are needed, and a write with any other kind of value (an integer tuple, event digests, or a value kind other
+ * than an integer) has no `integerValue`. Throws SuiAnswerError when out of shape.
+ */
+export function parseAccumulatorWrite(hex: string): SuiAccumulatorWrite {
+  if (!/^(?:[0-9a-f]{2})*$/u.test(hex)) return bad('an accumulator write is not hex');
+  const b = Uint8Array.from(hex.match(/../gu) ?? [], (x) => Number.parseInt(x, 16));
+  const m = read(
+    b,
+    { 1: { kind: 'string' }, 2: { kind: 'string' }, 3: { kind: 'varint' }, 4: { kind: 'varint' }, 5: { kind: 'varint' }, 6: { kind: 'bytes', repeated: true }, 7: { kind: 'message', repeated: true } },
+    'AccumulatorWrite',
+  );
+  const a = one<string>(m, 1);
+  const address = a === undefined ? null : canonicalSuiAddress(a);
+  const accumulatorType = one<string>(m, 2);
+  const op = one<bigint>(m, 3);
+  if (address === null || accumulatorType === undefined || op === undefined || op > 64n) return bad('an accumulator write out of shape');
+  const valueKind = one<bigint>(m, 4);
+  const value = one<bigint>(m, 5);
+  const other = m.has(6) || m.has(7) || (valueKind !== undefined && Number(valueKind) !== ACCUMULATOR_VALUE_INTEGER);
+  return { address, accumulatorType, operation: Number(op), integerValue: other || value === undefined ? null : value };
+}
+
 /** One balance change: who, which coin, by how much (negative: out). */
 export interface SuiBalanceChange {
   /** Canonical. */

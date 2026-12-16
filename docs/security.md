@@ -4393,7 +4393,11 @@ into one). Off,
   must be the exact change: the user −amount of `T`, the recipient +amount of `T`, the user −fee of SUI and no other
   balance change (types parsed, not compared as text), the fee at most the budget shown, the split coin still the
   user's and of type `Coin<T>`, the merged coins deleted, the gas coins kept or merged, no other object of the user's
-  changed, exactly one new object (a `Coin<T>` of the recipient's) and no other object ending with an address owner.
+  changed, exactly one new object (a `Coin<T>` of the recipient's) and no other object ending with an address owner;
+  an accumulator write (an address balance changed, which no owner field shows) only when the fee comes from the SUI
+  address balance, at most one, read from its bytes: a split of exactly the fee from the user's SUI balance (security
+  review of PR 486: a run that credited another address 1,000,000,000 USDC through an unread accumulator write had
+  read as exact).
   Anything else is red with Approve off, in either direction (D1109's lesson). A run that leaves out a type the rule
   needs is "couldn't check", never a guess. **The object-recipient read:** each provider is asked `GetObject` of the
   recipient's address; both finding an object is red ("Tokens sent to it would be lost."), Approve off, before

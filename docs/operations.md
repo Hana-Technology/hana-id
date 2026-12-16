@@ -4006,6 +4006,11 @@ serve the plain send's silent run and the token check**, so swapping one (one ma
 (a plain SUI send keeps working). If one provider is down or limiting, token sends wait ("Journear couldn't check this
 send." and "Check again") and nothing is signed; that is the design (mainnet-readiness row 7.30).
 
+**Phases 3a and 3b (PRs 482 and 486) ship in the same deploy, never one without the other.** 3b's vault lets a token
+send reach the window only where the window holds Approve; a 3a approval window still cached in a browser, paired with
+a 3b vault, would show a token send with no hold. No risk today (no env has `sui`), but the deploy that first carries
+either must carry both, and the auth pages and the vault must come from that one build.
+
 **The probe's token run** (Sui phase 3b; by hand, read-only, simulation only). Before the block goes into a
 manifest, a person runs it once on testnet. It needs no key: every send is simulated, nothing is signed or sent. It
 needs a testnet address (A) that holds some testnet USDC as coins and some test SUI; any address works, for example

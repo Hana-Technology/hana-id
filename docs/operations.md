@@ -7549,7 +7549,7 @@ admin <env> owner:proposals [--limit 20] [--json]
 admin <env> governance:status [--json]
 admin <env> council:replace-member --remove <old member> --add <new member> [--member <m>] [--approve-with <m>] [--yes]
 admin <env> user:list [--app <app id>] [--provider email|google] [--search <part of the address> | -] [--limit 50] [--json] [--remote]
-admin <env> user:find [--email <address> | --sub <sub> | --address <G…|0x…> | --user <u1_…|hu_…|HANA-XXXX-XXXX>] [--provider email|google] [--json] [--remote]   # none: read from stdin
+admin <env> user:find [--email <address> | --sub <sub> | --address <G…|0x…|NEAR account|Solana address> | --user <u1_…|hu_…|HANA-XXXX-XXXX>] [--provider email|google] [--json] [--remote]   # none: read from stdin
 admin <env> retention:issuer [--yes] [--remote]      # the issuer's part of the monthly retention (C13, D365)
 admin <env> support:lookup <HANA-XXXX-XXXX | u1_… | hu_… | -> [--request-id <id>]… [--days 30] [--json] [--remote]   # C15, D397
 admin <env> watchdog:test-page [--yes]   # a labelled test critical page through the deployed watchdog, D449 (dry run without --yes)

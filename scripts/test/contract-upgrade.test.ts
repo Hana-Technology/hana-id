@@ -3,7 +3,7 @@
 // the council keys and the relayer's keychain key are throwaway keys in a temp folder. What is checked: every refusal
 // of every step (and that it sends nothing), each happy path, that a run casts at most one vote, as the named member,
 // that execute waits for the chain's clock, that nothing prints a secret key, and the record prepare writes.
-import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadEnv, type Manifest, manifestPath, repoRoot } from '@hana-id/env';
 import { KeyPair } from '@near-js/crypto';
@@ -42,8 +42,10 @@ import { writeCouncilKey } from '../lib/council.ts';
 import { type GitRun, preflight } from '../lib/deploy-env.ts';
 import { codeHashOf, NearRpc, STORAGE_YOCTO_PER_BYTE } from '../lib/near.ts';
 import { councilPolicy, functionCallKind, readPin } from '../lib/sputnik.ts';
+import { createRecorder, listRuns, type OnEvent, readRunEvents, type RunEvent, sanitizeEvent } from '../lib/run-record.ts';
 import { SimChain } from './sim-chain.ts';
 import { fcEntry, fullEntry, keychainKey, NEAR, NOW, secretFragments, tempRoots } from './sim-fixtures.ts';
+import { testTempDir } from './temp.ts';
 import { fakeSignerWasm, fakeWasm } from './wasm-fixture.ts';
 
 const ENV = 'sandbox-dev';
@@ -100,7 +102,8 @@ let wasmPath: string;
 let wasm: Buffer;
 let hash: string;
 
-beforeEach(() => {
+/** A fresh simulated chain, council, keys and build (each test's, and again inside a test that compares two runs). */
+function setup(): void {
   gitState = {};
   built = false;
   roots = tempRoots();
@@ -135,7 +138,8 @@ beforeEach(() => {
   wasmPath = join(roots.dir, 'hana_signer.wasm');
   writeFileSync(wasmPath, wasm);
   hash = codeHashOf(wasm);
-});
+}
+beforeEach(setup);
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -998,5 +1002,191 @@ describe('the pieces', () => {
     expect(calls[0]).toEqual({ request_type: 'view_code', finality: 'final', account_id: 'a.testnet' });
     vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ error: { cause: { name: 'NO_CONTRACT_CODE' }, data: 'no code' } })));
     expect(await rpc.codeSize('b.testnet')).toBeNull();
+  });
+});
+
+// ---- the run record (D1093): the steps only observed ----
+
+/** A hook that keeps each event as the recorder would (sanitized), and checks none is refused or changed. */
+function hook(): { onEvent: OnEvent; events: RunEvent[]; changed: { given: RunEvent; kept: RunEvent | null }[]; steps: () => string[]; end: () => Extract<RunEvent, { type: 'run-ended' }> | undefined; upgrade: () => object } {
+  const events: RunEvent[] = [];
+  const changed: { given: RunEvent; kept: RunEvent | null }[] = [];
+  return {
+    onEvent: (e) => {
+      // As the recorder keeps it (an expect here would be swallowed: the hook can't fail the step).
+      const kept = sanitizeEvent(e);
+      if (JSON.stringify(kept) !== JSON.stringify(e)) changed.push({ given: e, kept });
+      if (kept) events.push(kept);
+    },
+    events,
+    changed,
+    steps: () => events.flatMap((e) => (e.type === 'step-ended' ? [`${e.step}:${e.verdict}`] : [])),
+    end: () => events.find((e): e is Extract<RunEvent, { type: 'run-ended' }> => e.type === 'run-ended'),
+    upgrade: () => Object.assign({}, ...events.filter((e) => e.type === 'upgrade').map(({ type: _t, ...rest }) => rest)),
+  };
+}
+const withHook = (h: { onEvent: OnEvent }, o: Opts = {}): Opts => ({ ...o, deps: { ...o.deps, onEvent: h.onEvent } });
+
+/** Every transaction the chain received, in full: signer, receiver, each action's method, args, gas and deposit. */
+const sentInFull = () => JSON.stringify(chain.sent.map((t) => ({ signer: t.signer, receiver: t.receiver, actions: t.actions })), (_k, v) => (typeof v === 'bigint' ? `${v}n` : v instanceof Uint8Array ? Buffer.from(v).toString('base64') : v));
+
+/** The five steps from a fresh start, with the hooks given (or none); the output with the temp folders named alike. */
+async function fullPath(hooks: Record<'prepare' | 'propose' | 'approve1' | 'approve2' | 'execute' | 'verify', { onEvent: OnEvent } | null>) {
+  setup();
+  const o = (k: keyof typeof hooks): Opts => (hooks[k] ? withHook(hooks[k]!) : {});
+  const runs = [await prepare(o('prepare')), await propose(A, o('propose')), await approve(0, A, o('approve1')), await approve(0, B, o('approve2'))];
+  chain.now += DELAY + EXECUTE_MARGIN_MS;
+  runs.push(await execute(o('execute')), await verify(o('verify')));
+  const plain = (t: string) => t.split(roots.dir).join('<tmp>');
+  return { codes: runs.map((r) => r.code), outs: runs.map((r) => plain(r.out)), asked: runs.map((r) => r.asked), sent: plain(sentInFull()), secrets: secretFragments(secrets) };
+}
+
+describe('the run record of each step (D1093): it only observes', () => {
+  it('the whole upgrade with hooks: the same output, questions and transactions, byte for byte, as without', async () => {
+    const hs = { prepare: hook(), propose: hook(), approve1: hook(), approve2: hook(), execute: hook(), verify: hook() };
+    const recorded = await fullPath(hs);
+    const all = JSON.stringify(Object.values(hs).map((h) => h.events));
+    // No key, key file contents or transaction bytes in any event.
+    for (const x of recorded.secrets) expect(all).not.toContain(x);
+    expect(all).not.toContain(Buffer.from(wasm).toString('base64').slice(0, 40));
+    expect(all).not.toContain('private_key');
+    const plain = await fullPath({ prepare: null, propose: null, approve1: null, approve2: null, execute: null, verify: null });
+    expect(recorded.codes).toEqual([0, 0, 0, 0, 0, 0]);
+    expect({ ...recorded, secrets: [] }).toEqual({ ...plain, secrets: [] });
+  });
+
+  it('each step says what it did: its checks, the question, the send, the build and proposal it worked on', async () => {
+    const hs = { prepare: hook(), propose: hook(), approve1: hook(), approve2: hook(), execute: hook(), verify: hook() };
+    await fullPath(hs);
+    // What the steps emit already fits the record: the sanitizer had nothing to cut or drop.
+    for (const h of Object.values(hs)) expect(h.changed).toEqual([]);
+    expect(hs.prepare.events[0]).toEqual({ type: 'run-started', command: 'contract:prepare', env: ENV, head: HEAD, flags: [] });
+    expect(hs.prepare.steps()).toEqual(['build:pass', 'chain:pass']);
+    expect(hs.prepare.upgrade()).toEqual({ codeHash: hash, layout: 5 });
+    expect(hs.prepare.end()).toMatchObject({ verdict: 'pass', exit: 0 });
+    for (const [k, cmd] of [['propose', 'contract:propose'], ['approve1', 'contract:approve'], ['approve2', 'contract:approve'], ['execute', 'contract:execute']] as const) {
+      const h = hs[k];
+      expect(h.events[0]).toEqual({ type: 'run-started', command: cmd, env: ENV, head: null, flags: [] });
+      expect(h.steps()).toEqual(['check:pass', 'check-again:pass', 'send:pass']);
+      expect(h.events.some((e) => e.type === 'waiting' && e.for === 'env-name')).toBe(true);
+      expect(h.end()).toMatchObject({ verdict: 'pass', exit: 0 });
+    }
+    // The proposal links the steps: propose learns it from the chain, approve from --proposal.
+    expect(hs.propose.upgrade()).toEqual({ codeHash: hash, layout: 5, proposal: 0, member: A });
+    expect(hs.approve1.upgrade()).toEqual({ codeHash: hash, layout: 5, proposal: 0, member: A });
+    expect(hs.approve2.upgrade()).toEqual({ codeHash: hash, layout: 5, proposal: 0, member: B });
+    expect(hs.approve1.end()!.why).toMatch(/one more approval is needed/u);
+    expect(hs.approve2.end()!.why).toMatch(/passed: the upgrade is pending/u);
+    expect(hs.execute.upgrade()).toEqual({ codeHash: hash, layout: 5 });
+    expect(hs.verify.steps()).toEqual(['chain:pass', 'code:pass', 'layout-version:pass', 'pending-upgrade:pass', 'migration-flag:pass', 'balance:pass']);
+    expect(hs.verify.end()).toEqual({ type: 'run-ended', verdict: 'pass', exit: 0 });
+  });
+
+  it('with the CLIs\' recorder: one private events-only record per step under .secrets/<env>/runs, no key in any', async () => {
+    let t = Date.UTC(2026, 11, 16, 9);
+    // A folder of its own (fullPath sets the chain and its temp folders up afresh).
+    const root = testTempDir('hana-runs-');
+    const rec = (c: 'prepare' | 'propose' | 'approve' | 'execute' | 'verify') => createRecorder(`contract:${c}`, { root, folder: false, now: () => (t += 1000), warn: (l) => { throw new Error(l); } });
+    const r = { prepare: rec('prepare'), propose: rec('propose'), approve1: rec('approve'), approve2: rec('approve'), execute: rec('execute'), verify: rec('verify') };
+    await fullPath(r);
+    const runs = listRuns(ENV, { root });
+    expect(runs.map((x) => x.id.slice(17, -7))).toEqual(['contract-verify', 'contract-execute', 'contract-approve', 'contract-approve', 'contract-propose', 'contract-prepare']);
+    const dir = join(root, '.secrets', ENV, 'runs');
+    expect(readdirSync(dir).every((f) => f.endsWith('.jsonl'))).toBe(true);
+    for (const x of runs) {
+      expect(mode(x.file)).toBe(0o600);
+      const text = readFileSync(x.file, 'utf8');
+      for (const f of secretFragments(secrets)) expect(text).not.toContain(f);
+      const { events, bad } = readRunEvents(x.file);
+      expect(bad).toBe(0);
+      expect(events.at(-1)).toMatchObject({ type: 'run-ended', verdict: 'pass' });
+    }
+    expect(mode(dir)).toBe(0o700);
+  });
+
+  it('a dry run writes no record; a manifest these steps refuse (mainnet, not council-owned) writes none either', async () => {
+    await prepare();
+    const h = hook();
+    expect((await propose(A, withHook(h), ['--dry-run'])).code).toBe(0);
+    expect((await approve(0, A, withHook(h), ['--dry-run'])).code).toBe(1);
+    expect((await execute(withHook(h), ['--dry-run'])).code).toBe(1);
+    for (const manifest of [MANIFEST.replace('"network": "testnet"', '"network": "mainnet"'), MANIFEST.replace('"ownerKind": "sputnik"', '"ownerKind": "account"')]) {
+      await prepare(withHook(h, { manifest }));
+      await propose(A, withHook(h, { manifest }));
+      await verify(withHook(h, { manifest }));
+    }
+    expect(h.events).toEqual([]);
+  });
+
+  it('refused (no terminal; no record from prepare; before the wait) and stopped (the answer) say why, and send nothing', async () => {
+    const noTty = hook();
+    await propose(A, withHook(noTty, { tty: false }));
+    expect(noTty.events.map((e) => e.type)).toEqual(['run-started', 'run-ended']);
+    expect(noTty.end()).toMatchObject({ verdict: 'refused', exit: 1, why: expect.stringContaining('no terminal to ask on') });
+    const noRecord = hook();
+    await execute(withHook(noRecord));
+    expect(noRecord.end()).toMatchObject({ verdict: 'refused', why: expect.stringContaining('no record from contract:prepare') });
+    expect(noRecord.upgrade()).toEqual({});
+    await toPending();
+    const early = hook();
+    const e = await execute(withHook(early));
+    expect(e.sent).toEqual([]);
+    expect(early.steps()).toEqual(['check:fail']);
+    expect(early.end()).toMatchObject({ verdict: 'refused', why: expect.stringContaining('not executable yet') });
+    chain.now += DELAY + EXECUTE_MARGIN_MS;
+    const no = hook();
+    const n = await execute(withHook(no, { answer: 'nope' }));
+    expect(n.sent).toEqual([]);
+    expect(no.end()).toMatchObject({ verdict: 'stopped', why: 'the answer was not the env name' });
+  });
+
+  it('a send that fails after the answer: the send step fails and the end says a transaction may have been sent', async () => {
+    await prepare();
+    const h = hook();
+    const out: string[] = [];
+    const deps = depsFor(out, [], withHook(h));
+    const sim = chain.rpc();
+    deps.rpc = () => ({ ...sim, sendTx: async () => { throw new Error('Transaction 9xTx failed: ERR_MIN_BOND'); } });
+    expect(await contractPropose([ENV, '--member', A], deps)).toBe(1);
+    expect(h.steps()).toEqual(['check:pass', 'check-again:pass', 'send:fail']);
+    expect(h.end()).toMatchObject({ verdict: 'fail', exit: 1, why: expect.stringContaining('a transaction may have been sent') });
+  });
+
+  it('contract:verify before execute: each failing check, and the end names the first', async () => {
+    await toPending();
+    const h = hook();
+    expect((await verify(withHook(h))).code).toBe(1);
+    expect(h.steps()).toEqual(['chain:pass', 'code:fail', 'layout-version:fail', 'pending-upgrade:fail', 'migration-flag:pass', 'balance:pass']);
+    expect(h.end()).toMatchObject({ verdict: 'fail', failedAt: 'code', why: 'failed: Code, Layout version, Pending upgrade' });
+  });
+
+  it('contract:prepare: a failed build ends fail at the build step; a refusal (no full check) is refused', async () => {
+    const h = hook();
+    expect((await prepare(withHook(h, { deps: { build: () => { throw new Error('cargo exited 101'); } } }))).code).toBe(1);
+    expect(h.steps()).toEqual(['build:fail']);
+    expect(h.end()).toMatchObject({ verdict: 'fail', why: expect.stringContaining('the build failed: cargo exited 101') });
+    const r = hook();
+    await prepare(withHook(r, { deps: { readStamp: () => null } }));
+    expect(r.end()).toMatchObject({ verdict: 'refused' });
+  });
+
+  it('a hook that throws: every step sends, prints and exits as without it; said once per step on stderr', async () => {
+    const write = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      const broken = { onEvent: () => { throw new Error('hook broke'); } };
+      const a = await fullPath({ prepare: broken, propose: broken, approve1: broken, approve2: broken, execute: broken, verify: broken });
+      expect(write).toHaveBeenCalledTimes(6);
+      const b = await fullPath({ prepare: null, propose: null, approve1: null, approve2: null, execute: null, verify: null });
+      expect({ ...a, secrets: [] }).toEqual({ ...b, secrets: [] });
+    } finally {
+      write.mockRestore();
+    }
+  });
+
+  it('an error thrown by a step (a usage error after the record opened) ends the record as an error', async () => {
+    await prepare();
+    const h = hook();
+    await expect(contractApprove([ENV, '--member', A], depsFor([], [], withHook(h)))).rejects.toThrow(CliError);
+    expect(h.end()).toMatchObject({ verdict: 'error', exit: 1, why: expect.stringContaining('--proposal <id> is required') });
   });
 });

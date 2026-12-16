@@ -7,7 +7,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { manifestPath, repoRoot } from '@hana-id/env';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Stamp } from '../verify-stamp.mjs';
 import { CliError } from '../lib/cli.ts';
 import type { Cmd, GitRun, RunResult } from '../lib/deploy-env.ts';
@@ -32,6 +32,7 @@ import {
   snapshotPathOf,
   spawnCapture,
 } from '../lib/deploy-prepare.ts';
+import { type OnEvent, type RunEvent, sanitizeEvent } from '../lib/run-record.ts';
 import { testTempDir } from './temp.ts';
 
 const ENV = 'sandbox-dev';
@@ -189,7 +190,7 @@ interface Run {
   written: { file: string; value: PrepareRecord }[];
 }
 
-async function prepare(argv: string[], o: { w?: World; git?: Parameters<typeof fakeGit>[0]; manifest?: string | null; stamp?: Stamp | null; env?: NodeJS.ProcessEnv; override?: (s: string) => RunResult | undefined } = {}): Promise<Run> {
+async function prepare(argv: string[], o: { w?: World; git?: Parameters<typeof fakeGit>[0]; manifest?: string | null; stamp?: Stamp | null; env?: NodeJS.ProcessEnv; override?: (s: string) => RunResult | undefined; onEvent?: OnEvent } = {}): Promise<Run> {
   const w = o.w ?? world();
   const ran: string[] = [];
   const lines: string[] = [];
@@ -209,6 +210,7 @@ async function prepare(argv: string[], o: { w?: World; git?: Parameters<typeof f
     now: () => (t += 1000),
     secretsEnvDir: () => SECRETS,
     writeRecord: (file, value) => written.push({ file, value: structuredClone(value) }),
+    ...(o.onEvent ? { onEvent: o.onEvent } : {}),
   };
   const code = await deployPrepare(argv, deps);
   return { code, ran, out: lines.join('\n'), asked: [], written };
@@ -245,6 +247,7 @@ async function migrate(
     /** What happens while the question waits (another session, a git pull, the clock). */
     whileAsked?: (w: World, g: GitState) => number | void;
     env?: NodeJS.ProcessEnv;
+    onEvent?: OnEvent;
   } = {},
 ): Promise<Run & { w: World }> {
   const w = o.w ?? world();
@@ -280,6 +283,7 @@ async function migrate(
     },
     interactive: () => o.interactive ?? true,
     interrupted: () => o.interruptAfter !== undefined && ran.length >= o.interruptAfter,
+    ...(o.onEvent ? { onEvent: o.onEvent } : {}),
   };
   const code = await deployMigrate(argv, deps);
   if (read.length) expect(read).toEqual([RECORD]);
@@ -1004,5 +1008,163 @@ describe('spawnCapture (the real runner, on node -e only)', () => {
     expect(r2.output).toBe('❌\n');
     const missing = await spawnCapture({ argv: ['hana-no-such-program-deploy-prepare'], env: {} }, { show: false }, { cwd: dir, env: { PATH: '' } });
     expect(missing.code).toBe(127);
+  });
+});
+
+// ---- the run record (D1093) ----
+
+/** The events a run gives its hook, each as the recorder would keep it (sanitized: nothing else is written). */
+function hook(): { onEvent: OnEvent; events: RunEvent[]; types: () => string[]; steps: () => string[]; end: () => Extract<RunEvent, { type: 'run-ended' }> | undefined } {
+  const events: RunEvent[] = [];
+  return {
+    onEvent: (e) => {
+      const kept = sanitizeEvent(e);
+      expect(kept).not.toBeNull();
+      events.push(e);
+    },
+    events,
+    types: () => events.map((e) => e.type),
+    steps: () => events.flatMap((e) => (e.type === 'step-ended' ? [`${e.step}:${e.verdict}`] : [])),
+    end: () => events.find((e): e is Extract<RunEvent, { type: 'run-ended' }> => e.type === 'run-ended'),
+  };
+}
+/** Nothing a run prints of a database's state: no bookmark, no snapshot path, no command's output. */
+const noOutputIn = (events: RunEvent[]) => {
+  const all = JSON.stringify(events);
+  for (const x of [BOOKMARK, BOOKMARK2, SNAPSHOT, FRESH, 'ledger-snapshot-2026', 'Executed', '🌀']) expect(all).not.toContain(x);
+};
+
+describe('deploy:prepare: its run record (D1093)', () => {
+  it('each read as a step, then the end; the same output, reads and record as without the hook', async () => {
+    const h = hook();
+    const withHook = await prepare([ENV], { onEvent: h.onEvent });
+    const without = await prepare([ENV]);
+    expect(withHook).toEqual(without);
+    expect(h.events[0]).toEqual({ type: 'run-started', command: 'deploy:prepare', env: ENV, head: HEAD, flags: [] });
+    expect(h.steps()).toEqual(['app-names:pass', 'waiting-ledger:pass', 'waiting-api:pass', 'waiting-issuer:pass', 'waiting-console:pass', 'waiting-watchdog:pass', 'secrets:pass', 'restore-api:pass', 'ledger-snapshot:pass']);
+    expect(h.end()).toEqual({ type: 'run-ended', verdict: 'pass', exit: 0 });
+    expect(h.types().filter((t) => t === 'run-ended')).toHaveLength(1);
+    noOutputIn(h.events);
+  });
+
+  it('a read that fails: that step fails and the run ends fail, with the same output as without the hook', async () => {
+    const fail = (s: string) => (s === list('issuer') ? { code: 1, output: 'Authentication error [code: 10000]\n' } : undefined);
+    const h = hook();
+    const a = await prepare([ENV], { override: fail, onEvent: h.onEvent });
+    expect(a).toEqual(await prepare([ENV], { override: fail }));
+    expect(a.code).toBe(1);
+    expect(h.steps()).toContain('waiting-issuer:fail');
+    expect(h.end()).toMatchObject({ verdict: 'fail', exit: 1 });
+  });
+
+  it('a refusal (a dirty tree) is recorded as refused; a mainnet or missing manifest writes no record', async () => {
+    const h = hook();
+    expect((await prepare([ENV], { git: { status: ' M x' }, onEvent: h.onEvent })).code).toBe(1);
+    expect(h.types()).toEqual(['run-started', 'run-ended']);
+    expect(h.end()).toMatchObject({ verdict: 'refused', exit: 1 });
+    expect(h.end()!.why).toMatch(/uncommitted|changes/u);
+    const none = hook();
+    await prepare([ENV], { manifest: MANIFEST.replace('"network": "testnet"', '"network": "mainnet"'), onEvent: none.onEvent });
+    await prepare([ENV], { manifest: null, onEvent: none.onEvent });
+    expect(none.events).toEqual([]);
+  });
+
+  it('a hook that throws changes nothing: same output, same exit, said once on stderr', async () => {
+    const write = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      const a = await prepare([ENV], {
+        onEvent: () => {
+          throw new Error('hook broke');
+        },
+      });
+      expect(a).toEqual(await prepare([ENV]));
+      expect(write).toHaveBeenCalledTimes(1);
+    } finally {
+      write.mockRestore();
+    }
+  });
+});
+
+describe('deploy:migrate: its run record (D1093)', () => {
+  it('the happy path: still-waiting reads, the question, the snapshot, the restore point, each apply, the ledger check, the end', async () => {
+    const h = hook();
+    const a = await migrate([ENV], { onEvent: h.onEvent });
+    const b = await migrate([ENV]);
+    expect({ ...a, w: undefined }).toEqual({ ...b, w: undefined });
+    expect(a.code).toBe(0);
+    expect(h.events[0]).toEqual({ type: 'run-started', command: 'deploy:migrate', env: ENV, head: HEAD, flags: [] });
+    expect(h.types()).toContain('waiting');
+    expect(h.types().indexOf('waiting')).toBeLessThan(h.events.findIndex((e) => e.type === 'step-started' && e.step === 'ledger-snapshot'));
+    expect(h.steps()).toEqual(['waiting-ledger:pass', 'waiting-api:pass', 'waiting-issuer:pass', 'waiting-console:pass', 'waiting-watchdog:pass', 'ledger-snapshot:pass', 'restore-api:pass', 'apply-ledger:pass', 'apply-api:pass', 'ledger-compare:pass']);
+    expect(h.end()).toEqual({ type: 'run-ended', verdict: 'pass', exit: 0, deployed: ['apply-ledger', 'apply-api'], partly: null });
+    noOutputIn(h.events);
+  });
+
+  it('--yes: no question; a dry run writes no record', async () => {
+    const h = hook();
+    await migrate([ENV, '--yes'], { onEvent: h.onEvent });
+    expect(h.events[0]).toMatchObject({ flags: ['--yes'] });
+    expect(h.types()).not.toContain('waiting');
+    const dry = hook();
+    const d = await migrate([ENV, '--dry-run'], { onEvent: dry.onEvent });
+    expect(d).toMatchObject({ code: 0 });
+    expect(dry.events).toEqual([]);
+  });
+
+  it('a failure part-way: the apply fails, the end says what changed and what may be partly changed', async () => {
+    const override = (s: string, w: World) => (s === apply('api') ? ((w.pending.api = ['0041_instant_signin_alerts.sql']), { code: 1, output: applyOutput(D1.api, ['0040_instant_signin.sql', '0041_instant_signin_alerts.sql'], 1) }) : undefined);
+    const h = hook();
+    const a = await migrate([ENV], { override, onEvent: h.onEvent });
+    expect({ ...a, w: undefined }).toEqual({ ...(await migrate([ENV], { override })), w: undefined });
+    expect(a.code).toBe(1);
+    expect(h.steps().slice(-2)).toEqual(['apply-ledger:pass', 'apply-api:fail']);
+    expect(h.end()).toMatchObject({ verdict: 'fail', exit: 1, failedAt: 'apply-api', deployed: ['apply-ledger'], partly: 'apply-api' });
+    noOutputIn(h.events);
+  });
+
+  it('the person\'s answer is not the env name: stopped, nothing applied', async () => {
+    const h = hook();
+    expect((await migrate([ENV], { answer: 'no', onEvent: h.onEvent })).code).toBe(1);
+    expect(h.end()).toMatchObject({ verdict: 'stopped', why: 'the answer was not the env name' });
+    expect(h.steps().some((s) => s.startsWith('apply-'))).toBe(false);
+  });
+
+  it('refusals: no record from prepare, a changed waiting list; Ctrl-C before the first database is stopped', async () => {
+    const h = hook();
+    await migrate([ENV], { record: null, onEvent: h.onEvent });
+    expect(h.end()).toMatchObject({ verdict: 'refused', exit: 1 });
+    expect(h.end()!.why).toMatch(/no record from deploy:prepare/u);
+    const changed = hook();
+    await migrate([ENV], { w: world({ issuer: ['0003_new.sql'] }), onEvent: changed.onEvent });
+    expect(changed.steps()).toContain('waiting-issuer:fail');
+    expect(changed.end()).toMatchObject({ verdict: 'refused' });
+    const ctrlc = hook();
+    const ran = await migrate([ENV], { interruptAfter: 0, onEvent: ctrlc.onEvent });
+    expect(ran.code).toBe(1);
+    expect(ctrlc.end()).toMatchObject({ verdict: 'stopped', failedAt: 'apply-ledger', deployed: [], partly: null });
+  });
+
+  it('the ledger check reading "kept": the run ends fail at ledger-compare, every apply done', async () => {
+    const override = (s: string) => (s.startsWith(`corepack pnpm --filter @hana-id/scripts run ledger-check ${ENV} compare`) ? { code: 0, output: compareOutput('Verdict: kept, 2 rows the env wrote since.') } : undefined);
+    const h = hook();
+    expect((await migrate([ENV], { override, onEvent: h.onEvent })).code).toBe(1);
+    expect(h.steps().at(-1)).toBe('ledger-compare:fail');
+    expect(h.end()).toMatchObject({ verdict: 'fail', failedAt: 'ledger-compare', deployed: ['apply-ledger', 'apply-api'] });
+  });
+
+  it('a hook that throws changes nothing: the same output, commands and exit', async () => {
+    const write = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      const a = await migrate([ENV], {
+        onEvent: () => {
+          throw new Error('hook broke');
+        },
+      });
+      const b = await migrate([ENV]);
+      expect({ ...a, w: undefined }).toEqual({ ...b, w: undefined });
+      expect(write).toHaveBeenCalledTimes(1);
+    } finally {
+      write.mockRestore();
+    }
   });
 });

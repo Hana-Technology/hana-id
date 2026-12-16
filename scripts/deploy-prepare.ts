@@ -5,6 +5,7 @@
 // next command. Changes nothing on the env. See lib/deploy-prepare.ts and docs/operations.md "Simpler deploy".
 import { run } from './lib/cli.ts';
 import { DEPLOY_PREPARE_USAGE, deployPrepare } from './lib/deploy-prepare.ts';
+import { createRecorder } from './lib/run-record.ts';
 
 run(async () => {
   const argv = process.argv.slice(2);
@@ -12,5 +13,7 @@ run(async () => {
     console.log(DEPLOY_PREPARE_USAGE);
     return;
   }
-  process.exitCode = await deployPrepare(argv);
+  // The run record (D1093): the run's events only, in .secrets/<env>/runs/, for the deploy console.
+  const rec = createRecorder('deploy:prepare', { folder: false });
+  process.exitCode = await deployPrepare(argv, { onEvent: rec.onEvent });
 }, DEPLOY_PREPARE_USAGE);

@@ -37,6 +37,7 @@ import { parseD1Json } from './d1.ts';
 import { GROUPS, d1Targets, pendingMigrations, secretNamesOf } from './deploy-check.ts';
 import { type Cmd, type GitRun, NOTED_VARIABLES, type Preflight, type RunResult, askOnTerminal, defaultManifestText, defaultReadStamp, judgeD1List, judgeLedgerList, preflight, showCmd, signalStatus, verifyLines } from './deploy-env.ts';
 import { type SecretName, type WorkerTarget, workerSecretNames, workerTargets } from './env-secrets.ts';
+import { type OnEvent, type RunEvents, type RunStepKind, runEvents } from './run-record.ts';
 import { readSecretJson, secretsDir, writeSecretJson } from './secrets.ts';
 
 export const DEPLOY_PREPARE_USAGE = `Usage: pnpm deploy:prepare <env>
@@ -110,6 +111,12 @@ interface CommonDeps {
   now?: () => number;
   /** `.secrets/<env>` (validates the name). */
   secretsEnvDir?: (env: string) => string;
+  /**
+   * What the run does, as data (D1086, D1093): its start, each read or database change with its verdict, the question,
+   * its end. For the deploy console; nothing else changes without it, and a hook that throws never stops the run. Never
+   * a command's output, an env value, a bookmark or a snapshot's path. deploy:all strips it: its own record has the legs.
+   */
+  onEvent?: OnEvent;
 }
 
 export interface PrepareDeps extends CommonDeps {
@@ -314,10 +321,18 @@ function shellNote(processEnv: NodeJS.ProcessEnv, env: string, log: (l: string) 
 export async function deployPrepare(argv: readonly string[], deps: PrepareDeps = {}): Promise<number> {
   const { env } = envArg(argv, { booleans: [] });
   const log = deps.log ?? ((l: string) => console.log(l));
-  const o = await runPrepare(env, deps);
+  const ev = runEvents(deps.onEvent);
+  let o: PrepareOutcome;
+  try {
+    o = await runPrepare(env, deps, 'deploy:prepare', ev);
+  } catch (e) {
+    ev.end({ verdict: 'error', exit: 1, why: (e as Error).message });
+    throw e;
+  }
   for (const l of [...o.summary, ...o.next]) log(l);
   return o.code;
 }
+
 
 /** What prepare found, for deploy:prepare to print and for deploy:all (D1051) to build its one summary on. */
 export interface PrepareOutcome {
@@ -335,22 +350,28 @@ export interface PrepareOutcome {
 
 /**
  * deploy:prepare's work: the checks, the reads (each logged as it runs), the record. The summary comes back unprinted.
- * `command`: which command runs it (deploy:all names itself in the refusals' "run this again").
+ * `command`: which command runs it (deploy:all names itself in the refusals' "run this again"). `ev`: deploy:prepare's
+ * own run record (D1093); deploy:all gives none (its record has the prepare leg).
  */
-export async function runPrepare(env: string, deps: PrepareDeps = {}, command = 'deploy:prepare'): Promise<PrepareOutcome> {
+export async function runPrepare(env: string, deps: PrepareDeps = {}, command = 'deploy:prepare', ev?: RunEvents): Promise<PrepareOutcome> {
   const log = deps.log ?? ((l: string) => console.log(l));
   const now = deps.now ?? Date.now;
   const run = deps.run ?? spawnCapture;
   const pre = checks(command, env, deps);
-  const failed = (summary: string[], secrets: SecretFindings | null = null): PrepareOutcome => ({ code: 1, summary, next: [], record: null, secrets, pre });
+  if (pre.manifest) ev?.start({ type: 'run-started', command: 'deploy:prepare', env, head: pre.head, flags: [] });
+  const evStep = (id: string, kind: RunStepKind, title: string) => ev?.step(id, kind, title) ?? (() => undefined);
+  const failed = (summary: string[], secrets: SecretFindings | null = null): PrepareOutcome => {
+    ev?.end({ verdict: pre.refusals.length || !pre.manifest || !pre.head ? 'refused' : 'fail', exit: 1, why: (pre.refusals.length ? pre.refusals : failures).join(' · ') || 'see the terminal' });
+    return { code: 1, summary, next: [], record: null, secrets, pre };
+  };
 
+  const failures: string[] = [];
   log(`${command === 'deploy:prepare' ? 'deploy:prepare' : `${command}: prepare`} ${env}: reads only, changes nothing on ${env}`);
   shellNote(deps.env ?? process.env, env, log);
   if (pre.refusals.length || !pre.manifest || !pre.head) {
     return failed(['', ...pre.refusals.map((r) => `REFUSED: ${r}`), '\nNothing was read and no record was written. Fix the above, then run this again:', `  corepack pnpm ${command} ${env}`]);
   }
   const m = pre.manifest;
-  const failures: string[] = [];
   const step = async (title: string, c: Cmd, show = false): Promise<RunResult> => {
     log(`── ${title}\n$ ${showCmd(c)}`);
     return run(c, { show });
@@ -359,12 +380,15 @@ export async function runPrepare(env: string, deps: PrepareDeps = {}, command = 
   // a. The app names the naming rule shows as "Unnamed app" (D974's deploy check, PR 232).
   let looks: string[] | null = null;
   {
+    const done = evStep('app-names', 'read', 'app names to look at');
     const r = await step('app names to look at', appNamesCmd(m));
     try {
       if (r.code !== 0) throw new Error(`exit ${r.code}`);
       looks = appsToLookAt(parseD1Json<{ id?: unknown; name?: unknown }>(r.output));
+      done('pass', looks.length ? `${looks.length} to look at` : undefined);
     } catch (e) {
       failures.push(`the app names could not be read (${(e as Error).message}): logged in to ${env}'s Cloudflare account?`);
+      done('fail', failures.at(-1));
     }
   }
 
@@ -372,33 +396,48 @@ export async function runPrepare(env: string, deps: PrepareDeps = {}, command = 
   const dbs = databasesOf(m);
   const unread = new Set<string>();
   for (const e of dbs) {
+    const done = evStep(`waiting-${e.key}`, 'read', `waiting migrations: ${dbLabel(e)}`);
     const r = await step(`waiting migrations: ${dbLabel(e)}`, listCmd(m, e));
     const p = readPending(env, e, r);
     if ('why' in p) {
       unread.add(e.key);
       failures.push(p.why);
-    } else e.pending = p.pending;
+      done('fail', p.why);
+    } else {
+      e.pending = p.pending;
+      done('pass', p.pending.length ? `${p.pending.length} waiting` : 'none waiting');
+    }
   }
 
   // c. Secrets, by name only: this build's table against each deployed Worker's names (never a value or a file).
+  const secretsDone = evStep('secrets', 'read', 'secrets, by name');
   const secrets = await readSecretFindings(m, step);
+  secretsDone('pass', [secrets.missing.length ? `${secrets.missing.length} missing` : '', secrets.unread.length ? `${secrets.unread.length} not checked` : ''].filter(Boolean).join(', ') || undefined);
 
   // d. A restore point of each D1 that will change.
   const restorePoints: RestorePoint[] = [];
   for (const e of dbs.filter((x) => x.db && x.pending.length)) {
+    const done = evStep(`restore-${e.key}`, 'read', `restore point: ${dbLabel(e)}`);
     const r = await step(`restore point: ${dbLabel(e)}`, bookmarkCmd(e, accountFor(m, e.key)));
     const bookmark = r.code === 0 ? bookmarkOf(r.output) : null;
-    if (bookmark) restorePoints.push({ key: e.key, db: e.db!, dir: e.dir!, bookmark, at: new Date(now()).toISOString() });
-    else failures.push(`no Time Travel bookmark of ${e.db} could be read (exit ${r.code})`);
+    if (bookmark) {
+      restorePoints.push({ key: e.key, db: e.db!, dir: e.dir!, bookmark, at: new Date(now()).toISOString() });
+      done('pass');
+    } else {
+      failures.push(`no Time Travel bookmark of ${e.db} could be read (exit ${r.code})`);
+      done('fail', failures.at(-1));
+    }
   }
 
   // e. The ledger snapshot, when the API's D1 will change (the comparison after it reads the API's ledger tables).
   let snapshot: string | null = null;
   const api = dbs.find((e) => e.key === 'api');
   if (api?.pending.length) {
+    const done = evStep('ledger-snapshot', 'read', 'ledger snapshot (API D1)');
     const r = await step('ledger snapshot (API D1)', snapshotCmd(env), true);
     snapshot = r.code === 0 ? snapshotPathOf(r.output) : null;
     if (!snapshot) failures.push(`the ledger snapshot failed (exit ${r.code}; its output is above)`);
+    done(snapshot ? 'pass' : 'fail', snapshot ? undefined : failures.at(-1));
   }
 
   // The summary.
@@ -461,6 +500,7 @@ export async function runPrepare(env: string, deps: PrepareDeps = {}, command = 
     next.push(`Next: no database change is waiting. ${secretStep ? `${secretStep[0]!.toUpperCase()}${secretStep.slice(1)}, then deploy:` : 'Deploy:'}`);
     next.push(`  corepack pnpm deploy:env ${env}`);
   }
+  ev?.end({ verdict: 'pass', exit: 0, ...(secrets.missing.length ? { why: `${secrets.missing.length} secret${secrets.missing.length === 1 ? '' : 's'} MISSING on the deployed Workers` } : {}) });
   return { code: 0, summary: out, next, record, secrets, pre };
 }
 
@@ -498,6 +538,16 @@ const sameSet = (a: readonly string[], b: readonly string[]): boolean => sameLis
 
 /** Runs deploy:migrate; returns the exit code (0: every listed migration applied and the ledger reads identical). */
 export async function deployMigrate(argv: readonly string[], deps: MigrateDeps = {}): Promise<number> {
+  const ev = runEvents(deps.onEvent);
+  try {
+    return await runMigrate(argv, deps, ev);
+  } catch (e) {
+    ev.end({ verdict: 'error', exit: 1, why: (e as Error).message });
+    throw e;
+  }
+}
+
+async function runMigrate(argv: readonly string[], deps: MigrateDeps, ev: RunEvents): Promise<number> {
   const { env, args } = envArg(argv, { booleans: ['dry-run', 'yes'] });
   const dryRun = args.flag('dry-run');
   const yes = args.flag('yes');
@@ -506,10 +556,13 @@ export async function deployMigrate(argv: readonly string[], deps: MigrateDeps =
   const run = deps.run ?? spawnCapture;
   const pre = checks('deploy:migrate', env, deps);
   const nothing = 'Nothing was changed.';
+  // The run record (D1093): a dry run writes none, as deploy:env's.
+  if (!dryRun && pre.manifest) ev.start({ type: 'run-started', command: 'deploy:migrate', env, head: pre.head, flags: yes ? ['--yes'] : [] });
 
   log(`deploy:migrate ${env}${dryRun ? ' (dry run: nothing is read or changed)' : ''}`);
   shellNote(deps.env ?? process.env, env, log);
   const refuse = (lines: string[], after = nothing): number => {
+    ev.end({ verdict: 'refused', exit: 1, why: lines.join(' · ') });
     log('');
     for (const l of lines) log(`REFUSED: ${l}`);
     log(`\n${after}`);
@@ -540,6 +593,7 @@ export async function deployMigrate(argv: readonly string[], deps: MigrateDeps =
   for (const n of pre.notes) log(`  note:     ${n}`);
   for (const w of pre.warnings) log(`\n!!! WARNING: ${w}`);
   if (!todo.length) {
+    ev.end({ verdict: 'pass', exit: 0, why: 'nothing to apply', deployed: [] });
     log(`\nNothing to apply: deploy:prepare found every database up to date. ${nothing}`);
     log(`Next: corepack pnpm deploy:env ${env}`);
     return 0;
@@ -562,17 +616,25 @@ export async function deployMigrate(argv: readonly string[], deps: MigrateDeps =
   // The waiting list must be exactly the record's (reads only).
   const changedLists: string[] = [];
   for (const d of record.databases) {
+    const done = ev.step(`waiting-${d.key}`, 'read', `still waiting? ${dbLabel(d)}`);
     log(`── still waiting? ${dbLabel(d)}`);
     const p = readPending(env, d, await run(listCmd(m, d), { show: false }));
-    if ('why' in p) return refuse([p.why]);
-    if (!sameList(p.pending, d.pending)) changedLists.push(`${dbLabel(d)}: deploy:prepare listed ${d.pending.join(', ') || 'none'}, now ${p.pending.join(', ') || 'none'}`);
+    if ('why' in p) {
+      done('fail', p.why);
+      return refuse([p.why]);
+    }
+    const same = sameList(p.pending, d.pending);
+    if (!same) changedLists.push(`${dbLabel(d)}: deploy:prepare listed ${d.pending.join(', ') || 'none'}, now ${p.pending.join(', ') || 'none'}`);
+    done(same ? 'pass' : 'fail', same ? undefined : changedLists.at(-1));
   }
   if (changedLists.length) return refuse([`the waiting migrations changed since deploy:prepare:\n    ${changedLists.join('\n    ')}`], `${nothing} Run deploy:prepare again, then this:\n  corepack pnpm deploy:prepare ${env}`);
   plan();
 
   if (!yes) {
+    ev.emit({ type: 'waiting', for: 'env-name' });
     const answer = (await (deps.ask ?? askOnTerminal)(`\nThis changes ${todo.length} database${todo.length === 1 ? '' : 's'} of ${env}. Type the env name (${env}) to go on: `)).trim();
     if (answer !== env) {
+      ev.end({ verdict: 'stopped', exit: 1, why: answer === '' ? 'no answer was read' : 'the answer was not the env name' });
       log(`Stopped: ${nothing}${answer === '' ? ' No answer was read: run it in your own terminal, or pass --yes.' : ''}`);
       return 1;
     }
@@ -598,17 +660,21 @@ export async function deployMigrate(argv: readonly string[], deps: MigrateDeps =
   let snapshot: string | null = null;
   if (api) {
     const c = snapshotCmd(env);
+    const done = ev.step('ledger-snapshot', 'read', 'ledger snapshot (API D1), just before the change');
     log(`── ledger snapshot (API D1), just before the change\n$ ${showCmd(c)}`);
     const r = await run(c, { show: true });
     snapshot = r.code === 0 ? snapshotPathOf(r.output) : null;
+    done(snapshot && isLedgerFile(snapshot, dir) ? 'pass' : 'fail', snapshot && isLedgerFile(snapshot, dir) ? undefined : `the ledger snapshot failed (exit ${r.code})`);
     if (!snapshot || !isLedgerFile(snapshot, dir)) return refuse([`the ledger snapshot failed (exit ${r.code}${snapshot ? `; it wrote ${snapshot}, not a ledger-check file in .secrets/${env}/` : ''}): nothing is changed without one`]);
   }
   // Then fresh restore points, just before the first change: a restore to one loses only what was written since.
   const points: RestorePoint[] = [];
   for (const d of todo.filter((x) => x.db)) {
+    const done = ev.step(`restore-${d.key}`, 'read', `restore point: ${dbLabel(d)}`);
     log(`── restore point: ${dbLabel(d)}`);
     const r = await run(bookmarkCmd(d, accountFor(m, d.key)), { show: false });
     const bookmark = r.code === 0 ? bookmarkOf(r.output) : null;
+    done(bookmark ? 'pass' : 'fail', bookmark ? undefined : `no Time Travel bookmark of ${d.db} could be read (exit ${r.code})`);
     if (!bookmark) return refuse([`no Time Travel bookmark of ${d.db} could be read (exit ${r.code}): nothing is changed without one`]);
     points.push({ key: d.key, db: d.db!, dir: d.dir!, bookmark, at: new Date(now()).toISOString() });
     log(`   ${d.db}: bookmark ${bookmark}`);
@@ -616,6 +682,9 @@ export async function deployMigrate(argv: readonly string[], deps: MigrateDeps =
   const ledgerBefore = new Date(now()).toISOString();
 
   const changed: string[] = [];
+  /** The apply steps that finished, and the one running (the run record's, D1093). */
+  const applied: string[] = [];
+  let applying: ((verdict: 'pass' | 'fail', why?: string) => void) | null = null;
   const restoreFor = (keys: readonly string[]): string[] => {
     const lines: string[] = [];
     for (const k of keys) {
@@ -637,11 +706,15 @@ export async function deployMigrate(argv: readonly string[], deps: MigrateDeps =
     ];
     const keys = [...todo.slice(0, todo.indexOf(at)).map((d) => d.key), ...(partly !== null ? [at.key] : [])];
     if (keys.length) lines.push('To undo, once you know what failed (docs/operations.md "Restoring a D1 database (Time Travel)"):', ...restoreFor(keys));
+    applying?.('fail', why);
+    const interrupted = partly === null && why.startsWith('interrupted');
+    ev.end({ verdict: changed.length || partly !== null ? 'fail' : interrupted ? 'stopped' : 'refused', exit: 1, failedAt: `apply-${at.key}`, why, deployed: [...applied], partly: partly !== null ? `apply-${at.key}` : null });
     for (const l of lines) log(l);
     return 1;
   };
 
   for (const d of todo) {
+    applying = ev.step(`apply-${d.key}`, 'apply', `apply: ${dbLabel(d)}`);
     if (deps.interrupted?.()) return stop(d, 'interrupted (Ctrl-C) before it started', null);
     // Just before each database: the same checkout, and exactly the approved files waiting (H1).
     const movedNow = drift();
@@ -683,13 +756,24 @@ export async function deployMigrate(argv: readonly string[], deps: MigrateDeps =
       if (why) return stop(d, why, detail);
     }
     changed.push(`${dbLabel(d)} (${d.pending.join(', ')})`);
+    applying?.('pass', `${d.pending.length} applied`);
+    applied.push(`apply-${d.key}`);
+    applying = null;
     log(`   done: ${dbLabel(d)}`);
   }
 
   if (api) {
     const c = compareCmd(env, snapshot!);
+    const done = ev.step('ledger-compare', 'check', 'ledger check (must read identical)');
     log(`\n── ledger check (must read identical)\n$ ${showCmd(c)}`);
     const r = await run(c, { show: true });
+    const compared = (why: string): void => {
+      done('fail', why);
+      ev.end({ verdict: 'fail', exit: 1, failedAt: 'ledger-compare', why, deployed: [...applied], partly: null });
+    };
+    if (isKept(r)) compared(`the ledger check read "kept", not "identical"`);
+    else if (!isIdentical(r)) compared(`the ledger check did not read "identical" (exit ${r.code}); every migration was applied`);
+    else done('pass');
     if (isKept(r)) {
       // The runbook's "go on" verdict ("Ledger rebuild"), but not the "identical" the Tech Lead asked this to require:
       // it stops, plainly, without nudging a restore that would throw real writes away (M3).
@@ -720,6 +804,7 @@ export async function deployMigrate(argv: readonly string[], deps: MigrateDeps =
       return 1;
     }
   }
+  ev.end({ verdict: 'pass', exit: 0, deployed: [...applied], partly: null });
   log('');
   log(`OK: ${changed.join('; ')}${api ? '; the ledger check reads identical' : ''}.`);
   if (points.length) log(`Restore points taken before the change: ${points.map((p) => `${p.db} ${p.bookmark}`).join(', ')}.`);

@@ -15,10 +15,13 @@ async function get(path) {
 }
 const q = (path, extra = {}) => `${path}?${new URLSearchParams({ env: state.env, ...extra })}`;
 
+/** A deploy or a contract step runs now (the page then reads every 2 s). */
+const running = () => state.runs?.latest?.status === 'running' || state.runs?.upgrades?.[0]?.running === true;
+
 function paint() {
   $('landed').innerHTML = renderLanded(state.landed, state.wrangler, { busy: state.wranglerBusy, error: state.wranglerError });
   $('run').innerHTML = renderRun(state.runs, { log: state.log });
-  $('run-title').textContent = state.runs?.latest?.status === 'running' ? 'Deploy in progress' : 'Last deploy';
+  $('run-title').textContent = running() ? 'Deploy in progress' : 'Last deploy';
   paintContract();
   $('history').innerHTML = renderHistory(state.runs);
 }
@@ -67,7 +70,7 @@ async function loadRuns() {
     state.runs = { error: e.message };
   }
   keepOpen('run', renderRun(state.runs, { log: state.log }));
-  $('run-title').textContent = state.runs?.latest?.status === 'running' ? 'Deploy in progress' : 'Last deploy';
+  $('run-title').textContent = running() ? 'Deploy in progress' : 'Last deploy';
   keepOpen('history', renderHistory(state.runs));
 }
 
@@ -132,8 +135,7 @@ async function start() {
   setInterval(() => {
     tick++;
     if (document.hidden) return;
-    const running = state.runs?.latest?.status === 'running';
-    if (running || tick % 15 === 0) void loadRuns();
+    if (running() || tick % 15 === 0) void loadRuns();
     if (tick % 60 === 0) void loadLanded();
     if (tick % 30 === 0) void loadContract();
     else if (state.contract?.pending) paintContract();

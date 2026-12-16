@@ -52,3 +52,6 @@ details[open] > summary { margin-bottom: 8px; }
 .log { max-height: 360px; overflow: auto; background: var(--jp-ink-surface); color: var(--jp-ink-fg); padding: 12px; border-radius: var(--jp-radius-md); white-space: pre-wrap; overflow-wrap: anywhere; }
 .foot { color: var(--jp-fg-muted); font-size: var(--jp-text-sm); text-align: center; }
 .jp-alert ul { margin: 0; padding-left: 18px; }
+.upgrade { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--jp-border); display: grid; gap: 6px; }
+.upgrade h3 { margin: 0; font-size: var(--jp-text-xs); letter-spacing: var(--jp-tracking-caps); text-transform: uppercase; color: var(--jp-fg-muted); font-weight: var(--jp-weight-semibold); }
+.small { font-size: var(--jp-text-xs); margin-top: 2px; }

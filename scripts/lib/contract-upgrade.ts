@@ -41,6 +41,7 @@ import { cargoBuildWasm, executeUpgradeAction } from './deploy-run.ts';
 import { credentialsDir, KEY_POOLS, type KeyPool, loadLegacyCredential } from './keys.ts';
 import { type AccessKeyListEntry, type AccountView, codeHashOf, explorerTx, formatNear, NearRpc, STORAGE_YOCTO_PER_BYTE } from './near.ts';
 import { castVoteTx, descriptionPrefix } from './owner-tx.ts';
+import { type OnEvent, type RunEvents, runEvents } from './run-record.ts';
 import { readSecretJson, secretsDir, writeSecretJson } from './secrets.ts';
 import {
   ADD_PROPOSAL_GAS,
@@ -174,6 +175,30 @@ export interface UpgradeDeps {
   /** The pinned Sputnik DAO code hash (default contracts/sputnik/pin.json). */
   sputnikCodeHash?: string;
   sputnikPolicy?: SputnikPolicy;
+  /**
+   * What the step does, as data (D1086, D1093), for the deploy console: its start, the build it works on (code hash,
+   * proposal, member: public values), each check and the send with its verdict, the question, its end. It only
+   * observes: without it nothing changes, and a hook that throws never stops the step. Never a key, a key file's
+   * contents, a signature or a transaction. A --dry-run writes none.
+   */
+  onEvent?: OnEvent;
+}
+
+/**
+ * Runs one step with its run record (D1093): an error ends the record before it is thrown on, and a step that returned
+ * without ending its record ends it by its exit code.
+ */
+async function recorded(deps: UpgradeDeps, f: (ev: RunEvents) => Promise<number>): Promise<number> {
+  const ev = runEvents(deps.onEvent);
+  let code: number;
+  try {
+    code = await f(ev);
+  } catch (e) {
+    ev.end({ verdict: 'error', exit: 1, why: (e as Error).message });
+    throw e;
+  }
+  if (!ev.ended()) ev.end({ verdict: code === 0 ? 'pass' : 'fail', exit: code });
+  return code;
 }
 
 // ---- small pieces ----
@@ -496,6 +521,10 @@ export function recordProblem(v: unknown, o: { env: string; head?: string; now: 
 // ---- contract:prepare ----
 
 export async function contractPrepare(argv: readonly string[], deps: UpgradeDeps = {}): Promise<number> {
+  return recorded(deps, (ev) => runContractPrepare(argv, deps, ev));
+}
+
+async function runContractPrepare(argv: readonly string[], deps: UpgradeDeps, ev: RunEvents): Promise<number> {
   const { env } = parseStep(argv, {});
   const log = deps.log ?? ((l: string) => console.log(l));
   const now = deps.now ?? Date.now;
@@ -515,14 +544,21 @@ export async function contractPrepare(argv: readonly string[], deps: UpgradeDeps
   const refusals = [...pre.refusals];
   const envWhy = pre.manifest ? envProblem(pre.manifest) : null;
   if (envWhy) refusals.push(envWhy);
+  // The run record opens once the env is a sandbox env these steps act on (as deploy:all's: PR 441's review, L5).
+  if (pre.manifest && !envWhy) ev.start({ type: 'run-started', command: 'contract:prepare', env, head: pre.head, flags: [] });
   if (refusals.length || !pre.manifest || !pre.head) {
+    ev.end({ verdict: 'refused', exit: 1, why: refusals.join(' · ') });
     log('');
     for (const r of refusals) log(`REFUSED: ${r}`);
     log(`\nNothing was built or read, and no record was written. Fix the above, then run this again:\n  ${cmd('prepare', env)}`);
     return 1;
   }
   const m = pre.manifest;
+  /** The record's step running now (build, then chain). */
+  let open: ((verdict: 'pass' | 'fail', why?: string) => void) | null = null;
   const fail = (lines: string[]): number => {
+    open?.('fail', lines.join(' · '));
+    ev.end({ verdict: 'fail', exit: 1, why: lines.join(' · ') });
     log('');
     for (const l of lines) log(`FAILED: ${l}`);
     log(`\nNo record was written, so the next steps will refuse. Nothing was changed on ${env}. Fix the above, then run this again:\n  ${cmd('prepare', env)}`);
@@ -530,6 +566,7 @@ export async function contractPrepare(argv: readonly string[], deps: UpgradeDeps
   };
 
   // The build, exactly as deploy-contract runs it (cargo-near 0.22.0, --no-abi: without it the hash differs).
+  open = ev.step('build', 'build', 'build (contracts/hana-signer)');
   log('── build (contracts/hana-signer)');
   let wasmPath: string;
   try {
@@ -545,8 +582,11 @@ export async function contractPrepare(argv: readonly string[], deps: UpgradeDeps
   const codeHash = codeHashOf(code);
   const after = stateVersionOf((deps.readStateVersionSource ?? (() => readFileSync(STATE_VERSION_SOURCE, 'utf8')))());
   if (after === null) return fail([`no "pub const STATE_VERSION: u32 = N;" in ${rel(STATE_VERSION_SOURCE)}`]);
+  open('pass', `${bytesText(code.length)}, layout version ${after}`);
+  ev.emit({ type: 'upgrade', codeHash, layout: after });
 
   // The chain, by views only.
+  open = ev.step('chain', 'read', `reading ${env} (views only)`);
   log(`── reading ${env} from ${m.rpc} (views only)`);
   let s: ChainState;
   const rpc = (deps.rpc ?? ((u) => new NearRpc(u)))(m.rpc);
@@ -575,6 +615,8 @@ export async function contractPrepare(argv: readonly string[], deps: UpgradeDeps
     if (sponsor) problems.push(sponsor);
     if (problems.length) return fail(problems);
   }
+  open('pass');
+  open = null;
   const gov = s.gov!;
   const config = s.config!;
   const signer = s.signer!;
@@ -625,6 +667,7 @@ export async function contractPrepare(argv: readonly string[], deps: UpgradeDeps
   for (const w of warnings) say(`\n!!! WARNING: ${w}`);
   say();
   for (const l of nextStep(m, s, codeHash)) say(l);
+  ev.end({ verdict: 'pass', exit: 0, ...(warnings.length ? { why: `${warnings.length} warning${warnings.length === 1 ? '' : 's'}: ${warnings.join(' · ')}` } : {}) });
   for (const l of out) log(l);
   return 0;
 }
@@ -640,18 +683,23 @@ interface Started {
   log: (l: string) => void;
   dryRun: boolean;
   args: ReturnType<typeof parseCli>;
+  /** The step's run record (D1093): a no-op on --dry-run. */
+  ev: RunEvents;
+  /** How the send ended, for the record, when not by its exit code alone (set by the step's send). */
+  outcome?: { verdict: 'pass' | 'fail' | 'refused'; why: string };
 }
 
 /**
  * The checks every signing step makes before reading the chain: a testnet sandbox env owned by its council, a terminal
  * to ask on (unless --dry-run), a clean checkout at the record's commit, and the wasm on disk still the recorded build.
  */
-function start(step: Step, argv: readonly string[], deps: UpgradeDeps, strings: string[]): Started | number {
+function start(step: 'propose' | 'approve' | 'execute', argv: readonly string[], deps: UpgradeDeps, strings: string[], ev: RunEvents): Started | number {
   const { env, args } = parseStep(argv, { strings, booleans: ['dry-run'] });
   const log = deps.log ?? ((l: string) => console.log(l));
   const dryRun = args.flag('dry-run');
   log(`contract:${step} ${env}${dryRun ? ' (dry run: it checks and shows the plan, and sends nothing)' : ''}`);
   const refuse = (why: string, after = ''): number => {
+    ev.end({ verdict: 'refused', exit: 1, why });
     log(`\nREFUSED: ${why}\n\nNothing was sent.${after}`);
     return 1;
   };
@@ -659,6 +707,8 @@ function start(step: Step, argv: readonly string[], deps: UpgradeDeps, strings: 
   if ('why' in mt) return refuse(mt.why);
   const envWhy = envProblem(mt.m);
   if (envWhy) return refuse(envWhy);
+  // The run record (D1093) opens once the env is a sandbox env these steps act on; a dry run writes none.
+  if (!dryRun) ev.start({ type: 'run-started', command: `contract:${step}`, env, head: null, flags: [] });
   // Up front, before anything is read: the step can only go on after the env name is typed.
   if (!dryRun && !(deps.interactive ?? (() => process.stdin.isTTY === true))()) {
     return refuse(`there is no terminal to ask on, and this step asks you to type ${env} before it sends anything: run it in your own terminal (or add --dry-run to see the plan)`);
@@ -684,7 +734,8 @@ function start(step: Step, argv: readonly string[], deps: UpgradeDeps, strings: 
   }
   const wasmWhy = signerWasmProblem(code);
   if (wasmWhy) return refuse(`${rel(record.wasm.path)}: ${wasmWhy}`);
-  return { m: mt.m, env, record, code, rpc: (deps.rpc ?? ((u) => new NearRpc(u)))(mt.m.rpc), log, dryRun, args };
+  ev.emit({ type: 'upgrade', codeHash: record.wasm.codeHash, layout: record.stateVersionAfter });
+  return { m: mt.m, env, record, code, rpc: (deps.rpc ?? ((u) => new NearRpc(u)))(mt.m.rpc), log, dryRun, args, ev };
 }
 
 /** --member: required (a key is never chosen for the person), and a member of the manifest's council. */
@@ -720,9 +771,12 @@ interface Judged {
 
 /** Shows the plan, asks for the env name, checks the chain again, then `send`. */
 async function confirmAndSend(st: Started, deps: UpgradeDeps, judge: () => Promise<Judged>, send: () => Promise<number>): Promise<number> {
-  const { log, env } = st;
+  const { log, env, ev } = st;
+  const checked = ev.step('check', 'read', 'the chain, read and judged');
   const first = await judge();
+  checked(first.refusal ? 'fail' : 'pass', first.refusal ?? undefined);
   if (first.refusal) {
+    ev.end({ verdict: 'refused', exit: 1, why: first.refusal });
     log(`\nREFUSED: ${first.refusal}`);
     for (const l of first.after ?? []) log(l);
     log('\nNothing was sent.');
@@ -734,22 +788,34 @@ async function confirmAndSend(st: Started, deps: UpgradeDeps, judge: () => Promi
     log(`\nDry run: nothing was sent. Without --dry-run it asks you to type ${env}, checks the chain again, then sends it.`);
     return 0;
   }
+  ev.emit({ type: 'waiting', for: 'env-name' });
   const answer = (await (deps.ask ?? askOnTerminal)(`\nThis sends one transaction on ${env}. Type the env name (${env}) to send it: `)).trim();
   if (answer !== env) {
+    ev.end({ verdict: 'stopped', exit: 1, why: answer === '' ? 'no answer was read' : 'the answer was not the env name' });
     log(`Stopped: nothing was sent.${answer === '' ? ' No answer was read: run it in your own terminal.' : ''}`);
     return 1;
   }
   // The question may have waited: the chain is read and judged again.
+  const checkedAgain = ev.step('check-again', 'read', 'the chain, read and judged again after the answer');
   const again = await judge();
+  checkedAgain(again.refusal ? 'fail' : 'pass', again.refusal ?? undefined);
   if (again.refusal) {
+    ev.end({ verdict: 'refused', exit: 1, why: `after the question: ${again.refusal}` });
     log(`\nREFUSED after the question: ${again.refusal}`);
     for (const l of again.after ?? []) log(l);
     log('\nNothing was sent.');
     return 1;
   }
+  const sending = ev.step('send', 'send', 'one transaction');
   try {
-    return await send();
+    const code = await send();
+    const o = st.outcome ?? (code === 0 ? { verdict: 'pass' as const, why: '' } : { verdict: 'fail' as const, why: 'see the terminal' });
+    sending(code === 0 ? 'pass' : 'fail', o.why || undefined);
+    ev.end({ verdict: o.verdict, exit: code, ...(o.why ? { why: o.why } : {}) });
+    return code;
   } catch (e) {
+    sending('fail', `stopped after the answer: ${(e as Error).message}`);
+    ev.end({ verdict: 'fail', exit: 1, why: `stopped after the answer; a transaction may have been sent: ${(e as Error).message}` });
     // A send can fail after the transaction reached the chain (a failed receipt, no answer in time): never say "nothing was sent" here.
     log(`\n!!! The step stopped after your answer: ${(e as Error).message.slice(0, 500)}`);
     log(`A transaction may have been sent: when it got that far, its hash is in the line above. Before running any step again, see where things stand (reads only): ${cmd('prepare', env)}`);
@@ -788,10 +854,15 @@ function settledProblem(st: Started, s: ChainState): Judged | null {
 // ---- contract:propose ----
 
 export async function contractPropose(argv: readonly string[], deps: UpgradeDeps = {}): Promise<number> {
-  const st = start('propose', argv, deps, ['member']);
+  return recorded(deps, (ev) => runContractPropose(argv, deps, ev));
+}
+
+async function runContractPropose(argv: readonly string[], deps: UpgradeDeps, ev: RunEvents): Promise<number> {
+  const st = start('propose', argv, deps, ['member'], ev);
   if (typeof st === 'number') return st;
   const { m, env, record, log } = st;
   const member = memberArg(m, st.args);
+  ev.emit({ type: 'upgrade', codeHash: record.wasm.codeHash, member });
   const keyPath = memberKeyPath(m, member, deps.secretsRoot);
   const hash = record.wasm.codeHash;
   const dao = m.council!.dao;
@@ -827,14 +898,18 @@ export async function contractPropose(argv: readonly string[], deps: UpgradeDeps
     ]);
     log(`  sent: ${explorerTx(tx)}`);
     if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+      st.outcome = { verdict: 'fail', why: 'the proposal transaction went through but returned no proposal id' };
       log(`\nThe proposal transaction went through but returned ${JSON.stringify(value)}, not a proposal id. Look it up before going on: corepack pnpm --filter @hana-id/scripts run admin ${env} owner:proposals`);
       return 1;
     }
+    ev.emit({ type: 'upgrade', codeHash: hash, proposal: value, member });
     const p = await st.rpc.view<DaoProposal>(dao, 'get_proposal', { id: value });
     if (callDifferences(p, upgradeCall(m, hash))?.length !== 0) {
+      st.outcome = { verdict: 'fail', why: `proposal #${value} is not the call this step made: do not approve it` };
       log(`\n!!! Proposal #${value} on ${dao} is not the call this step made (${proposalText(p)}). Do not approve it; find out why.`);
       return 1;
     }
+    st.outcome = { verdict: 'pass', why: `proposal #${value}, by ${member}` };
     log(`\nOK: proposal #${value} on ${dao} proposes ${hash}, by ${member}. Nobody has approved it yet.`);
     log(`Next: ${need} approvals, each by a different person, each in their own terminal:`);
     log(`  ${cmd('approve', env, `--proposal ${value} --member <their council account>`)}`);
@@ -850,13 +925,19 @@ function otherUpgradeRefusal(env: string, others: readonly DaoProposal[]): strin
 // ---- contract:approve ----
 
 export async function contractApprove(argv: readonly string[], deps: UpgradeDeps = {}): Promise<number> {
-  const st = start('approve', argv, deps, ['member', 'proposal']);
+  return recorded(deps, (ev) => runContractApprove(argv, deps, ev));
+}
+
+async function runContractApprove(argv: readonly string[], deps: UpgradeDeps, ev: RunEvents): Promise<number> {
+  const st = start('approve', argv, deps, ['member', 'proposal'], ev);
   if (typeof st === 'number') return st;
   const { m, env, record, log } = st;
   const member = memberArg(m, st.args);
   const idText = st.args.str('proposal');
   if (idText === undefined || !/^\d+$/u.test(idText)) throw new CliError('--proposal <id> is required: the number contract:propose printed (it is checked to be exactly this build\'s proposal)');
   const id = Number(idText);
+  // The council's proposal links this run with the upgrade's other steps in the console (D1093).
+  ev.emit({ type: 'upgrade', codeHash: record.wasm.codeHash, proposal: id, member });
   const keyPath = memberKeyPath(m, member, deps.secretsRoot);
   const hash = record.wasm.codeHash;
   const dao = m.council!.dao;
@@ -903,20 +984,24 @@ export async function contractApprove(argv: readonly string[], deps: UpgradeDeps
       const p = await st.rpc.view<DaoProposal>(dao, 'get_proposal', { id });
       const have = approvers(p);
       const left = m.council!.members.filter((x) => !have.includes(x));
+      st.outcome = { verdict: 'pass', why: `approved by ${have.join(', ')}; one more approval is needed` };
       log(`\nOK: ${member} approved #${id} (approved by ${have.join(', ')}). It needs one more approval, from a different person:`);
       log(`  ${cmd('approve', env, `--proposal ${id} --member <${left.join(' or ')}>`)}`);
       return 0;
     }
     if (r.status !== 'Approved') {
+      st.outcome = { verdict: 'fail', why: `after this approval proposal #${id} is ${r.status}` };
       log(`\n!!! After this approval proposal #${id} is ${r.status}${r.status === 'Failed' ? ': the council passed it, but propose_upgrade failed on the signer (see the transaction above); nothing is pending' : ''}.`);
       return 1;
     }
     const gov = await st.rpc.view<GovernanceView>(m.signer, 'get_governance');
     const pending = gov.pending_upgrade;
     if (pending?.code_hash !== hash) {
+      st.outcome = { verdict: 'fail', why: `proposal #${id} passed, but the pending upgrade is not this build` };
       log(`\n!!! Proposal #${id} passed, but get_governance shows ${pending ? `the pending upgrade ${pending.code_hash}` : 'no pending upgrade'}, not ${hash}. Find out why before going on.`);
       return 1;
     }
+    st.outcome = { verdict: 'pass', why: `#${id} passed: the upgrade is pending, executable from ${iso(pending.executable_at_ms + EXECUTE_MARGIN_MS)}` };
     log(`\nOK: #${id} passed. ${m.signer} has the pending upgrade ${hash}.`);
     log(`It can be executed from ${iso(pending.executable_at_ms + EXECUTE_MARGIN_MS)} (chain time; ${iso(pending.executable_at_ms)} plus a ${EXECUTE_MARGIN_MS / 1000} s margin). At or after that time:`);
     log(`  ${cmd('execute', env)}`);
@@ -927,7 +1012,11 @@ export async function contractApprove(argv: readonly string[], deps: UpgradeDeps
 // ---- contract:execute ----
 
 export async function contractExecute(argv: readonly string[], deps: UpgradeDeps = {}): Promise<number> {
-  const st = start('execute', argv, deps, []);
+  return recorded(deps, (ev) => runContractExecute(argv, deps, ev));
+}
+
+async function runContractExecute(argv: readonly string[], deps: UpgradeDeps, ev: RunEvents): Promise<number> {
+  const st = start('execute', argv, deps, [], ev);
   if (typeof st === 'number') return st;
   const { m, env, record, log } = st;
   const hash = record.wasm.codeHash;
@@ -967,6 +1056,7 @@ export async function contractExecute(argv: readonly string[], deps: UpgradeDeps
     // The bytes sent are read and checked again here: the file could have been rebuilt while the question waited.
     const code = (deps.readWasm ?? readFileSync)(record.wasm.path);
     if (codeHashOf(code) !== hash) {
+      st.outcome = { verdict: 'refused', why: 'the wasm changed while the question waited: nothing was sent' };
       log(`\nREFUSED: ${rel(record.wasm.path)} changed while the question waited (code hash ${codeHashOf(code)}). Nothing was sent. Run contract:prepare again.`);
       return 1;
     }
@@ -982,11 +1072,13 @@ export async function contractExecute(argv: readonly string[], deps: UpgradeDeps
     const account = await st.rpc.account(m.signer);
     const gov = await st.rpc.view<GovernanceView>(m.signer, 'get_governance');
     if (account?.code_hash !== hash) {
+      st.outcome = { verdict: 'fail', why: gov.pending_upgrade === null ? 'the old code stays and the pending upgrade was used up: the council proposes again' : 'the old code stays; the upgrade is still pending' };
       log(`\n!!! ${m.signer} still runs ${account?.code_hash ?? '(unreadable)'}, not ${hash}.`);
       if (gov.pending_upgrade === null) log('The pending upgrade was used up and the old code stays: the new code\'s migrate failed, or the balance was short. Nothing else changed. Find the cause (the transaction above), then the council proposes again (contract:propose).');
       else log(`The upgrade is still pending, so far. If no answer came, the transaction may still land: check before trying again (corepack pnpm contract:prepare ${env} reads where it stands).`);
       return 1;
     }
+    st.outcome = { verdict: 'pass', why: `runs the new code, layout version ${gov.state_version}${sendError ? ' (the transaction reported a failure, but the code is the new one)' : ''}` };
     log(`\nOK: ${m.signer} runs ${hash}, layout version ${gov.state_version}.${sendError ? ' (The transaction reported a failure above, but the code is the new one: read it.)' : ''}`);
     log(`Next, check it (reads only):\n  ${cmd('verify', env)}`);
     return 0;
@@ -996,10 +1088,15 @@ export async function contractExecute(argv: readonly string[], deps: UpgradeDeps
 // ---- contract:verify ----
 
 export async function contractVerify(argv: readonly string[], deps: UpgradeDeps = {}): Promise<number> {
+  return recorded(deps, (ev) => runContractVerify(argv, deps, ev));
+}
+
+async function runContractVerify(argv: readonly string[], deps: UpgradeDeps, ev: RunEvents): Promise<number> {
   const { env } = parseStep(argv, {});
   const log = deps.log ?? ((l: string) => console.log(l));
   log(`contract:verify ${env}: reads only`);
   const refuse = (why: string): number => {
+    ev.end({ verdict: 'refused', exit: 1, why });
     log(`\nREFUSED: ${why}`);
     return 1;
   };
@@ -1007,19 +1104,24 @@ export async function contractVerify(argv: readonly string[], deps: UpgradeDeps 
   if ('why' in mt) return refuse(mt.why);
   const envWhy = envProblem(mt.m);
   if (envWhy) return refuse(envWhy);
+  ev.start({ type: 'run-started', command: 'contract:verify', env, head: null, flags: [] });
   const m = mt.m;
   const file = recordFile(env, deps.secretsRoot);
   const raw = (deps.readRecord ?? readSecretJson)(file);
   const problem = recordProblem(raw, { env, now: (deps.now ?? Date.now)() });
   if (problem) return refuse(`${problem} (${rel(file)}): contract:verify compares the chain with what contract:prepare recorded`);
   const record = raw as UpgradeRecord;
+  ev.emit({ type: 'upgrade', codeHash: record.wasm.codeHash, layout: record.stateVersionAfter });
   let s: ChainState;
+  const reading = ev.step('chain', 'read', `reading ${env} (views only)`);
   try {
     s = await readChain(m, (deps.rpc ?? ((u) => new NearRpc(u)))(m.rpc));
   } catch (e) {
+    reading('fail', (e as Error).message);
     return refuse((e as Error).message);
   }
   const problems = chainProblems(m, s, { sputnikCodeHash: deps.sputnikCodeHash ?? readPin().code_hash, sputnikPolicy: deps.sputnikPolicy ?? readPolicyTemplate() });
+  reading(problems.length ? 'fail' : 'pass', problems.length ? problems.join('; ') : undefined);
   if (problems.length) return refuse(problems.join('; '));
   const hash = record.wasm.codeHash;
   const gov = s.gov!;
@@ -1033,6 +1135,10 @@ export async function contractVerify(argv: readonly string[], deps: UpgradeDeps 
   const free = freeYocto(s.signer!);
   rows.push(['Balance', free >= 0n, `${formatNear(free < 0n ? 0n : free)} free`]);
   const { ours, others } = openUpgradeProposals(m, s, hash);
+  for (const [name, ok, text] of rows) {
+    const id = VERIFY_STEP_IDS[name] ?? 'check';
+    ev.step(id, 'check', name)(ok ? 'pass' : 'fail', text);
+  }
   const width = Math.max(...rows.map(([n]) => n.length));
   log('');
   for (const [name, ok, text] of rows) log(`  ${`${name}:`.padEnd(width + 1)} ${ok ? 'PASS' : 'FAIL'}  ${text}`);
@@ -1043,6 +1149,7 @@ export async function contractVerify(argv: readonly string[], deps: UpgradeDeps 
   for (const l of rk.slice(1)) log(`                   ${l}`);
   const failed = rows.filter(([, ok]) => !ok).map(([n]) => n);
   if (failed.length) {
+    ev.end({ verdict: 'fail', exit: 1, failedAt: VERIFY_STEP_IDS[failed[0]!] ?? 'check', why: `failed: ${failed.join(', ')}` });
     log(`\nFAILED: ${failed.join(', ')}. Read the lines above (docs/operations.md "Upgrading the contract", "If a step stops").`);
     return 1;
   }
@@ -1055,9 +1162,13 @@ export async function contractVerify(argv: readonly string[], deps: UpgradeDeps 
     (deps.writeVerified ?? writeSecretJson)(vfile, { format: VERIFIED_RECORD_FORMAT, env, commit: record.commit, source, codeHash: hash, stateVersion: record.stateVersionAfter, verifiedAt: iso((deps.now ?? Date.now)()) });
     log(`Noted for deploy:all: ${rel(vfile)} (this pass, for the contract source at ${record.commit.slice(0, 12)}).`);
   } else log(`Not noted for deploy:all: git can't read ${CONTRACT_SOURCE} at ${record.commit.slice(0, 12)} here (deploy:all will ask for --contract-after or another contract:verify).`);
+  ev.end({ verdict: 'pass', exit: 0, ...(source ? {} : { why: 'not noted for deploy:all: git could not read the contract source at the record\'s commit' }) });
   log('Still by hand: the relay keys above (if any), a demo sign-in with the same addresses as before, acknowledging the watchdog\'s governance_change alert, and the record of the upgrade in docs/operations.md "What sandbox-dev runs".');
   return 0;
 }
+
+/** contract:verify's checks as step ids in its run record (D1093). */
+const VERIFY_STEP_IDS: Readonly<Record<string, string>> = { Code: 'code', 'Layout version': 'layout-version', 'Pending upgrade': 'pending-upgrade', 'Migration flag': 'migration-flag', Balance: 'balance' };
 
 /** Runs one step with argv after the step's name. */
 export async function contractUpgrade(argv: readonly string[], deps: UpgradeDeps = {}): Promise<number> {

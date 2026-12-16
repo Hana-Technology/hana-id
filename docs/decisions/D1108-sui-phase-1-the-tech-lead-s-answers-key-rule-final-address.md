@@ -10,7 +10,7 @@
      The rule takes at most one reservation, and only the sender's own SUI balance masked for testnet: its id must be
      the accumulator field id of `Key<Balance<SUI>>` for the sender XOR testnet's chain identifier (core
      `suiCoinReservationId`, checked against `@mysten/sui`'s own helper), reserving more than 0. A mainnet-masked one
-     is `sui_other_network`; another address's (or anything else) `sui_sponsored`; one reserving 0, or an empty gas
+     is `sui_other_network`; anything else (another coin's balance of the user, another address's) `sui_other_inputs`; one reserving 0, or an empty gas
      payment, `sui_no_gas_payment` (a new reason replacing `sui_address_balance`). The vault looks up only the coins
      on the providers; with the reservation alone it asks them the chain identifier only.
   3. **Q3, A: the wording is approved as written,** with one change: the gas-coin message is "This transaction’s gas

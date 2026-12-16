@@ -4152,7 +4152,7 @@ handshake removes the frame and closes its port, as `destroy()` does.
   recipient)` with exactly two pure inputs, more than 0 MIST, from the user's address, which is the gas owner and so
   the only signer, paying from 1 to 32 of its own coins, to another address. A Move call, any other command or input
   (an object, so a token or NFT), a sponsor, another sender, a coin reservation that isn't the sender's own SUI balance
-  masked for testnet (another address's, mainnet's, one reserving nothing; D1108), an empty gas payment, a send to oneself, an expiration naming another chain, and anything that doesn't decode
+  masked for testnet (another coin's balance, another address's, mainnet's, one reserving nothing; D1108), an empty gas payment, a send to oneself, an expiration naming another chain, and anything that doesn't decode
   strictly (`sui/codec.ts`: minimal ULEB128, no trailing bytes, only V1 programmable transactions, an unknown variant
   refused, never skipped) are refused before any popup. The window shows the amount, the recipient and the gas budget
   as the most the fee can be. Most Sui transactions name no network, so before any popup every provider in the block

@@ -223,7 +223,7 @@ describe('sui_signTransaction', () => {
     const before = s.t.browser.backend.suiCalls.length;
     const cases: [SuiCoin[], string][] = [
       [[reservation(s.addresses.sui, 5n, '4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S'), GAS], 'sui_other_network'],
-      [[reservation(`0x${'09'.repeat(32)}`), GAS], 'sui_sponsored'],
+      [[reservation(`0x${'09'.repeat(32)}`), GAS], 'sui_other_inputs'],
       [[reservation(s.addresses.sui, 0n)], 'sui_no_gas_payment'],
       [[], 'sui_no_gas_payment'],
     ];

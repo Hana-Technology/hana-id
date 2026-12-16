@@ -1661,8 +1661,8 @@ from 1 to 32 gas payment entries: their own coins and at most one coin reservati
 (D1108; as `tx.build` adds it first when the address has a balance). A reservation is an object ref whose digest is the
 amount (u64le) ‖ the epoch (u32le) ‖ twenty `0xac` bytes and whose id is the balance's accumulator field id (a dynamic
 field of `0xacc` keyed by the owner, type `Key<Balance<SUI>>`) XOR the chain identifier: core `suiCoinReservationId`
-derives testnet's for the sender and the rule takes only that (mainnet's is `sui_other_network`, any other
-`sui_sponsored`, one reserving 0 `sui_no_gas_payment`; the decoder refuses an id listed twice). Sui's validators unmask
+derives testnet's for the sender and the rule takes only that (mainnet's is `sui_other_network`, any other, such as
+another coin's balance or another address's, `sui_other_inputs`, one reserving 0 `sui_no_gas_payment`; the decoder refuses an id listed twice). Sui's validators unmask
 it with their own chain identifier and need the field to exist and be the sender's (`coin_reservation.rs`), so it binds
 the transaction to testnet without a provider; exactly `SplitCoins(GasCoin,
 [amount])` then `TransferObjects([that coin], recipient)`; exactly two pure inputs, an 8-byte amount over 0 and a

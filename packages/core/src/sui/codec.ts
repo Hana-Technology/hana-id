@@ -486,7 +486,10 @@ export function suiPlainSend(tx: SuiTransactionData, me: string): SuiPlainSendRe
       gasCoins.push(ref);
       continue;
     }
-    if (ref.objectId !== suiCoinReservationId(me, SUI_TESTNET_CHAIN_IDENTIFIER)) return refuse(ref.objectId === suiCoinReservationId(me, SUI_MAINNET_CHAIN_IDENTIFIER) ? 'sui_other_network' : 'sui_sponsored');
+    // Not the sender's SUI balance on testnet: its SUI balance on mainnet is another network; anything else (another
+    // coin's balance of the sender, another address's, or no balance at all: the id alone can't tell which) is an
+    // input this send doesn't take.
+    if (ref.objectId !== suiCoinReservationId(me, SUI_TESTNET_CHAIN_IDENTIFIER)) return refuse(ref.objectId === suiCoinReservationId(me, SUI_MAINNET_CHAIN_IDENTIFIER) ? 'sui_other_network' : 'sui_other_inputs');
     if (r.amount === 0n) return refuse('sui_no_gas_payment');
     reservation = r;
   }

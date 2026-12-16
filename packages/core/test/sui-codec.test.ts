@@ -173,7 +173,7 @@ describe('suiPlainSend: the one shape phase 1 signs', () => {
     const cases: [string, Uint8Array, string][] = [
       ['another sender', await PLAIN({ sender: OTHER_ADDRESS, gasOwner: USER_ADDRESS }), 'sui_other_sender'],
       ['sponsored gas', await PLAIN({ gasOwner: OTHER_ADDRESS }), 'sui_sponsored'],
-      ['a reservation of no one’s balance (sui-address-balance.test.ts has the user’s)', await PLAIN({ payment: [RESERVATION, GAS_COIN] }), 'sui_sponsored'],
+      ['a reservation of no one’s balance (sui-address-balance.test.ts has the user’s)', await PLAIN({ payment: [RESERVATION, GAS_COIN] }), 'sui_other_inputs'],
       ['no gas payment at all', serialize({ V1: { ...d.V1, gasData: { ...d.V1.gasData, payment: [] }, expiration: VALID_DURING() } }), 'sui_no_gas_payment'],
       [
         'too many gas coins',

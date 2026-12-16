@@ -98,7 +98,14 @@ describe('a plain send paid from the address balance', () => {
     // Built against a mainnet client: the reservation is masked by mainnet's chain identifier.
     expect(reason(await resolved({ addressBalance: 1_000_000_000n, coins: [GAS_COIN], chain: MAINNET }))).toBe('sui_other_network');
     // Another address's balance (sender and gas owner still the user).
-    expect(reason(await PLAIN({ payment: [createCoinReservationRef(5n, OTHER_ADDRESS, SUI_TESTNET_CHAIN_IDENTIFIER, 1), GAS_COIN] }))).toBe('sui_sponsored');
+    expect(reason(await PLAIN({ payment: [createCoinReservationRef(5n, OTHER_ADDRESS, SUI_TESTNET_CHAIN_IDENTIFIER, 1), GAS_COIN] }))).toBe('sui_other_inputs');
+    // The user's own balance of another coin (USDC's accumulator field, masked for testnet as Sui does): not SUI.
+    const usdcField = deriveDynamicFieldID('0xacc', `0x2::accumulator::Key<0x2::balance::Balance<0x${'a1'.repeat(32)}::usdc::USDC>>`, bcs.Address.serialize(USER_ADDRESS).toBytes());
+    const tn = bs58(SUI_TESTNET_CHAIN_IDENTIFIER);
+    const usdcId = `0x${usdcField.slice(2).match(/../gu)!.map((h, i) => (parseInt(h, 16) ^ tn[i]!).toString(16).padStart(2, '0')).join('')}`;
+    const usdc = { ...createCoinReservationRef(5n, USER_ADDRESS, SUI_TESTNET_CHAIN_IDENTIFIER, 1), objectId: usdcId };
+    expect(usdcId).not.toBe(suiCoinReservationId(USER_ADDRESS, SUI_TESTNET_CHAIN_IDENTIFIER));
+    expect(reason(await PLAIN({ payment: [usdc, GAS_COIN] }))).toBe('sui_other_inputs');
     // The user's id with a digest that reserves nothing.
     expect(reason(await PLAIN({ payment: [createCoinReservationRef(0n, USER_ADDRESS, SUI_TESTNET_CHAIN_IDENTIFIER, 1)] }))).toBe('sui_no_gas_payment');
     // Two reservations of the user's balance carry the same id: the decoder refuses an entry listed twice.
@@ -108,7 +115,7 @@ describe('a plain send paid from the address balance', () => {
     expect(SUI_REFUSALS.sui_no_gas_payment).toBe('This Sui transaction names nothing to pay its fee from');
     // The signer refuses what the rule refuses.
     const other = await PLAIN({ payment: [createCoinReservationRef(5n, OTHER_ADDRESS, SUI_TESTNET_CHAIN_IDENTIFIER, 1)] });
-    expect(() => signSuiTransfer(USER_SEED, other)).toThrow(SUI_REFUSALS.sui_sponsored);
+    expect(() => signSuiTransfer(USER_SEED, other)).toThrow(SUI_REFUSALS.sui_other_inputs);
   });
 });
 

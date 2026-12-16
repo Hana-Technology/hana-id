@@ -451,7 +451,7 @@ describe('per-env build', () => {
       expect(BASE_CSP.some((d) => d.includes('sha256-'))).toBe(false);
     });
 
-    it('the module never carries the watcher’s text: only pageStarted is bundled', () => {
+    it('the module never carries the watcher’s text: only startPage is bundled', () => {
       for (const b of [built, builtProd]) expect(assetText(b)).not.toContain(LOAD_WATCH_JS.slice(0, 60));
       // The line's words are the watcher's own, in the HTML only.
       expect(LOAD_FAILED_TEXT).toEqual({ line: 'Couldn’t load.', button: 'Try again' });

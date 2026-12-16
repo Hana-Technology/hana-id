@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
-// D1118: each page's entry starts its page only when `pageStarted` says the watcher saw every file load. With a
+// D1118: each page's entry starts its page only when `startPage` says the watcher saw every file load. With a
 // recorded failure (the stylesheet failed, the module loaded), the entry starts nothing: no page code reads storage,
-// says hello, posts or fetches; the watcher's reload or line is on its way. The page modules are stand-ins here.
+// says hello, posts or fetches; the watcher's reload or line is on its way. With the stylesheet not loaded yet (its
+// error comes after the module ran), it starts only on the stylesheet's load. The page modules are stand-ins here.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LOAD_RETRY_KEY } from '../../src/auth/load-watch.ts';
+import { LOAD_RETRY_KEY, LOAD_WATCH_ATTR } from '../../src/auth/load-watch.ts';
 import { ENV } from './helpers.ts';
 
 const started = vi.hoisted(() => [] as string[]);
@@ -49,6 +50,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.unstubAllGlobals();
+  document.head.querySelectorAll('link').forEach((l) => l.remove());
   delete (window as unknown as { __hanaLoad?: unknown }).__hanaLoad;
 });
 
@@ -69,5 +71,24 @@ describe('D1118: the entries and the load watcher', () => {
     expect(started).toEqual([ENTRIES[entry]]);
     expect(state.started).toBe(true);
     expect(window.sessionStorage.getItem(LOAD_RETRY_KEY)).toBeNull();
+  });
+
+  it.each(Object.keys(ENTRIES) as (keyof typeof ENTRIES)[])('%s: the stylesheet not loaded yet: it starts on the stylesheet’s load, not before', async (entry) => {
+    const state = { failed: false, started: false };
+    (window as unknown as { __hanaLoad: unknown }).__hanaLoad = state;
+    // The build's tag (no href here: nothing to fetch), its sheet as WebKit leaves it until the load settles.
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.setAttribute(LOAD_WATCH_ATTR, '');
+    let sheet: unknown = null;
+    Object.defineProperty(link, 'sheet', { get: () => sheet });
+    document.head.appendChild(link);
+    await load(entry);
+    expect(started).toEqual([]);
+    expect(state.started).toBe(false);
+    sheet = { cssRules: { length: 3 } };
+    link.dispatchEvent(new Event('load'));
+    expect(started).toEqual([ENTRIES[entry]]);
+    expect(state.started).toBe(true);
   });
 });

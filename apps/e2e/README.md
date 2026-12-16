@@ -374,6 +374,15 @@ stylesheet added by someone else (as an extension's) that fail on a healthy page
 `modulepreload` from its memory cache while the failed page is alive), so there the spec checks the line, the one
 reload and the pending call; against real dropped sockets it may recover (a hand check in Safari is pending).
 
+`route.abort` fires a stylesheet's `error` before the page's module runs; a really dropped connection often fires it
+after (Firefox and WebKit, Chromium at times), the case `startPage` waits for. So the spec's last two cases drop the
+stylesheet's real connection on the stack's server (`src/server/drop-stylesheet.ts`): a context asks for it with a
+cookie on the auth origin (`hana-e2e-drop-css`, value `<id>~<path>~<loads>`); while that context's latest auth page is
+`<path>`, for that page's first `<loads>` loads, its stylesheet requests get no answer, their socket destroyed (each
+load's first request after 500 ms, `DROP_AFTER_MS`, so the module has arrived and waits for the stylesheet; Firefox's
+own retries of it at once). Other contexts are never touched, and the spec removes the cookie after each test (no Hana
+origin may keep one). Dropped without the hold, the error came first in every engine and the gap didn't show.
+
 ## Trying sign-ins and NEAR actions by hand: the hand browser (D880)
 
 A person's own browser on the stack can't sign in with Google (the bundles keep Google's real endpoints) or write to

@@ -3,13 +3,24 @@
 // again". Playwright can't raise ERR_NETWORK_CHANGED itself; `route.abort('internetdisconnected')` on the chosen
 // requests gives the same failed load. The `hostNetwork` fixture stays quiet: the error text differs.
 //
+// Except for the stylesheet's ordering: an aborted route fires the link's `error` before the module runs, a really
+// dropped connection often after it (Firefox and WebKit every time, Chromium at times: PR 481's review). The last
+// cases drop the stylesheet's real connection on the stack's server (src/server/drop-stylesheet.ts), asked for by a
+// cookie of the test's context.
+//
 // Never retried, and no longer waits (D985): the reload's timing (once, after 1 s) is what is tested.
+import { randomUUID } from 'node:crypto';
 import type { BrowserContext, Page, Request } from '@playwright/test';
+import { DROP_STYLESHEET_COOKIE } from '../src/server/drop-stylesheet.ts';
 import { GOOGLE_AUTH_URL } from '../src/google-stub.ts';
 import { API_URL, AUTH_ORIGIN } from '../src/stack.ts';
 import { chooseAccount, clickAction, clickClosing, clickLauncher, closeOf, expect, launcher, login, newApp, okValue, openPartner, peek, runAction, test, approve } from './fixtures.ts';
 
 test.describe.configure({ retries: 0 });
+
+// No Hana origin may keep a cookie after a test (the noCookies fixture): the dropped-stylesheet cases' rule goes, even
+// when one fails.
+test.afterEach(async ({ context }) => context.clearCookies({ name: DROP_STYLESHEET_COOKIE }));
 
 interface FailRule {
   /** The page whose files fail. */
@@ -284,3 +295,70 @@ test('a script and a stylesheet someone else adds (an extension’s) fail on a h
   // One /login: no reload.
   expect(docs.filter((p) => p === '/login')).toHaveLength(1);
 });
+
+/**
+ * Drops the real connection of `path`'s stylesheet requests in this context, on that path's first `loads` document
+ * loads (src/server/drop-stylesheet.ts); `stop()` lets them through. Also counts the stylesheet loads that failed.
+ */
+async function dropStylesheet(context: BrowserContext, path: string, loads: number): Promise<{ failed: () => number; stop: () => Promise<void> }> {
+  let failed = 0;
+  context.on('requestfailed', (r) => {
+    if (r.url().startsWith(`${AUTH_ORIGIN}/assets/`) && r.resourceType() === 'stylesheet') failed += 1;
+  });
+  await context.addCookies([{ name: DROP_STYLESHEET_COOKIE, value: `${randomUUID()}~${path}~${loads}`, url: AUTH_ORIGIN }]);
+  return { failed: () => failed, stop: () => context.clearCookies({ name: DROP_STYLESHEET_COOKIE }) };
+}
+
+/** Each /login document's body layout once it is read: `flex` only with the stylesheet (base.css body.popup). */
+async function loginLayouts(context: BrowserContext): Promise<string[]> {
+  const styled: string[] = [];
+  await context.exposeBinding('__e2eLoginStyle', (_source, display: string) => void styled.push(display));
+  await context.addInitScript((origin) => {
+    if (location.origin !== origin || location.pathname !== '/login') return;
+    addEventListener('DOMContentLoaded', () => (window as unknown as { __e2eLoginStyle: (d: string) => void }).__e2eLoginStyle(getComputedStyle(document.body).display));
+  }, AUTH_ORIGIN);
+  return styled;
+}
+
+test('a dropped connection on /login’s stylesheet, first load (its error after the module ran): one reload, then a styled page that signs in', async ({ page, context }) => {
+  const app = await newApp();
+  expect(await openPartner(page, app)).toBe('ok');
+  const docs = documents(context);
+  const drop = await dropStylesheet(context, '/login', 1);
+  const styled = await loginLayouts(context);
+  const popupP = page.waitForEvent('popup');
+  await clickAction(page, 'login', 'login');
+  const popup = await popupP;
+  await chooseAccount(popup);
+  expect((await okValue<{ evm: string }>(page, 'login')).evm).toMatch(/^0x[0-9a-fA-F]{40}$/u);
+  expect(drop.failed()).toBeGreaterThan(0);
+  // The failed load (unstyled; its page never started), then the reloaded one (styled), and no third.
+  expect(docs.filter((p) => p === '/login')).toHaveLength(2);
+  expect(styled).toEqual(['block', 'flex']);
+});
+
+test('a dropped connection on /login’s stylesheet, every load: one reload, then the line and nothing started; Try again signs in', async ({ page, context }) => {
+  const app = await newApp();
+  expect(await openPartner(page, app)).toBe('ok');
+  const docs = documents(context);
+  const drop = await dropStylesheet(context, '/login', 1_000);
+  const popupP = page.waitForEvent('popup');
+  await clickAction(page, 'login', 'login');
+  const popup = await popupP;
+  await expectLine(popup);
+  // No loop, and the page never ran: no hello, so no chooser, and the app's call waits.
+  await popup.waitForTimeout(3_000);
+  expect(docs.filter((p) => p === '/login')).toHaveLength(2);
+  expect(drop.failed()).toBeGreaterThanOrEqual(2);
+  expect(await popup.evaluate(() => (window as unknown as { __hanaLoad: unknown }).__hanaLoad)).toEqual({ failed: true, started: false });
+  // Nothing drawn: #app holds only its static <noscript>.
+  await expect(popup.locator('#app > :not(noscript)')).toHaveCount(0);
+  expect(await peek(page, 'login')).toEqual({ state: 'pending' });
+  // The network is back; the person presses Try again: a styled page that starts, and the sign-in completes.
+  await drop.stop();
+  await line(popup).getByRole('button', { name: 'Try again', exact: true }).click();
+  await chooseAccount(popup);
+  expect((await okValue<{ evm: string }>(page, 'login')).evm).toMatch(/^0x[0-9a-fA-F]{40}$/u);
+  expect(docs.filter((p) => p === '/login')).toHaveLength(3);
+});
+

@@ -5016,7 +5016,8 @@ pages"). Unless `window.__hanaLoad` already exists (then it does nothing), it se
 started }` and listens, in the capture phase, for a load `error` on the build's own tags only, those carrying
 `data-hana` (`LOAD_WATCH_ATTR`, written by `pageHtml` on the module, modulepreload and stylesheet tags): the module
 `<script>` (which fires when the module or any chunk of its static import graph fails) or the `<link rel="stylesheet">`
-(an unstyled signing window must not run). Not a `modulepreload` link (a failed preload whose import then loads is
+(an unstyled signing window must not run; its `error` can come after the module ran, so the module waits for it:
+below). Not a `modulepreload` link (a failed preload whose import then loads is
 fine; if the import fails too the script's own event fires), a font, an image, or a script or stylesheet someone else
 put in the page (a browser extension's, which can fail before the module runs, would otherwise make a healthy page
 reload and then show the line for good). On the first
@@ -5031,12 +5032,19 @@ such error before the page started:
    shows "Couldn’t load." and a "Try again" button that reloads the window on each click.
 
 **Once only, and only a page that never ran.** Every entry (`src/auth/entries/*.ts`) runs its page inside
-`if (pageStarted(window)) { … }`: `pageStarted` returns false (the page starts nothing) when the watcher already
-recorded a failure (the stylesheet failed but the module loaded), else it sets `started` and removes the mark. A
-started page can't trigger the watcher again: the script's `error` fires only before it runs, the stylesheet has
-settled before a module runs, and the watcher ignores everything once `started`. So a window is reloaded at most once
-without a click, per path (`/login`, `/login/callback` and `/login/email` each get their one reload in one sign-in),
-and never after its page said or did anything.
+`startPage(window, () => { … })`. `startPage` runs nothing when the watcher already recorded a failure (the stylesheet
+failed but the module loaded). Otherwise it starts the page only once the build's own stylesheet (the `data-hana` link)
+has its rules (a readable sheet with rules: a failed load leaves none in WebKit, an empty one in Firefox, an unreadable
+one in Chromium): it then sets `started`, removes the mark and runs the page. The stylesheet has not always settled
+when the module runs: with a dropped connection Firefox and WebKit (and Chromium at times) run the module first and
+fire the link's `error` a moment later (PR 481's review, real sockets; `route.abort` doesn't show it). Then
+`startPage` waits for the link's `load` or `error`, the page not started, so the watcher takes that `error` as any
+other: the one reload, or the line. On `load` the page starts. With neither within 3 s (`LOAD_STYLE_WAIT_MS`) and
+still no rules, it dispatches an `error` on the link itself, which the watcher takes the same way, so the window is
+never left blank. A started page can't trigger the watcher again: the script's `error` fires only before it runs, its
+stylesheet had loaded before it started, and the watcher ignores everything once `started`. So a window is reloaded
+at most once without a click, per path (`/login`, `/login/callback` and `/login/email` each get their one reload in
+one sign-in), and never after its page said or did anything.
 
 **What a reload means for a sign-in or an approval** (nothing new for the app: the same events and result, a second or
 two later; with the line, the call stays pending as before and ends the ways it did: the button, the window closed,
@@ -5071,11 +5079,14 @@ a reload would throw the sign-in away) is Part B of the same design, a separate 
 
 Tests: `packages/web/test/auth/load-watch.test.ts` (the watcher's text run against a fake window: the one reload and
 its wait, the line and its button, the stylesheet, what doesn't trigger it, refused storage, offline, per-path marks,
-`pageStarted`, a source check of what it never names, the entries' `pageStarted` first), `load-watch-entries.test.ts`
-(each entry starts nothing after a recorded failure), `pages.test.ts` (the tag's place, the hash in every built page's
+`startPage` and its wait for a stylesheet not yet loaded in each engine's form, a source check of what it never names,
+the entries' `startPage` first), `load-watch-entries.test.ts` (each entry starts nothing after a recorded failure, and
+only on the stylesheet's load when it wasn't loaded yet), `pages.test.ts` (the tag's place, the hash in every built page's
 meta policy, the build refusing a mismatch), `apps/api/test/pages-host.test.ts` (the same hash in every auth page's
 header, nowhere else), `callback-page.test.ts`, `test/vault/login.test.ts` and `test/vault/approvals-reload.test.ts`
-(the three locks), and the browsers in `apps/e2e/tests/network-change.spec.ts`.
+(the three locks), and the browsers in `apps/e2e/tests/network-change.spec.ts` (with the stylesheet's real connection
+dropped on the stack's server after the module arrived, `apps/e2e/src/server/drop-stylesheet.ts`, so its `error`
+comes after the module ran).
 
 ### Sign-in step 4: the email match is not waited for (D995; live on sandbox-dev since 2026-12-10)
 

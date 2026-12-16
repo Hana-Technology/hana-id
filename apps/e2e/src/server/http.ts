@@ -5,6 +5,18 @@ import { withRequestClock } from './stack-clock.ts';
 
 export type Handler = (request: Request, signal: AbortSignal) => Promise<Response> | Response;
 
+/**
+ * Thrown by a handler to drop the request's connection with no answer at all, as a network change does (the socket is
+ * destroyed; the browser sees a failed load, not an HTTP status). Only the network-change spec's rule throws it
+ * (drop-stylesheet.ts).
+ */
+export class DropConnection extends Error {
+  constructor() {
+    super('connection dropped on purpose');
+    this.name = 'DropConnection';
+  }
+}
+
 /** Bodies above this are refused before they reach a handler (the largest real body, /v1/login, is a few KiB). */
 const MAX_BODY_BYTES = 256 * 1024;
 
@@ -66,6 +78,10 @@ export async function serve(port: number, hosts: readonly string[], handler: Han
         // A pinned test's request is answered on its clock (stack-clock.ts), the header removed first.
         await respond(res, await withRequestClock(request, (r) => handler(r, abort.signal)));
       } catch (e) {
+        if (e instanceof DropConnection) {
+          req.socket.destroy();
+          return;
+        }
         if (abort.signal.aborted) return;
         console.error(`[e2e] ${req.method} ${req.url} failed:`, e instanceof Error ? e.message : e);
         if (!res.headersSent) res.writeHead(500, { 'content-type': 'text/plain' });

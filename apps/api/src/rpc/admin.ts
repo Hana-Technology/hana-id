@@ -45,6 +45,7 @@ import {
   purgeDirectoryInput,
   purgeUserEventsInput,
   purgePlatformCallsInput,
+  purgeUsageDaysInput,
   NEON_WAKE_MAX_SKEW_MS,
   neonAdminRunInput,
   neonPlanOf,
@@ -121,7 +122,7 @@ import { adminAppNames, adminFindUsers, adminGetUser, adminListUsers, adminProfi
 import { supportLookup, userShares } from '../directory/support.ts';
 import { identitySubKey } from '../identity/signer.ts';
 import { linkStats } from '../link-usage.ts';
-import { deletedApps, purgeAudit, purgeDirectory, purgePlatformCalls, purgeUserEvents } from '../changes/retention.ts';
+import { deletedApps, purgeAudit, purgeDirectory, purgePlatformCalls, purgeUsageDays, purgeUserEvents } from '../changes/retention.ts';
 import { runRpc } from './common.ts';
 import { placedStub } from '../placement.ts';
 import { log } from '../log.ts';
@@ -582,6 +583,11 @@ export class AdminRpc extends WorkerEntrypoint<Env> {
   /** D927: the platform API's call log past min(before, 13 months ago). */
   purgePlatformCalls(c: unknown) {
     return runRpc(this.env, 'admin.purgePlatformCalls', purgePlatformCallsInput, c, { actors: SYSTEM }, ({ input, db }) => purgePlatformCalls(db, input));
+  }
+
+  /** D1132: the per-app usage roll-up past min(before, 25 months ago), and its rows of apps deleted 30 days ago or more. */
+  purgeUsageDays(c: unknown) {
+    return runRpc(this.env, 'admin.purgeUsageDays', purgeUsageDaysInput, c, { actors: SYSTEM }, ({ input, db }) => purgeUsageDays(db, input));
   }
 
   // ---- end users and their wallets (D310, D315, D346; staff only: the internal id, subs and identity keys included,

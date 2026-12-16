@@ -94,14 +94,24 @@ const isAppApi = (v: unknown): v is AppRegisterApi => typeof v === 'object' && v
 
 /**
  * Lists `wallet` with every Wallet Standard app on the page, now and as they start. Returns `unregister`, which takes
- * it out of every list it joined and stops it joining new ones; calling it again does nothing. An app that throws
- * while unregistering doesn't stop the others: the first such error is thrown after all have been asked.
+ * it out of every list it joined and stops it joining new ones; calling it again does nothing.
+ *
+ * Any script can send `app-ready` or call the register callback, so each app's API is joined once (a re-sent
+ * `app-ready` does nothing). There is no cap on how many: a cap could be filled with fake apps and hide the wallet from
+ * a real one that starts later, while a script that sends fakes without end only spends the page's memory, which it
+ * can do anyway. An app that throws while unregistering doesn't stop the others or the caller's cleanup: its error is
+ * reported to the page afterwards (thrown from a timer), not thrown.
+ *
+ * Requests in flight are each entry's business: the helper only lists and unlists, and the entry's wallet must refuse
+ * after its unregister, also when a request it started finishes later.
  */
 export function registerStandardWallet(wallet: StandardWallet, target: StandardWalletWindow): () => void {
   let done = false;
+  const joined = new Set<AppRegisterApi>();
   const unregisters: (() => void)[] = [];
   const registerWith = (api: unknown): void => {
-    if (done || !isAppApi(api)) return;
+    if (done || !isAppApi(api) || joined.has(api)) return;
+    joined.add(api);
     const unregister = api.register(wallet);
     if (typeof unregister === 'function') unregisters.push(unregister as () => void);
   };
@@ -114,14 +124,15 @@ export function registerStandardWallet(wallet: StandardWallet, target: StandardW
     if (done) return;
     done = true;
     target.removeEventListener(APP_READY, onAppReady);
-    let first: { error: unknown } | null = null;
+    joined.clear();
     for (const unregister of unregisters.splice(0)) {
       try {
         unregister();
       } catch (error) {
-        first ??= { error };
+        setTimeout(() => {
+          throw error;
+        }, 0);
       }
     }
-    if (first) throw first.error;
   };
 }

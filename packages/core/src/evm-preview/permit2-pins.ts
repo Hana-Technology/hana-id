@@ -4,11 +4,11 @@
 // @hana-id/env `evmPreviewPinProblems`) read one table.
 
 /**
- * The keccak-256 of Permit2's runtime code at its address, per chain, once a person has checked it (D976 phase 3).
+ * The keccak-256 of Permit2's runtime code at its address, per chain, once the Tech Lead has checked it.
  * Its code differs by chain (its EIP-712 domain is built in: the chain id and the domain separator are two 32-byte
  * immutables, the only bytes that differ), so each chain has its own. Read on 2026-12-15 from three public endpoints
  * per chain (all agreeing) and matched against Blockscout's verified Permit2 on each chain (D976's dated line of that
- * day); re-derived by the Tech Lead the same day with docs/operations.md "Permit2 code hash pins" (four eyes). A new
+ * day); re-derived by the Tech Lead the same day with docs/operations.md "Permit2 code hash pins". A new
  * chain, or Permit2's code changing at its address (it can't: it has no upgrade path), needs the same again. A chain
  * an env's `evm.preview` names without a pin here is refused at build and deploy (D1076: the switch-on for
  * sandbox-dev).
@@ -17,17 +17,18 @@ export const PERMIT2_CODE_HASHES: Readonly<Record<number, string>> = Object.free
   11155111: '0x96d9f5c3f0fb0423426b7f970186235b7347027f4e5c19c40c412b7d97fc3751', // Ethereum Sepolia
   84532: '0xdcde65555316946c298e4c60c6213eb5c3aeab4354d1f3fac5427236bcbb9ebe', // Base Sepolia
   // Arbitrum Sepolia, a candidate (probe only; no manifest can name it): read on 2026-12-16 from seven public endpoints
-  // (all equal) and matched with Sourcify's verified Permit2 for chain 421614. Awaiting the second person's re-derive
+  // (all equal) and matched with Sourcify's verified Permit2 for chain 421614. Awaiting the Tech Lead's re-derive
   // (docs/operations.md "Permit2 code hash pins"); it can't reach a window before the chain moves to PREVIEW_CHAINS.
   421614: '0x055d90ff6146107f315c7c306b841138ec59c541a8e4e04df787c38ce400a1e4',
 });
 
 /**
- * The chains whose pin in PERMIT2_CODE_HASHES one person has read but no second person has re-derived yet (four
- * eyes, docs/operations.md "Permit2 code hash pins"). The pages' build refuses to run while any chain the engine
- * covers (PREVIEW_CHAINS) is on it, and the build and deploy checks refuse an env's `evm.preview` naming one. A chain
- * leaves it in the reviewed change that records the second person's re-derive.
+ * The chains whose pin in PERMIT2_CODE_HASHES has been read (by an agent or a script) but not yet re-derived by the
+ * Tech Lead, the only signer (docs/operations.md "Permit2 code hash pins"; an agent's read or re-check never counts as
+ * the re-derive). The pages' build refuses to run while any chain the engine covers (PREVIEW_CHAINS) is on it, and the
+ * build and deploy checks refuse an env's `evm.preview` naming one. A chain leaves it in the reviewed change that
+ * records the Tech Lead's re-derive.
  */
-export const PERMIT2_PINS_AWAITING_SECOND_PERSON: readonly number[] = Object.freeze([
+export const PERMIT2_PINS_AWAITING_TECH_LEAD: readonly number[] = Object.freeze([
   421614, // Arbitrum Sepolia
 ]);

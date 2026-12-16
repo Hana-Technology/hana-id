@@ -9,8 +9,12 @@ import { RECORD_EMAIL_SQL } from '../src/usage/email-sync.ts';
 import { RECORD_IDENTITY_SQL } from '../src/usage/identity-sync.ts';
 import { ENSURE_PARTITIONS_SQL } from '../src/usage/partitions.ts';
 import { RECORD_EVENT_SQL, type UsageTransport, usageTransport } from '../src/usage/record.ts';
+import { reportTransport } from '../src/usage/reports.ts';
+import { ROLLUP_SQL } from '../src/usage/rollup.ts';
 
 export const realTransport: UsageTransport['query'] = usageTransport.query;
+/** The reports' real transport (pg), for the tests that point USAGE_DB at a refusing server. */
+export const realReportRows = reportTransport.rows;
 
 export interface IdentityRow {
   app_id: string;
@@ -39,6 +43,15 @@ export const ledger = {
   calls: [] as { sql: string; at: number }[],
   /** When set, an attempt throws what it returns, unless undefined (e.g. a pg error with a SQLSTATE, a connection error). */
   fail: null as null | ((sql: string, attempt: number) => unknown),
+  /** D1132: the roll-up's ledger statements (reportTransport.rows with ROLLUP_SQL), with their parameters. */
+  rollupCalls: [] as { sql: string; params: unknown[] }[],
+  /** What the roll-up's statement answers (default: no rows, as an empty ledger); may throw. */
+  rollupRows: (() => []) as (params: unknown[]) => Record<string, unknown>[],
+};
+
+export const fakeRollupRows = async (_binding: Hyperdrive, sql: string, params: unknown[]): Promise<Record<string, unknown>[]> => {
+  ledger.rollupCalls.push({ sql, params });
+  return ledger.rollupRows(params);
 };
 
 export const fakeTransport: UsageTransport['query'] = async (_binding, sql, params) => {
@@ -74,7 +87,11 @@ export function resetLedger(): void {
   ledger.partitionCalls = [];
   ledger.calls = [];
   ledger.fail = null;
+  ledger.rollupCalls = [];
+  ledger.rollupRows = () => [];
   usageTransport.query = fakeTransport;
+  // The reports' transport: the roll-up's statement answered here, any other as before (pg; rpc-reports.test.ts fakes its own).
+  reportTransport.rows = (binding, sql, params) => (sql === ROLLUP_SQL ? fakeRollupRows(binding, sql, params) : realReportRows(binding, sql, params));
 }
 
 /** The events recorded for an app (or, with `scope:`, a scope's owner actions), in the order they were sent. */

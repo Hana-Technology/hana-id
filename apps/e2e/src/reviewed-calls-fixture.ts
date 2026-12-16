@@ -19,8 +19,7 @@ export const WINDOW_REVIEWED_PROGRAMS: readonly ReviewedProgramCall[] = Object.f
       ...e,
       waitsOn: Object.freeze([]),
       review: Object.freeze({
-        reviewer: 'Ting Tze Chuen',
-        second: 'Mark Jones',
+        signer: 'Ting Tze Chuen',
         date: E2E_REVIEW_DATE,
         note: reviewNotePath(e, E2E_REVIEW_DATE),
         noteSha256: E2E_NOTE_HASH,

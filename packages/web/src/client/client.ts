@@ -345,6 +345,8 @@ export class HanaClient extends Emitter<HanaEvents> {
   readonly #conn: VaultConnection;
   #status: HanaStatus = 'unlocking';
   #addresses: HanaAddresses | null = null;
+  /** The Sui account's public key (base64) the vault reported beside `#addresses.sui` (checked to hash to it), or null. */
+  #suiPublicKey: string | null = null;
   #expiresAtMs: number | null = null;
   #supportId: string | null = null;
   #persistence: Persistence | null = null;
@@ -488,6 +490,7 @@ export class HanaClient extends Emitter<HanaEvents> {
 
     this.sui = new HanaSui({
       suiAddress: () => this.#addresses?.sui ?? null,
+      suiPublicKey: () => (this.#addresses?.sui !== undefined ? this.#suiPublicKey : null),
       request: (m, p) => this.#request(m, p),
       walletWait: () => this.#walletWait(),
     });
@@ -1477,12 +1480,15 @@ export class HanaClient extends Emitter<HanaEvents> {
     }
   }
 
-  #setAddresses(next: HanaAddresses | null): void {
+  /** The vault's addresses (PortAddresses): `suiPublicKey` is kept apart, for `hana.sui.publicKey`, never in `addresses`. */
+  #setAddresses(next: (HanaAddresses & { suiPublicKey?: string }) | null): void {
     const prev = this.#addresses;
+    // The key is the address's (core checks it hashes to it), so it is news only beside a new address: no event of its own.
+    this.#suiPublicKey = next?.sui !== undefined ? (next.suiPublicKey ?? null) : null;
     if (prev?.stellar === next?.stellar && prev?.evm === next?.evm && prev?.near === next?.near && prev?.solana === next?.solana && prev?.sui === next?.sui) return;
     if (next !== null) this.#signIns += 1;
     this.#addresses = next === null ? null : { stellar: next.stellar, evm: next.evm, ...(next.near !== undefined ? { near: next.near } : {}), ...(next.solana !== undefined ? { solana: next.solana } : {}), ...(next.sui !== undefined ? { sui: next.sui } : {}) };
-    this.emit('accountsChanged', next === null ? null : { ...next });
+    this.emit('accountsChanged', this.#addresses === null ? null : { ...this.#addresses });
     this.ethereum.accountsChanged(next?.evm ?? null);
     this.#releaseConfirmed();
   }

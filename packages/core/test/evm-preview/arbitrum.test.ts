@@ -23,7 +23,7 @@ import {
   readerGasOn,
 } from '../../src/evm-preview/limits.ts';
 import { parseHeader } from '../../src/evm-preview/parse.ts';
-import { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_SECOND_PERSON } from '../../src/evm-preview/permit2-pins.ts';
+import { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD } from '../../src/evm-preview/permit2-pins.ts';
 import { ARBITRUM_READER_CODE, ARBSYS_ADDRESS, ARBSYS_SELECTORS, READER_CODE, assemble, parseReading, readerCode } from '../../src/evm-preview/reader.ts';
 import { ARBITRUM_PREVRANDAO, type RoundPlan, roundBody, roundGasLimits, simulatedBlock } from '../../src/evm-preview/request.ts';
 import { previewSource } from '../../src/evm-preview/source.ts';
@@ -79,11 +79,11 @@ describe('the chain profile', () => {
   });
 });
 
-describe('the Permit2 pin awaiting the second person', () => {
+describe('the Permit2 pin awaiting the Tech Lead', () => {
   it('Arbitrum Sepolia’s pin is on the list; no chain the engine covers is; each listed chain has a pin', () => {
-    expect(PERMIT2_PINS_AWAITING_SECOND_PERSON).toEqual([ARBITRUM_CHAIN]);
-    expect(Object.isFrozen(PERMIT2_PINS_AWAITING_SECOND_PERSON)).toBe(true);
-    for (const id of PERMIT2_PINS_AWAITING_SECOND_PERSON) {
+    expect(PERMIT2_PINS_AWAITING_TECH_LEAD).toEqual([ARBITRUM_CHAIN]);
+    expect(Object.isFrozen(PERMIT2_PINS_AWAITING_TECH_LEAD)).toBe(true);
+    for (const id of PERMIT2_PINS_AWAITING_TECH_LEAD) {
       expect(isPreviewChain(id), String(id)).toBe(false);
       expect(Object.hasOwn(PERMIT2_CODE_HASHES, id), String(id)).toBe(true);
     }

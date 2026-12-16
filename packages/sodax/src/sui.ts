@@ -1,21 +1,48 @@
 // @hana-id/sodax/sui (optional): Journear Passport's Sui wallet for Sodax apps, on Sui testnet only for now. Its own
 // entry point, so an app that doesn't use Sui with Sodax loads none of it.
 //
-// What it will hold (the Solana and Sui providers design, under D1130 and D1133):
+//   registerSodaxSuiWallet(hana, { network: 'testnet', grpcUrl })   a Wallet Standard wallet, for Sodax's wallet kit
+//                                                                    (@mysten/dapp-kit-react) and other Sui wallet lists
 //
-//   registerSodaxSuiWallet(hana, …)     a Wallet Standard wallet, for Sodax's wallet kit (@mysten/dapp-kit-react)
-//   createSodaxSuiProvider(hana, …)     an ISuiWalletProvider, for apps that call @sodax/sdk themselves
+// Still to come (the Solana and Sui providers design, under D1130 and D1133): createSodaxSuiProvider(hana, …), an
+// ISuiWalletProvider for apps that call @sodax/sdk themselves.
 //
-// Both sign through `hana.sui`, plain SUI sends and token sends only; every Sodax Move call stays refused by the
-// vault's rule. Today it holds only the networks and their Wallet Standard chain ids.
+// Everything signs through `hana.sui`, plain SUI sends and token sends only, each checked by core's own rule before
+// the vault decides again; every Sodax Move call stays refused.
 //
-// @mysten/sui is an optional peer for this entry alone: its modules load it through ./sui-peer.ts on first use (a Sui
+// @mysten/sui is an optional peer for this entry alone, 2.x: ./sui-peer.ts loads it on the first transaction (a Sui
 // wallet is handed a transaction as JSON, and building its bytes needs the app's own Sui library and a node). Importing
-// this entry never loads it, so the entry imports even where it isn't installed.
-import type { SuiSignTransactionParams } from '@hana-id/web';
+// this entry never loads it, so the entry imports and bundles even where it isn't installed, and nothing in its
+// published types names it.
+import { loadMystenSui } from './sui-peer.ts';
+import type { SodaxSuiHana, SuiLibrary } from './sui-sign.ts';
+import { type SodaxSuiWalletConfig, type SodaxSuiWalletRegistration, createSodaxSuiWallet } from './sui-wallet.ts';
+import type { StandardWalletWindow } from './wallet-standard.ts';
 
-/** The Sui networks Journear Passport signs for: `'testnet'` only, for now. */
-export type SodaxSuiNetwork = SuiSignTransactionParams['network'];
+export { SODAX_SUI_CHAINS, type SodaxSuiHana, type SodaxSuiNetwork } from './sui-sign.ts';
+export type {
+  SodaxSuiSignPersonalMessageInput,
+  SodaxSuiSignTransactionInput,
+  SodaxSuiSigned,
+  SodaxSuiStandardWallet,
+  SodaxSuiWalletConfig,
+  SodaxSuiWalletFeatures,
+  SodaxSuiWalletRegistration,
+} from './sui-wallet.ts';
 
-/** Each network's Wallet Standard chain id, as a Sui wallet list matches it. */
-export const SODAX_SUI_CHAINS: Readonly<Record<SodaxSuiNetwork, `sui:${SodaxSuiNetwork}`>> = Object.freeze({ testnet: 'sui:testnet' });
+/**
+ * Lists Journear Passport as a Sui wallet with every Wallet Standard app on the page (Sodax's wallet kit among them),
+ * now and as they start. Call it once, after createHana, where Journear has told you Sui is on. Returns the wallet and
+ * `unregister`. Signing needs `@mysten/sui` 2.x installed (loaded on the first transaction).
+ *
+ * Every signature goes through Journear's approval window, and only a plain SUI send or a token send is signed: any
+ * other transaction (every Sodax swap, deposit or message on Sui) is refused (4100, with `data.reason`), and the
+ * window opened for it closes at once. "Disconnect" in a wallet list forgets the account there; it doesn't sign the
+ * user out.
+ */
+export function registerSodaxSuiWallet(hana: SodaxSuiHana, config: SodaxSuiWalletConfig): SodaxSuiWalletRegistration {
+  return createSodaxSuiWallet(hana, config, {
+    loadSui: loadMystenSui satisfies () => Promise<SuiLibrary>,
+    window: (globalThis as { window?: StandardWalletWindow }).window,
+  });
+}

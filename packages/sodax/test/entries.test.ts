@@ -112,7 +112,7 @@ describe('the main entry (@hana-id/sodax)', () => {
 
   it('reaches neither chain entry, nor the Wallet Standard helper, nor any chain library', () => {
     const { files, bare } = graph('index.ts');
-    for (const f of ['solana.ts', 'sui.ts', 'sui-peer.ts', 'wallet-standard.ts']) expect(files).not.toContain(f);
+    for (const f of ['solana.ts', 'sui.ts', 'sui-peer.ts', 'sui-sign.ts', 'sui-wallet.ts', 'wallet-standard.ts']) expect(files).not.toContain(f);
     expect([...bare.keys()].filter((s) => CHAIN_LIBRARY.test(s))).toEqual([]);
   });
 });
@@ -125,8 +125,13 @@ describe('the Solana entry (@hana-id/sodax/solana)', () => {
     expect([...bare.keys()].every((s) => ['@hana-id/core', '@hana-id/web', '@sodax/types'].includes(s))).toBe(true);
   });
 
-  it('exports the networks and their Wallet Standard chain ids, frozen', () => {
-    expect(Object.keys(solana)).toEqual(['SODAX_SOLANA_CHAINS']);
+  it('is its own modules and the Wallet Standard helper, nothing else', () => {
+    expect(graph('solana.ts').files).toEqual(['solana-sign.ts', 'solana-wallet.ts', 'solana.ts', 'wallet-standard.ts']);
+  });
+
+  it('exports the networks, their Wallet Standard chain ids (frozen) and registerSodaxSolanaWallet', () => {
+    expect(Object.keys(solana).sort()).toEqual(['SODAX_SOLANA_CHAINS', 'registerSodaxSolanaWallet']);
+    expect(solana.registerSodaxSolanaWallet).toBeTypeOf('function');
     expect(solana.SODAX_SOLANA_CHAINS).toEqual({ devnet: 'solana:devnet' });
     expect(Object.isFrozen(solana.SODAX_SOLANA_CHAINS)).toBe(true);
     expectTypeOf<SodaxSolanaNetwork>().toEqualTypeOf<'devnet'>();
@@ -141,8 +146,25 @@ describe('the Sui entry (@hana-id/sodax/sui)', () => {
     for (const [specifier, kinds] of bare) if (specifier.startsWith('@mysten/')) expect([...kinds].filter((k) => k === 'static')).toEqual([]);
   });
 
-  it('exports the networks and their Wallet Standard chain ids, frozen', () => {
-    expect(Object.keys(sui)).toEqual(['SODAX_SUI_CHAINS']);
+  it('is its own modules, the Wallet Standard helper and the @mysten/sui loader, nothing else', () => {
+    expect(graph('sui.ts').files).toEqual(['http.ts', 'sui-peer.ts', 'sui-sign.ts', 'sui-wallet.ts', 'sui.ts', 'wallet-standard.ts']);
+  });
+
+  it('keeps @mysten/sui out of its public types: the modules it takes types from never reach sui-peer.ts', () => {
+    // sui.ts names sui-peer.ts only for the loader it passes in (a value, never in a declaration it exports).
+    expect((EDGES.get('sui.ts') ?? []).filter((e) => e.specifier === './sui-peer.ts')).toEqual([{ specifier: './sui-peer.ts', kind: 'static' }]);
+    const text = readFileSync(SRC + 'sui.ts', 'utf8');
+    expect(text).toMatch(/^import \{ loadMystenSui \} from '\.\/sui-peer\.ts';$/mu);
+    expect(text).not.toMatch(/export[^;]*from '\.\/sui-peer\.ts'/u);
+    for (const f of ['sui-sign.ts', 'sui-wallet.ts', 'wallet-standard.ts', 'http.ts']) {
+      expect(graph(f).files, f).not.toContain('sui-peer.ts');
+      expect([...graph(f).bare.keys()].filter((s) => s.startsWith('@mysten/')), f).toEqual([]);
+    }
+  });
+
+  it('exports the networks, their Wallet Standard chain ids (frozen) and registerSodaxSuiWallet', () => {
+    expect(Object.keys(sui).sort()).toEqual(['SODAX_SUI_CHAINS', 'registerSodaxSuiWallet']);
+    expect(sui.registerSodaxSuiWallet).toBeTypeOf('function');
     expect(sui.SODAX_SUI_CHAINS).toEqual({ testnet: 'sui:testnet' });
     expect(Object.isFrozen(sui.SODAX_SUI_CHAINS)).toBe(true);
     expectTypeOf<SodaxSuiNetwork>().toEqualTypeOf<'testnet'>();

@@ -57,7 +57,9 @@ assert.equal(typeof sodax.createSodaxStellarProvider, 'function');
 const sodaxSolana = await import('@hana-id/sodax/solana');
 const sodaxSui = await import('@hana-id/sodax/sui');
 assert.deepEqual({ ...sodaxSolana.SODAX_SOLANA_CHAINS }, { devnet: 'solana:devnet' });
+assert.equal(typeof sodaxSolana.registerSodaxSolanaWallet, 'function');
 assert.deepEqual({ ...sodaxSui.SODAX_SUI_CHAINS }, { testnet: 'sui:testnet' });
+assert.equal(typeof sodaxSui.registerSodaxSuiWallet, 'function');
 await assert.rejects(import('@mysten/sui/transactions'), /Cannot find (package|module)/u);
 
 // Core's Stellar signer subpath (@stellar/stellar-base, a CommonJS package) loads under Node's ESM loader.

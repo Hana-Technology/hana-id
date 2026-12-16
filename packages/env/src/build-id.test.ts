@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { BUILD_ID_RE, VAULT_POINTER_LIMIT, assertBuildId, buildMeta, formatBuildId, parseBuildId, parseBuildMeta, parseVaultBanner, parseVaultPointer, vaultBanner, vaultPointer } from './build-id.ts';
-import { type Git, localBuild, resolveDeployConfig, stampedDeploy, stampedDeployArgv, wranglerEnv } from './local-build.ts';
+import { type Git, localBuild, parseDeployArgs, resolveDeployConfig, stampedDeploy, stampedDeployArgv, strictDeployLine, wranglerEnv } from './local-build.ts';
 
 const SHA = '0485faa1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7';
 
@@ -151,6 +151,29 @@ describe('stampedDeploy', () => {
     expect(stampedDeployArgv('0485faa1c2d3', '/w/wrangler.jsonc')).toEqual(['deploy', '-c', '/w/wrangler.jsonc', '--var', 'HANA_BUILD:0485faa1c2d3']);
     expect(() => stampedDeployArgv('nope', '/w/x.jsonc')).toThrow();
     expect(() => stampedDeployArgv('0485faa1c2d3', 'x.jsonc')).toThrow(/absolute/u);
+  });
+
+  it('--strict (deploy:env --strict): passed on to wrangler after the config (and --dry-run), with a line naming the Worker; without it, neither', () => {
+    const a = deps({ '/w/wrangler.jsonc': config('sandbox-dev'), '/w/wrangler.vault.jsonc': config(null) });
+    expect(stampedDeploy(['--strict'], a.d)).toBe(0);
+    expect(stampedDeploy(['-c', 'wrangler.vault.jsonc', '--dry-run', '--strict'], a.d)).toBe(0);
+    expect(stampedDeploy([], a.d)).toBe(0);
+    expect(a.wrangler.mock.calls.map((c) => c[0])).toEqual([
+      ['deploy', '-c', '/w/wrangler.jsonc', '--strict', '--var', 'HANA_BUILD:0485faa1c2d3'],
+      ['deploy', '-c', '/w/wrangler.vault.jsonc', '--dry-run', '--strict', '--var', 'HANA_BUILD:0485faa1c2d3'],
+      ['deploy', '-c', '/w/wrangler.jsonc', '--var', 'HANA_BUILD:0485faa1c2d3'],
+    ]);
+    expect(a.lines.filter((l) => l === strictDeployLine('hana-api'))).toHaveLength(2);
+    expect(a.lines.filter((l) => /strict/iu.test(l))).toHaveLength(2);
+    expect(strictDeployLine('hana-api')).toBe('Strict deploy of Worker hana-api: wrangler uploads nothing if it was changed outside our deploy');
+    expect(stampedDeployArgv('0485faa1c2d3', '/w/wrangler.jsonc', false, true)).toEqual(['deploy', '-c', '/w/wrangler.jsonc', '--strict', '--var', 'HANA_BUILD:0485faa1c2d3']);
+    expect(parseDeployArgs([])).toEqual({ config: undefined, migrations: undefined, dryRun: false, strict: false });
+    // Only the bare flag: a value is refused, as any other argument.
+    for (const argv of [['--strict=false'], ['--strict=true'], ['--no-strict']]) {
+      const r = deps({ '/w/wrangler.jsonc': config('sandbox-dev') });
+      expect(stampedDeploy(argv, r.d), argv.join(' ')).toBe(1);
+      expect(r.wrangler, argv.join(' ')).not.toHaveBeenCalled();
+    }
   });
 
   it('passes wrangler’s failure on, and says when the tree is dirty', () => {

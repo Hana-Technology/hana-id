@@ -24,7 +24,7 @@ export {
   type PermissionQuery,
 } from './discover.ts';
 export { DEPOSIT_TOPIC, HARMLESS_NOTES, type HarmlessNote, harmlessNotesOn } from './harmless-notes.ts';
-export { MAX_ANSWER_BYTES, MAX_BLOCK_GAP, MAX_CALLS_PER_ENDPOINT, MAX_ITEMS, MAX_PERMISSIONS, MAX_TOKENS, PERMIT2_ADDRESS, PREVIEW_CANDIDATE_CHAINS, PREVIEW_CHAINS, READ_GAS, READER_FUNDING_HEADROOM, isPreviewCandidateChain, isPreviewChain } from './limits.ts';
+export { LOWEST_PROVIDER_GAS_CAP, MAX_ANSWER_BYTES, MAX_BLOCK_GAP, MAX_CALLS_PER_ENDPOINT, MAX_ITEMS, MAX_PERMISSIONS, MAX_READER_GAS, MAX_TOKENS, MAX_TX_GAS, PERMIT2_ADDRESS, PREVIEW_CANDIDATE_CHAINS, PREVIEW_CHAINS, READ_GAS, READER_FUNDING_HEADROOM, isPreviewCandidateChain, isPreviewChain, type PreviewChain } from './limits.ts';
 export { READER_CODE, READ_SELECTORS } from './reader.ts';
 export { listedTokens, previewSource, type PreviewSourceOptions } from './source.ts';
 export { fetchTransport, isEndpointUrl } from './transport.ts';

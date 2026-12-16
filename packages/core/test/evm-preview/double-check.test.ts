@@ -10,7 +10,7 @@ import type { DecodedApproval } from '../../src/decode/request.ts';
 import { type ApprovalSummary, type SummaryMovement, summarizeApproval } from '../../src/decode/summary.ts';
 import { agreeRuns } from '../../src/evm-preview/agree.ts';
 import { type CardPromise, cardMismatch, cardPromise, cardPromises } from '../../src/evm-preview/expect.ts';
-import { MAX_ANSWER_BYTES, MAX_ITEMS, MAX_PERMISSIONS, MAX_TOKENS, PREVIEW_CANDIDATE_CHAINS, PREVIEW_CHAINS, isPreviewCandidateChain, isPreviewChain, readerGas } from '../../src/evm-preview/limits.ts';
+import { MAX_ANSWER_BYTES, MAX_ITEMS, MAX_PERMISSIONS, MAX_TOKENS, MAX_TX_GAS, PREVIEW_CANDIDATE_CHAINS, PREVIEW_CHAINS, isPreviewCandidateChain, isPreviewChain, readerGas } from '../../src/evm-preview/limits.ts';
 import { previewSource } from '../../src/evm-preview/source.ts';
 import { DEPOSIT_TOPIC, HARMLESS_NOTES, harmlessNotesOn } from '../../src/evm-preview/harmless-notes.ts';
 import type { ItemChange, PermissionChange, PreviewRun, PreviewTransport } from '../../src/evm-preview/types.ts';
@@ -332,12 +332,17 @@ const huge: Tamper = (answer, body) => (isSimulation(body) ? `{"jsonrpc":"2.0","
 describe('the transaction itself stopping the run (both providers must see it)', () => {
   it('a gas limit too close to the block’s to leave room for the reads: no call is tried, the cause is the transaction', async () => {
     const room = 2n * readerGas(MAX_TOKENS + MAX_PERMISSIONS + MAX_ITEMS);
-    const limit = header(1000n).gasLimit;
-    const eps = pair();
+    // A block of 20 million gas, so the limit that leaves no room is still under the chain's MAX_TX_GAS (gas-cap.test.ts
+    // covers that refusal, made before any call).
+    const limit = 20_000_000n;
+    const small = (): Partial<World> => ({ headers: new Map(Array.from({ length: 20 }, (_, i) => [1000n - BigInt(i), { ...header(1000n - BigInt(i)), gasLimit: limit }])) });
+    expect(limit - room + 1n).toBeLessThan(MAX_TX_GAS[CHAIN] as bigint);
+    const eps = pair(small());
     expect(await run(eps, txOf({ gasLimit: limit - room + 1n }))).toEqual({ kind: 'unavailable', why: 'unsupported', cause: 'transaction' });
     // Only the two block reads were made: no simulation.
+    expect(eps.flatMap((e) => e.bodies).some((b) => b.includes('eth_getBlockByNumber'))).toBe(true);
     expect(eps.flatMap((e) => e.bodies).some(isSimulation)).toBe(false);
-    expect((await run(pair(), txOf({ gasLimit: limit - room }))).kind).toBe('ok');
+    expect((await run(pair(small()), txOf({ gasLimit: limit - room }))).kind).toBe('ok');
   });
 
   it('a token the call’s logs say moved the user’s tokens whose balance can’t be read: the transaction, when both providers saw it; otherwise quiet', async () => {

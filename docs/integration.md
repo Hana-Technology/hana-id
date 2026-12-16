@@ -303,7 +303,7 @@ Commit the tarballs to your repository (or a private artifact store) and depend 
 | `@hana-id/core` | Shared core; a dependency of the others. `@hana-id/core/policy` validates auto-approve policies; `supportIdFromSub` (SDK releases after 0.2.0, section 15) | |
 | `@hana-id/web` | `createHana`, the EIP-1193 provider, the Stellar signer, the NEAR signer (0.4.0); `@hana-id/web/stellar-wallets-kit` for SWK | |
 | `@hana-id/react` | `HanaProvider`, `useHana`, `useWallet` | `react` `^18 \|\| ^19` (18.3.1, 19.3.1) |
-| `@hana-id/sodax` | Optional Sodax wallet-provider adapters | `@sodax/types`: the version your `@sodax/sdk` depends on (`@sodax/sdk` 2.2.0 pins 2.2.0), so there is one copy; types only. Tested with 2.2.0 (SDK releases after 0.2.0; 0.2.0 was typed against 2.1.0) |
+| `@hana-id/sodax` | Optional Sodax wallet-provider adapters | `@sodax/types`: the version your `@sodax/sdk` depends on (`@sodax/sdk` 2.2.0 pins 2.2.0), so there is one copy; types only. Tested with 2.2.0 (SDK releases after 0.2.0; 0.2.0 was typed against 2.1.0). Also checked with 2.4.0 (2026-12-17, SDK 0.8.0): the adapters type-check and their tests pass, and the requests Sodax builds are unchanged; 2.4.0 also lists Monad (chain 143), which the approval window doesn't name yet |
 
 They are ESM with TypeScript declarations and source maps. Use a bundler (Vite, webpack, esbuild, Next.js) or
 TypeScript `moduleResolution` `bundler`, `node16` or `nodenext`. The `@hana-id/core/signers/stellar` and

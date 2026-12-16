@@ -1761,7 +1761,7 @@ transaction": To, Amount (SUI and MIST), Max fee (SUI and MIST) and Transaction 
 bytes) and returns `{bytes, signature, digest}` (`signature` base64 of `0x00 ‖ signature ‖ public key`, `digest` the
 transaction's base58 id), ready for `executeTransaction`.
 
-**Token sends (phase 3a, D1122; built, refused in every build until phase 3b's check).** The vault, the window and
+**Token sends (phase 3a, D1122; built; signed only where phase 3b's check runs, below, which is off in every env).** The vault, the window and
 the signer all call `suiTransaction` (`packages/core/src/sui/token.ts`): a transaction with a Move call, a coin object
 or a `FundsWithdrawal` among its inputs goes to `suiTokenSend`, anything else to `suiPlainSend` as above. The decoder
 now keeps every Move call's type arguments (`typeArguments`, canonical `SuiTypeTag`s; `suiTypeText` prints them as Sui
@@ -1793,9 +1793,10 @@ token's coins in the same query as the gas coins (`SuiView.testnetGasCoins(gas, 
 to 32 KiB): a gas coin not vouched for stays `sui_gas_unknown`, a token coin not there as the user's at its version and
 digest is 4100 `sui_coin_unknown`; with no gas coin the token's coins alone prove testnet. The coin's type isn't
 checked there (a wrong one fails on chain). The vault refuses every token send before any popup
-(`sui_token_check_off`, after the rule's own refusals) unless its `SubjectRules.suiTokenSends` is set, which nothing
-does yet (`vault.ts` `suiTokenRules` returns nothing; phase 3b sets it beside the two-provider check that holds
-Approve). The signer (`signSuiTransfer`) signs either shape, re-checked from its key's own address.
+(`sui_token_check_off`, after the rule's own refusals) unless its `SubjectRules.suiTokenSends` is set, which
+`vault.ts` `suiTokenRules` does only in a build with `sui` and `sui.preview` (phase 3b, in `refuseEarly` and `sign`),
+the build whose window runs the two-provider check that holds Approve ("Sui token-send check", below). The signer
+(`signSuiTransfer`) signs either shape, re-checked from its key's own address.
 
 **Personal messages (phase 2a, D1112, D1111).** `sui_signPersonalMessage {message}` (base64 of the bytes; the port
 takes any size up to the sign cap, an empty one included, so the vault can say why it refuses one). Approval kind
@@ -1963,7 +1964,55 @@ two checks didn't agree." / "Journear couldn't check this send." with "Check aga
 once). A red line raises the buttons to red (D1049). Approve's re-check, after a result older than 10 s, runs the whole
 check again within 8 s ("Checking it again before you approve…"): the press goes through only when it says the same;
 otherwise the fresh result is on show and the guard restarts; if it can't finish, the press doesn't go through. The
-probe's token run (`scripts/lib/solana-token-probe.ts`, docs/operations.md) checks it on devnet by hand.
+hold, the re-check and "Check again" are chain-neutral (`preview/held-check.ts` `heldCheck`, with the approved words
+`TOKEN_CHECK_TEXT`), shared with Sui's check below. The probe's token run (`scripts/lib/solana-token-probe.ts`,
+docs/operations.md) checks it on devnet by hand.
+
+### Sui token-send check (phase 3b, D1122; built, switched off in every env)
+
+Every fact the window shows of a Sui token send is in the signed bytes (the typed shape, above), so the check is the
+net under that reader and the one place that finds a recipient's address to be an object's; it still **holds
+Approve** (D1122 points 7 to 9: no check, no token send; anything but the exact send red with Approve off; an object
+recipient red with Approve off). It runs only where `sui.preview` is on, and the vault takes token sends only there
+(`vault.ts` `suiTokenRules` → `SubjectRules.suiTokenSends`, set in the same change as the window's hold).
+
+The engine is the Sui test run's source, `suiTestRunSource(...).tokenCheck({send, txBytes})`. It re-reads the bytes
+with 3a's entry (`suiTransaction`) and refuses a request whose send differs in any field (`unsupported`, nothing
+asked), then per provider, one call after another: `GetServiceInfo` (testnet's chain identifier, every time),
+`SimulateTransaction` of the unsigned bytes (as the plain run; a node's refusal of a stale or missing coin is "fails"),
+and `LedgerService/GetObject` of the recipient's address (read mask `object_id`, `object_type`: gRPC `NOT_FOUND` is
+"no object there"; an object answer naming that id is "an object"; any other answer makes that provider unavailable).
+So three calls a provider; the agreement's one retry, a second later, asks the run and the recipient again (five at
+most). Only the unsigned bytes and the recipient's address leave the browser. `token-check.ts`:
+
+| The two readings | Result |
+|---|---|
+| either unavailable, or more than 60 checkpoints apart | unavailable |
+| both find an object at the recipient's address | lost (before anything can make it "can't check") |
+| one finds an object, the other doesn't | asked once more; then disagree |
+| otherwise phase 2's `agreeSuiRuns`: retry, disagree, would fail as they are | the same |
+| a run both gave | held to the exact change (`suiTokenVerdict`): exact, not exact, or unavailable (`malformed`) when a type it needs is left out |
+
+The exact change (with amount a, token `T`, coins c0…ck and the run's own fee f = computation + storage − rebate):
+f at most the gas budget; exactly these balance changes and no other: the user −a of `T`, the recipient +a of `T`, the
+user −f of SUI (left out when f is 0), types compared parsed (`canonicalSuiType`: `0x2` and the full address are the
+same), never as text; c0 still the user's, written, its `object_type` `0x2::coin::Coin<T>`; each of c1…ck there and
+deleted; the gas coins still the user's or merged away; no other object of the user's changed; exactly one created
+object, a `0x2::coin::Coin<T>` owned by the recipient; no other object ending with (or leaving) an address as its owner;
+anything else only an address balance's accumulator write (its effect is in the balance changes). `token-view.ts`:
+`suiTokenCheckHolds` (Approve on only for exact and would fail) and `sameSuiTokenCheck` (the same kind: nothing else of
+a result is shown).
+
+The window's side is `packages/web/src/auth/preview/sui-token-check.ts` (`suiTokenCheck`, on the shared `heldCheck`;
+`approve-page.ts` picks it for every decoded `send: 'token'` with the `sui` switch on, with or without providers;
+without, nothing runs and it reads "couldn't check" with Approve off). "Checking what this would do…" while it runs
+(8 s limit); exact: nothing; would fail: the amber would-fail line (Approve on); not exact: the red "more leaving"
+line; an object recipient: the red "This isn't a wallet address. Tokens sent to it would be lost."; disagree and
+unavailable: "Journear's two checks didn't agree." / "Journear couldn't check this send." with "Check again". Red raises
+the buttons to red (D1049). Approve's re-check after 10 s runs the whole check again within 8 s and lets the press go
+only when it is exact again (a coin spent in another tab meanwhile turns it amber and holds that press). No new string.
+A plain SUI send is unchanged: silent, never held. The probe's token run (`scripts/lib/sui-token-probe.ts`,
+docs/operations.md) checks it on testnet by hand.
 
 ### EVM sponsored actions: core module (D833, D846)
 

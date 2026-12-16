@@ -495,9 +495,11 @@ each a bare `https` origin (no path, query or credentials; plain http to loopbac
 origins, and outside `local*` envs (so in `sandbox*` envs too) two registrable domains. They back only the test run, never signing (the
 vault keeps `graphql`). `gen` puts them into the auth pages' envs (`HanaEnv.suiPreview`, not the vault's) and
 `gen-wrangler` adds their origins to the auth Worker's `EVM_PREVIEW_ORIGINS`, so only `/approve`'s CSP names them.
-Check a pair first with the probe (`docs/operations.md` "Sui test run"). Sui token sends (phase 3, D1122) will need this block: the vault
-refuses every token send in a build without the check that runs on these providers (`sui_token_check_off`), and in
-phase 3a, built now, in every build, this block or not.
+Check a pair first with the probe (`docs/operations.md` "Sui test run"). **Token sends need it (Sui phase 3, D1122):**
+the vault signs a Sui token send only in a build with this block, whose approval window runs the token-send check on
+these two providers and holds Approve until both agree the send is exact; without it every token send is refused
+before any popup (`sui_token_check_off`). So adding the block switches Sui token sends on (after the probe's token
+run, `docs/operations.md` "Sui token sends"), and removing it switches them off.
 
 ```json
 "sui": { "network": "testnet", "graphql": "https://graphql.testnet.sui.io/graphql", "preview": { "grpc": "https://fullnode.testnet.sui.io", "grpcFallback": "https://testnet.sui.rpcpool.com" } }

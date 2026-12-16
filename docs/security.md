@@ -4341,7 +4341,7 @@ into one). Off,
   unlike this run, a failing provider must then stop the signature, not hide a line). No rate limit was seen on
   either endpoint (plan probe, 2026-12-16), so no spacing is used; if one starts limiting, the run goes silent, as
   Solana's (row 7.27's pattern).
-- Sui token sends, phase 3a (D1122; built; refused in every build until phase 3b's check). The second Sui shape, read
+- Sui token sends, phase 3a (D1122; built; signed only where phase 3b's check runs, below). The second Sui shape, read
   by `suiTokenSend` (`packages/core/src/sui/token.ts`); `suiTransaction` picks phase 1's rule or this one (this one when
   the transaction has a Move call, a coin object input or a `FundsWithdrawal` input) and is the one function the vault
   (before any popup), the window (on its own decode) and the signer (from its key's own address) call. **The typed
@@ -4373,12 +4373,40 @@ into one). Off,
   testnet's coin metadata; mainnet none); any other type is "units of an unlisted token" (decimals never from a
   provider), with the amber copy line when its struct name has a listed symbol's shape. The coins used are only in the
   fold. **No check, no token send:** the vault refuses every token send before any popup with `sui_token_check_off`,
-  after the rule's own refusals, unless its `SubjectRules.suiTokenSends` is set, which no build does yet
-  (`vault.ts` `suiTokenRules`; phase 3b sets it where `sui.preview` is on, beside the two-provider check that holds
-  Approve). Leaving the providers out can't switch the rule off. Holding Approve on the check is a choice here (the
-  Tech Lead's option A, 2026-12-16): every fact shown is in the bytes, and the check is the net under a new reader;
-  its cost is that a page or a lost provider can block a token send (mainnet-readiness row 7.30). No token send is
-  auto-approved (`sui_tx` stays in `NEVER_AUTO_APPROVED_KINDS`).
+  after the rule's own refusals, unless its `SubjectRules.suiTokenSends` is set, which `vault.ts` `suiTokenRules`
+  does only in a build with `sui` and `sui.preview` (phase 3b), the build whose window runs the check below; the gate
+  and the window's hold landed in one change, so no build ever had one without the other. Leaving the providers out
+  can't switch the rule off. Holding Approve on the check is a choice here (the Tech Lead's option A, 2026-12-16):
+  every fact shown is in the bytes, and the check is the net under a new reader; its cost is that a page or a lost
+  provider can block a token send (mainnet-readiness row 7.30). No token send is auto-approved (`sui_tx` stays in
+  `NEVER_AUTO_APPROVED_KINDS`).
+- Sui token-send check, phase 3b (D1122; built, switched off in every env: only where `sui.preview` is on, which no
+  checked-in manifest has). With the vault's gate set, **the window's hold is the only stop before a signature**: the
+  window's decode and the signer take a token send with no gate of their own. So it fails closed in every state:
+  Approve is off while the check runs, on a result other than exact or would fail, while Approve's re-check runs, if
+  the preview is stopped, never placed or can't say (a throw counts as held), and `approvePressed` refuses a press
+  while it holds (a stale event or a script can't get past `disabled`). **What holds Approve:** two providers (both
+  needed; one answer alone is never used) must run the unsigned send and agree by phase 2's rule, and the agreed run
+  must be the exact change: the user −amount of `T`, the recipient +amount of `T`, the user −fee of SUI and no other
+  balance change (types parsed, not compared as text), the fee at most the budget shown, the split coin still the
+  user's and of type `Coin<T>`, the merged coins deleted, the gas coins kept or merged, no other object of the user's
+  changed, exactly one new object (a `Coin<T>` of the recipient's) and no other object ending with an address owner.
+  Anything else is red with Approve off, in either direction (D1109's lesson). A run that leaves out a type the rule
+  needs is "couldn't check", never a guess. **The object-recipient read:** each provider is asked `GetObject` of the
+  recipient's address; both finding an object is red ("Tokens sent to it would be lost."), Approve off, before
+  anything can make it "couldn't check"; one alone finding one is asked again, then "didn't agree". Only `NOT_FOUND`
+  means "no object": any other answer makes that provider unavailable, so a node that answers oddly can only block a
+  send, never pass one. "Would fail" (both providers say so: the coin isn't `Coin<T>`, too little of it, a coin
+  spent) leaves Approve on with the amber line, as for a plain send: a failed send costs only its fee, inside the
+  budget shown. **Approve's re-check:** a result older than 10 s is checked again in full; the press goes through only
+  when the fresh result is exact again (a coin spent in another tab meanwhile stops that press); one that can't finish
+  in 8 s doesn't go through. **What leaves the browser:** to each of the two providers named in the build, the unsigned
+  transaction and the recipient's address, with no credentials, referrer or cache, and nothing of the app. **What a
+  lying provider can do:** with the other honest, only block (a disagreement or an outage holds Approve, in plain
+  sight); both lying together could hide a mistake in our reader, but not rename a token, change the amount or the
+  recipient, or raise the fee past the budget: those are in the signed bytes (D976's limit of any two-provider design).
+  A page that spends a keyless endpoint's allowance can block token sends while it is open (row 7.30); none was seen
+  on either provider on 2026-12-16.
 - Solana test run, phase 2 (D1104, D1109; built, switched off in every env): only with the manifest's `solana.preview`
   block beside `solana` (so a testnet `local*`/`sandbox*` env only; no checked-in manifest has it). The approval window
   test-runs a plain SOL send with two providers and **backs nothing**: the vault's devnet check gates signing, the

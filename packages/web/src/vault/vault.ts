@@ -3321,12 +3321,13 @@ export class Vault {
   }
 
   /**
-   * Sui phase 3 (as Solana's, above): token sends only in a build whose approval window runs the token-send check that
-   * holds Approve. Phase 3a has no such window yet (phase 3b adds it, with `sui.preview`), so this sets nothing and
-   * every Sui token send is refused before any popup (`sui_token_check_off`), in every build.
+   * Sui phase 3b (as Solana's, above): token sends only in a build whose approval window runs the token-send check that
+   * holds Approve: the `sui` switch with its `sui.preview` providers (the window's, never fetched here). Without them
+   * every Sui token send is refused before any popup (`sui_token_check_off`). Set in the same change as the window's
+   * hold (approve-page.ts, preview/sui-token-check.ts): never one without the other.
    */
   private suiTokenRules(): { suiTokenSends?: true } {
-    return {};
+    return this.env.sui && this.env.suiPreview ? { suiTokenSends: true } : {};
   }
 
   /** approvalSubject, with a mainnet demo refusal also said in Hana's own UI (the launcher), not only to the page. */

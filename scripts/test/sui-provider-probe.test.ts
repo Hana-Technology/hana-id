@@ -272,3 +272,24 @@ describe('its refusals', () => {
     await expect(suiProviderProbeCli(argv as string[], () => undefined)).rejects.toThrow(why as RegExp);
   });
 });
+
+describe('with --token-from: the token run after the plain run (sui-token-probe.ts)', () => {
+  it('its fee from --token-from’s own largest SUI coin, the epoch from GetServiceInfo; then the token run starts', async () => {
+    const h = harness();
+    // Runs 0: only the wiring is under test here (the token run itself: sui-token-probe.test.ts).
+    await suiProviderProbe({ ...h.opts, tokenFrom: VALIDATOR, tokenRuns: 0, tokenFresh: `0x${'5f'.repeat(32)}` });
+    const text = h.lines.join('\n');
+    expect(text).toContain(`the token run's fee from --token-from's coin ${COIN.objectId} v${COIN.version} (${COIN.balance} MIST), epoch 1315`);
+    expect(text).toContain('the token run: 1 unit of testnet USDC');
+    const owned = h.calls.filter((c) => c.kind === 'POST' && c.method.endsWith('/ListOwnedObjects')).map((c) => one<string>(readMessage(c.body, { 1: { kind: 'string' } }), 1));
+    expect(owned.filter((a) => a === VALIDATOR).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('no SUI coin for the fee: a failure, and no token run', async () => {
+    const h = harness();
+    expect(await suiProviderProbe({ ...h.opts, tokenFrom: VALIDATOR_POOR })).toBe(1);
+    const text = h.lines.join('\n');
+    expect(text).toContain('--token-from holds no SUI coin of at least 50000000 MIST for the fee');
+    expect(text).not.toContain('the token run:');
+  });
+});

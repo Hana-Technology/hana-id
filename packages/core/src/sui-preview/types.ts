@@ -8,6 +8,7 @@
 // `sui.preview`.
 import type { PreviewUnavailableWhy } from '../evm-preview/types.ts';
 import type { SuiPlainSend } from '../sui/codec.ts';
+import type { SuiTokenSend } from '../sui/token.ts';
 import type { SuiBalanceChange, SuiChangedObject, SuiGasUsed, SuiSimulation } from './messages.ts';
 
 export type { PreviewUnavailableWhy };
@@ -58,3 +59,37 @@ export type SuiAgreement = SuiTestRun | { readonly kind: 'retry' };
 
 /** What Approve's re-check found: both now say it fails; it doesn't (or they don't agree it does); or nothing in time. */
 export type SuiRecheck = 'fails' | 'ok' | 'cannot';
+
+/** What a token send's check is asked to try (Sui phase 3b). */
+export interface SuiTokenCheckRequest {
+  /** The token send as core's own rule read it from the bytes (sui/token.ts suiTransaction). */
+  readonly send: SuiTokenSend;
+  /** The BCS `TransactionData` exactly as it would be signed. */
+  readonly txBytes: Uint8Array;
+}
+
+/** What a provider says is at the recipient's address: nothing (a wallet address), or an object (tokens there are lost). */
+export type SuiRecipientRead = 'none' | 'object';
+
+/** One provider's reading of a token send: its checkpoint, its run of the send, and what is at the recipient's address. */
+export type SuiTokenProviderRead =
+  | { readonly kind: 'read'; readonly checkpoint: bigint; readonly simulation: SuiSimulation; readonly recipient: SuiRecipientRead }
+  | { readonly kind: 'unavailable'; readonly why: SuiUnavailableWhy };
+
+/** What the two providers together say of a token send (the window's hold reads it: sui-preview/token-view.ts). */
+export type SuiTokenCheck =
+  /** Both ran it, the same way, and it is exactly the send the window shows. */
+  | { readonly kind: 'exact' }
+  /** Both ran it, the same way, and it is anything but exactly the send (red, Approve off). */
+  | { readonly kind: 'not_exact' }
+  /** Both say the recipient's address is an object's: tokens sent there are lost (red, Approve off). */
+  | { readonly kind: 'lost' }
+  /** Both say it fails now (amber, Approve on, as for a plain send). `err` only when both gave the same. */
+  | { readonly kind: 'would_fail'; readonly err?: string }
+  /** They read it differently, after the one retry (Approve off, "Check again"). */
+  | { readonly kind: 'disagree' }
+  /** No answer (Approve off, "Check again"). */
+  | { readonly kind: 'unavailable'; readonly why: SuiUnavailableWhy };
+
+/** The token agreement's answer: a result, or "ask both once more". */
+export type SuiTokenAgreement = SuiTokenCheck | { readonly kind: 'retry' };

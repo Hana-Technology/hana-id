@@ -1,9 +1,11 @@
-// Rebuilds sodax-sdk-requests.json: @sodax/sdk 2.2.0's own unsigned requests, built the way the sample partner builds
-// them (its src/sodax/swap.ts `intentParams` and src/sodax/bridge.ts), for its six tokens. Offline: every fetch is
-// refused, the hub-wallet read is answered from the factory's recorded answers (D476, read on Sonic 2026-11-09),
-// Sonic's deposit simulation is skipped (it checks, it builds nothing), and a Stellar deposit is captured as the
-// SDK's own `buildDepositCall` arguments (its simulation and the auth entry it returns need the network; the test adds
-// the source-account authorization the simulation gives). Reads the sample's installed SDK and changes nothing there.
+// Rebuilds sodax-sdk-requests.json: the installed @sodax/sdk's own unsigned requests (2.4.0 today), built the way the
+// sample partner builds them (its src/sodax/swap.ts `intentParams` and src/sodax/bridge.ts), for its six tokens.
+// Offline: every fetch is refused, the hub-wallet read is answered from the factory's recorded answers (D476, read on
+// Sonic 2026-11-09), Sonic's deposit simulation is skipped (it checks, it builds nothing), a Stellar deposit is
+// captured as the SDK's own `buildDepositCall` arguments (its simulation and the auth entry it returns need the
+// network; the test adds the source-account authorization the simulation gives), and the Stellar receiver check
+// (since 2.4.0, before every swap and bridge: the account exists and holds the token's trustline, a Horizon read) is
+// answered "ready" for the capture's own Stellar user. Reads the sample's installed SDK and changes nothing there.
 //
 //   node packages/core/test/fixtures/capture-sodax-requests.mjs ~/Documents/hana-id-sample-partner > packages/core/test/fixtures/sodax-sdk-requests.json
 const SAMPLE = `${process.argv[2] ?? `${process.env.HOME}/Documents/hana-id-sample-partner`}/node_modules`;
@@ -27,6 +29,11 @@ sodax.spoke.stellar.deposit = async (p) => {
   const op = sodax.spoke.stellar.buildDepositCall(p);
   const args = op.body().invokeHostFunctionOp().hostFunction().invokeContract().args().map((a) => a.toXDR('base64'));
   return { from: p.srcAddress, to: sodax.config.getChainConfig(p.srcChainKey).addresses.assetManager, value: BigInt(p.amount), data: args };
+};
+// Stellar: the receiver check (account and trustline, a Horizon read) says ready for the capture's user; it builds nothing.
+sodax.spoke.stellar.checkDestination = async ({ address }) => {
+  if (address !== USER) throw new Error(`unexpected Stellar receiver ${address}`);
+  return { ready: true };
 };
 
 const TOKENS = {

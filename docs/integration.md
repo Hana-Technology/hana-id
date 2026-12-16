@@ -292,7 +292,7 @@ or yarn. Install every package you use, `@hana-id/core` included, from its tarba
 ```sh
 npm install ./hana-id-core-0.8.0.tgz ./hana-id-web-0.8.0.tgz              # always
 npm install ./hana-id-react-0.8.0.tgz                                      # React apps
-npm install ./hana-id-sodax-0.8.0.tgz @sodax/types@2.2.0                   # Sodax adapters
+npm install ./hana-id-sodax-0.8.0.tgz @sodax/types@2.4.0                   # Sodax adapters
 ```
 
 Commit the tarballs to your repository (or a private artifact store) and depend on them by path
@@ -303,7 +303,7 @@ Commit the tarballs to your repository (or a private artifact store) and depend 
 | `@hana-id/core` | Shared core; a dependency of the others. `@hana-id/core/policy` validates auto-approve policies; `supportIdFromSub` (SDK releases after 0.2.0, section 15) | |
 | `@hana-id/web` | `createHana`, the EIP-1193 provider, the Stellar signer, the NEAR signer (0.4.0); `@hana-id/web/stellar-wallets-kit` for SWK | |
 | `@hana-id/react` | `HanaProvider`, `useHana`, `useWallet` | `react` `^18 \|\| ^19` (18.3.1, 19.3.1) |
-| `@hana-id/sodax` | Optional Sodax wallet-provider adapters | `@sodax/types`: the version your `@sodax/sdk` depends on (`@sodax/sdk` 2.2.0 pins 2.2.0), so there is one copy; types only. Tested with 2.2.0 (SDK releases after 0.2.0; 0.2.0 was typed against 2.1.0) |
+| `@hana-id/sodax` | Optional Sodax wallet-provider adapters | `@sodax/types`: the version your `@sodax/sdk` depends on (`@sodax/sdk` 2.4.0 pins 2.4.0), so there is one copy; types only. Releases after 0.8.0 take `^2.4.0` and are tested with 2.4.0; releases after 0.2.0 up to 0.8.0 took `^2.2.0`, tested with 2.2.0, and 0.2.0 was typed against 2.1.0. 2.4.0 also lists Monad (chain 143): Journear Passport doesn't support it, so its windows show it as a network they don't know, and a test app is refused on it |
 
 They are ESM with TypeScript declarations and source maps. Use a bundler (Vite, webpack, esbuild, Next.js) or
 TypeScript `moduleResolution` `bundler`, `node16` or `nodenext`. The `@hana-id/core/signers/stellar` and
@@ -3007,7 +3007,7 @@ const { identityToken, refresh, error } = useIdentityToken(); // for your backen
 
 ## 11. Sodax adapter
 
-`@hana-id/sodax` (optional), typed against `@sodax/types` 2.2.0 (SDK releases after 0.2.0; 0.2.0 against 2.1.0):
+`@hana-id/sodax` (optional), typed against `@sodax/types` 2.4.0 (SDK releases after 0.8.0; after 0.2.0 up to 0.8.0 against 2.2.0; 0.2.0 against 2.1.0):
 
 ```ts
 import { createSodaxEvmProvider, createSodaxStellarProvider } from '@hana-id/sodax';
@@ -3020,7 +3020,7 @@ const evmProvider = createSodaxEvmProvider(hana, { chainId: 8453, rpcUrl });    
   `signAndSendTransaction(rawTx)` signs as `rawTx.from`: a transaction built for another account is refused (4100)
   before any popup. `waitForTransactionReceipt` polls Horizon every 2 s for 60 s.
 - The EVM provider is bound to one chain, which must be in your `evm.chains` (it throws otherwise). It refuses a
-  `from` other than the user's address, and an `expectedChainId` (`@sodax/sdk` 2.2.0's second argument) other than its
+  `from` other than the user's address, and an `expectedChainId` (`@sodax/sdk`'s second argument since 2.2.0) other than its
   chain (`4902`, `data.reason: 'expected_chain_mismatch'`, before any popup; SDK releases after 0.2.0), then fills, gets
   the user's approval and broadcasts. Filling and broadcasting use
   the `evm.chains` RPC; `rpcUrl` is for receipts and must be the same chain: the provider checks its `eth_chainId`

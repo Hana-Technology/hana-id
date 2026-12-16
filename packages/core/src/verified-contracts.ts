@@ -6,10 +6,14 @@
 // Adding an entry: only after Hana confirms the address from the protocol's own official sources, and `sources` lists
 // every one of them (a version-pinned package file, a docs page). Entries here are confirmed by two Sodax sources that
 // agree on both the address and the contract's role on that chain:
-//   - the published @sodax/types@2.1.0 package, the version this repo pins (packages/sodax; lockfile integrity
-//     sha512-5fK0RTcRGzc/iK1ZeqIEE9n/CkB2Q8ecRYgY7aeBICe30X+GApkviSjsEtMETLW3Lx9EUSFJChCsVLjB2d5dWQ==): the SDK's
-//     default config, the addresses @sodax/sdk sends transactions to. 2.2.0, the latest release on 2026-10-28, has
-//     the same addresses for every entry here;
+//   - the published @sodax/types package: the SDK's default config, the addresses @sodax/sdk sends transactions to.
+//     Confirmed at 2.1.0 (lockfile integrity
+//     sha512-5fK0RTcRGzc/iK1ZeqIEE9n/CkB2Q8ecRYgY7aeBICe30X+GApkviSjsEtMETLW3Lx9EUSFJChCsVLjB2d5dWQ==); 2.2.0 (the
+//     latest release on 2026-10-28) and 2.4.0, the version this repo pins now (packages/sodax; lockfile integrity
+//     sha512-gtc40OYV0CJcgd68Uke3ZoUWOIb/daCk8Zr+9m0kjNQIzQCe8woMBDrIyhmNkTc1129H668wdhLZrC52a93MYw==, re-checked
+//     2026-12-17), have the same address in the same role for every entry here. 2.4.0's new EVM chain, Monad (143),
+//     has no entry: its config gives it no asset manager or bnUSD (a reserve address only), and Journear doesn't
+//     support the chain;
 //   - Sodax's mainnet deployments page, https://docs.sodax.com/developers/deployments/mainnet (read 2026-10-28).
 // An address only one of them lists, or that they disagree on, is left out. Sodax is mainnet-only, so every Sodax
 // entry is a mainnet entry. test/verified-contracts.test.ts checks every entry's shape, sources and uniqueness;
@@ -44,7 +48,7 @@ export interface VerifiedContract {
 export const STELLAR_TESTNET_PASSPHRASE = 'Test SDF Network ; September 2015';
 
 const SODAX_DOCS = 'https://docs.sodax.com/developers/deployments/mainnet';
-const SODAX_TYPES = 'https://unpkg.com/@sodax/types@2.2.0/dist';
+const SODAX_TYPES = 'https://unpkg.com/@sodax/types@2.4.0/dist';
 /** chains.js: spokeChainConfig (per spoke chain) and hubConfig (Sonic). */
 const SODAX_CHAINS = `${SODAX_TYPES}/chains/chains.js`;
 const SODAX_SOLVER = `${SODAX_TYPES}/common/constants.js`;

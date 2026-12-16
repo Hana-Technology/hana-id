@@ -315,7 +315,7 @@ API; real swaps for Sodax partners wait for live keys.
 
 ## 6. Chains
 
-Sodax 2.2.0's chains (`@sodax/types`), against what we sign for. Sonic is Sodax's hub: users sign only on the chain
+Sodax 2.4.0's chains (`@sodax/types`), against what we sign for. Sonic is Sodax's hub: users sign only on the chain
 they swap from. The Tech Lead's direction (D909): cover as many of Sodax's chains as we can in the long run; the ones
 we lack are planned, with no dates. NEAR is not planned for the Sodax swap (the Tech Lead, 2026-11-12).
 
@@ -325,13 +325,16 @@ and Robinhood Chain (4663); and Stellar. Our approval window names all fourteen 
 networks (D910): "HyperEVM (real money)" and HYPE, "LightLink" and ETH, "Redbelly Network" and RBNT, "Kaia" and KAIA,
 "Hedera" and HBAR, "Robinhood Chain" and ETH, each checked against the chain's own docs and the public chain
 registries. Naming a chain is display only: test apps still refuse all of them, the mainnet demo stays Base and
-Stellar, and an unknown token or call on a named chain is still unknown. A transaction counts HBAR in 18 decimals
+Stellar, and an unknown token or call on a named chain is still unknown. Monad (143), new in 2.4.0, is not supported: the
+window doesn't name it, so it reads as any network Journear doesn't know ("A network Journear doesn't know (no. 143)"),
+a test app is refused on it, and a Sodax swap or bridge paying out there gets today's red reading for a chain Journear
+can't check. A transaction counts HBAR in 18 decimals
 (Hedera's relay takes weibars), which is how the window shows it, its folded details and the auto-approve consent
 screen writing the raw number as weibars (D922); Sodax's own token list gives HBAR 8 (tinybars, as programs see it). Hedera's own account and fee rules through its relay: not checked.
 
 **Reviewed calls (D1078, piece C).** Journear's reviewed-call list covers Sodax on Base (8453) and Stellar's public
 network only: a swap and the USDC bridge each way, over the six hub assets of `packages/core/src/sodax-hub-assets.ts`
-(ETH, USDC, EURC on Base; XLM, USDC, EURC on Stellar), pinned against `@sodax/types` 2.2.0. On any other chain the
+(ETH, USDC, EURC on Base; XLM, USDC, EURC on Stellar), pinned against `@sodax/types` 2.2.0 (every address the same in 2.4.0, the version now pinned; the two people re-read them at 2.4.0 before signing). On any other chain the
 same bytes get today's window (`docs/architecture.md` "Reviewed program calls"). Every entry is unsigned and the
 window's switch is off, so nothing shows yet.
 

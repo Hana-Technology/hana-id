@@ -11,13 +11,20 @@ import { insertEvent, ledgerDb } from './fakes.ts';
 let db: TestDb;
 let store: LedgerStore;
 const DAY = 86_400_000;
-const now = Date.now();
-const monthKey = (t: number): string => {
-  const d = new Date(t);
-  return `${d.getUTCFullYear()}_${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+// The tests' clock, pinned: no query here reads the database's. 1 April, so the 60-day window spans a February: on
+// the real clock the events 45 days back fell in a month with no partition around each 1 April.
+const now = Date.UTC(2031, 3, 1, 12);
+/** Every month from `from` to `to` (the partitions the events fall in), as `YYYY_MM`. */
+const monthsBetween = (from: number, to: number): string[] => {
+  const out: string[] = [];
+  const end = new Date(to);
+  for (let d = new Date(Date.UTC(new Date(from).getUTCFullYear(), new Date(from).getUTCMonth(), 1)); d <= end; d.setUTCMonth(d.getUTCMonth() + 1)) {
+    out.push(`${d.getUTCFullYear()}_${String(d.getUTCMonth() + 1).padStart(2, '0')}`);
+  }
+  return out;
 };
 beforeAll(async () => {
-  ({ db, store } = await ledgerDb([...new Set([monthKey(now - 60 * DAY), monthKey(now - 30 * DAY), monthKey(now)])]));
+  ({ db, store } = await ledgerDb(monthsBetween(now - 60 * DAY, now)));
 });
 afterAll(async () => {
   await db.close();

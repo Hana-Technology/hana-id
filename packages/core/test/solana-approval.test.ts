@@ -282,8 +282,6 @@ describe('the plain summary of a Solana message', () => {
     expect(signIn(line('app.example:8443'), 'https://app.example:8443')).toEqual({ headline: 'P wants you to sign in to app.example:8443', warnings: [] });
     // One with no domain at all, for the user's address: a plain message (it signs in to nothing).
     expect(signIn(enc(` wants you to sign in with your Solana account:\n${USER_ADDRESS}`))).toEqual({ headline: 'P wants you to sign a message', warnings: [] });
-    // Not the first line's ending: a plain message.
-    expect(signIn(enc('Hello\napp.example wants you to sign in with your Solana account:'))).toEqual({ headline: 'P wants you to sign a message', warnings: [] });
   });
 
   it('a sign-in for another address (or none) never reaches the window: refused in the rule’s words, CRLF or not', () => {
@@ -291,6 +289,10 @@ describe('the plain summary of a Solana message', () => {
       enc(`app.example wants you to sign in with your Solana account:\n${OTHER.publicKey.toBase58()}\n\nNonce: 1`),
       enc(`app.example wants you to sign in with your Solana account:\r\n${OTHER.publicKey.toBase58()}\r\n\r\nNonce: 1`),
       enc('app.example wants you to sign in with your Solana account:'),
+      // Detected loosely: the header on a later line, a space after the colon, another case.
+      enc(`Hello\napp.example wants you to sign in with your Solana account:\n${USER_ADDRESS}`),
+      enc(`app.example wants you to sign in with your Solana account: \n${OTHER.publicKey.toBase58()}`),
+      enc(`app.example wants you to sign in with your Solana Account:\n${OTHER.publicKey.toBase58()}`),
     ]) {
       expect(codeOf(() => decodeApprovalRequest(msgSubject(bytes)))).toBe(`unsupported: ${SOLANA_MESSAGE_REFUSALS.solana_sign_in_other_address}`);
     }

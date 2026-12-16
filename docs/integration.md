@@ -303,7 +303,7 @@ Commit the tarballs to your repository (or a private artifact store) and depend 
 | `@hana-id/core` | Shared core; a dependency of the others. `@hana-id/core/policy` validates auto-approve policies; `supportIdFromSub` (SDK releases after 0.2.0, section 15) | |
 | `@hana-id/web` | `createHana`, the EIP-1193 provider, the Stellar signer, the NEAR signer (0.4.0); `@hana-id/web/stellar-wallets-kit` for SWK | |
 | `@hana-id/react` | `HanaProvider`, `useHana`, `useWallet` | `react` `^18 \|\| ^19` (18.3.1, 19.3.1) |
-| `@hana-id/sodax` | Optional Sodax wallet-provider adapters | `@sodax/types`: the version your `@sodax/sdk` depends on (`@sodax/sdk` 2.4.0 pins 2.4.0), so there is one copy; types only. Releases after 0.8.0 take `^2.4.0` and are tested with 2.4.0; releases after 0.2.0 up to 0.8.0 took `^2.2.0`, tested with 2.2.0, and 0.2.0 was typed against 2.1.0. 2.4.0 also adds Monad (chain 143), Tron, XRP Ledger, TON, Zcash and Cardano: Journear Passport supports none of them. On Monad its windows show a network they don't know; a test app's transactions and typed data for it are refused, but its messages (`personal_sign`), which Sodax uses to authorise withdrawals and borrows paid out on Monad, are not |
+| `@hana-id/sodax` | Optional Sodax wallet-provider adapters | `@sodax/types`: the version your `@sodax/sdk` depends on (`@sodax/sdk` 2.4.0 pins 2.4.0), so there is one copy; types only. Releases after 0.8.0 take `^2.4.0` and are tested with 2.4.0; releases after 0.2.0 up to 0.8.0 took `^2.2.0`, tested with 2.2.0, and 0.2.0 was typed against 2.1.0. 2.4.0 also adds Monad (chain 143), Tron, XRP Ledger, TON, Zcash and Cardano: Journear Passport supports none of them. On Monad its windows show a network they don't know; a test app's transactions and typed data for it are refused, but its messages (`personal_sign`), which Sodax uses to authorise withdrawals and borrows paid out on Monad, are not. Releases after 0.8.0: `@mysten/sui` `^2.23.2` (2.23.2), optional, for `@hana-id/sodax/sui` only |
 
 They are ESM with TypeScript declarations and source maps. Use a bundler (Vite, webpack, esbuild, Next.js) or
 TypeScript `moduleResolution` `bundler`, `node16` or `nodenext`. The `@hana-id/core/signers/stellar` and
@@ -3048,6 +3048,15 @@ const evmProvider = createSodaxEvmProvider(hana, { chainId: 8453, rpcUrl });    
 - **Build before the click.** `sodax.swaps.swap()` awaits allowance checks and a simulation before it signs, which
   costs the click its popup. Build the intent's transaction when the user enters the amount (`createIntent({ raw: true
   })`), then hand it to the provider in the click: `evmProvider.sendTransaction(tx)` opens the approval popup at once.
+- **Solana and Sui (coming, SDK releases after 0.8.0).** Two more entry points, `@hana-id/sodax/solana` and
+  `@hana-id/sodax/sui`, will hold Journear Passport's Solana and Sui wallet for Sodax apps: an entry in the Solana
+  and Sui wallet lists of Sodax's wallet kit, and a provider for apps that call `@sodax/sdk` themselves. Solana devnet
+  and Sui testnet only, and plain and token sends only: Sodax's own actions on these chains (swaps, bridges, loans)
+  stay refused. For now each entry exports only its network's wallet-list chain id (`SODAX_SOLANA_CHAINS.devnet` is
+  `'solana:devnet'`, `SODAX_SUI_CHAINS.testnet` is `'sui:testnet'`). Importing `@hana-id/sodax` loads neither.
+  `@hana-id/sodax/sui` will use your app's own `@mysten/sui` (an optional peer, `^2.23.2`): add it to your app's
+  dependencies, since an optional peer isn't installed for you. Without it the Sui entry still imports; signing
+  through it will reject with `-32603` and "@hana-id/sodax/sui needs @mysten/sui installed".
 
 ## 12. Test and live keys
 

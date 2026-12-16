@@ -137,9 +137,9 @@ export const SOLANA_MAX_MARKS = 3;
 
 // The overlay marks are derived from Unicode's own data, not picked by hand: every code point of canonical combining
 // class 1 ("Overlay"). JavaScript regexes have no property for the combining class, so the ranges are generated from
-// the Unicode version below; test/solana-message.test.ts derives class 1 from the runtime's normalization data and
-// fails if the runtime's Unicode version differs from SOLANA_OVERLAY_MARKS_UNICODE or the ranges differ from it.
-// Re-derive both together (the test prints the new ranges) when the runtime's Unicode moves on.
+// the Unicode version below. The list is static, so the rule refuses the same marks whatever a browser's Unicode
+// version is. test/solana-message.test.ts derives class 1 from the runtime's normalization data and fails when the
+// runtime knows a class-1 mark the list lacks (it prints the ranges to add) or a listed one that isn't class 1.
 /** The Unicode version SOLANA_OVERLAY_MARKS was generated from. */
 export const SOLANA_OVERLAY_MARKS_UNICODE = '17.0';
 

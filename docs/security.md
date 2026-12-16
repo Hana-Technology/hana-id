@@ -4156,8 +4156,8 @@ handshake removes the frame and closes its port, as `destroy()` does.
     (`\p{Me}`) or overlay mark (every code point of canonical combining class 1, Overlay, at any count: they strike
     through or deface a letter; `SOLANA_OVERLAY_MARKS`, generated from Unicode 17.0's data, not picked by hand, since
     a hand-made list missed U+1CD4, U+1CE2–U+1CE8, U+10A39, U+16AF0–U+16AF4, U+1BC9E and U+1D167–U+1D169; JavaScript
-    has no regex property for the class, so a test derives class 1 from the runtime's normalization data and fails if
-    the list or the runtime's Unicode version differs) and no more than three combining marks in a row (D1110, three since D1119:
+    has no regex property for the class, so a test derives class 1 from the runtime's normalization data and fails
+    when the runtime knows a class-1 mark the list lacks; the list is static, so every browser refuses the same marks) and no more than three combining marks in a row (D1110, three since D1119:
     Hindi, with a nukta, a vowel sign and an anusvara on one letter, Tamil, Thai and vowelled Arabic sign; a taller stack, which can hide the character under it, is refused, other joining
     characters counted with the marks; the other chains keep the display-safe rule as it is), a first byte of 0x20 or more (no tab or line
     break first), not starting with `hana-id`, accepted by no strict transaction decoder, and **not holding the user's

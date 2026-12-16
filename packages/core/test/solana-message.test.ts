@@ -160,19 +160,31 @@ describe('form A, readable text', () => {
     }
   });
 
-  it(`the overlay list is exactly Unicode ${SOLANA_OVERLAY_MARKS_UNICODE}'s combining class 1, and the runtime's Unicode is that version`, () => {
-    // When this fails after a runtime upgrade: put the printed ranges in SOLANA_OVERLAY_MARKS and the runtime's version
-    // in SOLANA_OVERLAY_MARKS_UNICODE, together.
-    expect(process.versions.unicode).toBe(SOLANA_OVERLAY_MARKS_UNICODE);
-    const derived = combiningClassOneRanges();
-    expect(derived.map(([lo, hi]) => [lo, hi]), JSON.stringify(derived.map((r) => r.map((cp) => `0x${cp.toString(16)}`)))).toEqual(
-      SOLANA_OVERLAY_MARKS.map(([lo, hi]) => [lo, hi]),
-    );
-    // The derivation reads the class: known class-1 marks in, a class-230 accent, a class-0 letter and a class-0
-    // precomposed overlay (U+2260, "=" with U+0338) out.
-    const all = new Set(codePointsOf(derived));
-    for (const cp of [0x334, 0x338, 0x20d2, 0x20eb]) expect(all.has(cp), cp.toString(16)).toBe(true);
-    for (const cp of [0x301, 0x61, 0x2260, 0x20dd]) expect(all.has(cp), cp.toString(16)).toBe(false);
+  it(`the overlay list (generated from Unicode ${SOLANA_OVERLAY_MARKS_UNICODE}) holds every combining class 1 mark the runtime knows`, () => {
+    // The list is static, so the rule refuses the same marks whatever a browser's Unicode version is. This test works
+    // out class 1 from the runtime's own data instead of pinning its version (package.json engines pins Node to >=22
+    // only; there is no .nvmrc), so an older runtime passes. It fails only when the runtime finds a class-1 mark the
+    // list lacks (a newer Unicode: add the printed ranges and update SOLANA_OVERLAY_MARKS_UNICODE), or when an entry the
+    // runtime knows isn't class 1 there. Entries the runtime doesn't know (unassigned in its Unicode) are skipped.
+    const derived = new Set(codePointsOf(combiningClassOneRanges()));
+    const listed = codePointsOf(SOLANA_OVERLAY_MARKS);
+    const listedSet = new Set(listed);
+    const missing: [number, number][] = [];
+    for (const cp of [...derived].filter((c) => !listedSet.has(c)).sort((a, b) => a - b)) {
+      const last = missing.at(-1);
+      if (last && last[1] === cp - 1) last[1] = cp;
+      else missing.push([cp, cp]);
+    }
+    const hex = (cp: number) => `0x${cp.toString(16)}`;
+    expect(missing.map(([lo, hi]) => `[${hex(lo)}, ${hex(hi)}]`), 'class-1 ranges to add to SOLANA_OVERLAY_MARKS').toEqual([]);
+    const unknown = listed.filter((cp) => /\p{Cn}/u.test(String.fromCodePoint(cp)));
+    if (unknown.length > 0) console.info(`${unknown.length} overlay list entries are unassigned in this runtime's Unicode ${process.versions.unicode ?? '?'}: skipped`);
+    const notClassOne = listed.filter((cp) => !unknown.includes(cp) && !derived.has(cp));
+    expect(notClassOne.map(hex), 'list entries that are not class 1 in this runtime').toEqual([]);
+    // The derivation reads the class: known class-1 marks in, a class-230 accent, a class-0 letter, an enclosing mark
+    // and a class-0 precomposed overlay (U+2260, "=" with U+0338) out.
+    for (const cp of [0x334, 0x338, 0x20d2, 0x20eb]) expect(derived.has(cp), cp.toString(16)).toBe(true);
+    for (const cp of [0x301, 0x61, 0x2260, 0x20dd]) expect(derived.has(cp), cp.toString(16)).toBe(false);
   });
 
   it('on Solana, refuses every code point of combining class 1 alone on a letter, in text and an off-chain body', () => {

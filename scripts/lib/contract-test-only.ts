@@ -1,36 +1,33 @@
 // Which changes under contracts/hana-signer can't change the deployed contract (deploy:all's contract gate, D1117).
 //
 // deploy:all refuses a release whose contracts/hana-signer changed since the env's last deploy tag unless
-// contract:verify passed for it. A change only to files that compile under `cargo test` alone can't change the wasm,
-// so it doesn't need an upgrade. Comparing the wasm's code hash would be the strongest rule, but deploy:all never
-// builds the contract and no build of it is recorded by source (CONTRACT_RELEASES is empty on testnet), so the rule is
-// by path, and narrow:
+// contract:verify passed for it. A change only to files the wasm build never reads can't change the wasm, so it
+// doesn't need an upgrade. Comparing the wasm's code hash would be the strongest rule, but deploy:all never builds the
+// contract and no build of it is recorded by source (CONTRACT_RELEASES is empty on testnet). The rule asks rustc
+// instead, which is ground truth for what the build reads. A change counts as test-only only when all of these hold:
 //
-//   - the paths are an explicit list (CONTRACT_TEST_ONLY_FILES, CONTRACT_TEST_ONLY_DIRS), not a pattern such as
-//     "anything named test": src/tests.rs and src/tests/ (lib.rs's `#[cfg(test)] mod tests;`), src/test_rsa.rs
-//     (`#[cfg(test)] mod test_rsa;`), the JSON fixtures only those modules read, and the crate's integration tests/;
-//   - and the crate at the commit being deployed must prove it (testOnlyProblem). Each check is an allowlist that
-//     fails closed on anything it doesn't know:
-//       * every .rs file off the list, its comments and literals taken out (stripRust), names `tests` or `test_rsa`
-//         only as `#[cfg(test)] mod tests;` / `#[cfg(test)] mod test_rsa;` at the file's top level, with that one
-//         attribute right after the previous item's `;` or `}` (so not inside a macro's arguments, not after another attribute);
-//         and it names no `include…` identifier and has no attribute naming `path` (so nothing else loads a listed
-//         file);
-//       * Cargo.toml, parsed as TOML, has only the tables, keys and dependency names the crate has today
-//         (CARGO_ALLOWED): no path, git, workspace, build, patch, target or features key, no quoted-key tricks;
-//       * .cargo/ holds only config.toml, exactly today's (CARGO_CONFIG_ALLOWED; no legacy `.cargo/config`), and
-//         there is no build.rs, symlink or submodule in the crate.
-//     Any check failing (or git failing to read the crate) makes the change count as a contract change, as before.
+//   1. every changed file is on an explicit list (CONTRACT_TEST_ONLY_FILES, CONTRACT_TEST_ONLY_DIRS): src/tests.rs and
+//      src/tests/, src/test_rsa.rs, the JSON fixtures only those modules read, and the crate's integration tests/. So
+//      Cargo.toml, Cargo.lock, rust-toolchain.toml, .cargo, build.rs, scripts and every other src file always count;
+//   2. the crate at the commit being deployed has no build.rs, symlink or submodule, a Cargo.toml with only today's
+//      tables, keys and dependency names (CARGO_ALLOWED: so no dependency that could read files unseen by rustc's
+//      dep-info, such as a proc macro), and at most today's exact .cargo/config.toml;
+//   3. the checkout is at that commit with contracts/hana-signer clean, and a non-test `cargo check` of the contract's
+//      real target (the lib, wasm32-unknown-unknown, the release profile, no features, --locked; the shell's RUSTFLAGS
+//      and compiler wrappers unset) passes, and none of the changed files is among the source files rustc read (its
+//      dep-info: every module, #[path] file and include, whatever macro produced them).
 //
-// Known gap, as before this rule: cargo also reads a .cargo/config.toml or a workspace Cargo.toml above the crate;
-// those were never part of the gate (it compares contracts/hana-signer only).
-//
-// Every other path under the folder (src, Cargo.toml, Cargo.lock, build.rs, rust-toolchain.toml, .cargo, scripts)
-// still counts. scripts/test/contract-test-only.test.ts holds the list and the allowlists to the crate as it is.
+// Anything failing, or cargo or the wasm target missing, makes the change count as a contract change, as before, and
+// the refusal says why (the step-by-step deploy still works). Known gap, as before this rule: cargo also reads a
+// .cargo/config.toml or a workspace Cargo.toml above the crate; the gate never compared those.
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { isAbsolute, join as joinPath, relative, resolve } from 'node:path';
 import { parse as parseToml } from 'smol-toml';
+import { repoRoot } from '@hana-id/env';
 import type { GitRun } from './deploy-env.ts';
 
-/** The contract's folder (contract-upgrade.ts CONTRACT_SOURCE; repeated here so this module imports nothing heavy). */
+/** The contract's folder (contract-upgrade.ts CONTRACT_SOURCE; repeated here to keep this module's imports small). */
 const CRATE = 'contracts/hana-signer';
 
 /** Files, relative to the crate, that compile (or are read) under `cargo test` only. */
@@ -45,8 +42,6 @@ export const CONTRACT_TEST_ONLY_FILES: readonly string[] = [
 ];
 /** Folders, relative to the crate, whose every file compiles under `cargo test` only. */
 export const CONTRACT_TEST_ONLY_DIRS: readonly string[] = ['src/tests/', 'tests/'];
-/** The modules lib.rs must declare under `#[cfg(test)]` for the list to hold. */
-export const CONTRACT_TEST_MODULES: readonly string[] = ['tests', 'test_rsa'];
 
 /** Whether a repository path (contracts/hana-signer/…) is on the test-only list. */
 export function isTestOnlyPath(path: string): boolean {
@@ -61,122 +56,6 @@ export interface CrateFile {
   rel: string;
   mode: string;
   text: string | null;
-}
-
-// ---- Rust: comments and literals out, then an allowlist ----
-
-/**
- * The Rust text with every comment (line, block, nested, doc) turned into a space and every string, byte string, raw
- * string and char literal into an empty one (`""`, `' '`), so neither can hide or fake code. Null when a comment or
- * literal doesn't end (the file can't be read with confidence: the caller fails closed).
- */
-export function stripRust(src: string): string | null {
-  let out = '';
-  let i = 0;
-  const n = src.length;
-  while (i < n) {
-    const c = src[i]!;
-    const next = src[i + 1];
-    if (c === '/' && next === '/') {
-      while (i < n && src[i] !== '\n') i++;
-      out += ' ';
-      continue;
-    }
-    if (c === '/' && next === '*') {
-      let depth = 1;
-      i += 2;
-      while (i < n && depth > 0) {
-        if (src[i] === '/' && src[i + 1] === '*') {
-          depth++;
-          i += 2;
-        } else if (src[i] === '*' && src[i + 1] === '/') {
-          depth--;
-          i += 2;
-        } else i++;
-      }
-      if (depth > 0) return null;
-      out += ' ';
-      continue;
-    }
-    // A raw string: r"…", r#"…"#, br…, cr… (the prefix not the end of a longer identifier).
-    const raw = /^(?:b|c)?r(#*)"/u.exec(src.slice(i, i + 300));
-    if (raw && !/\w/u.test(src[i - 1] ?? '')) {
-      const close = `"${raw[1]}`;
-      const end = src.indexOf(close, i + raw[0].length);
-      if (end < 0) return null;
-      out += '""';
-      i = end + close.length;
-      continue;
-    }
-    if (c === '"') {
-      i++;
-      while (i < n && src[i] !== '"') i += src[i] === '\\' ? 2 : 1;
-      if (i >= n) return null;
-      out += '""';
-      i++;
-      continue;
-    }
-    if (c === "'") {
-      // A char or byte literal ('x', '\n', '\u{1F600}'), or else a lifetime or label ('a), kept as it is.
-      const lit = /^'(?:\\(?:u\{[0-9a-fA-F_]{1,8}\}|x[0-9a-fA-F]{2}|.)|[^\\'\n])'/u.exec(src.slice(i, i + 16));
-      if (lit) {
-        out += "' '";
-        i += lit[0].length;
-        continue;
-      }
-    }
-    out += c;
-    i++;
-  }
-  return out;
-}
-
-const NAME_RE = new RegExp(String.raw`\b(?:r#)?(${CONTRACT_TEST_MODULES.join('|')})\b`, 'gu');
-const CFG_TEST = '#[cfg(test)]';
-
-/** Bracket depth (), [], {} at each position of stripped Rust text; null when they don't balance. */
-function depths(code: string): number[] | null {
-  const at: number[] = new Array<number>(code.length);
-  let d = 0;
-  for (let i = 0; i < code.length; i++) {
-    const c = code[i]!;
-    if (c === ')' || c === ']' || c === '}') d--;
-    if (d < 0) return null;
-    at[i] = d;
-    if (c === '(' || c === '[' || c === '{') d++;
-  }
-  return d === 0 ? at : null;
-}
-
-/** Whether stripped text, trimmed, is empty or ends an item (`;` or `}`): no attribute or macro attaches to what follows. */
-const endsItem = (before: string): boolean => {
-  const b = before.trimEnd();
-  return b === '' || b.endsWith(';') || b.endsWith('}');
-};
-
-/** Why a .rs file off the list could load a listed file (or can't be read with confidence), or null. */
-export function rustProblem(rel: string, text: string): string | null {
-  const at = `${CRATE}/${rel}`;
-  const code = stripRust(text);
-  if (code === null) return `${at} has a comment or literal that doesn't end`;
-  const depth = depths(code);
-  if (!depth) return `${at} has brackets that don't balance`;
-  const inc = /\binclude\w*/u.exec(code);
-  if (inc) return `${at} names ${inc[0]} (an include macro, or a name for one)`;
-  // Attributes, `#[…]` and `#![…]`, with any spaces between their parts: none may name `path`.
-  for (const m of code.matchAll(/#\s*!?\s*\[/gu)) {
-    let i = m.index + m[0].length;
-    for (let d = 1; i < code.length && d > 0; i++) d += code[i] === '[' ? 1 : code[i] === ']' ? -1 : 0;
-    if (/\bpath\b/u.test(code.slice(m.index, i))) return `${at} has an attribute naming path`;
-  }
-  // `tests` and `test_rsa` only as `#[cfg(test)] mod <name>;`, at the top level, right after the previous item.
-  for (const m of code.matchAll(NAME_RE)) {
-    const pre = code.slice(0, m.index);
-    const decl = /#\[cfg\(test\)\]\s*mod\s+$/u.exec(pre);
-    const ok = decl !== null && /^(?:r#)?\w+\s*;/u.test(code.slice(m.index)) && depth[decl.index] === 0 && endsItem(pre.slice(0, decl.index)) && code.startsWith(CFG_TEST, decl.index);
-    if (!ok) return `${at} names ${m[0]} other than as "#[cfg(test)] mod ${m[1]};" at its top level, right after the previous item`;
-  }
-  return null;
 }
 
 // ---- Cargo.toml and .cargo: allowlists ----
@@ -261,8 +140,8 @@ export function cargoConfigProblem(text: string): string | null {
 }
 
 /**
- * Why the crate at a commit doesn't prove that the listed paths compile under test alone, or null when it does.
- * `files` is every file of the crate at that commit.
+ * Why the crate at a commit fails the rule's checks on its files (point 2 above), or null. `files` is every file of the
+ * crate at that commit.
  */
 export function testOnlyProblem(files: readonly CrateFile[]): string | null {
   const byRel = new Map(files.map((f) => [f.rel, f]));
@@ -282,14 +161,6 @@ export function testOnlyProblem(files: readonly CrateFile[]): string | null {
     const p = cargoConfigProblem(config.text);
     if (p) return p;
   }
-  const lib = byRel.get('src/lib.rs');
-  if (!lib || lib.text === null) return `${CRATE}/src/lib.rs could not be read`;
-  for (const f of files) {
-    if (!f.rel.endsWith('.rs') || isTestOnlyPath(`${CRATE}/${f.rel}`)) continue;
-    if (f.text === null) return `${CRATE}/${f.rel} could not be read`;
-    const p = rustProblem(f.rel, f.text);
-    if (p) return p;
-  }
   return null;
 }
 
@@ -302,9 +173,9 @@ export function crateFilesAt(git: GitRun, rev: string): CrateFile[] | string {
     const m = /^(\d{6}) (\w+) [0-9a-f]+\t(.+)$/u.exec(line);
     if (!m || !m[3]!.startsWith(`${CRATE}/`)) return `git listed ${CRATE} at ${rev.slice(0, 12)} in a form this check doesn't read`;
     const rel = m[3]!.slice(CRATE.length + 1);
-    // Read only what testOnlyProblem looks into: the .rs files outside the list, Cargo.toml and .cargo/.
+    // Read only what testOnlyProblem looks into: Cargo.toml and .cargo/.
     const regular = m[1] === '100644' || m[1] === '100755';
-    const needs = regular && ((rel.endsWith('.rs') && !isTestOnlyPath(m[3]!)) || rel === 'Cargo.toml' || rel.startsWith('.cargo/'));
+    const needs = regular && (rel === 'Cargo.toml' || rel.startsWith('.cargo/'));
     let text: string | null = null;
     if (needs) {
       const s = git(['show', `${rev}:${m[3]}`]);
@@ -317,13 +188,118 @@ export function crateFilesAt(git: GitRun, rev: string): CrateFile[] | string {
   return out;
 }
 
+// ---- what the wasm build reads: rustc's dep-info from a non-test cargo check ----
+
+/** What a cargo run returned; `error` when it couldn't start (cargo not on PATH). */
+export interface CargoResult {
+  status: number | null;
+  stdout: string;
+  stderr: string;
+  error?: string;
+}
+export type CargoRun = (args: readonly string[], cwd: string, env: NodeJS.ProcessEnv) => CargoResult;
+
+/** The contract build's target, as `cargo near build` makes it: the lib, for wasm32, in the release profile. */
+export const CHECK_ARGS: readonly string[] = ['check', '--lib', '--release', '--target', 'wasm32-unknown-unknown', '--locked', '--message-format=json'];
+/** Shell variables that would make this check differ from the contract build: unset for it. */
+export const CHECK_UNSET_RE = /^(?:RUSTFLAGS|RUSTC|RUSTC_WRAPPER|RUSTC_WORKSPACE_WRAPPER|RUSTDOCFLAGS|CARGO_ENCODED_RUSTFLAGS|CARGO_BUILD_\w+|CARGO_TARGET_(?!DIR$)\w+|CARGO_PROFILE_\w+|CARGO_UNSTABLE_\w+)$/u;
+
+/** cargo, run for real (no shell). */
+export const realCargo: CargoRun = (args, cwd, env) => {
+  const r = spawnSync('cargo', [...args], { cwd, env, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+  return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '', ...(r.error ? { error: r.error.message } : {}) };
+};
+
+/** The prerequisites of a dep-info file's first rule (make syntax as rustc writes it: `\ ` is a space). */
+export function parseDepInfo(text: string): string[] | null {
+  const line = text.split('\n').find((l) => l.trim() !== '' && !l.startsWith('#'));
+  if (!line) return null;
+  const tokens: string[] = [];
+  let cur = '';
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i]!;
+    if (c === '\\' && i + 1 < line.length) cur += line[++i]!;
+    else if (c === ' ') {
+      if (cur) tokens.push(cur);
+      cur = '';
+    } else cur += c;
+  }
+  if (cur) tokens.push(cur);
+  const head = tokens.shift();
+  if (!head?.endsWith(':')) return null;
+  return tokens;
+}
+
+const STEP_BY_STEP = 'the step-by-step deploy (deploy:prepare, deploy:migrate, deploy:env) still works';
+
+/**
+ * The repository paths rustc read for the contract's non-test wasm build, from a `cargo check` in `crateDir` (the
+ * checkout's contracts/hana-signer, at the commit being deployed), or why they can't be known.
+ */
+export function sourcesRead(o: { cargo?: CargoRun; crateDir?: string; env?: NodeJS.ProcessEnv; readFile?: (path: string) => string | null; root?: string } = {}): string[] | string {
+  const crateDir = o.crateDir ?? joinPath(repoRoot, CRATE);
+  const root = o.root ?? repoRoot;
+  const env = Object.fromEntries(Object.entries(o.env ?? process.env).filter(([k]) => !CHECK_UNSET_RE.test(k)));
+  const can = `the non-test cargo check that shows which files the wasm build reads`;
+  const r = (o.cargo ?? realCargo)(CHECK_ARGS, crateDir, env);
+  if (r.error !== undefined) return `${can} could not run (cargo: ${r.error}; is cargo with the wasm32-unknown-unknown target installed?): ${STEP_BY_STEP}`;
+  if (r.status !== 0) {
+    const last = r.stderr.split('\n').map((l) => l.trim()).filter((l) => l.startsWith('error')).at(0) ?? `exit ${String(r.status)}`;
+    return `${can} failed (${last}; run cargo ${CHECK_ARGS.slice(0, -1).join(' ')} in ${CRATE} to see it): ${STEP_BY_STEP}`;
+  }
+  let artifact: { target?: { name?: string; kind?: string[]; src_path?: string }; profile?: { test?: boolean }; filenames?: string[] } | undefined;
+  for (const l of r.stdout.split('\n')) {
+    if (!l.startsWith('{')) continue;
+    try {
+      const m = JSON.parse(l) as { reason?: string; target?: { name?: string; kind?: string[]; src_path?: string }; profile?: { test?: boolean }; filenames?: string[] };
+      if (m.reason === 'compiler-artifact' && m.target?.name === 'hana_signer' && m.target.kind?.includes('cdylib')) artifact = m;
+    } catch {
+      return `${can} printed a line that isn't JSON: ${STEP_BY_STEP}`;
+    }
+  }
+  const meta = artifact?.filenames?.find((f) => /\/libhana_signer-[0-9a-f]+\.rmeta$/u.test(f));
+  if (!artifact || artifact.profile?.test !== false || !meta) return `${can} named no non-test hana_signer artifact: ${STEP_BY_STEP}`;
+  const depFile = meta.replace(/\/libhana_signer-([0-9a-f]+)\.rmeta$/u, '/hana_signer-$1.d');
+  const text = (o.readFile ?? ((p) => {
+    try {
+      return readFileSync(p, 'utf8');
+    } catch {
+      return null;
+    }
+  }))(depFile);
+  const deps = text === null ? null : parseDepInfo(text);
+  if (!deps) return `${can} left no dep-info file rustc wrote (${depFile}): ${STEP_BY_STEP}`;
+  const paths = deps.map((d) => relative(root, isAbsolute(d) ? d : resolve(crateDir, d)).split('\\').join('/'));
+  if (!paths.includes(`${CRATE}/src/lib.rs`)) return `${can}'s dep-info doesn't list ${CRATE}/src/lib.rs: ${STEP_BY_STEP}`;
+  return paths;
+}
+
+/** sourcesRead for the commit being deployed: only when the checkout is at it with contracts/hana-signer clean. */
+export function sourcesReadAt(git: GitRun, rev: string, o: Parameters<typeof sourcesRead>[0] = {}): string[] | string {
+  const h = git(['rev-parse', '--verify', 'HEAD']);
+  if (h.status !== 0 || h.stdout.trim() !== rev) return `the checkout is not at ${rev.slice(0, 12)}, so the cargo check can't show what that commit's wasm build reads: ${STEP_BY_STEP}`;
+  const st = git(['status', '--porcelain', '--untracked-files=all', '--', CRATE]);
+  if (st.status !== 0 || st.stdout.trim() !== '') return `${CRATE} has uncommitted or untracked files in this checkout, so the cargo check can't show what ${rev.slice(0, 12)}'s wasm build reads: ${STEP_BY_STEP}`;
+  return sourcesRead(o);
+}
+
+/** What the rule asks for the files rustc read: the default runs sourcesReadAt once per run. */
+export type SourcesRead = (rev: string) => string[] | string;
+
 /**
  * Whether `files` (changed repository paths under the crate) can't change the wasm built at `rev`: testOnly when every
- * one is on the list and the crate at `rev` proves the list; `why` names the proof's failure when every one is listed.
+ * one is on the list, the crate at `rev` passes testOnlyProblem, and rustc's non-test build reads none of them; `why`
+ * names what failed when every one is listed.
  */
-export function testOnlyChange(git: GitRun, rev: string, files: readonly string[]): { testOnly: boolean; why: string | null } {
+export function testOnlyChange(git: GitRun, rev: string, files: readonly string[], read: SourcesRead = (r) => sourcesReadAt(git, r)): { testOnly: boolean; why: string | null } {
   if (!files.length || !files.every(isTestOnlyPath)) return { testOnly: false, why: null };
   const crate = crateFilesAt(git, rev);
   const problem = typeof crate === 'string' ? crate : testOnlyProblem(crate);
-  return problem ? { testOnly: false, why: problem } : { testOnly: true, why: null };
+  if (problem) return { testOnly: false, why: problem };
+  const reads = read(rev);
+  if (typeof reads === 'string') return { testOnly: false, why: reads };
+  const set = new Set(reads);
+  const used = files.filter((f) => set.has(f));
+  if (used.length) return { testOnly: false, why: `the non-test wasm build reads ${used.join(', ')} (rustc's dep-info), so ${used.length === 1 ? 'it is' : 'they are'} not test-only` };
+  return { testOnly: true, why: null };
 }

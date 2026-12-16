@@ -1,16 +1,38 @@
 // deploy:all's test-only rule (contract-test-only.ts): which changes under contracts/hana-signer can't change the
-// deployed contract. What is checked: the list is explicit and matches the crate as it is (each listed file exists,
-// lib.rs's #[cfg(test)] modules are exactly the listed ones, the crate at HEAD proves the list); only listed paths
-// count as test-only (src, Cargo.toml, Cargo.lock, build.rs, the toolchain, .cargo and scripts never do); and the proof
-// fails, so the change counts again, on each way a listed file could reach the wasm.
-import { readFileSync } from 'node:fs';
+// deployed contract. What is checked: the list is explicit and matches the crate as it is; only listed paths count as
+// test-only (src, Cargo.toml, Cargo.lock, build.rs, the toolchain, .cargo and scripts never do); the crate's
+// Cargo.toml and .cargo allowlists fail closed; and the ground truth, rustc's dep-info from a non-test cargo check:
+// with cargo's output stood in (each way it can fail is a refusal that names the step-by-step deploy), and for real
+// against copies of the crate: an honest `#[cfg(test)] mod tests;` is allowed, and the three inputs PR 476's second
+// review found (a long \u{…} char, a lifetime before a string, a macro-made #[path]) are refused because rustc reads
+// src/tests.rs.
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { repoRoot } from '@hana-id/env';
 import { describe, expect, it } from 'vitest';
 import { gitIn } from '../verify-stamp.mjs';
-import { CARGO_ALLOWED, CONTRACT_TEST_MODULES, CONTRACT_TEST_ONLY_DIRS, CONTRACT_TEST_ONLY_FILES, type CrateFile, cargoConfigProblem, cargoProblem, crateFilesAt, isTestOnlyPath, stripRust, testOnlyChange, testOnlyProblem } from '../lib/contract-test-only.ts';
+import {
+  CARGO_ALLOWED,
+  CHECK_ARGS,
+  CONTRACT_TEST_ONLY_DIRS,
+  CONTRACT_TEST_ONLY_FILES,
+  type CargoResult,
+  type CrateFile,
+  cargoConfigProblem,
+  cargoProblem,
+  crateFilesAt,
+  isTestOnlyPath,
+  parseDepInfo,
+  realCargo,
+  sourcesRead,
+  sourcesReadAt,
+  testOnlyChange,
+  testOnlyProblem,
+} from '../lib/contract-test-only.ts';
+import { testTempDir } from './temp.ts';
 
 const CRATE = 'contracts/hana-signer';
+const CRATE_DIR = join(repoRoot, CRATE);
 const git = gitIn(repoRoot);
 /** The crate as committed at HEAD (read once; each call gets its own copy). */
 let headFiles: CrateFile[] | undefined;
@@ -29,32 +51,35 @@ const edit = (files: CrateFile[], rel: string, change: Partial<CrateFile> | null
   return [...rest, { rel, mode: '100644', text: '', ...was, ...change }];
 };
 const text = (files: CrateFile[], rel: string): string => files.find((f) => f.rel === rel)!.text!;
+const disk = (rel: string): string => readFileSync(join(CRATE_DIR, rel), 'utf8');
+/** What the non-test build of the crate reads today (its modules), as sourcesRead returns it. */
+const NON_TEST = ['lib', 'events', 'exit', 'fingerprints', 'governance', 'init', 'issuers', 'link_counter', 'links', 'migrate', 'oidc', 'passkeys', 'registry', 'retire', 'self_issued', 'sessions', 'webauthn'].map((m) => `${CRATE}/src/${m}.rs`);
+const PASSKEYS = `${CRATE}/src/tests/email/passkeys.rs`;
 
 describe('the test-only list', () => {
   it('names only files that exist in the crate, and folders', () => {
-    for (const f of CONTRACT_TEST_ONLY_FILES) expect(readFileSync(join(repoRoot, CRATE, f), 'utf8').length, f).toBeGreaterThan(0);
+    for (const f of CONTRACT_TEST_ONLY_FILES) expect(disk(f).length, f).toBeGreaterThan(0);
     for (const d of CONTRACT_TEST_ONLY_DIRS) expect(d.endsWith('/'), d).toBe(true);
   });
 
-  it("lib.rs's #[cfg(test)] modules are exactly the listed ones (a new one is a choice to make here)", () => {
-    const lib = text(head(), 'src/lib.rs');
-    const cfgMods = [...lib.matchAll(/#\[cfg\(test\)\]\s*\n\s*mod\s+(\w+)\s*;/gu)].map((m) => m[1]);
-    expect(cfgMods.sort()).toEqual([...CONTRACT_TEST_MODULES].sort());
+  it("lib.rs's #[cfg(test)] modules are the listed ones (a new one is a choice to make here)", () => {
+    const cfgMods = [...disk('src/lib.rs').matchAll(/#\[cfg\(test\)\]\s*\n\s*mod\s+(\w+)\s*;/gu)].map((m) => m[1]);
+    expect(cfgMods.sort()).toEqual(['test_rsa', 'tests']);
   });
 
   it('each listed fixture is read by a test-only file only', () => {
     const files = head();
     for (const f of CONTRACT_TEST_ONLY_FILES.filter((x) => x.endsWith('.json'))) {
       const name = f.split('/').at(-1)!;
-      const readers = files.filter((x) => x.rel.endsWith('.rs') && readFileSync(join(repoRoot, CRATE, x.rel), 'utf8').includes(name)).map((x) => x.rel);
+      const readers = files.filter((x) => x.rel.endsWith('.rs') && disk(x.rel).includes(name)).map((x) => x.rel);
       expect(readers.length, name).toBeGreaterThan(0);
       for (const r of readers) expect(isTestOnlyPath(`${CRATE}/${r}`), `${name} read by ${r}`).toBe(true);
     }
   });
 
-  it('the crate at HEAD proves the list', () => {
+  it("the crate at HEAD passes the file checks; with rustc's reads stood in, a passkeys test change is test-only", () => {
     expect(testOnlyProblem(head())).toBeNull();
-    expect(testOnlyChange(git, 'HEAD', [`${CRATE}/src/tests/email/passkeys.rs`])).toEqual({ testOnly: true, why: null });
+    expect(testOnlyChange(git, 'HEAD', [PASSKEYS], () => NON_TEST)).toEqual({ testOnly: true, why: null });
   });
 });
 
@@ -93,84 +118,8 @@ describe('isTestOnlyPath: only listed paths', () => {
   });
 });
 
-describe('testOnlyProblem: each way a listed file could reach the wasm fails the proof', () => {
+describe("testOnlyProblem: the crate's files (a belt next to the dep-info check)", () => {
   const base = head;
-  const lib = (f: CrateFile[]) => text(f, 'src/lib.rs');
-  /** The proof with src/lib.rs's `#[cfg(test)]\nmod tests;` replaced by `decl`. */
-  const withTests = (decl: string) => {
-    const f = base();
-    return testOnlyProblem(edit(f, 'src/lib.rs', { text: lib(f).replace('#[cfg(test)]\nmod tests;', decl) }));
-  };
-  /** The proof with `code` added to the end of src/oidc.rs (a file off the list). */
-  const inOidc = (code: string) => {
-    const f = base();
-    return testOnlyProblem(edit(f, 'src/oidc.rs', { text: `${text(f, 'src/oidc.rs')}\n${code}\n` }));
-  };
-  const named = (name: string) => `other than as "#[cfg(test)] mod ${name};" at its top level, right after the previous item`;
-
-  it('allowed: the declaration as it is, on one line, split over lines, or as a raw identifier', () => {
-    expect(withTests('#[cfg(test)]\nmod tests;')).toBeNull();
-    expect(withTests('#[cfg(test)] mod tests;')).toBeNull();
-    expect(withTests('#[cfg(test)]\nmod\ntests\n;')).toBeNull();
-    expect(withTests('#[cfg(test)]\n// the tests\nmod /* here */ r#tests;')).toBeNull();
-  });
-
-  it.each([
-    ['no attribute', 'mod tests;'],
-    ['another cfg on the same line', '#[cfg(any(test, feature = "x"))] mod tests;'],
-    ['cfg(not(test))', '#[cfg(not(test))]\nmod tests;'],
-    ['cfg(test) with spaces', '#[cfg( test )]\nmod tests;'],
-    ['another attribute between', '#[cfg(test)]\n#[allow(dead_code)]\nmod tests;'],
-    ['another attribute before', '#[my_macro]\n#[cfg(test)]\nmod tests;'],
-    ['after an item on the same line', 'const A: u8 = 0; mod tests;'],
-    ['split over lines, no attribute', 'mod\ntests;'],
-    ['a raw identifier, no attribute', 'mod r#tests;'],
-    ['after a block comment', '/* #[cfg(test)] */ mod tests;'],
-    ['after a line comment holding the attribute', '// #[cfg(test)]\nmod tests;'],
-    ['after a string holding the attribute', 'const S: &str = "#[cfg(test)]"; mod tests;'],
-    ['an inline module', '#[cfg(test)]\nmod tests {\n    mod email;\n}'],
-    ['pub', '#[cfg(test)]\npub mod tests;'],
-    ['inside a macro that could drop the attribute', 'strip! {\n    #[cfg(test)]\n    mod tests;\n}'],
-    ['after a raw string ending the "comment" a stripper might see', 'const S: &str = r#"/*"#; mod tests; // */'],
-  ])('refused: %s', (_why, decl) => expect(withTests(decl)).toContain(named('tests')));
-
-  it('refused: the names anywhere else, macro-made modules included, in any file off the list', () => {
-    expect(inOidc('m!(tests);')).toContain(named('tests'));
-    expect(inOidc('m! { test_rsa }')).toContain(named('test_rsa'));
-    expect(inOidc('use crate::tests as t;')).toContain(named('tests'));
-    expect(inOidc('pub(crate) mod test_rsa;')).toContain('src/oidc.rs names test_rsa');
-    expect(inOidc('#[cfg(test)]\nmod tests;')).toBeNull(); // src/oidc/tests.rs: not on the list, and under cfg(test)
-    // A name in a comment or a string is not code.
-    expect(inOidc('// mod tests;\nconst S: &str = "mod tests; include_str!(x)";\nconst C: char = \'"\';')).toBeNull();
-  });
-
-  it.each([
-    ['include!', 'include!("tests/email.rs");'],
-    ['include_str!', 'const F: &str = include_str!("test_fixture.json");'],
-    ['include_bytes!', 'const F: &[u8] = include_bytes!("x");'],
-    ['include_dir!', 'static D: Dir = include_dir!("src/tests");'],
-    ['a path to it', 'const F: &str = core::include_str!("x");'],
-    ['spaces before the !', 'const F: &str = include_str !("x");'],
-    ['a name for it', 'use core::include_str as inc;'],
-  ])('refused: %s', (_why, code) => expect(inOidc(code)).toContain('(an include macro, or a name for one)'));
-
-  it.each([
-    ['#[path]', '#[path = "tests/email.rs"]\nmod x;'],
-    ['a comment inside', '#[/**/path = "tests.rs"]\nmod x;'],
-    ['spaces', '# [ path = "tests.rs" ]\nmod x;'],
-    ['in cfg_attr', '#[cfg_attr(feature = "x", path = "tests.rs")]\nmod y;'],
-    ['an inner one', '#![path = "x"]'],
-  ])('refused: an attribute naming path, %s', (_why, code) => expect(inOidc(code)).toContain('has an attribute naming path'));
-
-  it('refused: a comment or literal that does not end, unbalanced brackets', () => {
-    expect(inOidc('/* open')).toContain("doesn't end");
-    expect(inOidc('const S: &str = "open')).toContain("doesn't end");
-    expect(inOidc('fn f() {')).toContain("don't balance");
-  });
-
-  it('inside the list, paths and includes are fine (those files compile under test only)', () => {
-    expect(testOnlyProblem(edit(base(), 'src/tests/new.rs', { text: '#[path = "x.rs"]\nmod x;\nconst F: &str = include_str!("y");\n' }))).toBeNull();
-  });
 
   it('a build script', () => {
     expect(testOnlyProblem(edit(base(), 'build.rs', { text: 'fn main() {}\n' }))).toBe(`${CRATE}/build.rs exists (a build script can read any file)`);
@@ -232,61 +181,154 @@ describe('testOnlyProblem: each way a listed file could reach the wasm fails the
     expect(testOnlyProblem(edit(base(), '.cargo/config.toml', null))).toBeNull(); // none at all: cargo's defaults
   });
 
-  it('a symlink or a submodule anywhere in the crate; a file outside the list unread', () => {
+  it('a symlink or a submodule anywhere in the crate', () => {
     const f = base();
     expect(testOnlyProblem(edit(f, 'src/oidc.rs', { mode: '120000', text: null }))).toContain('src/oidc.rs is a symlink');
     expect(testOnlyProblem(edit(f, 'src/tests/email.rs', { mode: '120000', text: null }))).toContain('is a symlink');
     expect(testOnlyProblem(edit(f, 'vendor', { mode: '160000', text: null }))).toContain('vendor is a submodule');
-    expect(testOnlyProblem(edit(f, 'src/oidc.rs', { text: null }))).toContain('src/oidc.rs could not be read');
   });
 });
 
 describe('the allowlists match the crate today', () => {
   it("Cargo.toml's tables, keys and dependencies are all allowed, and each allowed dependency is used", () => {
-    const t = readFileSync(join(repoRoot, CRATE, 'Cargo.toml'), 'utf8');
+    const t = disk('Cargo.toml');
     expect(cargoProblem(t)).toBeNull();
     const shape = CARGO_ALLOWED as { keys: Record<string, { keys: Record<string, unknown> }> };
     for (const table of ['dependencies', 'dev-dependencies']) for (const name of Object.keys(shape.keys[table]!.keys)) expect(t, `${table} ${name}`).toMatch(new RegExp(`^${name} = `, 'mu'));
   });
 
   it('.cargo/config.toml is exactly the allowed one', () => {
-    expect(cargoConfigProblem(readFileSync(join(repoRoot, CRATE, '.cargo/config.toml'), 'utf8'))).toBeNull();
-  });
-
-  it('stripRust keeps code and takes out comments and literals', () => {
-    // Nested block comments, a line comment, an escaped quote, a raw string, char literals (one a quote), a lifetime.
-    expect(stripRust('a /* b /* c */ d */ e // f\ng "h\\"i" r#"j"# \'k\' \'l b\'"\' x')).toBe('a   e  \ng "" "" \' \' \'l b\' \' x');
-    expect(stripRust('const S: &str = r#"/*"#; mod tests; // */')).toBe('const S: &str = ""; mod tests;  ');
-    expect(stripRust('fn f<\'a>(x: &\'a str) {}')).toBe('fn f<\'a>(x: &\'a str) {}');
+    expect(cargoConfigProblem(disk('.cargo/config.toml'))).toBeNull();
   });
 });
 
-describe('testOnlyChange', () => {
-  it('a listed change passes only with the proof; any unlisted file makes it a contract change (no why: the old message)', () => {
-    expect(testOnlyChange(git, 'HEAD', [`${CRATE}/src/tests/email/passkeys.rs`, `${CRATE}/src/test_fixture.json`]).testOnly).toBe(true);
-    for (const other of ['src/lib.rs', 'Cargo.toml', 'Cargo.lock', 'build.rs', 'rust-toolchain.toml']) {
-      expect(testOnlyChange(git, 'HEAD', [`${CRATE}/src/tests/email/passkeys.rs`, `${CRATE}/${other}`]), other).toEqual({ testOnly: false, why: null });
+describe("rustc's dep-info, with cargo's output stood in", () => {
+  const META = `${CRATE_DIR}/target/wasm32-unknown-unknown/release/deps/libhana_signer-4e67f8f73204788b.rmeta`;
+  const DEP = `${CRATE_DIR}/target/wasm32-unknown-unknown/release/deps/hana_signer-4e67f8f73204788b.d`;
+  const artifact = (o: { test?: boolean; kind?: string[]; filenames?: string[] } = {}) =>
+    JSON.stringify({ reason: 'compiler-artifact', package_id: 'path+file:///x#0.1.1', target: { kind: o.kind ?? ['cdylib', 'rlib'], name: 'hana_signer', src_path: `${CRATE_DIR}/src/lib.rs` }, profile: { test: o.test ?? false }, filenames: o.filenames ?? [META], fresh: true });
+  const ok = (stdout = `${JSON.stringify({ reason: 'compiler-artifact', target: { name: 'serde', kind: ['lib'] } })}\n${artifact()}\n${JSON.stringify({ reason: 'build-finished', success: true })}\n`): CargoResult => ({ status: 0, stdout, stderr: '' });
+  const depInfo = (files: string[]) => `${DEP}: ${files.join(' ')}\n\n${files.map((f) => `${f}:`).join('\n')}\n`;
+  const relSrc = NON_TEST.map((f) => f.slice(CRATE.length + 1));
+  const run = (cargo: CargoResult, dep: string | null = depInfo(relSrc), env: NodeJS.ProcessEnv = { PATH: '/bin' }) => {
+    const seen: { args: readonly string[]; cwd: string; env: NodeJS.ProcessEnv }[] = [];
+    const out = sourcesRead({ cargo: (args, cwd, e) => (seen.push({ args, cwd, env: e }), cargo), env, readFile: (p) => (p === DEP ? dep : null) });
+    return { out, seen };
+  };
+
+  it("runs the contract build's target, non-test, locked, in the crate, with the shell's rustflags and wrappers unset", () => {
+    const { out, seen } = run(ok(), depInfo([...relSrc, '/Users/x/.cargo/registry/src/serde-1/src/lib.rs']), { PATH: '/bin', RUSTFLAGS: '--cfg test', CARGO_ENCODED_RUSTFLAGS: 'x', RUSTC_WRAPPER: 'w', CARGO_BUILD_RUSTFLAGS: 'x', CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS: 'x', CARGO_PROFILE_RELEASE_DEBUG: 'true', CARGO_TARGET_DIR: '/t', CARGO_HOME: '/h' });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.args).toEqual(['check', '--lib', '--release', '--target', 'wasm32-unknown-unknown', '--locked', '--message-format=json']);
+    expect(seen[0]!.cwd).toBe(CRATE_DIR);
+    expect(seen[0]!.env).toEqual({ PATH: '/bin', CARGO_TARGET_DIR: '/t', CARGO_HOME: '/h' });
+    expect(out).toEqual([...NON_TEST, expect.stringMatching(/serde-1\/src\/lib\.rs$/u)]);
+  });
+
+  it('parses dep-info as rustc writes it (escaped spaces, comments)', () => {
+    expect(parseDepInfo('# env-dep:X=1\n/o/x.d: src/lib.rs src/a\\ b.rs\n\nsrc/lib.rs:\n')).toEqual(['src/lib.rs', 'src/a b.rs']);
+    expect(parseDepInfo('')).toBeNull();
+    expect(parseDepInfo('no rule here\n')).toBeNull();
+  });
+
+  const STEP = 'the step-by-step deploy (deploy:prepare, deploy:migrate, deploy:env) still works';
+  it.each([
+    ['cargo missing', { status: null, stdout: '', stderr: '', error: 'spawnSync cargo ENOENT' } as CargoResult, undefined, 'could not run (cargo: spawnSync cargo ENOENT; is cargo with the wasm32-unknown-unknown target installed?)'],
+    ['the wasm target missing', { status: 101, stdout: '', stderr: "   Compiling x\nerror[E0463]: can't find crate for `core`\n" }, undefined, "failed (error[E0463]: can't find crate for `core`; run cargo check --lib --release --target wasm32-unknown-unknown --locked in contracts/hana-signer to see it)"],
+    ['the build failing', { status: 101, stdout: '', stderr: 'error: could not compile `hana-signer`\n' }, undefined, 'failed (error: could not compile `hana-signer`'],
+    ['no hana_signer artifact', ok(`${JSON.stringify({ reason: 'build-finished', success: true })}\n`), undefined, 'named no non-test hana_signer artifact'],
+    ['a test-profile artifact only', ok(`${artifact({ test: true })}\n`), undefined, 'named no non-test hana_signer artifact'],
+    ['not the cdylib', ok(`${artifact({ kind: ['bin'] })}\n`), undefined, 'named no non-test hana_signer artifact'],
+    ['a line that is not JSON', ok(`${artifact()}\n{not json\n`), undefined, "printed a line that isn't JSON"],
+    ['no dep-info file', ok(), null, `left no dep-info file rustc wrote (${DEP})`],
+    ['dep-info without lib.rs', ok(), depInfo(['src/oidc.rs']), "'s dep-info doesn't list contracts/hana-signer/src/lib.rs"],
+  ])('refused, naming the step-by-step deploy: %s', (_why, cargo, dep, msg) => {
+    const { out } = run(cargo, dep === undefined ? depInfo(relSrc) : dep);
+    expect(typeof out).toBe('string');
+    expect(out).toContain(msg);
+    expect((out as string).endsWith(`: ${STEP}`)).toBe(true);
+  });
+
+  it('only when the checkout is at the commit, with the crate clean', () => {
+    const at = (head: string, status: string) => (a: string[]) => (a[0] === 'rev-parse' ? { status: 0, stdout: `${head}\n` } : a[0] === 'status' ? { status: 0, stdout: status } : { status: 1, stdout: '' });
+    const rev = 'a'.repeat(40);
+    expect(sourcesReadAt(at('b'.repeat(40), ''), rev, { cargo: () => ok() })).toContain('the checkout is not at aaaaaaaaaaaa');
+    expect(sourcesReadAt(at(rev, '?? contracts/hana-signer/src/tests/new.rs\n'), rev, { cargo: () => ok() })).toContain('has uncommitted or untracked files in this checkout');
+    let ran = 0;
+    sourcesReadAt(at(rev, ''), rev, { cargo: () => (ran++, ok()), readFile: () => depInfo(relSrc) });
+    expect(ran).toBe(1);
+  });
+
+  it('testOnlyChange: refused when rustc reads a changed file, or when the reads are unknown; never asked for an unlisted file', () => {
+    expect(testOnlyChange(git, 'HEAD', [PASSKEYS, `${CRATE}/src/tests.rs`], () => [...NON_TEST, `${CRATE}/src/tests.rs`])).toEqual({ testOnly: false, why: `the non-test wasm build reads ${CRATE}/src/tests.rs (rustc's dep-info), so it is not test-only` });
+    expect(testOnlyChange(git, 'HEAD', [PASSKEYS], () => `cargo: no: ${STEP}`)).toEqual({ testOnly: false, why: `cargo: no: ${STEP}` });
+    let asked = 0;
+    for (const other of ['src/lib.rs', 'Cargo.toml', 'Cargo.lock', 'build.rs', 'rust-toolchain.toml', '.cargo/config.toml']) {
+      expect(testOnlyChange(git, 'HEAD', [PASSKEYS, `${CRATE}/${other}`], () => (asked++, NON_TEST)), other).toEqual({ testOnly: false, why: null });
     }
-    expect(testOnlyChange(git, 'HEAD', [])).toEqual({ testOnly: false, why: null });
+    expect(testOnlyChange(git, 'HEAD', [], () => (asked++, NON_TEST))).toEqual({ testOnly: false, why: null });
+    // The file checks fail before cargo is asked.
+    const noisy = (a: string[]) => (a[0] === 'ls-tree' ? { status: 128, stdout: '' } : git(a));
+    expect(testOnlyChange(noisy, 'HEAD', [PASSKEYS], () => (asked++, NON_TEST)).why).toBe(`git could not list ${CRATE} at HEAD`);
+    expect(asked).toBe(0);
   });
+});
 
-  it("git failing to list or read the crate: not test-only, with why", () => {
-    const failing = (fail: string) => (args: string[]) => (args[0] === fail ? { status: 128, stdout: '' } : git(args));
-    expect(testOnlyChange(failing('ls-tree'), 'HEAD', [`${CRATE}/src/tests.rs`])).toEqual({ testOnly: false, why: `git could not list ${CRATE} at HEAD` });
-    expect(testOnlyChange(failing('show'), 'HEAD', [`${CRATE}/src/tests.rs`]).why).toMatch(/^git could not read contracts\/hana-signer\/.+ at HEAD$/u);
-    expect(testOnlyChange(() => ({ status: 0, stdout: '' }), 'HEAD', [`${CRATE}/src/tests.rs`]).why).toBe(`${CRATE} is empty at HEAD`);
-    expect(testOnlyChange(() => ({ status: 0, stdout: 'garbage\n' }), 'HEAD', [`${CRATE}/src/tests.rs`]).why).toContain("in a form this check doesn't read");
+/** Whether cargo with the wasm target runs here (the real checks below need it; deploy:all refuses without it). */
+const cargoHere = realCargo(['--version'], repoRoot, process.env).status === 0;
+
+describe.skipIf(!cargoHere)("rustc's dep-info for real: copies of the crate, checked by cargo (non-test, wasm32, release)", () => {
+  const root = testTempDir('crate-');
+  const target = join(root, 'target');
+  const copy = (name: string, change: (lib: string) => string): string => {
+    const dir = join(root, name, CRATE);
+    mkdirSync(dir, { recursive: true });
+    for (const f of ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.cargo', 'src']) cpSync(join(CRATE_DIR, f), join(dir, f), { recursive: true });
+    // The test modules stood in by one small file, so a non-test build that reads it still compiles.
+    rmSync(join(dir, 'src/tests'), { recursive: true });
+    writeFileSync(join(dir, 'src/tests.rs'), '// stand-in for the test modules\n');
+    writeFileSync(join(dir, 'src/lib.rs'), change(readFileSync(join(dir, 'src/lib.rs'), 'utf8')));
+    return join(root, name);
+  };
+  const reads = (name: string, change: (lib: string) => string) => {
+    const r = copy(name, change);
+    const out = sourcesRead({ crateDir: join(r, CRATE), root: r, env: { ...process.env, CARGO_TARGET_DIR: target } });
+    if (typeof out === 'string') throw new Error(out);
+    return out;
+  };
+  const TESTS = `${CRATE}/src/tests.rs`;
+  const verdict = (out: string[]) => testOnlyChange(git, 'HEAD', [TESTS], () => out);
+
+  it('the crate as it is: an honest #[cfg(test)] mod tests; is not read, so a change to it is test-only', () => {
+    const out = reads('honest', (lib) => lib);
+    expect(lib(out)).toBe(true);
+    expect(out).not.toContain(TESTS);
+    expect(out.filter((f) => f.startsWith(`${CRATE}/`)).sort()).toEqual([...NON_TEST].sort());
+    expect(verdict(out)).toEqual({ testOnly: true, why: null });
+  }, 240_000);
+
+  it.each([
+    ['a \\u{…} char longer than 8 characters', "const _A: char = '\\u{0_0_0_0_4_1}';\nmod tests;\n"],
+    ['a lifetime right before a string', "fn _f() -> &'static str {\n    'r: loop {\n        break 'r\"/*\";\n    }\n}\nmod tests;\n"],
+    ['an attribute built by a macro', 'macro_rules! m {\n    ($($a:tt)*) => {\n        #[$($a)*]\n        mod hidden;\n    };\n}\nm!(path = "tests.rs");\n'],
+  ])('refused, because rustc reads src/tests.rs: %s (PR 476 second review)', (_why, add) => {
+    const out = reads(_why.replace(/\W+/gu, '-'), (lib) => `${lib}\n${add}`);
+    expect(out).toContain(TESTS);
+    expect(verdict(out)).toEqual({ testOnly: false, why: `the non-test wasm build reads ${TESTS} (rustc's dep-info), so it is not test-only` });
+  }, 240_000);
+
+});
+const lib = (out: string[]) => out.includes(`${CRATE}/src/lib.rs`);
+
+describe('cargo itself missing', () => {
+  it('cargo not on PATH: refused, naming the step-by-step deploy (real spawn)', () => {
+    const out = sourcesRead({ env: { PATH: '/nonexistent' } });
+    expect(out).toMatch(/^the non-test cargo check that shows which files the wasm build reads could not run \(cargo: .*ENOENT.*\): the step-by-step deploy \(deploy:prepare, deploy:migrate, deploy:env\) still works$/u);
   });
+});
 
-  it('reads only what the proof looks into (no test file is read)', () => {
-    const shown: string[] = [];
-    const spy = (args: string[]) => {
-      if (args[0] === 'show') shown.push(args[1]!);
-      return git(args);
-    };
-    expect(testOnlyChange(spy, 'HEAD', [`${CRATE}/src/tests.rs`]).testOnly).toBe(true);
-    expect(shown).toContain(`HEAD:${CRATE}/src/lib.rs`);
-    expect(shown).toContain(`HEAD:${CRATE}/Cargo.toml`);
-    expect(shown.filter((s) => isTestOnlyPath(s.slice('HEAD:'.length)))).toEqual([]);
+describe('the dep-info check is what CHECK_ARGS says', () => {
+  it('the lib, wasm32, release, locked: the target `cargo near build` makes', () => {
+    expect(CHECK_ARGS).toEqual(['check', '--lib', '--release', '--target', 'wasm32-unknown-unknown', '--locked', '--message-format=json']);
   });
 });

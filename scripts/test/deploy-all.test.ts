@@ -17,6 +17,7 @@ import { CliError } from '../lib/cli.ts';
 import { CONFIRM_EXIT, type DeployAllDeps, NONCE_FILE, confirmCode, contractState, deployAll, nonceProblem } from '../lib/deploy-all.ts';
 import { type Cmd, type DeployEnvDeps, type GitRun, type RunResult, deployEnv, localDay, showCmd } from '../lib/deploy-env.ts';
 import { RECORD_FILE, deployMigrate, recordHash } from '../lib/deploy-prepare.ts';
+import type { SourcesRead } from '../lib/contract-test-only.ts';
 import { workerSecretNames } from '../lib/env-secrets.ts';
 import { testTempDir } from './temp.ts';
 import { type RunEvent, createRecorder, listRuns, runsDir } from '../lib/run-record.ts';
@@ -186,6 +187,8 @@ interface RunOpts {
   override?: (s: string) => RunResult | undefined;
   /** The signer's live code hash (default: the verified record's, LIVE). */
   live?: () => Promise<string | null>;
+  /** What the non-test wasm build reads (default: the crate's non-test modules; contract-test-only.ts sourcesRead stood in). */
+  reads?: SourcesRead;
   /** No manifest for the env (a mistyped name). */
   noManifest?: boolean;
   /** The CLI's hooks instead of the harness's: a recorder's (D1086). */
@@ -195,6 +198,9 @@ interface RunOpts {
 /** The code hash the signer runs in these tests. */
 const LIVE = 'Gf8V8qkzZf5ahN3xBwqTbqGBk3VpuWqz4jUvxdmKsBM1';
 const SIGNER = loadEnv(ENV).signer;
+/** The repository paths the contract's non-test wasm build reads today (rustc's dep-info: its modules). */
+const NON_TEST_READS = ['lib', 'events', 'exit', 'fingerprints', 'governance', 'init', 'issuers', 'link_counter', 'links', 'migrate', 'oidc', 'passkeys', 'registry', 'retire', 'self_issued', 'sessions', 'webauthn'].map((m) => `contracts/hana-signer/src/${m}.rs`);
+const nonTest: SourcesRead = () => NON_TEST_READS;
 interface Result {
   code: number;
   out: string;
@@ -245,6 +251,7 @@ function session(o: { w?: World; git?: GitState } = {}) {
       removeNonce: (file) => disk.delete(file),
       randomNonce: () => `${'ab'.repeat(15)}${(++nonces).toString(16).padStart(2, '0')}`,
       liveCodeHash: r.live ?? (async () => LIVE),
+      contractSourcesRead: r.reads ?? (() => NON_TEST_READS),
       interactive: () => r.tty ?? false,
       ask: async (q) => {
         asked.push(q);
@@ -629,15 +636,15 @@ describe('deploy:all: refused before any code', () => {
     expect((await session(git).run([ENV, '--contract-after'], { verified, live: async () => 'x' })).code).toBe(CONFIRM_EXIT);
     let reads = 0;
     const live = async () => (reads++, LIVE);
-    await contractState({ git: fakeGit({ diff: 'contracts/hana-signer/src/lib.rs' }), env: ENV, head: HEAD, verified: undefined, contractAfter: false, liveCodeHash: live, signer: 's' });
-    await contractState({ git: fakeGit({}), env: ENV, head: HEAD, verified, contractAfter: false, liveCodeHash: live, signer: 's' });
+    await contractState({ git: fakeGit({ diff: 'contracts/hana-signer/src/lib.rs' }), env: ENV, head: HEAD, verified: undefined, contractAfter: false, liveCodeHash: live, signer: 's', sourcesRead: nonTest });
+    await contractState({ git: fakeGit({}), env: ENV, head: HEAD, verified, contractAfter: false, liveCodeHash: live, signer: 's', sourcesRead: nonTest });
     expect(reads).toBe(0);
   });
 
   it('contractState, as a function; no earlier deploy tag (L5): a change is not ruled out, so a verified pass or --contract-after is needed', async () => {
     const git = fakeGit({});
     const live = async () => LIVE;
-    const base = { env: ENV, head: HEAD, verified: undefined, contractAfter: false, liveCodeHash: live, signer: SIGNER };
+    const base = { env: ENV, head: HEAD, verified: undefined, contractAfter: false, liveCodeHash: live, signer: SIGNER, sourcesRead: nonTest };
     expect(await contractState({ ...base, git })).toEqual({ line: 'contracts/hana-signer unchanged since sandbox-dev-2026-12-11: no contract upgrade in this release', blocked: null });
     const none: GitRun = (a) => (a[0] === 'tag' ? { status: 0, stdout: '' } : git(a));
     const open = await contractState({ ...base, git: none });
@@ -706,20 +713,31 @@ describe('deploy:all: a change only to test-only contract files (contract-test-o
     expect(mixed.out).toContain(refusedAsToday(2));
   });
 
-  it("test-only files changed but the crate doesn't prove it (a build.rs, mod tests without #[cfg(test)], an include): refused, saying why", async () => {
-    const lib = readFileSync(join(repoRoot, 'contracts/hana-signer/src/lib.rs'), 'utf8');
-    const cases: [GitState['crate'], string][] = [
-      [{ 'build.rs': { text: 'fn main() {}\n' } }, 'contracts/hana-signer/build.rs exists'],
-      [{ 'src/lib.rs': { text: lib.replace('#[cfg(test)]\nmod tests;', 'mod tests;') } }, 'contracts/hana-signer/src/lib.rs names tests other than as "#[cfg(test)] mod tests;" at its top level, right after the previous item'],
-      [{ 'src/oidc.rs': { text: 'const X: &str = include_str!("tests/email/passkeys.rs");\n' } }, 'contracts/hana-signer/src/oidc.rs names include_str (an include macro, or a name for one)'],
-      [{ '.cargo/config': { text: '[build]\nrustflags = ["--cfg", "test"]\n' } }, 'contracts/hana-signer/.cargo/config exists'],
+  it("test-only files changed but the rule can't apply (a build.rs, a legacy .cargo/config, rustc reads the file, cargo missing): refused, saying why", async () => {
+    const STEP = 'the step-by-step deploy (deploy:prepare, deploy:migrate, deploy:env) still works';
+    const cases: [GitState['crate'], SourcesRead | undefined, string][] = [
+      [{ 'build.rs': { text: 'fn main() {}\n' } }, undefined, 'contracts/hana-signer/build.rs exists (a build script can read any file)'],
+      [{ '.cargo/config': { text: '[build]\nrustflags = ["--cfg", "test"]\n' } }, undefined, 'contracts/hana-signer/.cargo/config exists'],
+      [undefined, () => [...NON_TEST_READS, PASSKEYS], `the non-test wasm build reads ${PASSKEYS} (rustc's dep-info), so it is not test-only`],
+      [undefined, () => `the non-test cargo check that shows which files the wasm build reads could not run (cargo: spawnSync cargo ENOENT; is cargo with the wasm32-unknown-unknown target installed?): ${STEP}`, `could not run (cargo: spawnSync cargo ENOENT; is cargo with the wasm32-unknown-unknown target installed?): ${STEP}`],
     ];
-    for (const [crate, why] of cases) {
-      const r = await session({ git: { diff: PASSKEYS, crate } }).run([ENV]);
+    for (const [crate, reads, why] of cases) {
+      const r = await session({ git: { diff: PASSKEYS, ...(crate ? { crate } : {}) } }).run([ENV], reads ? { reads } : {});
       expect(r.code, why).toBe(1);
-      expect(r.out).toContain(`REFUSED: contracts/hana-signer changed since sandbox-dev-2026-12-11 (1 file), all of them test-only by path, but the test-only rule can't apply: ${why}`);
+      expect(r.out).toContain(`REFUSED: contracts/hana-signer changed since sandbox-dev-2026-12-11 (1 file), all of them test-only by path, but the test-only rule can't apply: `);
+      expect(r.out).toContain(why);
       expect(r.out).toMatch(/can't apply: [^\n]+ and no contract:verify pass is noted for this env\. Upgrade the contract first/u);
     }
+  });
+
+  it('rustc is asked once per plan, and only for a test-only change', async () => {
+    let asked = 0;
+    const reads: SourcesRead = () => (asked++, NON_TEST_READS);
+    await session({ git: { diff: PASSKEYS } }).run([ENV], { reads });
+    expect(asked).toBe(1);
+    await session({ git: { diff: 'contracts/hana-signer/src/lib.rs' } }).run([ENV], { reads });
+    await session({ git: { diff: '' } }).run([ENV], { reads });
+    expect(asked).toBe(1);
   });
 
   it('a pass noted for a build this checkout differs from only in test-only files counts (the live hash still checked); a src difference does not', async () => {
@@ -752,18 +770,21 @@ describe('deploy:all: a change only to test-only contract files (contract-test-o
     expect(r.code).toBe(1);
     expect(r.out).toContain(`REFUSED: contracts/hana-signer changed since sandbox-dev-2026-12-11 (1 file) and this checkout differs from the build the noted contract:verify pass checked (made at ${OTHER.slice(0, 12)}) only in test-only files, but the test-only rule can't apply: contracts/hana-signer/build.rs exists (a build script can read any file). Upgrade the contract first`);
     expect(r.out).not.toContain('other contract source');
+    const read = await session({ git: { diff: 'contracts/hana-signer/src/lib.rs', diffFrom: { [OTHER]: PASSKEYS }, sources: { [OTHER]: TREE } } }).run([ENV], { verified, reads: () => [...NON_TEST_READS, PASSKEYS] });
+    expect(read.code).toBe(1);
+    expect(read.out).toContain(`only in test-only files, but the test-only rule can't apply: the non-test wasm build reads ${PASSKEYS} (rustc's dep-info), so it is not test-only. Upgrade the contract first`);
   });
 
   it("git can't compare with the pass's commit: refused, saying so", async () => {
     const s = session({ git: { diff: 'contracts/hana-signer/src/lib.rs', sources: { [OTHER]: TREE } } });
     const base = fakeGit(s.g);
     const git: GitRun = (a) => (a[0] === 'diff' && a[3] === OTHER ? { status: 128, stdout: '' } : base(a));
-    const st = await contractState({ git, env: ENV, head: HEAD, verified, contractAfter: false, liveCodeHash: async () => LIVE, signer: SIGNER });
+    const st = await contractState({ git, env: ENV, head: HEAD, verified, contractAfter: false, liveCodeHash: async () => LIVE, signer: SIGNER, sourcesRead: nonTest });
     expect(st.blocked).toContain(`and git could not compare contracts/hana-signer with ${OTHER.slice(0, 12)}, the commit of the build the noted contract:verify pass checked. Upgrade the contract first`);
   });
 
   it('contractState, as a function: test-only is unchanged; no earlier tag still needs a pass or --contract-after', async () => {
-    const base = { env: ENV, head: HEAD, verified: undefined, contractAfter: false, liveCodeHash: async () => LIVE, signer: SIGNER };
+    const base = { env: ENV, head: HEAD, verified: undefined, contractAfter: false, liveCodeHash: async () => LIVE, signer: SIGNER, sourcesRead: nonTest };
     expect((await contractState({ ...base, git: fakeGit({ diff: PASSKEYS }) })).blocked).toBeNull();
     const g = fakeGit({ diff: PASSKEYS });
     const none: GitRun = (a) => (a[0] === 'tag' ? { status: 0, stdout: '' } : g(a));

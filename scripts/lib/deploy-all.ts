@@ -21,7 +21,8 @@
 // Refused before any code is given: what deploy:prepare refuses (testnet only, a clean tree, a deployable commit, a
 // recorded verify --full pass), a required secret MISSING or not checked on a deployed Worker, and contracts/hana-signer
 // changed since the last deploy tag without a contract:verify pass noted for this contract source (a change only to
-// files that compile under `cargo test` alone, proved on the crate, doesn't count: contract-test-only.ts), unless
+// listed test-only files the non-test wasm build doesn't read, by rustc's dep-info, doesn't count:
+// contract-test-only.ts), unless
 // --contract-after (a release whose own section puts the contract after the Workers). With two confirmations (a
 // production env, or a testnet env that asks for them), step 4 comes again before step 6: after the database changes
 // it prepares again and asks (or prints a new code) for the Workers.
@@ -33,7 +34,7 @@ import { join } from 'node:path';
 import { deployConfirmationsOf, type Manifest, repoRoot } from '@hana-id/env';
 import { gitIn } from '../verify-stamp.mjs';
 import { CliError, parseCli } from './cli.ts';
-import { testOnlyChange } from './contract-test-only.ts';
+import { type SourcesRead, sourcesReadAt, testOnlyChange } from './contract-test-only.ts';
 import { CONTRACT_SOURCE, VERIFIED_RECORD_FILE, type VerifiedRecord, contractSourceOf, verifiedProblem } from './contract-upgrade.ts';
 import { type Cmd, type DeployEnvDeps, type GitRun, NOTED_VARIABLES, askOnTerminal, deployEnv, planListing, planSteps, previousDeployTag, showCmd } from './deploy-env.ts';
 import { type MigrateDeps, type PrepareDeps, type PrepareRecord, PREPARE_MAX_AGE_MS, RECORD_FILE, type SecretFindings, checks, databasesOf, deployMigrate, envName, readSecretFindings, recordHash, recordProblem, runPrepare, spawnCapture } from './deploy-prepare.ts';
@@ -101,6 +102,8 @@ export interface DeployAllDeps extends PrepareDeps, MigrateDeps {
   removeNonce?: (file: string) => void;
   /** A fresh nonce (32 hex characters; crypto.randomBytes). */
   randomNonce?: () => string;
+  /** The repository paths the contract's non-test wasm build reads, or why they can't be known (contract-test-only.ts sourcesReadAt: a cargo check). */
+  contractSourcesRead?: SourcesRead;
   /** The signer's live code hash (NEAR RPC view_account on the manifest's rpc; null: no such account). */
   liveCodeHash?: (m: Manifest) => Promise<string | null>;
 }
@@ -146,12 +149,15 @@ export interface ContractState {
  * compare with: PR 381's review, L5) and verified: a contract:verify pass noted for this checkout's
  * contracts/hana-signer source, and the signer's live code hash the one that pass saw (L4); or changed and not
  * verified, which is refused unless --contract-after. The live hash is read only when a noted pass is there to compare.
- * A change only to files that compile under `cargo test` alone (contract-test-only.ts: an explicit list, proved on this
- * commit's crate) counts as unchanged; a pass noted for a build this checkout differs from only in such files counts
+ * A change only to listed test-only files the non-test wasm build doesn't read (contract-test-only.ts: an explicit list,
+ * the crate's Cargo.toml and .cargo allowlists, and rustc's dep-info from a cargo check of this commit) counts as unchanged; a pass noted for a build this checkout differs from only in such files counts
  * as a pass for this source. Any other file under the folder (src, Cargo.toml, Cargo.lock, build.rs, …) counts.
  */
-export async function contractState(o: { git: GitRun; env: string; head: string; verified: unknown; contractAfter: boolean; liveCodeHash: () => Promise<string | null>; signer: string }): Promise<ContractState> {
+export async function contractState(o: { git: GitRun; env: string; head: string; verified: unknown; contractAfter: boolean; liveCodeHash: () => Promise<string | null>; signer: string; sourcesRead?: SourcesRead }): Promise<ContractState> {
   const { git, env, head } = o;
+  // rustc's view of what the wasm build reads (a non-test cargo check), asked at most once per call.
+  let reads: ReturnType<SourcesRead> | undefined;
+  const read: SourcesRead = (rev) => (reads ??= (o.sourcesRead ?? ((r) => sourcesReadAt(git, r)))(rev));
   const prev = previousDeployTag(git, env, head);
   let changed: string;
   if (!prev) changed = `no earlier ${env} deploy tag to compare ${CONTRACT_SOURCE} with, so a contract change can't be ruled out`;
@@ -160,16 +166,16 @@ export async function contractState(o: { git: GitRun; env: string; head: string;
     if (d.status !== 0) return { line: `${CONTRACT_SOURCE}: could not compare with ${prev}`, blocked: `git could not compare ${CONTRACT_SOURCE} with ${prev}` };
     const files = d.stdout.split('\n').filter(Boolean);
     if (!files.length) return { line: `${CONTRACT_SOURCE} unchanged since ${prev}: no contract upgrade in this release`, blocked: null };
-    // Only files that compile under `cargo test` alone, proved on this commit's crate (contract-test-only.ts): the
-    // wasm is the one the last deploy had, so nothing to upgrade or verify.
-    const t = testOnlyChange(git, head, files);
+    // Only listed test-only files that the non-test wasm build doesn't read (rustc's dep-info from a cargo check of
+    // this commit; contract-test-only.ts): the wasm is the one the last deploy had, so nothing to upgrade or verify.
+    const t = testOnlyChange(git, head, files, read);
     if (t.testOnly) return { line: `${CONTRACT_SOURCE} changed since ${prev} only in test-only files (${files.length}: ${files.map((f) => f.slice(CONTRACT_SOURCE.length + 1)).join(', ')}), which can't change the deployed contract: no contract upgrade in this release`, blocked: null };
     changed = `${CONTRACT_SOURCE} changed since ${prev} (${files.length} file${files.length === 1 ? '' : 's'})${t.why ? `, all of them test-only by path, but the test-only rule can't apply: ${t.why}` : ''}`;
   }
   const source = contractSourceOf(git, head);
   let problem = source ? verifiedProblem(o.verified, { env, source }) : `git can't read ${CONTRACT_SOURCE} at this commit`;
   // A pass noted for other source still counts when this checkout differs from the build it checked only in
-  // test-only files (proved on this commit's crate, as above), and the record's commit really has the source it
+  // test-only files (the same checks as above, rustc's dep-info included), and the record's commit has the source it
   // records; the signer's live code hash is still checked below. When that can't be shown, the refusal says why.
   let sameBuild = '';
   const rec = o.verified && typeof o.verified === 'object' ? (o.verified as Partial<VerifiedRecord>) : null;
@@ -177,7 +183,7 @@ export async function contractState(o: { git: GitRun; env: string; head: string;
     const v = rec as VerifiedRecord;
     const at = v.commit.slice(0, 12);
     const d = git(['diff', '--name-only', '--no-renames', v.commit, head, '--', CONTRACT_SOURCE]);
-    const t = d.status === 0 ? testOnlyChange(git, head, d.stdout.split('\n').filter(Boolean)) : null;
+    const t = d.status === 0 ? testOnlyChange(git, head, d.stdout.split('\n').filter(Boolean), read) : null;
     if (!t) problem = `git could not compare ${CONTRACT_SOURCE} with ${at}, the commit of the build the noted contract:verify pass checked`;
     else if (t.why) problem = `this checkout differs from the build the noted contract:verify pass checked (made at ${at}) only in test-only files, but the test-only rule can't apply: ${t.why}`;
     else if (t.testOnly) {
@@ -358,7 +364,7 @@ async function runDeployAll({ env, given, contractAfter }: { env: string; given:
         log(`── ${title}\n$ ${showCmd(c)}`);
         return run(c, { show: false });
       }));
-    const contract = await contractState({ git, env, head: pre.head, verified: (deps.readVerified ?? readSecretJson)(join(dir, VERIFIED_RECORD_FILE)), contractAfter, liveCodeHash, signer: pre.manifest.signer });
+    const contract = await contractState({ git, env, head: pre.head, verified: (deps.readVerified ?? readSecretJson)(join(dir, VERIFIED_RECORD_FILE)), contractAfter, liveCodeHash, signer: pre.manifest.signer, ...(deps.contractSourcesRead ? { sourcesRead: deps.contractSourcesRead } : {}) });
     const hash = recordHash(raw);
     const shell = NOTED_VARIABLES.filter((k) => processEnv[k] !== undefined);
     const code = confirmCode({ env, head: pre.head, tree: pre.tree, record: hash, plan: planKey(pre.manifest), confirmations, contractAfter, shell, nonce: withNonce });

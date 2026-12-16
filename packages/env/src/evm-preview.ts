@@ -131,7 +131,7 @@ const PIN_RE = /^0x[0-9a-f]{64}$/u;
  * still can't build or deploy the switch where the schema would refuse it. A chain in `awaiting` (core's
  * `PERMIT2_PINS_AWAITING_SECOND_PERSON`: a pin no second person has re-derived yet) is refused as if it had no pin.
  */
-export function evmPreviewPinProblems(m: { name: string; network: string; evm?: { preview?: EvmPreview | undefined } | undefined }, pinned: Readonly<Record<number, string>>, awaiting: readonly number[] = []): string[] {
+export function evmPreviewPinProblems(m: { name: string; network: string; evm?: { preview?: EvmPreview | undefined } | undefined }, pinned: Readonly<Record<number, string>>, awaiting: readonly number[]): string[] {
   const p = m.evm?.preview;
   if (!p) return [];
   if (m.network !== 'testnet') return [`envs/${m.name}.json: evm.preview is testnet only (network ${m.network}): nothing is checked against the Permit2 pins until that is fixed`];

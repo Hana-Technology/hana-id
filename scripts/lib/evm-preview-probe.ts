@@ -44,7 +44,7 @@ import { join } from 'node:path';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
 import type { DecodedEip1559Tx } from '@hana-id/core/decode';
-import { ARBITRUM_SEQUENCER, type ChainFamily, type HarmlessNote, MAX_BLOCK_GAP, MAX_READER_GAS, PERMIT2_ADDRESS, PERMIT2_CODE_HASHES, PREVIEW_CANDIDATE_CHAINS, harmlessNotesOn, PREVIEW_CHAINS, type PreviewChain, type PreviewRun, type PreviewTransport, fetchTransport, isEndpointUrl, isPreviewCandidateChain, isPreviewChain, maxReaderGas, previewSource } from '@hana-id/core/evm-preview';
+import { ARBITRUM_SEQUENCER, type ChainFamily, type HarmlessNote, MAX_BLOCK_GAP, MAX_READER_GAS, PERMIT2_ADDRESS, PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_SECOND_PERSON, PREVIEW_CANDIDATE_CHAINS, harmlessNotesOn, PREVIEW_CHAINS, type PreviewChain, type PreviewRun, type PreviewTransport, fetchTransport, isEndpointUrl, isPreviewCandidateChain, isPreviewChain, maxReaderGas, previewSource } from '@hana-id/core/evm-preview';
 import { CliError, parseCli } from './cli.ts';
 
 /** The chains the probe takes: the preview's own, then the candidates (a person probes one before it can be switched on). */
@@ -404,9 +404,10 @@ export { PERMIT2_CODE_HASHES };
  * chain with a pin (every chain the preview covers, D1076's switch-on), only code whose hash is the pin passes: no code
  * there fails too (review of PR 423: Permit2 is deployed on both test chains, so an empty answer means a provider that
  * doesn't serve the chain's real state). No code passes only on a chain with no pin (a local node), where no Permit2
- * row can show.
+ * row can show. Code matching a pin still awaiting the second person's re-derive (`awaiting`, default core's
+ * PERMIT2_PINS_AWAITING_SECOND_PERSON) passes the probe's check but says so, never "the known code".
  */
-export function describePermit2(chainId: number, codes: readonly [string, string], pinned: Readonly<Record<number, string>> = PERMIT2_CODE_HASHES): { ok: boolean; line: string } {
+export function describePermit2(chainId: number, codes: readonly [string, string], pinned: Readonly<Record<number, string>> = PERMIT2_CODE_HASHES, awaiting: readonly number[] = PERMIT2_PINS_AWAITING_SECOND_PERSON): { ok: boolean; line: string } {
   const [a, b] = codes.map((c) => c.toLowerCase());
   if (a !== b) return { ok: false, line: 'Permit2: the two endpoints return different code at its address' };
   const want = Object.hasOwn(pinned, chainId) ? pinned[chainId] : undefined;
@@ -419,7 +420,9 @@ export function describePermit2(chainId: number, codes: readonly [string, string
   if (!/^0x([0-9a-f]{2})+$/u.test(a)) return { ok: false, line: 'Permit2: the code returned is not hex' };
   const hash = `0x${bytesToHex(keccak_256(hexToBytes(a.slice(2))))}`;
   if (want === undefined) return { ok: false, line: `Permit2: code hash ${hash} (both endpoints) is not pinned for chain ${chainId} yet: check it against the verified Permit2 and pin it in PERMIT2_CODE_HASHES` };
-  return want.toLowerCase() === hash ? { ok: true, line: `Permit2: the known code (${hash})` } : { ok: false, line: `Permit2: code hash ${hash}, expected ${want}: not the known Permit2` };
+  if (want.toLowerCase() !== hash) return { ok: false, line: `Permit2: code hash ${hash}, expected ${want}: not the known Permit2` };
+  if (awaiting.includes(chainId)) return { ok: true, line: `Permit2: the code one person pinned (${hash}), awaiting the second person's re-derive (docs/operations.md "Permit2 code hash pins"): the chain can't be switched on until then` };
+  return { ok: true, line: `Permit2: the known code (${hash})` };
 }
 
 export interface CorsResult {

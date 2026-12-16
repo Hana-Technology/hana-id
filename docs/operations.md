@@ -3638,7 +3638,9 @@ for h in eth-sepolia.blockscout.com base-sepolia.blockscout.com; do
 
 **Arbitrum Sepolia's pin (D1107) awaits the second person's re-derive.** It is committed so the probe can run the
 candidate (it reaches no window: the chain is not in `PREVIEW_CHAINS`), and moving the chain there (step 5 of "Adding
-a chain to the preview") waits for that re-derive. On their own machine, with `P`, `code`, `codehash` and `chain` as
+a chain to the preview") waits for that re-derive. Until then the probe's Permit2 line on it reads `Permit2: the code one
+person pinned (<hash>), awaiting the second person's re-derive …` (a pass of that check, never "the known code"), and
+the pages' build, deploy:env and gen-wrangler all take the list (`PERMIT2_PINS_AWAITING_SECOND_PERSON`) and refuse it. On their own machine, with `P`, `code`, `codehash` and `chain` as
 above, every line must print `421614` and the pin:
 
 ```

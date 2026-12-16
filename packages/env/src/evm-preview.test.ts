@@ -50,27 +50,27 @@ describe('evm.preview: the switch, off when absent (D976 phase 2)', () => {
   it('D1076: every chain the block names needs a Permit2 pin, a lowercase keccak-256 (evmPreviewPinProblems)', () => {
     const pins = { 11155111: `0x${'a'.repeat(64)}`, 84532: `0x${'b'.repeat(64)}` };
     const m = (preview?: EvmPreview, name = 'sandbox-dev', network = 'testnet') => ({ name, network, ...(preview ? { evm: { preview } } : {}) });
-    expect(evmPreviewPinProblems(m(BLOCK), pins)).toEqual([]);
-    expect(evmPreviewPinProblems(m(), {})).toEqual([]);
-    expect(evmPreviewPinProblems(m(chain('https://a.example', 'https://b.example.net')), { 84532: pins[84532] })).toEqual([]);
+    expect(evmPreviewPinProblems(m(BLOCK), pins, [])).toEqual([]);
+    expect(evmPreviewPinProblems(m(), {}, [])).toEqual([]);
+    expect(evmPreviewPinProblems(m(chain('https://a.example', 'https://b.example.net')), { 84532: pins[84532] }, [])).toEqual([]);
     const missing = (id: number) => `envs/sandbox-dev.json evm.preview.chains.${id}: no Permit2 code hash is pinned for chain ${id} (PERMIT2_CODE_HASHES, docs/operations.md "Permit2 code hash pins"): pin it in a reviewed change before the preview is switched on for that chain`;
-    expect(evmPreviewPinProblems(m(BLOCK), {})).toEqual([missing(84532), missing(11155111)]);
-    expect(evmPreviewPinProblems(m(BLOCK), { 84532: pins[84532] })).toEqual([missing(11155111)]);
+    expect(evmPreviewPinProblems(m(BLOCK), {}, [])).toEqual([missing(84532), missing(11155111)]);
+    expect(evmPreviewPinProblems(m(BLOCK), { 84532: pins[84532] }, [])).toEqual([missing(11155111)]);
     for (const bad of ['', '0x', `0x${'A'.repeat(64)}`, `0x${'a'.repeat(63)}`, `${'a'.repeat(64)}`, `0x${'g'.repeat(64)}`]) {
-      expect(evmPreviewPinProblems(m(BLOCK), { ...pins, 84532: bad }), bad).toEqual(['envs/sandbox-dev.json evm.preview.chains.84532: the Permit2 pin for chain 84532 is not a keccak-256 in lowercase hex (PERMIT2_CODE_HASHES)']);
+      expect(evmPreviewPinProblems(m(BLOCK), { ...pins, 84532: bad }, []), bad).toEqual(['envs/sandbox-dev.json evm.preview.chains.84532: the Permit2 pin for chain 84532 is not a keccak-256 in lowercase hex (PERMIT2_CODE_HASHES)']);
     }
     // Defence in depth (review of PR 423): off testnet, or outside local*/sandbox*, refused first whatever the pins say.
-    expect(evmPreviewPinProblems(m(BLOCK, 'sandbox-dev', 'mainnet'), pins)).toEqual(['envs/sandbox-dev.json: evm.preview is testnet only (network mainnet): nothing is checked against the Permit2 pins until that is fixed']);
-    expect(evmPreviewPinProblems(m(BLOCK, 'staging'), pins)).toEqual(['envs/staging.json: evm.preview is for local*/sandbox* envs only (D1076): switching the EVM transaction preview on for staging needs its own decision first']);
-    expect(evmPreviewPinProblems(m(BLOCK, 'staging', 'mainnet'), {})).toHaveLength(1);
-    expect(evmPreviewPinProblems(m(BLOCK, 'local-e2e-preview'), pins)).toEqual([]);
+    expect(evmPreviewPinProblems(m(BLOCK, 'sandbox-dev', 'mainnet'), pins, [])).toEqual(['envs/sandbox-dev.json: evm.preview is testnet only (network mainnet): nothing is checked against the Permit2 pins until that is fixed']);
+    expect(evmPreviewPinProblems(m(BLOCK, 'staging'), pins, [])).toEqual(['envs/staging.json: evm.preview is for local*/sandbox* envs only (D1076): switching the EVM transaction preview on for staging needs its own decision first']);
+    expect(evmPreviewPinProblems(m(BLOCK, 'staging', 'mainnet'), {}, [])).toHaveLength(1);
+    expect(evmPreviewPinProblems(m(BLOCK, 'local-e2e-preview'), pins, [])).toEqual([]);
     // A pin awaiting the second person's re-derive is refused as if there were none (four eyes).
     expect(evmPreviewPinProblems(m(BLOCK), pins, [84532])).toEqual([`envs/sandbox-dev.json evm.preview.chains.84532: the Permit2 pin for chain 84532 awaits the second person's re-derive (PERMIT2_PINS_AWAITING_SECOND_PERSON, docs/operations.md "Permit2 code hash pins"): the preview can't be switched on for that chain until then`]);
     expect(evmPreviewPinProblems(m(BLOCK), pins, [421614])).toEqual([]);
     expect(evmPreviewPinProblems(m(BLOCK), {}, [84532])).toEqual([missing(84532), missing(11155111)]);
-    expect(evmPreviewPinProblems(m(undefined, 'staging', 'mainnet'), {})).toEqual([]);
+    expect(evmPreviewPinProblems(m(undefined, 'staging', 'mainnet'), {}, [])).toEqual([]);
     // An inherited key is no pin.
-    expect(evmPreviewPinProblems(m(chain('https://a.example', 'https://b.example.net')), Object.create({ 84532: pins[84532] }) as Record<number, string>)).toEqual([missing(84532)]);
+    expect(evmPreviewPinProblems(m(chain('https://a.example', 'https://b.example.net')), Object.create({ 84532: pins[84532] }) as Record<number, string>, [])).toEqual([missing(84532)]);
   });
 
   it('accepts the block with two providers per chain, from two companies, and keeps it as written', () => {

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
-import { ARBITRUM_SEQUENCER, HARMLESS_NOTES, MAX_BLOCK_GAP, MAX_READER_GAS, MAX_TX_GAS, PERMIT2_ADDRESS, PREVIEW_CANDIDATE_CHAINS, PREVIEW_CHAINS, maxReaderGas } from '@hana-id/core/evm-preview';
+import { ARBITRUM_SEQUENCER, HARMLESS_NOTES, PERMIT2_PINS_AWAITING_SECOND_PERSON, MAX_BLOCK_GAP, MAX_READER_GAS, MAX_TX_GAS, PERMIT2_ADDRESS, PREVIEW_CANDIDATE_CHAINS, PREVIEW_CHAINS, maxReaderGas } from '@hana-id/core/evm-preview';
 import { ARBGASINFO_ADDRESS, BURN_ADDRESS, REPLAY_HEAD_EVERY, REPLAY_MAX_LAG, GAP_SAMPLES, L1_PRICE_SELECTOR, PROBE_DATA_BYTES, PROBE_DATA_GAS, describeDataRun, describeGap, describeL1Price, describeMiner, probeData, GAS_BURN_ADDRESS, GAS_BURN_CODE, GAS_CAP_STEP, GAS_LEFT_ADDRESS, GAS_LEFT_CODE, GAS_LEFT_EXECUTION, PERMIT2_CODE_HASHES, REPLAY_BLOCKS, type ReplayTx, corsCheck, describeFeeRun, describeGasCap, describeGasCapInfo, describeGasPool, describeHarmlessNote, describePermit2, describeReplay, describeRun, evmPreviewProbe, evmPreviewProbeCli, gasCapCalls, gasCapParams, gasPoolCalls, probeTx, replayParams } from '../lib/evm-preview-probe.ts';
 import { CliError } from '../lib/cli.ts';
 import { type Anvil, FOUNDRY_MISSING, startAnvil } from './anvil.ts';
@@ -290,7 +290,7 @@ describe('evm-preview-probe: arguments', () => {
       const code = PERMIT2_CODE[Number(chain)]!;
       expect(`0x${bytesToHex(keccak_256(hexToBytes(code.slice(2))))}`).toBe(pin);
       // The probe passes the read code with the default pins, and only on its own chain.
-      expect(describePermit2(Number(chain), [code, code.toUpperCase().replace('0X', '0x')])).toEqual({ ok: true, line: `Permit2: the known code (${pin})` });
+      expect(describePermit2(Number(chain), [code, code.toUpperCase().replace('0X', '0x')])).toEqual({ ok: true, line: PERMIT2_PINS_AWAITING_SECOND_PERSON.includes(Number(chain)) ? `Permit2: the code one person pinned (${pin}), awaiting the second person's re-derive (docs/operations.md "Permit2 code hash pins"): the chain can't be switched on until then` : `Permit2: the known code (${pin})` });
       const other = Number(chain) === BASE_SEPOLIA ? SEPOLIA : BASE_SEPOLIA;
       expect(describePermit2(other, [code, code]).ok).toBe(false);
     }
@@ -314,6 +314,17 @@ describe('evm-preview-probe: arguments', () => {
     expect(blanked(SEPOLIA)).toBe(blanked(BASE_SEPOLIA));
     // Arbitrum Sepolia's (the candidate pin's code): the same Permit2, its own chain id and domain separator.
     expect(blanked(421614)).toBe(blanked(BASE_SEPOLIA));
+  });
+
+  it('a pin awaiting the second person’s re-derive (Arbitrum Sepolia’s): the code matching it passes, and the line says it awaits, never "the known code"', () => {
+    const code = PERMIT2_CODE[421614]!;
+    const pin = PERMIT2_CODE_HASHES[421614]!;
+    const awaits = { ok: true, line: `Permit2: the code one person pinned (${pin}), awaiting the second person's re-derive (docs/operations.md "Permit2 code hash pins"): the chain can't be switched on until then` };
+    expect(describePermit2(421614, [code, code])).toEqual(awaits);
+    expect(describePermit2(421614, [code, code], PERMIT2_CODE_HASHES, [])).toEqual({ ok: true, line: `Permit2: the known code (${pin})` });
+    // Other code still fails, and a chain off the list still reads "the known code".
+    expect(describePermit2(421614, [PERMIT2_CODE[BASE_SEPOLIA]!, PERMIT2_CODE[BASE_SEPOLIA]!]).ok).toBe(false);
+    expect(describePermit2(BASE_SEPOLIA, [PERMIT2_CODE[BASE_SEPOLIA]!, PERMIT2_CODE[BASE_SEPOLIA]!]).line).toMatch(/^Permit2: the known code/u);
   });
 });
 
@@ -586,6 +597,8 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
       };
       const zero = await probe(0);
       expect(zero.exit, zero.text).toBe(0);
+      // The pin is on the list awaiting a second person's re-derive: said so.
+      expect(zero.lines).toContain(`Permit2: the code one person pinned (${hash}), awaiting the second person's re-derive (docs/operations.md "Permit2 code hash pins"): the chain can't be switched on until then`);
       expect(zero.text).toContain(`chain ${ARB} is a candidate: the preview doesn't run there yet`);
       expect(zero.lines).toContain('L1 data fee: not exercised (the price is 0 today): the fee runs below could not show how a provider counts it');
       expect(zero.lines.at(-1)).toBe('result: both endpoints support the preview on this chain (the L1 data fee was not exercised: its price was 0)');

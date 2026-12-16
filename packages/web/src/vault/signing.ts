@@ -92,8 +92,8 @@ export interface SubjectRules {
    * Solana phase 3 (D1113 points 5 and 7): set only when this build can run the token-send check that holds Approve
    * (phase 3b: a build with the manifest's `solana.preview` providers, and a window that keeps Approve off until both
    * agree the send is exact). Absent, every token send is refused before any popup (`solana_token_check_off`), so the
-   * rule can't be switched off by leaving the providers out. Nothing sets it yet: phase 3a ships the rule, the window's
-   * words and the signer; phase 3b sets it in vault.ts beside the check.
+   * rule can't be switched off by leaving the providers out. Set by vault.ts `solanaTokenRules` (phase 3b) in a build
+   * with `solana.preview`.
    */
   solanaTokenSends?: true;
 }

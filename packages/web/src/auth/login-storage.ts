@@ -26,7 +26,7 @@
 // the client (`c`) and the nonce (`n`) its ID token must carry; `/login/callback` refuses it.
 //
 // SECURITY: relayKey and followKey are session secrets. They live here only between pages and are deleted on read.
-import { type CaseBProof, FOLLOW_KEY_BYTES, RELAY_ID_PATTERN, RELAY_KEY_BYTES, RELAY_TIMINGS_MAX_KEYS, base64UrlDecode, base64UrlEncode, isTimings } from '@hana-id/core';
+import { type CaseBProof, FOLLOW_KEY_BYTES, RELAY_ID_PATTERN, RELAY_KEY_BYTES, RELAY_TIMINGS_MAX_KEYS, base64UrlDecode, base64UrlEncode, followSlot, isTimings } from '@hana-id/core';
 
 export const LOGIN_ENTRY_PREFIX = 'hana.login.';
 /** Entries older than this are deleted unused (a login never takes that long). */
@@ -182,13 +182,39 @@ export function pruneLoginEntries(storage: Storage, now: number): void {
 }
 
 /**
+ * A key zeroed after use (zeroTaken), offered again. A real key is 32 random bytes, never all zero; an all-zero one
+ * would make the entry's slot and its ciphertext predictable, so it is refused (D1118 Part B's review).
+ */
+export class ZeroedKeyError extends Error {
+  constructor() {
+    super('A zeroed key');
+    this.name = 'ZeroedKeyError';
+  }
+}
+
+const allZero = (key: Uint8Array): boolean => key.every((b) => b === 0);
+
+/** Throws ZeroedKeyError if `key` is all zero. */
+export function refuseZeroedKey(key: Uint8Array | null | undefined): void {
+  if (key && allZero(key)) throw new ZeroedKeyError();
+}
+
+/** core's followSlot, refusing a zeroed follow-up key (its slot would be anyone's to compute). */
+export function liveFollowSlot(followKey: Uint8Array, n: number): ReturnType<typeof followSlot> {
+  refuseZeroedKey(followKey);
+  return followSlot(followKey, n);
+}
+
+/**
  * Stores the relayKey for `relayId` (pruning old entries first), with /login's timings for a pk_test_ app and the
- * follow-up parts. Throws if storage is unavailable.
+ * follow-up parts. Throws if storage is unavailable, and ZeroedKeyError for a zeroed relayKey or followKey.
  */
 export function storeLoginEntry(storage: Storage, relayId: string, relayKey: Uint8Array, now: number, timings?: Record<string, number>, follow: FollowEntry = {}, createdAt = now): void {
   if (!RELAY_ID_PATTERN.test(relayId)) throw new Error('Malformed relayId');
   if (relayKey.length !== RELAY_KEY_BYTES) throw new Error('Malformed relayKey');
   if (follow.followKey && follow.followKey.length !== FOLLOW_KEY_BYTES) throw new Error('Malformed followKey');
+  refuseZeroedKey(relayKey);
+  refuseZeroedKey(follow.followKey);
   if (follow.nonce !== undefined && !NONCE.test(follow.nonce)) throw new Error('Malformed nonce');
   if (follow.slot !== undefined && !RELAY_ID_PATTERN.test(follow.slot)) throw new Error('Malformed slot');
   pruneLoginEntries(storage, now);

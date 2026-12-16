@@ -551,7 +551,12 @@ restricted key with Mail Send only, held by its Worker and one `.secrets/<env>/`
   before). On `/login/callback`'s leg write only, when the resend gets no answer either, the window shows "Couldn’t
   load." with "Try again", which sends the same ciphertext again (never encrypted again); the login's keys stay in
   memory meanwhile and are zeroed once the write succeeds or the window goes away (`pagehide`), as they would be in
-  the follow-up step anyway (`callback-page.ts` `writeLeg`; `relay-resend.test.ts`, `relay-try-again.test.ts`).
+  the follow-up step anyway. Leaving ends the leg: at `pagehide` the keys are zeroed and the dead-end screen replaces
+  the button at once, the leg stops even if a write on its way then succeeds, and a page brought back from the
+  back/forward cache (`pageshow`, `persisted`) shows the dead end and never resumes, so no later step runs on zeroed
+  keys. Belt: the leg refuses all-zero keys after its write, and `storeLoginEntry` and `liveFollowSlot` refuse an
+  all-zero relay or follow-up key everywhere (`ZeroedKeyError`: such a key's slot and ciphertext would be anyone's to
+  compute) (`callback-page.ts` `writeLeg`, `login-storage.ts`; `relay-resend.test.ts`, `relay-try-again.test.ts`).
 - **Key exports** (`/v1/login` from `authOrigin`): 3 per hour per `(app, sha256(path))`, counted after the token and
   nonce checks and before the relay (`apps/api/src/login.ts`, D59), so starting exports can't drain the relayer
   allowance; a limiter that can't be reached refuses (503).

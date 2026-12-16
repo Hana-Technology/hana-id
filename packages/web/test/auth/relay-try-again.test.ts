@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type AuthApi, authApi } from '../../src/auth/api.ts';
 import { runCallbackPage } from '../../src/auth/callback-page.ts';
 import { LOAD_FAILED_TEXT } from '../../src/auth/load-watch.ts';
-import { storeLoginEntry, takeLoginEntry } from '../../src/auth/login-storage.ts';
+import { ZeroedKeyError, liveFollowSlot, storeLoginEntry, takeLoginEntry } from '../../src/auth/login-storage.ts';
 import { CLIENT_ID, FakeWindow, pageText, resetDom } from './helpers.ts';
 
 const NOW = 1_800_000_000_000;
@@ -129,6 +129,77 @@ describe('/login/callback: a relay write with no HTTP answer (D1118 Part B)', ()
     expect(a.writeRelay).toHaveBeenCalledTimes(1);
   });
 
+  it('leaving ends the leg: pagehide, then a back/forward cache restore shows the dead end, no button, no resend', async () => {
+    const { relayKey, followKey, state, win } = started({ follow: true });
+    const a = api(async () => noAnswer());
+    const outcome = runCallbackPage({ win, api: a, now: () => NOW });
+    await vi.waitFor(() => expect(showsLine()).toBe(true));
+    const stale = tryAgain();
+    win.dispatch('pagehide', { persisted: true });
+    // At once, before the page is frozen: the keys zeroed and the button gone.
+    expect(zeroed.has(toHex(relayKey))).toBe(true);
+    expect(zeroed.has(toHex(followKey))).toBe(true);
+    expect(tryAgain()).toBeNull();
+    expect(pageText()).toContain('couldn’t be reached');
+    expect(await outcome).toBe('relay_failed');
+    // Brought back from the cache: the dead end again, never the leg.
+    win.dispatch('pageshow', { persisted: true });
+    expect(tryAgain()).toBeNull();
+    expect(showsLine()).toBe(false);
+    expect(pageText()).toContain('couldn’t be reached');
+    // A press on the old button (a handle kept from before) sends nothing.
+    stale?.click();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(a.writeRelay).toHaveBeenCalledTimes(1);
+    // Nothing was stored for the next step, and the window went nowhere.
+    expect(takeLoginEntry(win.sessionStorage, liveFollowSlot(followKey, 1).id, NOW)).toBeNull();
+    expect(takeLoginEntry(win.sessionStorage, state, NOW)).toBeNull();
+    expect(win.location.assigned).toEqual([]);
+    expect(win.closed).toBe(false);
+  });
+
+  it('leaving while a press’s write is on its way: even if that write succeeds, the leg ends (no step on zeroed keys)', async () => {
+    const { followKey, win } = started({ follow: true });
+    let n = 0;
+    let release: () => void = () => {};
+    const a = api(() => {
+      if (n++ === 0) noAnswer();
+      return new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    });
+    const outcome = runCallbackPage({ win, api: a, now: () => NOW });
+    await vi.waitFor(() => expect(showsLine()).toBe(true));
+    tryAgain()?.click();
+    await vi.waitFor(() => expect(a.writeRelay).toHaveBeenCalledTimes(2));
+    win.dispatch('pagehide', { persisted: true });
+    release();
+    expect(await outcome).toBe('relay_failed');
+    expect(pageText()).toContain('couldn’t be reached');
+    expect(takeLoginEntry(win.sessionStorage, liveFollowSlot(followKey, 1).id, NOW)).toBeNull();
+    expect(win.location.assigned).toEqual([]);
+    win.dispatch('pageshow', { persisted: true });
+    expect(tryAgain()).toBeNull();
+  });
+
+  it('a pageshow that is not a restore, or one before any leave, changes nothing', async () => {
+    const { win } = started();
+    let fail = true;
+    const a = api(async () => {
+      if (fail) noAnswer();
+    });
+    const outcome = runCallbackPage({ win, api: a, now: () => NOW });
+    await vi.waitFor(() => expect(showsLine()).toBe(true));
+    win.dispatch('pageshow', { persisted: true });
+    win.dispatch('pageshow', { persisted: false });
+    expect(showsLine()).toBe(true);
+    fail = false;
+    tryAgain()?.click();
+    expect(await outcome).toBe('relayed');
+    expect(win.listenerCount('pagehide')).toBe(0);
+    expect(win.listenerCount('pageshow')).toBe(0);
+  });
+
   it('a press that gets no answer either: the line again, and the next press can still finish', async () => {
     const { win } = started();
     let fails = 2;
@@ -177,5 +248,31 @@ describe('/login/callback: a relay write with no HTTP answer (D1118 Part B)', ()
     // second_request: the silent email request's answer comes back to follow-up slot 1, its entry holding the relay key.
     expect(takeLoginEntry(win.sessionStorage, followSlot(followKey, 1).id, NOW)).toEqual(relayKey);
     expect(win.location.assigned).toHaveLength(1);
+  });
+});
+
+describe('zeroed keys are refused (D1118 Part B review: the belt)', () => {
+  const slot = 'q'.repeat(43);
+  it('storeLoginEntry refuses an all-zero relayKey or followKey, and stores nothing', () => {
+    const live = crypto.getRandomValues(new Uint8Array(32));
+    expect(() => storeLoginEntry(window.sessionStorage, slot, new Uint8Array(32), NOW)).toThrow(ZeroedKeyError);
+    expect(() => storeLoginEntry(window.sessionStorage, slot, live, NOW, undefined, { followKey: new Uint8Array(32) })).toThrow(ZeroedKeyError);
+    expect(takeLoginEntry(window.sessionStorage, slot, NOW)).toBeNull();
+    storeLoginEntry(window.sessionStorage, slot, live, NOW);
+    expect(takeLoginEntry(window.sessionStorage, slot, NOW)).toEqual(live);
+  });
+
+  it('liveFollowSlot refuses an all-zero follow-up key; a live one gives core’s slot', () => {
+    expect(() => liveFollowSlot(new Uint8Array(32), 1)).toThrow(ZeroedKeyError);
+    const live = crypto.getRandomValues(new Uint8Array(32));
+    expect(liveFollowSlot(live, 1)).toEqual(followSlot(live, 1));
+  });
+
+  it('the callback uses only the refusing forms (no bare followSlot)', async () => {
+    const { readFileSync } = await import('node:fs');
+    // The package's own directory (vitest runs there; happy-dom's import.meta.url is not a file URL).
+    const src = readFileSync(`${process.cwd()}/src/auth/callback-page.ts`, 'utf8');
+    expect(src).not.toMatch(/(?<![A-Za-z])followSlot\(/u);
+    expect(src).toContain('liveFollowSlot(');
   });
 });

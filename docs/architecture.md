@@ -235,7 +235,9 @@ Browser steps: `packages/web/src/vault/login.ts`, `packages/web/src/auth/login-p
    again, and after a first send with no answer `409 relay_used` on the second counts as written (its answer was
    lost; `docs/security.md` "Login relay"). When the resend gets no answer either, this step (the callback's
    `relayLeg`) shows "Couldn’t load." with "Try again" instead of a dead end, and the button sends the same ciphertext
-   again; the login's keys are zeroed once the write succeeds or the window goes away, not at the failure. A 409 or
+   again; the login's keys are zeroed once the write succeeds or the window goes away, not at the failure. Leaving
+   (`pagehide`) ends the leg: the dead end replaces the button at once, and a page restored from the back/forward
+   cache shows the dead end and never resumes; an all-zero key is refused before any later entry or slot. A 409 or
    any other HTTP answer shows the screens it did before. The other callers (`/login/email`, the passkey step,
    `/home/callback`, the callback's other writes) get the resend only and keep their screens.
    **A closed popup** (D347): from the hello on, the vault reads the popup window's `closed` every 250 ms

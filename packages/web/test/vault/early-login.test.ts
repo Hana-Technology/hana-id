@@ -127,8 +127,14 @@ async function tab(
   let releasedNow!: () => void;
   const released = new Promise<void>((r) => (releasedNow = r));
   let started = false;
+  const tracked: Promise<unknown>[] = [];
   b.backend.overrides.set('/v1/login', async () => {
-    if (started) await (o.untilReleased ? released : done);
+    if (started) {
+      await (o.untilReleased ? released : done);
+      // And what the early part had begun by then has settled: the release among it, which reads the page's marks
+      // (a store read) before it hands the result over. Without this the key could come first on a loaded machine.
+      await Promise.allSettled(tracked.slice());
+    }
     await new Promise((r) => setTimeout(r, 5));
     return undefined;
   });
@@ -149,13 +155,17 @@ async function tab(
         onOutcome: (x) => o.outcomes?.push(x),
       },
       earlyMark: (n) => {
-        o.marks?.push(n);
-        o.onMark?.(n);
+        // The hold's own bookkeeping first: a test's mark hook that throws (the vault swallows it) still holds the key.
         if (n === EARLY_MARKS.start) started = true;
         if (n === EARLY_MARKS.checked) checked();
         if (n === EARLY_MARKS.released) releasedNow();
+        o.marks?.push(n);
+        o.onMark?.(n);
       },
-      earlyTrack: (w) => void o.works?.push(w),
+      earlyTrack: (w) => {
+        tracked.push(w);
+        o.works?.push(w);
+      },
     },
   });
   tabs.push(t);
@@ -185,41 +195,47 @@ const earlyCalls = (b: Browser) => b.backend.calls.filter((c) => EARLY_ROUTES.in
 const addressesOf = (reply: { result?: unknown }) => (reply.result as { addresses: Record<string, string> }).addresses;
 
 describe('instant sign-in off (no `instantSignin: true`)', { retry: 0 }, () => {
+  /** One off-form sign-in: its requests (sorted: background requests may finish in either order) and its wallet. */
+  const offRun = async (app: Record<string, unknown>) => {
+    const { b } = returning({ app });
+    // Pinned: the relay's long-poll outlasts the window's answer, so the one read of the answer is never preceded by
+    // an empty one (under load the fake's 30 ms could end first and add a GET, making the count the machine's).
+    b.backend.relayPollMs = 5_000;
+    const results: EarlyResult[] = [];
+    const outcomes: EarlyOutcome[] = [];
+    const marks: string[] = [];
+    const t = await tab(b, { results, outcomes, marks });
+    const { reply } = await login(t, g);
+    expect(reply.error).toBeUndefined();
+    // The sign-in's own background requests, done.
+    await until(t, () => b.backend.count('/v1/wallets/record') === 1 && b.backend.count('/v1/vault/shares') === 1, 'the record and the share');
+    // Off, the early part never starts (no `start` mark), so nothing of it can come later.
+    expect(earlyCalls(b)).toEqual([]);
+    expect(fingerprintReads(b)).toEqual([]);
+    expect([results, outcomes, marks]).toEqual([[], [], []]);
+    return { api: b.backend.calls.map((c) => `${c.method} ${c.path}`).sort(), rpc: b.backend.rpcCalls.map((c) => `${c.endpoint} ${(c.params.method_name as string | undefined) ?? c.method}`).sort(), addresses: addressesOf(reply) };
+  };
+
   it('not one extra request, no hook called, no mark; the sign-in answers as today', async () => {
-    const runs: { api: string[]; rpc: string[]; addresses: Record<string, string> }[] = [];
-    for (const app of [
-      {},
-      { earlyAddresses: true },
-      { instantSignin: false, earlyAddresses: true },
-      { instantSignin: 'true', earlyAddresses: true },
-      { instantSignin: 1 },
-      { instantSignin: null },
-      // The name before the API settled on `instantSignin`: not a switch.
-      { earlyCheck: true, earlyAddresses: true },
-    ]) {
-      const { b } = returning({ app });
-      // Pinned: the relay's long-poll outlasts the window's answer, so the one read of the answer is never preceded by
-      // an empty one (under load the fake's 30 ms could end first and add a GET, making the count the machine's).
-      b.backend.relayPollMs = 5_000;
-      const results: EarlyResult[] = [];
-      const outcomes: EarlyOutcome[] = [];
-      const marks: string[] = [];
-      const t = await tab(b, { results, outcomes, marks });
-      const { reply } = await login(t, g);
-      expect(reply.error).toBeUndefined();
-      // The sign-in's own background requests, done.
-      await until(t, () => b.backend.count('/v1/wallets/record') === 1 && b.backend.count('/v1/vault/shares') === 1, 'the record and the share');
-      // Off, the early part never starts (no `start` mark), so nothing of it can come later.
-      expect(earlyCalls(b)).toEqual([]);
-      expect(fingerprintReads(b)).toEqual([]);
-      expect([results, outcomes, marks]).toEqual([[], [], []]);
-      // Sorted: background requests (the wallet record, the share) may finish in either order.
-      runs.push({ api: b.backend.calls.map((c) => `${c.method} ${c.path}`).sort(), rpc: b.backend.rpcCalls.map((c) => `${c.endpoint} ${(c.params.method_name as string | undefined) ?? c.method}`).sort(), addresses: addressesOf(reply) });
-    }
-    // Every off form makes exactly the same requests and gives the same wallet.
-    for (const r of runs.slice(1)) expect(r).toEqual(runs[0]);
-    expect(runs[0]!.addresses).toMatchObject({ stellar: KEY.stellar, evm: KEY.evm });
+    const run = await offRun({});
+    expect(run.addresses).toMatchObject({ stellar: KEY.stellar, evm: KEY.evm });
   });
+
+  // One off form per test, each against a plain app's sign-in (two sign-ins a test: seven in one ran past vitest's 5 s
+  // on a loaded machine). Every off form makes exactly the same requests and gives the same wallet.
+  for (const app of [
+    { earlyAddresses: true },
+    { instantSignin: false, earlyAddresses: true },
+    { instantSignin: 'true', earlyAddresses: true },
+    { instantSignin: 1 },
+    { instantSignin: null },
+    // The name before the API settled on `instantSignin`: not a switch.
+    { earlyCheck: true, earlyAddresses: true },
+  ]) {
+    it(`off as ${JSON.stringify(app)}: exactly the requests and the wallet of an app without the switch`, async () => {
+      expect(await offRun(app)).toEqual(await offRun({}));
+    });
+  }
 
   it('on, the switch adds only the early requests', async () => {
     const settled = async (b: Browser) => {

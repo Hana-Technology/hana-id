@@ -10,6 +10,12 @@
 //       admin and beacon slots, the OpenZeppelin v5 Ownable slot (its owner);
 //     - the owning Safe: its code hash, singleton (slot 0), threshold (slot 4), owners (slot 2's list), modules (slot
 //       1's list), guard and fallback handler;
+//     - code a recorded proxy names in a storage slot (the hub wallet's code, in the wallet factory's slot 0): the
+//       address the slot holds, that code's hash, and that the code has no upgrade opcode (DELEGATECALL, CALLCODE,
+//       SELFDESTRUCT; PUSH data skipped);
+//     - settings a recorded program keeps in storage (the hub asset manager's message layer, wallet factory, relay
+//       modes, spoke asset managers and token-to-hub-asset map; the message layer's validator sets): each recorded
+//       word, as it is;
 //   Stellar (Soroban RPC): the network passphrase (`getNetwork`), the latest ledger's age and the two providers' gap
 //     (`getHealth`, and each answer's `latestLedger`), the contract instance's Wasm hash and its stored `Admin`,
 //     and that admin account's thresholds and signers;
@@ -31,7 +37,9 @@ import { type Manifest, loadEnv } from '@hana-id/env';
 import { CliError, parseCli } from './cli.ts';
 import {
   type EvmNetworkRecord,
+  type EvmPointedCodeRecord,
   type EvmProxyRecord,
+  type EvmStorageRecord,
   type ProgramProvider,
   type ReviewedProgramRecord,
   type SafeRecord,
@@ -131,6 +139,8 @@ interface EvmReader {
   word(address: string, slot: string): Promise<string>;
   address(address: string, slot: string): Promise<string>;
   codeHash(address: string): Promise<string>;
+  /** The runtime code itself, never empty (as `codeHash` refuses it). */
+  code(address: string): Promise<string>;
 }
 
 function evmReader(fetchFn: typeof fetch, url: string, block: number): EvmReader {
@@ -142,6 +152,16 @@ function evmReader(fetchFn: typeof fetch, url: string, block: number): EvmReader
     if (!WORD_RE.test(v)) throw new ProgramReadError(`${label} eth_getStorageAt ${address} ${slot}: not a 32-byte word`);
     return v.toLowerCase();
   };
+  /** The code and its hash: never of an empty answer. */
+  const code = async (address: string): Promise<{ code: string; hash: string }> => {
+    const v = await rpc(fetchFn, url, 'eth_getCode', [address, at]);
+    if (typeof v !== 'string') throw new ProgramReadError(`${label} eth_getCode ${address}: malformed code`);
+    try {
+      return { code: v.toLowerCase(), hash: codeHash(v, address) };
+    } catch (e) {
+      throw new ProgramReadError(`${label} eth_getCode ${address}: ${(e as Error).message}`);
+    }
+  };
   return {
     label,
     word,
@@ -151,15 +171,32 @@ function evmReader(fetchFn: typeof fetch, url: string, block: number): EvmReader
       return `0x${w.slice(26)}`;
     },
     async codeHash(address) {
-      const v = await rpc(fetchFn, url, 'eth_getCode', [address, at]);
-      if (typeof v !== 'string') throw new ProgramReadError(`${label} eth_getCode ${address}: malformed code`);
-      try {
-        return codeHash(v, address);
-      } catch (e) {
-        throw new ProgramReadError(`${label} eth_getCode ${address}: ${(e as Error).message}`);
-      }
+      return (await code(address)).hash;
+    },
+    async code(address) {
+      return (await code(address)).code;
     },
   };
+}
+
+/** The opcodes that would give code an upgrade path: run other code as itself, or be replaced. */
+const UPGRADE_OPCODES: Readonly<Record<number, string>> = Object.freeze({ 0xf2: 'CALLCODE', 0xf4: 'DELEGATECALL', 0xff: 'SELFDESTRUCT' });
+
+/**
+ * Which of DELEGATECALL, CALLCODE and SELFDESTRUCT `code` holds, read as instructions from the start (PUSH1 to PUSH32
+ * data skipped, as the EVM does): sorted, each once. A byte that only looks like one inside PUSH data is not one. The
+ * trailing metadata is read as instructions too, so a false "found" is possible, a false "none" is not.
+ */
+export function upgradeOpcodes(code: string): string[] {
+  if (!HEX_RE.test(code) || code === '0x') throw new ProgramReadError('no code to read opcodes from');
+  const b = hexToBytes(code.slice(2));
+  const found = new Set<string>();
+  for (let i = 0; i < b.length; i++) {
+    const op = b[i]!;
+    if (op >= 0x60 && op <= 0x7f) i += op - 0x5f;
+    else if (UPGRADE_OPCODES[op]) found.add(UPGRADE_OPCODES[op]!);
+  }
+  return [...found].sort();
 }
 
 /** `keccak256(pad32(key) . pad32(slot))`: a Solidity mapping's entry. */
@@ -206,6 +243,12 @@ export interface SafeRead {
   fallbackHandler: string;
 }
 
+export interface EvmPointedCodeRead {
+  implementation: string;
+  implementationCodeHash: string;
+  upgradeOpcodes: string[];
+}
+
 export interface StellarContractRead {
   wasmHash: string;
   admin: string;
@@ -228,6 +271,23 @@ export async function readEvmProxy(r: EvmReader, p: EvmProxyRecord): Promise<Evm
     eip1967Beacon: await r.address(p.proxy, EIP1967_BEACON_SLOT),
   };
 }
+
+export async function readPointedCode(r: EvmReader, c: EvmPointedCodeRecord): Promise<EvmPointedCodeRead> {
+  const implementation = await r.address(c.holder, c.slot);
+  if (implementation === ZERO_ADDRESS) throw new ProgramReadError(`${r.label}: ${c.holder} names no code (slot ${c.slot} is zero)`);
+  const code = await r.code(implementation);
+  return { implementation, implementationCodeHash: codeHash(code, implementation), upgradeOpcodes: upgradeOpcodes(code) };
+}
+
+/** Each recorded word of `s`, by its label. */
+export async function readStorageWords(r: EvmReader, s: EvmStorageRecord): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  for (const w of s.words) out[w.label] = await r.word(s.contract, w.slot);
+  return out;
+}
+
+/** The record's words as `readStorageWords` gives them: what `judge` compares. */
+export const recordedWords = (s: EvmStorageRecord): Record<string, string> => Object.fromEntries(s.words.map((w) => [w.label, w.value]));
 
 export async function readSafe(r: EvmReader, s: SafeRecord): Promise<SafeRead> {
   const codeHashValue = await r.codeHash(s.address);
@@ -376,7 +436,9 @@ async function evmBlock(fetchFn: typeof fetch, url: string, at: 'latest' | numbe
   return { number, timestamp: quantity(b.timestamp, label, 'eth_getBlockByNumber'), hash: b.hash.toLowerCase() };
 }
 
-async function checkEvmNetwork(out: ReviewedProgramsResult, key: 'sonic' | 'base', net: EvmNetworkRecord, programs: readonly (EvmProxyRecord | SafeRecord)[], fetchFn: typeof fetch, nowS: number): Promise<void> {
+type EvmProgramRecord = EvmProxyRecord | SafeRecord | EvmPointedCodeRecord | EvmStorageRecord;
+
+async function checkEvmNetwork(out: ReviewedProgramsResult, key: 'sonic' | 'base', net: EvmNetworkRecord, programs: readonly EvmProgramRecord[], fetchFn: typeof fetch, nowS: number): Promise<void> {
   const problem = providersProblem(net);
   if (problem) out.failures.push(problem);
   // Each provider on the recorded chain, its latest block fresh, the two close; every read then at the lower one,
@@ -436,6 +498,14 @@ async function checkEvmNetwork(out: ReviewedProgramsResult, key: 'sonic' | 'base
           const v = await readEvmProxy(r, p);
           out.lines.push(`  ${TAG}  ${p.name} ${p.proxy} on ${net.name} via ${h.label} at block ${block}: implementation ${v.implementation} (code ${v.implementationCodeHash}), owner ${v.owner}, proxy code ${v.proxyCodeHash}, EIP-1967 admin ${show(v.eip1967Admin)}, beacon ${show(v.eip1967Beacon)}`);
           reads.push({ label: h.label, read: v });
+        } else if (p.kind === 'evm-pointed-code') {
+          const v = await readPointedCode(r, p);
+          out.lines.push(`  ${TAG}  ${p.name} on ${net.name} via ${h.label} at block ${block}: ${p.holder} slot ${p.slot} names ${v.implementation} (code ${v.implementationCodeHash}), upgrade opcodes ${show(v.upgradeOpcodes)}`);
+          reads.push({ label: h.label, read: v });
+        } else if (p.kind === 'evm-storage') {
+          const v = await readStorageWords(r, p);
+          out.lines.push(`  ${TAG}  ${p.name} ${p.contract} on ${net.name} via ${h.label} at block ${block}: ${Object.entries(v).map(([k, w]) => `${k} ${w}`).join(', ')}`);
+          reads.push({ label: h.label, read: v });
         } else {
           const v = await readSafe(r, p);
           out.lines.push(`  ${TAG}  owner Safe ${p.address} on ${net.name} via ${h.label} at block ${block}: ${v.threshold} of ${v.owners.length} (${v.owners.join(' ')}), singleton ${v.singleton}, code ${v.codeHash}, modules ${show(v.modules)}, guard ${show(v.guard)}, fallback handler ${show(v.fallbackHandler)}`);
@@ -446,7 +516,7 @@ async function checkEvmNetwork(out: ReviewedProgramsResult, key: 'sonic' | 'base
         reads.push({ label: h.label, read: null });
       }
     }
-    judge(out, p.id, p, reads);
+    judge(out, p.id, p.kind === 'evm-storage' ? recordedWords(p) : p, reads);
   }
 }
 
@@ -518,7 +588,7 @@ export async function checkReviewedPrograms(opts: { fetch: typeof fetch; now?: (
   const now = (opts.now ?? (() => new Date()))();
   const nowS = Math.floor(now.getTime() / 1000);
   out.lines.push(`  ${TAG}  checked at ${now.toISOString()} against the record of ${record.read.date}`);
-  const evm = (k: 'sonic' | 'base') => record.programs.filter((p): p is EvmProxyRecord | SafeRecord => p.kind !== 'stellar-contract' && p.network === k);
+  const evm = (k: 'sonic' | 'base') => record.programs.filter((p): p is EvmProgramRecord => p.kind !== 'stellar-contract' && p.network === k);
   for (const k of ['sonic', 'base'] as const) if (evm(k).length > 0) await checkEvmNetwork(out, k, record.networks[k], evm(k), opts.fetch, nowS);
   const stellar = record.programs.filter((p): p is StellarContractRecord => p.kind === 'stellar-contract');
   if (stellar.length > 0) await checkStellar(out, record.networks.stellar, stellar, opts.fetch, nowS);
@@ -540,7 +610,9 @@ export async function checkReviewedPrograms(opts: { fetch: typeof fetch; now?: (
 export const CHECK_REVIEWED_PROGRAMS_USAGE = `Usage: check-reviewed-programs.ts <env>
   Read-only. For every Sodax program in scripts/lib/reviewed-programs-record.ts (mainnet: the same record for every
   env), on both recorded public providers of its network: EVM (Sonic, Base) the proxy's EIP-1967 implementation and
-  its code hash, the owner and the owning Safe's signers, threshold, modules, guard and fallback handler; Stellar the
+  its code hash, the owner and the owning Safe's signers, threshold, modules, guard and fallback handler, and the hub
+  wallet's code as the wallet factory names it (address, code hash, no upgrade opcode), and the recorded storage
+  words of the hub asset manager's settings and the message layer's validator sets; Stellar the
   contract's Wasm hash and its Admin's signers. Any difference from the record, the providers disagreeing, a provider
   down, behind, stuck on an old block or ledger, or answering empty is a failure (exit 1). Nothing signs, nothing is
   sent.`;

@@ -4,7 +4,8 @@
 // resume; every refusal before anything runs; a pending migration or a reviewed contract out of place stops it before
 // the first deploy; known refusal texts fail a step whatever its exit status; --from, --only, --dry-run, --yes and
 // --skip-verify-check; the checkout checked before every deploy and check; and the real runners, on `node -e` only.
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { manifestPath, repoRoot } from '@hana-id/env';
 import { LOCAL_D1_PLACEHOLDER, adminFeedLine, rehearsalLine, usageCaptureLine } from '@hana-id/env/gen-report';
@@ -169,7 +170,7 @@ interface Harness {
   events: RunEvent[];
 }
 
-async function harness(argv: string[], o: { git?: GitOpts; manifest?: string | null; pins?: Readonly<Record<number, string>>; env?: NodeJS.ProcessEnv; stamp?: Stamp | null; answer?: string; interactive?: boolean; respond?: (c: Cmd, shown: string) => RunResult | undefined; interruptAfter?: number; relayRoute?: () => Response | Promise<Response>; write?: GitWrite; noEvents?: boolean } = {}): Promise<Harness> {
+async function harness(argv: string[], o: { git?: GitOpts; manifest?: string | null; pins?: Readonly<Record<number, string>>; env?: NodeJS.ProcessEnv; stamp?: Stamp | null; answer?: string; interactive?: boolean; respond?: (c: Cmd, shown: string) => RunResult | undefined; interruptAfter?: number; relayRoute?: () => Response | Promise<Response>; write?: GitWrite; noEvents?: boolean; onEvent?: (e: RunEvent) => void; logDir?: () => string } = {}): Promise<Harness> {
   const writes: string[][] = [];
   const events: RunEvent[] = [];
   const ran: string[] = [];
@@ -209,14 +210,14 @@ async function harness(argv: string[], o: { git?: GitOpts; manifest?: string | n
     },
     interactive: () => o.interactive ?? true,
     log: (l) => lines.push(l),
-    logDir: () => logDir,
+    logDir: o.logDir ?? (() => logDir),
     now: () => (t += 1000),
     interrupted: () => o.interruptAfter !== undefined && ran.length >= o.interruptAfter,
     gitWrite: (args) => {
       writes.push(args);
       return o.write?.(args) ?? { status: 0, output: args[0] === 'push' ? `To https://github.com/Hana-Technology/hana-id.git\n * [new tag]         ${args[2]!.split(':')[0]!.slice('refs/tags/'.length)} -> ${args[2]!.split(':')[0]!.slice('refs/tags/'.length)}\n` : '' };
     },
-    ...(o.noEvents ? {} : { onEvent: (e: RunEvent) => events.push(e) }),
+    ...(o.noEvents ? {} : { onEvent: o.onEvent ?? ((e: RunEvent) => events.push(e)) }),
   };
   const code = await deployEnv(argv, deps);
   return { code, ran, fetched, slept, order, out: lines.join('\n'), asked, logDir, terminal, writes, events };
@@ -1224,6 +1225,41 @@ describe('deploy:env: the deploy tag, made and pushed after a pass (D1051; print
 
 
 describe('deploy:env: the run as events, for the run record (D1086)', () => {
+  // PR 441's review, L6 and M1.
+  it('an event hook that throws never stops the deploy', async () => {
+    const h = await harness([ENV, '--yes'], {
+      onEvent: () => {
+        throw new Error('the hook broke');
+      },
+    });
+    expect(h.code).toBe(0);
+    expect(h.out).toContain('OK: every piece of sandbox-dev runs');
+  });
+
+  it('a log folder that cannot be made: the run goes on, its logs in a temp folder, said', async () => {
+    let fell: string | undefined;
+    const h = await harness([ENV, '--yes'], {
+      logDir: () => {
+        throw new Error('ENOTDIR: not a directory, mkdir .secrets/sandbox-dev/runs/x');
+      },
+    });
+    try {
+      expect(h.code).toBe(0);
+      fell = /Logs: (\S+)/u.exec(h.out)?.[1];
+      expect(fell?.startsWith(tmpdir())).toBe(true);
+      expect(readdirSync(fell!)).toContain('summary.txt');
+      expect(h.out).toContain(`!!! deploy run record: could not use .secrets/sandbox-dev/runs (ENOTDIR: not a directory`);
+    } finally {
+      if (fell) rmSync(fell, { recursive: true, force: true });
+    }
+  });
+
+  it('a mistyped env (no manifest): no event, so no record', async () => {
+    const h = await harness([ENV, '--yes'], { manifest: null });
+    expect(h.code).toBe(1);
+    expect(h.events).toEqual([]);
+  });
+
   const types = (es: RunEvent[]) => es.map((e) => (e.type === 'step-started' || e.type === 'step-ended' ? `${e.type} ${e.step}${e.type === 'step-ended' ? ` ${e.verdict}` : ''}` : e.type));
 
   it('a pass: run-started, each step started and ended in order (skips ended as skip), the tag, run-ended pass', async () => {

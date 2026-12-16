@@ -1,9 +1,10 @@
 // The run record (D1086): redaction, the events as written, the folders' and files' modes, reading them back.
-import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { createRecorder, EVENT_TEXT_MAX, listRuns, newRunId, readRunEvents, readTail, redact, RUN_ID_RE, runLogDir, runsDir, sanitizeEvent, stepLogPath, type RunEvent } from '../lib/run-record.ts';
+import { createRecorder, EVENT_TEXT_MAX, KEEP_RUNS, listRuns, newRunId, pruneRuns, readRunEvents, readTail, redact, resolveLogDir, RUN_ID_RE, runLogDir, runsDir, safeOnEvent, sanitizeEvent, stepLogPath, type RunEvent } from '../lib/run-record.ts';
 import { testTempDir } from './temp.ts';
 
 // Made-up secrets of each shape, made at run time so no fake is written in this file (.gitleaks.toml): none is real.
@@ -19,6 +20,16 @@ const CF_TOKEN = `${alnum(38)}q7`;
 const JWT = [JSON.stringify({ alg: 'RS256', kid: '1' }), JSON.stringify({ sub: alnum(10) })].map((p) => Buffer.from(p).toString('base64url')).concat(randomBytes(32).toString('base64url')).join('.');
 const PEM = '-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----';
 /** Each as it would appear in a line; the parts that must never be written. */
+/** Short or plain shapes the first version missed (PR 441's review, M2). */
+const SHORT_PW = `hunter2-${alnum(5)}`;
+const SHORT_TOK = `${alnum(9)}1a`;
+const HEX32 = randomBytes(16).toString('hex');
+const HEX48 = randomBytes(24).toString('hex');
+const BASIC = Buffer.from(`admin:${alnum(10)}`).toString('base64');
+const GH_TOKEN = ['ghp', alnum(36)].join('_');
+const SEED12 = 'abandon ability able about above absent absorb abstract absurd abuse access accident';
+/** Lowercase letters and digits between dashes, as a path would be: but changing all the time, as a token does. */
+const DASHED = ['k3j4h5g6f7d8', 'q1w2e3r4t5y6', 'z9x8c7v6b5n4'].join('-');
 const SECRETS = [NEAR_KEY, EVM_KEY, NEON, CF_TOKEN, JWT, PEM, 'https://admin:hunter2-Secret@example.com/x'];
 const MUST_NOT_APPEAR = [NEAR_KEY, EVM_KEY, NEON_PW, CF_TOKEN, JWT, 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASC', 'hunter2-Secret'];
 
@@ -35,6 +46,27 @@ describe('redact', () => {
     ['a bearer token', 'Authorization: Bearer abcDEF123456ghiJKL', 'abcDEF123456ghiJKL'],
     ['a key=value secret', 'api_key=short1Value password: p4ss', 'short1Value'],
     ['64 hex', `seed ${'ab12'.repeat(16)}`, 'ab12'.repeat(16)],
+    // PR 441's review, M2: each shape it found missed.
+    ['a JSON-quoted password', `{"password": "${SHORT_PW}"}`, SHORT_PW],
+    ['a JSON-quoted Cloudflare token', `{"CLOUDFLARE_API_TOKEN": "${SHORT_TOK}"}`, SHORT_TOK],
+    ['32 hex after X-Auth-Key', `X-Auth-Key: ${HEX32}`, HEX32],
+    ['32 hex alone', `the key was ${HEX32}.`, HEX32],
+    ['48 hex alone', `got ${HEX48}`, HEX48],
+    ['a --token flag', `ran wrangler --token ${SHORT_TOK} deploy`, SHORT_TOK],
+    ['a --password flag', `psql --password ${SHORT_PW}`, SHORT_PW],
+    ['an --api-key= flag', `--api-key=${SHORT_TOK}`, SHORT_TOK],
+    ['Authorization: Basic', `Authorization: Basic ${BASIC}`, BASIC],
+    ['Authorization: Bearer, short', `authorization: Bearer ${SHORT_TOK}`, SHORT_TOK],
+    ['a JSON authorization header', `{"Authorization":"token ${SHORT_TOK}"}`, SHORT_TOK],
+    ['a token as a URL user', `fetch https://${GH_TOKEN}@github.com/org/repo.git failed`, GH_TOKEN],
+    ['a user and password in a URL', `https://x-access-token:${SHORT_PW}@github.com/org/repo`, SHORT_PW],
+    ['user:pass@host without a scheme', `connect admin:${SHORT_PW}@db.internal.example failed`, SHORT_PW],
+    ['a 12-word seed phrase', `seed: ${SEED12}`, SEED12],
+    ['a 12-word seed phrase alone', `restored from ${SEED12} ok`, SEED12.split(' ').slice(2, 10).join(' ')],
+    ['a 24-word seed phrase', `${SEED12} ${SEED12}`, SEED12],
+    ['a Neon password outside a URL', `the password is ${NEON_PW} here`, NEON_PW],
+    ['a GitHub token by its prefix', `pushed with ${GH_TOKEN}`, GH_TOKEN],
+    ['a lowercase-and-dash token', `answered ${DASHED}`, DASHED],
   ])('cuts %s', (_what, line, secret) => {
     const out = redact(line);
     expect(out).not.toContain(secret);
@@ -51,6 +83,10 @@ describe('redact', () => {
       'corepack pnpm deploy:env sandbox-dev --from pages --skip-verify-check',
       'OPTIONS https://api.sandbox-dev.example/v1/login-relay answered 404, not 204',
       'hana-id-sandbox-dev lacks 2 migration(s) of this checkout: 0050_deploy_all.sql, 0051_more_things.sql',
+      'packages/core/src/base64url-helpers/secp256k1-signer.ts',
+      'node_modules/.pnpm/esbuild-darwin-arm64/node_modules/x86-tools',
+      'the pieces run different commits: api c8ff3d79263e, auth pages 732c8273cdac',
+      'git@github.com:Hana-Technology/hana-id.git',
     ];
     for (const l of keep) expect(redact(l)).toBe(l);
   });
@@ -83,7 +119,6 @@ describe('createRecorder: what is written, where, with which modes', () => {
     const root = testTempDir('rr-');
     const rec = createRecorder('deploy:all', { root, now: () => Date.UTC(2026, 11, 16, 14, 2, 12), pid: 4242, random: () => '3f2a1b' });
     rec.log('deploy:all sandbox-dev');
-    expect(() => rec.logDir()).toThrow(/not open/u);
     expect(listRuns('sandbox-dev', { root })).toEqual([]);
     rec.onEvent(started);
     rec.onEvent({ type: 'leg-started', leg: 'install' });
@@ -129,6 +164,8 @@ describe('createRecorder: what is written, where, with which modes', () => {
     expect(() => rec.onEvent(started)).not.toThrow();
     rec.onEvent({ type: 'leg-started', leg: 'install' });
     rec.log('x');
+    // The run's logs go to a temp folder instead (removed here: nothing is left in the shared temp directory).
+    rmSync(rec.logDir(), { recursive: true, force: true });
     expect(warned).toHaveLength(1);
     expect(warned[0]).toMatch(/the run goes on without its record/u);
   });
@@ -168,5 +205,185 @@ describe('reading records back (the deploy console)', () => {
     expect(statSync(d).mode & 0o777).toBe(0o700);
     writeFileSync(join(d, '01-install.log'), 'a\nb\nc\n');
     expect(readTail(join(d, '01-install.log'), 4)).toBe('b\nc\n');
+  });
+});
+
+describe('a record that cannot be written never stops a run (PR 441\'s review, M1)', () => {
+  const started: RunEvent = { type: 'run-started', command: 'deploy:env', env: 'sandbox-dev', head: null, flags: [] };
+  const gone: string[] = [];
+  const cleanup = () => {
+    for (const d of gone.splice(0)) rmSync(d, { recursive: true, force: true });
+  };
+
+  it('a file where runs/ should be: one warning, no throw, logDir a private temp folder', () => {
+    const root = testTempDir('rr-');
+    mkdirSync(join(root, '.secrets', 'sandbox-dev'), { recursive: true, mode: 0o700 });
+    writeFileSync(runsDir('sandbox-dev', root), 'x');
+    const warned: string[] = [];
+    const rec = createRecorder('deploy:env', { root, warn: (l) => warned.push(l) });
+    try {
+      expect(() => rec.onEvent(started)).not.toThrow();
+      rec.onEvent({ type: 'leg-started', leg: 'install' });
+      rec.log('a line');
+      const d = rec.logDir();
+      gone.push(d);
+      expect(d.startsWith(tmpdir())).toBe(true);
+      expect(statSync(d).mode & 0o777).toBe(0o700);
+      expect(rec.logDir()).toBe(d);
+      expect(rec.id()).toBeNull();
+      expect(warned).toEqual([expect.stringContaining(`this run's logs are in ${d}`)]);
+      expect(readFileSync(runsDir('sandbox-dev', root), 'utf8')).toBe('x');
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('logDir before any run-started: a temp folder, said', () => {
+    const warned: string[] = [];
+    const rec = createRecorder('deploy:env', { root: testTempDir('rr-'), warn: (l) => warned.push(l) });
+    const d = rec.logDir();
+    gone.push(d);
+    try {
+      expect(d.startsWith(tmpdir())).toBe(true);
+      expect(warned[0]).toContain('not open');
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('resolveLogDir: the folder, or a temp one when it throws', () => {
+    expect(resolveLogDir('sandbox-dev', () => '/x')).toBe('/x');
+    const warned: string[] = [];
+    const d = resolveLogDir('sandbox-dev', () => {
+      throw new Error('EACCES');
+    }, (l) => warned.push(l));
+    gone.push(d);
+    try {
+      expect(d.startsWith(tmpdir())).toBe(true);
+      expect(warned[0]).toContain('(EACCES)');
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('safeOnEvent: a hook that throws is said once and never throws', () => {
+    const warned: string[] = [];
+    let n = 0;
+    const f = safeOnEvent(() => {
+      n++;
+      throw new Error(`broke with ${NEAR_KEY}`);
+    }, (l) => warned.push(l));
+    expect(() => f(started)).not.toThrow();
+    expect(() => f(started)).not.toThrow();
+    expect(n).toBe(2);
+    expect(warned).toHaveLength(1);
+    expect(warned[0]).not.toContain(NEAR_KEY);
+    expect(safeOnEvent(undefined)).toBeTypeOf('function');
+  });
+});
+
+describe('links are never followed (PR 441\'s review, L8)', () => {
+  const started: RunEvent = { type: 'run-started', command: 'deploy:env', env: 'sandbox-dev', head: null, flags: [] };
+
+  it('a runs/ that is a link: refused (nothing written through it), the run goes on', () => {
+    const root = testTempDir('rr-');
+    const elsewhere = testTempDir('rr-elsewhere-');
+    mkdirSync(join(root, '.secrets', 'sandbox-dev'), { recursive: true, mode: 0o700 });
+    symlinkSync(elsewhere, runsDir('sandbox-dev', root));
+    const warned: string[] = [];
+    const rec = createRecorder('deploy:env', { root, warn: (l) => warned.push(l) });
+    rec.onEvent(started);
+    const d = rec.logDir();
+    try {
+      expect(warned[0]).toContain('is a link: refused');
+      expect(readdirSync(elsewhere)).toEqual([]);
+      expect(() => listRuns('sandbox-dev', { root })).toThrow(/a link/u);
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
+  });
+
+  it('a record file or run.log that is a link: not appended to', () => {
+    const root = testTempDir('rr-');
+    const target = join(testTempDir('rr-target-'), 'victim');
+    writeFileSync(target, 'untouched');
+    const id = newRunId('deploy:env', Date.UTC(2026, 11, 16), () => 'cccccc');
+    const dir = runLogDir('sandbox-dev', id, root);
+    symlinkSync(target, join(runsDir('sandbox-dev', root), `${id}.jsonl`));
+    symlinkSync(target, join(dir, 'run.log'));
+    const warned: string[] = [];
+    const rec = createRecorder('deploy:env', { root, now: () => Date.UTC(2026, 11, 16), random: () => 'cccccc', warn: (l) => warned.push(l) });
+    rec.onEvent(started);
+    rec.log('a line');
+    expect(readFileSync(target, 'utf8')).toBe('untouched');
+    expect(warned).toHaveLength(1);
+  });
+
+  it('reading: a linked record, step log or run folder is refused', () => {
+    const root = testTempDir('rr-');
+    const target = join(testTempDir('rr-target-'), 'secret.txt');
+    writeFileSync(target, 'a\nb\n');
+    const id = newRunId('deploy:env', Date.UTC(2026, 11, 16), () => 'dddddd');
+    const dir = runLogDir('sandbox-dev', id, root);
+    symlinkSync(target, join(dir, '01-install.log'));
+    expect(() => readTail(stepLogPath('sandbox-dev', id, '01-install.log', root), 100)).toThrow();
+    symlinkSync(target, join(runsDir('sandbox-dev', root), `${id}.jsonl`));
+    expect(listRuns('sandbox-dev', { root })).toEqual([]);
+    expect(() => readRunEvents(join(runsDir('sandbox-dev', root), `${id}.jsonl`))).toThrow();
+    const other = newRunId('deploy:env', Date.UTC(2026, 11, 17), () => 'eeeeee');
+    symlinkSync(dir, join(runsDir('sandbox-dev', root), other));
+    expect(() => stepLogPath('sandbox-dev', other, '01-install.log', root)).toThrow(/a link/u);
+  });
+});
+
+describe('pruning: the latest runs kept (PR 441\'s review, L3)', () => {
+  it(`keeps the newest ${KEEP_RUNS} runs (records and folders) and the current one; leaves links and other names alone`, () => {
+    const root = testTempDir('rr-');
+    const dir = runsDir('sandbox-dev', root);
+    const ids = Array.from({ length: KEEP_RUNS + 4 }, (_, i) => newRunId('deploy:all', Date.UTC(2026, 11, 1, 0, i), () => 'abcdef'));
+    for (const id of ids) {
+      runLogDir('sandbox-dev', id, root);
+      writeFileSync(join(dir, id, '01-install.log'), 'x');
+      writeFileSync(join(dir, `${id}.jsonl`), '{}\n');
+    }
+    const outside = testTempDir('rr-outside-');
+    writeFileSync(join(outside, 'keep.txt'), 'mine');
+    const linked = newRunId('deploy:env', Date.UTC(2026, 10, 1), () => 'ffffff');
+    symlinkSync(outside, join(dir, linked));
+    mkdirSync(join(dir, 'notes'));
+    // The current run started first by the clock but is never removed.
+    const current = ids[0]!;
+    const removed = pruneRuns('sandbox-dev', current, { root });
+    const left = readdirSync(dir);
+    expect(removed).toEqual([...ids.slice(1, 4)].reverse());
+    for (const id of ids.slice(1, 4)) {
+      expect(left).not.toContain(id);
+      expect(left).not.toContain(`${id}.jsonl`);
+    }
+    for (const id of [current, ...ids.slice(4)]) expect(left).toContain(`${id}.jsonl`);
+    expect(lstatSync(join(dir, linked)).isSymbolicLink()).toBe(true);
+    expect(readFileSync(join(outside, 'keep.txt'), 'utf8')).toBe('mine');
+    expect(existsSync(join(dir, 'notes'))).toBe(true);
+  });
+
+  it('a new run prunes when it starts', () => {
+    const root = testTempDir('rr-');
+    const old = Array.from({ length: 3 }, (_, i) => newRunId('deploy:env', Date.UTC(2026, 11, 1, 0, i), () => 'abcdef'));
+    for (const id of old) runLogDir('sandbox-dev', id, root);
+    const rec = createRecorder('deploy:env', { root, keep: 2, now: () => Date.UTC(2026, 11, 16), random: () => 'aaaaaa', warn: () => undefined });
+    rec.onEvent({ type: 'run-started', command: 'deploy:env', env: 'sandbox-dev', head: null, flags: [] });
+    expect(readdirSync(runsDir('sandbox-dev', root)).sort()).toEqual([old[2], rec.id(), `${rec.id()}.jsonl`].sort());
+  });
+});
+
+describe('readTail from the start of a line (PR 441\'s review, M2)', () => {
+  it('drops the partial first line of the window, keeps a window that starts a line', () => {
+    const root = testTempDir('rr-');
+    const f = join(root, 'x.log');
+    writeFileSync(f, 'aaaa\nbbbb\ncccc\n');
+    expect(readTail(f, 7)).toBe('cccc\n');
+    expect(readTail(f, 10)).toBe('bbbb\ncccc\n');
+    expect(readTail(f, 100)).toBe('aaaa\nbbbb\ncccc\n');
+    expect(readTail(f, 3)).toBe('');
   });
 });

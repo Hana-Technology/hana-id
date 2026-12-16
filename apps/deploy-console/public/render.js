@@ -89,7 +89,7 @@ export function renderLanded(l, w, o = {}) {
     <details><summary>Pieces</summary>
       <div class="jp-table-wrap"><table class="jp-table"><thead><tr><th>Piece</th><th>Build</th><th class="c">You</th><th class="c">develop</th><th class="c">Tag</th></tr></thead><tbody>${rows}${wrows}</tbody></table></div>
       <div class="actions"><button type="button" class="jp-btn jp-btn-secondary jp-btn-sm" data-act="wrangler"${o.busy ? ' disabled' : ''}>${o.busy ? 'Reading…' : `Read ${esc(l.viaWrangler.join(', ') || 'Workers')} and databases`}</button>
-      <span class="muted">Uses your wrangler login. Read only.</span></div>
+      <span class="muted">Uses your wrangler login. The same calls as deploy-check --d1.</span></div>
       ${o.error ? `<div class="jp-alert jp-alert-danger">${esc(o.error)}</div>` : ''}
       <p class="muted">Read ${esc(when(l.readAt))}. Refs as of your last git fetch.</p>
     </details>`;

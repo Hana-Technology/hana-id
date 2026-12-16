@@ -147,6 +147,23 @@ describe('readRuns and logTail: from the run records on disk', () => {
     expect(() => logTail('sandbox-dev', '../sandbox-dev', 'neon.json', { root })).toThrow();
   });
 
+  it('the log\'s end starts at a line: a line cut by the 64 KiB window is dropped (PR 441\'s review, M2)', () => {
+    const root = tempDir();
+    const id = '20261216T060000Z-deploy-env-aaaaaa';
+    const dir = join(runsDir('sandbox-dev', root), id);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    // A line whose start falls before the window: its tail alone (a short password) would not look like a secret.
+    const cut = `password=${'p'.repeat(60)}TAILx9`;
+    const end = 'last line\n';
+    const window = 64 * 1024;
+    // The rest after the cut line is 20 bytes short of the window, so the window starts inside the cut line.
+    const restBody = 'x'.repeat(window - 20 - 1 - end.length);
+    writeFileSync(join(dir, '01-install.log'), `${cut}\n${restBody}\n${end}`, { mode: 0o600 });
+    const lines = logTail('sandbox-dev', id, '01-install.log', { root, lines: 5000 });
+    expect(lines.join('\n')).not.toContain('TAILx9');
+    expect(lines.at(-2)).toBe('last line');
+  });
+
   it('an env without records: nothing, no error', () => {
     expect(readRuns('sandbox-dev', { root: tempDir(), tags: [] })).toEqual({ latest: null, history: [], unreadable: 0 });
   });

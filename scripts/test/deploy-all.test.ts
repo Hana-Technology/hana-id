@@ -6,7 +6,8 @@
 // code or the env name; a database step that fails or reads "kept" never reaches the Workers; a missing secret, a
 // changed and unverified contract (unless --contract-after) and a mainnet manifest are refused; an env with two
 // confirmations asks again before the Workers; and the existing commands stay as they were.
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadEnv, manifestPath, repoRoot } from '@hana-id/env';
 import { adminFeedLine, usageCaptureLine } from '@hana-id/env/gen-report';
@@ -18,7 +19,7 @@ import { type Cmd, type DeployEnvDeps, type GitRun, type RunResult, deployEnv, l
 import { RECORD_FILE, deployMigrate, recordHash } from '../lib/deploy-prepare.ts';
 import { workerSecretNames } from '../lib/env-secrets.ts';
 import { testTempDir } from './temp.ts';
-import type { RunEvent } from '../lib/run-record.ts';
+import { type RunEvent, createRecorder, listRuns, runsDir } from '../lib/run-record.ts';
 
 const ENV = 'sandbox-dev';
 const HEAD = '6576104a9541ae2a3d5d6378f6b2f539d00ffcf3';
@@ -157,6 +158,11 @@ interface RunOpts {
   override?: (s: string) => RunResult | undefined;
   /** The signer's live code hash (default: the verified record's, LIVE). */
   live?: () => Promise<string | null>;
+  /** No manifest for the env (a mistyped name). */
+  noManifest?: boolean;
+  /** The CLI's hooks instead of the harness's: a recorder's (D1086). */
+  onEvent?: (e: RunEvent) => void;
+  logDir?: () => string;
 }
 /** The code hash the signer runs in these tests. */
 const LIVE = 'Gf8V8qkzZf5ahN3xBwqTbqGBk3VpuWqz4jUvxdmKsBM1';
@@ -190,8 +196,8 @@ function session(o: { w?: World; git?: GitState } = {}) {
     const lines: string[] = [];
     const events: RunEvent[] = [];
     const deps: DeployAllDeps = {
-      onEvent: (e) => events.push(e),
-      readManifestText: () => r.manifest ?? MANIFEST,
+      onEvent: r.onEvent ?? ((e) => events.push(e)),
+      readManifestText: () => (r.noManifest ? null : (r.manifest ?? MANIFEST)),
       git: fakeGit(g),
       readStamp: () => stampOf(),
       env: r.env ?? {},
@@ -223,7 +229,7 @@ function session(o: { w?: World; git?: GitState } = {}) {
           envRan.push(s);
           return r.override?.(s) ?? envOutput(c);
         },
-        logDir: () => logDir,
+        logDir: r.logDir ?? (() => logDir),
         fetch: (async () => new Response(null, { status: 204, headers: { 'access-control-allow-headers': 'content-type, x-hana-relay-id, x-hana-relay-key' } })) as typeof fetch,
         sleep: async () => undefined,
         gitWrite: (a) => {
@@ -784,5 +790,68 @@ describe('deploy:all: the run as events, for the run record (D1086)', () => {
     expect(r.code).toBe(1);
     expect(legs(r.events).slice(-2)).toEqual(['+workers', '-workers fail']);
     expect(r.events.at(-1)).toMatchObject({ type: 'run-ended', verdict: 'fail', exit: 1, failedAt: 'api', resume: `corepack pnpm deploy:env ${ENV} --from api`, deployed: ['files'] });
+  });
+
+  // PR 441's review, L5: the record starts once the env is a testnet env's manifest.
+  it('a mistyped env: no event at all (so no record and no .secrets/<typo>/runs)', async () => {
+    const s = session();
+    const r = await s.run([ENV], { noManifest: true });
+    expect(r.code).toBe(1);
+    expect(r.events).toEqual([]);
+  });
+
+  // PR 441's review, L6.
+  it('an event hook that throws never stops the deploy: the same run, the same output', async () => {
+    const s = session();
+    const code = codeIn((await s.run([ENV])).out);
+    const r = await s.run([ENV, '--confirm', code], {
+      onEvent: () => {
+        throw new Error('the hook broke');
+      },
+    });
+    expect(r.code).toBe(0);
+    expect(r.envRan.some((x) => x.endsWith('@hana-id/api run deploy'))).toBe(true);
+    expect(r.out).toContain(`OK: every piece of ${ENV} runs`);
+  });
+
+  // PR 441's review, M1: .secrets/<env>/runs unusable (here a file in its place): the deploy goes to its end, the run's
+  // logs in a temp folder, said once.
+  it('a runs folder that cannot be made: the deploy runs to the end with its logs in a temp folder', async () => {
+    const root = testTempDir('deploy-all-rec-');
+    mkdirSync(join(root, '.secrets', ENV), { recursive: true, mode: 0o700 });
+    writeFileSync(runsDir(ENV, root), 'not a folder');
+    const warned: string[] = [];
+    const rec = createRecorder('deploy:all', { root, warn: (l) => warned.push(l) });
+    const s = session();
+    const code = codeIn((await s.run([ENV])).out);
+    let used: string | null = null;
+    try {
+      const r = await s.run([ENV, '--confirm', code], {
+        onEvent: rec.onEvent,
+        logDir: () => (used = rec.logDir()),
+      });
+      expect(r.code).toBe(0);
+      expect(r.out).toContain(`OK: every piece of ${ENV} runs`);
+      expect(used).not.toBeNull();
+      expect(used!.startsWith(tmpdir())).toBe(true);
+      expect(existsSync(join(used!, 'summary.txt'))).toBe(true);
+      expect(warned).toHaveLength(1);
+      expect(warned[0]).toContain(`this run's logs are in ${used}`);
+      expect(rec.id()).toBeNull();
+    } finally {
+      if (used) rmSync(used, { recursive: true, force: true });
+    }
+  });
+
+  it('with a real recorder: the record opens before any leg that changes the env, and holds the whole run', async () => {
+    const root = testTempDir('deploy-all-rec-');
+    const rec = createRecorder('deploy:all', { root, warn: () => undefined });
+    const s = session();
+    const code = codeIn((await s.run([ENV])).out);
+    const r = await s.run([ENV, '--confirm', code], { onEvent: rec.onEvent, logDir: rec.logDir });
+    expect(r.code).toBe(0);
+    const [run] = listRuns(ENV, { root });
+    expect(run?.id).toBe(rec.id());
+    expect(existsSync(join(runsDir(ENV, root), rec.id()!, 'summary.txt'))).toBe(true);
   });
 });

@@ -84,11 +84,16 @@ describe('the server', () => {
   };
   let cookie: string;
 
+  let exchange: Reply;
   beforeAll(async () => {
     const s = await startConsoleServer({ token: TOKEN, port: 0, data });
     server = s.server;
     port = s.port;
-    cookie = `${cookieName(port)}=${TOKEN}`;
+    // Before the start link is used, nothing opens: not even a cookie holding the token.
+    expect((await raw(port, '/api/envs', { headers: { cookie: `${cookieName(port)}=${TOKEN}` } })).status).toBe(401);
+    exchange = await raw(port, `/?t=${TOKEN}&env=sandbox-dev`);
+    const set = (exchange.headers['set-cookie'] as string[] | undefined)?.[0] ?? '';
+    cookie = set.split(';')[0]!;
   });
   afterAll(() => new Promise<void>((r) => server.close(() => r())));
 
@@ -100,13 +105,30 @@ describe('the server', () => {
     expect(() => startConsoleServer({ token: 'short', port: 0, data })).toThrow(/too short/u);
   });
 
-  it('the start link: the right token gets the cookie (HttpOnly, SameSite=Strict) and a link without it', async () => {
-    const r = await raw(port, `/?t=${TOKEN}&env=sandbox-dev`);
-    expect(r.status).toBe(303);
-    expect(r.headers.location).toBe('/?env=sandbox-dev');
-    expect(r.headers['set-cookie']).toEqual([`${cookieName(port)}=${TOKEN}; HttpOnly; SameSite=Strict; Path=/`]);
-    // An env it doesn't know is not put in the link.
-    expect((await raw(port, `/?t=${TOKEN}&env=../../x`)).headers.location).toBe('/');
+  it('the start link: the right token gets a session cookie (HttpOnly, SameSite=Strict, named for the port) and a link without it', () => {
+    expect(exchange.status).toBe(303);
+    expect(exchange.headers.location).toBe('/?env=sandbox-dev');
+    expect(exchange.headers['set-cookie']).toEqual([expect.stringMatching(new RegExp(`^${cookieName(port)}=[A-Za-z0-9_-]{43}; HttpOnly; SameSite=Strict; Path=/$`, 'u'))]);
+    // The cookie holds a new random value, not the token from the link.
+    expect(cookie).not.toContain(TOKEN);
+  });
+
+  it('the start link works once (PR 441\'s review, L7): used again it is refused, and the token is no cookie', async () => {
+    const again = await raw(port, `/?t=${TOKEN}&env=sandbox-dev`);
+    expect(again.status).toBe(401);
+    expect(again.body).toContain('This link was used already');
+    expect(again.headers['set-cookie']).toBeUndefined();
+    expect((await raw(port, '/api/envs', { headers: { cookie: `${cookieName(port)}=${TOKEN}` } })).status).toBe(401);
+    expect((await raw(port, '/api/envs', { headers: { cookie } })).status).toBe(200);
+  });
+
+  it('an env it does not know is not put in the redirect', async () => {
+    const s2 = await startConsoleServer({ token: TOKEN, port: 0, data });
+    try {
+      expect((await raw(s2.port, `/?t=${TOKEN}&env=../../x`)).headers.location).toBe('/');
+    } finally {
+      await new Promise<void>((r) => s2.server.close(() => r()));
+    }
   });
 
   it('a wrong or missing token: 401, no cookie, nothing read', async () => {
@@ -115,10 +137,10 @@ describe('the server', () => {
       expect(r.status, path).toBe(401);
       expect(r.headers['set-cookie']).toBeUndefined();
     }
-    const wrong = await raw(port, '/api/landed?env=sandbox-dev', { headers: { cookie: `${cookieName(port)}=${TOKEN}x` } });
+    const wrong = await raw(port, '/api/landed?env=sandbox-dev', { headers: { cookie: `${cookie}x` } });
     expect(wrong.status).toBe(401);
     // A cookie for another port's console is not this one's.
-    expect((await raw(port, '/api/envs', { headers: { cookie: `${cookieName(port + 1)}=${TOKEN}` } })).status).toBe(401);
+    expect((await raw(port, '/api/envs', { headers: { cookie: `${cookieName(port + 1)}=${cookie.split('=')[1]}` } })).status).toBe(401);
     expect(calls).toEqual([]);
   });
 
@@ -174,6 +196,16 @@ describe('the server', () => {
     const r = await raw(port, '/api/envs', { method: 'HEAD', headers: { cookie } });
     expect(r.status).toBe(200);
     expect(r.body).toBe('');
+  });
+
+  it('a HEAD never runs the wrangler reads (PR 441\'s review, L4)', async () => {
+    const before = calls.filter((c) => c.startsWith('wrangler')).length;
+    const r = await raw(port, '/api/wrangler?env=sandbox-dev', { method: 'HEAD', headers: { cookie } });
+    expect(r.status).toBe(405);
+    expect(r.headers.allow).toBe('GET');
+    expect(calls.filter((c) => c.startsWith('wrangler')).length).toBe(before);
+    expect((await raw(port, '/api/wrangler?env=sandbox-dev', { headers: { cookie } })).status).toBe(200);
+    expect(calls.filter((c) => c.startsWith('wrangler')).length).toBe(before + 1);
   });
 });
 

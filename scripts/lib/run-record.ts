@@ -15,7 +15,8 @@
 // in such a sentence is cut out (defence in depth: the libraries already show only names, never values). Writing the
 // record never stops a deploy: a failure is said once on stderr and the run goes on without it.
 import { randomBytes } from 'node:crypto';
-import { appendFileSync, chmodSync, existsSync, mkdirSync, openSync, closeSync, readFileSync, readdirSync, readSync, statSync, fstatSync } from 'node:fs';
+import { chmodSync, closeSync, constants as fsConstants, fchmodSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readSync, readdirSync, rmSync, unlinkSync, writeSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ensureSecretDir, DIR_MODE, FILE_MODE, secretsDir } from './secrets.ts';
 
@@ -67,45 +68,85 @@ export type RecordedEvent = RunEvent & { at: string; pid?: number };
 /** `onEvent` in the deploy libraries' deps. */
 export type OnEvent = (e: RunEvent) => void;
 
+/**
+ * The libraries' one way to call `onEvent`: a hook that throws is said once on stderr and never stops the deploy
+ * (PR 441's review, L6).
+ */
+export function safeOnEvent(f: OnEvent | undefined, warn: (line: string) => void = (l) => process.stderr.write(`${l}\n`)): OnEvent {
+  if (!f) return () => undefined;
+  let said = false;
+  return (e) => {
+    try {
+      f(e);
+    } catch (err) {
+      if (!said) warn(`deploy run record: the event hook failed (${redact((err as Error)?.message ?? String(err))}); the run goes on without it`);
+      said = true;
+    }
+  };
+}
+
 // ---- redaction ----
 
 const REDACTED = '[redacted]';
 
+/** The names that say a value is secret, in `name=value`, `"name": "value"`, `name: value` and `--name value`. */
+const SECRET_NAME = String.raw`[\w-]*(?:secret|token|passw(?:or)?d|passphrase|pwd|api[_-]?key|apikey|auth[_-]?key|private[_-]?key|access[_-]?key|signing[_-]?key|credential|cookie|mnemonic|seed[_-]?phrase|kek|salt|dsn)[\w-]*`;
+/** Prefixes of service tokens: Neon (`npg_`, `napi_`), GitHub, GitLab, Slack, Stripe-like secret keys, SendGrid. */
+const TOKEN_PREFIXES = /\b(?:npg|napi|ghp|gho|ghu|ghs|ghr|github_pat|glpat|sk_live|rk_live|sk)_[A-Za-z0-9_]{8,}|\bxox[abprs]-[A-Za-z0-9-]{8,}|\bSG\.[\w-]{16,}\.[\w-]{16,}/gu;
+
 /**
- * Cuts secrets out of a line: NEAR keys (`ed25519:…`, `secp256k1:…`), PEM private keys, JWTs, `Bearer` tokens, any
- * database URL (postgres, mysql, redis, mongodb: Neon's URL carries its password), a user and password in any URL,
- * `0x` + 64 hex (an EVM key), 64 or more hex characters, a `key=value` whose name says secret, token, password or key,
- * and any other run of 32 or more base64-like characters that mixes letters and digits and is not plain hex (a
- * Cloudflare API token, a raw key). Git hashes (40 hex), NEAR code hashes and public keys (base58, 43 or 44
- * characters) are kept: they are public and the reasons need them.
+ * Cuts secrets out of a line, erring toward cutting (PR 441's review, M2): PEM private keys, NEAR keys (`ed25519:…`,
+ * `secp256k1:…`), JWTs, service tokens by prefix (`npg_`, `ghp_`, …), an `Authorization` header's value and any
+ * `Bearer` or `Basic` credential, any database URL (postgres, mysql, redis, mongodb: Neon's URL carries its password),
+ * the user part of any URL (`https://token@host`, `https://user:pass@host`) and any `user:pass@host`, `0x` + 64 hex (an
+ * EVM key), hex of 32 characters or more except a 40-character git hash, a value named secret, token, password, key
+ * and the like (`name=value`, JSON's `"name": "value"`, `--name value`), a run of 12 or more lowercase words of 3 to 8
+ * letters (a seed phrase), and any other run of 32 or more base64-like characters unless `keepLong` says it is a name.
+ * NEAR code hashes and public keys (base58, 43 or 44 characters) and run ids are kept: they are public and the
+ * reasons need them.
  */
 export function redact(line: string): string {
   return line
     .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/gu, `${REDACTED} (private key)`)
     .replace(/\b(ed25519|secp256k1):[1-9A-HJ-NP-Za-km-z]{20,}/gu, `$1:${REDACTED}`)
     .replace(/\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}/gu, `${REDACTED} (token)`)
-    .replace(/\b(bearer)\s+[\w.~+/=-]{8,}/giu, `$1 ${REDACTED}`)
+    .replace(TOKEN_PREFIXES, REDACTED)
+    .replace(/\b((?:proxy-)?authorization)(["']?\s*[:=]\s*)["']?(?:(?:basic|bearer|token|digest|negotiate|bot)\s+)?[^\s"',;]+["']?/giu, `$1$2${REDACTED}`)
+    .replace(/\b(bearer)\s+[\w.~+/=-]{6,}/giu, `$1 ${REDACTED}`)
+    .replace(/\b(basic)\s+(?=[A-Za-z0-9+/]*[0-9+/=])[A-Za-z0-9+/]{6,}={0,2}/giu, `$1 ${REDACTED}`)
     .replace(/\b(postgres(?:ql)?|mysql|redis|rediss|mongodb(?:\+srv)?):\/\/\S+/giu, `$1://${REDACTED}`)
-    .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+:[^\s/@]+@/giu, `$1${REDACTED}@`)
+    .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@?#]+@/giu, `$1${REDACTED}@`)
+    .replace(/(^|[\s"'(=,])([\w.%+-]+):[^\s/@:"']{3,}@(?=[\w-]+(?:\.[\w-]+)+)/gu, `$1$2:${REDACTED}@`)
     .replace(/\b0x[0-9a-fA-F]{64}\b/gu, `0x${REDACTED}`)
-    .replace(/\b[0-9a-fA-F]{64,}\b/gu, REDACTED)
-    .replace(/\b([\w-]*(?:secret|token|password|passwd|api[_-]?key|private[_-]?key)[\w-]*)(\s*[=:]\s*)("[^"]*"|'[^']*'|\S+)/giu, `$1$2${REDACTED}`)
+    .replace(/\b[0-9a-fA-F]{32,}\b/gu, (h) => (h.length === 40 ? h : REDACTED))
+    .replace(new RegExp(String.raw`(--?${SECRET_NAME})(\s+|=)(?!-)("[^"]*"|'[^']*'|\S+)`, 'giu'), `$1$2${REDACTED}`)
+    .replace(new RegExp(String.raw`\b(${SECRET_NAME})(["']?\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s,;}]+)`, 'giu'), `$1$2${REDACTED}`)
+    .replace(/\b[a-z]{3,8}(?: [a-z]{3,8}){11,}\b/gu, `${REDACTED} (words)`)
     .replace(/[A-Za-z0-9_+/=-]{32,}/gu, (s) => (keepLong(s) ? s : REDACTED));
 }
 
 /**
- * A long run `redact` keeps: plain hex under 64 characters (git hashes), base58 of 43 or 44 (NEAR code hashes and
- * public keys), a UUID (a Worker version), one with no digit or no letter, or a path or name whose every part (between
- * `-`, `_`, `/`, `.`, `+`, `=`) is tame: lowercase letters and digits (at most 24), a capitalised word, or a time stamp
- * like 20261216T140212Z. A token's parts mix cases and digits, so they are not.
+ * A long run `redact` keeps: a 40-character git hash, base58 of 43 or 44 (NEAR code hashes and public keys), a UUID
+ * (a Worker version), one with no digit or no letter, or a path or name whose every part (between `-`, `_`, `/`, `.`,
+ * `+`, `=`) reads as a word: lowercase letters, digits, a capitalised word, a time stamp like 20261216T140212Z, letters
+ * and digits in at most three changes (`base64url`, `ed25519`, `secp256k1`), and at most one other short part (a run id's 6
+ * random hex). A token's parts change between letters and digits all the time, so they are not kept.
  */
 function keepLong(s: string): boolean {
-  if (/^[0-9a-fA-F]+$/u.test(s) && s.length < 64) return true;
+  if (/^[0-9a-f]{40}$/iu.test(s)) return true;
   if (/^[1-9A-HJ-NP-Za-km-z]{43,44}$/u.test(s)) return true;
   if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(s)) return true;
   if (!/[0-9]/u.test(s) || !/[A-Za-z]/u.test(s)) return true;
   const parts = s.split(/[-_/.+=]/u).filter(Boolean);
-  return parts.length > 1 && parts.every((p) => /^[a-z0-9]{1,24}$/u.test(p) || /^[A-Z][a-z]+$/u.test(p) || /^\d{8}T\d{6}Z$/u.test(p));
+  if (parts.length < 2) return false;
+  let odd = 0;
+  for (const p of parts) {
+    if (/^[a-z]{1,24}$/u.test(p) || /^\d{1,24}$/u.test(p) || /^[A-Z][a-z]+$/u.test(p) || /^\d{8}T\d{6}Z$/u.test(p)) continue;
+    if (/^[a-z0-9]{1,16}$/u.test(p) && (p.match(/[a-z]+|\d+/gu) ?? []).length <= 4) continue;
+    if (/^[a-z0-9]{1,6}$/u.test(p) && odd++ === 0) continue;
+    return false;
+  }
+  return true;
 }
 
 /** The most a string in an event keeps (after redaction). */
@@ -203,15 +244,36 @@ export function newRunId(command: RunCommand, nowMs: number, random: () => strin
   return id;
 }
 
-/** Makes a folder for run records: .secrets/<env> and its runs/ (0700), and below it `sub` (0700). */
+/** Throws unless `d` is a real folder (not a link to one: PR 441's review, L8). */
+function assertPlainDir(d: string): void {
+  const st = lstatSync(d);
+  if (st.isSymbolicLink() || !st.isDirectory()) throw new Error(`${d} is ${st.isSymbolicLink() ? 'a link' : 'not a folder'}: refused`);
+}
+
+/** Makes `d` (0700) when absent; refuses a link or a file in its place. */
+function ensurePlainDir(d: string): void {
+  if (!lstatOrNull(d)) mkdirSync(d, { mode: DIR_MODE });
+  assertPlainDir(d);
+  chmodSync(d, DIR_MODE);
+}
+
+const lstatOrNull = (p: string) => {
+  try {
+    return lstatSync(p);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw e;
+  }
+};
+
+/** Makes a folder for run records: .secrets/<env> and its runs/ (0700), and below it `sub` (0700). No link followed. */
 function ensureRunDir(env: string, root: string | undefined, sub?: string): string {
   ensureSecretDir(secretsDir(env, root));
   const dir = runsDir(env, root);
-  ensureSecretDir(dir);
+  ensurePlainDir(dir);
   if (sub === undefined) return dir;
   const d = join(dir, sub);
-  if (!existsSync(d)) mkdirSync(d, { mode: DIR_MODE });
-  chmodSync(d, DIR_MODE);
+  ensurePlainDir(d);
   return d;
 }
 
@@ -221,9 +283,80 @@ export function runLogDir(env: string, id: string, root?: string): string {
   return ensureRunDir(env, root, id);
 }
 
+/** Appends to a 0600 file, never through a link (O_NOFOLLOW) and only to a regular file. */
 function appendPrivate(file: string, data: string): void {
-  appendFileSync(file, data, { mode: FILE_MODE });
-  chmodSync(file, FILE_MODE);
+  const fd = openSync(file, fsConstants.O_WRONLY | fsConstants.O_APPEND | fsConstants.O_CREAT | fsConstants.O_NOFOLLOW, FILE_MODE);
+  try {
+    if (!fstatSync(fd).isFile()) throw new Error(`${file} is not a file: refused`);
+    fchmodSync(fd, FILE_MODE);
+    writeSync(fd, data);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * A private folder in the system temp directory for a run's logs when .secrets/<env>/runs can't be used: a deploy
+ * never stops over its record (PR 441's review, M1). mkdtemp makes it 0700.
+ */
+export function fallbackLogDir(env: string, why: string, warn: (line: string) => void = stderrLine): string {
+  const d = mkdtempSync(join(tmpdir(), `hana-deploy-${ENV.test(env) ? env : 'run'}-`));
+  warn(`deploy run record: could not use .secrets/${ENV.test(env) ? env : '<env>'}/runs (${redact(why)}); the run goes on without its record, and this run's logs are in ${d}`);
+  return d;
+}
+
+/** `get()`'s folder, or the temp fallback when it throws. */
+export function resolveLogDir(env: string, get: () => string, warn: (line: string) => void = stderrLine): string {
+  try {
+    return get();
+  } catch (e) {
+    return fallbackLogDir(env, (e as Error)?.message ?? String(e), warn);
+  }
+}
+
+const stderrLine = (l: string) => {
+  process.stderr.write(`${l}\n`);
+};
+
+/** How many runs of an env are kept: older run folders and records go when a new run starts (PR 441's review, L3). */
+export const KEEP_RUNS = 30;
+
+/**
+ * Deletes the env's runs past the newest `keep` (by id: their start time), never `current`. Only names that are run
+ * ids (the record and its folder); a link is never followed or removed. Returns the ids removed.
+ */
+export function pruneRuns(env: string, current: string, o: { root?: string; keep?: number } = {}): string[] {
+  const dir = runsDir(env, o.root);
+  if (!lstatOrNull(dir)) return [];
+  assertPlainDir(dir);
+  const ids = new Set<string>();
+  for (const f of readdirSync(dir)) {
+    const id = f.endsWith('.jsonl') ? f.slice(0, -'.jsonl'.length) : f;
+    if (RUN_ID_RE.test(id)) ids.add(id);
+  }
+  const sorted = [...ids].sort().reverse();
+  const keep = new Set(sorted.slice(0, o.keep ?? KEEP_RUNS));
+  keep.add(current);
+  const removed: string[] = [];
+  for (const id of sorted) {
+    if (keep.has(id)) continue;
+    const record = join(dir, `${id}.jsonl`);
+    const folder = join(dir, id);
+    let did = false;
+    const r = lstatOrNull(record);
+    if (r?.isFile()) {
+      unlinkSync(record);
+      did = true;
+    }
+    const f = lstatOrNull(folder);
+    // rmSync removes links inside the folder as links; it never follows one.
+    if (f?.isDirectory() && !f.isSymbolicLink()) {
+      rmSync(folder, { recursive: true, force: true });
+      did = true;
+    }
+    if (did) removed.push(id);
+  }
+  return removed;
 }
 
 // ---- writing ----
@@ -233,7 +366,7 @@ export interface Recorder {
   onEvent: OnEvent;
   /** A line the terminal showed, for run.log (kept until the record is open). */
   log: (line: string) => void;
-  /** The run's log folder (deploy:env's step logs and summary.txt), made on first use. */
+  /** The run's log folder (deploy:env's step logs and summary.txt): made with the record; a temp folder when it can't be. Never throws. */
   logDir: () => string;
   /** The run's id once open, else null. */
   id: () => string | null;
@@ -247,22 +380,29 @@ export interface RecorderOptions {
   random?: () => string;
   /** Where a write failure is said (once). */
   warn?: (line: string) => void;
+  /** How many runs are kept (default KEEP_RUNS). */
+  keep?: number;
 }
 
-/** A recorder for one run of `command`. Nothing is written before its run-started event. */
+/**
+ * A recorder for one run of `command`. Nothing is written before its run-started event, which makes the run's folder
+ * at once (before anything changes the env) and prunes runs past KEEP_RUNS. Nothing it does throws: a folder it can't
+ * use is said once on stderr, the run goes on without its record, and `logDir` gives a temp folder instead.
+ */
 export function createRecorder(command: RunCommand, o: RecorderOptions = {}): Recorder {
   const now = o.now ?? Date.now;
-  const warn = o.warn ?? ((l: string) => process.stderr.write(`${l}\n`));
+  const warn = o.warn ?? stderrLine;
   let env: string | null = null;
   let id: string | null = null;
+  let dir: string | null = null;
   let broken = false;
   const pending: string[] = [];
   const fail = (e: unknown) => {
-    if (!broken) warn(`deploy run record: could not write under .secrets/<env>/runs (${(e as Error).message}); the run goes on without its record`);
+    if (!broken) warn(`deploy run record: could not write under .secrets/<env>/runs (${redact((e as Error)?.message ?? String(e))}); the run goes on without its record`);
     broken = true;
   };
   const eventsFile = () => join(runsDir(env!, o.root), `${id}.jsonl`);
-  const logFile = () => join(ensureRunDir(env!, o.root, id!), RUN_LOG);
+  const logFile = () => join(dir!, RUN_LOG);
   const write = (e: RunEvent, extra: Partial<RecordedEvent> = {}) => {
     if (broken || id === null) return;
     try {
@@ -273,30 +413,40 @@ export function createRecorder(command: RunCommand, o: RecorderOptions = {}): Re
   };
   return {
     onEvent: (raw) => {
-      const e = sanitizeEvent(raw);
-      if (!e || broken) return;
-      if (e.type === 'run-started') {
-        if (id !== null) return; // one run per recorder
-        try {
+      try {
+        const e = sanitizeEvent(raw);
+        if (!e || broken) return;
+        if (e.type === 'run-started') {
+          if (id !== null) return; // one run per recorder
           env = e.env;
-          id = newRunId(command, now(), o.random);
-          ensureRunDir(env, o.root, id);
-        } catch (err) {
-          fail(err);
+          try {
+            id = newRunId(command, now(), o.random);
+            dir = ensureRunDir(env, o.root, id);
+          } catch (err) {
+            broken = true;
+            dir = fallbackLogDir(env, (err as Error)?.message ?? String(err), warn);
+            return;
+          }
+          try {
+            pruneRuns(env, id, { ...(o.root ? { root: o.root } : {}), ...(o.keep !== undefined ? { keep: o.keep } : {}) });
+          } catch (err) {
+            warn(`deploy run record: could not remove old runs (${redact((err as Error)?.message ?? String(err))}); this run goes on`);
+          }
+          write(e, { pid: o.pid ?? process.pid });
+          if (pending.length) {
+            try {
+              appendPrivate(logFile(), pending.map((l) => `${redact(l)}\n`).join(''));
+            } catch (err) {
+              fail(err);
+            }
+            pending.length = 0;
+          }
           return;
         }
-        write(e, { pid: o.pid ?? process.pid });
-        if (pending.length) {
-          try {
-            appendPrivate(logFile(), pending.map((l) => `${redact(l)}\n`).join(''));
-          } catch (err) {
-            fail(err);
-          }
-          pending.length = 0;
-        }
-        return;
+        write(e);
+      } catch (err) {
+        fail(err);
       }
-      write(e);
     },
     log: (line) => {
       if (broken) return;
@@ -311,10 +461,10 @@ export function createRecorder(command: RunCommand, o: RecorderOptions = {}): Re
       }
     },
     logDir: () => {
-      if (id === null) throw new Error('the run record is not open yet (no run-started event)');
-      return ensureRunDir(env!, o.root, id);
+      if (dir === null) dir = fallbackLogDir(env ?? 'run', 'the run record was not open (no run-started event)', warn);
+      return dir;
     },
-    id: () => id,
+    id: () => (broken ? null : id),
   };
 }
 
@@ -332,7 +482,8 @@ export interface RunFile {
 /** The env's run records, newest first (by id: the start time), at most `limit`. Only names that are run ids. */
 export function listRuns(env: string, o: { root?: string; limit?: number } = {}): RunFile[] {
   const dir = runsDir(env, o.root);
-  if (!existsSync(dir)) return [];
+  if (!lstatOrNull(dir)) return [];
+  assertPlainDir(dir);
   const out: RunFile[] = [];
   for (const f of readdirSync(dir)) {
     if (!f.endsWith('.jsonl')) continue;
@@ -340,7 +491,7 @@ export function listRuns(env: string, o: { root?: string; limit?: number } = {})
     if (!RUN_ID_RE.test(id)) continue;
     const file = join(dir, f);
     try {
-      const st = statSync(file);
+      const st = lstatSync(file);
       if (st.isFile()) out.push({ id, file, mtimeMs: st.mtimeMs });
     } catch {
       // gone meanwhile
@@ -351,9 +502,7 @@ export function listRuns(env: string, o: { root?: string; limit?: number } = {})
 
 /** A record's events (each sanitized again on the way in), and how many lines were not events. */
 export function readRunEvents(file: string, maxBytes = RECORD_MAX_BYTES): { events: RecordedEvent[]; bad: number; truncated: boolean } {
-  const st = statSync(file);
-  const truncated = st.size > maxBytes;
-  const raw = truncated ? readHead(file, maxBytes) : readFileSync(file, 'utf8');
+  const { text: raw, truncated } = readHead(file, maxBytes);
   const events: RecordedEvent[] = [];
   let bad = 0;
   for (const line of raw.split('\n')) {
@@ -377,26 +526,48 @@ export function readRunEvents(file: string, maxBytes = RECORD_MAX_BYTES): { even
   return { events, bad, truncated };
 }
 
-function readHead(file: string, bytes: number): string {
-  const fd = openSync(file, 'r');
+/** Opens a regular file for reading, never through a link (O_NOFOLLOW). */
+function openPlain(file: string): number {
+  const fd = openSync(file, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
+  if (!fstatSync(fd).isFile()) {
+    closeSync(fd);
+    throw new Error(`${file} is not a file: refused`);
+  }
+  return fd;
+}
+
+function readHead(file: string, bytes: number): { text: string; truncated: boolean } {
+  const fd = openPlain(file);
   try {
-    const buf = Buffer.alloc(Math.min(bytes, fstatSync(fd).size));
+    const size = fstatSync(fd).size;
+    const buf = Buffer.alloc(Math.min(bytes, size));
     readSync(fd, buf, 0, buf.length, 0);
-    return buf.toString('utf8');
+    return { text: buf.toString('utf8'), truncated: size > bytes };
   } finally {
     closeSync(fd);
   }
 }
 
-/** The last `bytes` of a file. */
+/**
+ * The last `bytes` of a file, from the start of a line: when the window begins inside one, that partial line is
+ * dropped (it could be the end of a secret cut in half, which redact would not know: PR 441's review, M2). Never
+ * through a link.
+ */
 export function readTail(file: string, bytes: number): string {
-  const fd = openSync(file, 'r');
+  const fd = openPlain(file);
   try {
     const size = fstatSync(fd).size;
-    const n = Math.min(bytes, size);
-    const buf = Buffer.alloc(n);
-    readSync(fd, buf, 0, n, size - n);
-    return buf.toString('utf8');
+    if (size <= bytes) {
+      const all = Buffer.alloc(size);
+      readSync(fd, all, 0, size, 0);
+      return all.toString('utf8');
+    }
+    // One byte more, before the window: a newline there means the window starts a line.
+    const buf = Buffer.alloc(bytes + 1);
+    readSync(fd, buf, 0, bytes + 1, size - bytes - 1);
+    const text = buf.toString('utf8');
+    const nl = text.indexOf('\n');
+    return nl < 0 ? '' : text.slice(nl + 1);
   } finally {
     closeSync(fd);
   }
@@ -406,5 +577,10 @@ export function readTail(file: string, bytes: number): string {
 export function stepLogPath(env: string, id: string, log: string, root?: string): string {
   if (!RUN_ID_RE.test(id)) throw new Error('not a run id');
   if (!LOG_NAME.test(log)) throw new Error('not a step log name');
-  return join(runsDir(env, root), id, log);
+  const runs = runsDir(env, root);
+  for (const d of [runs, join(runs, id)]) {
+    const st = lstatOrNull(d);
+    if (st && (st.isSymbolicLink() || !st.isDirectory())) throw new Error(`${d} is ${st.isSymbolicLink() ? 'a link' : 'not a folder'}: refused`);
+  }
+  return join(runs, id, log);
 }

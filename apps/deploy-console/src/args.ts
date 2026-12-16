@@ -3,8 +3,8 @@ import { HOST } from './server.ts';
 
 export const USAGE = `Usage: pnpm deploy:console [env] [--port <n>]
   A page on ${HOST} that shows where each testnet env landed, the contract and council, a running deploy:all or
-  deploy:env, and the deploy history (docs/operations.md "Simpler deploy"). It changes nothing: deploys still run in
-  your terminal. Open the link it prints; it works until you stop it (Ctrl-C).
+  deploy:env, and the deploy history (docs/operations.md "Simpler deploy"). It deploys nothing: deploys still run in
+  your terminal. Open the link it prints (it works once); Ctrl-C stops it.
   --port <n>   the port (default 4870, or any free one when that is taken)`;
 
 export const DEFAULT_PORT = 4870;

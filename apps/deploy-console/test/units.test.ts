@@ -1,5 +1,5 @@
 // The console's small parts (D1086): which envs, its arguments, the git reads, the cache, the wrangler reads.
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadEnv } from '@hana-id/env';
 import type { WranglerRun } from '@hana-id/scripts/lib/deploy-check.ts';
@@ -119,6 +119,34 @@ describe('runWranglerRead: a child that prints one JSON line', () => {
   });
   it('a child over its time is stopped', async () => {
     await expect(runWranglerRead('x', { execArgv: [], timeoutMs: 100, file: child('setTimeout(() => {}, 10000)') })).rejects.toThrow(/stopped \(SIGTERM\)/u);
+  });
+
+  // PR 441's review, L4: wrangler is the child's child; the time limit stops the whole group, so none is left running.
+  it('on the time limit the whole process group goes, grandchild included', { retry: 0 }, async () => {
+    const pidFile = join(tempDir(), 'grandchild.pid');
+    const body = `
+      import { spawn } from 'node:child_process';
+      import { readFileSync, writeFileSync } from 'node:fs';
+      const g = spawn(process.execPath, ['-e', 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+      writeFileSync(${JSON.stringify(pidFile)}, String(g.pid));
+      process.on('SIGTERM', () => process.exit(0));
+      setInterval(() => {}, 1000);
+    `;
+    const f = join(tempDir(), 'parent.mjs');
+    writeFileSync(f, body);
+    // The grandchild ignores SIGTERM, as a stuck wrangler might: the group's SIGKILL after the grace ends it.
+    await expect(runWranglerRead('x', { execArgv: [], timeoutMs: 500, graceMs: 200, file: f })).rejects.toThrow(/stopped/u);
+    const gpid = Number(readFileSync(pidFile, 'utf8'));
+    const alive = () => {
+      try {
+        process.kill(gpid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    for (let i = 0; i < 50 && alive(); i++) await new Promise((r) => setTimeout(r, 50));
+    expect(alive()).toBe(false);
   });
 });
 

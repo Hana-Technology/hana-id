@@ -3,15 +3,18 @@
 // What keeps the local port as safe as the terminal:
 //   - it listens on 127.0.0.1 only (never 0.0.0.0 or ::), and answers only a Host of 127.0.0.1:<port> or
 //     localhost:<port>: a page on another site that points a name of its own at 127.0.0.1 (DNS rebinding) is refused;
-//   - a random token per start, in the link the command prints once on its terminal: the first request with it gets an
-//     HttpOnly, SameSite=Strict cookie (named for the port) and a redirect to a link without it; every other request
-//     needs that cookie, compared in constant time. The server logs no request, so the token is nowhere else;
+//   - a random token per start, in the link the command prints once on its terminal, good once (PR 441's review, L7):
+//     the first request with it gets an HttpOnly, SameSite=Strict cookie holding a new random session value (the
+//     cookie's name has the port in it: browsers don't keep cookies apart by port) and a redirect to a link without
+//     the token; the link then works no more, and every other request needs that cookie, compared in constant time.
+//     The server logs no request, so the token is nowhere else;
 //   - a cross-site Origin or Sec-Fetch-Site is refused (another site's page can't read or trigger anything), and any
-//     method but GET and HEAD gets 405: every route is a read, and nothing here deploys, signs or writes;
+//     method but GET and HEAD gets 405: nothing here deploys or signs, and the one route that runs a command (the wrangler
+//     reads, the same as deploy-check --d1's) runs on a GET only;
 //   - a strict CSP (scripts, styles and fonts from this origin only; no inline script; no frames), nosniff, no
 //     referrer, no caching;
 //   - static files from a fixed list, read at start; the brand's stylesheets and fonts from packages/brand (D772).
-import { timingSafeEqual } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { type IncomingMessage, type Server, type ServerResponse, createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -119,6 +122,8 @@ function send(res: ServerResponse, status: number, type: string, body: string | 
 
 const json = (res: ServerResponse, status: number, v: unknown, head = false) => send(res, status, 'application/json; charset=utf-8', JSON.stringify(v), {}, head);
 
+const USED_PAGE = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Deploy console</title></head><body><p>This link was used already. Open the console in the tab you opened first, or stop <code>pnpm deploy:console</code> (Ctrl-C) and start it again for a new link.</p></body></html>`;
+
 const UNAUTH_PAGE = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Deploy console</title></head><body><p>Open the link that <code>pnpm deploy:console</code> printed in your terminal.</p></body></html>`;
 
 /** Starts the server on 127.0.0.1; resolves with it and its port once it listens. */
@@ -126,6 +131,8 @@ export function startConsoleServer(o: ConsoleServerOptions): Promise<{ server: S
   if (o.token.length < 32) throw new Error('the token is too short');
   const files = o.files ?? staticFiles();
   let port = o.port;
+  /** The cookie's value, made when the start link is used (once). */
+  let session: string | null = null;
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const head = req.method === 'HEAD';
     const g = guard({ method: req.method, host: req.headers.host, origin: req.headers.origin, secFetchSite: req.headers['sec-fetch-site'] as string | undefined, cookie: req.headers.cookie }, port);
@@ -141,11 +148,13 @@ export function startConsoleServer(o: ConsoleServerOptions): Promise<{ server: S
     const given = url.searchParams.get(TOKEN_PARAM);
     if (url.pathname === '/' && given !== null) {
       if (!tokenMatches(given, o.token)) return send(res, 401, 'text/html; charset=utf-8', UNAUTH_PAGE, {}, head);
+      if (session !== null) return send(res, 401, 'text/html; charset=utf-8', USED_PAGE, {}, head);
+      session = randomBytes(32).toString('base64url');
       const env = url.searchParams.get('env');
       const to = env && o.data.envs().includes(env) ? `/?env=${env}` : '/';
-      return send(res, 303, 'text/plain; charset=utf-8', '', { location: to, 'set-cookie': `${name}=${o.token}; HttpOnly; SameSite=Strict; Path=/` }, head);
+      return send(res, 303, 'text/plain; charset=utf-8', '', { location: to, 'set-cookie': `${name}=${session}; HttpOnly; SameSite=Strict; Path=/` }, head);
     }
-    if (!tokenMatches(cookieValue(req.headers.cookie, name), o.token)) {
+    if (session === null || !tokenMatches(cookieValue(req.headers.cookie, name), session)) {
       return url.pathname.startsWith('/api/') ? json(res, 401, { error: 'open the link the command printed' }, head) : send(res, 401, 'text/html; charset=utf-8', UNAUTH_PAGE, {}, head);
     }
     const file = files.get(url.pathname);
@@ -160,6 +169,8 @@ export function startConsoleServer(o: ConsoleServerOptions): Promise<{ server: S
         case '/api/landed':
           return json(res, 200, await o.data.landed(env), head);
         case '/api/wrangler':
+          // It runs wrangler (PR 441's review, L4): only on a GET, the page's button, never on a HEAD.
+          if (head) return send(res, 405, 'text/plain; charset=utf-8', '', { allow: 'GET' }, true);
           return json(res, 200, await o.data.wrangler(env), head);
         case '/api/contract':
           return json(res, 200, await o.data.contract(env), head);

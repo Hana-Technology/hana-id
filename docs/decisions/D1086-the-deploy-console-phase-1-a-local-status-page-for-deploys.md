@@ -21,18 +21,25 @@
   `onEvent` in their deps; the two CLIs write those events to `.secrets/<env>/runs/<run id>.jsonl` and the run's text
   and step logs to `.secrets/<env>/runs/<run id>/` (no longer the system temp folder). Events carry step ids, verdicts,
   times and short reasons, never a command's output, an env value or the confirmation code; every string is passed
-  through a redaction filter before it is written. The console has no deploy logic of its own.
-  Security of the port: bound to `127.0.0.1` only; a random token per start in the URL the command prints, swapped for
-  an HttpOnly SameSite=Strict cookie on first use; any other `Host`, a cross-site `Origin` or `Sec-Fetch-Site`, and any
+  through a redaction filter before it is written. The step logs and `summary.txt` beside them are each command's own
+  output and are **not redacted** (as before, when they sat in the temp folder); the console shows only a redacted
+  tail of one. The newest 30 runs per env are kept (a new run prunes older run folders, never its own, never through
+  a link). A record that can't be written never stops a deploy: the run goes on with its logs in a temp folder. The
+  console has no deploy logic of its own. Its wrangler button runs what `deploy-check --d1` runs, including `wrangler
+  d1 migrations list --remote`, which in wrangler 4.151.1 may `CREATE TABLE IF NOT EXISTS` the migrations table (a
+  no-op on a deployed database): the one write phase 1 can cause, and only that one.
+  Security of the port: bound to `127.0.0.1` only; a random token per start in the URL the command prints, good once,
+  swapped for an HttpOnly SameSite=Strict cookie with its own random value (named for the port; browsers don't scope
+  cookies by port); any other `Host`, a cross-site `Origin` or `Sec-Fetch-Site`, and any
   method but GET and HEAD are refused; strict CSP, no outside scripts; it never reads `.env*`, key files,
   `~/.near-credentials`, Neon URLs or Cloudflare tokens (the only files it reads under `.secrets/<env>/` are `runs/`,
   `contract-upgrade.json` and `contract-verified.json`, which hold no secret).
-- **D658, D958, D989 and D991 are unchanged by phase 1**: the console sends nothing and asks nothing, so every changing
+- **D658, D958, D989 and D991 are unchanged by phase 1**: the console sends no transaction and starts no deploy step, so every changing
   step is still run by a person in their own terminal. Letting the page run a step (phases 2 and 3 of the proposal)
   needs its own decision amending those four.
 - **Why.** A deploy's progress was text lines in one terminal and its logs were lost in the temp folder; where an env
   landed was split across the terminal, `deploy-check`, the admin portal and `governance:status`; the contract's state
-  between commands meant running `contract:prepare` again. A read-only local page fixes those without a new credential
+  between commands meant running `contract:prepare` again. A local status page fixes those without a new credential
   or a new way to change an env.
 - **Rejected.** A hosted page first (needs a writer for history: a new credential, D409); a hosted runner (D387, D415);
   wallet votes now (needs real per-person council accounts); history in a service (the git tag is the shared record);

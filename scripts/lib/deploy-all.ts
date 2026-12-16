@@ -36,7 +36,7 @@ import { CONTRACT_SOURCE, VERIFIED_RECORD_FILE, type VerifiedRecord, contractSou
 import { type Cmd, type DeployEnvDeps, type GitRun, NOTED_VARIABLES, askOnTerminal, deployEnv, planListing, planSteps, previousDeployTag, showCmd } from './deploy-env.ts';
 import { type MigrateDeps, type PrepareDeps, type PrepareRecord, PREPARE_MAX_AGE_MS, RECORD_FILE, type SecretFindings, checks, databasesOf, deployMigrate, envName, readSecretFindings, recordHash, recordProblem, runPrepare, spawnCapture } from './deploy-prepare.ts';
 import { NearRpc } from './near.ts';
-import type { OnEvent, RunEvent } from './run-record.ts';
+import { type OnEvent, type RunEvent, safeOnEvent } from './run-record.ts';
 import { readSecretJson, secretsDir, writeSecretJson } from './secrets.ts';
 
 export const DEPLOY_ALL_USAGE = `Usage: pnpm deploy:all <env> [--confirm <code>] [--contract-after]
@@ -206,7 +206,11 @@ function deployAllArgs(argv: readonly string[]): { env: string; given: string | 
 
 /** What a run did, for its end event (D1086). */
 interface RunTrack {
+  /** An event of this run: dropped until `start` (the env checked), never throws. */
   emit: OnEvent;
+  /** Opens the run's record once the env is known to be a testnet env (PR 441's review, L5). */
+  start: (head: string | null) => void;
+  started: boolean;
   /** A leg that changes the env started (the database changes, the Workers). */
   changed: boolean;
   /** The person's answer was not the one asked for. */
@@ -223,10 +227,25 @@ interface RunTrack {
 /** Runs deploy:all; returns the exit code (0: deployed and checked; CONFIRM_EXIT: a code was printed, nothing changed). */
 export async function deployAll(argv: readonly string[], deps: DeployAllDeps = {}): Promise<number> {
   const a = deployAllArgs(argv);
-  const emit: OnEvent = deps.onEvent ?? (() => undefined);
-  const head = (deps.git ?? gitIn(repoRoot))(['rev-parse', '--verify', 'HEAD']);
-  emit({ type: 'run-started', command: 'deploy:all', env: a.env, head: head.status === 0 ? head.stdout.trim() : null, flags: [...(a.given !== undefined ? ['--confirm'] : []), ...(a.contractAfter ? ['--contract-after'] : [])] });
-  const t: RunTrack = { emit, changed: false, stopped: false, migrated: false, leg: null, why: null, envEnd: null };
+  const raw = safeOnEvent(deps.onEvent);
+  const t: RunTrack = {
+    emit: (e) => {
+      if (t.started) raw(e);
+    },
+    start: (head) => {
+      if (t.started) return;
+      t.started = true;
+      raw({ type: 'run-started', command: 'deploy:all', env: a.env, head, flags: [...(a.given !== undefined ? ['--confirm'] : []), ...(a.contractAfter ? ['--contract-after'] : [])] });
+    },
+    started: false,
+    changed: false,
+    stopped: false,
+    migrated: false,
+    leg: null,
+    why: null,
+    envEnd: null,
+  };
+  const emit = t.emit;
   let code: number;
   try {
     code = await runDeployAll(a, deps, t);
@@ -274,6 +293,8 @@ async function runDeployAll({ env, given, contractAfter }: { env: string; given:
   if (given !== undefined && codeRe.exec(given)![1] !== env) return refuse([`the code ${given} is for another env than ${env}`]);
   // The checks before anything runs (local files and git only): as deploy:prepare's.
   const first = checks('deploy:all', env, deps);
+  // The record starts once the env is a testnet env's manifest: a mistyped name writes nothing (PR 441's review, L5).
+  if (first.manifest?.network === 'testnet') t.start(first.head);
   if (first.refusals.length || !first.manifest || !first.head) return refuse(first.refusals, 'Nothing was run.');
   const m = first.manifest;
   const confirmations = deployConfirmationsOf(m);

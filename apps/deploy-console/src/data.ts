@@ -19,31 +19,72 @@ export const WRANGLER_READ = join(HERE, 'wrangler-read.ts');
 /** The longest the wrangler reads may take (several wrangler runs, each a login check and a read). */
 export const WRANGLER_TIMEOUT_MS = 180_000;
 
-/** Runs ./wrangler-read.ts for the env as a child of this node (with tsx's loader) and returns the JSON it printed. */
-export function runWranglerRead(env: string, o: { file?: string; timeoutMs?: number; execArgv?: string[] } = {}): Promise<unknown> {
+/** The wrangler reads running now, by process group (each child leads its own). */
+const running = new Set<number>();
+
+/** Stops a child's whole process group (the child, wrangler, and anything wrangler started): nothing is left behind. */
+function killGroup(pid: number, signal: NodeJS.Signals): void {
+  try {
+    process.kill(-pid, signal);
+  } catch {
+    // already gone
+  }
+}
+
+/** Stops every wrangler read still running (the console's Ctrl-C: they are in their own process groups). */
+export function stopWranglerReads(): void {
+  for (const pid of running) killGroup(pid, 'SIGTERM');
+}
+
+/**
+ * Runs ./wrangler-read.ts for the env as a child of this node (with tsx's loader) and returns the JSON it printed. The
+ * child leads a process group of its own, so on the time limit the whole group is stopped, wrangler included (PR 441's
+ * review, L4): SIGTERM, then SIGKILL after `graceMs`.
+ */
+export function runWranglerRead(env: string, o: { file?: string; timeoutMs?: number; graceMs?: number; execArgv?: string[] } = {}): Promise<unknown> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [...(o.execArgv ?? process.execArgv), o.file ?? WRANGLER_READ, env], { cwd: repoRoot, stdio: ['ignore', 'pipe', 'ignore'] });
+    const child = spawn(process.execPath, [...(o.execArgv ?? process.execArgv), o.file ?? WRANGLER_READ, env], { cwd: repoRoot, stdio: ['ignore', 'pipe', 'ignore'], detached: true });
+    const pid = child.pid;
+    if (pid !== undefined) running.add(pid);
     const chunks: Buffer[] = [];
     let size = 0;
     child.stdout!.on('data', (b: Buffer) => {
       size += b.length;
       if (size < 4 * 1024 * 1024) chunks.push(b);
     });
-    const timer = setTimeout(() => child.kill('SIGTERM'), o.timeoutMs ?? WRANGLER_TIMEOUT_MS);
-    child.on('error', (e) => {
+    let timedOut = false;
+    let hard: NodeJS.Timeout | undefined;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      if (pid === undefined) return;
+      killGroup(pid, 'SIGTERM');
+      hard = setTimeout(() => killGroup(pid, 'SIGKILL'), o.graceMs ?? 5_000);
+    }, o.timeoutMs ?? WRANGLER_TIMEOUT_MS);
+    const done = () => {
       clearTimeout(timer);
+      if (pid !== undefined) running.delete(pid);
+    };
+    child.on('error', (e) => {
+      done();
+      if (hard) clearTimeout(hard);
       reject(e);
     });
     child.on('close', (code, signal) => {
-      clearTimeout(timer);
+      done();
+      // The child is gone; anything it left in its group goes with the group (the grace kill, when timed out).
+      if (timedOut && pid !== undefined) killGroup(pid, 'SIGKILL');
+      if (hard) clearTimeout(hard);
       const last = Buffer.concat(chunks).toString('utf8').trim().split('\n').at(-1) ?? '';
-      try {
-        const v = JSON.parse(last) as { error?: string };
-        if (v && typeof v === 'object' && typeof v.error === 'string') return reject(new Error(v.error));
-        return resolve(v);
-      } catch {
-        return reject(new Error(signal ? `the wrangler reads stopped (${signal}): over ${(o.timeoutMs ?? WRANGLER_TIMEOUT_MS) / 1000} s?` : `the wrangler reads failed (exit ${code})`));
+      if (!timedOut) {
+        try {
+          const v = JSON.parse(last) as { error?: string };
+          if (v && typeof v === 'object' && typeof v.error === 'string') return reject(new Error(v.error));
+          return resolve(v);
+        } catch {
+          // below
+        }
       }
+      return reject(new Error(timedOut ? `the wrangler reads stopped (${signal ?? 'timed out'}): over ${(o.timeoutMs ?? WRANGLER_TIMEOUT_MS) / 1000} s?` : `the wrangler reads failed (exit ${code})`));
     });
   });
 }

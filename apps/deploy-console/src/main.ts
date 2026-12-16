@@ -2,7 +2,7 @@
 // of this checkout. It prints one link (with this start's token) and runs until Ctrl-C. See ./server.ts for what keeps
 // the port safe, and docs/operations.md "Simpler deploy" for what it shows.
 import { randomBytes } from 'node:crypto';
-import { consoleData } from './data.ts';
+import { consoleData, stopWranglerReads } from './data.ts';
 import { consoleEnvs, consoleManifest } from './envs.ts';
 import { DEFAULT_PORT, parseArgs, USAGE } from './args.ts';
 import { HOST, TOKEN_PARAM, startConsoleServer } from './server.ts';
@@ -39,10 +39,12 @@ async function main(): Promise<number> {
     started = await startConsoleServer({ token, port: 0, data });
   }
   const env = args.env ?? envs[0]!;
-  console.log(`Deploy console (read-only) on ${HOST}:${started.port}. Open:\n\n  http://${HOST}:${started.port}/?${TOKEN_PARAM}=${token}&env=${env}\n`);
-  console.log('It shows status only: deploys still run in your terminal (pnpm deploy:all <env>). The link works until you stop this with Ctrl-C.');
+  console.log(`Deploy console (status only) on ${HOST}:${started.port}. Open:\n\n  http://${HOST}:${started.port}/?${TOKEN_PARAM}=${token}&env=${env}\n`);
+  console.log('It shows status only: deploys still run in your terminal (pnpm deploy:all <env>). The link works once, in one browser tab; Ctrl-C stops the console.');
   await new Promise<void>((resolve) => {
     const stop = () => {
+      // A wrangler read leads its own process group, so Ctrl-C doesn't reach it: stopped here.
+      stopWranglerReads();
       started.server.close(() => resolve());
       started.server.closeAllConnections();
     };

@@ -1141,7 +1141,7 @@ wrangler, `usage-migrate` and `ledger-check` (`scripts/test/deploy-prepare.test.
 pushed, was seen on a real run on 2026-12-15 (`sandbox-dev-2026-12-15b`, pushed to origin). `deploy:all` itself has not run on a
 real env yet.
 
-**Watching it: the deploy console** (D1086, phase 1; read only). In a second terminal, from the same checkout:
+**Watching it: the deploy console** (D1086, phase 1; it shows status and starts nothing). In a second terminal, from the same checkout:
 
 ```sh
 corepack pnpm deploy:console sandbox-dev     # prints a link to 127.0.0.1; open it in your browser; Ctrl-C stops it
@@ -1151,8 +1151,12 @@ It shows, per testnet env, with a verdict first and details one click away:
 
 - **Live now**: each piece's deployed build (deploy-check's public reads, `checkTargets`, `observe`, `judge`) against
   your HEAD, `origin/develop` and the env's last deploy tag (your refs as of your last `git fetch`). The admin and the
-  watchdog, and each database's waiting migrations, only on its button: they need your wrangler login (the read-only
-  `deployments status`, `versions view` and `d1 migrations list --remote` that `deploy-check --d1` runs).
+  watchdog, and each database's waiting migrations, only on its button: they need your wrangler login. It runs the
+  same calls `deploy-check --d1` makes: `deployments status` and `versions view` (reads), and `d1 migrations list
+  <db> --remote`, which in wrangler 4.151.1 may run `CREATE TABLE IF NOT EXISTS` for the migrations table: a no-op on
+  a database that has it (every deployed one), but not strictly a read. A HEAD request never runs it (405); after
+  180 s the read is stopped, wrangler and anything it started with it (its whole process group), and Ctrl-C stops a
+  read still running.
 - **The deploy**: a running `deploy:all` or `deploy:env` on this machine, leg by leg (install, plan, confirm,
   databases, Workers with each one's time, checks, tag), when it waits for you in the terminal, and after a stop:
   what stopped, what is live and the command to resume (deploy:env's own `--from`/`--only` line), with the end of that
@@ -1163,21 +1167,33 @@ It shows, per testnet env, with a verdict first and details one click away:
   `deploy:all` would refuse over the contract (its own `contractState` at `origin/develop`).
 - **History**: this machine's run records and the env's deploy tags (the shared record, D1051), newest first.
 
-It changes nothing and has no deploy logic of its own: every read is the function the commands use. Deploys still run
-in your terminal. **Run records**: `deploy:all` and `deploy:env` (not `--dry-run`) write
+It deploys nothing and has no deploy logic of its own: every read is the function the commands use (the one write
+above is wrangler's own, the same as `deploy-check --d1`'s). Deploys still run in your terminal. **Run records**: `deploy:all` and `deploy:env` (not `--dry-run`) write
 `.secrets/<env>/runs/<run id>.jsonl` (0600, folder 0700): one event per line (the run's start with its commit and
 flags, each leg and step with its result and time, the wait for you, the tag, the end with the resume command). They
 hold no command output and no env value; their text fields are redacted (keys, tokens, database URLs) and the tests
 feed real-looking secrets through them (`scripts/test/run-record.test.ts`). Beside each, `.secrets/<env>/runs/<run
-id>/` holds the run's terminal text (`run.log`, redacted), each step's log (`NN-<step>.log`, the command's own output
-as before) and `summary.txt`. They stay on the machine that deployed (never committed: `.secrets/` is gitignored);
-delete old ones by hand when you like.
+id>/` holds the run's terminal text (`run.log`, redacted), each step's log (`NN-<step>.log`) and `summary.txt`.
+**The step logs and `summary.txt` are not redacted**: they are each command's own output, as deploy:env always kept
+it (before D1086 in the system temp folder, where it stayed until the OS cleared it), so treat the folder like the
+rest of `.secrets/`. The console shows only the last 80 lines of a step log, redacted, from the start of a line. They
+stay on the machine that deployed (never committed: `.secrets/` is gitignored). **The newest 30 runs per env are
+kept**: each new run deletes the older run folders and records when it starts (never its own; only names that are
+run ids; a link is never followed or removed). Nothing under `runs/` is followed through a link: a linked `runs/`, run
+folder or file is refused. **A record that can't be written never stops a deploy**: the record is opened when the
+run starts (after the env's manifest is read, before anything changes), and when `.secrets/<env>/runs` can't be used
+(a file in its place, a link, no permission) the run says so once and goes on without its record, with its logs in a
+private temp folder it names (`hana-deploy-<env>-…`). A mistyped env name writes nothing.
 
 **The console's port** (`src/server.ts`): it listens on 127.0.0.1 only (port 4870, or a free one, or `--port`),
 answers only `Host: 127.0.0.1:<port>` or `localhost:<port>` (a DNS-rebinding page gets 421), refuses a request from
 another site (`Origin`, `Sec-Fetch-Site`: 403) and anything but GET and HEAD (405). The link it prints carries a random
-token made at each start; the page swaps it for an HttpOnly, SameSite=Strict cookie and drops it from the address bar.
-Without it every path is 401. The page loads only its own files (CSP `'self'`, the design system's styles and fonts,
+token made at each start, good once: the first visit swaps it for an HttpOnly, SameSite=Strict cookie with a new
+random value and drops it from the address bar; the link is then refused ("used already": restart the console for a
+new one). Without the cookie every path is 401. The cookie's name carries the port (`hana_deploy_console_<port>`)
+because browsers don't keep cookies apart by port: every page on 127.0.0.1, whatever its port, is sent it, so run no
+other local server you don't trust while the console runs; a console started again makes a new value, so an old
+cookie opens nothing. The page loads only its own files (CSP `'self'`, the design system's styles and fonts,
 D772). It never reads or serves `.env*`, key files, `~/.near-credentials`, the Neon files or Cloudflare tokens: from
 `.secrets/` it reads only the run records and `contract:prepare`'s and `contract:verify`'s records (no secret in
 either). Phase 1 sends nothing, so D658, D958, D989 and D991 are unchanged; hosting it or adding a button needs a new
@@ -1249,7 +1265,9 @@ the same way.
 A step the manifest has no piece for is skipped and says why (the demo sites run on `sandbox*` envs only). Each
 command's output is shown as it runs and kept, one log per step, in the run's folder
 `.secrets/<env>/runs/<run id>/` (with `summary.txt` and the run's terminal text, `run.log`; beside it the run's events
-for the deploy console, "Simpler deploy" above, D1086; before D1086 it was the system temp directory); the run ends with a table (step, result, duration) and `OK: every piece of
+for the deploy console, "Simpler deploy" above, D1086; before D1086 it was the system temp directory). The step logs
+and `summary.txt` are each command's output, **not redacted** (only `run.log` and the events are); the newest 30 runs
+per env are kept; when the folder can't be made the run goes on with its logs in a temp folder it names. The run ends with a table (step, result, duration) and `OK: every piece of
 <env> runs <commit>` or the failure. Exit 0 only when every step passed. Commands run without a shell (each argv as
 printed).
 

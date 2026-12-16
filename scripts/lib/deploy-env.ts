@@ -41,7 +41,7 @@ import { type Stamp, checkoutState, gitIn, readStamp, stampProblem } from '../ve
 import { CliError, parseCli } from './cli.ts';
 import { mainAccountEnv, watchdogAccountEnv } from './cloudflare-account.ts';
 import { GROUPS, d1Targets, pendingMigrations } from './deploy-check.ts';
-import { type OnEvent, type RunEvent, newRunId, runLogDir } from './run-record.ts';
+import { type OnEvent, type RunEvent, newRunId, resolveLogDir, runLogDir, safeOnEvent } from './run-record.ts';
 
 export const DEPLOY_ENV_USAGE = `Usage: pnpm deploy:env <env> [--dry-run] [--yes] [--from <step> | --only <step,…>] [--skip-verify-check "<reason>"]
   Deploys every Worker of envs/<env>.json (testnet only) from this checkout, in the runbook's order, then checks
@@ -818,7 +818,8 @@ export async function deployEnv(argv: readonly string[], deps: DeployEnvDeps = {
     );
   }
   // The run's events (D1086): none for a dry run, which changes nothing and leaves no record.
-  const emit: OnEvent = dryRun ? () => undefined : (deps.onEvent ?? (() => undefined));
+  // A run with no testnet manifest leaves no record either (PR 441's review, L5: a mistyped env writes nothing).
+  const emit: OnEvent = dryRun || !pre.manifest ? () => undefined : safeOnEvent(deps.onEvent);
   const flags = [...(args.flag('yes') ? ['--yes'] : []), ...(from !== undefined ? [`--from ${from}`] : []), ...(only.length ? [`--only ${only.join(',')}`] : []), ...(skipVerify !== undefined ? ['--skip-verify-check'] : [])];
   emit({ type: 'run-started', command: 'deploy:env', env, head: pre.head, flags });
   const treeClean = () => git1(git, ['status', '--porcelain=v1', '--untracked-files=normal']) === '';
@@ -869,7 +870,8 @@ export async function deployEnv(argv: readonly string[], deps: DeployEnvDeps = {
     }
   }
 
-  const dir = (deps.logDir ?? (() => runLogDir(env, newRunId('deploy:env', now()))))();
+  // The run's log folder: never a reason to stop (PR 441's review, M1): a folder that can't be made is a temp one.
+  const dir = resolveLogDir(env, deps.logDir ?? (() => runLogDir(env, newRunId('deploy:env', now()))), (l) => log(`!!! ${l}`));
   const run = deps.run ?? ((c: Cmd, p: string, o: RunOptions) => (o.terminal ? terminalRunner(c, p) : spawnRunner(c, p)));
   const t0 = now();
   const results = new Map<string, { result: string; ms: number }>();

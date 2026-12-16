@@ -26,7 +26,7 @@
 //
 // The partner fee row (piece D, D1089) rests on the `sodax-intents` implementation and code hash below: core's
 // SODAX_FEE_READING pins the same two values (packages/core/test/reviewed-programs.test.ts holds them equal), so a new
-// value here changes that pin in the same PR, after the two people have read the new code's fee lines.
+// value here changes that pin in the same PR, after the Tech Lead has read the new code's fee lines.
 
 /** How the record names a network: two EVM chains and Stellar's public network. */
 export type ProgramNetwork = 'sonic' | 'base' | 'stellar';
@@ -149,7 +149,7 @@ export interface EvmPointedCodeRecord {
    * SELFDESTRUCT: be replaced): none. The check reads them from the code on every run (a value here is a change).
    */
   readonly upgradeOpcodes: readonly string[];
-  /** How "no upgrade path" was proven (for the two people; not compared). */
+  /** How "no upgrade path" was proven (for the Tech Lead; not compared). */
   readonly immutable: string;
 }
 
@@ -174,7 +174,7 @@ export interface EvmStorageRecord {
   readonly network: 'sonic' | 'base';
   /** The recorded proxy whose storage this is. */
   readonly contract: string;
-  /** How the slots were derived (for the two people; not compared). */
+  /** How the slots were derived (for the Tech Lead; not compared). */
   readonly layout: string;
   readonly words: readonly EvmStorageWord[];
 }

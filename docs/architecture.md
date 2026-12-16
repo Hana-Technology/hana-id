@@ -3853,7 +3853,7 @@ published build (`tsconfig.build.json` excludes it, as `src/passkey`); a test ch
 script, the approval window's preview code (`packages/web/src/auth/preview/`, `approve-page.ts`), the build's env
 check (`gen-envs.ts`) and their tests import it; the auth Worker's config generator (`apps/api/scripts/gen-wrangler.ts`)
 and deploy:env's pre-flight (`scripts/lib/deploy-env.ts`) take its pinned Permit2 table (`PERMIT2_CODE_HASHES`,
-`permit2-pins.ts`) and its list of pins awaiting a second person's re-derive (`PERMIT2_PINS_AWAITING_SECOND_PERSON`,
+`permit2-pins.ts`) and its list of pins awaiting the Tech Lead's re-derive (`PERMIT2_PINS_AWAITING_TECH_LEAD`,
 counted as no pin; the pages' build refuses to run while a chain in `PREVIEW_CHAINS` is on it) and nothing else.
 
 | File | What |
@@ -4220,10 +4220,10 @@ user's own addresses" has the trust and its limits.
 
 ### Reviewed program calls (simpler approvals piece 6, piece C, D1078; built, off in every env, every entry unsigned)
 
-Journear's own list of program calls it has read in full and two people have reviewed: a call on it gets a title and
+Journear's own list of program calls it has read in full and the Tech Lead has signed: a call on it gets a title and
 a "What changes" card of its own instead of the red "can't check" box. Today it holds Sodax's four (a swap and the USDC
 bridge, from Base and from Stellar). Nothing on screen changes yet: the window's switch is off in every env, and an
-entry without its two-person review counts as absent.
+entry without its signed review counts as absent.
 
 - **The list** (`packages/core/src/reviewed-programs.ts` `REVIEWED_PROGRAMS`, frozen): each entry names its partner,
   chain, program (Base's Sodax Asset Manager `0x348B…7Bc3`, Stellar's `CCGF33…WHCJ3`), function (`transfer`), which of
@@ -4232,8 +4232,9 @@ entry without its two-person review counts as absent.
   the upgrade-watch records it rests on (`code`, `scripts/lib/reviewed-programs-record.ts`: every contract it relies
   on, both asset managers, the hub programs and their settings, the hub wallet's code, the message layer and its
   validators, its hub assets, the vault for a bridge, the owner Safes), what it still waits on and its
-  review. `isSignedReview(review, entry, notes)` takes a review only with both `PROGRAM_REVIEWERS` (the Tech Lead and
-  Mark Jones, different people), an ISO date, the entry's own id, program and `code` records, its note at
+  review. `isSignedReview(review, entry, notes)` takes a review only signed by `PROGRAM_SIGNER` (the Tech Lead, the
+  only signer; a record naming a `second` person is refused, and an optional `agentRecheck` note, an independent
+  agent's re-read, must be non-empty text when present and never signs), an ISO date, the entry's own id, program and `code` records, its note at
   `reviewNotePath` (`docs/program-reviews/<partner>/<date>-<entry>.md`) with a non-zero sha-256 that the checked-in
   notes table `PROGRAM_REVIEW_NOTES` holds for that path, and a decision; `isLiveReviewedCall` also needs `waitsOn`
   empty. The core tests check the table against the files on disk. All four are `review: null` and the table is
@@ -4274,7 +4275,7 @@ entry without its two-person review counts as absent.
 - **The partner fee's basis** (piece D, D1089): `SODAX_FEE_READING` pins the intents implementation and runtime code
   hash Journear read the fee lines from (Sonicscan's verified source), equal to the upgrade watch's `sodax-intents`
   record (a core test); `check-reviewed-programs` names "the partner fee row" when that program differs. The draft for
-  the two people is `docs/program-review-drafts/sodax-intents-fee.md`.
+  the Tech Lead is `docs/program-review-drafts/sodax-intents-fee.md`.
 
 Tests: `packages/core/test/reviewed-programs.test.ts` (the SDK's own bytes for every pair with each fee mode and both
 bridges; the fee row under a review that covers it, W9, and every fee shape that stays red; the sample partner's own requests, `fixtures/sodax-sample-requests.json` from `capture-sample-requests.mjs`;

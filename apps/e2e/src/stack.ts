@@ -318,7 +318,7 @@ export const QUEUE_LINE_ENV: HanaEnv = Object.freeze({ ...REJECT_FIRST_ENV, name
 
 // ---- Journear's reviewed program calls, switched on and test-signed (D1078, simpler approvals piece 6, piece C) ----
 //
-// Off in E2E_ENV and every env. Every real entry of core's list is unsigned (no two-person review yet), so with the
+// Off in E2E_ENV and every env. Every real entry of core's list is unsigned (no signed review yet), so with the
 // switch alone nothing on screen changes. REVIEWED_PROGRAMS_ENV is REJECT_FIRST_ENV with `reviewedPrograms` on, and its
 // auth pages are built from a copy of @hana-id/web in which the window's list (src/auth/reviewed-list.ts) is core's
 // with every entry given a test-only review and no open question (`withSignedReviewedCalls`), so the card, its red

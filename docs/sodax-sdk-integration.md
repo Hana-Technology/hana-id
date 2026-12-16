@@ -349,7 +349,7 @@ shown for them:
 
 **Reviewed calls (D1078, piece C).** Journear's reviewed-call list covers Sodax on Base (8453) and Stellar's public
 network only: a swap and the USDC bridge each way, over the six hub assets of `packages/core/src/sodax-hub-assets.ts`
-(ETH, USDC, EURC on Base; XLM, USDC, EURC on Stellar), pinned against `@sodax/types` 2.2.0 (every address the same in 2.4.0, the version now pinned; the two people re-read them at 2.4.0 before signing). On any other chain the
+(ETH, USDC, EURC on Base; XLM, USDC, EURC on Stellar), pinned against `@sodax/types` 2.2.0 (every address the same in 2.4.0, the version now pinned; the Tech Lead re-reads them at 2.4.0 before signing). On any other chain the
 same bytes get today's window (`docs/architecture.md` "Reviewed program calls"). Every entry is unsigned and the
 window's switch is off, so nothing shows yet.
 

@@ -155,11 +155,12 @@ const listHas = (v: string | null, item: string) => v !== null && v.split(',').m
  * The browser's CORS checks for the window's calls, from Node: the preflight its `content-type: application/json`
  * POST needs (a 2xx; `Access-Control-Allow-Origin` `*` or exactly `origin`; `content-type` among the allowed headers;
  * POST allowed, or no methods header, POST being a simple method), then a POST of `eth_chainId` whose answer allows
- * the origin too. No credentials are sent (the window sends none), so `*` is enough.
+ * the origin too. No credentials are sent (the window sends none), so `*` is enough. `body`: the POST's JSON-RPC call
+ * (default `eth_chainId`; the Solana probe sends `getGenesisHash`).
  */
-export async function corsCheck(url: string, origin: string, fetchImpl: typeof fetch, signal: AbortSignal): Promise<CorsResult> {
+export async function corsCheck(url: string, origin: string, fetchImpl: typeof fetch, signal: AbortSignal, body: string = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_chainId', params: [] })): Promise<CorsResult> {
   const pre = await fetchImpl(url, { method: 'OPTIONS', headers: { origin, 'access-control-request-method': 'POST', 'access-control-request-headers': 'content-type' }, redirect: 'error', signal });
-  const post = await fetchImpl(url, { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_chainId', params: [] }), redirect: 'error', signal });
+  const post = await fetchImpl(url, { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body, redirect: 'error', signal });
   await pre.arrayBuffer().catch(() => undefined);
   await post.arrayBuffer().catch(() => undefined);
   const record = { preflight: { status: pre.status, headers: corsHeaders(pre.headers) }, post: { status: post.status, headers: corsHeaders(post.headers) } };

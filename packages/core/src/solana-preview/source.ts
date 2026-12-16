@@ -1,0 +1,215 @@
+// The test run on two providers (D1104): per provider, one call after another and SOLANA_PROVIDER_SPACING_MS apart,
+// start to start (OnFinality's keyless endpoint allows one request in each clock second, the browser's CORS preflight
+// included, and answers a second one with 429), the two providers side by side. A call that fails on the way (an HTTP
+// error such as 429, a refusal, a fetch the browser blocked, as when a preflight took the second's one request) is
+// tried once more after the spacing; a malformed or unsupported answer is not. Per provider:
+//
+//   1. getGenesisHash, once per provider per page: it must be devnet's (SOLANA_DEVNET_GENESIS_HASH), else that
+//      provider is unavailable (`chain`);
+//   2. getMultipleAccounts of the watched accounts (the user, the recipient) at `confirmed`, base64;
+//   3. simulateTransaction of the unsigned send (an all-zero signature): sigVerify false, replaceRecentBlockhash false
+//      (so a blockhash the cluster doesn't know fails the run: a second check of the network, for free), `confirmed`,
+//      the same watched accounts back, and the minimum slot of step 2's answer.
+//
+// The two readings go through agreeSolanaReads; on "retry" both providers read steps 2 and 3 once more at the later
+// slot. Approve's re-check is one simulateTransaction per provider. Nothing here is sent to the network, signed or kept;
+// the only data leaving the browser is the two addresses and the unsigned transaction (D1095 point 5).
+import { base64Encode } from '../bytes.ts';
+import type { PreviewTransport } from '../evm-preview/types.ts';
+import { SOLANA_DEVNET_GENESIS_HASH, decodeSolanaMessage, encodeSolanaTransaction, solanaPlainTransfer } from '../solana/codec.ts';
+import { agreeSolanaReads } from './agree.ts';
+import { SolanaReadError, parseAccounts, parseSimulation, rpcResult } from './parse.ts';
+import type { PreviewUnavailableWhy, SolanaProviderRead, SolanaRecheck, SolanaSimulation, SolanaTestRun, SolanaTestRunRequest } from './types.ts';
+
+/**
+ * The least time between the starts of two calls to one provider: over a second, so two calls can't land in the same
+ * clock second at a provider that counts per second even when the first one's trip is slow and the second's fast.
+ */
+export const SOLANA_PROVIDER_SPACING_MS = 1_200;
+/** The commitment every read and run is at. */
+export const SOLANA_TEST_RUN_COMMITMENT = 'confirmed';
+
+export interface SolanaTestRunSourceOptions {
+  /** The two providers (two companies outside `local*` envs: the manifest's rule). */
+  readonly endpoints: readonly [PreviewTransport, PreviewTransport];
+  /** Default SOLANA_PROVIDER_SPACING_MS. */
+  readonly spacingMs?: number;
+  /** The clock (tests inject one). */
+  readonly now?: () => number;
+  /** Waits `ms`, or rejects when `signal` aborts (tests inject one). */
+  readonly sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+}
+
+/** The test run's source: the initial run and Approve's re-check. Neither ever rejects. */
+export interface SolanaTestRunSource {
+  /** For tests and diagnostics only, never shown. */
+  readonly name: string;
+  run(req: SolanaTestRunRequest, signal: AbortSignal): Promise<SolanaTestRun>;
+  recheck(req: SolanaTestRunRequest, signal: AbortSignal): Promise<SolanaRecheck>;
+}
+
+const defaultSleep = (ms: number, signal: AbortSignal): Promise<void> =>
+  new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(new Error('aborted'));
+    const t = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(t);
+      reject(new Error('aborted'));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+
+interface Endpoint {
+  readonly t: PreviewTransport;
+  /** When the last call to it started (null: none yet). */
+  lastStart: number | null;
+  /** Its genesis hash was devnet's (asked once per source). */
+  devnet: boolean;
+  /** The previous call's end: calls to one provider never overlap. */
+  tail: Promise<void>;
+}
+
+/** Why a failed call is unavailable: the caller's abort, a rate limit, an answer refused, or anything else on the way. */
+function whyOf(e: unknown, signal: AbortSignal): PreviewUnavailableWhy {
+  if (signal.aborted) return 'timeout';
+  if (e instanceof SolanaReadError) return e.why;
+  const m = e instanceof Error ? e.message : '';
+  if (m === 'HTTP 429') return 'refused';
+  return 'network';
+}
+
+/**
+ * Whether a failed call is worth one more try: a refusal (a rate limit: HTTP 429, JSON-RPC -32029) or a failure on the
+ * way (an HTTP error, a fetch the browser blocked); never an answer out of shape, an unsupported call, a lagging node
+ * or one too large.
+ */
+function retriable(e: unknown): boolean {
+  if (e instanceof SolanaReadError) return e.why === 'refused';
+  return !(e instanceof Error && e.message === 'answer too large');
+}
+
+/** The unsigned wire transaction (one all-zero signature slot) for `req`, base64; null when it isn't the plain send it says. */
+function wireOf(req: SolanaTestRunRequest): string | null {
+  try {
+    const checked = solanaPlainTransfer(decodeSolanaMessage(req.messageBytes), req.transfer.from);
+    if (!checked.ok || checked.transfer.to !== req.transfer.to || checked.transfer.lamports !== req.transfer.lamports || checked.transfer.recentBlockhash !== req.transfer.recentBlockhash) return null;
+    return base64Encode(encodeSolanaTransaction([new Uint8Array(64)], req.messageBytes));
+  } catch {
+    return null;
+  }
+}
+
+/** The test run on two providers. */
+export function solanaTestRunSource(o: SolanaTestRunSourceOptions): SolanaTestRunSource {
+  const [ta, tb] = o.endpoints;
+  if (ta.name === tb.name) throw new TypeError('solana-preview: the two endpoints must be different');
+  const spacing = o.spacingMs ?? SOLANA_PROVIDER_SPACING_MS;
+  const now = o.now ?? (() => Date.now());
+  const sleep = o.sleep ?? defaultSleep;
+  const endpoints: Endpoint[] = o.endpoints.map((t) => ({ t, lastStart: null, devnet: false, tail: Promise.resolve() }));
+  let nextId = 1;
+
+  /**
+   * One call: after the provider's previous one has ended and at least `spacing` after it started. A failure on the way
+   * (retriable) is tried once more, spaced the same; the second failure is the answer.
+   */
+  async function call(ep: Endpoint, method: string, params: unknown[], signal: AbortSignal): Promise<unknown> {
+    const prev = ep.tail;
+    let release = () => undefined as void;
+    ep.tail = new Promise<void>((r) => {
+      release = r;
+    });
+    try {
+      await prev;
+      for (let attempt = 0; ; attempt++) {
+        if (signal.aborted) throw new Error('aborted');
+        if (ep.lastStart !== null) {
+          const wait = ep.lastStart + spacing - now();
+          if (wait > 0) await sleep(wait, signal);
+        }
+        ep.lastStart = now();
+        const id = nextId++;
+        try {
+          return rpcResult(await ep.t.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }), signal), id);
+        } catch (e) {
+          if (signal.aborted || attempt > 0 || !retriable(e)) throw e;
+        }
+      }
+    } finally {
+      release();
+    }
+  }
+
+  const simulateParams = (wire: string, watched: readonly string[], minContextSlot: number | null) => [
+    wire,
+    {
+      encoding: 'base64',
+      sigVerify: false,
+      replaceRecentBlockhash: false,
+      commitment: SOLANA_TEST_RUN_COMMITMENT,
+      ...(minContextSlot === null ? {} : { minContextSlot }),
+      accounts: { encoding: 'base64', addresses: watched },
+    },
+  ];
+
+  async function read(ep: Endpoint, wire: string, watched: readonly string[], minContextSlot: number | null, signal: AbortSignal): Promise<SolanaProviderRead> {
+    try {
+      if (!ep.devnet) {
+        const genesis = await call(ep, 'getGenesisHash', [], signal);
+        if (genesis !== SOLANA_DEVNET_GENESIS_HASH) return { kind: 'unavailable', why: 'chain' };
+        ep.devnet = true;
+      }
+      const before = parseAccounts(await call(ep, 'getMultipleAccounts', [watched, { commitment: SOLANA_TEST_RUN_COMMITMENT, encoding: 'base64', ...(minContextSlot === null ? {} : { minContextSlot }) }], signal), watched.length);
+      const sim = parseSimulation(await call(ep, 'simulateTransaction', simulateParams(wire, watched, Math.max(before.slot, minContextSlot ?? 0)), signal), watched.length);
+      if (sim.slot < before.slot) return { kind: 'unavailable', why: 'malformed' };
+      return { kind: 'read', beforeSlot: before.slot, slot: sim.slot, before: before.accounts, simulation: sim.simulation };
+    } catch (e) {
+      return { kind: 'unavailable', why: whyOf(e, signal) };
+    }
+  }
+
+  async function simulateOnly(ep: Endpoint, wire: string, watched: readonly string[], signal: AbortSignal): Promise<SolanaSimulation | null> {
+    try {
+      if (!ep.devnet) return null;
+      return parseSimulation(await call(ep, 'simulateTransaction', simulateParams(wire, watched, null), signal), watched.length).simulation;
+    } catch {
+      return null;
+    }
+  }
+
+  return {
+    name: `agree(${ta.name}, ${tb.name})`,
+    async run(req, signal) {
+      const wire = wireOf(req);
+      if (wire === null) return { kind: 'unavailable', why: 'unsupported' };
+      const watched = [req.transfer.from, req.transfer.to];
+      const both = (min: number | null) => Promise.all(endpoints.map((ep) => read(ep, wire, watched, min, signal)));
+      try {
+        const [a, b] = (await both(null)) as [SolanaProviderRead, SolanaProviderRead];
+        const first = agreeSolanaReads(a, b, false);
+        if (first.kind !== 'retry') return first;
+        const [c, d] = (await both(first.minContextSlot)) as [SolanaProviderRead, SolanaProviderRead];
+        const second = agreeSolanaReads(c, d, true);
+        return second.kind === 'retry' ? { kind: 'disagree' } : second;
+      } catch {
+        return { kind: 'unavailable', why: 'network' };
+      }
+    },
+    async recheck(req, signal) {
+      const wire = wireOf(req);
+      if (wire === null) return 'cannot';
+      const watched = [req.transfer.from, req.transfer.to];
+      try {
+        const [a, b] = await Promise.all(endpoints.map((ep) => simulateOnly(ep, wire, watched, signal)));
+        if (!a || !b) return 'cannot';
+        if (!a.ok && !b.ok) return 'fails';
+        return 'ok';
+      } catch {
+        return 'cannot';
+      }
+    },
+  };
+}

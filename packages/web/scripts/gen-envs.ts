@@ -62,6 +62,8 @@ export function hanaEnv(m: Manifest): HanaEnv | null {
     ...nearReviewedOf(m),
     // Solana phase 1 (D1095): the switch and its devnet providers. Absent: off (solanaProblems refuses it outside dev envs).
     ...(m.solana ? { solana: { network: m.solana.network, rpc: m.solana.rpc, ...(m.solana.rpcFallback !== undefined ? { rpcFallback: m.solana.rpcFallback } : {}) } } : {}),
+    // Solana phase 2: the approval window's test run, on its two providers (never the vault's).
+    ...(m.solana?.preview ? { solanaPreview: { rpc: m.solana.preview.rpc, rpcFallback: m.solana.preview.rpcFallback } } : {}),
   };
 }
 
@@ -122,6 +124,17 @@ export function previewProblems(m: Manifest, permit2Pins: Readonly<Record<number
 }
 
 /**
+ * Why an env's `solana.preview` can't go into the pages, one message each (empty = fine, or no block): each endpoint
+ * must be a URL the test run's transport accepts (the same transport as the EVM preview's), so a block the window
+ * couldn't use never builds. The dev-env rule is solanaDevEnvProblem's (the whole `solana` block).
+ */
+export function solanaPreviewProblems(m: Manifest): string[] {
+  const p = m.solana?.preview;
+  if (!p || hanaEnv(m) === null) return [];
+  return (['rpc', 'rpcFallback'] as const).flatMap((f) => (isEndpointUrl(p[f]) ? [] : [`envs/${m.name}.json solana.preview.${f} is not an endpoint the test run accepts.`]));
+}
+
+/**
  * The env's values that are still placeholders (containing `UNSET`, envs/README.md), one message each. ckdNetworkKey is
  * left to ckdKeyProblem, which also checks that the key decodes.
  */
@@ -157,7 +170,7 @@ export function envsModule(manifests: readonly Manifest[], opts: { forPackage?: 
   const envs = includedEnvs(manifests);
   const problems = [
     ...envs.flatMap((e) => [ckdKeyProblem(e), ...placeholderProblems(e)]),
-    ...manifests.flatMap((m) => [...sponsorProblems(m, opts.sponsorDelegates), ...previewProblems(m, opts.permit2Pins), ...(hanaEnv(m) === null ? [] : [solanaDevEnvProblem(m)])]),
+    ...manifests.flatMap((m) => [...sponsorProblems(m, opts.sponsorDelegates), ...previewProblems(m, opts.permit2Pins), ...solanaPreviewProblems(m), ...(hanaEnv(m) === null ? [] : [solanaDevEnvProblem(m)])]),
   ].filter((p): p is string => p !== null);
   if (problems.length > 0) throw new Error(`Can't build the Hana pages:\n${problems.join('\n')}`);
   const packageProblem = opts.forPackage ? packageEnvsProblem(envs) : null;

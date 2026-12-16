@@ -8,7 +8,7 @@ import { type Manifest, evmPreviewPageChains, LOCAL_EVM_CHAIN_IDS, loadEnv, mani
 import { PERMIT2_CODE_HASHES, PREVIEW_CHAINS } from '@hana-id/core/evm-preview';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ckdKeyProblem } from '../scripts/ckd-key.ts';
-import { GENERATED_PATH, envsModule, hanaEnv, loadManifests, main, nearReviewedOf, packageEnvsProblem, placeholderProblems, previewProblems, sponsorProblems, writeAtomically } from '../scripts/gen-envs.ts';
+import { GENERATED_PATH, envsModule, hanaEnv, loadManifests, main, nearReviewedOf, packageEnvsProblem, placeholderProblems, previewProblems, solanaPreviewProblems, sponsorProblems, writeAtomically } from '../scripts/gen-envs.ts';
 import { REVIEWED_NEAR_DEPLOYS } from '@hana-id/core';
 import { FIXTURE_DELEGATE, FIXTURE_PINNED_DELEGATES, FIXTURE_RELAYER, fixtureAddress, sponsorFixture } from '../../env/src/evm-sponsor.fixture.ts';
 import type { HanaEnv } from '../src/hana-env.ts';
@@ -534,5 +534,29 @@ describe('the Solana switch in the build (Solana phase 1)', () => {
     const staging = { ...on, name: 'staging' } as Manifest;
     expect(() => envsModule([staging])).toThrow(/solana is for local\*\/sandbox\* envs only/u);
     expect(() => manifest({ name: 'staging', solana: block })).toThrow();
+  });
+});
+
+describe('the Solana test run in the build (Solana phase 2, `solana.preview`)', () => {
+  const preview = { rpc: 'https://api.devnet.solana.com', rpcFallback: 'https://solana-devnet.api.onfinality.io/public' } as const;
+  const on = manifest({ solana: { network: 'devnet', rpc: 'https://api.devnet.solana.com', preview } });
+
+  it('off: no `solanaPreview` in any env’s page constants', async () => {
+    for (const m of loadManifests()) expect(hanaEnv(m) ?? {}, m.name).not.toHaveProperty('solanaPreview');
+    expect(hanaEnv(manifest({ solana: { network: 'devnet', rpc: preview.rpc } }))).not.toHaveProperty('solanaPreview');
+    expect(JSON.stringify(await generated(loadManifests()))).not.toContain('solanaPreview');
+  });
+
+  it('on: its two providers as `solanaPreview`; the vault’s `solana` without them', async () => {
+    expect(hanaEnv(on)?.solanaPreview).toEqual(preview);
+    expect(hanaEnv(on)?.solana).toEqual({ network: 'devnet', rpc: preview.rpc });
+    expect((await generated([on]))['sandbox-dev']?.solanaPreview).toEqual(preview);
+  });
+
+  it('an endpoint the test run’s transport refuses never builds, even if a manifest skipped the schema', () => {
+    const bad = { ...on, solana: { ...on.solana, preview: { ...preview, rpcFallback: 'http://solana-devnet.example.org/public' } } } as Manifest;
+    expect(solanaPreviewProblems(bad)).toEqual(['envs/sandbox-dev.json solana.preview.rpcFallback is not an endpoint the test run accepts.']);
+    expect(() => envsModule([bad])).toThrow(/solana\.preview\.rpcFallback is not an endpoint/u);
+    expect(solanaPreviewProblems(on)).toEqual([]);
   });
 });

@@ -50,7 +50,8 @@ export interface EstimatedMovement {
   readonly complete: boolean;
   readonly basis: 'estimate';
   readonly direction: 'out' | 'in';
-  readonly chain: 'evm';
+  /** The EVM preview's rows, or the Solana test run's (its one row: SOL leaving or arriving). */
+  readonly chain: 'evm' | 'solana';
   readonly token:
     | { readonly kind: 'native'; readonly symbol: string; readonly decimals: number }
     | { readonly kind: 'listed'; readonly symbol: string; readonly id: string; readonly decimals: number }

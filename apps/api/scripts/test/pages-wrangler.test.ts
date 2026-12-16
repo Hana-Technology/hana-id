@@ -8,7 +8,7 @@ import { type Manifest, loadEnv, manifestSchema } from '@hana-id/env';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CUSTOM_DOMAIN, customDomainManifest } from '../../../../packages/env/src/custom-domain.fixture.ts';
 import { COMPATIBILITY_DATE, cli, main } from '../gen-wrangler.ts';
-import { PAGES_CONFIG_FILES, evmPreviewGenProblem, pagesAssetsDir, pagesPlacement, pagesWranglerConfig, workersDevHost, writePagesWranglerConfigs } from '../pages-wrangler.ts';
+import { PAGES_CONFIG_FILES, evmPreviewGenProblem, pagesAssetsDir, pagesPlacement, pagesWranglerConfig, workersDevHost, writePagesWranglerConfigs, previewOriginsVar } from '../pages-wrangler.ts';
 
 /** Core's pinned Permit2 table, as gen-wrangler's CLI passes it: needed with sandbox-dev's own manifest (its EVM preview is on, D1076). */
 const pins = { permit2Pins: PERMIT2_CODE_HASHES };
@@ -123,6 +123,23 @@ describe('page Worker configs', () => {
     );
     // The vault's page never gets it.
     expect(pagesWranglerConfig(on, 'vault', COMPATIBILITY_DATE, pins).vars).not.toHaveProperty('EVM_PREVIEW_ORIGINS');
+  });
+
+  it('auth: the Solana test run’s two providers join EVM_PREVIEW_ORIGINS, only with a `solana.preview` block (Solana phase 2)', () => {
+    const solana = { network: 'devnet', rpc: 'https://api.devnet.solana.com', preview: { rpc: 'https://api.devnet.solana.com', rpcFallback: 'https://solana-devnet.api.onfinality.io/public' } };
+    const alone = variant({ solana });
+    expect((pagesWranglerConfig(alone, 'auth', COMPATIBILITY_DATE, pins).vars as Record<string, string>).EVM_PREVIEW_ORIGINS).toBe('https://api.devnet.solana.com https://solana-devnet.api.onfinality.io');
+    expect(pagesWranglerConfig(alone, 'vault', COMPATIBILITY_DATE, pins).vars).not.toHaveProperty('EVM_PREVIEW_ORIGINS');
+    // The Solana switch without the test run: no var (the vault's own providers are the API Worker's SOLANA_RPC_ORIGINS).
+    expect(pagesWranglerConfig(variant({ solana: { network: 'devnet', rpc: 'https://api.devnet.solana.com' } }), 'auth', COMPATIBILITY_DATE, pins).vars).not.toHaveProperty('EVM_PREVIEW_ORIGINS');
+    // With the EVM preview on too (sandbox-dev's): all six, sorted, each once.
+    const both = { ...loadEnv('sandbox-dev'), solana } as Manifest;
+    expect((pagesWranglerConfig(both, 'auth', COMPATIBILITY_DATE, pins).vars as Record<string, string>).EVM_PREVIEW_ORIGINS).toBe(
+      'https://api.devnet.solana.com https://base-sepolia-rpc.publicnode.com https://ethereum-sepolia-rpc.publicnode.com https://sepolia.base.org https://sepolia.drpc.org https://solana-devnet.api.onfinality.io',
+    );
+    // Outside local*/sandbox* (a renamed copy that skipped the schema): refused.
+    expect(() => previewOriginsVar({ ...alone, name: 'staging' } as Manifest)).toThrow(/solana is for local\*\/sandbox\* envs only/u);
+    expect(previewOriginsVar(manifest)).toEqual({});
   });
 
   it('D1076: refuses the preview without the Permit2 pin table, with a chain it names unpinned, or outside local*/sandbox* envs; both configs or neither', () => {

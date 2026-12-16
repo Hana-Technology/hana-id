@@ -11,6 +11,11 @@ env. **No entry is signed and there are no review notes yet** (`docs/program-rev
 Sodax, S1 to S4 (D1078), are open, and **no swap entry is signed until S1 is answered in writing**. The partner fee was
 read from the intents contract's own verified source instead of waiting for S2 (D1089); an agent's draft of that
 reading, for the two people to re-read, is `docs/program-review-drafts/sodax-intents-fee.md` (a draft, not a note).
+An agent's drafts of the four entries' notes, unsigned, with every claim marked "checked on chain" or "from source" and
+the findings the two people should read first (2026-12-16: the hub wallet's code, the sodaUSDC vault and the hub asset
+tokens are not on the upgrade watch; a deposit that fails on the hub is not sent back; the Stellar asset manager's
+source was not read; the intents source compiles to the running code except for its metadata hash), are in
+`docs/program-review-drafts/sodax/` (drafts, not notes).
 
 Last verified: one note per branch in `docs/verified/`; `pnpm docs:verified <file>` prints the newest.
 

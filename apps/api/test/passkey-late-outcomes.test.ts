@@ -448,7 +448,7 @@ describe('the request heard it in time', () => {
   });
 });
 
-describe('races: one record per refusal', () => {
+describe('races: one record per refusal', { retry: 0 }, () => {
   it('the relayer’s write landing after the request’s claim changes nothing (the row stays `on_time`)', async () => {
     const result: RelayResult = { ok: false, status: 422, code: 'contract_rejected', error: 'x', nearTx: 'tx_race_a', relayerPk: 'ed25519:k', relayerNonce: '7' };
     expect(await claimOnTime(env, 'tx_race_a', 'contract_rejected')).toBe(true);

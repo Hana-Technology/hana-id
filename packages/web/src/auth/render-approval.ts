@@ -1062,7 +1062,7 @@ function solanaMessage(d: Dom, decoded: Extract<DecodedApproval, { kind: 'solana
   };
 }
 
-/** The fold's title for a Sui personal message (approved, D1112 point 10). */
+/** The fold's title for a Sui personal message (approved with the phase's other wording). */
 export const SUI_MESSAGE_DETAILS = Object.freeze({ title: 'Sui message' });
 
 /**

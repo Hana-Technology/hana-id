@@ -48,7 +48,8 @@ const RESERVED = utf8(SUI_MESSAGE_RESERVED_PREFIX);
 /** Why a Sui personal message is refused (stable: the vault's error `reason`). */
 export type SuiMessageRefusalReason = 'sui_message_empty' | 'sui_message_too_long' | 'sui_message_reserved' | 'sui_message_not_text';
 
-/** The words of each refusal (approved, D1112 point 10), sent to the app: one line, never a value from the request. */
+// The words are the Tech Lead's (D1112 point 10).
+/** The words of each refusal, sent to the app: one line, never a value from the request. */
 export const SUI_MESSAGE_REFUSALS: Readonly<Record<SuiMessageRefusalReason, string>> = Object.freeze({
   sui_message_empty: 'This Sui message is empty',
   sui_message_too_long: 'This Sui message is too long',
@@ -100,10 +101,8 @@ export function suiPersonalMessageSigningDigest(message: Uint8Array): Bytes {
   return toBytes(blake2b(concatBytes(Uint8Array.from(SUI_PERSONAL_MESSAGE_INTENT), suiUleb128(message.length), message), { dkLen: 32 }));
 }
 
-/**
- * The cross-chain sign-in template's first line for Sui ends with this (Sui has no sign-in standard of its own; D1112
- * point 5).
- */
+// D1112 point 5.
+/** The cross-chain sign-in template's first line for Sui ends with this (Sui has no sign-in standard of its own). */
 export const SUI_SIGN_IN_FIRST_LINE_END = ' wants you to sign in with your Sui account:';
 
 // The header's words as Solana's loose detector compares them (solana/message.ts signInHeaderIn): letters only, lower

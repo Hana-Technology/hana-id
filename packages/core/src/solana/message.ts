@@ -137,7 +137,7 @@ export const SOLANA_MAX_MARKS = 2;
 
 /**
  * The bytes as text Journear shows on Solana, or null (not UTF-8, display-safe.ts refuses it, or SOLANA_UNSAFE). Sui's
- * message rule uses this same function (sui/message.ts, D1112 point 3): one strict text rule for both chains.
+ * message rule uses this same function (sui/message.ts): one strict text rule for both chains.
  */
 export function readableText(bytes: Uint8Array): string | null {
   let text: string;

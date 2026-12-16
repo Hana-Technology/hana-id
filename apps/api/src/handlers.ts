@@ -524,7 +524,7 @@ export async function handleAppConfig(request: Request, env: Env, requestId: str
       // D411: when the vault asks the user to share their address with the app (identity/email.ts).
       identityEmail,
       // D755, D1099: the chains `exportChain` and POST /v1/wallets/record take; older APIs omit it (Stellar and EVM).
-      // `solana` only with the env's Solana switch (solana/switch.ts).
+      // `solana` and `sui` each only with the env's own switch (solana/switch.ts, sui/switch.ts).
       walletChains: walletChains(env),
       // D465: only on the vault's read with `x-hana-consent`; older vaults never send the header.
       ...(consent ? { consent } : {}),

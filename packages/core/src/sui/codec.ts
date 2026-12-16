@@ -174,7 +174,7 @@ class Reader {
   name(): string {
     const b = this.bytes(this.len());
     try {
-      return new TextDecoder('utf-8', { fatal: true }).decode(b);
+      return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(b);
     } catch {
       return fail('malformed', 'A Sui name is not UTF-8');
     }

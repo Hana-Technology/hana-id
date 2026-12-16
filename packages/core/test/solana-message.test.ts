@@ -392,6 +392,20 @@ describe('a Sign In With Solana message names the user’s own address', () => {
     expect(reasonOf(text(`app.example wants you to sign in with your S\u043elana account:\n${OTHER_ADDRESS}`))).toBe('ok');
   });
 
+  it.each([
+    ['an empty domain', ''],
+    ['a bare https://', 'https://'],
+    ['a bare http://', 'http://'],
+    ['only spaces', '   '],
+    ['a scheme then spaces', 'https://  '],
+  ])('refuses a sign-in for the user’s own address with %s (solana_message_not_text), LF or CRLF, text or off-chain', (_, domain) => {
+    for (const nl of ['\n', '\r\n']) {
+      expect(reasonOf(text(siws(USER_ADDRESS, nl, domain)))).toBe('solana_message_not_text');
+      expect(reasonOf(v1(siws(USER_ADDRESS, nl, domain)))).toBe('solana_message_not_text');
+    }
+    expect(() => signSolanaMessage(USER_SEED, text(siws(USER_ADDRESS, '\n', domain)))).toThrow(SOLANA_MESSAGE_REFUSALS.solana_message_not_text);
+  });
+
   it('solanaSignInLines reads the first two lines, each without its trailing CR', () => {
     expect(solanaSignInLines(`https://a.example wants you to sign in with your Solana account:\r\n${USER_ADDRESS}\r\nmore`)).toEqual({ domain: 'a.example', address: USER_ADDRESS });
     expect(solanaSignInLines('a.example wants you to sign in with your Solana account:')).toEqual({ domain: 'a.example', address: null });

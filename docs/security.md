@@ -4169,7 +4169,8 @@ handshake removes the frame and closes its port, as `destroy()` does.
   taken away: line breaks, punctuation, and other scripts' letters, punctuation look-alikes included), holds that header's words is **refused** before any window (`solana_sign_in_other_address`, "This sign-in message is for another
   Solana address") unless its first line ends with the exact header and its second (a trailing `\r` dropped) is
   exactly the user's address, so the user's signature can't be passed off as another account's login; one with no
-  address line is refused too. Known gap: a header in look-alike letters of another script (a Cyrillic о) reads as
+  address line is refused too, and so is one naming no site (an empty domain, a bare `https://` or only spaces:
+  `solana_message_not_text`), which would otherwise show as a plain message with no site warning. Known gap: a header in look-alike letters of another script (a Cyrillic о) reads as
   a plain message (no confusables table); the app's own Sign In With Solana check reads the exact words, so it
   rejects such a message. The
   window adds no network row (the signature counts everywhere: the blue note says so).

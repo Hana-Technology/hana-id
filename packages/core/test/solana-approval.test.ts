@@ -280,8 +280,13 @@ describe('the plain summary of a Solana message', () => {
     expect(signIn(line('app.example', '\r\n'))).toEqual({ headline: 'P wants you to sign in to app.example', warnings: [] });
     expect(signIn(line('http://app.example'))).toEqual({ headline: 'P wants you to sign in to app.example', warnings: [] });
     expect(signIn(line('app.example:8443'), 'https://app.example:8443')).toEqual({ headline: 'P wants you to sign in to app.example:8443', warnings: [] });
-    // One with no domain at all, for the user's address: a plain message (it signs in to nothing).
-    expect(signIn(enc(` wants you to sign in with your Solana account:\n${USER_ADDRESS}`))).toEqual({ headline: 'P wants you to sign a message', warnings: [] });
+  });
+
+  it('a sign-in naming no site (empty, a bare https://, only spaces) never reaches the window, even for the user’s address', () => {
+    for (const domain of ['', 'https://', '   ']) {
+      const bytes = enc(`${domain} wants you to sign in with your Solana account:\n${USER_ADDRESS}\n\nNonce: 1`);
+      expect(codeOf(() => decodeApprovalRequest(msgSubject(bytes))), JSON.stringify(domain)).toBe(`unsupported: ${SOLANA_MESSAGE_REFUSALS.solana_message_not_text}`);
+    }
   });
 
   it('a sign-in for another address (or none) never reaches the window: refused in the rule’s words, CRLF or not', () => {

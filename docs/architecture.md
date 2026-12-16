@@ -1653,7 +1653,7 @@ domain is there but the version, format or layout isn't one read; the older comm
 whole text read as a to z only (NFKD, lower case, every other character taken away) holds the Sign In With Solana
 header's words, unless its first
 line ends with the exact header and its second, a trailing `\r` dropped, is exactly the user's address;
-`solanaSignInLines`). The window shows it as `personal_sign`: "{App} wants you to sign a message", the
+`solanaSignInLines`; a sign-in whose domain is empty, a bare `https://` or only spaces is `solana_message_not_text`). The window shows it as `personal_sign`: "{App} wants you to sign a message", the
 text in full (an off-chain message's body only), the blue note that the signature counts everywhere; any first line
 ending " wants you to sign in with your Solana account:" (a trailing `\r` dropped, a leading `http(s)://` taken off
 the domain) gives EIP-4361's "{App} wants you to sign in to {domain}" and its amber line unless the domain is exactly

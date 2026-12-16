@@ -25,7 +25,8 @@
 //      (stricter than the other chains), so what the window shows is exactly what is signed;
 //   7. if the text reads as a Sign In With Solana header once loosened (signInHeaderIn), the first line ends exactly
 //      " wants you to sign in with your Solana account:" and the second is exactly the user's address
-//      (`solana_sign_in_other_address`). The same for an off-chain body.
+//      (`solana_sign_in_other_address`), and its domain isn't empty, only a scheme or only spaces
+//      (`solana_message_not_text`). The same for an off-chain body.
 //
 // Form B, an off-chain message (the specification's `\xffsolana offchain` form, which can never be a transaction:
 // as one, 0xff reads "version 127"). Parsed strictly, byte for byte as @solana/offchain-messages 8.6.0 lays it out:
@@ -127,16 +128,19 @@ const strictUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 // letter (U+0334–U+0338, U+20D2–U+20D3, U+20D8–U+20DA, U+20E5–U+20E6, U+20EA–U+20EB), which no ordinary text needs;
 // and more than SOLANA_MAX_MARKS combining marks in a row (a stack that can hide what is under it; Hindi, Tamil, Thai
 // and Arabic need at most two), counting the other characters that join the one before them as marks do
-// (Grapheme_Extend, such as the half-width sound marks U+FF9E–U+FF9F, and the skin-tone modifiers). Other chains keep
-// display-safe.ts's rule as it is.
+// (Grapheme_Extend, such as the half-width sound marks U+FF9E–U+FF9F, and the skin-tone modifiers). Sui's messages
+// use the same rule (readableText, D1112 point 3); the other chains keep display-safe.ts's rule as it is.
 const SOLANA_UNSAFE =
   /[\p{Default_Ignorable_Code_Point}\u{2800}\u{3000}\u{a0}\u{1d159}\p{Me}\u{334}-\u{338}\u{20d2}\u{20d3}\u{20d8}-\u{20da}\u{20e5}\u{20e6}\u{20ea}\u{20eb}]|\r(?!\n)|[\p{M}\p{Grapheme_Extend}\p{Emoji_Modifier}]{3}/u;
 
 /** The most combining marks one base character may carry in a Solana message. */
 export const SOLANA_MAX_MARKS = 2;
 
-/** The bytes as text Journear shows on Solana, or null (not UTF-8, display-safe.ts refuses it, or SOLANA_UNSAFE). */
-function readableText(bytes: Uint8Array): string | null {
+/**
+ * The bytes as text Journear shows on Solana, or null (not UTF-8, display-safe.ts refuses it, or SOLANA_UNSAFE). Sui's
+ * message rule uses this same function (sui/message.ts): one strict text rule for both chains.
+ */
+export function readableText(bytes: Uint8Array): string | null {
   let text: string;
   try {
     text = strictUtf8.decode(bytes);
@@ -165,14 +169,16 @@ export function solanaSignInLines(text: string): { readonly domain: string; read
 const LOOSE_HEADER = 'wantsyoutosigninwithyoursolanaaccount';
 
 /**
- * True when the text, read as Latin letters only, holds the Sign In With Solana header's words: NFKD, lower case, then
- * every character but a to z taken out (spaces, line breaks, punctuation, digits, marks, and letters of other scripts,
- * including those that look like punctuation, such as U+02BC, U+0640 or U+FF70), over the whole text at once. So a space or tab or mark after the colon, another case, full-width forms, double or thin spaces,
- * punctuation inside it ("sign-in", "Solana_account") or the header split across lines can't hide it. Look-alike
- * letters of other scripts (a Cyrillic о in "Solana") still read as other words: there is no confusables table here.
+ * True when the text, read as Latin letters only, holds the Sign In With Solana header's words (or `header`, another
+ * chain's header words in the same form: Sui's, sui/message.ts): NFKD, lower case, then every character but a to z
+ * taken out (spaces, line breaks, punctuation, digits, marks, and letters of other scripts, including those that look
+ * like punctuation, such as U+02BC, U+0640 or U+FF70), over the whole text at once. So a space or tab or mark after
+ * the colon, another case, full-width forms, double or thin spaces, punctuation inside it ("sign-in",
+ * "Solana_account") or the header split across lines can't hide it. Look-alike letters of other scripts (a Cyrillic о
+ * in "Solana") still read as other words: there is no confusables table here.
  */
-function signInHeaderIn(text: string): boolean {
-  return text.normalize('NFKD').toLowerCase().replace(/[^a-z]/g, '').includes(LOOSE_HEADER);
+export function signInHeaderIn(text: string, header: string = LOOSE_HEADER): boolean {
+  return text.normalize('NFKD').toLowerCase().replace(/[^a-z]/g, '').includes(header);
 }
 
 /**
@@ -183,6 +189,15 @@ function signInForOther(text: string, me: string): boolean {
   if (!signInHeaderIn(text)) return false;
   const signIn = solanaSignInLines(text);
   return signIn === null || signIn.address !== me;
+}
+
+/**
+ * A sign-in that names no site: its domain empty, only a scheme (`https://`) or only spaces. It would show as a plain
+ * message, or a sign-in to nothing, with no site to compare, so it is refused as unreadable text.
+ */
+function signInWithoutDomain(text: string): boolean {
+  const signIn = solanaSignInLines(text);
+  return signIn !== null && signIn.domain.trim() === '';
 }
 
 /** True when `needle` (non-empty) occurs in `bytes` at any offset. */
@@ -262,6 +277,7 @@ function offchain(bytes: Bytes, me: Uint8Array): SolanaMessageResult {
   if (format === 0 && !/^[\x20-\x7e]+$/u.test(text)) return refuse('solana_offchain_unsupported');
   if (count !== 1 || !bytesEqual(signers[0] as Uint8Array, me)) return refuse('solana_offchain_other_signers');
   if (signInForOther(text, solanaAddress(me))) return refuse('solana_sign_in_other_address');
+  if (signInWithoutDomain(text)) return refuse('solana_message_not_text');
   return {
     ok: true,
     message: { form: 'offchain', version, applicationDomain: applicationDomain === null ? null : base58.encode(applicationDomain), format, text, bytes },
@@ -286,6 +302,7 @@ export function classifySolanaMessage(bytes: Uint8Array, me: string): SolanaMess
   const text = readableText(b);
   if (text === null) return refuse('solana_message_not_text');
   if (signInForOther(text, me)) return refuse('solana_sign_in_other_address');
+  if (signInWithoutDomain(text)) return refuse('solana_message_not_text');
   return { ok: true, message: { form: 'text', text, bytes: b } };
 }
 

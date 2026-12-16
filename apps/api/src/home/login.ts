@@ -51,8 +51,8 @@ import { type LoginToken, verifyLoginToken } from '../login-token.ts';
 import { recordKeyExport } from '../mainnet-demo.ts';
 import { sha256Hex } from '../owner-actions.ts';
 import { recalledPanic, rememberPanic, requestKey } from '../panic-cache.ts';
-import { type AddressVerdict, forgetPasskeyConfig, passkeyAddressVerdict } from '../passkey/chain.ts';
-import { type RelaySlot, isPasskeyStateRefusal, isPasskeyVerifierMismatch, passkeyIpBlocked, reservePasskeyRelay, settledPasskeyRelay } from '../passkey/limits.ts';
+import { type RelaySlot, passkeyIpBlocked, reservePasskeyRelay } from '../passkey/limits.ts';
+import { lateTicket, settledPasskeyRelayRecorded } from '../passkey/relay.ts';
 import { passkeyRequestKey, passkeysOn } from '../passkey/verify.ts';
 import type { RelayResult } from '../relayer-key.ts';
 import { ALREADY_RELAYED } from '../relayer-config.ts';
@@ -332,8 +332,12 @@ export async function handleHomeLogin(request: Request, env: Env, requestId: str
     // reached the relay. Its org is chosen after the response; with capture off nothing is built or read.
     beginUsage(ctx, { orgId: null, appId: null, scopeId, exec });
     // A passkey relay carries its slot's deadline (the slot's lease outlasts it); a token derive's relay is as before.
-    const relayed = relay(env, 'home', { method: call.method, args: call.args }, requestId, { sessionPublicKey: req.sessionPublicKey, expiresAtMs: req.expiresAtMs, counter: 1 }, slot ? { notAfterMs: slot.notAfterMs } : {});
-    const result = slot && passkey ? await settledHomePasskeyRelay(env, exec, slot, passkey, pairWasInForce, relayed, requestId) : await relayed;
+    // It also carries the late-outcome ticket (D1097): a refusal this request never hears is recorded by the cron.
+    const judge = passkey ? { proof: { rpId: passkey.rpId, origin: passkey.origin }, pairWasInForce } : null;
+    const relayed = relay(env, 'home', { method: call.method, args: call.args }, requestId, { sessionPublicKey: req.sessionPublicKey, expiresAtMs: req.expiresAtMs, counter: 1 }, slot && judge ? { notAfterMs: slot.notAfterMs, late: lateTicket(slot, null, judge, { requestId, endpoint: HOME_LOGIN_ENDPOINT }) } : {});
+    // Home has no app to count against or stop: a mismatch keeps the address's slot for an hour (so one address gets
+    // at most PASSKEY_OPEN.perIp an hour), and its `passkey_verifier_mismatch` log line is the alarm (passkey/relay.ts).
+    const result = slot && judge ? await settledPasskeyRelayRecorded(env, request, exec, relayed, { slot, app: null, ...judge, requestId, endpoint: HOME_LOGIN_ENDPOINT }) : await relayed;
     lapRelay(ctx, result);
     forgetSession(req.sessionPublicKey);
     if (!result.ok) {
@@ -372,36 +376,6 @@ export async function handleHomeLogin(request: Request, env: Env, requestId: str
   } finally {
     release();
   }
-}
-
-/**
- * A Home passkey derive's relay with its slot settled on every path (passkey/limits.ts `settledPasskeyRelay`). A
- * refusal of the contract's own passkey check for a proof this API verified is a verifier mismatch: the address keeps
- * its slot for an hour (so one address gets at most PASSKEY_OPEN.perIp an hour), and, Home having no app to count
- * against or stop, a `passkey_verifier_mismatch` log line is the alarm (as Home's removal cancel, retire.ts). A refusal
- * for the proof's web address or passkey domain is a mismatch only when a fresh read on both providers still has the
- * pair in force (chain.ts `passkeyAddressVerdict`), as for every passkey relay.
- */
-async function settledHomePasskeyRelay(env: Env, exec: ExecutionContext | undefined, slot: Extract<RelaySlot, { ok: true }>, proof: VerifiedPasskeyProof, pairWasInForce: boolean, relayed: Promise<RelayResult>, requestId: string): Promise<RelayResult> {
-  const settled = await settledPasskeyRelay(
-    slot,
-    exec,
-    relayed,
-    async (res) => {
-      if (res.ok) return false;
-      if (isPasskeyStateRefusal(env, res)) {
-        const verdict = await passkeyAddressVerdict(env, { rpId: proof.rpId, origin: proof.origin }, res.failedBlock, pairWasInForce).catch((): AddressVerdict => 'address_list_unreadable');
-        return verdict === 'in_force';
-      }
-      return isPasskeyVerifierMismatch(env, res);
-    },
-    async (res, wasMismatch) => {
-      if (res.ok || !wasMismatch) return;
-      forgetPasskeyConfig();
-      log({ event: 'passkey_verifier_mismatch', requestId, endpoint: HOME_LOGIN_ENDPOINT, nearTx: res.nearTx }, 'error');
-    },
-  );
-  return settled.result;
 }
 
 /** The per-wallet and per-user windows, most specific first. A limiter subject is a hash: never a `sub`. */

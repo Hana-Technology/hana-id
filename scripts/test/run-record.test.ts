@@ -3,8 +3,8 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, st
 import { tmpdir } from 'node:os';
 import { createHash, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
-import { createRecorder, EVENT_TEXT_MAX, KEEP_RUNS, listRuns, newRunId, pruneRuns, readRunEvents, readTail, redact, resolveLogDir, RUN_ID_RE, runLogDir, runsDir, safeOnEvent, sanitizeEvent, stepLogPath, type RunEvent } from '../lib/run-record.ts';
+import { describe, expect, it, vi } from 'vitest';
+import { CONTRACT_COMMANDS, createRecorder, EVENT_TEXT_MAX, isContractCommand, RUN_COMMANDS, runEvents, runGroup, KEEP_RUNS, listRuns, newRunId, pruneRuns, readRunEvents, readTail, redact, resolveLogDir, RUN_ID_RE, runLogDir, runsDir, safeOnEvent, sanitizeEvent, stepLogPath, type RunEvent } from '../lib/run-record.ts';
 import { testTempDir } from './temp.ts';
 
 // Made-up secrets of each shape, made at run time so no fake is written in this file (.gitleaks.toml): none is real.
@@ -460,6 +460,164 @@ describe('readTail from the start of a line (PR 441\'s review, M2)', () => {
     expect(readTail(f, 10)).toBe('bbbb\ncccc\n');
     expect(readTail(f, 100)).toBe('aaaa\nbbbb\ncccc\n');
     expect(readTail(f, 3)).toBe('');
+  });
+});
+
+describe('the records of deploy:prepare, deploy:migrate and the contract steps (D1093)', () => {
+  const HASH = 'HFWuVq9Jb27GXgW22ZAFgtTHRNeWjkyreBv3VcsxapE';
+
+  it('every command has a run id of its own, and each is a contract step or a deploy', () => {
+    for (const c of RUN_COMMANDS) {
+      const id = newRunId(c, Date.UTC(2026, 11, 16), () => 'abcdef');
+      expect(id).toMatch(RUN_ID_RE);
+      expect(id).toContain(c.replace(':', '-'));
+      expect(runGroup(c)).toBe(isContractCommand(c) ? 'contract' : c === 'deploy:prepare' || c === 'deploy:migrate' ? 'deploy-step' : 'deploy');
+      // The id's command part (what pruning reads) is in the same group.
+      expect(runGroup(id.slice(17))).toBe(runGroup(c));
+    }
+    expect([...CONTRACT_COMMANDS]).toEqual(['contract:prepare', 'contract:propose', 'contract:approve', 'contract:execute', 'contract:verify']);
+    expect(RUN_ID_RE.test('20261216T000000Z-contract-sign-abcdef')).toBe(false);
+  });
+
+  it('the upgrade event: a code hash, the proposal, the member, the layout, and nothing else', () => {
+    expect(sanitizeEvent({ type: 'upgrade', codeHash: HASH, proposal: 12, member: 'hana-council-a.testnet', layout: 6, key: NEAR_KEY, tx: 'x' })).toEqual({ type: 'upgrade', codeHash: HASH, proposal: 12, member: 'hana-council-a.testnet', layout: 6 });
+    expect(sanitizeEvent({ type: 'upgrade', codeHash: HASH, proposal: -1, member: `a ${NEAR_KEY}`, layout: 1.5 })).toEqual({ type: 'upgrade', codeHash: HASH });
+    expect(sanitizeEvent({ type: 'upgrade', codeHash: NEAR_KEY })).toBeNull();
+    expect(sanitizeEvent({ type: 'upgrade', codeHash: `0x${'ab'.repeat(32)}` })).toBeNull();
+    expect(sanitizeEvent({ type: 'upgrade' })).toBeNull();
+    for (const kind of ['read', 'apply', 'build', 'send'] as const) expect(sanitizeEvent({ type: 'step-ended', step: 'apply-api', kind, verdict: 'pass', ms: 1 })).toMatchObject({ kind });
+    expect(sanitizeEvent({ type: 'step-ended', step: 'send', kind: 'sign', verdict: 'pass', ms: 1 })).toBeNull();
+  });
+
+  it('folder: false writes the events only (0600), no run folder and no run.log, and keeps nothing logged', () => {
+    const root = testTempDir('rr-');
+    const rec = createRecorder('contract:approve', { root, folder: false, now: () => Date.UTC(2026, 11, 16, 14, 2, 12), pid: 7, random: () => 'abc123' });
+    rec.log(`before ${NEAR_KEY}`);
+    rec.onEvent({ type: 'run-started', command: 'contract:approve', env: 'sandbox-dev', head: null, flags: [] });
+    rec.onEvent({ type: 'upgrade', codeHash: HASH, proposal: 3, member: 'hana-council-b.testnet' });
+    rec.log('after');
+    const dir = runsDir('sandbox-dev', root);
+    expect(readdirSync(dir)).toEqual(['20261216T140212Z-contract-approve-abc123.jsonl']);
+    expect(statSync(join(dir, readdirSync(dir)[0]!)).mode & 0o777).toBe(0o600);
+    expect(statSync(dir).mode & 0o777).toBe(0o700);
+    expect(readRunEvents(join(dir, readdirSync(dir)[0]!)).events.map((e) => e.type)).toEqual(['run-started', 'upgrade']);
+  });
+
+  it('folder: false, a folder that cannot be used: one warning, no temp folder, no throw', () => {
+    const root = testTempDir('rr-');
+    writeFileSync(join(root, '.secrets'), 'not a folder');
+    const warned: string[] = [];
+    const rec = createRecorder('deploy:migrate', { root, folder: false, warn: (l) => warned.push(l) });
+    expect(() => rec.onEvent({ type: 'run-started', command: 'deploy:migrate', env: 'sandbox-dev', head: null, flags: [] })).not.toThrow();
+    rec.onEvent({ type: 'run-ended', verdict: 'pass', exit: 0 });
+    expect(warned).toHaveLength(1);
+    expect(warned[0]).toMatch(/could not use \.secrets\/sandbox-dev\/runs .*the run goes on without its record$/u);
+    // fallbackLogDir's warning names the temp folder it made: none was made.
+    expect(warned[0]).not.toMatch(/logs are in/u);
+    expect(rec.id()).toBeNull();
+  });
+
+  it('pruning counts each group on its own: a day of deploys never removes the last upgrade\'s steps', () => {
+    const root = testTempDir('rr-');
+    const dir = runsDir('sandbox-dev', root);
+    const contract = [newRunId('contract:prepare', Date.UTC(2026, 10, 1), () => 'aaaaaa'), newRunId('contract:propose', Date.UTC(2026, 10, 2), () => 'aaaaaa')];
+    const deploys = Array.from({ length: 5 }, (_, i) => newRunId(i % 2 ? 'deploy:env' : 'deploy:all', Date.UTC(2026, 11, 1, i), () => 'bbbbbb'));
+    runLogDir('sandbox-dev', deploys[0]!, root);
+    for (const id of [...contract, ...deploys]) writeFileSync(join(dir, `${id}.jsonl`), '{}\n');
+    expect(pruneRuns('sandbox-dev', deploys[4]!, { root, keep: 2 })).toEqual([deploys[2], deploys[1], deploys[0]]);
+    for (const id of contract) expect(existsSync(join(dir, `${id}.jsonl`))).toBe(true);
+    const next = newRunId('contract:approve', Date.UTC(2026, 11, 2), () => 'cccccc');
+    writeFileSync(join(dir, `${next}.jsonl`), '{}\n');
+    expect(pruneRuns('sandbox-dev', next, { root, keep: 2 })).toEqual([contract[0]]);
+    expect(existsSync(join(dir, `${deploys[4]}.jsonl`))).toBe(true);
+  });
+
+  it('pruning: step-by-step prepares and migrates never push out the full deploys (each keeps its own count)', () => {
+    const root = testTempDir('rr-');
+    const dir = runsDir('sandbox-dev', root);
+    const full = Array.from({ length: 3 }, (_, i) => newRunId(i % 2 ? 'deploy:env' : 'deploy:all', Date.UTC(2026, 10, 1, i), () => 'aaaaaa'));
+    const stepwise = Array.from({ length: 6 }, (_, i) => newRunId(i % 2 ? 'deploy:migrate' : 'deploy:prepare', Date.UTC(2026, 11, 1, i), () => 'bbbbbb'));
+    runLogDir('sandbox-dev', full[0]!, root);
+    for (const id of [...full, ...stepwise]) writeFileSync(join(dir, `${id}.jsonl`), '{}\n');
+    // Six newer prepares and migrates with keep 3: three of them go, every full deploy stays.
+    expect(pruneRuns('sandbox-dev', stepwise[5]!, { root, keep: 3 })).toEqual([stepwise[2], stepwise[1], stepwise[0]]);
+    for (const id of full) expect(existsSync(join(dir, `${id}.jsonl`))).toBe(true);
+    // A full deploy counts only the full deploys.
+    const next = newRunId('deploy:all', Date.UTC(2026, 11, 2), () => 'cccccc');
+    writeFileSync(join(dir, `${next}.jsonl`), '{}\n');
+    expect(pruneRuns('sandbox-dev', next, { root, keep: 3 })).toEqual([full[0]]);
+    expect(existsSync(join(dir, full[0]!))).toBe(false);
+    for (const id of stepwise.slice(3)) expect(existsSync(join(dir, `${id}.jsonl`))).toBe(true);
+  });
+
+  it('safeOnEvent: an async hook that rejects is caught and said once, never an unhandled rejection', async () => {
+    const warned: string[] = [];
+    const unhandled: unknown[] = [];
+    const onUnhandled = (r: unknown): void => void unhandled.push(r);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      // Typed to return nothing, as a hook may be written: an async function still returns a promise.
+      const hook = (async () => {
+        throw new Error(`async broken ${NEAR_KEY}`);
+      }) as unknown as (e: RunEvent) => void;
+      const on = safeOnEvent(hook, (l) => warned.push(l));
+      expect(() => on({ type: 'waiting', for: 'env-name' })).not.toThrow();
+      expect(() => on({ type: 'waiting', for: 'env-name' })).not.toThrow();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(unhandled).toEqual([]);
+      expect(warned).toHaveLength(1);
+      expect(warned[0]).toContain('async broken');
+      expect(warned[0]).not.toContain(NEAR_KEY.split(':')[1]);
+      // A hook whose promise resolves says nothing.
+      const fine: string[] = [];
+      const ok = safeOnEvent((async () => undefined) as unknown as (e: RunEvent) => void, (l) => fine.push(l));
+      ok({ type: 'waiting', for: 'env-name' });
+      await new Promise((r) => setTimeout(r, 5));
+      expect(fine).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
+  it('runEvents: nothing before start, one end, steps timed, a hook that throws said once and never thrown', () => {
+    const got: RunEvent[] = [];
+    let t = 1000;
+    const ev = runEvents((e) => got.push(e), () => t);
+    ev.emit({ type: 'waiting', for: 'env-name' });
+    ev.end({ verdict: 'pass', exit: 0 });
+    expect(got).toEqual([]);
+    ev.start({ type: 'run-started', command: 'deploy:migrate', env: 'sandbox-dev', head: null, flags: [] });
+    ev.start({ type: 'run-started', command: 'deploy:migrate', env: 'other', head: null, flags: [] });
+    const done = ev.step('apply-api', 'apply', 'apply: api D1');
+    t += 250;
+    done('pass', '1 applied');
+    done('fail');
+    ev.emit({ type: 'run-started', command: 'deploy:all', env: 'x', head: null, flags: [] });
+    expect(ev.ended()).toBe(false);
+    ev.end({ verdict: 'pass', exit: 0 });
+    ev.end({ verdict: 'fail', exit: 1 });
+    ev.emit({ type: 'waiting', for: 'env-name' });
+    expect(ev.ended()).toBe(true);
+    expect(got).toEqual([
+      { type: 'run-started', command: 'deploy:migrate', env: 'sandbox-dev', head: null, flags: [] },
+      { type: 'step-started', step: 'apply-api', kind: 'apply', title: 'apply: api D1' },
+      { type: 'step-ended', step: 'apply-api', kind: 'apply', verdict: 'pass', ms: 250, why: '1 applied' },
+      { type: 'run-ended', verdict: 'pass', exit: 0 },
+    ]);
+    const write = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      const bad = runEvents(() => {
+        throw new Error('broken');
+      });
+      expect(() => {
+        bad.start({ type: 'run-started', command: 'contract:verify', env: 'sandbox-dev', head: null, flags: [] });
+        bad.step('chain', 'read', 'x')('pass');
+        bad.end({ verdict: 'pass', exit: 0 });
+      }).not.toThrow();
+      expect(write).toHaveBeenCalledTimes(1);
+    } finally {
+      write.mockRestore();
+    }
   });
 });
 

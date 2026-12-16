@@ -1,7 +1,8 @@
 // Two providers must agree (decision 3 of D976). Each provider's run is reduced to a PreviewRun on its own; this pure
 // function combines the two:
 //
-//   - either one unavailable (or both)      unavailable: one answer alone is never shown
+//   - either one unavailable (or both)      unavailable: one answer alone is never shown; the transaction's doing
+//                                            (`cause`, phase 5) only when both say so
 //   - either one "disagree"                  disagree
 //   - different kinds (fails vs succeeds)    disagree
 //   - different base blocks                  disagree (the engine gives both the same one; a provider that ran
@@ -89,8 +90,12 @@ export const sameCounts = (a: readonly CountChange[], b: readonly CountChange[])
 
 /** The two providers' runs, combined. Pure; never throws. */
 export function agreeRuns(a: PreviewRun, b: PreviewRun): PreviewRun {
-  if (a.kind === 'unavailable') return a;
-  if (b.kind === 'unavailable') return b;
+  if (a.kind === 'unavailable' || b.kind === 'unavailable') {
+    const first = (a.kind === 'unavailable' ? a : b) as Extract<PreviewRun, { kind: 'unavailable' }>;
+    if (first.cause === undefined) return first;
+    const bothSay = a.kind === 'unavailable' && b.kind === 'unavailable' && a.cause === first.cause && b.cause === first.cause;
+    return bothSay ? first : { kind: 'unavailable', why: first.why };
+  }
   if (a.kind === 'disagree' || b.kind === 'disagree') return { kind: 'disagree' };
   if (a.kind !== b.kind || a.baseBlock !== b.baseBlock) return { kind: 'disagree' };
   if (a.kind === 'reverted' && b.kind === 'reverted') {

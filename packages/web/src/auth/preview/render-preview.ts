@@ -35,6 +35,10 @@
 //     item number longer than ITEM_DIGITS is its first 6 and last 4 digits in view, whole once in the folded details.
 //     A collectible row never shows anything a collection says about itself: no picture, name or link is ever fetched
 //     or drawn (decision D1; `/approve`'s `img-src` allows `data:`, so the rule is here, and tested).
+//   - D976 phase 5 (D1096), a window whose exact card already says what moves: the slot starts empty and hidden (no
+//     loading line) and stays so unless the test run did more than the card says (the red line, the card with its
+//     rows under it, as above), would fail, involved too many items, didn't agree, or couldn't be done because of the
+//     transaction itself (the amber "couldn't try this out first" line, alone: no card, since nothing was tried).
 // Every string reaches the page as text (dom.ts), the failing contract's own words included (the fold only).
 import { checksumAddress, displayUnits, groupDigits, parseHex0x, shortId } from '@hana-id/core/decode';
 import type { EstimatedMovement, EstimatedPermission, PreviewLine, PreviewLineCode, PreviewView } from '@hana-id/core/evm-preview';
@@ -43,6 +47,11 @@ import { APP_IN_LINE } from '../app-name.ts';
 import { type Child, type Dom, appWords, row, rows } from '../dom.ts';
 import { DETAILS_LABELS, MOVE_TEXT, fullId } from '../render-approval.ts';
 import { alert } from '../ui.ts';
+
+/** "Journear couldn't try this out first.": the quiet line, and the lead of the amber one when the transaction stopped the run. */
+const COULDNT_TRY = `${BRAND.company} couldn’t try this out first.`;
+/** The window's own ending for an amber line (core summary.ts RISK_END's warning): "Approve only if you expected this from {App}." */
+const EXPECTED_FROM = (app: Child): Child[] => ['Approve only if you expected this from ', app, '.'];
 
 /**
  * Every string the slot shows (D976 phase 2; [needs the Tech Lead's ok]). A line with a bold lead has `lead` (its
@@ -59,7 +68,7 @@ export const PREVIEW_TEXT = Object.freeze({
   /** While Approve's re-check runs (decision 5 of D976; role=status). */
   rechecking: 'Checking it again before you approve…',
   /** The test run couldn't be done (timeout, a provider down or refusing, one provider only): quiet, not a warning. */
-  unavailable: `${BRAND.company} couldn’t try this out first.`,
+  unavailable: COULDNT_TRY,
   /**
    * A complete test run that moved none of the user's coins or tokens (only then). Quiet. Scoped to the test run and
    * to coins and tokens, so it can't read as an answer to the window's red box.
@@ -148,6 +157,12 @@ export const PREVIEW_TEXT = Object.freeze({
     too_many: { lead: `The test run involved more items than ${BRAND.company} can list.`, rest: 'No estimate is shown.' },
     not_measured: { lead: 'This test run may not show everything.', rest: `It may miss other changes, such as a permission or a collectible, that ${BRAND.company} can’t list.` },
     changed: { lead: 'This changed since you opened it.', rest: 'Check the test run again before you approve.' },
+    /**
+     * D976 phase 5 (D1096, the Tech Lead 2026-12-16): beside a card that says exactly what moves, the transaction itself
+     * stopped the test run (an app or a contract can force that). Amber, alone in the slot. Two sentences the window
+     * already has, joined: the quiet line's, and the amber lines' ending.
+     */
+    not_tried: { lead: COULDNT_TRY, rest: EXPECTED_FROM },
   }),
 });
 
@@ -161,6 +176,11 @@ export interface PreviewSlotContext {
    * (review L1 of PR 270's note round).
    */
   readonly onJump?: () => void;
+  /**
+   * D976 phase 5: the slot of a window whose exact card already says what moves: it starts empty and hidden (no
+   * loading line), and shows only what the test run's view says.
+   */
+  readonly quiet?: boolean;
 }
 
 /** The test-run slot on one window, and the place in its folded details for a failing contract's own words. */
@@ -501,6 +521,8 @@ function lineEl(d: Dom, code: Exclude<PreviewLineCode, 'loading' | 'unavailable'
         return { lead: T.not_measured.lead, rest: [T.not_measured.rest] };
       case 'changed':
         return { lead: T.changed.lead, rest: [T.changed.rest] };
+      case 'not_tried':
+        return { lead: T.not_tried.lead, rest: T.not_tried.rest(app) };
     }
   })();
   return alert(d, level, { class: `preview-line ${code.replace(/_/gu, '-')}`, ...(level === 'danger' ? { attrs: { role: 'alert' } } : {}) }, d.h('strong', { class: 'risk-title' }, parts.lead), ' ', ...parts.rest);
@@ -627,7 +649,7 @@ export const isUnavailableView = (view: PreviewView): boolean => view.rows.lengt
  * details at their card.
  */
 export function previewSlot(d: Dom, ctx: PreviewSlotContext): PreviewSlot {
-  const el = d.h('div', { class: 'preview-slot', attrs: { 'data-state': 'loading' } }, statusLine(d, 'preview-loading', PREVIEW_TEXT.loading));
+  const el = ctx.quiet ? d.h('div', { class: 'preview-slot', attrs: { 'data-state': 'none' } }) : d.h('div', { class: 'preview-slot', attrs: { 'data-state': 'loading' } }, statusLine(d, 'preview-loading', PREVIEW_TEXT.loading));
   const fold = d.h('div', { class: 'preview-fold' });
   const set = (state: string, ...children: Child[]) => {
     el.dataset.state = state;
@@ -643,6 +665,10 @@ export function previewSlot(d: Dom, ctx: PreviewSlotContext): PreviewSlot {
       if (view.lines.length === 0 && view.rows.length === 0 && view.permissions.length === 0) return set('none');
       if (view.lines.length === 1 && view.lines[0]?.code === 'loading') return set('loading', statusLine(d, 'preview-loading', PREVIEW_TEXT.loading));
       if (isUnavailableView(view) && !changed) return set('unavailable', statusLine(d, 'preview-unavailable', PREVIEW_TEXT.unavailable));
+      // Phase 5: the transaction itself stopped the test run: its amber line alone (no card: nothing was tried).
+      if (view.rows.length === 0 && view.permissions.length === 0 && view.lines.length === 1 && view.lines[0]?.code === 'not_tried') {
+        return set(changed ? 'changed' : 'not-tried', ...(changed ? [lineEl(d, 'changed', 'warning', ctx)] : []), lineEl(d, 'not_tried', 'warning', ctx));
+      }
       // The card is built inside the slot's place (the last view's card and fold cleared first), so a token's contract
       // can be matched against the rows around it.
       el.dataset.state = changed ? 'changed' : 'result';

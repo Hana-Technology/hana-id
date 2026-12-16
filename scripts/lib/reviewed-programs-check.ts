@@ -26,6 +26,7 @@
 import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
 import { Address, Keypair, StrKey, xdr } from '@stellar/stellar-base';
+import { REVIEWED_PROGRAMS, SODAX_FEE_READING } from '@hana-id/core/decode';
 import { type Manifest, loadEnv } from '@hana-id/env';
 import { CliError, parseCli } from './cli.ts';
 import {
@@ -319,6 +320,17 @@ export interface ReviewedProgramsResult {
   failures: string[];
   /** The block (EVM) or latest ledger (Stellar) read at, per network, when every provider of it answered. */
   at: Partial<Record<'sonic' | 'base' | 'stellar', number>>;
+  /** For each program with a failure, the reviewed readings that rest on it (readingsOn): what to switch off. */
+  affects: string[];
+}
+
+/**
+ * The reviewed readings that rest on the program `id` of the record: core's reviewed calls whose upgrade-watch records
+ * name it, and the partner fee row (piece D) when it is the intents contract the fee was read from.
+ */
+export function readingsOn(id: string): string[] {
+  const calls = REVIEWED_PROGRAMS.filter((e) => e.code.includes(id)).map((e) => e.id);
+  return [...calls, ...(id === SODAX_FEE_READING.code ? ['the partner fee row (SODAX_FEE_READING)'] : [])];
 }
 
 const show = (v: unknown): string => (v === ZERO_ADDRESS ? 'none' : Array.isArray(v) ? (v.length === 0 ? 'none' : v.join(' ')) : typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v));
@@ -502,7 +514,7 @@ async function checkStellar(out: ReviewedProgramsResult, net: StellarNetworkReco
 /** Every program in the record, on both providers of its network. Never throws for what a provider answers. */
 export async function checkReviewedPrograms(opts: { fetch: typeof fetch; now?: () => Date; record?: ReviewedProgramRecord }): Promise<ReviewedProgramsResult> {
   const record = opts.record ?? REVIEWED_PROGRAM_RECORD;
-  const out: ReviewedProgramsResult = { lines: [], failures: [], at: {} };
+  const out: ReviewedProgramsResult = { lines: [], failures: [], at: {}, affects: [] };
   const now = (opts.now ?? (() => new Date()))();
   const nowS = Math.floor(now.getTime() / 1000);
   out.lines.push(`  ${TAG}  checked at ${now.toISOString()} against the record of ${record.read.date}`);
@@ -511,6 +523,17 @@ export async function checkReviewedPrograms(opts: { fetch: typeof fetch; now?: (
   const stellar = record.programs.filter((p): p is StellarContractRecord => p.kind === 'stellar-contract');
   if (stellar.length > 0) await checkStellar(out, record.networks.stellar, stellar, opts.fetch, nowS);
   if (record.programs.length === 0) out.failures.push(`${TAG}: the record lists no program`);
+  // A program is affected by its own failures and by its network's (a provider stuck, behind, on another fork, or the
+  // record's providers of that network not two independent https ones): either way it wasn't checked.
+  const networkFailed = (net: { name: string; providers: readonly ProgramProvider[] }): boolean => {
+    const problem = providersProblem(net);
+    return out.failures.some((f) => f.startsWith(`${TAG} ${net.name}:`) || (problem !== null && f === problem));
+  };
+  for (const p of record.programs) {
+    if (!out.failures.some((f) => f.startsWith(`${TAG} ${p.id}:`)) && !networkFailed(record.networks[p.network])) continue;
+    const on = readingsOn(p.id);
+    out.affects.push(`${p.id} differs or wasn’t read: ${on.length > 0 ? `it carries ${on.join(', ')}` : 'no reviewed reading names it'}`);
+  }
   return out;
 }
 
@@ -532,6 +555,7 @@ export async function checkReviewedProgramsMain(argv: readonly string[], deps: {
   const r = await checkReviewedPrograms({ fetch: deps.fetch ?? fetch, ...(deps.now ? { now: deps.now } : {}), ...(deps.record ? { record: deps.record } : {}) });
   for (const l of r.lines) log(l);
   for (const f of r.failures) log(`FAIL ${f}`);
+  for (const a of r.affects) log(`  affected: ${a}`);
   log(r.failures.length === 0 ? "OK: Sodax's recorded programs run the recorded code under the recorded owners, on both providers" : `FAILED: ${r.failures.length} problem${r.failures.length === 1 ? '' : 's'}: see docs/operations.md "Sodax upgrade watch" (switch the reviewed calls off)`);
   return r.failures.length === 0 ? 0 : 1;
 }

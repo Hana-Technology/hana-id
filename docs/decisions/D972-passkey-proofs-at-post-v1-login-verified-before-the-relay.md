@@ -178,6 +178,8 @@
 - 2026-12-08: migration 0039 and this API are **on sandbox-dev** (`develop` @ `11f0c820`), with the switch still off
   (`PASSKEYS` set nowhere): `passkey_seen` and `passkey_relay_stops` exist and are empty, and `security_events`' CHECK
   lists `passkey_first_time_high` and `passkey_verifier_mismatch` (`operations.md` "What sandbox-dev runs").
+- 2026-12-16: the fix for 21 (T8) is **built** on `feat/passkey-late-relay-outcomes` (D1097, not merged): the relayer
+  queues the failure in D1's `passkey_late_outcomes` (migration 0051), the API's minute cron records it.
 - 2026-12-09 (branch `feat/passkey-p5-next`, not merged, not deployed; piece 5's second part): **the staff commands
   for a stop are built**, the scope's "a staff command that clears a stop": `passkey:stop:list`, `passkey:stop:set
   --app <app> [--yes]` and `passkey:stop:clear --app <app> [--yes]` in the admin CLI (`scripts/lib/admin-passkey.ts`,

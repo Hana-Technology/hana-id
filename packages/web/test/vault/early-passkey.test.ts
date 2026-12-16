@@ -256,7 +256,8 @@ describe('a passkey sign-in, instant sign-in on (D1088)', { retry: 0 }, () => {
     const outcomes: EarlyOutcome[] = [];
     const marks: string[] = [];
     const r = returning();
-    const t = await tab(r.b, { results, outcomes, marks });
+    // The result let through before the key (a release still reads the page's marks after the check): pinned here.
+    const t = await tab(r.b, { results, outcomes, marks, untilReleased: true });
     const { reply: out } = await passkeyLogin(t, r.d);
     expect(out.error).toBeUndefined();
     expect(addressesOf(out)).toMatchObject({ stellar: r.key.stellar, evm: r.key.evm, near: r.key.near });
@@ -291,7 +292,9 @@ describe('a passkey sign-in, instant sign-in on (D1088)', { retry: 0 }, () => {
     const results: EarlyResult[] = [];
     const works: Promise<unknown>[] = [];
     const r = returning({ state: 'on_chain' });
-    const t = await tab(r.b, { results, works });
+    // The result let through before the key, as a real derivation's seconds would: holding /v1/login only until the
+    // check ended left the release's own store read racing the key on a loaded machine (the result then dropped).
+    const t = await tab(r.b, { results, works, untilReleased: true });
     const { reply: out } = await passkeyLogin(t, r.d);
     expect(out.error).toBeUndefined();
     await t.waitUntil(() => r.sent.some((s) => s.path === '/v1/wallets/fingerprints/confirm'), 'the confirm');

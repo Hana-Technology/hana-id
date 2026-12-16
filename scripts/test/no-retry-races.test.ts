@@ -57,6 +57,8 @@ const NOT_RACES: Record<string, string> = {
   'packages/web/test/vault/linking.test.ts > hana.account() calls within ACCOUNT_CACHE_MS share one get_account read; a later call reads again (W-L4)': 'read sharing: how many reads, not a security property',
   'scripts/test/anvil.test.ts > anvils started at once with the same chain id are each their own: own port, own state, own stop': 'the test tooling’s own nodes, not the product',
   'scripts/test/verify.test.ts > unit tests: the API\'s suite first, in a lane of its own; the rest ${V.UNIT_CONCURRENCY - 1} at a time beside it (${V.UNIT_CONCURRENCY} packages in all, D140, D942)': '"UNIT_CONCURRENCY" is verify’s own setting, not a race',
+  'apps/api/test/passkey-late-outcomes.test.ts > one read of each transaction a run (no polling), and at most LATE_CALL_BUDGET calls a run: the rows that don’t fit wait, untouched': 'rows read back side by side; the cron runs in order (a call count, not a race)',
+  'apps/api/test/passkey-late-outcomes.test.ts > with four RPC endpoints (sandbox-dev) a late address refusal fits whole as a run’s first row; five of them are recorded one a run, none starved, each run within its budget': 'rows read back side by side; the cron runs in order (a call budget, not a race)',
 };
 
 /** The text between the bracket at `open` and its match. */

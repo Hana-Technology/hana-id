@@ -22,6 +22,7 @@ beforeAll(async () => {
       // D1060's migration, on a line of its own (gitleaks' generic rule reads a name after `…key…sql', ` as a key).
       '0049_removal_burst_alarm.sql',
       '0050_sessions_floor.sql',
+      '0051_passkey_late_outcomes.sql',
   ]);
   await applyD1Migrations(db, migrations.slice(0, 2));
   await db.prepare("INSERT INTO apps (id, name, scope_id, publishable_key) VALUES ('old', 'Old', 's1', 'pk_test_old')").run();

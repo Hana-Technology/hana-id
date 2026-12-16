@@ -2800,6 +2800,33 @@ still to set (`operations.md` "Switching passkeys on (sandbox-dev)").
 
 **Address impact: none.** No path, key or derivation input changes.
 
+### A passkey relay's late outcome (D972 T8, D1097; migration 0051; built, unreachable in every env)
+
+Every passkey relay (`/v1/login`, Home's derive, the link and removal routes) is recorded wherever its answer is
+heard, so a refusal is never lost because nobody was waiting (`security.md` "Slots nobody settles").
+
+1. The route takes its open-relay slot and passes the relayer a **ticket** with the relay's deadline
+   (`passkey/relay.ts` `lateTicket`, `relayer-pool.ts` `opts.late`): the app (null for Home), the request id and
+   endpoint, the proof's passkey domain and web address and whether they were in force, and the slot's lease (its id
+   and the two rate limiter objects' Durable Object ids). No proof, token, key, `sub` or IP address.
+2. The relayer object (`RelayerKey.relay`, 7th argument) writes one `passkey_late_outcomes` row in D1 for a relay that
+   ended in a failure naming a transaction that may have run (a refusal, the deadline's `timeout` after the send, an
+   unread outcome), before it answers, at most 3 s (`passkey/late-queue.ts`). It judges nothing. Successes, and
+   failures that never ran, write nothing; no other caller passes a ticket.
+3. The request's own wait, when it hears a refusal, takes the row (`claimOnTime`: `pending` to `on_time`) and records
+   it as before (`settledPasskeyRelayRecorded`).
+4. The API's minute cron (`passkey/late.ts` `settleLatePasskeyOutcomes`) takes the rows still `pending` a minute
+   after their write, one after another within a budget of 20 outbound calls a run (or one row's worst case, 21 with four RPC
+   endpoints): one read of each transaction's
+   outcome from the chain (no polling; the row holds no refusal text), then judged as the request would have, the row
+   taken (`recorded` or `no_verdict`) and recorded, with `late: true` in the event and the log line; on a mismatch the
+   address's slot is held for an hour. It never gives a slot back (leases end by themselves). An outcome not known
+   yet, or a second look that could not read the address list, waits for the next run; a transaction unknown with
+   the key's nonce past it in two runs is dropped (no verdict); after 24 h a row is given up
+   (`passkey_late_outcome_unread`). Rows are deleted 7 days after their write (hourly).
+
+One conditional UPDATE decides who takes a row, so each refusal is recorded once. **Address impact: none.**
+
 ### The vault's passkey sign-in (passkey-spec.md piece 6, PR 6-1, D1033; built, unreachable in every env)
 
 What the vault does with a passkey's answer (`packages/web/src/vault/passkey.ts`, `login.ts` `passkeyLogin`). **No

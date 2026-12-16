@@ -1,4 +1,5 @@
-// Sui personal-message signing (phase 2a, D1112): which bytes the Sui key may sign as a personal message, and how.
+// Sui personal-message signing (phase 2a, D1112, D1111): which bytes the Sui key may sign as a personal message,
+// and how.
 //
 // What is signed (as @mysten/sui 3.1.2 `signPersonalMessage`): Ed25519 over
 //   BLAKE2b-256( intent [3, 0, 0] ‖ ULEB128(length) ‖ message )

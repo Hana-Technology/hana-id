@@ -1643,9 +1643,9 @@ the same as a transaction's, so `packages/core/src/solana/message.ts` `classifyS
 the vault before any popup, in the window on its own decode, and in the signer `signSolanaMessage` from its own key's
 address) signs exactly two forms, 1 to 65,535 bytes in all:
 
-- **Readable text**: valid UTF-8 and display-safe (`isDisplaySafeText`) with, on Solana only, no default-ignorable
+- **Readable text**: valid UTF-8 and display-safe (`isDisplaySafeText`) with, on Solana and Sui (D1112), no default-ignorable
   code point, no blank-looking character (U+2800, U+3000, U+00A0, U+1D159), no `\r` but before `\n`, no enclosing or
-  overlay mark and no more than two combining marks in a row (`SOLANA_MAX_MARKS`, D1110; other chains keep the
+  overlay mark and no more than two combining marks in a row (`SOLANA_MAX_MARKS`, D1110; the other chains keep the
   display-safe rule as it is), a first byte of 0x20 or more, not starting
   with `hana-id`, not holding the user's raw 32-byte public key at any offset, and not accepted by the strict
   transaction decoder.
@@ -1673,7 +1673,7 @@ message"), a v0 message's "App ID" (base58, the app's claim), the size and the b
 `signedMessage` always exactly the bytes sent. `hana.solana.offchainMessage(text)` builds the version 1 off-chain
 message of `text` for the user's address alone (`encodeSolanaOffchainMessageV1`).
 
-### Sui requests (phase 1, D1095, D1103; personal messages, phase 2a, D1112; built, switched off in every env)
+### Sui requests (phase 1, D1095, D1103; personal messages, phase 2a, D1112, D1111; built, switched off in every env)
 
 The user's Sui address is `"0x"` ‖ hex(BLAKE2b-256(`0x00` ‖ the `("sui", "ed25519")` key's public key)) (Key
 derivation, below): its own key, never the Stellar, NEAR or Solana one. Everything Sui is behind the manifest's `sui`
@@ -1726,7 +1726,7 @@ transaction": To, Amount (SUI and MIST), Max fee (SUI and MIST) and Transaction 
 bytes) and returns `{bytes, signature, digest}` (`signature` base64 of `0x00 ‖ signature ‖ public key`, `digest` the
 transaction's base58 id), ready for `executeTransaction`.
 
-**Personal messages (phase 2a, D1112).** `sui_signPersonalMessage {message}` (base64 of the bytes; the port takes any
+**Personal messages (phase 2a, D1112, D1111).** `sui_signPersonalMessage {message}` (base64 of the bytes; the port takes any
 size up to the sign cap, an empty one included, so the vault can say why it refuses one). Approval kind `sui_message`,
 no context (a message names no network), never auto-approved (`NEVER_AUTO_APPROVED_KINDS`), no provider asked. The
 signer (`sui/sign.ts` `signSuiPersonalMessage`) signs Ed25519 over BLAKE2b-256(`[3, 0, 0]` ‖ ULEB128(length) ‖ bytes),

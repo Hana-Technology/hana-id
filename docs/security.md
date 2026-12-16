@@ -4150,12 +4150,12 @@ handshake removes the frame and closes its port, as `destroy()` does.
   deliberate difference from `personal_sign`, where a prefix makes them harmless), and the same function
   (`solana/message.ts` `classifySolanaMessage`) in the vault before any popup, the window and the signer (from its
   own key's address) signs only:
-  - **readable text**: 1 to 65,535 bytes, valid UTF-8 and display-safe with, on Solana only, no default-ignorable
+  - **readable text**: 1 to 65,535 bytes, valid UTF-8 and display-safe with, on Solana and Sui (D1112), no default-ignorable
     code point, no blank-looking character (U+2800, U+3000, U+00A0, U+1D159), no `\r` but before `\n`, no enclosing
     (`\p{Me}`) or overlay mark (U+0334–U+0338, U+20D2–U+20D3, U+20D8–U+20DA, U+20E5–U+20E6, U+20EA–U+20EB: they
     strike through or deface a letter) and no more than two combining marks in a row (D1110: Hindi, Tamil, Thai and
     vowelled Arabic sign; a taller stack, which can hide the character under it, is refused, other joining
-    characters counted with the marks; other chains keep the display-safe rule as it is), a first byte of 0x20 or more (no tab or line
+    characters counted with the marks; the other chains keep the display-safe rule as it is), a first byte of 0x20 or more (no tab or line
     break first), not starting with `hana-id`, accepted by no strict transaction decoder, and **not holding the user's
     raw 32-byte public key at any offset**. The last is the main rule: the network accepts a signature for a
     transaction only against a key listed in the signed bytes (signers are always in the message's own key list,
@@ -4216,7 +4216,7 @@ handshake removes the frame and closes its port, as `destroy()` does.
   provider's answer is read up to 16 KiB with an 8 s limit, no credentials, no referrer and no redirects; no Sui kind is
   auto-approved; an export's `key_exported` row names `sui` (migration 0053); the export shows `suiprivkey1…` only in a
   build with the switch (`config_mismatch` otherwise).
-- Sui personal messages, phase 2a (D1112; built, behind the same switch and SDK gate): Sui signs a personal message as
+- Sui personal messages, phase 2a (D1112, D1111; built, behind the same switch and SDK gate): Sui signs a personal message as
   Ed25519 over BLAKE2b-256(`[3, 0, 0]` ‖ ULEB128(length) ‖ message) and a transaction over BLAKE2b-256(`[0, 0, 0]` ‖
   bcs(TransactionData)), so **a message signature is never a transaction signature**, for any bytes (a real
   transaction's included), on any network, nor the reverse: one signature for both would need a BLAKE2b-256 collision.

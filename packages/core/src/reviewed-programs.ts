@@ -71,7 +71,9 @@ export interface ProgramReview {
  *   fee of Sodax's or the solver's own, and nothing compares the fee with anything;
  * - `cancelIntent` pays the receiver its share for a part already filled and refunds the rest, fee included, to the
  *   intent's source address (184 to 196): with partial fills refused (the reader), nothing is filled before a cancel;
- * - in an array envelope (type 0) only the first fee entry counts (IntentDataLib.sol 93): the reader refuses arrays;
+ * - in an array envelope (type 0) a fee entry is taken while the fee taken so far is fee 0 to the zero address
+ *   (IntentDataLib.sol 93): the first entry that isn't all zero counts, so `[fee(0, 0), fee(x, r)]` pays `x` to `r`,
+ *   and any later entry is ignored. The reader refuses every array;
  *   an unknown type byte is ignored by the contract (getData returns no fee, 84): the reader refuses it.
  * Any change of the implementation or its code (the upgrade watch, scripts/check-reviewed-programs.ts) means this no
  * longer describes what runs: the record and this pin must change together, and a review's `fees` must name the new

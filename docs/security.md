@@ -5128,12 +5128,16 @@ call, so it rests on gates that all fail closed:
   fee and its receiver whole, adds the amber "The fee is {n}% of what you send." above 1%, and claims nothing about
   the receiver. It shows only under an entry whose review covers the fee (`fees` equal to the pin, which a core test
   holds equal to the upgrade watch's record), and only for exactly one 65-byte fee entry with the sums exact. An array
-  envelope (where the chain pays only the first fee entry), a hook, a delivery entry, an unknown type, a zero fee or
+  envelope (where the chain pays the first fee entry that isn't fee 0 to the zero address, so an all-zero entry
+  first hides the one that is paid), a hook, a delivery entry, an unknown type, a zero fee or
   receiver, or any byte more or less is today's red. A partner page that sets a large fee gets the amber line; one
   that hides a fee can't (the fee is in the bytes, and anything not read is red).
 - **What isn't claimed**: that Sodax's solver fills the intent, the refund path (S1), or that the fee receiver is the
   partner (nothing on chain says whose it is). The partner fee row rests on the code read on 2026-12-16; an upgrade
-  of the intents contract is open issue (u). The digest is unchanged: the card decides what is shown, never what is
+  of the intents contract is open issue (u). **The window can't see an upgrade**: the pin is in the deployed build,
+  not read from the chain, so after Sodax upgrades the intents contract every deployed window keeps showing the row
+  (and the swap cards) until a person runs `check-reviewed-programs`, switches the reviewed calls off and redeploys
+  the pages. The digest is unchanged: the card decides what is shown, never what is
   signed.
 - **The e2e suite's test-signed list** lives in `apps/e2e/src/reviewed-calls-fixture.ts` (its records name notes that
   don't exist, with a fixed test hash its own notes table holds). Only a copy of the web package built for one e2e env
@@ -7492,7 +7496,8 @@ agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.
   close to each other; any difference, a disagreement, a stale or lagging provider or an empty answer fails, names the
   reviewed readings the program carries (the partner fee row for the intents contract), and the runbook says to switch the
   reviewed calls off (simpler approvals piece 6's `approvalWindow.reviewedPrograms`, once built) until a re-review. It
-  detects only when someone runs it; nothing alerts by itself until a watchdog probe exists. Not known (asked of
+  detects only when someone runs it; nothing alerts by itself until a watchdog probe exists. Until then a deployed
+  window keeps showing the reviewed cards and the partner fee row after an upgrade: the window itself reads no chain. Not known (asked of
   Sodax, S4): who the signers are, and whether upgrades are announced.
 
 **(r) The mainnet demo's USDC bridge didn't bind the spoke `to` (the hub wallet). Fixed, live on sandbox-dev (D476; security review of 2026-11-09, High).** A compromised page on the allowed app could build a correct bridge with the user's own recipient and set `to` to another hub wallet: the funds are delivered there first, and the popup still showed the user's own recipient. `checkBridgeCalls` now requires `to` to be exactly the signing address's own hub wallet, computed offline (`sodaxHubWallet`, the same maths in the vault and the popup, no network read at signing), so the vault refuses before any popup and the popup names a recipient only once the hub wallet is verified. Tests: `packages/core/test/mainnet-demo.test.ts` (the factory's own answers as vectors; empty, wrong length, another user's, the wrong chain's relay id, both directions and both modes), `packages/web/test/vault/mainnet-demo.test.ts`, `packages/web/test/auth/approve-page.test.ts`. Residual: the formula is what the factory's UUPS implementation `0x0b45be992010f95d428c03cc67751827ed65cf9a` computes on 2026-11-09; the owner can upgrade it, and a change that alters the derivation makes bridges refused until the formula is reviewed and rebuilt (fail closed). The check proves the address, not the wallet's code. Extended to swaps and plain deposits (from `fix/demo-swap-hub-wallet`, live on sandbox-dev, D492): the check now sits in `checkSodaxHubCalls` and covers every Sodax deposit, so a factory upgrade that changes the derivation refuses them all. A swap's intent is bound with it: creator, source, destination, solver, data and output asset (D492), closing the spec's R5 for where a swap's output goes. Still open: the intent's minimum output isn't enforced, so a compromised page can set it to almost nothing and a filler could take the deposit for dust, bounded by the $9.99 cap. The popup shows the minimum, so the user can see it before approving.

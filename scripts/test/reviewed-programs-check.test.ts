@@ -443,6 +443,38 @@ describe('a provider stuck on old state, or behind the other, fails', () => {
     expect(r.at.sonic).toBeUndefined();
   });
 
+  // Piece D: a network-level failure on Sonic leaves the intents contract unchecked, so the fee row is named too.
+  const FEE_AFFECTED = 'sodax-intents differs or wasn’t read: it carries sodax-base-swap, sodax-stellar-swap, the partner fee row (SODAX_FEE_READING)';
+  it('a Sonic block mismatch names every Sonic program as affected, the partner fee row with the intents contract', async () => {
+    const r = await check(world((h) => (h[SONIC_A]!.evm!.fork = 'other')));
+    // No failure names a program: the network's alone.
+    expect(r.failures.some((f) => f.startsWith(`reviewed-programs ${INTENTS.id}:`))).toBe(false);
+    expect(r.affects).toContain(FEE_AFFECTED);
+    for (const p of RECORD.programs) expect(r.affects.some((a) => a.startsWith(`${p.id} `))).toBe(p.network === 'sonic');
+    const lines: string[] = [];
+    await checkReviewedProgramsMain(['sandbox-dev'], { fetch: world((h) => (h[SONIC_A]!.evm!.fork = 'other')).fetch, log: (l) => lines.push(l), loadManifest: () => env, now: NOW, record: RECORD });
+    expect(lines).toContain(`  affected: ${FEE_AFFECTED}`);
+  });
+
+  it('a stale Sonic provider, or one behind, names the partner fee row; a stale Base one does not', async () => {
+    const stale = await check(world((h) => (h[SONIC_B]!.evm!.timestamp = NOW_S - MAX_HEAD_AGE_S - 1)));
+    expect(stale.affects).toContain(FEE_AFFECTED);
+    const gap = RECORD.networks.sonic.maxHeightGap;
+    const behind = await check(world((h) => (h[SONIC_B]!.evm!.block = h[SONIC_A]!.evm!.block + gap + 1)));
+    expect(behind.failures.some((f) => f.startsWith("reviewed-programs Sonic: the providers' latest blocks are"))).toBe(true);
+    expect(behind.affects).toContain(FEE_AFFECTED);
+    const base = await check(world((h) => (h[BASE_B]!.evm!.timestamp = NOW_S - MAX_HEAD_AGE_S - 1)));
+    expect(base.affects.length).toBeGreaterThan(0);
+    expect(base.affects.some((a) => a.includes('the partner fee row'))).toBe(false);
+  });
+
+  it("the record's Sonic providers not two independent https ones: the fee row is named", async () => {
+    const [a] = RECORD.networks.sonic.providers;
+    const r = await checkReviewedPrograms({ fetch: world().fetch, now: NOW, record: { ...RECORD, networks: { ...RECORD.networks, sonic: { ...RECORD.networks.sonic, providers: [a!, a!] } } } });
+    expect(r.failures).toContain('reviewed-programs: the record must name two providers of Sonic, on different hosts and run by different operators');
+    expect(r.affects).toContain(FEE_AFFECTED);
+  });
+
   it('Stellar: a latest ledger older than MAX_HEAD_AGE_S, and ledgers further apart than maxHeightGap', async () => {
     const stale = await check(world((h) => (h[XLM_B]!.stellar!.closeTime = NOW_S - MAX_HEAD_AGE_S - 30)));
     expect(stale.failures).toContain(`reviewed-programs Stellar: ${XLM_B}'s latest ledger 66005064 is ${MAX_HEAD_AGE_S + 30} s old (more than ${MAX_HEAD_AGE_S} s): the provider may be stuck`);

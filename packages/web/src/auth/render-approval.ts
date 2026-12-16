@@ -1621,7 +1621,9 @@ function movementsCard(d: Dom, moves: readonly SummaryMovement[], book: IdBook, 
     if (dir === 'in' || (dir !== 'fee' && idKey(who) === idKey(me))) return rows(d, [row(d, label, MOVE_TEXT.yourAccount)], 'jp-kv move-who');
     if (!isLongId(who)) return rows(d, [row(d, label, mono(d, who))], 'jp-kv move-who');
     const named = n ? `${label} (${n})` : label;
-    if (whole.has(idKey(who))) return rows(d, [row(d, named, d.h('code', { class: 'mono short-id', attrs: { 'aria-hidden': 'true' } }, shortId(who)), d.h('span', { class: 'sr-only' }, ' (written out above)'))], 'jp-kv move-who');
+    // A fee's receiver never by a short form pointing above: the same address above is a program on the request's own
+    // chain (Base's Sodax Asset Manager), which on Sodax's hub is not that program.
+    if (dir !== 'fee' && whole.has(idKey(who))) return rows(d, [row(d, named, d.h('code', { class: 'mono short-id', attrs: { 'aria-hidden': 'true' } }, shortId(who)), d.h('span', { class: 'sr-only' }, ' (written out above)'))], 'jp-kv move-who');
     whole.add(idKey(who));
     // Piece 6: a program by Journear's own name for it (its verified list), then its address whole.
     if (m?.counterpartyName !== undefined) return rows(d, [row(d, named, d.h('span', { class: 'program-named' }, d.h('strong', {}, m.counterpartyName), fullId(d, who, COUNTERPARTY_GROUPS)))], 'jp-kv id-rows move-who');

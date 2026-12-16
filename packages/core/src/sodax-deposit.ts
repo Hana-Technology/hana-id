@@ -374,7 +374,8 @@ const FEE_ENTRY_LENGTH = 65;
 /**
  * An intent's `data` as exactly one partner fee entry, as `createIntentFeeData` encodes it: 65 bytes, the type byte 1,
  * the fee as a word (above 0), the receiver as a word with 12 zero bytes then a non-zero address. Anything else (an
- * array envelope, which can hold several fee entries of which only the first counts on chain; a hook; a delivery entry;
+ * array envelope, which can hold several fee entries of which the chain pays the first that isn't fee 0 to the zero
+ * address; a hook; a delivery entry;
  * a type the contract ignores; trailing bytes; a dirty or zero address; a zero fee) is not read.
  */
 function swapFeeEntry(data: Uint8Array): SodaxSwapFee {

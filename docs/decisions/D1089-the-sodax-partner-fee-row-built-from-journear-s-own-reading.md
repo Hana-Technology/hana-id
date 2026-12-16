@@ -13,7 +13,9 @@
      solver gets `inputAmount` (248) and all the output goes to `dstAddress` (229); there is no cap and no fee of
      Sodax's or the solver's own, and nothing checks the fee against anything; a cancel pays the receiver its share of
      any part already filled and refunds the rest, fee included, to the intent's source (184 to 196); in an array
-     envelope only the first fee entry counts (IntentDataLib.sol 93), and an unknown type byte is ignored (84).
+     envelope a fee entry is taken while the fee taken so far is fee 0 to the zero address (IntentDataLib.sol 93),
+     so the first entry that isn't all zero counts (`[fee(0, 0), fee(x, r)]` pays the second) and later ones are
+     ignored; an unknown type byte is ignored (84). The reader refuses every array.
   2. **The code is the recorded code** (condition 1). On 2026-12-16, by public read-only calls to both of the
      record's Sonic providers (`rpc.soniclabs.com` at block 84,164,689 and `sonic-rpc.publicnode.com` at 84,164,692,
      both chain id 146): the proxy's EIP-1967 implementation slot holds `0x6695…b512` on both; `eth_getCode` of that

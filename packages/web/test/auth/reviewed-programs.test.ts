@@ -294,6 +294,20 @@ describe('piece D: the partner fee’s "Fee" row (D1089)', () => {
     expect(who.textContent).not.toContain('Your account');
   });
 
+  it('a fee receiver equal to the program above (Base’s Sodax Asset Manager) is still whole, never "(written out above)"', () => {
+    const program = REVIEWED_PROGRAMS.find((e) => e.id === 'sodax-base-swap')!.program;
+    const s = evmSubject(baseSwapWith(swapFixture('Base USDC → Stellar XLM', 'percentage'), (i) => ({ ...i, data: feeEntry(10_000n, program) })));
+    shown(ON, s, {}, SIGNED_FEES);
+    expect(title()).toBe('Swap on Sodax');
+    // The program's row names it and writes it whole; the fee's row writes it whole again, with no short form.
+    expect(document.querySelector('.moves .group.out .program-named')?.textContent).toContain('Sodax Asset Manager');
+    const who = feeGroup()!.querySelector('.move-who')!;
+    expect(who.textContent?.replace(/\s+/gu, '').toLowerCase()).toContain(program.toLowerCase());
+    expect(who.textContent).not.toContain('written out above');
+    expect(who.querySelector('.short-id')).toBeNull();
+    expect(who.textContent).not.toContain('Sodax Asset Manager');
+  });
+
   it('intent data that isn’t exactly one fee entry: today’s red window', () => {
     const s = evmSubject(baseSwapWith(swapFixture('Base USDC → Stellar XLM', 'percentage'), (i) => ({ ...i, data: `0x02${feeEntry(10_000n, FIXTURE_FEE_RECEIVER).slice(4)}` as `0x${string}` })));
     expect(shown(ON, s, {}, SIGNED_FEES)).toBe(shown(ENV, s));

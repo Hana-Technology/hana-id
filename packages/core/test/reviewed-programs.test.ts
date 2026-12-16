@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { StrKey, xdr } from '@stellar/stellar-base';
-import { type Hex, decodeFunctionData, encodeFunctionData } from 'viem';
+import { type Hex, decodeFunctionData, encodeAbiParameters, encodeFunctionData, parseAbiParameters } from 'viem';
 import { describe, expect, it } from 'vitest';
 import { decodeApprovalRequest } from '../src/decode/request.ts';
 import { type ApprovalSummary, PAYS_SOMEONE_ELSE_TEXT, RECEIVER_UNCHECKED_TEXT, type SummaryContext, feePercent, highFeeText, summarizeApproval, summaryString, summaryTitle } from '../src/decode/summary.ts';
@@ -551,7 +551,9 @@ describe('with the swap entries signed and their review covering the fee: the "F
   it('intent data that isn’t exactly one fee entry: today’s red, under a review that covers fees', () => {
     const fee = feeEntry(1000n, FIXTURE_FEE_RECEIVER);
     const c = swapFixture('Base USDC → Stellar XLM', 'amount');
-    for (const data of [`0x00${fee.slice(4)}`, `0x02${fee.slice(4)}`, `0x03${fee.slice(4)}`, `${fee}00`, feeEntry(0n, FIXTURE_FEE_RECEIVER), feeEntry(1000n, '0x0000000000000000000000000000000000000000')] as Hex[]) {
+    // An array of an all-zero fee entry and then a real one: the chain pays the second (IntentDataLib.sol 93).
+    const zeroThenReal = `0x00${encodeAbiParameters(parseAbiParameters('((uint8 dataType, bytes data)[] data)'), [{ data: [feeEntry(0n, '0x0000000000000000000000000000000000000000'), fee].map((e) => ({ dataType: 1, data: `0x${e.slice(4)}` as Hex })) }]).slice(2)}`;
+    for (const data of [zeroThenReal, `0x00${fee.slice(4)}`, `0x02${fee.slice(4)}`, `0x03${fee.slice(4)}`, `${fee}00`, feeEntry(0n, FIXTURE_FEE_RECEIVER), feeEntry(1000n, '0x0000000000000000000000000000000000000000')] as Hex[]) {
       const s = evmSubject(baseSwapWith(c, (i) => ({ ...i, data })));
       expect(feeReading(s), data).toBeNull();
       expect(feeSummary(s)).toEqual(today(s));

@@ -3555,7 +3555,9 @@ The "Fee" row rests on Journear's reading of Sodax's intents implementation, pin
 `sodax-intents` it prints `affected: sodax-intents … it carries sodax-base-swap, sodax-stellar-swap, the partner fee
 row (SODAX_FEE_READING)`: switch the reviewed calls off as below. Recording the new code (a re-review) means changing
 the record and `SODAX_FEE_READING` together in one PR; a signed `fees` then no longer matches, so the row stays off
-until the two people sign again.
+until the two people sign again. **Nothing turns the row off by itself:** the window reads no chain, so after a Sodax
+upgrade every deployed window keeps showing the row (and the swap cards) until a person runs the check, switches the
+reviewed calls off and deploys the pages (`security.md` open issue (u)).
 
 ### Switching it on for a testnet env (decided by the Tech Lead)
 
@@ -8354,7 +8356,8 @@ output with the deploy's notes.
 down, refuses, is on another chain, is stuck (its latest block or ledger more than 5 minutes old) or behind the other
 (more than the gap), when they name different blocks at the height read, or when one answers empty. An empty answer is never read as a value: no code (`0x`) is never
 hashed, a storage word must be 32 bytes, a missing ledger entry fails. Each `FAIL` line names the program, the value,
-the provider and what the record says. Then one `affected:` line per failing program names the reviewed readings it carries (the
+the provider and what the record says. Then one `affected:` line per program left unchecked (its own failure, or its network's: a provider stuck, behind
+or on another fork, or the record's providers of that network) names the reviewed readings it carries (the
 reviewed calls whose `code` records name it, and "the partner fee row (SODAX_FEE_READING)" for `sodax-intents`, piece
 D); deploy-check prints the same lines under its `reviewed-programs` group.
 

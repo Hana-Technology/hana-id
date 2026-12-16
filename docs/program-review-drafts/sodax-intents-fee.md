@@ -39,8 +39,9 @@ Recommended for the second person, not done by the agent (its compiler download 
    already filled (IntentDataLib.sol 42 to 47); the rest of the input and of the fee is refunded to `srcAddress` on
    `srcChain` (190, 196). With partial fills refused nothing is filled before a cancel, so a cancel pays no fee.
 5. **How `data` is read** (IntentDataLib.sol 57 to 104): empty is no fee (59); the first byte is the type (117);
-   type 1 is `abi.decode(rest, (FeeData))` (67, 68, 123); type 0 is an array in which only the **first** fee entry
-   counts (93); types 2 and 3 are a hook and a delivery payload; any other type is ignored (84: no fee, no hook). The
+   type 1 is `abi.decode(rest, (FeeData))` (67, 68, 123); type 0 is an array in which a fee entry is taken while the
+   fee taken so far is fee 0 to the zero address (93): the **first entry that isn't all zero** counts, so
+   `[fee(0, 0), fee(x, r)]` pays `x` to `r`, and later entries are ignored; types 2 and 3 are a hook and a delivery payload; any other type is ignored (84: no fee, no hook). The
    reader takes exactly one 65-byte type-1 entry (non-zero fee, clean non-zero address) and refuses everything else,
    arrays included.
 

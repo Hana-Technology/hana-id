@@ -523,8 +523,14 @@ export async function checkReviewedPrograms(opts: { fetch: typeof fetch; now?: (
   const stellar = record.programs.filter((p): p is StellarContractRecord => p.kind === 'stellar-contract');
   if (stellar.length > 0) await checkStellar(out, record.networks.stellar, stellar, opts.fetch, nowS);
   if (record.programs.length === 0) out.failures.push(`${TAG}: the record lists no program`);
+  // A program is affected by its own failures and by its network's (a provider stuck, behind, on another fork, or the
+  // record's providers of that network not two independent https ones): either way it wasn't checked.
+  const networkFailed = (net: { name: string; providers: readonly ProgramProvider[] }): boolean => {
+    const problem = providersProblem(net);
+    return out.failures.some((f) => f.startsWith(`${TAG} ${net.name}:`) || (problem !== null && f === problem));
+  };
   for (const p of record.programs) {
-    if (!out.failures.some((f) => f.startsWith(`${TAG} ${p.id}:`))) continue;
+    if (!out.failures.some((f) => f.startsWith(`${TAG} ${p.id}:`)) && !networkFailed(record.networks[p.network])) continue;
     const on = readingsOn(p.id);
     out.affects.push(`${p.id} differs or wasn’t read: ${on.length > 0 ? `it carries ${on.join(', ')}` : 'no reviewed reading names it'}`);
   }

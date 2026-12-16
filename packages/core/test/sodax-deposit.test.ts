@@ -409,8 +409,10 @@ describe('readSodaxDeposit with `fees: ‘read’` (piece D): one partner fee en
     const arrayOf = (...entries: Hex[]): Hex =>
       `0x00${encodeAbiParameters(parseAbiParameters('((uint8 dataType, bytes data)[] data)'), [{ data: entries.map((e) => ({ dataType: Number.parseInt(e.slice(2, 4), 16), data: `0x${e.slice(4)}` as Hex })) }]).slice(2)}` as Hex;
     const refused: readonly [string, Hex][] = [
-      // Only the first fee entry of an array counts on chain (IntentDataLib.sol 93): an array is refused, whatever it holds.
+      // On chain an array's fee is its first fee entry that isn't fee 0 to the zero address (IntentDataLib.sol 93): an
+      // array is refused, whatever it holds.
       ['an array holding the one fee entry', arrayOf(fee)],
+      ['an array of an all-zero fee entry, then a real one (the chain pays the second)', arrayOf(feeEntry(0n, '0x0000000000000000000000000000000000000000'), fee)],
       ['an array of two equal fee entries', arrayOf(fee, fee)],
       ['an array of two fee entries that differ', arrayOf(feeEntry(1n, FIXTURE_FEE_RECEIVER), fee)],
       ['a hook entry', feeEntry(1000n, FIXTURE_FEE_RECEIVER, { type: 2 })],

@@ -242,8 +242,19 @@ export const GUIDE_PARTS = [
   {
     file: 'guide-near.ts',
     start: '### NEAR',
-    end: '### Raw signing',
+    end: '### Solana (off for now)',
     prelude: ['declare const button: HTMLButtonElement;', 'declare function onSent(transactionHash: string): void;', 'declare function onError(error: unknown): void;'],
+  },
+  {
+    file: 'guide-solana.ts',
+    start: '### Solana (off for now)',
+    end: '### Raw signing',
+    // The sample's @solana/web3.js objects, as far as it uses them (the pack check installs no Solana package).
+    prelude: [
+      'declare const button: HTMLButtonElement;',
+      'declare const tx: { serialize(o: { requireAllSignatures: boolean }): Uint8Array };',
+      'declare const connection: { sendRawTransaction(raw: Uint8Array): Promise<string> };',
+    ],
   },
   {
     file: 'guide-errors.ts',

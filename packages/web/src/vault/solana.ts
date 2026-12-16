@@ -9,6 +9,8 @@ type Fetch = typeof fetch;
 
 /** One provider call's time limit. */
 export const SOLANA_RPC_TIMEOUT_MS = 8_000;
+/** The largest answer read (both calls answer well under 1 KiB): a bigger one fails closed before it is parsed. */
+export const SOLANA_RPC_MAX_BYTES = 16 * 1024;
 
 /** What a check found: every provider vouched for the blockhash, or at least one said it is not current on devnet. */
 export type SolanaBlockhashAnswer = 'valid' | 'not_valid';
@@ -18,6 +20,45 @@ export class SolanaRpcUnavailable extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'SolanaRpcUnavailable';
+  }
+}
+
+/**
+ * The answer's body as text, read as a stream and given up past `max` bytes (a declared length over it is refused
+ * before reading), so a provider can't make the vault hold or parse a large answer. Throws SolanaRpcUnavailable.
+ */
+async function readCapped(res: Response, max: number): Promise<string> {
+  const declared = Number(res.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > max) throw new SolanaRpcUnavailable('Solana RPC: answer too large');
+  if (!res.body) return '';
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > max) {
+        void reader.cancel().catch(() => undefined);
+        throw new SolanaRpcUnavailable('Solana RPC: answer too large');
+      }
+      chunks.push(value);
+    }
+  } catch (e) {
+    if (e instanceof SolanaRpcUnavailable) throw e;
+    throw new SolanaRpcUnavailable('Solana RPC: the answer was cut off');
+  }
+  const all = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) {
+    all.set(c, at);
+    at += c.byteLength;
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(all);
+  } catch {
+    throw new SolanaRpcUnavailable('Solana RPC: malformed response');
   }
 }
 
@@ -58,9 +99,10 @@ export class SolanaView {
         throw new SolanaRpcUnavailable(`Solana RPC: ${method} failed`);
       }
       if (!res.ok) throw new SolanaRpcUnavailable(`Solana RPC HTTP ${res.status}`);
+      const text = await readCapped(res, SOLANA_RPC_MAX_BYTES);
       let body: unknown;
       try {
-        body = await res.json();
+        body = JSON.parse(text);
       } catch {
         throw new SolanaRpcUnavailable('Solana RPC: malformed response');
       }

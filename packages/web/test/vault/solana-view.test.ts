@@ -2,7 +2,7 @@
 // hash and vouch for the blockhash; anything else fails closed.
 import { SOLANA_DEVNET_GENESIS_HASH } from '@hana-id/core';
 import { describe, expect, it } from 'vitest';
-import { SolanaRpcUnavailable, SolanaView } from '../../src/vault/solana.ts';
+import { SOLANA_RPC_MAX_BYTES, SolanaRpcUnavailable, SolanaView } from '../../src/vault/solana.ts';
 
 const A = 'https://a.example';
 const B = 'https://b.example';
@@ -52,6 +52,16 @@ describe('SolanaView.devnetBlockhash', () => {
     ['a bare boolean result', (m, id) => (m === 'getGenesisHash' ? ok(id, SOLANA_DEVNET_GENESIS_HASH) : ok(id, true))],
   ])('fails closed on %s from any one provider', async (_, bad) => {
     await expect(new SolanaView([A, B], fake({ [A]: devnet(true), [B]: bad }).fetchFn).devnetBlockhash(HASH)).rejects.toBeInstanceOf(SolanaRpcUnavailable);
+  });
+
+  it('fails closed on an answer over SOLANA_RPC_MAX_BYTES, declared or streamed, before parsing it', async () => {
+    const big = (_: string, id: number) => new Response(JSON.stringify({ jsonrpc: '2.0', id, result: SOLANA_DEVNET_GENESIS_HASH, pad: 'x'.repeat(SOLANA_RPC_MAX_BYTES) }), { status: 200 });
+    await expect(new SolanaView([A], fake({ [A]: big }).fetchFn).devnetBlockhash(HASH)).rejects.toThrow(/too large/u);
+    const declared: Answer = (_, id) => new Response(JSON.stringify({ jsonrpc: '2.0', id, result: SOLANA_DEVNET_GENESIS_HASH }), { status: 200, headers: { 'content-length': String(SOLANA_RPC_MAX_BYTES + 1) } });
+    await expect(new SolanaView([A], fake({ [A]: declared }).fetchFn).devnetBlockhash(HASH)).rejects.toThrow(/too large/u);
+    // Just under the cap is read.
+    const near: Answer = (m, id) => new Response(JSON.stringify({ jsonrpc: '2.0', id, result: m === 'getGenesisHash' ? SOLANA_DEVNET_GENESIS_HASH : { value: true }, pad: 'x'.repeat(SOLANA_RPC_MAX_BYTES - 200) }), { status: 200 });
+    expect(await new SolanaView([A], fake({ [A]: near }).fetchFn).devnetBlockhash(HASH)).toBe('valid');
   });
 
   it('gives up on a provider that hangs past its time limit', async () => {

@@ -1367,6 +1367,16 @@ export class Vault {
     return this.sdkTakesSolana && this.sdkTakesNear && a.solana !== undefined ? { ...base, solana: a.solana } : base;
   }
 
+  /**
+   * The addresses a sign request may name: the session's, with `solana` only for an SDK that takes it (SOLANA_SDK_MIN
+   * or later), as the addresses it is told and the export (an older SDK's page never saw the address).
+   */
+  private signingAddresses(a: SessionAddresses): SessionAddresses {
+    if (a.solana === undefined || this.sdkTakesSolana) return a;
+    const { solana: _s, ...rest } = a;
+    return rest;
+  }
+
   /** `{solana}` for a session's addresses: derived from PRK only in a build with the Solana switch on; else nothing. */
   private solanaOf(prk: Uint8Array): { solana?: string } {
     return this.env.solana ? { solana: chainAddress(prk, 'solana') } : {};
@@ -3263,7 +3273,7 @@ export class Vault {
       // In a build that may sign under the mainnet demo (D428), a mainnet request's network check waits for sign(),
       // which reads whether the app has the demo on (fresh) before deciding; every other check runs here.
       const deferMainnet = this.demoBuild && Vault.namesMainnet(r as SignRequest);
-      approvalSubject(r as SignRequest, addresses, { rawSign: 'approval', testApp: this.testApp && !deferMainnet, reservedEvmDigests: this.reservedEvmDigests(addresses.evm) });
+      approvalSubject(r as SignRequest, this.signingAddresses(addresses), { rawSign: 'approval', testApp: this.testApp && !deferMainnet, reservedEvmDigests: this.reservedEvmDigests(addresses.evm) });
       return;
     }
     if (r.method === 'hana_export' && this.exportJob) throw new VaultError('busy', 'An export is already running');
@@ -4688,7 +4698,7 @@ export class Vault {
     const demo = this.testApp && Vault.namesMainnet(request);
     const mainnetDemo = demo ? await this.freshMainnetDemo() : null;
     if (this.live() !== s) throw sessionEnded(s);
-    const subject = this.subjectOf(request, s.addresses, { rawSign, testApp: this.testApp, mainnetDemo, reservedEvmDigests: this.reservedEvmDigests(s.addresses.evm) });
+    const subject = this.subjectOf(request, this.signingAddresses(s.addresses), { rawSign, testApp: this.testApp, mainnetDemo, reservedEvmDigests: this.reservedEvmDigests(s.addresses.evm) });
     // D726: NEAR's bytes name no network, so the network a request claims is checked on this env's RPC before any
     // popup (a refusal costs no click). A transaction's block hash ties it to one network: every app's testnet claim
     // must name a testnet block (the popup then shows the network as checked), and a mainnet claim must not. A test

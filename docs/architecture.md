@@ -1252,7 +1252,7 @@ under them that says what turns the button on (D878; the guard is called first, 
 touch the guard; the overflow note is measured again when they toggle.
 The guard, its timings and the facts decoded didn't change. The vault recomputes the digest from the queued request
 and signs only on a match, deriving the chain key from PRK per signature and zeroing it (`withChainKey`,
-`derivation.ts:98`). After an answer the popup says what the answer did ("Approved", "Rejected", or for a consent
+`derivation.ts:149`). After an answer the popup says what the answer did ("Approved", "Rejected", or for a consent
 "Allowed", "Not allowed") and counts down the 15 s it stays open for a follow-up, with Close now, which posts
 `hana:approve-bye` as the timeout does (D471); a request the vault sent while that bye was on its way (the next of
 a queue crossing Close now, for instance on "Still checking") was never seen and is queued again for the launcher,
@@ -1583,7 +1583,8 @@ Solana request and export is refused (4200), no provider is asked.
 With it, the vault derives the address from PRK at login and every unlock (`vault.ts` `solanaOf`) and never stores
 it: the record, the wallet proofs and `POST /v1/wallets/record` stay as they were (the record's Solana entry is the
 study's phase S4). `PortAddresses` gains an optional `solana`, sent only to an SDK whose hello names `SOLANA_SDK_MIN`
-(0.9.0) or later. The SDK's `hana.solana` (`packages/web/src/client/solana.ts`) has `address`, `publicKey` and
+(0.9.0) or later; an older SDK can't sign for or export it either (`signingAddresses`, 4200). The approval window
+refuses a Solana request itself in a build without the switch (shown unreadable, no Approve). The SDK's `hana.solana` (`packages/web/src/client/solana.ts`) has `address`, `publicKey` and
 `signTransaction({ network: 'devnet', transaction })`; `hana.exportKey('solana')` exports the key.
 
 `solana_signTransaction {network: 'devnet', transaction}` (base64 of a wire transaction, at most 1,232 bytes; approval
@@ -1600,7 +1601,7 @@ AdvanceNonceAccount), `solana_not_a_transfer`, `solana_lookup_tables`, `solana_o
 A Solana message names no network, so before any popup the vault asks every provider in the block (`vault/solana.ts`
 `SolanaView`), each time and at once: `getGenesisHash` (must be devnet's, `SOLANA_DEVNET_GENESIS_HASH` in core) and
 `isBlockhashValid(recentBlockhash, {commitment: 'processed'})` (must be true on every one), with no credentials, no
-referrer and no redirects; a provider that fails, answers out of shape or is another cluster is `api_unavailable`
+referrer and no redirects, each answer read up to `SOLANA_RPC_MAX_BYTES` (16 KiB) and refused past it; a provider that fails, answers out of shape or is another cluster is `api_unavailable`
 (`solana_rpc_unavailable`), a blockhash any of them doesn't vouch for is 4100 `solana_blockhash_unknown`. One
 provider is enough (D1098 point 4). The window shows the EVM plain send's words ("{App} wants to send 0.5 SOL to
 {recipient}", the network "Solana (test network)", the fee exact: 5,000 lamports per signature), the "What changes"

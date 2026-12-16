@@ -1112,6 +1112,9 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     let decoded: DecodedApproval | null = null;
     let problem = '';
     try {
+      // A Solana request only in a build with the Solana switch on (the vault has no Solana address otherwise): this
+      // window's own check, not the vault's word. Shown as unreadable, with no Approve.
+      if (msg.chain === 'solana' && !env.solana) throw new DecodeError('unsupported', 'Solana is off in this Journear Passport build');
       // A sponsored action is checked against this build's own sponsor chains (its delegate and relayer) and the page's
       // clock (its deadline), never the vault's word.
       decoded = decodeApprovalRequest(input, { ...(env.evmSponsor ? { sponsorChains: env.evmSponsor } : {}), nowMs: now() });

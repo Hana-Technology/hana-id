@@ -2439,22 +2439,18 @@ signature (base58, the transaction's id) and the signed transaction (base64), wh
 automatically.** Call it in your click handler before any `await`, like the other signing methods
 ([above](#8-signing)). The window shows the amount, the recipient and the network fee.
 
+Before the click, build the transaction with `@solana/web3.js`: `connection = new Connection('https://api.devnet.solana.com')`,
+`from = new PublicKey(hana.solana.address)`, `{ blockhash } = await connection.getLatestBlockhash()`, then
+`tx = new Transaction({ feePayer: from, recentBlockhash: blockhash }).add(SystemProgram.transfer({ fromPubkey: from,
+toPubkey: new PublicKey(to), lamports: 1_000_000 }))`. In the click:
+
 ```ts
-import { Connection, PublicKey, SystemProgram, Transaction } from '@solana/web3.js';
-
-const connection = new Connection('https://api.devnet.solana.com');
-const from = new PublicKey(hana.solana.address!);
-const { blockhash } = await connection.getLatestBlockhash();   // before the click
-const tx = new Transaction({ feePayer: from, recentBlockhash: blockhash }).add(
-  SystemProgram.transfer({ fromPubkey: from, toPubkey: new PublicKey(to), lamports: 1_000_000 }),
-);
-
 button.onclick = async () => {
   const { signedTransaction } = await hana.solana.signTransaction({
     network: 'devnet',
     transaction: tx.serialize({ requireAllSignatures: false }),
   });
-  await connection.sendRawTransaction(Buffer.from(signedTransaction, 'base64'));
+  await connection.sendRawTransaction(Uint8Array.from(atob(signedTransaction), (c) => c.charCodeAt(0)));
 };
 ```
 

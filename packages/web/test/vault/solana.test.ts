@@ -98,6 +98,11 @@ describe('addresses', () => {
     const { reply } = await login(t, g);
     expect(Object.keys((reply.result as { addresses: object }).addresses).sort()).toEqual(['evm', 'near', 'stellar']);
     expect((await t.request('hana_export', { chain: 'solana' })).error).toMatchObject({ code: 4200 });
+    // Nor does it sign for one: the session's Solana address isn't this SDK's to name.
+    const anyTx = base64Encode(wire(message(new Uint8Array(32).fill(5))));
+    expect((await t.request('solana_signTransaction', { network: 'devnet', transaction: anyTx })).error).toMatchObject({ code: 4200, message: 'This session has no Solana address' });
+    expect(t.browser.backend.solanaCalls).toHaveLength(0);
+    expect(t.launcher.label).toBeNull();
   });
 
   it('a build with the switch off reports no solana to any SDK, refuses Solana signing and export, and asks no provider', async () => {

@@ -26,8 +26,14 @@
      and the conflict rules). For the Tech Lead: the brief asked for the record in phase 1; this build follows the study
      and stops there, as the brief says to when the two differ.
   8. **The key export** shows the 64-byte secret key in base58 (seed ‖ public key, what Phantom and `solana-keygen`
-     import) and sends no `exportChain` to the API (no API takes `solana` there yet; the export's event is recorded
-     with no chain, as an older NEAR export's).
+     import) and sends no `exportChain` to the API: no API takes `solana` there yet, and an API refuses a value it
+     doesn't know with a 400 that would fail the export. So the export's `key_exported` row says a key left but **not
+     which chain's** (as an older NEAR export's, D724). Recording `solana` needs a D1 migration (the row's `chain`
+     CHECK is `stellar`/`evm`/`near`, migration 0019), the API taking it in `exportChain`, and a `GET /v1/app` field
+     the export window reads before sending it. For the Tech Lead (the security review's finding 6): this build leaves
+     it to phase 2's D1 migration, which rebuilds the same chain CHECKs for the wallet record's Solana entry (the
+     study's S4), rather than a migration of its own now (PR 453 is adding 0051 meanwhile). Until then an export's
+     row with no chain while the switch is on is a Solana export (or an older page's NEAR one).
 - **Why.** The smallest audited surface for a first chain on a new key: a few hundred lines of codec against a large
   SDK in the wallet, one shape a person can read in full, and nothing shown before the wording is approved.
 - **Rejected.** `@solana/web3.js` or `@solana/kit` inside the vault (bundle size and audit surface). Signing on any

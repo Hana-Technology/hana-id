@@ -274,8 +274,10 @@ describe('the EVM transaction preview’s switch in the build (D976 phase 2)', (
 
   it('D1076: refused when a chain it names has no Permit2 pin, so the build and the deploy (which builds the pages) stop', () => {
     const both = { ...on, evm: { preview: checkedInSandbox.evm!.preview! } } as Manifest;
-    // Core's table has both chains (re-derived by the Tech Lead, 2026-12-15).
-    expect(Object.keys(PERMIT2_CODE_HASHES).map(Number).sort()).toEqual(Object.keys(PREVIEW_CHAINS).map(Number).sort());
+    // Core's table has both chains (re-derived by the Tech Lead, 2026-12-15), and a candidate's (Arbitrum Sepolia,
+    // probe only: the manifest's list refuses it, so no build can switch it on).
+    for (const id of Object.keys(PREVIEW_CHAINS)) expect(Object.hasOwn(PERMIT2_CODE_HASHES, id), id).toBe(true);
+    expect(Object.keys(PERMIT2_CODE_HASHES).filter((id) => !Object.hasOwn(PREVIEW_CHAINS, id))).toEqual(['421614']);
     expect(previewProblems(both)).toEqual([]);
     const missing = (id: number) => `envs/sandbox-preview.json evm.preview.chains.${id}: no Permit2 code hash is pinned for chain ${id} (PERMIT2_CODE_HASHES, docs/operations.md "Permit2 code hash pins"): pin it in a reviewed change before the preview is switched on for that chain.`;
     expect(previewProblems(both, {})).toEqual([missing(84532), missing(11155111)]);

@@ -6795,7 +6795,12 @@ What the engine guarantees (each a test in `packages/core/test/evm-preview/` or 
   a provider that ignores an override is refused (a fixture per zero-value test on anvil shows the drain).
   `BLOBBASEFEE` can't be overridden (anvil refuses it): it is checked non-zero and the same in both reads, not
   against the real next block's. The user as the base block's fee recipient is refused (their tip would come back as
-  a false coin row). Not caught,
+  a false coin row). On an Arbitrum chain (D1107; Arbitrum Sepolia, a candidate, probe only) PREVRANDAO is Nitro's
+  constant 1 (checked to be 1), the fee recipient is always the sequencer (Nitro charges the L1 data fee only for it;
+  checked by COINBASE), the base block's hash and number come from ArbSys (`arbBlockHash`, `arbBlockNumber()` = N + 1,
+  each call required to succeed with exactly 32 bytes or the reader reverts), NUMBER must equal the base block's
+  `l1BlockNumber` (strict in the header, and the same on both providers), and there is no blob base fee to check
+  (BLOBBASEFEE fails on Nitro). Not caught,
   and documented by fixtures: behaviour switched by time (the run is the next block, not the future), by the owner
   after signing, by `blockhash` or other state, and an unlisted token whose balance changes with no log at all.
   Phase 2 keeps the window's own red line for unknown calls in every case.
@@ -6812,10 +6817,12 @@ What the engine guarantees (each a test in `packages/core/test/evm-preview/` or 
   request for a collection that calls itself "USDC" and has a `data:` picture); a collectible's only name is one on
   Journear's reviewed list (none today).
 - **Test networks only**: the engine refuses any chain but Sepolia and Base Sepolia before any call. Phase 6's
-  candidate, OP Sepolia (`PREVIEW_CANDIDATE_CHAINS`), runs only for the provider probe, which asks for it by name
-  (`probeCandidate`); the window never does (a web test reads the pages' source), and the manifest's list, the
-  build's check and the window still refuse it. The probe fails a candidate with no Permit2 code (a chain without
-  Permit2 is left out, D1096) and any candidate whose code hash no two people have pinned. No mainnet is a candidate
+  candidates, OP Sepolia and Arbitrum Sepolia (`PREVIEW_CANDIDATE_CHAINS`), run only for the provider probe, which
+  asks for them by name (`probeCandidate`); the window never does (web tests read the pages' source for the names and
+  the chain ids), and the manifest's list, the build's check and the window still refuse them. The probe fails a
+  candidate with no Permit2 code (a chain without Permit2 is left out, D1096) and any candidate whose code hash isn't
+  pinned. Arbitrum Sepolia's pin is committed but awaits the second person's re-derive (operations.md "Permit2 code
+  hash pins"); it reaches no window until the chain moves to `PREVIEW_CHAINS`, which needs that re-derive first. No mainnet is a candidate
   (a test over every mainnet Journear knows).
 - **The double-check compares raw units from the transaction itself** (phase 5, D1096): `cardPromise` pairs each row of
   the exact card one to one with what the transaction's own bytes promise (its value, the call's recipient and amount),
@@ -6964,7 +6971,8 @@ Limits of the providers to know before switching it on (review L5 of PR 265):
   `Origin` and use up the quota every user's previews share. It fails safe: the window shows "Journear couldn't try
   this out first." and the approval works as without the preview.
 - **"Two companies" is weaker than it reads.** `sepolia.drpc.org` is an aggregator that forwards to third-party node
-  operators, and Allnodes (`publicnode.com`) is in both of the design's pairs; so two providers agreeing is less
+  operators, and Allnodes (`publicnode.com`) is in both of the design's pairs, and in Arbitrum Sepolia's (D1102 Q3,
+  three pairs once it is switched on); so two providers agreeing is less
   independent than two separate node operators would be. A free-tier node account (decision 6) or a server-side check
   before mainnet (decision 2) is the fix.
 - **Base's own endpoint** (`sepolia.base.org`) is described by Base as rate-limited and not for production use.
@@ -7049,6 +7057,21 @@ a plain coin send to it) is a complete run on the estimate windows too: its rows
 every change was measured. The engine reads no code at run time, so the pin is only as current as the last probe: Base Sepolia's
 WETH9 is an OP Stack predeploy (`0x4200…0006`) that a network upgrade can replace, so the probe is re-run after each
 OP Stack upgrade there (docs/operations.md "Harmless notes").
+**Arbitrum Sepolia (D1107, a candidate: probe only, on in no manifest; an independent security review before merge,
+D1102 Q4).** Residual risks beyond the Ethereum family's: the run doesn't move ArbOS's own state forward (its L1 price
+and gas pricing state are the base block's, so a contract reading them through ArbGasInfo sees the last block's); a
+contract reading NUMBER sees the L1 block number, which is the same in the run and the real send only while L1 hasn't
+moved on (an L1 block every 12 s: a contract keyed on it can still behave one way only in the run, as one keyed on
+time can); the L1 data fee Nitro takes from a call's gas before it runs is estimated from the unsigned call, padded,
+so a contract reading `gasleft()` sees a few hundred gas fewer than on the real send (the two providers see the
+same, so no disagreement); tips are charged as on the chain today, and an ArbOS upgrade that changed that would make
+the probe's tipped run fail; the block gap between the two providers was at most 2 blocks against the engine's 8
+(about 0.33 s a block: a slow provider gives stale runs, never a wrong one); Offchain Labs' endpoint and PublicNode
+may run different Nitro builds; Stylus (WASM) contracts were not tried; and PublicNode keeps no old state on this
+chain, so the probe's intrinsic-gas replay is "not checked" for it (a fail, named) and only Offchain Labs' endpoint
+shows the chain's current gas rules. The L1 data fee was decided to go ahead untested (D1102 Q2); on the 2026-12-16
+probe run its price was in fact non-zero and each fee run matched what left the account to the wei on both
+providers, but the probe says on every run whether it was exercised.
 The security review of PR 230, its re-review and their fixes: D976's dated blocks.
 
 ## The mainnet demo and key export (D428–D430)

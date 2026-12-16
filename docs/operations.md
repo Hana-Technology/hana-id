@@ -3501,17 +3501,29 @@ corepack pnpm --filter @hana-id/scripts run evm-preview-probe --chain 11155111 -
 
 (The candidate endpoints are the design's; any https endpoints can be given.) It sends only `eth_chainId`,
 `eth_getBlockByNumber`, `eth_getBalance` of the burn address, `eth_getCode` of Permit2's public address
-`0x000000000022D473030F116dDEE9F6B43aC78BA3` and `eth_simulateV1`, for two zero-value calls from the
+`0x000000000022D473030F116dDEE9F6B43aC78BA3` and `eth_simulateV1`, for zero-value calls from the
 burn address `0x000000000000000000000000000000000000dEaD` to itself: one with no fee, one paying exactly the latest
-block's base fee with no tip. No key, no user or project data; a simulation sends nothing to the network. For each
+block's base fee with no tip, and (since D1107) one with the base fee and a tip of as much again, and one with the base
+fee and 1,000 bytes of data (non-zero, not repeating, the same each run; up to 500,000 gas). No key, no user or project data; a simulation sends nothing to the network. For each
 call it runs the engine on each endpoint alone, then on both together, and prints one line each. A pass is `ok …
 none changed` (no fee) and `ok … fee … wei, exactly what left the account` (base fee). Anything else is a gap:
 `unavailable (unsupported)` (the method or a parameter isn't supported), `unavailable (malformed)` (an answer the
 strict reader refuses, or an override not applied), `disagree`, a balance that changed, the coin falling by more than
 the fee counted, "no fee was counted" (the base fee override wasn't applied), or "short of funds" (the provider
-charges something the engine doesn't count, such as an OP Stack L1 data fee). The base-fee call is tried only when the
-burn address holds enough coin on the chain for it (the engine never overrides the sender's balance); otherwise the
-probe prints `base fee: not tried (…)`, and that check is still owed. `--origin` (required) is the env's `authOrigin`:
+charges something the engine doesn't count, such as an OP Stack L1 data fee), and the coin falling by less than
+counted (`less than counted: a tip the chain doesn't collect …`). The tipped and data lines read `base fee <n> wei and
+a tip of <n> wei, …` and `base fee <n> wei and 1000 bytes of data, …`; on an Arbitrum chain the data line ends `L1
+data gas in the run: <n> (the gas above 21,000 and 16 a byte)`. Each fee call is tried only when the
+burn address holds enough coin on the chain for it, twice over (the engine never overrides the sender's balance); otherwise the
+probe prints `base fee: not tried (…)` (or the tipped or data run's `not tried`), and that check is still owed. Also
+printed, for information: `block gap, for information: at most <n> block(s) between the two endpoints' latest in 5
+reads (the engine allows 8)` (`over it` when a pair would often be stale). On an Arbitrum chain (D1107) two more
+lines: `L1 data fee: price <a> and <b> wei a unit (ArbGasInfo.getL1BaseFeeEstimate()): the fee runs below include it,
+charged as gas`, or, when the price is 0, `L1 data fee: not exercised (the price is 0 today): …`, and the result line
+then ends `(the L1 data fee was not exercised: its price was 0)` (D1102 Q2: a pass never reads as the L1 fee
+checked; the two endpoints disagreeing on zero, or an answer that isn't one word, fails); and `sequencer, for
+information: the latest block's miner is …`, the sequencer or not (the engine sends the sequencer as fee recipient
+either way). `--origin` (required) is the env's `authOrigin`:
 the window calls the providers from the browser, so each endpoint must also answer CORS for it; the probe sends the
 browser's preflight (`OPTIONS` with `Origin`, `Access-Control-Request-Method: POST`, `Access-Control-Request-Headers:
 content-type`) and a POST with that `Origin`, and a pass is `CORS ok for <origin>` for both endpoints (anything else
@@ -3531,8 +3543,9 @@ code placed by a state override (one that uses up the gas it is given, one that 
   provider charged it (15,002 on Sepolia, whose current fork charges a value-0 call 15,000; 21,002 on Base and OP
   Sepolia). Fails: `saw <n>: this provider lowers a call's gas without saying so`, `started with <n>, not <m> …: a
   contract could tell this run from a real send`, and the two endpoints' overheads differing;
-- **gas pool**: a full read burnt, a call at `maxTxGas` burnt, then a read that must get all its 6.7 million (the
-  engine's whole round in one request: a cap between about 23.5 and 30.2 million fails here, named);
+- **gas pool**: a full read burnt, a call at `maxTxGas` burnt, then a read that must get all its 6.7 million (8.8
+  million on an Arbitrum chain; the engine's whole round in one request: a cap between about 23.5 and 30.2 million
+  fails here, named);
 - **intrinsic gas**: up to 3 real plain transfers (type 2, no data, to an address without code, not touched by an
   earlier transaction of their block) from the latest 300 blocks, found on the first endpoint (`eth_blockNumber`,
   blocks with transactions, `eth_getCode` of the recipient at the parent block, `eth_getTransactionReceipt`: public
@@ -3542,14 +3555,23 @@ code placed by a state override (one that uses up the gas it is given, one that 
   `not proven`, a fail (blocks too large to read are skipped); a refused one is sent again twice, then skipped and
   said; every one refused is `not checked, this provider refused every replay`, a fail (PublicNode's Sepolia endpoint
   often refuses a simulation on any block but its latest, `-38026 Client adjustable limit reached`: run it again);
-  none found or none replayed fails (`run the probe again later`). Re-run the probe after each network upgrade;
+  none found or none replayed fails (`run the probe again later`). On an Arbitrum chain a transfer counts only when
+  its receipt has `gasUsedForL1`; its replay runs at a zero base fee (Nitro then charges no L1 data gas) and must cost
+  the receipt's gas less `gasUsedForL1`. PublicNode's Arbitrum Sepolia endpoint keeps only recent state and refused
+  every replay on 2026-12-16 (`not checked`, a fail for that endpoint). Re-run the probe after each network upgrade;
 - for information only (its failure fails nothing): one call asking for the rest of the block's gas limit, and what
   the endpoint gave it (`got all of it`, or `got about <n>: this endpoint caps a call there`; on 2026-12-16
   PublicNode's Base Sepolia endpoint gave 43,300,000, the 50,000,000 pool less the first read, and both Sepolia
   endpoints 16,777,216).
 
 On 2026-12-16 every check passed on Base Sepolia (`sepolia.base.org`, PublicNode), Sepolia (PublicNode, dRPC) and OP
-Sepolia (`sepolia.optimism.io`, PublicNode). PublicNode's Sepolia replays were often refused (`Client adjustable
+Sepolia (`sepolia.optimism.io`, PublicNode). The same day (about 09:00 UTC; the tip, data, gap and L1 lines, D1107) on
+Arbitrum Sepolia (`sepolia-rollup.arbitrum.io/rpc`, PublicNode; a placeholder `--origin`, so a person reruns it with
+the env's): CORS, Permit2 (the candidate pin), gas cap and gas pool ok for both (32,000,000; overhead 21,002), the gap
+at most 2 blocks, the L1 price 600,588 wei a unit (not zero, so the fee runs exercised it), the latest miner the
+sequencer, and the no-fee, base-fee, tipped and data runs ok alone and together, each fee exactly what left the
+account (L1 data gas 554 on the data run); the one fail was PublicNode's intrinsic-gas replay (`not checked`, above).
+PublicNode's Sepolia replays were often refused (`Client adjustable
 limit reached`, its limit on simulating past blocks), and one run had all three refused (`not checked`, a fail; the
 next run passed). Exit code 1 on any gap.
 `--record <dir>` writes each request and raw answer (only the
@@ -3560,9 +3582,9 @@ commit it, and the parser's tests then run over every real answer (`parse.test.t
 3 above). Record the outcome and its date under D976.
 `--timeout-ms` (default 15,000) bounds each run. Not run by CI or `pnpm verify`; its tests
 (`scripts/test/evm-preview-probe.test.ts`) run it against a local anvil only. `--chain` also takes phase 6's
-candidate, OP Sepolia (11155420), which the preview doesn't run on yet: the probe says so first, and fails with no
-Permit2 code there (`a chain without Permit2 is left out of the preview`), with code no one has pinned, and with the
-base-fee check not tried ("Adding a chain to the preview" below). Since D1101 it also checks each pinned harmless
+candidates, OP Sepolia (11155420) and Arbitrum Sepolia (421614), which the preview doesn't run on yet: the probe says so first, and fails with no
+Permit2 code there (`a chain without Permit2 is left out of the preview`), with code no one has pinned, and with a
+fee check (base fee, tipped or data) not tried ("Adding a chain to the preview" below). Since D1101 it also checks each pinned harmless
 note's contract on the chain ("Harmless notes" below).
 
 ### Permit2 code hash pins (a second person re-derives them)
@@ -3579,6 +3601,7 @@ checks this on the committed code, `scripts/test/fixtures/permit2-code.json`).
 |---|---|---|---|
 | Ethereum Sepolia (11155111) | `0x96d9f5c3f0fb0423426b7f970186235b7347027f4e5c19c40c412b7d97fc3751` | `ethereum-sepolia-rpc.publicnode.com`, `sepolia.drpc.org`, `sepolia.gateway.tenderly.co` | `eth-sepolia.blockscout.com` (verified as `Permit2`, `src/Permit2.sol`, solc 0.8.17) |
 | Base Sepolia (84532) | `0xdcde65555316946c298e4c60c6213eb5c3aeab4354d1f3fac5427236bcbb9ebe` | `sepolia.base.org`, `base-sepolia-rpc.publicnode.com`, `base-sepolia.drpc.org` | `base-sepolia.blockscout.com` (the same) |
+| Arbitrum Sepolia (421614), a candidate: **awaiting the second person's re-derive** | `0x055d90ff6146107f315c7c306b841138ec59c541a8e4e04df787c38ce400a1e4` | read on 2026-12-16 from `sepolia-rollup.arbitrum.io/rpc`, `arbitrum-sepolia-rpc.publicnode.com`, `arbitrum-sepolia.gateway.tenderly.co` (and four more in the design study) | Sourcify (`sourcify.dev`, a `match` as `src/Permit2.sol:Permit2`, solc 0.8.17; `arbitrum-sepolia.blockscout.com`'s API answered 403) |
 
 Re-derived by the Tech Lead on 2026-12-15, on their own machine with the commands below: Sepolia's three providers
 and `eth-sepolia.blockscout.com` (verified `Permit2`, `src/Permit2.sol`) printed its pin; Base Sepolia's
@@ -3604,13 +3627,33 @@ for h in eth-sepolia.blockscout.com base-sepolia.blockscout.com; do
     | { read -r l; echo "$h $l $(codehash "$(cat)")"; }; done
 ```
 
+**Arbitrum Sepolia's pin (D1107) awaits the second person's re-derive.** It is committed so the probe can run the
+candidate (it reaches no window: the chain is not in `PREVIEW_CHAINS`), and moving the chain there (step 5 of "Adding
+a chain to the preview") waits for that re-derive. On their own machine, with `P`, `code`, `codehash` and `chain` as
+above, every line must print `421614` and the pin:
+
+```
+for u in https://sepolia-rollup.arbitrum.io/rpc https://arbitrum-sepolia-rpc.publicnode.com \
+         https://arbitrum-sepolia.gateway.tenderly.co; do
+  echo "$u $(cast to-dec "$(chain "$u")" 2>/dev/null || echo '?') $(codehash "$(code "$u")")"; done
+# The verified source (Sourcify; Blockscout's API refused these reads): match, name, compiler, and its on-chain code's hash.
+curl -s "https://sourcify.dev/server/v2/contract/421614/$P?fields=runtimeBytecode,compilation" \
+  | jq -r '"\(.match) \(.compilation.fullyQualifiedName) \(.compilation.compilerVersion)", .runtimeBytecode.onchainBytecode' \
+  | { read -r l; echo "sourcify $l $(codehash "$(cat)")"; }
+```
+
+Sourcify's line must read `match src/Permit2.sol:Permit2 0.8.17+commit.8df45f5f` and the pin. Then check by eye
+that `sepolia.arbiscan.io` shows the address's contract verified as `Permit2` (its "Contract" tab), and that Uniswap's
+deployments page lists Permit2 on Arbitrum Sepolia at that address. When all agree, the second person says so in the
+PR (or a later one) and this paragraph and the table's marking are updated to "re-derived by <who> on <date>".
+
 `cast keccak 0x…` hashes the bytes, as the probe does (`keccak_256(hexToBytes(code))`). Then compare, by eye on the
 explorers' pages, that the contract at the address is verified as Uniswap's Permit2 (`sepolia.etherscan.io` and
 `sepolia.basescan.org`, the address's "Contract" tab, linked from Uniswap's deployments page). Any mismatch: don't
 merge, and say which source differed. A new chain gets a pin the same way, from two providers of different companies
 and an explorer, in a PR a second person re-derives before it merges.
 
-### Adding a chain to the preview (D976 phase 6; OP Sepolia first, D1096)
+### Adding a chain to the preview (D976 phase 6; OP Sepolia first, D1096; Arbitrum Sepolia, D1107)
 
 OP Sepolia (11155420) is in core's `PREVIEW_CANDIDATE_CHAINS` (`limits.ts`, with its 2 s block time and its
 `maxTxGas` from `MAX_TX_GAS`, D1102; a new chain needs its own `MAX_TX_GAS` entry, with the chain's per-transaction
@@ -3626,6 +3669,23 @@ altogether. In order, each step a person's:
 | 4 | The probe again with the pin merged | `Permit2: the known code (<hash>)` and `result: both endpoints support the preview on this chain`, exit 0; the outcome recorded under D976, `recordings.json` added to `recordings-real.json` |
 | 5 | A reviewed branch moves the chain from `PREVIEW_CANDIDATE_CHAINS` to `PREVIEW_CHAINS`, adds it to `PREVIEW_TEST_EVM_CHAIN_IDS` and to sandbox-dev's `evm.preview` block with the two endpoints, and updates the docs | the build's and deploy:env's checks pass for sandbox-dev |
 | 6 | sandbox-dev deployed as usual, then the after-deploy check above on OP Sepolia (CSP with the two new origins, an unknown call's test run, a plain send silent) | the check passes in Chromium, Firefox and WebKit |
+
+Arbitrum Sepolia (421614, D1107) is a candidate the same way, with its own reader (the chain's family `'arbitrum'` in
+its profile; a chain of a new kind needs its own family and reader, not just an entry). Its endpoints are decided
+(D1102 Q3: `https://sepolia-rollup.arbitrum.io/rpc`, Offchain Labs, and `https://arbitrum-sepolia-rpc.publicnode.com`),
+its `maxTxGas` is 32,000,000, its block time 1 s, and its Permit2 pin is committed but awaits the second person's
+re-derive ("Permit2 code hash pins" above), so steps 1 and 3 are done but for that. What is left, in order: the
+second person's re-derive; the independent security review (D1102 Q4) before its branch merges; step 2/4's probe run
+by a person against the env's real auth origin (it was run on 2026-12-16 with a placeholder):
+
+```
+corepack pnpm --filter @hana-id/scripts run evm-preview-probe --chain 421614 --origin <the env's authOrigin> \
+  --rpc https://sepolia-rollup.arbitrum.io/rpc --rpc https://arbitrum-sepolia-rpc.publicnode.com --record /tmp/evm-preview-421614
+```
+
+A pass there also shows `L1 data fee: price …` (or `not exercised`, which the result line repeats) and both
+endpoints' `intrinsic gas: ok`. PublicNode's replay `not checked` (it keeps only recent state) fails the run today: a
+gap to decide before step 5 (another provider, or a rule for providers without old state); then steps 5 and 6.
 
 ### Harmless notes (D1101; a second person re-derives them)
 
@@ -3657,7 +3717,9 @@ Re-derived by the Tech Lead on 2026-12-16, on their own machine with those comma
 helper `scripts/test/anvil.ts` reads it from anvil's own "Listening on" line, so two anvils started at once can't be
 mistaken for each other), set-up transactions waiting for their receipts, with the fixture
 contracts of `packages/core/test-anvil/evm-preview/fixtures/src/Fixtures.sol` placed by `anvil_setCode` (honest and
-dishonest tokens, a router, red pills, failures). `pnpm verify` runs it (step `anvil-preview`, required) when the
+dishonest tokens, a router, red pills, failures). `arbitrum.test.ts` (D1107) runs anvil with Arbitrum Sepolia's chain
+id and a Nitro stand-in (an ArbSys at 0x64 and a transport adding `l1BlockNumber` and Nitro's `prevRandao` of 1),
+which can't show Nitro's L1 data fee: the probe does, on the real chain. `pnpm verify` runs it (step `anvil-preview`, required) when the
 change touches `EVM_PREVIEW_INPUTS` in `scripts/verify.mjs` and anvil is installed, and always under `--full`; CI's
 TypeScript job too. Without `anvil`/`cast` every test skips and says so; `HANA_ANVIL_REQUIRED=1` makes that a
 failure. After editing `Fixtures.sol`: `cd packages/core/test-anvil/evm-preview/fixtures && forge build && node

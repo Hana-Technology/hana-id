@@ -22,12 +22,23 @@ import { ALIAS, FakeEmail, PK_A, PK_HOME, POOL_KEYS, RELAYER, SIGNER, insertEven
 let db: TestDb;
 let store: LedgerStore;
 let ops: OpsStore;
+/**
+ * The database's own clock, pinned. The runs below take their time from the tests (2031), but Postgres's `now()`
+ * drives the ledger's own rules: the partitions the migrations make, and retention's 400-day purges of the nonce
+ * checks and the rejection alerts (0007 `ops.purge_expired`). On the real clock those purges reach the 2031 fixtures
+ * from about March 2032 and two tests here fail. PGlite reads its clock from this process's `Date`, so the file pins
+ * `Date` (nothing else) to a day years before the fixtures, as the clock was when they were written. (A real Postgres
+ * through USAGE_TEST_DATABASE_URL keeps its server's clock.)
+ */
+const DB_NOW = Date.UTC(2026, 11, 1);
 beforeAll(async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: DB_NOW });
   ({ db, store } = await ledgerDb(['2031_02', '2031_03']));
   ops = sqlOps((sql, params) => db.asRole('usage_admin', () => db.query(sql, params)));
 });
 afterAll(async () => {
   await db.close();
+  vi.useRealTimers();
 });
 afterEach(() => {
   vi.restoreAllMocks();

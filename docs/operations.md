@@ -1141,6 +1141,48 @@ wrangler, `usage-migrate` and `ledger-check` (`scripts/test/deploy-prepare.test.
 pushed, was seen on a real run on 2026-12-15 (`sandbox-dev-2026-12-15b`, pushed to origin). `deploy:all` itself has not run on a
 real env yet.
 
+**Watching it: the deploy console** (D1086, phase 1; read only). In a second terminal, from the same checkout:
+
+```sh
+corepack pnpm deploy:console sandbox-dev     # prints a link to 127.0.0.1; open it in your browser; Ctrl-C stops it
+```
+
+It shows, per testnet env, with a verdict first and details one click away:
+
+- **Live now**: each piece's deployed build (deploy-check's public reads, `checkTargets`, `observe`, `judge`) against
+  your HEAD, `origin/develop` and the env's last deploy tag (your refs as of your last `git fetch`). The admin and the
+  watchdog, and each database's waiting migrations, only on its button: they need your wrangler login (the read-only
+  `deployments status`, `versions view` and `d1 migrations list --remote` that `deploy-check --d1` runs).
+- **The deploy**: a running `deploy:all` or `deploy:env` on this machine, leg by leg (install, plan, confirm,
+  databases, Workers with each one's time, checks, tag), when it waits for you in the terminal, and after a stop:
+  what stopped, what is live and the command to resume (deploy:env's own `--from`/`--only` line), with the end of that
+  step's log on request (redacted). A run whose process is gone without an end shows as "Ended without a word".
+- **Contract**: the signer's live code hash and layout, a pending upgrade with its countdown to execute (chain time),
+  the council's open proposals with who voted and how many are needed, and the next `contract:*` command
+  (contract-upgrade's `readChain`, `chainProblems` and `nextStep`, public NEAR views only), and whether the next
+  `deploy:all` would refuse over the contract (its own `contractState` at `origin/develop`).
+- **History**: this machine's run records and the env's deploy tags (the shared record, D1051), newest first.
+
+It changes nothing and has no deploy logic of its own: every read is the function the commands use. Deploys still run
+in your terminal. **Run records**: `deploy:all` and `deploy:env` (not `--dry-run`) write
+`.secrets/<env>/runs/<run id>.jsonl` (0600, folder 0700): one event per line (the run's start with its commit and
+flags, each leg and step with its result and time, the wait for you, the tag, the end with the resume command). They
+hold no command output and no env value; their text fields are redacted (keys, tokens, database URLs) and the tests
+feed real-looking secrets through them (`scripts/test/run-record.test.ts`). Beside each, `.secrets/<env>/runs/<run
+id>/` holds the run's terminal text (`run.log`, redacted), each step's log (`NN-<step>.log`, the command's own output
+as before) and `summary.txt`. They stay on the machine that deployed (never committed: `.secrets/` is gitignored);
+delete old ones by hand when you like.
+
+**The console's port** (`src/server.ts`): it listens on 127.0.0.1 only (port 4870, or a free one, or `--port`),
+answers only `Host: 127.0.0.1:<port>` or `localhost:<port>` (a DNS-rebinding page gets 421), refuses a request from
+another site (`Origin`, `Sec-Fetch-Site`: 403) and anything but GET and HEAD (405). The link it prints carries a random
+token made at each start; the page swaps it for an HttpOnly, SameSite=Strict cookie and drops it from the address bar.
+Without it every path is 401. The page loads only its own files (CSP `'self'`, the design system's styles and fonts,
+D772). It never reads or serves `.env*`, key files, `~/.near-credentials`, the Neon files or Cloudflare tokens: from
+`.secrets/` it reads only the run records and `contract:prepare`'s and `contract:verify`'s records (no secret in
+either). Phase 1 sends nothing, so D658, D958, D989 and D991 are unchanged; hosting it or adding a button needs a new
+decision (D1086).
+
 **The fallback: the same steps by hand** (as on 2026-12-09; use them when a command refuses something you have checked,
 or to run one step alone), from the repository root, wrangler logged in to the env's account:
 
@@ -1205,8 +1247,9 @@ the same way.
 | tag (after `check` passed) | `git tag -a <env>-<yyyy-mm-dd>[b…] <commit> -m <drafted>`, then `git push origin refs/tags/<tag>:refs/tags/<tag>` (never `--force`; "Simpler deploy", D1051) | never: a failure is said with the command to run by hand, and the deploy passes |
 
 A step the manifest has no piece for is skipped and says why (the demo sites run on `sandbox*` envs only). Each
-command's output is shown as it runs and kept, one log per step, in a folder in the system temp directory
-(`hana-deploy-<env>-…`, with `summary.txt`); the run ends with a table (step, result, duration) and `OK: every piece of
+command's output is shown as it runs and kept, one log per step, in the run's folder
+`.secrets/<env>/runs/<run id>/` (with `summary.txt` and the run's terminal text, `run.log`; beside it the run's events
+for the deploy console, "Simpler deploy" above, D1086; before D1086 it was the system temp directory); the run ends with a table (step, result, duration) and `OK: every piece of
 <env> runs <commit>` or the failure. Exit 0 only when every step passed. Commands run without a shell (each argv as
 printed).
 

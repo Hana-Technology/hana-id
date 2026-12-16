@@ -1,0 +1,34 @@
+// deploy:console's arguments (D1086).
+import { HOST } from './server.ts';
+
+export const USAGE = `Usage: pnpm deploy:console [env] [--port <n>]
+  A page on ${HOST} that shows where each testnet env landed, the contract and council, a running deploy:all or
+  deploy:env, and the deploy history (docs/operations.md "Simpler deploy"). It changes nothing: deploys still run in
+  your terminal. Open the link it prints; it works until you stop it (Ctrl-C).
+  --port <n>   the port (default 4870, or any free one when that is taken)`;
+
+export const DEFAULT_PORT = 4870;
+
+export interface MainArgs {
+  env: string | null;
+  port: number | null;
+  help: boolean;
+}
+
+export function parseArgs(argv: readonly string[]): MainArgs | { error: string } {
+  let env: string | null = null;
+  let port: number | null = null;
+  let help = false;
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!;
+    if (a === '--help' || a === '-h') help = true;
+    else if (a === '--port' || a.startsWith('--port=')) {
+      const v = a === '--port' ? argv[++i] : a.slice('--port='.length);
+      if (!v || !/^\d{1,5}$/u.test(v) || Number(v) < 1024 || Number(v) > 65535) return { error: '--port takes a number from 1024 to 65535' };
+      port = Number(v);
+    } else if (a.startsWith('-')) return { error: `unknown flag ${a}` };
+    else if (env === null) env = a;
+    else return { error: 'name at most one env' };
+  }
+  return { env, port, help };
+}

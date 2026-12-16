@@ -38,9 +38,11 @@ import {
   spawnRunner,
   deployTag,
   nextDeployTag,
+  tagEvent,
   tagMessage,
   terminalRunner,
 } from '../lib/deploy-env.ts';
+import type { RunEvent } from '../lib/run-record.ts';
 import { testTempDir } from './temp.ts';
 
 const ENV = 'sandbox-dev';
@@ -163,10 +165,13 @@ interface Harness {
   terminal: string[];
   /** The git commands that write (the deploy tag and its push). */
   writes: string[][];
+  /** The run's events (D1086). */
+  events: RunEvent[];
 }
 
-async function harness(argv: string[], o: { git?: GitOpts; manifest?: string | null; pins?: Readonly<Record<number, string>>; env?: NodeJS.ProcessEnv; stamp?: Stamp | null; answer?: string; interactive?: boolean; respond?: (c: Cmd, shown: string) => RunResult | undefined; interruptAfter?: number; relayRoute?: () => Response | Promise<Response>; write?: GitWrite } = {}): Promise<Harness> {
+async function harness(argv: string[], o: { git?: GitOpts; manifest?: string | null; pins?: Readonly<Record<number, string>>; env?: NodeJS.ProcessEnv; stamp?: Stamp | null; answer?: string; interactive?: boolean; respond?: (c: Cmd, shown: string) => RunResult | undefined; interruptAfter?: number; relayRoute?: () => Response | Promise<Response>; write?: GitWrite; noEvents?: boolean } = {}): Promise<Harness> {
   const writes: string[][] = [];
+  const events: RunEvent[] = [];
   const ran: string[] = [];
   const fetched: Fetched[] = [];
   const slept: number[] = [];
@@ -211,9 +216,10 @@ async function harness(argv: string[], o: { git?: GitOpts; manifest?: string | n
       writes.push(args);
       return o.write?.(args) ?? { status: 0, output: args[0] === 'push' ? `To https://github.com/Hana-Technology/hana-id.git\n * [new tag]         ${args[2]!.split(':')[0]!.slice('refs/tags/'.length)} -> ${args[2]!.split(':')[0]!.slice('refs/tags/'.length)}\n` : '' };
     },
+    ...(o.noEvents ? {} : { onEvent: (e: RunEvent) => events.push(e) }),
   };
   const code = await deployEnv(argv, deps);
-  return { code, ran, fetched, slept, order, out: lines.join('\n'), asked, logDir, terminal, writes };
+  return { code, ran, fetched, slept, order, out: lines.join('\n'), asked, logDir, terminal, writes, events };
 }
 
 const deploysOf = (ran: string[]) => ran.filter((r) => / run deploy(?::pages)?$/u.test(r));
@@ -1216,3 +1222,71 @@ describe('deploy:env: the deploy tag, made and pushed after a pass (D1051; print
   });
 });
 
+
+describe('deploy:env: the run as events, for the run record (D1086)', () => {
+  const types = (es: RunEvent[]) => es.map((e) => (e.type === 'step-started' || e.type === 'step-ended' ? `${e.type} ${e.step}${e.type === 'step-ended' ? ` ${e.verdict}` : ''}` : e.type));
+
+  it('a pass: run-started, each step started and ended in order (skips ended as skip), the tag, run-ended pass', async () => {
+    const h = await harness([ENV, '--yes']);
+    expect(h.code).toBe(0);
+    expect(h.events[0]).toEqual({ type: 'run-started', command: 'deploy:env', env: ENV, head: HEAD, flags: ['--yes'] });
+    const t = types(h.events);
+    expect(t.indexOf('step-started install')).toBeLessThan(t.indexOf('step-ended install pass'));
+    expect(t.indexOf('step-ended files pass')).toBeLessThan(t.indexOf('step-started api'));
+    expect(t.indexOf('step-ended watchdog pass')).toBeLessThan(t.indexOf('step-started check'));
+    // Every step that ran has a start and a pass; a step's log is named as on disk.
+    const ended = h.events.filter((e): e is Extract<RunEvent, { type: 'step-ended' }> => e.type === 'step-ended');
+    expect(ended.filter((e) => e.verdict === 'pass').map((e) => e.step)).toEqual(h.events.filter((e) => e.type === 'step-started').map((e) => (e as { step: string }).step));
+    expect(ended.find((e) => e.step === 'api')).toMatchObject({ kind: 'deploy', verdict: 'pass', log: expect.stringMatching(/^\d{2}-api\.log$/u) });
+    expect(ended.find((e) => e.step === 'tree-clean')).not.toHaveProperty('log');
+    expect(h.events.find((e) => e.type === 'tag')).toEqual({ type: 'tag', tag: expect.stringMatching(deployTagRe(ENV)), pushed: true });
+    expect(h.events.at(-1)).toEqual({ type: 'run-ended', verdict: 'pass', exit: 0, deployed: [...DEPLOY_STEPS], partly: null, rollback: '0db0232781b3' });
+    // No command's output in any event.
+    expect(JSON.stringify(h.events)).not.toMatch(/Current Version ID|Uploaded hana-id|No migrations to apply/u);
+  });
+
+  it('a failed deploy: the step ends fail, and run-ended names it, what went out and the resume command printed', async () => {
+    const h = await harness([ENV, '--yes'], { respond: (_c, shown) => (shown.endsWith('@hana-id/api run deploy') ? { code: 1, output: 'boom\n' } : undefined) });
+    expect(h.code).toBe(1);
+    expect(h.events.find((e) => e.type === 'step-ended' && e.step === 'api')).toMatchObject({ verdict: 'fail', why: 'exit 1' });
+    expect(h.events.at(-1)).toEqual({ type: 'run-ended', verdict: 'fail', exit: 1, failedAt: 'api', why: 'exit 1', resume: `corepack pnpm deploy:env ${ENV} --from api`, deployed: ['files'], partly: 'api', rollback: '0db0232781b3' });
+    expect(h.out).toContain(`  corepack pnpm deploy:env ${ENV} --from api`);
+    expect(h.events.some((e) => e.type === 'tag')).toBe(false);
+  });
+
+  it('refused before anything runs: run-started and run-ended refused, nothing else', async () => {
+    const h = await harness([ENV, '--yes'], { git: { status: () => ' M x.ts\n' } });
+    expect(h.code).toBe(1);
+    expect(types(h.events)).toEqual(['run-started', 'run-ended']);
+    expect(h.events[1]).toMatchObject({ type: 'run-ended', verdict: 'refused', exit: 1, why: expect.stringContaining('uncommitted') });
+  });
+
+  it('the question: waiting, then stopped on another answer', async () => {
+    const h = await harness([ENV], { answer: 'nope' });
+    expect(h.code).toBe(1);
+    expect(types(h.events)).toEqual(['run-started', 'waiting', 'run-ended']);
+    expect(h.events[1]).toEqual({ type: 'waiting', for: 'env-name' });
+    expect(h.events[2]).toMatchObject({ verdict: 'stopped' });
+  });
+
+  it('a dry run leaves no events', async () => {
+    const h = await harness([ENV, '--dry-run']);
+    expect(h.code).toBe(0);
+    expect(h.events).toEqual([]);
+  });
+
+  it('without onEvent the run is the same: same commands, same lines', async () => {
+    const a = await harness([ENV, '--yes']);
+    const b = await harness([ENV, '--yes'], { noEvents: true });
+    expect(b.ran).toEqual(a.ran);
+    expect(b.out.replaceAll(b.logDir, '<logs>')).toEqual(a.out.replaceAll(a.logDir, '<logs>'));
+  });
+
+  it('tagEvent reads deployTag\'s lines', () => {
+    expect(tagEvent(['Deploy tag: made sandbox-dev-2026-12-16 on 6576104a9541: "x"', 'Deploy tag: pushed to origin (git push origin sandbox-dev-2026-12-16):'])).toEqual({ type: 'tag', tag: 'sandbox-dev-2026-12-16', pushed: true });
+    expect(tagEvent(['Deploy tag: made sandbox-dev-2026-12-16b on 6576104a9541: "x"', '!!! Deploy tag: made here, but the push to origin failed (exit 1). The deploy itself passed. git said:'])).toEqual({ type: 'tag', tag: 'sandbox-dev-2026-12-16b', pushed: false, why: 'made here, but the push to origin failed' });
+    expect(tagEvent(['Deploy tag: this commit is tagged sandbox-dev-2026-12-15 already; no new tag is made.'])).toEqual({ type: 'tag', tag: 'sandbox-dev-2026-12-15', pushed: false });
+    expect(tagEvent(['Deploy tag: this commit is tagged sandbox-dev-2026-12-15, sandbox-dev-2026-12-15b on origin already; no new tag is made (git fetch origin --tags to see it here).'])).toEqual({ type: 'tag', tag: 'sandbox-dev-2026-12-15', pushed: true });
+    expect(tagEvent(["!!! Deploy tag: none made: origin's tags could not be read"])).toEqual({ type: 'tag', tag: null, pushed: false, why: "Deploy tag: none made: origin's tags could not be read" });
+  });
+});

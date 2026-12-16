@@ -18,6 +18,7 @@ import { type Cmd, type DeployEnvDeps, type GitRun, type RunResult, deployEnv, l
 import { RECORD_FILE, deployMigrate, recordHash } from '../lib/deploy-prepare.ts';
 import { workerSecretNames } from '../lib/env-secrets.ts';
 import { testTempDir } from './temp.ts';
+import type { RunEvent } from '../lib/run-record.ts';
 
 const ENV = 'sandbox-dev';
 const HEAD = '6576104a9541ae2a3d5d6378f6b2f539d00ffcf3';
@@ -169,6 +170,8 @@ interface Result {
   envRan: string[];
   writes: string[][];
   asked: string[];
+  /** The run's events (D1086). */
+  events: RunEvent[];
 }
 
 /** One machine across runs: the world, the record on disk, the clock and git. */
@@ -185,7 +188,9 @@ function session(o: { w?: World; git?: GitState } = {}) {
     const writes: string[][] = [];
     const asked: string[] = [];
     const lines: string[] = [];
+    const events: RunEvent[] = [];
     const deps: DeployAllDeps = {
+      onEvent: (e) => events.push(e),
       readManifestText: () => r.manifest ?? MANIFEST,
       git: fakeGit(g),
       readStamp: () => stampOf(),
@@ -228,7 +233,7 @@ function session(o: { w?: World; git?: GitState } = {}) {
       },
     };
     const code = await deployAll(argv, deps);
-    return { code, out: lines.join('\n'), ran, envRan, writes, asked };
+    return { code, out: lines.join('\n'), ran, envRan, writes, asked, events };
   };
   return { run, w, g, disk, clock };
 }
@@ -721,5 +726,63 @@ describe('deploy:all: the wiring', () => {
     for (const c of ['deploy:prepare', 'deploy:migrate', 'deploy:env']) expect(root.scripts[c]).toBeDefined();
     const pkg = JSON.parse(readFileSync(join(repoRoot, 'scripts', 'package.json'), 'utf8')) as { scripts: Record<string, string> };
     expect(pkg.scripts['deploy-all']).toBe('tsx deploy-all.ts');
+  });
+});
+
+describe('deploy:all: the run as events, for the run record (D1086)', () => {
+  const legs = (es: RunEvent[]) => es.filter((e) => e.type === 'leg-started' || e.type === 'leg-ended').map((e) => `${e.type === 'leg-started' ? '+' : '-'}${e.leg}${e.type === 'leg-ended' ? ` ${e.verdict}` : ''}`);
+
+  it('without a terminal: install, prepare, confirm skipped, run-ended code-printed; the code is in no event', async () => {
+    const s = session();
+    const r = await s.run([ENV]);
+    expect(r.code).toBe(CONFIRM_EXIT);
+    expect(r.events[0]).toEqual({ type: 'run-started', command: 'deploy:all', env: ENV, head: HEAD, flags: [] });
+    expect(legs(r.events)).toEqual(['+install', '-install pass', '+prepare', '-prepare pass', '+confirm', '-confirm skip']);
+    expect(r.events.at(-1)).toEqual({ type: 'run-ended', verdict: 'code-printed', exit: CONFIRM_EXIT });
+    expect(JSON.stringify(r.events)).not.toContain(codeIn(r.out));
+  });
+
+  it('--confirm: confirm, migrate, workers with deploy:env\'s steps and tag inside, one run-ended pass', async () => {
+    const s = session();
+    const code = codeIn((await s.run([ENV])).out);
+    const r = await s.run([ENV, '--confirm', code]);
+    expect(r.code).toBe(0);
+    expect(r.events[0]).toMatchObject({ type: 'run-started', command: 'deploy:all', flags: ['--confirm'] });
+    expect(legs(r.events)).toEqual(['+install', '-install pass', '+confirm', '-confirm pass', '+migrate', '-migrate pass', '+workers', '-workers pass']);
+    // deploy:env's own start and end are not repeated: one run-started, one run-ended.
+    expect(r.events.filter((e) => e.type === 'run-started')).toHaveLength(1);
+    expect(r.events.filter((e) => e.type === 'run-ended')).toHaveLength(1);
+    const workers = r.events.findIndex((e) => e.type === 'leg-started' && e.leg === 'workers');
+    expect(r.events.findIndex((e) => e.type === 'step-started' && e.step === 'api')).toBeGreaterThan(workers);
+    expect(r.events.find((e) => e.type === 'tag')).toMatchObject({ tag: `sandbox-dev-${TODAY}`, pushed: true });
+    expect(r.events.at(-1)).toMatchObject({ type: 'run-ended', verdict: 'pass', exit: 0, partly: null });
+    expect(JSON.stringify(r.events)).not.toContain(code);
+  });
+
+  it('a refused code: run-ended refused with why, no leg changes anything', async () => {
+    const s = session();
+    const code = codeIn((await s.run([ENV])).out);
+    const wrong = code.replace(/.$/u, (c) => (c === '0' ? '1' : '0'));
+    const r = await s.run([ENV, '--confirm', wrong]);
+    expect(r.code).toBe(1);
+    expect(r.events.at(-1)).toMatchObject({ type: 'run-ended', verdict: 'refused', exit: 1, failedAt: 'confirm', why: expect.stringContaining('is not this plan') });
+    expect(r.events.some((e) => e.type === 'leg-started' && (e.leg === 'migrate' || e.leg === 'workers'))).toBe(false);
+  });
+
+  it('in a terminal: waiting for the code; another answer is stopped', async () => {
+    const s = session();
+    const r = await s.run([ENV], { tty: true, answer: 'no' });
+    expect(r.code).toBe(1);
+    expect(r.events.some((e) => e.type === 'waiting' && e.for === 'confirm')).toBe(true);
+    expect(r.events.at(-1)).toMatchObject({ type: 'run-ended', verdict: 'stopped' });
+  });
+
+  it('a Worker that fails: run-ended fail from deploy:env, with its resume command', async () => {
+    const s = session();
+    const code = codeIn((await s.run([ENV])).out);
+    const r = await s.run([ENV, '--confirm', code], { override: (x) => (x.endsWith('@hana-id/api run deploy') ? { code: 1, output: 'boom\n' } : undefined) });
+    expect(r.code).toBe(1);
+    expect(legs(r.events).slice(-2)).toEqual(['+workers', '-workers fail']);
+    expect(r.events.at(-1)).toMatchObject({ type: 'run-ended', verdict: 'fail', exit: 1, failedAt: 'api', resume: `corepack pnpm deploy:env ${ENV} --from api`, deployed: ['files'] });
   });
 });

@@ -1,0 +1,200 @@
+// The deploy console's HTTP server (D1086): read-only, on 127.0.0.1 only.
+//
+// What keeps the local port as safe as the terminal:
+//   - it listens on 127.0.0.1 only (never 0.0.0.0 or ::), and answers only a Host of 127.0.0.1:<port> or
+//     localhost:<port>: a page on another site that points a name of its own at 127.0.0.1 (DNS rebinding) is refused;
+//   - a random token per start, in the link the command prints once on its terminal: the first request with it gets an
+//     HttpOnly, SameSite=Strict cookie (named for the port) and a redirect to a link without it; every other request
+//     needs that cookie, compared in constant time. The server logs no request, so the token is nowhere else;
+//   - a cross-site Origin or Sec-Fetch-Site is refused (another site's page can't read or trigger anything), and any
+//     method but GET and HEAD gets 405: every route is a read, and nothing here deploys, signs or writes;
+//   - a strict CSP (scripts, styles and fonts from this origin only; no inline script; no frames), nosniff, no
+//     referrer, no caching;
+//   - static files from a fixed list, read at start; the brand's stylesheets and fonts from packages/brand (D772).
+import { timingSafeEqual } from 'node:crypto';
+import { readFileSync, readdirSync } from 'node:fs';
+import { type IncomingMessage, type Server, type ServerResponse, createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { redact } from '@hana-id/scripts/lib/run-record.ts';
+
+export const HOST = '127.0.0.1';
+export const TOKEN_PARAM = 't';
+export const cookieName = (port: number): string => `hana_deploy_console_${port}`;
+
+export const SECURITY_HEADERS: Readonly<Record<string, string>> = {
+  'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'no-referrer',
+  'cache-control': 'no-store',
+  'x-frame-options': 'DENY',
+  'cross-origin-opener-policy': 'same-origin',
+  'cross-origin-resource-policy': 'same-origin',
+};
+
+/** What the routes read; each takes an env the console knows (checked before) and returns JSON-able data. */
+export interface ConsoleData {
+  envs: () => string[];
+  landed: (env: string) => Promise<unknown>;
+  wrangler: (env: string) => Promise<unknown>;
+  contract: (env: string) => Promise<unknown>;
+  runs: (env: string) => Promise<unknown>;
+  log: (env: string, run: string, log: string) => Promise<string[]>;
+}
+
+export interface GuardRequest {
+  method: string | undefined;
+  host: string | undefined;
+  origin: string | undefined;
+  secFetchSite: string | undefined;
+  cookie: string | undefined;
+}
+
+export type GuardResult = { ok: true } | { ok: false; status: number; why: string };
+
+/** The origins this server is: http://127.0.0.1:<port> and http://localhost:<port>. */
+const ownHosts = (port: number): string[] => [`${HOST}:${port}`, `localhost:${port}`];
+
+/** A cookie's value from a Cookie header, or null. */
+export function cookieValue(header: string | undefined, name: string): string | null {
+  for (const part of (header ?? '').split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim();
+  }
+  return null;
+}
+
+/** Constant-time comparison of a given token with this start's. */
+export function tokenMatches(given: string | null | undefined, token: string): boolean {
+  if (typeof given !== 'string') return false;
+  const a = Buffer.from(given);
+  const b = Buffer.from(token);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/** The checks every request passes before any route: method, Host, Origin, Sec-Fetch-Site (not the token: see route). */
+export function guard(r: GuardRequest, port: number): GuardResult {
+  if (r.method !== 'GET' && r.method !== 'HEAD') return { ok: false, status: 405, why: 'read-only: GET and HEAD only' };
+  if (!r.host || !ownHosts(port).includes(r.host.toLowerCase())) return { ok: false, status: 421, why: 'this server answers only 127.0.0.1 and localhost on its own port' };
+  if (r.origin !== undefined && !ownHosts(port).map((h) => `http://${h}`).includes(r.origin.toLowerCase())) return { ok: false, status: 403, why: 'cross-origin request refused' };
+  if (r.secFetchSite !== undefined && r.secFetchSite !== 'same-origin' && r.secFetchSite !== 'none') return { ok: false, status: 403, why: 'cross-site request refused' };
+  return { ok: true };
+}
+
+interface StaticFile {
+  type: string;
+  body: Buffer;
+}
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+export const PUBLIC_DIR = join(HERE, '..', 'public');
+export const BRAND_DIR = join(HERE, '..', '..', '..', 'packages', 'brand');
+
+/** The static files, by path: a fixed list, read once. */
+export function staticFiles(publicDir = PUBLIC_DIR, brandDir = BRAND_DIR): Map<string, StaticFile> {
+  const files = new Map<string, StaticFile>();
+  const add = (path: string, file: string, type: string) => files.set(path, { type, body: readFileSync(file) });
+  add('/', join(publicDir, 'index.html'), 'text/html; charset=utf-8');
+  add('/app.js', join(publicDir, 'app.js'), 'text/javascript; charset=utf-8');
+  add('/render.js', join(publicDir, 'render.js'), 'text/javascript; charset=utf-8');
+  add('/app.css', join(publicDir, 'app.css'), 'text/css; charset=utf-8');
+  for (const f of ['tokens.css', 'components.css', 'fonts.css']) add(`/brand/${f}`, join(brandDir, f), 'text/css; charset=utf-8');
+  for (const f of readdirSync(join(brandDir, 'fonts'))) if (/^[a-z0-9-]+\.woff2$/u.test(f)) add(`/brand/fonts/${f}`, join(brandDir, 'fonts', f), 'font/woff2');
+  return files;
+}
+
+export interface ConsoleServerOptions {
+  token: string;
+  /** 0: any free port. */
+  port: number;
+  data: ConsoleData;
+  files?: Map<string, StaticFile>;
+}
+
+function send(res: ServerResponse, status: number, type: string, body: string | Buffer, extra: Record<string, string> = {}, head = false): void {
+  res.writeHead(status, { ...SECURITY_HEADERS, 'content-type': type, 'content-length': String(Buffer.byteLength(body)), ...extra });
+  res.end(head ? undefined : body);
+}
+
+const json = (res: ServerResponse, status: number, v: unknown, head = false) => send(res, status, 'application/json; charset=utf-8', JSON.stringify(v), {}, head);
+
+const UNAUTH_PAGE = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Deploy console</title></head><body><p>Open the link that <code>pnpm deploy:console</code> printed in your terminal.</p></body></html>`;
+
+/** Starts the server on 127.0.0.1; resolves with it and its port once it listens. */
+export function startConsoleServer(o: ConsoleServerOptions): Promise<{ server: Server; port: number }> {
+  if (o.token.length < 32) throw new Error('the token is too short');
+  const files = o.files ?? staticFiles();
+  let port = o.port;
+  const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const head = req.method === 'HEAD';
+    const g = guard({ method: req.method, host: req.headers.host, origin: req.headers.origin, secFetchSite: req.headers['sec-fetch-site'] as string | undefined, cookie: req.headers.cookie }, port);
+    if (!g.ok) return send(res, g.status, 'text/plain; charset=utf-8', `${g.why}\n`, g.status === 405 ? { allow: 'GET, HEAD' } : {}, head);
+    let url: URL;
+    try {
+      url = new URL(req.url ?? '/', `http://${HOST}:${port}`);
+    } catch {
+      return send(res, 400, 'text/plain; charset=utf-8', 'bad request\n', {}, head);
+    }
+    const name = cookieName(port);
+    // The link the command printed: swap its token for the cookie, and drop it from the address bar.
+    const given = url.searchParams.get(TOKEN_PARAM);
+    if (url.pathname === '/' && given !== null) {
+      if (!tokenMatches(given, o.token)) return send(res, 401, 'text/html; charset=utf-8', UNAUTH_PAGE, {}, head);
+      const env = url.searchParams.get('env');
+      const to = env && o.data.envs().includes(env) ? `/?env=${env}` : '/';
+      return send(res, 303, 'text/plain; charset=utf-8', '', { location: to, 'set-cookie': `${name}=${o.token}; HttpOnly; SameSite=Strict; Path=/` }, head);
+    }
+    if (!tokenMatches(cookieValue(req.headers.cookie, name), o.token)) {
+      return url.pathname.startsWith('/api/') ? json(res, 401, { error: 'open the link the command printed' }, head) : send(res, 401, 'text/html; charset=utf-8', UNAUTH_PAGE, {}, head);
+    }
+    const file = files.get(url.pathname);
+    if (file) return send(res, 200, file.type, file.body, {}, head);
+    if (!url.pathname.startsWith('/api/')) return send(res, 404, 'text/plain; charset=utf-8', 'not found\n', {}, head);
+
+    if (url.pathname === '/api/envs') return json(res, 200, { envs: o.data.envs() }, head);
+    const env = url.searchParams.get('env') ?? '';
+    if (!o.data.envs().includes(env)) return json(res, 400, { error: 'unknown env' }, head);
+    try {
+      switch (url.pathname) {
+        case '/api/landed':
+          return json(res, 200, await o.data.landed(env), head);
+        case '/api/wrangler':
+          return json(res, 200, await o.data.wrangler(env), head);
+        case '/api/contract':
+          return json(res, 200, await o.data.contract(env), head);
+        case '/api/runs':
+          return json(res, 200, await o.data.runs(env), head);
+        case '/api/log': {
+          const run = url.searchParams.get('run') ?? '';
+          const log = url.searchParams.get('log') ?? '';
+          let lines: string[];
+          try {
+            lines = await o.data.log(env, run, log);
+          } catch {
+            return json(res, 404, { error: 'no such log' }, head);
+          }
+          return json(res, 200, { lines }, head);
+        }
+        default:
+          return json(res, 404, { error: 'not found' }, head);
+      }
+    } catch (e) {
+      return json(res, 500, { error: redact((e as Error).message ?? 'failed').slice(0, 300) }, head);
+    }
+  };
+  const server = createServer((req, res) => {
+    handle(req, res).catch(() => {
+      if (!res.headersSent) send(res, 500, 'text/plain; charset=utf-8', 'failed\n');
+      else res.end();
+    });
+  });
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(o.port, HOST, () => {
+      server.off('error', reject);
+      port = (server.address() as AddressInfo).port;
+      resolve({ server, port });
+    });
+  });
+}

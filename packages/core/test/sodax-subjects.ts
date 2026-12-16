@@ -23,7 +23,7 @@ export interface StellarCall {
 }
 export interface Captured {
   readonly name: string;
-  readonly chain: 'base' | 'stellar';
+  readonly chain: 'base' | 'stellar' | 'arbitrum';
   readonly amount: string;
   readonly tx: EvmTx | StellarCall;
   readonly fee?: 'none' | 'percentage' | 'amount';
@@ -36,6 +36,9 @@ export const SDK_FIXTURES = CAPTURED as unknown as {
   deadline: string;
   swaps: Captured[];
   bridges: Captured[];
+  /** Piece F2: every swap from or to Arbitrum's ETH and USDC (each fee mode), and the bridges that touch Arbitrum. */
+  arbitrumSwaps: Captured[];
+  arbitrumBridges: Captured[];
 };
 
 /**
@@ -58,6 +61,8 @@ export const OTHER_EVM = '0xbBbBBBBbbBBBbbbBbbBbbbbBBbBbbbbBbBbbBBbB';
 export const WALLETS = { evm: EVM_USER, stellar: USER } as const;
 export const BASE_HUB_WALLET = '0xF05e4fB1A3917A7Fd722749047c2f6795Fa1368B';
 export const STELLAR_HUB_WALLET = '0x00504aAc4AfF32F24E4dD77b6b81d6aF2d936B6E';
+/** EVM_USER's hub wallet under Arbitrum's relay id 23: the factory's answer on both Sonic providers (2026-12-16 UTC). */
+export const ARBITRUM_HUB_WALLET = '0xB55cc9d26eDB051F7182A6C4cd7e9E88f5a29dF3';
 export const AM_STELLAR = SODAX.assetManagers.stellar;
 export const AM_BASE = SODAX.assetManagers.evm[8453] as Hex;
 
@@ -90,7 +95,7 @@ export const stellarSubject = (ops: xdr.Operation[], o: { passphrase?: string; f
 };
 
 export const subjectOf = (c: Captured, o: { chainId?: number; address?: string; passphrase?: string; to?: Hex } = {}): ApprovalSubject =>
-  c.chain === 'base' ? evmSubject({ ...(c.tx as EvmTx), ...(o.to ? { to: o.to } : {}) }, o.chainId, o.address) : stellarSubject([depositOp(scArgs(c.tx as StellarCall))], o);
+  c.chain === 'stellar' ? stellarSubject([depositOp(scArgs(c.tx as StellarCall))], o) : evmSubject({ ...(c.tx as EvmTx), ...(o.to ? { to: o.to } : {}) }, o.chainId ?? (c.chain === 'arbitrum' ? 42161 : 8453), o.address);
 
 // ---- changing one field of a Base request ----
 

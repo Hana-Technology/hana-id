@@ -5,9 +5,10 @@
 //
 // Pinned data built into the popup's bundle, reviewed like known-tokens.ts: a code release changes it, never D1, the
 // API or a chain. Every entry is a token on Journear's token list (known-tokens.ts, or the chain's own coin) together
-// with its hub asset from @sodax/sdk 2.2.0's packaged config (the same six the mainnet demo pins). The symbol and the
-// decimals are never this table's own: test/sodax-hub-assets.test.ts takes them from KNOWN_TOKENS (or the chain's
-// coin) and from MAINNET_DEMO, and packages/sodax's test checks each hub asset against the installed @sodax/types.
+// with its hub asset from @sodax/sdk 2.2.0's packaged config (Base's and Stellar's are the six the mainnet demo pins;
+// Arbitrum's two were read from the chain). The symbol and the decimals are never this table's own: the core tests
+// take them from KNOWN_TOKENS (or the chain's coin) and from MAINNET_DEMO, and packages/sodax's test checks each hub
+// asset against the installed @sodax/types.
 // docs/program-review.md: a token a partner's Sodax call uses is listed here and on the token list together, never
 // alone.
 import type { SodaxAssetListing, SodaxListedAsset } from './sodax-deposit.ts';
@@ -19,7 +20,7 @@ export interface SodaxHubAsset {
   /** The Sodax network the token lives on (sodax-networks.ts). */
   readonly network: SodaxNetworkId;
   /**
-   * The token on its own network: `native` for the network's coin (ETH on Base, XLM on Stellar), an ERC-20 address
+   * The token on its own network: `native` for the network's coin (ETH on Base and Arbitrum, XLM on Stellar), an ERC-20 address
    * (EIP-55) on an EVM network, a classic asset `CODE:ISSUER` on Stellar.
    */
   readonly spoke: 'native' | string;
@@ -31,7 +32,10 @@ export interface SodaxHubAsset {
   readonly decimals: number;
 }
 
-/** Read 2026-11-09 from @sodax/sdk 2.2.0's packaged config (each token's `hubAsset`), as the mainnet demo pins them. */
+/**
+ * Base's and Stellar's read 2026-11-09 from @sodax/sdk 2.2.0's packaged config (each token's `hubAsset`), as the mainnet
+ * demo pins them; Arbitrum's from the chain (below).
+ */
 export const SODAX_HUB_ASSETS: readonly SodaxHubAsset[] = Object.freeze([
   Object.freeze({ hubAsset: '0x70178089842Be7f8E4726b33F0D1569dB8021fAa', network: 'base', spoke: 'native', symbol: 'ETH', decimals: 18 }),
   Object.freeze({ hubAsset: '0x72E852545B024ddCbc5b70C1bCBDAA025164259C', network: 'base', spoke: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', symbol: 'USDC', decimals: 6 }),
@@ -53,6 +57,10 @@ export const SODAX_HUB_ASSETS: readonly SodaxHubAsset[] = Object.freeze([
     symbol: 'EURC',
     decimals: 7,
   }),
+  // Arbitrum (chain 42161, relay 23): read 2026-12-16 UTC on both Sonic providers, `assetInfo(hub asset)` on the hub
+  // asset manager gives relay 23 and the token, and `assets(23, token)` the hub asset. Not in the mainnet demo.
+  Object.freeze({ hubAsset: '0xDcd9578b51EF55239B6e68629D822A8D97C95b86', network: 'arbitrum', spoke: 'native', symbol: 'ETH', decimals: 18 }),
+  Object.freeze({ hubAsset: '0xdB7BdA65c3a1C51D64dC4444e418684677334109', network: 'arbitrum', spoke: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831', symbol: 'USDC', decimals: 6 }),
 ] as const);
 
 /** A listed asset of the reviewed listing, with the table's token id beside it (what the card names). */
@@ -107,8 +115,8 @@ export function sodaxListingOf(table: readonly SodaxHubAsset[]): SodaxAssetListi
 
 /**
  * The table as the shared reader's listing: what a reviewed Sodax call may deposit and pay out, on every Sodax network
- * the table has a token on (Base, chain 8453, and Stellar's public network today; the reader itself also pins each
- * network's chain id or passphrase).
+ * the table has a token on (Base, chain 8453, Arbitrum, chain 42161, and Stellar's public network today; the reader
+ * itself also pins each network's chain id or passphrase).
  */
 export const REVIEWED_SODAX_LISTING: SodaxAssetListing<ReviewedSodaxAsset> = sodaxListingOf(SODAX_HUB_ASSETS);
 

@@ -1,6 +1,7 @@
 // Sodax's network table (src/sodax-networks.ts) and the shared code over more than one EVM network (Sodax piece F1):
-// - the table as pinned, and its invariants;
-// - with a test-only third network ("Testchain": EVM chain 990001, relay id 91, the same asset manager address as
+// - the table as pinned (Base, Stellar, and Arbitrum since piece F2), its invariants, and Arbitrum's hub wallets as the
+//   factory answers them;
+// - with a test-only extra network ("Testchain": EVM chain 990001, relay id 91, the same asset manager address as
 //   Base's, its own coin and an 18-decimal USDC in the sodaUSDC vault), loaded in place of the real table:
 //   - a deposit's hub wallet derives from its own network's relay id, never Base's; with Base's and Testchain's relay ids
 //     swapped in the table, every one of the SDK's own Base deposits reads as `wrong_destination`;
@@ -24,21 +25,23 @@ import { BASE_HUB_WALLET, EVM_USER, type EvmTx, HUB_APPROVE_ABI, HUB_TRANSFER_AB
 import { USER } from './stellar-fixtures.ts';
 
 describe('the network table as pinned', () => {
-  it('has Base and Stellar, with their chain, relay id and asset manager (@sodax/sdk 2.2.0; packages/sodax checks @sodax/types)', () => {
+  it('has Base, Stellar and Arbitrum, with their chain, relay id and asset manager (@sodax/sdk 2.2.0, Arbitrum read from the chain; packages/sodax checks @sodax/types)', () => {
     expect(SODAX_NETWORKS).toEqual([
       { id: 'base', name: 'Base', kind: 'evm', chainId: 8453, relayChainId: 30, assetManager: '0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3' },
       { id: 'stellar', name: 'Stellar', kind: 'stellar', networkPassphrase: STELLAR_MAINNET_PASSPHRASE, relayChainId: 27, assetManager: 'CCGF33A4CO6D3BXFEKPXVCFCZBK76I3AQOZK6KIKRPAWAZR3632WHCJ3' },
+      { id: 'arbitrum', name: 'Arbitrum', kind: 'evm', chainId: 42161, relayChainId: 23, assetManager: '0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3' },
     ]);
-    expect(SODAX_USDC_VAULT_MEMBERS.map((m) => [m.network, m.decimals])).toEqual([
-      ['base', 6],
-      ['stellar', 7],
+    expect(SODAX_USDC_VAULT_MEMBERS.map((m) => [m.network, m.hubAsset, m.decimals])).toEqual([
+      ['base', '0x72E852545B024ddCbc5b70C1bCBDAA025164259C', 6],
+      ['stellar', '0x348007B53F25A9A857aB8eA81ec9E3CCBCf440f2', 7],
+      ['arbitrum', '0xdB7BdA65c3a1C51D64dC4444e418684677334109', 6],
     ]);
     expect(Object.isFrozen(SODAX_NETWORKS) && SODAX_NETWORKS.every(Object.isFrozen) && Object.isFrozen(SODAX_USDC_VAULT_MEMBERS) && SODAX_USDC_VAULT_MEMBERS.every(Object.isFrozen)).toBe(true);
   });
 
   it('derives the shared reader’s pins from it: the asset managers, the bridge’s members, the demo’s', () => {
     expect(SODAX.networks).toBe(SODAX_NETWORKS);
-    expect(SODAX.assetManagers.evm).toEqual({ 8453: SODAX_NETWORKS[0]!.assetManager });
+    expect(SODAX.assetManagers.evm).toEqual({ 8453: SODAX_NETWORKS[0]!.assetManager, 42161: SODAX_NETWORKS[2]!.assetManager });
     expect(SODAX.bridge.usdc.map((u) => [u.chainName, u.relayChainId, u.hubAsset, u.decimals])).toEqual(SODAX_USDC_VAULT_MEMBERS.map((m) => {
       const n = SODAX_NETWORKS.find((x) => x.id === m.network)!;
       return [n.name, n.relayChainId, m.hubAsset, m.decimals];
@@ -49,6 +52,20 @@ describe('the network table as pinned', () => {
   it('asks for a hub wallet by network id, never by family', () => {
     expect(sodaxHubWalletOf('base', EVM_USER)).toBe(BASE_HUB_WALLET);
     expect(() => sodaxHubWalletOf('evm' as never, EVM_USER)).toThrow('not a Sodax network');
+  });
+
+  // The hub wallet factory's own answers on Sonic, `getDeployedAddress(23, user)`, read 2026-12-16 UTC at block
+  // 84,201,760 from both providers (Sonic Labs, PublicNode), agreeing.
+  it.each([
+    ['0xCD2a3d9F938E13CD947Ec05AbC7FE734Df8DD826', '0xb55cc9d26edb051f7182a6c4cd7e9e88f5a29df3'],
+    ['0x0000000000000000000000000000000000000001', '0xa7e391e7c61595bf774bd810900109e0fb93d192'],
+    ['0x1111111111111111111111111111111111111111', '0xaaf9d67ff94c13c80c94386ca4d709f34892efcc'],
+    ['0xffffffffffffffffffffffffffffffffffffffff', '0xe70af3ab176d368e1f8474baf7be12c9aa0dc347'],
+    ['0xbBbBBBBbbBBBbbbBbbBbbbbBBbBbbbbBbBbbBBbB', '0x80c7291cb325319c6b3bb6ea291b0ef0c512cfcd'],
+  ])('Arbitrum (relay 23): the hub wallet of %s is the factory’s answer, and not its Base one', (user, factory) => {
+    expect(sodaxHubWalletOf('arbitrum', user).toLowerCase()).toBe(factory);
+    expect(sodaxHubWallet(23, userBytes(user)).toLowerCase()).toBe(factory);
+    expect(sodaxHubWalletOf('arbitrum', user)).not.toBe(sodaxHubWalletOf('base', user));
   });
 });
 
@@ -153,7 +170,7 @@ describe('with a third network (Testchain, EVM 990001, relay 91), loaded in plac
   const testSubject = (tx: EvmTx) => evmSubject(tx, TEST_CHAIN);
 
   it('builds the listing for every network the table has tokens on', () => {
-    expect(Object.keys(withTest().evm)).toEqual(['8453', String(TEST_CHAIN)]);
+    expect(Object.keys(withTest().evm)).toEqual(['8453', '42161', String(TEST_CHAIN)]);
     expect(withTest().evm[TEST_CHAIN]!.tokens[TEST_TOKEN]).toMatchObject({ symbol: 'USDC', decimals: 18, network: 'testchain' });
     expect(m.assets.SODAX_HUB_ASSET_NETWORKS).toMatchObject({ testchain: { kind: 'evm', chainId: TEST_CHAIN } });
   });
@@ -332,7 +349,7 @@ describe('with a third network (Testchain, EVM 990001, relay 91), loaded in plac
 
 describe('with Base’s and Testchain’s relay ids swapped in the table (mutation)', () => {
   it('every one of the SDK’s own Base deposits reads as wrong_destination: the hub wallet is the relay id’s', async () => {
-    const swapped = [{ ...SODAX_NETWORKS[0]!, relayChainId: TEST_RELAY }, SODAX_NETWORKS[1]!, { ...TESTCHAIN, relayChainId: 30 }];
+    const swapped = [{ ...SODAX_NETWORKS[0]!, relayChainId: TEST_RELAY }, SODAX_NETWORKS[1]!, SODAX_NETWORKS[2]!, { ...TESTCHAIN, relayChainId: 30 }];
     const m = await loadWith(swapped);
     const base = [...SDK_FIXTURES.swaps, ...SDK_FIXTURES.bridges].filter((c) => c.chain === 'base');
     expect(base.length).toBeGreaterThan(0);
@@ -387,7 +404,8 @@ describe('the hub-asset table’s own checks (sodaxListingOf)', () => {
     expect(() => sodaxListingOf(SODAX_HUB_ASSETS.filter((h) => !(h.network === 'base' && h.spoke === 'native')))).toThrow('no native hub asset on base');
     expect(() => sodaxListingOf(SODAX_HUB_ASSETS.filter((h) => !(h.network === 'stellar' && h.spoke === 'native')))).toThrow('no native hub asset on stellar');
     // Without any Base row, Base is simply not listed; Stellar always is.
-    expect(Object.keys(sodaxListingOf(SODAX_HUB_ASSETS.filter((h) => h.network !== 'base')).evm)).toEqual([]);
+    expect(Object.keys(sodaxListingOf(SODAX_HUB_ASSETS.filter((h) => h.network !== 'base')).evm)).toEqual(['42161']);
+    expect(Object.keys(sodaxListingOf(SODAX_HUB_ASSETS.filter((h) => h.network === 'stellar')).evm)).toEqual([]);
     const usdc = SODAX_HUB_ASSETS[1]!;
     expect(() => sodaxListingOf([...SODAX_HUB_ASSETS, { ...usdc, spoke: TEST_TOKEN6, hubAsset: usdc.hubAsset.toLowerCase() }])).toThrow('a hub asset or a token listed twice');
     expect(() => sodaxListingOf([...SODAX_HUB_ASSETS, { ...usdc, hubAsset: TEST_USDC6_HUB, spoke: usdc.spoke.toLowerCase() }])).toThrow('a hub asset or a token listed twice');

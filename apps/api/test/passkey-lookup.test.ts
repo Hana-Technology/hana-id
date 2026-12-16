@@ -11,7 +11,11 @@ import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sha256 } from '../src/bytes.ts';
 import { clearFingerprintChainCache } from '../src/fingerprints/chain.ts';
-import { audienceKnownGood, clearLookupAlerts } from '../src/fingerprints/lookup.ts';
+import { LOOKUP_IDENTITY_PER_HOUR, audienceKnownGood, clearLookupAlerts } from '../src/fingerprints/lookup.ts';
+import { ipKey, limiter } from '../src/handlers.ts';
+import { IP_BLOCK_MARK } from '../src/passkey/limits.ts';
+import { identityKey } from '../src/session-crypto.ts';
+import { runInDurableObject } from 'cloudflare:test';
 import { clearInstantSigninCache } from '../src/fingerprints/settings.ts';
 import { hexOf, pathWallet } from '../src/fingerprints/store.ts';
 import { forgetPasskeyConfig } from '../src/passkey/chain.ts';
@@ -110,7 +114,47 @@ async function lookupBody(s: Setup, o: BodyOpts = {}): Promise<Json> {
   return { jwt, ...session, issuedAtMs, signature };
 }
 
-const lookup = (s: Setup, body: Json, bindings: Partial<typeof env> = PASSKEYS_ENV) => call('/v1/wallets/lookup', { headers: vaultHeaders(s.app), body, env: bindings });
+const lookup = (s: Setup, body: Json, bindings: Partial<typeof env> = PASSKEYS_ENV, ip?: string) => call('/v1/wallets/lookup', { headers: { ...vaultHeaders(s.app), ...(ip ? { 'cf-connecting-ip': ip } : {}) }, body, env: bindings });
+/** Two RPC providers, as in every env that turns passkeys on: the removal is read on both and they must agree. */
+const TWO: Partial<typeof env> = { ...PASSKEYS_ENV, NEAR_RPC_FALLBACKS: JSON.stringify([`${env.NEAR_RPC}/second`]) };
+/**
+ * The `code` of every `{known: false}` the lookup logged (`no()`): which "no" it was, never sent to the caller. The
+ * log line is the only place the reason exists, so the tests that need to tell two quiet answers apart read it here.
+ */
+function lookupCodes(): () => string[] {
+  const spy = vi.spyOn(console, 'log');
+  return () =>
+    spy.mock.calls
+      .map((c) => {
+        try {
+          return JSON.parse(String(c[0])) as Json;
+        } catch {
+          return null;
+        }
+      })
+      .filter((l): l is Json => l !== null && l.event === 'wallet_lookup' && l.outcome === 'ok')
+      .map((l) => l.code as string);
+}
+/**
+ * `get_identity` on the second provider only (`${NEAR_RPC}/second`) answered by `second` (the mock's own answer passed
+ * in), so the two providers can be made to disagree, or the second to fail, while every other read is the mock's.
+ */
+function secondProvider(second: (own: Json) => unknown): void {
+  const inner = vi.mocked(globalThis.fetch).getMockImplementation()!;
+  vi.mocked(globalThis.fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = input instanceof Request ? input.url : String(input);
+    const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as { id: string; params?: { method_name?: string } }) : null;
+    if (url !== `${env.NEAR_RPC}/second` || body?.params?.method_name !== 'get_identity') return inner(input, init);
+    const res = (await (await inner(input, init)).json()) as { result?: { result: number[] } };
+    const own = JSON.parse(new TextDecoder().decode(Uint8Array.from(res.result!.result))) as Json;
+    const answer = second(own);
+    if (answer instanceof Response) return answer;
+    return Response.json({ jsonrpc: '2.0', id: body.id, result: { ...res.result, result: [...new TextEncoder().encode(JSON.stringify(answer))] } });
+  });
+}
+const IN_FORCE_RETIREMENT = () => ({ requested_by: 'ab'.repeat(32), requested_at_ms: 1, effective_at_ms: Date.now() - 60_000, in_force: true, in_force_at_ms: Date.now() - 60_000, recorded: false });
+let ipCounter = 0;
+const newIp = (): string => `10.88.${Math.floor(ipCounter / 250) % 250}.${ipCounter++ % 250}`;
 const passkeyReads = (s: Setup) => s.near.viewCalls.filter((v) => v.method === 'get_passkey' || v.method === 'get_passkey_config' || v.method === 'get_rsa_passkeys');
 const fingerprintWork = (s: Setup) => s.near.viewCalls.filter((v) => ['get_identity', 'scope_for_client', 'get_scope', 'get_wallet_fingerprints'].includes(v.method));
 const lookupsOf = async (spk: number[]) => (await env.DB.prepare('SELECT app_id, user_id, chains FROM wallet_lookups WHERE session_pk = ?1').bind(Uint8Array.from(spk)).all<Json>()).results;
@@ -143,11 +187,26 @@ describe('POST /v1/wallets/lookup with a passkey proof (D1088)', { retry: 0 }, (
     expect(s.near.sent).toEqual([]);
   });
 
-  it('a registering proof (the key in the proof) answers too: a new passkey has no rows, `{known: false}`', async () => {
-    const s = await setup({ unknown: true });
-    const res = await lookup(s, await lookupBody(s, { form: 'registering' }));
-    expect(res.status).toBe(200);
-    expect(await json(res)).toEqual({ known: false });
+  it('a registering proof (a sign-up: no record, no wallet) is `{known: false}` right after the session signature: no chain read, no budget, no lookup recorded', async () => {
+    const codes = lookupCodes();
+    for (const known of [false, true]) {
+      const s = await setup({ unknown: !known });
+      if (known) await withRecord(s);
+      const body = await lookupBody(s, { form: 'registering' });
+      const res = await lookup(s, body);
+      expect(res.status).toBe(200);
+      expect(await json(res)).toEqual({ known: false });
+      expect(passkeyReads(s)).toEqual([]);
+      expect(fingerprintWork(s)).toEqual([]);
+      expect(await lookupsOf(body.sessionPublicKey as number[])).toEqual([]);
+      // Not one identity budget hit for the fresh key.
+      const ik = hexOf(await identityKey(s.app.scope, PASSKEY_PROVIDER, s.passkey.sub));
+      expect(await runInDurableObject(limiter(env, `lookup-id:${ik}`), async (_o, state) => [...(await state.storage.list()).keys()].length)).toBe(0);
+    }
+    expect(codes()).toEqual(['lookup_passkey_signup', 'lookup_passkey_signup']);
+    // Its session signature is still checked first: a registering proof signed by another key is 401.
+    const t = await setup({ unknown: true });
+    expect((await lookup(t, await lookupBody(t, { form: 'registering', otherSigner: true }))).status).toBe(401);
   });
 
   it('an ordinary proof with no record on chain: refused as /v1/login refuses it (409 passkey_not_set_up)', async () => {
@@ -213,11 +272,74 @@ describe('POST /v1/wallets/lookup with a passkey proof (D1088)', { retry: 0 }, (
     expect((await json(await lookup(s, await lookupBody(s)))).known).toBe(true);
   });
 
-  it('a removal that cannot be read gets `{known: false}` (never an answer on a guess)', async () => {
+  it('two providers agreeing on no removal: the lookup answers (the control for the two below)', async () => {
     const s = await setup();
     await withRecord(s);
-    s.near.views.get_identity = () => ({ nonsense: true });
+    secondProvider((own) => own);
+    expect((await json(await lookup(s, await lookupBody(s), TWO))).known).toBe(true);
+    expect(s.near.rpcMethods.length).toBeGreaterThan(0);
+  });
+
+  it('the removal unreadable on one provider (the path still read): `{known: false}` for the removal, not for the path', async () => {
+    const s = await setup();
+    await withRecord(s);
+    const codes = lookupCodes();
+    secondProvider(() => new Response('<html>502</html>', { status: 502 }));
+    expect(await json(await lookup(s, await lookupBody(s), TWO))).toEqual({ known: false });
+    expect(codes()).toEqual(['lookup_removal_unread']);
+  });
+
+  it('the two providers disagreeing about the removal: `{known: false}` (never one provider alone)', async () => {
+    const s = await setup();
+    await withRecord(s);
+    const codes = lookupCodes();
+    secondProvider((own) => ({ ...own, retirement: IN_FORCE_RETIREMENT() }));
+    expect(await json(await lookup(s, await lookupBody(s), TWO))).toEqual({ known: false });
+    expect(codes()).toEqual(['lookup_removal_unread']);
+    // Both agreeing it is in force: removed.
+    s.removal = { inForce: true, effectiveAtMs: Date.now() - 60_000 };
+    expect(await json(await lookup(s, await lookupBody(s), TWO))).toEqual({ known: false });
+    expect(codes()).toEqual(['lookup_removal_unread', 'lookup_sign_in_removed']);
+  });
+
+  it('the app’s passkey stop (as /v1/login’s): `{known: false}` before any chain read; a stop that has ended stops nothing', async () => {
+    const s = await setup();
+    await withRecord(s);
+    const codes = lookupCodes();
+    const now = Date.now();
+    await env.DB.prepare('INSERT INTO passkey_relay_stops (app_id, stopped_at, mismatches, expires_at) VALUES (?1, ?2, 5, ?3)').bind(s.app.id, now - 1000, now + 60_000).run();
     expect(await json(await lookup(s, await lookupBody(s)))).toEqual({ known: false });
+    expect([...passkeyReads(s), ...fingerprintWork(s)]).toEqual([]);
+    expect(codes()).toEqual(['lookup_passkey_stopped']);
+    await env.DB.prepare('UPDATE passkey_relay_stops SET expires_at = ?2 WHERE app_id = ?1').bind(s.app.id, now - 1).run();
+    expect((await json(await lookup(s, await lookupBody(s)))).known).toBe(true);
+  });
+
+  it('the address blocked after a verifier mismatch (as /v1/login’s): `{known: false}` before any chain read; another address is answered', async () => {
+    const s = await setup();
+    await withRecord(s);
+    const codes = lookupCodes();
+    const ip = newIp();
+    const now = Date.now();
+    expect(await limiter(env, ipKey(new Request('https://api.test/', { headers: { 'cf-connecting-ip': ip } }))).reserve(IP_BLOCK_MARK, now + 60_000, now)).toBe(true);
+    expect(await json(await lookup(s, await lookupBody(s), PASSKEYS_ENV, ip))).toEqual({ known: false });
+    expect([...passkeyReads(s), ...fingerprintWork(s)]).toEqual([]);
+    expect(codes()).toEqual(['lookup_passkey_ip_blocked']);
+    expect((await json(await lookup(s, await lookupBody(s), PASSKEYS_ENV, newIp()))).known).toBe(true);
+  });
+
+  it(`the passkey identity’s budget (${LOOKUP_IDENTITY_PER_HOUR} an hour, as a token’s): past it \`{known: false}\`; another passkey of the app is answered`, async () => {
+    const s = await setup();
+    await withRecord(s);
+    const codes = lookupCodes();
+    const ik = hexOf(await identityKey(s.app.scope, PASSKEY_PROVIDER, s.passkey.sub));
+    for (let i = 0; i < LOOKUP_IDENTITY_PER_HOUR; i++) await limiter(env, `lookup-id:${ik}`).hit([{ name: 'lookup:hour', windowMs: HOUR, max: LOOKUP_IDENTITY_PER_HOUR }]);
+    expect(await json(await lookup(s, await lookupBody(s)))).toEqual({ known: false });
+    expect(codes().at(-1)).toMatch(/budget/u);
+    // The budget is the identity's own: one more lookup by the same key changes nothing for the next identity.
+    const other = await setup();
+    await withRecord(other);
+    expect((await json(await lookup(other, await lookupBody(other)))).known).toBe(true);
   });
 
   it('audienceKnownGood: a passkey audience is known good only for the app’s own scope', () => {

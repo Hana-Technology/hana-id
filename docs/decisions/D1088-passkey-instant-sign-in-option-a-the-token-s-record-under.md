@@ -27,6 +27,17 @@
      pin) apply to a passkey exactly as to Google.
   8. **No contract change.** `record_wallet_fingerprints` asks only for a live session of the path and its key's
      signature; `valid_provider` takes any provider name (a test now shows a passkey session recording).
+  9. **After the security review of PR 444:** the lookup applies `/v1/login`'s per-app passkey stop and the
+     address's block after a verifier mismatch, before any chain read; each (or its read failing) is the quiet
+     `{known: false}`, which tells a caller no more than a wallet with no record does. A registering proof (a sign-up:
+     no record, no wallet) is `{known: false}` right after the session signature, before any chain read or budget, so
+     a fresh key can't spend the app's lookup budget or NEAR reads.
+  10. **Settles open item 10 of `instant-signin-spec.md`** (a passkey root removed by `retire_root`; the spec is
+     history, so the answer is recorded here): the removed passkey itself gets nothing early (the vault's sign-in
+     refuses it before the early part starts, and the lookup answers `{known: false}` for a removal in force or due,
+     read on two providers that must agree); its wallet's members still get their early addresses under the root's
+     path, as before (their lookup reads the root's path from `get_identity`, and a removal changes neither the path
+     nor the record).
 - **Why.** The Tech Lead's rule for sign-in (2026-12-09): it must feel instant. A reuses everything instant sign-in
   already proved for Google, needs no contract upgrade and moves no address. On the local stack the early addresses
   reached the page about 0.5 s after the passkey click, with the key 5 s later.

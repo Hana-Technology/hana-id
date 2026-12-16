@@ -3205,9 +3205,13 @@ holds to:
   passkey settings, an ordinary proof's record on both RPC providers agreeing). A copied proof (public in its sign-in
   transaction) is worth nothing without the session key its nonce names, and costs no chain read. A passkey whose
   removal is in force or due in the scope (read on two providers, agreeing; unread counts as removed) gets `{known:
-  false}`. The budgets, the path from the chain and the rows rules are the token's, unchanged. Not applied here: the
-  per-app passkey stop and the IP block of `/v1/login` (the lookup answers only the signer's own records, after its
-  session signature, and is budgeted per identity, app and session key). Tests: `apps/api/test/passkey-lookup.test.ts`.
+  false}`. `/v1/login`'s per-app passkey stop (it exists for a verifier that accepts what the contract would refuse,
+  and the lookup has no contract behind it) and the address's block after a verifier mismatch apply too, before any
+  chain read; each, and a read of either that fails, is `{known: false}` (no "paused" or "rate limited": it tells a
+  caller no more than a wallet with no record). A registering proof (a sign-up: no record, no wallet) is `{known:
+  false}` right after the session signature, before any chain read or budget, since a fresh key is a free identity
+  and the lookup has none of `/v1/login`'s first-time caps. The budgets, the path from the chain and the rows rules
+  are the token's, unchanged. Tests: `apps/api/test/passkey-lookup.test.ts`.
   The one exception is the write, whose signed message names the session's path, which only the chain has: it reads the
   session first, once, with no retry (an unknown key costs one read), then checks the signature.
   None spends the app's vault quota (anyone could spend it before proving anything); each has its own per-session-key

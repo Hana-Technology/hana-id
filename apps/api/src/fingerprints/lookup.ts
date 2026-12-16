@@ -27,9 +27,11 @@
 //   4. its nonce equals the session nonce of these session parameters (the token is bound to this session key);
 //   5. the session key's signature over core `walletLookupMessage` (only the vault that made this session key can sign);
 //   For a passkey proof (D1088), steps 3 to 5 are, in this order: passkeys on in the env (PASSKEYS) and the app's
-//   `login_methods` naming `passkey` (as /v1/login, P5-a); the proof read with no chain read (its one byte form, this
+//   `login_methods` naming `passkey` (as /v1/login, P5-a); /v1/login's per-app passkey stop and the address's block
+//   after a verifier mismatch (each, or its read failing, a quiet `{known: false}`); the proof read with no chain read (its one byte form, this
 //   app's passkey audience `passkey:<scope_id>`, not expired, its nonce this session's); the session key's signature
-//   over core `walletLookupMessage` with the proof's text in the token's place; only then the proof verified as /v1/login
+//   over core `walletLookupMessage` with the proof's text in the token's place; a registering proof (a sign-up: no
+//   record, no wallet) is then `{known: false}`, before any chain read or budget; only then the proof verified as /v1/login
 //   verifies it (`verifyPasskeyProofAt`: the passkey settings, and an ordinary proof's record on both RPC providers
 //   agreeing), with no relay margin (nothing is relayed here). So a copied proof, which is public in its transaction,
 //   costs no chain read without the session key it names. Each "no" so far is the same answer /v1/login gives;
@@ -95,6 +97,7 @@ import { PASSKEY_PROVIDER, decodePasskeyProof, isPasskeyProofText, passkeyAud } 
 import { hex, sha256 } from '../bytes.ts';
 import { appLoginMethods } from '../login-methods.ts';
 import { passkeysOn, verifyPasskeyProofAt } from '../passkey/verify.ts';
+import { passkeyIpBlocked, passkeyStopped } from '../passkey/limits.ts';
 import { SignInRemoved, assertSignInKept } from '../home/root.ts';
 import { readInstantSignin } from './settings.ts';
 import { type FingerprintRow, bytesOf, exactly, hexOf, hourOf, isObj, isTime, pathWallet, securityEvent, walletRows } from './store.ts';
@@ -346,6 +349,7 @@ type PasskeyTokenResult = { ok: true; token: LoginToken } | { ok: false; respons
  * (`("passkey", sub)`, `sub` computed from the key the signature verified under), its nonce this session's.
  */
 async function passkeyToken(
+  request: Request,
   env: Env,
   ctx: Ctx,
   app: App,
@@ -363,6 +367,20 @@ async function passkeyToken(
   } catch {
     return refused(reject(ctx, 503, 'config_unavailable', 'App config is unavailable, try again'));
   }
+  // /v1/login's two passkey stops, before any chain read (D1088 review): the app's passkey stop (set when the API's
+  // verifier accepted what the contract refused: the lookup has no contract behind it, so it must stop too) and the
+  // address's block after a verifier mismatch. Each, and a read of either that fails, is the quiet `{known: false}`:
+  // it tells the caller no more than a wallet with no record does (no "paused", no "rate limited").
+  try {
+    if (await passkeyStopped(env.DB, app.id, now)) return refused(no(ctx, 'lookup_passkey_stopped'));
+  } catch {
+    return refused(no(ctx, 'lookup_passkey_stop_unread'));
+  }
+  try {
+    if (await passkeyIpBlocked(env, request, now)) return refused(no(ctx, 'lookup_passkey_ip_blocked'));
+  } catch {
+    return refused(no(ctx, 'lookup_passkey_block_unread'));
+  }
   // The proof read, with no chain read: one byte form, this app's passkey audience, not expired, this session's nonce.
   const decoded = decodePasskeyProof(req.jwt);
   if (!decoded.ok) return invalid(400, decoded.code, 'The passkey sign-in is not valid');
@@ -374,6 +392,10 @@ async function passkeyToken(
   // The session key's signature over the lookup, the proof's text in the token's place: a copied proof (public in its
   // transaction) is worth nothing without the session key it names, and costs no chain read.
   if (!verifyWalletLookup(message, req.jwt, req.signature)) return refused(reject(ctx, 401, 'invalid_signature', 'Invalid session signature'));
+  // A registering proof is a sign-up: a passkey with no record on chain yet, so no wallet and nothing to look up. It is
+  // answered `{known: false}` here, before any chain read or budget (D1088 review): a fresh key is a free identity, and
+  // /v1/login's first-time caps don't apply to the lookup.
+  if (p.form === 'registering') return refused(no(ctx, 'lookup_passkey_signup'));
   // Only now the chain: the proof verified as /v1/login verifies it, for this audience and this session's nonce. No
   // relay margin: nothing is relayed here, so the verifier's own `now < expires_at_ms ≤ now + 1 hour` is the rule.
   const proved = await timedPhase(ctx, 'tokenCheck', verifyPasskeyProofAt(env, req.jwt, now, { aud: passkeyAud(app.scope_id), nonce, relayMargin: false }));
@@ -422,7 +444,7 @@ export async function handleWalletLookup(request: Request, env: Env, requestId: 
   let token: LoginToken;
   if (isPasskey) {
     // 3 to 5 for a passkey proof, in its own order (D1088; the header).
-    const passkey = await passkeyToken(env, ctx, app, req, session, message, now);
+    const passkey = await passkeyToken(request, env, ctx, app, req, session, message, now);
     if (!passkey.ok) return passkey.response;
     token = passkey.token;
   } else {

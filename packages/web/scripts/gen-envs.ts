@@ -62,10 +62,10 @@ export function hanaEnv(m: Manifest): HanaEnv | null {
     ...nearReviewedOf(m),
     // Solana phase 1 (D1095): the switch and its devnet providers. Absent: off (solanaProblems refuses it outside dev envs).
     ...(m.solana ? { solana: { network: m.solana.network, rpc: m.solana.rpc, ...(m.solana.rpcFallback !== undefined ? { rpcFallback: m.solana.rpcFallback } : {}) } } : {}),
-    // Sui phase 1 (D1095): the switch and its testnet GraphQL providers. Absent: off (suiProblems refuses it outside dev envs).
-    ...(m.sui ? { sui: { network: m.sui.network, graphql: m.sui.graphql, ...(m.sui.graphqlFallback !== undefined ? { graphqlFallback: m.sui.graphqlFallback } : {}) } } : {}),
     // Solana phase 2: the approval window's test run, on its two providers (never the vault's).
     ...(m.solana?.preview ? { solanaPreview: { rpc: m.solana.preview.rpc, rpcFallback: m.solana.preview.rpcFallback } } : {}),
+    // Sui phase 1 (D1095): the switch and its testnet GraphQL providers. Absent: off (suiProblems refuses it outside dev envs).
+    ...(m.sui ? { sui: { network: m.sui.network, graphql: m.sui.graphql, ...(m.sui.graphqlFallback !== undefined ? { graphqlFallback: m.sui.graphqlFallback } : {}) } } : {}),
   };
 }
 

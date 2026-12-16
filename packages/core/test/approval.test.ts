@@ -126,8 +126,8 @@ describe('approval subject validation', () => {
       ['near_delegate', 'near'],
       ['evm_sponsored', 'evm'],
       ['solana_tx', 'solana'],
-      ['sui_tx', 'sui'],
       ['solana_message', 'solana'],
+      ['sui_tx', 'sui'],
       ['sui_message', 'sui'],
     ]);
   });
@@ -218,8 +218,8 @@ describe('approval subject validation', () => {
       ['near_delegate', 'nearNetwork'],
       ['evm_sponsored', 'chainId'],
       ['solana_tx', 'solanaNetwork'],
-      ['sui_tx', 'suiNetwork'],
       ['solana_message', 'none'],
+      ['sui_tx', 'suiNetwork'],
       ['sui_message', 'none'],
     ]);
   });

@@ -25,7 +25,8 @@
 //      (stricter than the other chains), so what the window shows is exactly what is signed;
 //   7. if the text reads as a Sign In With Solana header once loosened (signInHeaderIn), the first line ends exactly
 //      " wants you to sign in with your Solana account:" and the second is exactly the user's address
-//      (`solana_sign_in_other_address`). The same for an off-chain body.
+//      (`solana_sign_in_other_address`), and its domain isn't empty, only a scheme or only spaces
+//      (`solana_message_not_text`). The same for an off-chain body.
 //
 // Form B, an off-chain message (the specification's `\xffsolana offchain` form, which can never be a transaction:
 // as one, 0xff reads "version 127"). Parsed strictly, byte for byte as @solana/offchain-messages 8.6.0 lays it out:
@@ -190,6 +191,15 @@ function signInForOther(text: string, me: string): boolean {
   return signIn === null || signIn.address !== me;
 }
 
+/**
+ * A sign-in that names no site: its domain empty, only a scheme (`https://`) or only spaces. It would show as a plain
+ * message, or a sign-in to nothing, with no site to compare, so it is refused as unreadable text.
+ */
+function signInWithoutDomain(text: string): boolean {
+  const signIn = solanaSignInLines(text);
+  return signIn !== null && signIn.domain.trim() === '';
+}
+
 /** True when `needle` (non-empty) occurs in `bytes` at any offset. */
 function containsBytes(bytes: Uint8Array, needle: Uint8Array): boolean {
   const n = needle.length;
@@ -267,6 +277,7 @@ function offchain(bytes: Bytes, me: Uint8Array): SolanaMessageResult {
   if (format === 0 && !/^[\x20-\x7e]+$/u.test(text)) return refuse('solana_offchain_unsupported');
   if (count !== 1 || !bytesEqual(signers[0] as Uint8Array, me)) return refuse('solana_offchain_other_signers');
   if (signInForOther(text, solanaAddress(me))) return refuse('solana_sign_in_other_address');
+  if (signInWithoutDomain(text)) return refuse('solana_message_not_text');
   return {
     ok: true,
     message: { form: 'offchain', version, applicationDomain: applicationDomain === null ? null : base58.encode(applicationDomain), format, text, bytes },
@@ -291,6 +302,7 @@ export function classifySolanaMessage(bytes: Uint8Array, me: string): SolanaMess
   const text = readableText(b);
   if (text === null) return refuse('solana_message_not_text');
   if (signInForOther(text, me)) return refuse('solana_sign_in_other_address');
+  if (signInWithoutDomain(text)) return refuse('solana_message_not_text');
   return { ok: true, message: { form: 'text', text, bytes: b } };
 }
 

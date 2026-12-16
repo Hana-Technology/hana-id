@@ -30,10 +30,10 @@
 // runs in the vault before any window, in the window on its own decode, and in the signer (sign.ts).
 import { blake2b } from '@noble/hashes/blake2';
 import { type Bytes, concatBytes, toBytes, utf8 } from '../bytes.ts';
-import { SOLANA_MESSAGE_REFUSALS, SOLANA_MESSAGE_RESERVED_PREFIX, readableText, signInHeaderIn } from '../solana/message.ts';
+import { SOLANA_MESSAGE_MAX_BYTES, SOLANA_MESSAGE_REFUSALS, SOLANA_MESSAGE_RESERVED_PREFIX, readableText, signInHeaderIn } from '../solana/message.ts';
 
 /** The longest personal message signed, in bytes (Solana's limit: one number for developers; Sui itself sets none). */
-export const SUI_MESSAGE_MAX_BYTES = 65535;
+export const SUI_MESSAGE_MAX_BYTES = SOLANA_MESSAGE_MAX_BYTES;
 
 /** The intent a personal message is signed under: PersonalMessage (scope 3), version 0, app Sui. */
 export const SUI_PERSONAL_MESSAGE_INTENT: readonly number[] = Object.freeze([3, 0, 0]);

@@ -1,5 +1,7 @@
-// @hana-id/core's Solana pieces (also in the root entry): the strict wire codec, phase 1's plain-send rule, the
-// message rule (phase 2a) and their signers. Pure TypeScript on @noble/* and @scure/base, no Solana SDK.
+// @hana-id/core's Solana pieces (also in the root entry): the strict wire codec, phase 1's plain-send rule, phase 3's
+// token-send rule (token.ts), the message rule (phase 2a, message.ts) and their signers. Pure TypeScript on @noble/*
+// and @scure/base, no Solana SDK.
 export * from './codec.ts';
 export * from './message.ts';
 export * from './sign.ts';
+export * from './token.ts';

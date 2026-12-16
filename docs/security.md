@@ -4123,7 +4123,8 @@ handshake removes the frame and closes its port, as `destroy()` does.
   a testnet `local*`/`sandbox*` env may have (schema, `gen-envs`, `gen-wrangler`; no checked-in manifest has it).
   The Solana key is its own HKDF output (`("solana", "ed25519")`, account 0), never the Stellar or NEAR key, so a
   signature one chain asks for can't be valid on another (Stellar raw signing can't make a Solana transaction
-  signature). The vault signs exactly one shape, checked by the same function (`solanaPlainTransfer`) in the vault
+  signature). Phase 1 signs one shape, checked by the same function (`solanaPlainTransfer`, reached through
+  `solanaTransaction`, below) in the vault
   before any popup, in the window on its own decode, and in the signer on the bytes it signs: one System Program
   `Transfer` of more than 0 lamports from the user's address, which is the fee payer and the only signer, to another
   account, legacy or v0 without lookup tables. Every other program, a second instruction (so a durable nonce's
@@ -4166,7 +4167,7 @@ handshake removes the frame and closes its port, as `destroy()` does.
   - **an off-chain message** (`\xffsolana offchain`, which as a transaction reads "version 127", never accepted),
     v0 or v1, parsed strictly (lengths, formats, sorted unique signers, no trailing bytes), whose only signer is the
     user's key and whose body is display-safe text. A message others must also sign is refused for now.
-  Everything the Solana key signs is kept apart by its first bytes (each has a test): a plain send 0x01 (legacy) or
+  Everything the Solana key signs is kept apart by its first bytes (each has a test): a plain or token send 0x01 (legacy) or
   0x80 (v0), decoded as one; the wallet record statement `h`, refused as a message; text 0x20 to 0x7e or a UTF-8 lead
   byte; an off-chain message 0xff, never valid UTF-8. A Solana message is never auto-approved. **What stays a risk:**
   a program can treat signed *text* as an order (checked with the Ed25519 program, acted on by its words); the rules
@@ -4180,35 +4181,43 @@ handshake removes the frame and closes its port, as `destroy()` does.
   taken away: line breaks, punctuation, and other scripts' letters, punctuation look-alikes included), holds that header's words is **refused** before any window (`solana_sign_in_other_address`, "This sign-in message is for another
   Solana address") unless its first line ends with the exact header and its second (a trailing `\r` dropped) is
   exactly the user's address, so the user's signature can't be passed off as another account's login; one with no
-  address line is refused too. Known gap: a header in look-alike letters of another script (a Cyrillic о) reads as
+  address line is refused too, and so is one naming no site (an empty domain, a bare `https://` or only spaces:
+  `solana_message_not_text`), which would otherwise show as a plain message with no site warning. Known gap: a header in look-alike letters of another script (a Cyrillic о) reads as
   a plain message (no confusables table); the app's own Sign In With Solana check reads the exact words, so it
   rejects such a message. The
   window adds no network row (the signature counts everywhere: the blue note says so).
-- Solana test run, phase 2 (D1104, D1109; built, switched off in every env): only with the manifest's `solana.preview`
-  block beside `solana` (so a testnet `local*`/`sandbox*` env only; no checked-in manifest has it). The approval window
-  test-runs a plain SOL send with two providers and **backs nothing**: the vault's devnet check gates signing, the
-  test run never holds Approve, never changes the digest or the signed bytes, and is silent unless something is
-  wrong (anything but the card's exact change, i.e. the sender exactly −amount −fee and the recipient exactly
-  +amount; it would fail; or the two disagree; every line an existing one). One provider's answer alone is never
-  shown: both must answer, on devnet's genesis hash, and agree on error-or-none and on every watched account before
-  and after (`agreeSolanaReads`), else nothing (unavailable) or the amber "didn't agree" line. **A lying or failing
-  provider can hide the window's warnings** (as if the switch were off): it can make the first run unavailable, and
-  it can make Approve's re-check pass a press the other provider would have stopped (the re-check asks again only when
-  both now say it fails). It can also show a needless amber or red line. It can't change what is signed. What leaves
-  the browser: to each of the two providers named in the build (only `/approve`'s CSP names them; the vault's never
-  does), the sender's and recipient's addresses and the unsigned transaction (a zero signature), with no credentials,
-  referrer or cache, and nothing of the app (no app name, origin or Support ID). The providers learn that this address
-  is about to send this amount (everyone learns it once it is sent; the user may still reject). Row 7.24 (two
-  providers from two companies outside `local*`/`sandbox*` envs) is in the manifest check (`solana.rpcFallback`
-  required, another registrable domain).
-  **Known gap: any web page can silence the run** (security review of PR 466, confirmed live). OnFinality's keyless
-  endpoint allows one request a second per IP and answers any origin (`Access-Control-Allow-Origin: *`). Any page
-  open in the user's browser (or any program on the same IP) can call it about once a second. The window's call then
-  gets 429, so does its one retry, and the run goes silent (unavailable shows nothing). Accepted while the test run
-  backs nothing beyond a plain SOL send, whose card already says exactly what moves; **before it backs anything more
-  (token sends, other programs, gating signing) it must not be silenceable this way** (mainnet-readiness row 7.27:
-  keyed or per-user-limited providers, or a visible "couldn't check" when unavailable). Whether unavailable should
-  stay silent is for the Tech Lead (D1109 point 9).
+- Solana token sends, phase 3a (D1113, D1115; built, **refused in every build**: no build has the check yet). The
+  second shape, read by `solanaTokenSend` (`packages/core/src/solana/token.ts`); `solanaTransaction` picks phase 1's
+  or this rule for a message (this one when any instruction calls Token, Token-2022 or the ATA program) and is the one
+  function the vault (before any popup), the window (on its own decode) and the signer (from its key's own address)
+  call. The shape: the user the fee payer and only signer, no lookup tables, exactly ATA `Create` (data empty or 00)
+  or `CreateIdempotent` (01) for the recipient's token account, then Token `TransferChecked`, classic Token program
+  only. So **the recipient's wallet address is in the signed bytes**; no provider names anyone. Both token accounts
+  are computed by Journear (the associated token account address: sha256 over wallet, Token program, mint, bump,
+  the ATA program and "ProgramDerivedAddress", the first result off the Ed25519 curve, on the pinned `@noble/*`,
+  tested against `@solana/spl-token`); the source must be the user's own for that mint, the destination the
+  recipient's, the authority the user, and the keys exactly the 8 of those roles with the two token accounts the
+  only writable non-signers (roles, not positions: every key order a library can choose is accepted). Refused, each
+  with its reason and approved words (D1113 point 10): `solana_token_2022` (Token-2022 anywhere in the keys),
+  `solana_token_wrapped_sol` (the native mint), `solana_token_no_recipient` (Transfer, or a lone TransferChecked),
+  `solana_not_a_token_send` (any other Token or ATA instruction, RecoverNested, a multisig authority, an extra
+  account or key, instructions that don't match, a System Program step such as a durable nonce), `solana_token_other_source`,
+  `solana_token_wrong_account`, `solana_token_bad_recipient` (the recipient is the mint, a program or a token account
+  of the request: tokens sent there are lost), `solana_token_wrong_decimals` (a listed mint with other decimals),
+  `solana_token_send_to_self`, `solana_token_zero_amount`; phase 1's refusals stay (another program, such as compute
+  budget or memo, is `solana_other_program`), and its two "plain SOL send" lines now read "plain SOL or token send".
+  The window names a token only from Journear's list (`known-tokens.ts` `solana`, by cluster: devnet USDC and EURC
+  from Circle's pages, 6 decimals; a devnet entry never answers for mainnet, which has none): "25 USDC" and "This is
+  the real USDC token ({mint})."; any other mint is "25,000,000 units of an unlisted token" with the unlisted line
+  (decimals never from the bytes). The headline and the card name the recipient's wallet; the token accounts are
+  only in the fold. **No check, no token send (D1113 points 5 and 7):** the vault refuses every token send before any
+  popup with `solana_token_check_off` unless the build runs the two-provider check that holds Approve
+  (`SubjectRules.solanaTokenSends`, `packages/web/src/vault/signing.ts`; phase 3b sets it, nothing does yet). The
+  rule's own refusals come first. What the bytes can't show and phase 3b's check must: the setup fee an opened account
+  locks (not in the bytes, never a constant), whether the recipient's address is itself a mint or token account not
+  in the request, and whether the send does exactly what the window says. A delegate on the recipient's existing token
+  account is their own earlier choice and isn't shown. No token send is auto-approved (`solana_tx` stays in
+  `NEVER_AUTO_APPROVED_KINDS`).
 - Sui, phase 1 (D1095, D1103; built, switched off in every env): only with the manifest's `sui` block, which only a
   testnet `local*`/`sandbox*` env may have (schema, `gen-envs`, `gen-wrangler`; no checked-in manifest has it). The
   Sui key is its own HKDF output (`("sui", "ed25519")`, account 0), never another chain's key; its address is
@@ -4266,6 +4275,31 @@ handshake removes the frame and closes its port, as `destroy()` does.
   the text says. A Sui message is never auto-approved and names no network (no network row; the blue note says the
   signature counts everywhere). **What stays a risk:** an app's server or a Move contract can act on signed *text* as
   an order; the rules can't see that. The answer is `personal_sign`'s: shown in full, never auto-approved.
+- Solana test run, phase 2 (D1104, D1109; built, switched off in every env): only with the manifest's `solana.preview`
+  block beside `solana` (so a testnet `local*`/`sandbox*` env only; no checked-in manifest has it). The approval window
+  test-runs a plain SOL send with two providers and **backs nothing**: the vault's devnet check gates signing, the
+  test run never holds Approve, never changes the digest or the signed bytes, and is silent unless something is
+  wrong (anything but the card's exact change, i.e. the sender exactly −amount −fee and the recipient exactly
+  +amount; it would fail; or the two disagree; every line an existing one). One provider's answer alone is never
+  shown: both must answer, on devnet's genesis hash, and agree on error-or-none and on every watched account before
+  and after (`agreeSolanaReads`), else nothing (unavailable) or the amber "didn't agree" line. **A lying or failing
+  provider can hide the window's warnings** (as if the switch were off): it can make the first run unavailable, and
+  it can make Approve's re-check pass a press the other provider would have stopped (the re-check asks again only when
+  both now say it fails). It can also show a needless amber or red line. It can't change what is signed. What leaves
+  the browser: to each of the two providers named in the build (only `/approve`'s CSP names them; the vault's never
+  does), the sender's and recipient's addresses and the unsigned transaction (a zero signature), with no credentials,
+  referrer or cache, and nothing of the app (no app name, origin or Support ID). The providers learn that this address
+  is about to send this amount (everyone learns it once it is sent; the user may still reject). Row 7.24 (two
+  providers from two companies outside `local*`/`sandbox*` envs) is in the manifest check (`solana.rpcFallback`
+  required, another registrable domain).
+  **Known gap: any web page can silence the run** (security review of PR 466, confirmed live). OnFinality's keyless
+  endpoint allows one request a second per IP and answers any origin (`Access-Control-Allow-Origin: *`). Any page
+  open in the user's browser (or any program on the same IP) can call it about once a second. The window's call then
+  gets 429, so does its one retry, and the run goes silent (unavailable shows nothing). Accepted while the test run
+  backs nothing beyond a plain SOL send, whose card already says exactly what moves; **before it backs anything more
+  (token sends, other programs, gating signing) it must not be silenceable this way** (mainnet-readiness row 7.27:
+  keyed or per-user-limited providers, or a visible "couldn't check" when unavailable). Whether unavailable should
+  stay silent is for the Tech Lead (D1109 point 9).
 - The approval popup decodes every Stellar operation field by field (`packages/core/src/decode/stellar.ts`; no
   operation is shown as raw XDR only). Account-control operations (a `setOptions` signer, threshold or master-weight
   change, `accountMerge`) get a red banner at the top of the transaction and a warning per operation naming the new

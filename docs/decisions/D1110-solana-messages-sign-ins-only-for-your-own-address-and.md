@@ -13,7 +13,9 @@
      trailing `\r` dropped, is exactly the user's base58 address. Otherwise it is refused before any window, 4100,
      reason `solana_sign_in_other_address`, words "This sign-in message is for another Solana address". A sign-in
      with no second line, or an empty one, is refused the same way (it names no address, and a real Sign In With
-     Solana message always has one). A `\r` not followed by `\n` anywhere in a Solana message is refused as
+     Solana message always has one). A sign-in that names no site (its domain empty, a bare `https://` or only
+     spaces) is refused as `solana_message_not_text`, even for the user's own address: it would show as a plain
+     message with no site to compare (found while building Sui's message rule). A `\r` not followed by `\n` anywhere in a Solana message is refused as
      `solana_message_not_text` (a line break some readers see and others don't). The check is in
      `classifySolanaMessage`, so the vault, the window and the signer all run it; `solanaSignInLines` reads the two
      lines for it and for the window's sign-in headline. **Known gap:** a header spelled with look-alike letters of

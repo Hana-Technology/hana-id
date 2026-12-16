@@ -1,0 +1,209 @@
+// The Sui test run on two providers (D1112 points 6 to 8): the two side by side, each provider's calls one after
+// another (never overlapping; no spacing is needed: no limit was seen on Mysten's or Triton One's keyless endpoints,
+// probed 2026-12-16). Per provider, per run:
+//
+//   1. GetServiceInfo: its chain identifier must be testnet's (SUI_TESTNET_CHAIN_IDENTIFIER), else that provider is
+//      unavailable (`chain`); its latest checkpoint is kept for the agreement rule;
+//   2. SimulateTransaction of the unsigned bytes, checks enabled, `do_gas_selection` false (the node must not choose
+//      other coins), asking only for what the run compares (SUI_SIMULATE_READ_MASK). A digest the provider gives must
+//      be the bytes' own, else that answer is out of shape (it simulated something else).
+//
+// The two readings go through agreeSuiRuns; on "retry" both simulate once more, SUI_RETRY_DELAY_MS later. So each
+// provider gets 2 calls per approval, at most 3. Approve's re-check is one simulation per provider. A transaction the
+// node refuses before running it because an object it names is stale or missing (gRPC INVALID_ARGUMENT with one of
+// Sui's own texts for that, SUI_OBJECT_REFUSALS) is that provider saying it fails; any other refusal, INVALID_ARGUMENT
+// included (an empty or misshapen request gets it too), is that provider unavailable, so a node update that changes
+// its refusals can only make the run silent, never turn every send amber. Nothing here is sent to the network, signed or kept; the only data leaving
+// the browser is the unsigned transaction (which names the address; D1112 point 6).
+import { AnswerTooLarge } from '../evm-preview/parse.ts';
+import { SUI_TESTNET_CHAIN_IDENTIFIER, decodeSuiTransactionData, suiPlainSend, suiTransactionDigest } from '../sui/codec.ts';
+import { agreeSuiRuns } from './agree.ts';
+import { GRPC, GrpcStatusError, GrpcWebError, type SuiGrpcTransport } from './grpc-web.ts';
+import { SUI_SERVICE_INFO_METHOD, SUI_SIMULATE_METHOD, SuiAnswerError, type SuiSimulation, parseServiceInfo, parseSimulation, serviceInfoRequest, simulateRequest } from './messages.ts';
+import { ProtobufError } from './protobuf.ts';
+import type { SuiProviderRead, SuiRecheck, SuiTestRun, SuiTestRunRequest, SuiUnavailableWhy } from './types.ts';
+
+/**
+ * The refusals that mean an object the transaction names is stale or missing (a coin spent elsewhere, the wrong
+ * network's coin): Sui's own UserInputError texts (sui-types error.rs: ObjectNotFound,
+ * ObjectVersionUnavailableForConsumption, InvalidObjectDigest, ObjectDeleted), found anywhere in `grpc-message` (a
+ * node may wrap them), each naming an object id. Only these count as the provider saying the send fails.
+ */
+export const SUI_OBJECT_REFUSALS: readonly RegExp[] = Object.freeze([
+  /Could not find the referenced object 0x[0-9a-fA-F]{1,64} at version /u,
+  /Transaction needs to be rebuilt because object 0x[0-9a-fA-F]{1,64} version [0-9]+ \([^)]*\) is unavailable for consumption, current version/u,
+  /Invalid Object digest for object 0x[0-9a-fA-F]{1,64}\. Expected digest : /u,
+  /Object deleted at reference \(0x[0-9a-fA-F]{1,64}, /u,
+]);
+
+/** Whether a simulation's error is the node refusing the transaction for a stale or missing object (and so "fails"). */
+export const suiObjectRefusal = (e: unknown): boolean => e instanceof GrpcStatusError && e.code === GRPC.INVALID_ARGUMENT && SUI_OBJECT_REFUSALS.some((r) => r.test(e.detail));
+
+/** How long the agreement's one retry waits first: a lagging node's moment to catch up. */
+export const SUI_RETRY_DELAY_MS = 1_000;
+
+export interface SuiTestRunSourceOptions {
+  /** The two providers (two companies outside `local*` envs: the manifest's rule). */
+  readonly endpoints: readonly [SuiGrpcTransport, SuiGrpcTransport];
+  /** Default SUI_RETRY_DELAY_MS. */
+  readonly retryDelayMs?: number;
+  /** Waits `ms`, or rejects when `signal` aborts (tests inject one). */
+  readonly sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+}
+
+/** The test run's source: the initial run and Approve's re-check. Neither ever rejects. */
+export interface SuiTestRunSource {
+  /** For tests and diagnostics only, never shown. */
+  readonly name: string;
+  run(req: SuiTestRunRequest, signal: AbortSignal): Promise<SuiTestRun>;
+  recheck(req: SuiTestRunRequest, signal: AbortSignal): Promise<SuiRecheck>;
+}
+
+const defaultSleep = (ms: number, signal: AbortSignal): Promise<void> =>
+  new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(new Error('aborted'));
+    const t = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(t);
+      reject(new Error('aborted'));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+
+/** Why a failed call is unavailable. */
+export function suiWhyOf(e: unknown, signal: AbortSignal): SuiUnavailableWhy {
+  if (signal.aborted) return 'timeout';
+  if (e instanceof AnswerTooLarge) return 'too_large';
+  if (e instanceof SuiAnswerError || e instanceof ProtobufError || e instanceof GrpcWebError) return 'malformed';
+  if (e instanceof GrpcStatusError) return e.code === GRPC.UNIMPLEMENTED ? 'unsupported' : 'refused';
+  const m = e instanceof Error ? e.message : '';
+  if (m === 'HTTP 429') return 'refused';
+  return 'network';
+}
+
+/** Thrown inside a read: the provider is not on testnet. */
+class NotTestnet extends Error {}
+
+interface Endpoint {
+  readonly t: SuiGrpcTransport;
+  /** Its chain identifier was testnet's (asked on every run; the re-check needs one run first). */
+  testnet: boolean;
+  /** The previous call's end: calls to one provider never overlap. */
+  tail: Promise<void>;
+}
+
+/** Whether `req`'s bytes are the plain send it says (re-decoded here: the source never trusts its caller's reading). */
+function checked(req: SuiTestRunRequest): string | null {
+  try {
+    const r = suiPlainSend(decodeSuiTransactionData(req.txBytes), req.send.from);
+    if (!r.ok || r.send.to !== req.send.to || r.send.mist !== req.send.mist || r.send.gasBudget !== req.send.gasBudget) return null;
+    return suiTransactionDigest(req.txBytes);
+  } catch {
+    return null;
+  }
+}
+
+/** The test run on two providers. */
+export function suiTestRunSource(o: SuiTestRunSourceOptions): SuiTestRunSource {
+  const [ta, tb] = o.endpoints;
+  if (ta.name === tb.name) throw new TypeError('sui-preview: the two endpoints must be different');
+  const delay = o.retryDelayMs ?? SUI_RETRY_DELAY_MS;
+  const sleep = o.sleep ?? defaultSleep;
+  const endpoints: Endpoint[] = o.endpoints.map((t) => ({ t, testnet: false, tail: Promise.resolve() }));
+
+  /** One call, after the provider's previous one has ended. */
+  async function call(ep: Endpoint, method: string, body: Uint8Array, signal: AbortSignal): Promise<Uint8Array> {
+    const prev = ep.tail;
+    let release = () => undefined as void;
+    ep.tail = new Promise<void>((r) => {
+      release = r;
+    });
+    try {
+      await prev;
+      if (signal.aborted) throw new Error('aborted');
+      return await ep.t.unary(method, body, signal);
+    } finally {
+      release();
+    }
+  }
+
+  /** One simulation: the provider's answer, or its refusal of the transaction itself as a failure. */
+  async function simulate(ep: Endpoint, tx: Uint8Array, digest: string, signal: AbortSignal): Promise<SuiSimulation> {
+    let answer: Uint8Array;
+    try {
+      answer = await call(ep, SUI_SIMULATE_METHOD, simulateRequest(tx), signal);
+    } catch (e) {
+      if (!signal.aborted && suiObjectRefusal(e)) return { ok: false, err: 'rejected' };
+      throw e;
+    }
+    const sim = parseSimulation(answer);
+    if (sim.ok && sim.digest !== null && sim.digest !== digest) throw new SuiAnswerError('the simulation is of another transaction');
+    return sim;
+  }
+
+  async function read(ep: Endpoint, tx: Uint8Array, digest: string, signal: AbortSignal): Promise<SuiProviderRead> {
+    try {
+      const info = parseServiceInfo(await call(ep, SUI_SERVICE_INFO_METHOD, serviceInfoRequest(), signal));
+      if (info.chainId !== SUI_TESTNET_CHAIN_IDENTIFIER) {
+        ep.testnet = false;
+        throw new NotTestnet();
+      }
+      ep.testnet = true;
+      return { kind: 'read', checkpoint: info.checkpoint, simulation: await simulate(ep, tx, digest, signal) };
+    } catch (e) {
+      return { kind: 'unavailable', why: e instanceof NotTestnet ? 'chain' : suiWhyOf(e, signal) };
+    }
+  }
+
+  async function again(ep: Endpoint, prior: SuiProviderRead, tx: Uint8Array, digest: string, signal: AbortSignal): Promise<SuiProviderRead> {
+    if (prior.kind !== 'read') return prior;
+    try {
+      return { kind: 'read', checkpoint: prior.checkpoint, simulation: await simulate(ep, tx, digest, signal) };
+    } catch (e) {
+      return { kind: 'unavailable', why: suiWhyOf(e, signal) };
+    }
+  }
+
+  return {
+    name: `agree(${ta.name}, ${tb.name})`,
+    async run(req, signal) {
+      const digest = checked(req);
+      if (digest === null) return { kind: 'unavailable', why: 'unsupported' };
+      try {
+        const [a, b] = (await Promise.all(endpoints.map((ep) => read(ep, req.txBytes, digest, signal)))) as [SuiProviderRead, SuiProviderRead];
+        const first = agreeSuiRuns(a, b, false);
+        if (first.kind !== 'retry') return first;
+        await sleep(delay, signal);
+        const [c, d] = (await Promise.all([again(endpoints[0] as Endpoint, a, req.txBytes, digest, signal), again(endpoints[1] as Endpoint, b, req.txBytes, digest, signal)])) as [SuiProviderRead, SuiProviderRead];
+        const second = agreeSuiRuns(c, d, true);
+        return second.kind === 'retry' ? { kind: 'disagree' } : second;
+      } catch {
+        return { kind: 'unavailable', why: signal.aborted ? 'timeout' : 'network' };
+      }
+    },
+    async recheck(req, signal) {
+      const digest = checked(req);
+      if (digest === null) return 'cannot';
+      try {
+        const sims = await Promise.all(
+          endpoints.map(async (ep) => {
+            if (!ep.testnet) return null;
+            try {
+              return await simulate(ep, req.txBytes, digest, signal);
+            } catch {
+              return null;
+            }
+          }),
+        );
+        const [a, b] = sims;
+        if (!a || !b) return 'cannot';
+        return !a.ok && !b.ok ? 'fails' : 'ok';
+      } catch {
+        return 'cannot';
+      }
+    },
+  };
+}

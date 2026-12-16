@@ -1827,6 +1827,56 @@ through. The digest and what is signed are never touched. Any page in the browse
 OnFinality's one-a-second keyless limit (docs/security.md, mainnet-readiness row 7.27). The probe `scripts/solana-provider-probe.ts`
 (docs/operations.md "Solana test run") checks a pair of endpoints by hand.
 
+### Sui test run (phase 2, D1112, D1114; built, switched off in every env)
+
+The approval window can test-run a plain SUI send with two providers and say only when something is wrong (the
+Solana test run's pattern, above). It is behind its own manifest block, `sui.preview` (`{grpc, grpcFallback}`,
+`packages/env/src/sui.ts`; with the `sui` switch, so only in a testnet `local*`/`sandbox*` env; no checked-in manifest
+has it). Each is a bare `https` origin (no path: gRPC-web methods are paths of their own), another origin from the
+other, and outside `local*` envs another registrable domain (so in `sandbox*` envs too). The build puts it into `HanaEnv.suiPreview`
+(`gen-envs.ts`, the auth pages only, never the vault's `HanaEnv.sui`; `suiPreviewProblems` refuses any URL the
+transport would refuse) and its two origins into the auth Worker's `EVM_PREVIEW_ORIGINS` beside the EVM and Solana
+previews' (`pages-wrangler.ts` `previewOriginsVar`), so only `/approve`'s `connect-src` names them. It backs nothing:
+the vault's own testnet check (GraphQL, "Sui requests" above) gates signing, and the run never holds Approve.
+
+The engine is `@hana-id/core/sui-preview` (workspace only, not published; no Sui SDK). Sui's GraphQL has no
+simulation a browser can use the same way, so it speaks Sui's gRPC API (`sui.rpc.v2`) over gRPC-web, binary
+(`application/grpc-web+proto`): `grpc-web.ts` (framing, trailers, the gRPC status, an answer capped at 64 KiB; only the
+headers `content-type` and `x-grpc-web` are sent, with no credentials, referrer or cache and redirects refused),
+`protobuf.ts` (a strict reader: a singular field twice, a group or a truncated field is refused) and `messages.ts`
+(the two requests, byte for byte what `@mysten/sui`'s generated encoder writes, and their answers, checked against
+`@mysten/sui`'s generated types in the tests). `suiTestRunSource` (`source.ts`) asks each provider, per run,
+`LedgerService/GetServiceInfo` (its chain identifier must be testnet's, `SUI_TESTNET_CHAIN_IDENTIFIER`; its latest
+checkpoint is kept) and `TransactionExecutionService/SimulateTransaction` of the unsigned bytes (the window's own,
+re-decoded and checked against the send; checks enabled, `do_gas_selection` false, a read mask of only the digest,
+the effects' status, epoch, gas and changed objects, and the balance changes). A digest the provider gives must be the
+bytes' own. A transaction the node refuses before running it because an object it names is stale or missing (gRPC
+`INVALID_ARGUMENT` whose `grpc-message` holds one of Sui's own texts for that, `SUI_OBJECT_REFUSALS`: object not
+found, unavailable for consumption, wrong digest, deleted) is that provider saying it fails; any other refusal,
+`INVALID_ARGUMENT` included (an empty or misshapen request gets it too), is that provider unavailable, so a node
+update can only make the run silent, never turn every send amber. Calls to one provider never overlap; the two providers run side by side;
+each gets 2 calls per approval, at most 3. `agreeSuiRuns` (`agree.ts`) is the rule:
+
+| The two answers | Result |
+|---|---|
+| either unavailable (network, timeout, refused, rate-limited, malformed, unsupported, too large, not testnet), or more than 60 checkpoints apart | unavailable |
+| one fails, the other succeeds | asked once more after 1 s; then disagree |
+| both fail | would fail (for want of funds only when both name the same funds error: `INSUFFICIENT_COIN_BALANCE` or `INSUFFICIENT_FUNDS_FOR_WITHDRAW`) |
+| both succeed with the same epoch, gas, balance changes and changed objects | the run |
+| both succeed, anything else differs | asked once more after 1 s; then disagree |
+
+`suiTestRunView` (`view.ts`) turns it into the EVM preview's view: nothing for a run that is exactly the card
+(`notAsShown` false: exactly two balance changes, the sender's SUI by exactly −amount −fee and the recipient's by
+exactly +amount, the fee being the run's computation + storage − rebate and at most the gas budget; every object of
+the sender's that changes is one of its gas coins, kept or merged away); for anything else the red "more leaving" line
+with one SUI row for the sender (the fee apart); would fail the amber would-fail line (its SUI wording for funds);
+disagree the amber "didn't agree" line; unavailable nothing. The window's side is
+`packages/web/src/auth/preview/sui-test-run.ts` (`suiWindowPreview`, a `WindowPreview` as the Solana one): its slot is
+hidden until there is a line, the run has 8 s, a red line raises the buttons to red (D1049) and restarts the Approve
+guard. Approve's re-check, only after a run older than `RECHECK_AFTER_MS` (10 s), simulates once more per provider
+within 3 s; only both now failing stops the press, and the next press goes through. The digest and what is signed are
+never touched. The probe `scripts/sui-provider-probe.ts` (docs/operations.md "Sui test run") checks a pair by hand.
+
 ### Solana token-send check (phase 3b, D1113; built, switched off in every env)
 
 A token send can open the recipient's token account and lock a setup fee that is not in the signed bytes, so its

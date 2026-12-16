@@ -18,6 +18,7 @@
   // rest of src/ fails this build, on purpose.
   // src/evm-preview likewise (D976 phase 1: the EVM transaction preview's engine, which nothing calls yet).
   // src/solana-preview likewise (Solana phase 2's test run: only the approval window calls it).
+  // src/sui-preview likewise (Sui phase 2's test run: only the approval window calls it).
   // src/wallet-fingerprint likewise (D982 piece 1: instant sign-in's fingerprint builders, which nothing uses yet).
-  "exclude": ["src/passkey", "src/evm-preview", "src/solana-preview", "src/wallet-fingerprint"]
+  "exclude": ["src/passkey", "src/evm-preview", "src/solana-preview", "src/sui-preview", "src/wallet-fingerprint"]
 }

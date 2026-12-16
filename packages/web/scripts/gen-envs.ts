@@ -19,6 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { type Manifest, type PinnedSponsorDelegates, emailIssuerUrl, evmPreviewDevEnvProblem, evmPreviewPageChains, evmPreviewPinProblems, evmSponsorDelegateProblems, evmSponsorPageChains, isDevEnv, isLocalEnv, loadEnv, repoRoot, solanaDevEnvProblem, suiDevEnvProblem } from '@hana-id/env';
 import { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_SECOND_PERSON, PREVIEW_CHAINS, isEndpointUrl, isPreviewChain } from '@hana-id/core/evm-preview';
 import { SPONSOR_DELEGATES } from '@hana-id/core/evm-sponsor';
+import { grpcWebTransport } from '@hana-id/core/sui-preview';
 import { REVIEWED_NEAR_DEPLOYS } from '@hana-id/core';
 import type { HanaEnv } from '../src/hana-env.ts';
 import { ckdKeyProblem } from './ckd-key.ts';
@@ -62,10 +63,12 @@ export function hanaEnv(m: Manifest): HanaEnv | null {
     ...nearReviewedOf(m),
     // Solana phase 1 (D1095): the switch and its devnet providers. Absent: off (solanaProblems refuses it outside dev envs).
     ...(m.solana ? { solana: { network: m.solana.network, rpc: m.solana.rpc, ...(m.solana.rpcFallback !== undefined ? { rpcFallback: m.solana.rpcFallback } : {}) } } : {}),
-    // Solana phase 2: the approval window's test run, on its two providers (never the vault's).
-    ...(m.solana?.preview ? { solanaPreview: { rpc: m.solana.preview.rpc, rpcFallback: m.solana.preview.rpcFallback } } : {}),
     // Sui phase 1 (D1095): the switch and its testnet GraphQL providers. Absent: off (suiProblems refuses it outside dev envs).
     ...(m.sui ? { sui: { network: m.sui.network, graphql: m.sui.graphql, ...(m.sui.graphqlFallback !== undefined ? { graphqlFallback: m.sui.graphqlFallback } : {}) } } : {}),
+    // Solana phase 2: the approval window's test run, on its two providers (never the vault's).
+    ...(m.solana?.preview ? { solanaPreview: { rpc: m.solana.preview.rpc, rpcFallback: m.solana.preview.rpcFallback } } : {}),
+    // Sui phase 2 (D1112): the approval window's test run, on its two gRPC providers (never the vault's).
+    ...(m.sui?.preview ? { suiPreview: { grpc: m.sui.preview.grpc, grpcFallback: m.sui.preview.grpcFallback } } : {}),
   };
 }
 
@@ -138,6 +141,24 @@ export function solanaPreviewProblems(m: Manifest): string[] {
 }
 
 /**
+ * Why an env's `sui.preview` can't go into the pages, one message each (empty = fine, or no block): each endpoint must
+ * be an origin the test run's gRPC-web transport accepts (https, no path), so a block the window couldn't use never
+ * builds. The dev-env rule is suiDevEnvProblem's (the whole `sui` block).
+ */
+export function suiPreviewProblems(m: Manifest): string[] {
+  const p = m.sui?.preview;
+  if (!p || hanaEnv(m) === null) return [];
+  return (['grpc', 'grpcFallback'] as const).flatMap((f) => {
+    try {
+      grpcWebTransport(p[f]);
+      return [];
+    } catch {
+      return [`envs/${m.name}.json sui.preview.${f} is not an endpoint the test run accepts.`];
+    }
+  });
+}
+
+/**
  * Why the pages can't be built at all for the Permit2 pins, one message each (empty = fine): a chain the engine covers
  * (`previewChains`, default core's PREVIEW_CHAINS) whose pin no second person has re-derived (`awaiting`, default core's
  * PERMIT2_PINS_AWAITING_SECOND_PERSON). Checked on every build, whatever the manifests say.
@@ -183,7 +204,7 @@ export function envsModule(manifests: readonly Manifest[], opts: { forPackage?: 
   const problems = [
     ...awaitingPinProblems(),
     ...envs.flatMap((e) => [ckdKeyProblem(e), ...placeholderProblems(e)]),
-    ...manifests.flatMap((m) => [...sponsorProblems(m, opts.sponsorDelegates), ...previewProblems(m, opts.permit2Pins), ...solanaPreviewProblems(m), ...(hanaEnv(m) === null ? [] : [solanaDevEnvProblem(m), suiDevEnvProblem(m)])]),
+    ...manifests.flatMap((m) => [...sponsorProblems(m, opts.sponsorDelegates), ...previewProblems(m, opts.permit2Pins), ...solanaPreviewProblems(m), ...suiPreviewProblems(m), ...(hanaEnv(m) === null ? [] : [solanaDevEnvProblem(m), suiDevEnvProblem(m)])]),
   ].filter((p): p is string => p !== null);
   if (problems.length > 0) throw new Error(`Can't build the Hana pages:\n${problems.join('\n')}`);
   const packageProblem = opts.forPackage ? packageEnvsProblem(envs) : null;

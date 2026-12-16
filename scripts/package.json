@@ -43,7 +43,8 @@
     "check-instant-signin": "tsx check-instant-signin.ts",
     "reviewed-near-rebuild": "tsx reviewed-near-rebuild.ts",
     "evm-preview-probe": "tsx evm-preview-probe.ts",
-    "solana-provider-probe": "tsx solana-provider-probe.ts"
+    "solana-provider-probe": "tsx solana-provider-probe.ts",
+    "sui-provider-probe": "tsx sui-provider-probe.ts"
   },
   "dependencies": {
     "@hana-id/console-core": "workspace:*",

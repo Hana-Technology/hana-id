@@ -50,6 +50,10 @@ export interface SodaxSuiSignTransactionInput {
   readonly transaction: { toJSON(): Promise<string> };
   readonly account: InputAccount;
   readonly chain: StandardIdentifier;
+  /**
+   * Aborting rejects the call: at once while the transaction is being built (the approval window prepared for it
+   * closes), and once the window shows it, when the user answers (the result is then dropped, not returned).
+   */
   readonly signal?: AbortSignal;
 }
 
@@ -266,15 +270,27 @@ export function createSodaxSuiWallet(hana: SodaxSuiHana, config: SodaxSuiWalletC
       if (ours(input) !== address) throw new HanaError(ErrorCode.unauthorized, NOT_OURS);
       signal?.throwIfAborted();
     };
+    // Before the vault, an abort ends the wait at once (and the window prepared for it closes). Once the vault shows the
+    // request, its window is the user's to answer: an abort then only drops the result (`still()` after it).
+    const unlessAborted = <T>(p: Promise<T>): Promise<T> => {
+      if (signal === undefined) return p;
+      const s = signal;
+      let onAbort: () => void = () => {};
+      const aborted = new Promise<never>((_, reject) => {
+        onAbort = () => reject(s.reason);
+        s.addEventListener('abort', onAbort, { once: true });
+      });
+      return Promise.race([p, aborted]).finally(() => s.removeEventListener('abort', onAbort));
+    };
     const run = (async (): Promise<SodaxSuiSigned> => {
-      const serialized = await toJSON();
+      const serialized = await unlessAborted(toJSON());
       still();
       if (typeof serialized !== 'string') throw new HanaError(RpcCode.invalidParams, TRANSACTION_JSON);
-      const lib = await deps.loadSui();
+      const lib = await unlessAborted(deps.loadSui());
       still();
-      const client = await node(lib);
+      const client = await unlessAborted(node(lib));
       still();
-      const bytes = await buildSuiTransaction(lib, client, serialized, address);
+      const bytes = await unlessAborted(buildSuiTransaction(lib, client, serialized, address));
       still();
       const signed = await signSuiTransaction(hana, network, address, bytes);
       still();

@@ -75,9 +75,24 @@ export interface SuiLibrary {
   readonly SuiGrpcClient: new (options: { network: SodaxSuiNetwork; baseUrl: string }) => SuiNodeClient;
 }
 
+/** The longest the node check, and a build against the node, may take: a node that never answers fails the call. */
+export const SUI_NODE_TIMEOUT_MS = 20_000;
+/** Developer-facing: the node check or a build didn't finish within SUI_NODE_TIMEOUT_MS (the next call tries again). */
+export const SUI_NODE_TIMEOUT = 'The Sui node at grpcUrl did not answer in time';
+
+/** `p`, or a -32603 SUI_NODE_TIMEOUT after SUI_NODE_TIMEOUT_MS (the request itself isn't stopped; its answer is dropped). */
+function inTime<T>(p: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new HanaError(RpcCode.internal, SUI_NODE_TIMEOUT)), SUI_NODE_TIMEOUT_MS);
+  });
+  return Promise.race([p, late]).finally(() => clearTimeout(timer));
+}
+
 /**
  * A node of `network` at `grpcUrl`, checked once to be that network (its chain identifier) before it builds anything.
- * A node of another network stays refused; one that couldn't be reached is asked again on the next call.
+ * A node of another network stays refused; one that couldn't be reached or didn't answer in time is asked again on the
+ * next call.
  */
 export function suiNode(network: SodaxSuiNetwork, grpcUrl: string): (lib: SuiLibrary) => Promise<SuiNodeClient> {
   let checked: Promise<SuiNodeClient> | null = null;
@@ -87,9 +102,10 @@ export function suiNode(network: SodaxSuiNetwork, grpcUrl: string): (lib: SuiLib
       const client = new lib.SuiGrpcClient({ network, baseUrl: grpcUrl });
       let chainIdentifier: string;
       try {
-        ({ chainIdentifier } = await client.core.getChainIdentifier());
+        ({ chainIdentifier } = await inTime(client.core.getChainIdentifier()));
       } catch (e) {
-        // The node's own fault (unreachable, an error): developer-facing, its message kept; asked again next time.
+        // The node's own fault (unreachable, an error, too slow): developer-facing, its message kept; asked again next time.
+        if (e instanceof HanaError) throw e;
         throw new HanaError(RpcCode.internal, e instanceof Error ? e.message : 'The Sui node could not be reached');
       }
       if (chainIdentifier !== SUI_CHAIN_IDENTIFIERS[network]) throw new HanaError(RpcCode.internal, wrong);
@@ -103,12 +119,15 @@ export function suiNode(network: SodaxSuiNetwork, grpcUrl: string): (lib: SuiLib
   };
 }
 
-/** The transaction's bytes: `serialized` (Transaction JSON, or base64 bytes) built against `client`, sender `address` if unset. */
+/**
+ * The transaction's bytes: `serialized` (Transaction JSON, or base64 bytes) with sender `address` if unset, then built
+ * against `client` (at most SUI_NODE_TIMEOUT_MS).
+ */
 export async function buildSuiTransaction(lib: SuiLibrary, client: SuiNodeClient, serialized: string, address: string): Promise<Uint8Array> {
   try {
     const tx = lib.Transaction.from(serialized);
     tx.setSenderIfNotSet(address);
-    return Uint8Array.from(await tx.build({ client: client as never }));
+    return Uint8Array.from(await inTime(tx.build({ client: client as never })));
   } catch (e) {
     if (e instanceof HanaError) throw e;
     // @mysten/sui's own error (a coin that isn't there, a node fault): developer-facing, its message kept.

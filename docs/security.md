@@ -5610,12 +5610,16 @@ helper are as for the Solana entry above: every feature refuses with 4900 after 
 checked again after every await (the build, the node check, the window), so its signature never reaches the page
 after unregister, disconnect or a user change. What differs:
 
-- **The app's transaction is built here.** dapp-kit hands over a `Transaction` (its `toJSON()`); the wallet builds it
-  with the app's own `@mysten/sui` against `grpcUrl`, then sets the sender only if unset. The built bytes then go
+- **The app's transaction is built here.** dapp-kit hands over a `Transaction` (its `toJSON()`); the wallet sets the
+  sender to the user only if unset, then builds it with the app's own `@mysten/sui` against `grpcUrl`. The built bytes then go
   through core's `suiTransaction` rule (what the vault runs), and only a plain SUI or token send reaches the vault,
   which decodes and checks the same bytes again before its window. A wrong or hostile node, or a tampered
   `@mysten/sui`, can only change the bytes the rule and the vault see, not get anything past them. The node's chain
-  identifier must be Sui testnet's, checked once; a node of another network stays refused.
+  identifier must be Sui testnet's, checked once; a node of another network stays refused. The check and each build
+  time out after 20 s (`-32603`, tried again on the next call), so a node that never answers can't hold a request.
+- **Aborting** (`signal`) rejects a request at once while it is being built, and the prepared window closes. Once the
+  vault's window shows the request the add-on can't close it (it is the user's to answer); the answer is then
+  dropped, never returned.
 - **The public key.** The account's key is `hana.sui.publicKey`, which the vault derives from PRK with the address and
   sends only beside it; core's port check drops a key whose Sui address isn't that address, and every signature the
   wallet returns must be by that key (its last 32 bytes hash to the account). No address or key derivation changes.

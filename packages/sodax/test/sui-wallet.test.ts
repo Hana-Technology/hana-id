@@ -7,7 +7,7 @@ import type { SuiSignPersonalMessageFeature, SuiSignTransactionFeature, Standard
 import { verifyPersonalMessageSignature, verifyTransactionSignature } from '@mysten/sui/verify';
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { MYSTEN_SUI_MISSING, mystenSuiLoader } from '../src/sui-peer.ts';
-import { SUI_OFF_MESSAGE, type SuiLibrary, grpcWrongNetwork } from '../src/sui-sign.ts';
+import { SUI_NODE_TIMEOUT, SUI_NODE_TIMEOUT_MS, SUI_OFF_MESSAGE, type SuiLibrary, grpcWrongNetwork } from '../src/sui-sign.ts';
 
 const SUI_GRPC_WRONG_NETWORK = 'grpcUrl is not a Sui testnet node';
 import { type SodaxSuiWalletDeps, createSodaxSuiWallet } from '../src/sui-wallet.ts';
@@ -27,6 +27,8 @@ import {
   SIGNED_IN_OTHER,
   SUI,
   SUI_OFF,
+  countingLib,
+  gate,
   newTx,
   plainSend,
   sodaxDepositNative,
@@ -65,8 +67,8 @@ function register(hana = new FakeHana(), o: { lib?: SuiLibrary; loadSui?: SodaxS
   return { hana, reg, wallet, win, f };
 }
 
-async function connected(hana = new FakeHana()) {
-  const r = register(hana);
+async function connected(hana = new FakeHana(), o: Parameters<typeof register>[1] = {}) {
+  const r = register(hana, o);
   await r.f['standard:connect'].connect();
   const account = r.wallet.accounts[0]!;
   const sign = (tx: Parameters<typeof wrap>[0], over: Record<string, unknown> = {}) => r.f['sui:signTransaction'].signTransaction({ transaction: wrap(tx), account, chain: 'sui:testnet', ...over } as never);
@@ -466,6 +468,121 @@ describe('while a request is in flight (the window open)', { retry: 0 }, () => {
     expect(await refusal(p)).toMatchObject({ code: 4900 });
     expect(c.hana.vault.calls).toEqual([]);
     expect(c.hana.tickets[0]!.cancel).toHaveBeenCalled();
+  });
+});
+
+describe('a node that doesn’t answer', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('the node check: -32603 after the timeout, the window let go, nothing built or asked; the next call asks again', async () => {
+    vi.useFakeTimers();
+    FakeNode.hang = 1;
+    const { lib, builds } = countingLib();
+    const c = await connected(new FakeHana(), { lib });
+    const p = refusal(c.sign(plainSend()));
+    await vi.advanceTimersByTimeAsync(SUI_NODE_TIMEOUT_MS - 1);
+    expect(c.hana.tickets[0]!.cancel).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await p).toMatchObject({ code: -32603, message: SUI_NODE_TIMEOUT });
+    expect(SUI_NODE_TIMEOUT).toBe('The Sui node at grpcUrl did not answer in time');
+    expect(c.hana.tickets[0]!.cancel).toHaveBeenCalledTimes(1);
+    expect(builds()).toBe(0);
+    expect(c.hana.vault.calls).toEqual([]);
+    vi.useRealTimers();
+    await c.sign(plainSend());
+    expect(FakeNode.asked).toBe(2);
+  });
+
+  it('the build: -32603 after the timeout, the window let go, nothing asked of the vault; the next call builds again', async () => {
+    vi.useFakeTimers();
+    const hung = countingLib({ hang: 1 });
+    const c = await connected(new FakeHana(), { lib: hung.lib });
+    const p = refusal(c.sign(plainSend()));
+    await vi.advanceTimersByTimeAsync(SUI_NODE_TIMEOUT_MS);
+    expect(await p).toMatchObject({ code: -32603, message: SUI_NODE_TIMEOUT });
+    expect(hung.builds()).toBe(1);
+    expect(c.hana.tickets[0]!.cancel).toHaveBeenCalledTimes(1);
+    expect(c.hana.vault.calls).toEqual([]);
+    vi.useRealTimers();
+    expect(await c.sign(plainSend())).toMatchObject({ signature: expect.any(String) });
+    expect(hung.builds()).toBe(2);
+    expect(FakeNode.asked).toBe(1);
+  });
+});
+
+describe('a change during each step before the vault (each step checks again before the next)', { retry: 0 }, () => {
+  it('unregistered while @mysten/sui loads: no node made, nothing built', async () => {
+    const g = gate();
+    const { lib, builds } = countingLib();
+    let loading = 0;
+    const c = await connected(new FakeHana(), {
+      loadSui: async () => {
+        loading += 1;
+        await g.wait;
+        return lib;
+      },
+    });
+    const p = refusal(c.sign(plainSend()));
+    await vi.waitFor(() => expect(loading).toBe(1));
+    c.reg.unregister();
+    g.open();
+    expect(await p).toMatchObject({ code: 4900, message: UNREGISTERED });
+    expect(FakeNode.made).toEqual([]);
+    expect(builds()).toBe(0);
+    expect(c.hana.tickets[0]!.cancel).toHaveBeenCalled();
+  });
+
+  it('disconnected while the node is checked: nothing built', async () => {
+    const g = gate();
+    FakeNode.gate = g.wait;
+    const { lib, builds } = countingLib();
+    const c = await connected(new FakeHana(), { lib });
+    const p = refusal(c.sign(plainSend()));
+    await vi.waitFor(() => expect(FakeNode.asked).toBe(1));
+    await c.f['standard:disconnect'].disconnect();
+    g.open();
+    expect(await p).toMatchObject({ code: 4100, message: NOT_OURS });
+    expect(builds()).toBe(0);
+    expect(c.hana.vault.calls).toEqual([]);
+  });
+
+  it('another user while the transaction builds: nothing asked of the vault', async () => {
+    const g = gate();
+    const { lib, builds } = countingLib({ before: g.wait });
+    const c = await connected(new FakeHana(), { lib });
+    const p = refusal(c.sign(plainSend()));
+    await vi.waitFor(() => expect(builds()).toBe(1));
+    c.hana.set(SIGNED_IN_OTHER);
+    g.open();
+    expect(await p).toMatchObject({ code: 4100, message: NOT_OURS });
+    expect(c.hana.vault.calls).toEqual([]);
+    expect(c.hana.tickets[0]!.cancel).toHaveBeenCalled();
+  });
+
+  it('aborted while the transaction builds: rejected at once (not when the build ends), the window let go', async () => {
+    const g = gate();
+    const { lib, builds } = countingLib({ before: g.wait });
+    const c = await connected(new FakeHana(), { lib });
+    const ctrl = new AbortController();
+    const p = c.sign(plainSend(), { signal: ctrl.signal });
+    await vi.waitFor(() => expect(builds()).toBe(1));
+    ctrl.abort(new Error('the app gave up'));
+    await expect(p).rejects.toThrow('the app gave up');
+    expect(c.hana.tickets[0]!.cancel).toHaveBeenCalled();
+    g.open();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(c.hana.vault.calls).toEqual([]);
+  });
+
+  it('aborted while the vault’s window is open: the user’s answer is dropped, not returned', async () => {
+    const c = await connected();
+    c.hana.vault.hold = true;
+    const ctrl = new AbortController();
+    const p = c.sign(plainSend(), { signal: ctrl.signal });
+    await vi.waitFor(() => expect(c.hana.vault.calls).toHaveLength(1));
+    ctrl.abort(new Error('the app gave up'));
+    c.hana.vault.release();
+    await expect(p).rejects.toThrow('the app gave up');
   });
 });
 

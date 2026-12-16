@@ -172,9 +172,18 @@ export class FakeNode {
   static made: { network: string; baseUrl: string }[] = [];
   static fail = 0;
   static asked = 0;
+  /** How many checks never answer (a node that hangs). */
+  static hang = 0;
+  /** When set, each check waits for it (to act while the check is in flight). */
+  static gate: Promise<void> | null = null;
   readonly core = {
     getChainIdentifier: async (): Promise<{ chainIdentifier: string }> => {
       FakeNode.asked += 1;
+      if (FakeNode.hang > 0) {
+        FakeNode.hang -= 1;
+        return new Promise<never>(() => {});
+      }
+      if (FakeNode.gate !== null) await FakeNode.gate;
       if (FakeNode.fail > 0) {
         FakeNode.fail -= 1;
         throw new Error('fetch failed');
@@ -192,11 +201,43 @@ export class FakeNode {
     FakeNode.made = [];
     FakeNode.fail = 0;
     FakeNode.asked = 0;
+    FakeNode.hang = 0;
+    FakeNode.gate = null;
   }
 }
 
 /** The real @mysten/sui Transaction (the dev pin) with the node stand-in. */
 export const LIB: SuiLibrary = Object.freeze({ Transaction, SuiGrpcClient: FakeNode });
+
+/** A gate: `wait` settles once `open()` is called. */
+export function gate(): { wait: Promise<void>; open: () => void } {
+  let open!: () => void;
+  const wait = new Promise<void>((resolve) => (open = resolve));
+  return { wait, open };
+}
+
+/** LIB whose builds are counted and each waits for `before` (when given); the first `hang` builds never answer. */
+export function countingLib(o: { before?: Promise<void>; hang?: number } = {}): { lib: SuiLibrary; builds: () => number } {
+  let builds = 0;
+  const lib: SuiLibrary = Object.freeze({
+    SuiGrpcClient: FakeNode,
+    Transaction: {
+      from(serialized: string) {
+        const tx = Transaction.from(serialized);
+        return {
+          setSenderIfNotSet: (sender: string) => tx.setSenderIfNotSet(sender),
+          build: async (options: { client: never }) => {
+            builds += 1;
+            if (builds <= (o.hang ?? 0)) return new Promise<never>(() => {});
+            if (o.before !== undefined) await o.before;
+            return tx.build(options);
+          },
+        };
+      },
+    },
+  });
+  return { lib, builds: () => builds };
+}
 
 // ---- transactions ----
 

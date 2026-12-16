@@ -3077,7 +3077,8 @@ const evmProvider = createSodaxEvmProvider(hana, { chainId: 8453, rpcUrl });    
   Standard, Sodax's wallet kit (`@mysten/dapp-kit`) among them, and returns `{ wallet, unregister }`. `grpcUrl` is
   your app's Sui testnet gRPC node (for example `https://fullnode.testnet.sui.io:443`): the wallet builds your app's
   transaction there with your `@mysten/sui`, and refuses a node of another network (`-32603`, "grpcUrl is not a Sui
-  testnet node"). Call it once after `createHana`, only where Journear has told you Sui is on. Connect and
+  testnet node") or one that takes over 20 s (`-32603`, "The Sui node at grpcUrl did not answer in time"; the next
+  call tries again). Call it once after `createHana`, only where Journear has told you Sui is on. Connect and
   disconnect behave as for Solana (above); where Sui is off connect rejects with `4100`. Its account carries the
   user's Sui address and public key, on `sui:testnet` only. `sui:signTransaction` and `sui:signPersonalMessage`, one per
   call, each in the approval window; `signAndExecuteTransaction` isn't offered (dapp-kit sends through your app's own

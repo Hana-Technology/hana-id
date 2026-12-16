@@ -873,7 +873,7 @@ migrations list … --remote`), so they need the account's credentials and read 
 | `watchdog` | watchdog Worker | the same, on `watchdog.cloudflare.accountId`; **only with `--only watchdog`** | `pnpm --filter @hana-id/watchdog run deploy` |
 | `evm` | EVM sponsorship (only with the manifest's `evm.sponsor`; nothing new for an env without it) | JSON-RPC to each chain's `rpc` and `rpcFallback` (D849): `eth_chainId`, the delegate's code hash against `contracts/evm-delegate/artifacts` and core's pinned table, the relayer's balance (a failure below one transaction's worst execution cost, doubled on an OP Stack chain for the L1 data fee, which is extra; a warning below `lowBalanceEth`), each allowlisted target's code; and, through `wrangler secret list --name <API Worker> --format json` from `apps/api` (secret **names** only: Cloudflare never returns a value), that the API Worker has each chain's `EVM_SPONSOR_RPC_<chainId>`, a failure without it (D851 as amended) | `deploy-evm-delegate`, its follow-up PR, `evm-relay-keys`, the read endpoint's `wrangler secret put` ("EVM sponsorship relay (not live)" step 9) |
 | `near-reviewed` | Journear's reviewed NEAR contracts (only for an env core's `REVIEWED_NEAR_DEPLOYS` records; **only with `--only near-reviewed`**: it reads a chain, not a build) | `status`, `view_account` and `view_access_key_list` on the manifest's `rpc` and `rpcFallback` (D885): no access key, the recorded code hash, no global contract, both endpoints agreeing; the same as `check-reviewed-near <env>` | nothing: the contracts are locked |
-| `reviewed-programs` | Sodax's programs on mainnet (every env: one record; **only with `--only reviewed-programs`**: it reads chains, not a build) | `eth_chainId`, `eth_getBlockByNumber`, `eth_getStorageAt` and `eth_getCode` on two public providers each of Sonic, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche and Ethereum, `getNetwork`, `getHealth` and `getLedgerEntries` on two Soroban RPC providers: each program's implementation, code hashes, owner and the owning Safe, the hub wallet's code (the factory's slot 0, its code hash, no upgrade opcode), the sodaUSDC vault, the seventeen hub asset tokens, the hub asset manager's settings (MPC relay switch, token map, spoke asset managers), the message layer and its validator sets, the Stellar asset manager's Wasm hash and admin, against `scripts/lib/reviewed-programs-record.ts`, both providers agreeing; the same as `check-reviewed-programs <env>` ("Sodax upgrade watch") | nothing: Sodax deploys them |
+| `reviewed-programs` | Sodax's programs on mainnet (every env: one record; **only with `--only reviewed-programs`**: it reads chains, not a build) | `eth_chainId`, `eth_getBlockByNumber`, `eth_getStorageAt` and `eth_getCode` on two public providers each of Sonic, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche and Ethereum, `getNetwork`, `getHealth` and `getLedgerEntries` on two Soroban RPC providers: each program's implementation, code hashes, owner and the owning Safe, the hub wallet's code (the factory's slot 0, its code hash, no upgrade opcode), the sodaUSDC vault, the seventeen hub asset tokens, the hub asset manager's settings (MPC relay switch, token map, spoke asset managers), the message layer and its validator sets, the Stellar asset manager's Wasm hash and admin, against `scripts/lib/reviewed-programs-record.ts`, both providers agreeing; the owner Safe's `nonce` and the Stellar instance's last change print a `NOTICE` when they move, never a failure (D1140); the same as `check-reviewed-programs <env>` ("Sodax upgrade watch") | nothing: Sodax deploys them |
 | `--d1` | each D1 of the groups read | `wrangler d1 migrations list <db> --remote` from `apps/api` (`cloudflare.d1Name`), `apps/email-issuer` (`emailIssuer.cloudflare.d1Name`), `apps/console` (`console.d1Name`), `apps/watchdog` (`watchdog.cloudflare.d1Name`) | needs each `wrangler.jsonc` generated for `<env>` (`gen`) |
 
 **The usage ledger's binding** (`deploy-check <env> --usage-binding`, D924, after PR 151's review; only this check):
@@ -9143,7 +9143,7 @@ on mainnet only), on **two public providers per network** that must both answer 
 | BNB Chain | `bsc-dataseed.bnbchain.org` (BNB Chain), `bsc-rpc.publicnode.com` | the same reads as on Base, but its message layer is at its own address `0xa143…8484` (the network record's `messageLayer`) |
 | Avalanche | `api.avax.network/ext/bc/C/rpc` (Ava Labs; its C-Chain path), `avalanche-c-chain-rpc.publicnode.com` | the same reads as on Base: its own Asset Manager `0x5bDD…af86`, the message layer `0x4555…88eD`, the Safe |
 | Ethereum | `ethereum-rpc.publicnode.com`, `eth.drpc.org` (dRPC) | the same reads as on Base: its own Asset Manager `0x39E7…59B4`, the message layer `0x4555…88eD`, the Safe (on the Safe v1.4.1 L1 singleton) |
-| Stellar | `soroban-rpc.mainnet.stellar.gateway.fm`, `rpc.lightsail.network` | Asset Manager `CCGF…HCJ3`: the contract instance's Wasm hash, its stored `Admin`, and that account's signers and thresholds |
+| Stellar | `soroban-rpc.mainnet.stellar.gateway.fm`, `rpc.lightsail.network` | Asset Manager `CCGF…HCJ3`: the contract instance's Wasm hash, its stored `Admin`, and that account's signers and thresholds; every other value its instance stores (`settings`: `Connection`, the message layer; `Executor`, its relayer; `HubAssetManager`, the hub's asset manager; `HubChainId`; `RateLimit`, the rate limit contract), each with its type, compared: a value changed, a key added or a key gone fails |
 
 Only `eth_chainId`, `eth_getBlockByNumber`, `eth_getStorageAt`, `eth_getCode`, `getNetwork`, `getHealth` and
 `getLedgerEntries`: nothing signs and nothing is sent. Before reading, each provider's latest block (EVM) or ledger
@@ -9175,14 +9175,69 @@ it has one: BNB Chain's), and Sonic's set has one per Sodax network
 (`perChain[relay id]`); a storage record or pointed code sits on a recorded proxy of its own network; each proxy's
 owner is a Safe or proxy recorded on its network, and each Safe record owns a recorded proxy on its network. A
 failure names the record, which is then affected. Each network's owner Safe is
-its own record (`safe(network, singleton)`: a network whose Safe runs another singleton records that one), and each
-proxy its own proxy code hash. A failure on one network names that network and its programs; the others are still
+its own record (`safe(network, { nonce, singleton })`: its transaction counter as last accepted, and a network whose
+Safe runs another singleton records that one), and each proxy its own proxy code hash. A failure on one network names that network and its programs; the others are still
 read.
 
 ```sh
 corepack pnpm --filter @hana-id/scripts run check-reviewed-programs sandbox-dev
 # the same check: corepack pnpm --filter @hana-id/scripts run deploy-check sandbox-dev --only reviewed-programs
 ```
+
+**Watched, not compared: the Safe's counter and Stellar's last change (D1140).** Two values move whenever Sodax acts,
+even when what it changed is changed back within one transaction (an upgrade and back, a relay mode switched on and
+off), which a read at one block can't see:
+
+- the owner Safe's transaction counter (`nonce`, storage slot 5) on Sonic and on each EVM spoke, read at the same
+  block as the rest, from both providers; it counts the transactions the Safe has executed (449 on Sonic and 22 on
+  Base on 2026-12-16, so it moves routinely);
+- the Stellar asset manager instance's last-change ledger (`lastModifiedLedgerSeq` in `getLedgerEntries`), which an
+  upgrade or any write to its instance storage moves.
+
+Each is in the record (`nonce` in each `safe(…)` entry, `lastModified` in the Stellar entry) and printed on every
+run. **They never fail the check**, and never make a failing check pass: everything else is compared as before.
+
+**A notice.** When one of them has moved since the record, the two providers disagree on it, or it couldn't be read,
+the check prints a `NOTICE` (deploy-check prints it under its `reviewed-programs` group, and a `warning:` line at the
+end), after every failure. The last line still says `OK` (or `FAILED` for the other values), adding "N notices above
+for a person to read"; the exit code is the same as without the notice. The notice names the Safe or contract, the
+recorded and the new value, where to look, and the edit that accepts it. Its wording follows the whole result: "Not
+a failure: the check passes, every value it compares matches the record" only when the check passes; "the check
+fails on others" when another program fails; "The check fails on this program or its network (FAIL lines): that
+comes first" when that program, or its network (a provider stuck, behind, on another fork, or answers from ledgers
+too far apart), fails. A value **lower** than the record (a Safe's counter never goes down, nor a ledger entry's last
+change) gets no Accept line: the notice says the record looks wrong, or both providers are, and not to accept it;
+find out which, and fix a wrong record in a reviewed PR of its own. The record itself must hold a real counter (a
+whole-number `nonce` on each Safe, a ledger as `lastModified`, and the Stellar `settings`): without one the check
+fails (`the record's nonce is missing`) rather than print the same notice on every run. The Safe app link carries
+the Safe's EIP-55 (mixed-case) address; the record keeps addresses lowercase.
+
+
+```
+NOTICE reviewed-programs sodax-owner-safe-sonic: the transaction counter (nonce, slot 5) of the owner Safe 0x36bb…fd6f on Sonic has moved since the record: it was 449, it is 452 (both providers, block …). It has executed 3 transactions since (nonce 449 to 451). Not a failure: the check passes, every value it compares matches the record.
+  Look at: each transaction from nonce 449 in the Safe's transaction list, https://app.safe.global/transactions/history?safe=sonic:0x36BB43bE…4FdBfd6f, for any change to a Sodax program, even one changed back in the same or a later transaction (…).
+  Accept, once a person has read that: in scripts/lib/reviewed-programs-record.ts, change `safe('sonic', { nonce: 449 })` to `nonce: 452` (…).
+```
+
+What to do with one:
+
+1. A person opens the link (the Safe app's history for that chain; for Stellar, the contract's history on
+   stellar.expert and the ledger named) and reads each new transaction. Look for anything that touches a Sodax
+   program or its settings: `upgradeToAndCall`, `upgradeToken`, `transferOwnership`, `addOwnerWithThreshold`,
+   `changeThreshold`, `enableModule`, `setGuard`, `setRelayMode`, `setMpcCaller`, `overrideToken`,
+   `updateWalletImplementation`, `updateValidators`, `updatePerChainValidators`; on Stellar an upgrade or a change
+   to its `Admin` or any of its settings (`Connection`, `Executor`, `HubAssetManager`, `HubChainId`, `RateLimit`). **A change that was undone is still a change**: treat it as a failure
+   (item 1 of "What a failure means" below: switch the reviewed calls off, tell the Tech Lead) even though the check
+   passed.
+2. Nothing of that kind (routine Safe business: fees, solvers, spoke chains the record doesn't watch): accept the new
+   value with the one-line edit the notice prints, in a small PR of its own, its body naming the transactions read
+   (nonces or ledger) and by whom. That is the whole procedure: the counter is not a reviewed value, so it needs no
+   re-review by the two people and leaves `read` as it is. Only accept a value both providers agreed on.
+3. `the two providers disagree on …`: one provider is wrong or behind (Stellar's reads are of the latest state, so a
+   write between the two answers shows this way too). Run it again; if it stays, treat that provider as item 2 of
+   "What a failure means" below says, though it doesn't fail the check by itself.
+4. `couldn't read …`: a provider refused or left the value out. Run it again later. If the rest of that program was
+   also unread, the check has failed on that already.
 
 **When to run it:** before every deploy of the vault and sign-in pages that carries reviewed Sodax calls (once piece C
 adds them), and at least once a week while any is switched on. Until then, before each mainnet demo session. Keep the
@@ -9216,8 +9271,10 @@ and both owner Safes; so every record carries at least one reading.
    provider stays broken, replace it in the record with another operator's public endpoint (a reviewed change, in its
    own PR). Never deploy reviewed Sodax calls on a check that didn't pass.
 
-**Never edit the record to make the check pass.** A new value goes in only with a re-review signed by the Tech Lead (the
-program review), in the same PR as its note, with the new block, ledger and date in `read`. A new `sodax-intents` implementation or code hash also changes `SODAX_FEE_READING` in
+**Never edit the record to make the check pass.** (The two watched counters above are the one exception: they never
+fail it, and a person accepts one with its one-line edit after reading what moved it.) A new value goes in only with a
+re-review signed by the Tech Lead (the program review), in the same PR as its note, with the new block, ledger and date
+in `read`. A new `sodax-intents` implementation or code hash also changes `SODAX_FEE_READING` in
 `packages/core/src/reviewed-programs.ts` in that PR (a core test holds the two equal), after the Tech Lead has read
 the new code's fee lines: every signed `fees` then names the old pin and no longer counts.
 
@@ -9247,6 +9304,8 @@ at 2026-12-16T20:50Z: Sonic 84,203,194, Base 71,319,663, Stellar 66,032,618, Arb
 | Asset Manager (Ethereum `0x39E7…59B4`) | `0x8a5276fc…879cb17e`, code `0x35a2d4b5…c02986c2`: **another build** (10,538 bytes; Sourcify "match"): the deposit function `transfer` the same source as Base's; delivery (`recvMessage`) adds a reentrancy guard and calls a receiving contract's `hook(token, amount, data)` when the delivery carries data (`security.md` open issue (u)); its own proxy code `0x8d6d750f…5479929d` | the same Safe on Ethereum |
 | The Safe (every EVM network) | Safe v1.4.1 L2 singleton `0x29fcb43b…1900c762`, but Ethereum's the L1 singleton `0x41675c09…df5c7461a`; no module, no guard; fallback handler `0xfd0732dc…3459ec99` | **3 of 4**, the same four signers on each chain |
 | Asset Manager (Stellar) | Wasm `4e75c12b…bdc025d9` | `GDNTVBAY…Z7LJ6AHGBJ`: master key weight 0, three signers of weight 1, thresholds 2: **2 of 3** |
+| Asset Manager settings (Stellar; read 2026-12-16 at about 20:05Z, ledger 66,032,078, both providers agreeing) | `Connection` `CDFQDDPU…OPEP` (Stellar's message layer), `Executor` `GCHCDD5U…YGJ7OHA`, `HubAssetManager` the Hub Asset Manager's 20 bytes `0x60c5…37c0`, `HubChainId` 146 (u128), `RateLimit` `CD7Q7M4Z…PN7DV3R` | `Admin` sets them with no upgrade: compared, a change fails |
+| Watched counters (D1140; read 2026-12-16 at 19:58Z, both providers agreeing) | the Safe's `nonce`: **449** on Sonic (block 84,201,745), **22** on Base (block 71,303,780); **24** on Arbitrum, **22** on Optimism, **23** on Polygon, **19** on BNB Chain, **23** on Avalanche, **20** on Ethereum (read 2026-12-16 at about 20:40Z and again at 21:23Z, both providers agreeing); the Stellar instance last written at ledger **64,329,098** (read at ledger 66,031,965) | notices only, never failures |
 
 The Sodax asset managers and vault owned by the Safe share one proxy code hash (`0x139b461b…03f1d5b2`), but
 Ethereum's asset manager; the full values are in the record file.
@@ -9264,9 +9323,9 @@ limits), the message layer's executors (a mapping by address; an executor relays
 the validators' signatures) and its spoke chains other than the eight, Stellar's message layer (`CDFQDDPU…OPEP`)
 and its validators (the next step), the user's own hub wallet proxy (one per user; its code is the factory's to create), each EVM asset manager's own
 stored settings (its `connection`, rate limit and hub asset manager: a Safe call changes them with no upgrade; the
-check reads only the proxy, its implementation and owner), the Stellar asset manager's other
-stored settings (`Connection`, the cross-chain messaging contract; `Executor`; `RateLimit`; `HubAssetManager`;
-`HubChainId`), and anything not in the record. The watchdog probe of the same values comes later, when the watchdog's alert
+check reads only the proxy, its implementation and owner), the code behind the Stellar asset
+manager's `Connection` and `RateLimit` (the addresses themselves are compared; the contracts at them are not read), the
+Stellar `Admin` account's own transactions (its signers and thresholds are compared), and anything not in the record. The watchdog probe of the same values comes later, when the watchdog's alert
 channel exists; until then nothing alerts by itself.
 
 ## Smoke test (`apps/smoke`)

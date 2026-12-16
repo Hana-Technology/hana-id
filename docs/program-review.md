@@ -185,6 +185,12 @@ The record watches each of them:
   user's hub wallet delegates to it on each call; the Safe can re-point it in one transaction), its code hash, and that
   the code holds no DELEGATECALL, CALLCODE or SELFDESTRUCT. That last read is how "no upgrade path" was proven
   (2026-12-16, both providers) and the check repeats it each run; the record says so in the entry's `immutable`.
+- the owner Safe's transaction counter (`nonce`) and the Stellar asset manager instance's last-change ledger: watched,
+  not compared (D1140). Either moves when Sodax acts, even when the change is undone within one transaction; a move
+  prints a notice, never a failure, and a person reads the new transactions before accepting the value with a
+  one-line edit (docs/operations.md "Sodax upgrade watch", "A notice"). Not a re-review: the Tech Lead's re-review is needed
+  only if what the person reads changed a reviewed program. The Stellar asset manager's other instance values
+  (`Connection`, `Executor`, `HubAssetManager`, `HubChainId`, `RateLimit`) are compared like any setting: a change fails.
 
 A new contract a reading relies on goes into the record and the entry's `code` in the same PR, read from the chain
 from two providers; for one that claims no upgrade path, say how that was proven. The fee row's pin

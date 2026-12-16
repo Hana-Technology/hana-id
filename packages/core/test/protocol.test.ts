@@ -3,6 +3,7 @@
 // either refused or still valid.
 import { describe, expect, it } from 'vitest';
 import { base64Encode, toHex } from '../src/bytes.ts';
+import { suiAddress } from '../src/addresses.ts';
 import { type ApprovalDigestInput, approvalContextString, approvalDigest } from '../src/approval.ts';
 import {
   APPROVAL_KIND,
@@ -246,6 +247,29 @@ describe('port replies', () => {
     ['hana_signinNudge', { loading: true, addresses }],
   ] as const)('refuses a bad %s result', (method, result) => {
     expect(parsePortReply({ v: 1, id: 'a', result }, method)).toBeNull();
+  });
+
+  it('takes the Sui public key only beside the Sui address it hashes to, as canonical base64 of 32 bytes', () => {
+    const key = Uint8Array.from({ length: 32 }, (_, i) => i + 1);
+    const sui = suiAddress(key);
+    const other = suiAddress(Uint8Array.from({ length: 32 }, (_, i) => i + 2));
+    const ok = (a: Record<string, unknown>) => parsePortReply({ v: 1, id: 'a', result: { addresses: { stellar: G, evm: EVM, ...a }, expiresAtMs: 5, persistence: 'none' } }, 'hana_login') !== null;
+    expect(ok({ sui })).toBe(true);
+    expect(ok({ sui, suiPublicKey: base64Encode(key) })).toBe(true);
+    // Without the address, beside another address, of another length, not canonical, not base64, not a string.
+    expect(ok({ suiPublicKey: base64Encode(key) })).toBe(false);
+    expect(ok({ sui: other, suiPublicKey: base64Encode(key) })).toBe(false);
+    expect(ok({ sui, suiPublicKey: base64Encode(key.subarray(1)) })).toBe(false);
+    expect(ok({ sui, suiPublicKey: base64Encode(new Uint8Array([...key, 0])) })).toBe(false);
+    const canonical = base64Encode(key);
+    const last = canonical.at(-2) as string;
+    const sibling = String.fromCharCode(last.charCodeAt(0) + 1);
+    expect(ok({ sui, suiPublicKey: `${canonical.slice(0, -2)}${sibling}=` })).toBe(false);
+    expect(ok({ sui, suiPublicKey: toHex(key) })).toBe(false);
+    expect(ok({ sui, suiPublicKey: Array.from(key) })).toBe(false);
+    const changed = (a: Record<string, unknown>) => parsePortEvent({ v: 1, event: 'accountsChanged', data: { addresses: { stellar: G, evm: EVM, ...a } } }) !== null;
+    expect(changed({ sui, suiPublicKey: base64Encode(key) })).toBe(true);
+    expect(changed({ sui: other, suiPublicKey: base64Encode(key) })).toBe(false);
   });
 
   it('accepts known error codes only, with an exact error shape', () => {

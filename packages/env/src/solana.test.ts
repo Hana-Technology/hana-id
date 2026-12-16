@@ -79,7 +79,7 @@ describe('solana: what the generators read', () => {
   });
 });
 
-// Row 7.21 of docs/mainnet-readiness.md, written now (D1104 point 6): no env outside local*/sandbox* may have the block
+// Row 7.24 of docs/mainnet-readiness.md, written now (D1104 point 6): no env outside local*/sandbox* may have the block
 // today, so these rules wait for the day one does; they must already hold then.
 describe('solana: two providers from two companies outside local*/sandbox* envs (row 7.24)', () => {
   const RULE = 'solana.rpcFallback is required outside local*/sandbox* envs: two providers from two companies must vouch that a transaction is on devnet, never one (docs/mainnet-readiness.md row 7.24)';

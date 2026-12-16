@@ -1,5 +1,6 @@
 // Runs each bundle of entry.mjs in Node with a stand-in page and client: the Sui wallet registers, connects, and its
-// first transaction fails with the developer's message for the missing @mysten/sui (nothing is signed).
+// first transaction fails with the developer's message for the missing @mysten/sui (nothing is signed); the direct
+// provider's first transaction fails the same way.
 //
 //   node run.mjs dist-vite/entry.js dist-webpack/entry.js
 import assert from 'node:assert/strict';
@@ -10,7 +11,7 @@ for (const file of process.argv.slice(2)) {
   delete globalThis.__hanaSodaxSui;
   globalThis.window = new EventTarget();
   await import(`${pathToFileURL(file).href}?run=${Date.now()}`);
-  const { SODAX_SUI_CHAINS, registerSodaxSuiWallet } = globalThis.__hanaSodaxSui;
+  const { SODAX_SUI_CHAINS, createSodaxSuiProvider, registerSodaxSuiWallet } = globalThis.__hanaSodaxSui;
   assert.deepEqual({ ...SODAX_SUI_CHAINS }, { testnet: 'sui:testnet' });
   let signed = 0;
   const hana = {
@@ -29,5 +30,9 @@ for (const file of process.argv.slice(2)) {
   );
   assert.equal(signed, 0);
   unregister();
-  console.log(`${file}: registers, connects, and names the missing @mysten/sui`);
+  const provider = createSodaxSuiProvider(hana, { network: 'testnet', grpcUrl: 'https://fullnode.testnet.sui.io:443' });
+  await assert.rejects(provider.signAndExecuteTxn({ toJSON: async () => '{}' }), { message: '@hana-id/sodax/sui needs @mysten/sui installed' });
+  assert.equal(signed, 0);
+  provider.dispose();
+  console.log(`${file}: registers, connects, and names the missing @mysten/sui (the wallet and the provider)`);
 }

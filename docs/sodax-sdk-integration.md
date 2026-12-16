@@ -387,7 +387,7 @@ be tried, on each chain's own test network.
 **Solana and Sui in the add-on (D1130, D1133): being built.** Wallet-list entries (Wallet Standard) and direct
 providers (`ISolanaWalletProvider`, `ISuiWalletProvider`) in `@hana-id/sodax`, on Solana devnet and Sui testnet,
 plain and token sends only; every Sodax action on these chains stays refused by the vault's rule. Nothing goes in
-Sodax's kit: it fills both lists from the Wallet Standard. Built so far (parts 0, 1 and 2 of five, not merged): the entry points
+Sodax's kit: it fills both lists from the Wallet Standard. Built so far (parts 0 to 4 of five, not merged): the entry points
 `@hana-id/sodax/solana` and `@hana-id/sodax/sui`, which export their chain ids (`solana:devnet`, `sui:testnet`);
 the register helper (`packages/sodax/src/wallet-standard.ts`: the two Wallet Standard window events, no library,
 tested against the real `@wallet-standard/app`); and `@mysten/sui` as an optional peer, loaded by the Sui entry on
@@ -406,8 +406,13 @@ account carrying the new `hana.sui.publicKey`; it builds the kit's `Transaction`
 only) on the app's node, checked to be Sui testnet, then core's `suiTransaction` rule and `classifySuiMessage` run
 before `hana.sui`; every Sodax call (`asset_manager::transfer`, `connection::send_message_ua`, fixtures as Sodax's
 `SuiSpokeService` builds them) is refused before the vault (`sui_move_call`). Tested through the real
-`@mysten/dapp-kit-core` that Sodax's `SuiProvider` wraps (`test/sui-wallet.dom.test.ts`). Next: the direct providers
-(parts 3, 4). Mainnet for both chains
+`@mysten/dapp-kit-core` that Sodax's `SuiProvider` wraps (`test/sui-wallet.dom.test.ts`). Parts 3 and 4, the
+direct providers (`createSodaxSolanaProvider(hana, { network: 'devnet', rpcUrl })`, `src/solana-provider.ts`;
+`createSodaxSuiProvider(hana, { network: 'testnet', grpcUrl })`, `src/sui-provider.ts`; built, not merged): Sodax's
+`ISolanaWalletProvider` and `ISuiWalletProvider` over the same sign paths. Solana's `buildV0Txn` (the signing call in
+Sodax's interface) runs the rule before any RPC call or window, so Sodax's deposits and messages are refused at no
+cost; Sui's `signAndExecuteTxn` builds, signs and executes on the app's node. Part 5 (the size check, the sample app,
+this section brought up to date) is next. Mainnet for both chains
 is studied, not built (D1133 point 2).
 
 **Sodax's other chains: how its kit finds wallets** (read in source, `packages/wallet-sdk-react/src/chainRegistry.ts`

@@ -5,7 +5,7 @@ import { bcs } from '@mysten/sui/bcs';
 import { TransactionDataBuilder } from '@mysten/sui/transactions';
 import { verifyTransactionSignature } from '@mysten/sui/verify';
 import { describe, expect, it } from 'vitest';
-import { base64Decode, toHex } from '../src/bytes.ts';
+import { base64Decode, base64Encode, toHex } from '../src/bytes.ts';
 import { DecodeError } from '../src/decode/errors.ts';
 import {
   SUI_MAX_GAS_COINS,
@@ -18,6 +18,7 @@ import {
   signSuiTransfer,
   suiPlainSend,
   suiTransactionDigest,
+  suiTransactionSignedBy,
 } from '../src/sui/index.ts';
 import { BUDGET, GAS_COIN, GAS_COIN_2, OTHER_ADDRESS, PLAIN, PRICE, RECIPIENT, RESERVATION, USER, USER_ADDRESS, USER_SEED, VALID_DURING, build, plainData, sendShape, sendShapeResult, serialize } from './sui-fixtures.ts';
 
@@ -218,6 +219,35 @@ describe('suiPlainSend: the one shape phase 1 signs', () => {
       expect(text).not.toMatch(/0x|\n/u);
       expect(text.length).toBeLessThan(120);
     }
+  });
+});
+
+describe('suiTransactionSignedBy', () => {
+  it('is true for exactly those bytes, their digest, signed by that address’s key (as @mysten/sui signs)', async () => {
+    const bytes = await PLAIN();
+    expect(suiTransactionSignedBy(signSuiTransfer(USER_SEED, bytes), bytes, USER_ADDRESS)).toBe(true);
+    expect(suiTransactionSignedBy(await USER.signTransaction(bytes).then((r) => ({ ...r, digest: suiTransactionDigest(bytes) })), bytes, USER_ADDRESS)).toBe(true);
+  });
+
+  it('is false for other bytes, another digest, a bad signature, another key, another flag or anything malformed', async () => {
+    const bytes = await PLAIN();
+    const other = await build(sendShape(7n));
+    const ours = signSuiTransfer(USER_SEED, bytes);
+    const edit = (f: (b: Uint8Array) => void): string => {
+      const b = base64Decode(ours.signature);
+      f(b);
+      return base64Encode(b);
+    };
+    expect(suiTransactionSignedBy(ours, other, USER_ADDRESS)).toBe(false);
+    expect(suiTransactionSignedBy(signSuiTransfer(USER_SEED, other), bytes, USER_ADDRESS)).toBe(false);
+    expect(suiTransactionSignedBy({ ...ours, bytes: base64Encode(other) }, bytes, USER_ADDRESS)).toBe(false);
+    expect(suiTransactionSignedBy({ ...ours, digest: suiTransactionDigest(other) }, bytes, USER_ADDRESS)).toBe(false);
+    expect(suiTransactionSignedBy({ ...ours, signature: edit((b) => (b[10]! ^= 1)) }, bytes, USER_ADDRESS)).toBe(false);
+    expect(suiTransactionSignedBy({ ...ours, signature: edit((b) => (b[0] = 1)) }, bytes, USER_ADDRESS)).toBe(false);
+    expect(suiTransactionSignedBy(ours, bytes, OTHER_ADDRESS)).toBe(false);
+    expect(suiTransactionSignedBy({ ...ours, signature: base64Encode(base64Decode(ours.signature).subarray(0, 96)) }, bytes, USER_ADDRESS)).toBe(false);
+    expect(suiTransactionSignedBy({ ...ours, signature: '!!' }, bytes, USER_ADDRESS)).toBe(false);
+    expect(suiTransactionSignedBy({ ...ours, bytes: '!!' }, bytes, USER_ADDRESS)).toBe(false);
   });
 });
 

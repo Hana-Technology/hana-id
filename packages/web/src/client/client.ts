@@ -332,7 +332,7 @@ export class HanaClient extends Emitter<HanaEvents> {
   readonly ethereum: HanaEthereumProvider;
   /** NEAR: the implicit account, transactions, delegate actions, NEP-413 messages and the relay. */
   readonly near: HanaNear;
-  /** Solana: the address, a plain SOL send on devnet and messages (only where Journear has switched Solana on). */
+  /** Solana: the address, a plain SOL send, a token send and messages on devnet (only where Journear has switched Solana on). */
   readonly solana: HanaSolana;
   /** Sui: the address, a plain SUI send on Sui testnet and personal messages (only where Journear has switched Sui on). */
   readonly sui: HanaSui;

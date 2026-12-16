@@ -252,8 +252,10 @@ export const GUIDE_PARTS = [
     // The sample's @solana/web3.js objects, as far as it uses them (the pack check installs no Solana package).
     prelude: [
       'declare const button: HTMLButtonElement;',
+      'declare const tokenButton: HTMLButtonElement;',
+      'declare const recipient: string;',
       'declare const tx: { serialize(o: { requireAllSignatures: boolean }): Uint8Array };',
-      'declare const connection: { sendRawTransaction(raw: Uint8Array): Promise<string> };',
+      'declare const connection: { sendRawTransaction(raw: Uint8Array): Promise<string>; getLatestBlockhash(): Promise<{ blockhash: string }> };',
       'declare function verifyOnServer(signature: Uint8Array, signedMessage: Uint8Array, publicKey: Uint8Array): Promise<void>;',
     ],
   },

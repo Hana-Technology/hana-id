@@ -1692,9 +1692,21 @@ to {recipient}" and "This is the real USDC token ({mint})." for a mint on `KNOWN
 USDC and EURC; mainnet: none), or "25,000,000 units of an unlisted token" and the unlisted line; one "What changes"
 row to the recipient's wallet; the fee 5,000 lamports; no big "Sends" figure; in the fold To, Token, Amount (units),
 "Token account", "Recipient’s token account" and Block hash. The vault refuses every token send before any popup
-(`solana_token_check_off`) unless its `SubjectRules.solanaTokenSends` is set, which phase 3b does (`vault.ts` `solanaTokenRules`) where `solana.preview` is on, beside
-in `vault.ts` with the two-provider check that reads the setup fee and holds Approve until the send is exact. The
+(`solana_token_check_off`) unless its `SubjectRules.solanaTokenSends` is set, which phase 3b does (`vault.ts` `solanaTokenRules`) where `solana.preview` is on,
+together with the two-provider check that reads the setup fee and holds Approve until the send is exact. The
 signer (`signSolanaTransfer`) signs either shape, re-checked from its key's own address.
+
+**The SDK builds a token send (phase 3c, D1113 point 9; built, usable once token sends are on).**
+`hana.solana.tokenSend({ mint, to, amount, decimals, recentBlockhash })` (`packages/web/src/client/solana.ts`) returns
+the unsigned transaction for `hana.solana.signTransaction`, so an app needs no Solana library. It is synchronous and
+pure: no port request, no network, no key. It calls core `buildSolanaTokenSend` (`packages/core/src/solana/
+token-build.ts`), which writes the one shape with `CreateIdempotent` (open the recipient's account if missing) in a
+legacy message, keys ordered as `@solana/web3.js`'s `TransactionMessage` compiles them (byte-equal to it, tested),
+one zeroed signature slot, the user from the session's Solana address; then runs `solanaTokenSend` on its own output
+against the devnet list. What the rule refuses throws 4100 with the rule's `reason` and words (`chain: 'solana'`, as
+the vault answers); arguments of the wrong form throw -32602 with the three approved strings
+(`SOLANA_TOKEN_SEND_ERRORS`); logged out or Solana off, 4100. Nothing trusts it: the vault, the window and the
+signer still check the bytes as above.
 
 ### Sui requests (phase 1, D1095, D1103; personal messages, phase 2a, D1112, D1111; built, switched off in every env)
 

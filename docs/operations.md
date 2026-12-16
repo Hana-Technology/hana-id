@@ -873,7 +873,7 @@ migrations list … --remote`), so they need the account's credentials and read 
 | `watchdog` | watchdog Worker | the same, on `watchdog.cloudflare.accountId`; **only with `--only watchdog`** | `pnpm --filter @hana-id/watchdog run deploy` |
 | `evm` | EVM sponsorship (only with the manifest's `evm.sponsor`; nothing new for an env without it) | JSON-RPC to each chain's `rpc` and `rpcFallback` (D849): `eth_chainId`, the delegate's code hash against `contracts/evm-delegate/artifacts` and core's pinned table, the relayer's balance (a failure below one transaction's worst execution cost, doubled on an OP Stack chain for the L1 data fee, which is extra; a warning below `lowBalanceEth`), each allowlisted target's code; and, through `wrangler secret list --name <API Worker> --format json` from `apps/api` (secret **names** only: Cloudflare never returns a value), that the API Worker has each chain's `EVM_SPONSOR_RPC_<chainId>`, a failure without it (D851 as amended) | `deploy-evm-delegate`, its follow-up PR, `evm-relay-keys`, the read endpoint's `wrangler secret put` ("EVM sponsorship relay (not live)" step 9) |
 | `near-reviewed` | Journear's reviewed NEAR contracts (only for an env core's `REVIEWED_NEAR_DEPLOYS` records; **only with `--only near-reviewed`**: it reads a chain, not a build) | `status`, `view_account` and `view_access_key_list` on the manifest's `rpc` and `rpcFallback` (D885): no access key, the recorded code hash, no global contract, both endpoints agreeing; the same as `check-reviewed-near <env>` | nothing: the contracts are locked |
-| `reviewed-programs` | Sodax's programs on mainnet (every env: one record; **only with `--only reviewed-programs`**: it reads chains, not a build) | `eth_chainId`, `eth_getBlockByNumber`, `eth_getStorageAt` and `eth_getCode` on two public providers each of Sonic, Base and Arbitrum, `getNetwork`, `getHealth` and `getLedgerEntries` on two Soroban RPC providers: each program's implementation, code hashes, owner and the owning Safe, the hub wallet's code (the factory's slot 0, its code hash, no upgrade opcode), the sodaUSDC vault, the eight hub asset tokens, the hub asset manager's settings (MPC relay switch, token map, spoke asset managers), the message layer and its validator sets, the Stellar asset manager's Wasm hash and admin, against `scripts/lib/reviewed-programs-record.ts`, both providers agreeing; the same as `check-reviewed-programs <env>` ("Sodax upgrade watch") | nothing: Sodax deploys them |
+| `reviewed-programs` | Sodax's programs on mainnet (every env: one record; **only with `--only reviewed-programs`**: it reads chains, not a build) | `eth_chainId`, `eth_getBlockByNumber`, `eth_getStorageAt` and `eth_getCode` on two public providers each of Sonic, Base and Arbitrum, `getNetwork`, `getHealth` and `getLedgerEntries` on two Soroban RPC providers: each program's implementation, code hashes, owner and the owning Safe, the hub wallet's code (the factory's slot 0, its code hash, no upgrade opcode), the sodaUSDC vault, the eight hub asset tokens, the hub asset manager's settings (MPC relay switch, token map, spoke asset managers), the message layer and its validator sets, the Stellar asset manager's Wasm hash and admin, against `scripts/lib/reviewed-programs-record.ts`, both providers agreeing; the owner Safe's `nonce` and the Stellar instance's last change print a `NOTICE` when they move, never a failure (D1140); the same as `check-reviewed-programs <env>` ("Sodax upgrade watch") | nothing: Sodax deploys them |
 | `--d1` | each D1 of the groups read | `wrangler d1 migrations list <db> --remote` from `apps/api` (`cloudflare.d1Name`), `apps/email-issuer` (`emailIssuer.cloudflare.d1Name`), `apps/console` (`console.d1Name`), `apps/watchdog` (`watchdog.cloudflare.d1Name`) | needs each `wrangler.jsonc` generated for `<env>` (`gen`) |
 
 **The usage ledger's binding** (`deploy-check <env> --usage-binding`, D924, after PR 151's review; only this check):
@@ -2568,8 +2568,8 @@ directory and Passport Home, and a Sui key export is labelled `sui` in `user_eve
 66 characters, `0x` and 64 lowercase hex; Solana keeps 32 to 44, the others 42 to 64) and `user_events` (`chain` may
 be `sui`, never on a `mainnet_signature` row), each copy checking itself first, as 0052 did: same columns, rows and
 indexes, plus one unique index, `end_user_wallets_one_sui` (one Sui address per user and key index). Every env gets
-the migration, switch or not: the API of this build **requires 0053** (`--require-migrations
-DB:0053_sui_wallets.sql`). The API takes Sui only where the manifest has the `sui` block (gen-wrangler then writes
+the migration, switch or not: the API since then requires it (it **requires 0054** now, which comes after it: next
+section). The API takes Sui only where the manifest has the `sui` block (gen-wrangler then writes
 `SUI_WALLETS` `"on"` and `SUI_GRAPHQL_ORIGINS`): only there does `GET /v1/app` list `sui` in `walletChains`;
 elsewhere a Sui record or export label is refused (`400 bad_request`). The two switches are separate: Solana's never
 opens Sui, nor the reverse.
@@ -2588,6 +2588,110 @@ never happens for an honest vault. A derivation change before the address freeze
 --remote --address <the Sui address the page shows>`: one user, its wallets with the Sui one last. A plain SUI send
 needs testnet SUI on that address (the Sui testnet faucet) and a page that builds the transaction from a testnet RPC;
 the vault asks the `sui.graphql` provider (Mysten's) before the window opens.
+
+## Per-app usage roll-up (hot-DB migration 0054, usage ledger 0014, D1132)
+
+**Built 2026-12-17 (`feat/sodax-usage-rollup`); deployed nowhere yet.** Phase 1 of the network usage report (D1132):
+once an hour the API copies each platform-made app's usage counts from the usage ledger into the hot DB, so a network's
+report (phase 2, not built) reads D1 and never wakes Neon. Billing does not read the copy: the monthly statement stays
+the only billing source (D31).
+
+**What is copied.** For each platform-made, live app (`apps.created_by_kind = 'platform'`, not deleted) of an org whose
+platform switch is on, per UTC day and per UTC month: sign-ins (login and session `ok`), wallet opens (derive `ok`),
+unlocks, sign-outs (revoke `ok`), new users (first seen in the app), active users (distinct pseudonymous users, exact),
+identity tokens, rejected and failed requests, and the failure codes with their counts (the 30 largest; the rest under
+`other`). Counts only: no uid, User ID, address, token, email or message is read into the copy (`docs/security.md`
+"The per-app usage roll-up").
+
+**The pieces.**
+
+- Usage ledger migration `apps/api/migrations-usage/0014_platform_report.sql`: `usage.platform_report(org, from,
+  to, by, app_ids)` (SECURITY DEFINER; the writer and usage_admin may execute it; `docs/api.md` "Usage ledger report
+  functions"). It adds a function and changes no table or row.
+- Hot-DB migration `apps/api/migrations/0054_app_usage_days.sql`: the table `app_usage_days` (one row per app and
+  period; its CHECKs and triggers keep a final row unchanged, the keys fixed, and refuse a delete before 25 months or
+  30 days after the app's deletion, by the database's clock), the one-row `usage_rollup_state`, and
+  `security_events` rebuilt with the kind `usage_rollup_stale` (copied with its own check, as 0050 was). The API of
+  this build **requires 0054** (`--require-migrations DB:0054_app_usage_days.sql`).
+- The job (`apps/api/src/usage/rollup.ts`), in the hourly cron run (minute 0) after the partitions call and the
+  identity and email copies, inside the Neon window they already opened (no wake-up of its own; with `NEON_PLAN` it is
+  noted with them). One D1 batch read (the apps and the run state), **one** ledger statement, one D1 batch write.
+  It reads at most **40 apps a run**: with more, the apps are cut into slices of 40 and each hour's run takes its
+  slice in turn (each app recomputed every `slices` hours: hourly up to 40 apps, at least daily up to 960).
+  Each run recomputes the days from today − 3 to today and the current month (with the previous month through the
+  4th); after an outage it reads back from the last good run's days instead (less `slices` − 1 hours), at most
+  **7 days**. A day is final from D + 3, a month from the 4th of the next; a final row never changes. Only rows the
+  run has just recomputed are made final. A run writes only the rows whose figures changed, so a second run over the
+  same ledger writes nothing. Without `USAGE_DB` it does nothing.
+- **An org switched off, then on again** (or an app in a slice not read that hour): the run doesn't read its apps, so
+  their open rows stay open (never frozen with partial figures), and a day the run never read stays **missing**, never
+  a zero row. Back on, the run's window (today − 3 on, or the catch-up) recomputes what it covers and makes the due
+  rows final; an open row older than that (an off stretch longer than about 3 days, or a previous month's row once
+  past the 4th) stays open until the backfill rebuilds it. A phase 2 reader shows what is there: missing days as no
+  data, open rows as not final.
+- **The stale check** (`checkRollupStale`), in the minute cron's run at :15 (an invocation apart from the roll-up's):
+  one D1 read; it raises the same `usage_rollup_stale` notice when no run has been good for 6 hours, whether runs fail
+  or never happen (`code` `not_run` when none failed). Migration 0054 inserts the state row, so a job that never runs
+  at all is noticed 6 hours after the migration. A failing run raises it too, also when its own state write fails. One
+  event a stretch (its id is the last good run's time, or the row's creation before any): the two never double it.
+
+**Cost per run (free plan, D1097's counting: D1 queries not counted, a Hyperdrive connection counted once).** The
+roll-up adds **one** outbound call to the minute-0 run (its one Hyperdrive connection), and D1 work: one batch read,
+one batch write (at most two upsert statements, the finalize and the state), one `noteNeonWake` write with
+`NEON_PLAN`, and on failure a state write and at most one security event; the :15 check one D1 read. CPU: the row
+checks measured about 4 µs a row (Node, warm); a run at the 40-app cap handles at most 40 × 6 = 240 rows normally
+(about 1 ms) and 40 × 13 = 520 after a 7-day catch-up (about 2 ms), plus pg's parsing of the same rows. The ledger
+statement covers at most 40 apps and 11 days and 2 months, inside the writer's 5 s query timeout
+(`REPORT_QUERY_TIMEOUT_MS`). The minute-0 run as a whole (sandbox-dev: four NEAR RPC endpoints, no EVM sponsorship),
+outbound calls typical / worst: the sessions floor 8 / 10, the issuer-key sync 6 / 15 (with RPC failover), the passkey
+late outcomes 0 / 21 (its cap), the NEAR relay billing 0 / 10 (its budget), the owner allowance 1 / 4, the NEAR relay
+funds 1 / 4, the usage partitions and the identity and email copies 3, the roll-up 1: about **20 typical**. The worst
+case of the other jobs together (a late-outcome backlog, a billing backlog and RPC failover in the same run) was already
+past 50 before the roll-up (D1097: "no shared budget yet"); the roll-up's share is fixed at one call whatever the
+number of apps or the outage, so it can't be what pushes a normal run over.
+
+**Deploy** (`pnpm deploy:all <env>`, or step by step), by the Tech Lead: `pnpm deploy:prepare <env>` lists the
+ledger's 0014 and the API's 0054; `pnpm deploy:migrate <env>` applies the ledger's first (`usage-migrate <env> --yes`),
+then 0054 (a Time Travel bookmark first, and `ledger-check`'s snapshot before and comparison after: 0054 adds one
+security event kind, `scripts/lib/ledger-check.ts`), before the API; then `pnpm deploy:env <env>`. Order: the ledger's
+0014 before the API (without it every run fails `pg_42883` and, after 6 hours, raises the stale notice; nothing else
+is affected), 0054 before the API (the deploy refuses without it), the API before the admin Worker (whose monthly
+retention calls `purgeUsageDays`; an older API fails that step only). Nothing new to configure: no binding, var,
+secret or cron trigger (the hourly run already exists, so the free plan's trigger limit is unchanged).
+
+**Backfill** (once after the migrations, to fill the days before the job ran; after an outage longer than 7 days,
+whose older days the job leaves open or missing; and after an org's switch was off for more than about 3 days):
+`admin <env> usage:rollup --from <YYYY-MM-DD> [--to <YYYY-MM-DD>] --remote` (a dry run: reads and counts), then the
+same with `--yes`. It reads the ledger as usage_admin over `.secrets/<env>/neon-usage-admin.url` (written by
+`usage-setup <env> roles`), a month at a time, and writes the same rows by the same rules (never a final row). A month
+row only for a month the range covers whole (its 1st to its last day, or the current month to today): a range ending
+mid-month writes that month's days only. Only rows of its own days, whole months and apps are marked final. `--from`
+at most 24 months back, less a day: the ledger strips older uids and the app_users of users last seen before then
+(D90), so an older day would read lower active and new users than it had (a final row already there is never
+lowered).
+
+```sh
+corepack pnpm --filter @hana-id/scripts admin <env> usage:rollup --from <YYYY-MM-DD> --remote
+corepack pnpm --filter @hana-id/scripts admin <env> usage:rollup --from <YYYY-MM-DD> --remote --yes
+```
+
+**Watch for** (the API's logs):
+
+| Line | Meaning | Action |
+|---|---|---|
+| `usage_rollup` (`outcome: ok`, `rollup: {apps, slices, rows, written, finalized}`) | a good run | none (`slices` > 1: more than 40 apps, each read every `slices` hours) |
+| `usage_rollup_failed` (`code`: `connection`, `pg_…` as sent, stored lower case, `d1_unavailable`, `bad_row`; then `state_unwritten` or `stale_unwritten` when the state or the notice couldn't be written) | a run failed; nothing written; the next hour tries again | after 6 hours the stale notice follows |
+| `usage_rollup_check` (`code` `d1_unavailable`, warn) | the :15 check couldn't read the state | the hot DB's status |
+| `usage_rollup_stale` (`code`, `hours`) and a `usage_rollup_stale` security event (emailed by the admin's feed) | no good run for 6 hours (`code` `not_run`: none failed, the job didn't run); once per stretch | the `usage-rollup-stale` playbook (`docs/playbooks.md`) |
+
+**Retention**: rows are kept 25 months, and deleted 30 days after their app is deleted, by the admin Worker's monthly
+job (`AdminRpc.purgeUsageDays`, "Retention" below). An erasure request (`uid-erase`) doesn't touch the copy: it holds
+no person, only counts. Final rows keep counting the erased person; an open row (the last 3 days, the current month)
+recomputed after the erasure no longer counts them among its active and new users (their sign-ins stay counted).
+
+**Checking it** (on an env with a platform-made app of an org whose switch is on): an hour after the deploy,
+`wrangler tail` shows `usage_rollup` with `outcome: ok`, and `SELECT period, sign_ins, final FROM app_usage_days WHERE
+app_id = '<app id>' ORDER BY period` (through `wrangler d1 execute <db> --remote`) lists its days and months.
 
 ## NEAR relay (meta transactions, D730–D739)
 
@@ -3720,7 +3824,7 @@ Permit2 code there (`a chain without Permit2 is left out of the preview`), with 
 fee check (base fee, tipped or data) not tried ("Adding a chain to the preview" below). Since D1101 it also checks each pinned harmless
 note's contract on the chain ("Harmless notes" below).
 
-### Permit2 code hash pins (a second person re-derives them)
+### Permit2 code hash pins (the Tech Lead re-derives them)
 
 `PERMIT2_CODE_HASHES` (`packages/core/src/evm-preview/permit2-pins.ts`, since D1076's switch-on; the probe, the pages'
 build and deploy:env read it) holds the keccak-256 of Permit2's runtime code (the bytes
@@ -3734,7 +3838,7 @@ checks this on the committed code, `scripts/test/fixtures/permit2-code.json`).
 |---|---|---|---|
 | Ethereum Sepolia (11155111) | `0x96d9f5c3f0fb0423426b7f970186235b7347027f4e5c19c40c412b7d97fc3751` | `ethereum-sepolia-rpc.publicnode.com`, `sepolia.drpc.org`, `sepolia.gateway.tenderly.co` | `eth-sepolia.blockscout.com` (verified as `Permit2`, `src/Permit2.sol`, solc 0.8.17) |
 | Base Sepolia (84532) | `0xdcde65555316946c298e4c60c6213eb5c3aeab4354d1f3fac5427236bcbb9ebe` | `sepolia.base.org`, `base-sepolia-rpc.publicnode.com`, `base-sepolia.drpc.org` | `base-sepolia.blockscout.com` (the same) |
-| Arbitrum Sepolia (421614), a candidate: **awaiting the second person's re-derive** | `0x055d90ff6146107f315c7c306b841138ec59c541a8e4e04df787c38ce400a1e4` | read on 2026-12-16 from `sepolia-rollup.arbitrum.io/rpc`, `arbitrum-sepolia-rpc.publicnode.com`, `arbitrum-sepolia.gateway.tenderly.co` (and four more in the design study) | Sourcify (`sourcify.dev`, a `match` as `src/Permit2.sol:Permit2`, solc 0.8.17; `arbitrum-sepolia.blockscout.com`'s API answered 403) |
+| Arbitrum Sepolia (421614), a candidate: **awaiting the Tech Lead's re-derive** | `0x055d90ff6146107f315c7c306b841138ec59c541a8e4e04df787c38ce400a1e4` | read on 2026-12-16 from `sepolia-rollup.arbitrum.io/rpc`, `arbitrum-sepolia-rpc.publicnode.com`, `arbitrum-sepolia.gateway.tenderly.co` (and four more in the design study) | Sourcify (`sourcify.dev`, a `match` as `src/Permit2.sol:Permit2`, solc 0.8.17; `arbitrum-sepolia.blockscout.com`'s API answered 403) |
 
 Re-derived by the Tech Lead on 2026-12-15, on their own machine with the commands below: Sepolia's three providers
 and `eth-sepolia.blockscout.com` (verified `Permit2`, `src/Permit2.sol`) printed its pin; Base Sepolia's
@@ -3760,11 +3864,10 @@ for h in eth-sepolia.blockscout.com base-sepolia.blockscout.com; do
     | { read -r l; echo "$h $l $(codehash "$(cat)")"; }; done
 ```
 
-**Arbitrum Sepolia's pin (D1107) awaits the second person's re-derive.** It is committed so the probe can run the
+**Arbitrum Sepolia's pin (D1107) awaits the Tech Lead's re-derive.** It is committed so the probe can run the
 candidate (it reaches no window: the chain is not in `PREVIEW_CHAINS`), and moving the chain there (step 5 of "Adding
-a chain to the preview") waits for that re-derive. Until then the probe's Permit2 line on it reads `Permit2: the code one
-person pinned (<hash>), awaiting the second person's re-derive …` (a pass of that check, never "the known code"), and
-the pages' build, deploy:env and gen-wrangler all take the list (`PERMIT2_PINS_AWAITING_SECOND_PERSON`) and refuse it. On their own machine, with `P`, `code`, `codehash` and `chain` as
+a chain to the preview") waits for that re-derive. Until then the probe's Permit2 line on it reads `Permit2: the pinned code (<hash>), awaiting the Tech Lead's re-derive …` (a pass of that check, never "the known code"), and
+the pages' build, deploy:env and gen-wrangler all take the list (`PERMIT2_PINS_AWAITING_TECH_LEAD`) and refuse it. On their own machine, with `P`, `code`, `codehash` and `chain` as
 above, every line must print `421614` and the pin:
 
 ```
@@ -3779,14 +3882,15 @@ curl -s "https://sourcify.dev/server/v2/contract/421614/$P?fields=runtimeBytecod
 
 Sourcify's line must read `match src/Permit2.sol:Permit2 0.8.17+commit.8df45f5f` and the pin. Then check by eye
 that `sepolia.arbiscan.io` shows the address's contract verified as `Permit2` (its "Contract" tab), and that Uniswap's
-deployments page lists Permit2 on Arbitrum Sepolia at that address. When all agree, the second person says so in the
+deployments page lists Permit2 on Arbitrum Sepolia at that address. When all agree, the Tech Lead says so in the
 PR (or a later one) and this paragraph and the table's marking are updated to "re-derived by <who> on <date>".
 
 `cast keccak 0x…` hashes the bytes, as the probe does (`keccak_256(hexToBytes(code))`). Then compare, by eye on the
 explorers' pages, that the contract at the address is verified as Uniswap's Permit2 (`sepolia.etherscan.io` and
 `sepolia.basescan.org`, the address's "Contract" tab, linked from Uniswap's deployments page). Any mismatch: don't
 merge, and say which source differed. A new chain gets a pin the same way, from two providers of different companies
-and an explorer, in a PR a second person re-derives before it merges.
+and an explorer, in a PR the Tech Lead re-derives before it merges (the only signer; an agent's read or re-read of
+the pin is a check, never the re-derive).
 
 ### Adding a chain to the preview (D976 phase 6; OP Sepolia first, D1096; Arbitrum Sepolia, D1107)
 
@@ -3800,7 +3904,7 @@ altogether. In order, each step a person's:
 |---|---|---|
 | 1 | The Tech Lead picks two OP Sepolia endpoints from two companies (different registrable domains; the same Allnodes and drpc caveats as `security.md` "Limits of the providers") | two https URLs, no key in them |
 | 2 | The probe on them, against the env's auth origin, with `--record` (as above, `--chain 11155420`) | `chain 11155420 is a candidate …`, `CORS ok` for both, `gas cap: ok`, `gas pool: ok` and `intrinsic gas: ok` for both (D1102), the no-fee and base-fee lines ok for each alone and both together, and `Permit2: code hash <hash> (both endpoints) is not pinned for chain 11155420 yet` (expected at this step: it fails only for that line). `no code at its address` ends the chain's case: it is left out. On a candidate the base-fee check is required: `base fee: not tried (…)` fails the run (`base fee: required on a candidate chain`). A base-fee mismatch or "short of funds" means the provider charges the OP Stack's L1 data fee in its simulation, which the engine doesn't count (every coin send would then show a false red): a gap, the chain stays out until a decision. What a pass does **not** show: a provider whose simulation leaves the L1 data fee out altogether passes, and then the real send costs more than the run (the window's own fee row doesn't count it either); nor a fee that only shows for larger transactions (the probe's call is the smallest there is) |
-| 3 | The pin: that hash read again from a third provider and matched with OP Sepolia's explorer's verified Permit2 (the re-derive commands above, with OP Sepolia's URLs and `optimism-sepolia.blockscout.com`), in a PR adding it to `PERMIT2_CODE_HASHES` and the table above | **two people**: the author and a second person who re-derives it on their own machine before it merges |
+| 3 | The pin: that hash read again from a third provider and matched with OP Sepolia's explorer's verified Permit2 (the re-derive commands above, with OP Sepolia's URLs and `optimism-sepolia.blockscout.com`), in a PR adding it to `PERMIT2_CODE_HASHES` and the table above | **the Tech Lead** re-derives it on their own machine before it merges (an agent may read it first; that read is a check, never the sign-off) |
 | 4 | The probe again with the pin merged | `Permit2: the known code (<hash>)` and `result: both endpoints support the preview on this chain`, exit 0; the outcome recorded under D976, `recordings.json` added to `recordings-real.json` |
 | 5 | A reviewed branch moves the chain from `PREVIEW_CANDIDATE_CHAINS` to `PREVIEW_CHAINS`, adds it to `PREVIEW_TEST_EVM_CHAIN_IDS` and to sandbox-dev's `evm.preview` block with the two endpoints, and updates the docs | the build's and deploy:env's checks pass for sandbox-dev |
 | 6 | sandbox-dev deployed as usual, then the after-deploy check above on OP Sepolia (CSP with the two new origins, an unknown call's test run, a plain send silent) | the check passes in Chromium, Firefox and WebKit |
@@ -3808,8 +3912,7 @@ altogether. In order, each step a person's:
 Arbitrum Sepolia (421614, D1107) is a candidate the same way, with its own reader (the chain's family `'arbitrum'` in
 its profile; a chain of a new kind needs its own family and reader, not just an entry). Its endpoints are decided
 (D1102 Q3: `https://sepolia-rollup.arbitrum.io/rpc`, Offchain Labs, and `https://arbitrum-sepolia-rpc.publicnode.com`),
-its `maxTxGas` is 32,000,000, its block time 1 s, and its Permit2 pin is committed but awaits the second person's
-re-derive ("Permit2 code hash pins" above; it is on `PERMIT2_PINS_AWAITING_SECOND_PERSON`, so the pages' build refuses
+its `maxTxGas` is 32,000,000, its block time 1 s, and its Permit2 pin is committed but awaits the Tech Lead's re-derive ("Permit2 code hash pins" above; it is on `PERMIT2_PINS_AWAITING_TECH_LEAD`, so the pages' build refuses
 to run if the chain is moved into `PREVIEW_CHAINS` first, and the build and deploy checks refuse an env naming it), so
 steps 1 and 3 are done but for that. Its independent security review (D1102 Q4, PR 465) found it fit to merge as a
 probe-only candidate and named the switch-on gates below. Step 2/4's probe is run by a person against the env's
@@ -3829,11 +3932,11 @@ by the Tech Lead's decision:
 | A1, gas at the first opcode | Nitro takes the L1 data fee out of a call's gas before it runs. In a run that fee is estimated from the unsigned call and padded by Nitro itself (`PosterDataCost`: 256 units plus 1 %, at the base block's L1 price), so the call starts short of the real send by (256 units + 1 % of the transaction's units + the few bytes the stand-in signature, nonce and tip add) × the L1 price ÷ the base fee: about 8 to 15 gas on a small call at the 2026-12-16 price (600,588 wei a unit, base fee 0.02 gwei), none while the price is 0, far more where L1 data is dear against L2 gas. A contract reading ArbGasInfo's price and `gasleft()` could behave well only when short. It can't be made exact in the window: the real figure is the brotli-compressed size of the signed transaction, whose signature doesn't exist until the user approves, and matching Nitro's padding would mean reproducing its brotli output byte for byte in the browser (which has no brotli encoder) at the inclusion block's price | the Tech Lead accepts it as a known gap (beside behaviour switched by time), or keeps Arbitrum out |
 | A2, PublicNode's intrinsic-gas replay | PublicNode keeps about the latest 128 blocks of state there (32 s); the probe's transfer search now follows the head and replays each transfer at once on both endpoints, and with that PublicNode passed in 4 of 4 full runs on 2026-12-16 (about half had failed before), but a run that finds no transfer near the head still fails it (`not checked`, never a pass) | the person's probe run shows `intrinsic gas: ok` for both endpoints |
 | A3, the block gap and Stylus | `MAX_BLOCK_GAP` is 8 blocks, about 2 s on Arbitrum (about 0.25 s a block): a provider more than 2 s behind gives stale runs (amber, never wrong), and the 2026-12-16 runs saw at most 3; Stylus (WASM) contracts were not tried in a run | the Tech Lead accepts both, or asks for a larger gap or a Stylus test first |
-| A4, the Permit2 pin | one person's read | the second person's re-derive, then 421614 off `PERMIT2_PINS_AWAITING_SECOND_PERSON` in a reviewed change |
+| A4, the Permit2 pin | an agent's read | the Tech Lead's re-derive, then 421614 off `PERMIT2_PINS_AWAITING_TECH_LEAD` in a reviewed change |
 
 Then steps 5 and 6.
 
-### Harmless notes (D1101; a second person re-derives them)
+### Harmless notes (D1101; the Tech Lead re-derives them)
 
 `HARMLESS_NOTES` (`packages/core/src/evm-preview/harmless-notes.ts`) pins the contracts whose exact note on an honest
 coin send keeps the double-check quiet: today WETH9's `Deposit(address indexed dst, uint256 wad)`.
@@ -3844,15 +3947,15 @@ coin send keeps the double-check quiet: today WETH9's `Deposit(address indexed d
 | Base Sepolia (84532) | `0x4200000000000000000000000000000000000006` (the OP Stack predeploy) | `0x83f731a17e6c0cdd04bc6f60b15d3e789e215b71403087b84b48650a1e5cbb21` | `sepolia.base.org`, `base-sepolia-rpc.publicnode.com` |
 
 Each code contains the Deposit topic itself (it is no proxy); the read code is committed as
-`scripts/test/fixtures/harmless-notes-code.json`, and a test checks each pin against it. **Before PR 455 merges** a
-second person re-derives both, on their own machine, from a third provider and the chain's explorer (the address's
+`scripts/test/fixtures/harmless-notes-code.json`, and a test checks each pin against it. **Before PR 455 merges** the
+Tech Lead re-derives both, on their own machine, from a third provider and the chain's explorer (the address's
 verified WETH9), with the same commands as "Permit2 code hash pins" above with `P` set to the WETH address. The
 provider probe then checks each pinned contract on both endpoints (`harmless note WETH9 (…): the known code (…)`;
 no code, other code or two answers that differ fail). **Re-run the probe on Base Sepolia after every OP Stack network
 upgrade** (Base's upgrade notices): its WETH9 is a predeploy that an upgrade can replace, and the engine reads no code
 at run time, so until the probe runs the old pin keeps counting a new code's `Deposit` as harmless. A failing pin is
-fixed by a PR (the new hash re-derived by two people) or by taking the note out. The notes apply on every window,
-the estimate windows included (a direct `deposit()` to WETH9 is a complete run there). A new note gets a pin the same way, in a PR a second person
+fixed by a PR (the new hash re-derived by the Tech Lead) or by taking the note out. The notes apply on every window,
+the estimate windows included (a direct `deposit()` to WETH9 is a complete run there). A new note gets a pin the same way, in a PR the Tech Lead
 re-derives before it merges; a contract at no fixed address (a Safe) can't be one.
 Re-derived by the Tech Lead on 2026-12-16, on their own machine with those commands: Sepolia's `sepolia.gateway.tenderly.co`, `ethereum-sepolia-rpc.publicnode.com`, `sepolia.drpc.org` and `eth-sepolia.blockscout.com` (verified `WETH9`) all printed its pin; Base Sepolia's `base-sepolia.drpc.org`, `sepolia.base.org`, `base-sepolia-rpc.publicnode.com` and `base-sepolia.blockscout.com` (verified `WETH9`) all printed its pin.
 
@@ -4094,7 +4197,8 @@ All four, in this order, before the constant changes on a branch that real users
    `docs/context.md`. Any failure: stop, the constant stays off.
 2. **A security review** of the built change (the branch's diff: the marker, the per-sign-in choice, the silent
    failure's "not given", the wider D995 standing window; `security.md` "The email scope: two orders").
-3. **A second person confirms** (four eyes) after reading the review, before the switch-on branch is merged.
+3. **The Tech Lead confirms** after reading the review, before the switch-on branch is merged (the only signer; an
+   independent agent's re-read of the review is an extra check, not a person, and never confirms it).
 4. **The switch-on branch**: one line, `SIGNIN_FIRST_FOR_RETURNING: boolean = true`, with its test
    (`packages/web/test/auth/signin-first.test.ts` "ships off") changed to match, a `docs/verified` note and this
    section's status updated. The e2e side needs no change for it: `withSigninFirst` (`apps/e2e/src/stack.ts`) takes
@@ -4177,25 +4281,27 @@ today:
 
 - **The switch**: the manifest's `approvalWindow.reviewedPrograms`, independent of the other three. No manifest has it.
   Who turns it on: the Tech Lead.
-- **The review**: an entry counts only once its `review` names both reviewers (the Tech Lead and Mark Jones), a date,
+- **The review**: an entry counts only once its `review` is signed by the Tech Lead (`signer`, the only signer), a date,
   the entry itself (id, program, `code` records), its note at `docs/program-reviews/<partner>/<date>-<entry>.md` with
   that note's sha-256, and its decision (`docs/program-review.md`, the procedure), and the note is in the build's
   notes table `PROGRAM_REVIEW_NOTES` with the same hash. All four are `review: null` today. The two swap entries also wait on
   Sodax's answer S1 (`waitsOn: ['S1']`, the refund line) and count only once that is cleared. With the switch on and
   nothing signed the window is byte for byte as before.
 
-### Signing an entry (after the two-person review, by people)
+### Signing an entry (after the review, by the Tech Lead)
 
-1. Follow `docs/program-review.md` for the entry: both reviewers read the program at the pinned source, write the note,
-   and record a decision.
+1. Follow `docs/program-review.md` for the entry: the Tech Lead reads the program at the pinned source, writes or
+   approves the note, and records a decision. Before signing, an independent agent re-reads every source as an extra
+   check (a check, not a person: it never signs, and its re-read alone leaves the entry unsigned).
 2. In `reviewed-programs.ts`, add the note to `PROGRAM_REVIEW_NOTES` (its path and sha-256) and set the entry's
-   `review` (both names, the date, the note's path and sha-256, the decision, and the entry's `entry`, `program` and
+   `review` (`signer: 'Ting Tze Chuen'`, optionally `agentRecheck` with a line on the agent's re-read, the date, the note's path and sha-256, the decision, and the entry's `entry`, `program` and
    `code`). For a swap, empty `waitsOn` only once S1 is answered. For a swap whose note also covers the partner fee
-   (piece D, D1089; the draft for the two people is `docs/program-review-drafts/sodax-intents-fee.md`), add `fees`:
+   (piece D, D1089; the draft for the Tech Lead is `docs/program-review-drafts/sodax-intents-fee.md`), add `fees`:
    the implementation and code hash of `SODAX_FEE_READING` exactly; without it a swap with a fee stays red.
    `pnpm --filter @hana-id/core test` pins every field
    (`test/reviewed-programs.test.ts`: the table must be exactly the notes on disk, each note must match its sha-256,
-   the decision file must exist, and both reviewers must be named in the procedure).
+   the decision file must exist, and the signer must be named in the procedure; any other signer, or a `second`
+   person, is refused).
 3. Merge as usual, then deploy the env's page Workers (only the auth pages change).
 
 ### Removing an entry (a program upgrade, a bug, a doubt)
@@ -4212,7 +4318,7 @@ The "Fee" row rests on Journear's reading of Sodax's intents implementation, pin
 `sodax-intents` it prints `affected: sodax-intents … it carries sodax-base-swap, sodax-stellar-swap, the partner fee
 row (SODAX_FEE_READING)`: switch the reviewed calls off as below. Recording the new code (a re-review) means changing
 the record and `SODAX_FEE_READING` together in one PR; a signed `fees` then no longer matches, so the row stays off
-until the two people sign again. **Nothing turns the row off by itself:** the window reads no chain, so after a Sodax
+until the Tech Lead signs again. **Nothing turns the row off by itself:** the window reads no chain, so after a Sodax
 upgrade every deployed window keeps showing the row (and the swap cards) until a person runs the check, switches the
 reviewed calls off and deploys the pages (`security.md` open issue (u)).
 
@@ -7703,7 +7809,7 @@ before the alerts, taking at most 12 of the run's 40 outbound calls (D280): `str
 `ops.purge_expired` and `retention_due` on Neon, then the deleted apps' `app_users` (`AdminRpc.deletedApps`), the
 wallet directory of scopes left without apps (`AdminRpc.purgeDirectory`, D363; with it the deleted apps' email
 consents, name shares and, D919, `end_user_apps` rows 30 days after the app's deletion), the `user_events` older than 24 months
-and those of scopes left without apps (`AdminRpc.purgeUserEvents`, D433), the platform API's call log older than 13 months (`AdminRpc.purgePlatformCalls`, D927; an API before it fails that step only) and the audit purges of the hot DB and the
+and those of scopes left without apps (`AdminRpc.purgeUserEvents`, D433), the platform API's call log older than 13 months (`AdminRpc.purgePlatformCalls`, D927; an API before it fails that step only), the per-app usage report's copy older than 25 months and that of apps deleted 30 days ago (`AdminRpc.purgeUsageDays`, D1132; an API before it fails that step only, one without migration 0054 answers zeros) and the audit purges of the hot DB and the
 console (`purgeAudit`, D364). A run that runs out of calls ends `partial` and the next run continues; a `failed` run
 is retried an hour later; a run still `running` after 30 minutes was killed and is closed as `failed` (`abandoned`).
 Every step is idempotent, so a repeat never deletes twice or more than D90 allows (each RPC also clamps its cutoff).
@@ -9032,7 +9138,7 @@ on mainnet only), on **two public providers per network** that must both answer 
 | Sonic (Sodax's hub) | `rpc.soniclabs.com`, `sonic-rpc.publicnode.com` | Intents `0x6382…96ef`, Hub Asset Manager `0x60c5…37C0`, Hub Wallet Factory `0xA0ed…B544`, the sodaUSDC vault `0xAbbb…A833` and the eight hub asset tokens (`sodax-hub-assets.ts`): the EIP-1967 implementation slot, the code hash of the proxy and of the implementation, the EIP-1967 admin and beacon slots (empty for these UUPS proxies), the owner (OpenZeppelin v5 Ownable slot); the message layer `0x4555…88eD` (ConnectionV3), the same reads; the hub wallet's code: the address in the wallet factory's slot 0 (`implementation()`, which every user's hub wallet delegates to), its code hash, and that the code has no DELEGATECALL, CALLCODE or SELFDESTRUCT; recorded storage words: the Hub Asset Manager's `connection`, `walletFactory`, `relayMode` for Base (30), Stellar (27) and Arbitrum (23), `spokeAssetManager` for each, and the eight `assets` entries (what each token's deposit mints); the message layer's `chainId`, global validators and threshold, and the per-chain validators and threshold for 30, 27 and 23; the owning Safe's code, singleton, threshold, owners, modules, guard and fallback handler |
 | Base | `mainnet.base.org`, `base-rpc.publicnode.com` | Asset Manager `0x348B…7Bc3` and the message layer `0x4555…88eD`, the same reads; the message layer's `chainId`, validators and threshold (Base checks every delivery from the hub against them); the same Safe on Base |
 | Arbitrum | `arb1.arbitrum.io/rpc` (Offchain Labs; the root path redirects), `arbitrum-one-rpc.publicnode.com` | the same reads as on Base, at the same addresses (Asset Manager `0x348B…7Bc3`, message layer `0x4555…88eD`, the Safe) |
-| Stellar | `soroban-rpc.mainnet.stellar.gateway.fm`, `rpc.lightsail.network` | Asset Manager `CCGF…HCJ3`: the contract instance's Wasm hash, its stored `Admin`, and that account's signers and thresholds |
+| Stellar | `soroban-rpc.mainnet.stellar.gateway.fm`, `rpc.lightsail.network` | Asset Manager `CCGF…HCJ3`: the contract instance's Wasm hash, its stored `Admin`, and that account's signers and thresholds; every other value its instance stores (`settings`: `Connection`, the message layer; `Executor`, its relayer; `HubAssetManager`, the hub's asset manager; `HubChainId`; `RateLimit`, the rate limit contract), each with its type, compared: a value changed, a key added or a key gone fails |
 
 Only `eth_chainId`, `eth_getBlockByNumber`, `eth_getStorageAt`, `eth_getCode`, `getNetwork`, `getHealth` and
 `getLedgerEntries`: nothing signs and nothing is sent. Before reading, each provider's latest block (EVM) or ledger
@@ -9060,14 +9166,69 @@ its proxy and validator set recorded on Sonic and on every EVM spoke, and Sonic'
 (`perChain[relay id]`); a storage record or pointed code sits on a recorded proxy of its own network; each proxy's
 owner is a Safe or proxy recorded on its network, and each Safe record owns a recorded proxy on its network. A
 failure names the record, which is then affected. Each network's owner Safe is
-its own record (`safe(network, singleton)`: a network whose Safe runs another singleton records that one), and each
-proxy its own proxy code hash. A failure on one network names that network and its programs; the others are still
+its own record (`safe(network, { nonce, singleton })`: its transaction counter as last accepted, and a network whose
+Safe runs another singleton records that one), and each proxy its own proxy code hash. A failure on one network names that network and its programs; the others are still
 read.
 
 ```sh
 corepack pnpm --filter @hana-id/scripts run check-reviewed-programs sandbox-dev
 # the same check: corepack pnpm --filter @hana-id/scripts run deploy-check sandbox-dev --only reviewed-programs
 ```
+
+**Watched, not compared: the Safe's counter and Stellar's last change (D1140).** Two values move whenever Sodax acts,
+even when what it changed is changed back within one transaction (an upgrade and back, a relay mode switched on and
+off), which a read at one block can't see:
+
+- the owner Safe's transaction counter (`nonce`, storage slot 5) on Sonic, Base and Arbitrum, read at the same block
+  as the rest, from both providers; it counts the transactions the Safe has executed (449 on Sonic, 22 on Base and 24
+  on Arbitrum on 2026-12-16, so it moves routinely);
+- the Stellar asset manager instance's last-change ledger (`lastModifiedLedgerSeq` in `getLedgerEntries`), which an
+  upgrade or any write to its instance storage moves.
+
+Each is in the record (`nonce` in each `safe(…)` entry, `lastModified` in the Stellar entry) and printed on every
+run. **They never fail the check**, and never make a failing check pass: everything else is compared as before.
+
+**A notice.** When one of them has moved since the record, the two providers disagree on it, or it couldn't be read,
+the check prints a `NOTICE` (deploy-check prints it under its `reviewed-programs` group, and a `warning:` line at the
+end), after every failure. The last line still says `OK` (or `FAILED` for the other values), adding "N notices above
+for a person to read"; the exit code is the same as without the notice. The notice names the Safe or contract, the
+recorded and the new value, where to look, and the edit that accepts it. Its wording follows the whole result: "Not
+a failure: the check passes, every value it compares matches the record" only when the check passes; "the check
+fails on others" when another program fails; "The check fails on this program or its network (FAIL lines): that
+comes first" when that program, or its network (a provider stuck, behind, on another fork, or answers from ledgers
+too far apart), fails. A value **lower** than the record (a Safe's counter never goes down, nor a ledger entry's last
+change) gets no Accept line: the notice says the record looks wrong, or both providers are, and not to accept it;
+find out which, and fix a wrong record in a reviewed PR of its own. The record itself must hold a real counter (a
+whole-number `nonce` on each Safe, a ledger as `lastModified`, and the Stellar `settings`): without one the check
+fails (`the record's nonce is missing`) rather than print the same notice on every run. The Safe app link carries
+the Safe's EIP-55 (mixed-case) address; the record keeps addresses lowercase.
+
+
+```
+NOTICE reviewed-programs sodax-owner-safe-sonic: the transaction counter (nonce, slot 5) of the owner Safe 0x36bb…fd6f on Sonic has moved since the record: it was 449, it is 452 (both providers, block …). It has executed 3 transactions since (nonce 449 to 451). Not a failure: the check passes, every value it compares matches the record.
+  Look at: each transaction from nonce 449 in the Safe's transaction list, https://app.safe.global/transactions/history?safe=sonic:0x36BB43bE…4FdBfd6f, for any change to a Sodax program, even one changed back in the same or a later transaction (…).
+  Accept, once a person has read that: in scripts/lib/reviewed-programs-record.ts, change `safe('sonic', { nonce: 449 })` to `nonce: 452` (…).
+```
+
+What to do with one:
+
+1. A person opens the link (the Safe app's history for that chain; for Stellar, the contract's history on
+   stellar.expert and the ledger named) and reads each new transaction. Look for anything that touches a Sodax
+   program or its settings: `upgradeToAndCall`, `upgradeToken`, `transferOwnership`, `addOwnerWithThreshold`,
+   `changeThreshold`, `enableModule`, `setGuard`, `setRelayMode`, `setMpcCaller`, `overrideToken`,
+   `updateWalletImplementation`, `updateValidators`, `updatePerChainValidators`; on Stellar an upgrade or a change
+   to its `Admin` or any of its settings (`Connection`, `Executor`, `HubAssetManager`, `HubChainId`, `RateLimit`). **A change that was undone is still a change**: treat it as a failure
+   (item 1 of "What a failure means" below: switch the reviewed calls off, tell the Tech Lead) even though the check
+   passed.
+2. Nothing of that kind (routine Safe business: fees, solvers, spoke chains the record doesn't watch): accept the new
+   value with the one-line edit the notice prints, in a small PR of its own, its body naming the transactions read
+   (nonces or ledger) and by whom. That is the whole procedure: the counter is not a reviewed value, so it needs no
+   re-review by the Tech Lead and leaves `read` as it is. Only accept a value both providers agreed on.
+3. `the two providers disagree on …`: one provider is wrong or behind (Stellar's reads are of the latest state, so a
+   write between the two answers shows this way too). Run it again; if it stays, treat that provider as item 2 of
+   "What a failure means" below says, though it doesn't fail the check by itself.
+4. `couldn't read …`: a provider refused or left the value out. Run it again later. If the rest of that program was
+   also unread, the check has failed on that already.
 
 **When to run it:** before every deploy of the vault and sign-in pages that carries reviewed Sodax calls (once piece C
 adds them), and at least once a week while any is switched on. Until then, before each mainnet demo session. Keep the
@@ -9101,9 +9262,11 @@ and both owner Safes; so every record carries at least one reading.
    provider stays broken, replace it in the record with another operator's public endpoint (a reviewed change, in its
    own PR). Never deploy reviewed Sodax calls on a check that didn't pass.
 
-**Never edit the record to make the check pass.** A new value goes in only with a re-review by the two people of the
-program review, in the same PR as their note, with the new block, ledger and date in `read`. A new `sodax-intents` implementation or code hash also changes `SODAX_FEE_READING` in
-`packages/core/src/reviewed-programs.ts` in that PR (a core test holds the two equal), after the two people have read
+**Never edit the record to make the check pass.** (The two watched counters above are the one exception: they never
+fail it, and a person accepts one with its one-line edit after reading what moved it.) A new value goes in only with a
+re-review signed by the Tech Lead (the program review), in the same PR as its note, with the new block, ledger and date
+in `read`. A new `sodax-intents` implementation or code hash also changes `SODAX_FEE_READING` in
+`packages/core/src/reviewed-programs.ts` in that PR (a core test holds the two equal), after the Tech Lead has read
 the new code's fee lines: every signed `fees` then names the old pin and no longer counts.
 
 **Recorded values** (first read 2026-12-15; every value read again 2026-12-16 at 17:08Z, after the hub wallet's code,
@@ -9127,6 +9290,8 @@ Arbitrum and its words on Sonic added and every value read again at 20:02Z: Soni
 | Asset Manager (Arbitrum, Base's address) | `0x6bc8c37cba91f76e68c9e6d689a9c21e4d32079b`, code `0x9ff7ce41…e7bdc185` | the same Safe on Arbitrum |
 | The Safe (Sonic, Base and Arbitrum) | Safe v1.4.1 L2 singleton `0x29fcb43b…1900c762`; no module, no guard; fallback handler `0xfd0732dc…3459ec99` | **3 of 4**, the same four signers on each chain |
 | Asset Manager (Stellar) | Wasm `4e75c12b…bdc025d9` | `GDNTVBAY…Z7LJ6AHGBJ`: master key weight 0, three signers of weight 1, thresholds 2: **2 of 3** |
+| Asset Manager settings (Stellar; read 2026-12-16 at about 20:05Z, ledger 66,032,078, both providers agreeing) | `Connection` `CDFQDDPU…OPEP` (Stellar's message layer), `Executor` `GCHCDD5U…YGJ7OHA`, `HubAssetManager` the Hub Asset Manager's 20 bytes `0x60c5…37c0`, `HubChainId` 146 (u128), `RateLimit` `CD7Q7M4Z…PN7DV3R` | `Admin` sets them with no upgrade: compared, a change fails |
+| Watched counters (D1140; read 2026-12-16 at 19:58Z, both providers agreeing) | the Safe's `nonce`: **449** on Sonic (block 84,201,745), **22** on Base (block 71,303,780); the Stellar instance last written at ledger **64,329,098** (read at ledger 66,031,965) | notices only, never failures |
 
 The six Sodax EVM proxies owned by the Safe share one proxy code hash (`0x139b461b…03f1d5b2`); the full values are in
 the record file.
@@ -9142,9 +9307,9 @@ it holds for pending intents, `ownerCancelIntent` and `rescueToken`, read for pi
 MPC caller (`setMpcCaller`) and the implementation it gives new hub assets; on the vault, its fees, caps and rate
 limits), the message layer's executors (a mapping by address; an executor relays but can't pass a message without
 the validators' signatures) and its spoke chains other than Base, Stellar and Arbitrum, Stellar's message layer (`CDFQDDPU…OPEP`)
-and its validators (the next step), the user's own hub wallet proxy (one per user; its code is the factory's to create), the Stellar asset manager's other
-stored settings (`Connection`, the cross-chain messaging contract; `Executor`; `RateLimit`; `HubAssetManager`;
-`HubChainId`), and anything not in the record. The watchdog probe of the same values comes later, when the watchdog's alert
+and its validators (the next step), the user's own hub wallet proxy (one per user; its code is the factory's to create), the code behind the Stellar asset
+manager's `Connection` and `RateLimit` (the addresses themselves are compared; the contracts at them are not read), the
+Stellar `Admin` account's own transactions (its signers and thresholds are compared), and anything not in the record. The watchdog probe of the same values comes later, when the watchdog's alert
 channel exists; until then nothing alerts by itself.
 
 ## Smoke test (`apps/smoke`)

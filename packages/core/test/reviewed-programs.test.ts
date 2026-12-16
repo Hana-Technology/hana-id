@@ -1,15 +1,15 @@
 // Journear's reviewed program calls (src/reviewed-programs.ts; simpler approvals piece 6, piece C; D1078) and the
 // summary's reading of them (src/decode/summary.ts, behind the window's switch `reviewedPrograms`):
 // - the four entries as pinned, all unsigned and the swaps waiting on S1, so every one is absent: nothing changes;
-// - the review gate (two different people of the two, the entry's own identity, its note in the checked-in table with
-//   a non-zero hash, a decision; no open question);
+// - the review gate (signed by the Tech Lead alone, no second person named, an agent's re-check never a signature, the
+//   entry's own identity, its note in the checked-in table with a non-zero hash, a decision; no open question);
 // - with the entries signed (a test list only), the SDK's own requests for all 18 pairs and both bridges read as the
 //   card, and every other shape (a fee, a wrong network, someone else's money) reads red;
 // - P6's wrong-network test: the four payloads on test networks, OP, BNB, Polygon, Arbitrum, Ethereum and an unnamed
 //   chain, all red in today's words;
 // - one-byte mutation of a Base and a Stellar swap: every change reads as the same card, red, or today's reading.
 // - the review records against the real files (the notes table is exactly docs/program-reviews/; each signed entry's
-//   note, decision and reviewers);
+//   note, decision and signer);
 // - what the vault sends decides what can show: no ownAddresses for someone else's receiver (so today's red there),
 //   W8 for another hub wallet and W7 from the bytes alone, and the hour that counts is the vault's;
 // - the sample partner's own unsigned requests (its buildSwap and buildBridge), and the bridge one field at a time;
@@ -29,7 +29,7 @@ import type { ApprovalSubject } from '../src/approval.ts';
 import { KNOWN_TOKENS, knownToken } from '../src/known-tokens.ts';
 import { MAINNET_DEMO, sodaxOwnAddresses } from '../src/mainnet-demo.ts';
 import { STELLAR_MAINNET_PASSPHRASE, evmChainInfo } from '../src/networks.ts';
-import { PROGRAM_REVIEWERS, PROGRAM_REVIEW_NOTES, type ProgramReview, REVIEWED_PROGRAMS, type ReviewedProgramCall, SODAX_FEE_READING, isLiveReviewedCall, isSignedReview, liveReviewedCalls, reviewCoversFees, reviewNotePath, sodaxReviewedReading } from '../src/reviewed-programs.ts';
+import { PROGRAM_REVIEW_NOTES, PROGRAM_SIGNER, type ProgramReview, REVIEWED_PROGRAMS, type ReviewedProgramCall, SODAX_FEE_READING, isLiveReviewedCall, isSignedReview, liveReviewedCalls, reviewCoversFees, reviewNotePath, sodaxReviewedReading } from '../src/reviewed-programs.ts';
 import { REVIEWED_SODAX_LISTING, SODAX_HUB_ASSETS, SODAX_HUB_ASSET_NETWORKS } from '../src/sodax-hub-assets.ts';
 import { readSodaxDeposit } from '../src/sodax-deposit.ts';
 import { SODAX_NETWORKS } from '../src/sodax-networks.ts';
@@ -77,10 +77,10 @@ const REPO = new URL('../../../', import.meta.url);
 const TEST_DATE = '2026-12-15';
 /** A test-only note hash (the hash of no note) and the test notes table that holds it for each entry's path. */
 const TEST_HASH = 'ab'.repeat(32);
-const reviewOf = (e: ReviewedProgramCall): ProgramReview => Object.freeze({ reviewer: 'Ting Tze Chuen', second: 'Mark Jones', date: TEST_DATE, note: reviewNotePath(e, TEST_DATE), noteSha256: TEST_HASH, decision: 'D1', entry: e.id, program: e.program, code: e.code });
+const reviewOf = (e: ReviewedProgramCall): ProgramReview => Object.freeze({ signer: 'Ting Tze Chuen', date: TEST_DATE, note: reviewNotePath(e, TEST_DATE), noteSha256: TEST_HASH, decision: 'D1', entry: e.id, program: e.program, code: e.code });
 const TEST_NOTES: Readonly<Record<string, string>> = Object.freeze(Object.fromEntries(REVIEWED_PROGRAMS.map((e) => [reviewNotePath(e, TEST_DATE), TEST_HASH])));
 const signed = (e: ReviewedProgramCall): ReviewedProgramCall => ({ ...e, review: reviewOf(e), waitsOn: [] });
-/** Every entry signed and waiting on nothing: what the build would be once both people have signed and S1 is answered. */
+/** Every entry signed and waiting on nothing: what the build would be once the Tech Lead has signed and S1 is answered. */
 const SIGNED: readonly ReviewedProgramCall[] = REVIEWED_PROGRAMS.map(signed);
 const E0 = REVIEWED_PROGRAMS[0]!;
 const TEST_REVIEW = reviewOf(E0);
@@ -130,7 +130,7 @@ describe('the entries as the build pins them', () => {
     expect(Object.isFrozen(REVIEWED_PROGRAMS) && REVIEWED_PROGRAMS.every((e) => Object.isFrozen(e) && Object.isFrozen(e.sources) && Object.isFrozen(e.code) && Object.isFrozen(e.waitsOn))).toBe(true);
   });
 
-  it('is unsigned: no entry has its two-person review yet, so every one is absent', () => {
+  it('is unsigned: no entry has its signed review yet, so every one is absent', () => {
     for (const e of REVIEWED_PROGRAMS) {
       expect(e.review, e.id).toBeNull();
       expect(isLiveReviewedCall(e), e.id).toBe(false);
@@ -145,7 +145,7 @@ describe('the entries as the build pins them', () => {
     for (const e of REVIEWED_PROGRAMS.filter((x) => x.reading === 'swap')) expect(isLiveReviewedCall({ ...e, review: reviewOf(e) }, TEST_NOTES)).toBe(false);
   });
 
-  it('names a program on Journear’s verified list for that exact network, with https sources at the SDK version the entries were drafted against (2.2.0; the two people re-read them at the pinned one)', () => {
+  it('names a program on Journear’s verified list for that exact network, with https sources at the SDK version the entries were drafted against (2.2.0; the Tech Lead re-reads them at the pinned one)', () => {
     for (const e of REVIEWED_PROGRAMS) {
       expect(verifiedContract(e.chain, e.program)?.name, e.id).toBe('Sodax Asset Manager');
       expect(e.sources.length).toBeGreaterThanOrEqual(2);
@@ -204,7 +204,7 @@ describe('the entries as the build pins them', () => {
 });
 
 // The real files: the notes table is exactly the notes on disk, and every signed entry's record matches its note, its
-// decision and the procedure's two named reviewers. None is signed yet, so the per-entry part checks nothing today;
+// decision and the procedure's named signer. None is signed yet, so the per-entry part checks nothing today;
 // `reviewFileProblems` is shown working on a note written to a temporary folder below.
 const PROCEDURE = readFileSync(new URL('docs/program-review.md', REPO), 'utf8');
 const sha256 = (b: Uint8Array | string) => createHash('sha256').update(b).digest('hex');
@@ -228,7 +228,7 @@ function reviewFileProblems(e: ReviewedProgramCall, root: URL, notes: Readonly<R
   else if (sha256(readFileSync(note)) !== r.noteSha256) problems.push('the note’s sha256 differs');
   const decisions = readdirSync(new URL('docs/decisions/', root));
   if (!decisions.some((f) => f.startsWith(`${r.decision}-`))) problems.push(`no decision file ${r.decision}`);
-  for (const who of [r.reviewer, r.second]) if (!PROCEDURE.includes(who)) problems.push(`${who} isn’t named in the procedure`);
+  if (!PROCEDURE.includes(r.signer)) problems.push(`${r.signer} isn’t named in the procedure`);
   return problems;
 }
 
@@ -238,8 +238,9 @@ describe('the review records against the real files', () => {
     for (const h of Object.values(PROGRAM_REVIEW_NOTES)) expect(h).not.toBe('0'.repeat(64));
   });
 
-  it('the procedure names the two reviewers', () => {
-    for (const who of PROGRAM_REVIEWERS) expect(PROCEDURE, who).toContain(who);
+  it('the procedure names the Tech Lead as the only signer, and no other person', () => {
+    expect(PROCEDURE).toContain(`**${PROGRAM_SIGNER}** (the Tech Lead) is the only signer`);
+    expect(PROCEDURE).not.toMatch(/second person|two people|two-person|four eyes/iu);
   });
 
   it('every signed entry’s record holds against its note, its decision and the procedure (none signed yet)', () => {
@@ -271,14 +272,23 @@ describe('the review records against the real files', () => {
 });
 
 describe('the review gate', () => {
-  it('takes only a whole four-eyes record of the entry itself, with its note in the checked-in table', () => {
-    expect(PROGRAM_REVIEWERS).toEqual(['Ting Tze Chuen', 'Mark Jones']);
+  it('takes only a whole record of the entry itself, signed by the Tech Lead, with its note in the checked-in table', () => {
+    expect(PROGRAM_SIGNER).toBe('Ting Tze Chuen');
     expect(isSignedReview(TEST_REVIEW, E0, TEST_NOTES)).toBe(true);
-    expect(isSignedReview({ ...TEST_REVIEW, reviewer: 'Mark Jones', second: 'Ting Tze Chuen' }, E0, TEST_NOTES)).toBe(true);
-    const broken: readonly Partial<Record<keyof ProgramReview, unknown>>[] = [
-      { second: 'Ting Tze Chuen' }, // the same person twice
-      { reviewer: 'An agent' },
-      { second: 'Someone else' },
+    const broken: readonly Partial<Record<keyof ProgramReview | 'second' | 'reviewer' | 'approvedBy', unknown>>[] = [
+      { signer: 'Another person' }, // anyone but the Tech Lead
+      { signer: 'An agent' },
+      { signer: 'ting tze chuen' },
+      { signer: undefined },
+      { second: 'Another person' }, // a record naming a second person (the old two-person shape)
+      { second: 'Ting Tze Chuen' },
+      { signer: undefined, reviewer: 'Ting Tze Chuen', second: 'Another person' }, // the old shape whole
+      { reviewer: 'Someone' }, // any key a review doesn't have, beside a whole signed record
+      { approvedBy: 'Another person' },
+      { second: undefined }, // present, even empty
+      { agentRecheck: '' }, // a re-check, when given, says what it re-read
+      { agentRecheck: '   ' },
+      { agentRecheck: 1 },
       { date: '15 Dec 2026' },
       { date: '2026-12-16' }, // the note's path names another date
       { note: 'notes/review.md' },
@@ -295,6 +305,10 @@ describe('the review gate', () => {
       { code: [...E0.code].reverse() },
     ];
     for (const b of broken) expect(isSignedReview({ ...TEST_REVIEW, ...b } as ProgramReview, E0, TEST_NOTES), JSON.stringify(b)).toBe(false);
+    // Only ProgramReview's own keys: a hidden or symbol key is refused too; `fees` and `agentRecheck` are allowed.
+    expect(isSignedReview(Object.defineProperty({ ...TEST_REVIEW }, 'second', { value: 'Another person', enumerable: false }), E0, TEST_NOTES)).toBe(false);
+    expect(isSignedReview({ ...TEST_REVIEW, [Symbol('second')]: 'Another person' } as ProgramReview, E0, TEST_NOTES)).toBe(false);
+    expect(isSignedReview({ ...TEST_REVIEW, agentRecheck: 'Re-read every source.', fees: { implementation: SODAX_FEE_READING.implementation, implementationCodeHash: SODAX_FEE_READING.implementationCodeHash } }, E0, TEST_NOTES)).toBe(true);
     expect(isSignedReview(null, E0)).toBe(false);
     expect(isSignedReview(undefined, E0)).toBe(false);
   });
@@ -306,13 +320,25 @@ describe('the review gate', () => {
     for (const [, c] of FOUR) expect(sodaxReviewedReading(decode(subjectOf(c)), subjectOf(c).address, { own: WALLETS, nowMs: NOW, list: SIGNED })).toBeNull();
   });
 
-  it('an entry missing either person, or waiting on anything, matches nothing', () => {
-    const half = REVIEWED_PROGRAMS.map((e) => ({ ...e, waitsOn: [], review: { ...reviewOf(e), second: reviewOf(e).reviewer } }));
+  it('an agent’s re-check is an extra note, never a signature: optional with the signer, nothing without', () => {
+    const rechecked: ProgramReview = { ...TEST_REVIEW, agentRecheck: 'An independent agent re-read every source from its link on 2026-12-15; its report is in the note.' };
+    expect(isSignedReview(rechecked, E0, TEST_NOTES)).toBe(true);
+    // The re-check alone signs nothing, nor does an agent named as the signer beside it.
+    const { signer: _signer, ...unsigned } = rechecked;
+    expect(isSignedReview(unsigned as ProgramReview, E0, TEST_NOTES)).toBe(false);
+    expect(isSignedReview({ ...rechecked, signer: 'An agent' } as unknown as ProgramReview, E0, TEST_NOTES)).toBe(false);
+    for (const [, c] of FOUR) expect(reading(subjectOf(c), WALLETS, REVIEWED_PROGRAMS.map((e) => ({ ...e, waitsOn: [], review: unsigned as ProgramReview })))).toBeNull();
+  });
+
+  it('an entry not signed by the Tech Lead, naming a second person, or waiting on anything, matches nothing', () => {
+    const half = REVIEWED_PROGRAMS.map((e) => ({ ...e, waitsOn: [], review: { ...reviewOf(e), signer: 'Another person' } as unknown as ProgramReview }));
+    const twoPerson = REVIEWED_PROGRAMS.map((e) => ({ ...e, waitsOn: [], review: { ...reviewOf(e), second: 'Another person' } as unknown as ProgramReview }));
     const waiting = REVIEWED_PROGRAMS.map((e) => ({ ...e, review: reviewOf(e), waitsOn: ['S1' as const] }));
     // One entry's record on another entry: none counts.
     const swapped = REVIEWED_PROGRAMS.map((e, i) => ({ ...e, waitsOn: [], review: reviewOf(REVIEWED_PROGRAMS[(i + 1) % 4]!) }));
     for (const [, c] of FOUR) {
       expect(reading(subjectOf(c), WALLETS, half)).toBeNull();
+      expect(reading(subjectOf(c), WALLETS, twoPerson)).toBeNull();
       expect(reading(subjectOf(c), WALLETS, waiting)).toBeNull();
       expect(reading(subjectOf(c), WALLETS, swapped)).toBeNull();
     }

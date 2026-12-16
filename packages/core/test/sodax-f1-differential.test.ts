@@ -34,7 +34,7 @@ import type { ApprovalSubject } from '../src/approval.ts';
 import { decodeApprovalRequest } from '../src/decode/request.ts';
 import { type ApprovalSummary, UNEXPLAINED_SUMMARY, type SummaryContext, summarizeApproval } from '../src/decode/summary.ts';
 import { MAINNET_DEMO } from '../src/mainnet-demo.ts';
-import { PROGRAM_REVIEWERS, REVIEWED_PROGRAMS, type ReviewedProgramCall, SODAX_FEE_READING, reviewNotePath, sodaxReviewedReading } from '../src/reviewed-programs.ts';
+import { PROGRAM_SIGNER, REVIEWED_PROGRAMS, type ReviewedProgramCall, SODAX_FEE_READING, reviewNotePath, sodaxReviewedReading } from '../src/reviewed-programs.ts';
 import { type SodaxAssetListing, type SodaxReceivers, readSodaxDeposit, sodaxHubWalletOf } from '../src/sodax-deposit.ts';
 import { REVIEWED_SODAX_LISTING, SODAX_HUB_ASSETS, sodaxListingOf } from '../src/sodax-hub-assets.ts';
 import { sodaxOwnAddresses } from '../src/sodax-own-addresses.ts';
@@ -108,15 +108,20 @@ interface Signable {
   readonly code: readonly string[];
   readonly reading: 'swap' | 'bridge';
 }
-const sign = <E extends Signable>(e: E, fees: boolean): E => ({
+// The record each side's gate takes: the frozen copy's own (its two-reviewer shape, from its own constant), and the
+// Tech Lead as the only signer after it. The readings are compared; the gates' shapes are not.
+const whoBefore = { reviewer: B.PROGRAM_REVIEWERS[0], second: B.PROGRAM_REVIEWERS[1] };
+const whoAfter = { signer: PROGRAM_SIGNER };
+type Who = typeof whoBefore | typeof whoAfter;
+const sign = <E extends Signable>(e: E, fees: boolean, who: Who): E => ({
   ...e,
   waitsOn: [],
-  review: { reviewer: PROGRAM_REVIEWERS[0], second: PROGRAM_REVIEWERS[1], date: TEST_DATE, note: reviewNotePath(e as never, TEST_DATE), noteSha256: TEST_HASH, decision: 'D1', entry: e.id, program: e.program, code: e.code, ...(fees && e.reading === 'swap' ? { fees: FEES } : {}) },
+  review: { ...who, date: TEST_DATE, note: reviewNotePath(e as never, TEST_DATE), noteSha256: TEST_HASH, decision: 'D1', entry: e.id, program: e.program, code: e.code, ...(fees && e.reading === 'swap' ? { fees: FEES } : {}) },
 });
 const NOTES: Readonly<Record<string, string>> = Object.fromEntries(REVIEWED_PROGRAMS.map((e) => [reviewNotePath(e, TEST_DATE), TEST_HASH]));
 type Lists = readonly (readonly [string, readonly B.ReviewedProgramCall[], readonly ReviewedProgramCall[]])[];
 const listsOf = (which: (e: Signable) => boolean, fees: boolean) =>
-  [B.REVIEWED_PROGRAMS.map((e) => (which(e) ? sign(e, fees) : e)), F1_PROGRAMS.map((e) => (which(e) ? sign(e, fees) : e))] as const;
+  [B.REVIEWED_PROGRAMS.map((e) => (which(e) ? sign(e, fees, whoBefore) : e)), F1_PROGRAMS.map((e) => (which(e) ? sign(e, fees, whoAfter) : e))] as const;
 const LISTS: Lists = [
   ['every entry unsigned (the build)', B.REVIEWED_PROGRAMS, F1_PROGRAMS],
   ['every entry signed', ...listsOf(() => true, false)],
@@ -346,7 +351,7 @@ describe('one-byte mutation of the four payloads reads the same before and after
 });
 
 describe('the one intended difference: a card needs the destination network’s entry live too', () => {
-  const only = (id: string) => [B.REVIEWED_PROGRAMS.map((e) => (e.id === id ? sign(e, false) : e)), F1_PROGRAMS.map((e) => (e.id === id ? sign(e, false) : e))] as const;
+  const only = (id: string) => [B.REVIEWED_PROGRAMS.map((e) => (e.id === id ? sign(e, false, whoBefore) : e)), F1_PROGRAMS.map((e) => (e.id === id ? sign(e, false, whoAfter) : e))] as const;
   it.each([
     ['sodax-base-bridge', BASE_BRIDGE],
     ['sodax-stellar-bridge', STELLAR_BRIDGE],
@@ -393,7 +398,7 @@ describe('the second intended difference: a listing without Base reads no payout
 });
 
 describe('piece F2: Arbitrum (chain 42161, relay 23) is Sodax’s now', () => {
-  const ALL_SIGNED = REVIEWED_PROGRAMS.map((e) => sign(e, true));
+  const ALL_SIGNED = REVIEWED_PROGRAMS.map((e) => sign(e, true, whoAfter));
   const evm = ALL_SDK.filter((c) => c.chain === 'base');
 
   it.each(evm.map((c) => [label(c), c] as const))('%s sent on Arbitrum to the same address: Sodax’s, never read as a swap or bridge, never a card', (_n, c) => {
@@ -435,7 +440,7 @@ describe('piece F2: Arbitrum (chain 42161, relay 23) is Sodax’s now', () => {
       expect(readSodaxDeposit(decoded, s.address, { listing: REVIEWED_SODAX_LISTING, receivers: { wallets: WALLETS }, nowMs: NOW, fees: 'read' })).toEqual(
         toStellar ? { kind: 'unread', reason: 'wrong_destination', why: 'a recipient of the wrong length' } : { kind: 'unread', reason: 'unknown_call', why: 'a swap into an asset the demo doesn’t list' },
       );
-      for (const [name, lb, la] of [...LISTS, ['every entry signed, Arbitrum’s too', B.REVIEWED_PROGRAMS.map((e) => sign(e, true)), ALL_SIGNED] as const]) {
+      for (const [name, lb, la] of [...LISTS, ['every entry signed, Arbitrum’s too', B.REVIEWED_PROGRAMS.map((e) => sign(e, true, whoBefore)), ALL_SIGNED] as const]) {
         const before = B.sodaxReviewedReading(decoded, s.address, { own: WALLETS, nowMs: NOW, list: lb, notes: NOTES });
         const after = sodaxReviewedReading(decoded, s.address, { own: WALLETS, nowMs: NOW, list: la, notes: NOTES });
         if (before === null) expect(after, name).toBeNull();

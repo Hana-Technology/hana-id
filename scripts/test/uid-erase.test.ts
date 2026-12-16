@@ -335,6 +335,20 @@ describe('uid-erase --yes: across the three stores', PGLITE, () => {
     expect((await lookup(other)).byId.matches).toHaveLength(1);
   });
 
+  it('leaves the per-app usage roll-up as it was (D1132): counts only, no person in it, so an erased person stays in past totals', async () => {
+    api
+      .prepare(
+        `INSERT INTO app_usage_days (app_id, period, org_id, scope_id, sign_ins, wallet_opens, unlocks, sign_outs, new_users, active_users, identity_tokens, rejected, errors, failures_json, computed_at, final)
+         VALUES ('app_a', '2026-11-01', 'org_legacy', ?, 3, 2, 1, 0, 2, 2, 1, 0, 0, '{}', 1, 1)`,
+      )
+      .run(SCOPE);
+    const before = api.prepare('SELECT * FROM app_usage_days').all();
+    const statements: string[] = [];
+    await uidErase([...ARGV, '--yes'], deps({ apiD1: (_m, s) => (statements.push(s), d1(api)(s)) }));
+    expect(api.prepare('SELECT * FROM app_usage_days').all()).toEqual(before);
+    expect(statements.some((s) => s.includes('app_usage_days'))).toBe(false);
+  });
+
   it('is re-runnable: a second run finds nothing and still answers', async () => {
     await uidErase([...ARGV, '--yes'], deps());
     const again = await uidErase([...ARGV, '--yes'], deps());

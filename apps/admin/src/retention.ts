@@ -19,12 +19,14 @@
 //                                                    those of scopes left without apps (readiness 7.17)
 //     AdminRpc.purgePlatformCalls                    the platform API's call log past 13 months (D927), and its
 //                                                    idempotency records past 7 days (D929)
+//     AdminRpc.purgeUsageDays                        the per-app usage roll-up past 25 months, and the rows of apps
+//                                                    deleted 30 days ago (D1132)
 //     AdminRpc.purgeAudit, StaffRpc.purgeAudit       audit rows past 60 months, in batches (D364)
 //
 // Not here: the email issuer's directory and its staff audit, which this Worker has no binding to. They are the
 // operator's `admin <env> retention:issuer` (D365); the screen says so. Every number is a count; nothing here reads
 // a uid, a sub, an address or a wallet.
-import { RETENTION_BATCH, auditCutoff, deletedAppCutoff, platformCallsCutoff, userEventsCutoff } from '@hana-id/console-core';
+import { RETENTION_BATCH, auditCutoff, deletedAppCutoff, platformCallsCutoff, usageDaysCutoff, userEventsCutoff } from '@hana-id/console-core';
 import type { AdminRpcClient, Env, StaffRpcClient } from './env.ts';
 import { mailLabel } from './env.ts';
 import { retentionFailed } from './email/ledger-messages.ts';
@@ -93,7 +95,7 @@ export async function dueState(store: RetentionStore, now: number): Promise<DueS
 
 export interface RetentionDeps {
   store: RetentionStore;
-  api: Pick<AdminRpcClient, 'purgeAudit' | 'deletedApps' | 'purgeDirectory' | 'purgeUserEvents' | 'purgePlatformCalls'>;
+  api: Pick<AdminRpcClient, 'purgeAudit' | 'deletedApps' | 'purgeDirectory' | 'purgeUserEvents' | 'purgePlatformCalls' | 'purgeUsageDays'>;
   console: Pick<StaffRpcClient, 'purgeAudit'>;
   budget: Budget;
   now: number;
@@ -243,6 +245,17 @@ export async function runRetention(d: RetentionDeps): Promise<RetentionSummary> 
       // D929: the platform's idempotency records past 7 days go in the same call (an API without them answers none).
       add('platformRequestsDeleted', r.platformRequests ?? 0);
       if (r.platformCalls < RETENTION_BATCH && (r.platformRequests ?? 0) < RETENTION_BATCH) return;
+    }
+  });
+  await step('usage_days', async () => {
+    for (;;) {
+      const r = await rpc<{ expired: number; deletedApps: number }>('usage_days', () =>
+        api.purgeUsageDays({ ...systemCtx(), before: usageDaysCutoff(d.now), deletedBefore: deletedAppCutoff(d.now), limit: RETENTION_BATCH }),
+      );
+      if (!r) return;
+      add('usageDaysExpired', r.expired);
+      add('usageDaysDeletedApps', r.deletedApps);
+      if (r.expired < RETENTION_BATCH && r.deletedApps < RETENTION_BATCH) return;
     }
   });
   await step('api_audit', async () => {

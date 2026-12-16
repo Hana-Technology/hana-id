@@ -1,4 +1,4 @@
-// The Sodax requests @sodax/sdk 2.2.0 builds for the sample partner's six tokens (fixtures/sodax-sdk-requests.json,
+// The Sodax requests @sodax/sdk 2.4.0 builds for the sample partner's six tokens (fixtures/sodax-sdk-requests.json,
 // capture-sodax-requests.mjs) as approval subjects, and ways to change one field of them: shared by the reviewed
 // program calls' tests (piece 6, D1078). The same builders as sodax-deposit.test.ts's.
 import { Address, Operation, xdr } from '@stellar/stellar-base';

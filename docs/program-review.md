@@ -11,6 +11,11 @@ env. **No entry is signed and there are no review notes yet** (`docs/program-rev
 Sodax, S1 to S4 (D1078), are open, and **no swap entry is signed until S1 is answered in writing**. The partner fee was
 read from the intents contract's own verified source instead of waiting for S2 (D1089); an agent's draft of that
 reading, for the two people to re-read, is `docs/program-review-drafts/sodax-intents-fee.md` (a draft, not a note).
+An agent's drafts of the four entries' notes, unsigned, with every claim marked "checked on chain" or "from source" and
+the findings the two people should read first (2026-12-16: the hub wallet's code, the sodaUSDC vault and the hub asset
+tokens are not on the upgrade watch; a deposit that fails on the hub is not sent back; the Stellar asset manager's
+source was not read; the intents source compiles to the running code except for its metadata hash), are in
+`docs/program-review-drafts/sodax/` (drafts, not notes).
 
 Last verified: one note per branch in `docs/verified/`; `pnpm docs:verified <file>` prints the newest.
 
@@ -70,8 +75,10 @@ Two different people, four eyes (D1078):
 
 - At a pilot partner's onboarding, before their users see the red-first buttons (simpler approvals piece 3).
 - **Again at each Sodax SDK version bump**: when the `@sodax/sdk` or `@sodax/types` version the repository or the
-  sample partner pins changes (2.2.0 today). Every Sodax entry is re-reviewed before the bump merges; the bump's
-  branch carries the new notes.
+  sample partner pins changes (2.4.0 today). Every Sodax entry is re-reviewed before the bump merges; the bump's
+  branch carries the new notes. The move from 2.2.0 to 2.4.0 (D1134) came with no entry signed, so no note to redo:
+  the entries' sources, the upgrade watch's record and the drafts still cite 2.2.0 (2.4.0 keeps every address), and
+  the first reviews read 2.4.0.
 - Again when the partner ships a new flow, and on any trigger under "Removal".
 - A review has no dated expiry (D1078, decision 6): it lasts until the next version bump or until the upgrade check
   finds a difference.
@@ -134,18 +141,42 @@ before merge.
 ## The upgrade check
 
 An upgrade in place behind the same address is the one change a pinned list cannot see. `scripts/check-reviewed-programs.ts <env>`
-(piece E, being built), with a group of the same name in deploy-check, reads each recorded program's implementation,
+(piece E), with a group of the same name in deploy-check, reads each recorded program's implementation,
 code hash and owner from two providers that must agree, or the Stellar contract's Wasm hash, and compares them with
 the `code` record. A difference fails the check and names what the program carries (`affected:` the entries whose
-`code` names it, and the partner fee row for the intents contract): re-review it or remove it. The fee row's pin
+`code` names it, and the partner fee row for the intents contract): re-review it or remove it.
+
+An entry's `code` names **every contract the entry relies on**, not only the program the user's transaction goes to:
+the asset manager that delivers on the other chain, the hub programs, the hub wallet's own code, each hub asset token
+it can spend or pay out, the sodaUSDC vault for a bridge, and the owner Safes (a core test holds each entry's list).
+The record watches each of them:
+
+- an upgradeable proxy: its EIP-1967 implementation and both code hashes, its admin and beacon slots, its owner (the
+  Safe, or for a hub asset token the hub asset manager, which the Safe upgrades it through);
+- a program's settings that change what it does with no upgrade: each recorded storage word (`evm-storage`), its
+  slot derived from the storage layout and confirmed against the getter;
+- the hub wallet's code, which has no upgrade path of its own: the address the wallet factory's slot 0 names (every
+  user's hub wallet delegates to it on each call; the Safe can re-point it in one transaction), its code hash, and that
+  the code holds no DELEGATECALL, CALLCODE or SELFDESTRUCT. That last read is how "no upgrade path" was proven
+  (2026-12-16, both providers) and the check repeats it each run; the record says so in the entry's `immutable`.
+
+A new contract a reading relies on goes into the record and the entry's `code` in the same PR, read from the chain
+from two providers; for one that claims no upgrade path, say how that was proven. The fee row's pin
 (`SODAX_FEE_READING`) holds the same implementation and code hash as the record (a test), so recording new code
 changes both, and a signed `fees` naming the old pin no longer counts.
 
 - Run by a person, read-only, before each deploy of an env that has entries; never in the window.
 - A watchdog probe of the same values comes later, once the watchdog's alert channel exists (D1078, decision 5).
-- What is known today (from the Sodax approvals plan, to be read again by the two people): Sodax's four programs the
-  pilot uses on Sonic and Base are upgradeable proxies owned by a 3-of-4 Safe with no timelock, so an upgrade can take
-  effect in one transaction with no notice (S4 asks Sodax who the signers are and whether upgrades are announced).
+- What is known today (from the Sodax approvals plan and the chain, to be read again by the two people): Sodax's
+  programs the pilot uses on Sonic and Base, and the vault, are upgradeable proxies owned by a 3-of-4 Safe with no
+  timelock; the hub asset tokens are proxies owned by the hub asset manager; so an upgrade can take effect in one
+  transaction with no notice (S4 asks Sodax who the signers are and whether upgrades are announced).
+- Settings the owner changes with no upgrade are watched as storage words where they decide where money goes: the
+  hub asset manager's MPC relay switch (`relayMode`, which with `setMpcCaller` lets one address mint deposits and drive
+  every hub wallet), its token-to-hub-asset map, spoke asset managers, message layer and wallet factory, and the
+  message layer's validator sets (each slot derived from the program's storage layout and checked against its getter).
+  Not watched (docs/operations.md "Sodax upgrade watch" lists it): the MPC caller itself, the vault's fees and caps,
+  the message layer's executors, and Stellar's message layer. The two people weigh these in question 7.
 
 ## Removal
 

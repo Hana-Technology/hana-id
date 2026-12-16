@@ -2,12 +2,16 @@
 // program passes when both providers of its network answer the record; anything else fails, naming the program and
 // the provider: another implementation, owner, code, Safe signer set, module, Wasm hash or Stellar admin; the two
 // providers disagreeing; a provider down, on another chain, refusing; an empty answer of any kind (never hashed, never
-// read as zero). Plus the record's own rules, and deploy-check's `reviewed-programs` group.
+// read as zero). The hub wallet's code, the sodaUSDC vault and the six hub asset tokens (added 2026-12-16) each pass
+// unchanged and fail, naming themselves, when changed. Plus the record's own rules, and deploy-check's
+// `reviewed-programs` group.
+import { keccak_256 } from '@noble/hashes/sha3';
+import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
 import { Address, Keypair, StrKey, xdr } from '@stellar/stellar-base';
 import { type Manifest, loadEnv } from '@hana-id/env';
 import { STELLAR_MAINNET_PASSPHRASE, VERIFIED_CONTRACTS } from '@hana-id/core';
 import { MAINNET_DEMO } from '@hana-id/core/mainnet-demo';
-import { SODAX_FEE_READING, SODAX_NETWORKS, type SodaxNetwork } from '@hana-id/core/decode';
+import { REVIEWED_PROGRAMS, SODAX_FEE_READING, SODAX_HUB_ASSETS, SODAX_NETWORKS, type SodaxNetwork } from '@hana-id/core/decode';
 import { describe, expect, it } from 'vitest';
 import { deployCheck } from '../lib/deploy-check.ts';
 import {
@@ -24,9 +28,12 @@ import {
   codeHash,
   mappingSlot,
   readingsOn,
+  upgradeOpcodes,
 } from '../lib/reviewed-programs-check.ts';
 import {
+  type EvmPointedCodeRecord,
   type EvmProxyRecord,
+  type EvmStorageRecord,
   type ReviewedProgramRecord,
   type SafeRecord,
   type StellarContractRecord,
@@ -42,17 +49,38 @@ const ZERO_WORD = `0x${'0'.repeat(64)}`;
 
 // The stub's code: made-up bytes (a hash can't be run backwards), and a record whose code hashes are theirs. Every
 // other value is the real record's.
-const PROXY_CODE = '0x60806040523661001357610011610017565b005b';
+// One stub proxy code per proxy build the real record holds (the ERC-1967 proxy, the hub assets' two builds, the
+// message layer's), so a proxy given another build's code fails offline as it would on the chain.
+const PROXY_BUILDS = [...new Set(REVIEWED_PROGRAM_RECORD.programs.flatMap((p) => (p.kind === 'evm-proxy' ? [p.proxyCodeHash] : [])))];
+const proxyCodeOf = (realHash: string) => `0x60806040523661001357610011610017565b00${PROXY_BUILDS.indexOf(realHash).toString(16).padStart(2, '0')}`;
+const realProxyCodeHash = (id: string) => (REVIEWED_PROGRAM_RECORD.programs.find((p) => p.id === id) as EvmProxyRecord).proxyCodeHash;
 const SAFE_CODE = '0x608060405273ffffffffffffffffffffffffffffffffffffffff600054';
 const implCode = (impl: string) => `0x6080${impl.slice(2, 10)}`;
+// The hub wallet's code in the stub: PUSH1 0x80 PUSH1 0x40 MSTORE, a PUSH2 whose data is DELEGATECALL and SELFDESTRUCT
+// bytes (data, not opcodes), CALL, STOP. No upgrade opcode.
+const WALLET_CODE = '0x608060405261f4fff100';
 const RECORD: ReviewedProgramRecord<typeof REVIEWED_PROGRAM_RECORD.networks> = {
   ...REVIEWED_PROGRAM_RECORD,
   programs: REVIEWED_PROGRAM_RECORD.programs.map((p) =>
-    p.kind === 'evm-proxy' ? { ...p, proxyCodeHash: codeHash(PROXY_CODE, 'proxy'), implementationCodeHash: codeHash(implCode(p.implementation), 'impl') } : p.kind === 'evm-safe' ? { ...p, codeHash: codeHash(SAFE_CODE, 'safe') } : p,
+    p.kind === 'evm-proxy'
+      ? { ...p, proxyCodeHash: codeHash(proxyCodeOf(p.proxyCodeHash), 'proxy'), implementationCodeHash: codeHash(implCode(p.implementation), 'impl') }
+      : p.kind === 'evm-safe'
+        ? { ...p, codeHash: codeHash(SAFE_CODE, 'safe') }
+        : p.kind === 'evm-pointed-code'
+          ? { ...p, implementationCodeHash: codeHash(WALLET_CODE, 'wallet') }
+          : p,
   ),
 };
 const proxies = RECORD.programs.filter((p): p is EvmProxyRecord => p.kind === 'evm-proxy');
 const safes = RECORD.programs.filter((p): p is SafeRecord => p.kind === 'evm-safe');
+const pointed = RECORD.programs.filter((p): p is EvmPointedCodeRecord => p.kind === 'evm-pointed-code');
+const stored = RECORD.programs.filter((p): p is EvmStorageRecord => p.kind === 'evm-storage');
+const HAM_SETTINGS = stored.find((p) => p.id === 'sodax-hub-asset-manager-settings')!;
+const VALIDATORS_SONIC = stored.find((p) => p.id === 'sodax-message-validators-sonic')!;
+const VALIDATORS_BASE = stored.find((p) => p.id === 'sodax-message-validators-base')!;
+const HUB_WALLET = pointed.find((p) => p.id === 'sodax-hub-wallet')!;
+const VAULT = proxies.find((p) => p.id === 'sodax-usdc-vault')!;
+const HUB_ASSETS = proxies.filter((p) => p.id.startsWith('sodax-hub-asset-') && p.id !== 'sodax-hub-asset-manager');
 const stellar = RECORD.programs.find((p): p is StellarContractRecord => p.kind === 'stellar-contract')!;
 const INTENTS = proxies.find((p) => p.id === 'sodax-intents')!;
 const BASE_AM = proxies.find((p) => p.id === 'sodax-asset-manager-base')!;
@@ -82,16 +110,24 @@ function evmState(network: string, record: ReviewedProgramRecord = RECORD): EvmS
   if (net?.kind !== 'evm') throw new Error(`no EVM network ${network}`);
   const proxies = record.programs.filter((p): p is EvmProxyRecord => p.kind === 'evm-proxy');
   const safes = record.programs.filter((p): p is SafeRecord => p.kind === 'evm-safe');
+  const stored = record.programs.filter((p): p is EvmStorageRecord => p.kind === 'evm-storage');
+  const pointed = record.programs.filter((p): p is EvmPointedCodeRecord => p.kind === 'evm-pointed-code');
   const s: EvmState = { chainId: net.chainId, block: network === 'sonic' ? 84_106_936 : 70_631_196, timestamp: NOW_S - 10, fork: '', storage: new Map(), code: new Map() };
   const put = (a: string, slot: string, v: string) => {
     if (!s.storage.has(a)) s.storage.set(a, new Map());
     s.storage.get(a)!.set(slotKey(slot), v);
   };
   for (const p of proxies.filter((x) => x.network === network)) {
-    s.code.set(p.proxy, PROXY_CODE);
+    // A fixture's own proxy (a third network's) runs the real proxy build at its address.
+    s.code.set(p.proxy, proxyCodeOf(REVIEWED_PROGRAM_RECORD.programs.some((x) => x.id === p.id) ? realProxyCodeHash(p.id) : (REVIEWED_PROGRAM_RECORD.programs.find((x): x is EvmProxyRecord => x.kind === 'evm-proxy' && x.proxy === p.proxy)!).proxyCodeHash));
     s.code.set(p.implementation, implCode(p.implementation));
     put(p.proxy, EIP1967_IMPLEMENTATION_SLOT, word(p.implementation));
     put(p.proxy, OZ_OWNABLE_SLOT, word(p.owner));
+  }
+  for (const w of stored.filter((x) => x.network === network)) for (const x of w.words) put(w.contract, x.slot, x.value);
+  for (const c of pointed.filter((x) => x.network === network)) {
+    put(c.holder, c.slot, word(c.implementation));
+    s.code.set(c.implementation, WALLET_CODE);
   }
   for (const f of safes.filter((x) => x.network === network)) {
     s.code.set(f.address, SAFE_CODE);
@@ -368,13 +404,204 @@ describe('a difference from the record fails, on every provider that shows it', 
       for (const x of [XLM_A, XLM_B]) h[x]!.stellar!.admin = OTHER;
     }, new RegExp(`sodax-asset-manager-stellar: admin is ${OTHER}`, 'u'));
   });
+
+  // The gaps a draft review found on 2026-12-16: the code the hub runs a deposit through.
+  const SONIC = [SONIC_A, SONIC_B];
+  const ALL_FOUR = 'it carries sodax-base-swap, sodax-base-bridge, sodax-stellar-swap, sodax-stellar-bridge';
+
+  it('the hub wallet’s code, unchanged: read from the factory’s slot, hashed, no upgrade opcode, on both providers', async () => {
+    const w = world();
+    const r = await check(w);
+    expect(r.failures).toEqual([]);
+    for (const h of SONIC) expect(r.lines).toContain(`  reviewed-programs  ${HUB_WALLET.name} on Sonic via ${h} at block 84106936: ${HUB_WALLET.holder} slot 0x0 names ${HUB_WALLET.implementation} (code ${HUB_WALLET.implementationCodeHash}), upgrade opcodes none`);
+    expect(w.seen.some((x) => x.method === 'eth_getStorageAt' && (x.params as string[])[0] === HUB_WALLET.holder && (x.params as string[])[1] === '0x0')).toBe(true);
+  });
+
+  it('the hub wallet’s code: the factory names other code (`updateWalletImplementation`), the same address with other code, code that can delegate or self-destruct, no code named', async () => {
+    const NEW = '0x6666666666666666666666666666666666666666';
+    const repoint = await failsWith(
+      (h) => {
+        for (const x of SONIC) {
+          h[x]!.evm!.storage.get(HUB_WALLET.holder)!.set(slotKey('0x0'), word(NEW));
+          h[x]!.evm!.code.set(NEW, '0x6080604052600080fd');
+        }
+      },
+      new RegExp(`sodax-hub-wallet: implementation is ${NEW} on ${SONIC_A}, the record says ${HUB_WALLET.implementation}`, 'u'),
+      new RegExp(`sodax-hub-wallet: implementation is ${NEW} on ${SONIC_B}`, 'u'),
+      /sodax-hub-wallet: implementationCodeHash is 0x[0-9a-f]{64} on /u,
+    );
+    expect(repoint.affects).toEqual([`sodax-hub-wallet differs or wasn’t read: ${ALL_FOUR}`]);
+    await failsWith((h) => {
+      for (const x of SONIC) h[x]!.evm!.code.set(HUB_WALLET.implementation, '0x6080604052600080fd');
+    }, new RegExp(`sodax-hub-wallet: implementationCodeHash is 0x[0-9a-f]{64} on ${SONIC_A}, the record says ${HUB_WALLET.implementationCodeHash}`, 'u'));
+    // Code with a DELEGATECALL (f4) and a SELFDESTRUCT (ff) as instructions: fails even under a record of that very
+    // code's hash (an upgrade path is a change by itself).
+    const DELEGATING = '0x6080604052f4ff';
+    const delegating: ReviewedProgramRecord = { ...RECORD, programs: RECORD.programs.map((p) => (p.id === HUB_WALLET.id ? { ...HUB_WALLET, implementationCodeHash: codeHash(DELEGATING, 'x') } : p)) };
+    const d = await checkReviewedPrograms({
+      fetch: world((h) => {
+        for (const x of SONIC) h[x]!.evm!.code.set(HUB_WALLET.implementation, DELEGATING);
+      }).fetch,
+      now: NOW,
+      record: delegating,
+    });
+    expect(d.failures).toEqual([`reviewed-programs sodax-hub-wallet: upgradeOpcodes is DELEGATECALL SELFDESTRUCT on ${SONIC_A}, the record says none`, `reviewed-programs sodax-hub-wallet: upgradeOpcodes is DELEGATECALL SELFDESTRUCT on ${SONIC_B}, the record says none`]);
+    const none = await failsWith((h) => {
+      for (const x of SONIC) h[x]!.evm!.storage.get(HUB_WALLET.holder)!.set(slotKey('0x0'), ZERO_WORD);
+    }, new RegExp(`sodax-hub-wallet: ${SONIC_A}: ${HUB_WALLET.holder} names no code \\(slot 0x0 is zero\\)`, 'u'), /sodax-hub-wallet: only 0 of the 2 providers answered/u);
+    expect(none.lines.join('\n')).not.toContain('c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470');
+  });
+
+  it('the opcode reader: PUSH data is skipped, every instruction counted, each name once, an empty answer refused', () => {
+    expect(upgradeOpcodes(WALLET_CODE)).toEqual([]);
+    expect(upgradeOpcodes('0x7f' + 'f4'.repeat(32) + '00')).toEqual([]);
+    expect(upgradeOpcodes('0x60f4f4')).toEqual(['DELEGATECALL']);
+    expect(upgradeOpcodes('0xf2f4ff00F4')).toEqual(['CALLCODE', 'DELEGATECALL', 'SELFDESTRUCT']);
+    expect(() => upgradeOpcodes('0x')).toThrow(/no code/u);
+    expect(() => upgradeOpcodes('0xzz')).toThrow(/no code/u);
+  });
+
+  it('the sodaUSDC vault: unchanged passes; an upgrade, or a new owner, fails naming the vault and the two bridges', async () => {
+    const r = await check(world());
+    for (const h of SONIC) expect(r.lines.some((l) => l.includes(`${VAULT.name} ${VAULT.proxy} on Sonic via ${h} `) && l.includes(`implementation ${VAULT.implementation}`))).toBe(true);
+    const up = await failsWith((h) => upgrade(h, SONIC, VAULT.proxy, NEW_IMPL), new RegExp(`sodax-usdc-vault: implementation is ${NEW_IMPL} on ${SONIC_A}, the record says ${VAULT.implementation}`, 'u'), /sodax-usdc-vault: implementationCodeHash is/u);
+    expect(up.affects).toEqual(['sodax-usdc-vault differs or wasn’t read: it carries sodax-base-bridge, sodax-stellar-bridge']);
+    const OTHER = '0x7777777777777777777777777777777777777777';
+    await failsWith((h) => {
+      for (const x of SONIC) h[x]!.evm!.storage.get(VAULT.proxy)!.set(slotKey(OZ_OWNABLE_SLOT), word(OTHER));
+    }, new RegExp(`sodax-usdc-vault: owner is ${OTHER} on ${SONIC_A}, the record says ${VAULT.owner}`, 'u'));
+  });
+
+  it('each of the six hub asset tokens: unchanged passes; an upgrade (`upgradeToken`), or a new owner, fails naming that token', async () => {
+    expect(HUB_ASSETS.map((p) => p.proxy).sort()).toEqual(SODAX_HUB_ASSETS.map((h) => h.hubAsset.toLowerCase()).sort());
+    const r = await check(world());
+    for (const a of HUB_ASSETS) for (const h of SONIC) expect(r.lines.some((l) => l.includes(`${a.name} ${a.proxy} on Sonic via ${h} `) && l.includes(`owner ${a.owner}`)), `${a.id} via ${h}`).toBe(true);
+    for (const a of HUB_ASSETS) {
+      const up = await failsWith((h) => upgrade(h, SONIC, a.proxy, NEW_IMPL), new RegExp(`${a.id}: implementation is ${NEW_IMPL} on ${SONIC_A}, the record says ${a.implementation}`, 'u'), new RegExp(`${a.id}: implementationCodeHash is`, 'u'));
+      // Only that token: the other five, sharing its implementation, still pass.
+      expect(up.failures.every((f) => f.startsWith(`reviewed-programs ${a.id}:`)), a.id).toBe(true);
+      expect(up.affects).toEqual([`${a.id} differs or wasn’t read: it carries ${readingsOn(a.id).join(', ')}`]);
+    }
+    const a = HUB_ASSETS[0]!;
+    const OTHER = '0x8888888888888888888888888888888888888888';
+    await failsWith((h) => {
+      for (const x of SONIC) h[x]!.evm!.storage.get(a.proxy)!.set(slotKey(OZ_OWNABLE_SLOT), word(OTHER));
+    }, new RegExp(`${a.id}: owner is ${OTHER} on ${SONIC_A}, the record says ${a.owner}`, 'u'));
+  });
+
+  it('the delivering asset manager: a change on Stellar names the Base entries too, a change on Base the Stellar ones', async () => {
+    const xlm = await check(world((h) => {
+      for (const x of [XLM_A, XLM_B]) h[x]!.stellar!.wasm = 'ef'.repeat(32);
+    }));
+    expect(xlm.affects).toEqual([`sodax-asset-manager-stellar differs or wasn’t read: ${ALL_FOUR}`]);
+    const base = await check(world((h) => upgrade(h, [BASE_A, BASE_B], BASE_AM.proxy, NEW_IMPL)));
+    expect(base.affects).toEqual([`sodax-asset-manager-base differs or wasn’t read: ${ALL_FOUR}`]);
+    for (const e of REVIEWED_PROGRAMS) expect(e.code, e.id).toEqual(expect.arrayContaining(['sodax-asset-manager-base', 'sodax-asset-manager-stellar']));
+  });
+
+  // The security review of PR 493: settings the Safe changes with no upgrade, and the message layer.
+  const setWord = (h: Record<string, HostStub>, hosts: string[], contract: string, slot: string, value: string) => {
+    for (const x of hosts) h[x]!.evm!.storage.get(contract)!.set(slotKey(slot), value);
+  };
+  const wordOf = (r: EvmStorageRecord, label: string) => r.words.find((w) => w.label === label)!;
+  const esc = (t: string) => t.replace(/[[\]().]/gu, '\\$&');
+
+  it('the hub asset manager’s settings, unchanged: every recorded word read on both providers', async () => {
+    const w = world();
+    const r = await check(w);
+    expect(r.failures).toEqual([]);
+    for (const h of SONIC) {
+      const line = r.lines.find((l) => l.startsWith(`  reviewed-programs  ${HAM_SETTINGS.name} ${HAM_SETTINGS.contract} on Sonic via ${h} `))!;
+      for (const x of HAM_SETTINGS.words) expect(line, x.label).toContain(`${x.label} ${x.value}`);
+    }
+    for (const x of HAM_SETTINGS.words) expect(w.seen.filter((c) => c.method === 'eth_getStorageAt' && (c.params as string[])[0] === HAM_SETTINGS.contract && BigInt((c.params as string[])[1]!) === BigInt(x.slot))).toHaveLength(2);
+  });
+
+  it('the MPC relay switched on (`setRelayMode`), for Base or for Stellar: fails, naming all four entries', async () => {
+    for (const label of ['relayMode[30]', 'relayMode[27]']) {
+      const x = wordOf(HAM_SETTINGS, label);
+      const r = await failsWith((h) => setWord(h, SONIC, HAM_SETTINGS.contract, x.slot, word(1)), new RegExp(`sodax-hub-asset-manager-settings: ${esc(label)} is ${word(1)} on ${SONIC_A}, the record says ${ZERO_WORD}`, 'u'));
+      expect(r.affects).toEqual([`sodax-hub-asset-manager-settings differs or wasn’t read: ${ALL_FOUR}`]);
+    }
+  });
+
+  it('a token re-pointed to another hub asset (`overrideToken`), another message layer, wallet factory or spoke asset manager: fails', async () => {
+    const OTHER = word('0x9999999999999999999999999999999999999999');
+    for (const label of ['assets[30][USDC]', 'assets[27][XLM]', 'connection', 'walletFactory', 'spokeAssetManager[30]', 'spokeAssetManager[27] data 1']) {
+      await failsWith((h) => setWord(h, SONIC, HAM_SETTINGS.contract, wordOf(HAM_SETTINGS, label).slot, OTHER), new RegExp(`sodax-hub-asset-manager-settings: ${esc(label)} is ${OTHER} on ${SONIC_A}, the record says ${wordOf(HAM_SETTINGS, label).value}`, 'u'));
+    }
+  });
+
+  it('the message layer: an upgrade on Sonic or on Base fails, naming that chain’s record', async () => {
+    for (const [id, hosts] of [['sodax-message-layer-sonic', SONIC], ['sodax-message-layer-base', [BASE_A, BASE_B]]] as const) {
+      const m = proxies.find((p) => p.id === id)!;
+      const r = await failsWith((h) => upgrade(h, [...hosts], m.proxy, NEW_IMPL), new RegExp(`${id}: implementation is ${NEW_IMPL} on ${hosts[0]!.replace(/\./gu, '\\.')}, the record says ${m.implementation}`, 'u'));
+      expect(r.affects).toEqual([`${id} differs or wasn’t read: ${ALL_FOUR}`]);
+    }
+  });
+
+  it('the validator sets (`updatePerChainValidators`, `updateValidators`): a lower threshold, a new validator, a longer list fail', async () => {
+    await failsWith((h) => setWord(h, SONIC, VALIDATORS_SONIC.contract, wordOf(VALIDATORS_SONIC, 'perChain[30] threshold').slot, word(1)), new RegExp(`sodax-message-validators-sonic: perChain\\[30\\] threshold is ${word(1)} on ${SONIC_A}, the record says ${word(3)}`, 'u'));
+    const NEW_VALIDATOR = word('0x5555555555555555555555555555555555555555');
+    await failsWith((h) => setWord(h, SONIC, VALIDATORS_SONIC.contract, wordOf(VALIDATORS_SONIC, 'perChain[27] validators[2]').slot, NEW_VALIDATOR), /sodax-message-validators-sonic: perChain\[27\] validators\[2\] is 0x0{24}5{40} on /u);
+    await failsWith((h) => setWord(h, SONIC, VALIDATORS_SONIC.contract, wordOf(VALIDATORS_SONIC, 'perChain[27] validators length').slot, word(4)), /sodax-message-validators-sonic: perChain\[27\] validators length is 0x0{63}4 on /u);
+    // Base checks every delivery from the hub against its global set: 2 of 2 today.
+    const r = await failsWith((h) => setWord(h, [BASE_A, BASE_B], VALIDATORS_BASE.contract, wordOf(VALIDATORS_BASE, 'validatorsThreshold').slot, word(1)), new RegExp(`sodax-message-validators-base: validatorsThreshold is ${word(1)} on ${BASE_A.replace(/\./gu, '\\.')}, the record says ${word(2)}`, 'u'));
+    expect(r.affects).toEqual([`sodax-message-validators-base differs or wasn’t read: ${ALL_FOUR}`]);
+  });
+
+  it('a storage word the two providers disagree on fails, even when one matches the record', async () => {
+    const x = wordOf(HAM_SETTINGS, 'relayMode[27]');
+    const r = await check(world((h) => setWord(h, [SONIC_B], HAM_SETTINGS.contract, x.slot, word(2))));
+    expect(r.failures).toContain(`reviewed-programs sodax-hub-asset-manager-settings: the two providers disagree (relayMode[27]: ${ZERO_WORD} on ${SONIC_A}, ${word(2)} on ${SONIC_B})`);
+  });
+
+  it('a hub asset given the other proxy build’s code (the EURC pair is its own build) fails on its proxy code hash', async () => {
+    const eurc = HUB_ASSETS.find((a) => a.id === 'sodax-hub-asset-base-eurc')!;
+    const eth = HUB_ASSETS.find((a) => a.id === 'sodax-hub-asset-base-eth')!;
+    expect(eurc.proxyCodeHash).not.toBe(eth.proxyCodeHash);
+    await failsWith((h) => {
+      for (const x of SONIC) h[x]!.evm!.code.set(eurc.proxy, proxyCodeOf(realProxyCodeHash(eth.id)));
+    }, new RegExp(`sodax-hub-asset-base-eurc: proxyCodeHash is ${eth.proxyCodeHash} on ${SONIC_A}, the record says ${eurc.proxyCodeHash}`, 'u'));
+  });
+
+  it('every hub asset with a new owner fails, naming that token', async () => {
+    const OTHER = '0x8888888888888888888888888888888888888888';
+    for (const a of HUB_ASSETS) {
+      const r = await failsWith((h) => setWord(h, SONIC, a.proxy, OZ_OWNABLE_SLOT, word(OTHER)), new RegExp(`${a.id}: owner is ${OTHER} on ${SONIC_A}, the record says ${a.owner}`, 'u'));
+      expect(r.failures.every((f) => f.startsWith(`reviewed-programs ${a.id}:`)), a.id).toBe(true);
+    }
+  });
+
+  it('the hub wallet’s code: the two providers disagree, or one errs: fails, the check needs both', async () => {
+    const NEW = '0x6666666666666666666666666666666666666666';
+    const split = await check(world((h) => {
+      h[SONIC_B]!.evm!.storage.get(HUB_WALLET.holder)!.set(slotKey('0x0'), word(NEW));
+      h[SONIC_B]!.evm!.code.set(NEW, WALLET_CODE);
+    }));
+    expect(split.failures).toContain(`reviewed-programs sodax-hub-wallet: implementation is ${NEW} on ${SONIC_B}, the record says ${HUB_WALLET.implementation}`);
+    expect(split.failures).toContain(`reviewed-programs sodax-hub-wallet: the two providers disagree (implementation: ${HUB_WALLET.implementation} on ${SONIC_A}, ${NEW} on ${SONIC_B})`);
+    const err = await check(world((h) => (h[SONIC_A]!.raw = (m, p) => (m === 'eth_getCode' && (p as string[])[0] === HUB_WALLET.implementation ? Response.json({ jsonrpc: '2.0', id: 1, error: { code: -32000, message: 'missing trie node' } }) : undefined))));
+    expect(err.failures).toContain(`reviewed-programs sodax-hub-wallet: ${SONIC_A} eth_getCode: refused (error -32000)`);
+    expect(err.failures).toContain('reviewed-programs sodax-hub-wallet: only 1 of the 2 providers answered: the check needs both');
+    expect(err.affects).toEqual([`sodax-hub-wallet differs or wasn’t read: ${ALL_FOUR}`]);
+  });
 });
 
 describe('what a failing program carries (piece D: the partner fee row rests on the intents contract)', () => {
   it('names the reviewed calls whose records include it, and the fee row for the intents contract the fee was read from', () => {
+    const ALL = ['sodax-base-swap', 'sodax-base-bridge', 'sodax-stellar-swap', 'sodax-stellar-bridge'];
     expect(readingsOn('sodax-intents')).toEqual(['sodax-base-swap', 'sodax-stellar-swap', 'the partner fee row (SODAX_FEE_READING)']);
-    expect(readingsOn('sodax-asset-manager-base')).toEqual(['sodax-base-swap', 'sodax-base-bridge']);
-    expect(readingsOn('sodax-owner-safe-sonic')).toEqual([]);
+    // Each asset manager carries the entries that go to it and the ones it delivers for.
+    expect(readingsOn('sodax-asset-manager-base')).toEqual(ALL);
+    expect(readingsOn('sodax-asset-manager-stellar')).toEqual(ALL);
+    // Who can change the code, and the code every hub call runs through.
+    for (const id of ['sodax-owner-safe-sonic', 'sodax-owner-safe-base', 'sodax-hub-wallet', 'sodax-hub-wallet-factory', 'sodax-hub-asset-manager']) expect(readingsOn(id), id).toEqual(ALL);
+    expect(readingsOn('sodax-usdc-vault')).toEqual(['sodax-base-bridge', 'sodax-stellar-bridge']);
+    expect(readingsOn('sodax-hub-asset-base-usdc')).toEqual(ALL);
+    expect(readingsOn('sodax-hub-asset-stellar-eurc')).toEqual(['sodax-base-swap', 'sodax-stellar-swap']);
+    // Every record carries at least one reading: none is watched for nothing.
+    for (const p of REVIEWED_PROGRAM_RECORD.programs) expect(readingsOn(p.id).length, p.id).toBeGreaterThan(0);
     // The fee reading's program is in this record, with the very implementation and code the fee was read from.
     expect(REVIEWED_PROGRAM_RECORD.programs.find((p) => p.id === SODAX_FEE_READING.code)).toMatchObject({ implementation: SODAX_FEE_READING.implementation, implementationCodeHash: SODAX_FEE_READING.implementationCodeHash });
   });
@@ -522,7 +749,7 @@ describe('an empty answer is a loud failure, never a value', () => {
     }
     const word0x = await check(world(both([SONIC_A, SONIC_B], (m) => (m === 'eth_getStorageAt' ? empty('0x') : undefined))));
     expect(word0x.failures.some((f) => /eth_getStorageAt 0x[0-9a-f]{40} 0x[0-9a-f]+: an empty answer/u.test(f))).toBe(true);
-    expect(word0x.failures.filter((f) => /only 0 of the 2 providers answered/u.test(f)).length).toBe(4);
+    expect(word0x.failures.filter((f) => /only 0 of the 2 providers answered/u.test(f)).length).toBe(RECORD.programs.filter((p) => p.network === 'sonic').length);
     const noBlock = await check(world(both([BASE_B], (m) => (m === 'eth_getBlockByNumber' ? empty(null) : undefined))));
     expect(noBlock.failures).toContain(`reviewed-programs Base: ${BASE_B} eth_getBlockByNumber: an empty answer`);
     const noHealth = await check(world(both([XLM_A], (m) => (m === 'getHealth' ? empty({}) : undefined))));
@@ -567,6 +794,54 @@ describe('the record’s networks against Sodax’s own table (packages/core sod
     expect(recordNetworkProblems(noHub)).toEqual(['reviewed-programs: the record has no hub network "sonic" on chain 146', 'reviewed-programs Sonic: the record keys it "hub", which is no Sodax network']);
   });
 
+  // The real record with one change to its programs.
+  const withPrograms = (f: (p: (typeof RECORD.programs)[number]) => (typeof RECORD.programs)[number] | null): ReviewedProgramRecord => ({ ...RECORD, programs: RECORD.programs.flatMap((p) => f(p) ?? []) });
+  const withoutWords = (id: string, drop: (label: string) => boolean) => withPrograms((p) => (p.id === id && p.kind === 'evm-storage' ? { ...p, words: p.words.filter((w) => !drop(w.label)) } : p));
+
+  it('the hub asset manager’s settings must hold every Sodax network and every hub asset of the table', () => {
+    const id = 'sodax-hub-asset-manager-settings';
+    expect(recordNetworkProblems(withoutWords(id, (l) => l === 'relayMode[30]'))).toEqual([`reviewed-programs ${id}: no relayMode[30] word for Sodax's Base`]);
+    expect(recordNetworkProblems(withoutWords(id, (l) => l === 'spokeAssetManager[27]'))).toEqual([`reviewed-programs ${id}: spokeAssetManager[27] isn't recorded as Sodax's Stellar asset manager ${SODAX_NETWORKS[1]!.assetManager}`]);
+    // Another chain's asset manager recorded as Base's.
+    const otherAm = withPrograms((p) => (p.id === id && p.kind === 'evm-storage' ? { ...p, words: p.words.map((w) => (w.label === 'spokeAssetManager[30]' ? { ...w, value: `0x${'11'.repeat(20)}${'0'.repeat(22)}28` } : w)) } : p));
+    expect(recordNetworkProblems(otherAm)).toEqual([`reviewed-programs ${id}: spokeAssetManager[30] isn't recorded as Sodax's Base asset manager ${SODAX_NETWORKS[0]!.assetManager}`]);
+    const usdc = SODAX_HUB_ASSETS.find((h) => h.network === 'stellar' && h.symbol === 'USDC')!;
+    expect(recordNetworkProblems(withoutWords(id, (l) => l === 'assets[27][USDC]'))).toEqual([`reviewed-programs ${id}: no assets[27][…] word names the hub asset ${usdc.hubAsset} (Stellar USDC)`]);
+    // A hub asset the record watches under another relay id doesn't count for this one.
+    expect(recordNetworkProblems(RECORD, SODAX_NETWORKS, [...SODAX_HUB_ASSETS, { ...usdc, network: 'base' }])).toEqual([`reviewed-programs ${id}: no assets[30][…] word names the hub asset ${usdc.hubAsset} (Base USDC)`]);
+    expect(recordNetworkProblems(withPrograms((p) => (p.id === id ? null : p)))).toEqual(['reviewed-programs: the record watches no hub asset manager settings on Sonic (a storage record with a "connection" word)']);
+  });
+
+  it('the message layer and its validator sets must be recorded on the hub and on every EVM spoke, the hub’s per Sodax network', () => {
+    const layer = (RECORD.programs.find((p) => p.id === 'sodax-message-layer-base') as EvmProxyRecord).proxy;
+    expect(recordNetworkProblems(withPrograms((p) => (p.id === 'sodax-message-layer-base' ? null : p)))).toEqual([`reviewed-programs Base: the message layer ${layer} isn't recorded on it (its proxy and its validator set)`, `reviewed-programs sodax-message-validators-base: ${layer} is no recorded proxy on "base"`]);
+    expect(recordNetworkProblems(withPrograms((p) => (p.id === 'sodax-message-validators-base' ? null : p)))).toEqual([`reviewed-programs Base: the message layer ${layer} isn't recorded on it (its proxy and its validator set)`]);
+    expect(recordNetworkProblems(withPrograms((p) => (p.id === 'sodax-message-layer-sonic' ? null : p)))).toEqual([`reviewed-programs Sonic: the message layer ${layer} isn't recorded on it (its proxy and its validator set)`, `reviewed-programs sodax-message-validators-sonic: ${layer} is no recorded proxy on "sonic"`]);
+    expect(recordNetworkProblems(withoutWords('sodax-message-validators-sonic', (l) => l.startsWith('perChain[27]')))).toEqual(['reviewed-programs sodax-message-validators-sonic: no validator set for Sodax\'s Stellar (perChain[27])']);
+  });
+
+  it('each owner Safe sits at its proxies’ owner on its own network; each proxy’s owner is a Safe or a proxy recorded there', () => {
+    const other = '0x00000000000000000000000000000000000005af';
+    // Base's Safe record at another address: it owns nothing on Base, and Base's proxies' owner is no recorded Safe.
+    const moved = recordNetworkProblems(withPrograms((p) => (p.id === 'sodax-owner-safe-base' && p.kind === 'evm-safe' ? { ...p, address: other } : p)));
+    expect(moved).toContain(`reviewed-programs sodax-owner-safe-base: ${other} owns no recorded proxy on "base"`);
+    for (const p of RECORD.programs.filter((x) => x.kind === 'evm-proxy' && x.network === 'base')) expect(moved).toContain(`reviewed-programs ${p.id}: its owner ${(p as EvmProxyRecord).owner} is no Safe or proxy recorded on "base"`);
+    // The Safe recorded on Sonic only: Base's proxies have no owner record on their own network.
+    const sonicOnly = recordNetworkProblems(withPrograms((p) => (p.id === 'sodax-owner-safe-base' ? null : p)));
+    expect(sonicOnly).toEqual(RECORD.programs.filter((x) => x.kind === 'evm-proxy' && x.network === 'base').map((x) => `reviewed-programs ${x.id}: its owner ${(x as EvmProxyRecord).owner} is no Safe or proxy recorded on "base"`));
+    // A hub asset owned by an unrecorded contract; the factory's pointed code and a storage record on something not recorded.
+    expect(recordNetworkProblems(withPrograms((p) => (p.id === 'sodax-hub-asset-base-usdc' && p.kind === 'evm-proxy' ? { ...p, owner: other } : p)))).toEqual([`reviewed-programs sodax-hub-asset-base-usdc: its owner ${other} is no Safe or proxy recorded on "sonic"`]);
+    expect(recordNetworkProblems(withPrograms((p) => (p.kind === 'evm-pointed-code' ? { ...p, holder: other } : p)))).toEqual([`reviewed-programs sodax-hub-wallet: ${other} is no recorded proxy on "sonic"`]);
+    expect(recordNetworkProblems(withPrograms((p) => (p.id === 'sodax-message-validators-base' && p.kind === 'evm-storage' ? { ...p, network: 'sonic' } : p)))).toEqual([`reviewed-programs Base: the message layer ${(RECORD.programs.find((x) => x.id === 'sodax-message-layer-base') as EvmProxyRecord).proxy} isn't recorded on it (its proxy and its validator set)`]);
+  });
+
+  it('a shape problem fails the check and its program is affected', async () => {
+    const r = await checkReviewedPrograms({ fetch: world().fetch, now: NOW, record: withPrograms((p) => (p.id === 'sodax-owner-safe-base' && p.kind === 'evm-safe' ? { ...p, address: '0x00000000000000000000000000000000000005af' } : p)) });
+    expect(r.failures).toContain('reviewed-programs sodax-owner-safe-base: 0x00000000000000000000000000000000000005af owns no recorded proxy on "base"');
+    expect(r.affects.some((a) => a.startsWith('sodax-owner-safe-base '))).toBe(true);
+    expect(r.affects.some((a) => a.startsWith('sodax-asset-manager-base '))).toBe(true);
+  });
+
   it('a wrongly keyed spoke fails the whole check, and its programs are affected', async () => {
     const { base, stellar: xlm, sonic } = RECORD.networks;
     const r = await checkReviewedPrograms({ fetch: world().fetch, now: NOW, record: { ...RECORD, networks: { sonic, base: { ...base, name: 'BNB Chain', chainId: 56 }, stellar: xlm } } });
@@ -582,16 +857,30 @@ describe('a third EVM network in the record (a fixture record: Testchain, chain 
   const testSafe: SafeRecord = { ...safes.find((f) => f.network === 'base')!, id: 'sodax-owner-safe-testchain', network: 'testchain', singleton: OTHER_SINGLETON };
   // Sonic, Base, Testchain, then Stellar: EVM networks in the record's order, then Stellar.
   const { stellar: xlm, ...evm } = RECORD.networks;
-  const R3: ReviewedProgramRecord = { ...RECORD, networks: { ...evm, testchain: TESTCHAIN, stellar: xlm }, programs: [...RECORD.programs, testProxy, testSafe] };
+  // What the hub records of a third spoke (relay id 91): its relay mode and asset manager in the hub asset manager's
+  // settings, its validator set on Sonic's message layer; and the message layer and its validator set on Testchain.
+  const hubWords = (p: (typeof RECORD.programs)[number]) =>
+    p.kind !== 'evm-storage'
+      ? p
+      : p.id === 'sodax-hub-asset-manager-settings'
+        ? { ...p, words: [...p.words, { label: 'relayMode[91]', slot: '0x91', value: ZERO_WORD }, { label: 'spokeAssetManager[91]', slot: '0x92', value: `0x${testProxy.proxy.slice(2)}${'0'.repeat(22)}28` }] }
+        : p.id === 'sodax-message-validators-sonic'
+          ? { ...p, words: [...p.words, { label: 'perChain[91] validators length', slot: '0x93', value: ZERO_WORD }, { label: 'perChain[91] threshold', slot: '0x94', value: ZERO_WORD }] }
+          : p;
+  const layerOn = (id: string) => ({ ...RECORD.programs.find((p) => p.id === `${id}-base`)!, id: `${id}-testchain`, network: 'testchain' }) as (typeof RECORD.programs)[number];
+  const R3: ReviewedProgramRecord = { ...RECORD, networks: { ...evm, testchain: TESTCHAIN, stellar: xlm }, programs: [...RECORD.programs.map(hubWords), testProxy, layerOn('sodax-message-layer'), layerOn('sodax-message-validators'), testSafe] };
   const [T_A, T_B] = TESTCHAIN.providers.map((p) => host(p.url)) as [string, string];
   const world3 = (tweak: (hosts: Record<string, HostStub>) => void = () => undefined) =>
     world((h) => {
+      h[SONIC_A] = { evm: evmState('sonic', R3) };
+      h[SONIC_B] = { evm: evmState('sonic', R3) };
       h[T_A] = { evm: evmState('testchain', R3) };
       h[T_B] = { evm: evmState('testchain', R3) };
       tweak(h);
     });
   // Sodax's network table with Testchain in it, as a table with a third network would be.
   const TABLE3: readonly SodaxNetwork[] = [...SODAX_NETWORKS, { id: 'testchain' as never, name: 'Testchain' as never, kind: 'evm', chainId: 990_001, relayChainId: 91, assetManager: testProxy.proxy }];
+  const TESTCHAIN_PROGRAMS = ['sodax-asset-manager-testchain', 'sodax-message-layer-testchain', 'sodax-message-validators-testchain', 'sodax-owner-safe-testchain'];
   const check3 = (w: ReturnType<typeof world>, record: ReviewedProgramRecord = R3, networks: readonly SodaxNetwork[] = TABLE3) => checkReviewedPrograms({ fetch: w.fetch, now: NOW, record, networks });
 
   it('passes on both of its providers, read in the record’s order, its own Safe singleton recorded', async () => {
@@ -624,7 +913,7 @@ describe('a third EVM network in the record (a fixture record: Testchain, chain 
     expect(r.failures.every((f) => f.includes('Testchain') || f.includes('testchain'))).toBe(true);
     expect(r.at.testchain).toBeUndefined();
     expect(r.at.sonic).toBe(84_106_936);
-    expect(r.affects.map((a) => a.split(' ')[0])).toEqual(['sodax-asset-manager-testchain', 'sodax-owner-safe-testchain']);
+    expect(r.affects.map((a) => a.split(' ')[0])).toEqual(TESTCHAIN_PROGRAMS);
   });
 
   it('a network keyed wrongly (another chain’s values under a Sodax id), or one Sodax doesn’t have, fails and its programs are affected', async () => {
@@ -634,26 +923,35 @@ describe('a third EVM network in the record (a fixture record: Testchain, chain 
       for (const x of [T_A, T_B]) h[x]!.evm!.chainId = 56;
     }), bnb);
     expect(wrong.failures).toEqual(['reviewed-programs BNB Chain: keyed "testchain" on chain 56, but Sodax\'s "testchain" is Testchain on chain 990001']);
-    expect(wrong.affects.map((a) => a.split(' ')[0])).toEqual(['sodax-asset-manager-testchain', 'sodax-owner-safe-testchain']);
+    expect(wrong.affects.map((a) => a.split(' ')[0])).toEqual(TESTCHAIN_PROGRAMS);
     // Under its own name but the wrong chain id, or its name changed: the same.
     const named = await check3(world3(), { ...R3, networks: { ...R3.networks, testchain: { ...TESTCHAIN, name: 'Testnet' } } });
     expect(named.failures).toContain('reviewed-programs Testnet: keyed "testchain" on chain 990001, but Sodax\'s "testchain" is Testchain on chain 990001');
     // Testchain in the record but not in Sodax's table: no Sodax network.
     const unknown = await check3(world3(), R3, SODAX_NETWORKS);
     expect(unknown.failures).toEqual(['reviewed-programs Testchain: the record keys it "testchain", which is no Sodax network']);
-    expect(unknown.affects.map((a) => a.split(' ')[0])).toEqual(['sodax-asset-manager-testchain', 'sodax-owner-safe-testchain']);
+    expect(unknown.affects.map((a) => a.split(' ')[0])).toEqual(TESTCHAIN_PROGRAMS);
     // A Sodax network with no record: nothing of it is watched.
     const missing = await check3(world3(), RECORD, TABLE3);
-    expect(missing.failures).toEqual(['reviewed-programs: the record has no network for Sodax\'s Testchain ("testchain")']);
+    expect(missing.failures).toEqual([
+      'reviewed-programs: the record has no network for Sodax\'s Testchain ("testchain")',
+      'reviewed-programs sodax-hub-asset-manager-settings: no relayMode[91] word for Sodax\'s Testchain',
+      `reviewed-programs sodax-hub-asset-manager-settings: spokeAssetManager[91] isn't recorded as Sodax's Testchain asset manager ${testProxy.proxy}`,
+      'reviewed-programs sodax-message-validators-sonic: no validator set for Sodax\'s Testchain (perChain[91])',
+    ]);
     // The network's asset manager not among its programs (another proxy recorded on it).
     const other = await check3(world3(), R3, TABLE3.map((n) => (n.id === ('testchain' as never) ? { ...n, assetManager: '0x0000000000000000000000000000000000000abc' } : n)));
-    expect(other.failures).toEqual(['reviewed-programs Testchain: no program on it is Sodax\'s asset manager 0x0000000000000000000000000000000000000abc']);
-    expect(other.affects.map((a) => a.split(' ')[0])).toEqual(['sodax-asset-manager-testchain', 'sodax-owner-safe-testchain']);
+    expect(other.failures).toEqual([
+      'reviewed-programs Testchain: no program on it is Sodax\'s asset manager 0x0000000000000000000000000000000000000abc',
+      // The hub's record of Testchain's asset manager names the old one too.
+      'reviewed-programs sodax-hub-asset-manager-settings: spokeAssetManager[91] isn\'t recorded as Sodax\'s Testchain asset manager 0x0000000000000000000000000000000000000abc',
+    ]);
+    expect(other.affects.map((a) => a.split(' ')[0])).toEqual(['sodax-hub-asset-manager-settings', ...TESTCHAIN_PROGRAMS]);
   });
 
   it('a program on a network the record doesn’t have, or of the other kind, fails and is affected', async () => {
     const nowhere = await check3(world3(), { ...R3, programs: [...R3.programs, { ...testProxy, id: 'sodax-asset-manager-nowhere', network: 'nowhere' }] });
-    expect(nowhere.failures).toEqual(['reviewed-programs sodax-asset-manager-nowhere: the record has no EVM network "nowhere"']);
+    expect(nowhere.failures).toEqual([`reviewed-programs sodax-asset-manager-nowhere: its owner ${testProxy.owner} is no Safe or proxy recorded on "nowhere"`, 'reviewed-programs sodax-asset-manager-nowhere: the record has no EVM network "nowhere"']);
     expect(nowhere.affects).toEqual(['sodax-asset-manager-nowhere differs or wasn’t read: no reviewed reading names it']);
     const wrongKind = await check3(world3(), { ...R3, programs: [...R3.programs, { ...stellar, id: 'sodax-asset-manager-stellar-on-base', network: 'base' }] });
     expect(wrongKind.failures).toEqual(['reviewed-programs sodax-asset-manager-stellar-on-base: the record has no Stellar network "base"']);
@@ -681,20 +979,99 @@ describe('the record', () => {
 
   it('every program is on the verified list for that exact chain, and is what the mainnet demo reads', () => {
     const chainId = { sonic: 146, base: 8453 } as const;
+    // Not programs a user's transaction names, so not on the verified list: the code those programs run the deposit
+    // through, each pinned in core (the shared reader's vault and hub-asset table).
+    const hubAssets = new Set(SODAX_HUB_ASSETS.map((h) => h.hubAsset.toLowerCase()));
+    // The message layer is the address the hub asset manager's own slot 0 names (its `connection`, recorded below).
+    const messageLayer = R.programs.find((p): p is EvmStorageRecord => p.id === 'sodax-hub-asset-manager-settings')!.words.find((w) => w.label === 'connection')!.value;
+    const inner = (p: (typeof R.programs)[number]) =>
+      p.kind === 'evm-pointed-code' || (p.kind === 'evm-proxy' && (p.proxy === MAINNET_DEMO.sodaxBridge.vault.toLowerCase() || (hubAssets.has(p.proxy) && p.network === 'sonic') || `0x${p.proxy.slice(2).padStart(64, '0')}` === messageLayer));
     for (const p of R.programs) {
-      if (p.kind === 'evm-safe') continue;
+      if (p.kind === 'evm-safe' || p.kind === 'evm-pointed-code' || p.kind === 'evm-storage' || inner(p)) continue;
       const on = VERIFIED_CONTRACTS.find((v) =>
         p.kind === 'evm-proxy' ? v.chain.kind === 'evm' && v.chain.chainId === chainId[p.network as keyof typeof chainId] && v.address.toLowerCase() === p.proxy : v.chain.kind === 'stellar' && v.chain.networkPassphrase === STELLAR_MAINNET_PASSPHRASE && v.address === p.contract,
       );
       expect(on?.name, p.id).toBe(p.name);
     }
-    const ids = (p: (typeof R.programs)[number]) => (p.kind === 'evm-proxy' ? p.proxy : p.kind === 'stellar-contract' ? p.contract : p.address);
+    // The inner ones: the vault, all six hub assets of the table (each once, on Sonic), the hub wallet's code named by
+    // the recorded wallet factory.
+    const recordedHubAssets = R.programs.filter((p): p is EvmProxyRecord => p.kind === 'evm-proxy' && hubAssets.has(p.proxy));
+    expect(recordedHubAssets.map((p) => p.proxy).sort()).toEqual([...hubAssets].sort());
+    expect(R.programs.filter((p) => inner(p) && !p.id.startsWith('sodax-message-layer-')).every((p) => p.network === 'sonic')).toBe(true);
+    // The message layer on both EVM chains, at the one address.
+    expect(R.programs.filter((p) => p.kind === 'evm-proxy' && `0x${p.proxy.slice(2).padStart(64, '0')}` === messageLayer).map((p) => p.network).sort()).toEqual(['base', 'sonic']);
+    const factory = R.programs.find((p): p is EvmProxyRecord => p.kind === 'evm-proxy' && p.proxy === MAINNET_DEMO.sodaxBridge.hubWalletFactory.toLowerCase())!;
+    expect(R.programs.find((p) => p.id === 'sodax-hub-wallet')).toMatchObject({ kind: 'evm-pointed-code', network: 'sonic', holder: factory.proxy, slot: '0x0' });
+    expect(R.programs.find((p) => p.id === 'sodax-usdc-vault')).toMatchObject({ kind: 'evm-proxy', network: 'sonic', proxy: MAINNET_DEMO.sodaxBridge.vault.toLowerCase() });
+    const ids = (p: (typeof R.programs)[number]) => (p.kind === 'evm-proxy' ? p.proxy : p.kind === 'stellar-contract' ? p.contract : p.kind === 'evm-safe' ? p.address : p.kind === 'evm-storage' ? p.contract : p.implementation);
     const all = R.programs.map(ids);
     expect(all).toContain(MAINNET_DEMO.sodaxIntents.toLowerCase());
     expect(all).toContain(MAINNET_DEMO.sodaxBridge.hubAssetManager.toLowerCase());
     expect(all).toContain(MAINNET_DEMO.sodaxBridge.hubWalletFactory.toLowerCase());
     expect(all).toContain(MAINNET_DEMO.evm[8453]!.sodaxAssetManager.toLowerCase());
     expect(all).toContain(MAINNET_DEMO.stellar.sodaxAssetManager);
+  });
+
+  it('each storage word’s slot is derived again from its layout, and its value agrees with the rest of the record and core', () => {
+    const k = (hex: string) => `0x${bytesToHex(keccak_256(hexToBytes(hex.replace(/^0x/u, ''))))}`;
+    const pad = (v: bigint | number | string) => BigInt(v).toString(16).padStart(64, '0');
+    const at = (base: string, i: number) => `0x${pad(BigInt(base) + BigInt(i))}`;
+    const map = (key: number, slot: number) => k(pad(key) + pad(slot));
+    const bytesKey = (key: string, inner: string) => k(key.replace(/^0x/u, '') + inner.slice(2));
+    const xdr = (c: string) => `0x0000001200000001${Buffer.from(StrKey.decodeContract(c)).toString('hex')}`;
+    const ham = R.programs.find((p): p is EvmStorageRecord => p.id === 'sodax-hub-asset-manager-settings')!;
+    const slot = (r: EvmStorageRecord, label: string) => BigInt(r.words.find((w) => w.label === label)!.slot);
+    const value = (r: EvmStorageRecord, label: string) => r.words.find((w) => w.label === label)!.value;
+    const addrWord = (a: string) => `0x${a.toLowerCase().slice(2).padStart(64, '0')}`;
+    expect(slot(ham, 'connection')).toBe(0n);
+    expect(slot(ham, 'walletFactory')).toBe(1n);
+    expect(value(ham, 'walletFactory')).toBe(addrWord(MAINNET_DEMO.sodaxBridge.hubWalletFactory));
+    for (const c of [30, 27]) expect(slot(ham, `relayMode[${c}]`)).toBe(BigInt(map(c, 8)));
+    expect(slot(ham, 'spokeAssetManager[30]')).toBe(BigInt(map(30, 3)));
+    expect(value(ham, 'spokeAssetManager[30]')).toBe(`${MAINNET_DEMO.evm[8453]!.sodaxAssetManager.toLowerCase()}${'0'.repeat(22)}28`);
+    expect(slot(ham, 'spokeAssetManager[27]')).toBe(BigInt(map(27, 3)));
+    const stellarAm = xdr(MAINNET_DEMO.stellar.sodaxAssetManager).slice(2);
+    expect(slot(ham, 'spokeAssetManager[27] data 0')).toBe(BigInt(k(map(27, 3))));
+    expect(slot(ham, 'spokeAssetManager[27] data 1')).toBe(BigInt(at(k(map(27, 3)), 1)));
+    expect(value(ham, 'spokeAssetManager[27]')).toBe(`0x${pad(stellarAm.length + 1)}`);
+    expect(value(ham, 'spokeAssetManager[27] data 0').slice(2) + value(ham, 'spokeAssetManager[27] data 1').slice(2)).toBe(stellarAm.padEnd(128, '0'));
+    // The token map: every hub asset of core's table, from its token's own key (an EVM token's 20 bytes, the zero
+    // address for the chain's coin, a Stellar asset contract's ScVal XDR).
+    for (const h of SODAX_HUB_ASSETS) {
+      const net = SODAX_NETWORKS.find((n) => n.id === h.network)!;
+      const relay = net.relayChainId;
+      const key = net.kind === 'evm' ? (h.spoke === 'native' ? ZERO_ADDRESS : h.spoke.toLowerCase()) : xdr(h.assetContract!);
+      const label = `assets[${relay}][${h.symbol}]`;
+      expect(slot(ham, label), label).toBe(BigInt(bytesKey(key, map(relay, 4))));
+      expect(value(ham, label), label).toBe(addrWord(h.hubAsset));
+    }
+    // The validator sets: the array's length at its slot, its items from keccak256(slot), the struct's threshold next.
+    const message = R.programs.find((p): p is EvmProxyRecord => p.id === 'sodax-message-layer-sonic')!;
+    expect(value(ham, 'connection')).toBe(addrWord(message.proxy));
+    for (const id of ['sodax-message-validators-sonic', 'sodax-message-validators-base']) {
+      const v = R.programs.find((p): p is EvmStorageRecord => p.id === id)!;
+      expect(v.contract).toBe(message.proxy);
+      expect(slot(v, 'chainId')).toBe(2n);
+      expect(slot(v, 'validators length')).toBe(3n);
+      expect(slot(v, 'validatorsThreshold')).toBe(4n);
+      const arr = (prefix: string, base: string) => {
+        const n = Number(BigInt(value(v, `${prefix}validators length`)));
+        expect(slot(v, `${prefix}validators length`)).toBe(BigInt(base));
+        for (let i = 0; i < n; i++) expect(slot(v, `${prefix}validators[${i}]`), `${id} ${prefix}${i}`).toBe(BigInt(at(k(pad(base)), i)));
+        expect(v.words.filter((w) => w.label.startsWith(`${prefix}validators[`))).toHaveLength(n);
+        return n;
+      };
+      const n = arr('', '0x3');
+      expect(Number(BigInt(value(v, 'validatorsThreshold')))).toBeLessThanOrEqual(n);
+      if (v.network === 'sonic') {
+        expect(value(v, 'chainId')).toBe(`0x${pad(146)}`);
+        for (const c of [30, 27]) {
+          const m = arr(`perChain[${c}] `, map(c, 5));
+          expect(slot(v, `perChain[${c}] threshold`)).toBe(BigInt(at(map(c, 5), 1)));
+          expect(Number(BigInt(value(v, `perChain[${c}] threshold`)))).toBeLessThanOrEqual(m);
+        }
+      } else expect(value(v, 'chainId')).toBe(`0x${pad(30)}`);
+    }
   });
 
   it('every value is well formed: lowercase addresses, 32-byte hashes, ids unique, the owner Safe recorded on each chain', () => {
@@ -706,7 +1083,31 @@ describe('the record', () => {
         for (const a of [p.proxy, p.implementation, p.owner, p.eip1967Admin, p.eip1967Beacon]) expect(a).toMatch(addr);
         for (const h of [p.proxyCodeHash, p.implementationCodeHash]) expect(h).toMatch(hash);
         expect(p.implementation).not.toBe(ZERO_ADDRESS);
-        expect(R.programs.some((s) => s.kind === 'evm-safe' && s.network === p.network && s.address === p.owner), `${p.id}'s owner Safe`).toBe(true);
+        // The owner is a recorded Safe, or a recorded program on the same chain (the hub assets' owner is the hub asset
+        // manager, which the Safe upgrades and acts through): either way watched.
+        const owner = R.programs.find((s) => s.network === p.network && ((s.kind === 'evm-safe' && s.address === p.owner) || (s.kind === 'evm-proxy' && s.proxy === p.owner && s.id !== p.id)));
+        expect(owner, `${p.id}'s owner`).toBeDefined();
+        if (owner?.kind === 'evm-proxy') expect(R.programs.some((s) => s.kind === 'evm-safe' && s.network === p.network && s.address === owner.owner), `${owner.id}'s owner Safe`).toBe(true);
+      } else if (p.kind === 'evm-pointed-code') {
+        for (const a of [p.holder, p.implementation]) expect(a).toMatch(addr);
+        expect(p.implementationCodeHash).toMatch(hash);
+        expect(p.slot).toMatch(/^0x[0-9a-f]{1,64}$/u);
+        expect(p.implementation).not.toBe(ZERO_ADDRESS);
+        // No upgrade path, and how that was proven: the check reads the opcodes again on every run.
+        expect(p.upgradeOpcodes).toEqual([]);
+        expect(p.immutable).toMatch(/DELEGATECALL.*SELFDESTRUCT/u);
+        expect(R.programs.some((s) => s.kind === 'evm-proxy' && s.network === p.network && s.proxy === p.holder), `${p.id}'s holder`).toBe(true);
+      } else if (p.kind === 'evm-storage') {
+        expect(p.contract).toMatch(addr);
+        expect(R.programs.some((s) => s.kind === 'evm-proxy' && s.network === p.network && s.proxy === p.contract), `${p.id}'s contract`).toBe(true);
+        expect(p.words.length).toBeGreaterThan(0);
+        expect(new Set(p.words.map((w) => w.label)).size, p.id).toBe(p.words.length);
+        expect(new Set(p.words.map((w) => BigInt(w.slot))).size, p.id).toBe(p.words.length);
+        for (const w of p.words) {
+          expect(w.slot, `${p.id} ${w.label}`).toMatch(/^0x[0-9a-f]{1,64}$/u);
+          expect(w.value, `${p.id} ${w.label}`).toMatch(hash);
+        }
+        expect(p.layout.length).toBeGreaterThan(0);
       } else if (p.kind === 'evm-safe') {
         for (const a of [p.address, p.singleton, p.guard, p.fallbackHandler, ...p.owners, ...p.modules]) expect(a).toMatch(addr);
         expect(p.codeHash).toMatch(hash);

@@ -8,7 +8,9 @@
 // - The sample's `./sodax` module (getSodax). It gets an offline Sodax instance instead. Fetch is refused. The hub-wallet
 //   read is answered from the factory's recorded answers (D476, read on Sonic 2026-11-09). Sonic's simulation is skipped
 //   (`skipSimulation`: it checks and builds nothing). A Stellar deposit is captured as the SDK's own `buildDepositCall`
-//   arguments, as in capture-sodax-requests.mjs. The bridge limit read is answered "no limit".
+//   arguments, as in capture-sodax-requests.mjs. The bridge limit read is answered "no limit". The Stellar receiver
+//   check (since @sodax/sdk 2.4.0: the account exists and holds the token's trustline, a Horizon read) is answered
+//   "ready" for the capture's own Stellar user.
 // - `Date.now`, fixed at NOW (2026-11-06 12:00 UTC), so the deadline is NOW + 600 s.
 //
 // Reads the sample's source and installed SDK and changes nothing there (the bundle is written to a temporary folder).
@@ -48,6 +50,10 @@ export function getSodax() {
     const op = sodax.spoke.stellar.buildDepositCall(p);
     const args = op.body().invokeHostFunctionOp().hostFunction().invokeContract().args().map((a) => a.toXDR('base64'));
     return { from: p.srcAddress, to: sodax.config.getChainConfig(p.srcChainKey).addresses.assetManager, value: BigInt(p.amount), data: args };
+  };
+  sodax.spoke.stellar.checkDestination = async ({ address }) => {
+    if (address !== USER) throw new Error('unexpected Stellar receiver ' + address);
+    return { ready: true };
   };
   const createIntent = sodax.swaps.createIntent.bind(sodax.swaps);
   sodax.swaps.createIntent = (o) => createIntent({ ...o, skipSimulation: true });

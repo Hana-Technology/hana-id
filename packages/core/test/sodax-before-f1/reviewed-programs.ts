@@ -1,6 +1,7 @@
 // FROZEN (test only): packages/core/src/reviewed-programs.ts exactly as it was at 0d601a63 (origin/next, before Sodax piece F1 made
 // the shared code general for many EVM networks), unchanged but for its imports of unchanged modules, re-pointed to
-// ../../src/. For sodax-f1-differential.test.ts: the code before F1 and after it must agree on every fixture. Never
+// ../../src/, and for the entries' `code` lists and their comment, which PR 493 (the upgrade watch's gaps) changed on
+// next after that commit: they are next's as F1 merges it, so the before is next's code without F1. For sodax-f1-differential.test.ts: the code before F1 and after it must agree on every fixture. Never
 // edit it; a later, deliberate change to what Base or Stellar read deletes this folder and states its change in its tests.
 
 // Journear's reviewed program calls (simpler approvals piece 6, piece C; D1078; the procedure in
@@ -129,7 +130,11 @@ export interface ReviewedProgramCall {
   readonly title: string;
   /** Where the address, role and call shape come from (https; packages at an exact version). */
   readonly sources: readonly string[];
-  /** The upgrade watch's records (scripts/lib/reviewed-programs-record.ts ids) of every program the reading names. */
+  /**
+   * The upgrade watch's records (scripts/lib/reviewed-programs-record.ts ids) of every contract the entry relies on: the
+   * programs the reading names, the hub wallet's code, the hub assets and the vault it runs through, the asset manager
+   * that delivers on the other chain, and the owner Safes.
+   */
   readonly code: readonly string[];
   /** Questions still open: while any is, the entry is absent. */
   readonly waitsOn: readonly ReviewedCallWait[];
@@ -143,7 +148,26 @@ const SODAX_TYPES = 'https://unpkg.com/@sodax/types@2.2.0/dist';
 const SODAX_SDK = 'https://unpkg.com/@sodax/sdk@2.2.0/dist';
 const SODAX_DEPLOYMENTS = 'https://docs.sodax.com/developers/deployments/mainnet';
 const SODAX_INTENTS_DOC = 'https://docs.sodax.com/developers/technical-overview/intents';
-const HUB_CODE = ['sodax-intents', 'sodax-hub-asset-manager', 'sodax-hub-wallet-factory'] as const;
+// Every upgrade-watch record a reading relies on (scripts/lib/reviewed-programs-record.ts), so a change in any of them
+// names the entry as affected: the asset manager the user's transaction goes to, the hub programs and the hub wallet's
+// own code (which the factory names; added 2026-12-16 after a draft review), the hub asset tokens it may
+// spend or pay out, the vault a bridge runs on, the asset manager that delivers on the other chain, the message layer
+// and its validators on each EVM chain, the hub asset manager's settings (relay modes, token map), and who can change
+// each (the owner Safe on each EVM chain; the Stellar asset manager's record holds its own admin).
+const HUB = [
+  'sodax-hub-asset-manager',
+  'sodax-hub-asset-manager-settings',
+  'sodax-hub-wallet-factory',
+  'sodax-hub-wallet',
+  'sodax-message-layer-sonic',
+  'sodax-message-validators-sonic',
+  'sodax-owner-safe-sonic',
+] as const;
+const HUB_ASSETS_BASE = ['sodax-hub-asset-base-eth', 'sodax-hub-asset-base-usdc', 'sodax-hub-asset-base-eurc'] as const;
+const HUB_ASSETS_STELLAR = ['sodax-hub-asset-stellar-xlm', 'sodax-hub-asset-stellar-usdc', 'sodax-hub-asset-stellar-eurc'] as const;
+const BRIDGE_CODE = ['sodax-usdc-vault', 'sodax-hub-asset-base-usdc', 'sodax-hub-asset-stellar-usdc'] as const;
+const BASE_SPOKE = ['sodax-asset-manager-base', 'sodax-message-layer-base', 'sodax-message-validators-base', 'sodax-owner-safe-base'] as const;
+const STELLAR_SPOKE = ['sodax-asset-manager-stellar'] as const;
 const EVM_DEPOSIT = 'transfer(address,bytes,uint256,bytes)';
 const STELLAR_DEPOSIT = 'transfer(from: address, token: address, amount: u128, to: bytes, data: bytes)';
 
@@ -162,7 +186,7 @@ export const REVIEWED_PROGRAMS: readonly ReviewedProgramCall[] = Object.freeze([
     deliversOn: 'Stellar',
     title: 'Swap on Sodax',
     sources: Object.freeze([SODAX_TYPES, SODAX_DEPLOYMENTS, SODAX_SDK, SODAX_INTENTS_DOC]),
-    code: Object.freeze(['sodax-asset-manager-base', ...HUB_CODE]),
+    code: Object.freeze([...BASE_SPOKE, 'sodax-intents', ...HUB, ...HUB_ASSETS_BASE, ...HUB_ASSETS_STELLAR, ...STELLAR_SPOKE]),
     waitsOn: Object.freeze(['S1'] as const),
     review: null,
   }),
@@ -176,7 +200,7 @@ export const REVIEWED_PROGRAMS: readonly ReviewedProgramCall[] = Object.freeze([
     deliversOn: 'Stellar',
     title: 'Move USDC to Stellar',
     sources: Object.freeze([SODAX_TYPES, SODAX_DEPLOYMENTS, SODAX_SDK]),
-    code: Object.freeze(['sodax-asset-manager-base', 'sodax-hub-asset-manager', 'sodax-hub-wallet-factory']),
+    code: Object.freeze([...BASE_SPOKE, ...HUB, ...BRIDGE_CODE, ...STELLAR_SPOKE]),
     waitsOn: Object.freeze([]),
     review: null,
   }),
@@ -190,7 +214,7 @@ export const REVIEWED_PROGRAMS: readonly ReviewedProgramCall[] = Object.freeze([
     deliversOn: 'Base',
     title: 'Swap on Sodax',
     sources: Object.freeze([SODAX_TYPES, SODAX_DEPLOYMENTS, SODAX_SDK, SODAX_INTENTS_DOC]),
-    code: Object.freeze(['sodax-asset-manager-stellar', ...HUB_CODE]),
+    code: Object.freeze([...STELLAR_SPOKE, 'sodax-intents', ...HUB, ...HUB_ASSETS_STELLAR, ...HUB_ASSETS_BASE, ...BASE_SPOKE]),
     waitsOn: Object.freeze(['S1'] as const),
     review: null,
   }),
@@ -204,7 +228,7 @@ export const REVIEWED_PROGRAMS: readonly ReviewedProgramCall[] = Object.freeze([
     deliversOn: 'Base',
     title: 'Move USDC to Base',
     sources: Object.freeze([SODAX_TYPES, SODAX_DEPLOYMENTS, SODAX_SDK]),
-    code: Object.freeze(['sodax-asset-manager-stellar', 'sodax-hub-asset-manager', 'sodax-hub-wallet-factory']),
+    code: Object.freeze([...STELLAR_SPOKE, ...HUB, ...BRIDGE_CODE, ...BASE_SPOKE]),
     waitsOn: Object.freeze([]),
     review: null,
   }),

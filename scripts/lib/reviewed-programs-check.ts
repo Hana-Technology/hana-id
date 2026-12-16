@@ -11,6 +11,12 @@
 //       admin and beacon slots, the OpenZeppelin v5 Ownable slot (its owner);
 //     - the owning Safe: its code hash, singleton (slot 0), threshold (slot 4), owners (slot 2's list), modules (slot
 //       1's list), guard and fallback handler;
+//     - code a recorded proxy names in a storage slot (the hub wallet's code, in the wallet factory's slot 0): the
+//       address the slot holds, that code's hash, and that the code has no upgrade opcode (DELEGATECALL, CALLCODE,
+//       SELFDESTRUCT; PUSH data skipped);
+//     - settings a recorded program keeps in storage (the hub asset manager's message layer, wallet factory, relay
+//       modes, spoke asset managers and token-to-hub-asset map; the message layer's validator sets): each recorded
+//       word, as it is;
 //   Stellar (Soroban RPC): the network passphrase (`getNetwork`), the latest ledger's age and the two providers' gap
 //     (`getHealth`, and each answer's `latestLedger`), the contract instance's Wasm hash and its stored `Admin`,
 //     and that admin account's thresholds and signers;
@@ -27,12 +33,14 @@
 import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
 import { Address, Keypair, StrKey, xdr } from '@stellar/stellar-base';
-import { REVIEWED_PROGRAMS, SODAX_FEE_READING, SODAX_NETWORKS, type SodaxNetwork } from '@hana-id/core/decode';
+import { REVIEWED_PROGRAMS, SODAX_FEE_READING, SODAX_HUB_ASSETS, SODAX_NETWORKS, type SodaxHubAsset, type SodaxNetwork } from '@hana-id/core/decode';
 import { type Manifest, loadEnv } from '@hana-id/env';
 import { CliError, parseCli } from './cli.ts';
 import {
   type EvmNetworkRecord,
+  type EvmPointedCodeRecord,
   type EvmProxyRecord,
+  type EvmStorageRecord,
   type ProgramNetwork,
   type ProgramProvider,
   type ReviewedProgramRecord,
@@ -133,6 +141,8 @@ interface EvmReader {
   word(address: string, slot: string): Promise<string>;
   address(address: string, slot: string): Promise<string>;
   codeHash(address: string): Promise<string>;
+  /** The runtime code itself, never empty (as `codeHash` refuses it). */
+  code(address: string): Promise<string>;
 }
 
 function evmReader(fetchFn: typeof fetch, url: string, block: number): EvmReader {
@@ -144,6 +154,16 @@ function evmReader(fetchFn: typeof fetch, url: string, block: number): EvmReader
     if (!WORD_RE.test(v)) throw new ProgramReadError(`${label} eth_getStorageAt ${address} ${slot}: not a 32-byte word`);
     return v.toLowerCase();
   };
+  /** The code and its hash: never of an empty answer. */
+  const code = async (address: string): Promise<{ code: string; hash: string }> => {
+    const v = await rpc(fetchFn, url, 'eth_getCode', [address, at]);
+    if (typeof v !== 'string') throw new ProgramReadError(`${label} eth_getCode ${address}: malformed code`);
+    try {
+      return { code: v.toLowerCase(), hash: codeHash(v, address) };
+    } catch (e) {
+      throw new ProgramReadError(`${label} eth_getCode ${address}: ${(e as Error).message}`);
+    }
+  };
   return {
     label,
     word,
@@ -153,15 +173,32 @@ function evmReader(fetchFn: typeof fetch, url: string, block: number): EvmReader
       return `0x${w.slice(26)}`;
     },
     async codeHash(address) {
-      const v = await rpc(fetchFn, url, 'eth_getCode', [address, at]);
-      if (typeof v !== 'string') throw new ProgramReadError(`${label} eth_getCode ${address}: malformed code`);
-      try {
-        return codeHash(v, address);
-      } catch (e) {
-        throw new ProgramReadError(`${label} eth_getCode ${address}: ${(e as Error).message}`);
-      }
+      return (await code(address)).hash;
+    },
+    async code(address) {
+      return (await code(address)).code;
     },
   };
+}
+
+/** The opcodes that would give code an upgrade path: run other code as itself, or be replaced. */
+const UPGRADE_OPCODES: Readonly<Record<number, string>> = Object.freeze({ 0xf2: 'CALLCODE', 0xf4: 'DELEGATECALL', 0xff: 'SELFDESTRUCT' });
+
+/**
+ * Which of DELEGATECALL, CALLCODE and SELFDESTRUCT `code` holds, read as instructions from the start (PUSH1 to PUSH32
+ * data skipped, as the EVM does): sorted, each once. A byte that only looks like one inside PUSH data is not one. The
+ * trailing metadata is read as instructions too, so a false "found" is possible, a false "none" is not.
+ */
+export function upgradeOpcodes(code: string): string[] {
+  if (!HEX_RE.test(code) || code === '0x') throw new ProgramReadError('no code to read opcodes from');
+  const b = hexToBytes(code.slice(2));
+  const found = new Set<string>();
+  for (let i = 0; i < b.length; i++) {
+    const op = b[i]!;
+    if (op >= 0x60 && op <= 0x7f) i += op - 0x5f;
+    else if (UPGRADE_OPCODES[op]) found.add(UPGRADE_OPCODES[op]!);
+  }
+  return [...found].sort();
 }
 
 /** `keccak256(pad32(key) . pad32(slot))`: a Solidity mapping's entry. */
@@ -208,6 +245,12 @@ export interface SafeRead {
   fallbackHandler: string;
 }
 
+export interface EvmPointedCodeRead {
+  implementation: string;
+  implementationCodeHash: string;
+  upgradeOpcodes: string[];
+}
+
 export interface StellarContractRead {
   wasmHash: string;
   admin: string;
@@ -230,6 +273,23 @@ export async function readEvmProxy(r: EvmReader, p: EvmProxyRecord): Promise<Evm
     eip1967Beacon: await r.address(p.proxy, EIP1967_BEACON_SLOT),
   };
 }
+
+export async function readPointedCode(r: EvmReader, c: EvmPointedCodeRecord): Promise<EvmPointedCodeRead> {
+  const implementation = await r.address(c.holder, c.slot);
+  if (implementation === ZERO_ADDRESS) throw new ProgramReadError(`${r.label}: ${c.holder} names no code (slot ${c.slot} is zero)`);
+  const code = await r.code(implementation);
+  return { implementation, implementationCodeHash: codeHash(code, implementation), upgradeOpcodes: upgradeOpcodes(code) };
+}
+
+/** Each recorded word of `s`, by its label. */
+export async function readStorageWords(r: EvmReader, s: EvmStorageRecord): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  for (const w of s.words) out[w.label] = await r.word(s.contract, w.slot);
+  return out;
+}
+
+/** The record's words as `readStorageWords` gives them: what `judge` compares. */
+export const recordedWords = (s: EvmStorageRecord): Record<string, string> => Object.fromEntries(s.words.map((w) => [w.label, w.value]));
 
 export async function readSafe(r: EvmReader, s: SafeRecord): Promise<SafeRead> {
   const codeHashValue = await r.codeHash(s.address);
@@ -378,7 +438,9 @@ async function evmBlock(fetchFn: typeof fetch, url: string, at: 'latest' | numbe
   return { number, timestamp: quantity(b.timestamp, label, 'eth_getBlockByNumber'), hash: b.hash.toLowerCase() };
 }
 
-async function checkEvmNetwork(out: ReviewedProgramsResult, key: ProgramNetwork, net: EvmNetworkRecord, programs: readonly (EvmProxyRecord | SafeRecord)[], fetchFn: typeof fetch, nowS: number): Promise<void> {
+type EvmProgramRecord = EvmProxyRecord | SafeRecord | EvmPointedCodeRecord | EvmStorageRecord;
+
+async function checkEvmNetwork(out: ReviewedProgramsResult, key: ProgramNetwork, net: EvmNetworkRecord, programs: readonly EvmProgramRecord[], fetchFn: typeof fetch, nowS: number): Promise<void> {
   const problem = providersProblem(net);
   if (problem) out.failures.push(problem);
   // Each provider on the recorded chain, its latest block fresh, the two close; every read then at the lower one,
@@ -438,6 +500,14 @@ async function checkEvmNetwork(out: ReviewedProgramsResult, key: ProgramNetwork,
           const v = await readEvmProxy(r, p);
           out.lines.push(`  ${TAG}  ${p.name} ${p.proxy} on ${net.name} via ${h.label} at block ${block}: implementation ${v.implementation} (code ${v.implementationCodeHash}), owner ${v.owner}, proxy code ${v.proxyCodeHash}, EIP-1967 admin ${show(v.eip1967Admin)}, beacon ${show(v.eip1967Beacon)}`);
           reads.push({ label: h.label, read: v });
+        } else if (p.kind === 'evm-pointed-code') {
+          const v = await readPointedCode(r, p);
+          out.lines.push(`  ${TAG}  ${p.name} on ${net.name} via ${h.label} at block ${block}: ${p.holder} slot ${p.slot} names ${v.implementation} (code ${v.implementationCodeHash}), upgrade opcodes ${show(v.upgradeOpcodes)}`);
+          reads.push({ label: h.label, read: v });
+        } else if (p.kind === 'evm-storage') {
+          const v = await readStorageWords(r, p);
+          out.lines.push(`  ${TAG}  ${p.name} ${p.contract} on ${net.name} via ${h.label} at block ${block}: ${Object.entries(v).map(([k, w]) => `${k} ${w}`).join(', ')}`);
+          reads.push({ label: h.label, read: v });
         } else {
           const v = await readSafe(r, p);
           out.lines.push(`  ${TAG}  owner Safe ${p.address} on ${net.name} via ${h.label} at block ${block}: ${v.threshold} of ${v.owners.length} (${v.owners.join(' ')}), singleton ${v.singleton}, code ${v.codeHash}, modules ${show(v.modules)}, guard ${show(v.guard)}, fallback handler ${show(v.fallbackHandler)}`);
@@ -448,7 +518,7 @@ async function checkEvmNetwork(out: ReviewedProgramsResult, key: ProgramNetwork,
         reads.push({ label: h.label, read: null });
       }
     }
-    judge(out, p.id, p, reads);
+    judge(out, p.id, p.kind === 'evm-storage' ? recordedWords(p) : p, reads);
   }
 }
 
@@ -513,21 +583,36 @@ async function checkStellar(out: ReviewedProgramsResult, key: ProgramNetwork, ne
   if (ledgersOk && latest.length === programs.length * live.length && latest.length > 0) out.at[key] = Math.min(...latest);
 }
 
-/** Every program in the record, on both providers of its network. Never throws for what a provider answers. */
 /** Sodax's hub, as the record keys it: Sonic, chain 146. */
 const HUB = { key: 'sonic', chainId: 146 } as const;
 
+/** A 32-byte storage word's low 20 bytes, as a lowercase address. */
+const wordAddress = (w: string): string => `0x${w.slice(-40).toLowerCase()}`;
+/** A 20-byte `bytes` value as Solidity stores it short, in one word: the bytes, then 2 × 20 at the end. */
+const shortBytesWord = (address: string): string => `0x${address.slice(2).toLowerCase()}${'0'.repeat(22)}28`;
+
 /**
- * Where the record's networks disagree with Sodax's own network table (packages/core's sodax-networks.ts, what the
- * reviewed calls read with), before any provider is asked: the hub keyed `sonic` on chain 146; every other key a Sodax
- * network id, of that network's kind, with its name and its chain id (EVM) or passphrase (Stellar), and a program on it
- * at that network's asset manager; every Sodax network in the record. A record keyed wrongly (another chain's values
- * under `base`, say) would otherwise pass: Sodax's EVM spokes share one proxy, implementation and code hash.
+ * Where the record disagrees with Sodax's own tables (packages/core's sodax-networks.ts and sodax-hub-assets.ts, what
+ * the reviewed calls read with), before any provider is asked. A record keyed or shaped wrongly would otherwise pass:
+ * Sodax's EVM spokes share one proxy, implementation and code hash, and one message layer address.
+ * - Networks: the hub keyed `sonic` on chain 146; every other key a Sodax network id, of that network's kind, with its
+ *   name and chain id (EVM) or passphrase (Stellar), and a program on it at that network's asset manager; every Sodax
+ *   network in the record.
+ * - The hub asset manager's settings (the storage record on Sonic with a `connection` word): for every Sodax network,
+ *   its `relayMode[relay id]` and `spokeAssetManager[relay id]` (for an EVM network, its asset manager), and for every
+ *   hub asset of the table an `assets[relay id][…]` word naming it.
+ * - The message layer (what `connection` names): its proxy and its validator set recorded on the hub and on every EVM
+ *   spoke, and the hub's validator set holding one per Sodax network (`perChain[relay id]`).
+ * - Ownership: a storage record's contract and a pointed code's holder are recorded proxies of the same network; each
+ *   proxy's owner is a Safe or a proxy recorded on the same network; each Safe owns a recorded proxy on its network.
  */
-export function recordNetworkProblems(record: ReviewedProgramRecord, networks: readonly SodaxNetwork[] = SODAX_NETWORKS): string[] {
+export function recordNetworkProblems(record: ReviewedProgramRecord, networks: readonly SodaxNetwork[] = SODAX_NETWORKS, hubAssets: readonly SodaxHubAsset[] = SODAX_HUB_ASSETS): string[] {
   const problems: string[] = [];
+  /** Keys that name the hub or a Sodax network rightly: only those are held to the shape below. */
+  const good = new Set<ProgramNetwork>();
   const hub = Object.hasOwn(record.networks, HUB.key) ? record.networks[HUB.key] : undefined;
   if (hub?.kind !== 'evm' || hub.chainId !== HUB.chainId) problems.push(`${TAG}: the record has no hub network "${HUB.key}" on chain ${HUB.chainId}`);
+  else good.add(HUB.key);
   for (const [key, net] of Object.entries(record.networks)) {
     if (key === HUB.key) continue;
     const sodax = networks.find((n) => n.id === key);
@@ -542,6 +627,7 @@ export function recordNetworkProblems(record: ReviewedProgramRecord, networks: r
       problems.push(`${TAG} ${net.name}: keyed ${JSON.stringify(key)} on ${was}, but Sodax's ${JSON.stringify(key)} is ${sodax.name} on ${is}`);
       continue;
     }
+    good.add(key);
     const manager = sodax.assetManager.toLowerCase();
     const onIt = record.programs.filter((p) => p.network === key);
     if (!onIt.some((p) => (p.kind === 'evm-proxy' ? p.proxy.toLowerCase() === manager : p.kind === 'stellar-contract' ? p.contract.toLowerCase() === manager : false))) {
@@ -549,9 +635,58 @@ export function recordNetworkProblems(record: ReviewedProgramRecord, networks: r
     }
   }
   for (const n of networks) if (!Object.hasOwn(record.networks, n.id)) problems.push(`${TAG}: the record has no network for Sodax's ${n.name} (${JSON.stringify(n.id)})`);
+
+  const proxies = record.programs.filter((p): p is EvmProxyRecord => p.kind === 'evm-proxy');
+  const proxyOn = (network: ProgramNetwork, address: string) => proxies.find((p) => p.network === network && p.proxy.toLowerCase() === address.toLowerCase());
+  const stored = record.programs.filter((p): p is EvmStorageRecord => p.kind === 'evm-storage');
+  const wordOf = (r: EvmStorageRecord, label: string) => r.words.find((w) => w.label === label);
+
+  // The hub asset manager's settings: every Sodax network and every hub asset of the table.
+  const settings = stored.find((r) => r.network === HUB.key && wordOf(r, 'connection') !== undefined);
+  if (!settings) problems.push(`${TAG}: the record watches no hub asset manager settings on Sonic (a storage record with a "connection" word)`);
+  else {
+    for (const n of networks) {
+      const relay = n.relayChainId;
+      if (!wordOf(settings, `relayMode[${relay}]`)) problems.push(`${TAG} ${settings.id}: no relayMode[${relay}] word for Sodax's ${n.name}`);
+      const spoke = wordOf(settings, `spokeAssetManager[${relay}]`);
+      if (!spoke || (n.kind === 'evm' && spoke.value.toLowerCase() !== shortBytesWord(n.assetManager))) problems.push(`${TAG} ${settings.id}: spokeAssetManager[${relay}] isn't recorded as Sodax's ${n.name} asset manager ${n.assetManager}`);
+      for (const h of hubAssets.filter((x) => x.network === n.id)) {
+        if (!settings.words.some((w) => w.label.startsWith(`assets[${relay}][`) && wordAddress(w.value) === h.hubAsset.toLowerCase() && /^0x0{24}/u.test(w.value))) {
+          problems.push(`${TAG} ${settings.id}: no assets[${relay}][…] word names the hub asset ${h.hubAsset} (${n.name} ${h.symbol})`);
+        }
+      }
+    }
+    // The message layer `connection` names: on the hub and on every EVM spoke, its proxy and its validator set.
+    const layer = wordAddress(wordOf(settings, 'connection')!.value);
+    for (const [key, net] of Object.entries(record.networks)) {
+      if (net.kind !== 'evm' || !good.has(key)) continue;
+      if (!proxyOn(key, layer) || !stored.some((r) => r.network === key && r.contract.toLowerCase() === layer)) problems.push(`${TAG} ${net.name}: the message layer ${layer} isn't recorded on it (its proxy and its validator set)`);
+    }
+    const hubValidators = stored.find((r) => r.network === HUB.key && r.contract.toLowerCase() === layer);
+    if (hubValidators) {
+      for (const n of networks) {
+        if (!wordOf(hubValidators, `perChain[${n.relayChainId}] validators length`) || !wordOf(hubValidators, `perChain[${n.relayChainId}] threshold`)) problems.push(`${TAG} ${hubValidators.id}: no validator set for Sodax's ${n.name} (perChain[${n.relayChainId}])`);
+      }
+    }
+  }
+
+  // Ownership, on each record's own network.
+  for (const p of record.programs) {
+    if (p.kind === 'evm-storage' && !proxyOn(p.network, p.contract)) problems.push(`${TAG} ${p.id}: ${p.contract} is no recorded proxy on ${JSON.stringify(p.network)}`);
+    if (p.kind === 'evm-pointed-code' && !proxyOn(p.network, p.holder)) problems.push(`${TAG} ${p.id}: ${p.holder} is no recorded proxy on ${JSON.stringify(p.network)}`);
+  }
+  const safes = record.programs.filter((p): p is SafeRecord => p.kind === 'evm-safe');
+  for (const p of proxies) {
+    const owner = p.owner.toLowerCase();
+    if (!safes.some((f) => f.network === p.network && f.address.toLowerCase() === owner) && !proxyOn(p.network, owner)) problems.push(`${TAG} ${p.id}: its owner ${p.owner} is no Safe or proxy recorded on ${JSON.stringify(p.network)}`);
+  }
+  for (const f of safes) {
+    if (!proxies.some((p) => p.network === f.network && p.owner.toLowerCase() === f.address.toLowerCase())) problems.push(`${TAG} ${f.id}: ${f.address} owns no recorded proxy on ${JSON.stringify(f.network)}`);
+  }
   return problems;
 }
 
+/** Every program in the record, on both providers of its network. Never throws for what a provider answers. */
 export async function checkReviewedPrograms(opts: { fetch: typeof fetch; now?: () => Date; record?: ReviewedProgramRecord; networks?: readonly SodaxNetwork[] }): Promise<ReviewedProgramsResult> {
   const record: ReviewedProgramRecord = opts.record ?? REVIEWED_PROGRAM_RECORD;
   const out: ReviewedProgramsResult = { lines: [], failures: [], at: {}, affects: [] };
@@ -570,7 +705,7 @@ export async function checkReviewedPrograms(opts: { fetch: typeof fetch; now?: (
   }
   for (const [key, net] of networks) {
     if (net.kind !== 'evm') continue;
-    const programs = record.programs.filter((p): p is EvmProxyRecord | SafeRecord => p.kind !== 'stellar-contract' && p.network === key);
+    const programs = record.programs.filter((p): p is EvmProgramRecord => p.kind !== 'stellar-contract' && p.network === key);
     if (programs.length > 0) await checkEvmNetwork(out, key, net, programs, opts.fetch, nowS);
   }
   for (const [key, net] of networks) {
@@ -597,7 +732,9 @@ export async function checkReviewedPrograms(opts: { fetch: typeof fetch; now?: (
 export const CHECK_REVIEWED_PROGRAMS_USAGE = `Usage: check-reviewed-programs.ts <env>
   Read-only. For every Sodax program in scripts/lib/reviewed-programs-record.ts (mainnet: the same record for every
   env), on both recorded public providers of its network: EVM (Sonic and each spoke) the proxy's EIP-1967 implementation and
-  its code hash, the owner and the owning Safe's signers, threshold, modules, guard and fallback handler; Stellar the
+  its code hash, the owner and the owning Safe's signers, threshold, modules, guard and fallback handler, and the hub
+  wallet's code as the wallet factory names it (address, code hash, no upgrade opcode), and the recorded storage
+  words of the hub asset manager's settings and the message layer's validator sets; Stellar the
   contract's Wasm hash and its Admin's signers. Any difference from the record, the providers disagreeing, a provider
   down, behind, stuck on an old block or ledger, or answering empty is a failure (exit 1). Nothing signs, nothing is
   sent.`;

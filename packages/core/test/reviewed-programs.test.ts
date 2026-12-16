@@ -137,7 +137,7 @@ describe('the entries as the build pins them', () => {
     for (const e of REVIEWED_PROGRAMS.filter((x) => x.reading === 'swap')) expect(isLiveReviewedCall({ ...e, review: reviewOf(e) }, TEST_NOTES)).toBe(false);
   });
 
-  it('names a program on Journear’s verified list for that exact network, with https sources at the pinned SDK version', () => {
+  it('names a program on Journear’s verified list for that exact network, with https sources at the SDK version the entries were drafted against (2.2.0; the two people re-read them at the pinned one)', () => {
     for (const e of REVIEWED_PROGRAMS) {
       expect(verifiedContract(e.chain, e.program)?.name, e.id).toBe('Sodax Asset Manager');
       expect(e.sources.length).toBeGreaterThanOrEqual(2);
@@ -146,9 +146,39 @@ describe('the entries as the build pins them', () => {
     }
   });
 
-  it('points at the upgrade watch’s records of every program its reading names (scripts/lib/reviewed-programs-record.ts)', () => {
-    const record = readFileSync(new URL('scripts/lib/reviewed-programs-record.ts', REPO), 'utf8');
-    for (const e of REVIEWED_PROGRAMS) for (const id of e.code) expect(record, `${e.id}: ${id}`).toContain(`id: '${id}'`);
+  it('points at the upgrade watch’s records of every program its reading names (scripts/lib/reviewed-programs-record.ts)', async () => {
+    const { REVIEWED_PROGRAM_RECORD } = await import('../../../scripts/lib/reviewed-programs-record.ts');
+    const ids = new Set(REVIEWED_PROGRAM_RECORD.programs.map((p) => p.id));
+    for (const e of REVIEWED_PROGRAMS) {
+      for (const id of e.code) expect(ids.has(id), `${e.id}: ${id}`).toBe(true);
+      expect(new Set(e.code).size, e.id).toBe(e.code.length);
+    }
+  });
+
+  // The upgrade watch's gaps of 2026-12-16 (a draft review): every contract an entry relies on is in its `code`, so a
+  // change to any of them names the entry as affected.
+  it('names every contract it relies on: both asset managers (the one it goes to and the one that delivers), the hub and its settings, the hub wallet’s code, the message layer and its validators, its hub assets, the vault for a bridge, the owner Safes', () => {
+    const ASSETS: Record<'base' | 'stellar', string[]> = {
+      base: ['sodax-hub-asset-base-eth', 'sodax-hub-asset-base-usdc', 'sodax-hub-asset-base-eurc'],
+      stellar: ['sodax-hub-asset-stellar-xlm', 'sodax-hub-asset-stellar-usdc', 'sodax-hub-asset-stellar-eurc'],
+    };
+    const MANAGER = { base: 'sodax-asset-manager-base', stellar: 'sodax-asset-manager-stellar' } as const;
+    const hub = ['sodax-hub-asset-manager', 'sodax-hub-asset-manager-settings', 'sodax-hub-wallet-factory', 'sodax-hub-wallet', 'sodax-message-layer-sonic', 'sodax-message-validators-sonic', 'sodax-owner-safe-sonic'];
+    for (const e of REVIEWED_PROGRAMS) {
+      const from = e.network as 'base' | 'stellar';
+      // The network it delivers on: the other of the two (one entry per source network).
+      const to = from === 'base' ? 'stellar' : 'base';
+      const want = [
+        MANAGER[from],
+        MANAGER[to],
+        'sodax-owner-safe-base',
+        'sodax-message-layer-base',
+        'sodax-message-validators-base',
+        ...hub,
+        ...(e.reading === 'swap' ? ['sodax-intents', ...ASSETS[from], ...ASSETS[to]] : ['sodax-usdc-vault', 'sodax-hub-asset-base-usdc', 'sodax-hub-asset-stellar-usdc']),
+      ];
+      expect([...e.code].sort(), e.id).toEqual([...want].sort());
+    }
   });
 
 });
@@ -383,6 +413,45 @@ describe('with the entries signed: someone else’s money is red', () => {
     const s = evmSubject(baseSwapWith(BASE_SWAP, (i) => ({ ...i, dstChain: 23n, dstAddress: EVM_USER.toLowerCase() as Hex })));
     expect(reading(s)).toMatchObject({ kind: 'red', line: 'unchecked_chain' });
     expect(summary(s).warnings[0]).toMatchObject({ level: 'danger', code: 'receiver_unchecked', text: [RECEIVER_UNCHECKED_TEXT] });
+  });
+
+  // The six chains new in @sodax/types 2.4.0, none supported: Sodax's relay id and a hub asset of one of its tokens.
+  it.each([
+    ['Monad', 48n, '0xc2C1a0D7814194545020cfef6cE6BE1Eb741ee38'],
+    ['Tron', 728_126_428n, '0x61cd7FFcf33E3F5EB8280b94bc5180bc617b1da9'],
+    ['XRP Ledger', 66n, '0x0895948Cda333E33e5aF401c595a477b3769005c'],
+    ['TON', 607n, '0x40ccbaf7FeE4Af5d15E2356c9Cc8fE0d93b3D76e'],
+    ['Zcash', 133n, '0x24312b2Cc7A56ADdD3a849Db5e9B81704D6B20af'],
+    ['Cardano', 1_815n, '0xB1eE2A6920E335F5544Ec6a8070a1D92dcF25fa6'],
+  ] as const)('W7 too for a payout on %s (new in @sodax/types 2.4.0, not supported): exactly as on Arbitrum or a chain nobody lists', (_name, relay, hubAsset) => {
+    const to = (dstChain: bigint) => (i: Parameters<Parameters<typeof baseSwapWith>[1]>[0]) => ({ ...i, dstChain, dstAddress: EVM_USER.toLowerCase() as Hex, outputToken: hubAsset as Hex });
+    const swap = evmSubject(baseSwapWith(BASE_SWAP, to(relay)));
+    for (const own of [WALLETS, null]) {
+      expect(reading(swap, own)).toMatchObject({ kind: 'red', line: 'unchecked_chain' });
+      for (const other of [23n, 987_654_321n]) {
+        const s = evmSubject(baseSwapWith(BASE_SWAP, to(other)));
+        expect(reading(swap, own)).toEqual(reading(s, own));
+        expect(summary(swap, own)).toEqual(summary(s, own));
+      }
+    }
+    expect(summary(swap).warnings[0]).toMatchObject({ level: 'danger', code: 'receiver_unchecked', text: [RECEIVER_UNCHECKED_TEXT] });
+    expect(sodaxOwnAddresses(swap, WALLETS, { listing: MAINNET_DEMO, nowMs: NOW })).toBeNull();
+    const stellar = (dstChain: bigint) => stellarSubject([stellarSwapWith(STELLAR_SWAP, to(dstChain))]);
+    expect(reading(stellar(relay))).toMatchObject({ kind: 'red', line: 'unchecked_chain' });
+    expect(reading(stellar(relay))).toEqual(reading(stellar(23n)));
+    expect(summary(stellar(relay))).toEqual(summary(stellar(23n)));
+  });
+
+  it('a USDC bridge to Monad (@sodax/sdk 2.4.0’s own bytes) is not an entry’s reading: today’s window, not the destination red line', () => {
+    const bridges = (SDK_FIXTURES as unknown as { otherChainBridges: Parameters<typeof subjectOf>[0][] }).otherChainBridges;
+    expect(bridges).toHaveLength(2);
+    for (const b of bridges) {
+      const s = subjectOf(b);
+      for (const own of [WALLETS, null]) expect(reading(s, own), b.name).toBeNull();
+      expect(sodaxOwnAddresses(s, WALLETS, { listing: MAINNET_DEMO, nowMs: NOW }), b.name).toBeNull();
+      // The generic red line: Journear can't check what this does.
+      for (const own of [WALLETS, null]) expect(summary(s, own).warnings.map((w) => w.code), b.name).toEqual(['cannot_explain']);
+    }
   });
 
   it('a swap back to the chain it came from is not an entry’s direction: today’s reading', () => {
@@ -670,7 +739,7 @@ describe('the sample partner’s own unsigned requests (its buildSwap and buildB
   it('holds all 18 swaps and both bridges, built by the sample at the pinned SDK', () => {
     expect(SAMPLE_FIXTURES.swaps).toHaveLength(18);
     expect(SAMPLE_FIXTURES.bridges.map((b) => b.name)).toEqual(['Base USDC → Stellar USDC', 'Stellar USDC → Base USDC']);
-    expect(SAMPLE_FIXTURES.source).toMatch(/^the sample partner @ [0-9a-f]{8} \(its buildSwap and buildBridge\), @sodax\/sdk 2\.2\.0/u);
+    expect(SAMPLE_FIXTURES.source).toMatch(/^the sample partner @ [0-9a-f]{8} \(its buildSwap and buildBridge\), @sodax\/sdk 2\.4\.0/u);
     expect([SAMPLE_FIXTURES.user, SAMPLE_FIXTURES.evmUser]).toEqual([USER, EVM_USER]);
   });
 

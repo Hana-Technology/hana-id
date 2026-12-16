@@ -6,9 +6,10 @@
 // policy allows exactly this text by its SHA-256 (LOAD_WATCH_HASH, in the page's meta policy, pages.ts, and in the
 // Worker's header policy, apps/api src/pages/host.ts), never `'unsafe-inline'`.
 //
-// What it does, in this order: it records `window.__hanaLoad = { failed, started }` and listens (capture phase) for
-// a load `error` on the page's `<script>` or its `<link rel="stylesheet">` (not a modulepreload link, a font or an
-// image). On the first one, before the page started: `failed`; then, unless `sessionStorage['hana:load-retry']` is
+// What it does, in this order: unless `window.__hanaLoad` already exists (then nothing), it records
+// `window.__hanaLoad = { failed, started }` and listens (capture phase) for a load `error` on the build's own
+// `<script>` or `<link rel="stylesheet">`, the tags carrying `data-hana` (LOAD_WATCH_ATTR; not a modulepreload link,
+// a font, an image or a tag someone else added). On the first one, before the page started: `failed`; then, unless `sessionStorage['hana:load-retry']` is
 // already this path (or storage refuses), it sets that mark, waits 1 s (and, while the browser says it is offline,
 // up to 10 s more for `online`) and reloads the window once. Otherwise it shows `#load-failed` ("Couldn’t load." and a
 // "Try again" button that reloads on each click). It reads no fragment, holds nothing, posts and fetches nothing.
@@ -33,6 +34,14 @@ export const LOAD_RETRY_WAIT_MS = 1_000;
 /** How long it waits for `online` while the browser says it is offline, before showing the line instead. */
 export const LOAD_OFFLINE_WAIT_MS = 10_000;
 
+/**
+ * The attribute the build writes on its own module, modulepreload and stylesheet tags. The watcher acts only on an
+ * error of a tag that carries it: a script or stylesheet someone else put in the page (a browser extension's, which
+ * can fail before the module runs) never makes a healthy page reload or show the line. A modulepreload link carries it
+ * too but never triggers (by its `rel`).
+ */
+export const LOAD_WATCH_ATTR = 'data-hana';
+
 /** The id of the static line the watcher un-hides (pageHtml writes it, hidden, beside `#app`). */
 export const LOAD_FAILED_ID = 'load-failed';
 
@@ -41,7 +50,7 @@ export const LOAD_FAILED_TEXT = Object.freeze({ line: 'Couldn’t load.', button
 
 /** The watcher's source, exactly the bytes between `<script>` and `</script>`. */
 export const LOAD_WATCH_JS =
-  `(function(){var w=window,d=document,K='${LOAD_RETRY_KEY}',s={failed:false,started:false};w.__hanaLoad=s;` +
+  `(function(){var w=window,d=document,K='${LOAD_RETRY_KEY}';if(w.__hanaLoad)return;var s={failed:false,started:false};w.__hanaLoad=s;` +
   `function reload(){w.location.reload()}` +
   `function line(){var e=d.getElementById('${LOAD_FAILED_ID}');if(!e){d.addEventListener('DOMContentLoaded',line);return}` +
   `e.hidden=false;var b=e.querySelector('button');if(b&&!b.__hanaBound){b.__hanaBound=true;b.addEventListener('click',reload)}}` +
@@ -49,6 +58,7 @@ export const LOAD_WATCH_JS =
   `var t=setTimeout(function(){if(!done){done=true;line()}},${LOAD_OFFLINE_WAIT_MS});` +
   `w.addEventListener('online',function(){if(!done){done=true;clearTimeout(t);reload()}})}` +
   `w.addEventListener('error',function(ev){var t=ev&&ev.target;if(s.failed||s.started||!t||t===w)return;var n=t.nodeName;` +
+  `if(!t.hasAttribute||!t.hasAttribute('${LOAD_WATCH_ATTR}'))return;` +
   `if(!(n==='SCRIPT'||(n==='LINK'&&/(^|\\s)stylesheet(\\s|$)/i.test(t.rel||''))))return;s.failed=true;var again=true;` +
   `try{again=w.sessionStorage.getItem(K)===w.location.pathname}catch(x){again=true}` +
   `if(!again){try{w.sessionStorage.setItem(K,w.location.pathname)}catch(x){again=true}}` +
@@ -60,7 +70,7 @@ export const LOAD_WATCH_JS =
  * and the build (build-auth-pages.ts) refuses to write a page whose inline script hashes to anything else. apps/api
  * src/pages/host.ts AUTH_SCRIPT_HASH carries the same value for the header policy (its test pins the two equal).
  */
-export const LOAD_WATCH_HASH = "'sha256-ZfEhRPgAou2yuwJ1MAfA6yJtEVlmrM6T4yjsbe0ZepM='";
+export const LOAD_WATCH_HASH = "'sha256-7EK28zqRHrAUMFtgZGpRh/nXSM4LG+QcQ6VRsku69Bo='";
 
 /** What the watcher leaves on the window. */
 interface LoadState {

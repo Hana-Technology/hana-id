@@ -34,7 +34,7 @@ import { buildMeta } from '@hana-id/env/build-id';
 import { localBuild } from '@hana-id/env/local-build';
 import { build } from 'esbuild';
 import type { HanaEnv } from '../src/hana-env.ts';
-import { LOAD_FAILED_ID, LOAD_FAILED_TEXT, LOAD_WATCH_HASH, LOAD_WATCH_JS } from '../src/auth/load-watch.ts';
+import { LOAD_FAILED_ID, LOAD_FAILED_TEXT, LOAD_WATCH_ATTR, LOAD_WATCH_HASH, LOAD_WATCH_JS } from '../src/auth/load-watch.ts';
 import { AUTH_PAGES, type AuthPage, authPageMetaCsp, authPagePreconnect } from '../src/auth/pages.ts';
 import { ckdKeyProblem } from './ckd-key.ts';
 import { hanaEnv, loadManifests } from './gen-envs.ts';
@@ -257,12 +257,13 @@ export function pageHtml(
     // D994 (cut 8): the connections this page's script uses at once, opened while the script loads. Origins from the
     // page's own connect-src only (pages.ts authPagePreconnect); `crossorigin`: its requests carry no credentials.
     ...preconnect.map((origin) => `<link rel="preconnect" href="${escapeAttr(origin)}" crossorigin>`),
-    `<link rel="stylesheet" href="${escapeAttr(stylesheet)}"${sri(stylesheet)}>`,
+    // D1118: `data-hana` (LOAD_WATCH_ATTR) marks the build's own tags: the load watcher acts only on their errors.
+    `<link rel="stylesheet" href="${escapeAttr(stylesheet)}"${sri(stylesheet)} ${LOAD_WATCH_ATTR}>`,
     // D979: the module's own chunks, asked for at once instead of after the module is read (same origin, script-src
     // 'self'; content-hashed names, so a page always names the chunks of its own build). D994: before the module's
     // tag, each with its integrity value (above).
-    ...preload.map((chunk) => `<link rel="modulepreload" href="${escapeAttr(chunk)}"${sri(chunk)}>`),
-    `<script type="module" src="${escapeAttr(script)}"${sri(script)}></script>`,
+    ...preload.map((chunk) => `<link rel="modulepreload" href="${escapeAttr(chunk)}"${sri(chunk)} ${LOAD_WATCH_ATTR}>`),
+    `<script type="module" src="${escapeAttr(script)}"${sri(script)} ${LOAD_WATCH_ATTR}></script>`,
     '</head>',
     isPopup(page)
       ? `<body class="popup"><div class="jp-modal popup-modal"><main id="app"><noscript>${NOSCRIPT}</noscript></main>${LOAD_FAILED_HTML}${PASSPORT_BADGE}</div></body>`

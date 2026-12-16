@@ -5012,10 +5012,14 @@ waited for a word that couldn't come (up to 15 s for `/login`, the login's 5 min
 **The watcher** (`packages/web/src/auth/load-watch.ts` `LOAD_WATCH_JS`, about 1 kB of plain ES5) is the pages' one
 inline script, written by `pageHtml` (`scripts/build-auth-pages.ts`) right after the `<meta>` policy, before the
 title, every link and the module, and allowed by its SHA-256 alone in both policies (`docs/security.md` "Auth
-pages"). It sets `window.__hanaLoad = { failed, started }` and listens, in the capture phase, for a load `error` on
-the page's `<script>` (which fires when the module or any chunk of its static import graph fails) or on its
-`<link rel="stylesheet">` (an unstyled signing window must not run). Not a `modulepreload` link (a failed preload whose
-import then loads is fine; if the import fails too the script's own event fires), a font or an image. On the first
+pages"). Unless `window.__hanaLoad` already exists (then it does nothing), it sets `window.__hanaLoad = { failed,
+started }` and listens, in the capture phase, for a load `error` on the build's own tags only, those carrying
+`data-hana` (`LOAD_WATCH_ATTR`, written by `pageHtml` on the module, modulepreload and stylesheet tags): the module
+`<script>` (which fires when the module or any chunk of its static import graph fails) or the `<link rel="stylesheet">`
+(an unstyled signing window must not run). Not a `modulepreload` link (a failed preload whose import then loads is
+fine; if the import fails too the script's own event fires), a font, an image, or a script or stylesheet someone else
+put in the page (a browser extension's, which can fail before the module runs, would otherwise make a healthy page
+reload and then show the line for good). On the first
 such error before the page started:
 
 1. `failed` is set. If `sessionStorage['hana:load-retry']` is not this path, it is set to the path, and 1 s later
@@ -5052,13 +5056,12 @@ or a limit):
   anyway: a result counts once, for the request on show, by id and digest; a later hello from the same window shows
   the request again; a repeated result for an answered id is told `rejected` (`approvals.ts` `handleMessage`).
 
-**WebKit (Safari)**: a reload does not bring back a page whose *preloaded chunks* failed (found by the e2e spec,
-2026-12-16): WebKit keeps a failed `<link rel="modulepreload">` in its memory cache while the page that preloaded it is
-alive, and the reloaded page takes the same failure without asking again (no chunk request on the reload, with an
-aborted request or a 503 alike; removing the links first, a navigation to the same URL or `history.go(0)` did no
-better). There the one reload and the button end on the line, nothing loops, and the app's call stays pending as it did
-with an empty window before; closing the window and starting again from the app is the way on. A page whose own
-module or stylesheet failed comes back in WebKit too. Chromium and Firefox ask again and recover in every case tested.
+**WebKit (Safari), a follow-up**: in the e2e harness (failed loads by `route.abort` or a 503) a reload does not bring
+back a page whose *preloaded chunks* failed: WebKit keeps a failed `<link rel="modulepreload">` in its memory cache
+while the page that preloaded it is alive, and the reloaded page takes the same failure without asking again. There
+the one reload ends on the line and nothing loops. Against real dropped sockets "Try again" (a third load) did recover
+in WebKit (PR 481's review), so it may recover; a hand check in Safari is pending. A page whose own module or
+stylesheet failed comes back in WebKit too. Chromium and Firefox recover in every case tested.
 
 The vault frame is not a page of this template and is unchanged. Not covered, on purpose: the page's HTML itself
 failing (the navigation lands on the browser's own error page, where no Hana code runs; Chromium reloads it by itself

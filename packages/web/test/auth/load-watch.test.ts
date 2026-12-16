@@ -6,7 +6,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LOAD_FAILED_ID, LOAD_OFFLINE_WAIT_MS, LOAD_RETRY_KEY, LOAD_RETRY_WAIT_MS, LOAD_WATCH_HASH, LOAD_WATCH_JS, pageStarted } from '../../src/auth/load-watch.ts';
+import { LOAD_FAILED_ID, LOAD_OFFLINE_WAIT_MS, LOAD_RETRY_KEY, LOAD_WATCH_ATTR, LOAD_RETRY_WAIT_MS, LOAD_WATCH_HASH, LOAD_WATCH_JS, pageStarted } from '../../src/auth/load-watch.ts';
 
 type Listener = (e: unknown) => void;
 
@@ -80,8 +80,10 @@ function load(opts: { path?: string; store?: Storage & { map: Map<string, string
   return { win, store, reload, line, button, nav, fail, goOnline, domReady, state: () => win.__hanaLoad as { failed: boolean; started: boolean } };
 }
 
-const SCRIPT = { nodeName: 'SCRIPT', type: 'module', src: '/assets/callback-AAAAAAAA.js' };
-const STYLESHEET = { nodeName: 'LINK', rel: 'stylesheet', href: '/assets/auth-AAAAAAAA.css' };
+/** An element as the browser has it: its node name, properties and attributes (the build's carry `data-hana`). */
+const el = (props: Record<string, unknown>, attrs: readonly string[] = [LOAD_WATCH_ATTR]) => ({ ...props, hasAttribute: (a: string) => attrs.includes(a) });
+const SCRIPT = el({ nodeName: 'SCRIPT', type: 'module', src: '/assets/callback-AAAAAAAA.js' });
+const STYLESHEET = el({ nodeName: 'LINK', rel: 'stylesheet', href: '/assets/auth-AAAAAAAA.css' });
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
@@ -131,9 +133,10 @@ describe('D1118: the load watcher', () => {
   it('the stylesheet’s error triggers it the same way; a modulepreload, preconnect, font or image error does not', () => {
     const p = load();
     for (const t of [
-      { nodeName: 'LINK', rel: 'modulepreload', href: '/assets/chunks/chunk-AAAAAAAA.js' },
-      { nodeName: 'LINK', rel: 'preconnect', href: 'https://api.test' },
-      { nodeName: 'IMG', src: '/logo.png' },
+      // The build marks its modulepreload links too; they never trigger (by their rel).
+      el({ nodeName: 'LINK', rel: 'modulepreload', href: '/assets/chunks/chunk-AAAAAAAA.js' }),
+      el({ nodeName: 'LINK', rel: 'preconnect', href: 'https://api.test' }),
+      el({ nodeName: 'IMG', src: '/logo.png' }),
       { nodeName: 'IMAGE' },
       { nodeName: 'svg' },
     ])
@@ -149,9 +152,42 @@ describe('D1118: the load watcher', () => {
     expect(p.reload).toHaveBeenCalledTimes(1);
     // `rel` is matched as a token list, case-insensitively.
     const q = load({ path: '/approve' });
-    q.fail({ nodeName: 'LINK', rel: 'Stylesheet' });
+    q.fail(el({ nodeName: 'LINK', rel: 'Stylesheet' }));
     vi.advanceTimersByTime(LOAD_RETRY_WAIT_MS);
     expect(q.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('a script or stylesheet someone else put in the page (an extension’s) fails: nothing, and the page’s own still count', () => {
+    const p = load();
+    p.fail(el({ nodeName: 'SCRIPT', src: 'chrome-extension://abc/inject.js' }, []));
+    p.fail(el({ nodeName: 'LINK', rel: 'stylesheet', href: 'moz-extension://abc/x.css' }, ['data-other']));
+    p.fail({ nodeName: 'SCRIPT', src: '/x.js' });
+    vi.advanceTimersByTime(60_000);
+    expect(p.reload).not.toHaveBeenCalled();
+    expect(p.line.hidden).toBe(true);
+    expect(p.state().failed).toBe(false);
+    expect(p.store.map.size).toBe(0);
+    // A healthy page then starts as usual.
+    expect(pageStarted(p.win as never)).toBe(true);
+    // The page's own module failing still counts, after such a foreign error.
+    const q = load();
+    q.fail(el({ nodeName: 'SCRIPT', src: 'chrome-extension://abc/inject.js' }, []));
+    q.fail(SCRIPT);
+    vi.advanceTimersByTime(LOAD_RETRY_WAIT_MS);
+    expect(q.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('a second copy of the watcher (window.__hanaLoad already there) does nothing: no listener, the first one’s state kept', () => {
+    const p = load();
+    const state = p.state();
+    new Function('window', 'document', 'navigator', 'setTimeout', 'clearTimeout', LOAD_WATCH_JS)(p.win, {}, {}, globalThis.setTimeout, globalThis.clearTimeout);
+    expect(p.win.listeners).toHaveLength(1);
+    expect(p.state()).toBe(state);
+    // Whatever stands at window.__hanaLoad, the watcher leaves it and listens to nothing.
+    const win = { __hanaLoad: { failed: false, started: true }, listeners: [] as unknown[], addEventListener: (...a: unknown[]) => win.listeners.push(a) };
+    new Function('window', 'document', 'navigator', 'setTimeout', 'clearTimeout', LOAD_WATCH_JS)(win, {}, {}, globalThis.setTimeout, globalThis.clearTimeout);
+    expect(win.listeners).toEqual([]);
+    expect(win.__hanaLoad).toEqual({ failed: false, started: true });
   });
 
   it.each(['read', 'write'] as const)('storage that throws on %s: no reload, the line at once', (fail) => {

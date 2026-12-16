@@ -262,7 +262,7 @@ describe('per-env build', () => {
       expect(scripts).toHaveLength(2);
       expect(scripts[0]?.[1]).toBe('');
       expect(scripts[0]?.[2]).toBe(LOAD_WATCH_JS);
-      expect(scripts[1]?.[1]).toMatch(/^ type="module" src="\/assets\/[a-z]+(?:-[a-z]+)?-[A-Z0-9]+\.js" integrity="sha384-[A-Za-z0-9+\/]{64}"$/u);
+      expect(scripts[1]?.[1]).toMatch(/^ type="module" src="\/assets\/[a-z]+(?:-[a-z]+)?-[A-Z0-9]+\.js" integrity="sha384-[A-Za-z0-9+\/]{64}" data-hana$/u);
       expect(scripts[1]?.[2]).toBe('');
       expect(html).not.toMatch(/<style|\sstyle=|\son[a-z]+=/u);
       // No URL to another origin, except inside the CSP itself and the callback's preconnect hints (D994), which name
@@ -276,7 +276,7 @@ describe('per-env build', () => {
       expect(links).toEqual([...hints.map((m) => m[1]), built.pages[page.name].stylesheet, ...built.pages[page.name].preload]);
       for (const chunk of built.pages[page.name].preload) {
         expect(chunk).toMatch(/^\/assets\/chunks\/chunk-[A-Z0-9]+\.js$/u);
-        expect(html).toContain(`<link rel="modulepreload" href="${chunk}" integrity="${integrityOf(readFileSync(join(built.dir, chunk.slice(1))))}">`);
+        expect(html).toContain(`<link rel="modulepreload" href="${chunk}" integrity="${integrityOf(readFileSync(join(built.dir, chunk.slice(1))))}" data-hana>`);
         expect(existsSync(join(built.dir, chunk.slice(1)))).toBe(true);
       }
       expect(built.pages[page.name].stylesheet).toMatch(/^\/assets\/auth-[A-Z0-9]+\.css$/u);
@@ -419,6 +419,17 @@ describe('per-env build', () => {
       }
       expect(LOAD_FAILED_HTML).toBe('<div id="load-failed" class="load-failed" role="alert" hidden><p>Couldn’t load.</p><button type="button" class="jp-btn jp-btn-primary">Try again</button></div>');
       expect(LOAD_FAILED_HTML).not.toMatch(/https?:|href|style=|\son[a-z]+=|<script/iu);
+    });
+
+    it('the build marks its own module, modulepreload and stylesheet tags with data-hana, and nothing else', () => {
+      for (const page of AUTH_PAGES) {
+        const html = readFileSync(join(built.dir, page.file), 'utf8');
+        const tags = [...html.matchAll(/<(?:script|link)\b[^>]*>/gu)].map((m) => m[0]);
+        const marked = tags.filter((t) => / data-hana>$/u.test(t));
+        expect(marked.length, page.name).toBe(2 + built.pages[page.name].preload.length);
+        for (const t of marked) expect(t, page.name).toMatch(/^<(?:script type="module" src|link rel="(?:stylesheet|modulepreload)" href)="\/assets\//u);
+        expect(tags.filter((t) => !marked.includes(t)).every((t) => t === '<script>' || t.startsWith('<link rel="preconnect"')), page.name).toBe(true);
+      }
     });
 
     it('the hash is the watcher’s; the build refuses a watcher whose text the policy would block, or that could end its own tag', () => {
@@ -588,12 +599,12 @@ describe('per-env build', () => {
         const html = readFileSync(join(built.dir, page.file), 'utf8');
         const { script, stylesheet, preload } = built.pages[page.name];
         const sri = (url: string) => integrityOf(readFileSync(join(built.dir, url.slice(1))));
-        expect(html).toContain(`<link rel="stylesheet" href="${stylesheet}" integrity="${sri(stylesheet)}">`);
-        expect(html).toContain(`<script type="module" src="${script}" integrity="${sri(script)}"></script>`);
+        expect(html).toContain(`<link rel="stylesheet" href="${stylesheet}" integrity="${sri(stylesheet)}" data-hana>`);
+        expect(html).toContain(`<script type="module" src="${script}" integrity="${sri(script)}" data-hana></script>`);
         // One integrity value per tag that loads a file, and no tag that loads one without it.
         const loading = [...html.matchAll(/<(?:link rel="(?:stylesheet|modulepreload)"|script type="module")[^>]*>/gu)].map((m) => m[0]);
         expect(loading).toHaveLength(2 + preload.length);
-        for (const tag of loading) expect(tag, tag).toMatch(/ integrity="sha384-[A-Za-z0-9+\/]{64}">$/u);
+        for (const tag of loading) expect(tag, tag).toMatch(/ integrity="sha384-[A-Za-z0-9+\/]{64}" data-hana>$/u);
         // A chunk's load starts from its link, with its value, before the module that imports it is asked for.
         for (const chunk of preload) expect(html.indexOf(`href="${chunk}"`), chunk).toBeLessThan(html.indexOf('<script type="module"'));
         // Every chunk the module imports statically, at any depth, is one of those links (none is loaded unnamed).
@@ -753,10 +764,10 @@ describe('per-env build', () => {
       expect(integrityOf(bytes)).toBe(`sha384-${createHash('sha384').update(bytes).digest('base64')}`);
       const page = AUTH_PAGES.find((p) => p.name === 'login')!;
       const ok = pageHtml(sandboxEnv, page, '/assets/a.js', '/assets/a.css', '0485faa1c2d3', ['/assets/chunks/c.js'], { '/assets/a.js': integrityOf(bytes), '/assets/chunks/c.js': integrityOf(bytes) });
-      expect(ok).toContain(`<script type="module" src="/assets/a.js" integrity="${integrityOf(bytes)}"></script>`);
-      expect(ok).toContain(`<link rel="modulepreload" href="/assets/chunks/c.js" integrity="${integrityOf(bytes)}">`);
+      expect(ok).toContain(`<script type="module" src="/assets/a.js" integrity="${integrityOf(bytes)}" data-hana></script>`);
+      expect(ok).toContain(`<link rel="modulepreload" href="/assets/chunks/c.js" integrity="${integrityOf(bytes)}" data-hana>`);
       // No value given for the stylesheet: the tag is written without one (the build always gives one).
-      expect(ok).toContain('<link rel="stylesheet" href="/assets/a.css">');
+      expect(ok).toContain('<link rel="stylesheet" href="/assets/a.css" data-hana>');
       for (const bad of ['sha256-abc', 'sha384-short', `${integrityOf(bytes)}" onload="x`, '']) expect(() => pageHtml(sandboxEnv, page, '/assets/a.js', '/assets/a.css', '0485faa1c2d3', [], { '/assets/a.js': bad }), bad).toThrow(/Not an integrity value/u);
     });
 

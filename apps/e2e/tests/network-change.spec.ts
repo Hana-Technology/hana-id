@@ -76,12 +76,12 @@ function expectEachSlotOnce(writes: { id: string; status: number }[]): void {
 const line = (popup: Page) => popup.locator('#load-failed');
 
 /**
- * Whether a reload brings back a page whose preloaded chunks failed. Not in WebKit (found building D1118, 2026-12-16):
- * WebKit keeps a failed `<link rel="modulepreload">` in its memory cache while the page that preloaded it is alive,
- * and the reloaded page takes that failure again without asking (no request for any chunk on the reload, the same with
- * an aborted request or a 503). There the watcher's one reload, and the button's, end on the line; nothing loops and
- * the app's call stays pending, as it did before D1118 with an empty window. A page whose own module (not a chunk) or
- * stylesheet failed comes back in all three. Chromium and Firefox ask again and recover.
+ * Whether a reload brings back a page whose preloaded chunks failed, as this harness fails them. Not in WebKit with
+ * `route.abort` or a 503 (seen building D1118, 2026-12-16): WebKit then reuses a failed `<link rel="modulepreload">`
+ * from its memory cache while the page that preloaded it is alive, and the reloaded page takes the failure again
+ * without asking. With real dropped sockets the button's reload (a third load) did recover in WebKit (PR 481's
+ * review); a hand check in Safari is pending, a follow-up of D1118. Here WebKit's case checks what the harness shows:
+ * the one reload, the line, nothing looping and the app's call pending. Chromium and Firefox recover.
  */
 const reloadRecoversChunks = (browserName: string): boolean => browserName !== 'webkit';
 
@@ -138,7 +138,8 @@ test('the callback’s scripts fail on every load: one reload, then the line; th
   expect(writes).toEqual([]);
   fail.stop();
   if (!reloadRecoversChunks(browserName)) {
-    // The button's reload takes WebKit's kept failures again: the line, one more load, nothing written.
+    // Under route.abort the button's reload takes WebKit's kept failures again: the line, one more load, nothing
+    // written (with real dropped sockets it may recover: reloadRecoversChunks).
     await line(popup).getByRole('button', { name: 'Try again', exact: true }).click();
     await expect.poll(() => fail.loads()).toBe(3);
     await expectLine(popup);
@@ -212,7 +213,7 @@ test('/approve’s scripts fail every time: the line; the request waits; closed,
   fail.stop();
   await expect(launcher(page).getByRole('button', { name: 'Review in Journear Passport' })).toBeVisible();
   expect(await peek(page, 'sig')).toEqual({ state: 'pending' });
-  // WebKit may still hold the closed window's failures for a new one (reloadRecoversChunks): the rest is the others'.
+  // Under route.abort WebKit may still hold the closed window's failures for a new one (reloadRecoversChunks).
   if (!reloadRecoversChunks(browserName)) return;
   const again = await clickLauncher(page, 'Review in Journear Passport');
   await approve(again);
@@ -241,4 +242,45 @@ test('the stylesheet fails on /login’s first load: one reload, then a styled p
   expect(fail.loads()).toBe(2);
   // The failed load (unstyled), then the reloaded one (styled).
   expect(styled).toEqual(['block', 'flex']);
+});
+
+test('a script and a stylesheet someone else adds (an extension’s) fail on a healthy page: it neither reloads nor shows the line', async ({ page, context }) => {
+  const app = await newApp();
+  expect(await openPartner(page, app)).toBe('ok');
+  const docs = documents(context);
+  let foreign = 0;
+  await context.route(new RegExp(`^${AUTH_ORIGIN.replace(/[.]/gu, '\\.')}/ext-injected\\.(?:js|css)$`, 'u'), async (route) => {
+    foreign += 1;
+    await route.abort('internetdisconnected');
+  });
+  // As an extension does: tags of its own, added from the document's start, before the page's module runs. Same origin
+  // here, so the page's policy lets them load (and fail).
+  await context.addInitScript((origin) => {
+    if (location.origin !== origin || location.pathname !== '/login') return;
+    const add = () => {
+      const root = document.head ?? document.documentElement;
+      const s = document.createElement('script');
+      s.src = '/ext-injected.js';
+      root.appendChild(s);
+      const l = document.createElement('link');
+      l.rel = 'stylesheet';
+      l.href = '/ext-injected.css';
+      root.appendChild(l);
+    };
+    if (document.documentElement) add();
+    else
+      new MutationObserver((_, o) => {
+        if (!document.documentElement) return;
+        o.disconnect();
+        add();
+      }).observe(document, { childList: true });
+  }, AUTH_ORIGIN);
+  const popupP = page.waitForEvent('popup');
+  await clickAction(page, 'login', 'login');
+  const popup = await popupP;
+  await chooseAccount(popup);
+  expect((await okValue<{ evm: string }>(page, 'login')).evm).toMatch(/^0x[0-9a-fA-F]{40}$/u);
+  expect(foreign).toBe(2);
+  // One /login: no reload.
+  expect(docs.filter((p) => p === '/login')).toHaveLength(1);
 });

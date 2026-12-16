@@ -3614,7 +3614,9 @@ What the vault holds to (`architecture.md` "Instant sign-in: the vault's early c
   pages and the static assets keep `script-src 'self'`. The build refuses a watcher whose text hashes to anything else
   or could end its own tag, and tests hash the built pages' inline script against their meta policy and the Worker's
   header (`packages/web/test/auth/pages.test.ts`, `apps/api/test/pages-host.test.ts`). The watcher reads no fragment,
-  holds nothing, posts, fetches and opens nothing (a source check); its only effects are one `location.reload()` of a
+  holds nothing, posts, fetches and opens nothing (a source check); it acts only on errors of the build's own tags
+  (`data-hana`: a script or stylesheet an extension adds can't make a page reload or show the line), and does nothing
+  if `window.__hanaLoad` already exists; its only effects are one `location.reload()` of a
   page whose module never ran (a mark per path in `sessionStorage`, set before the reload and cleared only by a page
   that started), and un-hiding the static "Couldn’t load." line, whose button reloads on a click. A reloaded
   `/login/callback` can't relay twice: the failed document never ran, the login entry is single use, the relay slot is

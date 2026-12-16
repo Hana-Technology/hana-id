@@ -130,15 +130,6 @@ export function previewProblems(m: Manifest, permit2Pins: Readonly<Record<number
 }
 
 /**
- * Why the pages can't be built at all for the Permit2 pins, one message each (empty = fine): a chain the engine covers
- * (`previewChains`, default core's PREVIEW_CHAINS) whose pin no second person has re-derived (`awaiting`, default core's
- * PERMIT2_PINS_AWAITING_SECOND_PERSON). Checked on every build, whatever the manifests say.
- */
-export function awaitingPinProblems(previewChains: readonly number[] = Object.keys(PREVIEW_CHAINS).map(Number), awaiting: readonly number[] = PERMIT2_PINS_AWAITING_SECOND_PERSON): string[] {
-  return previewChains.filter((id) => awaiting.includes(id)).map((id) => `chain ${id} is in the preview's PREVIEW_CHAINS, but its Permit2 pin awaits the second person's re-derive (PERMIT2_PINS_AWAITING_SECOND_PERSON, docs/operations.md "Permit2 code hash pins").`);
-}
-
-/**
  * Why an env's `solana.preview` can't go into the pages, one message each (empty = fine, or no block): each endpoint
  * must be a URL the test run's transport accepts (the same transport as the EVM preview's), so a block the window
  * couldn't use never builds. The dev-env rule is solanaDevEnvProblem's (the whole `solana` block).
@@ -165,6 +156,15 @@ export function suiPreviewProblems(m: Manifest): string[] {
       return [`envs/${m.name}.json sui.preview.${f} is not an endpoint the test run accepts.`];
     }
   });
+}
+
+/**
+ * Why the pages can't be built at all for the Permit2 pins, one message each (empty = fine): a chain the engine covers
+ * (`previewChains`, default core's PREVIEW_CHAINS) whose pin no second person has re-derived (`awaiting`, default core's
+ * PERMIT2_PINS_AWAITING_SECOND_PERSON). Checked on every build, whatever the manifests say.
+ */
+export function awaitingPinProblems(previewChains: readonly number[] = Object.keys(PREVIEW_CHAINS).map(Number), awaiting: readonly number[] = PERMIT2_PINS_AWAITING_SECOND_PERSON): string[] {
+  return previewChains.filter((id) => awaiting.includes(id)).map((id) => `chain ${id} is in the preview's PREVIEW_CHAINS, but its Permit2 pin awaits the second person's re-derive (PERMIT2_PINS_AWAITING_SECOND_PERSON, docs/operations.md "Permit2 code hash pins").`);
 }
 
 /**

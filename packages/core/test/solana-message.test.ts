@@ -124,6 +124,49 @@ describe('form A, readable text', () => {
     expect(reasonOf(v1(s))).toBe('ok');
   });
 
+  it.each([
+    ['an enclosing circle U+20DD', 'Ok\u20dd'],
+    ['an enclosing keycap U+20E3', '1\u20e3'],
+    ['a Cyrillic enclosing mark U+0489', 'a\u0489'],
+    ['a long stroke overlay U+0336', 'P\u0336a\u0336y\u0336'],
+    ['a short solidus overlay U+0337', 'o\u0337'],
+    ['a long solidus overlay U+0338', '=\u0338'],
+    ['a tilde overlay U+0334', 'l\u0334'],
+    ['a stroke overlay U+0335', 'l\u0335'],
+    ['a long vertical line overlay U+20D2', 'a\u20d2'],
+    ['a short vertical line overlay U+20D3', 'a\u20d3'],
+    ['a ring overlay U+20D8', 'a\u20d8'],
+    ['a clockwise ring overlay U+20D9', 'a\u20d9'],
+    ['an anticlockwise ring overlay U+20DA', 'a\u20da'],
+    ['a reverse solidus overlay U+20E5', 'a\u20e5'],
+    ['a double vertical stroke overlay U+20E6', 'a\u20e6'],
+    ['a leftwards arrow overlay U+20EA', 'a\u20ea'],
+    ['a long double solidus overlay U+20EB', 'a\u20eb'],
+  ])('on Solana, refuses %s (an enclosing or overlay mark), in text and an off-chain body', (_, s) => {
+    expect(reasonOf(text(s))).toBe('solana_message_not_text');
+    expect(reasonOf(v1(s))).toBe('solana_message_not_text');
+  });
+
+  it('on Solana, refuses a run of three marks of mixed kinds, and two pairs of marks around a joiner', () => {
+    for (const s of [
+      'a\u0301\u0903\u20dd', // Mn + Mc + Me
+      'a\u0301\u0903\u0302', // Mn + Mc + Mn
+      'a\u0903\u0903\u0301', // Mc + Mc + Mn
+      'a\u0301\u0302\u200d\u0301\u0302', // ZWJ between two pairs
+      'a\u0301\u0302\u200c\u0301\u0302', // ZWNJ
+      'a\u0301\u0302\u034f\u0301\u0302', // combining grapheme joiner
+      'a\u0301\u0302\u2060\u0301\u0302', // word joiner
+      'a\u0301\u0302\ufe0f\u0301\u0302', // variation selector
+      'a\u0301\u0302\uff9e\u0301\u0302', // half-width sound mark (joins as a mark does)
+      'a\u0301\u0302\u{1f3fb}\u0301\u0302', // skin-tone modifier
+    ]) {
+      expect(reasonOf(text(s)), s).toBe('solana_message_not_text');
+      expect(reasonOf(v1(s)), s).toBe('solana_message_not_text');
+    }
+    expect(reasonOf(text('a\u0301\u0903'))).toBe('ok'); // Mn + Mc, two
+    expect(reasonOf(text('Thumbs up \u{1f44d}\u{1f3fb}'))).toBe('ok');
+  });
+
   it('on Solana, refuses three or more combining marks on one base character, in text and an off-chain body', () => {
     expect(SOLANA_MAX_MARKS).toBe(2);
     for (const s of ['e\u0301\u0302\u0303vil', 'ที่\u0e49', 'Hi \u0301\u0301\u0301', 'Z\u0351\u0352\u0353\u0354\u0355algo', 'Ok\u20dd\u20dd\u20dd']) {
@@ -252,12 +295,58 @@ describe('a Sign In With Solana message names the user’s own address', () => {
     expect(reasonOf(v1(siws(address, nl)))).toBe('solana_sign_in_other_address');
   });
 
-  it('refuses a one-line sign-in (no address line), and one with no domain; a later line saying it is no sign-in', () => {
+  it('refuses a one-line sign-in (no address line), and one with no domain', () => {
     expect(reasonOf(text(siws(null)))).toBe('solana_sign_in_other_address');
     expect(reasonOf(text('app.example wants you to sign in with your Solana account:'))).toBe('solana_sign_in_other_address');
     expect(reasonOf(text(` wants you to sign in with your Solana account:\n${OTHER_ADDRESS}`))).toBe('solana_sign_in_other_address');
-    expect(reasonOf(text(`Hello\napp.example wants you to sign in with your Solana account:\n${OTHER_ADDRESS}`))).toBe('ok');
     expect(SOLANA_MESSAGE_REFUSALS.solana_sign_in_other_address).toBe('This sign-in message is for another Solana address');
+  });
+
+  // Detect loosely, accept strictly: each of these names another address (or reads as a sign-in off the first line).
+  const H = ' wants you to sign in with your Solana account:';
+  it.each([
+    ['a space after the colon', `app.example${H} \n${OTHER_ADDRESS}\n`],
+    ['a tab after the colon', `app.example${H}\t\n${OTHER_ADDRESS}\n`],
+    ['a combining mark after the colon', `app.example${H}\u0301\n${OTHER_ADDRESS}\n`],
+    ['two combining marks after the colon', `app.example${H}\u0323\u0323\n${OTHER_ADDRESS}\n`],
+    ['"Account" in another case', `app.example wants you to sign in with your Solana Account:\n${OTHER_ADDRESS}\n`],
+    ['all capitals', `APP.EXAMPLE WANTS YOU TO SIGN IN WITH YOUR SOLANA ACCOUNT:\n${OTHER_ADDRESS}\n`],
+    ['a full-width colon', `app.example wants you to sign in with your Solana account\uff1a\n${OTHER_ADDRESS}\n`],
+    ['full-width letters', `app.example wants you to sign in with your \uff33\uff4f\uff4c\uff41\uff4e\uff41 account:\n${OTHER_ADDRESS}\n`],
+    ['a double space', `app.example wants you  to sign in with your Solana account:\n${OTHER_ADDRESS}\n`],
+    ['a thin space U+2009', `app.example wants you to sign in\u2009with your Solana account:\n${OTHER_ADDRESS}\n`],
+    ['no spaces at all', `app.example wantsyoutosigninwithyourSolanaaccount:\n${OTHER_ADDRESS}\n`],
+    ['a leading space on the first line, then the user’s address on line 3', ` app.example${H}\n${OTHER_ADDRESS}\n${USER_ADDRESS}`],
+    ['the header on line 2', `Hello\napp.example${H}\n${OTHER_ADDRESS}`],
+    ['the header on line 2 after a first line of one space', ` \napp.example${H}\n${OTHER_ADDRESS}`],
+    ['the header on line 2, its address the user’s', `Hello\napp.example${H}\n${USER_ADDRESS}`],
+    ['the header far down', `${'Hello\n'.repeat(50)}app.example${H}\n${OTHER_ADDRESS}`],
+    ['the user’s address on line 3 (a blank line first)', `app.example${H}\n\n${USER_ADDRESS}`],
+    ['the user’s address with a mark', `app.example${H}\n${USER_ADDRESS}\u0301`],
+    ['the user’s address after a space', `app.example${H}\n ${USER_ADDRESS}`],
+  ])('refuses a sign-in with %s (solana_sign_in_other_address), in text and an off-chain body', (_, s) => {
+    expect(reasonOf(text(s))).toBe('solana_sign_in_other_address');
+    expect(reasonOf(v1(s))).toBe('solana_sign_in_other_address');
+  });
+
+  it.each([
+    ['a lone CR as the line break', `app.example${H}\r${OTHER_ADDRESS}\r\rNonce: 1`],
+    ['CR CR LF', `app.example${H}\r\r\n${OTHER_ADDRESS}\n`],
+    ['the user’s address then CR CR LF', `app.example${H}\n${USER_ADDRESS}\r\r\n`],
+    ['a lone CR at the end', 'Hello\r'],
+    ['a lone CR inside plain text', 'Pay 1\rPay 100'],
+  ])('refuses a lone CR anywhere (%s): solana_message_not_text, in text and an off-chain body', (_, s) => {
+    expect(reasonOf(text(s))).toBe('solana_message_not_text');
+    expect(reasonOf(v1(s))).toBe('solana_message_not_text');
+  });
+
+  it('still signs a sign-in for the user’s address with the header’s phrase again later, and plain text that only mentions Solana sign-in', () => {
+    expect(reasonOf(text(`app.example${H}\r\n${USER_ADDRESS}\r\n\r\nI agree: app.example wants you to sign in with your Solana account`))).toBe('ok');
+    expect(reasonOf(text('Sign in to app.example with your Solana wallet'))).toBe('ok');
+  });
+
+  it('a look-alike letter of another script in the header is not caught (no confusables table; D1110 says so)', () => {
+    expect(reasonOf(text(`app.example wants you to sign in with your S\u043elana account:\n${OTHER_ADDRESS}`))).toBe('ok');
   });
 
   it('solanaSignInLines reads the first two lines, each without its trailing CR', () => {

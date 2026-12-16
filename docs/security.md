@@ -4150,9 +4150,11 @@ handshake removes the frame and closes its port, as `destroy()` does.
   (`solana/message.ts` `classifySolanaMessage`) in the vault before any popup, the window and the signer (from its
   own key's address) signs only:
   - **readable text**: 1 to 65,535 bytes, valid UTF-8 and display-safe with, on Solana only, no default-ignorable
-    code point, no blank-looking character (U+2800, U+3000, U+00A0, U+1D159) and no more than two combining marks in
-    a row (D1110: Hindi, Tamil, Thai and vowelled Arabic sign; a taller stack, which can hide the character under
-    it, is refused; other chains keep the display-safe rule as it is), a first byte of 0x20 or more (no tab or line
+    code point, no blank-looking character (U+2800, U+3000, U+00A0, U+1D159), no `\r` but before `\n`, no enclosing
+    (`\p{Me}`) or overlay mark (U+0334–U+0338, U+20D2–U+20D3, U+20D8–U+20DA, U+20E5–U+20E6, U+20EA–U+20EB: they
+    strike through or deface a letter) and no more than two combining marks in a row (D1110: Hindi, Tamil, Thai and
+    vowelled Arabic sign; a taller stack, which can hide the character under it, is refused, other joining
+    characters counted with the marks; other chains keep the display-safe rule as it is), a first byte of 0x20 or more (no tab or line
     break first), not starting with `hana-id`, accepted by no strict transaction decoder, and **not holding the user's
     raw 32-byte public key at any offset**. The last is the main rule: the network accepts a signature for a
     transaction only against a key listed in the signed bytes (signers are always in the message's own key list,
@@ -4172,10 +4174,14 @@ handshake removes the frame and closes its port, as `destroy()` does.
   Stellar sign a 32-byte hash with Ed25519); finding a readable 32-byte text that is one takes about 2^36 hashes. No
   loss today: the Solana key is its own key, so no NEAR or Stellar account of its public key is ever used. A "Sign In
   With Solana" message (any first line ending " wants you to sign in with your Solana account:") gets EIP-4361's
-  sign-in headline and its amber line unless the domain is exactly the page's host, and is **refused** before any
-  window (`solana_sign_in_other_address`, "This sign-in message is for another Solana address"; D1110) unless its
-  second line (a trailing `\r` dropped) is exactly the user's address, so the user's signature can't be passed off
-  as another account's login; one with no address line is refused too. The
+  sign-in headline and its amber line unless the domain is exactly the page's host. Detected loosely, accepted
+  strictly (D1110): a message any line of which reads as that header once NFKD, marks, case and spaces are taken
+  away is **refused** before any window (`solana_sign_in_other_address`, "This sign-in message is for another
+  Solana address") unless its first line ends with the exact header and its second (a trailing `\r` dropped) is
+  exactly the user's address, so the user's signature can't be passed off as another account's login; one with no
+  address line is refused too. Known gap: a header in look-alike letters of another script (a Cyrillic о) reads as
+  a plain message (no confusables table); the app's own Sign In With Solana check reads the exact words, so it
+  rejects such a message. The
   window adds no network row (the signature counts everywhere: the blue note says so).
 - Sui, phase 1 (D1095, D1103; built, switched off in every env): only with the manifest's `sui` block, which only a
   testnet `local*`/`sandbox*` env may have (schema, `gen-envs`, `gen-wrangler`; no checked-in manifest has it). The

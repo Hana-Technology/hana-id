@@ -150,7 +150,8 @@ near-jsonrpc-client 0.23.0, near-sandbox crate 0.4.2, which runs nearcore releas
 and the tests build each contract in that contract's own directory with its own toolchain, so no contract's
 lockfile, toolchain or wasm moved: hana-signer's `cargo near build non-reproducible-wasm` gives SHA-256
 `b8132468def1908444f7e8a70247b310987492d3860c33d0214f96bf7e158def` before and after. After pulling it, fetch the new
-pinned near-sandbox binary once ("CI and git", the sandbox e2e): verify refuses the 2.13.4 copies.
+pinned near-sandbox binary once into `~/.cache/hana-id/near-sandbox/2.14.1/near-sandbox` ("CI and git", the sandbox
+e2e): verify refuses the 2.13.4 copies.
 
 **Deployed to sandbox-dev on 2026-12-08** (the Tech Lead, "What sandbox-dev runs"): a governed upgrade through the
 council ("Upgrading the governance contract", and step 3 of "The upgrade (sandbox-dev; never mainnet)" for the three
@@ -12029,7 +12030,9 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
   the guestbook's and the stamps' only). The rest have no fix in
   reach and were renewed with fresh reasons: RUSTSEC-2026-0382 (rustls-webpki) to 2027-02-28, the others to
   2027-03-31. The rustls and rustls-webpki fixes need the sandbox tests on near-workspaces 0.24 (near-crypto 0.38,
-  near-sandbox 0.4, Rust 1.95), a test-harness move of its own. No new advisory: 33 read, 33 triaged.
+  near-sandbox 0.4, Rust 1.95), a test-harness move of its own (done 2026-12-16: the five rustls and rustls-webpki
+  entries are gone; operations.md "The sandbox tests' move to near-workspaces 0.24"). No new advisory: 33 read, 33
+  triaged.
 - **CI: ready, switched on by the Tech Lead** (D857, amending D387). The workflow was disabled in GitHub on 2026-11-05
   to save billed minutes while the repository was private (D387). The repository is public now, and `ci.yml` is set
   up to cost nothing; until the Tech Lead enables it, it stays `disabled_manually` and runs nothing, and `pnpm verify`
@@ -12164,10 +12167,12 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
       ever, **while holding the lock** (2026-12-07: 39 minutes, with a second run waiting behind it). Now, when a
       sandbox lane is to run, verify first picks a binary whose SHA-256 is pinned in `NEAR_SANDBOX`
       (`scripts/verify.mjs`; darwin-arm64 `f0faae2a…`, release 2.14.1): `NEAR_SANDBOX_BIN_PATH` if set (refused if its
+      hash differs), else the per-user copy at `~/.cache/hana-id/near-sandbox/<version>/near-sandbox` (since
+      2026-12-16, outside every checkout, so removing a worktree never takes the only copy; refused, not skipped, if its
       hash differs), else the first copy with that hash in this clone's checkouts (`git worktree list`), and sets
       `NEAR_SANDBOX_BIN_PATH` to it for every step (`verify: near-sandbox: <path> (…)`). With none it stops before
-      running anything (`Nothing was run.`) and prints the commands to fetch the archive from NEAR's S3 bucket and
-      check it. Runs that already set `NEAR_SANDBOX_BIN_PATH` to a checked copy work as before. Another platform has
+      running anything (`Nothing was run.`) and prints the commands to put the archive's binary at the per-user path
+      and check it. Runs that already set `NEAR_SANDBOX_BIN_PATH` to a checked copy work as before. Another platform has
       no pinned hash and is refused until one is added.
     - **Clearing a stuck lock by hand** (rarely needed: a dead holder is taken over by the next run by itself). Look at
       the holder first, then remove the lock only if that process is not a verify run that should finish:
@@ -12442,20 +12447,25 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
     9-minute test). Set `NEAR_SANDBOX_BIN_PATH` the same way every time in a checkout: near-workspaces' build script
     reruns (and downloads again) when it changes.
   - verify never lets near-workspaces download the near-sandbox binary (the bullet "A fresh worktree never downloads
-    the sandbox binary" above; `sandboxBinary` in `scripts/verify.mjs`): that download (about 71 MB, from NEAR's S3
+    the sandbox binary" above; `sandboxBinary` in `scripts/verify.mjs`): that download (for 2.14.1 an archive of about 29 MB on darwin-arm64,
+    35.6 MB on Linux, from NEAR's S3
     bucket, in near-workspaces' build script) has no checksum check (since near-workspaces 0.24 it goes through
     rustls-webpki 0.103.17, past RUSTSEC-2026-0382), and on a slow link can stall for ever (2026-11-23: 16 of the 71 MB
     in 21 minutes; 2026-12-16, the 2.14.1 archive, about 1 MB a minute). `NEAR_SANDBOX_BIN_PATH` is read
     by near-workspaces' build script (nothing is downloaded), by near-sandbox when a test starts a node, and by
     `apps/api/test-sandbox/sandbox.ts`; verify sets it to the checked binary and passes the environment to every step,
     as CI does with its checksum-pinned copy (`.github/workflows/ci.yml`, D453). A bare `cargo test` in
-    `contracts/integration-tests` without it still downloads. To fetch a copy by hand (the refusal prints the same):
+    `contracts/integration-tests` without it still downloads. To put the checked copy at the per-user path verify reads
+    by itself, once per machine and release (the refusal prints the same):
 
     ```sh
-    curl -sSfL https://s3-us-west-1.amazonaws.com/build.nearprotocol.com/nearcore/Darwin-arm64/2.14.1/near-sandbox.tar.gz | tar -xzf - -C <dir>
-    shasum -a 256 <dir>/Darwin-arm64/near-sandbox   # f0faae2a35ae20cfec58682f9d2716635f6eb306a081e83da8a575ab1817fd54
-    NEAR_SANDBOX_BIN_PATH=<dir>/Darwin-arm64/near-sandbox corepack pnpm verify --full
+    mkdir -p ~/.cache/hana-id/near-sandbox/2.14.1
+    curl -sSfL https://s3-us-west-1.amazonaws.com/build.nearprotocol.com/nearcore/Darwin-arm64/2.14.1/near-sandbox.tar.gz | tar -xzf - --strip-components=1 -C ~/.cache/hana-id/near-sandbox/2.14.1 Darwin-arm64/near-sandbox
+    shasum -a 256 ~/.cache/hana-id/near-sandbox/2.14.1/near-sandbox   # f0faae2a35ae20cfec58682f9d2716635f6eb306a081e83da8a575ab1817fd54
     ```
+
+    A bare `cargo test` there can use it too: `NEAR_SANDBOX_BIN_PATH=~/.cache/hana-id/near-sandbox/2.14.1/near-sandbox`.
+    On the dev Mac it is in place since 2026-12-16 (mode 0755, the hash above).
 
     The release must be the one the locked near-sandbox crate names (`DEFAULT_NEAR_SANDBOX_VERSION`: 2.14.1 for crate
     0.4.2, the pair `ci.yml` pins and `scripts/test/release-supply-chain.test.ts` ties to `Cargo.lock`; 2.13.4 for

@@ -4,8 +4,8 @@
 // temp git repositories.
 import { spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { repoRoot } from '@hana-id/env';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -934,7 +934,7 @@ describe('the near-sandbox binary (OPER-8)', () => {
       const good = binary(join(dir, 'wt'), 'near-sandbox-9999');
       binary(join(dir, 'wt'), 'near-sandbox-old', '2.0.0');
       expect(V.sandboxCopies(join(dir, 'wt'))).toEqual([good]);
-      const r = V.sandboxBinary({ env: {}, platform: 'darwin-arm64', checkouts: () => [join(dir, 'main'), join(dir, 'wt')], hash: hashes({ [tampered]: '0'.repeat(64), [good]: PIN }) });
+      const r = V.sandboxBinary({ env: {}, platform: 'darwin-arm64', cache: join(dir, 'no-cache', 'near-sandbox'), checkouts: () => [join(dir, 'main'), join(dir, 'wt')], hash: hashes({ [tampered]: '0'.repeat(64), [good]: PIN }) });
       expect(r).toEqual({ ok: true, path: good, how: 'a checked copy another build downloaded' });
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -942,13 +942,54 @@ describe('the near-sandbox binary (OPER-8)', () => {
   });
 
   it('refuses when no checked copy exists, saying how to get one, rather than letting near-workspaces download it', () => {
-    const r = V.sandboxBinary({ env: {}, platform: 'darwin-arm64', checkouts: () => ['/nowhere'], hash: hashes({}) });
+    const r = V.sandboxBinary({ env: {}, platform: 'darwin-arm64', cache: '/nowhere/cache/near-sandbox', checkouts: () => ['/nowhere'], hash: hashes({}) });
     expect(r.ok).toBe(false);
     const message = r.ok ? '' : r.message;
     expect(message).toContain('OPER-8');
     expect(message).toContain(`Darwin-arm64/${V.NEAR_SANDBOX.version}/near-sandbox.tar.gz`);
     expect(message).toContain(PIN);
-    expect(message).toContain('NEAR_SANDBOX_BIN_PATH=');
+    // It says where to put the copy: the fixed per-user place verify reads by itself.
+    expect(message).toContain('put one at /nowhere/cache/near-sandbox');
+    expect(message).toContain('mkdir -p /nowhere/cache && curl');
+    expect(message).toContain('--strip-components=1 -C /nowhere/cache Darwin-arm64/near-sandbox');
+  });
+
+  it('keeps the per-user copy at ~/.cache/hana-id/near-sandbox/<version>/near-sandbox, outside every checkout', () => {
+    expect(V.sandboxCachePath('2.14.1', '/home/u')).toBe('/home/u/.cache/hana-id/near-sandbox/2.14.1/near-sandbox');
+    expect(V.sandboxCachePath()).toBe(join(homedir(), '.cache', 'hana-id', 'near-sandbox', V.NEAR_SANDBOX.version, 'near-sandbox'));
+  });
+
+  it('without NEAR_SANDBOX_BIN_PATH, uses the per-user copy when its hash is the pinned one, before any checkout', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'verify-sandbox-'));
+    try {
+      const cache = join(dir, 'cache', 'near-sandbox');
+      mkdirSync(dirname(cache), { recursive: true });
+      writeFileSync(cache, 'bin');
+      const checkouts = vi.fn(() => [join(dir, 'wt')]);
+      const r = V.sandboxBinary({ env: {}, platform: 'darwin-arm64', cache, checkouts, hash: hashes({ [cache]: PIN }) });
+      expect(r).toEqual({ ok: true, path: cache, how: 'the per-user copy, SHA-256 checked' });
+      expect(checkouts).not.toHaveBeenCalled();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses a per-user copy with another hash rather than looking elsewhere', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'verify-sandbox-'));
+    try {
+      const cache = join(dir, 'cache', 'near-sandbox');
+      mkdirSync(dirname(cache), { recursive: true });
+      writeFileSync(cache, 'bin');
+      const good = binary(join(dir, 'wt'));
+      const checkouts = vi.fn(() => [join(dir, 'wt')]);
+      const r = V.sandboxBinary({ env: {}, platform: 'darwin-arm64', cache, checkouts, hash: hashes({ [cache]: 'e'.repeat(64), [good]: PIN }) });
+      expect(r.ok).toBe(false);
+      expect(!r.ok && r.message).toContain(`${cache} is not the pinned near-sandbox`);
+      expect(!r.ok && r.message).toContain(`expected ${PIN}`);
+      expect(checkouts).not.toHaveBeenCalled();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('refuses on a platform with no pinned hash, even with NEAR_SANDBOX_BIN_PATH set', () => {

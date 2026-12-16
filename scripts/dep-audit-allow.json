@@ -19,7 +19,7 @@
       "contracts/integration-tests/Cargo.lock"
     ],
     "reviewBy": "2027-03-31",
-    "reason": "Reviewed 2026-12-11: rsa 0.9.10 (Marvin timing side channel in decryption), a dev-dependency of the sandbox tests only (cargo tree -e normal -i rsa: nothing): it signs throwaway test tokens in a local process and never decrypts, so there is nothing to time. No 0.9 fix; 0.10.0 (2026-11-08) is a major version with a new API and Rust 1.87, a test change with no security gain here."
+    "reason": "Reviewed 2026-12-11: rsa 0.9.10 (Marvin timing side channel in decryption), a dev-dependency of the sandbox tests only (cargo tree -e normal -i rsa: nothing): it signs throwaway test tokens in a local process and never decrypts, so there is nothing to time. No 0.9 fix; 0.10.0 (2026-11-08) is a major version with a new API, a test change with no security gain here (its Rust 1.87 minimum is no blocker since this crate moved to Rust 1.95.0 on 2026-12-16)."
   },
   "RUSTSEC-2026-0620": {
     "where": [

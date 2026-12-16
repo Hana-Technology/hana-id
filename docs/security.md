@@ -7555,8 +7555,9 @@ Fixed:
   Playwright version but with no hash check; that job has `contents: read` and no secrets, so CI's own result is what
   a tampered browser could fake. Since 2026-12-11 a local `pnpm verify` doesn't let near-workspaces fetch the binary
   either: before any sandbox lane it takes `NEAR_SANDBOX_BIN_PATH` only if its SHA-256 is the one pinned in
-  `NEAR_SANDBOX` (`scripts/verify.mjs`, darwin-arm64), or else a copy with that hash already in one of the clone's
-  checkouts, and otherwise refuses with the commands to fetch and check one (`sandboxBinary`). A bare `cargo test` in
+  `NEAR_SANDBOX` (`scripts/verify.mjs`, darwin-arm64), or else the per-user copy at
+  `~/.cache/hana-id/near-sandbox/<version>/near-sandbox` with that hash (since 2026-12-16; refused if it differs), or
+  else a copy with that hash already in one of the clone's checkouts, and otherwise refuses with the commands to fetch and check one (`sandboxBinary`). A bare `cargo test` in
   `contracts/integration-tests` without the variable still downloads it with no checksum check; since 2026-12-16
   (near-workspaces 0.24.1, near-sandbox crate 0.4.2) over rustls-webpki 0.103.17, which no longer accepts the
   distrusted emSign chains (RUSTSEC-2026-0382). The pin is release 2.14.1 (darwin-arm64 `f0faae2a…` in verify, the

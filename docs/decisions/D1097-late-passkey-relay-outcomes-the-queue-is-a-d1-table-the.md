@@ -40,7 +40,8 @@
 - **After the security review of PR 453 (2026-12-16; none of it needed a decision).** The first build polled each
   unknown row for 5 s (about 13 calls), so five rows could pass the run's 50 subrequests; it now reads once a run
   within a 20-call budget (on re-review: or one row's worst case, so a late address refusal with four endpoints is
-  never always deferred; a deferred row counts an attempt at the judge and is given up at 24 h). It also gave slots back on a no-verdict, which could lift a one-hour hold the request had
+  never always deferred; a row read but not judged goes first next run, the oldest first; the budget alone never gives a row up, and only an
+  outcome the node reports EXECUTED_OPTIMISTIC or later is judged). It also gave slots back on a no-verdict, which could lift a one-hour hold the request had
   already placed under the same lease, and filed an unreadable second look as uncounted; it now never gives a slot
   back and retries an unreadable look. Also: a dropped transaction needs two runs and is logged, the claim's write
   is bounded (3 s), a late record's counting time is documented, the limiter id's pseudonymity is stated, the

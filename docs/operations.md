@@ -6624,8 +6624,9 @@ configured RPC endpoint, since a failover may ask each), one access key read for
 second look (the env's endpoints + 8) and a record's 5 rate limiter calls (D1 queries not counted). A row's worst
 case is 2 × endpoints + 13, so the cap is 20 with up to three endpoints and **21 with four (sandbox-dev's
 `NEAR_RPC` and its three `apiRpcFallbacks`)**; the first row of a run always fits whole. A row is read only when its
-reads fit and judged only when the judge and the record fit; the rest wait for the next run (one stopped at the
-judge counts an attempt, so it sorts behind the others), and any row is given up 24 h after its write. So after an
+reads fit and judged only when the judge and the record fit; the rest wait for the next run. One stopped at the
+judge goes first in the next run (oldest first), then rows past 24 h; the budget alone never gives a row up, only
+an outcome still unknown 24 h after its write is. So after an
 RPC incident it takes at most 20 of the 50 (21 with four endpoints), whatever the backlog. Each endpoint added past
 four adds 2.
 

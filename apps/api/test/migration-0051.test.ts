@@ -64,8 +64,8 @@ describe('migration 0051_passkey_late_outcomes', () => {
     expect(await accepted("INSERT INTO passkey_late_outcomes (near_tx, queued_at, relayer_pk, relayer_nonce, answered, ticket) VALUES ('tx_a', 5, 'ed25519:k', '42', 'timeout', '{\"v\":1}')")).toBe(true);
     expect(await accepted("INSERT INTO passkey_late_outcomes (near_tx, queued_at, answered, state, settled_at) VALUES ('tx_b', 5, 'contract_rejected', 'on_time', 5)")).toBe(true);
     expect(await rows('passkey_late_outcomes')).toEqual([
-      { near_tx: 'tx_a', queued_at: 5, relayer_pk: 'ed25519:k', relayer_nonce: '42', answered: 'timeout', ticket: '{"v":1}', state: 'pending', attempts: 0, dropped_seen: 0, settled_at: null },
-      { near_tx: 'tx_b', queued_at: 5, relayer_pk: null, relayer_nonce: null, answered: 'contract_rejected', ticket: null, state: 'on_time', attempts: 0, dropped_seen: 0, settled_at: 5 },
+      { near_tx: 'tx_a', queued_at: 5, relayer_pk: 'ed25519:k', relayer_nonce: '42', answered: 'timeout', ticket: '{"v":1}', state: 'pending', attempts: 0, dropped_seen: 0, judge_next: 0, settled_at: null },
+      { near_tx: 'tx_b', queued_at: 5, relayer_pk: null, relayer_nonce: null, answered: 'contract_rejected', ticket: null, state: 'on_time', attempts: 0, dropped_seen: 0, judge_next: 0, settled_at: 5 },
     ]);
     // One row per transaction.
     expect(await insert({ tx: 'tx_a' })).toBe(false);
@@ -82,6 +82,7 @@ describe('migration 0051_passkey_late_outcomes', () => {
     expect(await insert({ nonce: '' })).toBe(false);
     expect(await insert({ attempts: -1 })).toBe(false);
     expect(await accepted("INSERT INTO passkey_late_outcomes (near_tx, queued_at, answered, dropped_seen) VALUES ('tx_neg', 1, 'timeout', -1)")).toBe(false);
+    expect(await accepted("INSERT INTO passkey_late_outcomes (near_tx, queued_at, answered, judge_next) VALUES ('tx_j2', 1, 'timeout', 2)")).toBe(false);
     expect(await insert({ tx: '' })).toBe(false);
     expect(await insert({ tx: 'x'.repeat(65) })).toBe(false);
     expect(await insert({ answered: '' })).toBe(false);

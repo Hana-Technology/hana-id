@@ -17,7 +17,8 @@
 --
 -- `attempts` counts the cron's reads that found no outcome yet; `dropped_seen` the runs that found the transaction
 -- unknown with the relayer key's nonce already past it (two such runs, a minute or more apart, are "dropped": it
--- never ran). Rows are deleted 7 days after they were queued (the hourly cron, on the `queued_at` index). Nothing reads or writes the table while an env's
+-- never ran); `judge_next` 1 marks a row whose outcome was read but whose judging did not fit the run's call budget
+-- (it goes first in the next run, oldest first). Rows are deleted 7 days after they were queued (the hourly cron, on the `queued_at` index). Nothing reads or writes the table while an env's
 -- `PASSKEYS` is off, except that cron finding it empty. An API from before this build never names the table, so it
 -- runs unchanged on top of this file.
 --
@@ -34,6 +35,7 @@ CREATE TABLE passkey_late_outcomes (
   state         TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'on_time', 'recorded', 'no_verdict', 'gave_up', 'unreadable')),
   attempts      INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
   dropped_seen  INTEGER NOT NULL DEFAULT 0 CHECK (dropped_seen >= 0),
+  judge_next    INTEGER NOT NULL DEFAULT 0 CHECK (judge_next IN (0, 1)),
   settled_at    INTEGER
 );
 CREATE INDEX passkey_late_outcomes_pending ON passkey_late_outcomes (state, queued_at);

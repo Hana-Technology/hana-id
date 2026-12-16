@@ -25,9 +25,14 @@
 // run: LATE_CALL_BUDGET, or one row's worst case (`lateRowCalls`) when that is more, so the first row of a run always
 // fits whole. An RPC call counts once per configured endpoint (its failover may ask each), a rate limiter call once;
 // D1 queries are not counted. Rows are taken one after another. A row starts only when its reads (the `tx` and the
-// dropped check) fit, and is judged only when the judge and the record fit; a row stopped at the judge counts an
-// attempt, so it sorts behind the others next run instead of taking their calls again. Either way it waits for the
-// next run (`deferred`), and 24 h after its write it is given up like any other. Rows are deleted LATE_KEEP_MS after
+// dropped check) fit, and is judged only when the judge and the record fit; otherwise it waits for the next run
+// (`deferred`). The budget alone never gives a row up: only an outcome still unknown at LATE_GIVE_UP_MS is.
+//
+// THE ORDER. First the rows whose outcome was read but whose judging did not fit (`judge_next`), oldest first: the
+// run's first row always fits whole, so the oldest such refusal is judged each run. Then the rows past
+// LATE_GIVE_UP_MS (one last read each). Then the rest by fewest reads (`attempts` counts reads only, so a row the
+// budget skipped is ahead of those read in that run), oldest first. Only an outcome the node reports
+// EXECUTED_OPTIMISTIC or later (what the request's own read waits for) is judged; one earlier waits. Rows are deleted LATE_KEEP_MS after
 // they were queued (hourly).
 import type { Env } from '../env.ts';
 import { log } from '../log.ts';
@@ -79,6 +84,9 @@ interface Row {
   dropped_seen: number;
 }
 
+/** A `tx` answer the request's own read would have waited for (RELAY_WAIT_UNTIL, EXECUTED_OPTIMISTIC) or later. */
+const EXECUTED = new Set(['EXECUTED_OPTIMISTIC', 'EXECUTED', 'FINAL']);
+
 type RowOutcome = 'recorded' | 'noVerdict' | 'waiting' | 'gaveUp' | 'unreadable' | 'deferred' | 'taken';
 
 /** The run's outbound calls left. */
@@ -101,8 +109,10 @@ async function take(env: Pick<Env, 'DB'>, nearTx: string, state: string, now: nu
 }
 
 /** Leaves a pending row for the next run, one more attempt counted (and one more "dropped" sighting, or the count reset). */
-async function wait(env: Pick<Env, 'DB'>, nearTx: string, droppedSeen: number): Promise<void> {
-  await env.DB.prepare("UPDATE passkey_late_outcomes SET attempts = attempts + 1, dropped_seen = ?2 WHERE near_tx = ?1 AND state = 'pending'").bind(nearTx, droppedSeen).run();
+async function wait(env: Pick<Env, 'DB'>, nearTx: string, droppedSeen: number, judgeNext = false): Promise<void> {
+  await env.DB.prepare("UPDATE passkey_late_outcomes SET attempts = attempts + 1, dropped_seen = ?2, judge_next = ?3 WHERE near_tx = ?1 AND state = 'pending'")
+    .bind(nearTx, droppedSeen, judgeNext ? 1 : 0)
+    .run();
 }
 
 /**
@@ -114,9 +124,9 @@ export async function settleLatePasskeyOutcomes(env: Env, now: number = Date.now
   try {
     rows = (
       await env.DB.prepare(
-        "SELECT near_tx, queued_at, relayer_pk, relayer_nonce, ticket, dropped_seen FROM passkey_late_outcomes WHERE state = 'pending' AND queued_at <= ?1 ORDER BY attempts, queued_at LIMIT ?2",
+        "SELECT near_tx, queued_at, relayer_pk, relayer_nonce, ticket, dropped_seen FROM passkey_late_outcomes WHERE state = 'pending' AND queued_at <= ?1 ORDER BY judge_next DESC, queued_at <= ?3 DESC, CASE WHEN judge_next = 1 THEN 0 ELSE attempts END, queued_at LIMIT ?2",
       )
-        .bind(now - LATE_MIN_AGE_MS, LATE_BATCH)
+        .bind(now - LATE_MIN_AGE_MS, LATE_BATCH, now - LATE_GIVE_UP_MS)
         .all<Row>()
     ).results;
   } catch (e) {
@@ -158,7 +168,7 @@ async function settleRow(env: Env, rpc: ReturnType<typeof nearRpc>, budget: Budg
   };
 
   // 1. One read of the transaction, no polling, and no waiting on the node (`NONE`: it answers what it has now).
-  if (!budget.fits(2 * endpoints)) return late ? giveUp() : 'deferred';
+  if (!budget.fits(2 * endpoints)) return 'deferred';
   budget.take(endpoints);
   let final: FinalOutcome | null = null;
   let unknown = false;
@@ -166,7 +176,7 @@ async function settleRow(env: Env, rpc: ReturnType<typeof nearRpc>, budget: Budg
   try {
     const o = await rpc.txStatus(row.near_tx, env.RELAYER_ACCOUNT, 'NONE');
     known = true;
-    if (isSettled(o)) final = o;
+    if (isSettled(o) && EXECUTED.has(o.final_execution_status ?? '')) final = o;
   } catch (e) {
     unknown = isUnknownTx(e);
   }
@@ -205,8 +215,8 @@ async function settleRow(env: Env, rpc: ReturnType<typeof nearRpc>, budget: Budg
   //    env's endpoints, then each of two providers' list and block time, read twice at most).
   const secondLook = !res.ok && isPasskeyStateRefusal(env, res) ? lateSecondLookCalls(endpoints) : 0;
   if (!budget.fits(secondLook + LATE_RECORD_CALLS)) {
-    if (late) return giveUp();
-    await wait(env, row.near_tx, 0);
+    // Read and settled: never given up for the budget; first in the next run.
+    await wait(env, row.near_tx, 0, true);
     return 'deferred';
   }
   budget.take(secondLook);

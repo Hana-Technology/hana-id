@@ -276,7 +276,7 @@ describe('the cron’s calls and the slot’s hold (the security review of PR 45
     expect(await mismatchEvents(app.id)).toHaveLength(5);
   });
 
-  it('a row stopped at the judge counts an attempt (it sorts behind the rest next run); one stopped 24 h after its write is given up, logged', async () => {
+  it('a row stopped at the judge goes first next run; past 24 h a settled refusal is never given up for the budget alone', async () => {
     await startOfMinuteClock();
     const { near, target, app } = await setup();
     near.refuseWith = PASSKEY_STATE_REFUSALS[0]!;
@@ -285,16 +285,61 @@ describe('the cron’s calls and the slot’s hold (the security review of PR 45
     // One endpoint: 20 calls, a row's read 1, its judge and record 14, so the second row is read but not judged.
     expect(await settleLatePasskeyOutcomes(env, Date.now() + LATE_MIN_AGE_MS + 1_000)).toMatchObject({ recorded: 1, deferred: 1 });
     expect(await row(first)).toMatchObject({ state: 'recorded' });
-    expect(await row(second)).toMatchObject({ state: 'pending', attempts: 1 });
+    expect(await row(second)).toMatchObject({ state: 'pending', attempts: 1, judge_next: 1 });
     expect(await settleLatePasskeyOutcomes(env, Date.now() + LATE_MIN_AGE_MS + 1_000)).toMatchObject({ recorded: 1 });
 
-    const errors: string[] = [];
-    vi.spyOn(console, 'error').mockImplementation((...a: unknown[]) => void errors.push(a.map(String).join(' ')));
     const third = (await (await unheardRelay(target, app.id, newIp())).relayed).nearTx!;
     const fourth = (await (await unheardRelay(target, app.id, newIp())).relayed).nearTx!;
-    expect(await settleLatePasskeyOutcomes(env, Date.now() + LATE_GIVE_UP_MS + 1_000)).toMatchObject({ recorded: 1, gaveUp: 1, deferred: 0 });
-    expect([(await row(third))!.state, (await row(fourth))!.state].sort()).toEqual(['gave_up', 'recorded']);
-    expect(errors.some((l) => l.includes('"passkey_late_outcome_unread"'))).toBe(true);
+    const pastDeadline = Date.now() + LATE_GIVE_UP_MS + 1_000;
+    expect(await settleLatePasskeyOutcomes(env, pastDeadline)).toMatchObject({ recorded: 1, gaveUp: 0, deferred: 1 });
+    expect(await settleLatePasskeyOutcomes(env, pastDeadline)).toMatchObject({ recorded: 1, gaveUp: 0 });
+    expect([(await row(third))!.state, (await row(fourth))!.state]).toEqual(['recorded', 'recorded']);
+  });
+
+  it('the order: the oldest refusal waiting for its judge first, then rows past 24 h, then fewest reads; an address refusal queued with an older unknown transaction is recorded, not given up', async () => {
+    await startOfMinuteClock();
+    const { app, near, target } = await setup();
+    const FOUR = { ...env, NEAR_RPC_FALLBACKS: JSON.stringify([`${env.NEAR_RPC}/b`, `${env.NEAR_RPC}/c`, `${env.NEAR_RPC}/d`]) } as typeof env;
+    // The unknown row is older: with only (attempts, queued_at) it would be read first every run (8 of 21) and
+    // leave too little to judge the refusal, until the refusal's 24 h ran out.
+    const stuck = await insertUnknown(1);
+    await env.DB.prepare("UPDATE passkey_late_outcomes SET queued_at = queued_at - 600000 WHERE near_tx LIKE 'tx_unknown_%'").run();
+    near.refuseWith = PASSKEY_STATE_REFUSALS[0]!;
+    const older = (await (await unheardRelay(target, app.id, newIp())).relayed).nearTx!;
+    const newer = (await (await unheardRelay(target, app.id, newIp())).relayed).nearTx!;
+    await env.DB.prepare('UPDATE passkey_late_outcomes SET queued_at = queued_at - 1000 WHERE near_tx = ?1').bind(older).run();
+    const later = Date.now() + LATE_MIN_AGE_MS + 1_000;
+    // Run 1: the unknown row takes 8 of 21; each refusal is read (4) and waits for its judge (17).
+    expect(await settleLatePasskeyOutcomes(FOUR, later)).toMatchObject({ waiting: 1, deferred: 2, recorded: 0 });
+    expect(await row(older)).toMatchObject({ judge_next: 1, attempts: 1 });
+    expect(await row(newer)).toMatchObject({ judge_next: 1, attempts: 1 });
+    // Run 2: the older refusal first, whole; run 3: the newer, ahead of the unknown row.
+    expect(await settleLatePasskeyOutcomes(FOUR, later)).toMatchObject({ recorded: 1 });
+    expect(await row(older)).toMatchObject({ state: 'recorded' });
+    expect(await settleLatePasskeyOutcomes(FOUR, later)).toMatchObject({ recorded: 1 });
+    expect(await row(newer)).toMatchObject({ state: 'recorded' });
+    expect(await mismatchEvents(app.id)).toHaveLength(2);
+    // Past 24 h the unknown row is read once more and given up (still unknown); the fresh one waits on.
+    const fresh = (await insertUnknown(1))[0]!;
+    // (The fresh row is a minute old: 2 minutes short of its 24 h in that run.)
+    expect(await settleLatePasskeyOutcomes(FOUR, Date.now() + LATE_GIVE_UP_MS - 120_000)).toMatchObject({ gaveUp: 1 });
+    expect(await row(stuck[0]!)).toMatchObject({ state: 'gave_up' });
+    expect(await row(fresh)).toMatchObject({ state: 'pending' });
+    await clear();
+  });
+
+  it('an outcome the node reports before EXECUTED_OPTIMISTIC is not judged yet: it waits for the next run, as the request’s read would have', async () => {
+    await startOfMinuteClock();
+    const { app, near, target } = await setup();
+    near.refuseWith = REFUSAL;
+    const res = await (await unheardRelay(target, app.id, newIp())).relayed;
+    const later = Date.now() + LATE_MIN_AGE_MS + 1_000;
+    const answer = (near as unknown as { outcomes: Map<string, Record<string, unknown>> }).outcomes.get(res.nearTx!)!;
+    near.txOverride.set(res.nearTx!, { ...answer, final_execution_status: 'INCLUDED' });
+    expect(await settleLatePasskeyOutcomes(env, later)).toMatchObject({ waiting: 1, recorded: 0 });
+    expect(await row(res.nearTx!)).toMatchObject({ state: 'pending', attempts: 1 });
+    near.txOverride.delete(res.nearTx!);
+    expect(await settleLatePasskeyOutcomes(env, later)).toMatchObject({ recorded: 1 });
   });
 
   it('the read asks the node what it has now (wait_until NONE); a transaction it knows but has not settled starts the dropped count again', async () => {

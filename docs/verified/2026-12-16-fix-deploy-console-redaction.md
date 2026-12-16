@@ -1,0 +1,3 @@
+# Verified on 2026-12-16: `fix/deploy-console-redaction`
+
+- `docs/operations.md`: "Watching it: the deploy console": what redact cuts and keeps (names with PASS/PWD/SECRET/TOKEN/KEY/CRED/AUTH, token prefixes, BIP-39 seed phrases from scripts/lib/bip39-english.txt, the 4,000-character line cap; git hashes, 32-hex account ids, env names, paths and sentences kept), the temp log folder removed after a pass and kept after a failure, and SIGHUP stopping a wrangler read, checked against scripts/lib/run-record.ts, scripts/deploy-all.ts, scripts/deploy-env.ts and apps/deploy-console/src/data.ts and main.ts (not merged, not deployed)

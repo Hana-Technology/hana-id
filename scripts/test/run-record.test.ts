@@ -1,7 +1,7 @@
 // The run record (D1086): redaction, the events as written, the folders' and files' modes, reading them back.
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createRecorder, EVENT_TEXT_MAX, KEEP_RUNS, listRuns, newRunId, pruneRuns, readRunEvents, readTail, redact, resolveLogDir, RUN_ID_RE, runLogDir, runsDir, safeOnEvent, sanitizeEvent, stepLogPath, type RunEvent } from '../lib/run-record.ts';
@@ -28,6 +28,13 @@ const HEX48 = randomBytes(24).toString('hex');
 const BASIC = Buffer.from(`admin:${alnum(10)}`).toString('base64');
 const GH_TOKEN = ['ghp', alnum(36)].join('_');
 const SEED12 = 'abandon ability able about above absent absorb abstract absurd abuse access accident';
+const ANT_KEY = ['sk', 'ant', 'api03', alnum(40)].join('-');
+const SK_KEY = ['sk', `${alnum(30)}x1`].join('-');
+const SLACK = ['xoxb', '1234567890', alnum(20)].join('-');
+const GLPAT = ['glpat', alnum(20)].join('-');
+const AKIA = `AKIA${'ABCDEFGHIJKLMNOP'.split('').sort(() => 0).join('')}`;
+/** 34 letters, no digit, mixed case: a token all the same. */
+const LETTERS = Array.from({ length: 34 }, (_, i) => (i % 2 ? 'abcdefghijklmnopqrstuvwxyz'[(i * 7) % 26] : 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[(i * 11) % 26])).join('');
 /** Lowercase letters and digits between dashes, as a path would be: but changing all the time, as a token does. */
 const DASHED = ['k3j4h5g6f7d8', 'q1w2e3r4t5y6', 'z9x8c7v6b5n4'].join('-');
 const SECRETS = [NEAR_KEY, EVM_KEY, NEON, CF_TOKEN, JWT, PEM, 'https://admin:hunter2-Secret@example.com/x'];
@@ -50,7 +57,7 @@ describe('redact', () => {
     ['a JSON-quoted password', `{"password": "${SHORT_PW}"}`, SHORT_PW],
     ['a JSON-quoted Cloudflare token', `{"CLOUDFLARE_API_TOKEN": "${SHORT_TOK}"}`, SHORT_TOK],
     ['32 hex after X-Auth-Key', `X-Auth-Key: ${HEX32}`, HEX32],
-    ['32 hex alone', `the key was ${HEX32}.`, HEX32],
+    ['32 hex named a key', `key: ${HEX32}.`, HEX32],
     ['48 hex alone', `got ${HEX48}`, HEX48],
     ['a --token flag', `ran wrangler --token ${SHORT_TOK} deploy`, SHORT_TOK],
     ['a --password flag', `psql --password ${SHORT_PW}`, SHORT_PW],
@@ -67,6 +74,26 @@ describe('redact', () => {
     ['a Neon password outside a URL', `the password is ${NEON_PW} here`, NEON_PW],
     ['a GitHub token by its prefix', `pushed with ${GH_TOKEN}`, GH_TOKEN],
     ['a lowercase-and-dash token', `answered ${DASHED}`, DASHED],
+    // PR 441's follow-up, 1.
+    ['the review\'s lowercase-and-dash token', 'answered lower-token-abc123def456-ghi789jkl012-mno345pqr678 ok', 'abc123def456-ghi789jkl012'],
+    ['an Anthropic key', `ANTHROPIC said ${ANT_KEY}`, ANT_KEY],
+    ['an sk- key', `with ${SK_KEY} set`, SK_KEY],
+    ['a Slack bot token', `posted with ${SLACK} ok`, SLACK],
+    ['a GitLab token', `pushed with ${GLPAT}`, GLPAT],
+    ['an AWS access key id', `aws configured ${AKIA}`, AKIA],
+    ['ADMIN_PASS=', `ADMIN_PASS=${SHORT_PW}`, SHORT_PW],
+    ['pass: value', `pass: ${SHORT_PW}`, SHORT_PW],
+    ['pw=value', `pw=${SHORT_PW} and more`, SHORT_PW],
+    ['passwd: value', `passwd: ${SHORT_PW}`, SHORT_PW],
+    ['secret=value', `secret=${SHORT_PW}`, SHORT_PW],
+    ['credential: value', `credential: ${SHORT_PW}`, SHORT_PW],
+    ['DB_PWD in JSON', `{"DB_PWD":"${SHORT_PW}"}`, SHORT_PW],
+    ['a JSON MY_CRED', `{ "MY_CRED" : "${SHORT_PW}" }`, SHORT_PW],
+    ['a Key: header', `X-Api-Key: ${SHORT_TOK}`, SHORT_TOK],
+    ['a 32+-letter token with no digits', `token-ish ${LETTERS} here`, LETTERS],
+    ['a capitalised seed phrase', `seed ${SEED12.replace(/\b\w/gu, (c) => c.toUpperCase())}`, 'Absent Absorb Abstract'],
+    ['a comma-separated seed phrase', `words: ${SEED12.split(' ').join(', ')}`, 'absorb, abstract'],
+    ['a seed phrase on its own', SEED12, 'abstract absurd'],
   ])('cuts %s', (_what, line, secret) => {
     const out = redact(line);
     expect(out).not.toContain(secret);
@@ -87,6 +114,14 @@ describe('redact', () => {
       'node_modules/.pnpm/esbuild-darwin-arm64/node_modules/x86-tools',
       'the pieces run different commits: api c8ff3d79263e, auth pages 732c8273cdac',
       'git@github.com:Hana-Technology/hana-id.git',
+      // PR 441's follow-up, 2: sentences, env names and account ids stay readable.
+      'this run left out its check of every piece and the tag was not made, so nothing more is deployed from it today',
+      'the pieces run different commits and the admin worker could not be read through wrangler on this machine today',
+      'upload it with corepack pnpm env-secrets sandbox-dev --worker api --secret EVM_RELAY_KEYS --yes',
+      'CLOUDFLARE_ACCOUNT_ID names f0b1e2c42c3e5bd63992958a19d4abca, not the manifest\'s cloudflare.accountId',
+      'packages/env/src/deployConfirmations/DeployConfirmationsOf.ts',
+      'apps/api/src/vault/IDENTITY_SIGNING_KEY_STANDBY-notes',
+      '----------------------------------------------------------------',
     ];
     for (const l of keep) expect(redact(l)).toBe(l);
   });
@@ -282,6 +317,46 @@ describe('a record that cannot be written never stops a run (PR 441\'s review, M
   });
 });
 
+describe('the temp log folder at the run\'s end (PR 441\'s follow-up, 4)', () => {
+  const started: RunEvent = { type: 'run-started', command: 'deploy:env', env: 'sandbox-dev', head: null, flags: [] };
+  const broken = () => {
+    const root = testTempDir('rr-');
+    mkdirSync(join(root, '.secrets', 'sandbox-dev'), { recursive: true, mode: 0o700 });
+    writeFileSync(runsDir('sandbox-dev', root), 'x');
+    const warned: string[] = [];
+    const rec = createRecorder('deploy:env', { root, warn: (l) => warned.push(l) });
+    rec.onEvent(started);
+    return { rec, warned, dir: rec.logDir() };
+  };
+
+  it('a run that passed: the temp folder is removed, and said', () => {
+    const { rec, warned, dir } = broken();
+    writeFileSync(join(dir, '01-install.log'), 'raw output');
+    rec.finish(0);
+    expect(existsSync(dir)).toBe(false);
+    expect(warned.at(-1)).toContain('is removed');
+  });
+
+  it('a run that did not pass: the temp folder is kept, and named', () => {
+    const { rec, warned, dir } = broken();
+    try {
+      rec.finish(1);
+      expect(existsSync(dir)).toBe(true);
+      expect(warned.at(-1)).toContain(`kept in ${dir}`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('a run with its own folder under runs/: finish removes nothing', () => {
+    const root = testTempDir('rr-');
+    const rec = createRecorder('deploy:env', { root, warn: () => undefined });
+    rec.onEvent(started);
+    rec.finish(0);
+    expect(existsSync(rec.logDir())).toBe(true);
+  });
+});
+
 describe('links are never followed (PR 441\'s review, L8)', () => {
   const started: RunEvent = { type: 'run-started', command: 'deploy:env', env: 'sandbox-dev', head: null, flags: [] };
 
@@ -385,5 +460,51 @@ describe('readTail from the start of a line (PR 441\'s review, M2)', () => {
     expect(readTail(f, 10)).toBe('bbbb\ncccc\n');
     expect(readTail(f, 100)).toBe('aaaa\nbbbb\ncccc\n');
     expect(readTail(f, 3)).toBe('');
+  });
+});
+
+describe('redact: the word list and the time it takes (PR 441\'s follow-up, 2 and 3)', () => {
+  it('ships the BIP-39 English word list exactly (2,048 words, the published SHA-256)', () => {
+    const file = join(import.meta.dirname, '..', 'lib', 'bip39-english.txt');
+    const text = readFileSync(file, 'utf8');
+    expect(createHash('sha256').update(text).digest('hex')).toBe('2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda');
+    expect(text.trim().split('\n')).toHaveLength(2048);
+  });
+
+  it('a sentence of 12 or more ordinary words is kept; only listed words in a row are cut', () => {
+    const sentence = 'this run left out its check of every piece and the tag was not made';
+    expect(redact(sentence)).toBe(sentence);
+    // Eleven listed words: not a seed phrase.
+    const eleven = SEED12.split(' ').slice(0, 11).join(' ');
+    expect(redact(eleven)).toBe(eleven);
+    // A phrase broken by a word not on the list is two short runs.
+    const broken = `${SEED12.split(' ').slice(0, 6).join(' ')} of ${SEED12.split(' ').slice(6).join(' ')}`;
+    expect(redact(broken)).toBe(broken);
+    expect(redact(`seed: ${SEED12} (old)`)).toBe('seed: [redacted] (words) (old)');
+  });
+
+  it.each([
+    ['ab-ab-…', 'ab-'.repeat(22_000)],
+    ['a-a-…', 'a-'.repeat(33_000)],
+    ['words', 'abandon '.repeat(8_200)],
+    ['key=key=…', 'key='.repeat(16_500)],
+    ['x://x://…', 'a://'.repeat(16_500)],
+    ['u:p@…', 'u:pp@'.repeat(13_200)],
+    ['--k --k', '--key '.repeat(11_000)],
+    ['basic', 'basic '.repeat(11_000)],
+  ])('a 64 KiB adversarial line (%s) redacts in under 100 ms', { retry: 0 }, (_what, line) => {
+    expect(line.length).toBeGreaterThan(64 * 1024 - 1024);
+    const t0 = performance.now();
+    const out = redact(line);
+    const ms = performance.now() - t0;
+    expect(ms).toBeLessThan(100);
+    expect(out.length).toBeLessThanOrEqual(4100);
+  });
+
+  it('a line over 4,000 characters is cut at a space, with a mark', () => {
+    const out = redact(`${'word '.repeat(1000)}tail`);
+    expect(out.endsWith(' … (line cut)')).toBe(true);
+    expect(out).not.toContain('tail');
+    expect(out.length).toBeLessThanOrEqual(4000 + 20);
   });
 });

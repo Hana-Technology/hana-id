@@ -223,6 +223,8 @@ export function readRuns(env: string, deps: RunsDeps): RunsView {
 /** The end of a step's log, as plain text, each line redacted: at most `lines` lines from the last 64 KiB. */
 export function logTail(env: string, id: string, log: string, o: { root?: string; lines?: number } = {}): string[] {
   const text = plainText(readTail(stepLogPath(env, id, log, o.root), 64 * 1024));
+  // redact looks at a line's first 4,000 characters only (cut at a space, marked), and runs in linear time: a 64 KiB
+  // line of anything comes back in milliseconds (PR 441's follow-up, 3). The page shows 400 of them.
   return text
     .split('\n')
     .slice(-(o.lines ?? 80))

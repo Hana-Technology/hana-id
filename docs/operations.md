@@ -1155,8 +1155,8 @@ It shows, per testnet env, with a verdict first and details one click away:
   same calls `deploy-check --d1` makes: `deployments status` and `versions view` (reads), and `d1 migrations list
   <db> --remote`, which in wrangler 4.151.1 may run `CREATE TABLE IF NOT EXISTS` for the migrations table: a no-op on
   a database that has it (every deployed one), but not strictly a read. A HEAD request never runs it (405); after
-  180 s the read is stopped, wrangler and anything it started with it (its whole process group), and Ctrl-C stops a
-  read still running.
+  180 s the read is stopped, wrangler and anything it started with it (its whole process group), and Ctrl-C, a kill or
+  closing the terminal (SIGHUP) stops a read still running the same way.
 - **The deploy**: a running `deploy:all` or `deploy:env` on this machine, leg by leg (install, plan, confirm,
   databases, Workers with each one's time, checks, tag), when it waits for you in the terminal, and after a stop:
   what stopped, what is live and the command to resume (deploy:env's own `--from`/`--only` line), with the end of that
@@ -1171,8 +1171,14 @@ It deploys nothing and has no deploy logic of its own: every read is the functio
 above is wrangler's own, the same as `deploy-check --d1`'s). Deploys still run in your terminal. **Run records**: `deploy:all` and `deploy:env` (not `--dry-run`) write
 `.secrets/<env>/runs/<run id>.jsonl` (0600, folder 0700): one event per line (the run's start with its commit and
 flags, each leg and step with its result and time, the wait for you, the tag, the end with the resume command). They
-hold no command output and no env value; their text fields are redacted (keys, tokens, database URLs) and the tests
-feed real-looking secrets through them (`scripts/test/run-record.test.ts`). Beside each, `.secrets/<env>/runs/<run
+hold no command output and no env value; their text fields are redacted and the tests feed real-looking secrets
+through them (`scripts/test/run-record.test.ts`). Redaction (`redact` in `scripts/lib/run-record.ts`) cuts keys,
+tokens (by shape and by prefix: `npg_`, `ghp_`, `sk-…`, `xoxb-`, `glpat-`, `AKIA…`), database URLs, URL
+credentials, `Authorization` values, any value whose name has PASS, PWD, SECRET, TOKEN, KEY, CRED or AUTH in it, long
+random-looking runs, and seed phrases (12 or more words in a row from the BIP-39 English list,
+`scripts/lib/bip39-english.txt`, checked by its published SHA-256); it keeps git hashes, code hashes, 32-hex
+Cloudflare account ids, env names, paths and ordinary sentences. A line is looked at up to 4,000 characters (cut at a
+space, marked "line cut"), so a huge line can't slow the console down. Beside each, `.secrets/<env>/runs/<run
 id>/` holds the run's terminal text (`run.log`, redacted), each step's log (`NN-<step>.log`) and `summary.txt`.
 **The step logs and `summary.txt` are not redacted**: they are each command's own output, as deploy:env always kept
 it (before D1086 in the system temp folder, where it stayed until the OS cleared it), so treat the folder like the
@@ -1183,7 +1189,9 @@ run ids; a link is never followed or removed). Nothing under `runs/` is followed
 folder or file is refused. **A record that can't be written never stops a deploy**: the record is opened when the
 run starts (after the env's manifest is read, before anything changes), and when `.secrets/<env>/runs` can't be used
 (a file in its place, a link, no permission) the run says so once and goes on without its record, with its logs in a
-private temp folder it names (`hana-deploy-<env>-…`). A mistyped env name writes nothing.
+private temp folder it names (`hana-deploy-<env>-…`). At the end the CLI removes that temp folder when the run passed
+(its unredacted logs aren't needed) and keeps it, naming it again, when the run failed: those logs are what to read
+next; delete the folder when done. A mistyped env name writes nothing.
 
 **The console's port** (`src/server.ts`): it listens on 127.0.0.1 only (port 4870, or a free one, or `--port`),
 answers only `Host: 127.0.0.1:<port>` or `localhost:<port>` (a DNS-rebinding page gets 421), refuses a request from

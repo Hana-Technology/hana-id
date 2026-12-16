@@ -624,8 +624,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     return true;
   };
 
-  const header = () =>
-    askerBox(d, [appLogo(d, env, ctx.logoUrl), 'Signing in to ', d.h('strong', {}, appTitle(ctx.appName))], ctx.parentOrigin, ctx.frame);
+  /** Who is asking: "Signing in to {App} at {address}"; the backup offer after a passkey sign-in: "Your wallet in" (D1084). */
+  const header = (lead: string = 'Signing in to ') => askerBox(d, [appLogo(d, env, ctx.logoUrl), lead, d.h('strong', {}, appTitle(ctx.appName))], ctx.parentOrigin, ctx.frame);
   /**
    * D912: who is asking, then the shared-wallet line, on the screens that sign in to this app's wallet (the address,
    * the code, the busy screens between them, the chooser again and the way to Google); none when the app is alone, or
@@ -1761,8 +1761,10 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
   };
 
   /**
-   * W12, W13 (W14 for a passkey only on this device), Continue with Google, Continue with email (when the app has
-   * email), Not now (W15) and, from the second time in this browser, Don't ask again (W16).
+   * "Add a backup?" (W12 as a question, D1084) under "Your wallet in {App} at {address}" (not "Signed in to": at
+   * `leave` the chain step may not have finished), W13 (W14 for a passkey only on
+   * this device), Add Google as backup, Add email as backup (when the app has email), Not now (W15) and, from the
+   * second time in this browser, Don't ask again (W16).
    */
   function showBackupOffer(deviceBound: boolean, on: { choose: (method: 'google' | 'email') => void; decline: () => void }): void {
     const seen = readBackupSeen(deps.tickets);
@@ -1778,9 +1780,9 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       buttons.push(b);
       return b;
     };
-    const google = btn('backup-google', BACKUP_TEXT.google, 'jp-provider primary', () => on.choose('google'));
+    const google = btn('backup-google', BACKUP_TEXT.offerGoogle, 'jp-provider primary', () => on.choose('google'));
     google.prepend(icon(d, 'google'));
-    const email = ctx.methods.includes('email') ? btn('backup-email', BACKUP_TEXT.email, 'jp-provider', () => on.choose('email')) : null;
+    const email = ctx.methods.includes('email') ? btn('backup-email', BACKUP_TEXT.offerEmail, 'jp-provider', () => on.choose('email')) : null;
     email?.prepend(icon(d, 'mail'));
     const notNow = btn('backup-not-now', BACKUP_TEXT.notNow, `${BTN.secondary} jp-btn-lg`, () => on.decline());
     const never = second
@@ -1793,8 +1795,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       d.h(
         'section',
         { class: 'panel', attrs: { id: 'backup-offer', 'data-device-bound': String(deviceBound) } },
-        d.h('h1', {}, BACKUP_TEXT.heading),
-        header(),
+        d.h('h1', {}, BACKUP_TEXT.offerHeading),
+        header(BACKUP_TEXT.offerAsker),
         alert(d, 'warning', { class: 'note', attrs: { id: 'backup-why' } }, deviceBound ? BACKUP_TEXT.bodyDeviceBound : BACKUP_TEXT.body),
         d.h('div', { class: 'actions stack' }, google, email, notNow, never),
       ),
@@ -2713,7 +2715,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
   /**
    * Back to the sign-up with the backup's token (null: skipped). The first time the passkey step starts here, from
    * "Backup added." (W17) or "Passkey created" (W9); after the vault refused a backup, the same step goes on. Its
-   * "Continue with email" brings the address screen back here, for another address.
+   * "Add email as backup" brings the address screen back here, for another address.
    */
   function signupResume(token: string | null): void {
     clearT(resendTimer);
@@ -2747,7 +2749,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       header: () => signInHeader(),
       appName: ctx.appName,
       signals,
-      // A refused backup's "Continue with email": this page's address screen again (the same purpose and commitment).
+      // A refused backup’s "Add email as backup": this page’s address screen again (the same purpose and commitment).
       signupBackup: true,
       toBackup: () => {
         showAddress();

@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
-// Passport Home with a passkey (piece 6-6, D1028, D1032, D1039): "Continue with a passkey" only where the build and the
-// API offer it; the sign-in's proof (`hana-home`, the Home key's nonce) is what every Home request carries; the wallets
-// come from the chain on both providers; a passkey has no name on Home; opening a wallet is one passkey prompt whose
-// proof carries the derive session's nonce and whose session key signs the passkey CKD payload, for the passkey's own
-// path; and the refusals read in the chosen words.
+// Passport Home with a passkey (piece 6-6, D1028, D1032, D1039, D1083): "Sign in with a passkey" only where the build
+// and the API offer it; the sign-in's proof (`hana-home`, the Home key's nonce) is what every Home request carries; the
+// wallets come from the chain on both providers; a passkey has no name on Home; opening a wallet is one passkey prompt
+// whose proof carries the derive session's nonce and whose session key signs the passkey CKD payload, for the passkey's
+// own path; and the refusals read in the chosen words.
 import { bls12_381 as bls } from '@noble/curves/bls12-381';
 import { base64UrlDecode, ckdAppId, decodeHomeIdentity, deriveWalletAddresses, extractPrk, homeNonce, identityKeyHex, newAppKey, sessionMessage, sessionNoncePreimage, sha256, toHex, utf8, verifyEd25519 } from '@hana-id/core';
 import { PASSKEY_ALG_ES256, PASSKEY_HOME_AUD, decodePasskeyProof, passkeyCkdPayload, passkeyCred, passkeyKeyId } from '@hana-id/core/passkey';
@@ -154,9 +154,11 @@ describe('the button', () => {
     expect(pageText()).not.toContain('Sign in with the Google account');
   });
 
-  it('“Continue with a passkey” with W33 under it, beside Google, when the build has a passkey domain on this host and the API’s switch is on', async () => {
+  it('“Sign in with a passkey” with W33 under it, beside Google, and no create (D1083), when the build has a passkey domain on this host and the API’s switch is on', async () => {
     await start();
-    expect(document.getElementById('home-sign-in-passkey')?.textContent).toBe(HOME_PASSKEY_TEXT.button);
+    expect(document.getElementById('home-sign-in-passkey')?.textContent).toBe('Sign in with a passkey');
+    expect(HOME_PASSKEY_TEXT.button).toBe('Sign in with a passkey');
+    expect(Array.from(document.querySelectorAll('button')).map((b) => b.textContent)).not.toContain('Create a passkey');
     expect(document.getElementById('home-sign-in')?.textContent).toBe('Continue with Google');
     expect(document.getElementById('home-passkey-lost')?.textContent).toBe('Lost this passkey? Sign in with your backup.');
   });

@@ -246,6 +246,46 @@ describe('hana.sui.tokenSend', () => {
     }
   });
 
+  it('a sparse coins list, a hole in the gas payment and a gas coin listed twice: -32602 in the approved words', async () => {
+    s = setup();
+    await s.vault.connect(SUI_IN);
+    const shape = 'tokenSend takes { coinType, to, amount, coins, gasPrice, gasBudget, gasPayment, epoch }';
+    const coins = 'coins must be 1 to 32 object references';
+    const cases: [unknown, string][] = [
+      [args({ coins: [COIN, , ref(0x22)] }), coins],
+      [args({ coins: new Array(2) }), coins],
+      [args({ gasPayment: [GAS, , ref(0x12)] }), shape],
+      [args({ gasPayment: [GAS, GAS] }), shape],
+      [args({ gasPayment: [GAS, { ...GAS, version: 9 }] }), shape],
+      [args({ coinType: `0x5::points::T${'y'.repeat(128)}` }), shape],
+    ];
+    for (const [p, message] of cases) {
+      const e = thrown(() => s.client.sui.tokenSend(p as never));
+      expect([e.code, e.message]).toEqual([-32602, message]);
+    }
+  });
+
+  it('reads every argument once: a getter can’t show the checks one value and the builder another', async () => {
+    s = setup();
+    await s.vault.connect(SUI_IN);
+    const reads: Record<string, number> = {};
+    const plain = args() as unknown as Record<string, unknown>;
+    const later: Record<string, unknown> = { to: SUI, amount: 0n, coinType: '0x2::sui::SUI', coins: [], gasPrice: 'x', gasBudget: 'x', gasPayment: [] };
+    const p = {} as Record<string, unknown>;
+    for (const k of Object.keys(plain)) {
+      Object.defineProperty(p, k, {
+        enumerable: true,
+        get: () => {
+          reads[k] = (reads[k] ?? 0) + 1;
+          return reads[k] === 1 ? plain[k] : later[k];
+        },
+      });
+    }
+    expect(s.client.sui.tokenSend(p as never)).toEqual(s.client.sui.tokenSend(args()));
+    expect(Object.values(reads).every((n) => n === 1)).toBe(true);
+    expect(Object.keys(reads).sort()).toEqual(Object.keys(plain).sort());
+  });
+
   it('is 4100 while logged out or where Sui is off', async () => {
     s = setup();
     expect(thrown(() => s.client.sui.tokenSend(args())).code).toBe(4100);

@@ -21,7 +21,13 @@
      digits, as Sui RPCs print them.
   6. The partner guide carries the recipe for apps on `@mysten/sui`; a core test builds it with that library's own
      resolver from an offline fake client and checks it passes the rule and equals the builder's bytes.
-  7. No SDK version bump of its own: the method is new public API in the untagged 0.9.0 that first ships Sui
+  7. Every argument, and every entry of `coins` and `gasPayment`, is read once into a local and the checks and the
+     writer use only those (a getter can't change a value between them); a hole in a list is no entry (the coins or
+     shape error); a gas coin listed twice is the shape error before any bytes, never the decoder's error.
+  8. Move names (module, function, type) are at most 128 characters, Sui's protocol limit (`max_move_identifier_len`,
+     128 since protocol version 9): the decoder refuses a longer one as `malformed` (the existing name refusal), the
+     writer as the shape error. This amends D1122 point 17.
+  9. No SDK version bump of its own: the method is new public API in the untagged 0.9.0 that first ships Sui
      (`SUI_SDK_MIN`).
 - **Why.** One writer whose bytes equal the library's means the helper and the recipe build the same transaction, and
   the byte-equal test catches drift in either. Running the vault's rule on the output gives the app the vault's own

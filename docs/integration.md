@@ -2680,12 +2680,13 @@ tokenButton.onclick = async () => {
 ```
 
 If you already use `@mysten/sui`, you can build the same transaction with it instead; `tx.build` then fills in the
-gas:
+gas. Journear signs a fee paid from at most 32 SUI coins (`sui_too_many_gas_coins`), and `tx.build` may pick up to
+256 for a user with many small ones: then pass yours with `tx.setGasPayment(suiCoins.slice(0, 32))`.
 
 ```ts
 const tx = new Transaction();
 tx.setSender(owner);
-const ids = usdcCoins.map((c) => c.objectId);
+const ids = usdcCoins.slice(0, 32).map((c) => c.objectId);
 if (ids.length > 1) tx.mergeCoins(ids[0], ids.slice(1));
 tx.moveCall({ target: '0x2::pay::split_and_transfer', typeArguments: [USDC], arguments: [tx.object(ids[0]), tx.pure.u64(2_500_000n), tx.pure.address(recipient)] });
 const recipeBytes = await tx.build({ client });

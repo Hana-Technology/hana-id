@@ -14,7 +14,7 @@
 // before any request is sent. Pure but for the nonce: it reads no network and signs nothing.
 import { base58 } from '@scure/base';
 import { type Bytes, concatBytes, utf8 } from '../bytes.ts';
-import { SUI_MAX_GAS_COINS, SUI_TESTNET_CHAIN_IDENTIFIER, type SuiObjectRef, decodeSuiTransactionData } from './codec.ts';
+import { SUI_MAX_GAS_COINS, SUI_MAX_IDENTIFIER_LENGTH, SUI_TESTNET_CHAIN_IDENTIFIER, type SuiObjectRef, decodeSuiTransactionData } from './codec.ts';
 import { SUI_MAX_TOKEN_COINS, type SuiTokenSend, type SuiTransactionRefusalReason, suiTransaction } from './token.ts';
 
 // The approved SDK errors (Sui phase 3, question 13), verbatim.
@@ -61,7 +61,7 @@ const FRAMEWORK = (() => {
   return a;
 })();
 const HEX_ADDRESS = /^0x[0-9a-fA-F]{64}$/u;
-// A Move identifier as Sui's own deserializer accepts it (codec.ts's rule).
+// A Move identifier as Sui's own deserializer accepts it (codec.ts's rule), at most SUI_MAX_IDENTIFIER_LENGTH long.
 const IDENTIFIER = '(?:[A-Za-z][A-Za-z0-9_]*|_[A-Za-z0-9_]+)';
 const COIN_TYPE = new RegExp(`^0x([0-9a-fA-F]{1,64})::(${IDENTIFIER})::(${IDENTIFIER})$`, 'u');
 
@@ -109,8 +109,20 @@ function address(text: unknown, error: string): Bytes {
 
 const isU64 = (v: unknown): v is bigint => typeof v === 'bigint' && v >= 0n && v <= SUI_MAX_U64;
 
-/** ObjectRef: id (32), version (u64), digest (a 32-byte vector). */
-function objectRef(r: unknown, error: string): Uint8Array {
+/**
+ * A list read once: its length, then each entry by index (a hole is `undefined`), into a plain array, so neither a
+ * sparse array nor a getter can show one value to the checks and another to the writer. Null when not an array.
+ */
+function snapshot(v: unknown): unknown[] | null {
+  if (!Array.isArray(v)) return null;
+  const n = v.length;
+  const out: unknown[] = [];
+  for (let i = 0; i < n; i++) out.push(v[i]);
+  return out;
+}
+
+/** ObjectRef: id (32), version (u64), digest (a 32-byte vector), each field read once; with the id, for the checks. */
+function objectRef(r: unknown, error: string): { readonly id: string; readonly bytes: Uint8Array } {
   if (typeof r !== 'object' || r === null) throw new TypeError(error);
   const { objectId, version, digest } = r as Record<string, unknown>;
   const id = address(objectId, error);
@@ -122,13 +134,13 @@ function objectRef(r: unknown, error: string): Uint8Array {
     throw new TypeError(error);
   }
   if (d.length !== 32) throw new TypeError(error);
-  return concatBytes(id, u64(version), bytesOf(d));
+  return { id: (objectId as string).toLowerCase(), bytes: concatBytes(id, u64(version), bytesOf(d)) };
 }
 
 /** TypeTag::Struct (7): address, module, name, no type parameters. */
 function coinTypeTag(text: unknown): Uint8Array {
   const m = typeof text === 'string' ? COIN_TYPE.exec(text) : null;
-  if (m === null) throw new TypeError(SUI_TOKEN_SEND_ERRORS.shape);
+  if (m === null || (m[2] as string).length > SUI_MAX_IDENTIFIER_LENGTH || (m[3] as string).length > SUI_MAX_IDENTIFIER_LENGTH) throw new TypeError(SUI_TOKEN_SEND_ERRORS.shape);
   return concatBytes(uleb(7), hexBytes(m[1] as string), name(m[2] as string), name(m[3] as string), uleb(0));
 }
 
@@ -142,50 +154,62 @@ function randomNonce(): number {
  * Prefer buildSuiTokenSend, which also runs the rule.
  */
 export function encodeSuiTokenSend(p: SuiTokenSendInput): Bytes {
-  const shape = SUI_TOKEN_SEND_ERRORS.shape;
-  if (typeof p !== 'object' || p === null) throw new TypeError(shape);
-  const from = address(p.from, shape);
-  const to = address(p.to, shape);
-  const type = coinTypeTag(p.coinType);
-  if (typeof p.amount !== 'bigint' || p.amount < 1n || p.amount > SUI_MAX_U64) throw new RangeError(SUI_TOKEN_SEND_ERRORS.amount);
-  if (!Array.isArray(p.coins) || p.coins.length < 1 || p.coins.length > SUI_MAX_TOKEN_COINS) throw new RangeError(SUI_TOKEN_SEND_ERRORS.coins);
-  const coins = p.coins.map((c) => objectRef(c, SUI_TOKEN_SEND_ERRORS.coins));
-  if (!isU64(p.gasPrice) || !isU64(p.gasBudget)) throw new TypeError(shape);
-  if (!Array.isArray(p.gasPayment) || p.gasPayment.length > SUI_MAX_GAS_COINS) throw new TypeError(shape);
-  const payment = p.gasPayment.map((c) => objectRef(c, shape));
+  return encode(p).transaction;
+}
+
+/** The writer, with the sender as it was read (once) and written. */
+function encode(p: SuiTokenSendInput): { readonly transaction: Bytes; readonly from: string } {
+  const E = SUI_TOKEN_SEND_ERRORS;
+  if (typeof p !== 'object' || p === null) throw new TypeError(E.shape);
+  // Every field is read once, here; everything below checks and writes these values only.
+  const { from: fromIn, to: toIn, coinType, amount, coins: coinsIn, gasPrice, gasBudget, gasPayment: paymentIn, epoch, nonce: nonceIn } = p;
+  const from = address(fromIn, E.shape);
+  const to = address(toIn, E.shape);
+  const type = coinTypeTag(coinType);
+  if (typeof amount !== 'bigint' || amount < 1n || amount > SUI_MAX_U64) throw new RangeError(E.amount);
+  const coinList = snapshot(coinsIn);
+  if (coinList === null || coinList.length < 1 || coinList.length > SUI_MAX_TOKEN_COINS) throw new RangeError(E.coins);
+  const coins = coinList.map((c) => objectRef(c, E.coins));
+  if (!isU64(gasPrice) || !isU64(gasBudget)) throw new TypeError(E.shape);
+  const paymentList = snapshot(paymentIn);
+  if (paymentList === null || paymentList.length > SUI_MAX_GAS_COINS) throw new TypeError(E.shape);
+  const payment = paymentList.map((c) => objectRef(c, E.shape));
+  // Sui refuses a gas coin listed twice, and so does the decoder: the shape error, before any bytes.
+  if (new Set(payment.map((c) => c.id)).size !== payment.length) throw new TypeError(E.shape);
   let expiration: Uint8Array;
   if (payment.length > 0) expiration = uleb(0); // None
   else {
-    if (p.epoch === undefined || p.epoch === null) throw new TypeError(SUI_TOKEN_SEND_ERRORS.epoch);
+    if (epoch === undefined || epoch === null) throw new TypeError(E.epoch);
     // The epoch after it must be a u64 too.
-    if (!isU64(p.epoch) || p.epoch === SUI_MAX_U64) throw new TypeError(shape);
-    const nonce = p.nonce ?? randomNonce();
-    if (!Number.isInteger(nonce) || nonce < 0 || nonce > 0xffff_ffff) throw new TypeError(shape);
+    if (!isU64(epoch) || epoch === SUI_MAX_U64) throw new TypeError(E.shape);
+    const nonce = nonceIn ?? randomNonce();
+    if (!Number.isInteger(nonce) || nonce < 0 || nonce > 0xffff_ffff) throw new TypeError(E.shape);
     // ValidDuring (2): min epoch, max epoch, min and max timestamp (options), the chain (a 32-byte digest), the nonce.
-    expiration = concatBytes(uleb(2), some(u64(p.epoch)), some(u64(p.epoch + 1n)), NONE, NONE, bytesOf(base58.decode(SUI_TESTNET_CHAIN_IDENTIFIER)), u32(nonce));
+    expiration = concatBytes(uleb(2), some(u64(epoch)), some(u64(epoch + 1n)), NONE, NONE, bytesOf(base58.decode(SUI_TESTNET_CHAIN_IDENTIFIER)), u32(nonce));
   }
   const n = coins.length;
   const inputs = [
-    ...coins.map((c) => concatBytes(uleb(1), uleb(0), c)), // CallArg::Object(ObjectArg::ImmOrOwnedObject)
-    concatBytes(uleb(0), bytesOf(u64(p.amount))), // CallArg::Pure
+    ...coins.map((c) => concatBytes(uleb(1), uleb(0), c.bytes)), // CallArg::Object(ObjectArg::ImmOrOwnedObject)
+    concatBytes(uleb(0), bytesOf(u64(amount))), // CallArg::Pure
     concatBytes(uleb(0), bytesOf(to)),
   ];
   const sources = Array.from({ length: n - 1 }, (_, i) => input(i + 1));
   const merge = concatBytes(uleb(3), input(0), vector(sources)); // Command::MergeCoins
   const call = concatBytes(uleb(0), FRAMEWORK, name('pay'), name('split_and_transfer'), vector([type]), vector([input(0), input(n), input(n + 1)])); // Command::MoveCall
   const commands = n > 1 ? [merge, call] : [call];
-  return concatBytes(
+  const transaction = concatBytes(
     uleb(0), // TransactionData::V1
     uleb(0), // TransactionKind::ProgrammableTransaction
     vector(inputs),
     vector(commands),
     from,
-    vector(payment), // GasData: payment, owner, price, budget
+    vector(payment.map((c) => c.bytes)), // GasData: payment, owner, price, budget
     from,
-    u64(p.gasPrice),
-    u64(p.gasBudget),
+    u64(gasPrice),
+    u64(gasBudget),
     expiration,
   );
+  return { transaction, from: (fromIn as string).toLowerCase() };
 }
 
 /**
@@ -194,8 +218,16 @@ export function encodeSuiTokenSend(p: SuiTokenSendInput): Bytes {
  * vault would refuse it with. Throws (encodeSuiTokenSend) for arguments of the wrong form.
  */
 export function buildSuiTokenSend(p: SuiTokenSendInput): SuiTokenSendBuild {
-  const transaction = encodeSuiTokenSend(p);
-  const checked = suiTransaction(decodeSuiTransactionData(transaction), p.from.toLowerCase());
+  const { transaction, from } = encode(p);
+  let data: ReturnType<typeof decodeSuiTransactionData>;
+  try {
+    data = decodeSuiTransactionData(transaction);
+  } catch {
+    // The writer's checks leave nothing for the decoder to refuse; if it ever does, it is the shape error, never a
+    // raw decoder error.
+    throw new TypeError(SUI_TOKEN_SEND_ERRORS.shape);
+  }
+  const checked = suiTransaction(data, from);
   if (!checked.ok) return checked;
   // A Move call always goes to the token rule; a plain send here would be this writer's bug.
   if (checked.send !== 'token') throw new Error('The Sui token-send writer built something else');

@@ -111,6 +111,19 @@ describe('the decoder keeps type arguments (canonical, as Sui prints them)', () 
     }
   });
 
+  it('a module, function or type name over 128 characters (Sui’s max_move_identifier_len) is malformed; 128 decodes', () => {
+    const struct = (module: string, name: string) => ({ struct: { address: FRAMEWORK, module, name, typeParams: [] } });
+    const call = (module: string, fn: string, typeArguments: unknown[] = []) => serialize({ V1: { ...plainData().V1, kind: { ProgrammableTransaction: { inputs: [], commands: [{ MoveCall: { package: FRAMEWORK, module, function: fn, typeArguments, arguments: [] } }] } } } } as never);
+    const at = `a${'b'.repeat(127)}`;
+    const over = `${at}c`;
+    expect([at.length, over.length]).toEqual([128, 129]);
+    expect(codeOf(() => decode(call(at, at, [struct(at, at)])))).toBe('ok');
+    expect(codeOf(() => decode(call('pay', 'split_and_transfer', [struct('usdc', over)])))).toBe('malformed');
+    expect(codeOf(() => decode(call('pay', 'split_and_transfer', [struct(over, 'USDC')])))).toBe('malformed');
+    expect(codeOf(() => decode(call(over, 'split_and_transfer')))).toBe('malformed');
+    expect(codeOf(() => decode(call('pay', over)))).toBe('malformed');
+  });
+
   it('a type tag variant Sui doesn’t have (11 and up) is unsupported, never skipped', () => {
     const b = serialize({ V1: { ...plainData().V1, kind: { ProgrammableTransaction: { inputs: [], commands: [{ MoveCall: { package: FRAMEWORK, module: 'm', function: 'f', typeArguments: ['u256'], arguments: [] } }] } } } } as never);
     // V1, programmable, no inputs, one command (MoveCall), the package (32), "m", "f", one type argument: byte 42.

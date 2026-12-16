@@ -78,6 +78,7 @@ const CASES: [string, Partial<SuiTokenSendInput>][] = [
   ['a token whose package is short (0x5::…), printed whole', { coinType: '0x5::points::POINTS' }],
   ['addresses and the type in capitals (the same address)', { to: `0x${RECIPIENT.slice(2).toUpperCase()}`, coinType: TESTNET_USDC.replace('0xa1ec7fc00a6f', '0xA1EC7FC00A6F') }],
   ['a coin of a version past 2^53', { coins: [{ ...ref(COIN_A), version: 2n ** 60n + 7n }] }],
+  ['a module and a type name of 128 characters (Sui’s longest)', { coinType: `0x5::m${'o'.repeat(127)}::T${'y'.repeat(127)}` }],
 ];
 
 describe('encodeSuiTokenSend: the bytes @mysten/sui builds', () => {
@@ -191,6 +192,36 @@ describe('buildSuiTokenSend: round trip through the vault’s rule', () => {
     expect(buildSuiTokenSend(input(o))).toEqual({ ok: false, reason, message: SUI_TRANSACTION_REFUSALS[reason] });
   });
 
+  it('reads every field once: getters that change their answer can’t show the checks one send and write another', () => {
+    const reads: Record<string, number> = {};
+    /** An object whose fields answer `first` on their first read and `then` on every later one, counting reads. */
+    const shifting = <T extends object>(tag: string, first: T, then: Partial<T>): T => {
+      const o = {} as T;
+      for (const k of Object.keys(first) as (keyof T & string)[]) {
+        Object.defineProperty(o, k, {
+          enumerable: true,
+          get: () => {
+            const n = (reads[`${tag}.${k}`] = (reads[`${tag}.${k}`] ?? 0) + 1);
+            return n === 1 || !(k in then) ? first[k] : then[k];
+          },
+        });
+      }
+      return o;
+    };
+    const coin = shifting('coin', ref(COIN_A), { objectId: GAS_COIN.objectId, version: 0n });
+    const gas = shifting('gas', ref(GAS_COIN), { objectId: COIN_A.objectId });
+    const coinList = [coin, ref(COIN_B)];
+    const p = shifting('p', input({ coins: coinList, gasPayment: [gas] }), { from: RECIPIENT, to: USER_ADDRESS, amount: 0n, coinType: '0x2::sui::SUI', coins: [], gasPrice: SUI_MAX_U64 + 1n, gasPayment: [], epoch: null });
+    const built = buildSuiTokenSend(p);
+    const plain = input({ coins: [ref(COIN_A), ref(COIN_B)] });
+    expect(built).toEqual(buildSuiTokenSend(plain));
+    expect(built.ok && encodeSuiTokenSend(plain)).toEqual(built.ok && built.transaction);
+    for (const [k, n] of Object.entries(reads)) expect([k, n]).toEqual([k, 1]);
+    expect(Object.keys(reads).sort()).toEqual(
+      ['amount', 'coinType', 'coins', 'epoch', 'from', 'gasBudget', 'gasPayment', 'gasPrice', 'nonce', 'to'].filter((k) => k in p).map((k) => `p.${k}`).concat(['coin.digest', 'coin.objectId', 'coin.version', 'gas.digest', 'gas.objectId', 'gas.version']).sort(),
+    );
+  });
+
   it('the reservation the rule takes is the user’s testnet balance (the id the decoder checks)', () => {
     const r = createCoinReservationRef(1n, USER_ADDRESS, SUI_TESTNET_CHAIN_IDENTIFIER, 1);
     expect(r.objectId).toBe(suiCoinReservationId(USER_ADDRESS, SUI_TESTNET_CHAIN_IDENTIFIER));
@@ -260,6 +291,28 @@ describe('the argument errors, in the approved words', () => {
     expect(thrown?.message).toBe(coinsError);
   });
 
+  it('a module or type name over 128 characters (Sui’s max_move_identifier_len): the shape error', () => {
+    expect(() => encodeSuiTokenSend(input({ coinType: `0x5::m${'o'.repeat(128)}::POINTS` }))).toThrow(new TypeError(shape));
+    expect(() => encodeSuiTokenSend(input({ coinType: `0x5::points::T${'y'.repeat(128)}` }))).toThrow(new TypeError(shape));
+  });
+
+  it('a sparse coins list (a hole is no coin): the coins error, never a raw TypeError', () => {
+    const holed = [ref(COIN_A), , ref(COIN_B)] as unknown as SuiObjectRef[];
+    for (const cs of [holed, new Array(2) as SuiObjectRef[]]) {
+      expect(() => encodeSuiTokenSend(input({ coins: cs }))).toThrow(new TypeError(coinsError));
+      expect(() => buildSuiTokenSend(input({ coins: cs }))).toThrow(new TypeError(coinsError));
+    }
+    const holedGas = [ref(GAS_COIN), , ref(GAS_COIN_2)] as unknown as SuiObjectRef[];
+    expect(() => buildSuiTokenSend(input({ gasPayment: holedGas }))).toThrow(new TypeError(shape));
+  });
+
+  it('a gas coin listed twice (in either case): the shape error, never the decoder’s', () => {
+    for (const twice of [[ref(GAS_COIN), ref(GAS_COIN)], [ref(GAS_COIN), { ...ref(GAS_COIN), objectId: GAS_COIN.objectId.toUpperCase().replace('0X', '0x'), version: 9n }]]) {
+      expect(() => encodeSuiTokenSend(input({ gasPayment: twice }))).toThrow(new TypeError(shape));
+      expect(() => buildSuiTokenSend(input({ gasPayment: twice }))).toThrow(new TypeError(shape));
+    }
+  });
+
   it('no gas coin and no epoch: the epoch error', () => {
     expect(() => encodeSuiTokenSend(input({ gasPayment: [] }))).toThrow(new TypeError(epoch));
     expect(() => encodeSuiTokenSend(input({ gasPayment: [], epoch: null }))).toThrow(new TypeError(epoch));
@@ -305,8 +358,9 @@ describe('the recipe for apps that use @mysten/sui', () => {
   async function recipe(client: never, coinIds: string[], coinType: string, amount: bigint, to: string): Promise<Uint8Array> {
     const tx = new Transaction();
     tx.setSender(USER_ADDRESS);
-    if (coinIds.length > 1) tx.mergeCoins(coinIds[0]!, coinIds.slice(1));
-    tx.moveCall({ target: '0x2::pay::split_and_transfer', typeArguments: [coinType], arguments: [tx.object(coinIds[0]!), tx.pure.u64(amount), tx.pure.address(to)] });
+    const ids = coinIds.slice(0, 32);
+    if (ids.length > 1) tx.mergeCoins(ids[0]!, ids.slice(1));
+    tx.moveCall({ target: '0x2::pay::split_and_transfer', typeArguments: [coinType], arguments: [tx.object(ids[0]!), tx.pure.u64(amount), tx.pure.address(to)] });
     return tx.build({ client });
   }
 

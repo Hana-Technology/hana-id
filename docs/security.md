@@ -4363,7 +4363,7 @@ into one). Off,
   32 coins, a coin twice or also a gas coin, the gas coin in the call, any other command, call or input
   (`sui_not_a_token_send`; another package's or function's call stays `sui_move_call`), a send to oneself, 0 units.
   The decoder keeps every Move call's type arguments, canonical (an unknown type tag, more than 16 levels deep or a
-  name that isn't a Move identifier is refused as it decodes), tested against `@mysten/sui`'s BCS and by a seeded
+  name that isn't a Move identifier of at most 128 characters is refused as it decodes), tested against `@mysten/sui`'s BCS and by a seeded
   property test of edited and mutated bytes against an independent reading. Phase 1's sender, sponsor, gas and network
   rules apply first; a token send may also name no gas payment, then only with a `ValidDuring` or `Validity`
   expiration naming testnet's chain and bounded in time (both epochs named, in order, at most one apart: a signature

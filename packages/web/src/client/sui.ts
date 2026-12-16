@@ -136,6 +136,15 @@ function objectRef(v: unknown, error: string): SuiObjectRef {
   return { objectId, version: n, digest };
 }
 
+/** A list read once (its length, then each entry by index; a hole is `undefined`), or null when not an array. */
+function list(v: unknown): unknown[] | null {
+  if (!Array.isArray(v)) return null;
+  const n = v.length;
+  const out: unknown[] = [];
+  for (let i = 0; i < n; i++) out.push(v[i]);
+  return out;
+}
+
 const TOKEN_SEND_ERRORS: readonly string[] = Object.values(SUI_TOKEN_SEND_ERRORS);
 
 function toBase64(v: SuiBytes): string {
@@ -203,25 +212,29 @@ export class HanaSui {
     this.#ready();
     const E = SUI_TOKEN_SEND_ERRORS;
     if (typeof p !== 'object' || p === null) throw invalid(E.shape);
-    if (typeof p.coinType !== 'string' || typeof p.to !== 'string') throw invalid(E.shape);
-    const amount = units(p.amount);
+    // Every field is read once, here (a getter can't show the checks one value and the builder another).
+    const { coinType, to, amount: amountIn, coins: coinsIn, gasPrice: priceIn, gasBudget: budgetIn, gasPayment: paymentIn, epoch: epochIn } = p;
+    if (typeof coinType !== 'string' || typeof to !== 'string') throw invalid(E.shape);
+    const amount = units(amountIn);
     if (amount === null || amount < 1n || amount > SUI_MAX_U64) throw invalid(E.amount);
-    if (!Array.isArray(p.coins) || p.coins.length < 1 || p.coins.length > SUI_MAX_TOKEN_COINS) throw invalid(E.coins);
-    const coins = p.coins.map((c) => objectRef(c, E.coins));
-    const gasPrice = units(p.gasPrice);
-    const gasBudget = units(p.gasBudget);
-    if (gasPrice === null || gasBudget === null || !Array.isArray(p.gasPayment)) throw invalid(E.shape);
-    const gasPayment = p.gasPayment.map((c) => objectRef(c, E.shape));
+    const coinList = list(coinsIn);
+    if (coinList === null || coinList.length < 1 || coinList.length > SUI_MAX_TOKEN_COINS) throw invalid(E.coins);
+    const coins = coinList.map((c) => objectRef(c, E.coins));
+    const gasPrice = units(priceIn);
+    const gasBudget = units(budgetIn);
+    const paymentList = list(paymentIn);
+    if (gasPrice === null || gasBudget === null || paymentList === null) throw invalid(E.shape);
+    const gasPayment = paymentList.map((c) => objectRef(c, E.shape));
     let epoch: bigint | null = null;
     if (gasPayment.length === 0) {
-      if (p.epoch === undefined || p.epoch === null) throw invalid(E.epoch);
-      epoch = units(p.epoch);
+      if (epochIn === undefined || epochIn === null) throw invalid(E.epoch);
+      epoch = units(epochIn);
       if (epoch === null) throw invalid(E.shape);
     }
     const from = this.#host.suiAddress() as string;
     let built: ReturnType<typeof buildSuiTokenSend>;
     try {
-      built = buildSuiTokenSend({ from, coinType: p.coinType, to: p.to, amount, coins, gasPrice, gasBudget, gasPayment, epoch });
+      built = buildSuiTokenSend({ from, coinType, to, amount, coins, gasPrice, gasBudget, gasPayment, epoch });
     } catch (e) {
       // What is left to the builder's own checks (an address, a type, a digest, a range) throws in the approved words.
       throw invalid(e instanceof Error && TOKEN_SEND_ERRORS.includes(e.message) ? e.message : E.shape);

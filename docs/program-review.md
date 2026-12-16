@@ -56,9 +56,9 @@ unsigned:
   (no longer "Journear can't check who gets paid."), and still shows today's window until its entries are live.
 - **The upgrade record** (`scripts/lib/reviewed-programs-record.ts`): the network (keyed by its id, two providers of
   different operators), with the block read in `read.at`, and:
-  - on the network: its asset manager's proxy record, its owner Safe recorded on that same network (`safe(id,
-    singleton)` when its Safe runs another singleton; the same Safe address recorded on another network doesn't
-    count), and, for an EVM network, the message layer and its validator words (`chainId` the relay id, the list and
+  - on the network: its asset manager's proxy record, its owner Safe recorded on that same network (`safe(id, {
+    nonce })`, its transaction counter as read, D1140, with `singleton` too when its Safe runs another singleton: Ethereum's;
+    the same Safe address recorded on another network doesn't count), and, for an EVM network, the message layer and its validator words (`chainId` the relay id, the list and
     the threshold; where a network's message layer isn't at the hub's address, the network record names it,
     `messageLayer`: BNB Chain's `0xa143…8484`);
   - on Sonic: the hub asset manager's `relayMode[relay id]` and `spokeAssetManager[relay id]` words, an

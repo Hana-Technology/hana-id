@@ -54,6 +54,7 @@ import {
   type StellarContractRecord,
   type StellarNetworkRecord,
   REVIEWED_PROGRAM_RECORD,
+  SAFE_L2_141,
   ZERO_ADDRESS,
 } from './reviewed-programs-record.ts';
 
@@ -587,6 +588,9 @@ function counterNotice(c: WatchedCounter, reads: readonly CounterRead[], status:
 const UNDONE_HINT = 'any change to a Sodax program, even one changed back in the same or a later transaction';
 const RECORD_FILE = 'scripts/lib/reviewed-programs-record.ts';
 
+/** How the record file writes a Safe's entry, up to its nonce: what a notice tells a person to edit. */
+export const safeCall = (p: SafeRecord): string => `safe('${p.network}', { nonce: ${p.nonce}${p.singleton === SAFE_L2_141 ? ' })' : ','}`;
+
 const safeCounter = (net: EvmNetworkRecord, p: SafeRecord, block: number): WatchedCounter => ({
   id: p.id,
   what: `the owner Safe ${p.address} on ${net.name}`,
@@ -597,7 +601,9 @@ const safeCounter = (net: EvmNetworkRecord, p: SafeRecord, block: number): Watch
   at: `block ${block}`,
   moved: (from, to) => `It has executed ${to - from} transaction${to - from === 1 ? '' : 's'} since (nonce ${from}${to - from === 1 ? '' : ` to ${to - 1}`}).`,
   look: (to) => `${to > p.nonce ? `each transaction from nonce ${p.nonce} in ` : ''}the Safe's transaction list, ${safeTransactionList(net.chainId, p.address)}, for ${UNDONE_HINT} (an upgrade, an owner or threshold, a module or guard, a relay mode, a token map, a validator set)`,
-  accept: (to) => `in ${RECORD_FILE}, change \`safe('${p.network}', { nonce: ${p.nonce} })\` to \`nonce: ${to}\` (docs/operations.md "Sodax upgrade watch", "A notice")`,
+  // The record file's own text: `safe('base', { nonce: 22 })`, or with another singleton after the nonce
+  // `safe('ethereum', { nonce: 20, singleton: … })`, quoted up to the comma.
+  accept: (to) => `in ${RECORD_FILE}, change \`${safeCall(p)}\` to \`nonce: ${to}\` (docs/operations.md "Sodax upgrade watch", "A notice")`,
 });
 
 const stellarCounter = (net: StellarNetworkRecord, c: StellarContractRecord): WatchedCounter => ({

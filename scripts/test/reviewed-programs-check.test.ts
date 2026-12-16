@@ -28,6 +28,7 @@ import {
   recordNetworkProblems,
   checkReviewedProgramsMain,
   codeHash,
+  safeCall,
   mappingSlot,
   readingsOn,
   checksumAddress,
@@ -747,7 +748,7 @@ describe('the watched counters (D1140): the owner Safe’s nonce and the Stellar
     // The accept line quotes the record file's own text: the edit it names exists, once.
     const file = readFileSync(new URL('../lib/reviewed-programs-record.ts', import.meta.url), 'utf8');
     for (const f of REVIEWED_PROGRAM_RECORD.programs) {
-      if (f.kind === 'evm-safe') expect(file.split(`safe('${f.network}', { nonce: ${f.nonce} })`).length - 1, f.id).toBe(1);
+      if (f.kind === 'evm-safe') expect(file.split(safeCall(f)).length - 1, f.id).toBe(1);
       if (f.kind === 'stellar-contract') expect(file.split(`lastModified: ${f.lastModified},`).length - 1, f.id).toBe(1);
     }
     // One transaction: singular, and on Base its own link.
@@ -756,6 +757,21 @@ describe('the watched counters (D1140): the owner Safe’s nonce and the Stellar
     expect(one.notices).toHaveLength(1);
     expect(one.notices[0]).toContain(`It has executed 1 transaction since (nonce ${BASE_SAFE.nonce}).`);
     expect(one.notices[0]).toContain(SAFE_LINK('base'));
+    // Ethereum's Safe runs another singleton, written after its nonce: the edit quotes the entry up to the comma, and
+    // its link is the Safe app's Ethereum one.
+    const ETH_SAFE = safes.find((f) => f.network === 'ethereum')!;
+    expect(safeCall(ETH_SAFE)).toBe(`safe('ethereum', { nonce: ${ETH_SAFE.nonce},`);
+    expect(file).toContain(`${safeCall(ETH_SAFE)} singleton: SAFE_L1_141 })`);
+    const eth = await check(world((h) => nonceOn(h, EVM_HOSTS.ethereum!, ETH_SAFE, ETH_SAFE.nonce + 2)));
+    expect(eth.failures).toEqual([]);
+    expect(eth.notices).toHaveLength(1);
+    expect(eth.notices[0]).toContain(`change \`safe('ethereum', { nonce: ${ETH_SAFE.nonce},\` to \`nonce: ${ETH_SAFE.nonce + 2}\``);
+    expect(eth.notices[0]).toContain('https://app.safe.global/transactions/history?safe=eth:');
+    // Every network's Safe has its own counter: a move on Polygon names Polygon's Safe only.
+    const POLY_SAFE = safes.find((f) => f.network === 'polygon')!;
+    const poly = await check(world((h) => nonceOn(h, EVM_HOSTS.polygon!, POLY_SAFE, POLY_SAFE.nonce + 1)));
+    expect(poly.notices.map((n) => n.split(':')[0])).toEqual(['reviewed-programs sodax-owner-safe-polygon']);
+    expect(poly.notices[0]).toContain('safe=matic:');
   });
 
   it('moved: the Stellar instance was written since the record: a notice naming the contract, both ledgers, where to look and the edit; the check still passes', async () => {

@@ -239,7 +239,7 @@ export interface ReviewedProgramRecord<N extends Readonly<Record<ProgramNetwork,
 export const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
 const SODAX_SAFE = '0x36bb43bed1338ab7d9f07e06bf5e330d4fdbfd6f';
 /** Safe v1.4.1's L2 singleton, the same on Sonic and every EVM spoke but Ethereum (a network whose Safe runs another singleton passes its own). */
-const SAFE_L2_141 = '0x29fcb43b46531bca003ddc8fcb67ffe91900c762';
+export const SAFE_L2_141 = '0x29fcb43b46531bca003ddc8fcb67ffe91900c762';
 /** Safe v1.4.1's L1 singleton (`Safe`, not `SafeL2`): Ethereum's Safe runs it (read 2026-12-16, both providers). */
 const SAFE_L1_141 = '0x41675c099f32341bf84bfc5382af534df5c7461a';
 /** The Safe's fallback handler on each EVM network (read 2026-12-15, the other spokes' 2026-12-16; both providers). */

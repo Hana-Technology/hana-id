@@ -136,6 +136,7 @@
     "@near-js/crypto": "2.5.1",
     "@near-js/transactions": "2.5.1",
     "@solana/offchain-messages": "8.6.0",
+    "@solana/spl-token": "0.4.15",
     "@solana/web3.js": "1.99.0",
     "@types/node": "22.20.5",
     "borsh": "1.0.0",

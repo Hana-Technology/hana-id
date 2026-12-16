@@ -2431,7 +2431,9 @@ transfer from `hana.solana.address` (its fee payer and only signer) to another a
 transaction without lookup tables, as `SystemProgram.transfer` of `@solana/web3.js` or `getTransferSolInstruction` of
 `@solana/kit` makes it. Anything else is refused before the window opens (`4100`, `data.reason` says why:
 `solana_other_program`, `solana_not_one_instruction`, `solana_not_a_transfer`, `solana_lookup_tables`,
-`solana_other_fee_payer`, `solana_other_signers`, `solana_send_to_self`, `solana_zero_amount`).
+`solana_other_fee_payer`, `solana_other_signers`, `solana_send_to_self`, `solana_zero_amount`). Token sends come
+later: for now one is refused with `solana_token_check_off` (or a `solana_token_*` reason when the send itself is
+wrong).
 
 `transaction` is the serialized transaction (`tx.serialize({ requireAllSignatures: false })`), as a `Uint8Array` or
 its base64. Its recent blockhash must be a current devnet one: get it from a devnet RPC just before. Journear checks it

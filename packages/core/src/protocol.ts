@@ -336,8 +336,9 @@ export const PORT_METHODS = [
   'evm_sendSponsored',
   /**
    * Solana: sent only by an SDK of SOLANA_SDK_MIN or later, to a vault that reported a Solana address (a build with
-   * the manifest's `solana` switch on). Phase 1 signs a plain SOL send on devnet only; every other transaction is
-   * refused. A message is signed only as readable text or an off-chain message for the user's address alone
+   * the manifest's `solana` switch on). Only a plain SOL send (phase 1) or a token send in the one shape (phase 3,
+   * and only in a build with the token-send check) is signed, on devnet only; every other transaction is refused.
+   * A message is signed only as readable text or an off-chain message for the user's address alone
    * (solana/message.ts); everything else is refused before any window.
    */
   'solana_signTransaction',

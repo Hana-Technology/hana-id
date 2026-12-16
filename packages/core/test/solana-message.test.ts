@@ -28,6 +28,7 @@ import {
 } from '../src/solana/message.ts';
 import { signSolanaMessage, signSolanaTransfer } from '../src/solana/sign.ts';
 import { OTHER, PLAIN_LEGACY, PLAIN_V0, USER, USER_ADDRESS, USER_SEED, legacyWire, messageOf, transfer } from './solana-fixtures.ts';
+import { EURC, TOKEN_2022_PROGRAM_ID, TOKEN_SEND_LEGACY, UNLISTED, encodeMessage, partsOf, tokenSendIxs } from './solana-token-fixtures.ts';
 
 const ME = USER.publicKey.toBytes();
 const reasonOf = (bytes: Uint8Array, me = USER_ADDRESS): SolanaMessageRefusalReason | 'ok' => {
@@ -570,6 +571,41 @@ describe('separation: a message signature is never a transaction signature, nor 
     // And the transfer signer refuses every message form.
     expect(() => signSolanaTransfer(USER_SEED, msg)).toThrow();
     expect(() => signSolanaTransfer(USER_SEED, v1('Hi'))).toThrow();
+  });
+
+  // Phase 3's token sends: every shape the vault would sign as a transaction is refused as a message by the
+  // transaction-bytes check (it holds the user's key; the strict decoder reads it too), legacy and v0, and a token
+  // send's signature doesn't verify as a message's, nor the reverse.
+  it('a token send is never a valid message signature: every token-send shape is refused as a message', () => {
+    const sends: [string, Uint8Array][] = [
+      ['USDC, the account opened idempotently', messageOf(TOKEN_SEND_LEGACY())],
+      ['USDC, Create with empty data', messageOf(TOKEN_SEND_LEGACY({ open: 'create' }))],
+      ['USDC, Create with data 00', messageOf(TOKEN_SEND_LEGACY({ open: 'create00' }))],
+      ['EURC', messageOf(TOKEN_SEND_LEGACY({ mint: EURC }))],
+      ['an unlisted mint', messageOf(TOKEN_SEND_LEGACY({ mint: UNLISTED, amount: 25_000_000n }))],
+      ['Token-2022 (refused as a send too)', messageOf(TOKEN_SEND_LEGACY({ program: TOKEN_2022_PROGRAM_ID }))],
+    ];
+    const { keys, ixs } = partsOf(TOKEN_SEND_LEGACY());
+    sends.push(['USDC, as a v0 message', encodeMessage(keys, ixs, 0)]);
+    for (const [, bytes] of sends) expect(decodeSolanaMessage(bytes).accountKeys[0]).toEqual(ME);
+    for (const [name, bytes] of sends) {
+      expect(reasonOf(bytes), name).toBe('solana_message_could_be_transaction');
+      expect(() => signSolanaMessage(USER_SEED, bytes), name).toThrow(SOLANA_MESSAGE_REFUSALS.solana_message_could_be_transaction);
+    }
+    expect(sends.map(([, b]) => b[0])).toEqual([0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x80]);
+    // Another key's token send (no user key in it): the strict decoder's belt refuses it.
+    const others = messageOf(legacyWire(tokenSendIxs({ from: OTHER.publicKey }), OTHER.publicKey));
+    expect(reasonOf(others)).toBe('solana_message_could_be_transaction');
+  });
+
+  it('a token send’s signature doesn’t verify as any message signed, and the reverse', () => {
+    const send = messageOf(TOKEN_SEND_LEGACY());
+    const txSig = base58.decode(signSolanaTransfer(USER_SEED, send).signature);
+    const msg = text('Hello from Journear');
+    const msgSig = base58.decode(signSolanaMessage(USER_SEED, msg).signature);
+    expect(ed25519.verify(txSig, send, ME)).toBe(true);
+    expect(ed25519.verify(txSig, msg, ME)).toBe(false);
+    expect(ed25519.verify(msgSig, send, ME)).toBe(false);
   });
 
   it('every first byte the Solana key signs is kept apart', () => {

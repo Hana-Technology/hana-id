@@ -21,7 +21,8 @@
 // as checked by Journear, as the EVM demo check-in does (D854). Anything else reads as before.
 import { isDisplaySafeLine } from '../display-safe.ts';
 import { toHex } from '../bytes.ts';
-import { KNOWN_TOKENS, type KnownTokenList, type TokenNetwork, imitatedSymbolOn, knownToken } from '../known-tokens.ts';
+import { KNOWN_TOKENS, type KnownTokenList, type SolanaTokenNetwork, type TokenNetwork, imitatedSymbolOn, knownToken } from '../known-tokens.ts';
+import type { SolanaTokenSend } from '../solana/token.ts';
 import { EVM_NATIVE_DECIMALS, STELLAR_MAINNET_PASSPHRASE, evmChainInfo } from '../networks.ts';
 import type { NearAction } from '../near/codec.ts';
 import { isNearAccountId } from '../addresses.ts';
@@ -465,6 +466,9 @@ export const knownStellarToken = (networkPassphrase: string, id: string): KnownT
 /** A NEAR token contract on the reviewed list for this network, exactly, or null. */
 export const knownNearToken = (network: 'testnet' | 'mainnet', account: string): KnownToken | null => listedToken({ kind: 'near', network }, account);
 
+/** A Solana mint on the reviewed list for this cluster, exactly, or null (Solana phase 3: devnet's USDC and EURC). `list` is for tests. */
+export const knownSolanaToken = (network: SolanaTokenNetwork, mint: string, list: KnownTokenList = KNOWN_TOKENS): KnownToken | null => listedToken({ kind: 'solana', network }, mint, list);
+
 /**
  * D978: whether Journear knows the code at this contract on this network: an entry of its reviewed token list (D860)
  * or of its verified contracts (verified-contracts.ts), for exactly this id there. Any other contract's code is
@@ -472,7 +476,7 @@ export const knownNearToken = (network: 'testnet' | 'mainnet', account: string):
  * is only what the contract claims: it can do anything an unknown call can, and its window is never quieter than an
  * unknown call's.
  */
-const knownContract = (net: TokenNetwork, id: string): boolean => knownToken(net, id) !== null || (net.kind !== 'near' && verifiedContract(net, id) !== null);
+const knownContract = (net: TokenNetwork, id: string): boolean => knownToken(net, id) !== null || ((net.kind === 'evm' || net.kind === 'stellar') && verifiedContract(net, id) !== null);
 
 /**
  * The line beside an amount of a listed token, with the token's id (whole in its row): the symbol is
@@ -2271,7 +2275,13 @@ function exactMovement(decoded: DecodedApproval, me: string, nowMs?: number): re
     case 'near_tx':
       return nearMovements(decoded.tx.actions, decoded.tx.receiverId, decoded.tx.signerId, decoded.network);
     case 'solana_tx': {
-      // Phase 1's one shape: a plain SOL send, exactly from the bytes (the decoder refused anything else).
+      // Phase 1's plain SOL send, or phase 3's token send, exactly from the bytes (the decoder refused anything else).
+      // A token send's row goes to the recipient's wallet (in the signed bytes), never its token account. The setup
+      // fee an opened account locks is not in the bytes: phase 3b's check adds its row.
+      if (decoded.send === 'token') {
+        const t = decoded.tokenSend;
+        return [{ direction: 'out', chain: 'solana', ...tokenAmount(knownSolanaToken(decoded.network, t.mint), t.mint, t.amount), counterparty: t.to, basis: 'exact' }];
+      }
       const t = decoded.transfer;
       return [{ direction: 'out', chain: 'solana', token: { kind: 'native', symbol: 'SOL' }, amount: displayUnits(t.lamports, 9), unit: 'SOL', counterparty: t.to, basis: 'exact' }];
     }
@@ -2591,6 +2601,7 @@ function summarize(decoded: DecodedApproval, ctx: SummaryContext): ApprovalSumma
       return { ...generic, headline, lines, reviewed: true };
     }
     case 'solana_tx': {
+      if (decoded.send === 'token') return solanaTokenSendSummary(decoded.tokenSend, decoded.network);
       // The EVM plain send's words (evmTx): the amount, the recipient whole in its row; the fee exact (one signature).
       const t = decoded.transfer;
       return {
@@ -2603,6 +2614,25 @@ function summarize(decoded: DecodedApproval, ctx: SummaryContext): ApprovalSumma
       };
     }
   }
+}
+
+/**
+ * Solana phase 3: a token send, in the EVM token transfer's words (evmTx `transfer`): "{App} wants to send 25 USDC to
+ * {recipient}" and "This is the real USDC token ({mint})." for a listed mint; "… 25,000,000 units of an unlisted token
+ * to {recipient}" and the unlisted line otherwise (D1113 point 3). The decimals come only from the list, never from the
+ * bytes (a made-up token can state any). The recipient is the wallet in the signed bytes; the token accounts are in the
+ * fold. The fee is the network fee, exact; the setup fee of an opened account is phase 3b's check's row.
+ */
+function solanaTokenSendSummary(t: SolanaTokenSend, network: SolanaTokenNetwork): ApprovalSummary {
+  const token = knownSolanaToken(network, t.mint);
+  return {
+    headline: [APP, ' wants to send ', ...amountOf(t.amount, token), ' to ', code(t.to, 'to')],
+    lines: [token ? realTokenLine(t.mint, token) : unlistedLine(t.amount, t.mint)],
+    fee: [strong(solDisplay(t.feeLamports))],
+    network: [SOLANA_DEVNET_LABEL],
+    warnings: [],
+    explainable: true,
+  };
 }
 
 // ---- piece 6: reviewed program calls (D1078) ----

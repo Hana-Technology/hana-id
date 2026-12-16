@@ -1,0 +1,71 @@
+// Solana phase 3a in the vault's signing (vault/signing.ts), called directly: a token send is refused before any popup
+// unless the build runs the token-send check (SubjectRules.solanaTokenSends, phase 3b's seam: no build sets it yet);
+// with it, the subject is the message and the signer signs exactly it, from the session's own key. The rule's own
+// refusals come first, in their words; a plain SOL send never needs the check.
+import { ed25519 } from '@noble/curves/ed25519';
+import { type PortRequest, SOLANA_TOKEN_REFUSALS, SOLANA_TRANSACTION_REFUSALS, type SignMethod, base64Decode, base64Encode, chainAddress, decodeSolanaTransaction, extractPrk, parsePortRequest, parseSolanaAddress, sha256, utf8 } from '@hana-id/core';
+import { base58 } from '@scure/base';
+import { describe, expect, it } from 'vitest';
+import { VaultError } from '../../src/vault/errors.ts';
+import { type SignRequest, type SubjectRules, approvalSubject, signRequest } from '../../src/vault/signing.ts';
+import { tokenSendMessage } from './solana-token-message.ts';
+
+const prk = () => extractPrk(Uint8Array.from([...sha256(utf8('s1')), ...sha256(utf8('s2')).slice(0, 16)]));
+const SOLANA = chainAddress(prk(), 'solana');
+const ADDRESSES = { stellar: 'GA7QYNF7SOWQ3GLR2BGMZEHXAVIRZA4KVWLTJJFC7MGXUA74P7UJVSGZ', evm: '0x2c7536E3605D9C16a7a3D7b1898e529396a65c23', near: chainAddress(prk(), 'near'), solana: SOLANA };
+const TO = base58.encode(sha256(utf8('a recipient')));
+const BLOCKHASH = sha256(utf8('a devnet blockhash'));
+const OFF: SubjectRules = { rawSign: 'off', testApp: true };
+const ON: SubjectRules = { ...OFF, solanaTokenSends: true };
+
+const wire = (msg: Uint8Array) => Uint8Array.from([1, ...new Uint8Array(64), ...msg]);
+const req = (msg: Uint8Array): SignRequest => parsePortRequest({ v: 1, id: 'r1', method: 'solana_signTransaction' satisfies SignMethod, params: { network: 'devnet', transaction: base64Encode(wire(msg)) } }) as Extract<PortRequest, { method: SignMethod }>;
+const refusal = (f: () => unknown): unknown => {
+  try {
+    f();
+    return 'no error';
+  } catch (e) {
+    return e instanceof VaultError ? { code: e.code, message: e.message, data: e.data } : `other: ${(e as Error).message}`;
+  }
+};
+
+describe('approvalSubject: a Solana token send', () => {
+  it('is refused before any popup in a build without the token-send check (solana_token_check_off, 4100)', () => {
+    expect(refusal(() => approvalSubject(req(tokenSendMessage(SOLANA, TO, BLOCKHASH)), ADDRESSES, OFF))).toEqual({
+      code: 4100,
+      message: SOLANA_TOKEN_REFUSALS.solana_token_check_off,
+      data: { reason: 'solana_token_check_off', chain: 'solana' },
+    });
+    expect(SOLANA_TOKEN_REFUSALS.solana_token_check_off).toBe('Token sends aren’t on in this Journear Passport environment');
+  });
+
+  it('a request the rule refuses gets the rule’s own reason first, with or without the check', () => {
+    for (const rules of [OFF, ON])
+      for (const [over, reason] of [
+        [{ token2022: true }, 'solana_token_2022'],
+        [{ bare: true }, 'solana_token_no_recipient'],
+        [{ decimals: 9 }, 'solana_token_wrong_decimals'],
+        [{ amount: 0n }, 'solana_token_zero_amount'],
+      ] as const)
+        expect(refusal(() => approvalSubject(req(tokenSendMessage(SOLANA, TO, BLOCKHASH, over)), ADDRESSES, rules))).toEqual({ code: 4100, message: SOLANA_TRANSACTION_REFUSALS[reason], data: { reason, chain: 'solana' } });
+    // Someone else's token send (another fee payer) is refused for this session.
+    expect(refusal(() => approvalSubject(req(tokenSendMessage(TO, SOLANA, BLOCKHASH)), ADDRESSES, ON))).toMatchObject({ code: 4100, data: { reason: 'solana_other_fee_payer' } });
+  });
+
+  it('with the check: the subject is the message, and the signer signs exactly it with the session’s key', () => {
+    const msg = tokenSendMessage(SOLANA, TO, BLOCKHASH);
+    const r = req(msg);
+    const subject = approvalSubject(r, ADDRESSES, ON);
+    expect(subject).toMatchObject({ kind: 'solana_tx', chain: 'solana', address: SOLANA, context: { solanaNetwork: 'devnet' } });
+    expect(Buffer.from(subject.bytes).equals(Buffer.from(msg))).toBe(true);
+    const signed = signRequest(prk(), r, subject) as { signature: string; signedTransaction: string };
+    expect(ed25519.verify(base58.decode(signed.signature), msg, parseSolanaAddress(SOLANA))).toBe(true);
+    expect(Buffer.from(decodeSolanaTransaction(base64Decode(signed.signedTransaction)).messageBytes).equals(Buffer.from(msg))).toBe(true);
+  });
+
+  it('a plain SOL send needs no check (phase 1, unchanged)', () => {
+    const me = parseSolanaAddress(SOLANA);
+    const plain = Uint8Array.from([1, 0, 1, 3, ...me, ...base58.decode(TO), ...new Uint8Array(32), ...BLOCKHASH, 1, 2, 2, 0, 1, 12, 2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]);
+    expect(approvalSubject(req(plain), ADDRESSES, OFF)).toMatchObject({ kind: 'solana_tx' });
+  });
+});

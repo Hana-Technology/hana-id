@@ -52,7 +52,7 @@
 //   recipient, nonce) is what any partner page may ask the user to sign, so a proof in that shape would be one
 //   approved message away from a forgery unless the vault also reserved a recipient.
 // - Solana transactions and messages. The vault's Solana key signs nothing but this statement, a Solana transaction
-//   message it decoded as a plain SOL send (solana/codec.ts solanaPlainTransfer) and a message the message rule
+//   message it decoded as a plain SOL send or a token send (solana/token.ts solanaTransaction) and a message the message rule
 //   accepts (solana/message.ts classifySolanaMessage); there is no raw Solana request. A Solana signature is Ed25519
 //   over the bytes themselves, with no prefix, so a record signature stands in for another signature only if the
 //   statement is those very bytes, and the reverse. They are kept apart by their first bytes:

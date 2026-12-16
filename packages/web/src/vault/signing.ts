@@ -37,9 +37,10 @@ import {
   classifySolanaMessage,
   decodeSolanaMessage,
   isSolanaAddress,
+  SOLANA_TOKEN_REFUSALS,
   signSolanaMessage,
   signSolanaTransfer,
-  solanaPlainTransfer,
+  solanaTransaction,
 } from '@hana-id/core';
 import { withChainKey } from '@hana-id/core/derivation';
 import { isSponsorDomain } from '@hana-id/core/evm-sponsor';
@@ -89,6 +90,14 @@ export interface SubjectRules {
    * signature can't stand in for a wallet proof.
    */
   reservedEvmDigests?: readonly Uint8Array[];
+  /**
+   * Solana phase 3 (D1113 points 5 and 7): set only when this build can run the token-send check that holds Approve
+   * (phase 3b: a build with the manifest's `solana.preview` providers, and a window that keeps Approve off until both
+   * agree the send is exact). Absent, every token send is refused before any popup (`solana_token_check_off`), so the
+   * rule can't be switched off by leaving the providers out. Nothing sets it yet: phase 3a ships the rule, the window's
+   * words and the signer; phase 3b sets it in vault.ts beside the check.
+   */
+  solanaTokenSends?: true;
 }
 
 /** Hana's own signing domains start with this; raw Stellar bytes that do are refused (D179). */
@@ -172,11 +181,13 @@ export function approvalSubject(request: SignRequest, addresses: SigningAddresse
     throw new VaultError(ErrorCode.unauthorized, 'The request is malformed', { reason: 'invalid_request' });
   }
   if (sponsorDomain) throw sponsorDomainRefusal();
-  // Solana, phase 1: only a plain SOL send from this address, refused here before any popup in the rule's words
-  // (solana/codec.ts solanaPlainTransfer; the window and the signer check the same rule again).
+  // Solana: only a plain SOL send (phase 1) or a token send (phase 3) from this address, refused here before any popup
+  // in the rule's words (solana/token.ts solanaTransaction; the window and the signer check the same rule again). A
+  // token send also needs the build's check (rules.solanaTokenSends): without it, no token send.
   if (request.method === 'solana_signTransaction') {
-    const checked = solanaPlainTransfer(decodeSolanaMessage(content.bytes), address);
+    const checked = solanaTransaction(decodeSolanaMessage(content.bytes), address, request.params.network);
     if (!checked.ok) throw new VaultError(ErrorCode.unauthorized, checked.message, { reason: checked.reason, chain: 'solana' });
+    if (checked.send === 'token' && rules.solanaTokenSends !== true) throw new VaultError(ErrorCode.unauthorized, SOLANA_TOKEN_REFUSALS.solana_token_check_off, { reason: 'solana_token_check_off', chain: 'solana' });
   }
   // Solana, phase 2a: only readable text or an off-chain message for this address alone, refused here before any popup
   // in the rule's words (solana/message.ts classifySolanaMessage; the window and the signer check the same rule again).
@@ -320,8 +331,9 @@ export function signRequest(prk: Uint8Array, request: SignRequest, subject: Appr
         return signed;
       }
       case 'solana_signTransaction': {
-        // The approved bytes: the message, re-decoded and re-checked by the signer against the plain-send rule from
-        // this key's own address, so it signs only a message whose fee payer is the key's (the subject's) address.
+        // The approved bytes: the message, re-decoded and re-checked by the signer against the plain-send and token-send
+        // rules from this key's own address, so it signs only a message whose fee payer is the key's (the subject's)
+        // address. (The token-send check, rules.solanaTokenSends, was required by approvalSubject before the popup.)
         const bytes = again.bytes;
         return withChainKey(prk, 'solana', ACCOUNT, (seed) => signSolanaTransfer(seed, bytes));
       }

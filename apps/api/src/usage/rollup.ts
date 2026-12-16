@@ -58,11 +58,6 @@ interface RollupState {
   created_at: number;
 }
 
-/** The ledger connection (replaceable, so tests need no server): reportTransport's, one statement, closed after it. */
-export const rollupTransport = {
-  rows: (binding: Hyperdrive, sql: string, params: unknown[]): Promise<Record<string, unknown>[]> => reportTransport.rows(binding, sql, params),
-};
-
 export interface RollupResult {
   /** Apps read this run (this hour's slice). */
   apps: number;
@@ -157,7 +152,7 @@ export async function rollupUsage(env: Env, now = Date.now()): Promise<RollupRes
   for (let i = 0; i < groups.length; i += ROLLUP_GROUPS_PER_STATEMENT) {
     const params = [JSON.stringify(groups.slice(i, i + ROLLUP_GROUPS_PER_STATEMENT)), window.dayFrom, window.monthFrom, window.to];
     try {
-      fetched.push(...(await withNeonWake(env, () => rollupTransport.rows(binding, ROLLUP_SQL, params))));
+      fetched.push(...(await withNeonWake(env, () => reportTransport.rows(binding, ROLLUP_SQL, params))));
     } catch (err) {
       return failed(env, now, classifyWriteError(err).code);
     }

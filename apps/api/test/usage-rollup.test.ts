@@ -11,10 +11,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eventId } from '../src/changes/guard.ts';
 import worker from '../src/index.ts';
 import { reportTransport } from '../src/usage/reports.ts';
-import { ROLLUP_SQL, checkRollupStale, rollupTransport, rollupUsage } from '../src/usage/rollup.ts';
+import { ROLLUP_SQL, checkRollupStale, rollupUsage } from '../src/usage/rollup.ts';
 import { chain, newKey, startOfMinuteClock, uid } from './helpers.ts';
 import { switchOff, switchOn } from './platform-helpers.ts';
-import { ledger } from './usage-ledger.ts';
+import { ledger, realReportRows } from './usage-ledger.ts';
 
 const H = 3_600_000;
 const DAY = 24 * H;
@@ -307,7 +307,7 @@ describe('rollupUsage: failures', () => {
 
   it('a refusing server: logged as `connection`, never the connection string or its password; nothing written; never thrown', async () => {
     const a = await app();
-    rollupTransport.rows = (b, s, p) => reportTransport.rows(b, s, p);
+    reportTransport.rows = realReportRows;
     const refusing = { ...env, USAGE_DB: { connectionString: 'postgresql://usage_writer:fake-pw-refused@127.0.0.1:9/usage' } as unknown as Hyperdrive };
     const now = Date.UTC(2031, 4, 20, 10, 0);
     const { value, lines, raw } = await logged(() => rollupUsage(refusing, now));

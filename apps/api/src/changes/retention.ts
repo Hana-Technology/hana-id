@@ -8,13 +8,23 @@
 //                   (`end_user_apps`, 0030, D919) of every app deleted 30 days ago or more
 //   purgePlatformCalls platform_calls (migration 0032, D927) older than 13 months, and platform_requests (0033, D929)
 //                      older than 7 days, in batches
+//   purgeUsageDays  app_usage_days (migration 0054, D1132) older than 25 months, and the rows of apps deleted 30 days
+//                   ago or more, in batches
 //   purgeUserEvents user_events (migration 0013: key exports, mainnet demo signatures) older than 24 months, and those
 //                   of a scope left without apps (purgeDirectory's rule)
 //
 // Each clamps the caller's `before` to its own period in SQL (`unixepoch('now', …)`: the same clock as the
 // app_changes trigger), so even a compromised admin Worker can't purge rows D90 still keeps. Nothing here reads or
 // changes what derivation depends on: paths and identities are on chain; these rows are indexes and history.
-import { DELETED_APP_GRACE_MS, type ApiPurgeAuditResult, type DeletedAppsResult, type PurgeDirectoryResult, type PurgePlatformCallsResult, type PurgeUserEventsResult } from '@hana-id/console-core';
+import {
+  DELETED_APP_GRACE_MS,
+  type ApiPurgeAuditResult,
+  type DeletedAppsResult,
+  type PurgeDirectoryResult,
+  type PurgePlatformCallsResult,
+  type PurgeUsageDaysResult,
+  type PurgeUserEventsResult,
+} from '@hana-id/console-core';
 import type { HotDb } from './db.ts';
 import { DRIFT_LEDGER_KINDS, SHARED_SCOPE_LEDGER_KIND } from './drift.ts';
 import { type Q, q, raw } from './sql.ts';
@@ -197,6 +207,32 @@ export async function purgePlatformCalls(db: HotDb, i: { before: number; limit: 
     return { platformCalls: r!.meta.changes ?? 0, platformRequests: 0 };
   } catch (err) {
     if (noPlatformCallsTable(err)) return { platformCalls: 0, platformRequests: 0 };
+    throw err;
+  }
+}
+
+const noUsageDaysTable = (err: unknown): boolean => /no such table: app_usage_days\b/u.test(String((err as { message?: unknown } | null)?.message ?? ''));
+
+/**
+ * D1132: the per-app usage roll-up (`app_usage_days`, migration 0054). Up to `limit` rows past min(before, 25 months
+ * ago) by the database's clock (a day row before that day, a month row before that month: the delete trigger's own
+ * rule), and up to `limit` rows of apps deleted at or before min(deletedBefore, 30 days ago by the database's clock).
+ * The trigger refuses anything younger, whoever asks. An env without 0054 has nothing to purge: zeros.
+ */
+export async function purgeUsageDays(db: HotDb, i: { before: number; deletedBefore: number; limit: number }): Promise<PurgeUsageDaysResult> {
+  const cutoff = q`MIN(${i.before}, unixepoch('now', '-25 months') * 1000) / 1000`;
+  const deleted = q`MIN(${i.deletedBefore}, unixepoch('now', '-30 days') * 1000)`;
+  try {
+    const [expired, apps] = await db.batch([
+      q`DELETE FROM app_usage_days WHERE rowid IN (SELECT d.rowid FROM app_usage_days d
+         WHERE (length(d.period) = 10 AND d.period < date(${cutoff}, 'unixepoch')) OR (length(d.period) = 7 AND d.period < strftime('%Y-%m', ${cutoff}, 'unixepoch'))
+         ORDER BY d.period, d.app_id LIMIT ${i.limit})`,
+      q`DELETE FROM app_usage_days WHERE rowid IN (SELECT d.rowid FROM app_usage_days d JOIN apps a ON a.id = d.app_id
+         WHERE a.deleted_at IS NOT NULL AND a.deleted_at <= ${deleted} ORDER BY d.app_id, d.period LIMIT ${i.limit})`,
+    ]);
+    return { expired: expired!.meta.changes ?? 0, deletedApps: apps!.meta.changes ?? 0 };
+  } catch (err) {
+    if (noUsageDaysTable(err)) return { expired: 0, deletedApps: 0 };
     throw err;
   }
 }

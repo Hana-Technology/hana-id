@@ -49,6 +49,7 @@ import { LINK_ENDPOINTS, type LinkEndpoint, handleLinkEndpoint } from './links.t
 import { HOME_LINK_RETIRE_ENDPOINT, HOME_RETIRE_ENDPOINTS, RETIRE_ENDPOINTS, type RetireEndpoint, handleHomeRetire, handleHomeRetireCancel, handleRetireEndpoint, removalOn } from './retire.ts';
 import { syncEmailUsage } from './usage/email-sync.ts';
 import { syncIdentityUsage } from './usage/identity-sync.ts';
+import { rollupUsage } from './usage/rollup.ts';
 import { ensureUsagePartitions } from './usage/partitions.ts';
 import { vaultMaintenance } from './vault/cron.ts';
 import { refreshSessionsFloor } from './vault/floor.ts';
@@ -356,7 +357,13 @@ export default {
       jobs.push(vaultMaintenance(env), identityMaintenance(env), guardedChangesMaintenance(env), detectDrift(env), labelsMaintenance(env), detectLabelDrift(env));
       // Usage fails open: these log their own failures and never fail the run (the next hour tries again). Partitions
       // first, so the copy and the hour's events have their months. Pushed last: the destructuring below is positional.
-      jobs.push(ensureUsagePartitions(env).then(() => Promise.all([syncIdentityUsage(env), syncEmailUsage(env)])));
+      // D1132: the per-app usage roll-up after the identity copy (it reads the tokens just copied), in the same Neon
+      // window: no wake-up of its own.
+      jobs.push(
+        ensureUsagePartitions(env)
+          .then(() => Promise.all([syncIdentityUsage(env), syncEmailUsage(env)]))
+          .then(() => rollupUsage(env, controller.scheduledTime)),
+      );
       // Log their own failures too; also positional-last.
       jobs.push(checkOwnerPoolAllowance(env), checkNearRelayFunds(env));
     }

@@ -2568,8 +2568,8 @@ directory and Passport Home, and a Sui key export is labelled `sui` in `user_eve
 66 characters, `0x` and 64 lowercase hex; Solana keeps 32 to 44, the others 42 to 64) and `user_events` (`chain` may
 be `sui`, never on a `mainnet_signature` row), each copy checking itself first, as 0052 did: same columns, rows and
 indexes, plus one unique index, `end_user_wallets_one_sui` (one Sui address per user and key index). Every env gets
-the migration, switch or not: the API of this build **requires 0053** (`--require-migrations
-DB:0053_sui_wallets.sql`). The API takes Sui only where the manifest has the `sui` block (gen-wrangler then writes
+the migration, switch or not: the API since then requires it (it **requires 0054** now, which comes after it: next
+section). The API takes Sui only where the manifest has the `sui` block (gen-wrangler then writes
 `SUI_WALLETS` `"on"` and `SUI_GRAPHQL_ORIGINS`): only there does `GET /v1/app` list `sui` in `walletChains`;
 elsewhere a Sui record or export label is refused (`400 bad_request`). The two switches are separate: Solana's never
 opens Sui, nor the reverse.
@@ -2588,6 +2588,74 @@ never happens for an honest vault. A derivation change before the address freeze
 --remote --address <the Sui address the page shows>`: one user, its wallets with the Sui one last. A plain SUI send
 needs testnet SUI on that address (the Sui testnet faucet) and a page that builds the transaction from a testnet RPC;
 the vault asks the `sui.graphql` provider (Mysten's) before the window opens.
+
+## Per-app usage roll-up (hot-DB migration 0054, usage ledger 0014, D1132)
+
+**Built 2026-12-17 (`feat/sodax-usage-rollup`); deployed nowhere yet.** Phase 1 of the network usage report (D1132):
+once an hour the API copies each platform-made app's usage counts from the usage ledger into the hot DB, so a network's
+report (phase 2, not built) reads D1 and never wakes Neon. Billing does not read the copy: the monthly statement stays
+the only billing source (D31).
+
+**What is copied.** For each platform-made, live app (`apps.created_by_kind = 'platform'`, not deleted) of an org whose
+platform switch is on, per UTC day and per UTC month: sign-ins (login and session `ok`), wallet opens (derive `ok`),
+unlocks, sign-outs (revoke `ok`), new users (first seen in the app), active users (distinct pseudonymous users, exact),
+identity tokens, rejected and failed requests, and the failure codes with their counts (the 30 largest; the rest under
+`other`). Counts only: no uid, User ID, address, token, email or message is read into the copy (`docs/security.md`
+"The per-app usage roll-up").
+
+**The pieces.**
+
+- Usage ledger migration `apps/api/migrations-usage/0014_platform_report.sql`: `usage.platform_report(org, from,
+  to, by, app_ids)` (SECURITY DEFINER; the writer and usage_admin may execute it; `docs/api.md` "Usage ledger report
+  functions"). It adds a function and changes no table or row.
+- Hot-DB migration `apps/api/migrations/0054_app_usage_days.sql`: the table `app_usage_days` (one row per app and
+  period; its CHECKs and triggers keep a final row unchanged, the keys fixed, and refuse a delete before 25 months or
+  30 days after the app's deletion, by the database's clock), the one-row `usage_rollup_state`, and
+  `security_events` rebuilt with the kind `usage_rollup_stale` (copied with its own check, as 0050 was). The API of
+  this build **requires 0054** (`--require-migrations DB:0054_app_usage_days.sql`).
+- The job (`apps/api/src/usage/rollup.ts`), in the hourly cron run (minute 0) after the partitions call and the
+  identity and email copies, inside the Neon window they already opened (no wake-up of its own; with `NEON_PLAN` it is
+  noted with them). One D1 read, one ledger statement per 20 groups of up to 100 apps (one org each), one D1 batch.
+  Each run recomputes the days from today − 3 to today and the current month (with the previous month through the
+  4th); after an outage it reads back from the last good run's days instead, at most 31 days. A day is final from
+  D + 3, a month from the 4th of the next; a final row never changes. A run writes only the rows whose figures
+  changed, so a second run over the same ledger writes nothing. Without `USAGE_DB` it does nothing.
+
+**Deploy** (`pnpm deploy:all <env>`, or step by step), by the Tech Lead: `pnpm deploy:prepare <env>` lists the
+ledger's 0014 and the API's 0054; `pnpm deploy:migrate <env>` applies the ledger's first (`usage-migrate <env> --yes`),
+then 0054 (a Time Travel bookmark first, and `ledger-check`'s snapshot before and comparison after: 0054 adds one
+security event kind, `scripts/lib/ledger-check.ts`), before the API; then `pnpm deploy:env <env>`. Order: the ledger's
+0014 before the API (without it every run fails `pg_42883` and, after 6 hours, raises the stale notice; nothing else
+is affected), 0054 before the API (the deploy refuses without it), the API before the admin Worker (whose monthly
+retention calls `purgeUsageDays`; an older API fails that step only). Nothing new to configure: no binding, var,
+secret or cron trigger (the hourly run already exists, so the free plan's trigger limit is unchanged).
+
+**Backfill** (once after the migrations, to fill the days before the job ran; and after an outage longer than 31
+days, whose older days the job leaves open): `admin <env> usage:rollup --from <YYYY-MM-DD> [--to <YYYY-MM-DD>]
+--remote` (a dry run: reads and counts), then the same with `--yes`. It reads the ledger as usage_admin over
+`.secrets/<env>/neon-usage-admin.url` (written by `usage-setup <env> roles`), a month at a time, and writes the same
+rows by the same rules (never a final row; only rows of its range marked final). `--from` at most 25 months back.
+
+```sh
+corepack pnpm --filter @hana-id/scripts admin <env> usage:rollup --from <YYYY-MM-DD> --remote
+corepack pnpm --filter @hana-id/scripts admin <env> usage:rollup --from <YYYY-MM-DD> --remote --yes
+```
+
+**Watch for** (the API's logs):
+
+| Line | Meaning | Action |
+|---|---|---|
+| `usage_rollup` (`outcome: ok`, `rollup: {apps, rows, written, finalized}`) | a good run | none |
+| `usage_rollup_failed` (`code`: `connection`, `pg_…`, `d1_unavailable`, `bad_row`, `state_unwritten`) | a run failed; nothing written; the next hour tries again | after 6 hours the stale notice follows |
+| `usage_rollup_stale` (`code`, `hours`) and a `usage_rollup_stale` security event (emailed by the admin's feed) | no good run for 6 hours; once per stretch of failures | the `usage-rollup-stale` playbook (`docs/playbooks.md`) |
+
+**Retention**: rows are kept 25 months, and deleted 30 days after their app is deleted, by the admin Worker's monthly
+job (`AdminRpc.purgeUsageDays`, "Retention" below). An erasure request (`uid-erase`) leaves the copy as it is: it holds
+no person, only counts, as the ledger's de-identified rows do.
+
+**Checking it** (on an env with a platform-made app of an org whose switch is on): an hour after the deploy,
+`wrangler tail` shows `usage_rollup` with `outcome: ok`, and `SELECT period, sign_ins, final FROM app_usage_days WHERE
+app_id = '<app id>' ORDER BY period` (through `wrangler d1 execute <db> --remote`) lists its days and months.
 
 ## NEAR relay (meta transactions, D730–D739)
 
@@ -7703,7 +7771,7 @@ before the alerts, taking at most 12 of the run's 40 outbound calls (D280): `str
 `ops.purge_expired` and `retention_due` on Neon, then the deleted apps' `app_users` (`AdminRpc.deletedApps`), the
 wallet directory of scopes left without apps (`AdminRpc.purgeDirectory`, D363; with it the deleted apps' email
 consents, name shares and, D919, `end_user_apps` rows 30 days after the app's deletion), the `user_events` older than 24 months
-and those of scopes left without apps (`AdminRpc.purgeUserEvents`, D433), the platform API's call log older than 13 months (`AdminRpc.purgePlatformCalls`, D927; an API before it fails that step only) and the audit purges of the hot DB and the
+and those of scopes left without apps (`AdminRpc.purgeUserEvents`, D433), the platform API's call log older than 13 months (`AdminRpc.purgePlatformCalls`, D927; an API before it fails that step only), the per-app usage report's copy older than 25 months and that of apps deleted 30 days ago (`AdminRpc.purgeUsageDays`, D1132; an API before it fails that step only, one without migration 0054 answers zeros) and the audit purges of the hot DB and the
 console (`purgeAudit`, D364). A run that runs out of calls ends `partial` and the next run continues; a `failed` run
 is retried an hour later; a run still `running` after 30 minutes was killed and is closed as `failed` (`abandoned`).
 Every step is idempotent, so a repeat never deletes twice or more than D90 allows (each RPC also clamps its cutoff).

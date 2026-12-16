@@ -1,0 +1,418 @@
+// The per-app usage roll-up (D1132, phase 1; src/usage/rollup.ts): the hourly copy of the ledger's per-app counts into
+// the hot DB's `app_usage_days` (migration 0054). The ledger is faked (test/usage-ledger.ts `ledger.rollupRows`, as
+// `usage.platform_report` answers: counts as text, failures as an object; the function itself is tested on PGlite in
+// test-usage/platform-report.test.ts). Covers: what is written and for which apps, idempotence, late events inside the
+// open days, finality (days from D+3, months from the 4th), the window, failures (logged by code, never thrown, never
+// the connection string), the stale notice once per stretch, and the cron (hourly only, inside the hour's Neon window).
+import { ROLLUP_GROUPS_PER_STATEMENT, ROLLUP_STALE_MS, rollupGroups, rollupWindow } from '@hana-id/console-core';
+import { createExecutionContext, createScheduledController, waitOnExecutionContext } from 'cloudflare:test';
+import { env } from 'cloudflare:workers';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { eventId } from '../src/changes/guard.ts';
+import worker from '../src/index.ts';
+import { reportTransport } from '../src/usage/reports.ts';
+import { ROLLUP_SQL, rollupTransport, rollupUsage } from '../src/usage/rollup.ts';
+import { chain, newKey, startOfMinuteClock, uid } from './helpers.ts';
+import { switchOff, switchOn } from './platform-helpers.ts';
+import { ledger } from './usage-ledger.ts';
+
+const H = 3_600_000;
+const DAY = 24 * H;
+const db = () => env.DB;
+afterEach(() => vi.restoreAllMocks());
+beforeEach(async () => {
+  await db().prepare('DELETE FROM usage_rollup_state').run();
+});
+
+interface App {
+  id: string;
+  org: string;
+  scope: string;
+}
+/** An app in a new test scope of `org` (a new org by default), platform-made and its org's switch on unless told. */
+async function app(o: { org?: string; kind?: 'platform' | 'hana'; switchOn?: boolean } = {}): Promise<App> {
+  const org = o.org ?? `org_${uid()}`;
+  const scope = `s${uid()}`;
+  const id = `app_${uid()}`;
+  const now = Date.now();
+  await db().prepare("INSERT INTO scopes (scope_id, org_id, environment, first_session_at, created_at, assigned_at) VALUES (?1, ?2, 'test', NULL, ?3, ?3)").bind(scope, org, now).run();
+  await db()
+    .prepare("INSERT INTO apps (id, name, scope_id, org_id, publishable_key, status, plan, created_by_kind) VALUES (?1, ?1, ?2, ?3, ?4, 'active', 'free', ?5)")
+    .bind(id, scope, org, newKey('pk_test_'), o.kind ?? 'platform')
+    .run();
+  if (o.switchOn !== false) await switchOn(org);
+  return { id, org, scope };
+}
+
+type Source = Record<string, unknown>;
+/** A ledger row as `usage.platform_report` answers it through pg (bigint counts as text, jsonb as an object). */
+const src = (a: App, period: string, o: Partial<Record<string, unknown>> = {}): Source => ({
+  org_id: a.org,
+  period,
+  app_id: a.id,
+  sign_ins: '3',
+  wallet_opens: '2',
+  unlocks: '1',
+  sign_outs: '0',
+  new_users: '1',
+  active_users: '2',
+  identity_tokens: '4',
+  rejected: '1',
+  errors: '0',
+  failures: { rate_limited: 1 },
+  ...o,
+});
+/** The fake ledger answers `rows` as the function would: only each group's org's apps, only inside the window. */
+function ledgerHas(rows: Source[]): void {
+  ledger.rollupRows = (params) => {
+    const groups = JSON.parse(String(params[0])) as { org: string; apps: string[] }[];
+    const [dayFrom, monthFrom, to] = params.slice(1) as string[];
+    return rows.filter((r) => {
+      const p = String(r.period);
+      const inWindow = p.length === 10 ? p >= dayFrom! && p <= to! : p >= monthFrom!.slice(0, 7) && p <= to!.slice(0, 7);
+      return inWindow && groups.some((g) => g.org === r.org_id && g.apps.includes(String(r.app_id)));
+    });
+  };
+}
+const stored = async (a: App) =>
+  (await db().prepare('SELECT period, org_id, scope_id, sign_ins, wallet_opens, unlocks, sign_outs, new_users, active_users, identity_tokens, rejected, errors, failures_json, computed_at, final FROM app_usage_days WHERE app_id = ?1 ORDER BY period').bind(a.id).all<Record<string, unknown>>()).results;
+const state = () => db().prepare('SELECT ok_at, failing_since, last_code FROM usage_rollup_state WHERE id = 1').first();
+const staleEvents = async () => (await db().prepare("SELECT id, detected_at, detail_json FROM security_events WHERE kind = 'usage_rollup_stale' ORDER BY detected_at").all<{ id: string; detected_at: number; detail_json: string }>()).results;
+
+/** Structured log lines (and the raw text) written while `fn` ran. */
+async function logged<T>(fn: () => Promise<T>): Promise<{ value: T; lines: Record<string, unknown>[]; raw: string }> {
+  const raw: string[] = [];
+  for (const level of ['log', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...a: unknown[]) => void raw.push(a.map(String).join(' ')));
+  const value = await fn();
+  return { value, lines: raw.filter((l) => l.startsWith('{')).map((l) => JSON.parse(l) as Record<string, unknown>), raw: raw.join('\n') };
+}
+
+describe('rollupUsage: what it writes', () => {
+  it('copies each platform app’s day and month rows with its org and scope; a second run over the same ledger writes nothing', async () => {
+    const a = await app();
+    const b = await app({ org: a.org });
+    const now = Date.UTC(2031, 4, 20, 10, 0);
+    ledgerHas([src(a, '2031-05-19'), src(a, '2031-05-20', { sign_ins: '7', failures: { bad_request: 2, rate_limited: 1 } }), src(a, '2031-05'), src(b, '2031-05-20', { new_users: '0' })]);
+    const { value, lines } = await logged(() => rollupUsage(env, now));
+    expect(value).toMatchObject({ rows: 4, written: 4 });
+    const rows = await stored(a);
+    expect(rows.map((r) => [r.period, r.sign_ins, r.failures_json, r.final])).toEqual([
+      ['2031-05', 3, '{"rate_limited":1}', 0],
+      ['2031-05-19', 3, '{"rate_limited":1}', 0],
+      ['2031-05-20', 7, '{"bad_request":2,"rate_limited":1}', 0],
+    ]);
+    expect(rows[0]).toEqual({ period: '2031-05', org_id: a.org, scope_id: a.scope, sign_ins: 3, wallet_opens: 2, unlocks: 1, sign_outs: 0, new_users: 1, active_users: 2, identity_tokens: 4, rejected: 1, errors: 0, failures_json: '{"rate_limited":1}', computed_at: now, final: 0 });
+    expect((await stored(b)).map((r) => [r.period, r.new_users])).toEqual([['2031-05-20', 0]]);
+    expect(lines.find((l) => l.event === 'usage_rollup')).toMatchObject({ outcome: 'ok', rollup: { rows: 4, written: 4 } });
+    expect(await state()).toEqual({ ok_at: now, failing_since: null, last_code: null });
+    // Again: the same figures, nothing written, computed_at kept.
+    expect(await rollupUsage(env, now + H)).toMatchObject({ rows: 4, written: 0 });
+    expect(await stored(a)).toEqual(rows);
+    expect(await state()).toMatchObject({ ok_at: now + H });
+  });
+
+  it('a late event inside the open days updates its day and the month; only those rows', async () => {
+    const a = await app();
+    const now = Date.UTC(2031, 4, 20, 10, 0);
+    ledgerHas([src(a, '2031-05-18'), src(a, '2031-05-19'), src(a, '2031-05')]);
+    await rollupUsage(env, now);
+    ledgerHas([src(a, '2031-05-18', { errors: '1', failures: { rate_limited: 1, internal: 1 } }), src(a, '2031-05-19'), src(a, '2031-05', { errors: '1' })]);
+    expect(await rollupUsage(env, now + 2 * H)).toMatchObject({ written: 2 });
+    expect((await stored(a)).map((r) => [r.period, r.errors, r.computed_at])).toEqual([
+      ['2031-05', 1, now + 2 * H],
+      ['2031-05-18', 1, now + 2 * H],
+      ['2031-05-19', 0, now],
+    ]);
+  });
+
+  it('writes nothing for a deleted app, one Hana made, one of an org whose switch is off, or a row naming another org', async () => {
+    const live = await app();
+    const deleted = await app();
+    const hanaMade = await app({ kind: 'hana' });
+    const off = await app();
+    await switchOff(off.org);
+    const now = Date.UTC(2031, 4, 20, 10, 0);
+    await db().prepare('UPDATE apps SET deleted_at = ?2 WHERE id = ?1').bind(deleted.id, Date.now()).run();
+    ledgerHas([live, deleted, hanaMade, off].map((x) => src(x, '2031-05-20')));
+    await rollupUsage(env, now);
+    expect(ledger.rollupCalls.flatMap((c) => (JSON.parse(String(c.params[0])) as { apps: string[] }[]).flatMap((g) => g.apps))).not.toEqual(expect.arrayContaining([deleted.id]));
+    for (const x of [deleted, hanaMade, off]) expect(await stored(x), x.id).toEqual([]);
+    expect(await stored(live)).toHaveLength(1);
+    // A ledger answering a row for an app under another org (the function never does): the D1 statement's join
+    // refuses it.
+    const other = await app();
+    ledger.rollupRows = () => [src(live, '2031-05-20', { org_id: other.org, sign_ins: '99' }), src({ ...other, org: live.org }, '2031-05-20')];
+    expect(await rollupUsage(env, now + H)).toMatchObject({ written: 0 });
+    expect((await stored(live))[0]).toMatchObject({ sign_ins: 3 });
+    expect(await stored(other)).toEqual([]);
+  });
+
+  it('caps the failures to the 30 largest codes, the rest under `other`', async () => {
+    const a = await app();
+    const failures = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`code_${String(i).padStart(2, '0')}`, 100 - i]));
+    ledgerHas([src(a, '2031-05-20', { failures })]);
+    await rollupUsage(env, Date.UTC(2031, 4, 20, 10, 0));
+    const kept = JSON.parse(String((await stored(a))[0]!.failures_json)) as Record<string, number>;
+    expect(Object.keys(kept)).toHaveLength(31);
+    expect(kept.other).toBe(Array.from({ length: 10 }, (_, i) => 100 - 30 - i).reduce((s, n) => s + n, 0));
+    expect(kept.code_00).toBe(100);
+    expect(kept.code_30).toBeUndefined();
+  });
+});
+
+describe('rollupUsage: finality', () => {
+  it('a day is final from D+3 and never changes after; a row the run no longer reads is marked final', async () => {
+    const a = await app();
+    const t = Date.UTC(2031, 4, 20, 0, 0);
+    ledgerHas([src(a, '2031-05-16'), src(a, '2031-05-17'), src(a, '2031-05-18'), src(a, '2031-05-19'), src(a, '2031-05-20')]);
+    await rollupUsage(env, t);
+    // 16th: outside the window (today − 3 is the 17th). 17th: in it and final. The rest open.
+    expect((await stored(a)).map((r) => [r.period, r.final])).toEqual([
+      ['2031-05-17', 1],
+      ['2031-05-18', 0],
+      ['2031-05-19', 0],
+      ['2031-05-20', 0],
+    ]);
+    // A day later the ledger has a late event on every day: the 17th stays (final), the 18th is written once more and
+    // becomes final in the same statement, the 19th and 20th are updated.
+    ledgerHas([src(a, '2031-05-17', { sign_ins: '9' }), src(a, '2031-05-18', { sign_ins: '9' }), src(a, '2031-05-19', { sign_ins: '9' }), src(a, '2031-05-20', { sign_ins: '9' })]);
+    expect(await rollupUsage(env, t + DAY)).toMatchObject({ written: 3 });
+    expect((await stored(a)).map((r) => [r.period, r.sign_ins, r.final])).toEqual([
+      ['2031-05-17', 3, 1],
+      ['2031-05-18', 9, 1],
+      ['2031-05-19', 9, 0],
+      ['2031-05-20', 9, 0],
+    ]);
+    // The ledger down for four days: the first good run after it reads back from the last good run's window, so the
+    // late figures of the 19th and 20th (closed meanwhile) are copied before they are made final.
+    ledger.rollupRows = () => {
+      throw new Error('Connection terminated unexpectedly');
+    };
+    for (let h = 1; h < 96; h += 24) await rollupUsage(env, t + DAY + h * H);
+    ledgerHas([src(a, '2031-05-19', { sign_ins: '11' }), src(a, '2031-05-20', { sign_ins: '12' }), src(a, '2031-05-24')]);
+    ledger.rollupCalls = [];
+    expect(await rollupUsage(env, t + 5 * DAY)).toMatchObject({ written: 3 });
+    expect(ledger.rollupCalls[0]!.params.slice(1)).toEqual(['2031-05-18', '2031-05-01', '2031-05-25']);
+    expect((await stored(a)).map((r) => [r.period, r.sign_ins, r.final])).toEqual([
+      ['2031-05-17', 3, 1],
+      ['2031-05-18', 9, 1],
+      ['2031-05-19', 11, 1],
+      ['2031-05-20', 12, 1],
+      ['2031-05-24', 3, 0],
+    ]);
+  });
+
+  it('after an outage of more than 31 days the run reads 31 days back; older open rows stay open for the backfill', async () => {
+    const a = await app();
+    const t = Date.UTC(2031, 7, 10, 0, 0);
+    ledgerHas([src(a, '2031-08-09'), src(a, '2031-08-10')]);
+    await rollupUsage(env, t);
+    ledgerHas([src(a, '2031-08-10', { sign_ins: '8' })]);
+    ledger.rollupCalls = [];
+    expect(await rollupUsage(env, t + 40 * DAY)).toMatchObject({ written: 0 });
+    expect(ledger.rollupCalls[0]!.params.slice(1)).toEqual(['2031-08-16', '2031-08-01', '2031-09-19']);
+    expect((await stored(a)).map((r) => [r.period, r.sign_ins, r.final])).toEqual([
+      ['2031-08-09', 3, 0],
+      ['2031-08-10', 3, 0],
+    ]);
+    expect(rollupWindow(t + 40 * DAY, t)).toEqual({ dayFrom: '2031-08-16', monthFrom: '2031-08-01', to: '2031-09-19' });
+  });
+
+  it('a month is open through the 3rd of the next, final from the 4th, and not read after it', async () => {
+    const a = await app();
+    ledgerHas([src(a, '2031-05'), src(a, '2031-06')]);
+    await rollupUsage(env, Date.UTC(2031, 5, 3, 23, 0));
+    expect((await stored(a)).map((r) => [r.period, r.final])).toEqual([
+      ['2031-05', 0],
+      ['2031-06', 0],
+    ]);
+    ledgerHas([src(a, '2031-05', { unlocks: '5' }), src(a, '2031-06', { unlocks: '5' })]);
+    await rollupUsage(env, Date.UTC(2031, 5, 4, 0, 0));
+    expect((await stored(a)).map((r) => [r.period, r.unlocks, r.final])).toEqual([
+      ['2031-05', 5, 1],
+      ['2031-06', 5, 0],
+    ]);
+    ledgerHas([src(a, '2031-05', { unlocks: '6' }), src(a, '2031-06', { unlocks: '6' })]);
+    await rollupUsage(env, Date.UTC(2031, 5, 5, 0, 0));
+    expect((await stored(a)).map((r) => [r.period, r.unlocks, r.final])).toEqual([
+      ['2031-05', 5, 1],
+      ['2031-06', 6, 0],
+    ]);
+  });
+});
+
+describe('rollupUsage: the ledger call', () => {
+  it('asks once for every org, days today − 3 to today and the current month (with the previous one through the 4th)', async () => {
+    const a = await app();
+    ledger.rollupCalls = [];
+    // Each run as the first (no good run before it: the catch-up is tested above).
+    for (const at of [Date.UTC(2031, 0, 2, 10, 0), Date.UTC(2031, 0, 4, 23, 0), Date.UTC(2031, 0, 5, 0, 0)]) {
+      await db().prepare('DELETE FROM usage_rollup_state').run();
+      await rollupUsage(env, at);
+    }
+    const firsts = ledger.rollupCalls.filter((c) => (JSON.parse(String(c.params[0])) as { org: string }[]).some((g) => g.org === a.org));
+    expect(firsts.map((c) => c.params.slice(1))).toEqual([
+      ['2030-12-30', '2030-12-01', '2031-01-02'],
+      ['2031-01-01', '2030-12-01', '2031-01-04'],
+      ['2031-01-02', '2031-01-01', '2031-01-05'],
+    ]);
+    expect(firsts.every((c) => c.sql === ROLLUP_SQL)).toBe(true);
+    expect(rollupWindow(Date.UTC(2031, 0, 5, 0, 0))).toEqual({ dayFrom: '2031-01-02', monthFrom: '2031-01-01', to: '2031-01-05' });
+  });
+
+  it('groups at most 100 apps of one org per group and 20 groups per statement', async () => {
+    const apps = [...Array.from({ length: 150 }, (_, i) => ({ id: `app_a${i}`, org_id: 'org_a' })), { id: 'app_b', org_id: 'org_b' }];
+    expect(rollupGroups(apps).map((g) => [g.org, g.apps.length])).toEqual([
+      ['org_a', 100],
+      ['org_a', 50],
+      ['org_b', 1],
+    ]);
+    for (let i = 0; i < ROLLUP_GROUPS_PER_STATEMENT; i++) await app();
+    ledger.rollupCalls = [];
+    await rollupUsage(env, Date.UTC(2031, 4, 20, 10, 0));
+    const sizes = ledger.rollupCalls.map((c) => (JSON.parse(String(c.params[0])) as unknown[]).length);
+    expect(sizes.length).toBeGreaterThanOrEqual(2);
+    expect(Math.max(...sizes)).toBe(ROLLUP_GROUPS_PER_STATEMENT);
+  });
+
+  it('holds nothing about a person: the ledger statement names apps and orgs, and the table has no column for anyone', async () => {
+    await app();
+    ledger.rollupCalls = [];
+    await rollupUsage(env, Date.UTC(2031, 4, 20, 10, 0));
+    for (const c of ledger.rollupCalls) expect(JSON.parse(String(c.params[0]))).toEqual(expect.arrayContaining([expect.objectContaining({ org: expect.stringMatching(/^org_/u) })]));
+    const cols = (await db().prepare("SELECT name FROM pragma_table_info('app_usage_days')").all<{ name: string }>()).results.map((r) => r.name);
+    expect(cols.filter((c) => /uid|user_id|sub|email|token|key|address|ip/u.test(c) && c !== 'identity_tokens')).toEqual([]);
+  });
+});
+
+describe('rollupUsage: failures', () => {
+  it('without USAGE_DB it does nothing', async () => {
+    await app();
+    ledger.rollupCalls = [];
+    expect(await rollupUsage({ ...env, USAGE_DB: undefined }, Date.UTC(2031, 4, 20, 10, 0))).toBe('off');
+    expect(ledger.rollupCalls).toEqual([]);
+    expect(await state()).toBeNull();
+  });
+
+  it('a refusing server: logged as `connection`, never the connection string or its password; nothing written; never thrown', async () => {
+    const a = await app();
+    rollupTransport.rows = (b, s, p) => reportTransport.rows(b, s, p);
+    const refusing = { ...env, USAGE_DB: { connectionString: 'postgresql://usage_writer:fake-pw-refused@127.0.0.1:9/usage' } as unknown as Hyperdrive };
+    const now = Date.UTC(2031, 4, 20, 10, 0);
+    const { value, lines, raw } = await logged(() => rollupUsage(refusing, now));
+    expect(value).toBeNull();
+    expect(lines.map((l) => [l.event, l.code])).toEqual([['usage_rollup_failed', 'connection']]);
+    expect(raw).not.toMatch(/fake-pw-refused|127\.0\.0\.1|usage_writer|postgresql:/u);
+    expect(await stored(a)).toEqual([]);
+    expect(await state()).toEqual({ ok_at: null, failing_since: now, last_code: 'connection' });
+  });
+
+  it('a ledger error by its SQLSTATE; a row out of shape as `bad_row`, writing none of the run’s rows', async () => {
+    const a = await app();
+    const { DatabaseError } = (await import('pg')).default;
+    ledger.rollupRows = () => {
+      throw Object.assign(new DatabaseError('function usage.platform_report does not exist', 0, 'error'), { code: '42883' });
+    };
+    expect((await logged(() => rollupUsage(env, Date.UTC(2031, 4, 20, 10, 0)))).lines.map((l) => l.code)).toEqual(['pg_42883']);
+    ledgerHas([src(a, '2031-05-20'), src(a, '2031-05-19', { sign_ins: '-1' })]);
+    expect((await logged(() => rollupUsage(env, Date.UTC(2031, 4, 20, 11, 0)))).lines.map((l) => l.code)).toEqual(['bad_row']);
+    expect(await stored(a)).toEqual([]);
+    expect(await state()).toMatchObject({ last_code: 'bad_row', failing_since: Date.UTC(2031, 4, 20, 10, 0) });
+  });
+
+  it('raises one `usage_rollup_stale` event once no run has been good for 6 hours; a good run ends the stretch; the next stretch raises its own', async () => {
+    await app();
+    await db().prepare("DELETE FROM security_events WHERE kind = 'usage_rollup_stale'").run();
+    const t = Date.UTC(2031, 4, 20, 0, 0);
+    ledgerHas([]);
+    await rollupUsage(env, t);
+    const fail = () => {
+      ledger.rollupRows = () => {
+        throw new Error('Connection terminated unexpectedly');
+      };
+    };
+    fail();
+    for (const h of [1, 2, 5]) await rollupUsage(env, t + h * H);
+    expect(await staleEvents()).toEqual([]);
+    const { lines } = await logged(() => rollupUsage(env, t + ROLLUP_STALE_MS));
+    expect(lines.map((l) => [l.event, l.code])).toEqual([
+      ['usage_rollup_failed', 'connection'],
+      ['usage_rollup_stale', 'connection'],
+    ]);
+    await rollupUsage(env, t + 7 * H);
+    const first = await staleEvents();
+    expect(first).toHaveLength(1);
+    expect(first[0]!.id).toBe(await eventId('usage_rollup_stale', String(t), String(t + H)));
+    expect(JSON.parse(first[0]!.detail_json)).toEqual({ lastOkAt: t, failingSince: t + H, hours: 6, code: 'connection' });
+    // A good run ends it.
+    ledgerHas([]);
+    await rollupUsage(env, t + 8 * H);
+    expect(await state()).toEqual({ ok_at: t + 8 * H, failing_since: null, last_code: null });
+    fail();
+    await rollupUsage(env, t + 9 * H);
+    await rollupUsage(env, t + 13 * H);
+    expect(await staleEvents()).toHaveLength(1);
+    await rollupUsage(env, t + 14 * H);
+    expect(await staleEvents()).toHaveLength(2);
+  });
+
+  it('an env that never had a good run counts from its first failure', async () => {
+    await app();
+    await db().prepare("DELETE FROM security_events WHERE kind = 'usage_rollup_stale'").run();
+    ledger.rollupRows = () => {
+      throw new Error('Connection terminated unexpectedly');
+    };
+    const t = Date.UTC(2031, 6, 1, 0, 0);
+    await rollupUsage(env, t);
+    await rollupUsage(env, t + 5 * H);
+    expect(await staleEvents()).toEqual([]);
+    await rollupUsage(env, t + 6 * H);
+    expect((await staleEvents()).map((e) => JSON.parse(e.detail_json) as unknown)).toEqual([{ lastOkAt: null, failingSince: t, hours: 6, code: 'connection' }]);
+  });
+});
+
+describe('the hourly cron', () => {
+  const FREE = '{"computeHoursPerMonth":100,"computeUnits":0.25}';
+  beforeEach(() => startOfMinuteClock());
+  const run = async (scheduledTime: number, bindings: Partial<typeof env> = {}) => {
+    const near = chain();
+    near.views.get_key_changes = () => [];
+    const ctx = createExecutionContext();
+    const out = await logged(() => worker.scheduled(createScheduledController({ cron: '*/15 * * * *', scheduledTime }), { ...env, ...bindings }, ctx).catch(() => undefined));
+    await waitOnExecutionContext(ctx);
+    return out;
+  };
+
+  it('runs the roll-up on the hourly run only, after the partitions call, with the run’s scheduled time, in the hour’s Neon window', async () => {
+    const a = await app();
+    const hour = Date.UTC(2031, 4, 20, 10, 0);
+    ledgerHas([src(a, '2031-05-20')]);
+    const month = new Date(Date.now()).toISOString().slice(0, 7);
+    await db().prepare('DELETE FROM neon_compute WHERE month = ?1').bind(month).run();
+    ledger.rollupCalls = [];
+    ledger.partitionCalls = [];
+    await run(hour + 15 * 60_000, { NEON_PLAN: FREE });
+    expect(ledger.rollupCalls).toEqual([]);
+    expect(await stored(a)).toEqual([]);
+    const { lines } = await run(hour, { NEON_PLAN: FREE });
+    expect(ledger.partitionCalls).toHaveLength(1);
+    expect(ledger.rollupCalls.length).toBeGreaterThanOrEqual(1);
+    expect(ledger.rollupCalls[0]!.params.slice(1)).toEqual(['2031-05-17', '2031-05-01', '2031-05-20']);
+    expect(await stored(a)).toMatchObject([{ period: '2031-05-20', computed_at: hour }]);
+    expect(lines.some((l) => l.event === 'usage_rollup' && l.outcome === 'ok')).toBe(true);
+    // The partitions call opened the hour's window; the roll-up's statements fall inside it.
+    expect(await db().prepare('SELECT windows FROM neon_compute WHERE month = ?1').bind(month).first()).toEqual({ windows: 1 });
+  });
+
+  it('a failing roll-up is logged and the run’s other jobs still run', async () => {
+    const a = await app();
+    await db().prepare('INSERT INTO identity_usage (app_id, day, tokens) VALUES (?1, ?2, 2)').bind(a.id, new Date(Date.now()).toISOString().slice(0, 10)).run();
+    ledger.rollupRows = () => {
+      throw new Error('Connection terminated unexpectedly');
+    };
+    const { lines } = await run(Date.UTC(2031, 4, 20, 11, 0));
+    expect(lines.filter((l) => l.event === 'usage_rollup_failed').map((l) => l.code)).toEqual(['connection']);
+    expect(ledger.identity.filter((r) => r.app_id === a.id).map((r) => r.tokens)).toEqual([2]);
+    expect(ledger.partitionCalls.length).toBeGreaterThanOrEqual(1);
+  });
+});

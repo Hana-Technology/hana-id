@@ -1118,6 +1118,31 @@ again whole (a wider page), and only one still cut waits, logged `request_cut`. 
 Confirm link and the owner's confirmation; until then nothing brings a platform web address into force sooner, and
 the screens say it waits 24 hours.
 
+### The per-app usage roll-up (D1132 phase 1; `apps/api/src/usage/rollup.ts`, hot-DB migration 0054, usage ledger 0014, `scripts/lib/admin-usage-rollup.ts`; tests `apps/api/test/usage-rollup.test.ts`, `migration-0054.test.ts`, `rpc-retention.test.ts`, `apps/api/test-usage/platform-report.test.ts`, console-core `usage-rollup.test.ts`, `scripts/test/admin-usage-rollup.test.ts`, `uid-erase.test.ts`; built, deployed nowhere yet)
+
+**What is counted.** Per platform-made app and UTC day or month: sign-ins, wallet opens, unlocks, sign-outs, new and
+active users (exact counts of the ledger's pseudonymous uids, never the uids), identity tokens, rejected and failed
+requests, and failure codes with counts (the API's own codes; the 30 largest, the rest under `other`; a key that isn't
+a code is summed under `other`). No uid, User ID, sub, address, email, token, key, IP, request id, latency, gas or
+amount reaches the copy: `usage.platform_report` returns no such column (a test reads its column list), and the table
+has none (`migration-0054.test.ts`, `usage-rollup.test.ts`). The job and the backfill log counts and a code only,
+never a connection string or a driver's message.
+
+**Who it reaches.** The copy is written only for apps whose `created_by_kind` is `platform`, live, of an org whose
+platform switch is on, and only with the org and scope of that app's own row: a ledger row naming an app under another
+org is dropped by the D1 statement's join, and the function filters every source by the org it is asked for. Nothing
+reads the copy yet (phase 2's platform read, Sodax only, D1132); billing never reads it (statements read the ledger).
+
+**What can go wrong.** Writing the copy is the API's (its D1 binding) and staff's backfill (`admin <env> usage:rollup`,
+the ledger as usage_admin): neither can make a final row change (a trigger refuses any update or replace of one) or
+delete a row before 25 months or 30 days after its app's deletion (a trigger, by the database's clock). The writer
+role may also call `usage.platform_report`, which reads counts the writer could already read through `org_report`
+(D141's report functions). An outage of the job freezes the figures and raises one `usage_rollup_stale` event after 6
+hours; it can't change a statement.
+
+**Erasure.** `uid-erase` leaves the copy as it is: it holds counts, as the ledger's de-identified rows do, so an erased
+person stays in past totals without anything that names them (`uid-erase.test.ts`).
+
 ### Owner confirmations and four eyes on shared wallets (D931; `apps/api/src/changes/confirm.ts`, migration 0034, console migration 0007, `apps/console/src/confirmations.ts`; tests `apps/api/test/origin-confirm.test.ts`, `migration-0034.test.ts`, `apps/console/test/confirmations.test.ts`, `migration-0007.test.ts`, `scripts/test/ledger-check.test.ts`, `admin-apps.test.ts`; deployed on sandbox-dev since 2026-12-01)
 
 Piece P10 of `docs/partner-platform-spec.md` (A15, A7, A11; D914, D917). A web address the platform proposed, or one

@@ -36,6 +36,7 @@ import type {
   PendingUpgradesView,
   PurgeDirectoryResult,
   PurgePlatformCallsResult,
+  PurgeUsageDaysResult,
   PurgeUserEventsResult,
   RpcFail,
   RpcOk,
@@ -152,6 +153,8 @@ export interface AdminRpcClient {
   purgeUserEvents(c: unknown): Answer<PurgeUserEventsResult>;
   /** D927: the platform API's call log (migration 0032) past 13 months. */
   purgePlatformCalls(c: unknown): Answer<PurgePlatformCallsResult>;
+  /** D1132: the per-app usage roll-up (migration 0054) past 25 months, and its rows of apps deleted 30 days ago. */
+  purgeUsageDays(c: unknown): Answer<PurgeUsageDaysResult>;
   /** The wallet directory (D310, D315, D346): users with their three ids, identities (with subs) and wallets. */
   listUsers(c: unknown): Answer<{ users: StaffUser[]; nextCursor: string | null }>;
   getUser(c: unknown): Answer<{ user: StaffUser }>;

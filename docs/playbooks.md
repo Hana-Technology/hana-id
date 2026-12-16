@@ -79,6 +79,7 @@ alert kind means: `docs/operations.md` "Watchdog alerts (runbook)".
 | [Instant sign-in: a wallet record Journear served doesn’t match the one on chain](#fingerprint-record-unverified) | warning | — |
 | [Removing a passkey: a user says they did not ask for it](#passkey-removal-disputed) | warning (planned) | — |
 | [Removing a passkey: many removals asked, or cancelled by another sign-in, across the environment](#passkey-removal-burst) | critical | — |
+| [The usage report copy has not updated for 6 hours](#usage-rollup-stale) | warning | — |
 | [Instant sign-in: many more wallet records written in an hour than usual](#fingerprint-write-volume) | warning | — |
 | [Instant sign-in: stop sending addresses](#instant-signin-stop-sending) | critical | — |
 | [Instant sign-in: after a restore of the API’s database](#instant-signin-after-restore) | critical | — |
@@ -2655,6 +2656,53 @@ A `passkey_removal_burst` security event: across the whole environment, the remo
 - Mainnet needs the contract counter (layout v8, read by the watchdog) before this alarm is complete: it is planned for the next contract upgrade that happens anyway (D1060; docs/mainnet-readiness.md).
 
 **Refs:** [`docs/operations.md#removing-a-passkey-the-apis-part`](operations.md#removing-a-passkey-the-apis-part), [`docs/security.md`](security.md), D1060 (`docs/decisions.md`) · **See also:** [passkey-removal-disputed](#passkey-removal-disputed), [passkey-verifier-mismatch](#passkey-verifier-mismatch), [email-issuer-key-compromised](#email-issuer-key-compromised), [contract-paused](#contract-paused)
+
+<a id="usage-rollup-stale"></a>
+
+### The usage report copy has not updated for 6 hours
+
+`usage-rollup-stale` · warning
+
+A `usage_rollup_stale` security event: the API's hourly copy of each platform-made app's usage figures (sign-ins, wallet opens, users, failures) from the usage database into the hot database has not run well for 6 hours. A network's usage report reads that copy, so its figures stop moving. Billing is not affected: statements read the usage database itself.
+
+**Signals**
+
+- A `usage_rollup_stale` row in the admin's security events, emailed by the feed, with `lastOkAt` (the last good run, or null), `failingSince`, `hours` and `code` (the last failure's code).
+- The API Worker’s log lines `usage_rollup_failed` once an hour, each with a `code`: `connection` or `pg_…` (the usage database refused or did not answer), `pg_42883` (the usage database lacks its migration 0014), `d1_unavailable` (the hot database), `bad_row` (a figure out of shape).
+
+**Impact**
+
+- The figures a network reads for its apps stay as they were at the last good run. Nothing is lost while the outage is shorter than 31 days: the first good run after it reads back to the last good run's days and months before it marks them final.
+- After a longer outage, the days more than 31 days back stay open (not final) with the figures they had, until a person rebuilds them with the backfill command below.
+- How urgent: within a day. Sign-ins, wallets and statements are not affected.
+
+**Steps**
+
+1. **Read the code** (who: anyone). In Cloudflare's dashboard, the API Worker's logs, search for `usage_rollup_failed`. `connection` or a `pg_08…`/`pg_57…` code: the usage database is down or paused (see the `neon-compute-high` playbook, and System status's “Usage ledger (Neon)” tile). `pg_42883`: the usage database's migration 0014 is missing on this env. `d1_unavailable`: the hot database failed (Cloudflare status). `bad_row`: tell an engineer.
+
+2. **Apply the missing usage migration** (who: the Tech Lead). Only for `pg_42883`. List, then apply, the usage ledger migrations of the env; the next hourly run succeeds by itself.
+
+   ```sh
+   corepack pnpm --filter @hana-id/scripts usage-migrate <env>
+   corepack pnpm --filter @hana-id/scripts usage-migrate <env> --yes
+   ```
+
+3. **Rebuild days that went final during the outage** (who: the Tech Lead). Only after an outage of more than 31 days. The backfill rebuilds the rows from the usage database (it never changes a final row): run it on the env from the first day of the outage. It reads the usage database as the admin role and writes the hot database; a dry run first.
+
+   ```sh
+   corepack pnpm --filter @hana-id/scripts run admin <env> usage:rollup --from <YYYY-MM-DD> --remote
+   corepack pnpm --filter @hana-id/scripts run admin <env> usage:rollup --from <YYYY-MM-DD> --remote --yes
+   ```
+
+**Verify**
+
+- The next hourly run logs `usage_rollup` with `outcome: ok`, and no new `usage_rollup_stale` event follows.
+
+**Follow-ups**
+
+- If the cause was the usage database, check its compute use for the month (the `neon-compute-high` playbook).
+
+**Refs:** [`docs/operations.md#per-app-usage-roll-up-hot-db-migration-0054-usage-ledger-0014-d1132`](operations.md#per-app-usage-roll-up-hot-db-migration-0054-usage-ledger-0014-d1132), D1132 (`docs/decisions.md`) · **See also:** [neon-compute-high](#neon-compute-high)
 
 <a id="fingerprint-write-volume"></a>
 

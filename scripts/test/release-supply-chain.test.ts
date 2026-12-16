@@ -122,7 +122,7 @@ describe('ci.yml supply chain', () => {
     const lock = readFileSync(join(repoRoot, 'contracts', 'integration-tests', 'Cargo.lock'), 'utf8');
     const crate = /name = "near-sandbox"\nversion = "([^"]+)"/u.exec(lock)?.[1];
     expect(e2e).toContain(`NEAR_SANDBOX_CRATE: ${crate}\n`);
-    // verify runs only a pinned binary (RUSTSEC-2026-0382): the same release CI pins, for the same locked crate.
+    // verify runs only a pinned binary (OPER-8): the same release CI pins, for the same locked crate.
     expect(NEAR_SANDBOX.crate).toBe(crate);
     expect(e2e).toContain(`NEAR_SANDBOX_VERSION: ${NEAR_SANDBOX.version}\n`);
   });

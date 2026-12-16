@@ -422,19 +422,19 @@ export const SANDBOX_TEST_THREADS = 8;
 export const SANDBOX_CRATE = 'contracts/integration-tests';
 
 /**
- * The near-sandbox binary the sandbox lanes run (OPER-8, RUSTSEC-2026-0382). Without NEAR_SANDBOX_BIN_PATH,
- * near-workspaces' build script downloads it unchecked, over a TLS stack (rustls-webpki 0.103.13) that accepts
- * distrusted certificates, and the tests then run it. So verify never lets it download: it runs only a binary whose
- * SHA-256 is pinned here. `version` is the release near-sandbox's crate (`crate`, in the sandbox crate's Cargo.lock)
+ * The near-sandbox binary the sandbox lanes run (OPER-8). Without NEAR_SANDBOX_BIN_PATH, near-workspaces' build
+ * script downloads it with no checksum (over rustls-webpki 0.103.17 since near-workspaces 0.24; RUSTSEC-2026-0382 was
+ * 0.103.13's), and the tests then run it. So verify never lets it download: it runs only a binary whose SHA-256 is
+ * pinned here. `version` is the release near-sandbox's crate (`crate`, in the sandbox crate's Cargo.lock)
  * names, the same as ci.yml's NEAR_SANDBOX_VERSION (release-supply-chain.test.ts ties the three together). `sha256`
  * is the extracted binary's, by `${process.platform}-${process.arch}`: darwin-arm64 is the dev Mac's (the S3 tarball
- * `Darwin-arm64/<version>/near-sandbox.tar.gz`, read 2026-12-11). CI pins its Linux tarball in ci.yml and runs
+ * `Darwin-arm64/<version>/near-sandbox.tar.gz`, read 2026-12-16). CI pins its Linux tarball in ci.yml and runs
  * cargo itself, not verify. Another platform has no pin: add its binary's hash here to run the sandbox lanes there.
  */
 export const NEAR_SANDBOX = Object.freeze({
-  crate: '0.3.16',
-  version: '2.13.4',
-  sha256: Object.freeze({ 'darwin-arm64': '292cbc73a7a02dab7e7c6c27118ebd0e9903c90aa0d9dd3496d6f9d715697eec' }),
+  crate: '0.4.2',
+  version: '2.14.1',
+  sha256: Object.freeze({ 'darwin-arm64': 'f0faae2a35ae20cfec58682f9d2716635f6eb306a081e83da8a575ab1817fd54' }),
 });
 
 /** Where near-workspaces' build script leaves the binary it downloaded, under a checkout. */
@@ -472,7 +472,7 @@ export function sandboxBinary({ env = process.env, platform = `${process.platfor
   for (const c of checkouts()) {
     for (const p of sandboxCopies(c)) if (hash(p) === pinned) return { ok: true, path: p, how: 'a checked copy another build downloaded' };
   }
-  return { ok: false, message: `the sandbox lanes need the near-sandbox ${NEAR_SANDBOX.version} binary, and verify won't let near-workspaces download it unchecked (RUSTSEC-2026-0382). No checkout of this clone has a copy with the pinned SHA-256; ${how}.` };
+  return { ok: false, message: `the sandbox lanes need the near-sandbox ${NEAR_SANDBOX.version} binary, and verify won't let near-workspaces download it unchecked (OPER-8). No checkout of this clone has a copy with the pinned SHA-256; ${how}.` };
 }
 
 /** This clone's checkouts, the main one first (`git worktree list --porcelain`); [ROOT] when git can't say. */

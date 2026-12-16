@@ -7557,7 +7557,10 @@ Fixed:
   either: before any sandbox lane it takes `NEAR_SANDBOX_BIN_PATH` only if its SHA-256 is the one pinned in
   `NEAR_SANDBOX` (`scripts/verify.mjs`, darwin-arm64), or else a copy with that hash already in one of the clone's
   checkouts, and otherwise refuses with the commands to fetch and check one (`sandboxBinary`). A bare `cargo test` in
-  `contracts/integration-tests` without the variable still downloads it unchecked.
+  `contracts/integration-tests` without the variable still downloads it with no checksum check; since 2026-12-16
+  (near-workspaces 0.24.1, near-sandbox crate 0.4.2) over rustls-webpki 0.103.17, which no longer accepts the
+  distrusted emSign chains (RUSTSEC-2026-0382). The pin is release 2.14.1 (darwin-arm64 `f0faae2a…` in verify, the
+  Linux archive `975647b7…` in `ci.yml`).
 - **OPER-9 (Low; D451, D454)**: `scripts/dep-audit.mjs` (`pnpm deps:audit`) runs `pnpm audit --prod` and `cargo audit`
   over the six Cargo.lock files (`CARGO_LOCKS`; the sixth, since 2026-12-09, is the test-only `contracts/webauthn-probe`, a subset of hana-signer's), and fails on anything not triaged in `scripts/dep-audit-allow.json` (each entry with
   a reason, the places it applies to and a review date). It runs in CI's `audit` job and in `pnpm verify --full`. The
@@ -7619,6 +7622,14 @@ Fixed:
   lockfiles, locked deployed code; the advisories don't reach them, as above), renewed to 2027-03-31. hana-signer's
   new build (code hash `HFWuVq9J…`, `contract-interface.md`) reached sandbox-dev with the v5 → v7 upgrade of 2026-12-14. The audit
   then read 21 advisories, 21 triaged, 0 failing.
+  2026-12-16: the sandbox tests (`contracts/integration-tests`) on near-workspaces 0.24.1 (near-crypto, near-primitives
+  and near-jsonrpc-primitives 0.38.1, near-jsonrpc-client 0.23.0, near-sandbox 0.4.2) and their own Rust 1.95.0, with
+  rustls 0.23.48, rustls-webpki 0.103.17 and aws-lc-rs 1.19.0 (every new crate past the 7-day release age; rustls
+  0.23.49 and aws-lc-rs 1.20.0 were not), and the rustls cap in their Cargo.toml gone. That fixes RUSTSEC-2026-0346,
+  -0285, -0348, -0349 and -0382, so their five entries are gone. The crate is standalone (its own Cargo.lock and
+  `rust-toolchain.toml`), so no contract's lockfile, toolchain or wasm moved: hana-signer's
+  `cargo near build non-reproducible-wasm` gives the same SHA-256 before and after (`b8132468…`). The audit then
+  read 16 advisories, 16 triaged, 0 failing.
   **Still to do by a person**: turn on Dependabot alerts (off on 2026-11-09). Open decision: zod
   3 → 4 (D451).
 - **APIW-4, APIV-3, APIV-7, OPER-5, OPER-6, OPER-11 (Low/Info)**: as in D100. APIV-5: a "KEK compromised" runbook

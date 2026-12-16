@@ -898,7 +898,7 @@ describe('the summary', () => {
   });
 });
 
-describe('the near-sandbox binary (OPER-8, RUSTSEC-2026-0382)', () => {
+describe('the near-sandbox binary (OPER-8)', () => {
   const PIN = V.NEAR_SANDBOX.sha256['darwin-arm64'] ?? '';
   const binary = (dir: string, build = 'near-sandbox-0123abcd', version = V.NEAR_SANDBOX.version) => {
     const d = join(dir, 'contracts', 'integration-tests', 'target', 'debug', 'build', build, 'out', '.near', `near-sandbox-${version}`);
@@ -945,7 +945,7 @@ describe('the near-sandbox binary (OPER-8, RUSTSEC-2026-0382)', () => {
     const r = V.sandboxBinary({ env: {}, platform: 'darwin-arm64', checkouts: () => ['/nowhere'], hash: hashes({}) });
     expect(r.ok).toBe(false);
     const message = r.ok ? '' : r.message;
-    expect(message).toContain('RUSTSEC-2026-0382');
+    expect(message).toContain('OPER-8');
     expect(message).toContain(`Darwin-arm64/${V.NEAR_SANDBOX.version}/near-sandbox.tar.gz`);
     expect(message).toContain(PIN);
     expect(message).toContain('NEAR_SANDBOX_BIN_PATH=');
@@ -971,8 +971,8 @@ describe('the near-sandbox binary (OPER-8, RUSTSEC-2026-0382)', () => {
 describe('a hint for a known failure', () => {
   // The last lines of the sandbox lane's log when near-workspaces' build script could not download near-sandbox.
   const downloadFailed = [
-    '   Compiling near-jsonrpc-client v0.22.0',
-    'error: failed to run custom build command for `near-workspaces v0.23.0`',
+    '   Compiling near-jsonrpc-client v0.23.0',
+    'error: failed to run custom build command for `near-workspaces v0.24.1`',
     '',
     'Caused by:',
     "  process didn't exit successfully: `…/build-script-build` (exit status: 101)",

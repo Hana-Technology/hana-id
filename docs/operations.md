@@ -106,7 +106,7 @@ A first upload before the Worker's first deploy (a new env's setup, below) leave
 |---|---|---|
 | Node | ≥ 22 | `engines` in `package.json` |
 | pnpm | 11.3.0 via corepack | `corepack pnpm …` (the `packageManager` field pins it) |
-| Rust | 1.95.0 and 1.85.1, each + `wasm32-unknown-unknown` | each contract crate pins its own in `rust-toolchain.toml`: hana-signer and the test-only webauthn-probe (hana-signer's passkey verifier behind plain methods, for the sandbox tests; never deployed) 1.95.0 (near-sdk 5.30.2, the toolchain step below); hana-guestbook, hana-stamps and the test-only mock-mpc 1.85.1 (near-sdk 5.24.0); `contracts/integration-tests` 1.94.1 |
+| Rust | 1.95.0 and 1.85.1, each + `wasm32-unknown-unknown` | each contract crate pins its own in `rust-toolchain.toml`: hana-signer and the test-only webauthn-probe (hana-signer's passkey verifier behind plain methods, for the sandbox tests; never deployed) 1.95.0 (near-sdk 5.30.2, the toolchain step below); hana-guestbook, hana-stamps and the test-only mock-mpc 1.85.1 (near-sdk 5.24.0); `contracts/integration-tests` 1.95.0 (near-workspaces 0.24's minimum; its own standalone crate and Cargo.lock, so no contract build moves with it) |
 | cargo-near | 0.22.0 | `cargo install cargo-near --version 0.22.0 --locked`. `deploy-contract` needs exactly this version: without it, or with another version (which can build another code hash), the build stops; and it refuses any wasm (built or `--wasm`) that does not import `env.panic_utf8` and `env.sha256` |
 | near CLI | near-cli-rs ≥ 0.30 | account creation and key changes |
 | wrangler | 4.151.1 | a devDependency of `@hana-id/api`: run it as `corepack pnpm --dir apps/api exec wrangler …` |
@@ -139,7 +139,18 @@ layout, byte layouts, paths and derivation. After pulling it:
    stops without cargo-near and refuses a wasm that does not import `env.panic_utf8` and `env.sha256`.
 3. Nothing else changes locally. The new wasm imports seven more host functions than the old one (the gas-key and
    global-contract actions near-sdk links into every `Promise`); NEAR's live configuration has them on mainnet
-   (protocol 88) and testnet (89), and the sandbox suite runs the wasm on near-sandbox 2.13.4.
+   (protocol 88) and testnet (89), and the sandbox suite runs the wasm on near-sandbox 2.14.1 (2.13.4 until the
+   sandbox tests' move to near-workspaces 0.24, below).
+
+**The sandbox tests' move to near-workspaces 0.24 (2026-12-16).** `contracts/integration-tests` moved from
+near-workspaces 0.23.0 to 0.24.1 (near-crypto, near-primitives and near-jsonrpc-primitives 0.38.1,
+near-jsonrpc-client 0.23.0, near-sandbox crate 0.4.2, which runs nearcore release 2.14.1) and its own Rust 1.94.1 to
+1.95.0, with no change to the tests' code. It clears the five rustls and rustls-webpki advisories its lockfile held
+(security.md OPER-9). The crate is standalone (its own `rust-toolchain.toml` and Cargo.lock, an empty `[workspace]`),
+and the tests build each contract in that contract's own directory with its own toolchain, so no contract's
+lockfile, toolchain or wasm moved: hana-signer's `cargo near build non-reproducible-wasm` gives SHA-256
+`b8132468def1908444f7e8a70247b310987492d3860c33d0214f96bf7e158def` before and after. After pulling it, fetch the new
+pinned near-sandbox binary once ("CI and git", the sandbox e2e): verify refuses the 2.13.4 copies.
 
 **Deployed to sandbox-dev on 2026-12-08** (the Tech Lead, "What sandbox-dev runs"): a governed upgrade through the
 council ("Upgrading the governance contract", and step 3 of "The upgrade (sandbox-dev; never mainnet)" for the three
@@ -12152,7 +12163,7 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
       build script, unchecked, and on a slow link sat at `Compiling near-jsonrpc-client` for many minutes, or for
       ever, **while holding the lock** (2026-12-07: 39 minutes, with a second run waiting behind it). Now, when a
       sandbox lane is to run, verify first picks a binary whose SHA-256 is pinned in `NEAR_SANDBOX`
-      (`scripts/verify.mjs`; darwin-arm64 `292cbc73…`, release 2.13.4): `NEAR_SANDBOX_BIN_PATH` if set (refused if its
+      (`scripts/verify.mjs`; darwin-arm64 `f0faae2a…`, release 2.14.1): `NEAR_SANDBOX_BIN_PATH` if set (refused if its
       hash differs), else the first copy with that hash in this clone's checkouts (`git worktree list`), and sets
       `NEAR_SANDBOX_BIN_PATH` to it for every step (`verify: near-sandbox: <path> (…)`). With none it stops before
       running anything (`Nothing was run.`) and prints the commands to fetch the archive from NEAR's S3 bucket and
@@ -12424,7 +12435,7 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
     node, accounts and temp home dir; the wasm builds are shared per binary (`OnceLock`) and, across the binaries now
     running side by side, each build, the v3 source export and the Sputnik download hold a lock file beside their
     folder under `target/` (`lock_beside` in `tests/common/mod.rs`; the OS drops it when a process ends); the
-    near-sandbox binary is installed by its build script, and `contracts/integration-tests/.cargo/config.toml` sets
+    near-sandbox binary is installed by near-workspaces' build script, and `contracts/integration-tests/.cargo/config.toml` sets
     `NEAR_ENABLE_SANDBOX_LOG` so no sandbox start calls `set_var` while other tests run
     (`sandbox_starts_set_no_env_vars` checks it). Up to about 24 nodes run at once (8 a lane): under a core and about
     10 GB in all. A sandbox test that takes minutes holds its lane up: split it (the `access_keys_*` tests were one
@@ -12432,26 +12443,27 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
     reruns (and downloads again) when it changes.
   - verify never lets near-workspaces download the near-sandbox binary (the bullet "A fresh worktree never downloads
     the sandbox binary" above; `sandboxBinary` in `scripts/verify.mjs`): that download (about 71 MB, from NEAR's S3
-    bucket, in near-workspaces' build script) is unchecked, goes through rustls-webpki 0.103.13 (RUSTSEC-2026-0382),
-    and on a slow link can stall for ever (2026-11-23: 16 of the 71 MB in 21 minutes). `NEAR_SANDBOX_BIN_PATH` is read
+    bucket, in near-workspaces' build script) has no checksum check (since near-workspaces 0.24 it goes through
+    rustls-webpki 0.103.17, past RUSTSEC-2026-0382), and on a slow link can stall for ever (2026-11-23: 16 of the 71 MB
+    in 21 minutes; 2026-12-16, the 2.14.1 archive, about 1 MB a minute). `NEAR_SANDBOX_BIN_PATH` is read
     by near-workspaces' build script (nothing is downloaded), by near-sandbox when a test starts a node, and by
     `apps/api/test-sandbox/sandbox.ts`; verify sets it to the checked binary and passes the environment to every step,
     as CI does with its checksum-pinned copy (`.github/workflows/ci.yml`, D453). A bare `cargo test` in
     `contracts/integration-tests` without it still downloads. To fetch a copy by hand (the refusal prints the same):
 
     ```sh
-    curl -sSfL https://s3-us-west-1.amazonaws.com/build.nearprotocol.com/nearcore/Darwin-arm64/2.13.4/near-sandbox.tar.gz | tar -xzf - -C <dir>
-    shasum -a 256 <dir>/Darwin-arm64/near-sandbox   # 292cbc73a7a02dab7e7c6c27118ebd0e9903c90aa0d9dd3496d6f9d715697eec
+    curl -sSfL https://s3-us-west-1.amazonaws.com/build.nearprotocol.com/nearcore/Darwin-arm64/2.14.1/near-sandbox.tar.gz | tar -xzf - -C <dir>
+    shasum -a 256 <dir>/Darwin-arm64/near-sandbox   # f0faae2a35ae20cfec58682f9d2716635f6eb306a081e83da8a575ab1817fd54
     NEAR_SANDBOX_BIN_PATH=<dir>/Darwin-arm64/near-sandbox corepack pnpm verify --full
     ```
 
-    The release must be the one the locked near-sandbox crate names (`DEFAULT_NEAR_SANDBOX_VERSION`: 2.13.4 for crate
-    0.3.16, the pair `ci.yml` pins and `scripts/test/release-supply-chain.test.ts` ties to `Cargo.lock`); another
-    release runs the tests on another protocol. On macOS arm64 the 2.13.4 binary's SHA-256 is
-    `292cbc73a7a02dab7e7c6c27118ebd0e9903c90aa0d9dd3496d6f9d715697eec` (`shasum -a 256 <path>`; all 20 checkouts' copies
-    on the dev Mac, 2026-11-23; CI's pin is for the Linux archive; `NEAR_SANDBOX` in `scripts/verify.mjs` pins it,
+    The release must be the one the locked near-sandbox crate names (`DEFAULT_NEAR_SANDBOX_VERSION`: 2.14.1 for crate
+    0.4.2, the pair `ci.yml` pins and `scripts/test/release-supply-chain.test.ts` ties to `Cargo.lock`; 2.13.4 for
+    crate 0.3.16 until 2026-12-16); another release runs the tests on another protocol. On macOS arm64 the 2.14.1
+    binary's SHA-256 is `f0faae2a35ae20cfec58682f9d2716635f6eb306a081e83da8a575ab1817fd54` (`shasum -a 256 <path>`; the archive from NEAR's S3 bucket and the copy
+    near-workspaces' build script downloaded, both 2026-12-16; CI's pin is for the Linux archive; `NEAR_SANDBOX` in `scripts/verify.mjs` pins it,
     and `release-supply-chain.test.ts` ties its release and crate to `ci.yml` and `Cargo.lock`).
-  - Needs, for the tiers that use them: gitleaks (every tier), cargo-near 0.22.0 and Rust 1.95.0 (hana-signer, webauthn-probe) and
+  - Needs, for the tiers that use them: gitleaks (every tier), cargo-near 0.22.0 and Rust 1.95.0 (hana-signer, webauthn-probe, the sandbox tests' own crate) and
     1.85.1 (the demo contracts, mock-mpc, the older hana-signer commits the upgrade tests build), each with
     `wasm32-unknown-unknown` (the contract and sandbox e2e), Foundry 1.5.1 (`forge`, the EVM delegate; optional:
     without it the step is skipped and the summary says so; its Solidity dependencies come with `pnpm install`), Playwright's browsers (`pnpm --filter @hana-id/e2e

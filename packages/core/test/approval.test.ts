@@ -126,13 +126,19 @@ describe('approval subject validation', () => {
       ['near_delegate', 'near'],
       ['evm_sponsored', 'evm'],
       ['solana_tx', 'solana'],
+      ['sui_tx', 'sui'],
     ]);
   });
 
   it.each([
     ['a kind on the wrong chain', { ...base, chain: 'evm', context: { chainId: 1 } }],
     ['an unknown kind', { ...base, kind: 'eth_sign' }],
-    ['an unknown chain', { ...base, chain: 'sui' }],
+    ['an unknown chain', { ...base, chain: 'aptos' }],
+    ['a Sui kind on Stellar', { ...base, kind: 'sui_tx', context: { suiNetwork: 'testnet' } }],
+    ['a Sui transaction without its network', { ...base, kind: 'sui_tx', chain: 'sui', context: {} }],
+    ['a Sui transaction on mainnet', { ...base, kind: 'sui_tx', chain: 'sui', context: { suiNetwork: 'mainnet' } }],
+    ['a Solana network on a Sui transaction', { ...base, kind: 'sui_tx', chain: 'sui', context: { solanaNetwork: 'devnet' } }],
+    ['a raw Sui request', { ...base, kind: 'raw', chain: 'sui', context: {}, bytes: new Uint8Array(32) }],
     ['a Solana kind on Stellar', { ...base, kind: 'solana_tx', context: { solanaNetwork: 'devnet' } }],
     ['a Solana transaction without its network', { ...base, kind: 'solana_tx', chain: 'solana', context: {} }],
     ['a Solana transaction on mainnet', { ...base, kind: 'solana_tx', chain: 'solana', context: { solanaNetwork: 'mainnet' } }],
@@ -188,6 +194,9 @@ describe('approval subject validation', () => {
     expect(approvalContextString('near', {})).toBe('');
     expect(approvalContextString('solana', { solanaNetwork: 'devnet' })).toBe('solana:devnet');
     expect(approvalContextString('solana', {})).toBe('');
+    expect(approvalContextString('sui', { suiNetwork: 'testnet' })).toBe('sui:testnet');
+    expect(() => approvalContextString('sui', { solanaNetwork: 'devnet' } as never)).toThrow();
+    expect(() => approvalContextString('sui', { suiNetwork: 'mainnet' } as never)).toThrow();
     expect(() => approvalContextString('solana', { nearNetwork: 'testnet' } as never)).toThrow();
   });
 
@@ -205,6 +214,7 @@ describe('approval subject validation', () => {
       ['near_delegate', 'nearNetwork'],
       ['evm_sponsored', 'chainId'],
       ['solana_tx', 'solanaNetwork'],
+      ['sui_tx', 'suiNetwork'],
     ]);
   });
 

@@ -23,7 +23,7 @@
 import { ed25519 } from '@noble/curves/ed25519';
 import { hmac } from '@noble/hashes/hmac';
 import { sha256 as nobleSha256 } from '@noble/hashes/sha2';
-import { STRKEY_VERSION, checksumEvmAddress, decodeStrKey, isNearImplicitAccountId, isSolanaAddress, parseEvmAddress, parseSolanaAddress } from './addresses.ts';
+import { STRKEY_VERSION, SUI_ED25519_FLAG, checksumEvmAddress, decodeStrKey, isNearImplicitAccountId, isSolanaAddress, isSuiAddress, parseEvmAddress, parseSolanaAddress, suiAddress } from './addresses.ts';
 import { type Bytes, base64UrlEncode, borshString, concatBytes, fromHex, sha256, toBytes, u32le, u64le, utf8 } from './bytes.ts';
 import { isDisplaySafeLine } from './display-safe.ts';
 import { recoverEvmAddress, signEvmDigest } from './signers/evm.ts';
@@ -66,10 +66,17 @@ export const IDENTITY_MAX_MAX_AGE_MS = IDENTITY_TOKEN_MAX_LIFETIME_S * 1000;
 export type IdentityChain = 'stellar' | 'evm';
 export const IDENTITY_CHAINS: readonly IdentityChain[] = ['stellar', 'evm'];
 /**
- * A chain whose address a Hana proof can name: the identity chains, NEAR (the wallet record's third chain) and Solana
- * (its fourth). IDENTITY_CHAINS stays exactly Stellar then EVM: the identity token's proofs hash iterates it.
+ * A chain whose address a Hana proof can name: the identity chains, NEAR (the wallet record's third chain), Solana
+ * (its fourth) and Sui (its fifth). IDENTITY_CHAINS stays exactly Stellar then EVM: the identity token's proofs hash
+ * iterates it.
  */
-export type ProofChain = IdentityChain | 'near' | 'solana';
+export type ProofChain = IdentityChain | 'near' | 'solana' | 'sui';
+
+/**
+ * A Sui proof's length: Sui's serialized signature, flag (0x00, Ed25519) ‖ signature (64) ‖ public key (32). A Sui
+ * address is a hash of the key, so the proof carries the key; the verifier checks the address is that key's.
+ */
+export const SUI_PROOF_BYTES = 97;
 /** Login providers a path can carry (`scope#provider#sub#key_index`). Email and Apple come with their batches. */
 export type LoginProvider = string;
 
@@ -185,13 +192,17 @@ export function signWalletProof(chain: ProofChain, key: Uint8Array, message: Uin
     if (key.length !== 32) throw new Error('Ed25519 seed must be 32 bytes');
     return toBytes(ed25519.sign(message, key));
   }
+  if (chain === 'sui') {
+    if (key.length !== 32) throw new Error('Ed25519 seed must be 32 bytes');
+    return concatBytes(Uint8Array.of(SUI_ED25519_FLAG), ed25519.sign(message, key), ed25519.getPublicKey(key));
+  }
   return signEvmDigest(key, sha256(message));
 }
 
 /**
  * The canonical form of an address for the proof message (G… as is, EVM in EIP-55, a NEAR implicit account id as is:
- * 64 lowercase hex characters, no other case; a Solana address as is: the base58 of 32 bytes, no other spelling), or
- * null when malformed.
+ * 64 lowercase hex characters, no other case; a Solana address as is: the base58 of 32 bytes, no other spelling; a Sui
+ * address as is: "0x" and 64 lowercase hex characters, never a short form), or null when malformed.
  */
 export function canonicalWalletAddress(chain: ProofChain, address: string): string | null {
   try {
@@ -201,6 +212,7 @@ export function canonicalWalletAddress(chain: ProofChain, address: string): stri
     }
     if (chain === 'near') return isNearImplicitAccountId(address) ? address : null;
     if (chain === 'solana') return isSolanaAddress(address) ? address : null;
+    if (chain === 'sui') return isSuiAddress(address) ? address : null;
     if (chain !== 'evm') return null;
     return checksumEvmAddress(parseEvmAddress(address));
   } catch {
@@ -213,6 +225,21 @@ export function ed25519PublicKeyOf(chain: 'stellar' | 'near' | 'solana', address
   if (chain === 'near') return fromHex(address);
   if (chain === 'solana') return parseSolanaAddress(address);
   return decodeStrKey(STRKEY_VERSION.ed25519PublicKey, address);
+}
+
+/**
+ * True when `proof` is a Sui proof (SUI_PROOF_BYTES: the Ed25519 flag, a signature, then a public key) over `message`
+ * by the key of `address` (canonical): the key's own address must be `address`, the signature strict RFC 8032.
+ */
+export function verifySuiProof(address: string, message: Uint8Array, proof: Uint8Array): boolean {
+  if (!(proof instanceof Uint8Array) || proof.length !== SUI_PROOF_BYTES || proof[0] !== SUI_ED25519_FLAG) return false;
+  const pk = proof.subarray(65, 97);
+  try {
+    if (suiAddress(pk) !== address) return false;
+    return ed25519.verify(proof.subarray(1, 65), message, pk, { zip215: false });
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -231,6 +258,7 @@ export function verifyWalletProof(ctx: WalletProofContext, chain: ProofChain, pr
       // zip215: false, the strict RFC 8032 rules (canonical encodings), as the contract's verifier.
       return ed25519.verify(proof.signature, message, pk, { zip215: false }) ? address : null;
     }
+    if (chain === 'sui') return verifySuiProof(address, message, proof.signature) ? address : null;
     return recoverEvmAddress(sha256(message), proof.signature) === address ? address : null;
   } catch {
     return null;

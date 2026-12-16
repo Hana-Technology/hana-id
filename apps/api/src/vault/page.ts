@@ -181,6 +181,12 @@ export function solanaRpcOrigins(raw: string | undefined): string[] {
   return out.slice(0, 4);
 }
 
+/**
+ * The Sui testnet GraphQL providers' origins (SUI_GRAPHQL_ORIGINS, from the manifest's `sui` block): the vault asks
+ * them whether a transaction's gas coins are testnet's before it signs. Read as SOLANA_RPC_ORIGINS is (the same rules).
+ */
+export const suiGraphqlOrigins = (raw: string | undefined): string[] => solanaRpcOrigins(raw);
+
 export async function handleVaultPage(request: Request, env: Env, requestId: string): Promise<Response> {
   const started = Date.now();
   const head = request.method === 'HEAD';
@@ -196,7 +202,8 @@ export async function handleVaultPage(request: Request, env: Env, requestId: str
   const rpcOrigins = fallbackOrigin && fallbackOrigin !== rpcOrigin ? `${rpcOrigin} ${fallbackOrigin}` : rpcOrigin;
   const sponsorOrigins = sponsorRpcOrigins(env.EVM_SPONSOR).filter((o) => o !== apiOrigin && o !== rpcOrigin && o !== fallbackOrigin && o !== issuerOrigin);
   const solanaOrigins = solanaRpcOrigins(env.SOLANA_RPC_ORIGINS).filter((o) => o !== apiOrigin && o !== rpcOrigin && o !== fallbackOrigin && o !== issuerOrigin && !sponsorOrigins.includes(o));
-  const extraOrigins = `${issuerOrigin && issuerOrigin !== apiOrigin ? ` ${issuerOrigin}` : ''}${sponsorOrigins.map((o) => ` ${o}`).join('')}${solanaOrigins.map((o) => ` ${o}`).join('')}`;
+  const suiOrigins = suiGraphqlOrigins(env.SUI_GRAPHQL_ORIGINS).filter((o) => o !== apiOrigin && o !== rpcOrigin && o !== fallbackOrigin && o !== issuerOrigin && !sponsorOrigins.includes(o) && !solanaOrigins.includes(o));
+  const extraOrigins = `${issuerOrigin && issuerOrigin !== apiOrigin ? ` ${issuerOrigin}` : ''}${sponsorOrigins.map((o) => ` ${o}`).join('')}${solanaOrigins.map((o) => ` ${o}`).join('')}${suiOrigins.map((o) => ` ${o}`).join('')}`;
 
   // The app is read from D1 on every page load, never from the vault endpoints' cache (a suspended app gets no page).
   // Its reads (2026-12-09, D78's dated line): the app's row first; then, for an app that isn't suspended, its

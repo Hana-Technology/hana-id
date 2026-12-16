@@ -6,7 +6,8 @@
 //      vault's limits (per IP, then the app's vault quota);
 //   2. the body: exactly {sessionPublicKey (32 bytes), issuedAtMs, path, wallets: {stellar, evm}, {stellar, evm,
 //      near} (D755: a vault serving SDK 0.4.0+ sends NEAR once GET /v1/app lists it in `walletChains`) or {stellar,
-//      evm, near, solana} (D1099: with the Solana switch on, an SDK of 0.9.0+, and `solana` in `walletChains`),
+//      evm, near, solana} (D1099: with the Solana switch on, an SDK of 0.9.0+, and `solana` in `walletChains`), and
+//      the same with `sui` after them (Sui phase 1, its own switch and `sui` in `walletChains`),
 //      sessionSignature (64 bytes)}, ≤ 4 KiB;
 //   3. issuedAtMs within ±5 min of the API's clock (`stale_record`);
 //   4. the path is the app's scope's (`scope#provider#sub#key_index`);
@@ -28,7 +29,9 @@
 //      Stellar and EVM rows. The answer says whether it landed (`near: true | false`, only when the body had one);
 //      then the Solana address the same way (D1099: its own statement, before migration 0052 its CHECK refuses
 //      'solana'; NEAR's rules, D762, with `solana_address_mismatch` and `solana_address_taken`; `solana: true |
-//      false` and `solanaCode`, only when the body had one);
+//      false` and `solanaCode`, only when the body had one); then the Sui address the same way (its own statement,
+//      before migration 0053 its CHECK refuses 'sui'; `sui_address_mismatch`, `sui_address_taken`; `sui: true |
+//      false` and `suiCode`);
 //   9. instant sign-in (D982, fingerprints/rows.ts), only with the env's switch on, key index 0, the salt key set and
 //      a v5 contract: a `pending` fingerprint row per chain written, and the answer's `fingerprints` (else unchanged).
 //
@@ -57,6 +60,7 @@ import { log } from '../log.ts';
 import { fingerprintRowsAfterRecord } from '../fingerprints/rows.ts';
 import { directoryUser, identityKeyHex, noteDirectoryUnavailable, upsertIdentity, upsertUser, upsertUserApp, upsertWallet, userAppIds, writeDirectory } from './store.ts';
 import { solanaWalletsOn } from '../solana/switch.ts';
+import { suiWalletsOn } from '../sui/switch.ts';
 
 export const WALLET_RECORD_ENDPOINT = '/v1/wallets/record';
 
@@ -69,7 +73,7 @@ interface RecordRequest {
   sessionPk: Uint8Array;
   issuedAtMs: number;
   path: string;
-  wallets: { stellar: RecordProof; evm: RecordProof; near?: RecordProof; solana?: RecordProof };
+  wallets: { stellar: RecordProof; evm: RecordProof; near?: RecordProof; solana?: RecordProof; sui?: RecordProof };
   sessionSignature: Uint8Array;
 }
 
@@ -87,19 +91,21 @@ export function toRecordRequest(body: unknown): RecordRequest | null {
   if (!sessionPk || !sessionSignature || !Number.isSafeInteger(issuedAtMs) || (issuedAtMs as number) < 0) return null;
   if (typeof path !== 'string' || path.length === 0 || path.length > 512) return null;
   if (!isObj(wallets)) return null;
-  // The three shapes a vault sends (core walletRecordProofsHash's v1, v2 and v3): Solana never without NEAR.
+  // The shapes a vault sends (core walletRecordProofsHash's v1, v2, v3 and v4): Solana and Sui never without NEAR.
   const chains: readonly WalletRecordChain[] = (
     [
       ['stellar', 'evm'],
       ['stellar', 'evm', 'near'],
       ['stellar', 'evm', 'near', 'solana'],
+      ['stellar', 'evm', 'near', 'sui'],
+      ['stellar', 'evm', 'near', 'solana', 'sui'],
     ] as const
   ).find((c) => exactly(wallets, [...c])) ?? [];
   if (chains.length === 0) return null;
   const out = {} as RecordRequest['wallets'];
   for (const chain of chains) {
     const w = wallets[chain];
-    if (!isObj(w) || !exactly(w, ['address', 'signature']) || typeof w.address !== 'string' || w.address.length === 0 || w.address.length > 64) return null;
+    if (!isObj(w) || !exactly(w, ['address', 'signature']) || typeof w.address !== 'string' || w.address.length === 0 || w.address.length > (chain === 'sui' ? 66 : 64)) return null;
     const signature = bytesOf(w.signature, WALLET_RECORD_SIGNATURE_BYTES[chain]);
     if (!signature) return null;
     out[chain] = { address: w.address, signature };
@@ -108,7 +114,7 @@ export function toRecordRequest(body: unknown): RecordRequest | null {
 }
 
 const bad = (ctx: Ctx): Response =>
-  reject(ctx, 400, 'bad_request', 'Body must be {sessionPublicKey: 32 bytes, issuedAtMs, path, wallets: {stellar: {address, signature}, evm: {address, signature}, near?: {address, signature}, solana?: {address, signature} (only with near)}, sessionSignature: 64 bytes}');
+  reject(ctx, 400, 'bad_request', 'Body must be {sessionPublicKey: 32 bytes, issuedAtMs, path, wallets: {stellar: {address, signature}, evm: {address, signature}, near?: {address, signature}, solana?: {address, signature} (only with near), sui?: {address, signature} (only with near)}, sessionSignature: 64 bytes}');
 
 export async function handleWalletRecord(request: Request, env: Env, requestId: string): Promise<Response> {
   const ctx = newCtx(env, requestId, WALLET_RECORD_ENDPOINT, request);
@@ -124,6 +130,8 @@ export async function handleWalletRecord(request: Request, env: Env, requestId: 
   if (!req) return bad(ctx);
   // D1099: no Solana record where the env's Solana switch is off (its vault derives none; GET /v1/app doesn't list it).
   if (req.wallets.solana && !solanaWalletsOn(env)) return reject(ctx, 400, 'bad_request', 'Solana records are off in this environment');
+  // Sui likewise: no Sui record where the env's Sui switch is off.
+  if (req.wallets.sui && !suiWalletsOn(env)) return reject(ctx, 400, 'bad_request', 'Sui records are off in this environment');
 
   const now = Date.now();
   if (Math.abs(now - req.issuedAtMs) > WALLET_RECORD_WINDOW_MS) return done(ctx, 400, { error: 'The record is too old or too new', code: 'stale_record', serverTimeMs: now });
@@ -134,7 +142,7 @@ export async function handleWalletRecord(request: Request, env: Env, requestId: 
   // Each address proven by its own key for exactly this env, signer, app, path and session.
   const base: WalletRecordContext = { env: env.ENV_NAME, signer: env.SIGNER_ACCOUNT, appId: app.id, scopeId: app.scope_id, path: req.path, sessionPublicKey: req.sessionPk, issuedAtMs: req.issuedAtMs };
   const addresses = {} as Record<WalletRecordChain, string>;
-  for (const chain of ['stellar', 'evm', 'near', 'solana'] as const) {
+  for (const chain of ['stellar', 'evm', 'near', 'solana', 'sui'] as const) {
     const w = req.wallets[chain];
     if (!w) continue;
     const address = verifyWalletRecord(base, chain, w);
@@ -149,6 +157,7 @@ export async function handleWalletRecord(request: Request, env: Env, requestId: 
     evm: { address: addresses.evm, signature: req.wallets.evm.signature },
     ...(req.wallets.near ? { near: { address: addresses.near, signature: req.wallets.near.signature } } : {}),
     ...(req.wallets.solana ? { solana: { address: addresses.solana, signature: req.wallets.solana.signature } } : {}),
+    ...(req.wallets.sui ? { sui: { address: addresses.sui, signature: req.wallets.sui.signature } } : {}),
   };
   if (!verifyWalletRecordSession(base, proofs, req.sessionSignature)) return reject(ctx, 401, 'invalid_signature', 'Invalid session signature');
   lap(ctx, 'records');
@@ -192,6 +201,18 @@ export async function handleWalletRecord(request: Request, env: Env, requestId: 
     if (conflict === 'taken') log({ event: 'directory_solana_conflict', requestId, endpoint: ctx.endpoint, appId: app.id, code: 'solana_address_taken' }, 'error');
     if (conflict === 'unreadable') log({ event: 'directory_solana_unrecorded', requestId, endpoint: ctx.endpoint, appId: app.id, code: 'internal' }, 'warn');
     solanaCode = conflict === 'taken' ? 'solana_address_taken' : conflict === 'unreadable' ? 'internal' : null;
+  }
+  // Sui's rules are NEAR's too: one Sui address per path, and a row only proves the session's holder holds that key.
+  let suiCode: SuiRefusal | null = null;
+  if (req.wallets.sui) {
+    const conflict = await walletConflict(env.DB, 'sui', { scopeId: app.scope_id, internalId: user.internalId, keyIndex, address: addresses.sui });
+    if (conflict === 'mismatch') {
+      log({ event: 'directory_sui_conflict', requestId, endpoint: ctx.endpoint, appId: app.id, code: 'sui_address_mismatch' }, 'error');
+      return reject(ctx, 409, 'sui_address_mismatch', 'This user already has another Sui address recorded for this path');
+    }
+    if (conflict === 'taken') log({ event: 'directory_sui_conflict', requestId, endpoint: ctx.endpoint, appId: app.id, code: 'sui_address_taken' }, 'error');
+    if (conflict === 'unreadable') log({ event: 'directory_sui_unrecorded', requestId, endpoint: ctx.endpoint, appId: app.id, code: 'internal' }, 'warn');
+    suiCode = conflict === 'taken' ? 'sui_address_taken' : conflict === 'unreadable' ? 'internal' : null;
   }
 
   const written = await writeDirectory(
@@ -254,12 +275,28 @@ export async function handleWalletRecord(request: Request, env: Env, requestId: 
     lap(ctx, 'solana');
     return { solana: true };
   }
+
+  async function writeSui(): Promise<{ sui: boolean; suiCode?: SuiRefusal }> {
+    try {
+      await upsertWallet(env.DB, internalId, { chain: 'sui', address: addresses.sui, keyIndex }, r.issuedAtMs).run();
+    } catch (e) {
+      const text = String(e);
+      const code: SuiRefusal = /CHECK constraint/u.test(text) ? 'no_migration_0053' : /UNIQUE constraint/u.test(text) ? 'sui_address_mismatch' : 'internal';
+      log({ event: code === 'sui_address_mismatch' ? 'directory_sui_conflict' : 'directory_sui_unrecorded', requestId, endpoint: ctx.endpoint, appId: app.id, code }, code === 'sui_address_mismatch' ? 'error' : 'warn');
+      lap(ctx, 'sui');
+      return { sui: false, suiCode: code };
+    }
+    lap(ctx, 'sui');
+    return { sui: true };
+  }
   if (!req.wallets.near) return answer({ recorded: true }, false);
   const nearOutcome = nearCode ? { near: false, nearCode } : await writeNear();
   // Solana on its own after NEAR (D1099), whatever NEAR's outcome: refused by the CHECK until migration 0052 is applied,
   // without undoing the rows above; a concurrent second address for this user and key index meets 0052's unique index.
   const solanaOutcome = !req.wallets.solana ? {} : solanaCode ? { solana: false, solanaCode } : await writeSolana();
-  return answer({ recorded: true, ...nearOutcome, ...solanaOutcome }, nearOutcome.near);
+  // Sui on its own after Solana, whatever their outcomes: refused by the CHECK until migration 0053 is applied.
+  const suiOutcome = !req.wallets.sui ? {} : suiCode ? { sui: false, suiCode } : await writeSui();
+  return answer({ recorded: true, ...nearOutcome, ...solanaOutcome, ...suiOutcome }, nearOutcome.near);
 
 }
 
@@ -267,6 +304,8 @@ export async function handleWalletRecord(request: Request, env: Env, requestId: 
 export type NearRefusal = 'no_migration_0019' | 'near_account_taken' | 'near_account_mismatch' | 'internal';
 /** Why a Solana record wasn't written (the answer's `solanaCode`, D1099: NEAR's rules). */
 export type SolanaRefusal = 'no_migration_0052' | 'solana_address_taken' | 'solana_address_mismatch' | 'internal';
+/** Why a Sui record wasn't written (the answer's `suiCode`: NEAR's rules). */
+export type SuiRefusal = 'no_migration_0053' | 'sui_address_taken' | 'sui_address_mismatch' | 'internal';
 
 /**
  * The NEAR rules' check before any write (D762): `near_account_mismatch` when this user already lists another NEAR
@@ -280,11 +319,11 @@ export async function nearConflict(db: D1Database, w: { scopeId: string; interna
 }
 
 /**
- * NEAR's rules' check (D762) for a chain that has them (NEAR, and Solana since D1099): `mismatch` when this user
+ * NEAR's rules' check (D762) for a chain that has them (NEAR, Solana since D1099, and Sui): `mismatch` when this user
  * already lists another address of the chain at this key index, `taken` when another user of this scope lists this
  * one, `unreadable` when the read failed; null otherwise.
  */
-export async function walletConflict(db: D1Database, chain: 'near' | 'solana', w: { scopeId: string; internalId: string; keyIndex: number; address: string }): Promise<'mismatch' | 'taken' | 'unreadable' | null> {
+export async function walletConflict(db: D1Database, chain: 'near' | 'solana' | 'sui', w: { scopeId: string; internalId: string; keyIndex: number; address: string }): Promise<'mismatch' | 'taken' | 'unreadable' | null> {
   let rows: { user_id: string; address: string; key_index: number }[];
   try {
     rows = (

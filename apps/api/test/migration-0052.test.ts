@@ -1,8 +1,8 @@
 // Migration 0052 (D1099): `end_user_wallets` and `user_events` rebuilt with wider CHECKs (Solana), as 0019 did for
 // NEAR. Applied to a database at the migration before it holding wallets of every chain and events of every kind:
 // every row keeps every column, the keys, the foreign key, its cascade and the indexes; `solana` is accepted where it
-// should be and nowhere else; at most one Solana address per user and key index. It is the last migration (the API's
-// deploy requires its name). Applying it again changes nothing.
+// should be and nowhere else; at most one Solana address per user and key index. Applying it again changes nothing.
+// 0053 (Sui) widens the same CHECKs again: this file checks the tables as 0052 left them.
 import { applyD1Migrations } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -38,13 +38,15 @@ const schema = async () => (await db.prepare("SELECT type, name, tbl_name, sql F
 let walletsBefore: unknown[];
 let eventsBefore: unknown[];
 let schemaBefore: Obj[];
+let upTo: typeof env.TEST_MIGRATIONS;
 
 beforeAll(async () => {
   const migrations = env.TEST_MIGRATIONS;
   const at = migrations.findIndex((m) => m.name === FILE);
   expect(at).toBeGreaterThan(0);
-  // The last migration: the API's deploy requires this file's name (package.json `deploy`).
-  expect(at).toBe(migrations.length - 1);
+  // Followed by 0053 (Sui), the last migration, which the API's deploy now requires (package.json `deploy`).
+  expect(at).toBe(migrations.length - 2);
+  upTo = migrations.slice(0, at + 1);
   await applyD1Migrations(db, migrations.slice(0, at));
   schemaBefore = await schema();
   await db.prepare("INSERT INTO end_users (user_id, token_sub, support_code, scope_id, created_at, last_seen_at) VALUES (?1, ?2, 'ABCDEFGH', 's1', 1, 2), (?3, ?4, 'ABCDEFGJ', 's1', 1, 2)").bind(U, `u1_${'A'.repeat(22)}`, V, `u1_${'B'.repeat(21)}A`).run();
@@ -63,7 +65,7 @@ beforeAll(async () => {
   expect(await addExport('solana', 'rx')).toBe(false);
   walletsBefore = await rows('SELECT * FROM end_user_wallets ORDER BY rowid');
   eventsBefore = await rows('SELECT * FROM user_events ORDER BY id');
-  await applyD1Migrations(db, migrations);
+  await applyD1Migrations(db, upTo);
 });
 
 describe('migration 0052_solana_wallets', () => {
@@ -149,7 +151,7 @@ describe('migration 0052_solana_wallets', () => {
     const now = await schema();
     const w = await rows('SELECT * FROM end_user_wallets ORDER BY rowid');
     const e = await rows('SELECT * FROM user_events ORDER BY id');
-    await applyD1Migrations(db, env.TEST_MIGRATIONS);
+    await applyD1Migrations(db, upTo);
     expect(await schema()).toEqual(now);
     expect(await rows('SELECT * FROM end_user_wallets ORDER BY rowid')).toEqual(w);
     expect(await rows('SELECT * FROM user_events ORDER BY id')).toEqual(e);

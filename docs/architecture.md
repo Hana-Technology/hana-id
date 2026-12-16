@@ -717,7 +717,7 @@ message.
 
 Code: `packages/core/src/wallet-record.ts`, `packages/web/src/vault/wallet-record.ts`, `apps/api/src/directory/`,
 `packages/console-core/src/users.ts`, `scripts/lib/admin-users.ts`, `apps/api/src/directory/near.ts`. Hot-DB migrations
-0011, 0019 (NEAR, D756) and 0052 (Solana, D1099).
+0011, 0019 (NEAR, D756), 0052 (Solana, D1099) and 0053 (Sui, D1103).
 
 1. **The record (vault).** When a login's session is adopted (`/v1/login` succeeded, the key passed the pairing check),
    the vault signs, with PRK, right after (a 0 ms timer, only while that session is still current), one record per
@@ -749,6 +749,13 @@ Code: `packages/core/src/wallet-record.ts`, `packages/web/src/vault/wallet-recor
    statement starts with `h`, a message asking for 104 signatures, so it is never a Solana transaction message, and the
    vault's Solana key signs nothing else but one-signer plain sends (the module's header). An unlock resends it only
    with NEAR's resend; otherwise the next sign-in records it.
+   **Sui (D1103).** The same way, with the `sui` switch (`SUI_WALLETS` on the API) and `sui` in `walletChains`: only
+   beside NEAR, for an SDK of 0.9.0 or later. The Sui entry is the Sui address and the Sui key's Ed25519 signature over
+   the statement with `chain` `"sui"`, sent as Sui's serialized signature (`0x00 ‖ signature ‖ public key`, 97 bytes,
+   since a Sui address is a hash of its key), and the session signature covers `"hana-id/wallet-record-proofs/v4"` over
+   all the body's chains (Solana's too when it has one; v1 to v3 bodies are unchanged). Sui signs a transaction or a
+   personal message as Ed25519 over a 32-byte BLAKE2b digest, the statement is longer, so it is never either; the
+   vault's Sui key signs nothing else but plain sends.
 2. **The endpoint (API).** The vault gate and its limits, ±5 min on `issuedAtMs`, both records verified, the session
    signature verified against the body's session key, `USER_ID_KEY` and `IDENTITY_SUB_KEY` present (D346), the session
    live on chain in the app's scope and on exactly that path (`get_session`, as the identity token reads it), then one
@@ -757,7 +764,9 @@ Code: `packages/core/src/wallet-record.ts`, `packages/web/src/vault/wallet-recor
    statement of its own, so a database before migration 0021 (whose CHECK refuses `near`) keeps the other rows; the
    answer says `near: true | false` (with `nearCode`); then the Solana wallet the same way, after NEAR's whatever its
    outcome (before migration 0052 its CHECK refuses `solana`): `solana: true | false` (with `solanaCode`:
-   `no_migration_0052`, `solana_address_taken`, `internal`). The relayer asks `nearAccountUser(db, scopeId, accountId)`
+   `no_migration_0052`, `solana_address_taken`, `internal`); then the Sui wallet the same way, after Solana's (before
+   migration 0053 its CHECK refuses `sui`): `sui: true | false` (with `suiCode`: `no_migration_0053`,
+   `sui_address_taken`, `internal`). The relayer asks `nearAccountUser(db, scopeId, accountId)`
    whether an implicit account belongs to a user of the calling app's scope (D757).
    **What "listed" means (D757, D762).** A NEAR account is listed for a user when a session of that user's account
    root, live on chain on that path when the record arrived, sent a record whose NEAR entry was signed by that
@@ -769,7 +778,8 @@ Code: `packages/core/src/wallet-record.ts`, `packages/web/src/vault/wallet-recor
    ever list one). An honest vault derives the same account for a path every time, so it never meets either. Stellar
    and EVM rows have the same meaning but neither rule (D762). Solana rows have both rules, NEAR's way (D1099): another
    address for the same user and key index is `409 solana_address_mismatch` (0052's unique index for concurrent
-   writes), an address another user of the scope lists is skipped (`solana_address_taken`).
+   writes), an address another user of the scope lists is skipped (`solana_address_taken`). Sui rows the same
+   (`409 sui_address_mismatch`, 0053's unique index; `sui_address_taken`).
    **A user's ids (D346)**, all from the scope and the root's provider and sub: the **User ID** partners see, the
    identity token's `sub` (`u1_…`, `IDENTITY_SUB_KEY`, computed with core `identitySub`); its **Support ID**
    `HANA-XXXX-XXXX` (Crockford base32 of the first 5 bytes of the same HMAC); and the **internal id** `hu_…` (the uid
@@ -782,7 +792,7 @@ Code: `packages/core/src/wallet-record.ts`, `packages/web/src/vault/wallet-recor
    joins another account; an older read never overwrites a newer row (D314).
 4. **Reads.** Staff: `AdminRpc.listUsers` / `getUser` / `findUsers` (by wallet, User ID, internal id, Support ID or
    sub; a NEAR wallet by its 64-hex implicit account id, any case, D758; a Solana wallet by its address, base58 of
-   exactly 32 bytes as typed, D1099) with all three ids, identities and subs; the email comes from the issuer's directory through D275's
+   exactly 32 bytes as typed, D1099; a Sui wallet by `0x` and 64 hex characters, any case) with all three ids, identities and subs; the email comes from the issuer's directory through D275's
    `DirectoryRpc`, joined on each identity's `directoryKey` (the admin Worker's Users screen, C8b: "Staff reads of the
    user directory" below). Partners: `ConsoleRpc.listUsers` / `getUser`
    for their org's scopes only, with the User ID (`u1_…`), Support ID, times, account kinds and wallets, never the
@@ -1089,7 +1099,7 @@ Code: `packages/web/src/vault/` (queue, signing, policies), `packages/web/src/au
 |---|---|
 | Silent | `hana_status`, `stellar_getAddress`, `eth_accounts`, `eth_chainId`, `getNetwork`, `hana_logout` |
 | Popup unless an accepted auto-approve policy matches | `stellar_signTransaction`, `stellar_signAuthEntry`, `eth_signTransaction` (and `eth_sendTransaction` via it), `eth_signTypedData_v4` |
-| Popup every time | `stellar_signMessage`, `personal_sign`, and every NEAR request: `near_signTransaction`, `near_signMessage`, `near_signDelegateAction` (`NEVER_AUTO_APPROVED_KINDS`, `packages/core/src/approval.ts`; no policy format covers NEAR, D722); `solana_signTransaction` (D1095: never auto-approved at first); `evm_sendSponsored` (D839; no policy is read for it, see "EVM gas sponsorship: the vault and the SDK") |
+| Popup every time | `stellar_signMessage`, `personal_sign`, and every NEAR request: `near_signTransaction`, `near_signMessage`, `near_signDelegateAction` (`NEVER_AUTO_APPROVED_KINDS`, `packages/core/src/approval.ts`; no policy format covers NEAR, D722); `solana_signTransaction` (D1095: never auto-approved at first); `sui_signTransaction` (likewise); `evm_sendSponsored` (D839; no policy is read for it, see "EVM gas sponsorship: the vault and the SDK") |
 | Per app `raw_sign` | `hana_signRaw`: `'off'` → 4100; `'approval'` → popup with the raw warning, never auto-approved. The vault re-reads `rawSign` from `GET /v1/app` before each raw request when its last check is 10 s old (as for the policy); `'off'` there stops raw requests in that tab until a reload, and a failed re-read refuses (`api_unavailable`, `raw_sign_unconfirmed`) |
 
 Test apps (D39, `packages/core/src/networks.ts`): for a `pk_test_` key the vault refuses, before any popup or
@@ -1623,6 +1633,58 @@ row, and in the folded details "Solana transaction": To, Amount (SOL and lamport
 (`solana/sign.ts`) re-decodes and re-checks the message against its own key's address, signs it and returns
 `{signature: base58, signedTransaction: base64}` (the one signature slot filled), ready for `sendTransaction`.
 
+### Sui requests (phase 1, D1095, D1103; built, switched off in every env)
+
+The user's Sui address is `"0x"` ‖ hex(BLAKE2b-256(`0x00` ‖ the `("sui", "ed25519")` key's public key)) (Key
+derivation, below): its own key, never the Stellar, NEAR or Solana one. Everything Sui is behind the manifest's `sui`
+block (`packages/env/src/sui.ts`: `network: 'testnet'`, `graphql`, optional `graphqlFallback`, each a GraphQL URL whose
+path is exactly `/graphql`; only a testnet `local*`/`sandbox*` env may have it, and no checked-in manifest does). The
+build turns it into `HanaEnv.sui` (`gen-envs.ts`) and the API's `SUI_GRAPHQL_ORIGINS` and `SUI_WALLETS` vars
+(`gen-wrangler.ts` `suiVars`); the vault page's CSP `connect-src` adds the origins (`page.ts` `suiGraphqlOrigins`).
+Without the block nothing changes anywhere: no address is derived or reported, every Sui request and export is refused
+(4200), no provider is asked, and the API takes no Sui record or export label (`apps/api/src/sui/switch.ts`).
+
+With it, the vault derives the address from PRK at login and every unlock (`vault.ts` `solanaOf`, which gives both)
+and never stores it; the wallet record carries it beside NEAR's (v4 proofs, "Wallet directory" above), and Passport
+Home shows, compares and moves it. `PortAddresses` gains an optional `sui`, sent only to an SDK whose hello names
+`SUI_SDK_MIN` (0.9.0, Solana's release) or later; an older SDK can't sign for or export it either. The approval window
+refuses a Sui request itself in a build without the switch. The SDK's `hana.sui` (`packages/web/src/client/sui.ts`) has
+`address` and `signTransaction({ network: 'testnet', transaction })`; `hana.exportKey('sui')` exports the key.
+
+`sui_signTransaction {network: 'testnet', transaction}` (base64 of BCS `TransactionData`, at most 16 KiB; approval kind
+`sui_tx`, never auto-approved, context `{suiNetwork: 'testnet'}`, so the digest binds it as `sui:testnet`). The
+codec is `packages/core/src/sui/codec.ts`, our own minimal BCS reader on `@noble/hashes` and `@scure/base` (no Sui SDK
+in the vault): strict (minimal ULEB128, no trailing bytes, V1 and programmable transactions only, every enum variant
+known or refused, never skipped), tested byte for byte against `@mysten/sui` (`bcs.TransactionData.parse`, the digest
+against `TransactionDataBuilder.getDigestFromBytes`). One shape is signed (`suiPlainSend`, the same function in the
+vault, the window and the signer): the sender is the user, who is also the gas owner (so the only signer) and pays
+from 1 to 32 gas payment entries: their own coins and at most one coin reservation of their own SUI address balance
+(D1108; as `tx.build` adds it first when the address has a balance). A reservation is an object ref whose digest is the
+amount (u64le) ‖ the epoch (u32le) ‖ twenty `0xac` bytes and whose id is the balance's accumulator field id (a dynamic
+field of `0xacc` keyed by the owner, type `Key<Balance<SUI>>`) XOR the chain identifier: core `suiCoinReservationId`
+derives testnet's for the sender and the rule takes only that (mainnet's is `sui_other_network`, any other, such as
+another coin's balance or another address's, `sui_other_inputs`, one reserving 0 `sui_no_gas_payment`; the decoder refuses an id listed twice). Sui's validators unmask
+it with their own chain identifier and need the field to exist and be the sender's (`coin_reservation.rs`), so it binds
+the transaction to testnet without a provider; exactly `SplitCoins(GasCoin,
+[amount])` then `TransferObjects([that coin], recipient)`; exactly two pure inputs, an 8-byte amount over 0 and a
+32-byte recipient other than the sender; an expiration that names a chain names testnet's. Anything else is refused
+before any popup, 4100 with the rule's words and its reason: `sui_other_sender`, `sui_sponsored`,
+`sui_no_gas_payment` (an empty payment), `sui_too_many_gas_coins`, `sui_other_network`, `sui_move_call`, `sui_not_a_send`,
+`sui_other_inputs`, `sui_send_to_self`, `sui_zero_amount`; bytes that don't decode are `invalid_request`. Most Sui
+transactions name no network, so before any popup the vault asks every provider in the block (`vault/sui.ts`
+`SuiView`), each time and at once, one GraphQL query: `checkpoint(sequenceNumber: 0) { digest }` (must be testnet's
+chain identifier, `SUI_TESTNET_CHAIN_IDENTIFIER` in core) and `multiGetObjects` of the gas coins (not the reservation, no object) at their exact versions
+(each must exist with that digest, owned by the sender; by version, so this proves the coins exist on testnet, not
+that they are unspent; with the reservation alone, the chain identifier only, `SUI_CHAIN_QUERY`), with no credentials, no referrer and no redirects, 8 s each,
+each answer read up to 16 KiB; a provider that fails, answers out of shape or is another network is `api_unavailable`
+(`sui_rpc_unavailable`), coins any of them doesn't vouch for are 4100 `sui_gas_unknown`. One provider is enough on
+testnet (Mysten's; mainnet-readiness 7.25). The window shows "{App} wants to send 0.5 SUI to {recipient}", the
+network "Sui (test network)", the fee as its most ("Up to {gas budget} SUI"), and in the folded details "Sui
+transaction": To, Amount (SUI and MIST), Max fee (SUI and MIST) and Transaction ID. The signer (`sui/sign.ts`
+`signSuiTransfer`) re-decodes and re-checks the bytes against its own key's address, signs BLAKE2b-256(`[0, 0, 0]` ‖
+bytes) and returns `{bytes, signature, digest}` (`signature` base64 of `0x00 ‖ signature ‖ public key`, `digest` the
+transaction's base58 id), ready for `executeTransaction`.
+
 ### Solana test run (phase 2, D1104, D1109; built, switched off in every env)
 
 The approval window can test-run a plain SOL send with two providers and say only when something is wrong. It is
@@ -2137,8 +2199,8 @@ is no button). "Show my addresses" opens the wallet for its addresses alone, on 
 steps below (a fresh sign-in in a child window, the same checks, one derive), then the three addresses are worked out
 from the wallet's key and the key is zeroed at once, never kept, with no key screen and no timer. The wallet's own three
 addresses are then shown in full with Copy and an explorer link (StellarExpert for Stellar, NearBlocks for NEAR,
-Solscan on devnet for Solana), the record's never; Solana only in a build with the `solana` switch on (D1099:
-without it a Solana address on record is neither named, compared nor reported); where the record differs, a warning ("Check before you send", naming the networks that differ) says to
+Solscan on devnet for Solana, Suiscan on testnet for Sui), the record's never; Solana only in a build with the `solana` switch on (D1099:
+without it a Solana address on record is neither named, compared nor reported), Sui likewise with the `sui` switch; where the record differs, a warning ("Check before you send", naming the networks that differ) says to
 use these or contact the app's support team with the Support ID (on a wallet several partners' apps share, Journear support with the Journear Support ID, as its Support ID box says; partners forward such reports to Journear), and the page reports the difference to Journear's staff once (`POST /v1/home/address-mismatch`, a `home_address_mismatch`
 security event the admin feed emails; no address in it). Where the page went on (the own path with the API's own
 answer), the same difference also withdraws each differing chain's instant sign-in record
@@ -2241,7 +2303,8 @@ Google's keys and against the account Hana Home is signed in as, resolves the pa
 identity's own, or its account root's only once `rpc` and `rpcFallback` each confirm it, D263), sends one `POST
 /v1/home/login` (never re-sent, D581), and decrypts the answer with the pinned CKD key and the pairing check for that
 path. It shows the wallet's three addresses, Stellar, EVM and NEAR (D779), and Solana's in a build with the `solana`
-switch on (D1099, with its own "Solana key"; no fingerprint withdrawal is ever sent for it), (and says so if the record differs; on a linked path, or for an answer it looked up
+switch on (D1099, with its own "Solana key"; no fingerprint withdrawal is ever sent for it), and Sui's with the `sui`
+switch (its own "Sui key", the same way), (and says so if the record differs; on a linked path, or for an answer it looked up
 on NEAR, a difference shows nothing, D601; either way a difference is reported to staff once, D967), hands them to the
 Addresses tab (the only addresses Home shows or lets the user copy, D967) with a line pointing there, then per chain the same three steps, the typed
 `EXPORT`, the checkbox, and Show key / Copy key through the reveal it shares with the export window (the approval guard, the 60 s
@@ -2557,7 +2620,8 @@ until the user ticks a `.jp-check` box ("No one can see my screen, and I'll past
 I'm moving to", `EXPORT_ACK`) with their own click: a scripted change unticks it, unticking hides a shown key, and the
 erase disables the box. It shows the key (SEP-23 `S…`, `0x` hex, NEAR's `ed25519:` + base58(seed ‖ public key), D724, or Solana's
 base58(seed ‖ public key), the 64-byte form Phantom and `solana-keygen` import, only in a build with the `solana`
-switch, the window refusing a Solana context otherwise) on a "Show key" / "Hide key" toggle, selectable while shown and
+switch, the window refusing a Solana context otherwise, or Sui's `suiprivkey1…`, Bech32 of `0x00 ‖ seed`, the form Sui
+wallets and the `sui` CLI import, only with the `sui` switch, likewise) on a "Show key" / "Hide key" toggle, selectable while shown and
 hidden again on window blur, a hidden tab and pagehide; "Copy key" writes it with `navigator.clipboard.writeText` in the
 click, shown or not, and says how to copy by hand when the Clipboard API is missing or refuses (no `execCommand`
 fallback). Both act only on real gestures. The window tries to blank the clipboard (an empty `writeText`, never a read)
@@ -2574,7 +2638,7 @@ start an export on its own. Its `/v1/login` is relayer-paid and limited to 3 per
 (`ApproveGuard`), a shown key hides again 60 s after Show, the first and confirm screens carry the plain warning, and
 the login body names the chain (`exportChain`; a NEAR export sends none, since the API takes `stellar` or `evm` there,
 so its event has no chain, D724; a Solana export sends `solana` only to an API whose `GET /v1/app` lists it in
-`walletChains`, D1099, migration 0052 letting the row name it); when that login succeeds the API records a `key_exported` row in
+`walletChains`, D1099, migration 0052 letting the row name it; a Sui export `sui` the same way, migration 0053); when that login succeeds the API records a `key_exported` row in
 `user_events` (the account's internal id, the app, the chain, the time), which the admin's Users detail and Support ID
 lookup show; kept 24 months and erased with the user's other records (D433).
 
@@ -4163,6 +4227,7 @@ the MPC's `big_c` would be `S` itself, public in the receipt. The app key decide
 | `("eip155", "secp256k1")` | 48 bytes | `d = (int_be(okm) mod (n − 1)) + 1` (`mapHashToField`, FIPS 186-5 A.2.1) | EIP-55, one key for all EVM chains |
 | `("near", "ed25519")` (D720, added 2026-11-11) | 32 bytes | RFC 8032 seed | NEAR implicit account id: lowercase hex of the public key; key `ed25519:<base58>` |
 | `("solana", "ed25519")` (D1095, added 2026-12-16; account 0 only) | 32 bytes | RFC 8032 seed | base58 (Bitcoin alphabet, no checksum) of the public key; key base58(seed ‖ public key), 64 bytes |
+| `("sui", "ed25519")` (D1095, D1103, added 2026-12-16; account 0 only) | 32 bytes | RFC 8032 seed | `"0x"` ‖ lowercase hex of BLAKE2b-256(`0x00` ‖ public key); key `suiprivkey1…`, Bech32 of `0x00` ‖ seed |
 
 `account = 0` and `key_index = 0` in the MVP. `key_index ≥ 2^31` is refused by the contract (`sessions.rs:27`), the
 API (`apps/api/src/validate.ts:12`) and core (`layouts.ts:18`). Golden vectors: `packages/core/test/vectors/
@@ -4174,7 +4239,10 @@ additive the same way (D1095): `DERIVATION_V1_SOLANA` beside it, `derivation-v1-
 `scripts/gen-derivation-solana-vectors.mjs` on `node:crypto`), its own guard (`derivation-solana.test.ts`, which also
 derives each vector's address and key again with `@solana/web3.js`, a devDependency only, signs with the exported key
 there, and checks that every pinned Stellar, EVM and NEAR vector is unchanged). `solanaSeed` refuses any account
-but 0.
+but 0. Sui's likewise (D1103): `DERIVATION_V1_SUI`, `derivation-v1-sui.json` (the same S inputs, from
+`scripts/gen-derivation-sui-vectors.mjs`), its own guard (`derivation-sui.test.ts`, which derives each address and
+`suiprivkey` again with `@mysten/sui`'s `Ed25519Keypair`, a devDependency only, and checks that every pinned Stellar,
+EVM, NEAR and Solana vector is unchanged); `suiSeed` refuses any account but 0.
 
 Another provider value, `passkey`, is built in core and, since 2026-12-09, in a contract module that nothing calls
 ("Passkey proofs: core module", "Passkey proofs: the contract's verifier"); it derives nothing yet. Both compute the
@@ -4193,7 +4261,7 @@ What decides an address, and when it freezes:
 | Path format `scope#provider#sub#key_index` | yes, all | fixed now (contract) |
 | Scope id, Google `sub`, `key_index` | yes, per user / app | per login; `sub` is the same across clients, also in different Cloud projects (D42) |
 | HKDF labels, tuples, key rules (derivation v1) | yes, all | names confirmed 2026-10-28; frozen at the address freeze |
-| New chain tuples, new `account` values | no (additive) | open; `("near", "ed25519")` added 2026-11-11 (D720), final before the address freeze; `("solana", "ed25519")` added 2026-12-16 (D1095), final once shipped |
+| New chain tuples, new `account` values | no (additive) | open; `("near", "ed25519")` added 2026-11-11 (D720), final before the address freeze; `("solana", "ed25519")` added 2026-12-16 (D1095), final once shipped; `("sui", "ed25519")` added 2026-12-16 (D1103), final once shipped |
 | `vaultOrigin`, `authOrigin`, `create_session_and_derive`, persistence, own vs shared client | no | `authOrigin` still breaks own-client redirect registrations if changed |
 
 Contract v3 (email login, merged on `develop`, live on sandbox-dev since 2026-11-03) adds no input to this table for existing identities:

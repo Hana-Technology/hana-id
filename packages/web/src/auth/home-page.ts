@@ -304,7 +304,7 @@ export interface HomePage {
   /** How many Home API requests the page has sent. */
   readonly requests: number;
   /** The "Move this wallet" section of the app page that is open (home-export.ts). */
-  readonly moving: { readonly state: HomeExportState; readonly chain: 'stellar' | 'evm' | 'near' | 'solana' | null; readonly errorCode: string | null; readonly childName: string | null; readonly awaitingChild: boolean; readonly holdsSecret: boolean; readonly purpose: HomeExportPurpose };
+  readonly moving: { readonly state: HomeExportState; readonly chain: 'stellar' | 'evm' | 'near' | 'solana' | 'sui' | null; readonly errorCode: string | null; readonly childName: string | null; readonly awaitingChild: boolean; readonly holdsSecret: boolean; readonly purpose: HomeExportPurpose };
   /** "Devices and auto-approve" (home-devices.ts), its own view and on each wallet's page. */
   readonly devices: Pick<HomeDevices, 'front' | 'app' | 'confirming' | 'errorCode' | 'requests'>;
   /** "Your name" (home-profile.ts), its own view and on each wallet's page. */
@@ -411,11 +411,13 @@ const NEAR_ACCOUNT_URL: Readonly<Record<HanaEnv['network'], { name: string; url:
 });
 /** Where a Solana address can be looked up (D1099): devnet, the only Solana network a build may name. */
 const SOLANA_ACCOUNT_URL = Object.freeze({ name: 'Solscan (test network)', url: 'https://solscan.io/account/', query: '?cluster=devnet' });
+/** Where a Sui address can be looked up: testnet, the only Sui network a build may name. */
+const SUI_ACCOUNT_URL = Object.freeze({ name: 'Suiscan (test network)', url: 'https://suiscan.xyz/testnet/account/' });
 /** Each chain's label on an app's page, and its copy button's name. */
-const ADDRESS_LABEL = Object.freeze({ stellar: 'Stellar', evm: 'Ethereum-style (Ethereum and similar networks)', near: 'NEAR', solana: 'Solana' });
-const ADDRESS_NAME = Object.freeze({ stellar: 'Stellar address', evm: 'Ethereum-style address', near: 'NEAR account', solana: 'Solana address' });
+const ADDRESS_LABEL = Object.freeze({ stellar: 'Stellar', evm: 'Ethereum-style (Ethereum and similar networks)', near: 'NEAR', solana: 'Solana', sui: 'Sui' });
+const ADDRESS_NAME = Object.freeze({ stellar: 'Stellar address', evm: 'Ethereum-style address', near: 'NEAR account', solana: 'Solana address', sui: 'Sui address' });
 /** D967: a network's plain name in the mismatch warning ("… for this wallet on Stellar and NEAR."). */
-const NETWORK_NAME = Object.freeze({ stellar: 'Stellar', evm: 'Ethereum-style networks', near: 'NEAR', solana: 'Solana' });
+const NETWORK_NAME = Object.freeze({ stellar: 'Stellar', evm: 'Ethereum-style networks', near: 'NEAR', solana: 'Solana', sui: 'Sui' });
 /** "Stellar", "Stellar and NEAR", "Stellar, Ethereum-style networks and NEAR". */
 export function networkList(chains: readonly (keyof typeof NETWORK_NAME)[]): string {
   const names = chains.map((c) => NETWORK_NAME[c]);
@@ -2766,7 +2768,7 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     // addresses are shown, whatever the record holds; where the record differs, the page says so and staff were told
     // (home-export.ts).
     const own = opened.get(scope.scopeId) ?? null;
-    // The chains this build shows (Solana only with its switch on, D1099); a record's other chains are left out.
+    // The chains this build shows (Solana and Sui only with their switches on, D1099); a record's other chains are left out.
     const addressChains = homeChains(env);
     const onRecord = scope.addresses.filter((a) => addressChains.includes(a.chain));
     // The chains whose address on record differs from the wallet's own, in the fixed order (the warning names them).
@@ -2788,6 +2790,7 @@ export function startHomePage(deps: HomePageDeps): HomePage {
         a.chain === 'stellar' && stellar ? d.h('p', { class: 'home-address-more' }, d.h('a', { class: 'explorer', attrs: { href: `${stellar.url}${encodeURIComponent(a.address)}`, target: '_blank', rel: 'noopener noreferrer' } }, `View on ${stellar.name}`, icon(d, 'ext'))) : null,
         a.chain === 'near' && nearExplorer ? d.h('p', { class: 'home-address-more' }, d.h('a', { class: 'explorer', attrs: { href: `${nearExplorer.url}${encodeURIComponent(a.address)}`, target: '_blank', rel: 'noopener noreferrer' } }, `View on ${nearExplorer.name}`, icon(d, 'ext'))) : null,
         a.chain === 'solana' ? d.h('p', { class: 'home-address-more' }, d.h('a', { class: 'explorer', attrs: { href: `${SOLANA_ACCOUNT_URL.url}${encodeURIComponent(a.address)}${SOLANA_ACCOUNT_URL.query}`, target: '_blank', rel: 'noopener noreferrer' } }, `View on ${SOLANA_ACCOUNT_URL.name}`, icon(d, 'ext'))) : null,
+        a.chain === 'sui' ? d.h('p', { class: 'home-address-more' }, d.h('a', { class: 'explorer', attrs: { href: `${SUI_ACCOUNT_URL.url}${encodeURIComponent(a.address)}`, target: '_blank', rel: 'noopener noreferrer' } }, `View on ${SUI_ACCOUNT_URL.name}`, icon(d, 'ext'))) : null,
       );
     });
     for (const chain of hiddenChains) {

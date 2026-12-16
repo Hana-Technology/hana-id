@@ -23,7 +23,7 @@ const accepted = async (sql: string, ...binds: unknown[]): Promise<boolean> =>
 beforeAll(async () => {
   const migrations = env.TEST_MIGRATIONS;
   const at = migrations.findIndex((m) => m.name === '0019_near_wallets.sql');
-  // 0052 (Solana) widens these CHECKs again: this file checks the tables as 0019 left them.
+  // 0052 (Solana) and 0053 (Sui) widen these CHECKs again: this file checks the tables as 0019 left them.
   expect(at).toBeGreaterThan(0);
   await applyD1Migrations(db, migrations.slice(0, at));
   // Before 0019: NEAR is refused, as an API ahead of the migration finds it.

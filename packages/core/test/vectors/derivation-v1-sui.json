@@ -1,0 +1,98 @@
+{
+  "_comment": "FINAL derivation v1 Sui vectors (packages/core/scripts/gen-derivation-sui-vectors.mjs; D1095). Test-only keys from the public test inputs of derivation-v1.json. Changing this file changes every Sui address: see test/derivation-sui.test.ts.",
+  "version": 1,
+  "extractSalt": "hana-id/chain-keys/v1/extract",
+  "expandLabel": "hana-id/chain-keys/v1/expand",
+  "tuple": [
+    "sui",
+    "ed25519",
+    32
+  ],
+  "message": "hana sui vector",
+  "vectors": [
+    {
+      "label": "s1, key_index 0",
+      "sHex": "b87c634c70a33c5422dbb6d2bd0384004dcda96c209f2da747c79070afa83bace1da710748d27c4721ce358eacef1453",
+      "prkHex": "8779acce830c61770cc0dddf9c2630abb08d439eb4ff30a4438e8a80257b41f0",
+      "sui": {
+        "account": 0,
+        "infoHex": "1c00000068616e612d69642f636861696e2d6b6579732f76312f657870616e6403000000737569070000006564323535313900000000",
+        "seedHex": "bd38d683a46c82d4430574c3cd6aee297f1854a2d7835b95f698bb9c183fae81",
+        "publicKeyHex": "f5947f8585c503dc5b661ecc1f3556cdd006a84f96622696a442d288ae80b1af",
+        "address": "0x666b91167081790d097fc55937f687142d013088112dd15a3bfdd240f5962ef1",
+        "exportBech32": "suiprivkey1qz7n345r53kg94zrq46v8nt2ac5h7xz55ttcxku476vth8qc87hgzfk8j6w",
+        "signatureHex": "2609bd2a88fec101ab4205d872323dd654699dd2c5206fa7fba8a93f4621ab55e3768dbcec6b91d827171aba0b8968b70fde63646d3f695af43bc12314a79f0d"
+      }
+    },
+    {
+      "label": "s1, key_index 1",
+      "sHex": "b7839e8dddb20ea497e0e03a2daa5bbf22c7eb0ed88267a1c4eeb58e82377ff1d9edd8c38a1c920aa14448c48025c04d",
+      "prkHex": "5183cc1b2d97a3e7915ae64baaae99a8cd90f4b01779f540e0c5c608d50f149e",
+      "sui": {
+        "account": 0,
+        "infoHex": "1c00000068616e612d69642f636861696e2d6b6579732f76312f657870616e6403000000737569070000006564323535313900000000",
+        "seedHex": "7c6a7d1e3ba643e8f2c505de19bed6b94ea34980ecc965a9350788df2e95dd10",
+        "publicKeyHex": "829ccb5dc7a84b912edcddc4bea6666af7bf0bcb413517589c58cb8e8e7607f6",
+        "address": "0xa95f510644f293ac50b4c59485e85b13e32330f5015ebddaf402a4d19ec8af36",
+        "exportBech32": "suiprivkey1qp7x5lg78wny868jc5zauxd766u5ag6fsrkvjedfx5rc3hewjhw3q8ck6sy",
+        "signatureHex": "c120f6fbd5f9c099f1fb8b7588df91ad6f2e3087461808bae8e340fb4e5141443b72b0ed4f9a901b95e2c6463b94ae026ba8af7a8521c648293e993f1d287801"
+      }
+    },
+    {
+      "label": "s2 (other scope), key_index 0",
+      "sHex": "88a787d2c5abcb9d0668f771b07d93c100a71ae849658a109fa74fb8db35e9a30a27c45cb2142004895b90dfb303d4d9",
+      "prkHex": "71178ecd48d098a2fcde0a04801ba76259e618f429a2cd12911a70af632e70c4",
+      "sui": {
+        "account": 0,
+        "infoHex": "1c00000068616e612d69642f636861696e2d6b6579732f76312f657870616e6403000000737569070000006564323535313900000000",
+        "seedHex": "f1664839605d63a2b90015ecf2912f12e2acde033945039bb5390f95084af08d",
+        "publicKeyHex": "c47de55438cd31a313ee05f53c42aeaf6d26f5a20b177e33970b24322a3098cf",
+        "address": "0x906d30be7cba83d30ba2e311d3c661cca72870123dd637b982fcddf69ae4dea9",
+        "exportBech32": "suiprivkey1qrckvjpevpwk8g4eqq27eu539ufw9tx7qvu52qumk5usl9ggftcg6f3lg79",
+        "signatureHex": "db4f393c18727a43bb32337cc697d25f2ed6d501c375b4e5ec059f3f71c4292d879ae997a8172cac2ff11d5f7fb78897233f87ca586b47d5fe14f91a943a6303"
+      }
+    },
+    {
+      "label": "s1, other sub, key_index 0",
+      "sHex": "941e3b4c651b893cf02517c7d00fed0a687e8e209b88b1c42fc809a0c015c03f6b210b8c5a06d5fd7f245389681d521f",
+      "prkHex": "45788dcbf6d345f1f1f94d0bdd4bcec2ad8305942afc334edcb07ffc68fff2af",
+      "sui": {
+        "account": 0,
+        "infoHex": "1c00000068616e612d69642f636861696e2d6b6579732f76312f657870616e6403000000737569070000006564323535313900000000",
+        "seedHex": "4599d1d3731ba8bdb7e6eedad12a280029048a091117bf12867a4d180c110e07",
+        "publicKeyHex": "7bc12137d5d8eca13b954237774c4a592455d5af366d8cfae5d2cca146f8f436",
+        "address": "0x13d6ad5f1126792e750d8af025c3d4dcec15bb4a89c60e19a2473dd8682c574e",
+        "exportBech32": "suiprivkey1qpzen5wnwvd630dhumhd45f29qqzjpy2pyg300cjseay6xqvzy8qw3h4rnh",
+        "signatureHex": "b41467144cc8363cec9c99295a5ff5b69243ef685b873f8fa1915ec8073ea3598c83eae03b849b0bf6cd63fc75fc50134b5c638879ffbebcd3b199d3ab19cf06"
+      }
+    },
+    {
+      "label": "S = G1 generator (synthetic)",
+      "sHex": "97f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e3a3f171bac586c55e83ff97a1aeffb3af00adb22c6bb",
+      "prkHex": "2b4519783e3b33cf9b7ca6d255fbd7d280e21988b827e7bb94af59fc811514b5",
+      "sui": {
+        "account": 0,
+        "infoHex": "1c00000068616e612d69642f636861696e2d6b6579732f76312f657870616e6403000000737569070000006564323535313900000000",
+        "seedHex": "9904a12ef4be5ac9912b1c2fe5f12bd4e708aa236b791321d1e48c55cc78ffed",
+        "publicKeyHex": "c9847331da11c91c1ad13224fe3116f19bf63dde20cec8ac16902a60eb839142",
+        "address": "0x4c169439d3efa4606b24d234a7d4f9d1437fcd6fdcac9d98e53b573698238dd9",
+        "exportBech32": "suiprivkey1qzvsfgfw7jl94jv39vwzle03902wwz92yd4hjyep68jgc4wv0rl76xtkjls",
+        "signatureHex": "65e5ee04cf78c245588ebeb565d1a1cad31a4da9605d0545dda3cca970435303dd20849178a4ed662504f2790808f2b6db3cbf9291e9d21168ced05cd0f5c607"
+      }
+    },
+    {
+      "label": "S = 2·G1 generator (synthetic)",
+      "sHex": "a572cbea904d67468808c8eb50a9450c9721db309128012543902d0ac358a62ae28f75bb8f1c7c42c39a8c5529bf0f4e",
+      "prkHex": "59e4db7bcb9828ec7f5280f284c0452f6a587b288b7b39088974b621a1f742f3",
+      "sui": {
+        "account": 0,
+        "infoHex": "1c00000068616e612d69642f636861696e2d6b6579732f76312f657870616e6403000000737569070000006564323535313900000000",
+        "seedHex": "49679cb7ce55e30113af534834feb79c6db5991909570e338e448f8c54ec3a7b",
+        "publicKeyHex": "0fbe8b1449638c146786d37830251529b92626208d1a76220e619450b531a62d",
+        "address": "0xdd399df9230ac02d3bee38010a878e1ace8764bc48aafe20c1b6790ce0b954af",
+        "exportBech32": "suiprivkey1qpyk089hee27xqgn4af5sd87k7wxmdveryy4wr3n3ezglrz5asa8k2ygans",
+        "signatureHex": "afafa3232f76a68112b33b781966616b5886aaf5ad901665e76ee2eb438061bc58bac6b75c55735f2755de19afe1cb6f9b79d492d81e5fc2749ab06882608602"
+      }
+    }
+  ]
+}

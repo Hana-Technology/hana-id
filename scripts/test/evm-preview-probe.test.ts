@@ -166,6 +166,16 @@ describe('evm-preview-probe: arguments', () => {
     expect(describeReplay([{ r, answer: refused }]).ok).toBe(false);
     expect(describeReplay([{ r, answer: { result: [{ calls: [{ status: '0x0', gasUsed: '0x5208' }] }] } }]).ok).toBe(false);
     expect(describeReplay([])).toEqual({ ok: false, line: `intrinsic gas: no plain transfer in the latest ${REPLAY_BLOCKS} blocks to replay: run the probe again later` });
+    // A chain whose overhead isn't the old rules' 21,002 (Sepolia's 15,002): transfers that all cost 21,000 would pass a
+    // provider still on the old rules too, so they prove nothing; one the new rules charge otherwise does.
+    const all21k = [{ r, answer: used(21_000n) }, { r, answer: used(21_000n) }, { r, answer: used(21_000n) }];
+    expect(describeReplay(all21k, 15_002n)).toEqual({ ok: false, line: 'intrinsic gas: not proven: every transfer replayed cost 21000, as under the old rules too, and this chain\'s overhead is 15002: run the probe again later' });
+    expect(describeReplay([...all21k, { r: { ...r, gasUsed: 12_000n }, answer: used(12_000n) }], 15_002n).ok).toBe(true);
+    // A refused non-21,000 replay doesn't count.
+    expect(describeReplay([...all21k, { r: { ...r, gasUsed: 12_000n }, answer: refused }], 15_002n).ok).toBe(false);
+    // On a chain on the old rules (21,002), 21,000 transfers are enough, as without an overhead.
+    expect(describeReplay(all21k, 21_002n).ok).toBe(true);
+    expect(describeReplay(all21k).ok).toBe(true);
   });
 
   it('Permit2 (review of PR 270): the same code from both endpoints, and the pinned hash for the chain; no code is harmless only on a chain without a pin', () => {

@@ -149,6 +149,14 @@ export const GAS_CAP_STEP = 1_000_000n;
 /** The plain transfers the intrinsic-gas replay looks for: in this many latest blocks, at most REPLAY_MAX of them. */
 export const REPLAY_BLOCKS = 300;
 export const REPLAY_MAX = 3;
+/** What a plain value transfer to an existing account costs under the old rules and Sepolia's new ones alike. */
+export const PLAIN_TRANSFER_GAS = 21_000n;
+/** A call's overhead before its first opcode under those old rules (21,000 intrinsic gas, 2 for GAS). */
+export const CLASSIC_OVERHEAD = PLAIN_TRANSFER_GAS + 2n;
+/** Whether a replay set already holds what describeReplay needs: REPLAY_MAX transfers, one of them not PLAIN_TRANSFER_GAS. */
+const replaysEnough = (rs: readonly ReplayTx[]): boolean => rs.length >= REPLAY_MAX && rs.some((r) => r.gasUsed !== PLAIN_TRANSFER_GAS);
+/** The most transfers collected: REPLAY_MAX at 21,000 and REPLAY_MAX at anything else. */
+const keepReplay = (rs: readonly ReplayTx[], gasUsed: bigint): boolean => rs.filter((r) => (r.gasUsed === PLAIN_TRANSFER_GAS) === (gasUsed === PLAIN_TRANSFER_GAS)).length < REPLAY_MAX;
 
 const hexQ = (n: bigint | number): string => `0x${BigInt(n).toString(16)}`;
 
@@ -270,9 +278,11 @@ export function replayParams(r: ReplayTx): unknown[] {
  * D1102 (the security review of PR 461): one endpoint's replays of real plain transfers, each its simulation's
  * answer beside the real receipt. A pass needs at least one replayed and each charged exactly the receipt's gas: the
  * provider runs the chain's current intrinsic gas rules (which on Sepolia now depend on the transfer: 12,000, 15,000,
- * 21,000 or 204,600 in the receipts read 2026-12-16), so describeGasCap's overhead is what a real send has.
+ * 21,000 or 204,600 in the receipts read 2026-12-16), so describeGasCap's overhead is what a real send has. With
+ * `overhead` other than the old rules' 21,002, at least one replay must have cost something other than 21,000 (a
+ * value transfer costs that under both), else "not proven", a fail.
  */
-export function describeReplay(replays: readonly { r: ReplayTx; answer: Answer }[]): { ok: boolean; line: string } {
+export function describeReplay(replays: readonly { r: ReplayTx; answer: Answer }[], overhead?: bigint): { ok: boolean; line: string } {
   if (replays.length === 0) return { ok: false, line: `intrinsic gas: no plain transfer in the latest ${REPLAY_BLOCKS} blocks to replay: run the probe again later` };
   const charged: bigint[] = [];
   const skipped: string[] = [];
@@ -289,6 +299,11 @@ export function describeReplay(replays: readonly { r: ReplayTx; answer: Answer }
   }
   const also = skipped.length === 0 ? '' : `; ${skipped.length} not replayed (${skipped.join('; ')})`;
   if (charged.length === 0) return { ok: false, line: `intrinsic gas: no real transfer could be replayed${also}: run the probe again later` };
+  // On a chain whose rules changed (an overhead other than the old 21,002), a value transfer costs 21,000 under the
+  // old rules and the new alike: only a transfer the new rules charge differently shows the provider runs them.
+  if (overhead !== undefined && overhead !== CLASSIC_OVERHEAD && charged.every((g) => g === PLAIN_TRANSFER_GAS)) {
+    return { ok: false, line: `intrinsic gas: not proven: every transfer replayed cost ${PLAIN_TRANSFER_GAS}, as under the old rules too, and this chain's overhead is ${overhead}: run the probe again later` };
+  }
   return { ok: true, line: `intrinsic gas: ok, ${charged.length} real transfer(s) replayed, each charged exactly as on the chain (${charged.join(', ')})${also}` };
 }
 
@@ -477,8 +492,14 @@ export async function evmPreviewProbe(o: ProbeOptions): Promise<number> {
   try {
     // Found once, from the first endpoint (public chain data), and replayed on each.
     const top = BigInt(await ask<string>(o.rpcs[0], 'eth_blockNumber', []));
-    for (let i = 0n; i < BigInt(REPLAY_BLOCKS) && replays.length < REPLAY_MAX && top - i > 0n; i++) {
-      const b = await ask<RawBlock>(o.rpcs[0], 'eth_getBlockByNumber', [hexQ(top - i), true]);
+    for (let i = 0n; i < BigInt(REPLAY_BLOCKS) && !replaysEnough(replays) && top - i > 0n; i++) {
+      let b: RawBlock;
+      try {
+        b = await ask<RawBlock>(o.rpcs[0], 'eth_getBlockByNumber', [hexQ(top - i), true]);
+      } catch {
+        // A block too large for the reader's answer cap (or one not answered): skipped, the next one read.
+        continue;
+      }
       // A transfer whose sender or recipient an earlier transaction of the block touched is skipped: the parent's
       // state isn't the state it ran on.
       const touched = new Set<string>();
@@ -489,11 +510,11 @@ export async function evmPreviewProbe(o: ProbeOptions): Promise<number> {
         const clean = !touched.has(from) && (to === null || !touched.has(to));
         touched.add(from);
         if (to !== null) touched.add(to);
-        if (!plainTx || !clean || replays.length >= REPLAY_MAX) continue;
+        if (!plainTx || !clean || replaysEnough(replays)) continue;
         // A recipient with code would run it: only the intrinsic gas is wanted.
         if ((await ask<string>(o.rpcs[0], 'eth_getCode', [to, hexQ(BigInt(b.number) - 1n)])) !== '0x') continue;
         const receipt = await ask<{ gasUsed: string; status: string }>(o.rpcs[0], 'eth_getTransactionReceipt', [t.hash]);
-        if (receipt.status !== '0x1') continue;
+        if (receipt.status !== '0x1' || !keepReplay(replays, BigInt(receipt.gasUsed))) continue;
         replays.push({ block: { number: b.number, timestamp: b.timestamp, gasLimit: b.gasLimit, miner: b.miner, ...(b.baseFeePerGas === undefined ? {} : { baseFeePerGas: b.baseFeePerGas }) }, parent: hexQ(BigInt(b.number) - 1n), tx: { hash: t.hash, from, to, value: t.value, gas: t.gas, nonce: t.nonce, maxFeePerGas: t.maxFeePerGas as string, maxPriorityFeePerGas: t.maxPriorityFeePerGas as string }, gasUsed: BigInt(receipt.gasUsed) });
       }
     }
@@ -536,7 +557,7 @@ export async function evmPreviewProbe(o: ProbeOptions): Promise<number> {
     try {
       const answers: { r: ReplayTx; answer: Answer }[] = [];
       for (const r of replays) answers.push({ r, answer: await simulate(replayParams(r)) });
-      const d = describeReplay(answers);
+      const d = describeReplay(answers, overhead);
       o.log(`${origin}: ${d.line}`);
       if (!d.ok) failures++;
     } catch (e) {

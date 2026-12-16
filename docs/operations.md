@@ -3537,7 +3537,9 @@ code placed by a state override (one that uses up the gas it is given, one that 
   earlier transaction of their block) from the latest 300 blocks, found on the first endpoint (`eth_blockNumber`,
   blocks with transactions, `eth_getCode` of the recipient at the parent block, `eth_getTransactionReceipt`: public
   data, other people's public addresses), each replayed on its parent block. A pass: each replay that ran charged
-  exactly its receipt's gas (the provider runs the chain's current gas rules); a refused one is skipped and said;
+  exactly its receipt's gas (the provider runs the chain's current gas rules); where the overhead isn't the old rules'
+  21,002 (Sepolia), at least one must cost other than 21,000 (a value transfer costs that under both rules), else
+  `not proven`, a fail (blocks too large to read are skipped); a refused one is skipped and said;
   none found or none replayed fails (`run the probe again later`). Re-run the probe after each network upgrade;
 - for information only (its failure fails nothing): one call asking for the rest of the block's gas limit, and what
   the endpoint gave it (`got all of it`, or `got about <n>: this endpoint caps a call there`; on 2026-12-16

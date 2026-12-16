@@ -7,8 +7,8 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
-import { HARMLESS_NOTES, PERMIT2_ADDRESS, PREVIEW_CANDIDATE_CHAINS, PREVIEW_CHAINS } from '@hana-id/core/evm-preview';
-import { BURN_ADDRESS, PERMIT2_CODE_HASHES, corsCheck, describeFeeRun, describeHarmlessNote, describePermit2, describeRun, evmPreviewProbe, evmPreviewProbeCli, probeTx } from '../lib/evm-preview-probe.ts';
+import { HARMLESS_NOTES, MAX_READER_GAS, MAX_TX_GAS, PERMIT2_ADDRESS, PREVIEW_CANDIDATE_CHAINS, PREVIEW_CHAINS } from '@hana-id/core/evm-preview';
+import { BURN_ADDRESS, GAS_BURN_ADDRESS, GAS_BURN_CODE, GAS_CAP_STEP, GAS_LEFT_ADDRESS, GAS_LEFT_CODE, GAS_LEFT_EXECUTION, PERMIT2_CODE_HASHES, REPLAY_BLOCKS, type ReplayTx, corsCheck, describeFeeRun, describeGasCap, describeGasCapInfo, describeGasPool, describeHarmlessNote, describePermit2, describeReplay, describeRun, evmPreviewProbe, evmPreviewProbeCli, gasCapCalls, gasCapParams, gasPoolCalls, probeTx, replayParams } from '../lib/evm-preview-probe.ts';
 import { CliError } from '../lib/cli.ts';
 import { type Anvil, FOUNDRY_MISSING, startAnvil } from './anvil.ts';
 
@@ -86,6 +86,97 @@ describe('evm-preview-probe: arguments', () => {
     expect(describeFeeRun(coin(100n, 90n, 10n)).ok).toBe(true);
     expect(describeFeeRun(coin(100n, 89n, 10n)).ok).toBe(false); // an L1 fee the engine doesn't count
     expect(describeFeeRun(coin(100n, 100n, 0n)).ok).toBe(false); // the base fee override not applied
+  });
+
+  it('D1102’s gas-cap case: its request in the engine’s shape, with no fee; a pass only when the call at the limit got all its gas and started as a real send does', () => {
+    const base = { number: 100n, timestamp: 1_000n, gasLimit: 60_000_000n, miner: '0x4200000000000000000000000000000000000011' };
+    const max = MAX_TX_GAS[BASE_SEPOLIA] as bigint;
+    const [payload, at] = gasCapParams(base, 2, gasCapCalls(max)) as [{ blockStateCalls: { blockOverrides: Record<string, string>; stateOverrides: Record<string, unknown>; calls: Record<string, string>[] }[]; validation: boolean }, string];
+    expect(at).toBe('0x64');
+    expect(payload.validation).toBe(true);
+    const block = payload.blockStateCalls[0]!;
+    expect(block.blockOverrides).toEqual({ number: '0x65', time: '0x3ea', gasLimit: '0x3938700', feeRecipient: base.miner, baseFeePerGas: '0x0' });
+    expect(block.stateOverrides).toEqual({ [GAS_BURN_ADDRESS]: { code: GAS_BURN_CODE }, [GAS_LEFT_ADDRESS]: { code: GAS_LEFT_CODE }, [BURN_ADDRESS.toLowerCase()]: { nonce: '0x0' } });
+    expect(block.calls.map((c) => [c.to, BigInt(c.gas as string), c.nonce, c.maxFeePerGas, c.value, c.input, c.from])).toEqual([
+      [GAS_BURN_ADDRESS, MAX_READER_GAS, '0x0', '0x0', '0x0', '0x', BURN_ADDRESS.toLowerCase()],
+      [GAS_LEFT_ADDRESS, max, '0x1', '0x0', '0x0', '0x', BURN_ADDRESS.toLowerCase()],
+      [GAS_LEFT_ADDRESS, max - GAS_CAP_STEP, '0x2', '0x0', '0x0', '0x', BURN_ADDRESS.toLowerCase()],
+    ]);
+    // The pool request: a full read burnt, a call at the limit burnt, a read's gas returned.
+    expect(gasPoolCalls(max)).toEqual([{ code: 'burn', gas: MAX_READER_GAS }, { code: 'burn', gas: max }, { code: 'left', gas: MAX_READER_GAS }]);
+    // The helper's own cost from its first opcode on.
+    expect(GAS_LEFT_EXECUTION).toBe(2n + 3n + 6n + 3n + 3n);
+    const word = (n: bigint) => `0x${n.toString(16).padStart(64, '0')}`;
+    /** A call that saw `seen` and used `intrinsic` + the helper's cost. */
+    const ok = (seen: bigint, intrinsic: bigint) => ({ status: '0x1', returnData: word(seen), gasUsed: `0x${(intrinsic + GAS_LEFT_EXECUTION).toString(16)}` });
+    const failed = { status: '0x0', returnData: '0x', gasUsed: '0x1' };
+    const answer = (...calls: object[]) => ({ result: [{ calls: [failed, ...calls] }] });
+    // Full gas, started as a real send: Base Sepolia's 21,000 and Sepolia's 15,000 (its intrinsic gas changed) alike.
+    expect(describeGasCap(max, answer(ok(max - 21_002n, 21_000n), ok(max - GAS_CAP_STEP - 21_002n, 21_000n)))).toEqual({ ok: true, overhead: 21_002n, line: `gas cap: ok, a call asking for ${max} (the chain's limit) got all of it, and started as a real send does: overhead 21002 (21000 intrinsic gas, 2 for GAS)` });
+    expect(describeGasCap(max, answer(ok(max - 15_002n, 15_000n), ok(max - GAS_CAP_STEP - 15_002n, 15_000n)))).toMatchObject({ ok: true, overhead: 15_002n });
+    // Capped silently: the call asking for the limit got less (the pool's cap, minus the first read's gas).
+    const capped = 50_000_000n - MAX_READER_GAS - 21_002n;
+    expect(describeGasCap(60_000_000n, answer(ok(capped, 21_000n), ok(capped, 21_000n)))).toEqual({ ok: false, line: `gas cap: a call asking for 60000000 saw ${capped}: this provider lowers a call's gas without saying so` });
+    expect(describeGasCap(max, answer(ok(max - 500_000n, 21_000n), ok(max - GAS_CAP_STEP - 21_002n, 21_000n))).ok).toBe(false);
+    // All the gas, but not started as a real send: 6,000 gone that the provider didn't charge as intrinsic gas.
+    expect(describeGasCap(max, answer(ok(max - 21_002n, 15_000n), ok(max - GAS_CAP_STEP - 21_002n, 15_000n)))).toEqual({ ok: false, line: `gas cap: a call asking for ${max} started with ${max - 21_000n}, not ${max - 15_000n} (the gas asked less the 15000 charged up front): a contract could tell this run from a real send` });
+    // A failed call, a refusal or another shape: a fail, said.
+    expect(describeGasCap(max, answer(failed, ok(1n, 21_000n)))).toEqual({ ok: false, line: 'gas cap: a call returning its gas failed' });
+    expect(describeGasCap(max, { error: { code: -38015, message: 'block gas limit reached' } }).line).toMatch(/^gas cap: the simulation was refused \(\{"code":-38015/u);
+    expect(describeGasCap(max, { result: [{ calls: [] }] })).toEqual({ ok: false, line: 'gas cap: the simulation answered in an unexpected shape' });
+    expect(describeGasCap(max, answer({ status: '0x1', returnData: '0x12', gasUsed: '0x1' }, ok(1n, 1n))).ok).toBe(false);
+    expect(describeGasCap(max, answer({ status: '0x1', returnData: word(max - 21_002n) }, ok(max - GAS_CAP_STEP - 21_002n, 21_000n))).ok).toBe(false);
+    // The pool (the security review of PR 461): the read after a call at the limit must get all its gas.
+    const pool = (seen: bigint) => ({ result: [{ calls: [failed, failed, ok(seen, 21_000n)] }] });
+    expect(describeGasPool(max, 21_002n, pool(MAX_READER_GAS - 21_002n))).toEqual({ ok: true, line: `gas pool: ok, a read after a full read and a call at the chain's limit got all of its ${MAX_READER_GAS}` });
+    const short = 25_000_000n - MAX_READER_GAS - max - 21_002n;
+    expect(describeGasPool(max, 21_002n, pool(short))).toEqual({ ok: false, line: `gas pool: after a full read and a call asking for ${max}, a read asking for ${MAX_READER_GAS} saw ${short}, not ${MAX_READER_GAS - 21_002n}: this provider's gas for one request is too small for the engine's round` });
+    expect(describeGasPool(max, 21_002n, { result: [{ calls: [failed, failed, failed] }] })).toEqual({ ok: false, line: 'gas pool: the last call failed' });
+    expect(describeGasPool(max, 21_002n, { error: { code: -38015 } }).ok).toBe(false);
+    // For information: the most one call gets, from the overhead the pass measured.
+    const info = (got: object) => ({ result: [{ calls: [failed, got] }] });
+    expect(describeGasCapInfo(113_300_000n, 21_002n, info(ok(113_300_000n - 21_002n, 21_000n)))).toBe("gas cap, for information: a call asking for 113300000 (the rest of the block's gas limit) got all of it");
+    expect(describeGasCapInfo(113_300_000n, 21_002n, info(ok(43_300_000n - 21_002n, 21_000n)))).toBe("gas cap, for information: a call asking for 113300000 (the rest of the block's gas limit) got about 43300000: this endpoint caps a call there");
+    expect(describeGasCapInfo(113_300_000n, 21_002n, info(failed))).toBe("gas cap, for information: a call asking for 113300000 (the rest of the block's gas limit) failed");
+    expect(describeGasCapInfo(113_300_000n, 21_002n, { error: { code: 30, message: 'timeout' } })).toMatch(/the simulation was refused/u);
+  });
+
+  it('D1102’s replay: a real plain transfer on its parent block, its own block’s values; a pass only when each replay that ran charged the receipt’s gas', () => {
+    const r: ReplayTx = {
+      block: { number: '0x65', timestamp: '0x3ea', gasLimit: '0x3938700', miner: '0x4200000000000000000000000000000000000011', baseFeePerGas: '0x7' },
+      parent: '0x64',
+      tx: { hash: `0x${'aa'.repeat(32)}`, from: '0x1111111111111111111111111111111111111111', to: '0x2222222222222222222222222222222222222222', value: '0x1', gas: '0x5208', nonce: '0x9', maxFeePerGas: '0x10', maxPriorityFeePerGas: '0x1' },
+      gasUsed: 21_000n,
+    };
+    expect(replayParams(r)).toEqual([
+      {
+        blockStateCalls: [{ blockOverrides: { number: '0x65', time: '0x3ea', gasLimit: '0x3938700', feeRecipient: r.block.miner, baseFeePerGas: '0x7' }, stateOverrides: { [r.tx.from]: { nonce: '0x9' } }, calls: [{ from: r.tx.from, to: r.tx.to, value: '0x1', input: '0x', gas: '0x5208', nonce: '0x9', maxFeePerGas: '0x10', maxPriorityFeePerGas: '0x1' }] }],
+        validation: true,
+        returnFullTransactions: false,
+      },
+      '0x64',
+    ]);
+    const used = (g: bigint) => ({ result: [{ calls: [{ status: '0x1', gasUsed: `0x${g.toString(16)}` }] }] });
+    expect(describeReplay([{ r, answer: used(21_000n) }, { r: { ...r, gasUsed: 12_000n }, answer: used(12_000n) }])).toEqual({ ok: true, line: 'intrinsic gas: ok, 2 real transfer(s) replayed, each charged exactly as on the chain (21000, 12000)' });
+    // A provider on other gas rules than the chain's (a fork it doesn't run yet): a fail, named.
+    expect(describeReplay([{ r, answer: used(21_000n) }, { r: { ...r, gasUsed: 15_000n }, answer: used(21_000n) }])).toEqual({ ok: false, line: `intrinsic gas: ${r.tx.hash} (block 101): the chain charged 15000, this provider's simulation 21000: it doesn't run the chain's current gas rules` });
+    // A refused replay is skipped, said; none that ran, or none to replay: a fail.
+    const refused = { error: { code: -38026, message: 'Client adjustable limit reached' } };
+    expect(describeReplay([{ r, answer: refused }, { r, answer: used(21_000n) }])).toEqual({ ok: true, line: 'intrinsic gas: ok, 1 real transfer(s) replayed, each charged exactly as on the chain (21000); 1 not replayed ({"code":-38026,"message":"Client adjustable limit reached"})' });
+    // Every replay refused (a provider's own limit, such as PublicNode's -38026 on past blocks): not checked, a fail said so.
+    expect(describeReplay([{ r, answer: refused }])).toEqual({ ok: false, line: 'intrinsic gas: not checked, this provider refused every replay; 1 not replayed ({"code":-38026,"message":"Client adjustable limit reached"}): it may not simulate on past blocks; run the probe again later' });
+    expect(describeReplay([{ r, answer: { result: [{ calls: [{ status: '0x0', gasUsed: '0x5208' }] }] } }]).ok).toBe(false);
+    expect(describeReplay([])).toEqual({ ok: false, line: `intrinsic gas: no plain transfer in the latest ${REPLAY_BLOCKS} blocks to replay: run the probe again later` });
+    // A chain whose overhead isn't the old rules' 21,002 (Sepolia's 15,002): transfers that all cost 21,000 would pass a
+    // provider still on the old rules too, so they prove nothing; one the new rules charge otherwise does.
+    const all21k = [{ r, answer: used(21_000n) }, { r, answer: used(21_000n) }, { r, answer: used(21_000n) }];
+    expect(describeReplay(all21k, 15_002n)).toEqual({ ok: false, line: 'intrinsic gas: not proven: every transfer replayed cost 21000, as under the old rules too, and this chain\'s overhead is 15002: run the probe again later' });
+    expect(describeReplay([...all21k, { r: { ...r, gasUsed: 12_000n }, answer: used(12_000n) }], 15_002n).ok).toBe(true);
+    // A refused non-21,000 replay doesn't count.
+    expect(describeReplay([...all21k, { r: { ...r, gasUsed: 12_000n }, answer: refused }], 15_002n).ok).toBe(false);
+    // On a chain on the old rules (21,002), 21,000 transfers are enough, as without an overhead.
+    expect(describeReplay(all21k, 21_002n).ok).toBe(true);
+    expect(describeReplay(all21k).ok).toBe(true);
   });
 
   it('Permit2 (review of PR 270): the same code from both endpoints, and the pinned hash for the chain; no code is harmless only on a chain without a pin', () => {
@@ -179,15 +270,29 @@ describe('evm-preview-probe: arguments', () => {
   });
 });
 
+/** Base and OP Sepolia's blocks are larger than anvil's default 30,000,000: the gas pool request needs 30,200,000. */
+const GAS_LIMIT = ['--gas-limit', '60000000'];
+/** anvil's first two development accounts (public test keys, unlocked on anvil). */
+const DEV = ['0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266', '0x70997970C51812dc3A010C7d01b50e0d17dc79C8'] as const;
+/** Two plain transfers between anvil's development accounts, each mined (D1102's replay finds them). */
+async function plainTransfers(node: Anvil): Promise<void> {
+  for (const [from, to] of [DEV, [DEV[1], DEV[0]]] as const) {
+    const hash = await node.rpc<string>('eth_sendTransaction', [{ from, to, value: '0x1', gas: '0x5208', type: '0x2' }]);
+    for (let i = 0; i < 400 && (await node.rpc('eth_getTransactionReceipt', [hash])) === null; i++) await new Promise((r) => setTimeout(r, 25));
+  }
+}
+
 describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== '1')('evm-preview-probe on a local anvil', () => {
   let a: Anvil;
   let b: Anvil;
   const dir = mkdtempSync(join(tmpdir(), 'hana-evm-probe-'));
   beforeAll(async () => {
-    [a, b] = await Promise.all([startAnvil({ chainId: BASE_SEPOLIA }), startAnvil({ chainId: BASE_SEPOLIA })]);
+    [a, b] = await Promise.all([startAnvil({ chainId: BASE_SEPOLIA, args: GAS_LIMIT }), startAnvil({ chainId: BASE_SEPOLIA, args: GAS_LIMIT })]);
+    // D1102's replay needs real plain transfers in the latest blocks: two, before b forks a (so both hold them).
+    await plainTransfers(a);
     // Both nodes must hold the same chain for the pair to agree: b forks a.
     await b.stop();
-    b = await startAnvil({ chainId: BASE_SEPOLIA, args: ['--fork-url', a.url] });
+    b = await startAnvil({ chainId: BASE_SEPOLIA, args: [...GAS_LIMIT, '--fork-url', a.url] });
     for (const node of [a, b]) for (const t of LISTED) await node.rpc('anvil_setCode', [t, TOKEN_CODE]);
     // Base Sepolia's real WETH9 code (the fixture) at its pinned address (D1101: the probe checks it).
     for (const node of [a, b]) await node.rpc('anvil_setCode', [HARMLESS_NOTES[BASE_SEPOLIA]?.[0]?.address, WETH_CODE[BASE_SEPOLIA]]);
@@ -224,13 +329,27 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
     expect(lines.join('\n')).toMatch(/base fee [1-9][0-9]* wei, both together: ok: block [0-9]+, gas 21000, fee [1-9][0-9]* wei, exactly what left the account/u);
     expect(lines.at(-1)).toBe('result: both endpoints support the preview on this chain');
     expect(code).toBe(0);
+    // D1102's gas checks on each endpoint: anvil gives a call all the gas it asks for, starting as a real send (21,000
+    // intrinsic gas), fits the whole round in one request, and charges the replayed transfers as it did for real.
+    for (const node of [a, b]) {
+      const at = new URL(node.url).origin;
+      expect(lines).toContain(`${at}: gas cap: ok, a call asking for ${MAX_TX_GAS[BASE_SEPOLIA]} (the chain's limit) got all of it, and started as a real send does: overhead 21002 (21000 intrinsic gas, 2 for GAS)`);
+      expect(lines).toContain(`${at}: gas pool: ok, a read after a full read and a call at the chain's limit got all of its ${MAX_READER_GAS}`);
+      expect(lines.join('\n')).toContain(`${at}: gas cap, for information: a call asking for`);
+      expect(lines).toContain(`${at}: intrinsic gas: ok, 2 real transfer(s) replayed, each charged exactly as on the chain (21000, 21000)`);
+    }
     // What went out: only these methods, and no address but the burn address, the listed tokens and the engine's own.
-    expect(new Set(sent.map((s) => (JSON.parse(s) as { method: string }).method))).toEqual(new Set(['eth_chainId', 'eth_getCode', 'eth_getBlockByNumber', 'eth_getBalance', 'eth_simulateV1']));
-    // eth_getCode asks for Permit2's code and the pinned harmless notes' (D1101) only.
+    expect(new Set(sent.map((s) => (JSON.parse(s) as { method: string }).method))).toEqual(new Set(['eth_chainId', 'eth_getCode', 'eth_getBlockByNumber', 'eth_getBalance', 'eth_simulateV1', 'eth_blockNumber', 'eth_getTransactionReceipt']));
+    // eth_getCode asks for Permit2's code and the pinned harmless notes' (D1101) at the latest block, and (D1102's
+    // replay) a real transfer's recipient at its parent block only.
     const codeOf = new Set([PERMIT2_ADDRESS, ...(HARMLESS_NOTES[BASE_SEPOLIA] ?? []).map((n) => n.address)]);
+    const recipients = new Set(DEV.map((d) => d.toLowerCase()));
     for (const s of sent.map((x) => JSON.parse(x) as { method: string; params: unknown[] }).filter((x) => x.method === 'eth_getCode')) {
-      expect(codeOf.has(s.params[0] as string)).toBe(true);
-      expect(s.params[1]).toBe('latest');
+      if (s.params[1] === 'latest') expect(codeOf.has(s.params[0] as string)).toBe(true);
+      else {
+        expect(recipients.has(s.params[0] as string)).toBe(true);
+        expect(s.params[1]).toMatch(/^0x[0-9a-f]+$/u);
+      }
     }
     expect(lines.join('\n')).toContain(`harmless note WETH9 (0x4200000000000000000000000000000000000006): the known code (${HARMLESS_NOTES[BASE_SEPOLIA]?.[0]?.codeHash})`);
     const fees = new Set<string>();
@@ -238,6 +357,9 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
       const sim = JSON.parse(s) as { method: string; params: [{ blockStateCalls: { blockOverrides: { baseFeePerGas: string }; calls: { from: string; to: string; value: string; maxFeePerGas: string }[] }[] }] };
       if (sim.method !== 'eth_simulateV1') continue;
       const block = sim.params[0].blockStateCalls[0];
+      // D1102's gas-cap case: its own calls (checked in its own test).
+      // D1102's gas requests and replays: their own calls (checked in their own tests).
+      if (block?.calls.length !== 3 || block.calls[0]?.to === GAS_BURN_ADDRESS) continue;
       const user = block?.calls[1];
       expect(user).toMatchObject({ from: BURN_ADDRESS.toLowerCase(), to: BURN_ADDRESS.toLowerCase(), value: '0x0', input: '0x', maxPriorityFeePerGas: '0x0' });
       fees.add(`${user?.maxFeePerGas} ${block?.blockOverrides.baseFeePerGas}`);
@@ -289,8 +411,9 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
 
   it('the candidate (OP Sepolia) is probed like a covered chain: said to be a candidate; no Permit2 fails; with the code pinned, the checks pass', async () => {
     // Both nodes must hold the same chain for the pair to agree: d forks c.
-    const c = await startAnvil({ chainId: OP_SEPOLIA });
-    const d = await startAnvil({ chainId: OP_SEPOLIA, args: ['--fork-url', c.url] }).catch(async (e: unknown) => {
+    const c = await startAnvil({ chainId: OP_SEPOLIA, args: GAS_LIMIT });
+    await plainTransfers(c);
+    const d = await startAnvil({ chainId: OP_SEPOLIA, args: [...GAS_LIMIT, '--fork-url', c.url] }).catch(async (e: unknown) => {
       await c.stop();
       throw e;
     });
@@ -324,6 +447,69 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
     } finally {
       await Promise.all([c.stop(), d.stop()]);
     }
+  });
+
+  it('D1102: an endpoint that silently lowers a call’s gas (here a stand-in that rewrites the gas-cap call’s gas before forwarding it) fails the probe, named', async () => {
+    const max = MAX_TX_GAS[BASE_SEPOLIA] as bigint;
+    const capping: typeof fetch = async (url, init) => {
+      if (String(url).startsWith(b.url) && typeof init?.body === 'string') {
+        const body = JSON.parse(init.body) as { method: string; params: [{ blockStateCalls: { calls: { to: string; gas: string }[] }[] }] };
+        const calls = body.method === 'eth_simulateV1' ? body.params[0].blockStateCalls[0]?.calls : undefined;
+        if (calls?.[0]?.to === GAS_BURN_ADDRESS && calls[1]?.to === GAS_LEFT_ADDRESS && BigInt(calls[1].gas) === max) {
+          calls[1].gas = `0x${(max - 400_000n).toString(16)}`;
+          return fetch(url, { ...init, body: JSON.stringify(body) });
+        }
+      }
+      return fetch(url, init);
+    };
+    const lines: string[] = [];
+    expect(await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => lines.push(l), fetchImpl: capping, permit2Hashes: {} })).toBe(1);
+    expect(lines.join('\n')).toContain(`${new URL(a.url).origin}: gas cap: ok`);
+    expect(lines.join('\n')).toContain(`${new URL(b.url).origin}: gas cap: a call asking for ${max} saw ${max - 400_000n - 21_002n}: this provider lowers a call's gas without saying so`);
+    expect(lines.at(-1)).toBe('result: 1 check(s) failed: see above');
+    // One whose pool for a request is too small for the engine's round (the review of PR 461: a cap between about
+    // 23.5 and 30.2 million): a stand-in that gives the pool request's last call less.
+    const smallPool: typeof fetch = async (url, init) => {
+      if (String(url).startsWith(b.url) && typeof init?.body === 'string') {
+        const body = JSON.parse(init.body) as { method: string; params: [{ blockStateCalls: { calls: { to: string; gas: string }[] }[] }] };
+        const calls = body.method === 'eth_simulateV1' ? body.params[0].blockStateCalls[0]?.calls : undefined;
+        if (calls?.[1]?.to === GAS_BURN_ADDRESS && calls[2]) {
+          calls[2].gas = `0x${(MAX_READER_GAS - 1_000_000n).toString(16)}`;
+          return fetch(url, { ...init, body: JSON.stringify(body) });
+        }
+      }
+      return fetch(url, init);
+    };
+    const pool: string[] = [];
+    expect(await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => pool.push(l), fetchImpl: smallPool, permit2Hashes: {} })).toBe(1);
+    expect(pool).toContain(`${new URL(a.url).origin}: gas pool: ok, a read after a full read and a call at the chain's limit got all of its ${MAX_READER_GAS}`);
+    expect(pool).toContain(`${new URL(b.url).origin}: gas pool: after a full read and a call asking for ${max}, a read asking for ${MAX_READER_GAS} saw ${MAX_READER_GAS - 1_000_000n - 21_002n}, not ${MAX_READER_GAS - 21_002n}: this provider's gas for one request is too small for the engine's round`);
+    expect(pool.at(-1)).toBe('result: 1 check(s) failed: see above');
+    // A provider that refuses replays (PublicNode's -38026 on past blocks): each is sent again twice; refused every
+    // time, it is "not checked", a fail said as such; refused once, the retry checks it.
+    const refusing = (times: number): typeof fetch => {
+      const seen = new Map<string, number>();
+      return async (url, init) => {
+        if (String(url).startsWith(b.url) && typeof init?.body === 'string') {
+          const body = JSON.parse(init.body) as { method: string; params: [{ blockStateCalls: { calls: { from: string }[] }[] }] };
+          const calls = body.method === 'eth_simulateV1' ? body.params[0].blockStateCalls[0]?.calls : undefined;
+          if (calls?.length === 1 && calls[0]?.from !== BURN_ADDRESS.toLowerCase()) {
+            const key = JSON.stringify(body.params);
+            const n = (seen.get(key) ?? 0) + 1;
+            seen.set(key, n);
+            if (n <= times) return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -38026, message: 'Client adjustable limit reached' } }), { headers: { 'content-type': 'application/json' } });
+          }
+        }
+        return fetch(url, init);
+      };
+    };
+    const always: string[] = [];
+    expect(await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => always.push(l), fetchImpl: refusing(99), permit2Hashes: {} })).toBe(1);
+    expect(always.find((l) => l.startsWith(`${new URL(b.url).origin}: intrinsic gas:`))).toMatch(/^.*: intrinsic gas: not checked, this provider refused every replay; 2 not replayed \(.*-38026.*\): it may not simulate on past blocks; run the probe again later$/u);
+    expect(always.at(-1)).toBe('result: 1 check(s) failed: see above');
+    const once: string[] = [];
+    expect(await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => once.push(l), fetchImpl: refusing(1), permit2Hashes: {} })).toBe(0);
+    expect(once).toContain(`${new URL(b.url).origin}: intrinsic gas: ok, 2 real transfer(s) replayed, each charged exactly as on the chain (21000, 21000)`);
   });
 
   it('a node that isn\'t the chain asked for fails the probe', async () => {

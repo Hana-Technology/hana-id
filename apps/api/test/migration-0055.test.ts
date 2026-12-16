@@ -21,8 +21,8 @@ beforeAll(async () => {
   const migrations = env.TEST_MIGRATIONS;
   const at = migrations.findIndex((m) => m.name === FILE);
   expect(at).toBeGreaterThan(0);
-  // The last migration: the API's deploy requires this file's name (package.json `deploy`).
-  expect(at).toBe(migrations.length - 1);
+  // Followed by 0056 (D1141), the last migration, which the API's deploy requires (package.json `deploy`).
+  expect(at).toBe(migrations.length - 2);
   await applyD1Migrations(db, migrations.slice(0, at));
   await db.prepare("INSERT INTO scopes (scope_id, org_id, environment, first_session_at, created_at, assigned_at) VALUES ('sa', 'org_a', 'test', NULL, 1, 1), ('sb', 'org_b', 'test', NULL, 1, 1)").run();
   for (const [id, scope, org] of [
@@ -65,7 +65,8 @@ describe('migration 0055_platform_apps_index', () => {
 
   it('applying the migrations again changes nothing', async () => {
     const before = await schema();
-    await applyD1Migrations(db, env.TEST_MIGRATIONS);
+    // Up to this file: a later one (0056) adds its own table.
+    await applyD1Migrations(db, env.TEST_MIGRATIONS.slice(0, env.TEST_MIGRATIONS.findIndex((m) => m.name === FILE) + 1));
     expect(await schema()).toEqual(before);
   });
 });

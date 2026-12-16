@@ -3,19 +3,12 @@ import type { Env } from './env.ts';
 import { type AppEndpoint, APP_CONFIG_ENDPOINT, APP_ENDPOINTS, appPreflight, handleAppConfig, handleAppEndpoint, handleHealth, handleOwnerAction, openPreflight } from './handlers.ts';
 import { GOVERNANCE_ENDPOINT, handleGovernance } from './governance-status.ts';
 import { json } from './http.ts';
-import { detectDrift } from './changes/drift.ts';
-import { labelsMaintenance } from './labels/cron.ts';
-import { platformKeysMaintenance } from './platform/cron.ts';
 import { handlePlatform, isPlatformPath } from './platform/request.ts';
-import { detectLabelDrift } from './labels/drift.ts';
 import { WALLET_RECORD_ENDPOINT, handleWalletRecord } from './directory/record.ts';
 import { MAINNET_DEMO_EVENTS_ENDPOINT, handleMainnetDemoEvent } from './mainnet-demo.ts';
 import { NEAR_ACTIVATE_ENDPOINT, NEAR_RELAY_ENDPOINT, handleNearActivate, handleNearRelay } from './near/relay.ts';
-import { checkNearRelayFunds } from './near/relay-funds.ts';
-import { nearBillingMaintenance } from './near/relay-billing.ts';
-import { EVM_SPONSOR_PREPARE_ENDPOINT, EVM_SPONSOR_SEND_ENDPOINT, EVM_SPONSOR_STATUS_ENDPOINT, checkEvmSponsorRelay, handleEvmSponsorPrepare, handleEvmSponsorSend } from './evm/sponsor.ts';
+import { EVM_SPONSOR_PREPARE_ENDPOINT, EVM_SPONSOR_SEND_ENDPOINT, EVM_SPONSOR_STATUS_ENDPOINT, handleEvmSponsorPrepare, handleEvmSponsorSend } from './evm/sponsor.ts';
 import { handleEvmSponsorStatus } from './evm/sponsor-status.ts';
-import { guardedChangesMaintenance } from './guarded/cron.ts';
 import { HOME_APPS_ENDPOINT, handleHomeApps } from './home/apps.ts';
 import { HOME_CONFIG_ENDPOINT, handleHomeConfig } from './home/config.ts';
 import { HOME_DEVICES_ENDPOINT, handleHomeDevices } from './home/devices.ts';
@@ -28,37 +21,25 @@ import { FINGERPRINT_CONFIRM_ENDPOINT, handleFingerprintConfirm } from './finger
 import { FINGERPRINT_WRITE_ENDPOINT, handleFingerprintWrite } from './fingerprints/write.ts';
 import { EARLY_DISCARDED_ENDPOINT, handleEarlyDiscarded } from './fingerprints/discarded.ts';
 import { FINGERPRINT_UNVERIFIED_ENDPOINT, handleFingerprintUnverified } from './fingerprints/unverified.ts';
-import { checkRecordVolume } from './fingerprints/volume.ts';
 import { WALLET_LOOKUP_ENDPOINT, handleWalletLookup } from './fingerprints/lookup.ts';
-import { pruneFingerprintLogs, pruneLogLine } from './fingerprints/store.ts';
 import { FINGERPRINT_WITHDRAW_ENDPOINT, handleFingerprintWithdraw } from './fingerprints/withdraw.ts';
 import { HOME_NAME_SHARING_ENDPOINT, HOME_PROFILE_ENDPOINT, handleHomeNameSharing, handleHomeProfileGet, handleHomeProfileSet } from './home/profile.ts';
 import { homePreflight } from './home/identity.ts';
-import { syncIssuerKeys } from './issuer-keys.ts';
-import { identityMaintenance } from './identity/maintenance.ts';
 import { IDENTITY_PUBLIC_ENDPOINTS, handleIdentityPublic } from './identity/public.ts';
 import { IDENTITY_TOKEN_ENDPOINT, handleIdentityToken } from './identity/token.ts';
 import { EMAIL_CONSENT_ENDPOINTS, authPreflight, handleEmailConsent, isEmailConsentEndpoint } from './identity/email.ts';
 import { log } from './log.ts';
-import { checkOwnerPoolAllowance } from './owner-pool.ts';
 import { LOGIN_ENDPOINT, handleLogin } from './login.ts';
 // Evaluated for its effect at startup: the first ES256 check, where passkey sign-in is on (passkey/warm.ts).
 import './passkey/warm.ts';
 import { handleLoginRelay, isLoginRelayPath, loggedEndpoint } from './login-relay.ts';
 import { LINK_ENDPOINTS, type LinkEndpoint, handleLinkEndpoint } from './links.ts';
 import { HOME_LINK_RETIRE_ENDPOINT, HOME_RETIRE_ENDPOINTS, RETIRE_ENDPOINTS, type RetireEndpoint, handleHomeRetire, handleHomeRetireCancel, handleRetireEndpoint, removalOn } from './retire.ts';
-import { syncEmailUsage } from './usage/email-sync.ts';
-import { syncIdentityUsage } from './usage/identity-sync.ts';
-import { checkRollupStale, rollupUsage } from './usage/rollup.ts';
-import { ensureUsagePartitions } from './usage/partitions.ts';
-import { vaultMaintenance } from './vault/cron.ts';
-import { refreshSessionsFloor } from './vault/floor.ts';
-import { pruneLatePasskeyOutcomes, settleLatePasskeyOutcomes } from './passkey/late.ts';
 import { handleVaultConsent, isConsentEndpoint } from './vault/consents.ts';
 import { handleVaultEndpoint, isVaultEndpoint, vaultPreflight } from './vault/endpoints.ts';
 import { SHARE_STATUS_ENDPOINT, handleShareStatus } from './vault/share-status.ts';
 import { BASE_CSP, handleVaultPage, isVaultPageRequest } from './vault/page.ts';
-import { CRON_TRIGGER, isBillingRun, isRollupStaleRun, isHourlyRun, isLateOutcomesRun, isQuarterHourRun, isSafetyRun, isUsageRun } from './cron-schedule.ts';
+import { runScheduled } from './cron-run.ts';
 
 export { LoginRelay } from './login-relay.ts';
 // The EVM relayer (D851): exported in every env, bound (with its migration) only where the manifest has evm.sponsor.
@@ -343,106 +324,7 @@ export default {
   },
 
   async scheduled(controller, env, _ctx): Promise<void> {
-    const at = controller.scheduledTime;
-    // D1077, every run: the owner's floor from the chain, and the sweep after a raise. Outside `jobs` (read by position);
-    // it logs its own failures and never fails the run.
-    const floor = refreshSessionsFloor(env).catch(() => log({ event: 'sessions_floor_refresh', outcome: 'error', code: 'internal' }, 'error'));
-    // D1141: each job on its own minutes (cron-schedule.ts), so no run passes the call budget. Those minutes need the
-    // one-minute trigger: another schedule would skip most jobs without a word, so it is said here.
-    if (controller.cron !== CRON_TRIGGER) log({ event: 'cron_trigger_unexpected', outcome: 'error', code: 'unexpected_trigger' }, 'error');
-    const hourly = isHourlyRun(at);
-    // Independent jobs: one failing must not skip the other. The sync records the JWKS observation from its fetch.
-    // `undefined` keeps the positions of the hourly jobs below on a run without the sync.
-    const jobs: Promise<unknown>[] = [isQuarterHourRun(at) ? syncIssuerKeys(env) : Promise.resolve(undefined)];
-    if (hourly) jobs.push(vaultMaintenance(env), identityMaintenance(env), guardedChangesMaintenance(env), detectDrift(env), labelsMaintenance(env), detectLabelDrift(env));
-    // Usage fails open: these log their own failures and never fail the run (the next hour tries again). Partitions
-    // first, so the copy and the hour's events have their months. Then (D1132) the per-app usage roll-up, after the
-    // identity copy (it reads the tokens just copied), in the same Neon window: no wake-up of its own. Outside `jobs`
-    // (read by position). None of them throws by design; one that does anyway is logged by the step it came from.
-    let usageStep: 'copies' | 'rollup' = 'copies';
-    const usage = isUsageRun(at)
-      ? ensureUsagePartitions(env)
-          .then(() => Promise.all([syncIdentityUsage(env), syncEmailUsage(env)]))
-          .then(() => {
-            usageStep = 'rollup';
-            return rollupUsage(env, at);
-          })
-          .catch(() => log(usageStep === 'rollup' ? { event: 'usage_rollup_failed', code: 'internal' } : { event: 'usage_sync_failed', code: 'internal' }, 'error'))
-      : undefined;
-    // The safety checks, on a quiet minute of their own (D1141); both log their own failures and never throw.
-    const safety = isSafetyRun(at) ? Promise.all([checkOwnerPoolAllowance(env), checkNearRelayFunds(env)]).catch(() => undefined) : undefined;
-    // EVM sponsorship (D848): the relayer's balance and stuck transactions; nothing without its config. Outside `jobs`
-    // and never failing the run.
-    const billingMinute = isBillingRun(at);
-    const evmRelayCheck = billingMinute ? checkEvmSponsorRelay(env).catch(() => undefined) : undefined;
-    // D863: the NEAR relay's billing records read at FINAL, copied to the usage ledger, lateness checked. Also outside
-    // `jobs`; never fails the run (nothing to do before migration 0023).
-    const nearBilling = billingMinute ? nearBillingMaintenance(env).catch(() => undefined) : undefined;
-    // D1132: the usage roll-up's stale check at :15 (ROLLUP_STALE_MINUTE), an invocation of its own, so a roll-up that
-    // never runs (or hangs in the :01 run) is noticed too. One D1 read; never fails the run.
-    const rollupStale = isRollupStaleRun(at) ? checkRollupStale(env, at) : undefined;
-    // D918: platform keys' activation, expiry and lapse (hourly). Outside `jobs` too; it logs its own failures and does
-    // nothing before migration 0028.
-    const platformKeys = hourly ? platformKeysMaintenance(env).catch(() => log({ event: 'platform_keys_cron', outcome: 'error', code: 'internal' }, 'error')) : undefined;
-    // D982: instant sign-in's lookups and withdrawals past their retention (hourly); never fails the run, nothing before
-    // migration 0040.
-    const fingerprintLogs = hourly
-      ? pruneFingerprintLogs(env).then((r) => {
-          // Before migration 0040 there is nothing to prune: no line at all (review of PR 246, item 10).
-          if (r === 'missing') return;
-          const [line, level] = pruneLogLine(r);
-          log(line, level);
-        })
-      : undefined;
-    // D982, the alerts piece: the hourly count of records written, a spike alerted once per hour; nothing while the
-    // env's switch is off. Never fails the run.
-    const recordVolume = hourly
-      ? checkRecordVolume(env, at)
-          .then((r) => {
-            if (r === 'off') return;
-            log({ event: 'fingerprint_record_volume', outcome: r ? 'ok' : 'error', code: r ? (r.alerted ? 'spike' : undefined) : 'internal', records: r ? r.records : 0 }, r?.alerted ? 'warn' : r ? 'info' : 'warn');
-          })
-          .catch(() => log({ event: 'fingerprint_record_volume', outcome: 'error', code: 'internal' }, 'warn'))
-      : undefined;
-    // D1097 (D972 T8): passkey relay outcomes nobody heard, read from the chain and recorded (passkey/late.ts), on every
-    // minute but the issuer-key and billing ones (D1141); hourly, rows past their 7 days deleted. Outside `jobs`; logs
-    // its own failures and never fails the run. Nothing before migration 0051, and no line while the queue is empty.
-    const lateOutcomes = (
-      isLateOutcomesRun(at)
-        ? settleLatePasskeyOutcomes(env)
-            .then((r) => {
-              if (r === 'missing' || r.read === 0) return;
-              log({ event: 'passkey_late_outcomes', outcome: 'ok', lateOutcomes: r }, r.gaveUp || r.unreadable ? 'warn' : 'info');
-            })
-            .catch(() => log({ event: 'passkey_late_outcomes', outcome: 'error', code: 'internal' }, 'error'))
-        : Promise.resolve()
-    )
-      .then(() => (hourly ? pruneLatePasskeyOutcomes(env) : undefined))
-      .catch(() => log({ event: 'passkey_late_outcomes_prune', outcome: 'error', code: 'internal' }, 'warn'));
-    const [issuerKeys, vault, identity, guarded, drift, labels, labelDrift] = await Promise.allSettled(jobs);
-    await lateOutcomes;
-    await usage;
-    await safety;
-    await fingerprintLogs;
-    await recordVolume;
-    await evmRelayCheck;
-    await nearBilling;
-    await platformKeys;
-    await rollupStale;
-    await floor;
-    if (vault?.status === 'rejected') log({ event: 'vault_maintenance', outcome: 'error', code: 'internal' }, 'error');
-    if (identity?.status === 'rejected') log({ event: 'identity_maintenance', outcome: 'error', code: 'internal' }, 'error');
-    if (guarded?.status === 'rejected') log({ event: 'guarded_change_cron', outcome: 'error', code: 'internal' }, 'error');
-    if (drift?.status === 'rejected') log({ event: 'drift_detection', outcome: 'error', code: 'internal' }, 'error');
-    // D894: partner labels' hourly job and drift check, logged and thrown as the guarded changes' are.
-    if (labels?.status === 'rejected') log({ event: 'labels_cron', outcome: 'error', code: 'internal' }, 'error');
-    if (labelDrift?.status === 'rejected') log({ event: 'label_drift_detection', outcome: 'error', code: 'internal' }, 'error');
-    if (issuerKeys?.status === 'rejected') throw issuerKeys.reason;
-    if (vault?.status === 'rejected') throw vault.reason;
-    if (identity?.status === 'rejected') throw identity.reason;
-    if (guarded?.status === 'rejected') throw guarded.reason;
-    if (drift?.status === 'rejected') throw drift.reason;
-    if (labels?.status === 'rejected') throw labels.reason;
-    if (labelDrift?.status === 'rejected') throw labelDrift.reason;
+    // D1141: every outside call of the run comes out of one CronBudget, in two phases (cron-run.ts).
+    await runScheduled(env, controller.scheduledTime, controller.cron);
   },
 } satisfies ExportedHandler<Env>;

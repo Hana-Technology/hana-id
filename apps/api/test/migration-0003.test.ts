@@ -27,6 +27,7 @@ beforeAll(async () => {
       '0053_sui_wallets.sql',
       '0054_app_usage_days.sql',
       '0055_platform_apps_index.sql',
+      '0056_evm_sponsor_polls.sql',
   ]);
   await applyD1Migrations(db, migrations.slice(0, 2));
   await db.prepare("INSERT INTO apps (id, name, scope_id, publishable_key) VALUES ('old', 'Old', 's1', 'pk_test_old')").run();

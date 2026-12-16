@@ -18,12 +18,13 @@ export const relayFundsRunCalls = (endpoints: number): number => RELAY_FUNDS_REA
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** The hourly job. Off without a relay config or on any network but testnet. Returns the events written; never throws. */
-export async function checkNearRelayFunds(env: Env, now: number = Date.now()): Promise<number> {
+export async function checkNearRelayFunds(env: Env, now: number = Date.now(), budget?: CallBudget): Promise<number> {
   const config = env.NETWORK === 'testnet' ? parseNearRelayConfig(env.NEAR_RELAY) : null;
   if (!config || !env.NEAR_RELAY_KEYS) return 0;
   let balance: bigint | null;
   try {
-    const rpc = nearRpc(env, { budget: new CallBudget(relayFundsRunCalls(rpcEndpoints(env).length)) });
+    // D1141: the cron's share (reserved first, cron-run.ts), else its own cap.
+    const rpc = nearRpc(env, { budget: budget ?? new CallBudget(relayFundsRunCalls(rpcEndpoints(env).length)) });
     const a = await rpc.call<{ amount: string }>('query', { request_type: 'view_account', finality: 'final', account_id: config.account }, 8_000);
     balance = /^\d{1,40}$/u.test(a.amount) ? BigInt(a.amount) : null;
     if (balance === null) throw new Error('Unreadable balance');

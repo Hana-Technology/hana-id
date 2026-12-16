@@ -2568,8 +2568,8 @@ directory and Passport Home, and a Sui key export is labelled `sui` in `user_eve
 66 characters, `0x` and 64 lowercase hex; Solana keeps 32 to 44, the others 42 to 64) and `user_events` (`chain` may
 be `sui`, never on a `mainnet_signature` row), each copy checking itself first, as 0052 did: same columns, rows and
 indexes, plus one unique index, `end_user_wallets_one_sui` (one Sui address per user and key index). Every env gets
-the migration, switch or not: the API since then requires it (it **requires 0055** now, which comes after it: next
-section). The API takes Sui only where the manifest has the `sui` block (gen-wrangler then writes
+the migration, switch or not: the API since then requires it (it **requires 0056** now, which comes after it: next
+section and "The API cron's call budget"). The API takes Sui only where the manifest has the `sui` block (gen-wrangler then writes
 `SUI_WALLETS` `"on"` and `SUI_GRAPHQL_ORIGINS`): only there does `GET /v1/app` list `sui` in `walletChains`;
 elsewhere a Sui record or export label is refused (`400 bad_request`). The two switches are separate: Solana's never
 opens Sui, nor the reverse.
@@ -2617,7 +2617,7 @@ identity tokens, rejected and failed requests, and the failure codes with their 
   partial index, `apps_platform_org_id` on `apps (org_id, id)` for the platform's live apps only (only the platform's
   reach can use it, so no other read of `apps` changes plan), so a report page walks one org's apps in id order and reads about its
   own rows. Additive (no table or row changed; an older API runs on top unchanged). The API of this build **requires
-  0055** (`--require-migrations DB:0055_platform_apps_index.sql`).
+  0056** (`--require-migrations DB:0056_evm_sponsor_polls.sql`, D1141's EVM receipt sweep), which comes after it.
 - The job (`apps/api/src/usage/rollup.ts`), in the cron's usage run (minute 1, D1141) after the partitions call and
   the identity and email copies, inside the Neon window they already opened (no wake-up of its own; with `NEON_PLAN` it is
   noted with them). One D1 batch read (the apps and the run state), **one** ledger statement, one D1 batch write.
@@ -2660,11 +2660,11 @@ past 50 before the roll-up (D1097: "no shared budget yet"); the roll-up's share 
 number of apps or the outage, so it can't be what pushes a normal run over.
 
 **Deploy** (`pnpm deploy:all <env>`, or step by step), by the Tech Lead: `pnpm deploy:prepare <env>` lists the
-ledger's 0014 and the API's 0054 and 0055; `pnpm deploy:migrate <env>` applies the ledger's first (`usage-migrate <env>
---yes`), then 0054 and 0055 (a Time Travel bookmark first, and `ledger-check`'s snapshot before and comparison after: 0054
-adds one security event kind, `scripts/lib/ledger-check.ts`; 0055 one index), before the API; then `pnpm deploy:env <env>`. Order: the ledger's
+ledger's 0014 and the API's 0054, 0055 and 0056; `pnpm deploy:migrate <env>` applies the ledger's first (`usage-migrate <env>
+--yes`), then 0054, 0055 and 0056 (a Time Travel bookmark first, and `ledger-check`'s snapshot before and comparison after: 0054
+adds one security event kind, `scripts/lib/ledger-check.ts`; 0055 one index; 0056 one table, D1141's EVM receipt sweep), before the API; then `pnpm deploy:env <env>`. Order: the ledger's
 0014 before the API (without it every run fails `pg_42883` and, after 6 hours, raises the stale notice; nothing else
-is affected), 0054 and 0055 before the API (the deploy refuses without them), the API before the admin Worker (whose monthly
+is affected), 0054, 0055 and 0056 before the API (the deploy refuses without them), the API before the admin Worker (whose monthly
 retention calls `purgeUsageDays`; an older API fails that step only). **Deploy the API within 6 hours of 0054**
 (PR 496's review): the state row's clock starts at the migration, so an API that hasn't run the roll-up 6 hours later
 raises a false `usage_rollup_stale` (`code` `not_run`). Nothing new to configure: no binding, var,
@@ -7357,11 +7357,52 @@ measures real runs at each minute twice: once with every endpoint failing (the w
 endpoint answering (each job's normal reads, counted exactly per read). Where a job's cap is enforced in code (the
 floor, issuer keys, late outcomes, NEAR billing, the safety checks, the usage copies), a call past it is refused before
 it is sent and the test sees the stop; where it is only counted (the usage partitions' one statement, the roll-up,
-the EVM check's copy with sponsorship on), an added call shows only as a changed measured count. So the test catches
-an added call in the paths it runs, not in every branch a job could take. Phase 2 (one shared budget a run, the
-safety checks first) is not built yet.
+the EVM check's chain reads with sponsorship on), an added call shows only as a changed measured count. So the test
+catches an added call in the paths it runs, not in every branch a job could take: phase 2's shared budget (below)
+is what holds in every branch.
 
-How each job counts: an RPC read once per configured endpoint (a failover may ask each); a ledger statement once
+**One shared budget a run (D1141, phase 2).** Every run has one budget of 40 (`CronBudget`, `apps/api/src/call-limit.ts`;
+the run itself is `apps/api/src/cron-run.ts`), and every outside call takes one from it before it is sent: each NEAR
+RPC fetch (in `near/rpc.ts` `callOne`, failovers included), each Google JWKS fetch, each ledger statement, each EVM
+chain read. Requests never pass a budget: their calls are not counted and behave exactly as before. A run has two
+phases:
+
+1. **Safety jobs**, each given its whole ceiling first, in this order: the sessions floor (10), the owner allowance
+   (4), the relay funds (4), the billing nonce check (one read per relay key, at most 10), then the issuer keys (23).
+   They run side by side (the D1-only hourly jobs start with them).
+2. When they are all done, what they did not use goes back to the pool. Then the **backlog jobs** get their ceiling
+   or what is left, in this order: late outcomes (21), the billing reads and copy (10 less the nonce reads, + 1),
+   usage (partitions and the two copies, 5), the roll-up (1), the EVM relay check (5 for its copy, + 8 a sponsored
+   chain).
+
+A job's ceiling is its worst case in the table below (phase 1's caps), so on a normal run every share is the full
+ceiling and phase 2 changes nothing; it is what holds when a sum is wrong or a job grows. A backlog can never take a
+safety job's calls, and a run never sends more than 40. The backlog jobs now start after the floor's read (up to 8 s
+into the run). A spent share throws `OutOfBudget` before the call: never a failover, never an endpoint marked down,
+never a billing try counted, a late row left `deferred`, a usage copy or the EVM copy left for the next run (`code`
+`out_of_budget`). The platform's own limit (below) spends every share of the run at once.
+
+Each run writes one **`api_cron_budget`** line: `cronBudget.total` (40), `used`, and per job its `ceiling`, `share`,
+`used` and `refused` (calls or steps refused for want of room), and `deferred` (the jobs that left work). `info` on a
+normal run; `warn` (code `deferred`) when a job left work; `error` (code `subrequest_limit`) after the platform's
+limit. A call refused after its job's phase ended (a floor read past its 8 s bound retrying a 429) is not counted as
+work left, so it never gives a false `deferred`. With sponsorship switched on (D848), the EVM relay check reads at most
+8 a chain a run (its balance first, then the reconciler's receipts, the reorg check's and the closed-slot watch's); a
+balance read refused is logged as `evm_sponsor_relay_check` `out_of_budget` (warn), not `evm_rpc_unavailable`. A row
+whose chain has no read left stays open, never settled or lost on a refused read (`evm_sponsor_reconcile`
+`out_of_budget`, warn, counted in `deferred`). A row's receipt reads go on across runs (hot-DB migration 0056,
+`evm_sponsor_polls`: the hashes already read without a receipt, kept up to 6 hours), always leaving one read for the
+block time of a settlement, so a row with more hashes than a run's 8 (up to 80) is read on over a few runs and can
+still be given up as `lost` once every hash was read; a sweep begun before the row may be given up (60 minutes past
+its deadline) is started again past that point, so every read a `lost` rests on is made after it. A receipt found with
+no read left for its block's time leaves the row open for the next run (never billed without the time). The API's
+deploy requires 0056 (applied after 0055, before the API); without it a run would only start its reads afresh. Its billing copy takes at most 5 statements, the one-by-one retries
+after a refused batch included (before phase 2 those retries could add 20): a refused batch of 4 rows is copied one
+by one, so only 4 rows a run are retried, and the rest wait for the next run. That is enough for testnet and is left
+as it is.
+
+How each job counts: an RPC read once per configured endpoint (a failover may ask each; late outcomes start a row only
+when that worst case fits but are charged per fetch sent, so a healthy run reads more rows); a ledger statement once
 (Hyperdrive isn't documented as a subrequest: counted to be safe); a Durable Object call only where the job's own cap
 counts it (late outcomes); D1 queries not at all (whether D1 has its own 50 on Free is open: the hourly D1 jobs have
 their own minute either way). Worst cases with sandbox-dev's four endpoints (`NEAR_RPC` and three `apiRpcFallbacks`):
@@ -7372,7 +7413,7 @@ their own minute either way). Worst cases with sandbox-dev's four endpoints (`NE
 | Issuer keys (`issuer-keys.ts`) | :00 :15 :30 :45 | 3 JWKS fetches + 3 views + **8 for the transactions** (`ISSUER_TX_FETCHES`: the nonce read, sends, polls) | 23 |
 | Late outcomes (`passkey/late.ts`) | every minute but the 8 below | `lateCallBudget`: 20, or one row's worst case (2 × endpoints + 13) | 21 |
 | NEAR billing (`near/relay-billing.ts`) | :01 :16 :31 :46 | `NEAR_BILLING_FETCHES` 10 + its ledger copy 1 | 11 |
-| EVM relay check (`evm/sponsor.ts`) | :01 :16 :31 :46 | sponsorship off: the billing copy, at most 5 statements; on: + each chain's reads, not capped yet (phase 2) | 5 |
+| EVM relay check (`evm/sponsor.ts`) | :01 :16 :31 :46 | sponsorship off: the billing copy, at most 5 statements (its retries included); on: + 8 reads a chain (`EVM_RELAY_CHECK_CHAIN_CALLS`), the run's last share | 5 |
 | Usage (`usage/*.ts`) | :01 | partitions 1 + the identity and email copies at most 2 statements each (newest days first) + the per-app roll-up 1 (`ROLLUP_CALLS`, D1132) | 6 |
 | Owner allowance (`owner-pool.ts`) | :05 | one `view_access_key_list` (`OWNER_ALLOWANCE_READS`, enforced) | 4 |
 | Relay funds (`near/relay-funds.ts`) | :05 | one `view_account` (`RELAY_FUNDS_READS`, enforced) | 4 |
@@ -7427,8 +7468,8 @@ twice. A run that left changes waiting is recorded as not ok (`issuer_key_sync_r
 
 **When a budget runs out, or the platform's limit is hit** (D1141):
 
-- A job's cap spent: the call is never sent. No failover, no endpoint marked down, no try or attempt counted: a
-  billing record keeps its `tries` and `next_try_at`, a late row its `attempts`.
+- A job's share (or cap) spent: the call is never sent (`OutOfBudget`). No failover, no endpoint marked down, no try or
+  attempt counted: a billing record keeps its `tries` and `next_try_at`, a late row its `attempts`.
 - The platform refused the call (`fetch()` itself threw `Too many subrequests`): never a failover and nothing marked
   down either. Only the runtime's own throw from `fetch()` counts; a provider's answer that says the same words (a
   JSON-RPC error, an HTML page) is an ordinary failure: failover, `near_unavailable`, a try counted. Logged
@@ -7442,8 +7483,9 @@ twice. A run that left changes waiting is recorded as not ok (`issuer_key_sync_r
   store couldn't compare or mark is logged the same way with `store_unavailable`; a key the relay account no longer
   holds is logged `near_billing_key_missing` (error, code `relay_key_missing`). Each is read again at the next billing
   minute. A key unread all of yesterday and still unread today is counted in `near_billing_late`'s `uncheckedKeys`,
-  so the security feed and the watchdog see it. (The deploy day counts the old one-marker-for-all-keys as yesterday's
-  read.)
+  so the security feed and the watchdog see it. A key with no record for yesterday (a new relay key, the env's first
+  billing record, or a cron gap over a day) counts as first seen today: it is counted only if still unread tomorrow,
+  never on one failed read (phase 2). (The deploy day counts the old one-marker-for-all-keys as yesterday's read.)
 
 | Line | Meaning | Action |
 |---|---|---|
@@ -7452,7 +7494,10 @@ twice. A run that left changes waiting is recorded as not ok (`issuer_key_sync_r
 | `near_billing_nonce_unread` (warn) | A relay key's daily nonce read failed, had no room, or (`store_unavailable`) its result couldn't be stored: read again at the next billing minute | None if it clears within the day; all day long means the RPC (`near-rpc-outage`) or the rate-limiter store is down for the billing job; a day and more shows as `near_billing_late` `uncheckedKeys` |
 | `near_billing_key_missing` `relay_key_missing` (error) | A key in `NEAR_RELAY_KEYS` isn't on the relay account any more (removed, or never added) | Tell the developer team: either the key was removed on purpose and the secret is stale, or someone removed it |
 | `cron_trigger_unexpected` (error) | The API cron ran from a schedule other than `* * * * *`: most jobs aren't running | Deploy the API again (it restores the trigger), then check "The trigger" above |
-| `identity_usage_sync` / `email_usage_sync` `capped` (warn) | More count rows than two statements take (over 500 apps): the oldest days of the 7-day window waited | Tell the developer team before it matters (the cap's next step is phase 2) |
+| `identity_usage_sync` / `email_usage_sync` `capped` (warn) | More count rows than two statements take (over 500 apps): the oldest days of the 7-day window waited | Tell the developer team before it matters (the copies need a bigger cap or more runs) |
+| `api_cron_budget` (warn, code `deferred`) | A job asked for more than its share of the run's 40: `cronBudget.deferred` names it, its work waits for its next run | None once; every run for an hour means a backlog grows faster than it drains, or a job's ceiling is wrong: tell the developer team |
+| `api_cron_budget` (error, code `subrequest_limit`) | The platform refused a call although the budget had room: a call the budget doesn't count (a redirect hop, a new call site) | Tell the developer team |
+| `out_of_budget` on a job's own line (`owner_allowance_check`, `near_relay_funds_check`, `jwks_sync_*`, `near_billing_*`, `usage_*`, `evm_*`) | That job's share ran out this run | None if `api_cron_budget` is a one-off; a safety check (`owner_allowance_check`, `near_relay_funds_check`) never should: tell the developer team |
 
 ### What to watch (Worker logs)
 

@@ -15,12 +15,15 @@
 // - Every endpoint's `eth_chainId` is checked before anything else is asked of it, kept per isolate for 10 minutes; a
 //   failed check is remembered for 30 s. An endpoint that answers for another chain is never read from or sent to.
 // - At most `maxRequests` fetches per client (one client per critical section; the free plan allows 50 subrequests
-//   an invocation). Each attempt times out; bodies are read as a stream and abandoned past 2 MiB.
+//   an invocation). Each attempt times out; bodies are read as a stream and abandoned past 2 MiB. A cron client also
+//   takes each fetch from its `budget` (D1141: the API cron's share for this chain) before it is sent, and throws
+//   OutOfBudget when none is left: nothing sent, the endpoint's chain check not marked failed.
 //
 // SECURITY: a URL can carry a provider's API key, so no URL, response body or node message is ever logged or put in
 // an error message. Errors carry a fixed message, the failure kind, and for `rpc_error` the JSON-RPC code, the node's
 // message (bounded, for the caller to classify, never logged here) and revert data.
 import { keccak_256 } from '@noble/hashes/sha3';
+import { type CallBudget, charge } from '../call-limit.ts';
 import type { Env } from '../env.ts';
 import { log } from '../log.ts';
 
@@ -236,8 +239,9 @@ export class SponsorChain {
   private readonly maxRequests: number;
   private id = 0;
   private used = 0;
+  private readonly budget: CallBudget | undefined;
 
-  constructor(chainId: number, endpoints: { read: string; broadcast: readonly string[] }, opts: { timeoutMs?: number; maxRequests?: number } = {}) {
+  constructor(chainId: number, endpoints: { read: string; broadcast: readonly string[] }, opts: SponsorChainOptions = {}) {
     if (!Number.isSafeInteger(chainId) || chainId <= 0) throw new Error('chainId must be a positive safe integer');
     if (!endpoints.read) throw new Error('No RPC endpoint');
     this.chainId = chainId;
@@ -245,6 +249,7 @@ export class SponsorChain {
     this.broadcastUrls = endpoints.broadcast.includes(endpoints.read) ? [...endpoints.broadcast] : [endpoints.read, ...endpoints.broadcast];
     this.timeoutMs = opts.timeoutMs ?? EVM_RPC_TIMEOUT_MS;
     this.maxRequests = opts.maxRequests ?? EVM_RPC_DEFAULT_MAX_REQUESTS;
+    this.budget = opts.budget;
   }
 
   /** Fetches made so far, and what is left of the budget. */
@@ -411,6 +416,8 @@ export class SponsorChain {
 
   private async post(url: string, method: string, params: unknown[]): Promise<Answer> {
     if (this.used >= this.maxRequests) return { kind: 'none' };
+    // A cron read past its share (D1141): thrown, never `none`, so no chain check is remembered as failed.
+    charge(this.budget);
     this.used++;
     const id = ++this.id;
     let text: string | null;
@@ -453,8 +460,15 @@ export class SponsorChain {
   }
 }
 
+export interface SponsorChainOptions {
+  timeoutMs?: number;
+  maxRequests?: number;
+  /** The API cron's share for this chain (D1141): reads only; a broadcast never passes one. */
+  budget?: CallBudget;
+}
+
 /** The client for a configured chain (sponsorRpcEndpoints). */
-export function sponsorChainFor(env: Env, chain: SponsorChainEndpoints, opts: { timeoutMs?: number; maxRequests?: number } = {}): SponsorChain {
+export function sponsorChainFor(env: Env, chain: SponsorChainEndpoints, opts: SponsorChainOptions = {}): SponsorChain {
   return new SponsorChain(chain.chainId, sponsorRpcEndpoints(env, chain), opts);
 }
 

@@ -7,6 +7,7 @@
 // a key, a signature or an address. RPC failures are EvmRpcError with a fixed message; the handlers answer them as
 // `502 evm_rpc_unavailable` and never echo a node's error text.
 import { keccak_256 } from '@noble/hashes/sha3';
+import type { CallBudget } from '../call-limit.ts';
 import type { Env } from '../env.ts';
 import { type EvmRejectionCause, type EvmRelayerErrorCode, type EvmRelayerLookup, type EvmRelayerSendAnswer, type EvmRelayerSendRequest, type EvmRelayerSent, type EvmRelayerStatus, evmRelayerError, evmRelayerName } from '../evm-relayer.ts';
 import { type EvmReceipt, type Hex, type SponsorChain, sponsorChainFor } from './sponsor-chain.ts';
@@ -73,15 +74,18 @@ export function blockTimestamp(chain: SponsorChainPort, blockNumber: bigint): Pr
   });
 }
 
-/** The chain's client (evm/sponsor-chain.ts sponsorChainFor: the keyed secret endpoint, else `rpc`). */
-const chainFromConfig = (env: Env, chain: Readonly<EvmSponsorChainConfig>): SponsorChainPort => sponsorChainFor(env, chain);
+/**
+ * The chain's client (evm/sponsor-chain.ts sponsorChainFor: the keyed secret endpoint, else `rpc`). `budget`: the API
+ * cron's share for the chain (D1141), each fetch taken from it; absent for every request.
+ */
+const chainFromConfig = (env: Env, chain: Readonly<EvmSponsorChainConfig>, budget?: CallBudget): SponsorChainPort => sponsorChainFor(env, chain, budget ? { budget } : {});
 
 // ---- The seam ----
 
 /** How the handlers reach the relayer and the chain. Tests replace these (and put them back); nothing else does. */
 export const sponsorPorts: {
   relayer: (env: Env, chainId: number) => EvmRelayerPort | null;
-  chain: (env: Env, chain: Readonly<EvmSponsorChainConfig>) => SponsorChainPort;
+  chain: (env: Env, chain: Readonly<EvmSponsorChainConfig>, budget?: CallBudget) => SponsorChainPort;
 } = { relayer: relayerFromBinding, chain: chainFromConfig };
 
 export const DEFAULT_SPONSOR_PORTS = Object.freeze({ relayer: relayerFromBinding, chain: chainFromConfig });

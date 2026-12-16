@@ -20,7 +20,7 @@ const fakeModules = (): readonly [unknown, unknown] => {
   return [{ Transaction }, { SuiGrpcClient }];
 };
 
-describe('loadMystenSui', () => {
+describe('loadMystenSui', { retry: 0 }, () => {
   it('loads the installed @mysten/sui (the dev pin, 2.23.2): Transaction and SuiGrpcClient', async () => {
     const [transactions, grpc] = await Promise.all([import('@mysten/sui/transactions'), import('@mysten/sui/grpc')]);
     const sui = await loadMystenSui();

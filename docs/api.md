@@ -1527,7 +1527,20 @@ and a code only: never an entry, an address, a salt or the path.
 signature}` (the sign-in's own session parameters: `salt` 16 to 64 bytes, `maxUses` up to the login's maximum). Order:
 the gate and per-IP limit → the body (`400 bad_request`; `stale_lookup` with `serverTimeMs`) → the switch (off:
 `{known: false}`) → the token as `/v1/login` checks it (its refusals as there) → the token's nonce is these session
-parameters' session nonce (`400 nonce_mismatch`) → the signature over the lookup message (`401 invalid_signature`)
+parameters' session nonce (`400 nonce_mismatch`) → the signature over the lookup message (`401 invalid_signature`).
+**A passkey proof in `jwt`** (D1088: `passkey:…`, the exact text the same sign-in's `/v1/login` carries) takes these
+three steps in its own order, each refusal the one `/v1/login` gives: passkeys on in the env and the app's
+`login_methods` naming `passkey` (`403 login_method_disabled`; `503 config_unavailable` when the app's methods can't
+be read) → the app's passkey stop and the address's block after a verifier mismatch, as `/v1/login` has them (each,
+or its read failing, `200 {known: false}`) → the proof read with no chain read: its form (`400 invalid_passkey_proof`), this app's passkey audience
+`passkey:<scope_id>` (`403 scope_mismatch`), not expired (`401 invalid_passkey_proof`), its nonce this session's
+(`400 nonce_mismatch`) → the signature over the lookup message, the proof's text in the token's place (`401
+invalid_signature`) → a registering proof (a sign-up: no record) is `200 {known: false}` here, before any chain read
+or budget → only then the proof verified as `/v1/login` verifies it (the passkey settings, an ordinary
+proof's record on both RPC providers agreeing; its refusals as there, with no relay margin). From the next step on a
+passkey is a token whose identity is `("passkey", sub)` and whose path is `{scope}#passkey#{sub}#0`; one more "no"
+of its own: its removal in the scope (`get_identity` on the first two providers, agreeing, never cached) in force or
+due, or unread, is `{known: false}`
 (since 2026-12-09, as `/v1/login` does (D979), the two views the next step reads that take nothing from the request,
 `get_config` and, for a token whose unverified `iss` is Google's, `get_issuer("google")`, are started once the switch
 is on and the token looks like a JWT naming a key, so they run beside the token and signature checks; each only when

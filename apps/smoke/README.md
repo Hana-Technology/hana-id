@@ -166,6 +166,10 @@ Login stages, in order:
 | `finish` | vault | switching to the new session, revoking the replaced share (not awaited), starting the share and record (not awaited), the events |
 | `port` | partner page | the `hana_login` round trip minus the vault's own time (postMessage both ways, queueing) |
 
+Two more, each only while the record has room (`LOGIN_TIMING_IF_ROOM`): `loading` (D1009: the window closed to the
+wallet ready) and `early` (D1088: the sign-in's answer, a Google token or a passkey's, reaching the vault to instant
+sign-in letting a returning wallet's result through; absent when nothing was let through).
+
 Login breakdown: `appRtt` / `appServer` (inside `app`: the `GET /v1/app` request it waited for, on the vault's clock,
 which may have started before the login / the API's own total) with `appServerGate` (D1 app + IP limiter),
 `appServerSettings` (the settings and login-methods rows) and `appServerChain` (`get_scope`, and `get_config` for a

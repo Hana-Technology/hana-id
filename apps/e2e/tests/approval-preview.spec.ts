@@ -21,7 +21,7 @@ import type { BrowserContext, Page, Route } from '@playwright/test';
 import { approvalContent } from '@hana-id/core';
 import { parseFunctionSignature } from '@hana-id/core/decode';
 import { type World, ZERO, addressAnswer, answer, approvalLog, itemReadKey, nftApprovalLog, nftTransferLog, operatorLog, permit2Log, permKey, transferLog, world } from '../../../packages/core/test/evm-preview/fake-node.ts';
-import { AUTH_ORIGIN, PARTNER_ORIGIN, PREVIEW_AUTH_ORIGIN, PREVIEW_ORIGINS, PREVIEW_RPCS, VAULT_ORIGIN } from '../src/stack.ts';
+import { API_URL, AUTH_ORIGIN, PARTNER_ORIGIN, PREVIEW_AUTH_ORIGIN, PREVIEW_ORIGINS, PREVIEW_RPCS, VAULT_ORIGIN } from '../src/stack.ts';
 import { animationsDone, expect, fontsLoaded, test, whoWhereOnFirstScreen } from './fixtures.ts';
 
 test.describe.configure({ retries: 0 });
@@ -269,6 +269,24 @@ test.describe('the EVM transaction preview, switched on (PREVIEW_ENV)', () => {
     expect(meta.replace(/&#39;|&apos;/gu, "'")).toContain(`connect-src https://mainnet.base.org https://horizon.stellar.org ${PREVIEW_ORIGINS.join(' ')}`);
     // The other pages are unchanged.
     for (const path of ['/login', '/export']) expect((await page.request.get(`${PREVIEW_AUTH_ORIGIN}${path}`)).headers()['content-security-policy'], path).not.toMatch(/e2e-preview/u);
+  });
+
+  test('/login with passkeys off (this host, D1088 review): its policy is `frame-ancestors \'none\'` alone, and the page loads under it; the main host’s /login (passkeys on) may reach the API', async ({ page }) => {
+    const off = (await page.request.get(`${PREVIEW_AUTH_ORIGIN}/login`)).headers()['content-security-policy'] ?? '';
+    expect(off).toContain("frame-ancestors 'none'");
+    expect(off).not.toContain('connect-src');
+    const on = (await page.request.get(`${AUTH_ORIGIN}/login`)).headers()['content-security-policy'] ?? '';
+    expect(on).toContain(`connect-src ${new URL(API_URL).origin}`);
+    const refused: string[] = [];
+    page.on('console', (m) => {
+      if (/Content Security Policy|Refused to/iu.test(m.text())) refused.push(m.text());
+    });
+    const res = await page.goto(`${PREVIEW_AUTH_ORIGIN}/login`);
+    expect(res?.status()).toBe(200);
+    expect(res?.headers()['content-security-policy']).toBe(off);
+    await expect(page.locator('body')).not.toBeEmpty();
+    await page.waitForTimeout(500);
+    expect(refused).toEqual([]);
   });
 
   test('window A: loading, then the estimate card; the guard restarts when it lands; the providers asked privately, at most 8 calls', async ({ page, context }) => {

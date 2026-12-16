@@ -144,6 +144,15 @@ export const LOGIN_TIMING_DETAILS = [
    * (TIMINGS_MAX_KEYS), so it is one of LOGIN_TIMING_IF_ROOM: added with `timingIfRoom`, never past the limit.
    */
   'loading',
+  /**
+   * Instant sign-in (D1088): from the sign-in's answer reaching the vault (the start of `verify`: a token, or a
+   * passkey's answer) to the early check's result for a returning wallet let through at the chain step (the moment an
+   * opted-in page may get `unconfirmedAddresses`: only its confirmed chains, and only with the app's setting on), on
+   * the vault's clock. Overlapped with `verify`, `scopeWait` and `chain`; absent when nothing was let through before
+   * the key (instant sign-in off, a first sign-in, no record, a check that failed or came too late). One of
+   * LOGIN_TIMING_IF_ROOM: never past the port's limit.
+   */
+  'early',
   /** The vault's own time, hana_login received → reply sent (the partner client takes it from its round trip). */
   'vault',
 ] as const;
@@ -224,7 +233,7 @@ export const TIMINGS_MAX_KEYS = 48;
  * together (test/timings.test.ts); these come on top, so they are left out of a record that is already full rather
  * than make it one a released SDK refuses (its `isTimings` has the same limit, and a refused record fails the reply).
  */
-export const LOGIN_TIMING_IF_ROOM: readonly (typeof LOGIN_TIMING_DETAILS)[number][] = ['loading'];
+export const LOGIN_TIMING_IF_ROOM: readonly (typeof LOGIN_TIMING_DETAILS)[number][] = ['loading', 'early'];
 /** `record` with `name: ms` added if it has room for one more entry (or has the entry already); else `record` as it is. */
 export function timingIfRoom(record: Record<string, number>, name: (typeof LOGIN_TIMING_IF_ROOM)[number], ms: number): Record<string, number> {
   if (!(name in record) && Object.keys(record).length >= TIMINGS_MAX_KEYS) return record;

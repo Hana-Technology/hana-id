@@ -108,7 +108,8 @@ const APP_LISTED: Limit[] = [{ name: 'listed:hour', windowMs: HOUR, max: PASSKEY
 // hour. Per reason, so that a harmless first row (`address_not_in_force` after an owner removal) does not silence a
 // more telling one (`address_list_disagrees`, `address_read_before_refusal`) for the rest of the hour.
 const uncountedAlertLimit = (reason: AddressRefusalReason): Limit[] => [{ name: `uncounted-alert:${reason}:hour`, windowMs: HOUR, max: 1 }];
-const IP_BLOCK_MARK = 'passkey-mismatch-block';
+/** The IP address's block after a verifier mismatch (a limiter mark): /v1/login and the lookup read it (D1088). */
+export const IP_BLOCK_MARK = 'passkey-mismatch-block';
 /**
  * Passkey relays that are open (sent, not yet answered), per IP address and per app; an address's slot is also kept
  * for an hour by a verifier mismatch. A slot is taken BEFORE every passkey relay, first-time or

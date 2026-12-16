@@ -79,7 +79,8 @@ const { wallet, unregister } = registerSodaxSolanaWallet(hana, { network: 'devne
 
 Call it once after `createHana`, only where Journear has told you Solana is on. Journear Passport then appears in
 every Solana wallet list on the page that reads the Wallet Standard (Sodax's wallet kit, `@solana/wallet-adapter-react`).
-No Solana library is needed. `unregister()` takes it out of every list; after it the wallet refuses everything (`4900`).
+No Solana library is needed. `unregister()` takes it out of every list; after it the wallet refuses everything (`4900`), even a request whose
+window was already open.
 
 - Connect signs the user in (call it from a click), then gives their Solana address. Silent connect (auto-connect)
   never opens a window. Where Solana is off: `4100`.

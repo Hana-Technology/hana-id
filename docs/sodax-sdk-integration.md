@@ -393,8 +393,8 @@ the Solana wallet-list entry (`registerSodaxSolanaWallet`, `src/solana-wallet.ts
 `solana:signTransaction` and `solana:signMessage`, each request run through core's own rule (`solanaTransaction`,
 `classifySolanaMessage`) before `hana.solana`, where the vault decides again; every Sodax call is refused before any
 window (`solana_not_one_instruction`, fixtures built as Sodax's `SolanaSpokeService` builds them). After `unregister`
-the wallet object refuses everything (4900), and the register helper joins each app once and at most 32 of them,
-reporting an app's failing unregister instead of throwing it. Tested through the real
+the wallet object refuses everything (4900), also a request whose window was open; the register helper joins each
+app once (no cap, which fakes could fill) and reports an app's failing unregister instead of throwing it. Tested through the real
 `@solana/wallet-standard-wallet-adapter-base` adapter that Sodax's kit uses (`test/solana-wallet.dom.test.ts`). Next:
 the Sui wallet-list entry (part 2), then the direct providers (parts 3, 4). Mainnet for both chains
 is studied, not built (D1133 point 2).

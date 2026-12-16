@@ -25,6 +25,7 @@ import {
   SOLANA_OFF,
   legacy,
   refusedFixtures,
+  windowGate,
   tokenSendIxs,
   transfer,
   unsignedLegacy,
@@ -318,12 +319,15 @@ describe('solana:signTransaction', () => {
       [sign({ account: null as never, transaction: bytes }), 4100, NOT_OURS],
       [sign(), -32602, 'Journear signs one transaction per request'],
       [sign({ account, transaction: bytes }, { account, transaction: bytes }), -32602, 'Journear signs one transaction per request'],
-      [sign({ account, transaction: base64Encode(bytes) as never }), -32602, 'transaction must be bytes or a base64 string'],
+      [sign({ account, transaction: base64Encode(bytes) as never }), -32602, 'transaction must be bytes (a Uint8Array)'],
     ];
     for (const [p, code, message] of cases) {
       const e = await rejection(p);
       expect([e.code, e.message]).toEqual([code, message]);
     }
+    await f['standard:disconnect'].disconnect();
+    const e = await rejection(sign({ account, transaction: bytes }));
+    expect([e.code, e.message]).toEqual([4100, NOT_OURS]); // a disconnected list
     expect(vault.calls).toEqual([]);
   });
 
@@ -418,6 +422,62 @@ describe('after unregister', () => {
     expect(change).toHaveBeenCalledTimes(1);
     expect(vault.calls).toEqual([]);
     expect(hana.login).toHaveBeenCalledTimes(1);
+  });
+
+  describe('while the window is open', { retry: 0 }, () => {
+    const plain = () => unsignedLegacy(legacy([transfer()]));
+    const text = () => new TextEncoder().encode('hi');
+
+    it('unregister: signTransaction and signMessage return nothing; each is refused (4900) when the window answers', async () => {
+      const { f, vault, account, unregister } = await connected();
+      const gate = windowGate(vault);
+      const tx = rejection(f['solana:signTransaction'].signTransaction({ account, transaction: plain() }));
+      const msg = rejection(f['solana:signMessage'].signMessage({ account, message: text() }));
+      expect(vault.calls.map((c) => c.method)).toEqual(['solana_signTransaction', 'solana_signMessage']);
+      unregister();
+      gate.answer();
+      for (const e of [await tx, await msg]) expect([e.code, e.message]).toEqual([4900, UNREGISTERED]);
+    });
+
+    it('disconnect: both are refused (4100) when the window answers', async () => {
+      const { f, vault, account } = await connected();
+      const gate = windowGate(vault);
+      const tx = rejection(f['solana:signTransaction'].signTransaction({ account, transaction: plain() }));
+      const msg = rejection(f['solana:signMessage'].signMessage({ account, message: text() }));
+      await f['standard:disconnect'].disconnect();
+      gate.answer();
+      for (const e of [await tx, await msg]) expect([e.code, e.message]).toEqual([4100, NOT_OURS]);
+    });
+
+    it('another user signs in: both are refused (4100) when the window answers', async () => {
+      const { f, vault, account, hana } = await connected();
+      const gate = windowGate(vault);
+      const tx = rejection(f['solana:signTransaction'].signTransaction({ account, transaction: plain() }));
+      const msg = rejection(f['solana:signMessage'].signMessage({ account, message: text() }));
+      hana.set(SIGNED_IN_OTHER);
+      gate.answer();
+      for (const e of [await tx, await msg]) expect([e.code, e.message]).toEqual([4100, NOT_OURS]);
+    });
+
+    it('sign-out: both are refused (4100, hana.solana’s words) when the window answers', async () => {
+      const { f, vault, account, hana } = await connected();
+      const gate = windowGate(vault);
+      const tx = rejection(f['solana:signTransaction'].signTransaction({ account, transaction: plain() }));
+      const msg = rejection(f['solana:signMessage'].signMessage({ account, message: text() }));
+      hana.set(null);
+      gate.answer();
+      for (const e of [await tx, await msg]) expect([e.code, e.message]).toEqual([4100, OFF_WORDS]);
+    });
+
+    it('nothing changes: both resolve', async () => {
+      const { f, vault, account } = await connected();
+      const gate = windowGate(vault);
+      const tx = f['solana:signTransaction'].signTransaction({ account, transaction: plain() });
+      const msg = f['solana:signMessage'].signMessage({ account, message: text() });
+      gate.answer();
+      expect(await tx).toHaveLength(1);
+      expect(await msg).toHaveLength(1);
+    });
   });
 
   it('a script that registered the wallet object elsewhere, and kept that unregister, still gets refusals', async () => {

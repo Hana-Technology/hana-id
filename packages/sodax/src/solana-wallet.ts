@@ -17,7 +17,9 @@
 // Solana (a deposit, a message to the hub) is refused by the rule before any window.
 //
 // Registering hands the wallet object to every script on the page, so `unregister` is the boundary: after it, every
-// feature refuses (4900) and `accounts` is empty, whoever still holds the object or registered it elsewhere.
+// feature refuses (4900) and `accounts` is empty, whoever still holds the object or registered it elsewhere. A request
+// whose window is open when the wallet is unregistered, the list disconnected or the user changes is refused when the
+// window answers: its result is never returned.
 //
 // The Wallet Standard types below are written out (no Solana or Wallet Standard package at run time or in the published
 // declarations); test/solana-wallet.test.ts checks they fit `@solana/wallet-standard-features` and the wallet adapter's
@@ -105,6 +107,8 @@ const UNREGISTERED = 'This Journear Passport wallet was unregistered';
 const ONE_TRANSACTION = 'Journear signs one transaction per request';
 /** Developer-facing: more or fewer than one message in a call. */
 const ONE_MESSAGE = 'Journear signs one message per request';
+/** Developer-facing: the Wallet Standard input is bytes only (hana.solana also takes base64; this path doesn't). */
+const TRANSACTION_BYTES = 'transaction must be bytes (a Uint8Array)';
 /** The words hana.ethereum uses for an account that isn't the user's. */
 const NOT_OURS = 'The address is not the Journear Passport account';
 
@@ -198,6 +202,12 @@ export function registerSodaxSolanaWallet(hana: SodaxSolanaHana, config: SodaxSo
     return address;
   };
 
+  /** After an await: still registered, still connected, still the same user (as before it), or the refusal. */
+  const still = (input: unknown, address: string): void => {
+    alive();
+    if (ours(input) !== address) throw new HanaError(ErrorCode.unauthorized, NOT_OURS);
+  };
+
   const connect = async (input?: { readonly silent?: boolean }): Promise<{ readonly accounts: readonly StandardWalletAccount[] }> => {
     alive();
     if (isObject(input) && input.silent === true) {
@@ -235,9 +245,12 @@ export function registerSodaxSolanaWallet(hana: SodaxSolanaHana, config: SodaxSo
     const address = ours(input);
     const { transaction, chain: asked } = input as SodaxSolanaSignTransactionInput;
     if (asked !== undefined && asked !== chain) throw new HanaError(RpcCode.invalidParams, networkMessage(network));
-    if (!(transaction instanceof Uint8Array)) throw new HanaError(RpcCode.invalidParams, 'transaction must be bytes or a base64 string');
+    if (!(transaction instanceof Uint8Array)) throw new HanaError(RpcCode.invalidParams, TRANSACTION_BYTES);
     // No await before this call: the rule, then the vault's request, in the caller's click.
     const signed = await signSolanaTransaction(hana, network, address, Uint8Array.from(transaction));
+    // While the window was open the wallet may have been unregistered, the list disconnected or the user changed: the
+    // signature then goes to no one (the vault still signed what the user approved, and it is never broadcast here).
+    still(input, address);
     return [{ signedTransaction: base64Decode(signed.signedTransaction) }];
   };
 
@@ -251,7 +264,8 @@ export function registerSodaxSolanaWallet(hana: SodaxSolanaHana, config: SodaxSo
     const bytes = Uint8Array.from(message);
     checkSolanaMessage(bytes, address);
     const r = await hana.solana.signMessage({ message: bytes });
-    // The vault signs with the session's key: a user switched meanwhile is not the account asked for.
+    // As for a transaction; and the vault signs with the session's key, so a switched user is not the account asked for.
+    still(input, address);
     if (!bytesEqual(r.publicKey, parseSolanaAddress(address))) throw new HanaError(ErrorCode.unauthorized, NOT_OURS);
     return [{ signedMessage: r.signedMessage, signature: r.signature, signatureType: 'ed25519' }];
   };

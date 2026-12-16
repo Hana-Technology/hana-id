@@ -3069,7 +3069,8 @@ const evmProvider = createSodaxEvmProvider(hana, { chainId: 8453, rpcUrl });    
   `data.reason` and words as `hana.solana.signTransaction` ([section 8](#8-signing); Sodax's calls are
   `solana_not_one_instruction`). Sodax itself runs on Solana mainnet, which Journear doesn't sign for yet, so in a
   live Sodax app the wallet is listed and its sends are refused. After `unregister()` every request to the wallet
-  object is refused with `4900`, whoever still holds it.
+  object is refused with `4900`, whoever still holds it; a request whose window is still open then, or when the
+  list disconnects or another user signs in, is refused when the window answers.
 
 ## 12. Test and live keys
 

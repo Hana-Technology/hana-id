@@ -6,7 +6,7 @@
 import type { Wallet, WalletAccount } from '@wallet-standard/base';
 import { HANA_ID_ICON, HANA_ID_NAME } from '@hana-id/web';
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
-import { MAX_STANDARD_APPS, STANDARD_WALLET_ICON, type StandardWallet, type StandardWalletAccount, type StandardWalletWindow, registerStandardWallet } from '../src/wallet-standard.ts';
+import { STANDARD_WALLET_ICON, type StandardWallet, type StandardWalletAccount, type StandardWalletWindow, registerStandardWallet } from '../src/wallet-standard.ts';
 
 type Apps = Awaited<typeof import('@wallet-standard/app')>;
 
@@ -178,16 +178,18 @@ describe('registerStandardWallet', () => {
     expect(app.get()).toEqual([]);
   });
 
-  it(`joins at most ${MAX_STANDARD_APPS} apps, so fake app-ready events can't grow it without end`, () => {
+  it('fake app-ready events can’t hide the wallet from a real app that starts later (no cap to fill), and each leaves on unregister', async () => {
     const win = page();
-    const unregister = registerStandardWallet(wallet(), win);
-    const apis = Array.from({ length: MAX_STANDARD_APPS + 10 }, () => ({ register: vi.fn(() => vi.fn()) }));
-    for (const api of apis) win.dispatchEvent(Object.assign(new Event('wallet-standard:app-ready'), { detail: api }));
-    expect(apis.filter((a) => a.register.mock.calls.length === 1)).toHaveLength(MAX_STANDARD_APPS);
-    expect(apis.slice(MAX_STANDARD_APPS).every((a) => a.register.mock.calls.length === 0)).toBe(true);
+    const w = wallet();
+    const unregister = registerStandardWallet(w, win);
+    const fakes = Array.from({ length: 200 }, () => ({ register: vi.fn(() => vi.fn()) }));
+    for (const api of fakes) win.dispatchEvent(Object.assign(new Event('wallet-standard:app-ready'), { detail: api }));
+    expect(fakes.every((a) => a.register.mock.calls.length === 1)).toBe(true);
+    const app = (await appCopy()).getWallets();
+    expect(app.get()).toEqual([w]);
     unregister();
-    const lefts = apis.slice(0, MAX_STANDARD_APPS).map((a) => a.register.mock.results[0]?.value as ReturnType<typeof vi.fn>);
-    expect(lefts.every((l) => l.mock.calls.length === 1)).toBe(true);
+    expect(app.get()).toEqual([]);
+    expect(fakes.every((a) => (a.register.mock.results[0]?.value as ReturnType<typeof vi.fn>).mock.calls.length === 1)).toBe(true);
   });
 
   it('keeps two wallets apart', async () => {

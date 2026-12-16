@@ -15,6 +15,7 @@ import { STELLAR_MAINNET_PASSPHRASE } from '../src/networks.ts';
 import { type OwnAddresses, isOwnAddresses, newRequestId, ownAddressesOf, parseWindowMessage } from '../src/protocol.ts';
 import { SODAX } from '../src/sodax-deposit.ts';
 import { OTHER, USER, i128, invocation, sorobanData, sourceAuth, txBytes } from './stellar-fixtures.ts';
+import { baseSwapWith } from './sodax-subjects.ts';
 
 interface EvmTx {
   readonly to: Hex;
@@ -84,9 +85,22 @@ describe('the vault sends ownAddresses (sodaxOwnAddresses)', () => {
     expect(Object.keys(own!).sort()).toEqual(['evm', 'stellar']);
   });
 
-  it('not beside a Sodax deposit with no hub calls, or a partner-fee swap the reader doesn’t read yet', () => {
+  it('beside every partner-fee swap the SDK builds (one fee entry, read whole: piece D), both ways', () => {
+    const fees = FIXTURES.swaps.filter((s) => s.fee !== 'none');
+    expect(fees).toHaveLength(36);
+    for (const c of fees) expect(sodaxOwnAddresses(subjectOf(c), WALLETS, OPTIONS), `${c.name} ${c.fee}`).toEqual(WALLETS);
+  });
+
+  it('not beside a Sodax deposit with no hub calls, or a swap whose intent data is anything but one fee entry', () => {
     expect(sodaxOwnAddresses(evmSubject(plainDeposit()), WALLETS, OPTIONS)).toBeNull();
-    for (const c of FIXTURES.swaps.filter((s) => s.fee !== 'none')) expect(sodaxOwnAddresses(subjectOf(c), WALLETS, OPTIONS), `${c.name} ${c.fee}`).toBeNull();
+    const c = FIXTURES.swaps.find((s) => s.name === 'Base USDC → Stellar XLM' && s.fee === 'amount')!;
+    const entry = (fee: bigint, receiver: string) => `0x01${fee.toString(16).padStart(64, '0')}${receiver.slice(2).toLowerCase().padStart(64, '0')}` as Hex;
+    const fee = entry(1000n, '0x3333333333333333333333333333333333333333');
+    // The control: the capture's own fee entry, re-encoded, is read.
+    expect(sodaxOwnAddresses(evmSubject(baseSwapWith(c as never, (i) => ({ ...i, data: fee }))), WALLETS, OPTIONS)).toEqual(WALLETS);
+    for (const data of [`0x00${fee.slice(4)}`, `0x02${fee.slice(4)}`, `0x03${fee.slice(4)}`, `0x07${fee.slice(4)}`, `${fee}00`, fee.slice(0, -2), entry(0n, '0x3333333333333333333333333333333333333333'), entry(1000n, '0x0000000000000000000000000000000000000000')] as Hex[]) {
+      expect(sodaxOwnAddresses(evmSubject(baseSwapWith(c as never, (i) => ({ ...i, data }))), WALLETS, OPTIONS), data).toBeNull();
+    }
   });
 
   it('not when what comes out goes to someone else, or the deposit lands in another hub wallet', () => {

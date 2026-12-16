@@ -3655,7 +3655,8 @@ read the field, with their switch on ("Reviewed program calls").
   `packages/core/src/sodax-own-addresses.ts` `sodaxOwnAddresses` reads, with the shared Sodax reader's full checks
   (`readSodaxDeposit` with the session's two addresses as receivers, the reviewed Sodax assets of `MAINNET_DEMO`, the
   vault's server-corrected time), as a Sodax swap or the USDC bridge on Base or Stellar paying the user's own wallet,
-  signed by the session's own address on that chain. Every other request (a plain deposit with no hub calls, a fee, a
+  signed by the session's own address on that chain. A swap may carry one partner fee entry, read whole (`fees:
+  'read'`, piece D, D1089). Every other request (a plain deposit with no hub calls, other intent data, a
   swap to someone else, a deadline over an hour away, anything that isn't Sodax) carries no field, so its message is
   exactly the one older windows take. It never refuses or throws; signing is unchanged. Sponsored EVM actions never
   carry it.
@@ -3703,27 +3704,38 @@ entry without its two-person review counts as absent.
   (`readSodaxDeposit`, piece A) over the table, with the user's own addresses (piece B's `ownAddresses`, used only when
   the signing chain's one is the request's `address`). A card needs a live entry for the program and the reading's
   kind, delivery on the entry's chain to the user's own account, no extra native value, and for a swap the deposit,
-  the approved amount and the intent's input equal (a bridge: the exact amount delivered). Its own red lines: W7
+  the approved amount and the intent's input equal (a bridge: the exact amount delivered); with a partner fee (piece
+  D), the input and the fee together equal to both, and the entry's review covering the fee (`reviewCoversFees`: its
+  `fees` names exactly `SODAX_FEE_READING`'s implementation and code hash). Its own red lines: W7
   "Journear can't check who gets paid." when the payout goes to a chain the table doesn't list; W8 "This pays someone
   else, not you." when the hub wallet, intent creator or source isn't the signer's own (from the bytes alone). A
   receiver that isn't the user's would be W8 too, but only with `ownAddresses`, which the vault never sends for one,
-  so in practice that request shows today's red (kept so by the Tech Lead, D1081). Anything else (a partner fee, a
-  second operation, a fee-bump, another network, no `ownAddresses`) is today's window. `nowMs` is the device's clock;
+  so in practice that request shows today's red (kept so by the Tech Lead, D1081). Anything else (a fee the entry's
+  review doesn't cover, intent data that isn't one fee entry, a second operation, a fee-bump, another network, no `ownAddresses`) is today's window. `nowMs` is the device's clock;
   the deadline check that counts is the vault's, made before it sends `ownAddresses`.
 - **In the summary** (`summarizeApproval` with `ctx.reviewedPrograms` and `nowMs`; `reviewedSummary`): a card replaces the
   generic warning with the entry's title and two movements: what leaves to the program by its verified name, and what
   arrives (`at least` for a swap) with `network` and the user's account there; `reviewedCall` carries the hub wallet,
-  intent id and deadline for the details. A red reading keeps today's view but its own line in place of "can't check".
+  intent id and deadline for the details. A swap with a partner fee adds a third movement, `direction: 'fee'` (the fee
+  in the input token, to its receiver on Sonic, `partOf` what is sent), and the amber warning `high_fee` (W9, "The
+  fee is {n}% of what you send.") when the fee is above 1% of the deposit. A red reading keeps today's view but its own
+  line in place of "can't check".
 - **In the window** (`approve-page.ts`, `render-approval.ts`, the switch `HanaEnv.reviewedPrograms`): with the switch on
   it passes the request's `ownAddresses` and the window's list and notes (`auth/reviewed-list.ts`, core's own) to the renderer;
   the card's "To" shows "Your account" with the whole address, "On Stellar"/"On Base" under what arrives, the details
   "Your Sodax hub wallet", "Intent ID" and "Deadline". When the card shows, the mainnet demo banner drops its "Swaps on
   Sodax…", "Moves … from Base to Stellar…" and "Minimum you receive…" lines (its warning stays). Piece 3's buttons follow
-  the card: plain on a card, "Reject" first on W7/W8. The approval digest and the bytes are the same either way. Not in
-  it: the fee row (piece D, waits on S2) and "If it can't finish, Sodax sends your money back." (waits on S1).
+  the card: plain on a card, "Reject" first on W7/W8. The fee's group "Fee" comes after "You get": the amount with no
+  sign, "Part of the {amount sent}", "To" and the receiver whole (never "Your account"); an amber W9 keeps piece 3's
+  buttons plain. The approval digest and the bytes are the same either way. Not in it: "If it can't finish, Sodax
+  sends your money back." (waits on S1).
+- **The partner fee's basis** (piece D, D1089): `SODAX_FEE_READING` pins the intents implementation and runtime code
+  hash Journear read the fee lines from (Sonicscan's verified source), equal to the upgrade watch's `sodax-intents`
+  record (a core test); `check-reviewed-programs` names "the partner fee row" when that program differs. The draft for
+  the two people is `docs/program-review-drafts/sodax-intents-fee.md`.
 
 Tests: `packages/core/test/reviewed-programs.test.ts` (the SDK's own bytes for every pair with each fee mode and both
-bridges; the sample partner's own requests, `fixtures/sodax-sample-requests.json` from `capture-sample-requests.mjs`;
+bridges; the fee row under a review that covers it, W9, and every fee shape that stays red; the sample partner's own requests, `fixtures/sodax-sample-requests.json` from `capture-sample-requests.mjs`;
 unsigned is today's; the review records against the real files; what the vault sends; P6's wrong networks; one-byte
 mutations; the bridge one field at a time), `packages/web/test/auth/reviewed-programs.test.ts`,
 `apps/e2e/tests/approval-reviewed-programs.spec.ts` (a test-only fixture re-exported by a copy of the window's list,

@@ -711,9 +711,30 @@ wait on S1.
 | Its deposit to a hub wallet, or an intent creator or source, that isn't the user's (from the bytes) | red: "This pays someone else, not you." | the red box |
 | Its payout to another account (the vault sends no `ownAddresses` then) | today's red box (W8 here would need a fact from the vault; kept as is by the Tech Lead, D1080, D1081) | the red box |
 | Its payout to a chain Journear can't read | red: "Journear can't check who gets paid." | the red box |
-| A partner fee, another network, no `ownAddresses`, anything else | today's window | |
+| A partner fee the entry's review doesn't cover, other intent data, another network, no `ownAddresses`, anything else | today's window | |
 
 With piece 3 on, a card has the usual buttons and W7/W8 put "Reject" first. When the card shows, the mainnet demo
-banner keeps its warning and drops the lines the card now says. Not in it: the fee row (piece D, S2) and "If it can't
-finish, Sodax sends your money back." (S1). Screenshots (420 and 320 px, a test-signed list):
+banner keeps its warning and drops the lines the card now says. Not in it: "If it can't finish, Sodax sends your
+money back." (S1). Screenshots (420 and 320 px, a test-signed list):
 `apps/e2e/tests/approval-reviewed-programs.spec.ts` with `HANA_SHOTS_DIR`.
+
+## Piece 6 as built, piece D: the partner fee row (D1089; built, behind piece C's gates, every entry unsigned)
+
+Branch `feat/sodax-fee-row` (2026-12-16). The Tech Lead decided to build it from Journear's own reading of Sodax's
+intents contract instead of waiting for S2 (D1089, amending D1078 decision 2). The reading: the implementation behind
+Sonic's intents proxy, `0x6695…b512`, runtime code `0xf5b99b66…cdce4dd` (the upgrade watch's record, re-read from both
+providers on 2026-12-16), source as verified on Sonicscan. The contract pulls `inputAmount + fee` of the input token
+when the intent is created, pays exactly `fee` to the entry's `receiver` on the fill that completes it, and checks
+neither. Reference: `architecture.md`, `security.md` and `operations.md` "Reviewed program calls".
+
+| Swap (entry signed, its review covering the fee, switch on, `ownAddresses`) | Shown |
+|---|---|
+| One fee entry, input plus fee exactly the deposit, fee at most 1% of it | the card, then a "Fee" group: the token, "Part of the 1 USDC", the amount ("0.01", no sign), "To" and the receiver whole |
+| The same, fee above 1% | the same, with the amber line "The fee is 12% of what you send." above the card (rounded up to two decimals); piece 3's buttons stay plain |
+| An array envelope (one entry or several, equal or not), a hook, a delivery entry, an unknown type, a zero fee or receiver, a byte more or less, sums that don't add up, an input of 0 | today's red window |
+| The entry signed without `fees`, or with `fees` naming other code | today's red window (the same swap without a fee keeps its card) |
+
+The vault now sends `ownAddresses` beside a swap with one fee entry (otherwise the row could never show); the mainnet
+demo still refuses every fee. The fee row needs the swap entries' own gates too (S1, two people), so nothing shows yet.
+`check-reviewed-programs` names "the partner fee row" when the intents contract differs from the record. Draft for the
+two people: `docs/program-review-drafts/sodax-intents-fee.md`. Screenshots: the same spec (`card-partner-fee-*`).

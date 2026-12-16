@@ -5111,7 +5111,8 @@ pays the user; only with their switch on and an entry signed does anything on sc
   or `stellar_tx` request; never on the consent screen. Anything else refuses the whole message.
 - **When it is sent**: only for a request the shared reader's full checks (`readSodaxDeposit` with the session's own
   addresses as receivers, never the window's display-only mode or a per-chain helper) read as a swap or the bridge,
-  for every app. Every other request is the older message byte for byte. The decision never refuses or throws, so
+  for every app. A swap may carry exactly one partner fee entry, read whole (piece D, D1089): the fee goes to the
+  partner's receiver, never to the user, so it changes nothing the field proves; the window shows it in its own row. Every other request is the older message byte for byte. The decision never refuses or throws, so
   signing is unchanged for every app (R11). The hub-call reading behind it is internal now (`hubCalls`): the exported
   `readSodaxHubCalls` and the demo's `checkSodaxHubCalls`, which read hub calls with no contract or network check,
   were removed (a low from piece A's review).
@@ -5147,8 +5148,9 @@ call, so it rests on gates that all fail closed:
 - **The window's own reading only**: the card comes from the window's decoding of the bytes it signs (the shared
   reader, piece A), checked against the pinned table and the entry's program and chain; nothing from the partner page
   is read. The user's own addresses come from the vault (above, piece B); without them there's no card.
-- **Exact or not at all**: a swap's deposit, approved amount and intent input must be equal, the payout on the entry's
-  chain to the user's own account, no partner fee, no extra native value, one operation (no fee-bump). The same bytes
+- **Exact or not at all**: a swap's deposit, approved amount and intent input must be equal (with a partner fee: the
+  input and the fee together), the payout on the entry's chain to the user's own account, no extra native value, one
+  operation (no fee-bump). The same bytes
   on any other network (Base Sepolia, OP, BNB, Polygon, Arbitrum, Ethereum, an unknown chain, Stellar's testnet) match
   no entry (P6's test). A one-byte change to the calldata or the hub data never gives a card that says something else.
 - **Money that leaves the user is never shown as theirs** (the plan's decision 1: red, no card): a deposit into a hub
@@ -5162,8 +5164,23 @@ call, so it rests on gates that all fail closed:
 - **The deadline hour that counts is the vault's**: the window reads with the device's clock, but the vault checks a
   swap's deadline (at most an hour away) on its server-corrected clock before it sends `ownAddresses`, and without
   them there is no card. A wrong device clock can only take a card away (test).
-- **What isn't claimed**: that Sodax's solver fills the intent, the refund path (S1), or any fee beyond the partner fee
-  being zero (S2). The digest is unchanged: the card decides what is shown, never what is signed.
+- **The partner fee is shown, never judged** (piece D, D1089): the contract pays exactly the fee entry's `fee`, in the
+  input token, to its `receiver`, only when the intent is filled, and checks neither (Journear's reading of the
+  intents implementation's verified source, pinned with its code hash as `SODAX_FEE_READING`). So the card shows the
+  fee and its receiver whole, adds the amber "The fee is {n}% of what you send." above 1%, and claims nothing about
+  the receiver. It shows only under an entry whose review covers the fee (`fees` equal to the pin, which a core test
+  holds equal to the upgrade watch's record), and only for exactly one 65-byte fee entry with the sums exact. An array
+  envelope (where the chain pays the first fee entry that isn't fee 0 to the zero address, so an all-zero entry
+  first hides the one that is paid), a hook, a delivery entry, an unknown type, a zero fee or
+  receiver, or any byte more or less is today's red. A partner page that sets a large fee gets the amber line; one
+  that hides a fee can't (the fee is in the bytes, and anything not read is red).
+- **What isn't claimed**: that Sodax's solver fills the intent, the refund path (S1), or that the fee receiver is the
+  partner (nothing on chain says whose it is). The partner fee row rests on the code read on 2026-12-16; an upgrade
+  of the intents contract is open issue (u). **The window can't see an upgrade**: the pin is in the deployed build,
+  not read from the chain, so after Sodax upgrades the intents contract every deployed window keeps showing the row
+  (and the swap cards) until a person runs `check-reviewed-programs`, switches the reviewed calls off and redeploys
+  the pages. The digest is unchanged: the card decides what is shown, never what is
+  signed.
 - **The e2e suite's test-signed list** lives in `apps/e2e/src/reviewed-calls-fixture.ts` (its records name notes that
   don't exist, with a fixed test hash its own notes table holds). Only a copy of the web package built for one e2e env
   re-exports it (`apps/e2e/src/stack.ts` `withSignedReviewedCalls`); no deployed build is made from it. Tests check
@@ -7510,15 +7527,19 @@ agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.
   0 and whose three signers of weight 1 meet thresholds of 2: **2 of 3**, no timelock seen. That this `Admin` is what
   can replace the contract's Wasm is assumed, not confirmed (no public source).
 - What it gives: after an upgrade the same request bytes can do something else (send the deposit elsewhere, let
-  anyone fill an intent), and the window would read them exactly as before. The owner can also choose which solvers
-  fill and add spoke chains; those are not watched, nor the Stellar contract's `Connection`, `Executor` and `RateLimit`
+  anyone fill an intent, take a different partner fee than the bytes say), and the window would read them exactly as
+  before. The owner can also choose which solvers fill and add spoke chains, and on the intents contract move what it
+  holds for pending intents, their fees included (`ownerCancelIntent`, `rescueToken`, read for piece D); those are not
+  watched, nor the Stellar contract's `Connection`, `Executor` and `RateLimit`
   settings.
 - What exists: `check-reviewed-programs <env>` (also `deploy-check <env> --only reviewed-programs`) compares the
   implementation, code hashes, owner and the Safe's signers, modules, guard and fallback handler (EVM) and the Wasm
   hash and admin's signers (Stellar) with the record, read-only, after checking that both providers are fresh and
-  close to each other; any difference, a disagreement, a stale or lagging provider or an empty answer fails, and the runbook says to switch the
+  close to each other; any difference, a disagreement, a stale or lagging provider or an empty answer fails, names the
+  reviewed readings the program carries (the partner fee row for the intents contract), and the runbook says to switch the
   reviewed calls off (simpler approvals piece 6's `approvalWindow.reviewedPrograms`, once built) until a re-review. It
-  detects only when someone runs it; nothing alerts by itself until a watchdog probe exists. Not known (asked of
+  detects only when someone runs it; nothing alerts by itself until a watchdog probe exists. Until then a deployed
+  window keeps showing the reviewed cards and the partner fee row after an upgrade: the window itself reads no chain. Not known (asked of
   Sodax, S4): who the signers are, and whether upgrades are announced.
 
 **(r) The mainnet demo's USDC bridge didn't bind the spoke `to` (the hub wallet). Fixed, live on sandbox-dev (D476; security review of 2026-11-09, High).** A compromised page on the allowed app could build a correct bridge with the user's own recipient and set `to` to another hub wallet: the funds are delivered there first, and the popup still showed the user's own recipient. `checkBridgeCalls` now requires `to` to be exactly the signing address's own hub wallet, computed offline (`sodaxHubWallet`, the same maths in the vault and the popup, no network read at signing), so the vault refuses before any popup and the popup names a recipient only once the hub wallet is verified. Tests: `packages/core/test/mainnet-demo.test.ts` (the factory's own answers as vectors; empty, wrong length, another user's, the wrong chain's relay id, both directions and both modes), `packages/web/test/vault/mainnet-demo.test.ts`, `packages/web/test/auth/approve-page.test.ts`. Residual: the formula is what the factory's UUPS implementation `0x0b45be992010f95d428c03cc67751827ed65cf9a` computes on 2026-11-09; the owner can upgrade it, and a change that alters the derivation makes bridges refused until the formula is reviewed and rebuilt (fail closed). The check proves the address, not the wallet's code. Extended to swaps and plain deposits (from `fix/demo-swap-hub-wallet`, live on sandbox-dev, D492): the check now sits in `checkSodaxHubCalls` and covers every Sodax deposit, so a factory upgrade that changes the derivation refuses them all. A swap's intent is bound with it: creator, source, destination, solver, data and output asset (D492), closing the spec's R5 for where a swap's output goes. Still open: the intent's minimum output isn't enforced, so a compromised page can set it to almost nothing and a filler could take the deposit for dust, bounded by the $9.99 cap. The popup shows the minimum, so the user can see it before approving.

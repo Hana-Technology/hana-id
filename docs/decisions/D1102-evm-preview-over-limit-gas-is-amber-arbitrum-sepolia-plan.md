@@ -1,5 +1,5 @@
 ### D1102. EVM preview: over-limit gas is amber; Arbitrum Sepolia plan answers
-- Date 2026-12-16 · Status: **decided by the Tech Lead 2026-12-16** (the four questions of the Arbitrum Sepolia design study, relayed via the hana-id-decisions session); Q1 built on `feat/evm-preview-gas-cap`, not merged; Q2 to Q4 are for the later Arbitrum Sepolia build · Branch: `feat/evm-preview-gas-cap` · Continues D976, D1096, D1101
+- Date 2026-12-16 · Status: **decided by the Tech Lead 2026-12-16** (the four questions of the Arbitrum Sepolia design study, relayed via the hana-id-decisions session); Q1 built on `feat/evm-preview-gas-cap`, merged into `next` 2026-12-16 (PR 461), not deployed; Q2 to Q4 went into the Arbitrum Sepolia build (D1107, PR 465, merged, not deployed) · Branch: `feat/evm-preview-gas-cap` · Continues D976, D1096, D1101
 - **Decision.**
   1. **Q1, now, as its own change: a transaction asking for more gas than its network allows in one transaction is not
      tried, and shows the existing amber line** ("Journear couldn't try this out first. Approve only if you expected

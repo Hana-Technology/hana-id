@@ -1,7 +1,9 @@
 ### D1096. Transaction preview phases 5 and 6: double-check every approval; OP Sepolia first
 - Date 2026-12-16 · Status: **decided by the Tech Lead 2026-12-16** (relayed via the hana-id-decisions session: "all
   recommended" on the plan's nine questions) · Branch: `docs/decisions-console-p2-chains` · Continues D976 (the EVM
-  preview's six phases) and D1076 · Built: nothing yet
+  preview's six phases) and D1076 · Built: phase 5 with phase 6's first candidate, OP Sepolia (PR 455, with D1100
+  and D1101), and Arbitrum Sepolia as a second probe-only candidate (PR 465, D1107), both merged into `next`
+  2026-12-16, not deployed
 - **Decision, phase 5 ("double-check every approval").** On windows whose card already says exactly what moves (a plain
   coin send, a listed token's transfer or approval, a collectible send), the preview's test run happens silently.
   1. Only on a mismatch the existing red line shows ("more leaving" / "also lets someone take"), **with the test run's

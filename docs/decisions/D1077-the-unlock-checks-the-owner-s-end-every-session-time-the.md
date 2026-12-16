@@ -1,6 +1,7 @@
 ### D1077. The unlock checks the owner's end-every-session time: the Tech Lead's answers to the five questions
 - Date 2026-12-15 · Status: **decided by the Tech Lead 2026-12-15 ("approve all as recommended"); built on
-  `feat/unlock-sessions-valid-from` (migration 0050), not merged, not deployed** · Branch: `feat/unlock-sessions-valid-from`
+  `feat/unlock-sessions-valid-from` (migration 0050), merged into `next` 2026-12-15 (PR 422) and deployed to
+  sandbox-dev the same day (tag `sandbox-dev-2026-12-15c`, migration 0050 applied); in no other env** · Branch: `feat/unlock-sessions-valid-from`
 - **Decision.** The vault's unlock (page load and `wake`) and the touch stop handing `K_s` back for a session the
   owner's `set_sessions_valid_from_ms` ("end every session") has ended. That is the part of D999 that was never
   built, and the gap that PR 416 (7-day stays on sandbox-dev) holds long sessions for. The API keeps a copy of the chain's `sessions_valid_from_ms` in one

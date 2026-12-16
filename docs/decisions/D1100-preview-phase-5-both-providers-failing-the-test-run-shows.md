@@ -1,5 +1,5 @@
 ### D1100. Preview phase 5: both providers failing the test run shows the amber line; Approve waits up to 2 s
-- Date 2026-12-16 · Status: **decided by the Tech Lead 2026-12-16** (option A for finding 3 of PR 455's security review, relayed via the hana-id-decisions session); built on `feat/evm-preview-phase-5` (PR 455), not merged · Branch: `feat/evm-preview-phase-5` · Continues D1096
+- Date 2026-12-16 · Status: **decided by the Tech Lead 2026-12-16** (option A for finding 3 of PR 455's security review, relayed via the hana-id-decisions session); built on `feat/evm-preview-phase-5`, merged into `next` 2026-12-16 (PR 455), not deployed · Branch: `feat/evm-preview-phase-5` · Continues D1096
 - **Decision.** On the double-check's windows (an exact card that says what moves, D1096):
   1. When both providers answered the block reads normally and then **both** failed the test run itself (each timed
      out, refused it with an error answer, or failed at the HTTP level), it counts as the transaction's doing

@@ -8,7 +8,8 @@
 //      own getMinimumBalanceForRentExemption(165); the time from the first call to the result is printed;
 //   2. with --token-to (a wallet that already has a USDC account): exact, no setup fee; and Approve's re-check (the
 //      whole check again) the same; plain `Create` (data empty), which fails when the account exists, must fail;
-//   3. the programs, each simulated raw on each provider (our own rule refuses all of these before any window), must
+//   3. a recipient that is itself a token account (--token-to's USDC account, else the USDC mint's own): lost (red);
+//   4. the programs, each simulated raw on each provider (our own rule refuses all of these before any window), must
 //      fail: wrong decimals; a frozen destination (the USDC mint's own token account, frozen on devnet); a Token-2022
 //      mint (devnet PYUSD) through the classic program; with --token-handed (a wallet whose USDC account's stored owner
 //      was changed by SetAuthority), CreateIdempotent on it.
@@ -160,6 +161,13 @@ export async function solanaTokenProbe(o: TokenProbeContext): Promise<void> {
     if (again.kind === 'exact' && again.setupFee === 0n) o.log('token check, Approve’s re-check (the whole check again): the same');
     else o.fail(`token check, Approve’s re-check: ${describeCheck(again)}`);
   } else o.log('token check to an existing account: not tried (give --token-to, a wallet that already has a devnet USDC account)');
+
+  // A recipient that is itself a token account (PR 472's review): the bytes rule passes it (it is off the curve, not in
+  // the request), a real node lists its own preTokenBalances entry, and the check must say lost (red, Approve off),
+  // not "couldn't check". --token-to's USDC account when given (step 2 showed it exists), else the USDC mint's own.
+  const tokenAccountTo = solanaTokenAccount(o.to ?? mint, mint);
+  if (tokenAccountTo === null) o.fail('the token-account recipient has no token account address');
+  else await check(tokenAccountTo, `to ${tokenAccountTo} (${o.to !== undefined ? '--token-to’s' : 'the USDC mint’s own'} USDC account, a token account)`, (c) => (c.kind === 'lost' ? null : 'expected lost (red)'), rents);
 
   // The programs, raw (our rule refuses each of these before any window): each must fail on both providers.
   const raw = async (label: string, bytes: Uint8Array) => {

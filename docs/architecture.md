@@ -1717,8 +1717,10 @@ spl-token writes only the tag) and the Rent sysvar (17 bytes) from raw bytes, an
 The setup fee is `rentMinimum` of 165 bytes ((128 + 165) × lamports per byte × threshold, only for a threshold of
 exactly 1 or 2) less what the address holds at the start, never below 0. A reading whose two reads don't line up
 (an account there before and not at the start, the recipient's or mint's bytes changed between them) is "unsettled".
-`agreeTokenReads` combines two: either unavailable or "can't check" → unavailable; more than 32 slots apart → stale;
-both name the recipient a mint or token account (`recipientKind`) → lost; otherwise the same recipient kind and
+`agreeTokenReads` combines two: either unavailable → unavailable; more than 32 slots apart → stale; both name the
+recipient a mint or token account (`recipientKind`) → lost, before any "can't check" (a node lists every token account
+among the keys in `preTokenBalances`, so such a recipient has an entry of its own, which the rule allows); either "can't
+check" → unavailable; otherwise the same recipient kind and
 verdict (exact with the same setup fee and "new account", not exact, would fail) and the user's two accounts the same
 byte for byte, else one retry at the later slot, then disagree. `token-view.ts` says what Approve may do
 (`solanaTokenCheckHolds`: on only for exact and would fail) and when a re-check says the same (`sameTokenCheck`).

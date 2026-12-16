@@ -246,10 +246,19 @@ describe('the recipient’s kind', () => {
   it('PR 470’s review: a recipient that is a token account not in the request (it passes the bytes rule) is lost, red, Approve off', () => {
     const offCurve = SOURCE.replace(/.$/u, '2');
     const before = beforeAccounts({ recipient: acct(TOKEN_RENT, TOKEN, tokenData({ owner: offCurve })) });
-    const r = tokenRead({ before });
+    // As a real node answers: every token account among the keys has a preTokenBalances entry, the recipient's too.
+    const preToken = [...preTokenOf(before), { accountIndex: keys.indexOf(TO), mint: MINT, owner: offCurve, amount: 0n }];
+    const r = tokenRead({ before, preToken });
+    expect(tokenVerdict(SEND, keys, r).kind).not.toBe('cannot');
     const check = agreeTokenReads(SEND, keys, r, r, false);
     expect(check).toEqual({ kind: 'lost' });
     expect(solanaTokenCheckHolds(check as SolanaTokenCheck)).toBe(true);
+    // Lost comes before "can't check": a reading the rule can't hold (an out-of-shape Rent sysvar) is still red.
+    const odd = tokenRead({ before: beforeAccounts({ recipient: before[W.recipient] ?? null, rent: null }), preToken });
+    expect(tokenVerdict(SEND, keys, odd).kind).toBe('cannot');
+    expect(agreeTokenReads(SEND, keys, odd, odd, false)).toEqual({ kind: 'lost' });
+    // Only one provider says lost: never red on one answer; asked again, then disagree.
+    expect(agreeTokenReads(SEND, keys, r, tokenRead(), true)).toEqual({ kind: 'disagree' });
   });
   it('an unused off-curve recipient through the agreement: exact, but amber (other)', () => {
     const send = { ...SEND, to: DEST };

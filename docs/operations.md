@@ -3854,15 +3854,17 @@ corepack pnpm --filter @hana-id/scripts run solana-provider-probe \
    the list's decimals; a token account's rent minimum; "token check, to a fresh address … exact (setup fee N
    lamports, opens the account …)" where N must equal each provider's rent minimum (754,475 on 2026-12-16), and the
    time from the first call to the result (the wait Approve has); "to B … exact (setup fee 0 …, account exists)"; the
-   re-check "the same"; and "fails as it must" for wrong decimals, a frozen destination (the USDC mint's own token
+   re-check "the same"; "to … (--token-to's USDC account, a token account): lost" (B's own USDC account as the
+   recipient: it must be red, never "couldn't check"; without `--token-to` it uses the USDC mint's own account); and
+   "fails as it must" for wrong decimals, a frozen destination (the USDC mint's own token
    account), a Token-2022 mint (devnet PYUSD) through the classic program, and plain `Create` on B's existing account.
    `--token-handed <C>` (a wallet whose USDC account's owner was changed with SetAuthority) adds CreateIdempotent on
    it, which must fail; without it the line says "not tried".
 7. Send the output and the `--record` folder (public data only) to the build session: the recording becomes the token
    check's recorded test fixture (the list's decimals against a real chain answer, and `preTokenBalances` from both).
 
-Any "the design assumed it fails", "the setup fee isn't each provider's rent minimum", decimals that differ, or an
-`unavailable` on one provider: don't switch `solana.preview` on for token sends; report the line.
+Any "the design assumed it fails", "the setup fee isn't each provider's rent minimum", "expected lost (red)",
+decimals that differ, or an `unavailable` on one provider: don't switch `solana.preview` on for token sends; report the line.
 
 **Known gap: another page can silence it** (`docs/security.md` "Solana test run, phase 2"; mainnet-readiness row
 7.27). OnFinality's keyless endpoint answers any origin with one request a second per IP, so any page open in the

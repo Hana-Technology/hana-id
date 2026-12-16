@@ -4172,7 +4172,9 @@ handshake removes the frame and closes its port, as `destroy()` does.
   in `approvePressed`) while the check runs, while Approve's re-check runs, and for every result but two: exact (with the
   "One-time setup fee" row when an account is opened) and "would fail" (amber, as for a plain send). Off, in red (D1113
   point 7): anything but the exact change; the recipient's address being a mint or token account of either Token
-  program (tokens sent there are lost; this also catches one not in the request, which the bytes rule can't). Off,
+  program (tokens sent there are lost; this also catches one not in the request, which the bytes rule can't; decided
+before any "couldn't check", so the recipient's own `preTokenBalances` entry, which a node always lists, can't turn it
+into one). Off,
   with "Check again" (D1113 point 5): the two providers didn't agree, or there is no answer (a provider down, slow,
   rate-limited, out of shape, not devnet, the 12 s limit). A build without providers can't reach the window with a
   token send (the vault refuses it), and if one did, the window reads it as "couldn't check" with Approve off. **The
@@ -4195,8 +4197,11 @@ handshake removes the frame and closes its port, as `destroy()` does.
   provider can only block a token send (Approve off), never get one signed or hide a fee; two lying together stay out
   of reach of any two-provider design (D976). **Known gap, an availability one: another page can block token sends**
   while it is open, by spending OnFinality's keyless one-a-second limit (and the Foundation's per-IP limit): the check
-  then reads "couldn't check" and Approve stays off (mainnet-readiness row 7.28; the fix, a keyed provider behind
-  Journear, is a must before mainnet, D1113 point 6). What leaves the browser: to each of the two providers, the
+  then reads "couldn't check" and Approve stays off (mainnet-readiness row 7.29; the fix, a keyed provider behind
+  Journear, is a must before mainnet, D1113 point 6). **Known gap: "would fail" leaves Approve on** (amber, as for a
+  plain send; the plan approved it) with no exact-change check and no setup-fee row, so a send that fails now but lands
+  later (say the user's token account is funded in between) can charge a setup fee the user wasn't shown, up to the
+  Rent minimum for 165 bytes (0.00203928 SOL at mainnet's rate, 0.000754475 on devnet today) (D1116; mainnet-readiness row 7.29). What leaves the browser: to each of the two providers, the
   user's, the recipient's, both token accounts', the mint's and the Rent sysvar's addresses and the unsigned
   transaction (a zero signature), nothing of the app.
 - Solana test run, phase 2 (D1104, D1109; built, switched off in every env): only with the manifest's `solana.preview`
@@ -4223,7 +4228,7 @@ handshake removes the frame and closes its port, as `destroy()` does.
   backs nothing beyond a plain SOL send, whose card already says exactly what moves (D1109 point 9: unavailable stays
   silent there). Token sends (phase 3b, above) close row 7.27 for themselves: their check holds Approve, so a silenced
   check blocks the send in plain sight ("couldn't check") instead of hiding anything; what stays open is that a page
-  can block token sends (row 7.28).
+  can block token sends (row 7.29).
 - The approval popup decodes every Stellar operation field by field (`packages/core/src/decode/stellar.ts`; no
   operation is shown as raw XDR only). Account-control operations (a `setOptions` signer, threshold or master-weight
   change, `accountMerge`) get a red banner at the top of the transaction and a warning per operation naming the new

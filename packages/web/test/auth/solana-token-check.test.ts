@@ -348,6 +348,51 @@ describe('Approve’s re-check: the whole check again, more than 10 s after the 
     expect(await tryApprove(r)).toBe(false);
   });
 
+  it.each([
+    ['not exact', { kind: 'not_exact', recipient: 'wallet' } as SolanaTokenCheck],
+    ['lost', { kind: 'lost' } as SolanaTokenCheck],
+  ])('PR 472’s review: the re-check turns red (%s): the red line and buttons, Approve disabled however armed, no “Check again”, nothing signed', async (_, fresh) => {
+    start(RED_ON, scripted(EXACT_OLD, fresh));
+    const r = request();
+    send(r);
+    await vi.advanceTimersByTimeAsync(0);
+    arm();
+    expect(primary()?.disabled).toBe(false);
+    await vi.advanceTimersByTimeAsync(RECHECK_AFTER_MS + 1);
+    arm();
+    click(primary());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(results()).toEqual([]);
+    expect(slot()?.querySelector('[role="alert"]')).not.toBeNull();
+    expect(document.querySelector('.actions.decide')?.getAttribute('data-form')).toBe('red');
+    expect(again()).toBeNull();
+    arm();
+    expect(primary()?.disabled).toBe(true);
+    expect(await tryApprove(r)).toBe(false);
+    expect(results()).toEqual([]);
+  });
+
+  it('PR 472’s review: the re-check disagrees: “didn’t agree” with “Check again”, Approve disabled; only an exact answer after “Check again” lets the press go', async () => {
+    const source = scripted(EXACT_OLD, { kind: 'disagree' }, EXACT_OLD);
+    start(ON, source);
+    const r = request();
+    send(r);
+    await vi.advanceTimersByTimeAsync(RECHECK_AFTER_MS + 1);
+    arm();
+    click(primary());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(results()).toEqual([]);
+    expect(slot()?.textContent).toContain(TOKEN_CHECK_TEXT.disagree);
+    expect(again()?.textContent).toBe('Check again');
+    arm();
+    expect(primary()?.disabled).toBe(true);
+    expect(await tryApprove(r)).toBe(false);
+    click(again());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(source.checks).toHaveLength(3);
+    expect(await tryApprove(r)).toBe(true);
+  });
+
   it('it can’t finish: the press does not go through; “couldn’t check” with “Check again”', async () => {
     start(ON, scripted(EXACT_OLD, 'never'));
     const r = request();

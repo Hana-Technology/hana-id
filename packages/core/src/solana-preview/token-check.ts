@@ -26,9 +26,9 @@
 // other way round; the recipient's or the mint's bytes changed in between), the reading is "unsettled": the pair is
 // asked once more, never guessed.
 //
-// Agreement (agreeTokenReads): either provider unavailable, or "can't check": unavailable. More than
-// SOLANA_MAX_SLOT_GAP slots apart: unavailable (stale). Both name the recipient a mint or token account: lost (red,
-// whatever the run says). Otherwise both must give the same recipient kind and the same verdict (both exact with the
+// Agreement (agreeTokenReads): either provider unavailable: unavailable. More than SOLANA_MAX_SLOT_GAP slots apart:
+// unavailable (stale). Both name the recipient a mint or token account: lost (red, whatever the run says; before any
+// "can't check"). Either reading can't be held to the rule: unavailable. Otherwise both must give the same recipient kind and the same verdict (both exact with the
 // same setup fee and the same "new account", both not exact, or both would fail), and read the user's own two accounts
 // byte for byte the same, before and after; anything else (or "unsettled") is asked once more at the later slot, then
 // "disagree". One answer alone is never used.
@@ -155,8 +155,10 @@ function verdictOf(send: SolanaTokenSend, keys: readonly string[], read: Extract
   // another mint or owner, is out of shape.
   if (srcStart === null || srcStart.mint !== send.mint || srcStart.owner !== send.from) return { kind: 'cannot', why: 'malformed' };
   if (dstStart !== null && (dstStart.mint !== send.mint || dstStart.owner !== send.to)) return { kind: 'cannot', why: 'malformed' };
-  // Any other entry names an account that isn't a token account in this send.
-  if (sim.preToken.some((b) => b.accountIndex !== idx.source && b.accountIndex !== idx.destination)) return { kind: 'cannot', why: 'malformed' };
+  // Any other entry names an account that isn't a token account in this send, except the recipient's own: a node lists
+  // every token account among the keys, so a recipient that is itself a token account has an entry (PR 472's review;
+  // agreeTokenReads names it lost, red, before any verdict).
+  if (sim.preToken.some((b) => b.accountIndex !== idx.source && b.accountIndex !== idx.destination && b.accountIndex !== idx.recipient)) return { kind: 'cannot', why: 'malformed' };
 
   // The fee.
   if (sim.fee !== null && sim.fee !== send.feeLamports) return NOT;
@@ -232,16 +234,18 @@ export function agreeTokenReads(send: SolanaTokenSend, keys: readonly string[], 
   if (a.kind === 'unavailable') return a;
   if (b.kind === 'unavailable') return b;
   if (Math.abs(a.slot - b.slot) > SOLANA_MAX_SLOT_GAP || Math.abs(a.beforeSlot - b.beforeSlot) > SOLANA_MAX_SLOT_GAP) return { kind: 'unavailable', why: 'stale' };
+  // The recipient first (PR 472's review): both naming it a mint or token account is red whatever else either reading
+  // says, so no rule below (a reading that can't be held to the exact change included) can turn it into "couldn't check".
+  const ra = recipientKind(a.before[W.recipient] ?? null, send.to);
+  const rb = recipientKind(b.before[W.recipient] ?? null, send.to);
+  // Tokens sent to a mint's or a token account's own token account are lost: red, whatever the run says.
+  if (ra === 'lost' && rb === 'lost') return { kind: 'lost' };
   const va = tokenVerdict(send, keys, a);
   const vb = tokenVerdict(send, keys, b);
   if (va.kind === 'cannot') return { kind: 'unavailable', why: va.why };
   if (vb.kind === 'cannot') return { kind: 'unavailable', why: vb.why };
-  const ra = recipientKind(a.before[W.recipient] ?? null, send.to);
-  const rb = recipientKind(b.before[W.recipient] ?? null, send.to);
   const again = (): SolanaTokenAgreement => (retried ? { kind: 'disagree' } : { kind: 'retry', minContextSlot: Math.max(a.slot, b.slot, a.beforeSlot, b.beforeSlot) });
   if (ra !== rb) return again();
-  // Tokens sent to a mint's or a token account's own token account are lost: red, whatever the run says.
-  if (ra === 'lost') return { kind: 'lost' };
   // The user's own two accounts, byte for byte, before (and after, when both ran it).
   const own = [W.user, W.source];
   if (own.some((i) => !sameAccount(a.before[i] ?? null, b.before[i] ?? null))) return again();

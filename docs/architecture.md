@@ -1646,7 +1646,7 @@ address) signs exactly two forms, 1 to 65,535 bytes in all:
 
 - **Readable text**: valid UTF-8 and display-safe (`isDisplaySafeText`) with, on Solana and Sui (D1112), no default-ignorable
   code point, no blank-looking character (U+2800, U+3000, U+00A0, U+1D159), no `\r` but before `\n`, no enclosing or
-  overlay mark and no more than three combining marks in a row (`SOLANA_MAX_MARKS`, D1110, raised from two by D1119; the other chains keep the
+  overlay mark (any of canonical combining class 1, `SOLANA_OVERLAY_MARKS`) and no more than three combining marks in a row (`SOLANA_MAX_MARKS`, D1110, raised from two by D1119; the other chains keep the
   display-safe rule as it is), a first byte of 0x20 or more, not starting
   with `hana-id`, not holding the user's raw 32-byte public key at any offset, and not accepted by the strict
   transaction decoder.

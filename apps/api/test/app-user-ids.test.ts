@@ -309,7 +309,20 @@ describe('address impact: none', () => {
     const { jwt: _j, session_public_key: _k, salt: _s, signature: _g, pk1: _p1, pk2: _p2, expires_at_ms: _e, ...rest } = args;
     return rest;
   };
-  const googleSubOf = (jwt: unknown) => JSON.parse(atob(String(jwt).split('.')[1]!.replace(/-/gu, '+').replace(/_/gu, '/'))).sub as string;
+  const b64urlJson = (part: string) => JSON.parse(atob(part.replace(/-/gu, '+').replace(/_/gu, '/'))) as Record<string, unknown>;
+  const googleSubOf = (jwt: unknown) => b64urlJson(String(jwt).split('.')[1]!).sub as string;
+  /**
+   * The relayed args as text to search, with the Google token read as its header and claims. Its RS256 signature (342
+   * base64url characters of RSA output, fresh for each token) is left out: random base64url holds "u1_" about once in
+   * 260,000 positions, so searching it failed about one run in 250 (three logins; a flake, 2026-12-16), and it is no
+   * input of ours. Every other field is a number, a byte array, the scope id or a base58 BLS key, none of which can
+   * hold "_" or '"' by chance.
+   */
+  const searchable = (args: Record<string, unknown>) => {
+    const parts = String(args.jwt).split('.');
+    expect(parts).toHaveLength(3);
+    return JSON.stringify({ ...args, jwt: { header: b64urlJson(parts[0]!), claims: b64urlJson(parts[1]!) } });
+  };
 
   it('one person’s login relays the same derivation inputs on the app of before (before and after the mark) and on each new app', async () => {
     const before = await seedApp();
@@ -322,9 +335,8 @@ describe('address impact: none', () => {
       expect(tx.method).toBe('create_session_and_derive');
       const args = tx.args as Record<string, unknown>;
       // Nothing of the app, its mode or any User ID is in what the contract and the MPC derive from.
-      const text = JSON.stringify(args);
-      expect(text).not.toContain(app.id);
-      expect(text).not.toMatch(/u1_|user_ids|"app"|"scope"/u);
+      expect(JSON.stringify(args)).not.toContain(app.id);
+      expect(searchable(args)).not.toMatch(/u1_|user_ids|"app"|"scope"/u);
       return { inputs: derivationInputs(args), googleSub: googleSubOf(args.jwt) };
     };
     const unmarked = await sent(before);

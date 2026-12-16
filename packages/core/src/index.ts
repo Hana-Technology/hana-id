@@ -35,6 +35,8 @@ export * from './signers/evm.ts';
 export * from './near/index.ts';
 // Solana phase 1 (D1095): the wire codec, the plain-send rule and its signer.
 export * from './solana/index.ts';
+// Sui phase 1: the BCS decoder, the plain-send rule and its signer.
+export * from './sui/index.ts';
 // The Stellar signers are `@hana-id/core/signers/stellar` only: they pull in @stellar/stellar-base (about 450 kB
 // minified), which pages that sign nothing on Stellar (apps/smoke, the login popup) must not bundle.
 

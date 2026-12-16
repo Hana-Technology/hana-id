@@ -1237,11 +1237,11 @@ button.addEventListener('click', async () => {
   Google's account chooser, so the user can pick another account.
 - `await hana.revokeOtherDevices()` signs the user out of your app everywhere else. It works only within 5 min of a
   fresh login, so offer it right after one.
-- `await hana.exportKey('stellar' | 'evm' | 'near' | 'solana')` lets the user take their key elsewhere. Journear Passport shows a button; the key
+- `await hana.exportKey('stellar' | 'evm' | 'near' | 'solana' | 'sui')` lets the user take their key elsewhere. Journear Passport shows a button; the key
   appears only in a top-level Journear Passport window, after a fresh sign-in (Google, or, in an app with email, a new code to the
   user's email) and a typed confirmation, in three steps (Verify, Understand, Export), and never reaches your page. A wallet with linked methods exports its one
   shared key, whichever method the user signs in with; a pending method exports nothing. That window keeps the key for 5 minutes at most, and erases it as soon as the user's session in your
-  app ends (`logout()`, revoke, expiry); exporting again starts over with a new sign-in. Stellar keys export as `S…`, EVM keys as `0x…` hex, NEAR keys as `ed25519:…` (SDK 0.4.0), Solana keys as the 64-byte base58 secret key Phantom and `solana-keygen` import (where Solana is on, below). There is no recovery phrase. Each export is a NEAR
+  app ends (`logout()`, revoke, expiry); exporting again starts over with a new sign-in. Stellar keys export as `S…`, EVM keys as `0x…` hex, NEAR keys as `ed25519:…` (SDK 0.4.0), Solana keys as the 64-byte base58 secret key Phantom and `solana-keygen` import, Sui keys as `suiprivkey1…` (each where it is on, below). There is no recovery phrase. Each export is a NEAR
   transaction Journear pays for, so one account can export at most 3 times an hour per app (`rate_limited` after that).
   A shown key hides again after 60 seconds. Continue, Show key and Copy key need the user's own deliberate click (the
   approval window's guard), and Show key and Copy key work only once the user has ticked a box saying no one can see
@@ -2491,6 +2491,59 @@ button.onclick = async () => {
 
 **Key export.** `hana.exportKey('solana')` exports the key as base58 of its 64 bytes (seed, then public key), the form
 Phantom and `solana-keygen` import.
+
+### Sui (off for now)
+
+**Sui is off in every environment for now.** Journear will tell you when it is on for yours. Until then
+`hana.addresses` has no `sui`, `hana.sui.address` is `null` and every Sui call rejects with `4100`. It needs an SDK of
+0.9.0 or later (not yet published).
+
+**What the user gets:** one Sui address per user in your app's scope, from the same login, with its own key (not the
+Stellar, NEAR or Solana one). Like the other addresses it is the same on every device, different in another partner's
+app, and different between your test and live apps. It starts with no SUI. Journear keeps it on the user's record with
+their other addresses: your console's Users page and the user's Passport Home show it.
+
+```ts
+hana.sui.address;        // '0x666b9116…f5962ef1' ("0x" and 64 lowercase hex), or null
+hana.addresses;          // { stellar, evm, near, sui } where Sui is on
+```
+
+| Call | What | Popup | Resolves |
+|---|---|---|---|
+| `hana.sui.signTransaction({ network: 'testnet', transaction })` | signs a plain SUI send on Sui testnet | yes | `{ bytes, signature, digest }` |
+
+For now Journear signs **one kind of Sui transaction: a plain SUI send on Sui testnet.** That is one split of the gas
+coin and one transfer of the new coin to another address (`tx.splitCoins(tx.gas, [amount])` then
+`tx.transferObjects([coin], to)` in `@mysten/sui`), sent from `hana.sui.address`, which also pays the fee from its own
+SUI coins and is the only signer. Anything else is refused before the window opens (`4100`, `data.reason` says why:
+`sui_other_sender`, `sui_sponsored`, `sui_no_gas_payment`, `sui_too_many_gas_coins`, `sui_other_network`,
+`sui_move_call`, `sui_not_a_send`, `sui_other_inputs`, `sui_send_to_self`, `sui_zero_amount`). Message signing comes
+later.
+
+`transaction` is the built transaction (`await tx.build({ client })`), as a `Uint8Array` or its base64. Its gas coins
+must be the user's Sui testnet coins: build it from a testnet RPC just before. Journear checks them on Sui
+testnet before the window opens (`4100`, `sui_gas_unknown`, for coins that don't exist there, such as mainnet ones; a coin spent since you built
+the transaction is not caught, and the transaction then fails on chain). The fee (and the send) may also come from the
+user's SUI address balance, as `tx.build` arranges when the address has one: nothing changes for you. It resolves the bytes (base64,
+exactly what you sent), the signature (base64, Sui's serialized form) and the digest (the transaction's id), which you
+send yourself with `executeTransaction` on a testnet RPC. Every signature needs the user's Approve: **no Sui request is
+ever signed automatically.** Call it in your click handler before any `await`, like the other signing methods
+([above](#8-signing)). The window shows the amount, the recipient and the most the fee can be (the gas budget).
+
+Before the click, build the transaction with `@mysten/sui`: `client = new SuiGrpcClient({ network: 'testnet', baseUrl:
+'https://fullnode.testnet.sui.io:443' })`, `tx = new Transaction()`, `tx.setSender(hana.sui.address)`,
+`const [coin] = tx.splitCoins(tx.gas, [1_000_000])`, `tx.transferObjects([coin], to)`, then
+`bytes = await tx.build({ client })`. In the click:
+
+```ts
+button.onclick = async () => {
+  const { bytes: signed, signature } = await hana.sui.signTransaction({ network: 'testnet', transaction: bytes });
+  await client.executeTransaction({ transaction: Uint8Array.from(atob(signed), (c) => c.charCodeAt(0)), signatures: [signature] });
+};
+```
+
+**Key export.** `hana.exportKey('sui')` exports the key as `suiprivkey1…`, the form Sui wallets and the `sui` CLI
+import.
 
 ### Raw signing
 

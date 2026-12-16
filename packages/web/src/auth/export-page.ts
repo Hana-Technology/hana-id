@@ -57,6 +57,7 @@ import {
   addressOfExport,
   apiTakesNear,
   apiTakesSolana,
+  apiTakesSui,
   base64UrlEncode,
   chainPrivateKey,
   ckdAppId,
@@ -113,16 +114,17 @@ const RELAY_WAIT_S = 25;
 /** How often the child popup's `closed` is checked until it connects. */
 const CHILD_WATCH_MS = 500;
 /** Each chain's name in the window's words (D853: "Ethereum-style", never "EVM"). */
-const CHAIN_NAMES = { stellar: 'Stellar', evm: 'Ethereum-style', near: 'NEAR', solana: 'Solana' } as const;
+const CHAIN_NAMES = { stellar: 'Stellar', evm: 'Ethereum-style', near: 'NEAR', solana: 'Solana', sui: 'Sui' } as const;
 
 /**
- * The login body's `exportChain` (the API's key_exported event label, D430): 'near' and 'solana' each only to an API
- * that lists it in walletChains (D755, D1099): an older API refuses a value it doesn't know with a 400 that would fail
- * the export, so there such an export's event is recorded with no chain, as an older NEAR export's (D724).
+ * The login body's `exportChain` (the API's key_exported event label, D430): 'near', 'solana' and 'sui' each only to
+ * an API that lists it in walletChains (D755, D1099): an older API refuses a value it doesn't know with a 400 that
+ * would fail the export, so there such an export's event is recorded with no chain, as an older NEAR export's (D724).
  */
-export function exportChainField(chain: WalletChain, app: AppConfig | null): { exportChain?: 'stellar' | 'evm' | 'near' | 'solana' } {
+export function exportChainField(chain: WalletChain, app: AppConfig | null): { exportChain?: 'stellar' | 'evm' | 'near' | 'solana' | 'sui' } {
   if (chain === 'near' && !(app && apiTakesNear(app))) return {};
   if (chain === 'solana' && !(app && apiTakesSolana(app))) return {};
+  if (chain === 'sui' && !(app && apiTakesSui(app))) return {};
   return { exportChain: chain };
 }
 
@@ -431,6 +433,8 @@ export function startExportPage(deps: ExportPageDeps): ExportPage {
       if (msg.signer !== env.signer) throw new PageError('config_mismatch', safetyStop('the app'));
       // A Solana export only in a build with the Solana switch on (the vault reports no Solana address otherwise).
       if (msg.chain === 'solana' && !env.solana) throw new PageError('config_mismatch', safetyStop('the app'));
+      // A Sui export likewise only with the Sui switch on.
+      if (msg.chain === 'sui' && !env.sui) throw new PageError('config_mismatch', safetyStop('the app'));
       try {
         app = await api.getApp(msg.pk, msg.parentOrigin);
       } catch (err) {
@@ -675,8 +679,8 @@ export function startExportPage(deps: ExportPageDeps): ExportPage {
         signature: jsonBytes(signature),
         pk1,
         pk2,
-        // The API's key_exported event names the chain (D430): a label only, never relayed or in the nonce. 'near' and
-        // 'solana' only to an API that lists each in walletChains (D755, D1099): an older one refuses the value with a
+        // The API's key_exported event names the chain (D430): a label only, never relayed or in the nonce. 'near',
+        // 'solana' and 'sui' only to an API that lists each in walletChains (D755, D1099): an older one refuses it with a
         // 400 that would fail the export, so such an export sends none to it and its event is recorded with no chain.
         ...exportChainField(ctx.chain, app),
       };

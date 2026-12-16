@@ -248,13 +248,24 @@ export const GUIDE_PARTS = [
   {
     file: 'guide-solana.ts',
     start: '### Solana (off for now)',
-    end: '### Raw signing',
+    end: '### Sui (off for now)',
     // The sample's @solana/web3.js objects, as far as it uses them (the pack check installs no Solana package).
     prelude: [
       'declare const button: HTMLButtonElement;',
       'declare const tx: { serialize(o: { requireAllSignatures: boolean }): Uint8Array };',
       'declare const connection: { sendRawTransaction(raw: Uint8Array): Promise<string> };',
       'declare function verifyOnServer(signature: Uint8Array, signedMessage: Uint8Array, publicKey: Uint8Array): Promise<void>;',
+    ],
+  },
+  {
+    file: 'guide-sui.ts',
+    start: '### Sui (off for now)',
+    end: '### Raw signing',
+    // The sample's @mysten/sui objects, as far as it uses them (the pack check installs no Sui package).
+    prelude: [
+      'declare const button: HTMLButtonElement;',
+      'declare const bytes: Uint8Array;',
+      'declare const client: { executeTransaction(o: { transaction: Uint8Array; signatures: string[] }): Promise<unknown> };',
     ],
   },
   {

@@ -1,6 +1,7 @@
 // Address and key encodings: Stellar StrKey (SEP-23), EVM EIP-55 and NEAR (implicit account ids, `ed25519:` keys,
 // account id rules). Moved from apps/smoke/src/chain-keys.ts (its PROVISIONAL derivation is replaced by derivation.ts).
 import { secp256k1 } from '@noble/curves/secp256k1';
+import { blake2b } from '@noble/hashes/blake2';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { base32, base58 } from '@scure/base';
 import { type Bytes, toBytes, toHex, utf8 } from './bytes.ts';
@@ -200,3 +201,33 @@ export function isSolanaAddress(text: unknown): text is string {
     return false;
   }
 }
+
+// ---- Sui ----
+
+/** Sui's signature scheme flag for Ed25519: the first byte hashed into an address, and of a serialized signature. */
+export const SUI_ED25519_FLAG = 0x00;
+
+const SUI_ADDRESS_RE = /^0x[0-9a-f]{64}$/u;
+
+/**
+ * A Sui address: "0x" ‖ 64 lowercase hex characters of BLAKE2b-256(0x00 ‖ the 32-byte Ed25519 public key). Always the
+ * full 64 characters (Sui tools also print short forms such as 0x2; ours never is).
+ */
+export function suiAddress(publicKey: Uint8Array): string {
+  if (publicKey.length !== 32) throw new Error('Sui Ed25519 public key must be 32 bytes');
+  const flagged = new Uint8Array(33);
+  flagged[0] = SUI_ED25519_FLAG;
+  flagged.set(publicKey, 1);
+  return `0x${toHex(blake2b(flagged, { dkLen: 32 }))}`;
+}
+
+/** The 32 bytes of a Sui address, strictly: "0x" and exactly 64 lowercase hex characters (no short form, no other case). */
+export function parseSuiAddress(text: string): Bytes {
+  if (typeof text !== 'string' || !SUI_ADDRESS_RE.test(text)) throw new Error('Malformed Sui address');
+  const out = new Uint8Array(32);
+  for (let i = 0; i < 32; i++) out[i] = Number.parseInt(text.slice(2 + 2 * i, 4 + 2 * i), 16);
+  return out as Bytes;
+}
+
+/** True for a canonical Sui address (parseSuiAddress). */
+export const isSuiAddress = (text: unknown): text is string => typeof text === 'string' && SUI_ADDRESS_RE.test(text);

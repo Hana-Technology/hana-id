@@ -105,7 +105,7 @@ const LOGIN_CHILD = '/login?mode=home';
 const RELAY_WAIT_S = 25;
 const CHILD_WATCH_MS = 500;
 /** Each chain's name in the section's words (D853: "Ethereum-style", never "EVM"). */
-const CHAIN_NAMES = { stellar: 'Stellar', evm: 'Ethereum-style', near: 'NEAR', solana: 'Solana' } as const;
+const CHAIN_NAMES = { stellar: 'Stellar', evm: 'Ethereum-style', near: 'NEAR', solana: 'Solana', sui: 'Sui' } as const;
 /** The chains whose key the section shows, in the order of its buttons (D779). */
 export type HomeExportChain = keyof typeof CHAIN_NAMES;
 /** The env's NEAR network, in plain words and as the other wallet app names it (its setting says "testnet"). */
@@ -157,14 +157,15 @@ export function sameAddress(chain: HomeAddress['chain'], recorded: string, deriv
   return chain === 'evm' ? recorded.toLowerCase() === derived.toLowerCase() : recorded === derived;
 }
 
-/** The opened wallet's addresses: Solana's only in a build with its switch on (D1099). */
-type OpenedAddresses = { stellar: string; evm: string; near: string; solana?: string };
+/** The opened wallet's addresses: Solana's (Sui's) only in a build with its switch on (D1099). */
+type OpenedAddresses = { stellar: string; evm: string; near: string; solana?: string; sui?: string };
 /** The opened addresses as the page lists them, in the fixed order. */
 const openedList = (o: OpenedAddresses): HomeAddress[] => [
   { chain: 'stellar', address: o.stellar },
   { chain: 'evm', address: o.evm },
   { chain: 'near', address: o.near },
   ...(o.solana !== undefined ? [{ chain: 'solana' as const, address: o.solana }] : []),
+  ...(o.sui !== undefined ? [{ chain: 'sui' as const, address: o.sui }] : []),
 ];
 
 /** What the move flow is opened for (D967): the move itself, or the wallet's addresses alone. */
@@ -415,6 +416,7 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
       d.h('div', { class: 'home-address' }, d.h('p', { class: 'home-address-label' }, 'Ethereum-style (Ethereum and similar networks)'), d.h('p', { class: 'mono home-address-value', attrs: { id: 'home-export-address-evm' } }, a.evm)),
       d.h('div', { class: 'home-address' }, d.h('p', { class: 'home-address-label' }, 'NEAR'), d.h('p', { class: 'mono home-address-value', attrs: { id: 'home-export-address-near' } }, a.near)),
       a.solana !== undefined ? d.h('div', { class: 'home-address' }, d.h('p', { class: 'home-address-label' }, 'Solana'), d.h('p', { class: 'mono home-address-value', attrs: { id: 'home-export-address-solana' } }, a.solana)) : null,
+      a.sui !== undefined ? d.h('div', { class: 'home-address' }, d.h('p', { class: 'home-address-label' }, 'Sui'), d.h('p', { class: 'mono home-address-value', attrs: { id: 'home-export-address-sui' } }, a.sui)) : null,
     );
   /** NEAR's own notes (D780), an info alert on its confirmation and reveal screens only; null for the other chains. */
   const nearNotes = (c: HomeExportChain): HTMLElement | null =>
@@ -924,8 +926,8 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
       try {
         let opened: OpenedAddresses;
         try {
-          // Solana's only in a build with its switch on (D1099): a build without it neither shows nor compares it.
-          opened = { ...deriveWalletAddresses(made, 0), ...(env.solana ? { solana: chainAddress(made, 'solana', 0) } : {}) };
+          // Solana's (Sui's) only in a build with its switch on (D1099): a build without it neither shows nor compares it.
+          opened = { ...deriveWalletAddresses(made, 0), ...(env.solana ? { solana: chainAddress(made, 'solana', 0) } : {}), ...(env.sui ? { sui: chainAddress(made, 'sui', 0) } : {}) };
         } catch {
           return refuse(plainProblem('derive_failed'));
         }
@@ -957,8 +959,8 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
           // chain's fingerprint row, naming the address worked out here; the API changes the row only if its own address
           // differs from this one. Not where it stopped: there the derived address may be the wrong one, and withdrawing
           // a true record is final (the report above still tells staff). One call per chain, fire and forget.
-          // Never Solana: instant sign-in keeps no Solana fingerprint.
-          if (!stopped) for (const chain of chains) if (chain !== 'solana') void deps.api.withdrawFingerprint(live.identity, { scopeId: p.scopeId, chain, address: opened[chain] }).catch(() => {});
+          // Never Solana or Sui: instant sign-in keeps no fingerprint of either.
+          if (!stopped) for (const chain of chains) if (chain !== 'solana' && chain !== 'sui') void deps.api.withdrawFingerprint(live.identity, { scopeId: p.scopeId, chain, address: opened[chain] }).catch(() => {});
         }
         if (stopped) {
           return refuse(plainProblem('address_mismatch', p.forAddresses ? (s.sharedScope ? HOME_SHOW_TEXT.mismatchStoppedShared : HOME_SHOW_TEXT.mismatchStopped) : undefined));
@@ -1076,7 +1078,7 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
             : null,
           addressRows(addresses),
           d.h('p', { class: 'muted', attrs: { id: 'home-export-copy-hint' } }, HOME_EXPORT_COPY_HINT),
-          d.h('p', {}, `Choose the key to show: the Stellar key for a Stellar wallet app, the Ethereum-style key for an Ethereum wallet app, the NEAR key for a NEAR wallet app${addresses.solana !== undefined ? ', the Solana key for a Solana wallet app' : ''}.`),
+          d.h('p', {}, `Choose the key to show: the Stellar key for a Stellar wallet app, the Ethereum-style key for an Ethereum wallet app, the NEAR key for a NEAR wallet app${addresses.solana !== undefined ? ', the Solana key for a Solana wallet app' : ''}${addresses.sui !== undefined ? ', the Sui key for a Sui wallet app' : ''}.`),
           d.h(
             'div',
             { class: 'actions start' },
@@ -1084,6 +1086,7 @@ export function startHomeExport(deps: HomeExportDeps): HomeExport {
             button('Ethereum-style key', 'home-export-evm', () => choose('evm')),
             button('NEAR key', 'home-export-near', () => choose('near')),
             addresses.solana !== undefined ? button('Solana key', 'home-export-solana', () => choose('solana')) : null,
+            addresses.sui !== undefined ? button('Sui key', 'home-export-sui', () => choose('sui')) : null,
           ),
           d.h('p', { class: 'muted' }, `The wallet locks again 5 minutes after you signed in, when you leave “Move wallet”, and when you close or reload ${BRAND.home}.`),
           d.h('div', { class: 'actions start' }, button('Lock now', 'home-export-lock', () => lock('locked'))),

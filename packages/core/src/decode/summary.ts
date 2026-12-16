@@ -140,7 +140,7 @@ export interface SummaryMovement {
   /** A bound rather than an exact amount: a Stellar path payment's "at most" (out) or "at least" (in). */
   readonly bound?: 'at_most' | 'at_least';
   /** The network family of the request. */
-  readonly chain: 'evm' | 'stellar' | 'near' | 'solana';
+  readonly chain: 'evm' | 'stellar' | 'near' | 'solana' | 'sui';
   /**
    * What moves: the network's own coin (`symbol` "ETH", "XLM", "NEAR"), a token on Journear's reviewed list (its
    * symbol and its id), or a token that isn't (its id only: never a symbol the token claims).
@@ -430,6 +430,12 @@ export const solDisplay = (lamports: bigint, dir: AmountDirection = 'out'): stri
 
 /** The Solana network as the window names it (phase 1: devnet, the only one signed for). */
 export const SOLANA_DEVNET_LABEL = 'Solana (test network)';
+
+/** A SUI amount (MIST, 9 decimals) as the summary shows it. */
+export const suiDisplay = (mist: bigint, dir: AmountDirection = 'out'): string => `${displayUnits(mist, 9, dir)} SUI`;
+
+/** The Sui network as the window names it (phase 1: testnet, the only one signed for). */
+export const SUI_TESTNET_LABEL = 'Sui (test network)';
 
 /** A NEAR amount as the summary shows it. */
 export const nearDisplay = (yocto: bigint, dir: AmountDirection = 'out'): string => `${displayUnits(yocto, 24, dir)} NEAR`;
@@ -2285,6 +2291,11 @@ function exactMovement(decoded: DecodedApproval, me: string, nowMs?: number): re
       const t = decoded.transfer;
       return [{ direction: 'out', chain: 'solana', token: { kind: 'native', symbol: 'SOL' }, amount: displayUnits(t.lamports, 9), unit: 'SOL', counterparty: t.to, basis: 'exact' }];
     }
+    case 'sui_tx': {
+      // Phase 1's one shape: a plain SUI send, exactly from the bytes (the decoder refused anything else).
+      const t = decoded.send;
+      return [{ direction: 'out', chain: 'sui', token: { kind: 'native', symbol: 'SUI' }, amount: displayUnits(t.mist, 9), unit: 'SUI', counterparty: t.to, basis: 'exact' }];
+    }
     case 'stellar_tx': {
       const env = decoded.envelope;
       const tx = env.tx;
@@ -2609,6 +2620,19 @@ function summarize(decoded: DecodedApproval, ctx: SummaryContext): ApprovalSumma
         lines: [],
         fee: [strong(solDisplay(t.feeLamports))],
         network: [SOLANA_DEVNET_LABEL],
+        warnings: [],
+        explainable: true,
+      };
+    }
+    case 'sui_tx': {
+      // Solana's words; the fee in the EVM send's words, "Up to" the gas budget (what Sui charges is known only after
+      // the transaction runs, and never more than the budget).
+      const t = decoded.send;
+      return {
+        headline: [APP, ' wants to send ', strong(suiDisplay(t.mist)), ' to ', code(t.to, 'to')],
+        lines: [],
+        fee: rowValue(upTo(suiDisplay(t.gasBudget))),
+        network: [SUI_TESTNET_LABEL],
         warnings: [],
         explainable: true,
       };

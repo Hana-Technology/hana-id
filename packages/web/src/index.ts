@@ -92,6 +92,8 @@ export {
   type SolanaSignTransactionParams,
   type SolanaSignTransactionResult,
 } from './client/solana.ts';
+// `hana.sui`: the Sui address and a plain SUI send on Sui testnet (only where Journear has switched Sui on).
+export { HanaSui, type SuiBytes, type SuiSignTransactionParams, type SuiSignTransactionResult } from './client/sui.ts';
 // `hana.evm`: gas sponsorship for EVM actions (D838; not live: no environment sponsors a chain yet).
 export {
   HanaEvm,

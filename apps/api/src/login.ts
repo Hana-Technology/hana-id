@@ -38,6 +38,7 @@ import { type Checked, type CreateSessionRequest, MAX_BODY, isError, isToken, ma
 import { jwtShape } from './jwt-shape.ts';
 import { forgetSession, getConfig, sessionKeyInUse, warmLoginViews, warmScopeView } from './views.ts';
 import { solanaWalletsOn } from './solana/switch.ts';
+import { suiWalletsOn } from './sui/switch.ts';
 
 export const LOGIN_ENDPOINT = '/v1/login';
 /**
@@ -56,7 +57,7 @@ export async function exportLimiterKey(appId: string, path: string): Promise<str
 export const SESSION_KEY_IN_USE_PANIC = 'Session key already in use';
 
 /** The chains the export window may name (`exportChain`), the `key_exported` event's `chain`. */
-export const EXPORT_CHAINS = ['stellar', 'evm', 'near', 'solana'] as const;
+export const EXPORT_CHAINS = ['stellar', 'evm', 'near', 'solana', 'sui'] as const;
 export type ExportChain = (typeof EXPORT_CHAINS)[number];
 
 const CREATE_FIELDS: ReadonlySet<string> = new Set(['jwt', 'sessionPublicKey', 'expiresAtMs', 'salt', 'keyIndex', 'maxUses']);
@@ -105,9 +106,9 @@ export function toLogin(body: unknown, scopeId: string, now = Date.now(), maxSes
     if (isPasskeyProofText(create.request.jwt) && linkJwt !== undefined) return { error: 'A passkey sign-in does not carry linkJwt' };
   }
   // The export window's label for the key_exported event (D430): never relayed, never in the nonce or the CKD payload.
-  // 'near' since D755, 'solana' since D1099 (an export page sends each only to an API whose GET /v1/app lists it in
-  // `walletChains`).
-  if (exportChain !== undefined && !(EXPORT_CHAINS as readonly unknown[]).includes(exportChain)) return { error: "exportChain must be 'stellar', 'evm', 'near' or 'solana'" };
+  // 'near' since D755, 'solana' since D1099, 'sui' since Sui phase 1 (an export page sends each only to an API whose
+  // GET /v1/app lists it in `walletChains`).
+  if (exportChain !== undefined && !(EXPORT_CHAINS as readonly unknown[]).includes(exportChain)) return { error: "exportChain must be 'stellar', 'evm', 'near', 'solana' or 'sui'" };
   const link = linkJwt === undefined ? null : { link_jwt: linkJwt as string, link_immediate: linkImmediate === true };
   // A sign-up backup is relayed as `link_jwt` alone: the contract refuses a passkey proof with any `link_immediate`,
   // false included (`A sign-up backup takes no link_immediate`).
@@ -254,6 +255,8 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
   if (req.exportChain !== null && gate.caller.page !== 'auth') return reject(ctx, 400, 'bad_request', 'Only an export carries exportChain');
   // D1099: a Solana export label only where the env's Solana switch is on (GET /v1/app lists it then).
   if (req.exportChain === 'solana' && !solanaWalletsOn(env)) return reject(ctx, 400, 'bad_request', "exportChain 'solana' is off in this environment");
+  // A Sui export label likewise only with the env's Sui switch on.
+  if (req.exportChain === 'sui' && !suiWalletsOn(env)) return reject(ctx, 400, 'bad_request', "exportChain 'sui' is off in this environment");
   let link: LoginToken | null = null;
   if (req.linkJwt !== null) {
     // An export window never links (it opens an existing path), and an automatic link comes only from the email

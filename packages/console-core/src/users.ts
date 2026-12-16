@@ -105,10 +105,13 @@ const EVM_RE = /^0x[0-9a-fA-F]{40}$/u;
 const NEAR_RE = /^[0-9a-fA-F]{64}$/u;
 /** The shape of a Solana address (D1099): 32 to 44 base58 characters; only one that decodes to 32 bytes is one. */
 const SOLANA_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/u;
+/** A Sui address: `0x` and 64 hex characters, typed in any case (the directory stores it lowercase); EVM's is 40. */
+const SUI_RE = /^0x[0-9a-fA-F]{64}$/u;
 
 /**
  * What a search string names: a Stellar `G…` or EVM `0x…` address, a NEAR implicit account id (64 hex characters,
- * lowercased) or a Solana address (base58 of exactly 32 bytes, as typed; the API canonicalizes each), a User ID (`u1_…`, exact
+ * lowercased), a Solana address (base58 of exactly 32 bytes, as typed) or a Sui address (`0x` and 64 hex characters,
+ * lowercased; the API canonicalizes each), a User ID (`u1_…`, exact
  * case), a Support ID, and for staff only an internal id (`hu_…`, any case) or else a sub. Null when it can be nothing
  * (empty, too long, whitespace inside a sub) and, for a partner, for an internal id or a sub: those are never a
  * partner's search.
@@ -123,6 +126,7 @@ export function parseUserSearch(input: string, opts: { staff: boolean }): UserSe
   if (NEAR_RE.test(q)) return { kind: 'address', chain: 'near', address: q.toLowerCase() };
   // Base58 of exactly 32 bytes is a Solana address, never a sub (a staff search for such a sub names its provider).
   if (SOLANA_RE.test(q) && canonicalWalletAddress('solana', q) === q) return { kind: 'address', chain: 'solana', address: q };
+  if (SUI_RE.test(q)) return { kind: 'address', chain: 'sui', address: q.toLowerCase() };
   if (USER_ID_RE.test(q)) return { kind: 'userId', userId: q };
   if (INTERNAL_ID_RE.test(q.toLowerCase())) return opts.staff ? { kind: 'internalId', internalId: q.toLowerCase() } : null;
   const code = /^hana[\s-]?/iu.test(q) || /^[0-9a-z]{4}-?[0-9a-z]{4}$/iu.test(q) ? parseSupportId(q) : null;
@@ -209,16 +213,16 @@ export type ConsoleGetUserInput = z.infer<typeof consoleGetUserInput>;
 
 /**
  * `near` since D755: recorded only for sessions of SDK 0.4.0 or later (a user may have no NEAR row). `solana` since
- * D1099: only with the env's Solana switch on and an SDK of 0.9.0 or later.
+ * D1099: only with the env's Solana switch on and an SDK of 0.9.0 or later. `sui` likewise, with the env's Sui switch.
  */
-export type WalletChain = 'stellar' | 'evm' | 'near' | 'solana';
+export type WalletChain = 'stellar' | 'evm' | 'near' | 'solana' | 'sui';
 export type IdentityRole = 'root' | 'member';
 /** `pending` until the link's `effectiveAt` (read at answer time), then `active`; `unlinked` / `cancelled` once removed. */
 export type IdentityStatus = 'active' | 'pending' | 'unlinked' | 'cancelled';
 
 export interface WalletView {
   chain: WalletChain;
-  /** G… StrKey, EIP-55, a NEAR implicit account id (64 lowercase hex characters), or a Solana address (base58). */
+  /** G… StrKey, EIP-55, a NEAR implicit account id (64 lowercase hex characters), a Solana address (base58), or a Sui address (`0x` and 64 lowercase hex). */
   address: string;
   /** First and last login that recorded it (not on-chain activity). */
   firstSeenAt: number;

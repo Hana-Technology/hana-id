@@ -297,7 +297,7 @@ Headers: `x-hana-key`; from a Hana page also `x-hana-parent-origin`. Gate kind `
   "serverTimeMs": 0, "autoApprovePolicy": {} | null, "rawSign": "off" | "approval", "mainnetDemo": false,
   "logoUrl": "https://<files.origin>/logos/<app id>/<sha256 hex>.png" | null,
   "identityEmail": "off" | "on_request" | "at_login",
-  "walletChains": ["stellar", "evm", "near", "solana"],
+  "walletChains": ["stellar", "evm", "near", "solana", "sui"],
   "consent": "active" | "revoked" | "unknown",
   "partnerLabels": [{ "id": "pl_…", "changeId": "lc_…", "version": "journear-labels/1", "sha256": "<64 hex>",
                       "text": "<the document>", "effectiveSince": 0, "previousEffectiveSince": 0 | null }],
@@ -389,9 +389,10 @@ share their address at the first login (`at_login`), only from `requestEmailShar
 `walletChains` (D755, D759): the chains this API takes in the export window's `exportChain` and in `POST
 /v1/wallets/record`'s `wallets`; `["stellar", "evm", "near"]` since `feat/near-directory`, plus `"solana"` since D1099 only where
 the env's Solana switch is on (`SOLANA_WALLETS` `"on"`, which gen-wrangler writes from the manifest's `solana` block;
-an API of that build requires migration 0052 either way). Older APIs omit it, and a page treats anything
+an API of that build requires migration 0052 either way), plus `"sui"` (last) only where the env's Sui switch is on
+(`SUI_WALLETS` `"on"`, from the manifest's `sui` block; migration 0053 either way). Older APIs omit it, and a page treats anything
 but an array naming `near` as Stellar and EVM only (core `apiTakesNear`), and anything but an array naming `solana` as
-no Solana (`apiTakesSolana`): the export window then sends no `exportChain` for that export, and the vault no record of
+no Solana (`apiTakesSolana`), `sui` likewise (`apiTakesSui`): the export window then sends no `exportChain` for that export, and the vault no record of
 that chain, so a page deployed ahead of the API never sends a value the API refuses.
 `mainnetDemo` (D428): `true` only when the Worker's env is a dev env on testnet (`isDevEnv(ENV_NAME)`, `NETWORK =
 `mainnetDemo` (D428; a pk_test_ app's response also carries a phase `prices` when the demo is on, D436): `true` only when the Worker's env is a dev env on testnet (`isDevEnv(ENV_NAME)`, `NETWORK =
@@ -588,9 +589,10 @@ One transaction per login. Called by the vault and the export window (`AUTH_ORIG
 Body: exactly the `/v1/sessions` fields (without the proof of possession) plus `signature: number[64]` (session
 signature over counter 1 of the CKD payload), `pk1`, `pk2`, and for email login's automatic link (L, D133)
 `linkJwt` (an email token) and `linkImmediate` (a boolean, only with `linkJwt`), and from the export window only
-`exportChain` (`"stellar"`, `"evm"`, `"near"` or `"solana"`, D430, D759, D1099: a label for the `key_exported` event,
+`exportChain` (`"stellar"`, `"evm"`, `"near"`, `"solana"` or `"sui"`, D430, D759, D1099, D1103: a label for the `key_exported` event,
 never relayed, not in the nonce or the CKD payload; from any other page `400 bad_request`; an API before D759 refuses
-`"near"`, one before D1099 or with the env's Solana switch off `"solana"`, which is why the export window sends each only when `GET /v1/app` lists it in
+`"near"`, one before D1099 or with the env's Solana switch off `"solana"`, one before D1103 or with the env's Sui
+switch off `"sui"`, which is why the export window sends each only when `GET /v1/app` lists it in
 `walletChains`). Any other field: `400 bad_request`.
 Without `linkJwt` the relayed arguments are batch B's exactly; with it, `link_jwt` and `link_immediate` are added, the
 signature must be over the **linked CKD payload** `"hana-id-ckd-link-v1:" ‖ sha256(linkJwt) ‖ u8(linkImmediate) ‖
@@ -774,9 +776,9 @@ Usage event: `login` (uid from the login's path on success; `ckd_failed` is a re
 burnt). An export's success (`AUTH_ORIGIN`, D430) also writes a `key_exported` row in `user_events` after the answer:
 the account's internal id (`hu_…`, from the root whose path the session opened), the app, `exportChain` (or null) and
 the time; no key, token or path. A failure is only logged (`key_export_unrecorded`, with the app and a code). Before
-migration 0019 the table's CHECK refuses `chain = 'near'`, before 0052 `'solana'`: the row is then written with no
-chain, as an older export window's, and `key_export_chain_dropped` (`near_chain_unsupported` or
-`solana_chain_unsupported`) is logged (D759, D1099).
+migration 0019 the table's CHECK refuses `chain = 'near'`, before 0052 `'solana'`, before 0053 `'sui'`: the row is
+then written with no chain, as an older export window's, and `key_export_chain_dropped` (`near_chain_unsupported`,
+`solana_chain_unsupported` or `sui_chain_unsupported`) is logged (D759, D1099, D1103).
 With an email token also `email_usage.email_sessions`, with a link `email_usage.links` (L, on success; copied
 hourly to the ledger's `usage.email_counts`, D233).
 
@@ -1379,9 +1381,10 @@ sign-in opened the session: for a path of a passkey the root row is the passkey'
 for an SDK of 0.4.0 or later, once at an unlock until this session's NEAR account is recorded (D756). Body (≤ 4 KiB,
 exactly these fields): `{sessionPublicKey: number[32], issuedAtMs, path, wallets: {stellar: {address, signature:
 number[64]}, evm: {address, signature: number[65]}, near?: {address, signature: number[64]}, solana?: {address,
-signature: number[64]}}, sessionSignature: number[64]}`; `wallets` is exactly `{stellar, evm}`, `{stellar, evm, near}`
-or `{stellar, evm, near, solana}` (D1099: Solana only beside NEAR, and only where the env's Solana switch is on: off,
-a body with a Solana record is `400 bad_request`, nothing written). Each wallet signature is by that
+signature: number[64]}, sui?: {address, signature: number[97]}}, sessionSignature: number[64]}`; `wallets` is exactly
+`{stellar, evm}`, `{stellar, evm, near}`, `{stellar, evm, near, solana}`, `{stellar, evm, near, sui}` or `{stellar,
+evm, near, solana, sui}` (D1099: Solana only beside NEAR, and only where the env's Solana switch is on: off, a body
+with a Solana record is `400 bad_request`, nothing written; D1103: Sui the same way with the Sui switch). Each wallet signature is by that
 address's own key over the record statement (`@hana-id/core/wallet-record`, D311):
 
 ```
@@ -1393,7 +1396,10 @@ Stellar: Ed25519 over the statement (strict RFC 8032). EVM: secp256k1 over `sha2
 28}; the address in any case, stored in EIP-55. NEAR (D755): Ed25519 over the statement (strict RFC 8032) by the
 implicit account's key, `chain` `"near"`, `address` the implicit account id exactly as 64 lowercase hex characters
 (the public key; any other form is `bad_wallet_record`). Solana (D1099): Ed25519 over the statement (strict RFC 8032) by
-the Solana key, `chain` `"solana"`, `address` the base58 of the 32-byte public key exactly (no other spelling).
+the Solana key, `chain` `"solana"`, `address` the base58 of the 32-byte public key exactly (no other spelling). Sui
+(D1103): Ed25519 over the statement (strict RFC 8032) by the Sui key, sent as Sui's serialized signature `0x00 ‖
+signature(64) ‖ public key(32)`, whose key must hash to the address; `chain` `"sui"`, `address` `"0x"` and the 64
+lowercase hex characters of BLAKE2b-256(`0x00` ‖ public key) exactly (66 characters; no other spelling).
 
 `sessionSignature` is the session key's Ed25519 signature (strict RFC 8032) over the whole request (D311 as amended
 after a security review: the wallet signatures alone let anyone name a victim's public session key with their own
@@ -1407,7 +1413,9 @@ address):
 
 With a NEAR record the hash is `sha256("hana-id/wallet-record-proofs/v2" ‖ 0x00 ‖ for stellar, evm then near: the same
 triple)` (D755), with a Solana record too `sha256("hana-id/wallet-record-proofs/v3" ‖ 0x00 ‖ for stellar, evm, near
-then solana: the same triple)` (D1099): a session signature over one set of chains never verifies for another.
+then solana: the same triple)` (D1099), with a Sui record `sha256("hana-id/wallet-record-proofs/v4" ‖ 0x00 ‖ for
+stellar, evm, near, solana when present, then sui: the same triple)` (D1103): a session signature over one set of
+chains never verifies for another.
 
 Checks in order: the vault gate (as "Vault endpoints") → vault limits → body (`400 bad_request`; `413` over 4 KiB) →
 `|now − issuedAtMs| ≤ 5 min` (`400 stale_record` with `serverTimeMs`) → `path` is `{app's scope}#provider#sub#key_index`
@@ -1420,21 +1428,24 @@ missing): live and unexpired (`410 session_ended`, `reason: no_session`), the ap
 logged `directory_near_conflict` at error level; another user of the scope lists this account: the NEAR row is skipped
 (below), also logged `directory_near_conflict` → with a Solana record, the same rules for it (D1099): `409
 solana_address_mismatch` (nothing written) or the Solana row skipped (`solana_address_taken`), logged
-`directory_solana_conflict` → one D1 batch, with, on a scope marked as shared, the person's
+`directory_solana_conflict` → with a Sui record, the same (`409 sui_address_mismatch`, or the Sui row skipped,
+`sui_address_taken`; logged `directory_sui_conflict`) → one D1 batch, with, on a scope marked as shared, the person's
 `end_user_apps` row for this app (D919) (`503 directory_write_failed` when it fails, e.g. before migration 0011) → with a NEAR record, the NEAR wallet's upsert on its own (D756: before migration 0021 its CHECK refuses
 `near`; that never undoes the batch; logged `directory_near_unrecorded` with `no_migration_0019` or `internal`; a
 concurrent second account meets 0019's unique index) → with a Solana record, the Solana wallet's upsert on its own,
 after NEAR's whatever its outcome (before migration 0052 its CHECK refuses `solana`; logged
 `directory_solana_unrecorded` with `no_migration_0052` or `internal`; a concurrent second address meets 0052's unique
-index). `200 {recorded: true}`, plus, when the body had a NEAR record, `near: true` or `near: false` with `nearCode` ∈
+index) → with a Sui record, the Sui wallet's upsert on its own, after Solana's (before migration 0053 its CHECK
+refuses `sui`; `directory_sui_unrecorded` with `no_migration_0053` or `internal`; 0053's unique index). `200 {recorded: true}`, plus, when the body had a NEAR record, `near: true` or `near: false` with `nearCode` ∈
 `no_migration_0019`, `near_account_taken`, `near_account_mismatch` (a race lost to the unique index), `internal`; when
 it had a Solana record, `solana: true` or `solana: false` with `solanaCode` ∈ `no_migration_0052`,
-`solana_address_taken`, `solana_address_mismatch`, `internal`. With instant sign-in on (below, "Instant sign-in"), the answer also has
+`solana_address_taken`, `solana_address_mismatch`, `internal`; when it had a Sui record, `sui: true` or `sui: false`
+with `suiCode` ∈ `no_migration_0053`, `sui_address_taken`, `sui_address_mismatch`, `internal`. With instant sign-in on (below, "Instant sign-in"), the answer also has
 `fingerprints`.
 
 What it writes (migration 0011): the user of the path's account root with its three ids (D346: `user_id` the internal
 id `hu_…`, D312; `token_sub` the User ID, the identity token's `sub`; `support_code`) with `created_at` the MIN and
-`last_seen_at` the MAX of `issuedAtMs`; both wallets (and NEAR's, migration 0019, and Solana's, migration 0052) with `first_seen_at` MIN and
+`last_seen_at` the MAX of `issuedAtMs`; both wallets (and NEAR's, migration 0019, Solana's, migration 0052, and Sui's, migration 0053) with `first_seen_at` MIN and
 `last_used_at` MAX and the path's `key_index`; the root's identity row (role `root`, `active`). Nothing about the
 request is logged but the app, outcome and code; no signature is stored.
 
@@ -2407,7 +2418,7 @@ app's link counts change. No token, `sub`, identity key or path is logged or ret
 Home key 5/min). Passport Home opened a wallet (its addresses alone, or to move it) and an address on Journear's record
 for it differs from the one the wallet itself gives: the page sends this once and doesn't wait for or depend on the
 answer. Body: exactly `{scopeId, chains, outcome, path, source}`, at most 512 bytes: `scopeId` `a-z0-9`, 1–64; `chains`
-1–4 distinct of `stellar`, `evm`, `near`, `solana` (the ones that differ; `solana` since D1099); `outcome` `shown` (the page went on with the wallet's own
+1–5 distinct of `stellar`, `evm`, `near`, `solana`, `sui` (the ones that differ; `solana` since D1099, `sui` since D1103); `outcome` `shown` (the page went on with the wallet's own
 addresses) or `stopped` (it showed nothing); `path` `own` or `root`; `source` `api` (the API's own derive answer) or
 `near` (an answer the page looked up on NEAR). No address and nothing of a key. Checks: the gate (as above: `403
 origin_not_allowed`, `429 rate_limited`, `401 …`, `409 counter_reused`); the shape (`400 bad_request`); an active
@@ -3715,14 +3726,14 @@ which the partner portal's audit shows to the org's members (the admin form says
 | `apps` (added, L) | `login_methods` `'google'` (default) / `'email'` / `'google,email'` / `'google,passkey'` / `'google,email,passkey'` (CHECK): the sign-in methods the app offers (read only by `GET /v1/app`, for email tokens and for passkey proofs at `POST /v1/login`, never in the gate; the email issuer reads it too). The console shows and sets only its Google and email part; a partner's change, and email's kill switch, keep a `passkey` in it, and the ledger row names the part the partner set. Only staff write `passkey` (`admin app:settings <app> --passkey on|off --reason …`, D1069: a `pk_test_` app with Google, in a dev env on testnet whose manifest has the `passkey` block; one guarded write with an `app_changes` row `passkey.login_on` / `passkey.login_off`, detail `{ loginMethods, reason }`, which the partner reads); the console's switch is piece 7 | 0010; 0048 (passkey-spec.md piece 6, P5-a: the two passkey values; the column replaced, not `apps` rebuilt, as 0046 did, so it is now `apps`' last column and no row of any table changes) |
 | `email_usage` (L) | (`app_id` → apps, `day` `YYYY-MM-DD` UTC) PK, `email_sessions`, `links`: email logins and new links per app and day, as `identity_usage`; copied hourly to the ledger's `usage.email_counts` (D233) | 0010 |
 | `end_users` (W) | `user_id` PK (the internal id: `hu_` + 26 Crockford base32 characters of the uid of the account root, D312; staff only), `token_sub` (the User ID partners see: the identity token's `sub` on the scope's `'scope'` apps, `u1_…`, 25 characters; unique, D346; an `'app'` app's own is in `end_user_apps`, D919), `support_code` (the Support ID's 8 characters: Crockford base32 of the first 5 bytes of `token_sub`'s 16; indexed), `scope_id`, `created_at` (MIN), `last_seen_at` (MAX); indexes by scope and by recency, ties by `token_sub`. Personal data (pseudonyms per scope) | 0011 |
-| `end_user_wallets` (W) | (`user_id` → end_users, `chain` `stellar`/`evm`/`near` (0019, D756)/`solana` (0052, D1099), `address`: 42 to 64 characters, a NEAR implicit account id 64 lowercase hex; a Solana address 32 to 44 base58 characters) PK, `key_index`, `first_seen_at` (MIN), `last_used_at` (MAX: the last login that recorded it; both are the client's `issuedAtMs`, ±5 min, so never a basis for a choice); index on `address` (a Stellar or EVM address may be under several users: a reused key); unique `end_user_wallets_one_near` on (`user_id`, `key_index`) where `chain = 'near'` (D762), and `end_user_wallets_one_solana` where `chain = 'solana'` (D1099) | 0011, 0019, 0052 |
+| `end_user_wallets` (W) | (`user_id` → end_users, `chain` `stellar`/`evm`/`near` (0019, D756)/`solana` (0052, D1099)/`sui` (0053, D1103), `address`: 42 to 64 characters, a NEAR implicit account id 64 lowercase hex; a Solana address 32 to 44 base58 characters; a Sui address exactly 66, `0x` and 64 lowercase hex) PK, `key_index`, `first_seen_at` (MIN), `last_used_at` (MAX: the last login that recorded it; both are the client's `issuedAtMs`, ±5 min, so never a basis for a choice); index on `address` (a Stellar or EVM address may be under several users: a reused key); unique `end_user_wallets_one_near` on (`user_id`, `key_index`) where `chain = 'near'` (D762), and `end_user_wallets_one_solana` where `chain = 'solana'` (D1099), and `end_user_wallets_one_sui` where `chain = 'sui'` (D1103) | 0011, 0019, 0052, 0053 |
 | `end_user_identities` (W) | (`scope_id`, `identity_key` hex) PK, `user_id` → end_users (indexed), `provider`, `sub` (NULL for a member seen only on chain; indexed), `role` `root`/`member`, `status` `active`/`pending`/`unlinked`/`cancelled`, `effective_at` (a member's link; pending reads as active once passed), `first_seen_at`, `observed_at` (a write lands only when no older than the row's). Holds Google and email `sub`s: staff only; `ConsoleRpc` never selects `sub` or `identity_key` | 0011 |
 | `scopes.app_user_ids`, `apps.created_by_kind` (D915) | `app_user_ids` 0/1 (default 0; CHECK): the scope is shared by several partners' apps (`AdminRpc.setScopeAppUserIds`); trigger `scopes_app_user_ids_one_way` refuses 1 → 0, `scopes_app_user_ids_no_policy` refuses 0 → 1 while an app of the scope that isn't deleted has `auto_approve_policy`, `auto_approve_pending` or an open `policy_set` (migration 0027 re-creates it word for word around its `guarded_changes` rebuild), `scopes_app_user_ids_test_only` and `scopes_app_user_ids_insert` refuse a mark on a live scope, `scopes_app_user_ids_insert` also an insert that would replace a marked row unmarked (`INSERT OR REPLACE`, an upsert), `scopes_app_user_ids_no_delete` deleting a marked row. `created_by_kind` `'hana'` (default) / `'platform'` (CHECK; console-core `APP_CREATOR_KINDS`): who created the app; `apps_created_by_kind_fixed` refuses a change. Nothing writes `'platform'` until the platform API (spec piece P4). Read in every app read (`APP_COLUMNS`), so the migration goes before the API | 0026 |
 | `apps.user_ids` (D919) | `'scope'` (default) / `'app'` (CHECK; core `APP_USER_ID_MODES`): which User ID the app gives its users (the identity token's `sub`, the session answers' `supportId`). Written once at creation by `INSERT … SELECT` of the scope's mark (`AdminRpc.createApp`, `admin app:create`): `'app'` on a scope with `app_user_ids` = 1, `'scope'` otherwise. Triggers: `apps_user_ids_insert` refuses an insert whose mode isn't the mark's (the default on a marked scope included, a missing scope row, and a replacing insert or upsert that would change an existing app's mode or, for an app whose mode isn't `'scope'`, its scope), `apps_user_ids_fixed` any change, `apps_app_ids_scope_fixed` a change of `scope_id` for any app whose mode isn't `'scope'`, `apps_user_ids_no_delete` a hard delete of such an app or of any app on a marked scope (apps are only soft-deleted). `createApp`'s commit predicate holds the mark it read (a mark set in between: `version_conflict`), and its `app.created` ledger row records `userIds`. Every app that existed before 0030 is `'scope'`. Read in every app read (`getAppByKey`, `APP_COLUMNS`), so the migration goes before the API; `getApp` answers `userIds` | 0030 |
 | `end_user_apps` (W, D919) | (`user_id` → end_users `ON DELETE CASCADE`, `app_id` → apps `ON DELETE CASCADE`, as `name_shares`) PK, `app_sub` (`u<digit>_…`, 25 characters: the User ID that app gives the person, `u1_` today, a `u2_` re-key allowed; indexed), `support_code` (8 Crockford characters; indexed), `first_seen_at`, `last_seen_at` (MIN and MAX of every write; both IDs rewritten with every write, from the env's key); `app_id` indexed (a soft delete cascades nothing: the rows outlive an app's deletion by 30 days). Which apps of a marked scope a person signed in on, with that app's IDs (the scope-level ones for a `'scope'` app): upserted in the directory's batch after `/v1/login` (`syncAfterLogin`, and the linked login's `syncAccount`) and `/v1/wallets/record`, by an `INSERT … SELECT` that writes only for an app of a marked scope and picks the ID by the stored mode (7 rows read on a marked scope, 3 elsewhere: pinned in `app-user-ids.test.ts`); trigger `end_user_apps_insert` refuses a row for an app not on the person's scope or a scope not marked. Nothing is backfilled. Purged with the person (`purgeDirectory`, the erase script) and 30 days after the app's deletion. Personal data, as the directory; no Google `sub`, email or address | 0030 |
 | `end_user_apps_user_recent` (D925, after PR 153's review) | Index `(user_id, last_seen_at DESC, app_id)` on `end_user_apps`: a person's apps newest first, so the linking view's and the staff lookup's per-person lists stop at their 100-app cap. Additive, no row written; the API works without it (a person on many apps then costs a sort) | 0031 |
 | `apps.mainnet_demo` (D428) | 0/1, default 0: Hana staff's switch for the mainnet demo exception to D39 (`AdminRpc.setMainnetDemo`, `admin app:settings --mainnet-demo`); triggers `apps_mainnet_demo_test_only_insert`/`_update` refuse 1 for an app whose scope isn't `test` | 0013 |
-| `user_events` (D428, D430) | `id` PK, `kind` `key_exported`/`mainnet_signature`, `app_id` (NULL only for a `key_exported` row, a Hana Home derive: D520, 0018), `scope_id`, `user_id` (`hu_…`; required for both kinds), `chain` (`stellar`/`evm`, and `near` for a `key_exported` row only since 0019, D759, `solana` likewise since 0052, D1099), `network` (EVM chain ID or `pubnet`), `address` (a signature's wallet), `usd_micros`, `request_id`, `at`; indexed by user, by address and by app. No key, token, signature, bytes or path. Personal data (an internal id or an address with times): kept 24 months, and no longer than its scope's wallet directory (the monthly job's `AdminRpc.purgeUserEvents`); an erasure request (`uid-erase`) deletes the user's rows by internal id and by each of their wallet addresses (D433) | 0013, 0019, 0052 |
+| `user_events` (D428, D430) | `id` PK, `kind` `key_exported`/`mainnet_signature`, `app_id` (NULL only for a `key_exported` row, a Hana Home derive: D520, 0018), `scope_id`, `user_id` (`hu_…`; required for both kinds), `chain` (`stellar`/`evm`, and `near` for a `key_exported` row only since 0019, D759, `solana` likewise since 0052, D1099, `sui` since 0053, D1103), `network` (EVM chain ID or `pubnet`), `address` (a signature's wallet), `usd_micros`, `request_id`, `at`; indexed by user, by address and by app. No key, token, signature, bytes or path. Personal data (an internal id or an address with times): kept 24 months, and no longer than its scope's wallet directory (the monthly job's `AdminRpc.purgeUserEvents`); an erasure request (`uid-erase`) deletes the user's rows by internal id and by each of their wallet addresses (D433) | 0013, 0019, 0052, 0053 |
 | `home_usage` (D523, D540, 0018) | `day` PK (`YYYY-MM-DD`, UTC), `unrecorded` (those held to the 20% share, D540), `derives` (Home derives of that day): incremented atomically by `POST /v1/home/login` right before it relays, refused at `HOME_DERIVES_PER_DAY`. A count only, one row a day: nothing personal |
 | `apps` (added, I) | `identity_email` `'off'` (default) / `'on_request'` / `'at_login'` (CHECK): when Hana asks a user to share their address with the app (D411). Read beside the gate (`GET /v1/app`, the mint, the consent endpoints; an API before 0014 reads `'off'`), written by `updateSettings` and `app:settings --identity-email` | 0014 |
 | `home_profiles` (D714, 0021) | (`provider`, `sub`) PK (a sign-in identity, as `end_user_identities` keys it), `given_name`, `family_name` (each NULL or 1–50 characters, at least one set; `normalizeProfileName`'s values), `updated_at`. Written only by `POST /v1/home/profile`; deleted by "Remove my name" and by `uid-erase` once the identity is seen in no other scope |
@@ -4034,7 +4045,7 @@ signatures, bodies, keys, CKD responses, relay bodies or panic text. At runtime 
 | `share` | share actions: the KEK, the share row and (unlock, touch) the settings row (D1; the two rows side by side since 2026-12-09, so about the larger of `shareRow` and `settingsRow`, not their sum) |
 | `advance` | unlock: re-wrap if needed and the counter update (D1) |
 | `proof`, `limits`, `share`, `session`, `wallets`, `sign` | `/v1/identity/token` (I): the session signature, the per-session limit and marker, the share and settings rows, the chain session, the wallet proofs, signing |
-| `records`, `session`, `insert`, `near`, `solana` | `/v1/wallets/record` (W): the records' checks, the chain session, the D1 batch, the NEAR wallet's own write (D756), the Solana wallet's (D1099) |
+| `records`, `session`, `insert`, `near`, `solana`, `sui` | `/v1/wallets/record` (W): the records' checks, the chain session, the D1 batch, the NEAR wallet's own write (D756), the Solana wallet's (D1099), the Sui wallet's (D1103) |
 | `checks`, `budgets`, `path`, `rows` | `POST /v1/wallets/lookup` (D982), one after another: the body, token, nonce and signature; the audience and chain-gate reads with the three budgets; `get_identity` (and a member's root budget); the rows and the lookup's record (D1) |
 | `audience`, `identityBudget`, `appBudget`, `sessionCount` | `POST /v1/wallets/lookup`, inside `budgets` (not added up): each read's own round trip (`audience` from the end of `checks`: `get_config` and `get_issuer` start earlier, beside the token check, so it is what is left of them, plus `scope_for_client`): the audience and chain-gate chain reads, the identity budget's limiter object, the app's limiter object, the session-key count (D1). The last two always run side by side; the first two only when the audience was known good without a chain read (the app's own web client, a cached `scope_for_client`, or since D1040 a shared client the env's config lists), else one after the other |
 | `audClient`, `audConfig`, `audScope`, `audIssuer` | `/v1/login`, inside `scope` (`audClient`, `audScope`) and `chainGate` (`audConfig`, `audIssuer`), for the session token's check only; and `POST /v1/wallets/lookup`, inside `audience` (D1040; overlapping, not added up): the wait this request saw for `scope_for_client`, `get_config`, `get_scope` (only when the check asks for the scope's view: a shared client; summed if asked twice) and `get_issuer`. About 0 for an answer this instance had cached; the rest of the read when it was already in flight (the views started beside the token check). Never longer than the phase it is part of: `scope`, `chainGate` and `audience` start their clocks before their reads start (since 2026-12-16; before, a part could come out a millisecond or more longer on a busy machine, and the whole missed its reads' start) |

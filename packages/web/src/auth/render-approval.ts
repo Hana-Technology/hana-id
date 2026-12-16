@@ -1184,6 +1184,9 @@ export function amountHeadline(decoded: DecodedApproval): AmountHeadline | null 
     case 'solana_tx':
       // A plain SOL send. A token send has none (as an EVM or Stellar token send): its rows name the token in full.
       return decoded.send === 'sol' ? { value: displayUnits(decoded.transfer.lamports, 9), unit: 'SOL' } : null;
+    case 'sui_tx':
+      // Phase 1's only Sui request is a plain SUI send (the decoder refused anything else).
+      return { value: displayUnits(decoded.send.mist, 9), unit: 'SUI' };
     default:
       return null;
   }
@@ -1856,6 +1859,21 @@ function kindParts(d: Dom, decoded: DecodedApproval, appName: string, near: Appr
         network: null,
         visible: [],
         details: [d.h('h3', {}, 'Solana transaction'), facts(d, decoded.send === 'sol' ? solanaSendRows(d, decoded.transfer) : solanaTokenSendRows(d, decoded.tokenSend, decoded.network))],
+      };
+    case 'sui_tx':
+      return {
+        alerts: NO_ALERTS,
+        network: null,
+        visible: [],
+        details: [
+          d.h('h3', {}, 'Sui transaction'),
+          facts(d, [
+            row(d, 'To', mono(d, decoded.send.to)),
+            row(d, 'Amount', mono(d, `${formatUnits(decoded.send.mist, 9)} SUI (${decoded.send.mist} MIST)`)),
+            row(d, 'Max fee', mono(d, `${formatUnits(decoded.send.gasBudget, 9)} SUI (${decoded.send.gasBudget} MIST)`)),
+            row(d, 'Transaction ID', mono(d, decoded.digest)),
+          ]),
+        ],
       };
   }
 }

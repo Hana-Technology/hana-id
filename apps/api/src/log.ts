@@ -33,7 +33,7 @@ export interface LogFields {
   /** Issuer key changes (issuer-keys.ts): a change id, and how many matured changes a run executed. */
   changeId?: number;
   executed?: number;
-  /** Vault maintenance (vault/cron.ts): shares pruned, re-wrapped, unreadable, and under an unknown KEK id. */
+  /** Vault maintenance (vault/cron.ts): shares pruned, re-wrapped, unreadable, and under an unknown KEK id; `passkey_late_pruned_unrecorded`: pending rows pruned. */
   pruned?: number;
   /** Instant sign-in's hourly count of records written (fingerprints/volume.ts): a count, never a wallet. */
   records?: number;

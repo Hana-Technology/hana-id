@@ -176,7 +176,8 @@ async function settleRow(env: Env, rpc: ReturnType<typeof nearRpc>, budget: Budg
   try {
     const o = await rpc.txStatus(row.near_tx, env.RELAYER_ACCOUNT, 'NONE');
     known = true;
-    if (isSettled(o) && EXECUTED.has(o.final_execution_status ?? '')) final = o;
+    // A provider that leaves the status out: the settled check alone, as before.
+    if (isSettled(o) && (o.final_execution_status === undefined || EXECUTED.has(o.final_execution_status))) final = o;
   } catch (e) {
     unknown = isUnknownTx(e);
   }
@@ -237,11 +238,17 @@ async function settleRow(env: Env, rpc: ReturnType<typeof nearRpc>, budget: Budg
   return 'recorded';
 }
 
-/** Deletes rows queued more than LATE_KEEP_MS ago (the hourly cron). `'missing'` before migration 0051. */
+/**
+ * Deletes rows queued more than LATE_KEEP_MS ago (the hourly cron); returns how many. `'missing'` before migration
+ * 0051. A row still `pending` then is a relay outcome never recorded (none should be: the give-up comes at 24 h):
+ * their count is logged as `passkey_late_pruned_unrecorded` (error).
+ */
 export async function pruneLatePasskeyOutcomes(env: Pick<Env, 'DB'>, now: number = Date.now()): Promise<number | 'missing'> {
   try {
-    const r = await env.DB.prepare('DELETE FROM passkey_late_outcomes WHERE queued_at < ?1').bind(now - LATE_KEEP_MS).run();
-    return r.meta.changes ?? 0;
+    const r = await env.DB.prepare('DELETE FROM passkey_late_outcomes WHERE queued_at < ?1 RETURNING state').bind(now - LATE_KEEP_MS).all<{ state: string }>();
+    const pending = r.results.filter((x) => x.state === 'pending').length;
+    if (pending > 0) log({ event: 'passkey_late_pruned_unrecorded', pruned: pending }, 'error');
+    return r.results.length;
   } catch (e) {
     if (missingTable(e)) return 'missing';
     throw e;

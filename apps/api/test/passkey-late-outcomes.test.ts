@@ -342,6 +342,18 @@ describe('the cron’s calls and the slot’s hold (the security review of PR 45
     expect(await settleLatePasskeyOutcomes(env, later)).toMatchObject({ recorded: 1 });
   });
 
+  it('an outcome without final_execution_status (a provider that leaves it out) is judged on the settled check alone', async () => {
+    await startOfMinuteClock();
+    const { app, near, target } = await setup();
+    near.refuseWith = REFUSAL;
+    const res = await (await unheardRelay(target, app.id, newIp())).relayed;
+    const answer = { ...(near as unknown as { outcomes: Map<string, Record<string, unknown>> }).outcomes.get(res.nearTx!)! };
+    delete answer.final_execution_status;
+    near.txOverride.set(res.nearTx!, answer);
+    expect(await settleLatePasskeyOutcomes(env, Date.now() + LATE_MIN_AGE_MS + 1_000)).toMatchObject({ recorded: 1 });
+    near.txOverride.delete(res.nearTx!);
+  });
+
   it('the read asks the node what it has now (wait_until NONE); a transaction it knows but has not settled starts the dropped count again', async () => {
     const { near } = await setup();
     await clear();
@@ -537,11 +549,19 @@ describe('what is stored, and who writes it', () => {
     expect(parseLateTicket(JSON.stringify({ v: 1, lease: { id: 'l', ipLimiter: 'not-an-id', slotLimiter: 'b'.repeat(64) }, app: null, requestId: 'r', endpoint: '/e', rpId: 'a', origin: 'b', pairWasInForce: true }))).toBeNull();
   });
 
-  it('rows are deleted 7 days after they were queued, whatever their state', async () => {
+  it('rows are deleted 7 days after they were queued, whatever their state; pending ones pruned are counted in an error line', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'error').mockImplementation((...x: unknown[]) => void lines.push(x.map(String).join(' ')));
     const t0 = Date.now();
     await env.DB.prepare("INSERT INTO passkey_late_outcomes (near_tx, queued_at, answered, state) VALUES ('tx_old', ?1, 'timeout', 'recorded'), ('tx_young', ?2, 'timeout', 'pending')").bind(t0 - LATE_KEEP_MS - 1, t0 - LATE_KEEP_MS + 60_000).run();
     expect(await pruneLatePasskeyOutcomes(env, t0)).toBe(1);
+    expect(lines.some((l) => l.includes('passkey_late_pruned_unrecorded'))).toBe(false);
     expect(await row('tx_old')).toBeNull();
+    await env.DB.prepare("INSERT INTO passkey_late_outcomes (near_tx, queued_at, answered, state) VALUES ('tx_old_p1', ?1, 'timeout', 'pending'), ('tx_old_p2', ?1, 'timeout', 'pending'), ('tx_old_g', ?1, 'timeout', 'gave_up')").bind(t0 - LATE_KEEP_MS - 1).run();
+    expect(await pruneLatePasskeyOutcomes(env, t0)).toBe(3);
+    const pruned = lines.filter((l) => l.includes('"passkey_late_pruned_unrecorded"'));
+    expect(pruned).toHaveLength(1);
+    expect(pruned[0]).toContain('"pruned":2');
     expect(await row('tx_young')).not.toBeNull();
     await env.DB.prepare("DELETE FROM passkey_late_outcomes WHERE near_tx = 'tx_young'").run();
   });

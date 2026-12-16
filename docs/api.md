@@ -4052,7 +4052,9 @@ could not be written), `passkey_seen_write_failed` (error), `rate_limit_unhit_fa
 `passkey_late_unqueued` (error, from the relayer object: `nearTx`, `code` `write_failed` / `ticket_too_long`),
 `passkey_late_claim_failed` (warn: the claim's write failed or took over 3 s; the request records the refusal
 itself), `passkey_late_outcome_failed` (warn: a row left for the next run), `passkey_late_hold_failed` (warn: the address's
-hour-long hold after a late mismatch could not be written), and the cron's lines above. Every
+hour-long hold after a late mismatch could not be written), `passkey_late_pruned_unrecorded` (error, `pruned`: rows
+still `pending` deleted by the 7-day prune, outcomes never recorded), and the cron's lines above. A `tx` answer
+without `final_execution_status` is judged on the settled check alone. Every
 passkey route's lines carry its own `endpoint` (they all said `/v1/login` before D1097).
 
 Other events: `relay_dispatched` (`pool`, `keyIndex`, `method`, `nearTx`, `nonce`, `attempt`), `relay_retry`

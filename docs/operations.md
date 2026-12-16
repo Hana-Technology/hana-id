@@ -5523,7 +5523,9 @@ the step-1 bookmark.
     (error: the relayer could not write its row, so a refusal nobody heard stays unrecorded; D1 trouble),
     `passkey_late_outcome_unread` (error: a transaction still unreadable 24 h on; look it up by `nearTx`) and
     `passkey_late_outcome_unreadable` (error: a row whose ticket this API did not write; never acted on, tell the
-    developer team), `passkey_late_outcome_dropped` (warn: the transaction never ran, nothing to record).
+    developer team), `passkey_late_outcome_dropped` (warn: the transaction never ran, nothing to record),
+    `passkey_late_pruned_unrecorded` (error: pending rows deleted at 7 days, never recorded; should never show, tell
+    the developer team).
     `passkey_late_outcomes` (info) is the run's counts; a `deferred` above 0 run after run means more rows than the
     call budget takes ("The API cron's call budget"): tell the developer team.
   (No new event kind: `security_events.kind` is fixed by a migration, and this is the same alarm's uncounted form.)

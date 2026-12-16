@@ -1,7 +1,7 @@
 {
   "name": "@hana-id/sodax",
   "version": "0.8.0",
-  "description": "Optional Sodax wallet-provider adapters (IStellarWalletProvider, IEvmWalletProvider) over @hana-id/web, with Solana and Sui entry points.",
+  "description": "Optional Sodax wallet-provider adapters (IStellarWalletProvider, IEvmWalletProvider, ISolanaWalletProvider, ISuiWalletProvider) over @hana-id/web, with Solana and Sui entry points.",
   "private": true,
   "license": "Apache-2.0",
   "repository": {

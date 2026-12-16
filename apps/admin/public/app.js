@@ -1891,6 +1891,8 @@ const ROUTE_WORDS = {
   'POST /v1/platform/apps/:appId/suspend': 'Suspend or resume an app',
   'POST /v1/platform/apps/:appId/keys': 'Create a publishable key',
   'POST /v1/platform/apps/:appId/keys/:keyId/revoke': 'Revoke a publishable key',
+  'GET /v1/platform/usage': 'Read the usage report',
+  'GET /v1/platform/apps/:appId/usage': 'Read an app’s usage',
 };
 
 /**

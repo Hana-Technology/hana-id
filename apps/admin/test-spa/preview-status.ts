@@ -135,6 +135,7 @@ function world(now: number, s: Scenario): World {
         spend: { ok: true, day: new Date(now).toISOString().slice(0, 10), spentYocto: `62${E24.slice(2)}` },
       },
       evmRelay: { state: 'absent', chains: [] },
+      usageRollup: { okAt: now - 12 * MIN, failingSince: null, lastCode: null, createdAt: now - 20 * 24 * 60 * MIN },
       governance: {
         ok: true,
         snapshot: {

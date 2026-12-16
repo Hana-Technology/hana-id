@@ -16,6 +16,7 @@ import { STANDARD_WALLET_ICON } from '../src/wallet-standard.ts';
 import {
   FakeHana,
   FakeNode,
+  FakeSuiVault,
   GRPC,
   LIB,
   NO_KEY,
@@ -34,6 +35,8 @@ import {
   sodaxDepositNative,
   sodaxDepositToken,
   sodaxSendMessage,
+  suiAnswerTampers,
+  tamperSuiAnswers,
   tokenSendBase64,
   wrap,
 } from './sui-helpers.ts';
@@ -638,6 +641,16 @@ describe('signing with a vault user switched under it', () => {
     c.hana.vault.seed = OTHER_SEED;
     const e = await refusal(c.f['sui:signPersonalMessage'].signPersonalMessage({ message: utf8('hi'), account: c.account }));
     expect(e).toMatchObject({ code: 4100, message: NOT_OURS });
+  });
+
+  it('a vault answer that isn’t exactly the bytes built, signed by the account’s key, is never returned', async () => {
+    for (const [name, tamper] of await suiAnswerTampers()) {
+      const vault = new FakeSuiVault();
+      tamperSuiAnswers(vault, tamper);
+      const hana = new FakeHana(vault);
+      const c = await connected(hana);
+      expect(await refusal(c.sign(plainSend())), name).toMatchObject({ code: 4100, message: NOT_OURS });
+    }
   });
 
   it('a transaction from this user is refused by the vault holding another (sui_other_sender)', async () => {

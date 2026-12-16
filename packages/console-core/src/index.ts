@@ -24,6 +24,7 @@ export * from './platform-activity.ts';
 export * from './platform-keys.ts';
 export * from './platform-ops.ts';
 export * from './platform-request.ts';
+export * from './platform-usage.ts';
 export * from './reports.ts';
 export * from './retention.ts';
 export * from './usage-rollup.ts';

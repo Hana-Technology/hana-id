@@ -1,7 +1,8 @@
 # @hana-id/sodax
 
 Optional Sodax wallet-provider adapters over `@hana-id/web` (Journear Passport's browser SDK): an
-`IStellarWalletProvider` and an `IEvmWalletProvider` (one per spoke chain), typed against `@sodax/types` 2.4.0.
+`IStellarWalletProvider` and an `IEvmWalletProvider` (one per spoke chain), and in its Solana and Sui entries an
+`ISolanaWalletProvider`, an `ISuiWalletProvider` and wallet-list entries, typed against `@sodax/types` 2.4.0.
 
 > **Renamed.** Hana ID is now called **Journear Passport**. Only the names you and your users read changed (error
 > messages among them). The package names (`@hana-id/*`), the exported names, error codes and every signed or hashed
@@ -58,14 +59,13 @@ const evmProvider = createSodaxEvmProvider(hana, { chainId: 84532, rpcUrl: 'http
 - The adapters' errors are `ProviderRpcError`s (numeric `code`, Journear Passport's string code in `data.code`): show
   `error.userMessage` to your user (0.5.0). Sodax transactions never use gas sponsorship: the user pays the network fee.
 
-## Solana and Sui (coming)
+## Solana and Sui
 
-Two more entry points, `@hana-id/sodax/solana` and `@hana-id/sodax/sui` (releases after 0.8.0), will hold Journear
+Two more entry points, `@hana-id/sodax/solana` and `@hana-id/sodax/sui` (releases after 0.8.0), hold Journear
 Passport's Solana and Sui wallet for Sodax apps: an entry in the wallet lists of Sodax's wallet kit, and a provider
 for apps that call `@sodax/sdk` themselves. Solana devnet and Sui testnet only, plain and token sends only; Sodax's own
 actions on these chains stay refused. Each exports its wallet-list chain id (`SODAX_SOLANA_CHAINS`,
-`SODAX_SUI_CHAINS`); the Solana and Sui wallet-list entries are built (below), the direct providers are coming. `@hana-id/sodax` itself loads
-neither. The Sui entry uses your app's own `@mysten/sui`, an
+`SODAX_SUI_CHAINS`). `@hana-id/sodax` itself loads neither. The Sui entry uses your app's own `@mysten/sui`, an
 optional peer (`^2.23.2`, tested with 2.23.2): add it to your dependencies, as an optional peer isn't installed for
 you. The Sui entry imports without it, and builds in Vite and webpack apps without it; signing through it rejects with
 `-32603` (also for a 1.x or 3.x copy).
@@ -117,6 +117,41 @@ disconnect and `unregister()` behave as for Solana (above).
   deposit or message among them, is refused before the vault (`4100`; Sodax's calls are `sui_move_call`). The vault
   checks everything again.
 - Sodax runs on Sui mainnet: in a mainnet app the wallet isn't listed (its chain is `sui:testnet`).
+
+### Solana provider (apps that call `@sodax/sdk` themselves)
+
+```ts
+import { createSodaxSolanaProvider } from '@hana-id/sodax/solana';
+
+const solana = createSodaxSolanaProvider(hana, { network: 'devnet', rpcUrl: 'https://api.devnet.solana.com' }); // ISolanaWalletProvider
+```
+
+- `rpcUrl` must be a Solana devnet node: checked once (`getGenesisHash`) before the first signature, broadcast or
+  read. Each RPC call has a 20 s limit.
+- `buildV0Txn(instructions)` signs (Sodax's interface): Journear's rule runs first, so anything but a plain SOL send
+  or a token send is refused before any network call or window (`4100`; Sodax's calls are
+  `solana_not_one_instruction`). Then the approval window, a fresh blockhash, and the signature.
+- `signAndSendTransaction({ from, data })`: `from` must be the user's (`4100`), then signed as above and broadcast.
+  `sendTransaction(bytes)` only broadcasts.
+- `waitForConfirmation` polls every 2 s for 60 s (`receipt_timeout` after). `getAssociatedTokenAddress` needs no
+  network; `getBalance` and `getTokenAccountBalance` read `rpcUrl`.
+- `dispose()` ends it: every call then rejects with `4900`. A signature is never returned after it, a sign-out or
+  another user's sign-in.
+
+### Sui provider (apps that call `@sodax/sdk` themselves)
+
+```ts
+import { createSodaxSuiProvider } from '@hana-id/sodax/sui';
+
+const sui = createSodaxSuiProvider(hana, { network: 'testnet', grpcUrl: 'https://fullnode.testnet.sui.io:443' }); // ISuiWalletProvider
+```
+
+- `signAndExecuteTxn(txn)` signs as the Sui wallet list does (the window opens in the call; your `@mysten/sui`
+  builds the transaction on `grpcUrl`, a Sui testnet node; only a plain SUI send or a token send is signed, Sodax's
+  calls are refused with `sui_move_call`), then executes it on `grpcUrl` and returns the digest. A failure on chain
+  rejects with `-32603` and `data.digest`.
+- `viewContract` only simulates (nothing signed, no window); `getCoins` lists 10 coins.
+- `dispose()` as for Solana.
 
 ## What you can test with a test key
 

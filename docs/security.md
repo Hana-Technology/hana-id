@@ -5693,6 +5693,43 @@ Tests: `packages/sodax/test/sui-wallet.test.ts` (every refusal and its reason, S
 unregister and user changes while the window is open), `sui-wallet.dom.test.ts` (through `@mysten/dapp-kit-core`),
 `sui-peer.test.ts` (both ends of the peer range), `packages/core/test/protocol.test.ts` (the key beside its address).
 
+### The Sodax add-on's Solana and Sui direct providers (D1130, D1133, parts 3 and 4 of the Solana and Sui providers; `packages/sodax/src/solana-provider.ts`, `sui-provider.ts`, over `solana-sign.ts` and `sui-sign.ts`; built, not merged, Solana and Sui off in every env)
+
+`createSodaxSolanaProvider(hana, { network: 'devnet', rpcUrl })` and `createSodaxSuiProvider(hana, { network:
+'testnet', grpcUrl })` are Sodax's `ISolanaWalletProvider` and `ISuiWalletProvider`, for apps that call
+`@sodax/sdk` themselves. They sign through the same paths as the wallet-list entries above, so what can be signed is
+unchanged: core's own rule runs on the exact bytes first, the vault decides again, nothing is signed without the
+user's Approve, and the add-on holds no key. What is new:
+
+- **Solana's `buildV0Txn` signs.** Sodax's interface makes "build" the signing call. The provider compiles Sodax's
+  instructions into a v0 message itself (core `compileSolanaMessage`, the user as fee payer, no lookup table; the
+  same bytes as `@solana/web3.js`, `packages/core/test/solana-compile.test.ts`), runs the rule on it with a
+  placeholder blockhash (the rule doesn't read the blockhash; the vault checks the real one), and only then opens the
+  window, fetches a blockhash and compiles again. So a refused request (every Sodax action) costs no RPC call and no
+  window. Instructions that don't compile (too large, more than 256 accounts) are refused with `-32602`.
+- **Every signature is checked.** The signed Solana transaction must be exactly the message asked for, with one
+  signature that verifies under the user's key (core `solanaSignedBy`), and its id must be the vault's; the Sui
+  signature must carry the user's key (`signedBy`). After every await (the node check, the blockhash, the build, the
+  window, the broadcast or execute) the request is checked again: not disposed, the same user as at its start.
+  So nothing signed reaches the caller after `dispose()`, a sign-out or another user's sign-in.
+- **The nodes are the app's, checked once.** `rpcUrl`'s genesis hash must be devnet's and `grpcUrl`'s chain
+  identifier testnet's, before the first signature, broadcast or read; another network stays refused, a fault is
+  asked again. Every node call has a 20 s limit, so a node that never answers can't hold a request (and its window).
+  A wrong or hostile node can only change the blockhash or the built bytes, which the rule and the vault see; the
+  vault refuses a blockhash or gas coin it doesn't find on its own providers.
+- **Broadcasting and reading sign nothing.** `sendTransaction`, `waitForConfirmation`, `getBalance`,
+  `getTokenAccountBalance`, Sui's `viewContract` (a simulation, checks off as Sodax's own provider does) and
+  `getCoins` open no window and make no vault request. Sui's result mappers are our own (checked against
+  `@sodax/types`' functions), so `@sodax/types` stays a type-only peer.
+- **`dispose()` is the boundary**, as `unregister` is for the wallet lists: after it every member refuses (4900),
+  and a request still running ends at once; its prepared window is let go. Every request that fails at any step lets
+  its window go. A failure after the signature names the transaction (`data.signature`, `data.digest`), since it
+  may still land.
+
+Tests: `packages/sodax/test/solana-provider.test.ts` (every refusal before any RPC call or window, rule drift
+against the vault, the node checks and timeouts, dispose and user changes at each await, tampered vault answers),
+`sui-provider.test.ts` (the same for Sui, executing, the mappers against `@sodax/types`), `packages/core/test/solana-compile.test.ts`.
+
 ### The login popup trusts the vault's app facts
 
 `/login` (D77) gets the app's name, parent origin, scope and Google client from `hana:auth-params` and makes no API

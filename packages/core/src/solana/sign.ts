@@ -4,9 +4,9 @@
 // rule again here, from the key's own address, so nothing a rule refuses is ever signed, whatever the caller checked.
 import { ed25519 } from '@noble/curves/ed25519';
 import { base58 } from '@scure/base';
-import { solanaAddress } from '../addresses.ts';
-import { base64Encode, toBytes } from '../bytes.ts';
-import { decodeSolanaMessage, encodeSolanaTransaction } from './codec.ts';
+import { parseSolanaAddress, solanaAddress } from '../addresses.ts';
+import { base64Encode, bytesEqual, toBytes } from '../bytes.ts';
+import { decodeSolanaMessage, decodeSolanaTransaction, encodeSolanaTransaction } from './codec.ts';
 import { solanaTransaction } from './token.ts';
 import { classifySolanaMessage } from './message.ts';
 
@@ -44,4 +44,20 @@ export function signSolanaMessage(seed: Uint8Array, message: Uint8Array): Solana
   const checked = classifySolanaMessage(message, me);
   if (!checked.ok) throw new Error(checked.message);
   return { address: me, signature: base58.encode(ed25519.sign(checked.message.bytes, seed)) };
+}
+
+/**
+ * The transaction's id (base58 of its one signature) when `signed` is a wire transaction of exactly `messageBytes`
+ * with one signature, by `address`'s key over those bytes (strict RFC 8032); null for anything else. What a caller that
+ * didn't sign checks a signer's answer with: the message it asked for, signed by the account it asked.
+ */
+export function solanaSignedBy(signed: Uint8Array, messageBytes: Uint8Array, address: string): string | null {
+  try {
+    const tx = decodeSolanaTransaction(signed);
+    const [sig] = tx.signatures;
+    if (tx.signatures.length !== 1 || sig === undefined || !bytesEqual(tx.messageBytes, messageBytes)) return null;
+    return ed25519.verify(sig, messageBytes, parseSolanaAddress(address), { zip215: false }) ? base58.encode(sig) : null;
+  } catch {
+    return null;
+  }
 }

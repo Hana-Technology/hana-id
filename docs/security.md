@@ -3606,7 +3606,22 @@ What the vault holds to (`architecture.md` "Instant sign-in: the vault's early c
 - Auth pages: `frame-ancestors 'none'`, page-specific `connect-src` (none at all for `/login`, which fetches nothing:
   D77), `Permissions-Policy` allowing WebAuthn `get` and `create` for the page's own origin on `/login`, `/home` and
   `/export` only (`()` on every other page), no COOP header (`apps/api/src/pages/host.ts`
-  sets the headers; the build adds a `<meta>` CSP). `/approve`'s `connect-src` is the mainnet demo's two balance
+  sets the headers; the build adds a `<meta>` CSP). **One inline script, allowed by its hash alone** (D1118): every
+  auth page's `script-src` is `'self'` plus exactly one `'sha256-…'`, the SHA-256 of the load watcher
+  (`packages/web/src/auth/load-watch.ts` `LOAD_WATCH_JS`, `LOAD_WATCH_HASH`; the Worker's `AUTH_SCRIPT_HASH`), in
+  both policies; never `'unsafe-inline'`, `'unsafe-eval'`, `'unsafe-hashes'` or `'strict-dynamic'`. It is the pages'
+  only inline script (no other inline script, no inline style or event-handler attribute); the vault page, the error
+  pages and the static assets keep `script-src 'self'`. The build refuses a watcher whose text hashes to anything else
+  or could end its own tag, and tests hash the built pages' inline script against their meta policy and the Worker's
+  header (`packages/web/test/auth/pages.test.ts`, `apps/api/test/pages-host.test.ts`). The watcher reads no fragment,
+  holds nothing, posts, fetches and opens nothing (a source check); its only effects are one `location.reload()` of a
+  page whose module never ran (a mark per path in `sessionStorage`, set before the reload and cleared only by a page
+  that started), and un-hiding the static "Couldn’t load." line, whose button reloads on a click. A reloaded
+  `/login/callback` can't relay twice: the failed document never ran, the login entry is single use, the relay slot is
+  write-once (`docs/architecture.md` "When a window's files fail to load"). While the line shows on `/login/callback`
+  (its files failed twice), Google's token stays in that window's URL fragment, in a window that runs no other script,
+  as it did in the stuck window before D1118; it is cleared the moment a reload starts the page. Changing the watcher
+  changes the hash in both policies, which deploy together (one Worker serves the page and its header). `/approve`'s `connect-src` is the mainnet demo's two balance
   origins in a dev testnet env (D429), plus, only in an env whose manifest has `evm.preview` (none today, D976 phase
   2), exactly the preview providers' origins, in both policies (the header from `EVM_PREVIEW_ORIGINS`, refused whole
   unless it is a sorted, unique list of https origins); otherwise none. Batch C11 (D306): on the pages that show the app's name (`/login`,

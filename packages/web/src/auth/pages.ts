@@ -6,6 +6,7 @@ import { BRAND } from '@hana-id/brand';
 import type { HanaEnv } from '../hana-env.ts';
 import { MAINNET_DEMO_BALANCE_ORIGINS } from '@hana-id/core/demo-config';
 import { GOOGLE_TOKENINFO_ORIGIN } from './google-origins.ts';
+import { LOAD_WATCH_HASH } from './load-watch.ts';
 
 export type AuthPageName = 'login' | 'email' | 'callback' | 'approve' | 'export' | 'share' | 'home' | 'home-callback' | 'unlock' | 'confirm';
 
@@ -38,7 +39,10 @@ export const AUTH_PAGES: readonly AuthPage[] = Object.freeze([
 /** Google's JWKS host, which the export window reads (as the vault does). */
 export const GOOGLE_CERTS_ORIGIN = 'https://www.googleapis.com';
 
-/** Every Hana page's base policy (the same list as apps/api vault/page.ts BASE_CSP). */
+/**
+ * Every Hana page's base policy (the same list as apps/api vault/page.ts BASE_CSP). The auth pages' `script-src` adds
+ * one hash to it (AUTH_SCRIPT_SRC); the vault page's does not.
+ */
 export const BASE_CSP: readonly string[] = Object.freeze([
   "default-src 'none'",
   "script-src 'self'",
@@ -48,6 +52,13 @@ export const BASE_CSP: readonly string[] = Object.freeze([
   "base-uri 'none'",
   "form-action 'none'",
 ]);
+
+/**
+ * D1118: the auth pages' `script-src`: their own origin's files, and the one inline script whose SHA-256 this is (the
+ * load watcher, load-watch.ts), nothing else inline (never `'unsafe-inline'`). apps/api src/pages/host.ts sends the
+ * same in the header policy.
+ */
+export const AUTH_SCRIPT_SRC = `script-src 'self' ${LOAD_WATCH_HASH}`;
 
 const originOf = (url: string): string => new URL(url).origin;
 
@@ -156,7 +167,7 @@ export function authPagePreconnect(env: CspEnv, page: AuthPageName): string[] {
 export function authPageMetaCsp(env: CspEnv, page: AuthPageName): string {
   const connect = connectSources(env, page);
   const img = `img-src ${imgSources(env, page).join(' ')}`;
-  const base = BASE_CSP.map((d) => (d.startsWith('img-src ') ? img : d));
+  const base = BASE_CSP.map((d) => (d.startsWith('img-src ') ? img : d.startsWith('script-src ') ? AUTH_SCRIPT_SRC : d));
   return [...base, ...(connect.length > 0 ? [`connect-src ${connect.join(' ')}`] : [])].join('; ');
 }
 

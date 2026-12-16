@@ -21,4 +21,8 @@
   callback from a person at Google); a timer for a load that hangs (would reload slow but healthy pages); wording B
   "This window didn’t load." and C "Journear isn’t reachable right now." (longer; C blames Journear for the person's
   own connection); leaving Part B out.
+- **Known gap** (found building Part A, 2026-12-16): in WebKit (Safari) a reload doesn't bring back a page whose
+  preloaded chunks failed, since WebKit reuses a failed `modulepreload` from its memory cache while the failed page is
+  alive. There the line shows after the one reload, nothing loops, and the app's call waits as before; closing the
+  window and starting again is the way on (`docs/architecture.md` "When a window's files fail to load").
 - Address impact: **none**.

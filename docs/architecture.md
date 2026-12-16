@@ -252,7 +252,9 @@ Browser steps: `packages/web/src/vault/login.ts`, `packages/web/src/auth/login-p
    report on the screen after a cancel); no answer by then is taken as the close, with the same grace,
    `login_cancelled` (`popup_closed`), aborted reads and dropped keys. Any end of the login clears the deadline. This
    covers every trip to Google: the first, token_first's silent second trip and D273's retry (the callback's own
-   `google` signal), a screen's "Google again", and link tasks.
+   `google` signal), a screen's "Google again", and link tasks. A reload of the window by its load watcher (D1118,
+   "When a window's files fail to load" below) is not a close: a same-origin reload leaves `closed` false, and the
+   `google` and `back` signals are unchanged (`back` comes a second or two later).
 5. The vault long-polls `GET /v1/login-relay?wait=25` with `x-hana-relay-id: <relayId>` and `x-hana-relay-key` (D984:
    the same URL for every slot and every login, so the browser asks the preflight once per 2 h, not once per slot);
    the object checks `b64url(sha256(key)) === relayId` before consuming (`readKeyMatches`, `LoginRelay.read`).
@@ -1125,7 +1127,9 @@ Approval (D99): a signing call made in a click opens `{authOrigin}/approve?from=
 already open) and sends the request flagged `popupOpened`. The popup finds the vault as the login popup does
 (`opener.frames[v]`, origin and window checked both ways); the vault adopts it for the head of its queue, holds its
 launcher up to 3 s for that hello, and tells a popup that showed nothing to close (`hana:approve-close`) when the
-request was auto-approved or refused. Without activation or with `window.open` null (Safari after an await), the
+request was auto-approved or refused. A window whose files failed to load reloads itself once before any hello (D1118,
+"When a window's files fail to load"); its hello then comes a second or two later, and the launcher, if it came up,
+hides again on it. Without activation or with `window.open` null (Safari after an await), the
 vault queues the request and shows its launcher, whose click opens `{authOrigin}/approve` from the vault. Either way
 the popup decodes the bytes itself (`decodeApprovalRequest`, `packages/core/src/decode/request.ts:71`; EIP-712 through
 `normalizeTypedData`, `packages/core/src/typed-data.ts:266`), guards Approve (`approve-guard.ts`: 1 s after render,
@@ -4991,6 +4995,81 @@ running session meets that answer: the row is kept 7 days from the share's creat
 session the API accepts, and the vault ends a session at its end on a clock set from the server's time. What a live
 session does with the answers is unchanged: `410 share_revoked` (the row says revoked) ends it with
 `disconnectReason {signed_out}` (D695), and `404` or `410 share_expired` ends it without a reason.
+
+### When a window's files fail to load: the reload-once watcher (D1118; built, not deployed)
+
+Every page of the auth origin (the ten of `AUTH_PAGES`: the three sign-in pages and `/approve` are the target; the
+export, sharing, Home and support pages get the same for free) is one HTML file, one stylesheet and one module with
+its chunks. When a network change fails one of those files after the HTML arrived (Chromium's
+`net::ERR_NETWORK_CHANGED`, PR 467's finding; or a 404 between a deploy's HTML and its files, or a file its
+`integrity` value refuses), not one line of the module runs: before D1118 the window stayed an empty card, and the app
+waited for a word that couldn't come (up to 15 s for `/login`, the login's 5 minutes for `/login/callback` and
+`/login/email`, the request's 5 minutes for `/approve`).
+
+**The watcher** (`packages/web/src/auth/load-watch.ts` `LOAD_WATCH_JS`, about 1 kB of plain ES5) is the pages' one
+inline script, written by `pageHtml` (`scripts/build-auth-pages.ts`) right after the `<meta>` policy, before the
+title, every link and the module, and allowed by its SHA-256 alone in both policies (`docs/security.md` "Auth
+pages"). It sets `window.__hanaLoad = { failed, started }` and listens, in the capture phase, for a load `error` on
+the page's `<script>` (which fires when the module or any chunk of its static import graph fails) or on its
+`<link rel="stylesheet">` (an unstyled signing window must not run). Not a `modulepreload` link (a failed preload whose
+import then loads is fine; if the import fails too the script's own event fires), a font or an image. On the first
+such error before the page started:
+
+1. `failed` is set. If `sessionStorage['hana:load-retry']` is not this path, it is set to the path, and 1 s later
+   (`LOAD_RETRY_WAIT_MS`: a reload at the instant of the change can fail as a navigation, onto the browser's own error
+   page) the window reloads itself (`location.reload()`); while `navigator.onLine` is `false` it waits for `online`
+   first, at most 10 s (`LOAD_OFFLINE_WAIT_MS`), and shows the line instead if it doesn't come.
+2. If the mark is already this path (the reloaded page failed too), or storage refuses the read or the write, nothing
+   reloads by itself: the static `#load-failed` beside `#app` (`LOAD_FAILED_HTML`, hidden until then, `role="alert"`)
+   shows "Couldn’t load." and a "Try again" button that reloads the window on each click.
+
+**Once only, and only a page that never ran.** Every entry (`src/auth/entries/*.ts`) runs its page inside
+`if (pageStarted(window)) { … }`: `pageStarted` returns false (the page starts nothing) when the watcher already
+recorded a failure (the stylesheet failed but the module loaded), else it sets `started` and removes the mark. A
+started page can't trigger the watcher again: the script's `error` fires only before it runs, the stylesheet has
+settled before a module runs, and the watcher ignores everything once `started`. So a window is reloaded at most once
+without a click, per path (`/login`, `/login/callback` and `/login/email` each get their one reload in one sign-in),
+and never after its page said or did anything.
+
+**What a reload means for a sign-in or an approval** (nothing new for the app: the same events and result, a second or
+two later; with the line, the call stays pending as before and ends the ways it did: the button, the window closed,
+or a limit):
+
+- `/login`: no hello was sent by the failed document. The reloaded page sends the first; the vault answers its one
+  `hana:auth-params` (`acceptHello` answers once, which is why a page that ran is never reloaded). The SDK's 15 s
+  connect limit still runs.
+- `/login/callback`: `location.reload()` keeps the fragment, so Google's answer is still there, and the login's entry
+  is still in `sessionStorage` (`takeLogin` was never called). The reloaded page does what the first would have.
+  Never twice: the first document never ran; `takeLogin` gives an entry once (a second run shows "This sign-in has
+  expired or was already used" and writes nothing); the relay slot is write-once (`409 relay_used`). D347's close watch
+  reads `closed`, which a same-origin reload leaves false.
+- `/login/email`: its entry and context are in `sessionStorage`; a never-run page is safe to load again.
+- `/approve`: a never-run window showed and answered nothing; the reloaded one says hello and the vault sends the head
+  of the queue (the launcher, if it came up after 3 s, hides again on the hello). The vault holds the guarantee
+  anyway: a result counts once, for the request on show, by id and digest; a later hello from the same window shows
+  the request again; a repeated result for an answered id is told `rejected` (`approvals.ts` `handleMessage`).
+
+**WebKit (Safari)**: a reload does not bring back a page whose *preloaded chunks* failed (found by the e2e spec,
+2026-12-16): WebKit keeps a failed `<link rel="modulepreload">` in its memory cache while the page that preloaded it is
+alive, and the reloaded page takes the same failure without asking again (no chunk request on the reload, with an
+aborted request or a 503 alike; removing the links first, a navigation to the same URL or `history.go(0)` did no
+better). There the one reload and the button end on the line, nothing loops, and the app's call stays pending as it did
+with an empty window before; closing the window and starting again from the app is the way on. A page whose own
+module or stylesheet failed comes back in WebKit too. Chromium and Firefox ask again and recover in every case tested.
+
+The vault frame is not a page of this template and is unchanged. Not covered, on purpose: the page's HTML itself
+failing (the navigation lands on the browser's own error page, where no Hana code runs; Chromium reloads it by itself
+when the network returns, Firefox and Safari show their own "Try Again"), and a load that hangs without an error (a
+timer would reload slow but healthy pages). The relay write's own retry (`/login/callback` after its module ran, where
+a reload would throw the sign-in away) is Part B of the same design, a separate change (D1118).
+
+Tests: `packages/web/test/auth/load-watch.test.ts` (the watcher's text run against a fake window: the one reload and
+its wait, the line and its button, the stylesheet, what doesn't trigger it, refused storage, offline, per-path marks,
+`pageStarted`, a source check of what it never names, the entries' `pageStarted` first), `load-watch-entries.test.ts`
+(each entry starts nothing after a recorded failure), `pages.test.ts` (the tag's place, the hash in every built page's
+meta policy, the build refusing a mismatch), `apps/api/test/pages-host.test.ts` (the same hash in every auth page's
+header, nowhere else), `callback-page.test.ts`, `test/vault/login.test.ts` and `test/vault/approvals-reload.test.ts`
+(the three locks), and the browsers in `apps/e2e/tests/network-change.spec.ts`.
 
 ### Sign-in step 4: the email match is not waited for (D995; live on sandbox-dev since 2026-12-10)
 

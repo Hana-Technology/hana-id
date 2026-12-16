@@ -380,6 +380,17 @@ D910); Solana; Sui;
 Bitcoin; Injective; ICON; Stacks. Real use needs live keys: Sodax has no testnet, so on testnet only the signing can
 be tried, on each chain's own test network.
 
+**Solana and Sui in the add-on (D1130, D1133): being built.** Wallet-list entries (Wallet Standard) and direct
+providers (`ISolanaWalletProvider`, `ISuiWalletProvider`) in `@hana-id/sodax`, on Solana devnet and Sui testnet,
+plain and token sends only; every Sodax action on these chains stays refused by the vault's rule. Nothing goes in
+Sodax's kit: it fills both lists from the Wallet Standard. Built so far (part 0 of five, not merged): the entry points
+`@hana-id/sodax/solana` and `@hana-id/sodax/sui`, which export only their chain ids (`solana:devnet`, `sui:testnet`);
+the register helper (`packages/sodax/src/wallet-standard.ts`: the two Wallet Standard window events, no library,
+tested against the real `@wallet-standard/app`); and `@mysten/sui` as an optional peer, loaded by the Sui entry on
+first use (`src/sui-peer.ts`). The main entry is unchanged and loads neither chain (`test/entries.test.ts`). Next:
+the Solana and Sui wallet-list entries (parts 1, 2), then the direct providers (parts 3, 4). Mainnet for both chains
+is studied, not built (D1133 point 2).
+
 **Sodax's other chains: how its kit finds wallets** (read in source, `packages/wallet-sdk-react/src/chainRegistry.ts`
 at the tags; what a wallet of ours on that chain would have to plug into):
 
@@ -387,8 +398,8 @@ at the tags; what a wallet of ours on that chain would have to plug into):
 |---|---|---|
 | EVM | wagmi with EIP-6963 on; late announcements are picked up (`EvmHydrator.tsx` lines 30-48) | work today (tested) |
 | Stellar | Stellar Wallets Kit 1.x, `allowAllModules()`, discovery at mount | need the change of section 2 (prepared) |
-| Solana | `@solana/wallet-adapter-react` (provider-managed): Wallet Standard wallets (inferred: the adapter lists Wallet Standard wallets it detects) | register as a Wallet Standard wallet |
-| Sui | `@mysten/dapp-kit-react` (provider-managed): Wallet Standard | register as a Wallet Standard wallet |
+| Solana | `@solana/wallet-adapter-react` (provider-managed): Wallet Standard wallets (inferred: the adapter lists Wallet Standard wallets it detects) | register as a Wallet Standard wallet: being built in `@hana-id/sodax/solana` (D1130, D1133; below) |
+| Sui | `@mysten/dapp-kit-react` (provider-managed): Wallet Standard | register as a Wallet Standard wallet: being built in `@hana-id/sodax/sui` (below) |
 | Bitcoin | a fixed list: Unisat, Xverse, OKX, Hana Wallet | need a connector in Sodax's list or a config override |
 | Injective | a fixed list: MetaMask, Keplr, Leap | the same |
 | ICON | Hana Wallet only | the same |

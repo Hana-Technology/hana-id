@@ -8,6 +8,8 @@ import { type AutoApprovePolicyV1, validateAutoApprovePolicy } from '@hana-id/co
 import { parseStellarEnvelope } from '@hana-id/core/signers/stellar';
 import { type HanaProfile as ReactHanaProfile, HanaProvider, type UseHanaResult, type UseProfileResult, useHana, useProfile, useWallet } from '@hana-id/react';
 import { createSodaxEvmProvider, createSodaxStellarProvider } from '@hana-id/sodax';
+import { SODAX_SOLANA_CHAINS, type SodaxSolanaNetwork } from '@hana-id/sodax/solana';
+import { SODAX_SUI_CHAINS, type SodaxSuiNetwork } from '@hana-id/sodax/sui';
 import {
   HANA_ENVIRONMENTS,
   type HanaAddresses,
@@ -97,3 +99,7 @@ export const envs: readonly string[] = HANA_ENVIRONMENTS;
 export const errors = [HanaError, ProviderRpcError] as const;
 export const core = { CORE_VERSION, TEST_EVM_CHAINS, toHex, decodeEvmTransaction, DERIVATION_V1, validateAutoApprovePolicy, parseStellarEnvelope };
 export type Policy = AutoApprovePolicyV1;
+// The Sodax Solana and Sui entries: their declarations resolve without @mysten/sui (an optional peer, not installed here).
+const solanaNetwork: SodaxSolanaNetwork = 'devnet';
+const suiNetwork: SodaxSuiNetwork = 'testnet';
+export const sodaxChains: readonly [string, string] = [SODAX_SOLANA_CHAINS[solanaNetwork], SODAX_SUI_CHAINS[suiNetwork]];

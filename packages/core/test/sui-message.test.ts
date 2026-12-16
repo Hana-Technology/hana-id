@@ -25,11 +25,11 @@ import {
   suiTransactionSigningDigest,
   suiUleb128,
 } from '../src/sui/index.ts';
-import { OTHER, PLAIN, USER, USER_ADDRESS, USER_SEED } from './sui-fixtures.ts';
+import { OTHER, OTHER_ADDRESS, PLAIN, USER, USER_ADDRESS, USER_SEED } from './sui-fixtures.ts';
 
 const text = (s: string): Uint8Array => utf8(s);
-const reasonOf = (bytes: Uint8Array): SuiMessageRefusalReason | 'ok' => {
-  const r = classifySuiMessage(bytes);
+const reasonOf = (bytes: Uint8Array, me = USER_ADDRESS): SuiMessageRefusalReason | 'ok' => {
+  const r = classifySuiMessage(bytes, me);
   return r.ok ? 'ok' : r.reason;
 };
 const b64 = (b: Uint8Array) => Buffer.from(b).toString('base64');
@@ -39,7 +39,7 @@ const SOME_SOLANA = '11111111111111111111111111111112';
 describe('the rule', () => {
   it('signs readable text, multi-line and non-ASCII included, exactly as sent; a tab or line break first too (no first-byte rule on Sui)', () => {
     for (const s of ['Hello', 'Sign in to Example\nNonce: 42\r\nIssued At: 2026-12-16', 'Tab\tinside', 'Ünïcødé ✓ 日本語', ' leading space', '\tHello', '\nHello', 'Selamat datang ke Journear']) {
-      const r = classifySuiMessage(text(s));
+      const r = classifySuiMessage(text(s), USER_ADDRESS);
       expect(r).toMatchObject({ ok: true, message: { text: s } });
       expect(r.ok && toHex(r.message.bytes)).toBe(toHex(text(s)));
     }
@@ -78,7 +78,7 @@ describe('the rule', () => {
     ['a lone carriage return', 'Pay 1 SUI\rPay 100 SUI'],
     ['an enclosing mark', 'Ok⃝'],
     ['an overlay mark', 'P̶a̶y̶'],
-    ['three marks on one letter', 'é̂̃vil'],
+    ['four marks on one letter', 'e\u0301\u0302\u0303\u0304vil'],
     ['two pairs of marks around a joiner', 'á̂‍́̂'],
   ])('refuses text with %s (invisible, blank-looking or stacking: Solana’s strict rule)', (_, s) => {
     expect(reasonOf(text(s))).toBe('sui_message_not_text');
@@ -92,6 +92,7 @@ describe('the rule', () => {
     ['Arabic with vowel marks', 'مَرْحَبًا بِكُمْ، شُكْرًا لِلْقِرَاءَةِ'],
     ['an accent written as a combining mark', 'Café au lait'],
     ['two marks on one letter (Vietnamese)', 'Việt Nam'],
+    ['three marks on one letter (Hindi: nukta, vowel sign, anusvara)', 'ज़िंदगी'],
   ])('signs %s text (combining marks allowed, up to Solana’s limit on one letter)', (_, s) => {
     expect(/\p{M}/u.test(s)).toBe(true);
     expect(reasonOf(text(s))).toBe('ok');
@@ -101,6 +102,13 @@ describe('the rule', () => {
     const marks = (n: number) => `a${'́'.repeat(n)}`;
     expect(reasonOf(text(marks(SOLANA_MAX_MARKS)))).toBe('ok');
     expect(reasonOf(text(marks(SOLANA_MAX_MARKS + 1)))).toBe('sui_message_not_text');
+  });
+
+  // D1119: three marks on one letter are signed, four refused.
+  it('signs a letter with three combining marks and refuses one with four; the Hindi words with three are signed', () => {
+    expect(SOLANA_MAX_MARKS).toBe(3);
+    for (const s of ['e\u0301\u0302\u0303vil', 'ที่\u0e49', 'ज़िंदगी', 'पढ़ें', 'बड़ों', 'कपड़ों']) expect(reasonOf(text(s)), s).toBe('ok');
+    for (const s of ['e\u0301\u0302\u0303\u0304vil', 'ที่\u0e49\u0e48', 'ज़िंं', 'a\u0301\u0302\u0303\uff9e']) expect(reasonOf(text(s)), s).toBe('sui_message_not_text');
   });
 
   it('refuses bytes that aren’t UTF-8 (an encoded surrogate, a stray continuation byte, 0xff)', () => {
@@ -114,11 +122,11 @@ describe('the rule', () => {
   it('gives the same text answers as Solana’s rule (one shared rule)', () => {
     const corpus = [
       'Hello', 'Café', 'é̂̃', 'Pay evil', 'Ok⃝', 'Hel​lo', 'a\r b', 'a\r\nb', 'नमस्ते', 'ที่้', 'Ok️',
-      'Thumbs up \u{1f44d}\u{1f3fb}', 'á̂\u{1f3fb}́̂', 'Z͓͑͒algo', 'Hi\u{e0080}', '日本語', 'ज़िंदगी',
+      'Thumbs up \u{1f44d}\u{1f3fb}', 'á̂\u{1f3fb}́̂', 'Z͓͑͒algo', 'Hi\u{e0080}', '日本語', 'ज़िंदगी', 'e\u0301\u0302\u0303\u0304', '\u091c\u093c\u093f\u0902\u0902',
     ];
     for (const s of corpus) {
       const solana = classifySolanaMessage(text(s), SOME_SOLANA);
-      const sui = classifySuiMessage(text(s));
+      const sui = classifySuiMessage(text(s), USER_ADDRESS);
       expect(sui.ok, s).toBe(solana.ok);
       if (!sui.ok && !solana.ok) expect([sui.reason, solana.reason], s).toEqual(['sui_message_not_text', 'solana_message_not_text']);
     }
@@ -130,9 +138,10 @@ describe('the rule', () => {
       sui_message_too_long: 'This Sui message is too long',
       sui_message_reserved: 'This message is in one of Journear Passport’s own signing domains and is never signed',
       sui_message_not_text: 'Journear signs only readable text on Sui',
+      sui_sign_in_other_address: 'This sign-in message is for another Sui address',
     });
     expect(SUI_MESSAGE_REFUSALS.sui_message_reserved).toBe(SOLANA_MESSAGE_REFUSALS.solana_message_reserved);
-    expect(classifySuiMessage(new Uint8Array(0))).toEqual({ ok: false, reason: 'sui_message_empty', message: 'This Sui message is empty' });
+    expect(classifySuiMessage(new Uint8Array(0), USER_ADDRESS)).toEqual({ ok: false, reason: 'sui_message_empty', message: 'This Sui message is empty' });
   });
 });
 
@@ -175,9 +184,53 @@ describe('a Sui sign-in message: detected loosely, accepted only with the exact 
     ['a bare http://', header('http://')],
     ['a domain of spaces only', header('   ')],
     ['a domain of a tab only', header('\t')],
-    ['the header alone', SUI_SIGN_IN_FIRST_LINE_END],
   ])('refuses an inexact sign-in: %s (in the approved words: no sign-in line could be shown)', (_, s) => {
     expect(reasonOf(text(s))).toBe('sui_message_not_text');
+  });
+
+  // D1120: as Solana's (D1110), the second line is exactly the user's address, or the sign-in is refused before any window.
+  const signIn = (address: string | null, nl = '\n', domain = 'app.example') => `${domain}${SUI_SIGN_IN_FIRST_LINE_END}${address === null ? '' : `${nl}${address}`}${nl}${nl}Nonce: 1`;
+  it.each([
+    ['another address', OTHER_ADDRESS, '\n'],
+    ['another address, CRLF', OTHER_ADDRESS, '\r\n'],
+    ['the user’s address in capitals', USER_ADDRESS.toUpperCase(), '\n'],
+    ['the user’s address with its hex in capitals', `0x${USER_ADDRESS.slice(2).toUpperCase()}`, '\n'],
+    ['the user’s address with a capital 0X', `0X${USER_ADDRESS.slice(2)}`, '\n'],
+    ['the user’s address without 0x', USER_ADDRESS.slice(2), '\n'],
+    ['the user’s address with a space after it', `${USER_ADDRESS} `, '\n'],
+    ['the user’s address with a space before it', ` ${USER_ADDRESS}`, '\n'],
+    ['the user’s address with a tab after it', `${USER_ADDRESS}\t`, '\n'],
+    ['the user’s address with a CR and a space', `${USER_ADDRESS} \r`, '\n'],
+    ['the user’s address padded with an extra leading zero', `0x0${USER_ADDRESS.slice(2)}`, '\n'],
+    ['the user’s address cut short', USER_ADDRESS.slice(0, -1), '\n'],
+    ['the user’s address with a mark', `${USER_ADDRESS}́`, '\n'],
+    ['a short-form address (0x2)', '0x2', '\n'],
+    ['no address at all, the line empty', '', '\n'],
+  ])('refuses one naming %s (sui_sign_in_other_address), before any window', (_, address, nl) => {
+    expect(reasonOf(text(signIn(address, nl)))).toBe('sui_sign_in_other_address');
+  });
+
+  it('refuses a one-line sign-in (no address line), with or without a domain, and one for another user', () => {
+    expect(reasonOf(text(signIn(null)))).toBe('sui_sign_in_other_address');
+    expect(reasonOf(text(`app.example${SUI_SIGN_IN_FIRST_LINE_END}`))).toBe('sui_sign_in_other_address');
+    expect(reasonOf(text(SUI_SIGN_IN_FIRST_LINE_END))).toBe('sui_sign_in_other_address');
+    expect(reasonOf(text(`${SUI_SIGN_IN_FIRST_LINE_END}\n${OTHER_ADDRESS}`))).toBe('sui_sign_in_other_address');
+    // The same message is signed for the address it names, and refused for any other.
+    expect(reasonOf(text(signIn(OTHER_ADDRESS)), OTHER_ADDRESS)).toBe('ok');
+    expect(reasonOf(text(signIn(USER_ADDRESS)), OTHER_ADDRESS)).toBe('sui_sign_in_other_address');
+    expect(SUI_MESSAGE_REFUSALS.sui_sign_in_other_address).toBe('This sign-in message is for another Sui address');
+  });
+
+  it('signs one naming exactly the user’s address, LF or CRLF, a domain with a scheme included', () => {
+    for (const nl of ['\n', '\r\n']) expect(reasonOf(text(signIn(USER_ADDRESS, nl)))).toBe('ok');
+    expect(reasonOf(text(signIn(USER_ADDRESS, '\n', 'https://evil_site.example')))).toBe('ok');
+    // The address on a later line (a blank line first) is no address line.
+    expect(reasonOf(text(`app.example${SUI_SIGN_IN_FIRST_LINE_END}\n\n${USER_ADDRESS}`))).toBe('sui_sign_in_other_address');
+  });
+
+  it('takes the user’s address only in its canonical form (throws otherwise, as Solana’s)', () => {
+    for (const me of [USER_ADDRESS.toUpperCase(), USER_ADDRESS.slice(2), '0x2', `${USER_ADDRESS} `, ''])
+      expect(() => classifySuiMessage(text('Hello'), me), me).toThrow('The Sui address is not canonical');
   });
 
   it('plain text that only mentions a Sui sign-in, or another chain’s sign-in, is any message', () => {
@@ -254,6 +307,8 @@ describe('the signer (against @mysten/sui 3.1.2)', () => {
       [text('Pay⠀evil'), 'sui_message_not_text'],
       [text(`Hi\napp.example${SUI_SIGN_IN_FIRST_LINE_END}`), 'sui_message_not_text'],
       [text(`${SUI_SIGN_IN_FIRST_LINE_END}\n${USER_ADDRESS}`), 'sui_message_not_text'],
+      [text(`app.example${SUI_SIGN_IN_FIRST_LINE_END}\n${OTHER_ADDRESS}`), 'sui_sign_in_other_address'],
+      [text(`app.example${SUI_SIGN_IN_FIRST_LINE_END}\n${USER_ADDRESS} `), 'sui_sign_in_other_address'],
     ] as const) {
       expect(() => signSuiPersonalMessage(USER_SEED, bytes)).toThrow(SUI_MESSAGE_REFUSALS[reason]);
     }

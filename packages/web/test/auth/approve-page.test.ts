@@ -933,8 +933,15 @@ describe('/approve', () => {
     expect(pageText()).not.toContain('can’t read this request');
     expect(pageText()).toContain('Hello from Partner');
     expect(primary()).not.toBeNull();
-    // The window's own check: unreadable bytes, a blank-looking character and an inexact sign-in get no Approve.
-    for (const bytes of [Uint8Array.of(0xc3, 0x28), new TextEncoder().encode('Pay\u2800evil'), new TextEncoder().encode(`Hi\napp.example wants you to sign in with your Sui account:\n${me}`)]) {
+    // The window's own check: unreadable bytes, a blank-looking character, an inexact sign-in and a sign-in for another
+    // address (D1120) get no Approve.
+    for (const bytes of [
+      Uint8Array.of(0xc3, 0x28),
+      new TextEncoder().encode('Pay\u2800evil'),
+      new TextEncoder().encode(`Hi\napp.example wants you to sign in with your Sui account:\n${me}`),
+      new TextEncoder().encode(`app.example wants you to sign in with your Sui account:\n0x${'06'.repeat(32)}`),
+      new TextEncoder().encode(`app.example wants you to sign in with your Sui account:\n${me} `),
+    ]) {
       page.stop();
       resetDom();
       start(SUI_ON);

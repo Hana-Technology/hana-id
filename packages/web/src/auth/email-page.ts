@@ -553,6 +553,11 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
   const readAhead = new Map<number, NonNullable<Awaited<ReturnType<AuthApi['readRelay']>>>>();
   let earlyAnnounced = false;
   /**
+   * Piece 6-4: the method chosen on the offer shown at `leave`, before the vault's `done` brought its proofs (memory
+   * only). While it is set, the wait for that word stays on the offer with "Adding your backup…" (D1090).
+   */
+  let backupChoice: 'google' | 'email' | null = null;
+  /**
    * D341: the login's keys after a cancel on Google's screen, taken from the entry the callback parked (in memory
    * only), until the user picks a way on; `closeValue` is `{error: google_cancelled}` for the slot, encrypted in
    * advance so `pagehide` can send it at once; `leaving` once this page navigates on by itself.
@@ -1342,7 +1347,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
   async function readNotice(slot: number): Promise<void> {
     const f = follow;
     if (!f) return;
-    if (!changeBusy(slot, 'following')) {
+    // A backup chosen on the offer at `leave`: the offer stays, with its "Adding your backup…" (D1090).
+    if (backupChoice === null && !changeBusy(slot, 'following')) {
       if (early) showEarly();
       else busy('Signing in', 'Finishing sign-in…', 'following');
     }
@@ -1448,6 +1454,9 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
   function show(n: FollowNotice, slot: number, serverTimeMs: number): void {
     // Instant sign-in: any other notice ends the early wait (its lines never come back after it).
     if (!isUnansweredNotice(n)) early = null;
+    // D1090: a choice on the offer at `leave` waits for a `done` with the offer's proofs; any other word ends that wait
+    // (the early wait's notices aside), so the screens after it read on as before.
+    if (backupChoice !== null && !n.t.startsWith('early_') && !(n.t === 'done' && n.backup)) backupChoice = null;
     switch (n.t) {
       case 'early_found':
         early = { kind: 'found', lines: n.lines, confirmed: false };
@@ -1717,6 +1726,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     }
     // Piece 6-4: the vault offers a passkey wallet a backup; this browser shows it at most once a week, never after
     // "Don't ask again". A choice reads the vault's last word (`done`, with the offer's proofs) and goes on from there.
+    // The choice waits here for that word: the offer stays, its buttons off, with "Adding your backup…" (D1090).
     if (backup && offerDueHere()) {
       showBackupOffer(backup.deviceBound, {
         choose: (method) => {
@@ -1724,6 +1734,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
           void readNotice(slot + 2);
         },
         decline: () => leaveNow(),
+        waits: true,
       });
       return;
     }
@@ -1740,8 +1751,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
 
   // ---- piece 6-4: a passkey wallet's backup added later ----
 
-  /** The method chosen on the offer shown at `leave`, before the vault's `done` brought its proofs (memory only). */
-  let backupChoice: 'google' | 'email' | null = null;
+  // backupChoice (the method chosen on the offer at `leave`) is declared with the page's state above: readNotice reads it.
   /** The passkey prompt for the backup was answered here (the window then waits for the vault's last word). */
   const backupAt = (slot: number, after: number): boolean => {
     const b: BackupStarted | null = ctx.backup ?? null;
@@ -1764,9 +1774,11 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
    * "Add a backup?" (W12 as a question, D1084) under "Your wallet in {App} at {address}" (not "Signed in to": at
    * `leave` the chain step may not have finished), W13 (W14 for a passkey only on
    * this device), Add Google as backup, Add email as backup (when the app has email), Not now (W15) and, from the
-   * second time in this browser, Don't ask again (W16).
+   * second time in this browser, Don't ask again (W16). `waits`: a choice waits on this screen for the vault's last word
+   * (the offer at `leave`): its polite status line, empty until then, says "Adding your backup…" once Google or email
+   * is tapped (D1090); the next screen or the error replaces it. Not now and Don't ask again leave it empty.
    */
-  function showBackupOffer(deviceBound: boolean, on: { choose: (method: 'google' | 'email') => void; decline: () => void }): void {
+  function showBackupOffer(deviceBound: boolean, on: { choose: (method: 'google' | 'email') => void; decline: () => void; waits?: boolean }): void {
     const seen = readBackupSeen(deps.tickets);
     const second = (seen?.n ?? 0) >= 1;
     noteOffer(false);
@@ -1780,9 +1792,15 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       buttons.push(b);
       return b;
     };
-    const google = btn('backup-google', BACKUP_TEXT.offerGoogle, 'jp-provider primary', () => on.choose('google'));
+    // In the page while empty (a live region is heard when it changes, not when it appears); filled after the tap.
+    const wait = on.waits ? d.h('p', { class: 'muted backup-wait', attrs: { role: 'status', 'aria-live': 'polite', id: 'backup-wait' } }) : null;
+    const choose = (method: 'google' | 'email'): void => {
+      if (wait) wait.textContent = BACKUP_TEXT.adding;
+      on.choose(method);
+    };
+    const google = btn('backup-google', BACKUP_TEXT.offerGoogle, 'jp-provider primary', () => choose('google'));
     google.prepend(icon(d, 'google'));
-    const email = ctx.methods.includes('email') ? btn('backup-email', BACKUP_TEXT.offerEmail, 'jp-provider', () => on.choose('email')) : null;
+    const email = ctx.methods.includes('email') ? btn('backup-email', BACKUP_TEXT.offerEmail, 'jp-provider', () => choose('email')) : null;
     email?.prepend(icon(d, 'mail'));
     const notNow = btn('backup-not-now', BACKUP_TEXT.notNow, `${BTN.secondary} jp-btn-lg`, () => on.decline());
     const never = second
@@ -1799,6 +1817,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         header(BACKUP_TEXT.offerAsker),
         alert(d, 'warning', { class: 'note', attrs: { id: 'backup-why' } }, deviceBound ? BACKUP_TEXT.bodyDeviceBound : BACKUP_TEXT.body),
         d.h('div', { class: 'actions stack' }, google, email, notNow, never),
+        wait,
       ),
     );
     notice = 'backup_offer';

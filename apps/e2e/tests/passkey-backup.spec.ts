@@ -314,7 +314,18 @@ test.describe('a passkey wallet’s backup added later (piece 6-4)', () => {
     await expect(l.popup.locator('#backup-why')).toHaveText('This passkey is only on this device. Lose the device, lose the wallet.');
     await expect(l.popup.locator('section button')).toHaveText(['Add Google as backup', 'Not now']);
     await shot(l, 'offer-device-bound');
+    // The polite status line is in the page from the start, empty and not shown (D1090).
+    const wait = l.popup.locator('#backup-wait');
+    await expect(wait).toHaveAttribute('role', 'status');
+    await expect(wait).toBeHidden();
     await l.popup.locator('#backup-google').click();
+    // Until the vault's `done` (seconds away): the offer stays, its buttons off, with "Adding your backup…".
+    await expect(wait).toHaveText('Adding your backup…');
+    await expect(wait).toBeVisible();
+    await expect(heading(l)).toHaveText('Add a backup?');
+    await expect(l.popup.locator('section button')).toHaveText(['Add Google as backup', 'Not now']);
+    for (const b of await l.popup.locator('section button').all()) await expect(b).toBeDisabled();
+    await shot(l, 'adding');
     await vaultSays(l, 4, backupDone(true, rootIk));
     await chooseGoogle(l, google);
     // Google (played) sends the window back to /login/callback, which relays the token to slot 5 and comes back here.
@@ -395,13 +406,26 @@ test.describe('a passkey wallet’s backup added later (piece 6-4)', () => {
     await shot(u, 'unknown');
   });
 
-  test('Not now: the window leaves as before; a member’s notice names a passkey (W34)', async ({ context, page }) => {
+  test('Not now: the window leaves as before (no “Adding your backup…”); a stop while it adds; a member’s notice names a passkey (W34)', async ({ context, page }) => {
     const l = await secondSignIn(context, page);
     await vaultSays(l, 2, { t: 'leave', banners: [], backup: { deviceBound: true } });
+    await expect(heading(l)).toHaveText('Add a backup?');
+    await expect(l.popup.locator('#backup-wait')).toBeHidden();
     // Not now closes the window about 10 ms after the click returns (the vault's ack of `left`), sooner under load
     // than Playwright hands the click back: the close is waited for from before the click (clickClosing).
     await clickClosing(l.popup, '#backup-not-now');
     expect(await page.evaluate(() => (window as unknown as { stages: string[] }).stages)).toContain('left');
+
+    // The vault stops the sign-in while the backup's first step is on its way: the error replaces the line (D1090).
+    const s = await secondSignIn(context, page);
+    await s.popup.evaluate(() => localStorage.removeItem('hana.bk'));
+    await vaultSays(s, 2, { t: 'leave', banners: [], backup: { deviceBound: true } });
+    await s.popup.locator('#backup-google').click();
+    await expect(s.popup.locator('#backup-wait')).toHaveText('Adding your backup…');
+    await vaultSays(s, 4, { t: 'stop', code: 'login_timeout' });
+    await expect(heading(s)).toHaveText('Sign-in stopped');
+    await expect(s.popup.locator('#backup-wait')).toHaveCount(0);
+    await s.popup.close();
 
     const m = await secondSignIn(context, page);
     await vaultSays(m, 2, { t: 'member_link', method: 'google', rootProvider: 'passkey', sinceMs: Date.UTC(2026, 11, 10, 9), linkId: 'f'.repeat(64), how: 'chosen' });

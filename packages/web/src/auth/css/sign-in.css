@@ -273,3 +273,8 @@ p.address .mono {
   white-space: nowrap;
   border: 0;
 }
+
+/* The backup offer's "Adding your backup…" (D1090): kept rendered while empty (a live region), shown once it says something. */
+.backup-wait:empty {
+  display: none;
+}

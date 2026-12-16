@@ -397,6 +397,87 @@ describe('taking it', () => {
   });
 });
 
+// D1090 (the Tech Lead, 2026-12-16): after a choice on the offer at `leave` the vault's `done` is seconds away; the
+// offer stays, its buttons off, and says so in a polite status line until the next screen or the error replaces it.
+describe('while the backup’s first step is on its way (D1090)', () => {
+  const waitLine = () => document.getElementById('backup-wait');
+  const allOff = () => [...document.querySelectorAll('#backup-offer button')].every((b) => (b as HTMLButtonElement).disabled);
+
+  it('the offer holds a polite status line, empty until a choice', async () => {
+    await onOffer();
+    const line = waitLine()!;
+    expect(line.getAttribute('role')).toBe('status');
+    expect(line.getAttribute('aria-live')).toBe('polite');
+    expect(line.textContent).toBe('');
+    expect(line.closest('#backup-offer')).not.toBeNull();
+    expect(BACKUP_TEXT.adding).toBe('Adding your backup…');
+  });
+
+  for (const method of ['google', 'email'] as const) {
+    it(`${method}: “Adding your backup…” on the offer, its buttons off, until the vault’s \`done\` brings the next screen`, async () => {
+      const s = await onOffer();
+      click(`backup-${method}`);
+      expect(waitLine()?.textContent).toBe('Adding your backup…');
+      // The wait reads the vault's word on the offer itself: nothing replaces it (no "Signing in" screen).
+      await new Promise((r) => setTimeout(r, 20));
+      expect(document.querySelector('h1')?.textContent).toBe('Add a backup?');
+      expect(waitLine()?.textContent).toBe('Adding your backup…');
+      expect(allOff()).toBe(true);
+      expect(pageText()).not.toContain('Signing in');
+      await s.vaultSays(4, doneWith());
+      if (method === 'google') await vi.waitFor(() => expect(s.win.location.assigned.length).toBe(1));
+      else await vi.waitFor(() => expect(s.page.stage).toBe('address'));
+      expect(waitLine()).toBeNull();
+      expect(pageText()).not.toContain('Adding your backup');
+    });
+  }
+
+  it('a `stop` instead: the error replaces it', async () => {
+    const s = await onOffer();
+    click('backup-google');
+    expect(waitLine()?.textContent).toBe('Adding your backup…');
+    await s.vaultSays(4, { t: 'stop', code: 'login_timeout' });
+    await vi.waitFor(() => expect(s.page.stage).toBe('stopped'));
+    expect(document.querySelector('h1')?.textContent).toBe('Sign-in stopped');
+    expect(waitLine()).toBeNull();
+    expect(pageText()).not.toContain('Adding your backup');
+  });
+
+  it('a `done` without the offer’s proofs: the plain finish, the wait over', async () => {
+    const s = await onOffer();
+    click('backup-email');
+    await s.vaultSays(4, { t: 'done', banners: [] });
+    await vi.waitFor(() => expect(waitLine()).toBeNull());
+    expect(pageText()).not.toContain('Adding your backup');
+  });
+
+  it('never where nothing is added: Not now, Don’t ask again, and the offer at `done` (no wait there)', async () => {
+    const s = await onOffer();
+    click('backup-not-now');
+    expect(waitLine()?.textContent ?? '').toBe('');
+    await vi.waitFor(() => expect(s.win.closed).toBe(true));
+    expect(pageText()).not.toContain('Adding your backup');
+
+    resetDom();
+    window.localStorage.setItem(BACKUP_OFFER_KEY, JSON.stringify({ at: NOW - BACKUP_OFFER_EVERY_MS, n: 1, never: false }));
+    const n = await onOffer();
+    click('backup-never');
+    expect(waitLine()?.textContent ?? '').toBe('');
+    await vi.waitFor(() => expect(n.win.closed).toBe(true));
+    expect(pageText()).not.toContain('Adding your backup');
+
+    resetDom();
+    window.localStorage.clear();
+    const d = setup();
+    await d.vaultSays(2, doneWith());
+    await vi.waitFor(() => expect(d.page.stage).toBe('backup_offer'));
+    expect(waitLine()).toBeNull();
+    click('backup-google');
+    await vi.waitFor(() => expect(d.win.location.assigned.length).toBe(1));
+    expect(pageText()).not.toContain('Adding your backup');
+  });
+});
+
 describe('a passkey is named as a passkey (W34)', () => {
   it('the member’s notice: “This email address and a passkey open the same wallet”, the kind only', async () => {
     const s = setup();

@@ -3055,8 +3055,12 @@ D881's reused lines. **No user reaches it** before sandbox-dev's switch-on (the 
 - **The offer's screen** (`email-page.ts` `showBackupOffer`, the Tech Lead's wording D1084, confirmed 2026-12-16):
   **Add a backup?**, the box "Your wallet in {App} at {address}" (not "Signed in to": the offer can show at `leave`,
   before the chain step has finished), W13 or W14, **Add Google as backup**, **Add email as backup** (when the app has
-  email), **Not now** and, from the second showing, **Don't ask again**. The screens after a choice keep W12 ("Add a
-  backup") and "Signing in to". The sign-up's offer and a link task's first screen use the same title and buttons
+  email), **Not now** and, from the second showing, **Don't ask again**. At `leave`, a tap on Add Google or Add email
+  keeps the offer, its buttons off, with **"Adding your backup…"** (`BACKUP_TEXT.adding`, D1090) in a polite status
+  line (`#backup-wait`, in the page empty from the start, filled on the tap) until the vault's `done` brings the next
+  screen or its `stop` the error; the wait reads on that screen, not the plain "Finishing sign-in…" one. Never after
+  Not now or Don't ask again, nor at `done` (a choice there goes on at once). The screens after a choice keep W12
+  ("Add a backup") and "Signing in to". The sign-up's offer and a link task's first screen use the same title and buttons
   (`BACKUP_TEXT.offerHeading`, `offerGoogle`, `offerEmail`).
 - **How often**: this browser shows the offer at most once every 7 days (`localStorage` `hana.bk`: `{at, n, never}`,
   no key, id or address); **Don't ask again** (W16) from the second showing. **Not now** (W15) at `leave` leaves as

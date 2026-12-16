@@ -24,6 +24,11 @@ export const BACKUP_TEXT = Object.freeze({
    * {address}". Not "Signed in to": that offer can show at `leave`, before the chain step has finished (D1084).
    */
   offerAsker: 'Your wallet in ',
+  /**
+   * The offer after a passkey sign-in, once Add Google as backup or Add email as backup is tapped, until the vault's
+   * last word brings the next screen (the Tech Lead, 2026-12-16, D1090): a polite status line on the offer.
+   */
+  adding: 'Adding your backup…',
   /** W15. */
   notNow: 'Not now',
   /** W16, from the second time the offer is shown in this browser. */

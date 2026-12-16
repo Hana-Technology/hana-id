@@ -5,7 +5,7 @@
 // supported. Naming a chain allows nothing: a test app still refuses every one of them, and the mainnet demo stays
 // Base only.
 import { MAINNET_DEMO_EVM_CHAINS, VERIFIED_CONTRACTS, evmChainInfo, evmNativeUnits, isTestEvmChain, mainnetOfRequest, parsePortRequest, verifiedContract } from '@hana-id/core';
-import { SODAX_HUB_ASSETS } from '@hana-id/core/decode';
+import { SODAX_HUB_ASSETS, SODAX_NETWORKS } from '@hana-id/core/decode';
 import { baseChainInfo, spokeChainConfig } from '@sodax/types';
 import { describe, expect, it } from 'vitest';
 
@@ -97,7 +97,7 @@ describe('the EVM chains Sodax lists', () => {
       const listed = [...Object.values(spokes[key]?.addresses ?? {}), ...Object.values(spokes[key]?.supportedTokens ?? {}).map((t) => t.address)].filter((a) => a !== '');
       expect(listed.length).toBeGreaterThan(0);
       for (const a of listed) expect(verifiedContract({ kind: 'evm', chainId }, a), a).toBeNull();
-      expect(SODAX_HUB_ASSETS.map((h) => h.chain)).not.toContain(evmChains.find(([, c]) => Number(c.chainId) === chainId)![1].name);
+      expect(SODAX_HUB_ASSETS.map((h) => SODAX_NETWORKS.find((n) => n.id === h.network)).filter((n) => n?.kind === 'evm' && n.chainId === chainId)).toEqual([]);
     },
   );
 

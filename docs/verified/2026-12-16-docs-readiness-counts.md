@@ -1,0 +1,6 @@
+# Verified on 2026-12-16: `docs/readiness-counts`
+
+- `docs/mainnet-readiness.md`: the summary recounted from every row's Status by the note's stated rule (first words; every row counts, closed and lettered ones included; the other first words now mapped in the note): groups 1 (29 rows, 21 decision needed), 3 (9 rows, 3.9 was uncounted), 4 (34 rows, 4.27 to 4.34 were uncounted; 4.33's open choice as decision needed) and 7 (38 rows; 7.18, 7.19 and 7.27 closed, as done) were stale, the Total 153 now 165; group 1's numbering fixed (two rows were 1.21: the NEAR relay stays 1.21, the delegate-action binding is now 1.29, moved last; 1.25 and 1.26 put in order); every 7.x reference in docs/ and code comments checked against its row; scripts/test/docs-records.test.ts now recounts the summary and checks the numbering (docs only, not merged)
+- `docs/security.md`: the NEAR delegate-action binding's readiness row is 1.29, not 1.21 (renumbered on this branch); the Solana and Sui rows 7.24 to 7.29 it names checked against their rows (not merged)
+- `docs/system-overview.md`: fact 3's checklist figures from the recounted summary, 53 of 165 (not merged)
+- `docs/roadmap.md`: "Mainnet preparation"'s checklist row count, 165, from the recounted summary (not merged)

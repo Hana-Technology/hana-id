@@ -9,7 +9,7 @@
 // estimate's windows; this file is apart because that one's heap is near vitest's default limit.)
 import { type ApprovalDigestInput, approvalDigest, evmTxSigningPayload, newRequestId, parseEvmTxRequest } from '@hana-id/core';
 import { type ApprovalSummary, type DecodedApproval, decodeApprovalRequest, parseFunctionSignature } from '@hana-id/core/decode';
-import { type PermissionChange, type PreviewRun, type PreviewSource, previewKind, previewView } from '@hana-id/core/evm-preview';
+import { MAX_TX_GAS, type PermissionChange, type PreviewRun, type PreviewSource, previewKind, previewView } from '@hana-id/core/evm-preview';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -435,6 +435,34 @@ describe('switched on, a plain coin send (the card says exactly what moves)', ()
     expect(slot()?.querySelector('.preview-card')).toBeNull();
     expect(slot()?.textContent).not.toContain(PREVIEW_TEXT.intro);
     expect(primary()?.disabled).toBe(true);
+  });
+
+  it('D1102: the real engine on a coin send asking for more gas than the chain allows in one transaction: the same amber line, no request to any provider', async () => {
+    const max = MAX_TX_GAS[84532] as bigint;
+    for (const [gas, amber] of [[max + 1n, true], [max, false]] as const) {
+      page?.stop();
+      resetDom();
+      win = new FakeWindow('/approve');
+      vault = remoteWindow();
+      win.opener = asWindow(vault);
+      // The window's own source (windowPreviewSource) over a fetch that answers nothing useful: over the limit, the
+      // engine refuses before any call; at the limit it tries, the providers fail, and the double-check stays quiet.
+      const fetchImpl = vi.fn(async (_url: string, _init?: RequestInit) => new Response('{}', { status: 500 }));
+      page = startApprovePage({ win, env: PREVIEW_ENV, isGesture: () => true, fetch: fetchImpl });
+      win.dispatch('focus');
+      send(evmRequest({ gas: `0x${gas.toString(16)}` }));
+      await flush();
+      await vi.advanceTimersByTimeAsync(PREVIEW_TIMEOUT_MS + 100);
+      await flush();
+      const providerCalls = fetchImpl.mock.calls.filter((c) => String(c[0]).startsWith('https://preview-'));
+      if (amber) {
+        expect(slot()?.querySelector('.jp-alert')?.textContent).toBe(NOT_TRIED_TEXT);
+        expect(providerCalls).toEqual([]);
+      } else {
+        quiet();
+        expect(providerCalls.length).toBeGreaterThan(0);
+      }
+    }
   });
 
   it('an app name the window doesn’t show (an address): “this app”', async () => {

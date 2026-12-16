@@ -19,7 +19,8 @@
 //       word, as it is;
 //   Stellar (Soroban RPC): the network passphrase (`getNetwork`), the latest ledger's age and the two providers' gap
 //     (`getHealth`, and each answer's `latestLedger`), the contract instance's Wasm hash and its stored `Admin`,
-//     and that admin account's thresholds and signers;
+//     that admin account's thresholds and signers, and every other value its instance stores (`settings`:
+//     `Connection`, `Executor`, `HubAssetManager`, `HubChainId`, `RateLimit` today; a key added or gone is a change);
 //
 // and compares each with the record, and the two providers with each other. Two values are watched, not compared
 // (D1140): the owning Safe's transaction counter (`nonce`, slot 5, read at the same block) and the Stellar instance's
@@ -36,7 +37,7 @@
 // chain values and provider hosts.
 import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
-import { Address, Keypair, StrKey, xdr } from '@stellar/stellar-base';
+import { Address, Keypair, StrKey, scValToNative, xdr } from '@stellar/stellar-base';
 import { REVIEWED_PROGRAMS, SODAX_FEE_READING, SODAX_HUB_ASSETS, SODAX_NETWORKS, type SodaxHubAsset, type SodaxNetwork } from '@hana-id/core/decode';
 import { type Manifest, loadEnv } from '@hana-id/env';
 import { CliError, parseCli } from './cli.ts';
@@ -261,6 +262,8 @@ export interface StellarContractRead {
   wasmHash: string;
   admin: string;
   adminAccount: StellarAccountRules | null;
+  /** Every other value the instance stores, by key, as `stellarSetting` writes it: compared, keys sorted. */
+  settings: Record<string, string>;
   /**
    * The ledger the instance entry was last changed in (null when the answer doesn't say: a notice, not a failure) and
    * the provider's latest: watched and printed, not compared.
@@ -363,6 +366,29 @@ const accountRules = (a: xdr.AccountEntry): StellarAccountRules => {
   };
 };
 
+/** An instance storage key as the record names it: `Connection` for `DataKey::Connection` (a vec of one symbol) or a bare symbol; anything else its XDR. */
+export function stellarSettingKey(k: xdr.ScVal): string {
+  if (k.switch().name === 'scvSymbol') return k.sym().toString();
+  const v = k.switch().name === 'scvVec' ? (k.vec() ?? []) : [];
+  if (v.length === 1 && v[0]!.switch().name === 'scvSymbol') return v[0]!.sym().toString();
+  return `xdr:${k.toXDR('base64')}`;
+}
+
+/**
+ * An instance storage value as the record holds it, its type first so a change of type is a change too:
+ * `address C…`/`address G…`, `bytes 0x…`, `u32 5`, `u128 146` (any integer), `bool true`, `symbol X`; any other
+ * type as `xdr:<base64>`, compared exactly.
+ */
+export function stellarSetting(v: xdr.ScVal): string {
+  const t = v.switch().name;
+  if (t === 'scvAddress') return `address ${Address.fromScAddress(v.address()).toString()}`;
+  if (t === 'scvBytes') return `bytes 0x${Buffer.from(v.bytes()).toString('hex')}`;
+  if (t === 'scvBool') return `bool ${v.b()}`;
+  if (t === 'scvSymbol') return `symbol ${v.sym().toString()}`;
+  if (['scvU32', 'scvI32', 'scvU64', 'scvI64', 'scvU128', 'scvI128', 'scvU256', 'scvI256'].includes(t)) return `${t.slice(3).toLowerCase()} ${String(scValToNative(v))}`;
+  return `xdr:${v.toXDR('base64')}`;
+}
+
 export async function readStellarContract(fetchFn: typeof fetch, url: string, c: StellarContractRecord): Promise<StellarContractRead> {
   const label = providerLabel(url);
   const inst = await ledgerEntry(fetchFn, url, instanceKey(c.contract), c.contract);
@@ -384,13 +410,20 @@ export async function readStellarContract(fetchFn: typeof fetch, url: string, c:
   const adminVal = admins[0]!.val();
   if (adminVal.switch().name !== 'scvAddress') throw new ProgramReadError(`${label}: ${c.contract}'s Admin is not an address`);
   const admin = Address.fromScAddress(adminVal.address()).toString();
+  const settings: Record<string, string> = {};
+  for (const e of instance.storage() ?? []) {
+    if (isAdminKey(e.key())) continue;
+    const k = stellarSettingKey(e.key());
+    if (Object.hasOwn(settings, k)) throw new ProgramReadError(`${label}: ${c.contract}'s instance stores ${k} twice`);
+    settings[k] = stellarSetting(e.val());
+  }
   let adminAccount: StellarAccountRules | null = null;
   if (admin.startsWith('G')) {
     const acc = await ledgerEntry(fetchFn, url, accountKey(admin), admin);
     if (acc.entry.switch().name !== 'account') throw new ProgramReadError(`${label}: ${admin}'s entry is not an account`);
     adminAccount = accountRules(acc.entry.account());
   }
-  return { wasmHash, admin, adminAccount, lastModified: inst.lastModified, latest: inst.latest };
+  return { wasmHash, admin, adminAccount, settings: Object.fromEntries(Object.entries(settings).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))), lastModified: inst.lastModified, latest: inst.latest };
 }
 
 export interface ReviewedProgramsResult {
@@ -409,6 +442,11 @@ export interface ReviewedProgramsResult {
   notices: string[];
 }
 
+/** The check's working state: the result, and the watched counters read, made into notices once every failure is known. */
+interface CheckState extends ReviewedProgramsResult {
+  counters: { c: WatchedCounter; reads: readonly CounterRead[] }[];
+}
+
 /**
  * The reviewed readings that rest on the program `id` of the record: core's reviewed calls whose upgrade-watch records
  * name it, and the partner fee row (piece D) when it is the intents contract the fee was read from.
@@ -419,7 +457,10 @@ export function readingsOn(id: string): string[] {
 }
 
 const show = (v: unknown): string => (v === ZERO_ADDRESS ? 'none' : Array.isArray(v) ? (v.length === 0 ? 'none' : v.join(' ')) : typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v));
-const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+/** `v` with every object's keys sorted, so that two equal values compare equal whatever order their keys came in. */
+const canonical = (v: unknown): unknown =>
+  Array.isArray(v) ? v.map(canonical) : typeof v === 'object' && v !== null ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canonical((v as Record<string, unknown>)[k])])) : v;
+const same = (a: unknown, b: unknown): boolean => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 
 /** The fields of `read` that differ from `want` (the record's fields of the same names; the record's others are not read). */
 function differences(want: object, read: object): string[] {
@@ -448,7 +489,15 @@ const SAFE_APP_CHAINS: Readonly<Record<number, string>> = Object.freeze({ 1: 'et
 /** Where a person reads a Safe's transactions: the Safe app's history for that chain. */
 export function safeTransactionList(chainId: number, safe: string): string {
   const short = SAFE_APP_CHAINS[chainId];
-  return short ? `https://app.safe.global/transactions/history?safe=${short}:${safe}` : `the Safe's transaction history in the Safe app (app.safe.global) on chain ${chainId}`;
+  return short ? `https://app.safe.global/transactions/history?safe=${short}:${checksumAddress(safe)}` : `the Safe's transaction history in the Safe app (app.safe.global) on chain ${chainId}, Safe ${checksumAddress(safe)}`;
+}
+
+/** An address in its EIP-55 mixed-case form (the Safe app's links use it); the record keeps addresses lowercase. */
+export function checksumAddress(address: string): string {
+  const hex = address.replace(/^0x/u, '').toLowerCase();
+  if (!/^[0-9a-f]{40}$/u.test(hex)) return address;
+  const hash = bytesToHex(keccak_256(new TextEncoder().encode(hex)));
+  return `0x${[...hex].map((ch, i) => (parseInt(hash[i]!, 16) >= 8 ? ch.toUpperCase() : ch)).join('')}`;
 }
 
 /** One provider's read of a watched counter: its value, or why there is none. */
@@ -466,9 +515,13 @@ interface WatchedCounter {
   /** The counter, as the notice names it ("transaction counter (nonce, slot 5)"). */
   field: string;
   recorded: number;
+  /** The least value the record may hold (0 for a nonce, 1 for a ledger). */
+  min: number;
+  /** Why a value lower than the record can't be real ("A Safe's counter never goes down"). */
+  never: string;
   /** Where the value was read ("at block 84,195,621"). */
   at: string;
-  /** What moved means, given the old and the new value. */
+  /** What moved up means, given the old and the new value. */
   moved: (from: number, to: number) => string;
   /** Where to look, given the new value. */
   look: (to: number) => string;
@@ -476,38 +529,57 @@ interface WatchedCounter {
   accept: (to: number) => string;
 }
 
+/** A watched counter read: made into a notice (or none) at the end, once the whole check's result is known. */
+function watchCounter(out: CheckState, c: WatchedCounter, reads: readonly CounterRead[]): void {
+  out.counters.push({ c, reads });
+}
+
+/** A recorded counter the check can compare with: a whole number of at least `min` (a bad one fails in recordNetworkProblems). */
+const countOk = (v: unknown, min: number): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= min;
+
 /**
- * Compares a watched counter's reads with the record and each other, and pushes a notice when it has moved, the two
- * providers disagree on it, or one couldn't read it. Never a failure: whatever else is wrong already failed on its
- * own rule (the check needs both providers for every compared value).
+ * A watched counter's notice, or null: when it has moved, the two providers disagree on it, or one couldn't read it.
+ * Never a failure: whatever else is wrong failed on its own rule (the check needs both providers for every compared
+ * value). `status` is the real result: this program (or its network) failing, only others failing, or a pass.
  */
-function watchCounter(out: ReviewedProgramsResult, c: WatchedCounter, reads: readonly CounterRead[]): void {
-  const failing = out.failures.some((f) => f.startsWith(`${TAG} ${c.id}:`));
-  const rest = failing ? 'The check fails on other values of it (FAIL lines): that comes first.' : 'Not a failure: the values the check compares still match the record.';
+function counterNotice(c: WatchedCounter, reads: readonly CounterRead[], status: 'affected' | 'others' | 'passes'): string | null {
+  if (!countOk(c.recorded, c.min)) return null;
+  const rest =
+    status === 'affected'
+      ? 'The check fails on this program or its network (FAIL lines): that comes first.'
+      : status === 'others'
+        ? 'Not a failure: the values compared for it match the record, but the check fails on others (FAIL lines).'
+        : 'Not a failure: the check passes, every value it compares matches the record.';
   const of = `the ${c.field} of ${c.what}`;
   const ok = reads.filter((r): r is CounterRead & { value: number } => r.value !== null);
   if (ok.length < 2) {
     const missing = reads.filter((r) => r.value === null).map((r) => `${r.label}: ${r.why}`);
     const seen = ok.map((r) => `${r.value} on ${r.label}`);
-    out.notices.push(
-      `${TAG} ${c.id}: couldn't read ${of} (${[...missing, ...seen].join('; ')}); the record says ${c.recorded}. Informational, so not a failure by itself.\n` +
-        `Look at: run the check again later; if one provider keeps failing, see "A provider down" in docs/operations.md "Sodax upgrade watch".`,
+    return (
+      `${TAG} ${c.id}: couldn't read ${of} (${[...missing, ...seen].join('; ')}); the record says ${c.recorded}. Informational, so not a failure by itself.${status === 'passes' ? '' : ` ${rest}`}\n` +
+      `Look at: run the check again later; if one provider keeps failing, see "A provider down" in docs/operations.md "Sodax upgrade watch".`
     );
-    return;
   }
   const [a, b] = ok as [CounterRead & { value: number }, CounterRead & { value: number }];
   if (a.value !== b.value) {
-    out.notices.push(
-      `${TAG} ${c.id}: the two providers disagree on ${of} (${a.value} on ${a.label}, ${b.value} on ${b.label}, ${c.at}); the record says ${c.recorded}. Informational, so not a failure by itself.${failing ? ` ${rest}` : ''}\n` +
-        `Look at: ${c.look(Math.max(a.value, b.value))}, to see which provider is right.`,
+    return (
+      `${TAG} ${c.id}: the two providers disagree on ${of} (${a.value} on ${a.label}, ${b.value} on ${b.label}, ${c.at}); the record says ${c.recorded}. Informational, so not a failure by itself.${status === 'passes' ? '' : ` ${rest}`}\n` +
+      `Look at: ${c.look(Math.max(a.value, b.value))}, to see which provider is right.`
     );
-    return;
   }
-  if (a.value === c.recorded) return;
-  out.notices.push(
+  if (a.value === c.recorded) return null;
+  if (a.value < c.recorded) {
+    // Never accepted: the record (or both providers) is wrong, and the notice says so.
+    return (
+      `${TAG} ${c.id}: ${of} is lower than the record: the record says ${c.recorded}, both providers read ${a.value} (${c.at}). ${c.never}, so the record looks wrong, or both providers are. ${rest}\n` +
+      `Look at: ${c.look(a.value)}, and the value the record was taken from.\n` +
+      `Don't accept it: find out which is right first; a wrong record is fixed in a reviewed PR of its own (docs/operations.md "Sodax upgrade watch", "A notice").`
+    );
+  }
+  return (
     `${TAG} ${c.id}: ${of} has moved since the record: it was ${c.recorded}, it is ${a.value} (both providers, ${c.at}). ${c.moved(c.recorded, a.value)} ${rest}\n` +
-      `Look at: ${c.look(a.value)}.\n` +
-      `Accept, once a person has read that: ${c.accept(a.value)}.`,
+    `Look at: ${c.look(a.value)}.\n` +
+    `Accept, once a person has read that: ${c.accept(a.value)}.`
   );
 }
 
@@ -520,8 +592,10 @@ const safeCounter = (net: EvmNetworkRecord, p: SafeRecord, block: number): Watch
   what: `the owner Safe ${p.address} on ${net.name}`,
   field: 'transaction counter (nonce, slot 5)',
   recorded: p.nonce,
+  min: 0,
+  never: "A Safe's counter never goes down",
   at: `block ${block}`,
-  moved: (from, to) => (to > from ? `It has executed ${to - from} transaction${to - from === 1 ? '' : 's'} since (nonce ${from}${to - from === 1 ? '' : ` to ${to - 1}`}).` : 'It is lower than the record, which a Safe never does: check the record and the providers.'),
+  moved: (from, to) => `It has executed ${to - from} transaction${to - from === 1 ? '' : 's'} since (nonce ${from}${to - from === 1 ? '' : ` to ${to - 1}`}).`,
   look: (to) => `${to > p.nonce ? `each transaction from nonce ${p.nonce} in ` : ''}the Safe's transaction list, ${safeTransactionList(net.chainId, p.address)}, for ${UNDONE_HINT} (an upgrade, an owner or threshold, a module or guard, a relay mode, a token map, a validator set)`,
   accept: (to) => `in ${RECORD_FILE}, change \`safe('${p.network}', { nonce: ${p.nonce} })\` to \`nonce: ${to}\` (docs/operations.md "Sodax upgrade watch", "A notice")`,
 });
@@ -531,9 +605,11 @@ const stellarCounter = (net: StellarNetworkRecord, c: StellarContractRecord): Wa
   what: `the instance of ${c.name} ${c.contract} on ${net.name}`,
   field: 'last-change ledger (lastModifiedLedgerSeq)',
   recorded: c.lastModified,
+  min: 1,
+  never: "A ledger entry's last change never goes back",
   at: 'at their latest ledgers',
-  moved: (from, to) => (to > from ? `Its instance (its Wasm and settings) was written at ledger ${to}.` : 'It is lower than the record, which a ledger entry never does: check the record and the providers.'),
-  look: (to) => `what changed it at ledger ${to}: https://stellar.expert/explorer/public/contract/${c.contract} (its history) and https://stellar.expert/explorer/public/ledger/${to}, for ${UNDONE_HINT} (a Wasm upgrade, its Admin, Connection, Executor, RateLimit, HubAssetManager)`,
+  moved: (_from, to) => `Its instance (its Wasm and settings) was written at ledger ${to}.`,
+  look: (to) => `what changed it at ledger ${to}: https://stellar.expert/explorer/public/contract/${c.contract} (its history) and https://stellar.expert/explorer/public/ledger/${to}, for ${UNDONE_HINT} (a Wasm upgrade, its Admin, Connection, Executor, RateLimit, HubAssetManager, HubChainId)`,
   accept: (to) => `in ${RECORD_FILE}, change \`lastModified: ${c.lastModified}\` in the ${c.id} entry to \`lastModified: ${to}\` (docs/operations.md "Sodax upgrade watch", "A notice")`,
 });
 
@@ -558,7 +634,7 @@ async function evmBlock(fetchFn: typeof fetch, url: string, at: 'latest' | numbe
 
 type EvmProgramRecord = EvmProxyRecord | SafeRecord | EvmPointedCodeRecord | EvmStorageRecord;
 
-async function checkEvmNetwork(out: ReviewedProgramsResult, key: ProgramNetwork, net: EvmNetworkRecord, programs: readonly EvmProgramRecord[], fetchFn: typeof fetch, nowS: number): Promise<void> {
+async function checkEvmNetwork(out: CheckState, key: ProgramNetwork, net: EvmNetworkRecord, programs: readonly EvmProgramRecord[], fetchFn: typeof fetch, nowS: number): Promise<void> {
   const problem = providersProblem(net);
   if (problem) out.failures.push(problem);
   // Each provider on the recorded chain, its latest block fresh, the two close; every read then at the lower one,
@@ -654,7 +730,7 @@ async function checkEvmNetwork(out: ReviewedProgramsResult, key: ProgramNetwork,
   }
 }
 
-async function checkStellar(out: ReviewedProgramsResult, key: ProgramNetwork, net: StellarNetworkRecord, programs: readonly StellarContractRecord[], fetchFn: typeof fetch, nowS: number): Promise<void> {
+async function checkStellar(out: CheckState, key: ProgramNetwork, net: StellarNetworkRecord, programs: readonly StellarContractRecord[], fetchFn: typeof fetch, nowS: number): Promise<void> {
   const problem = providersProblem(net);
   if (problem) out.failures.push(problem);
   const live: { url: string; label: string; ok: boolean; ledger: number }[] = [];
@@ -699,7 +775,7 @@ async function checkStellar(out: ReviewedProgramsResult, key: ProgramNetwork, ne
         latest.push(v.latest);
         const a = v.adminAccount;
         out.lines.push(
-          `  ${TAG}  ${c.name} ${c.contract} on ${net.name} via ${l.label} at ledger ${v.latest} (instance last changed ${v.lastModified ?? 'not said'}): wasm ${v.wasmHash}, Admin ${v.admin}${a ? ` (master weight ${a.masterWeight}, thresholds ${a.low}/${a.medium}/${a.high}, signers ${a.signers.map((s) => `${s.signer}:${s.weight}`).join(' ')})` : ''}`,
+          `  ${TAG}  ${c.name} ${c.contract} on ${net.name} via ${l.label} at ledger ${v.latest} (instance last changed ${v.lastModified ?? 'not said'}): wasm ${v.wasmHash}, Admin ${v.admin}${a ? ` (master weight ${a.masterWeight}, thresholds ${a.low}/${a.medium}/${a.high}, signers ${a.signers.map((s) => `${s.signer}:${s.weight}`).join(' ')})` : ''}, settings ${Object.entries(v.settings).map(([k, x]) => `${k} ${x}`).join(', ') || 'none'}`,
         );
         reads.push({ label: l.label, read: v });
         counters.push({ label: l.label, value: v.lastModified, why: v.lastModified === null ? 'getLedgerEntries gave no lastModifiedLedgerSeq' : '' });
@@ -819,6 +895,13 @@ export function recordNetworkProblems(record: ReviewedProgramRecord, networks: r
   }
   for (const f of safes) {
     if (!proxies.some((p) => p.network === f.network && p.owner.toLowerCase() === f.address.toLowerCase())) problems.push(`${TAG} ${f.id}: ${f.address} owns no recorded proxy on ${JSON.stringify(f.network)}`);
+    // The watched counter (D1140): without a real one, every run would print the same notice and pass.
+    if (!countOk((f as { nonce?: unknown }).nonce, 0)) problems.push(`${TAG} ${f.id}: the record's nonce is ${JSON.stringify((f as { nonce?: unknown }).nonce) ?? 'missing'}, not a transaction count: record the Safe's slot 5 (\`safe('${f.network}', { nonce: <n> })\`)`);
+  }
+  for (const c of record.programs.filter((p): p is StellarContractRecord => p.kind === 'stellar-contract')) {
+    if (!countOk((c as { lastModified?: unknown }).lastModified, 1)) problems.push(`${TAG} ${c.id}: the record's lastModified is ${JSON.stringify((c as { lastModified?: unknown }).lastModified) ?? 'missing'}, not a ledger: record the instance's lastModifiedLedgerSeq`);
+    const settings = (c as { settings?: unknown }).settings;
+    if (typeof settings !== 'object' || settings === null || Array.isArray(settings) || Object.values(settings).some((v) => typeof v !== 'string' || v === '')) problems.push(`${TAG} ${c.id}: the record's settings are missing or not each a value: record every value the instance stores but Admin`);
   }
   return problems;
 }
@@ -826,7 +909,7 @@ export function recordNetworkProblems(record: ReviewedProgramRecord, networks: r
 /** Every program in the record, on both providers of its network. Never throws for what a provider answers. */
 export async function checkReviewedPrograms(opts: { fetch: typeof fetch; now?: () => Date; record?: ReviewedProgramRecord; networks?: readonly SodaxNetwork[] }): Promise<ReviewedProgramsResult> {
   const record: ReviewedProgramRecord = opts.record ?? REVIEWED_PROGRAM_RECORD;
-  const out: ReviewedProgramsResult = { lines: [], failures: [], at: {}, affects: [], notices: [] };
+  const out: CheckState = { lines: [], failures: [], at: {}, affects: [], notices: [], counters: [] };
   const now = (opts.now ?? (() => new Date()))();
   const nowS = Math.floor(now.getTime() / 1000);
   out.lines.push(`  ${TAG}  checked at ${now.toISOString()} against the record of ${record.read.date}`);
@@ -863,7 +946,14 @@ export async function checkReviewedPrograms(opts: { fetch: typeof fetch; now?: (
     const on = readingsOn(p.id);
     out.affects.push(`${p.id} differs or wasn’t read: ${on.length > 0 ? `it carries ${on.join(', ')}` : 'no reviewed reading names it'}`);
   }
-  return out;
+  // The watched counters' notices, last: their wording rests on the whole result (D1140).
+  const affected = new Set(out.affects.map((a) => a.slice(0, a.indexOf(' '))));
+  for (const { c, reads } of out.counters) {
+    const n = counterNotice(c, reads, affected.has(c.id) ? 'affected' : out.failures.length > 0 ? 'others' : 'passes');
+    if (n !== null) out.notices.push(n);
+  }
+  const { counters: _counters, ...result } = out;
+  return result;
 }
 
 export const CHECK_REVIEWED_PROGRAMS_USAGE = `Usage: check-reviewed-programs.ts <env>
@@ -872,7 +962,7 @@ export const CHECK_REVIEWED_PROGRAMS_USAGE = `Usage: check-reviewed-programs.ts 
   its code hash, the owner and the owning Safe's signers, threshold, modules, guard and fallback handler, and the hub
   wallet's code as the wallet factory names it (address, code hash, no upgrade opcode), and the recorded storage
   words of the hub asset manager's settings and the message layer's validator sets; Stellar the
-  contract's Wasm hash and its Admin's signers. Any difference from the record, the providers disagreeing, a provider
+  contract's Wasm hash, its Admin's signers and every other value its instance stores. Any difference from the record, the providers disagreeing, a provider
   down, behind, stuck on an old block or ledger, or answering empty is a failure (exit 1). The owner Safe's
   transaction counter (nonce) and the Stellar instance's last-change ledger are watched, not compared: when one has
   moved, the providers disagree on it or it can't be read, a NOTICE says what to look at and the one-line record edit

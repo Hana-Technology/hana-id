@@ -11593,6 +11593,15 @@ passkey proof refused at once; the 2nd confirms); removing the manifest block an
 email backups of passkey wallets: prefer the levers above); `pause` (last resort). Passkeys made on the `workers.dev`
 auth host stop working when testnet moves to its own domain (D1068 point 4).
 
+**Deploy skew: the backup's `noBackup` (D1090).** The vault's plain `done` after a backup chosen on the offer carries
+`noBackup: true` when the wallet may still have no backup (a signing call waits, or the account couldn't be read). A
+sign-in window loaded before the deploy that ships it doesn't know the field, rejects that `done` (its validator is
+strict on purpose) and shows "Sign-in stopped" with "This sign-in couldn't be read. Start again from the app."
+instead of "Backup not added." Those words are wrong there: the wallet is signed in either way (the backup offer comes only after the sign-in), nothing is added, and the offer comes back at the next
+sign-in after the week, as before. Only windows open across the deploy, after a passkey sign-in, with passkeys on, can
+meet it. No step to take: `deploy:env` deploys the vault and then the sign-in pages straight after, so the gap is
+seconds; just don't deploy the vault alone, ahead of the pages, while passkeys are on.
+
 ## No automatic link into a passkey wallet (D1061)
 
 `architecture.md` "A backup opens the passkey wallet", `security.md` (the same section). **Built, on sandbox-dev

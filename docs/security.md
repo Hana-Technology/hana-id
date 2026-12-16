@@ -5596,6 +5596,37 @@ call, so it rests on gates that all fail closed:
   that the shipped `reviewed-list.ts` is exactly core's list and notes and that no package source imports the e2e
   suite.
 
+### The Sodax add-on's Solana wallet-list entry (D1130, D1133, part 1 of the Solana and Sui providers; `packages/sodax/src/solana-wallet.ts`, `solana-sign.ts`, `wallet-standard.ts`; built, not merged, Solana off in every env)
+
+`registerSodaxSolanaWallet(hana, { network: 'devnet' })` puts Journear Passport in the page's Solana wallet lists
+(Wallet Standard), for Sodax's wallet kit.
+
+- **The signing surface is page-wide.** Registering hands the wallet object to every script on the partner page (the
+  standard's `register-wallet` event goes to any listener, and any script can send `app-ready`), as the EIP-6963
+  entry answers `eip6963:requestProvider` for anyone. A script can therefore ask it to connect and to sign. What it
+  can get is no more than what the client itself already gives that page: connect runs `hana.login()`; signing goes
+  through `hana.solana` and its approval window. Every request runs core's own rule first (`solanaTransaction`,
+  `classifySolanaMessage`, the functions the vault runs), so only a plain SOL send, a token send or a readable message
+  reaches the vault, which checks again before its window; nothing is signed without the user's Approve. It stays
+  inside the "Partner page (incl. XSS, malicious dependency)" row above. One transaction or message per call, on
+  `solana:devnet`, for the connected account only.
+- **Unregister is the boundary, not the lists.** A script that registered the object in a registry of its own keeps
+  it after our `unregister()`, so the object itself refuses: after unregister every feature rejects with 4900,
+  `accounts` is empty and no `change` is sent. A request whose window is open when the wallet is unregistered, the
+  list is disconnected or the user changes or signs out is refused when the window answers: its signature is never
+  returned (the vault signed what the user approved; the add-on broadcasts nothing). "Disconnect" forgets the account
+  in that list only; it doesn't sign the user out.
+- **The register helper** joins each app's API once (a re-sent `app-ready` does nothing) and has no cap: a cap could be
+  filled with fake apps and hide the wallet from a real one that starts later, while fakes sent without end only spend
+  the page's own memory. An app whose unregister throws doesn't stop the others or the partner's cleanup; its error
+  is reported from a timer.
+- Not covered: a script that wraps the object and shows the user something else in its own UI before asking; the
+  approval window is what the user approves, as for every partner-page request.
+
+Tests: `packages/sodax/test/solana-wallet.test.ts` (every refusal before any request, rule drift against the signer,
+unregister, disconnect, a user change and sign-out while the window is open), `solana-wallet.dom.test.ts` (through
+`@solana/wallet-standard-wallet-adapter-base`'s adapter), `wallet-standard.test.ts` (re-sent and fake `app-ready`).
+
 ### The login popup trusts the vault's app facts
 
 `/login` (D77) gets the app's name, parent origin, scope and Google client from `hana:auth-params` and makes no API

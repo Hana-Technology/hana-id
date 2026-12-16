@@ -3052,11 +3052,25 @@ const evmProvider = createSodaxEvmProvider(hana, { chainId: 8453, rpcUrl });    
   `@hana-id/sodax/sui`, will hold Journear Passport's Solana and Sui wallet for Sodax apps: an entry in the Solana
   and Sui wallet lists of Sodax's wallet kit, and a provider for apps that call `@sodax/sdk` themselves. Solana devnet
   and Sui testnet only, and plain and token sends only: Sodax's own actions on these chains (swaps, bridges, loans)
-  stay refused. For now each entry exports only its network's wallet-list chain id (`SODAX_SOLANA_CHAINS.devnet` is
+  stay refused. Each entry exports its network's wallet-list chain id (`SODAX_SOLANA_CHAINS.devnet` is
   `'solana:devnet'`, `SODAX_SUI_CHAINS.testnet` is `'sui:testnet'`). Importing `@hana-id/sodax` loads neither.
   `@hana-id/sodax/sui` will use your app's own `@mysten/sui` (an optional peer, `^2.23.2`): add it to your app's
   dependencies, since an optional peer isn't installed for you. Without it the Sui entry still imports; signing
   through it will reject with `-32603` and "@hana-id/sodax/sui needs @mysten/sui installed".
+- **The Solana wallet list (SDK releases after 0.8.0).** `registerSodaxSolanaWallet(hana, { network: 'devnet' })`
+  from `@hana-id/sodax/solana` puts Journear Passport in every Solana wallet list on the page that reads the Wallet
+  Standard, Sodax's wallet kit among them, and returns `{ wallet, unregister }`. Call it once after `createHana`,
+  only where Journear has told you Solana is on. Connect signs the user in (from a click) and gives their Solana
+  address; a silent connect opens nothing; where Solana is off it rejects with `4100`. Disconnect forgets the account
+  in that list only: the user stays signed in. It signs one transaction (legacy or v0) or one message per call, on
+  `solana:devnet` only, each in the approval window; `signAndSendTransaction` and `signIn` aren't offered (the wallet
+  adapter sends through your app's own connection). Only a plain SOL send or a token send is signed: anything else,
+  every Sodax swap, deposit or message among them, is refused before any window with `4100` and the same
+  `data.reason` and words as `hana.solana.signTransaction` ([section 8](#8-signing); Sodax's calls are
+  `solana_not_one_instruction`). Sodax itself runs on Solana mainnet, which Journear doesn't sign for yet, so in a
+  live Sodax app the wallet is listed and its sends are refused. After `unregister()` every request to the wallet
+  object is refused with `4900`, whoever still holds it; a request whose window is still open then, or when the
+  list disconnects or another user signs in, is refused when the window answers.
 
 ## 12. Test and live keys
 

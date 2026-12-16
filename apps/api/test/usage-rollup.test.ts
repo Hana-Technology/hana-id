@@ -546,25 +546,51 @@ describe('the hourly cron', () => {
     return out;
   };
 
-  it('runs the roll-up on the hourly run only, after the partitions call, with the run’s scheduled time, in the hour’s Neon window', async () => {
+  it('runs the roll-up at :01 only (the usage minute, D1141), after the partitions call, with the run’s scheduled time, in the hour’s Neon window', async () => {
     const a = await app();
     const hour = Date.UTC(2031, 4, 20, 10, 0);
+    const usageMinute = hour + 60_000;
     ledgerHas([src(a, '2031-05-20')]);
     const month = new Date(Date.now()).toISOString().slice(0, 7);
     await db().prepare('DELETE FROM neon_compute WHERE month = ?1').bind(month).run();
     ledger.rollupCalls = [];
     ledger.partitionCalls = [];
-    await run(hour + 15 * 60_000, { NEON_PLAN: FREE });
+    // Not at :00 (the old hourly run), :10 (the hourly D1 jobs) or :15.
+    for (const m of [0, 10, 15]) await run(hour + m * 60_000, { NEON_PLAN: FREE });
     expect(ledger.rollupCalls).toEqual([]);
     expect(await stored(a)).toEqual([]);
-    const { lines } = await run(hour, { NEON_PLAN: FREE });
+    const { lines } = await run(usageMinute, { NEON_PLAN: FREE });
     expect(ledger.partitionCalls).toHaveLength(1);
     expect(ledger.rollupCalls.length).toBeGreaterThanOrEqual(1);
     expect(ledger.rollupCalls[0]!.params.slice(1)).toEqual(['2031-05-17', '2031-05-01', '2031-05-20']);
-    expect(await stored(a)).toMatchObject([{ period: '2031-05-20', computed_at: hour }]);
+    expect(await stored(a)).toMatchObject([{ period: '2031-05-20', computed_at: usageMinute }]);
     expect(lines.some((l) => l.event === 'usage_rollup' && l.outcome === 'ok')).toBe(true);
     // The partitions call opened the hour's window; the roll-up's statements fall inside it.
     expect(await db().prepare('SELECT windows FROM neon_compute WHERE month = ?1').bind(month).first()).toEqual({ windows: 1 });
+  });
+
+  it('a roll-up that throws anyway (it never should) is logged by the cron, never swallowed', async () => {
+    const a = await app();
+    ledgerHas([src(a, '2031-05-20')]);
+    const lines: Record<string, unknown>[] = [];
+    // The roll-up's own last line throws (a stand-in for any bug past its catches); the cron's catch must say so.
+    vi.spyOn(console, 'log').mockImplementation((...x: unknown[]) => {
+      const t = x.map(String).join(' ');
+      if (t.includes('"event":"usage_rollup"')) throw new Error('boom');
+      if (t.startsWith('{')) lines.push(JSON.parse(t) as Record<string, unknown>);
+    });
+    for (const level of ['warn', 'error'] as const)
+      vi.spyOn(console, level).mockImplementation((...x: unknown[]) => {
+        const t = x.map(String).join(' ');
+        if (t.startsWith('{')) lines.push(JSON.parse(t) as Record<string, unknown>);
+      });
+    const near = chain();
+    near.views.get_key_changes = () => [];
+    const ctx = createExecutionContext();
+    await worker.scheduled(createScheduledController({ cron: '* * * * *', scheduledTime: Date.UTC(2031, 4, 20, 10, 1) }), env, ctx).catch(() => undefined);
+    await waitOnExecutionContext(ctx);
+    expect(lines).toContainEqual(expect.objectContaining({ level: 'error', event: 'usage_rollup_failed', code: 'internal' }));
+    expect(lines.filter((l) => l.event === 'usage_sync_failed')).toEqual([]);
   });
 
   it('a failing roll-up is logged and the run’s other jobs still run', async () => {
@@ -573,7 +599,7 @@ describe('the hourly cron', () => {
     ledger.rollupRows = () => {
       throw new Error('Connection terminated unexpectedly');
     };
-    const { lines } = await run(Date.UTC(2031, 4, 20, 11, 0));
+    const { lines } = await run(Date.UTC(2031, 4, 20, 11, 1));
     expect(lines.filter((l) => l.event === 'usage_rollup_failed').map((l) => l.code)).toEqual(['connection']);
     expect(ledger.identity.filter((r) => r.app_id === a.id).map((r) => r.tokens)).toEqual([2]);
     expect(ledger.partitionCalls.length).toBeGreaterThanOrEqual(1);

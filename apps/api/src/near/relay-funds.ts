@@ -2,12 +2,18 @@
 // relay account's balance below the manifest's `near.relay.lowBalanceNear` (default 2 NEAR), or the account missing,
 // writes one `near_relay_balance_low` security event per UTC day (a fixed id), which the admin's Security &
 // monitoring view shows and its feed emails. Amounts only; the account is a public name from the manifest.
+import { CallBudget, nearFailureCode } from '../call-limit.ts';
 import { eventId } from '../changes/guard.ts';
 import type { Env } from '../env.ts';
 import { log } from '../log.ts';
 import { parseNearRelayConfig } from './relay-config.ts';
 import { isUnknownAccount } from './relay-chain.ts';
-import { nearRpc } from './rpc.ts';
+import { nearRpc, rpcEndpoints } from './rpc.ts';
+
+/** The check's NEAR reads (one `view_account`), each up to once per RPC endpoint (D1141: its cap). */
+export const RELAY_FUNDS_READS = 1;
+/** Its outside calls at most with this many endpoints (cron-schedule.ts). */
+export const relayFundsRunCalls = (endpoints: number): number => RELAY_FUNDS_READS * endpoints;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -17,13 +23,15 @@ export async function checkNearRelayFunds(env: Env, now: number = Date.now()): P
   if (!config || !env.NEAR_RELAY_KEYS) return 0;
   let balance: bigint | null;
   try {
-    const a = await nearRpc(env).call<{ amount: string }>('query', { request_type: 'view_account', finality: 'final', account_id: config.account }, 8_000);
+    const rpc = nearRpc(env, { budget: new CallBudget(relayFundsRunCalls(rpcEndpoints(env).length)) });
+    const a = await rpc.call<{ amount: string }>('query', { request_type: 'view_account', finality: 'final', account_id: config.account }, 8_000);
     balance = /^\d{1,40}$/u.test(a.amount) ? BigInt(a.amount) : null;
     if (balance === null) throw new Error('Unreadable balance');
   } catch (e) {
     if (isUnknownAccount(e)) balance = null;
     else {
-      log({ event: 'near_relay_funds_check', outcome: 'error', code: 'near_unavailable' }, 'error');
+      // D1141: the invocation's subrequests spent is `subrequest_limit`, never blamed on NEAR.
+      log({ event: 'near_relay_funds_check', outcome: 'error', code: nearFailureCode(e) }, 'error');
       return 0;
     }
   }

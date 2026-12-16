@@ -54,6 +54,7 @@ import {
   type StellarContractRecord,
   type StellarNetworkRecord,
   REVIEWED_PROGRAM_RECORD,
+  SAFE_L2_141,
   ZERO_ADDRESS,
 } from './reviewed-programs-record.ts';
 
@@ -101,8 +102,25 @@ export function codeHash(code: string, what: string): string {
   return `0x${bytesToHex(keccak_256(hexToBytes(code.slice(2))))}`;
 }
 
-/** One JSON-RPC call; throws ProgramReadError naming the provider's host and the method. The result is never empty. */
+/**
+ * One JSON-RPC call; throws ProgramReadError naming the provider's host and the method. The result is never empty.
+ * A refusal (a JSON-RPC error) or an HTTP 429 or 5xx is asked once more of the same provider, at the same block: one
+ * real run had PublicNode's Ethereum endpoint refuse one `eth_getCode` once (PR 509's review; 80 of 80 answered when
+ * probed after). The second answer is judged exactly as the first; a second refusal fails as before. A timeout, a
+ * malformed, empty or oversized answer is not asked again.
+ */
 async function rpc(fetchFn: typeof fetch, url: string, method: string, params: unknown): Promise<unknown> {
+  try {
+    return await rpcOnce(fetchFn, url, method, params);
+  } catch (e) {
+    if (!(e instanceof ProgramReadError) || !RETRIED.test(e.message)) throw e;
+    return rpcOnce(fetchFn, url, method, params);
+  }
+}
+/** The failures `rpc` asks again: a JSON-RPC refusal, HTTP 429 and HTTP 5xx. */
+const RETRIED = /: (?:refused \(error(?: -?\d+)?\)|HTTP (?:429|5\d\d))$/u;
+
+async function rpcOnce(fetchFn: typeof fetch, url: string, method: string, params: unknown): Promise<unknown> {
   const label = providerLabel(url);
   let res: Response;
   try {
@@ -587,6 +605,9 @@ function counterNotice(c: WatchedCounter, reads: readonly CounterRead[], status:
 const UNDONE_HINT = 'any change to a Sodax program, even one changed back in the same or a later transaction';
 const RECORD_FILE = 'scripts/lib/reviewed-programs-record.ts';
 
+/** How the record file writes a Safe's entry, up to its nonce: what a notice tells a person to edit. */
+export const safeCall = (p: SafeRecord): string => `safe('${p.network}', { nonce: ${p.nonce}${p.singleton === SAFE_L2_141 ? ' })' : ','}`;
+
 const safeCounter = (net: EvmNetworkRecord, p: SafeRecord, block: number): WatchedCounter => ({
   id: p.id,
   what: `the owner Safe ${p.address} on ${net.name}`,
@@ -597,7 +618,9 @@ const safeCounter = (net: EvmNetworkRecord, p: SafeRecord, block: number): Watch
   at: `block ${block}`,
   moved: (from, to) => `It has executed ${to - from} transaction${to - from === 1 ? '' : 's'} since (nonce ${from}${to - from === 1 ? '' : ` to ${to - 1}`}).`,
   look: (to) => `${to > p.nonce ? `each transaction from nonce ${p.nonce} in ` : ''}the Safe's transaction list, ${safeTransactionList(net.chainId, p.address)}, for ${UNDONE_HINT} (an upgrade, an owner or threshold, a module or guard, a relay mode, a token map, a validator set)`,
-  accept: (to) => `in ${RECORD_FILE}, change \`safe('${p.network}', { nonce: ${p.nonce} })\` to \`nonce: ${to}\` (docs/operations.md "Sodax upgrade watch", "A notice")`,
+  // The record file's own text: `safe('base', { nonce: 22 })`, or with another singleton after the nonce
+  // `safe('ethereum', { nonce: 20, singleton: … })`, quoted up to the comma.
+  accept: (to) => `in ${RECORD_FILE}, change \`${safeCall(p)}\` to \`nonce: ${to}\` (docs/operations.md "Sodax upgrade watch", "A notice")`,
 });
 
 const stellarCounter = (net: StellarNetworkRecord, c: StellarContractRecord): WatchedCounter => ({
@@ -869,11 +892,32 @@ export function recordNetworkProblems(record: ReviewedProgramRecord, networks: r
         }
       }
     }
-    // The message layer `connection` names: on the hub and on every EVM spoke, its proxy and its validator set.
+    // The message layer `connection` names: on the hub and on every EVM spoke, its proxy and its validator set. A spoke
+    // whose message layer has its own address (BNB Chain's) names it in its network record.
     const layer = wordAddress(wordOf(settings, 'connection')!.value);
     for (const [key, net] of Object.entries(record.networks)) {
       if (net.kind !== 'evm' || !good.has(key)) continue;
-      if (!proxyOn(key, layer) || !stored.some((r) => r.network === key && r.contract.toLowerCase() === layer)) problems.push(`${TAG} ${net.name}: the message layer ${layer} isn't recorded on it (its proxy and its validator set)`);
+      const own = key === HUB.key ? layer : (net.messageLayer?.toLowerCase() ?? layer);
+      if (!proxyOn(key, own) || !stored.some((r) => r.network === key && r.contract.toLowerCase() === own)) problems.push(`${TAG} ${net.name}: the message layer ${own} isn't recorded on it (its proxy and its validator set)`);
+      if (key === HUB.key) continue;
+      // The spoke asset manager's own settings (PR 509's review): the Safe re-points `connection` and `rateLimit` with no
+      // upgrade. Its `connection` must be this network's message layer above, its `rateLimit` a proxy recorded here.
+      const sodax = networks.find((n) => n.id === key);
+      if (sodax?.kind !== 'evm') continue;
+      const am = sodax.assetManager.toLowerCase();
+      const mine = stored.find((r) => r.network === key && r.contract.toLowerCase() === am);
+      const conn = mine && wordOf(mine, 'connection');
+      const limit = mine && wordOf(mine, 'rateLimit');
+      if (!mine || !conn || !limit || !wordOf(mine, 'hubAssetManager') || !wordOf(mine, 'hubChainId')) {
+        problems.push(`${TAG} ${net.name}: its asset manager ${sodax.assetManager}'s settings aren't recorded (a storage record with its connection, rateLimit, hubAssetManager and hubChainId words)`);
+        continue;
+      }
+      if (BigInt(conn.slot) !== 0n || conn.value.toLowerCase() !== `0x${own.slice(2).padStart(64, '0')}`) problems.push(`${TAG} ${mine.id}: connection isn't recorded as ${net.name}'s message layer ${own} (slot 0)`);
+      if (BigInt(limit.slot) !== 1n || !/^0x0{24}/u.test(limit.value) || !proxyOn(key, wordAddress(limit.value))) problems.push(`${TAG} ${mine.id}: rateLimit ${wordAddress(limit.value)} (slot 1) is no recorded proxy on ${JSON.stringify(key)}`);
+      const hamWord = wordOf(mine, 'hubAssetManager')!;
+      if (BigInt(hamWord.slot) !== 2n || hamWord.value.toLowerCase() !== shortBytesWord(settings.contract)) problems.push(`${TAG} ${mine.id}: hubAssetManager isn't recorded as the hub asset manager ${settings.contract} (slot 2)`);
+      const chainWord = wordOf(mine, 'hubChainId')!;
+      if (BigInt(chainWord.slot) !== 3n || BigInt(chainWord.value) !== BigInt(HUB.chainId)) problems.push(`${TAG} ${mine.id}: hubChainId isn't recorded as ${HUB.chainId} (slot 3)`);
     }
     const hubValidators = stored.find((r) => r.network === HUB.key && r.contract.toLowerCase() === layer);
     if (hubValidators) {

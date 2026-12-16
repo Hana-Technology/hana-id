@@ -10,9 +10,11 @@
 // origin can serve the other's files):
 //   login.html, login/email.html, login/callback.html, approve.html, export.html   static HTML: a <meta> CSP, one stylesheet, one module,
 //                                                               the module's chunks as modulepreload links (D979),
-//                                                               and the build id (`<meta name="hana-build">`, D384)
-//   assets/*.js, assets/*.css                                   content-hashed bundles (no inline script or style),
-//                                                               served at /assets/…
+//                                                               the build id (`<meta name="hana-build">`, D384), and
+//                                                               one inline script, the load watcher (D1118,
+//                                                               src/auth/load-watch.ts), allowed by its SHA-256 alone
+//   assets/*.js, assets/*.css                                   content-hashed bundles, served at /assets/…; no other
+//                                                               inline script, and no inline style
 //   assets/files/*.woff2, assets/files/OFL-*.txt                the brand's fonts the stylesheet names (D426, D765),
 //                                                               content-hashed, and their licences beside them
 //   _headers                                                    D994 (cut 8): Cloudflare's static assets read it (it
@@ -32,6 +34,7 @@ import { buildMeta } from '@hana-id/env/build-id';
 import { localBuild } from '@hana-id/env/local-build';
 import { build } from 'esbuild';
 import type { HanaEnv } from '../src/hana-env.ts';
+import { LOAD_FAILED_ID, LOAD_WATCH_ATTR, LOAD_WATCH_HASH, LOAD_WATCH_JS } from '../src/auth/load-watch.ts';
 import { AUTH_PAGES, type AuthPage, authPageMetaCsp, authPagePreconnect } from '../src/auth/pages.ts';
 import { ckdKeyProblem } from './ckd-key.ts';
 import { hanaEnv, loadManifests } from './gen-envs.ts';
@@ -183,8 +186,31 @@ const isPopup = (page: AuthPage): boolean => page.name !== 'home';
 
 const NOSCRIPT = `${BRAND.product} needs JavaScript to continue.`;
 
+/** The CSP hash source of a script's text: `'sha256-…'` of its UTF-8 bytes, base64 (as a browser computes it). */
+export const scriptHashSource = (text: string): string => `'sha256-${createHash('sha256').update(text, 'utf8').digest('base64')}'`;
+
 /**
- * One page's HTML: no inline script or style, nothing from another origin. `buildId` is the build id (D384), which
+ * D1118: the load watcher's tag, first in <head> after the policy that allows it. Refused when its text hashes to
+ * anything but LOAD_WATCH_HASH (the value both policies carry: a page whose script the policy blocks would have no
+ * watcher at all), or when it could end its own element or open a comment.
+ */
+export function loadWatchTag(text: string = LOAD_WATCH_JS, hash: string = LOAD_WATCH_HASH): string {
+  if (/<\/|<!--/u.test(text)) throw new Error('The load watcher must not contain "</" or "<!--"');
+  if (scriptHashSource(text) !== hash) throw new Error(`The load watcher hashes to ${scriptHashSource(text)}, not ${hash}: update LOAD_WATCH_HASH (src/auth/load-watch.ts) and apps/api AUTH_SCRIPT_HASH`);
+  return `<script>${text}</script>`;
+}
+
+/**
+ * D1118: the place of the line the load watcher shows when the page's files failed twice (or storage refused the
+ * mark): empty and hidden (`hidden` works with no stylesheet), beside `#app` so the page's own drawing never touches
+ * it. The watcher writes the line and its button into it only then (LOAD_FAILED_TEXT): a healthy page's document has
+ * no extra text or button (tests and assistive tools that read every button see only the page's own).
+ */
+export const LOAD_FAILED_HTML = `<div id="${LOAD_FAILED_ID}" class="load-failed" role="alert" hidden></div>`;
+
+/**
+ * One page's HTML: one inline script, the load watcher (D1118, allowed by its hash alone), no inline style, nothing
+ * from another origin. `buildId` is the build id (D384), which
  * `deploy-check` reads from `{authOrigin}/login`; the bundles stay content-hashed by their code alone.
  *
  * `integrity` (D994): URL path → the file's `integrityOf` value, written on the tag that names it. A browser then
@@ -223,22 +249,26 @@ export function pageHtml(
     '<meta name="google" content="notranslate">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
     `<meta http-equiv="Content-Security-Policy" content="${escapeAttr(authPageMetaCsp(env, page.name))}">`,
+    // D1118: the load watcher, before every link and the module, so it is listening when any of them fails; after the
+    // meta policy, which allows it by its hash.
+    loadWatchTag(),
     '<meta name="referrer" content="no-referrer">',
     buildMeta(buildId),
     `<title>${escapeAttr(page.title)}</title>`,
     // D994 (cut 8): the connections this page's script uses at once, opened while the script loads. Origins from the
     // page's own connect-src only (pages.ts authPagePreconnect); `crossorigin`: its requests carry no credentials.
     ...preconnect.map((origin) => `<link rel="preconnect" href="${escapeAttr(origin)}" crossorigin>`),
-    `<link rel="stylesheet" href="${escapeAttr(stylesheet)}"${sri(stylesheet)}>`,
+    // D1118: `data-hana` (LOAD_WATCH_ATTR) marks the build's own tags: the load watcher acts only on their errors.
+    `<link rel="stylesheet" href="${escapeAttr(stylesheet)}"${sri(stylesheet)} ${LOAD_WATCH_ATTR}>`,
     // D979: the module's own chunks, asked for at once instead of after the module is read (same origin, script-src
     // 'self'; content-hashed names, so a page always names the chunks of its own build). D994: before the module's
     // tag, each with its integrity value (above).
-    ...preload.map((chunk) => `<link rel="modulepreload" href="${escapeAttr(chunk)}"${sri(chunk)}>`),
-    `<script type="module" src="${escapeAttr(script)}"${sri(script)}></script>`,
+    ...preload.map((chunk) => `<link rel="modulepreload" href="${escapeAttr(chunk)}"${sri(chunk)} ${LOAD_WATCH_ATTR}>`),
+    `<script type="module" src="${escapeAttr(script)}"${sri(script)} ${LOAD_WATCH_ATTR}></script>`,
     '</head>',
     isPopup(page)
-      ? `<body class="popup"><div class="jp-modal popup-modal"><main id="app"><noscript>${NOSCRIPT}</noscript></main>${PASSPORT_BADGE}</div></body>`
-      : `<body class="home-page">${HOME_HEADER}<main id="app"><noscript>${NOSCRIPT}</noscript></main></body>`,
+      ? `<body class="popup"><div class="jp-modal popup-modal"><main id="app"><noscript>${NOSCRIPT}</noscript></main>${LOAD_FAILED_HTML}${PASSPORT_BADGE}</div></body>`
+      : `<body class="home-page">${HOME_HEADER}<main id="app"><noscript>${NOSCRIPT}</noscript></main>${LOAD_FAILED_HTML}</body>`,
     '</html>',
     '',
   ].join('\n');

@@ -2,5 +2,9 @@
 // issuer (its CSP, pages.ts) and stores nothing.
 import { BUILD_ENV } from '../../build-env.ts';
 import { startSupportPage, supportApi } from '../support-page.ts';
+import { pageStarted } from '../load-watch.ts';
 
-startSupportPage({ win: window, kind: 'confirm', api: supportApi(BUILD_ENV.emailIssuerUrl), storage: null });
+// D1118: nothing runs unless the load watcher saw every file of this page load (load-watch.ts).
+if (pageStarted(window)) {
+  startSupportPage({ win: window, kind: 'confirm', api: supportApi(BUILD_ENV.emailIssuerUrl), storage: null });
+}

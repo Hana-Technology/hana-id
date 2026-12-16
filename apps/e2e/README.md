@@ -365,6 +365,15 @@ error, "The machine's network changed during this test …", listing them (witho
 passed anyway gets a `host-network-changed` annotation. It retries and waits for nothing (D985): rerun once the network
 is steady, and don't treat that failure as a flake to fix.
 
+Since D1118 a page whose files fail that way reloads itself once and then shows "Couldn’t load." with "Try again"
+(`docs/architecture.md` "When a window's files fail to load"). `tests/network-change.spec.ts` fails the chosen files
+with `route.abort('internetdisconnected')` (Playwright can't raise `ERR_NETWORK_CHANGED` itself): the callback's
+scripts on its first load and on every load, `/login`'s, `/approve`'s, `/login`'s stylesheet, and a script and a
+stylesheet added by someone else (as an extension's) that fail on a healthy page, which must change nothing. Under
+`route.abort` WebKit's reload does not bring back a page whose preloaded chunks failed (it reuses a failed
+`modulepreload` from its memory cache while the failed page is alive), so there the spec checks the line, the one
+reload and the pending call; against real dropped sockets it may recover (a hand check in Safari is pending).
+
 ## Trying sign-ins and NEAR actions by hand: the hand browser (D880)
 
 A person's own browser on the stack can't sign in with Google (the bundles keep Google's real endpoints) or write to

@@ -1580,6 +1580,10 @@ are yours.
   in a box of their own after everything Journear says.
 - **When something fails** inside a Journear Passport window, it says what happened and what to do, with "Error code
   (for support): …" at the end. Your page gets the same `code` in the error.
+- **A window that didn't load** (the connection dropped while it opened, for example a Wi-Fi change) reloads itself
+  once. If that fails too, it shows "Couldn’t load." and a **Try again** button. Your page needs nothing new: the call
+  waits as it always has, and ends the usual ways (the user presses Try again and goes on, closes the window, or the
+  time runs out).
 
 ### Request labels: your words in the approval window
 

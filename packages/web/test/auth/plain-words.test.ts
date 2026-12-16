@@ -38,6 +38,8 @@ const FILES = [
   // D912: the shared-wallet line of the sign-in and approval windows, and the app names' stand-in.
   'auth/shared-wallet.ts',
   'auth/app-name.ts',
+  // D1118: the load watcher's line, the same on every window.
+  'auth/load-watch.ts',
   'client/user-messages.ts',
   'vault/approvals.ts',
   // The sponsored action's words (SPONSOR_TEXT: the vault's errors and the approval flow's notes). client/evm-sponsor.ts's

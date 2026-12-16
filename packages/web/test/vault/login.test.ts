@@ -126,7 +126,8 @@ describe('login (vault side)', () => {
       expect(noOpener.posted).toHaveLength(0);
       expect(good.posted).toHaveLength(0);
       const run = await popupHello(t, good);
-      // Once only: a second hello (or another popup) gets nothing.
+      // Once only: a second hello (or another popup) gets nothing. D1118: which is why the load watcher reloads only a
+      // /login whose module never ran (no hello sent): a page that said hello and then reloaded would get no params.
       const other = new FakeWindow('y', 'y', '', t.parent);
       t.dispatch({ data: { v: 1, t: 'hana:auth-hello' }, origin: ENV.authOrigin, source: other });
       t.dispatch({ data: { v: 1, t: 'hana:auth-hello' }, origin: ENV.authOrigin, source: good });

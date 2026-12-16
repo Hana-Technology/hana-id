@@ -11,7 +11,8 @@
 //   change, 2026-12-09; `vaultPage` below). Every other path is a static asset (the module, the pointer).
 // - authOrigin: `/login`, `/login/email`, `/login/callback`, `/approve`, `/export`, `/share-email`, `/home`, `/home/callback`,
 //   `/email/unlock` and `/email/confirm` (D866) are the built HTML files (`<path>.html`), served
-//   with each page's CSP and headers. Every other path is a static asset.
+//   with each page's CSP and headers (their `script-src` allows the one inline script by its hash, AUTH_SCRIPT_HASH,
+//   D1118). Every other path is a static asset.
 //
 // - both: `GET /.well-known/hana-build` is `{"build": <id> | null}`, the build id the Worker was deployed with
 //   (HANA_BUILD, ../build.ts, D384), for `deploy-check`; the bundles carry their own (the first line of the vault's
@@ -81,6 +82,16 @@ export interface AuthHostEnv {
   /** The build id, set only by the `deploy:pages` script (../build.ts); served at BUILD_PATH. */
   HANA_BUILD?: string;
 }
+
+/**
+ * D1118: the CSP source of the auth pages' one inline script, the load watcher (packages/web src/auth/load-watch.ts
+ * LOAD_WATCH_JS, written into every page by its build): `'sha256-…'` of its bytes. Added to every auth page's
+ * `script-src`, and to nothing else (the vault page, the error pages and the assets keep `script-src 'self'`). It must
+ * equal packages/web's LOAD_WATCH_HASH, which the build's meta policy carries: a browser enforces both policies, so a
+ * page whose header lacked it would run no watcher. test/pages-host.test.ts hashes the watcher's text and pins the two.
+ * The page and this header deploy together (one Worker serves both), so a change to the watcher changes both at once.
+ */
+export const AUTH_SCRIPT_HASH = "'sha256-7WKqN9g6a28+12bt+nukWqrU52PqpRgzIJQMt/Il+gY='";
 
 /** Google's tokeninfo, which the callback page calls under token_first (packages/web auth/google.ts). */
 export const GOOGLE_TOKENINFO_ORIGIN = 'https://oauth2.googleapis.com';
@@ -344,7 +355,7 @@ export async function handleAuthHost(request: Request, env: AuthHostEnv): Promis
     return unavailable(head);
   }
   if (head) await asset.body?.cancel();
-  return new Response(head ? null : asset.body, { status: 200, headers: pageHeaders(directives, AUTH_PAGE_HEADERS[url.pathname] ?? {}, logoImgOrigins(url.pathname, env.FILES_ORIGIN)) });
+  return new Response(head ? null : asset.body, { status: 200, headers: pageHeaders(directives, AUTH_PAGE_HEADERS[url.pathname] ?? {}, logoImgOrigins(url.pathname, env.FILES_ORIGIN), [AUTH_SCRIPT_HASH]) });
 }
 
 /**

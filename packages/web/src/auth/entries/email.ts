@@ -4,6 +4,7 @@ import { BUILD_ENV } from '../../build-env.ts';
 import { authApi } from '../api.ts';
 import { emailApi } from '../email-api.ts';
 import { startEmailPage } from '../email-page.ts';
+import { pageStarted } from '../load-watch.ts';
 
 function localStore(): Storage | null {
   try {
@@ -13,9 +14,12 @@ function localStore(): Storage | null {
   }
 }
 
-if (BUILD_ENV.emailIssuerUrl) {
-  startEmailPage({ win: window, env: BUILD_ENV, issuer: emailApi(BUILD_ENV.emailIssuerUrl), api: authApi(BUILD_ENV.apiUrl), tickets: localStore() });
-} else {
-  // No email issuer in this env: the page explains and stops (its issuer client is never built).
-  startEmailPage({ win: window, env: BUILD_ENV, issuer: emailApi(BUILD_ENV.apiUrl), api: authApi(BUILD_ENV.apiUrl), tickets: null });
+// D1118: nothing runs unless the load watcher saw every file of this page load (load-watch.ts).
+if (pageStarted(window)) {
+  if (BUILD_ENV.emailIssuerUrl) {
+    startEmailPage({ win: window, env: BUILD_ENV, issuer: emailApi(BUILD_ENV.emailIssuerUrl), api: authApi(BUILD_ENV.apiUrl), tickets: localStore() });
+  } else {
+    // No email issuer in this env: the page explains and stops (its issuer client is never built).
+    startEmailPage({ win: window, env: BUILD_ENV, issuer: emailApi(BUILD_ENV.apiUrl), api: authApi(BUILD_ENV.apiUrl), tickets: null });
+  }
 }

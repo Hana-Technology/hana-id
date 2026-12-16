@@ -1,0 +1,140 @@
+// The page's views (D1086): a verdict first, details on demand, every value escaped.
+import { describe, expect, it } from 'vitest';
+import { duration, esc, renderContract, renderHistory, renderLanded, renderRun, short, upgradeLegs } from '../public/render.js';
+
+const EVIL = '<img src=x onerror=alert(1)>"\'&';
+const C = 'c8ff3d79263eba24ea8dbc9bda3382f6966fff92';
+
+const piece = (name: string, build: string | null, problem: string | null = null) => ({ name, group: 'api', url: 'https://x', build, problem, is: { head: false, develop: build === C.slice(0, 12), tag: true } });
+const landed = (over: object = {}) => ({ env: 'sandbox-dev', readAt: '2026-12-16T06:00:00Z', here: { head: 'a'.repeat(40), branch: 'feat/x', dirty: false }, develop: C, lastTag: { name: 'sandbox-dev-2026-12-16', commit: C, at: '2026-12-16T03:00:00Z' }, pieces: [piece('api', C.slice(0, 12)), piece('vault worker', C.slice(0, 12))], viaWrangler: ['admin worker', 'watchdog worker'], state: 'same', commit: C.slice(0, 12), developAhead: 0, failures: [], ...over });
+
+/** No tag the views did not write and no attribute broken out of: the value only ever appears escaped. */
+const noInjection = (html: string) => {
+  expect(html).not.toContain('<img');
+  expect(html).not.toContain(EVIL);
+  expect(html).not.toContain('"\'');
+  expect(html).toContain(esc(EVIL));
+};
+
+describe('helpers', () => {
+  it('escapes everything that could open markup', () => {
+    expect(esc(EVIL)).toBe('&lt;img src=x onerror=alert(1)&gt;&quot;&#39;&amp;');
+    expect(esc(null)).toBe('');
+  });
+  it('short hashes and durations', () => {
+    expect(short(C)).toBe('c8ff3d79');
+    expect(short('c8ff3d79263e-dirty')).toBe('c8ff3d79-dirty');
+    expect(short('HFWuVq9Jb27GXgW22ZAFgtTHRNeWjkyreBv3VcsxapE')).toBe('HFWu…apE');
+    expect([duration(12_000), duration(252_000), duration(7_380_000), duration(7 * 86_400_000 - 3_600_000)]).toEqual(['12 s', '4 min 12 s', '2 h 3 min', '6 d 23 h']);
+  });
+});
+
+describe('renderLanded', () => {
+  it('one build: the verdict, and develop being ahead', () => {
+    expect(renderLanded(landed())).toContain('All 2 on <code>c8ff3d79</code>');
+    expect(renderLanded(landed())).toContain('Up to date');
+    expect(renderLanded(landed({ developAhead: 3 }))).toContain('3 new on develop');
+  });
+  it('mixed and unread say so; failures show only then', () => {
+    const mixed = renderLanded(landed({ state: 'mixed', commit: null, pieces: [piece('api', C.slice(0, 12)), piece('vault worker', 'f'.repeat(12))], failures: ['the pieces run different commits'] }));
+    expect(mixed).toContain('Mixed: 2 builds live');
+    expect(mixed).toContain('the pieces run different commits');
+    expect(renderLanded(landed({ state: 'unread', commit: null, pieces: [piece('api', null, 'HTTP 503'), piece('vault worker', C.slice(0, 12))] }))).toContain("1 of 2 can't be read");
+  });
+  it('the wrangler button and its reads', () => {
+    expect(renderLanded(landed())).toContain('Read admin worker, watchdog worker and databases');
+    expect(renderLanded(landed(), null, { busy: true })).toContain('disabled>Reading…');
+    const w = { pieces: [{ name: 'admin worker', build: C.slice(0, 12), problem: null }], databases: [{ name: 'api database', db: 'd', pending: ['0042_x.sql'], problem: null }, { name: 'watchdog database', db: 'w', pending: [], problem: null }] };
+    const html = renderLanded(landed(), w);
+    expect(html).toContain('1 waiting: 0042_x.sql');
+    expect(html).toContain('Up to date');
+  });
+  it('escapes values from the network and git', () => {
+    noInjection(renderLanded(landed({ state: 'unread', here: { head: 'a', branch: EVIL, dirty: true }, pieces: [piece(EVIL, null, EVIL)], failures: [EVIL], lastTag: { name: EVIL, commit: EVIL, at: '' } }), { pieces: [{ name: EVIL, build: null, problem: EVIL }], databases: [{ name: EVIL, db: EVIL, pending: [EVIL], problem: null }] }, { error: EVIL }));
+    expect(renderLanded({ error: EVIL })).toContain('&lt;img');
+  });
+});
+
+const run = (over: object = {}) => ({ id: '20261216T060000Z-deploy-all-3f2a1b', command: 'deploy:all', env: 'sandbox-dev', head: C, flags: [], startedAt: '2026-12-16T06:00:00Z', durationMs: 252_000, status: 'running', legs: [{ key: 'install', label: 'Install', state: 'done' }, { key: 'workers', label: 'Workers', state: 'now', note: '2 of 10' }], workers: [{ id: 'files', state: 'done', ms: 2000 }, { id: 'api', state: 'now' }], steps: [{ id: 'files', kind: 'deploy', state: 'done', ms: 2000 }, { id: 'api', kind: 'deploy', state: 'now', title: 'Deploy the API' }], current: { id: 'api', title: 'Deploy the API' }, waiting: null, failedAt: null, why: null, resume: null, deployed: [], partly: null, rollback: null, tag: null, ...over });
+
+describe('renderRun', () => {
+  it('nothing recorded: says where runs come from', () => {
+    expect(renderRun({ latest: null, history: [] })).toContain('No deploy recorded on this machine yet');
+  });
+  it('running: the legs, the Worker being deployed, what is happening now, the wait for the terminal', () => {
+    const html = renderRun({ latest: run({ waiting: 'confirm' }), history: [] });
+    expect(html).toContain('Deploying <code>c8ff3d79</code>');
+    expect(html).toContain('2 of 10');
+    expect(html).toContain('Now: Deploy the API');
+    expect(html).toContain('deploying…');
+    expect(html).toContain('Waiting for you in the terminal');
+  });
+  it('failed: what stopped, what is live, the resume command with Copy, and Show log', () => {
+    const html = renderRun({ latest: run({ status: 'fail', failedAt: 'api', why: 'exit 1', resume: 'corepack pnpm deploy:env sandbox-dev --from api', deployed: ['files'], partly: 'api', rollback: '732c8273cdac', steps: [{ id: 'files', kind: 'deploy', state: 'done', ms: 2000 }, { id: 'api', kind: 'deploy', state: 'fail', log: '02-api.log' }] }), history: [] });
+    expect(html).toContain('Stopped at api');
+    expect(html).toContain('What stopped</dt><dd>exit 1');
+    expect(html).toContain('files on <code>c8ff3d79</code>; api maybe partly; the rest as before (<code>732c8273cdac</code>)');
+    expect(html).toContain('data-act="copy" data-text="corepack pnpm deploy:env sandbox-dev --from api"');
+    expect(html).toContain('data-act="log" data-run="20261216T060000Z-deploy-all-3f2a1b" data-log="02-api.log"');
+  });
+  it('a shown log and every recorded value escaped', () => {
+    const html = renderRun({ latest: run({ status: 'fail', why: EVIL, resume: EVIL, failedAt: EVIL, deployed: [EVIL], current: null, steps: [{ id: EVIL, kind: 'deploy', state: 'fail', why: EVIL, log: EVIL }] }), history: [] }, { log: { key: 'x', lines: [EVIL] } });
+    noInjection(html);
+    expect(html).toContain('<pre class="log">&lt;img');
+  });
+  it('a lost run says how it ended', () => {
+    expect(renderRun({ latest: run({ status: 'lost' }), history: [] })).toContain('the run ended without recording its end');
+  });
+});
+
+const BLOCK = Date.parse('2026-12-16T06:00:00Z');
+const NEW = 'Gf8V8qkzZf5ahN3xBwqTbqGBk3VpuWqz4jUvxdmKsBM1';
+const contract = (over: object = {}) => ({ env: 'sandbox-dev', signer: 's', dao: 'dao', members: ['a', 'b', 'c'], readAt: '', blockMs: BLOCK, problem: null, live: { codeHash: 'HFWuVq9Jb27GXgW22ZAFgtTHRNeWjkyreBv3VcsxapE', layout: 7, codeBytes: 1 }, delayMs: 60_000, pending: null, build: null, next: [], proposals: [], findings: [], source: null, ...over });
+const prop = (approvals: string[]) => ({ id: 5, what: 'propose_upgrade on s', proposer: 'a', approvals, rejections: [], needed: 2, openUntilMs: BLOCK + 7 * 86_400_000 - 3_600_000, upgradeTo: NEW });
+
+describe('renderContract', () => {
+  it('settled', () => {
+    const html = renderContract(contract(), BLOCK);
+    expect(html).toContain('No upgrade under way');
+    expect(html).toContain('Layout v7');
+    expect(html).toContain('No open council proposals.');
+  });
+  it('a proposal with one vote: the count, who voted, the legs, the next command with Copy', () => {
+    const c = contract({ build: { codeHash: NEW, from: 'proposal' }, proposals: [prop(['a'])], next: ['Next: a second council member approves proposal 5:', '  corepack pnpm contract:approve sandbox-dev --proposal 5 --member <b or c>'] });
+    const html = renderContract(c, BLOCK);
+    expect(html).toContain('Upgrade #5: 1 of 2 approvals');
+    expect(html).toContain('Needs another person');
+    expect(html).toContain('data-text="corepack pnpm contract:approve sandbox-dev --proposal 5 --member &lt;b or c&gt;"');
+    expect(html).toContain('open 6 d 23 h');
+    expect(upgradeLegs(c, BLOCK).map((l: { state: string }) => l.state)).toEqual(['done', 'done', 'done', 'now', 'todo', 'todo', 'todo']);
+  });
+  it('a pending upgrade counts down to the execute', () => {
+    const c = contract({ build: { codeHash: NEW, from: 'pending' }, pending: { codeHash: NEW, proposedAtMs: BLOCK - 10_000, executableAtMs: BLOCK + 50_000, readyAtMs: BLOCK + 55_000 } });
+    expect(renderContract(c, BLOCK)).toContain('Approved: execute in 55 s');
+    expect(renderContract(c, BLOCK + 60_000)).toContain('Approved: execute now');
+    expect(upgradeLegs(c, BLOCK).find((l: { key: string }) => l.key === 'Wait')!.state).toBe('now');
+    expect(upgradeLegs(c, BLOCK + 60_000).find((l: { key: string }) => l.key === 'Execute')!.state).toBe('now');
+  });
+  it('executed: verify next; a blocked next deploy is said', () => {
+    const html = renderContract(contract({ build: { codeHash: 'x', from: 'executed' }, source: { line: 'changed, NOT VERIFIED', blocked: true, at: 'origin/develop' } }), BLOCK);
+    expect(html).toContain('Upgraded: verify next');
+    expect(html).toContain('The next deploy:all on origin/develop would refuse');
+  });
+  it('escapes chain values', () => {
+    noInjection(renderContract(contract({ dao: EVIL, members: [EVIL], findings: [EVIL], next: [EVIL, `  corepack ${EVIL}`], proposals: [{ ...prop([EVIL]), what: EVIL, proposer: EVIL, rejections: [EVIL] }], live: { codeHash: EVIL, layout: EVIL, codeBytes: 1 }, source: { line: EVIL, blocked: false, at: EVIL } }), BLOCK));
+    expect(renderContract({ error: EVIL }, BLOCK)).toContain('&lt;img');
+  });
+});
+
+describe('renderHistory', () => {
+  it('runs and tags, newest first as given', () => {
+    const html = renderHistory({ latest: null, history: [{ at: '2026-12-16T06:00:00Z', run: run({ status: 'pass' }), tag: { name: 'sandbox-dev-2026-12-16', prs: 10 } }, { at: '2026-12-15T06:00:00Z', run: null, tag: { name: 'sandbox-dev-2026-12-15', prs: 1 } }, { at: '2026-12-14T06:00:00Z', run: run({ status: 'fail', failedAt: 'api' }), tag: null }] });
+    expect(html).toContain('deploy:all · sandbox-dev-2026-12-16 · 10 PRs');
+    expect(html).toContain('tag · sandbox-dev-2026-12-15 · 1 PR<');
+    expect(html).toContain('Failed</span> <span class="muted">at api');
+  });
+  it('empty, and escaped', () => {
+    expect(renderHistory({ latest: null, history: [] })).toContain('No deploys here yet.');
+    noInjection(renderHistory({ latest: null, history: [{ at: EVIL, run: run({ command: EVIL, status: EVIL, failedAt: EVIL }), tag: { name: EVIL, prs: EVIL } }] }));
+  });
+});

@@ -5,6 +5,7 @@
 // contract or uploads a secret. See lib/deploy-env.ts and docs/operations.md "One-command deploy".
 import { run } from './lib/cli.ts';
 import { DEPLOY_ENV_USAGE, deployEnv } from './lib/deploy-env.ts';
+import { createRecorder } from './lib/run-record.ts';
 
 let interrupted = false;
 // Ctrl-C reaches the running command too (same terminal); this process then reports where it stopped.
@@ -18,5 +19,11 @@ run(async () => {
     console.log(DEPLOY_ENV_USAGE);
     return;
   }
-  process.exitCode = await deployEnv(argv, { interrupted: () => interrupted });
+  // The run record (D1086): events and the run's text and step logs in .secrets/<env>/runs/, for the deploy console.
+  const rec = createRecorder('deploy:env');
+  const log = (l: string) => {
+    console.log(l);
+    rec.log(l);
+  };
+  process.exitCode = await deployEnv(argv, { interrupted: () => interrupted, log, onEvent: rec.onEvent, logDir: rec.logDir });
 }, DEPLOY_ENV_USAGE);

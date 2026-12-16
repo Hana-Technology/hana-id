@@ -1,0 +1,24 @@
+{
+  "name": "@hana-id/deploy-console",
+  "version": "0.0.0",
+  "private": true,
+  "license": "BUSL-1.1",
+  "description": "The deploy console (D1086): a read-only page on 127.0.0.1, started on the operator's own machine with `pnpm deploy:console [env]`, that shows where each env landed, the contract and council, a running deploy:all or deploy:env and the deploy history. It calls the same scripts/lib functions the CLI does and changes nothing.",
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/main.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@hana-id/brand": "workspace:*",
+    "@hana-id/env": "workspace:*",
+    "@hana-id/scripts": "workspace:*",
+    "tsx": "4.23.15"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0",
+    "vitest": "^3.2.0"
+  }
+}

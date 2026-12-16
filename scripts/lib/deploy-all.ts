@@ -36,6 +36,7 @@ import { CONTRACT_SOURCE, VERIFIED_RECORD_FILE, type VerifiedRecord, contractSou
 import { type Cmd, type DeployEnvDeps, type GitRun, NOTED_VARIABLES, askOnTerminal, deployEnv, planListing, planSteps, previousDeployTag, showCmd } from './deploy-env.ts';
 import { type MigrateDeps, type PrepareDeps, type PrepareRecord, PREPARE_MAX_AGE_MS, RECORD_FILE, type SecretFindings, checks, databasesOf, deployMigrate, envName, readSecretFindings, recordHash, recordProblem, runPrepare, spawnCapture } from './deploy-prepare.ts';
 import { NearRpc } from './near.ts';
+import { type OnEvent, type RunEvent, safeOnEvent } from './run-record.ts';
 import { readSecretJson, secretsDir, writeSecretJson } from './secrets.ts';
 
 export const DEPLOY_ALL_USAGE = `Usage: pnpm deploy:all <env> [--confirm <code>] [--contract-after]
@@ -84,6 +85,12 @@ export function nonceProblem(v: unknown, o: { env: string; now: number }): strin
 export interface DeployAllDeps extends PrepareDeps, MigrateDeps {
   /** deploy:env's own stand-ins: its runner (deploys on the terminal), log folder, the relay route read, the tag's git writes. */
   envDeps?: Pick<DeployEnvDeps, 'run' | 'logDir' | 'fetch' | 'sleep' | 'gitWrite'>;
+  /**
+   * What the run does, as data (D1086): its start, each leg (install, prepare, confirm, migrate, workers) and deploy:env's
+   * steps inside the last, the tag, its end. For the deploy console; nothing else changes without it. Never a command's
+   * output, an env value or the confirmation code.
+   */
+  onEvent?: OnEvent;
   /** contract:verify's noted pass (readSecretJson). */
   readVerified?: (file: string) => unknown;
   /** The waiting code's nonce record: read (readSecretJson), written (writeSecretJson, 0600), spent (rmSync). */
@@ -185,8 +192,8 @@ interface Plan {
   listing: string[];
 }
 
-/** Runs deploy:all; returns the exit code (0: deployed and checked; CONFIRM_EXIT: a code was printed, nothing changed). */
-export async function deployAll(argv: readonly string[], deps: DeployAllDeps = {}): Promise<number> {
+/** deploy:all's arguments, checked (a CliError before anything runs). */
+function deployAllArgs(argv: readonly string[]): { env: string; given: string | undefined; contractAfter: boolean } {
   if (argv.some((a) => a === '--yes' || a.startsWith('--yes=') || a === '-y')) {
     throw new CliError('deploy:all has no --yes: it goes ahead on the code it printed (--confirm <code>), or on your answer in a terminal');
   }
@@ -194,7 +201,76 @@ export async function deployAll(argv: readonly string[], deps: DeployAllDeps = {
   const env = envName(args.positionals);
   const given = args.str('confirm')?.trim();
   if (given !== undefined && !codeRe.test(given)) throw new CliError(`--confirm takes the code a run printed (${env}-<6 hex characters>), not ${JSON.stringify(given)}`);
-  const contractAfter = args.flag('contract-after');
+  return { env, given, contractAfter: args.flag('contract-after') };
+}
+
+/** What a run did, for its end event (D1086). */
+interface RunTrack {
+  /** An event of this run: dropped until `start` (the env checked), never throws. */
+  emit: OnEvent;
+  /** Opens the run's record once the env is known to be a testnet env (PR 441's review, L5). */
+  start: (head: string | null) => void;
+  started: boolean;
+  /** A leg that changes the env started (the database changes, the Workers). */
+  changed: boolean;
+  /** The person's answer was not the one asked for. */
+  stopped: boolean;
+  /** The database changes were applied. */
+  migrated: boolean;
+  /** The leg running now, and why the last refusal or stop happened. */
+  leg: string | null;
+  why: string | null;
+  /** deploy:env's own end, when it ran. */
+  envEnd: Extract<RunEvent, { type: 'run-ended' }> | null;
+}
+
+/** Runs deploy:all; returns the exit code (0: deployed and checked; CONFIRM_EXIT: a code was printed, nothing changed). */
+export async function deployAll(argv: readonly string[], deps: DeployAllDeps = {}): Promise<number> {
+  const a = deployAllArgs(argv);
+  const raw = safeOnEvent(deps.onEvent);
+  const t: RunTrack = {
+    emit: (e) => {
+      if (t.started) raw(e);
+    },
+    start: (head) => {
+      if (t.started) return;
+      t.started = true;
+      raw({ type: 'run-started', command: 'deploy:all', env: a.env, head, flags: [...(a.given !== undefined ? ['--confirm'] : []), ...(a.contractAfter ? ['--contract-after'] : [])] });
+    },
+    started: false,
+    changed: false,
+    stopped: false,
+    migrated: false,
+    leg: null,
+    why: null,
+    envEnd: null,
+  };
+  const emit = t.emit;
+  let code: number;
+  try {
+    code = await runDeployAll(a, deps, t);
+  } catch (e) {
+    emit({ type: 'run-ended', verdict: 'error', exit: 1, why: (e as Error).message });
+    throw e;
+  }
+  if (t.leg) emit({ type: 'leg-ended', leg: t.leg as 'install', verdict: code === 0 ? 'pass' : code === CONFIRM_EXIT ? 'skip' : 'fail', ...(t.why ? { why: t.why } : {}) });
+  // deploy:env refused after this run applied database changes: the env did change.
+  if (t.envEnd) emit({ ...t.envEnd, exit: code, ...(t.migrated && (t.envEnd.verdict === 'refused' || t.envEnd.verdict === 'stopped') ? { verdict: 'fail', failedAt: 'workers' } : {}) });
+  else if (code === 0) emit({ type: 'run-ended', verdict: 'pass', exit: 0 });
+  else if (code === CONFIRM_EXIT) emit({ type: 'run-ended', verdict: 'code-printed', exit: code });
+  else emit({ type: 'run-ended', verdict: t.stopped ? 'stopped' : t.changed ? 'fail' : 'refused', exit: code, ...(t.why ? { why: t.why } : {}), ...(t.leg ? { failedAt: t.leg } : {}) });
+  return code;
+}
+
+async function runDeployAll({ env, given, contractAfter }: { env: string; given: string | undefined; contractAfter: boolean }, deps: DeployAllDeps, t: RunTrack): Promise<number> {
+  /** The legs, as data: the one running now ends when the next starts (or with the run). */
+  const leg = (name: 'install' | 'prepare' | 'confirm' | 'migrate' | 'workers') => {
+    if (t.leg) t.emit({ type: 'leg-ended', leg: t.leg as typeof name, verdict: 'pass' });
+    t.leg = name;
+    t.why = null;
+    if (name === 'migrate' || name === 'workers') t.changed = true;
+    t.emit({ type: 'leg-started', leg: name });
+  };
   const log = deps.log ?? ((l: string) => console.log(l));
   const run = deps.run ?? spawnCapture;
   const git = deps.git ?? gitIn(repoRoot);
@@ -206,6 +282,7 @@ export async function deployAll(argv: readonly string[], deps: DeployAllDeps = {
   const nonceFile = join(dir, NONCE_FILE);
   const rel = (p: string): string => (p.startsWith(`${repoRoot}/`) ? p.slice(repoRoot.length + 1) : p);
   const refuse = (lines: string[], after = 'Nothing was changed.'): number => {
+    t.why = lines.join(' · ') || null;
     log('');
     for (const l of lines) log(`REFUSED: ${l}`);
     log(`\n${after}`);
@@ -216,6 +293,8 @@ export async function deployAll(argv: readonly string[], deps: DeployAllDeps = {
   if (given !== undefined && codeRe.exec(given)![1] !== env) return refuse([`the code ${given} is for another env than ${env}`]);
   // The checks before anything runs (local files and git only): as deploy:prepare's.
   const first = checks('deploy:all', env, deps);
+  // The record starts once the env is a testnet env's manifest: a mistyped name writes nothing (PR 441's review, L5).
+  if (first.manifest?.network === 'testnet') t.start(first.head);
   if (first.refusals.length || !first.manifest || !first.head) return refuse(first.refusals, 'Nothing was run.');
   const m = first.manifest;
   const confirmations = deployConfirmationsOf(m);
@@ -230,6 +309,7 @@ export async function deployAll(argv: readonly string[], deps: DeployAllDeps = {
   }
   const liveCodeHash = async (): Promise<string | null> => (deps.liveCodeHash ? deps.liveCodeHash(m) : ((await new NearRpc(m.rpc).account(m.signer))?.code_hash ?? null));
 
+  leg('install');
   log('\n════ 1. install ════');
   const install: Cmd = { argv: ['corepack', 'pnpm', 'install', '--frozen-lockfile'], env: {} };
   log(`$ ${showCmd(install)}`);
@@ -281,6 +361,7 @@ export async function deployAll(argv: readonly string[], deps: DeployAllDeps = {
     let plan: Plan;
     if (code !== null && nonce !== null) {
       // A code given (or, in a later round, never): the plan read again from the record, without preparing again.
+      leg('confirm');
       log('\n════ 2. the confirmed plan, read again ════');
       const p = await readPlan(null, nonce);
       if ('refused' in p) return refuse(p.refused, `Nothing was changed. Run it again for a new summary and code:\n  corepack pnpm deploy:all ${env}${contractAfter ? ' --contract-after' : ''}`);
@@ -298,10 +379,14 @@ export async function deployAll(argv: readonly string[], deps: DeployAllDeps = {
       showPlan(plan, round === 1 ? 'all' : 'workers');
       log(`\nConfirmed by --confirm ${code}: going ahead.`);
     } else {
+      leg('prepare');
       log(`\n════ 2. prepare (reads only) ════`);
       const o = await runPrepare(env, deps, 'deploy:all');
       for (const l of o.summary) log(l);
-      if (o.code !== 0) return 1;
+      if (o.code !== 0) {
+        t.why = 'deploy:prepare refused or failed (its lines are above in the terminal)';
+        return 1;
+      }
       // A fresh nonce for this code (M1): stored only when a code is printed for another run to give back.
       const fresh = (deps.randomNonce ?? (() => randomBytes(16).toString('hex')))();
       const p = await readPlan(o.secrets, fresh);
@@ -311,6 +396,7 @@ export async function deployAll(argv: readonly string[], deps: DeployAllDeps = {
       const blocked = blockers(plan);
       if (blocked.length) return refuse(blocked, 'Nothing was changed, and no code is given until the above is fixed.');
       const again = `corepack pnpm deploy:all ${env} --confirm ${plan.code}${contractAfter ? ' --contract-after' : ''}`;
+      leg('confirm');
       if (!interactive) {
         (deps.writeNonce ?? writeSecretJson)(nonceFile, { format: NONCE_FORMAT, env, nonce: fresh, createdAt: new Date((deps.now ?? Date.now)()).toISOString() });
         log(`\nNothing was changed. To go ahead with exactly this plan, run within ${PREPARE_MAX_AGE_MS / 60_000} minutes:`);
@@ -318,9 +404,12 @@ export async function deployAll(argv: readonly string[], deps: DeployAllDeps = {
         log('(It works once. Any change before then gives another code, and this one is refused; so does a later run of deploy:all, which prints a new code.)');
         return CONFIRM_EXIT;
       }
+      t.emit({ type: 'waiting', for: 'confirm' });
       const answer = (await (deps.ask ?? askOnTerminal)(`\nType the code (${plan.code}) or the env name (${env}) to go on: `)).trim();
       if (answer !== plan.code && answer !== env) {
         log(`Stopped: nothing was changed.${answer === '' ? ` No answer was read: in a shell without a terminal, run it with --confirm (${again}).` : ''}`);
+        t.stopped = true;
+        t.why = answer === '' ? 'no answer was read' : 'the answer was neither the code nor the env name';
         return 1;
       }
       // The question can wait: the same plan still (the record's age, the commit, the files), or nothing runs.
@@ -330,18 +419,22 @@ export async function deployAll(argv: readonly string[], deps: DeployAllDeps = {
     }
 
     if (waitingOf(plan).length) {
+      leg('migrate');
       log(`\n════ 3. the database changes (deploy:migrate ${env}) ════`);
       const mc = await deployMigrate([env, '--yes'], { ...deps, interactive: () => true, confirmedRecord: plan.recordHash });
       if (mc !== 0) {
         log(`\ndeploy:all ${env} stopped at the database changes (above): no Worker was deployed.`);
+        t.why = 'stopped at the database changes: no Worker was deployed';
         return mc;
       }
+      t.migrated = true;
       if (plan.confirmations === 'two') {
         log(`\nThe database changes are done. On ${env} the Workers get their own confirmation (${confirmLine('two')}): preparing them.`);
         code = null;
         continue;
       }
     }
+    leg('workers');
     log(`\n════ ${waitingOf(plan).length ? 4 : 3}. the Workers (deploy:env ${env}) ════`);
     const envDeps: DeployEnvDeps = {
       ...(deps.readManifestText ? { readManifestText: deps.readManifestText } : {}),
@@ -352,6 +445,16 @@ export async function deployAll(argv: readonly string[], deps: DeployAllDeps = {
       ...(deps.now ? { now: deps.now } : {}),
       ...(deps.interrupted ? { interrupted: deps.interrupted } : {}),
       ...deps.envDeps,
+      // deploy:env's steps and tag go into this run's record; its own start and end are this run's workers leg.
+      onEvent: (e) => {
+        if (e.type === 'run-started') return;
+        if (e.type === 'run-ended') {
+          t.envEnd = e;
+          if (e.why) t.why = e.why;
+          return;
+        }
+        t.emit(e);
+      },
       interactive: () => true,
       // The commit and tree confirmed (M2): a HEAD moved during the database changes is refused there.
       expect: { head: plan.head, tree: plan.tree },

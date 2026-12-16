@@ -62,6 +62,7 @@ import { type BalanceFetch, readDemoBalance } from './demo-balance.ts';
 import { type PreviewFetch, type WindowPreview, previewChains, windowPreview, windowPreviewSource } from './preview/window-preview.ts';
 import { solanaWindowPreview, solanaWindowSource } from './preview/solana-test-run.ts';
 import { suiWindowPreview, suiWindowSource } from './preview/sui-test-run.ts';
+import { solanaTokenCheck } from './preview/solana-token-check.ts';
 import type { SolanaTestRunSource } from '@hana-id/core/solana-preview';
 import type { SuiTestRunSource } from '@hana-id/core/sui-preview';
 import type { PreviewSource } from '@hana-id/core/evm-preview';
@@ -602,9 +603,20 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   const focusedAtStart = visible() && hasFocus() ? now() : null;
   // D878: the line under Approve (or Allow) while the guard holds it. Display only: told what the guard is told.
   const hint = new GuardHint({ d, now, focusedAtStart, coarse: coarsePointer(win as unknown as Parameters<typeof coarsePointer>[0]), id: 'guard-hint' });
+  /**
+   * Solana phase 3b (D1113): whether the request's preview holds Approve (a token send's check). A preview that can't
+   * say holds it.
+   */
+  const held = (): boolean => {
+    try {
+      return preview?.holds?.() ?? false;
+    } catch {
+      return true;
+    }
+  };
   const guard = new ApproveGuard(now, focusedAtStart, (armed) => {
-    if (primary) primary.disabled = !armed;
-    quietly(() => hint.armed(armed));
+    if (primary) primary.disabled = !armed || held();
+    quietly(() => hint.armed(armed && !held()));
   });
 
   /** The vault window: the opener, or the partner page's vault frame (looked up each time, as the login popup does). */
@@ -1090,7 +1102,8 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
    */
   function approvePressed(forId: string): void {
     const p = preview;
-    if (p?.busy) return;
+    // Solana phase 3b: a token send's check holds Approve (checked here too, not only through `disabled`).
+    if (p?.busy || held()) return;
     const recheck = p?.beforeApprove() ?? null;
     if (!recheck) {
       answer(true);
@@ -1167,7 +1180,11 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
       quietly(() => hint.rendered(primary !== null));
     };
     const forThis: WindowPreview | null =
-      solanaSource && decoded?.kind === 'solana_tx'
+      // Solana phase 3b (D1113): a token send's check, on every window that shows one, the build's switch on or not
+      // (without providers it holds Approve with "couldn't check": the vault refuses those first).
+      env.solana && decoded?.kind === 'solana_tx' && decoded.send === 'token'
+        ? solanaTokenCheck({ d, decoded, messageBytes: msg.bytes, appName: msg.appName, source: solanaSource, now, onAdded: onAddedFor(() => forThis) })
+        : solanaSource && decoded?.kind === 'solana_tx' && decoded.send === 'sol'
         ? solanaWindowPreview({ d, decoded, messageBytes: msg.bytes, appName: msg.appName, source: solanaSource, now, onAdded: onAddedFor(() => forThis) })
         : suiSource && decoded?.kind === 'sui_tx'
         ? suiWindowPreview({ d, decoded, txBytes: msg.bytes, appName: msg.appName, source: suiSource, now, onAdded: onAddedFor(() => forThis) })

@@ -6,7 +6,9 @@
 // fails. The digest and what is signed are never touched; the providers are asked for nothing but the unsigned
 // transaction. Scripted sources and a recording fetch: nothing here touches a network.
 import { type ApprovalDigestInput, approvalDigest, newRequestId } from '@hana-id/core';
+import type { SolanaTestRunSource } from '@hana-id/core/solana-preview';
 import type { SuiRecheck, SuiTestRun, SuiTestRunRequest, SuiTestRunSource } from '@hana-id/core/sui-preview';
+import { base58 } from '@scure/base';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GUARD_DELAY_MS } from '../../src/auth/approve-guard.ts';
 import { startApprovePage } from '../../src/auth/approve-page.ts';
@@ -16,6 +18,7 @@ import { SUI_TEST_RUN_TIMEOUT_MS, suiWindowSource } from '../../src/auth/preview
 import { RECHECK_AFTER_MS, RECHECK_TIMEOUT_MS } from '../../src/auth/preview/window-preview.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { coin, suiSend } from '../sui-bytes.ts';
+import { tokenSendMessage } from '../vault/solana-token-message.ts';
 import { ENV, FakeWindow, PARTNER, type RemoteWindow, asWindow, pageText, remoteWindow, resetDom } from './helpers.ts';
 
 const ME = `0x${'05'.repeat(32)}`;
@@ -394,5 +397,102 @@ describe('the build’s providers, the CSP', () => {
     for (const page of ['login', 'callback', 'export', 'home'] as const) expect(connectSources(ON, page)).not.toContain(GRPC_A);
     // With the Solana test run and the EVM preview on too: all, sorted, each once.
     expect(previewOrigins({ ...ON, solanaPreview: { rpc: 'https://api.devnet.solana.com', rpcFallback: GRPC_B }, evmPreview: { '84532': { rpc: 'https://b.example', rpcFallback: GRPC_A } } })).toEqual(['https://api.devnet.solana.com', 'https://b.example', GRPC_A, GRPC_B]);
+  });
+});
+
+describe('with the Solana token-send check on in the same build: neither weakens the other’s Approve guard', () => {
+  const SOL_ME = base58.encode(new Uint8Array(32).fill(5));
+  const BOTH: HanaEnv = Object.freeze({ ...ON, solana: Object.freeze({ network: 'devnet' as const, rpc: 'https://api.devnet.solana.com' }), solanaPreview: Object.freeze({ rpc: 'https://solana-a.example', rpcFallback: 'https://solana-b.example.net' }) });
+  const tokenRequest = (): Req => ({ ...suiRequest(), appName: 'SolDemo', kind: 'solana_tx', chain: 'solana', address: SOL_ME, bytes: tokenSendMessage(SOL_ME, base58.encode(new Uint8Array(32).fill(6)), new Uint8Array(32).fill(7)), context: { solanaNetwork: 'devnet' } });
+  const solanaNever = () => {
+    const s = { tokenChecks: 0, plainRuns: 0 };
+    const source: SolanaTestRunSource = {
+      name: 'solana-scripted',
+      run: () => {
+        s.plainRuns++;
+        return new Promise(() => undefined);
+      },
+      recheck: () => Promise.resolve('ok'),
+      tokenCheck: () => {
+        s.tokenChecks++;
+        return new Promise(() => undefined);
+      },
+    } as SolanaTestRunSource;
+    return { s, source };
+  };
+  function startBoth(sui: SuiTestRunSource, solana: SolanaTestRunSource): void {
+    win = new FakeWindow('/approve');
+    vault = remoteWindow();
+    win.opener = asWindow(vault);
+    page = startApprovePage({ win, env: BOTH, isGesture: () => true, fetch: vi.fn(async () => new Response(null, { status: 500 })), suiTestRun: sui, solanaTestRun: solana });
+    win.dispatch('focus');
+  }
+  /** Arms the guard and presses Approve even past `disabled`: whether `r` was approved. */
+  async function tryApprove(r: Req): Promise<boolean> {
+    arm();
+    const b = primary();
+    const was = b?.disabled ?? true;
+    if (b) b.disabled = false;
+    click(b);
+    if (b && !results().some((m) => m.id === r.id)) b.disabled = was;
+    await vi.advanceTimersByTimeAsync(0);
+    return results().some((m) => m.id === r.id && m.approved === true);
+  }
+
+  it('a Sui send: only the Sui run, never a token hold; its red line still restarts the guard', async () => {
+    const sui = scripted(MORE);
+    const sol = solanaNever();
+    startBoth(sui, sol.source);
+    const r = suiRequest();
+    send(r);
+    arm();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sui.runs).toHaveLength(1);
+    expect(sol.s).toEqual({ tokenChecks: 0, plainRuns: 0 });
+    expect(slot()?.textContent).toContain(PREVIEW_TEXT.lines.more_leaving.lead);
+    // The red line came after the guard was armed: the carried click doesn't approve.
+    click(primary());
+    expect(results()).toEqual([]);
+    arm();
+    expect(primary()?.disabled).toBe(false);
+    click(primary());
+    expect(results()).toEqual([{ v: 1, t: 'hana:approve-result', id: r.id, approved: true, digest: digestOf(r) }]);
+  });
+
+  it('a token send: only the token check, which holds Approve while it runs; the Sui run never starts', async () => {
+    const sui = scripted(MATCH);
+    const sol = solanaNever();
+    startBoth(sui, sol.source);
+    const r = tokenRequest();
+    send(r);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sol.s.tokenChecks).toBe(1);
+    expect(sui.runs).toEqual([]);
+    arm();
+    expect(primary()?.disabled).toBe(true);
+    expect(await tryApprove(r)).toBe(false);
+  });
+
+  it('one window, one after the other: the token check’s hold doesn’t carry to the Sui send, nor the Sui run’s silence to the token send', async () => {
+    const sui = scripted(MATCH);
+    const sol = solanaNever();
+    startBoth(sui, sol.source);
+    const token = tokenRequest();
+    send(token);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await tryApprove(token)).toBe(false);
+    click(document.querySelector('button.secondary'));
+    expect(results().at(-1)).toMatchObject({ id: token.id, approved: false });
+    // The Sui send next, in the same window: not held.
+    const s1 = suiRequest();
+    send(s1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await tryApprove(s1)).toBe(true);
+    // Then another token send: held again, the Sui run on show before it changes nothing.
+    const token2 = tokenRequest();
+    send(token2);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sol.s.tokenChecks).toBe(2);
+    expect(await tryApprove(token2)).toBe(false);
   });
 });

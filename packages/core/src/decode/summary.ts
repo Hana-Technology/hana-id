@@ -21,12 +21,14 @@
 // as checked by Journear, as the EVM demo check-in does (D854). Anything else reads as before.
 import { isDisplaySafeLine } from '../display-safe.ts';
 import { toHex } from '../bytes.ts';
-import { KNOWN_TOKENS, type KnownTokenList, type TokenNetwork, imitatedSymbolOn, knownToken } from '../known-tokens.ts';
+import { KNOWN_TOKENS, type KnownTokenList, type SolanaTokenNetwork, type TokenNetwork, imitatedSymbolOn, knownToken } from '../known-tokens.ts';
+import type { SolanaTokenSend } from '../solana/token.ts';
 import { EVM_NATIVE_DECIMALS, STELLAR_MAINNET_PASSPHRASE, evmChainInfo } from '../networks.ts';
 import type { NearAction } from '../near/codec.ts';
 import { isNearAccountId } from '../addresses.ts';
 import { type ContractChain, DEMO_CHECK_IN_NAME, STELLAR_TESTNET_PASSPHRASE, verifiedContract } from '../verified-contracts.ts';
 import { isDemoCheckInCall } from '../demo-check-in.ts';
+import { solanaSignInLines } from '../solana/message.ts';
 import { type ReviewedNearAccounts, type ReviewedNearCall, REVIEWED_NEAR_CONTRACTS, REVIEWED_STAMP_TITLES, reviewedNearCall, reviewedNearMessage } from '../reviewed-near-calls.ts';
 import type { AbiValue } from './abi.ts';
 import type { DecodedApproval } from './request.ts';
@@ -470,6 +472,9 @@ export const knownStellarToken = (networkPassphrase: string, id: string): KnownT
 /** A NEAR token contract on the reviewed list for this network, exactly, or null. */
 export const knownNearToken = (network: 'testnet' | 'mainnet', account: string): KnownToken | null => listedToken({ kind: 'near', network }, account);
 
+/** A Solana mint on the reviewed list for this cluster, exactly, or null (Solana phase 3: devnet's USDC and EURC). `list` is for tests. */
+export const knownSolanaToken = (network: SolanaTokenNetwork, mint: string, list: KnownTokenList = KNOWN_TOKENS): KnownToken | null => listedToken({ kind: 'solana', network }, mint, list);
+
 /**
  * D978: whether Journear knows the code at this contract on this network: an entry of its reviewed token list (D860)
  * or of its verified contracts (verified-contracts.ts), for exactly this id there. Any other contract's code is
@@ -477,7 +482,7 @@ export const knownNearToken = (network: 'testnet' | 'mainnet', account: string):
  * is only what the contract claims: it can do anything an unknown call can, and its window is never quieter than an
  * unknown call's.
  */
-const knownContract = (net: TokenNetwork, id: string): boolean => knownToken(net, id) !== null || (net.kind !== 'near' && verifiedContract(net, id) !== null);
+const knownContract = (net: TokenNetwork, id: string): boolean => knownToken(net, id) !== null || ((net.kind === 'evm' || net.kind === 'stellar') && verifiedContract(net, id) !== null);
 
 /**
  * The line beside an amount of a listed token, with the token's id (whole in its row): the symbol is
@@ -1142,6 +1147,14 @@ function typedData(decoded: Extract<DecodedApproval, { kind: 'eip712' }>, me: st
 
 /** EIP-4361's first line: `${scheme?}${domain} wants you to sign in with your Ethereum account:`. */
 const SIWE_FIRST_LINE = /^(?:(https?):\/\/)?([A-Za-z0-9.-]+(?::[0-9]{1,5})?) wants you to sign in with your Ethereum account:$/u;
+/**
+ * The domain a Solana sign-in message signs in to (solana/message.ts solanaSignInLines: any first line ending
+ * " wants you to sign in with your Solana account:", so no spelling of the domain can skip the warning), or null.
+ */
+function solanaSignIn(text: string): string | null {
+  const domain = solanaSignInLines(text)?.domain ?? '';
+  return domain === '' ? null : domain;
+}
 
 function hostOf(origin: string | undefined): string | null {
   if (!origin) return null;
@@ -1152,16 +1165,34 @@ function hostOf(origin: string | undefined): string | null {
   }
 }
 
-function message(kind: 'personal_sign' | 'stellar_message', text: string | null, ctx: SummaryContext): ApprovalSummary {
+/** The sign-in's amber line: the message signs in to `domain`, the page is at `host`. */
+const signInMismatch = (domain: string, host: string): SummaryWarning => ({
+  level: 'warning',
+  code: 'sign_in_mismatch',
+  short: ['Signs you in to ', code(domain), ', not ', code(host)],
+  text: ['This app is at ', code(host), ', but the message signs you in to ', code(domain), '. Sign only if you mean to sign in to ', code(domain), '.'],
+});
+
+function message(kind: 'personal_sign' | 'stellar_message' | 'solana_message', text: string | null, ctx: SummaryContext): ApprovalSummary {
   const base = { fee: null, network: null, lines: [] as SummaryText[] };
   if (text === null) return { ...base, headline: [APP, ' wants you to sign a message Journear can’t read'], warnings: [unreadableMessage()], explainable: false };
-  const siwe = kind === 'personal_sign' ? SIWE_FIRST_LINE.exec(text.split('\n', 1)[0] ?? '') : null;
+  // A sign-in message (EIP-4361 on EVM, Sign In With Solana on Solana): the same headline and domain warning.
+  if (kind === 'solana_message') {
+    const domain = solanaSignIn(text);
+    if (domain === null) return { ...base, headline: [APP, ' wants you to sign a message'], warnings: [], explainable: true };
+    const host = hostOf(ctx.parentOrigin);
+    // Exactly the page's host (its port included), or the warning: no case folding, no look-alike allowance.
+    const warnings: SummaryWarning[] = host !== null && host !== domain ? [signInMismatch(domain, host)] : [];
+    return { ...base, headline: [APP, ' wants you to sign in to ', code(domain)], warnings, explainable: true };
+  }
+  const firstLine = text.split('\n', 1)[0] ?? '';
+  const siwe = kind === 'personal_sign' ? SIWE_FIRST_LINE.exec(firstLine) : null;
   if (siwe) {
     const domain = siwe[2] as string;
     const host = hostOf(ctx.parentOrigin);
     const warnings: SummaryWarning[] = [];
     if (host !== null && host.toLowerCase() !== domain.toLowerCase()) {
-      warnings.push({ level: 'warning', code: 'sign_in_mismatch', short: ['Signs you in to ', code(domain), ', not ', code(host)], text: ['This app is at ', code(host), ', but the message signs you in to ', code(domain), '. Sign only if you mean to sign in to ', code(domain), '.'] });
+      warnings.push(signInMismatch(domain, host));
     }
     return { ...base, headline: [APP, ' wants you to sign in to ', code(domain)], warnings, explainable: true };
   }
@@ -2250,7 +2281,13 @@ function exactMovement(decoded: DecodedApproval, me: string, nowMs?: number): re
     case 'near_tx':
       return nearMovements(decoded.tx.actions, decoded.tx.receiverId, decoded.tx.signerId, decoded.network);
     case 'solana_tx': {
-      // Phase 1's one shape: a plain SOL send, exactly from the bytes (the decoder refused anything else).
+      // Phase 1's plain SOL send, or phase 3's token send, exactly from the bytes (the decoder refused anything else).
+      // A token send's row goes to the recipient's wallet (in the signed bytes), never its token account. The setup
+      // fee an opened account locks is not in the bytes: phase 3b's check adds its row.
+      if (decoded.send === 'token') {
+        const t = decoded.tokenSend;
+        return [{ direction: 'out', chain: 'solana', ...tokenAmount(knownSolanaToken(decoded.network, t.mint), t.mint, t.amount), counterparty: t.to, basis: 'exact' }];
+      }
       const t = decoded.transfer;
       return [{ direction: 'out', chain: 'solana', token: { kind: 'native', symbol: 'SOL' }, amount: displayUnits(t.lamports, 9), unit: 'SOL', counterparty: t.to, basis: 'exact' }];
     }
@@ -2538,6 +2575,9 @@ function summarize(decoded: DecodedApproval, ctx: SummaryContext): ApprovalSumma
     case 'personal_sign':
     case 'stellar_message':
       return message(decoded.kind, decoded.message.text, ctx);
+    case 'solana_message':
+      // Always readable (the message rule refused anything else); the text, or an off-chain message's body.
+      return message(decoded.kind, decoded.message.text, ctx);
     case 'stellar_tx':
       return stellarTx(decoded, ctx.address);
     case 'stellar_auth_entry':
@@ -2572,6 +2612,7 @@ function summarize(decoded: DecodedApproval, ctx: SummaryContext): ApprovalSumma
       return { ...generic, headline, lines, reviewed: true };
     }
     case 'solana_tx': {
+      if (decoded.send === 'token') return solanaTokenSendSummary(decoded.tokenSend, decoded.network);
       // The EVM plain send's words (evmTx): the amount, the recipient whole in its row; the fee exact (one signature).
       const t = decoded.transfer;
       return {
@@ -2597,6 +2638,25 @@ function summarize(decoded: DecodedApproval, ctx: SummaryContext): ApprovalSumma
       };
     }
   }
+}
+
+/**
+ * Solana phase 3: a token send, in the EVM token transfer's words (evmTx `transfer`): "{App} wants to send 25 USDC to
+ * {recipient}" and "This is the real USDC token ({mint})." for a listed mint; "… 25,000,000 units of an unlisted token
+ * to {recipient}" and the unlisted line otherwise (D1113 point 3). The decimals come only from the list, never from the
+ * bytes (a made-up token can state any). The recipient is the wallet in the signed bytes; the token accounts are in the
+ * fold. The fee is the network fee, exact; the setup fee of an opened account is phase 3b's check's row.
+ */
+function solanaTokenSendSummary(t: SolanaTokenSend, network: SolanaTokenNetwork): ApprovalSummary {
+  const token = knownSolanaToken(network, t.mint);
+  return {
+    headline: [APP, ' wants to send ', ...amountOf(t.amount, token), ' to ', code(t.to, 'to')],
+    lines: [token ? realTokenLine(t.mint, token) : unlistedLine(t.amount, t.mint)],
+    fee: [strong(solDisplay(t.feeLamports))],
+    network: [SOLANA_DEVNET_LABEL],
+    warnings: [],
+    explainable: true,
+  };
 }
 
 // ---- piece 6: reviewed program calls (D1078) ----

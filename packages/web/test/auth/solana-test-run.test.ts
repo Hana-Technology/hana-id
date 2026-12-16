@@ -17,6 +17,7 @@ import { SOLANA_TEST_RUN_TIMEOUT_MS, solanaWindowSource } from '../../src/auth/p
 import { RECHECK_AFTER_MS, RECHECK_TIMEOUT_MS } from '../../src/auth/preview/window-preview.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { ENV, FakeWindow, PARTNER, type RemoteWindow, asWindow, pageText, remoteWindow, resetDom } from './helpers.ts';
+import { tokenSendMessage } from '../vault/solana-token-message.ts';
 
 const ME = new Uint8Array(32).fill(5);
 const TO = new Uint8Array(32).fill(6);
@@ -73,6 +74,10 @@ function scripted(run: SolanaTestRun | 'never', recheck: SolanaRecheck | 'never'
     recheck() {
       s.rechecks++;
       return recheck === 'never' ? new Promise(() => undefined) : Promise.resolve(recheck);
+    },
+    // A plain send never asks the token check (solana-token-check.test.ts covers it).
+    tokenCheck() {
+      throw new Error('a plain send asked the token check');
     },
   };
   return s;
@@ -154,6 +159,15 @@ describe('switched off (no `solana.preview`: every env today)', () => {
     await vi.advanceTimersByTimeAsync(SOLANA_TEST_RUN_TIMEOUT_MS);
     expect(source.runs).toEqual([]);
     expect(slot()).toBeNull();
+  });
+
+  it('a token send gets no plain-send test run, even with the switch on: its check is phase 3b’s (D1113)', async () => {
+    const source = scripted(MATCH);
+    start(ON, source);
+    send(solanaRequest({ bytes: tokenSendMessage(base58.encode(ME), base58.encode(TO), new Uint8Array(32).fill(7)) }));
+    await vi.advanceTimersByTimeAsync(SOLANA_TEST_RUN_TIMEOUT_MS + RECHECK_AFTER_MS);
+    expect(source.runs).toEqual([]);
+    expect(fetches).toEqual([]);
   });
 
   it('the source is the build’s two providers, or none', () => {

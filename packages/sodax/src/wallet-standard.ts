@@ -92,23 +92,25 @@ class RegisterWalletEvent extends Event {
 
 const isAppApi = (v: unknown): v is AppRegisterApi => typeof v === 'object' && v !== null && typeof (v as { register?: unknown }).register === 'function';
 
-/** The most apps one wallet joins: real pages have a few copies of the registry; more is a script sending fakes. */
-export const MAX_STANDARD_APPS = 32;
-
 /**
  * Lists `wallet` with every Wallet Standard app on the page, now and as they start. Returns `unregister`, which takes
  * it out of every list it joined and stops it joining new ones; calling it again does nothing.
  *
  * Any script can send `app-ready` or call the register callback, so each app's API is joined once (a re-sent
- * `app-ready` does nothing) and at most MAX_STANDARD_APPS of them. An app that throws while unregistering doesn't stop
- * the others or the caller's cleanup: its error is reported to the page afterwards (thrown from a timer), not thrown.
+ * `app-ready` does nothing). There is no cap on how many: a cap could be filled with fake apps and hide the wallet from
+ * a real one that starts later, while a script that sends fakes without end only spends the page's memory, which it
+ * can do anyway. An app that throws while unregistering doesn't stop the others or the caller's cleanup: its error is
+ * reported to the page afterwards (thrown from a timer), not thrown.
+ *
+ * Requests in flight are each entry's business: the helper only lists and unlists, and the entry's wallet must refuse
+ * after its unregister, also when a request it started finishes later.
  */
 export function registerStandardWallet(wallet: StandardWallet, target: StandardWalletWindow): () => void {
   let done = false;
   const joined = new Set<AppRegisterApi>();
   const unregisters: (() => void)[] = [];
   const registerWith = (api: unknown): void => {
-    if (done || !isAppApi(api) || joined.has(api) || joined.size >= MAX_STANDARD_APPS) return;
+    if (done || !isAppApi(api) || joined.has(api)) return;
     joined.add(api);
     const unregister = api.register(wallet);
     if (typeof unregister === 'function') unregisters.push(unregister as () => void);

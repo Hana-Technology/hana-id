@@ -60,9 +60,12 @@ export class FakeSolanaVault {
   reject = false;
   /** The seed of the session's key (another user's after a switch). */
   seed: Uint8Array = SEED;
+  /** While set, a signing request waits for it (the window is open). */
+  gate: Promise<void> | null = null;
 
   request = async (method: string, params?: unknown): Promise<unknown> => {
     this.calls.push({ method, params: params as Record<string, unknown> });
+    if (this.gate) await this.gate;
     const me = Keypair.fromSeed(this.seed).publicKey.toBase58();
     if (method === 'solana_signTransaction') {
       const { network, transaction } = params as { network: 'devnet'; transaction: string };
@@ -242,6 +245,7 @@ const memo = (text: string) => new TransactionInstruction({ programId: MEMO, key
 export function refusedFixtures(): { name: string; bytes: Uint8Array; reason: string }[] {
   const table = new AddressLookupTableAccount({ key: Keypair.fromSeed(new Uint8Array(32).fill(4)).publicKey, state: { deactivationSlot: 2n ** 64n - 1n, lastExtendedSlot: 0, lastExtendedSlotStartIndex: 0, addresses: [RECIPIENT] } });
   return [
+    ...moreRefusedFixtures(),
     { name: 'a Sodax native deposit (v0, as the kit signs it)', bytes: v0(sodaxDepositIxs()).serialize(), reason: 'solana_not_one_instruction' },
     { name: 'a Sodax token deposit', bytes: v0(sodaxDepositIxs(USDC_DEVNET)).serialize(), reason: 'solana_not_one_instruction' },
     { name: 'a Sodax message to the hub (send_message)', bytes: v0(sodaxSendMessageIxs()).serialize(), reason: 'solana_not_one_instruction' },
@@ -258,5 +262,41 @@ export function refusedFixtures(): { name: string; bytes: Uint8Array; reason: st
     { name: 'a wrapped SOL send', bytes: unsignedLegacy(legacy(tokenSendIxs(NATIVE_MINT, 9))), reason: 'solana_token_wrapped_sol' },
     { name: 'a token send with the wrong decimals', bytes: unsignedLegacy(legacy(tokenSendIxs(USDC_DEVNET, 9))), reason: 'solana_token_wrong_decimals' },
     { name: 'a bare TransferChecked (no recipient named)', bytes: unsignedLegacy(legacy(tokenSendIxs().slice(1))), reason: 'solana_token_no_recipient' },
+  ];
+}
+
+/** A window the test opens and answers: the vault waits on `open()` until `answer()` is called. */
+export function windowGate(vault: FakeSolanaVault): { answer: () => void } {
+  let answer!: () => void;
+  vault.gate = new Promise<void>((resolve) => {
+    answer = () => {
+      vault.gate = null;
+      resolve();
+    };
+  });
+  return { answer };
+}
+
+/** A durable nonce, a destination that isn't the recipient's token account, another source account, trailing data. */
+function moreRefusedFixtures(): { name: string; bytes: Uint8Array; reason: string }[] {
+  const nonceAccount = Keypair.fromSeed(new Uint8Array(32).fill(6)).publicKey;
+  const advance = SystemProgram.nonceAdvance({ noncePubkey: nonceAccount, authorizedPubkey: KEY.publicKey });
+  const [open, send] = tokenSendIxs();
+  const elsewhere = Keypair.fromSeed(new Uint8Array(32).fill(8)).publicKey;
+  const mine = getAssociatedTokenAddressSync(USDC_DEVNET, KEY.publicKey);
+  const theirs = getAssociatedTokenAddressSync(USDC_DEVNET, RECIPIENT);
+  // The recipient is named, but the account opened and paid into is another one.
+  const openElsewhere = createAssociatedTokenAccountIdempotentInstruction(KEY.publicKey, elsewhere, RECIPIENT, USDC_DEVNET);
+  const toElsewhere = createTransferCheckedInstruction(mine, USDC_DEVNET, elsewhere, KEY.publicKey, 1_000_000n, 6);
+  const fromElsewhere = createTransferCheckedInstruction(elsewhere, USDC_DEVNET, theirs, KEY.publicKey, 1_000_000n, 6);
+  const long = transfer();
+  const trailing = new TransactionInstruction({ programId: long.programId, keys: long.keys, data: Buffer.concat([long.data, Buffer.from([0])]) });
+  const tokenTrailing = new TransactionInstruction({ programId: send!.programId, keys: send!.keys, data: Buffer.concat([send!.data, Buffer.from([0])]) });
+  return [
+    { name: 'a durable nonce (nonce advance before a plain send)', bytes: unsignedLegacy(legacy([advance, transfer()])), reason: 'solana_not_one_instruction' },
+    { name: 'a token send to an account that isn’t the recipient’s token account', bytes: unsignedLegacy(legacy([openElsewhere, toElsewhere])), reason: 'solana_token_wrong_account' },
+    { name: 'a token send from another source account', bytes: unsignedLegacy(legacy([open!, fromElsewhere])), reason: 'solana_token_other_source' },
+    { name: 'a plain send with trailing instruction data', bytes: unsignedLegacy(legacy([trailing])), reason: 'solana_not_a_transfer' },
+    { name: 'a token send with trailing instruction data', bytes: unsignedLegacy(legacy([open!, tokenTrailing])), reason: 'solana_not_a_token_send' },
   ];
 }

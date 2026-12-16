@@ -1526,7 +1526,8 @@ describe('POST /v1/wallets/lookup: `get_scope` is started beside the warm views 
     const shared = phasesOf(out);
     expect(Object.keys(shared ?? {})).toEqual(expect.arrayContaining(['audience', 'audClient', 'audConfig', 'audScope', 'audIssuer']));
     for (const [k, v] of Object.entries(shared!)) expect(/^[a-zA-Z]{1,32}$/u.test(k) && Number.isInteger(v) && v >= 0).toBe(true);
-    for (const part of ['audClient', 'audConfig', 'audScope', 'audIssuer']) expect(shared![part]).toBeLessThanOrEqual(shared!.audience!);
+    // Each duration is rounded to whole ms on its own, so a part can round up past the whole by 1 ms.
+    for (const part of ['audClient', 'audConfig', 'audScope', 'audIssuer']) expect(shared![part]).toBeLessThanOrEqual(shared!.audience! + 1);
 
     // A client registered to the app's scope: 5b never asks for the scope's view, so there is no `audScope`.
     out.mockClear();

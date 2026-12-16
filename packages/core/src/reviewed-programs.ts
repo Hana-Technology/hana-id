@@ -4,9 +4,11 @@
 // that takes the red "Journear can't check what this does" box off a program's own function (D1007): a program entry
 // never does.
 //
-// The first four entries are Sodax's deposit into its spoke asset manager, on Base (8453) and on Stellar's public
-// network, each read as a swap or as the USDC bridge by the shared reader (sodax-deposit.ts readSodaxDeposit). Pinned
-// data built into the popup's bundle: a code release changes it, never D1, the API or a chain (no remote list, D44).
+// The entries are Sodax's deposit into its spoke asset manager, one per source network and reading (Base, 8453, and
+// Stellar's public network today; sodax-networks.ts), each read as a swap or as the USDC bridge by the shared reader
+// (sodax-deposit.ts readSodaxDeposit). An entry covers what its network sends to any other network whose own entry of
+// the same reading is live too (destinationCovered), so both ends of a route are reviewed. Pinned data built into the
+// popup's bundle: a code release changes it, never D1, the API or a chain (no remote list, D44).
 //
 // SECURITY: an entry counts only once its two-person review is recorded (`review`: two different people of
 // PROGRAM_REVIEWERS, the date, the note and its sha256; docs/program-review.md step 3) and nothing it waits on is
@@ -17,8 +19,8 @@
 //
 // What a match gives is decided in sodaxReviewedReading below: a card only when the shared reader reads the deposit
 // completely with the user's own wallets as the only receivers (ownAddresses, piece B: the vault's, with the signing
-// chain's equal to the request's address), the amounts add up exactly, and the entry for that reading delivers to the
-// chain it names; a red line (W7, W8) when the reading finds the money going to someone else; otherwise nothing.
+// chain's equal to the request's address), the amounts add up exactly, and the destination network's entry for that
+// reading is live too; a red line (W7, W8) when the reading finds the money going to someone else; otherwise nothing.
 //
 // A swap with a partner fee (piece D, D1089) gets the card, with its "Fee" row, only when the entry's own review also
 // covers the fee: its `fees` names exactly the intents implementation and code hash Journear read the fee lines from
@@ -26,9 +28,8 @@
 // for any fee the reader doesn't read whole, the swap reads as today (red).
 import type { OwnAddresses } from './protocol.ts';
 import type { DecodedApproval } from './decode/request.ts';
-import { STELLAR_MAINNET_PASSPHRASE } from './networks.ts';
-import { SODAX, type SodaxBridge, type SodaxDepositFacts, type SodaxSwap, readSodaxDeposit } from './sodax-deposit.ts';
-import { REVIEWED_SODAX_LISTING, type ReviewedSodaxAsset, SODAX_HUB_ASSETS, type SodaxHubAsset, type SodaxHubAssetChain } from './sodax-hub-assets.ts';
+import { SODAX_USDC_VAULT_MEMBERS, type SodaxBridge, type SodaxDepositFacts, type SodaxNetwork, type SodaxNetworkId, type SodaxSwap, readSodaxDeposit, sodaxNetworkById, sodaxNetworkNamed } from './sodax-deposit.ts';
+import { REVIEWED_SODAX_LISTING, type ReviewedSodaxAsset, SODAX_HUB_ASSETS, type SodaxHubAsset } from './sodax-hub-assets.ts';
 import type { ContractChain } from './verified-contracts.ts';
 
 /** The two people who review a program call (the review procedure's "Who"). An agent is neither. */
@@ -108,20 +109,22 @@ export const PROGRAM_REVIEW_NOTES: Readonly<Record<string, string>> = Object.fre
 export type ReviewedCallWait = 'S1';
 
 export interface ReviewedProgramCall {
-  readonly id: 'sodax-base-swap' | 'sodax-base-bridge' | 'sodax-stellar-swap' | 'sodax-stellar-bridge';
+  /** `sodax-{network}-{reading}`: one entry per source network and reading. */
+  readonly id: `sodax-${SodaxNetworkId}-${'swap' | 'bridge'}`;
   readonly partner: 'Sodax';
+  /** The Sodax network the deposit is made on (sodax-networks.ts): `chain` is that network's. */
+  readonly network: SodaxNetworkId;
   /** The one network the entry holds on: the same address elsewhere is not this entry. */
   readonly chain: ContractChain;
   /** The program, as verified-contracts.ts lists it on `chain` (test). */
   readonly program: string;
   /** The function, as its ABI or contract spec names it at the pinned SDK version. */
   readonly function: string;
-  /** How the shared reader must read the call for this entry to apply. */
+  /**
+   * How the shared reader must read the call for this entry to apply. What comes out may arrive on another network
+   * only when that network's own entry of the same reading is live too (destinationCovered).
+   */
   readonly reading: 'swap' | 'bridge';
-  /** The chain what comes out arrives on: the entry covers only that direction. */
-  readonly deliversOn: SodaxHubAssetChain;
-  /** Journear's own words for the window's title, approved by the Tech Lead (W1 and W2). */
-  readonly title: string;
   /** Where the address, role and call shape come from (https; packages at an exact version). */
   readonly sources: readonly string[];
   /** The upgrade watch's records (scripts/lib/reviewed-programs-record.ts ids) of every program the reading names. */
@@ -132,8 +135,12 @@ export interface ReviewedProgramCall {
   readonly review: ProgramReview | null;
 }
 
-const BASE: ContractChain = Object.freeze({ kind: 'evm', chainId: 8453 });
-const STELLAR: ContractChain = Object.freeze({ kind: 'stellar', networkPassphrase: STELLAR_MAINNET_PASSPHRASE });
+/** A network's chain as the verified list keys it. */
+const chainOfNetwork = (id: SodaxNetworkId): ContractChain => {
+  const n = sodaxNetworkById(id) as SodaxNetwork;
+  return Object.freeze(n.kind === 'evm' ? { kind: 'evm', chainId: n.chainId } : { kind: 'stellar', networkPassphrase: n.networkPassphrase });
+};
+const programOf = (id: SodaxNetworkId): string => (sodaxNetworkById(id) as SodaxNetwork).assetManager;
 const SODAX_TYPES = 'https://unpkg.com/@sodax/types@2.2.0/dist';
 const SODAX_SDK = 'https://unpkg.com/@sodax/sdk@2.2.0/dist';
 const SODAX_DEPLOYMENTS = 'https://docs.sodax.com/developers/deployments/mainnet';
@@ -143,19 +150,18 @@ const EVM_DEPOSIT = 'transfer(address,bytes,uint256,bytes)';
 const STELLAR_DEPOSIT = 'transfer(from: address, token: address, amount: u128, to: bytes, data: bytes)';
 
 /**
- * The entries. All four are unsigned at merge (`review: null`), and the swaps also wait on S1: nothing here takes a
+ * The entries, one per source network and reading. All are unsigned at merge (`review: null`), and the swaps also wait on S1: nothing here takes a
  * red box off until the Tech Lead and Mark Jones have both signed an entry in a later code release.
  */
 export const REVIEWED_PROGRAMS: readonly ReviewedProgramCall[] = Object.freeze([
   Object.freeze({
     id: 'sodax-base-swap',
     partner: 'Sodax',
-    chain: BASE,
-    program: SODAX.assetManagers.evm[8453] as string,
+    network: 'base',
+    chain: chainOfNetwork('base'),
+    program: programOf('base'),
     function: EVM_DEPOSIT,
     reading: 'swap',
-    deliversOn: 'Stellar',
-    title: 'Swap on Sodax',
     sources: Object.freeze([SODAX_TYPES, SODAX_DEPLOYMENTS, SODAX_SDK, SODAX_INTENTS_DOC]),
     code: Object.freeze(['sodax-asset-manager-base', ...HUB_CODE]),
     waitsOn: Object.freeze(['S1'] as const),
@@ -164,12 +170,11 @@ export const REVIEWED_PROGRAMS: readonly ReviewedProgramCall[] = Object.freeze([
   Object.freeze({
     id: 'sodax-base-bridge',
     partner: 'Sodax',
-    chain: BASE,
-    program: SODAX.assetManagers.evm[8453] as string,
+    network: 'base',
+    chain: chainOfNetwork('base'),
+    program: programOf('base'),
     function: EVM_DEPOSIT,
     reading: 'bridge',
-    deliversOn: 'Stellar',
-    title: 'Move USDC to Stellar',
     sources: Object.freeze([SODAX_TYPES, SODAX_DEPLOYMENTS, SODAX_SDK]),
     code: Object.freeze(['sodax-asset-manager-base', 'sodax-hub-asset-manager', 'sodax-hub-wallet-factory']),
     waitsOn: Object.freeze([]),
@@ -178,12 +183,11 @@ export const REVIEWED_PROGRAMS: readonly ReviewedProgramCall[] = Object.freeze([
   Object.freeze({
     id: 'sodax-stellar-swap',
     partner: 'Sodax',
-    chain: STELLAR,
-    program: SODAX.assetManagers.stellar,
+    network: 'stellar',
+    chain: chainOfNetwork('stellar'),
+    program: programOf('stellar'),
     function: STELLAR_DEPOSIT,
     reading: 'swap',
-    deliversOn: 'Base',
-    title: 'Swap on Sodax',
     sources: Object.freeze([SODAX_TYPES, SODAX_DEPLOYMENTS, SODAX_SDK, SODAX_INTENTS_DOC]),
     code: Object.freeze(['sodax-asset-manager-stellar', ...HUB_CODE]),
     waitsOn: Object.freeze(['S1'] as const),
@@ -192,12 +196,11 @@ export const REVIEWED_PROGRAMS: readonly ReviewedProgramCall[] = Object.freeze([
   Object.freeze({
     id: 'sodax-stellar-bridge',
     partner: 'Sodax',
-    chain: STELLAR,
-    program: SODAX.assetManagers.stellar,
+    network: 'stellar',
+    chain: chainOfNetwork('stellar'),
+    program: programOf('stellar'),
     function: STELLAR_DEPOSIT,
     reading: 'bridge',
-    deliversOn: 'Base',
-    title: 'Move USDC to Base',
     sources: Object.freeze([SODAX_TYPES, SODAX_DEPLOYMENTS, SODAX_SDK]),
     code: Object.freeze(['sodax-asset-manager-stellar', 'sodax-hub-asset-manager', 'sodax-hub-wallet-factory']),
     waitsOn: Object.freeze([]),
@@ -257,9 +260,10 @@ export function liveReviewedCalls(chain: ContractChain, program: string, list: r
   return list.filter((e) => isLiveReviewedCall(e, notes) && sameChain(e.chain, chain) && sameProgram(chain, e.program, program));
 }
 
-/** One side of a read Sodax deposit, as the card shows it: the token on its own chain, from the hub-asset table. */
+/** One side of a read Sodax deposit, as the card shows it: the token on its own network, from the hub-asset table. */
 export interface SodaxCardSide {
-  readonly chain: SodaxHubAssetChain;
+  /** The Sodax network the token is on (sodax-networks.ts). */
+  readonly network: SodaxNetworkId;
   /** The table's token: `native` (the chain's coin) or its id there (ERC-20 address, `CODE:ISSUER`). */
   readonly token: SodaxHubAsset['spoke'];
   readonly symbol: string;
@@ -282,13 +286,15 @@ export interface SodaxCardFee {
 export interface SodaxReviewedCard {
   readonly kind: 'card';
   readonly entry: ReviewedProgramCall;
+  /** Journear's own words for the window's title (cardTitle). */
+  readonly title: string;
   /** The program the user's transaction goes to (the asset manager). */
   readonly program: string;
   /** The whole deposit: what leaves the user's account. */
   readonly send: SodaxCardSide;
   /** What comes out: a swap's minimum (`atLeast`), or a bridge's exact amount. */
   readonly get: SodaxCardSide & { readonly atLeast: boolean };
-  /** The user's own address on `get.chain`, where it arrives (bound by the reader). */
+  /** The user's own address on `get.network`, where it arrives (bound by the reader). */
   readonly receiver: string;
   /** The user's own hub wallet on Sonic, the deposit's first stop. */
   readonly hubWallet: string;
@@ -346,8 +352,24 @@ const chainOf = (decoded: DecodedApproval): { chain: ContractChain; program: str
   return null;
 };
 
-const sideOf = (a: ReviewedSodaxAsset, amount: bigint): SodaxCardSide => ({ chain: a.chain, token: a.token, symbol: a.symbol, decimals: a.decimals, amount });
-const hubAssetOn = (chain: SodaxHubAssetChain, symbol: string): SodaxHubAsset | undefined => SODAX_HUB_ASSETS.find((h) => h.chain === chain && h.symbol === symbol);
+const sideOf = (a: ReviewedSodaxAsset, amount: bigint): SodaxCardSide => ({ network: a.network, token: a.token, symbol: a.symbol, decimals: a.decimals, amount });
+const hubAssetOn = (network: SodaxNetworkId, symbol: string): SodaxHubAsset | undefined => SODAX_HUB_ASSETS.find((h) => h.network === network && h.symbol === symbol);
+
+/**
+ * Whether a live `entry`'s reading may show as a card when what comes out arrives on `to`: only when `to` is another
+ * network and that network's own entry of the same reading is live too (`live`: every live entry of the list), so both
+ * ends of the route have been reviewed. A payout on the entry's own network matches no entry and reads as today. The
+ * one place the entry model is decided: a model where each entry lists its destinations replaces this function only.
+ */
+export function destinationCovered(entry: ReviewedProgramCall, to: SodaxNetwork, live: readonly ReviewedProgramCall[]): boolean {
+  return to.id !== entry.network && live.some((e) => e.partner === entry.partner && e.network === to.id && e.reading === entry.reading);
+}
+
+/**
+ * The window's title for a card, in Journear's own words approved by the Tech Lead: "Swap on Sodax" for a swap, and
+ * "Move USDC to {network}" for the bridge, naming the network the USDC arrives on.
+ */
+export const cardTitle = (reading: ReviewedProgramCall['reading'], to: SodaxNetwork): string => (reading === 'swap' ? 'Swap on Sodax' : `Move USDC to ${to.name}`);
 
 /**
  * What a live reviewed call makes of a decoded request (never throws): a card, a red line, or null for "read it as
@@ -366,7 +388,9 @@ export function sodaxReviewedReading(decoded: DecodedApproval, signer: string, o
 function reviewed(decoded: DecodedApproval, signer: string, options: SodaxReviewedOptions): SodaxReviewedReading | null {
   const at = chainOf(decoded);
   if (!at || at.program === null) return null;
-  const entries = liveReviewedCalls(at.chain, at.program, options.list ?? REVIEWED_PROGRAMS, options.notes ?? PROGRAM_REVIEW_NOTES);
+  const list = options.list ?? REVIEWED_PROGRAMS;
+  const notes = options.notes ?? PROGRAM_REVIEW_NOTES;
+  const entries = liveReviewedCalls(at.chain, at.program, list, notes);
   if (entries.length === 0) return null;
   const signingFamily = at.chain.kind;
   // Piece B: the signing chain's own address must be the one the request (and its digest) names.
@@ -387,7 +411,8 @@ function reviewed(decoded: DecodedApproval, signer: string, options: SodaxReview
   if (!own || (reading.kind !== 'swap' && reading.kind !== 'bridge')) return null;
   const entry = entries.find((e) => e.reading === reading.kind);
   if (!entry) return null;
-  return reading.kind === 'swap' ? swapCard(entry, at.program, reading, reading.swap) : bridgeCard(entry, at.program, reading, reading.bridge);
+  const live = list.filter((e) => isLiveReviewedCall(e, notes));
+  return reading.kind === 'swap' ? swapCard(entry, at.program, reading, reading.swap, live) : bridgeCard(entry, at.program, reading, reading.bridge, live);
 }
 
 /**
@@ -413,25 +438,37 @@ export function reviewCoversFees(entry: ReviewedProgramCall): boolean {
 const isHighFee = (fee: bigint, sent: bigint): boolean => fee * 100n > sent;
 
 /**
+ * The network a card's reading delivers on, when the entry covers it (destinationCovered) and the deposit is the
+ * entry's own network's; otherwise null (no card).
+ */
+function coveredDestination(entry: ReviewedProgramCall, d: SodaxDepositFacts<ReviewedSodaxAsset>, toChain: string, live: readonly ReviewedProgramCall[]): SodaxNetwork | null {
+  const to = sodaxNetworkNamed(toChain);
+  if (!to || d.asset.network !== entry.network || !destinationCovered(entry, to, live)) return null;
+  return to;
+}
+
+/**
  * A swap's card, only when its amounts add up exactly: the approval is the whole deposit, and the intent's input and
  * its fee (when the entry's review covers fees) are all of it.
  */
-function swapCard(entry: ReviewedProgramCall, program: string, d: SodaxDepositFacts<ReviewedSodaxAsset>, s: SodaxSwap): SodaxReviewedCard | null {
-  if (s.toChain !== entry.deliversOn || d.extraNativeValue !== 0n || d.amount <= 0n) return null;
+function swapCard(entry: ReviewedProgramCall, program: string, d: SodaxDepositFacts<ReviewedSodaxAsset>, s: SodaxSwap, live: readonly ReviewedProgramCall[]): SodaxReviewedCard | null {
+  const to = coveredDestination(entry, d, s.toChain, live);
+  if (!to || d.extraNativeValue !== 0n || d.amount <= 0n) return null;
   // A fee is shown only under a review of the code that pays it; otherwise the swap is today's red.
   if (s.fee && !reviewCoversFees(entry)) return null;
   const fee = s.fee?.amount ?? 0n;
   // "You send" is the whole deposit: nothing of it may stay behind in the hub wallet unsaid. The contract pulls exactly
   // inputAmount + fee, so with a fee the two must add up to it; the input must be something (the contract divides by it).
   if (s.approved !== d.amount || s.inputAmount + fee !== s.approved || s.inputAmount <= 0n) return null;
-  const out = hubAssetOn(s.toChain, s.outputSymbol);
+  const out = hubAssetOn(to.id, s.outputSymbol);
   if (!out) return null;
   return {
     kind: 'card',
     entry,
+    title: cardTitle('swap', to),
     program,
     send: sideOf(d.asset, d.amount),
-    get: { chain: out.chain, token: out.spoke, symbol: out.symbol, decimals: out.decimals, amount: s.minOutputAmount, atLeast: true },
+    get: { network: out.network, token: out.spoke, symbol: out.symbol, decimals: out.decimals, amount: s.minOutputAmount, atLeast: true },
     receiver: s.recipient,
     hubWallet: d.hubWallet,
     intentId: s.intentId,
@@ -440,21 +477,24 @@ function swapCard(entry: ReviewedProgramCall, program: string, d: SodaxDepositFa
   };
 }
 
-/** The pinned USDC bridge's card: exactly the deposit arrives, on the other chain. */
-function bridgeCard(entry: ReviewedProgramCall, program: string, d: SodaxDepositFacts<ReviewedSodaxAsset>, b: SodaxBridge): SodaxReviewedCard | null {
-  if (b.toChain !== entry.deliversOn || d.extraNativeValue !== 0n || d.amount <= 0n) return null;
-  const out = hubAssetOn(b.toChain, b.symbol);
-  const side = SODAX.bridge.usdc.find((u) => u.chainName === b.toChain);
-  const from = SODAX.bridge.usdc.find((u) => u.chainName === d.asset.chain);
-  if (!out || !side || !from || out.decimals !== side.decimals) return null;
+/** The USDC bridge's card: exactly the deposit arrives, on the destination network. */
+function bridgeCard(entry: ReviewedProgramCall, program: string, d: SodaxDepositFacts<ReviewedSodaxAsset>, b: SodaxBridge, live: readonly ReviewedProgramCall[]): SodaxReviewedCard | null {
+  const to = coveredDestination(entry, d, b.toChain, live);
+  if (!to || d.extraNativeValue !== 0n || d.amount <= 0n) return null;
+  const out = hubAssetOn(to.id, b.symbol);
+  // The two vault members by their own network: the deposit's, and the destination's.
+  const side = SODAX_USDC_VAULT_MEMBERS.find((u) => u.network === to.id);
+  const from = SODAX_USDC_VAULT_MEMBERS.find((u) => u.network === d.asset.network);
+  if (!out || !side || !from || out.decimals !== side.decimals || out.hubAsset.toLowerCase() !== side.hubAsset.toLowerCase() || from.hubAsset.toLowerCase() !== d.asset.sodaxHubAsset.toLowerCase()) return null;
   // Exact: the reader already refused any amount that doesn't convert to whole units of the destination.
   const delivered = (d.amount * 10n ** BigInt(18 - from.decimals)) / 10n ** BigInt(18 - side.decimals);
   return {
     kind: 'card',
     entry,
+    title: cardTitle('bridge', to),
     program,
     send: sideOf(d.asset, d.amount),
-    get: { chain: out.chain, token: out.spoke, symbol: out.symbol, decimals: out.decimals, amount: delivered, atLeast: false },
+    get: { network: out.network, token: out.spoke, symbol: out.symbol, decimals: out.decimals, amount: delivered, atLeast: false },
     receiver: b.recipient,
     hubWallet: d.hubWallet,
   };

@@ -29,6 +29,7 @@ import { MAINNET_DEMO, sodaxOwnAddresses } from '../src/mainnet-demo.ts';
 import { STELLAR_MAINNET_PASSPHRASE } from '../src/networks.ts';
 import { PROGRAM_REVIEWERS, PROGRAM_REVIEW_NOTES, type ProgramReview, REVIEWED_PROGRAMS, type ReviewedProgramCall, SODAX_FEE_READING, isLiveReviewedCall, isSignedReview, liveReviewedCalls, reviewCoversFees, reviewNotePath, sodaxReviewedReading } from '../src/reviewed-programs.ts';
 import { REVIEWED_SODAX_LISTING, SODAX_HUB_ASSETS, SODAX_HUB_ASSET_NETWORKS } from '../src/sodax-hub-assets.ts';
+import { SODAX_NETWORKS } from '../src/sodax-networks.ts';
 import { STELLAR_TESTNET_PASSPHRASE, verifiedContract } from '../src/verified-contracts.ts';
 import {
   AM_STELLAR,
@@ -105,12 +106,19 @@ const FOUR: readonly (readonly [string, Captured])[] = [
 
 describe('the entries as the build pins them', () => {
   it('holds exactly the four reviewed calls of the Sodax approvals plan (Base and Stellar; swap and bridge)', () => {
-    expect(REVIEWED_PROGRAMS.map((e) => [e.id, e.reading, e.deliversOn, e.title])).toEqual([
-      ['sodax-base-swap', 'swap', 'Stellar', 'Swap on Sodax'],
-      ['sodax-base-bridge', 'bridge', 'Stellar', 'Move USDC to Stellar'],
-      ['sodax-stellar-swap', 'swap', 'Base', 'Swap on Sodax'],
-      ['sodax-stellar-bridge', 'bridge', 'Base', 'Move USDC to Base'],
+    expect(REVIEWED_PROGRAMS.map((e) => [e.id, e.network, e.reading])).toEqual([
+      ['sodax-base-swap', 'base', 'swap'],
+      ['sodax-base-bridge', 'base', 'bridge'],
+      ['sodax-stellar-swap', 'stellar', 'swap'],
+      ['sodax-stellar-bridge', 'stellar', 'bridge'],
     ]);
+    // Each entry's id, chain and program are its network's own (sodax-networks.ts).
+    for (const e of REVIEWED_PROGRAMS) {
+      const n = SODAX_NETWORKS.find((x) => x.id === e.network)!;
+      expect(e.id, e.id).toBe(`sodax-${n.id}-${e.reading}`);
+      expect(e.chain, e.id).toEqual(n.kind === 'evm' ? { kind: 'evm', chainId: n.chainId } : { kind: 'stellar', networkPassphrase: n.networkPassphrase });
+      expect(e.program, e.id).toBe(n.assetManager);
+    }
     expect(Object.isFrozen(REVIEWED_PROGRAMS) && REVIEWED_PROGRAMS.every((e) => Object.isFrozen(e) && Object.isFrozen(e.sources) && Object.isFrozen(e.code) && Object.isFrozen(e.waitsOn))).toBe(true);
   });
 
@@ -562,7 +570,7 @@ describe('with the swap entries signed and their review covering the fee: the "F
 
   it('a fee in another token can’t be written: the fee is the intent’s input token, which must be the deposit’s hub asset', () => {
     const c = swapFixture('Base USDC → Stellar XLM', 'amount');
-    const eurc = SODAX_HUB_ASSETS.find((h) => h.chain === 'Base' && h.symbol === 'EURC')!;
+    const eurc = SODAX_HUB_ASSETS.find((h) => h.network === 'base' && h.symbol === 'EURC')!;
     const s = evmSubject(baseSwapWith(c, (i) => ({ ...i, inputToken: eurc.hubAsset as Hex })));
     expect(feeReading(s)).toBeNull();
     expect(feeSummary(s)).toEqual(today(s));
@@ -685,7 +693,7 @@ describe('the sample partner’s own unsigned requests (its buildSwap and buildB
   it('the plan’s example: 10 USDC from Base to XLM reads "−10 USDC" and "at least 9.8703 XLM"', () => {
     const c = SAMPLE_FIXTURES.swaps.find((x) => x.name === 'Base USDC → Stellar XLM')!;
     const r = reading(subjectOf(c));
-    expect(r).toMatchObject({ kind: 'card', send: { symbol: 'USDC', amount: 10_000_000n }, get: { symbol: 'XLM', amount: 98_703_000n, atLeast: true, chain: 'Stellar' } });
+    expect(r).toMatchObject({ kind: 'card', send: { symbol: 'USDC', amount: 10_000_000n }, get: { symbol: 'XLM', amount: 98_703_000n, atLeast: true, network: 'stellar' } });
   });
 });
 
@@ -697,7 +705,7 @@ describe('the bridge, one field at a time: each change reads red or today’s, n
   const at = (i: number, f: (c: HubCall) => HubCall) => (calls: HubCall[]) => calls.map((c, j) => (j === i ? f(c) : c));
   const plusOne = (k: number) => (a: unknown[]) => a.map((v, i) => (i === k ? (v as bigint) + 1n : v));
   const set = (k: number, x: unknown) => (a: unknown[]) => a.map((v, i) => (i === k ? x : v));
-  const EURC_HUB = SODAX_HUB_ASSETS.find((h) => h.chain === 'Base' && h.symbol === 'EURC')!.hubAsset as Hex;
+  const EURC_HUB = SODAX_HUB_ASSETS.find((h) => h.network === 'base' && h.symbol === 'EURC')!.hubAsset as Hex;
   /** Another account in the recipient's own form: for Stellar, the same prefix and OTHER's key; for Base, OTHER_EVM. */
   const anotherAccount = (v: unknown): Hex => {
     const hex = (v as Hex).toLowerCase();
@@ -723,7 +731,7 @@ describe('the bridge, one field at a time: each change reads red or today’s, n
     ...callCases.map(([n, f, out]) => [`Base: ${n}`, () => evmSubject(baseCallsWith(BASE_BRIDGE, f)), out] as const),
     ...callCases.map(([n, f, out]) => [`Stellar: ${n}`, () => stellarSubject([depositOp(stellarCallsWith(STELLAR_BRIDGE, f))]), out] as const),
     ['Base: the deposit’s amount', () => evmSubject(baseOuterWith(BASE_BRIDGE, (o) => ({ ...o, amount: o.amount + 1n }))), 'today'],
-    ['Base: the deposit’s token (EURC)', () => evmSubject(baseOuterWith(BASE_BRIDGE, (o) => ({ ...o, token: SODAX_HUB_ASSETS.find((h) => h.chain === 'Base' && h.symbol === 'EURC')!.spoke as Hex }))), 'today'],
+    ['Base: the deposit’s token (EURC)', () => evmSubject(baseOuterWith(BASE_BRIDGE, (o) => ({ ...o, token: SODAX_HUB_ASSETS.find((h) => h.network === 'base' && h.symbol === 'EURC')!.spoke as Hex }))), 'today'],
     ['Base: another hub wallet', () => evmSubject(baseDepositTo(BASE_BRIDGE, '0xe72338645575223efA8c6063246e07D952F2514C')), 'someone_else'],
     ['Base: native value beside it', () => evmSubject({ ...(BASE_BRIDGE.tx as EvmTx), value: '1' }), 'today'],
     ['Base: another program', () => subjectOf(BASE_BRIDGE, { to: OTHER_EVM as Hex }), 'today'],
@@ -787,7 +795,7 @@ describe('one-byte mutation: every change reads as a card with the same receiver
   // A card after a change may differ only where the bytes changed what it shows: the minimum (the intent's own
   // number, shown as it is), never the receiver, what is sent, or the token and chain of what comes out.
   type Card = Extract<NonNullable<ReturnType<typeof reading>>, { kind: 'card' }>;
-  const steady = (r: Card, good: Card) => r.entry.id === good.entry.id && r.receiver === good.receiver && r.program === good.program && r.send.amount === good.send.amount && r.send.symbol === good.send.symbol && r.get.symbol === good.get.symbol && r.get.chain === good.get.chain && r.hubWallet === good.hubWallet;
+  const steady = (r: Card, good: Card) => r.entry.id === good.entry.id && r.receiver === good.receiver && r.program === good.program && r.send.amount === good.send.amount && r.send.symbol === good.send.symbol && r.get.symbol === good.get.symbol && r.get.network === good.get.network && r.hubWallet === good.hubWallet;
   // Every byte, MUTATION_SPAN bytes per test (D985): one test decoding all 1,184 bytes of the Stellar swap's hub calls
   // took 0.54 s idle and ran past vitest's 5 s on a loaded machine (2026-12-16, load 130 on 16 cores). A span takes
   // under 0.07 s idle; the spans together still cover every byte, and the last test checks that they do.
@@ -833,19 +841,19 @@ describe('one-byte mutation: every change reads as a card with the same receiver
 describe('the hub-asset table', () => {
   it('has the six assets the mainnet demo pins, each with its hub asset (from @sodax/sdk 2.2.0’s packaged config)', () => {
     const demo = [
-      ['Base', 'native', MAINNET_DEMO.evm[8453]!.native.sodaxHubAsset],
-      ...Object.entries(MAINNET_DEMO.evm[8453]!.tokens).map(([t, a]) => ['Base', t, a.sodaxHubAsset]),
-      ['Stellar', 'native', MAINNET_DEMO.stellar.native.sodaxHubAsset],
-      ...Object.entries(MAINNET_DEMO.stellar.assets).map(([t, a]) => ['Stellar', t, a.sodaxHubAsset]),
+      ['base', 'native', MAINNET_DEMO.evm[8453]!.native.sodaxHubAsset],
+      ...Object.entries(MAINNET_DEMO.evm[8453]!.tokens).map(([t, a]) => ['base', t, a.sodaxHubAsset]),
+      ['stellar', 'native', MAINNET_DEMO.stellar.native.sodaxHubAsset],
+      ...Object.entries(MAINNET_DEMO.stellar.assets).map(([t, a]) => ['stellar', t, a.sodaxHubAsset]),
     ].map(([c, t, h]) => [c, t, (h as string).toLowerCase()]);
-    expect(SODAX_HUB_ASSETS.map((h) => [h.chain, h.spoke, h.hubAsset.toLowerCase()])).toEqual(demo);
+    expect(SODAX_HUB_ASSETS.map((h) => [h.network, h.spoke, h.hubAsset.toLowerCase()])).toEqual(demo);
   });
 
   it('takes every symbol and decimals from Journear’s token list (or the chain’s coin), never its own', () => {
     for (const h of SODAX_HUB_ASSETS) {
-      const net = SODAX_HUB_ASSET_NETWORKS[h.chain];
+      const net = SODAX_HUB_ASSET_NETWORKS[h.network];
       if (h.spoke === 'native') {
-        expect([h.symbol, h.decimals]).toEqual(h.chain === 'Base' ? ['ETH', 18] : ['XLM', 7]);
+        expect([h.symbol, h.decimals]).toEqual(h.network === 'base' ? ['ETH', 18] : ['XLM', 7]);
         if (h.assetContract) expect(knownToken(net, h.assetContract, KNOWN_TOKENS)?.symbol).toBe('XLM');
         continue;
       }

@@ -2,7 +2,8 @@
 // program a reviewed call goes through, or who can change it? For every program in lib/reviewed-programs-record.ts,
 // against BOTH of its network's public providers:
 //
-//   EVM (Sonic, the hub; Base), every read at one block, the lower of the two providers' latest:
+//   EVM (Sonic, the hub; each Sodax spoke network the record has), every read at one block, the lower of the two
+//   providers' latest:
 //     - the provider is on the recorded chain (`eth_chainId`), its latest block is at most MAX_HEAD_AGE_S old, the
 //       two latest heights are within the network's `maxHeightGap`, and both name the same block hash at the height
 //       read;
@@ -32,6 +33,7 @@ import { CliError, parseCli } from './cli.ts';
 import {
   type EvmNetworkRecord,
   type EvmProxyRecord,
+  type ProgramNetwork,
   type ProgramProvider,
   type ReviewedProgramRecord,
   type SafeRecord,
@@ -318,8 +320,8 @@ export async function readStellarContract(fetchFn: typeof fetch, url: string, c:
 export interface ReviewedProgramsResult {
   lines: string[];
   failures: string[];
-  /** The block (EVM) or latest ledger (Stellar) read at, per network, when every provider of it answered. */
-  at: Partial<Record<'sonic' | 'base' | 'stellar', number>>;
+  /** The block (EVM) or latest ledger (Stellar) read at, per network of the record, when every provider of it answered. */
+  at: Partial<Record<ProgramNetwork, number>>;
   /** For each program with a failure, the reviewed readings that rest on it (readingsOn): what to switch off. */
   affects: string[];
 }
@@ -376,7 +378,7 @@ async function evmBlock(fetchFn: typeof fetch, url: string, at: 'latest' | numbe
   return { number, timestamp: quantity(b.timestamp, label, 'eth_getBlockByNumber'), hash: b.hash.toLowerCase() };
 }
 
-async function checkEvmNetwork(out: ReviewedProgramsResult, key: 'sonic' | 'base', net: EvmNetworkRecord, programs: readonly (EvmProxyRecord | SafeRecord)[], fetchFn: typeof fetch, nowS: number): Promise<void> {
+async function checkEvmNetwork(out: ReviewedProgramsResult, key: ProgramNetwork, net: EvmNetworkRecord, programs: readonly (EvmProxyRecord | SafeRecord)[], fetchFn: typeof fetch, nowS: number): Promise<void> {
   const problem = providersProblem(net);
   if (problem) out.failures.push(problem);
   // Each provider on the recorded chain, its latest block fresh, the two close; every read then at the lower one,
@@ -450,7 +452,7 @@ async function checkEvmNetwork(out: ReviewedProgramsResult, key: 'sonic' | 'base
   }
 }
 
-async function checkStellar(out: ReviewedProgramsResult, net: StellarNetworkRecord, programs: readonly StellarContractRecord[], fetchFn: typeof fetch, nowS: number): Promise<void> {
+async function checkStellar(out: ReviewedProgramsResult, key: ProgramNetwork, net: StellarNetworkRecord, programs: readonly StellarContractRecord[], fetchFn: typeof fetch, nowS: number): Promise<void> {
   const problem = providersProblem(net);
   if (problem) out.failures.push(problem);
   const live: { url: string; label: string; ok: boolean; ledger: number }[] = [];
@@ -508,20 +510,34 @@ async function checkStellar(out: ReviewedProgramsResult, net: StellarNetworkReco
       ledgersOk = false;
     }
   }
-  if (ledgersOk && latest.length === programs.length * live.length && latest.length > 0) out.at.stellar = Math.min(...latest);
+  if (ledgersOk && latest.length === programs.length * live.length && latest.length > 0) out.at[key] = Math.min(...latest);
 }
 
 /** Every program in the record, on both providers of its network. Never throws for what a provider answers. */
 export async function checkReviewedPrograms(opts: { fetch: typeof fetch; now?: () => Date; record?: ReviewedProgramRecord }): Promise<ReviewedProgramsResult> {
-  const record = opts.record ?? REVIEWED_PROGRAM_RECORD;
+  const record: ReviewedProgramRecord = opts.record ?? REVIEWED_PROGRAM_RECORD;
   const out: ReviewedProgramsResult = { lines: [], failures: [], at: {}, affects: [] };
   const now = (opts.now ?? (() => new Date()))();
   const nowS = Math.floor(now.getTime() / 1000);
   out.lines.push(`  ${TAG}  checked at ${now.toISOString()} against the record of ${record.read.date}`);
-  const evm = (k: 'sonic' | 'base') => record.programs.filter((p): p is EvmProxyRecord | SafeRecord => p.kind !== 'stellar-contract' && p.network === k);
-  for (const k of ['sonic', 'base'] as const) if (evm(k).length > 0) await checkEvmNetwork(out, k, record.networks[k], evm(k), opts.fetch, nowS);
-  const stellar = record.programs.filter((p): p is StellarContractRecord => p.kind === 'stellar-contract');
-  if (stellar.length > 0) await checkStellar(out, record.networks.stellar, stellar, opts.fetch, nowS);
+  // The record's own networks, by key: EVM first, then Stellar, each in the record's order.
+  const networks: readonly [ProgramNetwork, EvmNetworkRecord | StellarNetworkRecord][] = Object.entries(record.networks);
+  const networkOf = (key: ProgramNetwork) => (Object.hasOwn(record.networks, key) ? record.networks[key] : undefined);
+  // A program on a network the record doesn't have, or on one of the other kind, can't be checked: that fails.
+  for (const p of record.programs) {
+    const kind = p.kind === 'stellar-contract' ? 'stellar' : 'evm';
+    if (networkOf(p.network)?.kind !== kind) out.failures.push(`${TAG} ${p.id}: the record has no ${kind === 'evm' ? 'EVM' : 'Stellar'} network ${JSON.stringify(p.network)}`);
+  }
+  for (const [key, net] of networks) {
+    if (net.kind !== 'evm') continue;
+    const programs = record.programs.filter((p): p is EvmProxyRecord | SafeRecord => p.kind !== 'stellar-contract' && p.network === key);
+    if (programs.length > 0) await checkEvmNetwork(out, key, net, programs, opts.fetch, nowS);
+  }
+  for (const [key, net] of networks) {
+    if (net.kind !== 'stellar') continue;
+    const programs = record.programs.filter((p): p is StellarContractRecord => p.kind === 'stellar-contract' && p.network === key);
+    if (programs.length > 0) await checkStellar(out, key, net, programs, opts.fetch, nowS);
+  }
   if (record.programs.length === 0) out.failures.push(`${TAG}: the record lists no program`);
   // A program is affected by its own failures and by its network's (a provider stuck, behind, on another fork, or the
   // record's providers of that network not two independent https ones): either way it wasn't checked.
@@ -530,7 +546,8 @@ export async function checkReviewedPrograms(opts: { fetch: typeof fetch; now?: (
     return out.failures.some((f) => f.startsWith(`${TAG} ${net.name}:`) || (problem !== null && f === problem));
   };
   for (const p of record.programs) {
-    if (!out.failures.some((f) => f.startsWith(`${TAG} ${p.id}:`)) && !networkFailed(record.networks[p.network])) continue;
+    const net = networkOf(p.network);
+    if (!out.failures.some((f) => f.startsWith(`${TAG} ${p.id}:`)) && net !== undefined && !networkFailed(net)) continue;
     const on = readingsOn(p.id);
     out.affects.push(`${p.id} differs or wasn’t read: ${on.length > 0 ? `it carries ${on.join(', ')}` : 'no reviewed reading names it'}`);
   }
@@ -539,7 +556,7 @@ export async function checkReviewedPrograms(opts: { fetch: typeof fetch; now?: (
 
 export const CHECK_REVIEWED_PROGRAMS_USAGE = `Usage: check-reviewed-programs.ts <env>
   Read-only. For every Sodax program in scripts/lib/reviewed-programs-record.ts (mainnet: the same record for every
-  env), on both recorded public providers of its network: EVM (Sonic, Base) the proxy's EIP-1967 implementation and
+  env), on both recorded public providers of its network: EVM (Sonic and each spoke) the proxy's EIP-1967 implementation and
   its code hash, the owner and the owning Safe's signers, threshold, modules, guard and fallback handler; Stellar the
   contract's Wasm hash and its Admin's signers. Any difference from the record, the providers disagreeing, a provider
   down, behind, stuck on an old block or ledger, or answering empty is a failure (exit 1). Nothing signs, nothing is

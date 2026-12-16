@@ -44,7 +44,7 @@ const ZERO_WORD = `0x${'0'.repeat(64)}`;
 const PROXY_CODE = '0x60806040523661001357610011610017565b005b';
 const SAFE_CODE = '0x608060405273ffffffffffffffffffffffffffffffffffffffff600054';
 const implCode = (impl: string) => `0x6080${impl.slice(2, 10)}`;
-const RECORD: ReviewedProgramRecord = {
+const RECORD: ReviewedProgramRecord<typeof REVIEWED_PROGRAM_RECORD.networks> = {
   ...REVIEWED_PROGRAM_RECORD,
   programs: REVIEWED_PROGRAM_RECORD.programs.map((p) =>
     p.kind === 'evm-proxy' ? { ...p, proxyCodeHash: codeHash(PROXY_CODE, 'proxy'), implementationCodeHash: codeHash(implCode(p.implementation), 'impl') } : p.kind === 'evm-safe' ? { ...p, codeHash: codeHash(SAFE_CODE, 'safe') } : p,
@@ -76,8 +76,12 @@ interface EvmState {
   code: Map<string, string>;
 }
 
-function evmState(network: 'sonic' | 'base'): EvmState {
-  const s: EvmState = { chainId: RECORD.networks[network].chainId, block: network === 'sonic' ? 84_106_936 : 70_631_196, timestamp: NOW_S - 10, fork: '', storage: new Map(), code: new Map() };
+function evmState(network: string, record: ReviewedProgramRecord = RECORD): EvmState {
+  const net = record.networks[network];
+  if (net?.kind !== 'evm') throw new Error(`no EVM network ${network}`);
+  const proxies = record.programs.filter((p): p is EvmProxyRecord => p.kind === 'evm-proxy');
+  const safes = record.programs.filter((p): p is SafeRecord => p.kind === 'evm-safe');
+  const s: EvmState = { chainId: net.chainId, block: network === 'sonic' ? 84_106_936 : 70_631_196, timestamp: NOW_S - 10, fork: '', storage: new Map(), code: new Map() };
   const put = (a: string, slot: string, v: string) => {
     if (!s.storage.has(a)) s.storage.set(a, new Map());
     s.storage.get(a)!.set(slotKey(slot), v);
@@ -544,6 +548,65 @@ describe('an empty answer is a loud failure, never a value', () => {
   });
 });
 
+describe('a third EVM network in the record (a fixture record: Testchain, chain 990001)', () => {
+  const TESTCHAIN = { kind: 'evm', name: 'Testchain', chainId: 990_001, maxHeightGap: 60, providers: [{ url: 'https://rpc.testchain.example', operator: 'Testchain Labs' }, { url: 'https://testchain-rpc.publicnode.example', operator: 'Allnodes (PublicNode)' }] } as const;
+  const OTHER_SINGLETON = '0x41675c099f32341bf84bfc5382af534df5c7461a';
+  const testProxy: EvmProxyRecord = { ...BASE_AM, id: 'sodax-asset-manager-testchain', network: 'testchain', implementation: '0x6bc8c37cba91f76e68c9e6d689a9c21e4d32079b', implementationCodeHash: codeHash(implCode('0x6bc8c37cba91f76e68c9e6d689a9c21e4d32079b'), 'impl') };
+  const testSafe: SafeRecord = { ...safes.find((f) => f.network === 'base')!, id: 'sodax-owner-safe-testchain', network: 'testchain', singleton: OTHER_SINGLETON };
+  // Sonic, Base, Testchain, then Stellar: EVM networks in the record's order, then Stellar.
+  const { stellar: xlm, ...evm } = RECORD.networks;
+  const R3: ReviewedProgramRecord = { ...RECORD, networks: { ...evm, testchain: TESTCHAIN, stellar: xlm }, programs: [...RECORD.programs, testProxy, testSafe] };
+  const [T_A, T_B] = TESTCHAIN.providers.map((p) => host(p.url)) as [string, string];
+  const world3 = (tweak: (hosts: Record<string, HostStub>) => void = () => undefined) =>
+    world((h) => {
+      h[T_A] = { evm: evmState('testchain', R3) };
+      h[T_B] = { evm: evmState('testchain', R3) };
+      tweak(h);
+    });
+  const check3 = (w: ReturnType<typeof world>, record: ReviewedProgramRecord = R3) => checkReviewedPrograms({ fetch: w.fetch, now: NOW, record });
+
+  it('passes on both of its providers, read in the record’s order, its own Safe singleton recorded', async () => {
+    const w = world3();
+    const r = await check3(w);
+    expect(r.failures).toEqual([]);
+    expect(r.at).toEqual({ sonic: 84_106_936, base: 70_631_196, testchain: 70_631_196, stellar: 66_005_064 });
+    for (const h of [T_A, T_B]) expect(r.lines.some((l) => l.includes(testProxy.proxy) && l.includes(`on Testchain via ${h} `))).toBe(true);
+    expect(r.lines.some((l) => l.includes(`singleton ${OTHER_SINGLETON}`) && l.includes('on Testchain'))).toBe(true);
+    const order = ['on Sonic via', 'on Base via', 'on Testchain via', 'on Stellar via'].map((k) => r.lines.findIndex((l) => l.includes(k)));
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    // Each read on Testchain went to its own providers only, and asked them for Testchain's chain id.
+    expect(w.seen.filter((x) => x.host === T_A || x.host === T_B).some((x) => x.method === 'eth_chainId')).toBe(true);
+  });
+
+  it('a change on it fails, names its program, and leaves the other networks read', async () => {
+    const r = await check3(world3((h) => h[T_B]!.evm!.code.set(testProxy.implementation, '0x60806040cafe')));
+    expect(r.failures.some((f) => f.startsWith('reviewed-programs sodax-asset-manager-testchain: the two providers disagree (implementationCodeHash'))).toBe(true);
+    expect(r.affects).toEqual(['sodax-asset-manager-testchain differs or wasn’t read: no reviewed reading names it']);
+    expect(r.at.base).toBe(70_631_196);
+    const singleton = await check3(world3((h) => {
+      for (const x of [T_A, T_B]) h[x]!.evm!.storage.get(testSafe.address)!.set('0', `0x${'0'.repeat(24)}29fcb43b46531bca003ddc8fcb67ffe91900c762`);
+    }));
+    expect(singleton.failures).toContain(`reviewed-programs sodax-owner-safe-testchain: singleton is 0x29fcb43b46531bca003ddc8fcb67ffe91900c762 on ${T_A}, the record says ${OTHER_SINGLETON}`);
+  });
+
+  it('its provider down: its programs fail, on its name; the others pass', async () => {
+    const r = await check3(world3((h) => (h[T_A]!.down = true)));
+    expect(r.failures).toContain(`reviewed-programs Testchain: ${T_A} eth_chainId: unreachable`);
+    expect(r.failures.every((f) => f.includes('Testchain') || f.includes('testchain'))).toBe(true);
+    expect(r.at.testchain).toBeUndefined();
+    expect(r.at.sonic).toBe(84_106_936);
+    expect(r.affects.map((a) => a.split(' ')[0])).toEqual(['sodax-asset-manager-testchain', 'sodax-owner-safe-testchain']);
+  });
+
+  it('a program on a network the record doesn’t have, or of the other kind, fails and is affected', async () => {
+    const nowhere = await check3(world3(), { ...R3, programs: [...R3.programs, { ...testProxy, id: 'sodax-asset-manager-nowhere', network: 'nowhere' }] });
+    expect(nowhere.failures).toEqual(['reviewed-programs sodax-asset-manager-nowhere: the record has no EVM network "nowhere"']);
+    expect(nowhere.affects).toEqual(['sodax-asset-manager-nowhere differs or wasn’t read: no reviewed reading names it']);
+    const wrongKind = await check3(world3(), { ...R3, programs: [...R3.programs, { ...stellar, id: 'sodax-asset-manager-stellar-on-base', network: 'base' }] });
+    expect(wrongKind.failures).toEqual(['reviewed-programs sodax-asset-manager-stellar-on-base: the record has no Stellar network "base"']);
+  });
+});
+
 describe('the record', () => {
   const R = REVIEWED_PROGRAM_RECORD;
 
@@ -568,7 +631,7 @@ describe('the record', () => {
     for (const p of R.programs) {
       if (p.kind === 'evm-safe') continue;
       const on = VERIFIED_CONTRACTS.find((v) =>
-        p.kind === 'evm-proxy' ? v.chain.kind === 'evm' && v.chain.chainId === chainId[p.network] && v.address.toLowerCase() === p.proxy : v.chain.kind === 'stellar' && v.chain.networkPassphrase === STELLAR_MAINNET_PASSPHRASE && v.address === p.contract,
+        p.kind === 'evm-proxy' ? v.chain.kind === 'evm' && v.chain.chainId === chainId[p.network as keyof typeof chainId] && v.address.toLowerCase() === p.proxy : v.chain.kind === 'stellar' && v.chain.networkPassphrase === STELLAR_MAINNET_PASSPHRASE && v.address === p.contract,
       );
       expect(on?.name, p.id).toBe(p.name);
     }

@@ -43,6 +43,7 @@ import type { StellarContractCall, StellarInvocation, StellarOperation, StellarS
 import type { TypedDataStruct, TypedDataValue } from '../typed-data.ts';
 import type { OwnAddresses } from '../protocol.ts';
 import { type ReviewedProgramCall, type SodaxReviewedReading, sodaxReviewedReading } from '../reviewed-programs.ts';
+import { sodaxNetworkById } from '../sodax-deposit.ts';
 
 /**
  * One piece of a summary's text: plain words, the requesting app's name (filled in by the page from the vault's app
@@ -2771,16 +2772,19 @@ function reviewedSummary(r: SodaxReviewedReading, generic: ApprovalSummary, deco
     program: true,
     ...(name ? { counterpartyName: name } : {}),
   };
+  // What comes out, on its own network: that network's family and its name ("On Stellar").
+  const to = sodaxNetworkById(r.get.network);
+  if (!to) return generic;
   const get: SummaryMovement = {
     direction: 'in',
-    chain: r.get.chain === 'Stellar' ? 'stellar' : 'evm',
+    chain: to.kind,
     ...(r.get.atLeast ? { bound: 'at_least' as const } : {}),
     token: tokenOf(r.get),
     amount: displayUnits(r.get.amount, r.get.decimals, 'in'),
     unit: r.get.symbol,
     counterparty: r.receiver,
     basis: 'exact',
-    network: r.get.chain,
+    network: to.name,
   };
   // Piece D: the partner fee, part of "You send", in the same token, to its receiver on Sodax's hub, whole.
   const fee: SummaryMovement | null = r.fee
@@ -2796,7 +2800,7 @@ function reviewedSummary(r: SodaxReviewedReading, generic: ApprovalSummary, deco
       }
     : null;
   const highFee: SummaryWarning[] = r.fee?.high ? [{ level: 'warning', code: 'high_fee', text: [highFeeText(feePercent(r.fee.amount, r.send.amount))] }] : [];
-  const title = r.entry.title;
+  const title = r.title;
   const { programRow: _p, movements: _mv, ...base } = generic;
   return {
     ...base,

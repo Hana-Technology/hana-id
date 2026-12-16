@@ -29,7 +29,16 @@
      with EIP-4361's shape of domain). The fold: the approved "Solana message", "Kind" ("Text" / "Off-chain message"),
      "App ID" (v0, base58) and the existing "Size" and "The message's bytes". The user's address is already the
      window's "Your account" row, so the fold doesn't repeat it.
-  7. **Tests against the official packages.** `@solana/offchain-messages` 8.6.0 is a devDependency of `@hana-id/core`
+  7. **Our own Solana-key domains.** Any new signing domain for the Solana key must start with `hana-id`, or be
+     refused by the message rule with a prefix of its own (`solana/message.ts`, beside
+     `SOLANA_MESSAGE_RESERVED_PREFIX`); otherwise an app could have it signed as a message.
+  8. **Stricter text on Solana only** (after the security review of PR 464): besides the display-safe rule, a Solana
+     message (text or off-chain body) may hold no default-ignorable code point, no blank-looking character (U+2800,
+     U+3000, U+00A0, U+1D159) and no combining mark (`solana_message_not_text`). Other chains keep today's rule.
+  9. **Sign In With Solana is read by its first line's ending** (a trailing `\r` dropped): any domain before
+     " wants you to sign in with your Solana account:" gives the sign-in headline, and the amber line unless the
+     domain is exactly the page's host.
+  10. **Tests against the official packages.** `@solana/offchain-messages` 8.6.0 is a devDependency of `@hana-id/core`
      only (as `@solana/web3.js` is), never in the vault. A tripwire test fails when `@solana/web3.js` reads a message
      version past 1, or the off-chain package one past 1.
 - **Why.** D1104's rules made exact: one pure function in three places is the pattern phase 1 used

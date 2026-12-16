@@ -20,7 +20,8 @@
 //   5. its first byte is 0x20 or more (no tab or line break first: as a transaction's first byte, a count of
 //      signatures);
 //   6. it is valid UTF-8 and display-safe (display-safe.ts isDisplaySafeText: no control but tab and line breaks, no
-//      direction-changing or invisible character), so what the window shows is exactly what is signed.
+//      direction-changing or invisible character), and holds no default-ignorable code point, blank-looking character
+//      or combining mark (stricter than the other chains), so what the window shows is exactly what is signed.
 //
 // Form B, an off-chain message (the specification's `\xffsolana offchain` form, which can never be a transaction:
 // as one, 0xff reads "version 127"). Parsed strictly, byte for byte as @solana/offchain-messages 8.6.0 lays it out:
@@ -57,7 +58,10 @@ export const SOLANA_OFFCHAIN_DOMAIN: Bytes = toBytes([0xff, ...utf8('solana offc
 /** The whole of a v0 off-chain message of format 0 or 1 (the limit a hardware wallet can show). */
 export const SOLANA_OFFCHAIN_V0_SHORT_MAX_BYTES = 1232;
 
-/** Journear Passport's own signing domains start with this; a message that does is never signed (as raw Stellar bytes). */
+/**
+ * Journear Passport's own signing domains start with this; a message that does is never signed (as raw Stellar bytes).
+ * Any new domain the Solana key signs must start with it too, or be refused here by a prefix of its own.
+ */
 export const SOLANA_MESSAGE_RESERVED_PREFIX = 'hana-id';
 const RESERVED = utf8(SOLANA_MESSAGE_RESERVED_PREFIX);
 
@@ -107,9 +111,16 @@ const refuse = (reason: SolanaMessageRefusalReason): SolanaMessageResult => ({ o
 // it into U+FFFD, so the bytes wouldn't be the text).
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
+// ignoreBOM: true keeps a leading byte-order mark in the text (U+FEFF, refused below) instead of dropping it unseen.
 const strictUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
-/** The bytes as display-safe text, or null (not UTF-8, or a character display-safe.ts refuses). */
+// Solana's stricter reading (signed bytes are a transaction's twin, so what is shown must be all there is): besides
+// display-safe.ts's rule, every default-ignorable code point, the blank-looking characters (braille blank U+2800,
+// ideographic space U+3000, no-break space U+00A0, musical U+1D159) and every combining mark. Other chains keep
+// display-safe.ts's rule as it is.
+const SOLANA_UNSAFE = /[\p{Default_Ignorable_Code_Point}\u{2800}\u{3000}\u{a0}\u{1d159}\p{M}]/u;
+
+/** The bytes as text Journear shows on Solana, or null (not UTF-8, display-safe.ts refuses it, or SOLANA_UNSAFE). */
 function readableText(bytes: Uint8Array): string | null {
   let text: string;
   try {
@@ -117,7 +128,7 @@ function readableText(bytes: Uint8Array): string | null {
   } catch {
     return null;
   }
-  return isDisplaySafeText(text) ? text : null;
+  return isDisplaySafeText(text) && !SOLANA_UNSAFE.test(text) ? text : null;
 }
 
 /** True when `needle` (non-empty) occurs in `bytes` at any offset. */

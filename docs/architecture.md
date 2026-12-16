@@ -1632,7 +1632,9 @@ the same as a transaction's, so `packages/core/src/solana/message.ts` `classifyS
 the vault before any popup, in the window on its own decode, and in the signer `signSolanaMessage` from its own key's
 address) signs exactly two forms, 1 to 65,535 bytes in all:
 
-- **Readable text**: valid UTF-8 and display-safe (`isDisplaySafeText`), a first byte of 0x20 or more, not starting
+- **Readable text**: valid UTF-8 and display-safe (`isDisplaySafeText`) with, on Solana only, no default-ignorable
+  code point, no blank-looking character (U+2800, U+3000, U+00A0, U+1D159) and no combining mark (other chains keep
+  the display-safe rule as it is), a first byte of 0x20 or more, not starting
   with `hana-id`, not holding the user's raw 32-byte public key at any offset, and not accepted by the strict
   transaction decoder.
 - **An off-chain message** (`\xffsolana offchain`, version 0 or 1), parsed strictly to the specification's layout
@@ -1646,9 +1648,10 @@ Everything else is refused before any popup, 4100 with the approved words and it
 decodes as a transaction), `solana_message_reserved` (starts with `hana-id`), `solana_offchain_unsupported` (the
 domain is there but the version, format or layout isn't one read; the older command-line "version 0" too),
 `solana_offchain_other_signers`. The window shows it as `personal_sign`: "{App} wants you to sign a message", the
-text in full (an off-chain message's body only), the blue note that the signature counts everywhere; a first line
-"{domain} wants you to sign in with your Solana account:" gives EIP-4361's "{App} wants you to sign in to {domain}"
-and its amber line when the domain isn't the page's. The fold: "Solana message", "Kind" ("Text" or "Off-chain
+text in full (an off-chain message's body only), the blue note that the signature counts everywhere; any first line
+ending " wants you to sign in with your Solana account:" (a trailing `\r` dropped, a leading `http(s)://` taken off
+the domain) gives EIP-4361's "{App} wants you to sign in to {domain}" and its amber line unless the domain is exactly
+the page's host. The fold: "Solana message", "Kind" ("Text" or "Off-chain
 message"), a v0 message's "App ID" (base58, the app's claim), the size and the bytes. The vault answers
 `{address, signature: base58}`; the SDK resolves Wallet Standard's `{signature, signedMessage, publicKey}` as bytes,
 `signedMessage` always exactly the bytes sent. `hana.solana.offchainMessage(text)` builds the version 1 off-chain

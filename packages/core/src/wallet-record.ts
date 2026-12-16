@@ -64,7 +64,9 @@
 //     bytes are refused, D179), and every statement does; the statement's 0x00 byte (not display-safe text) would
 //     refuse it again;
 //   - an off-chain message starts with 0xff ("\xffsolana offchain"), never 'h'.
-//   So no statement is a message the vault signs, and no message or transaction the vault signs is a statement.
+//   So no statement is a message the vault signs, and no message or transaction the vault signs is a statement. Any
+//   new signing domain for the Solana key must also start with "hana-id", or be refused by the message rule with a
+//   prefix of its own (solana/message.ts, beside SOLANA_MESSAGE_RESERVED_PREFIX).
 // - Other Hana signatures. The domain differs from every other Hana signing domain (the session message
 //   "hana-id-session-v1:", the vault message "hana-id-vault-v1:", the identity token's "hana-id-identity-v1:" and
 //   "hana-id/identity-wallet/v1", the approval digest "hana-id/approve/v1"), and the 0x00 after it ends the domain, so

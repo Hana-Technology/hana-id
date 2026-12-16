@@ -93,6 +93,28 @@ describe('form A, readable text', () => {
     expect(reasonOf(text(s))).toBe('solana_message_not_text');
   });
 
+  it.each([
+    ['a soft hyphen (default-ignorable)', 'Hel\u00adlo'],
+    ['a Hangul filler (default-ignorable)', 'Hi\u3164there'],
+    ['an unassigned default-ignorable', 'Hi\u{e0080}'],
+    ['a braille blank', 'Pay\u2800evil'],
+    ['an ideographic space', 'Pay\u3000evil'],
+    ['a no-break space', 'Pay\u00a0evil'],
+    ['the musical null notehead', 'Hi\u{1d159}'],
+    ['a combining mark', 'e\u0301vil'],
+    ['an enclosing mark', 'Ok\u20dd'],
+  ])('on Solana, refuses text with %s (stricter than the other chains)', (_, s) => {
+    expect(reasonOf(text(s))).toBe('solana_message_not_text');
+    expect(reasonOf(v1(s))).toBe('solana_message_not_text');
+  });
+
+  it('a leading byte-order mark stays refused, in text and in an off-chain body (the decoder keeps it: ignoreBOM)', () => {
+    expect(reasonOf(text('\ufeffHello'))).toBe('solana_message_not_text');
+    expect(reasonOf(v1('\ufeffHello'))).toBe('solana_message_not_text');
+    // Without ignoreBOM a decoder would drop it unseen and read plain "Hello".
+    expect(new TextDecoder('utf-8').decode(text('\ufeffHello'))).toBe('Hello');
+  });
+
   it('refuses bytes that aren’t UTF-8, and 0xff that isn’t the off-chain domain', () => {
     expect(reasonOf(Uint8Array.of(0x48, 0xc3, 0x28))).toBe('solana_message_not_text');
     expect(reasonOf(Uint8Array.of(0xed, 0xa0, 0x80))).toBe('solana_message_not_text'); // an encoded surrogate

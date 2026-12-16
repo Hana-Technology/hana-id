@@ -4138,7 +4138,9 @@ handshake removes the frame and closes its port, as `destroy()` does.
   deliberate difference from `personal_sign`, where a prefix makes them harmless), and the same function
   (`solana/message.ts` `classifySolanaMessage`) in the vault before any popup, the window and the signer (from its
   own key's address) signs only:
-  - **readable text**: 1 to 65,535 bytes, valid UTF-8 and display-safe, a first byte of 0x20 or more (no tab or line
+  - **readable text**: 1 to 65,535 bytes, valid UTF-8 and display-safe with, on Solana only, no default-ignorable
+    code point, no blank-looking character (U+2800, U+3000, U+00A0, U+1D159) and no combining mark (other chains
+    keep the display-safe rule as it is), a first byte of 0x20 or more (no tab or line
     break first), not starting with `hana-id`, accepted by no strict transaction decoder, and **not holding the user's
     raw 32-byte public key at any offset**. The last is the main rule: the network accepts a signature for a
     transaction only against a key listed in the signed bytes (signers are always in the message's own key list,
@@ -4153,8 +4155,12 @@ handshake removes the frame and closes its port, as `destroy()` does.
   0x80 (v0), decoded as one; the wallet record statement `h`, refused as a message; text 0x20 to 0x7e or a UTF-8 lead
   byte; an off-chain message 0xff, never valid UTF-8. A Solana message is never auto-approved. **What stays a risk:**
   a program can treat signed *text* as an order (checked with the Ed25519 program, acted on by its words); the rules
-  can't see that. The answer is `personal_sign`'s: the text is shown in full and is never auto-approved. A "Sign In
-  With Solana" message gets EIP-4361's sign-in headline and its amber line when the domain isn't the page's. The
+  can't see that. The answer is `personal_sign`'s: the text is shown in full and is never auto-approved. Also: a
+  32-byte text can be the sha256 a NEAR or Stellar transaction signs for an account of the same public key (NEAR and
+  Stellar sign a 32-byte hash with Ed25519); finding a readable 32-byte text that is one takes about 2^36 hashes. No
+  loss today: the Solana key is its own key, so no NEAR or Stellar account of its public key is ever used. A "Sign In
+  With Solana" message (any first line ending " wants you to sign in with your Solana account:") gets EIP-4361's
+  sign-in headline and its amber line unless the domain is exactly the page's host. The
   window adds no network row (the signature counts everywhere: the blue note says so).
 - The approval popup decodes every Stellar operation field by field (`packages/core/src/decode/stellar.ts`; no
   operation is shown as raw XDR only). Account-control operations (a `setOptions` signer, threshold or master-weight

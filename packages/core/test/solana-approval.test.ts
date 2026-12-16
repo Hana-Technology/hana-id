@@ -257,6 +257,36 @@ describe('the plain summary of a Solana message', () => {
     expect(summaryString(evmLine.headline, 'Partner')).toBe('Partner wants you to sign a message');
   });
 
+  const signIn = (bytes: Uint8Array, origin = 'https://app.example') => {
+    const s = summarizeApproval(decodeApprovalRequest(msgSubject(bytes)), { address: USER_ADDRESS, parentOrigin: origin });
+    return { headline: summaryString(s.headline, 'P'), warnings: s.warnings.map((w) => w.code) };
+  };
+  const line = (domain: string, end = '\n') => enc(`${domain} wants you to sign in with your Solana account:${end}${USER_ADDRESS}\n\nNonce: 1`);
+
+  it.each([
+    ['a CRLF first line', line('evil.example', '\r\n'), 'evil.example'],
+    ['an underscore in the domain', line('evil_site.example'), 'evil_site.example'],
+    ['a non-ASCII domain', line('аpp.example'), 'аpp.example'],
+    ['a scheme', line('https://evil.example'), 'evil.example'],
+    ['a port the page doesn’t have', line('app.example:8443'), 'app.example:8443'],
+    ['another case', line('App.Example'), 'App.Example'],
+    ['a path', line('app.example/login'), 'app.example/login'],
+    ['spaces before the domain', line('see app.example'), 'see app.example'],
+  ])('a sign-in with %s gets the sign-in headline and the amber line', (_, bytes, domain) => {
+    expect(signIn(bytes)).toEqual({ headline: `P wants you to sign in to ${domain}`, warnings: ['sign_in_mismatch'] });
+  });
+
+  it('a sign-in exactly for the page’s host (its port included) gets no amber line, CRLF or not, http or https', () => {
+    expect(signIn(line('app.example', '\r\n'))).toEqual({ headline: 'P wants you to sign in to app.example', warnings: [] });
+    expect(signIn(line('http://app.example'))).toEqual({ headline: 'P wants you to sign in to app.example', warnings: [] });
+    expect(signIn(line('app.example:8443'), 'https://app.example:8443')).toEqual({ headline: 'P wants you to sign in to app.example:8443', warnings: [] });
+    // A one-line sign-in, and one with no domain at all (a plain message: it signs in to nothing).
+    expect(signIn(enc('app.example wants you to sign in with your Solana account:'))).toEqual({ headline: 'P wants you to sign in to app.example', warnings: [] });
+    expect(signIn(enc(' wants you to sign in with your Solana account:\nx'))).toEqual({ headline: 'P wants you to sign a message', warnings: [] });
+    // Not the first line's ending: a plain message.
+    expect(signIn(enc('Hello\napp.example wants you to sign in with your Solana account:'))).toEqual({ headline: 'P wants you to sign a message', warnings: [] });
+  });
+
   it('an off-chain message whose body is a sign-in: the same sign-in headline', () => {
     const body = new TextDecoder().decode(SIWS('app.example'));
     const s = summarizeApproval(decodeApprovalRequest(msgSubject(encodeSolanaOffchainMessageV1([base58.decode(USER_ADDRESS)], body))), { address: USER_ADDRESS, parentOrigin: 'https://app.example' });

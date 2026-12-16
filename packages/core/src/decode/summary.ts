@@ -1136,8 +1136,19 @@ function typedData(decoded: Extract<DecodedApproval, { kind: 'eip712' }>, me: st
 
 /** EIP-4361's first line: `${scheme?}${domain} wants you to sign in with your Ethereum account:`. */
 const SIWE_FIRST_LINE = /^(?:(https?):\/\/)?([A-Za-z0-9.-]+(?::[0-9]{1,5})?) wants you to sign in with your Ethereum account:$/u;
-/** Sign In With Solana's first line, the same shape: `${scheme?}${domain} wants you to sign in with your Solana account:`. */
-const SIWS_FIRST_LINE = /^(?:(https?):\/\/)?([A-Za-z0-9.-]+(?::[0-9]{1,5})?) wants you to sign in with your Solana account:$/u;
+/**
+ * Sign In With Solana's first line ends with this. Any first line that does (a trailing \r dropped) is a sign-in,
+ * whatever the domain before it looks like, so no spelling of the domain can skip the warning (solanaSignIn).
+ */
+const SIWS_FIRST_LINE_END = ' wants you to sign in with your Solana account:';
+
+/** The domain a Solana message's first line signs in to (a leading http(s):// dropped), or null if it is no sign-in. */
+function solanaSignIn(text: string): string | null {
+  const first = (text.split('\n', 1)[0] ?? '').replace(/\r$/u, '');
+  if (!first.endsWith(SIWS_FIRST_LINE_END)) return null;
+  const domain = first.slice(0, -SIWS_FIRST_LINE_END.length).replace(/^https?:\/\//u, '');
+  return domain === '' ? null : domain;
+}
 
 function hostOf(origin: string | undefined): string | null {
   if (!origin) return null;
@@ -1148,18 +1159,34 @@ function hostOf(origin: string | undefined): string | null {
   }
 }
 
+/** The sign-in's amber line: the message signs in to `domain`, the page is at `host`. */
+const signInMismatch = (domain: string, host: string): SummaryWarning => ({
+  level: 'warning',
+  code: 'sign_in_mismatch',
+  short: ['Signs you in to ', code(domain), ', not ', code(host)],
+  text: ['This app is at ', code(host), ', but the message signs you in to ', code(domain), '. Sign only if you mean to sign in to ', code(domain), '.'],
+});
+
 function message(kind: 'personal_sign' | 'stellar_message' | 'solana_message', text: string | null, ctx: SummaryContext): ApprovalSummary {
   const base = { fee: null, network: null, lines: [] as SummaryText[] };
   if (text === null) return { ...base, headline: [APP, ' wants you to sign a message Journear can’t read'], warnings: [unreadableMessage()], explainable: false };
   // A sign-in message (EIP-4361 on EVM, Sign In With Solana on Solana): the same headline and domain warning.
+  if (kind === 'solana_message') {
+    const domain = solanaSignIn(text);
+    if (domain === null) return { ...base, headline: [APP, ' wants you to sign a message'], warnings: [], explainable: true };
+    const host = hostOf(ctx.parentOrigin);
+    // Exactly the page's host (its port included), or the warning: no case folding, no look-alike allowance.
+    const warnings: SummaryWarning[] = host !== null && host !== domain ? [signInMismatch(domain, host)] : [];
+    return { ...base, headline: [APP, ' wants you to sign in to ', code(domain)], warnings, explainable: true };
+  }
   const firstLine = text.split('\n', 1)[0] ?? '';
-  const siwe = kind === 'personal_sign' ? SIWE_FIRST_LINE.exec(firstLine) : kind === 'solana_message' ? SIWS_FIRST_LINE.exec(firstLine) : null;
+  const siwe = kind === 'personal_sign' ? SIWE_FIRST_LINE.exec(firstLine) : null;
   if (siwe) {
     const domain = siwe[2] as string;
     const host = hostOf(ctx.parentOrigin);
     const warnings: SummaryWarning[] = [];
     if (host !== null && host.toLowerCase() !== domain.toLowerCase()) {
-      warnings.push({ level: 'warning', code: 'sign_in_mismatch', short: ['Signs you in to ', code(domain), ', not ', code(host)], text: ['This app is at ', code(host), ', but the message signs you in to ', code(domain), '. Sign only if you mean to sign in to ', code(domain), '.'] });
+      warnings.push(signInMismatch(domain, host));
     }
     return { ...base, headline: [APP, ' wants you to sign in to ', code(domain)], warnings, explainable: true };
   }

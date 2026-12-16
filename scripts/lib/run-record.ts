@@ -107,6 +107,8 @@ export function isSecretName(name: string): boolean {
 const NOT_SECRET_NAMES = new Set([
   ...['files', 'api', 'pages', 'email-issuer', 'console', 'console-auth', 'admin', 'demo', 'stamps', 'watchdog', 'check', 'check-watchdog', 'check-near-reviewed'],
   ...['install', 'tree-clean', 'rollback-point', 'migrations-ledger', 'reviewed-near-before'],
+  // This repo's command that uploads secrets (`pnpm env-secrets sandbox-dev`): an env name follows, not a secret.
+  'env-secrets',
   ...['passed', 'failed', 'refused', 'skipped', 'stopped', 'bypassed'],
 ]);
 const notSecretName = (n: string): boolean => NOT_SECRET_NAMES.has(n.toLowerCase()) || /^gen-[a-z-]{1,40}$/u.test(n) || /^migrations-[a-z-]{1,40}$/u.test(n);
@@ -128,22 +130,22 @@ function plainWords(): Set<string> {
 const weakName = (n: string): boolean =>
   !/pass|pwd|secret|token|cred|cookie|mnemonic|seed|kek|salt|dsn|signature/iu.test(n) && !/(?:^|[-_])pw(?:$|[-_])/iu.test(n);
 
-/** Grammar words no one uses as a password, kept after any name (`token: the Access token is missing`). */
+/** Grammar words, kept after a weak name (`the relayer key is not set`). */
 const GRAMMAR = new Set(['the', 'a', 'an', 'is', 'was', 'not', 'no', 'none', 'missing', 'expired', 'invalid', 'required', 'empty', 'unset', 'set', 'uploaded', 'changed', 'rotated', 'removed', 'from', 'for', 'of', 'in', 'on', 'to', 'and', 'or', 'with']);
 
 /**
  * Whether a value after a secret-looking name reads as words, not a secret (PR 443's review, 4). Never a quoted value
- * or a value after `=`. After any name: a `<placeholder>`, a grammar word (`the`, `missing`, …) or an env name of
- * envs/ (`env-secrets sandbox-dev`). After a weak name (KEY or AUTH only) also an ordinary word. A real password is often a plain word (`password: sunshine`,
+ * or a value after `=`, and never after a strong name (PASS, PWD, SECRET, TOKEN, CRED, …): there every value is cut,
+ * `token: the Access token is missing` too. After a weak name (KEY or AUTH only): a `<placeholder>`, a grammar word
+ * (`the`, `missing`, …), an env name of envs/ or an ordinary word. A real password is often a plain word (`password: sunshine`,
  * `db_pass: monkey`), so after a strong name an ordinary word is cut.
  */
 function plainValue(v: string, n: string, sep: string): boolean {
-  if (sep.includes('=') || /^["']/u.test(v)) return false;
+  if (sep.includes('=') || /^["']/u.test(v) || !weakName(n)) return false;
   if (/^<[\w -]{1,40}>[.,;:!?)]?$/u.test(v)) return true;
   const w = v.replace(/[.,;:!?)…]+$/u, '');
   if (GRAMMAR.has(w.toLowerCase())) return true;
   if (/^[a-z0-9]+(?:-[a-z0-9]+){0,3}$/u.test(w) && ENV_NAMES().has(w)) return true;
-  if (!weakName(n)) return false;
   return /^[A-Za-z]{1,14}$/u.test(w) && plainWords().has(w.toLowerCase());
 }
 
@@ -225,12 +227,10 @@ export function redact(input: string): string {
     .replace(/\b0x[0-9a-fA-F]{64}\b/gu, `0x${REDACTED}`)
     .replace(/\b[0-9a-fA-F]{33,}\b/gu, (h) => (h.length === 40 ? h : REDACTED))
     // After a strong name and a colon, an unquoted value runs to a comma, semicolon or brace or the end of the line (up
-    // to 500 characters), as a password may be words (`PASSWORD: correct horse battery staple`). A grammar word, env
-    // name or `<placeholder>` first keeps it (`token: the Access token is missing`).
+    // to 500 characters), as a password may be words (`PASSWORD: correct horse battery staple`).
     .replace(/(?<![\w-])(?=[\w-]{0,63}?(?:pass|pwd|secret|token|cred|cookie|mnemonic|seed|kek|salt|dsn|signature))([A-Za-z_][\w-]{0,63})(["']?[ \t]{0,4}:[ \t]{0,4})(?!["'\s])([^,;}\n]{1,500})/giu, (m, n: string, sep: string, v: string) => {
       if (!isSecretName(n) || notSecretName(n) || weakName(n) || v.startsWith(REDACTED)) return m;
-      const first = v.split(/[ \t]/u, 1)[0]!;
-      return plainValue(first, n, sep) ? m : `${n}${sep}${REDACTED}`;
+      return `${n}${sep}${REDACTED}`;
     })
     // A quoted value runs to its closing quote or, with none, to the end of the line, however long (PR 443's review, 2).
     .replace(/(?<![\w-])(--?)([A-Za-z][\w-]{0,63})([ \t]{1,4}|=)(?!-)("[^"\n]*"?|'[^'\n]*'?|[^\s"']{1,500})/gu, (m, dash: string, n: string, sep: string, v: string) =>

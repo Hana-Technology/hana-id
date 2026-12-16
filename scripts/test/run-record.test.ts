@@ -552,11 +552,8 @@ describe('redact, round 3 (PR 443\'s review)', () => {
     const keep = [
       'FAILED at console-auth: wrangler deploy failed (exit 1)',
       'check passed: every piece of sandbox-dev runs 6576104a9541',
-      'token: the Access token is missing from the request',
-      'the token expired, so the page asked again',
       'upload it with corepack pnpm env-secrets sandbox-dev --worker api',
       'auth pages 732c8273cdac, auth worker 732c8273cdac',
-      'the password is <password>',
       'Success! Uploaded secret ADMIN_PASS',
       'gen-console-auth: wrote the file',
     ];
@@ -567,6 +564,13 @@ describe('redact, round 3 (PR 443\'s review)', () => {
     expect(redact('PASSWORD: correct horse battery staple')).toBe('PASSWORD: [redacted]');
     expect(redact('db_pass: monkey, user: app')).toBe('db_pass: [redacted], user: app');
     expect(redact('db_pass: monkey')).toBe('db_pass: [redacted]');
+    // No exemption after PASS, PWD, SECRET, TOKEN or CRED names: grammar words, env names and placeholders are cut too.
+    expect(redact('token: the Access token is missing from the request')).toBe('token: [redacted]');
+    expect(redact('the token expired, so the page asked again')).toBe('the token [redacted], so the page asked again');
+    expect(redact('the password is <password>')).toBe('the password is [redacted]');
+    expect(redact('client_secret: sandbox-dev')).toBe('client_secret: [redacted]');
+    // After KEY and AUTH names they stay.
+    for (const l of ['the relayer key is not set', 'key: <placeholder>', 'auth: sandbox-dev']) expect(redact(l)).toBe(l);
     expect(redact('the token was sunshine')).toBe('the token was [redacted]');
     expect(redact('client_secret sunshine')).toBe('client_secret [redacted]');
     expect(redact('key=sunshine')).toBe('key=[redacted]');

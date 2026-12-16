@@ -1062,6 +1062,30 @@ function solanaMessage(d: Dom, decoded: Extract<DecodedApproval, { kind: 'solana
   };
 }
 
+/** The fold's title for a Sui personal message (approved with the phase's other wording). */
+export const SUI_MESSAGE_DETAILS = Object.freeze({ title: 'Sui message' });
+
+/**
+ * A Sui personal message (phase 2a): always readable text (the rule refused anything else before the window), shown
+ * as a personal_sign message is: the message right after the headline, then the blue note that a signature counts
+ * everywhere. No network row (a message names none). The fold: its title, the size and the bytes signed, exactly (Sui
+ * hashes them under its personal-message intent; there is one form, so no "Kind" row).
+ */
+function suiMessage(d: Dom, decoded: Extract<DecodedApproval, { kind: 'sui_message' }>, ctx: ApprovalRenderContext, appName: string): Parts {
+  return {
+    alerts: NO_ALERTS,
+    network: null,
+    visible: [...message(d, decoded.message), noNetworkNote(d, 'message', ctx, appName)],
+    details: [
+      d.h('h3', {}, SUI_MESSAGE_DETAILS.title),
+      ...[noNetworkFold(d, true)].filter((n): n is HTMLElement => n !== null),
+      facts(d, [row(d, 'Size', `${decoded.message.length} bytes`)]),
+      d.h('p', {}, 'The message’s bytes:'),
+      mono(d, decoded.message.hex),
+    ],
+  };
+}
+
 /**
  * Shown on message and raw requests: their approval binds no network (an empty context in the approval digest; user
  * decision 2026-10-28, docs/decisions.md). Typed data shows its domain's chain instead.
@@ -1137,6 +1161,7 @@ export function testAppNoteKind(decoded: DecodedApproval): 'here' | 'not_only_te
     case 'stellar_message':
     case 'near_message':
     case 'solana_message':
+    case 'sui_message':
     case 'raw':
       return 'here';
     case 'eip712':
@@ -1853,6 +1878,8 @@ function kindParts(d: Dom, decoded: DecodedApproval, appName: string, near: Appr
       return nearMessage(d, decoded, near, summary, appName);
     case 'solana_message':
       return solanaMessage(d, decoded, near, appName);
+    case 'sui_message':
+      return suiMessage(d, decoded, near, appName);
     case 'solana_tx':
       return {
         alerts: NO_ALERTS,

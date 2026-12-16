@@ -42,7 +42,9 @@ import {
   signSolanaTransfer,
   solanaTransaction,
   decodeSuiTransactionData,
+  classifySuiMessage,
   isSuiAddress,
+  signSuiPersonalMessage,
   signSuiTransfer,
   suiPlainSend,
 } from '@hana-id/core';
@@ -215,6 +217,12 @@ export function approvalSubject(request: SignRequest, addresses: SigningAddresse
     const checked = suiPlainSend(tx, address);
     if (!checked.ok) throw new VaultError(ErrorCode.unauthorized, checked.message, { reason: checked.reason, chain: 'sui' });
   }
+  // Sui, phase 2a: only readable text, refused here before any popup in the rule's words (sui/message.ts
+  // classifySuiMessage; the window and the signer check the same rule again).
+  if (request.method === 'sui_signPersonalMessage') {
+    const checked = classifySuiMessage(content.bytes);
+    if (!checked.ok) throw new VaultError(ErrorCode.unauthorized, checked.message, { reason: checked.reason, chain: 'sui' });
+  }
   // NEAR: the bytes must decode (codec.ts, strict), and name this account and its key as the signer (D722).
   if (request.method === 'near_signTransaction' || request.method === 'near_signDelegateAction') {
     let signer: { account: string; key: NearPublicKey };
@@ -369,6 +377,14 @@ export function signRequest(prk: Uint8Array, request: SignRequest, subject: Appr
         // this key's own address, so it signs only a transaction whose sender and gas owner is the key's address.
         const bytes = again.bytes;
         return withChainKey(prk, 'sui', ACCOUNT, (seed) => signSuiTransfer(seed, bytes));
+      }
+      case 'sui_signPersonalMessage': {
+        // The approved bytes, re-checked by the signer against the message rule, signed under the personal-message
+        // intent only (sui/sign.ts).
+        const bytes = again.bytes;
+        const signed = withChainKey(prk, 'sui', ACCOUNT, (seed) => signSuiPersonalMessage(seed, bytes));
+        if (signed.address !== subject.address) throw new Error('The Sui key is not the session’s address');
+        return signed;
       }
       case 'evm_sendSponsored':
         // Never reached: approvalSubject refuses it; vault/evm-sponsor.ts signs sponsored actions.

@@ -756,7 +756,8 @@ Code: `packages/core/src/wallet-record.ts`, `packages/web/src/vault/wallet-recor
    since a Sui address is a hash of its key), and the session signature covers `"hana-id/wallet-record-proofs/v4"` over
    all the body's chains (Solana's too when it has one; v1 to v3 bodies are unchanged). Sui signs a transaction or a
    personal message as Ed25519 over a 32-byte BLAKE2b digest, the statement is longer, so it is never either; the
-   vault's Sui key signs nothing else but plain sends.
+   vault's Sui key signs nothing else but plain sends and personal messages the message rule accepts, which refuses
+   any text starting with `hana-id` (`sui_message_reserved`).
 2. **The endpoint (API).** The vault gate and its limits, ±5 min on `issuedAtMs`, both records verified, the session
    signature verified against the body's session key, `USER_ID_KEY` and `IDENTITY_SUB_KEY` present (D346), the session
    live on chain in the app's scope and on exactly that path (`get_session`, as the identity token reads it), then one
@@ -1100,7 +1101,7 @@ Code: `packages/web/src/vault/` (queue, signing, policies), `packages/web/src/au
 |---|---|
 | Silent | `hana_status`, `stellar_getAddress`, `eth_accounts`, `eth_chainId`, `getNetwork`, `hana_logout` |
 | Popup unless an accepted auto-approve policy matches | `stellar_signTransaction`, `stellar_signAuthEntry`, `eth_signTransaction` (and `eth_sendTransaction` via it), `eth_signTypedData_v4` |
-| Popup every time | `stellar_signMessage`, `personal_sign`, and every NEAR request: `near_signTransaction`, `near_signMessage`, `near_signDelegateAction` (`NEVER_AUTO_APPROVED_KINDS`, `packages/core/src/approval.ts`; no policy format covers NEAR, D722); `solana_signTransaction` (D1095: never auto-approved at first); `solana_signMessage` (D1104); `sui_signTransaction` (likewise); `evm_sendSponsored` (D839; no policy is read for it, see "EVM gas sponsorship: the vault and the SDK") |
+| Popup every time | `stellar_signMessage`, `personal_sign`, and every NEAR request: `near_signTransaction`, `near_signMessage`, `near_signDelegateAction` (`NEVER_AUTO_APPROVED_KINDS`, `packages/core/src/approval.ts`; no policy format covers NEAR, D722); `solana_signTransaction` (D1095: never auto-approved at first); `solana_signMessage` (D1104); `sui_signTransaction` (likewise); `sui_signPersonalMessage` (D1112); `evm_sendSponsored` (D839; no policy is read for it, see "EVM gas sponsorship: the vault and the SDK") |
 | Per app `raw_sign` | `hana_signRaw`: `'off'` → 4100; `'approval'` → popup with the raw warning, never auto-approved. The vault re-reads `rawSign` from `GET /v1/app` before each raw request when its last check is 10 s old (as for the policy); `'off'` there stops raw requests in that tab until a reload, and a failed re-read refuses (`api_unavailable`, `raw_sign_unconfirmed`) |
 
 Test apps (D39, `packages/core/src/networks.ts`): for a `pk_test_` key the vault refuses, before any popup or
@@ -1643,9 +1644,9 @@ the same as a transaction's, so `packages/core/src/solana/message.ts` `classifyS
 the vault before any popup, in the window on its own decode, and in the signer `signSolanaMessage` from its own key's
 address) signs exactly two forms, 1 to 65,535 bytes in all:
 
-- **Readable text**: valid UTF-8 and display-safe (`isDisplaySafeText`) with, on Solana only, no default-ignorable
+- **Readable text**: valid UTF-8 and display-safe (`isDisplaySafeText`) with, on Solana and Sui (D1112), no default-ignorable
   code point, no blank-looking character (U+2800, U+3000, U+00A0, U+1D159), no `\r` but before `\n`, no enclosing or
-  overlay mark and no more than two combining marks in a row (`SOLANA_MAX_MARKS`, D1110; other chains keep the
+  overlay mark and no more than two combining marks in a row (`SOLANA_MAX_MARKS`, D1110; the other chains keep the
   display-safe rule as it is), a first byte of 0x20 or more, not starting
   with `hana-id`, not holding the user's raw 32-byte public key at any offset, and not accepted by the strict
   transaction decoder.
@@ -1695,7 +1696,7 @@ row to the recipient's wallet; the fee 5,000 lamports; no big "Sends" figure; in
 in `vault.ts` with the two-provider check that reads the setup fee and holds Approve until the send is exact. The
 signer (`signSolanaTransfer`) signs either shape, re-checked from its key's own address.
 
-### Sui requests (phase 1, D1095, D1103; built, switched off in every env)
+### Sui requests (phase 1, D1095, D1103; personal messages, phase 2a, D1112, D1111; built, switched off in every env)
 
 The user's Sui address is `"0x"` ‖ hex(BLAKE2b-256(`0x00` ‖ the `("sui", "ed25519")` key's public key)) (Key
 derivation, below): its own key, never the Stellar, NEAR or Solana one. Everything Sui is behind the manifest's `sui`
@@ -1711,7 +1712,8 @@ and never stores it; the wallet record carries it beside NEAR's (v4 proofs, "Wal
 Home shows, compares and moves it. `PortAddresses` gains an optional `sui`, sent only to an SDK whose hello names
 `SUI_SDK_MIN` (0.9.0, Solana's release) or later; an older SDK can't sign for or export it either. The approval window
 refuses a Sui request itself in a build without the switch. The SDK's `hana.sui` (`packages/web/src/client/sui.ts`) has
-`address` and `signTransaction({ network: 'testnet', transaction })`; `hana.exportKey('sui')` exports the key.
+`address`, `signTransaction({ network: 'testnet', transaction })` and `signPersonalMessage({ message })`;
+`hana.exportKey('sui')` exports the key.
 
 `sui_signTransaction {network: 'testnet', transaction}` (base64 of BCS `TransactionData`, at most 16 KiB; approval kind
 `sui_tx`, never auto-approved, context `{suiNetwork: 'testnet'}`, so the digest binds it as `sui:testnet`). The
@@ -1746,6 +1748,29 @@ transaction": To, Amount (SUI and MIST), Max fee (SUI and MIST) and Transaction 
 `signSuiTransfer`) re-decodes and re-checks the bytes against its own key's address, signs BLAKE2b-256(`[0, 0, 0]` ‖
 bytes) and returns `{bytes, signature, digest}` (`signature` base64 of `0x00 ‖ signature ‖ public key`, `digest` the
 transaction's base58 id), ready for `executeTransaction`.
+
+**Personal messages (phase 2a, D1112, D1111).** `sui_signPersonalMessage {message}` (base64 of the bytes; the port
+takes any size up to the sign cap, an empty one included, so the vault can say why it refuses one). Approval kind
+`sui_message`, no context (a message names no network), never auto-approved (`NEVER_AUTO_APPROVED_KINDS`), no provider
+asked. The signer (`sui/sign.ts` `signSuiPersonalMessage`) signs Ed25519 over BLAKE2b-256(`[3, 0, 0]` ‖
+ULEB128(length) ‖ bytes), Sui's personal-message intent and the message as a BCS byte vector (`sui/message.ts`
+`suiPersonalMessageSigningDigest`, tested byte for byte against `@mysten/sui`'s `Ed25519Keypair.signPersonalMessage`
+and `verifyPersonalMessageSignature`); a transaction is signed under `[0, 0, 0]`, so the two never stand for each
+other. `sui/message.ts` `classifySuiMessage` (the same function in the vault before any popup, in the window on its
+own decode, and in the signer) signs readable text only, 1 to 65,535 bytes: not starting with `hana-id`, valid UTF-8
+and readable by Solana's strict text rule, the same function (`solana/message.ts` `readableText`: display-safe, no
+default-ignorable code point, no blank-looking character, no lone `\r`, no enclosing or overlay mark, at most
+`SOLANA_MAX_MARKS` combining marks in a row), and, if Solana's loose sign-in detector (`signInHeaderIn`, letters only
+over the whole text) finds the Sui header's words, the first line ending exactly " wants you to sign in with your Sui
+account:" after a domain that isn't empty or blank. No first-byte rule (Solana's is about transactions). Everything
+else is refused before any popup, 4100 with the approved words and its reason: `sui_message_empty`,
+`sui_message_too_long`, `sui_message_reserved` (Solana's words), `sui_message_not_text` (unreadable bytes are refused,
+never shown raw; an inexact sign-in too). The window shows it as `personal_sign`: "{App} wants you to sign a message",
+the text in full, the blue note that the signature counts everywhere, no network row; a first line with the exact
+header gives "{App} wants you to sign in to {domain}" (a leading `http(s)://` taken off) and its amber line unless the
+domain is exactly the page's host. The fold: "Sui message", the size and the bytes. The vault answers `{address,
+signature}` (`signature` base64 of `0x00 ‖ signature ‖ public key`); the SDK resolves the Wallet Standard's `{bytes,
+signature}`, `bytes` always exactly the base64 of what was sent.
 
 ### Solana test run (phase 2, D1104, D1109; built, switched off in every env)
 

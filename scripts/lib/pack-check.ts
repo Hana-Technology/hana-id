@@ -266,6 +266,7 @@ export const GUIDE_PARTS = [
       'declare const button: HTMLButtonElement;',
       'declare const bytes: Uint8Array;',
       'declare const client: { executeTransaction(o: { transaction: Uint8Array; signatures: string[] }): Promise<unknown> };',
+      'declare function verifyOnServer(bytes: string, signature: string, address: string): Promise<void>;',
     ],
   },
   {

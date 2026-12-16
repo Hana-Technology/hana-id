@@ -360,8 +360,9 @@ restricted key with Mail Send only, held by its Worker and one `.secrets/<env>/`
   in a body with NEAR's, and the session signature then covers the v4 proofs domain (v1 to v3 bodies verify exactly as
   before, pinned in the tests). It is never a Sui transaction or personal-message signature: Sui signs those as
   Ed25519 over a 32-byte BLAKE2b-256 of an intent-prefixed message and the statement is longer than 32 bytes; the
-  vault's Sui key signs only transactions it decoded as a plain send (no raw Sui request, no personal messages yet;
-  when they come, Sui's own intent prefix `[3, 0, 0]` keeps them apart from transactions). The directory applies
+  vault's Sui key signs only transactions it decoded as a plain send and personal messages the message rule accepts
+  (no raw Sui request; D1112: the intent `[3, 0, 0]` keeps messages apart from transactions, and the rule refuses any
+  text starting with `hana-id`, so a statement is never signed as a message either). The directory applies
   NEAR's rules to Sui (`409 sui_address_mismatch`, migration 0053's unique index; `sui_address_taken`); nothing hands
   out value on a Sui row today. The API takes a Sui record or export label only with `SUI_WALLETS` `"on"` (the
   manifest's `sui` block, `apps/api/src/sui/switch.ts`), for the same reason as Solana's; the two switches are
@@ -4150,12 +4151,12 @@ handshake removes the frame and closes its port, as `destroy()` does.
   deliberate difference from `personal_sign`, where a prefix makes them harmless), and the same function
   (`solana/message.ts` `classifySolanaMessage`) in the vault before any popup, the window and the signer (from its
   own key's address) signs only:
-  - **readable text**: 1 to 65,535 bytes, valid UTF-8 and display-safe with, on Solana only, no default-ignorable
+  - **readable text**: 1 to 65,535 bytes, valid UTF-8 and display-safe with, on Solana and Sui (D1112), no default-ignorable
     code point, no blank-looking character (U+2800, U+3000, U+00A0, U+1D159), no `\r` but before `\n`, no enclosing
     (`\p{Me}`) or overlay mark (U+0334–U+0338, U+20D2–U+20D3, U+20D8–U+20DA, U+20E5–U+20E6, U+20EA–U+20EB: they
     strike through or deface a letter) and no more than two combining marks in a row (D1110: Hindi, Tamil, Thai and
     vowelled Arabic sign; a taller stack, which can hide the character under it, is refused, other joining
-    characters counted with the marks; other chains keep the display-safe rule as it is), a first byte of 0x20 or more (no tab or line
+    characters counted with the marks; the other chains keep the display-safe rule as it is), a first byte of 0x20 or more (no tab or line
     break first), not starting with `hana-id`, accepted by no strict transaction decoder, and **not holding the user's
     raw 32-byte public key at any offset**. The last is the main rule: the network accepts a signature for a
     transaction only against a key listed in the signed bytes (signers are always in the message's own key list,
@@ -4290,6 +4291,31 @@ into one). Off,
   provider's answer is read up to 16 KiB with an 8 s limit, no credentials, no referrer and no redirects; no Sui kind is
   auto-approved; an export's `key_exported` row names `sui` (migration 0053); the export shows `suiprivkey1…` only in a
   build with the switch (`config_mismatch` otherwise).
+- Sui personal messages, phase 2a (D1112, D1111; built, behind the same switch and SDK gate): Sui signs a personal
+  message as Ed25519 over BLAKE2b-256(`[3, 0, 0]` ‖ ULEB128(length) ‖ message) and a transaction over BLAKE2b-256(`[0,
+  0, 0]` ‖ bcs(TransactionData)), so **a message signature is never a transaction signature**, for any bytes (a real
+  transaction's included), on any network, nor the reverse: one signature for both would need a BLAKE2b-256 collision.
+  No rule of ours carries that, and it needs no decoder (each direction is tested against `@mysten/sui`'s verifiers,
+  and a tripwire test fails when the library's intent scopes, versions or apps change). Everything the Sui key signs:
+  a plain send (a 32-byte digest under `[0, 0, 0]`), a personal message (a 32-byte digest under `[3, 0, 0]`), the
+  wallet record statement (itself, far longer than 32 bytes). What is left is that the user must read what they sign,
+  so the same function (`sui/message.ts` `classifySuiMessage`) in the vault before any popup, the window and the
+  signer signs only **readable text**, 1 to 65,535 bytes: not starting with `hana-id` (`sui_message_reserved`, a belt
+  on Sui: one rule on every chain, and it guards a later check of a statement with Sui's ordinary "verify personal
+  message" call; any new signing domain for the Sui key must start with `hana-id`), and readable by **Solana's strict
+  text rule, the same function** (`solana/message.ts` `readableText`: display-safe, no default-ignorable code point,
+  no blank-looking character, no lone `\r`, no enclosing or overlay mark, at most `SOLANA_MAX_MARKS` combining marks
+  in a row), so Tamil, Hindi, Thai and Arabic sign and a stack or blank that hides text is refused. Unreadable bytes
+  are **refused, not shown as hex** (D1112 point 2: safe from the transaction trick here, but the user can't read
+  them; easy to loosen if a partner needs it). A message whose letters, over the whole text, hold the Sui sign-in
+  header's words (Solana's detector, `signInHeaderIn`) is signed only when its first line ends exactly " wants you to
+  sign in with your Sui account:" after a domain that isn't empty or blank, so a respelled, split or site-less header
+  can't skip the sign-in line "{App} wants you to sign in to {site}" and its amber line (shown unless the domain is
+  exactly the page's host); it is refused as `sui_message_not_text` (no new words). Sui has no sign-in standard, and
+  unlike Solana's (D1110) the address line is not checked: a Sui sign-in for another address is shown and signed as
+  the text says. A Sui message is never auto-approved and names no network (no network row; the blue note says the
+  signature counts everywhere). **What stays a risk:** an app's server or a Move contract can act on signed *text* as
+  an order; the rules can't see that. The answer is `personal_sign`'s: shown in full, never auto-approved.
 - Sui test run, phase 2 (D1112, D1114; built, switched off in every env): only with the manifest's `sui.preview` block
   beside `sui` (so a testnet `local*`/`sandbox*` env only; no checked-in manifest has it). The approval window
   test-runs a plain SUI send with two providers over Sui's gRPC-web (Mysten's and Triton One's after a person's probe,

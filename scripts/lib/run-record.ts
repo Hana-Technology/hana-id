@@ -19,6 +19,7 @@ import { chmodSync, closeSync, constants as fsConstants, fchmodSync, readFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { repoRoot } from '@hana-id/env';
 import { ensureSecretDir, DIR_MODE, FILE_MODE, secretsDir } from './secrets.ts';
 
 /** The commands that write a run record. */
@@ -99,6 +100,51 @@ export function isSecretName(name: string): boolean {
   return /pass|pwd|secret|token|key|cred|auth|cookie|mnemonic|seed|kek|salt|dsn|signature/iu.test(name) || /(?:^|[-_])pw(?:$|[-_])/iu.test(name);
 }
 
+/**
+ * Names that look secret but are not, before a colon or a space in the deploy's own lines (PR 443's review, 4):
+ * deploy:env's step ids (`console-auth`, `gen-console-auth`) and the run's status words (`passed`, `FAILED`, …).
+ */
+const NOT_SECRET_NAMES = new Set([
+  ...['files', 'api', 'pages', 'email-issuer', 'console', 'console-auth', 'admin', 'demo', 'stamps', 'watchdog', 'check', 'check-watchdog', 'check-near-reviewed'],
+  ...['install', 'tree-clean', 'rollback-point', 'migrations-ledger', 'reviewed-near-before'],
+  ...['passed', 'failed', 'refused', 'skipped', 'stopped', 'bypassed'],
+]);
+const notSecretName = (n: string): boolean => NOT_SECRET_NAMES.has(n.toLowerCase()) || /^gen-[a-z-]{1,40}$/u.test(n) || /^migrations-[a-z-]{1,40}$/u.test(n);
+
+let plain: Set<string> | null = null;
+/**
+ * Ordinary words: the BIP-39 English list and plain-words.txt (the lowercase words used 5 or more times in
+ * docs/operations.md, architecture.md, security.md and scripts/lib/*.ts when it was made, less the BIP-39 ones).
+ */
+function plainWords(): Set<string> {
+  plain ??= new Set([...bip39Words(), ...readFileSync(fileURLToPath(new URL('./plain-words.txt', import.meta.url)), 'utf8').split('\n').filter(Boolean)]);
+  return plain;
+}
+
+/**
+ * Whether a value after a secret-looking name reads as words, not a secret: one ordinary word (any case, a stop at its
+ * end), an env name or a `<placeholder>`. A quoted value or one with digits or symbols never does.
+ */
+function plainValue(v: string): boolean {
+  if (/^<[\w -]{1,40}>[.,;:!?)]?$/u.test(v)) return true;
+  const w = v.replace(/[.,;:!?)…]+$/u, '');
+  if (/^[a-z0-9]+(?:-[a-z0-9]+){0,3}$/u.test(w) && ENV_NAMES().has(w)) return true;
+  return /^[A-Za-z]{1,14}$/u.test(w) && plainWords().has(w.toLowerCase());
+}
+
+let envNames: Set<string> | null = null;
+/** The env names of envs/*.json (an env's name is not a secret: `pnpm env-secrets sandbox-dev`). */
+const ENV_NAMES = (): Set<string> => {
+  if (!envNames) {
+    try {
+      envNames = new Set(readdirSync(join(repoRoot, 'envs')).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -'.json'.length)));
+    } catch {
+      envNames = new Set();
+    }
+  }
+  return envNames;
+};
+
 /** Service tokens by their prefix: Neon, GitHub, GitLab, Slack, Anthropic and OpenAI-style `sk-`, Stripe, SendGrid, AWS, Google, Hugging Face. */
 const TOKEN_PREFIXES =
   /\b(?:npg|napi|ghp|gho|ghu|ghs|ghr|github_pat|sk_live|sk_test|rk_live|sk)_[A-Za-z0-9_]{8,}|\b(?:sk|rk|pk_live)-[A-Za-z0-9_-]{12,}|\bglpat-[\w-]{12,}|\bxox[abeoprs]-[\w-]{8,}|\bSG\.[\w-]{16,}\.[\w-]{16,}|\b(?:AKIA|ASIA|AGPA|AIDA|AROA)[0-9A-Z]{16}\b|\bAIza[\w-]{30,}|\bhf_[A-Za-z0-9]{20,}/gu;
@@ -111,7 +157,27 @@ function capLine(line: string): string {
   if (line.length <= REDACT_LINE_MAX) return line;
   const cut = line.slice(0, REDACT_LINE_MAX);
   const sp = cut.lastIndexOf(' ');
-  return `${sp > REDACT_LINE_MAX / 2 ? cut.slice(0, sp) : ''} … (line cut)`;
+  let kept = sp > REDACT_LINE_MAX / 2 ? cut.slice(0, sp) : '';
+  // What the cut may have split (PR 443's review, 1): a trailing run of BIP-39 words (part of a seed phrase), and a
+  // secret-looking name in the last 600 characters with all that follows it (its value may run past the cut).
+  kept = dropTrailingWords(kept);
+  const tail = kept.slice(-600);
+  const re = /(?<![\w-])([A-Za-z_][\w-]{0,63})(?=["']?[ \t]{0,4}[=:]|[ \t])/gu;
+  let last = -1;
+  for (const m of tail.matchAll(re)) if (isSecretName(m[1]!) && !notSecretName(m[1]!)) last = m.index;
+  if (last >= 0) kept = kept.slice(0, kept.length - tail.length + last);
+  return `${kept.trimEnd()} … (line cut)`;
+}
+
+/** `s` without its trailing BIP-39 words (with the separators a seed phrase may have between them). */
+function dropTrailingWords(s: string): string {
+  const words = bip39Words();
+  let end = s.length;
+  for (;;) {
+    const m = /([A-Za-z]{3,8})((?:[\s,;]|-|\d{1,2}[.)])*)$/u.exec(s.slice(Math.max(0, end - 40), end));
+    if (!m || !words.has(m[1]!.toLowerCase())) return s.slice(0, end);
+    end -= m[0].length;
+  }
 }
 
 /**
@@ -143,14 +209,42 @@ export function redact(input: string): string {
     .replace(/(?<![\w.%+-])([\w.%+-]{1,64}):[^\s/@:"']{3,200}@(?=[\w-]{1,63}\.[\w-])/gu, `$1:${REDACTED}@`)
     .replace(/\b0x[0-9a-fA-F]{64}\b/gu, `0x${REDACTED}`)
     .replace(/\b[0-9a-fA-F]{33,}\b/gu, (h) => (h.length === 40 ? h : REDACTED))
-    .replace(/(?<![\w-])(--?)([A-Za-z][\w-]{0,63})([ \t]{1,4}|=)(?!-)("[^"\n]{0,500}"|'[^'\n]{0,500}'|[^\s"']{1,500})/gu, (m, dash: string, n: string, sep: string, v: string) =>
+    // A quoted value runs to its closing quote or, with none, to the end of the line, however long (PR 443's review, 2).
+    .replace(/(?<![\w-])(--?)([A-Za-z][\w-]{0,63})([ \t]{1,4}|=)(?!-)("[^"\n]*"?|'[^'\n]*'?|[^\s"']{1,500})/gu, (m, dash: string, n: string, sep: string, v: string) =>
       // `--secret NAME`: this repo's CLIs take a secret's name there, never its value.
-      isSecretName(n) && !(/^secrets?$/iu.test(n) && /^[A-Z][A-Z0-9_]{1,63}$/u.test(v)) ? `${dash}${n}${sep}${REDACTED}` : m,
+      isSecretName(n) && !notSecretName(n) && !(/^secrets?$/iu.test(n) && /^[A-Z][A-Z0-9_]{1,63}$/u.test(v)) && !plainValue(v) ? `${dash}${n}${sep}${REDACTED}` : m,
     )
-    .replace(/(?<![\w-])([A-Za-z_][\w-]{0,63})(["']?[ \t]{0,4}[=:][ \t]{0,4})("[^"\n]{0,500}"|'[^'\n]{0,500}'|[^\s,;}"']{1,500})/gu, (m, n: string, sep: string) =>
-      isSecretName(n) ? `${n}${sep}${REDACTED}` : m,
+    .replace(/(?<![\w-])([A-Za-z_][\w-]{0,63})(["']?[ \t]{0,4}[=:][ \t]{0,4})("[^"\n]*"?|'[^'\n]*'?|[^\s,;}"']{1,500})/gu, (m, n: string, sep: string, v: string) =>
+      isSecretName(n) && !notSecretName(n) && !plainValue(v) ? `${n}${sep}${REDACTED}` : m,
     )
+    // `password hunter2`, `the password is hunter2` (PR 443's review, 3): a secret name, maybe is or was, a value
+    // that doesn't read as a word.
+    .replace(/^[\s\S]*$/u, cutSpacedValues)
     .replace(/[A-Za-z0-9_+/=-]{32,}/gu, (t) => (keepLong(t) ? t : REDACTED));
+}
+
+/**
+ * The value after a secret name and a space (`password hunter2`, `the password is hunter2`), cut unless it reads as a
+ * word. Each word is looked at as a name once (a match consumes only the name, so `the password …` is not missed),
+ * and the value after it is read with a sticky regex: linear in the line.
+ */
+function cutSpacedValues(line: string): string {
+  const nameRe = /(?<![\w-])[A-Za-z_][\w-]{0,63}/gu;
+  const valueRe = /([ \t]{1,4}(?:(?:is|was)[ \t]{1,4})?)(?![-\[])("[^"\n]*"?|'[^'\n]*'?|[^\s"',;]{1,500})/uy;
+  let out = '';
+  let at = 0;
+  for (const m of line.matchAll(nameRe)) {
+    if (m.index < at) continue;
+    const n = m[0];
+    if (!isSecretName(n) || notSecretName(n)) continue;
+    valueRe.lastIndex = m.index + n.length;
+    const v = valueRe.exec(line);
+    // `Uploaded secret ADMIN_PASS` (wrangler): after `secret`, an upper-case name is a secret's name, not its value.
+    if (!v || plainValue(v[2]!) || (/^secrets?$/iu.test(n) && /^[A-Z][A-Z0-9_]{1,63}$/u.test(v[2]!))) continue;
+    out += `${line.slice(at, valueRe.lastIndex - v[2]!.length)}${REDACTED}`;
+    at = valueRe.lastIndex;
+  }
+  return at === 0 ? line : out + line.slice(at);
 }
 
 let bip39: Set<string> | null = null;
@@ -176,7 +270,8 @@ function cutSeedPhrases(line: string): string {
     const w = m[0];
     const listed = w.length >= 3 && w.length <= 8 && words.has(w.toLowerCase());
     const gap = end < 0 ? '' : line.slice(end, m.index);
-    const joined = end >= 0 && gap.length >= 1 && gap.length <= 3 && /^[\s,;]+$/u.test(gap);
+    // Between words: spaces, commas, semicolons, a dash, or a number (`1. abandon 2. ability …`): PR 443's review, 3.
+    const joined = end >= 0 && gap.length >= 1 && gap.length <= 8 && /^[\s,;]*(?:-|\d{1,2}[.)])?[\s,;]*$/u.test(gap);
     if (listed && count > 0 && joined) {
       count++;
     } else {

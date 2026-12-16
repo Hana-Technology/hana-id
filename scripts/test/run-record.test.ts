@@ -492,13 +492,20 @@ describe('redact: the word list and the time it takes (PR 441\'s follow-up, 2 an
     ['u:p@…', 'u:pp@'.repeat(13_200)],
     ['--k --k', '--key '.repeat(11_000)],
     ['basic', 'basic '.repeat(11_000)],
+    ['password is password is …', 'password is '.repeat(5_500)],
+    ['key "key "…', 'key "'.repeat(13_200)],
+    ['token: "… with no quote', `token: "${'a '.repeat(33_000)}`],
+    ['1. abandon 2. …', '1. abandon '.repeat(6_000)],
+    ['abandon - abandon …', 'abandon - '.repeat(6_600)],
+    ['pass pass pass …', 'pass '.repeat(13_200)],
   ])('a 64 KiB adversarial line (%s) redacts in under 100 ms', { retry: 0 }, (_what, line) => {
     expect(line.length).toBeGreaterThan(64 * 1024 - 1024);
     const t0 = performance.now();
     const out = redact(line);
     const ms = performance.now() - t0;
     expect(ms).toBeLessThan(100);
-    expect(out.length).toBeLessThanOrEqual(4100);
+    // At most twice the cap: a value of 1 to 9 characters becomes the 10 of `[redacted]`.
+    expect(out.length).toBeLessThanOrEqual(2 * 4100);
   });
 
   it('a line over 4,000 characters is cut at a space, with a mark', () => {
@@ -506,5 +513,64 @@ describe('redact: the word list and the time it takes (PR 441\'s follow-up, 2 an
     expect(out.endsWith(' … (line cut)')).toBe(true);
     expect(out).not.toContain('tail');
     expect(out.length).toBeLessThanOrEqual(4000 + 20);
+  });
+});
+
+describe('redact, round 3 (PR 443\'s review)', () => {
+  const pad = (n: number) => 'note '.repeat(Math.ceil(n / 5)).slice(0, n);
+
+  it('1. the 4,000-character cut drops a seed phrase or a secret pair it splits', () => {
+    const seed = redact(`${pad(3930)} ${SEED12} and more after it`);
+    expect(seed.endsWith(' … (line cut)')).toBe(true);
+    for (const w of SEED12.split(' ')) expect(seed).not.toMatch(new RegExp(`\\b${w}\\b`, 'u'));
+    const pair = redact(`${pad(3985)} password: "my secret pass phrase that runs on past the cut"`);
+    expect(pair).not.toContain('my secret');
+    expect(pair).not.toContain('password: "my');
+    expect(pair.endsWith(' … (line cut)')).toBe(true);
+  });
+
+  it('2. a quoted secret value is cut to its closing quote, or to the end of the line, however long', () => {
+    const long = `${'word '.repeat(120)}${SHORT_PW}`;
+    expect(redact(`password: "correct horse battery`)).toBe('password: [redacted]');
+    expect(redact(`{"client_secret": "${long}", "kind": "x"}`)).toBe('{"client_secret": [redacted], "kind": "x"}');
+    expect(redact(`{"client_secret": "${long}`)).not.toContain(SHORT_PW);
+  });
+
+  it.each([
+    ['password hunter2', `password ${SHORT_PW} ok`, SHORT_PW],
+    ['the password is …', `the password is ${SHORT_PW}`, SHORT_PW],
+    ['the token was …', `the token was ${SHORT_TOK}.`, SHORT_TOK],
+    ['a seed phrase split by dashes', SEED12.split(' ').join(' - '), 'absurd'],
+    ['a numbered seed phrase', SEED12.split(' ').map((w, i) => `${i + 1}. ${w}`).join(' '), 'absurd'],
+  ])('3. cuts %s', (_what, line, secret) => {
+    expect(redact(line)).not.toContain(secret);
+  });
+
+  it('4. free text stays readable: step ids and status words before a colon, plain words after a secret-looking name', () => {
+    const keep = [
+      'FAILED at console-auth: wrangler deploy failed (exit 1)',
+      'check passed: every piece of sandbox-dev runs 6576104a9541',
+      'token: the Access token is missing from the request',
+      'the token expired, so the page asked again',
+      'upload it with corepack pnpm env-secrets sandbox-dev --worker api',
+      'auth pages 732c8273cdac, auth worker 732c8273cdac',
+      'the password is <password>',
+      'Success! Uploaded secret ADMIN_PASS',
+      'gen-console-auth: wrote the file',
+    ];
+    for (const l of keep) expect(redact(l)).toBe(l);
+    // Next to them a real secret is still cut.
+    const mixed = redact(`FAILED at console-auth: wrangler said token: ${SHORT_TOK} and password ${SHORT_PW}`);
+    expect(mixed).toContain('FAILED at console-auth: wrangler said token: [redacted]');
+    expect(mixed).not.toContain(SHORT_TOK);
+    expect(mixed).not.toContain(SHORT_PW);
+  });
+
+  it('plain-words.txt: sorted, unique, lowercase words only, none of them BIP-39', () => {
+    const words = readFileSync(join(import.meta.dirname, '..', 'lib', 'plain-words.txt'), 'utf8').trim().split('\n');
+    const bip = new Set(readFileSync(join(import.meta.dirname, '..', 'lib', 'bip39-english.txt'), 'utf8').trim().split('\n'));
+    expect([...words].sort()).toEqual(words);
+    expect(new Set(words).size).toBe(words.length);
+    expect(words.every((w) => /^[a-z]{2,14}$/u.test(w) && !bip.has(w))).toBe(true);
   });
 });

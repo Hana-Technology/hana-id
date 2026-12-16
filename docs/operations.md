@@ -1176,9 +1176,13 @@ through them (`scripts/test/run-record.test.ts`). Redaction (`redact` in `script
 tokens (by shape and by prefix: `npg_`, `ghp_`, `sk-…`, `xoxb-`, `glpat-`, `AKIA…`), database URLs, URL
 credentials, `Authorization` values, any value whose name has PASS, PWD, SECRET, TOKEN, KEY, CRED or AUTH in it, long
 random-looking runs, and seed phrases (12 or more words in a row from the BIP-39 English list,
-`scripts/lib/bip39-english.txt`, checked by its published SHA-256); it keeps git hashes, code hashes, 32-hex
-Cloudflare account ids, env names, paths and ordinary sentences. A line is looked at up to 4,000 characters (cut at a
-space, marked "line cut"), so a huge line can't slow the console down. Beside each, `.secrets/<env>/runs/<run
+`scripts/lib/bip39-english.txt`, checked by its published SHA-256); it cuts a quoted value to its closing quote or, with none, to the end of the line, and the
+value in `password hunter2` or `the password is …` too. It keeps git hashes, code hashes, 32-hex Cloudflare account
+ids, env names, paths and ordinary sentences: a step id or a status word before a colon (`console-auth:`, `passed:`)
+is not a secret name, and a value that is one ordinary word (the BIP-39 list or `scripts/lib/plain-words.txt`, the
+repo's own common words), an env name or a `<placeholder>` is kept. A line is looked at up to 4,000 characters (cut at
+a space, marked "line cut"; a seed phrase or secret pair the cut would split is dropped with it), so a huge line can't
+slow the console down. Beside each, `.secrets/<env>/runs/<run
 id>/` holds the run's terminal text (`run.log`, redacted), each step's log (`NN-<step>.log`) and `summary.txt`.
 **The step logs and `summary.txt` are not redacted**: they are each command's own output, as deploy:env always kept
 it (before D1086 in the system temp folder, where it stayed until the OS cleared it), so treat the folder like the

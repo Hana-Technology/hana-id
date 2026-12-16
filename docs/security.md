@@ -4184,6 +4184,31 @@ handshake removes the frame and closes its port, as `destroy()` does.
   a plain message (no confusables table); the app's own Sign In With Solana check reads the exact words, so it
   rejects such a message. The
   window adds no network row (the signature counts everywhere: the blue note says so).
+- Solana test run, phase 2 (D1104, D1109; built, switched off in every env): only with the manifest's `solana.preview`
+  block beside `solana` (so a testnet `local*`/`sandbox*` env only; no checked-in manifest has it). The approval window
+  test-runs a plain SOL send with two providers and **backs nothing**: the vault's devnet check gates signing, the
+  test run never holds Approve, never changes the digest or the signed bytes, and is silent unless something is
+  wrong (anything but the card's exact change, i.e. the sender exactly −amount −fee and the recipient exactly
+  +amount; it would fail; or the two disagree; every line an existing one). One provider's answer alone is never
+  shown: both must answer, on devnet's genesis hash, and agree on error-or-none and on every watched account before
+  and after (`agreeSolanaReads`), else nothing (unavailable) or the amber "didn't agree" line. **A lying or failing
+  provider can hide the window's warnings** (as if the switch were off): it can make the first run unavailable, and
+  it can make Approve's re-check pass a press the other provider would have stopped (the re-check asks again only when
+  both now say it fails). It can also show a needless amber or red line. It can't change what is signed. What leaves
+  the browser: to each of the two providers named in the build (only `/approve`'s CSP names them; the vault's never
+  does), the sender's and recipient's addresses and the unsigned transaction (a zero signature), with no credentials,
+  referrer or cache, and nothing of the app (no app name, origin or Support ID). The providers learn that this address
+  is about to send this amount (everyone learns it once it is sent; the user may still reject). Row 7.24 (two
+  providers from two companies outside `local*`/`sandbox*` envs) is in the manifest check (`solana.rpcFallback`
+  required, another registrable domain).
+  **Known gap: any web page can silence the run** (security review of PR 466, confirmed live). OnFinality's keyless
+  endpoint allows one request a second per IP and answers any origin (`Access-Control-Allow-Origin: *`). Any page
+  open in the user's browser (or any program on the same IP) can call it about once a second. The window's call then
+  gets 429, so does its one retry, and the run goes silent (unavailable shows nothing). Accepted while the test run
+  backs nothing beyond a plain SOL send, whose card already says exactly what moves; **before it backs anything more
+  (token sends, other programs, gating signing) it must not be silenceable this way** (mainnet-readiness row 7.27:
+  keyed or per-user-limited providers, or a visible "couldn't check" when unavailable). Whether unavailable should
+  stay silent is for the Tech Lead (D1109 point 9).
 - Sui, phase 1 (D1095, D1103; built, switched off in every env): only with the manifest's `sui` block, which only a
   testnet `local*`/`sandbox*` env may have (schema, `gen-envs`, `gen-wrangler`; no checked-in manifest has it). The
   Sui key is its own HKDF output (`("sui", "ed25519")`, account 0), never another chain's key; its address is
@@ -4216,9 +4241,9 @@ handshake removes the frame and closes its port, as `destroy()` does.
   provider's answer is read up to 16 KiB with an 8 s limit, no credentials, no referrer and no redirects; no Sui kind is
   auto-approved; an export's `key_exported` row names `sui` (migration 0053); the export shows `suiprivkey1…` only in a
   build with the switch (`config_mismatch` otherwise).
-- Sui personal messages, phase 2a (D1112, D1111; built, behind the same switch and SDK gate): Sui signs a personal message as
-  Ed25519 over BLAKE2b-256(`[3, 0, 0]` ‖ ULEB128(length) ‖ message) and a transaction over BLAKE2b-256(`[0, 0, 0]` ‖
-  bcs(TransactionData)), so **a message signature is never a transaction signature**, for any bytes (a real
+- Sui personal messages, phase 2a (D1112, D1111; built, behind the same switch and SDK gate): Sui signs a personal
+  message as Ed25519 over BLAKE2b-256(`[3, 0, 0]` ‖ ULEB128(length) ‖ message) and a transaction over BLAKE2b-256(`[0,
+  0, 0]` ‖ bcs(TransactionData)), so **a message signature is never a transaction signature**, for any bytes (a real
   transaction's included), on any network, nor the reverse: one signature for both would need a BLAKE2b-256 collision.
   No rule of ours carries that, and it needs no decoder (each direction is tested against `@mysten/sui`'s verifiers,
   and a tripwire test fails when the library's intent scopes, versions or apps change). Everything the Sui key signs:
@@ -4239,8 +4264,8 @@ handshake removes the frame and closes its port, as `destroy()` does.
   exactly the page's host); it is refused as `sui_message_not_text` (no new words). Sui has no sign-in standard, and
   unlike Solana's (D1110) the address line is not checked: a Sui sign-in for another address is shown and signed as
   the text says. A Sui message is never auto-approved and names no network (no network row; the blue note says the
-  signature counts everywhere). **What stays a risk:** an app's server or a Move contract can act on signed *text*
-  as an order; the rules can't see that. The answer is `personal_sign`'s: shown in full, never auto-approved.
+  signature counts everywhere). **What stays a risk:** an app's server or a Move contract can act on signed *text* as
+  an order; the rules can't see that. The answer is `personal_sign`'s: shown in full, never auto-approved.
 - The approval popup decodes every Stellar operation field by field (`packages/core/src/decode/stellar.ts`; no
   operation is shown as raw XDR only). Account-control operations (a `setOptions` signer, threshold or master-weight
   change, `accountMerge`) get a red banner at the top of the transaction and a warning per operation naming the new

@@ -1,0 +1,212 @@
+// The Solana provider probe (scripts/solana-provider-probe.ts), against a scripted fetch only: what it asks, the
+// spacing between calls to one endpoint, what it reports, its refusals, and --record. Nothing here talks to a network.
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import { SOLANA_DEVNET_GENESIS_HASH, decodeSolanaMessage, solanaPlainTransfer } from '@hana-id/core';
+import { CliError } from '../lib/cli.ts';
+import { PROBE_LAMPORTS, describeRead, plainSendMessage, solanaProviderProbe, solanaProviderProbeCli } from '../lib/solana-provider-probe.ts';
+
+const A = 'https://api.devnet.solana.example';
+const B = 'https://solana-devnet.other.example/public';
+const ORIGIN = 'https://auth.example';
+const SYSTEM = '11111111111111111111111111111111';
+const FROM = '4mdQGkbfrFvo5eG722xCXik4hn3xzu2EJD47g7Hd4HfH';
+const TO = '964koDACp6GNSW8uL2J49CTa7kuFSQWPErgKMKK1E9QH';
+const BUSY = 'dv3qDFk1DTF36Z62bNvrCXe9sKATA6xvVy6A798xxAS';
+const BLOCKHASH = 'EzpZAzjH4a9uuC7N2s1ypbaXXnWeHJfjFSf1RckEF9pb';
+const acct = (lamports: number) => ({ data: ['', 'base64'], executable: false, lamports, owner: SYSTEM, rentEpoch: 18446744073709551615, space: 0 });
+
+interface Opts {
+  genesis?: string;
+  cors?: boolean;
+  /** Answer simulateTransaction with this error instead of a success. */
+  simErr?: unknown;
+  /** Answer every POST with 429 after this many. */
+  limitAfter?: number;
+  /** One request a second, as OnFinality: a request less than 1 s after the one before is 429 (a preflight's without CORS headers). */
+  perSecond?: boolean;
+}
+
+/** A fetch that plays two devnet endpoints; records every request with the clock's time. */
+function fakeFetch(per: Record<string, Opts>, now: () => number) {
+  const calls: { origin: string; method: string; params: unknown[]; at: number; kind: 'OPTIONS' | 'POST' }[] = [];
+  const counts: Record<string, number> = {};
+  const lastAt: Record<string, number> = {};
+  const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    const o = per[url.origin] ?? {};
+    const cors: Record<string, string> = o.cors === false ? {} : { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET,POST,OPTIONS' };
+    const tooSoon = o.perSecond === true && lastAt[url.origin] !== undefined && now() - (lastAt[url.origin] as number) < 1000;
+    lastAt[url.origin] = now();
+    if (init?.method === 'OPTIONS') {
+      calls.push({ origin: url.origin, method: 'OPTIONS', params: [], at: now(), kind: 'OPTIONS' });
+      if (tooSoon) return new Response(null, { status: 429 });
+      return new Response(null, { status: 200, headers: cors });
+    }
+    const body = JSON.parse(String(init?.body)) as { id: number; method: string; params: unknown[] };
+    calls.push({ origin: url.origin, method: body.method, params: body.params, at: now(), kind: 'POST' });
+    counts[url.origin] = (counts[url.origin] ?? 0) + 1;
+    if (tooSoon || (o.limitAfter !== undefined && (counts[url.origin] as number) > o.limitAfter)) return new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id, error: { code: -32029, message: 'Too Many Requests' } }), { status: 429, headers: cors });
+    const result = (() => {
+      switch (body.method) {
+        case 'getGenesisHash':
+          return o.genesis ?? SOLANA_DEVNET_GENESIS_HASH;
+        case 'getVoteAccounts':
+          return { current: [{ nodePubkey: BUSY, activatedStake: 9 }], delinquent: [{ nodePubkey: TO }, { nodePubkey: FROM }, { nodePubkey: BUSY }] };
+        case 'getLatestBlockhash':
+          return { context: { slot: 100 }, value: { blockhash: BLOCKHASH, lastValidBlockHeight: 1 } };
+        case 'getMultipleAccounts': {
+          const keys = body.params[0] as string[];
+          return { context: { slot: 100 }, value: keys.map((k) => (k === FROM ? acct(1_000_000_000) : k === TO ? acct(2_000_000_000) : acct(5))) };
+        }
+        case 'simulateTransaction':
+          if (o.simErr !== undefined) return { context: { slot: 102 }, value: { err: o.simErr, accounts: null } };
+          return { context: { slot: 102 }, value: { err: null, accounts: [acct(1_000_000_000 - 5001), acct(2_000_000_001)], fee: 5000, preBalances: [1_000_000_000, 2_000_000_000, 1], replacementBlockhash: null } };
+        default:
+          return null;
+      }
+    })();
+    return new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id, result }), { status: 200, headers: { 'content-type': 'application/json', ...cors } });
+  }) as typeof fetch;
+  return { fetchFn, calls };
+}
+
+function harness(per: Record<string, Opts> = {}) {
+  let t = 0;
+  const now = () => t;
+  const sleep = async (ms: number) => {
+    t += ms;
+  };
+  const f = fakeFetch(per, now);
+  const lines: string[] = [];
+  return { f, lines, opts: { rpcs: [A, B] as [string, string], origin: ORIGIN, log: (l: string) => lines.push(l), fetchImpl: f.fetchFn, now, sleep } };
+}
+
+const dirs: string[] = [];
+afterAll(() => {
+  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+});
+
+describe('solana-provider-probe: arguments', () => {
+  it('refuses one endpoint, the same origin twice, plain http off the loopback, a bad origin, half a send', async () => {
+    const log = () => undefined;
+    await expect(solanaProviderProbeCli(['--rpc', A, '--origin', ORIGIN], log)).rejects.toThrow(/exactly two/u);
+    await expect(solanaProviderProbeCli(['--rpc', `${A}/x`, '--rpc', `${A}/y`, '--origin', ORIGIN], log)).rejects.toThrow(/different origins/u);
+    await expect(solanaProviderProbeCli(['--rpc', 'http://a.example', '--rpc', B, '--origin', ORIGIN], log)).rejects.toThrow(/https/u);
+    await expect(solanaProviderProbeCli(['--rpc', A, '--rpc', B], log)).rejects.toThrow(/origin/u);
+    for (const bad of ['https://auth.example/', 'http://auth.example', 'auth.example']) await expect(solanaProviderProbeCli(['--rpc', A, '--rpc', B, '--origin', bad], log)).rejects.toThrow(/--origin/u);
+    await expect(solanaProviderProbeCli(['--rpc', A, '--rpc', B, '--origin', ORIGIN, '--from', FROM], log)).rejects.toThrow(/both --from and --to/u);
+    await expect(solanaProviderProbeCli(['--rpc', A, '--rpc', B, '--origin', ORIGIN, '--from', FROM, '--to', 'nope'], log)).rejects.toThrow(CliError);
+    await expect(solanaProviderProbeCli(['--rpc', A, '--rpc', B, '--origin', ORIGIN, '--from', FROM, '--to', FROM], log)).rejects.toThrow(/different/u);
+  });
+
+  it('its send: a plain SOL send of 1 lamport, as core’s own rule reads it', () => {
+    const t = solanaPlainTransfer(decodeSolanaMessage(plainSendMessage(FROM, TO, PROBE_LAMPORTS, BLOCKHASH)), FROM);
+    expect(t).toMatchObject({ ok: true, transfer: { from: FROM, to: TO, lamports: 1n, feeLamports: 5000n, recentBlockhash: BLOCKHASH, version: 'legacy' } });
+  });
+});
+
+describe('solana-provider-probe: a run', () => {
+  it('two good endpoints: every check passes, exit 0, and it reads only public data', async () => {
+    const h = harness();
+    expect(await solanaProviderProbe(h.opts), h.lines.join('\n')).toBe(0);
+    expect(h.lines.at(-1)).toBe('result: both endpoints support the Solana test run');
+    expect(h.lines).toContain(`${A}: devnet (genesis ${SOLANA_DEVNET_GENESIS_HASH})`);
+    expect(h.lines).toContain(`${A}: CORS ok for ${ORIGIN}`);
+    expect(h.lines).toContain('https://solana-devnet.other.example: CORS ok for https://auth.example');
+    expect(h.lines.some((l) => l.includes(`1 lamport from ${FROM} to ${TO}`) && l.includes('delinquent'))).toBe(true);
+    expect(h.lines.some((l) => l.startsWith('both together: the run'))).toBe(true);
+    expect(h.lines).toContain('Approve’s re-check: ok (both ran it again; neither says it fails)');
+    // Read-only: never a send, an airdrop or anything that changes state.
+    const methods = new Set(h.f.calls.map((c) => c.method));
+    for (const m of methods) expect(['OPTIONS', 'getGenesisHash', 'getVoteAccounts', 'getMultipleAccounts', 'getLatestBlockhash', 'simulateTransaction']).toContain(m);
+    // The simulation as the window asks it: no signature check, its own blockhash kept.
+    for (const c of h.f.calls.filter((x) => x.method === 'simulateTransaction')) expect(c.params[1]).toMatchObject({ sigVerify: false, replaceRecentBlockhash: false, encoding: 'base64' });
+    // Only the first endpoint is asked for the validators and the blockhash.
+    expect(h.f.calls.filter((c) => c.method === 'getVoteAccounts' || c.method === 'getLatestBlockhash').every((c) => c.origin === A)).toBe(true);
+  });
+
+  it('every request to one endpoint at least the spacing after the one before, the preflight included', async () => {
+    // The real clock (a fake one shared by two endpoints' waits would jump for both): a short spacing.
+    const f = fakeFetch({}, () => Date.now());
+    const lines: string[] = [];
+    expect(await solanaProviderProbe({ rpcs: [A, B], origin: ORIGIN, log: (l) => lines.push(l), fetchImpl: f.fetchFn, spacingMs: 40 })).toBe(0);
+    for (const origin of [A, 'https://solana-devnet.other.example']) {
+      const mine = f.calls.filter((c) => c.origin === origin);
+      expect(mine.length).toBeGreaterThan(5);
+      // A millisecond of slack for the clock's rounding. The one exception: the back-to-back preflight and POST.
+      const close = mine.slice(1).flatMap((c, i) => (c.at - (mine[i] as (typeof mine)[number]).at < 39 ? [[(mine[i] as (typeof mine)[number]).kind, c.kind]] : []));
+      expect(close, origin).toEqual([['OPTIONS', 'POST']]);
+    }
+  });
+
+  it('the preflight and the POST back to back, as a browser: reported, with what a one-a-second provider does to it', async () => {
+    const h = harness({ 'https://solana-devnet.other.example': { perSecond: true } });
+    // Still a pass: the window tries a refused call once more after the spacing.
+    expect(await solanaProviderProbe(h.opts)).toBe(0);
+    expect(h.lines).toContain(`${A}: back to back, as a browser: preflight 200, POST 200`);
+    expect(h.lines).toContain("https://solana-devnet.other.example: back to back, as a browser: preflight 200, POST 429: the window's first call there is refused and tried once more after the spacing");
+    const pair = h.f.calls.filter((c) => c.origin === 'https://solana-devnet.other.example' && c.at === h.f.calls.filter((x) => x.kind === 'OPTIONS' && x.origin === 'https://solana-devnet.other.example')[1]?.at);
+    expect(pair.map((c) => c.kind)).toEqual(['OPTIONS', 'POST']);
+  });
+
+  it('--from and --to: that send, and no validators asked', async () => {
+    const h = harness();
+    expect(await solanaProviderProbe({ ...h.opts, from: TO, to: FROM })).toBe(1);
+    expect(h.f.calls.some((c) => c.method === 'getVoteAccounts')).toBe(false);
+    expect(h.lines).toContain(`the send: 1 lamport from ${TO} to ${FROM}`);
+  });
+
+  it('an endpoint not on devnet: exit 1 at once, nothing else asked', async () => {
+    const h = harness({ 'https://solana-devnet.other.example': { genesis: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d' } });
+    expect(await solanaProviderProbe(h.opts)).toBe(1);
+    expect(h.lines.some((l) => l.includes('not devnet'))).toBe(true);
+    expect(h.f.calls.map((c) => c.method)).toEqual(['getGenesisHash', 'getGenesisHash']);
+  });
+
+  it('an endpoint without CORS for the window’s origin: a failed check', async () => {
+    const h = harness({ 'https://solana-devnet.other.example': { cors: false } });
+    expect(await solanaProviderProbe(h.opts)).toBe(1);
+    expect(h.lines.some((l) => l.startsWith('https://solana-devnet.other.example: CORS:') && l.includes("the window can't call it"))).toBe(true);
+  });
+
+  it('an endpoint over its rate limit: its own reading and the pair fail, exit 1', async () => {
+    const h = harness({ 'https://solana-devnet.other.example': { limitAfter: 2 } });
+    expect(await solanaProviderProbe(h.opts)).toBe(1);
+    expect(h.lines.some((l) => l.startsWith('https://solana-devnet.other.example alone: unavailable (refused)'))).toBe(true);
+    expect(h.lines.some((l) => l.startsWith('both together: unavailable (refused)'))).toBe(true);
+  });
+
+  it('a simulation that fails: said, exit 1', async () => {
+    const h = harness({ [A]: { simErr: 'BlockhashNotFound' }, 'https://solana-devnet.other.example': { simErr: 'BlockhashNotFound' } });
+    expect(await solanaProviderProbe(h.opts)).toBe(1);
+    expect(h.lines.some((l) => l.includes('the simulation failed: "BlockhashNotFound"'))).toBe(true);
+    expect(h.lines.some((l) => l.startsWith('both together: would_fail'))).toBe(true);
+  });
+
+  it('--record: every request and answer, and recordings.json marked as real', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'solana-probe-'));
+    dirs.push(dir);
+    const h = harness();
+    expect(await solanaProviderProbe({ ...h.opts, record: dir })).toBe(0);
+    const files = readdirSync(dir);
+    expect(files).toContain('recordings.json');
+    expect(files.some((f) => f.endsWith('-simulateTransaction.json'))).toBe(true);
+    const bundle = JSON.parse(readFileSync(join(dir, 'recordings.json'), 'utf8')) as { real: boolean; records: { request: { method: string } }[] };
+    expect(bundle.real).toBe(true);
+    // Every POST but the CORS checks' (two per endpoint).
+    expect(bundle.records.length).toBe(h.f.calls.filter((c) => c.kind === 'POST').length - 4);
+  });
+});
+
+describe('describeRead', () => {
+  const t = { from: FROM, to: TO, lamports: 1n, feeLamports: 5000n, recentBlockhash: BLOCKHASH, version: 'legacy' as const };
+  const a = (lamports: bigint) => ({ lamports, owner: SYSTEM, data: '', executable: false });
+  it('ok only when the sender falls by exactly the amount and the fee, and the recipient rises by the amount', () => {
+    expect(describeRead({ kind: 'read', beforeSlot: 1, slot: 2, before: [a(10_000n), a(0n)], simulation: { ok: true, after: [a(4_999n), a(1n)], pre: null, fee: null } }, t).ok).toBe(true);
+    expect(describeRead({ kind: 'read', beforeSlot: 1, slot: 2, before: [a(10_000n), a(0n)], simulation: { ok: true, after: [a(4_998n), a(1n)], pre: null, fee: null } }, t).line).toMatch(/fell by 5002/u);
+    expect(describeRead({ kind: 'unavailable', why: 'refused' }, t)).toEqual({ ok: false, line: 'unavailable (refused)' });
+  });
+});

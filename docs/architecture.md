@@ -1625,7 +1625,8 @@ reason: `solana_other_program`, `solana_not_one_instruction` (also a durable non
 AdvanceNonceAccount), `solana_not_a_transfer`, `solana_lookup_tables`, `solana_other_fee_payer`,
 `solana_other_signers`, `solana_send_to_self`, `solana_zero_amount`; bytes that don't decode are `invalid_request`.
 A Solana message names no network, so before any popup the vault asks every provider in the block (`vault/solana.ts`
-`SolanaView`), each time and at once: `getGenesisHash` (must be devnet's, `SOLANA_DEVNET_GENESIS_HASH` in core) and
+`SolanaView`), each time, the providers side by side and each one's two calls one after the other (nothing more of a
+provider that isn't devnet): `getGenesisHash` (must be devnet's, `SOLANA_DEVNET_GENESIS_HASH` in core) and
 `isBlockhashValid(recentBlockhash, {commitment: 'processed'})` (must be true on every one), with no credentials, no
 referrer and no redirects, each answer read up to `SOLANA_RPC_MAX_BYTES` (16 KiB) and refused past it; a provider that fails, answers out of shape or is another cluster is `api_unavailable`
 (`solana_rpc_unavailable`), a blockhash any of them doesn't vouch for is 4100 `solana_blockhash_unknown`. One
@@ -1672,6 +1673,49 @@ message"), a v0 message's "App ID" (base58, the app's claim), the size and the b
 `{address, signature: base58}`; the SDK resolves Wallet Standard's `{signature, signedMessage, publicKey}` as bytes,
 `signedMessage` always exactly the bytes sent. `hana.solana.offchainMessage(text)` builds the version 1 off-chain
 message of `text` for the user's address alone (`encodeSolanaOffchainMessageV1`).
+
+### Solana test run (phase 2, D1104, D1109; built, switched off in every env)
+
+The approval window can test-run a plain SOL send with two providers and say only when something is wrong. It is
+behind its own manifest block, `solana.preview` (`{rpc, rpcFallback}`, `packages/env/src/solana.ts`; with the
+`solana` switch, so only in a testnet `local*`/`sandbox*` env; no checked-in manifest has it). The build puts it into
+`HanaEnv.solanaPreview` (`gen-envs.ts`; the auth pages only, never the vault's envs) and its two origins into the
+auth Worker's `EVM_PREVIEW_ORIGINS` beside the EVM preview's (`pages-wrangler.ts` `previewOriginsVar`), so only
+`/approve`'s `connect-src` names them (`pages.ts` `previewOrigins`). It backs nothing: the vault's own devnet check
+(above) gates signing, and the test run never holds Approve.
+
+The engine is `@hana-id/core/solana-preview` (workspace only, not published): `solanaTestRunSource` asks each
+provider devnet's genesis hash (once per window page), `getMultipleAccounts([from, to])` and `simulateTransaction` of
+the unsigned transaction (the window's own bytes, re-decoded and checked against the transfer; `sigVerify: false`,
+`replaceRecentBlockhash: false`, both accounts asked back, `minContextSlot` the read's slot, commitment `confirmed`),
+each call to one provider at least `SOLANA_PROVIDER_SPACING_MS` (1.2 s) after the one before and never overlapping
+(OnFinality's keyless endpoint takes one request a second, its CORS preflight counted), one failed call tried once
+more, the two providers side by side, through the EVM preview's `fetchTransport` (no credentials, referrer or cache;
+answers size-capped: one over the cap is its own `too_large`, not tried again). `parse.ts` is strict (lamports past
+2^53, a non-null `replacementBlockhash`, pre-balances not exactly one per account key, a simulation slot below the
+read's, or a wrong shape are malformed). `agreeSolanaReads` (`agree.ts`) is the rule:
+
+| The two answers | Result |
+|---|---|
+| either unavailable (network, timeout, refused, malformed, unsupported, not devnet), or more than 32 slots apart | unavailable |
+| one fails, the other succeeds | disagree |
+| both fail | would fail (for want of funds only when both name the same funds error) |
+| both succeed, every watched account (lamports, owner, data, executable) the same before and after, the same pre-balances and fee | the run |
+| both succeed, anything else differs | asked once more at the larger of the four slots; then disagree |
+
+`solanaTestRunView` (`view.ts`) turns it into the EVM preview's view: nothing for a run that is exactly the card
+(`notAsShown` false: the sender's balance changes by exactly −amount −fee and the recipient's by exactly +amount,
+counted from the simulation's own pre-balances, and neither account's owner, data or executable flag changes); for
+anything else, either way, the red "more leaving" line with one SOL row for the sender; would fail is
+the amber would-fail line (its SOL wording for funds); disagree the amber "didn't agree" line; unavailable nothing.
+The window's side is `packages/web/src/auth/preview/solana-test-run.ts` (`solanaWindowPreview`, a `WindowPreview` as
+the EVM one): its slot is hidden until there is a line (no loading or quiet line), the run has 10 s, a red line
+raises the buttons to red (D1049) and restarts the Approve guard. Approve's re-check, only after a run older than
+`RECHECK_AFTER_MS` (10 s), simulates once more per provider within 3 s with "Checking it again before you approve…";
+only both now failing stops the press (would fail, "This changed since you opened it"), and the next press goes
+through. The digest and what is signed are never touched. Any page in the browser can silence the run by spending
+OnFinality's one-a-second keyless limit (docs/security.md, mainnet-readiness row 7.27). The probe `scripts/solana-provider-probe.ts`
+(docs/operations.md "Solana test run") checks a pair of endpoints by hand.
 
 ### Sui requests (phase 1, D1095, D1103; personal messages, phase 2a, D1112, D1111; built, switched off in every env)
 
@@ -1726,28 +1770,28 @@ transaction": To, Amount (SUI and MIST), Max fee (SUI and MIST) and Transaction 
 bytes) and returns `{bytes, signature, digest}` (`signature` base64 of `0x00 ‖ signature ‖ public key`, `digest` the
 transaction's base58 id), ready for `executeTransaction`.
 
-**Personal messages (phase 2a, D1112, D1111).** `sui_signPersonalMessage {message}` (base64 of the bytes; the port takes any
-size up to the sign cap, an empty one included, so the vault can say why it refuses one). Approval kind `sui_message`,
-no context (a message names no network), never auto-approved (`NEVER_AUTO_APPROVED_KINDS`), no provider asked. The
-signer (`sui/sign.ts` `signSuiPersonalMessage`) signs Ed25519 over BLAKE2b-256(`[3, 0, 0]` ‖ ULEB128(length) ‖ bytes),
-Sui's personal-message intent and the message as a BCS byte vector (`sui/message.ts` `suiPersonalMessageSigningDigest`,
-tested byte for byte against `@mysten/sui`'s `Ed25519Keypair.signPersonalMessage` and
-`verifyPersonalMessageSignature`); a transaction is signed under `[0, 0, 0]`, so the two never stand for each other.
-`sui/message.ts` `classifySuiMessage` (the same function in the vault before any popup, in the window on its own
-decode, and in the signer) signs readable text only, 1 to 65,535 bytes: not starting with `hana-id`, valid UTF-8 and
-readable by Solana's strict text rule, the same function (`solana/message.ts` `readableText`: display-safe, no
+**Personal messages (phase 2a, D1112, D1111).** `sui_signPersonalMessage {message}` (base64 of the bytes; the port
+takes any size up to the sign cap, an empty one included, so the vault can say why it refuses one). Approval kind
+`sui_message`, no context (a message names no network), never auto-approved (`NEVER_AUTO_APPROVED_KINDS`), no provider
+asked. The signer (`sui/sign.ts` `signSuiPersonalMessage`) signs Ed25519 over BLAKE2b-256(`[3, 0, 0]` ‖
+ULEB128(length) ‖ bytes), Sui's personal-message intent and the message as a BCS byte vector (`sui/message.ts`
+`suiPersonalMessageSigningDigest`, tested byte for byte against `@mysten/sui`'s `Ed25519Keypair.signPersonalMessage`
+and `verifyPersonalMessageSignature`); a transaction is signed under `[0, 0, 0]`, so the two never stand for each
+other. `sui/message.ts` `classifySuiMessage` (the same function in the vault before any popup, in the window on its
+own decode, and in the signer) signs readable text only, 1 to 65,535 bytes: not starting with `hana-id`, valid UTF-8
+and readable by Solana's strict text rule, the same function (`solana/message.ts` `readableText`: display-safe, no
 default-ignorable code point, no blank-looking character, no lone `\r`, no enclosing or overlay mark, at most
 `SOLANA_MAX_MARKS` combining marks in a row), and, if Solana's loose sign-in detector (`signInHeaderIn`, letters only
 over the whole text) finds the Sui header's words, the first line ending exactly " wants you to sign in with your Sui
 account:" after a domain that isn't empty or blank. No first-byte rule (Solana's is about transactions). Everything
 else is refused before any popup, 4100 with the approved words and its reason: `sui_message_empty`,
 `sui_message_too_long`, `sui_message_reserved` (Solana's words), `sui_message_not_text` (unreadable bytes are refused,
-never shown raw; an inexact sign-in too). The window shows it as `personal_sign`: "{App} wants you to sign a
-message", the text in full, the blue note that the signature counts everywhere, no network row; a first line with the
-exact header gives "{App} wants you to sign in to {domain}" (a leading `http(s)://` taken off) and its amber line
-unless the domain is exactly the page's host. The fold: "Sui message", the size and the bytes. The vault answers
-`{address, signature}` (`signature` base64 of `0x00 ‖ signature ‖ public key`); the SDK resolves the Wallet
-Standard's `{bytes, signature}`, `bytes` always exactly the base64 of what was sent.
+never shown raw; an inexact sign-in too). The window shows it as `personal_sign`: "{App} wants you to sign a message",
+the text in full, the blue note that the signature counts everywhere, no network row; a first line with the exact
+header gives "{App} wants you to sign in to {domain}" (a leading `http(s)://` taken off) and its amber line unless the
+domain is exactly the page's host. The fold: "Sui message", the size and the bytes. The vault answers `{address,
+signature}` (`signature` base64 of `0x00 ‖ signature ‖ public key`); the SDK resolves the Wallet Standard's `{bytes,
+signature}`, `bytes` always exactly the base64 of what was sent.
 
 ### EVM sponsored actions: core module (D833, D846)
 

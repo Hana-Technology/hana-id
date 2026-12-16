@@ -317,3 +317,43 @@ export function tokenSendBase64(hana: FakeHana): string {
     hana.sui.tokenSend({ coinType: TOKEN_TYPE, to: RECIPIENT, amount: 250_000n, coins: [TOKEN_COIN], gasPrice: PRICE, gasBudget: BUDGET, gasPayment: [GAS_COIN] }),
   );
 }
+
+/** The vault's answer to sui_signTransaction. */
+export interface SuiSignAnswer {
+  bytes: string;
+  signature: string;
+  digest: string;
+}
+
+/**
+ * Vault answers that aren't the bytes asked for, signed by the account's key: each must be refused (4100) by both
+ * entries before anything is returned or executed (sui-sign.ts, core suiTransactionSignedBy).
+ */
+export async function suiAnswerTampers(): Promise<[string, (r: SuiSignAnswer) => SuiSignAnswer][]> {
+  const other = signSuiTransfer(SEED, await plainSend({}, 7n).build());
+  const flip = (text: string, at: number): string => {
+    const b = base64Decode(text);
+    b[at]! ^= 1;
+    return base64Encode(b);
+  };
+  return [
+    ['other bytes, signed by the account’s key', () => other],
+    ['other bytes beside the signature of ours', (r) => ({ ...r, bytes: other.bytes })],
+    ['a signature that doesn’t verify', (r) => ({ ...r, signature: flip(r.signature, 10) })],
+    ['another digest', (r) => ({ ...r, digest: other.digest })],
+    ['ours beside another key', (r) => {
+      const b = base64Decode(r.signature);
+      b.set(OTHER_KEY, 65);
+      return { ...r, signature: base64Encode(b) };
+    }],
+  ];
+}
+
+/** The vault, its sui_signTransaction answers changed by `tamper`. */
+export function tamperSuiAnswers(vault: FakeSuiVault, tamper: (r: SuiSignAnswer) => SuiSignAnswer): void {
+  const honest = vault.request;
+  vault.request = async (method: string, params?: unknown) => {
+    const r = await honest(method, params);
+    return method === 'sui_signTransaction' ? tamper(r as SuiSignAnswer) : r;
+  };
+}

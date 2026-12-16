@@ -27,13 +27,13 @@ import type { ApprovalTicket, HanaAddresses } from '@hana-id/web';
 import { HANA_ID_NAME, HanaError, RpcCode } from '@hana-id/web';
 import { httpUrl } from './http.ts';
 import {
+  NOT_OURS,
   SODAX_SUI_CHAINS,
   type SodaxSuiHana,
   type SodaxSuiNetwork,
   type SuiLibrary,
-  buildSuiTransaction,
+  signSuiAppTransaction,
   signSuiMessage,
-  signSuiTransaction,
   signedBy,
   suiAccount,
   suiNetwork,
@@ -120,12 +120,8 @@ const ACCOUNT_FEATURES = Object.freeze(['sui:signTransaction', 'sui:signPersonal
 
 /** Developer-facing: the wallet was unregistered (as the Solana entry's). */
 const UNREGISTERED = 'This Journear Passport wallet was unregistered';
-/** The words hana.ethereum uses for an account that isn't the user's (as the Solana entry's). */
-const NOT_OURS = 'The address is not the Journear Passport account';
 /** Developer-facing: a `sui:signTransaction` input of the wrong shape. */
 const SIGN_TRANSACTION_SHAPE = 'signTransaction takes { transaction, account, chain }';
-/** Developer-facing: the transaction's `toJSON()` resolved something that isn't a string. */
-const TRANSACTION_JSON = 'transaction.toJSON() must resolve a string (Transaction JSON or base64 bytes)';
 /** Developer-facing: the Wallet Standard message is bytes only (hana.sui also takes text; this path doesn't). */
 const MESSAGE_BYTES = 'message must be bytes (a Uint8Array)';
 
@@ -270,34 +266,12 @@ export function createSodaxSuiWallet(hana: SodaxSuiHana, config: SodaxSuiWalletC
       if (ours(input) !== address) throw new HanaError(ErrorCode.unauthorized, NOT_OURS);
       signal?.throwIfAborted();
     };
-    // Before the vault, an abort ends the wait at once (and the window prepared for it closes). Once the vault shows the
-    // request, its window is the user's to answer: an abort then only drops the result (`still()` after it).
-    const unlessAborted = <T>(p: Promise<T>): Promise<T> => {
-      if (signal === undefined) return p;
-      const s = signal;
-      let onAbort: () => void = () => {};
-      const aborted = new Promise<never>((_, reject) => {
-        onAbort = () => reject(s.reason);
-        s.addEventListener('abort', onAbort, { once: true });
-      });
-      return Promise.race([p, aborted]).finally(() => s.removeEventListener('abort', onAbort));
-    };
-    const run = (async (): Promise<SodaxSuiSigned> => {
-      const serialized = await unlessAborted(toJSON());
-      still();
-      if (typeof serialized !== 'string') throw new HanaError(RpcCode.invalidParams, TRANSACTION_JSON);
-      const lib = await unlessAborted(deps.loadSui());
-      still();
-      const client = await unlessAborted(node(lib));
-      still();
-      const bytes = await unlessAborted(buildSuiTransaction(lib, client, serialized, address));
-      still();
-      const signed = await signSuiTransaction(hana, network, address, bytes);
-      still();
-      // The vault signs with the session's key: a user switched meanwhile is not the account asked for.
-      if (!signedBy(signed.signature, address)) throw new HanaError(ErrorCode.unauthorized, NOT_OURS);
-      return { bytes: signed.bytes, signature: signed.signature };
-    })();
+    // The shared steps (sui-sign.ts): before the vault an abort ends the wait at once (and the window prepared for it
+    // closes); once the vault shows the request, its window is the user's to answer, and an abort only drops the result.
+    const run = signSuiAppTransaction({ hana, network, address, toJSON, loadSui: deps.loadSui, node, still, signal }).then(({ signed }) => ({
+      bytes: signed.bytes,
+      signature: signed.signature,
+    }));
     // A request that fails before the vault claims the window closes it (one the vault claimed is the vault's to close).
     run.catch(() => ticket?.cancel());
     return run;

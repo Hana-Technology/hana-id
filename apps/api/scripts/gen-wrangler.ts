@@ -302,8 +302,9 @@ export function wranglerConfig(m: Manifest, d1Id: string, opts: { usageHyperdriv
     // network hop (D95).
     ratelimits: [...VAULT_RATE_LIMITS, ...IDENTITY_RATE_LIMITS, ...PLATFORM_RATE_LIMITS].map((r) => ({ name: r.name, namespace_id: r.namespace_id, simple: { ...r.simple } })),
     // Every minute since D1077, one trigger (the free plan allows 5 per account): every run refreshes the sessions floor;
-    // the quarter-hour runs sync Google's JWKS with hana-signer (proposals and matured executions, src/issuer-keys.ts)
-    // and record the JWKS kids; the run at :00 also does vault maintenance (src/index.ts isHourlyRun).
+    // the other jobs each have their minutes, so no run passes the call budget (D1141, src/cron-schedule.ts): the
+    // quarter-hour runs sync Google's JWKS with hana-signer, :01 does the usage ledger, :05 the safety checks, :10 vault
+    // maintenance and the other hourly D1 jobs. Every env needs this trigger: a quarter-hour one never runs :01, :05 or :10.
     triggers: { crons: ['* * * * *'] },
   };
 }

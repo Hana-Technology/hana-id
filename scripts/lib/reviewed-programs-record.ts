@@ -749,8 +749,8 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
         { label: 'validatorsThreshold', slot: '0x4', value: numberWord(2) },
       ],
     },
-    // Its nonce read 24 on both providers (nonce() at block 533,940,518; slot 5 at 533,941,660), 2026-12-16 UTC, and
-    // again at 21:23Z (block 533,959,115), both agreeing (D1140).
+    // Its nonce read 2026-12-16T19:58Z at Arbitrum block 533,940,518, again 21:18Z at 533,958,157 (`nonce()` and slot
+    // 5) and again 21:23Z at 533,959,115, both providers agreeing (D1140).
     safe('arbitrum', { nonce: 24 }),
     // Its settings and rate limit read 2026-12-16 at about 21:52Z (block 533,965,080), both providers agreeing; the rate
     // limit's implementation is 11,929 bytes.

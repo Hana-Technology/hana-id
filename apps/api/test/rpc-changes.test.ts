@@ -2,6 +2,7 @@
 // staff and by the link, waivers, expedite, versions, drift, the 20-origin and one-pending rules; "Apps, scopes" for
 // createApp, assignScopeOrg, deleteApp and the security contacts; "Settings, keys"): through the AdminRpc and
 // ConsoleRpc entrypoints, against local D1 with the 0001–0008 migrations.
+import { HOURLY_MINUTE } from '../src/cron-schedule.ts';
 import { createExecutionContext, createScheduledController, waitOnExecutionContext } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -450,8 +451,8 @@ describe('drift detection', () => {
     chain();
     const app = await orgApp({ live: true });
     await env.DB.prepare("UPDATE apps SET raw_sign_pending = 'approval', raw_sign_effective_at = 1 WHERE id = ?1").bind(app.id).run();
-    // The hourly run is the one at minute 0 (D1077's 1-minute cron).
-    const hourly = Math.floor(Date.now() / HOUR) * HOUR;
+    // The hourly run is the one at minute 10 (D1077's 1-minute cron, D1141's spread).
+    const hourly = Math.floor(Date.now() / HOUR) * HOUR + HOURLY_MINUTE * 60_000;
     const ctx = createExecutionContext();
     await worker.scheduled(createScheduledController({ cron: '*/15 * * * *', scheduledTime: hourly }), env, ctx).catch(() => undefined);
     await waitOnExecutionContext(ctx);

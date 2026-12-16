@@ -1877,21 +1877,26 @@ for every receipt at EXECUTED_OPTIMISTIC and summed the transaction's and every 
 relay that certainly never ran (`near_rejected`, `relayer_busy` with a hash: `not_executed`, nothing burnt). Every
 other record (a contract or delegate failure, a timeout, an RPC error) is read by the cron. A failed write is parked
 in a bounded queue on the RateLimiter object `near-relay:billing` (500) and written by the cron; a result with no hash,
-or a park that fails, is counted as a miss. **The cron** (every run, isolated: nothing it throws reaches the other
-jobs): at most 10 outside fetches through a client of its own (one endpoint a call, its own health: it never marks an
+or a park that fails, is counted as a miss. **The cron** (at :01, :16, :31 and :46, D1141; isolated: nothing it throws reaches
+the other jobs): at most 10 outside fetches through a client of its own (one endpoint a call, its own health: it never marks an
 endpoint down for the relay); writes the parked records (a row D1 refuses for good, a constraint or bind-type error or a write
 INSERT OR IGNORE skipped with its row absent, is counted as a miss and dropped so it can't block the queue; the relay's
 own write counts such a row as a miss at once); once a UTC day reads each relay key's nonce (`view_access_key`:
-the nonce of the key's last transaction the chain included) and, when it moved since the day before, requires a record
+the nonce of the key's last transaction the chain included; a key is done for the day only once its nonce was read,
+compared and marked, so a read that failed, had no room in the budget or was refused by the platform, or whose result
+the store couldn't keep (`store_unavailable`), is logged, `near_billing_nonce_unread`, and read again by the next run;
+a key the relay account doesn't hold is logged `near_billing_key_missing` `relay_key_missing`; a key unread yesterday
+and today counts in `uncheckedKeys`) and, when it moved since the day before, requires a record
 with that nonce (any outcome but `not_executed`), else counts one `unrecordedLast` for the key (it proves the most
 recent transaction per key per day has a record, not every one: nonces jump with the relay key object's reservations
 and refused transactions, so gaps can't be counted); reads due records oldest `next_try_at` first with `tx` `wait_until: 'NONE'`, final only when the node says
 `FINAL` (status: `failed` when the transaction or the user's own action failed, `executed` with `had_failed_receipt`
 when only a later callback receipt did), else again later, doubling from a minute to six hours; a record is `unknown`
-only after 8 actual reads and six hours (one starved of budget is only late); fills block height and time with what
+only after 8 actual reads and six hours (one starved of budget, or whose read the platform refused, keeps its tries
+and is only late); fills block height and time with what
 budget is left; copies final records to the usage ledger (`usage.record_near_relayed`, migrations-usage 0010).
-`near_billing_late` once a UTC day with `{misses, parked, notFinal, unmirrored, unrecordedLast}` (not final six hours on;
-not copied an hour on). D1 rows written per relay: about 5 for the usual final-at-once record (the insert: the row and
+`near_billing_late` once a UTC day with `{misses, parked, notFinal, unmirrored, unrecordedLast, uncheckedKeys}` (not
+final six hours on; not copied an hour on; relay keys whose nonce went unread all of yesterday and so far today). D1 rows written per relay: about 5 for the usual final-at-once record (the insert: the row and
 its two index entries; the ledger copy's mark: the row and its to-do entry), one or two more for a record read at
 FINAL. Throughput: 96 runs a day × 10 fetches, up to 960 FINAL reads a day; a backlog above it waits and is alerted
 late, never marked `unknown` for want of reads. Never pruned; kept through a user's erasure. Records exist only from
@@ -2973,7 +2978,7 @@ no budget, plus:
 | `evmRelayAct` (D843) | `{chainId, tool: 'resume'\|'cancel'\|'close'\|'fill'\|'adopt_nonce', slot?, note, seen: {haltSince, lastStaffSeq}, keyConfirmed?: true}` (`slot` for every tool but `resume`, a safe integer ≥ 0; `note` trimmed, 10–300 characters, one line, no control, zero-width, bidirectional or invisible-operator characters; `keyConfirmed` for `resume` only) → `{result: {done, refused, relayer}}`. Refused before the relayer, as a value: `not_past_deadline` (a Cancel of a slot before its time limit, outside a `stuck_past_deadline` halt), `key_confirmation_required` (a Resume after a halt that means the key may be someone else's, console-core `needsKeyConfirmation`: `isLeakHalt` or the relayer's `leakSeen` mark, without `keyConfirmed`; the relayer's `staffResume(…, keyConfirmed)` refuses the same on its own; with it, the relayer's note starts "[An engineer confirmed the key is safe or replaced]"). Then the one relayer staff tool as the staffer (`who` = their email; `close` with `consumed_elsewhere`), given `seen`: the relayer checks it inside its queue (`version_conflict`), so two simultaneous calls on one view run once. An unknown tool is refused, never mapped to another. `refused`: the relayer's reason (its answer is final; nothing is retried), a coded error's code, or `unknown` when the call failed (whether it acted is in its staff log). Staff only; the admin Worker audits before and after |
 | `neonAdminRun` (D872) | `{key: 'cron.last_run'\|'ledger_cron.last_run'\|'ledger.health'}` → `{run: {value, updatedAt} \| null}`: a run's record as `neonWake` stored it; the 5-minute run's catch-up decision at `opsEveryMinutes` 15 (no Neon). `system` or `hana` |
 | `neonWake` (D872) | `{startMs, endMs, runs?: [{key: 'cron.last_run'\|'ledger_cron.last_run'\|'ledger.health', value}] ≤ 3}` (`endMs` ≥ `startMs`, at most 15 minutes after; each `value` JSON, 2–4096 characters; `startMs` within an hour of the API's clock, else `bad_request`) → `{noted}`: the admin Worker had the usage ledger open from `startMs` to `endMs` (a cron run, a staff page). With `NEON_PLAN` it is noted as a wake-up (`neon_compute`; `neon_compute_high` at 70% and 90% of the month's estimate) and the runs' records kept (`neon_admin_runs`, a newer one only); without it `{noted: false}` and nothing is written. `system` (the crons) or `hana`. No user data |
-| `systemStatus` (D425) | `{}` → `{build, hotDb: {ok, latencyMs}, jwksSync: [{job, atMs, outcome, detail}] \| null, notices: {pending, oldestAt, truncated} \| null, relayerKeys: [{pool, publicKey}] \| null, governance: {ok: true, snapshot} \| {ok: false, code}, evmRelay?}` (`evmRelay`, D843: always sent: `{state: 'absent', chains: []}` without `evm.sponsor`, nothing read; `{state: 'bad_config', chains: []}` when the API refuses the block; `{state: 'timeout', chains: []}` when the reads took longer than 6 s (only this part); else `{state: 'on', chains: [{chainId, readAt, relayerAddress, key: 'ok'\|'missing'\|'wrong', readEndpoint: 'keyed'\|'public'\|'missing', lowBalanceWei, dailyBudgetWei, oneSendWorstWei, budget: {ok: true, spentWei} \| {ok: false, code} (the env's day budget as the handlers count it, its RateLimiter read only), relayer: {ok, started, signerAddress, halted: {reason, since, slot, code} \| null, waiting, awaitingConfirmation, oldestWaitingMs, oldestNotTakenMs, nextSlot, spentTodayWei, unconfirmedRefusals, lastStaffSeq, staffLog (5; an entry's `auto: true` when the relayer restarted itself, D890), autoRestart: {limit, today, recent, pause: {blocked, restartWei, resumeWei, otherSeen, check: {at, blocked, balanceWei, streak} \| null} \| null} (D890; `halted.reason` may be `relayer_has_code`, a leak type, after its review)} \| {ok: false, code}, balance, helper: {address, pinnedCodeHash, codeHash, matches} \| {ok: false, code}}]}`: the relayer object's staff status, `eth_getBalance` of the relayer and `eth_getCode` of the pinned delegate, each failing on its own): the admin's System status page in one call. `build` the deployed `HANA_BUILD` (null unstamped); `hotDb` a timed `SELECT 1`; `jwksSync` the Google-key sync's last run per provider (`issuer_key_sync_runs`, written by every 15-minute cron run); `notices` the guarded changes pending and unannounced (at most 100 counted); `relayerKeys` public keys only; `governance` the `GET /v1/governance` snapshot (its 10 s isolate cache) or why not; `nearRelay` (D784–D786, `apps/api/src/near/relay-status.ts`) `{state: 'off' \| 'bad_config' \| 'no_keys' \| 'bad_keys' \| 'on', offReason: 'none' \| 'no_receivers' \| 'not_testnet' \| null, readAt, account, lowBalanceYocto, dailyBudgetYocto, budgetAlertPct, chain: {ok: true, exists, availableYocto, fullAccessKeys} \| {ok: false, code} \| null, keys: {configured, missing: [publicKey]} \| null, spend: {ok: true, day, spentYocto} \| {ok: false, code} \| null}`: the relay read live (two NEAR reads of `near.relay.account`, `availableYocto` its amount less storage, and one RateLimiter `spent` of the env budget's UTC day under a 2.5 s deadline, past which `spend` is `{ok: false, code: 'rate_limiter_unavailable'}`; nothing read when off or `bad_config`), the API's relay keys compared by public key inside the API (no secret in the answer), amounts in yocto. Each part fails on its own (a D1 failure is `ok: false` / null, never a thrown call). `hana` only, read-only, no user data (`apps/api/src/system-status.ts`) `neon` (D872): `{state: 'off'}` without `NEON_PLAN` (nothing read); `{state: 'error'}` when D1 fails; else `{state: 'on', plan: {computeHoursPerMonth, computeUnits}, readAt, month, row: {firstAt, closedMs, winStart, winEnd, windows, alerted, updatedAt} \| null, runs: {'cron.last_run'?, 'ledger_cron.last_run'?, 'ledger.health'?: {value (the run's JSON), updatedAt}}}` (two D1 reads of `neon_compute` and `neon_admin_runs`). |
+| `systemStatus` (D425) | `{}` → `{build, hotDb: {ok, latencyMs}, jwksSync: [{job, atMs, outcome, detail}] \| null, notices: {pending, oldestAt, truncated} \| null, relayerKeys: [{pool, publicKey}] \| null, governance: {ok: true, snapshot} \| {ok: false, code}, evmRelay?}` (`evmRelay`, D843: always sent: `{state: 'absent', chains: []}` without `evm.sponsor`, nothing read; `{state: 'bad_config', chains: []}` when the API refuses the block; `{state: 'timeout', chains: []}` when the reads took longer than 6 s (only this part); else `{state: 'on', chains: [{chainId, readAt, relayerAddress, key: 'ok'\|'missing'\|'wrong', readEndpoint: 'keyed'\|'public'\|'missing', lowBalanceWei, dailyBudgetWei, oneSendWorstWei, budget: {ok: true, spentWei} \| {ok: false, code} (the env's day budget as the handlers count it, its RateLimiter read only), relayer: {ok, started, signerAddress, halted: {reason, since, slot, code} \| null, waiting, awaitingConfirmation, oldestWaitingMs, oldestNotTakenMs, nextSlot, spentTodayWei, unconfirmedRefusals, lastStaffSeq, staffLog (5; an entry's `auto: true` when the relayer restarted itself, D890), autoRestart: {limit, today, recent, pause: {blocked, restartWei, resumeWei, otherSeen, check: {at, blocked, balanceWei, streak} \| null} \| null} (D890; `halted.reason` may be `relayer_has_code`, a leak type, after its review)} \| {ok: false, code}, balance, helper: {address, pinnedCodeHash, codeHash, matches} \| {ok: false, code}}]}`: the relayer object's staff status, `eth_getBalance` of the relayer and `eth_getCode` of the pinned delegate, each failing on its own): the admin's System status page in one call. `build` the deployed `HANA_BUILD` (null unstamped); `hotDb` a timed `SELECT 1`; `jwksSync` the Google-key sync's last run per provider (`issuer_key_sync_runs`, written by every 15-minute cron run); `notices` the guarded changes pending and unannounced (at most 100 counted); `relayerKeys` public keys only; `governance` the `GET /v1/governance` snapshot (its 10 s isolate cache) or why not; `nearRelay` (D784–D786, `apps/api/src/near/relay-status.ts`) `{state: 'off' \| 'bad_config' \| 'no_keys' \| 'bad_keys' \| 'on', offReason: 'none' \| 'no_receivers' \| 'not_testnet' \| null, readAt, account, lowBalanceYocto, dailyBudgetYocto, budgetAlertPct, chain: {ok: true, exists, availableYocto, fullAccessKeys} \| {ok: false, code} \| null, keys: {configured, missing: [publicKey]} \| null, spend: {ok: true, day, spentYocto} \| {ok: false, code} \| null}`: the relay read live (two NEAR reads of `near.relay.account`, `availableYocto` its amount less storage, and one RateLimiter `spent` of the env budget's UTC day under a 2.5 s deadline, past which `spend` is `{ok: false, code: 'rate_limiter_unavailable'}`; nothing read when off or `bad_config`), the API's relay keys compared by public key inside the API (no secret in the answer), amounts in yocto. Each part fails on its own (a D1 failure is `ok: false` / null, never a thrown call). `hana` only, read-only, no user data (`apps/api/src/system-status.ts`) `neon` (D872): `{state: 'off'}` without `NEON_PLAN` (nothing read); `{state: 'error'}` when D1 fails; else `{state: 'on', plan: {computeHoursPerMonth, computeUnits}, readAt, month, row: {firstAt, closedMs, winStart, winEnd, windows, alerted, updatedAt} \| null, runs: {'cron.last_run'?, 'ledger_cron.last_run'?, 'ledger.health'?: {value (the run's JSON), updatedAt}}}` (two D1 reads of `neon_compute` and `neon_admin_runs`). `usageRollup` (D1132): `{okAt, failingSince, lastCode, createdAt}` from `usage_rollup_state` (one D1 read; times and a code only), null when that read fails. |
 | `refreshSessionsFloor` (D1077) | `{}` (strict: a value is `400 bad_request`) → `{floor: {floorMs, checkedAt, goodReads, failedReads, providers, sharesEnded, sweepDone}}` (`sweepDone`: `null` when no sweep was due, `false` when one goes on at the next run; `providers` since D1082: one `{host, ok, reason?, status?, step?, blockAgeMs?, retries?}` per endpoint, `NEAR_RPC` first, hosts only): staff's "refresh now" after the owner's `set_sessions_valid_from_ms`, the minute's job run at once ("Cron"). It carries no value: the floor comes from the chain only, and is never lowered. Staff only |
 | `listUsers`, `getUser`, `findUsers` (W) | The wallet directory for staff (D315): `listUsers({orgId?, scopeId?, cursor?, limit ≤ 200})`, `getUser({userId})` or `getUser({internalId})`, exactly one (`not_found`), `findUsers({query, provider?})` (a Stellar, EVM, NEAR or Solana address: every user listing it; a User ID `u1_…`; an internal id `hu_…`, any case; a Support ID, any case, with or without `HANA-` and dashes: every user it is the short form of; since D925 a User ID or Support ID also finds the person whose `end_user_apps` row holds it, an app's own; else a sub, which `provider` narrows and forces), at most 50. A `StaffUser` is `{userId, supportId, internalId, scopeId, orgId, createdAt, lastSeenAt, identities: [{provider, sub, identityKey, role, status, effectiveAt, firstSeenAt, observedAt, directoryKey, name}], name, wallets: [{chain, address, keyIndex, firstSeenAt, lastUsedAt, sharedWith}]}`. `status` is read at answer time (a pending member past `effectiveAt` is `active`). `getUser` and `findUsers` (and so `supportLookup`) add `events` (D428, D430): the user's own rows of `user_events` by internal id, `{kind: 'key_exported' \| 'mainnet_signature', appId, chain, network, address, usdMicros, at}`, newest first, up to 20 **of each kind** (one `ROW_NUMBER()` per user and kind, so reported signatures never push an export out; empty before migration 0013); `listUsers` doesn't. The email isn't here: `directoryKey` `{provider, sub}` is the key for D275's `DirectoryRpc` (C8b). `name` (D714) is `{givenName, familyName}` or null: each identity's Hana Home name whatever the user shared, and the user's the root's, else the first identity's that has one |
 | `profileNames` (D714) | `{identities: [{provider, sub}] 1..50}` → `{names: [{provider, sub, givenName, familyName}]}`: the Users screen's names for the issuer directory's rows (the issuer doesn't hold names); identities with no name left out. One SELECT of `home_profiles`. `hana` only |
@@ -3284,7 +3289,8 @@ below). Address impact: none.
 | `POST /v1/platform/credential/revoke` | `{reason?}` (one line, ≤ 200 characters; `{}` for none) | `200 {revokedAt, requestId}` | The key stops at once and every web address it proposed that still waits is cancelled in the same batch (D918's revocation with the `platform` actor: `platform.key_revoked` and `change.cancelled`, actor id the key's). Allowed while the org's switch is off and while the org is frozen (L5). **A valid revoke** (its body as above) skips check 8's other limits and the nonce cap, since it can succeed once per key; it is held only to its own window, 10 a minute per key (while a revocation can't land, a D1 error, they can't pile up), and if it doesn't stop the key (a concurrent revoke landed first, an error) it is charged to the key's windows afterwards. **An invalid one** (a body that isn't a JSON object, or has anything but a valid `reason`) is an ordinary call: check 8 holds it (`429` past the key's 60 a minute) and, if admitted, it answers `400` and is recorded. `Idempotency-Key` optional; with one, the ledger request id is `pf_` + base64url(sha256(org id ‖ 0x00 ‖ key id ‖ 0x00 ‖ Idempotency-Key))[0..32] (after PR 156's review, F4: the key id is in it, so one Idempotency-Key can stop each of the org's keys; P4's app writes keep A9's org-wide id, where a retry from the org's other key is `conflict`). **A `401` after you sent a revoke means the key is stopped** (an earlier attempt landed, or someone else stopped it): check the key in the partner portal. Cost 11 |
 
 No route registers, accepts, confirms or brings back a key, confirms a web address, or reaches `ConsoleRpc` or
-`AdminRpc`; every path under `/v1/platform` that isn't one of these two or P4's nine (below) is `404 not_found`, and so
+`AdminRpc`; every path under `/v1/platform` that isn't one of these two, P4's nine or the usage report's two (below)
+is `404 not_found`, and so
 is a path parameter of the wrong form (`apps/api/test/platform-request.test.ts`, "what an authenticated platform request
 can reach").
 
@@ -3345,7 +3351,7 @@ pair in each env.
 | 5 | The body read (all of it within 5 s, `PLATFORM_REQUEST_LIMITS.bodyDeadlineMs`, D935 H1) and hashed; the clock read again and check 4 again at that time; the key id on the announced list (else no D1 read), then the key in force **in this env** (announced, its date passed, not expired, not revoked: `KEY_IN_FORCE`), its stored point importing, the signature verified with its public key; every later check and record uses the time read after the body | a slower body `400 bad_request` (the same for every key id), a timestamp now past ±60 s `400 stale_request`; else `401 unauthenticated`, whatever the reason |
 | 6 | The org's platform switch on (`platform_orgs.enabled`; no row: off), then the org not frozen (the API's mirror `platform_orgs.frozen`, D918). The self-revoke passes both | `403 platform_off`; `403 forbidden` |
 | 7 | For the self-revoke, its body checked first. The nonce, reserved until timestamp + 120 s on `platform-nonce:<keyId>` (pinned: its name ends `@<DO_LOCATION_HINT>`); at most 300 fresh nonces a minute per key, a valid self-revoke outside that cap; refused instead when the nonce object's clock is already past timestamp + 60 s (D935, L1: a stall after the checks) | `409 request_replayed`; `429 rate_limited` (`platform:nonce`); `400 stale_request` |
-| 8 | A valid self-revoke: its own window only (10 a minute on `platform:key:<keyId>`). Anything else: the key's windows on `platform:key:<keyId>` (pinned: 60 a minute, 2 000 a UTC day; a kill switch they refuse is counted instead on the key's own reserve, `kill:minute` 10 and `kill:day` 100 a UTC day, in the same atomic call, D935), then the platform's admission on the `console-rpc` object (D935: two budget classes that never charge each other; every bucket, window and breaker entry on the object's monotone clock). An ordinary call: the org's bucket `platform:bucket:org:<org>` (8 statements a second, burst 40, no reserve) and the platform's global bucket `platform:bucket` (10 a second, burst 60, no reserve), which alone bounds every org's ordinary calls together, never any of the console's buckets (D938; before, also the console's global bucket `console:bucket`, never below 30 of its 60, refused `platform:budget_shared`). A kill switch (remove, cancel, suspend `true`, key revoke): its org's kill bucket `platform:kill:org:<org>` only (2.5 statements a second, burst 44: about 13 a minute, 4 at once; a no-op pays in full), and at most 20 (`MAX_PLATFORM_ORGS`) distinct orgs' kill buckets in any minute (`platform:kill:orgs`; a further org's kill switch is `kill_orgs`, logged `kill_orgs_full` at error level). For a web address removal also the platform's own breaker (`platform:breaker:org:<org>` 10, `platform:breaker:global` 30 a rolling hour; the org's first 5 of its hour pass whatever the global count, every admitted one counted on both, D935). No tokens are ever given back; only a removal that changed nothing gets its breaker slot back. A refusal's `retry-after` is the longest wait among everything the call is short of (a retry then, nothing else changed, is admitted). A valid self-revoke skips 8 | `429 rate_limited` with `retry-after` and `limit` (`platform:key:req:minute`, `…:req:day`, `platform:key:kill:minute`, `…:kill:day`, `platform:budget_org`, `platform:budget_platform`, `platform:budget_kill`, `platform:kill_orgs`, `platform:breaker_org`, `platform:breaker_global`, `platform:key:revoke:minute`) |
+| 8 | A valid self-revoke: its own window only (10 a minute on `platform:key:<keyId>`). Anything else: the key's windows on `platform:key:<keyId>` (pinned: 60 a minute, 2 000 a UTC day; a kill switch they refuse is counted instead on the key's own reserve, `kill:minute` 10 and `kill:day` 100 a UTC day, in the same atomic call, D935; a usage report call, also the report's own `report:minute` 10 and `report:day` 300 a UTC day in the same call, all or none, D1132; a refusal by one of those two gives check 1's slot back, so a report poller never fills its address's window of requests not admitted, PR 505's review), then the platform's admission on the `console-rpc` object (D935: two budget classes that never charge each other; every bucket, window and breaker entry on the object's monotone clock). An ordinary call: the org's bucket `platform:bucket:org:<org>` (8 statements a second, burst 40, no reserve) and the platform's global bucket `platform:bucket` (10 a second, burst 60, no reserve), which alone bounds every org's ordinary calls together, never any of the console's buckets (D938; before, also the console's global bucket `console:bucket`, never below 30 of its 60, refused `platform:budget_shared`). A kill switch (remove, cancel, suspend `true`, key revoke): its org's kill bucket `platform:kill:org:<org>` only (2.5 statements a second, burst 44: about 13 a minute, 4 at once; a no-op pays in full), and at most 20 (`MAX_PLATFORM_ORGS`) distinct orgs' kill buckets in any minute (`platform:kill:orgs`; a further org's kill switch is `kill_orgs`, logged `kill_orgs_full` at error level). For a web address removal also the platform's own breaker (`platform:breaker:org:<org>` 10, `platform:breaker:global` 30 a rolling hour; the org's first 5 of its hour pass whatever the global count, every admitted one counted on both, D935). No tokens are ever given back; only a removal that changed nothing gets its breaker slot back. A refusal's `retry-after` is the longest wait among everything the call is short of (a retry then, nothing else changed, is admitted). A valid self-revoke skips 8 | `429 rate_limited` with `retry-after` and `limit` (`platform:key:req:minute`, `…:req:day`, `platform:key:kill:minute`, `…:kill:day`, `platform:budget_org`, `platform:budget_platform`, `platform:budget_kill`, `platform:kill_orgs`, `platform:breaker_org`, `platform:breaker_global`, `platform:key:revoke:minute`) |
 
 Then the body is parsed (`400 bad_request` for anything but a JSON object), the route runs within
 `PLATFORM_DB_LIMITS` (3 reads, 2 batches, 12 statements in all, the key's read included; each route's cost charged to
@@ -3571,6 +3577,78 @@ with the request id exists (a write that committed but whose answer was lost kee
 rate_limited` with `limit` and `retry-after`; the first of each window in a clock hour writes a `platform_quota`
 security event. The windows' limiter failing is `503 rate_limiter_unavailable`.
 
+## Platform usage report (`src/platform/usage.ts`, `routes.ts`, console-core `platform-usage.ts`; D1132 phase 2)
+
+What a network's backend reads about its partners' apps with its platform key (Sodax only today, D1132 item 1): per
+app and UTC day or month, counts copied hourly from the usage ledger into the hot DB (`app_usage_days`, "Per-app usage
+roll-up" in `docs/operations.md`). **Both routes read the hot DB only, never the usage ledger: a call never wakes
+Neon.** The request format, the checks in order and the common codes are "Platform API" above. **Billing never reads
+this report**: the monthly statement is what is billed (D31, D1132 item 2); the two can differ while a period is open.
+
+| Route | Query (each at most once; anything else `400`) | Answer | Codes beyond the common ones | Cost |
+|---|---|---|---|---|
+| `GET /v1/platform/usage` | `from`, `to` (UTC days `YYYY-MM-DD`), `by` (`day`, the default, or `month`), `cursor` (a `nextCursor`) | `200 PlatformUsageAnswer`: every app in the key's reach | `400 bad_request` (below) | 5 |
+| `GET /v1/platform/apps/:appId/usage` | the same | `200 PlatformUsageAnswer`: that app only | `404 not_found` (an app outside the reach, the same bytes, but the request id, as an app that doesn't exist), `400 bad_request` | 5 |
+
+**The reach** is the app operations' (`platformReach`, H1), in the one SQL statement that reads the rows: the key's
+org, created through the platform, **not deleted** (a deleted app leaves the report at once, D1132 item 8; its
+history stays on the statements), on a test scope the key names, the key in force, the org's switch on and not frozen;
+the row's own `org_id` is compared too. Staff-made apps (the network's own site) and another org's apps are never in
+it. The switch off is `403 platform_off` and a frozen org `403 forbidden`, as every platform read; and even past those
+checks the statement itself returns no row of an org switched off or an app deleted (PR 496's review). No route takes
+an org or a scope from the caller.
+
+**The query.** Without `to`: today (UTC). Without `from`: the last 30 days (`by=day`) or the last 12 months
+(`by=month`, from the 1st of the month 11 months before `to`'s). `by=day` reads at most **92 days** (`from` and `to`
+included); `by=month` at most **25 months** (the months of `from` and `to` included; a month row is read when its month
+is in the range). `400 bad_request` for a day that isn't a real one (a `from` worked out from `to` too: `to=0000-01-05`
+alone is refused, PR 505's review), `from` after `to`, a longer range, another `by`, or a cursor that isn't a
+`nextCursor` of the same `by`.
+
+**The answer** (`platformUsageAnswer`, a strict schema: every field is named in console-core, so a column added to
+the table later never appears until it is added there):
+
+```json
+{ "available": true, "from": "2026-12-01", "to": "2026-12-17", "by": "day", "asOf": 1797500000000, "stale": false,
+  "rows": [ { "appId": "app_…", "environment": "test", "period": "2026-12-16", "final": false,
+              "signIns": 41, "walletOpens": 40, "unlocks": 118, "signOuts": 6, "newUsers": 9, "activeUsers": 27,
+              "identityTokens": 52, "failed": { "rejected": 3, "error": 0, "byCode": { "rate_limited": 3 } } } ],
+  "nextCursor": null, "requestId": "…" }
+```
+
+- `rows`: one per app and period with activity, ordered by app id then period, **500 a page**; `nextCursor` (else
+  null) is the last row's `<appId>_<period>`: pass it as `cursor` with the same `from`, `to` and `by`. A period with no
+  activity has no row (never a zero row); a day the roll-up never read is missing too.
+- `period`: a UTC day `YYYY-MM-DD` (`by=day`) or month `YYYY-MM` (`by=month`). `final`: its period ended 3 days ago
+  (a month: on the 4th of the next) and it never changes again; `false`: still open, recomputed each hour.
+- `environment`: `test` or `live` (D1132 item 9; every app a platform key reaches today is a test app).
+- The figures (exact, small numbers included, D1132 item 5): `signIns` (sessions created), `walletOpens` (key
+  derivations), `unlocks` (a returning browser opening its saved wallet), `signOuts`, `newUsers` (people first seen on
+  this app in the period), `activeUsers` (distinct people with a sign-in or wallet open; a month's is its own distinct
+  count, never the sum of its days), `identityTokens`, `failed.rejected` (4xx), `failed.error` (5xx), `failed.byCode`
+  (by the API's stable code: the 30 largest, the rest summed under `other`). Requests refused before the app gate (a
+  wrong key, a web address not allowed) are not counted.
+- **Nothing across apps** (D1132 item 4): no distinct users of several apps, no overlap, no total, no ranking. No uid,
+  User ID, Support ID, address, email, token, scope or money.
+- `asOf`: when the roll-up last ran well (ms; null before its first good run): the figures are up to about an hour old.
+  `stale: true`: no good roll-up run for 6 hours (since the last good one, or since the roll-up was installed when none
+  was); the figures may be behind, and staff are told (`usage_rollup_stale`, playbook `usage-rollup-stale`).
+- `available: false` (with no rows, `asOf` null, `stale` false): this env records no usage (no usage ledger bound). The
+  one-app route still answers `404` outside the reach.
+
+**Limits.** Inside the key's ordinary windows (60 a minute, 2 000 a UTC day) and the org's hot-DB bucket, and **its own
+windows on top**, counted in the same hit: **10 a minute and 300 a UTC day per key** (`platform:key:report:minute`,
+`…:day`; console-core `PLATFORM_USAGE_LIMITS`). Past one: `429 rate_limited` with `limit` and `retry-after`, and the
+refused call spends none of the key's ordinary windows and gives back its address's slot of requests not admitted
+(check 1), so app operations and kill switches from the same address still work (PR 505's review). The figures change once an hour:
+one all-apps call an hour is enough. Each call is one row of `platform_calls` (the route's template; the one-app
+route's app id), as every platform call. Cost 5: the four every call costs and the one read (the roll-up's state, the
+app's reach and the page of rows, in one statement). The page is a keyset walk (PR 505's review): the org's apps in id
+order down the platform's live apps' index `apps_platform_org_id` (migration 0055) from the cursor's app on, and per app only its rows of the range down
+the table's primary key, so a page reads about its own rows (measured at 40 apps over the full range: 291 to 2 707
+rows read a page, where filtering every app's range first took 4 170 to 5 888 on every page). Tests: `apps/api/test/platform-usage.test.ts`, console-core
+`platform-usage.test.ts`.
+
 ## Platform screens (`src/platform/activity.ts`; D930) · P5
 
 What the partner console's and the admin portal's platform screens read (`docs/partner-platform-spec.md` A11). Reads
@@ -3710,7 +3788,7 @@ which the partner portal's audit shows to the org's members (the admin form says
 | `identity_issuance_hourly` (I) | (`hour` ms at the UTC hour, `kid`) PK, `count`: tokens signed per key and hour (the KMS reconciliation, build step 7); 24 months | 0008 |
 | `identity_usage` (I) | (`app_id` → apps, `day` `YYYY-MM-DD` UTC) PK, `tokens`: the spec's `usage.identity_tokens`, kept out of the legacy `usage` table batch C's 0007 drops; 24 months | 0008 |
 | `scopes` (C) | `scope_id` PK, `org_id`, `environment` `test`/`live` (fixed: a trigger refuses a change), `first_session_at` ms (NULL until the first session-pool relay attempt), `created_at`, `assigned_at` ms (the last org change) | 0006 |
-| `apps` (added, C) | `org_id` (default `org_legacy`; a trigger keeps it equal to its scope's), `suspended_by` 0..7 (bitmask; a trigger sets `status` from it), `origins_version`, `settings_version` (compare-and-swap counters), `logo_key`, `deleted_at` (soft delete); index `apps_org_id`. Inserting an app needs its `scopes` row in its org with the environment its key's prefix names (trigger); changing one app's `org_id` or `scope_id` alone is refused, moving a scope's org moves all its apps | 0006 |
+| `apps` (added, C) | `org_id` (default `org_legacy`; a trigger keeps it equal to its scope's), `suspended_by` 0..7 (bitmask; a trigger sets `status` from it), `origins_version`, `settings_version` (compare-and-swap counters), `logo_key`, `deleted_at` (soft delete); indexes `apps_org_id` and `apps_platform_org_id` (`org_id`, `id`, partial: `created_by_kind = 'platform' AND deleted_at IS NULL`, so only the platform's reach can use it; 0055, the platform usage report's walk, PR 505's review). Inserting an app needs its `scopes` row in its org with the environment its key's prefix names (trigger); changing one app's `org_id` or `scope_id` alone is refused, moving a scope's org moves all its apps | 0006, 0055 |
 | `app_keys` (C) | `id` PK (`key_…`; `key_legacy_<app id>` for the key each app had before 0006), `app_id`, `key` UNIQUE, `created_by`, `created_at`, `revoked_at` (may be in the future), `revoked_by`; the insert trigger needs the app and the prefix of its scope's environment | 0006 |
 | `app_origins` (added, C) | `active_from` ms (NULL: not announced, never matches; 0: migrated), `change_id` → `guarded_changes.id` | 0006 |
 | `platform_keys`, `platform_orgs` (D918) | `platform_keys`: `id` PK (`pkc_…`), `org_id`, `label` (1–40), `alg` `ES256`, `public_key` BLOB(65, 0x04…) UNIQUE, `thumbprint` UNIQUE, `scopes_json` (1–2 test scopes of the org: insert trigger), `status` `awaiting_acceptance`/`pending`/`active`/`cancelled`/`revoked`/`expired` (moves forward only: trigger), the registrant (`proposed_by_kind` `member`/`hana`, `proposed_by`, `proposer_sub`, `proposer_email_key`, staff's `proposer_email` and `proposal_note`), the acceptance, `notified_at`, `unconfirmed_active_from` (≥ `notified_at` + `min_delay_ms`; fixed once written), `active_from`, `expires_at`, `four_eyes` and `min_delay_ms` (written once), the confirmation (`confirmed_kind` `confirm`/`acceptance`, by, sub, email key, at; written once; four eyes in a CHECK), `cancel_token_hash`, `revoke_link_hash` + `revoke_link_until`, the cancel and revocation, `end_request_id`, the notices' marks, `last_used_at` (P3), `request_id` UNIQUE; triggers `platform_keys_insert`, `_fixed`, `_confirm_fixed`, `_not_early` (no earlier `active_from` without a confirmation), `_status_moves`, `_no_early_delete` (60 months after it stopped). `platform_orgs`: `org_id` PK, `enabled`, `frozen`, the quotas (`max_apps` 10, `creations_per_day` 5, `proposals_per_day` 30; for P4), `set_by`, `set_at`, `version`, `frozen_at` (every freeze's time; CHECK: a frozen row has one; an unfreeze waits 10 minutes from it), `review_json` (the switch-on's review). `platform_keys` also: `notice_failures`, `notice_failed_at`; CHECKs that four eyes' confirmation and a staff acceptance carry their email keys, that `active`/`expired` carry `active_from`, and that `expires_at` = `active_from` + 365 days; `_life_fixed` (a key's dates fixed once in force); triggers `_announced_now` (the first announcement never more than 5 minutes back by the database's clock, its wait from the database's now less 2 minutes), `_active_on_time` (`active` without a confirmation never before its date, plus 2 minutes), `_no_replace_update`, and the insert trigger refusing any id, public key, thumbprint or request id already held (no `INSERT OR REPLACE`). `platform_orgs` triggers: `_insert` (never replaced, never inserted with the switch on), `_org_fixed` (no row moved to another org), `_switch_on` (only with a review naming exactly the org's current keys, key expiry by the database's clock, never while frozen). A rebuild of either table must create every one of 0028's triggers again (its header names them). Nothing outside reads them; no trigger of 0028 reads the ledger's tables | 0028 |
@@ -3753,7 +3831,7 @@ which the partner portal's audit shows to the org's members (the admin form says
 | `email_consents` (I) | (`app_id`, `user_sub` `u1_…`, `email_mac` BLOB(32)) PK, `state` `granted`/`declined`, `email` (the shared copy: set exactly while `granted`), `scope_id`, `decided_at`; indexes on `user_sub` and (`email_mac`, `state`). `email_mac` = HMAC-SHA256(`EMAIL_CONSENT_KEY`, `"hana-id/email-consent/v1" ‖ 0x00 ‖ lowercase address`). Personal data: read by the mint and `ConsoleRpc` (granted rows of the org's live apps), deleted by `uid-erase` and 30 days after the app's deletion (`purgeDirectory`) | 0014 |
 | `vault_shares` | `share_id` BLOB(16) PK, `app_id`, `session_pk` BLOB(32) UNIQUE, `path_hash` = sha256(path), `partner_origin`, `share_enc` = iv ‖ AES-GCM(KEK, K_s, aad = share_id ‖ app_id ‖ session_pk), `kek_id`, `counter`, `created_at`, `idle_until`, `abs_expires_at`, `revoked_at`, `device_label` (0017: a coarse "Chrome on macOS", or null, D512), `last_opened_at` and `last_approved_at` (0038, D971: unix ms on the API's clock or NULL; the sign-in and each page load's unlock, and the sign-in, each approved signature's touch and each Allow; written only inside the share's own INSERT and counter UPDATEs), `revoked_key` and `revoked_pk` BLOB(32) or NULL (0044, D996: the values of the record of revoked shares; nothing reads them since D1014 and this API writes neither, so they are NULL for every share it makes; the values of older shares go with their rows), `session_opened_at` (0050, D1077: the session's open time on the chain's clock from `get_session_opened`, or NULL for a share made before 0050 or when the read failed; written only by the INSERT); indexes (`app_id`, `path_hash`), `abs_expires_at`, `kek_id`, `path_hash` (0017). Its trigger `vault_shares_revoked_record` (0044) was dropped by 0047 (D1014) | 0003, 0017, 0038, 0044, 0047, 0050 |
 | `sessions_floor` (0050, D1077) | `signer` TEXT PK (the contract account), `floor_ms` (≥ 0: the highest `sessions_valid_from_ms` read; only ever raised), `checked_at` (the last good read, API clock), `swept_ms` (≥ 0, default 0: the floor the sweep last finished for). One row per signer, written by the minute's cron, staff's refresh and a stale request's own read | 0050 |
-| `app_usage_days` (0054, D1132) | (`app_id` `app_…`, `period` a UTC day `YYYY-MM-DD` or month `YYYY-MM`) PK, `org_id`, `scope_id` (the app's, when written), nine counts (`sign_ins`, `wallet_opens`, `unlocks`, `sign_outs`, `new_users`, `active_users`, `identity_tokens`, `rejected`, `errors`: integers 0 to 10^12), `failures_json` (a JSON object of code → count, ≤ 2,048 characters: the 30 largest codes, the rest under `other`), `computed_at` (API clock of the run that wrote the figures), `final` 0/1; index `period`. The per-app usage roll-up's copy of the ledger (`usage/rollup.ts`, the hourly cron), for platform-made live apps of orgs whose switch is on; a day final from D + 3, a month from the 4th of the next. Triggers: a final row is never updated or replaced (`_final_kept`, `_no_replace`), `app_id`, `org_id` and `period` never change (`_keys_fixed`), a delete only of a day or month older than 25 months, or of an app deleted 30 days ago, by the database's clock (`_no_early_delete`); purged monthly by `AdminRpc.purgeUsageDays`. Counts only: no uid, User ID, address or token | 0054 |
+| `app_usage_days` (0054, D1132) | (`app_id` `app_…`, `period` a UTC day `YYYY-MM-DD` or month `YYYY-MM`) PK, `org_id`, `scope_id` (the app's, when written), nine counts (`sign_ins`, `wallet_opens`, `unlocks`, `sign_outs`, `new_users`, `active_users`, `identity_tokens`, `rejected`, `errors`: integers 0 to 10^12), `failures_json` (a JSON object of code → count, ≤ 2,048 characters: the 30 largest codes, the rest under `other`), `computed_at` (API clock of the run that wrote the figures), `final` 0/1; index `period`. The per-app usage roll-up's copy of the ledger (`usage/rollup.ts`, the hourly cron), for platform-made live apps of orgs whose switch is on; a day final from D + 3, a month from the 4th of the next. Triggers: a final row is never updated or replaced (`_final_kept`, `_no_replace`), `app_id`, `org_id` and `period` never change (`_keys_fixed`), a delete only of a day or month older than 25 months, or of an app deleted 30 days ago, by the database's clock (`_no_early_delete`); purged monthly by `AdminRpc.purgeUsageDays`. Read by the platform usage report ("Platform usage report" above), never by billing. Counts only: no uid, User ID, address or token | 0054 |
 | `usage_rollup_state` (0054, D1132) | `id` = 1 PK, `ok_at` (the last good roll-up run's time, or NULL), `failing_since` (the first failure since it, or NULL), `last_code` (`[a-z0-9_]`, ≤ 64: the last failure's code, lower-cased), `created_at` (the row's creation: the migration inserts it, so a stretch before any good run starts there), `updated_at`. Written by each run; the stale notice and the :15 check read it | 0054 |
 | `passkey_late_outcomes` (0051, D1097) | `near_tx` TEXT PK (the public transaction hash, 1 to 64 characters), `queued_at` (API clock), `relayer_pk`, `relayer_nonce` (decimal; NULL in a row the request made), `answered` (the relayer's answer code, never the contract's text), `ticket` (JSON ≤ 2,048, NULL in a row the request made: the app or null for Home, `requestId`, `endpoint`, `rpId`, `origin`, `pairWasInForce`, `lease` {`id`, `ipLimiter`, `slotLimiter`: Durable Object ids}; no proof, token, key, `sub` or IP address), `state` `pending`/`on_time`/`recorded`/`no_verdict`/`gave_up`/`unreadable` (default `pending`), `attempts` (≥ 0: reads that found no outcome yet), `dropped_seen` (≥ 0: runs that found it unknown with the key's nonce past it), `judge_next` (0/1: read, its judging waits for the next run's budget), `settled_at`; indexes `(state, queued_at)` and `(queued_at)`. Written by the relayer object for a passkey relay's failure that may have run (`ON CONFLICT DO NOTHING`), taken by the request that heard it (`on_time`) or by the cron (one conditional UPDATE each); deleted 7 days after `queued_at` |
 | `revoked_shares` (D996; retired, D1014) | `share_key` BLOB(32) PK, `app_id` → apps ON DELETE CASCADE, `masked_pk` BLOB(32), `revoked_at`; WITHOUT ROWID; indexes `revoked_at`, `app_id`. **Empty since 0047**, which deleted every record; written by nothing and read by no code of this build. Kept only so an API from before D1014 still runs (its lookup finds nothing, its cron's delete succeeds); dropped with the two columns above by a later migration | 0044, 0047 |
@@ -3762,9 +3840,17 @@ which the partner portal's audit shows to the org's members (the admin form says
 ## Cron (`* * * * *`)
 
 One trigger every minute since D1077 (every 15 min before; the free plan allows 5 cron triggers per account; this keeps
-the API at one). The jobs below that say "every run" run at the quarter hours (minutes 0, 15, 30, 45:
-`isQuarterHourRun`), and "the same hourly run" is minute 0 (`isHourlyRun`), so none of them runs more often than
-before. Independent jobs (one failing doesn't skip the others):
+the API at one). Each run is one invocation with the free plan's 50 outside calls, so the jobs are spread over the
+hour's minutes (D1141; `cron-schedule.ts`) and no minute's worst case passes 40 (docs/operations.md "The API cron's
+call budget"): the issuer keys at :00, :15, :30 and :45 (`isQuarterHourRun`); the NEAR relay's billing and EVM
+sponsorship's relay check at :01, :16, :31 and :46 (`isBillingRun`); the usage ledger's partitions and copies at :01
+(`isUsageRun`); the owner pool's allowance and the relay funds at :05 (`isSafetyRun`); "the same hourly run" below is
+minute 10 (`isHourlyRun`); the late outcomes every minute but the issuer and billing ones (`isLateOutcomesRun`). None
+runs more often than before; they all need the one-minute trigger (a run from any other schedule logs
+`cron_trigger_unexpected`, error). A call the platform refuses (`fetch()` itself throws "Too many subrequests": the
+invocation's subrequests spent) is never a failover and never marks an endpoint down; it is logged `subrequest_limit`
+(error) and the job's own line says `subrequest_limit`, never `near_unavailable`. A provider's answer with the same
+words is an ordinary failure (only the runtime's own throw is the limit). Independent jobs (one failing doesn't skip the others):
 
 - **The owner's "end every session" time, every minute** (`vault/floor.ts` `refreshSessionsFloor`, D1077). Reads
   `get_config().sessions_valid_from_ms` from every RPC endpoint of the env (`NEAR_RPC` and its fallbacks) on its own,
@@ -3778,11 +3864,12 @@ before. Independent jobs (one failing doesn't skip the others):
   writes `sessions_floor` with `floor_ms = MAX(floor_ms, read)` and `checked_at`, so the value is never lowered.
   Each provider whose read was no good logs `sessions_floor_provider_failed` (warn: `rpcEndpoint`, `rpcHost` (the
   host only), `code` (`timeout`, `network`, `http_429`, `http_5xx`, `not_jsonrpc`, `not_synced`, `rpc_error`,
-  `shape`, `no_block_time`, `old_block`, `future_value`, `internal`), `floorRun` (`cron` or `request`), `boundMs`
+  `shape`, `no_block_time`, `old_block`, `future_value`, `subrequest_limit`, `out_of_budget` (the cron run's
+  `floorRunCalls` spent), `internal`), `floorRun` (`cron` or `request`), `boundMs`
   (8000 or 1500), `status`, `floorStep` (`view` or `block`),
   `blockAgeMs`, `retries`), also when another read was good (D1082).
-  No good read writes nothing and logs `sessions_floor_read_failed` (error, `failedReads`, `floorAgeMs`; never a
-  URL), with `sessions_floor_stale` (error) once the last good read turns 3 minutes old (`stale`) and once at 15
+  No good read writes nothing and logs `sessions_floor_read_failed` (error, `failedReads`, `floorAgeMs`, code
+  `near_unavailable`, or `subrequest_limit` when the platform refused every failed read; never a URL), with `sessions_floor_stale` (error) once the last good read turns 3 minutes old (`stale`) and once at 15
   (`unavailable`), or when there is no row. Then, while `floor_ms > swept_ms`, it **sweeps**: up to 10 pages of
   2000 live shares the floor cuts off (the rule under "Vault endpoints"), each `revoked_at` = now with the wrapped
   key blanked (`BLANK_SHARE`); when a page comes back short it writes `swept_ms = floor_ms`, logs
@@ -3791,14 +3878,15 @@ before. Independent jobs (one failing doesn't skip the others):
   logs `sessions_floor_sweep` (`more`) and goes on at the next run; a run that fails half way leaves `swept_ms` as it
   was. Consents need nothing: they read their share. Staff's `AdminRpc.refreshSessionsFloor` runs the same job.
 
-- **Passkey relay outcomes nobody heard, every minute** (`passkey/late.ts` `settleLatePasskeyOutcomes`, D972 T8,
-  D1097). Up to 10 `passkey_late_outcomes` rows still `pending` a minute after their write: first those read but not
+- **Passkey relay outcomes nobody heard, every minute but :00, :01, :15, :16, :30, :31, :45 and :46** (`passkey/late.ts`
+  `settleLatePasskeyOutcomes`, D972 T8, D1097, D1141). Up to 10 `passkey_late_outcomes` rows still `pending` a minute after their write: first those read but not
   yet judged (`judge_next`, oldest first), then those past 24 h, then fewest reads, oldest first;
   one after another within **20 outbound calls a run, or one row's worst case when that is more** (`lateCallBudget`:
   2 × endpoints + 13, so 21 with sandbox-dev's four endpoints; an RPC call counted once per configured endpoint, a
   limiter call once, D1 not counted). A row is read only when its reads fit and judged only when the judge and the
   record fit; the rest wait as `deferred` (one stopped at the judge is marked `judge_next`; the budget alone never
-  gives a row up). Each: **one** `tx` read with `wait_until: NONE` (no polling, no waiting on the node; judged only
+  gives a row up; a read the platform refused is `deferred` too, its `attempts` and dropped count unchanged, and ends
+  the run's reads). Each: **one** `tx` read with `wait_until: NONE` (no polling, no waiting on the node; judged only
   once the node reports `EXECUTED_OPTIMISTIC` or later, as the request's read; known but not settled resets the
   dropped count); unknown, one access key read (the dropped check: the key's nonce
   past the transaction in two runs is `no_verdict`, `passkey_late_outcome_dropped` warn); then judged as the request
@@ -3809,9 +3897,9 @@ before. Independent jobs (one failing doesn't skip the others):
   `unreadable` (`passkey_late_outcome_unreadable`, error). A run that read rows logs `passkey_late_outcomes`
   (`lateOutcomes` counts, `deferred` included; warn with a give-up or an unreadable row); a failed read of the table
   `passkey_late_outcomes` (error). The
-  same hourly run (minute 0) deletes rows queued over 7 days ago. Nothing before migration 0051.
+  same hourly run (minute 10) deletes rows queued over 7 days ago. Nothing before migration 0051.
 
-- **Google JWKS → contract, every run** (`issuer-keys.ts`, G; the governance spec's P = 15 min). Issuer keys change
+- **Google JWKS → contract, at :00, :15, :30 and :45** (`issuer-keys.ts`, G; the governance spec's P = 15 min). Issuer keys change
   on chain only through a public, cancellable delay (`docs/contract-interface.md` "Issuers"). Each run fetches the
   JWKS (recorded in `issuer_key_observations`, with or without the key), reads `get_issuer`, `get_key_changes` and
   `get_config`, then, signed with `KEYS_UPDATER_KEY`:
@@ -3838,28 +3926,37 @@ before. Independent jobs (one failing doesn't skip the others):
   one that later is neither pending nor applied was **cancelled** (owner or watchdog): logged once at error level
   (`issuer_key_change_cancelled`), and that kid and op is not proposed again for 1 h (`REPROPOSE_AFTER_CANCEL_MS`,
   note `held_after_cancel`). The run's result is written to `issuer_key_sync_runs` for `GET /v1/governance`.
-  Skips (nothing sent): `jwks_fetch_failed`, `jwks_empty`, `no_keys_updater_key` (warn), `get_issuer_failed`,
-  `issuer_not_configured`, `key_changes_unavailable` (the view failed or is malformed; also a contract still on v1),
-  `bad_keys_updater_key`.
-- **Vault maintenance, the run in the first quarter of each UTC hour** (`index.ts` `isHourlyRun`; `vault/cron.ts`,
+  **The transactions' cap** (D1141): the nonce read, every send and every status poll take at most 8 outside fetches a
+  run (`ISSUER_TX_FETCHES`, failovers included); a transaction starts only when its send and a poll fit, one whose
+  polls the cap stopped is left unknown (`jwks_tx` `out_of_budget`, warn), and the changes not sent are deferred to
+  the next quarter hour (`jwks_sync_deferred`, warn, outcome `error`, with the count; `deferred` in the run's result,
+  recorded in `issuer_key_sync_runs` as `error` with code `deferred`), removals after the Adds and never while an Add
+  waits. The next run reads the chain again: a landed proposal is pending (adopted, never proposed
+  twice), a landed execution is gone (a repeat is `execute_raced`). Skips (nothing sent): `jwks_fetch_failed`,
+  `jwks_empty`, `no_keys_updater_key` (warn), `get_issuer_failed`, `issuer_not_configured`, `key_changes_unavailable`
+  (the view failed or is malformed; also a contract still on v1), `bad_keys_updater_key`, `subrequest_limit` (the
+  platform refused the fetches or the views).
+- **Vault maintenance, the hourly run (minute 10)** (`cron-schedule.ts` `isHourlyRun`; `vault/cron.ts`,
   B): empties `share_enc` on shares that ran out more than a minute ago or are revoked and still hold one (`blankEndedShares`, D1008: a dead share's row is a tombstone and keeps no wrapped key; every revoking statement empties it itself; a failure logs `vault_blank_ended_failed` and the run goes on; the count is `blanked` in the `vault_maintenance` line); deletes shares past `abs_expires_at` or revoked once they are older than 7 days (`SHARE_TOMBSTONE_MS`: the contract's `MAX_SESSION_MS` from layout v6, in every env since D1008; 24 h before:
   until then a dead share is the identity token's tombstone, D178); deletes consents past `expires_at` and share consents
   revoked more than an hour ago (a `'none'`-mode consent stays until it expires: it's its own replay check, D510); re-wraps up to 2000 rows from `VAULT_KEK_PREVIOUS` to
   `VAULT_KEK`; counts rows under a KEK id neither key has (logged as an error); both pass rows with an empty `share_enc` by (D1008).
 - **Identity counts' retention, the same hourly run** (`identity/maintenance.ts`, I): deletes `identity_issuance_hourly`
   and `identity_usage` rows older than 24 months (D90).
-- **Usage partitions, the same hourly run** (`usage/partitions.ts`, C4): with `USAGE_DB`, `usage.ensure_partitions(12)`
+- **Usage partitions, at minute 1** (`usage/partitions.ts`, C4; in the Neon window the admin's :00 run opened, D872): with `USAGE_DB`, `usage.ensure_partitions(12)`
   as the writer (migrations-usage 0003), so the ledger always has its next 12 months; a failure is logged
   (`usage_partitions_failed`) and never fails the run. Runs before the identity copy.
-- **Identity counts to the usage ledger, the same hourly run** (`usage/identity-sync.ts`, C4): with `USAGE_DB`, copies
+- **Identity counts to the usage ledger, at minute 1** (`usage/identity-sync.ts`, C4): with `USAGE_DB`, copies
   the last 7 UTC days of `identity_usage` (with each app's org and scope) to `usage.identity_tokens` through
-  `usage.record_identity_tokens` (500 rows a call), which keeps the larger count per app and day; a failure is logged
+  `usage.record_identity_tokens` (500 rows a call, at most 2 calls a run, newest days first, D1141: past 1,000 rows the
+  oldest days wait, `identity_usage_sync` `capped`, warn), which keeps the larger count per app and day; a failure is logged
   (`identity_usage_sync_failed`) and repaired by the next run. It never fails the cron run (D223).
-- **Email counts to the usage ledger, the same hourly run** (`usage/email-sync.ts`, L): the same for `email_usage`
+- **Email counts to the usage ledger, at minute 1** (`usage/email-sync.ts`, L): the same (and the same cap) for `email_usage`
   (email sessions and new links per app and day) into `usage.email_counts` through `usage.record_email_counts`
   (migrations-usage 0004; the larger count of each column kept); `email_usage_sync` / `email_usage_sync_failed` (D233).
-- **The per-app usage roll-up, the same hourly run** (`usage/rollup.ts`, D1132): with `USAGE_DB`, after the identity
-  and email copies (in the Neon window the partitions call opened), copies `usage.platform_report` (migrations-usage
+- **The per-app usage roll-up, at minute 1** (`usage/rollup.ts`, D1132): with `USAGE_DB`, after the identity
+  and email copies (a throw past its own catches, which it never should, is logged by the cron as
+  `usage_rollup_failed` `internal`) (in the Neon window the partitions call opened), copies `usage.platform_report` (migrations-usage
   0014) for the platform-made live apps of orgs whose switch is on into `app_usage_days`: at most 40 apps a run (with
   more, the hour's slice), the days from today − 3 to today and the current month (the previous one through the 4th),
   or after an outage from the last good run's window (at most 7 days back). One ledger statement, one D1 batch; it
@@ -3879,16 +3976,17 @@ before. Independent jobs (one failing doesn't skip the others):
   `not_announced`): its `app_origins` row is deleted and the app's version bumped. Each change is one D1 batch whose
   writes after the first depend on the first, and each ledger row has a request id derived from the change, so
   overlapping runs record a change once.
-- **Owner-pool allowance, the same hourly run** (`owner-pool.ts`, C6). One `view_access_key_list` of `RELAYER_ACCOUNT`:
+- **Owner-pool allowance, at minute 5** (`owner-pool.ts`, C6; a minute of its own, D1141). One `view_access_key_list` of `RELAYER_ACCOUNT`:
   each `OWNER_RELAYER_KEYS` key below 25% of its initial allowance (`OWNER_POOL_ALLOWANCE_YOCTO`, default 0.5 NEAR,
   deploy-contract's `--owner-relayer-allowance` default), or missing from the account, writes an `owner_allowance_low`
   security event (`{publicKey, allowanceYocto, missing, initialYocto, thresholdPct, day}`), once per key and UTC day.
-  A full-access key or an unlimited allowance is skipped. NEAR down is logged (`owner_allowance_check`) and never
-  fails the run.
-- **NEAR relay funds, the same hourly run** (`near/relay-funds.ts`, D736). One `view_account` of `near.relay.account`:
+  A full-access key or an unlimited allowance is skipped. NEAR down is logged (`owner_allowance_check`
+  `near_unavailable`; the platform's limit `subrequest_limit`) and never fails the run.
+- **NEAR relay funds, at minute 5** (`near/relay-funds.ts`, D736). One `view_account` of `near.relay.account`:
   below `near.relay.lowBalanceNear` (default 2 NEAR) or missing writes one `near_relay_balance_low` security event a UTC
-  day. Off without `NEAR_RELAY` and `NEAR_RELAY_KEYS`, or off testnet. NEAR down is logged (`near_relay_funds_check`).
-- **EVM sponsorship's relayer, every run** (`evm/sponsor.ts` `checkEvmSponsorRelay`, D848; not live). First the audit
+  day. Off without `NEAR_RELAY` and `NEAR_RELAY_KEYS`, or off testnet. NEAR down is logged (`near_relay_funds_check`
+`near_unavailable`; the platform's limit `subrequest_limit`).
+- **EVM sponsorship's relayer, at :01, :16, :31 and :46** (`evm/sponsor.ts` `checkEvmSponsorRelay`, D848; not live). First the audit
   rows' retention (rows older than 24 months, 500 a run, with or without sponsorship on); then per configured chain:
   the relayer's balance below `lowBalanceEth` writes `evm_relay_balance_low` (once a UTC day per chain); the relayer
   object's oldest pending transaction over 5 minutes writes `evm_relay_stuck` (once an hour per chain); then the
@@ -4584,7 +4682,11 @@ tiles (`evm-relay-<chainId>`, group `funds`, after the NEAR relay; D843) judge `
 words: a tile's `stateLabel` (Working, Paused: needs a person, Paused: needs money and Restarting by itself (D890),
 Low on money, Not set up, Needs a person, Can't check right now) and `explain: {why, steps, code}`, its lines' `stateLabel`, and an issue's `steps` and `code`; without
 `evmRelay` one grey `evm-relay` tile "Not set up", never an issue. **Neon compute this month** (`neon-compute`, group
-`headroom`, D872) judges `systemStatus`'s `neon`: the month's estimate against `computeHoursPerMonth`, `warning` from
+`headroom`, D872) judges `systemStatus`'s `neon`. **API hourly: usage report copy** (`usage-rollup`, group `jobs`,
+D1132) judges `systemStatus`'s `usageRollup`: "Last good run … ago" (and "failing since … (code)" while a run fails);
+no good run for 6 hours (since the last good one, or since the state row exists) is `warning` with the playbook
+`usage-rollup-stale`; `not_measured` while the API's usage capture is off; `unknown` (no issue) when the API didn't
+answer, is older than the field, or couldn't read its record. Neon compute: the month's estimate against `computeHoursPerMonth`, `warning` from
 70%, `critical` from 90% (playbook `neon-compute-high`); a `firstAt` within 48 hours of the 1st adds the time
 before it as awake (the detail says "(counting began on <date>; the hours before are assumed awake)" when it is over
 30 minutes; the API's alerts count it too); one later than 48 hours is `warning` "Counted since <date>: about N

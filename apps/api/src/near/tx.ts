@@ -2,6 +2,7 @@
 import { KeyPair, type KeyPairString } from '@near-js/crypto';
 import { actionCreators, createTransaction, encodeTransaction, Signature, SignedTransaction } from '@near-js/transactions';
 import { baseDecode, baseEncode } from '@near-js/utils';
+import { type CallStop, callStop } from '../call-limit.ts';
 import { type LinkTally, linkTallyOf } from '../link-usage.ts';
 import { failedBlockHash, failedExecutor, failureText, isSettled, statusObject } from './outcome.ts';
 import { type FinalOutcome, type Rpc, decodeSuccessValue, isTransient, isUnknownTx } from './rpc.ts';
@@ -101,7 +102,7 @@ export function burntGas(outcome: Partial<FinalOutcome>): GasSum | null {
 export type Outcome =
   | { ok: true; value: unknown; gas?: GasSum | null; linkTally?: LinkTally | null }
   | { ok: false; kind: 'failure'; error: string; executor: string | null; block: string | null; gas?: GasSum | null }
-  | { ok: false; kind: 'rpc' | 'timeout' | 'dropped'; error: string; gas?: GasSum | null };
+  | { ok: false; kind: 'rpc' | 'timeout' | 'dropped'; error: string; gas?: GasSum | null; stopped?: CallStop };
 
 /** How often (at most) to ask `superseded` while the tx is unknown, and how many answers in a row count. */
 export const DROP_CHECK_MS = 2_000;
@@ -164,6 +165,10 @@ export async function waitForOutcome(rpc: Rpc, txHash: string, senderId: string,
       outcome = await before(rpc.txStatus(txHash, senderId), notAfterMs);
     } catch (err) {
       if (err instanceof DeadlinePassed) return timedOut;
+      // D1141: the caller's call budget, or the invocation's subrequests, ran out: the outcome is unknown (as at the
+      // deadline), and every later poll would fail the same way, so the wait ends now instead of spinning.
+      const stopped = callStop(err);
+      if (stopped) return { ...timedOut, stopped };
       if (!isTransient(err)) return { ok: false, kind: 'rpc', error: err instanceof Error ? err.message : String(err) };
       if (superseded && isUnknownTx(err) && Date.now() - lastCheck >= DROP_CHECK_MS) {
         lastCheck = Date.now();

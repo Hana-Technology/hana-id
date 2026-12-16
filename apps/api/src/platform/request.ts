@@ -37,7 +37,8 @@
 //      a second use is 409 request_replayed, past the cap 429.
 //   8. A valid self-revoke: only its own window (10 a minute on the key's object, N3). Anything else: the key's own
 //      windows (`platform:key:<keyId>`, pinned: 60 a minute, 2 000 a UTC day; a kill switch past them, its own reserve
-//      of 10 a minute and 100 a UTC day, D935) and the platform's
+//      of 10 a minute and 100 a UTC day, D935; a usage report call, also the report's 10 a minute and 300 a UTC day in
+//      the same hit, D1132) and the platform's
 //      admission on the `console-rpc` object (rate-limiter.ts `platformAdmit`): an ordinary call, the org's bucket and
 //      the platform's global bucket, never any of the console's (D938); a kill switch, its org's kill bucket only
 //      (D935); and the platform's own destructive-call breaker on web address
@@ -62,6 +63,7 @@ import {
   PLATFORM_PATH_RE,
   PLATFORM_QUERY_RE,
   PLATFORM_REQUEST_LIMITS,
+  PLATFORM_USAGE_LIMITS,
   MAX_PLATFORM_ORGS,
   type PlatformErrorCode,
   PLATFORM_ERROR_STATUS,
@@ -115,6 +117,15 @@ export const PLATFORM_WINDOWS = {
   key: [
     { name: 'req:minute', windowMs: MIN, max: L.perKeyPerMinute },
     { name: 'req:day', windowMs: DAY, max: L.perKeyPerDay },
+  ],
+  /**
+   * D1132: the usage report's own windows per key (10 a minute, 300 a UTC day), counted in the same hit as `key` (all
+   * or none), so a report call past them is refused without spending the key's ordinary windows, and app operations
+   * still work while they are full.
+   */
+  report: [
+    { name: 'report:minute', windowMs: MIN, max: PLATFORM_USAGE_LIMITS.perKeyPerMinute },
+    { name: 'report:day', windowMs: DAY, max: PLATFORM_USAGE_LIMITS.perKeyPerDay },
   ],
   /**
    * D935: a kill switch's own reserve per key, counted apart and only once the ordinary windows above are full, so a key
@@ -576,7 +587,9 @@ export async function handlePlatform(request: Request, url: URL, env: Env, reque
   const kobj = keyObj(env, keyId);
   let charged = false;
   // D935: the windows the call was counted on (a kill switch past the ordinary ones: its reserve's).
-  let chargedWindows: Limit[] = [...PLATFORM_WINDOWS.key];
+  // D1132: a usage report's call is counted on the report's windows too, in the same hit.
+  const keyWindows: Limit[] = route.report === true ? [...PLATFORM_WINDOWS.key, ...PLATFORM_WINDOWS.report] : [...PLATFORM_WINDOWS.key];
+  let chargedWindows: Limit[] = keyWindows;
   let chargedAt = now;
   let lastUsed = false;
   let settle: { breaker: boolean; at: number } | null = null;
@@ -608,7 +621,7 @@ export async function handlePlatform(request: Request, url: URL, env: Env, reque
     let stage = 'key';
     try {
       // D935: a kill switch the ordinary windows refuse is counted on its own reserve instead (atomic in the key's object).
-      const k = await kobj.hitMark([...PLATFORM_WINDOWS.key], `last-used@${hourMark}`, now + HOUR_MS, now, killSwitch ? [...PLATFORM_WINDOWS.killReserve] : []);
+      const k = await kobj.hitMark(keyWindows, `last-used@${hourMark}`, now + HOUR_MS, now, killSwitch ? [...PLATFORM_WINDOWS.killReserve] : []);
       if (!k.ok) {
         ctx.waitUntil(
           kobj
@@ -616,6 +629,10 @@ export async function handlePlatform(request: Request, url: URL, env: Env, reque
             .then((first) => (first ? quotaEvent(env, key.org_id, keyId, k.limit, now) : undefined))
             .catch(() => undefined),
         );
+        // PR 505's review: a report window's refusal is the key's own report budget, signed and checked: it gives the
+        // IP's "not admitted" slot back, so a poller past 10 reports a minute never locks the same address's app
+        // operations or kill switches out with `platform:ip`.
+        if (k.limit.startsWith('report:')) await giveBackSlot();
         return finish(limited(`platform:key:${k.limit}`, k.retryAfterS));
       }
       charged = true;

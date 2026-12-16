@@ -32,7 +32,9 @@ import {
   judgeCommand,
   judgeD1List,
   judgeLedgerList,
+  API_CRON,
   UNSEEN_NOTE,
+  judgeApiDeploy,
   judgeDeploy,
   judgeStrictDeploy,
   STRICT_PLAN_LINES,
@@ -138,6 +140,8 @@ function normalOutput(c: Cmd): RunResult {
   // What wrangler 4.151.1 prints at the end of a completed deploy; the pages step runs two.
   const done = 'Uploaded hana-id-x (3.10 sec)\nDeployed hana-id-x triggers (0.80 sec)\nCurrent Version ID: 0b6f2c1e-0000-4000-8000-000000000000\n';
   if (s.endsWith('run deploy:pages')) return { code: 0, output: done + done };
+  // The API's deploy also lists its one trigger under "Deployed … triggers" (judgeApiDeploy).
+  if (/@hana-id\/api run deploy( --strict)?$/u.test(s)) return { code: 0, output: done.replace('triggers (0.80 sec)\n', 'triggers (0.80 sec)\n  schedule: * * * * *\n') };
   if (/ run deploy$/u.test(s)) return { code: 0, output: done };
   return { code: 0, output: 'ok\n' };
 }
@@ -522,6 +526,18 @@ describe('deploy:env: a deploy counts only with wrangler\'s "Current Version ID:
     expect(judgeDeploy({ code: 0, output: '', unseen: true }, 1)).toEqual({ ok: true, note: UNSEEN_NOTE });
     expect(judgeDeploy({ code: 0, output: `${DONE_ONCE}Aborting deploy...` }, 1).ok).toBe(false);
   });
+
+  it('judgeApiDeploy: the API deploy must show exactly the one-minute trigger (D1141)', () => {
+    const ok = { ok: true } as const;
+    const out = (schedules: string[]) => `Uploaded hana-id-api (3.10 sec)\nDeployed hana-id-api triggers (0.80 sec)\n  https://api.example\n${schedules.map((c) => `  schedule: ${c}\n`).join('')}${DONE_ONCE}`;
+    expect(judgeApiDeploy({ code: 0, output: out([API_CRON]) }, ok)).toEqual(ok);
+    expect(judgeApiDeploy({ code: 0, output: out([]) }, ok)).toMatchObject({ ok: false, why: expect.stringContaining('it showed none') });
+    expect(judgeApiDeploy({ code: 0, output: out(['*/15 * * * *']) }, ok)).toMatchObject({ ok: false, why: expect.stringContaining('"*/15 * * * *"') });
+    expect(judgeApiDeploy({ code: 0, output: out([API_CRON, '0 * * * *']) }, ok).ok).toBe(false);
+    // An unread output can't be judged (said by the base verdict's note); a failed base stays failed.
+    expect(judgeApiDeploy({ code: 0, output: '', unseen: true }, { ok: true, note: UNSEEN_NOTE })).toEqual({ ok: true, note: UNSEEN_NOTE });
+    expect(judgeApiDeploy({ code: 1, output: out([API_CRON]) }, { ok: false, why: 'exit 1' })).toEqual({ ok: false, why: 'exit 1' });
+  });
 });
 
 describe('deploy:env --strict: the strict rehearsal (D1094)', () => {
@@ -535,6 +551,7 @@ describe('deploy:env --strict: the strict rehearsal (D1094)', () => {
     const s = c.argv.join(' ');
     const done = 'Current Version ID: 0b6f2c1e-0000-4000-8000-000000000000\n';
     if (s.endsWith('run deploy:pages:strict')) return { code: 0, output: done + done };
+    if (s.endsWith('@hana-id/api run deploy --strict')) return { code: 0, output: `  schedule: * * * * *\n${done}` };
     if (/ run deploy --strict$/u.test(s)) return { code: 0, output: done };
     return undefined;
   };

@@ -77,8 +77,8 @@ beforeAll(async () => {
   const migrations = env.TEST_MIGRATIONS;
   const at = migrations.findIndex((m) => m.name === FILE);
   expect(at).toBeGreaterThan(0);
-  // The last migration: the API's deploy requires this file's name (package.json `deploy`).
-  expect(at).toBe(migrations.length - 1);
+  // Followed by 0055 (the report's index), the last migration, which the API's deploy now requires (package.json `deploy`).
+  expect(at).toBe(migrations.length - 2);
   await applyD1Migrations(db, migrations.slice(0, at));
   const now = Date.now();
   await db.batch(
@@ -206,7 +206,8 @@ describe('migration 0054_app_usage_days', () => {
   it('applying the migrations again changes nothing', async () => {
     const now = await schema();
     const kept = await rows('security_events');
-    await applyD1Migrations(db, env.TEST_MIGRATIONS);
+    // Up to this one (0055 after it adds its own index; its own test checks that).
+    await applyD1Migrations(db, env.TEST_MIGRATIONS.slice(0, env.TEST_MIGRATIONS.findIndex((m) => m.name === FILE) + 1));
     expect(await schema()).toEqual(now);
     expect(await rows('security_events')).toEqual(kept);
     expect(await db.prepare('PRAGMA quick_check').all()).toMatchObject({ results: [{ quick_check: 'ok' }] });

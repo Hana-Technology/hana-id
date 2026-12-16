@@ -13,6 +13,8 @@ export const PLATFORM_ROUTE_WORDS: Readonly<Record<string, string>> = {
   'POST /v1/platform/apps/:appId/suspend': 'Suspend or resume an app',
   'POST /v1/platform/apps/:appId/keys': 'Create a publishable key',
   'POST /v1/platform/apps/:appId/keys/:keyId/revoke': 'Revoke a publishable key',
+  'GET /v1/platform/usage': 'Read the usage report',
+  'GET /v1/platform/apps/:appId/usage': 'Read an app’s usage',
 };
 
 /** What a call did, in plain words; a route this build doesn't know reads as its template. */

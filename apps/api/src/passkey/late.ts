@@ -26,7 +26,10 @@
 // fits whole. An RPC call counts once per configured endpoint (its failover may ask each), a rate limiter call once;
 // D1 queries are not counted. Rows are taken one after another. A row starts only when its reads (the `tx` and the
 // dropped check) fit, and is judged only when the judge and the record fit; otherwise it waits for the next run
-// (`deferred`). The budget alone never gives a row up: only an outcome still unknown at LATE_GIVE_UP_MS is.
+// (`deferred`). The budget alone never gives a row up: only an outcome still unknown at LATE_GIVE_UP_MS is. The
+// platform's own limit (the invocation's subrequests spent, D1141) is the budget running out too: the row it stopped is
+// deferred with its attempts and its "dropped" count as they were, and the run's later rows wait for the next run.
+// The cron runs this job on every minute but the issuer-key and billing minutes (index.ts, cron-schedule.ts).
 //
 // THE ORDER. First the rows whose outcome was read but whose judging did not fit (`judge_next`), oldest first: the
 // run's first row always fits whole, so the oldest such refusal is judged each run. Then the rows past
@@ -34,6 +37,7 @@
 // budget skipped is ahead of those read in that run), oldest first. Only an outcome the node reports
 // EXECUTED_OPTIMISTIC or later (what the request's own read waits for) is judged; one earlier waits. Rows are deleted LATE_KEEP_MS after
 // they were queued (hourly).
+import { callStop } from '../call-limit.ts';
 import type { Env } from '../env.ts';
 import { log } from '../log.ts';
 import { type FinalOutcome, isUnknownTx, nearRpc, rpcEndpoints } from '../near/rpc.ts';
@@ -97,6 +101,10 @@ class Budget {
   }
   take(n: number): void {
     this.left -= n;
+  }
+  /** The platform refused a call (D1141): nothing more fits this run. */
+  spend(): void {
+    this.left = 0;
   }
 }
 
@@ -179,6 +187,11 @@ async function settleRow(env: Env, rpc: ReturnType<typeof nearRpc>, budget: Budg
     // A provider that leaves the status out: the settled check alone, as before.
     if (isSettled(o) && (o.final_execution_status === undefined || EXECUTED.has(o.final_execution_status))) final = o;
   } catch (e) {
+    // The platform's limit: never read, so nothing is counted against the row (THE CALL BUDGET above).
+    if (callStop(e)) {
+      budget.spend();
+      return 'deferred';
+    }
     unknown = isUnknownTx(e);
   }
   if (!final) {
@@ -190,8 +203,9 @@ async function settleRow(env: Env, rpc: ReturnType<typeof nearRpc>, budget: Budg
       try {
         const passed = BigInt((await rpc.viewAccessKey(env.RELAYER_ACCOUNT, row.relayer_pk)).nonce) >= BigInt(row.relayer_nonce);
         dropped = passed ? dropped + 1 : 0;
-      } catch {
-        // Unread: the count stays as it was.
+      } catch (e) {
+        // Unread: the count stays as it was (and after the platform's limit, nothing more this run).
+        if (callStop(e)) budget.spend();
       }
     }
     if (dropped >= LATE_DROPPED_RUNS) {

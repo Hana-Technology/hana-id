@@ -32,7 +32,7 @@ import { eventId } from '../changes/guard.ts';
 import type { Env } from '../env.ts';
 import { ipKey, limiter } from '../handlers.ts';
 import { log } from '../log.ts';
-import type { Limit } from '../rate-limiter.ts';
+import type { Limit, RateLimiter } from '../rate-limiter.ts';
 import type { RelayResult } from '../relayer-key.ts';
 import { signerPanic } from '../panics.ts';
 import type { AddressVerdict } from './chain.ts';
@@ -162,7 +162,20 @@ export async function passkeySeen(db: D1Database, appId: string, seenKey: string
   return (await db.prepare('SELECT 1 AS ok FROM passkey_seen WHERE app_id = ?1 AND key_hash = ?2').bind(appId, seenKey).first()) !== null;
 }
 
-export type RelaySlot = { ok: true; /** The relay's deadline: PASSKEY_RELAY_DEADLINE_MS after the slot was taken. */ notAfterMs: number; settle: (mismatch: boolean) => Promise<void> } | { ok: false; limit: 'ip' | 'app' };
+/**
+ * Where a slot's two leases are, for a settle that comes later than the request (passkey/late.ts, D1097): the lease's
+ * own random id and the two limiter objects' Durable Object ids (`DurableObjectId.toString()`), never their names (the
+ * address's limiter is named by the IP address).
+ */
+export interface SlotLease {
+  id: string;
+  ipLimiter: string;
+  slotLimiter: string;
+}
+
+export type RelaySlot =
+  | { ok: true; /** The relay's deadline: PASSKEY_RELAY_DEADLINE_MS after the slot was taken. */ notAfterMs: number; settle: (mismatch: boolean) => Promise<void>; lease: SlotLease }
+  | { ok: false; limit: 'ip' | 'app' };
 
 /**
  * Takes one open-relay slot for this address and this app (PASSKEY_OPEN), atomically in each limiter object, before a
@@ -205,6 +218,7 @@ export async function reservePasskeyRelay(env: Env, request: Request, app: { id:
   return {
     ok: true,
     notAfterMs: now + PASSKEY_RELAY_DEADLINE_MS,
+    lease: { id, ipLimiter: ip.id.toString(), slotLimiter: appLimiter.id.toString() },
     settle: async (mismatch) => {
       if (settled) return;
       settled = true;
@@ -244,6 +258,36 @@ export function settledPasskeyRelay<T>(slot: Extract<RelaySlot, { ok: true }>, e
   );
   exec?.waitUntil(chain.catch(() => undefined));
   return chain;
+}
+
+/**
+ * Whose address a record counts against: the request itself, or (a record made later than the request, passkey/late.ts)
+ * the Durable Object id of the address's limiter, which the late-outcome queue holds instead of the address.
+ */
+export type PasskeyCaller = Request | { ipLimiter: string };
+
+/** The rate limiter object of the caller's IP address. */
+export function callerLimiter(env: Env, from: PasskeyCaller): DurableObjectStub<RateLimiter> {
+  return from instanceof Request ? limiter(env, ipKey(from)) : env.RATE_LIMITER.get(env.RATE_LIMITER.idFromString(from.ipLimiter));
+}
+
+/**
+ * Settles a slot from its lease alone, after its request is gone (passkey/late.ts, a late outcome): as `settle` does,
+ * the app's slot given back, the address's given back or, on a mismatch, kept for PASSKEY_IP_BLOCK_MS from `now`. A
+ * lease that has already ended is not given back twice; a mismatch keeps the address's slot either way. Never throws.
+ */
+export async function settleLease(env: Env, lease: SlotLease, mismatch: boolean, now: number, requestId?: string): Promise<void> {
+  const quietly = async (run: () => Promise<unknown>): Promise<void> => {
+    try {
+      await run();
+    } catch {
+      log({ event: 'rate_limit_unhit_failed', requestId, endpoint: '/v1/login' }, 'warn');
+    }
+  };
+  const ip = env.RATE_LIMITER.get(env.RATE_LIMITER.idFromString(lease.ipLimiter));
+  const slot = env.RATE_LIMITER.get(env.RATE_LIMITER.idFromString(lease.slotLimiter));
+  await quietly(() => slot.unlease(PASSKEY_OPEN_APP_LEASE, lease.id));
+  await quietly(() => (mismatch ? ip.holdLease(PASSKEY_OPEN_IP_LEASE, lease.id, now + PASSKEY_IP_BLOCK_MS) : ip.unlease(PASSKEY_OPEN_IP_LEASE, lease.id)));
 }
 
 /** Whether this IP address is past its mismatch count (the block's marker, written by `recordPasskeyMismatch`). Throws when the limiter can't be reached. */
@@ -366,10 +410,12 @@ export function isPasskeyVerifierMismatch(env: Pick<Env, 'SIGNER_ACCOUNT'>, resu
  * login handler records is one): the PASSKEY_MISMATCH.perAppHour-th of those in a clock hour writes a stop that
  * lifts by itself after PASSKEY_AUTO_STOP_MS, and never replaces a stop a person wrote.
  * `refusal` (the contract's text) is only compared, never stored or logged; `listed` is for tests of the stop. Never throws: the request's own answer is
- * already decided.
+ * already decided. `opts.late` (D1097): recorded by the late-outcome queue's cron, after the request was gone; the
+ * event's detail and the log line say `late: true`, and everything else is the same.
  */
-export async function recordPasskeyMismatch(env: Env, request: Request, app: { id: string; org_id: string | null; scope_id: string }, nearTx: string | undefined, refusal: string, now: number, requestId?: string, listed: readonly string[] = PASSKEY_VERIFIER_PANICS): Promise<void> {
-  log({ event: 'passkey_verifier_mismatch', requestId, appId: app.id, endpoint: '/v1/login', nearTx }, 'error');
+export async function recordPasskeyMismatch(env: Env, from: PasskeyCaller, app: { id: string; org_id: string | null; scope_id: string }, nearTx: string | undefined, refusal: string, now: number, requestId?: string, listed: readonly string[] = PASSKEY_VERIFIER_PANICS, opts: { late?: boolean } = {}): Promise<void> {
+  const late = opts.late === true ? { late: true as const } : {};
+  log({ event: 'passkey_verifier_mismatch', requestId, appId: app.id, endpoint: '/v1/login', nearTx, ...late }, 'error');
   let overThreshold = false;
   let stopped = false;
   try {
@@ -394,7 +440,7 @@ export async function recordPasskeyMismatch(env: Env, request: Request, app: { i
     log({ event: 'passkey_alarm_failed', requestId, appId: app.id, endpoint: '/v1/login', what: 'app_mismatch_count' }, 'error');
   }
   try {
-    const ip = limiter(env, ipKey(request));
+    const ip = callerLimiter(env, from);
     const hit = await ip.hit(IP_MISMATCH, now);
     if (!hit.ok) await ip.reserve(IP_BLOCK_MARK, now + PASSKEY_IP_BLOCK_MS, now);
   } catch {
@@ -402,7 +448,7 @@ export async function recordPasskeyMismatch(env: Env, request: Request, app: { i
   }
   try {
     await env.DB.prepare("INSERT INTO security_events (id, detected_at, kind, org_id, app_id, scope_id, detail_json) VALUES (?1, ?2, 'passkey_verifier_mismatch', ?3, ?4, ?5, ?6) ON CONFLICT (id) DO NOTHING")
-      .bind(await eventId('passkey_verifier_mismatch', app.id, nearTx ?? `${requestId ?? ''}:${now}`), now, app.org_id, app.id, app.scope_id, JSON.stringify({ nearTx: nearTx ?? null, overThreshold, threshold: PASSKEY_MISMATCH.perAppHour, stopped }))
+      .bind(await eventId('passkey_verifier_mismatch', app.id, nearTx ?? `${requestId ?? ''}:${now}`), now, app.org_id, app.id, app.scope_id, JSON.stringify({ nearTx: nearTx ?? null, overThreshold, threshold: PASSKEY_MISMATCH.perAppHour, stopped, ...late }))
       .run();
   } catch {
     log({ event: 'passkey_alarm_failed', requestId, appId: app.id, endpoint: '/v1/login', what: 'verifier_mismatch' }, 'error');
@@ -429,8 +475,9 @@ export type AddressRefusalReason = Exclude<AddressVerdict, 'in_force'>;
  * security alias only, not to the partner's contacts (apps/admin/src/feed.ts): it is about the contract owner's
  * list, not the partner's app. If the hour's count can't be read the row is left for the feed (seen, not silenced).
  */
-export async function recordPasskeyAddressRefusal(env: Env, app: { id: string; org_id: string | null; scope_id: string }, nearTx: string | undefined, reason: AddressRefusalReason, now: number, requestId?: string): Promise<void> {
-  log({ event: 'passkey_address_refusal', requestId, appId: app.id, endpoint: '/v1/login', nearTx, code: reason }, 'error');
+export async function recordPasskeyAddressRefusal(env: Env, app: { id: string; org_id: string | null; scope_id: string }, nearTx: string | undefined, reason: AddressRefusalReason, now: number, requestId?: string, opts: { late?: boolean } = {}): Promise<void> {
+  const late = opts.late === true ? { late: true as const } : {};
+  log({ event: 'passkey_address_refusal', requestId, appId: app.id, endpoint: '/v1/login', nearTx, code: reason, ...late }, 'error');
   let alert = true;
   try {
     alert = (await limiter(env, passkeyMismatchLimiterKey(app.id)).hit(uncountedAlertLimit(reason), now)).ok;
@@ -439,7 +486,7 @@ export async function recordPasskeyAddressRefusal(env: Env, app: { id: string; o
   }
   try {
     await env.DB.prepare("INSERT INTO security_events (id, detected_at, kind, org_id, app_id, scope_id, detail_json, notified_at) VALUES (?1, ?2, 'passkey_verifier_mismatch', ?3, ?4, ?5, ?6, ?7) ON CONFLICT (id) DO NOTHING")
-      .bind(await eventId('passkey_verifier_mismatch', app.id, nearTx ?? `${requestId ?? ''}:${now}`), now, app.org_id, app.id, app.scope_id, JSON.stringify({ nearTx: nearTx ?? null, counted: false, reason, overThreshold: false, threshold: PASSKEY_MISMATCH.perAppHour, stopped: false }), alert ? null : now)
+      .bind(await eventId('passkey_verifier_mismatch', app.id, nearTx ?? `${requestId ?? ''}:${now}`), now, app.org_id, app.id, app.scope_id, JSON.stringify({ nearTx: nearTx ?? null, counted: false, reason, overThreshold: false, threshold: PASSKEY_MISMATCH.perAppHour, stopped: false, ...late }), alert ? null : now)
       .run();
   } catch {
     log({ event: 'passkey_alarm_failed', requestId, appId: app.id, endpoint: '/v1/login', what: 'address_refusal' }, 'error');

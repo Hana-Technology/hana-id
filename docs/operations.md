@@ -5456,6 +5456,20 @@ either schema: the older one never writes `passkey` and ignores the name when it
 on** (not before piece 6): deploy the vault that takes `passkey` in an app's config before an API with `PASSKEYS` on
 serves a row naming it; an older vault refuses that app's whole config.
 
+**The late-outcome queue (hot-DB migration 0051, D1097; D972 T8).** `apps/api/migrations/0051_passkey_late_outcomes.sql`
+creates `passkey_late_outcomes` and its index, empty; no other table or row changes. With `PASSKEYS` off nothing
+writes it; the minute's cron reads it (one indexed query, nothing found) and deletes rows over 7 days old hourly.
+**Deploy:** the API of this build **requires 0051** (`--require-migrations DB:0051_passkey_late_outcomes.sql`);
+`pnpm deploy:prepare <env>` lists it, a person applies it with `pnpm deploy:migrate <env>` (a Time Travel bookmark
+first), then `pnpm deploy:env <env>` (or all three with `pnpm deploy:all <env>`). Either API runs on either schema:
+the older one never names the table. Afterwards, to see it is there (a person, with the env's D1 name):
+
+```sh
+corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command "SELECT state, COUNT(*) AS n FROM passkey_late_outcomes GROUP BY state"
+```
+
+Rollback: an older API ignores the table; it can stay.
+
 **Deploy steps:** the combined steps in "Longer stay-unlocked limits" above (0036, 0037, 0038 and 0039 in one
 `migrations apply`, with 0039's checks before and after it; the Tech Lead, 2026-12-07). 0039 is not applied by itself.
 The admin Worker goes out in the same run (it names the two kinds and links their playbooks).
@@ -5502,6 +5516,14 @@ the step-1 bookmark.
     lands after it ended (a stalled Worker), the address had its slot back in between; a late "no verdict" then
     changes nothing, and a late mismatch still takes the slot for an hour from that moment and is counted as
     usual. The 20 s bound on the second look keeps an ordinary settle inside the lease.
+  - **A refusal nobody heard** (D972 T8, D1097). The caller hung up and `waitUntil`'s allowance ran out, or the
+    150 s deadline ended the wait after the send: the relayer queued the failure (`passkey_late_outcomes`) and the
+    minute's cron records it a minute or two later, with the same rules, the event's detail saying `late: true`.
+    Read such an event as any other; `late` only says when it was written. Watch for: `passkey_late_unqueued`
+    (error: the relayer could not write its row, so a refusal nobody heard stays unrecorded; D1 trouble),
+    `passkey_late_outcome_unread` (error: a transaction still unreadable 24 h on; look it up by `nearTx`) and
+    `passkey_late_outcome_unreadable` (error: a row whose ticket this API did not write; never acted on, tell the
+    developer team). `passkey_late_outcomes` (info) is the run's counts.
   (No new event kind: `security_events.kind` is fixed by a migration, and this is the same alarm's uncounted form.)
   The fifth for one app in a clock hour says `overThreshold: true` and `stopped: true` and writes a stop with
   `expires_at` one hour ahead: it lifts by itself, and it never replaces a stop a person wrote. Follow the playbook

@@ -18,6 +18,7 @@ import type { LinkTally } from './link-usage.ts';
 import { type ContractCall, DeadlinePassed, type SignedTx, before, parseKeyPair, signFunctionCall, waitForOutcome } from './near/tx.ts';
 import { type RelayAction, encodeRelayTransaction, encodeSignedTransaction } from './near/delegate.ts';
 import { parseNearRelayConfig } from './near/relay-config.ts';
+import { queueLateOutcome } from './passkey/late-queue.ts';
 
 export { parseRelayerKeys };
 
@@ -221,9 +222,17 @@ export class RelayerKey extends DurableObject<Env> {
    * stops waiting RELAY_DEADLINE_GRACE_MS after the deadline (relayer-pool.ts `relayThrough`). The answer is
    * `timeout` (504; `notSent` when nothing was broadcast). The transaction, if sent, may still land: as for every
    * timeout.
+   *
+   * `late` (D972 T8, D1097, a passkey relay only, always with `notAfterMs`): the API's ticket for the late-outcome
+   * queue (passkey/late.ts `lateTicket`). A failure naming a transaction that may have run is written to the queue
+   * before this answers (passkey/late-queue.ts `queueLateOutcome`, at most LATE_QUEUE_WRITE_MS), so a refusal its
+   * caller never hears is still recorded by the API's cron. This object stores the ticket as given and judges
+   * nothing. Absent: nothing is written.
    */
-  async relay(pool: Pool, keyIndex: number, request: ContractCall, requestId?: string, claim?: string, notAfterMs?: number): Promise<RelayResult> {
-    return this.claimed(claim, () => this.relayOnce(pool, keyIndex, request, requestId, notAfterMs), notAfterMs);
+  async relay(pool: Pool, keyIndex: number, request: ContractCall, requestId?: string, claim?: string, notAfterMs?: number, late?: string): Promise<RelayResult> {
+    const result = await this.claimed(claim, () => this.relayOnce(pool, keyIndex, request, requestId, notAfterMs), notAfterMs);
+    if (typeof late === 'string') await queueLateOutcome(this.env, late, result, { requestId, pool, keyIndex });
+    return result;
   }
 
   /**

@@ -114,6 +114,10 @@ export interface LogFields {
   floorStep?: 'view' | 'block';
   blockAgeMs?: number;
   retries?: number;
+  /** D1097: a passkey refusal recorded by the late-outcome queue's cron, after its request was gone. */
+  late?: boolean;
+  /** D1097, `passkey_late_outcomes`: one cron run's counts (rows read, recorded, judged no verdict, still waiting, given up). */
+  lateOutcomes?: { read: number; recorded: number; noVerdict: number; waiting: number; gaveUp: number; unreadable: number };
 }
 
 /**

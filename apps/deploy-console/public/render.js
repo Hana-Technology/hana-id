@@ -109,6 +109,58 @@ const STATUS = {
 };
 export const statusBadge = (s) => badge(...(STATUS[s] ?? ['neutral', s]));
 
+/** The run's headline: what it is doing, or how it ended, in the command's own words. */
+function runTitle(run) {
+  const head = run.head ? ` <code>${esc(short(run.head))}</code>` : '';
+  const c = run.command;
+  if (run.status === 'running') return c === 'deploy:migrate' ? 'Changing the databases' : c === 'deploy:prepare' ? 'Preparing (reads only)' : `Deploying${head}`;
+  if (run.status === 'pass') return c === 'deploy:migrate' ? (run.deployed.length ? 'Database changes applied' : 'No database change waiting') : c === 'deploy:prepare' ? 'Prepared, nothing changed' : `Deployed${head}`;
+  if (run.status === 'fail') return `Stopped at ${esc(run.failedAt ?? '?')}`;
+  if (run.status === 'code-printed') return 'Plan shown, nothing changed';
+  if (run.status === 'refused') return 'Refused, nothing changed';
+  if (run.status === 'stopped') return 'Stopped, nothing changed';
+  if (run.status === 'lost') return 'Ended without a word';
+  return 'Error';
+}
+
+/** deploy:migrate's step ids name the database: apply-api is the api database. */
+const dbName = (id) => String(id).replace(/^apply-/u, '');
+
+const STEP_NAMES = { 'contract:prepare': 'Prepare', 'contract:propose': 'Propose', 'contract:approve': 'Approve', 'contract:execute': 'Execute', 'contract:verify': 'Verify' };
+
+/**
+ * A contract upgrade's steps run on this machine (D1093), linked by the build and the council's proposal.
+ * @param {any} u the upgrade view
+ */
+export function renderUpgrade(u) {
+  if (!u) return '';
+  const last = u.steps.at(-1);
+  const title = u.proposal !== null ? `Upgrade #${esc(u.proposal)}` : u.codeHash ? `Upgrade to <code>${esc(short(u.codeHash))}</code>` : 'Contract step';
+  const now = u.running ? u.steps.find((s) => s.status === 'running') : null;
+  const what = now ? `Now: ${esc(STEP_NAMES[now.command] ?? now.command)}${now.member ? ` by ${esc(now.member)}` : ''}` : last ? `Last: ${esc(STEP_NAMES[last.command] ?? last.command)}${last.member ? ` by ${esc(last.member)}` : ''} · ${esc(when(last.startedAt))}` : '';
+  const sub = [u.codeHash ? `code <code title="${esc(u.codeHash)}">${esc(short(u.codeHash))}</code>` : '', u.layout !== null ? `layout v${esc(u.layout)}` : '', what].filter(Boolean).join(' · ');
+  const waiting = u.running && u.waiting ? '<div class="jp-alert jp-alert-warning">Waiting for you in the terminal: type the env name.</div>' : '';
+  const why = !u.running && last?.why && u.status !== 'pass' ? `<p class="sub">${esc(last.why)}</p>` : '';
+  return `<div class="upgrade">
+    <h3>Contract upgrade</h3>
+    <div class="row"><div><div class="big">${title}</div><div class="sub">${sub}</div></div>${statusBadge(u.status)}</div>
+    ${waiting}${legs(u.legs)}${why}
+    <p class="muted">Steps run on this machine. Contract (below) shows every vote, from the chain.</p>
+  </div>`;
+}
+
+/**
+ * The Deploy section's title: what runs now, by name, or "Last deploy".
+ * @param {any} r the runs view
+ */
+export function runSectionTitle(r) {
+  const run = r?.latest;
+  if (run?.status === 'running') return run.command === 'deploy:all' || run.command === 'deploy:env' ? 'Deploy in progress' : `Running: ${run.command}`;
+  const step = r?.upgrades?.[0]?.running ? r.upgrades[0].steps.find((s) => s.status === 'running') : null;
+  if (step) return `Running: ${step.command}`;
+  return 'Last deploy';
+}
+
 /**
  * @param {any} r the runs view
  * @param {{log?: {key: string, lines: string[]}|null}} [o]
@@ -117,22 +169,25 @@ export function renderRun(r, o = {}) {
   if (!r) return '<p class="muted">Reading…</p>';
   if (r.error) return `<div class="jp-alert jp-alert-danger">${esc(r.error)}</div>`;
   const run = r.latest;
-  if (!run) return '<p class="muted">No deploy recorded on this machine yet. Runs of <code>pnpm deploy:all</code> show here.</p>';
+  const upgrade = renderUpgrade(r.upgrades?.[0]);
+  if (!run) return `<p class="muted">No deploy recorded on this machine yet. Runs of <code>pnpm deploy:all</code> show here.</p>${upgrade}`;
   const live = run.status === 'running';
-  const head = run.head ? ` <code>${esc(short(run.head))}</code>` : '';
-  const title = live ? `Deploying${head}` : run.status === 'pass' ? `Deployed${head}` : run.status === 'fail' ? `Stopped at ${esc(run.failedAt ?? '?')}` : run.status === 'code-printed' ? 'Plan shown, nothing changed' : run.status === 'refused' ? 'Refused, nothing changed' : run.status === 'stopped' ? 'Stopped, nothing changed' : run.status === 'lost' ? 'Ended without a word' : 'Error';
+  const title = runTitle(run);
   const sub = `${esc(run.command)} · ${esc(when(run.startedAt))} · ${esc(duration(run.durationMs))}`;
   const waiting = live && run.waiting ? `<div class="jp-alert jp-alert-warning">Waiting for you in the terminal: ${run.waiting === 'confirm' ? 'type the code or the env name' : 'type the env name'}.</div>` : '';
   const now = live && run.current ? `<p class="sub">Now: ${esc(run.current.title)}</p>` : '';
   const showWorkers = run.steps.some((s) => s.kind === 'deploy');
   const workers = showWorkers ? `<div class="pieces">${run.workers.map((w) => `<div class="piece piece-${esc(w.state)}">${esc(w.id)}<span>${w.state === 'done' ? esc(duration(w.ms ?? 0)) : w.state === 'now' ? 'deploying…' : w.state === 'fail' ? 'failed' : ''}</span></div>`).join('')}</div>` : '';
   let what = '';
+  const migrate = run.command === 'deploy:migrate';
   if (run.status === 'fail' || run.status === 'lost' || run.status === 'error') {
     const failing = run.steps.find((s) => s.id === run.failedAt) ?? [...run.steps].reverse().find((s) => s.state === 'fail');
-    const out = run.deployed.length ? `${esc(run.deployed.join(', '))} on <code>${esc(short(run.head))}</code>${run.partly ? `; ${esc(run.partly)} maybe partly` : ''}; the rest as before${run.rollback ? ` (<code>${esc(run.rollback)}</code>)` : ''}` : run.partly ? `${esc(run.partly)} maybe partly; the rest as before` : 'Nothing new';
+    const out = migrate
+      ? `${run.deployed.length ? esc(run.deployed.map(dbName).join(', ')) : 'No database'}${run.partly ? `; ${esc(dbName(run.partly))} maybe partly` : ''}. The restore commands are in the terminal.`
+      : run.deployed.length ? `${esc(run.deployed.join(', '))} on <code>${esc(short(run.head))}</code>${run.partly ? `; ${esc(run.partly)} maybe partly` : ''}; the rest as before${run.rollback ? ` (<code>${esc(run.rollback)}</code>)` : ''}` : run.partly ? `${esc(run.partly)} maybe partly; the rest as before` : 'Nothing new';
     what = `<dl class="three">
       <dt>What stopped</dt><dd>${esc(run.why ?? (run.status === 'lost' ? 'the run ended without recording its end (closed terminal, crash)' : 'see the terminal'))}</dd>
-      <dt>Live now</dt><dd>${out}</dd>
+      <dt>${migrate ? 'Changed' : 'Live now'}</dt><dd>${out}</dd>
       <dt>Next</dt><dd>${run.resume ? cmdLine(run.resume) : 'See the terminal, or docs/operations.md "If it stops".'}</dd>
     </dl>
     ${failing?.log ? `<button type="button" class="jp-btn jp-btn-ghost jp-btn-sm" data-act="log" data-run="${esc(run.id)}" data-log="${esc(failing.log)}">Show log</button>` : ''}`;
@@ -143,7 +198,7 @@ export function renderRun(r, o = {}) {
     : '';
   return `
     <div class="row"><div><div class="big">${title}</div><div class="sub">${sub}</div></div>${statusBadge(run.status)}</div>
-    ${waiting}${run.legs.length ? legs(run.legs) : ''}${now}${workers}${what}${logBox}${steps}`;
+    ${waiting}${run.legs.length ? legs(run.legs) : ''}${now}${workers}${what}${logBox}${steps}${upgrade}`;
 }
 
 // ---- The contract ----
@@ -225,6 +280,13 @@ export function renderHistory(r) {
   if (!r.history.length) return '<p class="muted">No deploys here yet.</p>';
   const rows = r.history
     .map((h) => {
+      if (h.upgrade) {
+        const u = h.upgrade;
+        const name = u.proposal !== null ? `contract upgrade #${esc(u.proposal)}` : 'contract upgrade';
+        const code = u.codeHash ? ` · <code title="${esc(u.codeHash)}">${esc(short(u.codeHash))}</code>` : '';
+        const steps = u.legs.map((l) => `${STATE_ICON[l.state] ?? ''} ${esc(l.label)}${l.note ? ` (${esc(l.note)})` : ''}`).join(' · ');
+        return `<tr><td>${esc(when(h.at))}</td><td>${name}${code}<div class="muted small">${steps}</div></td><td>${statusBadge(u.status)}</td><td class="num">${esc(duration(Date.parse(u.lastAt) - Date.parse(u.startedAt)))}</td></tr>`;
+      }
       const t = h.tag;
       const run = h.run;
       const what = [run ? esc(run.command) : 'tag', t ? esc(t.name) : '', t?.prs !== null && t?.prs !== undefined ? `${esc(t.prs)} PR${t.prs === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ');
@@ -234,5 +296,5 @@ export function renderHistory(r) {
     .join('');
   return `<div class="jp-table-wrap"><table class="jp-table"><tbody>${rows}</tbody></table></div>
     ${r.unreadable ? `<p class="muted">${esc(r.unreadable)} record(s) could not be read.</p>` : ''}
-    <p class="muted">Runs from this machine (.secrets/&lt;env&gt;/runs/); tags from git.</p>`;
+    <p class="muted">Runs and contract steps from this machine (.secrets/&lt;env&gt;/runs/); tags from git.</p>`;
 }

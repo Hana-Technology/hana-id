@@ -1165,7 +1165,18 @@ It shows, per testnet env, with a verdict first and details one click away:
   the council's open proposals with who voted and how many are needed, and the next `contract:*` command
   (contract-upgrade's `readChain`, `chainProblems` and `nextStep`, public NEAR views only), and whether the next
   `deploy:all` would refuse over the contract (its own `contractState` at `origin/develop`).
-- **History**: this machine's run records and the env's deploy tags (the shared record, D1051), newest first.
+- **A standalone `deploy:prepare` or `deploy:migrate`** (D1093) in the deploy's place, leg by leg (prepare: app names,
+  waiting changes, secrets, restore points, the ledger snapshot; migrate: still waiting, confirm, the ledger snapshot,
+  restore points, each database's apply, the ledger check), and after a stop which databases changed and which may be
+  partly changed, also when it threw or was killed during an apply (the restore commands stay in the terminal). A
+  finished `deploy:prepare` never replaces a deploy that stopped: its "What stopped" and resume command stay up.
+- **The contract upgrade's steps run on this machine** (D1093), under the deploy: the newest upgrade's legs (prepare,
+  propose with its proposal number, each approval with who, execute, verify), linked by the council's proposal and the
+  build's code hash, and when a step waits for you to type the env name (the section's title then names the step).
+  Another person's steps are on their machine:
+  a step not run here shows as "not run here", and the Contract section shows every vote from the chain.
+- **History**: this machine's run records (each contract upgrade as one row with its legs) and the env's deploy tags
+  (the shared record, D1051), newest first.
 
 It deploys nothing and has no deploy logic of its own: every read is the function the commands use (the one write
 above is wrangler's own, the same as `deploy-check --d1`'s). Deploys still run in your terminal. **Run records**: `deploy:all` and `deploy:env` (not `--dry-run`) write
@@ -1214,6 +1225,20 @@ D772). It never reads or serves `.env*`, key files, `~/.near-credentials`, the N
 either). Phase 1 sends nothing, so D658, D958, D989 and D991 are unchanged; hosting it or adding a button needs a new
 decision (D1086).
 
+**The records of `deploy:prepare`, `deploy:migrate` and the contract steps** (D1093): each run of these (not
+`--dry-run`) writes `.secrets/<env>/runs/<run id>.jsonl` too, through the same recorder (the same redaction, 0600 in a
+0700 folder, no link followed, a record that can't be written never stops the command), but **events only**: no run
+folder, no `run.log` and no step log beside it. Each event is a step id with its verdict, time and a short reason, the
+question, the end; a contract step adds its build (code hash, layout version after it) and, when it knows them, the
+council's proposal number and the member who signs. Never a key, a key file's contents, a signature, a transaction or
+its hash (a failed send's reason is a fixed sentence: its error names the transaction), a Time Travel bookmark, a
+snapshot's path or a command's output. The record only observes: without it every
+command prints, asks and sends exactly the same (tested byte for byte, `scripts/test/deploy-prepare.test.ts` and
+`contract-upgrade.test.ts`), and a hook that fails is said once on stderr. Inside `deploy:all` its prepare and
+migrate legs stay in its own record. A hook that returns a promise that rejects is caught the same way. The newest 30
+runs are kept per group: the full deploys (`deploy:all`, `deploy:env`), `deploy:prepare` and `deploy:migrate`, and the
+contract steps. A day of prepares never removes a deploy, and a day of deploys never removes the last upgrade's steps.
+
 **The fallback: the same steps by hand** (as on 2026-12-09; use them when a command refuses something you have checked,
 or to run one step alone), from the repository root, wrangler logged in to the env's account:
 
@@ -1237,6 +1262,77 @@ corepack pnpm --filter @hana-id/scripts run ledger-check <env> compare --remote 
 corepack pnpm deploy:env <env> --dry-run
 corepack pnpm deploy:env <env>
 ```
+
+**`deploy:env <env> --strict`** (opt-in, for the rehearsal below; D1094): every Worker step's `wrangler deploy` gets
+wrangler's `--strict`, and the Worker steps run **without a terminal** (piped, like install and the checks), because
+wrangler 4.151.1 applies `--strict` only when it can't ask: on a terminal it asks its usual question instead. So a
+Worker changed outside our deploy (edited in the dashboard, last updated through the script API, a var or binding with
+the name of one of its secrets, a Workflow of another Worker) **stops its step before the upload** (exit 1, wrangler's
+`Aborting the upload operation because of conflicts`), and the run stops there:
+`wrangler stopped this step because of a change made outside our deploy (strict mode). Nothing was uploaded for <worker>.`,
+then `What wrangler found: <the reason>.` and the command to go on, `deploy:env <env> --from <step>` **without**
+`--strict` (wrangler then shows the change on the terminal and asks, as in every deploy). A failure of any other kind
+resumes with `--strict`. How the flag reaches wrangler: `run deploy --strict` (pnpm hands it to the script's last
+command: the deploy wrapper, which passes it on and first prints `Strict deploy of Worker <name>: …`, or demo's and
+stamps' own `wrangler deploy`); the pages run two deploys, so they run `deploy:pages:strict`, the same script with
+`--strict` on both (a test holds the two scripts together). All ten Worker steps use `wrangler deploy` (none uses
+`wrangler pages deploy`), and 4.151.1's `wrangler deploy --help` lists `--strict`, so every step takes it. Two of
+wrangler's questions have no strict stop and are answered yes without a terminal: a gradual rollout in progress is
+replaced, and a custom domain or DNS record held by another Worker is taken over (the plan says so in its `!!!
+--strict` lines; phase 2 adds checks for both). So, before anything runs, `--strict` is **refused** (PR 452's
+security review) for an env that isn't `sandbox*`, with `HANA_DEMO_ORIGIN` or `HANA_STAMPS_ORIGIN` set in the shell,
+and when any address the Worker steps deploy to (`apiUrl`, `vaultOrigin`, `authOrigin`, `emailIssuer.url`,
+`console.origin`, `console.authOrigin`, `files.origin`, `admin.origin`, `watchdog.url`) is off `workers.dev`: then no
+Worker has a custom domain, so the takeover can't happen. Without `--strict` nothing changes (the same commands, run on the
+terminal; `scripts/test/deploy-env.test.ts`). `deploy:all` has no `--strict`: for the rehearsal use the step-by-step
+commands.
+
+#### Strict rehearsal (D1094)
+
+Once, at the next sandbox-dev deploy, before deploy console phase 2 is built: deploy with `--strict` to see whether our
+own tools leave a Worker in a state that stops every strict deploy (for example "last updated through the script API"
+after `env-secrets`). `deploy:env` deploys only `origin/develop` or a deploy tag, so the flag has to reach `develop` (the
+release after this branch merges into `next`) before the rehearsal. In your own terminal, from the checkout you deploy
+from:
+
+1. As for any deploy: `git fetch origin --tags`, `git checkout develop && git pull --ff-only`, then
+   `corepack pnpm verify --full`.
+2. `corepack pnpm deploy:prepare sandbox-dev`; then `corepack pnpm deploy:migrate sandbox-dev` if it lists database
+   changes, and the release's secrets with `env-secrets` if its section names any (as usual: a secret uploaded now is
+   part of what the rehearsal tests).
+3. Check the two things `--strict` doesn't cover. **Custom domains**: nothing to check by hand. `deploy:env` refuses
+   `--strict` while `HANA_DEMO_ORIGIN` or `HANA_STAMPS_ORIGIN` is set (unset them) or while any Worker address in
+   `envs/sandbox-dev.json` is off `workers.dev` (all are today). **Gradual rollouts** (wrangler would replace one
+   without asking): from the repository root, after `deploy:prepare` (the configs are generated), each Worker must
+   show one version at `"percentage": 100`; two versions means a rollout is in progress: finish it or roll it back
+   in the dashboard first. A file that doesn't exist yet is a site never deployed from this checkout: skip it.
+
+   ```sh
+   for c in apps/files/wrangler.jsonc apps/api/wrangler.jsonc apps/api/wrangler.vault.jsonc apps/api/wrangler.auth.jsonc apps/email-issuer/wrangler.jsonc apps/console/wrangler.jsonc apps/console-auth/wrangler.jsonc apps/admin/wrangler.jsonc apps/demo/wrangler.jsonc apps/stamps/wrangler.jsonc apps/watchdog/wrangler.jsonc; do
+     [ -f "$c" ] || { echo "$c: none (skip)"; continue; }
+     echo "== $c"; CLOUDFLARE_ACCOUNT_ID="$(node -p "require('./envs/sandbox-dev.json').cloudflare.accountId")" corepack pnpm --dir apps/api exec wrangler deployments status --json -c "$PWD/$c"
+   done
+   ```
+4. `corepack pnpm deploy:env sandbox-dev --strict`. Read the plan's `!!! --strict` lines, then type `sandbox-dev`.
+5. Read the result:
+   - **`OK: every piece of sandbox-dev runs <commit>`**: no Worker stopped. The deploy is done and tagged as usual.
+   - **`FAILED at <step>: wrangler stopped this step because of a change made outside our deploy (strict mode).
+     Nothing was uploaded for <worker>.`**: that Worker would stop every strict deploy. The next line, `What wrangler
+     found: …`, says why; the step's log (`.secrets/sandbox-dev/runs/<run id>/<nn>-<step>.log`, named by the `Logs:`
+     line) has wrangler's warning (for a dashboard change, the difference). Workers before it in the table passed
+     under strict. To check the rest under strict too: `corepack pnpm deploy:env sandbox-dev --only <step>` (no
+     `--strict`: wrangler shows the same warning and asks; answer `y` only if the change is ours, such as the script
+     API after `env-secrets`, otherwise `n` and stop), then `corepack pnpm deploy:env sandbox-dev --from <the next
+     step> --strict`. Repeat at each stop. To just finish instead, run the printed command (`--from <step>`, no
+     `--strict`). **After `n` to a dashboard-change question** wrangler asks next "Would you like to update the local
+     config file with the remote values?", which **defaults to yes**: answer `n` there too (a yes writes the
+     dashboard's values into the generated `wrangler.jsonc`, which git ignores; run the app's `gen sandbox-dev` again
+     to undo it).
+   - **Any other `FAILED`**: as "If it stops" under "One-command deploy"; the printed command keeps `--strict`.
+6. Send back (to the session building phase 2): for each stop, the step, the Worker, the `What wrangler found` line
+   and wrangler's `▲ [WARNING]` text from its log (it holds no secret values: wrangler never prints them); what you
+   did to the env since the last deploy (`env-secrets`, dashboard edits); whether each Worker ended deployed; and the
+   final `OK` or `FAILED` line with the summary table (`summary.txt` in the same folder).
 
 ### One-command deploy (`pnpm deploy:env`, D958)
 
@@ -1372,7 +1468,8 @@ which.
 `check-watchdog`: its D1 is then not read either) and deploy and check it by hand, logged in to that account.
 
 **Options.** `--dry-run`; `--yes` (no question); `--from <step>` (deploy from that step on); `--only <step,…>` (only
-those). Steps: files, api, pages, email-issuer, console, console-auth, admin, demo, stamps, watchdog, check,
+those); `--strict` (each Worker deploy with wrangler's `--strict`, run without a terminal: "Simpler deploy" above,
+"Strict rehearsal (D1094)"). Steps: files, api, pages, email-issuer, console, console-auth, admin, demo, stamps, watchdog, check,
 check-watchdog, check-near-reviewed. Install, the gens and the pre-flight run every time (local files and reads only).
 
 #### If it stops
@@ -1767,6 +1864,15 @@ stayed, the proposal is used up: propose again (a fixed build, or the same once 
   cancel_upgrade --member <m> --yes` (proposing is not a vote), then approves the number it prints with `admin <env>
   owner:vote <id> --member <m> --yes`, and a second, different person runs the same vote with their own `--member`. Once the wait is over anyone holding the wasm may execute it, so do this
   promptly. `get_governance().pending_upgrade` reads `null` afterwards.
+
+**Watching it** (D1093): each step's run writes its events to `.secrets/<env>/runs/` on the machine that ran it, and
+`corepack pnpm deploy:console <env>` shows the upgrade's legs together (prepare, propose #N, each approval and who,
+execute, verify), linked by the proposal number and the build's code hash together. A step names the proposal only once
+the chain shows it is this build's (`contract:approve`'s `--proposal` after its check, the number `contract:propose`
+got after it reads the proposal back), so a mistyped `--proposal` never links. Prepare, execute, verify and a refused
+approval join by the code hash. The record holds no key, signature or transaction, and
+the steps sign and send exactly as without it; a `--dry-run` writes none. The other person's approval is in their
+machine's records; the console's Contract section shows every vote from the chain ("Simpler deploy", "Watching it").
 
 **Still not seen on a real run**: every step is tested against the simulated chain (`scripts/test/sim-chain.ts`) with
 stand-ins for git, the build, the question and the terminal; the RPC's `view_code` and `block` answers are tested
@@ -5499,6 +5605,20 @@ either schema: the older one never writes `passkey` and ignores the name when it
 on** (not before piece 6): deploy the vault that takes `passkey` in an app's config before an API with `PASSKEYS` on
 serves a row naming it; an older vault refuses that app's whole config.
 
+**The late-outcome queue (hot-DB migration 0051, D1097; D972 T8).** `apps/api/migrations/0051_passkey_late_outcomes.sql`
+creates `passkey_late_outcomes` and its index, empty; no other table or row changes. With `PASSKEYS` off nothing
+writes it; the minute's cron reads it (one indexed query, nothing found) and deletes rows over 7 days old hourly.
+**Deploy:** the API of this build **requires 0051** (`--require-migrations DB:0051_passkey_late_outcomes.sql`);
+`pnpm deploy:prepare <env>` lists it, a person applies it with `pnpm deploy:migrate <env>` (a Time Travel bookmark
+first), then `pnpm deploy:env <env>` (or all three with `pnpm deploy:all <env>`). Either API runs on either schema:
+the older one never names the table. Afterwards, to see it is there (a person, with the env's D1 name):
+
+```sh
+corepack pnpm --dir apps/api exec wrangler d1 execute <cloudflare.d1Name> --remote --command "SELECT state, COUNT(*) AS n FROM passkey_late_outcomes GROUP BY state"
+```
+
+Rollback: an older API ignores the table; it can stay.
+
 **Deploy steps:** the combined steps in "Longer stay-unlocked limits" above (0036, 0037, 0038 and 0039 in one
 `migrations apply`, with 0039's checks before and after it; the Tech Lead, 2026-12-07). 0039 is not applied by itself.
 The admin Worker goes out in the same run (it names the two kinds and links their playbooks).
@@ -5545,6 +5665,18 @@ the step-1 bookmark.
     lands after it ended (a stalled Worker), the address had its slot back in between; a late "no verdict" then
     changes nothing, and a late mismatch still takes the slot for an hour from that moment and is counted as
     usual. The 20 s bound on the second look keeps an ordinary settle inside the lease.
+  - **A refusal nobody heard** (D972 T8, D1097). The caller hung up and `waitUntil`'s allowance ran out, or the
+    150 s deadline ended the wait after the send: the relayer queued the failure (`passkey_late_outcomes`) and the
+    minute's cron records it a minute or two later, with the same rules, the event's detail saying `late: true`.
+    Read such an event as any other; `late` only says when it was written. Watch for: `passkey_late_unqueued`
+    (error: the relayer could not write its row, so a refusal nobody heard stays unrecorded; D1 trouble),
+    `passkey_late_outcome_unread` (error: a transaction still unreadable 24 h on; look it up by `nearTx`) and
+    `passkey_late_outcome_unreadable` (error: a row whose ticket this API did not write; never acted on, tell the
+    developer team), `passkey_late_outcome_dropped` (warn: the transaction never ran, nothing to record),
+    `passkey_late_pruned_unrecorded` (error: pending rows deleted at 7 days, never recorded; should never show, tell
+    the developer team).
+    `passkey_late_outcomes` (info) is the run's counts; a `deferred` above 0 run after run means more rows than the
+    call budget takes ("The API cron's call budget"): tell the developer team.
   (No new event kind: `security_events.kind` is fixed by a migration, and this is the same alarm's uncounted form.)
   The fifth for one app in a clock hour says `overThreshold: true` and `stopped: true` and writes a stop with
   `expires_at` one hour ahead: it lifts by itself, and it never replaces a stop a person wrote. Follow the playbook
@@ -6371,7 +6503,7 @@ the repo root of the main checkout, logged in to the API's Cloudflare account. N
 - **Plan limits on sandbox-dev** (Workers Free plan, the user 2026-11-05; checked 2026-11-05 against Cloudflare's
   docs): sandbox-dev's API, console, admin and watchdog all run on the one account `f0b1e2c42c3e5bd63992958a19d4abca`
   (`watchdog.cloudflare.accountId`, the only account the operator's `wrangler whoami` lists; D125), so M4 puts it at
-  exactly **5 cron triggers** (API `*/15`, console `0 * * * *`, admin `*/5` and `*/15`, watchdog `*/5`), the Free
+  exactly **5 cron triggers** (API `* * * * *` since D1077, `*/15` before; console `0 * * * *`, admin `*/5` and `*/15`, watchdog `*/5`), the Free
   plan's limit ([Workers limits](https://developers.cloudflare.com/workers/platform/limits/): 5 per account): any other
   cron Worker on that account (another project's included) must go first. Also on Free: 10 ms CPU per request and per
   cron run, 50 subrequests (the crons' budget of 40 is under it); Hyperdrive, with 100 000 queries a day
@@ -6633,6 +6765,21 @@ days, it reads the last 10) and the 5-minute worst case's notices 36 (still nine
 (D425: `{at, budgetLeft, calls, failed}`, written on the run's open connection, a query, not a call; the System status
 page reads both). The System status page's NEAR relay tile (D784) takes nothing from these budgets: it reads only
 when staff open the page, and the API's hourly `near_relay_balance_low` check is unchanged.
+
+### The API cron's call budget (D1097)
+
+The API's minute cron is one invocation too, with the same 50 subrequests. Its jobs have no shared budget yet; the
+late-outcome job (`passkey/late.ts`, "Passkey brakes") has its own cap: **20 outbound calls a run, or one row's
+worst case when that is more** (`lateCallBudget`): one `tx` read per row (`wait_until: NONE`, counted once per
+configured RPC endpoint, since a failover may ask each), one access key read for an unknown transaction, the address
+second look (the env's endpoints + 8) and a record's 5 rate limiter calls (D1 queries not counted). A row's worst
+case is 2 × endpoints + 13, so the cap is 20 with up to three endpoints and **21 with four (sandbox-dev's
+`NEAR_RPC` and its three `apiRpcFallbacks`)**; the first row of a run always fits whole. A row is read only when its
+reads fit and judged only when the judge and the record fit; the rest wait for the next run. One stopped at the
+judge goes first in the next run (oldest first), then rows past 24 h; the budget alone never gives a row up, only
+an outcome still unknown 24 h after its write is. So after an
+RPC incident it takes at most 20 of the 50 (21 with four endpoints), whatever the backlog. Each endpoint added past
+four adds 2.
 
 ### What to watch (Worker logs)
 

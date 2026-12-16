@@ -124,6 +124,14 @@ async function session(browser = new Browser(), policy: Record<string, unknown> 
 /** Event-driven (the launcher view and its `ui` event on the port), so a loaded machine only slows it down. */
 const waitLabel = (t: Tab, label: string): Promise<void> => waitLauncher(t, label);
 
+/**
+ * Waits until `n` requests are with the approval queue (waiting or on show): the label shows with the first, and the
+ * rest join only as the vault handles them, which a fixed real-time wait left to the machine's speed (a window opened
+ * on a loaded machine then said fewer `queued` than the test sent).
+ */
+const queued = (t: Tab, n: number): Promise<void> =>
+  t.waitUntil(() => ((t.vault as unknown as { approvals: { pending: number } | null }).approvals?.pending ?? 0) === n, `${n} requests waiting for approval`);
+
 /** Opens the popup from the launcher and returns the consent screen it shows. */
 async function consentScreen(s: Session): Promise<{ popup: FakeWindow; m: Record<string, unknown> }> {
   await waitLabel(s.t, 'Review in Journear Passport');
@@ -894,7 +902,7 @@ describe('D971: auto-approve needs a person every 2 hours (D539 on the stored la
     const second = covered(s, '0x2');
     await waitLabel(s.t, 'Review in Journear Passport');
     // Both are waiting for the window before it is opened.
-    await sleepReal(50);
+    await queued(s.t, 2);
     const popup = openApproval(s.t);
     const m1 = await popup.next('hana:approve-request');
     expect(m1).toMatchObject({ position: 1, queued: 2 });
@@ -1232,7 +1240,7 @@ describe('D971: auto-approve needs a person every 2 hours (D539 on the stored la
       s.t.browser.timers.advance(2 * HOUR + 60_000);
       const replies = ['0x1', '0x2', '0x3', '0x4'].map((nonce) => covered(s, nonce));
       await waitLabel(s.t, 'Review in Journear Passport');
-      await sleepReal(50);
+      await queued(s.t, 4);
       const first = await shown(s);
       expect(first.m).toMatchObject({ position: 1, queued: 4, autoApprovePaused: true });
       // A Decline is nobody's press: the next one is told too.
@@ -1278,7 +1286,7 @@ describe('D971: auto-approve needs a person every 2 hours (D539 on the stored la
         const r1 = covered(x, '0x1');
         const r2 = covered(x, '0x2');
         await waitLabel(x.t, 'Review in Journear Passport');
-        await sleepReal(50);
+        await queued(x.t, 2);
         const one = await shown(x);
         expect(one.m).toMatchObject({ queued: 2, autoApprovePaused: true });
         await between();
@@ -1330,7 +1338,7 @@ describe('D971: auto-approve needs a person every 2 hours (D539 on the stored la
         const a1 = covered(s, '0x1');
         const a2 = covered(s, '0x2');
         await waitLabel(s.t, 'Review in Journear Passport');
-        await sleepReal(50);
+        await queued(s.t, 2);
         const first = await shown(s);
         expect(first.m).toMatchObject({ queued: 2, autoApprovePaused: true });
         expect((await s.t.request('hana_revokeAutoApprove')).result).toBeNull();
@@ -1350,7 +1358,7 @@ describe('D971: auto-approve needs a person every 2 hours (D539 on the stored la
         const b1 = covered(p, '0x1');
         const b2 = covered(p, '0x2');
         await waitLabel(p.t, 'Review in Journear Passport');
-        await sleepReal(50);
+        await queued(p.t, 2);
         const one = await shown(p);
         expect(one.m).toMatchObject({ queued: 2, autoApprovePaused: true });
         p.t.browser.backend.autoApprovePolicy = null;
@@ -1384,7 +1392,7 @@ describe('D971: auto-approve needs a person every 2 hours (D539 on the stored la
       // Four covered requests together.
       const replies = ['0x1', '0x2', '0x3', '0x5'].map((nonce) => covered(s, nonce));
       await waitLabel(s.t, 'Review in Journear Passport');
-      await sleepReal(50);
+      await queued(s.t, 4);
       const first = await shown(s);
       expect(first.m).toMatchObject({ position: 1, queued: 4, autoApprovePaused: true });
       expect(first.m.autoApprove).toBeUndefined();

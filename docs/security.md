@@ -2432,6 +2432,7 @@ manifest has one (D1068), for a staff-only test app first.
 | **Only the contract's passkey check can stop an app** (D1003; until 2026-12-09 nothing could: the list was empty). Five listed refusals for one app in a clock hour write a stop that lifts by itself after an hour and never replaces a person's stop. A person's stop (a row with no `expires_at`) holds until deleted | `recordPasskeyMismatch`, `passkeyStopped`; "five refusals by the contract's passkey check … through the handler", "a refusal about the proof's time, or one this API does not know, is no mismatch", "the automatic stop, with a list of its own", "a stop a person writes"; `migration-0039.test.ts` |
 | The first ES256 check runs at the Worker's startup only where `PASSKEYS` is on, and can never stop the Worker from starting: a wrong answer or a throw is logged once and the check falls back to first use. It uses a throwaway test key and a fixed label, nothing of a user | `passkey/warm.ts`; "the first ES256 check is made when the Worker starts" |
 | Requests sent side by side cannot outrun those counts: every passkey relay takes a slot per address (3) and per app (20) before it is sent; a mismatch keeps the address's for an hour and never the app's. A slot is a lease of 180 s from the reserve, longer than its relay can be waited for (a 150 s deadline passed to the relayer, plus 5 s), and settled on every path (a throw; a caller who hangs up: the settle runs in a chain held by `waitUntil`, about 30 s), so abandoned requests hold an address's or an app's slots for 180 s at most and never more than 3 and 20 are open | `reservePasskeyRelay`, `settledPasskeyRelay`, `RateLimiter.lease`, `relay`'s `notAfterMs`; "an open-relay slot is a lease" tests, `relayer.test.ts` "a relay with an overall deadline"; "six at once from one address" |
+| A passkey refusal its request never heard (a hang-up past `waitUntil`'s allowance, the deadline's timeout after the send) is still recorded, once: the relayer queues the failure in `passkey_late_outcomes` before it answers, and the minute's cron reads the outcome from the chain, judges it with the request's rules and records it with `late: true` unless the request took the row first (D972 T8, D1097). No row holds a proof, token, key, `sub`, IP address or the contract's text | `passkey/late-queue.ts`, `passkey/relay.ts` `claimOnTime`, `passkey/late.ts`; `test/passkey-late-outcomes.test.ts`, `test/migration-0051.test.ts` |
 | A stopped app and a blocked address are refused before anything is read from the chain | `passkeyStopped`, `passkeyIpBlocked` ahead of `verifyPasskeyLogin`; "refused before the chain is read" |
 | A new session's end is at least 60 s from now and at most 24 h less 60 s, **for every sign-in method** at `POST /v1/sessions`, `POST /v1/login` and `POST /v1/home/login` (D973; first built for passkeys only), and a waiting passkey address counts 60 s after its time: nothing the contract would refuse on the block's time is relayed | `toCreateSession`'s `SESSION_EDGE_MARGIN_MS`, `PASSKEY_ORIGIN_MARGIN_MS`; `session-expiry-margins.test.ts`, the email, Home and passkey edge tests |
 | Nothing of a proof is logged, stored or sent back: not its text, the key, the `sub`, the fingerprint or the credential id. What a passkey sign-in stores: its `passkey_seen` row (a hash); the usage event every login writes (the keyed user id, as for tokens); for a key export the `key_exported` row (an internal id); events hold the app, the public transaction hash and counts. **No wallet directory row from the login itself** (`end_users`, `end_user_identities`, which keep a `sub` in clear) and so no Support ID. The directory does hold the wallet's user, its wallets and the passkey as its root row, `sub` in clear (the Tech Lead's decisions, D1047): from the vault's wallet record after any sign-in on the path, the passkey's own included, and from a backup's sign-in | "nothing of a proof reaches the logs or an answer"; migration 0039's CHECK on `key_hash` |
@@ -2495,24 +2496,45 @@ Known limits, all open while the switch is off:
     (c) a limiter that cannot be reached at the settle. Each holds its slots until 180 s after the reserve, then
     they free themselves. One address holds at most its own 3, so 3 of an app's 20; filling all 20 takes 7
     addresses each abandoning 3 requests every 180 s, and it ends 180 s after they stop.
-  - **The gap that remains (stated, not closed).** In case (b) the relay's answer reaches nobody: the slot is not
-    settled **and a mismatch it ended in is not recorded** (no event, no count against the address, its slot not
-    kept for the hour). It needs a relay that takes more than about 30 s to answer **and** a caller who hung up at
-    its start; the caller cannot make a relay slow (it answers in a few seconds unless the chain or the RPC is
-    slow). While that holds, an address could cause up to 3 unrecorded mismatches per 180 s instead of 3 recorded
-    an hour, each a paid refusal within the app's relay quota. The refused transaction is still in the relayer
-    object's log (`relay_dispatched` with its hash) and on chain. Recording it from the relayer object was looked
-    at and not built: the object knows neither the app, the address nor what counts as a mismatch, and passing
-    them in would put the brake's logic inside the key's critical path; closing it properly is a follow-up (the
-    relayer writing an unsettled passkey relay's outcome to a queue the API reads).
-  - **A second gap of the same kind: the deadline itself.** A relay that ends in the deadline's `timeout` after
-    its transaction was sent is settled as "no verdict" (the API stopped waiting; it does not know the outcome).
-    If that transaction lands later and the contract refuses the proof, the refusal is never recorded either. It
-    needs a relay slower than 150 s, which no caller can cause. Same follow-up as the hang-up gap (the relayer
-    writing an unsettled or timed-out passkey relay's outcome to a queue the API reads).
-  - **Both gaps are accepted for testnet; the fix is due before mainnet** (the Tech Lead, 2026-12-07, D972 T8).
-    Why accepted: passkeys are off until the contract piece exists, no funds are at risk (the contract still
-    refuses), the cost is relayer gas inside the app's quota, and an outsider cannot make a relay slow.
+  - **Late outcomes are recorded (D972 T8, built in D1097; migration 0051).** Until then a refusal went unrecorded
+    in two cases: (b) above, when the relay's answer reached nobody, and a relay that ended in the deadline's
+    `timeout` after its transaction was sent (settled as "no verdict"; the transaction could land later, refused).
+    Now the relayer object writes a `passkey_late_outcomes` row in D1 for every passkey relay that ended in a
+    failure naming a transaction that may have run, before it answers (`passkey/late-queue.ts`). The request's own
+    wait takes the row when it hears a refusal (`claimOnTime`) and records it as before. The API's minute cron reads
+    what is still `pending` a minute on (`passkey/late.ts`): it reads the transaction's outcome from the chain,
+    judges it with the request's rules (an address refusal looked at again on both providers), takes the row with a
+    conditional UPDATE, on a mismatch holds the address's slot an hour from then (as on time), and records the event,
+    the address's count and the app's count with `late: true`. **The cron never gives a slot back** (leases end by
+    themselves after 180 s): a hold the request already placed under the same lease is never lifted by a later,
+    weaker verdict, and a second look that could not read the address list is no verdict yet (the row waits for the
+    next run, never filed as uncounted on a read failure). After the security review of PR 453. **One record per refusal:**
+    whoever takes the row records it; the relayer's write lands as `ON CONFLICT DO NOTHING`, so it can't reopen a
+    row already taken; two cron runs take a row once. **What the row holds:** the public transaction hash, the
+    relayer key's public key and nonce, the relayer's answer code (never the contract's text, which can echo the
+    request) and the API's ticket: the app, the request id and endpoint, the proof's passkey domain and web
+    address, whether that pair was in force, and the lease with the two limiter objects' Durable Object ids. No
+    proof, token, key, `sub` or IP address (tested). The relayer judges nothing: the brake's logic stays in the API.
+  - **What is still not recorded, and how it shows:** a relay whose relayer object was evicted or reset before it
+    answered (nothing is written; the slots free themselves after 180 s, as in (b)); a row the relayer could not
+    write within 3 s (`passkey_late_unqueued`, error: recorded only if the request heard it); an outcome still not
+    readable 24 h after its write (`passkey_late_outcome_unread`, error); a ticket this API did not write
+    (`passkey_late_outcome_unreadable`, error, never acted on). When the request's claim can't be written (D1 down)
+    the request records the refusal itself (`passkey_late_claim_failed`, warn), so the cron may count it a second
+    time: stricter, never laxer. The request waits at most 3 s for its claim's write. **The cron's calls are
+    bounded:** one read of each transaction a run (no polling, `wait_until: NONE`, judged only from EXECUTED_OPTIMISTIC on; a row the budget skips is never given up for it) and at most 20 outbound calls a
+    run, or one row's worst case when that is more (21 with four endpoints; an RPC call counted once per configured
+    endpoint, a limiter call once), so it can't use up the run's 50 subrequests that the
+    floor refresh and the other jobs share (`operations.md` "The API cron's call budget"); rows that don't fit wait,
+    untouched. **A late record counts at the moment it is written**, not at the refusal's: a mismatch recorded late
+    keeps the address's slot for an hour from the record, and late records land in the clock hour of the record, so
+    refusals from earlier (a backlog after an RPC incident, a transaction that landed late) can together reach an
+    address's block or an app's automatic stop in one hour. That is the stricter side. Between the refusal and the
+    cron's run (about 1 to 2 minutes), an address can still have up to 3 unrecorded mismatches.
+  - **The ticket's limiter id is a pseudonym of the IP address.** `lease.ipLimiter` is the Durable Object id of the
+    address's limiter, derived from `ip:<address>` (an IPv6 address by its /64): not the address, but the same for
+    every row from that address (or /64), so rows can be linked to each other, and anyone who can compute the
+    namespace's ids from an address can match them. It is kept 7 days with its row.
   - The address's slot after a **recorded mismatch** is kept on purpose for an hour, so one address gets at most 3
     recorded mismatches an hour however it times its requests.
 - **A waiting passkey address is read as an addition** to the list in force. If the contract piece makes a waiting

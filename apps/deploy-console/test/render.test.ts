@@ -1,6 +1,6 @@
 // The page's views (D1086): a verdict first, details on demand, every value escaped.
 import { describe, expect, it } from 'vitest';
-import { duration, esc, renderContract, renderHistory, renderLanded, renderRun, short, upgradeLegs } from '../public/render.js';
+import { duration, esc, renderContract, renderHistory, renderLanded, renderRun, runSectionTitle, short, upgradeLegs } from '../public/render.js';
 
 const EVIL = '<img src=x onerror=alert(1)>"\'&';
 const C = 'c8ff3d79263eba24ea8dbc9bda3382f6966fff92';
@@ -136,5 +136,105 @@ describe('renderHistory', () => {
   it('empty, and escaped', () => {
     expect(renderHistory({ latest: null, history: [] })).toContain('No deploys here yet.');
     noInjection(renderHistory({ latest: null, history: [{ at: EVIL, run: run({ command: EVIL, status: EVIL, failedAt: EVIL }), tag: { name: EVIL, prs: EVIL } }] }));
+  });
+});
+
+// ---- deploy:migrate, deploy:prepare and the contract upgrade's steps (D1093) ----
+
+const CODE = 'HFWuVq9Jb27GXgW22ZAFgtTHRNeWjkyreBv3VcsxapE';
+const leg = (key: string, label: string, state: string, note?: string) => ({ key, label, state, ...(note ? { note } : {}) });
+const upgrade = (over: object = {}) => ({
+  key: `proposal:7:${CODE}`,
+  codeHash: CODE,
+  proposal: 7,
+  layout: 6,
+  startedAt: '2026-12-14T06:00:00Z',
+  lastAt: '2026-12-16T06:00:00Z',
+  status: 'pass',
+  running: false,
+  waiting: null,
+  legs: [leg('contract:prepare', 'Prepare', 'done'), leg('contract:propose', 'Propose', 'done', '#7'), leg('contract:approve-1', 'Approve', 'done', 'hana-council-a.testnet'), leg('contract:approve-2', 'Approve', 'todo'), leg('contract:execute', 'Execute', 'todo'), leg('contract:verify', 'Verify', 'todo')],
+  steps: [
+    { id: 'p', command: 'contract:prepare', status: 'pass', startedAt: '2026-12-14T06:00:00Z', durationMs: 60_000, member: null, why: null, waiting: null, current: null, legs: [] },
+    { id: 'a', command: 'contract:approve', status: 'pass', startedAt: '2026-12-16T06:00:00Z', durationMs: 9_000, member: 'hana-council-a.testnet', why: 'approved by hana-council-a.testnet; one more approval is needed', waiting: null, current: null, legs: [] },
+  ],
+  ...over,
+});
+
+describe('the Deploy view: deploy:migrate, deploy:prepare and a contract upgrade (D1093)', () => {
+  const migrate = (over: object = {}) => run({ command: 'deploy:migrate', legs: [leg('waiting', 'Still waiting', 'done', '5 of 5'), leg('confirm', 'Confirm', 'done'), leg('apply', 'Apply', 'fail', '1 of 2')], workers: [], steps: [{ id: 'apply-ledger', kind: 'apply', state: 'done', ms: 2000 }, { id: 'apply-api', kind: 'apply', state: 'fail', why: 'exit 1' }], current: null, ...over });
+
+  it('a deploy:migrate that stopped: its legs, what changed (by database), no Workers', () => {
+    const html = renderRun({ latest: migrate({ status: 'fail', failedAt: 'apply-api', why: 'wrangler d1 migrations apply failed (exit 1)', deployed: ['apply-ledger'], partly: 'apply-api' }), upgrades: [], history: [] });
+    expect(html).toContain('Stopped at apply-api');
+    expect(html).toContain('Still waiting');
+    expect(html).toContain('1 of 2');
+    expect(html).toContain('Changed</dt><dd>ledger; api maybe partly. The restore commands are in the terminal.');
+    expect(html).not.toContain('class="pieces"');
+  });
+
+  it('deploy:migrate and deploy:prepare in their own words', () => {
+    expect(renderRun({ latest: migrate({ status: 'running' }), history: [] })).toContain('Changing the databases');
+    expect(renderRun({ latest: migrate({ status: 'pass', deployed: ['apply-api'] }), history: [] })).toContain('Database changes applied');
+    expect(renderRun({ latest: migrate({ status: 'pass', deployed: [] }), history: [] })).toContain('No database change waiting');
+    expect(renderRun({ latest: run({ command: 'deploy:prepare', status: 'pass', steps: [], legs: [] }), history: [] })).toContain('Prepared, nothing changed');
+  });
+
+  it('the newest upgrade under the last deploy: its title, build, last step, and every leg with who', () => {
+    const html = renderRun({ latest: run({ status: 'pass' }), upgrades: [upgrade()], history: [] });
+    expect(html).toContain('Contract upgrade');
+    expect(html).toContain('Upgrade #7');
+    expect(html).toContain('code <code title="HFWuVq9Jb27GXgW22ZAFgtTHRNeWjkyreBv3VcsxapE">HFWu…apE</code> · layout v6 · Last: Approve by hana-council-a.testnet');
+    expect(html).toContain('Propose</span><small>#7</small>');
+    expect(html).toContain('Approve</span><small>hana-council-a.testnet</small>');
+    expect(html).toContain('Steps run on this machine');
+  });
+
+  it('an upgrade alone (no deploy yet); one whose step waits for the env name; one that was refused says why', () => {
+    expect(renderRun({ latest: null, upgrades: [upgrade()], history: [] })).toContain('Upgrade #7');
+    const live = renderRun({ latest: null, upgrades: [upgrade({ running: true, status: 'running', waiting: 'env-name', steps: [{ ...upgrade().steps[1], status: 'running', waiting: 'env-name' }] })], history: [] });
+    expect(live).toContain('Waiting for you in the terminal: type the env name.');
+    expect(live).toContain('Now: Approve by hana-council-a.testnet');
+    const refused = renderRun({ latest: null, upgrades: [upgrade({ status: 'refused', steps: [{ ...upgrade().steps[1], status: 'refused', why: 'there is no terminal to ask on' }] })], history: [] });
+    expect(refused).toContain('there is no terminal to ask on');
+    expect(renderRun({ latest: null, upgrades: [upgrade({ proposal: null })], history: [] })).toContain('Upgrade to <code>HFWu…apE</code>');
+  });
+
+  it('escapes every recorded value of an upgrade', () => {
+    noInjection(renderRun({ latest: null, upgrades: [upgrade({ codeHash: EVIL, proposal: EVIL, layout: EVIL, legs: [leg(EVIL, EVIL, 'done', EVIL)], steps: [{ ...upgrade().steps[1], command: EVIL, member: EVIL, why: EVIL, status: 'fail' }], status: 'fail' })], history: [] }));
+  });
+});
+
+describe('the Deploy section\'s title: what runs now, by name (the review, 6)', () => {
+  const ended = run({ status: 'pass' });
+  const live = upgrade({ running: true, status: 'running', steps: [{ id: 'a', command: 'contract:approve', status: 'running', startedAt: '2026-12-16T06:00:00Z', durationMs: 1, member: 'hana-council-b.testnet', why: null, waiting: 'env-name', current: null, legs: [] }] });
+  it('a deploy runs: "Deploy in progress"; a prepare or migrate by its name', () => {
+    expect(runSectionTitle({ latest: run(), upgrades: [] })).toBe('Deploy in progress');
+    expect(runSectionTitle({ latest: run({ command: 'deploy:env' }), upgrades: [live] })).toBe('Deploy in progress');
+    expect(runSectionTitle({ latest: run({ command: 'deploy:migrate' }), upgrades: [] })).toBe('Running: deploy:migrate');
+  });
+  it('only a contract step runs: its name, never "Deploy in progress"', () => {
+    expect(runSectionTitle({ latest: ended, upgrades: [live] })).toBe('Running: contract:approve');
+    expect(runSectionTitle({ latest: null, upgrades: [live] })).toBe('Running: contract:approve');
+  });
+  it('nothing runs (or the page has not read yet): "Last deploy"', () => {
+    expect(runSectionTitle({ latest: ended, upgrades: [upgrade()] })).toBe('Last deploy');
+    expect(runSectionTitle(null)).toBe('Last deploy');
+    expect(runSectionTitle({ error: 'x' })).toBe('Last deploy');
+  });
+});
+
+describe('the History view: an upgrade is one row with its legs (D1093)', () => {
+  it('the upgrade row: its proposal, build, every leg, status and how long it took', () => {
+    const u = upgrade();
+    const html = renderHistory({ latest: null, upgrades: [u], history: [{ at: u.lastAt, run: null, tag: null, upgrade: u }, { at: '2026-12-15T06:00:00Z', run: run({ command: 'deploy:migrate', status: 'pass' }), tag: null }] });
+    expect(html).toContain('contract upgrade #7 · <code title="HFWuVq9Jb27GXgW22ZAFgtTHRNeWjkyreBv3VcsxapE">HFWu…apE</code>');
+    expect(html).toContain('✓ Prepare · ✓ Propose (#7) · ✓ Approve (hana-council-a.testnet) · ○ Approve · ○ Execute · ○ Verify');
+    expect(html).toContain('2 d');
+    expect(html).toContain('deploy:migrate');
+    expect(html).toContain('Runs and contract steps from this machine');
+  });
+  it('escaped', () => {
+    noInjection(renderHistory({ latest: null, history: [{ at: EVIL, run: null, tag: null, upgrade: upgrade({ codeHash: EVIL, proposal: EVIL, status: EVIL, legs: [leg(EVIL, EVIL, EVIL, EVIL)] }) }] }));
   });
 });

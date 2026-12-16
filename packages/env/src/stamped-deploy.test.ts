@@ -53,6 +53,18 @@ describe('the shared deploy wrapper', () => {
     expect(res.stdout).toContain(`Build ${id}`);
   });
 
+  it('passes --strict on to wrangler (deploy:env --strict)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hana-stamped-deploy-'));
+    dirs.push(dir);
+    writeFileSync(join(dir, 'wrangler'), '#!/bin/sh\nprintf "%s\\n" "$@" > args.txt\nexit 1\n');
+    writeFileSync(join(dir, 'wrangler.jsonc'), `// Generated\n${JSON.stringify({ name: 'hana-id-files-x', vars: {} })}\n`);
+    chmodSync(join(dir, 'wrangler'), 0o755);
+    const res = spawnSync(process.execPath, ['--experimental-strip-types', '--no-warnings', WRAPPER, '--strict'], { cwd: dir, encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH ?? ''}` } });
+    expect(res.status).toBe(1);
+    expect(readFileSync(join(dir, 'args.txt'), 'utf8').trim().split('\n')).toEqual(['deploy', '-c', join(realpathSync(dir), 'wrangler.jsonc'), '--strict', '--var', `HANA_BUILD:${localBuild().id}`]);
+    expect(res.stdout).toContain('Strict deploy of Worker hana-id-files-x:');
+  });
+
   it('is what every env Worker’s deploy runs; no script deploys unstamped; no app keeps a copy', () => {
     const apps = readdirSync(join(repoRoot, 'apps')).filter((a) => existsSync(join(repoRoot, 'apps', a, 'package.json')) && 'deploy' in scriptsOf(a) && a !== 'demo' && a !== 'stamps');
     expect(apps.sort()).toEqual(WORKER_APPS);
@@ -65,8 +77,16 @@ describe('the shared deploy wrapper', () => {
     }
     // D931 (after PR 159's review, L2): the API and the console check their database has the migrations first.
     expect(scriptsOf('console').deploy).toBe(`vite build && ${RUN} --require-migrations CONSOLE_DB:0007_origin_confirm_step_up.sql`);
-    // The latest migration (each one that the API of its build needs moves this: D972's 0039, D982's 0040, D1060's 0049, D1077's 0050, D1099's 0052).
+    // The latest migration (each one that the API of its build needs moves this: D972's 0039, D982's 0040, D1060's 0049, D1077's 0050, D1097's 0051, D1099's 0052).
     expect(scriptsOf('api').deploy).toBe(`${RUN} --require-migrations DB:0052_solana_wallets.sql`);
     expect(scriptsOf('api')['deploy:pages']).toBe(`pnpm --filter @hana-id/web build && ${RUN} -c wrangler.vault.jsonc && ${RUN} -c wrangler.auth.jsonc`);
+    // deploy:env --strict runs the pages' strict twin (pnpm would pass an appended --strict to the last deploy only):
+    // exactly deploy:pages with --strict on each of its two deploys, and no other strict script.
+    expect(scriptsOf('api')['deploy:pages:strict']).toBe(scriptsOf('api')['deploy:pages']!.replace(/(-c wrangler\.(?:vault|auth)\.jsonc)/gu, '$1 --strict'));
+    expect(scriptsOf('api')['deploy:pages:strict']!.match(/ --strict/gu)).toHaveLength(2);
+    for (const app of [...WORKER_APPS, 'demo', 'stamps']) expect(Object.keys(scriptsOf(app)).filter((k) => k.includes('strict')), app).toEqual(app === 'api' ? ['deploy:pages:strict'] : []);
+    // Every other deploy deploy:env runs ends in the wrapper or (demo, stamps) in wrangler deploy itself, so an appended
+    // --strict reaches it.
+    for (const app of ['demo', 'stamps']) expect(scriptsOf(app).deploy!.split(' && ').at(-1), app).toBe('wrangler deploy');
   });
 });

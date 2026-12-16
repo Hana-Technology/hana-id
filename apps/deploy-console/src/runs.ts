@@ -484,12 +484,14 @@ export function readRuns(env: string, deps: RunsDeps): RunsView {
 const STOPPED_BADLY: readonly RunStatus[] = ['fail', 'error', 'lost'];
 
 /**
- * The deploy the page shows (newest first in `deploys`): the newest, except that a finished deploy:prepare (it only
- * reads) never hides a deploy that stopped badly before it: that one's "What stopped" and resume command stay up.
+ * The deploy the page shows (newest first in `deploys`): the newest, except that a deploy:prepare that finished well
+ * (it only reads) never hides a deploy that stopped badly before it: that one's "What stopped" and resume command stay
+ * up. A prepare that failed itself shows: it is the newer failure.
  */
 export function latestDeploy(deploys: readonly RunView[]): RunView | null {
   const first = deploys[0] ?? null;
-  if (!first || first.command !== 'deploy:prepare' || first.status === 'running') return first;
+  // A prepare that runs, or stopped badly itself, is the newer news: it shows.
+  if (!first || first.command !== 'deploy:prepare' || first.status === 'running' || STOPPED_BADLY.includes(first.status)) return first;
   const changing = deploys.find((v) => v.command !== 'deploy:prepare');
   return changing && STOPPED_BADLY.includes(changing.status) ? changing : first;
 }

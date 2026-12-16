@@ -392,6 +392,12 @@ describe('latestDeploy: a read-only prepare never hides a deploy that stopped (t
     expect(latestDeploy([run('m', 'deploy:migrate', { type: 'run-ended', verdict: 'pass', exit: 0 }), failed])?.id).toBe('m');
     expect(latestDeploy([])).toBeNull();
   });
+  it('a prepare that failed itself (failed, errored, ended without a word) shows: the newer failure, never hidden', () => {
+    for (const end of [{ type: 'run-ended', verdict: 'fail', exit: 1, failedAt: 'secrets', why: 'secret list failed' } as RunEvent, { type: 'run-ended', verdict: 'error', exit: 1 } as RunEvent, null]) {
+      const bad = run('bad', 'deploy:prepare', end);
+      expect(latestDeploy([bad, prepared, failed])?.id).toBe('bad');
+    }
+  });
 });
 
 describe('readRuns: deploys and contract steps from the records on disk (D1093)', () => {

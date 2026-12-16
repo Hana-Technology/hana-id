@@ -1145,16 +1145,22 @@ describe('the run record of each step (D1093): it only observes', () => {
     // As NearRpc.sendTx words its errors: they name the transaction's hash (base58 of 32 bytes, as a code hash).
     const txHash = '7Bq3uFcaX2Gk9mWJpNTrVYdLhE4sZc8oQe1RnKyPtDiA';
     expect(txHash).toMatch(/^[1-9A-HJ-NP-Za-km-z]{44}$/u);
+    const root = testTempDir('hana-runs-');
     for (const message of [`Transaction ${txHash} failed: ERR_MIN_BOND`, `NEAR rejected transaction ${txHash}: InvalidNonce`, `Timed out waiting for transaction ${txHash}`, `While waiting for transaction ${txHash}: 502`]) {
       const h = hook();
+      // And the CLI's own recorder, writing the record file as contract:propose does.
+      const rec = createRecorder('contract:propose', { root, folder: false, warn: (l) => { throw new Error(l); } });
       const out: string[] = [];
-      const deps = depsFor(out, [], withHook(h));
+      const deps = depsFor(out, [], withHook({ onEvent: (e) => (h.onEvent(e), rec.onEvent(e)) }));
       const sim = chain.rpc();
       deps.rpc = () => ({ ...sim, sendTx: async () => { throw new Error(message); } });
       expect(await contractPropose([ENV, '--member', A], deps)).toBe(1);
       expect(h.steps()).toEqual(['check:pass', 'check-again:pass', 'send:fail']);
       expect(h.end()).toMatchObject({ verdict: 'fail', exit: 1, why: 'stopped after the answer; a transaction may have been sent: see the terminal' });
       expect(JSON.stringify(h.events)).not.toContain(txHash);
+      const file = listRuns(ENV, { root }).find((r) => r.id === rec.id())!.file;
+      expect(readRunEvents(file).events.at(-1)).toMatchObject({ type: 'run-ended', verdict: 'fail' });
+      expect(readFileSync(file, 'utf8')).not.toContain(txHash);
       // The terminal still shows it, as before.
       expect(out.join('\n')).toContain(txHash);
     }

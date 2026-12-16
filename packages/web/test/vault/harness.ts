@@ -57,7 +57,9 @@ export const PK = 'pk_test_1111111111111111111111';
 const G1 = bls.G1.ProjectivePoint;
 const G2 = bls.G2.ProjectivePoint;
 const MSK = 0x1234567890abcdefn;
-export const NETWORK_KEY = `bls12381g2:${base58.encode(G2.BASE.multiply(MSK).toRawBytes(true))}`;
+/** The network's public key (msk·G2), computed once: a G2 multiplication is the costliest step of a fake CKD answer. */
+const NETWORK_PK = G2.BASE.multiply(MSK).toRawBytes(true);
+export const NETWORK_KEY = `bls12381g2:${base58.encode(NETWORK_PK)}`;
 
 export const ENV: HanaEnv = Object.freeze({
   name: 'sandbox-test',
@@ -193,14 +195,24 @@ export async function google(): Promise<Google> {
 
 const g1 = (p: InstanceType<typeof G1>): string => `bls12381g1:${base58.encode(p.toRawBytes(true))}`;
 
+/**
+ * msk·H(pk ‖ app_id) for each app_id: a pure function of the signer and the path, kept so that a test's sign-ins don't
+ * redo the hash to the curve and its multiplication each time (CPU a loaded machine runs ten times slower).
+ */
+const mskH = new Map<string, InstanceType<typeof G1>>();
+
 /** (Y, C) = (y·G1, msk·H(pk ‖ app_id) + y·A), as the MPC answers a CKD request. */
 export function mpcAnswer(pk1: string, path: string, signer = ENV.signer): { big_y: string; big_c: string } {
   const appId = ckdAppId(signer, path);
-  const pkBytes = G2.BASE.multiply(MSK).toRawBytes(true);
-  const h = G1.fromAffine(bls.G1.hashToCurve(Uint8Array.from([...pkBytes, ...appId]), { DST: CKD_DST }).toAffine());
+  const k = Buffer.from(appId).toString('hex');
+  let sh = mskH.get(k);
+  if (!sh) {
+    sh = G1.fromAffine(bls.G1.hashToCurve(Uint8Array.from([...NETWORK_PK, ...appId]), { DST: CKD_DST }).toAffine()).multiply(MSK);
+    mskH.set(k, sh);
+  }
   const y = bls.G1.normPrivateKeyToScalar(bls.utils.randomPrivateKey());
   const a1 = G1.fromHex(base58.decode(pk1.slice('bls12381g1:'.length)));
-  return { big_y: g1(G1.BASE.multiply(y)), big_c: g1(h.multiply(MSK).add(a1.multiply(y))) };
+  return { big_y: g1(G1.BASE.multiply(y)), big_c: g1(sh.add(a1.multiply(y))) };
 }
 
 // ---- fake chain + API + RPC ----

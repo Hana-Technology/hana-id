@@ -34,9 +34,11 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { lateMatchOn } from '../../src/vault/early-wire.ts';
 import { ADDRESS_HOLD_MS, LATE_MATCH_MARKS, LATE_MATCH_WHY_MARKS, LOGIN_PENDING_MS, POPUP_WATCH, type PopupWatch, RECORD_TIMEOUT_MS, STANDING_GRACE_MS } from '../../src/vault/login.ts';
-import { openRecordStore } from '../../src/vault/record.ts';
+import { memberLinkKey, openRecordStore } from '../../src/vault/record.ts';
+import { parseMemberWord } from '../../src/vault/standing.ts';
 import { POLICY_FRESH_MS } from '../../src/vault/vault.ts';
 import {
+  APP_ID,
   Browser,
   EMAIL_ENV,
   EMAIL_SUB,
@@ -218,6 +220,16 @@ const until = async (ok: () => boolean, what: string): Promise<void> => {
     await sleepReal(2);
   }
 };
+
+/** `until` for a check that reads the store. */
+const untilAsync = async (ok: () => Promise<boolean>, what: string): Promise<void> => {
+  const end = Date.now() + 4_000;
+  while (!(await ok())) {
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await sleepReal(2);
+  }
+};
+const WORD_KEY = memberLinkKey(ENV.signer, APP_ID, SCOPE, hex(G));
 
 type Session = { sealedEmail: string | null; emailArriving?: Promise<void> | null; path: string };
 const session = (t: Tab) => (t.vault as unknown as { session: Session | null }).session;
@@ -426,15 +438,16 @@ describe('everyone else waits for google-match exactly as before', () => {
     });
   }
 
-  it('the second provider answering something that is not a get_identity answer', { retry: 0 }, async () => {
-    for (const malformed of [{ opened: true }, null, { key: hex(G), status: 'own', opened: 'yes', account_epoch: 0 }, { key: hex(G), status: 'own', opened: true, account_epoch: 0, root: E }]) {
+  // One answer per test: four sign-ins in one test ran past vitest's 5 s on a loaded machine.
+  for (const malformed of [{ opened: true }, null, { key: hex(G), status: 'own', opened: 'yes', account_epoch: 0 }, { key: hex(G), status: 'own', opened: true, account_epoch: 0, root: E }]) {
+    it(`the second provider answering something that is not a get_identity answer: ${JSON.stringify(malformed)}`, { retry: 0 }, async () => {
       const b = browser();
       liar(b, RPC_FALLBACK, () => malformed);
       const w = await waits(b);
       expect(whyOf(w.marks)).toEqual([WHY.malformed]);
       await finishes(b, w, pathOf(G));
-    }
-  });
+    });
+  }
 
   it('the second provider answering for another identity', { retry: 0 }, async () => {
     const b = browser();
@@ -619,46 +632,49 @@ describe('everyone else waits for google-match exactly as before', () => {
     expect(b.backend.matchCalls.at(-1)!.link).toBe(true);
   });
 
-  it('a device pin that names another root: no banners read is begun for the own path (not one `get_account` more than with the switch off)', { retry: 0 }, async () => {
-    let notHosted = false;
-    const reads = async (app: Record<string, unknown>) => {
-      const b = browser({ app });
-      b.backend.opened.delete(hex(G));
-      b.backend.opened.add(hex(E));
-      b.backend.link(E, G, { auto: true });
-      const hosted = !notHosted;
-      b.backend.googleMatch = () => ({ decision: 'linked', googleHosted: hosted, linkable: false, sealedEmail: SEALED });
-      const t = await tab(b);
-      const first = await start(t);
-      if (!hosted) {
-        // The member's notice (`chosen`, worded by the match): "keep".
-        await until(() => written(t, first.run, 2), 'slot 2');
-        const a = followSlot(first.run.params.followKey as Uint8Array, 3);
-        b.backend.writeRelayValue(a.id, await encryptRelayPayload(first.run.params.relayKey as Uint8Array, a.id, { choice: 'keep' } as RelayPayload));
-      }
-      expect(result(await first.pending).addresses).toEqual(addressesOf(pathOf(E)));
-      await persisted(t);
-      // The word's own write (in the background, after the pin's) has settled either way.
-      await sleepReal(40);
-      b.backend.accounts.clear();
-      b.backend.opened.add(hex(G));
-      const match = holdMatch(b);
-      const before = accountReads(b);
-      const second = await start(t);
-      await match.seen;
-      await sleepReal(30);
-      const begun = accountReads(b) - before;
-      match.release();
-      expect((await second.pending).error).toBeUndefined();
-      return begun;
-    };
+  // One case per test: four sign-ins each (eight in one test ran past vitest's 5 s on a loaded machine).
+  const pinReads = async (app: Record<string, unknown>, hosted: boolean) => {
+    const b = browser({ app });
+    b.backend.opened.delete(hex(G));
+    b.backend.opened.add(hex(E));
+    b.backend.link(E, G, { auto: true });
+    b.backend.googleMatch = () => ({ decision: 'linked', googleHosted: hosted, linkable: false, sealedEmail: SEALED });
+    const t = await tab(b);
+    const first = await start(t);
+    if (!hosted) {
+      // The member's notice (`chosen`, worded by the match): "keep".
+      await until(() => written(t, first.run, 2), 'slot 2');
+      const a = followSlot(first.run.params.followKey as Uint8Array, 3);
+      b.backend.writeRelayValue(a.id, await encryptRelayPayload(first.run.params.relayKey as Uint8Array, a.id, { choice: 'keep' } as RelayPayload));
+    }
+    expect(result(await first.pending).addresses).toEqual(addressesOf(pathOf(E)));
+    await persisted(t);
+    // The word's own write (in the background, after the pin's): a Google-hosted automatic link is remembered
+    // (`silent`), which the next sign-in reads; any other remembers nothing, so there is no write to wait for.
+    if (hosted) await untilAsync(async () => parseMemberWord(await (await openRecordStore(b.idb)).get(WORD_KEY)) !== null, 'the remembered word');
+    b.backend.accounts.clear();
+    b.backend.opened.add(hex(G));
+    const match = holdMatch(b);
+    const before = accountReads(b);
+    const second = await start(t);
+    await match.seen;
+    await sleepReal(30);
+    const begun = accountReads(b) - before;
+    match.release();
+    expect((await second.pending).error).toBeUndefined();
+    return begun;
+  };
+
+  it('a device pin that names another root, a word remembered for it: no banners read is begun for the own path (exactly one `get_account` more than with the switch off: the member rule’s)', { retry: 0 }, async () => {
     // D1043: the first sign-in remembered a word for that root, so the second asks each provider alone for the account
     // (the member rule): exactly one `get_account` more than with the switch off (the second provider's; the first
     // provider's is the one the sign-in made before). None is a banners read for the own path.
-    expect(await reads({})).toBe((await reads({ lateMatch: false })) + 1);
+    expect(await pinReads({}, true)).toBe((await pinReads({ lateMatch: false }, true)) + 1);
+  });
+
+  it('a device pin that names another root, nothing remembered: no banners read is begun for the own path (not one `get_account` more than with the switch off)', { retry: 0 }, async () => {
     // With nothing remembered (the match judged the automatic link not silent): not one more, as before D1043.
-    notHosted = true;
-    expect(await reads({})).toBe(await reads({ lateMatch: false }));
+    expect(await pinReads({}, false)).toBe(await pinReads({ lateMatch: false }, false));
   });
 
   it('every read counted, with instant sign-in off: a sign-in that went ahead makes the two `get_identity` more and nothing else; so does one that asked and then waited (cut A: the banners read begun at the token is the one it uses after the wait, not one more)', { retry: 0 }, async () => {

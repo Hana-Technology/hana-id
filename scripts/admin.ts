@@ -23,7 +23,8 @@
 // shares and changes from the API's D1, addresses from the issuer's, and the ledger as usage_admin over
 // .secrets/<env>/neon-usage-admin.url ("ledger unavailable" without it). labels:check re-parses every stored Request
 // labels version waiting or in force with this checkout's parser and compares its lines with a baseline
-// (lib/admin-labels-check.ts, D922), read only, through apiPrivateD1Execute.
+// (lib/admin-labels-check.ts, D922), read only, through apiPrivateD1Execute. usage:rollup backfills the per-app usage
+// report's copy (app_usage_days, D1132) from the ledger as usage_admin (lib/admin-usage-rollup.ts).
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
@@ -80,6 +81,7 @@ import { statusTokenFromSecrets, watchdogExitPins, watchdogTestPage } from './li
 import { cloudflaredAccessToken, floorRefresh } from './lib/admin-floor.ts';
 import { type SupportLedgerConn, supportLookupCommand } from './lib/admin-support.ts';
 import { LABELS_CHECK_USAGE, labelsCheck, readBaselineFile, writeNewSecretJson } from './lib/admin-labels-check.ts';
+import { USAGE_ROLLUP_USAGE, usageRollup } from './lib/admin-usage-rollup.ts';
 import { apiSecretNames, observe } from './lib/deploy-check.ts';
 import { localBuild } from '@hana-id/env/local-build';
 import { secretsDir } from './lib/secrets.ts';
@@ -244,13 +246,15 @@ const USAGE = `Usage: admin.ts <env> <command> [options] [--remote]
                it prints what each remaining member must sign. Once the DAO has the new council, --yes writes
                council.members in envs/<env>.json (without --yes: prints that edit)
 ${LABELS_CHECK_USAGE}
+${USAGE_ROLLUP_USAGE}
 
   --remote   act on the deployed D1 database (default: local, apps/api/.wrangler/state; user:*: the issuer's,
              apps/email-issuer/.wrangler/state, and the API's for the wallet directory)
   --d1-name <name>  act on a rehearsal database (name containing "rehearsal") instead of the env's
   --yes      scope:register, scope:add-email-client, scope:add-passkey-client, owner:call, exit-clients:add, issuer:iss, console:remove-audience, owner:vote, council:replace-member: send the transaction (without it, only
              print it); app:origins:park, app:origins:unpark, retention:issuer: write (without it, only list);
-             watchdog:test-page: send the page (without it, only show the channels)
+             watchdog:test-page: send the page (without it, only show the channels); usage:rollup: write (without it,
+             only read and count)
   --allow-shared  scope:register only: the app may log in through Hana's shared Google client; with it, --client is
                   optional (an app with no Google client of its own)
 
@@ -295,6 +299,7 @@ const COMMANDS = [
   'user:find',
   'retention:issuer',
   'support:lookup',
+  'usage:rollup',
   'watchdog:test-page',
   'floor:refresh',
   'home:client:add',
@@ -350,14 +355,14 @@ function userDeps(m: Manifest, remote: boolean): UserCmdDeps {
 }
 
 /**
- * The usage ledger as usage_admin (support:lookup), from `.secrets/<env>/neon-usage-admin.url` (written by `usage-setup
+ * The usage ledger as usage_admin (support:lookup, usage:rollup), from `.secrets/<env>/neon-usage-admin.url` (written by `usage-setup
  * <env> roles`, read as uid-erase reads it); null without the file. The URL and password never reach an error message.
  */
-async function usageAdminLedger(env: string): Promise<SupportLedgerConn | null> {
+async function usageAdminLedger(env: string, command = 'support:lookup'): Promise<SupportLedgerConn | null> {
   const file = join(secretsDir(env), ROLE_FILES.usage_admin);
   if (!existsSync(file)) return null;
   const { url } = readRoleUrl(file, 'usage_admin', `.secrets/${env}/${ROLE_FILES.usage_admin}`);
-  const client = new pg.Client({ connectionString: verifyFullTls(url), application_name: 'hana-id support:lookup' });
+  const client = new pg.Client({ connectionString: verifyFullTls(url), application_name: `hana-id ${command}` });
   try {
     await client.connect();
   } catch (e) {
@@ -383,7 +388,7 @@ async function scopeExists(m: Manifest, scopeId: string): Promise<boolean> {
 
 async function main(): Promise<void> {
   const args = parseCli(process.argv.slice(2), {
-    strings: ['name', 'scope', 'plan', 'app', 'org', 'environment', 'persistence', 'session-ttl', 'idle-ttl', 'raw-sign', 'google-web-client', 'auto-approve', 'identity-email', 'mainnet-demo', 'early-addresses', 'passkey', 'aud', 'reason', 'set', 'args', 'gas', 'member', 'approve-with', 'limit', 'd1-name', 'provider', 'search', 'email', 'sub', 'address', 'user', 'days', 'baseline', 'out'],
+    strings: ['name', 'scope', 'plan', 'app', 'org', 'environment', 'persistence', 'session-ttl', 'idle-ttl', 'raw-sign', 'google-web-client', 'auto-approve', 'identity-email', 'mainnet-demo', 'early-addresses', 'passkey', 'aud', 'reason', 'set', 'args', 'gas', 'member', 'approve-with', 'limit', 'd1-name', 'provider', 'search', 'email', 'sub', 'address', 'user', 'days', 'baseline', 'out', 'from', 'to'],
     multiple: ['origin', 'client', 'owner-near', 'owner-google', 'request-id', 'remove', 'add', 'retire-exit-client'],
     booleans: ['allow-demo-scope', 'remote', 'yes', 'allow-shared', 'shared-wallet', 'json', 'reject', 'help', 'quiet', 'normal', 'save', 'same-build', 'release'],
   });
@@ -417,6 +422,18 @@ async function main(): Promise<void> {
       ledgerFile: file,
       log: (line) => console.log(line),
       readLine: userDeps(m, remote).readLine,
+    });
+    return;
+  }
+
+  if (command === 'usage:rollup') {
+    if (args.str('d1-name') !== undefined) throw new CliError('--d1-name is for the API database’s app commands; usage:rollup writes the env’s own database');
+    await usageRollup(args, where, {
+      apiD1: (statement) => apiPrivateD1Execute(m, statement, { remote }),
+      ledger: () => usageAdminLedger(m.name, 'usage:rollup'),
+      ledgerFile: `.secrets/${m.name}/${ROLE_FILES.usage_admin}`,
+      now: () => Date.now(),
+      log: (line) => console.log(line),
     });
     return;
   }

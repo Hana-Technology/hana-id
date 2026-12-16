@@ -4006,6 +4006,8 @@ const RETENTION_LABELS = {
   userAppsPurged: 'shared-wallet app sign-ins of deleted apps',
   userEventsExpired: 'key exports and mainnet demo signatures (24 months)',
   userEventsDeadScopes: 'key exports and mainnet demo signatures of scopes left without apps',
+  usageDaysExpired: 'usage report copy (25 months)',
+  usageDaysDeletedApps: 'usage report copy of deleted apps',
   appChangesDeleted: 'app_changes (60 months)',
   guardedChangesDeleted: 'guarded_changes (60 months)',
   auditLogDeleted: 'console audit_log (60 months)',

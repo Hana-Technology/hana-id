@@ -10,8 +10,8 @@
 // the same reading is live too (destinationCovered), so both ends of a route are reviewed. Pinned data built into the
 // popup's bundle: a code release changes it, never D1, the API or a chain (no remote list, D44).
 //
-// SECURITY: an entry counts only once its two-person review is recorded (`review`: two different people of
-// PROGRAM_REVIEWERS, the date, the note and its sha256; docs/program-review.md step 3) and nothing it waits on is
+// SECURITY: an entry counts only once its review is recorded and signed (`review`: signed by PROGRAM_SIGNER, the Tech
+// Lead, the only signer; the date, the note and its sha256; docs/program-review.md step 3) and nothing it waits on is
 // open (`waitsOn`: the swap entries wait on Sodax's written answer S1). Until then the entry is treated as absent, by
 // every caller, here: `liveReviewedCall` is the only way to an entry, and an unsigned or waiting one matches nothing,
 // so the request reads exactly as it does today (red). At merge every entry is unsigned. A note can't change without
@@ -32,31 +32,37 @@ import { SODAX_NETWORKS, SODAX_USDC_VAULT_MEMBERS, type SodaxBridge, type SodaxD
 import { REVIEWED_SODAX_LISTING, type ReviewedSodaxAsset, SODAX_HUB_ASSETS, type SodaxHubAsset } from './sodax-hub-assets.ts';
 import type { ContractChain } from './verified-contracts.ts';
 
-/** The two people who review a program call (the review procedure's "Who"). An agent is neither. */
-export const PROGRAM_REVIEWERS = Object.freeze(['Ting Tze Chuen', 'Mark Jones'] as const);
-export type ProgramReviewer = (typeof PROGRAM_REVIEWERS)[number];
+/**
+ * The one person who signs a program review (the review procedure's "Who"): the Tech Lead. No one else signs, and an
+ * agent never does.
+ */
+export const PROGRAM_SIGNER = 'Ting Tze Chuen' as const;
+export type ProgramSigner = typeof PROGRAM_SIGNER;
 
-/** The four-eyes record of one reviewed call (the review procedure's step 3). */
+/** The signed record of one reviewed call (the review procedure's step 3). */
 export interface ProgramReview {
-  /** Gathered the evidence and wrote the note. */
-  readonly reviewer: ProgramReviewer;
-  /** Read every source again from its link and confirmed each item. Never the reviewer. */
-  readonly second: ProgramReviewer;
+  /** Gathered or checked the evidence, read every source from its link, wrote or approved the note, and signs. */
+  readonly signer: ProgramSigner;
+  /**
+   * An independent agent's re-read of the sources, in a few words (what it re-read and where its report is): an extra
+   * check, never a signature. Optional; when present, a non-empty string. A record never names a second person.
+   */
+  readonly agentRecheck?: string;
   /** ISO date of the reads. */
   readonly date: string;
   /** The review note's path in Journear's repository (under its program-reviews folder, per partner and date). */
   readonly note: string;
   /** sha256 of the note's bytes, lowercase hex (test/reviewed-programs.test.ts checks it against the file). */
   readonly noteSha256: string;
-  /** The decision file naming the entry, the two people and their roles (a "D" and its number). */
+  /** The decision file naming the entry and its signer (a "D" and its number). */
   readonly decision: string;
   /** What was reviewed, which must be the entry itself: its id, its program and its upgrade-watch records. */
   readonly entry: string;
   readonly program: string;
   readonly code: readonly string[];
   /**
-   * A swap entry's review of the partner fee (piece D): the intents implementation and its runtime code hash the two
-   * people read the fee lines from. The "Fee" row shows only when this is exactly SODAX_FEE_READING's; absent, or
+   * A swap entry's review of the partner fee (piece D): the intents implementation and its runtime code hash the signer
+   * read the fee lines from. The "Fee" row shows only when this is exactly SODAX_FEE_READING's; absent, or
    * different (Journear re-read another implementation since), and a swap with a fee stays red.
    */
   readonly fees?: { readonly implementation: string; readonly implementationCodeHash: string };
@@ -78,7 +84,7 @@ export interface ProgramReview {
  *   an unknown type byte is ignored by the contract (getData returns no fee, 84): the reader refuses it.
  * Any change of the implementation or its code (the upgrade watch, scripts/check-reviewed-programs.ts) means this no
  * longer describes what runs: the record and this pin must change together, and a review's `fees` must name the new
- * pin, so the row stays off until the two people have read the new code.
+ * pin, so the row stays off until the Tech Lead has read the new code.
  */
 export const SODAX_FEE_READING = Object.freeze({
   /** The upgrade watch's record of the program (scripts/lib/reviewed-programs-record.ts). */
@@ -135,7 +141,7 @@ export interface ReviewedProgramCall {
   readonly code: readonly string[];
   /** Questions still open: while any is, the entry is absent. */
   readonly waitsOn: readonly ReviewedCallWait[];
-  /** The two-person review, or null: unsigned, so absent. */
+  /** The signed review, or null: unsigned, so absent. */
   readonly review: ProgramReview | null;
 }
 
@@ -208,7 +214,7 @@ function entryOf(network: SodaxNetworkId, reading: 'swap' | 'bridge'): ReviewedP
 
 /**
  * The entries, one per source network and reading. All are unsigned at merge (`review: null`), and the swaps also wait on S1: nothing here takes a
- * red box off until the Tech Lead and Mark Jones have both signed an entry in a later code release.
+ * red box off until the Tech Lead has signed an entry in a later code release.
  */
 export const REVIEWED_PROGRAMS: readonly ReviewedProgramCall[] = Object.freeze([
   entryOf('base', 'swap'),
@@ -224,23 +230,25 @@ const SHA256_HEX = /^[0-9a-f]{64}$/u;
 const ZERO_SHA256 = '0'.repeat(64);
 const DECISION = /^D\d+$/u;
 const hasOwn = (o: object, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k);
+/** Every key a review record may have (ProgramReview's): any other key, a `second` or a `reviewer` included, is no review. */
+const REVIEW_KEYS: ReadonlySet<string | symbol> = new Set(['signer', 'agentRecheck', 'date', 'note', 'noteSha256', 'decision', 'entry', 'program', 'code', 'fees'] satisfies (keyof ProgramReview)[]);
 
 /** Where an entry's review note must be: the partner's folder, named by the review's date and the entry's id. */
 export const reviewNotePath = (entry: Pick<ReviewedProgramCall, 'id' | 'partner'>, date: string): string => `docs/program-reviews/${entry.partner.toLowerCase()}/${date}-${entry.id}.md`;
 
 /**
- * Whether `review` is a whole four-eyes record of `entry`: two different people of PROGRAM_REVIEWERS, an ISO date, the
- * entry's own id, program and upgrade-watch records, its note at `reviewNotePath` with a non-zero sha256 that `notes`
- * (the checked-in notes, PROGRAM_REVIEW_NOTES) holds for that path, and a decision. Anything less (null included) is
- * no review.
+ * Whether `review` is a whole signed record of `entry`: signed by PROGRAM_SIGNER, with no key but ProgramReview's (so
+ * it names no second person: a `second` or `reviewer` field is refused), any `agentRecheck` a non-empty string (it never signs), an ISO date, the entry's own id, program
+ * and upgrade-watch records, its note at `reviewNotePath` with a non-zero sha256 that `notes` (the checked-in notes,
+ * PROGRAM_REVIEW_NOTES) holds for that path, and a decision. Anything less (null included) is no review.
  */
 export function isSignedReview(review: ProgramReview | null | undefined, entry: ReviewedProgramCall, notes: Readonly<Record<string, string>> = PROGRAM_REVIEW_NOTES): review is ProgramReview {
   if (review === null || review === undefined || typeof review !== 'object') return false;
-  const people: readonly string[] = PROGRAM_REVIEWERS;
+  const recheck: unknown = review.agentRecheck;
   return (
-    people.includes(review.reviewer) &&
-    people.includes(review.second) &&
-    review.reviewer !== review.second &&
+    review.signer === PROGRAM_SIGNER &&
+    Reflect.ownKeys(review).every((k) => REVIEW_KEYS.has(k)) &&
+    (recheck === undefined || (typeof recheck === 'string' && recheck.trim() !== '')) &&
     typeof review.date === 'string' &&
     ISO_DATE.test(review.date) &&
     review.entry === entry.id &&
@@ -260,7 +268,7 @@ export function isSignedReview(review: ProgramReview | null | undefined, entry: 
   );
 }
 
-/** An entry counts only when signed by two people and waiting on nothing (SECURITY above). */
+/** An entry counts only when signed by the Tech Lead and waiting on nothing (SECURITY above). */
 export const isLiveReviewedCall = (e: ReviewedProgramCall, notes: Readonly<Record<string, string>> = PROGRAM_REVIEW_NOTES): boolean => isSignedReview(e.review, e, notes) && e.waitsOn.length === 0;
 
 const sameChain = (a: ContractChain, b: ContractChain): boolean => (a.kind === 'evm' && b.kind === 'evm' ? a.chainId === b.chainId : a.kind === 'stellar' && b.kind === 'stellar' ? a.networkPassphrase === b.networkPassphrase : false);

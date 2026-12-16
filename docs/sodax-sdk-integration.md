@@ -352,7 +352,7 @@ shown for them:
 **Reviewed calls (D1078, piece C).** Journear's reviewed-call list covers Sodax on Base (8453), Stellar's public
 network and Arbitrum (42161, its two entries added unsigned in piece F2): a swap and the USDC bridge each way, over the
 eight hub assets of `packages/core/src/sodax-hub-assets.ts` (ETH, USDC, EURC on Base; XLM, USDC, EURC on Stellar; ETH,
-USDC on Arbitrum, read from Sonic), pinned against `@sodax/types` 2.2.0 (every address the same in 2.4.0, the version now pinned; the two people re-read them at 2.4.0 before signing). On any other chain the
+USDC on Arbitrum, read from Sonic), pinned against `@sodax/types` 2.2.0 (every address the same in 2.4.0, the version now pinned; the Tech Lead re-reads them at 2.4.0 before signing). On any other chain the
 same bytes get today's window (`docs/architecture.md` "Reviewed program calls"). Every entry is unsigned and the
 window's switch is off, so nothing shows yet. The shared code is general for many EVM networks (piece F's first part):
 Sodax's networks are one table (`packages/core/src/sodax-networks.ts`, each with its chain id, relay id and asset
@@ -390,7 +390,7 @@ be tried, on each chain's own test network.
 **Solana and Sui in the add-on (D1130, D1133): being built.** Wallet-list entries (Wallet Standard) and direct
 providers (`ISolanaWalletProvider`, `ISuiWalletProvider`) in `@hana-id/sodax`, on Solana devnet and Sui testnet,
 plain and token sends only; every Sodax action on these chains stays refused by the vault's rule. Nothing goes in
-Sodax's kit: it fills both lists from the Wallet Standard. Built so far (parts 0 and 1 of five, not merged): the entry points
+Sodax's kit: it fills both lists from the Wallet Standard. Built so far (parts 0, 1 and 2 of five, not merged): the entry points
 `@hana-id/sodax/solana` and `@hana-id/sodax/sui`, which export their chain ids (`solana:devnet`, `sui:testnet`);
 the register helper (`packages/sodax/src/wallet-standard.ts`: the two Wallet Standard window events, no library,
 tested against the real `@wallet-standard/app`); and `@mysten/sui` as an optional peer, loaded by the Sui entry on
@@ -402,8 +402,15 @@ the Solana wallet-list entry (`registerSodaxSolanaWallet`, `src/solana-wallet.ts
 window (`solana_not_one_instruction`, fixtures built as Sodax's `SolanaSpokeService` builds them). After `unregister`
 the wallet object refuses everything (4900), also a request whose window was open; the register helper joins each
 app once (no cap, which fakes could fill) and reports an app's failing unregister instead of throwing it. Tested through the real
-`@solana/wallet-standard-wallet-adapter-base` adapter that Sodax's kit uses (`test/solana-wallet.dom.test.ts`). Next:
-the Sui wallet-list entry (part 2), then the direct providers (parts 3, 4). Mainnet for both chains
+`@solana/wallet-standard-wallet-adapter-base` adapter that Sodax's kit uses (`test/solana-wallet.dom.test.ts`). Part 2,
+the Sui wallet-list entry (`registerSodaxSuiWallet(hana, { network: 'testnet', grpcUrl })`, `src/sui-wallet.ts` over
+`src/sui-sign.ts`): the same features on Sui (`sui:signTransaction` 2.0.0, `sui:signPersonalMessage` 1.1.0), the
+account carrying the new `hana.sui.publicKey`; it builds the kit's `Transaction` with the app's `@mysten/sui` (2.x
+only) on the app's node, checked to be Sui testnet, then core's `suiTransaction` rule and `classifySuiMessage` run
+before `hana.sui`; every Sodax call (`asset_manager::transfer`, `connection::send_message_ua`, fixtures as Sodax's
+`SuiSpokeService` builds them) is refused before the vault (`sui_move_call`). Tested through the real
+`@mysten/dapp-kit-core` that Sodax's `SuiProvider` wraps (`test/sui-wallet.dom.test.ts`). Next: the direct providers
+(parts 3, 4). Mainnet for both chains
 is studied, not built (D1133 point 2).
 
 **Sodax's other chains: how its kit finds wallets** (read in source, `packages/wallet-sdk-react/src/chainRegistry.ts`
@@ -414,7 +421,7 @@ at the tags; what a wallet of ours on that chain would have to plug into):
 | EVM | wagmi with EIP-6963 on; late announcements are picked up (`EvmHydrator.tsx` lines 30-48) | work today (tested) |
 | Stellar | Stellar Wallets Kit 1.x, `allowAllModules()`, discovery at mount | need the change of section 2 (prepared) |
 | Solana | `@solana/wallet-adapter-react` (provider-managed): Wallet Standard wallets (inferred: the adapter lists Wallet Standard wallets it detects) | register as a Wallet Standard wallet: built in `@hana-id/sodax/solana` (`registerSodaxSolanaWallet`, not merged; D1130, D1133; below) |
-| Sui | `@mysten/dapp-kit-react` (provider-managed): Wallet Standard | register as a Wallet Standard wallet: being built in `@hana-id/sodax/sui` (below) |
+| Sui | `@mysten/dapp-kit-react` (provider-managed): Wallet Standard | register as a Wallet Standard wallet: built in `@hana-id/sodax/sui` (`registerSodaxSuiWallet`, not merged; D1130, D1133; below) |
 | Bitcoin | a fixed list: Unisat, Xverse, OKX, Hana Wallet | need a connector in Sodax's list or a config override |
 | Injective | a fixed list: MetaMask, Keplr, Leap | the same |
 | ICON | Hana Wallet only | the same |

@@ -545,7 +545,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
    * D1078 (simpler approvals piece 6, piece C): the build's switch for Journear's reviewed program calls
    * (`HanaEnv.reviewedPrograms`, a constant of this build). On: a request is read against core's reviewed list with the
    * vault's `ownAddresses` (a card for a Sodax swap or bridge read completely, a red line of its own for one whose money
-   * goes to someone else; only entries both reviewers have signed count). Off: the window exactly as before.
+   * goes to someone else; only entries the Tech Lead has signed count). Off: the window exactly as before.
    */
   const reviewedOn = env.reviewedPrograms === true;
   let stopped = false;

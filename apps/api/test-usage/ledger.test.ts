@@ -82,7 +82,8 @@ describe('migrations-usage on an empty database', () => {
     // 0006 (batch C12) adds the report functions to both roles and the admin's own; `usage.classified` is nobody's.
     // 0007 (batch C13) adds the retention functions, the admin's only; the cutoffs and the trigger function are nobody's.
     // 0009 (D852): the EVM sponsored transactions' copy, the writer's; its amount check is nobody's.
-    expect(await fns('usage_writer')).toEqual(['usage.ensure_partitions', 'usage.org_ledger', 'usage.org_report', 'usage.org_statements', 'usage.record_email_counts', 'usage.record_event', 'usage.record_evm_sponsored', 'usage.record_identity_tokens', 'usage.record_near_relayed']);
+    // 0014 (D1132): the per-app platform report, both roles' (the hourly roll-up and staff's backfill).
+    expect(await fns('usage_writer')).toEqual(['usage.ensure_partitions', 'usage.org_ledger', 'usage.org_report', 'usage.org_statements', 'usage.platform_report', 'usage.record_email_counts', 'usage.record_event', 'usage.record_evm_sponsored', 'usage.record_identity_tokens', 'usage.record_near_relayed']);
     expect(await fns('usage_admin')).toEqual([
       'ops.purge_expired',
       'usage.drop_expired_partitions',
@@ -94,6 +95,7 @@ describe('migrations-usage on an empty database', () => {
       'usage.org_report',
       'usage.org_statements',
       'usage.override_rate',
+      'usage.platform_report',
       'usage.purge_app_users',
       'usage.rejection_rates',
       'usage.retention_due',

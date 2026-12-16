@@ -26,6 +26,7 @@ export * from './platform-ops.ts';
 export * from './platform-request.ts';
 export * from './reports.ts';
 export * from './retention.ts';
+export * from './usage-rollup.ts';
 export * from './rpc.ts';
 export * from './shared-scope.ts';
 export * from './staff.ts';

@@ -17,7 +17,7 @@ import { readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type Manifest, type PinnedSponsorDelegates, emailIssuerUrl, evmPreviewDevEnvProblem, evmPreviewPageChains, evmPreviewPinProblems, evmSponsorDelegateProblems, evmSponsorPageChains, isDevEnv, isLocalEnv, loadEnv, repoRoot, solanaDevEnvProblem, suiDevEnvProblem } from '@hana-id/env';
-import { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_SECOND_PERSON, PREVIEW_CHAINS, isEndpointUrl, isPreviewChain } from '@hana-id/core/evm-preview';
+import { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD, PREVIEW_CHAINS, isEndpointUrl, isPreviewChain } from '@hana-id/core/evm-preview';
 import { SPONSOR_DELEGATES } from '@hana-id/core/evm-sponsor';
 import { grpcWebTransport } from '@hana-id/core/sui-preview';
 import { REVIEWED_NEAR_DEPLOYS } from '@hana-id/core';
@@ -112,9 +112,9 @@ export function sponsorProblems(m: Manifest, pinned: PinnedSponsorDelegates | un
  * and every endpoint a URL its transport accepts, so a block the window couldn't use never builds. And (D1076, the
  * switch-on for sandbox-dev) only in a `local*`/`sandbox*` env (evmPreviewDevEnvProblem), and only on chains whose
  * Permit2 code hash is pinned in `permit2Pins` (evmPreviewPinProblems; default core's PERMIT2_CODE_HASHES) and not
- * awaiting a second person's re-derive (`awaiting`, default core's PERMIT2_PINS_AWAITING_SECOND_PERSON).
+ * awaiting the Tech Lead's re-derive (`awaiting`, default core's PERMIT2_PINS_AWAITING_TECH_LEAD).
  */
-export function previewProblems(m: Manifest, permit2Pins: Readonly<Record<number, string>> = PERMIT2_CODE_HASHES, awaiting: readonly number[] = PERMIT2_PINS_AWAITING_SECOND_PERSON): string[] {
+export function previewProblems(m: Manifest, permit2Pins: Readonly<Record<number, string>> = PERMIT2_CODE_HASHES, awaiting: readonly number[] = PERMIT2_PINS_AWAITING_TECH_LEAD): string[] {
   if (!m.evm?.preview || hanaEnv(m) === null) return [];
   const devEnv = evmPreviewDevEnvProblem(m);
   // evmPreviewPinProblems repeats the dev-env refusal (defence in depth): each message once.
@@ -160,11 +160,11 @@ export function suiPreviewProblems(m: Manifest): string[] {
 
 /**
  * Why the pages can't be built at all for the Permit2 pins, one message each (empty = fine): a chain the engine covers
- * (`previewChains`, default core's PREVIEW_CHAINS) whose pin no second person has re-derived (`awaiting`, default core's
- * PERMIT2_PINS_AWAITING_SECOND_PERSON). Checked on every build, whatever the manifests say.
+ * (`previewChains`, default core's PREVIEW_CHAINS) whose pin the Tech Lead hasn't re-derived (`awaiting`, default core's
+ * PERMIT2_PINS_AWAITING_TECH_LEAD). Checked on every build, whatever the manifests say.
  */
-export function awaitingPinProblems(previewChains: readonly number[] = Object.keys(PREVIEW_CHAINS).map(Number), awaiting: readonly number[] = PERMIT2_PINS_AWAITING_SECOND_PERSON): string[] {
-  return previewChains.filter((id) => awaiting.includes(id)).map((id) => `chain ${id} is in the preview's PREVIEW_CHAINS, but its Permit2 pin awaits the second person's re-derive (PERMIT2_PINS_AWAITING_SECOND_PERSON, docs/operations.md "Permit2 code hash pins").`);
+export function awaitingPinProblems(previewChains: readonly number[] = Object.keys(PREVIEW_CHAINS).map(Number), awaiting: readonly number[] = PERMIT2_PINS_AWAITING_TECH_LEAD): string[] {
+  return previewChains.filter((id) => awaiting.includes(id)).map((id) => `chain ${id} is in the preview's PREVIEW_CHAINS, but its Permit2 pin awaits the Tech Lead's re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins").`);
 }
 
 /**

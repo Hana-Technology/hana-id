@@ -231,7 +231,7 @@ has it on (D1070); no other manifest has it (`docs/operations.md` "The line for 
 `{ "reviewedPrograms": true }` (piece 6, piece C, D1078) has the approval window read a request against Journear's
 reviewed program calls (`packages/core/src/reviewed-programs.ts`): a Sodax swap or bridge read in full, paying the
 user's own account, gets its own title and card; one whose money goes elsewhere gets a red line of its own. Only an
-entry both reviewers have signed (`docs/program-review.md`) counts, and none is signed yet, so for now it changes
+entry the Tech Lead has signed (`docs/program-review.md`) counts, and none is signed yet, so for now it changes
 nothing on screen. The auth pages' build only (`HanaEnv.reviewedPrograms`). Absent or `false`: off. No manifest has it
 (`docs/operations.md` "Reviewed program calls").
 Each of the four is refused `true` outside a testnet dev env (`local*`, `sandbox*`): turning one on for another env

@@ -2230,8 +2230,8 @@ is in `ops`), so the compute almost never had 5 idle minutes. What opens a Neon 
 | Who | What | How often |
 |---|---|---|
 | API | a usage event after the response (`/v1/login`, `/v1/sessions`, `/v1/derive`, `/v1/sessions/revoke`, `/v1/vault/unlock`, `/v1/link*`, `/v1/owner-actions`, `ConsoleRpc.ownerAction`, `/v1/home/login`) | every such request (a second connection on a transient failure) |
-| API | `usage.ensure_partitions`, then the identity-token and email-count copies (each only with rows in the last 7 days) | the 15-minute cron's `:00` run only (hourly) |
-| API | the EVM sponsorship and NEAR relay billing copies | a 15-minute run only when D1 holds records not yet copied (none on a quiet env) |
+| API | `usage.ensure_partitions`, then the identity-token and email-count copies (each only with rows in the last 7 days) | the minute cron's `:01` run only (hourly; D1141, a minute after the admin's `:00` run opened it, inside the same idle window) |
+| API | the EVM sponsorship and NEAR relay billing copies | the billing minutes (`:01`, `:16`, `:31`, `:46`) only when D1 holds records not yet copied (none on a quiet env) |
 | API | `ConsoleRpc.usage`, `statements`, `ledger` (the partner console's Usage and Statements pages, the ledger CSV) | when a partner opens them |
 | Admin | the 5-minute cron's feed and watcher (`ops`) | every 5 minutes, or with `admin.opsEveryMinutes` 15 only at `:00`, `:15`, `:30`, `:45` |
 | Admin | the 15-minute cron's ledger work | every 15 minutes |
@@ -2245,8 +2245,8 @@ connection when its run or request ends (`client.end()` in a `finally`); no Dura
 only with `usage.neonPlan`: the manifest refuses it otherwise). At 15 the admin's 5-minute trigger still sends the
 blocking notices every run (they need no Neon) but opens the ledger for the feed and the watcher only in the run at
 `:00`, `:15`, `:30` and `:45` (its trigger time rounded to the nearest 5 minutes), the same minute as the 15-minute
-ledger run and, at `:00`, the API's hourly ledger work (Cloudflare fires every trigger on UTC minutes): one wake-up
-serves them all, four an hour instead of twelve. **Catch-up:** each off-quarter run asks the API for the last
+ledger run, with the API's hourly ledger work a minute later at `:01` and its billing copies at `:01`, `:16`, `:31`,
+`:46`, inside the same 5 idle minutes (Cloudflare fires every trigger on UTC minutes): one wake-up serves them all, four an hour instead of twelve. **Catch-up:** each off-quarter run asks the API for the last
 `cron.last_run` it was handed (`AdminRpc.neonAdminRun`, one call, D1 only, no Neon); if the quarter hour's run didn't
 report, or reported its feed or watcher failed and nothing has caught up since, this run does them (logged `cron` `ops`
 `catch_up`, `catchUp: true` in its record). At most one extra wake-up a quarter; a healthy run is never repeated; with
@@ -7232,9 +7232,14 @@ when staff open the page, and the API's hourly `near_relay_balance_low` check is
 The API's minute cron is one invocation too, with the same 50 subrequests, and sandbox-dev's account has no cron
 trigger left (5 of 5). So the jobs are **spread over the minutes of the one trigger** and each is capped: no minute's
 worst case passes **40 calls** (D1141, the Tech Lead's 40 of 50, as the admin crons). The table is
-`apps/api/src/cron-schedule.ts`; `apps/api/test/cron-budget.test.ts` recounts it from the code's constants, measures
-real runs with every endpoint failing, and fails when anyone adds a call until this table and the test agree. Phase 2
-(one shared budget a run, the safety checks first) is not built yet.
+`apps/api/src/cron-schedule.ts`; `apps/api/test/cron-budget.test.ts` recounts it from the jobs' own caps and
+measures real runs at each minute twice: once with every endpoint failing (the worst case) and once with every
+endpoint answering (each job's normal reads, counted exactly per read). Where a job's cap is enforced in code (the
+floor, issuer keys, late outcomes, NEAR billing, the safety checks, the usage copies), a call past it is refused before
+it is sent and the test sees the stop; where it is only counted (the usage partitions' one statement, the roll-up,
+the EVM check's copy with sponsorship on), an added call shows only as a changed measured count. So the test catches
+an added call in the paths it runs, not in every branch a job could take. Phase 2 (one shared budget a run, the
+safety checks first) is not built yet.
 
 How each job counts: an RPC read once per configured endpoint (a failover may ask each); a ledger statement once
 (Hyperdrive isn't documented as a subrequest: counted to be safe); a Durable Object call only where the job's own cap
@@ -7249,8 +7254,8 @@ their own minute either way). Worst cases with sandbox-dev's four endpoints (`NE
 | NEAR billing (`near/relay-billing.ts`) | :01 :16 :31 :46 | `NEAR_BILLING_FETCHES` 10 + its ledger copy 1 | 11 |
 | EVM relay check (`evm/sponsor.ts`) | :01 :16 :31 :46 | sponsorship off: the billing copy, at most 5 statements; on: + each chain's reads, not capped yet (phase 2) | 5 |
 | Usage (`usage/*.ts`) | :01 | partitions 1 + the identity and email copies at most 2 statements each (newest days first) + the per-app roll-up 1 (PR 496; reserved) | 6 |
-| Owner allowance (`owner-pool.ts`) | :05 | one `view_access_key_list` | 4 |
-| Relay funds (`near/relay-funds.ts`) | :05 | one `view_account` | 4 |
+| Owner allowance (`owner-pool.ts`) | :05 | one `view_access_key_list` (`OWNER_ALLOWANCE_READS`, enforced) | 4 |
+| Relay funds (`near/relay-funds.ts`) | :05 | one `view_account` (`RELAY_FUNDS_READS`, enforced) | 4 |
 | Hourly D1 jobs (vault, identity, guarded changes, drift, labels, platform keys, instant sign-in, the late prune) | :10 | D1 only | 0 |
 
 | Minute | Jobs | Worst (4 endpoints) |
@@ -7269,8 +7274,20 @@ outcomes ran at :00 (69 calls worst, 57 at the other quarter hours, and an issue
 What moved, and what it costs: a late outcome waits up to 2 more minutes on the 8 busy minutes an hour; the billing
 job's daily nonce check runs at 00:01 UTC; the usage copies run at :01, still inside the Neon window the admin's :00
 run opened (no extra wake-up, D872), and the roll-up's stale check at :15 is unchanged; the hourly D1 jobs run at :10
-(the record-volume check still counts the clock hour before). Every env's Worker has the one-minute trigger
-(`scripts/gen-wrangler.ts`); one still on the old quarter-hour trigger would never run the jobs at :01, :05 or :10.
+(the record-volume check still counts the clock hour before).
+
+**The trigger.** Every job's minute needs the API Worker's one-minute trigger (`* * * * *`, D1077): one on another
+schedule would never run the jobs at :01, :05 or :10. `gen` writes it (`scripts/gen-wrangler.ts`), and each
+`wrangler deploy` of the API replaces the Worker's schedules with it. Triggers are the Worker's settings, not part of a
+version, so a schedule changed by hand stays until the next deploy (a `wrangler rollback` doesn't restore it). Two
+checks:
+
+- `deploy:env` (and `deploy:all`) fails the API step unless wrangler's output shows exactly `schedule: * * * * *` under
+  "Deployed … triggers" (`judgeApiDeploy`). Without script(1) the output isn't read: then check by hand.
+- At run time, a run fired by any other schedule logs `cron_trigger_unexpected` (error).
+
+By hand, after a deploy whose output wasn't read or whenever in doubt: Cloudflare dashboard → Workers & Pages → the
+API Worker → Settings → Trigger events: exactly one Cron Trigger, `* * * * *`.
 
 **The late-outcome job's cap** (D1097): one `tx` read per row (`wait_until: NONE`, counted once per configured RPC
 endpoint), one access key read for an unknown transaction, the address second look (the env's endpoints + 8) and a
@@ -7283,28 +7300,38 @@ after its write is.
 **The issuer-key job's cap** (D1141): before it, a key change's transaction polled its outcome every 0.4 s for up to
 60 s, so a node answering "unknown transaction" at once could take 100+ calls. Now the run's transactions take at most
 8 fetches; a transaction starts only when its send and a poll fit, and what doesn't fit waits for the next quarter
-hour (`jwks_sync_deferred`). A Google rotation with several changes can take one or two more quarter hours; the next
-run reads the chain again, so a landed proposal is never proposed twice.
+hour (`jwks_sync_deferred`); a removal never goes ahead of an Add that waits. A Google rotation with several changes
+can take one or two more quarter hours; the next run reads the chain again, so a landed proposal is never proposed
+twice. A run that left changes waiting is recorded as not ok (`issuer_key_sync_runs` outcome `error`, code
+`deferred`: the System status page's Google-key tile shows it), never `ok`.
 
 **When a budget runs out, or the platform's limit is hit** (D1141):
 
 - A job's cap spent: the call is never sent. No failover, no endpoint marked down, no try or attempt counted: a
   billing record keeps its `tries` and `next_try_at`, a late row its `attempts`.
-- The platform refused the call (`Too many subrequests`, or D1's `Too many API requests by single Worker invocation`):
-  never a failover and nothing marked down either; logged `subrequest_limit` (error) with the RPC method, and the job's
+- The platform refused the call (`fetch()` itself threw `Too many subrequests`): never a failover and nothing marked
+  down either. Only the runtime's own throw from `fetch()` counts; a provider's answer that says the same words (a
+  JSON-RPC error, an HTML page) is an ordinary failure: failover, `near_unavailable`, a try counted. Logged
+  `subrequest_limit` (error) with the RPC method, and the job's
   own line says `subrequest_limit`, never `near_unavailable`: `owner_allowance_check`, `near_relay_funds_check`,
   `sessions_floor_read_failed` (and `sessions_floor_provider_failed` per provider), `jwks_sync_failed`,
   `jwks_sync_deferred`, `near_billing_nonce_unread`, `near_billing_maintenance`. A late row it stopped is `deferred`.
 - **The daily NEAR billing nonce check can't be skipped in silence**: a relay key is done for the UTC day only once
-  its nonce was read (its marker is set after the read). A read that failed, had no room or was refused is logged
-  `near_billing_nonce_unread` (warn; error for `subrequest_limit`) with how many keys and why, and read again at the
-  next billing minute.
+  its nonce was read, compared and marked (the marker is set last). A read that failed, had no room or was refused is
+  logged `near_billing_nonce_unread` (warn; error for `subrequest_limit`) with how many keys and why; a good read the
+  store couldn't compare or mark is logged the same way with `store_unavailable`; a key the relay account no longer
+  holds is logged `near_billing_key_missing` (error, code `relay_key_missing`). Each is read again at the next billing
+  minute. A key unread all of yesterday and still unread today is counted in `near_billing_late`'s `uncheckedKeys`,
+  so the security feed and the watchdog see it. (The deploy day counts the old one-marker-for-all-keys as yesterday's
+  read.)
 
 | Line | Meaning | Action |
 |---|---|---|
 | `subrequest_limit` (error), or a job's line with code `subrequest_limit` | The run used up the invocation's 50 calls: some job made more calls than its cap says, or a new call was added without the budget | Tell the developer team (the recount test should have caught it); the jobs cut wait for their next run |
-| `jwks_sync_deferred` (warn) with `deferred` | A Google key rotation needed more transactions than one run's 8 fetches: the rest go in the next quarter hour | None; if it shows run after run for an hour, check the NEAR RPC (polls that never answer) |
-| `near_billing_nonce_unread` (warn) | A relay key's daily nonce read failed or had no room: read again at the next billing minute | None if it clears within the day; all day long means the RPC is down for the billing job (`near-rpc-outage`) |
+| `jwks_sync_deferred` (warn, `outcome` `error`) with `deferred`; the Google-key tile `error` / `deferred` | A Google key rotation needed more transactions than one run's 8 fetches: the rest go in the next quarter hour | None; if it shows run after run for an hour, check the NEAR RPC (polls that never answer) |
+| `near_billing_nonce_unread` (warn) | A relay key's daily nonce read failed, had no room, or (`store_unavailable`) its result couldn't be stored: read again at the next billing minute | None if it clears within the day; all day long means the RPC (`near-rpc-outage`) or the rate-limiter store is down for the billing job; a day and more shows as `near_billing_late` `uncheckedKeys` |
+| `near_billing_key_missing` `relay_key_missing` (error) | A key in `NEAR_RELAY_KEYS` isn't on the relay account any more (removed, or never added) | Tell the developer team: either the key was removed on purpose and the secret is stale, or someone removed it |
+| `cron_trigger_unexpected` (error) | The API cron ran from a schedule other than `* * * * *`: most jobs aren't running | Deploy the API again (it restores the trigger), then check "The trigger" above |
 | `identity_usage_sync` / `email_usage_sync` `capped` (warn) | More count rows than two statements take (over 500 apps): the oldest days of the 7-day window waited | Tell the developer team before it matters (the cap's next step is phase 2) |
 
 ### What to watch (Worker logs)

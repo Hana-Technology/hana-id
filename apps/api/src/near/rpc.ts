@@ -1,7 +1,7 @@
 // Minimal NEAR JSON-RPC client (ported from legacy/relayer/embed-relayer.ts), over the env's ordered endpoints with
 // failover (D435: see Rpc).
 import { base64Decode, base64Encode } from '../bytes.ts';
-import { type CallBudget, CallBudgetSpent, SubrequestLimitHit, callStop, isSubrequestLimit } from '../call-limit.ts';
+import { type CallBudget, CallBudgetSpent, SubrequestLimitHit, callStop, isPlatformLimitThrow } from '../call-limit.ts';
 import { log } from '../log.ts';
 
 export interface RpcErrorBody {
@@ -426,7 +426,7 @@ async function callOne<T>(url: string, body: string, timeoutMs: number): Promise
     res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body, signal: AbortSignal.timeout(timeoutMs) });
   } catch (err) {
     // The invocation's subrequests are spent (D1141): the platform refused the fetch, the endpoint was never asked.
-    if (isSubrequestLimit(err)) return { ok: false, limit: true };
+    if (isPlatformLimitThrow(err)) return { ok: false, limit: true };
     const timedOut = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
     const failover: FailoverReason = timedOut ? 'timeout' : 'network';
     return { ok: false, error: new RpcError(`NEAR RPC unreachable: ${err instanceof Error ? err.message : String(err)}`, null, undefined, failover), failover };

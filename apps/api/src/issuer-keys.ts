@@ -21,11 +21,11 @@
 // execution is gone (a second one panics "No such key change", read as raced). Removals wait while an Add is deferred.
 import { type Jwk, GOOGLE_JWKS_URL, GOOGLE_PROVIDER, usableJwks } from '@hana-id/jwks';
 import { base64UrlDecode } from './bytes.ts';
-import { CallBudget, type CallStop, callStop, isSubrequestLimit } from './call-limit.ts';
+import { CallBudget, type CallStop, SubrequestLimitHit, callStop, isPlatformLimitThrow, isSubrequestLimit } from './call-limit.ts';
 import type { Env } from './env.ts';
 import { cacheMaxAgeS, recordJwksObservation } from './key-observations.ts';
 import { log } from './log.ts';
-import { type Rpc, invalidNonce, isDefiniteRejection, nearRpc, type SendTxResult } from './near/rpc.ts';
+import { type Rpc, invalidNonce, isDefiniteRejection, nearRpc, rpcEndpoints, type SendTxResult } from './near/rpc.ts';
 import { type ContractCall, parseKeyPair, signFunctionCall, waitForOutcome } from './near/tx.ts';
 import { type UpdaterMethod, updaterAllows } from './relayer-config.ts';
 
@@ -51,7 +51,9 @@ export const REPROPOSE_AFTER_CANCEL_MS = 60 * 60_000;
 export const MAX_PENDING_KEY_CHANGES = 6;
 export const MAX_KEYS_PER_ISSUER = 10;
 /** The views a run reads (`get_issuer`, `get_key_changes`, `get_config`), each up to once per RPC endpoint. */
-export const ISSUER_VIEWS_PER_RUN = 3;
+/** The views each run reads, in this order (runSync). */
+const ISSUER_VIEWS = ['get_issuer', 'get_key_changes', 'get_config'] as const;
+export const ISSUER_VIEWS_PER_RUN = ISSUER_VIEWS.length;
 /** Outside fetches a run's transactions may take, failovers included (THE CALL CAP above). */
 export const ISSUER_TX_FETCHES = 8;
 /** What a transaction needs left before it starts: its send and one status poll (plus the nonce read the first time). */
@@ -269,7 +271,13 @@ export function planIssuerKeySync(input: PlanInput): SyncPlan {
 
 /** One JWKS fetch: its usable keys and the response's Cache-Control max-age (seconds, null without one). Throws on HTTP or JSON errors. */
 async function fetchUsableJwks(jwksUrl: string): Promise<{ keys: Jwk[]; maxAgeS: number | null }> {
-  const res = await fetch(jwksUrl, { headers: { accept: 'application/json' } });
+  let res: Response;
+  try {
+    res = await fetch(jwksUrl, { headers: { accept: 'application/json' } });
+  } catch (err) {
+    // Only fetch()'s own rejection can be the platform's limit (D1141); Google's answer never is.
+    throw isPlatformLimitThrow(err) ? new SubrequestLimitHit() : err;
+  }
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return { keys: usableJwks(await res.json()), maxAgeS: cacheMaxAgeS(res.headers.get('cache-control')) };
 }
@@ -404,15 +412,21 @@ async function rememberProposal(db: D1Database, provider: string, kid: string, o
     .catch(() => log({ event: 'jwks_sync_failed', code: 'proposal_record_failed', kids: [kid] }, 'error'));
 }
 
-/** Writes the run's outcome for GET /v1/governance (governance-status.ts). Never throws. */
+/**
+ * Writes the run's outcome for GET /v1/governance (governance-status.ts) and the System status page. A run that left
+ * key changes for the next one (D1141's cap, or the platform's limit) is `error` with code `deferred`, never `ok`.
+ * Never throws.
+ */
 async function recordRun(db: D1Database, provider: string, result: SyncResult, now: number): Promise<void> {
-  const outcome = result.skipped ? 'skipped' : result.failed.length ? 'error' : 'ok';
+  const deferred = (result.deferred?.length ?? 0) > 0;
+  const outcome = result.skipped ? 'skipped' : result.failed.length || deferred ? 'error' : 'ok';
+  const code = result.skipped ?? (result.failed.length ? 'call_failed' : deferred ? 'deferred' : null);
   await db
     .prepare(
       `INSERT INTO issuer_key_sync_runs (provider, at_ms, outcome, code, summary) VALUES (?1, ?2, ?3, ?4, ?5)
        ON CONFLICT (provider) DO UPDATE SET at_ms = excluded.at_ms, outcome = excluded.outcome, code = excluded.code, summary = excluded.summary`,
     )
-    .bind(provider, now, outcome, result.skipped ?? (result.failed.length ? 'call_failed' : null), JSON.stringify(result))
+    .bind(provider, now, outcome, code, JSON.stringify(result))
     .run()
     .catch(() => log({ event: 'jwks_sync_failed', code: 'run_record_failed' }, 'warn'));
 }
@@ -449,13 +463,15 @@ async function runSync(env: Env, provider: string, jwksUrl: string, now: number)
   const completeFetches = answers.length === JWKS_FETCHES_PER_RUN;
   if (!env.KEYS_UPDATER_KEY) return skip('no_keys_updater_key', 'warn');
   if (jwks.length === 0) return skip('jwks_empty');
-  const rpc = nearRpc(env);
+  // D1141: the views take at most ISSUER_VIEWS_PER_RUN reads' worth of fetches (each read once per endpoint).
+  const rpc = nearRpc(env, { budget: new CallBudget(ISSUER_VIEWS_PER_RUN * rpcEndpoints(env).length) });
 
-  const [issuerView, changesView, configView] = await Promise.allSettled([
-    rpc.view<unknown>(env.SIGNER_ACCOUNT, 'get_issuer', { provider }),
-    rpc.view<unknown>(env.SIGNER_ACCOUNT, 'get_key_changes', {}),
-    rpc.view<{ paused?: unknown } | null>(env.SIGNER_ACCOUNT, 'get_config', {}),
-  ]);
+  const viewArgs: Record<(typeof ISSUER_VIEWS)[number], Record<string, unknown>> = { get_issuer: { provider }, get_key_changes: {}, get_config: {} };
+  const [issuerView, changesView, configView] = (await Promise.allSettled(ISSUER_VIEWS.map((name) => rpc.view<unknown>(env.SIGNER_ACCOUNT, name, viewArgs[name])))) as [
+    PromiseSettledResult<unknown>,
+    PromiseSettledResult<unknown>,
+    PromiseSettledResult<{ paused?: unknown } | null>,
+  ];
   if (issuerView.status === 'rejected') return skip(limited(issuerView) ? 'subrequest_limit' : 'get_issuer_failed');
   const onChain = issuerKids(issuerView.value);
   if (onChain === null) return skip('issuer_not_configured');
@@ -548,13 +564,14 @@ async function runSync(env: Env, provider: string, jwksUrl: string, now: number)
   }
   if (deferred.length) {
     result.deferred = deferred;
-    // Not a failure: the next quarter hour reads the chain again and goes on (THE CALL CAP above).
-    log({ event: 'jwks_sync_deferred', outcome: 'ok', code: stop ?? 'out_of_budget', deferred: deferred.length }, stop === 'subrequest_limit' ? 'error' : 'warn');
+    // Unfinished, so not `ok`: the run's record says `error`, code `deferred` (recordRun), and the next quarter hour
+    // reads the chain again and goes on (THE CALL CAP above).
+    log({ event: 'jwks_sync_deferred', outcome: 'error', code: stop ?? 'out_of_budget', deferred: deferred.length }, stop === 'subrequest_limit' ? 'error' : 'warn');
   }
   log(
     {
       event: 'jwks_sync',
-      outcome: result.failed.length ? 'error' : 'ok',
+      outcome: result.failed.length || result.deferred?.length ? 'error' : 'ok',
       added: result.proposed.length,
       removed: result.removalsProposed.length,
       kids: [...result.proposed, ...result.removalsProposed],

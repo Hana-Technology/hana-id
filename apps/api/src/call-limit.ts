@@ -50,13 +50,23 @@ export class SubrequestLimitHit extends Error {
   }
 }
 
-/** Cloudflare's own wording for a spent invocation: `fetch` ("Too many subrequests") and D1 (its query limit). */
-const PLATFORM_LIMIT = /Too many subrequests|Too many API requests by single Worker invocation/iu;
+/** Cloudflare's own wording for a spent invocation's `fetch` ("Too many subrequests"). */
+const PLATFORM_LIMIT = /Too many subrequests/iu;
 
-/** Whether `err` is the platform's subrequest (or D1 query) limit, raw or already wrapped. */
+/**
+ * Whether the error the runtime THREW from a `fetch()` call itself (never an answer, never a body, never an error built
+ * from a provider's text) is the platform's limit. Only the two places that catch `fetch()`'s own rejection ask this
+ * (near/rpc.ts `callOne`, issuer-keys.ts's JWKS fetch), and they wrap it in SubrequestLimitHit: a provider whose
+ * JSON-RPC error or HTML page says "Too many subrequests" stays an ordinary answer or failover (security review of
+ * PR 503).
+ */
+export function isPlatformLimitThrow(err: unknown): boolean {
+  return err instanceof Error && !(err instanceof SubrequestLimitHit) && err.name !== 'RpcError' && PLATFORM_LIMIT.test(err.message);
+}
+
+/** Whether `err` is the platform's limit as our own code wrapped it (SubrequestLimitHit): never a match on text. */
 export function isSubrequestLimit(err: unknown): boolean {
-  if (err instanceof SubrequestLimitHit) return true;
-  return err instanceof Error && PLATFORM_LIMIT.test(err.message);
+  return err instanceof SubrequestLimitHit;
 }
 
 export type CallStop = 'out_of_budget' | 'subrequest_limit';

@@ -5,13 +5,17 @@
 // key below 25% of its initial allowance, or missing from the account, once per key and UTC day (a deterministic id);
 // the admin Worker's feed emails it. Public keys only: no secret is read beyond the pool's own parsing.
 import { KeyPair, type KeyPairString } from '@near-js/crypto';
-import { nearFailureCode } from './call-limit.ts';
+import { CallBudget, nearFailureCode } from './call-limit.ts';
 import { eventId } from './changes/guard.ts';
 import type { Env } from './env.ts';
 import { log } from './log.ts';
-import { nearRpc } from './near/rpc.ts';
+import { nearRpc, rpcEndpoints } from './near/rpc.ts';
 import { OWNER_POOL_ALLOWANCE_YOCTO, parseRelayerKeys } from './relayer-config.ts';
 
+/** The check's NEAR reads (one `view_access_key_list`), each up to once per RPC endpoint (D1141: its cap). */
+export const OWNER_ALLOWANCE_READS = 1;
+/** Its outside calls at most with this many endpoints (cron-schedule.ts). */
+export const ownerAllowanceRunCalls = (endpoints: number): number => OWNER_ALLOWANCE_READS * endpoints;
 /** Below this share of its initial allowance a key is reported. */
 export const OWNER_ALLOWANCE_LOW_PCT = 25n;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -33,7 +37,8 @@ export async function lowOwnerAllowances(env: Env): Promise<AllowanceFinding[]> 
   const keys = parseRelayerKeys(env.OWNER_RELAYER_KEYS, 'OWNER_RELAYER_KEYS').map((k) => KeyPair.fromString(k as KeyPairString).getPublicKey().toString());
   if (!keys.length) return [];
   const threshold = (initialOwnerAllowance(env) * OWNER_ALLOWANCE_LOW_PCT) / 100n;
-  const { keys: onChain } = await nearRpc(env).viewAccessKeyList(env.RELAYER_ACCOUNT);
+  const rpc = nearRpc(env, { budget: new CallBudget(ownerAllowanceRunCalls(rpcEndpoints(env).length)) });
+  const { keys: onChain } = await rpc.viewAccessKeyList(env.RELAYER_ACCOUNT);
   const out: AllowanceFinding[] = [];
   for (const publicKey of keys) {
     const entry = onChain.find((k) => k.public_key === publicKey);

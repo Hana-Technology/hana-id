@@ -1882,9 +1882,11 @@ the other jobs): at most 10 outside fetches through a client of its own (one end
 endpoint down for the relay); writes the parked records (a row D1 refuses for good, a constraint or bind-type error or a write
 INSERT OR IGNORE skipped with its row absent, is counted as a miss and dropped so it can't block the queue; the relay's
 own write counts such a row as a miss at once); once a UTC day reads each relay key's nonce (`view_access_key`:
-the nonce of the key's last transaction the chain included; a key is done for the day only once its nonce was read, so
-a read that failed, had no room in the budget or was refused by the platform is logged, `near_billing_nonce_unread`,
-and read again by the next run) and, when it moved since the day before, requires a record
+the nonce of the key's last transaction the chain included; a key is done for the day only once its nonce was read,
+compared and marked, so a read that failed, had no room in the budget or was refused by the platform, or whose result
+the store couldn't keep (`store_unavailable`), is logged, `near_billing_nonce_unread`, and read again by the next run;
+a key the relay account doesn't hold is logged `near_billing_key_missing` `relay_key_missing`; a key unread yesterday
+and today counts in `uncheckedKeys`) and, when it moved since the day before, requires a record
 with that nonce (any outcome but `not_executed`), else counts one `unrecordedLast` for the key (it proves the most
 recent transaction per key per day has a record, not every one: nonces jump with the relay key object's reservations
 and refused transactions, so gaps can't be counted); reads due records oldest `next_try_at` first with `tx` `wait_until: 'NONE'`, final only when the node says
@@ -1893,8 +1895,8 @@ when only a later callback receipt did), else again later, doubling from a minut
 only after 8 actual reads and six hours (one starved of budget, or whose read the platform refused, keeps its tries
 and is only late); fills block height and time with what
 budget is left; copies final records to the usage ledger (`usage.record_near_relayed`, migrations-usage 0010).
-`near_billing_late` once a UTC day with `{misses, parked, notFinal, unmirrored, unrecordedLast}` (not final six hours on;
-not copied an hour on). D1 rows written per relay: about 5 for the usual final-at-once record (the insert: the row and
+`near_billing_late` once a UTC day with `{misses, parked, notFinal, unmirrored, unrecordedLast, uncheckedKeys}` (not
+final six hours on; not copied an hour on; relay keys whose nonce went unread all of yesterday and so far today). D1 rows written per relay: about 5 for the usual final-at-once record (the insert: the row and
 its two index entries; the ledger copy's mark: the row and its to-do entry), one or two more for a record read at
 FINAL. Throughput: 96 runs a day × 10 fetches, up to 960 FINAL reads a day; a backlog above it waits and is alerted
 late, never marked `unknown` for want of reads. Never pruned; kept through a user's erasure. Records exist only from
@@ -3757,9 +3759,11 @@ call budget"): the issuer keys at :00, :15, :30 and :45 (`isQuarterHourRun`); th
 sponsorship's relay check at :01, :16, :31 and :46 (`isBillingRun`); the usage ledger's partitions and copies at :01
 (`isUsageRun`); the owner pool's allowance and the relay funds at :05 (`isSafetyRun`); "the same hourly run" below is
 minute 10 (`isHourlyRun`); the late outcomes every minute but the issuer and billing ones (`isLateOutcomesRun`). None
-runs more often than before. A call the platform refuses (the invocation's subrequests spent) is never a failover and
-never marks an endpoint down; it is logged `subrequest_limit` (error) and the job's own line says `subrequest_limit`,
-never `near_unavailable`. Independent jobs (one failing doesn't skip the others):
+runs more often than before; they all need the one-minute trigger (a run from any other schedule logs
+`cron_trigger_unexpected`, error). A call the platform refuses (`fetch()` itself throws "Too many subrequests": the
+invocation's subrequests spent) is never a failover and never marks an endpoint down; it is logged `subrequest_limit`
+(error) and the job's own line says `subrequest_limit`, never `near_unavailable`. A provider's answer with the same
+words is an ordinary failure (only the runtime's own throw is the limit). Independent jobs (one failing doesn't skip the others):
 
 - **The owner's "end every session" time, every minute** (`vault/floor.ts` `refreshSessionsFloor`, D1077). Reads
   `get_config().sessions_valid_from_ms` from every RPC endpoint of the env (`NEAR_RPC` and its fallbacks) on its own,
@@ -3773,7 +3777,8 @@ never `near_unavailable`. Independent jobs (one failing doesn't skip the others)
   writes `sessions_floor` with `floor_ms = MAX(floor_ms, read)` and `checked_at`, so the value is never lowered.
   Each provider whose read was no good logs `sessions_floor_provider_failed` (warn: `rpcEndpoint`, `rpcHost` (the
   host only), `code` (`timeout`, `network`, `http_429`, `http_5xx`, `not_jsonrpc`, `not_synced`, `rpc_error`,
-  `shape`, `no_block_time`, `old_block`, `future_value`, `subrequest_limit`, `internal`), `floorRun` (`cron` or `request`), `boundMs`
+  `shape`, `no_block_time`, `old_block`, `future_value`, `subrequest_limit`, `out_of_budget` (the cron run's
+  `floorRunCalls` spent), `internal`), `floorRun` (`cron` or `request`), `boundMs`
   (8000 or 1500), `status`, `floorStep` (`view` or `block`),
   `blockAgeMs`, `retries`), also when another read was good (D1082).
   No good read writes nothing and logs `sessions_floor_read_failed` (error, `failedReads`, `floorAgeMs`, code
@@ -3837,8 +3842,9 @@ never `near_unavailable`. Independent jobs (one failing doesn't skip the others)
   **The transactions' cap** (D1141): the nonce read, every send and every status poll take at most 8 outside fetches a
   run (`ISSUER_TX_FETCHES`, failovers included); a transaction starts only when its send and a poll fit, one whose
   polls the cap stopped is left unknown (`jwks_tx` `out_of_budget`, warn), and the changes not sent are deferred to
-  the next quarter hour (`jwks_sync_deferred`, warn, with the count; `deferred` in the run's result, which stays `ok`),
-  removals after the Adds. The next run reads the chain again: a landed proposal is pending (adopted, never proposed
+  the next quarter hour (`jwks_sync_deferred`, warn, outcome `error`, with the count; `deferred` in the run's result,
+  recorded in `issuer_key_sync_runs` as `error` with code `deferred`), removals after the Adds and never while an Add
+  waits. The next run reads the chain again: a landed proposal is pending (adopted, never proposed
   twice), a landed execution is gone (a repeat is `execute_raced`). Skips (nothing sent): `jwks_fetch_failed`,
   `jwks_empty`, `no_keys_updater_key` (warn), `get_issuer_failed`, `issuer_not_configured`, `key_changes_unavailable`
   (the view failed or is malformed; also a contract still on v1), `bad_keys_updater_key`, `subrequest_limit` (the

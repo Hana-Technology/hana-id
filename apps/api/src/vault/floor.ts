@@ -28,7 +28,7 @@
 //   read then: `503 sessions_floor_unavailable` (nothing revoked, nobody signed out: the vault treats it as no answer).
 // - A raise ends what already exists (`sweepFloor`): every live share cut off by the new floor is revoked and blanked,
 //   in pages, then `swept_ms` moves up; a run that stops half way is continued by the next.
-import { isSubrequestLimit } from '../call-limit.ts';
+import { CallBudget, CallBudgetSpent, isSubrequestLimit } from '../call-limit.ts';
 import { eventId } from '../changes/guard.ts';
 import type { Env } from '../env.ts';
 import { log } from '../log.ts';
@@ -87,6 +87,7 @@ export type FloorReadFailure =
   | 'old_block'
   | 'future_value'
   | 'subrequest_limit'
+  | 'out_of_budget'
   | 'internal';
 /** Which call a failed read stopped at: the `get_config` view or the `block` read for its time. */
 export type FloorReadStep = 'view' | 'block';
@@ -145,6 +146,8 @@ export interface FloorReadOptions {
   max429Retries?: number;
   /** The run's retries left over every provider (default: no run limit); each retry takes one. */
   runRetries?: { left: number };
+  /** The cron's cap on the run's fetches over every provider (D1141: floorRunCalls); none on a request's read. */
+  budget?: CallBudget;
   /** The wall clock for the bound (default Date.now; `now` stays the judge's time). */
   clock?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -158,6 +161,7 @@ const sleepMs = (ms: number): Promise<void> => new Promise((resolve) => setTimeo
 function failureOf(err: unknown, step: FloorReadStep, retries: number): Extract<FloorRead, { ok: false }> {
   const extra = { step, ...(retries ? { retries } : {}) };
   if (isSubrequestLimit(err)) return { ok: false, reason: 'subrequest_limit', ...extra };
+  if (err instanceof CallBudgetSpent) return { ok: false, reason: 'out_of_budget', ...extra };
   if (!(err instanceof RpcError)) return { ok: false, reason: 'shape', ...extra };
   const status = err.httpStatus !== undefined ? { status: err.httpStatus } : {};
   if (err.failover === undefined) return { ok: false, reason: err.rpc ? 'rpc_error' : 'internal', ...status, ...extra };
@@ -183,7 +187,7 @@ export async function readFloorAt(url: string, signer: string, now: number, time
       const left = deadline - clock();
       if (left <= 0) return { ok: false, failure: { ok: false, reason: 'timeout', step, ...(retries ? { retries } : {}) } };
       try {
-        return { ok: true, value: await run(nearRpcEndpoint(url, { viewTimeoutMs: left, health: new RpcHealth() })) };
+        return { ok: true, value: await run(nearRpcEndpoint(url, { viewTimeoutMs: left, health: new RpcHealth(), ...(opts.budget ? { budget: opts.budget } : {}) })) };
       } catch (err) {
         const failure = failureOf(err, step, retries);
         // A Retry-After longer than the jittered wait is honoured; one the bound can't hold means no retry.
@@ -265,8 +269,9 @@ export type FloorRun = 'cron' | 'request';
  */
 export async function readFloor(env: Env, now: number, timeoutMs: number, read: typeof readFloorAt = readFloorAt, run: FloorRun = 'cron'): Promise<FloorReads> {
   const late: FloorRead = { ok: false, reason: 'timeout' };
-  const opts: FloorReadOptions = run === 'request' ? { max429Retries: 0 } : { runRetries: { left: FLOOR_RUN_RETRIES } };
   const urls = rpcEndpoints(env);
+  // D1141: the cron's read takes at most floorRunCalls fetches, every provider's together (its declared worst case).
+  const opts: FloorReadOptions = run === 'request' ? { max429Retries: 0 } : { runRetries: { left: FLOOR_RUN_RETRIES }, budget: new CallBudget(floorRunCalls(urls.length)) };
   const reads: (FloorRead | null)[] = urls.map(() => null);
   let settle: () => void = () => undefined;
   const settled = new Promise<void>((resolve) => {

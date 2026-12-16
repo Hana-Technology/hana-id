@@ -14,12 +14,14 @@ import { KeyPair } from '@near-js/crypto';
 import { createExecutionContext, createScheduledController, runInDurableObject, waitOnExecutionContext } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CallBudget, CallBudgetSpent, SubrequestLimitHit, callStop, isSubrequestLimit } from '../src/call-limit.ts';
+import { CallBudget, CallBudgetSpent, SubrequestLimitHit, callStop, isPlatformLimitThrow, isSubrequestLimit } from '../src/call-limit.ts';
 import {
   CRON_CALL_BUDGET,
   CRON_JOBS,
+  CRON_TRIGGER,
   EVM_RELAY_CHECK_CALLS_OFF,
   ROLLUP_CALLS,
+  USAGE_PARTITION_CALLS,
   cronJobsAt,
   cronWorstCalls,
   isBillingRun,
@@ -32,15 +34,16 @@ import {
 import worker from '../src/index.ts';
 import { GOOGLE_JWKS_URL, ISSUER_TX_FETCHES, ISSUER_VIEWS_PER_RUN, JWKS_FETCHES_PER_RUN } from '../src/issuer-keys.ts';
 import { NEAR_BILLING_FETCHES, NEAR_BILLING_LEDGER_CALLS, nearBillingMaintenance } from '../src/near/relay-billing.ts';
-import { MAX_RPC_FALLBACKS, Rpc, RpcHealth, isTransient, rpcHealth } from '../src/near/rpc.ts';
+import { MAX_RPC_FALLBACKS, Rpc, RpcError, RpcHealth, isTransient, rpcHealth } from '../src/near/rpc.ts';
 import { LATE_BATCH, LATE_MIN_AGE_MS, lateCallBudget, settleLatePasskeyOutcomes } from '../src/passkey/late.ts';
 import { waitForOutcome } from '../src/near/tx.ts';
 import { EMAIL_SYNC_MAX_CALLS, RECORD_EMAIL_SQL, syncEmailUsage } from '../src/usage/email-sync.ts';
 import { IDENTITY_SYNC_BATCH, IDENTITY_SYNC_MAX_CALLS, RECORD_IDENTITY_SQL, syncIdentityUsage } from '../src/usage/identity-sync.ts';
-import { USAGE_PARTITION_CALLS } from '../src/usage/partitions.ts';
 import { FLOOR_RUN_RETRIES } from '../src/vault/floor.ts';
 import { seedApp } from './helpers.ts';
 import { RP_ID, RP_ORIGIN } from './passkey-helpers.ts';
+import { RECORD_EVM_SPONSORED_SQL } from '../src/evm/sponsor-billing.ts';
+import { NearMock } from './near-mock.ts';
 import { ledger } from './usage-ledger.ts';
 
 const MIN = 60_000;
@@ -290,6 +293,84 @@ describe('measured: every endpoint gives no answer, every backlog full', () => {
   });
 });
 
+describe('measured: every endpoint answers, every backlog full', () => {
+  /** Every NEAR read answered as a node would (views, keys, the account, blocks); unknown transactions; Google's JWKS. */
+  function answeringChain(): { near: NearMock; seen: Seen[] } {
+    const near = new NearMock();
+    near.jwks = JWKS;
+    near.views.get_issuer = () => ({ provider: 'google', iss_values: ['https://accounts.google.com'], kids: ['k1'] });
+    near.views.get_key_changes = () => [];
+    // One get_config serves the issuer job (paused) and the sessions floor (sessions_valid_from_ms).
+    near.views.get_config = () => ({ paused: false, issuer_key_delay_ms: 86_400_000, sessions_valid_from_ms: 0 });
+    near.install();
+    const inner = vi.mocked(globalThis.fetch).getMockImplementation()!;
+    const seen: Seen[] = [];
+    vi.mocked(globalThis.fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input instanceof Request ? input.url : String(input);
+      const s: Seen = { url };
+      if (typeof init?.body === 'string') {
+        const b = JSON.parse(init.body) as { method?: string; params?: Record<string, unknown> };
+        Object.assign(s, { method: b.method, requestType: b.params?.request_type, methodName: b.params?.method_name });
+      }
+      seen.push(s);
+      return inner(input, init);
+    });
+    return { near, seen };
+  }
+
+  type Reads = Record<string, number>;
+  async function measure(minute: number): Promise<{ fetches: number; ledger: number; reads: Reads }> {
+    rpcHealth.clear();
+    ledger.calls = [];
+    const lines = logLines();
+    const { seen } = answeringChain();
+    await runAt(minute, env);
+    vi.restoreAllMocks();
+    // A read past a job's own cap is refused before it is sent (CallBudget): it shows as a stop, never as a fetch.
+    expect(lines.filter((l) => l.code === 'out_of_budget' || l.code === 'subrequest_limit'), `minute ${minute}`).toEqual([]);
+    const reads: Reads = {};
+    for (const x of seen) {
+      const k = x.url === GOOGLE_JWKS_URL ? 'jwks' : [x.method, x.requestType, x.methodName].filter(Boolean).join(':');
+      reads[k] = (reads[k] ?? 0) + 1;
+    }
+    return { fetches: seen.length, ledger: ledger.calls.length, reads };
+  }
+
+  it('each minute makes exactly the reads counted here: an extra read in any job fails it', async () => {
+    await seedLateRows();
+    await seedBillingRows(12, 2);
+    await seedUsageRows();
+    // Every job reads once and stops: the floor its view and block (2); issuer keys 3 JWKS fetches and 3 views (the
+    // chain already has Google's kid: no transaction); late outcomes one `tx` per row (10); billing a nonce per relay
+    // key (2) and FINAL reads to its budget (8), and its copy (1); usage: partitions 1, the copies 2 each; allowance
+    // and funds one read each. The roll-up's statement (ROLLUP_CALLS, reserved) is not in this build: 1 more at :01.
+    const floor = { block: 1, 'query:call_function:get_config': 1 };
+    const late = { tx: LATE_BATCH };
+    const billing = { 'query:view_access_key': 2, tx: NEAR_BILLING_FETCHES - 2 };
+    const ANSWERED = {
+      0: { fetches: 8, ledger: 0, reads: { jwks: 3, block: 1, 'query:call_function:get_config': 2, 'query:call_function:get_issuer': 1, 'query:call_function:get_key_changes': 1 } },
+      1: { fetches: 12, ledger: 1 + 5, reads: { ...floor, ...billing } },
+      2: { fetches: 12, ledger: 0, reads: { ...floor, ...late } },
+      5: { fetches: 14, ledger: 0, reads: { ...floor, ...late, 'query:view_access_key_list': 1, 'query:view_account': 1 } },
+      10: { fetches: 12, ledger: 0, reads: { ...floor, ...late } },
+      16: { fetches: 12, ledger: 1, reads: { ...floor, ...billing } },
+    };
+    const got: Record<number, { fetches: number; ledger: number; reads: Reads }> = {};
+    for (const m of [0, 1, 2, 5, 10, 16]) {
+      await env.DB.exec("UPDATE near_relay_billing SET tries = 0, next_try_at = 0, mirrored_at = NULL WHERE tx_hash LIKE 'P%' OR tx_hash LIKE 'F%'");
+      await env.DB.exec("UPDATE passkey_late_outcomes SET attempts = 0, dropped_seen = 0");
+      await runInDurableObject(billingStore(), async (_i, state) => state.storage.deleteAll());
+      got[m] = await measure(m);
+      expect(got[m]!.fetches + got[m]!.ledger, `minute ${m}`).toBeLessThanOrEqual(cronWorstCalls(at(m), 1));
+    }
+    // :05, the safety checks: one view_access_key_list (the owner allowance) and one view_account (the relay's funds),
+    // beside the floor's view and block and the late outcomes' reads. A second read after a good answer shows here.
+    expect(got[5]!.reads['query:view_access_key_list']).toBe(1);
+    expect(got[5]!.reads['query:view_account']).toBe(1);
+    expect(got, 'a run made a call this test did not count: update ANSWERED here, the declared table and docs/operations.md').toEqual(ANSWERED);
+  });
+});
+
 describe('a spent budget and the platform’s limit', () => {
   it('the platform’s refusal is a stop, never a failover, and marks no endpoint down', async () => {
     const health = new RpcHealth();
@@ -322,8 +403,35 @@ describe('a spent budget and the platform’s limit', () => {
     expect(lines.filter((l) => l.event === 'near_rpc_failover').map((l) => l.nextRpcEndpoint)).toEqual([1]);
     expect(isTransient(err)).toBe(false);
     expect(isTransient(new SubrequestLimitHit())).toBe(false);
-    expect([callStop(err), callStop(new Error('Too many subrequests.')), callStop(new Error('Too many API requests by single Worker invocation')), callStop(new Error('x'))]).toEqual(['out_of_budget', 'subrequest_limit', 'subrequest_limit', null]);
+    // Only our own wrapper is the platform's limit: never an Error's text (a provider's message could say anything).
+    expect([callStop(err), callStop(new SubrequestLimitHit()), callStop(new Error('Too many subrequests.')), callStop(new Error('x'))]).toEqual(['out_of_budget', 'subrequest_limit', null, null]);
     expect(isSubrequestLimit(new SubrequestLimitHit())).toBe(true);
+    expect(isSubrequestLimit(new Error('Too many subrequests.'))).toBe(false);
+    // The raw throw from fetch() is recognised; the same words in a provider's JSON-RPC error never are.
+    expect(isPlatformLimitThrow(new Error('Too many subrequests.'))).toBe(true);
+    expect(isPlatformLimitThrow(new RpcError('Too many subrequests.', { name: 'HANDLER_ERROR' }))).toBe(false);
+  });
+
+  it('a provider whose JSON-RPC error says "Too many subrequests" is an ordinary failure: failover, near_unavailable, tries counted', async () => {
+    const health = new RpcHealth();
+    const lines = logLines();
+    const providerSays = (s: Seen): Response =>
+      s.url === GOOGLE_JWKS_URL
+        ? Response.json(JWKS)
+        : Response.json({ jsonrpc: '2.0', id: 'x', error: { name: 'HANDLER_ERROR', cause: { name: 'INTERNAL_ERROR', info: {} }, code: -32000, message: 'Too many subrequests.', data: 'Too many subrequests.' } });
+    countingFetch(providerSays);
+    const err = await new Rpc(URLS, { health }).view('signer.test.near', 'get_config', {}).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(RpcError);
+    expect(callStop(err)).toBeNull();
+    expect(lines.filter((l) => l.event === 'subrequest_limit')).toEqual([]);
+    // The safety checks at :05 call it `near_unavailable`, never the platform's limit.
+    vi.restoreAllMocks();
+    const lines2 = logLines();
+    countingFetch(providerSays);
+    await runAt(5);
+    expect(lines2.filter((l) => l.event === 'subrequest_limit')).toEqual([]);
+    expect(lines2.filter((l) => l.event === 'owner_allowance_check').map((l) => l.code)).toEqual(['near_unavailable']);
+    expect(lines2.filter((l) => l.event === 'near_relay_funds_check').map((l) => l.code)).toEqual(['near_unavailable']);
   });
 
   it('the safety checks and the floor say `subrequest_limit`, never `near_unavailable`, and each asks one endpoint', async () => {
@@ -387,6 +495,142 @@ describe('a spent budget and the platform’s limit', () => {
     // One refused call, then nothing more this run.
     expect(seen).toHaveLength(1);
     expect((await env.DB.prepare('SELECT near_tx, attempts, dropped_seen, state FROM passkey_late_outcomes ORDER BY near_tx').all()).results).toEqual(before);
+  });
+});
+
+describe('the billing nonce check never skips a key in silence (PR 503 review)', () => {
+  const DAY = 86_400_000;
+  const okNonce = (s: Seen): Response => (s.requestType === 'view_access_key' ? Response.json({ jsonrpc: '2.0', id: 'x', result: { nonce: 7, block_hash: 'h' } }) : new Response('down', { status: 503 }));
+  const down = (): Response => new Response('down', { status: 503 });
+  /** The env with the rate-limiter store refusing `method` (the billing marker, floor or reservation). */
+  const storeFailing = (method: string): typeof env => {
+    const ns = env.RATE_LIMITER;
+    const wrapped = {
+      idFromName: (n: string) => ns.idFromName(n),
+      get: (id: DurableObjectId, o?: DurableObjectNamespaceGetDurableObjectOptions) => {
+        const stub = ns.get(id, o);
+        return new Proxy(stub, {
+          get: (t, p) => {
+            if (p === method) return () => Promise.reject(new Error('store down'));
+            if (typeof p !== 'string' || p === 'then') return undefined;
+            // A stub's methods are RPC proxies: call them on the stub itself.
+            return (...a: unknown[]) => (t as unknown as Record<string, (...b: unknown[]) => unknown>)[p]!(...a);
+          },
+        });
+      },
+    };
+    return { ...env, RATE_LIMITER: wrapped as unknown as typeof env.RATE_LIMITER };
+  };
+  const lateEvents = async (): Promise<Record<string, unknown>[]> =>
+    (await env.DB.prepare("SELECT detail_json FROM security_events WHERE kind = 'near_billing_late' ORDER BY detected_at").all<{ detail_json: string }>()).results.map((r) => JSON.parse(r.detail_json) as Record<string, unknown>);
+  beforeEach(async () => {
+    await env.DB.prepare("DELETE FROM security_events WHERE kind = 'near_billing_late'").run();
+    await seedBillingRows(0, 1);
+  });
+
+  it('the store unreadable before the reads: every key logged `store_unavailable`, none read', async () => {
+    const lines = logLines();
+    const seen = countingFetch(okNonce);
+    await nearBillingMaintenance(storeFailing('marked'));
+    expect(seen.filter((s) => s.requestType === 'view_access_key')).toHaveLength(0);
+    expect(lines).toContainEqual(expect.objectContaining({ level: 'warn', event: 'near_billing_nonce_unread', code: 'store_unavailable', deferred: 2 }));
+  });
+
+  it('a good read the store could not compare or mark is logged per key and read again by the next run', async () => {
+    let lines = logLines();
+    let seen = countingFetch(okNonce);
+    await nearBillingMaintenance(storeFailing('raiseFloor'));
+    expect(seen.filter((s) => s.requestType === 'view_access_key')).toHaveLength(2);
+    expect(lines.filter((l) => l.event === 'near_billing_nonce_unread')).toEqual([
+      expect.objectContaining({ level: 'warn', code: 'store_unavailable', deferred: 1 }),
+      expect.objectContaining({ level: 'warn', code: 'store_unavailable', deferred: 1 }),
+    ]);
+    vi.restoreAllMocks();
+    lines = logLines();
+    seen = countingFetch(okNonce);
+    await nearBillingMaintenance(env);
+    expect(seen.filter((s) => s.requestType === 'view_access_key')).toHaveLength(2);
+    expect(lines.filter((l) => l.event === 'near_billing_nonce_unread')).toEqual([]);
+  });
+
+  it('a key the relay account no longer holds has its own code (both answer forms), never `near_unavailable`', async () => {
+    for (const answer of [
+      () => Response.json({ jsonrpc: '2.0', id: 'x', error: { name: 'HANDLER_ERROR', cause: { name: 'UNKNOWN_ACCESS_KEY', info: {} }, code: -32000, message: 'Server error', data: 'access key ed25519:x does not exist while viewing' } }),
+      () => Response.json({ jsonrpc: '2.0', id: 'x', result: { error: 'access key ed25519:x does not exist while viewing', logs: [], block_height: 1, block_hash: 'h' } }),
+    ]) {
+      await runInDurableObject(billingStore(), async (_i, state) => state.storage.deleteAll());
+      const lines = logLines();
+      countingFetch((s) => (s.requestType === 'view_access_key' ? answer() : down()));
+      await nearBillingMaintenance(env);
+      expect(lines).toContainEqual(expect.objectContaining({ level: 'error', event: 'near_billing_key_missing', code: 'relay_key_missing', deferred: 2 }));
+      expect(lines.filter((l) => l.event === 'near_billing_nonce_unread')).toEqual([]);
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('a key unread today and yesterday reaches `near_billing_late` (uncheckedKeys); one read yesterday does not yet', async () => {
+    const today = Date.now();
+    // Yesterday both keys were read; today every read fails: not late yet.
+    countingFetch(okNonce);
+    await nearBillingMaintenance(env, today - DAY);
+    vi.restoreAllMocks();
+    await env.DB.prepare("DELETE FROM security_events WHERE kind = 'near_billing_late'").run();
+    countingFetch(down);
+    await nearBillingMaintenance(env, today);
+    expect((await lateEvents()).map((e) => e.uncheckedKeys)).not.toContain(2);
+    vi.restoreAllMocks();
+    // Tomorrow fails as well: both keys went a whole day unread.
+    countingFetch(down);
+    await nearBillingMaintenance(env, today + DAY);
+    expect(await lateEvents()).toContainEqual(expect.objectContaining({ uncheckedKeys: 2 }));
+  });
+
+  it('the one marker for all keys before D1141 counts for yesterday: the deploy day raises nothing', async () => {
+    const day = Math.floor(Date.now() / DAY);
+    await billingStore().reserve(`near-billing-nonces:${day - 1}`, (day + 1) * DAY, Date.now());
+    countingFetch(down);
+    await nearBillingMaintenance(env);
+    expect((await lateEvents()).filter((e) => (e.uncheckedKeys as number) > 0)).toEqual([]);
+  });
+});
+
+describe('the trigger', () => {
+  it('a run fired by any schedule but the one-minute trigger is said (`cron_trigger_unexpected`); the trigger itself is not', async () => {
+    for (const [cron, said] of [
+      [CRON_TRIGGER, 0],
+      ['*/15 * * * *', 1],
+    ] as const) {
+      const lines = logLines();
+      countingFetch(noNearAnswer);
+      const ctx = createExecutionContext();
+      await worker.scheduled(createScheduledController({ cron, scheduledTime: at(3) }), env4, ctx).catch(() => undefined);
+      await waitOnExecutionContext(ctx);
+      vi.restoreAllMocks();
+      expect(lines.filter((l) => l.event === 'cron_trigger_unexpected' && l.level === 'error'), cron).toHaveLength(said);
+    }
+  });
+});
+
+describe('the EVM relay check’s minutes', () => {
+  it('runs at the billing minutes only (:01, :16, :31, :46): its ledger copy is sent then and never at :00, :02, :05 or :10', async () => {
+    await env.DB.prepare('DELETE FROM evm_sponsor_billing').run();
+    const t = Date.now();
+    await env.DB.prepare(
+      `INSERT INTO evm_sponsor_billing (chain_id, record_key, send_id, org_id, app_id, environment, tx_hash, outcome, settled_wei, call_count, targets_json, with_setup, created_at, settled_at)
+       VALUES (31337, ?1, 'es_budget', 'org_b', 'app_b', 'test', ?1, 'executed', '1', 1, '[]', 0, ?2, ?2)`,
+    )
+      .bind(`0x${'ab'.repeat(32)}`, t)
+      .run();
+    const copies: Record<number, number> = {};
+    for (const m of [0, 2, 5, 10, 1]) {
+      ledger.calls = [];
+      countingFetch(noNearAnswer);
+      await runAt(m);
+      vi.restoreAllMocks();
+      copies[m] = ledger.calls.filter((c) => c.sql === RECORD_EVM_SPONSORED_SQL).length;
+    }
+    expect(copies).toEqual({ 0: 0, 2: 0, 5: 0, 10: 0, 1: 1 });
+    await env.DB.prepare('DELETE FROM evm_sponsor_billing').run();
   });
 });
 

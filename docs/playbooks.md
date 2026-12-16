@@ -1860,7 +1860,7 @@ A `near_billing_late` security event (once a day, with counts): the NEAR relay's
 
 **Signals**
 
-- A `near_billing_late` row in the admin's security events, emailed by the feed, with its counts: `misses`, `parked`, `notFinal`, `unmirrored`, `unrecordedLast`.
+- A `near_billing_late` row in the admin's security events, emailed by the feed, with its counts: `misses`, `parked`, `notFinal`, `unmirrored`, `unrecordedLast`, `uncheckedKeys`.
 
 **Impact**
 
@@ -1869,9 +1869,9 @@ A `near_billing_late` security event (once a day, with counts): the NEAR relay's
 
 **Steps**
 
-1. **Read the counts** (who: anyone). `parked`: records waiting for D1, written by the cron once it works. `unmirrored`: records not copied to the usage ledger an hour on. `notFinal`: records not read back from the chain six hours on. `misses`: a relay may have gone out without a record. `unrecordedLast`: for that many relay keys, the day's last transaction on chain has no record.
+1. **Read the counts** (who: anyone). `parked`: records waiting for D1, written by the cron once it works. `unmirrored`: records not copied to the usage ledger an hour on. `notFinal`: records not read back from the chain six hours on. `misses`: a relay may have gone out without a record. `unrecordedLast`: for that many relay keys, the day's last transaction on chain has no record. `uncheckedKeys`: for that many relay keys the daily check couldn't read the nonce since yesterday (the logs say why: `near_billing_nonce_unread`, `near_billing_key_missing`).
 
-2. **Usually wait** (who: anyone). For `parked` and `unmirrored`, check that the usage ledger tiles on System status are OK; they catch up by themselves. For `notFinal`, check the NEAR RPC tile.
+2. **Usually wait** (who: anyone). For `parked` and `unmirrored`, check that the usage ledger tiles on System status are OK; they catch up by themselves. For `notFinal` and `uncheckedKeys`, check the NEAR RPC tile; `uncheckedKeys` with `near_billing_key_missing` in the logs means a relay key left the relay account: tell the developer team.
 
 3. **Tell an engineer about misses** (who: the Tech Lead). For `misses` or `unrecordedLast`, tell the developer team with the day: something was sent without a record. `unrecordedLast` checks only the last transaction per key per day, so it is a sign, not a count.
 

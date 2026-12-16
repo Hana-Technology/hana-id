@@ -57,7 +57,7 @@ import { handleVaultConsent, isConsentEndpoint } from './vault/consents.ts';
 import { handleVaultEndpoint, isVaultEndpoint, vaultPreflight } from './vault/endpoints.ts';
 import { SHARE_STATUS_ENDPOINT, handleShareStatus } from './vault/share-status.ts';
 import { BASE_CSP, handleVaultPage, isVaultPageRequest } from './vault/page.ts';
-import { isBillingRun, isHourlyRun, isLateOutcomesRun, isQuarterHourRun, isSafetyRun, isUsageRun } from './cron-schedule.ts';
+import { CRON_TRIGGER, isBillingRun, isHourlyRun, isLateOutcomesRun, isQuarterHourRun, isSafetyRun, isUsageRun } from './cron-schedule.ts';
 
 export { LoginRelay } from './login-relay.ts';
 // The EVM relayer (D851): exported in every env, bound (with its migration) only where the manifest has evm.sponsor.
@@ -344,7 +344,9 @@ export default {
     // D1077, every run: the owner's floor from the chain, and the sweep after a raise. Outside `jobs` (read by position);
     // it logs its own failures and never fails the run.
     const floor = refreshSessionsFloor(env).catch(() => log({ event: 'sessions_floor_refresh', outcome: 'error', code: 'internal' }, 'error'));
-    // D1141: each job on its own minutes (cron-schedule.ts), so no run passes the call budget.
+    // D1141: each job on its own minutes (cron-schedule.ts), so no run passes the call budget. Those minutes need the
+    // one-minute trigger: another schedule would skip most jobs without a word, so it is said here.
+    if (controller.cron !== CRON_TRIGGER) log({ event: 'cron_trigger_unexpected', outcome: 'error', code: 'unexpected_trigger' }, 'error');
     const hourly = isHourlyRun(at);
     // Independent jobs: one failing must not skip the other. The sync records the JWKS observation from its fetch.
     // `undefined` keeps the positions of the hourly jobs below on a run without the sync.

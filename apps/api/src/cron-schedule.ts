@@ -22,15 +22,22 @@
 // one-minute trigger (scripts/gen-wrangler.ts).
 import { MIRROR_BATCHES } from './evm/sponsor-billing.ts';
 import { issuerKeysRunCalls } from './issuer-keys.ts';
+import { relayFundsRunCalls } from './near/relay-funds.ts';
+import { ownerAllowanceRunCalls } from './owner-pool.ts';
 import { nearBillingRunCalls } from './near/relay-billing.ts';
 import { lateCallBudget } from './passkey/late.ts';
 import { EMAIL_SYNC_MAX_CALLS } from './usage/email-sync.ts';
 import { IDENTITY_SYNC_MAX_CALLS } from './usage/identity-sync.ts';
-import { USAGE_PARTITION_CALLS } from './usage/partitions.ts';
 import { floorRunCalls } from './vault/floor.ts';
 
 /** Outside calls a minute's run may make at most, of the free plan's 50 (D1141: the Tech Lead's 40). */
 export const CRON_CALL_BUDGET = 40;
+
+/**
+ * The one trigger every job's minute assumes (scripts/gen-wrangler.ts writes it; deploy:env checks wrangler set it).
+ * A run fired by any other schedule (one set by hand) is logged `cron_trigger_unexpected`.
+ */
+export const CRON_TRIGGER = '* * * * *';
 
 /** The run's minute of the hour (UTC), from its scheduled time. */
 export const cronMinute = (scheduledTime: number): number => new Date(scheduledTime).getUTCMinutes();
@@ -58,6 +65,12 @@ export const isLateOutcomesRun = (scheduledTime: number): boolean => !isQuarterH
 export const EVM_RELAY_CHECK_CALLS_OFF = MIRROR_BATCHES;
 
 /**
+ * The usage partitions' one statement (usage/partitions.ts ensureUsagePartitions). Not a cap the code enforces: a
+ * second statement would show in test/cron-budget.test.ts's measured runs.
+ */
+export const USAGE_PARTITION_CALLS = 1;
+
+/**
  * The per-app usage roll-up's ledger statements a run (PR 496, after the identity copy at :01): one, since a run reads
  * at most 40 apps and a statement takes 40 groups. Reserved here whether or not the roll-up is in this build.
  */
@@ -77,8 +90,8 @@ export const CRON_JOBS: readonly CronJob[] = [
   { job: 'near_billing', runs: isBillingRun, worst: nearBillingRunCalls },
   { job: 'evm_relay_check', runs: isBillingRun, worst: () => EVM_RELAY_CHECK_CALLS_OFF },
   { job: 'usage', runs: isUsageRun, worst: () => USAGE_PARTITION_CALLS + IDENTITY_SYNC_MAX_CALLS + EMAIL_SYNC_MAX_CALLS + ROLLUP_CALLS },
-  { job: 'owner_allowance', runs: isSafetyRun, worst: (endpoints) => endpoints },
-  { job: 'relay_funds', runs: isSafetyRun, worst: (endpoints) => endpoints },
+  { job: 'owner_allowance', runs: isSafetyRun, worst: ownerAllowanceRunCalls },
+  { job: 'relay_funds', runs: isSafetyRun, worst: relayFundsRunCalls },
   { job: 'hourly_d1', runs: isHourlyRun, worst: () => 0 },
 ];
 

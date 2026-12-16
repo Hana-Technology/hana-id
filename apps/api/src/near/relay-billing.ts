@@ -39,6 +39,7 @@ import type { RelayResult } from '../relayer-key.ts';
 import { classifyWriteError, usageTransport } from '../usage/record.ts';
 import { statusObject } from './outcome.ts';
 import { nearRelayConfig, nearRelayKeys } from './relay.ts';
+import { isUnknownAccessKey } from './relay-chain.ts';
 import { type FinalOutcome, RpcError, RpcHealth, nearRpcEndpoint, rpcEndpoints } from './rpc.ts';
 import { burntGas } from './tx.ts';
 
@@ -347,40 +348,58 @@ async function drainParked(env: Env, now: number): Promise<number> {
  * blocks and resumes past its reservation after a restart; a refused transaction's nonce is skipped), so counting the
  * gap between two nonces says nothing. An exact count would need a counter inside the relay key object, deliberately
  * not built so the live relay is untouched (D863). The first run only starts the watermark.
+ *
+ * Returns the day's gaps and `unchecked`: the keys this run left unread whose nonce was not read yesterday either (no
+ * day's marker for either day), so a key the check keeps missing reaches `near_billing_late` (D1141). A key the relay
+ * account no longer holds is logged by its own code (`near_billing_key_missing`, error) and stays unchecked.
  */
-async function checkNonces(env: Env, rpc: BudgetedRpc, now: number): Promise<number> {
+async function checkNonces(env: Env, rpc: BudgetedRpc, now: number): Promise<{ unrecorded: number; unchecked: number }> {
+  const none = { unrecorded: 0, unchecked: 0 };
   const config = nearRelayConfig(env);
   const keys = nearRelayKeys(env);
-  if (!config || keys.state !== 'ok') return 0;
+  if (!config || keys.state !== 'ok') return none;
   const day = Math.floor(now / DAY);
   const store = limiter(env, BILLING_SUBJECT);
-  const mark = (pk: string): string => `near-billing-nonce:${day}:${pk}`;
+  const markOf = (d: number, pk: string): string => `near-billing-nonce:${d}:${pk}`;
+  const mark = (pk: string): string => markOf(day, pk);
   let due: string[];
   try {
     // Nothing recorded yet (or no table before migration 0023): nothing to compare, no chain read.
     const any = await env.DB.prepare('SELECT EXISTS (SELECT 1 FROM near_relay_billing) AS n').first<{ n: number }>();
-    if (any?.n !== 1) return 0;
+    if (any?.n !== 1) return none;
     due = [];
     for (const pk of keys.publicKeys) if (!(await store.marked(mark(pk), now))) due.push(pk);
   } catch {
     log({ event: 'near_billing_nonce_unread', outcome: 'error', code: 'store_unavailable', deferred: keys.publicKeys.length }, 'warn');
-    return 0;
+    return none;
   }
   let unrecorded = 0;
   let unread = 0;
+  let missing = 0;
   let why: string | null = null;
+  const left: string[] = [];
   for (const pk of due) {
     if (rpc.left === 0) {
       unread++;
+      left.push(pk);
       why ??= rpc.stopped ?? 'out_of_budget';
       continue;
     }
     let onChain: bigint;
     try {
-      onChain = BigInt((await rpc.call<{ nonce: number | string }>('query', { request_type: 'view_access_key', finality: 'final', account_id: config.account, public_key: pk })).nonce);
+      const view = await rpc.call<{ nonce?: number | string; error?: unknown }>('query', { request_type: 'view_access_key', finality: 'final', account_id: config.account, public_key: pk });
+      // A node answers a missing key either as a JSON-RPC error or as a result carrying `error` text (relay-chain.ts).
+      if (typeof view.error === 'string') throw new RpcError(view.error, null);
+      if (!(typeof view.nonce === 'number' && Number.isSafeInteger(view.nonce)) && !(typeof view.nonce === 'string' && /^\d{1,20}$/u.test(view.nonce))) throw new Error('Unreadable access key view');
+      onChain = BigInt(view.nonce);
     } catch (e) {
-      unread++;
-      why ??= nearFailureCode(e);
+      left.push(pk);
+      // The relay account doesn't hold the key (removed, or never added): not an outage, and not to be retried quietly.
+      if (isUnknownAccessKey(e)) missing++;
+      else {
+        unread++;
+        why ??= nearFailureCode(e);
+      }
       continue;
     }
     try {
@@ -394,12 +413,27 @@ async function checkNonces(env: Env, rpc: BudgetedRpc, now: number): Promise<num
       await store.raiseFloor(`near-billing:seen:${pk}`, onChain.toString());
       await store.reserve(mark(pk), (day + 2) * DAY, now);
     } catch {
-      // the next run (the marker is set last: an unfinished key is checked again)
+      // Read but not compared or not marked (D1 or the store failed): the next run checks it again (the marker is set
+      // last). Said, never swallowed.
+      left.push(pk);
+      log({ event: 'near_billing_nonce_unread', outcome: 'error', code: 'store_unavailable', deferred: 1 }, 'warn');
     }
   }
   if (unread > 0) log({ event: 'near_billing_nonce_unread', outcome: 'error', code: why ?? 'near_unavailable', deferred: unread }, why === 'subrequest_limit' ? 'error' : 'warn');
+  if (missing > 0) log({ event: 'near_billing_key_missing', outcome: 'error', code: 'relay_key_missing', deferred: missing }, 'error');
   if (unrecorded > 0) await store.charge(UNRECORDED_LAST, DAY, String(unrecorded), now, now).catch(() => undefined);
-  return unrecorded;
+  // Of the keys still unread today, those not read yesterday either. The one marker for all keys before D1141
+  // (`near-billing-nonces:<day>`) counts for yesterday, so the deploy day raises nothing.
+  let unchecked = 0;
+  if (left.length > 0) {
+    try {
+      const legacy = await store.marked(`near-billing-nonces:${day - 1}`, now);
+      if (!legacy) for (const pk of left) if (!(await store.marked(markOf(day - 1, pk), now))) unchecked++;
+    } catch {
+      unchecked = left.length;
+    }
+  }
+  return { unrecorded, unchecked };
 }
 
 /**
@@ -521,31 +555,39 @@ export function nearLedgerRow(r: Row): Record<string, unknown> {
 }
 
 /**
- * Copies final records the ledger doesn't have yet into `usage.near_relayed_txs` (idempotent there), then marks them in
- * one UPDATE. Without `USAGE_DB` nothing is sent and the records wait in D1. Never throws.
+ * Copies final records the ledger doesn't have yet into `usage.near_relayed_txs` (idempotent there), MIRROR_BATCH a
+ * statement and at most NEAR_BILLING_LEDGER_CALLS statements a run (D1141), marking each batch in one UPDATE. Without
+ * `USAGE_DB` nothing is sent and the records wait in D1. Never throws.
  */
 export async function mirrorNearBilling(env: Env, now: number = Date.now()): Promise<number> {
   const binding = env.USAGE_DB;
   if (!binding) return 0;
-  let rows: Row[];
-  try {
-    rows = (await env.DB.prepare('SELECT * FROM near_relay_billing WHERE mirrored_at IS NULL AND final_at IS NOT NULL ORDER BY next_try_at LIMIT ?1').bind(MIRROR_BATCH).all<Row>()).results;
-  } catch {
-    return 0;
+  let synced = 0;
+  for (let call = 0; call < NEAR_BILLING_LEDGER_CALLS; call++) {
+    let rows: Row[];
+    try {
+      rows = (await env.DB.prepare('SELECT * FROM near_relay_billing WHERE mirrored_at IS NULL AND final_at IS NOT NULL ORDER BY next_try_at LIMIT ?1').bind(MIRROR_BATCH).all<Row>()).results;
+    } catch {
+      break;
+    }
+    if (rows.length === 0) break;
+    try {
+      await withNeonWake(env, () => usageTransport.query(binding, RECORD_NEAR_RELAYED_SQL, [JSON.stringify(rows.map(nearLedgerRow))]));
+    } catch (err) {
+      log({ event: 'near_billing_mirror_failed', code: classifyWriteError(err).code }, 'error');
+      break;
+    }
+    const marked = await env.DB.prepare("UPDATE near_relay_billing SET mirrored_at = ?1 WHERE mirrored_at IS NULL AND (network || ' ' || tx_hash) IN (SELECT value FROM json_each(?2))")
+      .bind(now, JSON.stringify(rows.map((r) => `${r.network} ${r.tx_hash}`)))
+      .run()
+      .then(() => true)
+      .catch(() => false);
+    synced += rows.length;
+    // A batch it couldn't mark would only be sent again (idempotent): leave it for the next run.
+    if (!marked || rows.length < MIRROR_BATCH) break;
   }
-  if (rows.length === 0) return 0;
-  try {
-    await withNeonWake(env, () => usageTransport.query(binding, RECORD_NEAR_RELAYED_SQL, [JSON.stringify(rows.map(nearLedgerRow))]));
-  } catch (err) {
-    log({ event: 'near_billing_mirror_failed', code: classifyWriteError(err).code }, 'error');
-    return 0;
-  }
-  await env.DB.prepare("UPDATE near_relay_billing SET mirrored_at = ?1 WHERE mirrored_at IS NULL AND (network || ' ' || tx_hash) IN (SELECT value FROM json_each(?2))")
-    .bind(now, JSON.stringify(rows.map((r) => `${r.network} ${r.tx_hash}`)))
-    .run()
-    .catch(() => undefined);
-  log({ event: 'near_billing_mirror', outcome: 'ok', synced: rows.length });
-  return rows.length;
+  if (synced > 0) log({ event: 'near_billing_mirror', outcome: 'ok', synced });
+  return synced;
 }
 
 /**
@@ -554,7 +596,11 @@ export async function mirrorNearBilling(env: Env, now: number = Date.now()): Pro
  * and today's nonce gaps (transactions of a relay key without a record). Logs when the event can't be written (the
  * event's CHECK before migration 0023). Never throws.
  */
-export async function checkNearBillingLate(env: Env, now: number = Date.now()): Promise<{ misses: number; parked: number; notFinal: number; unmirrored: number; unrecordedLast: number }> {
+export async function checkNearBillingLate(
+  env: Env,
+  now: number = Date.now(),
+  uncheckedKeys = 0,
+): Promise<{ misses: number; parked: number; notFinal: number; unmirrored: number; unrecordedLast: number; uncheckedKeys: number }> {
   const store = limiter(env, BILLING_SUBJECT);
   const read = async (p: Promise<string | number>): Promise<number> => {
     try {
@@ -572,7 +618,7 @@ export async function checkNearBillingLate(env: Env, now: number = Date.now()): 
   } catch {
     // no table yet: the misses tell
   }
-  const counts = { misses, parked, notFinal, unmirrored, unrecordedLast };
+  const counts = { misses, parked, notFinal, unmirrored, unrecordedLast, uncheckedKeys };
   if (Object.values(counts).some((n) => n > 0)) {
     try {
       await env.DB.prepare("INSERT INTO security_events (id, detected_at, kind, detail_json) VALUES (?1, ?2, 'near_billing_late', ?3) ON CONFLICT (id) DO NOTHING")
@@ -598,11 +644,11 @@ export async function nearBillingMaintenance(env: Env, now: number = Date.now())
   try {
     if (nearBillingFaults.throwAt === 'start') throw new Error('test fault');
     await drainParked(env, now);
-    await checkNonces(env, rpc, now);
+    const { unchecked } = await checkNonces(env, rpc, now);
     await finalizeNearBilling(env, rpc, now);
     await fillBlocks(env, rpc);
     await mirrorNearBilling(env, now);
-    await checkNearBillingLate(env, now);
+    await checkNearBillingLate(env, now, unchecked);
   } catch {
     log({ event: 'near_billing_maintenance', outcome: 'error', code: 'internal' }, 'error');
   }

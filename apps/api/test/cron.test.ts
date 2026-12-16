@@ -626,8 +626,9 @@ describe('the call cap on key changes (D1141)', () => {
     expect(near.rpcMethods.slice(ISSUER_VIEWS_PER_RUN)).toEqual(['query', 'send_tx', ...Array<string>(ISSUER_TX_FETCHES - 2).fill('tx')]);
     expect(lines).toContainEqual(expect.objectContaining({ level: 'warn', event: 'jwks_tx', method: 'set_issuer_key', code: 'out_of_budget' }));
     expect(lines).toContainEqual(expect.objectContaining({ level: 'warn', event: 'jwks_sync_deferred', code: 'out_of_budget', deferred: 2 }));
-    // A deferral is not a failure.
-    expect(await env.DB.prepare("SELECT outcome FROM issuer_key_sync_runs WHERE provider = 'google'").first()).toEqual({ outcome: 'ok' });
+    // An unfinished run is not `ok`: its record says `error`, code `deferred`, for the status page.
+    expect(lines).toContainEqual(expect.objectContaining({ event: 'jwks_sync_deferred', outcome: 'error' }));
+    expect(await env.DB.prepare("SELECT outcome, code FROM issuer_key_sync_runs WHERE provider = 'google'").first()).toEqual({ outcome: 'error', code: 'deferred' });
     // k2's proposal landed; the next quarter hour sees it pending (adopted, never proposed again) and proposes k3.
     near.sendTxTimesOut = false;
     near.txPollFailures = 0;
@@ -644,12 +645,44 @@ describe('the call cap on key changes (D1141)', () => {
     ]);
   });
 
-  it('a transaction starts only when its send and a poll fit; removals wait while an Add is deferred', async () => {
+  it('typical answers: the nonce read and one send per change fit four Adds in the cap', async () => {
     const near = govChain(['k1', 'k0'], { jwks: ['k1', 'k2', 'k3', 'k4', 'k5'] });
     const first = await run(near);
-    // Typical answers: the nonce read and one send each (EXECUTED answers at once) take 1 + 4 of the 8.
+    // The nonce read and one send each (EXECUTED answers at once) take 1 + 4 of the 8.
     expect(first.proposed).toEqual(['k2', 'k3', 'k4', 'k5']);
     expect(near.rpcMethods.slice(ISSUER_VIEWS_PER_RUN)).toEqual(['query', 'send_tx', 'send_tx', 'send_tx', 'send_tx']);
+  });
+
+  it('a transaction starts only when its send and a poll fit; removals wait while an Add is deferred', async () => {
+    // k0 has been missing from Google's JWKS for 24 h (due for removal); now k2 and k3 appear: two Adds, then the
+    // removal (removals go after the Adds).
+    const near = govChain(['k1', 'k0'], { jwks: ['k1'] });
+    expect(await run(near)).toEqual(empty);
+    near.clock += REMOVE_AFTER_MISSING_MS;
+    near.jwks = { keys: ['k1', 'k2', 'k3'].map((kid) => jwk(kid)) };
+    near.rpcMethods.length = 0;
+    // k2's send answers TIMEOUT and four polls get a proxy's 503: the nonce read, the send and five polls take 7 of 8.
+    near.sendTxTimesOut = true;
+    near.txPollFailures = 4;
+    const lines = capture();
+    const first = await run(near);
+    expect(first).toMatchObject({ proposed: ['k2'], removalsProposed: [], failed: [], deferred: ['set_issuer_key:k3', 'propose_issuer_key_removal:k0'] });
+    // One fetch left: k3's send is never started (a send with no room for a poll would leave it unknown), and k0's
+    // removal is never sent while k3's Add waits (a removal must not run ahead of the key that replaces it).
+    expect(near.rpcMethods.slice(ISSUER_VIEWS_PER_RUN)).toEqual(['query', 'send_tx', 'tx', 'tx', 'tx', 'tx', 'tx']);
+    expect(methods(near)).toEqual([['set_issuer_key', 'k2']]);
+    expect(lines).toContainEqual(expect.objectContaining({ event: 'jwks_sync_deferred', code: 'out_of_budget', deferred: 2 }));
+    expect(await env.DB.prepare("SELECT outcome, code FROM issuer_key_sync_runs WHERE provider = 'google'").first()).toEqual({ outcome: 'error', code: 'deferred' });
+    // The next quarter hour adopts k2's pending Add, proposes k3, then the removal.
+    near.sendTxTimesOut = false;
+    const second = await run(near);
+    expect(second).toMatchObject({ proposed: ['k3'], removalsProposed: ['k0'], failed: [] });
+    expect(second.deferred).toBeUndefined();
+    expect(methods(near)).toEqual([
+      ['set_issuer_key', 'k2'],
+      ['set_issuer_key', 'k3'],
+      ['propose_issuer_key_removal', 'k0'],
+    ]);
   });
 
   it('the platform’s limit on the views is named as such', async () => {

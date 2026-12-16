@@ -33,6 +33,7 @@ function wallet(name = HANA_ID_NAME): StandardWallet {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe('registerStandardWallet', () => {
@@ -132,8 +133,9 @@ describe('registerStandardWallet', () => {
     expect(register).toHaveBeenCalledWith(w);
   });
 
-  it('an app whose unregister throws doesn’t keep the wallet in the others; its error comes after', async () => {
+  it('an app whose unregister throws doesn’t keep the wallet in the others or break the caller; its error is reported after', async () => {
     const win = page();
+    const timers = vi.spyOn(globalThis, 'setTimeout').mockImplementation((() => 0) as never);
     const boom = new Error('app unregister failed');
     win.dispatchEvent(Object.assign(new Event('wallet-standard:app-ready'), { detail: {} })); // nothing registered yet
     const w = wallet();
@@ -149,8 +151,45 @@ describe('registerStandardWallet', () => {
     );
     const app = (await appCopy()).getWallets();
     expect(app.get()).toEqual([w]);
-    expect(() => unregister()).toThrow(boom);
+    expect(() => unregister()).not.toThrow();
     expect(app.get()).toEqual([]);
+    expect(timers).toHaveBeenCalledTimes(1);
+    expect(timers.mock.calls[0]?.[0] as () => void).toThrow(boom);
+  });
+
+  it('a re-sent app-ready from the same app, or the kept callback called again with it, registers once', async () => {
+    const win = page();
+    let kept: ((api: unknown) => void) | undefined;
+    win.addEventListener('wallet-standard:register-wallet', (e) => {
+      kept = (e as unknown as { detail: (api: unknown) => void }).detail;
+    });
+    const w = wallet();
+    const unregister = registerStandardWallet(w, win);
+    const left = vi.fn();
+    const api = { register: vi.fn(() => left) };
+    for (let i = 0; i < 5; i++) win.dispatchEvent(Object.assign(new Event('wallet-standard:app-ready'), { detail: api }));
+    kept?.(api);
+    expect(api.register).toHaveBeenCalledTimes(1);
+    const app = (await appCopy()).getWallets(); // a real app, once
+    win.dispatchEvent(Object.assign(new Event('wallet-standard:app-ready'), { detail: Object.freeze({ register: app.register }) }));
+    expect(app.get()).toEqual([w]);
+    unregister();
+    expect(left).toHaveBeenCalledTimes(1);
+    expect(app.get()).toEqual([]);
+  });
+
+  it('fake app-ready events can’t hide the wallet from a real app that starts later (no cap to fill), and each leaves on unregister', async () => {
+    const win = page();
+    const w = wallet();
+    const unregister = registerStandardWallet(w, win);
+    const fakes = Array.from({ length: 200 }, () => ({ register: vi.fn(() => vi.fn()) }));
+    for (const api of fakes) win.dispatchEvent(Object.assign(new Event('wallet-standard:app-ready'), { detail: api }));
+    expect(fakes.every((a) => a.register.mock.calls.length === 1)).toBe(true);
+    const app = (await appCopy()).getWallets();
+    expect(app.get()).toEqual([w]);
+    unregister();
+    expect(app.get()).toEqual([]);
+    expect(fakes.every((a) => (a.register.mock.results[0]?.value as ReturnType<typeof vi.fn>).mock.calls.length === 1)).toBe(true);
   });
 
   it('keeps two wallets apart', async () => {

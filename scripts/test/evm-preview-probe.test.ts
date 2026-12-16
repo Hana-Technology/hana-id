@@ -7,8 +7,8 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
-import { HARMLESS_NOTES, PERMIT2_ADDRESS, PREVIEW_CANDIDATE_CHAINS, PREVIEW_CHAINS } from '@hana-id/core/evm-preview';
-import { BURN_ADDRESS, PERMIT2_CODE_HASHES, corsCheck, describeFeeRun, describeHarmlessNote, describePermit2, describeRun, evmPreviewProbe, evmPreviewProbeCli, probeTx } from '../lib/evm-preview-probe.ts';
+import { HARMLESS_NOTES, MAX_READER_GAS, MAX_TX_GAS, PERMIT2_ADDRESS, PREVIEW_CANDIDATE_CHAINS, PREVIEW_CHAINS } from '@hana-id/core/evm-preview';
+import { BURN_ADDRESS, GAS_BURN_ADDRESS, GAS_BURN_CODE, GAS_CAP_STEP, GAS_LEFT_ADDRESS, GAS_LEFT_CODE, PERMIT2_CODE_HASHES, corsCheck, describeFeeRun, describeGasCap, describeGasCapInfo, describeHarmlessNote, describePermit2, describeRun, evmPreviewProbe, evmPreviewProbeCli, gasCapParams, probeTx } from '../lib/evm-preview-probe.ts';
 import { CliError } from '../lib/cli.ts';
 import { type Anvil, FOUNDRY_MISSING, startAnvil } from './anvil.ts';
 
@@ -86,6 +86,43 @@ describe('evm-preview-probe: arguments', () => {
     expect(describeFeeRun(coin(100n, 90n, 10n)).ok).toBe(true);
     expect(describeFeeRun(coin(100n, 89n, 10n)).ok).toBe(false); // an L1 fee the engine doesn't count
     expect(describeFeeRun(coin(100n, 100n, 0n)).ok).toBe(false); // the base fee override not applied
+  });
+
+  it('D1102’s gas-cap case: its request in the engine’s shape, with no fee; a pass only when the two calls’ gas differs by exactly the step', () => {
+    const base = { number: 100n, timestamp: 1_000n, gasLimit: 60_000_000n, miner: '0x4200000000000000000000000000000000000011' };
+    const max = MAX_TX_GAS[BASE_SEPOLIA] as bigint;
+    const [payload, at] = gasCapParams(base, 2, [MAX_READER_GAS, max, max - GAS_CAP_STEP]) as [{ blockStateCalls: { blockOverrides: Record<string, string>; stateOverrides: Record<string, unknown>; calls: Record<string, string>[] }[]; validation: boolean }, string];
+    expect(at).toBe('0x64');
+    expect(payload.validation).toBe(true);
+    const block = payload.blockStateCalls[0]!;
+    expect(block.blockOverrides).toEqual({ number: '0x65', time: '0x3ea', gasLimit: '0x3938700', feeRecipient: base.miner, baseFeePerGas: '0x0' });
+    expect(block.stateOverrides).toEqual({ [GAS_BURN_ADDRESS]: { code: GAS_BURN_CODE }, [GAS_LEFT_ADDRESS]: { code: GAS_LEFT_CODE }, [BURN_ADDRESS.toLowerCase()]: { nonce: '0x0' } });
+    expect(block.calls.map((c) => [c.to, BigInt(c.gas), c.nonce, c.maxFeePerGas, c.value, c.input, c.from])).toEqual([
+      [GAS_BURN_ADDRESS, MAX_READER_GAS, '0x0', '0x0', '0x0', '0x', BURN_ADDRESS.toLowerCase()],
+      [GAS_LEFT_ADDRESS, max, '0x1', '0x0', '0x0', '0x', BURN_ADDRESS.toLowerCase()],
+      [GAS_LEFT_ADDRESS, max - GAS_CAP_STEP, '0x2', '0x0', '0x0', '0x', BURN_ADDRESS.toLowerCase()],
+    ]);
+    const word = (n: bigint) => `0x${n.toString(16).padStart(64, '0')}`;
+    const answer = (...seen: (bigint | null)[]) => ({ result: [{ calls: [{ status: '0x0', returnData: '0x' }, ...seen.map((n) => (n === null ? { status: '0x0', returnData: '0x' } : { status: '0x1', returnData: word(n) }))] }] });
+    // Full gas: the two differ by the step, whatever the chain's intrinsic cost.
+    expect(describeGasCap(max, answer(max - 21_002n, max - GAS_CAP_STEP - 21_002n))).toEqual({ ok: true, line: `gas cap: ok, a call asking for ${max} (the chain's limit) got all of it (${max - 21_002n} left at its first opcode)` });
+    expect(describeGasCap(max, answer(max - 15_002n, max - GAS_CAP_STEP - 15_002n)).ok).toBe(true);
+    // Capped silently: the call asking for the limit got less (the pool's cap, minus the first read's gas).
+    const capped = 50_000_000n - MAX_READER_GAS - 21_002n;
+    expect(describeGasCap(60_000_000n, answer(capped, capped))).toEqual({ ok: false, line: `gas cap: a call asking for 60000000 saw ${capped}: this provider lowers a call's gas without saying so` });
+    expect(describeGasCap(max, answer(max - 500_000n, max - GAS_CAP_STEP - 21_002n)).ok).toBe(false);
+    expect(describeGasCap(max, answer(max - 21_002n, max - 21_002n)).ok).toBe(false);
+    // A failed call, a refusal or another shape: a fail, said.
+    expect(describeGasCap(max, answer(null, 1n))).toEqual({ ok: false, line: 'gas cap: a call returning its gas failed' });
+    expect(describeGasCap(max, { error: { code: -38015, message: 'block gas limit reached' } }).line).toMatch(/^gas cap: the simulation was refused \(\{"code":-38015/u);
+    expect(describeGasCap(max, { result: [{ calls: [] }] })).toEqual({ ok: false, line: 'gas cap: the simulation answered in an unexpected shape' });
+    expect(describeGasCap(max, { result: [{ calls: [{}, { status: '0x1', returnData: '0x12' }, { status: '0x1', returnData: word(1n) }] }] }).ok).toBe(false);
+    // For information: the most one call gets, from the overhead the pass measured.
+    const info = (got: bigint | null) => ({ result: [{ calls: [{ status: '0x0', returnData: '0x' }, got === null ? { status: '0x0' } : { status: '0x1', returnData: word(got) }] }] });
+    expect(describeGasCapInfo(113_300_000n, 21_002n, info(113_300_000n - 21_002n))).toBe("gas cap, for information: a call asking for 113300000 (the rest of the block's gas limit) got all of it");
+    expect(describeGasCapInfo(113_300_000n, 21_002n, info(43_300_000n - 21_002n))).toBe("gas cap, for information: a call asking for 113300000 (the rest of the block's gas limit) got about 43300000: this endpoint caps a call there");
+    expect(describeGasCapInfo(113_300_000n, 21_002n, info(null))).toBe("gas cap, for information: a call asking for 113300000 (the rest of the block's gas limit) failed");
+    expect(describeGasCapInfo(113_300_000n, 21_002n, { error: { code: 30, message: 'timeout' } })).toMatch(/the simulation was refused/u);
   });
 
   it('Permit2 (review of PR 270): the same code from both endpoints, and the pinned hash for the chain; no code is harmless only on a chain without a pin', () => {
@@ -224,6 +261,11 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
     expect(lines.join('\n')).toMatch(/base fee [1-9][0-9]* wei, both together: ok: block [0-9]+, gas 21000, fee [1-9][0-9]* wei, exactly what left the account/u);
     expect(lines.at(-1)).toBe('result: both endpoints support the preview on this chain');
     expect(code).toBe(0);
+    // D1102's gas-cap case on each endpoint: anvil gives a call all the gas it asks for.
+    for (const node of [a, b]) {
+      expect(lines.join('\n')).toContain(`${new URL(node.url).origin}: gas cap: ok, a call asking for ${MAX_TX_GAS[BASE_SEPOLIA]} (the chain's limit) got all of it`);
+      expect(lines.join('\n')).toContain(`${new URL(node.url).origin}: gas cap, for information: a call asking for`);
+    }
     // What went out: only these methods, and no address but the burn address, the listed tokens and the engine's own.
     expect(new Set(sent.map((s) => (JSON.parse(s) as { method: string }).method))).toEqual(new Set(['eth_chainId', 'eth_getCode', 'eth_getBlockByNumber', 'eth_getBalance', 'eth_simulateV1']));
     // eth_getCode asks for Permit2's code and the pinned harmless notes' (D1101) only.
@@ -238,6 +280,8 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
       const sim = JSON.parse(s) as { method: string; params: [{ blockStateCalls: { blockOverrides: { baseFeePerGas: string }; calls: { from: string; to: string; value: string; maxFeePerGas: string }[] }[] }] };
       if (sim.method !== 'eth_simulateV1') continue;
       const block = sim.params[0].blockStateCalls[0];
+      // D1102's gas-cap case: its own calls (checked in its own test).
+      if (block?.calls[0]?.to === GAS_BURN_ADDRESS) continue;
       const user = block?.calls[1];
       expect(user).toMatchObject({ from: BURN_ADDRESS.toLowerCase(), to: BURN_ADDRESS.toLowerCase(), value: '0x0', input: '0x', maxPriorityFeePerGas: '0x0' });
       fees.add(`${user?.maxFeePerGas} ${block?.blockOverrides.baseFeePerGas}`);
@@ -324,6 +368,26 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
     } finally {
       await Promise.all([c.stop(), d.stop()]);
     }
+  });
+
+  it('D1102: an endpoint that silently lowers a call’s gas (here a stand-in that rewrites the gas-cap call’s gas before forwarding it) fails the probe, named', async () => {
+    const max = MAX_TX_GAS[BASE_SEPOLIA] as bigint;
+    const capping: typeof fetch = async (url, init) => {
+      if (String(url).startsWith(b.url) && typeof init?.body === 'string') {
+        const body = JSON.parse(init.body) as { method: string; params: [{ blockStateCalls: { calls: { to: string; gas: string }[] }[] }] };
+        const calls = body.method === 'eth_simulateV1' ? body.params[0].blockStateCalls[0]?.calls : undefined;
+        if (calls?.[0]?.to === GAS_BURN_ADDRESS && calls[1] && BigInt(calls[1].gas) === max) {
+          calls[1].gas = `0x${(max - 400_000n).toString(16)}`;
+          return fetch(url, { ...init, body: JSON.stringify(body) });
+        }
+      }
+      return fetch(url, init);
+    };
+    const lines: string[] = [];
+    expect(await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => lines.push(l), fetchImpl: capping, permit2Hashes: {} })).toBe(1);
+    expect(lines.join('\n')).toContain(`${new URL(a.url).origin}: gas cap: ok`);
+    expect(lines.join('\n')).toContain(`${new URL(b.url).origin}: gas cap: a call asking for ${max} saw ${max - 400_000n - 21_002n}: this provider lowers a call's gas without saying so`);
+    expect(lines.at(-1)).toBe('result: 1 check(s) failed: see above');
   });
 
   it('a node that isn\'t the chain asked for fails the probe', async () => {

@@ -1,0 +1,5 @@
+# Verified on 2026-12-16: `feat/evm-preview-gas-cap`
+
+- `docs/architecture.md`: the preview engine's `source.ts` row (D1102: a gas limit above the chain's `maxTxGas` refused before any call with `cause: 'transaction'`; each chain's `MAX_TX_GAS` and its source; every round within the limit and the lowest provider cap) and the test list, checked against `limits.ts`, `source.ts`, `gas-cap.test.ts` and the anvil lane's `gas-cap.test.ts` (not merged, not deployed)
+- `docs/security.md`: the preview's known gaps gain "Gas caps (D1102)" (providers silently capping a simulated call's gas, the per-chain limit, what remains) and phase 4's gas-limit line names the new refusal, checked against `source.ts` and the probe's gas-cap case (not merged, not deployed)
+- `docs/operations.md`: the provider probe's gas-cap case (what it sends, its pass and fail lines, the information line with the 2026-12-16 readings) and "Adding a chain to the preview" (a `MAX_TX_GAS` entry first; `gas cap: ok` in step 2), checked against `scripts/lib/evm-preview-probe.ts` and its tests (not merged, not deployed)

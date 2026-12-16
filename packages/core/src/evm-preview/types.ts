@@ -168,8 +168,8 @@ export type PreviewRun =
   | { readonly kind: 'reverted'; readonly baseBlock: bigint; readonly why: PreviewFailWhy; readonly reason?: string }
   /**
    * No result. `cause: 'transaction'` only when the transaction itself stopped the run, as both providers saw it (an
-   * app or a contract can force "no result" this way; a provider's own fault never sets it): its gas limit too close
-   * to the block's to leave room for the reads; a token its logs say moved the user's tokens whose balance can't be
+   * app or a contract can force "no result" this way; a provider's own fault never sets it): its gas limit above the
+   * chain's per-transaction limit (MAX_TX_GAS), or too close to the block's to leave room for the reads; a token its logs say moved the user's tokens whose balance can't be
    * read; an ERC-1155 log naming the user out of its standard shape; an answer too large for both providers.
    */
   | { readonly kind: 'unavailable'; readonly why: PreviewUnavailableWhy; readonly cause?: PreviewUnavailableCause }

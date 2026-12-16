@@ -3488,7 +3488,16 @@ pinned chain `no code at its address` fails too (`Permit2: no code at its addres
 it passes only on a chain without a pin (a local node), where no Permit2 row can show. Both chains are pinned (Sepolia and Base Sepolia, 2026-12-15, "Permit2 code hash pins"
 below); other code at the address fails with `code hash <hash>, expected <pin>: not the known Permit2`, and a chain
 without a pin with `code hash <hash> (both endpoints) is not pinned for chain <id> yet`; two endpoints returning
-different code fail. Exit code 1 on any gap. `--record <dir>` writes each request and raw answer (only the
+different code fail. The gas-cap case (D1102), on each endpoint: one `eth_simulateV1` with no fee from the burn
+address, three calls to code placed by a state override (one using up a full reader's gas, so the request's gas pool
+is where the engine's first read leaves it, then two returning the gas they were given, asking for the chain's
+`maxTxGas` and 1,000,000 less). A pass is `gas cap: ok, a call asking for <maxTxGas> (the chain's limit) got all of
+it`: the two answers differ by exactly 1,000,000. Anything else fails, as `gas cap: a call asking for <maxTxGas> saw
+<n>: this provider lowers a call's gas without saying so` (or the simulation refused). Then, for information only,
+one more call asks for the rest of the block's gas limit and the probe prints what the endpoint gave it (`got all of
+it`, or `got about <n>: this endpoint caps a call there`; on 2026-12-16 PublicNode's Base Sepolia endpoint gave
+43,300,000, the 50,000,000 pool less the first read, and both Sepolia endpoints 16,777,216). Exit code 1 on any gap.
+`--record <dir>` writes each request and raw answer (only the
 burn address and public block data) and `recordings.json`, the bundle of them all marked as recorded by the probe
 (`"real": true`, the date, the CORS answers): copy it to `packages/core/test/evm-preview/recordings-real.json` and
 commit it, and the parser's tests then run over every real answer (`parse.test.ts` "recorded answers"; the committed
@@ -3548,15 +3557,16 @@ and an explorer, in a PR a second person re-derives before it merges.
 
 ### Adding a chain to the preview (D976 phase 6; OP Sepolia first, D1096)
 
-OP Sepolia (11155420) is in core's `PREVIEW_CANDIDATE_CHAINS` (`limits.ts`, with its 2 s block time): the probe may
-try it, nothing else runs there. It is not in `PREVIEW_CHAINS`, the manifest's list (`PREVIEW_TEST_EVM_CHAIN_IDS`)
+OP Sepolia (11155420) is in core's `PREVIEW_CANDIDATE_CHAINS` (`limits.ts`, with its 2 s block time and its
+`maxTxGas` from `MAX_TX_GAS`, D1102; a new chain needs its own `MAX_TX_GAS` entry, with the chain's per-transaction
+limit and its source in a comment, before it can be a candidate): the probe may try it, nothing else runs there. It is not in `PREVIEW_CHAINS`, the manifest's list (`PREVIEW_TEST_EVM_CHAIN_IDS`)
 or `PERMIT2_CODE_HASHES`, so no manifest, build or deploy can switch it on. A chain without Permit2 is left out
 altogether. In order, each step a person's:
 
 | # | What | How to tell it is done |
 |---|---|---|
 | 1 | The Tech Lead picks two OP Sepolia endpoints from two companies (different registrable domains; the same Allnodes and drpc caveats as `security.md` "Limits of the providers") | two https URLs, no key in them |
-| 2 | The probe on them, against the env's auth origin, with `--record` (as above, `--chain 11155420`) | `chain 11155420 is a candidate …`, `CORS ok` for both, the no-fee and base-fee lines ok for each alone and both together, and `Permit2: code hash <hash> (both endpoints) is not pinned for chain 11155420 yet` (expected at this step: it fails only for that line). `no code at its address` ends the chain's case: it is left out. On a candidate the base-fee check is required: `base fee: not tried (…)` fails the run (`base fee: required on a candidate chain`). A base-fee mismatch or "short of funds" means the provider charges the OP Stack's L1 data fee in its simulation, which the engine doesn't count (every coin send would then show a false red): a gap, the chain stays out until a decision. What a pass does **not** show: a provider whose simulation leaves the L1 data fee out altogether passes, and then the real send costs more than the run (the window's own fee row doesn't count it either); nor a fee that only shows for larger transactions (the probe's call is the smallest there is) |
+| 2 | The probe on them, against the env's auth origin, with `--record` (as above, `--chain 11155420`) | `chain 11155420 is a candidate …`, `CORS ok` for both, `gas cap: ok` for both (D1102), the no-fee and base-fee lines ok for each alone and both together, and `Permit2: code hash <hash> (both endpoints) is not pinned for chain 11155420 yet` (expected at this step: it fails only for that line). `no code at its address` ends the chain's case: it is left out. On a candidate the base-fee check is required: `base fee: not tried (…)` fails the run (`base fee: required on a candidate chain`). A base-fee mismatch or "short of funds" means the provider charges the OP Stack's L1 data fee in its simulation, which the engine doesn't count (every coin send would then show a false red): a gap, the chain stays out until a decision. What a pass does **not** show: a provider whose simulation leaves the L1 data fee out altogether passes, and then the real send costs more than the run (the window's own fee row doesn't count it either); nor a fee that only shows for larger transactions (the probe's call is the smallest there is) |
 | 3 | The pin: that hash read again from a third provider and matched with OP Sepolia's explorer's verified Permit2 (the re-derive commands above, with OP Sepolia's URLs and `optimism-sepolia.blockscout.com`), in a PR adding it to `PERMIT2_CODE_HASHES` and the table above | **two people**: the author and a second person who re-derives it on their own machine before it merges |
 | 4 | The probe again with the pin merged | `Permit2: the known code (<hash>)` and `result: both endpoints support the preview on this chain`, exit 0; the outcome recorded under D976, `recordings.json` added to `recordings-real.json` |
 | 5 | A reviewed branch moves the chain from `PREVIEW_CANDIDATE_CHAINS` to `PREVIEW_CHAINS`, adds it to `PREVIEW_TEST_EVM_CHAIN_IDS` and to sandbox-dev's `evm.preview` block with the two endpoints, and updates the docs | the build's and deploy:env's checks pass for sandbox-dev |

@@ -6957,7 +6957,7 @@ is left out, partial; a change with no log at all, as in phases 1 and 3. A long 
 and last 4 digits, which hides its length: someone can grind a different item whose number looks the same there (the
 whole number is written out once under "More details", and the collection's address is whole in view). An app
 chooses the transaction's gas limit: within 13.4 million gas of the base block's limit (the room the reads at every
-cap need) there is no test run, only the quiet "couldn't try this out first." line (fail-safe: no rows, the window's
+cap need), or since D1102 above the chain's per-transaction limit (below), there is no test run, only the quiet "couldn't try this out first." line (fail-safe: no rows, the window's
 own warnings stay); on a double-check window (phase 5) that line is amber, with "Approve only if you expected this
 from {App}.", since the card alone is then all the user has. The recipient of an item leaving isn't
 shown (the run reads the user's side only, as for tokens). "Nothing found" still says "coins or tokens" only (W8):
@@ -6978,6 +6978,19 @@ round-3 review of PR 455):
 3. **A slow run and a fast press.** Approve waits for the first run at most 2 s (D1100): a call that keeps both
    providers busy for 3 to 8 s (under the 8 s limit, so no amber line from the time-out) lets a press made soon after
    the guard's 1 s go through with no result shown.
+**Gas caps (D1102).** Some providers silently give a simulated call less gas than it asked for, with no error
+(PublicNode and dRPC at 50,000,000 on Base Sepolia; measured 2026-12-16), so a contract that reads `gasleft()` could
+behave well in the test run and drain only when it sees more gas, as on the real chain. With one capping provider
+and one not (sandbox-dev's Base Sepolia pair) that showed "didn't agree"; with two capping providers it would have
+been silent. The engine now refuses, before any call, a transaction whose gas limit is above the chain's
+per-transaction limit (`MAX_TX_GAS`: Sepolia, Base Sepolia and OP Sepolia 16,777,216; Arbitrum Sepolia 32,000,000,
+for later): the transaction's doing, the amber "couldn't try this out first" line on a double-check window and the
+quiet line on an estimate's. At or under it no call of a round asks for more than that limit and the whole round (both
+reads at their largest beside it) stays under 50,000,000, the lowest provider cap seen (one request's calls share one
+pool), so a capping and a non-capping provider run the call with the same gas. What remains: a provider whose cap is
+below that (none seen) would still lower the call's gas silently; the probe's gas-cap case finds one (it fails, named)
+and is run for every pair before a manifest names it. A contract keyed to an exact `gasleft()` can still tell a
+simulation from a real send by a few gas (refund and intrinsic-cost details), as on any chain.
 And a re-check the transaction itself stops holds the press once (above), after which a press goes through.
 A fault of ours (a source or a view that throws) fails closed: the amber line, the press held once, never a press
 waiting for ever (`approval-double-check.test.ts` "fails closed").

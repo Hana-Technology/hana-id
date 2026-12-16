@@ -29,7 +29,12 @@ const addressOwner = (address: string) => ({ kind: GrpcTypes.Owner_OwnerKind.ADD
 type Executed = NonNullable<Parameters<typeof GrpcTypes.SimulateTransactionResponse.create>[0]>['transaction'];
 
 /** The executed transaction of a plain send that is exactly the card. */
-export function okExecuted(): NonNullable<Executed> {
+type E = NonNullable<Executed>;
+type Effects = NonNullable<E['effects']>;
+/** An executed transaction whose effects, changed objects and balance changes are there (the tests change them). */
+export type OkExecuted = Omit<E, 'effects' | 'balanceChanges'> & { effects: Omit<Effects, 'changedObjects'> & { changedObjects: NonNullable<Effects['changedObjects']> }; balanceChanges: NonNullable<E['balanceChanges']> };
+
+export function okExecuted(): OkExecuted {
   return {
     digest: DIGEST,
     effects: {

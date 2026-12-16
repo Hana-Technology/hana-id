@@ -28,7 +28,9 @@ describe('the requests, byte for byte against @mysten/sui', () => {
 
   it('the read mask asks for exactly what the run compares, and no signature goes out', () => {
     expect(SUI_SIMULATE_READ_MASK).toEqual(['transaction.digest', 'transaction.effects.status', 'transaction.effects.epoch', 'transaction.effects.gas_used', 'transaction.effects.changed_objects', 'transaction.balance_changes']);
-    expect(GrpcTypes.SimulateTransactionRequest.fromBinary(simulateRequest(TX)).transaction?.signatures ?? []).toEqual([]);
+    // The transaction carries its BCS bytes and nothing else (a signature has no field in this request at all).
+    const tx = GrpcTypes.SimulateTransactionRequest.fromBinary(simulateRequest(TX)).transaction ?? {};
+    expect(Object.entries(tx).filter(([, v]) => v !== undefined && !(Array.isArray(v) && v.length === 0)).map(([k]) => k)).toEqual(['bcs']);
   });
 
   it('GetServiceInfo: the empty message', () => {

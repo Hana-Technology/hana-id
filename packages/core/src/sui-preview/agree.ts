@@ -1,4 +1,4 @@
-// Two providers must agree (D1112 point 6; the twin of solana-preview/agree.ts, as the Sui phase 2 plan's 2.3 sets it
+// Two providers must agree (D1112 point 6; the twin of the Solana test run's agreeSolanaReads, as the Sui phase 2 plan's 2.3 sets it
 // out). Each provider's reading is reduced to a SuiProviderRead on its own; this pure function combines the two:
 //
 //   - either one unavailable (failed, timed out, rate-limited,    unavailable: one answer alone is never shown

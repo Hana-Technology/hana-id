@@ -74,7 +74,7 @@ describe('the answer reader', () => {
 });
 
 describe('the transport', () => {
-  const answer = (body: Uint8Array | null, init: ResponseInit = {}) => new Response(body, { status: 200, headers: { 'content-type': 'application/grpc-web+proto' }, ...init });
+  const answer = (body: Uint8Array<ArrayBuffer> | null, init: ResponseInit = {}) => new Response(body, { status: 200, headers: { 'content-type': 'application/grpc-web+proto' }, ...init });
   const record = (res: () => Response) => {
     const seen: { url: string; init: RequestInit }[] = [];
     const f = (async (url: RequestInfo | URL, init?: RequestInit) => {

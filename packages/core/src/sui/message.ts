@@ -17,10 +17,12 @@
 //      the other, but it keeps one rule on every chain and guards a later check of a statement with Sui's ordinary
 //      "verify personal message" call);
 //   4. valid UTF-8 and readable by the strict text rule Solana's messages use (solana/message.ts readableText: the
-//      everyday display-safe rule, and no default-ignorable code point, no blank-looking character and no more than
-//      two combining marks on one letter), so unreadable bytes are refused, never shown raw (`sui_message_not_text`);
+//      everyday display-safe rule, and no default-ignorable code point, no blank-looking character, no lone \r, no
+//      enclosing or overlay mark and no more than SOLANA_MAX_MARKS combining marks in a row), so unreadable bytes are
+//      refused, never shown raw (`sui_message_not_text`);
 //   5. a message whose letters hold the Sui sign-in header's words anywhere (Solana's detector, signInHeaderIn) has
-//      the exact header on its first line (`sui_message_not_text` too: no new words, D1112 point 10).
+//      the exact header on its first line, after a domain that isn't empty or blank (`sui_message_not_text` too: no
+//      new words, D1112 point 10).
 // No first-byte rule: Solana's is about transactions, which the intent rules out here.
 //
 // Pure, synchronous and Sui-SDK free (the official library is a dev dependency of the tests only). The same function
@@ -120,9 +122,10 @@ export function suiSignInDomain(text: string): string | null {
 
 /**
  * Detect loosely, accept strictly (as Solana's, D1110): a message whose letters, read over the whole text, hold the
- * Sui sign-in header's words is signed only when its first line ends exactly with the header, so the window's
- * sign-in line and its site warning are never skipped by a respelled or split header.
+ * Sui sign-in header's words is signed only when its first line ends exactly with the header after a domain that
+ * isn't empty or blank (a bare "https://" included), so the window's sign-in line and its site warning are never
+ * skipped by a respelled or split header, or by one that names no site.
  */
 function signInNotExact(text: string): boolean {
-  return signInHeaderIn(text, LOOSE_SUI_HEADER) && suiSignInDomain(text) === null;
+  return signInHeaderIn(text, LOOSE_SUI_HEADER) && (suiSignInDomain(text) ?? '').trim() === '';
 }

@@ -124,18 +124,49 @@ const strictUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 // Solana's stricter reading (signed bytes are a transaction's twin, so what is shown must be all there is): besides
 // display-safe.ts's rule, every default-ignorable code point; the blank-looking characters (braille blank U+2800,
 // ideographic space U+3000, no-break space U+00A0, musical U+1D159); a \r not followed by \n (a line break some
-// readers see and others don't); the enclosing marks (Me) and the overlay marks that strike through or deface a
-// letter (U+0334–U+0338, U+20D2–U+20D3, U+20D8–U+20DA, U+20E5–U+20E6, U+20EA–U+20EB), which no ordinary text needs;
-// and more than SOLANA_MAX_MARKS (3) combining marks in a row (a stack that can hide what is under it; Hindi needs
-// three on one letter, a nukta, a vowel sign and an anusvara, and Tamil, Thai and Arabic at most two), counting the other characters that join the one before them as marks do
-// (Grapheme_Extend, such as the half-width sound marks U+FF9E–U+FF9F, and the skin-tone modifiers). Sui's messages
-// use the same rule (readableText, D1112 point 3); the other chains keep display-safe.ts's rule as it is.
+// readers see and others don't); the enclosing marks (Me) and every overlay mark (canonical combining class 1,
+// SOLANA_OVERLAY_MARKS: they strike through or deface a letter), at any count, which no ordinary text needs; and
+// more than SOLANA_MAX_MARKS (3) combining marks in a row (a stack that can hide what is under it; Hindi needs three
+// on one letter, a nukta, a vowel sign and an anusvara, and Tamil, Thai and Arabic at most two), counting the other
+// characters that join the one before them as marks do (Grapheme_Extend, such as the half-width sound marks
+// U+FF9E–U+FF9F, and the skin-tone modifiers). Sui's messages use the same rule (readableText, D1112 point 3); the
+// other chains keep display-safe.ts's rule as it is.
 // D1119: 3 (it was 2 in D1110), so Hindi's nukta, vowel sign and anusvara on one letter can be signed.
 /** The most combining marks one base character may carry in a Solana (and Sui) message. */
 export const SOLANA_MAX_MARKS = 3;
 
+// The overlay marks are derived from Unicode's own data, not picked by hand: every code point of canonical combining
+// class 1 ("Overlay"). JavaScript regexes have no property for the combining class, so the ranges are generated from
+// the Unicode version below; test/solana-message.test.ts derives class 1 from the runtime's normalization data and
+// fails if the runtime's Unicode version differs from SOLANA_OVERLAY_MARKS_UNICODE or the ranges differ from it.
+// Re-derive both together (the test prints the new ranges) when the runtime's Unicode moves on.
+/** The Unicode version SOLANA_OVERLAY_MARKS was generated from. */
+export const SOLANA_OVERLAY_MARKS_UNICODE = '17.0';
+
+/** Every code point of canonical combining class 1 (Overlay), as inclusive ranges: refused at any count. */
+export const SOLANA_OVERLAY_MARKS: readonly (readonly [number, number])[] = Object.freeze(
+  (
+    [
+      [0x0334, 0x0338],
+      [0x1cd4, 0x1cd4],
+      [0x1ce2, 0x1ce8],
+      [0x20d2, 0x20d3],
+      [0x20d8, 0x20da],
+      [0x20e5, 0x20e6],
+      [0x20ea, 0x20eb],
+      [0x10a39, 0x10a39],
+      [0x16af0, 0x16af4],
+      [0x1bc9e, 0x1bc9e],
+      [0x1d167, 0x1d169],
+    ] as const
+  ).map((r) => Object.freeze(r)),
+);
+
+const hex = (cp: number): string => `\\u{${cp.toString(16)}}`;
+const OVERLAY_CLASS = SOLANA_OVERLAY_MARKS.map(([lo, hi]) => (lo === hi ? hex(lo) : `${hex(lo)}-${hex(hi)}`)).join('');
+
 const SOLANA_UNSAFE = new RegExp(
-  `[\\p{Default_Ignorable_Code_Point}\\u{2800}\\u{3000}\\u{a0}\\u{1d159}\\p{Me}\\u{334}-\\u{338}\\u{20d2}\\u{20d3}\\u{20d8}-\\u{20da}\\u{20e5}\\u{20e6}\\u{20ea}\\u{20eb}]|\\r(?!\\n)|[\\p{M}\\p{Grapheme_Extend}\\p{Emoji_Modifier}]{${SOLANA_MAX_MARKS + 1}}`,
+  `[\\p{Default_Ignorable_Code_Point}\\u{2800}\\u{3000}\\u{a0}\\u{1d159}\\p{Me}${OVERLAY_CLASS}]|\\r(?!\\n)|[\\p{M}\\p{Grapheme_Extend}\\p{Emoji_Modifier}]{${SOLANA_MAX_MARKS + 1}}`,
   'u',
 );
 

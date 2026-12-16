@@ -21,12 +21,15 @@ import {
   SOLANA_MESSAGE_MAX_BYTES,
   SOLANA_MESSAGE_REFUSALS,
   SOLANA_OFFCHAIN_DOMAIN,
+  SOLANA_OVERLAY_MARKS,
+  SOLANA_OVERLAY_MARKS_UNICODE,
   type SolanaMessageRefusalReason,
   classifySolanaMessage,
   encodeSolanaOffchainMessageV1,
   solanaSignInLines,
 } from '../src/solana/message.ts';
 import { signSolanaMessage, signSolanaTransfer } from '../src/solana/sign.ts';
+import { MISSED_OVERLAY_RANGES, codePointsOf, combiningClassOneRanges } from './overlay-marks.ts';
 import { OTHER, PLAIN_LEGACY, PLAIN_V0, USER, USER_ADDRESS, USER_SEED, legacyWire, messageOf, transfer } from './solana-fixtures.ts';
 import { EURC, TOKEN_2022_PROGRAM_ID, TOKEN_SEND_LEGACY, UNLISTED, encodeMessage, partsOf, tokenSendIxs } from './solana-token-fixtures.ts';
 
@@ -147,6 +150,39 @@ describe('form A, readable text', () => {
   ])('on Solana, refuses %s (an enclosing or overlay mark), in text and an off-chain body', (_, s) => {
     expect(reasonOf(text(s))).toBe('solana_message_not_text');
     expect(reasonOf(v1(s))).toBe('solana_message_not_text');
+  });
+
+  it.each(MISSED_OVERLAY_RANGES)('on Solana, refuses one overlay mark of %s, in text and an off-chain body', (_, lo, hi) => {
+    for (let cp = lo; cp <= hi; cp++) {
+      const s = `Pay a${String.fromCodePoint(cp)}b`;
+      expect(reasonOf(text(s)), cp.toString(16)).toBe('solana_message_not_text');
+      expect(reasonOf(v1(s)), cp.toString(16)).toBe('solana_message_not_text');
+    }
+  });
+
+  it(`the overlay list is exactly Unicode ${SOLANA_OVERLAY_MARKS_UNICODE}'s combining class 1, and the runtime's Unicode is that version`, () => {
+    // When this fails after a runtime upgrade: put the printed ranges in SOLANA_OVERLAY_MARKS and the runtime's version
+    // in SOLANA_OVERLAY_MARKS_UNICODE, together.
+    expect(process.versions.unicode).toBe(SOLANA_OVERLAY_MARKS_UNICODE);
+    const derived = combiningClassOneRanges();
+    expect(derived.map(([lo, hi]) => [lo, hi]), JSON.stringify(derived.map((r) => r.map((cp) => `0x${cp.toString(16)}`)))).toEqual(
+      SOLANA_OVERLAY_MARKS.map(([lo, hi]) => [lo, hi]),
+    );
+    // The derivation reads the class: known class-1 marks in, a class-230 accent, a class-0 letter and a class-0
+    // precomposed overlay (U+2260, "=" with U+0338) out.
+    const all = new Set(codePointsOf(derived));
+    for (const cp of [0x334, 0x338, 0x20d2, 0x20eb]) expect(all.has(cp), cp.toString(16)).toBe(true);
+    for (const cp of [0x301, 0x61, 0x2260, 0x20dd]) expect(all.has(cp), cp.toString(16)).toBe(false);
+  });
+
+  it('on Solana, refuses every code point of combining class 1 alone on a letter, in text and an off-chain body', () => {
+    for (const cp of codePointsOf(combiningClassOneRanges())) {
+      const s = `a${String.fromCodePoint(cp)}`;
+      expect(reasonOf(text(s)), cp.toString(16)).toBe('solana_message_not_text');
+      expect(reasonOf(v1(s)), cp.toString(16)).toBe('solana_message_not_text');
+    }
+    // A precomposed character is a letter, not a mark: "≠" (U+2260) is signed.
+    expect(reasonOf(text('1 \u2260 2'))).toBe('ok');
   });
 
   it('on Solana, refuses a run of four marks of mixed kinds, and two pairs of marks around a joiner', () => {

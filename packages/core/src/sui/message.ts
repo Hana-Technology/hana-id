@@ -105,8 +105,7 @@ export function suiPersonalMessageSigningDigest(message: Uint8Array): Bytes {
 /** The cross-chain sign-in template's first line for Sui ends with this (Sui has no sign-in standard of its own). */
 export const SUI_SIGN_IN_FIRST_LINE_END = ' wants you to sign in with your Sui account:';
 
-// The header's words as Solana's loose detector compares them (solana/message.ts signInHeaderIn): letters only, lower
-// case.
+// The header's words as Solana's loose detector compares them (solana/message.ts signInHeaderIn): a to z only.
 const LOOSE_SUI_HEADER = 'wantsyoutosigninwithyoursuiaccount';
 
 /**

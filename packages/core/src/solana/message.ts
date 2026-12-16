@@ -164,19 +164,20 @@ export function solanaSignInLines(text: string): { readonly domain: string; read
   return { domain: first.slice(0, -SOLANA_SIGN_IN_FIRST_LINE_END.length).replace(/^https?:\/\//u, ''), address: lines[1] ?? null };
 }
 
-// The header's words as signInHeaderIn compares them: lower-case letters only.
+// The header's words as signInHeaderIn compares them: a to z only.
 const LOOSE_HEADER = 'wantsyoutosigninwithyoursolanaaccount';
 
 /**
- * True when the text, read as letters only, holds the Sign In With Solana header's words (or `header`, another chain's
- * header words in the same form: Sui's, sui/message.ts): NFKD, lower case, then every character that isn't a letter
- * (\P{L}: spaces, line breaks, punctuation, digits, marks) taken out, over the whole text at once. So a space or tab
- * or mark after the colon, another case, full-width forms, double or thin spaces, punctuation inside it ("sign-in",
+ * True when the text, read as Latin letters only, holds the Sign In With Solana header's words (or `header`, another
+ * chain's header words in the same form: Sui's, sui/message.ts): NFKD, lower case, then every character but a to z
+ * taken out (spaces, line breaks, punctuation, digits, marks, and letters of other scripts, including those that look
+ * like punctuation, such as U+02BC, U+0640 or U+FF70), over the whole text at once. So a space or tab or mark after
+ * the colon, another case, full-width forms, double or thin spaces, punctuation inside it ("sign-in",
  * "Solana_account") or the header split across lines can't hide it. Look-alike letters of other scripts (a Cyrillic о
  * in "Solana") still read as other words: there is no confusables table here.
  */
 export function signInHeaderIn(text: string, header: string = LOOSE_HEADER): boolean {
-  return text.normalize('NFKD').toLowerCase().replace(/\P{L}/gu, '').includes(header);
+  return text.normalize('NFKD').toLowerCase().replace(/[^a-z]/g, '').includes(header);
 }
 
 /**

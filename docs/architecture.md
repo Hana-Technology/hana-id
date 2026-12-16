@@ -1660,7 +1660,7 @@ Everything else is refused before any popup, 4100 with the approved words and it
 decodes as a transaction), `solana_message_reserved` (starts with `hana-id`), `solana_offchain_unsupported` (the
 domain is there but the version, format or layout isn't one read; the older command-line "version 0" too),
 `solana_offchain_other_signers`, `solana_sign_in_other_address` (D1110: a message, text or off-chain body, whose
-whole text read as letters only (NFKD, lower case, every non-letter taken away) holds the Sign In With Solana
+whole text read as a to z only (NFKD, lower case, every other character taken away) holds the Sign In With Solana
 header's words, unless its first
 line ends with the exact header and its second, a trailing `\r` dropped, is exactly the user's address;
 `solanaSignInLines`). The window shows it as `personal_sign`: "{App} wants you to sign a message", the

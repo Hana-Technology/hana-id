@@ -1,0 +1,238 @@
+// Solana message signing (phase 2a): which bytes the Solana key may sign as a "message", and nothing else.
+//
+// A Solana message signature is Ed25519 over the bytes exactly as they are: no hash, no prefix (unlike EVM's
+// personal_sign, Stellar's SEP-53 and NEAR's NEP-413). The same key signs transactions the same way, so a message
+// that is a transaction's bytes would be a valid transaction signature, for any cluster (a message names no network,
+// so nothing checks its blockhash). The rule below sorts the bytes into exactly one of two forms and refuses
+// everything else, before any window; the approval window and the signer run it again.
+//
+// Form A, readable text. All of:
+//   1. 1 to SOLANA_MESSAGE_MAX_BYTES bytes;
+//   2. it doesn't start with "hana-id" (Journear Passport's own signing domains: the Solana key signs the wallet
+//      record statement, "hana-id/wallet-record/v1" ‖ 0x00 ‖ …);
+//   3. it doesn't hold the user's raw 32-byte public key at any offset. The main rule: the network accepts a
+//      signature for a transaction only against a key listed in the signed bytes (signers are always in the
+//      message's own key list, never in a lookup table), so bytes without the key can't be a transaction this
+//      signature authorises, in the legacy form, in version 0 or in any later version that lists its signers. It
+//      needs no decoder, so a transaction version the decoder doesn't know can't get past it;
+//   4. the strict transaction decoder (codec.ts decodeSolanaMessage) doesn't accept it (a belt: "we can't decode it"
+//      never proves "the network can't");
+//   5. its first byte is 0x20 or more (no tab or line break first: as a transaction's first byte, a count of
+//      signatures);
+//   6. it is valid UTF-8 and display-safe (display-safe.ts isDisplaySafeText: no control but tab and line breaks, no
+//      direction-changing or invisible character), so what the window shows is exactly what is signed.
+//
+// Form B, an off-chain message (the specification's `\xffsolana offchain` form, which can never be a transaction:
+// as one, 0xff reads "version 127"). Parsed strictly, byte for byte as @solana/offchain-messages 8.6.0 lays it out:
+//   v0 = "\xffsolana offchain"(16) ‖ 0x00 ‖ application_domain(32) ‖ format(1) ‖ signer_count(1) ‖ signers(32 each)
+//        ‖ length(u16 LE) ‖ body
+//        format 0: bytes 0x20 to 0x7e, the whole message at most 1232 bytes
+//        format 1: UTF-8, the whole message at most 1232 bytes
+//        format 2: UTF-8 (at most 65535 bytes by its length)
+//   v1 = "\xffsolana offchain"(16) ‖ 0x01 ‖ signer_count(1) ‖ signers(32 each, strictly ascending) ‖ body (to the end)
+// with: the stated length equal to the bytes left (v0), the format's character and size rules, at least one signer,
+// a body that isn't empty, and nothing after it. Stricter than the specification in two places: the signer list must
+// be exactly the user's own key, once (a message others must also sign is refused for now), and the body must be
+// display-safe text by form A's rule 6. The older command-line "version 0" (no application domain, no signers) is not
+// read: its bytes don't parse as the specification's layout and are refused.
+//
+// Everything the Solana key signs, kept apart by its first bytes: a plain SOL send (0x01 legacy, 0x80 v0; decoded and
+// checked by codec.ts solanaPlainTransfer), the wallet record statement ('h' of "hana-id/…", then a 0x00 byte: rule
+// 2, and the 0x00 isn't display-safe), text (0x20 to 0x7e or a UTF-8 lead byte: rules 2 to 6), an off-chain message (0xff:
+// never valid UTF-8, so never form A).
+//
+// Pure, synchronous and Solana-SDK free (the official libraries are a dev dependency of the tests only).
+import { base58 } from '@scure/base';
+import { solanaAddress } from '../addresses.ts';
+import { type Bytes, bytesEqual, concatBytes, toBytes, utf8 } from '../bytes.ts';
+import { isDisplaySafeText } from '../display-safe.ts';
+import { decodeSolanaMessage } from './codec.ts';
+
+/** The longest message signed, in bytes (either form, the whole of what is signed). */
+export const SOLANA_MESSAGE_MAX_BYTES = 65535;
+
+/** The off-chain message's signing domain, `\xffsolana offchain` (16 bytes). */
+export const SOLANA_OFFCHAIN_DOMAIN: Bytes = toBytes([0xff, ...utf8('solana offchain')]);
+
+/** The whole of a v0 off-chain message of format 0 or 1 (the limit a hardware wallet can show). */
+export const SOLANA_OFFCHAIN_V0_SHORT_MAX_BYTES = 1232;
+
+/** Journear Passport's own signing domains start with this; a message that does is never signed (as raw Stellar bytes). */
+export const SOLANA_MESSAGE_RESERVED_PREFIX = 'hana-id';
+const RESERVED = utf8(SOLANA_MESSAGE_RESERVED_PREFIX);
+
+/** Why a Solana message is refused (stable: the vault's error `reason`). */
+export type SolanaMessageRefusalReason =
+  | 'solana_message_empty'
+  | 'solana_message_too_long'
+  | 'solana_message_not_text'
+  | 'solana_message_could_be_transaction'
+  | 'solana_message_reserved'
+  | 'solana_offchain_unsupported'
+  | 'solana_offchain_other_signers';
+
+/** The words of each refusal, sent to the app: one line, the request's fault, never a value from it. */
+export const SOLANA_MESSAGE_REFUSALS: Readonly<Record<SolanaMessageRefusalReason, string>> = Object.freeze({
+  solana_message_empty: 'This Solana message is empty',
+  solana_message_too_long: 'This Solana message is too long',
+  solana_message_not_text: 'Journear signs only readable text on Solana',
+  solana_message_could_be_transaction: 'Journear doesn’t sign this: it could be a Solana transaction',
+  solana_message_reserved: 'This message is in one of Journear Passport’s own signing domains and is never signed',
+  solana_offchain_unsupported: 'Journear can’t read this kind of Solana off-chain message',
+  solana_offchain_other_signers: 'Journear signs only Solana messages that your address alone signs',
+});
+
+/** A message the rule accepts: what the window shows (`text`, exactly the signed text) and what is signed (`bytes`). */
+export type SolanaSignableMessage =
+  | { readonly form: 'text'; readonly text: string; readonly bytes: Bytes }
+  | {
+      readonly form: 'offchain';
+      readonly version: 0 | 1;
+      /** v0 only: the 32-byte application domain, base58 (any value: the app's claim, not proof). Null for v1. */
+      readonly applicationDomain: string | null;
+      /** v0 only: 0 restricted ASCII, 1 UTF-8 (both at most 1232 bytes in all), 2 UTF-8. Null for v1. */
+      readonly format: 0 | 1 | 2 | null;
+      /** The body: exactly the text signed inside the envelope. */
+      readonly text: string;
+      readonly bytes: Bytes;
+    };
+
+export type SolanaMessageResult =
+  | { readonly ok: true; readonly message: SolanaSignableMessage }
+  | { readonly ok: false; readonly reason: SolanaMessageRefusalReason; readonly message: string };
+
+const refuse = (reason: SolanaMessageRefusalReason): SolanaMessageResult => ({ ok: false, reason, message: SOLANA_MESSAGE_REFUSALS[reason] });
+
+// Without the `u` flag a regex sees UTF-16 code units: a surrogate that is not half of a pair (TextEncoder would turn
+// it into U+FFFD, so the bytes wouldn't be the text).
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+const strictUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+
+/** The bytes as display-safe text, or null (not UTF-8, or a character display-safe.ts refuses). */
+function readableText(bytes: Uint8Array): string | null {
+  let text: string;
+  try {
+    text = strictUtf8.decode(bytes);
+  } catch {
+    return null;
+  }
+  return isDisplaySafeText(text) ? text : null;
+}
+
+/** True when `needle` (non-empty) occurs in `bytes` at any offset. */
+function containsBytes(bytes: Uint8Array, needle: Uint8Array): boolean {
+  const n = needle.length;
+  if (n === 0 || n > bytes.length) return false;
+  const first = needle[0] as number;
+  outer: for (let i = 0; i + n <= bytes.length; i++) {
+    if (bytes[i] !== first) continue;
+    for (let j = 1; j < n; j++) if (bytes[i + j] !== needle[j]) continue outer;
+    return true;
+  }
+  return false;
+}
+
+function startsWith(bytes: Uint8Array, prefix: Uint8Array): boolean {
+  return bytes.length >= prefix.length && bytesEqual(bytes.subarray(0, prefix.length), prefix);
+}
+
+/** True when the strict transaction decoder accepts the bytes as a legacy or v0 message. */
+function decodesAsTransaction(bytes: Uint8Array): boolean {
+  try {
+    decodeSolanaMessage(bytes);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** `a` < `b`, bytewise (the off-chain specification's order of signers). */
+function lessThan(a: Uint8Array, b: Uint8Array): boolean {
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return (a[i] as number) < (b[i] as number);
+  return false;
+}
+
+/**
+ * Form B: an off-chain message (the bytes start with SOLANA_OFFCHAIN_DOMAIN and are at most SOLANA_MESSAGE_MAX_BYTES),
+ * for `me` (its raw public key). Strict: anything off the layout is `solana_offchain_unsupported`.
+ */
+function offchain(bytes: Bytes, me: Uint8Array): SolanaMessageResult {
+  let at = SOLANA_OFFCHAIN_DOMAIN.length;
+  const left = (): number => bytes.length - at;
+  if (left() < 1) return refuse('solana_offchain_unsupported');
+  const version = bytes[at++] as number;
+  if (version !== 0 && version !== 1) return refuse('solana_offchain_unsupported');
+  let applicationDomain: Uint8Array | null = null;
+  let format: 0 | 1 | 2 | null = null;
+  if (version === 0) {
+    if (left() < 33) return refuse('solana_offchain_unsupported');
+    applicationDomain = bytes.subarray(at, at + 32);
+    at += 32;
+    const f = bytes[at++] as number;
+    if (f !== 0 && f !== 1 && f !== 2) return refuse('solana_offchain_unsupported');
+    format = f;
+  }
+  if (left() < 1) return refuse('solana_offchain_unsupported');
+  const count = bytes[at++] as number;
+  if (count === 0 || left() < 32 * count) return refuse('solana_offchain_unsupported');
+  const signers: Uint8Array[] = [];
+  for (let i = 0; i < count; i++) {
+    signers.push(bytes.subarray(at, at + 32));
+    at += 32;
+  }
+  // v1's signers are strictly ascending (sorted, no repeats); v0 names no order.
+  if (version === 1) for (let i = 1; i < count; i++) if (!lessThan(signers[i - 1] as Uint8Array, signers[i] as Uint8Array)) return refuse('solana_offchain_unsupported');
+  if (version === 0) {
+    if (left() < 2) return refuse('solana_offchain_unsupported');
+    const length = (bytes[at] as number) | ((bytes[at + 1] as number) << 8);
+    at += 2;
+    if (length !== left()) return refuse('solana_offchain_unsupported');
+  }
+  const body = bytes.subarray(at);
+  if (body.length === 0) return refuse('solana_message_empty');
+  if (format !== null && format !== 2 && bytes.length > SOLANA_OFFCHAIN_V0_SHORT_MAX_BYTES) return refuse('solana_message_too_long');
+  const text = readableText(body);
+  if (text === null) return refuse('solana_message_not_text');
+  if (format === 0 && !/^[\x20-\x7e]+$/u.test(text)) return refuse('solana_offchain_unsupported');
+  if (count !== 1 || !bytesEqual(signers[0] as Uint8Array, me)) return refuse('solana_offchain_other_signers');
+  return {
+    ok: true,
+    message: { form: 'offchain', version, applicationDomain: applicationDomain === null ? null : base58.encode(applicationDomain), format, text, bytes },
+  };
+}
+
+/**
+ * The rule: `bytes` are a message the Solana key of `me` (a canonical Solana address) may sign, and which form, or
+ * the reason they aren't. Pure: the same answer in the vault (before any window), the approval window and the
+ * signer. Throws only for an address that isn't canonical.
+ */
+export function classifySolanaMessage(bytes: Uint8Array, me: string): SolanaMessageResult {
+  const key = base58.decode(me);
+  if (key.length !== 32 || solanaAddress(key) !== me) throw new Error('The Solana address is not canonical');
+  const b = toBytes(bytes);
+  if (b.length === 0) return refuse('solana_message_empty');
+  if (b.length > SOLANA_MESSAGE_MAX_BYTES) return refuse('solana_message_too_long');
+  if (startsWith(b, SOLANA_OFFCHAIN_DOMAIN)) return offchain(b, key);
+  if (startsWith(b, RESERVED)) return refuse('solana_message_reserved');
+  if (containsBytes(b, key) || decodesAsTransaction(b)) return refuse('solana_message_could_be_transaction');
+  if ((b[0] as number) < 0x20) return refuse('solana_message_not_text');
+  const text = readableText(b);
+  if (text === null) return refuse('solana_message_not_text');
+  return { ok: true, message: { form: 'text', text, bytes: b } };
+}
+
+/**
+ * A version 1 off-chain message signed by `signers` (raw 32-byte public keys, sorted here; at least one, no repeats)
+ * over `text` (not empty). What Wallet Standard's `solana:signOffchainMessage` builds; the bytes go to signMessage.
+ */
+export function encodeSolanaOffchainMessageV1(signers: readonly Uint8Array[], text: string): Bytes {
+  if (signers.length < 1 || signers.length > 255) throw new Error('An off-chain message has 1 to 255 signers');
+  if (signers.some((s) => s.length !== 32)) throw new Error('A Solana public key is 32 bytes');
+  const sorted = [...signers].map((s) => toBytes(s)).sort((a, b) => (lessThan(a, b) ? -1 : lessThan(b, a) ? 1 : 0));
+  for (let i = 1; i < sorted.length; i++) if (bytesEqual(sorted[i - 1] as Uint8Array, sorted[i] as Uint8Array)) throw new Error('An off-chain message names a signer twice');
+  if (typeof text !== 'string' || LONE_SURROGATE.test(text)) throw new Error('An off-chain message’s text is a well-formed string');
+  const body = utf8(text);
+  if (body.length === 0) throw new Error('An off-chain message has a body');
+  return concatBytes(SOLANA_OFFCHAIN_DOMAIN, Uint8Array.of(1, sorted.length), ...sorted, body);
+}

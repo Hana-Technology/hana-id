@@ -1,9 +1,25 @@
 // Solana in the vault (phase 1): the address in the addresses (only with the build's `solana` switch and an SDK of
 // SOLANA_SDK_MIN or later), derived again at unlock (never stored), solana_signTransaction behind the approval popup
-// for a plain SOL send only, the devnet blockhash check on every provider (fail closed), and the export's context.
+// for a plain SOL send only, the devnet blockhash check on every provider (fail closed), solana_signMessage (phase 2a:
+// readable text or an off-chain message for the user alone, refused before any popup otherwise), and the export's
+// context.
 import { ed25519 } from '@noble/curves/ed25519';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { SOLANA_REFUSALS, SOLANA_SDK_MIN, base64Decode, base64Encode, decodeSolanaTransaction, isSolanaAddress, parseSolanaAddress, sha256, utf8, verifyWalletRecord, verifyWalletRecordSession } from '@hana-id/core';
+import {
+  SOLANA_MESSAGE_REFUSALS,
+  SOLANA_REFUSALS,
+  SOLANA_SDK_MIN,
+  base64Decode,
+  base64Encode,
+  decodeSolanaTransaction,
+  encodeSolanaOffchainMessageV1,
+  isSolanaAddress,
+  parseSolanaAddress,
+  sha256,
+  utf8,
+  verifyWalletRecord,
+  verifyWalletRecordSession,
+} from '@hana-id/core';
 import { base58 } from '@scure/base';
 import { openRecordStore, recordKey } from '../../src/vault/record.ts';
 import { signWalletRecords } from '../../src/vault/wallet-record.ts';
@@ -234,6 +250,85 @@ describe('solana_signTransaction', () => {
     const before = s.t.browser.backend.calls.filter((c) => c.path.startsWith('/v1/policy')).length;
     await approved(s, { network: 'devnet', transaction: tx(s) });
     expect(s.t.browser.backend.calls.filter((c) => c.path.startsWith('/v1/policy')).length).toBe(before);
+  });
+});
+
+describe('solana_signMessage', () => {
+  const m64 = (bytes: Uint8Array) => ({ message: base64Encode(bytes) });
+  async function approvedMessage(s: SolanaSession, params: unknown, approve = true) {
+    const reply = s.t.request('solana_signMessage', params);
+    await waitLauncher(s.t, 'Review in Journear Passport');
+    const popup = openApproval(s.t);
+    const m = await popup.next('hana:approve-request');
+    answer(s.t, popup, m, approve);
+    return { m, reply: await reply };
+  }
+
+  it('shows a solana_message request with no network and signs exactly the bytes, as they are', async () => {
+    const s = await session();
+    const bytes = utf8('Sign in to Partner App\nNonce: 42');
+    const { m, reply } = await approvedMessage(s, m64(bytes));
+    expect(m).toMatchObject({ kind: 'solana_message', chain: 'solana', address: s.addresses.solana, context: {} });
+    expect(Buffer.from(m.bytes as Uint8Array).equals(Buffer.from(bytes))).toBe(true);
+    const r = reply.result as { address: string; signature: string };
+    expect(r.address).toBe(s.addresses.solana);
+    expect(ed25519.verify(base58.decode(r.signature), bytes, parseSolanaAddress(s.addresses.solana))).toBe(true);
+    // A message names no network: no provider is asked.
+    expect(s.t.browser.backend.solanaCalls).toHaveLength(0);
+  });
+
+  it('signs an off-chain message whose only signer is the user', async () => {
+    const s = await session();
+    const bytes = encodeSolanaOffchainMessageV1([parseSolanaAddress(s.addresses.solana)], 'Approve login');
+    const { reply } = await approvedMessage(s, m64(bytes));
+    const r = reply.result as { address: string; signature: string };
+    expect(ed25519.verify(base58.decode(r.signature), bytes, parseSolanaAddress(s.addresses.solana))).toBe(true);
+  });
+
+  it('a rejection signs nothing (4001)', async () => {
+    const s = await session();
+    expect((await approvedMessage(s, m64(utf8('Hello')), false)).reply.error?.code).toBe(4001);
+  });
+
+  it('is never auto-approved: no policy is read for it', async () => {
+    const s = await session();
+    const before = s.t.browser.backend.calls.filter((c) => c.path.startsWith('/v1/policy')).length;
+    await approvedMessage(s, m64(utf8('Hello')));
+    expect(s.t.browser.backend.calls.filter((c) => c.path.startsWith('/v1/policy')).length).toBe(before);
+  });
+
+  it('refuses every message the rule refuses before any popup, in the rule’s words (4100)', async () => {
+    const s = await session();
+    const me = parseSolanaAddress(s.addresses.solana);
+    const cases: [Uint8Array, keyof typeof SOLANA_MESSAGE_REFUSALS][] = [
+      [new Uint8Array(0), 'solana_message_empty'],
+      [new Uint8Array(65_536).fill(0x61), 'solana_message_too_long'],
+      [Uint8Array.of(0xc3, 0x28), 'solana_message_not_text'],
+      [utf8('\tHello'), 'solana_message_not_text'],
+      [utf8('Pay \u202eevil'), 'solana_message_not_text'],
+      [Uint8Array.from([...utf8('key '), ...me]), 'solana_message_could_be_transaction'],
+      [message(me), 'solana_message_could_be_transaction'],
+      [utf8('hana-id/wallet-record/v1'), 'solana_message_reserved'],
+      [Uint8Array.from([0xff, ...utf8('solana offchain'), 2, 1, ...me, 0x68, 0x69]), 'solana_offchain_unsupported'],
+      [encodeSolanaOffchainMessageV1([me, RECIPIENT], 'Hi'), 'solana_offchain_other_signers'],
+      [encodeSolanaOffchainMessageV1([RECIPIENT], 'Hi'), 'solana_offchain_other_signers'],
+    ];
+    for (const [bytes, reason] of cases) {
+      const reply = await s.t.request('solana_signMessage', m64(bytes));
+      expect(reply.error, reason).toEqual({ code: 4100, message: SOLANA_MESSAGE_REFUSALS[reason], data: { reason, chain: 'solana' } });
+    }
+    expect(s.t.launcher.label).toBeNull();
+    expect(s.t.browser.backend.solanaCalls).toHaveLength(0);
+  });
+
+  it('an SDK before 0.9.0, or a build with the switch off: no Solana address, so no message is signed (4200)', async () => {
+    for (const o of [{ sdk: '0.8.0' }, { env: ENV }]) {
+      const t = await readyTab(new Browser(), { googleJwk: g.jwk, sdk: SDK, env: SOLANA_ENV, ...o });
+      tabs.push(t);
+      await login(t, g);
+      expect((await t.request('solana_signMessage', m64(utf8('Hello')))).error, JSON.stringify(o)).toMatchObject({ code: 4200, message: 'This session has no Solana address' });
+      expect(t.launcher.label).toBeNull();
+    }
   });
 });
 

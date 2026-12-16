@@ -209,5 +209,8 @@ export function mainnetOfRequest(request: Extract<PortRequest, { method: SignMet
       // Phase 1 (D1095): every app's Solana request names devnet, the only network the port takes; the vault checks
       // the transaction's recent blockhash on the env's devnet providers before any popup.
       return null;
+    case 'solana_signMessage':
+      // A message names no network (as personal_sign and NEP-413).
+      return null;
   }
 }

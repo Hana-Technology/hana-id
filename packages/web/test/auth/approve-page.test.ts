@@ -896,6 +896,28 @@ describe('/approve', () => {
     expect(primary()).not.toBeNull();
   });
 
+  it('reads a Solana message only in a build with the Solana switch on, and never one the message rule refuses', () => {
+    const me = new Uint8Array(32).fill(5);
+    const message = (bytes: Uint8Array) => evmRequest({ kind: 'solana_message', chain: 'solana', address: base58.encode(me), bytes, context: {} });
+    send(message(new TextEncoder().encode('Hello from Partner')));
+    expect(primary()).toBeNull();
+    expect(pageText()).toContain('Solana is off in this Journear Passport build');
+    page.stop();
+    resetDom();
+    start({ ...ENV, solana: { network: 'devnet', rpc: 'https://api.devnet.solana.com' } });
+    send(message(new TextEncoder().encode('Hello from Partner')));
+    expect(pageText()).not.toContain('can’t read this request');
+    expect(pageText()).toContain('Hello from Partner');
+    expect(primary()).not.toBeNull();
+    page.stop();
+    resetDom();
+    start({ ...ENV, solana: { network: 'devnet', rpc: 'https://api.devnet.solana.com' } });
+    // The window's own check: text holding the user's raw key is refused here too, with no Approve.
+    send(message(Uint8Array.from([...new TextEncoder().encode('key '), ...me])));
+    expect(primary()).toBeNull();
+    expect(pageText()).toContain('can’t read this request');
+  });
+
   it('refuses an EVM transaction whose bytes name another chain than its context', () => {
     send(evmRequest({ context: { chainId: 1 } }));
     expect(primary()).toBeNull();

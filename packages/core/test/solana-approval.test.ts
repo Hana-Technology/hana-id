@@ -8,6 +8,7 @@ import {
   DecodeError,
   NEVER_AUTO_APPROVED_KINDS,
   type PortRequest,
+  SOLANA_MESSAGE_REFUSALS,
   SOLANA_REFUSALS,
   SOLANA_SDK_MIN,
   approvalChain,
@@ -15,6 +16,7 @@ import {
   approvalDigest,
   base64Encode,
   decodeApprovalRequest,
+  encodeSolanaOffchainMessageV1,
   mainnetOfRequest,
   matchAutoApprovePolicy,
   parsePortReply,
@@ -24,6 +26,7 @@ import {
   summaryString,
   validateAutoApprovePolicy,
 } from './entries.ts';
+import { base58 } from '@scure/base';
 import { policyJson } from './policy-fixtures.ts';
 import { OTHER, PLAIN_LEGACY, PLAIN_V0, RECIPIENT, USER_ADDRESS, legacyWire, memo, messageOf, transfer, v0Wire, lookupTable } from './solana-fixtures.ts';
 
@@ -152,5 +155,120 @@ describe('auto-approve never covers Solana', () => {
     const policy = validateAutoApprovePolicy(policyJson());
     if (!policy.ok) throw new Error('policy');
     expect(matchAutoApprovePolicy(policy.policy, subjectOf(PLAIN_LEGACY()), { usage: null, nowMs: Date.UTC(2026, 11, 16) })).toMatchObject({ ok: false, reason: 'never_covered' });
+  });
+});
+
+// ---- phase 2a: solana_signMessage ----
+
+type SolanaMessageRequest = Extract<PortRequest, { method: 'solana_signMessage' }>;
+const msgReq = (message: Uint8Array): SolanaMessageRequest | null => parsePortRequest({ v: 1, id: 'r1', method: 'solana_signMessage', params: { message: base64Encode(message) } }) as SolanaMessageRequest | null;
+const msgSubject = (message: Uint8Array, address = USER_ADDRESS): ApprovalSubject => {
+  const r = msgReq(message)!;
+  return { kind: APPROVAL_KIND[r.method], chain: approvalChain(r), address, ...approvalContent(r) };
+};
+const enc = (s: string) => new TextEncoder().encode(s);
+const SIWS = (domain: string) => enc(`${domain} wants you to sign in with your Solana account:\n${USER_ADDRESS}\n\nSign in to the app.\n\nNonce: 1234abcd`);
+
+describe('solana_signMessage on the port', () => {
+  it('its subject is the bytes as they are, on Solana, with no network', () => {
+    const s = msgSubject(enc('Hello'));
+    expect(s).toMatchObject({ kind: 'solana_message', chain: 'solana', address: USER_ADDRESS, context: {} });
+    expect(Buffer.from(s.bytes).toString()).toBe('Hello');
+    // The digest binds every byte.
+    const d = (bytes: Uint8Array) => Buffer.from(approvalDigest({ ...s, bytes, id: 'x', parentOrigin: 'https://partner.example' })).toString('hex');
+    expect(d(enc('Hello'))).not.toBe(d(enc('Hellp')));
+    expect(d(enc('Hello'))).toBe(d(enc('Hello')));
+  });
+
+  it('takes an empty message and one over the limit (so the vault can say why it refuses them), and no other keys', () => {
+    expect(parsePortRequest({ v: 1, id: 'r1', method: 'solana_signMessage', params: { message: '' } })).not.toBeNull();
+    expect(msgReq(new Uint8Array(70_000).fill(0x61))).not.toBeNull();
+    expect(approvalContent(parsePortRequest({ v: 1, id: 'r1', method: 'solana_signMessage', params: { message: '' } }) as SolanaMessageRequest).bytes).toHaveLength(0);
+    expect(parsePortRequest({ v: 1, id: 'r1', method: 'solana_signMessage', params: { message: base64Encode(enc('hi')), network: 'devnet' } })).toBeNull();
+  });
+
+  it('names no network', () => {
+    expect(mainnetOfRequest(msgReq(enc('Hello'))!)).toBeNull();
+  });
+
+  it('the result: the signer’s canonical address and a base58 64-byte signature', () => {
+    const reply = (result: unknown) => parsePortReply({ v: 1, id: 'r1', result }, 'solana_signMessage');
+    const sig = base58.encode(new Uint8Array(64).fill(0x11));
+    expect(reply({ address: USER_ADDRESS, signature: sig })).not.toBeNull();
+    expect(reply({ address: `1${USER_ADDRESS}`, signature: sig })).toBeNull();
+    expect(reply({ address: USER_ADDRESS, signature: base58.encode(new Uint8Array(63).fill(0x11)) })).toBeNull();
+    expect(reply({ address: USER_ADDRESS, signature: sig, signedMessage: 'aGk=' })).toBeNull();
+    expect(reply({ signature: sig })).toBeNull();
+  });
+});
+
+describe('what the popup decodes for a Solana message', () => {
+  it('readable text: shown as text, its hex and length', () => {
+    const d = decodeApprovalRequest(msgSubject(enc('Hello')));
+    expect(d).toMatchObject({ kind: 'solana_message', message: { text: 'Hello', hex: '0x48656c6c6f', length: 5 }, signable: { form: 'text', text: 'Hello' } });
+  });
+
+  it('an off-chain message for the user alone: its body as the text, the hex of the whole', () => {
+    const bytes = encodeSolanaOffchainMessageV1([base58.decode(USER_ADDRESS)], 'Approve login');
+    const d = decodeApprovalRequest(msgSubject(bytes));
+    expect(d).toMatchObject({ kind: 'solana_message', message: { text: 'Approve login', length: bytes.length }, signable: { form: 'offchain', version: 1 } });
+  });
+
+  it.each([
+    ['empty', new Uint8Array(0), 'solana_message_empty'],
+    ['too long', new Uint8Array(65_536).fill(0x61), 'solana_message_too_long'],
+    ['not text', Uint8Array.of(0xc3, 0x28), 'solana_message_not_text'],
+    ['the user’s transaction', () => messageOf(PLAIN_LEGACY()), 'solana_message_could_be_transaction'],
+    ['a hana-id statement', enc('hana-id/wallet-record/v1'), 'solana_message_reserved'],
+    ['a version 2 off-chain message', () => Uint8Array.from([0xff, ...enc('solana offchain'), 2, 1, ...base58.decode(USER_ADDRESS), 0x68, 0x69]), 'solana_offchain_unsupported'],
+    ['another signer', () => encodeSolanaOffchainMessageV1([OTHER.publicKey.toBytes()], 'Hi'), 'solana_offchain_other_signers'],
+  ] as const)('refuses %s, in the rule’s words', (_, bytes, reason) => {
+    const b = typeof bytes === 'function' ? bytes() : bytes;
+    expect(codeOf(() => decodeApprovalRequest(msgSubject(b)))).toBe(`unsupported: ${SOLANA_MESSAGE_REFUSALS[reason]}`);
+  });
+
+  it('refuses a message shown for another address, a non-canonical address and a network context', () => {
+    const forMe = encodeSolanaOffchainMessageV1([base58.decode(USER_ADDRESS)], 'Hi');
+    expect(codeOf(() => decodeApprovalRequest(msgSubject(forMe, OTHER.publicKey.toBase58())))).toBe(`unsupported: ${SOLANA_MESSAGE_REFUSALS.solana_offchain_other_signers}`);
+    expect(codeOf(() => decodeApprovalRequest({ ...msgSubject(enc('Hi')), address: `1${USER_ADDRESS}` }))).toMatch(/^malformed/u);
+    expect(codeOf(() => decodeApprovalRequest({ ...msgSubject(enc('Hi')), context: { solanaNetwork: 'devnet' } }))).toMatch(/^malformed/u);
+  });
+});
+
+describe('the plain summary of a Solana message', () => {
+  it('reads as any message: no fee, no network, explainable', () => {
+    const s = summarizeApproval(decodeApprovalRequest(msgSubject(enc('Hello'))), { address: USER_ADDRESS, parentOrigin: 'https://app.example' });
+    expect(summaryString(s.headline, 'Partner')).toBe('Partner wants you to sign a message');
+    expect(s).toMatchObject({ fee: null, network: null, warnings: [], explainable: true });
+    expect(s.movements ?? null).toBeNull();
+  });
+
+  it('a Sign In With Solana message: the existing sign-in headline, and the existing warning when the site isn’t the app’s', () => {
+    const same = summarizeApproval(decodeApprovalRequest(msgSubject(SIWS('app.example'))), { address: USER_ADDRESS, parentOrigin: 'https://app.example' });
+    expect(summaryString(same.headline, 'Partner')).toBe('Partner wants you to sign in to app.example');
+    expect(same.warnings).toEqual([]);
+    const other = summarizeApproval(decodeApprovalRequest(msgSubject(SIWS('https://evil.example'))), { address: USER_ADDRESS, parentOrigin: 'https://app.example' });
+    expect(summaryString(other.headline, 'Partner')).toBe('Partner wants you to sign in to evil.example');
+    expect(other.warnings.map((w) => [w.code, w.level, summaryString(w.text, 'Partner')])).toEqual([
+      ['sign_in_mismatch', 'warning', 'This app is at app.example, but the message signs you in to evil.example. Sign only if you mean to sign in to evil.example.'],
+    ]);
+    // The same words as EVM's sign-in (EIP-4361), and never Ethereum's first line on Solana.
+    const evmLine = summarizeApproval(decodeApprovalRequest(msgSubject(enc('app.example wants you to sign in with your Ethereum account:\nx'))), { address: USER_ADDRESS, parentOrigin: 'https://app.example' });
+    expect(summaryString(evmLine.headline, 'Partner')).toBe('Partner wants you to sign a message');
+  });
+
+  it('an off-chain message whose body is a sign-in: the same sign-in headline', () => {
+    const body = new TextDecoder().decode(SIWS('app.example'));
+    const s = summarizeApproval(decodeApprovalRequest(msgSubject(encodeSolanaOffchainMessageV1([base58.decode(USER_ADDRESS)], body))), { address: USER_ADDRESS, parentOrigin: 'https://app.example' });
+    expect(summaryString(s.headline, 'Partner')).toBe('Partner wants you to sign in to app.example');
+  });
+});
+
+describe('auto-approve never covers a Solana message', () => {
+  it('solana_message is never auto-approved, and the matcher misses it as never_covered', () => {
+    expect(NEVER_AUTO_APPROVED_KINDS.has('solana_message')).toBe(true);
+    const policy = validateAutoApprovePolicy(policyJson());
+    if (!policy.ok) throw new Error('policy');
+    expect(matchAutoApprovePolicy(policy.policy, msgSubject(enc('Hello')), { usage: null, nowMs: Date.UTC(2026, 11, 16) })).toMatchObject({ ok: false, reason: 'never_covered' });
   });
 });

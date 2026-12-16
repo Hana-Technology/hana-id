@@ -2423,14 +2423,15 @@ hana.addresses;          // { stellar, evm, near, solana } where Solana is on
 | Call | What | Popup | Resolves |
 |---|---|---|---|
 | `hana.solana.signTransaction({ network: 'devnet', transaction })` | signs a plain SOL send on devnet | yes | `{ signature, signedTransaction }` |
+| `hana.solana.signMessage({ message })` | signs readable text, or an off-chain message for the user alone | yes | `{ signature, signedMessage, publicKey }` (bytes) |
+| `hana.solana.offchainMessage(text)` | builds the version 1 off-chain message of `text` for the user alone | no | bytes for `signMessage` |
 
 For now Journear signs **one kind of Solana transaction: a plain SOL send on devnet.** That is one System Program
 transfer from `hana.solana.address` (its fee payer and only signer) to another account, in a legacy or v0
 transaction without lookup tables, as `SystemProgram.transfer` of `@solana/web3.js` or `getTransferSolInstruction` of
 `@solana/kit` makes it. Anything else is refused before the window opens (`4100`, `data.reason` says why:
 `solana_other_program`, `solana_not_one_instruction`, `solana_not_a_transfer`, `solana_lookup_tables`,
-`solana_other_fee_payer`, `solana_other_signers`, `solana_send_to_self`, `solana_zero_amount`). Message signing comes
-later.
+`solana_other_fee_payer`, `solana_other_signers`, `solana_send_to_self`, `solana_zero_amount`).
 
 `transaction` is the serialized transaction (`tx.serialize({ requireAllSignatures: false })`), as a `Uint8Array` or
 its base64. Its recent blockhash must be a current devnet one: get it from a devnet RPC just before. Journear checks it
@@ -2452,6 +2453,34 @@ button.onclick = async () => {
     transaction: tx.serialize({ requireAllSignatures: false }),
   });
   await connection.sendRawTransaction(Uint8Array.from(atob(signedTransaction), (c) => c.charCodeAt(0)));
+};
+```
+
+**Messages.** `hana.solana.signMessage({ message })` signs `message` (a `Uint8Array`, or a string signed as its UTF-8)
+exactly as given: Journear adds no prefix, as every Solana wallet signs a message, and `signedMessage` is always
+exactly the bytes you sent. On Solana a message is signed the same way as a transaction, so Journear signs only two
+kinds, 1 to 65,535 bytes:
+
+- **Readable text**: plain text the user can read in the window, as it will be signed. Not text that starts with a
+  tab or a line break, holds invisible or direction-changing characters, or holds the user's raw public key bytes
+  (the address in base58 is fine).
+- **An off-chain message** (the `\xffsolana offchain` form, version 0 or 1) whose only signer is
+  `hana.solana.address` and whose body is readable text. `hana.solana.offchainMessage(text)` builds a version 1 one for
+  you.
+
+Anything else is refused before the window opens (`4100`, `data.reason` says why): `solana_message_empty`,
+`solana_message_too_long`, `solana_message_not_text` (bytes that aren't readable text: hex or binary messages aren't
+signed), `solana_message_could_be_transaction`, `solana_message_reserved`, `solana_offchain_unsupported`,
+`solana_offchain_other_signers` (a message others must also sign). A "Sign In With Solana" message (first line
+`example.com wants you to sign in with your Solana account:`) shows "{App} wants you to sign in to example.com", with
+a warning when that isn't your page's site. The window shows the whole text. A message is never signed automatically;
+call it in your click handler before any `await`:
+
+```ts
+button.onclick = async () => {
+  const { signature, signedMessage, publicKey } = await hana.solana.signMessage({ message: 'Sign in to Example' });
+  // Your server checks it with any Ed25519 library: signature over signedMessage by publicKey.
+  await verifyOnServer(signature, signedMessage, publicKey);
 };
 ```
 

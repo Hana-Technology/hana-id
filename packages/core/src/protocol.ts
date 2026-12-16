@@ -337,9 +337,11 @@ export const PORT_METHODS = [
   /**
    * Solana: sent only by an SDK of SOLANA_SDK_MIN or later, to a vault that reported a Solana address (a build with
    * the manifest's `solana` switch on). Phase 1 signs a plain SOL send on devnet only; every other transaction is
-   * refused.
+   * refused. A message is signed only as readable text or an off-chain message for the user's address alone
+   * (solana/message.ts); everything else is refused before any window.
    */
   'solana_signTransaction',
+  'solana_signMessage',
   /**
    * The page asks for addresses before the wallet's key has confirmed them (`{mode: 'read-only'}`), for reading only.
    * Sent only by an SDK of 0.6.0 or later whose page set `unconfirmedAddresses: 'read-only'`, once the
@@ -364,6 +366,7 @@ export const SIGN_METHODS = [
   'near_signDelegateAction',
   'evm_sendSponsored',
   'solana_signTransaction',
+  'solana_signMessage',
 ] as const satisfies readonly PortMethod[];
 
 export type SignMethod = (typeof SIGN_METHODS)[number];
@@ -424,6 +427,12 @@ export interface PortParamsMap {
    * and only signer is the user's address. `network`: `devnet`, the only one phase 1 signs for.
    */
   solana_signTransaction: { network: SolanaNetwork; transaction: string };
+  /**
+   * `message`: base64 of the bytes to sign as they are (no prefix is added). Signed only when they are readable text or
+   * an off-chain message for the user's address alone, 1 to SOLANA_MESSAGE_MAX_BYTES bytes; the port takes any size up
+   * to the sign cap (an empty one included) so the vault can say why it refuses one.
+   */
+  solana_signMessage: { message: string };
   hana_unconfirmedAddresses: { mode: 'read-only' };
 }
 
@@ -574,6 +583,7 @@ const PARAMS: { [M in PortMethod]: (p: unknown) => PortParamsMap[M] | null } = {
     isPlainObject(p) && exactKeys(p, ['network', 'transaction']) && isSolanaNetwork(p.network) && isBase64(p.transaction, SOLANA_TX_BASE64_MAX) && base64Decode(p.transaction).length <= SOLANA_MAX_TRANSACTION_BYTES
       ? { network: p.network, transaction: p.transaction }
       : null,
+  solana_signMessage: (p) => (isPlainObject(p) && exactKeys(p, ['message']) && (p.message === '' || isBase64(p.message, XDR_MAX)) ? { message: p.message as string } : null),
   hana_unconfirmedAddresses: (p) => (isPlainObject(p) && exactKeys(p, ['mode']) && p.mode === 'read-only' ? { mode: 'read-only' } : null),
 };
 
@@ -634,7 +644,7 @@ export interface PortAddresses {
 }
 
 /**
- * The first SDK version that takes `solana` in PortAddresses and sends solana_signTransaction and
+ * The first SDK version that takes `solana` in PortAddresses and sends solana_signTransaction, solana_signMessage and
  * `hana_export({chain: 'solana'})`. The vault adds `solana` to the addresses only for an SDK whose `hana:hello` names
  * this version or later (an older SDK's validators refuse a key they don't know).
  */
@@ -829,6 +839,8 @@ export interface PortResultMap {
   evm_sendSponsored: { transactionHash: `0x${string}`; status: 'executed' };
   /** base58 64-byte signature (the transaction's id) and base64 of the signed wire transaction, ready to send. */
   solana_signTransaction: { signature: string; signedTransaction: string };
+  /** The signer's address and base58 of the 64-byte signature over the message bytes as they were sent. */
+  solana_signMessage: { address: string; signature: string };
   /**
    * `enabled`: whether this app may receive unconfirmed addresses (Journear's staff switched it on, and the SDK is new
    * enough). False changes nothing else: sign-in works as without the request.
@@ -959,6 +971,7 @@ const RESULTS: { [M in PortMethod]: (r: unknown) => boolean } = {
   near_signDelegateAction: (r) => isPlainObject(r) && exactKeys(r, ['signature', 'signedDelegateAction']) && isSig64Base64(r.signature) && isBase64(r.signedDelegateAction, APPROVAL_MESSAGE_MAX_BYTES),
   evm_sendSponsored: (r) => isPlainObject(r) && exactKeys(r, ['transactionHash', 'status']) && typeof r.transactionHash === 'string' && /^0x[0-9a-fA-F]{64}$/u.test(r.transactionHash) && r.status === 'executed',
   solana_signTransaction: (r) => isPlainObject(r) && exactKeys(r, ['signature', 'signedTransaction']) && isBase58Signature(r.signature) && isBase64(r.signedTransaction, SOLANA_TX_BASE64_MAX),
+  solana_signMessage: (r) => isPlainObject(r) && exactKeys(r, ['address', 'signature']) && isAddressFor('solana', r.address) && isBase58Signature(r.signature),
   hana_unconfirmedAddresses: (r) => isPlainObject(r) && exactKeys(r, ['enabled']) && typeof r.enabled === 'boolean',
 };
 
@@ -1617,6 +1630,7 @@ export const APPROVAL_KIND: Readonly<Record<SignMethod, ApprovalKind>> = {
   near_signDelegateAction: 'near_delegate',
   evm_sendSponsored: 'evm_sponsored',
   solana_signTransaction: 'solana_tx',
+  solana_signMessage: 'solana_message',
 };
 const isApprovalKind = (v: unknown): v is ApprovalKind => (APPROVAL_KINDS as readonly unknown[]).includes(v);
 
@@ -1944,6 +1958,8 @@ export function approvalChain(request: Extract<PortRequest, { method: SignMethod
  * - near_signMessage: NEP-413's u32le(2^31 + 413) ‖ borsh(Payload), no context (NEP-413 names no network)
  * - solana_signTransaction: the transaction's message (legacy or v0), what Ed25519 signs as it is, context
  *   {solanaNetwork}; a transaction that doesn't decode (solana/codec.ts, strict) throws
+ * - solana_signMessage: the message bytes, what Ed25519 signs as they are, no context (a message names no network);
+ *   the vault refuses any the message rule refuses (solana/message.ts) before any popup
  * - evm_sendSponsored: none here. Its subject (`@hana-id/core/evm-sponsor` encodeSponsorSubject, context {chainId})
  *   holds what the vault chooses (the delegate, the relayer, the nonces, the deadline, the gas floor) from the API's
  *   prepare answer and its own build manifest, so the vault builds it (sponsoredApprovalContent); this throws.
@@ -1977,6 +1993,8 @@ export function approvalContent(request: Extract<PortRequest, { method: SignMeth
       return { bytes: nep413Bytes(request.params), context: {} };
     case 'solana_signTransaction':
       return { bytes: decodeSolanaTransaction(base64Decode(request.params.transaction)).messageBytes, context: { solanaNetwork: request.params.network } };
+    case 'solana_signMessage':
+      return { bytes: base64Decode(request.params.message), context: {} };
     case 'evm_sendSponsored':
       throw new Error('A sponsored action’s approval subject is built by the vault (sponsoredApprovalContent)');
   }

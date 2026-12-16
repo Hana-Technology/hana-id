@@ -1128,6 +1128,8 @@ function typedData(decoded: Extract<DecodedApproval, { kind: 'eip712' }>, me: st
 
 /** EIP-4361's first line: `${scheme?}${domain} wants you to sign in with your Ethereum account:`. */
 const SIWE_FIRST_LINE = /^(?:(https?):\/\/)?([A-Za-z0-9.-]+(?::[0-9]{1,5})?) wants you to sign in with your Ethereum account:$/u;
+/** Sign In With Solana's first line, the same shape: `${scheme?}${domain} wants you to sign in with your Solana account:`. */
+const SIWS_FIRST_LINE = /^(?:(https?):\/\/)?([A-Za-z0-9.-]+(?::[0-9]{1,5})?) wants you to sign in with your Solana account:$/u;
 
 function hostOf(origin: string | undefined): string | null {
   if (!origin) return null;
@@ -1138,10 +1140,12 @@ function hostOf(origin: string | undefined): string | null {
   }
 }
 
-function message(kind: 'personal_sign' | 'stellar_message', text: string | null, ctx: SummaryContext): ApprovalSummary {
+function message(kind: 'personal_sign' | 'stellar_message' | 'solana_message', text: string | null, ctx: SummaryContext): ApprovalSummary {
   const base = { fee: null, network: null, lines: [] as SummaryText[] };
   if (text === null) return { ...base, headline: [APP, ' wants you to sign a message Journear can’t read'], warnings: [unreadableMessage()], explainable: false };
-  const siwe = kind === 'personal_sign' ? SIWE_FIRST_LINE.exec(text.split('\n', 1)[0] ?? '') : null;
+  // A sign-in message (EIP-4361 on EVM, Sign In With Solana on Solana): the same headline and domain warning.
+  const firstLine = text.split('\n', 1)[0] ?? '';
+  const siwe = kind === 'personal_sign' ? SIWE_FIRST_LINE.exec(firstLine) : kind === 'solana_message' ? SIWS_FIRST_LINE.exec(firstLine) : null;
   if (siwe) {
     const domain = siwe[2] as string;
     const host = hostOf(ctx.parentOrigin);
@@ -2518,6 +2522,9 @@ function summarize(decoded: DecodedApproval, ctx: SummaryContext): ApprovalSumma
       return typedData(decoded, ctx.address);
     case 'personal_sign':
     case 'stellar_message':
+      return message(decoded.kind, decoded.message.text, ctx);
+    case 'solana_message':
+      // Always readable (the message rule refused anything else); the text, or an off-chain message's body.
       return message(decoded.kind, decoded.message.text, ctx);
     case 'stellar_tx':
       return stellarTx(decoded, ctx.address);

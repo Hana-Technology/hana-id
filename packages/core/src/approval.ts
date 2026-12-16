@@ -30,6 +30,8 @@ export const APPROVAL_DIGEST_DOMAIN = 'hana-id/approve/v1';
  * - `near_message`: NEP-413's `u32le(2^31 + 413) ‖ borsh(Payload)` (its sha256 is signed).
  * - `solana_tx`: a Solana transaction message (legacy or v0), the bytes Ed25519 signs as they are; phase 1 signs only
  *   a plain SOL send (solana/codec.ts solanaPlainTransfer).
+ * - `solana_message`: the message bytes Ed25519 signs as they are: readable text or an off-chain message for the
+ *   user's address alone (solana/message.ts classifySolanaMessage). No context: a message names no network.
  * - `evm_sponsored`: a sponsored EVM action's subject (`@hana-id/core/evm-sponsor` encodeSponsorSubject):
  *   `utf8("hana-id/evm-sponsored/v1") ‖ rlp([chainId, account, delegate, authNonce, calls, executeNonce, deadline,
  *   relayer, minGas])`. The vault signs the Execute it describes and, when `authNonce` is set, the EIP-7702
@@ -48,6 +50,7 @@ export const APPROVAL_KINDS = [
   'near_delegate',
   'evm_sponsored',
   'solana_tx',
+  'solana_message',
 ] as const;
 export type ApprovalKind = (typeof APPROVAL_KINDS)[number];
 
@@ -56,7 +59,8 @@ export const APPROVAL_CHAINS: readonly ApprovalChain[] = ['stellar', 'evm', 'nea
 
 /**
  * Kinds no auto-approve policy can ever cover. The NEAR kinds are here because no policy format covers NEAR yet:
- * every NEAR request gets the approval popup; the same for Solana (never auto-approved at first). A sponsored EVM action is never auto-approved: its first one
+ * every NEAR request gets the approval popup; the same for Solana (never auto-approved at first; a Solana message never,
+ * as personal_sign). A sponsored EVM action is never auto-approved: its first one
  * also sets up the account (EIP-7702), and every one spends Journear's fee budget.
  */
 export const NEVER_AUTO_APPROVED_KINDS: ReadonlySet<ApprovalKind> = new Set([
@@ -68,6 +72,7 @@ export const NEVER_AUTO_APPROVED_KINDS: ReadonlySet<ApprovalKind> = new Set([
   'near_delegate',
   'evm_sponsored',
   'solana_tx',
+  'solana_message',
 ]);
 
 /** The NEAR networks a request may name. */

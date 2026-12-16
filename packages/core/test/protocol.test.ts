@@ -69,6 +69,7 @@ const VALID_PARAMS: Record<(typeof PORT_METHODS)[number], unknown> = {
   ...NEAR_PARAMS,
   evm_sendSponsored: { chainId: 84532, calls: [{ to: EVM, value: '0x0', data: '0x183ff085' }] },
   solana_signTransaction: { network: 'devnet', transaction: base64Encode(PLAIN_LEGACY()) },
+  solana_signMessage: { message: base64Encode(new TextEncoder().encode('Hello from Solana')) },
 };
 
 describe('port requests', () => {
@@ -121,6 +122,11 @@ describe('port requests', () => {
     ['solana_signTransaction', { network: 'devnet', transaction: base64Encode(new Uint8Array(1233)) }],
     ['solana_signTransaction', { network: 'devnet', transaction: base64Encode(PLAIN_LEGACY()), address: SOLANA_USER }],
     ['solana_signTransaction', { network: 'devnet', transaction: PLAIN_LEGACY() }],
+    ['solana_signMessage', {}],
+    ['solana_signMessage', { message: 'not base64' }],
+    ['solana_signMessage', { message: new Uint8Array([104, 105]) }],
+    ['solana_signMessage', { message: base64Encode(new Uint8Array([104, 105])), address: SOLANA_USER }],
+    ['solana_signMessage', { message: base64Encode(new Uint8Array([104, 105])), network: 'devnet' }],
     ['stellar_signTransaction', { xdr: 'not base64', networkPassphrase: TESTNET }],
     ['stellar_signTransaction', { xdr: XDR, networkPassphrase: '' }],
     ['stellar_signTransaction', { xdr: XDR, networkPassphrase: TESTNET, address: EVM }],

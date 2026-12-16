@@ -18,7 +18,8 @@ import { IDENTITY_MESSAGE_DOMAIN, IDENTITY_WALLET_DOMAIN, walletProofMessage } f
 import { CKD_PAYLOAD_PREFIX, CREATE_PROOF_PREFIX, SESSION_MESSAGE_DOMAIN, VAULT_MESSAGE_DOMAIN } from '../src/layouts.ts';
 import { recoverEvmAddress } from '../src/signers/evm.ts';
 import { decodeSolanaMessage, solanaPlainTransfer } from '../src/solana/codec.ts';
-import { signSolanaTransfer } from '../src/solana/sign.ts';
+import { signSolanaMessage, signSolanaTransfer } from '../src/solana/sign.ts';
+import { SOLANA_MESSAGE_REFUSALS, classifySolanaMessage } from '../src/solana/message.ts';
 import { messageOf, legacyWire, transfer as solTransfer } from './solana-fixtures.ts';
 import { PublicKey } from '@solana/web3.js';
 import { base58 } from '@scure/base';
@@ -472,6 +473,25 @@ describe('the Solana record', () => {
       const signed = signSolanaTransfer(s, message);
       expect(verifyWalletRecord(CTX, 'solana', { address: ADDR.solana, signature: base58.decode(signed.signature) })).toBeNull();
       expect(ed25519.verify(base58.decode(signed.signature), message, me.toBytes())).toBe(true);
+    } finally {
+      s.fill(0);
+    }
+  });
+
+  it('is never a Solana message signature: the message rule refuses every statement, and a message is no statement', () => {
+    // Every statement starts with "hana-id" (the reserved prefix), and holds a 0x00 byte (not display-safe text).
+    for (const chain of ['stellar', 'evm', 'near', 'solana'] as const) {
+      const st = walletRecordStatement(CTX, chain, ADDR[chain]);
+      expect(Buffer.from(st.subarray(0, 8)).toString()).toBe('hana-id/');
+      expect(classifySolanaMessage(st, ADDR.solana)).toEqual({ ok: false, reason: 'solana_message_reserved', message: SOLANA_MESSAGE_REFUSALS.solana_message_reserved });
+      expect(st.includes(0)).toBe(true);
+    }
+    const s = seed();
+    try {
+      expect(() => signSolanaMessage(s, statement)).toThrow(SOLANA_MESSAGE_REFUSALS.solana_message_reserved);
+      // And the other way round: a message the vault signs is not a record.
+      const signed = signSolanaMessage(s, new TextEncoder().encode('Sign in to Example'));
+      expect(verifyWalletRecord(CTX, 'solana', { address: ADDR.solana, signature: base58.decode(signed.signature) })).toBeNull();
     } finally {
       s.fill(0);
     }

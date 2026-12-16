@@ -36,7 +36,8 @@ A token a partner's call uses is listed together with its Sodax hub asset (the h
 The reader, the card, the hub-asset table and the upgrade check read whichever networks the data lists; a network is
 added with data and tests, no code. Each line below is reviewed like the rest of this page, signed by the Tech Lead
 alone ("Who"; an agent re-check is a check, not a signer), and its values are read from the chain (two providers),
-not only from Sodax's SDK config:
+not only from Sodax's SDK config. Arbitrum (chain 42161, relay id 23, read 2026-12-16 UTC) was added this way, after
+Base and Stellar; its two entries are unsigned:
 
 - **The network row** (`packages/core/src/sodax-networks.ts` `SODAX_NETWORKS`): id, name (what the card says: "On
   {name}", "Move USDC to {name}"), chain id, relay id and asset manager. The relay id is what the user's hub wallet
@@ -50,11 +51,23 @@ not only from Sodax's SDK config:
   list too. Once a network has tokens here, the reviewed reading treats it as a destination: a payout to it is read
   (no longer "Journear can't check who gets paid."), and still shows today's window until its entries are live.
 - **The upgrade record** (`scripts/lib/reviewed-programs-record.ts`): the network (keyed by its id, two providers of
-  different operators), its asset manager's proxy record and its owner Safe (`safe(id, singleton)` when its Safe runs
-  another singleton), with the block read in `read.at`. The check fails until the key, name, chain id and asset
-  manager agree with the network row, and while a network row has no record.
+  different operators), with the block read in `read.at`, and:
+  - on the network: its asset manager's proxy record, its owner Safe recorded on that same network (`safe(id,
+    singleton)` when its Safe runs another singleton; the same Safe address recorded on another network doesn't
+    count), and, for an EVM network, the message layer and its validator words (`chainId` the relay id, the list and
+    the threshold);
+  - on Sonic: the hub asset manager's `relayMode[relay id]` and `spokeAssetManager[relay id]` words, an
+    `assets[relay id][spoke token]` word and a hub-asset token record for each of its tokens, and the message layer's
+    `perChainValidatorConfig[relay id]` list and threshold.
+  The check fails until the key, name, chain id and asset manager agree with the network row, and while any of these
+  is missing. An EVM network's asset manager and message layer each run an implementation at their own address:
+  compare its code with Base's reviewed one (Arbitrum's are Base's byte for byte but for the places the code holds its
+  own address; Sourcify has no entry for Arbitrum's message layer address itself), or review it whole.
 - **Its entries** (`packages/core/src/reviewed-programs.ts`): `sodax-{id}-swap` and, with a vault member,
-  `sodax-{id}-bridge`, unsigned (`review: null`). An entry covers what its network sends; a card shows only when the
+  `sodax-{id}-bridge`, unsigned (`review: null`). Their `code` lists are built from the tables, per destination: the
+  source network's own records, the hub's, and each destination's (for a swap, every network with tokens; for a
+  bridge, every vault member), so adding a network adds its records to every entry, and every signed entry's records
+  change: it needs signing again. An entry covers what its network sends; a card shows only when the
   destination network's own entry of the same reading is live too (`destinationCovered`), so both ends are reviewed.
   The Tech Lead signing a new network's entries turns on every route between it and the networks already live.
 - **The mainnet demo** reads with its own listing (`MAINNET_DEMO`): a network is in the demo only when that listing

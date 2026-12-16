@@ -17,6 +17,10 @@ import type { ApprovalSubject } from '@hana-id/core';
 import { routeReviewedPrograms } from '../src/browser-routes.ts';
 import { EVM_CHAIN_ID, PARTNER_ORIGIN, VAULT_ORIGIN } from '../src/stack.ts';
 import { clickLauncher, expect, fontsLoaded, login, newApp, openPartner, runAction, test } from './fixtures.ts';
+
+/** A relay id no chain in Sodax's config uses: W7's "a chain Journear has no reading for". */
+const NO_SODAX_RELAY = 999;
+import { SODAX_NETWORKS } from '../../../packages/core/src/sodax-networks.ts';
 import { EVM_USER, FIXTURE_FEE_RECEIVER, SAMPLE_FIXTURES, WALLETS, baseDepositTo, baseSwapWith, bridgeFixture, evmSubject, feeEntry, subjectOf, swapFixture } from '../../../packages/core/test/sodax-subjects.ts';
 
 const SHOTS = process.env.HANA_SHOTS_DIR;
@@ -102,11 +106,23 @@ test('reviewed program calls: the Sodax cards and their red lines in the real wi
   await expect(anyway).toBeVisible();
   await save(popup, 'red-w8-hub-wallet-not-yours');
 
-  // W7: what it pays out arrives on a chain Journear has no reading for.
-  await inject(popup, evmSubject(baseSwapWith(swapFixture('Base USDC → Stellar XLM'), (i) => ({ ...i, dstChain: 23n, dstAddress: EVM_USER.toLowerCase() as `0x${string}` }))), null);
+  // W7: what it pays out arrives on a chain Journear has no reading for: relay id 999, which no chain in Sodax's
+  // config uses (its ids run 1 to 30, then 48, 60, 66, 133, 146 and larger), so no network Journear adds can take it.
+  expect(SODAX_NETWORKS.map((n) => n.relayChainId)).not.toContain(NO_SODAX_RELAY);
+  const toRelay = (dstChain: bigint) => evmSubject(baseSwapWith(swapFixture('Base USDC → Stellar XLM'), (i) => ({ ...i, dstChain, dstAddress: EVM_USER.toLowerCase() as `0x${string}` })));
+  await inject(popup, toRelay(BigInt(NO_SODAX_RELAY)), null);
   await expect(popup.locator('.risk-title').first()).toHaveText('Journear can’t check who gets paid.');
   await expect(anyway).toBeVisible();
   await save(popup, 'red-w7-chain-not-checked');
+
+  // Relay id 23 is Arbitrum's, a network the reviewed reading has: a payout there is read, so no W7. Without the vault's
+  // ownAddresses the window can't tell the receiver is the user's, so it is today's red, as for any receiver it can't check.
+  expect(SODAX_NETWORKS.find((n) => n.relayChainId === 23)?.id).toBe('arbitrum');
+  await inject(popup, toRelay(23n), null);
+  await expect(popup.locator('.risk-title').first()).toContainText('Journear can’t check what this does');
+  await expect(popup.getByText('Journear can’t check who gets paid.')).toHaveCount(0);
+  await expect(popup.locator('section.moves')).toHaveCount(0);
+  await expect(anyway).toBeVisible();
 
   // Piece D: a swap with the SDK's 1% partner fee reads as the card with its "Fee" row (no amber at exactly 1%); a 12%
   // fee adds the amber line W9. (The fixture's swap entries' reviews cover the fee; every real entry is unsigned.)

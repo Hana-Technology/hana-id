@@ -14,7 +14,7 @@ const configOf = (key: string): Spoke => (spokeChainConfig as unknown as Record<
 const tokensOf = (key: string) => Object.values(configOf(key).supportedTokens);
 
 /** Each Sodax network of Journear's table, by its id, as @sodax/types keys it. A network missing here fails the test. */
-const SODAX_KEYS: Readonly<Record<string, string>> = { base: ChainKeys.BASE_MAINNET, stellar: ChainKeys.STELLAR_MAINNET };
+const SODAX_KEYS: Readonly<Record<string, string>> = { base: ChainKeys.BASE_MAINNET, stellar: ChainKeys.STELLAR_MAINNET, arbitrum: ChainKeys.ARBITRUM_MAINNET };
 const keyOf = (network: string): string => {
   const key = Object.hasOwn(SODAX_KEYS, network) ? SODAX_KEYS[network] : undefined;
   if (!key) throw new Error(`no @sodax/types key for the Sodax network ${network}`);

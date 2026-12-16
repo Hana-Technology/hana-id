@@ -3065,7 +3065,9 @@ const evmProvider = createSodaxEvmProvider(hana, { chainId: 8453, rpcUrl });    
   address; a silent connect opens nothing; where Solana is off it rejects with `4100`. Disconnect forgets the account
   in that list only: the user stays signed in. It signs one transaction (legacy or v0) or one message per call, on
   `solana:devnet` only, each in the approval window; `signAndSendTransaction` and `signIn` aren't offered (the wallet
-  adapter sends through your app's own connection). Only a plain SOL send or a token send is signed: anything else,
+  adapter sends through your app's own connection). The wallet adapter's `sendTransaction` takes the chain from your
+  connection's RPC URL, which must contain `devnet` (`https://api.devnet.solana.com` does); another URL makes it ask for mainnet, which
+  it refuses before the wallet sees the request. Only a plain SOL send or a token send is signed: anything else,
   every Sodax swap, deposit or message among them, is refused before any window with `4100` and the same
   `data.reason` and words as `hana.solana.signTransaction` ([section 8](#8-signing); Sodax's calls are
   `solana_not_one_instruction`). Sodax itself runs on Solana mainnet, which Journear doesn't sign for yet, so in a
@@ -3081,8 +3083,9 @@ const evmProvider = createSodaxEvmProvider(hana, { chainId: 8453, rpcUrl });    
   call tries again). Call it once after `createHana`, only where Journear has told you Sui is on. Connect and
   disconnect behave as for Solana (above); where Sui is off connect rejects with `4100`. Its account carries the
   user's Sui address and public key, on `sui:testnet` only. `sui:signTransaction` and `sui:signPersonalMessage`, one per
-  call, each in the approval window; `signAndExecuteTransaction` isn't offered (dapp-kit sends through your app's own
-  client). Only a plain SUI send or a token send (`hana.sui.tokenSend` builds one) is signed: anything else, every
+  call, each in the approval window; `signAndExecuteTransaction` isn't offered, and dapp-kit's own
+  `signAndExecuteTransaction` needs it (no fallback): sign with dapp-kit's `signTransaction`, then execute through your
+  own client. Only a plain SUI send or a token send (`hana.sui.tokenSend` builds one) is signed: anything else, every
   Sodax swap, deposit or message among them, is refused before the vault with `4100` and the same `data.reason` and
   words as `hana.sui.signTransaction` ([section 8](#8-signing); Sodax's calls are `sui_move_call`), and another chain
   with `sui_other_network`. Sodax itself runs on Sui mainnet, and dapp-kit lists only wallets on the app's network,

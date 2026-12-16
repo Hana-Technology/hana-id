@@ -1156,7 +1156,9 @@ It shows, per testnet env, with a verdict first and details one click away:
   <db> --remote`, which in wrangler 4.151.1 may run `CREATE TABLE IF NOT EXISTS` for the migrations table: a no-op on
   a database that has it (every deployed one), but not strictly a read. A HEAD request never runs it (405); after
   180 s the read is stopped, wrangler and anything it started with it (its whole process group), and Ctrl-C, a kill or
-  closing the terminal (SIGHUP) stops a read still running the same way.
+  closing the terminal (SIGHUP) stops a read still running the same way: SIGTERM to the group, SIGKILL 1 s later. A
+  second Ctrl-C (or any second stop signal) ends the console at once, after a SIGKILL to the group; and however the
+  console exits within that second (or crashes), its exit sends the SIGKILL first, so no wrangler is left running.
 - **The deploy**: a running `deploy:all` or `deploy:env` on this machine, leg by leg (install, plan, confirm,
   databases, Workers with each one's time, checks, tag), when it waits for you in the terminal, and after a stop:
   what stopped, what is live and the command to resume (deploy:env's own `--from`/`--only` line), with the end of that

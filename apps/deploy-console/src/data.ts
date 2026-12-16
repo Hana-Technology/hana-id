@@ -2,6 +2,7 @@
 // reads, the run records), a short cache so several tabs don't multiply the reads, and the wrangler reads in a child
 // process (./wrangler-read.ts) one at a time per env.
 import { spawn } from 'node:child_process';
+import { constants as osConstants } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { repoRoot } from '@hana-id/env';
@@ -21,6 +22,8 @@ export const WRANGLER_TIMEOUT_MS = 180_000;
 
 /** The wrangler reads running now, by process group (each child leads its own). */
 const running = new Set<number>();
+/** The groups sent SIGTERM by stopWranglerReads whose SIGKILL hasn't been sent yet. */
+const escalating = new Set<number>();
 
 /** Stops a child's whole process group (the child, wrangler, and anything wrangler started): nothing is left behind. */
 function killGroup(pid: number, signal: NodeJS.Signals): void {
@@ -31,29 +34,63 @@ function killGroup(pid: number, signal: NodeJS.Signals): void {
   }
 }
 
+/** SIGKILL, now, to every wrangler read's group still running or still waiting for its SIGKILL. */
+export function killWranglerReadsNow(): void {
+  for (const pid of new Set([...running, ...escalating])) killGroup(pid, 'SIGKILL');
+  escalating.clear();
+}
+
+let exitHooked = false;
+/**
+ * However the console ends (its stop, a crash, a second Ctrl-C), it never leaves a read behind: on exit every group
+ * still running or still in its grace gets SIGKILL, synchronously, before the process is gone.
+ */
+function killReadsOnExit(): void {
+  if (exitHooked) return;
+  exitHooked = true;
+  process.on('exit', killWranglerReadsNow);
+}
+
 /**
  * Stops every wrangler read still running: SIGTERM to each one's process group, then SIGKILL after `graceMs` for what
- * is left (they are in their own groups, so the terminal's signal doesn't reach them).
+ * is left (they are in their own groups, so the terminal's signal doesn't reach them). Should the console exit within
+ * the grace, its exit sends that SIGKILL at once (killReadsOnExit).
  */
 export function stopWranglerReads(graceMs = 1_000): void {
   const pids = [...running];
-  for (const pid of pids) killGroup(pid, 'SIGTERM');
-  if (pids.length) setTimeout(() => pids.forEach((pid) => killGroup(pid, 'SIGKILL')), graceMs);
+  for (const pid of pids) {
+    escalating.add(pid);
+    killGroup(pid, 'SIGTERM');
+  }
+  if (pids.length)
+    setTimeout(() => {
+      for (const pid of pids) {
+        if (!escalating.delete(pid)) continue;
+        killGroup(pid, 'SIGKILL');
+      }
+    }, graceMs);
 }
 
 /** The signals that stop the console: Ctrl-C, a kill, and the terminal closing (PR 441's follow-up, 5). */
 export const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
 
-/** Calls `stop` once, on the first of STOP_SIGNALS, after stopping the wrangler reads. */
+/**
+ * Calls `stop` once, on the first of STOP_SIGNALS, after stopping the wrangler reads. A second stop signal (Ctrl-C
+ * pressed again) ends the console at once, as it did before, but SIGKILLs the reads' groups first: before, the second
+ * signal's default action ended the console within the grace and left a read that ignored SIGTERM running.
+ */
 export function onStopSignals(stop: () => void): void {
   let done = false;
-  const once = () => {
-    if (done) return;
+  const onSignal = (sig: NodeJS.Signals) => {
+    if (done) {
+      killWranglerReadsNow();
+      process.exit(128 + (osConstants.signals[sig] ?? 0));
+    }
     done = true;
     stopWranglerReads();
     stop();
   };
-  for (const sig of STOP_SIGNALS) process.once(sig, once);
+  for (const sig of STOP_SIGNALS) process.on(sig, onSignal);
 }
 
 /**
@@ -65,7 +102,10 @@ export function runWranglerRead(env: string, o: { file?: string; timeoutMs?: num
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [...(o.execArgv ?? process.execArgv), o.file ?? WRANGLER_READ, env], { cwd: repoRoot, stdio: ['ignore', 'pipe', 'ignore'], detached: true });
     const pid = child.pid;
-    if (pid !== undefined) running.add(pid);
+    if (pid !== undefined) {
+      running.add(pid);
+      killReadsOnExit();
+    }
     const chunks: Buffer[] = [];
     let size = 0;
     child.stdout!.on('data', (b: Buffer) => {

@@ -1,5 +1,5 @@
 // The console's small parts (D1086): which envs, its arguments, the git reads, the cache, the wrangler reads.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadEnv } from '@hana-id/env';
@@ -12,6 +12,26 @@ import { consoleEnvs, consoleManifest } from '../src/envs.ts';
 import { commitsAhead, deployTags, here, resolveCommit } from '../src/git.ts';
 import { readViaWrangler } from '../src/wrangler-read.ts';
 import { tempDir } from './temp.ts';
+
+/**
+ * Whether the process still runs. kill(pid, 0) also succeeds on a zombie (dead, its parent gone, not yet reaped by
+ * launchd or init, which under load can lag), so ps's state Z counts as gone.
+ */
+function runs(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+  const stat = spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim();
+  return stat !== '' && !stat.startsWith('Z');
+}
+
+/** Waits up to 2 s for the process to be gone (each SIGKILL was sent before this is called). */
+async function gone(pid: number): Promise<boolean> {
+  for (let i = 0; i < 40 && runs(pid); i++) await new Promise((r) => setTimeout(r, 50));
+  return !runs(pid);
+}
 
 const m = loadEnv('sandbox-dev');
 const sandboxText = JSON.stringify(m);
@@ -126,7 +146,7 @@ describe('runWranglerRead: a child that prints one JSON line', () => {
   it('on the time limit the whole process group goes, grandchild included', { retry: 0 }, async () => {
     const pidFile = join(tempDir(), 'grandchild.pid');
     const body = `
-      import { spawn } from 'node:child_process';
+      import { spawn, spawnSync } from 'node:child_process';
       import { writeFileSync } from 'node:fs';
       const g = spawn(process.execPath, ['-e', 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000)'], { stdio: 'ignore' });
       writeFileSync(${JSON.stringify(pidFile)}, String(g.pid));
@@ -138,25 +158,22 @@ describe('runWranglerRead: a child that prints one JSON line', () => {
     // The grandchild ignores SIGTERM, as a stuck wrangler might: the group's SIGKILL after the grace ends it.
     await expect(runWranglerRead('x', { execArgv: [], timeoutMs: 500, graceMs: 200, file: f })).rejects.toThrow(/stopped/u);
     const gpid = Number(readFileSync(pidFile, 'utf8'));
-    const alive = () => {
-      try {
-        process.kill(gpid, 0);
-        return true;
-      } catch {
-        return false;
-      }
-    };
-    for (let i = 0; i < 50 && alive(); i++) await new Promise((r) => setTimeout(r, 50));
-    expect(alive()).toBe(false);
+    expect(await gone(gpid)).toBe(true);
   });
 });
 
 describe('the terminal closing stops a running wrangler read (PR 441\'s follow-up, 5)', () => {
-  it.each(['SIGHUP', 'SIGINT', 'SIGTERM'] as const)('%s: the read\'s whole process group goes', { retry: 0, timeout: 20_000 }, async (sig) => {
+  /**
+   * A console with one read running, whose child starts a grandchild (wrangler's place) that ignores SIGTERM, as a stuck
+   * one might. As in main.ts, the stop handlers are in place before the read starts (main.ts starts a read only on a
+   * request, after them): a console that started the read first could take the signal before its handlers, under load,
+   * and be ended by the signal's default action with the read left running, which is what this test once did.
+   */
+  async function consoleWithRead(stopBody: string) {
     const dir = tempDir();
     const pidFile = join(dir, 'grandchild.pid');
+    const stoppedFile = join(dir, 'stopped');
     const childFile = join(dir, 'child.mjs');
-    // The read's child starts a grandchild (wrangler's place) that ignores SIGTERM, as a stuck one might.
     writeFileSync(
       childFile,
       `import { spawn } from 'node:child_process';
@@ -168,28 +185,75 @@ describe('the terminal closing stops a running wrangler read (PR 441\'s follow-u
     const consoleFile = join(dir, 'console.mts');
     writeFileSync(
       consoleFile,
-      `import { onStopSignals, runWranglerRead } from ${JSON.stringify(join(import.meta.dirname, '..', 'src', 'data.ts'))};
+      `import { writeFileSync } from 'node:fs';
+       import { onStopSignals, runWranglerRead } from ${JSON.stringify(join(import.meta.dirname, '..', 'src', 'data.ts'))};
+       onStopSignals(() => {
+         writeFileSync(${JSON.stringify(stoppedFile)}, '');
+         ${stopBody}
+       });
        runWranglerRead('x', { execArgv: [], file: ${JSON.stringify(childFile)}, timeoutMs: 60_000 }).catch(() => {});
-       onStopSignals(() => setTimeout(() => process.exit(0), 1_500));
        setInterval(() => {}, 1000);`,
     );
     const proc = spawn(process.execPath, ['--import', 'tsx', consoleFile], { cwd: join(import.meta.dirname, '..'), stdio: 'ignore' });
-    const exited = new Promise<void>((r) => proc.on('exit', () => r()));
-    for (let i = 0; i < 200 && !existsSync(pidFile); i++) await new Promise((r) => setTimeout(r, 50));
-    const gpid = Number(readFileSync(pidFile, 'utf8'));
-    const alive = () => {
-      try {
-        process.kill(gpid, 0);
-        return true;
-      } catch {
-        return false;
+    const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((r) => proc.on('exit', (code, signal) => r({ code, signal })));
+    // The pid file can be seen before its pid is written: wait for a whole pid.
+    let gpid = 0;
+    for (let i = 0; i < 200 && !(gpid > 0); i++) {
+      if (existsSync(pidFile)) gpid = Number(readFileSync(pidFile, 'utf8'));
+      if (!(gpid > 0)) await new Promise((r) => setTimeout(r, 50));
+    }
+    expect(gpid).toBeGreaterThan(0);
+    expect(runs(gpid)).toBe(true);
+    const cleanUp = () => {
+      for (const pid of [proc.pid, gpid]) {
+        try {
+          if (pid) process.kill(pid, 'SIGKILL');
+        } catch {
+          // gone
+        }
       }
     };
-    expect(alive()).toBe(true);
-    proc.kill(sig);
-    await exited;
-    for (let i = 0; i < 40 && alive(); i++) await new Promise((r) => setTimeout(r, 50));
-    expect(alive()).toBe(false);
+    return { proc, exited, gpid, stopped: () => existsSync(stoppedFile), cleanUp };
+  }
+
+  it.each(['SIGHUP', 'SIGINT', 'SIGTERM'] as const)('%s: the read\'s whole process group goes', { retry: 0, timeout: 20_000 }, async (sig) => {
+    // Its stop ends the console after the grace (main.ts's ends once the reads' groups are gone).
+    const c = await consoleWithRead('setTimeout(() => process.exit(0), 1_500);');
+    try {
+      c.proc.kill(sig);
+      expect(await c.exited).toEqual({ code: 0, signal: null });
+      expect(await gone(c.gpid)).toBe(true);
+    } finally {
+      c.cleanUp();
+    }
+  });
+
+  it.each([
+    ['SIGINT', 'SIGINT', 130],
+    ['SIGHUP', 'SIGTERM', 143],
+  ] as const)('%s, then %s within the grace: the console ends at once, the group SIGKILLed first', { retry: 0, timeout: 20_000 }, async (first, second, code) => {
+    const c = await consoleWithRead('');
+    try {
+      c.proc.kill(first);
+      for (let i = 0; i < 200 && !c.stopped(); i++) await new Promise((r) => setTimeout(r, 20));
+      expect(c.stopped()).toBe(true);
+      c.proc.kill(second);
+      expect(await c.exited).toEqual({ code, signal: null });
+      expect(await gone(c.gpid)).toBe(true);
+    } finally {
+      c.cleanUp();
+    }
+  });
+
+  it('a console that exits within the grace still leaves no read behind', { retry: 0, timeout: 20_000 }, async () => {
+    const c = await consoleWithRead('process.exit(0);');
+    try {
+      c.proc.kill('SIGTERM');
+      expect(await c.exited).toEqual({ code: 0, signal: null });
+      expect(await gone(c.gpid)).toBe(true);
+    } finally {
+      c.cleanUp();
+    }
   });
 });
 

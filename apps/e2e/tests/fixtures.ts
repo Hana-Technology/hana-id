@@ -10,6 +10,7 @@ import { type BrowserContext, type Frame, type FrameLocator, type Locator, type 
 import { routeStubs } from '../src/browser-routes.ts';
 import { CLOCK_HEADER, e2eNow, runClockOffsetMs } from '../src/clock-offset.ts';
 import { GOOGLE_AUTH_URL, GoogleStub, stackGoogleKey } from '../src/google-stub.ts';
+import { hostNetworkNote, isHostNetworkChange } from '../src/host-network.ts';
 import type { AppSpec as ServerAppSpec } from '../src/server/api.ts';
 import {
   API_URL,
@@ -108,7 +109,7 @@ export async function pinClock(page: Page, google: GoogleStub, atMs: number): Pr
 /** The Hana origins: none of their responses may set a cookie, and none may hold one after a test. */
 const HANA_ORIGINS: readonly string[] = [VAULT_ORIGIN, AUTH_ORIGIN, new URL(API_URL).origin, LIVE_VAULT_ORIGIN, LIVE_AUTH_ORIGIN, LIVE_API_URL];
 
-export const test = base.extend<{ google: GoogleStub; requests: RequestLog; noCookies: void }>({
+export const test = base.extend<{ google: GoogleStub; requests: RequestLog; noCookies: void; hostNetwork: void }>({
   google: [
     async ({ context }, use) => {
       const google = new GoogleStub({ key: stackGoogleKey(API_URL) });
@@ -120,6 +121,23 @@ export const test = base.extend<{ google: GoogleStub; requests: RequestLog; noCo
     { auto: true },
   ],
   requests: [async ({ context }, use) => use(new RequestLog(context)), { auto: true }],
+  // The machine's network changing mid-test (src/host-network.ts): Chromium fails the context's waiting requests with
+  // net::ERR_NETWORK_CHANGED, loopback ones too. A test that failed after one says so beside its own error; a test that
+  // passed anyway gets an annotation. Never a retry or a longer wait (D985): the cause is the machine's, and named.
+  hostNetwork: [
+    async ({ context }, use, testInfo) => {
+      const failed: string[] = [];
+      context.on('requestfailed', (r) => {
+        if (isHostNetworkChange(r.failure()?.errorText)) failed.push(r.url());
+      });
+      await use();
+      const note = hostNetworkNote(failed);
+      if (note === null) return;
+      testInfo.annotations.push({ type: 'host-network-changed', description: note });
+      if (testInfo.status !== testInfo.expectedStatus) throw new Error(note);
+    },
+    { auto: true },
+  ],
   // No Hana page or API response sets a cookie (docs/security.md): checked on every response of every test, and no
   // cookie exists for a Hana origin at the end (a script can't have set one either).
   noCookies: [

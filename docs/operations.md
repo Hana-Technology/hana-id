@@ -1238,6 +1238,77 @@ corepack pnpm deploy:env <env> --dry-run
 corepack pnpm deploy:env <env>
 ```
 
+**`deploy:env <env> --strict`** (opt-in, for the rehearsal below; D1094): every Worker step's `wrangler deploy` gets
+wrangler's `--strict`, and the Worker steps run **without a terminal** (piped, like install and the checks), because
+wrangler 4.151.1 applies `--strict` only when it can't ask: on a terminal it asks its usual question instead. So a
+Worker changed outside our deploy (edited in the dashboard, last updated through the script API, a var or binding with
+the name of one of its secrets, a Workflow of another Worker) **stops its step before the upload** (exit 1, wrangler's
+`Aborting the upload operation because of conflicts`), and the run stops there:
+`wrangler stopped this step because of a change made outside our deploy (strict mode). Nothing was uploaded for <worker>.`,
+then `What wrangler found: <the reason>.` and the command to go on, `deploy:env <env> --from <step>` **without**
+`--strict` (wrangler then shows the change on the terminal and asks, as in every deploy). A failure of any other kind
+resumes with `--strict`. How the flag reaches wrangler: `run deploy --strict` (pnpm hands it to the script's last
+command: the deploy wrapper, which passes it on and first prints `Strict deploy of Worker <name>: …`, or demo's and
+stamps' own `wrangler deploy`); the pages run two deploys, so they run `deploy:pages:strict`, the same script with
+`--strict` on both (a test holds the two scripts together). All ten Worker steps use `wrangler deploy` (none uses
+`wrangler pages deploy`), and 4.151.1's `wrangler deploy --help` lists `--strict`, so every step takes it. Two of
+wrangler's questions have no strict stop and are answered yes without a terminal: a gradual rollout in progress is
+replaced, and a custom domain or DNS record held by another Worker is taken over (the plan says so in its `!!!
+--strict` lines; phase 2 adds checks for both). So, before anything runs, `--strict` is **refused** (PR 452's
+security review) for an env that isn't `sandbox*`, with `HANA_DEMO_ORIGIN` or `HANA_STAMPS_ORIGIN` set in the shell,
+and when any address the Worker steps deploy to (`apiUrl`, `vaultOrigin`, `authOrigin`, `emailIssuer.url`,
+`console.origin`, `console.authOrigin`, `files.origin`, `admin.origin`, `watchdog.url`) is off `workers.dev`: then no
+Worker has a custom domain, so the takeover can't happen. Without `--strict` nothing changes (the same commands, run on the
+terminal; `scripts/test/deploy-env.test.ts`). `deploy:all` has no `--strict`: for the rehearsal use the step-by-step
+commands.
+
+#### Strict rehearsal (D1094)
+
+Once, at the next sandbox-dev deploy, before deploy console phase 2 is built: deploy with `--strict` to see whether our
+own tools leave a Worker in a state that stops every strict deploy (for example "last updated through the script API"
+after `env-secrets`). `deploy:env` deploys only `origin/develop` or a deploy tag, so the flag has to reach `develop` (the
+release after this branch merges into `next`) before the rehearsal. In your own terminal, from the checkout you deploy
+from:
+
+1. As for any deploy: `git fetch origin --tags`, `git checkout develop && git pull --ff-only`, then
+   `corepack pnpm verify --full`.
+2. `corepack pnpm deploy:prepare sandbox-dev`; then `corepack pnpm deploy:migrate sandbox-dev` if it lists database
+   changes, and the release's secrets with `env-secrets` if its section names any (as usual: a secret uploaded now is
+   part of what the rehearsal tests).
+3. Check the two things `--strict` doesn't cover. **Custom domains**: nothing to check by hand. `deploy:env` refuses
+   `--strict` while `HANA_DEMO_ORIGIN` or `HANA_STAMPS_ORIGIN` is set (unset them) or while any Worker address in
+   `envs/sandbox-dev.json` is off `workers.dev` (all are today). **Gradual rollouts** (wrangler would replace one
+   without asking): from the repository root, after `deploy:prepare` (the configs are generated), each Worker must
+   show one version at `"percentage": 100`; two versions means a rollout is in progress: finish it or roll it back
+   in the dashboard first. A file that doesn't exist yet is a site never deployed from this checkout: skip it.
+
+   ```sh
+   for c in apps/files/wrangler.jsonc apps/api/wrangler.jsonc apps/api/wrangler.vault.jsonc apps/api/wrangler.auth.jsonc apps/email-issuer/wrangler.jsonc apps/console/wrangler.jsonc apps/console-auth/wrangler.jsonc apps/admin/wrangler.jsonc apps/demo/wrangler.jsonc apps/stamps/wrangler.jsonc apps/watchdog/wrangler.jsonc; do
+     [ -f "$c" ] || { echo "$c: none (skip)"; continue; }
+     echo "== $c"; CLOUDFLARE_ACCOUNT_ID="$(node -p "require('./envs/sandbox-dev.json').cloudflare.accountId")" corepack pnpm --dir apps/api exec wrangler deployments status --json -c "$PWD/$c"
+   done
+   ```
+4. `corepack pnpm deploy:env sandbox-dev --strict`. Read the plan's `!!! --strict` lines, then type `sandbox-dev`.
+5. Read the result:
+   - **`OK: every piece of sandbox-dev runs <commit>`**: no Worker stopped. The deploy is done and tagged as usual.
+   - **`FAILED at <step>: wrangler stopped this step because of a change made outside our deploy (strict mode).
+     Nothing was uploaded for <worker>.`**: that Worker would stop every strict deploy. The next line, `What wrangler
+     found: …`, says why; the step's log (`.secrets/sandbox-dev/runs/<run id>/<nn>-<step>.log`, named by the `Logs:`
+     line) has wrangler's warning (for a dashboard change, the difference). Workers before it in the table passed
+     under strict. To check the rest under strict too: `corepack pnpm deploy:env sandbox-dev --only <step>` (no
+     `--strict`: wrangler shows the same warning and asks; answer `y` only if the change is ours, such as the script
+     API after `env-secrets`, otherwise `n` and stop), then `corepack pnpm deploy:env sandbox-dev --from <the next
+     step> --strict`. Repeat at each stop. To just finish instead, run the printed command (`--from <step>`, no
+     `--strict`). **After `n` to a dashboard-change question** wrangler asks next "Would you like to update the local
+     config file with the remote values?", which **defaults to yes**: answer `n` there too (a yes writes the
+     dashboard's values into the generated `wrangler.jsonc`, which git ignores; run the app's `gen sandbox-dev` again
+     to undo it).
+   - **Any other `FAILED`**: as "If it stops" under "One-command deploy"; the printed command keeps `--strict`.
+6. Send back (to the session building phase 2): for each stop, the step, the Worker, the `What wrangler found` line
+   and wrangler's `▲ [WARNING]` text from its log (it holds no secret values: wrangler never prints them); what you
+   did to the env since the last deploy (`env-secrets`, dashboard edits); whether each Worker ended deployed; and the
+   final `OK` or `FAILED` line with the summary table (`summary.txt` in the same folder).
+
 ### One-command deploy (`pnpm deploy:env`, D958)
 
 `corepack pnpm deploy:env <env>` deploys every Worker and site of a testnet env from the checkout it runs in, in the
@@ -1372,7 +1443,8 @@ which.
 `check-watchdog`: its D1 is then not read either) and deploy and check it by hand, logged in to that account.
 
 **Options.** `--dry-run`; `--yes` (no question); `--from <step>` (deploy from that step on); `--only <step,…>` (only
-those). Steps: files, api, pages, email-issuer, console, console-auth, admin, demo, stamps, watchdog, check,
+those); `--strict` (each Worker deploy with wrangler's `--strict`, run without a terminal: "Simpler deploy" above,
+"Strict rehearsal (D1094)"). Steps: files, api, pages, email-issuer, console, console-auth, admin, demo, stamps, watchdog, check,
 check-watchdog, check-near-reviewed. Install, the gens and the pre-flight run every time (local files and reads only).
 
 #### If it stops

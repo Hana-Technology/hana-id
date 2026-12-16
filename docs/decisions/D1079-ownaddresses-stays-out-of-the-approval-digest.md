@@ -1,5 +1,5 @@
 ### D1079. ownAddresses stays out of the approval digest
-- Date 2026-12-15 · Status: **decided while building; to confirm with the Tech Lead** · Branch:
+- Date 2026-12-15 · Status: **decided while building; confirmed by the Tech Lead 2026-12-16 (relayed via the hana-id-decisions session: "yes, keep it as built")** · Branch:
   `feat/sodax-own-addresses`
 - **Decision.** The `ownAddresses` field the vault sends beside a Sodax swap or bridge (Sodax rows piece B) is not
   part of the approval digest (`hana-id/approve/v1` binds id, kind, chain, address, origin, context and bytes,

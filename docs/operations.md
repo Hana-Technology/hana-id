@@ -1165,7 +1165,18 @@ It shows, per testnet env, with a verdict first and details one click away:
   the council's open proposals with who voted and how many are needed, and the next `contract:*` command
   (contract-upgrade's `readChain`, `chainProblems` and `nextStep`, public NEAR views only), and whether the next
   `deploy:all` would refuse over the contract (its own `contractState` at `origin/develop`).
-- **History**: this machine's run records and the env's deploy tags (the shared record, D1051), newest first.
+- **A standalone `deploy:prepare` or `deploy:migrate`** (D1093) in the deploy's place, leg by leg (prepare: app names,
+  waiting changes, secrets, restore points, the ledger snapshot; migrate: still waiting, confirm, the ledger snapshot,
+  restore points, each database's apply, the ledger check), and after a stop which databases changed and which may be
+  partly changed, also when it threw or was killed during an apply (the restore commands stay in the terminal). A
+  finished `deploy:prepare` never replaces a deploy that stopped: its "What stopped" and resume command stay up.
+- **The contract upgrade's steps run on this machine** (D1093), under the deploy: the newest upgrade's legs (prepare,
+  propose with its proposal number, each approval with who, execute, verify), linked by the council's proposal and the
+  build's code hash, and when a step waits for you to type the env name (the section's title then names the step).
+  Another person's steps are on their machine:
+  a step not run here shows as "not run here", and the Contract section shows every vote from the chain.
+- **History**: this machine's run records (each contract upgrade as one row with its legs) and the env's deploy tags
+  (the shared record, D1051), newest first.
 
 It deploys nothing and has no deploy logic of its own: every read is the function the commands use (the one write
 above is wrangler's own, the same as `deploy-check --d1`'s). Deploys still run in your terminal. **Run records**: `deploy:all` and `deploy:env` (not `--dry-run`) write
@@ -1213,6 +1224,20 @@ D772). It never reads or serves `.env*`, key files, `~/.near-credentials`, the N
 `.secrets/` it reads only the run records and `contract:prepare`'s and `contract:verify`'s records (no secret in
 either). Phase 1 sends nothing, so D658, D958, D989 and D991 are unchanged; hosting it or adding a button needs a new
 decision (D1086).
+
+**The records of `deploy:prepare`, `deploy:migrate` and the contract steps** (D1093): each run of these (not
+`--dry-run`) writes `.secrets/<env>/runs/<run id>.jsonl` too, through the same recorder (the same redaction, 0600 in a
+0700 folder, no link followed, a record that can't be written never stops the command), but **events only**: no run
+folder, no `run.log` and no step log beside it. Each event is a step id with its verdict, time and a short reason, the
+question, the end; a contract step adds its build (code hash, layout version after it) and, when it knows them, the
+council's proposal number and the member who signs. Never a key, a key file's contents, a signature, a transaction or
+its hash (a failed send's reason is a fixed sentence: its error names the transaction), a Time Travel bookmark, a
+snapshot's path or a command's output. The record only observes: without it every
+command prints, asks and sends exactly the same (tested byte for byte, `scripts/test/deploy-prepare.test.ts` and
+`contract-upgrade.test.ts`), and a hook that fails is said once on stderr. Inside `deploy:all` its prepare and
+migrate legs stay in its own record. A hook that returns a promise that rejects is caught the same way. The newest 30
+runs are kept per group: the full deploys (`deploy:all`, `deploy:env`), `deploy:prepare` and `deploy:migrate`, and the
+contract steps. A day of prepares never removes a deploy, and a day of deploys never removes the last upgrade's steps.
 
 **The fallback: the same steps by hand** (as on 2026-12-09; use them when a command refuses something you have checked,
 or to run one step alone), from the repository root, wrangler logged in to the env's account:
@@ -1839,6 +1864,15 @@ stayed, the proposal is used up: propose again (a fixed build, or the same once 
   cancel_upgrade --member <m> --yes` (proposing is not a vote), then approves the number it prints with `admin <env>
   owner:vote <id> --member <m> --yes`, and a second, different person runs the same vote with their own `--member`. Once the wait is over anyone holding the wasm may execute it, so do this
   promptly. `get_governance().pending_upgrade` reads `null` afterwards.
+
+**Watching it** (D1093): each step's run writes its events to `.secrets/<env>/runs/` on the machine that ran it, and
+`corepack pnpm deploy:console <env>` shows the upgrade's legs together (prepare, propose #N, each approval and who,
+execute, verify), linked by the proposal number and the build's code hash together. A step names the proposal only once
+the chain shows it is this build's (`contract:approve`'s `--proposal` after its check, the number `contract:propose`
+got after it reads the proposal back), so a mistyped `--proposal` never links. Prepare, execute, verify and a refused
+approval join by the code hash. The record holds no key, signature or transaction, and
+the steps sign and send exactly as without it; a `--dry-run` writes none. The other person's approval is in their
+machine's records; the console's Contract section shows every vote from the chain ("Simpler deploy", "Watching it").
 
 **Still not seen on a real run**: every step is tested against the simulated chain (`scripts/test/sim-chain.ts`) with
 stand-ins for git, the build, the question and the terminal; the RPC's `view_code` and `block` answers are tested

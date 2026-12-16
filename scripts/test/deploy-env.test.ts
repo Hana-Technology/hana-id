@@ -8,7 +8,7 @@ import { existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { manifestPath, repoRoot } from '@hana-id/env';
+import { manifestPath, parseManifest, repoRoot } from '@hana-id/env';
 import { LOCAL_D1_PLACEHOLDER, adminFeedLine, rehearsalLine, usageCaptureLine } from '@hana-id/env/gen-report';
 import { strictDeployLine } from '@hana-id/env/local-build';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -37,6 +37,8 @@ import {
   judgeStrictDeploy,
   STRICT_PLAN_LINES,
   strictStopWhy,
+  strictOrigins,
+  strictRefusals,
   localDay,
   plainText,
   showCmd,
@@ -609,6 +611,42 @@ describe('deploy:env --strict: the strict rehearsal (D1094)', () => {
     expect(dry.code).toBe(0);
     expect(dry.ran).toEqual([]);
     expect(dry.out).toContain(`${ON}corepack pnpm --filter @hana-id/api run deploy:pages:strict`);
+  });
+
+  it('refused before anything runs with HANA_DEMO_ORIGIN or HANA_STAMPS_ORIGIN set (PR 452\'s security review); without --strict they stay allowed', async () => {
+    for (const k of ['HANA_DEMO_ORIGIN', 'HANA_STAMPS_ORIGIN']) {
+      const h = await harness([ENV, '--yes', '--strict'], { env: { [k]: 'https://demo.example.com' } });
+      expect(h.code, k).toBe(1);
+      expect(h.ran, k).toEqual([]);
+      expect(h.out, k).toContain(`REFUSED: --strict with ${k} set: that site would go on a custom domain, which wrangler would take over from another Worker without asking. Unset ${k}, or run without --strict`);
+      expect(h.out, k).toContain('Nothing was run.');
+      const plain = await harness([ENV, '--yes'], { env: { [k]: 'https://demo.example.com' } });
+      expect(plain.code, k).toBe(0);
+    }
+    const dry = await harness([ENV, '--dry-run', '--strict'], { env: { HANA_DEMO_ORIGIN: 'https://demo.example.com' } });
+    expect(dry.code).toBe(1);
+    expect(dry.out).toContain('Dry run: a real run would refuse.');
+  });
+
+  it('strictRefusals: a Worker address off workers.dev, and an env that is not sandbox*', () => {
+    const m = parseManifest(ENV, MANIFEST);
+    expect(strictRefusals(ENV, m, {})).toEqual([]);
+    expect(strictOrigins(m).map(([k]) => k)).toEqual(['apiUrl', 'vaultOrigin', 'authOrigin', 'emailIssuer.url', 'console.origin', 'console.authOrigin', 'files.origin', 'admin.origin', 'watchdog.url']);
+    // sandbox-dev today: every address the Worker steps deploy to is on workers.dev.
+    for (const [k, v] of strictOrigins(m)) if (v !== undefined) expect(new URL(v).hostname, k).toMatch(/\.workers\.dev$/u);
+    for (const [field, set] of [
+      ['apiUrl', (x: typeof m) => ({ ...x, apiUrl: 'https://api.id-dev.example.com' })],
+      ['authOrigin', (x: typeof m) => ({ ...x, authOrigin: 'https://auth.id-dev.example.com' })],
+      ['files.origin', (x: typeof m) => ({ ...x, files: { ...x.files!, origin: 'https://files.id-dev.example.com' } })],
+      ['watchdog.url', (x: typeof m) => ({ ...x, watchdog: { ...x.watchdog!, url: 'https://status.id-dev.example.com' } })],
+    ] as const) {
+      const r = strictRefusals(ENV, set(m) as typeof m, {});
+      expect(r, field).toHaveLength(1);
+      expect(r[0], field).toMatch(new RegExp(`^--strict with a Worker on a custom domain \\(${field.replace('.', '\\.')} https://`, 'u'));
+      expect(r[0], field).toContain('Run it without --strict');
+    }
+    expect(strictRefusals('testnet-prod', m, {})).toEqual(['--strict is for the strict rehearsal on a sandbox* env only; testnet-prod is not one. Run it without --strict']);
+    expect(strictRefusals('testnet-prod', null, { HANA_STAMPS_ORIGIN: 'x' })).toHaveLength(2);
   });
 
   it('judgeStrictDeploy, as a function', () => {

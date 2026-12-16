@@ -841,9 +841,48 @@ export const STRICT_PLAN_LINES: readonly string[] = [
   '    A Worker changed outside our deploy (in the dashboard, through the script API, a secret with the name of one of',
   '    our settings, a Workflow of another Worker) stops its step: nothing uploaded for it, the run stops there.',
   '    Two questions have no strict stop and are answered yes without a terminal: a gradual rollout in progress is',
-  '    replaced, and a custom domain or DNS record on another Worker is taken over. Use it only as the strict',
-  '    rehearsal says (docs/operations.md "Strict rehearsal (D1094)").',
+  '    replaced, and a custom domain or DNS record on another Worker is taken over (so --strict is refused off',
+  '    workers.dev). Use it only as the strict rehearsal says (docs/operations.md "Strict rehearsal (D1094)").',
 ];
+
+/** The manifest's addresses the Worker steps deploy to (each gen makes a Custom Domain of one off workers.dev). */
+export const strictOrigins = (m: Manifest): [string, string | undefined][] => [
+  ['apiUrl', m.apiUrl],
+  ['vaultOrigin', m.vaultOrigin],
+  ['authOrigin', m.authOrigin],
+  ['emailIssuer.url', m.emailIssuer?.url],
+  ['console.origin', m.console?.origin],
+  ['console.authOrigin', m.console?.authOrigin],
+  ['files.origin', m.files?.origin],
+  ['admin.origin', m.admin?.origin],
+  ['watchdog.url', m.watchdog?.url],
+];
+
+/**
+ * Why `--strict` is refused here, or nothing (PR 452's security review). Without a terminal wrangler takes over a
+ * custom domain or DNS record held by another Worker without asking, and `--strict` doesn't stop that: so a strict
+ * run is only for a sandbox* env whose every Worker is on workers.dev, with no custom domain from the shell
+ * (HANA_DEMO_ORIGIN, HANA_STAMPS_ORIGIN).
+ */
+export function strictRefusals(env: string, m: Manifest | null, processEnv: NodeJS.ProcessEnv): string[] {
+  const out: string[] = [];
+  if (!isDevEnv(env)) out.push(`--strict is for the strict rehearsal on a sandbox* env only; ${env} is not one. Run it without --strict`);
+  for (const k of ['HANA_DEMO_ORIGIN', 'HANA_STAMPS_ORIGIN'] as const) {
+    if (processEnv[k] !== undefined) out.push(`--strict with ${k} set: that site would go on a custom domain, which wrangler would take over from another Worker without asking. Unset ${k}, or run without --strict`);
+  }
+  if (m) {
+    const off = strictOrigins(m).filter(([, url]) => {
+      if (url === undefined) return false;
+      try {
+        return !new URL(url).hostname.endsWith('.workers.dev');
+      } catch {
+        return true;
+      }
+    });
+    if (off.length) out.push(`--strict with a Worker on a custom domain (${off.map(([k, v]) => `${k} ${v}`).join(', ')}): wrangler would take a custom domain over from another Worker without asking. Run it without --strict`);
+  }
+  return out;
+}
 
 /** Runs deploy:env; returns the exit code (0: every step passed and the checks say every piece runs this commit). */
 export async function deployEnv(argv: readonly string[], deps: DeployEnvDeps = {}): Promise<number> {
@@ -879,6 +918,7 @@ export async function deployEnv(argv: readonly string[], deps: DeployEnvDeps = {
     ...(deps.permit2Pins ? { permit2Pins: deps.permit2Pins } : {}),
   });
 
+  if (strict) pre.refusals.push(...strictRefusals(env, pre.manifest, processEnv));
   if (deps.expect && (pre.head !== deps.expect.head || pre.tree !== deps.expect.tree)) {
     pre.refusals.push(
       `HEAD is ${pre.head ?? '?'} (tree ${pre.tree ?? '?'}), not the commit ${deps.expect.head} (tree ${deps.expect.tree}) that was confirmed: the checkout changed since. Run deploy:all again for this commit's summary and code`,

@@ -1239,7 +1239,11 @@ stamps' own `wrangler deploy`); the pages run two deploys, so they run `deploy:p
 `wrangler pages deploy`), and 4.151.1's `wrangler deploy --help` lists `--strict`, so every step takes it. Two of
 wrangler's questions have no strict stop and are answered yes without a terminal: a gradual rollout in progress is
 replaced, and a custom domain or DNS record held by another Worker is taken over (the plan says so in its `!!!
---strict` lines; phase 2 adds checks for both). Without `--strict` nothing changes (the same commands, run on the
+--strict` lines; phase 2 adds checks for both). So, before anything runs, `--strict` is **refused** (PR 452's
+security review) for an env that isn't `sandbox*`, with `HANA_DEMO_ORIGIN` or `HANA_STAMPS_ORIGIN` set in the shell,
+and when any address the Worker steps deploy to (`apiUrl`, `vaultOrigin`, `authOrigin`, `emailIssuer.url`,
+`console.origin`, `console.authOrigin`, `files.origin`, `admin.origin`, `watchdog.url`) is off `workers.dev`: then no
+Worker has a custom domain, so the takeover can't happen. Without `--strict` nothing changes (the same commands, run on the
 terminal; `scripts/test/deploy-env.test.ts`). `deploy:all` has no `--strict`: for the rehearsal use the step-by-step
 commands.
 
@@ -1247,17 +1251,28 @@ commands.
 
 Once, at the next sandbox-dev deploy, before deploy console phase 2 is built: deploy with `--strict` to see whether our
 own tools leave a Worker in a state that stops every strict deploy (for example "last updated through the script API"
-after `env-secrets`). In your own terminal, from the checkout you deploy from:
+after `env-secrets`). `deploy:env` deploys only `origin/develop` or a deploy tag, so the flag has to reach `develop` (the
+release after this branch merges into `next`) before the rehearsal. In your own terminal, from the checkout you deploy
+from:
 
 1. As for any deploy: `git fetch origin --tags`, `git checkout develop && git pull --ff-only`, then
    `corepack pnpm verify --full`.
 2. `corepack pnpm deploy:prepare sandbox-dev`; then `corepack pnpm deploy:migrate sandbox-dev` if it lists database
    changes, and the release's secrets with `env-secrets` if its section names any (as usual: a secret uploaded now is
    part of what the rehearsal tests).
-3. Check the two things `--strict` doesn't cover. Web addresses:
-   `git diff "$(git describe --tags --abbrev=0 --match 'sandbox-dev-*')" -- envs/sandbox-dev.json` must show no
-   changed origin or URL; if one changed, deploy without `--strict` this time and say so. Gradual rollouts: nobody
-   has started one on sandbox-dev (we never do; if someone did, finish it in the dashboard first).
+3. Check the two things `--strict` doesn't cover. **Custom domains**: nothing to check by hand. `deploy:env` refuses
+   `--strict` while `HANA_DEMO_ORIGIN` or `HANA_STAMPS_ORIGIN` is set (unset them) or while any Worker address in
+   `envs/sandbox-dev.json` is off `workers.dev` (all are today). **Gradual rollouts** (wrangler would replace one
+   without asking): from the repository root, after `deploy:prepare` (the configs are generated), each Worker must
+   show one version at `"percentage": 100`; two versions means a rollout is in progress: finish it or roll it back
+   in the dashboard first. A file that doesn't exist yet is a site never deployed from this checkout: skip it.
+
+   ```sh
+   for c in apps/files/wrangler.jsonc apps/api/wrangler.jsonc apps/api/wrangler.vault.jsonc apps/api/wrangler.auth.jsonc apps/email-issuer/wrangler.jsonc apps/console/wrangler.jsonc apps/console-auth/wrangler.jsonc apps/admin/wrangler.jsonc apps/demo/wrangler.jsonc apps/stamps/wrangler.jsonc apps/watchdog/wrangler.jsonc; do
+     [ -f "$c" ] || { echo "$c: none (skip)"; continue; }
+     echo "== $c"; CLOUDFLARE_ACCOUNT_ID="$(node -p "require('./envs/sandbox-dev.json').cloudflare.accountId")" corepack pnpm --dir apps/api exec wrangler deployments status --json -c "$PWD/$c"
+   done
+   ```
 4. `corepack pnpm deploy:env sandbox-dev --strict`. Read the plan's `!!! --strict` lines, then type `sandbox-dev`.
 5. Read the result:
    - **`OK: every piece of sandbox-dev runs <commit>`**: no Worker stopped. The deploy is done and tagged as usual.
@@ -1269,7 +1284,10 @@ after `env-secrets`). In your own terminal, from the checkout you deploy from:
      `--strict`: wrangler shows the same warning and asks; answer `y` only if the change is ours, such as the script
      API after `env-secrets`, otherwise `n` and stop), then `corepack pnpm deploy:env sandbox-dev --from <the next
      step> --strict`. Repeat at each stop. To just finish instead, run the printed command (`--from <step>`, no
-     `--strict`).
+     `--strict`). **After `n` to a dashboard-change question** wrangler asks next "Would you like to update the local
+     config file with the remote values?", which **defaults to yes**: answer `n` there too (a yes writes the
+     dashboard's values into the generated `wrangler.jsonc`, which git ignores; run the app's `gen sandbox-dev` again
+     to undo it).
    - **Any other `FAILED`**: as "If it stops" under "One-command deploy"; the printed command keeps `--strict`.
 6. Send back (to the session building phase 2): for each stop, the step, the Worker, the `What wrangler found` line
    and wrangler's `▲ [WARNING]` text from its log (it holds no secret values: wrangler never prints them); what you

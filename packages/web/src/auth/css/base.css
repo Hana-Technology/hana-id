@@ -443,6 +443,27 @@ button.link:disabled {
   cursor: not-allowed;
 }
 
+/*
+ * The system's provider buttons (`.jp-provider`, also `.primary`) have no disabled look of their own: as `.jp-btn`'s
+ * (components.css), faded with no hover, so a tapped "Add Google as backup" reads as off beside a faded "Not now".
+ */
+.jp-provider:disabled,
+.jp-provider:disabled:hover {
+  opacity: 0.45;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.jp-provider:disabled:hover {
+  background: var(--jp-surface);
+  border-color: var(--jp-border-strong);
+}
+
+.jp-provider.primary:disabled:hover {
+  background: var(--jp-primary);
+  border-color: transparent;
+}
+
 /* A short line under a form: "Resend code · Use a different email". */
 p.links {
   margin: var(--jp-space-2) 0 0;

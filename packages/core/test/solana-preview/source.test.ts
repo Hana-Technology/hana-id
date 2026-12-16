@@ -147,7 +147,7 @@ describe('a failed call is tried once more; a second failure, or a bad answer, i
   });
 
   it.each([
-    ['an answer too large', { throws: 'answer too large' }, 'network'],
+    ['an answer over the transport’s cap (its own kind, not a broken provider)', { tooLarge: true }, 'too_large'],
     ['an answer out of shape', { text: '{"jsonrpc":"2.0","id":3,"result":{"value":[]}}' }, 'malformed'],
     ['a method the provider doesn’t have', { error: { code: -32601, message: 'Method not found' } }, 'unsupported'],
     ['a node behind the slot asked', { error: { code: -32016, message: 'Minimum context slot has not been reached' } }, 'stale'],

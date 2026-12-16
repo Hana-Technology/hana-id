@@ -76,13 +76,13 @@ describe('parseAccounts and parseSimulation', () => {
   });
 
   it('a success: the accounts after, the run’s own starting balances and fee when given', () => {
-    expect(parseSimulation(sim({ preBalances: [3, 0, 1], fee: 5000 }), 2)).toEqual({ slot: 9, simulation: { ok: true, after: [{ lamports: 1n, owner: SYSTEM, data: '', executable: false }, null], pre: [3n, 0n, 1n], fee: 5000n } });
-    expect(parseSimulation(sim({}), 2).simulation).toMatchObject({ ok: true, pre: null, fee: null });
+    expect(parseSimulation(sim({ preBalances: [3, 0, 1], fee: 5000 }), 2, 3)).toEqual({ slot: 9, simulation: { ok: true, after: [{ lamports: 1n, owner: SYSTEM, data: '', executable: false }, null], pre: [3n, 0n, 1n], fee: 5000n } });
+    expect(parseSimulation(sim({}), 2, 3).simulation).toMatchObject({ ok: true, pre: null, fee: null });
   });
 
   it('a failure: its error as canonical JSON (keys sorted), whatever accounts it carries', () => {
-    expect(parseSimulation(sim({ err: 'BlockhashNotFound', accounts: null }), 2).simulation).toEqual({ ok: false, err: '"BlockhashNotFound"' });
-    expect(parseSimulation(sim({ err: { InstructionError: [0, { Custom: 1 }] } }), 2).simulation).toEqual({ ok: false, err: '{"InstructionError":[0,{"Custom":1}]}' });
+    expect(parseSimulation(sim({ err: 'BlockhashNotFound', accounts: null }), 2, 3).simulation).toEqual({ ok: false, err: '"BlockhashNotFound"' });
+    expect(parseSimulation(sim({ err: { InstructionError: [0, { Custom: 1 }] } }), 2, 3).simulation).toEqual({ ok: false, err: '{"InstructionError":[0,{"Custom":1}]}' });
     expect(canonicalJson({ b: 1, a: [{ d: 2, c: 3 }] })).toBe('{"a":[{"c":3,"d":2}],"b":1}');
   });
 
@@ -93,12 +93,14 @@ describe('parseAccounts and parseSimulation', () => {
     ['a success with no accounts', sim({ accounts: null })],
     ['a success with one account too few', sim({ accounts: [wireAccount(1)] })],
     ['starting balances out of shape', sim({ preBalances: [1] })],
+    ['one starting balance too few (one per key of the message, exactly)', sim({ preBalances: [1, 0] })],
+    ['one starting balance too many', sim({ preBalances: [1, 0, 1, 7] })],
     ['starting balances past 2^53', sim({ preBalances: [2 ** 53, 0, 0] })],
     ['a fee out of shape', sim({ fee: -1 })],
     ['no slot', { context: {}, value: { err: null, accounts: [null, null] } }],
     ['no value', { context: { slot: 1 } }],
   ])('%s: malformed', (_, v) => {
-    expect(why(() => parseSimulation(v, 2))).toBe('malformed');
+    expect(why(() => parseSimulation(v, 2, 3))).toBe('malformed');
   });
 });
 
@@ -116,7 +118,7 @@ describe('real answers (recordings-real.json: the Solana Foundation and OnFinali
       const result = rpcResult(r.answer, r.request.id);
       if (r.request.method === 'getGenesisHash') expect(result).toBe('EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG');
       if (r.request.method === 'getMultipleAccounts') expect(parseAccounts(result, 2).accounts).toHaveLength(2);
-      if (r.request.method === 'simulateTransaction') expect(parseSimulation(result, 2).simulation).toMatchObject({ ok: true, fee: 5000n });
+      if (r.request.method === 'simulateTransaction') expect(parseSimulation(result, 2, 3).simulation).toMatchObject({ ok: true, fee: 5000n });
     }
   });
 
@@ -127,7 +129,7 @@ describe('real answers (recordings-real.json: the Solana Foundation and OnFinali
       const accounts = rec.records.filter((r) => r.url === url && r.request.method === 'getMultipleAccounts').at(-1)!;
       const s = sims.filter((r) => r.url === url && (r.request.params[1] as { minContextSlot?: number }).minContextSlot !== undefined).at(-1)!;
       const before = parseAccounts(rpcResult(accounts.answer, accounts.request.id), 2);
-      const run = parseSimulation(rpcResult(s.answer, s.request.id), 2);
+      const run = parseSimulation(rpcResult(s.answer, s.request.id), 2, 3);
       return { kind: 'read', beforeSlot: before.slot, slot: run.slot, before: before.accounts, simulation: run.simulation };
     };
     const agreed = agreeSolanaReads(readOf('https://api.devnet.solana.com'), readOf('https://solana-devnet.api.onfinality.io'), false);

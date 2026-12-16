@@ -1,10 +1,10 @@
 // What the Solana test run lets the window show, as data (D1104 point 7: silent unless something is wrong). The card
 // above already says exactly what moves (a plain SOL send, read from the bytes), so the run is a net under it:
 //
-//   - the run matches the card (the user's balance falls by at most the amount and the fee, and the account stays a
-//     plain System account): nothing at all;
-//   - the run shows more leaving (the user's balance falls by more than the amount and the fee, or the account's owner,
-//     data or executable flag changes): the red "more leaving" line, with the run's row (what left, the fee apart);
+//   - the run is exactly the card (the user's balance changes by exactly −amount −fee, the recipient's by exactly
+//     +amount, and both stay plain System accounts): nothing at all;
+//   - anything else (any other change to either balance, or an owner, data or executable flag that changes): the red
+//     "more leaving" line, with the run's row for the user (what left, the fee apart);
 //   - both providers say it would fail: the amber "would fail" line (the funds wording when both gave the same funds
 //     error);
 //   - the two disagree: the amber "didn't agree" line, no estimate;
@@ -30,17 +30,24 @@ const line = (level: 'danger' | 'warning', code: 'more_leaving' | 'would_fail' |
 });
 
 /**
- * The user's balance the run started from: the simulation's own (`pre`, the state at its slot) when the providers gave
- * it, else the accounts read just before. The user is the first account of the message and the first watched one.
+ * The balance account `i` the run started from: the simulation's own (`pre`, the state at its slot) when the providers
+ * gave it, else the account read just before. The user is the first account of the message and the first watched one,
+ * the recipient the second.
  */
-const startOf = (run: Extract<SolanaTestRun, { kind: 'run' }>): bigint => run.pre?.[0] ?? norm(run.before[0] ?? null).lamports;
+const startOf = (run: Extract<SolanaTestRun, { kind: 'run' }>, i: 0 | 1): bigint => run.pre?.[i] ?? norm(run.before[i] ?? null).lamports;
 
-/** Whether the run shows more leaving the user's account than the card says. */
-export function moreLeaving(transfer: SolanaPlainTransfer, run: Extract<SolanaTestRun, { kind: 'run' }>): boolean {
-  const before = norm(run.before[0] ?? null);
-  const after = norm(run.after[0] ?? null);
-  if (startOf(run) - after.lamports > transfer.lamports + transfer.feeLamports) return true;
-  return before.owner !== after.owner || before.data !== after.data || before.executable !== after.executable;
+/**
+ * Whether the run is anything but exactly what the card says: the user's balance changes by exactly −amount −fee and
+ * the recipient's by exactly +amount, and neither account's owner, data or executable flag changes (a missing account
+ * read as an empty System account). Any other change, in either direction, is not what the user was shown.
+ */
+export function notAsShown(transfer: SolanaPlainTransfer, run: Extract<SolanaTestRun, { kind: 'run' }>): boolean {
+  const changed = (i: 0 | 1, by: bigint): boolean => {
+    const before = norm(run.before[i] ?? null);
+    const after = norm(run.after[i] ?? null);
+    return after.lamports - startOf(run, i) !== by || before.owner !== after.owner || before.data !== after.data || before.executable !== after.executable;
+  };
+  return changed(0, -(transfer.lamports + transfer.feeLamports)) || changed(1, transfer.lamports);
 }
 
 /** The view of a test run for this send. */
@@ -51,8 +58,8 @@ export function solanaTestRunView(transfer: SolanaPlainTransfer, run: SolanaTest
     case 'disagree':
       return line('warning', 'disagree');
     case 'run': {
-      if (!moreLeaving(transfer, run)) return NO_PREVIEW;
-      const change = norm(run.after[0] ?? null).lamports - startOf(run) + transfer.feeLamports;
+      if (!notAsShown(transfer, run)) return NO_PREVIEW;
+      const change = norm(run.after[0] ?? null).lamports - startOf(run, 0) + transfer.feeLamports;
       // Marked incomplete: the run reads only the two watched accounts, so its row is never "all that changes".
       const rows: PartialEstimatedMovement[] =
         change === 0n ? [] : [{ basis: 'estimate', complete: false, direction: change < 0n ? 'out' : 'in', chain: 'solana', token: { kind: 'native', symbol: 'SOL', decimals: SOL_DECIMALS }, units: change < 0n ? -change : change }];

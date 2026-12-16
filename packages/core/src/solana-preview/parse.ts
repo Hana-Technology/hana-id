@@ -97,10 +97,10 @@ export function canonicalJson(v: unknown): string {
 /**
  * simulateTransaction's result for `n` watched addresses: its slot, and either the error or the accounts after it (with
  * the run's own starting balances and fee when the provider gives them: newer nodes do). A success must carry one
- * account per address asked; a replacement blockhash (the reader asks for none) is out of shape: that provider didn't
+ * account per address asked, and its pre-balances (when given) exactly one per account key of the message (`keys`); a replacement blockhash (the reader asks for none) is out of shape: that provider didn't
  * run the transaction as given.
  */
-export function parseSimulation(result: unknown, n: number): { slot: number; simulation: SolanaSimulation } {
+export function parseSimulation(result: unknown, n: number, keys: number): { slot: number; simulation: SolanaSimulation } {
   if (!isObj(result) || !isObj(result.value)) return bad('simulateTransaction: no value');
   const slot = slotOf(result.context);
   const v = result.value;
@@ -114,7 +114,7 @@ export function parseSimulation(result: unknown, n: number): { slot: number; sim
   const exact = (x: unknown): x is number => typeof x === 'number' && Number.isSafeInteger(x) && x >= 0;
   let pre: bigint[] | null = null;
   if (v.preBalances !== undefined && v.preBalances !== null) {
-    if (!Array.isArray(v.preBalances) || v.preBalances.length < n || !v.preBalances.every(exact)) return bad('simulateTransaction: preBalances out of shape');
+    if (!Array.isArray(v.preBalances) || v.preBalances.length !== keys || !v.preBalances.every(exact)) return bad('simulateTransaction: preBalances out of shape');
     pre = (v.preBalances as number[]).map((x) => BigInt(x));
   }
   let fee: bigint | null = null;

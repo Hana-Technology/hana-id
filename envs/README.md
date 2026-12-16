@@ -454,7 +454,8 @@ checked-in manifest has it until the Tech Lead approves phase 1's wording). The 
 - `preview` (optional, Solana phase 2, D1104, D1109; off in every env): `{ "rpc": …, "rpcFallback": … }`, the two
   providers the approval window test-runs a plain SOL send with (`docs/architecture.md` "Solana test run"). Both are
   required, other origins, and outside `local*` envs other registrable domains. The URL rules are the ones above,
-  except that a path of at most two short plain segments is allowed (OnFinality's keyless endpoint is
+  except that a path of at most two plain lowercase words is allowed (letters and single hyphens, no digits, at most
+  12 characters each; OnFinality's keyless endpoint is
   `https://solana-devnet.api.onfinality.io/public`); never a query or credentials. The page build puts it into the
   auth pages' envs (`HanaEnv.solanaPreview`, not the vault's) and `gen-wrangler` adds its origins to the auth
   Worker's `EVM_PREVIEW_ORIGINS` (beside the EVM preview's), so only `/approve`'s CSP names them. Check a pair first

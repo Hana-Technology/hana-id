@@ -10,6 +10,12 @@ import type { SolanaPlainTransfer } from '../solana/codec.ts';
 
 export type { PreviewUnavailableWhy };
 
+/**
+ * Why a provider or the run gave nothing: the EVM preview's reasons, or `too_large` (an answer over the transport's
+ * cap; kept apart from other malformed answers, as in the EVM preview: a heavy answer is not a broken provider).
+ */
+export type SolanaUnavailableWhy = PreviewUnavailableWhy | 'too_large';
+
 /** What the test run is asked to try. */
 export interface SolanaTestRunRequest {
   /** The plain send as core's own rule read it from the bytes (solanaPlainTransfer): who, to whom, how much, the fee. */
@@ -59,7 +65,7 @@ export type SolanaProviderRead =
       readonly before: readonly SolanaAccountRead[];
       readonly simulation: SolanaSimulation;
     }
-  | { readonly kind: 'unavailable'; readonly why: PreviewUnavailableWhy };
+  | { readonly kind: 'unavailable'; readonly why: SolanaUnavailableWhy };
 
 /** Why the send would fail: the user's funds (the fee payer missing, or short of the fee or the amount), or anything else. */
 export type SolanaFailWhy = 'funds' | 'other';
@@ -81,7 +87,7 @@ export type SolanaTestRun =
   /** One says it fails and the other that it succeeds, or they read the accounts differently (after the one retry). */
   | { readonly kind: 'disagree' }
   /** No answer to show: one alone is never shown. */
-  | { readonly kind: 'unavailable'; readonly why: PreviewUnavailableWhy };
+  | { readonly kind: 'unavailable'; readonly why: SolanaUnavailableWhy };
 
 /** The agreement rule's answer: a result, or "ask both once more, at this slot or later". */
 export type SolanaAgreement = SolanaTestRun | { readonly kind: 'retry'; readonly minContextSlot: number };

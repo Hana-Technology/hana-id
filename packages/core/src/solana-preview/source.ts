@@ -15,11 +15,12 @@
 // slot. Approve's re-check is one simulateTransaction per provider. Nothing here is sent to the network, signed or kept;
 // the only data leaving the browser is the two addresses and the unsigned transaction (D1095 point 5).
 import { base64Encode } from '../bytes.ts';
+import { AnswerTooLarge } from '../evm-preview/parse.ts';
 import type { PreviewTransport } from '../evm-preview/types.ts';
 import { SOLANA_DEVNET_GENESIS_HASH, decodeSolanaMessage, encodeSolanaTransaction, solanaPlainTransfer } from '../solana/codec.ts';
 import { agreeSolanaReads } from './agree.ts';
 import { SolanaReadError, parseAccounts, parseSimulation, rpcResult } from './parse.ts';
-import type { PreviewUnavailableWhy, SolanaProviderRead, SolanaRecheck, SolanaSimulation, SolanaTestRun, SolanaTestRunRequest } from './types.ts';
+import type { SolanaProviderRead, SolanaRecheck, SolanaSimulation, SolanaTestRun, SolanaTestRunRequest, SolanaUnavailableWhy } from './types.ts';
 
 /**
  * The least time between the starts of two calls to one provider: over a second, so two calls can't land in the same
@@ -72,10 +73,14 @@ interface Endpoint {
   tail: Promise<void>;
 }
 
-/** Why a failed call is unavailable: the caller's abort, a rate limit, an answer refused, or anything else on the way. */
-function whyOf(e: unknown, signal: AbortSignal): PreviewUnavailableWhy {
+/**
+ * Why a failed call is unavailable: the caller's abort, an answer over the transport's cap, a rate limit, an answer
+ * refused, or anything else on the way.
+ */
+function whyOf(e: unknown, signal: AbortSignal): SolanaUnavailableWhy {
   if (signal.aborted) return 'timeout';
   if (e instanceof SolanaReadError) return e.why;
+  if (e instanceof AnswerTooLarge) return 'too_large';
   const m = e instanceof Error ? e.message : '';
   if (m === 'HTTP 429') return 'refused';
   return 'network';
@@ -88,8 +93,11 @@ function whyOf(e: unknown, signal: AbortSignal): PreviewUnavailableWhy {
  */
 function retriable(e: unknown): boolean {
   if (e instanceof SolanaReadError) return e.why === 'refused';
-  return !(e instanceof Error && e.message === 'answer too large');
+  return !(e instanceof AnswerTooLarge);
 }
+
+/** A plain send's account keys (the user, the recipient, the System Program): one pre-balance each. */
+const SOLANA_PLAIN_SEND_KEYS = 3;
 
 /** The unsigned wire transaction (one all-zero signature slot) for `req`, base64; null when it isn't the plain send it says. */
 function wireOf(req: SolanaTestRunRequest): string | null {
@@ -163,7 +171,7 @@ export function solanaTestRunSource(o: SolanaTestRunSourceOptions): SolanaTestRu
         ep.devnet = true;
       }
       const before = parseAccounts(await call(ep, 'getMultipleAccounts', [watched, { commitment: SOLANA_TEST_RUN_COMMITMENT, encoding: 'base64', ...(minContextSlot === null ? {} : { minContextSlot }) }], signal), watched.length);
-      const sim = parseSimulation(await call(ep, 'simulateTransaction', simulateParams(wire, watched, Math.max(before.slot, minContextSlot ?? 0)), signal), watched.length);
+      const sim = parseSimulation(await call(ep, 'simulateTransaction', simulateParams(wire, watched, Math.max(before.slot, minContextSlot ?? 0)), signal), watched.length, SOLANA_PLAIN_SEND_KEYS);
       if (sim.slot < before.slot) return { kind: 'unavailable', why: 'malformed' };
       return { kind: 'read', beforeSlot: before.slot, slot: sim.slot, before: before.accounts, simulation: sim.simulation };
     } catch (e) {
@@ -174,7 +182,7 @@ export function solanaTestRunSource(o: SolanaTestRunSourceOptions): SolanaTestRu
   async function simulateOnly(ep: Endpoint, wire: string, watched: readonly string[], signal: AbortSignal): Promise<SolanaSimulation | null> {
     try {
       if (!ep.devnet) return null;
-      return parseSimulation(await call(ep, 'simulateTransaction', simulateParams(wire, watched, null), signal), watched.length).simulation;
+      return parseSimulation(await call(ep, 'simulateTransaction', simulateParams(wire, watched, null), signal), watched.length, SOLANA_PLAIN_SEND_KEYS).simulation;
     } catch {
       return null;
     }

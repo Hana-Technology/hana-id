@@ -1,6 +1,6 @@
 // The Solana test run on the approval window (Solana phase 2): a plain SOL send is tried out on the build's two devnet
 // providers (`env.solanaPreview`, manifest `solana.preview`) while the window is open, and the window stays silent
-// unless something is wrong (core solana-preview view.ts: more leaving than the card says, the send would fail, or the
+// unless something is wrong (core solana-preview view.ts: anything but the card's exact change, the send would fail, or the
 // two disagree). With the switch off nothing here runs, nothing is fetched and the window has no slot.
 //
 // The same contract as the EVM preview's (window-preview.ts WindowPreview), so the page treats both alike: it never

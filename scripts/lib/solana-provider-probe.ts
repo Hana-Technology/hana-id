@@ -7,6 +7,8 @@
 // at once with 429):
 //   - getGenesisHash: must be devnet's (core's SOLANA_DEVNET_GENESIS_HASH);
 //   - the browser's CORS preflight and a POST (getGenesisHash) with `Origin: --origin` (the window calls from there);
+//   - then the two again back to back, as a browser sends them (reported, not a failure: a provider limited to one
+//     request a second refuses the POST, and the window tries it once more after the spacing);
 //   - getMultipleAccounts of the two addresses, and simulateTransaction of an unsigned plain SOL send between them,
 //     built here (one all-zero signature, `sigVerify: false`, `replaceRecentBlockhash: false`), with those two
 //     accounts back.
@@ -19,7 +21,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { SOLANA_DEVNET_GENESIS_HASH, decodeSolanaMessage, isSolanaAddress, parseSolanaAddress, solanaPlainTransfer, type SolanaPlainTransfer } from '@hana-id/core';
-import { type PreviewTransport, type SolanaProviderRead, SOLANA_PROVIDER_SPACING_MS, SolanaReadError, fetchTransport, isEndpointUrl, moreLeaving, parseAccounts, parseSimulation, rpcResult, solanaTestRunSource } from '@hana-id/core/solana-preview';
+import { type PreviewTransport, type SolanaProviderRead, SOLANA_PROVIDER_SPACING_MS, SolanaReadError, fetchTransport, isEndpointUrl, notAsShown, parseAccounts, parseSimulation, rpcResult, solanaTestRunSource } from '@hana-id/core/solana-preview';
 import { CliError, parseCli } from './cli.ts';
 import { corsCheck } from './evm-preview-probe.ts';
 
@@ -166,6 +168,27 @@ export async function solanaProviderProbe(o: SolanaProbeOptions): Promise<number
       fail(`${origin}: CORS check failed (${(e as Error).message})`);
     }
   }
+  // As a browser does it: the preflight and the POST back to back (the window's first call to a provider, and again
+  // once the preflight's cache runs out). Reported, not a failure: the window tries a refused call once more after
+  // the spacing.
+  for (const url of o.rpcs) {
+    const origin = new URL(url).origin;
+    try {
+      await pace(url);
+      const c = await corsCheck(url, o.origin, fetchImpl, signal(), JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getGenesisHash', params: [] }));
+      last.set(origin, now());
+      const { preflight, post } = c.record;
+      const age = preflight.headers['access-control-max-age'];
+      const refused = preflight.status < 200 || preflight.status > 299 || post.status === 429;
+      o.log(
+        `${origin}: back to back, as a browser: preflight ${preflight.status}, POST ${post.status}${age ? ` (preflight cached ${age} s)` : ''}${
+          refused ? ": the window's first call there is refused and tried once more after the spacing" : ''
+        }`,
+      );
+    } catch (e) {
+      o.log(`${origin}: back to back, as a browser: ${(e as Error).message}: the window's first call there fails and is tried once more after the spacing`);
+    }
+  }
 
   // The send: its two addresses and a current blockhash, from the first endpoint.
   let from = o.from;
@@ -207,7 +230,7 @@ export async function solanaProviderProbe(o: SolanaProbeOptions): Promise<number
     let read: SolanaProviderRead;
     try {
       const before = parseAccounts(await ask(t, 'getMultipleAccounts', [watched, { commitment: 'confirmed', encoding: 'base64' }]), 2);
-      const sim = parseSimulation(await ask(t, 'simulateTransaction', [wire, { encoding: 'base64', sigVerify: false, replaceRecentBlockhash: false, commitment: 'confirmed', minContextSlot: before.slot, accounts: { encoding: 'base64', addresses: watched } }]), 2);
+      const sim = parseSimulation(await ask(t, 'simulateTransaction', [wire, { encoding: 'base64', sigVerify: false, replaceRecentBlockhash: false, commitment: 'confirmed', minContextSlot: before.slot, accounts: { encoding: 'base64', addresses: watched } }]), 2, 3);
       read = { kind: 'read', beforeSlot: before.slot, slot: sim.slot, before: before.accounts, simulation: sim.simulation };
     } catch (e) {
       read = { kind: 'unavailable', why: e instanceof SolanaReadError ? e.why : (e as Error).message === 'HTTP 429' ? 'refused' : 'network' };
@@ -222,8 +245,8 @@ export async function solanaProviderProbe(o: SolanaProbeOptions): Promise<number
   const source = solanaTestRunSource({ endpoints: transports, spacingMs: spacing, now, sleep: (ms) => sleep(ms) });
   const started = now();
   const run = await source.run({ transfer, messageBytes }, signal());
-  if (run.kind === 'run' && !moreLeaving(transfer, run)) o.log(`both together: the run, agreed at slot ${run.slot}, nothing more leaving than the send says (${now() - started} ms)`);
-  else fail(`both together: ${run.kind}${'why' in run ? ` (${run.why})` : ''}${run.kind === 'run' ? ', but it shows more leaving than the send says' : ''} (${now() - started} ms)`);
+  if (run.kind === 'run' && !notAsShown(transfer, run)) o.log(`both together: the run, agreed at slot ${run.slot}, exactly the send and nothing else (${now() - started} ms)`);
+  else fail(`both together: ${run.kind}${'why' in run ? ` (${run.why})` : ''}${run.kind === 'run' ? ', but it shows something other than exactly the send' : ''} (${now() - started} ms)`);
   const recheck = await source.recheck({ transfer, messageBytes }, signal());
   if (recheck === 'ok') o.log('Approve’s re-check: ok (both ran it again; neither says it fails)');
   else fail(`Approve’s re-check: ${recheck}`);

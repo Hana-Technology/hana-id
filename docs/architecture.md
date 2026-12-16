@@ -1640,8 +1640,9 @@ the unsigned transaction (the window's own bytes, re-decoded and checked against
 each call to one provider at least `SOLANA_PROVIDER_SPACING_MS` (1.2 s) after the one before and never overlapping
 (OnFinality's keyless endpoint takes one request a second, its CORS preflight counted), one failed call tried once
 more, the two providers side by side, through the EVM preview's `fetchTransport` (no credentials, referrer or cache;
-answers size-capped). `parse.ts` is strict (lamports past 2^53, a non-null `replacementBlockhash`, a simulation slot
-below the read's, or a wrong shape are malformed). `agreeSolanaReads` (`agree.ts`) is the rule:
+answers size-capped: one over the cap is its own `too_large`, not tried again). `parse.ts` is strict (lamports past
+2^53, a non-null `replacementBlockhash`, pre-balances not exactly one per account key, a simulation slot below the
+read's, or a wrong shape are malformed). `agreeSolanaReads` (`agree.ts`) is the rule:
 
 | The two answers | Result |
 |---|---|
@@ -1651,16 +1652,18 @@ below the read's, or a wrong shape are malformed). `agreeSolanaReads` (`agree.ts
 | both succeed, every watched account (lamports, owner, data, executable) the same before and after, the same pre-balances and fee | the run |
 | both succeed, anything else differs | asked once more at the larger of the four slots; then disagree |
 
-`solanaTestRunView` (`view.ts`) turns it into the EVM preview's view: nothing for a run unless more would leave than
-shown (the sender falls by more than the amount and the fee, counted from the simulation's own pre-balance, or an
-account's owner, data or executable flag changes), then the red "more leaving" line with one SOL row; would fail is
+`solanaTestRunView` (`view.ts`) turns it into the EVM preview's view: nothing for a run that is exactly the card
+(`notAsShown` false: the sender's balance changes by exactly −amount −fee and the recipient's by exactly +amount,
+counted from the simulation's own pre-balances, and neither account's owner, data or executable flag changes); for
+anything else, either way, the red "more leaving" line with one SOL row for the sender; would fail is
 the amber would-fail line (its SOL wording for funds); disagree the amber "didn't agree" line; unavailable nothing.
 The window's side is `packages/web/src/auth/preview/solana-test-run.ts` (`solanaWindowPreview`, a `WindowPreview` as
 the EVM one): its slot is hidden until there is a line (no loading or quiet line), the run has 10 s, a red line
 raises the buttons to red (D1049) and restarts the Approve guard. Approve's re-check, only after a run older than
 `RECHECK_AFTER_MS` (10 s), simulates once more per provider within 3 s with "Checking it again before you approve…";
 only both now failing stops the press (would fail, "This changed since you opened it"), and the next press goes
-through. The digest and what is signed are never touched. The probe `scripts/solana-provider-probe.ts`
+through. The digest and what is signed are never touched. Any page in the browser can silence the run by spending
+OnFinality's one-a-second keyless limit (docs/security.md, mainnet-readiness row 7.27). The probe `scripts/solana-provider-probe.ts`
 (docs/operations.md "Solana test run") checks a pair of endpoints by hand.
 
 ### EVM sponsored actions: core module (D833, D846)

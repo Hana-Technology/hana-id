@@ -58,14 +58,18 @@ const safe = <T>(f: () => T): T | null => {
   }
 };
 
-/** A path segment the test run's URLs may have: lowercase, starting with a letter, at most 16 characters. */
-const PLAIN_SEGMENT = /^[a-z][a-z0-9-]{0,15}$/u;
+/**
+ * A path segment the test run's URLs may have: a plain word, lowercase letters only (single hyphens between them), at
+ * most 12 characters, such as `public` or `solana-devnet`. No digits, so a key can't pass for a word.
+ */
+const PLAIN_SEGMENT = /^(?=.{1,12}$)[a-z]+(?:-[a-z]+)*$/u;
 
 /**
  * Why `value` can't be one of the test run's endpoints, or null: sponsorRpcUrlProblem's rules (https, a DNS name, no
  * credentials, query or fragment; a loopback host only in `local*` envs), except that a short plain path is allowed:
  * at most two segments of PLAIN_SEGMENT, written exactly as the URL parser reads it (no `..`, `//`, `%`, trailing
- * slash or anything it would rewrite). Long or mixed-case segments are refused, so an API key can't hide in the path.
+ * slash or anything it would rewrite). Long, mixed-case or digit-bearing segments are refused, so an API key can't
+ * hide in the path.
  */
 export function solanaPreviewUrlProblem(value: string, localEnv: boolean): string | null {
   let url: URL;
@@ -79,7 +83,7 @@ export function solanaPreviewUrlProblem(value: string, localEnv: boolean): strin
   if (url.search || url.hash || value.includes('?') || value.includes('#')) return 'must have no query or fragment (no API keys in manifest URLs: a keyed RPC goes in a secret)';
   const segments = url.pathname.slice(1).split('/');
   if (segments.length > 2 || !segments.every((seg) => PLAIN_SEGMENT.test(seg)) || value !== `${url.origin}${url.pathname}`) {
-    return 'must have no path beyond at most two short plain segments (lowercase letters, digits and hyphens, at most 16 characters each, such as /public): no API keys in manifest URLs';
+    return 'must have no path beyond at most two short plain segments (plain lowercase words: letters and single hyphens, no digits, at most 12 characters each, such as /public): no API keys in manifest URLs';
   }
   return sponsorRpcUrlProblem(`${url.origin}/`, localEnv);
 }

@@ -1,5 +1,6 @@
 // The Solana test run's test fixtures: the plain send (built with @solana/web3.js, a dev dependency only), provider
 // answers in the shape devnet's providers gave on 2026-12-16 (recordings-real.json), and scripted transports.
+import { AnswerTooLarge } from '../../src/evm-preview/parse.ts';
 import { decodeSolanaMessage, solanaPlainTransfer, type SolanaPlainTransfer } from '../../src/solana/codec.ts';
 import type { PreviewTransport } from '../../src/evm-preview/types.ts';
 import type { SolanaAccountRead, SolanaProviderRead, SolanaSimulation, SolanaTestRunRequest } from '../../src/solana-preview/types.ts';
@@ -46,9 +47,9 @@ export interface Scripted extends PreviewTransport {
 
 /**
  * A transport that answers by method: `answers[method]` is a list used in turn (the last one repeats); each entry is a
- * `result`, `{ error }`, `{ http }` (a failed fetch with that status), `{ throws }` or `{ text }` (raw text).
+ * `result`, `{ error }`, `{ http }` (a failed fetch with that status), `{ throws }`, `{ text }` (raw text) or `{ tooLarge }` (the transport's cap).
  */
-export type Answer = { result: unknown } | { error: { code: number; message: string } } | { http: number } | { throws: string } | { text: string } | { never: true };
+export type Answer = { result: unknown } | { error: { code: number; message: string } } | { http: number } | { throws: string } | { text: string } | { never: true } | { tooLarge: true };
 export function scripted(name: string, answers: Record<string, Answer[]>, clock: () => number = () => 0): Scripted {
   const used: Record<string, number> = {};
   const calls: Scripted['calls'] = [];
@@ -66,6 +67,7 @@ export function scripted(name: string, answers: Record<string, Answer[]>, clock:
       if ('never' in a) return new Promise<string>((_, reject) => signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true }));
       if ('http' in a) throw new Error(`HTTP ${a.http}`);
       if ('throws' in a) throw new Error(a.throws);
+      if ('tooLarge' in a) throw new AnswerTooLarge();
       if ('text' in a) return a.text;
       return JSON.stringify({ jsonrpc: '2.0', id: req.id, ...a });
     },

@@ -25,24 +25,30 @@ interface Opts {
   simErr?: unknown;
   /** Answer every POST with 429 after this many. */
   limitAfter?: number;
+  /** One request a second, as OnFinality: a request less than 1 s after the one before is 429 (a preflight's without CORS headers). */
+  perSecond?: boolean;
 }
 
 /** A fetch that plays two devnet endpoints; records every request with the clock's time. */
 function fakeFetch(per: Record<string, Opts>, now: () => number) {
   const calls: { origin: string; method: string; params: unknown[]; at: number; kind: 'OPTIONS' | 'POST' }[] = [];
   const counts: Record<string, number> = {};
+  const lastAt: Record<string, number> = {};
   const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
     const o = per[url.origin] ?? {};
     const cors: Record<string, string> = o.cors === false ? {} : { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET,POST,OPTIONS' };
+    const tooSoon = o.perSecond === true && lastAt[url.origin] !== undefined && now() - (lastAt[url.origin] as number) < 1000;
+    lastAt[url.origin] = now();
     if (init?.method === 'OPTIONS') {
       calls.push({ origin: url.origin, method: 'OPTIONS', params: [], at: now(), kind: 'OPTIONS' });
+      if (tooSoon) return new Response(null, { status: 429 });
       return new Response(null, { status: 200, headers: cors });
     }
     const body = JSON.parse(String(init?.body)) as { id: number; method: string; params: unknown[] };
     calls.push({ origin: url.origin, method: body.method, params: body.params, at: now(), kind: 'POST' });
     counts[url.origin] = (counts[url.origin] ?? 0) + 1;
-    if (o.limitAfter !== undefined && (counts[url.origin] as number) > o.limitAfter) return new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id, error: { code: -32029, message: 'Too Many Requests' } }), { status: 429, headers: cors });
+    if (tooSoon || (o.limitAfter !== undefined && (counts[url.origin] as number) > o.limitAfter)) return new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id, error: { code: -32029, message: 'Too Many Requests' } }), { status: 429, headers: cors });
     const result = (() => {
       switch (body.method) {
         case 'getGenesisHash':
@@ -105,7 +111,7 @@ describe('solana-provider-probe: arguments', () => {
 describe('solana-provider-probe: a run', () => {
   it('two good endpoints: every check passes, exit 0, and it reads only public data', async () => {
     const h = harness();
-    expect(await solanaProviderProbe(h.opts)).toBe(0);
+    expect(await solanaProviderProbe(h.opts), h.lines.join('\n')).toBe(0);
     expect(h.lines.at(-1)).toBe('result: both endpoints support the Solana test run');
     expect(h.lines).toContain(`${A}: devnet (genesis ${SOLANA_DEVNET_GENESIS_HASH})`);
     expect(h.lines).toContain(`${A}: CORS ok for ${ORIGIN}`);
@@ -128,11 +134,22 @@ describe('solana-provider-probe: a run', () => {
     const lines: string[] = [];
     expect(await solanaProviderProbe({ rpcs: [A, B], origin: ORIGIN, log: (l) => lines.push(l), fetchImpl: f.fetchFn, spacingMs: 40 })).toBe(0);
     for (const origin of [A, 'https://solana-devnet.other.example']) {
-      const at = f.calls.filter((c) => c.origin === origin).map((c) => c.at);
-      expect(at.length).toBeGreaterThan(5);
-      // A millisecond of slack for the clock's rounding.
-      for (let i = 1; i < at.length; i++) expect((at[i] as number) - (at[i - 1] as number), `${origin} #${i}`).toBeGreaterThanOrEqual(39);
+      const mine = f.calls.filter((c) => c.origin === origin);
+      expect(mine.length).toBeGreaterThan(5);
+      // A millisecond of slack for the clock's rounding. The one exception: the back-to-back preflight and POST.
+      const close = mine.slice(1).flatMap((c, i) => (c.at - (mine[i] as (typeof mine)[number]).at < 39 ? [[(mine[i] as (typeof mine)[number]).kind, c.kind]] : []));
+      expect(close, origin).toEqual([['OPTIONS', 'POST']]);
     }
+  });
+
+  it('the preflight and the POST back to back, as a browser: reported, with what a one-a-second provider does to it', async () => {
+    const h = harness({ 'https://solana-devnet.other.example': { perSecond: true } });
+    // Still a pass: the window tries a refused call once more after the spacing.
+    expect(await solanaProviderProbe(h.opts)).toBe(0);
+    expect(h.lines).toContain(`${A}: back to back, as a browser: preflight 200, POST 200`);
+    expect(h.lines).toContain("https://solana-devnet.other.example: back to back, as a browser: preflight 200, POST 429: the window's first call there is refused and tried once more after the spacing");
+    const pair = h.f.calls.filter((c) => c.origin === 'https://solana-devnet.other.example' && c.at === h.f.calls.filter((x) => x.kind === 'OPTIONS' && x.origin === 'https://solana-devnet.other.example')[1]?.at);
+    expect(pair.map((c) => c.kind)).toEqual(['OPTIONS', 'POST']);
   });
 
   it('--from and --to: that send, and no validators asked', async () => {
@@ -179,7 +196,8 @@ describe('solana-provider-probe: a run', () => {
     expect(files.some((f) => f.endsWith('-simulateTransaction.json'))).toBe(true);
     const bundle = JSON.parse(readFileSync(join(dir, 'recordings.json'), 'utf8')) as { real: boolean; records: { request: { method: string } }[] };
     expect(bundle.real).toBe(true);
-    expect(bundle.records.length).toBe(h.f.calls.filter((c) => c.kind === 'POST').length - 2);
+    // Every POST but the CORS checks' (two per endpoint).
+    expect(bundle.records.length).toBe(h.f.calls.filter((c) => c.kind === 'POST').length - 4);
   });
 });
 

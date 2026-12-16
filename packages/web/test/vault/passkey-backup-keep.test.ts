@@ -225,34 +225,35 @@ describe('Keep this passkey, by a backup', () => {
     });
   }
 
-  it('a proof of another account, over another nonce, expired, or of the other method is refused by the vault: nothing is sent, nothing changed is said', async () => {
-    const cases: [string, Ref, (t: Tab, run: LoginRun, n: Waiting) => Promise<string>][] = [
-      ['another Google account', G, (t, run, n) => proofOf(t, run, { provider: 'google', sub: '999000111222333444555' }, nonceOf(n.prove as FollowProve, G, ROOT, 2))],
-      ['the sign-in’s own nonce', G, (t, run) => proofOf(t, run, G, run.params.nonce as string)],
-      ['another salt', E, (t, run, n) => {
-        const c = (n.prove as unknown as { commitment: { rootIk: string; memberIk: string; epoch: number } }).commitment;
-        return proofOf(t, run, E, linkChangeNonce(ENV.signer, SCOPE, 'cancel-retire-root', fromHex(c.rootIk), fromHex(c.memberIk), c.epoch, new Uint8Array(32).fill(7)));
-      }],
-      ['another action (unlink)', E, (t, run, n) => {
-        const c = (n.prove as unknown as { commitment: { rootIk: string; memberIk: string; epoch: number; salt: number[] } }).commitment;
-        return proofOf(t, run, E, linkChangeNonce(ENV.signer, SCOPE, 'unlink', fromHex(c.rootIk), fromHex(c.memberIk), c.epoch, Uint8Array.from(c.salt)));
-      }],
-      ['expired', E, (t, run, n) => proofOf(t, run, E, nonceOf(n.prove as FollowProve, E, ROOT, 2), { iat: Math.floor(t.browser.timers.now / 1000) - 7200, exp: Math.floor(t.browser.timers.now / 1000) - 3600 })],
-      ['the other backup’s token', G, (t, run, n) => proofOf(t, run, E, nonceOf(n.prove as FollowProve, G, ROOT, 2))],
-    ];
-    for (const [name, who, make] of cases) {
+  // One proof per test: six whole sign-ins in one test ran past vitest's 5 s on a loaded machine.
+  const refusedProofs: [string, Ref, (t: Tab, run: LoginRun, n: Waiting) => Promise<string>][] = [
+    ['another Google account', G, (t, run, n) => proofOf(t, run, { provider: 'google', sub: '999000111222333444555' }, nonceOf(n.prove as FollowProve, G, ROOT, 2))],
+    ['the sign-in’s own nonce', G, (t, run) => proofOf(t, run, G, run.params.nonce as string)],
+    ['another salt', E, (t, run, n) => {
+      const c = (n.prove as unknown as { commitment: { rootIk: string; memberIk: string; epoch: number } }).commitment;
+      return proofOf(t, run, E, linkChangeNonce(ENV.signer, SCOPE, 'cancel-retire-root', fromHex(c.rootIk), fromHex(c.memberIk), c.epoch, new Uint8Array(32).fill(7)));
+    }],
+    ['another action (unlink)', E, (t, run, n) => {
+      const c = (n.prove as unknown as { commitment: { rootIk: string; memberIk: string; epoch: number; salt: number[] } }).commitment;
+      return proofOf(t, run, E, linkChangeNonce(ENV.signer, SCOPE, 'unlink', fromHex(c.rootIk), fromHex(c.memberIk), c.epoch, Uint8Array.from(c.salt)));
+    }],
+    ['expired', E, (t, run, n) => proofOf(t, run, E, nonceOf(n.prove as FollowProve, E, ROOT, 2), { iat: Math.floor(t.browser.timers.now / 1000) - 7200, exp: Math.floor(t.browser.timers.now / 1000) - 3600 })],
+    ['the other backup’s token', G, (t, run, n) => proofOf(t, run, E, nonceOf(n.prove as FollowProve, G, ROOT, 2))],
+  ];
+  for (const [name, who, make] of refusedProofs) {
+    it(`a proof of another account, over another nonce, expired, or of the other method (${name}) is refused by the vault: nothing is sent, nothing changed is said`, async () => {
       const { b, effectiveAtMs } = wallet();
       const t = await tab(b);
       const { run, pending, n } = await toWaiting(t, who);
       await reply(t, run, WAITING, { idToken: await make(t, run, n), as: 'proof' });
       const result = (await notice(t, run, RESULT)) as Result;
-      expect(result, name).toEqual({ t: 'passkey_removal', action: 'keep', outcome: 'refused', code: 'token_invalid', effectiveAtMs, waitMs: 7 * DAY });
-      expect(stops(b), name).toEqual([]);
-      expect(b.backend.retirements.has(keyOf(ROOT)), name).toBe(true);
+      expect(result).toEqual({ t: 'passkey_removal', action: 'keep', outcome: 'refused', code: 'token_invalid', effectiveAtMs, waitMs: 7 * DAY });
+      expect(stops(b)).toEqual([]);
+      expect(b.backend.retirements.has(keyOf(ROOT))).toBe(true);
       await reply(t, run, RESULT, { choice: 'keep' });
       await finish(t, run, pending, RESULT + 2);
-    }
-  });
+    });
+  }
 
   it('an answer that is neither Continue, a proof nor an error ends the sign-in: nothing is sent, no wallet opens', async () => {
     for (const bad of [{ choice: 'remove' }, { idToken: 'x.y.z' }, { choice: 'other' }] as RelayPayload[]) {
@@ -266,25 +267,26 @@ describe('Keep this passkey, by a backup', () => {
     }
   });
 
-  it('a check that didn’t finish sends nothing and is said so (I): the code step’s own reason, Google’s never passed on', async () => {
-    for (const [who, error, code] of [
-      [E, 'email_cancelled', 'email_cancelled'],
-      [E, 'email_code_invalid', 'email_code_invalid'],
-      [E, 'something_else', 'email_cancelled'],
-      [G, 'access_denied', 'google_not_proved'],
-      [G, 'email_code_invalid', 'google_not_proved'],
-    ] as const) {
+  // One check per test: five whole sign-ins in one test ran past vitest's 5 s on a loaded machine.
+  for (const [who, error, code] of [
+    [E, 'email_cancelled', 'email_cancelled'],
+    [E, 'email_code_invalid', 'email_code_invalid'],
+    [E, 'something_else', 'email_cancelled'],
+    [G, 'access_denied', 'google_not_proved'],
+    [G, 'email_code_invalid', 'google_not_proved'],
+  ] as const) {
+    it(`a check that didn’t finish sends nothing and is said so (I): the code step’s own reason, Google’s never passed on (${who.provider}, ${error})`, async () => {
       const { b, effectiveAtMs } = wallet();
       const t = await tab(b);
       const { run, pending } = await toWaiting(t, who);
       await reply(t, run, WAITING, { error });
-      expect(await notice(t, run, RESULT), error).toEqual({ t: 'passkey_removal', action: 'keep', outcome: 'refused', code, effectiveAtMs, waitMs: 7 * DAY });
+      expect(await notice(t, run, RESULT)).toEqual({ t: 'passkey_removal', action: 'keep', outcome: 'refused', code, effectiveAtMs, waitMs: 7 * DAY });
       expect(stops(b)).toEqual([]);
       await reply(t, run, RESULT, { choice: 'keep' });
       await finish(t, run, pending, RESULT + 2);
       expect(b.backend.retirements.has(keyOf(ROOT))).toBe(true);
-    }
-  });
+    });
+  }
 
   it('a window that can’t store its next page’s keys ends the sign-in (storage_unavailable), nothing sent', async () => {
     const { b } = wallet();

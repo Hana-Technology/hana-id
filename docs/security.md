@@ -7601,7 +7601,10 @@ Fixed:
   lockfiles, locked deployed code; the advisories don't reach them, as above), renewed to 2027-03-31. hana-signer's
   new build (code hash `HFWuVq9J…`, `contract-interface.md`) reached sandbox-dev with the v5 → v7 upgrade of 2026-12-14. The audit
   then read 21 advisories, 21 triaged, 0 failing.
-  **Still to do by a person**: turn on Dependabot alerts (off on 2026-11-09). Open decision: zod
+  2026-12-16: re-checked (branch `chore/dep-audit-renew-2026-12`): 21 advisories, 21 triaged, 0 failing; no fix in
+  reach for any entry and every reason still holds against the code, so nothing was changed, pruned or re-dated (the
+  earliest review date is RUSTSEC-2026-0382's, 2027-02-28; operations.md "Dependency advisories").
+  **Still to do by a person**: turn on Dependabot alerts (off on 2026-11-09, still off on 2026-12-16). Open decision: zod
   3 → 4 (D451).
 - **APIW-4, APIV-3, APIV-7, OPER-5, OPER-6, OPER-11 (Low/Info)**: as in D100. APIV-5: a "KEK compromised" runbook
   (`docs/operations.md` "`VAULT_KEK`"). Relay errors no longer echo RPC or fetch error text (sweep question 14).

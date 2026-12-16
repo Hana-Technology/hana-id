@@ -14,7 +14,7 @@ import { describe, expect, it } from 'vitest';
 import type { Stamp } from '../verify-stamp.mjs';
 import { CliError } from '../lib/cli.ts';
 import { CONFIRM_EXIT, type DeployAllDeps, NONCE_FILE, confirmCode, contractState, deployAll, nonceProblem } from '../lib/deploy-all.ts';
-import { type Cmd, type DeployEnvDeps, type GitRun, type RunResult, deployEnv, showCmd } from '../lib/deploy-env.ts';
+import { type Cmd, type DeployEnvDeps, type GitRun, type RunResult, deployEnv, localDay, showCmd } from '../lib/deploy-env.ts';
 import { RECORD_FILE, deployMigrate, recordHash } from '../lib/deploy-prepare.ts';
 import { workerSecretNames } from '../lib/env-secrets.ts';
 import { testTempDir } from './temp.ts';
@@ -27,6 +27,9 @@ const OTHER = '0db0232781b3000000000000000000000000abcd';
 const SOURCE = '9e1b2c3d4e5f60718293a4b5c6d7e8f901234567';
 const MANIFEST = readFileSync(manifestPath(ENV), 'utf8');
 const T0 = Date.parse('2026-12-14T10:00:00Z');
+/** The deploy tag's day: T0's day where the test runs (tags are named by the local day, deploy-env.ts `localDay`), so
+ * 13 December in UTC−11 and 15 December in UTC+14. */
+const TODAY = localDay(T0);
 const SECRETS = join(repoRoot, '.secrets', ENV);
 const RECORD = join(SECRETS, RECORD_FILE);
 const ACCOUNT = 'f0b1e2c42c3e5bd63992958a19d4abca';
@@ -133,7 +136,7 @@ function fakeGit(g: GitState): GitRun {
     if (k.startsWith('status ')) return { status: 0, stdout: g.status ?? '' };
     if (k === 'rev-parse --verify --quiet refs/remotes/origin/develop^{commit}') return ok(g.develop ?? head);
     if (k.startsWith('tag --points-at')) return ok('');
-    if (k.startsWith('tag --list')) return ok(k.includes('2026-12-14') ? '' : 'sandbox-dev-2026-12-11\nsandbox-dev-2026-12-10b');
+    if (k.startsWith('tag --list')) return ok(k.includes(TODAY) ? '' : 'sandbox-dev-2026-12-11\nsandbox-dev-2026-12-10b');
     if (k.startsWith('diff ')) return ok(g.diff ?? '');
     if (k.startsWith('log ')) return ok('Merge pull request #380 from Hana-Technology/feat/deploy-all\x1fpnpm deploy:all (D1051)\n\x1e');
     if (k === `rev-parse --verify ${head}:contracts/hana-signer`) return ok(SOURCE);
@@ -291,7 +294,7 @@ describe('deploy:all --confirm <code>: only that plan goes ahead', () => {
     expect(r.out).not.toContain('Next: add any secret');
     expect(deploys(r.envRan).length).toBeGreaterThan(5);
     expect(r.out).toContain(`OK: every piece of ${ENV} runs 6576104a9541`);
-    expect(r.writes.map((a) => a.slice(0, 3))).toEqual([['ls-remote', '--tags', 'origin'], ['tag', '-a', 'sandbox-dev-2026-12-14'], ['push', 'origin', 'refs/tags/sandbox-dev-2026-12-14:refs/tags/sandbox-dev-2026-12-14']]);
+    expect(r.writes.map((a) => a.slice(0, 3))).toEqual([['ls-remote', '--tags', 'origin'], ['tag', '-a', `sandbox-dev-${TODAY}`], ['push', 'origin', `refs/tags/sandbox-dev-${TODAY}:refs/tags/sandbox-dev-${TODAY}`]]);
     expect(r.out.indexOf('migrations apply')).toBeLessThan(r.out.indexOf('the Workers (deploy:env'));
   });
 

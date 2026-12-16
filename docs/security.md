@@ -3671,10 +3671,11 @@ What still limits a person at an unlocked browser:
     derives). So list only providers trusted like `rpc`; each one added is one more party able to do that. A
     provider's 429 is retried up to twice within its own time bound (the cron's read only, at most 2 a run) and never
     counts against another provider (each read has its own health record). A request's own read (past 15 minutes, or
-    the background refresh of a stale row) waits for every provider but one (both, with two) before giving the last
-    250 ms, so no single provider decides while others may still answer; a raise only the slowest provider has seen
-    can be missed by that read, and the cron's next read, which waits for every provider, picks it up (about a
-    minute). A good read from one provider alone keeps the row fresh 30 s, not 3 minutes. A request's result is
+    the background refresh of a stale row) waits for every provider but one (both, with two), two of them with good
+    reads (a failure never counts toward it), before giving the last 250 ms, so no single provider decides while
+    others may still answer; a raise only the slowest provider has seen can be missed by that read, and the next
+    read picks it up: a read with one good read, or that stopped waiting for a provider, keeps the row fresh 30 s,
+    not 3 minutes. A request's result is
     reused by the isolate's requests for 2 s (a finished result, never another request's promise).
   - Each share records its session's **open time on the chain's clock** (`session_opened_at`, from the contract's
     `get_session_opened` when the share is made), compared with the floor as the contract compares it (equality is

@@ -62,7 +62,7 @@ export interface ProgramReview {
 }
 
 /**
- * The code Journear read the partner fee from (piece D, D1089; amends D1078 decision 2): Sodax's intents contract on
+ * The code Journear read the partner fee from: Sodax's intents contract on
  * Sonic, the implementation behind its proxy, read from its source as verified on Sonicscan (exact match). What the
  * reading found, by line of that source (Intents.sol, IntentDataLib.sol):
  * - `createIntent` pulls `inputAmount + fee` of the input token from the caller, the user's hub wallet (Intents.sol 145);

@@ -5,6 +5,7 @@ import { base64Decode, eip191Hash, evmTxSigningHash, from0xHex, hashTypedData, n
 import { decodeRlp, functionSelector } from '@hana-id/core/decode';
 import { sodaxHubWalletOf } from '@hana-id/core/mainnet-demo';
 import { sep53MessageHash, verifyStellarSignature } from '@hana-id/core/signers/stellar';
+import { type Hex, encodeAbiParameters, encodeFunctionData, parseAbi, parseAbiParameters } from 'viem';
 
 export const PASSPHRASE: string = Networks.TESTNET;
 export const POOL = StrKey.encodeContract(Buffer.alloc(32, 1));
@@ -193,3 +194,55 @@ export const typedData = (verifyingContract: string, primaryType: string, messag
   });
 
 export const hex = toHex;
+
+const SPOKE_ABI = parseAbi(['function transfer(address token, bytes to, uint256 amount, bytes data) payable']);
+const HUB_ABI = parseAbi([
+  'function approve(address spender, uint256 amount)',
+  'function createIntent((uint256 intentId, address creator, address inputToken, address outputToken, uint256 inputAmount, uint256 minOutputAmount, uint256 deadline, bool allowPartialFill, uint256 srcChain, uint256 dstChain, bytes srcAddress, bytes dstAddress, address solver, bytes data) intent)',
+]);
+/** USDC on Base and on Arbitrum (Circle's), each with its Sodax hub asset and its network's relay id. */
+export const SODAX_USDC = {
+  base: { chainId: 8453, relay: 30n, usdc: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', hubAsset: '0x72E852545B024ddCbc5b70C1bCBDAA025164259C' },
+  arbitrum: { chainId: 42161, relay: 23n, usdc: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831', hubAsset: '0xdB7BdA65c3a1C51D64dC4444e418684677334109' },
+} as const;
+
+/**
+ * A Sodax swap of 1 USDC from `from` to `to` (Base or Arbitrum), as @sodax/sdk's constructCreateIntentData encodes it
+ * (approve then createIntent on the hub), from `signer`'s own hub wallet on `from` (relay id) and delivered to
+ * `recipient` (an EVM address) on `to`; the deposit to Sodax's asset manager, the same address on both.
+ */
+export function sodaxEvmSwapDeposit(from: keyof typeof SODAX_USDC, to: keyof typeof SODAX_USDC, signer: string, recipient: string, deadline = SWAP_DEADLINE): string {
+  const src = SODAX_USDC[from];
+  const dst = SODAX_USDC[to];
+  const hubWallet = sodaxHubWalletOf(from, signer) as Hex;
+  const approve = encodeFunctionData({ abi: HUB_ABI, functionName: 'approve', args: ['0x6382D6ccD780758C5e8A6123c33ee8F4472F96ef', 1_000_000n] });
+  const intent = encodeFunctionData({
+    abi: HUB_ABI,
+    functionName: 'createIntent',
+    args: [
+      {
+        intentId: 7n,
+        creator: hubWallet,
+        inputToken: src.hubAsset,
+        outputToken: dst.hubAsset,
+        inputAmount: 1_000_000n,
+        minOutputAmount: 900_000n,
+        deadline,
+        allowPartialFill: false,
+        srcChain: src.relay,
+        dstChain: dst.relay,
+        srcAddress: signer.toLowerCase() as Hex,
+        dstAddress: recipient.toLowerCase() as Hex,
+        solver: '0x0000000000000000000000000000000000000000',
+        data: '0x',
+      },
+    ],
+  });
+  const calls = encodeAbiParameters(parseAbiParameters('(address,uint256,bytes)[]'), [
+    [
+      [src.hubAsset, 0n, approve],
+      ['0x6382D6ccD780758C5e8A6123c33ee8F4472F96ef', 0n, intent],
+    ],
+  ]);
+  return encodeFunctionData({ abi: SPOKE_ABI, functionName: 'transfer', args: [src.usdc, hubWallet, 1_000_000n, calls] });
+}

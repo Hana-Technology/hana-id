@@ -1,5 +1,6 @@
 // The mainnet demo exception to D39 in the vault (D428, D429; docs/mainnet-demo-and-key-export-spec.md): a pk_test_
-// app with `mainnetDemo` on, in a dev testnet build, signs on Base and Stellar's public network through the approval
+// app with `mainnetDemo` on, in a dev testnet build, signs on Base and Stellar's public network (and Arbitrum, once its
+// review is signed; until then refused, below) through the approval
 // popup, under the per-transaction cap; everything else stays refused before any popup. The valuation's own cases
 // are in packages/core/test/mainnet-demo.test.ts.
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -7,7 +8,7 @@ import { STELLAR_MAINNET_PASSPHRASE, TEST_APP_NETWORK_RULE, identityMessage, mai
 import { functionSelector } from '@hana-id/core/decode';
 import { Asset, Operation } from '@stellar/stellar-base';
 import { APP_ID, Browser, ENV, type Google, HOUR, type Tab, answer, answerConsent, google, login, makeConfig, openApproval, readyTab, sleepReal, waitLauncher } from './harness.ts';
-import { EVM_VAULT, OTHER, SODAX_ASSET_MANAGER_BASE, evmTx, evmTxSigner, sodaxBridgeDeposit, sodaxEmptyDeposit, sodaxSwapDeposit, stellarTx } from './chains.ts';
+import { EVM_VAULT, OTHER, SODAX_ASSET_MANAGER_BASE, SODAX_USDC, evmTx, evmTxSigner, sodaxBridgeDeposit, sodaxEmptyDeposit, sodaxEvmSwapDeposit, sodaxSwapDeposit, stellarTx } from './chains.ts';
 
 let g: Google;
 const tabs: Tab[] = [];
@@ -214,6 +215,21 @@ describe('the mainnet demo in the vault', () => {
     }
     const typed = JSON.stringify({ types: { EIP712Domain: [{ name: 'chainId', type: 'uint256' }], M: [{ name: 'a', type: 'uint256' }] }, primaryType: 'M', domain: { chainId: 8453 }, message: { a: '1' } });
     expect((await s.t.request('eth_signTypedData_v4', [s.evm, typed])).error).toMatchObject({ code: 4100, data: { reason: 'mainnet_demo_unknown_call' } });
+  });
+
+  it('on: Arbitrum stays refused before any popup while its review is unsigned, sends and Sodax swaps alike, and a Base swap to Arbitrum too', async () => {
+    const s = await session();
+    const arbitrum = (over: Record<string, string>) => send({ chainId: '0xa4b1', ...over });
+    for (const tx of [arbitrum({}), arbitrum({ to: SODAX_USDC.arbitrum.usdc, value: '0x0', data: usdcTransfer(EVM_VAULT, 1_000_000n) }), arbitrum({ to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data: sodaxEvmSwapDeposit('arbitrum', 'base', s.evm, s.evm) })]) {
+      expect((await s.t.request('eth_signTransaction', { tx })).error).toEqual({ code: 4100, message: TEST_APP_NETWORK_RULE, data: { reason: 'mainnet_not_allowed', chain: 'evm', chainId: 42161 } });
+    }
+    const typed = JSON.stringify({ types: { EIP712Domain: [{ name: 'chainId', type: 'uint256' }], M: [{ name: 'a', type: 'uint256' }] }, primaryType: 'M', domain: { chainId: 42161 }, message: { a: '1' } });
+    expect((await s.t.request('eth_signTypedData_v4', [s.evm, typed])).error).toMatchObject({ code: 4100, data: { reason: 'mainnet_not_allowed' } });
+    const toArbitrum = send({ to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data: sodaxEvmSwapDeposit('base', 'arbitrum', s.evm, s.evm) });
+    expect((await s.t.request('eth_signTransaction', { tx: toArbitrum })).error).toMatchObject({ code: 4100, data: { reason: 'mainnet_demo_wrong_destination', chain: 'evm', chainId: 8453 } });
+    await sleepReal(20);
+    expect(approvePopups(s.t)).toHaveLength(0);
+    expect(demoEvents(s.t)).toHaveLength(0);
   });
 
   it('fails closed when the setting can’t be confirmed, and stops within 10 s of being turned off', async () => {

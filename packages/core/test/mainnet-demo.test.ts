@@ -124,9 +124,10 @@ const refused = (s: ApprovalSubject, now = NOW) => {
 };
 
 describe('the reviewed config', () => {
-  it('names exactly Base and Stellar’s public network, and the identifiers Circle and Sodax publish', () => {
-    expect(Object.keys(MAINNET_DEMO.evm)).toEqual(['8453']);
-    expect(MAINNET_DEMO_EVM_CHAINS).toEqual([8453]);
+  it('names exactly Base, Arbitrum and Stellar’s public network, and the identifiers Circle and Sodax publish', () => {
+    // Arbitrum is on only once its review is signed (mainnet-demo-arbitrum.test.ts); as built, Base alone.
+    expect(Object.keys(MAINNET_DEMO.evm)).toEqual(['8453', '42161']);
+    expect(MAINNET_DEMO_EVM_CHAINS).toEqual([8453, 42161]);
     expect(MAINNET_DEMO.stellar.networkPassphrase).toBe(STELLAR_MAINNET_PASSPHRASE);
     // Circle's USDC and EURC contract addresses pages (2026-11-06).
     expect(Object.keys(BASE.tokens)).toEqual([USDC_BASE, '0x60a3E35Cc302bFA44Cb288Bc5a4F316Fdb1adb42']);
@@ -150,7 +151,7 @@ describe('the reviewed config', () => {
     expect(MAINNET_DEMO.txCapUsdMicros).toBe(9_990_000n);
     expect(MAINNET_DEMO.balanceWarnUsdMicros).toBe(10_000_000n);
     expect(MAINNET_DEMO.validUntilMs - Date.parse(`${MAINNET_DEMO.reviewedAt}T00:00:00Z`)).toBe(45 * 86_400_000);
-    expect(MAINNET_DEMO_BALANCE_ORIGINS).toEqual(['https://mainnet.base.org', 'https://horizon.stellar.org']);
+    expect(MAINNET_DEMO_BALANCE_ORIGINS).toEqual(['https://mainnet.base.org', 'https://arb1.arbitrum.io', 'https://horizon.stellar.org']);
   });
 
   it('states its rules to the SDK in the mainnetDemo event, which accepts only the demo’s own chains and network', () => {
@@ -452,13 +453,14 @@ describe('the Sodax USDC ⇄ USDC bridge between Base and Stellar (D476)', () =>
   it('pins sodaUSDC, the hub asset manager and the two USDC hub assets with their decimals (@sodax/sdk 2.2.0’s packaged config)', () => {
     expect(MAINNET_DEMO.sodaxBridge.vault).toBe('0xAbbb91c0617090F0028BDC27597Cd0D038F3A833');
     expect(MAINNET_DEMO.sodaxBridge.hubAssetManager).toBe('0x60c5681bD1DB4e50735c4cA3386005A4BA4937C0');
-    // The vault's members (Arbitrum's since piece F2): the demo bridges only between the two its listing has.
+    // The vault's members (Arbitrum's since piece F2): the demo bridges only between those its listing has on (as built,
+    // Base and Stellar; Arbitrum once its review is signed).
     expect(MAINNET_DEMO.sodaxBridge.usdc).toEqual([
       { hubAsset: '0x72E852545B024ddCbc5b70C1bCBDAA025164259C', decimals: 6, chain: 'evm', chainName: 'Base', relayChainId: 30 },
       { hubAsset: '0x348007B53F25A9A857aB8eA81ec9E3CCBCf440f2', decimals: 7, chain: 'stellar', chainName: 'Stellar', relayChainId: 27 },
       { hubAsset: '0xdB7BdA65c3a1C51D64dC4444e418684677334109', decimals: 6, chain: 'evm', chainName: 'Arbitrum', relayChainId: 23 },
     ]);
-    expect(Object.keys(MAINNET_DEMO.evm)).toEqual(['8453']);
+    expect(Object.keys(MAINNET_DEMO.evm)).toEqual(['8453', '42161']);
     expect(MAINNET_DEMO.sodaxBridge.hubWalletFactory).toBe('0xA0ed3047D358648F2C0583B415CffCA571FDB544');
     // The same hub assets and decimals as the swap's own pins.
     expect(BASE.tokens[USDC_BASE]).toMatchObject({ sodaxHubAsset: '0x72E852545B024ddCbc5b70C1bCBDAA025164259C', decimals: 6 });

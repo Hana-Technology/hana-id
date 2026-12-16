@@ -1257,7 +1257,7 @@ details": first a free fee (D884), why Journear can't check it ("Why Journear ca
 listed token's "real token" line, then the user's whole account with Copy, a test app's line about the app (the
 test-app note word for word on a request limited to test money and on one the window can't read; with the real-money
 demo on, but on a relayed NEAR call, `TEST_APP_DEMO_DETAILS`:
-"Test app with Journear's real-money demo on: real-money requests on Base and Stellar, up to $9.99 each, always ask you
+"Test app with Journear's real-money demo on: real-money requests on Base, Arbitrum and Stellar, up to $9.99 each, always ask you
 first. Other real networks are refused. Its keys are test keys, so keep only small amounts in this account."; none on
 a request for a demo mainnet, whose red banner says it, or, the demo off, on a message, raw signing, typed data
 naming no network or a relayed NEAR call, whose note in view says it),
@@ -2259,8 +2259,9 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    port event, then `hana.mainnetDemo.prices`).
 1. The vault page (`handleVaultPage`) inlines `settings.mainnetDemo: true`; the vault (a dev testnet build only,
    `demoBuild`) sends the SDK the `mainnetDemo` port event with the rules right after the hello. The SDK keeps it as
-   `hana.mainnetDemo` and its EVM provider lets exactly those chains (Base) through its early D39 check.
-2. A sign request names Base or Stellar's public network: `sign()` re-reads `GET /v1/app` if its `mainnetDemo` is
+   `hana.mainnetDemo` and its EVM provider lets exactly those chains (Base; Arbitrum too once its review is signed,
+   below) through its early D39 check.
+2. A sign request names Base, Arbitrum or Stellar's public network: `sign()` re-reads `GET /v1/app` if its `mainnetDemo` is
    older than 10 s (`freshMainnetDemo`; a failed read refuses), then `approvalSubject` runs
    `assessMainnetDemo(subject, serverNow)` (`packages/core/src/mainnet-demo.ts`): the request must decode into
    shapes Hana can value with its reviewed price table (in date), and the sum, fee included, be at most $9.99.
@@ -2269,9 +2270,20 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    `readSodaxStellarDeposit`, `readSodaxDeposit` for a whole request; the pinned Sodax programs in `SODAX`; the hub
    wallet derived offline). Sodax's networks are one table (`packages/core/src/sodax-networks.ts` `SODAX_NETWORKS`,
    Base, Stellar and Arbitrum (chain 42161, relay id 23) today: id, name, chain id or passphrase, relay id, asset
-   manager; `SODAX_USDC_VAULT_MEMBERS`, the bridge's USDC on each). The demo's listing names Base and Stellar only, so a
-   deposit on Arbitrum is unread ("a Sodax deposit on a chain Journear doesn't list") and a swap or bridge to it is
-   refused as before. The reader takes a deposit's network from its own chain id (and asset manager), derives the
+   manager; `SODAX_USDC_VAULT_MEMBERS`, the bridge's USDC on each). **Arbitrum in the demo (piece F3, D1131).**
+   `MAINNET_DEMO` holds Base and Arbitrum (42161: ETH and Circle's USDC only, the same prices, balance from Offchain
+   Labs' `https://arb1.arbitrum.io/rpc`) and Stellar; `MAINNET_DEMO_EVM_CHAINS` is `[8453, 42161]`, the most it can
+   ever be. Arbitrum counts only while one of its reviewed entries is live (`REVIEWED_PROGRAMS`, signed and waiting on
+   nothing; `MAINNET_DEMO_LIVE_ENTRIES`, fixed per build): `mainnetDemoEvmChains()` and `mainnetDemoListing()` drop it
+   otherwise, so today, every entry unsigned, an Arbitrum request is refused before any popup (`mainnet_not_allowed`),
+   the SDK's `mainnetDemo` event names `[8453]`, and a swap or bridge to Arbitrum is refused (`mainnet_demo_wrong_destination`
+   for a swap, `mainnet_demo_unknown_call` for a bridge), exactly as before. Once live, each route needs Arbitrum's
+   entry of that reading (swap or bridge) live, at whichever end Arbitrum is: Arbitrum's bridge entry alone turns on
+   sends, USDC transfers and approvals on Arbitrum and the USDC bridge between Base, Arbitrum and Stellar (three-way,
+   amending D476); swaps also need its swap entry, which waits on the S1 check. Same-network swaps on Arbitrum are
+   allowed, as on Base (D492), with relay id 23 for its hub wallet and `srcChain`. The fee counted is the
+   transaction's `gas × maxFeePerGas`: on Arbitrum that already includes the L1 data cost (Nitro charges it as gas
+   within the gas limit), unlike Base, whose L1 fee is outside it and small. The reader takes a deposit's network from its own chain id (and asset manager), derives the
    hub wallet from that network's relay id, and lets a swap or bridge deliver only to a network the caller's listing
    has, a swap's output being one of that destination network's own listed assets. It never throws: a deposit is read completely (`deposit`, `swap`, `bridge`) or not
    (`unread`, with the reason and the words), and the demo turns `unread` into its refusal. The approval window
@@ -4201,8 +4213,8 @@ read the field, with their switch on ("Reviewed program calls").
 - **When the vault sends it** (`packages/web/src/vault/vault.ts` `sign`, for every app; carried by
   `vault/approvals.ts` `requestApproval` and the message it builds): only beside a request that
   `packages/core/src/sodax-own-addresses.ts` `sodaxOwnAddresses` reads, with the shared Sodax reader's full checks
-  (`readSodaxDeposit` with the session's two addresses as receivers, the reviewed Sodax assets of `MAINNET_DEMO`, the
-  vault's server-corrected time), as a Sodax swap or the USDC bridge on Base or Stellar paying the user's own wallet,
+  (`readSodaxDeposit` with the session's two addresses as receivers, every reviewed Sodax asset (`REVIEWED_SODAX_LISTING`), the
+  vault's server-corrected time), as a Sodax swap or the USDC bridge on Base, Arbitrum or Stellar paying the user's own wallet,
   signed by the session's own address on that chain. A swap may carry one partner fee entry, read whole (`fees:
   'read'`, piece D, D1089). Every other request (a plain deposit with no hub calls, other intent data, a
   swap to someone else, a deadline over an hour away, anything that isn't Sodax) carries no field, so its message is
@@ -4231,9 +4243,9 @@ user's own addresses" has the trust and its limits.
 Journear's own list of program calls it has read in full and two people have reviewed: a call on it gets a title and
 a "What changes" card of its own instead of the red "can't check" box. Today it holds Sodax's six: one entry per
 source network and reading (a swap and the USDC bridge, from Base, from Stellar and from Arbitrum). Nothing on screen
-changes yet: the window's switch is off in every env, and an entry without its review counts as absent. Arbitrum's
-two would show nothing even when signed until the vault sends `ownAddresses` for Arbitrum requests: it reads with the
-demo's listing, which names Base and Stellar only.
+changes yet: the window's switch is off in every env, and an entry without its review counts as absent. The vault
+sends `ownAddresses` for Arbitrum's swaps and bridges too (it reads with the reviewed listing since piece F3), so
+Arbitrum's two show once signed, like the others.
 
 - **The list** (`packages/core/src/reviewed-programs.ts` `REVIEWED_PROGRAMS`, frozen): each entry (`sodax-{network}-{swap|bridge}`)
   names its partner, its source network (`network`, a `SODAX_NETWORKS` id) with that network's chain and program

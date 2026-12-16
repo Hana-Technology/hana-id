@@ -55,7 +55,8 @@ export function toMainnetDemoEvent(b: Record<string, unknown>): MainnetDemoEvent
   const { chain, network, kind, usdMicros } = b;
   if (typeof usdMicros !== 'string' || !/^\d{1,9}$/u.test(usdMicros) || BigInt(usdMicros) > MAINNET_DEMO_TX_CAP_USD_MICROS) return null;
   if (chain === 'evm') {
-    if (kind !== 'evm_tx' || typeof network !== 'string' || !/^\d{1,10}$/u.test(network) || !MAINNET_DEMO_EVM_CHAINS.includes(Number(network))) return null;
+    // The chain id in its one decimal form (no leading zero), so a stored row names the network one way.
+    if (kind !== 'evm_tx' || typeof network !== 'string' || !/^[1-9]\d{0,9}$/u.test(network) || !MAINNET_DEMO_EVM_CHAINS.includes(Number(network))) return null;
   } else if (chain === 'stellar') {
     if (kind !== 'stellar_tx' || network !== 'pubnet') return null;
   } else return null;

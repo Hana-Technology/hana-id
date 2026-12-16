@@ -173,7 +173,9 @@ describe('POST /v1/mainnet-demo/events (D428, as reviewed)', () => {
   it('accepts exactly its fields, a demo network and a value within the cap', async () => {
     const ev = { chain: 'evm', network: '8453', kind: 'evm_tx', usdMicros: '8000001' };
     expect(toMainnetDemoEvent(ev)).toEqual({ chain: 'evm', network: '8453', kind: 'evm_tx', usdMicros: 8000001 });
-    for (const bad of [{ ...ev, network: '146' }, { ...ev, network: '1' }, { ...ev, usdMicros: '9990001' }, { ...ev, usdMicros: '-1' }, { ...ev, usdMicros: 1 }, { ...ev, kind: 'eip712' }, { ...ev, chain: 'stellar', network: 'testnet', kind: 'stellar_tx' }]) {
+    // Arbitrum (piece F3): the vault signs there only once its review is signed; its reports are taken like Base's.
+    expect(toMainnetDemoEvent({ ...ev, network: '42161' })).toEqual({ chain: 'evm', network: '42161', kind: 'evm_tx', usdMicros: 8000001 });
+    for (const bad of [{ ...ev, network: '146' }, { ...ev, network: '1' }, { ...ev, network: '10' }, { ...ev, network: '42170' }, { ...ev, network: '421614' }, { ...ev, network: '042161' }, { ...ev, network: '08453' }, { ...ev, usdMicros: '9990001' }, { ...ev, usdMicros: '-1' }, { ...ev, usdMicros: 1 }, { ...ev, kind: 'eip712' }, { ...ev, chain: 'stellar', network: 'testnet', kind: 'stellar_tx' }]) {
       expect(toMainnetDemoEvent(bad), JSON.stringify(bad)).toBeNull();
     }
     const { app, near } = await demoSession();

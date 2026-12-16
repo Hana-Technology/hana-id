@@ -33,7 +33,7 @@ import { describe, expect, it } from 'vitest';
 import type { ApprovalSubject } from '../src/approval.ts';
 import { decodeApprovalRequest } from '../src/decode/request.ts';
 import { type ApprovalSummary, UNEXPLAINED_SUMMARY, type SummaryContext, summarizeApproval } from '../src/decode/summary.ts';
-import { MAINNET_DEMO } from '../src/mainnet-demo.ts';
+import { mainnetDemoListing } from '../src/mainnet-demo.ts';
 import { PROGRAM_REVIEWERS, REVIEWED_PROGRAMS, type ReviewedProgramCall, SODAX_FEE_READING, reviewNotePath, sodaxReviewedReading } from '../src/reviewed-programs.ts';
 import { type SodaxAssetListing, type SodaxReceivers, readSodaxDeposit, sodaxHubWalletOf } from '../src/sodax-deposit.ts';
 import { REVIEWED_SODAX_LISTING, SODAX_HUB_ASSETS, sodaxListingOf } from '../src/sodax-hub-assets.ts';
@@ -74,6 +74,10 @@ import { OTHER, USER } from './stellar-fixtures.ts';
 
 // ---- mapping the code before F1 onto the names after it: exactly the two renames, nothing else ----
 
+
+// The demo's listing as F1 and F2 shipped it: with no review signed, Base and Stellar (piece F3 adds Arbitrum to the
+// demo, on only once its review is signed; mainnet-demo.test.ts has those cases).
+const MAINNET_DEMO = mainnetDemoListing([]);
 const NETWORK_ID: Readonly<Record<string, string>> = { Base: 'base', Stellar: 'stellar' };
 /** A value from the code before F1, with its network names as keys renamed to the ids, and `chain: name` to `network: id`. */
 function renamed(v: unknown): unknown {

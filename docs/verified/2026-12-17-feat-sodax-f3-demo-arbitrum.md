@@ -1,0 +1,9 @@
+# Verified on 2026-12-17: `feat/sodax-f3-demo-arbitrum`
+
+- `docs/architecture.md`: the mainnet demo section (Arbitrum in `MAINNET_DEMO`, `MAINNET_DEMO_EVM_CHAINS` [8453, 42161], the review gate `mainnetDemoEvmChains`/`mainnetDemoListing` with every entry unsigned, the three-way bridge, relay id 23, the L1 fee inside `gas × maxFeePerGas`), the test-app fold line and the `ownAddresses` read with `REVIEWED_SODAX_LISTING` checked against `packages/core/src/mainnet-demo.ts`, `demo-config.ts`, `vault.ts` and `mainnet-demo-arbitrum.test.ts` (not merged, not deployed)
+- `docs/security.md`: the mainnet demo's scope line and threat table (Arbitrum's gate row, the L1-fee row read from arb1.arbitrum.io on 2026-12-17 UTC, the swap-binding and balance rows) and the own-addresses listing line checked against `mainnet-demo.ts`, the vault's call and its tests (not merged, not deployed)
+- `docs/sodax-sdk-integration.md`: the demo's networks (status table, test table, rules list, named chains, Arbitrum payouts) checked against `MAINNET_DEMO_EVM_CHAINS` and the gate (not merged, not deployed)
+- `docs/api.md`: `POST /v1/mainnet-demo/events`' network values (42161, plain decimal form) and `/approve`'s three balance origins checked against `apps/api/src/mainnet-demo.ts` and `MAINNET_DEMO_BALANCE_ORIGINS` (not merged, not deployed)
+- `docs/integration.md`: the sandbox mainnet demo's networks and `hana.mainnetDemo.evmChains` checked against the vault's `mainnetDemoState` (not merged, not deployed)
+- `docs/program-review.md`: "Adding a Sodax network"'s mainnet demo line (the review gate, `REVIEWED_SODAX_LISTING` for `ownAddresses`) checked against `mainnet-demo.ts` and `vault.ts` (not merged, not deployed)
+- `docs/system-overview.md`: the mainnet demo line's networks checked against `MAINNET_DEMO_EVM_CHAINS` and the gate (not merged, not deployed)

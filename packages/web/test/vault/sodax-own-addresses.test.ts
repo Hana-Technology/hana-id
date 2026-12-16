@@ -8,7 +8,7 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { STELLAR_MAINNET_PASSPHRASE } from '@hana-id/core';
 import { Asset, Operation } from '@stellar/stellar-base';
 import { type Google, Browser, HOUR, type Tab, answer, google, login, makeConfig, openApproval, readyTab, sleepReal, waitLauncher } from './harness.ts';
-import { EVM_VAULT, OTHER, SODAX_ASSET_MANAGER_BASE, evmTx, sodaxBridgeDeposit, sodaxEmptyDeposit, sodaxSwapDeposit, stellarTx } from './chains.ts';
+import { EVM_FRIEND, EVM_VAULT, OTHER, SODAX_ASSET_MANAGER_BASE, evmTx, sodaxBridgeDeposit, sodaxEmptyDeposit, sodaxEvmSwapDeposit, sodaxSwapDeposit, stellarTx } from './chains.ts';
 
 let g: Google;
 const tabs: Tab[] = [];
@@ -99,6 +99,36 @@ describe('the vault sends ownAddresses (Sodax rows piece B)', () => {
     const s = await session({ live: true });
     const m = await requestShown(s, 'eth_signTransaction', { tx: sodax(sodaxSwapDeposit(s.stellar, s.evm, { deadline: BigInt(NOW / 1000 + 2 * 3600) })) });
     expect('ownAddresses' in m).toBe(false);
+  });
+});
+
+describe('the vault reads ownAddresses with the reviewed listing (piece F3): Arbitrum’s swaps get them too', () => {
+  const ARBITRUM = '0xa4b1';
+  const onArbitrum = (data: string) => evmTx({ chainId: ARBITRUM, to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data });
+
+  it('a live app’s Sodax swap on Arbitrum to the user’s own Base wallet: the session’s own two addresses', async () => {
+    const s = await session({ live: true });
+    const m = await requestShown(s, 'eth_signTransaction', { tx: onArbitrum(sodaxEvmSwapDeposit('arbitrum', 'base', s.evm, s.evm)) });
+    expect(m.ownAddresses).toEqual({ evm: s.evm, stellar: s.stellar });
+    expect(m).toMatchObject({ kind: 'evm_tx', chain: 'evm', address: s.evm, context: { chainId: 42161 } });
+  });
+
+  it('a live app’s Sodax swap on Base to the user’s own Arbitrum wallet: the session’s own two addresses', async () => {
+    const s = await session({ live: true });
+    const m = await requestShown(s, 'eth_signTransaction', { tx: sodax(sodaxEvmSwapDeposit('base', 'arbitrum', s.evm, s.evm)) });
+    expect(m.ownAddresses).toEqual({ evm: s.evm, stellar: s.stellar });
+  });
+
+  it('not beside an Arbitrum swap to someone else', async () => {
+    const s = await session({ live: true });
+    const other = await requestShown(s, 'eth_signTransaction', { tx: onArbitrum(sodaxEvmSwapDeposit('arbitrum', 'base', s.evm, EVM_FRIEND)) });
+    expect('ownAddresses' in other).toBe(false);
+  });
+
+  it('not beside an Arbitrum swap’s bytes sent on Base (Arbitrum’s hub wallet isn’t the user’s on Base)', async () => {
+    const s = await session({ live: true });
+    const wrongChain = await requestShown(s, 'eth_signTransaction', { tx: sodax(sodaxEvmSwapDeposit('arbitrum', 'base', s.evm, s.evm)) });
+    expect('ownAddresses' in wrongChain).toBe(false);
   });
 });
 

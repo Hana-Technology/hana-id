@@ -70,7 +70,10 @@ UTC) was added this way, after Base and Stellar; its two entries are unsigned:
   destination network's own entry of the same reading is live too (`destinationCovered`), so both ends are reviewed.
   Signing a new network's entries turns on every route between it and the networks already live.
 - **The mainnet demo** reads with its own listing (`MAINNET_DEMO`): a network is in the demo only when that listing
-  names it, a separate decision.
+  names it, a separate decision. Arbitrum is in it (piece F3) behind a gate: the demo counts it only while one of its
+  entries here is live, and a route to or from it needs its entry of that reading (`mainnet-demo.ts`
+  `DEMO_REVIEW_GATES`). A network added to the demo later takes the same gate. The vault's `ownAddresses` read uses
+  the whole reviewed listing (`REVIEWED_SODAX_LISTING`).
 
 ## Who
 

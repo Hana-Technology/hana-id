@@ -148,10 +148,11 @@ export function evmChainInfo(chainId: number): EvmChainInfo | null {
   return { label, name: plain, testnet, nativeSymbol: Object.hasOwn(EVM_NATIVE_SYMBOLS, chainId) ? (EVM_NATIVE_SYMBOLS[chainId] as string) : 'ETH' };
 }
 
-// The mainnet demo (D428): the mainnets a `pk_test_` app with Hana's demo on may sign for are Base (8453) and Stellar's
-// public network. The vault decides with the app's setting and the per-transaction cap (`@hana-id/core/mainnet-demo`);
-// the partner client lets Base through its own early check only while its vault says the demo is on (the
-// `mainnetDemo` port event), and the vault's answer is the one that counts. The constants live in demo-config.ts (no imports) for the API Worker.
+// The mainnet demo (D428): the mainnets a `pk_test_` app with Hana's demo on may sign for are Base (8453), Arbitrum
+// (42161, only once Journear's review of its Sodax entries is signed; D1127) and Stellar's public network. The vault
+// decides with the app's setting and the per-transaction cap (`@hana-id/core/mainnet-demo`); the partner client lets
+// the vault's chains through its own early check only while its vault says the demo is on (the `mainnetDemo` port
+// event), and the vault's answer is the one that counts. The constants live in demo-config.ts (no imports) for the API Worker.
 export { MAINNET_DEMO_BALANCE_ENDPOINTS, MAINNET_DEMO_BALANCE_ORIGINS, MAINNET_DEMO_EVM_CHAINS, MAINNET_DEMO_TX_CAP_USD_MICROS } from './demo-config.ts';
 
 export const isTestPublishableKey = (pk: string): boolean => pk.startsWith('pk_test_');

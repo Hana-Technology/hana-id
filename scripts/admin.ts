@@ -263,8 +263,8 @@ ${LABELS_CHECK_USAGE}
   Durations: 12h, 23h50m, 15m, 3600000ms. --google-web-client must be one of the scope's Google clients on chain
   (default: the first one). --identity-email (D411): when Hana asks users to share their email with the app: off
   (never, the default), on_request (when the app calls requestEmailSharing()), at_login (at their first login); it
-  needs migration 0014 on the hot D1. --mainnet-demo on lets a pk_test_ app sign on Base and Stellar's public network, up to
-  $9.99 per transaction through the approval popup (the D39 exception for the Sodax demo, D428); immediate, and refused
+  needs migration 0014 on the hot D1. --mainnet-demo on lets a pk_test_ app sign on Base, Arbitrum and Stellar's public
+  network, up to $9.99 per transaction through the approval popup (the D39 exception for the Sodax demo, D428); immediate, and refused
   unless the manifest is a dev env (local*, sandbox*) on testnet and the app is a test app. Needs migration 0013.`;
 
 const COMMANDS = [

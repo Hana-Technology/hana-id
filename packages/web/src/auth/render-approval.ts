@@ -9,7 +9,7 @@
 // Tech Lead's decision, D810): a request Journear can't explain states its risk in plain words above them instead.
 // Nothing a partner controls decides what is folded.
 import { isDisplaySafeLine } from '@hana-id/core';
-import { type ApprovalSummary, type IdRole, type ReviewedProgramCall, type SummaryMovement, type SummaryPart, type SummaryText, type SummaryWarning, displayUnits, isLongId, isRealTokenLine, knownSolanaToken, nearDisplay, shortId, summarizeApproval, summaryString, summaryTitle } from '@hana-id/core/decode';
+import { type ApprovalSummary, type IdRole, type ReviewedProgramCall, type SummaryMovement, type SummaryPart, type SummaryText, type SummaryWarning, displayUnits, isLongId, isRealTokenLine, knownSolanaToken, knownSuiToken, nearDisplay, shortId, summarizeApproval, summaryString, summaryTitle } from '@hana-id/core/decode';
 import {
   type AbiValue,
   type DecodedApproval,
@@ -43,7 +43,7 @@ import {
   stellarAccountControl,
   stellarFlagNames,
 } from '@hana-id/core/decode';
-import { DEMO_CHECK_IN_CALLDATA, EVM_NATIVE_DECIMALS, type NearAction, type OwnAddresses, type ReviewedNearAccounts, type SolanaNetwork, type SolanaPlainTransfer, type SolanaTokenSend, evmChainInfo, evmNativeUnits, isDemoCheckInCall, toHex } from '@hana-id/core';
+import { DEMO_CHECK_IN_CALLDATA, EVM_NATIVE_DECIMALS, type NearAction, type OwnAddresses, type ReviewedNearAccounts, type SolanaNetwork, type SolanaPlainTransfer, type SolanaTokenSend, type SuiNetwork, type SuiPlainSend, type SuiTokenSend, evmChainInfo, evmNativeUnits, isDemoCheckInCall, toHex } from '@hana-id/core';
 import { BRAND } from '@hana-id/brand';
 import type { LabelDocument } from '@hana-id/core/partner-labels';
 import { APP_AT_START, APP_IN_LINE, appTitle } from './app-name.ts';
@@ -1210,8 +1210,8 @@ export function amountHeadline(decoded: DecodedApproval): AmountHeadline | null 
       // A plain SOL send. A token send has none (as an EVM or Stellar token send): its rows name the token in full.
       return decoded.send === 'sol' ? { value: displayUnits(decoded.transfer.lamports, 9), unit: 'SOL' } : null;
     case 'sui_tx':
-      // Phase 1's only Sui request is a plain SUI send (the decoder refused anything else).
-      return { value: displayUnits(decoded.send.mist, 9), unit: 'SUI' };
+      // A plain SUI send. A token send has none (as a Solana token send): its rows name the token in full.
+      return decoded.send === 'sui' ? { value: displayUnits(decoded.transfer.mist, 9), unit: 'SUI' } : null;
     default:
       return null;
   }
@@ -1892,18 +1892,41 @@ function kindParts(d: Dom, decoded: DecodedApproval, appName: string, near: Appr
         alerts: NO_ALERTS,
         network: null,
         visible: [],
-        details: [
-          d.h('h3', {}, 'Sui transaction'),
-          facts(d, [
-            row(d, 'To', mono(d, decoded.send.to)),
-            row(d, 'Amount', mono(d, `${formatUnits(decoded.send.mist, 9)} SUI (${decoded.send.mist} MIST)`)),
-            row(d, 'Max fee', mono(d, `${formatUnits(decoded.send.gasBudget, 9)} SUI (${decoded.send.gasBudget} MIST)`)),
-            row(d, 'Transaction ID', mono(d, decoded.digest)),
-          ]),
-        ],
+        details: [d.h('h3', {}, 'Sui transaction'), facts(d, decoded.send === 'sui' ? suiSendRows(d, decoded.transfer, decoded.digest) : suiTokenSendRows(d, decoded.tokenSend, decoded.network, decoded.digest))],
       };
   }
 }
+
+/** The "Max fee" row's value: the gas budget, in SUI and MIST. */
+const suiMaxFee = (d: Dom, budget: bigint) => mono(d, `${formatUnits(budget, 9)} SUI (${budget} MIST)`);
+
+/** A plain SUI send's rows in the fold. */
+const suiSendRows = (d: Dom, t: SuiPlainSend, digest: string): ReturnType<typeof row>[] => [
+  row(d, 'To', mono(d, t.to)),
+  row(d, 'Amount', mono(d, `${formatUnits(t.mist, 9)} SUI (${t.mist} MIST)`)),
+  row(d, 'Max fee', suiMaxFee(d, t.gasBudget)),
+  row(d, 'Transaction ID', mono(d, digest)),
+];
+
+/**
+ * A token send's rows in the fold (Sui phase 3): the recipient, the token's whole type (in the signed bytes), the
+ * amount (in the listed token's own decimals, or in units only: decimals come from the list, never the bytes), the
+ * coins spent from (each coin's id, "Coins used", the one new string), the max fee and the transaction id.
+ */
+const suiTokenSendRows = (d: Dom, t: SuiTokenSend, network: SuiNetwork, digest: string): ReturnType<typeof row>[] => {
+  const token = knownSuiToken(network, t.coinType);
+  return [
+    row(d, ID_LABELS.to, mono(d, t.to)),
+    row(d, ID_LABELS.token, mono(d, t.coinType)),
+    row(d, 'Amount', mono(d, token ? `${formatUnits(t.amount, token.decimals)} ${token.symbol} (${t.amount} units)` : `${t.amount} units`)),
+    row(d, SUI_COINS_USED, ...t.coins.map((c) => d.h('div', {}, mono(d, c.objectId)))),
+    row(d, 'Max fee', suiMaxFee(d, t.gasBudget)),
+    row(d, 'Transaction ID', mono(d, digest)),
+  ];
+};
+
+/** The fold's row naming a Sui token send's coins (approved, Sui phase 3). */
+export const SUI_COINS_USED = 'Coins used';
 
 /** A plain SOL send's rows in the fold. */
 const solanaSendRows = (d: Dom, t: SolanaPlainTransfer): ReturnType<typeof row>[] => [

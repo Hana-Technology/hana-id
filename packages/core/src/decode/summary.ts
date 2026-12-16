@@ -21,7 +21,7 @@
 // as checked by Journear, as the EVM demo check-in does (D854). Anything else reads as before.
 import { isDisplaySafeLine } from '../display-safe.ts';
 import { toHex } from '../bytes.ts';
-import { KNOWN_TOKENS, type KnownTokenList, type SolanaTokenNetwork, type TokenNetwork, imitatedSymbolOn, knownToken } from '../known-tokens.ts';
+import { KNOWN_TOKENS, type KnownTokenList, type SolanaTokenNetwork, type SuiTokenNetwork, type TokenNetwork, imitatedSymbolOn, knownToken } from '../known-tokens.ts';
 import type { SolanaTokenSend } from '../solana/token.ts';
 import { EVM_NATIVE_DECIMALS, STELLAR_MAINNET_PASSPHRASE, evmChainInfo } from '../networks.ts';
 import type { NearAction } from '../near/codec.ts';
@@ -30,6 +30,7 @@ import { type ContractChain, DEMO_CHECK_IN_NAME, STELLAR_TESTNET_PASSPHRASE, ver
 import { isDemoCheckInCall } from '../demo-check-in.ts';
 import { solanaSignInLines } from '../solana/message.ts';
 import { suiSignInDomain } from '../sui/message.ts';
+import type { SuiTokenSend } from '../sui/token.ts';
 import { type ReviewedNearAccounts, type ReviewedNearCall, REVIEWED_NEAR_CONTRACTS, REVIEWED_STAMP_TITLES, reviewedNearCall, reviewedNearMessage } from '../reviewed-near-calls.ts';
 import type { AbiValue } from './abi.ts';
 import type { DecodedApproval } from './request.ts';
@@ -475,6 +476,9 @@ export const knownNearToken = (network: 'testnet' | 'mainnet', account: string):
 
 /** A Solana mint on the reviewed list for this cluster, exactly, or null (Solana phase 3: devnet's USDC and EURC). `list` is for tests. */
 export const knownSolanaToken = (network: SolanaTokenNetwork, mint: string, list: KnownTokenList = KNOWN_TOKENS): KnownToken | null => listedToken({ kind: 'solana', network }, mint, list);
+
+/** A Sui coin type (as Sui prints it) on the reviewed list for this network, exactly, or null (Sui phase 3: testnet's USDC). `list` is for tests. */
+export const knownSuiToken = (network: SuiTokenNetwork, coinType: string, list: KnownTokenList = KNOWN_TOKENS): KnownToken | null => listedToken({ kind: 'sui', network }, coinType, list);
 
 /**
  * D978: whether Journear knows the code at this contract on this network: an entry of its reviewed token list (D860)
@@ -2300,8 +2304,13 @@ function exactMovement(decoded: DecodedApproval, me: string, nowMs?: number): re
       return [{ direction: 'out', chain: 'solana', token: { kind: 'native', symbol: 'SOL' }, amount: displayUnits(t.lamports, 9), unit: 'SOL', counterparty: t.to, basis: 'exact' }];
     }
     case 'sui_tx': {
-      // Phase 1's one shape: a plain SUI send, exactly from the bytes (the decoder refused anything else).
-      const t = decoded.send;
+      // Phase 1's plain SUI send, or phase 3's token send, exactly from the bytes (the decoder refused anything else).
+      // A token send's token is its type in the signed bytes; its decimals come only from the list.
+      if (decoded.send === 'token') {
+        const t = decoded.tokenSend;
+        return [{ direction: 'out', chain: 'sui', ...tokenAmount(knownSuiToken(decoded.network, t.coinType), t.coinType, t.amount), counterparty: t.to, basis: 'exact' }];
+      }
+      const t = decoded.transfer;
       return [{ direction: 'out', chain: 'sui', token: { kind: 'native', symbol: 'SUI' }, amount: displayUnits(t.mist, 9), unit: 'SUI', counterparty: t.to, basis: 'exact' }];
     }
     case 'stellar_tx': {
@@ -2636,9 +2645,10 @@ function summarize(decoded: DecodedApproval, ctx: SummaryContext): ApprovalSumma
       };
     }
     case 'sui_tx': {
+      if (decoded.send === 'token') return suiTokenSendSummary(decoded.tokenSend, decoded.network);
       // Solana's words; the fee in the EVM send's words, "Up to" the gas budget (what Sui charges is known only after
       // the transaction runs, and never more than the budget).
-      const t = decoded.send;
+      const t = decoded.transfer;
       return {
         headline: [APP, ' wants to send ', strong(suiDisplay(t.mist)), ' to ', code(t.to, 'to')],
         lines: [],
@@ -2666,6 +2676,42 @@ function solanaTokenSendSummary(t: SolanaTokenSend, network: SolanaTokenNetwork)
     fee: [strong(solDisplay(t.feeLamports))],
     network: [SOLANA_DEVNET_LABEL],
     warnings: [],
+    explainable: true,
+  };
+}
+
+/**
+ * The listed symbol an unlisted Sui type imitates, or null: its module or its struct name, each read with every `_`
+ * taken out (case is already folded by the shape), compared by shape with the network's listed symbols. So
+ * `::usdc::USDC`, `::USDC::Coin`, `::x::USD_C` and `::x::_USDC_` all read as USDC.
+ */
+export function suiImitatedSymbol(network: SuiTokenNetwork, coinType: string, list: KnownTokenList = KNOWN_TOKENS): string | null {
+  const parts = coinType.split('::');
+  if (parts.length !== 3) return null;
+  for (const part of [parts[1] as string, parts[2] as string]) {
+    const symbol = imitatedSymbolOn({ kind: 'sui', network }, part.replaceAll('_', ''), list);
+    if (symbol !== null) return symbol;
+  }
+  return null;
+}
+
+/**
+ * Sui phase 3: a token send, in Solana's token send's words: "{App} wants to send 25 USDC to {recipient}" and "This is
+ * the real USDC token ({type})." for a listed type; "… 25,000,000 units of an unlisted token to {recipient}" and the
+ * unlisted line otherwise. The token is its type in the signed bytes, compared exactly with the list; decimals come
+ * only from the list. On Sui a token's name is part of its type and anyone can publish `0x<their package>::usdc::USDC`:
+ * an unlisted type whose module or name has a listed symbol's shape gets Stellar's copy warning (suiImitatedSymbol).
+ * The fee is "Up to" the gas budget, as a plain SUI send's (the recipient's new coin's storage is inside it).
+ */
+function suiTokenSendSummary(t: SuiTokenSend, network: SuiTokenNetwork): ApprovalSummary {
+  const token = knownSuiToken(network, t.coinType);
+  const copied = token === null ? suiImitatedSymbol(network, t.coinType) : null;
+  return {
+    headline: [APP, ' wants to send ', ...amountOf(t.amount, token), ' to ', code(t.to, 'to')],
+    lines: [token ? realTokenLine(t.coinType, token) : unlistedLine(t.amount, t.coinType)],
+    fee: rowValue(upTo(suiDisplay(t.gasBudget))),
+    network: [SUI_TESTNET_LABEL],
+    warnings: copied ? [lookalikeToken(copied, t.coinType)] : [],
     explainable: true,
   };
 }

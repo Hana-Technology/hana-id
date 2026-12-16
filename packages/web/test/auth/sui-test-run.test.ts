@@ -17,7 +17,7 @@ import { PREVIEW_TEXT } from '../../src/auth/preview/render-preview.ts';
 import { SUI_TEST_RUN_TIMEOUT_MS, suiWindowSource } from '../../src/auth/preview/sui-test-run.ts';
 import { RECHECK_AFTER_MS, RECHECK_TIMEOUT_MS } from '../../src/auth/preview/window-preview.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
-import { coin, suiSend } from '../sui-bytes.ts';
+import { coin, suiSend, suiTokenSend } from '../sui-bytes.ts';
 import { tokenSendMessage } from '../vault/solana-token-message.ts';
 import { ENV, FakeWindow, PARTNER, type RemoteWindow, asWindow, pageText, remoteWindow, resetDom } from './helpers.ts';
 
@@ -172,6 +172,16 @@ describe('switched off (no `sui.preview`: every env today)', () => {
     send({ ...suiRequest(), kind: 'solana_tx', chain: 'solana', address: '4mdQGkbfrFvo5eG722xCXik4hn3xzu2EJD47g7Hd4HfH', context: { solanaNetwork: 'devnet' } });
     await vi.advanceTimersByTimeAsync(SUI_TEST_RUN_TIMEOUT_MS);
     expect(source.runs).toEqual([]);
+  });
+
+  it('a Sui token send (phase 3a) never gets the plain send’s run: it is its own shape, checked in phase 3b', async () => {
+    const source = scripted(MATCH);
+    start(ON, source);
+    send(suiRequest({ bytes: suiTokenSend(ME, { to: TO }) }));
+    await vi.advanceTimersByTimeAsync(SUI_TEST_RUN_TIMEOUT_MS);
+    expect(source.runs).toEqual([]);
+    expect(slot()).toBeNull();
+    expect(pageText()).toContain('25 USDC');
   });
 
   it('the source is the build’s two providers, or none', () => {

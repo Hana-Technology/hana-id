@@ -3995,6 +3995,20 @@ request and answer (public data only). Its tests (`scripts/test/sui-provider-pro
 The person's run is owed before the block goes into sandbox-dev's manifest; its recordings then replace the
 hand-built answers in core's tests.
 
+### Sui token sends (phase 3a, D1122; built, refused in every build)
+
+Token sends are refused in every build until phase 3b's check lands (`sui_token_check_off`); nothing to deploy or
+switch for them yet. Phase 3b adds a token send to the probe's run and makes these providers the token check's, so
+swapping one will also stop or start token sends; that note comes with 3b.
+
+**Adding a token to the list** (`packages/core/src/known-tokens.ts` `sui`, keyed by network, then by the whole type
+as Sui prints it: `0x` and 64 hex characters, `::module::Name`). A token is listed only from its issuer's own page
+(USDC: Circle's "USDC contract addresses"), and its decimals and symbol are checked on that network's coin metadata
+(read-only, for example Mysten's GraphQL `coinMetadata(coinType: "<type>") { decimals symbol }`). Set `read` to the
+day you checked. A testnet entry never answers for mainnet. Then run core's tests (`known-tokens`, `sui-token`), which
+fail on a type that isn't canonical or a symbol another entry already has. The list is code: a release, not a
+manifest change.
+
 ## Reject first on red windows (D1049; built, switched off in every env)
 
 Simpler approvals piece 3 (`architecture.md` "\"Reject\" first on red windows"): on a window with a red line,

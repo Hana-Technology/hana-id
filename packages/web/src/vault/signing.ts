@@ -46,7 +46,8 @@ import {
   isSuiAddress,
   signSuiPersonalMessage,
   signSuiTransfer,
-  suiPlainSend,
+  SUI_TOKEN_REFUSALS,
+  suiTransaction,
 } from '@hana-id/core';
 import { withChainKey } from '@hana-id/core/derivation';
 import { isSponsorDomain } from '@hana-id/core/evm-sponsor';
@@ -106,6 +107,14 @@ export interface SubjectRules {
    * with `solana.preview`.
    */
   solanaTokenSends?: true;
+  /**
+   * Sui phase 3, as Solana's: set only when this build can run the token-send check that holds Approve (phase 3b: a
+   * build with the manifest's `sui.preview` providers, and a window that keeps Approve off until both agree the send
+   * is exact). Absent, every Sui token send is refused before any popup (`sui_token_check_off`), after the rule's own
+   * refusals, so the rule can't be switched off by leaving the providers out. Phase 3a sets it nowhere: no build has
+   * the check yet (vault.ts suiTokenRules).
+   */
+  suiTokenSends?: true;
 }
 
 /** Hana's own signing domains start with this; raw Stellar bytes that do are refused (D179). */
@@ -205,8 +214,10 @@ export function approvalSubject(request: SignRequest, addresses: SigningAddresse
     const checked = classifySolanaMessage(content.bytes, address);
     if (!checked.ok) throw new VaultError(ErrorCode.unauthorized, checked.message, { reason: checked.reason, chain: 'solana' });
   }
-  // Sui, phase 1: only a plain SUI send from this address, its fee from its own coins or testnet SUI balance, refused before any popup in
-  // the rule's words (sui/codec.ts suiPlainSend; the window and the signer check the same rule again).
+  // Sui: only a plain SUI send (phase 1) or a token send (phase 3) from this address, its fee from its own coins or
+  // testnet SUI balance, refused before any popup in the rule's words (sui/token.ts suiTransaction; the window and the
+  // signer check the same rule again). A token send also needs the build's check (rules.suiTokenSends): without it, no
+  // token send.
   if (request.method === 'sui_signTransaction') {
     let tx: ReturnType<typeof decodeSuiTransactionData>;
     try {
@@ -214,8 +225,9 @@ export function approvalSubject(request: SignRequest, addresses: SigningAddresse
     } catch {
       throw new VaultError(ErrorCode.unauthorized, 'The request is malformed', { reason: 'invalid_request' });
     }
-    const checked = suiPlainSend(tx, address);
+    const checked = suiTransaction(tx, address);
     if (!checked.ok) throw new VaultError(ErrorCode.unauthorized, checked.message, { reason: checked.reason, chain: 'sui' });
+    if (checked.send === 'token' && rules.suiTokenSends !== true) throw new VaultError(ErrorCode.unauthorized, SUI_TOKEN_REFUSALS.sui_token_check_off, { reason: 'sui_token_check_off', chain: 'sui' });
   }
   // Sui, phase 2a: only readable text, and a sign-in only for this address (D1120), refused here before any popup in
   // the rule's words (sui/message.ts classifySuiMessage; the window and the signer check the same rule again).
@@ -373,8 +385,9 @@ export function signRequest(prk: Uint8Array, request: SignRequest, subject: Appr
         return signed;
       }
       case 'sui_signTransaction': {
-        // The approved bytes: the transaction, re-decoded and re-checked by the signer against the plain-send rule from
-        // this key's own address, so it signs only a transaction whose sender and gas owner is the key's address.
+        // The approved bytes: the transaction, re-decoded and re-checked by the signer against the plain-send and
+        // token-send rules from this key's own address, so it signs only a transaction whose sender and gas owner is the
+        // key's address. (The token-send check, rules.suiTokenSends, was required by approvalSubject before the popup.)
         const bytes = again.bytes;
         return withChainKey(prk, 'sui', ACCOUNT, (seed) => signSuiTransfer(seed, bytes));
       }

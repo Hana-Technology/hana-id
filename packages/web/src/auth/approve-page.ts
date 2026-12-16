@@ -1186,7 +1186,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
         ? solanaTokenCheck({ d, decoded, messageBytes: msg.bytes, appName: msg.appName, source: solanaSource, now, onAdded: onAddedFor(() => forThis) })
         : solanaSource && decoded?.kind === 'solana_tx' && decoded.send === 'sol'
         ? solanaWindowPreview({ d, decoded, messageBytes: msg.bytes, appName: msg.appName, source: solanaSource, now, onAdded: onAddedFor(() => forThis) })
-        : suiSource && decoded?.kind === 'sui_tx'
+        : suiSource && decoded?.kind === 'sui_tx' && decoded.send === 'sui'
         ? suiWindowPreview({ d, decoded, txBytes: msg.bytes, appName: msg.appName, source: suiSource, now, onAdded: onAddedFor(() => forThis) })
         : previewOn && decoded?.kind === 'evm_tx'
         ? windowPreview({

@@ -4344,6 +4344,47 @@ into one). Off,
   unlike this run, a failing provider must then stop the signature, not hide a line). No rate limit was seen on
   either endpoint (plan probe, 2026-12-16), so no spacing is used; if one starts limiting, the run goes silent, as
   Solana's (row 7.27's pattern).
+- Sui token sends, phase 3a (D1122; built; refused in every build until phase 3b's check). The second Sui shape, read
+  by `suiTokenSend` (`packages/core/src/sui/token.ts`); `suiTransaction` picks phase 1's rule or this one (this one when
+  the transaction has a Move call, a coin object input or a `FundsWithdrawal` input) and is the one function the vault
+  (before any popup), the window (on its own decode) and the signer (from its key's own address) call. **The typed
+  shape:** Sui's own `0x2::pay::split_and_transfer<T>(coin, amount, recipient)` (public entry in the framework, checked
+  on testnet 2026-12-16), last, with `MergeCoins` of the user's other coins into the first before it (only, and
+  always, with 2 or more coins); 1 to 32 owned coin objects, an 8-byte amount over 0 and a 32-byte recipient, each
+  used exactly once; `T` a struct with no type parameters. So **the token (`T`, the whole type), the amount and the
+  recipient are all in the signed bytes**, and the chain itself fails the send if the coins aren't `Coin<T>` (the
+  call's signature is `&mut Coin<T>`): no provider names anything the window shows. **Why the library's own shape is
+  refused:** `coinWithBalance` (and `splitCoins` then `transferObjects` of a coin object) moves a coin whose type is
+  nowhere in the bytes, only in the coin object a provider describes, so the window would have to trust a provider to
+  name the token; it is refused with `sui_token_no_type` (a whole coin moved, `sui_token_no_amount`; any address-balance
+  withdrawal, which is how the library draws a token from a balance, or a coin input in the coin reservation form,
+  `sui_token_address_balance`, checked first so it gets its own words; the vault's lookup would also miss such a coin,
+  but the rule refuses it in the window and the signer too). **The object-recipient rule:** tokens sent to an object's id, not an address, are lost, so the
+  recipient may not be any coin or gas entry of the request, `T`'s own package, or below `0x10000` (the framework and
+  system objects), `sui_token_bad_recipient`; an object id not in the request can't be told from an address by the
+  bytes (phase 3b's check). Also refused: `0x2::sui::SUI` as `T` (`sui_token_is_sui`: that is a plain send), more than
+  32 coins, a coin twice or also a gas coin, the gas coin in the call, any other command, call or input
+  (`sui_not_a_token_send`; another package's or function's call stays `sui_move_call`), a send to oneself, 0 units.
+  The decoder keeps every Move call's type arguments, canonical (an unknown type tag, more than 16 levels deep or a
+  name that isn't a Move identifier is refused as it decodes), tested against `@mysten/sui`'s BCS and by a seeded
+  property test of edited and mutated bytes against an independent reading. Phase 1's sender, sponsor, gas and network
+  rules apply first; a token send may also name no gas payment, then only with a `ValidDuring` or `Validity`
+  expiration naming testnet's chain and bounded in time (both epochs named, in order, at most one apart: a signature
+  with no gas coin to spend can't be held and sent epochs later; the fee from the SUI address balance; validators
+  require that expiration for such a payment), so it stays bound to testnet without a coin to look up. The vault's testnet check asks the token's coins
+  in the same query as the gas coins, at their versions and digests, owned by the user (`sui_coin_unknown` otherwise;
+  a mainnet coin doesn't exist on testnet); not their type. The window names a token only from Journear's list
+  (`known-tokens.ts` `sui`, keyed by the whole type, by network: testnet USDC from Circle's page, 6 decimals, checked on
+  testnet's coin metadata; mainnet none); any other type is "units of an unlisted token" (decimals never from a
+  provider), with the amber copy line when its module or its struct name, with `_` taken out and case folded, has a listed
+  symbol's shape (`::USDC::Coin`, `::x::USD_C`, `::x::_USDC_`). The coins used are only in the
+  fold. **No check, no token send:** the vault refuses every token send before any popup with `sui_token_check_off`,
+  after the rule's own refusals, unless its `SubjectRules.suiTokenSends` is set, which no build does yet
+  (`vault.ts` `suiTokenRules`; phase 3b sets it where `sui.preview` is on, beside the two-provider check that holds
+  Approve). Leaving the providers out can't switch the rule off. Holding Approve on the check is a choice here (the
+  Tech Lead's option A, 2026-12-16): every fact shown is in the bytes, and the check is the net under a new reader;
+  its cost is that a page or a lost provider can block a token send (mainnet-readiness row 7.30). No token send is
+  auto-approved (`sui_tx` stays in `NEVER_AUTO_APPROVED_KINDS`).
 - Solana test run, phase 2 (D1104, D1109; built, switched off in every env): only with the manifest's `solana.preview`
   block beside `solana` (so a testnet `local*`/`sandbox*` env only; no checked-in manifest has it). The approval window
   test-runs a plain SOL send with two providers and **backs nothing**: the vault's devnet check gates signing, the

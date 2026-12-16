@@ -118,3 +118,58 @@ describe('SuiView.testnetGasCoins', () => {
     expect(() => new SuiView([])).toThrow();
   });
 });
+
+describe('SuiView.testnetGasCoins with a token send’s coins (Sui phase 3)', () => {
+  const TOKEN = [coin(0x21), coin(0x22, 4n)];
+  const all = [...COINS, ...TOKEN].map((c) => object(c));
+
+  it('asks the gas coins and the token’s coins in one query a provider, gas first', async () => {
+    const f = fake({ [A]: testnet(all), [B]: testnet(all) });
+    expect(await new SuiView([A, B], f.fetchFn).testnetGasCoins(COINS, OWNER, TOKEN)).toBe('valid');
+    expect(f.calls).toHaveLength(2);
+    for (const c of f.calls) {
+      expect(c.body.query).toBe(SUI_GAS_QUERY);
+      expect(c.body.variables).toEqual({ keys: [...COINS, ...TOKEN].map((x) => ({ address: x.objectId, version: Number(x.version) })) });
+    }
+  });
+
+  it('no gas coin (the fee from the address balance): the token’s coins alone are asked, never the chain-only query', async () => {
+    const f = fake({ [A]: testnet(TOKEN.map((c) => object(c))) });
+    expect(await new SuiView([A], f.fetchFn).testnetGasCoins([], OWNER, TOKEN)).toBe('valid');
+    expect(f.calls[0]!.body.query).toBe(SUI_GAS_QUERY);
+    expect(f.calls[0]!.body.query).not.toBe(SUI_CHAIN_QUERY);
+  });
+
+  it('a token coin missing, of another owner, at another version or digest on any provider: coins_not_valid', async () => {
+    const without = all.filter((o) => o.address !== TOKEN[1]!.objectId);
+    expect(await new SuiView([A, B], fake({ [A]: testnet(all), [B]: testnet(without) }).fetchFn).testnetGasCoins(COINS, OWNER, TOKEN)).toBe('coins_not_valid');
+    for (const over of [{ owner: { __typename: 'AddressOwner', address: { address: `0x${'09'.repeat(32)}` } } }, { version: 9 }, { digest: coin(0x55).digest }, { owner: { __typename: 'Shared' } }]) {
+      const changed = [...COINS.map((c) => object(c)), object(TOKEN[0]!, over), object(TOKEN[1]!)];
+      expect(await new SuiView([A], fake({ [A]: testnet(changed) }).fetchFn).testnetGasCoins(COINS, OWNER, TOKEN)).toBe('coins_not_valid');
+    }
+  });
+
+  it('a gas coin missing wins (not_valid), whatever the token’s coins; a version past 2^53 - 1 is never valid, asked of no one', async () => {
+    const noGas = all.filter((o) => o.address !== COINS[0]!.objectId);
+    expect(await new SuiView([A], fake({ [A]: testnet(noGas) }).fetchFn).testnetGasCoins(COINS, OWNER, TOKEN)).toBe('not_valid');
+    expect(await new SuiView([A, B], fake({ [A]: testnet(all), [B]: testnet(noGas.filter((o) => o.address !== TOKEN[0]!.objectId)) }).fetchFn).testnetGasCoins(COINS, OWNER, TOKEN)).toBe('not_valid');
+    const f = fake({ [A]: testnet(all) });
+    expect(await new SuiView([A], f.fetchFn).testnetGasCoins(COINS, OWNER, [coin(0x21, 2n ** 53n)])).toBe('coins_not_valid');
+    expect(f.calls).toHaveLength(0);
+  });
+
+  it('more objects answered than asked is out of shape (fails closed)', async () => {
+    const extra = [...all, object(coin(0x66))];
+    await expect(new SuiView([A], fake({ [A]: testnet(extra) }).fetchFn).testnetGasCoins(COINS, OWNER, TOKEN)).rejects.toBeInstanceOf(SuiRpcUnavailable);
+  });
+
+  it('the size cap holds 32 gas coins and 32 token coins with room to spare, and still refuses past it', async () => {
+    const gas = Array.from({ length: 32 }, (_, i) => coin(0x80 + i, 2n ** 52n));
+    const tok = Array.from({ length: 32 }, (_, i) => coin(0xa0 + i, 2n ** 52n));
+    const body = JSON.stringify({ data: { checkpoint: { digest: SUI_TESTNET_CHAIN_IDENTIFIER }, multiGetObjects: [...gas, ...tok].map((c) => object(c)) } });
+    expect(body.length).toBeLessThan(SUI_GRAPHQL_MAX_BYTES * 0.75);
+    expect(await new SuiView([A], fake({ [A]: () => new Response(body, { status: 200 }) }).fetchFn).testnetGasCoins(gas, OWNER, tok)).toBe('valid');
+    const big = `${body.slice(0, -1)}${' '.repeat(SUI_GRAPHQL_MAX_BYTES)}}`;
+    await expect(new SuiView([A], fake({ [A]: () => new Response(big, { status: 200 }) }).fetchFn).testnetGasCoins(gas, OWNER, tok)).rejects.toBeInstanceOf(SuiRpcUnavailable);
+  });
+});

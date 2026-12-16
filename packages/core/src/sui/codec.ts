@@ -29,6 +29,12 @@
 // (a u64 amount over 0 and a 32-byte recipient other than the sender), nothing else. An expiration that names a chain
 // must name testnet's. Everything else is refused with its own reason: Move calls, other commands or inputs (objects
 // included), sponsored gas, another sender.
+//
+// Phase 3 adds the second shape, a token send (token.ts suiTokenSend: Sui's own `0x2::pay::split_and_transfer<T>`),
+// whose token is the Move call's type argument: the decoder keeps every Move call's type arguments as canonical type
+// tags (suiTypeText prints them as Sui does), and refuses a module, function or type name that isn't a Move identifier.
+// token.ts suiTransaction picks the rule a transaction is read by, and is what the vault, the window and the signer
+// call. The sender, sponsor, gas and network rules both shapes meet are suiGasRule.
 import { blake2b } from '@noble/hashes/blake2';
 import { base58 } from '@scure/base';
 import { isSuiAddress } from '../addresses.ts';
@@ -80,8 +86,26 @@ export type SuiCallArg =
   | { readonly kind: 'Receiving'; readonly ref: SuiObjectRef }
   | { readonly kind: 'FundsWithdrawal' };
 
+/** A primitive Move type. */
+export type SuiPrimitiveType = 'bool' | 'u8' | 'u16' | 'u32' | 'u64' | 'u128' | 'u256' | 'address' | 'signer';
+
+/** A Move type as the transaction carries it (Sui's `TypeTag`), kept whole: a token send's token is one. */
+export type SuiTypeTag =
+  | { readonly kind: SuiPrimitiveType }
+  | { readonly kind: 'vector'; readonly of: SuiTypeTag }
+  /** `address` is "0x" and 64 lowercase hex characters; `module` and `name` are Move identifiers. */
+  | { readonly kind: 'struct'; readonly address: string; readonly module: string; readonly name: string; readonly params: readonly SuiTypeTag[] };
+
 export type SuiCommand =
-  | { readonly kind: 'MoveCall'; readonly package: string; readonly module: string; readonly function: string; readonly arguments: readonly SuiArgument[] }
+  | {
+      readonly kind: 'MoveCall';
+      readonly package: string;
+      readonly module: string;
+      readonly function: string;
+      /** The call's type arguments, in order (a token send's one names its token). */
+      readonly typeArguments: readonly SuiTypeTag[];
+      readonly arguments: readonly SuiArgument[];
+    }
   | { readonly kind: 'TransferObjects'; readonly objects: readonly SuiArgument[]; readonly address: SuiArgument }
   | { readonly kind: 'SplitCoins'; readonly coin: SuiArgument; readonly amounts: readonly SuiArgument[] }
   | { readonly kind: 'MergeCoins'; readonly destination: SuiArgument; readonly sources: readonly SuiArgument[] }
@@ -92,8 +116,11 @@ export type SuiCommand =
 export type SuiExpiration =
   | { readonly kind: 'None' }
   | { readonly kind: 'Epoch'; readonly epoch: bigint }
-  /** ValidDuring and Validity: what binds the transaction to one chain is `chain` (base58, a chain identifier). */
-  | { readonly kind: 'ValidDuring' | 'Validity'; readonly chain: string };
+  /**
+   * ValidDuring and Validity: what binds the transaction to one chain is `chain` (base58, a chain identifier); the
+   * epochs it is valid in are `minEpoch` to `maxEpoch` (each null when the bytes leave it open).
+   */
+  | { readonly kind: 'ValidDuring' | 'Validity'; readonly chain: string; readonly minEpoch: bigint | null; readonly maxEpoch: bigint | null };
 
 export interface SuiTransactionData {
   /** "0x" and 64 lowercase hex characters. */
@@ -200,22 +227,47 @@ class Reader {
   }
 }
 
-function typeTag(r: Reader, depth = 0): void {
+/** TypeTag's variants in BCS order (Sui's `TypeTag`): 6 is a vector, 7 a struct, the rest primitives. */
+const PRIMITIVE_TYPES: Readonly<Record<number, SuiPrimitiveType>> = Object.freeze({ 0: 'bool', 1: 'u8', 2: 'u64', 3: 'u128', 4: 'address', 5: 'signer', 8: 'u16', 9: 'u32', 10: 'u256' });
+
+/**
+ * A Move identifier as Sui's own deserializer accepts it (move-core-types `Identifier::is_valid`): an ASCII letter then
+ * letters, digits and `_`, or `_` then at least one of them. Anything else can't be on chain, so it is `malformed`
+ * here; and a printed type can't hide `::`, `<` or a look-alike character in a name.
+ */
+const IDENTIFIER = /^(?:[A-Za-z][A-Za-z0-9_]*|_[A-Za-z0-9_]+)$/u;
+
+function identifier(r: Reader): string {
+  const n = r.name();
+  if (!IDENTIFIER.test(n)) fail('malformed', 'A Sui name is not a Move identifier');
+  return n;
+}
+
+function typeTag(r: Reader, depth = 0): SuiTypeTag {
   if (depth > MAX_TYPE_DEPTH) fail('too_large', 'A Sui type nests too deeply');
   const tag = r.uleb();
-  if (tag === 6) {
-    typeTag(r, depth + 1); // vector<T>
-    return;
-  }
+  if (tag === 6) return { kind: 'vector', of: typeTag(r, depth + 1) };
   if (tag === 7) {
     // struct: address, module, name, type parameters
-    r.address();
-    r.name();
-    r.name();
-    r.vector(() => typeTag(r, depth + 1));
-    return;
+    const address = r.address();
+    const module = identifier(r);
+    const name = identifier(r);
+    return { kind: 'struct', address, module, name, params: r.vector(() => typeTag(r, depth + 1)) };
   }
-  if (tag > 10) fail('unsupported', 'Journear doesn’t know this Sui type');
+  const primitive = PRIMITIVE_TYPES[tag];
+  if (primitive === undefined) return fail('unsupported', 'Journear doesn’t know this Sui type');
+  return { kind: primitive };
+}
+
+/**
+ * A type as Sui prints it, the one spelling (`@mysten/sui` TypeTagSerializer.tagToString on its own BCS output): a
+ * struct's address as "0x" and 64 lowercase hex characters, `::module::Name`, then any type parameters in `<…>` joined
+ * by ", "; `vector<…>`; a primitive by its name.
+ */
+export function suiTypeText(t: SuiTypeTag): string {
+  if (t.kind === 'vector') return `vector<${suiTypeText(t.of)}>`;
+  if (t.kind === 'struct') return `${t.address}::${t.module}::${t.name}${t.params.length > 0 ? `<${t.params.map(suiTypeText).join(', ')}>` : ''}`;
+  return t.kind;
 }
 
 function argument(r: Reader): SuiArgument {
@@ -267,10 +319,10 @@ function command(r: Reader): SuiCommand {
   switch (tag) {
     case 0: {
       const pkg = r.address();
-      const module = r.name();
-      const fn = r.name();
-      r.vector(() => typeTag(r));
-      return { kind: 'MoveCall', package: pkg, module, function: fn, arguments: args() };
+      const module = identifier(r);
+      const fn = identifier(r);
+      const typeArguments = r.vector(() => typeTag(r));
+      return { kind: 'MoveCall', package: pkg, module, function: fn, typeArguments, arguments: args() };
     }
     case 1: {
       const objects = args();
@@ -307,7 +359,9 @@ function expiration(r: Reader): SuiExpiration {
   if (tag === 0) return { kind: 'None' };
   if (tag === 1) return { kind: 'Epoch', epoch: r.u64() };
   if (tag === 2 || tag === 3) {
-    for (let i = 0; i < 4; i++) r.option(() => r.u64()); // min/max epoch, min/max timestamp
+    const minEpoch = r.option(() => r.u64());
+    const maxEpoch = r.option(() => r.u64());
+    for (let i = 0; i < 2; i++) r.option(() => r.u64()); // min/max timestamp
     const chain = r.digest();
     r.u32(); // nonce
     if (tag === 3) {
@@ -318,7 +372,7 @@ function expiration(r: Reader): SuiExpiration {
         for (let i = 1; i < proposers.length; i++) if ((proposers[i] as number) <= (proposers[i - 1] as number)) fail('malformed', 'A Sui proposer list is out of order');
       });
     }
-    return { kind: tag === 2 ? 'ValidDuring' : 'Validity', chain };
+    return { kind: tag === 2 ? 'ValidDuring' : 'Validity', chain, minEpoch: minEpoch ?? null, maxEpoch: maxEpoch ?? null };
   }
   return fail('unsupported', 'Journear doesn’t know this Sui expiration');
 }
@@ -437,7 +491,10 @@ export interface SuiPlainSend {
   readonly reservation: SuiCoinReservation | null;
 }
 
-export type SuiPlainSendResult = { readonly ok: true; readonly send: SuiPlainSend } | { readonly ok: false; readonly reason: SuiRefusalReason; readonly message: string };
+/** A refusal: the stable reason and its words. */
+export type SuiRefusal = { readonly ok: false; readonly reason: SuiRefusalReason; readonly message: string };
+
+export type SuiPlainSendResult = { readonly ok: true; readonly send: SuiPlainSend } | SuiRefusal;
 
 /** The words of each refusal: one line, the request's fault, never a value from it. */
 export const SUI_REFUSALS: Readonly<Record<SuiRefusalReason, string>> = Object.freeze({
@@ -446,14 +503,15 @@ export const SUI_REFUSALS: Readonly<Record<SuiRefusalReason, string>> = Object.f
   sui_no_gas_payment: 'This Sui transaction names nothing to pay its fee from',
   sui_too_many_gas_coins: `Journear signs only Sui sends that pay their fee from at most ${SUI_MAX_GAS_COINS} coins`,
   sui_other_network: 'This Sui transaction is for another network than Sui testnet',
-  sui_move_call: 'Journear signs only a plain SUI send on Sui for now: this calls a Move function',
-  sui_not_a_send: 'Journear signs only a plain SUI send on Sui for now: one coin split and one transfer, nothing else',
-  sui_other_inputs: 'Journear signs only a plain SUI send on Sui for now: this uses other objects or inputs',
+  // Reworded in phase 3: two things are signed now, a plain SUI send and a token send (token.ts).
+  sui_move_call: 'Journear signs only a plain SUI or token send on Sui for now: this calls another Move function',
+  sui_not_a_send: 'Journear signs only a plain SUI or token send on Sui for now',
+  sui_other_inputs: 'Journear signs only a plain SUI or token send on Sui for now: this uses other objects or inputs',
   sui_send_to_self: 'This Sui transaction sends SUI to your own address',
   sui_zero_amount: 'This Sui transaction sends no SUI',
 });
 
-const refuse = (reason: SuiRefusalReason): SuiPlainSendResult => ({ ok: false, reason, message: SUI_REFUSALS[reason] });
+const refuse = (reason: SuiRefusalReason): SuiRefusal => ({ ok: false, reason, message: SUI_REFUSALS[reason] });
 
 function u64le(b: Uint8Array): bigint {
   let v = 0n;
@@ -464,16 +522,35 @@ function u64le(b: Uint8Array): bigint {
 /** The split coin as libraries pass it to the transfer: the first result of command 0, nested or not. */
 const isFirstSplit = (a: SuiArgument | undefined): boolean => (a?.kind === 'NestedResult' && a.index === 0 && a.result === 0) || (a?.kind === 'Result' && a.index === 0);
 
+/** What pays a Sui transaction's fee: the user's own coins, at most one reservation of its testnet SUI balance, or (a token send only) its SUI address balance with no payment named. */
+export interface SuiGas {
+  readonly ok: true;
+  /** The coins the fee is paid from (each checked on testnet before any popup). */
+  readonly gasCoins: readonly SuiObjectRef[];
+  /** The user's SUI address balance reserved for the fee (testnet's, checked offline), or null. */
+  readonly reservation: SuiCoinReservation | null;
+}
+
 /**
- * Phase 1's rule: the transaction is exactly a plain SUI send from `me` (a canonical Sui address), or the reason it
- * isn't. The transaction must already have decoded (decodeSuiTransactionData). Pure: the same answer in the vault and
- * the approval window.
+ * The widest epoch window a token send with an empty gas payment may name: max − min, so this epoch and the next.
  */
-export function suiPlainSend(tx: SuiTransactionData, me: string): SuiPlainSendResult {
+export const SUI_EMPTY_PAYMENT_MAX_EPOCHS = 1n;
+
+/**
+ * The sender, sponsor, gas and network rules every Sui transaction the vault signs meets, in this order (their reasons
+ * come before any rule about the commands): sent from `me`, its fee paid by `me`, from at most SUI_MAX_GAS_COINS entries
+ * of its own coins and at most one reservation of its own testnet SUI balance, and an expiration that names a chain
+ * names testnet's. `payment` says whether an empty payment may stand: never for a plain SUI send (`coins`, phase 1:
+ * `tx.build` never makes one), and for a token send (`coins_or_balance`, phase 3) only with a `ValidDuring` or
+ * `Validity` expiration, which names its network (testnet's, checked just before) in the signed bytes: the fee then
+ * comes from the user's SUI address balance, as Sui's own builder does it when that balance covers the budget.
+ */
+export function suiGasRule(tx: SuiTransactionData, me: string, payment: 'coins' | 'coins_or_balance'): SuiGas | SuiRefusal {
   if (!isSuiAddress(me)) throw new Error('Malformed Sui address');
   if (tx.sender !== me) return refuse('sui_other_sender');
   if (tx.gas.owner !== me) return refuse('sui_sponsored');
-  if (tx.gas.payment.length === 0) return refuse('sui_no_gas_payment');
+  const empty = tx.gas.payment.length === 0;
+  if (empty && payment === 'coins') return refuse('sui_no_gas_payment');
   if (tx.gas.payment.length > SUI_MAX_GAS_COINS) return refuse('sui_too_many_gas_coins');
   // The address balance pays through a coin reservation: it must be this sender's SUI balance on testnet (its id
   // masked by testnet's chain identifier, so it names nothing on another network) and reserve something. The decoder
@@ -494,7 +571,25 @@ export function suiPlainSend(tx: SuiTransactionData, me: string): SuiPlainSendRe
     reservation = r;
   }
   const exp = tx.expiration;
-  if ((exp.kind === 'ValidDuring' || exp.kind === 'Validity') && exp.chain !== SUI_TESTNET_CHAIN_IDENTIFIER) return refuse('sui_other_network');
+  const namesChain = exp.kind === 'ValidDuring' || exp.kind === 'Validity';
+  if (namesChain && exp.chain !== SUI_TESTNET_CHAIN_IDENTIFIER) return refuse('sui_other_network');
+  // An empty payment with no chain in the bytes: nothing would tie the fee, or the transaction, to testnet. And it
+  // must be bounded in time: both epochs named, in order, and at most SUI_EMPTY_PAYMENT_MAX_EPOCHS apart (as
+  // `tx.build` makes it: this epoch and the next), so a signature with no gas coin to spend can't be replayed later.
+  if (empty && !namesChain) return refuse('sui_no_gas_payment');
+  if (empty && namesChain && (exp.minEpoch === null || exp.maxEpoch === null || exp.minEpoch > exp.maxEpoch || exp.maxEpoch - exp.minEpoch > SUI_EMPTY_PAYMENT_MAX_EPOCHS)) return refuse('sui_no_gas_payment');
+  return { ok: true, gasCoins, reservation };
+}
+
+/**
+ * Phase 1's rule: the transaction is exactly a plain SUI send from `me` (a canonical Sui address), or the reason it
+ * isn't. The transaction must already have decoded (decodeSuiTransactionData). Pure: the same answer in the vault and
+ * the approval window.
+ */
+export function suiPlainSend(tx: SuiTransactionData, me: string): SuiPlainSendResult {
+  const gas = suiGasRule(tx, me, 'coins');
+  if (!gas.ok) return gas;
+  const { gasCoins, reservation } = gas;
   if (tx.commands.some((c) => c.kind === 'MoveCall')) return refuse('sui_move_call');
   const [split, transfer] = tx.commands;
   if (tx.commands.length !== 2 || split?.kind !== 'SplitCoins' || transfer?.kind !== 'TransferObjects') return refuse('sui_not_a_send');

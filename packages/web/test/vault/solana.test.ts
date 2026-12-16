@@ -3,9 +3,11 @@
 // for a plain SOL send only, the devnet blockhash check on every provider (fail closed), and the export's context.
 import { ed25519 } from '@noble/curves/ed25519';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { SOLANA_REFUSALS, SOLANA_SDK_MIN, base64Decode, base64Encode, decodeSolanaTransaction, isSolanaAddress, parseSolanaAddress, sha256, utf8 } from '@hana-id/core';
+import { SOLANA_REFUSALS, SOLANA_SDK_MIN, base64Decode, base64Encode, decodeSolanaTransaction, isSolanaAddress, parseSolanaAddress, sha256, utf8, verifyWalletRecord, verifyWalletRecordSession } from '@hana-id/core';
 import { base58 } from '@scure/base';
 import { openRecordStore, recordKey } from '../../src/vault/record.ts';
+import { signWalletRecords } from '../../src/vault/wallet-record.ts';
+import { chainAddress } from '@hana-id/core/derivation';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { APP_ID, Browser, ENV, type Google, SCOPE, SOLANA_RPC, SOLANA_RPC_FALLBACK, type Tab, answer, google, login, makeConfig, openApproval, readyTab, waitLauncher } from './harness.ts';
 
@@ -245,5 +247,72 @@ describe('Solana key export (vault side)', () => {
     s.t.dispatch({ data: { v: 1, t: 'hana:export-hello' }, origin: ENV.authOrigin, source: w });
     expect(await w.next('hana:export-context')).toMatchObject({ chain: 'solana', address: s.addresses.solana });
     expect((await reply).result).toBeNull();
+  });
+});
+
+// ---- the Solana wallet record (D1099): the fourth chain, beside NEAR, the v3 proofs hash ----
+
+describe('the Solana wallet record', () => {
+  type RecordBody = { sessionPublicKey: number[]; issuedAtMs: number; path: string; wallets: Record<string, { address: string; signature: number[] }>; sessionSignature: number[] };
+  const recordsOf = (t: Tab) => t.browser.backend.calls.filter((x) => x.path === '/v1/wallets/record').map((c) => c.body as RecordBody);
+  const api = (browser: Browser, walletChains: unknown) => {
+    browser.backend.app = { ...browser.backend.app, walletChains };
+    browser.backend.walletRecord = (b) => ({ recorded: true, near: true, ...('solana' in (b.wallets as object) ? { solana: true } : {}) });
+  };
+  const waitRecords = async (t: Tab, n: number) => {
+    for (let i = 0; i < 400 && recordsOf(t).length < n; i++) await new Promise((r) => setTimeout(r, 5));
+    expect(recordsOf(t)).toHaveLength(n);
+  };
+
+  it('with the switch on, an SDK of 0.9.0 and an API that takes solana: four chains, Solana by its own key, the session over all four (v3)', async () => {
+    const browser = new Browser();
+    api(browser, ['stellar', 'evm', 'near', 'solana']);
+    const s = await session({}, browser);
+    await waitRecords(s.t, 1);
+    const [body] = recordsOf(s.t);
+    expect(Object.keys(body!.wallets).sort()).toEqual(['evm', 'near', 'solana', 'stellar']);
+    expect(body!.wallets.solana!.address).toBe(s.addresses.solana);
+    const ctx = { env: SOLANA_ENV.name, signer: SOLANA_ENV.signer, appId: APP_ID, scopeId: SCOPE, path: body!.path, sessionPublicKey: Uint8Array.from(body!.sessionPublicKey), issuedAtMs: body!.issuedAtMs };
+    const proof = (c: string) => ({ address: body!.wallets[c]!.address, signature: Uint8Array.from(body!.wallets[c]!.signature) });
+    expect(verifyWalletRecord(ctx, 'solana', proof('solana'))).toBe(s.addresses.solana);
+    // By the Solana key: never NEAR's or Stellar's (the same curve).
+    expect(verifyWalletRecord(ctx, 'near', { address: s.addresses.near, signature: proof('solana').signature })).toBeNull();
+    const sig = Uint8Array.from(body!.sessionSignature);
+    expect(verifyWalletRecordSession(ctx, { stellar: proof('stellar'), evm: proof('evm'), near: proof('near'), solana: proof('solana') }, sig)).toBe(true);
+    expect(verifyWalletRecordSession(ctx, { stellar: proof('stellar'), evm: proof('evm'), near: proof('near') }, sig)).toBe(false);
+  });
+
+  it('an API that doesn’t list solana (older ones), or anything else in the field, gets the three chains of before', async () => {
+    for (const walletChains of [['stellar', 'evm', 'near'], ['stellar', 'evm', 'near', 'sol'], ['stellar', 'evm', 'near', 'Solana']]) {
+      const browser = new Browser();
+      api(browser, walletChains);
+      const s = await session({}, browser);
+      await waitRecords(s.t, 1);
+      expect(Object.keys(recordsOf(s.t)[0]!.wallets).sort(), JSON.stringify(walletChains)).toEqual(['evm', 'near', 'stellar']);
+    }
+  });
+
+  it('an SDK before 0.9.0, or a build with the switch off, never sends Solana', async () => {
+    for (const o of [{ sdk: '0.8.0' }, { env: ENV }]) {
+      const browser = new Browser();
+      api(browser, ['stellar', 'evm', 'near', 'solana']);
+      const t = await readyTab(browser, { googleJwk: g.jwk, sdk: SDK, env: SOLANA_ENV, ...o });
+      tabs.push(t);
+      await login(t, g);
+      await waitRecords(t, 1);
+      expect(Object.keys(recordsOf(t)[0]!.wallets).sort(), JSON.stringify(o)).toEqual(['evm', 'near', 'stellar']);
+    }
+  });
+});
+
+describe('signWalletRecords', () => {
+  it('refuses a Solana record without the NEAR one (no such body), before any key is used', async () => {
+    const kp = (await crypto.subtle.generateKey({ name: 'Ed25519' }, false, ['sign', 'verify'])) as CryptoKeyPair;
+    const prk = new Uint8Array(32).fill(3);
+    const ctx = { env: ENV.name, signer: ENV.signer, appId: APP_ID, scopeId: SCOPE, path: `${SCOPE}#google#1#0`, sessionPublicKey: new Uint8Array(32).fill(1), issuedAtMs: 1 };
+    const a = { stellar: chainAddress(prk, 'stellar'), evm: chainAddress(prk, 'evm'), solana: chainAddress(prk, 'solana') };
+    await expect(signWalletRecords(prk, kp.privateKey, ctx, a)).rejects.toThrow(/NEAR/u);
+    const four = await signWalletRecords(prk, kp.privateKey, ctx, { ...a, near: chainAddress(prk, 'near') });
+    expect(Object.keys(four.body.wallets)).toEqual(['stellar', 'evm', 'near', 'solana']);
   });
 });

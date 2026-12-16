@@ -29,6 +29,7 @@ import {
   isNearImplicitAccountId,
   isOrigin,
   isScopeId,
+  isSolanaAddress,
   isStellarAddress,
   newSessionKey,
   parseApiResponse,
@@ -77,8 +78,12 @@ export interface HomeApp {
 }
 
 export interface HomeAddress {
-  /** `near` (D755): the NEAR implicit account, on record once the user signed in through an SDK of 0.4.0 or later. */
-  chain: 'stellar' | 'evm' | 'near';
+  /**
+   * `near` (D755): the NEAR implicit account, on record once the user signed in through an SDK of 0.4.0 or later.
+   * `solana` (D1099): on record once the user signed in through an SDK of 0.9.0 or later in a build with the Solana
+   * switch on; a Home build without the switch leaves it out (homeChains).
+   */
+  chain: 'stellar' | 'evm' | 'near' | 'solana';
   address: string;
 }
 
@@ -166,9 +171,10 @@ function parseAddresses(v: unknown): HomeAddress[] {
     if (a.chain === 'stellar' && isStellarAddress(a.address) && !out.some((x) => x.chain === 'stellar')) out.push({ chain: 'stellar', address: a.address });
     else if (a.chain === 'evm' && isEvmAddress(a.address) && !out.some((x) => x.chain === 'evm')) out.push({ chain: 'evm', address: a.address });
     else if (a.chain === 'near' && isNearImplicitAccountId(a.address) && !out.some((x) => x.chain === 'near')) out.push({ chain: 'near', address: a.address });
+    else if (a.chain === 'solana' && isSolanaAddress(a.address) && !out.some((x) => x.chain === 'solana')) out.push({ chain: 'solana', address: a.address });
   }
-  // Stellar, EVM, then NEAR, whatever order the answer had.
-  const order = { stellar: 0, evm: 1, near: 2 } as const;
+  // Stellar, EVM, NEAR, then Solana, whatever order the answer had.
+  const order = { stellar: 0, evm: 1, near: 2, solana: 3 } as const;
   return out.sort((x, y) => order[x.chain] - order[y.chain]);
 }
 
@@ -386,10 +392,14 @@ export interface HomeApi extends HomeDevicesApi, HomeProfileApi {
   withdrawFingerprint(identity: HomeIdentity, report: HomeFingerprintWithdrawal): Promise<void>;
 }
 
+/** The chains a Home build shows and compares: Solana only with its switch on (D1099). */
+export const homeChains = (env: { solana?: unknown }): readonly HomeAddress['chain'][] => (env.solana ? ['stellar', 'evm', 'near', 'solana'] : ['stellar', 'evm', 'near']);
+
 /** `POST /v1/home/fingerprint-withdraw`'s body: exactly these three fields, the address in its chain's canonical form. */
 export interface HomeFingerprintWithdrawal {
   scopeId: string;
-  chain: HomeAddress['chain'];
+  /** Never `solana`: instant sign-in keeps no Solana fingerprint (its early addresses come later). */
+  chain: Exclude<HomeAddress['chain'], 'solana'>;
   /** The wallet's own address on `chain`, derived in this page (never the record's). */
   address: string;
 }
@@ -397,7 +407,7 @@ export interface HomeFingerprintWithdrawal {
 /** `POST /v1/home/address-mismatch`'s body (D967): which wallet, which chains differ, and how the page went on. */
 export interface HomeMismatchReport {
   scopeId: string;
-  /** The chains whose address on record differs from the wallet's own (1 to 3, each once). */
+  /** The chains whose address on record differs from the wallet's own (1 to 4, each once). */
   chains: HomeAddress['chain'][];
   /** `shown`: the page went on with the wallet's own addresses; `stopped`: it opened nothing (a root's path, or NEAR's answer). */
   outcome: 'shown' | 'stopped';

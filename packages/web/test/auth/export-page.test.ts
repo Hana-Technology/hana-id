@@ -1315,7 +1315,7 @@ describe('/export', () => {
       expect(Object.keys(other.r.loginBodies[0] as object)).not.toContain('exportChain');
     });
 
-    it('copies a Solana key as base58(seed ‖ public key), the 64-byte form Phantom and solana-keygen import; names no chain to the API', async () => {
+    it('copies a Solana key as base58(seed ‖ public key), the 64-byte form Phantom and solana-keygen import; names no chain to an API without solana', async () => {
       const address = addressFor('solana');
       const env = { ...ENV, solana: { network: 'devnet' as const, rpc: 'https://api.devnet.solana.com' } };
       const { r, copy } = await toReveal({ chain: 'solana', address, env, config: appConfig({ walletChains: ['stellar', 'evm', 'near'] }) });
@@ -1324,8 +1324,19 @@ describe('/export', () => {
       await flush();
       expect(r.clipboardWrites[0]).toMatch(/^[1-9A-HJ-NP-Za-km-z]{80,90}$/u);
       expect(addressOfExport('solana', r.clipboardWrites[0] as string)).toBe(address);
-      // No API takes 'solana' in exportChain yet (it would refuse the value with a 400): none is sent.
+      // An API that doesn't list solana in walletChains would refuse the value with a 400: none is sent to it.
       expect(Object.keys(r.loginBodies[0] as object)).not.toContain('exportChain');
+    });
+
+    it('names solana in the login body only to an API that lists it in walletChains (D1099), so the audit row says which key left', async () => {
+      const address = addressFor('solana');
+      const env = { ...ENV, solana: { network: 'devnet' as const, rpc: 'https://api.devnet.solana.com' } };
+      const { r } = await toReveal({ chain: 'solana', address, env, config: appConfig({ walletChains: ['stellar', 'evm', 'near', 'solana'] }) });
+      expect((r.loginBodies[0] as { exportChain?: string }).exportChain).toBe('solana');
+      for (const walletChains of ['solana', ['stellar', 'evm', 'near', 'Solana'], undefined]) {
+        const other = await toReveal({ chain: 'solana', address, env, config: appConfig({ walletChains }) });
+        expect(Object.keys(other.r.loginBodies[0] as object), String(walletChains)).not.toContain('exportChain');
+      }
     });
 
     it('copies an EVM key as 0x + 64 lowercase hex', async () => {

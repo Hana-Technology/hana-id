@@ -40,8 +40,8 @@ beforeAll(async () => {
   const migrations = env.TEST_MIGRATIONS;
   const at = migrations.findIndex((m) => m.name === FILE);
   expect(at).toBeGreaterThan(0);
-  // Followed by 0049 (D1060) and 0050 (D1077), the last migration, which the API's deploy now requires (package.json `deploy`).
-  expect(at).toBe(migrations.length - 3);
+  // Followed by 0049 (D1060), 0050 (D1077) and 0052 (D1099), the last migration, which the API's deploy now requires (package.json `deploy`).
+  expect(at).toBe(migrations.length - 4);
   await applyD1Migrations(db, migrations.slice(0, at));
   await run("INSERT INTO scopes (scope_id, org_id, environment, first_session_at, created_at, assigned_at, app_user_ids) VALUES ('st', 'org_a', 'test', 1, 1, 1, 0), ('sl', 'org_b', 'live', 1, 1, 1, 0)");
   // The column's own default (by naming it not), then each value 0010 allowed, and a deleted app.

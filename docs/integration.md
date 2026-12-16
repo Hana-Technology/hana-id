@@ -2411,7 +2411,8 @@ an SDK of 0.9.0 or later (not yet published).
 
 **What the user gets:** one Solana address per user in your app's scope, from the same login, with its own key (not
 the Stellar or NEAR one). Like the other addresses it is the same on every device, different in another partner's
-app, and different between your test and live apps. It starts with no SOL.
+app, and different between your test and live apps. It starts with no SOL. Journear keeps it on the user's record
+with their other addresses: your console's Users page and the user's Passport Home show it.
 
 ```ts
 hana.solana.address;     // '8gc3JG9t…DtXap' (base58), or null

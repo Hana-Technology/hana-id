@@ -114,6 +114,7 @@ import {
   nearDelegateNonceFloor,
   base64UrlEncode,
   apiTakesNear,
+  apiTakesSolana,
   fromHex,
   sdkAtLeast,
   timingIfRoom,
@@ -4230,6 +4231,10 @@ export class Vault {
     // only to an API that takes it (an older API refuses a three-chain body, which would lose the other two).
     const app = this.sdkTakesNear ? await this.appConfig().catch(() => null) : null;
     const withNear = this.sdkTakesNear && apiTakesNear(app);
+    // Solana (D1099) only beside NEAR, for an SDK of 0.9.0 or later, in a build with the switch on (only then has the
+    // session a Solana address), and only to an API that takes it (an older API refuses a four-chain body). An unlock
+    // resends it only with NEAR's resend; otherwise the next sign-in records it (the rows are upserts).
+    const withSolana = withNear && this.sdkTakesSolana && this.solana !== null && s.addresses.solana !== undefined && apiTakesSolana(app);
     if (unlock && (!withNear || (await this.nearRecorded(s)))) return;
     if (!live()) return;
     const ctx = { env: this.env.name, signer: this.env.signer, appId: this.config.appId, scopeId: this.config.scopeId, path: s.path, sessionPublicKey: s.sessionPk, issuedAtMs: this.clock.now() };
@@ -4238,7 +4243,12 @@ export class Vault {
       // The digest is refused as a raw EVM request from now on, before the next await (D179, D317).
       s.recordDigest = walletRecordEvmDigest(ctx, s.addresses.evm);
       // The chain keys sign synchronously inside (PRK checked live just above); then the session key, asynchronously.
-      signed = await signWalletRecords(s.prk, s.keyPair.privateKey, ctx, { stellar: s.addresses.stellar, evm: s.addresses.evm, ...(withNear ? { near: s.addresses.near } : {}) });
+      signed = await signWalletRecords(s.prk, s.keyPair.privateKey, ctx, {
+        stellar: s.addresses.stellar,
+        evm: s.addresses.evm,
+        ...(withNear ? { near: s.addresses.near } : {}),
+        ...(withSolana && s.addresses.solana !== undefined ? { solana: s.addresses.solana } : {}),
+      });
     } catch {
       return;
     }

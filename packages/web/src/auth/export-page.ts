@@ -56,6 +56,7 @@ import {
   type WindowMessage,
   addressOfExport,
   apiTakesNear,
+  apiTakesSolana,
   base64UrlEncode,
   chainPrivateKey,
   ckdAppId,
@@ -115,13 +116,13 @@ const CHILD_WATCH_MS = 500;
 const CHAIN_NAMES = { stellar: 'Stellar', evm: 'Ethereum-style', near: 'NEAR', solana: 'Solana' } as const;
 
 /**
- * The login body's `exportChain` (the API's key_exported event label, D430): 'near' only to an API that lists it in
- * walletChains (D755), and never 'solana' (no API takes it yet, and an API refuses a value it doesn't know with a 400
- * that would fail the export): such an export's event is recorded with no chain, as an older NEAR export's (D724).
+ * The login body's `exportChain` (the API's key_exported event label, D430): 'near' and 'solana' each only to an API
+ * that lists it in walletChains (D755, D1099): an older API refuses a value it doesn't know with a 400 that would fail
+ * the export, so there such an export's event is recorded with no chain, as an older NEAR export's (D724).
  */
-export function exportChainField(chain: WalletChain, app: AppConfig | null): { exportChain?: 'stellar' | 'evm' | 'near' } {
-  if (chain === 'solana') return {};
+export function exportChainField(chain: WalletChain, app: AppConfig | null): { exportChain?: 'stellar' | 'evm' | 'near' | 'solana' } {
   if (chain === 'near' && !(app && apiTakesNear(app))) return {};
+  if (chain === 'solana' && !(app && apiTakesSolana(app))) return {};
   return { exportChain: chain };
 }
 
@@ -674,9 +675,9 @@ export function startExportPage(deps: ExportPageDeps): ExportPage {
         signature: jsonBytes(signature),
         pk1,
         pk2,
-        // The API's key_exported event names the chain (D430): a label only, never relayed or in the nonce. 'near' only
-        // to an API that lists it in walletChains (D755): an older one refuses the value with a 400 that would fail the
-        // export, so a NEAR export sends none to it and its event is recorded with no chain (D724).
+        // The API's key_exported event names the chain (D430): a label only, never relayed or in the nonce. 'near' and
+        // 'solana' only to an API that lists each in walletChains (D755, D1099): an older one refuses the value with a
+        // 400 that would fail the export, so such an export sends none to it and its event is recorded with no chain.
         ...exportChainField(ctx.chain, app),
       };
       idToken = null;

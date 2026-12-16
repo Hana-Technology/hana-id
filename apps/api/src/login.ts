@@ -55,7 +55,7 @@ export async function exportLimiterKey(appId: string, path: string): Promise<str
 export const SESSION_KEY_IN_USE_PANIC = 'Session key already in use';
 
 /** The chains the export window may name (`exportChain`), the `key_exported` event's `chain`. */
-export const EXPORT_CHAINS = ['stellar', 'evm', 'near'] as const;
+export const EXPORT_CHAINS = ['stellar', 'evm', 'near', 'solana'] as const;
 export type ExportChain = (typeof EXPORT_CHAINS)[number];
 
 const CREATE_FIELDS: ReadonlySet<string> = new Set(['jwt', 'sessionPublicKey', 'expiresAtMs', 'salt', 'keyIndex', 'maxUses']);
@@ -104,8 +104,9 @@ export function toLogin(body: unknown, scopeId: string, now = Date.now(), maxSes
     if (isPasskeyProofText(create.request.jwt) && linkJwt !== undefined) return { error: 'A passkey sign-in does not carry linkJwt' };
   }
   // The export window's label for the key_exported event (D430): never relayed, never in the nonce or the CKD payload.
-  // 'near' since D755 (an export page sends it only to an API whose GET /v1/app lists it in `walletChains`).
-  if (exportChain !== undefined && !(EXPORT_CHAINS as readonly unknown[]).includes(exportChain)) return { error: "exportChain must be 'stellar', 'evm' or 'near'" };
+  // 'near' since D755, 'solana' since D1099 (an export page sends each only to an API whose GET /v1/app lists it in
+  // `walletChains`).
+  if (exportChain !== undefined && !(EXPORT_CHAINS as readonly unknown[]).includes(exportChain)) return { error: "exportChain must be 'stellar', 'evm', 'near' or 'solana'" };
   const link = linkJwt === undefined ? null : { link_jwt: linkJwt as string, link_immediate: linkImmediate === true };
   // A sign-up backup is relayed as `link_jwt` alone: the contract refuses a passkey proof with any `link_immediate`,
   // false included (`A sign-up backup takes no link_immediate`).

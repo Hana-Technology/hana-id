@@ -23,7 +23,7 @@ const accepted = async (sql: string, ...binds: unknown[]): Promise<boolean> =>
 beforeAll(async () => {
   const migrations = env.TEST_MIGRATIONS;
   const at = migrations.findIndex((m) => m.name === '0019_near_wallets.sql');
-  // Later migrations (0020, the NEAR relay's alert kinds) don't touch these tables.
+  // 0052 (Solana) widens these CHECKs again: this file checks the tables as 0019 left them.
   expect(at).toBeGreaterThan(0);
   await applyD1Migrations(db, migrations.slice(0, at));
   // Before 0019: NEAR is refused, as an API ahead of the migration finds it.
@@ -32,7 +32,7 @@ beforeAll(async () => {
   await db.prepare("INSERT INTO user_events (id, kind, app_id, scope_id, user_id, chain, network, address, usd_micros, request_id, at) VALUES (5, 'key_exported', 'app_1', 's1', ?1, 'evm', NULL, NULL, NULL, 'r5', 3), (6, 'key_exported', NULL, 's1', ?1, NULL, NULL, NULL, NULL, 'r6', 4)").bind(U).run();
   expect(await accepted("INSERT INTO end_user_wallets (user_id, chain, address, key_index, first_seen_at, last_used_at) VALUES (?1, 'near', ?2, 0, 1, 2)", U, NEAR)).toBe(false);
   expect(await accepted("INSERT INTO user_events (kind, app_id, scope_id, user_id, chain, request_id, at) VALUES ('key_exported', 'app_1', 's1', ?1, 'near', 'rx', 5)", U)).toBe(false);
-  await applyD1Migrations(db, migrations);
+  await applyD1Migrations(db, migrations.slice(0, at + 1));
 });
 
 describe('migration 0019_near_wallets', () => {

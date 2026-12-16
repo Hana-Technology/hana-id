@@ -341,6 +341,16 @@ restricted key with Mail Send only, held by its Worker and one `.secrets/<env>/`
   only transactions, NEP-366 delegate actions and NEP-413 messages, each Ed25519 over a 32-byte sha256 (there is no raw
   NEAR request), and the statement is longer than 32 bytes; a NEP-413-shaped proof was rejected because a partner page
   chooses NEP-413's message and recipient (tested in `packages/core/test/wallet-record.test.ts`, "the NEAR record").
+  **Solana (D1099):** the fourth entry is the Solana key's Ed25519 signature over the same statement (`chain`
+  `"solana"`, the base58 address), only in a body with NEAR's, and the session signature then covers the v3 proofs
+  domain, so a Solana record can't be added to or taken from a signed body (v1 and v2 bodies verify exactly as
+  before, pinned in the tests). It is never a Solana transaction signature: Solana signs the message bytes
+  themselves, a message's first byte is its count of required signatures, a statement's is `h` (104 signatures, far
+  past the 1232-byte packet), and the vault's Solana key signs only messages it decoded as a one-signer plain send
+  (there is no raw Solana request and no message signing yet; when message signing comes, it must refuse text that
+  starts with `hana-id`). The directory applies NEAR's rules (D762) to Solana: one address per user and key index
+  (`409 solana_address_mismatch`, migration 0052's unique index), and an address another user of the scope lists is
+  skipped (`solana_address_taken`); nothing hands out value on a Solana row today.
   An exported NEAR key in another wallet can sign anything, as an exported Stellar key can: the residual of D179. The vault sends only addresses and signatures, in the background, once, with a 15 s abort
   (D317); the endpoint and the identity syncs never fail or slow a login (`apps/api/test/wallet-directory.test.ts`,
   `packages/web/test/vault/wallet-record.test.ts`). Identities come from the API's own chain reads after its relays
@@ -4071,7 +4081,7 @@ handshake removes the frame and closes its port, as `destroy()` does.
   popup message). App
   names, origins and decoded values are also bidi-isolated in the popups' CSS. Check-mark look-alikes are stripped
   from partner contract names.
-- Solana, phase 1 (D1095, D1098; built, switched off in every env): only with the manifest's `solana` block, which only
+- Solana, phase 1 (D1095, D1098, D1099; built, switched off in every env): only with the manifest's `solana` block, which only
   a testnet `local*`/`sandbox*` env may have (schema, `gen-envs`, `gen-wrangler`; no checked-in manifest has it).
   The Solana key is its own HKDF output (`("solana", "ed25519")`, account 0), never the Stellar or NEAR key, so a
   signature one chain asks for can't be valid on another (Stellar raw signing can't make a Solana transaction
@@ -4084,13 +4094,16 @@ handshake removes the frame and closes its port, as `destroy()` does.
   duplicate keys, only legacy and v0) are refused before any popup. A Solana message names no cluster, so a mainnet
   message would get a mainnet-valid signature: before any popup every provider in the block must answer devnet's
   genesis hash (pinned in core) and call the recent blockhash valid, for every app; a failure, a wrong cluster or one
-  provider that doesn't vouch refuses (fail closed). Residual (for the Tech Lead, D1098 point 4): the block may name
-  one provider, and then that provider alone vouches for the cluster; a provider lying about both the genesis hash and
-  a mainnet blockhash, with a partner page asking for a mainnet send, gets the user a mainnet signature of a send
-  they saw and approved in the window (the window shows "Solana (test network)"). The address reaches only an SDK of
+  provider that doesn't vouch refuses (fail closed). **Accepted for testnet only, never for mainnet (the Tech Lead,
+  D1099 point 3; mainnet-readiness row 7.21): the block may name one provider, and then that provider alone vouches
+  for the cluster.** A provider lying about both the genesis hash and a mainnet blockhash, with a partner page asking
+  for a mainnet send, gets the user a mainnet signature of a send they saw and approved in the window (the window shows
+  "Solana (test network)"). **Before any mainnet Solana this must change: two providers from different companies,
+  both required to agree on the genesis hash and on the blockhash** (the schema requiring `rpcFallback`, the vault
+  requiring both). The address reaches only an SDK of
   0.9.0 or later, and only such an SDK can sign for or export it; the approval window refuses a Solana request in a
   build without the switch (its own check); a provider's answer is read up to 16 KiB; no Solana kind is auto-approved;
-  an export's `key_exported` row names no chain yet (D1098 point 8); the export shows base58(seed ‖ public key) only in a build with the
+  an export's `key_exported` row names `solana` (to an API that lists it in `walletChains`; migration 0052); the export shows base58(seed ‖ public key) only in a build with the
   switch (the window refuses a Solana context otherwise, `config_mismatch`).
 - The approval popup decodes every Stellar operation field by field (`packages/core/src/decode/stellar.ts`; no
   operation is shown as raw XDR only). Account-control operations (a `setOptions` signer, threshold or master-weight

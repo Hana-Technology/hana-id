@@ -22,13 +22,16 @@
 //      enclosing or overlay mark and no more than SOLANA_MAX_MARKS combining marks in a row), so unreadable bytes are
 //      refused, never shown raw (`sui_message_not_text`);
 //   5. a message whose letters hold the Sui sign-in header's words anywhere (Solana's detector, signInHeaderIn) has
-//      the exact header on its first line, after a domain that isn't empty or blank (`sui_message_not_text` too: no
-//      new words, D1112 point 10).
+//      the exact header on its first line (`sui_message_not_text` too: no new words, D1112 point 10), then, as
+//      Solana's, a second line (a trailing \r dropped) that is exactly the user's address, no other case, no short
+//      form, no space (`sui_sign_in_other_address`, D1120; a missing or empty line too: it names no one's), and a
+//      domain that isn't empty or blank (`sui_message_not_text`).
 // No first-byte rule: Solana's is about transactions, which the intent rules out here.
 //
 // Pure, synchronous and Sui-SDK free (the official library is a dev dependency of the tests only). The same function
 // runs in the vault before any window, in the window on its own decode, and in the signer (sign.ts).
 import { blake2b } from '@noble/hashes/blake2';
+import { isSuiAddress } from '../addresses.ts';
 import { type Bytes, concatBytes, toBytes, utf8 } from '../bytes.ts';
 import { SOLANA_MESSAGE_MAX_BYTES, SOLANA_MESSAGE_REFUSALS, SOLANA_MESSAGE_RESERVED_PREFIX, readableText, signInHeaderIn } from '../solana/message.ts';
 
@@ -46,15 +49,16 @@ export const SUI_MESSAGE_RESERVED_PREFIX = SOLANA_MESSAGE_RESERVED_PREFIX;
 const RESERVED = utf8(SUI_MESSAGE_RESERVED_PREFIX);
 
 /** Why a Sui personal message is refused (stable: the vault's error `reason`). */
-export type SuiMessageRefusalReason = 'sui_message_empty' | 'sui_message_too_long' | 'sui_message_reserved' | 'sui_message_not_text';
+export type SuiMessageRefusalReason = 'sui_message_empty' | 'sui_message_too_long' | 'sui_message_reserved' | 'sui_message_not_text' | 'sui_sign_in_other_address';
 
-// The words are the Tech Lead's (D1112 point 10).
+// The words are the Tech Lead's (D1112 point 10; sui_sign_in_other_address D1120).
 /** The words of each refusal, sent to the app: one line, never a value from the request. */
 export const SUI_MESSAGE_REFUSALS: Readonly<Record<SuiMessageRefusalReason, string>> = Object.freeze({
   sui_message_empty: 'This Sui message is empty',
   sui_message_too_long: 'This Sui message is too long',
   sui_message_reserved: SOLANA_MESSAGE_REFUSALS.solana_message_reserved,
   sui_message_not_text: 'Journear signs only readable text on Sui',
+  sui_sign_in_other_address: 'This sign-in message is for another Sui address',
 });
 
 /** A message the rule accepts: `text` is exactly what the window shows, and `bytes` exactly what is signed. */
@@ -69,14 +73,25 @@ export type SuiMessageResult =
 
 const refuse = (reason: SuiMessageRefusalReason): SuiMessageResult => ({ ok: false, reason, message: SUI_MESSAGE_REFUSALS[reason] });
 
-/** The rule: the bytes are a personal message the Sui key may sign, or the reason they aren't. Pure. */
-export function classifySuiMessage(bytes: Uint8Array): SuiMessageResult {
+/**
+ * The rule: the bytes are a personal message the Sui key of `me` (a canonical Sui address) may sign, or the reason
+ * they aren't. Pure: the same answer in the vault (before any window), the approval window and the signer. Throws
+ * only for an address that isn't canonical.
+ */
+export function classifySuiMessage(bytes: Uint8Array, me: string): SuiMessageResult {
+  if (!isSuiAddress(me)) throw new Error('The Sui address is not canonical');
   const b = toBytes(bytes);
   if (b.length === 0) return refuse('sui_message_empty');
   if (b.length > SUI_MESSAGE_MAX_BYTES) return refuse('sui_message_too_long');
   if (b.length >= RESERVED.length && RESERVED.every((c, i) => b[i] === c)) return refuse('sui_message_reserved');
   const text = readableText(b);
-  if (text === null || signInNotExact(text)) return refuse('sui_message_not_text');
+  if (text === null) return refuse('sui_message_not_text');
+  if (signInHeaderIn(text, LOOSE_SUI_HEADER)) {
+    const signIn = suiSignInLines(text);
+    if (signIn === null) return refuse('sui_message_not_text');
+    if (signIn.address !== me) return refuse('sui_sign_in_other_address');
+    if (signIn.domain.trim() === '') return refuse('sui_message_not_text');
+  }
   return { ok: true, message: { text, bytes: b } };
 }
 
@@ -109,22 +124,19 @@ export const SUI_SIGN_IN_FIRST_LINE_END = ' wants you to sign in with your Sui a
 const LOOSE_SUI_HEADER = 'wantsyoutosigninwithyoursuiaccount';
 
 /**
- * The domain a Sui sign-in message signs in to (a leading http(s):// taken off; it may be empty), or null when the
- * first line (a trailing \r dropped) doesn't end exactly with SUI_SIGN_IN_FIRST_LINE_END. Any first line that does is
- * a sign-in, whatever comes before it, so no spelling of the domain can skip the window's warning.
+ * A Sui sign-in message's first two lines (each without a trailing \r): the domain it signs in to (a leading
+ * http(s):// taken off; it may be empty) and the address line (null when there is none), or null when the first line
+ * doesn't end exactly with SUI_SIGN_IN_FIRST_LINE_END. Any first line that does is a sign-in, whatever comes before
+ * it, so no spelling of the domain can skip the window's warning.
  */
-export function suiSignInDomain(text: string): string | null {
-  const first = (text.split('\n', 1)[0] ?? '').replace(/\r$/u, '');
+export function suiSignInLines(text: string): { readonly domain: string; readonly address: string | null } | null {
+  const lines = text.split('\n', 2).map((l) => l.replace(/\r$/u, ''));
+  const first = lines[0] ?? '';
   if (!first.endsWith(SUI_SIGN_IN_FIRST_LINE_END)) return null;
-  return first.slice(0, -SUI_SIGN_IN_FIRST_LINE_END.length).replace(/^https?:\/\//u, '');
+  return { domain: first.slice(0, -SUI_SIGN_IN_FIRST_LINE_END.length).replace(/^https?:\/\//u, ''), address: lines[1] ?? null };
 }
 
-/**
- * Detect loosely, accept strictly (as Solana's, D1110): a message whose letters, read over the whole text, hold the
- * Sui sign-in header's words is signed only when its first line ends exactly with the header after a domain that
- * isn't empty or blank (a bare "https://" included), so the window's sign-in line and its site warning are never
- * skipped by a respelled or split header, or by one that names no site.
- */
-function signInNotExact(text: string): boolean {
-  return signInHeaderIn(text, LOOSE_SUI_HEADER) && (suiSignInDomain(text) ?? '').trim() === '';
+/** The domain a Sui sign-in message signs in to (suiSignInLines), or null when it is no exact sign-in. */
+export function suiSignInDomain(text: string): string | null {
+  return suiSignInLines(text)?.domain ?? null;
 }

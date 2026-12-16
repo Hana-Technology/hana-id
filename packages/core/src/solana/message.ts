@@ -21,7 +21,7 @@
 //      signatures);
 //   6. it is valid UTF-8 and display-safe (display-safe.ts isDisplaySafeText: no control but tab and line breaks, no
 //      direction-changing or invisible character), and holds no default-ignorable code point, no blank-looking
-//      character, no \r but before \n, no enclosing or overlay mark and no more than two combining marks in a row
+//      character, no \r but before \n, no enclosing or overlay mark and no more than three combining marks in a row
 //      (stricter than the other chains), so what the window shows is exactly what is signed;
 //   7. if the text reads as a Sign In With Solana header once loosened (signInHeaderIn), the first line ends exactly
 //      " wants you to sign in with your Solana account:" and the second is exactly the user's address
@@ -126,15 +126,18 @@ const strictUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 // ideographic space U+3000, no-break space U+00A0, musical U+1D159); a \r not followed by \n (a line break some
 // readers see and others don't); the enclosing marks (Me) and the overlay marks that strike through or deface a
 // letter (U+0334–U+0338, U+20D2–U+20D3, U+20D8–U+20DA, U+20E5–U+20E6, U+20EA–U+20EB), which no ordinary text needs;
-// and more than SOLANA_MAX_MARKS combining marks in a row (a stack that can hide what is under it; Hindi, Tamil, Thai
-// and Arabic need at most two), counting the other characters that join the one before them as marks do
+// and more than SOLANA_MAX_MARKS (3) combining marks in a row (a stack that can hide what is under it; Hindi needs
+// three on one letter, a nukta, a vowel sign and an anusvara, and Tamil, Thai and Arabic at most two), counting the other characters that join the one before them as marks do
 // (Grapheme_Extend, such as the half-width sound marks U+FF9E–U+FF9F, and the skin-tone modifiers). Sui's messages
 // use the same rule (readableText, D1112 point 3); the other chains keep display-safe.ts's rule as it is.
-const SOLANA_UNSAFE =
-  /[\p{Default_Ignorable_Code_Point}\u{2800}\u{3000}\u{a0}\u{1d159}\p{Me}\u{334}-\u{338}\u{20d2}\u{20d3}\u{20d8}-\u{20da}\u{20e5}\u{20e6}\u{20ea}\u{20eb}]|\r(?!\n)|[\p{M}\p{Grapheme_Extend}\p{Emoji_Modifier}]{3}/u;
+// D1119: 3 (it was 2 in D1110), so Hindi's nukta, vowel sign and anusvara on one letter can be signed.
+/** The most combining marks one base character may carry in a Solana (and Sui) message. */
+export const SOLANA_MAX_MARKS = 3;
 
-/** The most combining marks one base character may carry in a Solana message. */
-export const SOLANA_MAX_MARKS = 2;
+const SOLANA_UNSAFE = new RegExp(
+  `[\\p{Default_Ignorable_Code_Point}\\u{2800}\\u{3000}\\u{a0}\\u{1d159}\\p{Me}\\u{334}-\\u{338}\\u{20d2}\\u{20d3}\\u{20d8}-\\u{20da}\\u{20e5}\\u{20e6}\\u{20ea}\\u{20eb}]|\\r(?!\\n)|[\\p{M}\\p{Grapheme_Extend}\\p{Emoji_Modifier}]{${SOLANA_MAX_MARKS + 1}}`,
+  'u',
+);
 
 /**
  * The bytes as text Journear shows on Solana, or null (not UTF-8, display-safe.ts refuses it, or SOLANA_UNSAFE). Sui's

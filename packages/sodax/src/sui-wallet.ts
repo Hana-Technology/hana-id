@@ -1,317 +1,329 @@
-// The Sui wallet-list entry: Journear Passport as a Wallet Standard wallet, for Sodax's wallet kit (and any app on
-// @mysten/dapp-kit). `@hana-id/sodax/sui` exports it as `registerSodaxSuiWallet`; this module is the implementation,
-// with the app's @mysten/sui and the page passed in (the tests' seam).
+// registerSodaxSuiWallet: Journear Passport in a page's Sui wallet lists (Wallet Standard), for Sodax's wallet kit
+// (`@mysten/dapp-kit-react`, which lists every registered wallet with `standard:connect`, `standard:events` and
+// `sui:signTransaction` that declares the app's network in `chains`) and any other Sui wallet list on the page.
 //
-// What it offers, and nothing else:
+//   const { wallet, unregister } = registerSodaxSuiWallet(hana, { network: 'testnet', grpcUrl });
 //
-// | Feature | What it does |
+// | Feature | Behaviour |
 // |---|---|
-// | standard:connect | `hana.login()` in the click (at once when signed in), then the user's Sui account. `silent: true` opens nothing: the account when signed in, else none. Refused (4100, hana.sui's own words) where Sui is off |
-// | standard:disconnect | forgets the account in this list only; the user stays signed in (`hana.logout()` signs out) |
-// | standard:events | `change` when the account changes: connect, disconnect, sign-out, another user |
-// | sui:signTransaction 2.0.0 | the approval window opens in the click; the app's transaction (JSON) is built into bytes with the app's @mysten/sui against `grpcUrl`; core's own rule (the vault's) runs on those bytes, so a transaction the vault would refuse is refused here with its reason and words, closing the window; then `hana.sui.signTransaction`, where the vault decides again and the user approves |
-// | sui:signPersonalMessage 1.1.0 | `hana.sui.signPersonalMessage` (readable text only, the vault's rule) |
+// | standard:connect | `hana.login()` in the call (so from a click the sign-in window opens in it; at once if signed in), then the user's Sui account (address and public key). `silent: true` opens nothing: the account if signed in, else none. Sui off: 4100 in `hana.sui`'s words |
+// | standard:disconnect | forgets the account in this list only (the user stays signed in; `hana.logout()` signs out) |
+// | standard:events | `change` with the new `accounts` when the user signs out or another user signs in, or on connect and disconnect |
+// | sui:signTransaction 2.0.0 | one transaction from the connected account, on this network. The approval window opens in the call (`hana.prepareApproval()`), since building the bytes needs an await; the app's transaction JSON is built with the app's @mysten/sui against `grpcUrl` (sender: the user); core's rule; then `hana.sui.signTransaction`, where the vault decides again. Returns `{ bytes, signature }`. A refusal closes the prepared window |
+// | sui:signPersonalMessage 1.1.0 | one message from the connected account: core's message rule, then `hana.sui.signPersonalMessage`. Returns `{ bytes, signature }` |
 //
-// Left out on purpose: `sui:signAndExecuteTransaction` (Journear only signs; the app sends), the older `…Block`
-// features, `sui:getCapabilities`. So every Sodax action on Sui (a Move call into Sodax's programs) is refused by the
-// vault's rule in its existing words; only a plain SUI send and a token send in the one shape are signed.
+// Left out on purpose: `sui:signAndExecuteTransaction` (Journear only signs; the app sends through its own client), the
+// older `…Block` features and `sui:getCapabilities`. Journear signs only a plain SUI send or a token send, so every
+// Sodax action on Sui (a Move call into its asset manager or connection) is refused by the rule; the prepared window
+// opens and closes at once, and nothing is signed.
 //
-// After `unregister` the wallet object refuses every feature (4200), whoever still holds it: a script on the page can
-// keep the object, and one that listened to the register event first can hold an unregister of its own.
+// Registering hands the wallet object to every script on the page, so `unregister` is the boundary: after it, every
+// feature refuses (4900) and `accounts` is empty, whoever still holds the object or registered it elsewhere.
+//
+// The Wallet Standard types below are written out (no Sui or Wallet Standard package at run time or in the published
+// declarations); test/sui-wallet.test.ts checks they fit `@mysten/wallet-standard`.
+import { ErrorCode, SUI_REFUSALS } from '@hana-id/core';
+import type { ApprovalTicket, HanaAddresses } from '@hana-id/web';
+import { HANA_ID_NAME, HanaError, RpcCode } from '@hana-id/web';
+import { httpUrl } from './http.ts';
 import {
-  ErrorCode,
-  SUI_REFUSALS,
-  SUI_TESTNET_CHAIN_IDENTIFIER,
-  type SuiTransactionRefusalReason,
-  decodeSuiTransactionData,
-  suiTransaction,
-} from '@hana-id/core';
-import type { ApprovalTicket, HanaClient, SuiSignTransactionParams } from '@hana-id/web';
-import { HanaError, HANA_ID_NAME, RpcCode } from '@hana-id/web';
-import { httpUrl, invalid, isObject } from './http.ts';
-import type { MystenSui } from './sui-peer.ts';
-import {
-  STANDARD_WALLET_ICON,
-  type StandardIdentifier,
-  type StandardWallet,
-  type StandardWalletAccount,
-  type StandardWalletWindow,
-  registerStandardWallet,
-} from './wallet-standard.ts';
+  SODAX_SUI_CHAINS,
+  type SodaxSuiHana,
+  type SodaxSuiNetwork,
+  type SuiLibrary,
+  buildSuiTransaction,
+  signSuiMessage,
+  signSuiTransaction,
+  signedBy,
+  suiAccount,
+  suiNetwork,
+  suiNode,
+} from './sui-sign.ts';
+import { STANDARD_WALLET_ICON, type StandardIdentifier, type StandardWallet, type StandardWalletAccount, type StandardWalletIcon, type StandardWalletWindow, registerStandardWallet } from './wallet-standard.ts';
 
-/** The Sui networks Journear Passport signs for: `'testnet'` only, for now. */
-export type SodaxSuiNetwork = SuiSignTransactionParams['network'];
+/** `sui:signTransaction`'s and `sui:signPersonalMessage`'s input account, as an app passes it back. */
+type InputAccount = Pick<StandardWalletAccount, 'address'>;
 
-/** Each network's Wallet Standard chain id, as a Sui wallet list matches it. */
-export const SODAX_SUI_CHAINS: Readonly<Record<SodaxSuiNetwork, `sui:${SodaxSuiNetwork}`>> = Object.freeze({ testnet: 'sui:testnet' });
+/** `sui:signTransaction`'s input (`@mysten/wallet-standard` `SuiSignTransactionInput`). */
+export interface SodaxSuiSignTransactionInput {
+  /** The app's transaction: `toJSON()` resolves its Transaction JSON (or its base64 bytes). */
+  readonly transaction: { toJSON(): Promise<string> };
+  readonly account: InputAccount;
+  readonly chain: StandardIdentifier;
+  readonly signal?: AbortSignal;
+}
 
-/** Each network's chain identifier (its genesis checkpoint digest), as a node reports it. */
-const CHAIN_IDENTIFIERS: Readonly<Record<SodaxSuiNetwork, string>> = Object.freeze({ testnet: SUI_TESTNET_CHAIN_IDENTIFIER });
+/** `sui:signPersonalMessage`'s input (`SuiSignPersonalMessageInput`). */
+export interface SodaxSuiSignPersonalMessageInput {
+  readonly message: Uint8Array;
+  readonly account: InputAccount;
+  readonly chain?: StandardIdentifier;
+}
+
+/** What both signing features return: base64 bytes and Sui's serialized signature (base64). */
+export interface SodaxSuiSigned {
+  readonly bytes: string;
+  readonly signature: string;
+}
+
+/** The features Journear Passport's Sui wallet offers, in the Wallet Standard's shapes. */
+export type SodaxSuiWalletFeatures = {
+  readonly 'standard:connect': {
+    readonly version: '1.0.0';
+    readonly connect: (input?: { readonly silent?: boolean }) => Promise<{ readonly accounts: readonly StandardWalletAccount[] }>;
+  };
+  readonly 'standard:disconnect': { readonly version: '1.0.0'; readonly disconnect: () => Promise<void> };
+  readonly 'standard:events': {
+    readonly version: '1.0.0';
+    readonly on: (event: 'change', listener: (properties: { readonly accounts?: readonly StandardWalletAccount[] }) => void) => () => void;
+  };
+  readonly 'sui:signTransaction': { readonly version: '2.0.0'; readonly signTransaction: (input: SodaxSuiSignTransactionInput) => Promise<SodaxSuiSigned> };
+  readonly 'sui:signPersonalMessage': { readonly version: '1.1.0'; readonly signPersonalMessage: (input: SodaxSuiSignPersonalMessageInput) => Promise<SodaxSuiSigned> };
+};
+
+/** Journear Passport's Sui wallet, as registered. */
+export interface SodaxSuiStandardWallet extends StandardWallet {
+  readonly name: string;
+  readonly icon: StandardWalletIcon;
+  readonly chains: readonly `sui:${SodaxSuiNetwork}`[];
+  readonly features: SodaxSuiWalletFeatures;
+}
 
 export interface SodaxSuiWalletConfig {
-  /** The network the wallet signs for: `'testnet'` only, for now. */
+  /** The network the wallet signs for: `'testnet'`, the only one Journear signs Sui transactions for, for now. */
   network: SodaxSuiNetwork;
   /**
-   * A Sui gRPC (gRPC-Web) endpoint of that network, e.g. `https://fullnode.testnet.sui.io:443`. The wallet builds the
-   * app's transaction there (its objects and gas). Checked to be that network before the first transaction is built.
+   * A Sui gRPC-Web endpoint of that network, e.g. `https://fullnode.testnet.sui.io:443`: the wallet builds the app's
+   * transaction there (its objects and gas). Checked once to be that network before it builds anything.
    */
   grpcUrl: string;
 }
 
-/** What the wallet needs from the client (createHana): `hana.sui`, sign-in and the account events. */
-export type SodaxSuiHana = Pick<HanaClient, 'sui' | 'login' | 'on' | 'off'> & Partial<Pick<HanaClient, 'prepareApproval' | 'testApp'>>;
-
 export interface SodaxSuiWalletRegistration {
-  /** The registered wallet (the object every Wallet Standard list on the page holds). */
-  readonly wallet: StandardWallet;
-  /**
-   * Takes the wallet out of every list it joined and stops it joining new ones; from then on it refuses every request,
-   * whoever still holds it. Never throws (an app's own unregister that throws is logged). Again does nothing.
-   */
-  unregister(): void;
+  /** The registered wallet (the object every wallet list on the page holds). */
+  readonly wallet: SodaxSuiStandardWallet;
+  /** Takes the wallet out of every list it joined; from then on each of its features refuses. Calling it again does nothing. */
+  readonly unregister: () => void;
 }
 
-/** What the implementation is handed besides the client: the app's @mysten/sui, and the page. */
-export interface SuiWalletDeps {
-  loadSui(): Promise<MystenSui>;
-  window: StandardWalletWindow | undefined;
+/** What the implementation gets besides the client: the app's @mysten/sui on first use (sui-peer.ts), and the page. */
+export interface SodaxSuiWalletDeps {
+  readonly loadSui: () => Promise<SuiLibrary>;
+  readonly window: StandardWalletWindow | undefined;
 }
 
-const CONNECT = 'standard:connect';
-const DISCONNECT = 'standard:disconnect';
-const EVENTS = 'standard:events';
-const SIGN_TRANSACTION = 'sui:signTransaction';
-const SIGN_PERSONAL_MESSAGE = 'sui:signPersonalMessage';
-const ACCOUNT_FEATURES: readonly StandardIdentifier[] = Object.freeze([SIGN_TRANSACTION, SIGN_PERSONAL_MESSAGE]);
+const ACCOUNT_FEATURES = Object.freeze(['sui:signTransaction', 'sui:signPersonalMessage'] as const);
 
-/** hana.sui's own words for "no Sui account here" (packages/web/src/client/sui.ts). */
-export const SUI_NOT_READY = 'Not logged in, or Sui isn’t on in this Journear Passport environment';
-/** The developer's error for a node of another network. */
-export const SUI_GRPC_WRONG_NETWORK = 'grpcUrl is not a Sui testnet node';
+/** Developer-facing: the wallet was unregistered (as the Solana entry's). */
+const UNREGISTERED = 'This Journear Passport wallet was unregistered';
+/** The words hana.ethereum uses for an account that isn't the user's (as the Solana entry's). */
+const NOT_OURS = 'The address is not the Journear Passport account';
+/** Developer-facing: a `sui:signTransaction` input of the wrong shape. */
+const SIGN_TRANSACTION_SHAPE = 'signTransaction takes { transaction, account, chain }';
 
-const notReady = (): HanaError => new HanaError(ErrorCode.unauthorized, SUI_NOT_READY);
-/** After unregister: the wallet answers nothing. */
-const gone = (): HanaError => new HanaError(ErrorCode.unsupportedMethod, 'Unsupported method');
-/** A refusal in the vault's reason and words (core's tables), as hana.sui.tokenSend throws one. */
-const refused = (reason: SuiTransactionRefusalReason, message: string): HanaError => new HanaError(ErrorCode.unauthorized, message, { reason, chain: 'sui' });
-const otherSender = (): HanaError => refused('sui_other_sender', SUI_REFUSALS.sui_other_sender);
-const otherNetwork = (): HanaError => refused('sui_other_network', SUI_REFUSALS.sui_other_network);
-const asInternal = (e: unknown): HanaError => (e instanceof HanaError ? e : new HanaError(RpcCode.internal, e instanceof Error ? e.message : 'Sui error'));
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
 
-type ChangeListener = (properties: { accounts?: readonly StandardWalletAccount[] }) => void;
-
-/** A Sui gRPC client as the wallet uses it: what `Transaction#build` takes, and the network check. */
-interface WalletClient {
-  core: { getChainIdentifier(): Promise<{ chainIdentifier: string }> };
-}
-
-export function createSodaxSuiWallet(hana: SodaxSuiHana, config: SodaxSuiWalletConfig, deps: SuiWalletDeps): SodaxSuiWalletRegistration {
-  if (!isObject(hana) || !isObject(hana.sui) || typeof hana.login !== 'function' || typeof hana.on !== 'function' || typeof hana.off !== 'function') {
+/** registerSodaxSuiWallet, with the app's @mysten/sui and the page given (sui.ts passes the real ones). */
+export function createSodaxSuiWallet(hana: SodaxSuiHana, config: SodaxSuiWalletConfig, deps: SodaxSuiWalletDeps): SodaxSuiWalletRegistration {
+  if (!isObject(hana) || !isObject(hana.sui) || typeof hana.login !== 'function' || typeof hana.on !== 'function' || typeof hana.removeListener !== 'function') {
     throw new TypeError('registerSodaxSuiWallet takes the Journear Passport client (createHana)');
   }
   if (!isObject(config)) throw new TypeError('registerSodaxSuiWallet takes { network, grpcUrl }');
-  if (config.network !== 'testnet') throw new TypeError("network must be 'testnet'");
-  const network: SodaxSuiNetwork = config.network;
+  const network = suiNetwork(config.network);
   const grpcUrl = httpUrl(config.grpcUrl, 'grpcUrl', hana);
   const target = deps.window;
-  if (target === undefined) throw new TypeError('registerSodaxSuiWallet runs in a browser page');
+  if (!isObject(target) || typeof target.dispatchEvent !== 'function') throw new TypeError('registerSodaxSuiWallet needs a browser window');
   const chain = SODAX_SUI_CHAINS[network];
-  const sui = hana.sui;
+  const chains = Object.freeze([chain]);
+  const node = suiNode(network, grpcUrl);
 
-  let closed = false;
+  let live = true;
+  /** Whether this list entry holds the account (connect, until disconnect or sign-out). */
+  let connected = false;
+  /** The account object for the current address (the same object while the address stays, as wallet lists compare it). */
   let account: StandardWalletAccount | null = null;
-  const listeners = new Set<ChangeListener>();
+  /** What `change` last reported (or connect returned): the account or none. */
+  let reported: StandardWalletAccount | null = null;
+  const listeners = new Set<(properties: { readonly accounts: readonly StandardWalletAccount[] }) => void>();
 
-  /** The signed-in user's account, or null (logged out, Sui off, or a vault that reports no Sui key). */
-  const userAccount = (): StandardWalletAccount | null => {
-    const address = sui.address;
-    const publicKey = sui.publicKey;
-    if (address === null || publicKey === null) return null;
-    return Object.freeze({ address, publicKey, chains: Object.freeze([chain]), features: ACCOUNT_FEATURES });
+  const accountFor = (address: string, key: Uint8Array): StandardWalletAccount => {
+    if (account?.address === address) return account;
+    const publicKey = Uint8Array.from(key);
+    account = Object.freeze({
+      address,
+      get publicKey() {
+        return publicKey.slice();
+      },
+      chains,
+      features: ACCOUNT_FEATURES,
+    });
+    return account;
   };
 
-  const emitChange = (): void => {
-    const accounts = account === null ? [] : [account];
-    for (const listener of [...listeners]) {
+  const current = (): StandardWalletAccount | null => {
+    if (!live || !connected) return null;
+    const address = hana.sui.address;
+    const key = hana.sui.publicKey;
+    return address === null || key === null ? null : accountFor(address, key);
+  };
+
+  const accounts = (): readonly StandardWalletAccount[] => {
+    const a = current();
+    return a === null ? [] : [a];
+  };
+
+  /** Emits `change` when the reported account changed; each listener runs even if one before it throws. */
+  const report = (): void => {
+    const now = current();
+    if (now === reported) return;
+    reported = now;
+    const properties = Object.freeze({ accounts: now === null ? [] : [now] });
+    for (const l of [...listeners]) {
       try {
-        listener({ accounts });
+        l(properties);
       } catch (e) {
-        console.warn('Journear Passport: a Sui wallet change listener threw', e);
+        setTimeout(() => {
+          throw e;
+        }, 0);
       }
     }
   };
 
-  /** Sign-out, another user: a connected list follows the client. */
-  const onAccountsChanged = (): void => {
-    if (closed || account === null) return;
-    const next = userAccount();
-    if (next?.address === account.address) return;
-    account = next;
-    emitChange();
+  const onAccounts = (addresses: HanaAddresses | null): void => {
+    if (addresses === null || addresses.sui === undefined) connected = false;
+    report();
   };
-  hana.on('accountsChanged', onAccountsChanged);
+  hana.on('accountsChanged', onAccounts);
 
-  /** The account a request names, if it is the connected one and still the signed-in user's; else the refusal. */
-  const mine = (named: unknown): string => {
-    const address = isObject(named) && typeof named.address === 'string' ? named.address : null;
-    if (account === null || address !== account.address || sui.address !== address) throw otherSender();
+  const alive = (): void => {
+    if (!live) throw new HanaError(ErrorCode.disconnected, UNREGISTERED);
+  };
+
+  /** The connected account, which `input` must name, or 4100. */
+  const ours = (input: unknown): string => {
+    const { address } = suiAccount(hana);
+    const named = isObject(input) && isObject(input.account) ? input.account.address : undefined;
+    if (!connected || named !== address) throw new HanaError(ErrorCode.unauthorized, NOT_OURS);
     return address;
   };
 
-  // The node, checked once to be the network's (a node that can't be reached is asked again next time).
-  let client: Promise<WalletClient> | null = null;
-  const nodeClient = (lib: MystenSui): Promise<WalletClient> => {
-    client ??= (async () => {
-      const c = new lib.SuiGrpcClient({ network, baseUrl: grpcUrl }) as unknown as WalletClient;
-      const { chainIdentifier } = await c.core.getChainIdentifier();
-      if (chainIdentifier !== CHAIN_IDENTIFIERS[network]) throw new HanaError(RpcCode.internal, SUI_GRPC_WRONG_NETWORK, { reason: 'sui_grpc_wrong_network' });
-      return c;
-    })();
-    const attempt = client;
-    attempt.catch((e: unknown) => {
-      if (client === attempt && !(e instanceof HanaError && e.message === SUI_GRPC_WRONG_NETWORK)) client = null;
-    });
-    return attempt;
-  };
-
-  const connect = async (input?: { silent?: boolean }): Promise<{ accounts: readonly StandardWalletAccount[] }> => {
-    if (closed) throw gone();
+  const connect = async (input?: { readonly silent?: boolean }): Promise<{ readonly accounts: readonly StandardWalletAccount[] }> => {
+    alive();
     if (isObject(input) && input.silent === true) {
-      // Opens nothing: the account when the user is signed in here, else none.
-      const now = userAccount();
-      if (now !== null && now.address !== account?.address) {
-        account = now;
-        emitChange();
-      }
-      return { accounts: account === null ? [] : [account] };
+      if (hana.sui.address !== null && hana.sui.publicKey !== null) connected = true;
+    } else {
+      // In the call, before any await: from a click the sign-in window opens in it.
+      await hana.login();
+      alive();
+      suiAccount(hana);
+      connected = true;
     }
-    // In the click: a sign-in window opens now, or this resolves at once when signed in.
-    await hana.login();
-    if (closed) throw gone();
-    const now = userAccount();
-    if (now === null) throw notReady();
-    if (now.address !== account?.address) {
-      account = now;
-      emitChange();
-    }
-    return { accounts: [account as StandardWalletAccount] };
+    report();
+    return { accounts: accounts() };
   };
 
   const disconnect = async (): Promise<void> => {
-    if (closed) throw gone();
-    if (account === null) return;
-    account = null;
-    emitChange();
+    alive();
+    connected = false;
+    report();
   };
 
-  const on = (event: unknown, listener: unknown): (() => void) => {
-    if (closed || event !== 'change' || typeof listener !== 'function') return () => {};
-    const l = listener as ChangeListener;
+  const on = (event: 'change', listener: (properties: { readonly accounts?: readonly StandardWalletAccount[] }) => void): (() => void) => {
+    if (!live || event !== 'change' || typeof listener !== 'function') return () => {};
+    const l = (p: { readonly accounts: readonly StandardWalletAccount[] }) => listener(p);
     listeners.add(l);
     return () => {
       listeners.delete(l);
     };
   };
 
-  const signTransaction = (input: unknown): Promise<{ bytes: string; signature: string }> => {
+  const signTransaction = (input: SodaxSuiSignTransactionInput): Promise<SodaxSuiSigned> => {
     let address: string;
-    let toJSON: () => unknown;
+    let toJSON: () => Promise<unknown>;
     let signal: AbortSignal | undefined;
     try {
-      if (closed) throw gone();
-      if (!isObject(input) || !isObject(input.transaction) || typeof input.transaction.toJSON !== 'function') throw invalid('signTransaction takes { transaction, account, chain }');
-      if (input.chain !== chain) throw otherNetwork();
-      address = mine(input.account);
+      alive();
+      if (!isObject(input) || !isObject(input.transaction) || typeof input.transaction.toJSON !== 'function') throw new HanaError(RpcCode.invalidParams, SIGN_TRANSACTION_SHAPE);
+      address = ours(input);
+      if (input.chain !== chain) throw new HanaError(ErrorCode.unauthorized, SUI_REFUSALS.sui_other_network, { reason: 'sui_other_network', chain: 'sui' });
       const t = input.transaction;
-      toJSON = () => (t.toJSON as () => unknown).call(t);
+      toJSON = async () => (t.toJSON as () => unknown).call(t);
       signal = input.signal instanceof AbortSignal ? input.signal : undefined;
       signal?.throwIfAborted();
     } catch (e) {
       return Promise.reject(e);
     }
-    // In the caller's click, before any await: the approval window opens now (D99, as the EVM provider does).
+    // In the caller's click, before any await: the approval window opens now (as the EVM provider's sendTransaction).
     const ticket: ApprovalTicket | null = typeof hana.prepareApproval === 'function' ? hana.prepareApproval() : null;
-    const run = (async () => {
-      const json = await toJSON();
-      if (typeof json !== 'string') throw invalid('signTransaction takes { transaction, account, chain }');
-      const lib = await deps.loadSui();
-      let bytes: Uint8Array;
-      try {
-        const node = await nodeClient(lib);
-        const tx = lib.Transaction.from(json);
-        tx.setSenderIfNotSet(address);
-        bytes = await tx.build({ client: node as unknown as Parameters<typeof tx.build>[0] extends infer O ? O extends { client?: infer C } ? C : never : never });
-      } catch (e) {
-        throw asInternal(e);
-      }
-      if (closed) throw gone();
-      // Still this user's (a sign-out or another user while the transaction was built is refused).
-      if (account?.address !== address || sui.address !== address) throw otherSender();
-      // Core's own rule, the one the vault runs: a transaction the vault would refuse is refused here, in its words.
-      // Bytes that don't decode go to the vault, which refuses them in its own.
-      let decoded: ReturnType<typeof decodeSuiTransactionData> | null = null;
-      try {
-        decoded = decodeSuiTransactionData(bytes);
-      } catch {
-        decoded = null;
-      }
-      if (decoded !== null) {
-        const rule = suiTransaction(decoded, address);
-        if (!rule.ok) throw refused(rule.reason, rule.message);
-      }
+    // After every await: still registered, still the connected account (an unregister, a disconnect, a sign-out or
+    // another user meanwhile is refused), not aborted. So no script gets a signed result after any of those.
+    const still = (): void => {
+      alive();
+      if (ours(input) !== address) throw new HanaError(ErrorCode.unauthorized, NOT_OURS);
       signal?.throwIfAborted();
-      // The vault decides again, shows the window and signs.
-      const signed = await sui.signTransaction({ network, transaction: bytes });
+    };
+    const run = (async (): Promise<SodaxSuiSigned> => {
+      const serialized = await toJSON();
+      still();
+      if (typeof serialized !== 'string') throw new HanaError(RpcCode.invalidParams, SIGN_TRANSACTION_SHAPE);
+      const lib = await deps.loadSui();
+      still();
+      const client = await node(lib);
+      still();
+      const bytes = await buildSuiTransaction(lib, client, serialized, address);
+      still();
+      const signed = await signSuiTransaction(hana, network, address, bytes);
+      still();
+      // The vault signs with the session's key: a user switched meanwhile is not the account asked for.
+      if (!signedBy(signed.signature, address)) throw new HanaError(ErrorCode.unauthorized, NOT_OURS);
       return { bytes: signed.bytes, signature: signed.signature };
     })();
-    // A request that fails before the vault claims the window closes it (one the vault claimed is the vault's).
+    // A request that fails before the vault claims the window closes it (one the vault claimed is the vault's to close).
     run.catch(() => ticket?.cancel());
     return run;
   };
 
-  const signPersonalMessage = async (input: unknown): Promise<{ bytes: string; signature: string }> => {
-    if (closed) throw gone();
-    if (!isObject(input) || !(input.message instanceof Uint8Array)) throw invalid('signPersonalMessage takes { message }');
-    mine(input.account);
-    const message = Uint8Array.from(input.message);
-    return sui.signPersonalMessage({ message });
+  const signPersonalMessage = async (input: SodaxSuiSignPersonalMessageInput): Promise<SodaxSuiSigned> => {
+    alive();
+    const address = ours(input);
+    const { message } = input;
+    if (!(message instanceof Uint8Array)) throw new HanaError(RpcCode.invalidParams, 'signPersonalMessage takes { message }');
+    // No await before this call: the rule, then the vault's request, in the caller's click.
+    const r = await signSuiMessage(hana, address, Uint8Array.from(message));
+    // After the await: still registered and still the connected account, as signTransaction checks.
+    alive();
+    if (ours(input) !== address || !signedBy(r.signature, address)) throw new HanaError(ErrorCode.unauthorized, NOT_OURS);
+    return { bytes: r.bytes, signature: r.signature };
   };
 
-  const features = Object.freeze({
-    [CONNECT]: Object.freeze({ version: '1.0.0', connect }),
-    [DISCONNECT]: Object.freeze({ version: '1.0.0', disconnect }),
-    [EVENTS]: Object.freeze({ version: '1.0.0', on }),
-    [SIGN_TRANSACTION]: Object.freeze({ version: '2.0.0', signTransaction }),
-    [SIGN_PERSONAL_MESSAGE]: Object.freeze({ version: '1.1.0', signPersonalMessage }),
-  });
+  const features: SodaxSuiWalletFeatures = Object.freeze({
+    'standard:connect': Object.freeze({ version: '1.0.0', connect }),
+    'standard:disconnect': Object.freeze({ version: '1.0.0', disconnect }),
+    'standard:events': Object.freeze({ version: '1.0.0', on }),
+    'sui:signTransaction': Object.freeze({ version: '2.0.0', signTransaction }),
+    'sui:signPersonalMessage': Object.freeze({ version: '1.1.0', signPersonalMessage }),
+  } as const);
 
-  const wallet: StandardWallet = Object.freeze({
+  const wallet: SodaxSuiStandardWallet = Object.freeze({
     version: '1.0.0' as const,
     name: HANA_ID_NAME,
     icon: STANDARD_WALLET_ICON,
-    chains: Object.freeze([chain]),
+    chains,
     features,
-    get accounts(): readonly StandardWalletAccount[] {
-      return account === null ? [] : [account];
+    get accounts() {
+      return accounts();
     },
   });
 
   const leave = registerStandardWallet(wallet, target);
   const unregister = (): void => {
-    if (closed) return;
-    closed = true;
-    hana.off('accountsChanged', onAccountsChanged);
-    if (account !== null) {
-      account = null;
-      emitChange();
-    }
+    if (!live) return;
+    live = false;
+    connected = false;
+    hana.removeListener('accountsChanged', onAccounts);
+    report();
     listeners.clear();
-    try {
-      leave();
-    } catch (e) {
-      // A page's own unregister that throws must not break the partner's cleanup; the wallet is closed either way.
-      console.warn('Journear Passport: a wallet list threw while the Sui wallet was unregistered', e);
-    }
+    leave();
   };
   return Object.freeze({ wallet, unregister });
 }

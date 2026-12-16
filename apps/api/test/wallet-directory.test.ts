@@ -996,6 +996,26 @@ describe('Solana in the wallet directory', () => {
     const got = (await consoleRpc().getUser({ ...asOrg, userId: a.userId })) as unknown as { ok: true; user: { wallets: { chain: string; address: string }[] } };
     expect(got.user.wallets.find((w) => w.chain === 'solana')?.address).toBe(a.addresses.solana);
   });
+
+  it('a Solana address search: partners find only their own org’s user, staff any; one nobody lists, or a malformed one, finds none', async () => {
+    const orgA = newOrg();
+    const orgB = newOrg();
+    const a = await populated(orgA, { solana: true });
+    const b = await populated(orgB, { solana: true });
+    const nobody = chainAddress(randomPrk(), 'solana');
+    const asA = { ...member(), requestId: rid(), clientIp: '203.0.113.2', orgId: orgA };
+    const search = async (q: string) => ((await consoleRpc().listUsers({ ...asA, search: q })) as unknown as { users: { userId: string }[] }).users.map((u) => u.userId);
+    expect(await search(a.addresses.solana)).toEqual([a.userId]);
+    expect(await search(b.addresses.solana)).toEqual([]);
+    expect(await search(nobody)).toEqual([]);
+    const staff = { actor: { kind: 'hana' as const, id: 'staff-1', email: 'staff@hana.example' }, requestId: rid(), clientIp: '203.0.113.1' };
+    const find = async (query: string) => ((await adminRpc().findUsers({ ...staff, query })) as unknown as { ok: boolean; users?: { userId: string }[] });
+    expect((await find(b.addresses.solana)).users?.map((u) => u.userId)).toEqual([b.userId]);
+    expect((await find(nobody)).users).toEqual([]);
+    // A 33-byte spelling is no Solana address: never matched to the user it starts like.
+    expect(JSON.stringify(await find(`1${a.addresses.solana}`))).not.toContain(a.userId);
+    expect(JSON.stringify(await consoleRpc().listUsers({ ...asA, search: `1${a.addresses.solana}` }).catch((e: unknown) => String(e)))).not.toContain(a.userId);
+  });
 });
 
 /**

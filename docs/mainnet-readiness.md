@@ -37,10 +37,10 @@ with what became of each.
 | 4. Infrastructure and accounts | 26 | 0 | 3 | 18 | 3 | 2 |
 | 5. Monitoring and paging | 12 | 0 | 6 | 5 | 1 | 0 |
 | 6. Security reviews and drills | 9 | 2 | 2 | 4 | 0 | 1 |
-| 7. Builds not done | 33 | 5 | 14 | 13 | 1 | 0 |
+| 7. Builds not done | 35 | 5 | 14 | 15 | 1 | 0 |
 | 8. Address freeze | 7 | 1 | 1 | 2 | 2 | 1 |
 | 9. Legal and product | 12 | 1 | 0 | 7 | 3 | 1 |
-| **Total** | **150** | **19** | **31** | **64** | **31** | **5** |
+| **Total** | **152** | **19** | **31** | **66** | **31** | **5** |
 
 Counted from each row's Status (its first words). Group 7 counts every row, 7.1b–7.1i included.
 

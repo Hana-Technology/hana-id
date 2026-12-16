@@ -1,10 +1,11 @@
 // Solana phase 3a through the whole vault: no build runs the token-send check yet (phase 3b), so a token send is
-// refused before any popup and before any provider is asked, in the approved words (D1113 point 5: no check, no token
+// refused before any popup and before any provider is asked, by refuseEarly and again by sign() on its own, in the approved words (D1113 point 5: no check, no token
 // send). A plain SOL send in the same session still goes through.
 import { SOLANA_SDK_MIN, SOLANA_TOKEN_REFUSALS, base64Encode, parseSolanaAddress, sha256, utf8 } from '@hana-id/core';
 import { base58 } from '@scure/base';
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { HanaEnv } from '../../src/hana-env.ts';
+import { Vault } from '../../src/vault/vault.ts';
 import { Browser, ENV, type Google, SOLANA_RPC, SOLANA_RPC_FALLBACK, type Tab, answer, google, login, openApproval, readyTab, waitLauncher } from './harness.ts';
 import { tokenSendMessage } from './solana-token-message.ts';
 
@@ -14,6 +15,7 @@ beforeAll(async () => {
   g = await google();
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const t of tabs.splice(0)) {
     t.close();
     t.browser.timers.dispose();
@@ -40,6 +42,20 @@ describe('solana_signTransaction: a token send', () => {
   it('is refused before any popup or provider read: no build has the token-send check yet (solana_token_check_off)', async () => {
     const s = await session();
     const reply = await s.t.request('solana_signTransaction', { network: 'devnet', transaction: wire(tokenSendMessage(s.solana, TO, BLOCKHASH)) });
+    expect(reply.error).toEqual({ code: 4100, message: SOLANA_TOKEN_REFUSALS.solana_token_check_off, data: { reason: 'solana_token_check_off', chain: 'solana' } });
+    expect(s.t.launcher.label).toBeNull();
+    expect(s.t.browser.backend.solanaCalls).toHaveLength(0);
+  });
+
+  it('sign() refuses it on its own, before any popup or provider read, when the early check is skipped', async () => {
+    const s = await session();
+    // Skip refuseEarly (the first gate) so the request reaches sign(), whose own approvalSubject must refuse it too.
+    const early = vi.spyOn(Vault.prototype as unknown as { refuseEarly: (r: unknown) => void }, 'refuseEarly').mockImplementation(() => undefined);
+    const subjectOf = vi.spyOn(Vault.prototype as unknown as { subjectOf: (...a: unknown[]) => unknown }, 'subjectOf');
+    const reply = await s.t.request('solana_signTransaction', { network: 'devnet', transaction: wire(tokenSendMessage(s.solana, TO, BLOCKHASH)) });
+    expect(early).toHaveBeenCalled();
+    expect(subjectOf).toHaveBeenCalledTimes(1);
+    expect(subjectOf.mock.results[0]?.type).toBe('throw');
     expect(reply.error).toEqual({ code: 4100, message: SOLANA_TOKEN_REFUSALS.solana_token_check_off, data: { reason: 'solana_token_check_off', chain: 'solana' } });
     expect(s.t.launcher.label).toBeNull();
     expect(s.t.browser.backend.solanaCalls).toHaveLength(0);

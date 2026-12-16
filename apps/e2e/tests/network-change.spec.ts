@@ -3,11 +3,14 @@
 // again". Playwright can't raise ERR_NETWORK_CHANGED itself; `route.abort('internetdisconnected')` on the chosen
 // requests gives the same failed load. The `hostNetwork` fixture stays quiet: the error text differs.
 //
+// Part B (the end of this file): once the callback has started, its relay write that gets no answer is sent once more
+// after 1 s, and then waits on "Try again" (packages/web/src/auth/api.ts `writeRelay`, callback-page.ts `writeLeg`).
+//
 // Never retried, and no longer waits (D985): the reload's timing (once, after 1 s) is what is tested.
 import type { BrowserContext, Page, Request } from '@playwright/test';
 import { GOOGLE_AUTH_URL } from '../src/google-stub.ts';
 import { API_URL, AUTH_ORIGIN } from '../src/stack.ts';
-import { chooseAccount, clickAction, clickClosing, clickLauncher, closeOf, expect, launcher, login, newApp, okValue, openPartner, peek, runAction, test, approve } from './fixtures.ts';
+import { RELAY_FIXED_ROUTE, chooseAccount, clickAction, clickClosing, clickLauncher, closeOf, expect, launcher, login, newApp, okValue, openPartner, peek, runAction, test, approve } from './fixtures.ts';
 
 test.describe.configure({ retries: 0 });
 
@@ -283,4 +286,93 @@ test('a script and a stylesheet someone else adds (an extension’s) fail on a h
   expect(foreign).toBe(2);
   // One /login: no reload.
   expect(docs.filter((p) => p === '/login')).toHaveLength(1);
+});
+
+// ---- D1118 Part B: the callback's relay write, once its page has started ----
+
+interface RelayFailRule {
+  /** `abort`: the POST never reaches the API. `lose-answer`: it reaches the API (and is stored), its answer is dropped. */
+  how: 'abort' | 'lose-answer';
+  /** How many of the ID leg's relay POSTs fail: the first only, or every one until `stop()`. */
+  writes: 'first' | 'all';
+}
+
+/**
+ * Fails the relay POSTs of the callback's ID leg (token_first's second callback load: its write is relayLeg's, of the
+ * login's own slot) as a dropped connection would, as the rule says; `stop()` lets them through.
+ */
+async function failRelayWrites(context: BrowserContext, rule: RelayFailRule): Promise<{ failed: () => number; stop: () => void }> {
+  const docs = documents(context);
+  let on = true;
+  let failed = 0;
+  await context.route(RELAY_FIXED_ROUTE, async (route) => {
+    const req = route.request();
+    let page = '';
+    try {
+      page = new URL(req.frame().url()).pathname;
+    } catch {
+      // No frame: let it through.
+    }
+    const idLeg = page === '/login/callback' && docs.filter((p) => p === '/login/callback').length >= 2;
+    if (on && req.method() === 'POST' && idLeg && (rule.writes === 'all' || failed === 0)) {
+      failed += 1;
+      if (rule.how === 'lose-answer') await route.fetch();
+      await route.abort('internetdisconnected');
+      return;
+    }
+    await route.fallback();
+  });
+  return { failed: () => failed, stop: () => (on = false) };
+}
+
+const relayLine = (popup: Page) => popup.locator('#relay-failed');
+
+test.describe('the relay write sent again (D1118 Part B)', () => {
+  test('the write gets no answer once: it is sent again after 1 s and the sign-in completes', async ({ page, context }) => {
+    const app = await newApp();
+    expect(await openPartner(page, app)).toBe('ok');
+    const fail = await failRelayWrites(context, { how: 'abort', writes: 'first' });
+    const writes = relayWrites(context);
+    await login(page);
+    expect(fail.failed()).toBe(1);
+    // The resend was taken (204), and nothing was written twice.
+    expectEachSlotOnce(writes);
+  });
+
+  test('the write reaches the API but its answer is lost: the resend’s relay_used counts as written', async ({ page, context }) => {
+    const app = await newApp();
+    expect(await openPartner(page, app)).toBe('ok');
+    const fail = await failRelayWrites(context, { how: 'lose-answer', writes: 'first' });
+    const writes = relayWrites(context);
+    const addresses = await login(page);
+    expect(addresses.evm).toMatch(/^0x[0-9a-fA-F]{40}$/u);
+    expect(fail.failed()).toBe(1);
+    // The one 409: the ID leg's resend, to a slot already holding its ciphertext. Every other write once, taken.
+    expect(writes.filter((w) => w.status === 409)).toHaveLength(1);
+    expectEachSlotOnce(writes.filter((w) => w.status !== 409));
+  });
+
+  test('every write gets no answer: the line; the sign-in waits; the network back, Try again completes it', async ({ page, context }) => {
+    const app = await newApp();
+    expect(await openPartner(page, app)).toBe('ok');
+    const fail = await failRelayWrites(context, { how: 'abort', writes: 'all' });
+    const writes = relayWrites(context);
+    const popupP = page.waitForEvent('popup');
+    await clickAction(page, 'login', 'login');
+    const popup = await popupP;
+    await popup.waitForURL(`${GOOGLE_AUTH_URL}**`);
+    await popup.locator('#account-0').click();
+    await expect(relayLine(popup)).toBeVisible();
+    await expect(relayLine(popup).locator('p')).toHaveText('Couldn’t load.');
+    await expect(relayLine(popup).getByRole('button', { name: 'Try again', exact: true })).toBeVisible();
+    // The write and its one resend; nothing more until the press.
+    expect(fail.failed()).toBe(2);
+    await popup.waitForTimeout(2_000);
+    expect(fail.failed()).toBe(2);
+    expect(await peek(page, 'login')).toEqual({ state: 'pending' });
+    fail.stop();
+    await clickClosing(popup, '#relay-try-again', 30_000);
+    expect((await okValue<{ evm: string }>(page, 'login')).evm).toMatch(/^0x[0-9a-fA-F]{40}$/u);
+    expectEachSlotOnce(writes);
+  });
 });

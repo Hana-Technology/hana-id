@@ -1583,7 +1583,8 @@ are yours.
 - **A window that didn't load** (the connection dropped while it opened, for example a Wi-Fi change) reloads itself
   once. If that fails too, it shows "Couldn’t load." and a **Try again** button. Your page needs nothing new: the call
   waits as it always has, and ends the usual ways (the user presses Try again and goes on, closes the window, or the
-  time runs out).
+  time runs out). The same holds when the connection drops just as a sign-in window finishes: it tries once more by
+  itself, then shows the same line and button.
 
 ### Request labels: your words in the approval window
 

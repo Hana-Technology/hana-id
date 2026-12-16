@@ -2701,16 +2701,18 @@ loading flag, and nothing about the passkey.
 
 Times are estimates for a phone or laptop on a good connection [estimate]; the device's own sheet (Face ID, Touch ID,
 Windows Hello, a PIN) is the user's time and is shown as such. "Window" is the sign-in window; "card" is D1009's.
-The chooser described is [question 2](#612-open-questions-for-the-tech-lead)'s recommendation (one passkey button).
-**Changed by the Tech Lead on 2026-12-15 (D1083, not built): two passkey buttons from the start, "Sign in with a
-passkey" and "Create a passkey"; the flows below still describe the one button that is built.**
+The chooser was first written as [question 2](#612-open-questions-for-the-tech-lead)'s recommendation (one passkey
+button). **Changed by the Tech Lead on 2026-12-15 (D1083, confirmed and built on `feat/passkey-two-buttons`): two
+passkey buttons from the start, "Sign in with a passkey" and "Create a passkey"; the backup screens in D1084's words
+(confirmed 2026-12-16). The flows below describe the screens as built (the current state: `architecture.md` "The
+sign-in window's passkey step").**
 
 **A. Sign in, a device that has the passkey (the common case).** One click in the window, one device prompt.
 
 | t | Partner page | Window | Vault (in the page) |
 |---|---|---|---|
 | 0.0 s | The user clicks Sign in; the SDK opens the window in the click (D959) | Opens, says hello | Makes the session key and nonce, sends `hana:auth-params` (`methods` includes `passkey`) |
-| ≈ 0.3 s | | The chooser: Google, email, **Continue with a passkey** (wording W1) | |
+| ≈ 0.3 s | | The chooser: Google, email, **Sign in with a passkey** (W1) and **Create a passkey** (W6), with "This makes a new, empty wallet." (W7) under them | |
 | user | | The click starts `navigator.credentials.get()` at once: the challenge is already built from the parameters. The window says "Use your passkey." (W2) | On the progress signal `passkey` (new), starts its config reads early: the passkey settings and the scope's passkey client, both providers |
 | user | | The device's sheet: pick the passkey, Face ID | |
 | +0 ms | | The answer comes. DER to raw low-S, the proof built, **relayed at once** (≈ 0.1 s) | Reads the proof from the relay |
@@ -2727,13 +2729,13 @@ or used from a phone by the browser's QR code: exactly A. The window holds no sa
 one. One difference: a phone used by QR code adds its own seconds to "user".
 
 **C. Sign up, a new passkey.** Two clicks in the window, two device prompts (the second is forced by
-[Why two forms](#why-two-forms): the first prompt can't sign a key that doesn't exist yet).
+[Why two forms](#why-two-forms): the first prompt can't sign a key that doesn't exist yet). Create runs from the
+chooser's own **Create a passkey** (D1083), or from "No passkey here?" after a sign-in found none.
 
 | t | Window | Vault |
 |---|---|---|
-| 0.0 s | The user clicks **Continue with a passkey**; the device finds none for this domain and shows its "no passkey" sheet; the user closes it | |
-| user | **"No passkey here?"** (W3), "Try again, or create a new one." (W4), buttons **Try again**, **Create a passkey** (W6), **Use another way** (W5) | |
-| user | **Create a passkey**: one line first, "This makes a new, empty wallet." (W7), on the same screen as the button, so it costs no click | |
+| 0.0 s | The user clicks **Create a passkey** on the chooser; W7 ("This makes a new, empty wallet.") is already on that screen, under both passkey buttons, so it costs no click | |
+| or | The user clicks **Sign in with a passkey**; the device finds none for this domain and shows its "no passkey" sheet; the user closes it. The window shows **"No passkey here?"** (W3), "Try again, or create a new one." (W4), buttons **Try again**, **Create a passkey** (W6) with W7, **Use another way** (W5); the user clicks **Create a passkey** | |
 | user | `navigator.credentials.create()`: `rp.id` = the auth origin's exact host; a random 32-byte user handle; the name "Journear Passport · 11 Dec 2026, 14:05" (W26); ES256 then RS256; `residentKey: "required"`, `userVerification: "required"`, `attestation: "none"`; **`excludeCredentials` = the passkeys this browser made here before** (below). The device's sheet: save the passkey, Face ID | |
 | +0 ms | Reads the id and the key (`getPublicKey()`, `getPublicKeyAlgorithm()`), converts it, saves `cred → {alg, key}` in the auth origin's `localStorage` | Warms its reads for the new `sub` (it is known now): `get_identity`, the client check |
 | +0.05 s | **"Passkey created"** (W9), "Confirm once more to finish." (W10), the backup offer (D below), **Continue** (W11) | |
@@ -2744,29 +2746,31 @@ one. One difference: a phone used by QR code adds its own seconds to "user".
 
 A browser that already made a passkey here (it saved the id) can't make a second one: `excludeCredentials` makes the
 browser refuse with `InvalidStateError`, and the window says "This device already has a passkey here. Use it to sign
-in." (W8), with **Try again**. That is the cheapest guard against threat 18 (a second,
+in." (W8), with **Sign in with a passkey** (W1) and **Use another way** (W5). That is the cheapest guard against threat 18 (a second,
 empty wallet by mistake) that exists, and it needs nothing from the chain.
 
 **D. The optional backup at sign-up.** The decided design (D966 decision 6) is the backup inside the sign-up
-transaction, active at once, no third prompt. **It needs `signup_link`, which no contract has** ([question
-1](#612-open-questions-for-the-tech-lead)). So:
+transaction, active at once, no third prompt. **It needs `signup_link`** ([question
+1](#612-open-questions-for-the-tech-lead)), which contract v7 has (D1030); the vault reads the v7 mark on both
+providers before offering it. So:
 
-- **When `signup_link` exists** (the recommended order): between Create and Continue the window shows "Add a backup"
-  (W12), "If you lose this passkey, you lose this wallet. Nobody can get it back." (W13; W14 for a passkey that stays
-  on its device: the authenticator's BE flag is 0), and the two existing buttons **Continue with Google** and
-  **Continue with email**, and **Not now** (W15). Email: the existing code step with a new code purpose, for the
-  backup nonce; Google: the existing redirect, back to the window, which keeps the passkey's key in `localStorage`
-  and its state in `sessionStorage` across the redirect. Then **Continue** signs the sign-up; the backup's token
+- **When `signup_link` exists** (the recommended order; built, gated on the v7 mark): between Create and Continue
+  the window shows "Add a backup?" (W12 as a question, D1084), "If you lose this passkey, you lose this wallet.
+  Nobody can get it back." (W13; W14 for a passkey that stays on its device: the authenticator's BE flag is 0),
+  **Add email as backup** and **Not now** (W15). Email only, as built (D1038 item 11): the existing code step with a
+  new code purpose, for the backup nonce. (Google, first designed here as the existing redirect back to the window,
+  is not offered at sign-up.) Then **Continue** signs the sign-up; the backup's token
   rides as `linkJwt`, covered by the session key's signature. "Backup added." (W17) shows before Continue. Cost: the
   backup's own seconds, no extra passkey prompt.
-- **Until then:** the sign-up screen has no backup step at all (L gives the page a mark to read from the
+- **On a contract without it:** the sign-up screen has no backup step at all (L gives the page a mark to read from the
   chain, so the same page gains the step the day the contract has it). The backup is offered afterwards (E).
 
 **E. A backup added later** (built on `link_identity` with the passkey as the account's side, which v7 has). At a
 passkey sign-in whose wallet has no active or waiting backup, the vault sends `leave` as usual with the offer as one
 of its banners (D990: the window stays for a banner, and from `leave` on closing it is never a cancel), and the window
-shows "Add a backup" (W12) with W13, the two buttons, **Not now** (W15) and, from the second time, **Don't ask
-again** (W16). It is shown at most once every 7 days per browser ([question 6](#612-open-questions-for-the-tech-lead)),
+shows "Add a backup?" (W12 as a question, D1084) under the box "Your wallet in {App} at {address}", W13 (W14 for a
+passkey only on this device), **Add Google as backup**, **Add email as backup** (when the app has email), **Not now**
+(W15) and, from the second time, **Don't ask again** (W16). It is shown at most once every 7 days per browser ([question 6](#612-open-questions-for-the-tech-lead)),
 never on the sign-up's own run, and never when the partner's page is waiting on a signing call. Taking it: the
 Google or email step for the `link_new` nonce, then one more passkey prompt for `link_account` ("Now confirm with your passkey." (W35), a click on
 **Continue**), then `POST /v1/link`; "Backup added. It works from 12 December." (W18; the wait is the contract's
@@ -2857,7 +2861,7 @@ and `-create=()`):
 The identity token's `login_methods` claim gains `passkey` for such a wallet; partner backends that list the values
 they accept must add it. Release notes say so (the API's part is piece 5's, not this piece's).
 
-**Passport Home** (`packages/web/src/auth/home-*.ts`): "Continue with a passkey" on Home's sign-in (an ordinary proof,
+**Passport Home** (`packages/web/src/auth/home-*.ts`): "Sign in with a passkey" (W1, D1083; no Create) on Home's sign-in (an ordinary proof,
 `aud` `hana-home`, Home's nonce); the apps where this passkey has a wallet, found by reading the chain per app that
 accepts passkeys ([question 5](#612-open-questions-for-the-tech-lead)); for each, D1023's lines and, where a removal
 waits, **Keep this passkey**: one passkey prompt per scope, an ordinary proof with `aud` `passkey:<scope_id>` and the
@@ -3364,7 +3368,7 @@ working days, and to partner-ready (everything above, L included, screens approv
 D1027). Also confirmed the same day: the backup at sign-up stays optional, and wallets whose only sign-in is a passkey
 are allowed (D964, D966). Question 9 supersedes D1005 question 6 for Home's route (below). The right-hand column is
 therefore the decision. **Question 2 was changed by the Tech Lead on 2026-12-15 (D1083): (b), two buttons from the
-start; not built, its wording to confirm.**
+start; its wording confirmed the same day and built on `feat/passkey-two-buttons`.**
 
 Each with a recommendation. None changes an address.
 
@@ -3390,8 +3394,13 @@ today (a placeholder, D789).
 **Chosen by the Tech Lead on 2026-12-11 (D1027): the recommended option of every row, except W27, W29, W30 and
 W31, which the removal flow's set replaces** (section 6, "The removal flow's words": W27 is its E, W29 its A in
 the window and "Remove this passkey" on Home's row, W30 its F, W31 its G and the reused failure lines).
-**D1083 (2026-12-15, proposed, to confirm, not built): W1 becomes "Sign in with a passkey"; W6 and W7 move onto the
-chooser; W8's button reads W1.**
+**D1083 (2026-12-15, confirmed by the Tech Lead and built on `feat/passkey-two-buttons`): W1 is "Sign in with a
+passkey" (window and Home); W6 and W7 are on the chooser too, and on the by-name screen ("Sign in", without W2's line);
+W8's button reads W1, with W5. The demo's button is "Use a passkey". D1084 (the same day; confirmed by the Tech Lead
+2026-12-16): the three screens that offer a backup (after a passkey sign-in, at sign-up after Create, and
+`hana.linkAccount()`'s first screen) read "Add a backup?" (W12 as a question) with the buttons "Add Google as backup"
+and "Add email as backup"; the offer after a passkey sign-in has the box "Your wallet in {App}" (not "Signed in to":
+it can show at `leave`, before the chain step has finished); W12 stays on the screens after a choice.**
 
 **The lines:**
 

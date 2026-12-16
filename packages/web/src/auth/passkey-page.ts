@@ -1,13 +1,13 @@
 // The sign-in window's passkey step (docs/passkey-spec.md "Piece 6", 6.3 and 6.4 "The sign-in window", PR 6-2; the
-// Tech Lead's answers D1028; the words W1 to W35, D1027). It runs inside /login, reached from the chooser's "Continue
-// with a passkey" without a navigation, so the click that opens the device's sheet is the chooser's own click and no
-// state is lost. login-page.ts builds it; nothing else does.
+// Tech Lead's answers D1028; the words W1 to W35, D1027; two buttons from the start, D1083). It runs inside /login,
+// reached from the chooser's "Sign in with a passkey" or "Create a passkey" without a navigation, so the click that
+// opens the device's sheet is the chooser's own click and no state is lost. login-page.ts builds it; nothing else does.
 //
 //   Sign in (A, B): one click, one device prompt (an ordinary proof's challenge). The answer is relayed at once to the
 //     login's own slot, encrypted under the relay key exactly as a Google token travels; the vault checks it.
-//   Sign up (C): after "No passkey here?" (a closed or empty sheet), "Create a passkey": `create()` with
-//     `excludeCredentials` (the passkeys this browser made here, passkey-store.ts), the key read and saved, then
-//     "Passkey created" and Continue: one more prompt, the registering proof's, relayed as above.
+//   Sign up (C): "Create a passkey", on the chooser (D1083) or after "No passkey here?" (a closed or empty sheet):
+//     `create()` with `excludeCredentials` (the passkeys this browser made here, passkey-store.ts), the key read and
+//     saved, then "Passkey created" and Continue: one more prompt, the registering proof's, relayed as above.
 //   The vault's word (6-1, D1033): `passkey_check` before anything is sent (not ready, not checked, removed, a removal
 //     waiting), answered here in the next slot (another answer, `keep`, or `{error}`), at most three times; `leave`
 //     with nothing to show closes the window at the chain step (D990), as every sign-in's does. Any other notice (a
@@ -86,8 +86,8 @@ import type { VaultSignals } from './vault-signal.ts';
  * D1023 and the existing window). Nothing else is drawn in words.
  */
 export const PASSKEY_TEXT = Object.freeze({
-  /** W1: the chooser's button. */
-  button: 'Continue with a passkey',
+  /** W1: the chooser's sign-in button (window and Home; D1083, was "Continue with a passkey"). */
+  button: 'Sign in with a passkey',
   /** W2: under "Signing in" while the device's sheet is up. */
   useYours: 'Use your passkey.',
   /** W3, W4: after a closed sheet or no passkey here. */
@@ -95,7 +95,7 @@ export const PASSKEY_TEXT = Object.freeze({
   noneText: 'Try again, or create a new one.',
   /** W5. */
   anotherWay: 'Use another way',
-  /** W6, W7. */
+  /** W6, W7: on the chooser beside W1 (D1083), and after W3. */
   create: 'Create a passkey',
   createNote: 'This makes a new, empty wallet.',
   /** W8: `excludeCredentials` refused a second passkey. */
@@ -264,8 +264,13 @@ export interface PasskeyStep {
   readonly code: string | null;
   /** Resolves each time the step settles on a screen that waits for the person, or ends. */
   settled(): Promise<PasskeyStage>;
-  /** The chooser's click: the device's sheet for a sign-in, at once (in the click). */
+  /** The chooser's "Sign in with a passkey" (W1): the device's sheet for a sign-in, at once (in the click). */
   signIn(): void;
+  /**
+   * The chooser's "Create a passkey" (W6, D1083): the device's create sheet, at once (in the click), with
+   * `excludeCredentials` as after W3.
+   */
+  create(): void;
   /**
    * Piece 6-4: back from the email step for the sign-up's backup (again, after the vault refused one): its token, or
    * null (cancelled: the sign-up goes on without a backup).
@@ -489,7 +494,8 @@ export function startPasskeyStep(deps: PasskeyStepDeps): PasskeyStep {
   // ---- piece 6-4: the backup at sign-up (D1038; spec 6.3 D, email only: the Tech Lead, 2026-12-11) ----
 
   /**
-   * W12 with W13 (W14 for a passkey that stays on its device), "Continue with email" and "Not now" (W15). Also after
+   * "Add a backup?" (W12 as a question, D1084) with W13 (W14 for a passkey that stays on its device), "Add email as
+   * backup" and "Not now" (W15). Also after
    * the vault refused a backup: then W19 for an address that has a wallet or is in an account, else the refusal's code.
    */
   function showSignupOffer(refused: string | null = null): void {
@@ -497,13 +503,13 @@ export function startPasskeyStep(deps: PasskeyStepDeps): PasskeyStep {
     const taken = refused === 'has_wallet' || refused === 'already_linked';
     d.show(
       panel(
-        BACKUP_TEXT.heading,
+        BACKUP_TEXT.offerHeading,
         taken
           ? alert(d, 'warning', { class: 'note', attrs: { role: 'alert', id: 'signup-backup-taken' } }, BACKUP_TEXT.taken('email'))
           : d.h('p', { attrs: { id: 'signup-backup-body' } }, s.deviceBound ? BACKUP_TEXT.bodyDeviceBound : BACKUP_TEXT.body),
         refused && !taken ? reportCode(refused) : null,
         actions(
-          button('signup-backup-email', BACKUP_TEXT.email, 'primary', () => {
+          button('signup-backup-email', BACKUP_TEXT.offerEmail, 'primary', () => {
             if (!(deps.toBackup as (m: MadePasskey, b: boolean) => boolean)(s.made, s.deviceBound)) {
               ended = true;
               settle('stopped');
@@ -536,9 +542,18 @@ export function startPasskeyStep(deps: PasskeyStepDeps): PasskeyStep {
     else showCreated(s.made);
   }
 
-  /** W8, with Try again: a sign-in with the passkey this device already has. */
+  /**
+   * W8, with W1's "Sign in with a passkey" (D1083, was Try again): a sign-in with the passkey this device already has;
+   * and Use another way (W5), back at the chooser (nothing was relayed: a create is always before the first relay).
+   */
   function showExists(): void {
-    d.show(panel(PASSKEY_TEXT.signingIn, d.h('p', { attrs: { id: 'passkey-exists' } }, PASSKEY_TEXT.exists), actions(button('passkey-again', PASSKEY_TEXT.tryAgain, 'primary', promptSignIn))));
+    d.show(
+      panel(
+        PASSKEY_TEXT.signingIn,
+        d.h('p', { attrs: { id: 'passkey-exists' } }, PASSKEY_TEXT.exists),
+        actions(button('passkey-again', PASSKEY_TEXT.button, 'primary', promptSignIn), deps.back ? button('passkey-other', PASSKEY_TEXT.anotherWay, 'ghost', () => deps.back?.()) : null),
+      ),
+    );
     settle('exists');
   }
 
@@ -1040,6 +1055,7 @@ export function startPasskeyStep(deps: PasskeyStepDeps): PasskeyStep {
     },
     settled: () => new Promise<PasskeyStage>((resolve) => waiters.push(resolve)),
     signIn: promptSignIn,
+    create: promptCreate,
     backupDone,
   };
 }

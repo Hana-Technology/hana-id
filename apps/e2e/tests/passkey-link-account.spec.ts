@@ -1,6 +1,6 @@
 // `hana.linkAccount()` on a wallet made with a passkey (D1065, after D1059): the partner page's button adds a backup,
 // confirmed by the wallet's passkey. On the whole stack: the partner page on SDK 0.8.0, the real vault, the sign-in
-// window (its "Add a backup" screen, Google's chooser or the email code, "Now confirm with your passkey.", "Backup
+// window (its "Add a backup?" screen, Google's chooser or the email code, "Now confirm with your passkey.", "Backup
 // added." or why not), the API's gate and the mocked chain, which holds the passkey's record and judges the proof in
 // `link_identity` as the contract does (src/server/api.ts `passkeyAccount`). Google added as a second backup waits its
 // 24 hours in `hana.account()`; after the stack's stand-in for the wait it opens the same wallet. Another passkey's
@@ -181,9 +181,9 @@ async function toConfirm(page: Page, method: 'google' | 'email', o: { shots?: bo
   const popupP = page.waitForEvent('popup');
   await clickAction(page, 'link', 'linkAccount', method);
   const popup = await popupP;
-  await expect(popup.locator('h1')).toHaveText('Add a backup');
+  await expect(popup.locator('h1')).toHaveText('Add a backup?');
   await expect(popup.locator('#backup-why')).toHaveText('If you lose this passkey, you lose this wallet. Nobody can get it back.');
-  await expect(popup.locator('section button')).toHaveText([method === 'google' ? 'Continue with Google' : 'Continue with email', 'Cancel']);
+  await expect(popup.locator('section button')).toHaveText([method === 'google' ? 'Add Google as backup' : 'Add email as backup', 'Cancel']);
   if (o.shots) await shot(popup, `01-add-a-backup-${method}`);
   await popup.click(`#backup-${method}`);
   if (method === 'google') {
@@ -202,7 +202,7 @@ async function toConfirm(page: Page, method: 'google' | 'email', o: { shots?: bo
 
 const linksOf = async (sub: string): Promise<number> => (await chainView(sub)).relayed.filter((t) => t.method === 'link_identity').length;
 
-test('the demo’s button adds Google as a second backup: Add a backup, Google, the passkey, Backup added; it waits in hana.account(), then opens the wallet', async ({ page, context, google }, info) => {
+test('the demo’s button adds Google as a second backup: Add a backup?, Google, the passkey, Backup added; it waits in hana.account(), then opens the wallet', async ({ page, context, google }, info) => {
   test.setTimeout(240_000);
   expect(E2E_ENV.passkey?.rpId).toBe(new URL(AUTH_ORIGIN).hostname);
   const w = await passkeyScope(context);

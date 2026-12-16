@@ -331,8 +331,9 @@ see today, and `login({ method: 'passkey' })` rejects with `login_method_unavail
 never offer a passkey, even once they are on.
 
 - New: `hana.login({ method: 'passkey' })`, in a click like any `login()`, opens the Journear Passport window
-  straight on its passkey step. Without a method, the window offers a passkey beside Google and email. An app
-  without passkeys rejects it with `login_method_unavailable` (as for email).
+  straight on its passkey step: "Sign in with a passkey" and "Create a passkey" (with "This makes a new, empty
+  wallet." under them), and "Use another way". Without a method, the window offers the same two buttons beside Google
+  and email. An app without passkeys rejects it with `login_method_unavailable` (as for email).
 - New: `'passkey'` can be a sign-in method's `provider` in `hana.account()` and `linkChanged`. A passkey can only be
   a wallet's own sign-in, never one linked to another wallet; `linkAccount()` still takes Google and email only.
   So a passkey makes a wallet of its own, with its own addresses: a user who already has a wallet from Google or
@@ -375,9 +376,10 @@ Since 0.7.0, from Journear Passport's side (every SDK release, on sandbox-dev si
 2. If your code lists every sign-in method or every `loginProgress` step (a `switch`, a `Record`), add `'passkey'`.
    For a step you don't know, show "Signing in…".
 3. If your backend checks the identity token's `login_methods`, accept `"passkey"`.
-4. Nothing else. To offer passkeys later: ask Journear to switch them on for your app, add a "Sign in with a
-   passkey" button that calls `hana.login({ method: 'passkey' })` in its click if you want one (the window offers a
-   passkey anyway), and show `passkeyRemoval` where you show the wallet's sign-in methods.
+4. Nothing else. To offer passkeys later: ask Journear to switch them on for your app, add a "Use a passkey"
+   button that calls `hana.login({ method: 'passkey' })` in its click if you want one (the window then offers "Sign
+   in with a passkey" and "Create a passkey"; it offers a passkey anyway), and show `passkeyRemoval` where you show
+   the wallet's sign-in methods.
 
 **2026-12-15: stay signed in for up to 7 days on `sandbox-dev`** (a change on Journear's side, not an SDK release:
 nothing to install, and no code of yours changes. From `sandbox-dev`'s next deploy.)
@@ -1199,7 +1201,7 @@ button.addEventListener('click', async () => {
     method already opened a wallet of its own, `links_unavailable`, `wrong_account` when the wallet's own sign-in was
     another account) before any transaction.
     On a wallet made with a passkey (SDK 0.8.0 or later), the new method is the wallet's backup: the popup says
-    "Add a backup", signs in the new method, then asks for the wallet's passkey (a backup can't add another backup),
+    "Add a backup?" (with "Add Google as backup" or "Add email as backup"), signs in the new method, then asks for the wallet's passkey (a backup can't add another backup),
     and shows the result itself. More reasons: `unsupported` (the passkey is being removed, your app no longer offers
     passkeys, or the browser can't use passkeys), `wrong_account` (another passkey answered); `busy` while one of your
     signing requests waits; `login_cancelled` when the user cancels. After a failure the popup shows why, and the

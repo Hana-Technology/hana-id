@@ -1,6 +1,6 @@
 // Passkey piece 6-3: the hosted demo's passkey button, on a stack whose env has passkeys switched on (the demo's build
 // takes it from the env, as a deploy takes the manifest's `passkey` block; src/build.ts DEMO_CONFIG) and whose demo app
-// lists a passkey (src/site-apps.ts DEMO_APP). The button says the chosen words (D1036) and asks for a passkey by
+// lists a passkey (src/site-apps.ts DEMO_APP). The button says the chosen words (D1083) and asks for a passkey by
 // name. The button needs both the env's switch and the app's own `GET /v1/app` naming `passkey` (D1068 point 1: the
 // public demo's app keeps Google and email while sandbox-dev's manifest has the block). A page on SDK 0.8.0 (named in its hello) opens Journear's window with the passkey named; a page naming 0.7.0
 // (an app that stayed on that release) is refused, and the demo shows the SDK's own sentence for it. The window opens on
@@ -18,7 +18,7 @@ import { nameSdk } from './instant-signin-steps.ts';
 
 const SHOTS = process.env.HANA_SHOTS_DIR;
 const VIEWPORTS = { desktop: { width: 1280, height: 900 }, narrow: { width: 390, height: 844 } } as const;
-const BUTTON = 'Sign in with a passkey';
+const BUTTON = 'Use a passkey';
 
 async function openDemo(page: Page): Promise<void> {
   await newApp(DEMO_APP);
@@ -68,11 +68,15 @@ test.describe('the demo’s passkey button', () => {
     await button.click();
     const popup = await popupP;
     await expect.poll(() => popup.evaluate(() => (window as unknown as { __seen?: unknown }).__seen ?? null), { timeout: 15_000 }).toEqual({ methods: ['google', 'email', 'passkey'], method: 'passkey' });
-    // The window opens on its passkey step, not the chooser: "Signing in", W2, W1's button (the sheet waits for it).
-    await expect(popup.locator('#passkey-first')).toHaveText('Use your passkey.');
-    await expect(popup.locator('h1').first()).toHaveText('Signing in');
-    await expect(popup.locator('#continue-passkey')).toHaveText('Continue with a passkey');
+    // The window opens on its passkey step, not the chooser: "Sign in" with the two passkey buttons (D1083: W1, W6
+    // with W7 under it; the sheet waits for a click), no other method.
+    await expect(popup.locator('#passkey-first')).toBeVisible();
+    await expect(popup.locator('h1').first()).toHaveText('Sign in');
+    await expect(popup.locator('#continue-passkey')).toHaveText('Sign in with a passkey');
+    await expect(popup.locator('#create-passkey')).toHaveText('Create a passkey');
+    await expect(popup.locator('#create-passkey-note')).toHaveText('This makes a new, empty wallet.');
     await expect(popup.locator('#continue-google')).toHaveCount(0);
+    await expect(popup.locator('#continue-email')).toHaveCount(0);
     if (SHOTS) await popup.screenshot({ path: `${SHOTS}/demo-passkey-by-name-window.png`, animations: 'disabled' });
     // Use another way: the chooser with every method.
     await popup.locator('#passkey-other').click();

@@ -1150,6 +1150,9 @@ export function amountHeadline(decoded: DecodedApproval): AmountHeadline | null 
       if (actions.length === 0 || !actions.every((a) => a.type === 'transfer')) return null;
       return { value: displayUnits(nearDeposits(actions).total, 24), unit: 'NEAR' };
     }
+    case 'solana_tx':
+      // Phase 1's only Solana request is a plain SOL send (the decoder refused anything else).
+      return { value: displayUnits(decoded.transfer.lamports, 9), unit: 'SOL' };
     default:
       return null;
   }
@@ -1814,6 +1817,20 @@ function kindParts(d: Dom, decoded: DecodedApproval, appName: string, near: Appr
       return nearDelegate(d, decoded, near, summary, appName);
     case 'near_message':
       return nearMessage(d, decoded, near, summary, appName);
+    case 'solana_tx':
+      return {
+        alerts: NO_ALERTS,
+        network: null,
+        visible: [],
+        details: [
+          d.h('h3', {}, 'Solana transaction'),
+          facts(d, [
+            row(d, 'To', mono(d, decoded.transfer.to)),
+            row(d, 'Amount', mono(d, `${formatUnits(decoded.transfer.lamports, 9)} SOL (${decoded.transfer.lamports} lamports)`)),
+            row(d, 'Block hash', mono(d, decoded.transfer.recentBlockhash)),
+          ]),
+        ],
+      };
   }
 }
 

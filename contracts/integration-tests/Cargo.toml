@@ -7,7 +7,9 @@ license = "BUSL-1.1"
 publish = false
 
 [dev-dependencies]
-near-workspaces = "=0.23.0"
+# near-workspaces 0.24 needs Rust 1.95 (this crate's own rust-toolchain.toml). 0.24.2 (2026-12-10) was inside the 7-day
+# release age when this moved (2026-12-16).
+near-workspaces = "=0.24.1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
@@ -23,13 +25,10 @@ p256 = { version = "=0.13.2", default-features = false, features = ["ecdsa"] }
 # The guestbook meta-transaction tests (tests/guestbook.rs) build NEP-366 delegate actions and send them over the
 # sandbox's RPC: near-workspaces has no Delegate action. The versions near-workspaces itself uses (already in
 # Cargo.lock).
-near-primitives = "0.37"
-near-crypto = "0.37"
-near-jsonrpc-client = "0.22"
-near-jsonrpc-primitives = "0.37"
-# near-crypto 0.37.4 pins aws-lc-rs =1.16.2; rustls 0.23.44 and later (and rustls-webpki 0.103.16 and later) need
-# aws-lc-rs ^1.18, so the lockfile stays on 0.23.43 until near-workspaces 0.24. Not used directly.
-rustls = { version = ">=0.23, <0.23.46", default-features = false }
+near-primitives = "0.38"
+near-crypto = "0.38"
+near-jsonrpc-client = "0.23"
+near-jsonrpc-primitives = "0.38"
 
 # RSA key generation is slow unoptimised.
 [profile.dev.package."*"]

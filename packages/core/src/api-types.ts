@@ -79,8 +79,8 @@ export interface AppConfig {
   timings?: unknown;
   /**
    * The wallet chains this API takes in the export window's `exportChain` and in `POST /v1/wallets/record`'s
-   * `wallets`. Older APIs omit it: Stellar and EVM only. Typed unknown on purpose: read it with apiTakesNear,
-   * which treats anything else as "no NEAR".
+   * `wallets`. Older APIs omit it: Stellar and EVM only. Typed unknown on purpose: read it with apiTakesNear and
+   * apiTakesSolana, which treat anything else as "not that chain".
    */
   walletChains?: unknown;
   /**
@@ -100,6 +100,9 @@ export interface AppConfig {
 
 /** True when an app config says the API takes NEAR in `exportChain` and the wallet record. */
 export const apiTakesNear = (app: Pick<AppConfig, 'walletChains'> | null | undefined): boolean => Array.isArray(app?.walletChains) && (app.walletChains as unknown[]).includes('near');
+
+/** True when an app config says the API takes Solana in `exportChain` and the wallet record. */
+export const apiTakesSolana = (app: Pick<AppConfig, 'walletChains'> | null | undefined): boolean => Array.isArray(app?.walletChains) && (app.walletChains as unknown[]).includes('solana');
 
 /** Contract Session as create_session and get_session return it. */
 export interface SessionView {
@@ -163,9 +166,10 @@ export interface LoginBody extends CreateSessionBody {
   /**
    * The export window only: which chain's key it is exporting, a label for the API's `key_exported` event. Not in
    * the session nonce, the contract call or the CKD payload; the API refuses it from any other page. `'near'` only to
-   * an API whose `GET /v1/app` lists it in `walletChains` (older APIs refuse the value, failing the export).
+   * an API whose `GET /v1/app` lists it in `walletChains` (older APIs refuse the value, failing the export),
+   * and `'solana'` the same way.
    */
-  exportChain?: 'stellar' | 'evm' | 'near';
+  exportChain?: 'stellar' | 'evm' | 'near' | 'solana';
 }
 
 export { MAINNET_DEMO_EVENTS_ENDPOINT } from './demo-config.ts';

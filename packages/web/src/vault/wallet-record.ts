@@ -1,7 +1,8 @@
 // The vault's side of the wallet directory (D310 point 3, D317): after a login succeeded and its key passed the
 // pairing check, the wallet's two addresses (three with NEAR's, D755: an SDK of 0.4.0 or later and an API whose GET
-// /v1/app lists `near` in `walletChains`; also once at an unlock until the API said it recorded NEAR for this session)
-// go to `POST /v1/wallets/record`, each signed by its own chain key over the
+// /v1/app lists `near` in `walletChains`; also once at an unlock until the API said it recorded NEAR for this session;
+// four with Solana's beside NEAR's, D1099: the build's Solana switch on, an SDK of 0.9.0 or later and `solana` in
+// `walletChains`) go to `POST /v1/wallets/record`, each signed by its own chain key over the
 // record statement (@hana-id/core wallet-record.ts) for the session's path, and the whole request signed by the
 // session key (only this vault holds it): the active path, so a linked member's login reports its account root's
 // wallet.
@@ -35,15 +36,22 @@ export interface WalletRecordSigned {
  * The records for account 0 (Stellar and EVM, and NEAR when `addresses.near` is given), signed with PRK (each chain key
  * for its one signature, then zeroed), and the whole request signed by the session key (`sessionPrivateKey`, the
  * session's non-extractable WebCrypto key): without that signature anyone could pair their own address's proof with
- * this session's public key (D311, amended). With NEAR the session signature covers the v2 proofs hash (D755).
+ * this session's public key (D311, amended). With NEAR the session signature covers the v2 proofs hash (D755), with
+ * Solana too the v3 one; Solana without NEAR is refused (no such body).
  */
-export async function signWalletRecords(prk: Uint8Array, sessionPrivateKey: CryptoKey, ctx: WalletRecordContext, addresses: { stellar: string; evm: string; near?: string }): Promise<WalletRecordSigned> {
+export async function signWalletRecords(prk: Uint8Array, sessionPrivateKey: CryptoKey, ctx: WalletRecordContext, addresses: { stellar: string; evm: string; near?: string; solana?: string }): Promise<WalletRecordSigned> {
+  if (addresses.solana !== undefined && addresses.near === undefined) throw new Error('A Solana record comes only with the NEAR record');
   const proof = (chain: WalletRecordChain, address: string) => ({
     address,
     signature: withChainKey(prk, chain, 0, (key) => signWalletRecord(chain, key, walletRecordStatement(ctx, chain, address))),
   });
   // Every chain key is used (and zeroed) before the first await: PRK is read only while the caller checked it live.
-  const proofs = { stellar: proof('stellar', addresses.stellar), evm: proof('evm', addresses.evm), ...(addresses.near !== undefined ? { near: proof('near', addresses.near) } : {}) };
+  const proofs = {
+    stellar: proof('stellar', addresses.stellar),
+    evm: proof('evm', addresses.evm),
+    ...(addresses.near !== undefined ? { near: proof('near', addresses.near) } : {}),
+    ...(addresses.solana !== undefined ? { solana: proof('solana', addresses.solana) } : {}),
+  };
   const evmDigest = walletRecordEvmDigest(ctx, addresses.evm);
   const sessionSignature = await signWalletRecordSession(sessionPrivateKey, ctx, proofs);
   const wire = (p: { address: string; signature: Uint8Array }) => ({ address: p.address, signature: Array.from(p.signature) });
@@ -52,7 +60,7 @@ export async function signWalletRecords(prk: Uint8Array, sessionPrivateKey: Cryp
       sessionPublicKey: Array.from(ctx.sessionPublicKey),
       issuedAtMs: ctx.issuedAtMs,
       path: ctx.path,
-      wallets: { stellar: wire(proofs.stellar), evm: wire(proofs.evm), ...(proofs.near ? { near: wire(proofs.near) } : {}) },
+      wallets: { stellar: wire(proofs.stellar), evm: wire(proofs.evm), ...(proofs.near ? { near: wire(proofs.near) } : {}), ...(proofs.solana ? { solana: wire(proofs.solana) } : {}) },
       sessionSignature: Array.from(sessionSignature),
     },
     evmDigest,

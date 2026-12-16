@@ -23,7 +23,7 @@
 import { ed25519 } from '@noble/curves/ed25519';
 import { hmac } from '@noble/hashes/hmac';
 import { sha256 as nobleSha256 } from '@noble/hashes/sha2';
-import { STRKEY_VERSION, checksumEvmAddress, decodeStrKey, isNearImplicitAccountId, parseEvmAddress } from './addresses.ts';
+import { STRKEY_VERSION, checksumEvmAddress, decodeStrKey, isNearImplicitAccountId, isSolanaAddress, parseEvmAddress, parseSolanaAddress } from './addresses.ts';
 import { type Bytes, base64UrlEncode, borshString, concatBytes, fromHex, sha256, toBytes, u32le, u64le, utf8 } from './bytes.ts';
 import { isDisplaySafeLine } from './display-safe.ts';
 import { recoverEvmAddress, signEvmDigest } from './signers/evm.ts';
@@ -66,10 +66,10 @@ export const IDENTITY_MAX_MAX_AGE_MS = IDENTITY_TOKEN_MAX_LIFETIME_S * 1000;
 export type IdentityChain = 'stellar' | 'evm';
 export const IDENTITY_CHAINS: readonly IdentityChain[] = ['stellar', 'evm'];
 /**
- * A chain whose address a Hana proof can name: the identity chains and NEAR (the wallet record's third chain).
- * IDENTITY_CHAINS stays exactly Stellar then EVM: the identity token's proofs hash iterates it.
+ * A chain whose address a Hana proof can name: the identity chains, NEAR (the wallet record's third chain) and Solana
+ * (its fourth). IDENTITY_CHAINS stays exactly Stellar then EVM: the identity token's proofs hash iterates it.
  */
-export type ProofChain = IdentityChain | 'near';
+export type ProofChain = IdentityChain | 'near' | 'solana';
 /** Login providers a path can carry (`scope#provider#sub#key_index`). Email and Apple come with their batches. */
 export type LoginProvider = string;
 
@@ -181,7 +181,7 @@ export function walletProofsHash(proofs: WalletProofs): Bytes {
  * withChainKey; the key is never kept.
  */
 export function signWalletProof(chain: ProofChain, key: Uint8Array, message: Uint8Array): Bytes {
-  if (chain === 'stellar' || chain === 'near') {
+  if (chain === 'stellar' || chain === 'near' || chain === 'solana') {
     if (key.length !== 32) throw new Error('Ed25519 seed must be 32 bytes');
     return toBytes(ed25519.sign(message, key));
   }
@@ -190,7 +190,8 @@ export function signWalletProof(chain: ProofChain, key: Uint8Array, message: Uin
 
 /**
  * The canonical form of an address for the proof message (G… as is, EVM in EIP-55, a NEAR implicit account id as is:
- * 64 lowercase hex characters, no other case), or null when malformed.
+ * 64 lowercase hex characters, no other case; a Solana address as is: the base58 of 32 bytes, no other spelling), or
+ * null when malformed.
  */
 export function canonicalWalletAddress(chain: ProofChain, address: string): string | null {
   try {
@@ -199,11 +200,19 @@ export function canonicalWalletAddress(chain: ProofChain, address: string): stri
       return address;
     }
     if (chain === 'near') return isNearImplicitAccountId(address) ? address : null;
+    if (chain === 'solana') return isSolanaAddress(address) ? address : null;
     if (chain !== 'evm') return null;
     return checksumEvmAddress(parseEvmAddress(address));
   } catch {
     return null;
   }
+}
+
+/** The 32-byte Ed25519 public key a canonical Stellar, NEAR or Solana address names. Throws on a malformed one. */
+export function ed25519PublicKeyOf(chain: 'stellar' | 'near' | 'solana', address: string): Bytes {
+  if (chain === 'near') return fromHex(address);
+  if (chain === 'solana') return parseSolanaAddress(address);
+  return decodeStrKey(STRKEY_VERSION.ed25519PublicKey, address);
 }
 
 /**
@@ -216,9 +225,9 @@ export function verifyWalletProof(ctx: WalletProofContext, chain: ProofChain, pr
   if (address === null) return null;
   const message = walletProofMessage(ctx, chain, address);
   try {
-    if (chain === 'stellar' || chain === 'near') {
+    if (chain === 'stellar' || chain === 'near' || chain === 'solana') {
       if (proof.signature.length !== 64) return null;
-      const pk = chain === 'near' ? fromHex(address) : decodeStrKey(STRKEY_VERSION.ed25519PublicKey, address);
+      const pk = ed25519PublicKeyOf(chain, address);
       // zip215: false, the strict RFC 8032 rules (canonical encodings), as the contract's verifier.
       return ed25519.verify(proof.signature, message, pk, { zip215: false }) ? address : null;
     }

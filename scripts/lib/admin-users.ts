@@ -21,7 +21,7 @@
 // three ids (the User ID `u1_…` partners see, the identity token's `sub`; its Support ID; the internal id `hu_…`, the
 // ledger's uid, staff only), its role in the account and the account's wallets, read from the API's D1 with the same
 // private executor (lib/d1.ts apiPrivateD1Execute: a sub or an address to look up never goes in a process argument).
-// `user:find --address <G…|0x…|NEAR account|Sui 0x… address>` and `--user <u1_…|hu_…|HANA-XXXX-XXXX>` start from the API's D1 and join each
+// `user:find --address <G…|0x…|NEAR account|Solana address|Sui 0x… address>` and `--user <u1_…|hu_…|HANA-XXXX-XXXX>` start from the API's D1 and join each
 // identity's address from the issuer's directory when the env has one.
 import { INTERNAL_ID_RE, UNVERIFIED_CLAIM_WARNING, USER_ID_RE, formatSupportId, parseSupportId } from '@hana-id/console-core';
 import { canonicalWalletAddress } from '@hana-id/core/identity';
@@ -79,8 +79,8 @@ export interface DirectoryUser {
 }
 
 export interface WalletRow {
-  /** `near` since D755 (an SDK 0.4.0+ session's NEAR implicit account); `sui` where the env's Sui switch is on. */
-  chain: 'stellar' | 'evm' | 'near' | 'sui';
+  /** `near` since D755 (an SDK 0.4.0+ session's NEAR implicit account); `solana` where the env's Solana switch is on (D1099); `sui` where the env's Sui switch is on. */
+  chain: 'stellar' | 'evm' | 'near' | 'solana' | 'sui';
   address: string;
   keyIndex: number;
   firstSeenMs: number;
@@ -143,7 +143,7 @@ export interface UserListFilter {
 
 export type UserFindQuery = { kind: 'email'; candidates: string[]; provider?: UserProvider } | { kind: 'sub'; sub: string; provider?: UserProvider };
 export type WalletFindQuery =
-  | { kind: 'address'; chain: 'stellar' | 'evm' | 'near' | 'sui'; address: string }
+  | { kind: 'address'; chain: 'stellar' | 'evm' | 'near' | 'solana' | 'sui'; address: string }
   | { kind: 'userId'; userId: string }
   | { kind: 'internalId'; internalId: string }
   | { kind: 'supportId'; code: string };
@@ -226,8 +226,8 @@ const statusAt = (status: unknown, effectiveAt: number | null, now: number): Wal
 const jsonRows = (v: unknown): Record<string, unknown>[] => (JSON.parse(typeof v === 'string' ? v : '[]') as (Record<string, unknown> | null)[]).filter((x): x is Record<string, unknown> => x !== null);
 const msOrNull = (v: unknown): number | null => (v === null || v === undefined ? null : num(v));
 
-/** Stellar, EVM, then NEAR. */
-const CHAIN_RANK: Record<WalletRow['chain'], number> = { stellar: 0, evm: 1, near: 2, sui: 4 };
+/** Stellar, EVM, NEAR, Solana (D1099), then Sui. */
+const CHAIN_RANK: Record<WalletRow['chain'], number> = { stellar: 0, evm: 1, near: 2, solana: 3, sui: 4 };
 
 function parseWallets(json: unknown): WalletRow[] {
   return jsonRows(json)
@@ -477,6 +477,9 @@ export function walletQuery(input: string): WalletFindQuery | null {
   }
   // A NEAR implicit account id (D755), in any case: stored lowercase.
   if (/^[0-9a-fA-F]{64}$/u.test(v)) return { kind: 'address', chain: 'near', address: v.toLowerCase() };
+  // A Solana address (D1099), as typed (base58 is case-sensitive): only base58 of exactly 32 bytes (isSolanaAddress)
+  // is one; anything else isn't an address (a stdin line goes on to be read as a sub, console-core's rule).
+  if (/^[1-9A-HJ-NP-Za-km-z]{32,44}$/u.test(v) && canonicalWalletAddress('solana', v) === v) return { kind: 'address', chain: 'solana', address: v };
   // A Sui address: 0x and 64 hex characters (EVM's is 40), in any case: stored lowercase.
   if (/^0x[0-9a-fA-F]{64}$/u.test(v)) return { kind: 'address', chain: 'sui', address: v.toLowerCase() };
   // A User ID is case-sensitive (base64url); an internal id is read in any case.
@@ -518,7 +521,7 @@ export async function userFindWallets(q: WalletFindQuery, args: Args, where: str
 }
 
 /**
- * `user:find [--email <address> | --sub <sub> | --address <G…|0x…|NEAR account> | --user <u1_…|hu_…|HANA-XXXX-XXXX>] [--provider …] [--json]`;
+ * `user:find [--email <address> | --sub <sub> | --address <G…|0x…|NEAR account|Solana address> | --user <u1_…|hu_…|HANA-XXXX-XXXX>] [--provider …] [--json]`;
  * no flag: one line on stdin, read as whichever it is.
  */
 export async function userFindCommand(args: Args, where: { issuer: string; api: string }, deps: UserCmdDeps): Promise<void> {
@@ -530,7 +533,7 @@ export async function userFindCommand(args: Args, where: { issuer: string; api: 
     if (args.str('provider') !== undefined) throw new CliError('--provider goes with --email or --sub');
     const q = walletQuery(address ?? user ?? '');
     if (!q || (address !== undefined && q.kind !== 'address') || (user !== undefined && q.kind === 'address')) {
-      throw new CliError(address !== undefined ? '--address takes a Stellar G…, an EVM 0x… address or a NEAR account (64 hex)' : '--user takes a User ID (u1_…), an internal id (hu_…) or a Support ID (HANA-XXXX-XXXX)');
+      throw new CliError(address !== undefined ? '--address takes a Stellar G…, an EVM 0x… address, a NEAR account (64 hex) or a Solana address' : '--user takes a User ID (u1_…), an internal id (hu_…) or a Support ID (HANA-XXXX-XXXX)');
     }
     await userFindWallets(q, args, where.api, deps);
     return;

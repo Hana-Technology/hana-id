@@ -543,6 +543,19 @@ describe('D1101: harmless notes (a pinned contract’s exact note on an honest c
     expect(v.lines[0]).toEqual({ level: 'danger', code: 'more_leaving' });
   });
 
+  it('on an estimate window too: a direct deposit() to the pinned WETH9 is a complete run (its rows, nothing else)', async () => {
+    const d = decodedOf('0xd0e30db0', VALUE, WETH) as Extract<DecodedApproval, { kind: 'evm_tx' }>;
+    const r = await previewSource({ chainId: CHAIN, endpoints: pair({ change: { native: -VALUE, [WETH]: VALUE }, user: { kind: 'ok', gasUsed: 45_000n, logs: [depositLog(WETH)] } }), randomBytes: seededRandom() }).run({ chainId: CHAIN, from: USER, tx: d.tx }, signal());
+    expect(r.kind).toBe('ok');
+    const v = previewView(summaryOf(d), d, r);
+    expect(v.complete).toBe(true);
+    expect(v.lines).toEqual([]);
+    expect(v.rows.map((m) => [m.direction, m.token.kind, m.units, m.complete])).toEqual([
+      ['out', 'native', VALUE, true],
+      ['in', 'unlisted', VALUE, true],
+    ]);
+  });
+
   it('with no pins (another table), the honest send to WETH9 is partial again: the pin is what makes it quiet', async () => {
     const d = sendTo(WETH) as Extract<DecodedApproval, { kind: 'evm_tx' }>;
     const r = await previewSource({ chainId: CHAIN, endpoints: pair({ change: { native: -VALUE, [WETH]: VALUE }, user: { kind: 'ok', gasUsed: 45_000n, logs: [depositLog(WETH)] } }), randomBytes: seededRandom(), harmlessNotes: {} }).run({ chainId: CHAIN, from: USER, tx: d.tx }, signal());

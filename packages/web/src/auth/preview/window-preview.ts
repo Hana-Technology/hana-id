@@ -215,6 +215,12 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
     const run: PreviewRun = source ? await runWithin(source, request(), ms, ctrl.signal) : { kind: 'unavailable', why: 'unsupported' };
     return { run, view: viewOf(run) };
   }
+  /**
+   * runOnce, null when it threw (a fault of ours: a source or a view that throws). Every caller fails closed on null:
+   * the amber "couldn't try" line, the press held once, and `busy` cleared, so a rejected run can never leave a
+   * press waiting for ever nor let one through silently.
+   */
+  const runSafely = (ms: number): Promise<{ run: PreviewRun; view: PreviewView } | null> => runOnce(ms).catch(() => null);
 
   return {
     get busy() {
@@ -238,9 +244,16 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
       if (started || !slot || stopped) return;
       started = true;
       const s = slot;
-      first = runOnce(PREVIEW_TIMEOUT_MS).then(({ run, view }) => {
+      first = runSafely(PREVIEW_TIMEOUT_MS).then((r) => {
         first = null;
         if (stopped) return;
+        if (r === null) {
+          // Failed closed (runSafely): the amber line, nothing comparable on show.
+          showView(s, notTriedView());
+          deps.onAdded();
+          return;
+        }
+        const { run, view } = r;
         showView(s, view);
         if (comparable(run)) shown = { run, view, at: deps.now() };
         if (!isUnavailableView(view) && view.lines.length + view.rows.length + view.permissions.length > 0) deps.onAdded();
@@ -270,6 +283,11 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
           }
           const v = onShow;
           return v !== null && v.lines.length + v.rows.length + v.permissions.length > 0 ? 'ask' : 'go';
+        }).catch((): 'ask' => {
+          // Fails closed: never a press stuck behind `busy`, never one let through by a fault of ours.
+          clearTimeout(timer);
+          busy = false;
+          return 'ask';
         });
       }
       if (stopped || !slot || !shown) return null;
@@ -278,9 +296,18 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
       const was = shown;
       busy = true;
       s.rechecking();
-      return runOnce(RECHECK_TIMEOUT_MS).then(({ run, view }): 'go' | 'ask' => {
+      return runSafely(RECHECK_TIMEOUT_MS).then((r): 'go' | 'ask' => {
         busy = false;
         if (stopped) return 'go';
+        if (r === null) {
+          // Failed closed (runSafely): the amber line, this press held; the next one within 10 s goes through.
+          // Nothing changed that we know of, so no "This changed…" lead.
+          shown = { ...was, at: deps.now() };
+          showView(s, notTriedView());
+          deps.onAdded();
+          return 'ask';
+        }
+        const { run, view } = r;
         const verdict = recheckVerdict(was, { run, view });
         if (verdict === 'cannot') {
           // No fresh result: the one on show stays, and the press goes through.
@@ -298,6 +325,9 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
         }
         showView(s, fresh, true);
         deps.onAdded();
+        return 'ask';
+      }).catch((): 'ask' => {
+        busy = false;
         return 'ask';
       });
     },

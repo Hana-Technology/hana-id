@@ -6966,8 +6966,24 @@ item's recipient isn't checked (the run reads the user's side only; the card nam
 itself), nor the coin's beyond the amount; since D1100, both providers failing the test run itself (each timed
 out, refused it, or failed at the HTTP level, after answering the block reads normally) counts as the transaction's
 doing and shows the amber line (a heavy call that times out, or one that gets itself refused, can't reach silence;
-a rare false amber when both providers are overloaded is accepted), while one provider failing stays quiet; and a re-check the transaction itself stops holds the press once
-(above), after which a press goes through.
+a rare false amber when both providers are overloaded is accepted). Three routes to silence remain, accepted (the
+round-3 review of PR 455):
+1. **The block reads fail.** The app's own page can flood both public endpoints from the user's browser (same IP)
+   until they refuse or slow down; a failure before the test run is the provider's fault, so the window stays quiet.
+2. **One provider fails the run.** Providers have their own time and gas limits for a simulation; a call aimed between
+   the two (over one's limit, under the other's) makes one fail, and one failing stays quiet (counting it would let one
+   provider put the amber line on every window).
+3. **A slow run and a fast press.** Approve waits for the first run at most 2 s (D1100): a call that keeps both
+   providers busy for 3 to 8 s (under the 8 s limit, so no amber line from the time-out) lets a press made soon after
+   the guard's 1 s go through with no result shown.
+And a re-check the transaction itself stops holds the press once (above), after which a press goes through.
+A fault of ours (a source or a view that throws) fails closed: the amber line, the press held once, never a press
+waiting for ever (`approval-double-check.test.ts` "fails closed").
+**Harmless notes (D1101) on all windows**: the engine applies them, so a direct `deposit()` to a pinned WETH9 (and
+a plain coin send to it) is a complete run on the estimate windows too: its rows, without the warning that not
+every change was measured. The engine reads no code at run time, so the pin is only as current as the last probe: Base Sepolia's
+WETH9 is an OP Stack predeploy (`0x4200…0006`) that a network upgrade can replace, so the probe is re-run after each
+OP Stack upgrade there (docs/operations.md "Harmless notes").
 The security review of PR 230, its re-review and their fixes: D976's dated blocks.
 
 ## The mainnet demo and key export (D428–D430)

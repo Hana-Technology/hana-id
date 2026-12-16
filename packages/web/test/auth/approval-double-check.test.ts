@@ -320,6 +320,43 @@ describe('switched on, a plain coin send (the card says exactly what moves)', ()
     expect(slot()?.querySelector('.jp-alert')?.textContent).toBe(NOT_TRIED_TEXT);
   });
 
+  it('fails closed on a fault of ours: a source that throws gives the amber line, never a stuck or silent window', async () => {
+    const throws: PreviewSource = {
+      name: 'throws',
+      run: () => {
+        throw new Error('a bug');
+      },
+    };
+    start(PREVIEW_ENV, throws);
+    const r = evmRequest();
+    send(r);
+    await flush();
+    expect(slot()?.querySelector('.jp-alert')?.textContent).toBe(NOT_TRIED_TEXT);
+    arm();
+    click(primary());
+    expect(results()).toEqual([approved(r)]);
+  });
+
+  it('fails closed during the 2 s wait: a first run that rejects holds the press with the amber line, clears busy, and the next press approves', async () => {
+    const source = deferred();
+    start(PREVIEW_ENV, source);
+    const r = evmRequest();
+    send(r);
+    arm();
+    click(primary());
+    await vi.advanceTimersByTimeAsync(300);
+    // An answer the view can't take (a fault of ours): the run rejects.
+    source.release(null as unknown as PreviewRun);
+    await flush();
+    expect(results()).toEqual([]);
+    expect(slot()?.querySelector('.jp-alert')?.textContent).toBe(NOT_TRIED_TEXT);
+    await vi.advanceTimersByTimeAsync(FIRST_RUN_WAIT_MS);
+    expect(results()).toEqual([]);
+    arm();
+    click(primary());
+    expect(results()).toEqual([approved(r)]);
+  });
+
   it('the 8 s limit: a run still out then is abandoned, and the slot stays hidden', async () => {
     const source = scripted('never');
     start(PREVIEW_ENV, source);
@@ -474,6 +511,32 @@ describe('switched on, Approve’s re-check stays (decision 5 of D976)', () => {
     click(primary());
     return { r, source };
   }
+
+  it('fails closed: a re-check that throws (a fault of ours) holds the press with the amber line, clears busy; the next press approves', async () => {
+    let calls = 0;
+    const source: PreviewSource = {
+      name: 'second-throws',
+      run: () => {
+        calls++;
+        if (calls > 1) throw new Error('a bug');
+        return Promise.resolve(HONEST);
+      },
+    };
+    start(PREVIEW_ENV, source);
+    const r = evmRequest();
+    send(r);
+    await flush();
+    await vi.advanceTimersByTimeAsync(RECHECK_AFTER_MS + 1);
+    arm();
+    click(primary());
+    await flush();
+    expect(results()).toEqual([]);
+    expect(slot()?.querySelector('.jp-alert')?.textContent).toBe(NOT_TRIED_TEXT);
+    arm();
+    click(primary());
+    expect(results()).toEqual([approved(r)]);
+    expect(calls).toBe(2);
+  });
 
   it('within 10 s of the result: no re-check, the press answers', async () => {
     const source = scripted(HONEST);

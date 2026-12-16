@@ -3505,7 +3505,11 @@ Each code contains the Deposit topic itself (it is no proxy); the read code is c
 second person re-derives both, on their own machine, from a third provider and the chain's explorer (the address's
 verified WETH9), with the same commands as "Permit2 code hash pins" above with `P` set to the WETH address. The
 provider probe then checks each pinned contract on both endpoints (`harmless note WETH9 (…): the known code (…)`;
-no code, other code or two answers that differ fail). A new note gets a pin the same way, in a PR a second person
+no code, other code or two answers that differ fail). **Re-run the probe on Base Sepolia after every OP Stack network
+upgrade** (Base's upgrade notices): its WETH9 is a predeploy that an upgrade can replace, and the engine reads no code
+at run time, so until the probe runs the old pin keeps counting a new code's `Deposit` as harmless. A failing pin is
+fixed by a PR (the new hash re-derived by two people) or by taking the note out. The notes apply on every window,
+the estimate windows included (a direct `deposit()` to WETH9 is a complete run there). A new note gets a pin the same way, in a PR a second person
 re-derives before it merges; a contract at no fixed address (a Safe) can't be one.
 
 ### The anvil lane (tests only)

@@ -1,6 +1,6 @@
 ### D1103. Sui phase 1: what it builds and what it leaves for later
 - Date 2026-12-16 · Status: **proposed by the phase 1 build; the new wording waits for the Tech Lead's approval
-  (listed in the PR)** · Branch: `feat/sui-phase-1` · Follows D1095, D1098, D1099
+  (listed in the PR); answered by the Tech Lead 2026-12-16 in D1108** (the key rule final, the wording approved with one change, address-balance gas supported in phase 1: point 3's address-balance refusal and point 9's deferral no longer hold) · Branch: `feat/sui-phase-1` · Follows D1095, D1098, D1099 · Amended by D1108
 - **Decision.**
   1. **The key rule ships as D1095 states it** (`DERIVATION_V1_SUI`, beside the other constants, never inside
      `DERIVATION_V1`; account 0 only), with vectors reproduced by `@mysten/sui` 3.1.2's `Ed25519Keypair` in a test (a

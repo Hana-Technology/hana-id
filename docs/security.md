@@ -4151,14 +4151,18 @@ handshake removes the frame and closes its port, as `destroy()` does.
   signs: a programmable transaction of exactly `SplitCoins(GasCoin, [amount])` then `TransferObjects([that coin],
   recipient)` with exactly two pure inputs, more than 0 MIST, from the user's address, which is the gas owner and so
   the only signer, paying from 1 to 32 of its own coins, to another address. A Move call, any other command or input
-  (an object, so a token or NFT), a sponsor, another sender, a fee from the address balance (a coin reservation, which
-  the window couldn't check), a send to oneself, an expiration naming another chain, and anything that doesn't decode
+  (an object, so a token or NFT), a sponsor, another sender, a coin reservation that isn't the sender's own SUI balance
+  masked for testnet (another address's, mainnet's, one reserving nothing; D1108), an empty gas payment, a send to oneself, an expiration naming another chain, and anything that doesn't decode
   strictly (`sui/codec.ts`: minimal ULEB128, no trailing bytes, only V1 programmable transactions, an unknown variant
   refused, never skipped) are refused before any popup. The window shows the amount, the recipient and the gas budget
   as the most the fee can be. Most Sui transactions name no network, so before any popup every provider in the block
   must answer testnet's chain identifier (the genesis checkpoint's digest, pinned in core) and hold every gas coin at
   exactly its version and digest, owned by the sender (a mainnet coin's object id, version and digest don't exist on
-  testnet; the check is by version, so it proves the coins exist on testnet, not that they are unspent), for every app; a failure, a wrong network or one provider that doesn't vouch refuses (fail closed).
+  testnet; the check is by version, so it proves the coins exist on testnet, not that they are unspent), for every app;
+  a reservation of the address balance (D1108) needs no provider: its id is the sender's balance field XOR testnet's
+  chain identifier, and Sui's validators unmask it with their own chain's and need the field to exist and be the
+  sender's (Sui's `coin_reservation.rs`, cross-chain replay protection), so on mainnet it names nothing; the providers
+  must still answer testnet's chain identifier. The user's spend is still at most the amount plus the gas budget; a failure, a wrong network or one provider that doesn't vouch refuses (fail closed).
   **Accepted for testnet only, never for mainnet (mainnet-readiness row 7.25): the block may name one provider
   (Mysten's GraphQL, the only public one a browser can call today), and then that provider alone vouches.** A provider
   lying about both, with a partner page asking for a mainnet send, gets the user a mainnet signature of a send they saw

@@ -2482,16 +2482,15 @@ For now Journear signs **one kind of Sui transaction: a plain SUI send on Sui te
 coin and one transfer of the new coin to another address (`tx.splitCoins(tx.gas, [amount])` then
 `tx.transferObjects([coin], to)` in `@mysten/sui`), sent from `hana.sui.address`, which also pays the fee from its own
 SUI coins and is the only signer. Anything else is refused before the window opens (`4100`, `data.reason` says why:
-`sui_other_sender`, `sui_sponsored`, `sui_address_balance`, `sui_too_many_gas_coins`, `sui_other_network`,
+`sui_other_sender`, `sui_sponsored`, `sui_no_gas_payment`, `sui_too_many_gas_coins`, `sui_other_network`,
 `sui_move_call`, `sui_not_a_send`, `sui_other_inputs`, `sui_send_to_self`, `sui_zero_amount`). Message signing comes
 later.
 
 `transaction` is the built transaction (`await tx.build({ client })`), as a `Uint8Array` or its base64. Its gas coins
 must be the user's Sui testnet coins: build it from a testnet RPC just before. Journear checks them on Sui
 testnet before the window opens (`4100`, `sui_gas_unknown`, for coins that don't exist there, such as mainnet ones; a coin spent since you built
-the transaction is not caught, and the transaction then fails on chain). A fee paid from the user's
-address balance instead of coins (which `tx.build` picks when the address has one) is refused for now
-(`sui_address_balance`). It resolves the bytes (base64,
+the transaction is not caught, and the transaction then fails on chain). The fee (and the send) may also come from the
+user's SUI address balance, as `tx.build` arranges when the address has one: nothing changes for you. It resolves the bytes (base64,
 exactly what you sent), the signature (base64, Sui's serialized form) and the digest (the transaction's id), which you
 send yourself with `executeTransaction` on a testnet RPC. Every signature needs the user's Approve: **no Sui request is
 ever signed automatically.** Call it in your click handler before any `await`, like the other signing methods

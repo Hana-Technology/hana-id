@@ -1657,17 +1657,24 @@ in the vault): strict (minimal ULEB128, no trailing bytes, V1 and programmable t
 known or refused, never skipped), tested byte for byte against `@mysten/sui` (`bcs.TransactionData.parse`, the digest
 against `TransactionDataBuilder.getDigestFromBytes`). One shape is signed (`suiPlainSend`, the same function in the
 vault, the window and the signer): the sender is the user, who is also the gas owner (so the only signer) and pays
-from 1 to 32 of their own coins (no coin reservation: never the address balance); exactly `SplitCoins(GasCoin,
+from 1 to 32 gas payment entries: their own coins and at most one coin reservation of their own SUI address balance
+(D1108; as `tx.build` adds it first when the address has a balance). A reservation is an object ref whose digest is the
+amount (u64le) ‖ the epoch (u32le) ‖ twenty `0xac` bytes and whose id is the balance's accumulator field id (a dynamic
+field of `0xacc` keyed by the owner, type `Key<Balance<SUI>>`) XOR the chain identifier: core `suiCoinReservationId`
+derives testnet's for the sender and the rule takes only that (mainnet's is `sui_other_network`, any other
+`sui_sponsored`, one reserving 0 `sui_no_gas_payment`; the decoder refuses an id listed twice). Sui's validators unmask
+it with their own chain identifier and need the field to exist and be the sender's (`coin_reservation.rs`), so it binds
+the transaction to testnet without a provider; exactly `SplitCoins(GasCoin,
 [amount])` then `TransferObjects([that coin], recipient)`; exactly two pure inputs, an 8-byte amount over 0 and a
 32-byte recipient other than the sender; an expiration that names a chain names testnet's. Anything else is refused
 before any popup, 4100 with the rule's words and its reason: `sui_other_sender`, `sui_sponsored`,
-`sui_address_balance`, `sui_too_many_gas_coins`, `sui_other_network`, `sui_move_call`, `sui_not_a_send`,
+`sui_no_gas_payment` (an empty payment), `sui_too_many_gas_coins`, `sui_other_network`, `sui_move_call`, `sui_not_a_send`,
 `sui_other_inputs`, `sui_send_to_self`, `sui_zero_amount`; bytes that don't decode are `invalid_request`. Most Sui
 transactions name no network, so before any popup the vault asks every provider in the block (`vault/sui.ts`
 `SuiView`), each time and at once, one GraphQL query: `checkpoint(sequenceNumber: 0) { digest }` (must be testnet's
-chain identifier, `SUI_TESTNET_CHAIN_IDENTIFIER` in core) and `multiGetObjects` of the gas coins at their exact versions
+chain identifier, `SUI_TESTNET_CHAIN_IDENTIFIER` in core) and `multiGetObjects` of the gas coins (not the reservation, no object) at their exact versions
 (each must exist with that digest, owned by the sender; by version, so this proves the coins exist on testnet, not
-that they are unspent), with no credentials, no referrer and no redirects, 8 s each,
+that they are unspent; with the reservation alone, the chain identifier only, `SUI_CHAIN_QUERY`), with no credentials, no referrer and no redirects, 8 s each,
 each answer read up to 16 KiB; a provider that fails, answers out of shape or is another network is `api_unavailable`
 (`sui_rpc_unavailable`), coins any of them doesn't vouch for are 4100 `sui_gas_unknown`. One provider is enough on
 testnet (Mysten's; mainnet-readiness 7.25). The window shows "{App} wants to send 0.5 SUI to {recipient}", the

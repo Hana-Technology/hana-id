@@ -17,7 +17,7 @@ import { readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type Manifest, type PinnedSponsorDelegates, emailIssuerUrl, evmPreviewDevEnvProblem, evmPreviewPageChains, evmPreviewPinProblems, evmSponsorDelegateProblems, evmSponsorPageChains, isDevEnv, isLocalEnv, loadEnv, repoRoot, solanaDevEnvProblem, suiDevEnvProblem } from '@hana-id/env';
-import { PERMIT2_CODE_HASHES, isEndpointUrl, isPreviewChain } from '@hana-id/core/evm-preview';
+import { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_SECOND_PERSON, PREVIEW_CHAINS, isEndpointUrl, isPreviewChain } from '@hana-id/core/evm-preview';
 import { SPONSOR_DELEGATES } from '@hana-id/core/evm-sponsor';
 import { REVIEWED_NEAR_DEPLOYS } from '@hana-id/core';
 import type { HanaEnv } from '../src/hana-env.ts';
@@ -106,9 +106,10 @@ export function sponsorProblems(m: Manifest, pinned: PinnedSponsorDelegates | un
  * rules (packages/env) are checked again against the engine's (@hana-id/core/evm-preview): every chain one it runs on
  * and every endpoint a URL its transport accepts, so a block the window couldn't use never builds. And (D1076, the
  * switch-on for sandbox-dev) only in a `local*`/`sandbox*` env (evmPreviewDevEnvProblem), and only on chains whose
- * Permit2 code hash is pinned in `permit2Pins` (evmPreviewPinProblems; default core's PERMIT2_CODE_HASHES).
+ * Permit2 code hash is pinned in `permit2Pins` (evmPreviewPinProblems; default core's PERMIT2_CODE_HASHES) and not
+ * awaiting a second person's re-derive (`awaiting`, default core's PERMIT2_PINS_AWAITING_SECOND_PERSON).
  */
-export function previewProblems(m: Manifest, permit2Pins: Readonly<Record<number, string>> = PERMIT2_CODE_HASHES): string[] {
+export function previewProblems(m: Manifest, permit2Pins: Readonly<Record<number, string>> = PERMIT2_CODE_HASHES, awaiting: readonly number[] = PERMIT2_PINS_AWAITING_SECOND_PERSON): string[] {
   if (!m.evm?.preview || hanaEnv(m) === null) return [];
   const devEnv = evmPreviewDevEnvProblem(m);
   // evmPreviewPinProblems repeats the dev-env refusal (defence in depth): each message once.
@@ -118,9 +119,18 @@ export function previewProblems(m: Manifest, permit2Pins: Readonly<Record<number
       ...(isPreviewChain(Number(id)) ? [] : [`envs/${m.name}.json evm.preview.chains.${id}: the preview's engine doesn't run on chain ${id}.`]),
       ...(['rpc', 'rpcFallback'] as const).flatMap((f) => (isEndpointUrl(c[f]) ? [] : [`envs/${m.name}.json evm.preview.chains.${id}.${f} is not an endpoint the preview's engine accepts.`])),
     ]),
-    ...evmPreviewPinProblems(m, permit2Pins).map((p) => `${p}.`),
+    ...evmPreviewPinProblems(m, permit2Pins, awaiting).map((p) => `${p}.`),
   ];
   return [...new Set(all)];
+}
+
+/**
+ * Why the pages can't be built at all for the Permit2 pins, one message each (empty = fine): a chain the engine covers
+ * (`previewChains`, default core's PREVIEW_CHAINS) whose pin no second person has re-derived (`awaiting`, default core's
+ * PERMIT2_PINS_AWAITING_SECOND_PERSON). Checked on every build, whatever the manifests say.
+ */
+export function awaitingPinProblems(previewChains: readonly number[] = Object.keys(PREVIEW_CHAINS).map(Number), awaiting: readonly number[] = PERMIT2_PINS_AWAITING_SECOND_PERSON): string[] {
+  return previewChains.filter((id) => awaiting.includes(id)).map((id) => `chain ${id} is in the preview's PREVIEW_CHAINS, but its Permit2 pin awaits the second person's re-derive (PERMIT2_PINS_AWAITING_SECOND_PERSON, docs/operations.md "Permit2 code hash pins").`);
 }
 
 /**
@@ -158,6 +168,7 @@ function includedEnvs(manifests: readonly Manifest[]): HanaEnv[] {
 export function envsModule(manifests: readonly Manifest[], opts: { forPackage?: boolean; sponsorDelegates?: PinnedSponsorDelegates; permit2Pins?: Readonly<Record<number, string>> } = {}): string {
   const envs = includedEnvs(manifests);
   const problems = [
+    ...awaitingPinProblems(),
     ...envs.flatMap((e) => [ckdKeyProblem(e), ...placeholderProblems(e)]),
     ...manifests.flatMap((m) => [...sponsorProblems(m, opts.sponsorDelegates), ...previewProblems(m, opts.permit2Pins), ...(hanaEnv(m) === null ? [] : [solanaDevEnvProblem(m), suiDevEnvProblem(m)])]),
   ].filter((p): p is string => p !== null);

@@ -19,42 +19,7 @@
       "contracts/integration-tests/Cargo.lock"
     ],
     "reviewBy": "2027-03-31",
-    "reason": "Reviewed 2026-12-11: rsa 0.9.10 (Marvin timing side channel in decryption), a dev-dependency of the sandbox tests only (cargo tree -e normal -i rsa: nothing): it signs throwaway test tokens in a local process and never decrypts, so there is nothing to time. No 0.9 fix; 0.10.0 (2026-11-08) is a major version with a new API and Rust 1.87, a test change with no security gain here."
-  },
-  "RUSTSEC-2026-0346": {
-    "where": [
-      "contracts/integration-tests/Cargo.lock"
-    ],
-    "reviewBy": "2027-03-31",
-    "reason": "Reviewed 2026-12-11: rustls 0.23.43 (Debug of client session values prints TLS secrets) in the sandbox tests' lockfile only (near-workspaces > reqwest, near-sandbox > ureq), never shipped. Only a custom ClientSessionStore that formats those values is affected; reqwest and ureq use rustls' built-in store, and the tests log no TLS state. Every newer rustls (0.23.44 on) and rustls-webpki (0.103.16 on) needs aws-lc-rs ^1.18, and near-crypto 0.37.4 (near-workspaces 0.23) pins aws-lc-rs =1.16.2 (the rustls cap in Cargo.toml); the fix is the move to near-workspaces 0.24 (near-crypto 0.38, aws-lc-rs ^1.18.2, near-sandbox 0.4, Rust 1.95), a test-harness migration of its own."
-  },
-  "RUSTSEC-2026-0285": {
-    "where": [
-      "contracts/integration-tests/Cargo.lock"
-    ],
-    "reviewBy": "2027-03-31",
-    "reason": "Reviewed 2026-12-11: rustls 0.23.43 (TLS 1.3 handshake messages accepted across a key change) in the sandbox tests' lockfile only, never shipped. The transcript stays authenticated, so an on-path attacker can't change or finish a handshake; the tests talk to the local sandbox over plain HTTP, and TLS is used only to fetch the near-sandbox binary when NEAR_SANDBOX_BIN_PATH is unset. Fixed in 0.23.45, out of reach: Every newer rustls (0.23.44 on) and rustls-webpki (0.103.16 on) needs aws-lc-rs ^1.18, and near-crypto 0.37.4 (near-workspaces 0.23) pins aws-lc-rs =1.16.2 (the rustls cap in Cargo.toml); the fix is the move to near-workspaces 0.24 (near-crypto 0.38, aws-lc-rs ^1.18.2, near-sandbox 0.4, Rust 1.95), a test-harness migration of its own."
-  },
-  "RUSTSEC-2026-0348": {
-    "where": [
-      "contracts/integration-tests/Cargo.lock"
-    ],
-    "reviewBy": "2027-03-31",
-    "reason": "Reviewed 2026-12-11: rustls 0.23.43 (Brotli certificate decompression can allocate 1 GiB) in the sandbox tests' lockfile only, never shipped. Needs rustls' brotli feature, which no build here turns on (cargo tree -e features -i rustls: no brotli). Every newer rustls (0.23.44 on) and rustls-webpki (0.103.16 on) needs aws-lc-rs ^1.18, and near-crypto 0.37.4 (near-workspaces 0.23) pins aws-lc-rs =1.16.2 (the rustls cap in Cargo.toml); the fix is the move to near-workspaces 0.24 (near-crypto 0.38, aws-lc-rs ^1.18.2, near-sandbox 0.4, Rust 1.95), a test-harness migration of its own."
-  },
-  "RUSTSEC-2026-0349": {
-    "where": [
-      "contracts/integration-tests/Cargo.lock"
-    ],
-    "reviewBy": "2027-03-31",
-    "reason": "Reviewed 2026-12-11: rustls 0.23.43 (an unauthenticated ServerHello can drop later connections to classical key exchange) in the sandbox tests' lockfile only, never shipped. The loss is post-quantum confidentiality only; the tests' one TLS use is fetching the public near-sandbox binary (when NEAR_SANDBOX_BIN_PATH is unset), which holds nothing secret. Every newer rustls (0.23.44 on) and rustls-webpki (0.103.16 on) needs aws-lc-rs ^1.18, and near-crypto 0.37.4 (near-workspaces 0.23) pins aws-lc-rs =1.16.2 (the rustls cap in Cargo.toml); the fix is the move to near-workspaces 0.24 (near-crypto 0.38, aws-lc-rs ^1.18.2, near-sandbox 0.4, Rust 1.95), a test-harness migration of its own."
-  },
-  "RUSTSEC-2026-0382": {
-    "where": [
-      "contracts/integration-tests/Cargo.lock"
-    ],
-    "reviewBy": "2027-02-28",
-    "reason": "Reviewed 2026-12-11: rustls-webpki 0.103.13 (accepts chains through distrusted emSign intermediates, whose private keys are known) in the sandbox tests' lockfile only, never shipped. Its one path: near-sandbox's ureq (webpki-roots 1.0.11, which still holds the emSign roots, as does 1.0.12) downloading the near-sandbox binary in near-workspaces' build script when NEAR_SANDBOX_BIN_PATH is unset, so an on-path attacker with such a key could swap the binary on a dev machine. pnpm verify never lets it download: before any sandbox lane it requires NEAR_SANDBOX_BIN_PATH to have the SHA-256 pinned in scripts/verify.mjs (NEAR_SANDBOX), or finds a copy with that hash in the clone's checkouts, or refuses (sandboxBinary, OPER-8); CI, switched off, would use its own SHA-256-pinned copy. Left: a bare cargo test in contracts/integration-tests without the variable. reqwest (the sandbox RPC, plain HTTP to localhost) uses the platform verifier. A shorter date: Every newer rustls (0.23.44 on) and rustls-webpki (0.103.16 on) needs aws-lc-rs ^1.18, and near-crypto 0.37.4 (near-workspaces 0.23) pins aws-lc-rs =1.16.2 (the rustls cap in Cargo.toml); the fix is the move to near-workspaces 0.24 (near-crypto 0.38, aws-lc-rs ^1.18.2, near-sandbox 0.4, Rust 1.95), a test-harness migration of its own."
+    "reason": "Reviewed 2026-12-11: rsa 0.9.10 (Marvin timing side channel in decryption), a dev-dependency of the sandbox tests only (cargo tree -e normal -i rsa: nothing): it signs throwaway test tokens in a local process and never decrypts, so there is nothing to time. No 0.9 fix; 0.10.0 (2026-11-08) is a major version with a new API, a test change with no security gain here (its Rust 1.87 minimum is no blocker since this crate moved to Rust 1.95.0 on 2026-12-16)."
   },
   "RUSTSEC-2026-0620": {
     "where": [
@@ -64,7 +29,7 @@
       "contracts/hana-stamps/Cargo.lock"
     ],
     "reviewBy": "2027-03-31",
-    "reason": "Reviewed 2026-12-11: curve25519-dalek 4.1.3 (wrong scalar multiplication in the AVX-512 backend) through near-sdk > near-crypto > ed25519-dalek, host and test builds only: cargo tree --target wasm32-unknown-unknown -e normal -i curve25519-dalek prints nothing for hana-signer, hana-guestbook or hana-stamps, so it is in no contract wasm. 4.1.3 compiles that backend only on a nightly rustc on x86_64; every crate pins a stable toolchain (hana-signer 1.95.0, the other contracts 1.85.1, integration-tests 1.94.1) and no .cargo/config or RUSTFLAGS sets curve25519_dalek_backend, so the serial or AVX2 backend runs. Fixed only in 5.1.0, which ed25519-dalek 2 (near-crypto's) can't take."
+    "reason": "Reviewed 2026-12-11: curve25519-dalek 4.1.3 (wrong scalar multiplication in the AVX-512 backend) through near-sdk > near-crypto > ed25519-dalek, host and test builds only: cargo tree --target wasm32-unknown-unknown -e normal -i curve25519-dalek prints nothing for hana-signer, hana-guestbook or hana-stamps, so it is in no contract wasm. 4.1.3 compiles that backend only on a nightly rustc on x86_64; every crate pins a stable toolchain (hana-signer 1.95.0, the other contracts 1.85.1, integration-tests 1.95.0 since 2026-12-16) and no .cargo/config or RUSTFLAGS sets curve25519_dalek_backend, so the serial or AVX2 backend runs. Fixed only in 5.1.0, which ed25519-dalek 2 (near-crypto's) can't take."
   },
   "RUSTSEC-2026-0387": {
     "where": [

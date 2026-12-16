@@ -158,6 +158,19 @@ describe('EVM transactions', () => {
     expect(text(s.network!)).toBe('A network Journear doesn’t know (no. 987654321)');
   });
 
+  it('Monad (143), which @sodax/types 2.4.0 lists and Journear doesn’t support, reads exactly as any chain Journear can’t name', () => {
+    const asUnknown = (v: unknown) => JSON.parse(JSON.stringify(v).replaceAll('987654321', '143')) as unknown;
+    for (const [monad, unknown] of [
+      [evmSummary({}, 143), evmSummary({}, 987654321)],
+      [tokenCall('0xdeadbeef0000', 143), tokenCall('0xdeadbeef0000', 987654321)],
+      [tokenCall(calldata('transfer(address,uint256)', TO, 5_000_000n), 143), tokenCall(calldata('transfer(address,uint256)', TO, 5_000_000n), 987654321)],
+      [tokenCall(calldata('approve(address,uint256)', SPENDER, UINT256_MAX), 143), tokenCall(calldata('approve(address,uint256)', SPENDER, UINT256_MAX), 987654321)],
+    ] as const) {
+      expect(JSON.parse(JSON.stringify(monad))).toEqual(asUnknown(unknown));
+    }
+    expect(text(evmSummary({}, 143).network!)).toBe('A network Journear doesn’t know (no. 143)');
+  });
+
   it('the six other chains Sodax lists: named with their own coin in the send, the fee and the network; nothing else changes', () => {
     const six: readonly [number, string, string][] = [
       [999, 'HyperEVM', 'HYPE'],

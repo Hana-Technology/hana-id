@@ -112,6 +112,28 @@ describe('chain names and native coins, from Hana’s own tables', () => {
     expect(Object.keys(TEST_EVM_CHAINS)).toHaveLength(13);
   });
 
+  it('leaves Monad (143) unnamed: @sodax/types 2.4.0 lists it, Journear doesn’t support it, so it is handled as any unknown chain', () => {
+    const UNKNOWN = 987_654_321;
+    expect(Object.hasOwn(KNOWN_EVM_MAINNETS, 143)).toBe(false);
+    expect(evmChainInfo(143)).toBeNull();
+    expect(evmChainInfo(UNKNOWN)).toBeNull();
+    expect(evmNativeUnits(143)).toEqual(evmNativeUnits(UNKNOWN));
+    // A test app refuses it, as any chain off the test list.
+    expect(isTestEvmChain(143)).toBe(false);
+    for (const id of [143, UNKNOWN]) {
+      expect(mainnetOfRequest(req('eth_signTransaction', { tx: tx(id) }))).toEqual({ chain: 'evm', chainId: id });
+      expect(mainnetOfRequest(req('eth_signTypedData_v4', [EVM, typed({ name: 'X', chainId: id })]))).toEqual({ chain: 'evm', chainId: id });
+    }
+    // Not refused today: a personal_sign over a 32-byte hash, which is how @sodax/sdk 2.4.0 has a wallet authorise a
+    // hub-wallet action (withdraw, borrow) paid out on Monad, an MPC-relay chain. A message names no network, so a test
+    // app's request is not refused, whatever it signs for. This pins today's behaviour; it is not a check.
+    const hash = `0x${'ab'.repeat(32)}`;
+    expect(mainnetOfRequest(req('personal_sign', [hash, EVM]))).toBeNull();
+    // Its test network (10143) is unnamed and refused too.
+    expect(evmChainInfo(10143)).toBeNull();
+    expect(isTestEvmChain(10143)).toBe(false);
+  });
+
   it('the unit a raw native amount is counted in (D922): weibars on Hedera and its test networks, wei everywhere else; 18 decimals on every chain', () => {
     for (const id of [295, 296, 297]) expect(evmNativeUnits(id), String(id)).toEqual({ smallest: 'weibars', decimals: 18, gasPrice: null });
     for (const id of [...Object.keys(TEST_EVM_CHAINS), ...Object.keys(KNOWN_EVM_MAINNETS)].map(Number).filter((id) => id !== 295)) {

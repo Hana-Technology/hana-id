@@ -899,8 +899,8 @@ importers:
         version: link:../web
     devDependencies:
       '@sodax/types':
-        specifier: 2.2.0
-        version: 2.2.0
+        specifier: 2.4.0
+        version: 2.4.0
       '@stellar/stellar-base':
         specifier: 15.0.0
         version: 15.0.0
@@ -2091,8 +2091,8 @@ packages:
     resolution: {integrity: sha512-P1Cz1dWaFfR4IR+U13mqqiGsLFf1KbayybWwdd2vfctdV6hDpUkgCY0nKOLLTMSoRd/jJNjtbqzf13K8DCCXQw==}
     engines: {node: '>=18'}
 
-  '@sodax/types@2.2.0':
-    resolution: {integrity: sha512-+z3SN8NfE66VR4ESDlvcqc6deNTjvo+KVkxT9+q3p4/0S2awOfiiq5CmDNIKC90d6j4knJSd5v9NHdbE/2K0pg==}
+  '@sodax/types@2.4.0':
+    resolution: {integrity: sha512-gtc40OYV0CJcgd68Uke3ZoUWOIb/daCk8Zr+9m0kjNQIzQCe8woMBDrIyhmNkTc1129H668wdhLZrC52a93MYw==}
     engines: {node: '>=22.12.0'}
 
   '@solana-program/compute-budget@0.8.0':
@@ -6861,7 +6861,7 @@ snapshots:
 
   '@sindresorhus/is@7.2.0': {}
 
-  '@sodax/types@2.2.0': {}
+  '@sodax/types@2.4.0': {}
 
   '@solana-program/compute-budget@0.8.0(@solana/kit@2.3.0(fastestsmallesttextencoderdecoder@1.0.22)(typescript@5.9.3)(ws@8.21.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)))':
     dependencies:

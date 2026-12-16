@@ -47,8 +47,10 @@ Two different people, four eyes (D1078):
 
 - At a pilot partner's onboarding, before their users see the red-first buttons (simpler approvals piece 3).
 - **Again at each Sodax SDK version bump**: when the `@sodax/sdk` or `@sodax/types` version the repository or the
-  sample partner pins changes (2.2.0 today). Every Sodax entry is re-reviewed before the bump merges; the bump's
-  branch carries the new notes.
+  sample partner pins changes (2.4.0 today). Every Sodax entry is re-reviewed before the bump merges; the bump's
+  branch carries the new notes. The move from 2.2.0 to 2.4.0 (D1134) came with no entry signed, so no note to redo:
+  the entries' sources, the upgrade watch's record and the drafts still cite 2.2.0 (2.4.0 keeps every address), and
+  the first reviews read 2.4.0.
 - Again when the partner ships a new flow, and on any trigger under "Removal".
 - A review has no dated expiry (D1078, decision 6): it lasts until the next version bump or until the upgrade check
   finds a difference.

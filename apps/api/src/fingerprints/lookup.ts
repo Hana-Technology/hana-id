@@ -3,6 +3,14 @@
 //   POST /v1/wallets/lookup  {jwt, sessionPublicKey, expiresAtMs, salt, keyIndex: 0, maxUses, issuedAtMs, signature}
 //     → 200 {known: true, path, generation, entries: [{chain, address, salt, state}], memberPinRule} | {known: false}
 //
+// `jwt` is the sign-in's ID token, or (D1088, passkey instant sign-in option A) a passkey proof's text, exactly as the
+// same sign-in's POST /v1/login carries it (`passkey:…`, its outer shape only checked at step 2). A passkey proof takes
+// steps 3 to 5 in its own order (`passkeyToken` below: everything that reads nothing first, the session key's signature
+// before any chain read, then the proof verified as the contract verifies it); from 5b on everything is the token's, the
+// passkey's identity (`("passkey", sub)`) standing where a token's does, plus one read of its own: a passkey whose
+// removal is in force (or due) in the scope gets `{known: false}`. A passkey is only ever its own wallet's root, so its
+// path is `{scope}#passkey#{sub}#0`.
+//
 // Called by the vault once per sign-in, the moment it has verified the token, beside the sign-in itself. The answer
 // goes only to the vault's origin (the vault gate's CORS), is never sent to a partner page and never logged. `salt` is
 // 64 lowercase hex characters; `state` is `on_chain` or `confirmed` (the vault sends a chain to a partner page only if
@@ -18,6 +26,13 @@
 //      and, for a Google-shaped token of an app with no web client of its own, `get_scope` of the app's scope (D1040);
 //   4. its nonce equals the session nonce of these session parameters (the token is bound to this session key);
 //   5. the session key's signature over core `walletLookupMessage` (only the vault that made this session key can sign);
+//   For a passkey proof (D1088), steps 3 to 5 are, in this order: passkeys on in the env (PASSKEYS) and the app's
+//   `login_methods` naming `passkey` (as /v1/login, P5-a); the proof read with no chain read (its one byte form, this
+//   app's passkey audience `passkey:<scope_id>`, not expired, its nonce this session's); the session key's signature
+//   over core `walletLookupMessage` with the proof's text in the token's place; only then the proof verified as /v1/login
+//   verifies it (`verifyPasskeyProofAt`: the passkey settings, and an ordinary proof's record on both RPC providers
+//   agreeing), with no relay margin (nothing is relayed here). So a copied proof, which is public in its transaction,
+//   costs no chain read without the session key it names. Each "no" so far is the same answer /v1/login gives;
 //   then every "no" is the same `{known: false}`, with no reason:
 //   5b. the token's audience is a client of the app's scope (`checkClientScope`, a cached chain read) and the chain
 //       isn't paused and has the token's key (`chainGate`): read here, after the signature, so a forged request costs
@@ -68,14 +83,19 @@ import { GOOGLE_PROVIDER } from '../issuer-keys.ts';
 import { readJson } from '../http.ts';
 import { type LoginToken, verifyLoginToken } from '../login-token.ts';
 import { log } from '../log.ts';
-import { identityKey, sessionNonce } from '../session-crypto.ts';
+import { identityKey, sessionNonce, sessionNoncePreimage } from '../session-crypto.ts';
 import { directoryUser } from '../directory/store.ts';
 import { sessionStanding } from '../session-standing.ts';
 import { type Settled, settle } from '../settle.ts';
-import { MAX_USES, isToken } from '../validate.ts';
+import { MAX_USES, isPasskeyProofShape, isToken } from '../validate.ts';
 import { vaultApp, vaultIpLimit } from '../vault/endpoints.ts';
 import { jwtShape } from '../jwt-shape.ts';
 import { cachedScopeForClient, warmLoginViews, warmScopeView } from '../views.ts';
+import { PASSKEY_PROVIDER, decodePasskeyProof, isPasskeyProofText, passkeyAud } from '@hana-id/core/passkey';
+import { hex, sha256 } from '../bytes.ts';
+import { appLoginMethods } from '../login-methods.ts';
+import { passkeysOn, verifyPasskeyProofAt } from '../passkey/verify.ts';
+import { SignInRemoved, assertSignInKept } from '../home/root.ts';
 import { readInstantSignin } from './settings.ts';
 import { type FingerprintRow, bytesOf, exactly, hexOf, hourOf, isObj, isTime, pathWallet, securityEvent, walletRows } from './store.ts';
 
@@ -117,7 +137,8 @@ export function toLookupRequest(body: unknown): LookupRequest | null {
   const signature = bytesOf(body.signature, 64);
   const salt = Array.isArray(body.salt) && body.salt.length >= 16 && body.salt.length <= 64 ? bytesOf(body.salt, body.salt.length) : null;
   const { jwt, expiresAtMs, keyIndex, maxUses, issuedAtMs } = body;
-  if (!sessionPk || !signature || !salt || !isToken(jwt) || !isTime(expiresAtMs) || !isTime(issuedAtMs)) return null;
+  // `jwt`: an ID token, or a passkey proof's text (D1088; its outer shape only, as /v1/login's step 2 takes it).
+  if (!sessionPk || !signature || !salt || !(isToken(jwt) || isPasskeyProofShape(jwt)) || !isTime(expiresAtMs) || !isTime(issuedAtMs)) return null;
   if (keyIndex !== 0) return null;
   if (!Number.isSafeInteger(maxUses) || (maxUses as number) < 1 || (maxUses as number) > MAX_USES) return null;
   return { jwt, sessionPk, expiresAtMs, salt, maxUses: maxUses as number, issuedAtMs, signature };
@@ -191,6 +212,9 @@ export function configuredSharedClients(env: Pick<Env, 'SHARED_GOOGLE_CLIENTS'>)
  * scope allows shared sign-in is still 5b's answer, and a hit taken beside a 5b that then refuses is given back.
  */
 export function audienceKnownGood(env: Pick<Env, 'SHARED_GOOGLE_CLIENTS'>, app: Pick<App, 'scope_id' | 'google_web_client_id'>, token: Pick<LoginToken, 'provider' | 'aud'>): boolean {
+  // D1088: a verified passkey proof for this app's own passkey audience (only Journear's own pages can ask a passkey,
+  // and the proof's nonce is this session's): the signer-in's own. Whether the scope lists that client is still 5b's.
+  if (token.provider === PASSKEY_PROVIDER) return token.aud === passkeyAud(app.scope_id);
   if (token.provider === GOOGLE_PROVIDER && app.google_web_client_id !== null && token.aud === app.google_web_client_id) return true;
   // Only for an app with no web client of its own: an app with one keeps the order it had before D1040, exactly.
   if (token.provider === GOOGLE_PROVIDER && app.google_web_client_id === null && configuredSharedClients(env).includes(token.aud)) return true;
@@ -313,6 +337,50 @@ async function ownRows(env: Env, scopeId: string, token: Pick<LoginToken, 'provi
   return { userId: user.internalId, rows: await walletRows(env.DB, user.internalId) };
 }
 
+type PasskeyTokenResult = { ok: true; token: LoginToken } | { ok: false; response: Response };
+
+/**
+ * Steps 3 to 5 for a passkey proof (D1088; the header): what reads nothing first, the session key's signature before
+ * any chain read, then the proof verified as /v1/login verifies it. Each refusal is the answer /v1/login would give for
+ * that proof (its code and sentence), never a value of the proof. The identity it returns is the verified proof's
+ * (`("passkey", sub)`, `sub` computed from the key the signature verified under), its nonce this session's.
+ */
+async function passkeyToken(
+  env: Env,
+  ctx: Ctx,
+  app: App,
+  req: LookupRequest,
+  session: { signer: string; scopeId: string; sessionPublicKey: number[]; expiresAtMs: number; keyIndex: number; maxUses: number; salt: number[] },
+  message: Parameters<typeof verifyWalletLookup>[0],
+  now: number,
+): Promise<PasskeyTokenResult> {
+  const refused = (response: Response): PasskeyTokenResult => ({ ok: false, response });
+  const invalid = (status: number, reason: string, error: string): PasskeyTokenResult => refused(done(ctx, status, { error, code: 'invalid_passkey_proof', data: { reason } }));
+  // Passkeys on in this env, and the app signs users in by passkey (its `login_methods`, P5-a): nothing is read before.
+  if (!passkeysOn(env)) return refused(reject(ctx, 403, 'login_method_disabled', 'Passkey sign-in is not turned on'));
+  try {
+    if (!(await appLoginMethods(env.DB, app.id)).includes('passkey')) return refused(reject(ctx, 403, 'login_method_disabled', 'Passkey sign-in is not turned on for this app'));
+  } catch {
+    return refused(reject(ctx, 503, 'config_unavailable', 'App config is unavailable, try again'));
+  }
+  // The proof read, with no chain read: one byte form, this app's passkey audience, not expired, this session's nonce.
+  const decoded = decodePasskeyProof(req.jwt);
+  if (!decoded.ok) return invalid(400, decoded.code, 'The passkey sign-in is not valid');
+  const p = decoded.proof;
+  if (p.aud !== passkeyAud(app.scope_id)) return refused(done(ctx, 403, { error: 'The passkey sign-in is for a different app', code: 'scope_mismatch', data: { reason: 'aud_mismatch' } }));
+  if (!(now < p.expiresAtMs)) return invalid(401, 'expired', 'The passkey sign-in took too long, start again');
+  const nonce = await sha256(sessionNoncePreimage(session));
+  if (hex(p.nonce) !== hex(nonce)) return refused(reject(ctx, 400, 'nonce_mismatch', 'The ID token nonce does not commit to this session'));
+  // The session key's signature over the lookup, the proof's text in the token's place: a copied proof (public in its
+  // transaction) is worth nothing without the session key it names, and costs no chain read.
+  if (!verifyWalletLookup(message, req.jwt, req.signature)) return refused(reject(ctx, 401, 'invalid_signature', 'Invalid session signature'));
+  // Only now the chain: the proof verified as /v1/login verifies it, for this audience and this session's nonce. No
+  // relay margin: nothing is relayed here, so the verifier's own `now < expires_at_ms ≤ now + 1 hour` is the rule.
+  const proved = await timedPhase(ctx, 'tokenCheck', verifyPasskeyProofAt(env, req.jwt, now, { aud: passkeyAud(app.scope_id), nonce, relayMargin: false }));
+  if (!proved.ok) return refused(loginTokenRefusal(ctx, proved));
+  return { ok: true, token: proved.token };
+}
+
 export async function handleWalletLookup(request: Request, env: Env, requestId: string, exec?: ExecutionContext): Promise<Response> {
   const ctx = newCtx(env, requestId, WALLET_LOOKUP_ENDPOINT, request);
   // 1.
@@ -327,6 +395,7 @@ export async function handleWalletLookup(request: Request, env: Env, requestId: 
   if (!parsed.ok) return reject(ctx, parsed.status, 'bad_request', parsed.error);
   const req = toLookupRequest(parsed.body);
   if (!req) return reject(ctx, 400, 'bad_request', 'Body must be {jwt, sessionPublicKey: 32 bytes, expiresAtMs, salt: 16 to 64 bytes, keyIndex: 0, maxUses, issuedAtMs, signature: 64 bytes}');
+  const isPasskey = isPasskeyProofText(req.jwt);
   const now = Date.now();
   if (Math.abs(now - req.issuedAtMs) > WALLET_FINGERPRINT_MESSAGE_WINDOW_MS) return done(ctx, 400, { error: 'The lookup is too old or too new', code: 'stale_lookup', serverTimeMs: now });
   // `switch`: the env's switch, one D1 statement, read at every lookup (inside `checks`).
@@ -341,24 +410,33 @@ export async function handleWalletLookup(request: Request, env: Env, requestId: 
   // an unhandled rejection). Their answers are judged where they always were, in 5b (`checkClientScope`, `chainGate`),
   // which joins the read in flight or finds its answer. Every read that takes request input (the client's scope, the
   // identity's path) still waits for the token and the signature.
-  const shape = jwtShape(req.jwt);
+  // Never for a passkey proof (it is no JWT): its settings are read only after the session key's signature (D1088).
+  const shape = isPasskey ? null : jwtShape(req.jwt);
   if (shape) warmLoginViews(env, exec, shape.google ? GOOGLE_PROVIDER : null);
   // D1040: for an app with no web client of its own (the only kind that signs in through a shared client, as
   // GET /v1/app has it) `get_scope` of the app's scope starts here too, so 5b no longer reads it only after
   // `get_config` answered. It takes the app's scope (the gate's D1 row), nothing of the request; cached 10 s as before.
   if (shape?.google && app.google_web_client_id === null) warmScopeView(env, exec, app.scope_id);
-  // 3.
-  // `tokenCheck` (never `token`: the log drops a field of that name, D473): a JWKS fetch when Google's keys aren't
-  // cached, else CPU only (0 on the Workers clock).
-  const verified = await timedPhase(ctx, 'tokenCheck', verifyLoginToken(env, req.jwt, now, { appId: app.id, exec }));
-  if (!verified.ok) return loginTokenRefusal(ctx, verified);
-  const token = verified.token;
-  // 4.
   const session = { signer: env.SIGNER_ACCOUNT, scopeId: app.scope_id, sessionPublicKey: [...req.sessionPk], expiresAtMs: req.expiresAtMs, keyIndex: 0, maxUses: req.maxUses, salt: [...req.salt] };
-  if (token.nonce === null || token.nonce !== (await sessionNonce(session))) return reject(ctx, 400, 'nonce_mismatch', 'The ID token nonce does not commit to this session');
-  // 5.
   const message = { env: env.ENV_NAME, signer: env.SIGNER_ACCOUNT, appId: app.id, scopeId: app.scope_id, sessionPublicKey: req.sessionPk, issuedAtMs: req.issuedAtMs };
-  if (!verifyWalletLookup(message, req.jwt, req.signature)) return reject(ctx, 401, 'invalid_signature', 'Invalid session signature');
+  let token: LoginToken;
+  if (isPasskey) {
+    // 3 to 5 for a passkey proof, in its own order (D1088; the header).
+    const passkey = await passkeyToken(env, ctx, app, req, session, message, now);
+    if (!passkey.ok) return passkey.response;
+    token = passkey.token;
+  } else {
+    // 3.
+    // `tokenCheck` (never `token`: the log drops a field of that name, D473): a JWKS fetch when Google's keys aren't
+    // cached, else CPU only (0 on the Workers clock).
+    const verified = await timedPhase(ctx, 'tokenCheck', verifyLoginToken(env, req.jwt, now, { appId: app.id, exec }));
+    if (!verified.ok) return loginTokenRefusal(ctx, verified);
+    token = verified.token;
+    // 4.
+    if (token.nonce === null || token.nonce !== (await sessionNonce(session))) return reject(ctx, 400, 'nonce_mismatch', 'The ID token nonce does not commit to this session');
+    // 5.
+    if (!verifyWalletLookup(message, req.jwt, req.signature)) return reject(ctx, 401, 'invalid_signature', 'Invalid session signature');
+  }
   lap(ctx, 'checks');
 
   // 5b and 6: the chain reads after the signature, then the budgets, partly side by side (`runBudgets`).
@@ -377,10 +455,18 @@ export async function handleWalletLookup(request: Request, env: Env, requestId: 
   const rowsFrom = Date.now();
   const early = settle(timedPhase(ctx, 'rowsRead', ownRows(env, app.scope_id, token)));
   exec?.waitUntil(early);
+  // D1088: a passkey's own removal in the scope, read beside the path on the first two RPC providers (agreeing), never
+  // cached: in force (or due) is `{known: false}`, as a read that fails or disagrees is. Nothing for any other provider.
+  const kept = token.provider === PASSKEY_PROVIDER ? settle(timedPhase(ctx, 'removal', assertSignInKept(env, app.scope_id, token, now))) : null;
+  if (kept) exec?.waitUntil(kept);
   const standing = await timedPhase(ctx, 'standing', sessionStanding(env, app.scope_id, token.provider, token.sub, 0));
   const earlyFresh = Date.now() - rowsFrom <= EARLY_ROWS_MAX_AGE_MS;
   if (!standing.confirmed) return no(ctx, 'lookup_path_unread');
   if (standing.pending) return no(ctx, 'lookup_pending_member');
+  if (kept) {
+    const k = await kept;
+    if (!k.ok) return no(ctx, k.error instanceof SignInRemoved ? 'lookup_sign_in_removed' : 'lookup_removal_unread');
+  }
   // The path's identity's budget too, when it isn't the token's (a member's lookups count against its root: item 5).
   try {
     const [, provider, sub] = standing.path.split('#');

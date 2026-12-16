@@ -2937,7 +2937,9 @@ export class Vault {
       const leftAt = this.windowLeftAt.get(pending);
       const measured = { ...timings, finish: end - success.markedAt, vault: end - pending.startedAt };
       // D1009: `loading` only while the record has room (the port's limit; a released SDK refuses a longer one).
-      result.timings = leftAt === undefined ? measured : timingIfRoom(measured, 'loading', Math.max(0, end - leftAt));
+      const withLoading = leftAt === undefined ? measured : timingIfRoom(measured, 'loading', Math.max(0, end - leftAt));
+      // D1088: `early`, when the early part let a returning wallet's result through before the key; likewise only with room.
+      result.timings = success.earlyMs === undefined ? withLoading : timingIfRoom(withLoading, 'early', success.earlyMs);
     }
     return result;
   }

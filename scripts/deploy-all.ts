@@ -26,5 +26,8 @@ run(async () => {
     console.log(l);
     rec.log(l);
   };
-  process.exitCode = await deployAll(argv, { interrupted: () => interrupted, log, onEvent: rec.onEvent, envDeps: { logDir: rec.logDir } });
+  const code = await deployAll(argv, { interrupted: () => interrupted, log, onEvent: rec.onEvent, envDeps: { logDir: rec.logDir } });
+  // A temp log folder (the record's fallback) goes when the run passed (PR 441's follow-up, 4).
+  rec.finish(code);
+  process.exitCode = code;
 }, DEPLOY_ALL_USAGE);

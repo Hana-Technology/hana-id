@@ -24,7 +24,7 @@
   through a redaction filter before it is written. The step logs and `summary.txt` beside them are each command's own
   output and are **not redacted** (as before, when they sat in the temp folder); the console shows only a redacted
   tail of one. The newest 30 runs per env are kept (a new run prunes older run folders, never its own, never through
-  a link). A record that can't be written never stops a deploy: the run goes on with its logs in a temp folder. The
+  a link). A record that can't be written never stops a deploy: the run goes on with its logs in a temp folder, removed when the run passes and kept when it fails. Seed phrases are matched against the BIP-39 English list, so ordinary sentences stay readable. The
   console has no deploy logic of its own. Its wrangler button runs what `deploy-check --d1` runs, including `wrangler
   d1 migrations list --remote`, which in wrangler 4.151.1 may `CREATE TABLE IF NOT EXISTS` the migrations table (a
   no-op on a deployed database): the one write phase 1 can cause, and only that one.

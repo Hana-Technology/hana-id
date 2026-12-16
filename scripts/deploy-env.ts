@@ -25,5 +25,8 @@ run(async () => {
     console.log(l);
     rec.log(l);
   };
-  process.exitCode = await deployEnv(argv, { interrupted: () => interrupted, log, onEvent: rec.onEvent, logDir: rec.logDir });
+  const code = await deployEnv(argv, { interrupted: () => interrupted, log, onEvent: rec.onEvent, logDir: rec.logDir });
+  // A temp log folder (the record's fallback) goes when the run passed (PR 441's follow-up, 4).
+  rec.finish(code);
+  process.exitCode = code;
 }, DEPLOY_ENV_USAGE);

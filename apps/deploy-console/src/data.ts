@@ -31,9 +31,29 @@ function killGroup(pid: number, signal: NodeJS.Signals): void {
   }
 }
 
-/** Stops every wrangler read still running (the console's Ctrl-C: they are in their own process groups). */
-export function stopWranglerReads(): void {
-  for (const pid of running) killGroup(pid, 'SIGTERM');
+/**
+ * Stops every wrangler read still running: SIGTERM to each one's process group, then SIGKILL after `graceMs` for what
+ * is left (they are in their own groups, so the terminal's signal doesn't reach them).
+ */
+export function stopWranglerReads(graceMs = 1_000): void {
+  const pids = [...running];
+  for (const pid of pids) killGroup(pid, 'SIGTERM');
+  if (pids.length) setTimeout(() => pids.forEach((pid) => killGroup(pid, 'SIGKILL')), graceMs);
+}
+
+/** The signals that stop the console: Ctrl-C, a kill, and the terminal closing (PR 441's follow-up, 5). */
+export const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+
+/** Calls `stop` once, on the first of STOP_SIGNALS, after stopping the wrangler reads. */
+export function onStopSignals(stop: () => void): void {
+  let done = false;
+  const once = () => {
+    if (done) return;
+    done = true;
+    stopWranglerReads();
+    stop();
+  };
+  for (const sig of STOP_SIGNALS) process.once(sig, once);
 }
 
 /**

@@ -6,6 +6,7 @@ import { emailIssuerRules, emailIssuerSchema } from './email-issuer.ts';
 import { evmSponsorRules } from './evm-sponsor.ts';
 import { evmPreviewRules, evmSchema } from './evm-preview.ts';
 import { solanaRules, solanaSchema } from './solana.ts';
+import { suiRules, suiSchema } from './sui.ts';
 import { identityTokenRules, identityTokenSchema } from './identity.ts';
 import { hanaOriginProblem, isDevEnv, isLocalEnv, isLoopbackHost, siteOf } from './origins.ts';
 import { REMOVAL_ALARM_MAX_LEVEL, removalAlarmProblems } from './removal-alarm.ts';
@@ -907,6 +908,12 @@ export const manifestSchema = z
      * `local*`/`sandbox*` envs only; off in every checked-in manifest until the Tech Lead approves its wording.
      */
     solana: solanaSchema.optional(),
+    /**
+     * Sui phase 1 (D1095, `sui.ts`: `suiSchema`, `suiProblems`): the switch for the Sui row (address, key export, a
+     * plain SUI send on testnet) and its testnet GraphQL providers. Optional; absent, Sui is off. Testnet
+     * `local*`/`sandbox*` envs only; off in every checked-in manifest.
+     */
+    sui: suiSchema.optional(),
   })
   .superRefine((m, ctx) => {
     localEnvRules(m, ctx);
@@ -914,6 +921,7 @@ export const manifestSchema = z
     evmSponsorRules(m, ctx);
     evmPreviewRules(m, ctx);
     solanaRules(m, ctx);
+    suiRules(m, ctx);
     for (const field of ['rpc', 'rpcFallback', 'apiUrl'] as const) {
       const value = m[field];
       const problem = value === undefined ? null : endpointUrlProblem(value, m.name);

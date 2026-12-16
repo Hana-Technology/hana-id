@@ -101,4 +101,11 @@ export interface HanaEnv {
    * and reports no Solana address, refuses every Solana request and export, and fetches nothing for Solana.
    */
   readonly solana?: Readonly<{ readonly network: 'devnet'; readonly rpc: string; readonly rpcFallback?: string }>;
+  /**
+   * Sui (the env manifest's `sui` block): the switch for the Sui row and the testnet GraphQL providers the vault asks
+   * about a transaction's gas coins before any popup (`graphql`, then `graphqlFallback` when set; every one must
+   * answer, and agree). A build constant: no page, vault message or partner can change it. Absent: the vault derives
+   * and reports no Sui address, refuses every Sui request and export, and fetches nothing for Sui.
+   */
+  readonly sui?: Readonly<{ readonly network: 'testnet'; readonly graphql: string; readonly graphqlFallback?: string }>;
 }

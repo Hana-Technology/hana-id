@@ -79,6 +79,12 @@ export const RPC_FALLBACK = 'https://rpc-fallback.test';
 export const SOLANA_RPC = 'https://solana-rpc.test';
 export const SOLANA_RPC_FALLBACK = 'https://solana-rpc-fallback.test';
 
+/** Sui testnet GraphQL providers of the fake (tests pass `{...ENV, sui: {network: 'testnet', graphql: SUI_GRAPHQL, ...}}`). */
+export const SUI_GRAPHQL = 'https://sui-graphql.test/graphql';
+export const SUI_GRAPHQL_FALLBACK = 'https://sui-graphql-fallback.test/graphql';
+/** Sui testnet's chain identifier (its genesis checkpoint's digest), as the fake answers it by default. */
+const SUI_TESTNET_ID = '69WiPg3DAQiwdxfncX6wYQ2siKwAe6L9BZthQea3JNMD';
+
 export const HOUR = 3_600_000;
 export const START_MS = 1_800_000_000_000;
 
@@ -299,6 +305,14 @@ export class FakeBackend {
   readonly solanaGenesis = new Map<string, string>();
   readonly solanaDown = new Set<string>();
   readonly solanaCalls: { endpoint: string; method: string; params: unknown[]; init: RequestInit | undefined }[] = [];
+  /**
+   * The fake Sui providers: the objects each one knows (`${id}@${version}` → digest and owner), keyed by origin, its
+   * genesis checkpoint's digest (testnet's unless a test sets another), the providers that fail, and every call made.
+   */
+  readonly suiObjects = new Map<string, Map<string, { digest: string; owner: string }>>();
+  readonly suiChain = new Map<string, string>();
+  readonly suiDown = new Set<string>();
+  readonly suiCalls: { endpoint: string; query: string; variables: { keys: { address: string; version: number }[] }; init: RequestInit | undefined }[] = [];
   /** NEAR access keys the fake RPC knows (`view_access_key`): `account|ed25519:…` → nonce, read at `nearHeight`. */
   readonly nearKeys = new Map<string, number>();
   nearHeight = 277_000_000;
@@ -789,6 +803,17 @@ export class FakeBackend {
       headers[k] = v;
     });
     const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined;
+    if (url.href === SUI_GRAPHQL || url.href === SUI_GRAPHQL_FALLBACK) {
+      const b = body as { query: string; variables: { keys: { address: string; version: number }[] } };
+      this.suiCalls.push({ endpoint: url.href, query: b.query, variables: b.variables, init });
+      if (this.suiDown.has(url.href)) throw new TypeError('Failed to fetch');
+      const known = this.suiObjects.get(url.href) ?? new Map<string, { digest: string; owner: string }>();
+      const objects = b.variables.keys.flatMap((k) => {
+        const o = known.get(`${k.address}@${k.version}`);
+        return o ? [{ address: k.address, version: k.version, digest: o.digest, owner: { __typename: 'AddressOwner', address: { address: o.owner } } }] : [];
+      });
+      return json(200, { data: { checkpoint: { digest: this.suiChain.get(url.href) ?? SUI_TESTNET_ID }, multiGetObjects: objects } });
+    }
     if (url.origin === SOLANA_RPC || url.origin === SOLANA_RPC_FALLBACK) {
       const b = body as { id: number; method: string; params: unknown[] };
       this.solanaCalls.push({ endpoint: url.origin, method: b.method, params: b.params, init });

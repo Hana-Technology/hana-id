@@ -536,3 +536,29 @@ describe('the Solana switch in the build (Solana phase 1)', () => {
     expect(() => manifest({ name: 'staging', solana: block })).toThrow();
   });
 });
+
+describe('the Sui switch in the build (Sui phase 1)', () => {
+  const block = { network: 'testnet', graphql: 'https://graphql.testnet.sui.io/graphql', graphqlFallback: 'https://sui-testnet.example.org/graphql' } as const;
+  const on = manifest({ sui: block });
+  const onOne = manifest({ sui: { network: 'testnet', graphql: block.graphql } });
+
+  it('off: no `sui` in any env’s page constants (every manifest in envs/; off at merge)', async () => {
+    expect(hanaEnv(sandbox)).not.toHaveProperty('sui');
+    for (const m of loadManifests()) expect(hanaEnv(m) ?? {}, m.name).not.toHaveProperty('sui');
+    expect(JSON.stringify(await generated(loadManifests()))).not.toContain('"sui"');
+  });
+
+  it('on: the network and its providers; every other constant as without it', async () => {
+    expect(hanaEnv(on)?.sui).toEqual(block);
+    expect(hanaEnv(onOne)?.sui).toEqual({ network: 'testnet', graphql: block.graphql });
+    const { sui: _s, ...rest } = hanaEnv(on)!;
+    expect(rest).toEqual(hanaEnv(sandbox));
+    expect((await generated([on]))['sandbox-dev']?.sui).toEqual(block);
+  });
+
+  it('refused outside local*/sandbox* even if a manifest skipped the schema', () => {
+    const staging = { ...on, name: 'staging' } as Manifest;
+    expect(() => envsModule([staging])).toThrow(/sui is for local\*\/sandbox\* envs only/u);
+    expect(() => manifest({ name: 'staging', sui: block })).toThrow();
+  });
+});

@@ -5,7 +5,8 @@
 // never does.
 //
 // The entries are Sodax's deposit into its spoke asset manager, one per source network and reading (Base, 8453,
-// Stellar's public network and Arbitrum, 42161, today; sodax-networks.ts), each read as a swap or as the USDC bridge by the shared reader
+// Stellar's public network, Arbitrum 42161, Optimism 10, Polygon 137, BNB Chain 56 (a swap only), Avalanche 43114 and
+// Ethereum 1 today; sodax-networks.ts), each read as a swap or as the USDC bridge by the shared reader
 // (sodax-deposit.ts readSodaxDeposit). An entry covers what its network sends to any other network whose own entry of
 // the same reading is live too (destinationCovered), so both ends of a route are reviewed. Pinned data built into the
 // popup's bundle: a code release changes it, never D1, the API or a chain (no remote list, D44).
@@ -217,6 +218,16 @@ export const REVIEWED_PROGRAMS: readonly ReviewedProgramCall[] = Object.freeze([
   entryOf('stellar', 'bridge'),
   entryOf('arbitrum', 'swap'),
   entryOf('arbitrum', 'bridge'),
+  // Piece F4: BNB Chain has no bridge entry (no USDC in the vault's members, D1131 point 3).
+  entryOf('optimism', 'swap'),
+  entryOf('optimism', 'bridge'),
+  entryOf('polygon', 'swap'),
+  entryOf('polygon', 'bridge'),
+  entryOf('bnb', 'swap'),
+  entryOf('avalanche', 'swap'),
+  entryOf('avalanche', 'bridge'),
+  entryOf('ethereum', 'swap'),
+  entryOf('ethereum', 'bridge'),
 ]);
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/u;

@@ -5,6 +5,7 @@
 // read as zero). The hub wallet's code, the sodaUSDC vault and the six hub asset tokens (added 2026-12-16) each pass
 // unchanged and fail, naming themselves, when changed. Plus the record's own rules, and deploy-check's
 // `reviewed-programs` group.
+import { readFileSync } from 'node:fs';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
 import { Address, Keypair, StrKey, xdr } from '@stellar/stellar-base';
@@ -22,12 +23,14 @@ import {
   OZ_OWNABLE_SLOT,
   SAFE_FALLBACK_HANDLER_SLOT,
   SAFE_GUARD_SLOT,
+  SAFE_NONCE_SLOT,
   checkReviewedPrograms,
   recordNetworkProblems,
   checkReviewedProgramsMain,
   codeHash,
   mappingSlot,
   readingsOn,
+  safeTransactionList,
   upgradeOpcodes,
 } from '../lib/reviewed-programs-check.ts';
 import {
@@ -144,6 +147,7 @@ function evmState(network: string, record: ReviewedProgramRecord = RECORD): EvmS
     put(f.address, mappingSlot(prev, 2), word(SENTINEL));
     put(f.address, mappingSlot(SENTINEL, 1), word(SENTINEL));
     put(f.address, SAFE_FALLBACK_HANDLER_SLOT, word(f.fallbackHandler));
+    put(f.address, SAFE_NONCE_SLOT, word(f.nonce));
   }
   return s;
 }
@@ -160,6 +164,8 @@ interface StellarState {
   signers: { signer: string; weight: number }[];
   /** No instance entry at all (an empty `entries`). */
   noInstance?: boolean;
+  /** The instance entry's `lastModifiedLedgerSeq`; undefined: the answer leaves it out. */
+  lastModified: number | undefined;
 }
 
 const stellarState = (): StellarState => ({
@@ -171,6 +177,7 @@ const stellarState = (): StellarState => ({
   admin: stellar.admin,
   thresholds: [stellar.adminAccount!.masterWeight, stellar.adminAccount!.low, stellar.adminAccount!.medium, stellar.adminAccount!.high],
   signers: stellar.adminAccount!.signers.map((s) => ({ ...s })),
+  lastModified: stellar.lastModified,
 });
 
 function instanceXdr(s: StellarState): string {
@@ -266,7 +273,7 @@ function world(tweak: (hosts: Record<string, HostStub>) => void = () => undefine
       const k = xdr.LedgerKey.fromXDR(key, 'base64');
       if (k.switch().name === 'contractData') {
         if (s.noInstance) return ok({ entries: [], latestLedger: s.ledger });
-        return ok({ entries: [{ key, xdr: instanceXdr(s), lastModifiedLedgerSeq: 64_329_098, liveUntilLedgerSeq: 67_605_379 }], latestLedger: s.ledger });
+        return ok({ entries: [{ key, xdr: instanceXdr(s), ...(s.lastModified === undefined ? {} : { lastModifiedLedgerSeq: s.lastModified }), liveUntilLedgerSeq: 67_605_379 }], latestLedger: s.ledger });
       }
       const account = StrKey.encodeEd25519PublicKey(k.account().accountId().ed25519());
       return ok({ entries: [{ key, xdr: accountXdr(s, account), lastModifiedLedgerSeq: 66_002_180 }], latestLedger: s.ledger });
@@ -284,6 +291,8 @@ describe('checkReviewedPrograms: the record on both providers', () => {
     const r = await check(w);
     expect(r.failures).toEqual([]);
     expect(r.affects).toEqual([]);
+    // The Safe's counter and the Stellar instance's last change as recorded: no notice.
+    expect(r.notices).toEqual([]);
     expect(r.at).toEqual({ sonic: 84_106_936, base: 70_631_196, stellar: 66_005_064 });
     // Each program read from both providers.
     for (const p of proxies) for (const h of p.network === 'sonic' ? [SONIC_A, SONIC_B] : [BASE_A, BASE_B]) expect(r.lines.some((l) => l.includes(p.proxy) && l.includes(`via ${h} `))).toBe(true);
@@ -303,7 +312,9 @@ describe('checkReviewedPrograms: the record on both providers', () => {
     const code = await checkReviewedProgramsMain(['sandbox-dev'], { fetch: world().fetch, log: (l) => lines.push(l), loadManifest: () => env, now: NOW, record: RECORD });
     expect(code).toBe(0);
     expect(lines[0]).toBe("sandbox-dev: Sodax's programs are on mainnet; the record is the same for every env");
-    expect(lines.at(-1)).toMatch(/^OK: /u);
+    expect(lines.at(-1)).toBe("OK: Sodax's recorded programs run the recorded code under the recorded owners, on both providers");
+    expect(lines.some((l) => l.startsWith('NOTICE'))).toBe(false);
+    for (const f of safes) expect(lines.filter((l) => l.includes(`owner Safe ${f.address} on ${RECORD.networks[f.network]!.name} via`) && l.endsWith(`, nonce ${f.nonce}`)), f.id).toHaveLength(2);
     await expect(checkReviewedProgramsMain([], { loadManifest: () => env })).rejects.toThrow(/Name one env/u);
     await expect(checkReviewedProgramsMain(['a', 'b'], { loadManifest: () => env })).rejects.toThrow(/Name one env/u);
   });
@@ -641,6 +652,158 @@ describe('the two providers must agree', () => {
     expect(sick.failures.some((f) => f.includes(`${XLM_A} getHealth: status "unhealthy", not healthy`))).toBe(true);
     const net = await check(world((h) => (h[XLM_B]!.stellar!.passphrase = 'Test SDF Network ; September 2015')));
     expect(net.failures.some((f) => f.includes(`${XLM_B} is on network "Test SDF Network ; September 2015"`))).toBe(true);
+  });
+});
+
+describe('the watched counters (D1140): the owner Safe’s nonce and the Stellar instance’s last change print a notice, never a failure', () => {
+  const SONIC_SAFE = safes.find((f) => f.network === 'sonic')!;
+  const BASE_SAFE = safes.find((f) => f.network === 'base')!;
+  const SONIC = [SONIC_A, SONIC_B];
+  const nonceOn = (h: Record<string, HostStub>, hosts: readonly string[], f: SafeRecord, n: number) => {
+    for (const x of hosts) h[x]!.evm!.storage.get(f.address)!.set(slotKey(SAFE_NONCE_SLOT), word(n));
+  };
+  const run = async (tweak: (h: Record<string, HostStub>) => void) => {
+    const r = await check(world(tweak));
+    const lines: string[] = [];
+    const code = await checkReviewedProgramsMain(['sandbox-dev'], { fetch: world(tweak).fetch, log: (l) => lines.push(l), loadManifest: () => env, now: NOW, record: RECORD });
+    return { r, lines, code };
+  };
+
+  it('moved: the Safe made transactions since the record: a notice naming the Safe, old and new nonce, its transaction list and the edit; the check still passes', async () => {
+    const { r, lines, code } = await run((h) => nonceOn(h, SONIC, SONIC_SAFE, SONIC_SAFE.nonce + 3));
+    expect(r.failures).toEqual([]);
+    expect(r.affects).toEqual([]);
+    expect(r.at.sonic).toBe(84_106_936);
+    expect(r.notices).toEqual([
+      `reviewed-programs sodax-owner-safe-sonic: the transaction counter (nonce, slot 5) of the owner Safe ${SONIC_SAFE.address} on Sonic has moved since the record: it was ${SONIC_SAFE.nonce}, it is ${SONIC_SAFE.nonce + 3} (both providers, block 84106936). It has executed 3 transactions since (nonce ${SONIC_SAFE.nonce} to ${SONIC_SAFE.nonce + 2}). Not a failure: the values the check compares still match the record.\n` +
+        `Look at: each transaction from nonce ${SONIC_SAFE.nonce} in the Safe's transaction list, https://app.safe.global/transactions/history?safe=sonic:${SONIC_SAFE.address}, for any change to a Sodax program, even one changed back in the same or a later transaction (an upgrade, an owner or threshold, a module or guard, a relay mode, a token map, a validator set).\n` +
+        `Accept, once a person has read that: in scripts/lib/reviewed-programs-record.ts, change \`safe('sonic', { nonce: ${SONIC_SAFE.nonce} })\` to \`nonce: ${SONIC_SAFE.nonce + 3}\` (docs/operations.md "Sodax upgrade watch", "A notice").`,
+    ]);
+    // The CLI: exit 0, the notice printed for a person, the last line still OK and saying so.
+    expect(code).toBe(0);
+    expect(lines).toContain(`NOTICE ${r.notices[0]!.split('\n')[0]}`);
+    expect(lines).toContain(`  Look at: ${r.notices[0]!.split('\n')[1]!.slice('Look at: '.length)}`);
+    expect(lines.some((l) => l.startsWith('FAIL'))).toBe(false);
+    expect(lines.at(-1)).toBe("OK: Sodax's recorded programs run the recorded code under the recorded owners, on both providers; 1 notice above for a person to read (not failures)");
+    // The accept line quotes the record file's own text: the edit it names exists, once.
+    const file = readFileSync(new URL('../lib/reviewed-programs-record.ts', import.meta.url), 'utf8');
+    for (const f of REVIEWED_PROGRAM_RECORD.programs) {
+      if (f.kind === 'evm-safe') expect(file.split(`safe('${f.network}', { nonce: ${f.nonce} })`).length - 1, f.id).toBe(1);
+      if (f.kind === 'stellar-contract') expect(file.split(`lastModified: ${f.lastModified},`).length - 1, f.id).toBe(1);
+    }
+    // One transaction: singular, and on Base its own link.
+    const one = await check(world((h) => nonceOn(h, [BASE_A, BASE_B], BASE_SAFE, BASE_SAFE.nonce + 1)));
+    expect(one.failures).toEqual([]);
+    expect(one.notices).toHaveLength(1);
+    expect(one.notices[0]).toContain(`It has executed 1 transaction since (nonce ${BASE_SAFE.nonce}).`);
+    expect(one.notices[0]).toContain(`https://app.safe.global/transactions/history?safe=base:${BASE_SAFE.address}`);
+  });
+
+  it('moved: the Stellar instance was written since the record: a notice naming the contract, both ledgers, where to look and the edit; the check still passes', async () => {
+    const { r, lines, code } = await run((h) => {
+      for (const x of [XLM_A, XLM_B]) h[x]!.stellar!.lastModified = 66_000_000;
+    });
+    expect(r.failures).toEqual([]);
+    expect(r.notices).toEqual([
+      `reviewed-programs sodax-asset-manager-stellar: the last-change ledger (lastModifiedLedgerSeq) of the instance of Sodax Asset Manager ${stellar.contract} on Stellar has moved since the record: it was ${stellar.lastModified}, it is 66000000 (both providers, at their latest ledgers). Its instance (its Wasm and settings) was written at ledger 66000000. Not a failure: the values the check compares still match the record.\n` +
+        `Look at: what changed it at ledger 66000000: https://stellar.expert/explorer/public/contract/${stellar.contract} (its history) and https://stellar.expert/explorer/public/ledger/66000000, for any change to a Sodax program, even one changed back in the same or a later transaction (a Wasm upgrade, its Admin, Connection, Executor, RateLimit, HubAssetManager).\n` +
+        `Accept, once a person has read that: in scripts/lib/reviewed-programs-record.ts, change \`lastModified: ${stellar.lastModified}\` in the sodax-asset-manager-stellar entry to \`lastModified: 66000000\` (docs/operations.md "Sodax upgrade watch", "A notice").`,
+    ]);
+    expect(code).toBe(0);
+    expect(lines.at(-1)).toMatch(/^OK: .*; 1 notice above for a person to read \(not failures\)$/u);
+  });
+
+  it('moved, with a real change too: the change fails as before, the notice says the failure comes first', async () => {
+    const { r, lines, code } = await run((h) => {
+      nonceOn(h, SONIC, SONIC_SAFE, SONIC_SAFE.nonce + 1);
+      for (const x of SONIC) h[x]!.evm!.storage.get(SONIC_SAFE.address)!.set(slotKey('0x4'), word(1));
+    });
+    expect(r.failures.some((f) => f.startsWith('reviewed-programs sodax-owner-safe-sonic: threshold is 1'))).toBe(true);
+    expect(r.notices).toHaveLength(1);
+    expect(r.notices[0]).toContain('The check fails on other values of it (FAIL lines): that comes first.');
+    expect(code).toBe(1);
+    expect(lines.at(-1)).toMatch(/^FAILED: .*switch the reviewed calls off\); 1 notice above/u);
+  });
+
+  it('lower than the record (which a Safe never does): a notice saying so, not a failure', async () => {
+    const r = await check(world((h) => nonceOn(h, SONIC, SONIC_SAFE, SONIC_SAFE.nonce - 1)));
+    expect(r.failures).toEqual([]);
+    expect(r.notices).toHaveLength(1);
+    expect(r.notices[0]).toContain(`it was ${SONIC_SAFE.nonce}, it is ${SONIC_SAFE.nonce - 1}`);
+    expect(r.notices[0]).toContain('It is lower than the record, which a Safe never does: check the record and the providers.');
+  });
+
+  it('the two providers disagree on the counter: a notice naming both values and the record, not a failure (the compared values still need both)', async () => {
+    const { r, code } = await run((h) => nonceOn(h, [SONIC_B], SONIC_SAFE, SONIC_SAFE.nonce + 1));
+    expect(r.failures).toEqual([]);
+    expect(r.notices).toEqual([
+      `reviewed-programs sodax-owner-safe-sonic: the two providers disagree on the transaction counter (nonce, slot 5) of the owner Safe ${SONIC_SAFE.address} on Sonic (${SONIC_SAFE.nonce} on ${SONIC_A}, ${SONIC_SAFE.nonce + 1} on ${SONIC_B}, block 84106936); the record says ${SONIC_SAFE.nonce}. Informational, so not a failure by itself.\n` +
+        `Look at: each transaction from nonce ${SONIC_SAFE.nonce} in the Safe's transaction list, https://app.safe.global/transactions/history?safe=sonic:${SONIC_SAFE.address}, for any change to a Sodax program, even one changed back in the same or a later transaction (an upgrade, an owner or threshold, a module or guard, a relay mode, a token map, a validator set), to see which provider is right.`,
+    ]);
+    expect(code).toBe(0);
+    // Stellar: the two answers name different last changes.
+    const xlm = await check(world((h) => (h[XLM_B]!.stellar!.lastModified = stellar.lastModified + 5)));
+    expect(xlm.failures).toEqual([]);
+    expect(xlm.notices).toHaveLength(1);
+    expect(xlm.notices[0]).toContain(`the two providers disagree on the last-change ledger (lastModifiedLedgerSeq) of the instance of Sodax Asset Manager ${stellar.contract} on Stellar (${stellar.lastModified} on ${XLM_A}, ${stellar.lastModified + 5} on ${XLM_B}`);
+    // A real disagreement elsewhere still fails as before.
+    const both = await check(world((h) => {
+      nonceOn(h, [SONIC_B], SONIC_SAFE, SONIC_SAFE.nonce + 1);
+      h[SONIC_B]!.evm!.storage.get(SONIC_SAFE.address)!.set(slotKey(SAFE_GUARD_SLOT), word('0x3333333333333333333333333333333333333333'));
+    }));
+    expect(both.failures.some((f) => f.startsWith('reviewed-programs sodax-owner-safe-sonic: the two providers disagree (guard'))).toBe(true);
+    expect(both.notices[0]).toContain('The check fails on other values of it (FAIL lines): that comes first.');
+  });
+
+  it('a read error on the counter alone: a "couldn’t read" notice, the Safe and the check still pass', async () => {
+    const refuseNonce = (m: string, p: unknown) => (m === 'eth_getStorageAt' && (p as string[])[1] === SAFE_NONCE_SLOT ? Response.json({ jsonrpc: '2.0', id: 1, error: { code: -32000, message: 'missing trie node' } }) : undefined);
+    const { r, lines, code } = await run((h) => (h[BASE_A]!.raw = refuseNonce));
+    expect(r.failures).toEqual([]);
+    expect(r.at.base).toBe(70_631_196);
+    expect(r.notices).toEqual([
+      `reviewed-programs sodax-owner-safe-base: couldn't read the transaction counter (nonce, slot 5) of the owner Safe ${BASE_SAFE.address} on Base (${BASE_A}: ${BASE_A} eth_getStorageAt: refused (error -32000); ${BASE_SAFE.nonce} on ${BASE_B}); the record says ${BASE_SAFE.nonce}. Informational, so not a failure by itself.\n` +
+        'Look at: run the check again later; if one provider keeps failing, see "A provider down" in docs/operations.md "Sodax upgrade watch".',
+    ]);
+    expect(code).toBe(0);
+    expect(lines.some((l) => l.includes(`owner Safe ${BASE_SAFE.address} on Base via ${BASE_A} `) && l.endsWith(', nonce not read'))).toBe(true);
+    // A word that isn't 32 bytes, on both: the same notice, naming each.
+    const short = await check(world((h) => {
+      for (const x of SONIC) h[x]!.raw = (m, p) => (m === 'eth_getStorageAt' && (p as string[])[1] === SAFE_NONCE_SLOT ? Response.json({ jsonrpc: '2.0', id: 1, result: '0x01' }) : undefined);
+    }));
+    expect(short.failures).toEqual([]);
+    expect(short.notices).toHaveLength(1);
+    expect(short.notices[0]).toMatch(new RegExp(`couldn't read the transaction counter .* \\(${SONIC_A}: .*not a 32-byte word; ${SONIC_B}: .*not a 32-byte word\\)`, 'u'));
+    // Stellar: an answer without lastModifiedLedgerSeq.
+    const xlm = await check(world((h) => (h[XLM_A]!.stellar!.lastModified = undefined)));
+    expect(xlm.failures).toEqual([]);
+    expect(xlm.notices).toHaveLength(1);
+    expect(xlm.notices[0]).toContain(`couldn't read the last-change ledger (lastModifiedLedgerSeq) of the instance of Sodax Asset Manager ${stellar.contract} on Stellar (${XLM_A}: getLedgerEntries gave no lastModifiedLedgerSeq; ${stellar.lastModified} on ${XLM_B})`);
+    expect(xlm.lines.some((l) => l.includes(`via ${XLM_A} `) && l.includes('(instance last changed not said)'))).toBe(true);
+  });
+
+  it('a provider down: the existing failures, unchanged, and a "couldn’t read" notice; never a pass', async () => {
+    const r = await check(world((h) => (h[BASE_B]!.down = true)));
+    expect(r.failures).toContain('reviewed-programs sodax-owner-safe-base: only 1 of the 2 providers answered: the check needs both');
+    expect(r.notices).toHaveLength(1);
+    expect(r.notices[0]).toContain(`couldn't read the transaction counter (nonce, slot 5) of the owner Safe ${BASE_SAFE.address} on Base (${BASE_B}: no block read on Base (above); ${BASE_SAFE.nonce} on ${BASE_A})`);
+    const none = await check(world((h) => {
+      for (const x of [XLM_A, XLM_B]) h[x]!.down = true;
+    }));
+    expect(none.failures.some((f) => f.includes('sodax-asset-manager-stellar: only 0 of the 2 providers answered'))).toBe(true);
+    expect(none.notices).toEqual([expect.stringContaining(`(${XLM_A}: no ledger read on Stellar (above); ${XLM_B}: no ledger read on Stellar (above))`)]);
+    // Every EVM provider of a network stuck: the Safe fails, and its counter is not read.
+    const stuck = await check(world((h) => {
+      for (const x of SONIC) h[x]!.evm!.timestamp = NOW_S - 3600;
+    }));
+    expect(stuck.failures.some((f) => f.startsWith('reviewed-programs sodax-owner-safe-sonic: no provider of Sonic answered'))).toBe(true);
+    expect(stuck.notices).toEqual([expect.stringContaining(`couldn't read the transaction counter (nonce, slot 5) of the owner Safe ${SONIC_SAFE.address} on Sonic (${SONIC_A}: no block read on Sonic (above); ${SONIC_B}: no block read on Sonic (above))`)]);
+  });
+
+  it('the link to a Safe’s transactions: the Safe app’s short name for a known chain, a plain pointer otherwise', () => {
+    expect(safeTransactionList(146, '0xabc')).toBe('https://app.safe.global/transactions/history?safe=sonic:0xabc');
+    expect(safeTransactionList(8453, '0xabc')).toBe('https://app.safe.global/transactions/history?safe=base:0xabc');
+    expect(safeTransactionList(42161, '0xabc')).toBe('https://app.safe.global/transactions/history?safe=arb1:0xabc');
+    expect(safeTransactionList(990_001, '0xabc')).toBe("the Safe's transaction history in the Safe app (app.safe.global) on chain 990001");
   });
 });
 
@@ -1114,11 +1277,16 @@ describe('the record', () => {
         expect([...p.owners].sort()).toEqual(p.owners);
         expect(p.threshold).toBeGreaterThan(0);
         expect(p.threshold).toBeLessThanOrEqual(p.owners.length);
+        // The watched counter (D1140): a transaction count.
+        expect(Number.isSafeInteger(p.nonce) && p.nonce >= 0, `${p.id} nonce`).toBe(true);
       } else {
         expect(StrKey.isValidContract(p.contract)).toBe(true);
         expect(p.wasmHash).toMatch(/^[0-9a-f]{64}$/u);
         expect(StrKey.isValidEd25519PublicKey(p.admin) || StrKey.isValidContract(p.admin)).toBe(true);
         for (const s of p.adminAccount?.signers ?? []) expect(StrKey.isValidEd25519PublicKey(s.signer)).toBe(true);
+        // The watched last change (D1140): a ledger at or before the record's read.
+        expect(Number.isSafeInteger(p.lastModified) && p.lastModified > 0, `${p.id} lastModified`).toBe(true);
+        expect(p.lastModified).toBeLessThanOrEqual(R.read.at[p.network as 'stellar']);
       }
     }
     expect(R.read.date).toMatch(/^\d{4}-\d{2}-\d{2}$/u);
@@ -1151,6 +1319,19 @@ describe("deploy-check's reviewed-programs group", () => {
     expect(await deployCheck(['sandbox-dev', '--only', 'reviewed-programs'], deps(w.fetch, lines))).toBe(0);
     expect(lines.at(-1)).toBe("OK: sandbox-dev's Sodax programs check out; not read: api, pages, issuer, console, console-auth, files, admin, watchdog, near-reviewed");
     expect(w.seen.every((s) => [SONIC_A, SONIC_B, BASE_A, BASE_B, XLM_A, XLM_B].includes(s.host))).toBe(true);
+  });
+
+  it('a moved Safe counter: the notice under the group and a warning at the end; it still passes', async () => {
+    const f = safes.find((x) => x.network === 'base')!;
+    const w = world((h) => {
+      for (const x of [BASE_A, BASE_B]) h[x]!.evm!.storage.get(f.address)!.set(slotKey(SAFE_NONCE_SLOT), word(f.nonce + 2));
+    });
+    const lines: string[] = [];
+    expect(await deployCheck(['sandbox-dev', '--only', 'reviewed-programs'], deps(w.fetch, lines))).toBe(0);
+    expect(lines.some((l) => l.startsWith(`  reviewed-programs  NOTICE reviewed-programs sodax-owner-safe-base: the transaction counter (nonce, slot 5) of the owner Safe ${f.address} on Base has moved since the record: it was ${f.nonce}, it is ${f.nonce + 2}`))).toBe(true);
+    expect(lines).toContain(`  reviewed-programs    Accept, once a person has read that: in scripts/lib/reviewed-programs-record.ts, change \`safe('base', { nonce: ${f.nonce} })\` to \`nonce: ${f.nonce + 2}\` (docs/operations.md "Sodax upgrade watch", "A notice").`);
+    expect(lines).toContain('warning: reviewed-programs: 1 notice above for a person to read (not failures; docs/operations.md "Sodax upgrade watch", "A notice")');
+    expect(lines.at(-1)).toMatch(/^OK: /u);
   });
 
   it('fails on an upgrade', async () => {

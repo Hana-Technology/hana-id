@@ -8095,8 +8095,13 @@ agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.
   close to each other; any difference, a disagreement, a stale or lagging provider or an empty answer fails, names the
   reviewed readings the program carries (every entry's `code` names all it relies on, the delivering asset manager on
   the other chain included; the partner fee row for the intents contract), and the runbook says to switch the
-  reviewed calls off (simpler approvals piece 6's `approvalWindow.reviewedPrograms`, once built) until a re-review. It
-  detects only when someone runs it; nothing alerts by itself until a watchdog probe exists. Until then a deployed
+  reviewed calls off (simpler approvals piece 6's `approvalWindow.reviewedPrograms`, once built) until a re-review. A
+  change undone between two runs (an upgrade and back, the MPC relay on and off) matches the record again; the check
+  also records the owner Safe's transaction counter (`nonce`) on Sonic and Base and the Stellar instance's last-change
+  ledger, and prints a notice, never a failure, when either has moved (D1140), so a person reads what the Safe or the
+  contract did in between before accepting the new value. That covers what the Safe executes and what writes the
+  Stellar instance; not a Safe module's calls (none is enabled, which the check compares) or the Stellar `Admin`
+  account's own transactions. It detects only when someone runs it; nothing alerts by itself until a watchdog probe exists. Until then a deployed
   window keeps showing the reviewed cards and the partner fee row after an upgrade: the window itself reads no chain. Not known (asked of
   Sodax, S4): who the signers are, and whether upgrades are announced.
 

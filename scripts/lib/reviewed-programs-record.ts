@@ -24,6 +24,14 @@
 // Sonic and Base. Core's reviewed calls name every record they rely on in
 // their `code` (packages/core/src/reviewed-programs.ts), the delivering asset manager on the other chain included.
 //
+// Two values are watched, not compared (D1140): the owner Safe's transaction counter (`nonce`) on each EVM network,
+// and the Stellar asset manager instance's last-change ledger (`lastModified`). Each moves when the Safe acts or the
+// instance is written, even when what was changed is changed back within one transaction, which a read at one block
+// can't see. When one has moved the check prints a NOTICE for a person to read, never a failure; once that person has
+// read what the Safe or the contract did, they accept the new value with a one-line edit of that number below
+// (docs/operations.md "Sodax upgrade watch", "A notice"). A new EVM network's Safe records its counter with
+// `safe('<network>', { nonce: <n> })`.
+//
 // The partner fee row (piece D, D1089) rests on the `sodax-intents` implementation and code hash below: core's
 // SODAX_FEE_READING pins the same two values (packages/core/test/reviewed-programs.test.ts holds them equal), so a new
 // value here changes that pin in the same PR, after the two people have read the new code's fee lines.
@@ -103,6 +111,12 @@ export interface SafeRecord {
   readonly guard: string;
   /** The fallback handler slot (called by the Safe, never acting as it; watched as one more change). */
   readonly fallbackHandler: string;
+  /**
+   * Slot 5: the Safe's transaction counter, how many transactions it has executed (D1140). Watched, not compared: when
+   * it has moved the check prints a notice naming the Safe's new transactions, never a failure. Accepted with a
+   * one-line edit once a person has read them.
+   */
+  readonly nonce: number;
 }
 
 /** A Stellar account's signing rules (a stored `Admin` that is an account). Signers sorted. */
@@ -128,6 +142,12 @@ export interface StellarContractRecord {
   readonly admin: string;
   /** When `admin` is an account: its signers and thresholds. */
   readonly adminAccount: StellarAccountRules | null;
+  /**
+   * The ledger the contract's instance entry was last written in (`lastModifiedLedgerSeq`, D1140): an upgrade, or any
+   * change to its instance storage, moves it. Watched, not compared: when it has moved the check prints a notice,
+   * never a failure. Accepted with a one-line edit once a person has read what changed it.
+   */
+  readonly lastModified: number;
 }
 
 /**
@@ -247,8 +267,11 @@ const proxy = (r: Omit<EvmProxyRecord, 'kind' | 'owner' | 'eip1967Admin' | 'eip1
 /** A hub asset token on Sonic: a UUPS proxy owned by the hub asset manager (the Safe upgrades it through `upgradeToken`). */
 const hubAsset = (r: { id: string; name: string; proxy: string; proxyCodeHash: string }): EvmProxyRecord =>
   proxy({ ...r, network: 'sonic', implementation: HUB_ASSET_IMPLEMENTATION, implementationCodeHash: HUB_ASSET_IMPLEMENTATION_CODE_HASH, owner: HUB_ASSET_MANAGER });
-/** The owner Safe's record on one EVM network of the record; `singleton` is its slot 0 (the code the Safe runs). */
-const safe = (network: ProgramNetwork, singleton: string = SAFE_L2_141): SafeRecord => ({
+/**
+ * The owner Safe's record on one EVM network of the record: `nonce` is its transaction counter (slot 5) as last
+ * accepted, `singleton` its slot 0 (the code the Safe runs; Safe v1.4.1's L2 singleton unless given).
+ */
+const safe = (network: ProgramNetwork, { nonce, singleton = SAFE_L2_141 }: { nonce: number; singleton?: string }): SafeRecord => ({
   kind: 'evm-safe',
   id: `sodax-owner-safe-${network}`,
   network,
@@ -260,6 +283,7 @@ const safe = (network: ProgramNetwork, singleton: string = SAFE_L2_141): SafeRec
   modules: [],
   guard: ZERO_ADDRESS,
   fallbackHandler: SAFE_FALLBACK_HANDLER,
+  nonce,
 });
 
 const NETWORKS = {
@@ -421,7 +445,8 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
     hubAsset({ id: 'sodax-hub-asset-stellar-xlm', name: 'Sodax hub asset: Stellar XLM', proxy: '0x8ac68af223907fb1b893086601a3d99e00f2fa9d', proxyCodeHash: HUB_ASSET_PROXY_CODE_HASH }),
     hubAsset({ id: 'sodax-hub-asset-stellar-usdc', name: 'Sodax hub asset: Stellar USDC', proxy: '0x348007b53f25a9a857ab8ea81ec9e3ccbcf440f2', proxyCodeHash: HUB_ASSET_PROXY_CODE_HASH }),
     hubAsset({ id: 'sodax-hub-asset-stellar-eurc', name: 'Sodax hub asset: Stellar EURC', proxy: '0x93d5d2382f302fa78350c18b4df3ee0bd09b3945', proxyCodeHash: HUB_ASSET_EURC_PROXY_CODE_HASH }),
-    safe('sonic'),
+    // Its nonce read 2026-12-16T19:58Z at Sonic block 84,201,745, both providers agreeing (D1140).
+    safe('sonic', { nonce: 449 }),
     proxy({
       id: 'sodax-asset-manager-base',
       name: 'Sodax Asset Manager',
@@ -456,7 +481,8 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
         { label: 'validatorsThreshold', slot: '0x4', value: numberWord(2) },
       ],
     },
-    safe('base'),
+    // Its nonce read 2026-12-16T19:58Z at Base block 71,303,780, both providers agreeing (D1140).
+    safe('base', { nonce: 22 }),
     {
       kind: 'stellar-contract',
       id: 'sodax-asset-manager-stellar',
@@ -476,6 +502,9 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
           { signer: 'GCF3DZX3OWDWATBIAGHTFRAJPQUJCLETOMKYY25UFO2KDJMGQO7IWI2A', weight: 1 },
         ],
       },
+      // The instance last written at ledger 64,329,098, read 2026-12-16T19:58Z at ledger 66,031,965, both providers
+      // agreeing (D1140). No digit separators: a notice quotes this line as it is.
+      lastModified: 64329098,
     },
   ],
   // First read 2026-12-15 (06:36Z: Sonic 84,106,936, Base 70,631,196, Stellar 66,005,064); read again, every record

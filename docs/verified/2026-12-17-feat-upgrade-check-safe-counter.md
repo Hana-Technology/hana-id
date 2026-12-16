@@ -1,0 +1,5 @@
+# Verified on 2026-12-17: `feat/upgrade-check-safe-counter`
+
+- `docs/operations.md`: "Sodax upgrade watch" (the watched counters, "A notice", what to do with one, the one-line accept edit and its exception to "never edit the record", the recorded nonces 449 on Sonic and 22 on Base and Stellar's last change at ledger 64,329,098, `safe(network, { nonce, singleton })`) and deploy-check's `reviewed-programs` row checked against `scripts/lib/reviewed-programs-check.ts`, `scripts/lib/reviewed-programs-record.ts`, `scripts/lib/deploy-check.ts` and a live run of `check-reviewed-programs sandbox-dev` (2026-12-16T19:58Z, both providers of each network agreeing; not merged, not deployed)
+- `docs/program-review.md`: "The upgrade check" bullet on the watched counters (notice, never a failure; accepted by a person, no re-review) checked against the same code (not merged)
+- `docs/security.md`: open issue (u), the counter notice and what it doesn't cover (a module's calls, the Stellar Admin account's own transactions) checked against `scripts/lib/reviewed-programs-check.ts` (not merged)

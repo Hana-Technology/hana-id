@@ -10,7 +10,12 @@ import {
   type RelayPasskeyAnswer,
   base64UrlDecode,
   base64UrlEncode,
+  ckdAppId,
+  decryptCkd,
   decryptRelayValue,
+  deriveWalletAddresses,
+  extractPrk,
+  newAppKey,
   followSlot,
   fromHex,
   identityKeyHex,
@@ -24,7 +29,7 @@ import {
 import { PASSKEY_ALG_ES256, ordinaryChallenge, passkeyAud, passkeyChallengeText, passkeyCred, passkeyKeyId, passkeySessionNonce, passkeySignedMessage, registeringChallenge } from '@hana-id/core/passkey';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { AFTERWORD_MS, BACKUP_NOTICES, LINK_LANDED_GAP_MS, LINK_LANDED_READS, backupEligible, linkLanded } from '../../src/vault/login.ts';
-import { Browser, EMAIL_ENV, ENV, START_MS as START, type EmailIssuer, type Google, type LoginRun, RPC_FALLBACK, SCOPE, type Tab, emailClaims, emailIssuer, enableEmail, google, partnerApproval, persisted, popupHello, readyTab, tokenClaims } from './harness.ts';
+import { Browser, EMAIL_ENV, ENV, START_MS as START, type EmailIssuer, type Google, type LoginRun, RPC_FALLBACK, SCOPE, type Tab, emailClaims, emailIssuer, enableEmail, google, partnerApproval, mpcAnswer, persisted, popupHello, readyTab, tokenClaims } from './harness.ts';
 
 let g: Google;
 let issuer: EmailIssuer;
@@ -583,6 +588,48 @@ describe('the backup at sign-up (email only, D1038)', () => {
     expect(typeof body.linkJwt).toBe('string');
     expect(body.linkImmediate).toBeUndefined();
     expect(accountOf(b, d)?.members.map((m) => [m.provider, m.sub, m.active])).toEqual([['email', E_SUB, true]]);
+  });
+
+  it('D1088: a sign-up carrying its backup counts as a link for instant sign-in: nothing let through, no record write (the same sign-up without one writes)', async () => {
+    const FP = '/v1/wallets/fingerprints';
+    for (const withBackup of [true, false]) {
+      const b = v7Browser();
+      b.backend.app = { ...b.backend.app, instantSignin: true, earlyAddresses: true };
+      for (const endpoint of [ENV.rpc, RPC_FALLBACK]) b.backend.viewLies.set(endpoint, (method) => (method === 'get_wallet_fingerprints' ? { generation: 1, entries: [] } : undefined));
+      b.backend.overrides.set('/v1/wallets/lookup', async () => new Response(JSON.stringify({ known: false, requestId: 'rq' }), { status: 200, headers: { 'content-type': 'application/json' } }));
+      const writes: unknown[] = [];
+      b.backend.overrides.set(FP, async (call) => {
+        writes.push(call.body);
+        return new Response(JSON.stringify({ fingerprints: [], requestId: 'rq' }), { status: 200, headers: { 'content-type': 'application/json' } });
+      });
+      const d = esDevice();
+      const path = `${SCOPE}#passkey#${subOf(d)}#0`;
+      const appKey = newAppKey();
+      const key = deriveWalletAddresses(extractPrk(decryptCkd(mpcAnswer(appKey.publicKey.AppPublicKeyPV.pk1, path), appKey.a, ckdAppId(ENV.signer, path), ENV.ckdNetworkKey)));
+      b.backend.walletRecord = () => ({ recorded: true, fingerprints: (['stellar', 'evm', 'near'] as const).map((chain) => ({ chain, address: key[chain], state: 'pending', salt: '11'.repeat(32) })) });
+      const works: Promise<unknown>[] = [];
+      const results: unknown[] = [];
+      const t = await readyTab(b, { googleJwk: g.jwk, env: SIGNUP_ENV(), sdk: SDK, options: { earlyTrack: (w) => void works.push(w), earlyObserver: { onResult: (r) => results.push(r), onOutcome: () => undefined } } });
+      tabs.push(t);
+      const { run, pending } = await start(t);
+      await signUp(t, run, await signIn(d, run, { form: 'registering' }), withBackup ? await backupToken(t, run, nonceOf(run, d)) : undefined);
+      expect((await pending).error).toBeUndefined();
+      await persisted(t);
+      await t.waitUntil(() => b.backend.count('/v1/wallets/record') === 1, 'the record');
+      for (let i = 0; i < 5; i++) await Promise.allSettled(works);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(b.backend.calls.filter((c) => c.path === '/v1/wallets/lookup').length, `lookup, backup ${withBackup}`).toBe(1);
+      // Nothing let through either way (a sign-up is `new`: never an address); only the sign-up without a link writes.
+      expect(results.every((r) => (r as { kind: string }).kind !== 'found')).toBe(true);
+      if (withBackup) {
+        expect(b.backend.signupLinks.map((l) => l.outcome)).toEqual(['linked']);
+        expect(writes).toEqual([]);
+      } else {
+        expect(b.backend.signupLinks).toEqual([]);
+        await t.waitUntil(() => writes.length === 1, 'the write');
+        expect(writes).toHaveLength(1);
+      }
+    }
   });
 
   it('refused before anything is sent: another nonce, an address with a wallet or in an account; Continue signs up without it', async () => {

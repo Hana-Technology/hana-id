@@ -1913,3 +1913,27 @@ fn migrate_refuses_a_v5_layout_that_claims_another_version() {
     expect_panic("Unexpected state version", || drop(HanaSigner::migrate()));
     // That only the contract itself may call it (`#[private]`) is the runtime's to show: the sandbox tests.
 }
+
+/// D1088 (passkey instant sign-in, option A): a passkey session records its wallet's fingerprints exactly as a token's
+/// does, under the passkey's own path, with no contract change: `record_wallet_fingerprints` asks only for a live session
+/// and its key's signature over that session's path, whatever the provider in it.
+#[test]
+fn a_passkey_session_records_its_wallet_fingerprints_under_its_own_path() {
+    use crate::fingerprints::{write_payload, WRITE_COUNTER};
+    use crate::{WalletFingerprint, FINGERPRINT_GENERATION};
+    let key = Passkey::es(1);
+    let mut c = signed_up(passkey_setup(), &key, 8);
+    let path = path_of(&c, 8);
+    assert_eq!(path, format!("s1#passkey#{}#0", key.sub()));
+    let entries: Vec<WalletFingerprint> = ["stellar", "evm", "near"].iter().map(|ch| WalletFingerprint { chain: (*ch).into(), entry: [7; 32] }).collect();
+    let sig = session_sig(8, WRITE_COUNTER, &write_payload(ME, &path, FINGERPRINT_GENERATION, 1, &entries));
+    ctx(RELAYER, NOW_MS);
+    let written = c.record_wallet_fingerprints(pk(8), sig, 1, entries.clone());
+    assert_eq!(written, vec!["recorded"; 3]);
+    assert_eq!(c.get_wallet_fingerprints(path.clone(), 1).entries, entries);
+    // A later passkey sign-in (another session of the same key) reads the same record for the same path.
+    let (c, err) = login_now(c, &key.proof(&sess(9).claims(false)), sess(9));
+    assert_eq!(err, None);
+    assert_eq!(path_of(&c, 9), path);
+    assert_eq!(c.get_wallet_fingerprints(path, 1).entries, entries);
+}

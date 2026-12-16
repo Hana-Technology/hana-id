@@ -45,8 +45,9 @@ describe('stage lists', () => {
   });
 
   it('`loading` (D1009) is added only while the record has room: a full record is left as it is, so a released SDK never refuses it', () => {
-    expect(LOGIN_TIMING_IF_ROOM).toEqual(['loading']);
+    expect(LOGIN_TIMING_IF_ROOM).toEqual(['loading', 'early']);
     expect(LOGIN_TIMING_DETAILS).toContain('loading');
+    expect(LOGIN_TIMING_DETAILS).toContain('early');
     expect(timingIfRoom({ chain: 5 }, 'loading', 7)).toEqual({ chain: 5, loading: 7 });
     const names = Array.from({ length: TIMINGS_MAX_KEYS }, (_, i) => String.fromCharCode(97 + (i % 26)).repeat(1 + Math.floor(i / 26)));
     const almost = Object.fromEntries(names.slice(1).map((k) => [k, 1]));
@@ -57,6 +58,9 @@ describe('stage lists', () => {
     expect(isTimings(timingIfRoom(full, 'loading', 7))).toBe(true);
     // Already there: replaced, not counted twice.
     expect(timingIfRoom({ ...almost, loading: 1 }, 'loading', 7).loading).toBe(7);
+    // D1088's `early` likewise: added with room, never past the limit.
+    expect(timingIfRoom({ chain: 5 }, 'early', 3)).toEqual({ chain: 5, early: 3 });
+    expect(timingIfRoom(full, 'early', 3)).toBe(full);
   });
 });
 

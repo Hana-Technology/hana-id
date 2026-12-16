@@ -155,9 +155,10 @@ export const recordKey = (p: Pick<TestPasskey, 'cred' | 'keyId'>): string => `${
  * in force, the two passkey views in the shapes passkey/chain.ts reads, and the combined call for a passkey proof: the
  * session is stored (so `session_key_in_use` and a replay behave as on chain) and the CKD answers. It does not check
  * the proof: the API's own check is what these tests are about, and `refuseWith` stands in for a contract refusal.
+ * `opts` are chain()'s (`fingerprints: true` for a v5 contract's fingerprint views, D1088).
  */
-export function passkeyChain(scope: string, known: TestPasskey[] = []): PasskeyChain {
-  const near = Object.assign(chain(), {
+export function passkeyChain(scope: string, known: TestPasskey[] = [], opts: Parameters<typeof chain>[1] = {}): PasskeyChain {
+  const near = Object.assign(chain({}, opts), {
     passkeyOrigins: [[RP_ID, RP_ORIGIN]] as [string, string][],
     pendingPasskeyOrigins: [] as unknown[],
     passkeyRecords: new Map<string, { alg: number; key: string }>(known.map((p) => [recordKey(p), { alg: p.alg, key: hex(p.key) }])),

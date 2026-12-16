@@ -3199,6 +3199,19 @@ holds to:
 - **Signatures before cost.** Every vault route verifies the session key's signature over its own domain-separated
   message (core `messages.ts`, tested prefix-free against every other `hana-id…` text and every contract message)
   before any chain read, budget or D1 write; the lookup also checks the token and that its nonce is this session's.
+- **A passkey proof in the lookup (D1088).** Taken only with passkeys on in the env and the app signing in by passkey.
+  Its form, this app's passkey audience, its expiry and its nonce (this session's) are checked with no chain read;
+  then the session key's signature over the lookup; only then the proof is verified as `/v1/login` verifies it (the
+  passkey settings, an ordinary proof's record on both RPC providers agreeing). A copied proof (public in its sign-in
+  transaction) is worth nothing without the session key its nonce names, and costs no chain read. A passkey whose
+  removal is in force or due in the scope (read on two providers, agreeing; unread counts as removed) gets `{known:
+  false}`. `/v1/login`'s per-app passkey stop (it exists for a verifier that accepts what the contract would refuse,
+  and the lookup has no contract behind it) and the address's block after a verifier mismatch apply too, before any
+  chain read; each, and a read of either that fails, is `{known: false}` (no "paused" or "rate limited": it tells a
+  caller no more than a wallet with no record). A registering proof (a sign-up: no record, no wallet) is `{known:
+  false}` right after the session signature, before any chain read or budget, since a fresh key is a free identity
+  and the lookup has none of `/v1/login`'s first-time caps. The budgets, the path from the chain and the rows rules
+  are the token's, unchanged. Tests: `apps/api/test/passkey-lookup.test.ts`.
   The one exception is the write, whose signed message names the session's path, which only the chain has: it reads the
   session first, once, with no retry (an unknown key costs one read), then checks the signature.
   None spends the app's vault quota (anyone could spend it before proving anything); each has its own per-session-key
@@ -3428,6 +3441,11 @@ What the vault holds to (`architecture.md` "Instant sign-in: the vault's early c
 - **Off means off.** Without the env's switch on in this sign-in's GET /v1/app answer (`instantSignin: true`; any
   other value, `earlyAddresses: true` alone, absent, or no second provider), not one extra request is made and the
   sign-in's requests are the same as before. An unlock never makes one.
+- **A passkey sign-in (D1088) gets the same part, under every rule here**, started only after the passkey's answer
+  passed the vault's check and every notice it led to was answered: nothing early while a removal of the passkey
+  waits, even after `keep` (then no early part and no record write; the Tech Lead, 2026-12-16), nothing at all for a
+  removed passkey or a refused proof. A sign-up carrying its backup counts as a link
+  (nothing early, no write). Tests: `packages/web/test/vault/early-passkey.test.ts`.
 - **The page only with the app's setting.** With the env's switch alone the result is for the sign-in window's lines:
   nothing is sendable, a caller's "sent to page" is ignored, and a mismatch never refuses or reports a discard.
 - **Never one provider alone.** The identity, a member's root and every fingerprint entry are read on each provider

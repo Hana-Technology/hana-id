@@ -12018,8 +12018,9 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
   the reason it can't be reached (`where` lists the places it applies to; a place not listed still fails). Since
   D857 there is no nightly run on `next`, so CI re-checks advisories only on a push or a PR (with `develop` frozen,
   that means `next`'s pushes and PRs); an advisory published on a quiet day waits for the next one. GitHub's
-  Dependabot alerts are on for the repository (read 2026-11-18) and report new advisories against the lockfiles in
-  between. **serde_json 1.0.157 (D975, D981), done 2026-12-14** (branch `chore/contracts-serde-json-1-0-157`):
+  Dependabot alerts report new advisories against the lockfiles in between: **on** since 2026-12-16 (turned on by the
+  Tech Lead; `gh api repos/Hana-Technology/hana-id/vulnerability-alerts` answers 204). Alerts only: Dependabot
+  security updates (automatic PRs) stay off (`security.md` OPER-9). **serde_json 1.0.157 (D975, D981), done 2026-12-14** (branch `chore/contracts-serde-json-1-0-157`):
   `contracts/hana-signer`, `contracts/mock-mpc`, `contracts/integration-tests` and `contracts/webauthn-probe` moved
   from 1.0.154 by `cargo update -p serde_json --precise 1.0.157` (crates.io: published 2026-12-07T03:08:15Z, so 7 days
   old at 2026-12-14 03:08 UTC; nothing else moved, and the probe's lockfile is still a subset of hana-signer's). Those
@@ -12034,6 +12035,14 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
   reach and were renewed with fresh reasons: RUSTSEC-2026-0382 (rustls-webpki) to 2027-02-28, the others to
   2027-03-31. The rustls and rustls-webpki fixes need the sandbox tests on near-workspaces 0.24 (near-crypto 0.38,
   near-sandbox 0.4, Rust 1.95), a test-harness move of its own. No new advisory: 33 read, 33 triaged.
+  **Re-checked 2026-12-16** (branch `chore/dep-audit-renew-2026-12`): 21 advisories, 21 triaged, 0 failing; every
+  entry still matches a finding in each place it lists, so none was pruned, and none falls due before 2027-02-28
+  (RUSTSEC-2026-0382), so none was re-dated. No fix came in reach: no newer elliptic (6.6.1) or @near-js/crypto
+  (2.5.1), no patch on curve25519-dalek 4.1, crypto-bigint 0.5, rsa 0.9, near-crypto 0.37 or near-workspaces 0.23
+  (crates.io, read 2026-12-16), and the reachability checks behind each reason still hold (the `cargo tree` queries
+  in the entries, the secp256k1 shims and their aliases, the pinned toolchains). The rustls and rustls-webpki entries
+  still wait on near-workspaces 0.24 (0.24.2 published 2026-12-10, Rust 1.95, near-sandbox 0.4), which should land
+  before 2027-02-28.
 - **CI: ready, switched on by the Tech Lead** (D857, amending D387). The workflow was disabled in GitHub on 2026-11-05
   to save billed minutes while the repository was private (D387). The repository is public now, and `ci.yml` is set
   up to cost nothing; until the Tech Lead enables it, it stays `disabled_manually` and runs nothing, and `pnpm verify`

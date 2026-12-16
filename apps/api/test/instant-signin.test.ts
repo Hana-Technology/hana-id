@@ -3291,7 +3291,7 @@ describe('the hourly count of records written (the alerts piece)', () => {
 
   it('the API’s hourly run makes the check for the hour before it (wired in `scheduled`)', async () => {
     await setup();
-    const at = Date.UTC(2025, 0, day, 13, 0); // The hourly run at 13:00 (D1077: minute 0 only) checks 12:00 to 13:00.
+    const at = Date.UTC(2025, 0, day, 13, 10); // The hourly run at 13:10 (D1141: minute 10 only) checks 12:00 to 13:00.
     await wrote(RECORD_SPIKE_MIN + 1, Date.UTC(2025, 0, day, 12, 30));
     const ctx = createExecutionContext();
     await worker.scheduled(createScheduledController({ cron: '0 * * * *', scheduledTime: at }), env, ctx);
@@ -3306,7 +3306,7 @@ describe('the hourly count of records written (the alerts piece)', () => {
     for (const level of ['log', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...a: unknown[]) => void lines.push(a.map(String).join(' ')));
     const { db } = countingDb({ match: 'COUNT(*) AS n FROM wallet_fingerprints', error: 'D1_ERROR: boom' });
     const ctx = createExecutionContext();
-    await expect(worker.scheduled(createScheduledController({ cron: '0 * * * *', scheduledTime: Date.UTC(2025, 0, day, 14, 0) }), { ...env, DB: db }, ctx)).resolves.toBeUndefined();
+    await expect(worker.scheduled(createScheduledController({ cron: '0 * * * *', scheduledTime: Date.UTC(2025, 0, day, 14, 10) }), { ...env, DB: db }, ctx)).resolves.toBeUndefined();
     await waitOnExecutionContext(ctx);
     const text = lines.join('\n');
     expect(text).toMatch(/fingerprint_record_volume[^\n]*internal|internal[^\n]*fingerprint_record_volume/u);

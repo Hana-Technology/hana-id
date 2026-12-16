@@ -351,7 +351,8 @@ describe('the hourly guarded-change job', () => {
   it('runs on the hourly cron run, beside the other jobs', async () => {
     chain({});
     const app = await seedApp();
-    const T0 = Date.UTC(2026, 10, 2, 10, 0, 30);
+    // The hourly run is the one at minute 10 (D1141).
+    const T0 = Date.UTC(2026, 10, 2, 10, 10, 30);
     const id = await propose(app, { kind: 'origin_add', origin: `https://${uid()}.example.com`, activeFrom: T0 - 1 });
     at(T0);
     const ctx = createExecutionContext();

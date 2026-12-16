@@ -228,6 +228,25 @@ export function judgeStrictDeploy(r: RunResult, deploys: number, fallback: strin
   return { ok: false, why: strictStopWhy(worker), strict: { worker, reason, partly } };
 }
 
+/**
+ * D1141: every API cron job runs on its own minutes of the one-minute trigger (apps/api/scripts/gen-wrangler.ts), so a
+ * Worker left with another schedule (`*\/15`, set by hand: triggers are the Worker's settings, not its version) would
+ * silently skip most of them. `wrangler deploy` replaces the schedules with the config's and prints each as
+ * `schedule: <cron>` (wrangler 4.151.1, under "Deployed … triggers"); its absence means the PUT failed or wrangler
+ * changed.
+ */
+export const API_CRON = '* * * * *';
+const SCHEDULE_LINE = /^\s*schedule: (.+?)\s*$/gmu;
+
+/** The API's deploy: as `base` judged it, and its output must show exactly the one-minute trigger. */
+export function judgeApiDeploy(r: RunResult, base: Verdict): Verdict {
+  if (!base.ok || r.unseen) return base;
+  const schedules = [...r.output.matchAll(SCHEDULE_LINE)].map((m) => m[1]);
+  if (schedules.length === 1 && schedules[0] === API_CRON) return base;
+  const saw = schedules.length ? schedules.map((c) => `"${c}"`).join(', ') : 'none';
+  return { ok: false, why: `wrangler did not show the API's one-minute trigger ("schedule: ${API_CRON}"; it showed ${saw}): most cron jobs would not run. See docs/operations.md "The API cron's call budget"` };
+}
+
 /** The admin's gen: as any gen, and with a usage ledger it must print "feed and watcher: on". */
 export function judgeAdminGen(r: RunResult, o: { ledger?: boolean } = {}): Verdict {
   const v = judgeCommand(r, 'gen', o);
@@ -413,7 +432,7 @@ export function planSteps(m: Manifest, o: { treeClean: () => boolean; fetch?: ty
   // `wrangler deploy`); the pages' script runs two deploys, so it has its own strict twin, `deploy:pages:strict`.
   const deploy = (app: string, script = 'deploy') => (!strict ? pnpm('--filter', `@hana-id/${app}`, 'run', script) : script === 'deploy:pages' ? pnpm('--filter', `@hana-id/${app}`, 'run', 'deploy:pages:strict') : pnpm('--filter', `@hana-id/${app}`, 'run', script, '--strict'));
   add('files', 'deploy files', 'deploy', cmd(deploy('files'), main), genSkip.files);
-  add('api', 'deploy api', 'deploy', cmd(deploy('api'), main), null);
+  add('api', 'deploy api', 'deploy', cmd(deploy('api'), main), null, (r) => judgeApiDeploy(r, strict ? judgeStrictDeploy(r, 1, 'the api Worker') : judgeDeploy(r, 1)));
   const pagesSkip = m.vaultOrigin && m.authOrigin ? null : missing('vaultOrigin and authOrigin');
   // A read, not a deploy: the live API (just deployed, or already there with --only pages / --from pages) must answer
   // the pages' relay route before they go live (D984; PR 243's review).

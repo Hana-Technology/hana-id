@@ -473,7 +473,7 @@ describe('identity token counts into the ledger (hourly)', () => {
     expect(lines.map((l) => [l.event, l.code])).toEqual([['identity_usage_sync_failed', 'connection']]);
   });
 
-  it('the hourly cron run copies them; the quarter-hourly runs don’t', async () => {
+  it('the run at minute 1 copies them (D1141); the others, :00 and the quarter hours included, don’t', async () => {
     const app = await seedApp();
     await env.DB.prepare('INSERT INTO identity_usage (app_id, day, tokens) VALUES (?1, ?2, 3)').bind(app.id, day(0)).run();
     // A chain whose issuer keys match Google's JWKS, so the run's other jobs have nothing to do.
@@ -486,8 +486,11 @@ describe('identity token counts into the ledger (hourly)', () => {
       await waitOnExecutionContext(ctx);
     };
     await run(hour + 15 * 60_000);
-    expect(ledger.identity.filter((r) => r.app_id === app.id)).toEqual([]);
     await run(hour);
+    await run(hour + 10 * 60_000);
+    expect(ledger.identity.filter((r) => r.app_id === app.id)).toEqual([]);
+    expect(ledger.partitionCalls).toEqual([]);
+    await run(hour + 60_000);
     expect(ledger.identity.filter((r) => r.app_id === app.id).map((r) => r.tokens)).toEqual([3]);
     // The same hourly run keeps the ledger's partitions 12 months ahead (migrations-usage 0003); the quarter's didn't.
     expect(ledger.partitionCalls).toEqual([USAGE_PARTITION_MONTHS]);

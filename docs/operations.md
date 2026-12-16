@@ -9153,7 +9153,11 @@ Ethereum, 24 ledgers on Stellar: about two minutes on most, about 12 seconds on 
 speed), so a provider stuck on an old state can't pass.
 The EVM reads are then made at one block, the lower of the two latest, which both providers must name by the same
 hash. Stellar's reads are of the latest state (Soroban RPC can't read an older one); the ledgers both answers come
-from must be within the same gap.
+from must be within the same gap. A call a provider refuses (a JSON-RPC error) or answers with HTTP 429 or 5xx is
+asked once more of the same provider with the same parameters (the same block), and the second answer is judged as
+the first; a second refusal fails. A timeout, an unreachable provider, another HTTP status or a malformed, empty or
+oversized answer is not asked again. (One run during PR 509's review had PublicNode's Ethereum endpoint refuse one
+`eth_getCode`; four later runs and 80 probe calls to it all answered, so no second provider was changed.)
 
 The networks are the record's own (`networks`, keyed `sonic` and then each Sodax spoke network by its id in
 `packages/core/src/sodax-networks.ts`: `base`, `stellar`, `arbitrum`, `optimism`, `polygon`, `bnb`, `avalanche`,

@@ -102,8 +102,25 @@ export function codeHash(code: string, what: string): string {
   return `0x${bytesToHex(keccak_256(hexToBytes(code.slice(2))))}`;
 }
 
-/** One JSON-RPC call; throws ProgramReadError naming the provider's host and the method. The result is never empty. */
+/**
+ * One JSON-RPC call; throws ProgramReadError naming the provider's host and the method. The result is never empty.
+ * A refusal (a JSON-RPC error) or an HTTP 429 or 5xx is asked once more of the same provider, at the same block: one
+ * real run had PublicNode's Ethereum endpoint refuse one `eth_getCode` once (PR 509's review; 80 of 80 answered when
+ * probed after). The second answer is judged exactly as the first; a second refusal fails as before. A timeout, a
+ * malformed, empty or oversized answer is not asked again.
+ */
 async function rpc(fetchFn: typeof fetch, url: string, method: string, params: unknown): Promise<unknown> {
+  try {
+    return await rpcOnce(fetchFn, url, method, params);
+  } catch (e) {
+    if (!(e instanceof ProgramReadError) || !RETRIED.test(e.message)) throw e;
+    return rpcOnce(fetchFn, url, method, params);
+  }
+}
+/** The failures `rpc` asks again: a JSON-RPC refusal, HTTP 429 and HTTP 5xx. */
+const RETRIED = /: (?:refused \(error(?: -?\d+)?\)|HTTP (?:429|5\d\d))$/u;
+
+async function rpcOnce(fetchFn: typeof fetch, url: string, method: string, params: unknown): Promise<unknown> {
   const label = providerLabel(url);
   let res: Response;
   try {

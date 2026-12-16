@@ -777,6 +777,40 @@ describe('the two providers must agree', () => {
     expect(r.failures.some((f) => /sodax-asset-manager-stellar: the two providers disagree \(wasmHash/u.test(f))).toBe(true);
   });
 
+  it('a refusal or an HTTP 429 or 5xx is asked once more of the same provider; a second one, a timeout or a bad answer is not (PR 509: PublicNode Ethereum refused one eth_getCode once)', async () => {
+    const [ethA] = EVM_HOSTS.ethereum!;
+    const rl = RECORD.programs.find((p): p is EvmProxyRecord => p.id === 'sodax-rate-limit-ethereum')!;
+    const isTarget = (m: string, p: unknown) => m === 'eth_getCode' && (p as string[])[0] === rl.proxy;
+    const refuse = () => Response.json({ jsonrpc: '2.0', id: 1, error: { code: -32603, message: 'internal error' } });
+    // Refused once, then answered: passes, read twice of the same provider at the same block.
+    let n = 0;
+    const once = world((h) => (h[ethA]!.raw = (m, p) => (isTarget(m, p) && n++ === 0 ? refuse() : undefined)));
+    expect((await check(once)).failures).toEqual([]);
+    const asked = once.seen.filter((x) => x.host === ethA && isTarget(x.method, x.params));
+    expect(asked).toHaveLength(2);
+    expect(asked[0]!.params).toEqual(asked[1]!.params);
+    // HTTP 503 then 429 once each, on other calls: still passes.
+    for (const status of [503, 429]) {
+      let k = 0;
+      const busy = world((h) => (h[ethA]!.raw = (m, p) => (isTarget(m, p) && k++ === 0 ? new Response('busy', { status }) : undefined)));
+      expect((await check(busy)).failures, String(status)).toEqual([]);
+    }
+    // Refused twice: fails closed exactly as before, and is not asked a third time.
+    const twice = world((h) => (h[ethA]!.raw = (m, p) => (isTarget(m, p) ? refuse() : undefined)));
+    const r = await check(twice);
+    expect(r.failures).toContain(`reviewed-programs ${rl.id}: ${ethA} eth_getCode: refused (error -32603)`);
+    expect(twice.seen.filter((x) => x.host === ethA && isTarget(x.method, x.params))).toHaveLength(2);
+    // A malformed or empty answer, or a provider that can't be reached, is not asked again.
+    for (const [what, answer] of [['empty', () => Response.json({ jsonrpc: '2.0', id: 1, result: '0x' })], ['not JSON', () => new Response('<html>')], ['HTTP 404', () => new Response('no', { status: 404 })]] as const) {
+      const bad = world((h) => (h[ethA]!.raw = (m, p) => (isTarget(m, p) ? answer() : undefined)));
+      expect((await check(bad)).failures.length, what).toBeGreaterThan(0);
+      expect(bad.seen.filter((x) => x.host === ethA && isTarget(x.method, x.params)), what).toHaveLength(1);
+    }
+    const down = world((h) => (h[ethA]!.down = true));
+    await check(down);
+    expect(down.seen.filter((x) => x.host === ethA && x.method === 'eth_chainId')).toHaveLength(1);
+  });
+
   it('a provider down, refusing, on another chain or network: the check needs both', async () => {
     const down = await check(world((h) => (h[BASE_B]!.down = true)));
     expect(down.failures).toContain(`reviewed-programs Base: ${BASE_B} eth_chainId: unreachable`);

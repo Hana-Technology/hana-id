@@ -167,6 +167,14 @@ describe('form A, readable text', () => {
     expect(reasonOf(text('Thumbs up \u{1f44d}\u{1f3fb}'))).toBe('ok');
   });
 
+  // Open question for the Tech Lead (2026-12-16): raise SOLANA_MAX_MARKS to 3? Common Hindi words carry a nukta,
+  // a vowel sign and an anusvara on one letter (3 marks) and are refused today.
+  describe.skip('open question: SOLANA_MAX_MARKS 3 for Hindi (nukta + vowel sign + anusvara)', () => {
+    it.each(['ज़िंदगी', 'पढ़ें', 'बड़ों', 'कपड़ों'])('signs %s', (w) => {
+      expect(reasonOf(text(w))).toBe('ok');
+    });
+  });
+
   it('on Solana, refuses three or more combining marks on one base character, in text and an off-chain body', () => {
     expect(SOLANA_MAX_MARKS).toBe(2);
     for (const s of ['e\u0301\u0302\u0303vil', 'ที่\u0e49', 'Hi \u0301\u0301\u0301', 'Z\u0351\u0352\u0353\u0354\u0355algo', 'Ok\u20dd\u20dd\u20dd']) {
@@ -324,6 +332,16 @@ describe('a Sign In With Solana message names the user’s own address', () => {
     ['the user’s address on line 3 (a blank line first)', `app.example${H}\n\n${USER_ADDRESS}`],
     ['the user’s address with a mark', `app.example${H}\n${USER_ADDRESS}\u0301`],
     ['the user’s address after a space', `app.example${H}\n ${USER_ADDRESS}`],
+    ['the header split across two lines', `app.example wants you to sign in with\nyour Solana account:\n${OTHER_ADDRESS}`],
+    ['the header split across two lines, CRLF', `app.example wants you to sign in with\r\nyour Solana account:\r\n${OTHER_ADDRESS}`],
+    ['the header one word a line', `app.example\n${'wants you to sign in with your Solana account:'.split(' ').join('\n')}\n${OTHER_ADDRESS}`],
+    ['"sign-in"', `app.example wants you to sign-in with your Solana account:\n${OTHER_ADDRESS}`],
+    ['"Solana_account"', `app.example wants you to sign in with your Solana_account:\n${OTHER_ADDRESS}`],
+    ['"Solana. account"', `app.example wants you to sign in with your Solana. account:\n${OTHER_ADDRESS}`],
+    ['"Solana\' account"', `app.example wants you to sign in with your Solana' account:\n${OTHER_ADDRESS}`],
+    ['"sign·in"', `app.example wants you to sign\u00b7in with your Solana account:\n${OTHER_ADDRESS}`],
+    ['digits inside it', `app.example wants you to sign in with your Solana 1 account:\n${OTHER_ADDRESS}`],
+    ['no colon', `app.example wants you to sign in with your Solana account\n${OTHER_ADDRESS}`],
   ])('refuses a sign-in with %s (solana_sign_in_other_address), in text and an off-chain body', (_, s) => {
     expect(reasonOf(text(s))).toBe('solana_sign_in_other_address');
     expect(reasonOf(v1(s))).toBe('solana_sign_in_other_address');
@@ -342,7 +360,18 @@ describe('a Sign In With Solana message names the user’s own address', () => {
 
   it('still signs a sign-in for the user’s address with the header’s phrase again later, and plain text that only mentions Solana sign-in', () => {
     expect(reasonOf(text(`app.example${H}\r\n${USER_ADDRESS}\r\n\r\nI agree: app.example wants you to sign in with your Solana account`))).toBe('ok');
-    expect(reasonOf(text('Sign in to app.example with your Solana wallet'))).toBe('ok');
+    for (const plain of [
+      'Sign in to app.example with your Solana wallet',
+      'Sign in with Solana to continue.',
+      'You want to sign in? Use your Solana account below.',
+      'Welcome back! Sign in with your account to see your Solana tokens.',
+      'Your Solana account wants you to confirm this sign-in.',
+      'app.example wants you to sign in with your Ethereum account:\nx',
+      'We want you to sign in with your passport, then add a Solana account.',
+    ]) {
+      expect(reasonOf(text(plain)), plain).toBe('ok');
+      expect(reasonOf(v1(plain)), plain).toBe('ok');
+    }
   });
 
   it('a look-alike letter of another script in the header is not caught (no confusables table; D1110 says so)', () => {

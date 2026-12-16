@@ -331,6 +331,7 @@ describe('solana_signMessage', () => {
       [utf8('Pay 1\rPay 100'), 'solana_message_not_text'],
       [utf8(`app.example wants you to sign in with your Solana account: \n${base58.encode(RECIPIENT)}`), 'solana_sign_in_other_address'],
       [utf8(`Hello\napp.example wants you to sign in with your Solana account:\n${s.addresses.solana}`), 'solana_sign_in_other_address'],
+      [utf8(`app.example wants you to sign-in with\nyour Solana account:\n${base58.encode(RECIPIENT)}`), 'solana_sign_in_other_address'],
       [utf8(`app.example wants you to sign in with your Solana account:\n${base58.encode(RECIPIENT)}\n\nNonce: 1`), 'solana_sign_in_other_address'],
       [utf8(`app.example wants you to sign in with your Solana account:\r\n${base58.encode(RECIPIENT)}\r\n`), 'solana_sign_in_other_address'],
       [utf8('app.example wants you to sign in with your Solana account:'), 'solana_sign_in_other_address'],

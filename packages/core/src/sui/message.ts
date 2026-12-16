@@ -19,8 +19,8 @@
 //   4. valid UTF-8 and readable by the strict text rule Solana's messages use (solana/message.ts readableText: the
 //      everyday display-safe rule, and no default-ignorable code point, no blank-looking character and no more than
 //      two combining marks on one letter), so unreadable bytes are refused, never shown raw (`sui_message_not_text`);
-//   5. a message that reads as a Sui sign-in on any line once loosened (Solana's detector, signInHeaderIn) has the
-//      exact header on its first line (`sui_message_not_text` too: no new words, D1112 point 10).
+//   5. a message whose letters hold the Sui sign-in header's words anywhere (Solana's detector, signInHeaderIn) has
+//      the exact header on its first line (`sui_message_not_text` too: no new words, D1112 point 10).
 // No first-byte rule: Solana's is about transactions, which the intent rules out here.
 //
 // Pure, synchronous and Sui-SDK free (the official library is a dev dependency of the tests only). The same function
@@ -103,7 +103,8 @@ export function suiPersonalMessageSigningDigest(message: Uint8Array): Bytes {
  */
 export const SUI_SIGN_IN_FIRST_LINE_END = ' wants you to sign in with your Sui account:';
 
-// The header's words as Solana's loose detector compares them (solana/message.ts signInHeaderIn): lower case, no spaces.
+// The header's words as Solana's loose detector compares them (solana/message.ts signInHeaderIn): letters only, lower
+// case.
 const LOOSE_SUI_HEADER = 'wantsyoutosigninwithyoursuiaccount';
 
 /**
@@ -118,9 +119,9 @@ export function suiSignInDomain(text: string): string | null {
 }
 
 /**
- * Detect loosely, accept strictly (as Solana's, D1110): a message that reads as a Sui sign-in on any line once
- * loosened is signed only when its first line ends exactly with the header, so the window's sign-in line and its
- * site warning are never skipped by a respelled header.
+ * Detect loosely, accept strictly (as Solana's, D1110): a message whose letters, read over the whole text, hold the
+ * Sui sign-in header's words is signed only when its first line ends exactly with the header, so the window's
+ * sign-in line and its site warning are never skipped by a respelled or split header.
  */
 function signInNotExact(text: string): boolean {
   return signInHeaderIn(text, LOOSE_SUI_HEADER) && suiSignInDomain(text) === null;

@@ -1,0 +1,139 @@
+// The console's data: each route's read, with the real dependencies (this checkout's git, public HTTPS and NEAR RPC
+// reads, the run records), a short cache so several tabs don't multiply the reads, and the wrangler reads in a child
+// process (./wrangler-read.ts) one at a time per env.
+import { spawn } from 'node:child_process';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { repoRoot } from '@hana-id/env';
+import { gitIn } from '@hana-id/scripts/verify-stamp.mjs';
+import type { GitRun } from '@hana-id/scripts/lib/deploy-env.ts';
+import { readContract } from './contract.ts';
+import { consoleEnvs, consoleManifest } from './envs.ts';
+import { deployTags } from './git.ts';
+import { readLanded } from './landed.ts';
+import { logTail, readRuns } from './runs.ts';
+import type { ConsoleData } from './server.ts';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+export const WRANGLER_READ = join(HERE, 'wrangler-read.ts');
+/** The longest the wrangler reads may take (several wrangler runs, each a login check and a read). */
+export const WRANGLER_TIMEOUT_MS = 180_000;
+
+/** The wrangler reads running now, by process group (each child leads its own). */
+const running = new Set<number>();
+
+/** Stops a child's whole process group (the child, wrangler, and anything wrangler started): nothing is left behind. */
+function killGroup(pid: number, signal: NodeJS.Signals): void {
+  try {
+    process.kill(-pid, signal);
+  } catch {
+    // already gone
+  }
+}
+
+/** Stops every wrangler read still running (the console's Ctrl-C: they are in their own process groups). */
+export function stopWranglerReads(): void {
+  for (const pid of running) killGroup(pid, 'SIGTERM');
+}
+
+/**
+ * Runs ./wrangler-read.ts for the env as a child of this node (with tsx's loader) and returns the JSON it printed. The
+ * child leads a process group of its own, so on the time limit the whole group is stopped, wrangler included (PR 441's
+ * review, L4): SIGTERM, then SIGKILL after `graceMs`.
+ */
+export function runWranglerRead(env: string, o: { file?: string; timeoutMs?: number; graceMs?: number; execArgv?: string[] } = {}): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [...(o.execArgv ?? process.execArgv), o.file ?? WRANGLER_READ, env], { cwd: repoRoot, stdio: ['ignore', 'pipe', 'ignore'], detached: true });
+    const pid = child.pid;
+    if (pid !== undefined) running.add(pid);
+    const chunks: Buffer[] = [];
+    let size = 0;
+    child.stdout!.on('data', (b: Buffer) => {
+      size += b.length;
+      if (size < 4 * 1024 * 1024) chunks.push(b);
+    });
+    let timedOut = false;
+    let hard: NodeJS.Timeout | undefined;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      if (pid === undefined) return;
+      killGroup(pid, 'SIGTERM');
+      hard = setTimeout(() => killGroup(pid, 'SIGKILL'), o.graceMs ?? 5_000);
+    }, o.timeoutMs ?? WRANGLER_TIMEOUT_MS);
+    const done = () => {
+      clearTimeout(timer);
+      if (pid !== undefined) running.delete(pid);
+    };
+    child.on('error', (e) => {
+      done();
+      if (hard) clearTimeout(hard);
+      reject(e);
+    });
+    child.on('close', (code, signal) => {
+      done();
+      // The child is gone; anything it left in its group goes with the group (the grace kill, when timed out).
+      if (timedOut && pid !== undefined) killGroup(pid, 'SIGKILL');
+      if (hard) clearTimeout(hard);
+      const last = Buffer.concat(chunks).toString('utf8').trim().split('\n').at(-1) ?? '';
+      if (!timedOut) {
+        try {
+          const v = JSON.parse(last) as { error?: string };
+          if (v && typeof v === 'object' && typeof v.error === 'string') return reject(new Error(v.error));
+          return resolve(v);
+        } catch {
+          // below
+        }
+      }
+      return reject(new Error(timedOut ? `the wrangler reads stopped (${signal ?? 'timed out'}): over ${(o.timeoutMs ?? WRANGLER_TIMEOUT_MS) / 1000} s?` : `the wrangler reads failed (exit ${code})`));
+    });
+  });
+}
+
+/** One read at a time per key (a read in flight is shared), and its answer kept for `ttlMs` after it ends. */
+export function cached<T>(ttlMs: number, now: () => number = Date.now): (key: string, f: () => Promise<T>) => Promise<T> {
+  const store = new Map<string, { endedAt: number | null; p: Promise<T> }>();
+  return (key, f) => {
+    const hit = store.get(key);
+    if (hit && (hit.endedAt === null || now() - hit.endedAt < ttlMs)) return hit.p;
+    const entry: { endedAt: number | null; p: Promise<T> } = { endedAt: null, p: f() };
+    store.set(key, entry);
+    entry.p.then(
+      () => {
+        entry.endedAt = now();
+      },
+      () => {
+        if (store.get(key) === entry) store.delete(key);
+      },
+    );
+    return entry.p;
+  };
+}
+
+export interface DataDeps {
+  git?: GitRun;
+  fetch?: typeof fetch;
+  root?: string;
+  wranglerRead?: (env: string) => Promise<unknown>;
+}
+
+export function consoleData(deps: DataDeps = {}): ConsoleData {
+  const git = deps.git ?? gitIn(repoRoot);
+  const envs = consoleEnvs();
+  const manifest = (env: string) => {
+    const got = consoleManifest(env);
+    if ('why' in got) throw new Error(got.why);
+    return got.m;
+  };
+  const landedCache = cached<unknown>(5_000);
+  const contractCache = cached<unknown>(5_000);
+  const wranglerFlight = cached<unknown>(0);
+  return {
+    envs: () => envs,
+    landed: (env) => landedCache(env, () => readLanded(manifest(env), { git, ...(deps.fetch ? { fetch: deps.fetch } : {}) })),
+    contract: (env) => contractCache(env, () => readContract(manifest(env), { git })),
+    // A read in flight is shared; once it ends, the next press reads again.
+    wrangler: (env) => wranglerFlight(env, () => (deps.wranglerRead ?? runWranglerRead)(env)),
+    runs: async (env) => readRuns(env, { tags: deployTags(git, env), ...(deps.root ? { root: deps.root } : {}) }),
+    log: async (env, run, log) => logTail(env, run, log, deps.root ? { root: deps.root } : {}),
+  };
+}

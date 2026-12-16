@@ -6,6 +6,7 @@
 // "Simpler deploy".
 import { run } from './lib/cli.ts';
 import { DEPLOY_ALL_USAGE, deployAll } from './lib/deploy-all.ts';
+import { createRecorder } from './lib/run-record.ts';
 
 let interrupted = false;
 // Ctrl-C reaches the running command too (same process group); this process then reports where it stopped.
@@ -19,5 +20,11 @@ run(async () => {
     console.log(DEPLOY_ALL_USAGE);
     return;
   }
-  process.exitCode = await deployAll(argv, { interrupted: () => interrupted });
+  // The run record (D1086): events and the run's text and step logs in .secrets/<env>/runs/, for the deploy console.
+  const rec = createRecorder('deploy:all');
+  const log = (l: string) => {
+    console.log(l);
+    rec.log(l);
+  };
+  process.exitCode = await deployAll(argv, { interrupted: () => interrupted, log, onEvent: rec.onEvent, envDeps: { logDir: rec.logDir } });
 }, DEPLOY_ALL_USAGE);

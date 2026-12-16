@@ -1,0 +1,205 @@
+// The console's small parts (D1086): which envs, its arguments, the git reads, the cache, the wrangler reads.
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { loadEnv } from '@hana-id/env';
+import type { WranglerRun } from '@hana-id/scripts/lib/deploy-check.ts';
+import type { GitRun } from '@hana-id/scripts/lib/deploy-env.ts';
+import { describe, expect, it } from 'vitest';
+import { parseArgs } from '../src/args.ts';
+import { cached, runWranglerRead } from '../src/data.ts';
+import { consoleEnvs, consoleManifest } from '../src/envs.ts';
+import { commitsAhead, deployTags, here, resolveCommit } from '../src/git.ts';
+import { readViaWrangler } from '../src/wrangler-read.ts';
+import { tempDir } from './temp.ts';
+
+const m = loadEnv('sandbox-dev');
+const sandboxText = JSON.stringify(m);
+
+describe('consoleManifest and consoleEnvs', () => {
+  it('a deployed testnet env only: never local*, never another network, never a bad name', () => {
+    const text = (env: string) => (env === 'sandbox-dev' ? sandboxText : env === 'mainnet-x' ? JSON.stringify({ ...m, network: 'mainnet' }) : env === 'broken' ? '{' : null);
+    expect('m' in consoleManifest('sandbox-dev', text)).toBe(true);
+    expect(consoleManifest('mainnet-x', text)).toEqual({ why: 'envs/mainnet-x.json is not a testnet env' });
+    expect(consoleManifest('local', text)).toMatchObject({ why: expect.stringMatching(/never deployed/u) });
+    expect(consoleManifest('broken', text)).toEqual({ why: 'envs/broken.json is not JSON' });
+    expect(consoleManifest('nope', text)).toEqual({ why: 'envs/nope.json does not exist' });
+    expect(consoleManifest('../.env', text)).toMatchObject({ why: expect.stringMatching(/^not an env name/u) });
+    expect(consoleEnvs({ list: () => ['sandbox-dev.json', 'mainnet-x.json', 'local.json', 'broken.json', 'README.md'], readText: text })).toEqual(['sandbox-dev']);
+  });
+  it('the real envs folder lists sandbox-dev', () => {
+    expect(consoleEnvs()).toContain('sandbox-dev');
+  });
+});
+
+describe('parseArgs', () => {
+  it.each([
+    [[], { env: null, port: null, help: false }],
+    [['sandbox-dev'], { env: 'sandbox-dev', port: null, help: false }],
+    [['sandbox-dev', '--port', '5000'], { env: 'sandbox-dev', port: 5000, help: false }],
+    [['--port=5001'], { env: null, port: 5001, help: false }],
+    [['-h'], { env: null, port: null, help: true }],
+  ])('%j', (argv, want) => expect(parseArgs(argv)).toEqual(want));
+  it.each([[['--port', '80']], [['--port', 'x']], [['--port']], [['--host', '0.0.0.0']], [['a', 'b']]])('refuses %j', (argv) => {
+    expect(parseArgs(argv)).toHaveProperty('error');
+  });
+});
+
+describe('the git reads', () => {
+  const ok = (s: string) => ({ status: 0, stdout: `${s}\n` });
+  it('here: HEAD, branch, changes, origin/develop', () => {
+    const git: GitRun = (a) => (a[0] === 'status' ? ok(' M x') : a.includes('--abbrev-ref') ? ok('HEAD') : a.includes('refs/remotes/origin/develop^{commit}') ? { status: 1, stdout: '' } : ok('a'.repeat(40)));
+    expect(here(git)).toEqual({ head: 'a'.repeat(40), branch: null, dirty: true, develop: null });
+  });
+  it('deployTags: the env\'s tags only, peeled commit, PR count and decisions', () => {
+    const rec = (name: string, obj: string, peeled: string, subject: string, body = '') => [name, obj, peeled, '2026-12-16T11:00:35+08:00', subject, body].join('\x1f') + '\x1e';
+    const out = [
+      rec('sandbox-dev-2026-12-16', 'b'.repeat(40), 'c'.repeat(40), 'sandbox-dev deploy 2026-12-16: 10 pull requests merged since x', 'PRs\n\nDecisions: D263, D976, x1'),
+      rec('sandbox-dev-2026-12-16-hotfix', 'd'.repeat(40), '', 'not a deploy tag'),
+      rec('sandbox-dev-2026-12-15', 'e'.repeat(40), '', 'sandbox-dev deploy 2026-12-15: 1 pull request merged since y'),
+    ].join('\n');
+    let argv: string[] = [];
+    const tags = deployTags((a) => ((argv = a), ok(out)), 'sandbox-dev');
+    expect(argv.at(-1)).toBe('refs/tags/sandbox-dev-*');
+    expect(tags).toEqual([
+      { name: 'sandbox-dev-2026-12-16', commit: 'c'.repeat(40), at: '2026-12-16T11:00:35+08:00', subject: 'sandbox-dev deploy 2026-12-16: 10 pull requests merged since x', prs: 10, decisions: ['D263', 'D976'] },
+      { name: 'sandbox-dev-2026-12-15', commit: 'e'.repeat(40), at: '2026-12-16T11:00:35+08:00', subject: 'sandbox-dev deploy 2026-12-15: 1 pull request merged since y', prs: 1, decisions: [] },
+    ]);
+    expect(deployTags(() => ({ status: 1, stdout: '' }), 'sandbox-dev')).toEqual([]);
+  });
+  it('resolveCommit takes hex only; commitsAhead a number only', () => {
+    let called = false;
+    expect(resolveCommit(() => ((called = true), ok('x')), '--upload-pack=evil')).toBeNull();
+    expect(called).toBe(false);
+    expect(resolveCommit(() => ok('f'.repeat(40)), 'f'.repeat(12))).toBe('f'.repeat(40));
+    expect(commitsAhead(() => ok('7'), 'a', 'b')).toBe(7);
+    expect(commitsAhead(() => ok('x'), 'a', 'b')).toBeNull();
+  });
+});
+
+describe('cached', () => {
+  it('shares a read in flight, keeps it for the ttl after it ends, forgets a failure', async () => {
+    let t = 0;
+    const c = cached<number>(1000, () => t);
+    let n = 0;
+    let release!: () => void;
+    const slow = () => new Promise<number>((r) => (release = () => r(++n)));
+    const a = c('k', slow);
+    const b = c('k', slow);
+    release();
+    expect(await a).toBe(1);
+    expect(await b).toBe(1);
+    t = 999;
+    expect(await c('k', async () => ++n)).toBe(1);
+    t = 2000;
+    expect(await c('k', async () => ++n)).toBe(2);
+    await expect(c('x', async () => Promise.reject(new Error('no')))).rejects.toThrow('no');
+    await Promise.resolve();
+    expect(await c('x', async () => 5)).toBe(5);
+  });
+  it('a ttl of 0 still shares the read in flight', { retry: 0 }, async () => {
+    const c = cached<number>(0);
+    let n = 0;
+    const f = () => new Promise<number>((r) => setTimeout(() => r(++n), 5));
+    const [a, b] = await Promise.all([c('k', f), c('k', f)]);
+    expect([a, b]).toEqual([1, 1]);
+    expect(await c('k', f)).toBe(2);
+  });
+});
+
+describe('runWranglerRead: a child that prints one JSON line', () => {
+  const child = (body: string) => {
+    const f = join(tempDir(), 'child.mjs');
+    writeFileSync(f, body);
+    return f;
+  };
+  it('returns what it printed last; its error becomes the rejection', async () => {
+    expect(await runWranglerRead('sandbox-dev', { execArgv: [], file: child('console.log("noise"); console.log(JSON.stringify({ env: process.argv[2] }));') })).toEqual({ env: 'sandbox-dev' });
+    await expect(runWranglerRead('x', { execArgv: [], file: child('console.log(JSON.stringify({ error: "not an env" })); process.exitCode = 1;') })).rejects.toThrow('not an env');
+    await expect(runWranglerRead('x', { execArgv: [], file: child('process.exit(2)') })).rejects.toThrow('the wrangler reads failed (exit 2)');
+  });
+  it('a child over its time is stopped', async () => {
+    await expect(runWranglerRead('x', { execArgv: [], timeoutMs: 100, file: child('setTimeout(() => {}, 10000)') })).rejects.toThrow(/stopped \(SIGTERM\)/u);
+  });
+
+  // PR 441's review, L4: wrangler is the child's child; the time limit stops the whole group, so none is left running.
+  it('on the time limit the whole process group goes, grandchild included', { retry: 0 }, async () => {
+    const pidFile = join(tempDir(), 'grandchild.pid');
+    const body = `
+      import { spawn } from 'node:child_process';
+      import { readFileSync, writeFileSync } from 'node:fs';
+      const g = spawn(process.execPath, ['-e', 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+      writeFileSync(${JSON.stringify(pidFile)}, String(g.pid));
+      process.on('SIGTERM', () => process.exit(0));
+      setInterval(() => {}, 1000);
+    `;
+    const f = join(tempDir(), 'parent.mjs');
+    writeFileSync(f, body);
+    // The grandchild ignores SIGTERM, as a stuck wrangler might: the group's SIGKILL after the grace ends it.
+    await expect(runWranglerRead('x', { execArgv: [], timeoutMs: 500, graceMs: 200, file: f })).rejects.toThrow(/stopped/u);
+    const gpid = Number(readFileSync(pidFile, 'utf8'));
+    const alive = () => {
+      try {
+        process.kill(gpid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    for (let i = 0; i < 50 && alive(); i++) await new Promise((r) => setTimeout(r, 50));
+    expect(alive()).toBe(false);
+  });
+});
+
+const VID = '11111111-2222-3333-4444-555555555555';
+const BUILD = 'c8ff3d79263e';
+
+/** wrangler as deploy-check's tests fake it: one version at 100 %, a HANA_BUILD var among others that must not leak. */
+function fakeWrangler(over: { status?: number } = {}): { run: WranglerRun; calls: { app: string; argv: string[]; env: Record<string, string> }[] } {
+  const calls: { app: string; argv: string[]; env: Record<string, string> }[] = [];
+  const run: WranglerRun = (app, argv, env) => {
+    calls.push({ app, argv, env });
+    if (over.status) return { status: over.status, stdout: '', stderr: 'Not logged in.' };
+    if (argv[0] === 'deployments') return { status: 0, stdout: JSON.stringify({ author_email: 'someone@example.com', versions: [{ version_id: VID, percentage: 100 }] }), stderr: '' };
+    return { status: 0, stdout: JSON.stringify({ resources: { bindings: [{ type: 'plain_text', name: 'STAFF_EMAILS', text: 'staff@example.com' }, { type: 'plain_text', name: 'HANA_BUILD', text: BUILD }] } }), stderr: '' };
+  };
+  return { run, calls };
+}
+
+describe('readViaWrangler', () => {
+  it('the admin and watchdog builds, each database\'s waiting migrations; nothing but the build var is kept', () => {
+    const w = fakeWrangler();
+    const lists: string[][] = [];
+    const r = readViaWrangler(m, {
+      wrangler: w.run,
+      pnpm: (_dir, argv) => (lists.push(argv), { status: 0, output: argv.join(' ').includes(m.cloudflare.d1Name) ? 'Migrations to be applied:\n│ 0042_new.sql │' : '✅ No migrations to apply!' }),
+      hasConfig: () => true,
+      shellEnv: {},
+      now: () => Date.parse('2026-12-16T06:00:00Z'),
+    });
+    expect(r.pieces).toEqual([
+      { name: 'admin worker', build: BUILD, problem: null },
+      { name: 'watchdog worker', build: BUILD, problem: null },
+    ]);
+    expect(r.databases.find((d) => d.db === m.cloudflare.d1Name)).toMatchObject({ pending: ['0042_new.sql'], problem: null });
+    expect(r.databases.every((d) => d.db === m.cloudflare.d1Name || (d.pending?.length === 0 && d.problem === null))).toBe(true);
+    // Read-only commands only, on the manifest's account.
+    for (const c of w.calls) {
+      expect(['deployments', 'versions']).toContain(c.argv[0]);
+      expect(c.env).toEqual({ CLOUDFLARE_ACCOUNT_ID: m.cloudflare.accountId });
+    }
+    for (const l of lists) expect(l).toEqual(expect.arrayContaining(['migrations', 'list', '--remote']));
+    expect(JSON.stringify(r)).not.toMatch(/staff@example\.com|someone@example\.com/u);
+  });
+
+  it('not logged in: each read says so; a shell on another account: nothing is run', () => {
+    const r = readViaWrangler(m, { wrangler: fakeWrangler({ status: 1 }).run, pnpm: () => ({ status: 1, output: 'Not logged in' }), hasConfig: () => true, shellEnv: {} });
+    expect(r.pieces.every((p) => p.build === null && /failed \(exit 1\)/u.test(p.problem ?? ''))).toBe(true);
+    expect(r.databases.every((d) => d.pending === null && /failed \(exit 1\)/u.test(d.problem ?? ''))).toBe(true);
+    const w = fakeWrangler();
+    let listed = 0;
+    const other = readViaWrangler(m, { wrangler: w.run, pnpm: () => (listed++, { status: 0, output: '' }), hasConfig: () => true, shellEnv: { CLOUDFLARE_ACCOUNT_ID: '0'.repeat(32) } });
+    expect(w.calls).toEqual([]);
+    expect(listed).toBe(0);
+    expect(other.pieces.every((p) => p.problem !== null)).toBe(true);
+  });
+});

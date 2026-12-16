@@ -394,7 +394,7 @@ export function observeWrangler(t: Target, run: WranglerRun): Observed {
 }
 
 /** Runs the wrangler installed in `apps/<app>` from a fresh empty directory, so no wrangler config (generated for whatever env) applies. */
-function defaultWrangler(app: string, argv: string[], env: Record<string, string>): WranglerResult {
+export function defaultWrangler(app: string, argv: string[], env: Record<string, string>): WranglerResult {
   const bin = join(repoRoot, 'apps', app, 'node_modules', '.bin', 'wrangler');
   if (!existsSync(bin)) return { status: 127, stdout: '', stderr: `wrangler is not installed in apps/${app}: run corepack pnpm install` };
   const cwd = mkdtempSync(join(tmpdir(), 'hana-deploy-check-'));
@@ -469,6 +469,35 @@ export interface RunResult {
   output: string;
 }
 
+export interface D1Read {
+  target: D1Target;
+  /** The migrations of this checkout the database lacks ([] for none), or null when they could not be read. */
+  pending: string[] | null;
+  /** The failure line deploy-check prints (no config, a failed or odd list, or migrations missing), or null. */
+  failure: string | null;
+}
+
+/**
+ * `--d1`'s read of each database (read-only: `wrangler d1 migrations list <db> --remote` in the app's directory, on the
+ * watchdog's account for its D1 (D86) and the API's for the others): deploy-check's and the deploy console's (D1086).
+ */
+export function readD1Migrations(
+  m: Pick<Manifest, 'name'>,
+  targets: readonly D1Target[],
+  o: { pnpm: (dir: string, argv: string[], env?: Readonly<Record<string, string>>) => RunResult; hasConfig: (dir: string) => boolean; main: Record<string, string>; wd: Record<string, string> },
+): D1Read[] {
+  return targets.map((t) => {
+    if (!o.hasConfig(t.dir)) return { target: t, pending: null, failure: `${t.name}: no wrangler config in ${t.dir.slice(repoRoot.length + 1)}; generate it for ${m.name} first: ${t.gen}` };
+    const res = o.pnpm(t.dir, migrationsListArgv(t.db), t.group === 'watchdog' ? o.wd : o.main);
+    const pending = res.status === 0 ? pendingMigrations(res.output) : null;
+    if (res.status !== 0 || pending === null) {
+      return { target: t, pending: null, failure: `${t.name}: wrangler d1 migrations list ${t.db} --remote ${res.status !== 0 ? `failed (exit ${res.status})` : 'printed something unexpected'} (is wrangler.jsonc generated for ${m.name}?):\n${tail(res.output)}` };
+    }
+    if (pending.length > 0) return { target: t, pending, failure: `${t.name}: ${t.db} lacks ${pending.length} migration(s) of this checkout: ${pending.join(', ')}` };
+    return { target: t, pending, failure: null };
+  });
+}
+
 export interface DeployCheckDeps {
   fetch?: typeof fetch;
   /** A local file's text, or null when it doesn't exist (`--usage-binding` reads apps/api/wrangler.jsonc). */
@@ -498,13 +527,13 @@ export interface DeployCheckDeps {
   now?: () => Date;
 }
 
-function defaultPnpm(dir: string, argv: string[], env: Readonly<Record<string, string>> = {}): RunResult {
+export function defaultPnpm(dir: string, argv: string[], env: Readonly<Record<string, string>> = {}): RunResult {
   const res = spawnSync('pnpm', argv, { cwd: dir, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1', ...env } });
   if (res.error) return { status: 1, output: res.error.message };
   return { status: res.status ?? 1, output: `${res.stdout ?? ''}\n${res.stderr ?? ''}` };
 }
 
-const defaultHasConfig = (dir: string): boolean => ['wrangler.jsonc', 'wrangler.json', 'wrangler.toml'].some((f) => existsSync(join(dir, f)));
+export const defaultHasConfig = (dir: string): boolean => ['wrangler.jsonc', 'wrangler.json', 'wrangler.toml'].some((f) => existsSync(join(dir, f)));
 
 /**
  * The API Worker's secret NAMES (`wrangler secret list`, never a value), with apps/api's generated config (its
@@ -805,21 +834,9 @@ export async function deployCheck(argv: readonly string[], deps: DeployCheckDeps
         else log(`  hanaOrgId  ${m.hanaOrgId} exists and is internal (${m.console.d1Name})`);
       }
     } else if (m.hanaOrgId !== undefined && !m.console) failures.push('hanaOrgId: the manifest names an org but has no console block to hold it');
-    for (const t of d1Targets(m, selection.groups)) {
-      if (!hasConfig(t.dir)) {
-        failures.push(`${t.name}: no wrangler config in ${t.dir.slice(repoRoot.length + 1)}; generate it for ${m.name} first: ${t.gen}`);
-        continue;
-      }
-      // The watchdog's D1 is on its own account (D86); the others on the API's.
-      const res = pnpm(t.dir, migrationsListArgv(t.db), t.group === 'watchdog' ? wd : main);
-      const pending = res.status === 0 ? pendingMigrations(res.output) : null;
-      if (res.status !== 0 || pending === null) {
-        failures.push(`${t.name}: wrangler d1 migrations list ${t.db} --remote ${res.status !== 0 ? `failed (exit ${res.status})` : 'printed something unexpected'} (is wrangler.jsonc generated for ${m.name}?):\n${tail(res.output)}`);
-      } else if (pending.length > 0) {
-        failures.push(`${t.name}: ${t.db} lacks ${pending.length} migration(s) of this checkout: ${pending.join(', ')}`);
-      } else {
-        log(`  ${t.name.padEnd(width)}  every migration of this checkout is applied (${t.db})`);
-      }
+    for (const r of readD1Migrations(m, d1Targets(m, selection.groups), { pnpm, hasConfig, main, wd })) {
+      if (r.failure) failures.push(r.failure);
+      else log(`  ${r.target.name.padEnd(width)}  every migration of this checkout is applied (${r.target.db})`);
     }
   }
 

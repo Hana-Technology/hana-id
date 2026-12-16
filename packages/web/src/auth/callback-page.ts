@@ -43,6 +43,10 @@
 // Every ID token is checked against the claim allow-list before it is relayed (D270): one with any other claim (an
 // `email`, an `hd`) is never relayed; the slot says `token_has_pii` and the login ends.
 //
+// A relay write that gets no HTTP answer (D1118 Part B): writeRelay sends it once more after 1 s; when that one gets
+// none either, the window shows "Couldn’t load." with "Try again", which sends the same ciphertext again (writeLeg). A
+// 409 or any other HTTP answer shows the screens it always did.
+//
 // Measuring (D994): each run sets User Timing marks (CALLBACK_MARKS, `hana-signin:*`: fixed names, nothing else), and a
 // pk_test_ app's first leg under token_first carries two durations to the next leg's entry (`firstLoad`, `firstPrep`,
 // core timings.ts), which then ride to the vault beside the callback's own stages.
@@ -50,8 +54,8 @@
 // SECURITY: the fragment holds a Google ID token or access token. It is cleared from the URL before anything else,
 // never logged, stored or shown, and dropped once encrypted (an access token is sent only to Google's tokeninfo, in a
 // POST body); relayKey and followKey are zeroed after use, or stored again (sessionStorage, 10 min) only for the next
-// leg.
-import { ApiError, type FrameSite, RELAY_CLAIM_NAME, type RelayPayload, disallowedClaim, encryptRelayPayload, followSlot } from '@hana-id/core';
+// leg. While a leg's write waits on "Try again" they stay in memory, and are zeroed if the window goes away first.
+import { ApiError, type FrameSite, RELAY_CLAIM_NAME, type RelayCiphertext, type RelayPayload, disallowedClaim, encryptRelayPayload, followSlot } from '@hana-id/core';
 import type { AuthApi } from './api.ts';
 import { BRAND } from '@hana-id/brand';
 import { type Dom, SIGN_IN_WINDOW, appWords, askerBox, dom, errorView, supportCode } from './dom.ts';
@@ -72,6 +76,7 @@ import {
 import { type TakenLogin, fitRelayTimings, storeLoginEntry, takeLogin, withoutFirstLeg, zeroTaken } from './login-storage.ts';
 import { SIGNIN_FIRST_FOR_RETURNING, clearReturning, markReturning, markerStorage } from './signin-first.ts';
 import { BTN, alert } from './ui.ts';
+import { LOAD_FAILED_TEXT } from './load-watch.ts';
 import { type PageWindow, isFramed } from './page-window.ts';
 import { closeOrShare } from './share-handoff.ts';
 import { type SignalTimers, type VaultSignals, vaultSignals } from './vault-signal.ts';
@@ -666,7 +671,7 @@ async function relayLeg(deps: CallbackRun, fragment: Exclude<CallbackFragment, {
     }
     payload = null;
     setMark(deps, CALLBACK_MARKS.relay);
-    await api.writeRelay(fragment.state, value);
+    await writeLeg(deps, d, fragment.state, value, taken);
     setMark(deps, CALLBACK_MARKS.relayed);
   } catch (err) {
     const used = err instanceof ApiError && err.code === 'relay_used';
@@ -748,6 +753,49 @@ async function relayLeg(deps: CallbackRun, fragment: Exclude<CallbackFragment, {
   // D411: an `at_login` app's popup goes on to the email sharing sheet instead of closing (share-handoff.ts).
   await deps.signals.postThenLeave('relayed', () => closeOrShare(win, home, now()));
   return 'relayed';
+}
+
+/**
+ * D1118 (Part B): the leg's write. writeRelay already sends a write that got no HTTP answer once more; when that one
+ * gets none either, this window shows the same line and button as a window whose files didn't load ("Couldn’t load.",
+ * "Try again"), and the button sends the same ciphertext again, as often as it is pressed. Meanwhile the login's keys
+ * stay in memory (the next step needs them, so they aren't zeroed at the first failure); they are zeroed if the window
+ * goes away first, and by the caller once the write succeeds. An HTTP answer (409 relay_used, 429, …) is thrown, for
+ * the caller's screens as before.
+ */
+async function writeLeg(deps: CallbackRun, d: ReturnType<typeof dom>, slot: string, value: RelayCiphertext, taken: TakenLogin): Promise<void> {
+  const { win, api } = deps;
+  const zeroOnLeave = (): void => zeroTaken(taken);
+  let waiting = false;
+  try {
+    for (;;) {
+      try {
+        await api.writeRelay(slot, value);
+        return;
+      } catch (err) {
+        if (err instanceof ApiError) throw err;
+        if (!waiting) {
+          win.addEventListener('pagehide', zeroOnLeave);
+          waiting = true;
+        }
+        await pressTryAgain(d);
+      }
+    }
+  } finally {
+    if (waiting) win.removeEventListener('pagehide', zeroOnLeave);
+  }
+}
+
+/** D1118: the line and button of a window that couldn't reach Journear; resolves when the button is pressed. */
+function pressTryAgain(d: ReturnType<typeof dom>): Promise<void> {
+  return new Promise((resolve) => {
+    const again = d.h('button', { class: BTN.primary, attrs: { type: 'button', id: 'relay-try-again' } }, LOAD_FAILED_TEXT.button);
+    again.addEventListener('click', () => {
+      again.setAttribute('disabled', '');
+      resolve();
+    });
+    d.show(d.h('div', { class: 'load-failed', attrs: { role: 'alert', id: 'relay-failed' } }, d.h('p', {}, LOAD_FAILED_TEXT.line), again));
+  });
 }
 
 const STORAGE_TEXT = 'Your browser didn’t let this sign-in save what it needs. Allow this site to store data, then close this window and try again from the app.';

@@ -542,6 +542,16 @@ restricted key with Mail Send only, held by its Worker and one `.secrets/<env>/`
 - **Login relay**: only `authOrigin` (and, for the follow-up slots, `vaultOrigin`) writes, only Hana origins read;
   write once (409), read once with the read key (403 without, slot untouched); 120 s then tombstone; ≤ 12 KiB, every
   plaintext ≤ 9000 bytes so one-request mode's largest payload fits (D267); ciphertext only.
+  **The page's one resend** (D1118 Part B, `packages/web/src/auth/api.ts` `writeRelay`): a write that gets no HTTP
+  answer at all (`fetch` rejects) is sent once more after 1 s, the same body; an HTTP answer of any status is never sent
+  again. After that first send with no answer, `409 relay_used` on the second counts as written: the first may have
+  reached the API with only its answer lost. That is safe because the slot then holds this window's own ciphertext or
+  a value someone else wrote, which the vault can't open under the login's relay key and refuses (`token_invalid`);
+  the window going on changes nothing the vault does. `relay_used` on a first send is still an error (the screens from
+  before). On `/login/callback`'s leg write only, when the resend gets no answer either, the window shows "Couldn’t
+  load." with "Try again", which sends the same ciphertext again (never encrypted again); the login's keys stay in
+  memory meanwhile and are zeroed once the write succeeds or the window goes away (`pagehide`), as they would be in
+  the follow-up step anyway (`callback-page.ts` `writeLeg`; `relay-resend.test.ts`, `relay-try-again.test.ts`).
 - **Key exports** (`/v1/login` from `authOrigin`): 3 per hour per `(app, sha256(path))`, counted after the token and
   nonce checks and before the relay (`apps/api/src/login.ts`, D59), so starting exports can't drain the relayer
   allowance; a limiter that can't be reached refuses (503).

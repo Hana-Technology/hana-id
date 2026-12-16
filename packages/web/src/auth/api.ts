@@ -23,12 +23,20 @@ import {
 
 export type Fetch = typeof fetch;
 
+/** D1118: how long writeRelay waits before it sends a write that got no HTTP answer once more. */
+export const RELAY_RESEND_WAIT_MS = 1000;
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
 export interface AuthApi {
   /** `GET /v1/app` for the app `pk` serving `parentOrigin`. */
   getApp(pk: string, parentOrigin: string): Promise<AppConfig>;
   /**
    * `POST /v1/login-relay` with the slot's id in `x-hana-relay-id` (callback; D984). Resolves on 204; throws ApiError
-   * (409 `relay_used`, …) or a network error.
+   * (409 `relay_used`, …) or a network error. D1118: a send with no HTTP answer at all (fetch rejects) is sent once
+   * more, the same body, after RELAY_RESEND_WAIT_MS; an HTTP answer is never sent again. After a first send with no
+   * answer, `relay_used` on the second counts as written (the first may have reached the API with only its answer
+   * lost); `relay_used` on a first send is still an error.
    */
   writeRelay(relayId: string, value: RelayCiphertext): Promise<void>;
   /** `GET /v1/login-relay?wait=…` with `x-hana-relay-id` (export window; D984): the value, or null if still empty after `waitS`. */
@@ -44,7 +52,7 @@ export interface AuthApi {
 
 const bad = (what: string): ApiError => new ApiError(502, 'bad_response', `Unexpected ${what} response`, null, null);
 
-export function authApi(apiUrl: string, fetchFn: Fetch = (...args) => fetch(...args)): AuthApi {
+export function authApi(apiUrl: string, fetchFn: Fetch = (...args) => fetch(...args), wait: (ms: number) => Promise<void> = sleep): AuthApi {
   const base = new URL(apiUrl).origin;
   const init = (extra: RequestInit): RequestInit => ({ cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', ...extra });
   const appHeaders = (pk: string, parentOrigin: string) => ({ 'x-hana-key': pk, 'x-hana-parent-origin': parentOrigin });
@@ -64,12 +72,29 @@ export function authApi(apiUrl: string, fetchFn: Fetch = (...args) => fetch(...a
 
     async writeRelay(relayId, value) {
       // keepalive: the callback closes its window right after this resolves, and a navigation must not cancel it.
-      const res = await fetchFn(
-        relayUrl,
-        init({ method: 'POST', keepalive: true, headers: { 'content-type': 'application/json', ...relayIdHeader(relayId) }, body: JSON.stringify({ iv: value.iv, ct: value.ct }) }),
-      );
+      // One body for both sends: the same ciphertext, never encrypted again.
+      const headers = { 'content-type': 'application/json', ...relayIdHeader(relayId) };
+      const body = JSON.stringify({ iv: value.iv, ct: value.ct });
+      const send = () => fetchFn(relayUrl, init({ method: 'POST', keepalive: true, headers, body }));
+      let resent = false;
+      let res: Response;
+      try {
+        res = await send();
+      } catch {
+        // D1118: no HTTP answer at all (the network changed, the connection dropped). Once more, after a short wait.
+        await wait(RELAY_RESEND_WAIT_MS);
+        resent = true;
+        res = await send();
+      }
       if (res.status === 204) return;
-      await parseApiResponse(res);
+      try {
+        await parseApiResponse(res);
+      } catch (err) {
+        // D1118: the first send may have reached the API with only its answer lost. Its slot then holds this window's
+        // ciphertext, or a value the vault can't open under the login's relay key and refuses (token_invalid).
+        if (resent && err instanceof ApiError && err.status === 409 && err.code === 'relay_used') return;
+        throw err;
+      }
       throw bad('relay write');
     },
 

@@ -1117,7 +1117,7 @@ describe('the backup at sign-up (D1038)', () => {
     expect(document.getElementById('continue-passkey')).toBeNull();
   });
 
-  it('offered between Create and Continue: W12 with W13 (W14 on a device-bound passkey), Continue with email, Not now', async () => {
+  it('offered between Create and Continue: Add a backup? (D1084) with W13 (W14 on a device-bound passkey), Add email as backup, Not now', async () => {
     for (const [flags, line] of [
       [null, 'If you lose this passkey, you lose this wallet. Nobody can get it back.'],
       [0x5d, 'If you lose this passkey, you lose this wallet. Nobody can get it back.'],
@@ -1126,9 +1126,9 @@ describe('the backup at sign-up (D1038)', () => {
       resetDom();
       const s = await signupSetup({ createFlags: flags });
       await created(s);
-      expect(document.querySelector('h1')?.textContent).toBe('Add a backup');
+      expect(document.querySelector('h1')?.textContent).toBe('Add a backup?');
       expect(document.getElementById('signup-backup-body')?.textContent).toBe(line);
-      expect(shown()).toEqual(['Continue with email', 'Not now']);
+      expect(shown()).toEqual(['Add email as backup', 'Not now']);
       // Not now: the sign-up as before (W9, W10, Continue), no backup in its answer.
       s.click('signup-backup-not-now');
       expect(document.querySelector('h1')?.textContent).toBe('Passkey created');
@@ -1246,8 +1246,8 @@ describe('the backup at sign-up (D1038)', () => {
     expect((await s.answerIn(1)).backup).toBe(TOKEN_1);
     await s.says(2, { t: 'passkey_check', result: 'backup_refused', code: 'has_wallet' });
     await vi.waitFor(() => expect(document.getElementById('signup-backup-taken')?.textContent).toBe('This email already has a wallet here. Use another one.'));
-    expect(document.querySelector('h1')?.textContent).toBe('Add a backup');
-    expect(shown()).toEqual(['Continue with email', 'Not now']);
+    expect(document.querySelector('h1')?.textContent).toBe('Add a backup?');
+    expect(shown()).toEqual(['Add email as backup', 'Not now']);
     s.click('signup-backup-email');
     await vi.waitFor(() => expect(document.getElementById('email-address')).not.toBeNull());
     await code('bea@example.com');

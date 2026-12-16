@@ -694,7 +694,8 @@ message.
    (`link_refused` `unsupported`) a removal of the passkey waiting or in force, and `busy` while one of the page's
    signing calls waits, from the passkey's account read on both NEAR providers (`readPasskeyAccount`; a
    disagreement is `api_unavailable` `identity_unchecked`), besides the checks above. The task carries
-   `backup: true`: the window opens on "Add a backup" (W12, W13, the one method, Cancel) and its follow-up mode
+   `backup: true`: the window opens on "Add a backup?" (W12 as a question, W13, the one method as "Add Google as
+   backup" or "Add email as backup", Cancel; D1084) and its follow-up mode
    draws piece 6-4's backup screens from `backup.at` 0 (the first notice is at slot 2). After the new sign-in's
    checks the vault runs the same passkey step as 6-4's offer (`passkeyLinkStep`, one function both use): `prove`
    with provider `passkey`, purpose `link_account` over `{rootIk, newIk, epoch, salt}`, ten minutes, and the
@@ -3051,11 +3052,12 @@ D881's reused lines. **No user reaches it** before sandbox-dev's switch-on (the 
   <date>." (W18; the date in D1023's form). The page hears `linkChanged` (`pending`, a kind and a time only).
   Refusals show W19 or D881's lines (we couldn't check it was you / the ways to sign in may have changed / couldn't
   do this just now) with the code for support.
-- **The offer's screen** (`email-page.ts` `showBackupOffer`, the Tech Lead's wording D1084): **Add a backup?**, the
-  box "Signed in to {App} at {address}" (the sign-in is done), W13 or W14, **Add Google as backup**, **Add email as
-  backup** (when the app has email), **Not now** and, from the second showing, **Don't ask again**. The screens after a
-  choice keep W12 ("Add a backup") and "Signing in to"; the sign-up's backup and a link task's keep "Continue with
-  Google" and "Continue with email".
+- **The offer's screen** (`email-page.ts` `showBackupOffer`, the Tech Lead's wording D1084, confirmed 2026-12-16):
+  **Add a backup?**, the box "Your wallet in {App} at {address}" (not "Signed in to": the offer can show at `leave`,
+  before the chain step has finished), W13 or W14, **Add Google as backup**, **Add email as backup** (when the app has
+  email), **Not now** and, from the second showing, **Don't ask again**. The screens after a choice keep W12 ("Add a
+  backup") and "Signing in to". The sign-up's offer and a link task's first screen use the same title and buttons
+  (`BACKUP_TEXT.offerHeading`, `offerGoogle`, `offerEmail`).
 - **How often**: this browser shows the offer at most once every 7 days (`localStorage` `hana.bk`: `{at, n, never}`,
   no key, id or address); **Don't ask again** (W16) from the second showing. **Not now** (W15) at `leave` leaves as
   D990; at `done` it answers `keep`. `passkey-page.ts` hands a `leave` with a due offer to `/login/email` instead of
@@ -3074,8 +3076,9 @@ the sign-in window:
   `signupBackup: true` (core: only with `passkey` and `email` among `methods`). One provider, a failure, a
   disagreement or a late read is no offer. A true read is kept for the vault's life. The contract test
   `the_v7_mark_the_window_gates_on_comes_with_signup_link` pins that a v7 build has `signup_link`.
-- **The window**: after `create()`, `passkey-page.ts` shows W12 with W13 (W14 when the create's authenticator data
-  has the BE bit clear, `madeDeviceBound`), "Continue with email" and "Not now" (W15: the sign-up as before).
+- **The window**: after `create()`, `passkey-page.ts` shows "Add a backup?" (W12 as a question, D1084) with W13 (W14
+  when the create's authenticator data has the BE bit clear, `madeDeviceBound`), "Add email as backup" and "Not now"
+  (W15: the sign-up as before).
   Email stores the email context with `proof: {purpose: 'signup_backup', commitment}` (the sign-up's session and
   `passkeyIk`, the new passkey's identity key) and `signup` (the passkey's public id, algorithm and key, its BE flag
   and the proof's end), keeps the login's entry, and goes to `/login/email`. There the code step runs under W12 for

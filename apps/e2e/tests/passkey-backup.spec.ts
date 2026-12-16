@@ -307,9 +307,10 @@ test.describe('a passkey wallet’s backup added later (piece 6-4)', () => {
     const rootIk = identityKeyHex(SCOPE, 'passkey', l.sub);
     await vaultSays(l, 2, { t: 'leave', banners: [], backup: { deviceBound: true } });
     // The passkey step hands over to the email step's follow-up mode, which shows the offer (D1084's words: the
-    // question, "Signed in to", the button that says what it adds).
+    // question, "Your wallet in" (not "Signed in to": at `leave` the chain step may not have finished), the button that
+    // says what it adds).
     await expect(heading(l)).toHaveText('Add a backup?');
-    await expect(l.popup.locator('#backup-offer .asker')).toHaveText('Signed in to Passkey Demo at http://localhost:4410');
+    await expect(l.popup.locator('#backup-offer .asker')).toHaveText('Your wallet in Passkey Demo at http://localhost:4410');
     await expect(l.popup.locator('#backup-why')).toHaveText('This passkey is only on this device. Lose the device, lose the wallet.');
     await expect(l.popup.locator('section button')).toHaveText(['Add Google as backup', 'Not now']);
     await shot(l, 'offer-device-bound');
@@ -435,10 +436,11 @@ test.describe('the backup chosen at sign-up (piece 6-4, D1038)', () => {
     const l = { ...l0, ...a };
     await l.popup.locator('#continue-passkey').click();
     await l.popup.locator('#passkey-create').click();
-    // Between Create and Continue: W12, W14 (the virtual authenticator's passkey stays on it), the two buttons.
-    await expect(heading(l)).toHaveText('Add a backup');
+    // Between Create and Continue: "Add a backup?" (D1084), W14 (the virtual authenticator's passkey stays on it), the
+    // two buttons.
+    await expect(heading(l)).toHaveText('Add a backup?');
     await expect(l.popup.locator('#signup-backup-body')).toHaveText('This passkey is only on this device. Lose the device, lose the wallet.');
-    await expect(l.popup.locator('.passkey-step button')).toHaveText(['Continue with email', 'Not now']);
+    await expect(l.popup.locator('.passkey-step button')).toHaveText(['Add email as backup', 'Not now']);
     await shot(l, 'signup-offer');
     await l.popup.locator('#signup-backup-email').click();
     // The email step, under W12, for the signup_backup purpose: nothing relayed yet.
@@ -470,7 +472,7 @@ test.describe('the backup chosen at sign-up (piece 6-4, D1038)', () => {
     // Refused (the address has a wallet): W19 with the offer again.
     await vaultSays(l, 2, { t: 'passkey_check', result: 'backup_refused', code: 'has_wallet' });
     await expect(l.popup.locator('#signup-backup-taken')).toHaveText('This email already has a wallet here. Use another one.');
-    await expect(heading(l)).toHaveText('Add a backup');
+    await expect(heading(l)).toHaveText('Add a backup?');
     await shot(l, 'signup-refused');
     // Not now: the sign-up alone, answered to that notice; then the vault lets the window go.
     await l.popup.locator('#signup-backup-not-now').click();

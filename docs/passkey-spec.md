@@ -3394,9 +3394,11 @@ W31, which the removal flow's set replaces** (section 6, "The removal flow's wor
 the window and "Remove this passkey" on Home's row, W30 its F, W31 its G and the reused failure lines).
 **D1083 (2026-12-15, confirmed by the Tech Lead and built on `feat/passkey-two-buttons`): W1 is "Sign in with a
 passkey" (window and Home); W6 and W7 are on the chooser too, and on the by-name screen ("Sign in", without W2's line);
-W8's button reads W1, with W5. The demo's button is "Use a passkey". D1084 (the same day): the backup offered after a
-passkey sign-in reads "Add a backup?" (W12 as a question), its box "Signed in to", and its buttons "Add Google as
-backup" and "Add email as backup"; W12 stays on the other backup screens.**
+W8's button reads W1, with W5. The demo's button is "Use a passkey". D1084 (the same day; confirmed by the Tech Lead
+2026-12-16): the three screens that offer a backup (after a passkey sign-in, at sign-up after Create, and
+`hana.linkAccount()`'s first screen) read "Add a backup?" (W12 as a question) with the buttons "Add Google as backup"
+and "Add email as backup"; the offer after a passkey sign-in has the box "Your wallet in {App}" (not "Signed in to":
+it can show at `leave`, before the chain step has finished); W12 stays on the screens after a choice.**
 
 **The lines:**
 

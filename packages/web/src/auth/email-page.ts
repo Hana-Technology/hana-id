@@ -624,7 +624,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     return true;
   };
 
-  /** Who is asking: "Signing in to {App} at {address}"; the backup offer after a passkey sign-in: "Signed in to" (D1084). */
+  /** Who is asking: "Signing in to {App} at {address}"; the backup offer after a passkey sign-in: "Your wallet in" (D1084). */
   const header = (lead: string = 'Signing in to ') => askerBox(d, [appLogo(d, env, ctx.logoUrl), lead, d.h('strong', {}, appTitle(ctx.appName))], ctx.parentOrigin, ctx.frame);
   /**
    * D912: who is asking, then the shared-wallet line, on the screens that sign in to this app's wallet (the address,
@@ -1761,7 +1761,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
   };
 
   /**
-   * "Add a backup?" (W12 as a question, D1084) under "Signed in to {App} at {address}", W13 (W14 for a passkey only on
+   * "Add a backup?" (W12 as a question, D1084) under "Your wallet in {App} at {address}" (not "Signed in to": at
+   * `leave` the chain step may not have finished), W13 (W14 for a passkey only on
    * this device), Add Google as backup, Add email as backup (when the app has email), Not now (W15) and, from the
    * second time in this browser, Don't ask again (W16).
    */
@@ -2714,7 +2715,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
   /**
    * Back to the sign-up with the backup's token (null: skipped). The first time the passkey step starts here, from
    * "Backup added." (W17) or "Passkey created" (W9); after the vault refused a backup, the same step goes on. Its
-   * "Continue with email" brings the address screen back here, for another address.
+   * "Add email as backup" brings the address screen back here, for another address.
    */
   function signupResume(token: string | null): void {
     clearT(resendTimer);
@@ -2748,7 +2749,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       header: () => signInHeader(),
       appName: ctx.appName,
       signals,
-      // A refused backup's "Continue with email": this page's address screen again (the same purpose and commitment).
+      // A refused backup’s "Add email as backup": this page’s address screen again (the same purpose and commitment).
       signupBackup: true,
       toBackup: () => {
         showAddress();

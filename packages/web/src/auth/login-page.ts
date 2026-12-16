@@ -530,10 +530,11 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
           else toGoogle(false);
         };
         if (!backup) return go();
-        // Passkey linking piece 4 (D1065): a passkey wallet's backup says first that it is one, not a sign-in: W12,
-        // W13, the one method the app asked for, and Cancel (the window closes: the vault ends the link, cancelled).
-        // No device-bound line (W14): no passkey answered in this window to read it from.
-        const method = d.h('button', { class: 'jp-provider primary', attrs: { type: 'button', id: `backup-${task.provider}` } }, icon(d, task.provider === 'google' ? 'google' : 'mail'), task.provider === 'google' ? BACKUP_TEXT.google : BACKUP_TEXT.email);
+        // Passkey linking piece 4 (D1065): a passkey wallet's backup says first that it is one, not a sign-in: "Add a
+        // backup?" (W12 as a question, D1084), W13, the one method the app asked for in D1084's words ("Add Google as
+        // backup" or "Add email as backup"), and Cancel (the window closes: the vault ends the link, cancelled). No
+        // device-bound line (W14): no passkey answered in this window to read it from.
+        const method = d.h('button', { class: 'jp-provider primary', attrs: { type: 'button', id: `backup-${task.provider}` } }, icon(d, task.provider === 'google' ? 'google' : 'mail'), task.provider === 'google' ? BACKUP_TEXT.offerGoogle : BACKUP_TEXT.offerEmail);
         const cancel = d.h('button', { class: `${BTN.secondary} jp-btn-lg`, attrs: { type: 'button', id: 'backup-cancel' } }, 'Cancel');
         method.addEventListener('click', () => {
           method.setAttribute('disabled', '');
@@ -549,7 +550,7 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
           d.h(
             'section',
             { class: 'panel', attrs: { id: 'backup-offer', 'data-device-bound': 'false' } },
-            d.h('h1', {}, BACKUP_TEXT.heading),
+            d.h('h1', {}, BACKUP_TEXT.offerHeading),
             intro(),
             shared(),
             alert(d, 'warning', { class: 'note', attrs: { id: 'backup-why' } }, BACKUP_TEXT.body),

@@ -1201,7 +1201,7 @@ button.addEventListener('click', async () => {
     method already opened a wallet of its own, `links_unavailable`, `wrong_account` when the wallet's own sign-in was
     another account) before any transaction.
     On a wallet made with a passkey (SDK 0.8.0 or later), the new method is the wallet's backup: the popup says
-    "Add a backup", signs in the new method, then asks for the wallet's passkey (a backup can't add another backup),
+    "Add a backup?" (with "Add Google as backup" or "Add email as backup"), signs in the new method, then asks for the wallet's passkey (a backup can't add another backup),
     and shows the result itself. More reasons: `unsupported` (the passkey is being removed, your app no longer offers
     passkeys, or the browser can't use passkeys), `wrong_account` (another passkey answered); `busy` while one of your
     signing requests waits; `login_cancelled` when the user cancels. After a failure the popup shows why, and the

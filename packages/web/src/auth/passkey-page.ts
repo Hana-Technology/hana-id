@@ -494,7 +494,8 @@ export function startPasskeyStep(deps: PasskeyStepDeps): PasskeyStep {
   // ---- piece 6-4: the backup at sign-up (D1038; spec 6.3 D, email only: the Tech Lead, 2026-12-11) ----
 
   /**
-   * W12 with W13 (W14 for a passkey that stays on its device), "Continue with email" and "Not now" (W15). Also after
+   * "Add a backup?" (W12 as a question, D1084) with W13 (W14 for a passkey that stays on its device), "Add email as
+   * backup" and "Not now" (W15). Also after
    * the vault refused a backup: then W19 for an address that has a wallet or is in an account, else the refusal's code.
    */
   function showSignupOffer(refused: string | null = null): void {
@@ -502,13 +503,13 @@ export function startPasskeyStep(deps: PasskeyStepDeps): PasskeyStep {
     const taken = refused === 'has_wallet' || refused === 'already_linked';
     d.show(
       panel(
-        BACKUP_TEXT.heading,
+        BACKUP_TEXT.offerHeading,
         taken
           ? alert(d, 'warning', { class: 'note', attrs: { role: 'alert', id: 'signup-backup-taken' } }, BACKUP_TEXT.taken('email'))
           : d.h('p', { attrs: { id: 'signup-backup-body' } }, s.deviceBound ? BACKUP_TEXT.bodyDeviceBound : BACKUP_TEXT.body),
         refused && !taken ? reportCode(refused) : null,
         actions(
-          button('signup-backup-email', BACKUP_TEXT.email, 'primary', () => {
+          button('signup-backup-email', BACKUP_TEXT.offerEmail, 'primary', () => {
             if (!(deps.toBackup as (m: MadePasskey, b: boolean) => boolean)(s.made, s.deviceBound)) {
               ended = true;
               settle('stopped');

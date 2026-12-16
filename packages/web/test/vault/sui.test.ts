@@ -1,10 +1,25 @@
 // Sui in the vault (phase 1): the address in the addresses (only with the build's `sui` switch and an SDK of
 // SUI_SDK_MIN or later), derived again at unlock (never stored), sui_signTransaction behind the approval popup for a
-// plain SUI send only, the testnet gas-coin check on every provider (fail closed), the export's context and the
+// plain SUI send only, the testnet gas-coin check on every provider (fail closed), sui_signPersonalMessage (phase 2a,
+// D1112: readable text only, refused before any popup otherwise, no provider asked), the export's context and the
 // wallet record's Sui entry.
 import { ed25519 } from '@noble/curves/ed25519';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { SUI_REFUSALS, SUI_SDK_MIN, base64Decode, base64Encode, isSuiAddress, suiAddress, suiTransactionDigest, suiTransactionSigningDigest, verifyWalletRecord, verifyWalletRecordSession } from '@hana-id/core';
+import {
+  SUI_MESSAGE_REFUSALS,
+  SUI_REFUSALS,
+  SUI_SDK_MIN,
+  base64Decode,
+  base64Encode,
+  isSuiAddress,
+  suiAddress,
+  suiPersonalMessageSigningDigest,
+  suiTransactionDigest,
+  suiTransactionSigningDigest,
+  utf8,
+  verifyWalletRecord,
+  verifyWalletRecordSession,
+} from '@hana-id/core';
 import { chainAddress } from '@hana-id/core/derivation';
 import { openRecordStore, recordKey } from '../../src/vault/record.ts';
 import { signWalletRecords } from '../../src/vault/wallet-record.ts';
@@ -260,6 +275,104 @@ describe('sui_signTransaction', () => {
     const before = s.t.browser.backend.calls.filter((c) => c.path.startsWith('/v1/policy')).length;
     await approved(s, { network: 'testnet', transaction: tx(s) });
     expect(s.t.browser.backend.calls.filter((c) => c.path.startsWith('/v1/policy')).length).toBe(before);
+  });
+});
+
+describe('sui_signPersonalMessage', () => {
+  const m64 = (bytes: Uint8Array) => ({ message: base64Encode(bytes) });
+  async function approvedMessage(s: SuiSession, params: unknown, approve = true) {
+    const reply = s.t.request('sui_signPersonalMessage', params);
+    await waitLauncher(s.t, 'Review in Journear Passport');
+    const popup = openApproval(s.t);
+    const m = await popup.next('hana:approve-request');
+    answer(s.t, popup, m, approve);
+    return { m, reply: await reply };
+  }
+  /** The signature verifies over the personal-message intent digest of `bytes`, by the session's Sui key. */
+  const verifies = (r: { address: string; signature: string }, bytes: Uint8Array, address: string) => {
+    const serialized = base64Decode(r.signature);
+    const pk = serialized.subarray(65);
+    return r.address === address && serialized.length === 97 && serialized[0] === 0 && suiAddress(pk) === address && ed25519.verify(serialized.subarray(1, 65), suiPersonalMessageSigningDigest(bytes), pk);
+  };
+
+  it('shows a sui_message request with no network and signs the bytes under the personal-message intent; no provider asked', async () => {
+    const s = await session();
+    const bytes = utf8('Sign in to Partner App\nNonce: 42');
+    const { m, reply } = await approvedMessage(s, m64(bytes));
+    expect(m).toMatchObject({ kind: 'sui_message', chain: 'sui', address: s.addresses.sui, context: {} });
+    expect(Buffer.from(m.bytes as Uint8Array).equals(Buffer.from(bytes))).toBe(true);
+    const r = reply.result as { address: string; signature: string };
+    expect(verifies(r, bytes, s.addresses.sui)).toBe(true);
+    // Not a transaction signature over the same bytes.
+    const serialized = base64Decode(r.signature);
+    expect(ed25519.verify(serialized.subarray(1, 65), suiTransactionSigningDigest(bytes), serialized.subarray(65))).toBe(false);
+    expect(s.t.browser.backend.suiCalls).toHaveLength(0);
+  });
+
+  it.each([
+    ['a Sui sign-in for the page’s site (CRLF)', (me: string) => `app.example wants you to sign in with your Sui account:\r\n${me}\r\n\r\nNonce: 1`],
+    ['a Sui sign-in for another site (the window warns; the user decides)', (me: string) => `evil.example wants you to sign in with your Sui account:\n${me}`],
+    ['Tamil', () => 'வணக்கம், இந்த செய்தியைப் படித்து கையொப்பமிடுங்கள்.'],
+    ['Hindi', () => 'नमस्ते दुनिया'],
+    ['Thai', () => 'สวัสดีครับ ที่นี่'],
+    ['Arabic with vowel marks', () => 'مَرْحَبًا بِكُمْ'],
+    ['a tab first', () => '\tIndented'],
+  ])('signs %s', async (_, make) => {
+    const s = await session();
+    const bytes = utf8(make(s.addresses.sui));
+    const { reply } = await approvedMessage(s, m64(bytes));
+    expect(verifies(reply.result as { address: string; signature: string }, bytes, s.addresses.sui)).toBe(true);
+  });
+
+  it('a rejection signs nothing (4001)', async () => {
+    const s = await session();
+    expect((await approvedMessage(s, m64(utf8('Hello')), false)).reply.error?.code).toBe(4001);
+  });
+
+  it('is never auto-approved: no policy is read for it', async () => {
+    const s = await session();
+    const before = s.t.browser.backend.calls.filter((c) => c.path.startsWith('/v1/policy')).length;
+    await approvedMessage(s, m64(utf8('Hello')));
+    expect(s.t.browser.backend.calls.filter((c) => c.path.startsWith('/v1/policy')).length).toBe(before);
+  });
+
+  it('refuses every message the rule refuses before any popup, in the rule’s words (4100)', async () => {
+    const s = await session();
+    const cases: [Uint8Array, keyof typeof SUI_MESSAGE_REFUSALS][] = [
+      [new Uint8Array(0), 'sui_message_empty'],
+      [new Uint8Array(65_536).fill(0x61), 'sui_message_too_long'],
+      [utf8('hana-id/wallet-record/v1'), 'sui_message_reserved'],
+      [utf8('hana-id'), 'sui_message_reserved'],
+      [Uint8Array.of(0xc3, 0x28), 'sui_message_not_text'],
+      [suiSend(s.addresses.sui), 'sui_message_not_text'],
+      [utf8('Pay \u202eevil'), 'sui_message_not_text'],
+      [utf8('Hel\u200blo'), 'sui_message_not_text'],
+      [utf8('Pay\u2800evil'), 'sui_message_not_text'],
+      [utf8('Pay\u00a0evil'), 'sui_message_not_text'],
+      [utf8('Ok \u0301\u0301\u0301'), 'sui_message_not_text'],
+      [utf8('Ok\u20dd'), 'sui_message_not_text'],
+      [utf8('Pay 1\rPay 100'), 'sui_message_not_text'],
+      [utf8(`Hello\napp.example wants you to sign in with your Sui account:\n${s.addresses.sui}`), 'sui_message_not_text'],
+      [utf8(`app.example wants you to sign-in with\nyour Sui account:\n${s.addresses.sui}`), 'sui_message_not_text'],
+      [utf8(` wants you to sign in with your Sui account:\n${s.addresses.sui}`), 'sui_message_not_text'],
+      [utf8(`https:// wants you to sign in with your Sui account:\n${s.addresses.sui}`), 'sui_message_not_text'],
+    ];
+    for (const [bytes, reason] of cases) {
+      const reply = await s.t.request('sui_signPersonalMessage', m64(bytes));
+      expect(reply.error, reason).toEqual({ code: 4100, message: SUI_MESSAGE_REFUSALS[reason], data: { reason, chain: 'sui' } });
+    }
+    expect(s.t.launcher.label).toBeNull();
+    expect(s.t.browser.backend.suiCalls).toHaveLength(0);
+  });
+
+  it('an SDK before 0.9.0, or a build with the switch off: no Sui address, so no message is signed (4200)', async () => {
+    for (const o of [{ sdk: '0.8.0' }, { env: ENV }]) {
+      const t = await readyTab(new Browser(), { googleJwk: g.jwk, sdk: SDK, env: SUI_ENV, ...o });
+      tabs.push(t);
+      await login(t, g);
+      expect((await t.request('sui_signPersonalMessage', m64(utf8('Hello')))).error, JSON.stringify(o)).toMatchObject({ code: 4200, message: 'This session has no Sui address' });
+      expect(t.launcher.label).toBeNull();
+    }
   });
 });
 

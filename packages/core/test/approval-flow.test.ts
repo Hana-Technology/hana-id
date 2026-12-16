@@ -35,6 +35,7 @@ const PARAMS: Record<SignMethod, unknown> = {
   solana_signTransaction: { network: 'devnet', transaction: base64Encode(PLAIN_LEGACY()) },
   sui_signTransaction: { network: 'testnet', transaction: base64Encode(SUI_PLAIN()) },
   solana_signMessage: { message: base64Encode(new TextEncoder().encode('Sign in to Partner')) },
+  sui_signPersonalMessage: { message: base64Encode(new TextEncoder().encode('Sign in to Partner')) },
 };
 
 /** What the vault builds for a sign request: the approval subject of hana:approve-request. */

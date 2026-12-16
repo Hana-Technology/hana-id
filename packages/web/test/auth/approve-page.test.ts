@@ -919,6 +919,31 @@ describe('/approve', () => {
     expect(primary()).not.toBeNull();
   });
 
+  it('reads a Sui message only in a build with the Sui switch on, and never one the message rule refuses (D1112)', () => {
+    const me = `0x${'05'.repeat(32)}`;
+    const message = (bytes: Uint8Array) => evmRequest({ kind: 'sui_message', chain: 'sui', address: me, bytes, context: {} });
+    const SUI_ON = { ...ENV, sui: { network: 'testnet' as const, graphql: 'https://graphql.testnet.sui.io/graphql' } };
+    send(message(new TextEncoder().encode('Hello from Partner')));
+    expect(primary()).toBeNull();
+    expect(pageText()).toContain('Sui is off in this Journear Passport build');
+    page.stop();
+    resetDom();
+    start(SUI_ON);
+    send(message(new TextEncoder().encode('Hello from Partner')));
+    expect(pageText()).not.toContain('can’t read this request');
+    expect(pageText()).toContain('Hello from Partner');
+    expect(primary()).not.toBeNull();
+    // The window's own check: unreadable bytes, a blank-looking character and an inexact sign-in get no Approve.
+    for (const bytes of [Uint8Array.of(0xc3, 0x28), new TextEncoder().encode('Pay\u2800evil'), new TextEncoder().encode(`Hi\napp.example wants you to sign in with your Sui account:\n${me}`)]) {
+      page.stop();
+      resetDom();
+      start(SUI_ON);
+      send(message(bytes));
+      expect(primary()).toBeNull();
+      expect(pageText()).toContain('can’t read this request');
+    }
+  });
+
   it('reads a Solana message only in a build with the Solana switch on, and never one the message rule refuses', () => {
     const me = new Uint8Array(32).fill(5);
     const message = (bytes: Uint8Array) => evmRequest({ kind: 'solana_message', chain: 'solana', address: base58.encode(me), bytes, context: {} });

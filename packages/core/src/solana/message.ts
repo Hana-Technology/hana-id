@@ -129,8 +129,11 @@ const SOLANA_UNSAFE = /[\p{Default_Ignorable_Code_Point}\u{2800}\u{3000}\u{a0}\u
 /** The most combining marks one base character may carry in a Solana message. */
 export const SOLANA_MAX_MARKS = 2;
 
-/** The bytes as text Journear shows on Solana, or null (not UTF-8, display-safe.ts refuses it, or SOLANA_UNSAFE). */
-function readableText(bytes: Uint8Array): string | null {
+/**
+ * The bytes as text Journear shows on Solana, or null (not UTF-8, display-safe.ts refuses it, or SOLANA_UNSAFE). Sui's
+ * message rule uses this same function (sui/message.ts, D1112 point 3): one strict text rule for both chains.
+ */
+export function readableText(bytes: Uint8Array): string | null {
   let text: string;
   try {
     text = strictUtf8.decode(bytes);

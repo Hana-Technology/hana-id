@@ -28,6 +28,7 @@ import { isNearAccountId } from '../addresses.ts';
 import { type ContractChain, DEMO_CHECK_IN_NAME, STELLAR_TESTNET_PASSPHRASE, verifiedContract } from '../verified-contracts.ts';
 import { isDemoCheckInCall } from '../demo-check-in.ts';
 import { solanaSignInLines } from '../solana/message.ts';
+import { suiSignInDomain } from '../sui/message.ts';
 import { type ReviewedNearAccounts, type ReviewedNearCall, REVIEWED_NEAR_CONTRACTS, REVIEWED_STAMP_TITLES, reviewedNearCall, reviewedNearMessage } from '../reviewed-near-calls.ts';
 import type { AbiValue } from './abi.ts';
 import type { DecodedApproval } from './request.ts';
@@ -1169,12 +1170,13 @@ const signInMismatch = (domain: string, host: string): SummaryWarning => ({
   text: ['This app is at ', code(host), ', but the message signs you in to ', code(domain), '. Sign only if you mean to sign in to ', code(domain), '.'],
 });
 
-function message(kind: 'personal_sign' | 'stellar_message' | 'solana_message', text: string | null, ctx: SummaryContext): ApprovalSummary {
+function message(kind: 'personal_sign' | 'stellar_message' | 'solana_message' | 'sui_message', text: string | null, ctx: SummaryContext): ApprovalSummary {
   const base = { fee: null, network: null, lines: [] as SummaryText[] };
   if (text === null) return { ...base, headline: [APP, ' wants you to sign a message Journear can’t read'], warnings: [unreadableMessage()], explainable: false };
-  // A sign-in message (EIP-4361 on EVM, Sign In With Solana on Solana): the same headline and domain warning.
-  if (kind === 'solana_message') {
-    const domain = solanaSignIn(text);
+  // A sign-in message (EIP-4361 on EVM, Sign In With Solana on Solana, the cross-chain template's Sui line on Sui,
+  // D1112): the same headline and domain warning.
+  if (kind === 'solana_message' || kind === 'sui_message') {
+    const domain = kind === 'solana_message' ? solanaSignIn(text) : suiSignInDomain(text);
     if (domain === null) return { ...base, headline: [APP, ' wants you to sign a message'], warnings: [], explainable: true };
     const host = hostOf(ctx.parentOrigin);
     // Exactly the page's host (its port included), or the warning: no case folding, no look-alike allowance.
@@ -2567,6 +2569,9 @@ function summarize(decoded: DecodedApproval, ctx: SummaryContext): ApprovalSumma
       return message(decoded.kind, decoded.message.text, ctx);
     case 'solana_message':
       // Always readable (the message rule refused anything else); the text, or an off-chain message's body.
+      return message(decoded.kind, decoded.message.text, ctx);
+    case 'sui_message':
+      // Always readable (the message rule refused anything else).
       return message(decoded.kind, decoded.message.text, ctx);
     case 'stellar_tx':
       return stellarTx(decoded, ctx.address);

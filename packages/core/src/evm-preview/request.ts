@@ -16,12 +16,15 @@ import type { DecodedEvmTx } from '../decode/evm.ts';
 import { READER_FUNDING_HEADROOM, readerGas } from './limits.ts';
 import { READER_CODE, type ReadQuery, readerInput } from './reader.ts';
 import type { BlockHeader } from './parse.ts';
+import type { HarmlessNote } from './harmless-notes.ts';
 
 const q = (n: bigint | number): string => `0x${BigInt(n).toString(16)}`;
 
 /** Everything one round's request is built from. */
 export interface RoundPlan {
   readonly chainId: number;
+  /** D1101: the chain's pinned harmless notes (harmless-notes.ts; none when absent). */
+  readonly notes?: readonly HarmlessNote[];
   /** The user, lowercase. */
   readonly user: string;
   readonly tx: DecodedEvmTx & { readonly to: string };

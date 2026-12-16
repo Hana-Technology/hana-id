@@ -32,7 +32,7 @@ import { join } from 'node:path';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
 import type { DecodedEip1559Tx } from '@hana-id/core/decode';
-import { PERMIT2_ADDRESS, PERMIT2_CODE_HASHES, PREVIEW_CANDIDATE_CHAINS, PREVIEW_CHAINS, type PreviewRun, type PreviewTransport, fetchTransport, isEndpointUrl, isPreviewCandidateChain, isPreviewChain, previewSource } from '@hana-id/core/evm-preview';
+import { type HarmlessNote, PERMIT2_ADDRESS, PERMIT2_CODE_HASHES, PREVIEW_CANDIDATE_CHAINS, harmlessNotesOn, PREVIEW_CHAINS, type PreviewRun, type PreviewTransport, fetchTransport, isEndpointUrl, isPreviewCandidateChain, isPreviewChain, previewSource } from '@hana-id/core/evm-preview';
 import { CliError, parseCli } from './cli.ts';
 
 /** The chains the probe takes: the preview's own, then the candidates (a person probes one before it can be switched on). */
@@ -83,6 +83,22 @@ export interface ProbeOptions {
   fetchImpl?: typeof fetch;
   /** Tests only: the pinned Permit2 code hashes (default PERMIT2_CODE_HASHES). */
   permit2Hashes?: Readonly<Record<number, string>>;
+  /** Tests only: the pinned harmless notes (default HARMLESS_NOTES). */
+  harmlessNotes?: Readonly<Record<number, readonly HarmlessNote[]>>;
+}
+
+/**
+ * D1101: a pinned harmless note's contract (core's harmless-notes.ts): the same code from both endpoints, whose
+ * keccak-256 is the pin. No code, other code or two different answers fail: the double-check would then take that
+ * address's Deposit as the pinned contract's.
+ */
+export function describeHarmlessNote(note: HarmlessNote, codes: readonly [string, string]): { ok: boolean; line: string } {
+  const [a, b] = codes.map((c) => c.toLowerCase());
+  const what = `harmless note ${note.name} (${note.address})`;
+  if (a !== b) return { ok: false, line: `${what}: the two endpoints return different code` };
+  if (a === undefined || a === '0x' || !/^0x([0-9a-f]{2})+$/u.test(a)) return { ok: false, line: `${what}: no code at its address, expected ${note.codeHash}` };
+  const hash = `0x${bytesToHex(keccak_256(hexToBytes(a.slice(2))))}`;
+  return hash === note.codeHash ? { ok: true, line: `${what}: the known code (${hash})` } : { ok: false, line: `${what}: code hash ${hash}, expected ${note.codeHash}` };
 }
 
 const json = (v: unknown) => JSON.stringify(v, (_, x) => (typeof x === 'bigint' ? x.toString() : x));
@@ -273,6 +289,19 @@ export async function evmPreviewProbe(o: ProbeOptions): Promise<number> {
   } catch (e) {
     o.log(`Permit2: reading its code failed (${(e as Error).message})`);
     failures++;
+  }
+
+  // The harmless notes' contracts (D1101): the double-check takes their Deposit as theirs.
+  for (const note of harmlessNotesOn(o.chainId, o.harmlessNotes)) {
+    try {
+      const codes = (await Promise.all(o.rpcs.map((u) => ask<string>(u, 'eth_getCode', [note.address, 'latest'])))) as [string, string];
+      const h = describeHarmlessNote(note, codes);
+      o.log(h.line);
+      if (!h.ok) failures++;
+    } catch (e) {
+      o.log(`harmless note ${note.name}: reading its code failed (${(e as Error).message})`);
+      failures++;
+    }
   }
 
   // The fee transaction pays exactly the latest block's base fee, if the burn address can.

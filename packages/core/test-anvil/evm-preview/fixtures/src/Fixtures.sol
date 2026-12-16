@@ -619,3 +619,27 @@ contract ReceivingDrainer {
 contract HonestReceiver {
     receive() external payable {}
 }
+
+/// Another honest twin (the re-review of PR 455): a contract that only takes the coin and logs who sent it (a
+/// `Received(address indexed from, uint256 value)`, as many receivers do). The log names the user, so the run is
+/// partial and the double-check's window shows the amber line (pinned below as today's behaviour).
+contract LoggingReceiver {
+    event Received(address indexed from, uint256 value);
+
+    receive() external payable {
+        emit Received(msg.sender, msg.value);
+    }
+}
+
+/// D1101: a WETH9 as Sepolia's (a plain coin send is a deposit, logged as `Deposit(address indexed dst, uint256 wad)`),
+/// placed at Sepolia's pinned WETH9 address on the lane: the harmless note keeps the honest send quiet.
+contract PlainWeth {
+    mapping(address => uint256) public balanceOf;
+
+    event Deposit(address indexed dst, uint256 wad);
+
+    receive() external payable {
+        balanceOf[msg.sender] += msg.value;
+        emit Deposit(msg.sender, msg.value);
+    }
+}

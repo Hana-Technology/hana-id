@@ -12,11 +12,12 @@ import { agreeRuns } from '../../src/evm-preview/agree.ts';
 import { type CardPromise, cardMismatch, cardPromise, cardPromises } from '../../src/evm-preview/expect.ts';
 import { MAX_ANSWER_BYTES, MAX_ITEMS, MAX_PERMISSIONS, MAX_TOKENS, PREVIEW_CANDIDATE_CHAINS, PREVIEW_CHAINS, isPreviewCandidateChain, isPreviewChain, readerGas } from '../../src/evm-preview/limits.ts';
 import { previewSource } from '../../src/evm-preview/source.ts';
+import { DEPOSIT_TOPIC, HARMLESS_NOTES, harmlessNotesOn } from '../../src/evm-preview/harmless-notes.ts';
 import type { ItemChange, PermissionChange, PreviewRun, PreviewTransport } from '../../src/evm-preview/types.ts';
 import { NO_PREVIEW, previewKind, previewView, previewWanted } from '../../src/evm-preview/view.ts';
 import { KNOWN_EVM_MAINNETS, TEST_EVM_CHAINS } from '../../src/networks.ts';
 import { KNOWN_EVM } from '../known-for-tests.ts';
-import { CHAIN, type FakeEndpoint, LISTED_USDC, USER, type World, fakeEndpoint, header, seededRandom, transferLog, txOf, world } from './fake-node.ts';
+import { CHAIN, type FakeEndpoint, LISTED_USDC, USER, type World, fakeEndpoint, header, seededRandom, transferLog, txOf, word, world } from './fake-node.ts';
 
 // D978: a collectible's card needs a contract whose code Journear knows; KNOWN_EVM is one (verified on CHAIN) here.
 vi.mock('../../src/verified-contracts.ts', async (importOriginal) => (await import('../known-for-tests.ts')).withTestVerified(importOriginal));
@@ -109,9 +110,13 @@ describe('the card’s promise in raw values', () => {
     expect(cardPromise(summaryOf(at(CARDS, 'a listed token’s approve, no limit')), at(CARDS, 'a listed token’s approve, no limit'))).toEqual([{ kind: 'allowance', token: LISTED_USDC, spender: SPENDER, units: MAX, further: false, noLimit: true }]);
     expect(cardPromise(summaryOf(at(CARDS, 'a listed token’s increaseAllowance')), at(CARDS, 'a listed token’s increaseAllowance'))).toEqual([{ kind: 'allowance', token: LISTED_USDC, spender: SPENDER, units: 5_000_000n, further: true, noLimit: false }]);
     expect(cardPromise(summaryOf(at(CARDS, 'an ERC-1155 batch')), at(CARDS, 'an ERC-1155 batch'))).toEqual([
-      { kind: 'item_out', collection: KNOWN_EVM, id: 7n, units: 3n, to: OTHER },
-      { kind: 'item_out', collection: KNOWN_EVM, id: 8n, units: 1n, to: OTHER },
+      { kind: 'item_out', collection: KNOWN_EVM, id: 7n, units: 3n, to: OTHER, standard: 'erc1155' },
+      { kind: 'item_out', collection: KNOWN_EVM, id: 8n, units: 1n, to: OTHER, standard: 'erc1155' },
     ]);
+    // The 3- and 4-argument safeTransferFrom are ERC-721's, the 5-argument one ERC-1155's.
+    for (const [name, standard] of [['an ERC-721 safeTransferFrom', 'erc721'], ['an ERC-721 safeTransferFrom with data', 'erc721'], ['an ERC-1155 safeTransferFrom', 'erc1155']] as const) {
+      expect(cardPromise(summaryOf(at(CARDS, name)), at(CARDS, name))?.map((p) => p.kind === 'item_out' && p.standard), name).toEqual([standard]);
+    }
   });
 
   it('no card, an “and maybe more” card, a reviewed program’s card, or a card that doesn’t pair: no promise (no double-check), never a guess', () => {
@@ -182,6 +187,29 @@ describe('the verdict, on the run’s raw readings', () => {
     expect(previewView(s, d, count(1n)).lines).toEqual([{ level: 'warning', code: 'not_tried' }]);
     expect(cardMismatch(promise, count(2n))).toEqual({ moreLeaving: true, moreAllowed: false });
     expect(previewView(s, d, count(2n)).lines[0]).toEqual({ level: 'danger', code: 'more_leaving' });
+    // A complete run gets no credit (the count would have been accounted for by the item).
+    expect(cardMismatch(promise, { ...count(1n), kind: 'ok' })).toEqual({ moreLeaving: true, moreAllowed: false });
+  });
+
+  it('re-review of PR 455: the item read as staying while its collection’s count falls: red (no credit for an item the run read)', () => {
+    const d = at(CARDS, 'an ERC-721 safeTransferFrom');
+    const s = summaryOf(d);
+    const promise = cardPromise(s, d) as readonly CardPromise[];
+    const stays: ItemChange = { kind: 'erc721', collection: KNOWN_EVM, id: 42n, before: USER, after: USER, mineBefore: true, mineAfter: true };
+    const run = runOf({ kind: 'partial', tokens: [[KNOWN_EVM, -1n]], items: [stays] });
+    expect(cardMismatch(promise, run)).toEqual({ moreLeaving: true, moreAllowed: false });
+    expect(previewView(s, d, run).lines[0]).toEqual({ level: 'danger', code: 'more_leaving' });
+  });
+
+  it('re-review of PR 455: an ERC-1155 card beside a fungible fall in the contract’s own balanceOf(user): red (never credited)', () => {
+    for (const name of ['an ERC-1155 safeTransferFrom', 'an ERC-1155 batch']) {
+      const d = at(CARDS, name);
+      const s = summaryOf(d);
+      const promise = cardPromise(s, d) as readonly CardPromise[];
+      const run = runOf({ kind: 'partial', tokens: [[KNOWN_EVM, -1n]] });
+      expect(cardMismatch(promise, run), name).toEqual({ moreLeaving: true, moreAllowed: false });
+      expect(previewView(s, d, run).lines[0], name).toEqual({ level: 'danger', code: 'more_leaving' });
+    }
   });
 
   it.each(CARDS)('a drain beside the card (approved USDC pulled as well): the red “more leaving” line, the run’s rows under it: %s', (name, d) => {
@@ -347,11 +375,42 @@ describe('the transaction itself stopping the run (both providers must see it)',
     expect(await run(pair({}, {}, hugeHeader, hugeHeader))).toEqual({ kind: 'unavailable', why: 'malformed' });
   });
 
-  it('a provider’s own faults never name the transaction: refused, unsupported, an HTTP error, a broken answer, a timeout', async () => {
+  it('D1100: both providers failing the test run itself (block reads fine): the transaction’s doing; one of them failing: quiet', async () => {
     const refuse: Tamper = (answer, body) => (isSimulation(body) ? { jsonrpc: '2.0', id: (JSON.parse(body) as { id: number }).id, error: { code: -32005, message: 'rate limited' } } : answer);
+    expect(await run(pair({}, {}, refuse, refuse))).toEqual({ kind: 'unavailable', why: 'refused', cause: 'transaction' });
+    expect(await run(pair({}, {}, refuse, undefined))).toEqual({ kind: 'unavailable', why: 'refused' });
+    expect(await run(pair({}, {}, undefined, refuse))).toEqual({ kind: 'unavailable', why: 'refused' });
+    // An HTTP failure of the simulation only (the block reads answered), from both; one refusing and one failing.
+    const httpOnSim = (ep: FakeEndpoint): PreviewTransport => ({ name: ep.name, send: (body, sig) => (isSimulation(body) ? Promise.reject(new Error('HTTP 503')) : ep.send(body, sig)) });
+    const [a, b] = pair();
+    expect(await run([httpOnSim(a), httpOnSim(b)])).toEqual({ kind: 'unavailable', why: 'network', cause: 'transaction' });
+    const [a2, b2] = pair({}, {}, refuse);
+    expect(await run([a2, httpOnSim(b2)])).toEqual({ kind: 'unavailable', why: 'refused', cause: 'transaction' });
+    const [a3, b3] = pair();
+    expect(await run([a3, httpOnSim(b3)])).toEqual({ kind: 'unavailable', why: 'network' });
+    // Both still out on the test run when the run's limit came (a call heavy enough to time out): the transaction's;
+    // one still out while the other answered: quiet.
+    const hangOnSim = (ep: FakeEndpoint): PreviewTransport => ({ name: ep.name, send: (body, sig) => (isSimulation(body) ? new Promise<string>(() => undefined) : ep.send(body, sig)) });
+    const timed = async (eps: [PreviewTransport, PreviewTransport]) => {
+      const ctrl = new AbortController();
+      const p = previewSource({ chainId: CHAIN, endpoints: eps, randomBytes: seededRandom() }).run({ chainId: CHAIN, from: USER, tx: txOf() }, ctrl.signal);
+      await new Promise((r) => setTimeout(r, 20));
+      ctrl.abort();
+      return p;
+    };
+    const [a4, b4] = pair();
+    expect(await timed([hangOnSim(a4), hangOnSim(b4)])).toEqual({ kind: 'unavailable', why: 'timeout', cause: 'transaction' });
+    const [a5, b5] = pair();
+    expect(await timed([a5, hangOnSim(b5)])).toEqual({ kind: 'unavailable', why: 'timeout' });
+    // Stuck before the test run (the block reads): quiet.
+    const hang = (name: string): PreviewTransport => ({ name, send: () => new Promise<string>(() => undefined) });
+    expect(await timed([hang('https://hang-a.example'), hang('https://hang-b.example')])).toEqual({ kind: 'unavailable', why: 'timeout' });
+  });
+
+  it('a provider’s own faults never name the transaction: unsupported, a broken answer, one provider down, a timeout before the run', async () => {
     const unsupported: Tamper = (answer, body) => (isSimulation(body) ? { jsonrpc: '2.0', id: (JSON.parse(body) as { id: number }).id, error: { code: -32601, message: 'no such method' } } : answer);
     const broken: Tamper = (answer, body) => (isSimulation(body) ? '{"jsonrpc":"2.0","id":1,"result":[' : answer);
-    for (const t of [refuse, unsupported, broken]) {
+    for (const t of [unsupported, broken]) {
       const r = await run(pair({}, {}, t, t));
       expect(r.kind).toBe('unavailable');
       expect(r.kind === 'unavailable' && r.cause).toBeUndefined();
@@ -428,3 +487,66 @@ describe('test networks only', () => {
     for (const id of Object.keys(KNOWN_EVM_MAINNETS).map(Number)) expect(() => previewSource({ chainId: id, endpoints: pair(), probeCandidate: true }), String(id)).toThrow('chain not covered');
   });
 });
+
+describe('D1101: harmless notes (a pinned contract’s exact note on an honest coin send)', () => {
+  const WETH = '0x4200000000000000000000000000000000000006';
+  const FAKE_WETH = '0x5555555555555555555555555555555555555555';
+  const VALUE = 10n ** 17n;
+  const depositLog = (from: string, to: string = USER, wad = VALUE) => ({ address: from, topics: [DEPOSIT_TOPIC, word(to)], data: `0x${wad.toString(16).padStart(64, '0')}` });
+  const sendTo = (to: string) => decodedOf('0x', VALUE, to);
+  const runFor = async (to: string, over: Partial<World>) => {
+    const d = sendTo(to) as Extract<DecodedApproval, { kind: 'evm_tx' }>;
+    const r = await previewSource({ chainId: CHAIN, endpoints: pair(over), randomBytes: seededRandom() }).run({ chainId: CHAIN, from: USER, tx: d.tx }, signal());
+    return { d, r, v: previewView(summaryOf(d), d, r) };
+  };
+
+  it('the pins: WETH9 on Sepolia and Base Sepolia only, test networks, the Deposit topic, a code hash each', () => {
+    expect(Object.keys(HARMLESS_NOTES).map(Number).sort((a, b) => a - b)).toEqual([84532, 11155111]);
+    for (const [id, notes] of Object.entries(HARMLESS_NOTES)) {
+      expect(Object.hasOwn(PREVIEW_CHAINS, Number(id))).toBe(true);
+      for (const n of notes) {
+        expect(n.address).toBe(n.address.toLowerCase());
+        expect(n.codeHash).toMatch(/^0x[0-9a-f]{64}$/u);
+        expect(n.topic).toBe(DEPOSIT_TOPIC);
+      }
+    }
+    expect(harmlessNotesOn(CHAIN).map((n) => n.address)).toEqual([WETH]);
+    expect(harmlessNotesOn(1)).toEqual([]);
+  });
+
+  it('an honest coin send to the pinned WETH9 (its Deposit, its balance up by exactly that): complete, so the double-check is silent', async () => {
+    const { r, v } = await runFor(WETH, { change: { native: -VALUE, [WETH]: VALUE }, user: { kind: 'ok', gasUsed: 45_000n, logs: [depositLog(WETH)] } });
+    expect(r.kind).toBe('ok');
+    expect(v.lines).toEqual([]);
+  });
+
+  it('the same Deposit from any other contract: partial, the amber line', async () => {
+    const { r, v } = await runFor(FAKE_WETH, { change: { native: -VALUE, [FAKE_WETH]: VALUE }, user: { kind: 'ok', gasUsed: 45_000n, logs: [depositLog(FAKE_WETH)] } });
+    expect(r.kind).toBe('partial');
+    expect(v.lines).toEqual([{ level: 'warning', code: 'not_tried' }]);
+  });
+
+  it('the pinned WETH9 whose note disagrees with its balance, or that logs something else naming the user: partial, amber', async () => {
+    for (const over of [
+      { change: { native: -VALUE, [WETH]: VALUE - 1n }, user: { kind: 'ok' as const, gasUsed: 45_000n, logs: [depositLog(WETH)] } },
+      { change: { native: -VALUE, [WETH]: VALUE }, user: { kind: 'ok' as const, gasUsed: 45_000n, logs: [depositLog(WETH), { address: WETH, topics: [`0x${'ab'.repeat(32)}`, word(USER)], data: '0x' }] } },
+      { change: { native: -VALUE, [WETH]: VALUE }, user: { kind: 'ok' as const, gasUsed: 45_000n, logs: [{ ...depositLog(WETH), topics: [`0x${'cd'.repeat(32)}`, word(USER)] }] } },
+    ]) {
+      const { r, v } = await runFor(WETH, over);
+      expect(r.kind).toBe('partial');
+      expect(v.lines).toEqual([{ level: 'warning', code: 'not_tried' }]);
+    }
+  });
+
+  it('the pinned WETH9 that also moves something unexpected (USDC leaving): still red', async () => {
+    const { v } = await runFor(WETH, { change: { native: -VALUE, [WETH]: VALUE, [LISTED_USDC]: -5_000_000n }, before: { native: 10n ** 18n, [LISTED_USDC]: 5_000_000n }, user: { kind: 'ok', gasUsed: 60_000n, logs: [depositLog(WETH), transferLog(LISTED_USDC, USER, OTHER, 5_000_000n)] } });
+    expect(v.lines[0]).toEqual({ level: 'danger', code: 'more_leaving' });
+  });
+
+  it('with no pins (another table), the honest send to WETH9 is partial again: the pin is what makes it quiet', async () => {
+    const d = sendTo(WETH) as Extract<DecodedApproval, { kind: 'evm_tx' }>;
+    const r = await previewSource({ chainId: CHAIN, endpoints: pair({ change: { native: -VALUE, [WETH]: VALUE }, user: { kind: 'ok', gasUsed: 45_000n, logs: [depositLog(WETH)] } }), randomBytes: seededRandom(), harmlessNotes: {} }).run({ chainId: CHAIN, from: USER, tx: d.tx }, signal());
+    expect(r.kind).toBe('partial');
+  });
+});
+

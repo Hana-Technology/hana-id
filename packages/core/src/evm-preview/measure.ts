@@ -19,7 +19,7 @@ import {
   unmeasuredChange,
   unreadableItems,
 } from './discover.ts';
-import { Malformed, type RpcError, type SimBlock } from './parse.ts';
+import { Malformed, type RpcError, type SimBlock, type SimLog } from './parse.ts';
 import { type ReadQuery, type Reading, parseReading } from './reader.ts';
 import { effectiveGasPrice, type RoundPlan, simulatedBlock } from './request.ts';
 import type { AssetDelta, CountChange, ItemChange, PermissionChange, Permit2Allowance, PreviewFailWhy, PreviewUnavailableCause, PreviewUnavailableWhy } from './types.ts';
@@ -267,12 +267,34 @@ export function readRound(
     namedItems: nominateItems(user.logs, plan.user),
     itemsOver: blocked === 'too_many',
     logsOther: unmeasuredChange(user.logs, plan.user),
-    unmeasured: countUnaccounted || unmeasuredChange(user.logs, plan.user, read, b.timestamp, itemRead),
+    unmeasured: countUnaccounted || unmeasuredChange(user.logs, plan.user, read, b.timestamp, itemRead, harmlessLogs(user.logs, plan, tokens, (i) => (unread(i) ? null : [balance(before, i) as bigint, balance(after, i) as bigint]))),
     deltas,
     permissions: changes,
     items: itemChanges,
     counts,
   };
+}
+
+/**
+ * D1101: the logs of the chain's pinned harmless notes (harmless-notes.ts) that count as measured: for each pinned
+ * contract, every log it wrote naming the user must be its exact note (the pinned topic, two topics, the user as the
+ * second, one data word), and the user's balance of that contract, read before and after the call, must have risen by
+ * exactly the notes' amounts (more than 0). Otherwise none of its logs count, and the run stays partial.
+ */
+export function harmlessLogs(logs: readonly SimLog[], plan: Pick<RoundPlan, 'user' | 'notes'>, tokens: readonly string[], read: (i: number) => readonly [bigint, bigint] | null): Set<SimLog> {
+  const out = new Set<SimLog>();
+  const me = `0x${plan.user.slice(2).toLowerCase().padStart(64, '0')}`;
+  for (const n of plan.notes ?? []) {
+    const i = tokens.indexOf(n.address);
+    const r = i < 0 ? null : read(i);
+    if (r === null) continue;
+    const mine = logs.filter((l) => l.address === n.address && l.topics.slice(1).includes(me));
+    if (mine.length === 0) continue;
+    if (!mine.every((l) => l.topics.length === 2 && l.topics[0] === n.topic && l.topics[1] === me && /^0x[0-9a-f]{64}$/u.test(l.data))) continue;
+    const sum = mine.reduce((t, l) => t + BigInt(l.data), 0n);
+    if (sum > 0n && r[1] - r[0] === sum) for (const l of mine) out.add(l);
+  }
+  return out;
 }
 
 /**

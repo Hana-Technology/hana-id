@@ -45,6 +45,9 @@ const PADDED = at('padded-drainer');
 const BAIT = at('bait-token');
 const RECEIVING_DRAINER = at('receiving-drainer');
 const HONEST_RECEIVER = at('honest-receiver');
+const LOGGING_RECEIVER = at('logging-receiver');
+/** Sepolia's pinned WETH9 address (harmless-notes.ts), given a WETH9-like code on the lane. */
+const SEPOLIA_WETH = '0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14';
 const MAX = (1n << 256n) - 1n;
 const ETH = 10n ** 18n;
 
@@ -102,6 +105,8 @@ describe.skipIf(SKIP !== null)('EVM preview engine on anvil', () => {
     await chain.place('PermitRouter', PERMIT_ROUTER);
     await chain.place('ReceivingDrainer', RECEIVING_DRAINER);
     await chain.place('HonestReceiver', HONEST_RECEIVER);
+    await chain.place('LoggingReceiver', LOGGING_RECEIVER);
+    await chain.place('PlainWeth', SEPOLIA_WETH);
     await chain.call('ReceivingDrainer', RECEIVING_DRAINER, 'aim', [LISTED_USDC]);
     await chain.call('OzV4Token', OZ4, 'mint', [USER, 1_000_000n]);
     await chain.call('OzV4Token', OZ4, 'approve', [ROUTER, 100_000n]);
@@ -163,6 +168,30 @@ describe.skipIf(SKIP !== null)('EVM preview engine on anvil', () => {
     const run = await preview(tx);
     expect(changes(run)).toEqual({ native: -(ETH / 10n) });
     expect(previewView(summary, decoded, run)).toEqual({ basis: 'estimate', complete: false, rows: [], permissions: [], lines: [] });
+  });
+
+  it('phase 5, an honest twin that logs its sender (Received(from, value)): partial, so the double-check shows the amber line (today’s behaviour, pinned)', async () => {
+    const tx = await chain.tx(LOGGING_RECEIVER, '0x', ETH / 10n, { gas: 200_000n });
+    const decoded = { kind: 'evm_tx' as const, chainId: SEPOLIA, tx };
+    const summary = summarizeApproval(decoded, { address: USER });
+    const run = await preview(tx);
+    expect(run.kind).toBe('partial');
+    expect(previewView(summary, decoded, run).lines).toEqual([{ level: 'warning', code: 'not_tried' }]);
+  });
+
+  it('D1101: an honest coin send to the pinned WETH9 (its Deposit, its balance up by exactly that): complete, the double-check silent; the same code elsewhere: amber', async () => {
+    const tx = await chain.tx(SEPOLIA_WETH, '0x', ETH / 10n, { gas: 200_000n });
+    const decoded = { kind: 'evm_tx' as const, chainId: SEPOLIA, tx };
+    const run = await preview(tx);
+    expect(run.kind).toBe('ok');
+    expect(previewView(summarizeApproval(decoded, { address: USER }), decoded, run).lines).toEqual([]);
+    const elsewhere = at('plain-weth-elsewhere');
+    await chain.place('PlainWeth', elsewhere);
+    const tx2 = await chain.tx(elsewhere, '0x', ETH / 10n, { gas: 200_000n });
+    const decoded2 = { kind: 'evm_tx' as const, chainId: SEPOLIA, tx: tx2 };
+    const run2 = await preview(tx2);
+    expect(run2.kind).toBe('partial');
+    expect(previewView(summarizeApproval(decoded2, { address: USER }), decoded2, run2).lines).toEqual([{ level: 'warning', code: 'not_tried' }]);
   });
 
   it('a listed token sent with transfer(): one row, the exact amount', async () => {

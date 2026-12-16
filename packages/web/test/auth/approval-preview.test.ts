@@ -698,6 +698,8 @@ describe('switched on: the slot’s states', () => {
     expect(source.signals[0]?.aborted).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     expect(source.signals[0]?.aborted).toBe(true);
+    // D1100: the source gets one turn to say what was out (this one never answers): the quiet line then.
+    await vi.advanceTimersByTimeAsync(1);
     expect(slot()?.textContent).toBe(PREVIEW_TEXT.unavailable);
   });
 
@@ -954,6 +956,8 @@ describe('switched on: Approve’s re-check (decision 5 of D976, R9)', () => {
     expect(slot()?.textContent).toBe(PREVIEW_TEXT.rechecking);
     await vi.advanceTimersByTimeAsync(1);
     expect(source.signals[1]?.aborted).toBe(true);
+    // D1100: the source gets one turn to say what was out (this one never answers): then the press goes through.
+    await vi.advanceTimersByTimeAsync(1);
     expect(results()[0]).toMatchObject({ id: r.id, approved: true });
   });
 

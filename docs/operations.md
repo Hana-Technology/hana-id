@@ -3332,7 +3332,10 @@ those chains (a plain coin send, a listed token's transfer or approval, a collec
 so the providers then see every EVM transaction a sandbox-dev user is asked to approve there. Users see nothing new on
 such a window unless the test run finds more leaving or more allowed than its card says (the red line and the run's
 rows), the transaction would fail, or the transaction itself stops the run (amber: "Journear couldn’t try this out
-first. Approve only if you expected this from {App}.").
+first. Approve only if you expected this from {App}."; also when both providers fail the test run, D1100). An honest
+coin send to a contract that logs its sender (a Safe, a receiver logging `Received`) shows that amber line too; a
+send to WETH9 doesn't (D1101's harmless note). A press of Approve before the first result waits for it up to 2 s
+(D1100).
 
 **Check after the deploy**: `curl -s -D - -o /dev/null https://hana-id-auth-sandbox-dev.tingtc.workers.dev/approve |
 grep -i content-security-policy` shows `connect-src https://mainnet.base.org https://horizon.stellar.org
@@ -3423,7 +3426,8 @@ commit it, and the parser's tests then run over every real answer (`parse.test.t
 (`scripts/test/evm-preview-probe.test.ts`) run it against a local anvil only. `--chain` also takes phase 6's
 candidate, OP Sepolia (11155420), which the preview doesn't run on yet: the probe says so first, and fails with no
 Permit2 code there (`a chain without Permit2 is left out of the preview`), with code no one has pinned, and with the
-base-fee check not tried ("Adding a chain to the preview" below).
+base-fee check not tried ("Adding a chain to the preview" below). Since D1101 it also checks each pinned harmless
+note's contract on the chain ("Harmless notes" below).
 
 ### Permit2 code hash pins (a second person re-derives them)
 
@@ -3485,6 +3489,24 @@ altogether. In order, each step a person's:
 | 4 | The probe again with the pin merged | `Permit2: the known code (<hash>)` and `result: both endpoints support the preview on this chain`, exit 0; the outcome recorded under D976, `recordings.json` added to `recordings-real.json` |
 | 5 | A reviewed branch moves the chain from `PREVIEW_CANDIDATE_CHAINS` to `PREVIEW_CHAINS`, adds it to `PREVIEW_TEST_EVM_CHAIN_IDS` and to sandbox-dev's `evm.preview` block with the two endpoints, and updates the docs | the build's and deploy:env's checks pass for sandbox-dev |
 | 6 | sandbox-dev deployed as usual, then the after-deploy check above on OP Sepolia (CSP with the two new origins, an unknown call's test run, a plain send silent) | the check passes in Chromium, Firefox and WebKit |
+
+### Harmless notes (D1101; a second person re-derives them)
+
+`HARMLESS_NOTES` (`packages/core/src/evm-preview/harmless-notes.ts`) pins the contracts whose exact note on an honest
+coin send keeps the double-check quiet: today WETH9's `Deposit(address indexed dst, uint256 wad)`.
+
+| Chain | Address | Code hash | Read on 2026-12-16 from (equal) |
+|---|---|---|---|
+| Sepolia (11155111) | `0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14` | `0xc864e10689f2da18833652a3b075d43106e87f0f90d95ee64f6f0b33bc026083` | `ethereum-sepolia-rpc.publicnode.com`, `sepolia.drpc.org` |
+| Base Sepolia (84532) | `0x4200000000000000000000000000000000000006` (the OP Stack predeploy) | `0x83f731a17e6c0cdd04bc6f60b15d3e789e215b71403087b84b48650a1e5cbb21` | `sepolia.base.org`, `base-sepolia-rpc.publicnode.com` |
+
+Each code contains the Deposit topic itself (it is no proxy); the read code is committed as
+`scripts/test/fixtures/harmless-notes-code.json`, and a test checks each pin against it. **Before PR 455 merges** a
+second person re-derives both, on their own machine, from a third provider and the chain's explorer (the address's
+verified WETH9), with the same commands as "Permit2 code hash pins" above with `P` set to the WETH address. The
+provider probe then checks each pinned contract on both endpoints (`harmless note WETH9 (…): the known code (…)`;
+no code, other code or two answers that differ fail). A new note gets a pin the same way, in a PR a second person
+re-derives before it merges; a contract at no fixed address (a Safe) can't be one.
 
 ### The anvil lane (tests only)
 

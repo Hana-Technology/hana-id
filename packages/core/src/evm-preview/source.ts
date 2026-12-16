@@ -24,11 +24,16 @@
 // too large (the user's call's logs or return data). For that last one, one provider's answer is enough (the security
 // review of PR 455): the call can pad its logs to the byte so that one answer is just over the cap and the other just
 // under, and needing both would let it reach silence; the most one provider can do this way is a false amber line,
-// never a silent window. A provider's other faults, or the two seeing different things, never set it.
+// never a silent window. And (D1100, the Tech Lead's choice of 2026-12-16) when both providers answered the block reads
+// normally and then both failed the test run itself (each timed out, refused it with an error answer, or failed at the
+// HTTP level): a call heavy enough to time out, or one that makes providers refuse it, would otherwise reach silence;
+// a rare false amber line when both are overloaded at once is accepted. One provider failing, or a provider's other
+// faults (an unsupported method, a broken answer), never set it.
 import type { DecodedEvmTx } from '../decode/evm.ts';
 import { toHex0x } from '../decode/hex.ts';
 import { KNOWN_TOKENS, type KnownTokenList } from '../known-tokens.ts';
 import { agreeRuns } from './agree.ts';
+import { type HarmlessNote, harmlessNotesOn } from './harmless-notes.ts';
 import { type ItemQuery, type PermissionQuery, itemKey, permissionKey } from './discover.ts';
 import { MAX_BLOCK_GAP, MAX_CALLS_PER_ENDPOINT, MAX_ITEMS, MAX_PERMISSIONS, MAX_TOKENS, PREVIEW_CANDIDATE_CHAINS, PREVIEW_CHAINS, isPreviewCandidateChain, isPreviewChain, readerGas } from './limits.ts';
 import { classifyError, readRound, type RoundOutcome, roundQueries } from './measure.ts';
@@ -45,6 +50,8 @@ export interface PreviewSourceOptions {
   readonly randomBytes?: (n: number) => Uint8Array;
   /** Journear's token list (tests). */
   readonly tokens?: KnownTokenList;
+  /** The pinned harmless notes (tests; harmless-notes.ts by default). */
+  readonly harmlessNotes?: Readonly<Record<number, readonly HarmlessNote[]>>;
   /**
    * The provider probe only (scripts/lib/evm-preview-probe.ts), never the window: `chainId` may also be one of
    * PREVIEW_CANDIDATE_CHAINS, a chain the preview doesn't run on yet.
@@ -147,14 +154,26 @@ function untilAborted<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
 
 const byTransaction = (e: unknown): boolean => e instanceof Stop && e.byTransaction;
 
+/** A provider's failure of the test run itself that counts towards D1100's rule: a timeout, an error answer, HTTP. */
+const runFailure = (r: PromiseSettledResult<unknown>): PreviewUnavailableWhy | null => {
+  if (r.status === 'rejected') return r.reason instanceof Stop && (r.reason.why === 'timeout' || r.reason.why === 'network' || r.reason.why === 'refused') ? r.reason.why : null;
+  const o = r.value as RoundOutcome | undefined;
+  return o !== undefined && typeof o === 'object' && o.kind === 'unavailable' && o.why === 'refused' && o.cause === undefined ? 'refused' : null;
+};
+
 /**
  * Both providers' step, side by side; the first failure stops the run. An answer to a simulation round too large for
  * either provider stops it as the transaction's doing, whatever the other answered (the header above: a call padding
- * its logs to the cap must not reach silence by putting one answer just under it).
+ * its logs to the cap must not reach silence by putting one answer just under it). `simulation`: a round of the
+ * user's call: when both providers fail it (D1100: timed out, refused, HTTP), that too is the transaction's doing.
  */
-async function both<T>(eps: readonly [Endpoint, Endpoint], step: (e: Endpoint) => Promise<T>): Promise<[T, T]> {
+async function both<T>(eps: readonly [Endpoint, Endpoint], step: (e: Endpoint) => Promise<T>, simulation = false): Promise<[T, T]> {
   const [a, b] = await Promise.allSettled([step(eps[0]), step(eps[1])]);
   for (const r of [a, b]) if (r.status === 'rejected' && byTransaction(r.reason)) throw r.reason;
+  if (simulation) {
+    const fa = runFailure(a);
+    if (fa !== null && runFailure(b) !== null) throw new Stop(fa, true);
+  }
   if (a.status === 'rejected') throw a.reason;
   if (b.status === 'rejected') throw b.reason;
   return [a.value, b.value];
@@ -241,12 +260,12 @@ export function previewSource(opts: PreviewSourceOptions): PreviewSource {
     const ours = [...readers, helper];
     const taken = new Set([user, tx.to.toLowerCase(), ha.miner]);
     if (ours.some((a) => taken.has(a)) || new Set(ours).size !== ours.length) return { kind: 'unavailable', why: 'unsupported' };
-    const plan: RoundPlan = { chainId: req.chainId, user, tx, base: ha, blockSeconds, prevRandao, readers, helper };
+    const plan: RoundPlan = { chainId: req.chainId, user, tx, base: ha, blockSeconds, prevRandao, readers, helper, notes: harmlessNotesOn(req.chainId, opts.harmlessNotes) };
 
     // 3. Round 1: the coin and the listed tokens.
     if (listed.length > MAX_TOKENS) return { kind: 'too_many', baseBlock: n };
     const listedSet = new Set(listed);
-    let [ra, rb] = await both(eps, (e) => e.round(plan, listed, signal, new Set(), [], [], listedSet));
+    let [ra, rb] = await both(eps, (e) => e.round(plan, listed, signal, new Set(), [], [], listedSet), true);
     // 4'. "Insufficient funds" that names no one: is it the user's transaction? Their own coin at N decides.
     if ((ra.kind === 'maybe_short' || rb.kind === 'maybe_short') && ra.kind !== 'unavailable' && rb.kind !== 'unavailable') {
       const need = tx.value + tx.gasLimit * feeCap(tx);
@@ -291,7 +310,7 @@ export function previewSource(opts: PreviewSourceOptions): PreviewSource {
     const [sa, sb] = await both(eps, (e) => {
       const mine = new Set((own[eps.indexOf(e)] as Ok).nominated);
       return e.round(plan, tokens, signal, softSet, permissions, items, new Set(tokens.filter((t) => listedSet.has(t) || !mine.has(t))));
-    });
+    }, true);
     const firmRead = [...listed, ...firm];
     // Either one unavailable: so is the run (the transaction's doing only when both say so: agree.ts).
     if (sa.kind === 'unavailable' || sb.kind === 'unavailable') return agreeRuns(asRun(sa, n), asRun(sb, n));
@@ -319,6 +338,8 @@ export function previewSource(opts: PreviewSourceOptions): PreviewSource {
       try {
         return await attempt(req, signal);
       } catch (e) {
+        // Both providers still out on the test run when the limit came (D1100): the transaction's doing.
+        if (e instanceof Stop && e.byTransaction) return { kind: 'unavailable', why: e.why, cause: 'transaction' };
         if (signal.aborted) return { kind: 'unavailable', why: 'timeout' };
         if (e instanceof Stop) return { kind: 'unavailable', why: e.why, ...(e.byTransaction ? { cause: 'transaction' as const } : {}) };
         if (e instanceof Malformed) return { kind: 'unavailable', why: 'malformed' };

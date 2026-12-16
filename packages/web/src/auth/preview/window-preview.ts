@@ -25,6 +25,12 @@ import { type PreviewSlot, isUnavailableView, previewSlot } from './render-previ
 export const PREVIEW_TIMEOUT_MS = 8_000;
 /** Approve's re-check waits at most this long; if it can't finish, the press goes through (decision 5). */
 export const RECHECK_TIMEOUT_MS = 3_000;
+/**
+ * D1100: on a double-check window, a press while the first run is still out waits for it at most this long: a result
+ * with something to read in that time holds the press (shown, the guard restarted); otherwise the press goes through,
+ * the slot as it was.
+ */
+export const FIRST_RUN_WAIT_MS = 2_000;
 /** Approve re-checks only when the result on show is older than this. */
 export const RECHECK_AFTER_MS = 10_000;
 
@@ -49,23 +55,31 @@ export function windowPreviewSource(env: Pick<HanaEnv, 'evmPreview'>, chainId: n
 /** The chains the build's switch names. */
 export const previewChains = (env: Pick<HanaEnv, 'evmPreview'>): number[] => Object.keys(env.evmPreview ?? {}).map(Number);
 
-/** `source.run` within `ms`: the signal aborts at the limit, and a source that ignores it can't hold the answer. Never rejects. */
+/**
+ * `source.run` within `ms`: the signal aborts at the limit, and a source that ignores it can't hold the answer. At the
+ * limit the source is given one turn of the event loop to say what was out (the engine's own answer to the abort: since
+ * D1100 both providers still out on the test run is the transaction's doing, the amber line); a source that doesn't
+ * answer by then gives the plain timeout. Never rejects.
+ */
 export async function runWithin(source: PreviewSource, req: Parameters<PreviewSource['run']>[0], ms: number, outer?: AbortSignal): Promise<PreviewRun> {
   const ctrl = new AbortController();
   const onOuter = () => ctrl.abort();
   outer?.addEventListener('abort', onOuter, { once: true });
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let grace: ReturnType<typeof setTimeout> | undefined;
+  const run = source.run(req, ctrl.signal).catch((): PreviewRun => ({ kind: 'unavailable', why: 'network' }));
   const late = new Promise<PreviewRun>((resolve) => {
     timer = setTimeout(() => {
       ctrl.abort();
-      resolve({ kind: 'unavailable', why: 'timeout' });
+      grace = setTimeout(() => resolve({ kind: 'unavailable', why: 'timeout' }), 0);
+      void run.then(resolve);
     }, ms);
   });
   try {
-    const run = source.run(req, ctrl.signal).catch((): PreviewRun => ({ kind: 'unavailable', why: 'network' }));
     return await Promise.race([run, late]);
   } finally {
     clearTimeout(timer);
+    clearTimeout(grace);
     outer?.removeEventListener('abort', onOuter);
   }
 }
@@ -176,6 +190,10 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
   let started = false;
   let stopped = false;
   let busy = false;
+  /** Whether this window is a double-check ('check'), set by `place`. */
+  let check = false;
+  /** The first run, until its result is on show (D1100's wait at Approve). */
+  let first: Promise<void> | null = null;
   const ctrl = new AbortController();
   /** The result on show (a run that can be compared at Approve), and when it landed. */
   let shown: { run: PreviewRun; view: PreviewView; at: number } | null = null;
@@ -208,6 +226,7 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
         const kind = previewKind(s, decoded, deps.chains);
         if (kind === null) return null;
         summary = s;
+        check = kind === 'check';
         slot = previewSlot(deps.d, { appName: deps.appName, nativeSymbol: evmChainInfo(evm.chainId)?.nativeSymbol ?? 'ETH', onJump: () => deps.onAdded(), ...(kind === 'check' ? { quiet: true } : {}) });
         return { slot: slot.el, fold: slot.fold };
       } catch {
@@ -219,7 +238,8 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
       if (started || !slot || stopped) return;
       started = true;
       const s = slot;
-      void runOnce(PREVIEW_TIMEOUT_MS).then(({ run, view }) => {
+      first = runOnce(PREVIEW_TIMEOUT_MS).then(({ run, view }) => {
+        first = null;
         if (stopped) return;
         showView(s, view);
         if (comparable(run)) shown = { run, view, at: deps.now() };
@@ -227,7 +247,32 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
       });
     },
     beforeApprove() {
-      if (stopped || !slot || !shown || busy) return busy ? Promise.resolve('ask') : null;
+      if (busy) return Promise.resolve('ask');
+      // D1100: a double-check still out: wait for it, at most FIRST_RUN_WAIT_MS ("Checking what this would do…" on
+      // show meanwhile). Something to read by then holds the press; nothing (or no result yet) lets it through.
+      if (!stopped && slot && check && first) {
+        const s = slot;
+        const running = first;
+        busy = true;
+        s.loading();
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const waited = new Promise<'late'>((resolve) => {
+          timer = setTimeout(() => resolve('late'), FIRST_RUN_WAIT_MS);
+        });
+        return Promise.race([running.then(() => 'landed' as const), waited]).then((how): 'go' | 'ask' => {
+          clearTimeout(timer);
+          busy = false;
+          if (stopped) return 'go';
+          if (how === 'late') {
+            // No result yet: the slot as it was (hidden), and the press goes through.
+            showView(s, previewView(summary as ApprovalSummary, decoded, 'loading'));
+            return 'go';
+          }
+          const v = onShow;
+          return v !== null && v.lines.length + v.rows.length + v.permissions.length > 0 ? 'ask' : 'go';
+        });
+      }
+      if (stopped || !slot || !shown) return null;
       if (deps.now() - shown.at <= RECHECK_AFTER_MS) return null;
       const s = slot;
       const was = shown;

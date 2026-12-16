@@ -18,7 +18,7 @@ import { startApprovePage } from '../../src/auth/approve-page.ts';
 import { dom } from '../../src/auth/dom.ts';
 import { renderApproval } from '../../src/auth/render-approval.ts';
 import { PREVIEW_TEXT, previewSlot } from '../../src/auth/preview/render-preview.ts';
-import { PREVIEW_TIMEOUT_MS, RECHECK_AFTER_MS, windowPreview } from '../../src/auth/preview/window-preview.ts';
+import { FIRST_RUN_WAIT_MS, PREVIEW_TIMEOUT_MS, RECHECK_AFTER_MS, windowPreview } from '../../src/auth/preview/window-preview.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { ENV, FakeWindow, PARTNER, type RemoteWindow, asWindow, flush, remoteWindow, resetDom } from './helpers.ts';
 import { jargonWatch } from './plain-words.ts';
@@ -225,15 +225,99 @@ describe('switched on, a plain coin send (the card says exactly what moves)', ()
     expect(results()).toEqual([approved(r)]);
   });
 
-  it('Approve is never held for it: a press while it runs answers at once', () => {
+  /** A source whose one run answers when the test says. */
+  function deferred(): PreviewSource & { release: (r: PreviewRun) => void; signals: AbortSignal[] } {
+    let release: (r: PreviewRun) => void = () => undefined;
+    const s = {
+      name: 'deferred',
+      signals: [] as AbortSignal[],
+      release: (r: PreviewRun) => release(r),
+      run(_req: unknown, signal: AbortSignal): Promise<PreviewRun> {
+        s.signals.push(signal);
+        return new Promise<PreviewRun>((resolve) => {
+          release = resolve;
+        });
+      },
+    };
+    return s;
+  }
+
+  it('D1100: a press while the first run is out waits for it at most 2 s ("Checking what this would do…" meanwhile); with no result by then the press goes through, the slot hidden again', async () => {
     const source = scripted('never');
     start(PREVIEW_ENV, source);
     const r = evmRequest();
     send(r);
     arm();
     click(primary());
+    expect(results()).toEqual([]);
+    expect(slot()?.dataset.state).toBe('loading');
+    expect(slot()?.textContent).toBe(PREVIEW_TEXT.loading);
+    // Presses while it waits do nothing.
+    click(primary());
+    await vi.advanceTimersByTimeAsync(FIRST_RUN_WAIT_MS - 1);
+    expect(results()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
     expect(results()).toEqual([approved(r)]);
     expect(source.signals[0]?.aborted).toBe(true);
+  });
+
+  it('D1100: the wait ends as soon as the first run lands: an honest run lets the press through at once, silent', async () => {
+    const source = deferred();
+    start(PREVIEW_ENV, source);
+    const r = evmRequest();
+    send(r);
+    arm();
+    click(primary());
+    await vi.advanceTimersByTimeAsync(500);
+    expect(results()).toEqual([]);
+    source.release(HONEST);
+    await flush();
+    expect(results()).toEqual([approved(r)]);
+  });
+
+  it('D1100: the first run landing during the wait with something to read (more leaving, or the amber line) holds the press: shown, the guard restarted; a second look and press approves', async () => {
+    for (const run of [PULLS_USDC, NOT_TRIED]) {
+      page?.stop();
+      resetDom();
+      const source = deferred();
+      start(PREVIEW_ENV, source);
+      const r = evmRequest();
+      send(r);
+      arm();
+      click(primary());
+      await vi.advanceTimersByTimeAsync(300);
+      source.release(run);
+      await flush();
+      expect(results()).toEqual([]);
+      expect(slot()?.querySelector('.jp-alert')?.textContent).toBe(run === NOT_TRIED ? NOT_TRIED_TEXT : MORE_LEAVING_TEXT);
+      expect(primary()?.disabled).toBe(true);
+      // Past the 2 s mark nothing more happens by itself.
+      await vi.advanceTimersByTimeAsync(FIRST_RUN_WAIT_MS);
+      expect(results()).toEqual([]);
+      arm();
+      click(primary());
+      expect(results()).toEqual([approved(r)]);
+    }
+  });
+
+  it('D1100: the estimate windows are not held (a press while their run is out answers at once)', () => {
+    const source = scripted('never');
+    start(PREVIEW_ENV, source);
+    const r = evmRequest({ to: SPENDER, value: '0x0', data: call('swap(address,uint256)', USDC, 25_000_000n) });
+    send(r);
+    arm();
+    click(primary());
+    expect(results()).toEqual([approved(r)]);
+  });
+
+  it('D1100: at the 8 s limit the engine says what was out: both providers still on the test run gives the amber line', async () => {
+    // A source answering the abort as the engine does when both providers were still out on the test run.
+    const source: PreviewSource = { name: 'both-out', run: (_req, signal) => new Promise((resolve) => signal.addEventListener('abort', () => resolve({ kind: 'unavailable', why: 'timeout', cause: 'transaction' }), { once: true })) };
+    start(PREVIEW_ENV, source);
+    send(evmRequest());
+    await vi.advanceTimersByTimeAsync(PREVIEW_TIMEOUT_MS);
+    await flush();
+    expect(slot()?.querySelector('.jp-alert')?.textContent).toBe(NOT_TRIED_TEXT);
   });
 
   it('the 8 s limit: a run still out then is abandoned, and the slot stays hidden', async () => {

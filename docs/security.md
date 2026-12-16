@@ -6846,8 +6846,18 @@ guarantees (each a test in `packages/web/test/auth/approval-preview.test.ts`, th
   under it, restarts the guard and (D1049's switch on) turns the buttons red; "would fail", "too many" and "didn't
   agree" show their amber lines; a no-result the transaction itself caused shows "Journear couldn’t try this out
   first. Approve only if you expected this from {App}." in amber, restarting the guard (an app choosing a gas limit
-  near the block's no longer gets a quiet window there), and so does a partial run that matches the card. The exact card, the window's own warnings and the digest are
-  unchanged (the safety rules over the double-check's windows × every outcome).
+  near the block's no longer gets a quiet window there), and so does a partial run that matches the card: an honest
+  coin send to a contract that logs its sender (a `Received(from, value)`, a Safe's `SafeReceived`) shows the amber
+  line, since any log naming the user makes the run partial. The one exception is a **harmless note** (D1101): an
+  exact pinned contract's exact event that its own balance read agrees with, today WETH9's `Deposit` on Sepolia and
+  Base Sepolia (address and code hash pinned in `harmless-notes.ts`, the code checked by the provider probe on both
+  endpoints as for Permit2; the engine itself reads no code at run time, the same residual as Permit2's pin). The
+  same event from any other contract, any other log from it, or a balance that disagrees stays amber, and a pinned
+  contract that also moves something unexpected is still red. A Safe's `SafeReceived` isn't covered (any address,
+  any singleton). Approve waits for the first run (D1100): a press while it is out waits at most 2 s, and a red or
+  amber result landing by then holds the press, shown, the guard restarted; after 2 s with no result the press goes
+  through. The exact card, the window's own warnings and the digest are unchanged (the safety rules over the
+  double-check's windows × every outcome).
 - **Never sounds safe**: no "safe", "verified", "secure", "no risk", "checked" or "nothing changes" in its words; a
   listed token in the estimate reads "Real USDC (on Journear's list)" with no check mark (two bad providers, or a
   contract that behaves differently under test, could show a fake "+1,000 USDC": the list vouches for the token, not
@@ -6881,7 +6891,8 @@ guarantees (each a test in `packages/web/test/auth/approval-preview.test.ts`, th
 - **The Approve guard** starts again (1 s and a fresh pointer move) when the slot gains a card or a warning, when a
   summary row's "See all" is pressed (review L1 of PR 270's note round: `PreviewSlotContext.onJump`, wired to the
   same restart as `onAdded`), and when Approve's re-check starts or finds the result worse; the quiet "couldn't try"
-  line doesn't restart it. Approve is never held for the preview. "See all" opens the folded details and scrolls to
+  line doesn't restart it. Approve is never held for an estimate (on a double-check window, D1100: at most 2 s while
+  the first run is out). "See all" opens the folded details and scrolls to
   its card, past the window's facts: the fee may not pass through view on the way, and where the page's end stops the
   scroll (a small folded card, short call data, the row pressed low in the window: the calling app shapes that
   layout) whatever ends up under the pointer is not known in advance; the restart means a double-click's second
@@ -6952,8 +6963,10 @@ it makes no claim about collectibles.
 Phase 5's known gaps (D1096): the double-check sees only what the engine sees, so a change with no log, behaviour
 switched by time or by the owner after signing, and a token whose `balanceOf` lies are as above; a token's or an
 item's recipient isn't checked (the run reads the user's side only; the card names the recipient from the call
-itself), nor the coin's beyond the amount; a provider that refuses or times out on a heavy call keeps the
-window quiet (its fault, never the transaction's); and a re-check the transaction itself stops holds the press once
+itself), nor the coin's beyond the amount; since D1100, both providers failing the test run itself (each timed
+out, refused it, or failed at the HTTP level, after answering the block reads normally) counts as the transaction's
+doing and shows the amber line (a heavy call that times out, or one that gets itself refused, can't reach silence;
+a rare false amber when both providers are overloaded is accepted), while one provider failing stays quiet; and a re-check the transaction itself stops holds the press once
 (above), after which a press goes through.
 The security review of PR 230, its re-review and their fixes: D976's dated blocks.
 

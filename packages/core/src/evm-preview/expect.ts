@@ -26,7 +26,7 @@ import type { PreviewRun } from './types.ts';
 export type CardPromise =
   | { readonly kind: 'coin_out'; readonly units: bigint; readonly to: string }
   | { readonly kind: 'token_out'; readonly token: string; readonly units: bigint; readonly to: string }
-  | { readonly kind: 'item_out'; readonly collection: string; readonly id: bigint; readonly units: bigint; readonly to: string }
+  | { readonly kind: 'item_out'; readonly collection: string; readonly id: bigint; readonly units: bigint; readonly to: string; readonly standard: 'erc721' | 'erc1155' }
   /** `further`: `increaseAllowance` (adds to what the spender may already take). `noLimit`: the card says "No limit". */
   | { readonly kind: 'allowance'; readonly token: string; readonly spender: string; readonly units: bigint; readonly further: boolean; readonly noLimit: boolean }
   | { readonly kind: 'operator'; readonly collection: string; readonly operator: string };
@@ -82,8 +82,10 @@ export function cardPromises(decoded: DecodedApproval): CardPromise[] | null {
     case 'safeTransferFrom(address,address,uint256,uint256,bytes)': {
       const recipient = addr(a[1]);
       const id = uint(a[2]);
-      const n = tx.call.signature.includes('uint256,uint256') ? uint(a[3]) : 1n;
-      return addr(a[0]) === null || recipient === null || id === null || n === null || n === 0n ? null : [{ kind: 'item_out', collection: to, id, units: n, to: recipient }];
+      // The 3- and 4-argument forms are ERC-721's (one item); the 5-argument form is ERC-1155's (a count).
+      const erc1155 = tx.call.signature.includes('uint256,uint256');
+      const n = erc1155 ? uint(a[3]) : 1n;
+      return addr(a[0]) === null || recipient === null || id === null || n === null || n === 0n ? null : [{ kind: 'item_out', collection: to, id, units: n, to: recipient, standard: erc1155 ? 'erc1155' : 'erc721' }];
     }
     case 'safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)': {
       const recipient = addr(a[1]);
@@ -95,7 +97,7 @@ export function cardPromises(decoded: DecodedApproval): CardPromise[] | null {
         const id = ids[i];
         const n = amounts[i];
         if (id === null || id === undefined || n === null || n === undefined || n === 0n) return null;
-        out.push({ kind: 'item_out', collection: to, id, units: n, to: recipient });
+        out.push({ kind: 'item_out', collection: to, id, units: n, to: recipient, standard: 'erc1155' });
       }
       return out;
     }
@@ -157,10 +159,12 @@ export function cardMismatch(promise: readonly CardPromise[], run: Extract<Previ
   let coin = 0n;
   const tokens = new Map<string, bigint>();
   const items = new Map<string, bigint>();
-  // Per collection, the items the card lets leave: its own count (balanceOf(user), read when its log named it) may fall
-  // by as many when an item's owner couldn't be read and the count stayed a delta (the security review of PR 455: no
-  // false red for the honest send), never by more.
+  // An ERC-721 collection's own count (`balanceOf(user)`, read when its log named it) may fall by 1 for each item the
+  // card sends whose owner the run couldn't read (a partial run, the item absent from its items), the count then left
+  // a delta: no false red for the honest send (the security review of PR 455 and its re-review). Never for an item the
+  // run read (it speaks for itself), never for ERC-1155 (its "count" is no item count), never by more.
   const byCollection = new Map<string, bigint>();
+  const readItems = new Set(run.items.map((i) => itemKey(i.collection, i.id)));
   const allowances = new Map<string, Extract<CardPromise, { kind: 'allowance' }>>();
   const operators = new Set<string>();
   for (const p of promise) {
@@ -168,7 +172,7 @@ export function cardMismatch(promise: readonly CardPromise[], run: Extract<Previ
     else if (p.kind === 'token_out') add(tokens, lower(p.token), p.units);
     else if (p.kind === 'item_out') {
       add(items, itemKey(p.collection, p.id), p.units);
-      add(byCollection, lower(p.collection), p.units);
+      if (run.kind === 'partial' && p.standard === 'erc721' && !readItems.has(itemKey(p.collection, p.id))) add(byCollection, lower(p.collection), 1n);
     }
     else if (p.kind === 'allowance') allowances.set(allowKey(p.token, p.spender), p);
     else operators.add(allowKey(p.collection, p.operator));

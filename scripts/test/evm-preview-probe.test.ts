@@ -7,8 +7,8 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
-import { PERMIT2_ADDRESS, PREVIEW_CANDIDATE_CHAINS, PREVIEW_CHAINS } from '@hana-id/core/evm-preview';
-import { BURN_ADDRESS, PERMIT2_CODE_HASHES, corsCheck, describeFeeRun, describePermit2, describeRun, evmPreviewProbe, evmPreviewProbeCli, probeTx } from '../lib/evm-preview-probe.ts';
+import { HARMLESS_NOTES, PERMIT2_ADDRESS, PREVIEW_CANDIDATE_CHAINS, PREVIEW_CHAINS } from '@hana-id/core/evm-preview';
+import { BURN_ADDRESS, PERMIT2_CODE_HASHES, corsCheck, describeFeeRun, describeHarmlessNote, describePermit2, describeRun, evmPreviewProbe, evmPreviewProbeCli, probeTx } from '../lib/evm-preview-probe.ts';
 import { CliError } from '../lib/cli.ts';
 import { type Anvil, FOUNDRY_MISSING, startAnvil } from './anvil.ts';
 
@@ -17,6 +17,8 @@ const SEPOLIA = 11155111;
 /** Phase 6's candidate: the probe may try it; the preview doesn't run there. */
 const OP_SEPOLIA = 11155420;
 /** Permit2's runtime code as public endpoints returned it on 2026-12-15 (public chain data; docs/operations.md "Permit2 code hash pins"). */
+/** WETH9's runtime code as public endpoints returned it on 2026-12-16 (public chain data; D1101's harmless notes). */
+const WETH_CODE = (JSON.parse(readFileSync(new URL('./fixtures/harmless-notes-code.json', import.meta.url), 'utf8')) as { code: Record<number, string> }).code;
 const PERMIT2_CODE = (JSON.parse(readFileSync(new URL('./fixtures/permit2-code.json', import.meta.url), 'utf8')) as { code: Record<number, string> }).code;
 /** The auth pages' origin the window calls from (any bare origin: anvil allows every origin). */
 const ORIGIN = 'https://auth.example';
@@ -111,6 +113,22 @@ describe('evm-preview-probe: arguments', () => {
     expect(describePermit2(BASE_SEPOLIA, [code, code], { 11155111: hash }).ok).toBe(false);
   });
 
+  it('D1101: the harmless notes’ pins are the committed WETH9 code’s keccak-256; the probe’s check: the same code from both endpoints, the pin exactly', () => {
+    for (const [id, notes] of Object.entries(HARMLESS_NOTES)) {
+      const code = WETH_CODE[Number(id)] as string;
+      const hash = `0x${bytesToHex(keccak_256(hexToBytes(code.slice(2))))}`;
+      for (const n of notes) {
+        expect(n.codeHash, id).toBe(hash);
+        expect(describeHarmlessNote(n, [code, code.toUpperCase().replace('0X', '0x')])).toEqual({ ok: true, line: `harmless note WETH9 (${n.address}): the known code (${hash})` });
+        expect(describeHarmlessNote(n, ['0x', '0x']).ok).toBe(false);
+        expect(describeHarmlessNote(n, [code, '0x']).ok).toBe(false);
+        expect(describeHarmlessNote(n, ['0x6080604052', '0x6080604052']).line).toContain(`expected ${n.codeHash}`);
+      }
+    }
+    // Each code writes WETH9's Deposit itself (its topic is in the code: no proxy).
+    for (const code of Object.values(WETH_CODE)) expect(code).toContain('e1fffcc4923d04b559f4d29a8bfc6cda04eb5b0d3c460751c2402c5c5cc9109c');
+  });
+
   it('phase 6’s candidate (OP Sepolia): no Permit2 there fails (a chain without it is left out); its code fails until two people pin its hash', () => {
     const code = '0x6080604052';
     const hash = `0x${bytesToHex(keccak_256(hexToBytes(code.slice(2))))}`;
@@ -171,6 +189,8 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
     await b.stop();
     b = await startAnvil({ chainId: BASE_SEPOLIA, args: ['--fork-url', a.url] });
     for (const node of [a, b]) for (const t of LISTED) await node.rpc('anvil_setCode', [t, TOKEN_CODE]);
+    // Base Sepolia's real WETH9 code (the fixture) at its pinned address (D1101: the probe checks it).
+    for (const node of [a, b]) await node.rpc('anvil_setCode', [HARMLESS_NOTES[BASE_SEPOLIA]?.[0]?.address, WETH_CODE[BASE_SEPOLIA]]);
   });
   afterAll(async () => {
     await Promise.all([a?.stop(), b?.stop()]);
@@ -206,8 +226,13 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
     expect(code).toBe(0);
     // What went out: only these methods, and no address but the burn address, the listed tokens and the engine's own.
     expect(new Set(sent.map((s) => (JSON.parse(s) as { method: string }).method))).toEqual(new Set(['eth_chainId', 'eth_getCode', 'eth_getBlockByNumber', 'eth_getBalance', 'eth_simulateV1']));
-    // eth_getCode asks for Permit2's code only.
-    for (const s of sent.map((x) => JSON.parse(x) as { method: string; params: unknown[] }).filter((x) => x.method === 'eth_getCode')) expect(s.params).toEqual([PERMIT2_ADDRESS, 'latest']);
+    // eth_getCode asks for Permit2's code and the pinned harmless notes' (D1101) only.
+    const codeOf = new Set([PERMIT2_ADDRESS, ...(HARMLESS_NOTES[BASE_SEPOLIA] ?? []).map((n) => n.address)]);
+    for (const s of sent.map((x) => JSON.parse(x) as { method: string; params: unknown[] }).filter((x) => x.method === 'eth_getCode')) {
+      expect(codeOf.has(s.params[0] as string)).toBe(true);
+      expect(s.params[1]).toBe('latest');
+    }
+    expect(lines.join('\n')).toContain(`harmless note WETH9 (0x4200000000000000000000000000000000000006): the known code (${HARMLESS_NOTES[BASE_SEPOLIA]?.[0]?.codeHash})`);
     const fees = new Set<string>();
     for (const s of sent) {
       const sim = JSON.parse(s) as { method: string; params: [{ blockStateCalls: { blockOverrides: { baseFeePerGas: string }; calls: { from: string; to: string; value: string; maxFeePerGas: string }[] }[] }] };

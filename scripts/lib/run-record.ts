@@ -17,9 +17,11 @@
 // in such a sentence is cut out (defence in depth: the libraries already show only names, never values). Writing the
 // record never stops a deploy: a failure is said once on stderr and the run goes on without it.
 import { randomBytes } from 'node:crypto';
-import { chmodSync, closeSync, constants as fsConstants, fchmodSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readSync, readdirSync, rmSync, unlinkSync, writeSync } from 'node:fs';
+import { chmodSync, closeSync, constants as fsConstants, fchmodSync, readFileSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readSync, readdirSync, rmSync, unlinkSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { repoRoot } from '@hana-id/env';
 import { ensureSecretDir, DIR_MODE, FILE_MODE, secretsDir } from './secrets.ts';
 
 /** The commands that write a run record. */
@@ -163,64 +165,256 @@ export function runEvents(onEvent: OnEvent | undefined, now: () => number = Date
 
 const REDACTED = '[redacted]';
 
-/** The names that say a value is secret, in `name=value`, `"name": "value"`, `name: value` and `--name value`. */
-const SECRET_NAME = String.raw`[\w-]*(?:secret|token|passw(?:or)?d|passphrase|pwd|api[_-]?key|apikey|auth[_-]?key|private[_-]?key|access[_-]?key|signing[_-]?key|credential|cookie|mnemonic|seed[_-]?phrase|kek|salt|dsn)[\w-]*`;
-/** Prefixes of service tokens: Neon (`npg_`, `napi_`), GitHub, GitLab, Slack, Stripe-like secret keys, SendGrid. */
-const TOKEN_PREFIXES = /\b(?:npg|napi|ghp|gho|ghu|ghs|ghr|github_pat|glpat|sk_live|rk_live|sk)_[A-Za-z0-9_]{8,}|\bxox[abprs]-[A-Za-z0-9-]{8,}|\bSG\.[\w-]{16,}\.[\w-]{16,}/gu;
-
 /**
- * Cuts secrets out of a line, erring toward cutting (PR 441's review, M2): PEM private keys, NEAR keys (`ed25519:…`,
- * `secp256k1:…`), JWTs, service tokens by prefix (`npg_`, `ghp_`, …), an `Authorization` header's value and any
- * `Bearer` or `Basic` credential, any database URL (postgres, mysql, redis, mongodb: Neon's URL carries its password),
- * the user part of any URL (`https://token@host`, `https://user:pass@host`) and any `user:pass@host`, `0x` + 64 hex (an
- * EVM key), hex of 32 characters or more except a 40-character git hash, a value named secret, token, password, key
- * and the like (`name=value`, JSON's `"name": "value"`, `--name value`), a run of 12 or more lowercase words of 3 to 8
- * letters (a seed phrase), and any other run of 32 or more base64-like characters unless `keepLong` says it is a name.
- * NEAR code hashes and public keys (base58, 43 or 44 characters) and run ids are kept: they are public and the
- * reasons need them.
+ * Whether a name says its value is secret: it contains PASS, PWD, SECRET, TOKEN, KEY, CRED, AUTH, COOKIE, MNEMONIC,
+ * SEED, KEK, SALT, DSN or SIGNATURE (any case: `ADMIN_PASS`, `api_key`, `X-Auth-Key`, `client_secret`), or is `pw` or
+ * has it as a part (`db_pw`).
  */
-export function redact(line: string): string {
-  return line
-    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/gu, `${REDACTED} (private key)`)
-    .replace(/\b(ed25519|secp256k1):[1-9A-HJ-NP-Za-km-z]{20,}/gu, `$1:${REDACTED}`)
-    .replace(/\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}/gu, `${REDACTED} (token)`)
-    .replace(TOKEN_PREFIXES, REDACTED)
-    .replace(/\b((?:proxy-)?authorization)(["']?\s*[:=]\s*)["']?(?:(?:basic|bearer|token|digest|negotiate|bot)\s+)?[^\s"',;]+["']?/giu, `$1$2${REDACTED}`)
-    .replace(/\b(bearer)\s+[\w.~+/=-]{6,}/giu, `$1 ${REDACTED}`)
-    .replace(/\b(basic)\s+(?=[A-Za-z0-9+/]*[0-9+/=])[A-Za-z0-9+/]{6,}={0,2}/giu, `$1 ${REDACTED}`)
-    .replace(/\b(postgres(?:ql)?|mysql|redis|rediss|mongodb(?:\+srv)?):\/\/\S+/giu, `$1://${REDACTED}`)
-    .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@?#]+@/giu, `$1${REDACTED}@`)
-    .replace(/(^|[\s"'(=,])([\w.%+-]+):[^\s/@:"']{3,}@(?=[\w-]+(?:\.[\w-]+)+)/gu, `$1$2:${REDACTED}@`)
-    .replace(/\b0x[0-9a-fA-F]{64}\b/gu, `0x${REDACTED}`)
-    .replace(/\b[0-9a-fA-F]{32,}\b/gu, (h) => (h.length === 40 ? h : REDACTED))
-    .replace(new RegExp(String.raw`(--?${SECRET_NAME})(\s+|=)(?!-)("[^"]*"|'[^']*'|\S+)`, 'giu'), `$1$2${REDACTED}`)
-    .replace(new RegExp(String.raw`\b(${SECRET_NAME})(["']?\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s,;}]+)`, 'giu'), `$1$2${REDACTED}`)
-    .replace(/\b[a-z]{3,8}(?: [a-z]{3,8}){11,}\b/gu, `${REDACTED} (words)`)
-    .replace(/[A-Za-z0-9_+/=-]{32,}/gu, (s) => (keepLong(s) ? s : REDACTED));
+export function isSecretName(name: string): boolean {
+  return /pass|pwd|secret|token|key|cred|auth|cookie|mnemonic|seed|kek|salt|dsn|signature/iu.test(name) || /(?:^|[-_])pw(?:$|[-_])/iu.test(name);
 }
 
 /**
- * A long run `redact` keeps: a 40-character git hash, base58 of 43 or 44 (NEAR code hashes and public keys), a UUID
- * (a Worker version), one with no digit or no letter, or a path or name whose every part (between `-`, `_`, `/`, `.`,
- * `+`, `=`) reads as a word: lowercase letters, digits, a capitalised word, a time stamp like 20261216T140212Z, letters
- * and digits in at most three changes (`base64url`, `ed25519`, `secp256k1`), and at most one other short part (a run id's 6
- * random hex). A token's parts change between letters and digits all the time, so they are not kept.
+ * Names that look secret but are not, before a colon or a space in the deploy's own lines (PR 443's review, 4):
+ * deploy:env's step ids (`console-auth`, `gen-console-auth`) and the run's status words (`passed`, `FAILED`, …).
+ */
+const NOT_SECRET_NAMES = new Set([
+  ...['files', 'api', 'pages', 'email-issuer', 'console', 'console-auth', 'admin', 'demo', 'stamps', 'watchdog', 'check', 'check-watchdog', 'check-near-reviewed'],
+  ...['install', 'tree-clean', 'rollback-point', 'migrations-ledger', 'reviewed-near-before'],
+  // This repo's command that uploads secrets (`pnpm env-secrets sandbox-dev`): an env name follows, not a secret.
+  'env-secrets',
+  ...['passed', 'failed', 'refused', 'skipped', 'stopped', 'bypassed'],
+]);
+const notSecretName = (n: string): boolean => NOT_SECRET_NAMES.has(n.toLowerCase()) || /^gen-[a-z-]{1,40}$/u.test(n) || /^migrations-[a-z-]{1,40}$/u.test(n);
+
+let plain: Set<string> | null = null;
+/**
+ * Ordinary words: the BIP-39 English list and plain-words.txt (the lowercase words used 5 or more times in
+ * docs/operations.md, architecture.md, security.md and scripts/lib/*.ts when it was made, less the BIP-39 ones).
+ */
+function plainWords(): Set<string> {
+  plain ??= new Set([...bip39Words(), ...readFileSync(fileURLToPath(new URL('./plain-words.txt', import.meta.url)), 'utf8').split('\n').filter(Boolean)]);
+  return plain;
+}
+
+/**
+ * Names whose only secret-looking part is KEY or AUTH (`relayer key`, `auth worker`): most of the false positives in
+ * the deploy's own lines. Any other secret part (PASS, PWD, SECRET, TOKEN, CRED, COOKIE, SEED, …) makes a strong name.
+ */
+const weakName = (n: string): boolean =>
+  !/pass|pwd|secret|token|cred|cookie|mnemonic|seed|kek|salt|dsn|signature/iu.test(n) && !/(?:^|[-_])pw(?:$|[-_])/iu.test(n);
+
+/** Grammar words, kept after a weak name (`the relayer key is not set`). */
+const GRAMMAR = new Set(['the', 'a', 'an', 'is', 'was', 'not', 'no', 'none', 'missing', 'expired', 'invalid', 'required', 'empty', 'unset', 'set', 'uploaded', 'changed', 'rotated', 'removed', 'from', 'for', 'of', 'in', 'on', 'to', 'and', 'or', 'with']);
+
+/**
+ * Whether a value after a secret-looking name reads as words, not a secret (PR 443's review, 4). Never a quoted value
+ * or a value after `=`, and never after a strong name (PASS, PWD, SECRET, TOKEN, CRED, …): there every value is cut,
+ * `token: the Access token is missing` too. After a weak name (KEY or AUTH only): a `<placeholder>`, a grammar word
+ * (`the`, `missing`, …), an env name of envs/ or an ordinary word. A real password is often a plain word (`password: sunshine`,
+ * `db_pass: monkey`), so after a strong name an ordinary word is cut.
+ */
+function plainValue(v: string, n: string, sep: string): boolean {
+  if (sep.includes('=') || /^["']/u.test(v) || !weakName(n)) return false;
+  if (/^<[\w -]{1,40}>[.,;:!?)]?$/u.test(v)) return true;
+  const w = v.replace(/[.,;:!?)…]+$/u, '');
+  if (GRAMMAR.has(w.toLowerCase())) return true;
+  if (/^[a-z0-9]+(?:-[a-z0-9]+){0,3}$/u.test(w) && ENV_NAMES().has(w)) return true;
+  return /^[A-Za-z]{1,14}$/u.test(w) && plainWords().has(w.toLowerCase());
+}
+
+let envNames: Set<string> | null = null;
+/** The env names of envs/*.json (an env's name is not a secret: `pnpm env-secrets sandbox-dev`). */
+const ENV_NAMES = (): Set<string> => {
+  if (!envNames) {
+    try {
+      envNames = new Set(readdirSync(join(repoRoot, 'envs')).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -'.json'.length)));
+    } catch {
+      envNames = new Set();
+    }
+  }
+  return envNames;
+};
+
+/** Service tokens by their prefix: Neon, GitHub, GitLab, Slack, Anthropic and OpenAI-style `sk-`, Stripe, SendGrid, AWS, Google, Hugging Face. */
+const TOKEN_PREFIXES =
+  /\b(?:npg|napi|ghp|gho|ghu|ghs|ghr|github_pat|sk_live|sk_test|rk_live|sk)_[A-Za-z0-9_]{8,}|\b(?:sk|rk|pk_live)-[A-Za-z0-9_-]{12,}|\bglpat-[\w-]{12,}|\bxox[abeoprs]-[\w-]{8,}|\bSG\.[\w-]{16,}\.[\w-]{16,}|\b(?:AKIA|ASIA|AGPA|AIDA|AROA)[0-9A-Z]{16}\b|\bAIza[\w-]{30,}|\bhf_[A-Za-z0-9]{20,}/gu;
+
+/** The most of one line redact looks at: past it the line is cut, at a space where it can be (PR 441's follow-up, 3). */
+export const REDACT_LINE_MAX = 4000;
+
+/** `line` cut to REDACT_LINE_MAX, back to the last space so no word is cut in half, with a mark. */
+function capLine(line: string): string {
+  if (line.length <= REDACT_LINE_MAX) return line;
+  const cut = line.slice(0, REDACT_LINE_MAX);
+  const sp = cut.lastIndexOf(' ');
+  let kept = sp > REDACT_LINE_MAX / 2 ? cut.slice(0, sp) : '';
+  // What the cut may have split (PR 443's review, 1): a trailing run of BIP-39 words (part of a seed phrase), and a
+  // secret-looking name in the last 600 characters with all that follows it (its value may run past the cut).
+  kept = dropTrailingWords(kept);
+  const tail = kept.slice(-600);
+  const re = /(?<![\w-])([A-Za-z_][\w-]{0,63})(?=["']?[ \t]{0,4}[=:]|[ \t])/gu;
+  let last = -1;
+  for (const m of tail.matchAll(re)) if (isSecretName(m[1]!) && !notSecretName(m[1]!)) last = m.index;
+  if (last >= 0) kept = kept.slice(0, kept.length - tail.length + last);
+  return `${kept.trimEnd()} … (line cut)`;
+}
+
+/** `s` without its trailing BIP-39 words (with the separators a seed phrase may have between them). */
+function dropTrailingWords(s: string): string {
+  const words = bip39Words();
+  let end = s.length;
+  for (;;) {
+    const m = /([A-Za-z]{3,8})((?:[\s,;]|-|\d{1,2}[.)])*)$/u.exec(s.slice(Math.max(0, end - 40), end));
+    if (!m || !words.has(m[1]!.toLowerCase())) return s.slice(0, end);
+    end -= m[0].length;
+  }
+}
+
+/**
+ * Cuts secrets out of a line, erring toward cutting (PR 441's review, M2, and its follow-up): PEM private keys, NEAR
+ * keys (`ed25519:…`, `secp256k1:…`), JWTs, service tokens by prefix (`npg_`, `ghp_`, `sk-ant-…`, `xoxb-`, `glpat-`,
+ * `AKIA…`, …), an `Authorization` header's value and any `Bearer` or `Basic` credential, any database URL (Neon's URL
+ * carries its password), the user part of any URL and any `user:pass@host`, `0x` + 64 hex (an EVM key), hex of 33
+ * characters or more except a 40-character git hash, a value whose name says secret (`isSecretName`: `name=value`,
+ * `name: value`, JSON's `"name": "value"`, `--name value`), a seed phrase (12 or more BIP-39 English words in a row, any
+ * case, spaces or commas between), and any other run of 32 or more base64-like characters unless `keepLong` says it is
+ * a name. Kept, as the reasons need them: git hashes, NEAR code hashes and public keys, UUIDs, run ids, 32-hex
+ * Cloudflare account ids, paths, env names and ordinary sentences.
+ *
+ * Linear in the line's length: every quantifier that could rescan is bounded or anchored on a literal, and the line is
+ * cut at REDACT_LINE_MAX first (a 64 KiB adversarial line takes milliseconds: run-record.test.ts).
+ */
+export function redact(input: string): string {
+  // Seed phrases first: a name rule (`seed: …`) would cut only the phrase's first word.
+  return cutSeedPhrases(capLine(input))
+    .replace(/-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]{0,40}PRIVATE KEY-----|$)/gu, `${REDACTED} (private key)`)
+    .replace(/\b(ed25519|secp256k1):[1-9A-HJ-NP-Za-km-z]{20,}/gu, `$1:${REDACTED}`)
+    .replace(/\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}/gu, `${REDACTED} (token)`)
+    .replace(TOKEN_PREFIXES, REDACTED)
+    .replace(/\b((?:proxy-)?authorization)(["']?[ \t]{0,4}[:=][ \t]{0,4})["']?(?:(?:basic|bearer|token|digest|negotiate|bot)[ \t]{1,4})?[^\s"',;]{1,2000}["']?/giu, `$1$2${REDACTED}`)
+    .replace(/\b(bearer)[ \t]{1,4}[\w.~+/=-]{6,}/giu, `$1 ${REDACTED}`)
+    .replace(/\b(basic)[ \t]{1,4}(?=[A-Za-z0-9+/]{0,200}[0-9+/=])[A-Za-z0-9+/]{6,}={0,2}/giu, `$1 ${REDACTED}`)
+    .replace(/\b(postgres(?:ql)?|mysql|redis|rediss|mongodb(?:\+srv)?):\/\/\S+/giu, `$1://${REDACTED}`)
+    .replace(/(?<![a-z0-9+.-])([a-z][a-z0-9+.-]{0,15}:\/\/)[^\s/@?#]{1,500}@/giu, `$1${REDACTED}@`)
+    .replace(/(?<![\w.%+-])([\w.%+-]{1,64}):[^\s/@:"']{3,200}@(?=[\w-]{1,63}\.[\w-])/gu, `$1:${REDACTED}@`)
+    .replace(/\b0x[0-9a-fA-F]{64}\b/gu, `0x${REDACTED}`)
+    .replace(/\b[0-9a-fA-F]{33,}\b/gu, (h) => (h.length === 40 ? h : REDACTED))
+    // After a strong name and a colon, an unquoted value runs to a comma, semicolon or brace or the end of the line (up
+    // to 500 characters), as a password may be words (`PASSWORD: correct horse battery staple`).
+    .replace(/(?<![\w-])(?=[\w-]{0,63}?(?:pass|pwd|secret|token|cred|cookie|mnemonic|seed|kek|salt|dsn|signature))([A-Za-z_][\w-]{0,63})(["']?[ \t]{0,4}:[ \t]{0,4})(?!["'\s])([^,;}\n]{1,500})/giu, (m, n: string, sep: string, v: string) => {
+      if (!isSecretName(n) || notSecretName(n) || weakName(n) || v.startsWith(REDACTED)) return m;
+      return `${n}${sep}${REDACTED}`;
+    })
+    // A quoted value runs to its closing quote or, with none, to the end of the line, however long (PR 443's review, 2).
+    .replace(/(?<![\w-])(--?)([A-Za-z][\w-]{0,63})([ \t]{1,4}|=)(?!-)("[^"\n]*"?|'[^'\n]*'?|[^\s"']{1,500})/gu, (m, dash: string, n: string, sep: string, v: string) =>
+      // `--secret NAME`: this repo's CLIs take a secret's name there, never its value.
+      isSecretName(n) && !notSecretName(n) && !(/^secrets?$/iu.test(n) && /^[A-Z][A-Z0-9_]{1,63}$/u.test(v)) && !plainValue(v, n, sep) ? `${dash}${n}${sep}${REDACTED}` : m,
+    )
+    .replace(/(?<![\w-])([A-Za-z_][\w-]{0,63})(["']?[ \t]{0,4}[=:][ \t]{0,4})("[^"\n]*"?|'[^'\n]*'?|[^\s,;}"']{1,500})/gu, (m, n: string, sep: string, v: string) =>
+      isSecretName(n) && !notSecretName(n) && !plainValue(v, n, sep) ? `${n}${sep}${REDACTED}` : m,
+    )
+    // `password hunter2`, `the password is hunter2` (PR 443's review, 3): a secret name, maybe is or was, a value
+    // that doesn't read as a word.
+    .replace(/^[\s\S]*$/u, cutSpacedValues)
+    .replace(/[A-Za-z0-9_+/=-]{32,}/gu, (t) => (keepLong(t) ? t : REDACTED));
+}
+
+/**
+ * The value after a secret name and a space (`password hunter2`, `the password is hunter2`), cut unless it reads as a
+ * word. Each word is looked at as a name once (a match consumes only the name, so `the password …` is not missed),
+ * and the value after it is read with a sticky regex: linear in the line.
+ */
+function cutSpacedValues(line: string): string {
+  const nameRe = /(?<![\w-])[A-Za-z_][\w-]{0,63}/gu;
+  const valueRe = /([ \t]{1,4}(?:(?:is|was)[ \t]{1,4})?)(?![-\[])("[^"\n]*"?|'[^'\n]*'?|[^\s"',;]{1,500})/uy;
+  let out = '';
+  let at = 0;
+  for (const m of line.matchAll(nameRe)) {
+    if (m.index < at) continue;
+    const n = m[0];
+    if (!isSecretName(n) || notSecretName(n)) continue;
+    valueRe.lastIndex = m.index + n.length;
+    const v = valueRe.exec(line);
+    // `Uploaded secret ADMIN_PASS` (wrangler): after `secret`, an upper-case name is a secret's name, not its value.
+    if (!v || plainValue(v[2]!, n, v[1]!) || (/^secrets?$/iu.test(n) && /^[A-Z][A-Z0-9_]{1,63}$/u.test(v[2]!))) continue;
+    out += `${line.slice(at, valueRe.lastIndex - v[2]!.length)}${REDACTED}`;
+    at = valueRe.lastIndex;
+  }
+  return at === 0 ? line : out + line.slice(at);
+}
+
+let bip39: Set<string> | null = null;
+/** The 2,048 BIP-39 English words (bip39-english.txt, checked by its SHA-256 in run-record.test.ts). */
+function bip39Words(): Set<string> {
+  bip39 ??= new Set(readFileSync(fileURLToPath(new URL('./bip39-english.txt', import.meta.url)), 'utf8').split('\n').filter(Boolean));
+  return bip39;
+}
+
+/** The words of a seed phrase that follow each other in a line: 12 or more BIP-39 words with only spaces, commas or semicolons between. */
+export const SEED_MIN_WORDS = 12;
+
+/** Cuts every run of SEED_MIN_WORDS or more BIP-39 words (any case) separated by spaces, commas or semicolons. One pass. */
+function cutSeedPhrases(line: string): string {
+  const words = bip39Words();
+  const spans: [number, number][] = [];
+  const re = /[A-Za-z]+/gu;
+  let count = 0;
+  let start = 0;
+  let end = -1;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(line))) {
+    const w = m[0];
+    const listed = w.length >= 3 && w.length <= 8 && words.has(w.toLowerCase());
+    const gap = end < 0 ? '' : line.slice(end, m.index);
+    // Between words: spaces, commas, semicolons, a dash, or a number (`1. abandon 2. ability …`): PR 443's review, 3.
+    const joined = end >= 0 && gap.length >= 1 && gap.length <= 8 && /^[\s,;]*(?:-|\d{1,2}[.)])?[\s,;]*$/u.test(gap);
+    if (listed && count > 0 && joined) {
+      count++;
+    } else {
+      if (count >= SEED_MIN_WORDS) spans.push([start, end]);
+      count = listed ? 1 : 0;
+      start = m.index;
+    }
+    end = m.index + w.length;
+  }
+  if (count >= SEED_MIN_WORDS) spans.push([start, end]);
+  if (!spans.length) return line;
+  let out = '';
+  let at = 0;
+  for (const [a, b] of spans) {
+    out += `${line.slice(at, a)}${REDACTED} (words)`;
+    at = b;
+  }
+  return out + line.slice(at);
+}
+
+/**
+ * A long run `redact` keeps: a 40-character git hash or a 32-character hex id (a Cloudflare account id), base58 of 43
+ * or 44 (NEAR code hashes and public keys), a UUID, or a path or name whose every part (between `-`, `_`, `/`, `.`, `+`,
+ * `=`) reads as a word: lowercase, Capitalised, UPPER, camelCase or PascalCase letters (24 at most), digits, a time stamp
+ * like 20261216T140212Z, or lowercase letters and digits (16 at most), with at most three such mixed parts and six
+ * changes between letters and digits in all (`base64url`, `secp256k1`, a run id's 6 random hex). A token changes
+ * between letters and digits all the time, or is one long part, so it is not kept.
  */
 function keepLong(s: string): boolean {
-  if (/^[0-9a-f]{40}$/iu.test(s)) return true;
+  if (/^[0-9a-f]{40}$/iu.test(s) || /^[0-9a-f]{32}$/iu.test(s)) return true;
   if (/^[1-9A-HJ-NP-Za-km-z]{43,44}$/u.test(s)) return true;
   if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(s)) return true;
-  if (!/[0-9]/u.test(s) || !/[A-Za-z]/u.test(s)) return true;
-  const parts = s.split(/[-_/.+=]/u).filter(Boolean);
-  if (parts.length < 2) return false;
-  let odd = 0;
-  for (const p of parts) {
-    if (/^[a-z]{1,24}$/u.test(p) || /^\d{1,24}$/u.test(p) || /^[A-Z][a-z]+$/u.test(p) || /^\d{8}T\d{6}Z$/u.test(p)) continue;
-    if (/^[a-z0-9]{1,16}$/u.test(p) && (p.match(/[a-z]+|\d+/gu) ?? []).length <= 4) continue;
-    if (/^[a-z0-9]{1,6}$/u.test(p) && odd++ === 0) continue;
+  let mixed = 0;
+  let changes = 0;
+  for (const p of s.split(/[-_/.+=]/u)) {
+    if (p === '') continue;
+    if (p.length <= 24 && (/^(?:[a-z]+|[A-Z][a-z]*|[A-Z]+|\d+)$/u.test(p) || /^[a-z]+(?:[A-Z][a-z]+){1,4}$/u.test(p) || /^(?:[A-Z][a-z]+){1,5}$/u.test(p))) continue;
+    if (/^\d{8}T\d{6}Z$/u.test(p)) continue;
+    if (/^[a-z0-9]{2,16}$/u.test(p)) {
+      mixed++;
+      changes += (p.match(/[a-z]+|\d+/gu) ?? []).length - 1;
+      continue;
+    }
     return false;
   }
-  return true;
+  return mixed <= 3 && changes <= 6;
 }
 
 /** The most a string in an event keeps (after redaction). */
@@ -461,6 +655,11 @@ export interface Recorder {
   logDir: () => string;
   /** The run's id once open, else null. */
   id: () => string | null;
+  /**
+   * The run ended with `exit`: a temp log folder (the fallback) is removed when the run passed (its logs are not needed
+   * and are not redacted) and kept, and named, when it did not (they are what to read next). PR 441's follow-up, 4.
+   */
+  finish: (exit: number) => void;
 }
 
 export interface RecorderOptions {
@@ -492,6 +691,8 @@ export function createRecorder(command: RunCommand, o: RecorderOptions = {}): Re
   let env: string | null = null;
   let id: string | null = null;
   let dir: string | null = null;
+  /** `dir` is a temp folder, not the run's own under .secrets/<env>/runs. */
+  let fallback = false;
   let broken = false;
   const pending: string[] = [];
   const fail = (e: unknown) => {
@@ -522,8 +723,10 @@ export function createRecorder(command: RunCommand, o: RecorderOptions = {}): Re
             else ensureRunDir(env, o.root);
           } catch (err) {
             broken = true;
-            if (folder) dir = fallbackLogDir(env, (err as Error)?.message ?? String(err), warn);
-            else warn(`deploy run record: could not use .secrets/${env}/runs (${redact((err as Error)?.message ?? String(err))}); the run goes on without its record`);
+            if (folder) {
+              dir = fallbackLogDir(env, (err as Error)?.message ?? String(err), warn);
+              fallback = true;
+            } else warn(`deploy run record: could not use .secrets/${env}/runs (${redact((err as Error)?.message ?? String(err))}); the run goes on without its record`);
             return;
           }
           try {
@@ -560,10 +763,26 @@ export function createRecorder(command: RunCommand, o: RecorderOptions = {}): Re
       }
     },
     logDir: () => {
-      if (dir === null) dir = fallbackLogDir(env ?? 'run', 'the run record was not open (no run-started event)', warn);
+      if (dir === null) {
+        dir = fallbackLogDir(env ?? 'run', 'the run record was not open (no run-started event)', warn);
+        fallback = true;
+      }
       return dir;
     },
     id: () => (broken ? null : id),
+    finish: (exit) => {
+      if (!fallback || dir === null) return;
+      if (exit !== 0) {
+        warn(`deploy run record: this run's logs are kept in ${dir} (the run did not pass); delete the folder when done`);
+        return;
+      }
+      try {
+        rmSync(dir, { recursive: true, force: true });
+        warn(`deploy run record: the run passed; its temporary log folder ${dir} is removed`);
+      } catch (err) {
+        warn(`deploy run record: could not remove ${dir} (${redact((err as Error)?.message ?? String(err))}); delete it by hand`);
+      }
+    },
   };
 }
 

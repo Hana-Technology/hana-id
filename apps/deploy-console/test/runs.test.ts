@@ -165,6 +165,18 @@ describe('readRuns and logTail: from the run records on disk', () => {
     expect(lines.at(-2)).toBe('last line');
   });
 
+  it('a 64 KiB adversarial line comes back in under 100 ms (PR 441\'s follow-up, 3)', { retry: 0 }, () => {
+    const root = tempDir();
+    const id = '20261216T060000Z-deploy-env-bbbbbb';
+    const dir = join(runsDir('sandbox-dev', root), id);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(dir, '02-api.log'), `${'ab-'.repeat(21_800)}\n`, { mode: 0o600 });
+    const t0 = performance.now();
+    const lines = logTail('sandbox-dev', id, '02-api.log', { root });
+    expect(performance.now() - t0).toBeLessThan(100);
+    expect(lines.every((l) => l.length <= 400)).toBe(true);
+  });
+
   it('an env without records: nothing, no error', () => {
     expect(readRuns('sandbox-dev', { root: tempDir(), tags: [] })).toEqual({ latest: null, upgrades: [], history: [], unreadable: 0 });
   });

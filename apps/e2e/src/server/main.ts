@@ -86,8 +86,10 @@ export async function startStack(fingerprint: string): Promise<void> {
   await serve(PORTS.stamps, partnerHosts, stampsHost());
   await serve(PORTS.vault, loopback, vaultHost(modules, d1));
   await serve(PORTS.auth, loopback, authHost(modules));
-  // The preview env's auth pages (D976 phase 2): E2E_ENV's API and vault, the EVM preview switched on.
-  await serve(PORTS.previewAuth, loopback, authHost(modules, { ...E2E_PAGES, envName: PREVIEW_ENV_NAME, authOrigin: PREVIEW_AUTH_ORIGIN, evmPreviewOrigins: PREVIEW_ORIGINS.join(' ') }));
+  // The preview env's auth pages (D976 phase 2): E2E_ENV's API and vault, the EVM preview switched on. Passkeys OFF
+  // here (D1088 review): the one auth host left with /login's passkeys-off policy (`frame-ancestors 'none'` alone), so
+  // a spec still loads /login under it (tests/approval-preview.spec.ts).
+  await serve(PORTS.previewAuth, loopback, authHost(modules, { ...E2E_PAGES, envName: PREVIEW_ENV_NAME, authOrigin: PREVIEW_AUTH_ORIGIN, evmPreviewOrigins: PREVIEW_ORIGINS.join(' '), passkeys: false }));
   // Passkeys on (piece 6-2): served at localhost, as a WebAuthn domain must be a name.
   await serve(PORTS.passkeyAuth, partnerHosts, authHost(modules, { ...E2E_PAGES, envName: PASSKEY_ENV_NAME, authOrigin: PASSKEY_AUTH_ORIGIN, passkeys: true }));
   // "Reject" first on red windows (D1049): E2E_ENV's auth host over the switch-on build, as if at its own origin.

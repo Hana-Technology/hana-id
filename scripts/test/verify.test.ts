@@ -108,8 +108,9 @@ interface VerifyModule {
   fmt(ms: number): string;
   failureHint(stepId: string, log: string): string | null;
   NEAR_SANDBOX: { crate: string; version: string; sha256: Record<string, string> };
+  sandboxCachePath(version?: string, home?: string): string;
   sandboxCopies(checkout: string, version?: string): string[];
-  sandboxBinary(o?: { env?: Record<string, string | undefined>; platform?: string; checkouts?: () => string[]; hash?: (path: string) => string }):
+  sandboxBinary(o?: { env?: Record<string, string | undefined>; platform?: string; cache?: string; checkouts?: () => string[]; hash?: (path: string) => string }):
     | { ok: true; path: string; how: string }
     | { ok: false; message: string };
   SANDBOX_TEST_THREADS: number;

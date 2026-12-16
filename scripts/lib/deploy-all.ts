@@ -20,7 +20,8 @@
 //
 // Refused before any code is given: what deploy:prepare refuses (testnet only, a clean tree, a deployable commit, a
 // recorded verify --full pass), a required secret MISSING or not checked on a deployed Worker, and contracts/hana-signer
-// changed since the last deploy tag without a contract:verify pass noted for this contract source, unless
+// changed since the last deploy tag without a contract:verify pass noted for this contract source (a change only to
+// files that compile under `cargo test` alone, proved on the crate, doesn't count: contract-test-only.ts), unless
 // --contract-after (a release whose own section puts the contract after the Workers). With two confirmations (a
 // production env, or a testnet env that asks for them), step 4 comes again before step 6: after the database changes
 // it prepares again and asks (or prints a new code) for the Workers.
@@ -32,6 +33,7 @@ import { join } from 'node:path';
 import { deployConfirmationsOf, type Manifest, repoRoot } from '@hana-id/env';
 import { gitIn } from '../verify-stamp.mjs';
 import { CliError, parseCli } from './cli.ts';
+import { testOnlyChange } from './contract-test-only.ts';
 import { CONTRACT_SOURCE, VERIFIED_RECORD_FILE, type VerifiedRecord, contractSourceOf, verifiedProblem } from './contract-upgrade.ts';
 import { type Cmd, type DeployEnvDeps, type GitRun, NOTED_VARIABLES, askOnTerminal, deployEnv, planListing, planSteps, previousDeployTag, showCmd } from './deploy-env.ts';
 import { type MigrateDeps, type PrepareDeps, type PrepareRecord, PREPARE_MAX_AGE_MS, RECORD_FILE, type SecretFindings, checks, databasesOf, deployMigrate, envName, readSecretFindings, recordHash, recordProblem, runPrepare, spawnCapture } from './deploy-prepare.ts';
@@ -144,6 +146,9 @@ export interface ContractState {
  * compare with: PR 381's review, L5) and verified: a contract:verify pass noted for this checkout's
  * contracts/hana-signer source, and the signer's live code hash the one that pass saw (L4); or changed and not
  * verified, which is refused unless --contract-after. The live hash is read only when a noted pass is there to compare.
+ * A change only to files that compile under `cargo test` alone (contract-test-only.ts: an explicit list, proved on this
+ * commit's crate) counts as unchanged; a pass noted for a build this checkout differs from only in such files counts
+ * as a pass for this source. Any other file under the folder (src, Cargo.toml, Cargo.lock, build.rs, …) counts.
  */
 export async function contractState(o: { git: GitRun; env: string; head: string; verified: unknown; contractAfter: boolean; liveCodeHash: () => Promise<string | null>; signer: string }): Promise<ContractState> {
   const { git, env, head } = o;
@@ -155,10 +160,26 @@ export async function contractState(o: { git: GitRun; env: string; head: string;
     if (d.status !== 0) return { line: `${CONTRACT_SOURCE}: could not compare with ${prev}`, blocked: `git could not compare ${CONTRACT_SOURCE} with ${prev}` };
     const files = d.stdout.split('\n').filter(Boolean);
     if (!files.length) return { line: `${CONTRACT_SOURCE} unchanged since ${prev}: no contract upgrade in this release`, blocked: null };
-    changed = `${CONTRACT_SOURCE} changed since ${prev} (${files.length} file${files.length === 1 ? '' : 's'})`;
+    // Only files that compile under `cargo test` alone, proved on this commit's crate (contract-test-only.ts): the
+    // wasm is the one the last deploy had, so nothing to upgrade or verify.
+    const t = testOnlyChange(git, head, files);
+    if (t.testOnly) return { line: `${CONTRACT_SOURCE} changed since ${prev} only in test-only files (${files.length}: ${files.map((f) => f.slice(CONTRACT_SOURCE.length + 1)).join(', ')}), which can't change the deployed contract: no contract upgrade in this release`, blocked: null };
+    changed = `${CONTRACT_SOURCE} changed since ${prev} (${files.length} file${files.length === 1 ? '' : 's'})${t.why ? `, all of them test-only by path, but the test-only rule can't apply: ${t.why}` : ''}`;
   }
   const source = contractSourceOf(git, head);
   let problem = source ? verifiedProblem(o.verified, { env, source }) : `git can't read ${CONTRACT_SOURCE} at this commit`;
+  // A pass noted for other source still counts when this checkout differs from the build it checked only in
+  // test-only files (proved on this commit's crate, as above); the signer's live code hash is still checked below.
+  let sameBuild = '';
+  const rec = o.verified && typeof o.verified === 'object' ? (o.verified as Partial<VerifiedRecord>) : null;
+  if (problem && source && rec && typeof rec.source === 'string' && typeof rec.commit === 'string' && /^[0-9a-f]{40,64}$/u.test(rec.commit) && verifiedProblem(rec, { env, source: rec.source }) === null) {
+    const v = rec as VerifiedRecord;
+    const d = git(['diff', '--name-only', '--no-renames', v.commit, head, '--', CONTRACT_SOURCE]);
+    if (d.status === 0 && testOnlyChange(git, head, d.stdout.split('\n').filter(Boolean)).testOnly) {
+      problem = null;
+      sameBuild = ` (a build made at ${v.commit.slice(0, 12)}; this checkout differs from it only in test-only files)`;
+    }
+  }
   if (!problem) {
     const v = o.verified as VerifiedRecord;
     let live: string | null;
@@ -169,7 +190,7 @@ export async function contractState(o: { git: GitRun; env: string; head: string;
     } catch (e) {
       problem = `${o.signer}'s live code hash could not be read (${(e as Error).message}), so the noted contract:verify pass can't be matched to it`;
     }
-    if (!problem) return { line: `${changed}; contract:verify passed on ${env} for this source (${v.verifiedAt}), and ${o.signer} runs that code (${v.codeHash})`, blocked: null };
+    if (!problem) return { line: `${changed}; contract:verify passed on ${env} for this source${sameBuild} (${v.verifiedAt}), and ${o.signer} runs that code (${v.codeHash})`, blocked: null };
   }
   if (o.contractAfter) return { line: `${changed}, not verified (${problem}). --contract-after: the upgrade comes after this deploy, as the release's own section says; then: corepack pnpm contract:prepare ${env}`, blocked: null };
   return {

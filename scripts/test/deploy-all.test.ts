@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { loadEnv, manifestPath, repoRoot } from '@hana-id/env';
 import { adminFeedLine, usageCaptureLine } from '@hana-id/env/gen-report';
 import { describe, expect, it } from 'vitest';
-import type { Stamp } from '../verify-stamp.mjs';
+import { type Stamp, gitIn } from '../verify-stamp.mjs';
 import { CliError } from '../lib/cli.ts';
 import { CONFIRM_EXIT, type DeployAllDeps, NONCE_FILE, confirmCode, contractState, deployAll, nonceProblem } from '../lib/deploy-all.ts';
 import { type Cmd, type DeployEnvDeps, type GitRun, type RunResult, deployEnv, localDay, showCmd } from '../lib/deploy-env.ts';
@@ -127,6 +127,28 @@ interface GitState {
   status?: string;
   /** Files changed since the last deploy tag (git diff --name-only). */
   diff?: string;
+  /** Files changed since another commit (a noted contract:verify pass's), by that commit. */
+  diffFrom?: Record<string, string>;
+  /** contracts/hana-signer at HEAD: the real crate as committed, with these files (relative to it) added or replaced. */
+  crate?: Record<string, { mode?: string; text: string }>;
+}
+const realGit = gitIn(repoRoot);
+/** `git ls-tree -r` and `git show` of contracts/hana-signer at the fake HEAD: the real crate's, with `g.crate`'s edits. */
+function crateGit(g: GitState, head: string, args: string[]): { status: number; stdout: string } | undefined {
+  const at = (rev: string) => (rev === head ? 'HEAD' : rev);
+  if (args[0] === 'ls-tree' && args.join(' ') === `ls-tree -r --full-name ${head} -- contracts/hana-signer`) {
+    const r = realGit(['ls-tree', '-r', '--full-name', 'HEAD', '--', 'contracts/hana-signer']);
+    const edits = g.crate ?? {};
+    const kept = r.stdout.split('\n').filter((l) => l && !(l.split('\t')[1]!.slice('contracts/hana-signer/'.length) in edits));
+    const added = Object.entries(edits).map(([rel, e]) => `${e.mode ?? '100644'} blob ${'0'.repeat(40)}\tcontracts/hana-signer/${rel}`);
+    return { status: r.status, stdout: `${[...kept, ...added].join('\n')}\n` };
+  }
+  if (args[0] === 'show' && args.length === 2 && args[1]!.startsWith(`${head}:contracts/hana-signer/`)) {
+    const rel = args[1]!.slice(`${head}:contracts/hana-signer/`.length);
+    const e = g.crate?.[rel];
+    return e ? { status: 0, stdout: e.text } : realGit(['show', `${at(head)}:contracts/hana-signer/${rel}`]);
+  }
+  return undefined;
 }
 function fakeGit(g: GitState): GitRun {
   const ok = (stdout: string) => ({ status: 0, stdout: `${stdout}\n` });
@@ -139,7 +161,9 @@ function fakeGit(g: GitState): GitRun {
     if (k === 'rev-parse --verify --quiet refs/remotes/origin/develop^{commit}') return ok(g.develop ?? head);
     if (k.startsWith('tag --points-at')) return ok('');
     if (k.startsWith('tag --list')) return ok(k.includes(TODAY) ? '' : 'sandbox-dev-2026-12-11\nsandbox-dev-2026-12-10b');
-    if (k.startsWith('diff ')) return ok(g.diff ?? '');
+    if (k.startsWith('diff ')) return ok(g.diffFrom?.[args[3]!] ?? g.diff ?? '');
+    const c = crateGit(g, head, args);
+    if (c) return c;
     if (k.startsWith('log ')) return ok('Merge pull request #380 from Hana-Technology/feat/deploy-all\x1fpnpm deploy:all (D1051)\n\x1e');
     if (k === `rev-parse --verify ${head}:contracts/hana-signer`) return ok(SOURCE);
     throw new Error(`unexpected git ${k}`);
@@ -636,6 +660,86 @@ describe('deploy:all: refused before any code', () => {
     expect(r.code).toBe(1);
     expect(r.out).toContain('REFUSED: the install failed (exit 1');
     expect(r.ran).toEqual([INSTALL]);
+  });
+});
+
+describe('deploy:all: a change only to test-only contract files (contract-test-only.ts) is no contract change', () => {
+  const PASSKEYS = 'contracts/hana-signer/src/tests/email/passkeys.rs';
+  const refusedAsToday = (n: number) =>
+    `REFUSED: contracts/hana-signer changed since sandbox-dev-2026-12-11 (${n} file${n === 1 ? '' : 's'}) and no contract:verify pass is noted for this env. Upgrade the contract first (corepack pnpm contract:prepare sandbox-dev`;
+  const verified = { format: 'hana-id/contract-verified/v1', env: ENV, commit: OTHER, source: TREE, codeHash: LIVE, stateVersion: 7, verifiedAt: '2026-12-14T09:00:00.000Z' };
+
+  it('the 2026-12-16 release: only src/tests/email/passkeys.rs changed: a code is given, then it deploys; the live hash is never read', async () => {
+    const s = session({ git: { diff: PASSKEYS } });
+    let reads = 0;
+    const live = async () => (reads++, LIVE);
+    const r = await s.run([ENV], { live });
+    expect(r.code).toBe(CONFIRM_EXIT);
+    expect(r.out).toContain("Contract:        contracts/hana-signer changed since sandbox-dev-2026-12-11 only in test-only files (1: src/tests/email/passkeys.rs), which can't change the deployed contract: no contract upgrade in this release");
+    expect(r.out).not.toContain('REFUSED');
+    const done = await s.run([ENV, '--confirm', codeIn(r.out)], { live });
+    expect(done.code).toBe(0);
+    expect(deploys(done.envRan).length).toBeGreaterThan(0);
+    expect(reads).toBe(0);
+  });
+
+  it('a src change still refuses, with the same message as before; so does one mixed with a test-only file', async () => {
+    const one = await session({ git: { diff: 'contracts/hana-signer/src/passkeys.rs' } }).run([ENV]);
+    expect(one.code).toBe(1);
+    expect(one.out).toContain(refusedAsToday(1));
+    const mixed = await session({ git: { diff: `${PASSKEYS}\ncontracts/hana-signer/src/lib.rs` } }).run([ENV]);
+    expect(mixed.code).toBe(1);
+    expect(mixed.out).toContain(refusedAsToday(2));
+    expect(mixed.out).not.toContain('test-only');
+  });
+
+  it.each(['Cargo.toml', 'Cargo.lock', 'build.rs', 'rust-toolchain.toml', '.cargo/config.toml', 'src/registry.rs'])('a %s change still refuses, alone or with a test-only file', async (f) => {
+    const alone = await session({ git: { diff: `contracts/hana-signer/${f}` } }).run([ENV]);
+    expect(alone.code).toBe(1);
+    expect(alone.out).toContain(refusedAsToday(1));
+    const mixed = await session({ git: { diff: `${PASSKEYS}\ncontracts/hana-signer/${f}` } }).run([ENV]);
+    expect(mixed.code).toBe(1);
+    expect(mixed.out).toContain(refusedAsToday(2));
+  });
+
+  it("test-only files changed but the crate doesn't prove it (a build.rs, mod tests without #[cfg(test)], an include): refused, saying why", async () => {
+    const lib = readFileSync(join(repoRoot, 'contracts/hana-signer/src/lib.rs'), 'utf8');
+    const cases: [GitState['crate'], string][] = [
+      [{ 'build.rs': { text: 'fn main() {}\n' } }, 'contracts/hana-signer/build.rs exists'],
+      [{ 'src/lib.rs': { text: lib.replace('#[cfg(test)]\nmod tests;', 'mod tests;') } }, 'contracts/hana-signer/src/lib.rs declares mod tests'],
+      [{ 'src/oidc.rs': { text: 'const X: &str = include_str!("tests/email/passkeys.rs");\n' } }, 'contracts/hana-signer/src/oidc.rs uses an include macro'],
+    ];
+    for (const [crate, why] of cases) {
+      const r = await session({ git: { diff: PASSKEYS, crate } }).run([ENV]);
+      expect(r.code, why).toBe(1);
+      expect(r.out).toContain(`REFUSED: contracts/hana-signer changed since sandbox-dev-2026-12-11 (1 file), all of them test-only by path, but the test-only rule can't apply: ${why}`);
+      expect(r.out).toMatch(/can't apply: [^\n]+ and no contract:verify pass is noted for this env\. Upgrade the contract first/u);
+    }
+  });
+
+  it('a pass noted for a build this checkout differs from only in test-only files counts (the live hash still checked); a src difference does not', async () => {
+    const git = { diff: 'contracts/hana-signer/src/lib.rs', diffFrom: { [OTHER]: PASSKEYS } };
+    const ok = await session({ git }).run([ENV], { verified });
+    expect(ok.code).toBe(CONFIRM_EXIT);
+    expect(ok.out).toContain(`contract:verify passed on sandbox-dev for this source (a build made at ${OTHER.slice(0, 12)}; this checkout differs from it only in test-only files) (2026-12-14T09:00:00.000Z), and ${SIGNER} runs that code (${LIVE})`);
+    const wrongLive = await session({ git }).run([ENV], { verified, live: async () => '11111111111111111111111111111111' });
+    expect(wrongLive.code).toBe(1);
+    expect(wrongLive.out).toContain(`runs code 11111111111111111111111111111111, not the ${LIVE}`);
+    const src = await session({ git: { diff: 'contracts/hana-signer/src/lib.rs', diffFrom: { [OTHER]: `${PASSKEYS}\ncontracts/hana-signer/src/lib.rs` } } }).run([ENV], { verified });
+    expect(src.code).toBe(1);
+    expect(src.out).toContain('was for other contract source than this checkout');
+    const otherEnv = await session({ git }).run([ENV], { verified: { ...verified, env: 'sandbox-other' } });
+    expect(otherEnv.code).toBe(1);
+    expect(otherEnv.out).toContain('the noted contract:verify pass is for sandbox-other');
+    for (const bad of [null, 'x', { ...verified, commit: '--output=x' }]) expect((await session({ git }).run([ENV], { verified: bad })).code).toBe(1);
+  });
+
+  it('contractState, as a function: test-only is unchanged; no earlier tag still needs a pass or --contract-after', async () => {
+    const base = { env: ENV, head: HEAD, verified: undefined, contractAfter: false, liveCodeHash: async () => LIVE, signer: SIGNER };
+    expect((await contractState({ ...base, git: fakeGit({ diff: PASSKEYS }) })).blocked).toBeNull();
+    const g = fakeGit({ diff: PASSKEYS });
+    const none: GitRun = (a) => (a[0] === 'tag' ? { status: 0, stdout: '' } : g(a));
+    expect((await contractState({ ...base, git: none })).blocked).toContain("no earlier sandbox-dev deploy tag to compare contracts/hana-signer with, so a contract change can't be ruled out");
   });
 });
 

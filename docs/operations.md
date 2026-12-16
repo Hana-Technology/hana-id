@@ -1000,6 +1000,24 @@ accidents, not someone set on going ahead with access to `.secrets/`.
   the contract after the Workers (the v5 → v7 upgrade does), run it with `--contract-after` (the summary then says the
   upgrade comes after this deploy).
 
+  **A change only to test-only files doesn't count** (since 2026-12-16, D1117; `scripts/lib/contract-test-only.ts`). The
+  wasm's code hash would be the strongest comparison, but `deploy:all` never builds the contract and no build is
+  recorded by source, so the rule is an explicit list of paths, relative to `contracts/hana-signer`, that compile under
+  `cargo test` alone: `src/tests.rs` and everything under `src/tests/` (lib.rs's `#[cfg(test)] mod tests;`),
+  `src/test_rsa.rs` (`#[cfg(test)] mod test_rsa;`), the JSON fixtures only those modules read (`src/test_fixture.json`,
+  `src/email_fixture.json`, `src/issuer_tokens_fixture.json`, `src/v3_state_fixture.json`, `src/v4_state_fixture.json`),
+  and the crate's integration `tests/`. When every changed file is on it, the crate at the commit being deployed must
+  also prove it: each `mod tests` or `mod test_rsa` right under `#[cfg(test)]`; no file off the list using `#[path]` or
+  an `include*!` macro; no `build.rs` and no `path` or `build` key in `Cargo.toml`; no rustflags or cfg in
+  `.cargo/config.toml`; no symlink or submodule. Then the summary says `changed since <tag> only in test-only files
+  (<n>: <files>), which can't change the deployed contract: no contract upgrade in this release`, no pass is needed and
+  the live code hash isn't read. If the proof fails, the refusal names why. Any other file under the folder (`src`,
+  `Cargo.toml`, `Cargo.lock`, `build.rs`, `rust-toolchain.toml`, `.cargo`, `scripts`), alone or with test-only files,
+  is refused exactly as before. A noted pass for a build this checkout differs from only in test-only files (same
+  proof) counts as a pass for this source; the signer must still run its code hash. `deploy:env`'s and
+  `deploy:prepare`'s contract warning still names every changed file (`scripts/test/contract-test-only.test.ts` holds
+  the list to the crate; `scripts/test/deploy-all.test.ts` the gate).
+
 **How many confirmations** is the manifest's `deployConfirmations` (`envs/README.md`): absent, `one` on testnet (the
 database changes and the Workers together, the Tech Lead's decision of 2026-12-14) and `two` on any other network. With
 `two` (production, or a testnet env that asks for it), `deploy:all` confirms the database changes, applies them, then
@@ -1808,7 +1826,8 @@ shows paused, any open council proposal left, and the relay keys still to replac
 passes. A pass is noted in `.secrets/<env>/contract-verified.json` (0600, no secret: the env, the build's commit, the
 git tree of `contracts/hana-signer` there, the code hash, the time) for `deploy:all`, which goes ahead after a contract
 change only with a pass for this checkout's contract source whose code hash the signer still runs, or with
-`--contract-after` (D1051).
+`--contract-after` (D1051). A change only to test-only files (`src/tests/`, `src/tests.rs`, `src/test_rsa.rs`, the
+test fixtures; "Simpler deploy") needs no pass.
 
 **What each signing step refuses, sending nothing** (each refusal says why and what to do; tests in
 `scripts/test/contract-upgrade.test.ts`):

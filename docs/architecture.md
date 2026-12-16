@@ -747,7 +747,8 @@ Code: `packages/core/src/wallet-record.ts`, `packages/web/src/vault/wallet-recor
    the Solana address and the Solana key's Ed25519 signature over the same statement with `chain` `"solana"`, and the
    session signature covers `"hana-id/wallet-record-proofs/v3"` over the four (v1 and v2 bodies are unchanged). The
    statement starts with `h`, a message asking for 104 signatures, so it is never a Solana transaction message, and the
-   vault's Solana key signs nothing else but one-signer plain sends (the module's header). An unlock resends it only
+   message rule refuses any text starting with `hana-id` (`solana_message_reserved`), so it is never a Solana message
+   the vault signs either (the module's header). An unlock resends it only
    with NEAR's resend; otherwise the next sign-in records it.
    **Sui (D1103).** The same way, with the `sui` switch (`SUI_WALLETS` on the API) and `sui` in `walletChains`: only
    beside NEAR, for an SDK of 0.9.0 or later. The Sui entry is the Sui address and the Sui key's Ed25519 signature over
@@ -1099,7 +1100,7 @@ Code: `packages/web/src/vault/` (queue, signing, policies), `packages/web/src/au
 |---|---|
 | Silent | `hana_status`, `stellar_getAddress`, `eth_accounts`, `eth_chainId`, `getNetwork`, `hana_logout` |
 | Popup unless an accepted auto-approve policy matches | `stellar_signTransaction`, `stellar_signAuthEntry`, `eth_signTransaction` (and `eth_sendTransaction` via it), `eth_signTypedData_v4` |
-| Popup every time | `stellar_signMessage`, `personal_sign`, and every NEAR request: `near_signTransaction`, `near_signMessage`, `near_signDelegateAction` (`NEVER_AUTO_APPROVED_KINDS`, `packages/core/src/approval.ts`; no policy format covers NEAR, D722); `solana_signTransaction` (D1095: never auto-approved at first); `sui_signTransaction` (likewise); `evm_sendSponsored` (D839; no policy is read for it, see "EVM gas sponsorship: the vault and the SDK") |
+| Popup every time | `stellar_signMessage`, `personal_sign`, and every NEAR request: `near_signTransaction`, `near_signMessage`, `near_signDelegateAction` (`NEVER_AUTO_APPROVED_KINDS`, `packages/core/src/approval.ts`; no policy format covers NEAR, D722); `solana_signTransaction` (D1095: never auto-approved at first); `solana_signMessage` (D1104); `sui_signTransaction` (likewise); `evm_sendSponsored` (D839; no policy is read for it, see "EVM gas sponsorship: the vault and the SDK") |
 | Per app `raw_sign` | `hana_signRaw`: `'off'` → 4100; `'approval'` → popup with the raw warning, never auto-approved. The vault re-reads `rawSign` from `GET /v1/app` before each raw request when its last check is 10 s old (as for the policy); `'off'` there stops raw requests in that tab until a reload, and a failed re-read refuses (`api_unavailable`, `raw_sign_unconfirmed`) |
 
 Test apps (D39, `packages/core/src/networks.ts`): for a `pk_test_` key the vault refuses, before any popup or
@@ -1593,7 +1594,7 @@ Addresses (D725): `PortAddresses` gains an optional `near`, sent only to an SDK 
 at every unlock and never stores it: the record's `addresses`, the identity token's wallet proofs and
 `POST /v1/wallets/record` stay exactly Stellar and EVM.
 
-### Solana requests (phase 1, D1095, D1098; built, switched off in every env)
+### Solana requests (phase 1, D1095, D1098; message signing, phase 2a, D1104, D1105; phase 3a token sends, D1113; built, switched off in every env)
 
 The user's Solana address is the `("solana", "ed25519")` key's public key in base58 (Key derivation, below): its own
 key, never the Stellar or NEAR one. Everything Solana is behind the manifest's `solana` block (`packages/env/src/
@@ -1607,8 +1608,9 @@ With it, the vault derives the address from PRK at login and every unlock (`vaul
 it. The identity token's wallet proofs stay as they were; the wallet record carries it beside NEAR's (v3 proofs, D1099:
 "Wallet directory" above), and Passport Home shows, compares and moves it (below). `PortAddresses` gains an optional `solana`, sent only to an SDK whose hello names `SOLANA_SDK_MIN`
 (0.9.0) or later; an older SDK can't sign for or export it either (`signingAddresses`, 4200). The approval window
-refuses a Solana request itself in a build without the switch (shown unreadable, no Approve). The SDK's `hana.solana` (`packages/web/src/client/solana.ts`) has `address`, `publicKey` and
-`signTransaction({ network: 'devnet', transaction })`; `hana.exportKey('solana')` exports the key.
+refuses a Solana request itself in a build without the switch (shown unreadable, no Approve). The SDK's `hana.solana` (`packages/web/src/client/solana.ts`) has `address`, `publicKey`,
+`signTransaction({ network: 'devnet', transaction })`, `signMessage({ message })` and `offchainMessage(text)`;
+`hana.exportKey('solana')` exports the key.
 
 `solana_signTransaction {network: 'devnet', transaction}` (base64 of a wire transaction, at most 1,232 bytes; approval
 kind `solana_tx`, context `{solanaNetwork: 'devnet'}`, so the digest binds it as `solana:devnet`). The approval bytes
@@ -1632,6 +1634,66 @@ provider is enough (D1098 point 4). The window shows the EVM plain send's words 
 row, and in the folded details "Solana transaction": To, Amount (SOL and lamports) and Block hash. The signer
 (`solana/sign.ts`) re-decodes and re-checks the message against its own key's address, signs it and returns
 `{signature: base58, signedTransaction: base64}` (the one signature slot filled), ready for `sendTransaction`.
+
+**Messages (phase 2a).** `solana_signMessage {message}` (base64 of the bytes, signed exactly as they are; the port
+takes any size up to the sign cap, an empty one included, so the vault can say why it refuses one). Approval kind
+`solana_message`, no context (a message names no network, as NEP-413), never auto-approved
+(`NEVER_AUTO_APPROVED_KINDS`), no provider asked. A Solana message signature is Ed25519 over the bytes with no prefix,
+the same as a transaction's, so `packages/core/src/solana/message.ts` `classifySolanaMessage` (the same function in
+the vault before any popup, in the window on its own decode, and in the signer `signSolanaMessage` from its own key's
+address) signs exactly two forms, 1 to 65,535 bytes in all:
+
+- **Readable text**: valid UTF-8 and display-safe (`isDisplaySafeText`) with, on Solana only, no default-ignorable
+  code point, no blank-looking character (U+2800, U+3000, U+00A0, U+1D159), no `\r` but before `\n`, no enclosing or
+  overlay mark and no more than two combining marks in a row (`SOLANA_MAX_MARKS`, D1110; other chains keep the
+  display-safe rule as it is), a first byte of 0x20 or more, not starting
+  with `hana-id`, not holding the user's raw 32-byte public key at any offset, and not accepted by the strict
+  transaction decoder.
+- **An off-chain message** (`\xffsolana offchain`, version 0 or 1), parsed strictly to the specification's layout
+  (tested byte for byte against `@solana/offchain-messages` 8.6.0, a dev dependency of `@hana-id/core`'s tests only):
+  v0's stated length equal to the bytes left, its format 0 (0x20 to 0x7e), 1 or 2 with 0 and 1 at most 1,232 bytes in
+  all; v1's signers strictly ascending; at least one signer; a body that isn't empty and is display-safe text; the
+  signer list exactly the user's own key, once.
+
+Everything else is refused before any popup, 4100 with the approved words and its reason: `solana_message_empty`,
+`solana_message_too_long`, `solana_message_not_text`, `solana_message_could_be_transaction` (holds the raw key, or
+decodes as a transaction), `solana_message_reserved` (starts with `hana-id`), `solana_offchain_unsupported` (the
+domain is there but the version, format or layout isn't one read; the older command-line "version 0" too),
+`solana_offchain_other_signers`, `solana_sign_in_other_address` (D1110: a message, text or off-chain body, whose
+whole text read as a to z only (NFKD, lower case, every other character taken away) holds the Sign In With Solana
+header's words, unless its first
+line ends with the exact header and its second, a trailing `\r` dropped, is exactly the user's address;
+`solanaSignInLines`; a sign-in whose domain is empty, a bare `https://` or only spaces is `solana_message_not_text`). The window shows it as `personal_sign`: "{App} wants you to sign a message", the
+text in full (an off-chain message's body only), the blue note that the signature counts everywhere; any first line
+ending " wants you to sign in with your Solana account:" (a trailing `\r` dropped, a leading `http(s)://` taken off
+the domain) gives EIP-4361's "{App} wants you to sign in to {domain}" and its amber line unless the domain is exactly
+the page's host. The fold: "Solana message", "Kind" ("Text" or "Off-chain
+message"), a v0 message's "App ID" (base58, the app's claim), the size and the bytes. The vault answers
+`{address, signature: base58}`; the SDK resolves Wallet Standard's `{signature, signedMessage, publicKey}` as bytes,
+`signedMessage` always exactly the bytes sent. `hana.solana.offchainMessage(text)` builds the version 1 off-chain
+message of `text` for the user's address alone (`encodeSolanaOffchainMessageV1`).
+
+**Token sends (phase 3a, D1113, D1115; built, refused in every build until phase 3b's check).** The vault, the
+window and the signer all call `solanaTransaction` (`packages/core/src/solana/token.ts`): a message any of whose
+instructions calls Token, Token-2022 or the ATA program goes to `solanaTokenSend`, anything else to
+`solanaPlainTransfer` as above. The one token shape: the user the fee payer and only signer, no lookup tables, ATA
+`Create` (data empty or 00) or `CreateIdempotent` (01) with accounts [the user, the recipient's token account, the
+recipient's wallet, the mint, System Program, Token program], then Token `TransferChecked` (0c ‖ u64le amount ‖ u8
+decimals) with [source, mint, destination, the user]; exactly those 8 keys, the two token accounts the only writable
+non-signers, in any order. Both token accounts are computed (`solanaTokenAccount`, the associated token account
+address on `@noble/*`) and must be the request's. Refusals (4100, the rule's words): `solana_token_2022`,
+`solana_token_wrapped_sol`, `solana_token_no_recipient`, `solana_not_a_token_send`, `solana_token_other_source`,
+`solana_token_wrong_account`, `solana_token_bad_recipient`, `solana_token_wrong_decimals`,
+`solana_token_send_to_self`, `solana_token_zero_amount`, and phase 1's. The decoded request is `solana_tx` with
+`send: 'token'` and `tokenSend` (`{from, to, mint, source, destination, amount, decimals, open, feeLamports,
+recentBlockhash, version}`; a plain send is `send: 'sol'` with `transfer`). The window: "{App} wants to send 25 USDC
+to {recipient}" and "This is the real USDC token ({mint})." for a mint on `KNOWN_TOKENS.solana` (devnet: Circle's
+USDC and EURC; mainnet: none), or "25,000,000 units of an unlisted token" and the unlisted line; one "What changes"
+row to the recipient's wallet; the fee 5,000 lamports; no big "Sends" figure; in the fold To, Token, Amount (units),
+"Token account", "Recipient’s token account" and Block hash. The vault refuses every token send before any popup
+(`solana_token_check_off`) unless its `SubjectRules.solanaTokenSends` is set, which nothing does yet: phase 3b sets it
+in `vault.ts` with the two-provider check that reads the setup fee and holds Approve until the send is exact. The
+signer (`signSolanaTransfer`) signs either shape, re-checked from its key's own address.
 
 ### Sui requests (phase 1, D1095, D1103; built, switched off in every env)
 

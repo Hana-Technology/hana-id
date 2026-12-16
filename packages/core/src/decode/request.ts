@@ -3,7 +3,9 @@
 // `raw` is never decoded, even when its bytes happen to be a valid transaction or hash.
 import { isNearImplicitAccountId, isSolanaAddress, isSuiAddress, nearImplicitPublicKey } from '../addresses.ts';
 import { type ApprovalSubject, type NearNetwork, type SolanaNetwork, type SuiNetwork, validateApprovalSubject } from '../approval.ts';
-import { type SolanaMessage, type SolanaPlainTransfer, decodeSolanaMessage, solanaPlainTransfer } from '../solana/codec.ts';
+import { type SolanaMessage, type SolanaPlainTransfer, decodeSolanaMessage } from '../solana/codec.ts';
+import { type SolanaTokenSend, solanaTransaction } from '../solana/token.ts';
+import { type SolanaSignableMessage, classifySolanaMessage } from '../solana/message.ts';
 import { type SuiPlainSend, type SuiTransactionData, decodeSuiTransactionData, suiPlainSend, suiTransactionDigest } from '../sui/codec.ts';
 import { bytesEqual } from '../bytes.ts';
 import { type NearPublicKey, decodeNearDelegateAction, decodeNearTransaction, decodeNep413Message, nearRelaysDelegate, nearTransactionHashString } from '../near/codec.ts';
@@ -45,8 +47,18 @@ export type DecodedApproval =
   | ({ readonly kind: 'near_delegate' } & DecodedNearDelegate)
   | ({ readonly kind: 'near_message' } & DecodedNearMessage)
   | ({ readonly kind: 'evm_sponsored' } & DecodedSponsoredAction)
-  /** Phase 1: a plain SOL send from the user's address, the only Solana transaction the popup shows. */
-  | { readonly kind: 'solana_tx'; readonly network: SolanaNetwork; readonly transfer: SolanaPlainTransfer; readonly message: SolanaMessage }
+  /**
+   * The two Solana transactions the popup shows, told apart by `send`: a plain SOL send from the user's address
+   * (phase 1, `transfer`), or a token send in the one shape (phase 3, `tokenSend`: solana/token.ts). A reader of one
+   * must never read the other (a plain send's test run does not check a token send).
+   */
+  | { readonly kind: 'solana_tx'; readonly send: 'sol'; readonly network: SolanaNetwork; readonly transfer: SolanaPlainTransfer; readonly message: SolanaMessage }
+  | { readonly kind: 'solana_tx'; readonly send: 'token'; readonly network: SolanaNetwork; readonly tokenSend: SolanaTokenSend; readonly message: SolanaMessage }
+  /**
+   * A Solana message the message rule accepts: `message` as every message shows (its text is never null: anything
+   * else was refused), `signable` its form (text, or an off-chain message and its fields).
+   */
+  | { readonly kind: 'solana_message'; readonly message: DecodedMessage; readonly signable: SolanaSignableMessage }
   /** Phase 1: a plain SUI send from the user's address, the only Sui transaction the popup shows. */
   | { readonly kind: 'sui_tx'; readonly network: SuiNetwork; readonly send: SuiPlainSend; readonly tx: SuiTransactionData; readonly digest: string };
 
@@ -88,8 +100,11 @@ export function typedDataFromBytes(bytes: Uint8Array): NormalizedTypedData {
  * or delegate action must be signed by the subject's account with its key (`invalid_value` otherwise); NEAR bytes
  * name no network, so the context is the request's claim (the vault checks a test app's transaction's block hash).
  * A sponsored EVM action is refused unless `options.sponsorChains` has its chain (decode/evm-sponsored.ts). A Solana
- * message must be a plain SOL send from the subject's address (`unsupported` with the rule's words otherwise); its bytes
+ * message must be a plain SOL send or a token send from the subject's address (solana/token.ts solanaTransaction;
+ * `unsupported` with the rule's words otherwise); its bytes
  * name no network either, so the context is devnet, the only one the vault signs for (it checks the blockhash there).
+ * A Solana message must be one the message rule accepts for the subject's address (`unsupported` with the rule's
+ * words otherwise): readable text, or an off-chain message whose only signer is that address.
  * A Sui transaction must be a plain SUI send from the subject's address (`unsupported` with the rule's words
  * otherwise); the context is testnet, the only one the vault signs for (it checks the gas coins there).
  */
@@ -151,9 +166,17 @@ export function decodeApprovalRequest(s: ApprovalSubject, options: DecodeOptions
     case 'solana_tx': {
       if (!isSolanaAddress(s.address)) fail('malformed', 'The Solana address is not canonical');
       const message = decodeSolanaMessage(s.bytes);
-      const checked = solanaPlainTransfer(message, s.address);
+      const network = ctx.solanaNetwork as SolanaNetwork;
+      const checked = solanaTransaction(message, s.address, network);
       if (!checked.ok) fail('unsupported', checked.message);
-      return { kind: s.kind, network: ctx.solanaNetwork as SolanaNetwork, transfer: checked.transfer, message };
+      return checked.send === 'sol' ? { kind: s.kind, send: 'sol', network, transfer: checked.transfer, message } : { kind: s.kind, send: 'token', network, tokenSend: checked.tokenSend, message };
+    }
+    case 'solana_message': {
+      if (!isSolanaAddress(s.address)) fail('malformed', 'The Solana address is not canonical');
+      const checked = classifySolanaMessage(s.bytes, s.address);
+      if (!checked.ok) fail('unsupported', checked.message);
+      const signable = checked.message;
+      return { kind: s.kind, message: Object.freeze({ text: signable.text, hex: toHex0x(s.bytes), length: s.bytes.length }), signable };
     }
     case 'sui_tx': {
       if (!isSuiAddress(s.address)) fail('malformed', 'The Sui address is not canonical');

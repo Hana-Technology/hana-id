@@ -56,14 +56,22 @@
 //   none of them, and none of them as a record. A NEP-413-shaped proof was rejected: a NEP-413 payload (message,
 //   recipient, nonce) is what any partner page may ask the user to sign, so a proof in that shape would be one
 //   approved message away from a forgery unless the vault also reserved a recipient.
-// - Solana transactions. The vault's Solana key signs nothing but this statement and a Solana transaction message it
-//   decoded as a plain SOL send (solana/codec.ts solanaPlainTransfer; there is no raw Solana request and no message
-//   signing). A Solana signature is Ed25519 over the message bytes themselves, so a record signature is a transaction
-//   signature only if the statement is a transaction message, and the reverse. It is neither: a message's first byte
-//   is its count of required signatures (or 0x80 and up for a versioned one), and a statement's is 'h' (0x68): a
-//   message asking for 104 signatures, whose account list alone would need 104 × 32 bytes, far past both a statement
-//   and Solana's 1232-byte packet; the vault signs only messages with exactly one signature. Off-chain message signing
-//   (a later phase) must refuse any text that starts with "hana-id", as raw Stellar does (D179).
+// - Solana transactions and messages. The vault's Solana key signs nothing but this statement, a Solana transaction
+//   message it decoded as a plain SOL send or a token send (solana/token.ts solanaTransaction) and a message the message rule
+//   accepts (solana/message.ts classifySolanaMessage); there is no raw Solana request. A Solana signature is Ed25519
+//   over the bytes themselves, with no prefix, so a record signature stands in for another signature only if the
+//   statement is those very bytes, and the reverse. They are kept apart by their first bytes:
+//   - a transaction message's first byte is its count of required signatures (or 0x80 and up for a versioned one);
+//     a statement's is 'h' (0x68): a message asking for 104 signatures, whose account list alone would need
+//     104 × 32 bytes, far past both a statement and Solana's 1232-byte packet; the vault signs only messages with
+//     exactly one signature;
+//   - a message: the rule refuses any text that starts with "hana-id" (`solana_message_reserved`, as raw Stellar
+//     bytes are refused, D179), and every statement does; the statement's 0x00 byte (not display-safe text) would
+//     refuse it again;
+//   - an off-chain message starts with 0xff ("\xffsolana offchain"), never 'h'.
+//   So no statement is a message the vault signs, and no message or transaction the vault signs is a statement. Any
+//   new signing domain for the Solana key must also start with "hana-id", or be refused by the message rule with a
+//   prefix of its own (solana/message.ts, beside SOLANA_MESSAGE_RESERVED_PREFIX).
 // - Sui transactions. The vault's Sui key signs nothing but this statement and a Sui transaction it decoded as a plain
 //   SUI send (sui/codec.ts suiPlainSend; there is no raw Sui request and no personal-message signing). Sui checks a
 //   transaction signature as Ed25519 over BLAKE2b-256(intent ‖ bcs(TransactionData)), a 32-byte digest; a statement

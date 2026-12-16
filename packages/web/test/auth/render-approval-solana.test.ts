@@ -52,3 +52,65 @@ describe('renderApproval: a Solana plain send', () => {
     view(1_234_567n);
   });
 });
+
+// ---- phase 2a: a Solana message ----
+
+const enc = (s: string) => new TextEncoder().encode(s);
+const msgDecoded = (bytes: Uint8Array) => decodeApprovalRequest({ kind: 'solana_message', chain: 'solana', address: base58.encode(ME), context: {}, bytes });
+function messageView(bytes: Uint8Array, parentOrigin = 'https://app.example'): HTMLElement {
+  const el = renderApproval(dom(document), msgDecoded(bytes), 'Partner App', { envNetwork: 'testnet', testApp: false, address: base58.encode(ME), parentOrigin });
+  document.body.replaceChildren(el);
+  plain(el);
+  return el;
+}
+const APP_DOMAIN = new Uint8Array(32).fill(0x2a);
+/** A v0 off-chain message of format 1 for ME alone. */
+const v0 = (body: string) => {
+  const b = enc(body);
+  return Uint8Array.from([0xff, ...enc('solana offchain'), 0, ...APP_DOMAIN, 1, 1, ...ME, b.length & 0xff, b.length >> 8, ...b]);
+};
+
+describe('renderApproval: a Solana message', () => {
+  beforeEach(() => document.body.replaceChildren());
+
+  it('the message in full right after the headline, the note that it counts everywhere, the facts folded', () => {
+    const el = messageView(enc('Hello from Partner\nNonce: 42'));
+    const text = shownText(el)!;
+    expect(text).toContain('Sign a message');
+    expect(el.querySelector('pre.message')?.textContent).toBe('Hello from Partner\nNonce: 42');
+    expect(el.querySelector('.note.message-agree')).not.toBeNull();
+    expect(text).not.toContain('Network fee');
+    const details = el.querySelector<HTMLDetailsElement>('details.request-details')!;
+    expect(details.open).toBe(false);
+    expect(details.textContent).toContain('Solana message');
+    expect(details.textContent).toContain('KindText');
+    expect(details.textContent).not.toContain('App ID');
+    expect(details.textContent).toContain('Size28 bytes');
+    expect(details.textContent).toContain(`0x${Buffer.from('Hello from Partner\nNonce: 42').toString('hex')}`);
+  });
+
+  it('an off-chain message: its body only in view; "Off-chain message" and, for v0, the App ID in the fold', () => {
+    const bytes = v0('Approve login 7');
+    const el = messageView(bytes);
+    expect(el.querySelector('pre.message')?.textContent).toBe('Approve login 7');
+    const details = el.querySelector<HTMLDetailsElement>('details.request-details')!;
+    expect(details.textContent).toContain('KindOff-chain message');
+    expect(details.textContent).toContain(`App ID${base58.encode(APP_DOMAIN)}`);
+    expect(details.textContent).toContain(`Size${bytes.length} bytes`);
+  });
+
+  it('a Sign In With Solana message: the existing sign-in headline; the existing warning when the site isn’t the app’s', () => {
+    const siws = (domain: string) => enc(`${domain} wants you to sign in with your Solana account:\n${base58.encode(ME)}\n\nNonce: 1`);
+    const same = shownText(messageView(siws('app.example')))!;
+    expect(same).toContain('Sign in to app.example');
+    expect(same).not.toContain('but the message signs you in to');
+    const other = shownText(messageView(siws('evil.example')))!;
+    expect(other).toContain('Sign in to evil.example');
+    expect(other).toContain('This app is at app.example, but the message signs you in to evil.example. Sign only if you mean to sign in to evil.example.');
+  });
+
+  it('is never built for a message the rule refuses: the decoder throws first', () => {
+    expect(() => msgDecoded(Uint8Array.of(0xc3, 0x28))).toThrow('Journear signs only readable text on Solana');
+    expect(() => msgDecoded(Uint8Array.from([...enc('key '), ...ME]))).toThrow('Journear doesn’t sign this: it could be a Solana transaction');
+  });
+});

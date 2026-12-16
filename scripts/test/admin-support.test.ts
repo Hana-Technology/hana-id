@@ -20,7 +20,10 @@ const KEY = new Uint8Array(32).fill(5);
 const SCOPE = 's9';
 const ALICE = { provider: 'google', sub: '110000000000000000077' };
 const DAY = 86_400_000;
-const NOW = Date.now();
+// The tests' clock, pinned (the command takes it as `now`; no query reads the database's). 1 April, so the 60-day
+// window spans a February: on the real clock the events 45 days back fell in a month with no partition around each
+// 1 April.
+const NOW = Date.UTC(2031, 3, 1, 12);
 const SPEC = { strings: ['days'], multiple: ['request-id'], booleans: ['json', 'remote'] };
 
 function issuerDb(): DatabaseSync {
@@ -31,11 +34,11 @@ function issuerDb(): DatabaseSync {
 }
 async function ledgerDb(): Promise<PGlite> {
   const db = await migratedLedger();
-  // The writer keeps partitions ahead; here the months the events fall in.
+  // The writer keeps partitions ahead; here every month the events fall in (60 days back to now).
   await db.query('SELECT usage.ensure_partitions(1)');
-  for (const t of [NOW - 60 * DAY, NOW - 30 * DAY]) {
-    const d = new Date(t);
-    const from = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
+  const first = new Date(NOW - 60 * DAY);
+  for (let d = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), 1)); d.getTime() <= NOW; d.setUTCMonth(d.getUTCMonth() + 1)) {
+    const from = d.getTime();
     const to = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1);
     await db.exec(`CREATE TABLE IF NOT EXISTS usage.events_${d.getUTCFullYear()}_${String(d.getUTCMonth() + 1).padStart(2, '0')} PARTITION OF usage.events FOR VALUES FROM ('${new Date(from).toISOString()}') TO ('${new Date(to).toISOString()}')`);
   }

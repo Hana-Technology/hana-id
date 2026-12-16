@@ -37,7 +37,7 @@ import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { IDENTITY_SECRET_FILES, identitySealKeyId, type Manifest, type PinnedSponsorDelegates, accountIdFields, apiRpcFallbacksOf, customDomainPlacement, emailIssuerUrl, evmSponsorDelegateProblems, hanaOwnOrigins, isLocalEnv, isLoopbackHost, loadEnv, longSessionsDevEnvProblem, neonPlanVar, p256Thumbprint, removalAlarmDefaults, repoRoot, solanaDevEnvProblem, solanaOrigins } from '@hana-id/env';
+import { IDENTITY_SECRET_FILES, identitySealKeyId, type Manifest, type PinnedSponsorDelegates, accountIdFields, apiRpcFallbacksOf, customDomainPlacement, emailIssuerUrl, evmSponsorDelegateProblems, hanaOwnOrigins, isLocalEnv, isLoopbackHost, loadEnv, longSessionsDevEnvProblem, neonPlanVar, p256Thumbprint, removalAlarmDefaults, repoRoot, solanaDevEnvProblem, solanaOrigins, suiDevEnvProblem, suiOrigins } from '@hana-id/env';
 import { LOCAL_D1_PLACEHOLDER, rehearsalLine, usageCaptureLine } from '@hana-id/env/gen-report';
 import { secp256k1 } from '@noble/curves/secp256k1';
 import { keccak_256 } from '@noble/hashes/sha3';
@@ -138,6 +138,19 @@ export function solanaVars(m: Manifest): Record<string, string> {
   const problem = solanaDevEnvProblem(m);
   if (problem) throw new Error(problem);
   return { SOLANA_RPC_ORIGINS: JSON.stringify(solanaOrigins(m.solana)), SOLANA_WALLETS: 'on' };
+}
+
+/**
+ * Sui phase 1's vars (manifest `sui`), as Solana's: SUI_GRAPHQL_ORIGINS, the testnet GraphQL providers' origins as a
+ * JSON array, which the vault page's CSP `connect-src` adds (the vault asks them about a transaction's gas coins), and
+ * SUI_WALLETS `"on"`, the API's own switch for Sui records and export labels. Empty without the block (Sui off).
+ * Refused outside a testnet `local*`/`sandbox*` env, as the schema does.
+ */
+export function suiVars(m: Manifest): Record<string, string> {
+  if (!m.sui) return {};
+  const problem = suiDevEnvProblem(m);
+  if (problem) throw new Error(problem);
+  return { SUI_GRAPHQL_ORIGINS: JSON.stringify(suiOrigins(m.sui)), SUI_WALLETS: 'on' };
 }
 
 /** The EVM relayer object's binding and the migration that creates its class (D851). */
@@ -269,6 +282,7 @@ export function wranglerConfig(m: Manifest, d1Id: string, opts: { usageHyperdriv
       // EVM gas sponsorship (D834): relayer, chains, limits and the staff-only allowlist; its key is the secret EVM_RELAY_KEYS.
       ...evmSponsorVars(m, opts.sponsorDelegates),
       ...solanaVars(m),
+      ...suiVars(m),
       // D872: the Neon plan's monthly compute allowance (a free plan), only when the manifest sets one: the API notes
       // each ledger wake-up in D1 and raises `neon_compute_high` at 70% and 90% of the estimate.
       ...(m.usage?.neonPlan ? { NEON_PLAN: neonPlanVar(m.usage.neonPlan) } : {}),

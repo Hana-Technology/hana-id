@@ -20,6 +20,7 @@ import { STELLAR_MAINNET_PASSPHRASE, shortAddress } from '@hana-id/core';
 import { policyId, validateAutoApprovePolicy } from '@hana-id/core/policy';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { base58 } from '@scure/base';
+import { suiSend } from '../sui-bytes.ts';
 import { GUARD_DELAY_MS, KEYBOARD_DWELL_MS } from '../../src/auth/approve-guard.ts';
 import { GuardHint } from '../../src/auth/guard-hint.ts';
 import {
@@ -877,6 +878,28 @@ describe('/approve', () => {
     expect(results()[0]).toMatchObject({ approved: false });
   });
 
+  it('reads a Sui plain send only in a build with the Sui switch on; without it, no Approve', () => {
+    const me = `0x${'05'.repeat(32)}`;
+    const sui = () => evmRequest({ kind: 'sui_tx', chain: 'sui', address: me, bytes: suiSend(me, { mist: 500_000_000n }), context: { suiNetwork: 'testnet' } });
+    send(sui());
+    expect(primary()).toBeNull();
+    expect(pageText()).toContain('can’t read this request');
+    expect(pageText()).toContain('Sui is off in this Journear Passport build');
+    page.stop();
+    resetDom();
+    // The Solana switch alone doesn't read Sui.
+    start({ ...ENV, solana: { network: 'devnet', rpc: 'https://api.devnet.solana.com' } });
+    send(sui());
+    expect(primary()).toBeNull();
+    page.stop();
+    resetDom();
+    start({ ...ENV, sui: { network: 'testnet', graphql: 'https://graphql.testnet.sui.io/graphql' } });
+    send(sui());
+    expect(pageText()).not.toContain('can’t read this request');
+    expect(pageText()).toContain('0.5 SUI');
+    expect(primary()).not.toBeNull();
+  });
+
   it('reads a Solana plain send only in a build with the Solana switch on; without it, no Approve', () => {
     const me = new Uint8Array(32).fill(5);
     const u64 = new Uint8Array(8);
@@ -894,6 +917,28 @@ describe('/approve', () => {
     expect(pageText()).not.toContain('can’t read this request');
     expect(pageText()).toContain('0.5 SOL');
     expect(primary()).not.toBeNull();
+  });
+
+  it('reads a Solana message only in a build with the Solana switch on, and never one the message rule refuses', () => {
+    const me = new Uint8Array(32).fill(5);
+    const message = (bytes: Uint8Array) => evmRequest({ kind: 'solana_message', chain: 'solana', address: base58.encode(me), bytes, context: {} });
+    send(message(new TextEncoder().encode('Hello from Partner')));
+    expect(primary()).toBeNull();
+    expect(pageText()).toContain('Solana is off in this Journear Passport build');
+    page.stop();
+    resetDom();
+    start({ ...ENV, solana: { network: 'devnet', rpc: 'https://api.devnet.solana.com' } });
+    send(message(new TextEncoder().encode('Hello from Partner')));
+    expect(pageText()).not.toContain('can’t read this request');
+    expect(pageText()).toContain('Hello from Partner');
+    expect(primary()).not.toBeNull();
+    page.stop();
+    resetDom();
+    start({ ...ENV, solana: { network: 'devnet', rpc: 'https://api.devnet.solana.com' } });
+    // The window's own check: text holding the user's raw key is refused here too, with no Approve.
+    send(message(Uint8Array.from([...new TextEncoder().encode('key '), ...me])));
+    expect(primary()).toBeNull();
+    expect(pageText()).toContain('can’t read this request');
   });
 
   it('refuses an EVM transaction whose bytes name another chain than its context', () => {

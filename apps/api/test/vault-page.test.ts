@@ -129,6 +129,28 @@ describe('GET {vaultOrigin}/vault', () => {
     }
   });
 
+  it('adds the Sui testnet providers to connect-src when the env has the switch on (the vault checks the gas coins itself)', async () => {
+    const app = await seedApp();
+    const saved = env.SUI_GRAPHQL_ORIGINS;
+    const savedSolana = env.SOLANA_RPC_ORIGINS;
+    try {
+      env.SUI_GRAPHQL_ORIGINS = JSON.stringify(['https://graphql.testnet.sui.test', 'https://sui-testnet.fallback.test']);
+      expect(csp(await vaultPage(app.key))).toBe(`${BASE}; frame-ancestors ${ORIGIN}; connect-src https://api.test https://rpc.test.invalid https://www.googleapis.com https://graphql.testnet.sui.test https://sui-testnet.fallback.test`);
+      // Beside Solana's, after them; an origin both name is listed once.
+      env.SOLANA_RPC_ORIGINS = JSON.stringify(['https://api.devnet.solana.test', 'https://graphql.testnet.sui.test']);
+      expect(csp(await vaultPage(app.key))).toBe(`${BASE}; frame-ancestors ${ORIGIN}; connect-src https://api.test https://rpc.test.invalid https://www.googleapis.com https://api.devnet.solana.test https://graphql.testnet.sui.test https://sui-testnet.fallback.test`);
+      env.SOLANA_RPC_ORIGINS = savedSolana;
+      // Malformed, not an origin (a path included), or not http(s): nothing added, the page still serves (Sui alone can't check).
+      for (const bad of ['not json', '{"a":1}', JSON.stringify(['javascript:alert(1)']), JSON.stringify(['https://a.test x']), JSON.stringify(['https://a.test/graphql']), JSON.stringify([42])]) {
+        env.SUI_GRAPHQL_ORIGINS = bad;
+        expect(csp(await vaultPage(app.key))).toBe(`${BASE}; frame-ancestors ${ORIGIN}; connect-src https://api.test https://rpc.test.invalid https://www.googleapis.com`);
+      }
+    } finally {
+      env.SUI_GRAPHQL_ORIGINS = saved;
+      env.SOLANA_RPC_ORIGINS = savedSolana;
+    }
+  });
+
   it('adds the email issuer to connect-src when the env has one (the vault calls google-match, batch 8b)', async () => {
     const app = await seedApp();
     const saved = env.EMAIL_ISSUER_URL;

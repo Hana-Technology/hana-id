@@ -216,3 +216,85 @@ describe('hana.solana.tokenSend', () => {
     expect(thrown(() => s.client.solana.tokenSend(args())).code).toBe(4100);
   });
 });
+
+describe('hana.solana.signMessage', () => {
+  const SIG = new Uint8Array(64).fill(1);
+  const answerWith = () => s.vault.handle('solana_signMessage', () => ({ result: { address: SOLANA, signature: base58.encode(SIG) } }));
+
+  it('sends the bytes as base64, exactly; text as its UTF-8; resolves Wallet Standard’s shape as bytes', async () => {
+    s = setup();
+    await s.vault.connect(SOLANA_IN);
+    answerWith();
+    const bytes = Uint8Array.of(0x48, 0x69);
+    const r = await s.client.solana.signMessage({ message: bytes });
+    expect(s.vault.last('solana_signMessage').params).toEqual({ message: 'SGk=' });
+    expect(r).toEqual({ signature: SIG, signedMessage: bytes, publicKey: SOLANA_KEY });
+    // signedMessage is a copy of what was sent: changing the input afterwards changes nothing.
+    bytes[0] = 0;
+    expect(r.signedMessage).toEqual(Uint8Array.of(0x48, 0x69));
+    const t = await s.client.solana.signMessage({ message: 'Héllo' });
+    expect(s.vault.last('solana_signMessage').params).toEqual({ message: base64Encode(new TextEncoder().encode('Héllo')) });
+    expect(t.signedMessage).toEqual(new TextEncoder().encode('Héllo'));
+  });
+
+  it('refuses bad shapes with -32602 and the developer words, before sending', async () => {
+    s = setup();
+    await s.vault.connect(SOLANA_IN);
+    const cases: [unknown, string][] = [
+      [null, 'signMessage takes { message }'],
+      [{}, 'signMessage takes { message }'],
+      [{ message: 42 }, 'message must be bytes or text'],
+      [{ message: ['h'] }, 'message must be bytes or text'],
+      [{ message: 'bad \ud800 text' }, 'message must be bytes or text'],
+      [{ message: '' }, 'message must be 1 to 65535 bytes'],
+      [{ message: new Uint8Array(0) }, 'message must be 1 to 65535 bytes'],
+      [{ message: new Uint8Array(65_536) }, 'message must be 1 to 65535 bytes'],
+      [{ message: 'a'.repeat(65_536) }, 'message must be 1 to 65535 bytes'],
+    ];
+    for (const [p, words] of cases) {
+      const e = await rejection(s.client.solana.signMessage(p as never));
+      expect(e.code, words).toBe(-32602);
+      expect(e.message).toBe(words);
+    }
+    expect(s.vault.requests.filter((r) => r.method === 'solana_signMessage')).toEqual([]);
+    // 65,535 bytes are sent.
+    answerWith();
+    await expect(s.client.solana.signMessage({ message: new Uint8Array(65_535).fill(0x61) })).resolves.toMatchObject({ publicKey: SOLANA_KEY });
+  });
+
+  it('is refused where Solana is off (4100), and passes the vault’s refusal through with its reason', async () => {
+    s = setup();
+    await s.vault.connect(NEAR_IN);
+    expect((await rejection(s.client.solana.signMessage({ message: 'Hello' }))).code).toBe(4100);
+    expect(() => s.client.solana.offchainMessage('Hello')).toThrow(HanaError);
+    s.client.destroy();
+    s = setup();
+    await s.vault.connect(SOLANA_IN);
+    s.vault.handle('solana_signMessage', () => ({ error: { code: 4100, message: 'no', data: { reason: 'solana_message_could_be_transaction', chain: 'solana' } } }));
+    const e = await rejection(s.client.solana.signMessage({ message: 'Hello' }));
+    expect(e.code).toBe(4100);
+    expect(e.data).toMatchObject({ reason: 'solana_message_could_be_transaction' });
+  });
+
+  it('offchainMessage builds the version 1 off-chain message for this address alone', async () => {
+    s = setup();
+    await s.vault.connect(SOLANA_IN);
+    const bytes = s.client.solana.offchainMessage('Approve login');
+    expect(Array.from(bytes)).toEqual([0xff, ...new TextEncoder().encode('solana offchain'), 1, 1, ...SOLANA_KEY, ...new TextEncoder().encode('Approve login')]);
+    for (const [text, words] of [
+      ['', 'message must be 1 to 65535 bytes'],
+      [42, 'message must be bytes or text'],
+      ['bad \ud800', 'message must be bytes or text'],
+      ['a'.repeat(65_500), 'message must be 1 to 65535 bytes'],
+    ] as const) {
+      let e: unknown = null;
+      try {
+        s.client.solana.offchainMessage(text as never);
+      } catch (err) {
+        e = err;
+      }
+      expect(e, String(text).slice(0, 10)).toBeInstanceOf(HanaError);
+      expect((e as HanaError).message).toBe(words);
+    }
+  });
+});

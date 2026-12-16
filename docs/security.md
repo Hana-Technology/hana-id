@@ -99,7 +99,7 @@ nodes without TEE attestation). sandbox-dev stays on domain 2 for now, as a test
 | CKD network public key | BLS12-381 G2, public | manifest `ckdNetworkKey`; build constant of vault/login/export bundles | public | Pinned with `scripts/fetch-ckd-key.ts` from ≥ 3 independent RPC providers that must agree, with the block recorded (`ckdNetworkKeySource`, D100); never read at runtime by the pages. Providers are counted by registrable domain; on a production network also by declared operator (`ckdSourceOperators`, three different ones, D904: not in force until the schema admits another network, and a declaration checked in review, not proof). sandbox-dev's three hosts are two operators (FastNear twice, dRPC), accepted on testnet. On every network one host carries one operator across the fields that name it, and a manifest with a key twice in one object is refused (D904, after PR 133's review) |
 | S (CKD secret) | 48-byte G1 point | Browser memory only | vault / export window | Zeroed by `extractPrk` (`packages/core/src/derivation.ts:46`) |
 | PRK | 32 bytes | Vault memory; IndexedDB record as AES-GCM under `K_s` | vault | Zeroed at `expiresAtMs` and after the in-memory idle limit, min(the app's `idle_ttl_ms`, 2 h: `MEMORY_IDLE_MAX_MS`, D967), with no request that uses the key (each by a timer, and on the first use past it if the timer is late; after the idle limit a `'session'` record can be unlocked again while its share is alive), logout (any tab of the app), a `revoked` broadcast for its share, a newer login. Rotation: new `key_index` |
-| Chain keys (Stellar seed, EVM `d`; the NEAR seed; the Solana seed, a separate ed25519 key, only with the `solana` switch) | ed25519 seed, secp256k1 scalar | Derived per signature, zeroed in `finally` (`withChainKey`, `derivation.ts:149`) | vault; export window shows one on request, or copies it to the clipboard on the user's click (D268: out of Hana's control from then on, a best-effort blank after 60 s) | In the vault, same as PRK. In the export window (D111, sweep AUTH-1): zeroed and taken off the screen at the first of 5 min after it is derived (`EXPORT_KEY_LIFETIME_MS`, a timer plus a server-clock check on every reveal and copy), the vault session's end (`sessionExpiresAtMs` in the context, or `hana:export-end` from the vault on logout, revoke, expiry or a newer login), the vault frame going away, and the window closing; exporting again needs a new window and a new Google sign-in |
+| Chain keys (Stellar seed, EVM `d`; the NEAR seed; the Solana seed, a separate ed25519 key, only with the `solana` switch; the Sui seed, another, only with the `sui` switch) | ed25519 seed, secp256k1 scalar | Derived per signature, zeroed in `finally` (`withChainKey`, `derivation.ts:149`) | vault; export window shows one on request, or copies it to the clipboard on the user's click (D268: out of Hana's control from then on, a best-effort blank after 60 s) | In the vault, same as PRK. In the export window (D111, sweep AUTH-1): zeroed and taken off the screen at the first of 5 min after it is derived (`EXPORT_KEY_LIFETIME_MS`, a timer plus a server-clock check on every reveal and copy), the vault session's end (`sessionExpiresAtMs` in the context, or `hana:export-end` from the vault on logout, revoke, expiry or a newer login), the vault frame going away, and the window closing; exporting again needs a new window and a new Google sign-in |
 | BLS app key `a` | BLS12-381 scalar | Memory, one login | vault / export window | Made by `newAppKey` (`packages/core/src/ckd.ts`) at the chain step, dropped after `decryptCkd` (a bigint: dropped, not zeroed) |
 | Session key | Ed25519, non-extractable WebCrypto | Vault memory; IndexedDB record in `'session'` mode | vault | ≤ the session (≤ 23 h 50 min app setting, ≤ 24 h on chain; ≤ 7 days less 10 minutes and ≤ 7 days in an env with longer sessions on, D1008) |
 | `K_s` | 32-byte AES-GCM key per share | D1 only as `share_enc` under `VAULT_KEK`; vault memory briefly | API generates, vault uses | Ends with the share (idle ≤ `idle_ttl_ms`, absolute ≤ `session_ttl_ms`, revoke) |
@@ -346,14 +346,26 @@ restricted key with Mail Send only, held by its Worker and one `.secrets/<env>/`
   domain, so a Solana record can't be added to or taken from a signed body (v1 and v2 bodies verify exactly as
   before, pinned in the tests). It is never a Solana transaction signature: Solana signs the message bytes
   themselves, a message's first byte is its count of required signatures, a statement's is `h` (104 signatures, far
-  past the 1232-byte packet), and the vault's Solana key signs only messages it decoded as a one-signer plain send
-  (there is no raw Solana request and no message signing yet; when message signing comes, it must refuse text that
-  starts with `hana-id`). The directory applies NEAR's rules (D762) to Solana: one address per user and key index
+  past the 1232-byte packet), and the vault's Solana key signs only messages it decoded as a one-signer plain send.
+  Nor is it a Solana message signature: the message rule refuses any text starting with `hana-id`
+  (`solana_message_reserved`) and every statement does (its 0x00 byte isn't display-safe text either); an off-chain
+  message starts with 0xff. There is no raw Solana request (tested in `packages/core/test/wallet-record.test.ts`). The directory applies NEAR's rules (D762) to Solana: one address per user and key index
   (`409 solana_address_mismatch`, migration 0052's unique index), and an address another user of the scope lists is
   skipped (`solana_address_taken`); nothing hands out value on a Solana row today. The API takes a Solana record or
   export label only where the env's manifest has the `solana` block (`SOLANA_WALLETS` `"on"`, `apps/api/src/solana/
   switch.ts`): elsewhere a client of its own can't put a Solana address on a user's record before the vault derives
   one (which would make the honest vault's first record a `409` once the switch goes on).
+  **Sui (D1103):** the Sui entry is the Sui key's Ed25519 signature over the same statement (`chain` `"sui"`, the
+  `0x` address), sent as Sui's 97-byte serialized signature (the API checks that its key hashes to the address), only
+  in a body with NEAR's, and the session signature then covers the v4 proofs domain (v1 to v3 bodies verify exactly as
+  before, pinned in the tests). It is never a Sui transaction or personal-message signature: Sui signs those as
+  Ed25519 over a 32-byte BLAKE2b-256 of an intent-prefixed message and the statement is longer than 32 bytes; the
+  vault's Sui key signs only transactions it decoded as a plain send (no raw Sui request, no personal messages yet;
+  when they come, Sui's own intent prefix `[3, 0, 0]` keeps them apart from transactions). The directory applies
+  NEAR's rules to Sui (`409 sui_address_mismatch`, migration 0053's unique index; `sui_address_taken`); nothing hands
+  out value on a Sui row today. The API takes a Sui record or export label only with `SUI_WALLETS` `"on"` (the
+  manifest's `sui` block, `apps/api/src/sui/switch.ts`), for the same reason as Solana's; the two switches are
+  separate.
   An exported NEAR key in another wallet can sign anything, as an exported Stellar key can: the residual of D179. The vault sends only addresses and signatures, in the background, once, with a 15 s abort
   (D317); the endpoint and the identity syncs never fail or slow a login (`apps/api/test/wallet-directory.test.ts`,
   `packages/web/test/vault/wallet-record.test.ts`). Identities come from the API's own chain reads after its relays
@@ -3582,8 +3594,8 @@ What the vault holds to (`architecture.md` "Instant sign-in: the vault's early c
 - CSP: `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; base-uri
   'none'; form-action 'none'`, plus `frame-ancestors <app origins>` and `connect-src {apiUrl} {rpc} [{rpcFallback}]
   https://www.googleapis.com` (then the email issuer, the sponsored chains' providers and, with the `solana` switch,
-  the Solana devnet providers from `SOLANA_RPC_ORIGINS`: bare http(s) origins only, at most 4, a malformed var adding
-  none); `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `nosniff`,
+  the Solana devnet providers from `SOLANA_RPC_ORIGINS`, and with the `sui` switch the Sui testnet GraphQL providers
+  from `SUI_GRAPHQL_ORIGINS`: bare http(s) origins only, at most 4 each, a malformed var adding none); `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `nosniff`,
   `Cross-Origin-Resource-Policy: cross-origin`, `Permissions-Policy: publickey-credentials-get=(),
   publickey-credentials-create=()` (passkey piece 6-1: the frame can never ask for a passkey). Error pages send
   `frame-ancestors 'none'`.
@@ -4131,7 +4143,49 @@ handshake removes the frame and closes its port, as `destroy()` does.
   build without the switch (its own check); a provider's answer is read up to 16 KiB; no Solana kind is auto-approved;
   an export's `key_exported` row names `solana` (to an API that lists it in `walletChains`; migration 0052); the export shows base58(seed ‖ public key) only in a build with the
   switch (the window refuses a Solana context otherwise, `config_mismatch`).
-- Solana token sends, phase 3a (D1113, D1115; built, **refused in every build**: no build has the check yet). The
+- Solana message signing, phase 2a (D1104, D1105; built, behind the same switch and SDK gate): a Solana message
+  signature is Ed25519 over the bytes as they are, with no prefix or hash, exactly as a transaction's, and a message
+  names no cluster, so one wrong signature here would be a valid transaction for the same address on any cluster,
+  mainnet included, and skip the devnet check. So unreadable bytes are **refused, not shown as hex** (the one
+  deliberate difference from `personal_sign`, where a prefix makes them harmless), and the same function
+  (`solana/message.ts` `classifySolanaMessage`) in the vault before any popup, the window and the signer (from its
+  own key's address) signs only:
+  - **readable text**: 1 to 65,535 bytes, valid UTF-8 and display-safe with, on Solana only, no default-ignorable
+    code point, no blank-looking character (U+2800, U+3000, U+00A0, U+1D159), no `\r` but before `\n`, no enclosing
+    (`\p{Me}`) or overlay mark (U+0334–U+0338, U+20D2–U+20D3, U+20D8–U+20DA, U+20E5–U+20E6, U+20EA–U+20EB: they
+    strike through or deface a letter) and no more than two combining marks in a row (D1110: Hindi, Tamil, Thai and
+    vowelled Arabic sign; a taller stack, which can hide the character under it, is refused, other joining
+    characters counted with the marks; other chains keep the display-safe rule as it is), a first byte of 0x20 or more (no tab or line
+    break first), not starting with `hana-id`, accepted by no strict transaction decoder, and **not holding the user's
+    raw 32-byte public key at any offset**. The last is the main rule: the network accepts a signature for a
+    transaction only against a key listed in the signed bytes (signers are always in the message's own key list,
+    never in a lookup table), so bytes without the key can't be a transaction this signature authorises, legacy, v0
+    or any later version that lists its signers; it needs no decoder, so a version the decoder doesn't know (UTF-8
+    lead bytes 0xc2 to 0xf4 read as message versions 66 to 116; `@solana/web3.js` already names a version 1) can't
+    get past it. "The decoder rejects it" alone would prove nothing (the decoder is stricter than the network).
+  - **an off-chain message** (`\xffsolana offchain`, which as a transaction reads "version 127", never accepted),
+    v0 or v1, parsed strictly (lengths, formats, sorted unique signers, no trailing bytes), whose only signer is the
+    user's key and whose body is display-safe text. A message others must also sign is refused for now.
+  Everything the Solana key signs is kept apart by its first bytes (each has a test): a plain or token send 0x01 (legacy) or
+  0x80 (v0), decoded as one; the wallet record statement `h`, refused as a message; text 0x20 to 0x7e or a UTF-8 lead
+  byte; an off-chain message 0xff, never valid UTF-8. A Solana message is never auto-approved. **What stays a risk:**
+  a program can treat signed *text* as an order (checked with the Ed25519 program, acted on by its words); the rules
+  can't see that. The answer is `personal_sign`'s: the text is shown in full and is never auto-approved. Also: a
+  32-byte text can be the sha256 a NEAR or Stellar transaction signs for an account of the same public key (NEAR and
+  Stellar sign a 32-byte hash with Ed25519); finding a readable 32-byte text that is one takes about 2^36 hashes. No
+  loss today: the Solana key is its own key, so no NEAR or Stellar account of its public key is ever used. A "Sign In
+  With Solana" message (any first line ending " wants you to sign in with your Solana account:") gets EIP-4361's
+  sign-in headline and its amber line unless the domain is exactly the page's host. Detected loosely, accepted
+  strictly (D1110): a message whose whole text, read as Latin letters only (NFKD, lower case, everything but a to z
+  taken away: line breaks, punctuation, and other scripts' letters, punctuation look-alikes included), holds that header's words is **refused** before any window (`solana_sign_in_other_address`, "This sign-in message is for another
+  Solana address") unless its first line ends with the exact header and its second (a trailing `\r` dropped) is
+  exactly the user's address, so the user's signature can't be passed off as another account's login; one with no
+  address line is refused too, and so is one naming no site (an empty domain, a bare `https://` or only spaces:
+  `solana_message_not_text`), which would otherwise show as a plain message with no site warning. Known gap: a header in look-alike letters of another script (a Cyrillic о) reads as
+  a plain message (no confusables table); the app's own Sign In With Solana check reads the exact words, so it
+  rejects such a message. The
+  window adds no network row (the signature counts everywhere: the blue note says so).
+- Solana token sends, phase 3a (D1113, D1115; built; refused in every build without phase 3b's check, below). The
   second shape, read by `solanaTokenSend` (`packages/core/src/solana/token.ts`); `solanaTransaction` picks phase 1's
   or this rule for a message (this one when any instruction calls Token, Token-2022 or the ATA program) and is the one
   function the vault (before any popup), the window (on its own decode) and the signer (from its key's own address)
@@ -4157,12 +4211,85 @@ handshake removes the frame and closes its port, as `destroy()` does.
   (decimals never from the bytes). The headline and the card name the recipient's wallet; the token accounts are
   only in the fold. **No check, no token send (D1113 points 5 and 7):** the vault refuses every token send before any
   popup with `solana_token_check_off` unless the build runs the two-provider check that holds Approve
-  (`SubjectRules.solanaTokenSends`, `packages/web/src/vault/signing.ts`; phase 3b sets it, nothing does yet). The
+  (`SubjectRules.solanaTokenSends`, `packages/web/src/vault/signing.ts`; set since phase 3b where `solana.preview` is on). The
   rule's own refusals come first. What the bytes can't show and phase 3b's check must: the setup fee an opened account
   locks (not in the bytes, never a constant), whether the recipient's address is itself a mint or token account not
   in the request, and whether the send does exactly what the window says. A delegate on the recipient's existing token
   account is their own earlier choice and isn't shown. No token send is auto-approved (`solana_tx` stays in
   `NEVER_AUTO_APPROVED_KINDS`).
+- Solana token-send check, phase 3b (D1113; built, switched off in every env: only where `solana.preview` is on, which
+  no checked-in manifest has). **The check gates signing.** The vault takes a token send only in a build with the
+  `solana` switch and its `solana.preview` providers (`vault.ts` `solanaTokenRules` sets `SubjectRules.solanaTokenSends`
+  in both `refuseEarly` and `sign`); elsewhere `solana_token_check_off`, before any popup. In such a build the window's
+  hold is the only stop between the user and a signature (the window's decode and the signer take a token send with
+  no gate of their own, D1115 point 5), so the window keeps **Approve off** (disabled, and checked again on every press
+  in `approvePressed`) while the check runs, while Approve's re-check runs, and for every result but two: exact (with the
+  "One-time setup fee" row when an account is opened) and "would fail" (amber, as for a plain send). Off, in red (D1113
+  point 7): anything but the exact change; the recipient's address being a mint or token account of either Token
+  program (tokens sent there are lost; this also catches one not in the request, which the bytes rule can't; decided
+before any "couldn't check", so the recipient's own `preTokenBalances` entry, which a node always lists, can't turn it
+into one). Off,
+  with "Check again" (D1113 point 5): the two providers didn't agree, or there is no answer (a provider down, slow,
+  rate-limited, out of shape, not devnet, the 12 s limit). A build without providers can't reach the window with a
+  token send (the vault refuses it), and if one did, the window reads it as "couldn't check" with Approve off. **The
+  exact-change rule** (`packages/core/src/solana-preview/token-check.ts`), each provider on its own, measured from the
+  simulation's own start (`preBalances`, `preTokenBalances`, both required; `preTokenBalances` must name the mint and
+  owner our own reading says), every account parsed from its raw bytes by our code: the user's SOL exactly −5,000
+  −setup fee and a plain System account; the user's token account exactly −amount, every other byte and its lamports
+  the same; the recipient's existing account exactly +amount the same way, or a new one exactly the 165 bytes of a
+  just-opened account (this mint, this recipient, initialized, no delegate, not native, no close authority) holding its
+  start plus the setup fee; the recipient and the mint unchanged (the mint's supply aside); the run's fee 5,000. The
+  setup fee is the Rent sysvar's minimum for 165 bytes less what the address already holds, computed only for a
+  threshold of exactly 1 or 2 (else "couldn't check"); never a constant. Then the two must agree on the verdict, the
+  setup fee, whether the account is new and the recipient's kind, and read the user's two accounts byte for byte the
+  same; else one retry at the later slot, then "didn't agree". The recipient's kind: unused or a plain System account
+  is a wallet, unless its address is off the Ed25519 curve (no private key: then amber, "This isn't a normal wallet");
+  a multisig or a program's account is amber. **Approve's re-check** (a result older than 10 s) runs the whole check
+  again within 8 s and lets the press through only when the fresh result says the same (a recipient's account closed
+  in between would add a setup fee the user wasn't shown); if it can't finish, the press does not go through. Genesis
+  is asked on every check, not once per page (D1109 point 3). **What a provider can still do:** one lying or failing
+  provider can only block a token send (Approve off), never get one signed or hide a fee; two lying together stay out
+  of reach of any two-provider design (D976). **Known gap, an availability one: another page can block token sends**
+  while it is open, by spending OnFinality's keyless one-a-second limit (and the Foundation's per-IP limit): the check
+  then reads "couldn't check" and Approve stays off (mainnet-readiness row 7.29; the fix, a keyed provider behind
+  Journear, is a must before mainnet, D1113 point 6). **Known gap: "would fail" leaves Approve on** (amber, as for a
+  plain send; the plan approved it) with no exact-change check and no setup-fee row, so a send that fails now but lands
+  later (say the user's token account is funded in between) can charge a setup fee the user wasn't shown, up to the
+  Rent minimum for 165 bytes (0.00203928 SOL at mainnet's rate, 0.000754475 on devnet today) (D1116; mainnet-readiness row 7.29). What leaves the browser: to each of the two providers, the
+  user's, the recipient's, both token accounts', the mint's and the Rent sysvar's addresses and the unsigned
+  transaction (a zero signature), nothing of the app.
+- Sui, phase 1 (D1095, D1103; built, switched off in every env): only with the manifest's `sui` block, which only a
+  testnet `local*`/`sandbox*` env may have (schema, `gen-envs`, `gen-wrangler`; no checked-in manifest has it). The
+  Sui key is its own HKDF output (`("sui", "ed25519")`, account 0), never another chain's key; its address is
+  BLAKE2b-256 of `0x00 ‖ public key`, so the derivation adds a tuple and moves no existing address (the vectors are
+  pinned and reproduced by `@mysten/sui`, a devDependency only: the vault has no Sui SDK, only our own BCS reader on
+  `@noble`/`@scure`, checked byte for byte against it). The vault signs exactly one shape, checked by the same function
+  (`suiPlainSend`) in the vault before any popup, in the window on its own decode, and in the signer on the bytes it
+  signs: a programmable transaction of exactly `SplitCoins(GasCoin, [amount])` then `TransferObjects([that coin],
+  recipient)` with exactly two pure inputs, more than 0 MIST, from the user's address, which is the gas owner and so
+  the only signer, paying from 1 to 32 of its own coins, to another address. A Move call, any other command or input
+  (an object, so a token or NFT), a sponsor, another sender, a coin reservation that isn't the sender's own SUI balance
+  masked for testnet (another coin's balance, another address's, mainnet's, one reserving nothing; D1108), an empty gas payment, a send to oneself, an expiration naming another chain, and anything that doesn't decode
+  strictly (`sui/codec.ts`: minimal ULEB128, no trailing bytes, only V1 programmable transactions, an unknown variant
+  refused, never skipped) are refused before any popup. The window shows the amount, the recipient and the gas budget
+  as the most the fee can be. Most Sui transactions name no network, so before any popup every provider in the block
+  must answer testnet's chain identifier (the genesis checkpoint's digest, pinned in core) and hold every gas coin at
+  exactly its version and digest, owned by the sender (a mainnet coin's object id, version and digest don't exist on
+  testnet; the check is by version, so it proves the coins exist on testnet, not that they are unspent), for every app;
+  a reservation of the address balance (D1108) needs no provider: its id is the sender's balance field XOR testnet's
+  chain identifier, and Sui's validators unmask it with their own chain's and need the field to exist and be the
+  sender's (Sui's `coin_reservation.rs`, cross-chain replay protection), so on mainnet it names nothing; the providers
+  must still answer testnet's chain identifier. The user's spend is still at most the amount plus the gas budget; a failure, a wrong network or one provider that doesn't vouch refuses (fail closed).
+  **Accepted for testnet only, never for mainnet (mainnet-readiness row 7.25): the block may name one provider
+  (Mysten's GraphQL, the only public one a browser can call today), and then that provider alone vouches.** A provider
+  lying about both, with a partner page asking for a mainnet send, gets the user a mainnet signature of a send they saw
+  and approved in the window (which shows "Sui (test network)"). **Before any mainnet Sui: two providers from
+  different companies, both required to agree.** The fee shown is the gas budget, a true upper bound, with no cap or
+  warning and no gas price shown: accepted for testnet, a cap or a warning before mainnet (mainnet-readiness 7.26). The address reaches only an SDK of 0.9.0 or later, and only such an
+  SDK can sign for or export it; the approval window refuses a Sui request in a build without the switch; a
+  provider's answer is read up to 16 KiB with an 8 s limit, no credentials, no referrer and no redirects; no Sui kind is
+  auto-approved; an export's `key_exported` row names `sui` (migration 0053); the export shows `suiprivkey1…` only in a
+  build with the switch (`config_mismatch` otherwise).
 - Solana test run, phase 2 (D1104, D1109; built, switched off in every env): only with the manifest's `solana.preview`
   block beside `solana` (so a testnet `local*`/`sandbox*` env only; no checked-in manifest has it). The approval window
   test-runs a plain SOL send with two providers and **backs nothing**: the vault's devnet check gates signing, the
@@ -4184,10 +4311,10 @@ handshake removes the frame and closes its port, as `destroy()` does.
   endpoint allows one request a second per IP and answers any origin (`Access-Control-Allow-Origin: *`). Any page
   open in the user's browser (or any program on the same IP) can call it about once a second. The window's call then
   gets 429, so does its one retry, and the run goes silent (unavailable shows nothing). Accepted while the test run
-  backs nothing beyond a plain SOL send, whose card already says exactly what moves; **before it backs anything more
-  (token sends, other programs, gating signing) it must not be silenceable this way** (mainnet-readiness row 7.27:
-  keyed or per-user-limited providers, or a visible "couldn't check" when unavailable). Whether unavailable should
-  stay silent is for the Tech Lead (D1109 point 9).
+  backs nothing beyond a plain SOL send, whose card already says exactly what moves (D1109 point 9: unavailable stays
+  silent there). Token sends (phase 3b, above) close row 7.27 for themselves: their check holds Approve, so a silenced
+  check blocks the send in plain sight ("couldn't check") instead of hiding anything; what stays open is that a page
+  can block token sends (row 7.29).
 - The approval popup decodes every Stellar operation field by field (`packages/core/src/decode/stellar.ts`; no
   operation is shown as raw XDR only). Account-control operations (a `setOptions` signer, threshold or master-weight
   change, `accountMerge`) get a red banner at the top of the transaction and a warning per operation naming the new

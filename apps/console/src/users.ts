@@ -60,7 +60,7 @@ export interface PartnerUserOut {
   lastSeenAt: number;
   /** Connected account kinds only: no address, no Google account id. */
   accounts: { kind: 'google' | 'email' | 'apple' | 'other'; status: 'active' | 'pending' }[];
-  wallets: { chain: 'stellar' | 'evm' | 'near' | 'solana'; address: string; firstSeenAt: number; lastUsedAt: number }[];
+  wallets: { chain: 'stellar' | 'evm' | 'near' | 'solana' | 'sui'; address: string; firstSeenAt: number; lastUsedAt: number }[];
   /** The address most recently shared with one of the org's apps (D411), or null ("Not shared"). */
   email: string | null;
   /** A user's detail only: every address shared with the org's apps, per app. */
@@ -83,8 +83,10 @@ const EVM_RE = /^0x[0-9a-fA-F]{40}$/u;
 const NEAR_RE = /^[0-9a-f]{64}$/u;
 /** A Solana address (D1099): 32 to 44 base58 characters. */
 const SOLANA_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/u;
+/** A Sui address: `0x` and 64 lowercase hex characters, as the API stores it. */
+const SUI_RE = /^0x[0-9a-f]{64}$/u;
 /** The chains this console shows; a wallet of a chain it doesn't know yet is left out (not passed through), the user kept. */
-const WALLET_RES: Record<string, RegExp> = { stellar: STELLAR_RE, evm: EVM_RE, near: NEAR_RE, solana: SOLANA_RE };
+const WALLET_RES: Record<string, RegExp> = { stellar: STELLAR_RE, evm: EVM_RE, near: NEAR_RE, solana: SOLANA_RE, sui: SUI_RE };
 /** The API's page cursor (console-core's pattern), passed back as given. */
 export const USER_CURSOR_RE = CORE_CURSOR_RE;
 const KINDS = new Set(['google', 'email', 'apple']);
@@ -159,7 +161,7 @@ export function partnerUserView(u: unknown): PartnerUserOut | null {
     // A chain this console doesn't know (an API newer than it): that wallet is left out, the user still listed.
     if (!re) continue;
     if (!re.test(x.address)) return null;
-    wallets.push({ chain: x.chain as 'stellar' | 'evm' | 'near' | 'solana', address: x.address, firstSeenAt: first, lastUsedAt: last });
+    wallets.push({ chain: x.chain as 'stellar' | 'evm' | 'near' | 'solana' | 'sui', address: x.address, firstSeenAt: first, lastUsedAt: last });
   }
   // Always present (null: not shared); a missing or malformed one drops the row rather than guess.
   const email = r.email === null ? null : isShownEmail(r.email) ? r.email : undefined;

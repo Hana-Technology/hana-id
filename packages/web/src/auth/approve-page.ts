@@ -61,13 +61,14 @@ import { BTN, alert, icon, reservedLine } from './ui.ts';
 import { type BalanceFetch, readDemoBalance } from './demo-balance.ts';
 import { type PreviewFetch, type WindowPreview, previewChains, windowPreview, windowPreviewSource } from './preview/window-preview.ts';
 import { solanaWindowPreview, solanaWindowSource } from './preview/solana-test-run.ts';
+import { solanaTokenCheck } from './preview/solana-token-check.ts';
 import type { SolanaTestRunSource } from '@hana-id/core/solana-preview';
 import type { PreviewSource } from '@hana-id/core/evm-preview';
 import { type DemoBridge, type DemoNetwork, type DemoSwap, MAINNET_DEMO, assessMainnetDemo, demoNetworkOf, fixedMainnetDemoPrices, formatUsd, parseMainnetDemoPrices } from '@hana-id/core/mainnet-demo';
 
 /** How long the popup waits for a follow-up request after an answer before it closes. */
 /** The account line's chain names. */
-const ACCOUNT_CHAIN_NAMES = { stellar: 'Stellar', evm: 'Ethereum-style', near: 'NEAR', solana: 'Solana' } as const;
+const ACCOUNT_CHAIN_NAMES = { stellar: 'Stellar', evm: 'Ethereum-style', near: 'NEAR', solana: 'Solana', sui: 'Sui' } as const;
 
 /**
  * The account line (D859): "Your account: 6e5e4e…f350 (NEAR)", the short form only, hidden from screen readers, which
@@ -592,9 +593,20 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   const focusedAtStart = visible() && hasFocus() ? now() : null;
   // D878: the line under Approve (or Allow) while the guard holds it. Display only: told what the guard is told.
   const hint = new GuardHint({ d, now, focusedAtStart, coarse: coarsePointer(win as unknown as Parameters<typeof coarsePointer>[0]), id: 'guard-hint' });
+  /**
+   * Solana phase 3b (D1113): whether the request's preview holds Approve (a token send's check). A preview that can't
+   * say holds it.
+   */
+  const held = (): boolean => {
+    try {
+      return preview?.holds?.() ?? false;
+    } catch {
+      return true;
+    }
+  };
   const guard = new ApproveGuard(now, focusedAtStart, (armed) => {
-    if (primary) primary.disabled = !armed;
-    quietly(() => hint.armed(armed));
+    if (primary) primary.disabled = !armed || held();
+    quietly(() => hint.armed(armed && !held()));
   });
 
   /** The vault window: the opener, or the partner page's vault frame (looked up each time, as the login popup does). */
@@ -1080,7 +1092,8 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
    */
   function approvePressed(forId: string): void {
     const p = preview;
-    if (p?.busy) return;
+    // Solana phase 3b: a token send's check holds Approve (checked here too, not only through `disabled`).
+    if (p?.busy || held()) return;
     const recheck = p?.beforeApprove() ?? null;
     if (!recheck) {
       answer(true);
@@ -1125,6 +1138,8 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
       // A Solana request only in a build with the Solana switch on (the vault has no Solana address otherwise): this
       // window's own check, not the vault's word. Shown as unreadable, with no Approve.
       if (msg.chain === 'solana' && !env.solana) throw new DecodeError('unsupported', 'Solana is off in this Journear Passport build');
+      // A Sui request likewise only in a build with the Sui switch on.
+      if (msg.chain === 'sui' && !env.sui) throw new DecodeError('unsupported', 'Sui is off in this Journear Passport build');
       // A sponsored action is checked against this build's own sponsor chains (its delegate and relayer) and the page's
       // clock (its deadline), never the vault's word.
       decoded = decodeApprovalRequest(input, { ...(env.evmSponsor ? { sponsorChains: env.evmSponsor } : {}), nowMs: now() });
@@ -1155,7 +1170,11 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
       quietly(() => hint.rendered(primary !== null));
     };
     const forThis: WindowPreview | null =
-      solanaSource && decoded?.kind === 'solana_tx'
+      // Solana phase 3b (D1113): a token send's check, on every window that shows one, the build's switch on or not
+      // (without providers it holds Approve with "couldn't check": the vault refuses those first).
+      env.solana && decoded?.kind === 'solana_tx' && decoded.send === 'token'
+        ? solanaTokenCheck({ d, decoded, messageBytes: msg.bytes, appName: msg.appName, source: solanaSource, now, onAdded: onAddedFor(() => forThis) })
+        : solanaSource && decoded?.kind === 'solana_tx' && decoded.send === 'sol'
         ? solanaWindowPreview({ d, decoded, messageBytes: msg.bytes, appName: msg.appName, source: solanaSource, now, onAdded: onAddedFor(() => forThis) })
         : previewOn && decoded?.kind === 'evm_tx'
         ? windowPreview({

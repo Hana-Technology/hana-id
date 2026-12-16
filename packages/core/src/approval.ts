@@ -7,9 +7,9 @@
 //                   ‖ borsh(parentOrigin) ‖ borsh(contextString) ‖ u32le(len(bytes)) ‖ bytes)
 //
 // borsh(s) is u32 LE byte length ‖ UTF-8; contextString is the network passphrase (Stellar), the decimal chain ID
-// (EVM), `near:testnet` / `near:mainnet` (NEAR, D722) or `solana:devnet` (Solana, D1095) for the kinds whose request
-// names its network (stellar_tx, stellar_auth_entry, evm_tx, evm_sponsored, near_tx, near_delegate, solana_tx), and ''
-// for the others:
+// (EVM), `near:testnet` / `near:mainnet` (NEAR, D722), `solana:devnet` (Solana, D1095) or `sui:testnet` (Sui, D1095)
+// for the kinds whose request names its network (stellar_tx, stellar_auth_entry, evm_tx, evm_sponsored, near_tx,
+// near_delegate, solana_tx, sui_tx), and '' for the others:
 // a message, typed data (its domain carries the chain) or a raw request names none, and the vault, which never learns
 // the partner's selected EVM chain (the SDK answers eth_chainId), has none to bind.
 import { sha256 } from '@noble/hashes/sha2';
@@ -30,6 +30,10 @@ export const APPROVAL_DIGEST_DOMAIN = 'hana-id/approve/v1';
  * - `near_message`: NEP-413's `u32le(2^31 + 413) ‖ borsh(Payload)` (its sha256 is signed).
  * - `solana_tx`: a Solana transaction message (legacy or v0), the bytes Ed25519 signs as they are; the vault signs only
  *   a plain SOL send or a token send in the one shape (solana/token.ts solanaTransaction).
+ * - `solana_message`: the message bytes Ed25519 signs as they are: readable text or an off-chain message for the
+ *   user's address alone (solana/message.ts classifySolanaMessage). No context: a message names no network.
+ * - `sui_tx`: BCS `TransactionData` (BLAKE2b-256 of intent [0, 0, 0] ‖ these bytes is signed); phase 1 signs only a
+ *   plain SUI send (sui/codec.ts suiPlainSend).
  * - `evm_sponsored`: a sponsored EVM action's subject (`@hana-id/core/evm-sponsor` encodeSponsorSubject):
  *   `utf8("hana-id/evm-sponsored/v1") ‖ rlp([chainId, account, delegate, authNonce, calls, executeNonce, deadline,
  *   relayer, minGas])`. The vault signs the Execute it describes and, when `authNonce` is set, the EIP-7702
@@ -48,15 +52,18 @@ export const APPROVAL_KINDS = [
   'near_delegate',
   'evm_sponsored',
   'solana_tx',
+  'solana_message',
+  'sui_tx',
 ] as const;
 export type ApprovalKind = (typeof APPROVAL_KINDS)[number];
 
-export type ApprovalChain = 'stellar' | 'evm' | 'near' | 'solana';
-export const APPROVAL_CHAINS: readonly ApprovalChain[] = ['stellar', 'evm', 'near', 'solana'];
+export type ApprovalChain = 'stellar' | 'evm' | 'near' | 'solana' | 'sui';
+export const APPROVAL_CHAINS: readonly ApprovalChain[] = ['stellar', 'evm', 'near', 'solana', 'sui'];
 
 /**
  * Kinds no auto-approve policy can ever cover. The NEAR kinds are here because no policy format covers NEAR yet:
- * every NEAR request gets the approval popup; the same for Solana (never auto-approved at first). A sponsored EVM action is never auto-approved: its first one
+ * every NEAR request gets the approval popup; the same for Solana and Sui (never auto-approved at first; a Solana
+ * message never, as personal_sign). A sponsored EVM action is never auto-approved: its first one
  * also sets up the account (EIP-7702), and every one spends Journear's fee budget.
  */
 export const NEVER_AUTO_APPROVED_KINDS: ReadonlySet<ApprovalKind> = new Set([
@@ -68,6 +75,8 @@ export const NEVER_AUTO_APPROVED_KINDS: ReadonlySet<ApprovalKind> = new Set([
   'near_delegate',
   'evm_sponsored',
   'solana_tx',
+  'solana_message',
+  'sui_tx',
 ]);
 
 /** The NEAR networks a request may name. */
@@ -80,18 +89,25 @@ export const SOLANA_NETWORKS = ['devnet'] as const;
 export type SolanaNetwork = (typeof SOLANA_NETWORKS)[number];
 export const isSolanaNetwork = (v: unknown): v is SolanaNetwork => v === 'devnet';
 
+/** The Sui networks a request may name: testnet only (phase 1, every app). */
+export const SUI_NETWORKS = ['testnet'] as const;
+export type SuiNetwork = (typeof SUI_NETWORKS)[number];
+export const isSuiNetwork = (v: unknown): v is SuiNetwork => v === 'testnet';
+
 export type ApprovalContext =
   | { readonly networkPassphrase: string }
   | { readonly chainId: number }
   | { readonly nearNetwork: NearNetwork }
   | { readonly solanaNetwork: SolanaNetwork }
+  | { readonly suiNetwork: SuiNetwork }
   | { readonly [key: string]: never };
 
-/** The context a kind carries: the network passphrase, the chain ID, the NEAR or Solana network, or none (`{}`). */
-export function approvalKindContext(kind: ApprovalKind): 'networkPassphrase' | 'chainId' | 'nearNetwork' | 'solanaNetwork' | 'none' {
+/** The context a kind carries: the network passphrase, the chain ID, the NEAR, Solana or Sui network, or none (`{}`). */
+export function approvalKindContext(kind: ApprovalKind): 'networkPassphrase' | 'chainId' | 'nearNetwork' | 'solanaNetwork' | 'suiNetwork' | 'none' {
   if (kind === 'stellar_tx' || kind === 'stellar_auth_entry') return 'networkPassphrase';
   if (kind === 'near_tx' || kind === 'near_delegate') return 'nearNetwork';
   if (kind === 'solana_tx') return 'solanaNetwork';
+  if (kind === 'sui_tx') return 'suiNetwork';
   return kind === 'evm_tx' || kind === 'evm_sponsored' ? 'chainId' : 'none';
 }
 
@@ -99,7 +115,7 @@ export function approvalKindContext(kind: ApprovalKind): 'networkPassphrase' | '
 export interface ApprovalSubject {
   readonly kind: ApprovalKind;
   readonly chain: ApprovalChain;
-  /** The vault's address on `chain` (StrKey G…, EIP-55 0x…, the NEAR implicit account id or the Solana base58 address). */
+  /** The vault's address on `chain` (StrKey G…, EIP-55 0x…, the NEAR implicit account id, the Solana base58 address or the Sui 0x address). */
   readonly address: string;
   readonly context: ApprovalContext;
   readonly bytes: Uint8Array;
@@ -121,6 +137,7 @@ export function approvalKindChain(kind: ApprovalKind): ApprovalChain | null {
   if (kind === 'raw') return null;
   if (kind.startsWith('near_')) return 'near';
   if (kind.startsWith('solana_')) return 'solana';
+  if (kind.startsWith('sui_')) return 'sui';
   return kind.startsWith('stellar_') ? 'stellar' : 'evm';
 }
 
@@ -152,7 +169,7 @@ export function validateApprovalSubject(s: ApprovalSubject): void {
   if (!(s.bytes instanceof Uint8Array)) throw new Error('bytes must be a Uint8Array');
   if (s.bytes.length > APPROVAL_MAX_BYTES) throw new Error('bytes too large');
   if (s.kind === 'raw') {
-    if (s.chain === 'near' || s.chain === 'solana') throw new Error('A raw request is on Stellar or EVM');
+    if (s.chain === 'near' || s.chain === 'solana' || s.chain === 'sui') throw new Error('A raw request is on Stellar or EVM');
     if (s.chain === 'evm' && s.bytes.length !== 32) throw new Error('A raw EVM request is a 32-byte digest');
     if (s.chain === 'stellar' && (s.bytes.length === 0 || s.bytes.length > RAW_STELLAR_MAX_BYTES)) {
       throw new Error(`A raw Stellar request is 1 to ${RAW_STELLAR_MAX_BYTES} bytes`);
@@ -163,7 +180,7 @@ export function validateApprovalSubject(s: ApprovalSubject): void {
 
 /**
  * The network passphrase (Stellar), the decimal chain ID (EVM), `near:<network>` (NEAR), `solana:<network>` (Solana),
- * or '' for an empty context.
+ * `sui:<network>` (Sui), or '' for an empty context.
  * Throws if the context doesn't fit the chain (validateApprovalSubject also checks it fits the kind).
  */
 export function approvalContextString(chain: ApprovalChain, context: ApprovalContext): string {
@@ -186,6 +203,11 @@ export function approvalContextString(chain: ApprovalChain, context: ApprovalCon
     if (keys.length !== 1 || !('solanaNetwork' in context)) throw new Error('Solana context is {solanaNetwork}');
     if (!isSolanaNetwork(context.solanaNetwork)) throw new Error('solanaNetwork is devnet');
     return `solana:${context.solanaNetwork}`;
+  }
+  if (chain === 'sui') {
+    if (keys.length !== 1 || !('suiNetwork' in context)) throw new Error('Sui context is {suiNetwork}');
+    if (!isSuiNetwork(context.suiNetwork)) throw new Error('suiNetwork is testnet');
+    return `sui:${context.suiNetwork}`;
   }
   if (keys.length !== 1 || !('chainId' in context)) throw new Error('EVM context is {chainId}');
   if (!Number.isSafeInteger(context.chainId) || context.chainId <= 0) {

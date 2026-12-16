@@ -1,10 +1,12 @@
 // The approval popup's single entry point: decode a request's bytes itself (never trusting a summary from the vault)
 // and check them against the request's network context. A request that doesn't decode is refused before display.
 // `raw` is never decoded, even when its bytes happen to be a valid transaction or hash.
-import { isNearImplicitAccountId, isSolanaAddress, nearImplicitPublicKey } from '../addresses.ts';
-import { type ApprovalSubject, type NearNetwork, type SolanaNetwork, validateApprovalSubject } from '../approval.ts';
+import { isNearImplicitAccountId, isSolanaAddress, isSuiAddress, nearImplicitPublicKey } from '../addresses.ts';
+import { type ApprovalSubject, type NearNetwork, type SolanaNetwork, type SuiNetwork, validateApprovalSubject } from '../approval.ts';
 import { type SolanaMessage, type SolanaPlainTransfer, decodeSolanaMessage } from '../solana/codec.ts';
 import { type SolanaTokenSend, solanaTransaction } from '../solana/token.ts';
+import { type SolanaSignableMessage, classifySolanaMessage } from '../solana/message.ts';
+import { type SuiPlainSend, type SuiTransactionData, decodeSuiTransactionData, suiPlainSend, suiTransactionDigest } from '../sui/codec.ts';
 import { bytesEqual } from '../bytes.ts';
 import { type NearPublicKey, decodeNearDelegateAction, decodeNearTransaction, decodeNep413Message, nearRelaysDelegate, nearTransactionHashString } from '../near/codec.ts';
 import { type DecodedNearDelegate, type DecodedNearMessage, type DecodedNearTx, nearMessageView } from './near.ts';
@@ -51,7 +53,14 @@ export type DecodedApproval =
    * must never read the other (a plain send's test run does not check a token send).
    */
   | { readonly kind: 'solana_tx'; readonly send: 'sol'; readonly network: SolanaNetwork; readonly transfer: SolanaPlainTransfer; readonly message: SolanaMessage }
-  | { readonly kind: 'solana_tx'; readonly send: 'token'; readonly network: SolanaNetwork; readonly tokenSend: SolanaTokenSend; readonly message: SolanaMessage };
+  | { readonly kind: 'solana_tx'; readonly send: 'token'; readonly network: SolanaNetwork; readonly tokenSend: SolanaTokenSend; readonly message: SolanaMessage }
+  /**
+   * A Solana message the message rule accepts: `message` as every message shows (its text is never null: anything
+   * else was refused), `signable` its form (text, or an off-chain message and its fields).
+   */
+  | { readonly kind: 'solana_message'; readonly message: DecodedMessage; readonly signable: SolanaSignableMessage }
+  /** Phase 1: a plain SUI send from the user's address, the only Sui transaction the popup shows. */
+  | { readonly kind: 'sui_tx'; readonly network: SuiNetwork; readonly send: SuiPlainSend; readonly tx: SuiTransactionData; readonly digest: string };
 
 /** What the popup knows besides the request: the build's own settings. */
 export interface DecodeOptions {
@@ -94,6 +103,10 @@ export function typedDataFromBytes(bytes: Uint8Array): NormalizedTypedData {
  * message must be a plain SOL send or a token send from the subject's address (solana/token.ts solanaTransaction;
  * `unsupported` with the rule's words otherwise); its bytes
  * name no network either, so the context is devnet, the only one the vault signs for (it checks the blockhash there).
+ * A Solana message must be one the message rule accepts for the subject's address (`unsupported` with the rule's
+ * words otherwise): readable text, or an off-chain message whose only signer is that address.
+ * A Sui transaction must be a plain SUI send from the subject's address (`unsupported` with the rule's words
+ * otherwise); the context is testnet, the only one the vault signs for (it checks the gas coins there).
  */
 export function decodeApprovalRequest(s: ApprovalSubject, options: DecodeOptions = {}): DecodedApproval {
   try {
@@ -101,7 +114,7 @@ export function decodeApprovalRequest(s: ApprovalSubject, options: DecodeOptions
   } catch (e) {
     fail('malformed', (e as Error).message);
   }
-  const ctx = s.context as { networkPassphrase?: string; chainId?: number; nearNetwork?: NearNetwork; solanaNetwork?: SolanaNetwork };
+  const ctx = s.context as { networkPassphrase?: string; chainId?: number; nearNetwork?: NearNetwork; solanaNetwork?: SolanaNetwork; suiNetwork?: SuiNetwork };
   switch (s.kind) {
     case 'stellar_tx':
       return {
@@ -132,7 +145,7 @@ export function decodeApprovalRequest(s: ApprovalSubject, options: DecodeOptions
       return { kind: s.kind, chainId: typedDataChainId(typedData), typedData, view: typedDataView(typedData) };
     }
     case 'raw':
-      if (s.chain === 'near' || s.chain === 'solana') fail('malformed', 'A raw request is on Stellar or EVM');
+      if (s.chain === 'near' || s.chain === 'solana' || s.chain === 'sui') fail('malformed', 'A raw request is on Stellar or EVM');
       return { kind: s.kind, chain: s.chain, hex: toHex0x(s.bytes) };
     case 'near_tx': {
       const tx = decodeNearTransaction(s.bytes);
@@ -157,6 +170,20 @@ export function decodeApprovalRequest(s: ApprovalSubject, options: DecodeOptions
       const checked = solanaTransaction(message, s.address, network);
       if (!checked.ok) fail('unsupported', checked.message);
       return checked.send === 'sol' ? { kind: s.kind, send: 'sol', network, transfer: checked.transfer, message } : { kind: s.kind, send: 'token', network, tokenSend: checked.tokenSend, message };
+    }
+    case 'solana_message': {
+      if (!isSolanaAddress(s.address)) fail('malformed', 'The Solana address is not canonical');
+      const checked = classifySolanaMessage(s.bytes, s.address);
+      if (!checked.ok) fail('unsupported', checked.message);
+      const signable = checked.message;
+      return { kind: s.kind, message: Object.freeze({ text: signable.text, hex: toHex0x(s.bytes), length: s.bytes.length }), signable };
+    }
+    case 'sui_tx': {
+      if (!isSuiAddress(s.address)) fail('malformed', 'The Sui address is not canonical');
+      const tx = decodeSuiTransactionData(s.bytes);
+      const checked = suiPlainSend(tx, s.address);
+      if (!checked.ok) fail('unsupported', checked.message);
+      return { kind: s.kind, network: ctx.suiNetwork as SuiNetwork, send: checked.send, tx, digest: suiTransactionDigest(s.bytes) };
     }
     default:
       throw new DecodeError('unsupported', 'Unknown approval kind');

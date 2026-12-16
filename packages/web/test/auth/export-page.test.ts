@@ -45,7 +45,7 @@ const SUB = '110248495921238986420';
 const PATH = `${SCOPE}#google#${SUB}#0`;
 
 /** The address the fixed MPC network gives PATH (S doesn't depend on the ephemeral app key). */
-function addressFor(chain: 'stellar' | 'evm' | 'near' | 'solana', path = PATH): string {
+function addressFor(chain: 'stellar' | 'evm' | 'near' | 'solana' | 'sui', path = PATH): string {
   const { expected } = simulateMpc(newAppKey().publicKey.AppPublicKeyPV.pk1, ckdAppId(ENV.signer, path), NET);
   const prk = extractPrk(Uint8Array.from(expected));
   return chainAddress(prk, chain, 0);
@@ -84,7 +84,7 @@ interface Run {
 
 function run(
   o: {
-    chain?: 'stellar' | 'evm' | 'near' | 'solana';
+    chain?: 'stellar' | 'evm' | 'near' | 'solana' | 'sui';
     address?: string;
     config?: AppConfig;
     loginPath?: string;
@@ -875,6 +875,18 @@ describe('/export', () => {
     expect(page.errorCode).toBe('config_mismatch');
   });
 
+  it('refuses (config_mismatch) a Sui export in a build with the Sui switch off', async () => {
+    const win = new FakeWindow('/export');
+    const vault = remoteWindow();
+    win.opener = asWindow(vault);
+    const getApp = vi.fn(async () => appConfig());
+    const page = startExportPage({ win, env: ENV, api: { getApp } as unknown as AuthApi, near: {} as NearReader });
+    win.message({ v: 1, t: 'hana:export-context', pk: PK, appName: 'A', parentOrigin: PARTNER, scopeId: SCOPE, signer: ENV.signer, keyIndex: 0, chain: 'sui', address: addressFor('sui') }, ENV.vaultOrigin, vault);
+    await vi.waitFor(() => expect(page.state).toBe('error'));
+    expect(page.errorCode).toBe('config_mismatch');
+    expect(getApp).not.toHaveBeenCalled();
+  });
+
   it('refuses (config_mismatch) a Solana export in a build with the Solana switch off', async () => {
     const win = new FakeWindow('/export');
     const vault = remoteWindow();
@@ -1335,6 +1347,24 @@ describe('/export', () => {
       expect((r.loginBodies[0] as { exportChain?: string }).exportChain).toBe('solana');
       for (const walletChains of ['solana', ['stellar', 'evm', 'near', 'Solana'], undefined]) {
         const other = await toReveal({ chain: 'solana', address, env, config: appConfig({ walletChains }) });
+        expect(Object.keys(other.r.loginBodies[0] as object), String(walletChains)).not.toContain('exportChain');
+      }
+    });
+
+    it('copies a Sui key as suiprivkey1… (Bech32 of 0x00 ‖ seed), the form Sui wallets import; names sui only to an API that lists it', async () => {
+      const address = addressFor('sui');
+      const env = { ...ENV, sui: { network: 'testnet' as const, graphql: 'https://graphql.testnet.sui.io/graphql' } };
+      const { r, copy } = await toReveal({ chain: 'sui', address, env, config: appConfig({ walletChains: ['stellar', 'evm', 'near'] }) });
+      expect(pageText()).toContain('Your Sui key');
+      click(copy);
+      await flush();
+      expect(r.clipboardWrites[0]).toMatch(/^suiprivkey1[02-9ac-hj-np-z]{59}$/u);
+      expect(addressOfExport('sui', r.clipboardWrites[0] as string)).toBe(address);
+      expect(Object.keys(r.loginBodies[0] as object)).not.toContain('exportChain');
+      const named = await toReveal({ chain: 'sui', address, env, config: appConfig({ walletChains: ['stellar', 'evm', 'near', 'sui'] }) });
+      expect((named.r.loginBodies[0] as { exportChain?: string }).exportChain).toBe('sui');
+      for (const walletChains of ['sui', ['stellar', 'evm', 'near', 'Sui'], ['stellar', 'evm', 'near', 'solana'], undefined]) {
+        const other = await toReveal({ chain: 'sui', address, env, config: appConfig({ walletChains }) });
         expect(Object.keys(other.r.loginBodies[0] as object), String(walletChains)).not.toContain('exportChain');
       }
     });

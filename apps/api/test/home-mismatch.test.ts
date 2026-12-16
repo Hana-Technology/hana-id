@@ -202,7 +202,8 @@ describe('POST /v1/home/address-mismatch (D967)', () => {
       report(scope, { chains: ['stellar', 'stellar'] }),
       report(scope, { chains: ['stellar', 'evm', 'near', 'near'] }),
       report(scope, { chains: ['stellar', 'evm', 'near', 'solana', 'solana'] }),
-      report(scope, { chains: ['sui'] }),
+      report(scope, { chains: ['aptos'] }),
+      report(scope, { chains: ['stellar', 'evm', 'near', 'solana', 'sui', 'sui'] }),
       report(scope, { chains: ['bitcoin'] }),
       report(scope, { chains: [G] }),
       report(scope, { chains: 'stellar' }),
@@ -223,6 +224,9 @@ describe('POST /v1/home/address-mismatch (D967)', () => {
     expect(parseMismatchReport(new TextEncoder().encode(' '.repeat(513)))).toBeNull();
     // D1099: Solana among the four, in the fixed order.
     expect(parseMismatchReport(new TextEncoder().encode(JSON.stringify(report(scope, { chains: ['solana', 'near', 'evm', 'stellar'] }))))?.chains).toEqual(['stellar', 'evm', 'near', 'solana']);
+    // Sui last, alone or among all five.
+    expect(parseMismatchReport(new TextEncoder().encode(JSON.stringify(report(scope, { chains: ['sui', 'solana', 'near', 'evm', 'stellar'] }))))?.chains).toEqual(['stellar', 'evm', 'near', 'solana', 'sui']);
+    expect(parseMismatchReport(new TextEncoder().encode(JSON.stringify(report(scope, { chains: ['sui'] }))))?.chains).toEqual(['sui']);
   });
 
   it(`the per Home key limit: past ${HOME_MISMATCH_PER_KEY_MINUTE} a minute, 429 with a retry time`, async () => {

@@ -55,6 +55,16 @@ describe('GET /v1/app (batch B)', () => {
     expect(await chains({ SOLANA_WALLETS: 'yes' })).toEqual(['stellar', 'evm', 'near']);
   });
 
+  it('lists sui in walletChains only with the env’s Sui switch on, after solana', async () => {
+    const app = await seedApp();
+    const aud = newAud();
+    chain({ [aud]: app.scope });
+    const chains = async (o?: Partial<typeof env>) => ((await (await call('/v1/app', { method: 'GET', headers: appHeaders(app), env: o })).json()) as { walletChains: string[] }).walletChains;
+    expect(await chains({ SUI_WALLETS: 'on' })).toEqual(['stellar', 'evm', 'near', 'sui']);
+    expect(await chains({ SUI_WALLETS: 'on', SOLANA_WALLETS: 'on' })).toEqual(['stellar', 'evm', 'near', 'solana', 'sui']);
+    for (const v of ['ON', 'true', '']) expect(await chains({ SUI_WALLETS: v }), v).toEqual(['stellar', 'evm', 'near']);
+  });
+
   it('answers logoUrl: <FILES_ORIGIN>/<logo_key> with a logo and a files origin, else null (batch C11)', async () => {
     const app = await seedApp();
     chain({ [newAud()]: app.scope });

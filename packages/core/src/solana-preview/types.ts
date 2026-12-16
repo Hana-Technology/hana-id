@@ -7,6 +7,7 @@
 // the approval window (packages/web src/auth/preview/solana-test-run.ts), behind the manifest's `solana.preview`.
 import type { PreviewUnavailableWhy } from '../evm-preview/types.ts';
 import type { SolanaPlainTransfer } from '../solana/codec.ts';
+import type { SolanaTokenSend } from './token-seam.ts';
 
 export type { PreviewUnavailableWhy };
 
@@ -94,3 +95,88 @@ export type SolanaAgreement = SolanaTestRun | { readonly kind: 'retry'; readonly
 
 /** What Approve's re-check found: both now say it fails; it doesn't (or they don't agree it does); or nothing in time. */
 export type SolanaRecheck = 'fails' | 'ok' | 'cannot';
+
+// ---- Solana phase 3b (D1113): the token-send check. Unlike the plain send's test run it gates signing: Approve stays
+// off until two providers agree that the send does exactly what the window says (token-check.ts).
+
+/** What the token-send check is asked to check. */
+export interface SolanaTokenCheckRequest {
+  /** The token send as core's own rule read it from the bytes (solana/token.ts solanaTokenSend). */
+  readonly send: SolanaTokenSend;
+  /** The message bytes exactly as they would be signed. */
+  readonly messageBytes: Uint8Array;
+}
+
+/** One entry of a simulation's `preTokenBalances`: a token account at the run's own start, by its message key. */
+export interface SolanaTokenBalance {
+  readonly accountIndex: number;
+  readonly mint: string;
+  /** The token account's stored owner. */
+  readonly owner: string;
+  /** Exact, in the token's smallest units (the provider's decimal string, read exactly). */
+  readonly amount: bigint;
+}
+
+/** What a token send's simulation said: as SolanaSimulation, with its start state required on success. */
+export type SolanaTokenSimulation =
+  | {
+      readonly ok: true;
+      /** The watched accounts after it: the user, the user's token account, the recipient's, the recipient, the mint. */
+      readonly after: readonly SolanaAccountRead[];
+      /** The run's own starting balances by the message's account keys (required: the exact change is measured from them). */
+      readonly pre: readonly bigint[];
+      /** The fee the provider charged in the run, when it gives it. Else null. */
+      readonly fee: bigint | null;
+      /** The token accounts at the run's own start (required). */
+      readonly preToken: readonly SolanaTokenBalance[];
+    }
+  | { readonly ok: false; readonly err: string };
+
+/** One provider's reading of a token send. */
+export type SolanaTokenProviderRead =
+  | {
+      readonly kind: 'read';
+      readonly beforeSlot: number;
+      readonly slot: number;
+      /** Before, in the order asked: the user, the user's token account, the recipient's, the recipient, the mint, the Rent sysvar. */
+      readonly before: readonly SolanaAccountRead[];
+      readonly simulation: SolanaTokenSimulation;
+    }
+  | { readonly kind: 'unavailable'; readonly why: SolanaUnavailableWhy };
+
+/**
+ * What the recipient's own address is, from its account before: unused or a plain wallet (`wallet`); a mint or a token
+ * account, or anything else the Token programs own (`lost`: tokens sent there can't be moved again); any other account
+ * (`other`: a multisig, a program's account; amber, not a stop).
+ */
+export type SolanaRecipientKind = 'wallet' | 'other' | 'lost';
+
+/** One provider's verdict on its own reading, held to the exact-change rule (token-check.ts tokenVerdict). */
+export type SolanaTokenVerdict =
+  /** Exactly the send: `setupFee` lamports locked opening the recipient's token account (0 when it existed). */
+  | { readonly kind: 'exact'; readonly setupFee: bigint; readonly opened: boolean }
+  /** Anything else changed, in either direction, or by any other amount. */
+  | { readonly kind: 'not_exact' }
+  | { readonly kind: 'would_fail'; readonly err: string }
+  /** The provider's two reads (before, and the run's own start) don't line up: something moved between them. */
+  | { readonly kind: 'unsettled' }
+  /** The reading can't be held to the rule (the Rent sysvar's threshold isn't 1 or 2, an answer out of shape). */
+  | { readonly kind: 'cannot'; readonly why: SolanaUnavailableWhy };
+
+/** What the two providers together say about a token send. */
+export type SolanaTokenCheck =
+  /** Both: exactly the send. */
+  | { readonly kind: 'exact'; readonly setupFee: bigint; readonly opened: boolean; readonly recipient: 'wallet' | 'other' }
+  /** Both: something other than exactly the send (red, Approve off: D1113 point 7). */
+  | { readonly kind: 'not_exact'; readonly recipient: 'wallet' | 'other' }
+  /** Both: the recipient's address is a mint or a token account (red, Approve off). */
+  | { readonly kind: 'lost' }
+  /** Both: it fails now (amber, Approve on, as for a plain send). `err` only when both gave the same. */
+  | { readonly kind: 'would_fail'; readonly recipient: 'wallet' | 'other'; readonly err?: string }
+  /** They read it differently, after the one retry (Approve off, "Check again"). */
+  | { readonly kind: 'disagree' }
+  /** No answer (Approve off, "Check again": D1113 point 5). */
+  | { readonly kind: 'unavailable'; readonly why: SolanaUnavailableWhy };
+
+/** The token agreement's answer: a result, or "ask both once more, at this slot or later". */
+export type SolanaTokenAgreement = SolanaTokenCheck | { readonly kind: 'retry'; readonly minContextSlot: number };

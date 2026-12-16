@@ -635,7 +635,7 @@ describe('the Sui record', () => {
       const asMessage = Uint8Array.from([0, ...ed25519.sign(suiPersonalMessageSigningDigest(statement), seed), ...pk]);
       expect(verifyWalletRecord(CTX, 'sui', { address: ADDR.sui, signature: asMessage })).toBeNull();
       // ...though @mysten/sui accepts it as the personal message it is: the two are told apart by what is signed.
-      await expect(verifyPersonalMessageSignature(statement, Buffer.from(asMessage).toString('base64'), { address: ADDR.sui })).resolves.toBeDefined();
+      await expect(verifyPersonalMessageSignature(statement, Buffer.from(asMessage).toString('base64'), { offline: true, address: ADDR.sui })).resolves.toBeDefined();
       // A real personal-message signature from the signer is not a record either.
       const signed = signSuiPersonalMessage(seed, new TextEncoder().encode('Sign in to Partner'));
       expect(verifyWalletRecord(CTX, 'sui', { address: ADDR.sui, signature: Uint8Array.from(Buffer.from(signed.signature, 'base64')) })).toBeNull();

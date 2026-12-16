@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 // hana.sui and hana.addresses.sui (Sui phase 1): the address from the vault's addresses (absent where Sui is off),
-// sui_signTransaction (bytes or base64 in, testnet only), and the Sui export guard.
+// sui_signTransaction (bytes or base64 in, testnet only), the Sui export guard, and (phase 2a, D1112)
+// signPersonalMessage (bytes or text in, Wallet Standard's { bytes, signature } out).
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { base64Encode } from '@hana-id/core';
 import { HanaError } from '../../src/client/errors.ts';
@@ -102,5 +103,70 @@ describe('hana.sui.signTransaction', () => {
     s.vault.handle('hana_export', () => ({ result: null }));
     await expect(s.client.exportKey('sui')).resolves.toBeNull();
     expect(s.vault.last('hana_export').params).toEqual({ chain: 'sui' });
+  });
+});
+
+describe('hana.sui.signPersonalMessage', () => {
+  const SIG = base64Encode(Uint8Array.from([0, ...new Uint8Array(64).fill(1), ...new Uint8Array(32).fill(2)]));
+  const answerWith = () => s.vault.handle('sui_signPersonalMessage', () => ({ result: { address: SUI, signature: SIG } }));
+
+  it('sends the bytes as base64, exactly; a string as its UTF-8 text (never base64); resolves Wallet Standard’s shape', async () => {
+    s = setup();
+    await s.vault.connect(SUI_IN);
+    answerWith();
+    const bytes = Uint8Array.of(0x48, 0x69);
+    const r = await s.client.sui.signPersonalMessage({ message: bytes });
+    expect(s.vault.last('sui_signPersonalMessage').params).toEqual({ message: 'SGk=' });
+    expect(r).toEqual({ bytes: 'SGk=', signature: SIG });
+    // `bytes` is what was sent: changing the input afterwards changes nothing.
+    bytes[0] = 0;
+    expect(r.bytes).toBe('SGk=');
+    // A string is text, even one that reads as base64.
+    const t = await s.client.sui.signPersonalMessage({ message: 'SGk=' });
+    expect(s.vault.last('sui_signPersonalMessage').params).toEqual({ message: base64Encode(new TextEncoder().encode('SGk=')) });
+    expect(t.bytes).toBe(base64Encode(new TextEncoder().encode('SGk=')));
+    const u = await s.client.sui.signPersonalMessage({ message: 'Héllo வணக்கம்' });
+    expect(u.bytes).toBe(base64Encode(new TextEncoder().encode('Héllo வணக்கம்')));
+  });
+
+  it('refuses bad shapes with -32602 and the developer words, before sending', async () => {
+    s = setup();
+    await s.vault.connect(SUI_IN);
+    const cases: [unknown, string][] = [
+      [null, 'signPersonalMessage takes { message }'],
+      [{}, 'signPersonalMessage takes { message }'],
+      ['Hello', 'signPersonalMessage takes { message }'],
+      [{ message: 42 }, 'message must be bytes or text'],
+      [{ message: ['h'] }, 'message must be bytes or text'],
+      [{ message: 'bad \ud800 text' }, 'message must be bytes or text'],
+      [{ message: '' }, 'message must be 1 to 65535 bytes'],
+      [{ message: new Uint8Array(0) }, 'message must be 1 to 65535 bytes'],
+      [{ message: new Uint8Array(65_536) }, 'message must be 1 to 65535 bytes'],
+      [{ message: 'a'.repeat(65_536) }, 'message must be 1 to 65535 bytes'],
+    ];
+    for (const [p, words] of cases) {
+      const e = await rejection(s.client.sui.signPersonalMessage(p as never));
+      expect(e.code, words).toBe(-32602);
+      expect(e.message).toBe(words);
+    }
+    expect(s.vault.requests.filter((r) => r.method === 'sui_signPersonalMessage')).toEqual([]);
+    // 65,535 bytes are sent.
+    answerWith();
+    await expect(s.client.sui.signPersonalMessage({ message: new Uint8Array(65_535).fill(0x61) })).resolves.toMatchObject({ signature: SIG });
+  });
+
+  it('is refused where Sui is off (4100) before sending, and passes the vault’s refusal through with its reason', async () => {
+    s = setup();
+    await s.vault.connect(NEAR_IN);
+    expect((await rejection(s.client.sui.signPersonalMessage({ message: 'Hello' }))).code).toBe(4100);
+    expect(s.vault.requests.filter((r) => r.method === 'sui_signPersonalMessage')).toEqual([]);
+    s.client.destroy();
+    s = setup();
+    await s.vault.connect(SUI_IN);
+    s.vault.handle('sui_signPersonalMessage', () => ({ error: { code: 4100, message: 'Journear signs only readable text on Sui', data: { reason: 'sui_message_not_text', chain: 'sui' } } }));
+    const e = await rejection(s.client.sui.signPersonalMessage({ message: 'Hello' }));
+    expect(e.code).toBe(4100);
+    expect(e.message).toBe('Journear signs only readable text on Sui');
+    expect(e.data).toMatchObject({ reason: 'sui_message_not_text' });
   });
 });

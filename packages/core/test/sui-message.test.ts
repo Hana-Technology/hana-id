@@ -230,7 +230,7 @@ describe('the signer (against @mysten/sui 3.1.2)', () => {
     const theirs = await USER.signPersonalMessage(message);
     expect(ours).toEqual({ address: USER_ADDRESS, signature: theirs.signature });
     expect(b64(message)).toBe(theirs.bytes);
-    const pk = await verifyPersonalMessageSignature(message, ours.signature, { address: USER_ADDRESS });
+    const pk = await verifyPersonalMessageSignature(message, ours.signature, { offline: true, address: USER_ADDRESS });
     expect(pk.toSuiAddress()).toBe(USER_ADDRESS);
   });
 
@@ -269,23 +269,23 @@ describe('separation: a personal-message signature is never a transaction signat
     const asMessage = b64(Uint8Array.from([0, ...ed25519.sign(suiPersonalMessageSigningDigest(tx), USER_SEED), ...pk]));
     const asTx = signSuiTransfer(USER_SEED, tx).signature;
     // Each verifies as what it is...
-    await expect(verifyPersonalMessageSignature(tx, asMessage, { address: USER_ADDRESS })).resolves.toBeDefined();
-    await expect(verifyTransactionSignature(tx, asTx, { address: USER_ADDRESS })).resolves.toBeDefined();
+    await expect(verifyPersonalMessageSignature(tx, asMessage, { offline: true, address: USER_ADDRESS })).resolves.toBeDefined();
+    await expect(verifyTransactionSignature(tx, asTx, { offline: true, address: USER_ADDRESS })).resolves.toBeDefined();
     // ...and never as the other.
-    await expect(verifyTransactionSignature(tx, asMessage, { address: USER_ADDRESS })).rejects.toThrow();
-    await expect(verifyPersonalMessageSignature(tx, asTx, { address: USER_ADDRESS })).rejects.toThrow();
+    await expect(verifyTransactionSignature(tx, asMessage, { offline: true, address: USER_ADDRESS })).rejects.toThrow();
+    await expect(verifyPersonalMessageSignature(tx, asTx, { offline: true, address: USER_ADDRESS })).rejects.toThrow();
     expect(toHex(suiPersonalMessageSigningDigest(tx))).not.toBe(toHex(suiTransactionSigningDigest(tx)));
   });
 
   it('a signed text message is not a transaction signature over the same bytes', async () => {
     const message = text('Sign in to Partner');
     const signed = signSuiPersonalMessage(USER_SEED, message);
-    await expect(verifyTransactionSignature(message, signed.signature, { address: USER_ADDRESS })).rejects.toThrow();
+    await expect(verifyTransactionSignature(message, signed.signature, { offline: true, address: USER_ADDRESS })).rejects.toThrow();
   });
 
   it('a signature verifies for these bytes and this address only', async () => {
     const signed = signSuiPersonalMessage(USER_SEED, text('Hello'));
-    await expect(verifyPersonalMessageSignature(text('Hello'), signed.signature, { address: OTHER.getPublicKey().toSuiAddress() })).rejects.toThrow();
-    await expect(verifyPersonalMessageSignature(text('Hellp'), signed.signature, { address: USER_ADDRESS })).rejects.toThrow();
+    await expect(verifyPersonalMessageSignature(text('Hello'), signed.signature, { offline: true, address: OTHER.getPublicKey().toSuiAddress() })).rejects.toThrow();
+    await expect(verifyPersonalMessageSignature(text('Hellp'), signed.signature, { offline: true, address: USER_ADDRESS })).rejects.toThrow();
   });
 });

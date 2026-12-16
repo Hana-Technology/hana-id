@@ -7,12 +7,13 @@
   dependency names, and at most today's exact `.cargo/config.toml`; (3) at that commit (the checkout, crate clean
   before and after), `cargo check --lib --release --target wasm32-unknown-unknown --locked` passes twice, with
   cargo-near 0.22.0's RUSTFLAGS (`-C link-arg=-s --cfg near`, pinned and tied by a test to `CARGO_NEAR_VERSION`) and
-  with none (the shell's flags, wrappers, `RUSTUP_TOOLCHAIN` and `RUSTC_BOOTSTRAP` unset), and the union of rustc's
+  with none (the shell's flags, wrappers, `RUSTUP_TOOLCHAIN` and `RUSTC_BOOTSTRAP` unset), each after `cargo clean -p
+  hana-signer` in its own target folder and refused if hana-signer is reported fresh, and the union of rustc's
   dep-info (the source files it read) lists none of the changed files, matched case-folded and by file identity.
   Anything failing, cargo or the wasm target missing included, refuses and says why (the step-by-step deploy still
   works). Any other file still refuses with the same message. A
   noted `contract:verify` pass for a build the checkout differs from only in such files counts too, when the pass's
-  commit has the source it records; the live code hash is still checked. The check takes about 10 s cold and 0.3 s
+  commit has the source it records; the live code hash is still checked. The check takes about 10 s cold and 2.5 s
   warm. It assumes the contract was built as `contract:prepare` builds it (cargo-near's defaults).
 - **Why.** A test-file change (PR 444's `src/tests/email/passkeys.rs`) made `deploy:all` refuse a release whose wasm
   was unchanged, pushing the deploy to the step-by-step commands.

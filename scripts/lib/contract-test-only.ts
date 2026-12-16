@@ -17,7 +17,8 @@
 //      passes twice: with the contract build's RUSTFLAGS (cargo-near's `-C link-arg=-s --cfg near`, NEAR_BUILD) and
 //      with none (the shell's RUSTFLAGS, wrappers, RUSTUP_TOOLCHAIN and RUSTC_BOOTSTRAP unset, so
 //      rust-toolchain.toml picks the toolchain); and none of the changed files is among the source files rustc read
-//      in either (its dep-info: every module, #[path] file and include, whatever macro or cfg produced them), matched
+//      in either (its dep-info, written afresh: the crate's own artifacts are cleared before each run and a fresh
+//      hana-signer artifact is refused; every module, #[path] file and include, whatever macro or cfg produced them), matched
 //      case-folded and by file identity (a case-insensitive file system reads `TESTS.rs` as `tests.rs`).
 //
 // Anything failing, or cargo or the wasm target missing, makes the change count as a contract change, as before, and
@@ -204,6 +205,8 @@ export type CargoRun = (args: readonly string[], cwd: string, env: NodeJS.Proces
 
 /** The contract build's target, as `cargo near build` makes it: the lib, for wasm32, in the release profile. */
 export const CHECK_ARGS: readonly string[] = ['check', '--lib', '--release', '--target', 'wasm32-unknown-unknown', '--locked', '--message-format=json'];
+/** Clears the crate's own artifacts, fingerprint and dep-info (not its dependencies') in a run's target folder, before each check. */
+export const CLEAN_ARGS: readonly string[] = ['clean', '-p', 'hana-signer', '--target', 'wasm32-unknown-unknown', '--release'];
 /**
  * The RUSTFLAGS the contract build has: cargo-near's default (`-C link-arg=-s`) with the `--cfg near` it always
  * appends (its own help text: "`--cfg near` is force-appended to the resulting RUSTFLAGS"). Pinned for the
@@ -272,6 +275,11 @@ export function sourcesRead(o: { cargo?: CargoRun; crateDir?: string; env?: Node
 
 function sourcesReadOnce(cargo: CargoRun, crateDir: string, root: string, env: NodeJS.ProcessEnv, readFile: ((path: string) => string | null) | undefined, name: string): string[] | string {
   const can = `the non-test cargo check (${name === 'near' ? `the contract build's RUSTFLAGS "${NEAR_BUILD.rustflags}"` : 'no RUSTFLAGS'}) that shows which files the wasm build reads`;
+  // The crate's own fingerprint and dep-info go first, so rustc reads the crate again: cargo judges freshness by
+  // mtimes, and a file changed with an old mtime would leave the last run's dep-info standing (PR 476's review).
+  const c = cargo(CLEAN_ARGS, crateDir, env);
+  if (c.error !== undefined) return `${can} could not run (cargo: ${c.error}; is cargo with the wasm32-unknown-unknown target installed?): ${STEP_BY_STEP}`;
+  if (c.status !== 0) return `${can} could not clear the last run (cargo ${CLEAN_ARGS.join(' ')} exited ${String(c.status)}): ${STEP_BY_STEP}`;
   const r = cargo(CHECK_ARGS, crateDir, env);
   if (r.error !== undefined) return `${can} could not run (cargo: ${r.error}; is cargo with the wasm32-unknown-unknown target installed?): ${STEP_BY_STEP}`;
   if (r.status !== 0) {
@@ -282,7 +290,8 @@ function sourcesReadOnce(cargo: CargoRun, crateDir: string, root: string, env: N
   for (const l of r.stdout.split('\n')) {
     if (!l.startsWith('{')) continue;
     try {
-      const m = JSON.parse(l) as { reason?: string; target?: { name?: string; kind?: string[]; src_path?: string }; profile?: { test?: boolean }; filenames?: string[] };
+      const m = JSON.parse(l) as { reason?: string; target?: { name?: string; kind?: string[]; src_path?: string }; profile?: { test?: boolean }; filenames?: string[]; fresh?: boolean };
+      if (m.reason === 'compiler-artifact' && m.target?.name === 'hana_signer' && m.fresh !== false) return `${can} found hana-signer already checked (a fresh artifact), so rustc didn't read the crate this time: ${STEP_BY_STEP}`;
       if (m.reason === 'compiler-artifact' && m.target?.name === 'hana_signer' && m.target.kind?.includes('cdylib')) artifact = m;
     } catch {
       return `${can} printed a line that isn't JSON: ${STEP_BY_STEP}`;

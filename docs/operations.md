@@ -1020,7 +1020,11 @@ accidents, not someone set on going ahead with access to `.secrets/`.
      check --lib --release --target wasm32-unknown-unknown --locked --message-format=json` in the crate (the contract
      build's target, not a test build) passes twice: with cargo-near 0.22.0's RUSTFLAGS, `-C link-arg=-s --cfg near`
      (what `cargo near build` uses; pinned as `NEAR_BUILD`, and a test fails when `CARGO_NEAR_VERSION` changes), and
-     with none. Each run has its own folder, `target/test-only-check/near` and `…/plain`. The shell's `RUSTFLAGS`,
+     with none. Each run has its own folder, `target/test-only-check/near` and `…/plain`, and starts with `cargo
+     clean -p hana-signer --target wasm32-unknown-unknown --release` there (the crate's own artifacts, fingerprint and
+     dep-info, not its dependencies'), so rustc reads the crate every time: cargo judges freshness by mtimes, and a
+     file changed with its old mtime would otherwise leave the last run's dep-info standing. A hana-signer artifact
+     cargo still reports `fresh` is refused. The shell's `RUSTFLAGS`,
      `CARGO_ENCODED_RUSTFLAGS`, `RUSTC`, `RUSTC_WRAPPER`, `RUSTC_BOOTSTRAP`, `RUSTUP_TOOLCHAIN` and every
      `CARGO_BUILD_*`, `CARGO_TARGET_*` and `CARGO_PROFILE_*` variable are unset for it, so `rust-toolchain.toml` picks
      the toolchain. None of the changed files may be in either run's dep-info: the exact list of source files rustc
@@ -1032,7 +1036,8 @@ accidents, not someone set on going ahead with access to `.secrets/`.
   **What it needs, and how long it takes:** cargo with the toolchain of `rust-toolchain.toml` and its
   `wasm32-unknown-unknown` target (the contract build's own needs). It runs only for a change that passes point 1,
   once per `deploy:all` run: about 10 s the first time in a checkout (two cold checks, into the crate's
-  `target/test-only-check/`), about 0.3 s after that (measured 2026-12-16), plus any crate downloads on a machine that
+  `target/test-only-check/`), about 2.5 s after that (the crate itself is checked again each time; measured
+  2026-12-16), plus any crate downloads on a machine that
   never built the contract. If cargo or the target is missing, a check fails, or the checkout isn't at the commit (or
   changes during the check), `deploy:all` refuses and says why; the step-by-step deploy (`deploy:prepare`,
   `deploy:migrate`, `deploy:env`) still works.

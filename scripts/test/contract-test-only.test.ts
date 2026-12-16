@@ -6,7 +6,7 @@
 // against copies of the crate: an honest `#[cfg(test)] mod tests;` is allowed, and the three inputs PR 476's second
 // review found (a long \u{…} char, a lifetime before a string, a macro-made #[path]) are refused because rustc reads
 // src/tests.rs.
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { repoRoot } from '@hana-id/env';
 import { describe, expect, it } from 'vitest';
@@ -208,28 +208,42 @@ describe('the allowlists match the crate today', () => {
 describe("rustc's dep-info, with cargo's output stood in", () => {
   const META = `${CRATE_DIR}/target/wasm32-unknown-unknown/release/deps/libhana_signer-4e67f8f73204788b.rmeta`;
   const DEP = `${CRATE_DIR}/target/wasm32-unknown-unknown/release/deps/hana_signer-4e67f8f73204788b.d`;
-  const artifact = (o: { test?: boolean; kind?: string[]; filenames?: string[] } = {}) =>
-    JSON.stringify({ reason: 'compiler-artifact', package_id: 'path+file:///x#0.1.1', target: { kind: o.kind ?? ['cdylib', 'rlib'], name: 'hana_signer', src_path: `${CRATE_DIR}/src/lib.rs` }, profile: { test: o.test ?? false }, filenames: o.filenames ?? [META], fresh: true });
+  const artifact = (o: { test?: boolean; kind?: string[]; filenames?: string[]; fresh?: boolean } = {}) =>
+    JSON.stringify({ reason: 'compiler-artifact', package_id: 'path+file:///x#0.1.1', target: { kind: o.kind ?? ['cdylib', 'rlib'], name: 'hana_signer', src_path: `${CRATE_DIR}/src/lib.rs` }, profile: { test: o.test ?? false }, filenames: o.filenames ?? [META], fresh: o.fresh ?? false });
   const ok = (stdout = `${JSON.stringify({ reason: 'compiler-artifact', target: { name: 'serde', kind: ['lib'] } })}\n${artifact()}\n${JSON.stringify({ reason: 'build-finished', success: true })}\n`): CargoResult => ({ status: 0, stdout, stderr: '' });
   const depInfo = (files: string[]) => `${DEP}: ${files.join(' ')}\n\n${files.map((f) => `${f}:`).join('\n')}\n`;
   const relSrc = NON_TEST.map((f) => f.slice(CRATE.length + 1));
+  const STEP = 'the step-by-step deploy (deploy:prepare, deploy:migrate, deploy:env) still works';
   const run = (cargo: CargoResult, dep: string | null = depInfo(relSrc), env: NodeJS.ProcessEnv = { PATH: '/bin' }) => {
     const seen: { args: readonly string[]; cwd: string; env: NodeJS.ProcessEnv }[] = [];
-    const out = sourcesRead({ cargo: (args, cwd, e) => (seen.push({ args, cwd, env: e }), cargo), env, readFile: (p) => (p === DEP ? dep : null) });
+    // The clean before each check succeeds; `cargo` is what the check returns.
+    const out = sourcesRead({ cargo: (args, cwd, e) => (seen.push({ args, cwd, env: e }), args[0] === 'clean' ? { status: 0, stdout: '', stderr: '' } : cargo), env, readFile: (p) => (p === DEP ? dep : null) });
     return { out, seen };
   };
 
   it("runs the contract build's target twice (cargo-near's RUSTFLAGS, and none), non-test, locked, in the crate, each in its own target folder, with the shell's flags, wrappers and toolchain choice unset", () => {
     const shell = { PATH: '/bin', RUSTFLAGS: '--cfg test', CARGO_ENCODED_RUSTFLAGS: 'x', RUSTC_WRAPPER: 'w', RUSTC_BOOTSTRAP: '1', RUSTUP_TOOLCHAIN: 'nightly', CARGO_BUILD_RUSTFLAGS: 'x', CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS: 'x', CARGO_PROFILE_RELEASE_DEBUG: 'true', CARGO_TARGET_DIR: '/t', CARGO_HOME: '/h' };
     const { out, seen } = run(ok(), depInfo([...relSrc, '/Users/x/.cargo/registry/src/serde-1/src/lib.rs']), shell);
-    expect(seen).toHaveLength(2);
-    for (const s of seen) {
-      expect(s.args).toEqual(['check', '--lib', '--release', '--target', 'wasm32-unknown-unknown', '--locked', '--message-format=json']);
-      expect(s.cwd).toBe(CRATE_DIR);
-    }
-    expect(seen[0]!.env).toEqual({ PATH: '/bin', CARGO_HOME: '/h', CARGO_TARGET_DIR: join(CRATE_DIR, 'target/test-only-check/near'), RUSTFLAGS: '-C link-arg=-s --cfg near' });
-    expect(seen[1]!.env).toEqual({ PATH: '/bin', CARGO_HOME: '/h', CARGO_TARGET_DIR: join(CRATE_DIR, 'target/test-only-check/plain') });
+    // Each run: clear the crate's own artifacts in its folder, then check.
+    expect(seen.map((x) => x.args.join(' '))).toEqual([
+      'clean -p hana-signer --target wasm32-unknown-unknown --release',
+      'check --lib --release --target wasm32-unknown-unknown --locked --message-format=json',
+      'clean -p hana-signer --target wasm32-unknown-unknown --release',
+      'check --lib --release --target wasm32-unknown-unknown --locked --message-format=json',
+    ]);
+    for (const x of seen) expect(x.cwd).toBe(CRATE_DIR);
+    const near = { PATH: '/bin', CARGO_HOME: '/h', CARGO_TARGET_DIR: join(CRATE_DIR, 'target/test-only-check/near'), RUSTFLAGS: '-C link-arg=-s --cfg near' };
+    const plain = { PATH: '/bin', CARGO_HOME: '/h', CARGO_TARGET_DIR: join(CRATE_DIR, 'target/test-only-check/plain') };
+    expect(seen.map((x) => x.env)).toEqual([near, near, plain, plain]);
     expect(out).toEqual([...NON_TEST, expect.stringMatching(/serde-1\/src\/lib\.rs$/u)]);
+  });
+
+  it("refused: hana-signer reported fresh (rustc didn't read the crate, so its dep-info could be the last run's), or the clean failing", () => {
+    for (const fresh of [artifact({ fresh: true }), JSON.stringify({ reason: 'compiler-artifact', target: { name: 'hana_signer', kind: ['rlib'] }, fresh: true }), JSON.stringify({ reason: 'compiler-artifact', target: { name: 'hana_signer', kind: ['cdylib'] } })]) {
+      expect(run(ok(`${fresh}\n${artifact()}\n`)).out).toBe(`the non-test cargo check (the contract build's RUSTFLAGS "-C link-arg=-s --cfg near") that shows which files the wasm build reads found hana-signer already checked (a fresh artifact), so rustc didn't read the crate this time: ${STEP}`);
+    }
+    const cleanFails = sourcesRead({ cargo: (a) => (a[0] === 'clean' ? { status: 101, stdout: '', stderr: 'error' } : ok()), env: {}, readFile: () => depInfo(relSrc) });
+    expect(cleanFails).toBe(`the non-test cargo check (the contract build's RUSTFLAGS "-C link-arg=-s --cfg near") that shows which files the wasm build reads could not clear the last run (cargo clean -p hana-signer --target wasm32-unknown-unknown --release exited 101): ${STEP}`);
   });
 
   it('the union of both runs: a file read only with --cfg near, or only without, is in it', () => {
@@ -251,7 +265,6 @@ describe("rustc's dep-info, with cargo's output stood in", () => {
     expect(parseDepInfo('no rule here\n')).toBeNull();
   });
 
-  const STEP = 'the step-by-step deploy (deploy:prepare, deploy:migrate, deploy:env) still works';
   it.each([
     ['cargo missing', { status: null, stdout: '', stderr: '', error: 'spawnSync cargo ENOENT' } as CargoResult, undefined, 'could not run (cargo: spawnSync cargo ENOENT; is cargo with the wasm32-unknown-unknown target installed?)'],
     ['the wasm target missing', { status: 101, stdout: '', stderr: "   Compiling x\nerror[E0463]: can't find crate for `core`\n" }, undefined, "failed (error[E0463]: can't find crate for `core`; run cargo check --lib --release --target wasm32-unknown-unknown --locked in contracts/hana-signer to see it)"],
@@ -279,7 +292,7 @@ describe("rustc's dep-info, with cargo's output stood in", () => {
     expect(sourcesReadAt(at(rev, '?? contracts/hana-signer/src/tests/new.rs\n'), rev, { cargo: () => ok() })).toContain('has uncommitted or untracked files in this checkout');
     let ran = 0;
     expect(sourcesReadAt(at(rev, ''), rev, { cargo: () => (ran++, ok()), readFile: () => depInfo(relSrc) })).toEqual(NON_TEST);
-    expect(ran).toBe(2);
+    expect(ran).toBe(4);
     expect(sourcesReadAt(at(rev, ['', ' M contracts/hana-signer/src/lib.rs\n']), rev, { cargo: () => ok(), readFile: () => depInfo(relSrc) })).toBe(`${CRATE} changed in this checkout while the cargo check ran (a tracked or untracked file there), so what it read can't be trusted: ${STEP}`);
   });
 
@@ -375,6 +388,19 @@ describe.skipIf(!cargoHere)("rustc's dep-info for real: copies of the crate, che
     const { reads, v } = verdict(why.replace(/\W+/gu, '-'), add, [file], STANDIN);
     expect(reads).toContain(file);
     expect(v).toEqual({ testOnly: false, why: `the non-test wasm build reads ${file} (rustc's dep-info), so it is not test-only` });
+  }, 240_000);
+
+  it('a file changed with its old mtime after a warm run: rustc reads the crate again, so the new #[path] is seen (PR 476 fourth review)', () => {
+    const root = copy('mtime', (l) => l, STANDIN);
+    const first = readsIn(root);
+    expect(first).not.toContain(ZZ);
+    const libRs = join(root, CRATE, 'src/lib.rs');
+    const { atime, mtime } = statSync(libRs);
+    writeFileSync(libRs, `${readFileSync(libRs, 'utf8')}\n#[path = "tests/zz.rs"]\nmod z;\n`);
+    utimesSync(libRs, atime, mtime);
+    const second = readsIn(root);
+    expect(second).toContain(ZZ);
+    expect(testOnlyChange(git, 'HEAD', [ZZ], () => second, root).testOnly).toBe(false);
   }, 240_000);
 
   it.each([

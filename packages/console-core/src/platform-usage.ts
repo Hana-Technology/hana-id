@@ -52,6 +52,13 @@ const firstOfMonthBefore = (day: string, months: number): string => {
   return `${String(Math.floor(i / 12)).padStart(4, '0')}-${String((i % 12) + 1).padStart(2, '0')}-01`;
 };
 
+/** The months (`YYYY-MM`) from `from`'s to `to`'s (UTC days), in order: at most maxMonths for a parsed query. */
+export function platformUsageMonths(from: string, to: string): string[] {
+  const out: string[] = [];
+  for (let i = monthIndex(from); i <= monthIndex(to); i++) out.push(`${String(Math.floor(i / 12)).padStart(4, '0')}-${String((i % 12) + 1).padStart(2, '0')}`);
+  return out;
+}
+
 /** The cursor that follows a row. */
 export const platformUsageCursor = (appId: string, period: string): string => `${appId}_${period}`;
 
@@ -79,6 +86,9 @@ export function parsePlatformUsageQuery(query: URLSearchParams, now: number): { 
   const L = PLATFORM_USAGE_LIMITS;
   const to = toRaw ?? utcDay(now);
   const from = fromRaw ?? (by === 'day' ? utcDay(Date.parse(`${to}T00:00:00Z`) - (L.defaultDays - 1) * DAY_MS) : firstOfMonthBefore(to, L.defaultMonths - 1));
+  // A computed `from` (PR 505's review: `to=0000-01-05` alone gives no real day 29 days back) is held to the same rule
+  // as a given one, so the range caps below always measure real days.
+  if (!isUtcDay(from)) return { ok: false, error: 'from is a UTC day, YYYY-MM-DD' };
   if (from > to) return { ok: false, error: 'from is after to' };
   if (by === 'day' && (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS + 1 > L.maxDays) return { ok: false, error: `by=day reads at most ${L.maxDays} days` };
   if (by === 'month' && monthIndex(to) - monthIndex(from) + 1 > L.maxMonths) return { ok: false, error: `by=month reads at most ${L.maxMonths} months` };

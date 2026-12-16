@@ -1156,7 +1156,7 @@ same run's owner-allowance and relay-funds checks. A stale-notice check at :15, 
 notice even when the roll-up never runs; a SQLSTATE's capitals are lowered before the state's CHECK, so no code can
 keep the state from moving.
 
-### The platform usage report (D1132 phase 2; `apps/api/src/platform/usage.ts`, console-core `platform-usage.ts`; tests `apps/api/test/platform-usage.test.ts`, `platform-request.test.ts`, console-core `platform-usage.test.ts`, `apps/admin/test/status.test.ts`; built, deployed nowhere yet)
+### The platform usage report (D1132 phase 2; `apps/api/src/platform/usage.ts`, console-core `platform-usage.ts`, hot-DB migration 0055; tests `apps/api/test/platform-usage.test.ts`, `platform-request.test.ts`, `migration-0055.test.ts`, console-core `platform-usage.test.ts`, `apps/admin/test/status.test.ts`; built, deployed nowhere yet)
 
 **Who reads what.** Only a network's backend, with its platform key, through the platform API's eight checks
 (D927): `GET /v1/platform/usage` and `GET /v1/platform/apps/:appId/usage`. Sodax is the only reader (D1132 item 1);
@@ -1164,8 +1164,9 @@ its partners get nothing from us. The read is held to the platform's reach (`pla
 statement** that reads the rows: the key's org, created through the platform, not deleted, on a test scope the key
 names, the key in force, the org's switch on and not frozen; and the row's own `org_id` is compared too (two
 independent filters). So a deleted app leaves the report at once (D1132 item 8), and even a request that passed check
-6 just before the switch went off reads no row (PR 496's review; tested by calling the read itself with the switch
-off). An app outside the reach answers `not_found` with the same bytes, but the request id, as an app that doesn't
+6 just before the switch went off, the org was frozen or the key was revoked reads no row (PR 496's and PR 505's
+reviews; tested by calling the read itself in each case). The cursor only narrows the walk: a forged one naming
+another org's app still reads the key's own org only (tested). An app outside the reach answers `not_found` with the same bytes, but the request id, as an app that doesn't
 exist, so the route can't test whether another org's app exists. No route takes an org or a scope from the caller.
 
 **What leaves.** Counts per app and period, built field by field through a strict schema (`platformUsageAnswer`): a
@@ -1181,7 +1182,13 @@ its apps in the console (D925, audited).
 binding (a test proxies the binding and spies on the ledger's transport), so a network polling it can't wake Neon or
 spend its free compute-hours. Its own windows per key (10 a minute, 300 a UTC day), counted in the same atomic hit as
 the key's ordinary ones, so polling it can't use up the key's day for app operations (a refused report call spends
-none of them). Each call costs 5 hot-DB statements within `PLATFORM_DB_LIMITS` and is written to `platform_calls`.
+none of them), and a refused report call gives back its address's slot of requests not admitted (check 1), so a
+poller past 10 a minute can't lock its own address's app operations or kill switches out with `429 platform:ip`
+(PR 505's review). Its key's limiter down: `503`, nothing read or recorded. Each call costs 5 hot-DB statements within
+`PLATFORM_DB_LIMITS` and is written to `platform_calls`; a page reads about its own rows (a keyset walk down
+the platform's live apps' partial index `apps_platform_org_id`, migration 0055, and the table's primary key), never every in-range row of every app. A `from`
+worked out from `to` is held to the same real-day rule as a given one, so the range caps (92 days, 25 months) always
+apply.
 Billing never reads it.
 
 **Staff's view.** The admin portal's System status has the roll-up's tile (`usage-rollup`): its last good run and

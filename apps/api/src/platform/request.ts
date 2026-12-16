@@ -629,6 +629,10 @@ export async function handlePlatform(request: Request, url: URL, env: Env, reque
             .then((first) => (first ? quotaEvent(env, key.org_id, keyId, k.limit, now) : undefined))
             .catch(() => undefined),
         );
+        // PR 505's review: a report window's refusal is the key's own report budget, signed and checked: it gives the
+        // IP's "not admitted" slot back, so a poller past 10 reports a minute never locks the same address's app
+        // operations or kill switches out with `platform:ip`.
+        if (k.limit.startsWith('report:')) await giveBackSlot();
         return finish(limited(`platform:key:${k.limit}`, k.retryAfterS));
       }
       charged = true;

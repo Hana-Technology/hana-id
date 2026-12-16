@@ -206,6 +206,38 @@ describe('the reach (H1), held in the read itself', () => {
     await expect(getPlatformAppUsage(ctx(Date.now()), net.a1.id, q)).rejects.toMatchObject({ code: 'not_found' });
   });
 
+  it('PR 505’s review: the read called directly with the org frozen, or with the key revoked after its check: no row, the one-app route `not_found`', async () => {
+    for (const stop of ['frozen', 'revoked'] as const) {
+      const net = await network();
+      await usage(net.a1, '2026-11-10');
+      const key = (await env.DB.prepare('SELECT * FROM platform_keys WHERE id = ?1').bind(net.k.id).first<AuthRow>())!;
+      const ctx = () => ({ env, db: new HotDb(env.DB, PLATFORM_DB_LIMITS), key, now: Date.now(), idempotencyKey: null, path: '', bodySha256Hex: '', waitUntil: () => undefined });
+      const q = new URLSearchParams({ from: '2026-11-01', to: '2026-11-30' });
+      expect(((await listPlatformUsage(ctx(), q)).body.rows as unknown[]).length, stop).toBe(1);
+      if (stop === 'frozen') await freeze(net.org);
+      else expect((await send(net.k, { method: 'POST', path: '/v1/platform/credential/revoke', now: freshNow() })).status).toBe(200);
+      // `key` is the row as read before: the statement holds the key and the org itself.
+      expect((await listPlatformUsage(ctx(), q)).body.rows, stop).toEqual([]);
+      await expect(getPlatformAppUsage(ctx(), net.a1.id, q), stop).rejects.toMatchObject({ code: 'not_found' });
+    }
+  });
+
+  it('PR 505’s review: a forged cursor naming another org’s app (or a period before every row) reads only the key’s own org', async () => {
+    const x = await network();
+    const y = await network();
+    for (const a of [x.a1, x.a2, y.a1, y.a2]) for (const d of ['2026-11-10', '2026-11-11']) await usage(a, d);
+    const mine = [y.a1.id, y.a2.id];
+    for (const cursor of [`${x.a1.id}_2026-11-10`, `${x.a2.id}_0000-01-01`, `${[x.a1.id, x.a2.id, y.a1.id, y.a2.id].sort()[0]}_0000-01-01`, 'app_0_0000-01-01']) {
+      const r = await get(y.k, `/v1/platform/usage${RANGE}&cursor=${cursor}`);
+      expect(r.status, cursor).toBe(200);
+      for (const id of appIds(r.body)) expect(mine, cursor).toContain(id);
+      expect(r.text, cursor).not.toContain(x.a1.id);
+      expect(r.text, cursor).not.toContain(x.a2.id);
+    }
+    // From the start, the whole of y's own report: the cursor only narrows.
+    expect(appIds((await get(y.k, `/v1/platform/usage${RANGE}&cursor=app_0_0000-01-01`)).body).sort()).toEqual([...mine, ...mine].sort());
+  });
+
   it('two orgs: neither answer names the other’s apps or figures', async () => {
     const x = await network();
     const y = await network();
@@ -324,11 +356,12 @@ const USAGE_IMPORTS: Record<string, string[]> = {
     'parsePlatformUsageQuery',
     'platformUsageAnswer',
     'platformUsageCursor',
+    'platformUsageMonths',
     'platformUsageRowOf',
     'platformUsageStale',
   ],
   '../changes/cas.ts': ['refuse'],
-  '../changes/sql.ts': ['Q', 'q', 'raw'],
+  '../changes/sql.ts': ['Q', 'join', 'q', 'raw'],
   './ops.ts': ['OpAnswer', 'OpContext', 'platformReach'],
 };
 
@@ -365,6 +398,8 @@ describe('the refusals', () => {
       '?from=2026-11-31&to=2026-12-01', // not a date
       '?from=20261101', // not the form
       '?to=2026-13-01', // no such month
+      '?to=0000-01-05', // PR 505's review: the computed from (29 days back) is no real day
+      '?to=0000-01-05&by=month', // nor 11 months back
       '?from=2026-12-01&to=2026-11-01', // from after to
       '?by=week',
       '?from=2026-08-01&to=2026-10-31', // 92 days is the most: this is 92 … plus one below
@@ -422,9 +457,27 @@ describe('paging', () => {
 });
 
 describe('cost and limits', () => {
-  it('each route within its 5 statements and PLATFORM_DB_LIMITS, its rows read bounded', async () => {
+  it('PR 505’s review: each route within its 5 statements; at 40 apps over the full range, a page reads about its own rows (the cursor narrows the read), never every row of the range', { timeout: 60_000 }, async () => {
     const net = await network();
-    for (const a of [net.a1, net.a2]) for (let d = 1; d <= 30; d++) await usage(a, `2026-11-${String(d).padStart(2, '0')}`);
+    const apps = [net.a1, net.a2];
+    for (let i = 0; i < 38; i++) apps.push(await platformApp(net.org, i % 2 ? net.a1.scope : net.a2.scope));
+    // 40 apps × (the 92 days of the widest day range + 2 days either side, and 25 months): 4 760 rows, 3 680 in range.
+    for (const a of apps) {
+      await env.DB.prepare(
+        `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 95)
+         INSERT INTO app_usage_days (app_id, period, org_id, scope_id, sign_ins, wallet_opens, unlocks, sign_outs, new_users, active_users, identity_tokens, rejected, errors, failures_json, computed_at, final)
+         SELECT ?1, date('2026-07-30', '+' || i || ' days'), ?2, ?3, 1, 0, 0, 0, 0, 0, 0, 0, 0, '{}', 1, 0 FROM n`,
+      )
+        .bind(a.id, a.org, a.scope)
+        .run();
+      await env.DB.prepare(
+        `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 24)
+         INSERT INTO app_usage_days (app_id, period, org_id, scope_id, sign_ins, wallet_opens, unlocks, sign_outs, new_users, active_users, identity_tokens, rejected, errors, failures_json, computed_at, final)
+         SELECT ?1, strftime('%Y-%m', date('2024-11-01', '+' || i || ' months')), ?2, ?3, 1, 0, 0, 0, 0, 0, 0, 0, 0, '{}', 1, 0 FROM n`,
+      )
+        .bind(a.id, a.org, a.scope)
+        .run();
+    }
     const counted = (acc: { statements: number; rowsRead: number }): D1Database => {
       const wrap = (st: D1PreparedStatement): D1PreparedStatement =>
         new Proxy(st, {
@@ -454,18 +507,77 @@ describe('cost and limits', () => {
         },
       });
     };
+    const DAYS = '?from=2026-08-01&to=2026-10-31';
+    const sorted = apps.map((a) => a.id).sort();
     const base = freshNow();
-    for (const [i, path] of ['/v1/platform/usage', `/v1/platform/apps/${net.a1.id}/usage`].entries()) {
-      const route = PLATFORM_ROUTES.find((r) => r.path === path.replace(net.a1.id, ':appId'))!;
+    const cases: [string, string, number][] = [
+      ['the first page by day', `/v1/platform/usage${DAYS}`, 500],
+      ['a page from a cursor mid-way (app 21 of 40)', `/v1/platform/usage${DAYS}&cursor=${sorted[20]}_2026-09-15`, 500],
+      ['the last page', `/v1/platform/usage${DAYS}&cursor=${sorted[38]}_2026-10-31`, 92],
+      ['by month, 25 months', '/v1/platform/usage?from=2024-11-01&to=2026-11-30&by=month', 500],
+      ['by month from a cursor', `/v1/platform/usage?from=2024-11-01&to=2026-11-30&by=month&cursor=${sorted[30]}_2025-06`, 9 * 25 + 17],
+      ['one app, the full range', `/v1/platform/apps/${sorted[25]}/usage${DAYS}`, 92],
+    ];
+    for (const [i, [what, path, rows]] of cases.entries()) {
+      const route = PLATFORM_ROUTES.find((r) => r.path === path.split('?')[0]!.replace(/app_[A-Za-z0-9]+/u, ':appId'))!;
       expect(route.cost).toBe(5);
       const now = base + 10_000 * i;
       await get(net.k, '/v1/platform/credential', { now });
       const acc = { statements: 0, rowsRead: 0 };
-      const r = await get(net.k, `${path}${RANGE}`, { now, bindings: { DB: counted(acc) } });
+      const r = await get(net.k, path, { now: now + 1, bindings: { DB: counted(acc) } });
       expect(r.status, r.text).toBe(200);
-      expect(acc.statements, path).toBeLessThanOrEqual(route.cost);
-      expect(acc.rowsRead, path).toBeLessThan(400);
+      expect((r.body.rows as unknown[]).length, what).toBe(rows);
+      expect(acc.statements, what).toBeLessThanOrEqual(route.cost);
+      // A few reads a row it sends (the key's entry, the row, the page's sort and copy) and the apps it walks: measured
+      // 291–2 707 here, where the read that filtered every app's range before its LIMIT took 4 170–5 888 on every page
+      // (4 306 for the last page's 92 rows).
+      expect(acc.rowsRead, what).toBeLessThan(6 * rows + 300);
     }
+  });
+
+  it('PR 505’s review: a report call past its window gives the IP’s slot back: 40 refused reports from one address leave its app operations and kill switches working', async () => {
+    const net = await network();
+    const ip = '198.51.100.23';
+    const now = freshNow();
+    // The 10 admitted spaced out (the org's budget per second), then 40 refused in quick order, all in one minute.
+    const at = (i: number) => now + (i < 10 ? i * 1000 : 10_000 + i * 100);
+    for (let i = 0; i < 50; i++) {
+      const r = await get(net.k, `/v1/platform/usage${RANGE}`, { now: at(i), ip });
+      expect(r.status, `call ${i + 1}`).toBe(i < PLATFORM_USAGE_LIMITS.perKeyPerMinute ? 200 : 429);
+      if (r.status === 429) expect(r.body.limit).toBe('platform:key:report:minute');
+    }
+    // The address's "not admitted" window is still empty: all 30 of its slots are free.
+    expect(await placedStub(env, env.RATE_LIMITER, `platform:ip:v4:${ip}`).hit([...PLATFORM_WINDOWS.ip], now + 16_000, PLATFORM_WINDOWS.ip[0]!.max)).toEqual({ ok: true });
+    await placedStub(env, env.RATE_LIMITER, `platform:ip:v4:${ip}`).unhit([...PLATFORM_WINDOWS.ip], now + 16_000, PLATFORM_WINDOWS.ip[0]!.max);
+    expect((await get(net.k, '/v1/platform/apps', { now: now + 16_100, ip })).status).toBe(200);
+    // A kill switch (a change's cancel; no such change here) reaches its route, not `429 platform:ip`.
+    const kill = await send(net.k, { method: 'POST', path: `/v1/platform/changes/gc_${'Z'.repeat(20)}/cancel`, body: '{}', idempotencyKey: `idem-usage-${now.toString(36)}`, now: now + 17_200, ip });
+    expect([kill.status, kill.body.code]).toEqual([404, 'not_found']);
+  });
+
+  it('the key’s limiter down on a report call: `503 rate_limiter_unavailable`, nothing read or recorded', async () => {
+    const net = await network();
+    await usage(net.a1, '2026-11-10');
+    const ns = env.RATE_LIMITER;
+    const names = new Map<string, string>();
+    const failing = {
+      idFromName: (n: string) => {
+        const id = ns.idFromName(n);
+        names.set(id.toString(), n);
+        return id;
+      },
+      get: (id: DurableObjectId, o?: DurableObjectNamespaceGetDurableObjectOptions) => {
+        const stub = ns.get(id, o);
+        if (!(names.get(id.toString()) ?? '').startsWith('platform:key:')) return stub;
+        return new Proxy(stub, { get: () => () => Promise.reject(new Error('limiter down')) });
+      },
+    } as unknown as typeof env.RATE_LIMITER;
+    for (const path of [`/v1/platform/usage${RANGE}`, `/v1/platform/apps/${net.a1.id}/usage${RANGE}`]) {
+      const r = await get(net.k, path, { bindings: { RATE_LIMITER: failing } });
+      expect([r.status, r.body.code], path).toEqual([503, 'rate_limiter_unavailable']);
+      expect(r.text).not.toContain(net.a1.id);
+    }
+    expect(await callsOf(net.k.id)).toEqual([]);
   });
 
   it('10 a minute per key, then `429 platform:key:report:minute` with retry-after; app operations still work', async () => {

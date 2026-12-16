@@ -2568,7 +2568,7 @@ directory and Passport Home, and a Sui key export is labelled `sui` in `user_eve
 66 characters, `0x` and 64 lowercase hex; Solana keeps 32 to 44, the others 42 to 64) and `user_events` (`chain` may
 be `sui`, never on a `mainnet_signature` row), each copy checking itself first, as 0052 did: same columns, rows and
 indexes, plus one unique index, `end_user_wallets_one_sui` (one Sui address per user and key index). Every env gets
-the migration, switch or not: the API since then requires it (it **requires 0054** now, which comes after it: next
+the migration, switch or not: the API since then requires it (it **requires 0055** now, which comes after it: next
 section). The API takes Sui only where the manifest has the `sui` block (gen-wrangler then writes
 `SUI_WALLETS` `"on"` and `SUI_GRAPHQL_ORIGINS`): only there does `GET /v1/app` list `sui` in `walletChains`;
 elsewhere a Sui record or export label is refused (`400 bad_request`). The two switches are separate: Solana's never
@@ -2612,8 +2612,12 @@ identity tokens, rejected and failed requests, and the failure codes with their 
 - Hot-DB migration `apps/api/migrations/0054_app_usage_days.sql`: the table `app_usage_days` (one row per app and
   period; its CHECKs and triggers keep a final row unchanged, the keys fixed, and refuse a delete before 25 months or
   30 days after the app's deletion, by the database's clock), the one-row `usage_rollup_state`, and
-  `security_events` rebuilt with the kind `usage_rollup_stale` (copied with its own check, as 0050 was). The API of
-  this build **requires 0054** (`--require-migrations DB:0054_app_usage_days.sql`).
+  `security_events` rebuilt with the kind `usage_rollup_stale` (copied with its own check, as 0050 was).
+- Hot-DB migration `apps/api/migrations/0055_platform_apps_index.sql` (the platform usage report, PR 505's review): one
+  partial index, `apps_platform_org_id` on `apps (org_id, id)` for the platform's live apps only (only the platform's
+  reach can use it, so no other read of `apps` changes plan), so a report page walks one org's apps in id order and reads about its
+  own rows. Additive (no table or row changed; an older API runs on top unchanged). The API of this build **requires
+  0055** (`--require-migrations DB:0055_platform_apps_index.sql`).
 - The job (`apps/api/src/usage/rollup.ts`), in the hourly cron run (minute 0) after the partitions call and the
   identity and email copies, inside the Neon window they already opened (no wake-up of its own; with `NEON_PLAN` it is
   noted with them). One D1 batch read (the apps and the run state), **one** ledger statement, one D1 batch write.
@@ -2656,11 +2660,11 @@ past 50 before the roll-up (D1097: "no shared budget yet"); the roll-up's share 
 number of apps or the outage, so it can't be what pushes a normal run over.
 
 **Deploy** (`pnpm deploy:all <env>`, or step by step), by the Tech Lead: `pnpm deploy:prepare <env>` lists the
-ledger's 0014 and the API's 0054; `pnpm deploy:migrate <env>` applies the ledger's first (`usage-migrate <env> --yes`),
-then 0054 (a Time Travel bookmark first, and `ledger-check`'s snapshot before and comparison after: 0054 adds one
-security event kind, `scripts/lib/ledger-check.ts`), before the API; then `pnpm deploy:env <env>`. Order: the ledger's
+ledger's 0014 and the API's 0054 and 0055; `pnpm deploy:migrate <env>` applies the ledger's first (`usage-migrate <env>
+--yes`), then 0054 and 0055 (a Time Travel bookmark first, and `ledger-check`'s snapshot before and comparison after: 0054
+adds one security event kind, `scripts/lib/ledger-check.ts`; 0055 one index), before the API; then `pnpm deploy:env <env>`. Order: the ledger's
 0014 before the API (without it every run fails `pg_42883` and, after 6 hours, raises the stale notice; nothing else
-is affected), 0054 before the API (the deploy refuses without it), the API before the admin Worker (whose monthly
+is affected), 0054 and 0055 before the API (the deploy refuses without them), the API before the admin Worker (whose monthly
 retention calls `purgeUsageDays`; an older API fails that step only). **Deploy the API within 6 hours of 0054**
 (PR 496's review): the state row's clock starts at the migration, so an API that hasn't run the roll-up 6 hours later
 raises a false `usage_rollup_stale` (`code` `not_run`). Nothing new to configure: no binding, var,

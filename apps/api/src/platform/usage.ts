@@ -19,11 +19,12 @@ import {
   parsePlatformUsageQuery,
   platformUsageAnswer,
   platformUsageCursor,
+  platformUsageMonths,
   platformUsageRowOf,
   platformUsageStale,
 } from '@hana-id/console-core';
 import { refuse } from '../changes/cas.ts';
-import { type Q, q, raw } from '../changes/sql.ts';
+import { type Q, join, q, raw } from '../changes/sql.ts';
 import { type OpAnswer, type OpContext, platformReach } from './ops.ts';
 
 interface ReadRow extends Partial<PlatformUsageSqlRow> {
@@ -39,24 +40,31 @@ const COLUMNS = raw(
 /**
  * The one read: the roll-up's state, whether `appId` (when given) is in the reach, and the page of rows (at most
  * pageRows + 1, by app and period), all in one statement; a row of state alone when the page is empty.
+ *
+ * The page is a keyset walk (PR 505's review): the org's apps in id order down `apps_platform_org_id` (migration 0055: `apps (org_id, id)`, partial to the
+ * platform's live apps, which the reach's own terms let the planner use),
+ * from the cursor's app on, and per app only its rows of the range down `app_usage_days`' primary key (days: a range of
+ * `period`; months: each month by equality, since a month's days sort among the months), so a page reads about its
+ * own rows and the apps it walks, and stops at its LIMIT; never every row of the range of every app.
  */
 function readSql(c: OpContext, query: PlatformUsageQuery, appId: string | null): Q {
   const org = c.key.org_id;
   const period =
     query.by === 'day'
-      ? q`length(d.period) = 10 AND d.period >= ${query.from} AND d.period <= ${query.to}`
-      : q`length(d.period) = 7 AND d.period >= ${query.from.slice(0, 7)} AND d.period <= ${query.to.slice(0, 7)}`;
-  const after = query.after === null ? raw('') : q` AND (d.app_id > ${query.after.appId} OR (d.app_id = ${query.after.appId} AND d.period > ${query.after.period}))`;
-  const one = appId === null ? raw('') : q` AND d.app_id = ${appId}`;
+      ? q`d.period >= ${query.from} AND d.period <= ${query.to} AND length(d.period) = 10`
+      : q`d.period IN (${join(platformUsageMonths(query.from, query.to).map((m) => q`${m}`), ', ')})`;
+  // The cursor narrows the walk itself: apps from its app on (the index's range), and within its app, periods after it.
+  const after = query.after === null ? raw('') : q` AND a.id >= ${query.after.appId} AND (a.id > ${query.after.appId} OR d.period > ${query.after.period})`;
+  const one = appId === null ? raw('') : q` AND a.id = ${appId}`;
   const inReach = appId === null ? raw('1') : q`EXISTS (SELECT 1 FROM apps a WHERE a.id = ${appId} AND ${platformReach(c.key, c.now).app})`;
   return q`SELECT s.ok_at, s.created_at, ${inReach} AS in_reach, r.*
     FROM (SELECT 1) o
     LEFT JOIN usage_rollup_state s ON s.id = 1
-    LEFT JOIN (SELECT ${COLUMNS} FROM app_usage_days d
-                 JOIN apps a ON a.id = d.app_id AND a.org_id = d.org_id
+    LEFT JOIN (SELECT ${COLUMNS} FROM apps a
+                 JOIN app_usage_days d ON d.app_id = a.id
                  JOIN scopes sc ON sc.scope_id = a.scope_id
-                WHERE d.org_id = ${org} AND ${platformReach(c.key, c.now).app} AND ${period}${one}${after}
-                ORDER BY d.app_id, d.period LIMIT ${PLATFORM_USAGE_LIMITS.pageRows + 1}) r ON 1
+                WHERE a.org_id = ${org} AND ${platformReach(c.key, c.now).app} AND d.org_id = ${org} AND ${period}${one}${after}
+                ORDER BY a.id, d.period LIMIT ${PLATFORM_USAGE_LIMITS.pageRows + 1}) r ON 1
    ORDER BY r.app_id, r.period`;
 }
 

@@ -868,8 +868,8 @@ person (no User ID, Support ID, address or email), and no money. A deleted app l
 partner's rows are about that partner's app only, so you can pass them on as they are.
 
 **Limits.** 10 a minute and 300 a UTC day per key, on top of your key's other limits (`429`,
-`platform:key:report:minute`, `platform:key:report:day`). A refused report call doesn't use your key's other limits, so
-your app operations keep working. The figures change once an hour: one call an hour for all your apps is enough.
+`platform:key:report:minute`, `platform:key:report:day`). A refused report call doesn't use your key's other limits or
+count as a failed request from your address, so your app operations keep working. The figures change once an hour: one call an hour for all your apps is enough.
 
 ## 6. Retries, idempotency and versions
 

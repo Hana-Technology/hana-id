@@ -11499,8 +11499,10 @@ scope (`hana-id-admin-dev1.testnet`, as for `s2`: its full-access key is in `~/.
 
 Checks after (step 10): `admin passkey:origins` (one pair, none waiting); the public demo shows no passkey button and no "Passkeys made here are temporary." line; `get_scope("sN")` has `passkey:sN` and
 `get_scope("s2")` does not; `instant-signin:check` passes; Google and email sign-in on the public demo unchanged (same
-addresses); on the local test page, "Continue with a passkey" → "Create a passkey" makes a new, empty wallet (Chrome,
-then Safari/iOS; take the diagnostics JSON), sign out and back in with it gives the same addresses; the API logs show
+addresses); on the local test page, "Use a passkey" → "Create a passkey" makes a new, empty wallet (Chrome,
+then Safari/iOS; take the diagnostics JSON), sign out and back in with it ("Sign in with a passkey") gives the same
+addresses; "Create a passkey" again in the same browser says "This device already has a passkey here. Use it to sign
+in."; the API logs show
 no CPU-limit error and no `passkey_address_refusal`; a backup by email at sign-up, and one added later, each with
 their notice mail; a removal asked from the backup sends its notice (`removal_notice_asked` `ok`, not
 `no_issuer_binding`), `admin passkey:removal:show --scope sN --key <key id>` shows it waiting, and "Keep this passkey"

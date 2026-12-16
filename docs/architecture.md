@@ -694,7 +694,8 @@ message.
    (`link_refused` `unsupported`) a removal of the passkey waiting or in force, and `busy` while one of the page's
    signing calls waits, from the passkey's account read on both NEAR providers (`readPasskeyAccount`; a
    disagreement is `api_unavailable` `identity_unchecked`), besides the checks above. The task carries
-   `backup: true`: the window opens on "Add a backup" (W12, W13, the one method, Cancel) and its follow-up mode
+   `backup: true`: the window opens on "Add a backup?" (W12 as a question, W13, the one method as "Add Google as
+   backup" or "Add email as backup", Cancel; D1084) and its follow-up mode
    draws piece 6-4's backup screens from `backup.at` 0 (the first notice is at slot 2). After the new sign-in's
    checks the vault runs the same passkey step as 6-4's offer (`passkeyLinkStep`, one function both use): `prove`
    with provider `passkey`, purpose `link_account` over `{rootIk, newIk, epoch, salt}`, ten minutes, and the
@@ -2254,7 +2255,7 @@ can remove another once the passkey is removed but no window offers it.
 `home-passkey.ts`, `home-passkey-keep.ts`, `home-page.ts`, `home-export.ts`, `export-path.ts`).** Reached only where
 `GET /v1/home/config` says `passkeySignIn: true` (sent only with `PASSKEYS` on, `true` while `("passkey",
 "hana-home")` is in force on the exit list), the build has a passkey domain and that domain is the auth origin's host.
-*Sign-in*: **Continue with a passkey** makes the Home key, then asks the device (in the click, any passkey of the
+*Sign-in*: **Sign in with a passkey** (W1; Home has no create, D1083: it makes no wallet) makes the Home key, then asks the device (in the click, any passkey of the
 domain) for an ordinary proof for `hana-home` over the Home nonce, ending with the Home sign-in. Before using it the
 page checks it as the vault checks a window's answer (`checkPasskeyProof`, `vault/passkey.ts`): the record and the
 passkey domains on both NEAR providers, this env's domain, the auth origin as the browser-signed address. Afterwards
@@ -2900,27 +2901,33 @@ verifier in `harness.ts`), `packages/core/test/passkey-relay.test.ts`, the windo
 `packages/web/src/auth/passkey-page.ts` (screens, relay, notices), `passkey-device.ts` (the WebAuthn options, the
 challenges, the answer's form, what a refusal means), `passkey-store.ts` (the saved passkeys), wired into
 `login-page.ts`. Every line is the Tech Lead's choice (D1027, `passkey-spec.md` 6.13: W1 to W11, W20 to W23, W25,
-W26 and the reused lines). **No user reaches it** before sandbox-dev's switch-on (the only manifest with the `passkey` block, D1068; `operations.md` "Switching passkeys on (sandbox-dev)"; it also needs SDK 0.8.0, prepared on `release/sdk-0.8.0`, D1050).
+W26 and the reused lines; W1's words and the two buttons from the start, D1083). **No user reaches it** before sandbox-dev's switch-on (the only manifest with the `passkey` block, D1068; `operations.md` "Switching passkeys on (sandbox-dev)"; it also needs SDK 0.8.0, prepared on `release/sdk-0.8.0`, D1050).
 
-- **The chooser** gains **Continue with a passkey** (W1, last, the key icon) only behind two locks: the vault's
-  auth-params offer `passkey` (6-1's gate) and this build's `HanaEnv.passkey.rpId` is the auth origin's host. Not in
-  export mode or a link task. A browser without WebAuthn gets no button and one muted line, "Passkeys don't work in
-  this browser." (W23). Otherwise `/login` is unchanged: the follow-up key sent only for a passkey is never stored
-  for Google, and Google and email run as before. A page that asked for a passkey by name (`login({method:
-  'passkey'})`, auth-params `method: 'passkey'`, sent by the vault since piece 6-3) opens on the passkey step's first
-  screen instead: "Signing in", W2, the W1 button (the sheet still needs a click here, 6.12 Q8) and **Use another
-  way** (W5, the chooser); a browser without WebAuthn gets the chooser with W23.
+- **The chooser** gains two passkey buttons from the start (D1083), last: **Sign in with a passkey** (W1, the key
+  icon) and **Create a passkey** (W6, the plus icon), with "This makes a new, empty wallet." (W7) under them (Create's
+  `aria-describedby`, so a screen reader reaching it says W7 too), only
+  behind two locks: the vault's auth-params offer `passkey` (6-1's gate) and this build's `HanaEnv.passkey.rpId` is
+  the auth origin's host. Not in export mode or a link task. A browser without WebAuthn gets neither button, no W7,
+  and one muted line, "Passkeys don't work in this browser." (W23). Otherwise `/login` is unchanged: the follow-up
+  key sent only for a passkey is never stored for Google, and Google and email run as before. A page that asked for a
+  passkey by name (`login({method: 'passkey'})`, auth-params `method: 'passkey'`, sent by the vault since piece 6-3)
+  opens on the passkey step's first screen instead: "Sign in", the same two buttons with W7 (the sheet still needs a
+  click here, 6.12 Q8), no other method, and **Use another way** (W5, the chooser); a browser without WebAuthn gets
+  the chooser with W23.
 - **Sign in** (6.3 A, B): the click calls `navigator.credentials.get()` at once with the ordinary challenge the window
   built (`passkey:<scope>`, `passkeyExpiresAtMs`, the session nonce it recomputed), no `allowCredentials`; "Use your
   passkey." (W2) while the sheet is up, and the `passkey` progress signal. The answer is relayed at once to the
   login's slot under the relay key (the login entry is taken then), with the window's timings (`passkeyPrompt`).
-- **Sign up** (6.3 C): a closed or empty sheet shows "No passkey here?" (W3), W4, **Try again**, **Create a passkey**
-  (W6, W7 beside it) and **Use another way** (W5, back to the chooser: nothing was relayed). Create calls
+- **Sign up** (6.3 C): **Create a passkey** on the chooser (or the by-name screen) runs the create in its own click
+  (D1083). A closed or empty sign-in sheet still shows "No passkey here?" (W3), W4, **Try again**, **Create a
+  passkey** (W6, W7 beside it) and **Use another way** (W5, back to the chooser: nothing was relayed), as does a
+  closed create sheet. Create calls
   `create()` (`rp.id` the passkey domain, a random 32-byte handle, the name W26, ES256 then RS256, discoverable,
   verified, no attestation, `excludeCredentials` = the passkeys saved here), reads the key (`getPublicKey()`), saves
   `{id, alg, key}` in `localStorage` (`hana.passkeys`, at most 20), then "Passkey created" (W9, W10) and **Continue**
   (W11): `get()` with the registering challenge and `allowCredentials` = that id. A second passkey on the same device
-  is refused by the device (W8, **Try again**); a device that can't make one shows W25 with **Use another way**; a
+  is refused by the device (W8, with **Sign in with a passkey**, W1's words, and **Use another way**, back to the
+  chooser, D1083); a device that can't make one shows W25 with **Use another way**; a
   `SecurityError` shows "Sign-in stopped" and W25's second sentence, the code in the report only.
 - **The vault's word** (6-1's notices, read by this page on the follow-up channel): `passkey_check` `not_ready` shows
   W20 with **Continue** when this browser saved the key (a registering answer), else W20, W21, **Try again** and
@@ -3054,6 +3061,12 @@ D881's reused lines. **No user reaches it** before sandbox-dev's switch-on (the 
   <date>." (W18; the date in D1023's form). The page hears `linkChanged` (`pending`, a kind and a time only).
   Refusals show W19 or D881's lines (we couldn't check it was you / the ways to sign in may have changed / couldn't
   do this just now) with the code for support.
+- **The offer's screen** (`email-page.ts` `showBackupOffer`, the Tech Lead's wording D1084, confirmed 2026-12-16):
+  **Add a backup?**, the box "Your wallet in {App} at {address}" (not "Signed in to": the offer can show at `leave`,
+  before the chain step has finished), W13 or W14, **Add Google as backup**, **Add email as backup** (when the app has
+  email), **Not now** and, from the second showing, **Don't ask again**. The screens after a choice keep W12 ("Add a
+  backup") and "Signing in to". The sign-up's offer and a link task's first screen use the same title and buttons
+  (`BACKUP_TEXT.offerHeading`, `offerGoogle`, `offerEmail`).
 - **How often**: this browser shows the offer at most once every 7 days (`localStorage` `hana.bk`: `{at, n, never}`,
   no key, id or address); **Don't ask again** (W16) from the second showing. **Not now** (W15) at `leave` leaves as
   D990; at `done` it answers `keep`. `passkey-page.ts` hands a `leave` with a due offer to `/login/email` instead of
@@ -3072,8 +3085,9 @@ the sign-in window:
   `signupBackup: true` (core: only with `passkey` and `email` among `methods`). One provider, a failure, a
   disagreement or a late read is no offer. A true read is kept for the vault's life. The contract test
   `the_v7_mark_the_window_gates_on_comes_with_signup_link` pins that a v7 build has `signup_link`.
-- **The window**: after `create()`, `passkey-page.ts` shows W12 with W13 (W14 when the create's authenticator data
-  has the BE bit clear, `madeDeviceBound`), "Continue with email" and "Not now" (W15: the sign-up as before).
+- **The window**: after `create()`, `passkey-page.ts` shows "Add a backup?" (W12 as a question, D1084) with W13 (W14
+  when the create's authenticator data has the BE bit clear, `madeDeviceBound`), "Add email as backup" and "Not now"
+  (W15: the sign-up as before).
   Email stores the email context with `proof: {purpose: 'signup_backup', commitment}` (the sign-up's session and
   `passkeyIk`, the new passkey's identity key) and `signup` (the passkey's public id, algorithm and key, its BE flag
   and the proof's end), keeps the login's entry, and goes to `/login/email`. There the code step runs under W12 for

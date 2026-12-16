@@ -2410,7 +2410,7 @@ when the env has an email issuer (`EMAIL_ISS`) and `("email", "hana-home")` is a
 `homeGate` applies, D494), and only while the env's `EMAIL_ISSUER_URL`, when set, is an http(s) URL (D669); an API from before H10 sends no field and the page reads it as `false`. `passkeySignIn` (passkey piece 6-6, D1039) is
 sent **only with `PASSKEYS=on`**, so with the switch off the answer is byte for byte as before; then it is `true` only
 while `("passkey", "hana-home")` is an exit client in force (the rule `homeGate` applies to a passkey proof, D1032), and
-the page offers "Continue with a passkey" only when it is exactly `true` (and the build has a passkey domain on the
+the page offers "Sign in with a passkey" only when it is exactly `true` (and the build has a passkey domain on the
 auth origin's host). Failures: `429 rate_limited`, `502 near_unavailable`, `503 rate_limiter_unavailable`.
 
 **The identity (`homeGate`).** Every later `/v1/home/*` call sends `x-hana-home`: `b64url(json {jwt, key, expiresAtMs, salt,

@@ -266,8 +266,12 @@ export const GUIDE_PARTS = [
     // The sample's @mysten/sui objects, as far as it uses them (the pack check installs no Sui package).
     prelude: [
       'declare const button: HTMLButtonElement;',
+      'declare const tokenButton: HTMLButtonElement;',
+      'declare const recipient: string;',
       'declare const bytes: Uint8Array;',
-      'declare const client: { executeTransaction(o: { transaction: Uint8Array; signatures: string[] }): Promise<unknown> };',
+      'type Coin = { objectId: string; version: string; digest: string; balance: string };',
+      'declare const client: { executeTransaction(o: { transaction: Uint8Array; signatures: string[] }): Promise<unknown>; listCoins(o: { owner: string; coinType?: string }): Promise<{ objects: Coin[] }>; getReferenceGasPrice(): Promise<{ referenceGasPrice: string }> };',
+      'declare class Transaction { setSender(a: string): void; mergeCoins(destination: unknown, sources: unknown[]): unknown; moveCall(o: { target: string; typeArguments: string[]; arguments: unknown[] }): unknown; object(id: unknown): unknown; pure: { u64(v: bigint): unknown; address(a: string): unknown }; build(o: { client: unknown }): Promise<Uint8Array> }',
       'declare function verifyOnServer(bytes: string, signature: string, address: string): Promise<void>;',
     ],
   },

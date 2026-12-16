@@ -2590,6 +2590,7 @@ hana.addresses;          // { stellar, evm, near, sui } where Sui is on
 | Call | What | Popup | Resolves |
 |---|---|---|---|
 | `hana.sui.signTransaction({ network: 'testnet', transaction })` | signs a plain SUI send on Sui testnet | yes | `{ bytes, signature, digest }` |
+| `hana.sui.tokenSend({ coinType, to, amount, coins, gasPrice, gasBudget, gasPayment, epoch })` | builds a token send for `signTransaction` (sends nothing) | no | the transaction's bytes (`Uint8Array`), synchronously |
 | `hana.sui.signPersonalMessage({ message })` | signs readable text as a Sui personal message | yes | `{ bytes, signature }` (base64) |
 
 For now Journear signs **one kind of Sui transaction: a plain SUI send on Sui testnet.** That is one split of the gas
@@ -2622,6 +2623,96 @@ button.onclick = async () => {
   await client.executeTransaction({ transaction: Uint8Array.from(atob(signed), (c) => c.charCodeAt(0)), signatures: [signature] });
 };
 ```
+
+**Sui token sends aren't on yet.** They need Journear's check of the send, which isn't on in any environment yet:
+until Journear tells you it is on for yours, `signTransaction` refuses every token send before the window opens
+(`4100`, `sui_token_check_off`). You can build and test your code now.
+
+A token send moves a token other than SUI, such as USDC, from the user to another address. Journear signs one shape
+only: the user's coins of the token merged into one if there are several, then one call to Sui's own
+`0x2::pay::split_and_transfer<T>`. So the token, the amount and the recipient are all in what the user signs. The fee
+is in SUI, from the user's SUI coins or their SUI address balance. The shape `@mysten/sui` builds by default
+(`coinWithBalance`, or `splitCoins` of a token coin then `transferObjects`) names no token, so it is refused.
+
+`hana.sui.tokenSend` builds that transaction for you, so you need no Sui library to build it (you still read the
+coins and the gas price from a testnet RPC):
+
+| Argument | What |
+|---|---|
+| `coinType` | the token's type, `0x…::module::NAME`. USDC on Sui testnet is `0xa1ec7fc00a6f40db9693ad1415d0c193ad3906494428cf252621037bd7117e29::usdc::USDC` |
+| `to` | the recipient's address, `0x` and 64 hex characters (a shorter one is refused, never padded) |
+| `amount` | in the token's smallest units, 1 up to 2^64−1: `1_000_000n` is 1 USDC (6 decimals). A `bigint`, a safe integer `number` (up to 2^53−1) or a string of digits, as are the numbers below |
+| `coins` | the user's coins of the token, 1 to 32, that together hold at least `amount`: `{ objectId, version, digest }` each, as `listCoins` lists them |
+| `gasPrice` | in MIST: the reference gas price (`getReferenceGasPrice`) |
+| `gasBudget` | the most the fee may be, in MIST (the window shows it as the max fee): `10_000_000n` is 0.01 SUI |
+| `gasPayment` | the user's SUI coins that pay the fee (at most 32), or `[]` when the user's SUI is in their address balance instead (`getBalance` shows it as `addressBalance`) |
+| `epoch` | the current epoch (`getCurrentSystemState`), needed only when `gasPayment` is `[]`: the transaction is then valid in this epoch and the next |
+
+It returns the transaction's bytes as a `Uint8Array` (pass them straight to `signTransaction`). It is synchronous and
+sends nothing: it reads no network and signs nothing. It throws `-32602` for arguments of the wrong form, with one
+of these messages: `tokenSend takes { coinType, to, amount, coins, gasPrice, gasBudget, gasPayment, epoch }`, `amount
+must be a whole number of units above 0`, `coins must be 1 to 32 object references`, `epoch is needed when gasPayment
+is empty`. It throws `4100` (`data.reason` as below) for a send Journear would refuse anyway, so you find out before
+the click; and `4100` while logged out or where Sui is off. Sending the whole balance works: the user keeps an empty
+coin.
+
+Before the click, with the same testnet `client` as above:
+
+```ts
+const USDC = '0xa1ec7fc00a6f40db9693ad1415d0c193ad3906494428cf252621037bd7117e29::usdc::USDC';
+const owner = hana.sui.address as string;
+const { objects: usdcCoins } = await client.listCoins({ owner, coinType: USDC });
+const { objects: suiCoins } = await client.listCoins({ owner });
+const { referenceGasPrice } = await client.getReferenceGasPrice();
+const tokenTx = hana.sui.tokenSend({
+  coinType: USDC,
+  to: recipient,                   // their address
+  amount: 2_500_000n,              // 2.5 USDC
+  coins: usdcCoins.slice(0, 32),   // together at least the amount
+  gasPrice: referenceGasPrice,
+  gasBudget: 10_000_000n,          // at most 0.01 SUI
+  gasPayment: suiCoins.slice(0, 1),
+});
+```
+
+In the click, as for a plain SUI send:
+
+```ts
+tokenButton.onclick = async () => {
+  const { bytes: signed, signature } = await hana.sui.signTransaction({ network: 'testnet', transaction: tokenTx });
+  await client.executeTransaction({ transaction: Uint8Array.from(atob(signed), (c) => c.charCodeAt(0)), signatures: [signature] });
+};
+```
+
+If you already use `@mysten/sui`, you can build the same transaction with it instead; `tx.build` then fills in the
+gas. Journear signs a fee paid from at most 32 SUI coins (`sui_too_many_gas_coins`), and `tx.build` may pick up to
+256 for a user with many small ones: then pass yours with `tx.setGasPayment(suiCoins.slice(0, 32))`.
+
+```ts
+const tx = new Transaction();
+tx.setSender(owner);
+const ids = usdcCoins.slice(0, 32).map((c) => c.objectId);
+if (ids.length > 1) tx.mergeCoins(ids[0], ids.slice(1));
+tx.moveCall({ target: '0x2::pay::split_and_transfer', typeArguments: [USDC], arguments: [tx.object(ids[0]), tx.pure.u64(2_500_000n), tx.pure.address(recipient)] });
+const recipeBytes = await tx.build({ client });
+```
+
+Anything else is refused before the window opens (`4100`, `data.reason`):
+
+| `data.reason` | Why |
+|---|---|
+| `sui_token_no_type` | a token coin split and sent with no step that names the token (`coinWithBalance`, `splitCoins` then `transferObjects`) |
+| `sui_token_no_amount` | a whole coin sent with no amount (`transferObjects` of a coin, `pay::join_vec_and_transfer`) |
+| `sui_token_address_balance` | the token comes from the user's address balance, not their coins (not signed yet) |
+| `sui_token_is_sui` | the token is SUI (send SUI as a plain SUI send) |
+| `sui_not_a_token_send` | a `split_and_transfer` with anything else in the transaction: extra steps or inputs, a coin listed twice or also paying the fee |
+| `sui_token_too_many_coins` | more than 32 coins |
+| `sui_token_bad_recipient` | the recipient is one of the transaction's coins, the token's own package, or a Sui system address (below `0x10000`): tokens sent there are lost |
+| `sui_token_send_to_self`, `sui_token_zero_amount` | to the user's own address, or 0 units |
+| `sui_coin_unknown` | the coins aren't the user's on Sui testnet at that version (build it again from a testnet RPC) |
+| `sui_token_check_off` | token sends aren't on in this environment yet |
+
+A token Journear doesn't list still works: the window shows its amount as "units of an unlisted token".
 
 **Messages.** `hana.sui.signPersonalMessage({ message })` signs `message` as every Sui wallet signs a personal
 message (Sui's personal-message intent, so the signature can never be a transaction's). `message` is a `Uint8Array`,

@@ -115,18 +115,22 @@ export class SolanaView {
 
   /**
    * One provider's answer: whether `blockhash` is current on it (isBlockhashValid at `processed`). Asked with its
-   * genesis hash every time (both at once): a provider re-pointed at another cluster mid-page is caught at the next
-   * request, not trusted from an earlier answer.
+   * genesis hash every time: a provider re-pointed at another cluster mid-page is caught at the next request, not
+   * trusted from an earlier answer. The two calls go one after the other, never at once (Solana phase 2: a keyless
+   * provider may allow one request at a time and answer a second with 429); the genesis hash first, and nothing else
+   * is asked of a provider that isn't devnet.
    */
   private async validOn(url: string, blockhash: string): Promise<boolean> {
-    const [genesis, r] = await Promise.all([this.call(url, 'getGenesisHash', []), this.call(url, 'isBlockhashValid', [blockhash, { commitment: 'processed' }])]);
+    const genesis = await this.call(url, 'getGenesisHash', []);
     if (genesis !== SOLANA_DEVNET_GENESIS_HASH) throw new SolanaRpcUnavailable('Solana RPC: the provider is not on devnet');
+    const r = await this.call(url, 'isBlockhashValid', [blockhash, { commitment: 'processed' }]);
     if (!isObj(r) || typeof r.value !== 'boolean') throw new SolanaRpcUnavailable('Solana RPC: isBlockhashValid answered out of shape');
     return r.value;
   }
 
   /**
-   * Whether `blockhash` is a current devnet blockhash on every provider: 'valid' only when all of them say so;
+   * Whether `blockhash` is a current devnet blockhash on every provider (the providers side by side, each one's calls
+   * in turn): 'valid' only when all of them say so;
    * 'not_valid' when every one answered and one said no. Throws SolanaRpcUnavailable when any provider fails (or is
    * not devnet): no single answer can stand in for a missing one.
    */

@@ -4130,6 +4130,31 @@ handshake removes the frame and closes its port, as `destroy()` does.
   build without the switch (its own check); a provider's answer is read up to 16 KiB; no Solana kind is auto-approved;
   an export's `key_exported` row names `solana` (to an API that lists it in `walletChains`; migration 0052); the export shows base58(seed ‖ public key) only in a build with the
   switch (the window refuses a Solana context otherwise, `config_mismatch`).
+- Solana test run, phase 2 (D1104, D1109; built, switched off in every env): only with the manifest's `solana.preview`
+  block beside `solana` (so a testnet `local*`/`sandbox*` env only; no checked-in manifest has it). The approval window
+  test-runs a plain SOL send with two providers and **backs nothing**: the vault's devnet check gates signing, the
+  test run never holds Approve, never changes the digest or the signed bytes, and is silent unless something is
+  wrong (anything but the card's exact change, i.e. the sender exactly −amount −fee and the recipient exactly
+  +amount; it would fail; or the two disagree; every line an existing one). One provider's answer alone is never
+  shown: both must answer, on devnet's genesis hash, and agree on error-or-none and on every watched account before
+  and after (`agreeSolanaReads`), else nothing (unavailable) or the amber "didn't agree" line. **A lying or failing
+  provider can hide the window's warnings** (as if the switch were off): it can make the first run unavailable, and
+  it can make Approve's re-check pass a press the other provider would have stopped (the re-check asks again only when
+  both now say it fails). It can also show a needless amber or red line. It can't change what is signed. What leaves
+  the browser: to each of the two providers named in the build (only `/approve`'s CSP names them; the vault's never
+  does), the sender's and recipient's addresses and the unsigned transaction (a zero signature), with no credentials,
+  referrer or cache, and nothing of the app (no app name, origin or Support ID). The providers learn that this address
+  is about to send this amount (everyone learns it once it is sent; the user may still reject). Row 7.24 (two
+  providers from two companies outside `local*`/`sandbox*` envs) is in the manifest check (`solana.rpcFallback`
+  required, another registrable domain).
+  **Known gap: any web page can silence the run** (security review of PR 466, confirmed live). OnFinality's keyless
+  endpoint allows one request a second per IP and answers any origin (`Access-Control-Allow-Origin: *`). Any page
+  open in the user's browser (or any program on the same IP) can call it about once a second. The window's call then
+  gets 429, so does its one retry, and the run goes silent (unavailable shows nothing). Accepted while the test run
+  backs nothing beyond a plain SOL send, whose card already says exactly what moves; **before it backs anything more
+  (token sends, other programs, gating signing) it must not be silenceable this way** (mainnet-readiness row 7.27:
+  keyed or per-user-limited providers, or a visible "couldn't check" when unavailable). Whether unavailable should
+  stay silent is for the Tech Lead (D1109 point 9).
 - The approval popup decodes every Stellar operation field by field (`packages/core/src/decode/stellar.ts`; no
   operation is shown as raw XDR only). Account-control operations (a `setOptions` signer, threshold or master-weight
   change, `accountMerge`) get a red banner at the top of the transaction and a warning per operation naming the new

@@ -40,6 +40,34 @@ describe('SolanaView.devnetBlockhash', () => {
     ]);
   });
 
+  it('one call after the other per provider, never two at once (phase 2); the providers side by side', async () => {
+    let open = 0;
+    let most = 0;
+    const order: string[] = [];
+    const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const b = JSON.parse(String(init?.body)) as { id: number; method: string };
+      order.push(`${String(input)} ${b.method}`);
+      if (String(input) === A) {
+        open++;
+        most = Math.max(most, open);
+        await new Promise((r) => setTimeout(r, 5));
+        open--;
+      }
+      return devnet(true)(b.method, b.id) as Response;
+    }) as typeof fetch;
+    expect(await new SolanaView([A, B], fetchFn).devnetBlockhash(HASH)).toBe('valid');
+    expect(most).toBe(1);
+    expect(order.filter((o) => o.startsWith(A))).toEqual([`${A} getGenesisHash`, `${A} isBlockhashValid`]);
+    // B's first call didn't wait for A's two.
+    expect(order.indexOf(`${B} getGenesisHash`)).toBeLessThan(order.indexOf(`${A} isBlockhashValid`));
+  });
+
+  it('asks nothing more of a provider that isn’t devnet', async () => {
+    const f = fake({ [A]: (m, id) => (m === 'getGenesisHash' ? ok(id, '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d') : ok(id, { value: true })) });
+    await expect(new SolanaView([A], f.fetchFn).devnetBlockhash(HASH)).rejects.toBeInstanceOf(SolanaRpcUnavailable);
+    expect(f.calls.map((c) => c.method)).toEqual(['getGenesisHash']);
+  });
+
   it.each<[string, Answer]>([
     ['a network failure', () => 'throw'],
     ['an HTTP error', () => new Response('{}', { status: 429 })],

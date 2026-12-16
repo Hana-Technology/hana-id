@@ -347,8 +347,11 @@ export const PORT_METHODS = [
   /**
    * Sui: sent only by an SDK of SUI_SDK_MIN or later, to a vault that reported a Sui address (a build with the
    * manifest's `sui` switch on). Phase 1 signs a plain SUI send on testnet only; every other transaction is refused.
+   * A personal message (phase 2a) is signed only as readable text (sui/message.ts); everything else is refused before
+   * any window.
    */
   'sui_signTransaction',
+  'sui_signPersonalMessage',
   /**
    * The page asks for addresses before the wallet's key has confirmed them (`{mode: 'read-only'}`), for reading only.
    * Sent only by an SDK of 0.6.0 or later whose page set `unconfirmedAddresses: 'read-only'`, once the
@@ -375,6 +378,7 @@ export const SIGN_METHODS = [
   'solana_signTransaction',
   'sui_signTransaction',
   'solana_signMessage',
+  'sui_signPersonalMessage',
 ] as const satisfies readonly PortMethod[];
 
 export type SignMethod = (typeof SIGN_METHODS)[number];
@@ -446,6 +450,12 @@ export interface PortParamsMap {
    * to the sign cap (an empty one included) so the vault can say why it refuses one.
    */
   solana_signMessage: { message: string };
+  /**
+   * `message`: base64 of the message bytes (Sui hashes them under its personal-message intent; the vault adds nothing
+   * else). Signed only when they are readable text, 1 to SUI_MESSAGE_MAX_BYTES bytes; the port takes any size up to
+   * the sign cap (an empty one included) so the vault can say why it refuses one.
+   */
+  sui_signPersonalMessage: { message: string };
   hana_unconfirmedAddresses: { mode: 'read-only' };
 }
 
@@ -601,6 +611,7 @@ const PARAMS: { [M in PortMethod]: (p: unknown) => PortParamsMap[M] | null } = {
       ? { network: p.network, transaction: p.transaction }
       : null,
   solana_signMessage: (p) => (isPlainObject(p) && exactKeys(p, ['message']) && (p.message === '' || isBase64(p.message, XDR_MAX)) ? { message: p.message as string } : null),
+  sui_signPersonalMessage: (p) => (isPlainObject(p) && exactKeys(p, ['message']) && (p.message === '' || isBase64(p.message, XDR_MAX)) ? { message: p.message as string } : null),
   hana_unconfirmedAddresses: (p) => (isPlainObject(p) && exactKeys(p, ['mode']) && p.mode === 'read-only' ? { mode: 'read-only' } : null),
 };
 
@@ -668,7 +679,7 @@ export interface PortAddresses {
 }
 
 /**
- * The first SDK version that takes `sui` in PortAddresses and sends sui_signTransaction and
+ * The first SDK version that takes `sui` in PortAddresses and sends sui_signTransaction, sui_signPersonalMessage and
  * `hana_export({chain: 'sui'})`: the same release as Solana's. The vault adds `sui` to the addresses only for an SDK
  * whose `hana:hello` names this version or later.
  */
@@ -879,6 +890,11 @@ export interface PortResultMap {
    */
   sui_signTransaction: { bytes: string; signature: string; digest: string };
   /**
+   * The signer's Sui address and `signature`, base64 of Sui's serialized signature (0x00 ‖ signature ‖ public key)
+   * over the personal-message digest of the bytes as they were sent.
+   */
+  sui_signPersonalMessage: { address: string; signature: string };
+  /**
    * `enabled`: whether this app may receive unconfirmed addresses (Journear's staff switched it on, and the SDK is new
    * enough). False changes nothing else: sign-in works as without the request.
    */
@@ -1017,6 +1033,7 @@ const RESULTS: { [M in PortMethod]: (r: unknown) => boolean } = {
   solana_signTransaction: (r) => isPlainObject(r) && exactKeys(r, ['signature', 'signedTransaction']) && isBase58Signature(r.signature) && isBase64(r.signedTransaction, SOLANA_TX_BASE64_MAX),
   sui_signTransaction: (r) => isPlainObject(r) && exactKeys(r, ['bytes', 'signature', 'digest']) && isBase64(r.bytes, SUI_TX_BASE64_MAX) && isSuiSignature(r.signature) && isBase58Hash(r.digest),
   solana_signMessage: (r) => isPlainObject(r) && exactKeys(r, ['address', 'signature']) && isAddressFor('solana', r.address) && isBase58Signature(r.signature),
+  sui_signPersonalMessage: (r) => isPlainObject(r) && exactKeys(r, ['address', 'signature']) && isAddressFor('sui', r.address) && isSuiSignature(r.signature),
   hana_unconfirmedAddresses: (r) => isPlainObject(r) && exactKeys(r, ['enabled']) && typeof r.enabled === 'boolean',
 };
 
@@ -1678,6 +1695,7 @@ export const APPROVAL_KIND: Readonly<Record<SignMethod, ApprovalKind>> = {
   solana_signTransaction: 'solana_tx',
   sui_signTransaction: 'sui_tx',
   solana_signMessage: 'solana_message',
+  sui_signPersonalMessage: 'sui_message',
 };
 const isApprovalKind = (v: unknown): v is ApprovalKind => (APPROVAL_KINDS as readonly unknown[]).includes(v);
 
@@ -2009,6 +2027,8 @@ export function approvalChain(request: Extract<PortRequest, { method: SignMethod
  *   {suiNetwork}
  * - solana_signMessage: the message bytes, what Ed25519 signs as they are, no context (a message names no network);
  *   the vault refuses any the message rule refuses (solana/message.ts) before any popup
+ * - sui_signPersonalMessage: the message bytes (their personal-message intent digest is what Ed25519 signs), no
+ *   context; the vault refuses any the message rule refuses (sui/message.ts) before any popup
  * - evm_sendSponsored: none here. Its subject (`@hana-id/core/evm-sponsor` encodeSponsorSubject, context {chainId})
  *   holds what the vault chooses (the delegate, the relayer, the nonces, the deadline, the gas floor) from the API's
  *   prepare answer and its own build manifest, so the vault builds it (sponsoredApprovalContent); this throws.
@@ -2045,6 +2065,7 @@ export function approvalContent(request: Extract<PortRequest, { method: SignMeth
     case 'sui_signTransaction':
       return { bytes: base64Decode(request.params.transaction), context: { suiNetwork: request.params.network } };
     case 'solana_signMessage':
+    case 'sui_signPersonalMessage':
       return { bytes: base64Decode(request.params.message), context: {} };
     case 'evm_sendSponsored':
       throw new Error('A sponsored action’s approval subject is built by the vault (sponsoredApprovalContent)');

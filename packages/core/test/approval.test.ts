@@ -128,6 +128,7 @@ describe('approval subject validation', () => {
       ['solana_tx', 'solana'],
       ['solana_message', 'solana'],
       ['sui_tx', 'sui'],
+      ['sui_message', 'sui'],
     ]);
   });
 
@@ -219,6 +220,7 @@ describe('approval subject validation', () => {
       ['solana_tx', 'solanaNetwork'],
       ['solana_message', 'none'],
       ['sui_tx', 'suiNetwork'],
+      ['sui_message', 'none'],
     ]);
   });
 

@@ -214,6 +214,7 @@ export function mainnetOfRequest(request: Extract<PortRequest, { method: SignMet
       // transaction's gas coins on the env's testnet provider before any popup.
       return null;
     case 'solana_signMessage':
+    case 'sui_signPersonalMessage':
       // A message names no network (as personal_sign and NEP-413).
       return null;
   }

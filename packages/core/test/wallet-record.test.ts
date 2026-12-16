@@ -24,7 +24,7 @@ import { messageOf, legacyWire, transfer as solTransfer } from './solana-fixture
 import { PublicKey } from '@solana/web3.js';
 import { verifyPersonalMessageSignature } from '@mysten/sui/verify';
 import { Ed25519PublicKey } from '@mysten/sui/keypairs/ed25519';
-import { decodeSuiTransactionData, signSuiTransfer, suiPlainSend } from '../src/sui/index.ts';
+import { SUI_MESSAGE_REFUSALS, classifySuiMessage, decodeSuiTransactionData, signSuiPersonalMessage, signSuiTransfer, suiPersonalMessageSigningDigest, suiPlainSend } from '../src/sui/index.ts';
 import { plainData, serialize, RECIPIENT as SUI_RECIPIENT } from './sui-fixtures.ts';
 import { base58 } from '@scure/base';
 import { sep53MessageHash, stellarTransactionHash, verifyStellarSignature } from '../src/signers/stellar.ts';
@@ -617,6 +617,27 @@ describe('the Sui record', () => {
     const seed = withChainKey(PRK, 'sui', 0, (k) => Uint8Array.from(k));
     try {
       const signed = signSuiTransfer(seed, tx);
+      expect(verifyWalletRecord(CTX, 'sui', { address: ADDR.sui, signature: Uint8Array.from(Buffer.from(signed.signature, 'base64')) })).toBeNull();
+    } finally {
+      seed.fill(0);
+    }
+  });
+
+  it('is never signed as a Sui personal message, and no personal-message signature is a record (phase 2a)', async () => {
+    // The message rule refuses the statement (it starts with "hana-id"), so the signer never signs it as a message.
+    expect(classifySuiMessage(statement)).toEqual({ ok: false, reason: 'sui_message_reserved', message: SUI_MESSAGE_REFUSALS.sui_message_reserved });
+    const seed = withChainKey(PRK, 'sui', 0, (k) => Uint8Array.from(k));
+    try {
+      expect(() => signSuiPersonalMessage(seed, statement)).toThrow(SUI_MESSAGE_REFUSALS.sui_message_reserved);
+      // Even signed at the primitive (past the rule), a personal-message signature over the statement is not a record:
+      // it is over the statement's 32-byte intent digest, not the statement.
+      const pk = ed25519.getPublicKey(seed);
+      const asMessage = Uint8Array.from([0, ...ed25519.sign(suiPersonalMessageSigningDigest(statement), seed), ...pk]);
+      expect(verifyWalletRecord(CTX, 'sui', { address: ADDR.sui, signature: asMessage })).toBeNull();
+      // ...though @mysten/sui accepts it as the personal message it is: the two are told apart by what is signed.
+      await expect(verifyPersonalMessageSignature(statement, Buffer.from(asMessage).toString('base64'), { offline: true, address: ADDR.sui })).resolves.toBeDefined();
+      // A real personal-message signature from the signer is not a record either.
+      const signed = signSuiPersonalMessage(seed, new TextEncoder().encode('Sign in to Partner'));
       expect(verifyWalletRecord(CTX, 'sui', { address: ADDR.sui, signature: Uint8Array.from(Buffer.from(signed.signature, 'base64')) })).toBeNull();
     } finally {
       seed.fill(0);

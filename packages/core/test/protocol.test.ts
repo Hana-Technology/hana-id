@@ -72,6 +72,7 @@ const VALID_PARAMS: Record<(typeof PORT_METHODS)[number], unknown> = {
   solana_signTransaction: { network: 'devnet', transaction: base64Encode(PLAIN_LEGACY()) },
   sui_signTransaction: { network: 'testnet', transaction: base64Encode(SUI_PLAIN()) },
   solana_signMessage: { message: base64Encode(new TextEncoder().encode('Hello from Solana')) },
+  sui_signPersonalMessage: { message: base64Encode(new TextEncoder().encode('Hello from Sui')) },
 };
 
 describe('port requests', () => {

@@ -11,8 +11,8 @@
 // `<script>` or `<link rel="stylesheet">`, the tags carrying `data-hana` (LOAD_WATCH_ATTR; not a modulepreload link,
 // a font, an image or a tag someone else added). On the first one, before the page started: `failed`; then, unless `sessionStorage['hana:load-retry']` is
 // already this path (or storage refuses), it sets that mark, waits 1 s (and, while the browser says it is offline,
-// up to 10 s more for `online`) and reloads the window once. Otherwise it shows `#load-failed` ("Couldn’t load." and a
-// "Try again" button that reloads on each click). It reads no fragment, holds nothing, posts and fetches nothing.
+// up to 10 s more for `online`) and reloads the window once. Otherwise it fills and shows `#load-failed` ("Couldn’t
+// load." and a "Try again" button that reloads on each click; a healthy page's `#load-failed` is empty). It reads no fragment, holds nothing, posts and fetches nothing.
 //
 // Why "once" can't loop: a reload needs a failure and no mark for this path; the mark is set before every reload and
 // removed only by a page whose module ran (`pageStarted`, which every entry calls first). A started page can't trigger
@@ -42,18 +42,26 @@ export const LOAD_OFFLINE_WAIT_MS = 10_000;
  */
 export const LOAD_WATCH_ATTR = 'data-hana';
 
-/** The id of the static line the watcher un-hides (pageHtml writes it, hidden, beside `#app`). */
+/**
+ * The id of the line's empty, hidden place (pageHtml writes it beside `#app`). Only the watcher fills it, on a failure:
+ * a healthy page has no line and no extra button in its document.
+ */
 export const LOAD_FAILED_ID = 'load-failed';
 
 /** D1118 wording (the Tech Lead's answer A): the line and the button. "Try again" is the windows' existing one. */
 export const LOAD_FAILED_TEXT = Object.freeze({ line: 'Couldn’t load.', button: 'Try again' });
+
+/** A JavaScript string literal of `text` in ASCII only (the watcher's bytes are ASCII: `\u2019` for the apostrophe). */
+const jsText = (text: string): string => `'${[...text].map((c) => (c === "'" || c === '\\' || c.charCodeAt(0) > 126 || c.charCodeAt(0) < 32 ? `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}` : c)).join('')}'`;
 
 /** The watcher's source, exactly the bytes between `<script>` and `</script>`. */
 export const LOAD_WATCH_JS =
   `(function(){var w=window,d=document,K='${LOAD_RETRY_KEY}';if(w.__hanaLoad)return;var s={failed:false,started:false};w.__hanaLoad=s;` +
   `function reload(){w.location.reload()}` +
   `function line(){var e=d.getElementById('${LOAD_FAILED_ID}');if(!e){d.addEventListener('DOMContentLoaded',line);return}` +
-  `e.hidden=false;var b=e.querySelector('button');if(b&&!b.__hanaBound){b.__hanaBound=true;b.addEventListener('click',reload)}}` +
+  `if(!e.firstChild){var p=d.createElement('p');p.textContent=${jsText(LOAD_FAILED_TEXT.line)};var b=d.createElement('button');` +
+  `b.type='button';b.className='jp-btn jp-btn-primary';b.textContent=${jsText(LOAD_FAILED_TEXT.button)};b.addEventListener('click',reload);` +
+  `e.appendChild(p);e.appendChild(b)}e.hidden=false}` +
   `function retry(){if(navigator.onLine!==false){reload();return}var done=false;` +
   `var t=setTimeout(function(){if(!done){done=true;line()}},${LOAD_OFFLINE_WAIT_MS});` +
   `w.addEventListener('online',function(){if(!done){done=true;clearTimeout(t);reload()}})}` +
@@ -70,7 +78,7 @@ export const LOAD_WATCH_JS =
  * and the build (build-auth-pages.ts) refuses to write a page whose inline script hashes to anything else. apps/api
  * src/pages/host.ts AUTH_SCRIPT_HASH carries the same value for the header policy (its test pins the two equal).
  */
-export const LOAD_WATCH_HASH = "'sha256-7EK28zqRHrAUMFtgZGpRh/nXSM4LG+QcQ6VRsku69Bo='";
+export const LOAD_WATCH_HASH = "'sha256-7WKqN9g6a28+12bt+nukWqrU52PqpRgzIJQMt/Il+gY='";
 
 /** What the watcher leaves on the window. */
 interface LoadState {

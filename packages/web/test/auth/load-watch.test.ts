@@ -46,20 +46,47 @@ function load(opts: { path?: string; store?: Storage & { map: Map<string, string
       win.listeners.push({ type, fn, capture });
     },
   };
-  const clicks: Listener[] = [];
-  const button = {
-    nodeName: 'BUTTON',
-    addEventListener: (type: string, fn: Listener) => {
-      if (type === 'click') clicks.push(fn);
-    },
-    click: () => clicks.forEach((f) => f({})),
+  /** An element the watcher makes (document.createElement): what it sets, and its click listeners. */
+  type Made = { nodeName: string; type?: string; className?: string; textContent?: string; listeners: Listener[]; click: () => void; addEventListener: (type: string, fn: Listener) => void };
+  const made = (tag: string): Made => {
+    const m: Made = {
+      nodeName: tag.toUpperCase(),
+      listeners: [],
+      addEventListener: (type: string, fn: Listener) => {
+        if (type === 'click') m.listeners.push(fn);
+      },
+      click: () => m.listeners.forEach((f) => f({})),
+    };
+    return m;
   };
-  const line = { id: LOAD_FAILED_ID, hidden: true, querySelector: (sel: string) => (sel === 'button' ? button : null) };
+  // The line's place as pageHtml writes it: empty and hidden; the watcher fills it.
+  const children: Made[] = [];
+  const line = {
+    id: LOAD_FAILED_ID,
+    hidden: true,
+    children,
+    get firstChild() {
+      return children[0] ?? null;
+    },
+    appendChild: (c: Made) => {
+      children.push(c);
+      return c;
+    },
+  };
   let lineInDom = opts.lineInDom ?? true;
   const docListeners: { type: string; fn: Listener }[] = [];
   const doc = {
     getElementById: (id: string) => (id === LOAD_FAILED_ID && lineInDom ? line : null),
     addEventListener: (type: string, fn: Listener) => docListeners.push({ type, fn }),
+    createElement: (tag: string) => made(tag),
+  };
+  /** The line's button, once the watcher made it. */
+  const button = {
+    click: () => {
+      const b = children.find((c) => c.nodeName === 'BUTTON');
+      if (!b) throw new Error('no button yet');
+      b.click();
+    },
   };
   const nav = { onLine: opts.online ?? true };
   // The page's globals, as the browser gives them to an inline classic script.
@@ -110,6 +137,23 @@ describe('D1118: the load watcher', () => {
     vi.advanceTimersByTime(60_000);
     expect(p.reload).toHaveBeenCalledTimes(1);
     expect(p.line.hidden).toBe(true);
+  });
+
+  it('a healthy page’s line is empty; the watcher writes the words and one button only when it shows the line, once', () => {
+    const store = storage();
+    const healthy = load({ store });
+    expect(healthy.line.children).toEqual([]);
+    healthy.fail(SCRIPT);
+    vi.advanceTimersByTime(60_000);
+    // A reload, not the line: still empty.
+    expect(healthy.line.children).toEqual([]);
+    const again = load({ store });
+    again.fail(SCRIPT);
+    expect(again.line.hidden).toBe(false);
+    expect(again.line.children.map((c) => [c.nodeName, c.textContent, c.type ?? null, c.className ?? null])).toEqual([
+      ['P', 'Couldn’t load.', null, null],
+      ['BUTTON', 'Try again', 'button', 'jp-btn jp-btn-primary'],
+    ]);
   });
 
   it('a second failure with the mark set: no reload; the line shows; its button reloads once per click', () => {

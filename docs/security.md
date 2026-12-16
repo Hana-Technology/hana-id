@@ -3633,7 +3633,8 @@ What the vault holds to (`architecture.md` "Instant sign-in: the vault's early c
   (`data-hana`: a script or stylesheet an extension adds can't make a page reload or show the line), and does nothing
   if `window.__hanaLoad` already exists; its only effects are one `location.reload()` of a
   page whose module never ran (a mark per path in `sessionStorage`, set before the reload and cleared only by a page
-  that started), and un-hiding the static "Couldn’t load." line, whose button reloads on a click. A reloaded
+  that started), and writing the "Couldn’t load." line and its button (which reloads on a click) into the page's empty, hidden
+  `#load-failed` and showing it (text only, no markup). A reloaded
   `/login/callback` can't relay twice: the failed document never ran, the login entry is single use, the relay slot is
   write-once (`docs/architecture.md` "When a window's files fail to load"). While the line shows on `/login/callback`
   (its files failed twice), Google's token stays in that window's URL fragment, in a window that runs no other script,

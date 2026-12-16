@@ -1131,8 +1131,8 @@ never a connection string or a driver's message.
 **Who it reaches.** The copy is written only for apps whose `created_by_kind` is `platform`, live, of an org whose
 platform switch is on, and only with the org and scope of that app's own row (an org switched off keeps its open rows
 open, never frozen: only rows a run has just recomputed are made final): a ledger row naming an app under another
-org is dropped by the D1 statement's join, and the function filters every source by the org it is asked for. Nothing
-reads the copy yet (phase 2's platform read, Sodax only, D1132); billing never reads it (statements read the ledger).
+org is dropped by the D1 statement's join, and the function filters every source by the org it is asked for. The
+platform usage report (below) reads the copy; billing never reads it (statements read the ledger).
 
 **What can go wrong.** Writing the copy is the API's (its D1 binding) and staff's backfill (`admin <env> usage:rollup`,
 the ledger as usage_admin): neither can make a final row change (a trigger refuses any update or replace of one) or
@@ -1155,6 +1155,38 @@ Hyperdrive connection and about 2 ms at worst (`docs/operations.md` "Per-app usa
 same run's owner-allowance and relay-funds checks. A stale-notice check at :15, an invocation of its own, raises the
 notice even when the roll-up never runs; a SQLSTATE's capitals are lowered before the state's CHECK, so no code can
 keep the state from moving.
+
+### The platform usage report (D1132 phase 2; `apps/api/src/platform/usage.ts`, console-core `platform-usage.ts`; tests `apps/api/test/platform-usage.test.ts`, `platform-request.test.ts`, console-core `platform-usage.test.ts`, `apps/admin/test/status.test.ts`; built, deployed nowhere yet)
+
+**Who reads what.** Only a network's backend, with its platform key, through the platform API's eight checks
+(D927): `GET /v1/platform/usage` and `GET /v1/platform/apps/:appId/usage`. Sodax is the only reader (D1132 item 1);
+its partners get nothing from us. The read is held to the platform's reach (`platformReach`, H1) **inside the one SQL
+statement** that reads the rows: the key's org, created through the platform, not deleted, on a test scope the key
+names, the key in force, the org's switch on and not frozen; and the row's own `org_id` is compared too (two
+independent filters). So a deleted app leaves the report at once (D1132 item 8), and even a request that passed check
+6 just before the switch went off reads no row (PR 496's review; tested by calling the read itself with the switch
+off). An app outside the reach answers `not_found` with the same bytes, but the request id, as an app that doesn't
+exist, so the route can't test whether another org's app exists. No route takes an org or a scope from the caller.
+
+**What leaves.** Counts per app and period, built field by field through a strict schema (`platformUsageAnswer`): a
+column added to `app_usage_days` later never reaches a network (a test widens the read's rows and checks the answer
+is unchanged), and a row out of shape (a failure code that isn't one) fails the call (`500 internal`) rather than
+being sent. Nothing across apps: no distinct users of several apps, no overlap, no total (D1132 item 4: with two apps,
+`users(X) + users(Y) − distinct` would be the exact overlap of two partners' users). No uid, User ID, Support ID,
+address, email, token, scope or money (tests grep the answer). Counts are exact (D1132 item 5): a day with one active
+user describes one person's activity, accepted for Sodax, which owns the scope and can already look a person up across
+its apps in the console (D925, audited).
+
+**What it can't do.** It reads the hot DB only: it never calls the usage ledger and never reads the `USAGE_DB`
+binding (a test proxies the binding and spies on the ledger's transport), so a network polling it can't wake Neon or
+spend its free compute-hours. Its own windows per key (10 a minute, 300 a UTC day), counted in the same atomic hit as
+the key's ordinary ones, so polling it can't use up the key's day for app operations (a refused report call spends
+none of them). Each call costs 5 hot-DB statements within `PLATFORM_DB_LIMITS` and is written to `platform_calls`.
+Billing never reads it.
+
+**Staff's view.** The admin portal's System status has the roll-up's tile (`usage-rollup`): its last good run and
+failure code from `AdminRpc.systemStatus`'s `usageRollup` (times and a code only), amber after 6 hours with no good
+run.
 
 ### Owner confirmations and four eyes on shared wallets (D931; `apps/api/src/changes/confirm.ts`, migration 0034, console migration 0007, `apps/console/src/confirmations.ts`; tests `apps/api/test/origin-confirm.test.ts`, `migration-0034.test.ts`, `apps/console/test/confirmations.test.ts`, `migration-0007.test.ts`, `scripts/test/ledger-check.test.ts`, `admin-apps.test.ts`; deployed on sandbox-dev since 2026-12-01)
 

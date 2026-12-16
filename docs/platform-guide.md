@@ -827,6 +827,50 @@ to lift.
 To rotate a partner's publishable key: create the new one, publish it in your partner configuration, wait until your
 caches have turned over, then revoke the old one.
 
+### The usage report
+
+How much each of your partners' apps is used, per UTC day or month, so you can show each partner its own figures.
+**This report is not what you are billed on**: Journear bills from the monthly statement, and while a period is open
+the two can differ.
+
+- `GET /v1/platform/usage`: every app your organisation created through the platform, on your key's scopes.
+- `GET /v1/platform/apps/:appId/usage`: one of those apps, or `404 not_found`.
+
+Query, all optional, each once: `from` and `to` (UTC days, `YYYY-MM-DD`), `by` (`day`, the default, or `month`) and
+`cursor`. Without `to`: today. Without `from`: the last 30 days, or with `by=month` the last 12 months. At most 92 days
+by day and 25 months by month; anything else is `400 bad_request`.
+
+```json
+{ "available": true, "from": "2026-12-01", "to": "2026-12-17", "by": "day", "asOf": 1797500000000, "stale": false,
+  "rows": [ { "appId": "app_…", "environment": "test", "period": "2026-12-16", "final": false,
+              "signIns": 41, "walletOpens": 40, "unlocks": 118, "signOuts": 6, "newUsers": 9, "activeUsers": 27,
+              "identityTokens": 52, "failed": { "rejected": 3, "error": 0, "byCode": { "rate_limited": 3 } } } ],
+  "nextCursor": null, "requestId": "…" }
+```
+
+| Field | Meaning |
+|---|---|
+| `rows` | One per app and period that had activity (no row: nothing happened), by app id then period, 500 a page. When `nextCursor` is there, call again with `cursor=<nextCursor>` and the same `from`, `to` and `by` |
+| `period` | A UTC day (`YYYY-MM-DD`) or month (`YYYY-MM`) |
+| `final` | `true`: the period ended over 3 days ago (a month: on the 4th of the next) and its figures never change again. `false`: still counting, updated every hour |
+| `environment` | `test` or `live`. Every app is a test app for now |
+| `signIns`, `walletOpens`, `unlocks`, `signOuts` | Sign-ins, wallets opened, saved wallets reopened, sign-outs |
+| `newUsers`, `activeUsers` | People new to this app in the period, and people who used it. Exact counts. A month's `activeUsers` counts each person once, so it is not the sum of its days |
+| `identityTokens` | Identity tokens your partner's app was given |
+| `failed` | Requests refused (`rejected`) or failed on our side (`error`), and by error code (the 30 most common, the rest as `other`) |
+| `asOf` | When the figures were last brought up to date (unix ms; `null` before the first time). They are up to about an hour old |
+| `stale` | `true`: they haven't been brought up to date for 6 hours. Journear is told; the figures catch up once it is fixed |
+| `available` | `false`: this environment records no usage, so there are never rows |
+
+What the report never has: anything that adds up or compares your apps (people who use two apps are counted in each,
+and there is no total of people across apps, so nothing says how much two partners' users overlap), anything about a
+person (no User ID, Support ID, address or email), and no money. A deleted app leaves the report at once. Each
+partner's rows are about that partner's app only, so you can pass them on as they are.
+
+**Limits.** 10 a minute and 300 a UTC day per key, on top of your key's other limits (`429`,
+`platform:key:report:minute`, `platform:key:report:day`). A refused report call doesn't use your key's other limits, so
+your app operations keep working. The figures change once an hour: one call an hour for all your apps is enough.
+
 ## 6. Retries, idempotency and versions
 
 **One Idempotency-Key per operation.** Make it when you decide to do something ("create Acme's app"), store it with
@@ -965,6 +1009,7 @@ All limits are provisional and kept low while you have few partners. Journear ca
 | Journear's database budget for everything else | per organisation and across every organisation; never used by the partner portal | `429`, `platform:budget_org`, `platform:budget_platform` |
 | Organisations using off switches through the API in one minute | 20 (the most that can have the platform switched on) | `429`, `platform:kill_orgs` (stop things in the partner portal; tell Journear) |
 | Self-revokes | 10 a minute per key | `429`, `platform:key:revoke:minute` |
+| Usage report | 10 a minute and 300 a UTC day per key, on top of the key's requests | `429`, `platform:key:report:minute`, `platform:key:report:day` |
 
 Clock hours and UTC days are fixed windows; the removal limit is a rolling hour (the last 60 minutes). A refused or
 replayed write doesn't use a unit of the creation, address, key, suspension or revocation quotas, and a removal that changed nothing

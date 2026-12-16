@@ -2593,7 +2593,8 @@ the vault asks the `sui.graphql` provider (Mysten's) before the window opens.
 
 **Built 2026-12-17 (`feat/sodax-usage-rollup`); deployed nowhere yet.** Phase 1 of the network usage report (D1132):
 once an hour the API copies each platform-made app's usage counts from the usage ledger into the hot DB, so a network's
-report (phase 2, not built) reads D1 and never wakes Neon. Billing does not read the copy: the monthly statement stays
+report (phase 2, built 2026-12-17 on `feat/sodax-usage-api`: `GET /v1/platform/usage`, `docs/api.md` "Platform usage
+report") reads D1 and never wakes Neon. Billing does not read the copy: the monthly statement stays
 the only billing source (D31).
 
 **What is copied.** For each platform-made, live app (`apps.created_by_kind = 'platform'`, not deleted) of an org whose
@@ -2627,8 +2628,12 @@ identity tokens, rejected and failed requests, and the failure codes with their 
   their open rows stay open (never frozen with partial figures), and a day the run never read stays **missing**, never
   a zero row. Back on, the run's window (today − 3 on, or the catch-up) recomputes what it covers and makes the due
   rows final; an open row older than that (an off stretch longer than about 3 days, or a previous month's row once
-  past the 4th) stays open until the backfill rebuilds it. A phase 2 reader shows what is there: missing days as no
-  data, open rows as not final.
+  past the 4th) stays open until the backfill rebuilds it. The platform usage report shows what is there: missing
+  days as no row, open rows as `final: false`; `asOf` is the last good run and `stale: true` after 6 hours without one.
+- **More than 40 apps (PR 496's review, not built).** `ok_at` is one time for every slice: with more than 40 apps, a
+  slice that fails every turn is hidden by the others' good runs (no stale notice, and the report's `stale` stays
+  false for that slice's apps). Before any env passes 40 platform-made apps (`slices` > 1 in the `usage_rollup` log
+  line), track the state per slice. Today no org is near it (10 apps an org by default, Sodax's org not created).
 - **The stale check** (`checkRollupStale`), in the minute cron's run at :15 (an invocation apart from the roll-up's):
   one D1 read; it raises the same `usage_rollup_stale` notice when no run has been good for 6 hours, whether runs fail
   or never happen (`code` `not_run` when none failed). Migration 0054 inserts the state row, so a job that never runs
@@ -2656,7 +2661,9 @@ then 0054 (a Time Travel bookmark first, and `ledger-check`'s snapshot before an
 security event kind, `scripts/lib/ledger-check.ts`), before the API; then `pnpm deploy:env <env>`. Order: the ledger's
 0014 before the API (without it every run fails `pg_42883` and, after 6 hours, raises the stale notice; nothing else
 is affected), 0054 before the API (the deploy refuses without it), the API before the admin Worker (whose monthly
-retention calls `purgeUsageDays`; an older API fails that step only). Nothing new to configure: no binding, var,
+retention calls `purgeUsageDays`; an older API fails that step only). **Deploy the API within 6 hours of 0054**
+(PR 496's review): the state row's clock starts at the migration, so an API that hasn't run the roll-up 6 hours later
+raises a false `usage_rollup_stale` (`code` `not_run`). Nothing new to configure: no binding, var,
 secret or cron trigger (the hourly run already exists, so the free plan's trigger limit is unchanged).
 
 **Backfill** (once after the migrations, to fill the days before the job ran; after an outage longer than 7 days,
@@ -2691,7 +2698,10 @@ recomputed after the erasure no longer counts them among its active and new user
 
 **Checking it** (on an env with a platform-made app of an org whose switch is on): an hour after the deploy,
 `wrangler tail` shows `usage_rollup` with `outcome: ok`, and `SELECT period, sign_ins, final FROM app_usage_days WHERE
-app_id = '<app id>' ORDER BY period` (through `wrangler d1 execute <db> --remote`) lists its days and months.
+app_id = '<app id>' ORDER BY period` (through `wrangler d1 execute <db> --remote`) lists its days and months. The
+platform usage report then answers them to the org's platform key (`GET /v1/platform/usage`; its own limits, 10 a
+minute and 300 a UTC day per key), and the admin portal's System status shows the tile **API hourly: usage report
+copy** (its last good run; amber after 6 hours without one, playbook `usage-rollup-stale`).
 
 ## NEAR relay (meta transactions, D730–D739)
 

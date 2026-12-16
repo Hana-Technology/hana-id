@@ -130,6 +130,7 @@ const apiAnswer = (over: Record<string, unknown> = {}) => ({
   governance: { ok: true, snapshot: snapshot() },
   nearRelay: nearRelay(),
   evmRelay: { state: 'absent', chains: [] },
+  usageRollup: { okAt: NOW - 20 * MIN, failingSince: null, lastCode: null, createdAt: NOW - 30 * 24 * 60 * MIN },
   ...over,
 });
 
@@ -756,6 +757,32 @@ describe('Scheduled jobs', () => {
     expect(issuesOf(a, 'cron-admin-15')).toHaveLength(1);
     expect(tile(a, 'cron-console').state).toBe('warning');
     expect(issuesOf(a, 'cron-console')[0]?.title).toContain('migration 0003');
+  });
+});
+
+describe('the usage report copy (D1132)', () => {
+  it('its last good run; failing since said in the detail; no good run for 6 hours amber with its playbook; usage capture off not measured; an older API unknown', async () => {
+    expect(tile(await read(), 'usage-rollup')).toMatchObject({ state: 'ok', detail: 'Last good run 20 min ago' });
+    world.api = apiAnswer({ usageRollup: { okAt: NOW - 2 * 60 * MIN, failingSince: NOW - 60 * MIN, lastCode: 'pg_57p01', createdAt: NOW - 30 * 24 * 60 * MIN } });
+    let a = await read();
+    expect(tile(a, 'usage-rollup')).toMatchObject({ state: 'ok', detail: 'Last good run 2 h ago · failing since 60 min ago (pg_57p01)' });
+    world.api = apiAnswer({ usageRollup: { okAt: NOW - 7 * 60 * MIN, failingSince: NOW - 6 * 60 * MIN, lastCode: 'pg_57p01', createdAt: NOW - 30 * 24 * 60 * MIN } });
+    a = await read();
+    invariants(a);
+    expect(tile(a, 'usage-rollup').state).toBe('warning');
+    expect(issuesOf(a, 'usage-rollup')[0]).toMatchObject({ since: NOW - 60 * MIN, playbook: { id: 'usage-rollup-stale' } });
+    world.api = apiAnswer({ usageRollup: { okAt: null, failingSince: null, lastCode: null, createdAt: NOW - 7 * 60 * MIN } });
+    expect(tile(await read(), 'usage-rollup')).toMatchObject({ state: 'warning', detail: 'No good run yet' });
+    world.api = apiAnswer({ usageRollup: { okAt: null, failingSince: null, lastCode: null, createdAt: NOW - 30 * MIN } });
+    expect(tile(await read(), 'usage-rollup')).toMatchObject({ state: 'ok', detail: 'No good run yet' });
+    world.api = apiAnswer({ usageCapture: false });
+    expect(tile(await read(), 'usage-rollup').state).toBe('not_measured');
+    world.api = apiAnswer({ usageRollup: null });
+    expect(tile(await read(), 'usage-rollup').state).toBe('unknown');
+    world.api = apiAnswer({ usageRollup: undefined });
+    a = await read();
+    expect(tile(a, 'usage-rollup').state).toBe('unknown');
+    expect(issuesOf(a, 'usage-rollup')).toEqual([]);
   });
 });
 

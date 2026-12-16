@@ -1,0 +1,507 @@
+// D1132, phase 2 (src/platform/usage.ts): the platform API's usage report through the real request handler, signed with
+// a key in force. The reach (another org's apps, staff-made apps, a deleted app, an app on a scope the key doesn't name:
+// `not_found` on the one-app route exactly as for an app that doesn't exist, absent from the list); the read's own
+// filters (a deleted app and the switch off hold inside the statement too, PR 496's review); two orgs' answers never
+// naming each other's apps; nothing personal in an answer; the allowlist (exactly the schema's keys, a column the read
+// gains never leaving); open and final rows; `asOf` and the stale notice; no usage ledger in the env; never touching
+// the usage ledger (no Neon wake-up); each route within its D1 cost; the report's own windows (10 a minute, 300 a UTC
+// day) with app operations still working past them; the refusals; paging; and the call log.
+import { PLATFORM_KEY_LIFETIME_MS, PLATFORM_USAGE_LIMITS, ROLLUP_STALE_MS, newId, newPublishableKey, platformUsageAnswer } from '@hana-id/console-core';
+import { env } from 'cloudflare:workers';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { HotDb, PLATFORM_DB_LIMITS } from '../src/changes/db.ts';
+import { placedStub } from '../src/placement.ts';
+import type { AuthRow } from '../src/platform/request.ts';
+import { PLATFORM_WINDOWS } from '../src/platform/request.ts';
+import { PLATFORM_ROUTES } from '../src/platform/routes.ts';
+import { getPlatformAppUsage, listPlatformUsage } from '../src/platform/usage.ts';
+import { reportTransport } from '../src/usage/reports.ts';
+import usageSource from '../src/platform/usage.ts?raw';
+import { type Seeded, type SendOpts, callsOf, freeze, freshNow, importProblems, seedKey, send, switchOff } from './platform-helpers.ts';
+import { adminRpc, hana, orgApp } from './rpc-helpers.ts';
+
+const DAY = 86_400_000;
+afterEach(() => vi.restoreAllMocks());
+
+interface App {
+  id: string;
+  org: string;
+  scope: string;
+}
+
+/** A platform-made app written straight to D1 (as a create leaves it, less its ledger row). */
+async function platformApp(org: string, scope: string): Promise<App> {
+  const id = newId('app');
+  const key = newPublishableKey('test');
+  await env.DB.prepare(
+    "INSERT INTO apps (id, name, scope_id, org_id, publishable_key, status, plan, created_at, origins_version, user_ids, created_by_kind) VALUES (?1, ?2, ?3, ?4, ?5, 'active', 'free', ?6, 0, 'app', 'platform')",
+  )
+    .bind(id, `App ${id.slice(4, 10)}`, scope, org, key, Date.now())
+    .run();
+  return { id, org, scope };
+}
+
+/**
+ * A network: an org with two marked test scopes (each with a staff-made app, the network's own site), a third scope of
+ * the org the key doesn't name, and a platform key in force naming the first two; platform apps `a1`, `a2` on them and
+ * `unnamed` on the third.
+ */
+async function network() {
+  const site = await orgApp();
+  const other = await orgApp({ org: site.org });
+  const third = await orgApp({ org: site.org });
+  for (const s of [site.scope, other.scope, third.scope]) await env.DB.prepare('UPDATE scopes SET app_user_ids = 1 WHERE scope_id = ?1').bind(s).run();
+  const k = await seedKey({ org: site, scopes: [site.scope, other.scope] });
+  const a1 = await platformApp(site.org, site.scope);
+  const a2 = await platformApp(site.org, other.scope);
+  const unnamed = await platformApp(site.org, third.scope);
+  return { k, org: site.org, site: { id: site.id, org: site.org, scope: site.scope }, a1, a2, unnamed };
+}
+
+interface Figures {
+  sign_ins?: number;
+  wallet_opens?: number;
+  unlocks?: number;
+  sign_outs?: number;
+  new_users?: number;
+  active_users?: number;
+  identity_tokens?: number;
+  rejected?: number;
+  errors?: number;
+  failures?: Record<string, number>;
+  final?: 0 | 1;
+}
+
+/** One `app_usage_days` row as the roll-up writes it. */
+async function usage(a: App, period: string, f: Figures = {}): Promise<void> {
+  await env.DB.prepare(
+    `INSERT INTO app_usage_days (app_id, period, org_id, scope_id, sign_ins, wallet_opens, unlocks, sign_outs, new_users, active_users, identity_tokens, rejected, errors, failures_json, computed_at, final)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)`,
+  )
+    .bind(a.id, period, a.org, a.scope, f.sign_ins ?? 4, f.wallet_opens ?? 3, f.unlocks ?? 2, f.sign_outs ?? 1, f.new_users ?? 1, f.active_users ?? 2, f.identity_tokens ?? 5, f.rejected ?? 1, f.errors ?? 0, JSON.stringify(f.failures ?? { rate_limited: 1 }), Date.now(), f.final ?? 0)
+    .run();
+}
+
+/** The roll-up's state row as a run leaves it. */
+const rollupState = (okAt: number | null, createdAt: number) =>
+  env.DB.prepare('INSERT OR REPLACE INTO usage_rollup_state (id, ok_at, failing_since, last_code, created_at, updated_at) VALUES (1, ?1, NULL, NULL, ?2, ?2)').bind(okAt, createdAt).run();
+
+const get = (k: Pick<Seeded, 'id' | 'privateKey'>, path: string, o: SendOpts = {}) => send(k, { path, now: freshNow(), ...o });
+const RANGE = '?from=2026-11-01&to=2026-11-30';
+const MONTHS = '?from=2026-10-01&to=2026-11-30&by=month';
+/** The body without its request id (the one field two answers to different requests never share). */
+const sansId = (b: Record<string, unknown>) => {
+  const { requestId: _r, ...rest } = b;
+  return rest;
+};
+const appIds = (b: Record<string, unknown>) => (b.rows as { appId: string }[]).map((r) => r.appId);
+
+describe('GET /v1/platform/usage and /v1/platform/apps/:appId/usage', () => {
+  it('per app and day: every figure, exact (small numbers included), test or live, open or final; failures by code', async () => {
+    const net = await network();
+    const now = freshNow();
+    await rollupState(now - 30 * 60_000, now - 10 * DAY);
+    await usage(net.a1, '2026-11-02', { sign_ins: 1, wallet_opens: 1, unlocks: 0, sign_outs: 0, new_users: 1, active_users: 1, identity_tokens: 1, rejected: 2, errors: 1, failures: { bad_request: 2, internal: 1 }, final: 1 });
+    await usage(net.a1, '2026-11-03');
+    await usage(net.a2, '2026-11-02', { final: 1 });
+    const r = await get(net.k, `/v1/platform/usage${RANGE}`, { now });
+    expect(r.status, r.text).toBe(200);
+    expect(sansId(r.body)).toEqual({
+      available: true,
+      from: '2026-11-01',
+      to: '2026-11-30',
+      by: 'day',
+      asOf: now - 30 * 60_000,
+      stale: false,
+      nextCursor: null,
+      rows: [net.a1, net.a1, net.a2]
+        .map((a, i) => ({ a, period: i === 1 ? '2026-11-03' : '2026-11-02' }))
+        .sort((x, y) => (x.a.id < y.a.id ? -1 : x.a.id > y.a.id ? 1 : x.period < y.period ? -1 : 1))
+        .map(({ a, period }) =>
+          a === net.a1 && period === '2026-11-02'
+            ? { appId: a.id, environment: 'test', period, final: true, signIns: 1, walletOpens: 1, unlocks: 0, signOuts: 0, newUsers: 1, activeUsers: 1, identityTokens: 1, failed: { rejected: 2, error: 1, byCode: { bad_request: 2, internal: 1 } } }
+            : { appId: a.id, environment: 'test', period, final: a === net.a2, signIns: 4, walletOpens: 3, unlocks: 2, signOuts: 1, newUsers: 1, activeUsers: 2, identityTokens: 5, failed: { rejected: 1, error: 0, byCode: { rate_limited: 1 } } },
+        ),
+    });
+    // One app: only its rows, and its id recorded with the call.
+    const one = await get(net.k, `/v1/platform/apps/${net.a2.id}/usage${RANGE}`, { now: now + 1000 });
+    expect(one.status, one.text).toBe(200);
+    expect(appIds(one.body)).toEqual([net.a2.id]);
+    expect((await callsOf(net.k.id)).map((c) => [c.route, c.status, c.app_id])).toEqual([
+      ['/v1/platform/usage', 200, null],
+      ['/v1/platform/apps/:appId/usage', 200, net.a2.id],
+    ]);
+  });
+
+  it('by month: only month rows (a month’s active users are its own count, not the sum of its days); by day: only day rows; the range by period', async () => {
+    const net = await network();
+    await rollupState(Date.now(), Date.now());
+    await usage(net.a1, '2026-09', { active_users: 9 });
+    await usage(net.a1, '2026-10', { active_users: 3 });
+    await usage(net.a1, '2026-11', { active_users: 4 });
+    await usage(net.a1, '2026-11-05', { active_users: 2 });
+    await usage(net.a1, '2026-11-06', { active_users: 2 });
+    await usage(net.a1, '2026-12-01');
+    const m = await get(net.k, `/v1/platform/usage${MONTHS}`);
+    expect((m.body.rows as { period: string; activeUsers: number }[]).map((r) => [r.period, r.activeUsers])).toEqual([
+      ['2026-10', 3],
+      ['2026-11', 4],
+    ]);
+    const d = await get(net.k, `/v1/platform/usage${RANGE}`);
+    expect((d.body.rows as { period: string }[]).map((r) => r.period)).toEqual(['2026-11-05', '2026-11-06']);
+  });
+
+  it('the defaults: by day, the last 30 days to today (UTC); by month, the last 12 months', async () => {
+    const net = await network();
+    const now = Date.parse('2026-12-17T10:00:00Z') + 0;
+    const at = Math.max(now, freshNow());
+    const today = new Date(at).toISOString().slice(0, 10);
+    const r = await get(net.k, '/v1/platform/usage', { now: at });
+    expect(r.status, r.text).toBe(200);
+    expect(r.body.to).toBe(today);
+    expect(r.body.by).toBe('day');
+    expect((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${String(r.body.from)}T00:00:00Z`)) / DAY).toBe(PLATFORM_USAGE_LIMITS.defaultDays - 1);
+    const m = await get(net.k, '/v1/platform/usage?by=month&to=2026-12-17', { now: at + 1000 });
+    expect([m.body.from, m.body.to]).toEqual(['2026-01-01', '2026-12-17']);
+  });
+});
+
+describe('the reach (H1), held in the read itself', () => {
+  it('another org’s platform app, a staff-made app (the network’s own site), an app on a scope the key doesn’t name, a deleted app: `not_found` exactly as an app that doesn’t exist, and absent from the list', async () => {
+    const net = await network();
+    const elsewhere = await network();
+    const deleted = await platformApp(net.org, net.a1.scope);
+    for (const a of [net.a1, net.site, net.unnamed, deleted, elsewhere.a1]) await usage(a, '2026-11-10');
+    await env.DB.prepare('UPDATE apps SET deleted_at = ?2 WHERE id = ?1').bind(deleted.id, Date.now()).run();
+    const ghost = newId('app');
+    const now = freshNow();
+    const missing = await get(net.k, `/v1/platform/apps/${ghost}/usage${RANGE}`, { now, ray: 'same-ray' });
+    expect([missing.status, missing.body.code]).toEqual([404, 'not_found']);
+    for (const [i, a] of [net.site, net.unnamed, deleted, elsewhere.a1].entries()) {
+      const r = await get(net.k, `/v1/platform/apps/${a.id}/usage${RANGE}`, { now: now + (i + 1) * 1000, ray: 'same-ray' });
+      expect(r.status, a.id).toBe(404);
+      expect(r.text, a.id).toBe(missing.text);
+      expect(r.headers.filter(([h]) => h !== 'date'), a.id).toEqual(missing.headers.filter(([h]) => h !== 'date'));
+    }
+    const list = await get(net.k, `/v1/platform/usage${RANGE}`, { now: now + 10_000 });
+    expect(appIds(list.body)).toEqual([net.a1.id]);
+  });
+
+  it('PR 496’s review: a deleted app leaves the report at once, and the read itself filters it and the org’s switch (whatever the checks before it said)', async () => {
+    const net = await network();
+    await usage(net.a1, '2026-11-10');
+    await usage(net.a2, '2026-11-10');
+    expect(appIds((await get(net.k, `/v1/platform/usage${RANGE}`)).body).sort()).toEqual([net.a1.id, net.a2.id].sort());
+    await env.DB.prepare('UPDATE apps SET deleted_at = ?2 WHERE id = ?1').bind(net.a2.id, Date.now()).run();
+    expect(appIds((await get(net.k, `/v1/platform/usage${RANGE}`)).body)).toEqual([net.a1.id]);
+    expect((await get(net.k, `/v1/platform/apps/${net.a2.id}/usage${RANGE}`)).status).toBe(404);
+    // The route's statement alone, with the switch off after the key's check (check 6 would refuse first): no row, and
+    // the one-app route `not_found`.
+    const key = (await env.DB.prepare('SELECT * FROM platform_keys WHERE id = ?1').bind(net.k.id).first<AuthRow>())!;
+    const ctx = (now: number) => ({ env, db: new HotDb(env.DB, PLATFORM_DB_LIMITS), key, now, idempotencyKey: null, path: '', bodySha256Hex: '', waitUntil: () => undefined });
+    const q = new URLSearchParams({ from: '2026-11-01', to: '2026-11-30' });
+    expect(((await listPlatformUsage(ctx(Date.now()), q)).body.rows as unknown[]).length).toBe(1);
+    await switchOff(net.org);
+    expect((await listPlatformUsage(ctx(Date.now()), q)).body.rows).toEqual([]);
+    await expect(getPlatformAppUsage(ctx(Date.now()), net.a1.id, q)).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it('two orgs: neither answer names the other’s apps or figures', async () => {
+    const x = await network();
+    const y = await network();
+    await usage(x.a1, '2026-11-10', { sign_ins: 777_001 });
+    await usage(y.a1, '2026-11-10', { sign_ins: 888_002 });
+    const ax = await get(x.k, `/v1/platform/usage${RANGE}`);
+    const ay = await get(y.k, `/v1/platform/usage${RANGE}`);
+    for (const id of [y.a1.id, y.a2.id, y.org, y.site.id, '888002']) expect(ax.text).not.toContain(id);
+    for (const id of [x.a1.id, x.a2.id, x.org, x.site.id, '777001']) expect(ay.text).not.toContain(id);
+    expect(ax.text).toContain('777001');
+    expect((await get(x.k, `/v1/platform/apps/${y.a1.id}/usage${RANGE}`)).status).toBe(404);
+  });
+
+  it('nothing about a person: no uid, User ID, Support ID, address, email or scope in an answer', async () => {
+    const net = await network();
+    await usage(net.a1, '2026-11-10', { failures: { rate_limited: 2, other: 1 } });
+    const r = await get(net.k, `/v1/platform/usage${RANGE}`);
+    expect(r.status).toBe(200);
+    for (const bad of [/u1_/u, /hu_/u, /0x[0-9a-f]/iu, /\bG[A-Z2-7]{55}\b/u, /@/u, /"uid"/u, /scope/iu, net.a1.scope, net.org]) expect(r.text).not.toMatch(bad);
+  });
+});
+
+describe('the allowlist', () => {
+  it('exactly the schema’s keys; a column the read gains never leaves; a row out of shape is never sent', async () => {
+    const net = await network();
+    await usage(net.a1, '2026-11-10');
+    // The read's rows gaining a column (as a later migration might add one): the answer is the same.
+    const plain = await get(net.k, `/v1/platform/usage${RANGE}`);
+    const wider = new Proxy(env.DB, {
+      get(t, p) {
+        if (p === 'prepare') return (sql: string) => t.prepare(sql.replace('SELECT d.app_id,', "SELECT 'u1_secret' AS secret_note, d.org_id AS org_id_copy, d.app_id,"));
+        const v: unknown = Reflect.get(t, p);
+        return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+      },
+    });
+    const r = await get(net.k, `/v1/platform/usage${RANGE}`, { bindings: { DB: wider } });
+    expect(r.status, r.text).toBe(200);
+    expect(sansId(r.body)).toEqual(sansId(plain.body));
+    expect(r.text).not.toContain('u1_secret');
+    expect(Object.keys(sansId(r.body)).sort()).toEqual(Object.keys(platformUsageAnswer.shape).sort());
+    expect(platformUsageAnswer.safeParse(sansId(r.body)).success).toBe(true);
+    // A failure code the API never writes (a bare D1 write): the answer is refused, never sent with it.
+    await usage(net.a2, '2026-11-11', { failures: { 'Not A Code!': 1 } });
+    const bad = await get(net.k, `/v1/platform/usage${RANGE}`);
+    expect([bad.status, bad.body.code]).toEqual([500, 'internal']);
+    expect(bad.text).not.toContain('Not A Code');
+    expect(bad.text).not.toContain(net.a1.id);
+  });
+
+  it('no figure across apps (D1132 item 4): nothing but per-app rows', async () => {
+    const net = await network();
+    await usage(net.a1, '2026-11-10');
+    await usage(net.a2, '2026-11-10');
+    const r = await get(net.k, `/v1/platform/usage${RANGE}`);
+    expect(Object.keys(sansId(r.body)).sort()).toEqual(['asOf', 'available', 'by', 'from', 'nextCursor', 'rows', 'stale', 'to']);
+    expect(r.text).not.toMatch(/total|distinct|overlap|share/iu);
+  });
+});
+
+describe('asOf and the stale notice', () => {
+  it('the last good run as `asOf`; no good run for 6 hours: `stale`; none yet: `asOf` null, stale once the state row is 6 hours old', async () => {
+    const net = await network();
+    await usage(net.a1, '2026-11-10');
+    const at = (now: number) => get(net.k, `/v1/platform/usage${RANGE}`, { now });
+    let now = freshNow();
+    await rollupState(now - ROLLUP_STALE_MS + 60_000, now - 30 * DAY);
+    expect((await at(now)).body).toMatchObject({ asOf: now - ROLLUP_STALE_MS + 60_000, stale: false });
+    now = freshNow();
+    await rollupState(now - ROLLUP_STALE_MS, now - 30 * DAY);
+    expect((await at(now)).body).toMatchObject({ asOf: now - ROLLUP_STALE_MS, stale: true, rows: [expect.objectContaining({ appId: net.a1.id })] });
+    now = freshNow();
+    await rollupState(null, now - 60_000);
+    expect((await at(now)).body).toMatchObject({ asOf: null, stale: false });
+    now = freshNow();
+    await rollupState(null, now - ROLLUP_STALE_MS - 1);
+    expect((await at(now)).body).toMatchObject({ asOf: null, stale: true });
+  });
+
+  it('no usage ledger in the env: `available: false`, no rows, the reach still held', async () => {
+    const net = await network();
+    await usage(net.a1, '2026-11-10');
+    const off = { bindings: { USAGE_DB: undefined } };
+    const r = await get(net.k, `/v1/platform/usage${RANGE}`, off);
+    expect(r.status).toBe(200);
+    expect(sansId(r.body)).toEqual({ available: false, from: '2026-11-01', to: '2026-11-30', by: 'day', asOf: null, stale: false, rows: [], nextCursor: null });
+    expect((await get(net.k, `/v1/platform/apps/${net.unnamed.id}/usage${RANGE}`, off)).status).toBe(404);
+    expect((await get(net.k, `/v1/platform/apps/${net.a1.id}/usage${RANGE}`, off)).status).toBe(200);
+  });
+
+  it('never the usage ledger: no ledger call, the binding never even read (so no Neon wake-up)', async () => {
+    const net = await network();
+    await usage(net.a1, '2026-11-10');
+    const ledger = vi.spyOn(reportTransport, 'rows');
+    const touched: PropertyKey[] = [];
+    const binding = new Proxy(env.USAGE_DB!, {
+      get(t, p) {
+        touched.push(p);
+        return Reflect.get(t, p);
+      },
+    });
+    for (const path of [`/v1/platform/usage${RANGE}`, `/v1/platform/apps/${net.a1.id}/usage${RANGE}`]) expect((await get(net.k, path, { bindings: { USAGE_DB: binding } })).status).toBe(200);
+    expect(ledger).not.toHaveBeenCalled();
+    expect(touched).toEqual([]);
+    // And the module reaches nothing of the ledger, Neon, the console or staff (the routes' own allowlist holds too).
+    expect(importProblems(usageSource, USAGE_IMPORTS)).toEqual([]);
+  });
+});
+
+/** What src/platform/usage.ts may import: the report's rules, the refusal, the SQL builder, the reach. */
+const USAGE_IMPORTS: Record<string, string[]> = {
+  '@hana-id/console-core': [
+    'PLATFORM_USAGE_LIMITS',
+    'PlatformUsageAnswer',
+    'PlatformUsageQuery',
+    'PlatformUsageSqlRow',
+    'parsePlatformUsageQuery',
+    'platformUsageAnswer',
+    'platformUsageCursor',
+    'platformUsageRowOf',
+    'platformUsageStale',
+  ],
+  '../changes/cas.ts': ['refuse'],
+  '../changes/sql.ts': ['Q', 'q', 'raw'],
+  './ops.ts': ['OpAnswer', 'OpContext', 'platformReach'],
+};
+
+describe('the admin portal’s row (AdminRpc.systemStatus)', () => {
+  it('carries the roll-up’s state: times and a code only', async () => {
+    await env.DB.prepare('INSERT OR REPLACE INTO usage_rollup_state (id, ok_at, failing_since, last_code, created_at, updated_at) VALUES (1, 5000, 6000, ?1, 1000, 6000)').bind('pg_57p01').run();
+    // Nothing else on the page reaches the network here (NEAR and the rest answer 503).
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('unavailable', { status: 503 }));
+    const r = (await adminRpc().systemStatus(hana())) as { ok: boolean; usageRollup?: unknown };
+    expect(r.ok).toBe(true);
+    expect(r.usageRollup).toEqual({ okAt: 5000, failingSince: 6000, lastCode: 'pg_57p01', createdAt: 1000 });
+  });
+});
+
+describe('the refusals', () => {
+  it('the switch off, the org frozen, the key expired or revoked: refused like every platform read', async () => {
+    const net = await network();
+    await switchOff(net.org);
+    expect((await get(net.k, `/v1/platform/usage${RANGE}`)).body.code).toBe('platform_off');
+    const f = await network();
+    await freeze(f.org);
+    expect((await get(f.k, `/v1/platform/usage${RANGE}`)).body.code).toBe('forbidden');
+    const site = await orgApp();
+    const old = await seedKey({ org: site, activeFrom: Date.now() - PLATFORM_KEY_LIFETIME_MS - DAY });
+    expect((await get(old, `/v1/platform/usage${RANGE}`)).status).toBe(401);
+    const r = await network();
+    expect((await send(r.k, { method: 'POST', path: '/v1/platform/credential/revoke', now: freshNow() })).status).toBe(200);
+    expect((await get(r.k, `/v1/platform/usage${RANGE}`)).status).toBe(401);
+  });
+
+  it('a bad query: `400 bad_request`, nothing read', async () => {
+    const net = await network();
+    for (const query of [
+      '?from=2026-11-31&to=2026-12-01', // not a date
+      '?from=20261101', // not the form
+      '?to=2026-13-01', // no such month
+      '?from=2026-12-01&to=2026-11-01', // from after to
+      '?by=week',
+      '?from=2026-08-01&to=2026-10-31', // 92 days is the most: this is 92 … plus one below
+      '?from=2024-10-01&to=2026-11-30&by=month', // 26 months
+      '?cursor=nope',
+      `?cursor=${net.a1.id}_2026-11&by=day`, // a month cursor on a day query
+      `?cursor=${net.a1.id}_2026-11-01&by=month`,
+      '?scopeId=x',
+      '?by=day&by=month',
+    ]) {
+      const r = await get(net.k, `/v1/platform/usage${query}`);
+      if (query === '?from=2026-08-01&to=2026-10-31') {
+        expect(r.status, query).toBe(200);
+        expect((await get(net.k, '/v1/platform/usage?from=2026-07-31&to=2026-10-31')).body.code, '93 days').toBe('bad_request');
+        continue;
+      }
+      expect([r.status, r.body.code], query).toEqual([400, 'bad_request']);
+    }
+    expect((await get(net.k, '/v1/platform/usage?from=2024-11-01&to=2026-11-30&by=month')).status, '25 months').toBe(200);
+  });
+});
+
+describe('paging', () => {
+  it('1 200 rows in three pages of 500, 500 and 200 by app then period: none twice, none missed', async () => {
+    const net = await network();
+    const apps = [net.a1, net.a2];
+    for (let i = 0; i < 13; i++) apps.push(await platformApp(net.org, i % 2 ? net.a1.scope : net.a2.scope));
+    // 15 apps × 80 days, written in one statement each.
+    for (const a of apps) {
+      await env.DB.prepare(
+        `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 79)
+         INSERT INTO app_usage_days (app_id, period, org_id, scope_id, sign_ins, wallet_opens, unlocks, sign_outs, new_users, active_users, identity_tokens, rejected, errors, failures_json, computed_at, final)
+         SELECT ?1, date('2026-08-01', '+' || i || ' days'), ?2, ?3, i, 0, 0, 0, 0, 0, 0, 0, 0, '{}', 1, 0 FROM n`,
+      )
+        .bind(a.id, a.org, a.scope)
+        .run();
+    }
+    const seen: string[] = [];
+    const sizes: number[] = [];
+    let cursor: string | null = null;
+    const base = freshNow();
+    for (let page = 0; page < 5; page++) {
+      const r = await get(net.k, `/v1/platform/usage?from=2026-08-01&to=2026-10-19${cursor ? `&cursor=${cursor}` : ''}`, { now: base + page * 1000 });
+      expect(r.status, r.text).toBe(200);
+      const got = r.body.rows as { appId: string; period: string }[];
+      sizes.push(got.length);
+      seen.push(...got.map((x) => `${x.appId} ${x.period}`));
+      cursor = r.body.nextCursor as string | null;
+      if (!cursor) break;
+    }
+    expect(sizes).toEqual([500, 500, 200]);
+    expect(new Set(seen).size).toBe(1200);
+    expect(seen).toEqual([...seen].sort());
+  });
+});
+
+describe('cost and limits', () => {
+  it('each route within its 5 statements and PLATFORM_DB_LIMITS, its rows read bounded', async () => {
+    const net = await network();
+    for (const a of [net.a1, net.a2]) for (let d = 1; d <= 30; d++) await usage(a, `2026-11-${String(d).padStart(2, '0')}`);
+    const counted = (acc: { statements: number; rowsRead: number }): D1Database => {
+      const wrap = (st: D1PreparedStatement): D1PreparedStatement =>
+        new Proxy(st, {
+          get(t, p) {
+            if (p === 'bind') return (...args: unknown[]) => wrap(t.bind(...args));
+            if (p === 'first' || p === 'all' || p === 'run')
+              return async () => {
+                const r = await t.all();
+                acc.statements++;
+                acc.rowsRead += r.meta.rows_read ?? 0;
+                return p === 'first' ? (r.results[0] ?? null) : r;
+              };
+            const v: unknown = Reflect.get(t, p);
+            return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+          },
+        });
+      return new Proxy(env.DB, {
+        get(t, p) {
+          if (p === 'prepare') return (sql: string) => wrap(t.prepare(sql));
+          if (p === 'batch')
+            return async (stmts: D1PreparedStatement[]) => {
+              acc.statements += stmts.length;
+              return t.batch(stmts);
+            };
+          const v: unknown = Reflect.get(t, p);
+          return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+        },
+      });
+    };
+    const base = freshNow();
+    for (const [i, path] of ['/v1/platform/usage', `/v1/platform/apps/${net.a1.id}/usage`].entries()) {
+      const route = PLATFORM_ROUTES.find((r) => r.path === path.replace(net.a1.id, ':appId'))!;
+      expect(route.cost).toBe(5);
+      const now = base + 10_000 * i;
+      await get(net.k, '/v1/platform/credential', { now });
+      const acc = { statements: 0, rowsRead: 0 };
+      const r = await get(net.k, `${path}${RANGE}`, { now, bindings: { DB: counted(acc) } });
+      expect(r.status, r.text).toBe(200);
+      expect(acc.statements, path).toBeLessThanOrEqual(route.cost);
+      expect(acc.rowsRead, path).toBeLessThan(400);
+    }
+  });
+
+  it('10 a minute per key, then `429 platform:key:report:minute` with retry-after; app operations still work', async () => {
+    const net = await network();
+    const now = freshNow();
+    for (let i = 0; i < PLATFORM_USAGE_LIMITS.perKeyPerMinute; i++) expect((await get(net.k, `/v1/platform/usage${RANGE}`, { now: now + i * 200 })).status, `call ${i + 1}`).toBe(200);
+    const over = await get(net.k, `/v1/platform/usage${RANGE}`, { now: now + 2500 });
+    expect([over.status, over.body.code, over.body.limit]).toEqual([429, 'rate_limited', 'platform:key:report:minute']);
+    expect(Number(over.res.headers.get('retry-after'))).toBeGreaterThan(0);
+    expect((await get(net.k, `/v1/platform/apps/${net.a1.id}/usage${RANGE}`, { now: now + 2600 })).status).toBe(429);
+    expect((await get(net.k, '/v1/platform/apps', { now: now + 2700 })).status).toBe(200);
+    expect((await get(net.k, '/v1/platform/credential', { now: now + 2800 })).status).toBe(200);
+    // The refused calls didn't spend the key's ordinary minute: 10 reports, 2 others counted.
+    const left = await placedStub(env, env.RATE_LIMITER, `platform:key:${net.k.id}`).hit([...PLATFORM_WINDOWS.key], now + 2900, 60 - 12);
+    expect(left.ok).toBe(true);
+  });
+
+  it('300 a UTC day per key, then `429 platform:key:report:day`; app operations still work', async () => {
+    const net = await network();
+    const now = freshNow();
+    expect(await placedStub(env, env.RATE_LIMITER, `platform:key:${net.k.id}`).hit([PLATFORM_WINDOWS.report[1]], now, PLATFORM_USAGE_LIMITS.perKeyPerDay - 1)).toEqual({ ok: true });
+    expect((await get(net.k, `/v1/platform/usage${RANGE}`, { now })).status).toBe(200);
+    const over = await get(net.k, `/v1/platform/usage${RANGE}`, { now: now + 500 });
+    expect([over.status, over.body.limit]).toEqual([429, 'platform:key:report:day']);
+    expect(Number(over.res.headers.get('retry-after'))).toBeGreaterThan(60);
+    expect((await get(net.k, '/v1/platform/apps', { now: now + 1000 })).status).toBe(200);
+    // Only the admitted calls are in the log: the refused one isn't recorded.
+    expect((await callsOf(net.k.id)).map((c) => [c.route, c.status])).toEqual([
+      ['/v1/platform/usage', 200],
+      ['/v1/platform/apps', 200],
+    ]);
+  });
+
+  it('the routes are the report’s two, GET only, not kill switches, never allowed while off or frozen', () => {
+    const report = PLATFORM_ROUTES.filter((r) => r.report === true);
+    expect(report.map((r) => `${r.method} ${r.path}`)).toEqual(['GET /v1/platform/usage', 'GET /v1/platform/apps/:appId/usage']);
+    for (const r of report) expect([r.idempotency, r.killSwitch, r.allowOff, r.allowFrozen, r.breaker, r.selfRevoke]).toEqual(['none', undefined, undefined, undefined, undefined, undefined]);
+  });
+});

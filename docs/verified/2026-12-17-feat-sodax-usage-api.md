@@ -1,0 +1,9 @@
+# Verified on 2026-12-17: `feat/sodax-usage-api`
+
+- `docs/api.md`: the new "Platform usage report" section (the two routes, the reach in the read, the query and its ranges, the allowlisted answer, `asOf` and `stale`, `available`, the report's own windows, cost 5), check 8's report windows, the platform routes' 404 line, `app_usage_days`' reader and `systemStatus`'s `usageRollup` and the `usage-rollup` tile, against `apps/api/src/platform/usage.ts`, `routes.ts`, `request.ts`, console-core `platform-usage.ts` and `apps/api/test/platform-usage.test.ts` (not merged, not deployed)
+- `docs/platform-guide.md`: the new "The usage report" endpoint section and its row in the limits table, against `apps/api/src/platform/usage.ts` and console-core `platform-usage.ts` (not merged, not deployed)
+- `docs/security.md`: the new "The platform usage report" section (reach held in the read's statement, the allowlist, nothing across apps, never the ledger, its windows, staff's tile) and the roll-up section's reader line, against the code and tests of this branch (not merged, not deployed)
+- `docs/architecture.md`: the platform usage report's row among the platform rows and the data stores' `app_usage_days` reader, against the code of this branch (not merged, not deployed)
+- `docs/operations.md`: "Per-app usage roll-up": the report built, the more-than-40-apps gap (PR 496's review, not built), deploying the API within 6 hours of 0054, and checking the report and the admin tile, against the code of this branch (not merged, not deployed)
+- `docs/sodax-sdk-integration.md`: the summary's usage report row, against the code of this branch (not merged, not deployed)
+- `apps/admin/README.md`: the System status table's new "API hourly: usage report copy" tile, against `apps/admin/src/status.ts` `usageRollupTile` and `apps/admin/test/status.test.ts` (not merged, not deployed)

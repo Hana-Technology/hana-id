@@ -129,6 +129,24 @@ export function baseSwapWith(c: Captured, change: (intent: Intent) => Intent): E
   return { ...tx, data: encodeFunctionData({ abi: SPOKE, functionName: 'transfer', args: [token, to, amount, encodeAbiParameters(CALLS, [changed])] }) };
 }
 
+/** A Stellar swap capture's deposit operation with its intent changed by `change` (the hub calls re-encoded around it). */
+export function stellarSwapWith(c: Captured, change: (intent: Intent) => Intent): xdr.Operation {
+  const args = stellarCallsWith(c, (calls) => {
+    const intent = decodeFunctionData({ abi: INTENTS, data: calls[1]![2] }).args[0] as Intent;
+    return [calls[0]!, [calls[1]![0], calls[1]![1], encodeIntent(change(intent))]];
+  });
+  return depositOp(args);
+}
+
+/**
+ * Sodax's single partner fee entry, as `createIntentFeeData` encodes it: `uint8(1) ‖ abi.encode(uint256 fee, address
+ * receiver)`, 65 bytes. `type` and `receiverWord` replace the type byte and the receiver's whole 32-byte word (tests).
+ */
+export const feeEntry = (fee: bigint, receiver: string, o: { type?: number; receiverWord?: string } = {}): Hex =>
+  `0x${(o.type ?? 1).toString(16).padStart(2, '0')}${fee.toString(16).padStart(64, '0')}${o.receiverWord ?? receiver.slice(2).toLowerCase().padStart(64, '0')}` as Hex;
+/** The fee receiver the SDK fixtures were captured with (capture-sodax-requests.mjs). */
+export const FIXTURE_FEE_RECEIVER = '0x3333333333333333333333333333333333333333';
+
 /** A Base capture with the deposit's spoke `to` (its hub wallet) replaced. */
 export function baseDepositTo(c: Captured, hubWallet: Hex): EvmTx {
   const tx = c.tx as EvmTx;

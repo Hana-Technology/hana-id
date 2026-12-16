@@ -19,15 +19,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { StrKey, xdr } from '@stellar/stellar-base';
-import { type Hex, decodeFunctionData, encodeFunctionData } from 'viem';
+import { type Hex, decodeFunctionData, encodeAbiParameters, encodeFunctionData, parseAbiParameters } from 'viem';
 import { describe, expect, it } from 'vitest';
 import { decodeApprovalRequest } from '../src/decode/request.ts';
-import { type ApprovalSummary, PAYS_SOMEONE_ELSE_TEXT, RECEIVER_UNCHECKED_TEXT, type SummaryContext, summarizeApproval, summaryString, summaryTitle } from '../src/decode/summary.ts';
+import { type ApprovalSummary, PAYS_SOMEONE_ELSE_TEXT, RECEIVER_UNCHECKED_TEXT, type SummaryContext, feePercent, highFeeText, summarizeApproval, summaryString, summaryTitle } from '../src/decode/summary.ts';
 import type { ApprovalSubject } from '../src/approval.ts';
 import { KNOWN_TOKENS, knownToken } from '../src/known-tokens.ts';
 import { MAINNET_DEMO, sodaxOwnAddresses } from '../src/mainnet-demo.ts';
 import { STELLAR_MAINNET_PASSPHRASE } from '../src/networks.ts';
-import { PROGRAM_REVIEWERS, PROGRAM_REVIEW_NOTES, type ProgramReview, REVIEWED_PROGRAMS, type ReviewedProgramCall, isLiveReviewedCall, isSignedReview, liveReviewedCalls, reviewNotePath, sodaxReviewedReading } from '../src/reviewed-programs.ts';
+import { PROGRAM_REVIEWERS, PROGRAM_REVIEW_NOTES, type ProgramReview, REVIEWED_PROGRAMS, type ReviewedProgramCall, SODAX_FEE_READING, isLiveReviewedCall, isSignedReview, liveReviewedCalls, reviewCoversFees, reviewNotePath, sodaxReviewedReading } from '../src/reviewed-programs.ts';
 import { REVIEWED_SODAX_LISTING, SODAX_HUB_ASSETS, SODAX_HUB_ASSET_NETWORKS } from '../src/sodax-hub-assets.ts';
 import { STELLAR_TESTNET_PASSPHRASE, verifiedContract } from '../src/verified-contracts.ts';
 import {
@@ -44,6 +44,7 @@ import {
   EVM_USER,
   type EvmTx,
   FEE_SWAPS,
+  FIXTURE_FEE_RECEIVER,
   NOW,
   NO_FEE_SWAPS,
   OTHER_EVM,
@@ -55,9 +56,11 @@ import {
   bridgeFixture,
   depositOp,
   evmSubject,
+  feeEntry,
   scArgs,
   stellarSubject,
   subjectOf,
+  stellarSwapWith,
   swapFixture,
 } from './sodax-subjects.ts';
 import { OTHER, USER } from './stellar-fixtures.ts';
@@ -317,7 +320,7 @@ describe('with the entries signed (a test list): the SDK’s own requests', () =
     ]);
   });
 
-  it.each(FEE_SWAPS.map((c) => [`${c.name} (${c.fee} fee)`, c] as const))('%s: a partner fee is not read before piece D, so today’s red', (_n, c) => {
+  it.each(FEE_SWAPS.map((c) => [`${c.name} (${c.fee} fee)`, c] as const))('%s: signed without a review of the fee (no `fees`), today’s red', (_n, c) => {
     const s = subjectOf(c);
     expect(reading(s)).toBeNull();
     expect(summary(s)).toEqual(today(s));
@@ -397,6 +400,220 @@ describe('with the entries signed: someone else’s money is red', () => {
     const op = depositOp(scArgs(STELLAR_SWAP.tx as StellarCall));
     expect(reading(stellarSubject([op], { feeBump: true }))).toBeNull();
     expect(reading(stellarSubject([op, op]))).toBeNull();
+  });
+});
+
+// Piece D (D1089): the partner fee row. The swap entries signed with a review that covers the fee (a test list only).
+const FEES_READ = Object.freeze({ implementation: SODAX_FEE_READING.implementation, implementationCodeHash: SODAX_FEE_READING.implementationCodeHash });
+const withFeeReview = (e: ReviewedProgramCall, fees: ProgramReview['fees'] = FEES_READ): ReviewedProgramCall => ({ ...e, review: { ...reviewOf(e), ...(fees ? { fees } : {}) }, waitsOn: [] });
+const SIGNED_FEES: readonly ReviewedProgramCall[] = REVIEWED_PROGRAMS.map((e) => withFeeReview(e));
+const feeReading = (s: ApprovalSubject, own: { evm: string; stellar: string } | null = WALLETS, list: readonly ReviewedProgramCall[] = SIGNED_FEES) => reading(s, own, list);
+const feeSummary = (s: ApprovalSubject, own: { evm: string; stellar: string } | null = WALLETS, list: readonly ReviewedProgramCall[] = SIGNED_FEES) => summary(s, own, list);
+/** A fee swap capture with its fee replaced by `fee`, the input made the rest of the approval so the sums hold. */
+const withFee = (c: Captured, fee: bigint, receiver = FIXTURE_FEE_RECEIVER): ApprovalSubject => {
+  const change = (i: Parameters<Parameters<typeof baseSwapWith>[1]>[0]) => ({ ...i, inputAmount: BigInt(c.amount) - fee, data: feeEntry(fee, receiver) });
+  return c.chain === 'base' ? evmSubject(baseSwapWith(c, change)) : stellarSubject([stellarSwapWith(c, change)]);
+};
+const BASE_FEE = swapFixture('Base USDC → Stellar XLM', 'percentage');
+const STELLAR_FEE = swapFixture('Stellar XLM → Base USDC', 'amount');
+
+describe('the partner fee (piece D): what Journear read, pinned to the upgrade watch’s record', () => {
+  it('pins the intents implementation and code hash the fee was read from, the same as the upgrade watch’s record', async () => {
+    const { REVIEWED_PROGRAM_RECORD } = await import('../../../scripts/lib/reviewed-programs-record.ts');
+    const intents = REVIEWED_PROGRAM_RECORD.programs.find((p) => p.id === SODAX_FEE_READING.code);
+    expect(intents).toMatchObject({ kind: 'evm-proxy', network: 'sonic', proxy: SODAX_FEE_READING.proxy, implementation: SODAX_FEE_READING.implementation, implementationCodeHash: SODAX_FEE_READING.implementationCodeHash });
+    // The proxy is Sodax's intents contract, the one the swap's hub calls approve and call.
+    expect(SODAX_FEE_READING.proxy).toBe('0x6382d6ccd780758c5e8a6123c33ee8f4472f96ef');
+    expect(Object.isFrozen(SODAX_FEE_READING) && Object.isFrozen(SODAX_FEE_READING.sourceSha256)).toBe(true);
+    // Both swap entries name that record, so the check names them when it changes.
+    for (const e of REVIEWED_PROGRAMS.filter((x) => x.reading === 'swap')) expect(e.code, e.id).toContain(SODAX_FEE_READING.code);
+  });
+
+  it('covers a fee only for a swap entry whose review names exactly that pin', () => {
+    const swap = REVIEWED_PROGRAMS.find((e) => e.reading === 'swap')!;
+    const bridge = REVIEWED_PROGRAMS.find((e) => e.reading === 'bridge')!;
+    expect(reviewCoversFees(withFeeReview(swap))).toBe(true);
+    // Upper-case hex is the same pin.
+    expect(reviewCoversFees(withFeeReview(swap, { implementation: SODAX_FEE_READING.implementation.toUpperCase().replace('0X', '0x'), implementationCodeHash: SODAX_FEE_READING.implementationCodeHash.toUpperCase().replace('0X', '0x') }))).toBe(true);
+    expect(reviewCoversFees(swap)).toBe(false); // unsigned
+    expect(reviewCoversFees(signed(swap))).toBe(false); // signed, no fee review
+    expect(reviewCoversFees(withFeeReview(bridge))).toBe(false);
+    // An upgrade: another implementation, or the same one with other code, is not what was read.
+    expect(reviewCoversFees(withFeeReview(swap, { ...FEES_READ, implementation: '0x79f9b344bb64af1e89b0c3d20ded4f299f4ff262' }))).toBe(false);
+    expect(reviewCoversFees(withFeeReview(swap, { ...FEES_READ, implementationCodeHash: `0x${'11'.repeat(32)}` }))).toBe(false);
+    expect(reviewCoversFees({ ...withFeeReview(swap), code: swap.code.filter((c) => c !== SODAX_FEE_READING.code) })).toBe(false);
+    expect(reviewCoversFees(withFeeReview(swap, { implementation: 1, implementationCodeHash: null } as never))).toBe(false);
+  });
+
+  it('as built: every entry unsigned, so a fee swap reads exactly as today, the switch on or off', () => {
+    for (const c of FEE_SWAPS) {
+      const s = subjectOf(c);
+      expect(reading(s, WALLETS, REVIEWED_PROGRAMS)).toBeNull();
+      expect(summarizeApproval(decode(s), ctx(s, { reviewedPrograms: { own: WALLETS } }))).toEqual(today(s));
+    }
+  });
+
+  it('W9’s percentage: rounded up to two decimals, never less than it is', () => {
+    expect([feePercent(12n, 100n), feePercent(1n, 100n), feePercent(101n, 10_000n), feePercent(1n, 3n), feePercent(10_001n, 1_000_000n), feePercent(15n, 1_000n)]).toEqual(['12', '1', '1.01', '33.34', '1.01', '1.5']);
+    expect(highFeeText('12')).toBe('The fee is 12% of what you send.');
+  });
+});
+
+describe('with the swap entries signed and their review covering the fee: the "Fee" row', () => {
+  it.each(FEE_SWAPS.map((c) => [`${c.name} (${c.fee} fee)`, c] as const))('%s reads as the card with its fee', (name, c) => {
+    const [fromName] = name.split(' → ') as [string, string];
+    const from = TOKENS[fromName]!;
+    const s = subjectOf(c);
+    const fee = BigInt(c.feeAmount!);
+    expect(feeReading(s)).toMatchObject({ kind: 'card', send: { amount: BigInt(c.amount) }, fee: { amount: fee, receiver: FIXTURE_FEE_RECEIVER, high: false } });
+    const sum = feeSummary(s);
+    expect(title(sum)).toBe('Swap on Sodax');
+    // The SDK's percentage fee is 1% of what is sent: not above it, so no amber line.
+    expect(sum.warnings).toEqual([]);
+    expect(sum.explainable).toBe(true);
+    expect(sum.movements!.map((m) => m.direction)).toEqual(['out', 'in', 'fee']);
+    const [send, , row] = sum.movements!;
+    expect(row).toEqual({ direction: 'fee', chain: send!.chain, token: send!.token, amount: expect.any(String), unit: from.symbol, counterparty: FIXTURE_FEE_RECEIVER, basis: 'exact', partOf: `${send!.amount} ${from.symbol}` });
+  });
+
+  it('the plan’s example: "0.05 USDC", "Part of the 10 USDC", to the receiver whole', () => {
+    const c = swapFixture('Base USDC → Stellar XLM', 'amount');
+    const tx = baseSwapWith(c, (i) => ({ ...i, inputAmount: 9_950_000n, data: feeEntry(50_000n, FIXTURE_FEE_RECEIVER) }));
+    // 10 USDC deposited and approved: 9.95 for the swap, 0.05 for the fee.
+    const approved = baseCallsWith({ ...c, tx } as Captured, (calls) => [
+      [calls[0]![0], calls[0]![1], encodeFunctionData({ abi: HUB_APPROVE_ABI, functionName: 'approve', args: [decodeFunctionData({ abi: HUB_APPROVE_ABI, data: calls[0]![2] }).args[0], 10_000_000n] })],
+      calls[1]!,
+    ]);
+    const ten = evmSubject(baseOuterWith({ ...c, tx: approved } as Captured, (o) => ({ ...o, amount: 10_000_000n })));
+    const sum = feeSummary(ten);
+    expect(sum.movements!.map((m) => [m.direction, m.amount, m.unit, m.partOf])).toEqual([
+      ['out', '10', 'USDC', undefined],
+      ['in', '0.09', 'XLM', undefined],
+      ['fee', '0.05', 'USDC', '10 USDC'],
+    ]);
+    expect(sum.warnings).toEqual([]);
+  });
+
+  it('W9, amber: a fee above 1% of what is sent; exactly 1% is not above it', () => {
+    for (const c of [BASE_FEE, STELLAR_FEE]) {
+      const sent = BigInt(c.amount);
+      const at = feeSummary(withFee(c, sent / 100n));
+      expect(at.movements?.map((m) => m.direction), c.name).toEqual(['out', 'in', 'fee']);
+      expect(at.warnings, c.name).toEqual([]);
+      const above = feeSummary(withFee(c, sent / 100n + 1n));
+      expect(above.explainable).toBe(true);
+      expect(above.movements?.map((m) => m.direction)).toEqual(['out', 'in', 'fee']);
+      expect(above.warnings).toEqual([{ level: 'warning', code: 'high_fee', text: [highFeeText(feePercent(sent / 100n + 1n, sent))] }]);
+      const twelve = feeSummary(withFee(c, (sent * 12n) / 100n));
+      expect(twelve.warnings.map((w) => summaryString(w.text, 'App'))).toEqual(['The fee is 12% of what you send.']);
+      expect(feeReading(withFee(c, (sent * 12n) / 100n))).toMatchObject({ kind: 'card', fee: { high: true } });
+    }
+  });
+
+  it('a fee that is almost everything still reads, with the amber line saying so; the input must be something', () => {
+    const sent = BigInt(BASE_FEE.amount);
+    expect(feeSummary(withFee(BASE_FEE, sent - 1n)).warnings.map((w) => w.code)).toEqual(['high_fee']);
+    // All of it as the fee, nothing as the input: the contract would divide by zero; today's red.
+    const s = withFee(BASE_FEE, sent);
+    expect(feeReading(s)).toBeNull();
+    expect(feeSummary(s)).toEqual(today(s));
+  });
+
+  it('amounts that don’t add up exactly: today’s red', () => {
+    for (const c of [BASE_FEE, STELLAR_FEE]) {
+      const sent = BigInt(c.amount);
+      const change = (inputAmount: bigint, fee: bigint) => (i: Parameters<Parameters<typeof baseSwapWith>[1]>[0]) => ({ ...i, inputAmount, data: feeEntry(fee, FIXTURE_FEE_RECEIVER) });
+      // Less than the approval in all (the rest would stay in the hub wallet unsaid), and more (the contract couldn't pull it).
+      for (const [input, fee] of [[sent - 1001n, 1000n], [sent - 1000n, 1001n]] as const) {
+        const s = c.chain === 'base' ? evmSubject(baseSwapWith(c, change(input, fee))) : stellarSubject([stellarSwapWith(c, change(input, fee))]);
+        expect(feeReading(s), `${c.name} ${input} + ${fee}`).toBeNull();
+        expect(feeSummary(s)).toEqual(today(s));
+      }
+    }
+  });
+
+  it('a review that doesn’t cover the fee, or covers other code: today’s red; the no-fee swap keeps its card', () => {
+    const lists: readonly (readonly ReviewedProgramCall[])[] = [
+      SIGNED,
+      REVIEWED_PROGRAMS.map((e) => withFeeReview(e, { ...FEES_READ, implementationCodeHash: `0x${'22'.repeat(32)}` })),
+      REVIEWED_PROGRAMS.map((e) => withFeeReview(e, { ...FEES_READ, implementation: '0x0000000000000000000000000000000000000001' })),
+    ];
+    for (const list of lists) {
+      for (const c of [BASE_FEE, STELLAR_FEE]) {
+        const s = subjectOf(c);
+        expect(feeReading(s, WALLETS, list)).toBeNull();
+        expect(feeSummary(s, WALLETS, list)).toEqual(today(s));
+      }
+      expect(feeReading(subjectOf(BASE_SWAP), WALLETS, list)?.kind).toBe('card');
+    }
+  });
+
+  it('intent data that isn’t exactly one fee entry: today’s red, under a review that covers fees', () => {
+    const fee = feeEntry(1000n, FIXTURE_FEE_RECEIVER);
+    const c = swapFixture('Base USDC → Stellar XLM', 'amount');
+    // An array of an all-zero fee entry and then a real one: the chain pays the second (IntentDataLib.sol 93).
+    const zeroThenReal = `0x00${encodeAbiParameters(parseAbiParameters('((uint8 dataType, bytes data)[] data)'), [{ data: [feeEntry(0n, '0x0000000000000000000000000000000000000000'), fee].map((e) => ({ dataType: 1, data: `0x${e.slice(4)}` as Hex })) }]).slice(2)}`;
+    for (const data of [zeroThenReal, `0x00${fee.slice(4)}`, `0x02${fee.slice(4)}`, `0x03${fee.slice(4)}`, `${fee}00`, feeEntry(0n, FIXTURE_FEE_RECEIVER), feeEntry(1000n, '0x0000000000000000000000000000000000000000')] as Hex[]) {
+      const s = evmSubject(baseSwapWith(c, (i) => ({ ...i, data })));
+      expect(feeReading(s), data).toBeNull();
+      expect(feeSummary(s)).toEqual(today(s));
+    }
+  });
+
+  it('a fee in another token can’t be written: the fee is the intent’s input token, which must be the deposit’s hub asset', () => {
+    const c = swapFixture('Base USDC → Stellar XLM', 'amount');
+    const eurc = SODAX_HUB_ASSETS.find((h) => h.chain === 'Base' && h.symbol === 'EURC')!;
+    const s = evmSubject(baseSwapWith(c, (i) => ({ ...i, inputToken: eurc.hubAsset as Hex })));
+    expect(feeReading(s)).toBeNull();
+    expect(feeSummary(s)).toEqual(today(s));
+  });
+
+  it('someone else’s money is still red with a fee: W8 from the bytes, and the vault sends nothing for another receiver', () => {
+    const hub = evmSubject(baseDepositTo(BASE_FEE, '0xe72338645575223efA8c6063246e07D952F2514C'));
+    expect(feeReading(hub)).toMatchObject({ kind: 'red', line: 'someone_else' });
+    expect(sodaxOwnAddresses(subjectOf(BASE_FEE), { evm: EVM_USER, stellar: OTHER }, { listing: MAINNET_DEMO, nowMs: NOW })).toBeNull();
+    expect(feeReading(subjectOf(BASE_FEE), { evm: EVM_USER, stellar: OTHER })).toMatchObject({ kind: 'red', line: 'someone_else', address: USER });
+  });
+
+  it('the vault sends ownAddresses beside a fee swap, and the window then shows the card with the fee', () => {
+    for (const c of FEE_SWAPS) {
+      const s = subjectOf(c);
+      const own = sodaxOwnAddresses(s, WALLETS, { listing: MAINNET_DEMO, nowMs: NOW });
+      expect(own, c.name).toEqual(WALLETS);
+      expect(feeReading(s, own)?.kind).toBe('card');
+      expect(feeReading(s, null)).toBeNull();
+    }
+  });
+
+  it('the fee doesn’t change the approval digest’s inputs or the generic reading: only the switch’s summary differs', () => {
+    const s = subjectOf(BASE_FEE);
+    expect(summarizeApproval(decode(s), ctx(s))).toEqual(today(s));
+    expect(today(s).warnings[0]?.code).toBe('cannot_explain');
+  });
+
+  it('one-byte mutation of a fee swap: every card keeps its receiver, what is sent and the fee; a changed fee receiver is shown as changed', () => {
+    const tx = BASE_FEE.tx as EvmTx;
+    type Card = Extract<NonNullable<ReturnType<typeof reading>>, { kind: 'card' }>;
+    const good = feeReading(subjectOf(BASE_FEE)) as Card;
+    expect(good.kind).toBe('card');
+    const bytes = Buffer.from(tx.data.slice(2), 'hex');
+    let cards = 0;
+    let receivers = 0;
+    for (let i = 0; i < bytes.length; i++) {
+      const b = Buffer.from(bytes);
+      b[i] = b[i]! ^ 0x01;
+      const r = feeReading(evmSubject({ ...tx, data: `0x${b.toString('hex')}` }));
+      if (r?.kind !== 'card') continue;
+      cards++;
+      expect([r.receiver, r.send.amount, r.send.symbol, r.fee?.amount, r.hubWallet], `byte ${i}`).toEqual([good.receiver, good.send.amount, good.send.symbol, good.fee!.amount, good.hubWallet]);
+      // The receiver is the partner's to choose and nothing checks it: the row shows whatever the bytes say, whole.
+      if (r.fee!.receiver !== good.fee!.receiver) {
+        receivers++;
+        expect(r.fee!.receiver, `byte ${i}`).toMatch(/^0x[0-9a-fA-F]{40}$/u);
+      }
+    }
+    expect(cards).toBeGreaterThan(0);
+    expect(receivers).toBe(20);
   });
 });
 

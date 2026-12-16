@@ -19,10 +19,10 @@ import {
   unmeasuredChange,
   unreadableItems,
 } from './discover.ts';
-import { Malformed, type RpcError, type SimBlock } from './parse.ts';
+import { Malformed, type RpcError, type SimBlock, type SimLog } from './parse.ts';
 import { type ReadQuery, type Reading, parseReading } from './reader.ts';
 import { effectiveGasPrice, type RoundPlan, simulatedBlock } from './request.ts';
-import type { AssetDelta, CountChange, ItemChange, PermissionChange, Permit2Allowance, PreviewFailWhy, PreviewUnavailableWhy } from './types.ts';
+import type { AssetDelta, CountChange, ItemChange, PermissionChange, Permit2Allowance, PreviewFailWhy, PreviewUnavailableCause, PreviewUnavailableWhy } from './types.ts';
 
 /** One provider's reading of one round. */
 export type RoundOutcome =
@@ -68,7 +68,8 @@ export type RoundOutcome =
    * then read at the base block (source.ts) to tell whether it is the user's transaction that is short.
    */
   | { readonly kind: 'maybe_short' }
-  | { readonly kind: 'unavailable'; readonly why: PreviewUnavailableWhy };
+  /** `cause`: the user's call itself made the round unreadable (PreviewRun's `unavailable`), as this provider saw it. */
+  | { readonly kind: 'unavailable'; readonly why: PreviewUnavailableWhy; readonly cause?: PreviewUnavailableCause };
 
 const malformed = (what: string): never => {
   throw new Malformed(what);
@@ -145,6 +146,12 @@ export const roundQueries = (tokens: readonly string[], permissions: readonly Pe
  * only where the item's own logs explain it: before, when its first `Transfer` is a mint; after, when its last is a
  * burn. And an ERC-721 collection's own count (a soft emitter's balance) that the items read account for exactly is
  * moved from `deltas` to `counts`; one they don't stays in `deltas` (shown) and makes the run partial.
+ *
+ * D976 phase 5: an unavailable outcome says when the user's call caused it (`cause: 'transaction'`): an ERC-1155 log
+ * naming the user out of its standard shape; a token whose balance can't be read that this provider's own logs of the
+ * call nominated (in `tokens`, not in `unnominated`, not `soft`), or that the call left unreadable (read before it,
+ * not after). `unnominated` (default: every token) is Journear's listed tokens and those only the other provider's logs
+ * nominated: one that can't be read even before the call is the chain's or a provider's doing, not this call's.
  */
 export function readRound(
   sim: SimBlock,
@@ -153,6 +160,7 @@ export function readRound(
   soft: ReadonlySet<string> = new Set(),
   permissions: readonly PermissionQuery[] = [],
   items: readonly ItemQuery[] = [],
+  unnominated: ReadonlySet<string> = new Set(tokens),
 ): RoundOutcome {
   const b = simulatedBlock(plan);
   if (sim.number !== b.number || sim.timestamp !== b.timestamp || sim.gasLimit !== b.gasLimit || sim.baseFee !== b.baseFee || sim.miner !== b.feeRecipient) {
@@ -177,12 +185,17 @@ export function readRound(
   // An ERC-1155 log moving the user's items that can't be read item by item: nothing is shown beside it (the security
   // review of PR 419). Malformed: unavailable; more ids than the cap: too many (source.ts, each provider's own).
   const blocked = unreadableItems(user.logs, plan.user);
-  if (blocked === 'malformed') return { kind: 'unavailable', why: 'malformed' };
+  if (blocked === 'malformed') return { kind: 'unavailable', why: 'malformed', cause: 'transaction' };
   // A listed or Transfer-nominated token we can't read is a movement we can't measure: nothing is shown rather than a
   // partial list. An emitter we can't read is left out: the log that nominated it already makes the run partial.
   const balance = (r: Reading, i: number) => r.answers[i]?.[0] ?? null;
   const unread = (i: number) => balance(before, i) === null || balance(after, i) === null;
-  if (tokens.some((t, i) => unread(i) && !soft.has(t))) return { kind: 'unavailable', why: 'unsupported' };
+  const firmUnread = tokens.flatMap((t, i) => (unread(i) && !soft.has(t) ? [i] : []));
+  if (firmUnread.length > 0) {
+    // The user's call's doing only when every such token is one its logs nominated here, or one it left unreadable.
+    const byCall = firmUnread.every((i) => !unnominated.has(tokens[i] as string) || (balance(before, i) !== null && balance(after, i) === null));
+    return { kind: 'unavailable', why: 'unsupported', ...(byCall ? { cause: 'transaction' as const } : {}) };
+  }
   // Each ERC-721 item's first and last Transfer: a failed read is "no owner" only on the side they explain.
   const history = itemHistory(user.logs);
   const historyOf = (collection: string, id: bigint) => history.get(itemKey({ kind: 'owner', collection, id }));
@@ -254,12 +267,34 @@ export function readRound(
     namedItems: nominateItems(user.logs, plan.user),
     itemsOver: blocked === 'too_many',
     logsOther: unmeasuredChange(user.logs, plan.user),
-    unmeasured: countUnaccounted || unmeasuredChange(user.logs, plan.user, read, b.timestamp, itemRead),
+    unmeasured: countUnaccounted || unmeasuredChange(user.logs, plan.user, read, b.timestamp, itemRead, harmlessLogs(user.logs, plan, tokens, (i) => (unread(i) ? null : [balance(before, i) as bigint, balance(after, i) as bigint]))),
     deltas,
     permissions: changes,
     items: itemChanges,
     counts,
   };
+}
+
+/**
+ * D1101: the logs of the chain's pinned harmless notes (harmless-notes.ts) that count as measured: for each pinned
+ * contract, every log it wrote naming the user must be its exact note (the pinned topic, two topics, the user as the
+ * second, one data word), and the user's balance of that contract, read before and after the call, must have risen by
+ * exactly the notes' amounts (more than 0). Otherwise none of its logs count, and the run stays partial.
+ */
+export function harmlessLogs(logs: readonly SimLog[], plan: Pick<RoundPlan, 'user' | 'notes'>, tokens: readonly string[], read: (i: number) => readonly [bigint, bigint] | null): Set<SimLog> {
+  const out = new Set<SimLog>();
+  const me = `0x${plan.user.slice(2).toLowerCase().padStart(64, '0')}`;
+  for (const n of plan.notes ?? []) {
+    const i = tokens.indexOf(n.address);
+    const r = i < 0 ? null : read(i);
+    if (r === null) continue;
+    const mine = logs.filter((l) => l.address === n.address && l.topics.slice(1).includes(me));
+    if (mine.length === 0) continue;
+    if (!mine.every((l) => l.topics.length === 2 && l.topics[0] === n.topic && l.topics[1] === me && /^0x[0-9a-f]{64}$/u.test(l.data))) continue;
+    const sum = mine.reduce((t, l) => t + BigInt(l.data), 0n);
+    if (sum > 0n && r[1] - r[0] === sum) for (const l of mine) out.add(l);
+  }
+  return out;
 }
 
 /**

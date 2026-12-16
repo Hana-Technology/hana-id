@@ -2,7 +2,8 @@
 // switch on and the window's list test-signed (src/stack.ts REVIEWED_PROGRAMS_ENV: reject-first on too; every real
 // entry is unsigned, so no deployed window shows a card yet). The Sodax SDK's own requests
 // (packages/core/test/fixtures/sodax-sdk-requests.json) are posted to the window as the vault posts them: with the
-// user's own addresses beside them (piece B's ownAddresses) for the four cards, a partner fee and another network
+// user's own addresses beside them (piece B's ownAddresses) for the four cards, a swap with a partner fee (piece D: the
+// card with its "Fee" row, and the amber line above 1%), intent data that isn't one fee entry and another network
 // (both red as today), and without them where the vault sends none: a swap paying another account (today's red: the
 // vault withholds ownAddresses, so no W8 there), one into another hub wallet (W8, from the bytes alone) and one to a
 // chain Journear has no reading for (W7, from the bytes alone). With HANA_SHOTS_DIR set it also saves each window, at the popup's size (420 × 680)
@@ -16,7 +17,7 @@ import type { ApprovalSubject } from '@hana-id/core';
 import { routeReviewedPrograms } from '../src/browser-routes.ts';
 import { EVM_CHAIN_ID, PARTNER_ORIGIN, VAULT_ORIGIN } from '../src/stack.ts';
 import { clickLauncher, expect, fontsLoaded, login, newApp, openPartner, runAction, test } from './fixtures.ts';
-import { EVM_USER, SAMPLE_FIXTURES, WALLETS, baseDepositTo, baseSwapWith, bridgeFixture, evmSubject, subjectOf, swapFixture } from '../../../packages/core/test/sodax-subjects.ts';
+import { EVM_USER, FIXTURE_FEE_RECEIVER, SAMPLE_FIXTURES, WALLETS, baseDepositTo, baseSwapWith, bridgeFixture, evmSubject, feeEntry, subjectOf, swapFixture } from '../../../packages/core/test/sodax-subjects.ts';
 
 const SHOTS = process.env.HANA_SHOTS_DIR;
 const SIZES = { popup: { width: 420, height: 680 }, narrow: { width: 320, height: 680 } } as const;
@@ -107,9 +108,29 @@ test('reviewed program calls: the Sodax cards and their red lines in the real wi
   await expect(anyway).toBeVisible();
   await save(popup, 'red-w7-chain-not-checked');
 
-  // Red as today: a partner fee (piece D), and the same swap's bytes on another network (OP Mainnet).
+  // Piece D: a swap with the SDK's 1% partner fee reads as the card with its "Fee" row (no amber at exactly 1%); a 12%
+  // fee adds the amber line W9. (The fixture's swap entries' reviews cover the fee; every real entry is unsigned.)
+  const feeGroup = popup.locator('section.moves .group.fee');
+  for (const [name, s, amber] of [
+    ['card-partner-fee-1-percent', subjectOf(swapFixture('Base USDC → Stellar XLM', 'percentage')), null],
+    ['card-partner-fee-12-percent', evmSubject(baseSwapWith(swapFixture('Base USDC → Stellar XLM', 'percentage'), (i) => ({ ...i, inputAmount: 880_000n, data: feeEntry(120_000n, FIXTURE_FEE_RECEIVER) }))), 'The fee is 12% of what you send.'],
+  ] as const) {
+    await inject(popup, s, { ...WALLETS });
+    await expect(title).toHaveText('Swap on Sodax');
+    await expect(popup.locator('section.moves .group-title')).toHaveText(['You send', 'You get', 'Fee']);
+    await expect(feeGroup.locator('.move-sub')).toHaveText('Part of the 1 USDC');
+    await expect(feeGroup.locator('.move-who')).toContainText(FIXTURE_FEE_RECEIVER.slice(2, 10));
+    await expect(popup.locator('div.request')).toHaveAttribute('data-red', 'false');
+    await expect(anyway).toHaveCount(0);
+    if (amber) await expect(popup.locator('.risk-title')).toHaveText([amber]);
+    else await expect(popup.locator('.risk-title')).toHaveCount(0);
+    await save(popup, name);
+  }
+
+  // Red as today: intent data that isn't exactly one fee entry (a hook, piece D), and the same swap's bytes on another
+  // network (OP Mainnet).
   for (const [name, s] of [
-    ['red-today-partner-fee', subjectOf(swapFixture('Base USDC → Stellar XLM', 'percentage'))],
+    ['red-today-intent-data-hook', evmSubject(baseSwapWith(swapFixture('Base USDC → Stellar XLM', 'percentage'), (i) => ({ ...i, data: feeEntry(10_000n, FIXTURE_FEE_RECEIVER, { type: 2 }) })))],
     ['red-today-other-network', subjectOf(swapFixture('Base USDC → Stellar XLM'), { chainId: 10 })],
   ] as const) {
     await inject(popup, s, { ...WALLETS });

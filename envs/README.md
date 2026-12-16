@@ -457,9 +457,13 @@ checked-in manifest has it until the Tech Lead approves phase 1's wording). The 
   except that a path of at most two plain lowercase words is allowed (letters and single hyphens, no digits, at most
   12 characters each; OnFinality's keyless endpoint is
   `https://solana-devnet.api.onfinality.io/public`); never a query or credentials. The page build puts it into the
-  auth pages' envs (`HanaEnv.solanaPreview`, not the vault's) and `gen-wrangler` adds its origins to the auth
-  Worker's `EVM_PREVIEW_ORIGINS` (beside the EVM preview's), so only `/approve`'s CSP names them. Check a pair first
-  with the probe (`docs/operations.md` "Solana test run").
+  pages' envs (`HanaEnv.solanaPreview`; the vault only reads that it is there, below, and never fetches them) and
+  `gen-wrangler` adds its origins to the auth Worker's `EVM_PREVIEW_ORIGINS` (beside the EVM preview's), so only
+  `/approve`'s CSP names them. Check a pair first with the probe (`docs/operations.md` "Solana test run").
+  **Token sends need it (Solana phase 3b, D1113):** the vault signs a Solana token send only in a build with this
+  block, whose approval window runs the two-provider check that holds Approve; without it every token send is
+  refused before any popup (`solana_token_check_off`). Run the probe's token run first (`docs/operations.md` "The
+  probe's token run").
 
 ```json
 "solana": { "network": "devnet", "rpc": "https://api.devnet.solana.com", "preview": { "rpc": "https://api.devnet.solana.com", "rpcFallback": "https://solana-devnet.api.onfinality.io/public" } }

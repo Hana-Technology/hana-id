@@ -4131,7 +4131,7 @@ handshake removes the frame and closes its port, as `destroy()` does.
   build without the switch (its own check); a provider's answer is read up to 16 KiB; no Solana kind is auto-approved;
   an export's `key_exported` row names `solana` (to an API that lists it in `walletChains`; migration 0052); the export shows base58(seed ‖ public key) only in a build with the
   switch (the window refuses a Solana context otherwise, `config_mismatch`).
-- Solana token sends, phase 3a (D1113, D1115; built, **refused in every build**: no build has the check yet). The
+- Solana token sends, phase 3a (D1113, D1115; built; refused in every build without phase 3b's check, below). The
   second shape, read by `solanaTokenSend` (`packages/core/src/solana/token.ts`); `solanaTransaction` picks phase 1's
   or this rule for a message (this one when any instruction calls Token, Token-2022 or the ATA program) and is the one
   function the vault (before any popup), the window (on its own decode) and the signer (from its key's own address)
@@ -4157,12 +4157,48 @@ handshake removes the frame and closes its port, as `destroy()` does.
   (decimals never from the bytes). The headline and the card name the recipient's wallet; the token accounts are
   only in the fold. **No check, no token send (D1113 points 5 and 7):** the vault refuses every token send before any
   popup with `solana_token_check_off` unless the build runs the two-provider check that holds Approve
-  (`SubjectRules.solanaTokenSends`, `packages/web/src/vault/signing.ts`; phase 3b sets it, nothing does yet). The
+  (`SubjectRules.solanaTokenSends`, `packages/web/src/vault/signing.ts`; set since phase 3b where `solana.preview` is on). The
   rule's own refusals come first. What the bytes can't show and phase 3b's check must: the setup fee an opened account
   locks (not in the bytes, never a constant), whether the recipient's address is itself a mint or token account not
   in the request, and whether the send does exactly what the window says. A delegate on the recipient's existing token
   account is their own earlier choice and isn't shown. No token send is auto-approved (`solana_tx` stays in
   `NEVER_AUTO_APPROVED_KINDS`).
+- Solana token-send check, phase 3b (D1113; built, switched off in every env: only where `solana.preview` is on, which
+  no checked-in manifest has). **The check gates signing.** The vault takes a token send only in a build with the
+  `solana` switch and its `solana.preview` providers (`vault.ts` `solanaTokenRules` sets `SubjectRules.solanaTokenSends`
+  in both `refuseEarly` and `sign`); elsewhere `solana_token_check_off`, before any popup. In such a build the window's
+  hold is the only stop between the user and a signature (the window's decode and the signer take a token send with
+  no gate of their own, D1115 point 5), so the window keeps **Approve off** (disabled, and checked again on every press
+  in `approvePressed`) while the check runs, while Approve's re-check runs, and for every result but two: exact (with the
+  "One-time setup fee" row when an account is opened) and "would fail" (amber, as for a plain send). Off, in red (D1113
+  point 7): anything but the exact change; the recipient's address being a mint or token account of either Token
+  program (tokens sent there are lost; this also catches one not in the request, which the bytes rule can't). Off,
+  with "Check again" (D1113 point 5): the two providers didn't agree, or there is no answer (a provider down, slow,
+  rate-limited, out of shape, not devnet, the 12 s limit). A build without providers can't reach the window with a
+  token send (the vault refuses it), and if one did, the window reads it as "couldn't check" with Approve off. **The
+  exact-change rule** (`packages/core/src/solana-preview/token-check.ts`), each provider on its own, measured from the
+  simulation's own start (`preBalances`, `preTokenBalances`, both required; `preTokenBalances` must name the mint and
+  owner our own reading says), every account parsed from its raw bytes by our code: the user's SOL exactly −5,000
+  −setup fee and a plain System account; the user's token account exactly −amount, every other byte and its lamports
+  the same; the recipient's existing account exactly +amount the same way, or a new one exactly the 165 bytes of a
+  just-opened account (this mint, this recipient, initialized, no delegate, not native, no close authority) holding its
+  start plus the setup fee; the recipient and the mint unchanged (the mint's supply aside); the run's fee 5,000. The
+  setup fee is the Rent sysvar's minimum for 165 bytes less what the address already holds, computed only for a
+  threshold of exactly 1 or 2 (else "couldn't check"); never a constant. Then the two must agree on the verdict, the
+  setup fee, whether the account is new and the recipient's kind, and read the user's two accounts byte for byte the
+  same; else one retry at the later slot, then "didn't agree". The recipient's kind: unused or a plain System account
+  is a wallet, unless its address is off the Ed25519 curve (no private key: then amber, "This isn't a normal wallet");
+  a multisig or a program's account is amber. **Approve's re-check** (a result older than 10 s) runs the whole check
+  again within 8 s and lets the press through only when the fresh result says the same (a recipient's account closed
+  in between would add a setup fee the user wasn't shown); if it can't finish, the press does not go through. Genesis
+  is asked on every check, not once per page (D1109 point 3). **What a provider can still do:** one lying or failing
+  provider can only block a token send (Approve off), never get one signed or hide a fee; two lying together stay out
+  of reach of any two-provider design (D976). **Known gap, an availability one: another page can block token sends**
+  while it is open, by spending OnFinality's keyless one-a-second limit (and the Foundation's per-IP limit): the check
+  then reads "couldn't check" and Approve stays off (mainnet-readiness row 7.28; the fix, a keyed provider behind
+  Journear, is a must before mainnet, D1113 point 6). What leaves the browser: to each of the two providers, the
+  user's, the recipient's, both token accounts', the mint's and the Rent sysvar's addresses and the unsigned
+  transaction (a zero signature), nothing of the app.
 - Solana test run, phase 2 (D1104, D1109; built, switched off in every env): only with the manifest's `solana.preview`
   block beside `solana` (so a testnet `local*`/`sandbox*` env only; no checked-in manifest has it). The approval window
   test-runs a plain SOL send with two providers and **backs nothing**: the vault's devnet check gates signing, the
@@ -4184,10 +4220,10 @@ handshake removes the frame and closes its port, as `destroy()` does.
   endpoint allows one request a second per IP and answers any origin (`Access-Control-Allow-Origin: *`). Any page
   open in the user's browser (or any program on the same IP) can call it about once a second. The window's call then
   gets 429, so does its one retry, and the run goes silent (unavailable shows nothing). Accepted while the test run
-  backs nothing beyond a plain SOL send, whose card already says exactly what moves; **before it backs anything more
-  (token sends, other programs, gating signing) it must not be silenceable this way** (mainnet-readiness row 7.27:
-  keyed or per-user-limited providers, or a visible "couldn't check" when unavailable). Whether unavailable should
-  stay silent is for the Tech Lead (D1109 point 9).
+  backs nothing beyond a plain SOL send, whose card already says exactly what moves (D1109 point 9: unavailable stays
+  silent there). Token sends (phase 3b, above) close row 7.27 for themselves: their check holds Approve, so a silenced
+  check blocks the send in plain sight ("couldn't check") instead of hiding anything; what stays open is that a page
+  can block token sends (row 7.28).
 - The approval popup decodes every Stellar operation field by field (`packages/core/src/decode/stellar.ts`; no
   operation is shown as raw XDR only). Account-control operations (a `setOptions` signer, threshold or master-weight
   change, `accountMerge`) get a red banner at the top of the transaction and a warning per operation naming the new

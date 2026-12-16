@@ -374,8 +374,8 @@ export interface PasskeyChangeProve {
  * A passkey wallet's backup added later: `leave` may carry `backup` (the window stays to
  * offer a backup), `done` then carries the `link_new` proofs for it (`backup`), and the root's own proof is a `prove`
  * notice whose provider is `passkey` (PasskeyProve). A `done` sent instead of the proofs, with nothing added, carries
- * `noBackup: true` when the wallet may still have no backup (a signing call waits, or the account couldn't be read;
- * D1090): the window that chose one says "Backup not added." and offers it again at the next sign-in. Without it (the
+ * `noBackup: true` when the wallet may still have no backup (a signing call waits, or the account couldn't be read):
+ * the window that chose one says "Backup not added." and offers it again at the next sign-in. Without it (the
  * wallet got a backup some other way meanwhile) the window finishes as a plain `done`. `member_link` may name `passkey` as the other sign-in (a passkey is
  * only ever a root).
  *

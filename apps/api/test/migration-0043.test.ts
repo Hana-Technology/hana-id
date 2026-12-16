@@ -37,7 +37,7 @@ beforeAll(async () => {
   expect(at).toBeGreaterThan(0);
   // 0044 (D996, the record of revoked shares), 0045 (D995, sign-in step 4's switch), 0046 (D1008), 0047 (D1014,
   // 0044's trigger dropped, its table emptied) and 0048 (passkey-spec.md piece 6, P5-a) follow it; the API's deploy requires the last one's name (package.json `deploy`).
-  expect(at).toBe(migrations.length - 12);
+  expect(at).toBe(migrations.length - 13);
   await applyD1Migrations(db, migrations.slice(0, at));
   // Before it, the name is refused (why this migration exists).
   expect(await accepted("INSERT INTO env_settings (name, value, changed_at, changed_by) VALUES ('early_close', 0, 1, 'x')")).toBe(false);

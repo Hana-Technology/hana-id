@@ -23,8 +23,8 @@
 // THE CALL BUDGET. The cron is one invocation, which the Workers free plan allows 50 subrequests, shared with the floor
 // refresh and the quarter-hourly and hourly jobs. This job takes at most `lateCallBudget(endpoints)` outbound calls a
 // run: LATE_CALL_BUDGET, or one row's worst case (`lateRowCalls`) when that is more, so the first row of a run always
-// fits whole. An RPC call counts once per configured endpoint (its failover may ask each), a rate limiter call once;
-// D1 queries are not counted. Rows are taken one after another. A row starts only when its reads (the `tx` and the
+// fits whole. An RPC call is admitted at once per configured endpoint (its failover may ask each) and charged per
+// fetch sent (near/rpc.ts callOne, D1141), a rate limiter call counted once; D1 queries are not counted. Rows are taken one after another. A row starts only when its reads (the `tx` and the
 // dropped check) fit, and is judged only when the judge and the record fit; otherwise it waits for the next run
 // (`deferred`). The budget alone never gives a row up: only an outcome still unknown at LATE_GIVE_UP_MS is. The
 // platform's own limit (the invocation's subrequests spent, D1141) is the budget running out too: the row it stopped is
@@ -97,11 +97,13 @@ type RowOutcome = 'recorded' | 'noVerdict' | 'waiting' | 'gaveUp' | 'unreadable'
 
 /**
  * The run's outbound calls left: the cron's share of the run (D1141, phase 2: given after the safety jobs ran, at most
- * lateCallBudget), or the job's own cap. A step's worst case is counted before the step starts, so the calls it sends
- * are never more than what was counted.
+ * lateCallBudget), or the job's own cap. The job's own NEAR reads (the `tx` read, the dropped check) are charged per
+ * fetch where they are sent (near/rpc.ts callOne, the share passed to its Rpc); the judge's second look and the
+ * record's rate limiter calls, made through code of their own, are counted at their worst case before they start. A
+ * step starts only when its worst case fits, so the run never passes its share.
  */
 class Budget {
-  constructor(private readonly calls: CallBudget) {}
+  constructor(readonly calls: CallBudget) {}
   fits(n: number): boolean {
     return this.calls.fits(n);
   }
@@ -148,8 +150,9 @@ export async function settleLatePasskeyOutcomes(env: Env, now: number = Date.now
     throw e;
   }
   const counts: LateRunCounts = { read: rows.length, recorded: 0, noVerdict: 0, waiting: 0, gaveUp: 0, unreadable: 0, deferred: 0 };
-  const rpc = nearRpc(env);
   const budget = new Budget(calls ?? new CallBudget(lateCallBudget(rpcEndpoints(env).length)));
+  // Its reads take from the run's share as they are sent (D1141).
+  const rpc = nearRpc(env, { budget: budget.calls });
   for (const row of rows) {
     let outcome: RowOutcome;
     try {
@@ -183,7 +186,6 @@ async function settleRow(env: Env, rpc: ReturnType<typeof nearRpc>, budget: Budg
 
   // 1. One read of the transaction, no polling, and no waiting on the node (`NONE`: it answers what it has now).
   if (!budget.fits(2 * endpoints)) return 'deferred';
-  budget.take(endpoints);
   let final: FinalOutcome | null = null;
   let unknown = false;
   let known = false;
@@ -193,9 +195,11 @@ async function settleRow(env: Env, rpc: ReturnType<typeof nearRpc>, budget: Budg
     // A provider that leaves the status out: the settled check alone, as before.
     if (isSettled(o) && (o.final_execution_status === undefined || EXECUTED.has(o.final_execution_status))) final = o;
   } catch (e) {
-    // The platform's limit: never read, so nothing is counted against the row (THE CALL BUDGET above).
-    if (callStop(e)) {
-      budget.spend();
+    // The platform's limit, or the share spent: never read, so nothing is counted against the row (THE CALL BUDGET
+    // above). The platform's limit stops every job of the run.
+    const stop = callStop(e);
+    if (stop) {
+      if (stop === 'subrequest_limit') budget.spend();
       return 'deferred';
     }
     unknown = isUnknownTx(e);
@@ -205,13 +209,12 @@ async function settleRow(env: Env, rpc: ReturnType<typeof nearRpc>, budget: Budg
     // (it can then never be included)? One read, when it fits.
     let dropped = known ? 0 : row.dropped_seen;
     if (unknown && row.relayer_pk && row.relayer_nonce && budget.fits(endpoints)) {
-      budget.take(endpoints);
       try {
         const passed = BigInt((await rpc.viewAccessKey(env.RELAYER_ACCOUNT, row.relayer_pk)).nonce) >= BigInt(row.relayer_nonce);
         dropped = passed ? dropped + 1 : 0;
       } catch (e) {
         // Unread: the count stays as it was (and after the platform's limit, nothing more this run).
-        if (callStop(e)) budget.spend();
+        if (callStop(e) === 'subrequest_limit') budget.spend();
       }
     }
     if (dropped >= LATE_DROPPED_RUNS) {

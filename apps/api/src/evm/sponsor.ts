@@ -41,7 +41,7 @@ import { type EvmSponsorRequestMethod, checkEvmSponsorSessionProof } from '@hana
 import type { App } from '../apps.ts';
 import { hex } from '../bytes.ts';
 import { directoryUser } from '../directory/store.ts';
-import { CallBudget } from '../call-limit.ts';
+import { CallBudget, OutOfBudget } from '../call-limit.ts';
 import type { Env } from '../env.ts';
 import { appGate, type Ctx, done, lap, limiter, newCtx, reject } from '../handlers.ts';
 import { readBody } from '../http.ts';
@@ -1338,8 +1338,10 @@ export async function checkEvmSponsorRelay(env: Env, now: number = Date.now(), b
       const b = budgets?.(chain.chainId);
       const balance = await (b ? sponsorPorts.chain(env, chain, b) : sponsorPorts.chain(env, chain)).balance(config.relayerAddress as Hex);
       if (balance < chain.lowBalanceWei) await noteEvent(env, null, 'evm_relay_balance_low', [String(chain.chainId), utcDay(now)], { day: utcDay(now), chainId: chain.chainId, relayer: config.relayerAddress, balanceWei: balance.toString(), lowBalanceWei: chain.lowBalanceWei.toString() }, now);
-    } catch {
-      log({ event: 'evm_sponsor_relay_check', outcome: 'error', code: 'evm_rpc_unavailable' }, 'warn');
+    } catch (e) {
+      // D1141: the cron's share had no read left: a deferral, not the chain being down.
+      if (e instanceof OutOfBudget) log({ event: 'evm_sponsor_relay_check', outcome: 'ok', code: 'out_of_budget', deferred: 1 }, 'warn');
+      else log({ event: 'evm_sponsor_relay_check', outcome: 'error', code: 'evm_rpc_unavailable' }, 'warn');
     }
     try {
       const relayer = sponsorPorts.relayer(env, chain.chainId);

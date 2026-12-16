@@ -3,7 +3,7 @@
 // K_s back from POST /v1/vault/unlock once the owner has acted (docs/security.md "Ending every session").
 //
 // - The chain's value is kept in one D1 row per signer (`sessions_floor`, migration 0050), refreshed off the request
-//   path: every minute by the API's cron (index.ts `scheduled`), by staff's "refresh now" (AdminRpc
+//   path: every minute by the API's cron (cron-run.ts `runScheduled`), by staff's "refresh now" (AdminRpc
 //   `refreshSessionsFloor`), and by a request that finds the row stale (FLOOR_FRESH_MS). Each refresh reads `get_config`
 //   from every configured provider on its own (NEAR_RPC and each fallback), with the time of the block it answered
 //   from. A read is good when the answer has the documented shape, its block is under FLOOR_BLOCK_MAX_AGE_MS old and
@@ -271,7 +271,7 @@ export async function readFloor(env: Env, now: number, timeoutMs: number, read: 
   const late: FloorRead = { ok: false, reason: 'timeout' };
   const urls = rpcEndpoints(env);
   // D1141: the cron's read takes at most floorRunCalls fetches, every provider's together (its declared worst case),
-  // from the run's share when the cron gives one (index.ts: the floor's is reserved first). A request's: no budget.
+  // from the run's share when the cron gives one (cron-run.ts: the floor's is reserved first). A request's: no budget.
   const opts: FloorReadOptions = run === 'request' ? { max429Retries: 0 } : { runRetries: { left: FLOOR_RUN_RETRIES }, budget: budget ?? new CallBudget(floorRunCalls(urls.length)) };
   const reads: (FloorRead | null)[] = urls.map(() => null);
   let settle: () => void = () => undefined;

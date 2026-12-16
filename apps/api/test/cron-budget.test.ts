@@ -711,7 +711,11 @@ describe('the run’s shared budget (CronBudget)', () => {
     run.settle();
     // 10 − 3 and 4 − 1 came back.
     expect(run.unreserved).toBe(36);
+    // A settled share takes nothing more; a straggler's call refused after its phase (a floor read past its 8 s bound
+    // retrying a 429) is no work left for the next run, so it is not counted (PR 507's review: no false warning).
     expect(floor.take()).toBe(false);
+    expect(floor.fits(1)).toBe(false);
+    expect(floor.refused).toBe(0);
     const late = run.share('late_outcomes', 21);
     const usage = run.share('usage', 20);
     const evm = run.share('evm_relay_check', 5);
@@ -719,7 +723,7 @@ describe('the run’s shared budget (CronBudget)', () => {
     // A share past its ceiling is refused, counted, and nothing is taken.
     expect(evm.take()).toBe(false);
     expect(run.summary().evm_relay_check).toEqual({ ceiling: 5, share: 0, used: 0, refused: 1 });
-    expect(run.deferred()).toEqual(['sessions_floor', 'evm_relay_check']);
+    expect(run.deferred()).toEqual(['evm_relay_check']);
     expect(run.used).toBe(4);
   });
 
@@ -885,6 +889,18 @@ describe('a backlog can never starve a safety job', () => {
     const b = lines.find((l) => l.event === 'api_cron_budget')!.cronBudget as { used: number; deferred: string[] };
     expect(b.used).toBe(seen.length + ledger.calls.length + ledger.rollupCalls.length);
     expect(b.deferred.length).toBeGreaterThan(0);
+  });
+
+  it('a block the backlog has no read left for is counted as left for the next run (fillBlocks, PR 507’s review)', async () => {
+    await seedBillingRows(0, 1);
+    await env.DB.prepare("UPDATE near_relay_billing SET block_hash = '11111111111111111111111111111111', block_height = NULL WHERE outcome = 'executed'").run();
+    countingFetch(() => new Response('down', { status: 503 }));
+    const nonces = { unchecked: 0, fetches: NEAR_BILLING_FETCHES, stopped: null };
+    // The share holds the copy's call only: no read for the block.
+    const share = new CronBudget(NEAR_BILLING_LEDGER_CALLS).share('near_billing', NEAR_BILLING_LEDGER_CALLS);
+    await nearBillingBacklog(env4, Date.now(), nonces, share);
+    expect(share.refused).toBeGreaterThan(0);
+    expect((await env.DB.prepare("SELECT block_height FROM near_relay_billing WHERE outcome = 'executed'").first<{ block_height: number | null }>())!.block_height).toBeNull();
   });
 
   it('out of budget is never a failure: billing tries and times unchanged, no failover, no endpoint marked down', async () => {

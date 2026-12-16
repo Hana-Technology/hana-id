@@ -525,12 +525,12 @@ export async function finalizeNearBilling(env: Env, rpc: BudgetedRpc, now: numbe
 
 /** With budget left: the block height and time of final records not yet copied (one `block` read each). */
 async function fillBlocks(env: Env, rpc: BudgetedRpc): Promise<number> {
-  if (rpc.left === 0) return 0;
   let rows: { network: string; tx_hash: string; block_hash: string }[];
   try {
+    // One more than fits: a block the budget has no room for is counted as left for the next run (D1141).
     rows = (
       await env.DB.prepare('SELECT network, tx_hash, block_hash FROM near_relay_billing WHERE mirrored_at IS NULL AND final_at IS NOT NULL AND block_hash IS NOT NULL AND block_height IS NULL ORDER BY next_try_at LIMIT ?1')
-        .bind(rpc.left)
+        .bind(rpc.left + 1)
         .all<{ network: string; tx_hash: string; block_hash: string }>()
     ).results;
   } catch {
@@ -538,7 +538,7 @@ async function fillBlocks(env: Env, rpc: BudgetedRpc): Promise<number> {
   }
   let filled = 0;
   for (const r of rows) {
-    if (rpc.left === 0) break;
+    if (!rpc.fits()) break;
     try {
       const b = blockFigures(await rpc.call('block', { block_id: r.block_hash }));
       if (b.height === null) continue;
@@ -729,7 +729,7 @@ export async function nearBillingBacklog(env: Env, now: number, nonces: NonceChe
 
 /**
  * One whole run of the job on its own budget (NEAR_BILLING_FETCHES reads and the copy), both parts one after the
- * other: what the cron does (index.ts runs the parts in its two phases). Returns its NEAR reads. Never throws.
+ * other: what the cron does (cron-run.ts runs the parts in its two phases). Returns its NEAR reads. Never throws.
  */
 export async function nearBillingMaintenance(env: Env, now: number = Date.now()): Promise<number> {
   const run = new CronBudget(nearBillingRunCalls());

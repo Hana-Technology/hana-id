@@ -7371,12 +7371,24 @@ never a billing try counted, a late row left `deferred`, a usage copy or the EVM
 Each run writes one **`api_cron_budget`** line: `cronBudget.total` (40), `used`, and per job its `ceiling`, `share`,
 `used` and `refused` (calls or steps refused for want of room), and `deferred` (the jobs that left work). `info` on a
 normal run; `warn` (code `deferred`) when a job left work; `error` (code `subrequest_limit`) after the platform's
-limit. With sponsorship switched on (D848), the EVM relay check reads at most 8 a chain a run (its balance first, then
-the reconciler's receipts, the reorg check's and the closed-slot watch's); a row whose chain has no read left stays
-open, never settled or lost on a refused read (`evm_sponsor_reconcile` `out_of_budget`, warn). Its billing copy takes
-at most 5 statements, the one-by-one retries after a refused batch included (before phase 2 those retries could add 20).
+limit. A call refused after its job's phase ended (a floor read past its 8 s bound retrying a 429) is not counted as
+work left, so it never gives a false `deferred`. With sponsorship switched on (D848), the EVM relay check reads at most
+8 a chain a run (its balance first, then the reconciler's receipts, the reorg check's and the closed-slot watch's); a
+balance read refused is logged as `evm_sponsor_relay_check` `out_of_budget` (warn), not `evm_rpc_unavailable`. A row
+whose chain has no read left stays open, never settled or lost on a refused read (`evm_sponsor_reconcile`
+`out_of_budget`, warn, counted in `deferred`). A row's receipt reads go on across runs (hot-DB migration 0055,
+`evm_sponsor_polls`: the hashes already read without a receipt, kept up to 6 hours), always leaving one read for the
+block time of a settlement, so a row with more hashes than a run's 8 (up to 80) is read on over a few runs and can
+still be given up as `lost` once every hash was read; a sweep begun before the row may be given up (60 minutes past
+its deadline) is started again past that point, so every read a `lost` rests on is made after it. A receipt found with
+no read left for its block's time leaves the row open for the next run (never billed without the time). Without 0055
+each run starts its reads afresh, as before. Its billing copy takes at most 5 statements, the one-by-one retries
+after a refused batch included (before phase 2 those retries could add 20): a refused batch of 4 rows is copied one
+by one, so only 4 rows a run are retried, and the rest wait for the next run. That is enough for testnet and is left
+as it is.
 
-How each job counts: an RPC read once per configured endpoint (a failover may ask each); a ledger statement once
+How each job counts: an RPC read once per configured endpoint (a failover may ask each; late outcomes start a row only
+when that worst case fits but are charged per fetch sent, so a healthy run reads more rows); a ledger statement once
 (Hyperdrive isn't documented as a subrequest: counted to be safe); a Durable Object call only where the job's own cap
 counts it (late outcomes); D1 queries not at all (whether D1 has its own 50 on Free is open: the hourly D1 jobs have
 their own minute either way). Worst cases with sandbox-dev's four endpoints (`NEAR_RPC` and three `apiRpcFallbacks`):

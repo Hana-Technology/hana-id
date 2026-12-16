@@ -9,6 +9,7 @@
 import { createExecutionContext, createScheduledController, waitOnExecutionContext } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CallBudget } from '../src/call-limit.ts';
 import { ipKey, limiter } from '../src/handlers.ts';
 import worker from '../src/index.ts';
 import { addressVerdictTiming, forgetPasskeyConfig } from '../src/passkey/chain.ts';
@@ -242,20 +243,43 @@ describe('the cron’s calls and the slot’s hold (the security review of PR 45
     expect(r).toMatchObject({ read: 10, waiting: 10, deferred: 0 });
     expect((await Promise.all(txs.map(row))).every((x) => x!.attempts === 1)).toBe(true);
     await clear();
-    // With three endpoints a read may take three calls (failover): fewer rows fit, and the rest wait untouched.
+    // With three endpoints a read may take three calls (failover): a row starts only when that worst case fits, but only
+    // the fetches sent are charged (near/rpc.ts callOne, D1141), so 8 rows fit here and the other 2 wait untouched.
     const THREE = { ...env, NEAR_RPC_FALLBACKS: JSON.stringify([`${env.NEAR_RPC}/b`, `${env.NEAR_RPC}/c`]) } as typeof env;
     const more = await insertUnknown(10);
     const before3 = near.rpcMethods.length;
     const r3 = await settleLatePasskeyOutcomes(THREE, Date.now());
     expect(near.rpcMethods.length - before3).toBeLessThanOrEqual(LATE_CALL_BUDGET);
-    expect(r3).toMatchObject({ read: 10, deferred: 7, waiting: 3 });
+    expect(r3).toMatchObject({ read: 10, deferred: 2, waiting: 8 });
     const left = await Promise.all(more.map(row));
-    expect(left.filter((x) => x!.attempts === 0)).toHaveLength(7);
+    expect(left.filter((x) => x!.attempts === 0)).toHaveLength(2);
     expect(left.every((x) => x!.state === 'pending')).toBe(true);
     // The next run takes those that waited first (fewest attempts).
     await settleLatePasskeyOutcomes(THREE, Date.now());
-    expect((await Promise.all(more.map(row))).filter((x) => x!.attempts === 0)).toHaveLength(4);
+    expect((await Promise.all(more.map(row))).filter((x) => x!.attempts === 0)).toHaveLength(0);
     void txs;
+    await clear();
+  });
+
+  it('a share is charged per fetch sent (near/rpc.ts callOne, PR 507’s review), never more than it holds', async () => {
+    const { near } = await setup();
+    await clear();
+    await insertUnknown(1);
+    const THREE = { ...env, NEAR_RPC_FALLBACKS: JSON.stringify([`${env.NEAR_RPC}/b`, `${env.NEAR_RPC}/c`]) } as typeof env;
+    const share = new CallBudget(lateCallBudget(3));
+    const calls = near.rpcMethods.length;
+    await settleLatePasskeyOutcomes(THREE, Date.now(), share);
+    // The `tx` read and the dropped check, one fetch each with a healthy first endpoint: two charged, not 2 × 3.
+    expect(near.rpcMethods.length - calls).toBe(2);
+    expect(share.used).toBe(2);
+    // A share with no room: nothing sent, the row waits untouched.
+    await clear();
+    const [tx] = await insertUnknown(1);
+    const none = new CallBudget(0);
+    const before = near.rpcMethods.length;
+    expect(await settleLatePasskeyOutcomes(THREE, Date.now(), none)).toMatchObject({ deferred: 1 });
+    expect(near.rpcMethods.length).toBe(before);
+    expect(await row(tx!)).toMatchObject({ attempts: 0 });
     await clear();
   });
 
@@ -309,13 +333,12 @@ describe('the cron’s calls and the slot’s hold (the security review of PR 45
     const newer = (await (await unheardRelay(target, app.id, newIp())).relayed).nearTx!;
     await env.DB.prepare('UPDATE passkey_late_outcomes SET queued_at = queued_at - 1000 WHERE near_tx = ?1').bind(older).run();
     const later = Date.now() + LATE_MIN_AGE_MS + 1_000;
-    // Run 1: the unknown row takes 8 of 21; each refusal is read (4) and waits for its judge (17).
-    expect(await settleLatePasskeyOutcomes(FOUR, later)).toMatchObject({ waiting: 1, deferred: 2, recorded: 0 });
-    expect(await row(older)).toMatchObject({ judge_next: 1, attempts: 1 });
-    expect(await row(newer)).toMatchObject({ judge_next: 1, attempts: 1 });
-    // Run 2: the older refusal first, whole; run 3: the newer, ahead of the unknown row.
+    // Run 1: the unknown row is admitted at its worst case (8 of 21) but charged only its fetches (D1141: callOne), so
+    // the older refusal is read and judged whole in the same run; the newer one waits for its judge.
     expect(await settleLatePasskeyOutcomes(FOUR, later)).toMatchObject({ recorded: 1 });
     expect(await row(older)).toMatchObject({ state: 'recorded' });
+    expect(await row(newer)).toMatchObject({ state: 'pending' });
+    // Run 2: the newer refusal, ahead of the unknown row.
     expect(await settleLatePasskeyOutcomes(FOUR, later)).toMatchObject({ recorded: 1 });
     expect(await row(newer)).toMatchObject({ state: 'recorded' });
     expect(await mismatchEvents(app.id)).toHaveLength(2);

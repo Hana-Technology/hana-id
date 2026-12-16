@@ -23,7 +23,7 @@ export async function checkNearRelayFunds(env: Env, now: number = Date.now(), bu
   if (!config || !env.NEAR_RELAY_KEYS) return 0;
   let balance: bigint | null;
   try {
-    // D1141: the cron's share (reserved first, index.ts), else its own cap.
+    // D1141: the cron's share (reserved first, cron-run.ts), else its own cap.
     const rpc = nearRpc(env, { budget: budget ?? new CallBudget(relayFundsRunCalls(rpcEndpoints(env).length)) });
     const a = await rpc.call<{ amount: string }>('query', { request_type: 'view_account', finality: 'final', account_id: config.account }, 8_000);
     balance = /^\d{1,40}$/u.test(a.amount) ? BigInt(a.amount) : null;

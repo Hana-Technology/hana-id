@@ -20,6 +20,7 @@ export class CallBudget {
   private spent = 0;
   private cap: number;
   private refusals = 0;
+  private closed = false;
   constructor(
     max: number,
     private readonly parent?: CallBudget,
@@ -71,7 +72,9 @@ export class CallBudget {
 
   /** A refusal, counted here and in every budget above (a job's share sees its parts' refusals). Always false. */
   private refuse(): false {
-    this.refusals++;
+    // After close the job's turn is over: a straggler's call (a read still in flight when its phase ended) is refused
+    // but is no work left for the next run, so it is not counted.
+    if (!this.closed) this.refusals++;
     this.parent?.refuse();
     return false;
   }
@@ -79,6 +82,7 @@ export class CallBudget {
   /** No more calls through this budget: what it did not take goes back to whoever gave it (CronBudget.settle). */
   close(): void {
     this.cap = this.spent;
+    this.closed = true;
   }
 
   /**
@@ -86,7 +90,8 @@ export class CallBudget {
    * budget and every one above it take nothing more (in a run's CronBudget, every job's share is spent at once).
    */
   spendAll(): void {
-    this.close();
+    // Not a close: what is refused after it is still work left for the next run.
+    this.cap = this.spent;
     this.parent?.spendAll();
   }
 }

@@ -37,7 +37,7 @@ export async function lowOwnerAllowances(env: Env, budget?: CallBudget): Promise
   const keys = parseRelayerKeys(env.OWNER_RELAYER_KEYS, 'OWNER_RELAYER_KEYS').map((k) => KeyPair.fromString(k as KeyPairString).getPublicKey().toString());
   if (!keys.length) return [];
   const threshold = (initialOwnerAllowance(env) * OWNER_ALLOWANCE_LOW_PCT) / 100n;
-  // D1141: the cron's share (reserved first, index.ts), else its own cap.
+  // D1141: the cron's share (reserved first, cron-run.ts), else its own cap.
   const rpc = nearRpc(env, { budget: budget ?? new CallBudget(ownerAllowanceRunCalls(rpcEndpoints(env).length)) });
   const { keys: onChain } = await rpc.viewAccessKeyList(env.RELAYER_ACCOUNT);
   const out: AllowanceFinding[] = [];

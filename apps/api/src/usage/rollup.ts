@@ -1,4 +1,4 @@
-// The per-app usage roll-up (D1132, phase 1): once an hour, right after the identity and email copies (index.ts), in
+// The per-app usage roll-up (D1132, phase 1): once an hour, right after the identity and email copies (cron-run.ts), in
 // the hour's Neon window that ensureUsagePartitions already opened (no extra wake-up), the ledger's counts for the
 // platform-made apps of every org whose platform switch is on are copied into the hot DB's `app_usage_days`
 // (migration 0054), so a network's platform read (phase 2) never wakes Neon. Billing does not read it: the monthly

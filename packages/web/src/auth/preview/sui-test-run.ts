@@ -77,8 +77,8 @@ const comparable = (run: SuiTestRun): boolean => run.kind === 'run' || run.kind 
 /** One Sui request's test run. */
 export function suiWindowPreview(deps: SuiWindowPreviewDeps): WindowPreview {
   const decoded = deps.decoded;
-  // A plain SUI send only: a token send's check is phase 3b's (its decode is another shape, and this run would not
-  // check what it moves).
+  // A plain SUI send only: a token send has its own check, which holds Approve (sui-token-check.ts; its decode is
+  // another shape, and this run would not check what it moves).
   const sui = decoded.kind === 'sui_tx' && decoded.send === 'sui' ? decoded : null;
   const req: SuiTestRunRequest | null = sui ? { send: sui.transfer, txBytes: deps.txBytes } : null;
   let slot: PreviewSlot | null = null;

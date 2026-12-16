@@ -18,6 +18,9 @@
 // recipient is --to, or else PROBE_RECIPIENT (an address nobody uses; nothing is sent to it). Its gas price is the
 // epoch's reference gas price, its budget PROBE_BUDGET. `--record <dir>` writes every request and raw answer there,
 // and `recordings.json` with them all (only public addresses and chain data), for the tests' fixtures.
+//
+// With --token-from (an address holding testnet USDC as coins and a SUI coin for the fee): the token-send check's run
+// too (Sui phase 3b, sui-token-probe.ts), its fee paid from --token-from's largest SUI coin.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { SUI_TESTNET_CHAIN_IDENTIFIER, decodeSuiTransactionData, isSuiAddress, suiPlainSend, type SuiPlainSend } from '@hana-id/core';
@@ -45,12 +48,19 @@ import {
   varintField,
 } from '@hana-id/core/sui-preview';
 import { CliError, parseCli } from './cli.ts';
+import { addr, base58Decode, base58Encode, u64, uleb } from './sui-bcs.ts';
+import { suiTokenProbe } from './sui-token-probe.ts';
 
-export const SUI_PROVIDER_PROBE_USAGE = `Usage: sui-provider-probe.ts --grpc <url> --grpc <url> --origin <authOrigin> [--from <address>] [--to <address>] [--record <dir>] [--timeout-ms <n>]
+export { base58Decode, base58Encode };
+
+export const SUI_PROVIDER_PROBE_USAGE = `Usage: sui-provider-probe.ts --grpc <url> --grpc <url> --origin <authOrigin> [--from <address>] [--to <address>] [--token-from <address> [--token-runs <n>]] [--record <dir>] [--timeout-ms <n>]
   Checks two Sui testnet gRPC-web endpoints for the approval window's test run: testnet's chain identifier, CORS for
   --origin, SimulateTransaction of an unsigned 1-MIST send (nothing signed or sent) alone and through the window's
   engine, and that both say a stale coin and a send of the whole coin fail. Exits 1 when an endpoint or the pair
-  can't give the test run.`;
+  can't give the test run.
+  With --token-from (an address holding testnet USDC coins from Circle's faucet and a SUI coin): the token-send
+  check's run too (phase 3b): 1-unit USDC sends through the window's engine, the chain's refusals, the fee from the
+  address balance, a recipient that is an object, and --token-runs checks in a row (20 by default).`;
 
 /** The probe send's amount, in MIST. */
 export const PROBE_MIST = 1n;
@@ -73,61 +83,6 @@ export interface SuiCoinRef {
 }
 
 // --- The plain send's bytes (BCS TransactionData V1), written out here; checked by core's own decoder and rule. ---
-
-const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
-export function base58Decode(s: string): Uint8Array {
-  let n = 0n;
-  for (const c of s) {
-    const i = B58.indexOf(c);
-    if (i < 0) throw new CliError(`${s} is not base58`);
-    n = n * 58n + BigInt(i);
-  }
-  const out: number[] = [];
-  while (n > 0n) {
-    out.unshift(Number(n & 0xffn));
-    n >>= 8n;
-  }
-  for (const c of s) {
-    if (c !== '1') break;
-    out.unshift(0);
-  }
-  return Uint8Array.from(out);
-}
-/** base58 (Bitcoin's alphabet, as Sui prints digests). */
-export function base58Encode(b: Uint8Array): string {
-  let x = 0n;
-  for (const byte of b) x = (x << 8n) | BigInt(byte);
-  let s = '';
-  while (x > 0n) {
-    s = B58[Number(x % 58n)] + s;
-    x /= 58n;
-  }
-  for (const byte of b) {
-    if (byte !== 0) break;
-    s = `1${s}`;
-  }
-  return s;
-}
-const uleb = (n: number): number[] => {
-  const out: number[] = [];
-  do {
-    let b = n & 0x7f;
-    n >>>= 7;
-    if (n > 0) b |= 0x80;
-    out.push(b);
-  } while (n > 0);
-  return out;
-};
-const u64 = (n: bigint): number[] => {
-  const b = new Uint8Array(8);
-  new DataView(b.buffer).setBigUint64(0, n, true);
-  return [...b];
-};
-const addr = (a: string): number[] => {
-  const c = canonicalSuiAddress(a);
-  if (c === null) throw new CliError(`${a} is not a Sui address`);
-  return Array.from({ length: 32 }, (_, i) => parseInt(c.slice(2 + 2 * i, 4 + 2 * i), 16));
-};
 
 /** A plain send `from` → `to` of `mist`, its fee paid from `coin`: SplitCoins(GasCoin, [amount]), TransferObjects. */
 export function plainSendBytes(o: { from: string; to: string; mist: bigint; coin: Pick<SuiCoinRef, 'objectId' | 'version' | 'digest'>; price: bigint; budget: bigint }): Uint8Array {
@@ -265,6 +220,12 @@ export interface SuiProbeOptions {
   to?: string;
   record?: string;
   timeoutMs?: number;
+  /** Phase 3b's token run: the sender (holds testnet USDC coins and a SUI coin), and how many checks in a row. */
+  tokenFrom?: string;
+  tokenRuns?: number;
+  /** Tests only: the token run's fresh recipient and ValidDuring nonce. */
+  tokenFresh?: string;
+  tokenNonce?: number;
   log: (line: string) => void;
   fetchImpl?: typeof fetch;
   /** Tests only: the agreement's retry wait. */
@@ -284,7 +245,7 @@ export async function suiProviderProbe(o: SuiProbeOptions): Promise<number> {
   }
   if (new URL(o.grpcs[0]).origin === new URL(o.grpcs[1]).origin) throw new CliError('the two --grpc endpoints must be different origins');
   if (!isBareOrigin(o.origin)) throw new CliError(`--origin ${o.origin}: must be a bare origin (the env's authOrigin, such as https://auth.example)`);
-  for (const a of [o.from, o.to]) if (a !== undefined && !isSuiAddress(a)) throw new CliError(`${a} is not a canonical Sui address (0x and 64 lowercase hex characters)`);
+  for (const a of [o.from, o.to, o.tokenFrom]) if (a !== undefined && !isSuiAddress(a)) throw new CliError(`${a} is not a canonical Sui address (0x and 64 lowercase hex characters)`);
   if (o.from !== undefined && o.from === (o.to ?? PROBE_RECIPIENT)) throw new CliError('--from and --to must be different addresses');
   const timeoutMs = o.timeoutMs ?? 15_000;
   const fetchImpl = o.fetchImpl ?? ((...a: Parameters<typeof fetch>) => globalThis.fetch(...a));
@@ -327,13 +288,15 @@ export async function suiProviderProbe(o: SuiProbeOptions): Promise<number> {
       const bundle = { _about: `REAL answers recorded by scripts/sui-provider-probe.ts --record on ${new Date().toISOString().slice(0, 10)} (Sui testnet; only public addresses and chain data; base64 of each gRPC message)`, real: true, origin: o.origin, records: all };
       writeFileSync(join(o.record, 'recordings.json'), `${JSON.stringify(bundle, null, 2)}\n`);
     }
-    o.log(failures === 0 ? 'result: both endpoints support the Sui test run' : `result: ${failures} check(s) failed: see above`);
+    o.log(failures === 0 ? `result: both endpoints support the Sui test run${o.tokenFrom !== undefined ? ' and the token-send check' : ''}` : `result: ${failures} check(s) failed: see above`);
     return failures === 0 ? 0 : 1;
   };
 
+  let epochNow: bigint | null = null;
   for (const t of transports) {
     try {
       const info = parseServiceInfo(await t.unary(SUI_SERVICE_INFO_METHOD, serviceInfoRequest(), signal()));
+      epochNow ??= info.epoch;
       if (info.chainId === SUI_TESTNET_CHAIN_IDENTIFIER) o.log(`${t.name}: testnet (chain ${info.chainId}), checkpoint ${info.checkpoint}, epoch ${info.epoch ?? '?'}, ${info.server ?? 'server not named'}`);
       else fail(`${t.name}: chain identifier ${info.chainId}, not testnet's ${SUI_TESTNET_CHAIN_IDENTIFIER}`);
     } catch (e) {
@@ -408,6 +371,36 @@ export async function suiProviderProbe(o: SuiProbeOptions): Promise<number> {
   await expectFails('a stale coin', bytesOf({ ...coin, digest: base58Encode(digest) }, PROBE_MIST), 'other');
   // The whole coin: less is left once the budget is set aside, so the split fails for want of funds.
   await expectFails('a send of the whole coin', bytesOf(coin, coin.balance), 'funds');
+
+  if (o.tokenFrom !== undefined) {
+    // The token run's fee: --token-from's own largest SUI coin (public data, from the first endpoint).
+    let gasCoin: SuiCoinRef | null = null;
+    try {
+      gasCoin = pickCoin(parseCoins(await first.unary(LIST_OWNED, coinsRequest(o.tokenFrom), signal())));
+    } catch (e) {
+      fail(`${first.name}: listing --token-from's SUI coins failed (${(e as Error).message})`);
+    }
+    if (!gasCoin) fail(`--token-from holds no SUI coin of at least ${PROBE_MIN_COIN} MIST for the fee: get test SUI and run again`);
+    else if (epochNow === null) fail('no epoch from GetServiceInfo: the token run’s ValidDuring needs one');
+    else {
+      o.log(`the token run's fee from --token-from's coin ${gasCoin.objectId} v${gasCoin.version} (${gasCoin.balance} MIST), epoch ${epochNow}`);
+      await suiTokenProbe({
+        transports,
+        log: o.log,
+        fail,
+        signal,
+        now: () => Date.now(),
+        ...(o.sleep ? { sleep: o.sleep } : {}),
+        gasCoin,
+        price,
+        epoch: epochNow,
+        from: o.tokenFrom,
+        runs: o.tokenRuns ?? 20,
+        ...(o.tokenFresh !== undefined ? { fresh: o.tokenFresh } : {}),
+        ...(o.tokenNonce !== undefined ? { nonce: o.tokenNonce } : {}),
+      });
+    }
+  }
   return done();
 
   async function expectFails(what: string, bytes: Uint8Array, why: 'funds' | 'other') {
@@ -428,19 +421,22 @@ export async function suiProviderProbe(o: SuiProbeOptions): Promise<number> {
 
 /** The CLI: parses argv and runs the probe. */
 export async function suiProviderProbeCli(argv: readonly string[], log: (line: string) => void): Promise<number> {
-  const args = parseCli(argv, { strings: ['origin', 'from', 'to', 'record', 'timeout-ms'], multiple: ['grpc'] });
+  const args = parseCli(argv, { strings: ['origin', 'from', 'to', 'token-from', 'token-runs', 'record', 'timeout-ms'], multiple: ['grpc'] });
   const grpcs = args.list('grpc');
   if (grpcs.length !== 2) throw new CliError('give exactly two --grpc endpoints, from different companies');
   const origin = args.required('origin');
   const from = args.str('from');
   const to = args.str('to');
   const record = args.str('record');
+  const tokenFrom = args.str('token-from');
+  if (tokenFrom === undefined && args.str('token-runs') !== undefined) throw new CliError('--token-runs needs --token-from');
   return suiProviderProbe({
     grpcs: [grpcs[0] as string, grpcs[1] as string],
     origin,
     ...(from ? { from } : {}),
     ...(to ? { to } : {}),
     ...(record ? { record } : {}),
+    ...(tokenFrom ? { tokenFrom, tokenRuns: args.int('token-runs', 20, { min: 0, max: 50 }) } : {}),
     timeoutMs: args.int('timeout-ms', 15_000, { min: 1000, max: 120_000 }),
     log,
   });

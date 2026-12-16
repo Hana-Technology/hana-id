@@ -1,9 +1,10 @@
-// Sui phase 3a through the whole vault: no build runs the token-send check yet (phase 3b), so a Sui token send is
-// refused before any popup and before any provider is asked, by refuseEarly and again by sign() on its own, in the
-// approved words (no check, no token send), even in a build with `sui.preview`. The rule's own refusals come first. A
-// plain SUI send in the same session still goes through. With the seam set as phase 3b will set it (suiTokenRules), the
-// vault's testnet check asks for the token's coins in the same query as the gas coins, and refuses a coin that isn't
-// there as the user's (`sui_coin_unknown`).
+// Sui phase 3b through the whole vault: token sends only in a build whose approval window runs the token-send check
+// that holds Approve (the `sui` switch with `sui.preview`). Without it a Sui token send is refused before any popup
+// and before any provider is asked, by refuseEarly and again by sign() on its own, in the approved words (no check, no
+// token send). With it, a token send reaches the popup (whose window holds Approve until both providers agree it is
+// exact) and the answer signs exactly the bytes. The rule's own refusals come first in either build. A plain SUI send
+// in the same session still goes through. The vault's testnet check asks for the token's coins in the same query as
+// the gas coins, and refuses a coin that isn't there as the user's (`sui_coin_unknown`).
 import { ed25519 } from '@noble/curves/ed25519';
 import { SUI_REFUSALS, SUI_SDK_MIN, SUI_TOKEN_REFUSALS, base64Decode, base64Encode, suiTransactionSigningDigest } from '@hana-id/core';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -27,7 +28,7 @@ afterEach(() => {
 });
 
 const SUI_ENV: HanaEnv = Object.freeze({ ...ENV, sui: { network: 'testnet' as const, graphql: SUI_GRAPHQL, graphqlFallback: SUI_GRAPHQL_FALLBACK } });
-/** A build with the Sui test run's providers (`sui.preview`): still no token sends in phase 3a. */
+/** A build with the Sui test run's providers (`sui.preview`): its window runs the token-send check, so token sends. */
 const PREVIEW_ENV: HanaEnv = Object.freeze({ ...SUI_ENV, suiPreview: { grpc: 'https://sui-a.example', grpcFallback: 'https://sui-b.example.net' } });
 const GAS = coin(0x11);
 const COIN_A = coin(0x21);
@@ -49,15 +50,23 @@ async function session(env: HanaEnv = SUI_ENV): Promise<{ t: Tab; sui: string }>
 const send = (s: { t: Tab; sui: string }, over: SuiTokenOver = {}) => s.t.request('sui_signTransaction', { network: 'testnet', transaction: base64Encode(suiTokenSend(s.sui, over)) });
 const checkOff = { code: 4100, message: SUI_TOKEN_REFUSALS.sui_token_check_off, data: { reason: 'sui_token_check_off', chain: 'sui' } };
 
-/** Phase 3b's seam, set as it will be in a build with the check. */
-const withCheck = () => vi.spyOn(Vault.prototype as unknown as { suiTokenRules: () => { suiTokenSends?: true } }, 'suiTokenRules').mockReturnValue({ suiTokenSends: true });
+/** The vault's own gate (vault.ts suiTokenRules) for a build's env: it reads nothing else. */
+const rulesOf = (env: HanaEnv) => (Vault.prototype as unknown as { suiTokenRules: (this: { env: HanaEnv }) => { suiTokenSends?: true } }).suiTokenRules.call({ env });
 
-describe('sui_signTransaction: a token send (phase 3a: no build has the check)', () => {
+describe('the gate: token sends only where the window runs the check (vault.ts suiTokenRules)', () => {
   it.each([
-    ['a build with the Sui switch', SUI_ENV],
-    ['a build with sui.preview too', PREVIEW_ENV],
-  ])('is refused before any popup or provider read in %s (sui_token_check_off)', async (_, env) => {
-    const s = await session(env);
+    ['no Sui switch', ENV, {}],
+    ['the Sui switch without sui.preview', SUI_ENV, {}],
+    ['the Sui switch with sui.preview', PREVIEW_ENV, { suiTokenSends: true }],
+    ['sui.preview without the Sui switch (the manifest refuses it; the vault too)', { ...ENV, suiPreview: PREVIEW_ENV.suiPreview } as HanaEnv, {}],
+  ])('%s', (_, env, rules) => {
+    expect(rulesOf(env)).toEqual(rules);
+  });
+});
+
+describe('sui_signTransaction: a token send in a build without the check (no sui.preview)', () => {
+  it('is refused before any popup or provider read (sui_token_check_off)', async () => {
+    const s = await session(SUI_ENV);
     expect((await send(s)).error).toEqual(checkOff);
     expect((await send(s, { tokenCoins: [COIN_A, COIN_B], gasCoins: [], validDuring: true })).error).toEqual(checkOff);
     expect(s.t.launcher.label).toBeNull();
@@ -101,7 +110,7 @@ describe('sui_signTransaction: a token send (phase 3a: no build has the check)',
   });
 
   it('a plain SUI send in the same session still goes through the popup and signs', async () => {
-    const s = await session(PREVIEW_ENV);
+    const s = await session(SUI_ENV);
     expect((await send(s)).error).toEqual(checkOff);
     const bytes = suiSend(s.sui);
     const pending = s.t.request('sui_signTransaction', { network: 'testnet', transaction: base64Encode(bytes) });
@@ -112,10 +121,35 @@ describe('sui_signTransaction: a token send (phase 3a: no build has the check)',
   });
 });
 
-describe('the widened testnet check (as phase 3b will run it, through the suiTokenRules seam)', () => {
+describe('sui_signTransaction: a token send in a build with the check (sui.preview)', () => {
+  it('reaches the popup, whose window holds Approve; the answer signs exactly the bytes', async () => {
+    const s = await session(PREVIEW_ENV);
+    const bytes = suiTokenSend(s.sui);
+    const pending = s.t.request('sui_signTransaction', { network: 'testnet', transaction: base64Encode(bytes) });
+    await waitLauncher(s.t, 'Review in Journear Passport');
+    const popup = openApproval(s.t);
+    const m = await popup.next('hana:approve-request');
+    expect(Uint8Array.from(m.bytes as Uint8Array)).toEqual(bytes);
+    answer(s.t, popup, m, true);
+    const reply = await pending;
+    expect(reply.error).toBeUndefined();
+    const sig = base64Decode((reply.result as { signature: string }).signature);
+    expect(ed25519.verify(sig.subarray(1, 65), suiTransactionSigningDigest(bytes), sig.subarray(65))).toBe(true);
+  });
+
+  it('a decline answers 4001 and signs nothing', async () => {
+    const s = await session(PREVIEW_ENV);
+    const pending = send(s);
+    await waitLauncher(s.t, 'Review in Journear Passport');
+    const popup = openApproval(s.t);
+    answer(s.t, popup, await popup.next('hana:approve-request'), false);
+    expect((await pending).error?.code).toBe(4001);
+  });
+});
+
+describe('the widened testnet check (a build with the check)', () => {
   it('asks each provider for the gas coins and the token’s coins in one query; the popup shows the bytes; the answer signs them', async () => {
-    withCheck();
-    const s = await session();
+    const s = await session(PREVIEW_ENV);
     const bytes = suiTokenSend(s.sui, { tokenCoins: [COIN_A, COIN_B] });
     const pending = s.t.request('sui_signTransaction', { network: 'testnet', transaction: base64Encode(bytes) });
     await waitLauncher(s.t, 'Review in Journear Passport');
@@ -134,8 +168,7 @@ describe('the widened testnet check (as phase 3b will run it, through the suiTok
   });
 
   it('with no gas coin (the fee from the address balance), the token’s coins alone prove testnet', async () => {
-    withCheck();
-    const s = await session();
+    const s = await session(PREVIEW_ENV);
     const pending = send(s, { gasCoins: [], validDuring: true });
     await waitLauncher(s.t, 'Review in Journear Passport');
     for (const p of [SUI_GRAPHQL, SUI_GRAPHQL_FALLBACK]) expect(s.t.browser.backend.suiCalls.filter((c) => c.endpoint === p).at(-1)!.variables).toEqual({ keys: [{ address: COIN_A.objectId, version: Number(COIN_A.version) }] });
@@ -145,8 +178,7 @@ describe('the widened testnet check (as phase 3b will run it, through the suiTok
   });
 
   it('a token coin a provider doesn’t vouch for is refused before any popup (sui_coin_unknown); a gas coin keeps its own reason', async () => {
-    withCheck();
-    const s = await session();
+    const s = await session(PREVIEW_ENV);
     // On one provider only: the other alone can't vouch.
     knows(s.t, s.sui, [GAS], [SUI_GRAPHQL_FALLBACK]);
     expect((await send(s)).error).toEqual({ code: 4100, message: SUI_COIN_UNKNOWN, data: { reason: 'sui_coin_unknown', chain: 'sui' } });
@@ -164,8 +196,7 @@ describe('the widened testnet check (as phase 3b will run it, through the suiTok
   });
 
   it('a provider down fails it closed (sui_rpc_unavailable), as for a plain send', async () => {
-    withCheck();
-    const s = await session();
+    const s = await session(PREVIEW_ENV);
     s.t.browser.backend.suiDown.add(SUI_GRAPHQL);
     expect((await send(s)).error).toMatchObject({ code: 'api_unavailable', data: { reason: 'sui_rpc_unavailable' } });
   });

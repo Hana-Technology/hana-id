@@ -3995,11 +3995,52 @@ request and answer (public data only). Its tests (`scripts/test/sui-provider-pro
 The person's run is owed before the block goes into sandbox-dev's manifest; its recordings then replace the
 hand-built answers in core's tests.
 
-### Sui token sends (phase 3a, D1122; built, refused in every build)
+### Sui token sends (phase 3, D1122; built, switched off in every env)
 
-Token sends are refused in every build until phase 3b's check lands (`sui_token_check_off`); nothing to deploy or
-switch for them yet. Phase 3b adds a token send to the probe's run and makes these providers the token check's, so
-swapping one will also stop or start token sends; that note comes with 3b.
+The vault signs a Sui token send only in a build with the manifest's `sui.preview` block beside `sui`, the build
+whose approval window runs the token-send check that holds Approve (`architecture.md` "Sui token-send check");
+without it every token send is refused before any popup (`sui_token_check_off`). No manifest has the block: nothing to
+deploy or switch for token sends until an env turns it on, after the probe's token run below. **The same two providers
+serve the plain send's silent run and the token check**, so swapping one (one manifest line, `sui.preview.grpc` or
+`grpcFallback`; Suiscan is the named spare) also moves the token check; removing the block stops token sends at once
+(a plain SUI send keeps working). If one provider is down or limiting, token sends wait ("Journear couldn't check this
+send." and "Check again") and nothing is signed; that is the design (mainnet-readiness row 7.30).
+
+**Phases 3a and 3b (PRs 482 and 486) ship in the same deploy, never one without the other.** 3b's vault lets a token
+send reach the window only where the window holds Approve; a 3a approval window still cached in a browser, paired with
+a 3b vault, would show a token send with no hold. No risk today (no env has `sui`), but the deploy that first carries
+either must carry both, and the auth pages and the vault must come from that one build.
+
+**The probe's token run** (Sui phase 3b; by hand, read-only, simulation only). Before the block goes into a
+manifest, a person runs it once on testnet. It needs no key: every send is simulated, nothing is signed or sent. It
+needs a testnet address (A) that holds some testnet USDC as coins and some test SUI; any address works, for example
+one a Sui wallet app shows on testnet; the probe never asks for its key.
+
+1. Give A test SUI: https://faucet.sui.io, network Testnet, paste A.
+2. Give A test USDC: https://faucet.circle.com, network "Sui Testnet", token USDC, paste A. Do it twice, so A holds
+   two USDC coins (the merge and the object-recipient cases need two).
+3. Run (from the repository, any machine with network access):
+
+```sh
+corepack pnpm --filter @hana-id/scripts run sui-provider-probe \
+  --grpc https://fullnode.testnet.sui.io --grpc https://testnet.sui.rpcpool.com \
+  --origin https://hana-id-auth-sandbox-dev.tingtc.workers.dev \
+  --token-from <A> --record /tmp/sui-token-probe
+```
+
+4. It must end `result: both endpoints support the Sui test run and the token-send check` (exit 0). On the way it
+   prints, per provider: USDC's metadata (6 decimals, as Journear's list says); how many USDC coins A holds and how
+   much sits in its address balance instead; each provider's own run of the good send (the three balance changes,
+   `object_type` on every changed object, the new coin's owner and type, the fee's computation, storage and rebate);
+   "token check, from one coin: exact" with the time from the first call to the result (the wait Approve has, about
+   1 s expected); the re-check "exact again"; "with a merge of 2 coins: exact"; the same send naming SUI as its type
+   failing on both (the chain refusing a coin that isn't `Coin<T>`, the claim the design rests on) and a type that
+   doesn't exist not exact; the fee from the SUI address balance exact (or "not proven" when A has no SUI in its
+   address balance: not a failure); too little and a stale coin "would fail"; GetObject of a fresh address
+   `NOT_FOUND`; a send to A's other USDC coin's id "lost"; and 20 checks in a row, all exact (`--token-runs <n>`
+   changes the count; any "unavailable" there is a limit or an outage).
+5. Keep the recordings (public data only) for the tests' fixtures, and note the date and the result in the PR that
+   adds the block.
 
 **Adding a token to the list** (`packages/core/src/known-tokens.ts` `sui`, keyed by network, then by the whole type
 as Sui prints it: `0x` and 64 hex characters, `::module::Name`). A token is listed only from its issuer's own page

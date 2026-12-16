@@ -70,12 +70,18 @@ const MORE: SuiTestRun = { ...MATCH, balanceChanges: [{ address: ME, coinType: S
 interface Scripted extends SuiTestRunSource {
   runs: SuiTestRunRequest[];
   rechecks: number;
+  tokenChecks: number;
 }
 function scripted(run: SuiTestRun | 'never', recheck: SuiRecheck | 'never' = 'ok'): Scripted {
   const s: Scripted = {
     name: 'scripted',
     runs: [],
     rechecks: 0,
+    tokenChecks: 0,
+    tokenCheck() {
+      s.tokenChecks++;
+      return new Promise(() => undefined);
+    },
     run(req) {
       s.runs.push(req);
       return run === 'never' ? new Promise(() => undefined) : Promise.resolve(run);
@@ -174,13 +180,15 @@ describe('switched off (no `sui.preview`: every env today)', () => {
     expect(source.runs).toEqual([]);
   });
 
-  it('a Sui token send (phase 3a) never gets the plain send’s run: it is its own shape, checked in phase 3b', async () => {
+  it('a Sui token send never gets the plain send’s run: it is its own shape, with its own check (sui-token-check.ts)', async () => {
     const source = scripted(MATCH);
     start(ON, source);
     send(suiRequest({ bytes: suiTokenSend(ME, { to: TO }) }));
     await vi.advanceTimersByTimeAsync(SUI_TEST_RUN_TIMEOUT_MS);
     expect(source.runs).toEqual([]);
-    expect(slot()).toBeNull();
+    expect(source.rechecks).toBe(0);
+    expect(source.tokenChecks).toBe(1);
+    expect(slot()?.classList.contains('sui-token-check')).toBe(true);
     expect(pageText()).toContain('25 USDC');
   });
 

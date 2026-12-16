@@ -5,7 +5,7 @@
 import { GrpcTypes } from '@mysten/sui/grpc';
 import { decodeSuiTransactionData, suiPlainSend, suiTransactionDigest, SUI_TESTNET_CHAIN_IDENTIFIER, type SuiPlainSend } from '../../src/sui/codec.ts';
 import { GRPC, GrpcStatusError, type SuiGrpcTransport } from '../../src/sui-preview/grpc-web.ts';
-import { SUI_SERVICE_INFO_METHOD, SUI_SIMULATE_METHOD } from '../../src/sui-preview/messages.ts';
+import { SUI_GET_OBJECT_METHOD, SUI_SERVICE_INFO_METHOD, SUI_SIMULATE_METHOD } from '../../src/sui-preview/messages.ts';
 import type { SuiTestRunRequest } from '../../src/sui-preview/types.ts';
 import { BUDGET, GAS_COIN, PLAIN_BYTES, RECIPIENT, USER_ADDRESS } from '../sui-fixtures.ts';
 
@@ -85,6 +85,9 @@ export const failAnswer = (kind: number, command = 0n): Uint8Array =>
 export const infoAnswer = (o: { chainId?: string; checkpoint?: bigint } = {}): Uint8Array =>
   GrpcTypes.GetServiceInfoResponse.toBinary(GrpcTypes.GetServiceInfoResponse.create({ chainId: o.chainId ?? SUI_TESTNET_CHAIN_IDENTIFIER, chain: 'testnet', epoch: 1315n, checkpointHeight: o.checkpoint ?? 300_000_000n, server: 'sui-node/1.86.1' }));
 
+/** GetObject's answer when no object is at the address (a wallet address): the gRPC status NOT_FOUND. */
+export const notFound = () => new GrpcStatusError(GRPC.NOT_FOUND, 'Object 0x… not found');
+
 /** One scripted answer: message bytes, or an error the transport throws. */
 export type Answer = Uint8Array | Error;
 /** A node's refusal of a stale coin, in Sui's own words (ObjectVersionUnavailableForConsumption). */
@@ -94,10 +97,15 @@ export const rejected = () => new GrpcStatusError(GRPC.INVALID_ARGUMENT, `Transa
  * A transport that answers each method from its own queue (the last answer repeats); records every call, with whether
  * another call to it was still out (calls to one provider must never overlap).
  */
-export function scripted(name: string, answers: { info?: Answer[]; simulate?: Answer[] } = {}) {
+export function scripted(name: string, answers: { info?: Answer[]; simulate?: Answer[]; object?: Answer[] } = {}) {
   const calls: { method: string; body: Uint8Array; overlapped: boolean }[] = [];
   let out = 0;
-  const queues: Record<string, Answer[]> = { [SUI_SERVICE_INFO_METHOD]: [...(answers.info ?? [infoAnswer()])], [SUI_SIMULATE_METHOD]: [...(answers.simulate ?? [simulateAnswer()])] };
+  const queues: Record<string, Answer[]> = {
+    [SUI_SERVICE_INFO_METHOD]: [...(answers.info ?? [infoAnswer()])],
+    [SUI_SIMULATE_METHOD]: [...(answers.simulate ?? [simulateAnswer()])],
+    // GetObject (a token send's recipient): by default no object there, as a node says it (NOT_FOUND).
+    [SUI_GET_OBJECT_METHOD]: [...(answers.object ?? [notFound()])],
+  };
   const t: SuiGrpcTransport & { calls: typeof calls } = {
     name,
     calls,

@@ -1,10 +1,13 @@
-// The Sui test run's two gRPC calls, as bytes (Sui phase 2, D1112; `sui.rpc.v2`, field numbers from Sui's own protos,
+// The Sui test run's gRPC calls, as bytes (Sui phase 2, D1112; `sui.rpc.v2`, field numbers from Sui's own protos,
 // checked against `@mysten/sui` 3.1.2's generated types in the tests):
 //
 //   LedgerService/GetServiceInfo        {}                          → { chain_id 1, epoch 3, checkpoint_height 4, server 8 }
 //   TransactionExecutionService/        { transaction 1: { bcs 1: { value 2 } }, read_mask 2: { paths 1… },
 //     SimulateTransaction                 checks 3: ENABLED (0), do_gas_selection 4: false }
 //                                       → { transaction 1: ExecutedTransaction { digest 1, effects 4, balance_changes 8… } }
+//   LedgerService/GetObject             { object_id 1, read_mask 3: { paths 1… } }
+//     (a token send's recipient,        → { object 1: Object { object_id 2, object_type 6 } }, or gRPC NOT_FOUND
+//     Sui phase 3b)
 //
 // `do_gas_selection` is always false: the bytes are the ones to be signed, and the node must not choose other coins.
 // Only the unsigned bytes go out (no signature). The answer is read strictly into what the run compares: the status
@@ -16,6 +19,10 @@ import { ProtobufError, all, lenField, one, readMessage, varintField } from './p
 
 export const SUI_SERVICE_INFO_METHOD = 'sui.rpc.v2.LedgerService/GetServiceInfo';
 export const SUI_SIMULATE_METHOD = 'sui.rpc.v2.TransactionExecutionService/SimulateTransaction';
+export const SUI_GET_OBJECT_METHOD = 'sui.rpc.v2.LedgerService/GetObject';
+
+/** What GetObject is asked to return: the object's id (to match the question) and its type (for the probe's lines). */
+export const SUI_GET_OBJECT_READ_MASK: readonly string[] = Object.freeze(['object_id', 'object_type']);
 
 /** What SimulateTransaction is asked to return: exactly what the run compares, nothing more. */
 export const SUI_SIMULATE_READ_MASK: readonly string[] = Object.freeze([
@@ -47,6 +54,28 @@ export function simulateRequest(tx: Uint8Array): Bytes {
   const transaction = lenField(1, lenField(2, tx));
   const mask = concatBytes(...SUI_SIMULATE_READ_MASK.map((p) => lenField(1, p)));
   return concatBytes(lenField(1, transaction), lenField(2, mask), varintField(3, 0), varintField(4, false));
+}
+
+/** GetObject's request for the latest version of `id` (canonical: "0x" and 64 lowercase hex characters). */
+export function getObjectRequest(id: string): Bytes {
+  if (canonicalSuiAddress(id) !== id) throw new TypeError('sui-preview: GetObject takes a canonical address');
+  const mask = concatBytes(...SUI_GET_OBJECT_READ_MASK.map((p) => lenField(1, p)));
+  return concatBytes(lenField(1, id), lenField(3, mask));
+}
+
+/**
+ * GetObject's answer for `id`: there is an object at that address (its type, when given). It must name `id` itself;
+ * anything else is out of shape (SuiAnswerError). "No object there" is not an answer but the gRPC status NOT_FOUND,
+ * which the caller reads.
+ */
+export function parseGetObject(b: Uint8Array, id: string): { readonly objectType: string | null } {
+  const top = read(b, { 1: { kind: 'message' } }, 'GetObjectResponse');
+  const ob = one<Uint8Array>(top, 1);
+  if (ob === undefined) return bad('GetObject: no object');
+  const o = read(ob, { 2: { kind: 'string' }, 6: { kind: 'string' } }, 'Object');
+  const got = one<string>(o, 2);
+  if (got === undefined || canonicalSuiAddress(got) !== id) return bad('GetObject: an answer about another object');
+  return { objectType: one<string>(o, 6) ?? null };
 }
 
 /** What GetServiceInfo says. */
@@ -89,6 +118,7 @@ export const OWNER_ADDRESS = 1;
 export const OUTPUT_DOES_NOT_EXIST = 1;
 export const OUTPUT_OBJECT_WRITE = 2;
 export const OUTPUT_ACCUMULATOR_WRITE = 4;
+export const ID_NONE = 1;
 export const ID_CREATED = 2;
 export const ID_DELETED = 3;
 
@@ -107,6 +137,44 @@ export interface SuiChangedObject {
   readonly objectType: string | null;
   /** The accumulator write's bytes (an address balance changed), compared whole; null when none. */
   readonly accumulatorWrite: string | null;
+}
+
+/** AccumulatorWrite's operation and value kind (`sui.rpc.v2`). */
+export const ACCUMULATOR_MERGE = 1;
+export const ACCUMULATOR_SPLIT = 2;
+export const ACCUMULATOR_VALUE_INTEGER = 1;
+
+/** An accumulator write, read from its kept bytes: whose balance, of what type, split or merged, by how much. */
+export interface SuiAccumulatorWrite {
+  readonly address: string;
+  readonly accumulatorType: string;
+  readonly operation: number;
+  /** The integer value; null when the write carries none (or carries another kind of value). */
+  readonly integerValue: bigint | null;
+}
+
+/**
+ * A changed object's accumulator write (its bytes as `parseSimulation` kept them, hex), read strictly: an address and
+ * a type are needed, and a write with any other kind of value (an integer tuple, event digests, or a value kind other
+ * than an integer) has no `integerValue`. Throws SuiAnswerError when out of shape.
+ */
+export function parseAccumulatorWrite(hex: string): SuiAccumulatorWrite {
+  if (!/^(?:[0-9a-f]{2})*$/u.test(hex)) return bad('an accumulator write is not hex');
+  const b = Uint8Array.from(hex.match(/../gu) ?? [], (x) => Number.parseInt(x, 16));
+  const m = read(
+    b,
+    { 1: { kind: 'string' }, 2: { kind: 'string' }, 3: { kind: 'varint' }, 4: { kind: 'varint' }, 5: { kind: 'varint' }, 6: { kind: 'bytes', repeated: true }, 7: { kind: 'message', repeated: true } },
+    'AccumulatorWrite',
+  );
+  const a = one<string>(m, 1);
+  const address = a === undefined ? null : canonicalSuiAddress(a);
+  const accumulatorType = one<string>(m, 2);
+  const op = one<bigint>(m, 3);
+  if (address === null || accumulatorType === undefined || op === undefined || op > 64n) return bad('an accumulator write out of shape');
+  const valueKind = one<bigint>(m, 4);
+  const value = one<bigint>(m, 5);
+  const other = m.has(6) || m.has(7) || (valueKind !== undefined && Number(valueKind) !== ACCUMULATOR_VALUE_INTEGER);
+  return { address, accumulatorType, operation: Number(op), integerValue: other || value === undefined ? null : value };
 }
 
 /** One balance change: who, which coin, by how much (negative: out). */

@@ -8040,21 +8040,36 @@ agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.
 - Sonic's Intents, Hub Asset Manager and Hub Wallet Factory and Base's Asset Manager, the programs every Sodax deposit
   the mainnet demo signs goes through, are upgradeable proxies (UUPS). Their owner is a Safe (v1.4.1) needing **3 of
   4** signatures, the same four signers on Sonic and on Base, no module and no guard. **No timelock** sits between the
-  Safe and the programs: three signatures replace a program's code in one transaction, effective at once.
+  Safe and the programs: three signatures replace a program's code in one transaction, effective at once. The same
+  holds for the code those programs run a deposit through (read 2026-12-16, now on the watch): the sodaUSDC vault (a
+  UUPS proxy owned by the Safe), the six hub asset tokens (UUPS proxies owned by the Hub Asset Manager, which the Safe
+  upgrades through `upgradeToken`), and the hub wallet's code, which every user's hub wallet delegates to and which
+  the Safe re-points in one transaction (`updateWalletImplementation`; the code itself has no upgrade opcode). The
+  message layer (`0x4555…88eD`, ConnectionV3, on Sonic and Base) is a UUPS proxy owned by the same Safe; it accepts a
+  message on **3 of 3** validators on Sonic (from Base and from Stellar) and **2 of 2** on Base (every delivery from
+  the hub), sets the Safe can replace with `updatePerChainValidators` and `updateValidators`.
+- **The MPC relay: one Safe transaction, no upgrade, gives a stranger the deposits.** `setMpcCaller` plus
+  `setRelayMode(30 or 27, MPC)` on the Hub Asset Manager: the manager then mints that chain's hub assets with no
+  message-layer check, and every user's hub wallet runs calls (`recvMessage`) for the MPC caller. Both modes are 0
+  (the message layer) today; the check watches them (`relayMode[30]`, `relayMode[27]`), not the caller.
 - Stellar's Asset Manager (`CCGF…HCJ3`, a Soroban contract) stores as its `Admin` an account whose own key has weight
   0 and whose three signers of weight 1 meet thresholds of 2: **2 of 3**, no timelock seen. That this `Admin` is what
   can replace the contract's Wasm is assumed, not confirmed (no public source).
 - What it gives: after an upgrade the same request bytes can do something else (send the deposit elsewhere, let
   anyone fill an intent, take a different partner fee than the bytes say), and the window would read them exactly as
   before. The owner can also choose which solvers fill and add spoke chains, and on the intents contract move what it
-  holds for pending intents, their fees included (`ownerCancelIntent`, `rescueToken`, read for piece D); those are not
-  watched, nor the Stellar contract's `Connection`, `Executor` and `RateLimit`
-  settings.
+  holds for pending intents, their fees included (`ownerCancelIntent`, `rescueToken`, read for piece D), and on the hub
+  re-point a spoke token to another hub asset (`overrideToken`; watched for the six listed tokens), set the MPC caller
+  and the vault's fees and caps; those are not watched, nor the message layer's executors, Stellar's message layer and
+  its validators, and the Stellar contract's `Connection`, `Executor` and `RateLimit` settings.
 - What exists: `check-reviewed-programs <env>` (also `deploy-check <env> --only reviewed-programs`) compares the
-  implementation, code hashes, owner and the Safe's signers, modules, guard and fallback handler (EVM) and the Wasm
+  implementation, code hashes, owner and the Safe's signers, modules, guard and fallback handler, the hub wallet's code
+  as the factory names it and its lack of upgrade opcodes, the Hub Asset Manager's relay modes, token map, spoke asset
+  managers, message layer and wallet factory, and the message layer's code, owner and validator sets (EVM) and the Wasm
   hash and admin's signers (Stellar) with the record, read-only, after checking that both providers are fresh and
   close to each other; any difference, a disagreement, a stale or lagging provider or an empty answer fails, names the
-  reviewed readings the program carries (the partner fee row for the intents contract), and the runbook says to switch the
+  reviewed readings the program carries (every entry's `code` names all it relies on, the delivering asset manager on
+  the other chain included; the partner fee row for the intents contract), and the runbook says to switch the
   reviewed calls off (simpler approvals piece 6's `approvalWindow.reviewedPrograms`, once built) until a re-review. It
   detects only when someone runs it; nothing alerts by itself until a watchdog probe exists. Until then a deployed
   window keeps showing the reviewed cards and the partner fee row after an upgrade: the window itself reads no chain. Not known (asked of

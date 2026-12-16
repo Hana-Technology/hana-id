@@ -116,7 +116,7 @@ export interface HanaEnv {
    */
   readonly solanaPreview?: Readonly<{ readonly rpc: string; readonly rpcFallback: string }>;
   /**
-   * The approval window's test run of a plain SUI send (the env manifest's `sui.preview`, D1112): the two public
+   * The approval window's test run of a plain SUI send (the env manifest's `sui.preview`): the two public
    * testnet gRPC-web providers, run by different companies, the window asks to try the send out before the user
    * approves it (no keys; nothing is sent or signed). It never gates signing: the vault never calls them. The window's
    * CSP `connect-src` names exactly their origins. Absent: no test run, no fetch, and the window's CSP is as without it.

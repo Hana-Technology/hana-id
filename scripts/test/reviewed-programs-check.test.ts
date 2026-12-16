@@ -7,6 +7,7 @@ import { Address, Keypair, StrKey, xdr } from '@stellar/stellar-base';
 import { type Manifest, loadEnv } from '@hana-id/env';
 import { STELLAR_MAINNET_PASSPHRASE, VERIFIED_CONTRACTS } from '@hana-id/core';
 import { MAINNET_DEMO } from '@hana-id/core/mainnet-demo';
+import { SODAX_FEE_READING } from '@hana-id/core/decode';
 import { describe, expect, it } from 'vitest';
 import { deployCheck } from '../lib/deploy-check.ts';
 import {
@@ -21,6 +22,7 @@ import {
   checkReviewedProgramsMain,
   codeHash,
   mappingSlot,
+  readingsOn,
 } from '../lib/reviewed-programs-check.ts';
 import {
   type EvmProxyRecord,
@@ -240,6 +242,7 @@ describe('checkReviewedPrograms: the record on both providers', () => {
     const w = world();
     const r = await check(w);
     expect(r.failures).toEqual([]);
+    expect(r.affects).toEqual([]);
     expect(r.at).toEqual({ sonic: 84_106_936, base: 70_631_196, stellar: 66_005_064 });
     // Each program read from both providers.
     for (const p of proxies) for (const h of p.network === 'sonic' ? [SONIC_A, SONIC_B] : [BASE_A, BASE_B]) expect(r.lines.some((l) => l.includes(p.proxy) && l.includes(`via ${h} `))).toBe(true);
@@ -362,9 +365,24 @@ describe('a difference from the record fails, on every provider that shows it', 
   });
 });
 
+describe('what a failing program carries (piece D: the partner fee row rests on the intents contract)', () => {
+  it('names the reviewed calls whose records include it, and the fee row for the intents contract the fee was read from', () => {
+    expect(readingsOn('sodax-intents')).toEqual(['sodax-base-swap', 'sodax-stellar-swap', 'the partner fee row (SODAX_FEE_READING)']);
+    expect(readingsOn('sodax-asset-manager-base')).toEqual(['sodax-base-swap', 'sodax-base-bridge']);
+    expect(readingsOn('sodax-owner-safe-sonic')).toEqual([]);
+    // The fee reading's program is in this record, with the very implementation and code the fee was read from.
+    expect(REVIEWED_PROGRAM_RECORD.programs.find((p) => p.id === SODAX_FEE_READING.code)).toMatchObject({ implementation: SODAX_FEE_READING.implementation, implementationCodeHash: SODAX_FEE_READING.implementationCodeHash });
+  });
+});
+
 describe('the two providers must agree', () => {
   it('fails when they disagree, naming both answers, even when one matches the record', async () => {
     const r = await check(world((h) => h[SONIC_B]!.evm!.code.set(INTENTS.implementation, '0x60806040cafe')));
+    // Piece D: the intents contract carries both swap entries and the partner fee row: the check names them.
+    expect(r.affects).toEqual(['sodax-intents differs or wasn’t read: it carries sodax-base-swap, sodax-stellar-swap, the partner fee row (SODAX_FEE_READING)']);
+    const lines: string[] = [];
+    await checkReviewedProgramsMain(['sandbox-dev'], { fetch: world((h) => h[SONIC_B]!.evm!.code.set(INTENTS.implementation, '0x60806040cafe')).fetch, log: (l) => lines.push(l), loadManifest: () => env, now: NOW, record: RECORD });
+    expect(lines).toContain('  affected: sodax-intents differs or wasn’t read: it carries sodax-base-swap, sodax-stellar-swap, the partner fee row (SODAX_FEE_READING)');
     expect(r.failures.some((f) => new RegExp(`sodax-intents: the two providers disagree \\(implementationCodeHash: 0x[0-9a-f]{64} on ${SONIC_A}, 0x[0-9a-f]{64} on ${SONIC_B}\\)`, 'u').test(f))).toBe(true);
     expect(r.failures.some((f) => f.includes(`implementationCodeHash is`) && f.includes(`on ${SONIC_B}`))).toBe(true);
     expect(r.failures.every((f) => !f.includes(`on ${SONIC_A}, the record`))).toBe(true);

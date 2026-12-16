@@ -785,6 +785,7 @@ export async function deployCheck(argv: readonly string[], deps: DeployCheckDeps
   if (programsRead) {
     const r = await checkReviewedPrograms({ fetch: deps.fetch ?? fetch, ...(deps.now ? { now: deps.now } : {}), ...(deps.programRecord ? { record: deps.programRecord } : {}) });
     for (const l of r.lines) log(l);
+    for (const a of r.affects) log(`  reviewed-programs  affected: ${a}`);
     failures.push(...r.failures);
   }
 

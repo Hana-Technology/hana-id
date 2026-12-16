@@ -3533,7 +3533,10 @@ today:
    and record a decision.
 2. In `reviewed-programs.ts`, add the note to `PROGRAM_REVIEW_NOTES` (its path and sha-256) and set the entry's
    `review` (both names, the date, the note's path and sha-256, the decision, and the entry's `entry`, `program` and
-   `code`). For a swap, empty `waitsOn` only once S1 is answered. `pnpm --filter @hana-id/core test` pins every field
+   `code`). For a swap, empty `waitsOn` only once S1 is answered. For a swap whose note also covers the partner fee
+   (piece D, D1089; the draft for the two people is `docs/program-review-drafts/sodax-intents-fee.md`), add `fees`:
+   the implementation and code hash of `SODAX_FEE_READING` exactly; without it a swap with a fee stays red.
+   `pnpm --filter @hana-id/core test` pins every field
    (`test/reviewed-programs.test.ts`: the table must be exactly the notes on disk, each note must match its sha-256,
    the decision file must exist, and both reviewers must be named in the procedure).
 3. Merge as usual, then deploy the env's page Workers (only the auth pages change).
@@ -3541,7 +3544,18 @@ today:
 ### Removing an entry (a program upgrade, a bug, a doubt)
 
 Set its `review` back to `null` (or delete the entry), merge and deploy the auth pages: from that build the window shows
-that call as before (red "can't check"). Nothing else needs changing; no vault, API or SDK change.
+that call as before (red "can't check"). Nothing else needs changing; no vault, API or SDK change. To take only the
+partner fee row away, remove the entry's `fees`: swaps with a fee read red again, swaps without one keep their card.
+
+### The partner fee row and the upgrade watch (piece D, D1089)
+
+The "Fee" row rests on Journear's reading of Sodax's intents implementation, pinned as `SODAX_FEE_READING` in
+`reviewed-programs.ts` (implementation `0x6695…b512`, code `0xf5b99b66…cdce4dd`, the same values as the
+`sodax-intents` record of the upgrade watch, which a core test holds equal). When `check-reviewed-programs` fails on
+`sodax-intents` it prints `affected: sodax-intents … it carries sodax-base-swap, sodax-stellar-swap, the partner fee
+row (SODAX_FEE_READING)`: switch the reviewed calls off as below. Recording the new code (a re-review) means changing
+the record and `SODAX_FEE_READING` together in one PR; a signed `fees` then no longer matches, so the row stays off
+until the two people sign again.
 
 ### Switching it on for a testnet env (decided by the Tech Lead)
 
@@ -8340,7 +8354,9 @@ output with the deploy's notes.
 down, refuses, is on another chain, is stuck (its latest block or ledger more than 5 minutes old) or behind the other
 (more than the gap), when they name different blocks at the height read, or when one answers empty. An empty answer is never read as a value: no code (`0x`) is never
 hashed, a storage word must be 32 bytes, a missing ledger entry fails. Each `FAIL` line names the program, the value,
-the provider and what the record says.
+the provider and what the record says. Then one `affected:` line per failing program names the reviewed readings it carries (the
+reviewed calls whose `code` records name it, and "the partner fee row (SODAX_FEE_READING)" for `sodax-intents`, piece
+D); deploy-check prints the same lines under its `reviewed-programs` group.
 
 **What a failure means and what to do:**
 
@@ -8357,7 +8373,9 @@ the provider and what the record says.
    own PR). Never deploy reviewed Sodax calls on a check that didn't pass.
 
 **Never edit the record to make the check pass.** A new value goes in only with a re-review by the two people of the
-program review, in the same PR as their note, with the new block, ledger and date in `read`.
+program review, in the same PR as their note, with the new block, ledger and date in `read`. A new `sodax-intents` implementation or code hash also changes `SODAX_FEE_READING` in
+`packages/core/src/reviewed-programs.ts` in that PR (a core test holds the two equal), after the two people have read
+the new code's fee lines: every signed `fees` then names the old pin and no longer counts.
 
 **Recorded values** (read 2026-12-15, by this check from both providers of each network, all agreeing; Sonic block
 84,106,936, Base block 70,631,196, Stellar ledger 66,005,064):
@@ -8373,7 +8391,8 @@ program review, in the same PR as their note, with the new block, ledger and dat
 
 The four EVM proxies share one proxy code hash (`0x139b461b…03f1d5b2`); the full values are in the record file.
 
-**Not watched:** the owner's other powers (choosing solvers, adding spoke chains), the Stellar asset manager's other
+**Not watched:** the owner's other powers (choosing solvers, adding spoke chains; on the intents contract, moving what
+it holds for pending intents, `ownerCancelIntent` and `rescueToken`, read for piece D), the Stellar asset manager's other
 stored settings (`Connection`, the cross-chain messaging contract; `Executor`; `RateLimit`; `HubAssetManager`;
 `HubChainId`), and anything not in the record. The watchdog probe of the same values comes later, when the watchdog's alert
 channel exists; until then nothing alerts by itself.

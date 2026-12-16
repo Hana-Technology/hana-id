@@ -6,7 +6,7 @@
 // mutation, in the vault's mode, the popup's mode and with no wallets given.
 import { readFileSync } from 'node:fs';
 import { Address, Asset, Operation, xdr } from '@stellar/stellar-base';
-import { type Hex, decodeAbiParameters, decodeFunctionData, encodeFunctionData, parseAbi, parseAbiParameters, serializeTransaction } from 'viem';
+import { type Hex, decodeAbiParameters, decodeFunctionData, encodeAbiParameters, encodeFunctionData, parseAbi, parseAbiParameters, serializeTransaction } from 'viem';
 import { describe, expect, it } from 'vitest';
 import type { ApprovalSubject } from '../src/approval.ts';
 import { decodeApprovalRequest } from '../src/decode/request.ts';
@@ -15,6 +15,7 @@ import { MAINNET_DEMO, type DemoBridgeRecipients, assessMainnetDemo, fixedMainne
 import { STELLAR_MAINNET_PASSPHRASE } from '../src/networks.ts';
 import { SODAX, type SodaxDepositReading, type SodaxReadOptions, readSodaxDeposit, readSodaxEvmDeposit, readSodaxStellarDeposit, sodaxHubWallet, sodaxHubWalletOf } from '../src/sodax-deposit.ts';
 import { assessMainnetDemoBefore } from './mainnet-demo-before-reader.ts';
+import { FIXTURE_FEE_RECEIVER, baseSwapWith, feeEntry, stellarSwapWith, stellarSubject as stellarSubjectOf } from './sodax-subjects.ts';
 import { OTHER, USER, addressAuth, feeBumpBytes, i128, invocation, paymentOp, sorobanData, sourceAuth, txBytes } from './stellar-fixtures.ts';
 
 interface EvmTx {
@@ -257,7 +258,7 @@ describe('readSodaxDeposit: what it reads', () => {
 describe('readSodaxDeposit: what it doesn’t read', () => {
   const unread = (reason: string, why: string | null) => ({ kind: 'unread', reason, why });
 
-  it.each(WITH_FEE.map((c) => [`${c.name} (${c.fee} fee)`, c] as const))('does not read %s: a partner fee isn’t read yet', (_name, c) => {
+  it.each(WITH_FEE.map((c) => [`${c.name} (${c.fee} fee)`, c] as const))('does not read %s without `fees: ‘read’` (the demo’s mode: no partner fee)', (_name, c) => {
     for (const receivers of [{ wallets: WALLETS }, 'shown'] as const) expect(read(subjectOf(c), { receivers })).toEqual(unread('unknown_call', 'a swap carrying a fee or delivery data'));
   });
 
@@ -370,6 +371,87 @@ function* flips(bytes: Uint8Array, masks: readonly number[]): Generator<[number,
     }
   }
 }
+
+describe('readSodaxDeposit with `fees: ‘read’` (piece D): one partner fee entry, read whole', () => {
+  const unread = (reason: string, why: string | null) => ({ kind: 'unread', reason, why });
+  const NOT_ONE_FEE = unread('unknown_call', 'a swap carrying intent data other than one partner fee');
+  const withFees = (s: ApprovalSubject, receivers: SodaxReadOptions['receivers'] = { wallets: WALLETS }) => read(s, { receivers, fees: 'read' });
+  /** The capture with its intent's data (and, to keep the sums, its input) replaced. */
+  const swapWith = (c: Captured, change: Parameters<typeof baseSwapWith>[1]): ApprovalSubject =>
+    c.chain === 'base' ? evmSubject(baseSwapWith(c as never, change)) : stellarSubjectOf([stellarSwapWith(c as never, change)]);
+  const BASE = fixture('Base USDC → Stellar XLM', 'amount');
+  const STELLAR = fixture('Stellar XLM → Base USDC', 'amount');
+
+  it.each(WITH_FEE.map((c) => [`${c.name} (${c.fee} fee)`, c] as const))('reads %s with its fee, in the vault’s mode and the popup’s', (_name, c) => {
+    for (const receivers of [{ wallets: WALLETS }, 'shown'] as const) {
+      const r = withFees(subjectOf(c), receivers);
+      expect(r).toMatchObject({ kind: 'swap', amount: BigInt(c.amount), swap: { approved: BigInt(c.amount), inputAmount: BigInt(c.amount) - BigInt(c.feeAmount!), fee: { amount: BigInt(c.feeAmount!), receiver: FIXTURE_FEE_RECEIVER } } });
+    }
+  });
+
+  it('reads a swap with no fee exactly as before (no `fee`)', () => {
+    for (const c of NO_FEE) {
+      const r = withFees(subjectOf(c));
+      expect(r, c.name).toEqual(read(subjectOf(c)));
+      expect(r.kind === 'swap' && 'fee' in r.swap, c.name).toBe(false);
+    }
+  });
+
+  it('returns the receiver EIP-55, whatever case the bytes give', () => {
+    const r = withFees(swapWith(BASE, (i) => ({ ...i, data: feeEntry(1000n, '0xabcdefabcdefabcdefabcdefabcdefabcdefabcd') })));
+    expect(r).toMatchObject({ kind: 'swap', swap: { fee: { receiver: '0xABcdEFABcdEFabcdEfAbCdefabcdeFABcDEFabCD' } } });
+  });
+
+  it.each([BASE, STELLAR].map((c) => [c.name, c] as const))('does not read %s with intent data that isn’t exactly one fee entry', (_n, c) => {
+    const fee = feeEntry(1000n, FIXTURE_FEE_RECEIVER);
+    // The control: the capture's own entry, re-encoded, reads.
+    expect(withFees(swapWith(c, (i) => ({ ...i, data: fee })))).toMatchObject({ kind: 'swap', swap: { fee: { amount: 1000n } } });
+    const arrayOf = (...entries: Hex[]): Hex =>
+      `0x00${encodeAbiParameters(parseAbiParameters('((uint8 dataType, bytes data)[] data)'), [{ data: entries.map((e) => ({ dataType: Number.parseInt(e.slice(2, 4), 16), data: `0x${e.slice(4)}` as Hex })) }]).slice(2)}` as Hex;
+    const refused: readonly [string, Hex][] = [
+      // Only the first fee entry of an array counts on chain (IntentDataLib.sol 93): an array is refused, whatever it holds.
+      ['an array holding the one fee entry', arrayOf(fee)],
+      ['an array of two equal fee entries', arrayOf(fee, fee)],
+      ['an array of two fee entries that differ', arrayOf(feeEntry(1n, FIXTURE_FEE_RECEIVER), fee)],
+      ['a hook entry', feeEntry(1000n, FIXTURE_FEE_RECEIVER, { type: 2 })],
+      ['a delivery entry', feeEntry(1000n, FIXTURE_FEE_RECEIVER, { type: 3 })],
+      ['a type the contract ignores', feeEntry(1000n, FIXTURE_FEE_RECEIVER, { type: 7 })],
+      ['a byte too many', `${fee}00` as Hex],
+      ['a byte too few', fee.slice(0, -2) as Hex],
+      ['the type byte alone', '0x01'],
+      ['the fee word with no receiver', fee.slice(0, 2 + 2 + 64) as Hex],
+    ];
+    for (const [what, data] of refused) expect(withFees(swapWith(c, (i) => ({ ...i, data }))), what).toEqual(NOT_ONE_FEE);
+    expect(withFees(swapWith(c, (i) => ({ ...i, data: feeEntry(1000n, FIXTURE_FEE_RECEIVER, { receiverWord: `01${'00'.repeat(11)}${FIXTURE_FEE_RECEIVER.slice(2)}` }) })))).toEqual(unread('unknown_call', 'a partner fee with a malformed receiver'));
+    expect(withFees(swapWith(c, (i) => ({ ...i, data: feeEntry(0n, FIXTURE_FEE_RECEIVER) })))).toEqual(unread('unknown_call', 'a partner fee of nothing, or to no one'));
+    expect(withFees(swapWith(c, (i) => ({ ...i, data: feeEntry(1000n, '0x0000000000000000000000000000000000000000') })))).toEqual(unread('unknown_call', 'a partner fee of nothing, or to no one'));
+  });
+
+  it('does not read a fee that, with the input, is more than the approval (the contract couldn’t pull it)', () => {
+    for (const c of [BASE, STELLAR]) {
+      expect(withFees(swapWith(c, (i) => ({ ...i, data: feeEntry(1001n, FIXTURE_FEE_RECEIVER) }))), c.name).toEqual(unread('unknown_call', 'an intent and its fee above their approval'));
+      // Less than the approval is read (the card, not the reader, requires the exact sum).
+      expect(withFees(swapWith(c, (i) => ({ ...i, data: feeEntry(999n, FIXTURE_FEE_RECEIVER) }))), c.name).toMatchObject({ kind: 'swap', swap: { fee: { amount: 999n } } });
+    }
+  });
+
+  it('still checks everything else first: a fee swap to someone else is the same `wrong_destination`', () => {
+    expect(withFees(subjectOf(BASE), { wallets: { evm: EVM_USER, stellar: OTHER } })).toEqual(unread('wrong_destination', 'a recipient that isn’t yours'));
+    expect(withFees(subjectOf(STELLAR), { wallets: { evm: OTHER_EVM, stellar: USER } })).toEqual(unread('wrong_destination', 'a recipient that isn’t yours'));
+  });
+
+  it('never throws, on any one-byte change of the fee entry', () => {
+    const fee = feeEntry(1000n, FIXTURE_FEE_RECEIVER);
+    for (let i = 1; i < fee.length / 2; i++) {
+      const b = Number.parseInt(fee.slice(2 * i, 2 * i + 2), 16) ^ 0xff;
+      const data = `${fee.slice(0, 2 * i)}${b.toString(16).padStart(2, '0')}${fee.slice(2 * i + 2)}` as Hex;
+      const r = withFees(swapWith(BASE, (x) => ({ ...x, data })));
+      expect(['swap', 'unread']).toContain(r.kind);
+      // A change to the type byte, to the receiver's 12 zero bytes, or to the fee's top bytes (above the approval) is refused.
+      if (i === 1 || (i >= 34 && i <= 45) || (i >= 2 && i <= 31)) expect(r.kind, `byte ${i - 1}`).toBe('unread');
+    }
+  });
+});
 
 describe('the mainnet demo is unchanged by the move (differential, against its logic before it)', () => {
   it.each(ALL.map((c) => [`${c.name}${c.fee && c.fee !== 'none' ? ` (${c.fee} fee)` : ''}`, c] as const))('agrees on %s', (name, c) => {

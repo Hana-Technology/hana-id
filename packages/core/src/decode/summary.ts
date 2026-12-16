@@ -96,7 +96,9 @@ export type SummaryWarningCode =
   /** A reviewed Sodax call whose money goes to someone else (red). */
   | 'pays_someone_else'
   /** A reviewed Sodax call that pays out on a chain Journear has no reading for (red). */
-  | 'receiver_unchecked';
+  | 'receiver_unchecked'
+  /** A reviewed Sodax swap whose partner fee is above 1% of what the user sends (amber, W9). */
+  | 'high_fee';
 
 export interface SummaryWarning {
   /** `danger`: red, the popup's strongest style; `warning`: amber. Both always visible, never folded. */
@@ -129,9 +131,10 @@ export interface SummaryWarning {
 export interface SummaryMovement {
   /**
    * `out`: leaves the user's account; `in`: reaches it; `allow`: a permission for someone else to take it; `arrive`:
-   * what reaches someone else in another asset than the user sends (a Stellar path payment to another account).
+   * what reaches someone else in another asset than the user sends (a Stellar path payment to another account); `fee`:
+   * a reviewed swap's partner fee, part of an `out` row's amount (not on top of it), to `counterparty`.
    */
-  readonly direction: 'out' | 'in' | 'allow' | 'arrive';
+  readonly direction: 'out' | 'in' | 'allow' | 'arrive' | 'fee';
   /** A bound rather than an exact amount: a Stellar path payment's "at most" (out) or "at least" (in). */
   readonly bound?: 'at_most' | 'at_least';
   /** The network family of the request. */
@@ -177,6 +180,11 @@ export interface SummaryMovement {
   readonly network?: string;
   /** A reviewed call: Journear's own name for the program `counterparty` is, from its verified list (never the request's). */
   readonly counterpartyName?: string;
+  /**
+   * A `fee` row: the `out` amount it is part of, as that row shows it with its unit ("10 USDC"), or null when that
+   * amount is shown in words ("about …"), so the row says "Part of what you send".
+   */
+  readonly partOf?: string | null;
 }
 
 export interface ApprovalSummary {
@@ -2550,12 +2558,26 @@ function summarize(decoded: DecodedApproval, ctx: SummaryContext): ApprovalSumma
 export const RECEIVER_UNCHECKED_TEXT = 'Journear can’t check who gets paid.';
 /** W8: a reviewed Sodax call whose money goes to someone else; then the receiver, whole, when it is known. */
 export const PAYS_SOMEONE_ELSE_TEXT = 'This pays someone else, not you.';
+/** W9 (piece D): a reviewed swap's partner fee above 1% of what the user sends. */
+export const highFeeText = (percent: string): string => `The fee is ${percent}% of what you send.`;
+
+/**
+ * `fee` as a percentage of `sent`, for W9: rounded up to two decimals, so never less than it is, without trailing zeros
+ * ("12", "1.5", "1.01"). Only for a fee that is part of `sent` (0 < fee < sent).
+ */
+export function feePercent(fee: bigint, sent: bigint): string {
+  const hundredths = (fee * 10_000n + sent - 1n) / sent;
+  const whole = hundredths / 100n;
+  const cents = (hundredths % 100n).toString().padStart(2, '0').replace(/0+$/u, '');
+  return cents ? `${whole}.${cents}` : `${whole}`;
+}
 
 /**
  * A request read by a live reviewed call (reviewed-programs.ts sodaxReviewedReading). A card: Journear's own title
  * (the entry's, approved by the Tech Lead), no lines, the "What changes" card from the reading (the whole deposit to
  * the program, by Journear's name for it; what comes out, at least or exactly, on its chain, to the user's own account
- * whole), and every warning the generic reading had except its "can't check" line (which the reading answers). A red
+ * whole; piece D: a swap's partner fee in its own "Fee" row, part of what is sent, to its receiver whole, with the amber
+ * W9 above 1%), and every warning the generic reading had except its "can't check" line (which the reading answers). A red
  * line: the generic reading with W7 or W8 in place of its "can't check" line, still not explainable, no card. The
  * network, the fee and the account are the generic reading's.
  */
@@ -2596,16 +2618,30 @@ function reviewedSummary(r: SodaxReviewedReading, generic: ApprovalSummary, deco
     basis: 'exact',
     network: r.get.chain,
   };
+  // Piece D: the partner fee, part of "You send", in the same token, to its receiver on Sodax's hub, whole.
+  const fee: SummaryMovement | null = r.fee
+    ? {
+        direction: 'fee',
+        chain: family,
+        token: send.token,
+        amount: displayUnits(r.fee.amount, r.send.decimals, 'out'),
+        unit: r.send.symbol,
+        counterparty: r.fee.receiver,
+        basis: 'exact',
+        partOf: /^(about |less than )/u.test(send.amount ?? '') ? null : `${send.amount} ${send.unit}`,
+      }
+    : null;
+  const highFee: SummaryWarning[] = r.fee?.high ? [{ level: 'warning', code: 'high_fee', text: [highFeeText(feePercent(r.fee.amount, r.send.amount))] }] : [];
   const title = r.entry.title;
   const { programRow: _p, movements: _mv, ...base } = generic;
   return {
     ...base,
     headline: [APP, ` wants to ${title.charAt(0).toLowerCase()}${title.slice(1)}`],
     lines: [],
-    warnings: others,
+    warnings: [...highFee, ...others],
     explainable: true,
     reviewed: true,
-    movements: [send, get],
+    movements: fee ? [send, get, fee] : [send, get],
     reviewedCall: { id: r.entry.id, hubWallet: r.hubWallet, ...(r.intentId !== undefined ? { intentId: r.intentId } : {}), ...(r.deadline !== undefined ? { deadline: r.deadline } : {}) },
   };
 }

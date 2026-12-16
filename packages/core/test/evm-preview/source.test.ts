@@ -126,7 +126,7 @@ describe('previewSource', () => {
   });
 
   it('a token whose balance can\'t be read: unavailable, never a partial list', async () => {
-    expect(await run(pair({ ...swap, unreadable: new Set([UNLISTED]) }))).toEqual({ kind: 'unavailable', why: 'unsupported' });
+    expect(await run(pair({ ...swap, unreadable: new Set([UNLISTED]) }))).toEqual({ kind: 'unavailable', why: 'unsupported', cause: 'transaction' });
   });
 
   it('round 2 that differs from round 1 (a new token, or now failing): malformed', async () => {

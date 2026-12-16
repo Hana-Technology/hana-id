@@ -23,7 +23,7 @@
      the genesis checkpoint's digest (must be testnet's chain identifier, pinned in core) and the gas coins at their
      exact versions (each must exist with that digest, owned by the sender); every answer must pass. **One provider
      (Mysten's) is enough on testnet** (D1095 point 4); before any mainnet Sui, two from different companies must agree
-     (mainnet-readiness 7.22).
+     (mainnet-readiness 7.25).
   5. **The wallet record and directory carry Sui in phase 1, as Solana's do (D1099):** beside NEAR only, under a v4
      proofs domain (v1 to v3 unchanged, pinned), with NEAR's rules (one address per user and key index, one user per
      address in a scope). Migration 0053 widens `end_user_wallets` (a 66-character address) and `user_events.chain`

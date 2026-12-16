@@ -13,9 +13,10 @@
 //
 // SECURITY: every Sodax deposit's spoke `to` must be the signing address's own hub wallet (checked before the hub calls
 // are read); a swap's intent must be the user's own (creator, source chain and address), with no named solver, no
-// intent data (no partner fee, no delivery hook), not partly fillable, and a deadline that exists and, unless the caller
-// only shows the receiver, is at most an hour away; a bridge spends exactly the deposit. What comes out goes to the
-// user's own wallet when the caller passes the user's wallets, and is only read (canonically) when it passes 'shown'.
+// intent data (no partner fee, no delivery hook; a caller that passes `fees: 'read'` also takes exactly one partner fee
+// entry, read whole, and nothing else), not partly fillable, and a deadline that exists and, unless the caller only
+// shows the receiver, is at most an hour away; a bridge spends exactly the deposit. What comes out goes to the user's
+// own wallet when the caller passes the user's wallets, and is only read (canonically) when it passes 'shown'.
 import { type AbiType, type AbiValue, decodeAbiParameters, decodeFunctionData, parseFunctionSignature } from './decode/abi.ts';
 import type { DecodedEvmTx } from './decode/evm.ts';
 import type { DecodedApproval } from './decode/request.ts';
@@ -123,6 +124,20 @@ export interface SodaxBridge {
   readonly recipient: string;
 }
 
+/**
+ * A swap's partner fee, read from the intent's `data` (only with `fees: 'read'`): exactly `uint8(1) ‖ abi.encode(uint256
+ * fee, address receiver)`, Sodax's single fee entry. Sodax's intents contract (the implementation the review read,
+ * reviewed-programs.ts SODAX_FEE_READING) pulls `inputAmount + fee` of the input token from the hub wallet when the
+ * intent is created and pays exactly `fee` of it to `receiver` on the hub (Sonic) when the intent is filled; nothing
+ * there checks the fee against anything.
+ */
+export interface SodaxSwapFee {
+  /** In the input asset's smallest unit; never 0. */
+  readonly amount: bigint;
+  /** An account on Sodax's hub (Sonic), EIP-55; never the zero address. */
+  readonly receiver: string;
+}
+
 /** A read Sodax swap: where its output goes and its terms, from the intent. */
 export interface SodaxSwap {
   readonly toChain: SodaxBridgeAsset['chainName'];
@@ -141,6 +156,8 @@ export interface SodaxSwap {
   /** Unix seconds; never 0. */
   readonly deadline: bigint;
   readonly intentId: bigint;
+  /** The partner fee, only when the caller passed `fees: 'read'` and the intent carries one; `inputAmount + fee ≤ approved`. */
+  readonly fee?: SodaxSwapFee;
 }
 
 /** What a deposit's hub calls do beyond spending the deposit: a bridge or a swap, each with its read recipient. */
@@ -186,6 +203,11 @@ export interface SodaxReadOptions<A extends SodaxListedAsset = SodaxListedAsset>
   readonly receivers?: SodaxReceivers;
   /** The server-corrected time. */
   readonly nowMs: number;
+  /**
+   * `'read'`: a swap's intent may carry exactly one partner fee entry (SodaxSwapFee), returned as `swap.fee`. Omitted
+   * (the mainnet demo, which refuses every fee): any intent data is `unknown_call`, as before.
+   */
+  readonly fees?: 'read';
 }
 
 // ---- not read: thrown inside, returned outside ----
@@ -255,7 +277,7 @@ function decodeOr(fnAbi: ReturnType<typeof fn>, data: Uint8Array, what: string):
  * readSodaxEvmDeposit, readSodaxStellarDeposit) reach it, so no caller can read hub calls without those checks (the
  * export that checked neither was removed after the reader's review).
  */
-function hubCalls(dataHex: string, hubAsset: string | undefined, amount: bigint, listing: SodaxAssetListing, receivers?: SodaxReceivers, spoke?: SodaxSpokeDeposit): SodaxRoute | null {
+function hubCalls(dataHex: string, hubAsset: string | undefined, amount: bigint, listing: SodaxAssetListing, receivers?: SodaxReceivers, spoke?: SodaxSpokeDeposit, fees?: 'read'): SodaxRoute | null {
   if (!spoke) return unknownCall('a Sodax deposit whose hub wallet can’t be checked');
   checkSpokeHubWallet(spoke);
   const data = from0xHex(dataHex.startsWith('0x') ? dataHex : `0x${dataHex}`);
@@ -283,7 +305,7 @@ function hubCalls(dataHex: string, hubAsset: string | undefined, amount: bigint,
   if (!intent || intent.kind !== 'tuple') return unknownCall('a malformed intent');
   if (!eq(addressOf(intent.items[2]), hubAsset)) unknownCall('an intent spending another asset');
   if (uintOf(intent.items[4]) > gross) unknownCall('an intent above its approval');
-  return { swap: checkSwapIntent(intent.items, gross, spoke, listing, receivers) };
+  return { swap: checkSwapIntent(intent.items, gross, spoke, listing, receivers, fees) };
 }
 
 /**
@@ -297,13 +319,14 @@ function outputAsset(listing: SodaxAssetListing, chain: SodaxSpokeChain, hubAsse
 }
 
 /**
- * A swap's intent, as `constructCreateIntentData` encodes it with no partner fee and no delivery hook: created by the
- * signing address's own hub wallet, from the signing address on the deposit's chain, for a listed asset on a Sodax
- * chain, delivered to the user's own wallet there, with no named solver and no intent data, not partly fillable (so the
+ * A swap's intent, as `constructCreateIntentData` encodes it with no delivery hook: created by the signing address's
+ * own hub wallet, from the signing address on the deposit's chain, for a listed asset on a Sodax chain, delivered to the
+ * user's own wallet there, with no named solver and no intent data (with `fees: 'read'`: none, or exactly one partner
+ * fee entry, swapFeeEntry, whose fee and the input together are at most the approval), not partly fillable (so the
  * minimum is a total), and with a deadline that exists and is at most an hour away (an intent must expire: nothing here
- * reads a cancel). The intent's id and minimum output aren't checked; they are returned to be shown.
+ * reads a cancel). The intent's id, minimum output and fee aren't checked against a value; they are returned to be shown.
  */
-function checkSwapIntent(items: readonly AbiValue[], gross: bigint, spoke: SodaxSpokeDeposit, listing: SodaxAssetListing, receivers: SodaxReceivers | undefined): SodaxSwap {
+function checkSwapIntent(items: readonly AbiValue[], gross: bigint, spoke: SodaxSpokeDeposit, listing: SodaxAssetListing, receivers: SodaxReceivers | undefined, fees?: 'read'): SodaxSwap {
   if (!receivers) return unknownCall('a swap whose recipient can’t be checked');
   const sides = SODAX.bridge.usdc;
   const src = sides.find((a) => a.chain === spoke.chain) as SodaxBridgeAsset;
@@ -317,7 +340,10 @@ function checkSwapIntent(items: readonly AbiValue[], gross: bigint, spoke: Sodax
   const output = outputAsset(listing, dst.chain, addressOf(items[3]));
   if (!output) return unknownCall('a swap into an asset the demo doesn’t list');
   if (!eq(addressOf(items[12]), ZERO_ADDRESS)) unknownCall('a swap only a named solver can fill');
-  if (from0xHex(bytesOf(items[13])).length !== 0) unknownCall('a swap carrying a fee or delivery data');
+  const data = from0xHex(bytesOf(items[13]));
+  const fee = data.length === 0 ? undefined : fees === 'read' ? swapFeeEntry(data) : unknownCall('a swap carrying a fee or delivery data');
+  // The contract pulls inputAmount + fee from the hub wallet: more than the approval, and the intent can't be created.
+  if (fee && uintOf(items[4]) + fee.amount > gross) unknownCall('an intent and its fee above their approval');
   const partial = items[7];
   if (!partial || partial.kind !== 'bool' || partial.value) unknownCall('a swap that can be partly filled');
   const deadline = uintOf(items[6]);
@@ -336,7 +362,30 @@ function checkSwapIntent(items: readonly AbiValue[], gross: bigint, spoke: Sodax
     minOutputAmount,
     deadline,
     intentId: uintOf(items[0]),
+    ...(fee ? { fee } : {}),
   };
+}
+
+/** Sodax's single fee entry's type byte (IntentDataLib's TYPE_FEE). */
+const INTENT_DATA_FEE = 1;
+/** The fee entry: the type byte, then `abi.encode(uint256 fee, address receiver)`, two words. */
+const FEE_ENTRY_LENGTH = 65;
+
+/**
+ * An intent's `data` as exactly one partner fee entry, as `createIntentFeeData` encodes it: 65 bytes, the type byte 1,
+ * the fee as a word (above 0), the receiver as a word with 12 zero bytes then a non-zero address. Anything else (an
+ * array envelope, which can hold several fee entries of which the chain pays the first that isn't fee 0 to the zero
+ * address; a hook; a delivery entry;
+ * a type the contract ignores; trailing bytes; a dirty or zero address; a zero fee) is not read.
+ */
+function swapFeeEntry(data: Uint8Array): SodaxSwapFee {
+  if (data.length !== FEE_ENTRY_LENGTH || data[0] !== INTENT_DATA_FEE) return unknownCall('a swap carrying intent data other than one partner fee');
+  const amount = BigInt(`0x${toHex(data.subarray(1, 33))}`);
+  const word = data.subarray(33, 65);
+  if (word.subarray(0, 12).some((b) => b !== 0)) return unknownCall('a partner fee with a malformed receiver');
+  const receiver = word.subarray(12);
+  if (amount === 0n || receiver.every((b) => b === 0)) return unknownCall('a partner fee of nothing, or to no one');
+  return { amount, receiver: checksumEvmAddress(receiver) };
 }
 
 /** One hub call of the bridge: on exactly `target`, with no value, its calldata decoded as exactly `what`. */
@@ -479,7 +528,7 @@ export function readSodaxEvmDeposit<A extends SodaxListedAsset>(tx: DecodedEvmTx
     if (native && tx.value !== amount) unknownCall('a native deposit whose value differs from its amount');
     const asset = native ? chain.native : tokenOf(chain.tokens, tokenAddress);
     const to = bytesOf(spokeTo);
-    const route = hubCalls(bytesOf(hubData), asset.sodaxHubAsset, amount, options.listing, options.receivers, { chain: 'evm', to, signer, nowMs: options.nowMs });
+    const route = hubCalls(bytesOf(hubData), asset.sodaxHubAsset, amount, options.listing, options.receivers, { chain: 'evm', to, signer, nowMs: options.nowMs }, options.fees);
     return depositReading({ chain: 'evm', asset, native, amount, hubWallet: sodaxHubWalletOf('evm', signer), extraNativeValue: native ? 0n : tx.value, maxFee: tx.maxFeeWei }, route);
   });
 }
@@ -536,7 +585,7 @@ export function readSodaxStellarDeposit<A extends SodaxListedAsset>(tx: StellarT
     const token = stellarAssetByContract(options.listing.stellar, tokenContract);
     const amount = scAmount(call.args[2], 'u128');
     const data = scBytes(call.args[4]);
-    const route = hubCalls(data, token.sodaxHubAsset, amount, options.listing, options.receivers, { chain: 'stellar', to: scBytes(call.args[3]), signer, nowMs: options.nowMs });
+    const route = hubCalls(data, token.sodaxHubAsset, amount, options.listing, options.receivers, { chain: 'stellar', to: scBytes(call.args[3]), signer, nowMs: options.nowMs }, options.fees);
     if (route && options.anotherRoute) unknownCall('more than one bridge or swap in a request');
     if (auth.length === 0) unknownCall('a Sodax deposit without its authorization');
     for (const entry of auth) {

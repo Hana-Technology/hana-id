@@ -1670,7 +1670,7 @@ chain identifier, `SUI_TESTNET_CHAIN_IDENTIFIER` in core) and `multiGetObjects` 
 that they are unspent), with no credentials, no referrer and no redirects, 8 s each,
 each answer read up to 16 KiB; a provider that fails, answers out of shape or is another network is `api_unavailable`
 (`sui_rpc_unavailable`), coins any of them doesn't vouch for are 4100 `sui_gas_unknown`. One provider is enough on
-testnet (Mysten's; mainnet-readiness 7.22). The window shows "{App} wants to send 0.5 SUI to {recipient}", the
+testnet (Mysten's; mainnet-readiness 7.25). The window shows "{App} wants to send 0.5 SUI to {recipient}", the
 network "Sui (test network)", the fee as its most ("Up to {gas budget} SUI"), and in the folded details "Sui
 transaction": To, Amount (SUI and MIST), Max fee (SUI and MIST) and Transaction ID. The signer (`sui/sign.ts`
 `signSuiTransfer`) re-decodes and re-checks the bytes against its own key's address, signs BLAKE2b-256(`[0, 0, 0]` ‖
@@ -3465,12 +3465,13 @@ window / vault page ── POST /v1/link/retire {jwt, epoch, salt} ──▶ API
 - Not built here: the pages (the window's and Home's removal screens), the vault and SDK parts, and a watcher of
   the chain's `root_retiring` events.
 
-### EVM transaction preview: core engine (D976 phases 1, 3 and 4; built, called only by the approval window behind its switch)
+### EVM transaction preview: core engine (D976 phases 1, 3, 4 and 5; built, called only by the approval window behind its switch)
 
 The EVM transaction preview: when the approval window can't say exactly what an EVM transaction does, it tries the
 transaction out on a copy of the network first and shows what that run moved, as an estimate beside the exact card.
 Phase 1 is the engine (this section), phase 3 its permissions (read from the contracts' own state, shown as "You
-allow"), phase 4 its collectibles (each item read from its collection's own state, D1076); phase 2 is the window's part, behind a manifest switch that is **on in sandbox-dev's manifest only**
+allow"), phase 4 its collectibles (each item read from its collection's own state, D1076), phase 5 a silent double-check of
+every exact card (D1096: below, `expect.ts`); phase 2 is the window's part, behind a manifest switch that is **on in sandbox-dev's manifest only**
 (D1076, from its next page deploy; off in every other env: "EVM transaction preview: the approval window" below). The engine is `@hana-id/core/evm-preview` inside the
 repository (`packages/core/src/evm-preview/`, pure, `fetch` injected), not in the root entry and left out of the
 published build (`tsconfig.build.json` excludes it, as `src/passkey`); a test checks that only its tests, the probe
@@ -3481,14 +3482,16 @@ and deploy:env's pre-flight (`scripts/lib/deploy-env.ts`) take its pinned Permit
 
 | File | What |
 |---|---|
-| `types.ts` | `PreviewRequest` (chain, the user's address, the decoded transaction exactly as it will be signed), `PreviewRun` (`ok` with every balance read before and after, the fee charged and every permission read before and after (`PermissionChange`: an ERC-20 `allowance(user, spender)`, a Permit2 allowance (amount, expiry), an operator for all of a collection, and since phase 4 a single item's `getApproved(id)`), every item read before and after (`ItemChange`: an ERC-721 item's owner, an ERC-1155 item's count held by the user) and every collection count its items account for (`CountChange`, phase 4); `partial`, the same but the logs show a change it doesn't measure; `too_many`; `reverted` with `revert`, `out_of_gas` or `insufficient_funds` and the contract's reason when it decodes as plain text; `unavailable` with why; `disagree`), the `PreviewSource` swap point (`run` never rejects), `PreviewTransport` |
-| `source.ts` | `previewSource({ chainId, endpoints: [a, b] })`: two providers that must agree. Per provider at most 4 calls, each raced against the caller's signal: its latest block; block N (the lower of the two, only from the one ahead; another block at that height is `stale`); round 1; round 2 only when the logs nominate a token, a permission or an item not yet read (`too_many` only when each provider's own nominations are over 20 tokens, over 20 permissions or over 20 items (`MAX_ITEMS`, phase 4); one alone: unavailable; round 2 must name no permission or item it didn't read). The up-front gas check keeps room for every cap: the transaction's gas limit plus twice the reader's gas at 60 queries (13.4 million gas reserved since phase 4). When either provider's round 1 says "insufficient funds" without naming the account (anvil's and the spec's texts) and neither is unavailable, each such provider's `eth_getBalance(user, N)` decides (one more call, within the 4): short of the value plus gas limit × fee cap, "would fail, short of funds"; otherwise unavailable. Chains: Sepolia and Base Sepolia only (`PREVIEW_CHAINS`); a mainnet, another chain or contract creation is refused before any call, and so is a base block whose fee recipient is the user |
+| `types.ts` | `PreviewRequest` (chain, the user's address, the decoded transaction exactly as it will be signed), `PreviewRun` (`ok` with every balance read before and after, the fee charged and every permission read before and after (`PermissionChange`: an ERC-20 `allowance(user, spender)`, a Permit2 allowance (amount, expiry), an operator for all of a collection, and since phase 4 a single item's `getApproved(id)`), every item read before and after (`ItemChange`: an ERC-721 item's owner, an ERC-1155 item's count held by the user) and every collection count its items account for (`CountChange`, phase 4); `partial`, the same but the logs show a change it doesn't measure; `too_many`; `reverted` with `revert`, `out_of_gas` or `insufficient_funds` and the contract's reason when it decodes as plain text; `unavailable` with why and, since phase 5, `cause: 'transaction'` when the transaction itself stopped the run;
+`disagree`), the `PreviewSource` swap point (`run` never rejects), `PreviewTransport` |
+| `source.ts` | `previewSource({ chainId, endpoints: [a, b] })`: two providers that must agree. Per provider at most 4 calls, each raced against the caller's signal: its latest block; block N (the lower of the two, only from the one ahead; another block at that height is `stale`); round 1; round 2 only when the logs nominate a token, a permission or an item not yet read (`too_many` only when each provider's own nominations are over 20 tokens, over 20 permissions or over 20 items (`MAX_ITEMS`, phase 4); one alone: unavailable; round 2 must name no permission or item it didn't read). The up-front gas check keeps room for every cap: the transaction's gas limit plus twice the reader's gas at 60 queries (13.4 million gas reserved since phase 4). When either provider's round 1 says "insufficient funds" without naming the account (anvil's and the spec's texts) and neither is unavailable, each such provider's `eth_getBalance(user, N)` decides (one more call, within the 4): short of the value plus gas limit × fee cap, "would fail, short of funds"; otherwise unavailable. Chains: Sepolia and Base Sepolia only (`PREVIEW_CHAINS`); a mainnet, another chain or contract creation is refused before any call, and so is a base block whose fee recipient is the user. Phase 6's candidate, OP Sepolia (`PREVIEW_CANDIDATE_CHAINS`), only with `probeCandidate: true`, which only the probe passes (a web test checks the pages' source never names it). Phase 5's `cause: 'transaction'` (no result because of the transaction itself, so the window says so on a double-check): a gas limit too near the block's (no call made); an ERC-1155 log from or to the user not in its standard shape; a token the call's own `Transfer` nominated whose balance can't be read, or a listed token the call left unreadable (read before, not after); an answer over 512 KiB to a simulation request. The first three count only when both providers say so (round 2 counts as the transaction's only the tokens each provider itself nominated in round 1, or listed ones); an oversized simulation answer from either provider is enough (`both()`; the security review of PR 455: a call padding its logs to the byte could otherwise put one answer just over the cap and one just under, and reach silence; one provider alone can force at most a false amber line). Since D1100 also both providers failing the test run itself after answering the block reads normally (each timed out, refused it with an error answer, or failed at the HTTP level: `both()`'s `simulation`); one failing stays without it, as do an unsupported method, a broken answer, a stale block or a failure before the test run. Since D1101 a pinned harmless note (`harmless-notes.ts`: WETH9's `Deposit` at its address on Sepolia and Base Sepolia, its code hash pinned and checked by the probe) doesn't make the run partial when the contract's balance read for the user rose by exactly the logged amounts (`measure.ts` `harmlessLogs`) |
 | `request.ts` | One round = one `eth_simulateV1` request, one simulated block on N: reader, the user's call, reader, each read from its own fresh sender funded for its own call plus the same headroom (so `BALANCE(ORIGIN)` reads alike). Validation on; the transaction's own gas, fees and nonce (the user's nonce overridden to the transaction's, never their balance); block N + 1 with N's fee recipient and gas limit, N's timestamp plus the chain's block time, N's base fee capped at the transaction's fee cap, a fresh random `prevRandao` (the same for both providers); `traceTransfers` on |
 | `reader.ts` | The reader: hand-assembled EVM code placed by a state override at a fresh random address. It returns the block as the EVM sees it (chain id, the base block's hash, number, timestamp, base fee, fee recipient, `prevRandao`, gas limit, `BLOBBASEFEE`), the user's coin balance, then each query in the calldata (7 words: the contract, the selector, the argument and answer sizes, up to 3 arguments; 4 words out: a flag and up to 3 answer words): a token's `balanceOf(user)`, `allowance(user, spender)`, `isApprovedForAll(user, operator)` or Permit2's `allowance(user, token, spender)`, and since phase 4 (the code unchanged, only new queries) an ERC-721 item's `ownerOf(id)`, an ERC-1155 item's `balanceOf(user, id)` and a single item's `getApproved(id)`, the id a whole 256-bit word (a STATICCALL with at most 100,000 gas; the flag says whether it answered exactly the expected size; with the flag set, unused answer words must be zero) |
 | `parse.ts`, `measure.ts` | Strict reading of answers (the decoders' JSON parser: duplicate keys refused; exact ids, shapes and hex; 512 KiB at most); every override checked in the returned block and in both readings (`BLOBBASEFEE`, not overridable: non-zero and the same in both); the fee = gas used × the price paid in the simulated block; a listed or `Transfer`-nominated token that can't be read makes the run unavailable, an emitter that can't be read is left out (the run is partial anyway); a permission is checked for its shape (an operator 0 or 1; Permit2's amount under 2^160, expiry and nonce under 2^48) and one that can't be read is left out, so its log keeps the run partial; phase 4: an owner word above 160 bits is a failed read, and a failed read counts as "no owner" (or "nobody approved") only before when the item's first ERC-721 `Transfer` in the run is a mint, or after when its last is a burn, otherwise the item is left out and the run partial; a collection's own count (`balanceOf(user)`) whose change equals the net of its read items is accounted for (no token row, D2 of D1076), otherwise it stays a token row and the run partial; "short of funds" when the provider's message names the user's address, `maybe_short` (the balance check above) when a funds error names nobody, intrinsic gas always the user's, every other error "unavailable" |
 | `discover.ts` | ERC-20 `Transfer` logs (3 topics) that name the user nominate tokens to read; the coin's synthetic logs (`0xEeee…EEeE`) don't. `unmeasuredChange`: any log naming the user's address in any topic other than an ERC-20 `Transfer` (approvals, operators of ERC-721/1155/777/6909, collectibles, ownership, roles, a wrapped coin's `Deposit`/`Withdrawal`), or a standard event it can't attribute, makes the run `partial`; `nominateEmitters`: the contracts that emitted such logs are read too (round 2), and left out if they can't be read. Phase 4: an ERC-721 `Transfer` (4 topics) from or to the user nominates the item's `ownerOf(id)`; an ERC-1155 `TransferSingle` or `TransferBatch` from or to the user its `balanceOf(user, id)` (a batch only in its canonical encoding of two equal arrays of at most 20, its length checked before anything is parsed; since the security review of PR 419 (`unreadableItems`), a batch from or to the user declaring more than 20 ids, zero values counted, makes the whole run `too_many` (each provider's own, as for every cap), and any other ERC-1155 log from or to the user that isn't in its standard shape makes it `unavailable`, so no row shows beside a send it couldn't read; the user only as the operator nominates nothing and stays partial); an ERC-721 `Approval` (4 topics) by the user its `getApproved(id)`. Such a log stops making the run partial only when the read agrees with it (`coveredItems`): an ERC-721 owner after equal to the last `Transfer`'s `to` (a burn: no owner), an ERC-1155 count change equal to the logs' net, an item approval after equal to the last `Approval`'s approved (its data empty). Nothing a collection says about itself is read: no `tokenURI`, `uri`, `name` or `symbol` (D1 of D1076; a test checks the engine's source for those selectors). Phase 3: an `Approval` (3 topics) or `ApprovalForAll` by the user nominates the emitter's `allowance(user, spender)` or `isApprovedForAll(user, operator)`, and Permit2's `Approval` or `Permit` by the user, only when emitted by Permit2 itself (`0x000000000022D473030F116dDEE9F6B43aC78BA3`), its `allowance(user, token, spender)` (`nominatePermissions`); such a log no longer makes the run partial once its permission was read and the read agrees with the last log for it (review M1 of PR 270: the log is used only to distrust the read): an ERC-20 `Approval`'s one-word value equal to the allowance after, `ApprovalForAll`'s flag equal to the operator after, Permit2's logged expiry (0: the block's time, as Permit2 stores it) equal and its amount no larger (Permit2's `transferFrom` spends with no log). A contract that logs a grant its own view hides stays partial. A change with no log at all is not seen (D976's known gaps). Amounts never come from logs, and neither do permissions: each is read from the contract before and after. `revertReason`: an exact `Error(string)` of display-safe text, cut to 120 characters |
-| `agree.ts` | `agreeRuns`: either unavailable → unavailable; different outcomes (complete against partial too), base blocks, gas, fee, any balance, permission, item (its id, owner or count) or accounted-for collection count read → disagree; both fail → would fail |
-| `view.ts` | `previewWanted` and `previewView`: estimated rows (`EstimatedMovement`, `basis: 'estimate'`, smallest units, token names only from `known-tokens.ts`) permissions (`EstimatedPermission`, `direction: 'allow'`, via a token, Permit2 or a collection, the spender, the amount or `null` for no limit, Permit2's expiry (not shown), `emptyBalance` (a token's own allowance on a token whose balance was read as 0 before and after): a row only when an allowance grows, a Permit2 allowance is non-zero and grows or lasts longer, an operator is newly given, or (phase 4) a single item's approval is given to someone new), collectible rows (phase 4: `token.kind: 'collectible'` with its collection, the item number as a decimal string, ERC-721 or ERC-1155, and a name only from Journear's list (`kind: 'collectible'`; none listed today), never from the collection; an ERC-721 item is a row when the user owned it before and not after (out, 1) or the reverse (in, 1), an ERC-1155 item by its count's change) and line codes (`loading`, `unavailable`, `nothing_found`, `would_fail`, `would_fail_funds`, `disagree`, `too_many`, `not_measured`, `more_leaving`, `more_allowed`: a permission beside an exact card that says "and maybe more", danger), no sentences yet (phase 2 words `nothing_found` as "no coin or token balance change found"). `complete` on the view and on every row (`CompletePreviewView` / `PartialPreviewView`): true only for a complete run. A call whose selector may change something other than a balance (approvals, permits, Permit2, `transferFrom`, ERC-721 and ERC-1155 transfers) is previewed and always partial, never skipped (kept in phase 4, D4 of D1076). Phase 1 applies only where the exact card is absent or is one coin row "and maybe more" leaving; any token leaving, or more coin than that row, is `more_leaving` (danger, first); a partial run adds `not_measured` and is never `nothing_found`, and neither is a run with a permission or a collectible row |
+| `expect.ts` | Phase 5 (D1096; an ERC-721 collection's own count may fall by the items the card sends, for an item whose owner couldn't be read: no false red): `cardPromise(summary, decoded)`, the exact card's promise in raw units read from the transaction itself, paired one to one with the card's rows (a coin send; a listed token's `transfer`, `transferFrom` from the user, `approve`, `increaseAllowance`; a collectible's transfers and `setApprovalForAll(true)` on a known contract), or `null` when any row doesn't pair (then no double-check, never a guess); `cardMismatch(promise, run)`: more leaving (coin: before − after − the fee counted, above the card's; any token or item leaving the card doesn't name, or more of it) and more allowed (an allowance grown past the card's; any operator, Permit2 grant or item approval to someone new the card doesn't name). Less leaving and anything arriving are not a mismatch |
+| `agree.ts` | `agreeRuns`: either unavailable → unavailable (with `cause` only when both are, with the same cause); different outcomes (complete against partial too), base blocks, gas, fee, any balance, permission, item (its id, owner or count) or accounted-for collection count read → disagree; both fail → would fail |
+| `view.ts` | `previewKind` (phase 5: `'estimate'` where the exact card is absent or says "and maybe more", `'check'` where it says exactly what moves and pairs with a promise, else `null`), `previewWanted` (either) and `previewView`. On a check window the view is silent (no line, no row) while loading, for a complete run matching the card, and for a provider's fault; a mismatch gives `more_leaving` / `more_allowed` (danger) with the run's rows, `not_tried` (amber) a no-result caused by the transaction and a partial run matching the card (a change it couldn't read; the security review of PR 455), `notTriedView` that line alone for Approve's re-check, and "would fail", "short of funds", "too many", "didn't agree" as on every window. Otherwise: estimated rows (`EstimatedMovement`, `basis: 'estimate'`, smallest units, token names only from `known-tokens.ts`) permissions (`EstimatedPermission`, `direction: 'allow'`, via a token, Permit2 or a collection, the spender, the amount or `null` for no limit, Permit2's expiry (not shown), `emptyBalance` (a token's own allowance on a token whose balance was read as 0 before and after): a row only when an allowance grows, a Permit2 allowance is non-zero and grows or lasts longer, an operator is newly given, or (phase 4) a single item's approval is given to someone new), collectible rows (phase 4: `token.kind: 'collectible'` with its collection, the item number as a decimal string, ERC-721 or ERC-1155, and a name only from Journear's list (`kind: 'collectible'`; none listed today), never from the collection; an ERC-721 item is a row when the user owned it before and not after (out, 1) or the reverse (in, 1), an ERC-1155 item by its count's change) and line codes (`loading`, `unavailable`, `nothing_found`, `would_fail`, `would_fail_funds`, `disagree`, `too_many`, `not_measured`, `more_leaving`, `more_allowed`: a permission beside an exact card that says "and maybe more", danger), no sentences yet (phase 2 words `nothing_found` as "no coin or token balance change found"). `complete` on the view and on every row (`CompletePreviewView` / `PartialPreviewView`): true only for a complete run. A call whose selector may change something other than a balance (approvals, permits, Permit2, `transferFrom`, ERC-721 and ERC-1155 transfers) is previewed and always partial, never skipped (kept in phase 4, D4 of D1076). Phase 1 applies only where the exact card is absent or is one coin row "and maybe more" leaving; any token leaving, or more coin than that row, is `more_leaving` (danger, first); a partial run adds `not_measured` and is never `nothing_found`, and neither is a run with a permission or a collectible row |
 | `transport.ts` | `fetchTransport(url)`: https (plain http to the loopback only), POST with `credentials: 'omit'`, `referrerPolicy: 'no-referrer'`, `cache: 'no-store'`, `redirect: 'error'`; the answer read up to 512 KiB |
 
 Tests: `packages/core/test/evm-preview/` (requests byte for byte, every refusal of the parser, the reader's pinned
@@ -3513,10 +3516,14 @@ unlimited allowance (`more_allowed`), a contract whose own `allowance` hides the
 review M1 of PR 270; the window's red line stays), and not enough coin with anvil's unnamed error (the balance read: "short of funds"); for phase 4 (D1076), an item leaving by `transferFrom` (complete, no token row for the collection; the real transaction then moves exactly it), a marketplace buy (coin out, item in), a mint and a burn, a single item's `approve` (amber by its selector, D4), ERC-1155 batches out and in, a collection logging a transfer that never happens and one whose `ownerOf` hides a move (no row, partial), one moving two items and logging one (its count a row, partial), an `ownerOf` over the reader's 100,000 gas (left out, partial), an ERC-20 with an indexed amount (its balance row, partial), 21 items (too many) and 20 (every one a row), an honest ERC-1155 drain padded to 21 ids with zero values beside a bait token arriving (too many, no rows; at 20 ids both rows, the real transaction then taking exactly that), a collection calling itself "USDC" with a `tokenURI` (shown as "Collectible", never asked), and the documented gaps (an ERC-1155 logging another id, or nothing).
 Set-up transactions wait for their receipt (`lane.test.ts`).
 `scripts/evm-preview-probe.ts` checks two public endpoints by hand (`operations.md`). Phase 4's own unit tests are
-`packages/core/test/evm-preview/collectibles.test.ts`. Not built: phases 5 and 6 (a cross-check of every card, more
-chains), and the move to the server before mainnet (D976).
+`packages/core/test/evm-preview/collectibles.test.ts`. Phase 5's unit tests
+are `packages/core/test/evm-preview/double-check.test.ts` (every exact card's promise, an honest run silent, a drain
+beside each card red, every forced no-result, test networks only), and on the anvil lane a plain coin send to a
+contract whose `receive()` pulls approved USDC (the red line, both rows) and its honest twin (silent). Not built: phase 6's chains beyond OP Sepolia's
+candidate entry (the steps to switch it on are in `operations.md` "Adding a chain to the preview"), and the move to the
+server before mainnet (D976).
 
-### EVM transaction preview: the approval window (D976 phases 2 to 4; built; on in sandbox-dev's manifest since D1076, off in every other env)
+### EVM transaction preview: the approval window (D976 phases 2 to 5; built; on in sandbox-dev's manifest since D1076, off in every other env)
 
 **The switch** is the manifest's `evm.preview` block (`envs/README.md`; `packages/env/src/evm-preview.ts`): per chain
 (Sepolia 11155111 and Base Sepolia 84532 only, the engine's `PREVIEW_CHAINS`), the two public providers' endpoints
@@ -3542,8 +3549,22 @@ it:
 **The slot** (`packages/web/src/auth/preview/render-preview.ts`; styles in `css/approval.css`): `renderApproval` asks
 `ctx.preview(summary)` for a slot, placed right after the exact "What changes" card (or where it would be) and before
 the address rows, plus an empty place at the end of the folded details. Only for an EVM transaction on a chain the
-switch names whose exact card is absent or says "and maybe more" (the engine's `previewWanted`); contract creation,
-messages and other chains get none, and with the switch off `ctx.preview` is never given. The slot holds in turn:
+switch names (the engine's `previewKind`); contract creation, messages and other chains get none, and with the switch
+off `ctx.preview` is never given. Since phase 5 (D1096) every ordinary transaction on those chains is tried, plain coin
+sends included:
+
+- **The double-check** (`previewKind` `'check'`: the exact card says exactly what moves: a coin send, a listed token's
+  transfer or approval, a collectible's send or operator on a known contract). The slot is empty and hidden
+  (`data-state="none"`, `previewSlot`'s `quiet`) from the first frame, with no loading line, and stays so while the
+  run is out, for a run matching the card (less leaving or more arriving included) and for a provider's fault
+  (timeout, refusal, error). A partial run (a change it couldn't read, such as an item's owner) gives the amber line
+  below, never silence. On a mismatch it shows the "Test run" card with the red "more leaving" and/or "more
+  allowed" line first and the run's rows under it, as on an estimate window; "would fail", "short of funds", "too
+  many" and "didn't agree" show their amber lines as everywhere. When the transaction itself stopped the run (the
+  engine's `cause: 'transaction'`), one amber line alone, no card: "Journear couldn’t try this out first. Approve only
+  if you expected this from {App}." (the quiet line's sentence and the amber lines' ending, joined; "this app" when
+  the name isn't shown). The red line turns the buttons red with D1049's switch on, as any red line does.
+- **The estimate** (`'estimate'`: the exact card is absent or says "and maybe more"), unchanged. The slot holds in turn:
 
 - the loading line ("Checking what this would do…", `role=status`);
 - the "Test run" card, tagged "Estimate", its first line "Journear tried this just now without sending it. The real
@@ -3612,7 +3633,7 @@ messages and other chains get none, and with the switch off `ctx.preview` is nev
 - or one quiet line, "Journear couldn't try this out first." (no card, not a warning).
 
 A run that would fail puts the contract's own reason (at most 120 characters, as text) in the folded details only.
-The wording table is the D976 dated line of 2026-12-09.
+The wording table is the D976 dated line of 2026-12-09; phase 5's one new line is D1096's.
 
 **The run** (`window-preview.ts`, wired in `approve-page.ts`): when a request is shown, the page asks the engine
 (`previewSource` over two `fetchTransport`s, the page's own `fetch`) with the request's chain, the user's address and
@@ -3622,8 +3643,11 @@ longer shown changes nothing. At most 4 calls per provider per run (8 per run).
 
 **The Approve guard** (`approve-guard.ts` unchanged): when the slot gains something to read (a card, any warning) the
 guard and its hint start again (`guard.rendered()`: 1 s and a fresh pointer move), so a click aimed at the button
-before the card landed does nothing. The quiet line doesn't restart it. Approve is never held for the preview: a
-press while it loads answers at once.
+before the card landed does nothing. The quiet line doesn't restart it, and neither does a silent double-check. Approve is never held for an estimate: a
+press while it loads answers at once. On a double-check window (D1100) a press while the first run is out waits for
+it at most 2 s (`FIRST_RUN_WAIT_MS`), with "Checking what this would do…" on show and further presses ignored: a red or
+amber result landing by then holds the press (shown, the guard restarted); otherwise the press goes through, the slot
+hidden again. At the 8 s limit the engine gets one turn to report what was out (`runWithin`).
 
 **Approve's re-check** (decision 5 of D976): a press more than 10 s after the shown result (only a result with
 something to compare: a card with rows, nothing found, or "would fail") runs the test again first, at most 3 s, with
@@ -3636,13 +3660,23 @@ larger amount): no answer;
 the fresh result shows with "This changed since you opened it. Check the test run again before you approve." first,
 and the guard starts again. Not worse (the same, less leaving, more arriving): the answer goes as pressed, with the
 fresh result on show; an older result is never put back once a fresh one exists. No result (unavailable, past 3 s):
-the answer goes as pressed, the result on show staying. Presses during the re-check are ignored; Reject still works.
+the answer goes as pressed, the result on show staying, but only for a provider's own reason (a timeout, a refusal, an
+error). When the transaction itself now stops the run (`cause: 'transaction'`) and the result on show didn't already
+say so, it is worse (the security review of PR 455: a contract honest at the first run could otherwise switch the
+re-check off by blocking it): no answer; "This changed…" and the amber "Journear couldn’t try this out first. Approve
+only if you expected this from {App}." line (`notTriedView`, on every window), the guard restarted; a later press goes
+through. Slowness only (both providers still out at the 3 s limit: `why: 'timeout'`, D1100 point 3) holds the same
+way without "This changed…"; the second press goes through. Presses during the re-check are ignored; Reject still works. A double-check's silent
+result counts as one to compare (it held the card's rows), so a press more than 10 s later re-checks it the same way.
 
 **Not changed**: the approval digest (the preview is never part of it), the vault, the request, the window's own
 warnings and exact card (the slot only adds: removing it gives today's window element for element, a test over
 every fixture and outcome), auto-approve, the API.
 
-Tests: `packages/web/test/auth/approval-preview.test.ts` (switch off: no slot, no call, the same CSP; where the slot
+Tests: `packages/web/test/auth/approval-double-check.test.ts` (phase 5: switch off; the quiet slot; silent outcomes;
+a mismatch's red line, rows and guard restart; the amber line's exact words; "would fail", "too many", "didn't
+agree"; every re-check path; the safety rules over the double-check's windows × outcomes; the digest on and off; the
+pages never naming a candidate chain), `packages/web/test/auth/approval-preview.test.ts` (switch off: no slot, no call, the same CSP; where the slot
 shows; each state; "You allow" and "more allowed"; phase 4's collectible rows, long item numbers, folding and words, and that nothing a collection gives reaches the window; the 8 s limit; the guard; every re-check path; the safety rules over fixtures × outcomes; a
 recording fetch: only the two providers, no credentials, referrer or cache, nothing of the app's, at most 8 calls),
 `packages/env/src/evm-preview.test.ts`, `packages/web/test/gen-envs.test.ts`, `apps/api/test/pages-host.test.ts` and
@@ -3769,7 +3803,8 @@ read the field, with their switch on ("Reviewed program calls").
   `packages/core/src/sodax-own-addresses.ts` `sodaxOwnAddresses` reads, with the shared Sodax reader's full checks
   (`readSodaxDeposit` with the session's two addresses as receivers, the reviewed Sodax assets of `MAINNET_DEMO`, the
   vault's server-corrected time), as a Sodax swap or the USDC bridge on Base or Stellar paying the user's own wallet,
-  signed by the session's own address on that chain. Every other request (a plain deposit with no hub calls, a fee, a
+  signed by the session's own address on that chain. A swap may carry one partner fee entry, read whole (`fees:
+  'read'`, piece D, D1089). Every other request (a plain deposit with no hub calls, other intent data, a
   swap to someone else, a deadline over an hour away, anything that isn't Sodax) carries no field, so its message is
   exactly the one older windows take. It never refuses or throws; signing is unchanged. Sponsored EVM actions never
   carry it.
@@ -3817,27 +3852,38 @@ entry without its two-person review counts as absent.
   (`readSodaxDeposit`, piece A) over the table, with the user's own addresses (piece B's `ownAddresses`, used only when
   the signing chain's one is the request's `address`). A card needs a live entry for the program and the reading's
   kind, delivery on the entry's chain to the user's own account, no extra native value, and for a swap the deposit,
-  the approved amount and the intent's input equal (a bridge: the exact amount delivered). Its own red lines: W7
+  the approved amount and the intent's input equal (a bridge: the exact amount delivered); with a partner fee (piece
+  D), the input and the fee together equal to both, and the entry's review covering the fee (`reviewCoversFees`: its
+  `fees` names exactly `SODAX_FEE_READING`'s implementation and code hash). Its own red lines: W7
   "Journear can't check who gets paid." when the payout goes to a chain the table doesn't list; W8 "This pays someone
   else, not you." when the hub wallet, intent creator or source isn't the signer's own (from the bytes alone). A
   receiver that isn't the user's would be W8 too, but only with `ownAddresses`, which the vault never sends for one,
-  so in practice that request shows today's red (kept so by the Tech Lead, D1081). Anything else (a partner fee, a
-  second operation, a fee-bump, another network, no `ownAddresses`) is today's window. `nowMs` is the device's clock;
+  so in practice that request shows today's red (kept so by the Tech Lead, D1081). Anything else (a fee the entry's
+  review doesn't cover, intent data that isn't one fee entry, a second operation, a fee-bump, another network, no `ownAddresses`) is today's window. `nowMs` is the device's clock;
   the deadline check that counts is the vault's, made before it sends `ownAddresses`.
 - **In the summary** (`summarizeApproval` with `ctx.reviewedPrograms` and `nowMs`; `reviewedSummary`): a card replaces the
   generic warning with the entry's title and two movements: what leaves to the program by its verified name, and what
   arrives (`at least` for a swap) with `network` and the user's account there; `reviewedCall` carries the hub wallet,
-  intent id and deadline for the details. A red reading keeps today's view but its own line in place of "can't check".
+  intent id and deadline for the details. A swap with a partner fee adds a third movement, `direction: 'fee'` (the fee
+  in the input token, to its receiver on Sonic, `partOf` what is sent), and the amber warning `high_fee` (W9, "The
+  fee is {n}% of what you send.") when the fee is above 1% of the deposit. A red reading keeps today's view but its own
+  line in place of "can't check".
 - **In the window** (`approve-page.ts`, `render-approval.ts`, the switch `HanaEnv.reviewedPrograms`): with the switch on
   it passes the request's `ownAddresses` and the window's list and notes (`auth/reviewed-list.ts`, core's own) to the renderer;
   the card's "To" shows "Your account" with the whole address, "On Stellar"/"On Base" under what arrives, the details
   "Your Sodax hub wallet", "Intent ID" and "Deadline". When the card shows, the mainnet demo banner drops its "Swaps on
   Sodax…", "Moves … from Base to Stellar…" and "Minimum you receive…" lines (its warning stays). Piece 3's buttons follow
-  the card: plain on a card, "Reject" first on W7/W8. The approval digest and the bytes are the same either way. Not in
-  it: the fee row (piece D, waits on S2) and "If it can't finish, Sodax sends your money back." (waits on S1).
+  the card: plain on a card, "Reject" first on W7/W8. The fee's group "Fee" comes after "You get": the amount with no
+  sign, "Part of the {amount sent}", "To" and the receiver whole (never "Your account"); an amber W9 keeps piece 3's
+  buttons plain. The approval digest and the bytes are the same either way. Not in it: "If it can't finish, Sodax
+  sends your money back." (waits on S1).
+- **The partner fee's basis** (piece D, D1089): `SODAX_FEE_READING` pins the intents implementation and runtime code
+  hash Journear read the fee lines from (Sonicscan's verified source), equal to the upgrade watch's `sodax-intents`
+  record (a core test); `check-reviewed-programs` names "the partner fee row" when that program differs. The draft for
+  the two people is `docs/program-review-drafts/sodax-intents-fee.md`.
 
 Tests: `packages/core/test/reviewed-programs.test.ts` (the SDK's own bytes for every pair with each fee mode and both
-bridges; the sample partner's own requests, `fixtures/sodax-sample-requests.json` from `capture-sample-requests.mjs`;
+bridges; the fee row under a review that covers it, W9, and every fee shape that stays red; the sample partner's own requests, `fixtures/sodax-sample-requests.json` from `capture-sample-requests.mjs`;
 unsigned is today's; the review records against the real files; what the vault sends; P6's wrong networks; one-byte
 mutations; the bridge one field at a time), `packages/web/test/auth/reviewed-programs.test.ts`,
 `apps/e2e/tests/approval-reviewed-programs.spec.ts` (a test-only fixture re-exported by a copy of the window's list,

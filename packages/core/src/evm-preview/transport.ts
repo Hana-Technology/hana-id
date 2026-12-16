@@ -2,6 +2,7 @@
 // read only up to MAX_ANSWER_BYTES. The URL must be https (plain http only on the loopback, for a local test node)
 // with no user name or password in it.
 import { MAX_ANSWER_BYTES } from './limits.ts';
+import { AnswerTooLarge } from './parse.ts';
 import type { PreviewTransport } from './types.ts';
 
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
@@ -23,7 +24,7 @@ export async function readCapped(res: Response, max: number = MAX_ANSWER_BYTES):
   const stated = res.headers.get('content-length');
   if (stated !== null && /^[0-9]+$/u.test(stated) && Number(stated) > max) {
     await res.body?.cancel().catch(() => undefined);
-    throw new Error('answer too large');
+    throw new AnswerTooLarge();
   }
   if (!res.body) return '';
   const reader = res.body.getReader();
@@ -35,7 +36,7 @@ export async function readCapped(res: Response, max: number = MAX_ANSWER_BYTES):
     size += value.byteLength;
     if (size > max) {
       await reader.cancel().catch(() => undefined);
-      throw new Error('answer too large');
+      throw new AnswerTooLarge();
     }
     chunks.push(value);
   }

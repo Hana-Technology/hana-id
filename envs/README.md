@@ -464,7 +464,7 @@ checked-in manifest has it until the Tech Lead approves phase 1's wording). The 
   exactly `/graphql`, otherwise with `evm.sponsor`'s URL rules (https; plain http to loopback only in `local*` envs;
   no query, fragment, credentials or IP address). The vault asks every one before it signs and all must agree; a
   second must be another origin, and outside `local*` envs another registrable domain. One (Mysten's) is enough on
-  testnet; mainnet needs two (`docs/mainnet-readiness.md` 7.22).
+  testnet; mainnet needs two (`docs/mainnet-readiness.md` 7.25).
 - `gen` and the page build put `{ network, graphql, graphqlFallback? }` into the vault's envs (`HanaEnv.sui`), and
   `gen-wrangler` gives the API Worker `SUI_GRAPHQL_ORIGINS` (the origins, sorted, as JSON) for the vault page's CSP
   and `SUI_WALLETS` `"on"` (the API then takes Sui records and export labels and lists `sui` in `walletChains`). A

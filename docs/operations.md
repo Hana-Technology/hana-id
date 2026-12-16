@@ -3419,12 +3419,14 @@ a transaction a node already took).
 
 ## EVM transaction preview (D976; built; on in sandbox-dev's manifest since D1076, off in every other env)
 
-Phase 1 is the engine, phase 2 the approval window's part (`architecture.md` "EVM transaction preview: core engine"
-and "…: the approval window"). The switch is the manifest's `evm.preview` block. The Tech Lead decided on 2026-12-15
+Phase 1 is the engine, phase 2 the approval window's part, phases 3 to 5 its permissions, collectibles and the silent
+double-check of every exact card (D1096) (`architecture.md` "EVM transaction preview: core engine" and "…: the
+approval window"). The switch is the manifest's `evm.preview` block. The Tech Lead decided on 2026-12-15
 to switch it on for sandbox-dev after phase 4 (D1076, decision D3): `envs/sandbox-dev.json` has the block, for both
 chains with the design's providers (Base Sepolia 84532: `sepolia.base.org` and `base-sepolia-rpc.publicnode.com`;
-Sepolia 11155111: `ethereum-sepolia-rpc.publicnode.com` and `sepolia.drpc.org`). It reaches users from sandbox-dev's
-next page deploy, and only after the steps below. No other manifest has it, and any other env needs a decision of its
+Sepolia 11155111: `ethereum-sepolia-rpc.publicnode.com` and `sepolia.drpc.org`). It is live on sandbox-dev since its
+deploy of 2026-12-16 (tag `sandbox-dev-2026-12-16`, after the steps below); phase 5 reaches it from its first page
+deploy after that branch merges (nothing to run first: the same switch, providers and CSP). No other manifest has it, and any other env needs a decision of its
 own: the schema refuses the block outside a testnet `local*`/`sandbox*` env, and so do both generators that write it
 (`gen-envs`, `pages-wrangler.ts`) and deploy:env's pre-flight (`evmPreviewDevEnvProblem`).
 
@@ -3476,7 +3478,7 @@ engine's random reader addresses, the two public endpoints per chain, their CORS
 no key, token or personal data). `parse.test.ts` "recorded answers" checks the same on every run and reads every
 answer as the engine does.
 
-### What turns on at that deploy
+### What turned on at that deploy
 
 `pnpm deploy:env sandbox-dev` (or `deploy:all`) as usual: the pre-flight checks the pins; `gen api` writes
 `EVM_PREVIEW_ORIGINS` into `wrangler.auth.jsonc` (the four providers' origins, sorted); the `pages` step rebuilds the
@@ -3489,13 +3491,25 @@ this out first." when a provider fails); every other window is as before. From t
 user's address and the unsigned transaction to those two providers for such windows (`security.md` "The EVM
 transaction preview").
 
+**Phase 5, at its first deploy** (D1096; no manifest, CSP or Worker change): every other ordinary EVM transaction on
+those chains (a plain coin send, a listed token's transfer or approval, a collectible's send) is tried too, silently,
+so the providers then see every EVM transaction a sandbox-dev user is asked to approve there. Users see nothing new on
+such a window unless the test run finds more leaving or more allowed than its card says (the red line and the run's
+rows), the transaction would fail, or the transaction itself stops the run (amber: "Journear couldn’t try this out
+first. Approve only if you expected this from {App}."; also when both providers fail the test run, D1100). An honest
+coin send to a contract that logs its sender (a Safe, a receiver logging `Received`) shows that amber line too; a
+send to WETH9 doesn't (D1101's harmless note). A press of Approve before the first result waits for it up to 2 s
+(D1100).
+
 **Check after the deploy**: `curl -s -D - -o /dev/null https://hana-id-auth-sandbox-dev.tingtc.workers.dev/approve |
 grep -i content-security-policy` shows `connect-src https://mainnet.base.org https://horizon.stellar.org
 https://base-sepolia-rpc.publicnode.com https://ethereum-sepolia-rpc.publicnode.com https://sepolia.base.org
 https://sepolia.drpc.org`, and `/login`'s policy is unchanged. Then, in Chromium, Firefox and WebKit each, an
 approval window for a known-good test transaction on each chain (an unknown call that moves a listed token, such as a
 small swap on a test-network pool) must show "Checking what this would do…", then the "Test run" card with its rows.
-"Journear couldn't try this out first." is **not** a pass: a provider refused, blocked CORS or ran out of quota in
+Since phase 5, also a small plain coin send on each chain: the window must look as without the preview (no line, no
+card) and the browser's network panel must show the calls to both providers (a POST of `eth_simulateV1` to each);
+a red line or an amber one on an honest send is **not** a pass. "Journear couldn't try this out first." is **not** a pass: a provider refused, blocked CORS or ran out of quota in
 that browser; switch it off (below) and look (the browser's console names a CORS or CSP refusal).
 
 ### Switching it off again
@@ -3573,7 +3587,11 @@ commit it, and the parser's tests then run over every real answer (`parse.test.t
 `recordings.json` beside it stays synthetic and says so; the one committed is the 2026-12-15 run's, both chains, step
 3 above). Record the outcome and its date under D976.
 `--timeout-ms` (default 15,000) bounds each run. Not run by CI or `pnpm verify`; its tests
-(`scripts/test/evm-preview-probe.test.ts`) run it against a local anvil only.
+(`scripts/test/evm-preview-probe.test.ts`) run it against a local anvil only. `--chain` also takes phase 6's
+candidate, OP Sepolia (11155420), which the preview doesn't run on yet: the probe says so first, and fails with no
+Permit2 code there (`a chain without Permit2 is left out of the preview`), with code no one has pinned, and with the
+base-fee check not tried ("Adding a chain to the preview" below). Since D1101 it also checks each pinned harmless
+note's contract on the chain ("Harmless notes" below).
 
 ### Permit2 code hash pins (a second person re-derives them)
 
@@ -3619,6 +3637,45 @@ explorers' pages, that the contract at the address is verified as Uniswap's Perm
 `sepolia.basescan.org`, the address's "Contract" tab, linked from Uniswap's deployments page). Any mismatch: don't
 merge, and say which source differed. A new chain gets a pin the same way, from two providers of different companies
 and an explorer, in a PR a second person re-derives before it merges.
+
+### Adding a chain to the preview (D976 phase 6; OP Sepolia first, D1096)
+
+OP Sepolia (11155420) is in core's `PREVIEW_CANDIDATE_CHAINS` (`limits.ts`, with its 2 s block time): the probe may
+try it, nothing else runs there. It is not in `PREVIEW_CHAINS`, the manifest's list (`PREVIEW_TEST_EVM_CHAIN_IDS`)
+or `PERMIT2_CODE_HASHES`, so no manifest, build or deploy can switch it on. A chain without Permit2 is left out
+altogether. In order, each step a person's:
+
+| # | What | How to tell it is done |
+|---|---|---|
+| 1 | The Tech Lead picks two OP Sepolia endpoints from two companies (different registrable domains; the same Allnodes and drpc caveats as `security.md` "Limits of the providers") | two https URLs, no key in them |
+| 2 | The probe on them, against the env's auth origin, with `--record` (as above, `--chain 11155420`) | `chain 11155420 is a candidate …`, `CORS ok` for both, the no-fee and base-fee lines ok for each alone and both together, and `Permit2: code hash <hash> (both endpoints) is not pinned for chain 11155420 yet` (expected at this step: it fails only for that line). `no code at its address` ends the chain's case: it is left out. On a candidate the base-fee check is required: `base fee: not tried (…)` fails the run (`base fee: required on a candidate chain`). A base-fee mismatch or "short of funds" means the provider charges the OP Stack's L1 data fee in its simulation, which the engine doesn't count (every coin send would then show a false red): a gap, the chain stays out until a decision. What a pass does **not** show: a provider whose simulation leaves the L1 data fee out altogether passes, and then the real send costs more than the run (the window's own fee row doesn't count it either); nor a fee that only shows for larger transactions (the probe's call is the smallest there is) |
+| 3 | The pin: that hash read again from a third provider and matched with OP Sepolia's explorer's verified Permit2 (the re-derive commands above, with OP Sepolia's URLs and `optimism-sepolia.blockscout.com`), in a PR adding it to `PERMIT2_CODE_HASHES` and the table above | **two people**: the author and a second person who re-derives it on their own machine before it merges |
+| 4 | The probe again with the pin merged | `Permit2: the known code (<hash>)` and `result: both endpoints support the preview on this chain`, exit 0; the outcome recorded under D976, `recordings.json` added to `recordings-real.json` |
+| 5 | A reviewed branch moves the chain from `PREVIEW_CANDIDATE_CHAINS` to `PREVIEW_CHAINS`, adds it to `PREVIEW_TEST_EVM_CHAIN_IDS` and to sandbox-dev's `evm.preview` block with the two endpoints, and updates the docs | the build's and deploy:env's checks pass for sandbox-dev |
+| 6 | sandbox-dev deployed as usual, then the after-deploy check above on OP Sepolia (CSP with the two new origins, an unknown call's test run, a plain send silent) | the check passes in Chromium, Firefox and WebKit |
+
+### Harmless notes (D1101; a second person re-derives them)
+
+`HARMLESS_NOTES` (`packages/core/src/evm-preview/harmless-notes.ts`) pins the contracts whose exact note on an honest
+coin send keeps the double-check quiet: today WETH9's `Deposit(address indexed dst, uint256 wad)`.
+
+| Chain | Address | Code hash | Read on 2026-12-16 from (equal) |
+|---|---|---|---|
+| Sepolia (11155111) | `0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14` | `0xc864e10689f2da18833652a3b075d43106e87f0f90d95ee64f6f0b33bc026083` | `ethereum-sepolia-rpc.publicnode.com`, `sepolia.drpc.org` |
+| Base Sepolia (84532) | `0x4200000000000000000000000000000000000006` (the OP Stack predeploy) | `0x83f731a17e6c0cdd04bc6f60b15d3e789e215b71403087b84b48650a1e5cbb21` | `sepolia.base.org`, `base-sepolia-rpc.publicnode.com` |
+
+Each code contains the Deposit topic itself (it is no proxy); the read code is committed as
+`scripts/test/fixtures/harmless-notes-code.json`, and a test checks each pin against it. **Before PR 455 merges** a
+second person re-derives both, on their own machine, from a third provider and the chain's explorer (the address's
+verified WETH9), with the same commands as "Permit2 code hash pins" above with `P` set to the WETH address. The
+provider probe then checks each pinned contract on both endpoints (`harmless note WETH9 (…): the known code (…)`;
+no code, other code or two answers that differ fail). **Re-run the probe on Base Sepolia after every OP Stack network
+upgrade** (Base's upgrade notices): its WETH9 is a predeploy that an upgrade can replace, and the engine reads no code
+at run time, so until the probe runs the old pin keeps counting a new code's `Deposit` as harmless. A failing pin is
+fixed by a PR (the new hash re-derived by two people) or by taking the note out. The notes apply on every window,
+the estimate windows included (a direct `deposit()` to WETH9 is a complete run there). A new note gets a pin the same way, in a PR a second person
+re-derives before it merges; a contract at no fixed address (a Safe) can't be one.
+Re-derived by the Tech Lead on 2026-12-16, on their own machine with those commands: Sepolia's `sepolia.gateway.tenderly.co`, `ethereum-sepolia-rpc.publicnode.com`, `sepolia.drpc.org` and `eth-sepolia.blockscout.com` (verified `WETH9`) all printed its pin; Base Sepolia's `base-sepolia.drpc.org`, `sepolia.base.org`, `base-sepolia-rpc.publicnode.com` and `base-sepolia.blockscout.com` (verified `WETH9`) all printed its pin.
 
 ### The anvil lane (tests only)
 
@@ -3773,7 +3830,10 @@ today:
    and record a decision.
 2. In `reviewed-programs.ts`, add the note to `PROGRAM_REVIEW_NOTES` (its path and sha-256) and set the entry's
    `review` (both names, the date, the note's path and sha-256, the decision, and the entry's `entry`, `program` and
-   `code`). For a swap, empty `waitsOn` only once S1 is answered. `pnpm --filter @hana-id/core test` pins every field
+   `code`). For a swap, empty `waitsOn` only once S1 is answered. For a swap whose note also covers the partner fee
+   (piece D, D1089; the draft for the two people is `docs/program-review-drafts/sodax-intents-fee.md`), add `fees`:
+   the implementation and code hash of `SODAX_FEE_READING` exactly; without it a swap with a fee stays red.
+   `pnpm --filter @hana-id/core test` pins every field
    (`test/reviewed-programs.test.ts`: the table must be exactly the notes on disk, each note must match its sha-256,
    the decision file must exist, and both reviewers must be named in the procedure).
 3. Merge as usual, then deploy the env's page Workers (only the auth pages change).
@@ -3781,7 +3841,20 @@ today:
 ### Removing an entry (a program upgrade, a bug, a doubt)
 
 Set its `review` back to `null` (or delete the entry), merge and deploy the auth pages: from that build the window shows
-that call as before (red "can't check"). Nothing else needs changing; no vault, API or SDK change.
+that call as before (red "can't check"). Nothing else needs changing; no vault, API or SDK change. To take only the
+partner fee row away, remove the entry's `fees`: swaps with a fee read red again, swaps without one keep their card.
+
+### The partner fee row and the upgrade watch (piece D, D1089)
+
+The "Fee" row rests on Journear's reading of Sodax's intents implementation, pinned as `SODAX_FEE_READING` in
+`reviewed-programs.ts` (implementation `0x6695…b512`, code `0xf5b99b66…cdce4dd`, the same values as the
+`sodax-intents` record of the upgrade watch, which a core test holds equal). When `check-reviewed-programs` fails on
+`sodax-intents` it prints `affected: sodax-intents … it carries sodax-base-swap, sodax-stellar-swap, the partner fee
+row (SODAX_FEE_READING)`: switch the reviewed calls off as below. Recording the new code (a re-review) means changing
+the record and `SODAX_FEE_READING` together in one PR; a signed `fees` then no longer matches, so the row stays off
+until the two people sign again. **Nothing turns the row off by itself:** the window reads no chain, so after a Sodax
+upgrade every deployed window keeps showing the row (and the swap cards) until a person runs the check, switches the
+reviewed calls off and deploys the pages (`security.md` open issue (u)).
 
 ### Switching it on for a testnet env (decided by the Tech Lead)
 
@@ -8621,7 +8694,10 @@ output with the deploy's notes.
 down, refuses, is on another chain, is stuck (its latest block or ledger more than 5 minutes old) or behind the other
 (more than the gap), when they name different blocks at the height read, or when one answers empty. An empty answer is never read as a value: no code (`0x`) is never
 hashed, a storage word must be 32 bytes, a missing ledger entry fails. Each `FAIL` line names the program, the value,
-the provider and what the record says.
+the provider and what the record says. Then one `affected:` line per program left unchecked (its own failure, or its network's: a provider stuck, behind
+or on another fork, or the record's providers of that network) names the reviewed readings it carries (the
+reviewed calls whose `code` records name it, and "the partner fee row (SODAX_FEE_READING)" for `sodax-intents`, piece
+D); deploy-check prints the same lines under its `reviewed-programs` group.
 
 **What a failure means and what to do:**
 
@@ -8638,7 +8714,9 @@ the provider and what the record says.
    own PR). Never deploy reviewed Sodax calls on a check that didn't pass.
 
 **Never edit the record to make the check pass.** A new value goes in only with a re-review by the two people of the
-program review, in the same PR as their note, with the new block, ledger and date in `read`.
+program review, in the same PR as their note, with the new block, ledger and date in `read`. A new `sodax-intents` implementation or code hash also changes `SODAX_FEE_READING` in
+`packages/core/src/reviewed-programs.ts` in that PR (a core test holds the two equal), after the two people have read
+the new code's fee lines: every signed `fees` then names the old pin and no longer counts.
 
 **Recorded values** (read 2026-12-15, by this check from both providers of each network, all agreeing; Sonic block
 84,106,936, Base block 70,631,196, Stellar ledger 66,005,064):
@@ -8654,7 +8732,8 @@ program review, in the same PR as their note, with the new block, ledger and dat
 
 The four EVM proxies share one proxy code hash (`0x139b461b…03f1d5b2`); the full values are in the record file.
 
-**Not watched:** the owner's other powers (choosing solvers, adding spoke chains), the Stellar asset manager's other
+**Not watched:** the owner's other powers (choosing solvers, adding spoke chains; on the intents contract, moving what
+it holds for pending intents, `ownerCancelIntent` and `rescueToken`, read for piece D), the Stellar asset manager's other
 stored settings (`Connection`, the cross-chain messaging contract; `Executor`; `RateLimit`; `HubAssetManager`;
 `HubChainId`), and anything not in the record. The watchdog probe of the same values comes later, when the watchdog's alert
 channel exists; until then nothing alerts by itself.

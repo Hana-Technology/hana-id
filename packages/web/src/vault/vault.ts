@@ -102,6 +102,7 @@ import {
   SUI_SDK_MIN,
   decodeSuiTransactionData,
   isSuiCoinReservation,
+  suiTransaction,
   APPROVAL_WAIT_SDK_MIN,
   EVM_SPONSOR_SDK_MIN,
   UNCONFIRMED_SDK_MIN,
@@ -155,7 +156,7 @@ import type { GoogleEmailFlow } from '../auth/google.ts';
 import { base58 } from '@scure/base';
 import { NearView } from './near.ts';
 import { SolanaRpcUnavailable, SolanaView } from './solana.ts';
-import { SuiRpcUnavailable, SuiView } from './sui.ts';
+import { SUI_COIN_UNKNOWN, type SuiGasAnswer, SuiRpcUnavailable, SuiView } from './sui.ts';
 import { type KeptStore, OTHER_APPS_WAIT_MS, keepOtherApps, readKeptOtherApps, readServedOtherApps } from './other-apps.ts';
 import { isLoopbackHost } from '../client/urls.ts';
 import {
@@ -3298,7 +3299,7 @@ export class Vault {
       // In a build that may sign under the mainnet demo (D428), a mainnet request's network check waits for sign(),
       // which reads whether the app has the demo on (fresh) before deciding; every other check runs here.
       const deferMainnet = this.demoBuild && Vault.namesMainnet(r as SignRequest);
-      approvalSubject(r as SignRequest, this.signingAddresses(addresses), { rawSign: 'approval', testApp: this.testApp && !deferMainnet, reservedEvmDigests: this.reservedEvmDigests(addresses.evm), ...this.solanaTokenRules() });
+      approvalSubject(r as SignRequest, this.signingAddresses(addresses), { rawSign: 'approval', testApp: this.testApp && !deferMainnet, reservedEvmDigests: this.reservedEvmDigests(addresses.evm), ...this.solanaTokenRules(), ...this.suiTokenRules() });
       return;
     }
     if (r.method === 'hana_export' && this.exportJob) throw new VaultError('busy', 'An export is already running');
@@ -3317,6 +3318,15 @@ export class Vault {
    */
   private solanaTokenRules(): { solanaTokenSends?: true } {
     return this.env.solana && this.env.solanaPreview ? { solanaTokenSends: true } : {};
+  }
+
+  /**
+   * Sui phase 3 (as Solana's, above): token sends only in a build whose approval window runs the token-send check that
+   * holds Approve. Phase 3a has no such window yet (phase 3b adds it, with `sui.preview`), so this sets nothing and
+   * every Sui token send is refused before any popup (`sui_token_check_off`), in every build.
+   */
+  private suiTokenRules(): { suiTokenSends?: true } {
+    return {};
   }
 
   /** approvalSubject, with a mainnet demo refusal also said in Hana's own UI (the launcher), not only to the page. */
@@ -4745,7 +4755,7 @@ export class Vault {
     const demo = this.testApp && Vault.namesMainnet(request);
     const mainnetDemo = demo ? await this.freshMainnetDemo() : null;
     if (this.live() !== s) throw sessionEnded(s);
-    const subject = this.subjectOf(request, this.signingAddresses(s.addresses), { rawSign, testApp: this.testApp, mainnetDemo, reservedEvmDigests: this.reservedEvmDigests(s.addresses.evm), ...this.solanaTokenRules() });
+    const subject = this.subjectOf(request, this.signingAddresses(s.addresses), { rawSign, testApp: this.testApp, mainnetDemo, reservedEvmDigests: this.reservedEvmDigests(s.addresses.evm), ...this.solanaTokenRules(), ...this.suiTokenRules() });
     // D726: NEAR's bytes name no network, so the network a request claims is checked on this env's RPC before any
     // popup (a refusal costs no click). A transaction's block hash ties it to one network: every app's testnet claim
     // must name a testnet block (the popup then shows the network as checked), and a mainnet claim must not. A test
@@ -4862,24 +4872,32 @@ export class Vault {
    * spends, so each gas coin must exist, at exactly its version and digest and owned by the sender, on every testnet
    * provider the build names (SuiView: each first proved testnet by its genesis checkpoint). Any provider failing is a
    * failure (`api_unavailable`, reason `sui_rpc_unavailable`); a coin any of them doesn't vouch for is refused (4100
-   * `sui_gas_unknown`): a mainnet transaction's is. The check is by version, so it proves the coins exist on testnet,
-   * not that they are unspent (a spent version still answers; that transaction then fails on chain).
+   * `sui_gas_unknown`): a mainnet transaction's is. Phase 3: a token send's coins the same way, in the same query (4100
+   * `sui_coin_unknown` for one not there as the sender's). The vault doesn't check a coin's type: a wrong one fails on
+   * chain. The check is by version, so it proves the coins exist on testnet, not that they are unspent (a spent
+   * version still answers; that transaction then fails on chain).
    */
   private async checkSuiGasCoins(txBytes: Uint8Array, owner: string): Promise<void> {
     if (!this.sui) throw new VaultError(ErrorCode.unsupportedMethod, 'Sui is off in this Journear Passport environment');
     // The coins only: a coin reservation (the address balance) is no object to look up, and the rule already checked
-    // offline that it is this sender's testnet balance (core suiCoinReservationId).
-    const coins = decodeSuiTransactionData(txBytes).gas.payment.filter((c) => !isSuiCoinReservation(c));
-    let answer: 'valid' | 'not_valid';
+    // offline that it is this sender's testnet balance (core suiCoinReservationId). A token send's own coins (phase 3)
+    // are asked in the same query: with no gas coin at all (the fee from the address balance), they are what proves
+    // the transaction is testnet's.
+    const tx = decodeSuiTransactionData(txBytes);
+    const coins = tx.gas.payment.filter((c) => !isSuiCoinReservation(c));
+    const checked = suiTransaction(tx, owner);
+    const tokenCoins = checked.ok && checked.send === 'token' ? checked.tokenSend.coins : [];
+    let answer: SuiGasAnswer;
     try {
-      answer = await this.sui.testnetGasCoins(coins, owner);
+      answer = await this.sui.testnetGasCoins(coins, owner, tokenCoins);
     } catch (e) {
       if (!(e instanceof SuiRpcUnavailable)) throw e;
       throw new VaultError('api_unavailable', 'Journear couldn’t check this transaction on Sui testnet, try again', { reason: 'sui_rpc_unavailable' });
     }
-    if (answer !== 'valid') {
+    if (answer === 'not_valid') {
       throw new VaultError(ErrorCode.unauthorized, 'This transaction’s gas coins aren’t on Sui testnet: build it again from a testnet RPC', { reason: 'sui_gas_unknown', chain: 'sui' });
     }
+    if (answer !== 'valid') throw new VaultError(ErrorCode.unauthorized, SUI_COIN_UNKNOWN, { reason: 'sui_coin_unknown', chain: 'sui' });
   }
 
   private async checkSolanaBlockhash(messageBytes: Uint8Array): Promise<void> {

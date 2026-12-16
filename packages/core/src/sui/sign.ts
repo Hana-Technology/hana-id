@@ -1,5 +1,6 @@
 // The Sui signers, each returning Sui's serialized signature (flag 0x00 ‖ signature ‖ public key, base64):
-// - signSuiTransfer (phase 1): Ed25519 over BLAKE2b-256(intent [0, 0, 0] ‖ bcs(TransactionData)), a plain SUI send only;
+// - signSuiTransfer: Ed25519 over BLAKE2b-256(intent [0, 0, 0] ‖ bcs(TransactionData)), a plain SUI send (phase 1) or
+//   a token send in the one shape (phase 3, token.ts) only, checked from the key's own address;
 // - signSuiPersonalMessage (phase 2a): Ed25519 over BLAKE2b-256(intent [3, 0, 0] ‖ bcs(vector<u8>)), a message the
 //   message rule accepts only (message.ts).
 // These are the only two intents the Sui key signs under; nothing else here signs. Each takes the 32-byte seed from
@@ -8,8 +9,9 @@
 import { ed25519 } from '@noble/curves/ed25519';
 import { SUI_ED25519_FLAG, suiAddress } from '../addresses.ts';
 import { base64Encode, concatBytes } from '../bytes.ts';
-import { decodeSuiTransactionData, suiPlainSend, suiTransactionDigest, suiTransactionSigningDigest } from './codec.ts';
+import { decodeSuiTransactionData, suiTransactionDigest, suiTransactionSigningDigest } from './codec.ts';
 import { classifySuiMessage, suiPersonalMessageSigningDigest } from './message.ts';
+import { suiTransaction } from './token.ts';
 
 export interface SuiSignedTransactionResult {
   /** base64 of the transaction bytes signed (exactly the request's), as Sui wallets return them. */
@@ -20,11 +22,14 @@ export interface SuiSignedTransactionResult {
   digest: string;
 }
 
-/** Signs transaction bytes that are a plain SUI send from this seed's address. Throws for anything else. */
+/**
+ * Signs transaction bytes that are a plain SUI send or a token send from this seed's address (token.ts
+ * suiTransaction). Throws for anything else.
+ */
 export function signSuiTransfer(seed: Uint8Array, txBytes: Uint8Array): SuiSignedTransactionResult {
   if (seed.length !== 32) throw new Error('Ed25519 seed must be 32 bytes');
   const pk = ed25519.getPublicKey(seed);
-  const checked = suiPlainSend(decodeSuiTransactionData(txBytes), suiAddress(pk));
+  const checked = suiTransaction(decodeSuiTransactionData(txBytes), suiAddress(pk));
   if (!checked.ok) throw new Error(checked.message);
   const sig = ed25519.sign(suiTransactionSigningDigest(txBytes), seed);
   return { bytes: base64Encode(txBytes), signature: base64Encode(concatBytes(Uint8Array.of(SUI_ED25519_FLAG), sig, pk)), digest: suiTransactionDigest(txBytes) };

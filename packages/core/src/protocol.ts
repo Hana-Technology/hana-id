@@ -346,7 +346,8 @@ export const PORT_METHODS = [
   'solana_signMessage',
   /**
    * Sui: sent only by an SDK of SUI_SDK_MIN or later, to a vault that reported a Sui address (a build with the
-   * manifest's `sui` switch on). Phase 1 signs a plain SUI send on testnet only; every other transaction is refused.
+   * manifest's `sui` switch on). Only a plain SUI send (phase 1) or a token send in the one shape (phase 3, and only in
+   * a build with the token-send check) is signed, on testnet only; every other transaction is refused.
    * A personal message (phase 2a) is signed only as readable text (sui/message.ts); everything else is refused before
    * any window.
    */

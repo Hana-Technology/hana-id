@@ -17,11 +17,27 @@
      - Arbitrum Sepolia 32,000,000: Nitro's per-transaction limit (`ArbGasInfo.getGasAccountingParams()`), applied in a
        simulation as on the chain; ready for its profile, not used yet.
      The engine refuses (`unavailable`, `cause: 'transaction'`, before any call) a gas limit above the chain's
-     `maxTxGas`; every call of a round then asks for at most that, and a whole round (both reads at their largest
-     beside it) for at most 50,000,000, the lowest provider cap seen (checked when a source is built), so a capping
-     and a non-capping provider give the call the same gas. The block-room check (phase 4) stays. The provider probe
-     gets a gas-cap case on every chain: a call asking for `maxTxGas` must get all of it (fails, named, otherwise), and
-     it prints what each endpoint gives one call at most, for information.
+     `maxTxGas`; every call of a round then asks for at most that, and a whole round (both reads at their largest,
+     6.7 million gas each, 13.4 million together, beside it) for at most 50,000,000, the lowest provider cap seen
+     (checked when a source is built), so a capping and a non-capping provider give the call the same gas. The
+     block-room check (phase 4) stays. The provider probe gets gas checks on every chain: a call asking for `maxTxGas`
+     must get all of it; the engine's whole round must fit in one request (a full read, a call at `maxTxGas`, then a
+     read that must get all its gas: a cap between about 23.5 and 30.2 million fails here); and it prints what each
+     endpoint gives one call at most, for information only (its own failure fails nothing).
+     **Gas at the first opcode is exact (the security review of PR 461).** The review asked whether a contract could
+     tell the run from a real send by `gasleft()`, since the plan measured Sepolia's first opcode at 15,002 under the
+     gas asked, not 21,002. The cause is Sepolia's own gas rules, not the simulation: its current fork charges
+     intrinsic gas by the transfer (real receipts read 2026-12-16: 12,000 to oneself, 15,000 for a value-0 call,
+     21,000 for a value transfer, 204,600 when it creates an account), and providers apply the same rules in a
+     simulation (16 real transfers replayed on PublicNode and dRPC each charged exactly the receipt's gas). The
+     engine sends the transaction's own gas limit, so the node charges what the chain charges: no adjustment is made
+     (one would break it). The anvil lane checks it to the unit, calldata and an access list included. The probe
+     makes it a check per endpoint: the call at `maxTxGas` must start with exactly the gas asked less the intrinsic
+     gas the provider charged it (the overhead printed: 15,002 on Sepolia, 21,002 on Base and OP Sepolia), both
+     endpoints the same, and a few real plain transfers from the latest blocks replayed on their parent block must be
+     charged exactly their receipt's gas (the provider runs the chain's current rules). What it rests on: a provider
+     on the chain's current fork, which the probe shows only when it is run, so it is re-run after each network
+     upgrade.
   2. **Q2 (for the Arbitrum Sepolia build): Arbitrum goes ahead with the L1 data fee untested**, since its price is
      zero on Arbitrum Sepolia today and no simulation can show how providers count it. It is written down as untested,
      and the probe says so on every run (`L1 data fee: not exercised (the price is 0 today)`), so a pass never reads as

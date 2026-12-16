@@ -3522,15 +3522,31 @@ pinned chain `no code at its address` fails too (`Permit2: no code at its addres
 it passes only on a chain without a pin (a local node), where no Permit2 row can show. Both chains are pinned (Sepolia and Base Sepolia, 2026-12-15, "Permit2 code hash pins"
 below); other code at the address fails with `code hash <hash>, expected <pin>: not the known Permit2`, and a chain
 without a pin with `code hash <hash> (both endpoints) is not pinned for chain <id> yet`; two endpoints returning
-different code fail. The gas-cap case (D1102), on each endpoint: one `eth_simulateV1` with no fee from the burn
-address, three calls to code placed by a state override (one using up a full reader's gas, so the request's gas pool
-is where the engine's first read leaves it, then two returning the gas they were given, asking for the chain's
-`maxTxGas` and 1,000,000 less). A pass is `gas cap: ok, a call asking for <maxTxGas> (the chain's limit) got all of
-it`: the two answers differ by exactly 1,000,000. Anything else fails, as `gas cap: a call asking for <maxTxGas> saw
-<n>: this provider lowers a call's gas without saying so` (or the simulation refused). Then, for information only,
-one more call asks for the rest of the block's gas limit and the probe prints what the endpoint gave it (`got all of
-it`, or `got about <n>: this endpoint caps a call there`; on 2026-12-16 PublicNode's Base Sepolia endpoint gave
-43,300,000, the 50,000,000 pool less the first read, and both Sepolia endpoints 16,777,216). Exit code 1 on any gap.
+different code fail. The gas checks (D1102), on each endpoint, `eth_simulateV1` with no fee from the burn address to
+code placed by a state override (one that uses up the gas it is given, one that returns it):
+- **gas cap**: a full reader's gas burnt (so the request's gas pool is where the engine's first read leaves it), then
+  calls asking for the chain's `maxTxGas` and 1,000,000 less. A pass is `gas cap: ok, a call asking for <maxTxGas>
+  (the chain's limit) got all of it, and started as a real send does: overhead <n> (<i> intrinsic gas, 2 for GAS)`:
+  the answers differ by exactly 1,000,000, and the call started with exactly the gas asked less the intrinsic gas the
+  provider charged it (15,002 on Sepolia, whose current fork charges a value-0 call 15,000; 21,002 on Base and OP
+  Sepolia). Fails: `saw <n>: this provider lowers a call's gas without saying so`, `started with <n>, not <m> …: a
+  contract could tell this run from a real send`, and the two endpoints' overheads differing;
+- **gas pool**: a full read burnt, a call at `maxTxGas` burnt, then a read that must get all its 6.7 million (the
+  engine's whole round in one request: a cap between about 23.5 and 30.2 million fails here, named);
+- **intrinsic gas**: up to 3 real plain transfers (type 2, no data, to an address without code, not touched by an
+  earlier transaction of their block) from the latest 300 blocks, found on the first endpoint (`eth_blockNumber`,
+  blocks with transactions, `eth_getCode` of the recipient at the parent block, `eth_getTransactionReceipt`: public
+  data, other people's public addresses), each replayed on its parent block. A pass: each replay that ran charged
+  exactly its receipt's gas (the provider runs the chain's current gas rules); a refused one is skipped and said;
+  none found or none replayed fails (`run the probe again later`). Re-run the probe after each network upgrade;
+- for information only (its failure fails nothing): one call asking for the rest of the block's gas limit, and what
+  the endpoint gave it (`got all of it`, or `got about <n>: this endpoint caps a call there`; on 2026-12-16
+  PublicNode's Base Sepolia endpoint gave 43,300,000, the 50,000,000 pool less the first read, and both Sepolia
+  endpoints 16,777,216).
+
+On 2026-12-16 every check passed on Base Sepolia (`sepolia.base.org`, PublicNode), Sepolia (PublicNode, dRPC) and OP
+Sepolia (`sepolia.optimism.io`, PublicNode); a PublicNode replay was once refused (`Client adjustable limit reached`)
+and skipped. Exit code 1 on any gap.
 `--record <dir>` writes each request and raw answer (only the
 burn address and public block data) and `recordings.json`, the bundle of them all marked as recorded by the probe
 (`"real": true`, the date, the CORS answers): copy it to `packages/core/test/evm-preview/recordings-real.json` and
@@ -3600,7 +3616,7 @@ altogether. In order, each step a person's:
 | # | What | How to tell it is done |
 |---|---|---|
 | 1 | The Tech Lead picks two OP Sepolia endpoints from two companies (different registrable domains; the same Allnodes and drpc caveats as `security.md` "Limits of the providers") | two https URLs, no key in them |
-| 2 | The probe on them, against the env's auth origin, with `--record` (as above, `--chain 11155420`) | `chain 11155420 is a candidate …`, `CORS ok` for both, `gas cap: ok` for both (D1102), the no-fee and base-fee lines ok for each alone and both together, and `Permit2: code hash <hash> (both endpoints) is not pinned for chain 11155420 yet` (expected at this step: it fails only for that line). `no code at its address` ends the chain's case: it is left out. On a candidate the base-fee check is required: `base fee: not tried (…)` fails the run (`base fee: required on a candidate chain`). A base-fee mismatch or "short of funds" means the provider charges the OP Stack's L1 data fee in its simulation, which the engine doesn't count (every coin send would then show a false red): a gap, the chain stays out until a decision. What a pass does **not** show: a provider whose simulation leaves the L1 data fee out altogether passes, and then the real send costs more than the run (the window's own fee row doesn't count it either); nor a fee that only shows for larger transactions (the probe's call is the smallest there is) |
+| 2 | The probe on them, against the env's auth origin, with `--record` (as above, `--chain 11155420`) | `chain 11155420 is a candidate …`, `CORS ok` for both, `gas cap: ok`, `gas pool: ok` and `intrinsic gas: ok` for both (D1102), the no-fee and base-fee lines ok for each alone and both together, and `Permit2: code hash <hash> (both endpoints) is not pinned for chain 11155420 yet` (expected at this step: it fails only for that line). `no code at its address` ends the chain's case: it is left out. On a candidate the base-fee check is required: `base fee: not tried (…)` fails the run (`base fee: required on a candidate chain`). A base-fee mismatch or "short of funds" means the provider charges the OP Stack's L1 data fee in its simulation, which the engine doesn't count (every coin send would then show a false red): a gap, the chain stays out until a decision. What a pass does **not** show: a provider whose simulation leaves the L1 data fee out altogether passes, and then the real send costs more than the run (the window's own fee row doesn't count it either); nor a fee that only shows for larger transactions (the probe's call is the smallest there is) |
 | 3 | The pin: that hash read again from a third provider and matched with OP Sepolia's explorer's verified Permit2 (the re-derive commands above, with OP Sepolia's URLs and `optimism-sepolia.blockscout.com`), in a PR adding it to `PERMIT2_CODE_HASHES` and the table above | **two people**: the author and a second person who re-derives it on their own machine before it merges |
 | 4 | The probe again with the pin merged | `Permit2: the known code (<hash>)` and `result: both endpoints support the preview on this chain`, exit 0; the outcome recorded under D976, `recordings.json` added to `recordings-real.json` |
 | 5 | A reviewed branch moves the chain from `PREVIEW_CANDIDATE_CHAINS` to `PREVIEW_CHAINS`, adds it to `PREVIEW_TEST_EVM_CHAIN_IDS` and to sandbox-dev's `evm.preview` block with the two endpoints, and updates the docs | the build's and deploy:env's checks pass for sandbox-dev |

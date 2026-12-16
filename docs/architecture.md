@@ -3382,7 +3382,10 @@ contract whose `receive()` pulls approved USDC (the red line, both rows) and its
 `packages/core/test/evm-preview/gas-cap.test.ts` (the values, every round's calls within the limit and the lowest
 provider cap, one gas over refused with no call, the window's amber and quiet lines) and on the anvil lane
 `test-anvil/evm-preview/gas-cap.test.ts` (a contract that fails unless it sees nearly the chain's limit in `gasleft()`
-runs clean at exactly the limit; one gas more is not tried). Not built: phase 6's chains beyond OP Sepolia's
+runs clean at exactly the limit; one gas more is not tried; a contract that stops only when `gasleft()` at its first
+opcode equals a real send's, calldata and an access list included, runs clean in the run and one gas off fails: the
+run starts the call exactly as a real send, since the engine sends the transaction's own gas limit and the node
+charges the chain's own intrinsic gas). Not built: phase 6's chains beyond OP Sepolia's
 candidate entry (the steps to switch it on are in `operations.md` "Adding a chain to the preview"), and the move to the
 server before mainnet (D976).
 

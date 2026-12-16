@@ -99,7 +99,7 @@ export const MAX_BLOCK_GAP = 8n;
 export const READ_GAS = 100_000;
 /** The reader call's gas: its own work plus one read per query (a balance, a permission or an item). */
 export const readerGas = (queries: number): bigint => BigInt(100_000 + queries * (READ_GAS + 10_000));
-/** The reader call's gas at every cap full (13.4 million gas): what each of a round's two reads may ask for at most. */
+/** The reader call's gas at every cap full: 6.7 million, what each of a round's two reads may ask for at most (13.4 million together). */
 export const MAX_READER_GAS = readerGas(MAX_TOKENS + MAX_PERMISSIONS + MAX_ITEMS);
 /**
  * The lowest RPC gas cap measured on a public provider (50,000,000: geth's and reth's default, PublicNode's and dRPC's

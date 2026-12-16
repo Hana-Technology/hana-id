@@ -251,8 +251,9 @@ export function previewSource(opts: PreviewSourceOptions): PreviewSource {
     if (!sameHeader(ha, hb)) return { kind: 'unavailable', why: 'stale' };
 
     const tx = req.tx as DecodedEvmTx & { readonly to: string };
-    // Room for both reads at their largest (every cap full: 13.4 million gas since phase 4) beside the user's call. The
-    // app chose the gas limit, and both providers reported this block: the transaction's own doing (phase 5).
+    // Room for both reads at their largest (every cap full: 6.7 million gas each, 13.4 million together, since phase 4)
+    // beside the user's call. The app chose the gas limit, and both providers reported this block: the transaction's
+    // own doing (phase 5).
     if (tx.gasLimit + 2n * MAX_READER_GAS > ha.gasLimit) return { kind: 'unavailable', why: 'unsupported', cause: 'transaction' };
     const user = req.from.toLowerCase();
     // The user as the block's fee recipient would get their own call's tip back: a false coin "in" row.

@@ -7,10 +7,13 @@
 // reads, so its code there must be the known Permit2: the same from both endpoints and, on a chain with a pin, the
 // pinned hash; no code at all fails on a pinned chain and is harmless only on one without a pin, where no Permit2 row
 // can show), and
-// one `eth_simulateV1` per endpoint for the gas-cap case (D1102: does the provider give a simulated call all the gas it
-// asked for, up to the chain's MAX_TX_GAS? Three calls from the burn address with no fee, to code placed by a state
-// override at two fixed addresses: one that uses up a full reader's gas, then two that return the gas they were
-// given), plus one more that asks for the block's gas limit, for information only; and
+// D1102's gas checks, per endpoint: `eth_simulateV1` requests from the burn address with no fee, to code placed by a
+// state override at two fixed addresses (one that uses up the gas it is given, one that returns it): does a call asking
+// for the chain's MAX_TX_GAS get all of it and start as a real send would, and does the engine's whole round fit in
+// one request (plus one call asking for the rest of the block's gas limit, for information only)? And a few real plain
+// transfers from the latest blocks (`eth_blockNumber`, `eth_getBlockByNumber` with transactions, `eth_getCode` of the
+// recipient, `eth_getTransactionReceipt`: public chain data, other people's public addresses), each replayed by
+// `eth_simulateV1` on its parent block: the gas charged must be the receipt's. And
 // the engine's own `eth_simulateV1` rounds for TWO harmless transactions from the burn address 0x…dEaD to itself, with
 // no value and no data: one with no fee, and one paying exactly the latest block's base fee (no tip). No key, no
 // project data, no user address, no app or session. `eth_simulateV1` sends nothing to the network: it runs on a copy.
@@ -134,6 +137,8 @@ export function describeFeeRun(run: PreviewRun): { ok: boolean; line: string } {
 
 /** The gas-cap case's code: returns the gas left at its first opcode (GAS PUSH1 0 MSTORE PUSH1 32 PUSH1 0 RETURN). */
 export const GAS_LEFT_CODE = '0x5a60005260206000f3';
+/** GAS_LEFT_CODE's own cost from its first opcode on: GAS 2, PUSH1 3, MSTORE 3 and 3 for its memory, PUSH1 3, PUSH1 3, RETURN 0. */
+export const GAS_LEFT_EXECUTION = 17n;
 /** The gas-cap case's first call's code: INVALID, which uses up all the gas it was given (as a full read could). */
 export const GAS_BURN_CODE = '0xfe';
 /** Where the gas-cap case places them (state overrides in the simulation only; nothing there on any real chain). */
@@ -141,6 +146,9 @@ export const GAS_LEFT_ADDRESS = '0x0000000000000000000000000000000006a5ca01';
 export const GAS_BURN_ADDRESS = '0x0000000000000000000000000000000006a5ca02';
 /** The gap between the gas-cap case's two calls. */
 export const GAS_CAP_STEP = 1_000_000n;
+/** The plain transfers the intrinsic-gas replay looks for: in this many latest blocks, at most REPLAY_MAX of them. */
+export const REPLAY_BLOCKS = 300;
+export const REPLAY_MAX = 3;
 
 const hexQ = (n: bigint | number): string => `0x${BigInt(n).toString(16)}`;
 
@@ -152,54 +160,136 @@ export interface GasCapBase {
   miner: string;
 }
 
-/**
- * The gas-cap case's `eth_simulateV1` params on block `base`, in the engine's shape (validation on, block N + 1 with
- * N's fee recipient and gas limit), with no fee: from the burn address, `gases` in order, the first to the burner
- * (a full reader's gas, so the request's gas pool is where the engine's first read leaves it), the rest to the code
- * that returns the gas it was given.
- */
-export function gasCapParams(base: GasCapBase, blockSeconds: number, gases: readonly bigint[]): unknown[] {
-  const burn = BURN_ADDRESS.toLowerCase();
-  const calls = gases.map((gas, i) => ({ from: burn, to: i === 0 ? GAS_BURN_ADDRESS : GAS_LEFT_ADDRESS, gas: hexQ(gas), maxFeePerGas: '0x0', maxPriorityFeePerGas: '0x0', value: '0x0', nonce: hexQ(i), input: '0x' }));
-  const block = { number: hexQ(base.number + 1n), time: hexQ(base.timestamp + BigInt(blockSeconds)), gasLimit: hexQ(base.gasLimit), feeRecipient: base.miner, baseFeePerGas: '0x0' };
-  const overrides = { [GAS_BURN_ADDRESS]: { code: GAS_BURN_CODE }, [GAS_LEFT_ADDRESS]: { code: GAS_LEFT_CODE }, [burn]: { nonce: '0x0' } };
-  return [{ blockStateCalls: [{ blockOverrides: block, stateOverrides: overrides, calls }], traceTransfers: true, validation: true, returnFullTransactions: false }, hexQ(base.number)];
+/** One call of a gas-cap request: to the burner (uses up its gas) or to the code that returns the gas it was given. */
+export interface GasCapCall {
+  code: 'burn' | 'left';
+  gas: bigint;
 }
 
-/** The gas each of a gas-cap answer's calls saw at its first opcode (null for one that failed or answered otherwise), or a reason. */
-function gasSeen(answer: { result?: unknown; error?: unknown }, count: number): (bigint | null)[] | string {
+/**
+ * A gas-cap request's `eth_simulateV1` params on block `base`, in the engine's shape (validation on, block N + 1 with
+ * N's fee recipient and gas limit), with no fee: from the burn address, `calls` in order (nonces 0, 1, 2…).
+ */
+export function gasCapParams(base: GasCapBase, blockSeconds: number, calls: readonly GasCapCall[]): unknown[] {
+  const burn = BURN_ADDRESS.toLowerCase();
+  const sent = calls.map((c, i) => ({ from: burn, to: c.code === 'burn' ? GAS_BURN_ADDRESS : GAS_LEFT_ADDRESS, gas: hexQ(c.gas), maxFeePerGas: '0x0', maxPriorityFeePerGas: '0x0', value: '0x0', nonce: hexQ(i), input: '0x' }));
+  const block = { number: hexQ(base.number + 1n), time: hexQ(base.timestamp + BigInt(blockSeconds)), gasLimit: hexQ(base.gasLimit), feeRecipient: base.miner, baseFeePerGas: '0x0' };
+  const overrides = { [GAS_BURN_ADDRESS]: { code: GAS_BURN_CODE }, [GAS_LEFT_ADDRESS]: { code: GAS_LEFT_CODE }, [burn]: { nonce: '0x0' } };
+  return [{ blockStateCalls: [{ blockOverrides: block, stateOverrides: overrides, calls: sent }], traceTransfers: true, validation: true, returnFullTransactions: false }, hexQ(base.number)];
+}
+
+/** The probe's first gas-cap request: a full read's gas burnt, then the chain's limit, then 1,000,000 less. */
+export const gasCapCalls = (maxTxGas: bigint): GasCapCall[] => [{ code: 'burn', gas: MAX_READER_GAS }, { code: 'left', gas: maxTxGas }, { code: 'left', gas: maxTxGas - GAS_CAP_STEP }];
+/** The second: a full read burnt, a call at the chain's limit burnt, then a read's gas: the engine's whole round. */
+export const gasPoolCalls = (maxTxGas: bigint): GasCapCall[] => [{ code: 'burn', gas: MAX_READER_GAS }, { code: 'burn', gas: maxTxGas }, { code: 'left', gas: MAX_READER_GAS }];
+
+type Answer = { result?: unknown; error?: unknown };
+/** A call of a gas-cap answer: the gas it saw at its first opcode and the gas it used (null for one that failed or answered otherwise). */
+type Seen = { seen: bigint; used: bigint } | null;
+
+/** Each of a gas-cap answer's calls, or a reason. */
+function gasSeen(answer: Answer, count: number): Seen[] | string {
   if (answer.error !== undefined) return `the simulation was refused (${JSON.stringify(answer.error).slice(0, 160)})`;
   const calls = (answer.result as { calls?: unknown }[] | undefined)?.[0]?.calls;
   if (!Array.isArray(calls) || calls.length !== count) return 'the simulation answered in an unexpected shape';
-  return calls.map((c: { status?: unknown; returnData?: unknown }) => (c.status === '0x1' && typeof c.returnData === 'string' && /^0x[0-9a-fA-F]{64}$/u.test(c.returnData) ? BigInt(c.returnData) : null));
+  return calls.map((c: { status?: unknown; returnData?: unknown; gasUsed?: unknown }) =>
+    c.status === '0x1' && typeof c.returnData === 'string' && /^0x[0-9a-fA-F]{64}$/u.test(c.returnData) && typeof c.gasUsed === 'string' && /^0x[0-9a-fA-F]{1,16}$/u.test(c.gasUsed) ? { seen: BigInt(c.returnData), used: BigInt(c.gasUsed) } : null,
+  );
 }
 
 /**
- * D1102's gas-cap case, from one endpoint's answer to `gasCapParams(…, [MAX_READER_GAS, maxTxGas, maxTxGas −
- * GAS_CAP_STEP])`: a pass when the last two calls' gas differs by exactly GAS_CAP_STEP (no knowledge of the chain's
- * intrinsic cost needed). Less means the provider gave the call asking for `maxTxGas` less than it asked for, without
- * an error: a contract reading `gasleft()` could behave differently in the test run.
+ * D1102's gas-cap case, from one endpoint's answer to `gasCapCalls(maxTxGas)`. A pass needs both:
+ *   - the last two calls' gas differs by exactly GAS_CAP_STEP: the call asking for `maxTxGas` got all of it;
+ *   - that call started with exactly `maxTxGas` less the intrinsic gas the provider charged it (its gas used less the
+ *     code's own GAS_LEFT_EXECUTION), as a real send does: so a contract comparing `gasleft()` with what a real send
+ *     would have sees the same number. `overhead` (`maxTxGas` − what it saw) is printed: on Sepolia 15,002 since its
+ *     intrinsic gas changed (a value-0 call is charged 15,000 there), 21,002 on Base and OP Sepolia.
+ * Whether the provider's intrinsic gas is the chain's own is the replay's question (describeReplay).
  */
-export function describeGasCap(maxTxGas: bigint, answer: { result?: unknown; error?: unknown }): { ok: boolean; line: string } {
+export function describeGasCap(maxTxGas: bigint, answer: Answer): { ok: boolean; line: string; overhead?: bigint } {
   const seen = gasSeen(answer, 3);
   if (typeof seen === 'string') return { ok: false, line: `gas cap: ${seen}` };
   const [, atMax, below] = seen;
-  if (atMax === null || atMax === undefined || below === null || below === undefined) return { ok: false, line: 'gas cap: a call returning its gas failed' };
-  if (atMax - below === GAS_CAP_STEP) return { ok: true, line: `gas cap: ok, a call asking for ${maxTxGas} (the chain's limit) got all of it (${atMax} left at its first opcode)` };
-  return { ok: false, line: `gas cap: a call asking for ${maxTxGas} saw ${atMax}: this provider lowers a call's gas without saying so` };
+  if (!atMax || !below) return { ok: false, line: 'gas cap: a call returning its gas failed' };
+  if (atMax.seen - below.seen !== GAS_CAP_STEP) return { ok: false, line: `gas cap: a call asking for ${maxTxGas} saw ${atMax.seen}: this provider lowers a call's gas without saying so` };
+  const overhead = maxTxGas - atMax.seen;
+  const intrinsic = atMax.used - GAS_LEFT_EXECUTION;
+  if (overhead !== intrinsic + 2n) return { ok: false, line: `gas cap: a call asking for ${maxTxGas} started with ${atMax.seen + 2n}, not ${maxTxGas - intrinsic} (the gas asked less the ${intrinsic} charged up front): a contract could tell this run from a real send` };
+  return { ok: true, overhead, line: `gas cap: ok, a call asking for ${maxTxGas} (the chain's limit) got all of it, and started as a real send does: overhead ${overhead} (${intrinsic} intrinsic gas, 2 for GAS)` };
 }
 
 /**
- * For information (never a fail): from one endpoint's answer to `gasCapParams(…, [MAX_READER_GAS, asked])`, the most
- * gas it gives one call, given `overhead` (the gas a call loses before its first opcode, from describeGasCap's call).
+ * D1102 (the security review of PR 461): from one endpoint's answer to `gasPoolCalls(maxTxGas)`, the engine's whole
+ * round in one request (a full read, the user's call at the chain's limit, a full read): the last call must get all
+ * its gas (`overhead`, from describeGasCap). Less: the provider's gas pool for one request is too small for the round,
+ * so the engine's after-read could run short there and not on the other provider.
  */
-export function describeGasCapInfo(asked: bigint, overhead: bigint, answer: { result?: unknown; error?: unknown }): string {
+export function describeGasPool(maxTxGas: bigint, overhead: bigint, answer: Answer): { ok: boolean; line: string } {
+  const seen = gasSeen(answer, 3);
+  if (typeof seen === 'string') return { ok: false, line: `gas pool: ${seen}` };
+  const last = seen[2];
+  if (!last) return { ok: false, line: 'gas pool: the last call failed' };
+  const want = MAX_READER_GAS - overhead;
+  if (last.seen === want) return { ok: true, line: `gas pool: ok, a read after a full read and a call at the chain's limit got all of its ${MAX_READER_GAS}` };
+  return { ok: false, line: `gas pool: after a full read and a call asking for ${maxTxGas}, a read asking for ${MAX_READER_GAS} saw ${last.seen}, not ${want}: this provider's gas for one request is too small for the engine's round` };
+}
+
+/**
+ * For information (never a fail): from one endpoint's answer to `gasCapParams(…, [burn MAX_READER_GAS, left asked])`,
+ * the most gas it gives one call, given `overhead` (the gas a call loses before its first opcode, from describeGasCap).
+ */
+export function describeGasCapInfo(asked: bigint, overhead: bigint, answer: Answer): string {
   const seen = gasSeen(answer, 2);
   if (typeof seen === 'string') return `gas cap, for information: a call asking for ${asked} (the rest of the block's gas limit): ${seen}`;
   const got = seen[1];
-  if (got === null || got === undefined) return `gas cap, for information: a call asking for ${asked} (the rest of the block's gas limit) failed`;
-  const given = got + overhead;
+  if (!got) return `gas cap, for information: a call asking for ${asked} (the rest of the block's gas limit) failed`;
+  const given = got.seen + overhead;
   return given >= asked ? `gas cap, for information: a call asking for ${asked} (the rest of the block's gas limit) got all of it` : `gas cap, for information: a call asking for ${asked} (the rest of the block's gas limit) got about ${given}: this endpoint caps a call there`;
+}
+
+/** A real plain transfer to replay: its block, its parent and the transaction, as the chain has them, and its receipt's gas. */
+export interface ReplayTx {
+  block: { number: string; timestamp: string; gasLimit: string; miner: string; baseFeePerGas?: string };
+  parent: string;
+  tx: { hash: string; from: string; to: string; value: string; gas: string; nonce: string; maxFeePerGas: string; maxPriorityFeePerGas: string };
+  gasUsed: bigint;
+}
+
+/**
+ * The replay's `eth_simulateV1` params: the real transfer as its own block's only call, on its parent block, with
+ * the block's own number, time, gas limit, fee recipient and base fee, the sender's nonce set to the transaction's.
+ */
+export function replayParams(r: ReplayTx): unknown[] {
+  const t = r.tx;
+  const call = { from: t.from, to: t.to, value: t.value, input: '0x', gas: t.gas, nonce: t.nonce, maxFeePerGas: t.maxFeePerGas, maxPriorityFeePerGas: t.maxPriorityFeePerGas };
+  const block = { number: r.block.number, time: r.block.timestamp, gasLimit: r.block.gasLimit, feeRecipient: r.block.miner, ...(r.block.baseFeePerGas === undefined ? {} : { baseFeePerGas: r.block.baseFeePerGas }) };
+  return [{ blockStateCalls: [{ blockOverrides: block, stateOverrides: { [t.from]: { nonce: t.nonce } }, calls: [call] }], validation: true, returnFullTransactions: false }, r.parent];
+}
+
+/**
+ * D1102 (the security review of PR 461): one endpoint's replays of real plain transfers, each its simulation's
+ * answer beside the real receipt. A pass needs at least one replayed and each charged exactly the receipt's gas: the
+ * provider runs the chain's current intrinsic gas rules (which on Sepolia now depend on the transfer: 12,000, 15,000,
+ * 21,000 or 204,600 in the receipts read 2026-12-16), so describeGasCap's overhead is what a real send has.
+ */
+export function describeReplay(replays: readonly { r: ReplayTx; answer: Answer }[]): { ok: boolean; line: string } {
+  if (replays.length === 0) return { ok: false, line: `intrinsic gas: no plain transfer in the latest ${REPLAY_BLOCKS} blocks to replay: run the probe again later` };
+  const charged: bigint[] = [];
+  const skipped: string[] = [];
+  for (const { r, answer } of replays) {
+    const c = (answer.result as { calls?: { gasUsed?: unknown; status?: unknown }[] }[] | undefined)?.[0]?.calls?.[0];
+    // An error answer (a rate limit, a refusal) replays nothing: skipped, said. A replay that ran must match.
+    if (answer.error !== undefined || c?.status !== '0x1' || typeof c.gasUsed !== 'string' || !/^0x[0-9a-fA-F]{1,16}$/u.test(c.gasUsed)) {
+      skipped.push(JSON.stringify(answer.error ?? c ?? null).slice(0, 120));
+      continue;
+    }
+    const sim = BigInt(c.gasUsed);
+    if (sim !== r.gasUsed) return { ok: false, line: `intrinsic gas: ${r.tx.hash} (block ${BigInt(r.block.number)}): the chain charged ${r.gasUsed}, this provider's simulation ${sim}: it doesn't run the chain's current gas rules` };
+    charged.push(sim);
+  }
+  const also = skipped.length === 0 ? '' : `; ${skipped.length} not replayed (${skipped.join('; ')})`;
+  if (charged.length === 0) return { ok: false, line: `intrinsic gas: no real transfer could be replayed${also}: run the probe again later` };
+  return { ok: true, line: `intrinsic gas: ok, ${charged.length} real transfer(s) replayed, each charged exactly as on the chain (${charged.join(', ')})${also}` };
 }
 
 /** What an endpoint's CORS answers say: whether the window (on `origin`) may call it, and why not. */
@@ -378,29 +468,85 @@ export async function evmPreviewProbe(o: ProbeOptions): Promise<number> {
     }
   }
 
-  // D1102's gas-cap case, per endpoint: a call asking for the chain's MAX_TX_GAS must get all of it (the engine refuses a
-  // transaction asking for more, so no provider can run one with less than it asked for).
+  // D1102's gas-cap case, per endpoint: a call asking for the chain's MAX_TX_GAS must get all of it and start as a real
+  // send would (the engine refuses a transaction asking for more), and the engine's whole round must fit in one
+  // request's gas. Then real plain transfers replayed: the provider's intrinsic gas must be the chain's.
   const { maxTxGas, blockSeconds } = (candidate ? PREVIEW_CANDIDATE_CHAINS : PREVIEW_CHAINS)[o.chainId] as PreviewChain;
+  type RawBlock = ReplayTx['block'] & { transactions: { hash: string; type: string; from: string; to: string | null; input: string; value: string; gas: string; nonce: string; maxFeePerGas?: string; maxPriorityFeePerGas?: string; accessList?: unknown[]; authorizationList?: unknown[] }[] };
+  const replays: ReplayTx[] = [];
+  try {
+    // Found once, from the first endpoint (public chain data), and replayed on each.
+    const top = BigInt(await ask<string>(o.rpcs[0], 'eth_blockNumber', []));
+    for (let i = 0n; i < BigInt(REPLAY_BLOCKS) && replays.length < REPLAY_MAX && top - i > 0n; i++) {
+      const b = await ask<RawBlock>(o.rpcs[0], 'eth_getBlockByNumber', [hexQ(top - i), true]);
+      // A transfer whose sender or recipient an earlier transaction of the block touched is skipped: the parent's
+      // state isn't the state it ran on.
+      const touched = new Set<string>();
+      for (const t of b.transactions) {
+        const from = t.from.toLowerCase();
+        const to = t.to?.toLowerCase() ?? null;
+        const plainTx = t.type === '0x2' && to !== null && t.input === '0x' && (t.accessList ?? []).length === 0 && t.authorizationList === undefined && t.maxFeePerGas !== undefined && t.maxPriorityFeePerGas !== undefined;
+        const clean = !touched.has(from) && (to === null || !touched.has(to));
+        touched.add(from);
+        if (to !== null) touched.add(to);
+        if (!plainTx || !clean || replays.length >= REPLAY_MAX) continue;
+        // A recipient with code would run it: only the intrinsic gas is wanted.
+        if ((await ask<string>(o.rpcs[0], 'eth_getCode', [to, hexQ(BigInt(b.number) - 1n)])) !== '0x') continue;
+        const receipt = await ask<{ gasUsed: string; status: string }>(o.rpcs[0], 'eth_getTransactionReceipt', [t.hash]);
+        if (receipt.status !== '0x1') continue;
+        replays.push({ block: { number: b.number, timestamp: b.timestamp, gasLimit: b.gasLimit, miner: b.miner, ...(b.baseFeePerGas === undefined ? {} : { baseFeePerGas: b.baseFeePerGas }) }, parent: hexQ(BigInt(b.number) - 1n), tx: { hash: t.hash, from, to, value: t.value, gas: t.gas, nonce: t.nonce, maxFeePerGas: t.maxFeePerGas as string, maxPriorityFeePerGas: t.maxPriorityFeePerGas as string }, gasUsed: BigInt(receipt.gasUsed) });
+      }
+    }
+  } catch (e) {
+    o.log(`intrinsic gas: reading recent transfers failed (${(e as Error).message})`);
+    failures++;
+  }
+  const overheads: bigint[] = [];
   for (const url of o.rpcs) {
     const origin = new URL(url).origin;
+    const simulate = async (params: unknown[]) => JSON.parse(await plain(url).send(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_simulateV1', params }), signal())) as Answer;
+    let base: GasCapBase | null = null;
+    let overhead: bigint | undefined;
     try {
       const h = await ask<{ number: string; timestamp: string; gasLimit: string; miner: string }>(url, 'eth_getBlockByNumber', ['latest', false]);
-      const base: GasCapBase = { number: BigInt(h.number), timestamp: BigInt(h.timestamp), gasLimit: BigInt(h.gasLimit), miner: h.miner.toLowerCase() };
-      const simulate = async (gases: readonly bigint[]) => JSON.parse(await plain(url).send(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_simulateV1', params: gasCapParams(base, blockSeconds, gases) }), signal())) as { result?: unknown; error?: unknown };
-      const answer = await simulate([MAX_READER_GAS, maxTxGas, maxTxGas - GAS_CAP_STEP]);
-      const g = describeGasCap(maxTxGas, answer);
+      base = { number: BigInt(h.number), timestamp: BigInt(h.timestamp), gasLimit: BigInt(h.gasLimit), miner: h.miner.toLowerCase() };
+      const g = describeGasCap(maxTxGas, await simulate(gasCapParams(base, blockSeconds, gasCapCalls(maxTxGas))));
       o.log(`${origin}: ${g.line}`);
       if (!g.ok) failures++;
-      const seen = gasSeen(answer, 3);
-      const atMax = typeof seen === 'string' ? null : seen[1];
-      if (g.ok && atMax !== null && atMax !== undefined && base.gasLimit > maxTxGas) {
-        const asked = base.gasLimit - MAX_READER_GAS;
-        o.log(`${origin}: ${describeGasCapInfo(asked, maxTxGas - atMax, await simulate([MAX_READER_GAS, asked]))}`);
+      overhead = g.overhead;
+      if (overhead !== undefined) {
+        overheads.push(overhead);
+        const p = describeGasPool(maxTxGas, overhead, await simulate(gasCapParams(base, blockSeconds, gasPoolCalls(maxTxGas))));
+        o.log(`${origin}: ${p.line}`);
+        if (!p.ok) failures++;
       }
     } catch (e) {
       o.log(`${origin}: gas cap: the check failed (${(e as Error).message})`);
       failures++;
     }
+    // For information only: its failure fails nothing.
+    if (base !== null && overhead !== undefined && base.gasLimit > maxTxGas) {
+      const asked = base.gasLimit - MAX_READER_GAS;
+      try {
+        o.log(`${origin}: ${describeGasCapInfo(asked, overhead, await simulate(gasCapParams(base, blockSeconds, [{ code: 'burn', gas: MAX_READER_GAS }, { code: 'left', gas: asked }])))}`);
+      } catch (e) {
+        o.log(`${origin}: gas cap, for information: not read (${(e as Error).message})`);
+      }
+    }
+    try {
+      const answers: { r: ReplayTx; answer: Answer }[] = [];
+      for (const r of replays) answers.push({ r, answer: await simulate(replayParams(r)) });
+      const d = describeReplay(answers);
+      o.log(`${origin}: ${d.line}`);
+      if (!d.ok) failures++;
+    } catch (e) {
+      o.log(`${origin}: intrinsic gas: the replay failed (${(e as Error).message})`);
+      failures++;
+    }
+  }
+  if (overheads.length === 2 && overheads[0] !== overheads[1]) {
+    o.log(`gas cap: the two endpoints start a call differently (overhead ${overheads[0]} and ${overheads[1]})`);
+    failures++;
   }
 
   // The fee transaction pays exactly the latest block's base fee, if the burn address can.

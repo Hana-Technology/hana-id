@@ -149,6 +149,8 @@ export const GAS_CAP_STEP = 1_000_000n;
 /** The plain transfers the intrinsic-gas replay looks for: in this many latest blocks, at most REPLAY_MAX of them. */
 export const REPLAY_BLOCKS = 300;
 export const REPLAY_MAX = 3;
+/** A refused replay is sent again this many times. */
+export const REPLAY_RETRIES = 2;
 /** What a plain value transfer to an existing account costs under the old rules and Sepolia's new ones alike. */
 export const PLAIN_TRANSFER_GAS = 21_000n;
 /** A call's overhead before its first opcode under those old rules (21,000 intrinsic gas, 2 for GAS). */
@@ -298,7 +300,10 @@ export function describeReplay(replays: readonly { r: ReplayTx; answer: Answer }
     charged.push(sim);
   }
   const also = skipped.length === 0 ? '' : `; ${skipped.length} not replayed (${skipped.join('; ')})`;
-  if (charged.length === 0) return { ok: false, line: `intrinsic gas: no real transfer could be replayed${also}: run the probe again later` };
+  // Every replay refused: the provider's own limit (PublicNode's Sepolia endpoint often answers -38026 "Client
+  // adjustable limit reached" for a simulation on any block but its latest, measured 2026-12-16), so nothing was
+  // checked: a fail, said as such.
+  if (charged.length === 0) return { ok: false, line: `intrinsic gas: not checked, this provider refused every replay${also}: it may not simulate on past blocks; run the probe again later` };
   // On a chain whose rules changed (an overhead other than the old 21,002), a value transfer costs 21,000 under the
   // old rules and the new alike: only a transfer the new rules charge differently shows the provider runs them.
   if (overhead !== undefined && overhead !== CLASSIC_OVERHEAD && charged.every((g) => g === PLAIN_TRANSFER_GAS)) {
@@ -556,7 +561,12 @@ export async function evmPreviewProbe(o: ProbeOptions): Promise<number> {
     }
     try {
       const answers: { r: ReplayTx; answer: Answer }[] = [];
-      for (const r of replays) answers.push({ r, answer: await simulate(replayParams(r)) });
+      for (const r of replays) {
+        // A refusal is retried twice: some providers balance requests over nodes that differ in what they allow.
+        let answer = await simulate(replayParams(r));
+        for (let k = 0; k < REPLAY_RETRIES && answer.error !== undefined; k++) answer = await simulate(replayParams(r));
+        answers.push({ r, answer });
+      }
       const d = describeReplay(answers, overhead);
       o.log(`${origin}: ${d.line}`);
       if (!d.ok) failures++;

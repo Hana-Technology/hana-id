@@ -163,7 +163,8 @@ describe('evm-preview-probe: arguments', () => {
     // A refused replay is skipped, said; none that ran, or none to replay: a fail.
     const refused = { error: { code: -38026, message: 'Client adjustable limit reached' } };
     expect(describeReplay([{ r, answer: refused }, { r, answer: used(21_000n) }])).toEqual({ ok: true, line: 'intrinsic gas: ok, 1 real transfer(s) replayed, each charged exactly as on the chain (21000); 1 not replayed ({"code":-38026,"message":"Client adjustable limit reached"})' });
-    expect(describeReplay([{ r, answer: refused }]).ok).toBe(false);
+    // Every replay refused (a provider's own limit, such as PublicNode's -38026 on past blocks): not checked, a fail said so.
+    expect(describeReplay([{ r, answer: refused }])).toEqual({ ok: false, line: 'intrinsic gas: not checked, this provider refused every replay; 1 not replayed ({"code":-38026,"message":"Client adjustable limit reached"}): it may not simulate on past blocks; run the probe again later' });
     expect(describeReplay([{ r, answer: { result: [{ calls: [{ status: '0x0', gasUsed: '0x5208' }] }] } }]).ok).toBe(false);
     expect(describeReplay([])).toEqual({ ok: false, line: `intrinsic gas: no plain transfer in the latest ${REPLAY_BLOCKS} blocks to replay: run the probe again later` });
     // A chain whose overhead isn't the old rules' 21,002 (Sepolia's 15,002): transfers that all cost 21,000 would pass a
@@ -484,6 +485,31 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
     expect(pool).toContain(`${new URL(a.url).origin}: gas pool: ok, a read after a full read and a call at the chain's limit got all of its ${MAX_READER_GAS}`);
     expect(pool).toContain(`${new URL(b.url).origin}: gas pool: after a full read and a call asking for ${max}, a read asking for ${MAX_READER_GAS} saw ${MAX_READER_GAS - 1_000_000n - 21_002n}, not ${MAX_READER_GAS - 21_002n}: this provider's gas for one request is too small for the engine's round`);
     expect(pool.at(-1)).toBe('result: 1 check(s) failed: see above');
+    // A provider that refuses replays (PublicNode's -38026 on past blocks): each is sent again twice; refused every
+    // time, it is "not checked", a fail said as such; refused once, the retry checks it.
+    const refusing = (times: number): typeof fetch => {
+      const seen = new Map<string, number>();
+      return async (url, init) => {
+        if (String(url).startsWith(b.url) && typeof init?.body === 'string') {
+          const body = JSON.parse(init.body) as { method: string; params: [{ blockStateCalls: { calls: { from: string }[] }[] }] };
+          const calls = body.method === 'eth_simulateV1' ? body.params[0].blockStateCalls[0]?.calls : undefined;
+          if (calls?.length === 1 && calls[0]?.from !== BURN_ADDRESS.toLowerCase()) {
+            const key = JSON.stringify(body.params);
+            const n = (seen.get(key) ?? 0) + 1;
+            seen.set(key, n);
+            if (n <= times) return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -38026, message: 'Client adjustable limit reached' } }), { headers: { 'content-type': 'application/json' } });
+          }
+        }
+        return fetch(url, init);
+      };
+    };
+    const always: string[] = [];
+    expect(await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => always.push(l), fetchImpl: refusing(99), permit2Hashes: {} })).toBe(1);
+    expect(always.find((l) => l.startsWith(`${new URL(b.url).origin}: intrinsic gas:`))).toMatch(/^.*: intrinsic gas: not checked, this provider refused every replay; 2 not replayed \(.*-38026.*\): it may not simulate on past blocks; run the probe again later$/u);
+    expect(always.at(-1)).toBe('result: 1 check(s) failed: see above');
+    const once: string[] = [];
+    expect(await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => once.push(l), fetchImpl: refusing(1), permit2Hashes: {} })).toBe(0);
+    expect(once).toContain(`${new URL(b.url).origin}: intrinsic gas: ok, 2 real transfer(s) replayed, each charged exactly as on the chain (21000, 21000)`);
   });
 
   it('a node that isn\'t the chain asked for fails the probe', async () => {

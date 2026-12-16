@@ -3539,7 +3539,9 @@ code placed by a state override (one that uses up the gas it is given, one that 
   data, other people's public addresses), each replayed on its parent block. A pass: each replay that ran charged
   exactly its receipt's gas (the provider runs the chain's current gas rules); where the overhead isn't the old rules'
   21,002 (Sepolia), at least one must cost other than 21,000 (a value transfer costs that under both rules), else
-  `not proven`, a fail (blocks too large to read are skipped); a refused one is skipped and said;
+  `not proven`, a fail (blocks too large to read are skipped); a refused one is sent again twice, then skipped and
+  said; every one refused is `not checked, this provider refused every replay`, a fail (PublicNode's Sepolia endpoint
+  often refuses a simulation on any block but its latest, `-38026 Client adjustable limit reached`: run it again);
   none found or none replayed fails (`run the probe again later`). Re-run the probe after each network upgrade;
 - for information only (its failure fails nothing): one call asking for the rest of the block's gas limit, and what
   the endpoint gave it (`got all of it`, or `got about <n>: this endpoint caps a call there`; on 2026-12-16
@@ -3547,8 +3549,9 @@ code placed by a state override (one that uses up the gas it is given, one that 
   endpoints 16,777,216).
 
 On 2026-12-16 every check passed on Base Sepolia (`sepolia.base.org`, PublicNode), Sepolia (PublicNode, dRPC) and OP
-Sepolia (`sepolia.optimism.io`, PublicNode); a PublicNode replay was once refused (`Client adjustable limit reached`)
-and skipped. Exit code 1 on any gap.
+Sepolia (`sepolia.optimism.io`, PublicNode). PublicNode's Sepolia replays were often refused (`Client adjustable
+limit reached`, its limit on simulating past blocks), and one run had all three refused (`not checked`, a fail; the
+next run passed). Exit code 1 on any gap.
 `--record <dir>` writes each request and raw answer (only the
 burn address and public block data) and `recordings.json`, the bundle of them all marked as recorded by the probe
 (`"real": true`, the date, the CORS answers): copy it to `packages/core/test/evm-preview/recordings-real.json` and

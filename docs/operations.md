@@ -3583,6 +3583,7 @@ at run time, so until the probe runs the old pin keeps counting a new code's `De
 fixed by a PR (the new hash re-derived by two people) or by taking the note out. The notes apply on every window,
 the estimate windows included (a direct `deposit()` to WETH9 is a complete run there). A new note gets a pin the same way, in a PR a second person
 re-derives before it merges; a contract at no fixed address (a Safe) can't be one.
+Re-derived by the Tech Lead on 2026-12-16, on their own machine with those commands: Sepolia's `sepolia.gateway.tenderly.co`, `ethereum-sepolia-rpc.publicnode.com`, `sepolia.drpc.org` and `eth-sepolia.blockscout.com` (verified `WETH9`) all printed its pin; Base Sepolia's `base-sepolia.drpc.org`, `sepolia.base.org`, `base-sepolia-rpc.publicnode.com` and `base-sepolia.blockscout.com` (verified `WETH9`) all printed its pin.
 
 ### The anvil lane (tests only)
 

@@ -447,7 +447,7 @@ describe('switched on, a plain coin send (the card says exactly what moves)', ()
       win.opener = asWindow(vault);
       // The window's own source (windowPreviewSource) over a fetch that answers nothing useful: over the limit, the
       // engine refuses before any call; at the limit it tries, the providers fail, and the double-check stays quiet.
-      const fetchImpl = vi.fn(async () => new Response('{}', { status: 500 }));
+      const fetchImpl = vi.fn(async (_url: string, _init?: RequestInit) => new Response('{}', { status: 500 }));
       page = startApprovePage({ win, env: PREVIEW_ENV, isGesture: () => true, fetch: fetchImpl });
       win.dispatch('focus');
       send(evmRequest({ gas: `0x${gas.toString(16)}` }));

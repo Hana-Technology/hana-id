@@ -97,7 +97,7 @@ describe('evm-preview-probe: arguments', () => {
     const block = payload.blockStateCalls[0]!;
     expect(block.blockOverrides).toEqual({ number: '0x65', time: '0x3ea', gasLimit: '0x3938700', feeRecipient: base.miner, baseFeePerGas: '0x0' });
     expect(block.stateOverrides).toEqual({ [GAS_BURN_ADDRESS]: { code: GAS_BURN_CODE }, [GAS_LEFT_ADDRESS]: { code: GAS_LEFT_CODE }, [BURN_ADDRESS.toLowerCase()]: { nonce: '0x0' } });
-    expect(block.calls.map((c) => [c.to, BigInt(c.gas), c.nonce, c.maxFeePerGas, c.value, c.input, c.from])).toEqual([
+    expect(block.calls.map((c) => [c.to, BigInt(c.gas as string), c.nonce, c.maxFeePerGas, c.value, c.input, c.from])).toEqual([
       [GAS_BURN_ADDRESS, MAX_READER_GAS, '0x0', '0x0', '0x0', '0x', BURN_ADDRESS.toLowerCase()],
       [GAS_LEFT_ADDRESS, max, '0x1', '0x0', '0x0', '0x', BURN_ADDRESS.toLowerCase()],
       [GAS_LEFT_ADDRESS, max - GAS_CAP_STEP, '0x2', '0x0', '0x0', '0x', BURN_ADDRESS.toLowerCase()],

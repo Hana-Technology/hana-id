@@ -814,8 +814,9 @@ async function confirmAndSend(st: Started, deps: UpgradeDeps, judge: () => Promi
     ev.end({ verdict: o.verdict, exit: code, ...(o.why ? { why: o.why } : {}) });
     return code;
   } catch (e) {
-    sending('fail', `stopped after the answer: ${(e as Error).message}`);
-    ev.end({ verdict: 'fail', exit: 1, why: `stopped after the answer; a transaction may have been sent: ${(e as Error).message}` });
+    // A fixed sentence: the error names the transaction (its hash), which the record never holds (D1093).
+    sending('fail', 'stopped after the answer: see the terminal');
+    ev.end({ verdict: 'fail', exit: 1, why: 'stopped after the answer; a transaction may have been sent: see the terminal' });
     // A send can fail after the transaction reached the chain (a failed receipt, no answer in time): never say "nothing was sent" here.
     log(`\n!!! The step stopped after your answer: ${(e as Error).message.slice(0, 500)}`);
     log(`A transaction may have been sent: when it got that far, its hash is in the line above. Before running any step again, see where things stand (reads only): ${cmd('prepare', env)}`);
@@ -902,13 +903,14 @@ async function runContractPropose(argv: readonly string[], deps: UpgradeDeps, ev
       log(`\nThe proposal transaction went through but returned ${JSON.stringify(value)}, not a proposal id. Look it up before going on: corepack pnpm --filter @hana-id/scripts run admin ${env} owner:proposals`);
       return 1;
     }
-    ev.emit({ type: 'upgrade', codeHash: hash, proposal: value, member });
     const p = await st.rpc.view<DaoProposal>(dao, 'get_proposal', { id: value });
     if (callDifferences(p, upgradeCall(m, hash))?.length !== 0) {
       st.outcome = { verdict: 'fail', why: `proposal #${value} is not the call this step made: do not approve it` };
       log(`\n!!! Proposal #${value} on ${dao} is not the call this step made (${proposalText(p)}). Do not approve it; find out why.`);
       return 1;
     }
+    // Only now, read back as this build's call, does the proposal link the upgrade's steps in the console (D1093).
+    ev.emit({ type: 'upgrade', codeHash: hash, proposal: value, member });
     st.outcome = { verdict: 'pass', why: `proposal #${value}, by ${member}` };
     log(`\nOK: proposal #${value} on ${dao} proposes ${hash}, by ${member}. Nobody has approved it yet.`);
     log(`Next: ${need} approvals, each by a different person, each in their own terminal:`);
@@ -936,8 +938,10 @@ async function runContractApprove(argv: readonly string[], deps: UpgradeDeps, ev
   const idText = st.args.str('proposal');
   if (idText === undefined || !/^\d+$/u.test(idText)) throw new CliError('--proposal <id> is required: the number contract:propose printed (it is checked to be exactly this build\'s proposal)');
   const id = Number(idText);
-  // The council's proposal links this run with the upgrade's other steps in the console (D1093).
-  ev.emit({ type: 'upgrade', codeHash: record.wasm.codeHash, proposal: id, member });
+  ev.emit({ type: 'upgrade', codeHash: record.wasm.codeHash, member });
+  // The council's proposal links this run with the upgrade's other steps in the console (D1093), once the chain shows
+  // it is exactly this build's call: never a mistyped --proposal.
+  let linked = false;
   const keyPath = memberKeyPath(m, member, deps.secretsRoot);
   const hash = record.wasm.codeHash;
   const dao = m.council!.dao;
@@ -955,6 +959,10 @@ async function runContractApprove(argv: readonly string[], deps: UpgradeDeps, ev
       if (differs === null) return { refusal: `proposal #${id} is not a propose_upgrade on ${m.signer}: ${proposalText(p)}`, plan: [] };
       if (differs.includes('args')) return { refusal: `proposal #${id} proposes another build than the one contract:prepare built here (${hash}): ${proposalText(p)}`, plan: [] };
       if (differs.length) return { refusal: `proposal #${id} differs from what contract:propose makes (its ${differs.join(', ')}): ${proposalText(p)}`, plan: [] };
+      if (!linked) {
+        linked = true;
+        ev.emit({ type: 'upgrade', codeHash: hash, proposal: id, member });
+      }
       const others = openUpgradeProposals(m, s, hash).others.filter((o) => o.id !== id);
       if (others.length) return { refusal: otherUpgradeRefusal(env, others), plan: [] };
       if (p.status !== 'InProgress') return { refusal: `proposal #${id} is ${p.status}, not open for approval`, plan: [] };

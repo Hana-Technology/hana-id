@@ -1,6 +1,6 @@
 // The page's views (D1086): a verdict first, details on demand, every value escaped.
 import { describe, expect, it } from 'vitest';
-import { duration, esc, renderContract, renderHistory, renderLanded, renderRun, short, upgradeLegs } from '../public/render.js';
+import { duration, esc, renderContract, renderHistory, renderLanded, renderRun, runSectionTitle, short, upgradeLegs } from '../public/render.js';
 
 const EVIL = '<img src=x onerror=alert(1)>"\'&';
 const C = 'c8ff3d79263eba24ea8dbc9bda3382f6966fff92';
@@ -144,7 +144,7 @@ describe('renderHistory', () => {
 const CODE = 'HFWuVq9Jb27GXgW22ZAFgtTHRNeWjkyreBv3VcsxapE';
 const leg = (key: string, label: string, state: string, note?: string) => ({ key, label, state, ...(note ? { note } : {}) });
 const upgrade = (over: object = {}) => ({
-  key: 'proposal:7',
+  key: `proposal:7:${CODE}`,
   codeHash: CODE,
   proposal: 7,
   layout: 6,
@@ -202,6 +202,25 @@ describe('the Deploy view: deploy:migrate, deploy:prepare and a contract upgrade
 
   it('escapes every recorded value of an upgrade', () => {
     noInjection(renderRun({ latest: null, upgrades: [upgrade({ codeHash: EVIL, proposal: EVIL, layout: EVIL, legs: [leg(EVIL, EVIL, 'done', EVIL)], steps: [{ ...upgrade().steps[1], command: EVIL, member: EVIL, why: EVIL, status: 'fail' }], status: 'fail' })], history: [] }));
+  });
+});
+
+describe('the Deploy section\'s title: what runs now, by name (the review, 6)', () => {
+  const ended = run({ status: 'pass' });
+  const live = upgrade({ running: true, status: 'running', steps: [{ id: 'a', command: 'contract:approve', status: 'running', startedAt: '2026-12-16T06:00:00Z', durationMs: 1, member: 'hana-council-b.testnet', why: null, waiting: 'env-name', current: null, legs: [] }] });
+  it('a deploy runs: "Deploy in progress"; a prepare or migrate by its name', () => {
+    expect(runSectionTitle({ latest: run(), upgrades: [] })).toBe('Deploy in progress');
+    expect(runSectionTitle({ latest: run({ command: 'deploy:env' }), upgrades: [live] })).toBe('Deploy in progress');
+    expect(runSectionTitle({ latest: run({ command: 'deploy:migrate' }), upgrades: [] })).toBe('Running: deploy:migrate');
+  });
+  it('only a contract step runs: its name, never "Deploy in progress"', () => {
+    expect(runSectionTitle({ latest: ended, upgrades: [live] })).toBe('Running: contract:approve');
+    expect(runSectionTitle({ latest: null, upgrades: [live] })).toBe('Running: contract:approve');
+  });
+  it('nothing runs (or the page has not read yet): "Last deploy"', () => {
+    expect(runSectionTitle({ latest: ended, upgrades: [upgrade()] })).toBe('Last deploy');
+    expect(runSectionTitle(null)).toBe('Last deploy');
+    expect(runSectionTitle({ error: 'x' })).toBe('Last deploy');
   });
 });
 

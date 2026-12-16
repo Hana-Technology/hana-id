@@ -1168,10 +1168,12 @@ It shows, per testnet env, with a verdict first and details one click away:
 - **A standalone `deploy:prepare` or `deploy:migrate`** (D1093) in the deploy's place, leg by leg (prepare: app names,
   waiting changes, secrets, restore points, the ledger snapshot; migrate: still waiting, confirm, the ledger snapshot,
   restore points, each database's apply, the ledger check), and after a stop which databases changed and which may be
-  partly changed (the restore commands stay in the terminal).
+  partly changed, also when it threw or was killed during an apply (the restore commands stay in the terminal). A
+  finished `deploy:prepare` never replaces a deploy that stopped: its "What stopped" and resume command stay up.
 - **The contract upgrade's steps run on this machine** (D1093), under the deploy: the newest upgrade's legs (prepare,
   propose with its proposal number, each approval with who, execute, verify), linked by the council's proposal and the
-  build's code hash, and when a step waits for you to type the env name. Another person's steps are on their machine:
+  build's code hash, and when a step waits for you to type the env name (the section's title then names the step).
+  Another person's steps are on their machine:
   a step not run here shows as "not run here", and the Contract section shows every vote from the chain.
 - **History**: this machine's run records (each contract upgrade as one row with its legs) and the env's deploy tags
   (the shared record, D1051), newest first.
@@ -1214,11 +1216,13 @@ decision (D1086).
 folder, no `run.log` and no step log beside it. Each event is a step id with its verdict, time and a short reason, the
 question, the end; a contract step adds its build (code hash, layout version after it) and, when it knows them, the
 council's proposal number and the member who signs. Never a key, a key file's contents, a signature, a transaction or
-its hash, a Time Travel bookmark, a snapshot's path or a command's output. The record only observes: without it every
+its hash (a failed send's reason is a fixed sentence: its error names the transaction), a Time Travel bookmark, a
+snapshot's path or a command's output. The record only observes: without it every
 command prints, asks and sends exactly the same (tested byte for byte, `scripts/test/deploy-prepare.test.ts` and
 `contract-upgrade.test.ts`), and a hook that fails is said once on stderr. Inside `deploy:all` its prepare and
-migrate legs stay in its own record. The newest 30 runs are kept per group: the deploys, and the contract steps, so a
-day of deploys never removes the last upgrade's steps.
+migrate legs stay in its own record. A hook that returns a promise that rejects is caught the same way. The newest 30
+runs are kept per group: the full deploys (`deploy:all`, `deploy:env`), `deploy:prepare` and `deploy:migrate`, and the
+contract steps. A day of prepares never removes a deploy, and a day of deploys never removes the last upgrade's steps.
 
 **The fallback: the same steps by hand** (as on 2026-12-09; use them when a command refuses something you have checked,
 or to run one step alone), from the repository root, wrangler logged in to the env's account:
@@ -1776,8 +1780,10 @@ stayed, the proposal is used up: propose again (a fixed build, or the same once 
 
 **Watching it** (D1093): each step's run writes its events to `.secrets/<env>/runs/` on the machine that ran it, and
 `corepack pnpm deploy:console <env>` shows the upgrade's legs together (prepare, propose #N, each approval and who,
-execute, verify), linked by the proposal number (`contract:approve`'s `--proposal`, the number `contract:propose` got)
-and, for prepare, execute and verify, by the build's code hash. The record holds no key, signature or transaction, and
+execute, verify), linked by the proposal number and the build's code hash together. A step names the proposal only once
+the chain shows it is this build's (`contract:approve`'s `--proposal` after its check, the number `contract:propose`
+got after it reads the proposal back), so a mistyped `--proposal` never links. Prepare, execute, verify and a refused
+approval join by the code hash. The record holds no key, signature or transaction, and
 the steps sign and send exactly as without it; a `--dry-run` writes none. The other person's approval is in their
 machine's records; the console's Contract section shows every vote from the chain ("Simpler deploy", "Watching it").
 

@@ -150,6 +150,18 @@ export function renderUpgrade(u) {
 }
 
 /**
+ * The Deploy section's title: what runs now, by name, or "Last deploy".
+ * @param {any} r the runs view
+ */
+export function runSectionTitle(r) {
+  const run = r?.latest;
+  if (run?.status === 'running') return run.command === 'deploy:all' || run.command === 'deploy:env' ? 'Deploy in progress' : `Running: ${run.command}`;
+  const step = r?.upgrades?.[0]?.running ? r.upgrades[0].steps.find((s) => s.status === 'running') : null;
+  if (step) return `Running: ${step.command}`;
+  return 'Last deploy';
+}
+
+/**
  * @param {any} r the runs view
  * @param {{log?: {key: string, lines: string[]}|null}} [o]
  */

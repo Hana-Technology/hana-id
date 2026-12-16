@@ -1152,6 +1152,49 @@ describe('deploy:migrate: its run record (D1093)', () => {
     expect(h.end()).toMatchObject({ verdict: 'fail', failedAt: 'ledger-compare', deployed: ['apply-ledger', 'apply-api'] });
   });
 
+  it('a snapshot written elsewhere: refused, and the record never names the path it wrote (the terminal does)', async () => {
+    const h = hook();
+    const r = await migrate([ENV], { override: (s) => (s === SNAP ? { code: 0, output: 'snapshot written to /tmp/ledger-x.json\n' } : undefined), onEvent: h.onEvent });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('it wrote /tmp/ledger-x.json');
+    expect(h.steps()).toContain('ledger-snapshot:fail');
+    expect(h.end()).toEqual({ type: 'run-ended', verdict: 'refused', exit: 1, why: 'the ledger snapshot failed (exit 0; not a ledger-check file): nothing is changed without one' });
+    expect(JSON.stringify(h.events)).not.toContain('/tmp/ledger-x.json');
+  });
+
+  it('a throw during an apply: the record ends in error, that database maybe partly changed, the ones before applied', async () => {
+    const h = hook();
+    await expect(
+      migrate([ENV], {
+        override: (s) => {
+          if (s === apply('api')) throw new Error('spawn wrangler ENOENT');
+          return undefined;
+        },
+        onEvent: h.onEvent,
+      }),
+    ).rejects.toThrow('spawn wrangler ENOENT');
+    expect(h.steps().slice(-2)).toEqual(['apply-ledger:pass', 'apply-api:fail']);
+    expect(h.end()).toEqual({ type: 'run-ended', verdict: 'error', exit: 1, why: 'spawn wrangler ENOENT', failedAt: 'apply-api', deployed: ['apply-ledger'], partly: 'apply-api' });
+    // A throw before that database's apply command started (its check just before): not partly changed.
+    const before = hook();
+    let lists = 0;
+    await expect(
+      migrate([ENV], {
+        override: (s) => {
+          // The ledger's list: first the still-waiting read, then its check just before its apply.
+          if (s === LEDGER_LIST && ++lists === 2) throw new Error('list broke');
+          return undefined;
+        },
+        onEvent: before.onEvent,
+      }),
+    ).rejects.toThrow('list broke');
+    expect(before.end()).toMatchObject({ verdict: 'error', failedAt: 'apply-ledger', deployed: [], partly: null });
+    // A throw outside any apply (the first read) ends in error with no apply named.
+    const early = hook();
+    await expect(migrate([ENV], { override: () => { throw new Error('first read broke'); }, onEvent: early.onEvent })).rejects.toThrow('first read broke');
+    expect(early.end()).toEqual({ type: 'run-ended', verdict: 'error', exit: 1, why: 'first read broke' });
+  });
+
   it('a hook that throws changes nothing: the same output, commands and exit', async () => {
     const write = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     try {

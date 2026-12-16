@@ -1140,16 +1140,51 @@ describe('the run record of each step (D1093): it only observes', () => {
     expect(no.end()).toMatchObject({ verdict: 'stopped', why: 'the answer was not the env name' });
   });
 
-  it('a send that fails after the answer: the send step fails and the end says a transaction may have been sent', async () => {
+  it('a send that fails after the answer: the send step fails, the end says a transaction may have been sent, and no tx hash is kept', async () => {
+    await prepare();
+    // As NearRpc.sendTx words its errors: they name the transaction's hash (base58 of 32 bytes, as a code hash).
+    const txHash = '7Bq3uFcaX2Gk9mWJpNTrVYdLhE4sZc8oQe1RnKyPtDiA';
+    expect(txHash).toMatch(/^[1-9A-HJ-NP-Za-km-z]{44}$/u);
+    for (const message of [`Transaction ${txHash} failed: ERR_MIN_BOND`, `NEAR rejected transaction ${txHash}: InvalidNonce`, `Timed out waiting for transaction ${txHash}`, `While waiting for transaction ${txHash}: 502`]) {
+      const h = hook();
+      const out: string[] = [];
+      const deps = depsFor(out, [], withHook(h));
+      const sim = chain.rpc();
+      deps.rpc = () => ({ ...sim, sendTx: async () => { throw new Error(message); } });
+      expect(await contractPropose([ENV, '--member', A], deps)).toBe(1);
+      expect(h.steps()).toEqual(['check:pass', 'check-again:pass', 'send:fail']);
+      expect(h.end()).toMatchObject({ verdict: 'fail', exit: 1, why: 'stopped after the answer; a transaction may have been sent: see the terminal' });
+      expect(JSON.stringify(h.events)).not.toContain(txHash);
+      // The terminal still shows it, as before.
+      expect(out.join('\n')).toContain(txHash);
+    }
+  });
+
+  it('a mistyped --proposal never links the step to another upgrade: only a proposal the chain shows is this build\'s', async () => {
+    // The review's case: prepare, propose #0, approve #0, then a typo.
+    await prepare();
+    expect((await propose(A)).code).toBe(0);
+    expect((await approve(0, A)).code).toBe(0);
+    // #5 does not exist; #1 is another build's (someone else's proposal): both refused, neither linked.
+    addProposal({ args: { code_hash: 'GKYvBnM2wJ4v8p6RkzTqXo1fH3sLcD9yNmPaEuVtWr5' } });
+    for (const id of [5, 1]) {
+      const h = hook();
+      expect((await approve(id, C, withHook(h))).code).toBe(1);
+      expect(h.end()).toMatchObject({ verdict: 'refused' });
+      expect(h.upgrade()).toEqual({ codeHash: hash, layout: 5, member: C });
+    }
+  });
+
+  it('propose links its proposal only once the chain reads it back as this build\'s call', async () => {
     await prepare();
     const h = hook();
-    const out: string[] = [];
-    const deps = depsFor(out, [], withHook(h));
+    const deps = depsFor([], [], withHook(h));
     const sim = chain.rpc();
-    deps.rpc = () => ({ ...sim, sendTx: async () => { throw new Error('Transaction 9xTx failed: ERR_MIN_BOND'); } });
+    // The chain returns another call under the new id (a DAO that is not what it seems).
+    deps.rpc = () => ({ ...sim, view: (async (c: string, method: string, args?: unknown) => (method === 'get_proposal' ? { ...(await sim.view<object>(c, method, args)), kind: { Transfer: {} } } : sim.view(c, method, args))) as typeof sim.view });
     expect(await contractPropose([ENV, '--member', A], deps)).toBe(1);
-    expect(h.steps()).toEqual(['check:pass', 'check-again:pass', 'send:fail']);
-    expect(h.end()).toMatchObject({ verdict: 'fail', exit: 1, why: expect.stringContaining('a transaction may have been sent') });
+    expect(h.end()).toMatchObject({ verdict: 'fail', why: expect.stringContaining('is not the call this step made') });
+    expect(h.upgrade()).toEqual({ codeHash: hash, layout: 5, member: A });
   });
 
   it('contract:verify before execute: each failing check, and the end names the first', async () => {

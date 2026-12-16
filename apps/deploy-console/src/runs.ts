@@ -178,8 +178,15 @@ export function runView(id: string, events: readonly RecordedEvent[], o: { now: 
       steps.set(e.step, { id: e.step, title: prev?.title ?? e.step, kind: e.kind, state: e.verdict === 'pass' ? 'done' : e.verdict === 'fail' ? 'fail' : 'skip', ms: e.ms, ...(e.why ? { why: e.why } : {}), ...(e.log ? { log: e.log } : {}) });
     }
   }
-  // A step still "now" in a run that is over (ended, or its process gone) did not finish.
-  if (!live) for (const s of steps.values()) if (s.state === 'now') s.state = 'fail';
+  // A step still "now" in a run that is over (ended, or its process gone) did not finish. An apply among them (the run
+  // threw or was killed during it) may have partly changed its database.
+  let openApply: string | null = null;
+  if (!live)
+    for (const s of steps.values())
+      if (s.state === 'now') {
+        s.state = 'fail';
+        if (s.kind === 'apply') openApply ??= s.id;
+      }
   const all = [...steps.values()];
   const current = live ? (all.find((s) => s.state === 'now') ?? null) : null;
 
@@ -261,7 +268,7 @@ export function runView(id: string, events: readonly RecordedEvent[], o: { now: 
     why: end?.why ?? null,
     resume: end?.resume ?? null,
     deployed: end?.deployed ?? all.filter((s) => (s.kind === 'deploy' || s.kind === 'apply') && s.state === 'done').map((s) => s.id),
-    partly: end?.partly ?? null,
+    partly: end?.partly ?? openApply,
     rollback: end?.rollback ?? null,
     tag: tagE ? { name: tagE.tag, pushed: tagE.pushed, ...(tagE.why ? { why: tagE.why } : {}) } : null,
     upgrade: isContractCommand(start.command) ? (upgradeOf(events) ?? { codeHash: null, proposal: null, member: null, layout: null }) : null,
@@ -357,7 +364,8 @@ function upgradeLegsOf(steps: readonly UpgradeStepView[], proposal: number | nul
 export function upgrades(runs: readonly RunView[]): UpgradeView[] {
   type Group = { key: string; codeHash: string | null; proposal: number | null; runs: RunView[] };
   const groups: Group[] = [];
-  const byProposal = new Map<number, Group>();
+  /** By proposal and build: a proposal id joins a group only with the same code hash (a new council restarts at #0). */
+  const byProposal = new Map<string, Group>();
   const current = new Map<string, Group>();
   const sorted = runs.filter((r) => r.upgrade).sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt) || (a.id < b.id ? -1 : 1));
   for (const r of sorted) {
@@ -369,15 +377,16 @@ export function upgrades(runs: readonly RunView[]): UpgradeView[] {
     }
     let g: Group | undefined;
     if (u.proposal !== null) {
-      g = byProposal.get(u.proposal);
+      const pk = `${u.proposal}:${u.codeHash}`;
+      g = byProposal.get(pk);
       if (!g) {
         const c = current.get(u.codeHash);
         // The build's steps so far (prepare) are this proposal's, unless they already belong to another proposal.
         g = c && c.proposal === null ? c : { key: '', codeHash: u.codeHash, proposal: null, runs: [] };
         if (!g.runs.length) groups.push(g);
         g.proposal = u.proposal;
-        g.key = `proposal:${u.proposal}`;
-        byProposal.set(u.proposal, g);
+        g.key = `proposal:${pk}`;
+        byProposal.set(pk, g);
       }
     } else {
       g = current.get(u.codeHash);
@@ -435,7 +444,7 @@ export function history(runs: readonly RunView[], tags: readonly DeployTag[], li
 }
 
 export interface RunsView {
-  /** The newest deploy run (deploy:all, deploy:env, deploy:prepare, deploy:migrate): in progress, or the last one. */
+  /** The newest deploy run (deploy:all, deploy:env, deploy:prepare, deploy:migrate): in progress, or the last one (latestDeploy). */
   latest: RunView | null;
   /** The contract upgrades run on this machine, newest activity first (at most 10). */
   upgrades: UpgradeView[];
@@ -456,8 +465,8 @@ export function readRuns(env: string, deps: RunsDeps): RunsView {
   const now = (deps.now ?? Date.now)();
   const views: RunView[] = [];
   let unreadable = 0;
-  // The kept runs: 30 of each group (run-record.ts KEEP_RUNS), and the one starting.
-  for (const f of listRuns(env, { ...(deps.root ? { root: deps.root } : {}), limit: 70 })) {
+  // The kept runs: 30 of each of the three groups (run-record.ts KEEP_RUNS), and the one starting.
+  for (const f of listRuns(env, { ...(deps.root ? { root: deps.root } : {}), limit: 100 })) {
     try {
       const v = runView(f.id, readRunEvents(f.file).events, { now, alive: deps.alive ?? processAlive });
       if (v) views.push(v);
@@ -468,7 +477,21 @@ export function readRuns(env: string, deps: RunsDeps): RunsView {
   }
   const deploys = views.filter((v) => !isContractCommand(v.command));
   const ups = upgrades(views.filter((v) => isContractCommand(v.command)));
-  return { latest: deploys[0] ?? null, upgrades: ups.slice(0, 10), history: history(deploys, deps.tags, 30, ups), unreadable };
+  return { latest: latestDeploy(deploys), upgrades: ups.slice(0, 10), history: history(deploys, deps.tags, 30, ups), unreadable };
+}
+
+/** The statuses whose run shows "What stopped" and how to go on. */
+const STOPPED_BADLY: readonly RunStatus[] = ['fail', 'error', 'lost'];
+
+/**
+ * The deploy the page shows (newest first in `deploys`): the newest, except that a finished deploy:prepare (it only
+ * reads) never hides a deploy that stopped badly before it: that one's "What stopped" and resume command stay up.
+ */
+export function latestDeploy(deploys: readonly RunView[]): RunView | null {
+  const first = deploys[0] ?? null;
+  if (!first || first.command !== 'deploy:prepare' || first.status === 'running') return first;
+  const changing = deploys.find((v) => v.command !== 'deploy:prepare');
+  return changing && STOPPED_BADLY.includes(changing.status) ? changing : first;
 }
 
 /** The end of a step's log, as plain text, each line redacted: at most `lines` lines from the last 64 KiB. */

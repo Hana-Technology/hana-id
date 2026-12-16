@@ -29,9 +29,13 @@ export type RunCommand = (typeof RUN_COMMANDS)[number];
 export const CONTRACT_COMMANDS = ['contract:prepare', 'contract:propose', 'contract:approve', 'contract:execute', 'contract:verify'] as const;
 export type ContractCommand = (typeof CONTRACT_COMMANDS)[number];
 export const isContractCommand = (c: string): c is ContractCommand => (CONTRACT_COMMANDS as readonly string[]).includes(c);
-/** The kept runs are counted per group (D1093): the deploys, and the contract upgrade's steps. */
-export type RunGroup = 'deploy' | 'contract';
-export const runGroup = (command: string): RunGroup => (command.startsWith('contract:') || command.startsWith('contract-') ? 'contract' : 'deploy');
+/**
+ * The kept runs are counted per group (D1093): the full deploys (deploy:all, deploy:env), the step-by-step ones
+ * (deploy:prepare, deploy:migrate), and the contract upgrade's steps. Prepares run often: they never push out a deploy.
+ */
+export type RunGroup = 'deploy' | 'deploy-step' | 'contract';
+export const runGroup = (command: string): RunGroup =>
+  /^contract[:-]/u.test(command) ? 'contract' : /^deploy[:-](?:prepare|migrate)(?![a-z])/u.test(command) ? 'deploy-step' : 'deploy';
 /** deploy:all's own legs; deploy:env's steps follow inside `workers`. */
 export const LEGS = ['install', 'prepare', 'confirm', 'migrate', 'workers'] as const;
 export type Leg = (typeof LEGS)[number];
@@ -95,11 +99,16 @@ export function safeOnEvent(f: OnEvent | undefined, warn: (line: string) => void
   if (!f) return () => undefined;
   let said = false;
   return (e) => {
-    try {
-      f(e);
-    } catch (err) {
+    const failed = (err: unknown): void => {
       if (!said) warn(`deploy run record: the event hook failed (${redact((err as Error)?.message ?? String(err))}); the run goes on without it`);
       said = true;
+    };
+    try {
+      // A hook typed to return nothing may still be async: its rejection is caught too, never left unhandled.
+      const r: unknown = f(e);
+      if (r !== null && typeof r === 'object' && typeof (r as PromiseLike<unknown>).then === 'function') (r as PromiseLike<unknown>).then(undefined, failed);
+    } catch (err) {
+      failed(err);
     }
   };
 }
@@ -396,8 +405,8 @@ const stderrLine = (l: string) => {
 };
 
 /**
- * How many runs of an env are kept, per group (the deploys; the contract upgrade's steps: D1093): older run folders and
- * records go when a new run starts (PR 441's review, L3).
+ * How many runs of an env are kept, per group (the full deploys; deploy:prepare and deploy:migrate; the contract
+ * upgrade's steps: D1093): older run folders and records go when a new run starts (PR 441's review, L3).
  */
 export const KEEP_RUNS = 30;
 

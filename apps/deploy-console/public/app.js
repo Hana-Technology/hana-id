@@ -1,7 +1,7 @@
 // The deploy console's page (D1086): fetches the server's read-only JSON, renders it with render.js, and keeps it
 // fresh. Every request is a same-origin GET carrying the HttpOnly cookie the start link set. No inline script anywhere
 // (CSP script-src 'self'): the buttons are handled by delegation below. Nothing here changes anything.
-import { esc, renderContract, renderHistory, renderLanded, renderRun } from './render.js';
+import { esc, renderContract, renderHistory, renderLanded, renderRun, runSectionTitle } from './render.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -21,7 +21,7 @@ const running = () => state.runs?.latest?.status === 'running' || state.runs?.up
 function paint() {
   $('landed').innerHTML = renderLanded(state.landed, state.wrangler, { busy: state.wranglerBusy, error: state.wranglerError });
   $('run').innerHTML = renderRun(state.runs, { log: state.log });
-  $('run-title').textContent = running() ? 'Deploy in progress' : 'Last deploy';
+  $('run-title').textContent = runSectionTitle(state.runs);
   paintContract();
   $('history').innerHTML = renderHistory(state.runs);
 }
@@ -70,7 +70,7 @@ async function loadRuns() {
     state.runs = { error: e.message };
   }
   keepOpen('run', renderRun(state.runs, { log: state.log }));
-  $('run-title').textContent = running() ? 'Deploy in progress' : 'Last deploy';
+  $('run-title').textContent = runSectionTitle(state.runs);
   keepOpen('history', renderHistory(state.runs));
 }
 

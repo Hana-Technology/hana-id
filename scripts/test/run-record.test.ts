@@ -396,7 +396,9 @@ describe('the records of deploy:prepare, deploy:migrate and the contract steps (
       const id = newRunId(c, Date.UTC(2026, 11, 16), () => 'abcdef');
       expect(id).toMatch(RUN_ID_RE);
       expect(id).toContain(c.replace(':', '-'));
-      expect(runGroup(c)).toBe(isContractCommand(c) ? 'contract' : 'deploy');
+      expect(runGroup(c)).toBe(isContractCommand(c) ? 'contract' : c === 'deploy:prepare' || c === 'deploy:migrate' ? 'deploy-step' : 'deploy');
+      // The id's command part (what pruning reads) is in the same group.
+      expect(runGroup(id.slice(17))).toBe(runGroup(c));
     }
     expect([...CONTRACT_COMMANDS]).toEqual(['contract:prepare', 'contract:propose', 'contract:approve', 'contract:execute', 'contract:verify']);
     expect(RUN_ID_RE.test('20261216T000000Z-contract-sign-abcdef')).toBe(false);
@@ -444,7 +446,7 @@ describe('the records of deploy:prepare, deploy:migrate and the contract steps (
     const root = testTempDir('rr-');
     const dir = runsDir('sandbox-dev', root);
     const contract = [newRunId('contract:prepare', Date.UTC(2026, 10, 1), () => 'aaaaaa'), newRunId('contract:propose', Date.UTC(2026, 10, 2), () => 'aaaaaa')];
-    const deploys = Array.from({ length: 5 }, (_, i) => newRunId(i % 2 ? 'deploy:prepare' : 'deploy:all', Date.UTC(2026, 11, 1, i), () => 'bbbbbb'));
+    const deploys = Array.from({ length: 5 }, (_, i) => newRunId(i % 2 ? 'deploy:env' : 'deploy:all', Date.UTC(2026, 11, 1, i), () => 'bbbbbb'));
     runLogDir('sandbox-dev', deploys[0]!, root);
     for (const id of [...contract, ...deploys]) writeFileSync(join(dir, `${id}.jsonl`), '{}\n');
     expect(pruneRuns('sandbox-dev', deploys[4]!, { root, keep: 2 })).toEqual([deploys[2], deploys[1], deploys[0]]);
@@ -453,6 +455,53 @@ describe('the records of deploy:prepare, deploy:migrate and the contract steps (
     writeFileSync(join(dir, `${next}.jsonl`), '{}\n');
     expect(pruneRuns('sandbox-dev', next, { root, keep: 2 })).toEqual([contract[0]]);
     expect(existsSync(join(dir, `${deploys[4]}.jsonl`))).toBe(true);
+  });
+
+  it('pruning: step-by-step prepares and migrates never push out the full deploys (each keeps its own count)', () => {
+    const root = testTempDir('rr-');
+    const dir = runsDir('sandbox-dev', root);
+    const full = Array.from({ length: 3 }, (_, i) => newRunId(i % 2 ? 'deploy:env' : 'deploy:all', Date.UTC(2026, 10, 1, i), () => 'aaaaaa'));
+    const stepwise = Array.from({ length: 6 }, (_, i) => newRunId(i % 2 ? 'deploy:migrate' : 'deploy:prepare', Date.UTC(2026, 11, 1, i), () => 'bbbbbb'));
+    runLogDir('sandbox-dev', full[0]!, root);
+    for (const id of [...full, ...stepwise]) writeFileSync(join(dir, `${id}.jsonl`), '{}\n');
+    // Six newer prepares and migrates with keep 3: three of them go, every full deploy stays.
+    expect(pruneRuns('sandbox-dev', stepwise[5]!, { root, keep: 3 })).toEqual([stepwise[2], stepwise[1], stepwise[0]]);
+    for (const id of full) expect(existsSync(join(dir, `${id}.jsonl`))).toBe(true);
+    // A full deploy counts only the full deploys.
+    const next = newRunId('deploy:all', Date.UTC(2026, 11, 2), () => 'cccccc');
+    writeFileSync(join(dir, `${next}.jsonl`), '{}\n');
+    expect(pruneRuns('sandbox-dev', next, { root, keep: 3 })).toEqual([full[0]]);
+    expect(existsSync(join(dir, full[0]!))).toBe(false);
+    for (const id of stepwise.slice(3)) expect(existsSync(join(dir, `${id}.jsonl`))).toBe(true);
+  });
+
+  it('safeOnEvent: an async hook that rejects is caught and said once, never an unhandled rejection', async () => {
+    const warned: string[] = [];
+    const unhandled: unknown[] = [];
+    const onUnhandled = (r: unknown): void => void unhandled.push(r);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      // Typed to return nothing, as a hook may be written: an async function still returns a promise.
+      const hook = (async () => {
+        throw new Error(`async broken ${NEAR_KEY}`);
+      }) as unknown as (e: RunEvent) => void;
+      const on = safeOnEvent(hook, (l) => warned.push(l));
+      expect(() => on({ type: 'waiting', for: 'env-name' })).not.toThrow();
+      expect(() => on({ type: 'waiting', for: 'env-name' })).not.toThrow();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(unhandled).toEqual([]);
+      expect(warned).toHaveLength(1);
+      expect(warned[0]).toContain('async broken');
+      expect(warned[0]).not.toContain(NEAR_KEY.split(':')[1]);
+      // A hook whose promise resolves says nothing.
+      const fine: string[] = [];
+      const ok = safeOnEvent((async () => undefined) as unknown as (e: RunEvent) => void, (l) => fine.push(l));
+      ok({ type: 'waiting', for: 'env-name' });
+      await new Promise((r) => setTimeout(r, 5));
+      expect(fine).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
   });
 
   it('runEvents: nothing before start, one end, steps timed, a hook that throws said once and never thrown', () => {

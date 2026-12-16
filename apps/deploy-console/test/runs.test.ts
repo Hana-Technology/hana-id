@@ -5,7 +5,7 @@ import { DEPLOY_STEPS } from '@hana-id/scripts/lib/deploy-env.ts';
 import { type RecordedEvent, type RunCommand, type RunEvent, createRecorder, runsDir } from '@hana-id/scripts/lib/run-record.ts';
 import { describe, expect, it } from 'vitest';
 import type { DeployTag } from '../src/git.ts';
-import { type UpgradeView, history, logTail, readRuns, runView, upgrades } from '../src/runs.ts';
+import { type UpgradeView, history, latestDeploy, logTail, readRuns, runView, upgrades } from '../src/runs.ts';
 import { renderHistory, renderRun } from '../public/render.js';
 import { tempDir } from './temp.ts';
 
@@ -184,6 +184,7 @@ const CODE = 'HFWuVq9Jb27GXgW22ZAFgtTHRNeWjkyreBv3VcsxapE';
 const OTHER_CODE = '2Vv9ihzaKq1fWbP3isJgTtZJy8cJjUEg2PkVc7rUCKB3';
 const A = 'hana-council-a.testnet';
 const B = 'hana-council-b.testnet';
+const C = 'hana-council-c.testnet';
 const s = (id: string, kind: 'read' | 'apply' | 'check' | 'build' | 'send', verdict: 'pass' | 'fail' = 'pass', why?: string): RunEvent[] => [{ type: 'step-started', step: id, kind, title: id }, { type: 'step-ended', step: id, kind, verdict, ms: 1000, ...(why ? { why } : {}) }];
 const migrateStart: RunEvent = { type: 'run-started', command: 'deploy:migrate', env: 'sandbox-dev', head: HEAD, flags: [] };
 
@@ -206,6 +207,23 @@ describe('runView: deploy:migrate and deploy:prepare', () => {
     expect(legsOf(v)).toEqual({ waiting: 'done', confirm: 'done', snapshot: 'done', restore: 'done', apply: 'fail', compare: 'skip' });
     expect(v.legs.find((l) => l.key === 'apply')!.note).toBe('1 of 2');
     expect(v).toMatchObject({ failedAt: 'apply-api', deployed: ['apply-ledger'], partly: 'apply-api' });
+  });
+
+  it('a migrate that threw or was killed during an apply: that database is maybe partly changed, never "no database changed"', () => {
+    const upTo = [migrateStart, ...reads, ...s('ledger-snapshot', 'read'), ...s('restore-api', 'read'), ...s('apply-ledger', 'apply'), { type: 'step-started', step: 'apply-api', kind: 'apply', title: 'apply: api' } as RunEvent];
+    // Killed (no end): the open apply is the one maybe partly changed.
+    const lost = runView('id', rec(upTo), { now: T0, alive: dead })!;
+    expect(lost).toMatchObject({ status: 'lost', deployed: ['apply-ledger'], partly: 'apply-api' });
+    // An error end from an older record without partly: the same.
+    const errored = runView('id', rec([...upTo, { type: 'run-ended', verdict: 'error', exit: 1, why: 'spawn wrangler ENOENT' }]), { now: T0, alive: dead })!;
+    expect(errored).toMatchObject({ status: 'error', partly: 'apply-api' });
+    // The end's own word wins: partly null when the apply command never started.
+    const before = runView('id', rec([...upTo, { type: 'step-ended', step: 'apply-api', kind: 'apply', verdict: 'fail', ms: 5, why: 'x' }, { type: 'run-ended', verdict: 'error', exit: 1, why: 'x', failedAt: 'apply-api', deployed: ['apply-ledger'], partly: null }]), { now: T0, alive: dead })!;
+    expect(before.partly).toBeNull();
+    const html = renderRun(JSON.parse(JSON.stringify({ latest: lost, upgrades: [], history: [], unreadable: 0 })));
+    expect(html).toContain('api maybe partly');
+    const killedFirst = runView('id', rec([migrateStart, ...reads, ...s('ledger-snapshot', 'read'), { type: 'step-started', step: 'apply-ledger', kind: 'apply', title: 'apply: ledger' } as RunEvent]), { now: T0, alive: dead })!;
+    expect(renderRun(JSON.parse(JSON.stringify({ latest: killedFirst, upgrades: [], history: [], unreadable: 0 })))).toContain('No database; ledger maybe partly');
   });
 
   it('a migrate with --yes and only a D1 without the ledger snapshot: the skipped legs say so', () => {
@@ -271,7 +289,7 @@ describe('upgrades: one upgrade\'s steps together, linked by the proposal and th
       contractRun('e', 'contract:execute', 25 * 60),
     ]);
     expect(ups).toHaveLength(1);
-    expect(ups[0]).toMatchObject({ key: 'proposal:7', codeHash: CODE, proposal: 7, layout: 6, status: 'pass', running: false, startedAt: new Date(T0).toISOString() });
+    expect(ups[0]).toMatchObject({ key: `proposal:7:${CODE}`, codeHash: CODE, proposal: 7, layout: 6, status: 'pass', running: false, startedAt: new Date(T0).toISOString() });
     expect(ups[0]!.steps.map((x) => x.id)).toEqual(['p', 'pr', 'a1', 'a2', 'e', 'v']);
     expect(legsOfUpgrade(ups[0]!)).toEqual(['Prepare:done', 'Propose:done(#7)', `Approve:done(${A})`, `Approve:done(${B})`, 'Execute:done', 'Verify:done']);
   });
@@ -289,9 +307,42 @@ describe('upgrades: one upgrade\'s steps together, linked by the proposal and th
       contractRun('a', 'contract:approve', 8 * 24 * 60 + 1, { proposal: 9, member: B }),
     ]);
     expect(ups.map((u) => [u.key, u.steps.map((x) => x.id)])).toEqual([
-      ['proposal:9', ['pr2', 'a']],
-      ['proposal:7', ['p', 'pr1']],
+      [`proposal:9:${CODE}`, ['pr2', 'a']],
+      [`proposal:7:${CODE}`, ['p', 'pr1']],
     ]);
+  });
+
+  it('the review\'s case: a mistyped --proposal (refused: it names no proposal) never takes execute and verify away from #7', () => {
+    const ups = upgrades([
+      contractRun('p', 'contract:prepare', 0),
+      contractRun('pr', 'contract:propose', 1, { proposal: 7, member: A }),
+      contractRun('a1', 'contract:approve', 2, { proposal: 7, member: A }),
+      // contract:approve names the proposal only once the chain shows it is this build's: a typo's run names none.
+      contractRun('typo', 'contract:approve', 3, { member: B, verdict: 'refused' }),
+      contractRun('a2', 'contract:approve', 4, { proposal: 7, member: B }),
+      contractRun('e', 'contract:execute', 30),
+      contractRun('v', 'contract:verify', 31),
+    ]);
+    expect(ups).toHaveLength(1);
+    expect(ups[0]).toMatchObject({ proposal: 7, status: 'pass' });
+    expect(ups[0]!.steps.map((x) => x.id)).toEqual(['p', 'pr', 'a1', 'typo', 'a2', 'e', 'v']);
+    expect(legsOfUpgrade(ups[0]!)).toEqual(['Prepare:done', 'Propose:done(#7)', `Approve:done(${A})`, `Approve:done(${B})`, 'Execute:done', 'Verify:done']);
+  });
+
+  it('a proposal id used again for another build (a new council starts at #0) is another upgrade, with its own build and approvals', () => {
+    const ups = upgrades([
+      contractRun('pA', 'contract:prepare', 0),
+      contractRun('prA', 'contract:propose', 1, { proposal: 3, member: A }),
+      contractRun('aA', 'contract:approve', 2, { proposal: 3, member: A }),
+      contractRun('pB', 'contract:prepare', 60, { code: OTHER_CODE }),
+      contractRun('prB', 'contract:propose', 61, { code: OTHER_CODE, proposal: 3, member: B }),
+      contractRun('aB', 'contract:approve', 62, { code: OTHER_CODE, proposal: 3, member: C }),
+    ]);
+    expect(ups.map((u) => [u.key, u.codeHash, u.proposal, u.steps.map((x) => x.id)])).toEqual([
+      [`proposal:3:${OTHER_CODE}`, OTHER_CODE, 3, ['pB', 'prB', 'aB']],
+      [`proposal:3:${CODE}`, CODE, 3, ['pA', 'prA', 'aA']],
+    ]);
+    expect(legsOfUpgrade(ups[0]!)).toEqual(['Prepare:done', 'Propose:done(#3)', `Approve:done(${C})`, 'Execute:todo', 'Verify:todo']);
   });
 
   it('another build is another upgrade; a step refused before it read the record is one of its own', () => {
@@ -318,6 +369,31 @@ describe('upgrades: one upgrade\'s steps together, linked by the proposal and th
   });
 });
 
+describe('latestDeploy: a read-only prepare never hides a deploy that stopped (the review, 5)', () => {
+  const run = (id: string, command: RunCommand, end: RunEvent | null, o: { live?: boolean } = {}) =>
+    runView(id, rec([{ type: 'run-started', command, env: 'sandbox-dev', head: HEAD, flags: [] }, ...(end ? [end] : [])]), { now: T0, alive: () => o.live === true })!;
+  const failed = run('all', 'deploy:all', { type: 'run-ended', verdict: 'fail', exit: 1, failedAt: 'deploy-api', why: 'x', resume: 'corepack pnpm deploy:env sandbox-dev --from api' });
+  const prepared = run('prep', 'deploy:prepare', { type: 'run-ended', verdict: 'pass', exit: 0 });
+  it('after a failed deploy:all, a finished prepare leaves its "What stopped" and resume command up', () => {
+    expect(latestDeploy([prepared, failed])?.id).toBe('all');
+    expect(latestDeploy([prepared, run('p0', 'deploy:prepare', { type: 'run-ended', verdict: 'refused', exit: 1 }), failed])?.id).toBe('all');
+    // Killed or thrown: the same.
+    expect(latestDeploy([prepared, run('l', 'deploy:migrate', null)])?.id).toBe('l');
+    expect(latestDeploy([prepared, run('e', 'deploy:env', { type: 'run-ended', verdict: 'error', exit: 1 })])?.id).toBe('e');
+    const page = renderRun(JSON.parse(JSON.stringify({ latest: latestDeploy([prepared, failed]), upgrades: [], history: [], unreadable: 0 })));
+    expect(page).toContain('What stopped');
+    expect(page).toContain('deploy:env sandbox-dev --from api');
+  });
+  it('a running prepare shows; after a deploy that passed, or was refused or stopped, the prepare is the latest; the newest otherwise', () => {
+    expect(latestDeploy([run('live', 'deploy:prepare', null, { live: true }), failed])?.id).toBe('live');
+    expect(latestDeploy([prepared, run('ok', 'deploy:all', { type: 'run-ended', verdict: 'pass', exit: 0 })])?.id).toBe('prep');
+    expect(latestDeploy([prepared, run('no', 'deploy:migrate', { type: 'run-ended', verdict: 'stopped', exit: 1 })])?.id).toBe('prep');
+    expect(latestDeploy([prepared])?.id).toBe('prep');
+    expect(latestDeploy([run('m', 'deploy:migrate', { type: 'run-ended', verdict: 'pass', exit: 0 }), failed])?.id).toBe('m');
+    expect(latestDeploy([])).toBeNull();
+  });
+});
+
 describe('readRuns: deploys and contract steps from the records on disk (D1093)', () => {
   it('latest is the newest deploy, a contract step never; the upgrade is one history row with its legs', () => {
     const root = tempDir();
@@ -337,8 +413,8 @@ describe('readRuns: deploys and contract steps from the records on disk (D1093)'
     const v = readRuns('sandbox-dev', { root, tags: [], alive: () => false, now: () => t });
     expect(v.latest?.command).toBe('deploy:migrate');
     expect(v.upgrades).toHaveLength(1);
-    expect(v.upgrades[0]).toMatchObject({ key: 'proposal:12', proposal: 12, codeHash: CODE });
-    expect(v.history.map((h) => (h.upgrade ? `upgrade ${h.upgrade.key}` : h.run!.command))).toEqual(['upgrade proposal:12', 'deploy:migrate', 'deploy:all']);
+    expect(v.upgrades[0]).toMatchObject({ key: `proposal:12:${CODE}`, proposal: 12, codeHash: CODE });
+    expect(v.history.map((h) => (h.upgrade ? `upgrade ${h.upgrade.key}` : h.run!.command))).toEqual([`upgrade proposal:12:${CODE}`, 'deploy:migrate', 'deploy:all']);
     expect(v.history[0]!.upgrade!.legs.map((l) => l.state)).toEqual(['done', 'done', 'todo', 'todo', 'todo']);
     // The page, as /api/runs gives it (JSON) to the Deploy and History views.
     const page = JSON.parse(JSON.stringify(v));

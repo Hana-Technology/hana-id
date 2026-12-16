@@ -539,15 +539,29 @@ const sameSet = (a: readonly string[], b: readonly string[]): boolean => sameLis
 /** Runs deploy:migrate; returns the exit code (0: every listed migration applied and the ledger reads identical). */
 export async function deployMigrate(argv: readonly string[], deps: MigrateDeps = {}): Promise<number> {
   const ev = runEvents(deps.onEvent);
+  const progress: ApplyProgress = { applied: [], applying: null, started: false };
   try {
-    return await runMigrate(argv, deps, ev);
+    return await runMigrate(argv, deps, ev, progress);
   } catch (e) {
-    ev.end({ verdict: 'error', exit: 1, why: (e as Error).message });
+    // A throw during a database's apply: that database may be partly changed (the record says so, D1093).
+    const why = (e as Error).message;
+    progress.applying?.close('fail', why);
+    ev.end({ verdict: 'error', exit: 1, why, ...(progress.applying ? { failedAt: progress.applying.id, deployed: [...progress.applied], partly: progress.started ? progress.applying.id : null } : {}) });
     throw e;
   }
 }
 
-async function runMigrate(argv: readonly string[], deps: MigrateDeps, ev: RunEvents): Promise<number> {
+/** Where deploy:migrate's changes stand, for its run record's end when it throws (D1093). */
+interface ApplyProgress {
+  /** The apply steps that passed. */
+  applied: string[];
+  /** The apply step running, and its closer. */
+  applying: { id: string; close: (verdict: 'pass' | 'fail', why?: string) => void } | null;
+  /** Whether the running step's apply command started (from then on its database may be partly changed). */
+  started: boolean;
+}
+
+async function runMigrate(argv: readonly string[], deps: MigrateDeps, ev: RunEvents, progress: ApplyProgress): Promise<number> {
   const { env, args } = envArg(argv, { booleans: ['dry-run', 'yes'] });
   const dryRun = args.flag('dry-run');
   const yes = args.flag('yes');
@@ -561,8 +575,9 @@ async function runMigrate(argv: readonly string[], deps: MigrateDeps, ev: RunEve
 
   log(`deploy:migrate ${env}${dryRun ? ' (dry run: nothing is read or changed)' : ''}`);
   shellNote(deps.env ?? process.env, env, log);
-  const refuse = (lines: string[], after = nothing): number => {
-    ev.end({ verdict: 'refused', exit: 1, why: lines.join(' · ') });
+  /** `why`: the record's reason, when the lines name something the record must not hold (a path). */
+  const refuse = (lines: string[], after = nothing, why = lines.join(' · ')): number => {
+    ev.end({ verdict: 'refused', exit: 1, why });
     log('');
     for (const l of lines) log(`REFUSED: ${l}`);
     log(`\n${after}`);
@@ -665,7 +680,10 @@ async function runMigrate(argv: readonly string[], deps: MigrateDeps, ev: RunEve
     const r = await run(c, { show: true });
     snapshot = r.code === 0 ? snapshotPathOf(r.output) : null;
     done(snapshot && isLedgerFile(snapshot, dir) ? 'pass' : 'fail', snapshot && isLedgerFile(snapshot, dir) ? undefined : `the ledger snapshot failed (exit ${r.code})`);
-    if (!snapshot || !isLedgerFile(snapshot, dir)) return refuse([`the ledger snapshot failed (exit ${r.code}${snapshot ? `; it wrote ${snapshot}, not a ledger-check file in .secrets/${env}/` : ''}): nothing is changed without one`]);
+    if (!snapshot || !isLedgerFile(snapshot, dir)) {
+      // The record says why without the path the snapshot named (the terminal shows it).
+      return refuse([`the ledger snapshot failed (exit ${r.code}${snapshot ? `; it wrote ${snapshot}, not a ledger-check file in .secrets/${env}/` : ''}): nothing is changed without one`], nothing, `the ledger snapshot failed (exit ${r.code}${snapshot ? '; not a ledger-check file' : ''}): nothing is changed without one`);
+    }
   }
   // Then fresh restore points, just before the first change: a restore to one loses only what was written since.
   const points: RestorePoint[] = [];
@@ -683,8 +701,7 @@ async function runMigrate(argv: readonly string[], deps: MigrateDeps, ev: RunEve
 
   const changed: string[] = [];
   /** The apply steps that finished, and the one running (the run record's, D1093). */
-  const applied: string[] = [];
-  let applying: ((verdict: 'pass' | 'fail', why?: string) => void) | null = null;
+  const applied = progress.applied;
   const restoreFor = (keys: readonly string[]): string[] => {
     const lines: string[] = [];
     for (const k of keys) {
@@ -706,7 +723,8 @@ async function runMigrate(argv: readonly string[], deps: MigrateDeps, ev: RunEve
     ];
     const keys = [...todo.slice(0, todo.indexOf(at)).map((d) => d.key), ...(partly !== null ? [at.key] : [])];
     if (keys.length) lines.push('To undo, once you know what failed (docs/operations.md "Restoring a D1 database (Time Travel)"):', ...restoreFor(keys));
-    applying?.('fail', why);
+    progress.applying?.close('fail', why);
+    progress.applying = null;
     const interrupted = partly === null && why.startsWith('interrupted');
     ev.end({ verdict: changed.length || partly !== null ? 'fail' : interrupted ? 'stopped' : 'refused', exit: 1, failedAt: `apply-${at.key}`, why, deployed: [...applied], partly: partly !== null ? `apply-${at.key}` : null });
     for (const l of lines) log(l);
@@ -714,7 +732,8 @@ async function runMigrate(argv: readonly string[], deps: MigrateDeps, ev: RunEve
   };
 
   for (const d of todo) {
-    applying = ev.step(`apply-${d.key}`, 'apply', `apply: ${dbLabel(d)}`);
+    progress.applying = { id: `apply-${d.key}`, close: ev.step(`apply-${d.key}`, 'apply', `apply: ${dbLabel(d)}`) };
+    progress.started = false;
     if (deps.interrupted?.()) return stop(d, 'interrupted (Ctrl-C) before it started', null);
     // Just before each database: the same checkout, and exactly the approved files waiting (H1).
     const movedNow = drift();
@@ -724,6 +743,7 @@ async function runMigrate(argv: readonly string[], deps: MigrateDeps, ev: RunEve
     if (!sameList(before.pending, d.pending)) return stop(d, `before it started: waiting now ${before.pending.join(', ') || 'none'}, not the approved ${d.pending.join(', ')}`, null);
     const c = applyCmd(d);
     log(`\n── apply: ${dbLabel(d)}\n$ ${showCmd(c)}`);
+    progress.started = true;
     const r = await run(c, { show: true });
     if (!d.db) {
       const applied = [...r.output.matchAll(/^applied (\S+\.sql)$/gmu)].map((x) => x[1]!);
@@ -756,9 +776,10 @@ async function runMigrate(argv: readonly string[], deps: MigrateDeps, ev: RunEve
       if (why) return stop(d, why, detail);
     }
     changed.push(`${dbLabel(d)} (${d.pending.join(', ')})`);
-    applying?.('pass', `${d.pending.length} applied`);
+    progress.applying?.close('pass', `${d.pending.length} applied`);
     applied.push(`apply-${d.key}`);
-    applying = null;
+    progress.applying = null;
+    progress.started = false;
     log(`   done: ${dbLabel(d)}`);
   }
 

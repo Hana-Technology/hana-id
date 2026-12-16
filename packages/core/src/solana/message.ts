@@ -20,8 +20,11 @@
 //   5. its first byte is 0x20 or more (no tab or line break first: as a transaction's first byte, a count of
 //      signatures);
 //   6. it is valid UTF-8 and display-safe (display-safe.ts isDisplaySafeText: no control but tab and line breaks, no
-//      direction-changing or invisible character), and holds no default-ignorable code point, blank-looking character
-//      or combining mark (stricter than the other chains), so what the window shows is exactly what is signed.
+//      direction-changing or invisible character), and holds no default-ignorable code point, no blank-looking
+//      character and no more than two combining marks on one base character (stricter than the other chains), so what
+//      the window shows is exactly what is signed;
+//   7. a Sign In With Solana message (its first line ending " wants you to sign in with your Solana account:") has
+//      exactly the user's address as its second line (`solana_sign_in_other_address`). The same for an off-chain body.
 //
 // Form B, an off-chain message (the specification's `\xffsolana offchain` form, which can never be a transaction:
 // as one, 0xff reads "version 127"). Parsed strictly, byte for byte as @solana/offchain-messages 8.6.0 lays it out:
@@ -73,7 +76,8 @@ export type SolanaMessageRefusalReason =
   | 'solana_message_could_be_transaction'
   | 'solana_message_reserved'
   | 'solana_offchain_unsupported'
-  | 'solana_offchain_other_signers';
+  | 'solana_offchain_other_signers'
+  | 'solana_sign_in_other_address';
 
 /** The words of each refusal, sent to the app: one line, the request's fault, never a value from it. */
 export const SOLANA_MESSAGE_REFUSALS: Readonly<Record<SolanaMessageRefusalReason, string>> = Object.freeze({
@@ -84,6 +88,7 @@ export const SOLANA_MESSAGE_REFUSALS: Readonly<Record<SolanaMessageRefusalReason
   solana_message_reserved: 'This message is in one of Journear Passport’s own signing domains and is never signed',
   solana_offchain_unsupported: 'Journear can’t read this kind of Solana off-chain message',
   solana_offchain_other_signers: 'Journear signs only Solana messages that your address alone signs',
+  solana_sign_in_other_address: 'This sign-in message is for another Solana address',
 });
 
 /** A message the rule accepts: what the window shows (`text`, exactly the signed text) and what is signed (`bytes`). */
@@ -116,9 +121,13 @@ const strictUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 // Solana's stricter reading (signed bytes are a transaction's twin, so what is shown must be all there is): besides
 // display-safe.ts's rule, every default-ignorable code point, the blank-looking characters (braille blank U+2800,
-// ideographic space U+3000, no-break space U+00A0, musical U+1D159) and every combining mark. Other chains keep
-// display-safe.ts's rule as it is.
-const SOLANA_UNSAFE = /[\p{Default_Ignorable_Code_Point}\u{2800}\u{3000}\u{a0}\u{1d159}\p{M}]/u;
+// ideographic space U+3000, no-break space U+00A0, musical U+1D159), and more than SOLANA_MAX_MARKS combining marks
+// on one base character (a stack that can hide what is under it; Hindi, Tamil, Thai and Arabic need at most two).
+// Other chains keep display-safe.ts's rule as it is.
+const SOLANA_UNSAFE = /[\p{Default_Ignorable_Code_Point}\u{2800}\u{3000}\u{a0}\u{1d159}]|\p{M}{3}/u;
+
+/** The most combining marks one base character may carry in a Solana message. */
+export const SOLANA_MAX_MARKS = 2;
 
 /** The bytes as text Journear shows on Solana, or null (not UTF-8, display-safe.ts refuses it, or SOLANA_UNSAFE). */
 function readableText(bytes: Uint8Array): string | null {
@@ -129,6 +138,27 @@ function readableText(bytes: Uint8Array): string | null {
     return null;
   }
   return isDisplaySafeText(text) && !SOLANA_UNSAFE.test(text) ? text : null;
+}
+
+/** Sign In With Solana's first line ends with this. */
+export const SOLANA_SIGN_IN_FIRST_LINE_END = ' wants you to sign in with your Solana account:';
+
+/**
+ * A Sign In With Solana message's first two lines (each without a trailing \r): the domain it signs in to (a leading
+ * http(s):// taken off; it may be empty) and the address line (null when there is none), or null when the first line
+ * doesn't end with SOLANA_SIGN_IN_FIRST_LINE_END. Any first line that does is a sign-in, whatever comes before it.
+ */
+export function solanaSignInLines(text: string): { readonly domain: string; readonly address: string | null } | null {
+  const lines = text.split('\n', 2).map((l) => l.replace(/\r$/u, ''));
+  const first = lines[0] ?? '';
+  if (!first.endsWith(SOLANA_SIGN_IN_FIRST_LINE_END)) return null;
+  return { domain: first.slice(0, -SOLANA_SIGN_IN_FIRST_LINE_END.length).replace(/^https?:\/\//u, ''), address: lines[1] ?? null };
+}
+
+/** A sign-in's address line must be exactly the user's address (a missing one included: it names no one else's). */
+function signInForOther(text: string, me: string): boolean {
+  const signIn = solanaSignInLines(text);
+  return signIn !== null && signIn.address !== me;
 }
 
 /** True when `needle` (non-empty) occurs in `bytes` at any offset. */
@@ -207,6 +237,7 @@ function offchain(bytes: Bytes, me: Uint8Array): SolanaMessageResult {
   if (text === null) return refuse('solana_message_not_text');
   if (format === 0 && !/^[\x20-\x7e]+$/u.test(text)) return refuse('solana_offchain_unsupported');
   if (count !== 1 || !bytesEqual(signers[0] as Uint8Array, me)) return refuse('solana_offchain_other_signers');
+  if (signInForOther(text, solanaAddress(me))) return refuse('solana_sign_in_other_address');
   return {
     ok: true,
     message: { form: 'offchain', version, applicationDomain: applicationDomain === null ? null : base58.encode(applicationDomain), format, text, bytes },
@@ -230,6 +261,7 @@ export function classifySolanaMessage(bytes: Uint8Array, me: string): SolanaMess
   if ((b[0] as number) < 0x20) return refuse('solana_message_not_text');
   const text = readableText(b);
   if (text === null) return refuse('solana_message_not_text');
+  if (signInForOther(text, me)) return refuse('solana_sign_in_other_address');
   return { ok: true, message: { form: 'text', text, bytes: b } };
 }
 

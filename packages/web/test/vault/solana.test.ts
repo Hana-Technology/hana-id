@@ -277,6 +277,19 @@ describe('solana_signMessage', () => {
     expect(s.t.browser.backend.solanaCalls).toHaveLength(0);
   });
 
+  it.each([
+    ['a sign-in for the user’s own address (CRLF)', (me: string) => `app.example wants you to sign in with your Solana account:\r\n${me}\r\n\r\nNonce: 1`],
+    ['Hindi', () => 'नमस्ते दुनिया'],
+    ['Thai', () => 'สวัสดีครับ ที่นี่'],
+    ['Arabic with vowel marks', () => 'مَرْحَبًا بِكُمْ'],
+  ])('signs %s', async (_, make) => {
+    const s = await session();
+    const bytes = utf8(make(s.addresses.solana));
+    const { reply } = await approvedMessage(s, m64(bytes));
+    const r = reply.result as { address: string; signature: string };
+    expect(ed25519.verify(base58.decode(r.signature), bytes, parseSolanaAddress(s.addresses.solana))).toBe(true);
+  });
+
   it('signs an off-chain message whose only signer is the user', async () => {
     const s = await session();
     const bytes = encodeSolanaOffchainMessageV1([parseSolanaAddress(s.addresses.solana)], 'Approve login');
@@ -312,6 +325,11 @@ describe('solana_signMessage', () => {
       [Uint8Array.from([0xff, ...utf8('solana offchain'), 2, 1, ...me, 0x68, 0x69]), 'solana_offchain_unsupported'],
       [encodeSolanaOffchainMessageV1([me, RECIPIENT], 'Hi'), 'solana_offchain_other_signers'],
       [encodeSolanaOffchainMessageV1([RECIPIENT], 'Hi'), 'solana_offchain_other_signers'],
+      [utf8('Ok \u0301\u0301\u0301'), 'solana_message_not_text'],
+      [utf8(`app.example wants you to sign in with your Solana account:\n${base58.encode(RECIPIENT)}\n\nNonce: 1`), 'solana_sign_in_other_address'],
+      [utf8(`app.example wants you to sign in with your Solana account:\r\n${base58.encode(RECIPIENT)}\r\n`), 'solana_sign_in_other_address'],
+      [utf8('app.example wants you to sign in with your Solana account:'), 'solana_sign_in_other_address'],
+      [encodeSolanaOffchainMessageV1([me], `app.example wants you to sign in with your Solana account:\n${base58.encode(RECIPIENT)}`), 'solana_sign_in_other_address'],
     ];
     for (const [bytes, reason] of cases) {
       const reply = await s.t.request('solana_signMessage', m64(bytes));

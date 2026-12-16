@@ -280,11 +280,20 @@ describe('the plain summary of a Solana message', () => {
     expect(signIn(line('app.example', '\r\n'))).toEqual({ headline: 'P wants you to sign in to app.example', warnings: [] });
     expect(signIn(line('http://app.example'))).toEqual({ headline: 'P wants you to sign in to app.example', warnings: [] });
     expect(signIn(line('app.example:8443'), 'https://app.example:8443')).toEqual({ headline: 'P wants you to sign in to app.example:8443', warnings: [] });
-    // A one-line sign-in, and one with no domain at all (a plain message: it signs in to nothing).
-    expect(signIn(enc('app.example wants you to sign in with your Solana account:'))).toEqual({ headline: 'P wants you to sign in to app.example', warnings: [] });
-    expect(signIn(enc(' wants you to sign in with your Solana account:\nx'))).toEqual({ headline: 'P wants you to sign a message', warnings: [] });
+    // One with no domain at all, for the user's address: a plain message (it signs in to nothing).
+    expect(signIn(enc(` wants you to sign in with your Solana account:\n${USER_ADDRESS}`))).toEqual({ headline: 'P wants you to sign a message', warnings: [] });
     // Not the first line's ending: a plain message.
     expect(signIn(enc('Hello\napp.example wants you to sign in with your Solana account:'))).toEqual({ headline: 'P wants you to sign a message', warnings: [] });
+  });
+
+  it('a sign-in for another address (or none) never reaches the window: refused in the rule’s words, CRLF or not', () => {
+    for (const bytes of [
+      enc(`app.example wants you to sign in with your Solana account:\n${OTHER.publicKey.toBase58()}\n\nNonce: 1`),
+      enc(`app.example wants you to sign in with your Solana account:\r\n${OTHER.publicKey.toBase58()}\r\n\r\nNonce: 1`),
+      enc('app.example wants you to sign in with your Solana account:'),
+    ]) {
+      expect(codeOf(() => decodeApprovalRequest(msgSubject(bytes)))).toBe(`unsupported: ${SOLANA_MESSAGE_REFUSALS.solana_sign_in_other_address}`);
+    }
   });
 
   it('an off-chain message whose body is a sign-in: the same sign-in headline', () => {

@@ -1633,8 +1633,8 @@ the vault before any popup, in the window on its own decode, and in the signer `
 address) signs exactly two forms, 1 to 65,535 bytes in all:
 
 - **Readable text**: valid UTF-8 and display-safe (`isDisplaySafeText`) with, on Solana only, no default-ignorable
-  code point, no blank-looking character (U+2800, U+3000, U+00A0, U+1D159) and no combining mark (other chains keep
-  the display-safe rule as it is), a first byte of 0x20 or more, not starting
+  code point, no blank-looking character (U+2800, U+3000, U+00A0, U+1D159) and no more than two combining marks in a
+  row (`SOLANA_MAX_MARKS`, D1110; other chains keep the display-safe rule as it is), a first byte of 0x20 or more, not starting
   with `hana-id`, not holding the user's raw 32-byte public key at any offset, and not accepted by the strict
   transaction decoder.
 - **An off-chain message** (`\xffsolana offchain`, version 0 or 1), parsed strictly to the specification's layout
@@ -1647,7 +1647,9 @@ Everything else is refused before any popup, 4100 with the approved words and it
 `solana_message_too_long`, `solana_message_not_text`, `solana_message_could_be_transaction` (holds the raw key, or
 decodes as a transaction), `solana_message_reserved` (starts with `hana-id`), `solana_offchain_unsupported` (the
 domain is there but the version, format or layout isn't one read; the older command-line "version 0" too),
-`solana_offchain_other_signers`. The window shows it as `personal_sign`: "{App} wants you to sign a message", the
+`solana_offchain_other_signers`, `solana_sign_in_other_address` (D1110: a Sign In With Solana message, text or
+off-chain body, whose second line, a trailing `\r` dropped, isn't exactly the user's address, a missing or empty one
+included; `solanaSignInLines`). The window shows it as `personal_sign`: "{App} wants you to sign a message", the
 text in full (an off-chain message's body only), the blue note that the signature counts everywhere; any first line
 ending " wants you to sign in with your Solana account:" (a trailing `\r` dropped, a leading `http(s)://` taken off
 the domain) gives EIP-4361's "{App} wants you to sign in to {domain}" and its amber line unless the domain is exactly

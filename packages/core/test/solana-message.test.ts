@@ -17,12 +17,14 @@ import { solanaAddress } from '../src/addresses.ts';
 import { toHex, utf8 } from '../src/bytes.ts';
 import { decodeSolanaMessage } from '../src/solana/codec.ts';
 import {
+  SOLANA_MAX_MARKS,
   SOLANA_MESSAGE_MAX_BYTES,
   SOLANA_MESSAGE_REFUSALS,
   SOLANA_OFFCHAIN_DOMAIN,
   type SolanaMessageRefusalReason,
   classifySolanaMessage,
   encodeSolanaOffchainMessageV1,
+  solanaSignInLines,
 } from '../src/solana/message.ts';
 import { signSolanaMessage, signSolanaTransfer } from '../src/solana/sign.ts';
 import { OTHER, PLAIN_LEGACY, PLAIN_V0, USER, USER_ADDRESS, USER_SEED, legacyWire, messageOf, transfer } from './solana-fixtures.ts';
@@ -101,11 +103,35 @@ describe('form A, readable text', () => {
     ['an ideographic space', 'Pay\u3000evil'],
     ['a no-break space', 'Pay\u00a0evil'],
     ['the musical null notehead', 'Hi\u{1d159}'],
-    ['a combining mark', 'e\u0301vil'],
-    ['an enclosing mark', 'Ok\u20dd'],
+    ['a combining grapheme joiner', 'e\u034fvil'],
+    ['a zero-width joiner', 'क्\u200dष'],
   ])('on Solana, refuses text with %s (stricter than the other chains)', (_, s) => {
     expect(reasonOf(text(s))).toBe('solana_message_not_text');
     expect(reasonOf(v1(s))).toBe('solana_message_not_text');
+  });
+
+  it.each([
+    ['Hindi', 'नमस्ते, यह संदेश पढ़कर हस्ताक्षर करें।'],
+    ['Tamil', 'வணக்கம், இந்த செய்தியைப் படித்து கையொப்பமிடுங்கள்.'],
+    ['Thai', 'สวัสดีครับ กรุณาอ่านข้อความนี้ก่อนลงชื่อ ที่นี่'],
+    ['Arabic', 'مرحبا، يرجى قراءة هذه الرسالة قبل التوقيع. شكراً'],
+    ['Arabic with vowel marks', 'مَرْحَبًا بِكُمْ، شُكْرًا لِلْقِرَاءَةِ'],
+    ['an accent written as a combining mark', 'Cafe\u0301 au lait'],
+    ['two marks on one letter (Vietnamese)', 'Vie\u0323\u0302t Nam'],
+  ])('on Solana, signs %s text (combining marks, at most two on one base character)', (_, s) => {
+    expect(/\p{M}/u.test(s)).toBe(true);
+    expect(reasonOf(text(s))).toBe('ok');
+    expect(reasonOf(v1(s))).toBe('ok');
+  });
+
+  it('on Solana, refuses three or more combining marks on one base character, in text and an off-chain body', () => {
+    expect(SOLANA_MAX_MARKS).toBe(2);
+    for (const s of ['e\u0301\u0302\u0303vil', 'ที่\u0e49', 'Hi \u0301\u0301\u0301', 'Z\u0351\u0352\u0353\u0354\u0355algo', 'Ok\u20dd\u20dd\u20dd']) {
+      expect(reasonOf(text(s)), s).toBe('solana_message_not_text');
+      expect(reasonOf(v1(s)), s).toBe('solana_message_not_text');
+    }
+    // Two stacks of two, side by side, are fine: the count is per base character.
+    expect(reasonOf(text('e\u0301\u0302e\u0301\u0302'))).toBe('ok');
   });
 
   it('a leading byte-order mark stays refused, in text and in an off-chain body (the decoder keeps it: ignoreBOM)', () => {
@@ -190,6 +216,7 @@ describe('form A, readable text', () => {
       solana_message_reserved: 'This message is in one of Journear Passport’s own signing domains and is never signed',
       solana_offchain_unsupported: 'Journear can’t read this kind of Solana off-chain message',
       solana_offchain_other_signers: 'Journear signs only Solana messages that your address alone signs',
+      solana_sign_in_other_address: 'This sign-in message is for another Solana address',
     });
     const r = classifySolanaMessage(new Uint8Array(0), USER_ADDRESS);
     expect(r).toEqual({ ok: false, reason: 'solana_message_empty', message: 'This Solana message is empty' });
@@ -198,6 +225,45 @@ describe('form A, readable text', () => {
   it('throws for an address that isn’t canonical', () => {
     expect(() => classifySolanaMessage(text('hi'), `1${USER_ADDRESS}`)).toThrow(/canonical/u);
     expect(() => classifySolanaMessage(text('hi'), base58.encode(new Uint8Array(31).fill(1)))).toThrow(/canonical/u);
+  });
+});
+
+describe('a Sign In With Solana message names the user’s own address', () => {
+  const siws = (address: string | null, nl = '\n', domain = 'app.example') => `${domain} wants you to sign in with your Solana account:${address === null ? '' : `${nl}${address}`}${nl}${nl}Nonce: 1`;
+  const OTHER_ADDRESS = OTHER.publicKey.toBase58();
+
+  it('signs one whose second line is exactly the user’s address, LF or CRLF, in text and an off-chain body', () => {
+    for (const nl of ['\n', '\r\n']) {
+      expect(reasonOf(text(siws(USER_ADDRESS, nl)))).toBe('ok');
+      expect(reasonOf(v1(siws(USER_ADDRESS, nl)))).toBe('ok');
+    }
+    expect(reasonOf(text(siws(USER_ADDRESS, '\n', 'https://evil_site.example')))).toBe('ok');
+  });
+
+  it.each([
+    ['another address', OTHER_ADDRESS, '\n'],
+    ['another address, CRLF', OTHER_ADDRESS, '\r\n'],
+    ['the user’s address with a space after it', `${USER_ADDRESS} `, '\n'],
+    ['the user’s address with a CR and a space', `${USER_ADDRESS} \r`, '\n'],
+    ['the user’s address in another case', USER_ADDRESS.toLowerCase(), '\n'],
+    ['no address at all, the line empty', '', '\n'],
+  ])('refuses one naming %s, before any window', (_, address, nl) => {
+    expect(reasonOf(text(siws(address, nl)))).toBe('solana_sign_in_other_address');
+    expect(reasonOf(v1(siws(address, nl)))).toBe('solana_sign_in_other_address');
+  });
+
+  it('refuses a one-line sign-in (no address line), and one with no domain; a later line saying it is no sign-in', () => {
+    expect(reasonOf(text(siws(null)))).toBe('solana_sign_in_other_address');
+    expect(reasonOf(text('app.example wants you to sign in with your Solana account:'))).toBe('solana_sign_in_other_address');
+    expect(reasonOf(text(` wants you to sign in with your Solana account:\n${OTHER_ADDRESS}`))).toBe('solana_sign_in_other_address');
+    expect(reasonOf(text(`Hello\napp.example wants you to sign in with your Solana account:\n${OTHER_ADDRESS}`))).toBe('ok');
+    expect(SOLANA_MESSAGE_REFUSALS.solana_sign_in_other_address).toBe('This sign-in message is for another Solana address');
+  });
+
+  it('solanaSignInLines reads the first two lines, each without its trailing CR', () => {
+    expect(solanaSignInLines(`https://a.example wants you to sign in with your Solana account:\r\n${USER_ADDRESS}\r\nmore`)).toEqual({ domain: 'a.example', address: USER_ADDRESS });
+    expect(solanaSignInLines('a.example wants you to sign in with your Solana account:')).toEqual({ domain: 'a.example', address: null });
+    expect(solanaSignInLines('a.example wants you to sign in with your Ethereum account:\nx')).toBeNull();
   });
 });
 

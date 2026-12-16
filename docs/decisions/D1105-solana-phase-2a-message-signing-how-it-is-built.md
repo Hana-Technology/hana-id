@@ -35,9 +35,10 @@
   8. **Stricter text on Solana only** (after the security review of PR 464): besides the display-safe rule, a Solana
      message (text or off-chain body) may hold no default-ignorable code point, no blank-looking character (U+2800,
      U+3000, U+00A0, U+1D159) and no combining mark (`solana_message_not_text`). Other chains keep today's rule.
+     (D1110: combining marks are allowed again, at most two in a row.)
   9. **Sign In With Solana is read by its first line's ending** (a trailing `\r` dropped): any domain before
      " wants you to sign in with your Solana account:" gives the sign-in headline, and the amber line unless the
-     domain is exactly the page's host.
+     domain is exactly the page's host. (D1110: and its second line must be the user's address, or it is refused.)
   10. **Tests against the official packages.** `@solana/offchain-messages` 8.6.0 is a devDependency of `@hana-id/core`
      only (as `@solana/web3.js` is), never in the vault. A tripwire test fails when `@solana/web3.js` reads a message
      version past 1, or the off-chain package one past 1.

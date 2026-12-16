@@ -2462,7 +2462,8 @@ exactly the bytes you sent. On Solana a message is signed the same way as a tran
 kinds, 1 to 65,535 bytes:
 
 - **Readable text**: plain text the user can read in the window, as it will be signed. Not text that starts with a
-  tab or a line break, holds invisible or direction-changing characters, or holds the user's raw public key bytes
+  tab or a line break, holds invisible or direction-changing characters, stacks three or more accent marks on one
+  letter, or holds the user's raw public key bytes
   (the address in base58 is fine).
 - **An off-chain message** (the `\xffsolana offchain` form, version 0 or 1) whose only signer is
   `hana.solana.address` and whose body is readable text. `hana.solana.offchainMessage(text)` builds a version 1 one for
@@ -2471,8 +2472,9 @@ kinds, 1 to 65,535 bytes:
 Anything else is refused before the window opens (`4100`, `data.reason` says why): `solana_message_empty`,
 `solana_message_too_long`, `solana_message_not_text` (bytes that aren't readable text: hex or binary messages aren't
 signed), `solana_message_could_be_transaction`, `solana_message_reserved`, `solana_offchain_unsupported`,
-`solana_offchain_other_signers` (a message others must also sign). A "Sign In With Solana" message (first line
-`example.com wants you to sign in with your Solana account:`) shows "{App} wants you to sign in to example.com", with
+`solana_offchain_other_signers` (a message others must also sign), `solana_sign_in_other_address` (a "Sign In With
+Solana" message whose second line isn't exactly `hana.solana.address`). A "Sign In With Solana" message (first line
+`example.com wants you to sign in with your Solana account:`, then the user's address) shows "{App} wants you to sign in to example.com", with
 a warning when that isn't your page's site. The window shows the whole text. A message is never signed automatically;
 call it in your click handler before any `await`:
 

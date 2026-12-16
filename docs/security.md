@@ -4139,8 +4139,9 @@ handshake removes the frame and closes its port, as `destroy()` does.
   (`solana/message.ts` `classifySolanaMessage`) in the vault before any popup, the window and the signer (from its
   own key's address) signs only:
   - **readable text**: 1 to 65,535 bytes, valid UTF-8 and display-safe with, on Solana only, no default-ignorable
-    code point, no blank-looking character (U+2800, U+3000, U+00A0, U+1D159) and no combining mark (other chains
-    keep the display-safe rule as it is), a first byte of 0x20 or more (no tab or line
+    code point, no blank-looking character (U+2800, U+3000, U+00A0, U+1D159) and no more than two combining marks in
+    a row (D1110: Hindi, Tamil, Thai and vowelled Arabic sign; a taller stack, which can hide the character under
+    it, is refused; other chains keep the display-safe rule as it is), a first byte of 0x20 or more (no tab or line
     break first), not starting with `hana-id`, accepted by no strict transaction decoder, and **not holding the user's
     raw 32-byte public key at any offset**. The last is the main rule: the network accepts a signature for a
     transaction only against a key listed in the signed bytes (signers are always in the message's own key list,
@@ -4160,7 +4161,10 @@ handshake removes the frame and closes its port, as `destroy()` does.
   Stellar sign a 32-byte hash with Ed25519); finding a readable 32-byte text that is one takes about 2^36 hashes. No
   loss today: the Solana key is its own key, so no NEAR or Stellar account of its public key is ever used. A "Sign In
   With Solana" message (any first line ending " wants you to sign in with your Solana account:") gets EIP-4361's
-  sign-in headline and its amber line unless the domain is exactly the page's host. The
+  sign-in headline and its amber line unless the domain is exactly the page's host, and is **refused** before any
+  window (`solana_sign_in_other_address`, "This sign-in message is for another Solana address"; D1110) unless its
+  second line (a trailing `\r` dropped) is exactly the user's address, so the user's signature can't be passed off
+  as another account's login; one with no address line is refused too. The
   window adds no network row (the signature counts everywhere: the blue note says so).
 - The approval popup decodes every Stellar operation field by field (`packages/core/src/decode/stellar.ts`; no
   operation is shown as raw XDR only). Account-control operations (a `setOptions` signer, threshold or master-weight

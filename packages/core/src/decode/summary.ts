@@ -27,6 +27,7 @@ import type { NearAction } from '../near/codec.ts';
 import { isNearAccountId } from '../addresses.ts';
 import { type ContractChain, DEMO_CHECK_IN_NAME, STELLAR_TESTNET_PASSPHRASE, verifiedContract } from '../verified-contracts.ts';
 import { isDemoCheckInCall } from '../demo-check-in.ts';
+import { solanaSignInLines } from '../solana/message.ts';
 import { type ReviewedNearAccounts, type ReviewedNearCall, REVIEWED_NEAR_CONTRACTS, REVIEWED_STAMP_TITLES, reviewedNearCall, reviewedNearMessage } from '../reviewed-near-calls.ts';
 import type { AbiValue } from './abi.ts';
 import type { DecodedApproval } from './request.ts';
@@ -1137,16 +1138,11 @@ function typedData(decoded: Extract<DecodedApproval, { kind: 'eip712' }>, me: st
 /** EIP-4361's first line: `${scheme?}${domain} wants you to sign in with your Ethereum account:`. */
 const SIWE_FIRST_LINE = /^(?:(https?):\/\/)?([A-Za-z0-9.-]+(?::[0-9]{1,5})?) wants you to sign in with your Ethereum account:$/u;
 /**
- * Sign In With Solana's first line ends with this. Any first line that does (a trailing \r dropped) is a sign-in,
- * whatever the domain before it looks like, so no spelling of the domain can skip the warning (solanaSignIn).
+ * The domain a Solana sign-in message signs in to (solana/message.ts solanaSignInLines: any first line ending
+ * " wants you to sign in with your Solana account:", so no spelling of the domain can skip the warning), or null.
  */
-const SIWS_FIRST_LINE_END = ' wants you to sign in with your Solana account:';
-
-/** The domain a Solana message's first line signs in to (a leading http(s):// dropped), or null if it is no sign-in. */
 function solanaSignIn(text: string): string | null {
-  const first = (text.split('\n', 1)[0] ?? '').replace(/\r$/u, '');
-  if (!first.endsWith(SIWS_FIRST_LINE_END)) return null;
-  const domain = first.slice(0, -SIWS_FIRST_LINE_END.length).replace(/^https?:\/\//u, '');
+  const domain = solanaSignInLines(text)?.domain ?? '';
   return domain === '' ? null : domain;
 }
 

@@ -4171,8 +4171,11 @@ handshake removes the frame and closes its port, as `destroy()` does.
   own key's address) signs only:
   - **readable text**: 1 to 65,535 bytes, valid UTF-8 and display-safe with, on Solana and Sui (D1112), no default-ignorable
     code point, no blank-looking character (U+2800, U+3000, U+00A0, U+1D159), no `\r` but before `\n`, no enclosing
-    (`\p{Me}`) or overlay mark (U+0334–U+0338, U+20D2–U+20D3, U+20D8–U+20DA, U+20E5–U+20E6, U+20EA–U+20EB: they
-    strike through or deface a letter) and no more than three combining marks in a row (D1110, three since D1119:
+    (`\p{Me}`) or overlay mark (every code point of canonical combining class 1, Overlay, at any count: they strike
+    through or deface a letter; `SOLANA_OVERLAY_MARKS`, generated from Unicode 17.0's data, not picked by hand, since
+    a hand-made list missed U+1CD4, U+1CE2–U+1CE8, U+10A39, U+16AF0–U+16AF4, U+1BC9E and U+1D167–U+1D169; JavaScript
+    has no regex property for the class, so a test derives class 1 from the runtime's normalization data and fails
+    when the runtime knows a class-1 mark the list lacks; the list is static, so every browser refuses the same marks) and no more than three combining marks in a row (D1110, three since D1119:
     Hindi, with a nukta, a vowel sign and an anusvara on one letter, Tamil, Thai and vowelled Arabic sign; a taller stack, which can hide the character under it, is refused, other joining
     characters counted with the marks; the other chains keep the display-safe rule as it is), a first byte of 0x20 or more (no tab or line
     break first), not starting with `hana-id`, accepted by no strict transaction decoder, and **not holding the user's
@@ -4322,7 +4325,7 @@ into one). Off,
   on Sui: one rule on every chain, and it guards a later check of a statement with Sui's ordinary "verify personal
   message" call; any new signing domain for the Sui key must start with `hana-id`), and readable by **Solana's strict
   text rule, the same function** (`solana/message.ts` `readableText`: display-safe, no default-ignorable code point,
-  no blank-looking character, no lone `\r`, no enclosing or overlay mark, at most `SOLANA_MAX_MARKS`, three, combining marks
+  no blank-looking character, no lone `\r`, no enclosing or overlay mark (combining class 1), at most `SOLANA_MAX_MARKS`, three, combining marks
   in a row), so Tamil, Hindi, Thai and Arabic sign and a stack or blank that hides text is refused. Unreadable bytes
   are **refused, not shown as hex** (D1112 point 2: safe from the transaction trick here, but the user can't read
   them; easy to loosen if a partner needs it). A message whose letters, over the whole text, hold the Sui sign-in

@@ -28,6 +28,11 @@
 // in the run's log folder (.secrets/<env>/runs/<run id>/, D1086; the CLI's run record, lib/run-record.ts, names it and
 // keeps the run's events beside it for the deploy console); a known refusal text fails the step whatever its exit code ("Deploy refused", a gen's
 // "placeholder" or ": off", the admin's gen without "feed and watcher: on").
+//
+// `--strict` (D1094: one rehearsal before deploy console phase 2) gives each Worker's `wrangler deploy` wrangler's
+// `--strict` and runs the deploys piped instead of on the terminal (wrangler stops on --strict only when it can't ask):
+// a Worker changed outside our deploy then stops its step with nothing uploaded (`judgeStrictDeploy`), and the resume
+// it prints has no --strict, so wrangler asks on the terminal as usual. Without the flag nothing changes.
 import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, createWriteStream, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { constants as osConstants } from 'node:os';
@@ -43,7 +48,7 @@ import { mainAccountEnv, watchdogAccountEnv } from './cloudflare-account.ts';
 import { GROUPS, d1Targets, pendingMigrations } from './deploy-check.ts';
 import { type OnEvent, type RunEvent, newRunId, resolveLogDir, runLogDir, safeOnEvent } from './run-record.ts';
 
-export const DEPLOY_ENV_USAGE = `Usage: pnpm deploy:env <env> [--dry-run] [--yes] [--from <step> | --only <step,…>] [--skip-verify-check "<reason>"]
+export const DEPLOY_ENV_USAGE = `Usage: pnpm deploy:env <env> [--dry-run] [--yes] [--from <step> | --only <step,…>] [--skip-verify-check "<reason>"] [--strict]
   Deploys every Worker of envs/<env>.json (testnet only) from this checkout, in the runbook's order, then checks
   them (docs/operations.md "One-command deploy"). Migrations, contracts and secrets stay manual: it stops before the
   first deploy when one is due.
@@ -53,6 +58,8 @@ export const DEPLOY_ENV_USAGE = `Usage: pnpm deploy:env <env> [--dry-run] [--yes
   --only <s,…> deploy only these steps (comma-separated or repeated)
   --skip-verify-check "<reason>"  deploy without a recorded \`pnpm verify --full\` pass on this tree; the reason is
               printed and kept in the summary
+  --strict    the strict rehearsal (docs/operations.md "Strict rehearsal"): each Worker's \`wrangler deploy --strict\`,
+              run without a terminal, so a Worker changed outside our deploy stops its step, nothing uploaded
   After a pass whose check of every piece ran, it tags the commit <env>-<yyyy-mm-dd> (b, c… for the day's next) and
   pushes the tag to origin (never --force).
   Steps: ${['files', 'api', 'pages', 'email-issuer', 'console', 'console-auth', 'admin', 'demo', 'stamps', 'watchdog', 'check', 'check-watchdog', 'check-near-reviewed'].join(', ')}`;
@@ -93,7 +100,15 @@ export interface RunResult {
   unseen?: boolean;
 }
 
-export type Verdict = { ok: true; note?: string } | { ok: false; why: string; pending?: string[] };
+/** A deploy step that wrangler's `--strict` stopped: the Worker that got nothing, why, and whether an earlier deploy of the step went out. */
+export interface StrictStop {
+  worker: string;
+  reason: string;
+  /** True when an earlier `wrangler deploy` of the same step finished (pages: the vault, before the sign-in pages). */
+  partly: boolean;
+}
+
+export type Verdict = { ok: true; note?: string } | { ok: false; why: string; pending?: string[]; strict?: StrictStop };
 
 export interface Step {
   id: string;
@@ -178,6 +193,39 @@ export function judgeDeploy(r: RunResult, deploys: number): Verdict {
     return { ok: false, why: `wrangler did not print "Current Version ID:"${of}, so it did not finish${deploys > 1 ? ' them all' : ''} (a question answered "no", exit ${r.code})` };
   }
   return v;
+}
+
+/**
+ * With `--strict` (deploy:env's strict rehearsal): what wrangler 4.151.1 prints when strict mode stops a deploy before
+ * its upload (`getDeployConfirmFunction`: no terminal and `--strict`, exit 1), and the warnings before it that say why.
+ * The deploy wrapper names the Worker first (`strictDeployLine` of @hana-id/env/local-build); demo and stamps run
+ * wrangler directly, so their step's own name stands in.
+ */
+export const STRICT_ABORTED = /Aborting the upload operation because of conflicts/u;
+export const STRICT_WORKER = /^Strict deploy of Worker (\S+?):/gmu;
+export const STRICT_REASONS: readonly (readonly [RegExp, string])[] = [
+  [/set via the Cloudflare Dashboard/u, 'it was last changed in the Cloudflare dashboard, and its settings there differ from this deploy'],
+  [/last updated via the script API/u, 'it was last updated through the script API, not by wrangler deploy'],
+  [/conflicts? with (?:an )?existing remote secrets?/u, 'a variable or binding of this deploy has the name of one of its secrets'],
+  [/already exist and belong to different workers/u, 'a Workflow of this deploy belongs to another Worker'],
+];
+
+/** The plain message of a strict stop. */
+export const strictStopWhy = (worker: string): string => `wrangler stopped this step because of a change made outside our deploy (strict mode). Nothing was uploaded for ${worker}.`;
+
+/**
+ * A deploy step's verdict under `--strict`: wrangler's strict stop first (exit 1), named as a strict stop with the
+ * Worker and why; anything else as `judgeDeploy`. `fallback`: what to call the Worker when the wrapper didn't name it.
+ */
+export function judgeStrictDeploy(r: RunResult, deploys: number, fallback: string): Verdict {
+  const at = r.output.search(STRICT_ABORTED);
+  if (at < 0 || lineOf(r.output, DEPLOY_REFUSED)) return judgeDeploy(r, deploys);
+  const before = r.output.slice(0, at);
+  const named = [...before.matchAll(STRICT_WORKER)].at(-1)?.[1];
+  const worker = named ?? fallback;
+  const reason = STRICT_REASONS.find(([re]) => re.test(before))?.[1] ?? 'wrangler\'s warning is just above its "Aborting the upload operation" line in the step\'s log';
+  const partly = (before.match(DEPLOY_DONE) ?? []).length > 0;
+  return { ok: false, why: strictStopWhy(worker), strict: { worker, reason, partly } };
 }
 
 /** The admin's gen: as any gen, and with a usage ledger it must print "feed and watcher: on". */
@@ -312,7 +360,7 @@ export const hasReviewedNear = (env: string): boolean => Object.keys(REVIEWED_NE
  * Every step for the env, in order, each skipped (with why) when the manifest has no such piece. The stamps site's
  * public key comes from the manifest (`near.demoStampsPublishableKey`, D958). `treeClean`: whether git status is empty.
  */
-export function planSteps(m: Manifest, o: { treeClean: () => boolean; fetch?: typeof fetch; sleep?: (ms: number) => Promise<void> }): Step[] {
+export function planSteps(m: Manifest, o: { treeClean: () => boolean; fetch?: typeof fetch; sleep?: (ms: number) => Promise<void>; strict?: boolean }): Step[] {
   const env = m.name;
   const steps: Step[] = [];
   // Every command on the API's Cloudflare account names it when the manifest does (CLOUDFLARE_ACCOUNT_ID, 2026-12-09:
@@ -322,8 +370,10 @@ export function planSteps(m: Manifest, o: { treeClean: () => boolean; fetch?: ty
   const main = mainAccountEnv(m, {});
   const wd = watchdogAccountEnv(m, {});
   const ledger = m.usage !== undefined;
-  const add = (id: string, title: string, kind: StepKind, c: Cmd | null, skip: string | null, judge: (r: RunResult) => Verdict = kind === 'deploy' ? (r) => judgeDeploy(r, 1) : (r) => judgeCommand(r, kind, { ledger })) =>
-    steps.push({ id, title, kind, cmd: c, skip, judge, terminal: kind === 'deploy' });
+  const strict = o.strict === true;
+  // With --strict every deploy step runs piped (no terminal): wrangler's --strict stops a deploy only when it can't ask.
+  const add = (id: string, title: string, kind: StepKind, c: Cmd | null, skip: string | null, judge: (r: RunResult) => Verdict = kind === 'deploy' ? (strict ? (r) => judgeStrictDeploy(r, 1, `the ${id} Worker`) : (r) => judgeDeploy(r, 1)) : (r) => judgeCommand(r, kind, { ledger })) =>
+    steps.push({ id, title, kind, cmd: c, skip, judge, terminal: kind === 'deploy' && !strict });
   const missing = (what: string) => `envs/${env}.json has no ${what}`;
 
   add('install', 'install (frozen lockfile)', 'prep', cmd(pnpm('install', '--frozen-lockfile')), null);
@@ -359,7 +409,9 @@ export function planSteps(m: Manifest, o: { treeClean: () => boolean; fetch?: ty
   add('migrations-ledger', 'pending migrations: Neon usage ledger', 'preflight', cmd(pnpm('--filter', '@hana-id/scripts', 'run', 'usage-migrate', env)), m.usage ? null : missing('usage block'), judgeLedgerList(env));
   add('reviewed-near-before', 'reviewed NEAR contracts (before the pages)', 'preflight', cmd(pnpm('--filter', '@hana-id/scripts', 'run', 'deploy-check', env, '--only', 'near-reviewed')), hasReviewedNear(env) ? null : `core records no reviewed NEAR contracts for ${env}`, (r) => judgeCommand(r, 'check'));
 
-  const deploy = (app: string, script = 'deploy') => pnpm('--filter', `@hana-id/${app}`, 'run', script);
+  // --strict: `--strict` appended (pnpm passes it to the script's last command: the wrapper, or demo's and stamps' own
+  // `wrangler deploy`); the pages' script runs two deploys, so it has its own strict twin, `deploy:pages:strict`.
+  const deploy = (app: string, script = 'deploy') => (!strict ? pnpm('--filter', `@hana-id/${app}`, 'run', script) : script === 'deploy:pages' ? pnpm('--filter', `@hana-id/${app}`, 'run', 'deploy:pages:strict') : pnpm('--filter', `@hana-id/${app}`, 'run', script, '--strict'));
   add('files', 'deploy files', 'deploy', cmd(deploy('files'), main), genSkip.files);
   add('api', 'deploy api', 'deploy', cmd(deploy('api'), main), null);
   const pagesSkip = m.vaultOrigin && m.authOrigin ? null : missing('vaultOrigin and authOrigin');
@@ -376,7 +428,7 @@ export function planSteps(m: Manifest, o: { treeClean: () => boolean; fetch?: ty
     judge: () => ({ ok: true }),
     terminal: false,
   });
-  add('pages', 'deploy pages (vault, then sign-in)', 'deploy', cmd(deploy('api', 'deploy:pages'), main), pagesSkip, (r) => judgeDeploy(r, 2));
+  add('pages', 'deploy pages (vault, then sign-in)', 'deploy', cmd(deploy('api', 'deploy:pages'), main), pagesSkip, strict ? (r) => judgeStrictDeploy(r, 2, 'the vault Worker') : (r) => judgeDeploy(r, 2));
   add('email-issuer', 'deploy email-issuer', 'deploy', cmd(deploy('email-issuer'), main), genSkip['email-issuer']);
   add('console', 'deploy console', 'deploy', cmd(deploy('console'), main), genSkip.console);
   add('console-auth', 'deploy console-auth', 'deploy', cmd(deploy('console-auth'), main), genSkip['console-auth']);
@@ -779,9 +831,23 @@ export function verifyLines(stamp: Stamp): string[] {
 /** Shell variables that change where a deploy goes or who it acts as; the plan names any that are set (never values). */
 export const NOTED_VARIABLES = ['HANA_STAMPS_ORIGIN', 'HANA_DEMO_ORIGIN', 'HANA_DEMO_PUBLISHABLE_KEY', 'CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_TOKEN'] as const;
 
+/**
+ * What the plan says with `--strict` (D1094's rehearsal): wrangler 4.151.1's `--strict` stops a deploy only when it can't
+ * ask, so the deploys run piped; two of its questions have no strict stop and are then answered yes.
+ */
+export const STRICT_PLAN_LINES: readonly string[] = [
+  '',
+  '!!! --strict: every Worker deploy runs `wrangler deploy --strict` without a terminal, so wrangler asks nothing.',
+  '    A Worker changed outside our deploy (in the dashboard, through the script API, a secret with the name of one of',
+  '    our settings, a Workflow of another Worker) stops its step: nothing uploaded for it, the run stops there.',
+  '    Two questions have no strict stop and are answered yes without a terminal: a gradual rollout in progress is',
+  '    replaced, and a custom domain or DNS record on another Worker is taken over. Use it only as the strict',
+  '    rehearsal says (docs/operations.md "Strict rehearsal (D1094)").',
+];
+
 /** Runs deploy:env; returns the exit code (0: every step passed and the checks say every piece runs this commit). */
 export async function deployEnv(argv: readonly string[], deps: DeployEnvDeps = {}): Promise<number> {
-  const args = parseCli(argv, { booleans: ['dry-run', 'yes'], strings: ['from', 'skip-verify-check'], multiple: ['only'] });
+  const args = parseCli(argv, { booleans: ['dry-run', 'yes', 'strict'], strings: ['from', 'skip-verify-check'], multiple: ['only'] });
   if (args.positionals.length !== 1) throw new CliError('Name one env');
   const env = args.positionals[0]!;
   if (!/^[a-z0-9-]+$/u.test(env)) throw new CliError(`Invalid env name: ${env}`);
@@ -793,6 +859,7 @@ export async function deployEnv(argv: readonly string[], deps: DeployEnvDeps = {
   const skipVerify = args.str('skip-verify-check');
   if (skipVerify !== undefined && skipVerify.trim() === '') throw new CliError('--skip-verify-check needs a reason');
   const dryRun = args.flag('dry-run');
+  const strict = args.flag('strict');
 
   const log = deps.log ?? ((l: string) => console.log(l));
   const git = deps.git ?? gitIn(repoRoot);
@@ -820,10 +887,10 @@ export async function deployEnv(argv: readonly string[], deps: DeployEnvDeps = {
   // The run's events (D1086): none for a dry run, which changes nothing and leaves no record.
   // A run with no testnet manifest leaves no record either (PR 441's review, L5: a mistyped env writes nothing).
   const emit: OnEvent = dryRun || !pre.manifest ? () => undefined : safeOnEvent(deps.onEvent);
-  const flags = [...(args.flag('yes') ? ['--yes'] : []), ...(from !== undefined ? [`--from ${from}`] : []), ...(only.length ? [`--only ${only.join(',')}`] : []), ...(skipVerify !== undefined ? ['--skip-verify-check'] : [])];
+  const flags = [...(args.flag('yes') ? ['--yes'] : []), ...(from !== undefined ? [`--from ${from}`] : []), ...(only.length ? [`--only ${only.join(',')}`] : []), ...(skipVerify !== undefined ? ['--skip-verify-check'] : []), ...(strict ? ['--strict'] : [])];
   emit({ type: 'run-started', command: 'deploy:env', env, head: pre.head, flags });
   const treeClean = () => git1(git, ['status', '--porcelain=v1', '--untracked-files=normal']) === '';
-  const steps = pre.manifest ? selectSteps(planSteps(pre.manifest, { treeClean, ...(deps.fetch ? { fetch: deps.fetch } : {}), ...(deps.sleep ? { sleep: deps.sleep } : {}) }), { ...(from !== undefined ? { from } : {}), ...(only.length ? { only } : {}) }) : [];
+  const steps = pre.manifest ? selectSteps(planSteps(pre.manifest, { treeClean, ...(deps.fetch ? { fetch: deps.fetch } : {}), ...(deps.sleep ? { sleep: deps.sleep } : {}), ...(strict ? { strict } : {}) }), { ...(from !== undefined ? { from } : {}), ...(only.length ? { only } : {}) }) : [];
   const build = pre.head ? `${pre.head.slice(0, 12)}` : '?';
 
   // The plan.
@@ -837,8 +904,9 @@ export async function deployEnv(argv: readonly string[], deps: DeployEnvDeps = {
   if (noted.length) log(`  shell:    set here, and passed to every command: ${noted.join(', ')} (values not shown): check they are meant for ${env}`);
   for (const n of pre.notes) log(`  note:     ${n}`);
   for (const w of pre.warnings) log(`\n!!! WARNING: ${w}\n`);
+  if (strict) for (const l of STRICT_PLAN_LINES) log(l);
   if (steps.length) {
-    log('\nSteps (in order; a step stops the run when it fails; deploys run on the terminal):');
+    log(strict ? '\nSteps (in order; a step stops the run when it fails; deploys run without a terminal, with --strict):' : '\nSteps (in order; a step stops the run when it fails; deploys run on the terminal):');
     for (const l of planListing(steps)) log(l);
   }
   if (pre.refusals.length) {
@@ -876,7 +944,7 @@ export async function deployEnv(argv: readonly string[], deps: DeployEnvDeps = {
   const t0 = now();
   const results = new Map<string, { result: string; ms: number }>();
   const deployed: string[] = [];
-  let failed: { step: Step; why: string; pending?: string[] } | null = null;
+  let failed: { step: Step; why: string; pending?: string[]; strict?: StrictStop } | null = null;
   let rollback: string | null = null;
   /** Why the checkout isn't the one planned any more, or null (M1 of PR 188's review). */
   const drift = (): string | null => {
@@ -924,8 +992,8 @@ export async function deployEnv(argv: readonly string[], deps: DeployEnvDeps = {
       if (s.kind === 'deploy') deployed.push(s.id);
       log(`   pass   ${s.title} (${fmt(ms)})${v.note ? `: ${v.note}` : ''}`);
     } else {
-      results.set(s.id, { result: s.kind === 'deploy' ? 'FAIL (may be partly deployed)' : 'FAIL', ms });
-      failed = { step: s, why: v.why, ...(v.pending ? { pending: v.pending } : {}) };
+      results.set(s.id, { result: s.kind !== 'deploy' ? 'FAIL' : v.strict && !v.strict.partly ? 'FAIL (strict mode: nothing uploaded)' : 'FAIL (may be partly deployed)', ms });
+      failed = { step: s, why: v.why, ...(v.pending ? { pending: v.pending } : {}), ...(v.strict ? { strict: v.strict } : {}) };
       log(`   FAIL   ${s.title} (${fmt(ms)}): ${v.why}`);
     }
     emit({ type: 'step-ended', step: s.id, kind: s.kind, verdict: v.ok ? 'pass' : 'fail', ms, ...(v.ok ? (v.note ? { why: v.note } : {}) : { why: v.why }), ...(s.cmd ? { log: logName } : {}) });
@@ -957,11 +1025,11 @@ export async function deployEnv(argv: readonly string[], deps: DeployEnvDeps = {
     say(`FAILED at ${failed.step.id}: ${failed.why}`);
     if (failed.pending) {
       say(`Nothing was deployed: migrations are manual by design. Apply them from this checkout first, as the runbook says (docs/operations.md "Checking a deploy", "Migrations: apply from the deployed commit", and the section of each migration), then run this again:`);
-      resume = `corepack pnpm deploy:env ${env}${resumeFlags({ only, from, skipVerify })}`;
+      resume = `corepack pnpm deploy:env ${env}${resumeFlags({ only, from, skipVerify, strict })}`;
       say(`  ${resume}`);
     } else if (deployed.length === 0 && !partly && failed.step.kind !== 'deploy' && failed.step.kind !== 'check') {
       say('Nothing was deployed by this run. Fix the cause, then run the same command again:');
-      resume = `corepack pnpm deploy:env ${env}${resumeFlags({ only, from, skipVerify })}`;
+      resume = `corepack pnpm deploy:env ${env}${resumeFlags({ only, from, skipVerify, strict })}`;
       say(`  ${resume}`);
     } else {
       say(deployed.length ? `Deployed by this run, on ${build}: ${deployed.join(', ')}.` : partly ? 'No deploy step of this run finished.' : 'Nothing was deployed by this run.');
@@ -972,8 +1040,12 @@ export async function deployEnv(argv: readonly string[], deps: DeployEnvDeps = {
       // The read before the pages resumes with the pages (it runs again with them).
       const at = failed.step.id === RELAY_ROUTE_STEP ? 'pages' : failed.step.id;
       const remaining = rest.slice(Math.max(0, rest.indexOf(at)));
-      say('Resume, once the cause is fixed (from the same checkout, on the same commit):');
-      resume = `corepack pnpm deploy:env ${env}${only.length ? ` --only ${remaining.join(',')}` : ` --from ${at}`}${resumeFlags({ skipVerify })}`;
+      if (failed.strict) {
+        // A strict stop resumes without --strict: wrangler then shows the change on the terminal and asks, as always.
+        say(`What wrangler found: ${failed.strict.reason}.`);
+        say('Resume without --strict: wrangler then shows you that change on the terminal and asks before it overwrites it, as in every deploy (from the same checkout, on the same commit):');
+      } else say('Resume, once the cause is fixed (from the same checkout, on the same commit):');
+      resume = `corepack pnpm deploy:env ${env}${only.length ? ` --only ${remaining.join(',')}` : ` --from ${at}`}${resumeFlags({ skipVerify, strict: strict && !failed.strict })}`;
       say(`  ${resume}`);
       const back = [...deployed, ...(partly ? [partly] : [])].reverse();
       if (back.length) say(`Or roll back these, newest first: ${back.join(', ')}${rollback ? `, to ${rollback}` : ''} (docs/operations.md "One-command deploy", "If it stops": each Worker's \`wrangler rollback\`).`);
@@ -1156,11 +1228,12 @@ export function deployTag(o: { git: GitRun; write: GitWrite; env: string; head: 
 }
 
 /** The flags a resume repeats. */
-function resumeFlags(o: { only?: string[]; from?: string | undefined; skipVerify?: string | undefined }): string {
+function resumeFlags(o: { only?: string[]; from?: string | undefined; skipVerify?: string | undefined; strict?: boolean }): string {
   const parts: string[] = [];
   if (o.only?.length) parts.push(`--only ${o.only.join(',')}`);
   if (o.from !== undefined) parts.push(`--from ${o.from}`);
   if (o.skipVerify !== undefined) parts.push(`--skip-verify-check ${sh(o.skipVerify.trim())}`);
+  if (o.strict) parts.push('--strict');
   return parts.length ? ` ${parts.join(' ')}` : '';
 }
 

@@ -39,18 +39,21 @@ export function localBuild(git: Git = runGit): LocalBuild {
 /**
  * The wrapper's arguments (D931, after PR 159's second review): an allowlist, so nothing on the command line can change
  * which config wrangler deploys or the vars it carries. At most one `-c`/`--config <file>` (or `--config=<file>`),
- * `--require-migrations <D1 binding>:<NNNN_name.sql>` (an app's deploy script names it), and `--dry-run`. Anything else
- * (`--var`, `--define`, `--env`, `--cwd`, `--secrets-file`, `--script`, a positional entry, a second `-c`, …) is
- * refused, since wrangler would act on it after the check.
+ * `--require-migrations <D1 binding>:<NNNN_name.sql>` (an app's deploy script names it), `--dry-run`, and `--strict`
+ * (passed on to wrangler: with no terminal, wrangler then stops before the upload instead of overwriting a change made
+ * outside the deploy; `deploy:env <env> --strict` runs its deploys that way). Anything else (`--var`, `--define`,
+ * `--env`, `--cwd`, `--secrets-file`, `--script`, a positional entry, a second `-c`, …) is refused, since wrangler would
+ * act on it after the check.
  */
 export interface DeployArgs {
   config: string | undefined;
   migrations: { binding: string; required: string } | undefined;
   dryRun: boolean;
+  strict: boolean;
 }
 
 export function parseDeployArgs(argv: readonly string[]): DeployArgs | string {
-  const out: DeployArgs = { config: undefined, migrations: undefined, dryRun: false };
+  const out: DeployArgs = { config: undefined, migrations: undefined, dryRun: false, strict: false };
   for (let k = 0; k < argv.length; k++) {
     const a = argv[k]!;
     let value: string | undefined;
@@ -64,8 +67,11 @@ export function parseDeployArgs(argv: readonly string[]): DeployArgs | string {
     } else if (a === '--dry-run') {
       out.dryRun = true;
       continue;
+    } else if (a === '--strict') {
+      out.strict = true;
+      continue;
     } else {
-      return `refused: ${a.split('=')[0]} isn't taken here: the wrapper deploys exactly the env's generated config, with its own vars (only -c <file> and --dry-run)`;
+      return `refused: ${a.split('=')[0]} isn't taken here: the wrapper deploys exactly the env's generated config, with its own vars (only -c <file>, --dry-run and --strict)`;
     }
     if (value === undefined || value === '' || value.startsWith('-')) return 'refused: -c/--config needs a file';
     if (out.config !== undefined) return 'refused: one -c/--config only';
@@ -181,12 +187,18 @@ export function wranglerEnvProblem(env: NodeJS.ProcessEnv, dirs: readonly string
   return null;
 }
 
-/** `wrangler deploy -c <absolute config> [--dry-run] --var HANA_BUILD:<id>`. */
-export function stampedDeployArgv(id: string, configPath: string, dryRun = false): string[] {
+/** `wrangler deploy -c <absolute config> [--dry-run] [--strict] --var HANA_BUILD:<id>`. */
+export function stampedDeployArgv(id: string, configPath: string, dryRun = false, strict = false): string[] {
   if (!parseBuildId(id)) throw new Error('Not a build id');
   if (!isAbsolute(configPath)) throw new Error('The config path must be absolute');
-  return ['deploy', '-c', configPath, ...(dryRun ? ['--dry-run'] : []), '--var', `${BUILD_VAR}:${id}`];
+  return ['deploy', '-c', configPath, ...(dryRun ? ['--dry-run'] : []), ...(strict ? ['--strict'] : []), '--var', `${BUILD_VAR}:${id}`];
 }
+
+/**
+ * What the wrapper prints before a `--strict` deploy, naming the Worker (the config's `name`), so a stop can say which
+ * Worker got nothing (`deploy:env`'s judge reads it).
+ */
+export const strictDeployLine = (name: string): string => `Strict deploy of Worker ${name}: wrangler uploads nothing if it was changed outside our deploy`;
 
 export interface StampedDeployDeps {
   build?: () => LocalBuild;
@@ -246,7 +258,8 @@ export function stampedDeploy(argv: readonly string[], deps: StampedDeployDeps =
   }
   const build = (deps.build ?? localBuild)();
   log(`Build ${build.id} (HEAD ${build.head})${build.dirty ? ': the tree has uncommitted changes, so this deploy is stamped -dirty' : ''}`);
-  return (deps.wrangler ?? runWrangler)(stampedDeployArgv(build.id, path, args.dryRun), clean);
+  if (args.strict) log(strictDeployLine(typeof config.name === 'string' ? config.name : '(no name)'));
+  return (deps.wrangler ?? runWrangler)(stampedDeployArgv(build.id, path, args.dryRun, args.strict), clean);
 }
 
 const defaultRequireMigrations = (i: { configPath: string; config: Record<string, unknown>; binding: string; required: string; env: NodeJS.ProcessEnv }): string | null => requireMigrations(i);

@@ -5,10 +5,12 @@
 // the first deploy; known refusal texts fail a step whatever its exit status; --from, --only, --dry-run, --yes and
 // --skip-verify-check; the checkout checked before every deploy and check; and the real runners, on `node -e` only.
 import { existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { manifestPath, repoRoot } from '@hana-id/env';
 import { LOCAL_D1_PLACEHOLDER, adminFeedLine, rehearsalLine, usageCaptureLine } from '@hana-id/env/gen-report';
+import { strictDeployLine } from '@hana-id/env/local-build';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Stamp } from '../verify-stamp.mjs';
 import { CliError } from '../lib/cli.ts';
@@ -32,6 +34,9 @@ import {
   judgeLedgerList,
   UNSEEN_NOTE,
   judgeDeploy,
+  judgeStrictDeploy,
+  STRICT_PLAN_LINES,
+  strictStopWhy,
   localDay,
   plainText,
   showCmd,
@@ -514,6 +519,118 @@ describe('deploy:env: a deploy counts only with wrangler\'s "Current Version ID:
     expect(judgeDeploy({ code: 1, output: 'Deploy refused: x' }, 1).ok).toBe(false);
     expect(judgeDeploy({ code: 0, output: '', unseen: true }, 1)).toEqual({ ok: true, note: UNSEEN_NOTE });
     expect(judgeDeploy({ code: 0, output: `${DONE_ONCE}Aborting deploy...` }, 1).ok).toBe(false);
+  });
+});
+
+describe('deploy:env --strict: the strict rehearsal (D1094)', () => {
+  /** MANUAL with --strict: each deploy gets `--strict` (the pages their strict twin); nothing else changes. */
+  const STRICT_MANUAL = MANUAL.map((c) => (c.endsWith(' run deploy:pages') ? `${c}:strict` : / run deploy$/u.test(c) ? `${c} --strict` : c));
+  /** What wrangler 4.151.1 prints when --strict stops a deploy (piped), after the wrapper's line naming the Worker. */
+  const stopped = (worker: string | null, warning: string) =>
+    `Build 6576104a9541 (HEAD ${HEAD})\n${worker ? `${strictDeployLine(worker)}\n` : ''}▲ [WARNING] ${warning}\n\n✘ [ERROR] Aborting the upload operation because of conflicts. To override and upload anyway, remove the \`--strict\` flag\n`;
+  const SCRIPT_API = 'You are about to upload a Worker that was last updated via the script API.\nEdits that have been made via the script API will be overridden by your local code and config.';
+  const strictOutput = (c: Cmd): RunResult | undefined => {
+    const s = c.argv.join(' ');
+    const done = 'Current Version ID: 0b6f2c1e-0000-4000-8000-000000000000\n';
+    if (s.endsWith('run deploy:pages:strict')) return { code: 0, output: done + done };
+    if (/ run deploy --strict$/u.test(s)) return { code: 0, output: done };
+    return undefined;
+  };
+
+  it('without --strict nothing changes: the same commands, all deploys on the terminal, no strict line, no --strict flag', async () => {
+    const h = await harness([ENV, '--yes']);
+    expect(h.code).toBe(0);
+    expect(h.ran).toEqual([...MANUAL.slice(0, 8), ...PREFLIGHT, ...MANUAL.slice(8)]);
+    expect(h.terminal).toEqual(MANUAL.slice(8, 18));
+    expect(h.ran.join('\n')).not.toMatch(/strict/u);
+    expect(h.out).not.toMatch(/strict/iu);
+    expect(h.out).toContain('\nSteps (in order; a step stops the run when it fails; deploys run on the terminal):');
+    expect(h.events[0]).toMatchObject({ type: 'run-started', flags: ['--yes'] });
+    // wrangler's strict text in a run without --strict is judged as before: by its exit status.
+    const f = await harness([ENV, '--yes'], { respond: (c, s) => (s.endsWith('@hana-id/files run deploy') ? { code: 1, output: stopped('hana-id-files-sandbox-dev', SCRIPT_API) } : undefined) });
+    expect(f.out).toContain('FAILED at files: exit 1');
+    expect(f.out).toMatch(/^files\s+FAIL \(may be partly deployed\)/mu);
+    expect(f.out).toContain('  corepack pnpm deploy:env sandbox-dev --from files\n');
+  });
+
+  it('passes --strict to every Worker deploy (the pages through deploy:pages:strict), runs them piped, and says what that means', async () => {
+    const h = await harness([ENV, '--yes', '--strict'], { respond: strictOutput });
+    expect(h.code).toBe(0);
+    expect(h.ran).toEqual([...STRICT_MANUAL.slice(0, 8), ...PREFLIGHT, ...STRICT_MANUAL.slice(8)]);
+    expect(deploysOf(h.ran.map((r) => r.replace(/:strict$| --strict$/u, '')))).toHaveLength(10);
+    expect(h.terminal).toEqual([]);
+    expect(h.out).toContain(STRICT_PLAN_LINES.join('\n'));
+    expect(h.out).toContain('deploys run without a terminal, with --strict):');
+    expect(h.out).toMatch(/OK: every piece of sandbox-dev runs 6576104a9541$/u);
+    expect(h.events[0]).toMatchObject({ type: 'run-started', flags: ['--yes', '--strict'] });
+  });
+
+  it('a strict stop: the plain message naming the Worker, why, nothing uploaded, and the resume without --strict', async () => {
+    const h = await harness([ENV, '--yes', '--strict'], { respond: (c, s) => (s.endsWith('@hana-id/api run deploy --strict') ? { code: 1, output: stopped('hana-id-api-sandbox-dev', SCRIPT_API) } : strictOutput(c)) });
+    expect(h.code).toBe(1);
+    const why = 'wrangler stopped this step because of a change made outside our deploy (strict mode). Nothing was uploaded for hana-id-api-sandbox-dev.';
+    expect(strictStopWhy('hana-id-api-sandbox-dev')).toBe(why);
+    expect(h.out).toContain(`FAILED at api: ${why}`);
+    expect(h.out).toContain('What wrangler found: it was last updated through the script API, not by wrangler deploy.');
+    expect(h.out).toMatch(/^api\s+FAIL \(strict mode: nothing uploaded\)/mu);
+    expect(h.out).toContain('Deployed by this run, on 6576104a9541: files.');
+    expect(h.out).not.toContain('May be partly deployed');
+    expect(h.out).toContain('Or roll back these, newest first: files, to 0db0232781b3');
+    expect(h.out).toContain('  corepack pnpm deploy:env sandbox-dev --from api\n');
+    expect(h.out).toMatch(/^pages\s+not run$/mu);
+    expect(h.events.at(-1)).toMatchObject({ type: 'run-ended', verdict: 'fail', failedAt: 'api', resume: 'corepack pnpm deploy:env sandbox-dev --from api', partly: null });
+  });
+
+  it('pages stopped at its second Worker: the vault went out (may be partly deployed), the sign-in Worker named', async () => {
+    const out = `${strictDeployLine('hana-id-vault-sandbox-dev')}\nCurrent Version ID: 0b6f2c1e-0000-4000-8000-000000000000\n${stopped('hana-id-auth-sandbox-dev', 'The local configuration being used (generated from your local configuration file) differs from the remote configuration of your Worker set via the Cloudflare Dashboard:')}`;
+    const h = await harness([ENV, '--yes', '--strict', '--only', 'pages,admin'], { respond: (c, s) => (s.endsWith('deploy:pages:strict') ? { code: 1, output: out } : strictOutput(c)) });
+    expect(h.code).toBe(1);
+    expect(h.out).toContain('FAILED at pages: wrangler stopped this step because of a change made outside our deploy (strict mode). Nothing was uploaded for hana-id-auth-sandbox-dev.');
+    expect(h.out).toContain('What wrangler found: it was last changed in the Cloudflare dashboard, and its settings there differ from this deploy.');
+    expect(h.out).toContain('May be partly deployed: pages (the vault may already be live, the sign-in pages not).');
+    expect(h.out).toContain('  corepack pnpm deploy:env sandbox-dev --only pages,admin\n');
+  });
+
+  it('demo and stamps run wrangler directly: the stop names the step\'s Worker', async () => {
+    const h = await harness([ENV, '--yes', '--strict', '--from', 'demo'], { respond: (c, s) => (s.includes('@hana-id/demo run deploy --strict') ? { code: 1, output: stopped(null, 'Binding "X" conflicts with an existing remote secret. This deployment will replace the remote secret with your binding.') } : strictOutput(c)) });
+    expect(h.out).toContain('Nothing was uploaded for the demo Worker.');
+    expect(h.out).toContain('What wrangler found: a variable or binding of this deploy has the name of one of its secrets.');
+    expect(h.out).toContain('  corepack pnpm deploy:env sandbox-dev --from demo\n');
+  });
+
+  it('any other failure in a strict run resumes with --strict', async () => {
+    const d = await harness([ENV, '--yes', '--strict'], { respond: (c, s) => (s.endsWith('@hana-id/console run deploy --strict') ? { code: 1, output: 'boom\n' } : strictOutput(c)) });
+    expect(d.out).toContain('FAILED at console: exit 1');
+    expect(d.out).toMatch(/^console\s+FAIL \(may be partly deployed\)/mu);
+    expect(d.out).toContain('  corepack pnpm deploy:env sandbox-dev --from console --strict\n');
+    const g = await harness([ENV, '--yes', '--strict', '--skip-verify-check', 'rehearsal'], { respond: (c, s) => (s.includes('@hana-id/console gen') ? { code: 1, output: 'Error\n' } : strictOutput(c)) });
+    expect(g.out).toContain('  corepack pnpm deploy:env sandbox-dev --skip-verify-check rehearsal --strict\n');
+    const dry = await harness([ENV, '--dry-run', '--strict']);
+    expect(dry.code).toBe(0);
+    expect(dry.ran).toEqual([]);
+    expect(dry.out).toContain(`${ON}corepack pnpm --filter @hana-id/api run deploy:pages:strict`);
+  });
+
+  it('judgeStrictDeploy, as a function', () => {
+    const fb = 'the files Worker';
+    expect(judgeStrictDeploy({ code: 0, output: DONE_ONCE }, 1, fb)).toEqual({ ok: true });
+    expect(judgeStrictDeploy({ code: 1, output: 'boom' }, 1, fb)).toEqual({ ok: false, why: 'exit 1' });
+    expect(judgeStrictDeploy({ code: 1, output: `Deploy refused: x\n${stopped(null, SCRIPT_API)}` }, 1, fb)).toMatchObject({ ok: false, why: 'refused: Deploy refused: x' });
+    expect(judgeStrictDeploy({ code: 1, output: stopped('w', SCRIPT_API) }, 1, fb)).toEqual({ ok: false, why: strictStopWhy('w'), strict: { worker: 'w', reason: 'it was last updated through the script API, not by wrangler deploy', partly: false } });
+    const workflow = judgeStrictDeploy({ code: 1, output: stopped(null, 'The following workflow(s) already exist and belong to different workers:') }, 1, fb);
+    expect(workflow).toMatchObject({ ok: false, why: strictStopWhy(fb), strict: { reason: 'a Workflow of this deploy belongs to another Worker' } });
+    expect(judgeStrictDeploy({ code: 1, output: stopped(null, 'something new') }, 1, fb)).toMatchObject({ strict: { reason: expect.stringContaining('step\'s log') } });
+  });
+
+  it("wrangler 4.151.1, the version every app pins, has deploy's --strict and prints the texts this judge reads", () => {
+    const pkg = createRequire(join(repoRoot, 'apps', 'api', 'package.json')).resolve('wrangler/package.json');
+    expect((JSON.parse(readFileSync(pkg, 'utf8')) as { version: string }).version).toBe('4.151.1');
+    const cli = readFileSync(join(pkg, '..', 'wrangler-dist', 'cli.js'), 'utf8');
+    expect(cli).toContain('Enables strict mode, which prevents uploads when there are conflicting remote changes.');
+    expect(cli).toContain('Aborting the upload operation because of conflicts. To override and upload anyway, remove the `--strict` flag');
+    // Strict stops only without a terminal: on one, the same function asks instead.
+    expect(cli).toMatch(/if \(nonInteractive && strictMode\) \{/u);
+    for (const text of ['set via the Cloudflare Dashboard', 'last updated via the script API', 'existing remote secret', 'already exist and belong to different workers']) expect(cli, text).toContain(text);
   });
 });
 

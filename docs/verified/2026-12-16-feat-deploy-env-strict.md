@@ -1,0 +1,3 @@
+# Verified on 2026-12-16: `feat/deploy-env-strict`
+
+- `docs/operations.md`: "Simpler deploy" gains `deploy:env <env> --strict` and "Strict rehearsal (D1094)", and "One-command deploy" its option, checked against `scripts/lib/deploy-env.ts` (`--strict`: `run deploy --strict`, the pages' `deploy:pages:strict`, the Worker steps piped, `judgeStrictDeploy`'s message and resume without `--strict`), `packages/env/src/local-build.ts` (the wrapper takes `--strict` and passes it after the config) and wrangler 4.151.1's `wrangler deploy --help` and bundled source (`--strict` stops only without a terminal; no strict stop for a gradual rollout or a custom-domain takeover); default runs byte-identical across seven scenarios (not merged, not deployed)

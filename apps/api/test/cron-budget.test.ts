@@ -276,7 +276,8 @@ describe('measured: every endpoint gives no answer, every backlog full', () => {
     // 3 views on 4 endpoints = 15 (no view answered: no transaction). Late outcomes: one `tx` read per row on 4
     // endpoints while two reads fit in 21 = 16. Billing: 2 nonce reads + 8 FINAL reads = 10, and its copy 1. Usage:
     // partitions 1, the identity and email copies 2 each (capped). Allowance and funds: 4 each.
-    const MEASURED = { 0: { fetches: 21, ledger: 0 }, 1: { fetches: 16, ledger: 1 + 5 + ROLLUP_CALLS }, 2: { fetches: 22, ledger: 0 }, 5: { fetches: 30, ledger: 0 }, 10: { fetches: 22, ledger: 0 }, 16: { fetches: 16, ledger: 1 } };
+    // The roll-up's statement (ROLLUP_CALLS, reserved) is not in this build: 1 more at :01 once it is.
+    const MEASURED = { 0: { fetches: 21, ledger: 0 }, 1: { fetches: 16, ledger: 1 + 5 }, 2: { fetches: 22, ledger: 0 }, 5: { fetches: 30, ledger: 0 }, 10: { fetches: 22, ledger: 0 }, 16: { fetches: 16, ledger: 1 } };
     const got: Record<number, { fetches: number; ledger: number }> = {};
     for (const m of [0, 1, 2, 5, 10, 16]) {
       // Each run starts from the same backlog.

@@ -7248,7 +7248,7 @@ their own minute either way). Worst cases with sandbox-dev's four endpoints (`NE
 | Late outcomes (`passkey/late.ts`) | every minute but the 8 below | `lateCallBudget`: 20, or one row's worst case (2 × endpoints + 13) | 21 |
 | NEAR billing (`near/relay-billing.ts`) | :01 :16 :31 :46 | `NEAR_BILLING_FETCHES` 10 + its ledger copy 1 | 11 |
 | EVM relay check (`evm/sponsor.ts`) | :01 :16 :31 :46 | sponsorship off: the billing copy, at most 5 statements; on: + each chain's reads, not capped yet (phase 2) | 5 |
-| Usage (`usage/*.ts`) | :01 | partitions 1 + the identity and email copies at most 2 statements each (newest days first) | 5 |
+| Usage (`usage/*.ts`) | :01 | partitions 1 + the identity and email copies at most 2 statements each (newest days first) + the per-app roll-up 1 (PR 496; reserved) | 6 |
 | Owner allowance (`owner-pool.ts`) | :05 | one `view_access_key_list` | 4 |
 | Relay funds (`near/relay-funds.ts`) | :05 | one `view_account` | 4 |
 | Hourly D1 jobs (vault, identity, guarded changes, drift, labels, platform keys, instant sign-in, the late prune) | :10 | D1 only | 0 |
@@ -7256,7 +7256,7 @@ their own minute either way). Worst cases with sandbox-dev's four endpoints (`NE
 | Minute | Jobs | Worst (4 endpoints) |
 |---|---|---|
 | :00 :15 :30 :45 | floor + issuer keys (no late outcomes) | 33 |
-| :01 | floor + NEAR billing + EVM relay check + usage (no late outcomes) | 31 |
+| :01 | floor + NEAR billing + EVM relay check + usage (no late outcomes) | 32 |
 | :16 :31 :46 | floor + NEAR billing + EVM relay check (no late outcomes) | 26 |
 | :05 | floor + late outcomes + owner allowance + relay funds | **39** (the busiest) |
 | :10 | floor + late outcomes + the hourly D1 jobs | 31 |

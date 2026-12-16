@@ -57,6 +57,12 @@ export const isLateOutcomesRun = (scheduledTime: number): boolean => !isQuarterH
  */
 export const EVM_RELAY_CHECK_CALLS_OFF = MIRROR_BATCHES;
 
+/**
+ * The per-app usage roll-up's ledger statements a run (PR 496, after the identity copy at :01): one, since a run reads
+ * at most 40 apps and a statement takes 40 groups. Reserved here whether or not the roll-up is in this build.
+ */
+export const ROLLUP_CALLS = 1;
+
 /** One job of the cron: when it runs and its worst case with this many RPC endpoints. */
 export interface CronJob {
   job: string;
@@ -76,8 +82,6 @@ export const CRON_JOBS: readonly CronJob[] = [
   { job: 'hourly_d1', runs: isHourlyRun, worst: () => 0 },
 ];
 
-/** The usage roll-up's ledger statements a run (D1132; usage/rollup.ts once merged). */
-export const ROLLUP_CALLS = 0;
 
 /** Each job a run at `scheduledTime` starts, with its worst case. */
 export function cronJobsAt(scheduledTime: number, endpoints: number): { job: string; worst: number }[] {

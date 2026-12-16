@@ -14,12 +14,13 @@
 //      and the oracle accepts with the same reading. Nothing else is ever thrown.
 import { bcs } from '@mysten/sui/bcs';
 import { describe, expect, it, vi } from 'vitest';
+import { base58 } from '@scure/base';
 import { base64Decode, toHex } from '../src/bytes.ts';
 import { DecodeError } from '../src/decode/errors.ts';
 import { SUI_TESTNET_CHAIN_IDENTIFIER, decodeSuiTransactionData } from '../src/sui/codec.ts';
 import { SUI_COIN_TYPE, SUI_FRAMEWORK, SUI_TRANSACTION_REFUSALS, suiTransaction } from '../src/sui/token.ts';
 import { GAS_COIN, GAS_COIN_2, OTHER_ADDRESS, RECIPIENT, USER_ADDRESS } from './sui-fixtures.ts';
-import { COPY_USDC, TESTNET_USDC, UNLISTED, VALID_DURING, coins as manyCoins, ptbOf, serialize, tokenCoin, tokenData } from './sui-token-fixtures.ts';
+import { COPY_USDC, RESERVED_DIGEST, TESTNET_USDC, UNLISTED, VALID_DURING, validDuring, coins as manyCoins, ptbOf, serialize, tokenCoin, tokenData } from './sui-token-fixtures.ts';
 
 const ROUNDS = Math.max(1, Number(process.env.SUI_FUZZ_ROUNDS ?? '1') || 1);
 vi.setConfig({ testTimeout: 120_000 + 60_000 * ROUNDS });
@@ -53,11 +54,12 @@ const TARGETS: [string, string, string][] = [
   [SUI_FRAMEWORK, 'coin', 'destroy_zero'],
   [SUI_FRAMEWORK, 'clock', 'timestamp_ms'],
 ];
-const COIN_POOL = [tokenCoin(0x21), tokenCoin(0x22), tokenCoin(0x23), GAS_COIN];
+// The last: a coin in the coin reservation form (the address balance as an object ref), never a coin to send.
+const COIN_POOL = [tokenCoin(0x21), tokenCoin(0x22), tokenCoin(0x23), GAS_COIN, { objectId: addr(0x77), version: '0', digest: RESERVED_DIGEST }];
 const RECIPIENTS = [RECIPIENT, RECIPIENT, USER_ADDRESS, addr(6), addr(0xffff), addr(0x10000), TESTNET_USDC.slice(0, 66), COIN_POOL[0]!.objectId, GAS_COIN.objectId];
 const AMOUNTS = [25_000_000n, 1n, 0n, 2n ** 64n - 1n];
 const PAYMENTS = [[GAS_COIN], [GAS_COIN], [GAS_COIN, GAS_COIN_2], [], [GAS_COIN, GAS_COIN]];
-const EXPIRATIONS: unknown[] = [{ None: true }, { None: true }, { Epoch: 12 }, VALID_DURING(), VALID_DURING(MAINNET_CHAIN)];
+const EXPIRATIONS: unknown[] = [{ None: true }, { None: true }, { Epoch: 12 }, VALID_DURING(), VALID_DURING(), VALID_DURING(MAINNET_CHAIN), validDuring(null, null), validDuring('10', null), validDuring('11', '10'), validDuring('10', '12'), validDuring('10', '10')];
 const ARGS: unknown[] = [{ GasCoin: true }, { Result: 0 }, { NestedResult: [0, 0] }];
 const pure = (n: number, fill = 1) => ({ Pure: { bytes: new Uint8Array(n).fill(fill) } });
 const u64 = (v: bigint) => ({ Pure: { bytes: bcs.u64().serialize(v).toBytes() } });
@@ -157,10 +159,13 @@ type Parsed = {
     kind: { ProgrammableTransaction?: { inputs: Record<string, unknown>[]; commands: Record<string, unknown>[] } };
     sender: string;
     gasData: { payment: { objectId: string }[]; owner: string };
-    expiration: { ValidDuring?: { chain: string }; Validity?: { chain: string } };
+    expiration: { ValidDuring?: Window; Validity?: Window };
   };
 };
+type Window = { chain: string; minEpoch: string | null; maxEpoch: string | null };
 type Reading = { to: string; amount: bigint; coinType: string; coins: string[] };
+/** A digest in the coin reservation form: twenty 0xac bytes at the end. */
+const reserved = (digest: string) => base58.decode(digest).subarray(12).every((b) => b === 0xac);
 type Arg = { $kind: string; Input?: number };
 
 /**
@@ -180,6 +185,9 @@ function oracle(p: Parsed, me: string): Reading | null {
   const chain = v.expiration.ValidDuring?.chain ?? v.expiration.Validity?.chain;
   if (chain !== undefined && chain !== SUI_TESTNET_CHAIN_IDENTIFIER) return null;
   if (pay.length === 0 && chain === undefined) return null;
+  // An empty payment: both epochs named, in order, at most one apart.
+  const w = v.expiration.ValidDuring ?? v.expiration.Validity;
+  if (pay.length === 0 && (!w || w.minEpoch === null || w.maxEpoch === null || BigInt(w.minEpoch) > BigInt(w.maxEpoch) || BigInt(w.maxEpoch) - BigInt(w.minEpoch) > 1n)) return null;
   const cmds = pt.commands;
   const call = cmds.at(-1)?.MoveCall as { package: string; module: string; function: string; typeArguments: string[]; arguments: Arg[] } | undefined;
   if (!call || call.package !== SUI_FRAMEWORK || call.module !== 'pay' || call.function !== 'split_and_transfer' || cmds.length > 2) return null;
@@ -198,8 +206,8 @@ function oracle(p: Parsed, me: string): Reading | null {
   if (coinIdx.length > 32) return null;
   const used = [...coinIdx, a, r];
   if (new Set(used).size !== used.length || used.length !== pt.inputs.length || used.some((i) => i >= pt.inputs.length)) return null;
-  const refs = coinIdx.map((i) => (pt.inputs[i]?.Object as { ImmOrOwnedObject?: { objectId: string } } | undefined)?.ImmOrOwnedObject);
-  if (refs.some((x) => x === undefined)) return null;
+  const refs = coinIdx.map((i) => (pt.inputs[i]?.Object as { ImmOrOwnedObject?: { objectId: string; digest: string } } | undefined)?.ImmOrOwnedObject);
+  if (refs.some((x) => x === undefined || reserved(x.digest))) return null;
   const ids = refs.map((x) => (x as { objectId: string }).objectId);
   const amountIn = pt.inputs[a]?.Pure as { bytes: string } | undefined;
   const toIn = pt.inputs[r]?.Pure as { bytes: string } | undefined;

@@ -12,7 +12,7 @@ import type { HanaEnv } from '../../src/hana-env.ts';
 import { SUI_COIN_UNKNOWN } from '../../src/vault/sui.ts';
 import { Vault } from '../../src/vault/vault.ts';
 import { Browser, ENV, type Google, SUI_GRAPHQL, SUI_GRAPHQL_FALLBACK, type Tab, answer, google, login, openApproval, readyTab, waitLauncher } from './harness.ts';
-import { type SuiCoin, type SuiTokenOver, coin, suiSend, suiTokenSend } from '../sui-bytes.ts';
+import { type SuiCoin, type SuiTokenOver, coin, reservation, suiSend, suiTokenSend } from '../sui-bytes.ts';
 
 let g: Google;
 const tabs: Tab[] = [];
@@ -93,11 +93,13 @@ describe('sui_signTransaction: a token send in a build without the check (no sui
     ['a send to oneself', 'self', 'sui_token_send_to_self'],
     ['0 units', { amount: 0n }, 'sui_token_zero_amount'],
     ['33 coins', { tokenCoins: Array.from({ length: 33 }, (_, i) => coin(0x40 + i)) }, 'sui_token_too_many_coins'],
+    ['a token coin that is a coin reservation (the address balance)', 'reserved', 'sui_token_address_balance'],
   ] as const)('%s gets the rule’s own reason first, also before any popup', async (_, over, reason) => {
     const s = await session(PREVIEW_ENV);
-    const reply = await send(s, over === 'self' ? { to: s.sui } : over);
+    const reply = await send(s, over === 'self' ? { to: s.sui } : over === 'reserved' ? { tokenCoins: [COIN_A, reservation(s.sui)] } : over);
     expect(reply.error).toEqual({ code: 4100, message: SUI_TOKEN_REFUSALS[reason], data: { reason, chain: 'sui' } });
     expect(s.t.launcher.label).toBeNull();
+    expect(s.t.browser.backend.suiCalls).toHaveLength(0);
   });
 
   it('phase 1’s reasons come before the token reasons: a sponsor, an empty payment with no chain named', async () => {

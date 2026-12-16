@@ -14,7 +14,7 @@
 //
 // The shape Sui libraries build by default (SplitCoins of a coin object, then TransferObjects) is refused: it names no
 // type, so the token would have to come from a provider. So are a whole coin moved with no amount, a token held in the
-// address balance (any FundsWithdrawal input), and any other Move call. Each refusal has its own reason. Everything
+// address balance (any FundsWithdrawal input, or a coin input that is a coin reservation), and any other Move call. Each refusal has its own reason. Everything
 // phase 1 refuses about the sender, the sponsor, the gas and the network stays refused, first (codec.ts suiGasRule); the
 // one change: a token send may name no gas payment at all (the fee from the user's SUI address balance, as Sui's
 // builder does it for a token send when that balance covers the budget) when its expiration names testnet's chain in
@@ -38,6 +38,7 @@ import {
   type SuiRefusalReason,
   type SuiTransactionData,
   type SuiTypeTag,
+  isSuiCoinReservation,
   suiGasRule,
   suiPlainSend,
   suiTypeText,
@@ -163,6 +164,9 @@ export function suiTokenSend(tx: SuiTransactionData, me: string): SuiTokenSendRe
   // A token in the address balance (redeem_funds / send_funds): a second shape, for a later phase. Checked before the
   // shape, as it is the one fault an app can't fix by rebuilding the same send.
   if (inputs.some((i) => i.kind === 'FundsWithdrawal')) return refuse('sui_token_address_balance');
+  // So is a coin input in the coin reservation form (the address balance as an object ref, its digest ending in the
+  // reservation's marker): it is no coin object the vault's lookup could find, and spends the address balance.
+  if (inputs.some((i) => i.kind === 'ImmOrOwnedObject' && isSuiCoinReservation(i.ref))) return refuse('sui_token_address_balance');
   const calls = commands.filter((c): c is MoveCall => c.kind === 'MoveCall');
   const sends = calls.filter(isSplitAndTransfer);
   if (sends.length === 0) return notTheShape(tx);

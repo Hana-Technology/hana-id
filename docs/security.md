@@ -4354,8 +4354,9 @@ into one). Off,
   refused:** `coinWithBalance` (and `splitCoins` then `transferObjects` of a coin object) moves a coin whose type is
   nowhere in the bytes, only in the coin object a provider describes, so the window would have to trust a provider to
   name the token; it is refused with `sui_token_no_type` (a whole coin moved, `sui_token_no_amount`; any address-balance
-  withdrawal, which is how the library draws a token from a balance, `sui_token_address_balance`, checked first so it
-  gets its own words). **The object-recipient rule:** tokens sent to an object's id, not an address, are lost, so the
+  withdrawal, which is how the library draws a token from a balance, or a coin input in the coin reservation form,
+  `sui_token_address_balance`, checked first so it gets its own words; the vault's lookup would also miss such a coin,
+  but the rule refuses it in the window and the signer too). **The object-recipient rule:** tokens sent to an object's id, not an address, are lost, so the
   recipient may not be any coin or gas entry of the request, `T`'s own package, or below `0x10000` (the framework and
   system objects), `sui_token_bad_recipient`; an object id not in the request can't be told from an address by the
   bytes (phase 3b's check). Also refused: `0x2::sui::SUI` as `T` (`sui_token_is_sui`: that is a plain send), more than
@@ -4365,13 +4366,15 @@ into one). Off,
   name that isn't a Move identifier is refused as it decodes), tested against `@mysten/sui`'s BCS and by a seeded
   property test of edited and mutated bytes against an independent reading. Phase 1's sender, sponsor, gas and network
   rules apply first; a token send may also name no gas payment, then only with a `ValidDuring` or `Validity`
-  expiration naming testnet's chain (the fee from the SUI address balance; validators require that expiration for such
-  a payment), so it stays bound to testnet without a coin to look up. The vault's testnet check asks the token's coins
+  expiration naming testnet's chain and bounded in time (both epochs named, in order, at most one apart: a signature
+  with no gas coin to spend can't be held and sent epochs later; the fee from the SUI address balance; validators
+  require that expiration for such a payment), so it stays bound to testnet without a coin to look up. The vault's testnet check asks the token's coins
   in the same query as the gas coins, at their versions and digests, owned by the user (`sui_coin_unknown` otherwise;
   a mainnet coin doesn't exist on testnet); not their type. The window names a token only from Journear's list
   (`known-tokens.ts` `sui`, keyed by the whole type, by network: testnet USDC from Circle's page, 6 decimals, checked on
   testnet's coin metadata; mainnet none); any other type is "units of an unlisted token" (decimals never from a
-  provider), with the amber copy line when its struct name has a listed symbol's shape. The coins used are only in the
+  provider), with the amber copy line when its module or its struct name, with `_` taken out and case folded, has a listed
+  symbol's shape (`::USDC::Coin`, `::x::USD_C`, `::x::_USDC_`). The coins used are only in the
   fold. **No check, no token send:** the vault refuses every token send before any popup with `sui_token_check_off`,
   after the rule's own refusals, unless its `SubjectRules.suiTokenSends` is set, which `vault.ts` `suiTokenRules`
   does only in a build with `sui` and `sui.preview` (phase 3b), the build whose window runs the check below; the gate

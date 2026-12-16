@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { KeyPair } from '@near-js/crypto';
 import { loadEnv, manifestSchema, parseRemovalAlarm, REMOVAL_ALARM_TESTNET, repoRoot } from '@hana-id/env';
-import { PERMIT2_CODE_HASHES } from '@hana-id/core/evm-preview/permit2-pins';
+import { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_SECOND_PERSON } from '@hana-id/core/evm-preview/permit2-pins';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { nearRelayVar, parseNearRelayConfig } from '../../src/near/relay-config.ts';
 import { parseRelayerKeys } from '../../src/relayer-config.ts';
@@ -507,10 +507,10 @@ describe('wrangler.jsonc', () => {
     const { passkey: _block, ...offRaw } = on;
     const sandbox = manifestSchema.parse(offRaw);
     const read = () => JSON.parse(readFileSync(join(dir, 'wrangler.jsonc'), 'utf8').replace(/^\/\/.*\n/u, '')) as { services?: unknown };
-    main([sandbox.name, '--usage-hyperdrive-id', 'off'], { dir, loadManifest: () => sandbox, permit2Pins: PERMIT2_CODE_HASHES });
+    main([sandbox.name, '--usage-hyperdrive-id', 'off'], { dir, loadManifest: () => sandbox, permit2Pins: PERMIT2_CODE_HASHES, permit2Awaiting: PERMIT2_PINS_AWAITING_SECOND_PERSON });
     expect(read()).not.toHaveProperty('services');
     expect(logs.join('\n')).not.toMatch(/email issuer binding/u);
-    main([sandbox.name, '--usage-hyperdrive-id', 'off'], { dir, loadManifest: () => on, permit2Pins: PERMIT2_CODE_HASHES });
+    main([sandbox.name, '--usage-hyperdrive-id', 'off'], { dir, loadManifest: () => on, permit2Pins: PERMIT2_CODE_HASHES, permit2Awaiting: PERMIT2_PINS_AWAITING_SECOND_PERSON });
     expect(read().services).toEqual([{ binding: 'EMAIL_ISSUER', service: sandbox.emailIssuer!.cloudflare.workerName }]);
     expect(logs.join('\n')).toContain(`email issuer binding: EMAIL_ISSUER → ${sandbox.emailIssuer!.cloudflare.workerName} (passkey removal notices; from the manifest's passkey block)`);
     // The line never reads as one deploy:env stops on (": off", "placeholder").
@@ -556,7 +556,7 @@ describe('wrangler.jsonc', () => {
     const scratchId = '22222222-2222-4222-8222-222222222222';
     const hd = 'abcdef0123456789abcdef0123456789';
     const read = () => JSON.parse(readFileSync(join(dir, 'wrangler.jsonc'), 'utf8').replace(/^\/\/.*\n/u, '')) as { hyperdrive?: { id: string }[]; d1_databases: { database_name: string; database_id: string }[] };
-    const opts = { dir, loadManifest: () => real, permit2Pins: PERMIT2_CODE_HASHES };
+    const opts = { dir, loadManifest: () => real, permit2Pins: PERMIT2_CODE_HASHES, permit2Awaiting: PERMIT2_PINS_AWAITING_SECOND_PERSON };
     // A fresh folder: no id known, so gen refuses (nothing written) unless given the id or `off`.
     expect(() => main(['sandbox-dev', '--d1-id', envId], opts)).toThrow(/has a usage ledger .*pass --usage-hyperdrive-id <writer id>: the id of the config named hana-id-usage-writer-sandbox-dev \(never hana-id-usage-admin-sandbox-dev\) in `corepack pnpm --dir apps\/api exec wrangler hyperdrive list` \(read-only\), or --usage-hyperdrive-id off.*Nothing written/u);
     for (const f of ['wrangler.jsonc', 'wrangler.vault.jsonc', 'wrangler.auth.jsonc']) expect(existsSync(join(dir, f)), f).toBe(false);

@@ -3,15 +3,15 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PERMIT2_CODE_HASHES } from '@hana-id/core/evm-preview/permit2-pins';
+import { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_SECOND_PERSON } from '@hana-id/core/evm-preview/permit2-pins';
 import { type Manifest, loadEnv, manifestSchema } from '@hana-id/env';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CUSTOM_DOMAIN, customDomainManifest } from '../../../../packages/env/src/custom-domain.fixture.ts';
 import { COMPATIBILITY_DATE, cli, main } from '../gen-wrangler.ts';
-import { PAGES_CONFIG_FILES, evmPreviewGenProblem, pagesAssetsDir, pagesPlacement, pagesWranglerConfig, workersDevHost, writePagesWranglerConfigs } from '../pages-wrangler.ts';
+import { PAGES_CONFIG_FILES, evmPreviewGenProblem, pagesAssetsDir, pagesPlacement, pagesWranglerConfig, workersDevHost, writePagesWranglerConfigs, previewOriginsVar } from '../pages-wrangler.ts';
 
 /** Core's pinned Permit2 table, as gen-wrangler's CLI passes it: needed with sandbox-dev's own manifest (its EVM preview is on, D1076). */
-const pins = { permit2Pins: PERMIT2_CODE_HASHES };
+const pins = { permit2Pins: PERMIT2_CODE_HASHES, permit2Awaiting: PERMIT2_PINS_AWAITING_SECOND_PERSON };
 
 const apiDir = resolve(fileURLToPath(import.meta.url), '..', '..', '..');
 // sandbox-dev without its identity token block: these tests move apiUrl and list exact vars; the identity vars
@@ -125,24 +125,46 @@ describe('page Worker configs', () => {
     expect(pagesWranglerConfig(on, 'vault', COMPATIBILITY_DATE, pins).vars).not.toHaveProperty('EVM_PREVIEW_ORIGINS');
   });
 
+  it('auth: the Solana test run’s two providers join EVM_PREVIEW_ORIGINS, only with a `solana.preview` block (Solana phase 2)', () => {
+    const solana = { network: 'devnet' as const, rpc: 'https://api.devnet.solana.com', preview: { rpc: 'https://api.devnet.solana.com', rpcFallback: 'https://solana-devnet.api.onfinality.io/public' } };
+    const alone = variant({ solana });
+    expect((pagesWranglerConfig(alone, 'auth', COMPATIBILITY_DATE, pins).vars as Record<string, string>).EVM_PREVIEW_ORIGINS).toBe('https://api.devnet.solana.com https://solana-devnet.api.onfinality.io');
+    expect(pagesWranglerConfig(alone, 'vault', COMPATIBILITY_DATE, pins).vars).not.toHaveProperty('EVM_PREVIEW_ORIGINS');
+    // The Solana switch without the test run: no var (the vault's own providers are the API Worker's SOLANA_RPC_ORIGINS).
+    expect(pagesWranglerConfig(variant({ solana: { network: 'devnet', rpc: 'https://api.devnet.solana.com' } }), 'auth', COMPATIBILITY_DATE, pins).vars).not.toHaveProperty('EVM_PREVIEW_ORIGINS');
+    // With the EVM preview on too (sandbox-dev's): all six, sorted, each once.
+    const both = { ...loadEnv('sandbox-dev'), solana } as Manifest;
+    expect((pagesWranglerConfig(both, 'auth', COMPATIBILITY_DATE, pins).vars as Record<string, string>).EVM_PREVIEW_ORIGINS).toBe(
+      'https://api.devnet.solana.com https://base-sepolia-rpc.publicnode.com https://ethereum-sepolia-rpc.publicnode.com https://sepolia.base.org https://sepolia.drpc.org https://solana-devnet.api.onfinality.io',
+    );
+    // Outside local*/sandbox* (a renamed copy that skipped the schema): refused.
+    expect(() => previewOriginsVar({ ...alone, name: 'staging' } as Manifest)).toThrow(/solana is for local\*\/sandbox\* envs only/u);
+    expect(previewOriginsVar(manifest)).toEqual({});
+  });
+
   it('D1076: refuses the preview without the Permit2 pin table, with a chain it names unpinned, or outside local*/sandbox* envs; both configs or neither', () => {
     const real = loadEnv('sandbox-dev');
-    expect(evmPreviewGenProblem(real, PERMIT2_CODE_HASHES)).toBeNull();
-    expect(evmPreviewGenProblem(manifest as Manifest, undefined)).toBeNull();
+    expect(evmPreviewGenProblem(real, PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_SECOND_PERSON)).toBeNull();
+    expect(evmPreviewGenProblem(manifest as Manifest, undefined, undefined)).toBeNull();
     // No table given (a caller that forgot it): refused, never written unchecked.
     expect(() => pagesWranglerConfig(real, 'auth', COMPATIBILITY_DATE)).toThrow(/has evm\.preview, but no Permit2 pin table was given/u);
     expect(() => pagesWranglerConfig(real, 'vault', COMPATIBILITY_DATE)).toThrow(/no Permit2 pin table/u);
     // A chain without a pin.
-    const one = { permit2Pins: { 84532: PERMIT2_CODE_HASHES[84532]! } };
+    const one = { permit2Pins: { 84532: PERMIT2_CODE_HASHES[84532]! }, permit2Awaiting: [] };
     expect(() => pagesWranglerConfig(real, 'auth', COMPATIBILITY_DATE, one)).toThrow(/evm\.preview\.chains\.11155111: no Permit2 code hash is pinned for chain 11155111/u);
-    expect(() => pagesWranglerConfig(real, 'auth', COMPATIBILITY_DATE, { permit2Pins: {} })).toThrow(/chains\.84532: no Permit2 code hash is pinned.*; .*chains\.11155111: no Permit2/u);
+    expect(() => pagesWranglerConfig(real, 'auth', COMPATIBILITY_DATE, { permit2Pins: {}, permit2Awaiting: [] })).toThrow(/chains\.84532: no Permit2 code hash is pinned.*; .*chains\.11155111: no Permit2/u);
     const dir = tmp();
     expect(() => writePagesWranglerConfigs(real, COMPATIBILITY_DATE, dir, one)).toThrow(/chain 11155111/u);
+    for (const f of Object.values(PAGES_CONFIG_FILES)) expect(existsSync(join(dir, f)), f).toBe(false);
+    // The list of pins awaiting a second person: required with the block; a chain on it is refused as if unpinned.
+    expect(() => pagesWranglerConfig(real, 'auth', COMPATIBILITY_DATE, { permit2Pins: PERMIT2_CODE_HASHES })).toThrow(/no list of Permit2 pins awaiting a second person's re-derive was given/u);
+    expect(evmPreviewGenProblem(real, PERMIT2_CODE_HASHES, [84532])).toBe(`envs/sandbox-dev.json evm.preview.chains.84532: the Permit2 pin for chain 84532 awaits the second person's re-derive (PERMIT2_PINS_AWAITING_SECOND_PERSON, docs/operations.md "Permit2 code hash pins"): the preview can't be switched on for that chain until then`);
+    expect(() => writePagesWranglerConfigs(real, COMPATIBILITY_DATE, dir, { permit2Pins: PERMIT2_CODE_HASHES, permit2Awaiting: [11155111] })).toThrow(/chains\.11155111: the Permit2 pin for chain 11155111 awaits the second person's re-derive/u);
     for (const f of Object.values(PAGES_CONFIG_FILES)) expect(existsSync(join(dir, f)), f).toBe(false);
     expect(writePagesWranglerConfigs(real, COMPATIBILITY_DATE, dir, pins)).toHaveLength(2);
     // A testnet env not named local*/sandbox* (a copy that skipped the schema, which refuses it too).
     const staging = { ...real, name: 'staging' } as Manifest;
-    expect(evmPreviewGenProblem(staging, PERMIT2_CODE_HASHES)).toBe('envs/staging.json: evm.preview is for local*/sandbox* envs only (D1076): switching the EVM transaction preview on for staging needs its own decision first');
+    expect(evmPreviewGenProblem(staging, PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_SECOND_PERSON)).toBe('envs/staging.json: evm.preview is for local*/sandbox* envs only (D1076): switching the EVM transaction preview on for staging needs its own decision first');
     expect(() => pagesWranglerConfig(staging, 'auth', COMPATIBILITY_DATE, pins)).toThrow(/local\*\/sandbox\* envs only \(D1076\)/u);
   });
 

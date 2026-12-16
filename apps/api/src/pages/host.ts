@@ -62,9 +62,10 @@ export interface AuthHostEnv {
    */
   MAINNET_DEMO_BALANCE?: string;
   /**
-   * The EVM transaction preview (D976 phase 2, manifest `evm.preview`): its providers' origins, sorted, separated by one
-   * space (scripts/pages-wrangler.ts, packages/env `evmPreviewOrigins`), which `/approve` may ask, as the build's meta
-   * policy says. Unset: the switch is off and `/approve` gets no such origin. A value that isn't such a list is left out
+   * The EVM transaction preview (D976 phase 2, manifest `evm.preview`) and the Solana test run (Solana phase 2,
+   * manifest `solana.preview`): their providers' origins together, sorted, each once, separated by one space
+   * (scripts/pages-wrangler.ts `previewOriginsVar`, packages/env `evmPreviewOrigins` and `solanaPreviewOrigins`), which
+   * `/approve` may ask, as the build's meta policy says. Unset: both switches are off and `/approve` gets no such origin. A value that isn't such a list is left out
    * whole (logged): the page then has the stricter policy and its preview can't reach a provider (the quiet line).
    */
   EVM_PREVIEW_ORIGINS?: string;

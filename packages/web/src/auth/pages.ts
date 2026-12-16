@@ -51,15 +51,17 @@ export const BASE_CSP: readonly string[] = Object.freeze([
 
 const originOf = (url: string): string => new URL(url).origin;
 
-type CspEnv = Pick<HanaEnv, 'apiUrl' | 'rpc' | 'rpcFallback' | 'emailIssuerUrl' | 'filesOrigin'> & Partial<Pick<HanaEnv, 'devEnv' | 'network' | 'evmPreview' | 'passkey'>>;
+type CspEnv = Pick<HanaEnv, 'apiUrl' | 'rpc' | 'rpcFallback' | 'emailIssuerUrl' | 'filesOrigin'> & Partial<Pick<HanaEnv, 'devEnv' | 'network' | 'evmPreview' | 'solanaPreview' | 'passkey'>>;
 
 /**
- * The EVM transaction preview's providers (D976 phase 2): every origin of `env.evmPreview`, sorted, each once (the
- * same list as packages/env `evmPreviewOrigins`, which apps/api's EVM_PREVIEW_ORIGINS carries). Empty with the switch
- * off.
+ * The test runs' providers: every origin of `env.evmPreview` (the EVM transaction preview, D976 phase 2) and of
+ * `env.solanaPreview` (the Solana test run, Solana phase 2), sorted, each once (the same list as packages/env
+ * `evmPreviewOrigins` and `solanaPreviewOrigins` together, which apps/api's EVM_PREVIEW_ORIGINS carries). Empty with
+ * both switches off.
  */
-export function previewOrigins(env: Pick<HanaEnv, 'evmPreview'>): string[] {
-  const all = Object.values(env.evmPreview ?? {}).flatMap((c) => [originOf(c.rpc), originOf(c.rpcFallback)]);
+export function previewOrigins(env: Partial<Pick<HanaEnv, 'evmPreview' | 'solanaPreview'>>): string[] {
+  const solana = env.solanaPreview ? [originOf(env.solanaPreview.rpc), originOf(env.solanaPreview.rpcFallback)] : [];
+  const all = [...Object.values(env.evmPreview ?? {}).flatMap((c) => [originOf(c.rpc), originOf(c.rpcFallback)]), ...solana];
   return [...new Set(all)].sort();
 }
 

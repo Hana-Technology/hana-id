@@ -5,10 +5,10 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { TEST_EVM_CHAINS } from '@hana-id/core';
 import { type Manifest, evmPreviewPageChains, LOCAL_EVM_CHAIN_IDS, loadEnv, manifestSchema, OP_STACK_TEST_CHAIN_IDS, PREVIEW_TEST_EVM_CHAIN_IDS, SPONSOR_TEST_EVM_CHAIN_IDS } from '@hana-id/env';
-import { PERMIT2_CODE_HASHES, PREVIEW_CHAINS } from '@hana-id/core/evm-preview';
+import { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_SECOND_PERSON, PREVIEW_CHAINS } from '@hana-id/core/evm-preview';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ckdKeyProblem } from '../scripts/ckd-key.ts';
-import { GENERATED_PATH, envsModule, hanaEnv, loadManifests, main, nearReviewedOf, packageEnvsProblem, placeholderProblems, previewProblems, sponsorProblems, writeAtomically } from '../scripts/gen-envs.ts';
+import { GENERATED_PATH, awaitingPinProblems, envsModule, hanaEnv, loadManifests, main, nearReviewedOf, packageEnvsProblem, placeholderProblems, previewProblems, solanaPreviewProblems, sponsorProblems, writeAtomically } from '../scripts/gen-envs.ts';
 import { REVIEWED_NEAR_DEPLOYS } from '@hana-id/core';
 import { FIXTURE_DELEGATE, FIXTURE_PINNED_DELEGATES, FIXTURE_RELAYER, fixtureAddress, sponsorFixture } from '../../env/src/evm-sponsor.fixture.ts';
 import type { HanaEnv } from '../src/hana-env.ts';
@@ -274,8 +274,10 @@ describe('the EVM transaction preview’s switch in the build (D976 phase 2)', (
 
   it('D1076: refused when a chain it names has no Permit2 pin, so the build and the deploy (which builds the pages) stop', () => {
     const both = { ...on, evm: { preview: checkedInSandbox.evm!.preview! } } as Manifest;
-    // Core's table has both chains (re-derived by the Tech Lead, 2026-12-15).
-    expect(Object.keys(PERMIT2_CODE_HASHES).map(Number).sort()).toEqual(Object.keys(PREVIEW_CHAINS).map(Number).sort());
+    // Core's table has both chains (re-derived by the Tech Lead, 2026-12-15), and a candidate's (Arbitrum Sepolia,
+    // probe only: the manifest's list refuses it, so no build can switch it on).
+    for (const id of Object.keys(PREVIEW_CHAINS)) expect(Object.hasOwn(PERMIT2_CODE_HASHES, id), id).toBe(true);
+    expect(Object.keys(PERMIT2_CODE_HASHES).filter((id) => !Object.hasOwn(PREVIEW_CHAINS, id))).toEqual(['421614']);
     expect(previewProblems(both)).toEqual([]);
     const missing = (id: number) => `envs/sandbox-preview.json evm.preview.chains.${id}: no Permit2 code hash is pinned for chain ${id} (PERMIT2_CODE_HASHES, docs/operations.md "Permit2 code hash pins"): pin it in a reviewed change before the preview is switched on for that chain.`;
     expect(previewProblems(both, {})).toEqual([missing(84532), missing(11155111)]);
@@ -285,6 +287,21 @@ describe('the EVM transaction preview’s switch in the build (D976 phase 2)', (
     // A manifest without the block needs no pin.
     expect(previewProblems(sandbox, {})).toEqual([]);
     expect(() => envsModule([sandbox], { permit2Pins: {} })).not.toThrow();
+  });
+
+  it('a Permit2 pin awaiting the second person’s re-derive: refused for any chain the engine covers (every build), and for any env naming it', () => {
+    // Today only Arbitrum Sepolia, a candidate: nothing the engine covers, so every build goes ahead.
+    expect(PERMIT2_PINS_AWAITING_SECOND_PERSON).toEqual([421614]);
+    expect(Object.isFrozen(PERMIT2_PINS_AWAITING_SECOND_PERSON)).toBe(true);
+    expect(awaitingPinProblems()).toEqual([]);
+    // Moved into PREVIEW_CHAINS while still awaiting: the build refuses, whatever the manifests.
+    const refused = 'chain 421614 is in the preview\'s PREVIEW_CHAINS, but its Permit2 pin awaits the second person\'s re-derive (PERMIT2_PINS_AWAITING_SECOND_PERSON, docs/operations.md "Permit2 code hash pins").';
+    expect(awaitingPinProblems([11155111, 84532, 421614])).toEqual([refused]);
+    expect(awaitingPinProblems([11155111, 84532], [84532])).toEqual([refused.replace('421614', '84532')]);
+    // An env naming a chain whose pin awaits: refused, as the build and deploy:env's pre-flight both check.
+    const both = { ...on, evm: { preview: checkedInSandbox.evm!.preview! } } as Manifest;
+    expect(previewProblems(both, PERMIT2_CODE_HASHES, [84532])).toEqual([`envs/sandbox-preview.json evm.preview.chains.84532: the Permit2 pin for chain 84532 awaits the second person's re-derive (PERMIT2_PINS_AWAITING_SECOND_PERSON, docs/operations.md "Permit2 code hash pins"): the preview can't be switched on for that chain until then.`]);
+    expect(previewProblems(both)).toEqual([]);
   });
 
   it('on: the two providers per chain, as written', async () => {
@@ -534,5 +551,29 @@ describe('the Solana switch in the build (Solana phase 1)', () => {
     const staging = { ...on, name: 'staging' } as Manifest;
     expect(() => envsModule([staging])).toThrow(/solana is for local\*\/sandbox\* envs only/u);
     expect(() => manifest({ name: 'staging', solana: block })).toThrow();
+  });
+});
+
+describe('the Solana test run in the build (Solana phase 2, `solana.preview`)', () => {
+  const preview = { rpc: 'https://api.devnet.solana.com', rpcFallback: 'https://solana-devnet.api.onfinality.io/public' } as const;
+  const on = manifest({ solana: { network: 'devnet', rpc: 'https://api.devnet.solana.com', preview } });
+
+  it('off: no `solanaPreview` in any env’s page constants', async () => {
+    for (const m of loadManifests()) expect(hanaEnv(m) ?? {}, m.name).not.toHaveProperty('solanaPreview');
+    expect(hanaEnv(manifest({ solana: { network: 'devnet', rpc: preview.rpc } }))).not.toHaveProperty('solanaPreview');
+    expect(JSON.stringify(await generated(loadManifests()))).not.toContain('solanaPreview');
+  });
+
+  it('on: its two providers as `solanaPreview`; the vault’s `solana` without them', async () => {
+    expect(hanaEnv(on)?.solanaPreview).toEqual(preview);
+    expect(hanaEnv(on)?.solana).toEqual({ network: 'devnet', rpc: preview.rpc });
+    expect((await generated([on]))['sandbox-dev']?.solanaPreview).toEqual(preview);
+  });
+
+  it('an endpoint the test run’s transport refuses never builds, even if a manifest skipped the schema', () => {
+    const bad = { ...on, solana: { ...on.solana, preview: { ...preview, rpcFallback: 'http://solana-devnet.example.org/public' } } } as Manifest;
+    expect(solanaPreviewProblems(bad)).toEqual(['envs/sandbox-dev.json solana.preview.rpcFallback is not an endpoint the test run accepts.']);
+    expect(() => envsModule([bad])).toThrow(/solana\.preview\.rpcFallback is not an endpoint/u);
+    expect(solanaPreviewProblems(on)).toEqual([]);
   });
 });

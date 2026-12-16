@@ -2568,7 +2568,7 @@ directory and Passport Home, and a Sui key export is labelled `sui` in `user_eve
 66 characters, `0x` and 64 lowercase hex; Solana keeps 32 to 44, the others 42 to 64) and `user_events` (`chain` may
 be `sui`, never on a `mainnet_signature` row), each copy checking itself first, as 0052 did: same columns, rows and
 indexes, plus one unique index, `end_user_wallets_one_sui` (one Sui address per user and key index). Every env gets
-the migration, switch or not: the API since then requires it (it **requires 0054** now, which comes after it: next
+the migration, switch or not: the API since then requires it (it **requires 0055** now, which comes after it: next
 section). The API takes Sui only where the manifest has the `sui` block (gen-wrangler then writes
 `SUI_WALLETS` `"on"` and `SUI_GRAPHQL_ORIGINS`): only there does `GET /v1/app` list `sui` in `walletChains`;
 elsewhere a Sui record or export label is refused (`400 bad_request`). The two switches are separate: Solana's never
@@ -2593,7 +2593,8 @@ the vault asks the `sui.graphql` provider (Mysten's) before the window opens.
 
 **Built 2026-12-17 (`feat/sodax-usage-rollup`); deployed nowhere yet.** Phase 1 of the network usage report (D1132):
 once an hour the API copies each platform-made app's usage counts from the usage ledger into the hot DB, so a network's
-report (phase 2, not built) reads D1 and never wakes Neon. Billing does not read the copy: the monthly statement stays
+report (phase 2, built 2026-12-17 on `feat/sodax-usage-api`: `GET /v1/platform/usage`, `docs/api.md` "Platform usage
+report") reads D1 and never wakes Neon. Billing does not read the copy: the monthly statement stays
 the only billing source (D31).
 
 **What is copied.** For each platform-made, live app (`apps.created_by_kind = 'platform'`, not deleted) of an org whose
@@ -2611,8 +2612,12 @@ identity tokens, rejected and failed requests, and the failure codes with their 
 - Hot-DB migration `apps/api/migrations/0054_app_usage_days.sql`: the table `app_usage_days` (one row per app and
   period; its CHECKs and triggers keep a final row unchanged, the keys fixed, and refuse a delete before 25 months or
   30 days after the app's deletion, by the database's clock), the one-row `usage_rollup_state`, and
-  `security_events` rebuilt with the kind `usage_rollup_stale` (copied with its own check, as 0050 was). The API of
-  this build **requires 0054** (`--require-migrations DB:0054_app_usage_days.sql`).
+  `security_events` rebuilt with the kind `usage_rollup_stale` (copied with its own check, as 0050 was).
+- Hot-DB migration `apps/api/migrations/0055_platform_apps_index.sql` (the platform usage report, PR 505's review): one
+  partial index, `apps_platform_org_id` on `apps (org_id, id)` for the platform's live apps only (only the platform's
+  reach can use it, so no other read of `apps` changes plan), so a report page walks one org's apps in id order and reads about its
+  own rows. Additive (no table or row changed; an older API runs on top unchanged). The API of this build **requires
+  0055** (`--require-migrations DB:0055_platform_apps_index.sql`).
 - The job (`apps/api/src/usage/rollup.ts`), in the cron's usage run (minute 1, D1141) after the partitions call and
   the identity and email copies, inside the Neon window they already opened (no wake-up of its own; with `NEON_PLAN` it is
   noted with them). One D1 batch read (the apps and the run state), **one** ledger statement, one D1 batch write.
@@ -2627,8 +2632,12 @@ identity tokens, rejected and failed requests, and the failure codes with their 
   their open rows stay open (never frozen with partial figures), and a day the run never read stays **missing**, never
   a zero row. Back on, the run's window (today − 3 on, or the catch-up) recomputes what it covers and makes the due
   rows final; an open row older than that (an off stretch longer than about 3 days, or a previous month's row once
-  past the 4th) stays open until the backfill rebuilds it. A phase 2 reader shows what is there: missing days as no
-  data, open rows as not final.
+  past the 4th) stays open until the backfill rebuilds it. The platform usage report shows what is there: missing
+  days as no row, open rows as `final: false`; `asOf` is the last good run and `stale: true` after 6 hours without one.
+- **More than 40 apps (PR 496's review, not built).** `ok_at` is one time for every slice: with more than 40 apps, a
+  slice that fails every turn is hidden by the others' good runs (no stale notice, and the report's `stale` stays
+  false for that slice's apps). Before any env passes 40 platform-made apps (`slices` > 1 in the `usage_rollup` log
+  line), track the state per slice. Today no org is near it (10 apps an org by default, Sodax's org not created).
 - **The stale check** (`checkRollupStale`), in the minute cron's run at :15 (an invocation apart from the roll-up's):
   one D1 read; it raises the same `usage_rollup_stale` notice when no run has been good for 6 hours, whether runs fail
   or never happen (`code` `not_run` when none failed). Migration 0054 inserts the state row, so a job that never runs
@@ -2651,12 +2660,14 @@ past 50 before the roll-up (D1097: "no shared budget yet"); the roll-up's share 
 number of apps or the outage, so it can't be what pushes a normal run over.
 
 **Deploy** (`pnpm deploy:all <env>`, or step by step), by the Tech Lead: `pnpm deploy:prepare <env>` lists the
-ledger's 0014 and the API's 0054; `pnpm deploy:migrate <env>` applies the ledger's first (`usage-migrate <env> --yes`),
-then 0054 (a Time Travel bookmark first, and `ledger-check`'s snapshot before and comparison after: 0054 adds one
-security event kind, `scripts/lib/ledger-check.ts`), before the API; then `pnpm deploy:env <env>`. Order: the ledger's
+ledger's 0014 and the API's 0054 and 0055; `pnpm deploy:migrate <env>` applies the ledger's first (`usage-migrate <env>
+--yes`), then 0054 and 0055 (a Time Travel bookmark first, and `ledger-check`'s snapshot before and comparison after: 0054
+adds one security event kind, `scripts/lib/ledger-check.ts`; 0055 one index), before the API; then `pnpm deploy:env <env>`. Order: the ledger's
 0014 before the API (without it every run fails `pg_42883` and, after 6 hours, raises the stale notice; nothing else
-is affected), 0054 before the API (the deploy refuses without it), the API before the admin Worker (whose monthly
-retention calls `purgeUsageDays`; an older API fails that step only). Nothing new to configure: no binding, var,
+is affected), 0054 and 0055 before the API (the deploy refuses without them), the API before the admin Worker (whose monthly
+retention calls `purgeUsageDays`; an older API fails that step only). **Deploy the API within 6 hours of 0054**
+(PR 496's review): the state row's clock starts at the migration, so an API that hasn't run the roll-up 6 hours later
+raises a false `usage_rollup_stale` (`code` `not_run`). Nothing new to configure: no binding, var,
 secret or cron trigger (the hourly run already exists, so the free plan's trigger limit is unchanged).
 
 **Backfill** (once after the migrations, to fill the days before the job ran; after an outage longer than 7 days,
@@ -2691,7 +2702,10 @@ recomputed after the erasure no longer counts them among its active and new user
 
 **Checking it** (on an env with a platform-made app of an org whose switch is on): an hour after the deploy,
 `wrangler tail` shows `usage_rollup` with `outcome: ok`, and `SELECT period, sign_ins, final FROM app_usage_days WHERE
-app_id = '<app id>' ORDER BY period` (through `wrangler d1 execute <db> --remote`) lists its days and months.
+app_id = '<app id>' ORDER BY period` (through `wrangler d1 execute <db> --remote`) lists its days and months. The
+platform usage report then answers them to the org's platform key (`GET /v1/platform/usage`; its own limits, 10 a
+minute and 300 a UTC day per key), and the admin portal's System status shows the tile **API hourly: usage report
+copy** (its last good run; amber after 6 hours without one, playbook `usage-rollup-stale`).
 
 ## NEAR relay (meta transactions, D730–D739)
 

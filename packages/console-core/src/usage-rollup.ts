@@ -116,7 +116,12 @@ export function finalThrough(now: number): { day: string; month: string } {
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/u;
 const MONTH_RE = /^\d{4}-\d{2}$/u;
 /** A real UTC day `YYYY-MM-DD`. */
-export const isUtcDay = (s: string): boolean => DAY_RE.test(s) && utcDay(Date.parse(`${s}T00:00:00Z`)) === s;
+export const isUtcDay = (s: string): boolean => {
+  if (!DAY_RE.test(s)) return false;
+  // A month or day out of range (`2026-13-01`) parses to NaN: not a day (never a RangeError).
+  const t = Date.parse(`${s}T00:00:00Z`);
+  return Number.isFinite(t) && utcDay(t) === s;
+};
 
 /** Whether the row of `period` (a day or a month) is final at `now`. */
 export function isFinalPeriod(period: string, now: number): boolean {

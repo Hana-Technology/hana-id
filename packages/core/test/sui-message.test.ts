@@ -25,6 +25,7 @@ import {
   suiTransactionSigningDigest,
   suiUleb128,
 } from '../src/sui/index.ts';
+import { MISSED_OVERLAY_RANGES, codePointsOf, combiningClassOneRanges } from './overlay-marks.ts';
 import { OTHER, OTHER_ADDRESS, PLAIN, USER, USER_ADDRESS, USER_SEED } from './sui-fixtures.ts';
 
 const text = (s: string): Uint8Array => utf8(s);
@@ -82,6 +83,16 @@ describe('the rule', () => {
     ['two pairs of marks around a joiner', 'á̂‍́̂'],
   ])('refuses text with %s (invisible, blank-looking or stacking: Solana’s strict rule)', (_, s) => {
     expect(reasonOf(text(s))).toBe('sui_message_not_text');
+  });
+
+  it.each(MISSED_OVERLAY_RANGES)('refuses one overlay mark of %s (Solana’s strict rule)', (_, lo, hi) => {
+    for (let cp = lo; cp <= hi; cp++) expect(reasonOf(text(`Pay a${String.fromCodePoint(cp)}b`)), cp.toString(16)).toBe('sui_message_not_text');
+  });
+
+  it('refuses every code point of combining class 1 alone on a letter', () => {
+    const marks = codePointsOf(combiningClassOneRanges());
+    expect(marks.length).toBeGreaterThan(0);
+    for (const cp of marks) expect(reasonOf(text(`a${String.fromCodePoint(cp)}`)), cp.toString(16)).toBe('sui_message_not_text');
   });
 
   it.each([

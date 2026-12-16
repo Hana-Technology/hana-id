@@ -112,11 +112,11 @@ export const SODAX_FEE_READING = Object.freeze({
  */
 export const PROGRAM_REVIEW_NOTES: Readonly<Record<string, string>> = Object.freeze({});
 
+// S5 is docs/security.md open issue (u). Every route to a network needs that network's own entry live too
+// (`destinationCovered`), so S5 on Ethereum's entries holds every route to Ethereum as well.
 /**
  * An open question an entry waits on: S1, what happens to a swap that expires unfilled; S5, Ethereum's own asset
- * manager build, whose delivery calls a receiving contract's `hook(token, amount, data)` when the delivery carries data
- * (docs/security.md open issue (u)). Every route to a network needs that network's own entry live too
- * (`destinationCovered`), so S5 on Ethereum's entries holds every route to Ethereum as well.
+ * manager build, whose delivery calls a receiving contract's `hook(token, amount, data)` when the delivery carries data.
  */
 export type ReviewedCallWait = 'S1' | 'S5';
 /** The questions a network's entries wait on, besides S1 for every swap. */

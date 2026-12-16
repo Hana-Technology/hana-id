@@ -15,6 +15,17 @@ const bad = (what: string): never => {
   throw new Malformed(what);
 };
 
+/**
+ * An answer over MAX_ANSWER_BYTES (the transport's cap, or this parser's). Kept apart from other malformed answers
+ * because the user's call can cause it (logs or return data large enough): when both providers' answers to a round are
+ * too large, the transaction itself stopped the run (source.ts).
+ */
+export class AnswerTooLarge extends Malformed {
+  constructor() {
+    super('answer too large');
+  }
+}
+
 const QUANTITY = /^0x(?:0|[1-9a-fA-F][0-9a-fA-F]{0,63})$/u;
 const DATA = /^0x(?:[0-9a-fA-F]{2})*$/u;
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/u;
@@ -69,7 +80,8 @@ export interface RpcError {
  * Throws Malformed for anything else, including an answer over MAX_ANSWER_BYTES.
  */
 export function parseEnvelope(text: string, id: number): { readonly result: StrictJson } | { readonly error: RpcError } {
-  if (typeof text !== 'string' || utf8Bytes(text) > MAX_ANSWER_BYTES) return bad('size');
+  if (typeof text !== 'string') return bad('size');
+  if (utf8Bytes(text) > MAX_ANSWER_BYTES) throw new AnswerTooLarge();
   let json: StrictJson;
   try {
     json = parseStrictJson(text);

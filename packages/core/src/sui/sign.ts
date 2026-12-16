@@ -3,12 +3,14 @@
 //   a token send in the one shape (phase 3, token.ts) only, checked from the key's own address;
 // - signSuiPersonalMessage (phase 2a): Ed25519 over BLAKE2b-256(intent [3, 0, 0] ‖ bcs(vector<u8>)), a message the
 //   message rule accepts only (message.ts).
+// suiTransactionSignedBy checks a signed transaction from elsewhere (the vault's answer, in the SDK): the same bytes,
+// the digest of them, and an Ed25519 signature under the key of the address asked for.
 // These are the only two intents the Sui key signs under; nothing else here signs. Each takes the 32-byte seed from
 // withChainKey (the caller zeroes it), is synchronous, and returns only public values. The bytes are checked against
 // their rule again here, so nothing a rule refuses is ever signed, whatever the caller checked.
 import { ed25519 } from '@noble/curves/ed25519';
 import { SUI_ED25519_FLAG, suiAddress } from '../addresses.ts';
-import { base64Encode, concatBytes } from '../bytes.ts';
+import { base64Decode, base64Encode, bytesEqual, concatBytes } from '../bytes.ts';
 import { decodeSuiTransactionData, suiTransactionDigest, suiTransactionSigningDigest } from './codec.ts';
 import { classifySuiMessage, suiPersonalMessageSigningDigest } from './message.ts';
 import { suiTransaction } from './token.ts';
@@ -33,6 +35,24 @@ export function signSuiTransfer(seed: Uint8Array, txBytes: Uint8Array): SuiSigne
   if (!checked.ok) throw new Error(checked.message);
   const sig = ed25519.sign(suiTransactionSigningDigest(txBytes), seed);
   return { bytes: base64Encode(txBytes), signature: base64Encode(concatBytes(Uint8Array.of(SUI_ED25519_FLAG), sig, pk)), digest: suiTransactionDigest(txBytes) };
+}
+
+/**
+ * Whether `signed` is exactly `txBytes` signed by `address`'s key: its bytes are `txBytes`, its digest theirs, and its
+ * serialized signature is Ed25519 (flag 0x00) under a public key whose Sui address is `address` and verifies (strict,
+ * not ZIP-215) over the transaction's signing digest. False for anything malformed.
+ */
+export function suiTransactionSignedBy(signed: { readonly bytes: string; readonly signature: string; readonly digest: string }, txBytes: Uint8Array, address: string): boolean {
+  try {
+    if (!bytesEqual(base64Decode(signed.bytes), txBytes) || signed.digest !== suiTransactionDigest(txBytes)) return false;
+    const serialized = base64Decode(signed.signature);
+    if (serialized.length !== 97 || serialized[0] !== SUI_ED25519_FLAG) return false;
+    const pk = serialized.subarray(65);
+    if (suiAddress(pk) !== address) return false;
+    return ed25519.verify(serialized.subarray(1, 65), suiTransactionSigningDigest(txBytes), pk, { zip215: false });
+  } catch {
+    return false;
+  }
 }
 
 export interface SuiSignedPersonalMessageResult {

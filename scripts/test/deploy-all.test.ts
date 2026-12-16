@@ -118,6 +118,7 @@ function envOutput(c: Cmd): RunResult {
   if (s.includes('deploy-check')) return { code: 0, output: `OK: every piece of ${ENV} runs 6576104a9541 (this checkout)\n` };
   const done = 'Current Version ID: 0b6f2c1e-0000-4000-8000-000000000000\n';
   if (s.endsWith('run deploy:pages')) return { code: 0, output: done + done };
+  if (/@hana-id\/api run deploy$/u.test(s)) return { code: 0, output: `  schedule: * * * * *\n${done}` };
   if (/ run deploy$/u.test(s)) return { code: 0, output: done };
   return { code: 0, output: 'ok\n' };
 }

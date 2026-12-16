@@ -1131,8 +1131,8 @@ never a connection string or a driver's message.
 **Who it reaches.** The copy is written only for apps whose `created_by_kind` is `platform`, live, of an org whose
 platform switch is on, and only with the org and scope of that app's own row (an org switched off keeps its open rows
 open, never frozen: only rows a run has just recomputed are made final): a ledger row naming an app under another
-org is dropped by the D1 statement's join, and the function filters every source by the org it is asked for. Nothing
-reads the copy yet (phase 2's platform read, Sodax only, D1132); billing never reads it (statements read the ledger).
+org is dropped by the D1 statement's join, and the function filters every source by the org it is asked for. The
+platform usage report (below) reads the copy; billing never reads it (statements read the ledger).
 
 **What can go wrong.** Writing the copy is the API's (its D1 binding) and staff's backfill (`admin <env> usage:rollup`,
 the ledger as usage_admin): neither can make a final row change (a trigger refuses any update or replace of one) or
@@ -1155,6 +1155,45 @@ Hyperdrive connection and about 2 ms at worst (`docs/operations.md` "Per-app usa
 same run's owner-allowance and relay-funds checks. A stale-notice check at :15, an invocation of its own, raises the
 notice even when the roll-up never runs; a SQLSTATE's capitals are lowered before the state's CHECK, so no code can
 keep the state from moving.
+
+### The platform usage report (D1132 phase 2; `apps/api/src/platform/usage.ts`, console-core `platform-usage.ts`, hot-DB migration 0055; tests `apps/api/test/platform-usage.test.ts`, `platform-request.test.ts`, `migration-0055.test.ts`, console-core `platform-usage.test.ts`, `apps/admin/test/status.test.ts`; built, deployed nowhere yet)
+
+**Who reads what.** Only a network's backend, with its platform key, through the platform API's eight checks
+(D927): `GET /v1/platform/usage` and `GET /v1/platform/apps/:appId/usage`. Sodax is the only reader (D1132 item 1);
+its partners get nothing from us. The read is held to the platform's reach (`platformReach`, H1) **inside the one SQL
+statement** that reads the rows: the key's org, created through the platform, not deleted, on a test scope the key
+names, the key in force, the org's switch on and not frozen; and the row's own `org_id` is compared too (two
+independent filters). So a deleted app leaves the report at once (D1132 item 8), and even a request that passed check
+6 just before the switch went off, the org was frozen or the key was revoked reads no row (PR 496's and PR 505's
+reviews; tested by calling the read itself in each case). The cursor only narrows the walk: a forged one naming
+another org's app still reads the key's own org only (tested). An app outside the reach answers `not_found` with the same bytes, but the request id, as an app that doesn't
+exist, so the route can't test whether another org's app exists. No route takes an org or a scope from the caller.
+
+**What leaves.** Counts per app and period, built field by field through a strict schema (`platformUsageAnswer`): a
+column added to `app_usage_days` later never reaches a network (a test widens the read's rows and checks the answer
+is unchanged), and a row out of shape (a failure code that isn't one) fails the call (`500 internal`) rather than
+being sent. Nothing across apps: no distinct users of several apps, no overlap, no total (D1132 item 4: with two apps,
+`users(X) + users(Y) − distinct` would be the exact overlap of two partners' users). No uid, User ID, Support ID,
+address, email, token, scope or money (tests grep the answer). Counts are exact (D1132 item 5): a day with one active
+user describes one person's activity, accepted for Sodax, which owns the scope and can already look a person up across
+its apps in the console (D925, audited).
+
+**What it can't do.** It reads the hot DB only: it never calls the usage ledger and never reads the `USAGE_DB`
+binding (a test proxies the binding and spies on the ledger's transport), so a network polling it can't wake Neon or
+spend its free compute-hours. Its own windows per key (10 a minute, 300 a UTC day), counted in the same atomic hit as
+the key's ordinary ones, so polling it can't use up the key's day for app operations (a refused report call spends
+none of them), and a refused report call gives back its address's slot of requests not admitted (check 1), so a
+poller past 10 a minute can't lock its own address's app operations or kill switches out with `429 platform:ip`
+(PR 505's review). Its key's limiter down: `503`, nothing read or recorded. Each call costs 5 hot-DB statements within
+`PLATFORM_DB_LIMITS` and is written to `platform_calls`; a page reads about its own rows (a keyset walk down
+the platform's live apps' partial index `apps_platform_org_id`, migration 0055, and the table's primary key), never every in-range row of every app. A `from`
+worked out from `to` is held to the same real-day rule as a given one, so the range caps (92 days, 25 months) always
+apply.
+Billing never reads it.
+
+**Staff's view.** The admin portal's System status has the roll-up's tile (`usage-rollup`): its last good run and
+failure code from `AdminRpc.systemStatus`'s `usageRollup` (times and a code only), amber after 6 hours with no good
+run.
 
 ### Owner confirmations and four eyes on shared wallets (D931; `apps/api/src/changes/confirm.ts`, migration 0034, console migration 0007, `apps/console/src/confirmations.ts`; tests `apps/api/test/origin-confirm.test.ts`, `migration-0034.test.ts`, `apps/console/test/confirmations.test.ts`, `migration-0007.test.ts`, `scripts/test/ledger-check.test.ts`, `admin-apps.test.ts`; deployed on sandbox-dev since 2026-12-01)
 
@@ -5687,13 +5726,54 @@ after unregister, disconnect or a user change. What differs:
   dropped, never returned.
 - **The public key.** The account's key is `hana.sui.publicKey`, which the vault derives from PRK with the address and
   sends only beside it; core's port check drops a key whose Sui address isn't that address, and every signature the
-  wallet returns must be by that key (its last 32 bytes hash to the account). No address or key derivation changes.
+  wallet returns must be by that key (its last 32 bytes hash to the account); a transaction's must also be exactly the
+  bytes built, and verify over them (core `suiTransactionSignedBy`). No address or key derivation changes.
 - **@mysten/sui 2.x only.** A 1.x or 3.x copy is refused before use (export markers, `sui-peer.ts`), so an API that
   changed meaning can't build something else than the app meant.
 
 Tests: `packages/sodax/test/sui-wallet.test.ts` (every refusal and its reason, Sodax fixtures, the node checks,
 unregister and user changes while the window is open), `sui-wallet.dom.test.ts` (through `@mysten/dapp-kit-core`),
 `sui-peer.test.ts` (both ends of the peer range), `packages/core/test/protocol.test.ts` (the key beside its address).
+
+### The Sodax add-on's Solana and Sui direct providers (D1130, D1133, parts 3 and 4 of the Solana and Sui providers; `packages/sodax/src/solana-provider.ts`, `sui-provider.ts`, over `solana-sign.ts` and `sui-sign.ts`; built, not merged, Solana and Sui off in every env)
+
+`createSodaxSolanaProvider(hana, { network: 'devnet', rpcUrl })` and `createSodaxSuiProvider(hana, { network:
+'testnet', grpcUrl })` are Sodax's `ISolanaWalletProvider` and `ISuiWalletProvider`, for apps that call
+`@sodax/sdk` themselves. They sign through the same paths as the wallet-list entries above, so what can be signed is
+unchanged: core's own rule runs on the exact bytes first, the vault decides again, nothing is signed without the
+user's Approve, and the add-on holds no key. What is new:
+
+- **Solana's `buildV0Txn` signs.** Sodax's interface makes "build" the signing call. The provider compiles Sodax's
+  instructions into a v0 message itself (core `compileSolanaMessage`, the user as fee payer, no lookup table; the
+  same bytes as `@solana/web3.js`, `packages/core/test/solana-compile.test.ts`), runs the rule on it with a
+  placeholder blockhash (the rule doesn't read the blockhash; the vault checks the real one), and only then opens the
+  window, fetches a blockhash and compiles again. So a refused request (every Sodax action) costs no RPC call and no
+  window. Instructions that don't compile (too large, more than 256 accounts) are refused with `-32602`.
+- **Every signature is checked.** The signed Solana transaction must be exactly the message asked for, with one
+  signature that verifies under the user's key (core `solanaSignedBy`), and its id must be the vault's; the Sui
+  answer must be exactly the bytes built, their digest, and an Ed25519 signature that verifies under the key of the
+  user's address (core `suiTransactionSignedBy`; the Sui wallet-list entry checks the same, on the same path).
+  After every await (the node check, the blockhash, the build, the window, the broadcast or execute) the request is
+  checked again: not disposed, the same user as at its start. So nothing signed reaches the caller after `dispose()`, a sign-out or another user's sign-in.
+- **The nodes are the app's, checked once.** `rpcUrl`'s genesis hash must be devnet's and `grpcUrl`'s chain
+  identifier testnet's, before the first signature, broadcast or read; another network stays refused, a fault is
+  asked again. Every node call has a 20 s limit, so a node that never answers can't hold a request (and its window).
+  A wrong or hostile node can only change the blockhash or the built bytes, which the rule and the vault see; the
+  vault refuses a blockhash or gas coin it doesn't find on its own providers.
+- **Broadcasting and reading sign nothing.** `sendTransaction`, `waitForConfirmation`, `getBalance`,
+  `getTokenAccountBalance`, Sui's `viewContract` (a simulation, checks off as Sodax's own provider does) and
+  `getCoins` open no window and make no vault request. Sui's result mappers are our own (checked against
+  `@sodax/types`' functions), so `@sodax/types` stays a type-only peer.
+- **`dispose()` is the boundary**, as `unregister` is for the wallet lists: after it every member refuses (4900).
+  A request still being built, broadcast or read ends at once, and its prepared window is let go. One already
+  waiting on the approval window is not ended there (the window is the user's to answer; the add-on can't close it):
+  its answer is dropped when it comes, refused with 4900, and nothing it signed is returned, broadcast or executed. Every request that fails at any step lets
+  its window go. A failure after the signature names the transaction (`data.signature`, `data.digest`), since it
+  may still land; so does a failed `sendTransaction`, from the bytes it was given.
+
+Tests: `packages/sodax/test/solana-provider.test.ts` (every refusal before any RPC call or window, rule drift
+against the vault, the node checks and timeouts, dispose and user changes at each await, tampered vault answers),
+`sui-provider.test.ts` (the same for Sui, executing, the mappers against `@sodax/types`), `packages/core/test/solana-compile.test.ts`.
 
 ### The login popup trusts the vault's app facts
 
@@ -8192,18 +8272,27 @@ agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.
   before. The owner can also choose which solvers fill and add spoke chains, and on the intents contract move what it
   holds for pending intents, their fees included (`ownerCancelIntent`, `rescueToken`, read for piece D), and on the hub
   re-point a spoke token to another hub asset (`overrideToken`; watched for the eight listed tokens), set the MPC caller
-  and the vault's fees and caps; those are not watched, nor the message layer's executors, Stellar's message layer and
-  its validators, and the Stellar contract's `Connection`, `Executor` and `RateLimit` settings.
+  and the vault's fees and caps; those are not watched, nor the message layer's executors, or the code behind the
+  Stellar contract's `Connection` (Stellar's message layer, with its validators) and `RateLimit`: the addresses it
+  stores are compared, the contracts at them are not read.
 - What exists: `check-reviewed-programs <env>` (also `deploy-check <env> --only reviewed-programs`) compares the
   implementation, code hashes, owner and the Safe's signers, modules, guard and fallback handler, the hub wallet's code
   as the factory names it and its lack of upgrade opcodes, the Hub Asset Manager's relay modes, token map, spoke asset
   managers, message layer and wallet factory, and the message layer's code, owner and validator sets (EVM) and the Wasm
-  hash and admin's signers (Stellar) with the record, read-only, after checking that both providers are fresh and
+  hash, the admin's signers and every other value the instance stores (`Connection`, `Executor`, `HubAssetManager`,
+  `HubChainId`, `RateLimit`: a value changed, added or gone fails) (Stellar) with the record, read-only, after checking that both providers are fresh and
   close to each other; any difference, a disagreement, a stale or lagging provider or an empty answer fails, names the
   reviewed readings the program carries (every entry's `code` names all it relies on, the delivering asset manager on
   the other chain included; the partner fee row for the intents contract), and the runbook says to switch the
-  reviewed calls off (simpler approvals piece 6's `approvalWindow.reviewedPrograms`, once built) until a re-review. It
-  detects only when someone runs it; nothing alerts by itself until a watchdog probe exists. Until then a deployed
+  reviewed calls off (simpler approvals piece 6's `approvalWindow.reviewedPrograms`, once built) until a re-review. A
+  change undone between two runs (an upgrade and back, the MPC relay on and off) matches the record again; the check
+  also records the owner Safe's transaction counter (`nonce`) on Sonic and Base and the Stellar instance's last-change
+  ledger, and prints a notice, never a failure, when either has moved, the providers disagree on it or it can't be
+  read (D1140), so a person reads what the Safe or the contract did in between before accepting the new value. The
+  notice never changes the result; a value lower than the record is never accepted (the record looks wrong), and a
+  record without a real counter fails. That covers what the Safe executes and what writes the
+  Stellar instance; not a Safe module's calls (none is enabled, which the check compares) or the Stellar `Admin`
+  account's own transactions. It detects only when someone runs it; nothing alerts by itself until a watchdog probe exists. Until then a deployed
   window keeps showing the reviewed cards and the partner fee row after an upgrade: the window itself reads no chain. Not known (asked of
   Sodax, S4): who the signers are, and whether upgrades are announced.
 

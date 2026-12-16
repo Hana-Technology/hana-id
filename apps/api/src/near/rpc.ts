@@ -1,6 +1,7 @@
 // Minimal NEAR JSON-RPC client (ported from legacy/relayer/embed-relayer.ts), over the env's ordered endpoints with
 // failover (D435: see Rpc).
 import { base64Decode, base64Encode } from '../bytes.ts';
+import { type CallBudget, CallBudgetSpent, SubrequestLimitHit, callStop, isPlatformLimitThrow } from '../call-limit.ts';
 import { log } from '../log.ts';
 
 export interface RpcErrorBody {
@@ -62,6 +63,8 @@ export function isDefiniteRejection(err: unknown): boolean {
  * answers, node-internal errors): the outcome is still unknown, keep polling.
  */
 export function isTransient(err: unknown): boolean {
+  // A spent budget or the platform's limit: no node was asked, and every later call fails the same way (D1141).
+  if (callStop(err) !== null) return false;
   if (isTimeout(err)) return true;
   if (!(err instanceof RpcError)) return true;
   if (!err.rpc) return true;
@@ -204,7 +207,7 @@ function isHttpUrl(value: string): boolean {
 }
 
 /** An Rpc over this env's endpoints (rpcEndpoints). Every API read and transaction goes through one. */
-export const nearRpc = (env: RpcEnv): Rpc => new Rpc(rpcEndpoints(env));
+export const nearRpc = (env: RpcEnv, opts: RpcOptions = {}): Rpc => new Rpc(rpcEndpoints(env), opts);
 
 /**
  * One endpoint of rpcEndpoints(env) alone, with its own health record: for a caller that counts every fetch and moves
@@ -256,7 +259,7 @@ export type FailoverReason = 'network' | 'timeout' | 'http_5xx' | 'http_429' | '
  */
 const NOT_SYNCED = new Set(['NO_SYNCED_BLOCKS', 'NOT_SYNCED_YET']);
 
-type Attempt<T> = { ok: true; value: T } | { ok: false; error: RpcError; failover: FailoverReason | null };
+type Attempt<T> = { ok: true; value: T } | { ok: false; error: RpcError; failover: FailoverReason | null } | { ok: false; limit: true };
 
 export interface RpcOptions {
   /** How long each read gives up after, per endpoint (default VIEW_TIMEOUT_MS). */
@@ -265,6 +268,11 @@ export interface RpcOptions {
   txTimeoutMs?: number;
   /** Default: the isolate's rpcHealth. */
   health?: RpcHealth;
+  /**
+   * A cron job's cap on outside calls (D1141): one is taken per fetch, failovers included, before it is sent; with none
+   * left the call throws CallBudgetSpent (nothing sent, no endpoint marked down). Absent: no cap (requests).
+   */
+  budget?: CallBudget;
 }
 
 /**
@@ -289,6 +297,7 @@ export class Rpc {
   private readonly viewTimeoutMs: number;
   private readonly txTimeoutMs: number;
   private readonly health: RpcHealth;
+  private readonly budget: CallBudget | undefined;
   /** The endpoint that answered last (an index into urls): asked first. */
   private current: number | null = null;
 
@@ -298,6 +307,7 @@ export class Rpc {
     this.viewTimeoutMs = opts.viewTimeoutMs ?? VIEW_TIMEOUT_MS;
     this.txTimeoutMs = opts.txTimeoutMs ?? TX_TIMEOUT_MS;
     this.health = opts.health ?? rpcHealth;
+    this.budget = opts.budget;
   }
 
   /** The order this call asks the endpoints in: the one that answered last, then the rest by health. */
@@ -318,7 +328,15 @@ export class Rpc {
     let last: RpcError = new RpcError('NEAR RPC: no endpoint', null);
     for (const [n, i] of order.entries()) {
       const url = this.urls[i] as string;
+      // D1141: a job's cap, and the platform's limit, stop the call where it is. Neither is an endpoint's failure: no
+      // failover, nothing marked down. A broadcast already failed over is still an unknown outcome to its caller, who
+      // polls (and is stopped the same way).
+      if (this.budget && !this.budget.take()) throw new CallBudgetSpent();
       const attempt = await callOne<T>(url, body, timeoutMs);
+      if ('limit' in attempt) {
+        log({ event: 'subrequest_limit', outcome: 'error', code: 'subrequest_limit', method }, 'error');
+        throw new SubrequestLimitHit();
+      }
       if (attempt.ok || attempt.failover === null) {
         this.current = i;
         this.health.ok(url);
@@ -330,6 +348,8 @@ export class Rpc {
       last = attempt.error;
       const next = order[n + 1];
       if (next !== undefined) {
+        // No room for the next endpoint: stop here rather than announce a failover that never happens.
+        if (this.budget && this.budget.left === 0) throw new CallBudgetSpent();
         failedOver = true;
         log({ event: 'near_rpc_failover', method, code: attempt.failover, rpcEndpoint: i, nextRpcEndpoint: next }, 'warn');
       }
@@ -405,6 +425,8 @@ async function callOne<T>(url: string, body: string, timeoutMs: number): Promise
   try {
     res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body, signal: AbortSignal.timeout(timeoutMs) });
   } catch (err) {
+    // The invocation's subrequests are spent (D1141): the platform refused the fetch, the endpoint was never asked.
+    if (isPlatformLimitThrow(err)) return { ok: false, limit: true };
     const timedOut = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
     const failover: FailoverReason = timedOut ? 'timeout' : 'network';
     return { ok: false, error: new RpcError(`NEAR RPC unreachable: ${err instanceof Error ? err.message : String(err)}`, null, undefined, failover), failover };

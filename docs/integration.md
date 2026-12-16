@@ -3049,13 +3049,13 @@ const evmProvider = createSodaxEvmProvider(hana, { chainId: 8453, rpcUrl });    
 - **Build before the click.** `sodax.swaps.swap()` awaits allowance checks and a simulation before it signs, which
   costs the click its popup. Build the intent's transaction when the user enters the amount (`createIntent({ raw: true
   })`), then hand it to the provider in the click: `evmProvider.sendTransaction(tx)` opens the approval popup at once.
-- **Solana and Sui (coming, SDK releases after 0.8.0).** Two more entry points, `@hana-id/sodax/solana` and
-  `@hana-id/sodax/sui`, will hold Journear Passport's Solana and Sui wallet for Sodax apps: an entry in the Solana
+- **Solana and Sui (SDK releases after 0.8.0).** Two more entry points, `@hana-id/sodax/solana` and
+  `@hana-id/sodax/sui`, hold Journear Passport's Solana and Sui wallet for Sodax apps: an entry in the Solana
   and Sui wallet lists of Sodax's wallet kit, and a provider for apps that call `@sodax/sdk` themselves. Solana devnet
   and Sui testnet only, and plain and token sends only: Sodax's own actions on these chains (swaps, bridges, loans)
   stay refused. Each entry exports its network's wallet-list chain id (`SODAX_SOLANA_CHAINS.devnet` is
   `'solana:devnet'`, `SODAX_SUI_CHAINS.testnet` is `'sui:testnet'`). Importing `@hana-id/sodax` loads neither.
-  `@hana-id/sodax/sui` will use your app's own `@mysten/sui` (an optional peer, `^2.23.2`): add it to your app's
+  `@hana-id/sodax/sui` uses your app's own `@mysten/sui` (an optional peer, `^2.23.2`): add it to your app's
   dependencies, since an optional peer isn't installed for you. Without it the Sui entry still imports; signing
   through it will reject with `-32603` and "@hana-id/sodax/sui needs @mysten/sui installed".
 - **The Solana wallet list (SDK releases after 0.8.0).** `registerSodaxSolanaWallet(hana, { network: 'devnet' })`
@@ -3089,6 +3089,33 @@ const evmProvider = createSodaxEvmProvider(hana, { chainId: 8453, rpcUrl });    
   so a mainnet Sodax app doesn't list it. `unregister()` and requests in flight behave as for Solana. Needs `@mysten/sui` 2.x in your app
   (`-32603` otherwise: "@hana-id/sodax/sui needs @mysten/sui installed", or "… needs @mysten/sui 2.x (^2.23.2)" for
   another major version).
+- **The Solana provider (SDK releases after 0.8.0).** For an app that calls `@sodax/sdk` itself:
+  `createSodaxSolanaProvider(hana, { network: 'devnet', rpcUrl })` from `@hana-id/sodax/solana` is an
+  `ISolanaWalletProvider` to pass as `walletProvider`. `rpcUrl` is your app's Solana devnet RPC: the provider checks
+  its `getGenesisHash` once, before its first signature, broadcast or read, and refuses another network (`-32603`,
+  "rpcUrl is not a Solana devnet node"); each RPC call has a 20 s limit, and a fault is retried on the next call.
+  `getWalletAddress()` signs the user in (from a click); `getWalletBase58PublicKey()` gives the address or `4100`.
+  `buildV0Txn(instructions)` signs, as Sodax's interface says: it compiles a v0 message (the user pays, no lookup
+  table) and runs the vault's rule on it first, so anything Journear doesn't sign is refused with `4100` before any
+  network call or window, in the same `data.reason` and words as `hana.solana.signTransaction` (Sodax's own calls:
+  `solana_not_one_instruction`). Only then does the approval window open; the provider fetches a fresh blockhash and
+  `hana.solana` signs. `signAndSendTransaction({ from, data })` refuses a `from` other than the user's (`4100`), then
+  signs the same way and broadcasts. `sendTransaction(bytes)` only broadcasts ("Solana RPC refused the transaction",
+  `-32603`, with the node's code and message in `data`); its failures carry the transaction's `data.signature`, so
+  after a timeout you can look it up before signing again. `waitForConfirmation` polls every 2 s for 60 s, then
+  rejects with `data.reason: 'receipt_timeout'`. `getAssociatedTokenAddress` needs no network; `getBalance` and
+  `getTokenAccountBalance` read `rpcUrl`. `dispose()` ends it: every call then rejects with `4900`, and a request
+  still running ends at once, except one waiting on the user in the approval window, which rejects with `4900` once
+  they answer. A signature is never returned or broadcast after `dispose()`, a sign-out or another user's sign-in. A failure after the signature carries `data.signature`, as the transaction may still land.
+- **The Sui provider (SDK releases after 0.8.0).** `createSodaxSuiProvider(hana, { network: 'testnet', grpcUrl })`
+  from `@hana-id/sodax/sui` is an `ISuiWalletProvider`. `signAndExecuteTxn(txn)` takes the wallet list's path: the
+  approval window opens in the call, your transaction is built with your `@mysten/sui` on `grpcUrl` (checked to be
+  Sui testnet; 20 s per node call), the vault's rule runs (Sodax's own calls: `sui_move_call`, the window then closes
+  at once), `hana.sui` signs, and the provider executes it on `grpcUrl`. It resolves the digest; a transaction that
+  fails on chain rejects with `-32603` "Sui transaction … failed on chain: …" and `data.digest`, as does any failure
+  after the signature. `viewContract` only simulates (nothing is signed, no window) and `getCoins` lists 10 coins,
+  both in Sodax's shapes. `getWalletAddress()` and `dispose()` behave as for Solana. Needs `@mysten/sui` 2.x, as the
+  Sui wallet list does.
 
 ## 12. Test and live keys
 

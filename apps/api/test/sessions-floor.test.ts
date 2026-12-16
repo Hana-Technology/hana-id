@@ -822,11 +822,11 @@ describe('when the chain can’t be read (D1077 answer 1a)', () => {
 });
 
 describe('the cron on a 1-minute schedule', () => {
-  it('over minutes 0 to 59, the quarter-hour jobs run 4 times and the hourly ones once', () => {
+  it('over minutes 0 to 59, the quarter-hour jobs run 4 times and the hourly ones once (at :10, D1141)', () => {
     const hour = Date.UTC(2026, 11, 15, 10, 0);
     const minutes = Array.from({ length: 60 }, (_, m) => hour + m * MIN);
     expect(minutes.filter(isQuarterHourRun).map((t) => new Date(t).getUTCMinutes())).toEqual([0, 15, 30, 45]);
-    expect(minutes.filter(isHourlyRun).map((t) => new Date(t).getUTCMinutes())).toEqual([0]);
+    expect(minutes.filter(isHourlyRun).map((t) => new Date(t).getUTCMinutes())).toEqual([10]);
   });
 
   it('every run refreshes the floor; a run off the quarter hour syncs no JWKS', async () => {

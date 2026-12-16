@@ -21,8 +21,17 @@
 // hub asset manager, which the Safe upgrades through it). After the PR's security review: the hub asset manager's
 // settings the Safe changes with no upgrade (the MPC relay switch `relayMode`, the token-to-hub-asset map, the spoke
 // asset managers, its message layer and wallet factory) and the message layer itself with its validator sets, on
-// Sonic and each EVM spoke. Core's reviewed calls name every record they rely on in
-// their `code` (packages/core/src/reviewed-programs.ts), the delivering asset manager on each other network included.
+// Sonic and each EVM spoke; and every value the Stellar asset manager's instance stores besides `Admin` (added
+// 2026-12-17). Core's reviewed calls name every record they rely on in their `code`
+// (packages/core/src/reviewed-programs.ts), the delivering asset manager on each other network included.
+//
+// Two values are watched, not compared (D1140): the owner Safe's transaction counter (`nonce`) on each EVM network,
+// and the Stellar asset manager instance's last-change ledger (`lastModified`). Each moves when the Safe acts or the
+// instance is written, even when what was changed is changed back within one transaction, which a read at one block
+// can't see. When one has moved the check prints a NOTICE for a person to read, never a failure; once that person has
+// read what the Safe or the contract did, they accept the new value with a one-line edit of that number below
+// (docs/operations.md "Sodax upgrade watch", "A notice"). A new EVM network's Safe records its counter with
+// `safe('<network>', { nonce: <n> })`.
 //
 // The partner fee row (piece D, D1089) rests on the `sodax-intents` implementation and code hash below: core's
 // SODAX_FEE_READING pins the same two values (packages/core/test/reviewed-programs.test.ts holds them equal), so a new
@@ -103,6 +112,12 @@ export interface SafeRecord {
   readonly guard: string;
   /** The fallback handler slot (called by the Safe, never acting as it; watched as one more change). */
   readonly fallbackHandler: string;
+  /**
+   * Slot 5: the Safe's transaction counter, how many transactions it has executed (D1140). Watched, not compared: when
+   * it has moved the check prints a notice naming the Safe's new transactions, never a failure. Accepted with a
+   * one-line edit once a person has read them.
+   */
+  readonly nonce: number;
 }
 
 /** A Stellar account's signing rules (a stored `Admin` that is an account). Signers sorted. */
@@ -128,6 +143,18 @@ export interface StellarContractRecord {
   readonly admin: string;
   /** When `admin` is an account: its signers and thresholds. */
   readonly adminAccount: StellarAccountRules | null;
+  /**
+   * Every other value the instance stores, by key (`DataKey::Connection` is `Connection`), with its type first:
+   * `address C…`, `bytes 0x…`, `u128 146`, … (lib/reviewed-programs-check.ts `stellarSetting`). Compared: a value
+   * changed, a key added or a key gone fails the check. Re-pointing `Connection` or `RateLimit` needs no upgrade.
+   */
+  readonly settings: Readonly<Record<string, string>>;
+  /**
+   * The ledger the contract's instance entry was last written in (`lastModifiedLedgerSeq`, D1140): an upgrade, or any
+   * change to its instance storage, moves it. Watched, not compared: when it has moved the check prints a notice,
+   * never a failure. Accepted with a one-line edit once a person has read what changed it.
+   */
+  readonly lastModified: number;
 }
 
 /**
@@ -247,8 +274,11 @@ const proxy = (r: Omit<EvmProxyRecord, 'kind' | 'owner' | 'eip1967Admin' | 'eip1
 /** A hub asset token on Sonic: a UUPS proxy owned by the hub asset manager (the Safe upgrades it through `upgradeToken`). */
 const hubAsset = (r: { id: string; name: string; proxy: string; proxyCodeHash: string }): EvmProxyRecord =>
   proxy({ ...r, network: 'sonic', implementation: HUB_ASSET_IMPLEMENTATION, implementationCodeHash: HUB_ASSET_IMPLEMENTATION_CODE_HASH, owner: HUB_ASSET_MANAGER });
-/** The owner Safe's record on one EVM network of the record; `singleton` is its slot 0 (the code the Safe runs). */
-const safe = (network: ProgramNetwork, singleton: string = SAFE_L2_141): SafeRecord => ({
+/**
+ * The owner Safe's record on one EVM network of the record: `nonce` is its transaction counter (slot 5) as last
+ * accepted, `singleton` its slot 0 (the code the Safe runs; Safe v1.4.1's L2 singleton unless given).
+ */
+const safe = (network: ProgramNetwork, { nonce, singleton = SAFE_L2_141 }: { nonce: number; singleton?: string }): SafeRecord => ({
   kind: 'evm-safe',
   id: `sodax-owner-safe-${network}`,
   network,
@@ -260,6 +290,7 @@ const safe = (network: ProgramNetwork, singleton: string = SAFE_L2_141): SafeRec
   modules: [],
   guard: ZERO_ADDRESS,
   fallbackHandler: SAFE_FALLBACK_HANDLER,
+  nonce,
 });
 
 const NETWORKS = {
@@ -446,7 +477,8 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
     // Arbitrum's two (read 2026-12-16 UTC, both providers): the same implementation and the other four's proxy build.
     hubAsset({ id: 'sodax-hub-asset-arbitrum-eth', name: 'Sodax hub asset: Arbitrum ETH', proxy: '0xdcd9578b51ef55239b6e68629d822a8d97c95b86', proxyCodeHash: HUB_ASSET_PROXY_CODE_HASH }),
     hubAsset({ id: 'sodax-hub-asset-arbitrum-usdc', name: 'Sodax hub asset: Arbitrum USDC', proxy: '0xdb7bda65c3a1c51d64dc4444e418684677334109', proxyCodeHash: HUB_ASSET_PROXY_CODE_HASH }),
-    safe('sonic'),
+    // Its nonce read 2026-12-16T19:58Z at Sonic block 84,201,745, both providers agreeing (D1140).
+    safe('sonic', { nonce: 449 }),
     proxy({
       id: 'sodax-asset-manager-base',
       name: 'Sodax Asset Manager',
@@ -481,7 +513,8 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
         { label: 'validatorsThreshold', slot: '0x4', value: numberWord(2) },
       ],
     },
-    safe('base'),
+    // Its nonce read 2026-12-16T19:58Z at Base block 71,303,780, both providers agreeing (D1140).
+    safe('base', { nonce: 22 }),
     {
       kind: 'stellar-contract',
       id: 'sodax-asset-manager-stellar',
@@ -501,6 +534,20 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
           { signer: 'GCF3DZX3OWDWATBIAGHTFRAJPQUJCLETOMKYY25UFO2KDJMGQO7IWI2A', weight: 1 },
         ],
       },
+      // The rest of its instance storage, read 2026-12-16 at about 20:05Z at ledger 66,032,078, both providers agreeing:
+      // the message layer (Stellar's ConnectionV3, CDFQ…OPEP), the relayer that delivers to it, the hub asset manager
+      // on Sonic (its 20 bytes) and Sonic's chain id, the rate limit contract. The code at Connection and RateLimit is
+      // not watched (docs/operations.md "Sodax upgrade watch", "Not watched").
+      settings: {
+        Connection: 'address CDFQDDPUPAM3XPGORHDOEFRNLMKOH3N3X6XTXNLSXJQXIU3RVCM3OPEP',
+        Executor: 'address GCHCDD5UHZHYWQIQR7RVXWUYFGUNXEUPCM4Q6RVGKOWWQG3FSYGJ7OHA',
+        HubAssetManager: `bytes ${HUB_ASSET_MANAGER}`,
+        HubChainId: 'u128 146',
+        RateLimit: 'address CD7Q7M4Z4QWVTSJV6ELRFIBKTOLIW5KNCAL7R7T3W5PQ36MDPPN7DV3R',
+      },
+      // The instance last written at ledger 64,329,098, read 2026-12-16T19:58Z at ledger 66,031,965, both providers
+      // agreeing (D1140). No digit separators: a notice quotes this line as it is.
+      lastModified: 64329098,
     },
     // Arbitrum (read 2026-12-16 UTC, both providers agreeing; the check's run at block 533,941,660 below). The asset manager is Base's address,
     // proxy build and owner Safe; its implementation is its own address with 10,110 bytes of code that differ from
@@ -542,9 +589,9 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
         { label: 'validatorsThreshold', slot: '0x4', value: numberWord(2) },
       ],
     },
-    // Its nonce read 24 on both providers (nonce() at block 533,940,518; slot 5 at 533,941,660), 2026-12-16 UTC: the
-    // value for the Safe counter's `{ nonce }` once that change lands.
-    safe('arbitrum'),
+    // Its nonce read 2026-12-16T19:58Z at Arbitrum block 533,940,518 and again 21:18Z at 533,958,157 (`nonce()` and
+    // slot 5), both providers agreeing (D1140).
+    safe('arbitrum', { nonce: 24 }),
   ],
   // First read 2026-12-15 (06:36Z: Sonic 84,106,936, Base 70,631,196, Stellar 66,005,064); read again 2026-12-16
   // (17:08Z: Sonic 84,195,621, Base 71,253,073, Stellar 66,029,937) after the hub wallet's code, the vault, the hub

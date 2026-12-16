@@ -1722,7 +1722,7 @@ the vault answers); arguments of the wrong form throw -32602 with the three appr
 (`SOLANA_TOKEN_SEND_ERRORS`); logged out or Solana off, 4100. Nothing trusts it: the vault, the window and the
 signer still check the bytes as above.
 
-### Sui requests (phase 1, D1095, D1103; personal messages, phase 2a, D1112, D1111; built, switched off in every env)
+### Sui requests (phase 1, D1095, D1103; personal messages, phase 2a, D1112, D1111; phase 3a token sends, D1122; built, switched off in every env)
 
 The user's Sui address is `"0x"` ‖ hex(BLAKE2b-256(`0x00` ‖ the `("sui", "ed25519")` key's public key)) (Key
 derivation, below): its own key, never the Stellar, NEAR or Solana one. Everything Sui is behind the manifest's `sui`
@@ -1774,6 +1774,44 @@ transaction": To, Amount (SUI and MIST), Max fee (SUI and MIST) and Transaction 
 `signSuiTransfer`) re-decodes and re-checks the bytes against its own key's address, signs BLAKE2b-256(`[0, 0, 0]` ‖
 bytes) and returns `{bytes, signature, digest}` (`signature` base64 of `0x00 ‖ signature ‖ public key`, `digest` the
 transaction's base58 id), ready for `executeTransaction`.
+
+**Token sends (phase 3a, D1122; built, refused in every build until phase 3b's check).** The vault, the window and
+the signer all call `suiTransaction` (`packages/core/src/sui/token.ts`): a transaction with a Move call, a coin object
+or a `FundsWithdrawal` among its inputs goes to `suiTokenSend`, anything else to `suiPlainSend` as above. The decoder
+now keeps every Move call's type arguments (`typeArguments`, canonical `SuiTypeTag`s; `suiTypeText` prints them as Sui
+does, `0x` and 64 hex characters, `::module::Name`, `<…>` joined by ", ") and refuses a module, function or type name
+that isn't a Move identifier (`malformed`). The one token shape: Sui's own `0x2::pay::split_and_transfer<T>(coin,
+amount, recipient)`, last, with `MergeCoins(Input coin 0, [Input coin 1 …])` before it only, and always, when there are
+2 or more coins; inputs exactly 1 to 32 owned coin objects, an 8-byte amount over 0 and a 32-byte recipient, each used
+once; `T` a struct with no type parameters, not `0x2::sui::SUI`; the gas coin used nowhere; no coin twice or also a gas
+coin; the recipient not the user, not a coin or gas entry of the request, not `T`'s package, not below `0x10000`. So
+the token, the amount and the recipient are all in the signed bytes, and the chain fails the send if the coin isn't a
+`Coin<T>`. The sender, sponsor, gas and network rules are phase 1's (`suiGasRule`, first), with one addition: a token
+send may name no gas payment at all when its expiration is `ValidDuring` or `Validity` naming testnet's chain, with
+both epochs named, in order, at most one apart (`SUI_EMPTY_PAYMENT_MAX_EPOCHS`: this epoch and the next, as `tx.build`
+makes it; else `sui_no_gas_payment`) (the fee then comes from the SUI address balance, as `tx.build` does it for a token send when that balance covers the
+budget; a plain SUI send with an empty payment stays `sui_no_gas_payment`). Refusals (4100, the rule's words):
+`sui_token_address_balance` (any `FundsWithdrawal`, or a coin input in the coin reservation form, checked before the
+shape), `sui_token_no_type` (a coin split and
+transferred, the shape `coinWithBalance` builds), `sui_token_no_amount` (a whole coin moved), `sui_token_is_sui`,
+`sui_not_a_token_send`, `sui_token_too_many_coins`, `sui_token_bad_recipient`, `sui_token_send_to_self`,
+`sui_token_zero_amount`, and phase 1's (another Move call is `sui_move_call`, whose words, with `sui_not_a_send`'s and
+`sui_other_inputs'`, now say "a plain SUI or token send"). The decoded request is `sui_tx` with `send: 'token'` and
+`tokenSend` (`{from, to, coinType, coinPackage, coinName, amount, coins, gasBudget, gasPrice, gasCoins, reservation,
+feeFromBalance}`; a plain send is `send: 'sui'` with `transfer`, the only one the phase 2 test run reads). The window:
+"{App} wants to send 25 USDC to {recipient}" and "This is the real USDC token ({type})." for a type on
+`KNOWN_TOKENS.sui` (testnet: Circle's USDC; mainnet: none), or "25,000,000 units of an unlisted token" and the
+unlisted line, with the amber copy line ("This is not the USDC Journear knows ({type}). It may be a copy.",
+`suiImitatedSymbol`) for an unlisted type whose module or struct name, `_` taken out, has a listed symbol's shape; one "What changes" row
+to the recipient; the fee "Up to {gas budget} SUI"; no big "Sends" figure; in the fold To, Token (the whole type),
+Amount (units), "Coins used" (each coin's id), Max fee and Transaction ID. The vault's testnet check asks for the
+token's coins in the same query as the gas coins (`SuiView.testnetGasCoins(gas, owner, tokenCoins)`, answers read up
+to 32 KiB): a gas coin not vouched for stays `sui_gas_unknown`, a token coin not there as the user's at its version and
+digest is 4100 `sui_coin_unknown`; with no gas coin the token's coins alone prove testnet. The coin's type isn't
+checked there (a wrong one fails on chain). The vault refuses every token send before any popup
+(`sui_token_check_off`, after the rule's own refusals) unless its `SubjectRules.suiTokenSends` is set, which nothing
+does yet (`vault.ts` `suiTokenRules` returns nothing; phase 3b sets it beside the two-provider check that holds
+Approve). The signer (`signSuiTransfer`) signs either shape, re-checked from its key's own address.
 
 **Personal messages (phase 2a, D1112, D1111).** `sui_signPersonalMessage {message}` (base64 of the bytes; the port
 takes any size up to the sign cap, an empty one included, so the vault can say why it refuses one). Approval kind

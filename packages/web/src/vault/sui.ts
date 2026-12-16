@@ -1,6 +1,7 @@
 // The vault's Sui testnet check (Sui phase 1): before any popup, a transaction's gas coins must exist as Sui
 // testnet objects on every provider the build names (the manifest's `sui.graphql`, and `graphqlFallback` when set):
-// each coin at exactly the version and digest the transaction names, owned by the user's address. Each provider must
+// each coin at exactly the version and digest the transaction names, owned by the user's address. A token send's own
+// coins (Sui phase 3) are asked the same way in the same query. Each provider must
 // first prove it is testnet by its genesis checkpoint's digest (Sui's chain identifier, core's
 // SUI_TESTNET_CHAIN_IDENTIFIER), asked in the same query. A Sui transaction names its network only through the objects
 // it spends (an expiration may name a chain too; core refuses one that isn't testnet's): an object version and digest
@@ -12,12 +13,18 @@ type Fetch = typeof fetch;
 
 /** One provider call's time limit. */
 export const SUI_GRAPHQL_TIMEOUT_MS = 8_000;
-/** The largest answer read (32 coins answer in well under 8 KiB): a bigger one fails closed before it is parsed. */
-export const SUI_GRAPHQL_MAX_BYTES = 16 * 1024;
+/**
+ * The largest answer read (at most 32 gas coins and 32 token coins, each under 300 bytes: well under 24 KiB): a bigger
+ * one fails closed before it is parsed.
+ */
+export const SUI_GRAPHQL_MAX_BYTES = 32 * 1024;
+
+/** Why a token send's coins are refused (`sui_coin_unknown`, approved wording, Sui phase 3). */
+export const SUI_COIN_UNKNOWN = 'This transaction’s coins aren’t on Sui testnet: build it again from a testnet RPC';
 
 /**
- * The one query sent: the genesis checkpoint's digest (the chain identifier) and each gas coin at exactly its version,
- * with its digest and owner. Fixed text: only the variables change.
+ * The one query sent: the genesis checkpoint's digest (the chain identifier) and each gas coin, then each of a token
+ * send's coins, at exactly its version, with its digest and owner. Fixed text: only the variables change.
  */
 export const SUI_GAS_QUERY =
   'query($keys:[ObjectKey!]!){checkpoint(sequenceNumber:0){digest} multiGetObjects(keys:$keys){address version digest owner{__typename ... on AddressOwner{address{address}}}}}';
@@ -27,8 +34,11 @@ export const SUI_GAS_QUERY =
  */
 export const SUI_CHAIN_QUERY = 'query{checkpoint(sequenceNumber:0){digest}}';
 
-/** What a check found: every provider vouched for every coin, or at least one said a coin doesn't exist there. */
-export type SuiGasAnswer = 'valid' | 'not_valid';
+/**
+ * What a check found: every provider vouched for every coin; or at least one said a gas coin doesn't exist there
+ * (`not_valid`); or every gas coin stood and a token send's coin didn't (`coins_not_valid`).
+ */
+export type SuiGasAnswer = 'valid' | 'not_valid' | 'coins_not_valid';
 
 /** A provider that failed, timed out, answered out of shape, or is not testnet (its chain identifier): fails closed. */
 export class SuiRpcUnavailable extends Error {
@@ -131,40 +141,45 @@ export class SuiView {
    * with the chain identifier every time (one query): a provider re-pointed at another network mid-page is caught at
    * the next request, not trusted from an earlier answer.
    */
-  private async validOn(url: string, coins: readonly SuiObjectRef[], owner: string): Promise<boolean> {
-    const keys = coins.map((c) => ({ address: c.objectId, version: Number(c.version) }));
-    const data = coins.length === 0 ? await this.query(url, SUI_CHAIN_QUERY, undefined) : await this.query(url, SUI_GAS_QUERY, { keys });
+  private async validOn(url: string, gas: readonly SuiObjectRef[], tokenCoins: readonly SuiObjectRef[], owner: string): Promise<SuiGasAnswer> {
+    const all = [...gas, ...tokenCoins];
+    const keys = all.map((c) => ({ address: c.objectId, version: Number(c.version) }));
+    const data = all.length === 0 ? await this.query(url, SUI_CHAIN_QUERY, undefined) : await this.query(url, SUI_GAS_QUERY, { keys });
     const checkpoint = data.checkpoint;
     if (!isObj(checkpoint) || checkpoint.digest !== SUI_TESTNET_CHAIN_IDENTIFIER) throw new SuiRpcUnavailable('Sui GraphQL: the provider is not on testnet');
-    if (coins.length === 0) return true;
+    if (all.length === 0) return 'valid';
     const objects = data.multiGetObjects;
-    if (!Array.isArray(objects) || objects.length > coins.length) throw new SuiRpcUnavailable('Sui GraphQL: multiGetObjects answered out of shape');
+    if (!Array.isArray(objects) || objects.length > all.length) throw new SuiRpcUnavailable('Sui GraphQL: multiGetObjects answered out of shape');
     for (const o of objects) if (o !== null && !isObj(o)) throw new SuiRpcUnavailable('Sui GraphQL: multiGetObjects answered out of shape');
     // Each coin must be answered at its own version, with its digest, owned by the user (an object owned by another
-    // address, shared, immutable or wrapped is no gas coin of this sender's). A missing one doesn't exist there. The
+    // address, shared, immutable or wrapped is no coin of this sender's). A missing one doesn't exist there. The
     // query is by version, so a version the coin has since moved past still answers: this proves the coin exists on
     // testnet (so the transaction is testnet's), not that it is unspent; a spent one fails on chain, never signs elsewhere.
-    return coins.every((c) =>
+    const there = (c: SuiObjectRef) =>
       (objects as (Record<string, unknown> | null)[]).some((o) => {
         if (o === null) return false;
         const owned = isObj(o.owner) && o.owner.__typename === 'AddressOwner' && isObj(o.owner.address) && o.owner.address.address === owner;
         return o.address === c.objectId && o.version === Number(c.version) && o.digest === c.digest && owned;
-      }),
-    );
+      });
+    if (!gas.every(there)) return 'not_valid';
+    return tokenCoins.every(there) ? 'valid' : 'coins_not_valid';
   }
 
   /**
-   * Whether every coin exists as a Sui testnet gas coin of `owner`, at its version and digest, on every provider (not
-   * whether that version is still the latest): 'valid' only when all of them
-   * say so; 'not_valid' when every one answered and one didn't vouch for a coin (a version past 2^53 - 1, which no
-   * provider can be asked about, is never valid). Throws SuiRpcUnavailable when any provider fails (or is not
-   * testnet): no single answer can stand in for a missing one.
+   * Whether every gas coin, and every coin of a token send (`tokenCoins`, Sui phase 3), exists as a Sui testnet coin of
+   * `owner`, at its version and digest, on every provider (not whether that version is still the latest), asked in one
+   * query a provider: 'valid' only when all of them say so; 'not_valid' when every one answered and one didn't vouch
+   * for a gas coin; 'coins_not_valid' when the gas coins stood everywhere and one didn't vouch for a token coin (a
+   * version past 2^53 - 1, which no provider can be asked about, is never valid). Throws SuiRpcUnavailable when any
+   * provider fails (or is not testnet): no single answer can stand in for a missing one.
    */
-  async testnetGasCoins(coins: readonly SuiObjectRef[], owner: string): Promise<SuiGasAnswer> {
-    // No coins: the fee and the send come from the address balance alone (a reservation, checked offline by the
+  async testnetGasCoins(coins: readonly SuiObjectRef[], owner: string, tokenCoins: readonly SuiObjectRef[] = []): Promise<SuiGasAnswer> {
+    // No coins at all: the fee and the send come from the address balance alone (a reservation, checked offline by the
     // rule); every provider must still answer testnet's chain identifier.
-    if (coins.some((c) => c.version > BigInt(Number.MAX_SAFE_INTEGER))) return 'not_valid';
-    const answers = await Promise.all(this.endpoints.map((url) => this.validOn(url, coins, owner)));
-    return answers.every(Boolean) ? 'valid' : 'not_valid';
+    const tooBig = (c: SuiObjectRef) => c.version > BigInt(Number.MAX_SAFE_INTEGER);
+    if (coins.some(tooBig)) return 'not_valid';
+    if (tokenCoins.some(tooBig)) return 'coins_not_valid';
+    const answers = await Promise.all(this.endpoints.map((url) => this.validOn(url, coins, tokenCoins, owner)));
+    return answers.includes('not_valid') ? 'not_valid' : answers.includes('coins_not_valid') ? 'coins_not_valid' : 'valid';
   }
 }

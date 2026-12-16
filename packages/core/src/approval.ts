@@ -32,8 +32,8 @@ export const APPROVAL_DIGEST_DOMAIN = 'hana-id/approve/v1';
  *   a plain SOL send or a token send in the one shape (solana/token.ts solanaTransaction).
  * - `solana_message`: the message bytes Ed25519 signs as they are: readable text or an off-chain message for the
  *   user's address alone (solana/message.ts classifySolanaMessage). No context: a message names no network.
- * - `sui_tx`: BCS `TransactionData` (BLAKE2b-256 of intent [0, 0, 0] ‖ these bytes is signed); phase 1 signs only a
- *   plain SUI send (sui/codec.ts suiPlainSend).
+ * - `sui_tx`: BCS `TransactionData` (BLAKE2b-256 of intent [0, 0, 0] ‖ these bytes is signed); the vault signs only a
+ *   plain SUI send or a token send in the one shape (sui/token.ts suiTransaction).
  * - `sui_message`: a Sui personal message, readable text (sui/message.ts classifySuiMessage); BLAKE2b-256 of intent
  *   [3, 0, 0] ‖ ULEB128(length) ‖ these bytes is signed. No context: a message names no network.
  * - `evm_sponsored`: a sponsored EVM action's subject (`@hana-id/core/evm-sponsor` encodeSponsorSubject):

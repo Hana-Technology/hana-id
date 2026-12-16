@@ -90,11 +90,14 @@ export const PASSKEY_GET_POLICY = 'publickey-credentials-get=(self), publickey-c
 
 /**
  * The headers every Hana page carries, with this page's extra directives. `imgOrigins` (an auth page that shows the
- * app's logo, batch C11) extends the base `img-src` in place: a browser ignores a repeated directive. `extra` may lift
- * the passkey policy (`permissions-policy`) for its own page.
+ * app's logo, batch C11) extends the base `img-src` in place: a browser ignores a repeated directive. `scriptHashes`
+ * (the auth pages' one inline script, D1118: pages/host.ts AUTH_SCRIPT_HASH) extends `script-src` in place the same
+ * way; the vault page passes none. `extra` may lift the passkey policy (`permissions-policy`) for its own page.
  */
-export function pageHeaders(directives: string[], extra: Record<string, string> = {}, imgOrigins: string[] = []): Record<string, string> {
-  const base = imgOrigins.length === 0 ? BASE_CSP : BASE_CSP.map((d) => (d.startsWith('img-src ') ? `${d} ${imgOrigins.join(' ')}` : d));
+export function pageHeaders(directives: string[], extra: Record<string, string> = {}, imgOrigins: string[] = [], scriptHashes: string[] = []): Record<string, string> {
+  const base = BASE_CSP.map((d) =>
+    d.startsWith('img-src ') && imgOrigins.length > 0 ? `${d} ${imgOrigins.join(' ')}` : d.startsWith('script-src ') && scriptHashes.length > 0 ? `${d} ${scriptHashes.join(' ')}` : d,
+  );
   return {
     'content-type': 'text/html; charset=utf-8',
     'content-security-policy': [...base, ...directives].join('; '),

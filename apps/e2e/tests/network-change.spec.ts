@@ -1,0 +1,286 @@
+// D1118: a window whose script or stylesheet files fail to load (a network change, PR 467's incident: Chromium's
+// net::ERR_NETWORK_CHANGED on the callback page's scripts) reloads itself once, then shows "Couldn’t load." and "Try
+// again". Playwright can't raise ERR_NETWORK_CHANGED itself; `route.abort('internetdisconnected')` on the chosen
+// requests gives the same failed load. The `hostNetwork` fixture stays quiet: the error text differs.
+//
+// Never retried, and no longer waits (D985): the reload's timing (once, after 1 s) is what is tested.
+import type { BrowserContext, Page, Request } from '@playwright/test';
+import { GOOGLE_AUTH_URL } from '../src/google-stub.ts';
+import { API_URL, AUTH_ORIGIN } from '../src/stack.ts';
+import { chooseAccount, clickAction, clickClosing, clickLauncher, closeOf, expect, launcher, login, newApp, okValue, openPartner, peek, runAction, test, approve } from './fixtures.ts';
+
+test.describe.configure({ retries: 0 });
+
+interface FailRule {
+  /** The page whose files fail. */
+  path: string;
+  /** Which of its files: its scripts (the module and its chunks) or its stylesheet. */
+  kind: 'script' | 'stylesheet';
+  /** On the page's first load only, or on every load until `stop()`. */
+  loads: 'first' | 'all';
+}
+
+/** The auth origin's top-level document requests of the context, in order (each a path). */
+function documents(context: BrowserContext): string[] {
+  const docs: string[] = [];
+  context.on('request', (r: Request) => {
+    if (!r.isNavigationRequest()) return;
+    const u = new URL(r.url());
+    if (u.origin === AUTH_ORIGIN) docs.push(u.pathname);
+  });
+  return docs;
+}
+
+/** Fails the files of `rule.path` as a dropped connection would, as the rule says; `stop()` lets them through. */
+async function failLoads(context: BrowserContext, rule: FailRule): Promise<{ loads: () => number; aborted: () => number; stop: () => void }> {
+  const docs = documents(context);
+  const loads = () => docs.filter((p) => p === rule.path).length;
+  let on = true;
+  let aborted = 0;
+  await context.route(`${AUTH_ORIGIN}/assets/**`, async (route) => {
+    const req = route.request();
+    let page = '';
+    try {
+      page = new URL(req.frame().url()).pathname;
+    } catch {
+      // No frame (not a page's request): let it through.
+    }
+    if (on && page === rule.path && req.resourceType() === rule.kind && (rule.loads === 'all' || loads() === 1)) {
+      aborted += 1;
+      await route.abort('internetdisconnected');
+      return;
+    }
+    await route.continue();
+  });
+  return { loads, aborted: () => aborted, stop: () => (on = false) };
+}
+
+/** Every POST to the login relay in the context: its slot (`x-hana-relay-id`) and the answer's status. */
+function relayWrites(context: BrowserContext): { id: string; status: number }[] {
+  const writes: { id: string; status: number }[] = [];
+  context.on('response', (r) => {
+    const req = r.request();
+    if (req.method() !== 'POST' || !req.url().startsWith(`${API_URL}/v1/login-relay`)) return;
+    writes.push({ id: req.headers()['x-hana-relay-id'] ?? '', status: r.status() });
+  });
+  return writes;
+}
+
+/** Each slot written once, and every write taken (204: no 409 relay_used, so nothing was sent twice). */
+function expectEachSlotOnce(writes: { id: string; status: number }[]): void {
+  expect(writes.length).toBeGreaterThan(0);
+  expect(writes.map((w) => w.status)).toEqual(writes.map(() => 204));
+  expect(new Set(writes.map((w) => w.id)).size).toBe(writes.length);
+}
+
+const line = (popup: Page) => popup.locator('#load-failed');
+
+/**
+ * Whether a reload brings back a page whose preloaded chunks failed, as this harness fails them. Not in WebKit with
+ * `route.abort` or a 503 (seen building D1118, 2026-12-16): WebKit then reuses a failed `<link rel="modulepreload">`
+ * from its memory cache while the page that preloaded it is alive, and the reloaded page takes the failure again
+ * without asking. With real dropped sockets the button's reload (a third load) did recover in WebKit (PR 481's
+ * review); a hand check in Safari is pending, a follow-up of D1118. Here WebKit's case checks what the harness shows:
+ * the one reload, the line, nothing looping and the app's call pending. Chromium and Firefox recover.
+ */
+const reloadRecoversChunks = (browserName: string): boolean => browserName !== 'webkit';
+
+/** The line, with its words and button. */
+async function expectLine(popup: Page): Promise<void> {
+  await expect(line(popup)).toBeVisible();
+  await expect(line(popup).locator('p')).toHaveText('Couldn’t load.');
+  await expect(line(popup).getByRole('button', { name: 'Try again', exact: true })).toBeVisible();
+}
+
+test('the incident: the callback’s scripts fail on its first load; it reloads once and the sign-in completes', async ({ page, context, browserName }) => {
+  const app = await newApp();
+  expect(await openPartner(page, app)).toBe('ok');
+  const fail = await failLoads(context, { path: '/login/callback', kind: 'script', loads: 'first' });
+  const writes = relayWrites(context);
+  const popupP = page.waitForEvent('popup');
+  await clickAction(page, 'login', 'login');
+  const popup = await popupP;
+  if (!reloadRecoversChunks(browserName)) {
+    await popup.waitForURL(`${GOOGLE_AUTH_URL}**`);
+    await popup.locator('#account-0').click();
+    await expectLine(popup);
+    await popup.waitForTimeout(3_000);
+    expect(fail.loads()).toBe(2);
+    expect(await peek(page, 'login')).toEqual({ state: 'pending' });
+    expect(writes).toEqual([]);
+    return;
+  }
+  await chooseAccount(popup);
+  const addresses = await okValue<{ stellar: string; evm: string }>(page, 'login');
+  expect(addresses.evm).toMatch(/^0x[0-9a-fA-F]{40}$/u);
+  expect(fail.aborted()).toBeGreaterThan(0);
+  // The failed load, its one reload, and (token_first) the callback's own return from Google's silent step.
+  expect(fail.loads()).toBeGreaterThanOrEqual(2);
+  expectEachSlotOnce(writes);
+  expect(popup.isClosed()).toBe(true);
+});
+
+test('the callback’s scripts fail on every load: one reload, then the line; the sign-in waits, and Try again completes it', async ({ page, context, browserName }) => {
+  const app = await newApp();
+  expect(await openPartner(page, app)).toBe('ok');
+  const fail = await failLoads(context, { path: '/login/callback', kind: 'script', loads: 'all' });
+  const writes = relayWrites(context);
+  const popupP = page.waitForEvent('popup');
+  await clickAction(page, 'login', 'login');
+  const popup = await popupP;
+  await popup.waitForURL(`${GOOGLE_AUTH_URL}**`);
+  await popup.locator('#account-0').click();
+  await expectLine(popup);
+  // No loop: 3 s on, still the failed load and its one reload.
+  await popup.waitForTimeout(3_000);
+  expect(fail.loads()).toBe(2);
+  expect(await peek(page, 'login')).toEqual({ state: 'pending' });
+  expect(writes).toEqual([]);
+  fail.stop();
+  if (!reloadRecoversChunks(browserName)) {
+    // Under route.abort the button's reload takes WebKit's kept failures again: the line, one more load, nothing
+    // written (with real dropped sockets it may recover: reloadRecoversChunks).
+    await line(popup).getByRole('button', { name: 'Try again', exact: true }).click();
+    await expect.poll(() => fail.loads()).toBe(3);
+    await expectLine(popup);
+    expect(await peek(page, 'login')).toEqual({ state: 'pending' });
+    expect(writes).toEqual([]);
+    return;
+  }
+  // The network is back; the person presses Try again: the page starts, and the sign-in completes.
+  await clickClosing(popup, '#load-failed button', 30_000);
+  expect((await okValue<{ evm: string }>(page, 'login')).evm).toMatch(/^0x[0-9a-fA-F]{40}$/u);
+  expectEachSlotOnce(writes);
+});
+
+test('/login’s scripts fail on its first load: it reloads and the chooser comes inside the 15 s connect limit', async ({ page, context, browserName }) => {
+  const app = await newApp();
+  expect(await openPartner(page, app)).toBe('ok');
+  const fail = await failLoads(context, { path: '/login', kind: 'script', loads: 'first' });
+  const started = Date.now();
+  const popupP = page.waitForEvent('popup');
+  await clickAction(page, 'login', 'login');
+  const popup = await popupP;
+  if (!reloadRecoversChunks(browserName)) {
+    await expectLine(popup);
+    expect(fail.loads()).toBe(2);
+    // The SDK ends it at its 15 s connect limit, as before: the window never said hello.
+    expect(await peek(page, 'login')).toEqual({ state: 'pending' });
+    return;
+  }
+  await chooseAccount(popup);
+  expect((await okValue<{ evm: string }>(page, 'login')).evm).toMatch(/^0x[0-9a-fA-F]{40}$/u);
+  expect(fail.aborted()).toBeGreaterThan(0);
+  expect(fail.loads()).toBe(2);
+  expect(Date.now() - started).toBeLessThan(15_000);
+});
+
+test('/approve’s scripts fail on its first load: it reloads, the request shows, and Approve signs it once', async ({ page, context, browserName }) => {
+  await openPartner(page, await newApp());
+  await login(page);
+  const fail = await failLoads(context, { path: '/approve', kind: 'script', loads: 'first' });
+  await runAction(page, 'sig', 'personalSign', 'hello');
+  const popup = await clickLauncher(page, 'Review in Journear Passport');
+  if (!reloadRecoversChunks(browserName)) {
+    await expectLine(popup);
+    expect(fail.loads()).toBe(2);
+    expect(await peek(page, 'sig')).toEqual({ state: 'pending' });
+    return;
+  }
+  await approve(popup);
+  expect(await okValue(page, 'sig')).toMatchObject({ valid: true });
+  expect(fail.aborted()).toBeGreaterThan(0);
+  expect(fail.loads()).toBe(2);
+  // Answered once: the window says so.
+  await expect(popup.getByRole('heading', { name: 'Approved', exact: true })).toBeVisible();
+});
+
+test('/approve’s scripts fail every time: the line; the request waits; closed, the launcher is back; it still signs once', async ({ page, context, browserName }) => {
+  await openPartner(page, await newApp());
+  await login(page);
+  const fail = await failLoads(context, { path: '/approve', kind: 'script', loads: 'all' });
+  await runAction(page, 'sig', 'personalSign', 'hello');
+  const popup = await clickLauncher(page, 'Review in Journear Passport');
+  await expectLine(popup);
+  await popup.waitForTimeout(3_000);
+  expect(fail.loads()).toBe(2);
+  expect(await peek(page, 'sig')).toEqual({ state: 'pending' });
+  // Closed: a window that never said hello showed nothing, so nothing is rejected; the request waits for the launcher,
+  // as it did before D1118 for a window that never loaded.
+  const closed = closeOf(popup);
+  await popup.close();
+  await closed;
+  fail.stop();
+  await expect(launcher(page).getByRole('button', { name: 'Review in Journear Passport' })).toBeVisible();
+  expect(await peek(page, 'sig')).toEqual({ state: 'pending' });
+  // Under route.abort WebKit may still hold the closed window's failures for a new one (reloadRecoversChunks).
+  if (!reloadRecoversChunks(browserName)) return;
+  const again = await clickLauncher(page, 'Review in Journear Passport');
+  await approve(again);
+  expect(await okValue(page, 'sig')).toMatchObject({ valid: true });
+  expect(fail.loads()).toBe(3);
+});
+
+test('the stylesheet fails on /login’s first load: one reload, then a styled page', async ({ page, context }) => {
+  const app = await newApp();
+  expect(await openPartner(page, app)).toBe('ok');
+  const fail = await failLoads(context, { path: '/login', kind: 'stylesheet', loads: 'first' });
+  // Each /login document's body layout once it is read (a module script runs only after the stylesheet settled, and
+  // DOMContentLoaded after it): `flex` only with the stylesheet (base.css body.popup).
+  const styled: string[] = [];
+  await context.exposeBinding('__e2eLoginStyle', (_source, display: string) => void styled.push(display));
+  await context.addInitScript((origin) => {
+    if (location.origin !== origin || location.pathname !== '/login') return;
+    addEventListener('DOMContentLoaded', () => (window as unknown as { __e2eLoginStyle: (d: string) => void }).__e2eLoginStyle(getComputedStyle(document.body).display));
+  }, AUTH_ORIGIN);
+  const popupP = page.waitForEvent('popup');
+  await clickAction(page, 'login', 'login');
+  const popup = await popupP;
+  await chooseAccount(popup);
+  expect((await okValue<{ evm: string }>(page, 'login')).evm).toMatch(/^0x[0-9a-fA-F]{40}$/u);
+  expect(fail.aborted()).toBe(1);
+  expect(fail.loads()).toBe(2);
+  // The failed load (unstyled), then the reloaded one (styled).
+  expect(styled).toEqual(['block', 'flex']);
+});
+
+test('a script and a stylesheet someone else adds (an extension’s) fail on a healthy page: it neither reloads nor shows the line', async ({ page, context }) => {
+  const app = await newApp();
+  expect(await openPartner(page, app)).toBe('ok');
+  const docs = documents(context);
+  let foreign = 0;
+  await context.route(new RegExp(`^${AUTH_ORIGIN.replace(/[.]/gu, '\\.')}/ext-injected\\.(?:js|css)$`, 'u'), async (route) => {
+    foreign += 1;
+    await route.abort('internetdisconnected');
+  });
+  // As an extension does: tags of its own, added from the document's start, before the page's module runs. Same origin
+  // here, so the page's policy lets them load (and fail).
+  await context.addInitScript((origin) => {
+    if (location.origin !== origin || location.pathname !== '/login') return;
+    const add = () => {
+      const root = document.head ?? document.documentElement;
+      const s = document.createElement('script');
+      s.src = '/ext-injected.js';
+      root.appendChild(s);
+      const l = document.createElement('link');
+      l.rel = 'stylesheet';
+      l.href = '/ext-injected.css';
+      root.appendChild(l);
+    };
+    if (document.documentElement) add();
+    else
+      new MutationObserver((_, o) => {
+        if (!document.documentElement) return;
+        o.disconnect();
+        add();
+      }).observe(document, { childList: true });
+  }, AUTH_ORIGIN);
+  const popupP = page.waitForEvent('popup');
+  await clickAction(page, 'login', 'login');
+  const popup = await popupP;
+  await chooseAccount(popup);
+  expect((await okValue<{ evm: string }>(page, 'login')).evm).toMatch(/^0x[0-9a-fA-F]{40}$/u);
+  expect(foreign).toBe(2);
+  // One /login: no reload.
+  expect(docs.filter((p) => p === '/login')).toHaveLength(1);
+});

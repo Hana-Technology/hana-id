@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import apiWorker from '../src/index.ts';
 import authWorker from '../src/pages/auth-worker.ts';
 import { AUTH_PAGES, LOGO_PAGES, authPageMetaCsp } from '../../../packages/web/src/auth/pages.ts';
-import { ASSET_CSP, AUTH_LOGO_PATHS, AUTH_PAGE_PATHS, type AuthHostEnv, type VaultHostEnv, vaultScriptRef, vaultScriptTag } from '../src/pages/host.ts';
+import { LOAD_WATCH_HASH, LOAD_WATCH_JS } from '../../../packages/web/src/auth/load-watch.ts';
+import { ASSET_CSP, AUTH_LOGO_PATHS, AUTH_SCRIPT_HASH, AUTH_PAGE_PATHS, type AuthHostEnv, type VaultHostEnv, vaultScriptRef, vaultScriptTag } from '../src/pages/host.ts';
 import { VAULT_SCRIPT_TAG } from '../src/vault/page.ts';
 import vaultWorker from '../src/pages/vault-worker.ts';
 import { BUILD_PATH } from '../src/build.ts';
@@ -17,6 +18,8 @@ afterEach(() => vi.restoreAllMocks());
 const VAULT = 'https://vault.test';
 const AUTH = 'https://auth.test';
 const BASE = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'";
+/** D1118: an auth page's base policy: its script-src also allows the load watcher, by its hash (and nothing else). */
+const AUTH_BASE = BASE.replace("script-src 'self'", `script-src 'self' ${AUTH_SCRIPT_HASH}`);
 
 /** A static-assets binding over an in-memory file map, recording every path asked for. */
 function assets(files: Record<string, { body: string; type: string; headers?: Record<string, string> }>): Fetcher & { paths: string[] } {
@@ -110,40 +113,40 @@ const call = <E>(worker: unknown, env: E, url: string, init?: RequestInit): Prom
 
 const csp = (res: Response): string => res.headers.get('content-security-policy') ?? '';
 
-function expectPageBasics(res: Response): void {
+function expectPageBasics(res: Response, base: string = BASE): void {
   expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8');
   expect(res.headers.get('cache-control')).toBe('no-store');
   expect(res.headers.get('referrer-policy')).toBe('no-referrer');
   expect(res.headers.get('x-content-type-options')).toBe('nosniff');
-  expect(csp(res).startsWith(`${BASE}; `)).toBe(true);
+  expect(csp(res).startsWith(`${base}; `)).toBe(true);
 }
 
 describe('auth origin Worker', () => {
   it('serves each page from <route>.html with its full CSP and headers, and no COOP', async () => {
     const expected: Record<string, string> = {
       // The login popup fetches nothing (D77).
-      '/login': `${BASE}; frame-ancestors 'none'`,
+      '/login': `${AUTH_BASE}; frame-ancestors 'none'`,
       // No email issuer in this env: the email step may reach the API only (and stops at once).
-      '/login/email': `${BASE}; frame-ancestors 'none'; connect-src https://api.test`,
-      '/login/callback': `${BASE}; frame-ancestors 'none'; connect-src https://api.test`,
-      '/approve': `${BASE}; frame-ancestors 'none'`,
-      '/export': `${BASE}; frame-ancestors 'none'; connect-src https://api.test https://rpc.test https://www.googleapis.com`,
+      '/login/email': `${AUTH_BASE}; frame-ancestors 'none'; connect-src https://api.test`,
+      '/login/callback': `${AUTH_BASE}; frame-ancestors 'none'; connect-src https://api.test`,
+      '/approve': `${AUTH_BASE}; frame-ancestors 'none'`,
+      '/export': `${AUTH_BASE}; frame-ancestors 'none'; connect-src https://api.test https://rpc.test https://www.googleapis.com`,
       // D411: the email sharing sheet reads the sealed address from the API's preview, nothing else.
-      '/share-email': `${BASE}; frame-ancestors 'none'; connect-src https://api.test`,
+      '/share-email': `${AUTH_BASE}; frame-ancestors 'none'; connect-src https://api.test`,
       // Hana Home: the API, Google's JWKS and, for opening a wallet, the NEAR RPC: exactly the export window's origins.
-      '/home': `${BASE}; frame-ancestors 'none'; connect-src https://api.test https://rpc.test https://www.googleapis.com`,
+      '/home': `${AUTH_BASE}; frame-ancestors 'none'; connect-src https://api.test https://rpc.test https://www.googleapis.com`,
       // D491: the exit Google client's only redirect: the relay write to the API, nothing else.
-      '/home/callback': `${BASE}; frame-ancestors 'none'; connect-src https://api.test`,
+      '/home/callback': `${AUTH_BASE}; frame-ancestors 'none'; connect-src https://api.test`,
       // D866: the support pages press the email issuer only; this env has none, so they fetch nothing.
-      '/email/unlock': `${BASE}; frame-ancestors 'none'`,
-      '/email/confirm': `${BASE}; frame-ancestors 'none'`,
+      '/email/unlock': `${AUTH_BASE}; frame-ancestors 'none'`,
+      '/email/confirm': `${AUTH_BASE}; frame-ancestors 'none'`,
     };
     expect(Object.keys(expected)).toEqual([...AUTH_PAGE_PATHS]);
     for (const path of AUTH_PAGE_PATHS) {
       const env = authEnv();
       const res = await call(authWorker, env, `${AUTH}${path}?x=1`);
       expect(res.status).toBe(200);
-      expectPageBasics(res);
+      expectPageBasics(res, AUTH_BASE);
       expect(csp(res)).toBe(expected[path]);
       // No COOP header (unsafe-none), even when the build's file carried one; no cross-origin CORP on a top-level page.
       // Hana Home alone cuts off whoever opened it, and keeps the sign-in child it opens itself; every other page stays
@@ -166,8 +169,8 @@ describe('auth origin Worker', () => {
   });
 
   it('passkeys on (PASSKEYS = "on", piece 6-2): /login reaches the API (the login relay) and nothing else; off: as before', async () => {
-    expect(csp(await call(authWorker, authEnv({ PASSKEYS: 'on' }), `${AUTH}/login`))).toBe(`${BASE}; frame-ancestors 'none'; connect-src https://api.test`);
-    for (const off of [{}, { PASSKEYS: 'off' }, { PASSKEYS: '1' }]) expect(csp(await call(authWorker, authEnv(off), `${AUTH}/login`))).toBe(`${BASE}; frame-ancestors 'none'`);
+    expect(csp(await call(authWorker, authEnv({ PASSKEYS: 'on' }), `${AUTH}/login`))).toBe(`${AUTH_BASE}; frame-ancestors 'none'; connect-src https://api.test`);
+    for (const off of [{}, { PASSKEYS: 'off' }, { PASSKEYS: '1' }]) expect(csp(await call(authWorker, authEnv(off), `${AUTH}/login`))).toBe(`${AUTH_BASE}; frame-ancestors 'none'`);
     // No other page's policy changes with it.
     for (const path of AUTH_PAGE_PATHS.filter((p) => p !== '/login')) {
       expect(csp(await call(authWorker, authEnv({ PASSKEYS: 'on' }), `${AUTH}${path}`)), path).toBe(csp(await call(authWorker, authEnv(), `${AUTH}${path}`)));
@@ -175,20 +178,20 @@ describe('auth origin Worker', () => {
   });
 
   it('the approval popup reaches the mainnet demo’s two balance endpoints only in a dev testnet env (D429)', async () => {
-    expect(csp(await call(authWorker, authEnv({ MAINNET_DEMO_BALANCE: '1' }), `${AUTH}/approve`))).toBe(`${BASE}; frame-ancestors 'none'; connect-src https://mainnet.base.org https://horizon.stellar.org`);
-    expect(csp(await call(authWorker, authEnv(), `${AUTH}/approve`))).toBe(`${BASE}; frame-ancestors 'none'`);
+    expect(csp(await call(authWorker, authEnv({ MAINNET_DEMO_BALANCE: '1' }), `${AUTH}/approve`))).toBe(`${AUTH_BASE}; frame-ancestors 'none'; connect-src https://mainnet.base.org https://horizon.stellar.org`);
+    expect(csp(await call(authWorker, authEnv(), `${AUTH}/approve`))).toBe(`${AUTH_BASE}; frame-ancestors 'none'`);
     // No other page gets them.
     for (const path of ['/login', '/login/callback', '/export']) expect(csp(await call(authWorker, authEnv({ MAINNET_DEMO_BALANCE: '1' }), `${AUTH}${path}`)), path).not.toContain('mainnet.base.org');
   });
 
   it('D976 phase 2: /approve reaches the EVM preview’s providers only with EVM_PREVIEW_ORIGINS set, after the demo’s origins', async () => {
     const preview = 'https://a.preview.test https://b.preview-two.test';
-    expect(csp(await call(authWorker, authEnv({ EVM_PREVIEW_ORIGINS: preview }), `${AUTH}/approve`))).toBe(`${BASE}; frame-ancestors 'none'; connect-src https://a.preview.test https://b.preview-two.test`);
+    expect(csp(await call(authWorker, authEnv({ EVM_PREVIEW_ORIGINS: preview }), `${AUTH}/approve`))).toBe(`${AUTH_BASE}; frame-ancestors 'none'; connect-src https://a.preview.test https://b.preview-two.test`);
     expect(csp(await call(authWorker, authEnv({ EVM_PREVIEW_ORIGINS: preview, MAINNET_DEMO_BALANCE: '1' }), `${AUTH}/approve`))).toBe(
-      `${BASE}; frame-ancestors 'none'; connect-src https://mainnet.base.org https://horizon.stellar.org https://a.preview.test https://b.preview-two.test`,
+      `${AUTH_BASE}; frame-ancestors 'none'; connect-src https://mainnet.base.org https://horizon.stellar.org https://a.preview.test https://b.preview-two.test`,
     );
     // Off (unset or empty): /approve as before.
-    for (const off of [undefined, '']) expect(csp(await call(authWorker, authEnv({ EVM_PREVIEW_ORIGINS: off }), `${AUTH}/approve`))).toBe(`${BASE}; frame-ancestors 'none'`);
+    for (const off of [undefined, '']) expect(csp(await call(authWorker, authEnv({ EVM_PREVIEW_ORIGINS: off }), `${AUTH}/approve`))).toBe(`${AUTH_BASE}; frame-ancestors 'none'`);
     // No other page gets them.
     for (const path of AUTH_PAGE_PATHS.filter((p) => p !== '/approve')) expect(csp(await call(authWorker, authEnv({ EVM_PREVIEW_ORIGINS: preview }), `${AUTH}${path}`)), path).not.toContain('preview.test');
   });
@@ -198,7 +201,7 @@ describe('auth origin Worker', () => {
     for (const bad of ['https://b.test https://a.test', 'https://a.test/path', 'http://a.test', 'https://a.test  https://b.test', '*', "https://a.test 'unsafe-inline'", 'https://a.test https://a.test', 'https://a.test;script-src *']) {
       const res = await call(authWorker, authEnv({ EVM_PREVIEW_ORIGINS: bad }), `${AUTH}/approve`);
       expect(res.status, bad).toBe(200);
-      expect(csp(res), bad).toBe(`${BASE}; frame-ancestors 'none'`);
+      expect(csp(res), bad).toBe(`${AUTH_BASE}; frame-ancestors 'none'`);
     }
     expect(errors).toHaveBeenCalledTimes(8);
   });
@@ -206,10 +209,10 @@ describe('auth origin Worker', () => {
   it('the email step reaches the issuer’s origin and the API, nothing else (batch 8a)', async () => {
     const res = await call(authWorker, authEnv({ EMAIL_ISSUER_URL: 'https://issuer.test/' }), `${AUTH}/login/email`);
     expect(res.status).toBe(200);
-    expect(csp(res)).toBe(`${BASE}; frame-ancestors 'none'; connect-src https://issuer.test https://api.test`);
+    expect(csp(res)).toBe(`${AUTH_BASE}; frame-ancestors 'none'; connect-src https://issuer.test https://api.test`);
     // The other pages are unchanged by it.
     const login = await call(authWorker, authEnv({ EMAIL_ISSUER_URL: 'https://issuer.test/' }), `${AUTH}/login`);
-    expect(csp(login)).toBe(`${BASE}; frame-ancestors 'none'`);
+    expect(csp(login)).toBe(`${AUTH_BASE}; frame-ancestors 'none'`);
     // A malformed issuer URL is a misconfiguration, never a page with a looser policy.
     const bad = await call(authWorker, authEnv({ EMAIL_ISSUER_URL: 'not a url' }), `${AUTH}/login/email`);
     expect(bad.status).toBe(503);
@@ -221,14 +224,14 @@ describe('auth origin Worker', () => {
 
   it('Hana Home reaches the email issuer too in an env with one (H10); /home/callback never does', async () => {
     const env = () => authEnv({ EMAIL_ISSUER_URL: 'https://issuer.test/' });
-    expect(csp(await call(authWorker, env(), `${AUTH}/home`))).toBe(`${BASE}; frame-ancestors 'none'; connect-src https://api.test https://rpc.test https://www.googleapis.com https://issuer.test`);
-    expect(csp(await call(authWorker, env(), `${AUTH}/home/callback`))).toBe(`${BASE}; frame-ancestors 'none'; connect-src https://api.test`);
+    expect(csp(await call(authWorker, env(), `${AUTH}/home`))).toBe(`${AUTH_BASE}; frame-ancestors 'none'; connect-src https://api.test https://rpc.test https://www.googleapis.com https://issuer.test`);
+    expect(csp(await call(authWorker, env(), `${AUTH}/home/callback`))).toBe(`${AUTH_BASE}; frame-ancestors 'none'; connect-src https://api.test`);
     expect(csp(await call(authWorker, env(), `${AUTH}/export`))).not.toContain('issuer.test');
     // A malformed issuer URL doesn't take Hana Home down: it is served without the issuer's origin (never a looser
     // policy), so only its email sign-in fails; its callback works too.
     const broken = await call(authWorker, authEnv({ EMAIL_ISSUER_URL: 'not a url' }), `${AUTH}/home`);
     expect(broken.status).toBe(200);
-    expect(csp(broken)).toBe(`${BASE}; frame-ancestors 'none'; connect-src https://api.test https://rpc.test https://www.googleapis.com`);
+    expect(csp(broken)).toBe(`${AUTH_BASE}; frame-ancestors 'none'; connect-src https://api.test https://rpc.test https://www.googleapis.com`);
     expect((await call(authWorker, authEnv({ EMAIL_ISSUER_URL: 'not a url' }), `${AUTH}/home/callback`)).status).toBe(200);
   });
 
@@ -236,21 +239,21 @@ describe('auth origin Worker', () => {
     const withIssuer = authEnv({ EMAIL_ISSUER_URL: 'https://issuer.test/' });
     const callback = await call(authWorker, withIssuer, `${AUTH}/login/callback`);
     expect(callback.status).toBe(200);
-    expect(csp(callback)).toBe(`${BASE}; frame-ancestors 'none'; connect-src https://api.test https://oauth2.googleapis.com`);
+    expect(csp(callback)).toBe(`${AUTH_BASE}; frame-ancestors 'none'; connect-src https://api.test https://oauth2.googleapis.com`);
     // No other page gets it: the chooser, the email step, the approval popup and the export window.
     for (const path of ['/login', '/login/email', '/approve', '/export']) {
       expect(csp(await call(authWorker, authEnv({ EMAIL_ISSUER_URL: 'https://issuer.test/' }), `${AUTH}${path}`)), path).not.toContain('oauth2.googleapis.com');
     }
     // Without an issuer no login can be token_first: the callback reaches the API only.
-    expect(csp(await call(authWorker, authEnv(), `${AUTH}/login/callback`))).toBe(`${BASE}; frame-ancestors 'none'; connect-src https://api.test`);
+    expect(csp(await call(authWorker, authEnv(), `${AUTH}/login/callback`))).toBe(`${AUTH_BASE}; frame-ancestors 'none'; connect-src https://api.test`);
     // A malformed issuer URL drops it (token_first logins then fail closed at tokeninfo), never a looser policy.
-    expect(csp(await call(authWorker, authEnv({ EMAIL_ISSUER_URL: 'not a url' }), `${AUTH}/login/callback`))).toBe(`${BASE}; frame-ancestors 'none'; connect-src https://api.test`);
+    expect(csp(await call(authWorker, authEnv({ EMAIL_ISSUER_URL: 'not a url' }), `${AUTH}/login/callback`))).toBe(`${AUTH_BASE}; frame-ancestors 'none'; connect-src https://api.test`);
     // D866: the support pages reach the issuer's origin and nothing else (no API, no Google), with no referrer.
     for (const path of ['/email/unlock', '/email/confirm']) {
       const res = await call(authWorker, withIssuer, `${AUTH}${path}#ug1.x`);
       expect(res.status).toBe(200);
       expect(res.headers.get('referrer-policy')).toBe('no-referrer');
-      expect(csp(res), path).toBe(`${BASE}; frame-ancestors 'none'; connect-src https://issuer.test`);
+      expect(csp(res), path).toBe(`${AUTH_BASE}; frame-ancestors 'none'; connect-src https://issuer.test`);
       // Only GET and HEAD: a press goes to the issuer, never to the page's own origin.
       expect((await call(authWorker, withIssuer, `${AUTH}${path}`, { method: 'POST' })).status).toBe(405);
     }
@@ -265,8 +268,8 @@ describe('auth origin Worker', () => {
       expect(policy, path).toBe(csp(await call(authWorker, authEnv(), `${AUTH}${path}`)).replace("img-src 'self' data:", IMG));
       expect(policy.match(/img-src/gu), path).toHaveLength(1);
     }
-    expect(csp(await withFiles('/login'))).toBe(`${BASE.replace("img-src 'self' data:", IMG)}; frame-ancestors 'none'`);
-    expect(csp(await withFiles('/login/callback'))).toBe(`${BASE}; frame-ancestors 'none'; connect-src https://api.test`);
+    expect(csp(await withFiles('/login'))).toBe(`${AUTH_BASE.replace("img-src 'self' data:", IMG)}; frame-ancestors 'none'`);
+    expect(csp(await withFiles('/login/callback'))).toBe(`${AUTH_BASE}; frame-ancestors 'none'; connect-src https://api.test`);
     expect(AUTH_PAGE_PATHS.filter((p) => !AUTH_LOGO_PATHS.includes(p))).toEqual(['/login/callback', '/home/callback', '/email/unlock', '/email/confirm']);
     // The origin only, whatever path or trailing slash the var carries.
     expect(csp(await call(authWorker, authEnv({ FILES_ORIGIN: 'https://files.test/' }), `${AUTH}/approve`))).toContain(`${IMG};`);
@@ -274,7 +277,7 @@ describe('auth origin Worker', () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const bad = await call(authWorker, authEnv({ FILES_ORIGIN: 'not a url' }), `${AUTH}/approve`);
     expect(bad.status).toBe(200);
-    expect(csp(bad)).toBe(`${BASE}; frame-ancestors 'none'`);
+    expect(csp(bad)).toBe(`${AUTH_BASE}; frame-ancestors 'none'`);
     expect(errors).toHaveBeenCalledTimes(1);
   });
 
@@ -305,10 +308,49 @@ describe('auth origin Worker', () => {
     expect(LOGO_PAGES.map((n) => AUTH_PAGES.find((p) => p.name === n)!.path)).toEqual([...AUTH_LOGO_PATHS]);
   });
 
+  describe('D1118: the load watcher, the auth pages’ one inline script, allowed by its hash in the header policy', () => {
+    const sha256Source = async (text: string): Promise<string> => `'sha256-${btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))))}'`;
+
+    it('the Worker’s hash is the SHA-256 of the watcher’s text, and the same value the build’s meta policy carries', async () => {
+      expect(AUTH_SCRIPT_HASH).toBe(await sha256Source(LOAD_WATCH_JS));
+      expect(AUTH_SCRIPT_HASH).toBe(LOAD_WATCH_HASH);
+    });
+
+    it('every auth page: the header allows exactly the inline script the served page carries, and nothing else inline', async () => {
+      const html = `<!doctype html><head><script>${LOAD_WATCH_JS}</script></head><body></body>`;
+      const files = Object.fromEntries(AUTH_PAGE_PATHS.map((p) => [`${p}.html`, { body: html, type: 'text/html; charset=utf-8' }]));
+      for (const path of AUTH_PAGE_PATHS) {
+        const res = await call(authWorker, authEnv({ ASSETS: assets(files) }), `${AUTH}${path}`);
+        expect(res.status, path).toBe(200);
+        const body = await res.text();
+        const inline = [...body.matchAll(/<script>([\s\S]*?)<\/script>/gu)].map((m) => m[1] as string);
+        expect(inline).toHaveLength(1);
+        const scriptSrc = csp(res).split('; ').filter((d) => d.startsWith('script-src '));
+        expect(scriptSrc, path).toEqual([`script-src 'self' ${await sha256Source(inline[0] as string)}`]);
+        expect(csp(res), path).not.toMatch(/unsafe-inline|unsafe-eval|unsafe-hashes|strict-dynamic/u);
+      }
+    });
+
+    it('nothing else gets it: the 503 and 404 answers, the assets and the vault origin keep script-src \'self\' alone', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const answers = [
+        await call(authWorker, authEnv({ ASSETS: assets({}) }), `${AUTH}/approve`),
+        await call(authWorker, authEnv(), `${AUTH}/nothing`),
+        await call(authWorker, authEnv(), `${AUTH}/login.js`),
+        await call(vaultWorker, vaultEnv(), `${VAULT}/vault.js`),
+      ];
+      for (const res of answers) {
+        expect(csp(res)).not.toContain('sha256-');
+        await res.body?.cancel();
+      }
+      expect(errors).toHaveBeenCalled();
+    });
+  });
+
   it('HEAD gives the page headers and no body', async () => {
     const res = await call(authWorker, authEnv(), `${AUTH}/login`, { method: 'HEAD' });
     expect(res.status).toBe(200);
-    expectPageBasics(res);
+    expectPageBasics(res, AUTH_BASE);
     expect(await res.text()).toBe('');
   });
 
@@ -410,7 +452,7 @@ describe('auth origin Worker', () => {
 
   it('adds rpcFallback to the export page’s connect-src when set; an unusable value is a 503', async () => {
     const res = await call(authWorker, authEnv({ NEAR_RPC_FALLBACK: 'https://rpc.fallback.test/v1' }), `${AUTH}/export`);
-    expect(csp(res)).toBe(`${BASE}; frame-ancestors 'none'; connect-src https://api.test https://rpc.test https://rpc.fallback.test https://www.googleapis.com`);
+    expect(csp(res)).toBe(`${AUTH_BASE}; frame-ancestors 'none'; connect-src https://api.test https://rpc.test https://rpc.fallback.test https://www.googleapis.com`);
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     expect((await call(authWorker, authEnv({ NEAR_RPC_FALLBACK: 'not a url' }), `${AUTH}/export`)).status).toBe(503);
     expect(errors).toHaveBeenCalledTimes(1);

@@ -147,7 +147,8 @@ describe('the bytes it builds: the one shape 3a’s rule accepts', () => {
   it('the fee from the address balance: no gas coin, a ValidDuring naming testnet', () => {
     const bytes = tokenSendBytes({ ...base, coins: [COIN_1], gas: [], validDuring: { epoch: 900n, nonce: 7 } });
     expect(checkedTokenSend(bytes, FROM).feeFromBalance).toBe(true);
-    expect(decodeSuiTransactionData(bytes).expiration).toEqual({ kind: 'ValidDuring', chain: SUI_TESTNET_CHAIN_IDENTIFIER });
+    // Both epochs, in order, one apart: the bound 3a's rule sets on an empty payment's expiration.
+    expect(decodeSuiTransactionData(bytes).expiration).toEqual({ kind: 'ValidDuring', minEpoch: 900n, maxEpoch: 901n, chain: SUI_TESTNET_CHAIN_IDENTIFIER });
     // With no expiration the rule refuses it (phase 1's sui_no_gas_payment).
     expect(() => checkedTokenSend(tokenSendBytes({ ...base, coins: [COIN_1], gas: [] }), FROM)).toThrow(/sui_no_gas_payment/u);
   });

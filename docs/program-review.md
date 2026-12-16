@@ -31,6 +31,34 @@ Three kinds of entry, each exact to one network (an EVM chain id or a Stellar ne
 
 A token a partner's call uses is listed together with its Sodax hub asset (the hub-asset table, piece C), never alone.
 
+## Adding a Sodax network
+
+The reader, the card, the hub-asset table and the upgrade check read whichever networks the data lists; a network is
+added with data and tests, no code. Each line below is reviewed like the rest of this page, and its values are read
+from the chain (two providers), not only from Sodax's SDK config:
+
+- **The network row** (`packages/core/src/sodax-networks.ts` `SODAX_NETWORKS`): id, name (what the card says: "On
+  {name}", "Move USDC to {name}"), chain id, relay id and asset manager. The relay id is what the user's hub wallet
+  derives from: the hub asset manager on Sonic must answer `spokeAssetManager(relayChainId)` with the row's asset
+  manager, and the hub wallet factory's `getDeployedAddress(relayChainId, user)` must equal `sodaxHubWallet` for a few
+  test users. `packages/sodax/test/sodax-hub-assets.test.ts` maps the id to its `@sodax/types` key and checks the
+  chain id, asset manager and relay id.
+- **Its USDC in the sodaUSDC vault** (`SODAX_USDC_VAULT_MEMBERS`), only if the bridge covers it: the hub asset and the
+  spoke decimals, the vault's `tokenInfo` showing it supported with no deposit or withdrawal fee.
+- **Its tokens** (`packages/core/src/sodax-hub-assets.ts` `SODAX_HUB_ASSETS`): the coin and each token, on the token
+  list too. Once a network has tokens here, the reviewed reading treats it as a destination: a payout to it is read
+  (no longer "Journear can't check who gets paid."), and still shows today's window until its entries are live.
+- **The upgrade record** (`scripts/lib/reviewed-programs-record.ts`): the network (keyed by its id, two providers of
+  different operators), its asset manager's proxy record and its owner Safe (`safe(id, singleton)` when its Safe runs
+  another singleton), with the block read in `read.at`. The check fails until the key, name, chain id and asset
+  manager agree with the network row, and while a network row has no record.
+- **Its entries** (`packages/core/src/reviewed-programs.ts`): `sodax-{id}-swap` and, with a vault member,
+  `sodax-{id}-bridge`, unsigned (`review: null`). An entry covers what its network sends; a card shows only when the
+  destination network's own entry of the same reading is live too (`destinationCovered`), so both ends are reviewed.
+  Signing a new network's entries turns on every route between it and the networks already live.
+- **The mainnet demo** reads with its own listing (`MAINNET_DEMO`): a network is in the demo only when that listing
+  names it, a separate decision.
+
 ## Who
 
 Two different people, four eyes (D1078):

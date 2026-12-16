@@ -146,6 +146,10 @@ describe('the fixtures are the SDK’s own requests', () => {
 describe('the shared module’s own pins', () => {
   it('pins Sodax’s programs as @sodax/sdk 2.2.0 and 2.4.0 package them', () => {
     expect(SODAX).toEqual({
+      networks: [
+        { id: 'base', name: 'Base', kind: 'evm', chainId: 8453, relayChainId: 30, assetManager: '0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3' },
+        { id: 'stellar', name: 'Stellar', kind: 'stellar', networkPassphrase: 'Public Global Stellar Network ; September 2015', relayChainId: 27, assetManager: 'CCGF33A4CO6D3BXFEKPXVCFCZBK76I3AQOZK6KIKRPAWAZR3632WHCJ3' },
+      ],
       assetManagers: { evm: { 8453: '0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3' }, stellar: 'CCGF33A4CO6D3BXFEKPXVCFCZBK76I3AQOZK6KIKRPAWAZR3632WHCJ3' },
       stellarNetworkPassphrase: 'Public Global Stellar Network ; September 2015',
       intents: '0x6382D6ccD780758C5e8A6123c33ee8F4472F96ef',
@@ -161,6 +165,7 @@ describe('the shared module’s own pins', () => {
     });
     expect(Object.isFrozen(SODAX) && Object.isFrozen(SODAX.assetManagers) && Object.isFrozen(SODAX.assetManagers.evm) && Object.isFrozen(SODAX.bridge) && Object.isFrozen(SODAX.bridge.usdc)).toBe(true);
     expect(SODAX.bridge.usdc.every((side) => Object.isFrozen(side))).toBe(true);
+    expect(Object.isFrozen(SODAX.networks) && SODAX.networks.every((n) => Object.isFrozen(n))).toBe(true);
   });
 
   // The factory's own answers through rpc.soniclabs.com (read-only `getDeployedAddress`, 2026-11-09).
@@ -172,8 +177,8 @@ describe('the shared module’s own pins', () => {
     expect(sodaxHubWallet(relay, Uint8Array.from(Buffer.from(user.slice(2), 'hex')))).toBe(wallet);
   });
 
-  it('derives each side’s hub wallet from its relay id and the address as Sodax encodes it', () => {
-    expect(sodaxHubWalletOf('evm', EVM_USER)).toBe(BASE_HUB_WALLET);
+  it('derives each network’s hub wallet from its relay id and the address as Sodax encodes it', () => {
+    expect(sodaxHubWalletOf('base', EVM_USER)).toBe(BASE_HUB_WALLET);
     expect(sodaxHubWalletOf('stellar', USER)).toBe(STELLAR_HUB_WALLET);
     expect(sodaxHubWalletOf('stellar', OTHER)).toBe('0xB19704b8F84Ba567d36A643BD61fa0ed8A624417');
     expect(sodaxHubWallet(27, Uint8Array.from(Buffer.from(new Address(USER).toScVal().toXDR('hex'), 'hex')))).toBe(STELLAR_HUB_WALLET);

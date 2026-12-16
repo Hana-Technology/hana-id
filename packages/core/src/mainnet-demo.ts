@@ -29,16 +29,28 @@ import {
   type SodaxReceivers,
   type SodaxRoute,
   type SodaxSpokeDeposit,
+  type SodaxNetworkId,
+  type SodaxSpokeChain,
   type SodaxUnread,
   readSodaxEvmDeposit,
   readSodaxStellarDeposit,
+  sodaxHubWalletOf as sodaxNetworkHubWalletOf,
 } from './sodax-deposit.ts';
 import { MAINNET_DEMO_BALANCE_ENDPOINTS, MAINNET_DEMO_EVM_CHAINS, MAINNET_DEMO_TX_CAP_USD_MICROS, STELLAR_MAINNET_PASSPHRASE } from './networks.ts';
 import { MAINNET_DEMO_ASSETS, MAINNET_DEMO_PRICE_BOUNDS, type MainnetDemoAsset, type MainnetDemoPriceBook, fixedMainnetDemoPrices } from './mainnet-demo-prices.ts';
 
 export { MAINNET_DEMO_ASSETS, MAINNET_DEMO_PRICE_BOUNDS, type MainnetDemoAsset, type MainnetDemoPriceBook, type MainnetDemoPriceEntry, type MainnetDemoPriceSource, fixedMainnetDemoPrices, parseMainnetDemoPrices } from './mainnet-demo-prices.ts';
-export { sodaxHubWallet, sodaxHubWalletOf } from './sodax-deposit.ts';
+export { sodaxHubWallet } from './sodax-deposit.ts';
 export { type SodaxOwnAddressesOptions, sodaxOwnAddresses } from './sodax-own-addresses.ts';
+
+/**
+ * The hub wallet of `address` on a Sodax network (sodax-deposit.ts sodaxHubWalletOf, by the network's id), or by the
+ * family the demo first named them with: `'evm'` is Base (8453), the only EVM network the demo signs on, and
+ * `'stellar'` is Stellar. Never used to read a request (the reader takes the request's own network).
+ */
+export function sodaxHubWalletOf(network: SodaxNetworkId | SodaxSpokeChain, address: string): string {
+  return sodaxNetworkHubWalletOf(network === 'evm' ? 'base' : network, address);
+}
 
 /** USD in millionths of a dollar. */
 export type UsdMicros = bigint;

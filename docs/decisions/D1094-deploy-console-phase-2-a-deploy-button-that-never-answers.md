@@ -1,7 +1,8 @@
 ### D1094. Deploy console phase 2: a Deploy button that never answers wrangler's questions
 - Date 2026-12-16 · Status: **decided by the Tech Lead 2026-12-16** (relayed via the hana-id-decisions session: "all
   recommended" on the phase 2 study's five questions) · Branch: `docs/decisions-console-p2-chains` · Amends D958 1a
-  and D1086 · Built: nothing yet
+  and D1086 · Built: point 5's opt-in `deploy:env --strict` (PR 452, merged into `next` 2026-12-16, not yet on
+  `develop`); phase 2 itself not built (it waits on the Tech Lead's strict sandbox-dev deploy, point 5)
 - **Decision.**
   1. Build phase 2: a "Deploy" button in the local deploy console that runs the same steps as `deploy:all`.
   2. The console never answers a wrangler question. Worker steps run without a terminal, with `--strict` (which turns

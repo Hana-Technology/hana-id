@@ -2,7 +2,7 @@
 - Date 2026-12-16 · Status: **decided: the Tech Lead confirmed it as built on 2026-12-16** (relayed through the
   hana-id-decisions session: option A, a D1 table plus the existing every-minute cron, no Cloudflare Queues); the
   build's choices inside D972 T8 ("the relayer writes late outcomes to a queue the API reads and records"); built
-  on `feat/passkey-late-relay-outcomes`, not merged, not deployed · Branch: `feat/passkey-late-relay-outcomes` · Relates to D972 (item 21,
+  on `feat/passkey-late-relay-outcomes`, merged into `next` 2026-12-16 (PR 453), not deployed · Branch: `feat/passkey-late-relay-outcomes` · Relates to D972 (item 21,
   T8), D1003 (what counts as a mismatch), D1077 (the minute cron)
 - **Decision.** How T8's queue is built:
   1. **The queue is a D1 table**, `passkey_late_outcomes` (migration 0051), keyed by the public transaction hash.

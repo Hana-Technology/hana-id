@@ -7253,8 +7253,10 @@ The choice of providers and running it in the window are decided again before an
 mainnet (the server or a vendor then). Residual risks: two compromised or colluding providers can show a tempting
 false "You get" (the card says the result can differ, and the warnings stay); the OP Stack's L1 data fee is not
 counted (the probe reports a mismatch); the user's own pending transactions aren't in the simulated state; real-node
-behaviour is unverified until a person runs the probe (`gasUsed` after refunds, an L1 data fee in a simulation,
-`BLOCKHASH` and `BLOBBASEFEE` inside a simulated block on geth and op-geth). Phase 3's: a contract whose own
+behaviour is checked only as far as the probe goes: the Tech Lead's run of 2026-12-15 passed on Sepolia (geth) and
+Base Sepolia (op-geth), so the reader's base-block hash and `BLOBBASEFEE` inside a simulated block, and no charge
+beyond gas × base fee for its plain calls (no L1 data fee in those simulations), are seen on real nodes; `gasUsed`
+after refunds is still unverified there (the probe's calls have no refund). Phase 3's: a contract whose own
 `allowance` or `isApprovedForAll` lies about its state (or keeps the grant elsewhere) shows no row, as a token whose
 `balanceOf` lies shows none, and stays partial when its own log names the grant (the anvil lane's fixture; the
 window's red line for an unknown call stays); one that lies in its log and its view alike can't be caught by reading

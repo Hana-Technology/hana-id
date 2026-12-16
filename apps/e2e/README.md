@@ -373,6 +373,10 @@ stylesheet added by someone else (as an extension's) that fail on a healthy page
 `route.abort` WebKit's reload does not bring back a page whose preloaded chunks failed (it reuses a failed
 `modulepreload` from its memory cache while the failed page is alive), so there the spec checks the line, the one
 reload and the pending call; against real dropped sockets it may recover (a hand check in Safari is pending).
+The same spec's Part B tests fail the callback's relay write (its ID leg's `POST /v1/login-relay`): aborted once (the
+resend after 1 s completes the sign-in), reached the API with its answer dropped (`route.fetch`, then `abort`: the
+resend's `409 relay_used` counts as written), and aborted every time (the line; the network back, "Try again"
+completes it).
 
 ## Trying sign-ins and NEAR actions by hand: the hand browser (D880)
 

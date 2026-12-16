@@ -4,7 +4,7 @@
 // (`firstLoad`, `firstPrep`) ride in the next leg's stored entry and on to the vault beside the callback's own stages,
 // inside the relay's limit of eight. A pk_live_ app's sign-in carries none; no mark or timing holds a token, a `sub`, a
 // slot or a key.
-import { type RelayCiphertext, RELAY_TIMINGS_MAX_KEYS, decryptRelayPayload, followSlot, isRelayPayload, relayIdFor, toHex } from '@hana-id/core';
+import { ApiError, type RelayCiphertext, RELAY_TIMINGS_MAX_KEYS, decryptRelayPayload, followSlot, isRelayPayload, relayIdFor, toHex } from '@hana-id/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthApi } from '../../src/auth/api.ts';
 import { CALLBACK_MARKS, type CallbackMark, type CallbackPageDeps, firstLegTimings, runCallbackPage } from '../../src/auth/callback-page.ts';
@@ -196,7 +196,8 @@ describe('the callback page’s marks (hana-signin:*)', () => {
       await run(
         f.win,
         api(async () => {
-          throw new TypeError('Failed to fetch');
+          // A refusal (an HTTP answer): a write with no answer waits on "Try again" instead (D1118, relay-try-again.test.ts).
+          throw new ApiError(429, 'rate_limited', 'slow down', null, null);
         }),
         { mark: failed.mark },
       ),

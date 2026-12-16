@@ -61,8 +61,10 @@ import { BTN, alert, icon, reservedLine } from './ui.ts';
 import { type BalanceFetch, readDemoBalance } from './demo-balance.ts';
 import { type PreviewFetch, type WindowPreview, previewChains, windowPreview, windowPreviewSource } from './preview/window-preview.ts';
 import { solanaWindowPreview, solanaWindowSource } from './preview/solana-test-run.ts';
+import { suiWindowPreview, suiWindowSource } from './preview/sui-test-run.ts';
 import { solanaTokenCheck } from './preview/solana-token-check.ts';
 import type { SolanaTestRunSource } from '@hana-id/core/solana-preview';
+import type { SuiTestRunSource } from '@hana-id/core/sui-preview';
 import type { PreviewSource } from '@hana-id/core/evm-preview';
 import { type DemoBridge, type DemoNetwork, type DemoSwap, MAINNET_DEMO, assessMainnetDemo, demoNetworkOf, fixedMainnetDemoPrices, formatUsd, parseMainnetDemoPrices } from '@hana-id/core/mainnet-demo';
 
@@ -450,13 +452,16 @@ export interface ApprovePageDeps {
   isGesture?: GestureCheck;
   /**
    * The mainnet demo's balance reads and the EVM transaction preview's calls (default: the browser's fetch); only
-   * Hana's pinned public endpoints and the build's preview providers (`env.evmPreview`, `env.solanaPreview`).
+   * Hana's pinned public endpoints and the build's preview providers (`env.evmPreview`, `env.solanaPreview`,
+   * `env.suiPreview`).
    */
   fetch?: BalanceFetch;
   /** The EVM transaction preview's source for a chain (tests inject a scripted one; default: the build's providers). */
   previewSource?: (chainId: number) => PreviewSource | null;
   /** The Solana test run's source (tests inject a scripted one; default: the build's `solanaPreview` providers). */
   solanaTestRun?: SolanaTestRunSource | null;
+  /** The Sui test run's source (tests inject a scripted one; default: the build's `suiPreview` providers). */
+  suiTestRun?: SuiTestRunSource | null;
   /** The request's renderer (tests inject one that fails). */
   render?: typeof renderApproval;
   /** The consent's renderer (tests inject one that fails). */
@@ -588,6 +593,11 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
    * Solana request is read at all). Null otherwise: nothing of it runs.
    */
   const solanaSource: SolanaTestRunSource | null = env.solana && env.solanaPreview ? (deps.solanaTestRun !== undefined ? deps.solanaTestRun : solanaWindowSource(env, balanceFetch as PreviewFetch)) : null;
+  /**
+   * The Sui test run's source (Sui phase 2, D1112): one per window; only with the build's switch on (`env.suiPreview`;
+   * and the Sui switch, without which no Sui request is read at all). Null otherwise: nothing of it runs.
+   */
+  const suiSource: SuiTestRunSource | null = env.sui && env.suiPreview ? (deps.suiTestRun !== undefined ? deps.suiTestRun : suiWindowSource(env, balanceFetch as PreviewFetch)) : null;
   const visible = () => win.document.visibilityState !== 'hidden';
   const hasFocus = () => (typeof win.document.hasFocus === 'function' ? win.document.hasFocus() : true);
   const focusedAtStart = visible() && hasFocus() ? now() : null;
@@ -1149,8 +1159,8 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     const auto = msg.autoApprove;
     const supportId = msg.supportId ? supportIdLine(msg.supportId) : null;
     // D976 phase 2: the EVM transaction preview, only with the build's switch on and only for an EVM transaction (the
-    // renderer then asks it for a slot, which it gives only where the preview applies). Solana phase 2: a plain SOL
-    // send's test run, only with its switch on; silent unless something is wrong.
+    // renderer then asks it for a slot, which it gives only where the preview applies). Solana and Sui phase 2: a
+    // plain SOL or SUI send's test run, only with its switch on; silent unless something is wrong.
     const onAddedFor = (self: () => WindowPreview | null) => () => {
       // The slot gained something to read, or its "See all" moved the page: a click carried across the change never
       // approves.
@@ -1176,6 +1186,8 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
         ? solanaTokenCheck({ d, decoded, messageBytes: msg.bytes, appName: msg.appName, source: solanaSource, now, onAdded: onAddedFor(() => forThis) })
         : solanaSource && decoded?.kind === 'solana_tx' && decoded.send === 'sol'
         ? solanaWindowPreview({ d, decoded, messageBytes: msg.bytes, appName: msg.appName, source: solanaSource, now, onAdded: onAddedFor(() => forThis) })
+        : suiSource && decoded?.kind === 'sui_tx'
+        ? suiWindowPreview({ d, decoded, txBytes: msg.bytes, appName: msg.appName, source: suiSource, now, onAdded: onAddedFor(() => forThis) })
         : previewOn && decoded?.kind === 'evm_tx'
         ? windowPreview({
             d,

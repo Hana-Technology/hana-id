@@ -75,6 +75,8 @@ describe('@hana-id/core', () => {
       // Workspace only (Solana phase 2, D1104): the Solana test run. Not in publishConfig.exports
       // (solana-preview/source.test.ts).
       './solana-preview': './src/solana-preview/index.ts',
+      // Workspace only (Sui phase 2, D1112): the Sui test run. Not in publishConfig.exports (sui-preview/source.test.ts).
+      './sui-preview': './src/sui-preview/index.ts',
       // Workspace only (D982 piece 1): instant sign-in's fingerprint builders. Not in publishConfig.exports
       // (wallet-fingerprint.test.ts).
       './wallet-fingerprint': './src/wallet-fingerprint/index.ts',

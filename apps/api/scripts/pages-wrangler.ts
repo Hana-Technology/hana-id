@@ -12,7 +12,7 @@
 import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { type Manifest, accountIdFields, emailIssuerUrl, evmPreviewDevEnvProblem, evmPreviewOrigins, evmPreviewPinProblems, isDevEnv, isLoopbackHost, solanaDevEnvProblem, solanaPreviewOrigins } from '@hana-id/env';
+import { type Manifest, accountIdFields, emailIssuerUrl, evmPreviewDevEnvProblem, evmPreviewOrigins, evmPreviewPinProblems, isDevEnv, isLoopbackHost, solanaDevEnvProblem, solanaPreviewOrigins, suiDevEnvProblem, suiPreviewOrigins } from '@hana-id/env';
 
 const apiDir = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -87,9 +87,10 @@ export function evmPreviewGenProblem(m: Manifest, permit2Pins: Readonly<Record<n
 }
 
 /**
- * EVM_PREVIEW_ORIGINS for `/approve`: every origin of `evm.preview` and of `solana.preview`, sorted, each once (what
- * apps/api src/pages/host.ts `previewOrigins` accepts); absent when neither block is there. A `solana` block outside a
- * testnet `local*`/`sandbox*` env is refused (solanaDevEnvProblem), as the pages' build refuses it.
+ * EVM_PREVIEW_ORIGINS for `/approve`: every origin of `evm.preview`, `solana.preview` and `sui.preview`, sorted, each
+ * once (what apps/api src/pages/host.ts `previewOrigins` accepts); absent when no such block is there. A `solana` or
+ * `sui` block outside a testnet `local*`/`sandbox*` env is refused (solanaDevEnvProblem, suiDevEnvProblem), as the
+ * pages' build refuses it.
  */
 export function previewOriginsVar(m: Manifest): { EVM_PREVIEW_ORIGINS?: string } {
   const solana = m.solana?.preview ? solanaPreviewOrigins(m.solana) : [];
@@ -97,7 +98,12 @@ export function previewOriginsVar(m: Manifest): { EVM_PREVIEW_ORIGINS?: string }
     const problem = solanaDevEnvProblem(m);
     if (problem) throw new Error(problem);
   }
-  const all = [...new Set([...evmPreviewOrigins(m.evm?.preview), ...solana])].sort();
+  const sui = m.sui?.preview ? suiPreviewOrigins(m.sui) : [];
+  if (sui.length > 0) {
+    const problem = suiDevEnvProblem(m);
+    if (problem) throw new Error(problem);
+  }
+  const all = [...new Set([...evmPreviewOrigins(m.evm?.preview), ...solana, ...sui])].sort();
   return all.length > 0 ? { EVM_PREVIEW_ORIGINS: all.join(' ') } : {};
 }
 
@@ -133,9 +139,9 @@ export function pagesWranglerConfig(m: Manifest, origin: PageOrigin, compatibili
             ...(m.files ? { FILES_ORIGIN: m.files.origin } : {}),
             // The mainnet demo (D428): /approve reads a demo wallet's balance, in a dev env on testnet only.
             ...(isDevEnv(m.name) && m.network === 'testnet' ? { MAINNET_DEMO_BALANCE: '1' } : {}),
-            // The EVM transaction preview (D976 phase 2) and the Solana test run (Solana phase 2): /approve's
-            // connect-src names their providers, only when the manifest's `evm.preview` or `solana.preview` switches
-            // one on (the build's meta policy does too). One var for both: sorted, each origin once.
+            // The EVM transaction preview (D976 phase 2) and the Solana and Sui test runs (their phase 2): /approve's
+            // connect-src names their providers, only when the manifest's `evm.preview`, `solana.preview` or
+            // `sui.preview` switches one on (the build's meta policy does too). One var for all: sorted, each origin once.
             ...previewOriginsVar(m),
             // Passkey sign-in (piece 6-2): /login's connect-src names the API, only with the manifest's `passkey` block
             // (the build's meta policy does too).

@@ -1,0 +1,269 @@
+// The Sui test run's two gRPC calls, as bytes (Sui phase 2, D1112; `sui.rpc.v2`, field numbers from Sui's own protos,
+// checked against `@mysten/sui` 3.1.2's generated types in the tests):
+//
+//   LedgerService/GetServiceInfo        {}                          → { chain_id 1, epoch 3, checkpoint_height 4, server 8 }
+//   TransactionExecutionService/        { transaction 1: { bcs 1: { value 2 } }, read_mask 2: { paths 1… },
+//     SimulateTransaction                 checks 3: ENABLED (0), do_gas_selection 4: false }
+//                                       → { transaction 1: ExecutedTransaction { digest 1, effects 4, balance_changes 8… } }
+//
+// `do_gas_selection` is always false: the bytes are the ones to be signed, and the node must not choose other coins.
+// Only the unsigned bytes go out (no signature). The answer is read strictly into what the run compares: the status
+// (and its error kind and command), the epoch, the gas used, every changed object, every balance change; a field the
+// read mask asks for that a success lacks makes the answer out of shape (SuiAnswerError), never a guessed value.
+import { isSuiAddress } from '../addresses.ts';
+import { type Bytes, concatBytes } from '../bytes.ts';
+import { ProtobufError, all, lenField, one, readMessage, varintField } from './protobuf.ts';
+
+export const SUI_SERVICE_INFO_METHOD = 'sui.rpc.v2.LedgerService/GetServiceInfo';
+export const SUI_SIMULATE_METHOD = 'sui.rpc.v2.TransactionExecutionService/SimulateTransaction';
+
+/** What SimulateTransaction is asked to return: exactly what the run compares, nothing more. */
+export const SUI_SIMULATE_READ_MASK: readonly string[] = Object.freeze([
+  'transaction.digest',
+  'transaction.effects.status',
+  'transaction.effects.epoch',
+  'transaction.effects.gas_used',
+  'transaction.effects.changed_objects',
+  'transaction.balance_changes',
+]);
+
+/** An answer that is protobuf but not the shape the run needs. */
+export class SuiAnswerError extends Error {
+  constructor(message: string) {
+    super(`sui-preview: ${message}`);
+    this.name = 'SuiAnswerError';
+  }
+}
+
+const bad = (message: string): never => {
+  throw new SuiAnswerError(message);
+};
+
+/** GetServiceInfo's request: the empty message. */
+export const serviceInfoRequest = (): Bytes => new Uint8Array(0) as Bytes;
+
+/** SimulateTransaction's request for the BCS `TransactionData` bytes `tx`. */
+export function simulateRequest(tx: Uint8Array): Bytes {
+  const transaction = lenField(1, lenField(2, tx));
+  const mask = concatBytes(...SUI_SIMULATE_READ_MASK.map((p) => lenField(1, p)));
+  return concatBytes(lenField(1, transaction), lenField(2, mask), varintField(3, 0), varintField(4, false));
+}
+
+/** What GetServiceInfo says. */
+export interface SuiServiceInfo {
+  /** base58 of the genesis checkpoint's digest. */
+  readonly chainId: string;
+  readonly checkpoint: bigint;
+  readonly epoch: bigint | null;
+  /** The node's software, for diagnostics only. */
+  readonly server: string | null;
+}
+
+/** Reads a nested message, turning the reader's errors into SuiAnswerError. */
+function read(b: Uint8Array, schema: Parameters<typeof readMessage>[1], what: string) {
+  try {
+    return readMessage(b, schema);
+  } catch (e) {
+    if (e instanceof ProtobufError) return bad(`${what}: ${e.message}`);
+    throw e;
+  }
+}
+
+export function parseServiceInfo(b: Uint8Array): SuiServiceInfo {
+  const m = read(b, { 1: { kind: 'string' }, 3: { kind: 'varint' }, 4: { kind: 'varint' }, 8: { kind: 'string' } }, 'GetServiceInfo');
+  const chainId = one<string>(m, 1);
+  const checkpoint = one<bigint>(m, 4);
+  if (chainId === undefined || checkpoint === undefined) return bad('GetServiceInfo: no chain_id or checkpoint_height');
+  return { chainId, checkpoint, epoch: one<bigint>(m, 3) ?? null, server: one<string>(m, 8) ?? null };
+}
+
+/** An owner as the answer gives it: its kind (Owner.OwnerKind) and address, when it has one. */
+export interface SuiOwner {
+  /** 0 unknown, 1 address, 2 object, 3 shared, 4 immutable, 5 consensus address. */
+  readonly kind: number;
+  /** Canonical ("0x" and 64 lowercase hex characters), or null. */
+  readonly address: string | null;
+}
+
+export const OWNER_ADDRESS = 1;
+export const OUTPUT_DOES_NOT_EXIST = 1;
+export const OUTPUT_OBJECT_WRITE = 2;
+export const OUTPUT_ACCUMULATOR_WRITE = 4;
+export const ID_CREATED = 2;
+export const ID_DELETED = 3;
+
+/** One changed object, every field the answer gave (versions as bigints; digests as text). */
+export interface SuiChangedObject {
+  readonly objectId: string;
+  readonly inputState: number | null;
+  readonly inputVersion: bigint | null;
+  readonly inputDigest: string | null;
+  readonly inputOwner: SuiOwner | null;
+  readonly outputState: number | null;
+  readonly outputVersion: bigint | null;
+  readonly outputDigest: string | null;
+  readonly outputOwner: SuiOwner | null;
+  readonly idOperation: number | null;
+  readonly objectType: string | null;
+  /** The accumulator write's bytes (an address balance changed), compared whole; null when none. */
+  readonly accumulatorWrite: string | null;
+}
+
+/** One balance change: who, which coin, by how much (negative: out). */
+export interface SuiBalanceChange {
+  /** Canonical. */
+  readonly address: string;
+  /** As given; compare with suiCoinTypeIsSui. */
+  readonly coinType: string;
+  readonly amount: bigint;
+}
+
+/** The gas a run used (MIST). */
+export interface SuiGasUsed {
+  readonly computation: bigint;
+  readonly storage: bigint;
+  readonly rebate: bigint;
+  readonly nonRefundable: bigint;
+}
+
+/** What one provider's simulation said. */
+export type SuiSimulation =
+  | {
+      readonly ok: true;
+      readonly epoch: bigint;
+      /** The transaction's digest as the provider computed it, when it gave one. */
+      readonly digest: string | null;
+      readonly gas: SuiGasUsed;
+      readonly balanceChanges: readonly SuiBalanceChange[];
+      readonly changed: readonly SuiChangedObject[];
+    }
+  /**
+   * It fails: in execution (`err` "effects:{kind}:{command}", ExecutionError's kind and command) or before it, the node
+   * refusing the transaction itself (`err` "rejected": an object it names stale or missing; gRPC INVALID_ARGUMENT
+   * with one of source.ts SUI_OBJECT_REFUSALS' texts).
+   */
+  | { readonly ok: false; readonly err: string };
+
+/** "0x" and up to 64 hex characters, as canonical (lower case, padded to 64). */
+export function canonicalSuiAddress(v: string): string | null {
+  if (!/^0x[0-9a-fA-F]{1,64}$/u.test(v)) return null;
+  const c = `0x${v.slice(2).toLowerCase().padStart(64, '0')}`;
+  return isSuiAddress(c) ? c : null;
+}
+
+/** Whether a coin type is SUI (`0x2::sui::SUI`, its address written short or in full). */
+export function suiCoinTypeIsSui(t: string): boolean {
+  const m = /^(0x[0-9a-fA-F]{1,64})::sui::SUI$/u.exec(t);
+  return m !== null && canonicalSuiAddress(m[1] as string) === `0x${'0'.repeat(63)}2`;
+}
+
+const AMOUNT = /^-?(?:0|[1-9][0-9]*)$/u;
+
+function owner(b: Uint8Array | undefined): SuiOwner | null {
+  if (b === undefined) return null;
+  const m = read(b, { 1: { kind: 'varint' }, 2: { kind: 'string' } }, 'Owner');
+  const kind = one<bigint>(m, 1);
+  const addr = one<string>(m, 2);
+  const address = addr === undefined ? null : canonicalSuiAddress(addr);
+  if (addr !== undefined && address === null) return bad('an owner address is not an address');
+  if (kind === undefined || kind > 64n) return bad('an owner without a kind');
+  if (Number(kind) === OWNER_ADDRESS && address === null) return bad('an address owner without its address');
+  return { kind: Number(kind), address };
+}
+
+const small = (v: bigint | undefined, what: string): number | null => {
+  if (v === undefined) return null;
+  if (v > 1_000_000n) return bad(`${what} out of range`);
+  return Number(v);
+};
+
+const hexOf = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+
+function changedObject(b: Uint8Array): SuiChangedObject {
+  const m = read(
+    b,
+    {
+      1: { kind: 'string' },
+      2: { kind: 'varint' },
+      3: { kind: 'varint' },
+      4: { kind: 'string' },
+      5: { kind: 'message' },
+      6: { kind: 'varint' },
+      7: { kind: 'varint' },
+      8: { kind: 'string' },
+      9: { kind: 'message' },
+      10: { kind: 'varint' },
+      11: { kind: 'string' },
+      12: { kind: 'message' },
+    },
+    'ChangedObject',
+  );
+  const id = one<string>(m, 1);
+  const objectId = id === undefined ? null : canonicalSuiAddress(id);
+  if (objectId === null) return bad('a changed object without its id');
+  const acc = one<Uint8Array>(m, 12);
+  return {
+    objectId,
+    inputState: small(one<bigint>(m, 2), 'input_state'),
+    inputVersion: one<bigint>(m, 3) ?? null,
+    inputDigest: one<string>(m, 4) ?? null,
+    inputOwner: owner(one<Uint8Array>(m, 5)),
+    outputState: small(one<bigint>(m, 6), 'output_state'),
+    outputVersion: one<bigint>(m, 7) ?? null,
+    outputDigest: one<string>(m, 8) ?? null,
+    outputOwner: owner(one<Uint8Array>(m, 9)),
+    idOperation: small(one<bigint>(m, 10), 'id_operation'),
+    objectType: one<string>(m, 11) ?? null,
+    accumulatorWrite: acc === undefined ? null : hexOf(acc),
+  };
+}
+
+function balanceChange(b: Uint8Array): SuiBalanceChange {
+  const m = read(b, { 1: { kind: 'string' }, 2: { kind: 'string' }, 3: { kind: 'string' } }, 'BalanceChange');
+  const a = one<string>(m, 1);
+  const coinType = one<string>(m, 2);
+  const amount = one<string>(m, 3);
+  const address = a === undefined ? null : canonicalSuiAddress(a);
+  if (address === null || coinType === undefined || coinType === '' || amount === undefined || !AMOUNT.test(amount)) return bad('a balance change out of shape');
+  return { address, coinType, amount: BigInt(amount) };
+}
+
+/**
+ * SimulateTransaction's answer. A success must carry its epoch, its gas used (computation, storage and rebate), at
+ * least one changed object and at least one balance change (a plain send always has them: none means the provider
+ * didn't give what was asked). Throws SuiAnswerError otherwise.
+ */
+export function parseSimulation(b: Uint8Array): SuiSimulation {
+  const top = read(b, { 1: { kind: 'message' } }, 'SimulateTransactionResponse');
+  const txb = one<Uint8Array>(top, 1);
+  if (txb === undefined) return bad('no transaction');
+  const tx = read(txb, { 1: { kind: 'string' }, 4: { kind: 'message' }, 8: { kind: 'message', repeated: true } }, 'ExecutedTransaction');
+  const fx = one<Uint8Array>(tx, 4);
+  if (fx === undefined) return bad('no effects');
+  const effects = read(fx, { 4: { kind: 'message' }, 5: { kind: 'varint' }, 6: { kind: 'message' }, 12: { kind: 'message', repeated: true } }, 'TransactionEffects');
+  const sb = one<Uint8Array>(effects, 4);
+  if (sb === undefined) return bad('no status');
+  const status = read(sb, { 1: { kind: 'varint' }, 2: { kind: 'message' } }, 'ExecutionStatus');
+  const success = one<bigint>(status, 1);
+  if (success !== 0n && success !== 1n) return bad('a status without success');
+  if (success === 0n) {
+    const eb = one<Uint8Array>(status, 2);
+    const e = eb === undefined ? null : read(eb, { 2: { kind: 'varint' }, 3: { kind: 'varint' } }, 'ExecutionError');
+    const kind = e ? (one<bigint>(e, 3) ?? 0n) : 0n;
+    const command = e ? one<bigint>(e, 2) : undefined;
+    return { ok: false, err: `effects:${kind}:${command ?? '-'}` };
+  }
+  if (one<Uint8Array>(status, 2) !== undefined) return bad('a success with an error');
+  const epoch = one<bigint>(effects, 5);
+  const gb = one<Uint8Array>(effects, 6);
+  if (epoch === undefined || gb === undefined) return bad('a success without its epoch or gas used');
+  const g = read(gb, { 1: { kind: 'varint' }, 2: { kind: 'varint' }, 3: { kind: 'varint' }, 4: { kind: 'varint' } }, 'GasCostSummary');
+  const computation = one<bigint>(g, 1);
+  const storage = one<bigint>(g, 2);
+  const rebate = one<bigint>(g, 3);
+  if (computation === undefined || storage === undefined || rebate === undefined) return bad('gas used out of shape');
+  const changed = all<Uint8Array>(effects, 12).map(changedObject);
+  const balanceChanges = all<Uint8Array>(tx, 8).map(balanceChange);
+  if (changed.length === 0 || balanceChanges.length === 0) return bad('a success without changed objects or balance changes');
+  return { ok: true, epoch, digest: one<string>(tx, 1) ?? null, gas: { computation, storage, rebate, nonRefundable: one<bigint>(g, 4) ?? 0n }, balanceChanges, changed };
+}

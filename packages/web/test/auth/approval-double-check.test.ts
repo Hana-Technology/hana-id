@@ -478,7 +478,7 @@ describe('the safety rules over the double-check’s windows × every outcome', 
 
   function both(decoded: DecodedApproval, outcome: PreviewRun | 'loading'): { plain: HTMLElement; withPreview: HTMLElement; summary: ApprovalSummary | null } {
     const d = dom(document);
-    const ctx = { envNetwork: 'testnet' as const, address: ME, parentOrigin: PARTNER };
+    const ctx = { envNetwork: 'testnet' as const, testApp: false, address: ME, parentOrigin: PARTNER };
     const plain = renderApproval(d, decoded, 'SwapDemo', ctx);
     let summary: ApprovalSummary | null = null;
     const wp = windowPreview({ d, decoded, from: ME, appName: 'SwapDemo', chains: [84532, 11155111], source: () => null, now: () => T0, onAdded: () => undefined });
@@ -502,7 +502,7 @@ describe('the safety rules over the double-check’s windows × every outcome', 
   it.each(FIXTURES)('every one is a double-check window: %s', (_name, make) => {
     const d = make();
     let kind: string | null = null;
-    renderApproval(dom(document), d, 'SwapDemo', { envNetwork: 'testnet', address: ME, parentOrigin: PARTNER, preview: (s) => ((kind = previewKind(s, d, [84532, 11155111])), null) });
+    renderApproval(dom(document), d, 'SwapDemo', { envNetwork: 'testnet', testApp: false, address: ME, parentOrigin: PARTNER, preview: (s) => ((kind = previewKind(s, d, [84532, 11155111])), null) });
     expect(kind).toBe('check');
   });
 

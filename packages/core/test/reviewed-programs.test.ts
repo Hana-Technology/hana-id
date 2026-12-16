@@ -14,7 +14,8 @@
 //   W8 for another hub wallet and W7 from the bytes alone, and the hour that counts is the vault's;
 // - the sample partner's own unsigned requests (its buildSwap and buildBridge), and the bridge one field at a time;
 // - Arbitrum (piece F2): the SDK's own requests from and to Arbitrum, unsigned (today's window), signed (the card, only
-//   with both ends' entries live), on the wrong network, through the demo's listing (not read), and one byte at a time.
+//   with both ends' entries live), on the wrong network, through the demo's listing (not read), and one byte at a time;
+// - Optimism, Polygon, BNB Chain, Avalanche and Ethereum (piece F4): the same, per network, from the SDK's own requests.
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -32,12 +33,14 @@ import { STELLAR_MAINNET_PASSPHRASE, evmChainInfo } from '../src/networks.ts';
 import { PROGRAM_REVIEWERS, PROGRAM_REVIEW_NOTES, type ProgramReview, REVIEWED_PROGRAMS, type ReviewedProgramCall, SODAX_FEE_READING, isLiveReviewedCall, isSignedReview, liveReviewedCalls, reviewCoversFees, reviewNotePath, sodaxReviewedReading } from '../src/reviewed-programs.ts';
 import { REVIEWED_SODAX_LISTING, SODAX_HUB_ASSETS, SODAX_HUB_ASSET_NETWORKS } from '../src/sodax-hub-assets.ts';
 import { readSodaxDeposit } from '../src/sodax-deposit.ts';
-import { SODAX_NETWORKS } from '../src/sodax-networks.ts';
+import { SODAX_NETWORKS, SODAX_USDC_VAULT_MEMBERS } from '../src/sodax-networks.ts';
 import { STELLAR_TESTNET_PASSPHRASE, verifiedContract } from '../src/verified-contracts.ts';
 import {
   AM_STELLAR,
   ARBITRUM_HUB_WALLET,
   BASE_HUB_WALLET,
+  CAPTURED_CHAIN_IDS,
+  F4_HUB_WALLETS,
   STELLAR_HUB_WALLET,
   type Captured,
   type HubCall,
@@ -111,7 +114,7 @@ const FOUR: readonly (readonly [string, Captured])[] = [
 ];
 
 describe('the entries as the build pins them', () => {
-  it('holds exactly the six reviewed calls of the Sodax approvals plan and piece F2 (Base, Stellar and Arbitrum; swap and bridge)', () => {
+  it('holds exactly the reviewed calls of the Sodax approvals plan and pieces F2 and F4 (BNB Chain a swap only)', () => {
     expect(REVIEWED_PROGRAMS.map((e) => [e.id, e.network, e.reading])).toEqual([
       ['sodax-base-swap', 'base', 'swap'],
       ['sodax-base-bridge', 'base', 'bridge'],
@@ -119,7 +122,18 @@ describe('the entries as the build pins them', () => {
       ['sodax-stellar-bridge', 'stellar', 'bridge'],
       ['sodax-arbitrum-swap', 'arbitrum', 'swap'],
       ['sodax-arbitrum-bridge', 'arbitrum', 'bridge'],
+      ['sodax-optimism-swap', 'optimism', 'swap'],
+      ['sodax-optimism-bridge', 'optimism', 'bridge'],
+      ['sodax-polygon-swap', 'polygon', 'swap'],
+      ['sodax-polygon-bridge', 'polygon', 'bridge'],
+      ['sodax-bnb-swap', 'bnb', 'swap'],
+      ['sodax-avalanche-swap', 'avalanche', 'swap'],
+      ['sodax-avalanche-bridge', 'avalanche', 'bridge'],
+      ['sodax-ethereum-swap', 'ethereum', 'swap'],
+      ['sodax-ethereum-bridge', 'ethereum', 'bridge'],
     ]);
+    // A bridge entry exactly for each network with a sodaUSDC vault member.
+    expect(REVIEWED_PROGRAMS.filter((e) => e.reading === 'bridge').map((e) => e.network)).toEqual(SODAX_USDC_VAULT_MEMBERS.map((m) => m.network));
     // Each entry's id, chain and program are its network's own (sodax-networks.ts).
     for (const e of REVIEWED_PROGRAMS) {
       const n = SODAX_NETWORKS.find((x) => x.id === e.network)!;
@@ -140,7 +154,8 @@ describe('the entries as the build pins them', () => {
   });
 
   it('keeps both swap entries waiting on S1 (what happens to a swap that expires unfilled), the bridges on nothing', () => {
-    expect(Object.fromEntries(REVIEWED_PROGRAMS.map((e) => [e.id, e.waitsOn]))).toEqual({ 'sodax-base-swap': ['S1'], 'sodax-base-bridge': [], 'sodax-stellar-swap': ['S1'], 'sodax-stellar-bridge': [], 'sodax-arbitrum-swap': ['S1'], 'sodax-arbitrum-bridge': [] });
+    expect(Object.fromEntries(REVIEWED_PROGRAMS.map((e) => [e.id, e.waitsOn]))).toEqual(Object.fromEntries(REVIEWED_PROGRAMS.map((e) => [e.id, e.reading === 'swap' ? ['S1'] : []])));
+    expect(REVIEWED_PROGRAMS.filter((e) => e.reading === 'swap')).toHaveLength(8);
     // Signed but still waiting: still absent.
     for (const e of REVIEWED_PROGRAMS.filter((x) => x.reading === 'swap')) expect(isLiveReviewedCall({ ...e, review: reviewOf(e) }, TEST_NOTES)).toBe(false);
   });
@@ -166,18 +181,25 @@ describe('the entries as the build pins them', () => {
   // The upgrade watch's gaps of 2026-12-16 (a draft review): every contract an entry relies on is in its `code`, so a
   // change to any of them names the entry as affected.
   it('names every contract it relies on: every asset manager (the one it goes to and each that delivers), the hub and its settings, the hub wallet’s code, the message layer and its validators and the owner Safe on each EVM network, its hub assets, the vault for a bridge', () => {
-    const ASSETS: Record<'base' | 'stellar' | 'arbitrum', string[]> = {
+    const ASSETS: Record<string, string[]> = {
       base: ['sodax-hub-asset-base-eth', 'sodax-hub-asset-base-usdc', 'sodax-hub-asset-base-eurc'],
       stellar: ['sodax-hub-asset-stellar-xlm', 'sodax-hub-asset-stellar-usdc', 'sodax-hub-asset-stellar-eurc'],
       arbitrum: ['sodax-hub-asset-arbitrum-eth', 'sodax-hub-asset-arbitrum-usdc'],
+      optimism: ['sodax-hub-asset-optimism-eth', 'sodax-hub-asset-optimism-usdc'],
+      polygon: ['sodax-hub-asset-polygon-pol', 'sodax-hub-asset-polygon-usdc'],
+      bnb: ['sodax-hub-asset-bnb-bnb'],
+      avalanche: ['sodax-hub-asset-avalanche-avax', 'sodax-hub-asset-avalanche-usdc'],
+      ethereum: ['sodax-hub-asset-ethereum-eth', 'sodax-hub-asset-ethereum-usdc'],
     };
-    const USDC = ['sodax-hub-asset-base-usdc', 'sodax-hub-asset-stellar-usdc', 'sodax-hub-asset-arbitrum-usdc'];
+    const BRIDGED = ['base', 'stellar', 'arbitrum', 'optimism', 'polygon', 'avalanche', 'ethereum'];
+    const USDC = BRIDGED.map((n) => `sodax-hub-asset-${n}-usdc`);
     const evmSpoke = (n: string) => [`sodax-asset-manager-${n}`, `sodax-owner-safe-${n}`, `sodax-message-layer-${n}`, `sodax-message-validators-${n}`];
-    const SPOKE = { base: evmSpoke('base'), stellar: ['sodax-asset-manager-stellar'], arbitrum: evmSpoke('arbitrum') } as const;
+    const SPOKE: Record<string, string[]> = Object.fromEntries(Object.keys(ASSETS).map((n) => [n, n === 'stellar' ? ['sodax-asset-manager-stellar'] : evmSpoke(n)]));
     const hub = ['sodax-hub-asset-manager', 'sodax-hub-asset-manager-settings', 'sodax-hub-wallet-factory', 'sodax-hub-wallet', 'sodax-message-layer-sonic', 'sodax-message-validators-sonic', 'sodax-owner-safe-sonic'];
     for (const e of REVIEWED_PROGRAMS) {
-      // One entry per source network, delivering on every other network (each has tokens and a vault member).
-      const networks = ['base', 'stellar', 'arbitrum'] as const;
+      // One entry per source network, delivering on every other network: for a swap each network with tokens, for a
+      // bridge each network with a vault member (BNB Chain has none, so no bridge reaches it).
+      const networks = e.reading === 'swap' ? Object.keys(ASSETS) : BRIDGED;
       expect(networks).toContain(e.network);
       const want = [...networks.flatMap((n) => SPOKE[n]), ...hub, ...(e.reading === 'swap' ? ['sodax-intents', ...networks.flatMap((n) => ASSETS[n])] : ['sodax-usdc-vault', ...USDC])];
       expect([...e.code].sort(), e.id).toEqual([...want].sort());
@@ -195,6 +217,11 @@ describe('the entries as the build pins them', () => {
       expect(own.length, n.id).toBeGreaterThan(0);
       const assets = SODAX_HUB_ASSETS.filter((h) => h.network === n.id).map((h) => `sodax-hub-asset-${n.id}-${h.symbol.toLowerCase()}`);
       for (const e of REVIEWED_PROGRAMS) {
+        // A bridge delivers only where the vault has a member.
+        if (e.reading === 'bridge' && !SODAX_USDC_VAULT_MEMBERS.some((m) => m.network === n.id)) {
+          for (const id of own) expect(e.code, `${e.id} → ${n.id}: ${id}`).not.toContain(id);
+          continue;
+        }
         for (const id of own) expect(e.code, `${e.id} → ${n.id}: ${id}`).toContain(id);
         if (e.reading === 'swap') for (const id of assets) expect(e.code, `${e.id} → ${n.id}: ${id}`).toContain(id);
       }
@@ -929,7 +956,7 @@ describe('one-byte mutation: every change reads as a card with the same receiver
 });
 
 describe('the hub-asset table', () => {
-  it('has the six assets the mainnet demo pins, each with its hub asset (from @sodax/sdk 2.2.0’s packaged config), then Arbitrum’s two', () => {
+  it('has the six assets the mainnet demo pins, each with its hub asset (from @sodax/sdk 2.2.0’s packaged config), then Arbitrum’s two and piece F4’s nine', () => {
     const demo = [
       ['base', 'native', MAINNET_DEMO.evm[8453]!.native.sodaxHubAsset],
       ...Object.entries(MAINNET_DEMO.evm[8453]!.tokens).map(([t, a]) => ['base', t, a.sodaxHubAsset]),
@@ -941,7 +968,23 @@ describe('the hub-asset table', () => {
       ['arbitrum', 'native', '0xdcd9578b51ef55239b6e68629d822a8d97c95b86'],
       ['arbitrum', '0xaf88d065e77c8cC2239327C5EDb3A432268e5831', '0xdb7bda65c3a1c51d64dc4444e418684677334109'],
     ];
-    expect(SODAX_HUB_ASSETS.map((h) => [h.network, h.spoke, h.hubAsset.toLowerCase()])).toEqual([...demo, ...arbitrum]);
+    // Piece F4's, read 2026-12-16 about 20:40 UTC on both Sonic providers the same way: each network's coin and Circle's
+    // USDC, BNB Chain its coin only.
+    const f4 = [
+      ['optimism', 'native', '0xad332860dd3b6f0e63f4f66e9457900917ac78cd'],
+      ['optimism', '0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85', '0xb7c213cbd24967de9838fa014668fddb338f724b'],
+      ['polygon', 'native', '0x9ee17486571917837210824b0d4cadfe3b324d12'],
+      ['polygon', '0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359', '0xa36893ba308b332fdebfa95916d1df3a2e3cf8b3'],
+      ['bnb', 'native', '0x13b70564b1ec12876b20fab5d1bb630311312f4f'],
+      ['avalanche', 'native', '0xc9e4f0b6195f389d9d2b639f2878b7674eb9d8cd'],
+      ['avalanche', '0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E', '0x41abf4b1559ff709ef8150079bcb26db1fffd117'],
+      ['ethereum', 'native', '0xaeafa26e43f46cd83efe89b1e57c858eb5685a24'],
+      ['ethereum', '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48', '0x46bd0ce9b2b455ac4377cd142ecb8b719715197d'],
+    ];
+    expect(SODAX_HUB_ASSETS.map((h) => [h.network, h.spoke, h.hubAsset.toLowerCase()])).toEqual([...demo, ...arbitrum, ...f4]);
+    // No USDT anywhere (D1131 point 6), and BNB Chain's Binance-Peg USDC isn't listed (point 3).
+    expect(SODAX_HUB_ASSETS.some((h) => h.symbol === 'USDT')).toBe(false);
+    expect(SODAX_HUB_ASSETS.filter((h) => h.network === 'bnb').map((h) => h.symbol)).toEqual(['BNB']);
   });
 
   it('takes every symbol and decimals from Journear’s token list (or the chain’s coin), never its own', () => {
@@ -959,8 +1002,11 @@ describe('the hub-asset table', () => {
     }
   });
 
-  it('is the reviewed reading’s listing, Base 8453, Arbitrum 42161 and Stellar’s public network only', () => {
-    expect(Object.keys(REVIEWED_SODAX_LISTING.evm)).toEqual(['8453', '42161']);
+  it('is the reviewed reading’s listing: Base 8453, Arbitrum 42161, Optimism 10, Polygon 137, BNB Chain 56, Avalanche 43114, Ethereum 1 and Stellar’s public network only', () => {
+    expect(Object.keys(REVIEWED_SODAX_LISTING.evm)).toEqual(['1', '10', '56', '137', '8453', '42161', '43114']);
+    for (const n of SODAX_NETWORKS) if (n.kind === 'evm') expect(REVIEWED_SODAX_LISTING.evm[n.chainId]!.native, n.id).toMatchObject({ network: n.id, decimals: 18, symbol: evmChainInfo(n.chainId)!.nativeSymbol });
+    expect(REVIEWED_SODAX_LISTING.evm[56]!.tokens).toEqual({});
+    expect(Object.keys(REVIEWED_SODAX_LISTING.evm[43114]!.tokens)).toEqual(['0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E']);
     expect(REVIEWED_SODAX_LISTING.evm[42161]!.native).toMatchObject({ symbol: 'ETH', decimals: 18, network: 'arbitrum' });
     expect(Object.keys(REVIEWED_SODAX_LISTING.evm[42161]!.tokens)).toEqual(['0xaf88d065e77c8cC2239327C5EDb3A432268e5831']);
     expect(REVIEWED_SODAX_LISTING.stellar.native.assetContract).toBe('CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA');
@@ -974,7 +1020,7 @@ describe('Arbitrum (piece F2): the SDK’s own requests from and to Arbitrum', (
   const ARB_NO_FEE = ARB_SWAPS.filter((c) => c.fee === 'none');
   const ARB_FEE = ARB_SWAPS.filter((c) => c.fee !== 'none');
   const ALL = [...ARB_SWAPS, ...ARB_BRIDGES];
-  const chainOf = (c: Captured) => c.chain;
+  const chainOf = (c: Captured) => c.chain as 'base' | 'stellar' | 'arbitrum';
   const destOf = (c: Captured): 'base' | 'stellar' | 'arbitrum' => {
     const to = c.name.split(' → ')[1]!;
     return to.startsWith('Base') ? 'base' : to.startsWith('Stellar') ? 'stellar' : 'arbitrum';
@@ -1098,6 +1144,150 @@ describe('Arbitrum (piece F2): the SDK’s own requests from and to Arbitrum', (
           const b = Buffer.from(bytes);
           b[i] = b[i]! ^ 0x01;
           const r = reading(evmSubject({ ...tx, data: `0x${b.toString('hex')}` }, 42161));
+          if (r?.kind === 'card') expect(steady(r, good), `byte ${i}`).toBe(true);
+        }
+      });
+    }
+  });
+});
+
+describe.each([
+  ['optimism', 'Optimism'],
+  ['polygon', 'Polygon'],
+  ['bnb', 'BNB Chain'],
+  ['avalanche', 'Avalanche'],
+  ['ethereum', 'Ethereum'],
+] as const)('piece F4, %s: the SDK’s own requests from and to it', (net, name) => {
+  type Net = (typeof SODAX_NETWORKS)[number]['id'];
+  const NETWORK = SODAX_NETWORKS.find((n) => n.id === net)! as Extract<(typeof SODAX_NETWORKS)[number], { kind: 'evm' }>;
+  /** A token's network by its name's prefix ("BNB Chain BNB", "Stellar USDC"). */
+  const networkOf = (token: string): Net => SODAX_NETWORKS.find((n) => token.startsWith(`${n.name} `))!.id;
+  const fromOf = (c: Captured) => c.name.split(' → ')[0]!;
+  const toOf = (c: Captured) => c.name.split(' → ')[1]!;
+  const touches = (c: Captured) => networkOf(fromOf(c)) === net || networkOf(toOf(c)) === net;
+  const SWAPS = SDK_FIXTURES.f4Swaps.filter(touches);
+  const BRIDGES = SDK_FIXTURES.f4Bridges.filter(touches);
+  const NO_FEE = SWAPS.filter((c) => c.fee === 'none');
+  const FEE = SWAPS.filter((c) => c.fee !== 'none');
+  const ALL = [...SWAPS, ...BRIDGES];
+  const HUB_WALLET: Record<string, string> = { base: BASE_HUB_WALLET, stellar: STELLAR_HUB_WALLET, arbitrum: ARBITRUM_HUB_WALLET, ...F4_HUB_WALLETS };
+  const ownOn = (n: Net) => (n === 'stellar' ? USER : EVM_USER);
+  const nameOf = (n: Net) => SODAX_NETWORKS.find((x) => x.id === n)!.name;
+  const symbolOf = (token: string) => token.split(' ').at(-1)!;
+  const decimalsOf = (token: string) => (networkOf(token) === 'stellar' ? 7 : symbolOf(token) === 'USDC' || symbolOf(token) === 'EURC' ? 6 : 18);
+  const signedOnly = (ids: readonly string[]) => REVIEWED_PROGRAMS.map((e) => (ids.includes(e.id) ? signed(e) : e));
+  const bridged = SODAX_USDC_VAULT_MEMBERS.some((m) => m.network === net);
+
+  it('the fixtures: built by the SDK at the pinned version, every deposit from this network to its own asset manager on its own chain', () => {
+    expect(SDK_FIXTURES.source).toBe('@sodax/sdk 2.4.0, offline (capture-sodax-requests.mjs)');
+    expect(NO_FEE.length).toBeGreaterThanOrEqual(10);
+    expect(FEE).toHaveLength(4);
+    // A bridge both ways with each other vault member (6), or none for BNB Chain.
+    expect(BRIDGES).toHaveLength(bridged ? 12 : 0);
+    for (const c of ALL.filter((x) => x.chain === net)) {
+      expect((c.tx as EvmTx).to, c.name).toBe(NETWORK.assetManager);
+      expect(CAPTURED_CHAIN_IDS[net]).toBe(NETWORK.chainId);
+    }
+  });
+
+  it('unsigned: today’s window for every one; the vault sends ownAddresses only with the reviewed listing, never the demo’s', () => {
+    for (const c of ALL) {
+      const s = subjectOf(c);
+      expect(sodaxReviewedReading(decode(s), s.address, { own: WALLETS, nowMs: NOW }), c.name).toBeNull();
+      expect(summarizeApproval(decode(s), ctx(s, { reviewedPrograms: { own: WALLETS } })), c.name).toEqual(today(s));
+      expect(sodaxOwnAddresses(s, WALLETS, { listing: REVIEWED_SODAX_LISTING, nowMs: NOW }), c.name).toEqual(WALLETS);
+      expect(sodaxOwnAddresses(s, WALLETS, { listing: MAINNET_DEMO, nowMs: NOW }), c.name).toBeNull();
+    }
+  });
+
+  it('every entry signed: each swap is the card, from the source’s entry, delivered on the destination (“On {network}”)', () => {
+    for (const c of NO_FEE) {
+      const s = subjectOf(c);
+      const from = networkOf(fromOf(c));
+      const to = networkOf(toOf(c));
+      expect(reading(s), c.name).toMatchObject({ kind: 'card', entry: { id: `sodax-${from}-swap` }, title: 'Swap on Sodax', hubWallet: HUB_WALLET[from], send: { network: from, symbol: symbolOf(fromOf(c)), amount: BigInt(c.amount) }, get: { network: to, symbol: symbolOf(toOf(c)), decimals: decimalsOf(toOf(c)), atLeast: true }, receiver: ownOn(to) });
+      const sum = summary(s);
+      expect(title(sum), c.name).toBe('Swap on Sodax');
+      expect(sum.warnings, c.name).toEqual([]);
+      expect(sum.reviewed, c.name).toBe(true);
+      expect(sum.movements![1], c.name).toMatchObject({ direction: 'in', bound: 'at_least', unit: symbolOf(toOf(c)), counterparty: ownOn(to), network: nameOf(to) });
+    }
+  });
+
+  it.runIf(bridged)('every entry signed: each bridge is “Move USDC to {network}”, exactly the deposit arriving', () => {
+    for (const c of BRIDGES) {
+      const s = subjectOf(c);
+      const from = networkOf(fromOf(c));
+      const to = networkOf(toOf(c));
+      expect(reading(s), c.name).toMatchObject({ kind: 'card', entry: { id: `sodax-${from}-bridge` }, hubWallet: HUB_WALLET[from], receiver: ownOn(to), get: { network: to, symbol: 'USDC', atLeast: false } });
+      const sum = summary(s);
+      expect(title(sum), c.name).toBe(`Move USDC to ${nameOf(to)}`);
+      expect(sum.warnings, c.name).toEqual([]);
+      expect(sum.movements!.map((m) => [m.direction, m.amount, m.unit, m.network, m.counterparty]), c.name).toEqual([
+        ['out', '1', 'USDC', undefined, c.chain === 'stellar' ? AM_STELLAR : (c.tx as EvmTx).to],
+        ['in', '1', 'USDC', nameOf(to), ownOn(to)],
+      ]);
+    }
+  });
+
+  it('a card only with both ends’ entries live, of the same reading', () => {
+    const others = signedOnly(REVIEWED_PROGRAMS.filter((e) => e.network !== net).map((e) => e.id));
+    const alone = signedOnly(REVIEWED_PROGRAMS.filter((e) => e.network === net).map((e) => e.id));
+    for (const c of [...NO_FEE, ...BRIDGES]) {
+      const s = subjectOf(c);
+      for (const list of [others, alone]) {
+        expect(reading(s, WALLETS, list), c.name).toBeNull();
+        expect(summary(s, WALLETS, list), c.name).toEqual(today(s));
+      }
+      const kind = BRIDGES.includes(c) ? 'bridge' : 'swap';
+      const ends = [`sodax-${networkOf(fromOf(c))}-${kind}`, `sodax-${networkOf(toOf(c))}-${kind}`];
+      expect(reading(s, WALLETS, signedOnly(ends))?.kind, c.name).toBe('card');
+      const other = kind === 'swap' ? 'bridge' : 'swap';
+      expect(reading(s, WALLETS, signedOnly([`sodax-${networkOf(fromOf(c))}-${other}`, `sodax-${networkOf(toOf(c))}-${other}`, ends[0]!])), c.name).toBeNull();
+    }
+  });
+
+  it('with a fee: signed without the fee review, today’s red; with it, the card with its fee', () => {
+    for (const c of FEE) {
+      const s = subjectOf(c);
+      expect(reading(s), c.name).toBeNull();
+      expect(feeReading(s), c.name).toMatchObject({ kind: 'card', fee: { amount: BigInt(c.feeAmount!), receiver: FIXTURE_FEE_RECEIVER, high: false } });
+    }
+  });
+
+  it('on any other network the same bytes are never a card', () => {
+    const chains = [8453, 42161, 10, 137, 56, 43114, 1, 84532, 987_654_321].filter((x) => x !== NETWORK.chainId);
+    for (const c of ALL.filter((x) => x.chain === net)) {
+      for (const chainId of chains) {
+        const s = subjectOf(c, { chainId });
+        const r = reading(s);
+        expect(r === null || (r.kind === 'red' && r.line === 'someone_else'), `${c.name} on ${chainId}`).toBe(true);
+        expect(summary(s).reviewed, `${c.name} on ${chainId}`).toBeUndefined();
+        expect(summary(s).warnings.some((w) => w.level === 'danger'), `${c.name} on ${chainId}`).toBe(true);
+      }
+    }
+    // A Base request on this network to its asset manager: Base's hub wallet isn't the user's here (W8), or the token isn't this network's.
+    const base = subjectOf(swapFixture('Base ETH → Stellar XLM'), { chainId: NETWORK.chainId, to: NETWORK.assetManager as Hex });
+    const r = reading(base);
+    expect(r === null || (r.kind === 'red' && r.line === 'someone_else')).toBe(true);
+  });
+
+  describe('one-byte mutation of a swap and a bridge: every change reads as the same card, red, or today’s reading', () => {
+    type Card = Extract<NonNullable<ReturnType<typeof reading>>, { kind: 'card' }>;
+    const steady = (r: Card, good: Card) => r.entry.id === good.entry.id && r.receiver === good.receiver && r.program === good.program && r.send.amount === good.send.amount && r.send.symbol === good.send.symbol && r.get.symbol === good.get.symbol && r.get.network === good.get.network && r.hubWallet === good.hubWallet && (good.get.atLeast || r.get.amount === good.get.amount);
+    const SPAN = 128;
+    const cases = [NO_FEE.find((c) => c.chain === net && toOf(c) === 'Stellar XLM')!, ...(bridged ? [BRIDGES.find((c) => c.chain === net && toOf(c) === 'Base USDC')!] : [])];
+    for (const c of cases) {
+      const tx = c.tx as EvmTx;
+      const bytes = Buffer.from(tx.data.slice(2), 'hex');
+      const spans = Array.from({ length: Math.ceil(bytes.length / SPAN) }, (_, k) => [k * SPAN, Math.min(bytes.length, (k + 1) * SPAN)] as const);
+      it.each(spans)(`${c.name}’s calldata, bytes %i to %i`, (from, to) => {
+        const good = reading(subjectOf(c)) as Card;
+        expect(good.kind).toBe('card');
+        for (let i = from; i < to; i++) {
+          const b = Buffer.from(bytes);
+          b[i] = b[i]! ^ 0x01;
+          const r = reading(evmSubject({ ...tx, data: `0x${b.toString('hex')}` }, NETWORK.chainId));
           if (r?.kind === 'card') expect(steady(r, good), `byte ${i}`).toBe(true);
         }
       });

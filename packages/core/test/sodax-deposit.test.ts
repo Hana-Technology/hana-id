@@ -150,8 +150,23 @@ describe('the shared module’s own pins', () => {
         { id: 'base', name: 'Base', kind: 'evm', chainId: 8453, relayChainId: 30, assetManager: '0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3' },
         { id: 'stellar', name: 'Stellar', kind: 'stellar', networkPassphrase: 'Public Global Stellar Network ; September 2015', relayChainId: 27, assetManager: 'CCGF33A4CO6D3BXFEKPXVCFCZBK76I3AQOZK6KIKRPAWAZR3632WHCJ3' },
         { id: 'arbitrum', name: 'Arbitrum', kind: 'evm', chainId: 42161, relayChainId: 23, assetManager: '0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3' },
+        { id: 'optimism', name: 'Optimism', kind: 'evm', chainId: 10, relayChainId: 24, assetManager: '0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3' },
+        { id: 'polygon', name: 'Polygon', kind: 'evm', chainId: 137, relayChainId: 5, assetManager: '0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3' },
+        { id: 'bnb', name: 'BNB Chain', kind: 'evm', chainId: 56, relayChainId: 4, assetManager: '0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3' },
+        { id: 'avalanche', name: 'Avalanche', kind: 'evm', chainId: 43114, relayChainId: 6, assetManager: '0x5bDD1E1C5173F4c912cC919742FB94A55ECfaf86' },
+        { id: 'ethereum', name: 'Ethereum', kind: 'evm', chainId: 1, relayChainId: 2, assetManager: '0x39E77f86C1B1f3fbAb362A82b49D2E86C09659B4' },
       ],
-      assetManagers: { evm: { 8453: '0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3', 42161: '0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3' }, stellar: 'CCGF33A4CO6D3BXFEKPXVCFCZBK76I3AQOZK6KIKRPAWAZR3632WHCJ3' },
+      assetManagers: {
+        evm: {
+          8453: '0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3',
+          42161: '0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3',
+          10: '0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3',
+          137: '0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3',
+          56: '0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3',
+          43114: '0x5bDD1E1C5173F4c912cC919742FB94A55ECfaf86',
+          1: '0x39E77f86C1B1f3fbAb362A82b49D2E86C09659B4',
+        },
+        stellar: 'CCGF33A4CO6D3BXFEKPXVCFCZBK76I3AQOZK6KIKRPAWAZR3632WHCJ3' },
       stellarNetworkPassphrase: 'Public Global Stellar Network ; September 2015',
       intents: '0x6382D6ccD780758C5e8A6123c33ee8F4472F96ef',
       hubWalletFactory: '0xA0ed3047D358648F2C0583B415CffCA571FDB544',
@@ -162,6 +177,10 @@ describe('the shared module’s own pins', () => {
           { hubAsset: '0x72E852545B024ddCbc5b70C1bCBDAA025164259C', decimals: 6, chain: 'evm', chainName: 'Base', relayChainId: 30 },
           { hubAsset: '0x348007B53F25A9A857aB8eA81ec9E3CCBCf440f2', decimals: 7, chain: 'stellar', chainName: 'Stellar', relayChainId: 27 },
           { hubAsset: '0xdB7BdA65c3a1C51D64dC4444e418684677334109', decimals: 6, chain: 'evm', chainName: 'Arbitrum', relayChainId: 23 },
+          { hubAsset: '0xb7C213CbD24967dE9838fa014668FDDB338f724B', decimals: 6, chain: 'evm', chainName: 'Optimism', relayChainId: 24 },
+          { hubAsset: '0xa36893ba308b332FDEbfa95916D1dF3a2e3CF8B3', decimals: 6, chain: 'evm', chainName: 'Polygon', relayChainId: 5 },
+          { hubAsset: '0x41abF4B1559FF709Ef8150079BcB26DB1Fffd117', decimals: 6, chain: 'evm', chainName: 'Avalanche', relayChainId: 6 },
+          { hubAsset: '0x46BD0cE9b2b455ac4377cD142eCB8B719715197D', decimals: 6, chain: 'evm', chainName: 'Ethereum', relayChainId: 2 },
         ],
       },
     });
@@ -297,8 +316,9 @@ describe('readSodaxDeposit: what it doesn’t read', () => {
     ['Cardano', 1_815n, '0xB1eE2A6920E335F5544Ec6a8070a1D92dcF25fa6'],
   ];
 
-  it('takes no relay id but Base’s, Stellar’s and Arbitrum’s: none of the six chains new in @sodax/types 2.4.0', () => {
-    expect(SODAX.bridge.usdc.map((side) => side.relayChainId)).toEqual([30, 27, 23]);
+  it('takes no relay id but its networks’ (Base, Stellar, Arbitrum, Optimism, Polygon, Avalanche, Ethereum in the bridge): none of the six chains new in @sodax/types 2.4.0', () => {
+    expect(SODAX.bridge.usdc.map((side) => side.relayChainId)).toEqual([30, 27, 23, 24, 5, 6, 2]);
+    for (const [name, relay] of NEW_IN_2_4_0) expect(SODAX.networks.some((n) => BigInt(n.relayChainId) === relay), name).toBe(false);
     for (const [name, relay] of NEW_IN_2_4_0) expect(SODAX.bridge.usdc.some((side) => BigInt(side.relayChainId) === relay), name).toBe(false);
   });
 
@@ -364,10 +384,15 @@ describe('readSodaxDeposit: what it doesn’t read', () => {
 
   it('reads nothing but a pinned asset manager on its own network', () => {
     const c = fixture('Base ETH → Stellar USDC');
-    // The same bytes to the same address on other networks: Ethereum, OP, BNB, Polygon, Base Sepolia.
-    for (const chainId of [1, 10, 56, 137, 84532]) expect(read(subjectOf(c, { chainId })), String(chainId)).toEqual({ kind: 'not_sodax' });
-    // On Arbitrum the address is Sodax's asset manager too: a listing without Arbitrum doesn't read it.
-    expect(read(subjectOf(c, { chainId: 42161 }))).toEqual(unread('unknown_call', 'a Sodax deposit on a chain Journear doesn’t list'));
+    // The same bytes to the same address on other networks: Ethereum and Avalanche (whose asset managers are their own),
+    // Base Sepolia, a chain nobody lists.
+    for (const chainId of [1, 43114, 84532, 987_654_321]) expect(read(subjectOf(c, { chainId })), String(chainId)).toEqual({ kind: 'not_sodax' });
+    // On Arbitrum, Optimism, Polygon and BNB Chain the address is Sodax's asset manager too, and Ethereum's and
+    // Avalanche's own are theirs: a listing without them doesn't read it.
+    for (const [chainId, to] of [[42161], [10], [137], [56], [1, '0x39E77f86C1B1f3fbAb362A82b49D2E86C09659B4'], [43114, '0x5bDD1E1C5173F4c912cC919742FB94A55ECfaf86']] as const) {
+      const s = to ? evmSubject({ ...(c.tx as EvmTx), to }, chainId) : subjectOf(c, { chainId });
+      expect(read(s), String(chainId)).toEqual(unread('unknown_call', 'a Sodax deposit on a chain Journear doesn’t list'));
+    }
     expect(read(subjectOf(fixture('Stellar XLM → Base ETH'), { passphrase: 'Test SDF Network ; September 2015' }))).toEqual({ kind: 'not_sodax' });
     // Another contract on Base, a plain send, an ERC-20 transfer.
     expect(read(evmSubject({ ...(c.tx as EvmTx), to: OTHER_EVM }))).toEqual({ kind: 'not_sodax' });
@@ -389,8 +414,8 @@ describe('readSodaxDeposit: what it doesn’t read', () => {
     const c = fixture('Base USDC → Stellar XLM');
     const evm = (decodeApprovalRequest(subjectOf(c)) as Extract<DecodedApproval, { kind: 'evm_tx' }>).tx;
     expect(readSodaxEvmDeposit(evm, 8453, EVM_USER, OPTIONS).kind).toBe('swap');
-    for (const chainId of [1, 10, 56, 137, 84532]) expect(readSodaxEvmDeposit(evm, chainId, EVM_USER, OPTIONS), String(chainId)).toEqual({ kind: 'not_sodax' });
-    expect(readSodaxEvmDeposit(evm, 42161, EVM_USER, OPTIONS)).toEqual(unread('unknown_call', 'a Sodax deposit on a chain Journear doesn’t list'));
+    for (const chainId of [1, 43114, 84532]) expect(readSodaxEvmDeposit(evm, chainId, EVM_USER, OPTIONS), String(chainId)).toEqual({ kind: 'not_sodax' });
+    for (const chainId of [42161, 10, 137, 56]) expect(readSodaxEvmDeposit(evm, chainId, EVM_USER, OPTIONS), String(chainId)).toEqual(unread('unknown_call', 'a Sodax deposit on a chain Journear doesn’t list'));
     expect(readSodaxEvmDeposit({ ...evm, to: OTHER_EVM }, 8453, EVM_USER, OPTIONS)).toEqual({ kind: 'not_sodax' });
     expect(readSodaxEvmDeposit({ ...evm, to: null }, 8453, EVM_USER, OPTIONS)).toEqual({ kind: 'not_sodax' });
     const s = fixture('Stellar USDC → Base ETH');

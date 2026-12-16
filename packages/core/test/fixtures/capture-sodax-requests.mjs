@@ -11,6 +11,13 @@
 // is the factory's own answer for relay 23 (read on both Sonic providers 2026-12-16 UTC). A swap's intent id is random
 // (the SDK's), so a run rebuilds other ids: the checked-in file is the 2.4.0 capture with the Arbitrum part appended
 // from a run of 2026-12-16 UTC.
+// Piece F4 (Optimism, Polygon, BNB Chain, Avalanche, Ethereum), as `f4Swaps` and `f4Bridges`: from each of their tokens
+// to Base USDC, Stellar XLM and Arbitrum ETH and from Base ETH, Stellar USDC and Arbitrum USDC to each, with no fee;
+// from each network's first token to every other F4 network's first token; each network's first token to Base USDC and
+// back with each kind of fee; and every bridge direction between a F4 vault member and any other member. Hub wallets
+// are the factory's own answers for relays 24, 5, 4, 6 and 2 (both Sonic providers, 2026-12-16 about 20:40 UTC). The
+// F4 part was appended to the checked-in file from a run of 2026-12-16 UTC (the rest left as it was: intent ids are
+// random).
 //
 //   node packages/core/test/fixtures/capture-sodax-requests.mjs ~/Documents/hana-id-sample-partner > packages/core/test/fixtures/sodax-sdk-requests.json
 const SAMPLE = `${process.argv[2] ?? `${process.env.HOME}/Documents/hana-id-sample-partner`}/node_modules`;
@@ -23,6 +30,14 @@ const USER = Keypair.fromRawEd25519Seed(Buffer.alloc(32, 7)).publicKey();
 const BASE_HUB_WALLET = '0xF05e4fB1A3917A7Fd722749047c2f6795Fa1368B';
 const STELLAR_HUB_WALLET = '0x00504aAc4AfF32F24E4dD77b6b81d6aF2d936B6E';
 const ARBITRUM_HUB_WALLET = '0xB55cc9d26eDB051F7182A6C4cd7e9E88f5a29dF3';
+/** Piece F4: EVM_USER's hub wallet under each network's relay id (the factory's answers). */
+const F4 = {
+  optimism: { key: ChainKeys.OPTIMISM_MAINNET, hubWallet: '0x625Ca368c3792c9d88Ef3A0bC23322144AE6Ff6e', name: 'Optimism', tokens: [['ETH', '0x0000000000000000000000000000000000000000', 10n ** 15n], ['USDC', '0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85', 1_000_000n]] },
+  polygon: { key: ChainKeys.POLYGON_MAINNET, hubWallet: '0x23cfE65BbF42aeCc63495Cb17210Ba3274F6d8F4', name: 'Polygon', tokens: [['POL', '0x0000000000000000000000000000000000000000', 10n ** 18n], ['USDC', '0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359', 1_000_000n]] },
+  bnb: { key: ChainKeys.BSC_MAINNET, hubWallet: '0xbC95838C1c828858B82be7C7266bc728aa4f85ad', name: 'BNB Chain', tokens: [['BNB', '0x0000000000000000000000000000000000000000', 10n ** 15n]] },
+  avalanche: { key: ChainKeys.AVALANCHE_MAINNET, hubWallet: '0xFACad9370C4e65b19033230785C89E000fAa818A', name: 'Avalanche', tokens: [['AVAX', '0x0000000000000000000000000000000000000000', 10n ** 16n], ['USDC', '0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E', 1_000_000n]] },
+  ethereum: { key: ChainKeys.ETHEREUM_MAINNET, hubWallet: '0x2DdcA6D59DFdC52b8b6A38E6988950c1259E4484', name: 'Ethereum', tokens: [['ETH', '0x0000000000000000000000000000000000000000', 10n ** 15n], ['USDC', '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48', 1_000_000n]] },
+};
 const FEE_RECEIVER = '0x3333333333333333333333333333333333333333';
 const NOW_SECONDS = BigInt(Date.UTC(2026, 10, 6, 12) / 1000);
 const DEADLINE = NOW_SECONDS + 600n; // the sample's DEADLINE_SECONDS
@@ -31,6 +46,7 @@ const sodax = new Sodax();
 sodax.hubProvider.hubAddressMap.set(`${EVM_USER}:${ChainKeys.BASE_MAINNET}`, BASE_HUB_WALLET);
 sodax.hubProvider.hubAddressMap.set(`${USER}:${ChainKeys.STELLAR_MAINNET}`, STELLAR_HUB_WALLET);
 sodax.hubProvider.hubAddressMap.set(`${EVM_USER}:${ChainKeys.ARBITRUM_MAINNET}`, ARBITRUM_HUB_WALLET);
+for (const n of Object.values(F4)) sodax.hubProvider.hubAddressMap.set(`${EVM_USER}:${n.key}`, n.hubWallet);
 // Stellar: the deposit call exactly as the SDK builds it (buildDepositCall); the simulation (network) is skipped.
 sodax.spoke.stellar.deposit = async (p) => {
   const op = sodax.spoke.stellar.buildDepositCall(p);
@@ -55,7 +71,7 @@ const ARBITRUM_TOKENS = {
   'Arbitrum ETH': { chain: 'arbitrum', addr: '0x0000000000000000000000000000000000000000', amount: 10n ** 15n },
   'Arbitrum USDC': { chain: 'arbitrum', addr: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831', amount: 1_000_000n },
 };
-const key = (c) => (c === 'base' ? ChainKeys.BASE_MAINNET : c === 'arbitrum' ? ChainKeys.ARBITRUM_MAINNET : ChainKeys.STELLAR_MAINNET);
+const key = (c) => (c === 'base' ? ChainKeys.BASE_MAINNET : c === 'arbitrum' ? ChainKeys.ARBITRUM_MAINNET : c === 'stellar' ? ChainKeys.STELLAR_MAINNET : F4[c].key);
 const own = (c) => (c === 'stellar' ? USER : EVM_USER);
 const out = { swaps: [], bridges: [] };
 const hexTx = (tx) => ({ to: tx.to, value: tx.value.toString(), data: tx.data });
@@ -131,5 +147,25 @@ out.arbitrumBridges = [];
 for (const [fromName, toName] of [['Arbitrum USDC', 'Base USDC'], ['Arbitrum USDC', 'Stellar USDC'], ['Base USDC', 'Arbitrum USDC'], ['Stellar USDC', 'Arbitrum USDC']]) {
   out.arbitrumBridges.push(await bridge(fromName, ALL[fromName], toName, ALL[toName]));
 }
+// Piece F4.
+const F4_TOKENS = Object.fromEntries(Object.entries(F4).flatMap(([c, n]) => n.tokens.map(([sym, addr, amount]) => [`${n.name} ${sym}`, { chain: c, addr, amount }])));
+const EVERY = { ...ALL, ...F4_TOKENS };
+const first = (c) => Object.keys(F4_TOKENS).find((k) => F4_TOKENS[k].chain === c);
+out.f4Swaps = [];
+for (const c of Object.keys(F4)) {
+  const mine = Object.keys(F4_TOKENS).filter((k) => F4_TOKENS[k].chain === c);
+  for (const from of mine) for (const to of ['Base USDC', 'Stellar XLM', 'Arbitrum ETH']) out.f4Swaps.push(await swap(from, EVERY[from], to, EVERY[to]));
+  for (const from of ['Base ETH', 'Stellar USDC', 'Arbitrum USDC']) for (const to of mine) out.f4Swaps.push(await swap(from, EVERY[from], to, EVERY[to]));
+  for (const d of Object.keys(F4)) if (d !== c) out.f4Swaps.push(await swap(first(c), EVERY[first(c)], first(d), EVERY[first(d)]));
+}
+for (const fee of FEES.slice(1)) {
+  for (const c of Object.keys(F4)) {
+    out.f4Swaps.push(await swap(first(c), EVERY[first(c)], 'Base USDC', EVERY['Base USDC'], fee));
+    out.f4Swaps.push(await swap('Base USDC', EVERY['Base USDC'], first(c), EVERY[first(c)], fee));
+  }
+}
+out.f4Bridges = [];
+const MEMBERS = ['Base USDC', 'Stellar USDC', 'Arbitrum USDC', 'Optimism USDC', 'Polygon USDC', 'Avalanche USDC', 'Ethereum USDC'];
+for (const from of MEMBERS) for (const to of MEMBERS) if (from !== to && (EVERY[from].chain in F4 || EVERY[to].chain in F4)) out.f4Bridges.push(await bridge(from, EVERY[from], to, EVERY[to]));
 const sdk = JSON.parse((await import('node:fs')).readFileSync(`${SAMPLE}/@sodax/sdk/package.json`, 'utf8')).version;
 console.log(JSON.stringify({ source: `@sodax/sdk ${sdk}, offline (capture-sodax-requests.mjs)`, user: USER, evmUser: EVM_USER, deadline: DEADLINE.toString(), ...out }, null, 1));

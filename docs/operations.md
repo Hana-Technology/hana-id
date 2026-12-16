@@ -873,7 +873,7 @@ migrations list … --remote`), so they need the account's credentials and read 
 | `watchdog` | watchdog Worker | the same, on `watchdog.cloudflare.accountId`; **only with `--only watchdog`** | `pnpm --filter @hana-id/watchdog run deploy` |
 | `evm` | EVM sponsorship (only with the manifest's `evm.sponsor`; nothing new for an env without it) | JSON-RPC to each chain's `rpc` and `rpcFallback` (D849): `eth_chainId`, the delegate's code hash against `contracts/evm-delegate/artifacts` and core's pinned table, the relayer's balance (a failure below one transaction's worst execution cost, doubled on an OP Stack chain for the L1 data fee, which is extra; a warning below `lowBalanceEth`), each allowlisted target's code; and, through `wrangler secret list --name <API Worker> --format json` from `apps/api` (secret **names** only: Cloudflare never returns a value), that the API Worker has each chain's `EVM_SPONSOR_RPC_<chainId>`, a failure without it (D851 as amended) | `deploy-evm-delegate`, its follow-up PR, `evm-relay-keys`, the read endpoint's `wrangler secret put` ("EVM sponsorship relay (not live)" step 9) |
 | `near-reviewed` | Journear's reviewed NEAR contracts (only for an env core's `REVIEWED_NEAR_DEPLOYS` records; **only with `--only near-reviewed`**: it reads a chain, not a build) | `status`, `view_account` and `view_access_key_list` on the manifest's `rpc` and `rpcFallback` (D885): no access key, the recorded code hash, no global contract, both endpoints agreeing; the same as `check-reviewed-near <env>` | nothing: the contracts are locked |
-| `reviewed-programs` | Sodax's programs on mainnet (every env: one record; **only with `--only reviewed-programs`**: it reads chains, not a build) | `eth_chainId`, `eth_getBlockByNumber`, `eth_getStorageAt` and `eth_getCode` on two public providers each of Sonic and Base, `getNetwork`, `getHealth` and `getLedgerEntries` on two Soroban RPC providers: each program's implementation, code hashes, owner and the owning Safe, the hub wallet's code (the factory's slot 0, its code hash, no upgrade opcode), the sodaUSDC vault, the six hub asset tokens, the hub asset manager's settings (MPC relay switch, token map, spoke asset managers), the message layer and its validator sets, the Stellar asset manager's Wasm hash and admin, against `scripts/lib/reviewed-programs-record.ts`, both providers agreeing; the same as `check-reviewed-programs <env>` ("Sodax upgrade watch") | nothing: Sodax deploys them |
+| `reviewed-programs` | Sodax's programs on mainnet (every env: one record; **only with `--only reviewed-programs`**: it reads chains, not a build) | `eth_chainId`, `eth_getBlockByNumber`, `eth_getStorageAt` and `eth_getCode` on two public providers each of Sonic, Base and Arbitrum, `getNetwork`, `getHealth` and `getLedgerEntries` on two Soroban RPC providers: each program's implementation, code hashes, owner and the owning Safe, the hub wallet's code (the factory's slot 0, its code hash, no upgrade opcode), the sodaUSDC vault, the eight hub asset tokens, the hub asset manager's settings (MPC relay switch, token map, spoke asset managers), the message layer and its validator sets, the Stellar asset manager's Wasm hash and admin, against `scripts/lib/reviewed-programs-record.ts`, both providers agreeing; the same as `check-reviewed-programs <env>` ("Sodax upgrade watch") | nothing: Sodax deploys them |
 | `--d1` | each D1 of the groups read | `wrangler d1 migrations list <db> --remote` from `apps/api` (`cloudflare.d1Name`), `apps/email-issuer` (`emailIssuer.cloudflare.d1Name`), `apps/console` (`console.d1Name`), `apps/watchdog` (`watchdog.cloudflare.d1Name`) | needs each `wrangler.jsonc` generated for `<env>` (`gen`) |
 
 **The usage ledger's binding** (`deploy-check <env> --usage-binding`, D924, after PR 151's review; only this check):
@@ -9029,27 +9029,29 @@ on mainnet only), on **two public providers per network** that must both answer 
 
 | Network | Providers | What |
 |---|---|---|
-| Sonic (Sodax's hub) | `rpc.soniclabs.com`, `sonic-rpc.publicnode.com` | Intents `0x6382…96ef`, Hub Asset Manager `0x60c5…37C0`, Hub Wallet Factory `0xA0ed…B544`, the sodaUSDC vault `0xAbbb…A833` and the six hub asset tokens (`sodax-hub-assets.ts`): the EIP-1967 implementation slot, the code hash of the proxy and of the implementation, the EIP-1967 admin and beacon slots (empty for these UUPS proxies), the owner (OpenZeppelin v5 Ownable slot); the message layer `0x4555…88eD` (ConnectionV3), the same reads; the hub wallet's code: the address in the wallet factory's slot 0 (`implementation()`, which every user's hub wallet delegates to), its code hash, and that the code has no DELEGATECALL, CALLCODE or SELFDESTRUCT; recorded storage words: the Hub Asset Manager's `connection`, `walletFactory`, `relayMode` for Base (30) and Stellar (27), `spokeAssetManager` for both, and the six `assets` entries (what each token's deposit mints); the message layer's `chainId`, global validators and threshold, and the per-chain validators and threshold for 30 and 27; the owning Safe's code, singleton, threshold, owners, modules, guard and fallback handler |
+| Sonic (Sodax's hub) | `rpc.soniclabs.com`, `sonic-rpc.publicnode.com` | Intents `0x6382…96ef`, Hub Asset Manager `0x60c5…37C0`, Hub Wallet Factory `0xA0ed…B544`, the sodaUSDC vault `0xAbbb…A833` and the eight hub asset tokens (`sodax-hub-assets.ts`): the EIP-1967 implementation slot, the code hash of the proxy and of the implementation, the EIP-1967 admin and beacon slots (empty for these UUPS proxies), the owner (OpenZeppelin v5 Ownable slot); the message layer `0x4555…88eD` (ConnectionV3), the same reads; the hub wallet's code: the address in the wallet factory's slot 0 (`implementation()`, which every user's hub wallet delegates to), its code hash, and that the code has no DELEGATECALL, CALLCODE or SELFDESTRUCT; recorded storage words: the Hub Asset Manager's `connection`, `walletFactory`, `relayMode` for Base (30), Stellar (27) and Arbitrum (23), `spokeAssetManager` for each, and the eight `assets` entries (what each token's deposit mints); the message layer's `chainId`, global validators and threshold, and the per-chain validators and threshold for 30, 27 and 23; the owning Safe's code, singleton, threshold, owners, modules, guard and fallback handler |
 | Base | `mainnet.base.org`, `base-rpc.publicnode.com` | Asset Manager `0x348B…7Bc3` and the message layer `0x4555…88eD`, the same reads; the message layer's `chainId`, validators and threshold (Base checks every delivery from the hub against them); the same Safe on Base |
+| Arbitrum | `arb1.arbitrum.io/rpc` (Offchain Labs; the root path redirects), `arbitrum-one-rpc.publicnode.com` | the same reads as on Base, at the same addresses (Asset Manager `0x348B…7Bc3`, message layer `0x4555…88eD`, the Safe) |
 | Stellar | `soroban-rpc.mainnet.stellar.gateway.fm`, `rpc.lightsail.network` | Asset Manager `CCGF…HCJ3`: the contract instance's Wasm hash, its stored `Admin`, and that account's signers and thresholds |
 
 Only `eth_chainId`, `eth_getBlockByNumber`, `eth_getStorageAt`, `eth_getCode`, `getNetwork`, `getHealth` and
 `getLedgerEntries`: nothing signs and nothing is sent. Before reading, each provider's latest block (EVM) or ledger
 (Stellar) must be at most 5 minutes old, and the two providers' latest heights at most `maxHeightGap` apart (60
-blocks on Sonic and Base, 24 ledgers on Stellar: about two minutes on Sonic and Stellar, about 12 seconds on Base at its
-2026-12 speed), so a provider stuck on an old state can't pass.
+blocks on Sonic and Base, 480 on Arbitrum, 24 ledgers on Stellar: about two minutes on Sonic, Arbitrum and Stellar,
+about 12 seconds on Base at its 2026-12 speed), so a provider stuck on an old state can't pass.
 The EVM reads are then made at one block, the lower of the two latest, which both providers must name by the same
 hash. Stellar's reads are of the latest state (Soroban RPC can't read an older one); the ledgers both answers come
 from must be within the same gap.
 
 The networks are the record's own (`networks`, keyed `sonic` and then each Sodax spoke network by its id in
-`packages/core/src/sodax-networks.ts`: `base`, `stellar`): the check reads every EVM network the record has, in the
+`packages/core/src/sodax-networks.ts`: `base`, `stellar`, `arbitrum`): the check reads every EVM network the record has, in the
 record's order, then the Stellar one, each program on the network it names. A program on a network the record
 doesn't have, or on one of the other kind, fails (`the record has no EVM network "…"`). Before any provider is
 asked, the record's networks are held against Sodax's table (`recordNetworkProblems`): the hub keyed `sonic` on chain
 146; every other key a Sodax network id with that network's kind, name and chain id or passphrase, and a program on
-it at that network's asset manager; every Sodax network in the record. Sodax's EVM spokes share one proxy,
-implementation and code hash, so a network keyed wrongly (BNB's values under `base`, say) would otherwise pass: it
+it at that network's asset manager; every Sodax network in the record. Sodax's EVM spokes share one asset manager
+address and proxy code (Base's and Arbitrum's implementations differ only where the code holds its own address), so a
+network keyed wrongly (BNB's values under `base`, say) would otherwise pass: it
 fails (`keyed "base" on chain 56, but Sodax's "base" is Base on chain 8453`) and its programs are affected. The same
 check holds the record's shape to the tables: the hub asset manager's settings name every Sodax network
 (`relayMode[relay id]`, `spokeAssetManager[relay id]`, an EVM network's being its asset manager) and every hub asset
@@ -9106,7 +9108,9 @@ the new code's fee lines: every signed `fees` then names the old pin and no long
 
 **Recorded values** (first read 2026-12-15; every value read again 2026-12-16 at 17:08Z, after the hub wallet's code,
 the vault, the hub assets, the hub asset manager's settings and the message layer were added, by this check from both
-providers of each network, all agreeing; Sonic block 84,195,621, Base block 71,253,073, Stellar ledger 66,029,937):
+providers of each network, all agreeing; Sonic block 84,195,621, Base block 71,253,073, Stellar ledger 66,029,937;
+Arbitrum and its words on Sonic added and every value read again at 20:02Z: Sonic 84,201,864, Base 71,305,190, Stellar
+66,032,025, Arbitrum 533,941,660):
 
 | Program | Code behind it | Owner / admin |
 |---|---|---|
@@ -9115,28 +9119,29 @@ providers of each network, all agreeing; Sonic block 84,195,621, Base block 71,2
 | Hub Wallet Factory (Sonic) | `0x0b45be992010f95d428c03cc67751827ed65cf9a`, code `0xaaebc7a3…a5537492` | the same Safe |
 | Hub wallet code (Sonic; the factory's slot 0) | `0xb4c26d67f2d35c96e87cc6f074bdc8b1905fb59e`, code `0xd5361750…67a11084` (7,502 bytes). **No upgrade path of its own:** no DELEGATECALL, CALLCODE or SELFDESTRUCT in its code (disassembled, PUSH data skipped; the check reads it again each run), EIP-1967 and Ownable slots zero, `proxiableUUID()` reverts | none; the Safe re-points the factory (`updateWalletImplementation`), which the check sees |
 | sodaUSDC vault (Sonic) | `0xba5208c1ee558c8e150bf9a0cf6cc4b43cdbbee8`, code `0xcffb9113…bf744b3d22` | the same Safe |
-| Six hub asset tokens (Sonic) | `0xaecbee3f1e3dfdf819357a4537da8d00f4140f07` for all six, code `0x4e1035f9…ed910dc62c0`; proxy code `0xe02035ad…cb2b8f442` (ETH, USDC, XLM, USDC) or `0x60e4e91a…fd808d6a6` (the two EURC) | the Hub Asset Manager (the Safe upgrades them through it: `upgradeToken`) |
-| Hub Asset Manager settings (Sonic) | `relayMode` 0 (the message layer) for Base and Stellar; `connection` the message layer, `walletFactory` the factory; `spokeAssetManager` Base's and Stellar's asset managers; `assets`: each listed token mints its hub asset of `sodax-hub-assets.ts` | the Safe sets them with no upgrade (`setRelayMode`, `setMpcCaller`, `overrideToken`): the check sees all but `setMpcCaller` |
-| Message layer (Sonic and Base, `0x4555…88eD`, ConnectionV3) | Sonic `0xe9cda5aa8e0d0e604dee549068735312958ec85f`, code `0xf65fa3a7…2b350675`; Base `0xad7611b88616a301697b0dc551bbfb3625520bf6`, code `0x28613918…2ab88f07`; one 170-byte proxy, code `0xe0073784…25f6249a` | the same Safe on each chain |
-| Message validators | Sonic, from Base (30) and from Stellar (27): **3 of 3** (`0xdcade7fa…`, `0x711572af…`, `0xbd487bb6…`); Sonic's global set and Base's set (every delivery from the hub to Base): **2 of 2** (the first two) | the Safe (`updatePerChainValidators`, `updateValidators`) |
+| Eight hub asset tokens (Sonic) | `0xaecbee3f1e3dfdf819357a4537da8d00f4140f07` for all eight, code `0x4e1035f9…ed910dc62c0`; proxy code `0xe02035ad…cb2b8f442` (ETH, USDC, XLM, USDC, and Arbitrum's ETH and USDC) or `0x60e4e91a…fd808d6a6` (the two EURC) | the Hub Asset Manager (the Safe upgrades them through it: `upgradeToken`) |
+| Hub Asset Manager settings (Sonic) | `relayMode` 0 (the message layer) for Base, Stellar and Arbitrum; `connection` the message layer, `walletFactory` the factory; `spokeAssetManager` Base's, Stellar's and Arbitrum's asset managers; `assets`: each listed token mints its hub asset of `sodax-hub-assets.ts` | the Safe sets them with no upgrade (`setRelayMode`, `setMpcCaller`, `overrideToken`): the check sees all but `setMpcCaller` |
+| Message layer (Sonic, Base and Arbitrum, `0x4555…88eD`, ConnectionV3) | Sonic `0xe9cda5aa8e0d0e604dee549068735312958ec85f`, code `0xf65fa3a7…2b350675`; Base `0xad7611b88616a301697b0dc551bbfb3625520bf6`, code `0x28613918…2ab88f07`; Arbitrum `0x53ea44d62a266a122ed5cfa7ea8b9dc170818165`, code `0xa464ce35…bc45453f` (Base's code but for its own address; Sourcify has no entry for the address itself); one 170-byte proxy, code `0xe0073784…25f6249a` | the same Safe on each chain |
+| Message validators | Sonic, from Base (30), Stellar (27) and Arbitrum (23): **3 of 3** (`0xdcade7fa…`, `0x711572af…`, `0xbd487bb6…`); Sonic's global set, Base's set and Arbitrum's (every delivery from the hub): **2 of 2** (the first two) | the Safe (`updatePerChainValidators`, `updateValidators`) |
 | Asset Manager (Base) | `0x79f9b344bb64af1e89b0c3d20ded4f299f4ff262`, code `0x08ff6916…2d289986` | the same Safe on Base |
-| The Safe (Sonic and Base) | Safe v1.4.1 L2 singleton `0x29fcb43b…1900c762`; no module, no guard; fallback handler `0xfd0732dc…3459ec99` | **3 of 4**, the same four signers on both chains |
+| Asset Manager (Arbitrum, Base's address) | `0x6bc8c37cba91f76e68c9e6d689a9c21e4d32079b`, code `0x9ff7ce41…e7bdc185` | the same Safe on Arbitrum |
+| The Safe (Sonic, Base and Arbitrum) | Safe v1.4.1 L2 singleton `0x29fcb43b…1900c762`; no module, no guard; fallback handler `0xfd0732dc…3459ec99` | **3 of 4**, the same four signers on each chain |
 | Asset Manager (Stellar) | Wasm `4e75c12b…bdc025d9` | `GDNTVBAY…Z7LJ6AHGBJ`: master key weight 0, three signers of weight 1, thresholds 2: **2 of 3** |
 
-The five Sodax EVM proxies owned by the Safe share one proxy code hash (`0x139b461b…03f1d5b2`); the full values are in
+The six Sodax EVM proxies owned by the Safe share one proxy code hash (`0x139b461b…03f1d5b2`); the full values are in
 the record file.
 
 **The MPC relay** is the one setting that hands a stranger the deposits: with `relayMode` for a chain set to MPC
 (`setRelayMode`), the hub asset manager mints for that chain's deposits with no message-layer check, and every hub
 wallet's `recvMessage` runs calls for the manager's MPC caller (`setMpcCaller`). One Safe transaction does both, with
-no upgrade. The check watches `relayMode[30]` and `relayMode[27]` (both 0 today); the MPC caller itself is not
+no upgrade. The check watches `relayMode[30]`, `relayMode[27]` and `relayMode[23]` (all 0 today); the MPC caller itself is not
 watched (a mapping by address), and only matters once a mode is on.
 
 **Not watched:** the owner's other powers (choosing solvers, adding spoke chains; on the intents contract, moving what
 it holds for pending intents, `ownerCancelIntent` and `rescueToken`, read for piece D; on the hub asset manager, the
 MPC caller (`setMpcCaller`) and the implementation it gives new hub assets; on the vault, its fees, caps and rate
 limits), the message layer's executors (a mapping by address; an executor relays but can't pass a message without
-the validators' signatures) and its spoke chains other than Base and Stellar, Stellar's message layer (`CDFQDDPU…OPEP`)
+the validators' signatures) and its spoke chains other than Base, Stellar and Arbitrum, Stellar's message layer (`CDFQDDPU…OPEP`)
 and its validators (the next step), the user's own hub wallet proxy (one per user; its code is the factory's to create), the Stellar asset manager's other
 stored settings (`Connection`, the cross-chain messaging contract; `Executor`; `RateLimit`; `HubAssetManager`;
 `HubChainId`), and anything not in the record. The watchdog probe of the same values comes later, when the watchdog's alert

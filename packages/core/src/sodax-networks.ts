@@ -16,6 +16,9 @@ import { STELLAR_MAINNET_PASSPHRASE } from './networks.ts';
 const ROWS = [
   { id: 'base', name: 'Base', kind: 'evm', chainId: 8453, relayChainId: 30, assetManager: '0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3' },
   { id: 'stellar', name: 'Stellar', kind: 'stellar', networkPassphrase: STELLAR_MAINNET_PASSPHRASE, relayChainId: 27, assetManager: 'CCGF33A4CO6D3BXFEKPXVCFCZBK76I3AQOZK6KIKRPAWAZR3632WHCJ3' },
+  // Read 2026-12-16 (UTC) from two providers of Arbitrum and of Sonic: the hub asset manager answers
+  // `spokeAssetManager(23)` with this asset manager, which answers `hubChainId()` 146; Base's address, on chain 42161.
+  { id: 'arbitrum', name: 'Arbitrum', kind: 'evm', chainId: 42161, relayChainId: 23, assetManager: '0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3' },
 ] as const;
 
 /** How the code names a Sodax network: its row's `id` (the upgrade watch's record and the reviewed entries use it too). */
@@ -43,7 +46,7 @@ export interface SodaxStellarNetwork extends SodaxNetworkFacts {
 }
 export type SodaxNetwork = SodaxEvmNetwork | SodaxStellarNetwork;
 
-/** Every Sodax network Journear knows, in a fixed order (Base, then Stellar). */
+/** Every Sodax network Journear knows, in a fixed order (Base, Stellar, then Arbitrum). */
 export const SODAX_NETWORKS: readonly SodaxNetwork[] = Object.freeze(ROWS.map((r) => Object.freeze({ ...r }) as SodaxNetwork));
 
 /** One member of Sodax's sodaUSDC vault: a network's USDC hub asset, and the decimals of USDC on that network. */
@@ -56,9 +59,11 @@ export interface SodaxUsdcVaultMember {
 
 /**
  * The sodaUSDC vault's members the USDC bridge may move between (from @sodax/sdk 2.2.0's packaged config; the vault's
- * `tokenInfo` on Sonic lists each, with no deposit or withdrawal fee). A bridge moves from one listed member to another.
+ * `tokenInfo` on Sonic lists each, with no deposit or withdrawal fee; Arbitrum's read 2026-12-16 UTC, both Sonic
+ * providers). A bridge moves from one listed member to another.
  */
 export const SODAX_USDC_VAULT_MEMBERS: readonly SodaxUsdcVaultMember[] = Object.freeze([
   Object.freeze({ network: 'base', hubAsset: '0x72E852545B024ddCbc5b70C1bCBDAA025164259C', decimals: 6 }),
   Object.freeze({ network: 'stellar', hubAsset: '0x348007B53F25A9A857aB8eA81ec9E3CCBCf440f2', decimals: 7 }),
+  Object.freeze({ network: 'arbitrum', hubAsset: '0xdB7BdA65c3a1C51D64dC4444e418684677334109', decimals: 6 }),
 ] as const);

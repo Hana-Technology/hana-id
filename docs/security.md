@@ -5535,12 +5535,14 @@ call, so it rests on gates that all fail closed:
 - **Both ends reviewed**: an entry is one per source network and reading (`sodax-{network}-{swap|bridge}`); a card
   needs the destination network's own entry of the same reading live too (`destinationCovered`, the only place this
   rule is decided), and a payout on the source's own network matches no entry. A network is on exactly when its
-  entries are signed.
+  entries are signed. Arbitrum's two entries are unsigned: until they are, every route from or to Arbitrum is
+  today's window, whatever else is signed (tests).
 - **Exact or not at all**: a swap's deposit, approved amount and intent input must be equal (with a partner fee: the
   input and the fee together), the payout on a covered network to the user's own account, no extra native value, one
   operation (no fee-bump). The same bytes
-  on any other network (Base Sepolia, OP, BNB, Polygon, Arbitrum, Ethereum, an unknown chain, Stellar's testnet) match
-  no entry (P6's test). A one-byte change to the calldata or the hub data never gives a card that says something else.
+  on any other network (Base Sepolia, OP, BNB, Polygon, Ethereum, an unknown chain, Stellar's testnet) match no entry
+  (P6's test); Base's bytes on Arbitrum and Arbitrum's on Base are red (each deposit's hub wallet is derived from its
+  own network's relay id, so the other network's is someone else's). A one-byte change to the calldata or the hub data never gives a card that says something else.
 - **Money that leaves the user is never shown as theirs** (the plan's decision 1: red, no card): a deposit into a hub
   wallet that isn't the signer's own, or an intent whose creator or source isn't, is red with W8 ("This pays someone
   else, not you."), decided from the bytes alone; a payout to a chain Journear can't read is red with W7. A payout to
@@ -8064,19 +8066,24 @@ not prevented).** Read from the chain on 2026-12-15 by `check-reviewed-programs`
 agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.md` "Sodax upgrade watch"):
 - Sonic's Intents, Hub Asset Manager and Hub Wallet Factory and Base's Asset Manager, the programs every Sodax deposit
   the mainnet demo signs goes through, are upgradeable proxies (UUPS). Their owner is a Safe (v1.4.1) needing **3 of
-  4** signatures, the same four signers on Sonic and on Base, no module and no guard. **No timelock** sits between the
+  4** signatures, the same four signers on Sonic, on Base and on Arbitrum (read 2026-12-16, where Arbitrum's Asset
+  Manager, one address with Base's, and message layer have the same owner), no module and no guard. **No timelock** sits between the
   Safe and the programs: three signatures replace a program's code in one transaction, effective at once. The same
   holds for the code those programs run a deposit through (read 2026-12-16, now on the watch): the sodaUSDC vault (a
-  UUPS proxy owned by the Safe), the six hub asset tokens (UUPS proxies owned by the Hub Asset Manager, which the Safe
+  UUPS proxy owned by the Safe), the eight hub asset tokens (UUPS proxies owned by the Hub Asset Manager, which the Safe
   upgrades through `upgradeToken`), and the hub wallet's code, which every user's hub wallet delegates to and which
   the Safe re-points in one transaction (`updateWalletImplementation`; the code itself has no upgrade opcode). The
-  message layer (`0x4555…88eD`, ConnectionV3, on Sonic and Base) is a UUPS proxy owned by the same Safe; it accepts a
-  message on **3 of 3** validators on Sonic (from Base and from Stellar) and **2 of 2** on Base (every delivery from
-  the hub), sets the Safe can replace with `updatePerChainValidators` and `updateValidators`.
+  message layer (`0x4555…88eD`, ConnectionV3, on Sonic, Base and Arbitrum) is a UUPS proxy owned by the same Safe; it
+  accepts a message on **3 of 3** validators on Sonic (from Base, Stellar and Arbitrum) and **2 of 2** on Base and on
+  Arbitrum (every delivery from the hub), sets the Safe can replace with `updatePerChainValidators` and
+  `updateValidators`. Arbitrum's asset manager and message layer implementations (`0x6bc8…079b`, `0x53ea…8165`) are
+  Base's byte for byte but for the places the code holds its own address (compared 2026-12-16); Sourcify has no entry
+  for Arbitrum's message layer address itself, so that it runs Base's verified source rests on this comparison.
 - **The MPC relay: one Safe transaction, no upgrade, gives a stranger the deposits.** `setMpcCaller` plus
   `setRelayMode(30 or 27, MPC)` on the Hub Asset Manager: the manager then mints that chain's hub assets with no
-  message-layer check, and every user's hub wallet runs calls (`recvMessage`) for the MPC caller. Both modes are 0
-  (the message layer) today; the check watches them (`relayMode[30]`, `relayMode[27]`), not the caller.
+  message-layer check, and every user's hub wallet runs calls (`recvMessage`) for the MPC caller. All three modes are 0
+  (the message layer) today; the check watches them (`relayMode[30]`, `relayMode[27]`, `relayMode[23]` for Arbitrum),
+  not the caller.
 - Stellar's Asset Manager (`CCGF…HCJ3`, a Soroban contract) stores as its `Admin` an account whose own key has weight
   0 and whose three signers of weight 1 meet thresholds of 2: **2 of 3**, no timelock seen. That this `Admin` is what
   can replace the contract's Wasm is assumed, not confirmed (no public source).
@@ -8084,7 +8091,7 @@ agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.
   anyone fill an intent, take a different partner fee than the bytes say), and the window would read them exactly as
   before. The owner can also choose which solvers fill and add spoke chains, and on the intents contract move what it
   holds for pending intents, their fees included (`ownerCancelIntent`, `rescueToken`, read for piece D), and on the hub
-  re-point a spoke token to another hub asset (`overrideToken`; watched for the six listed tokens), set the MPC caller
+  re-point a spoke token to another hub asset (`overrideToken`; watched for the eight listed tokens), set the MPC caller
   and the vault's fees and caps; those are not watched, nor the message layer's executors, Stellar's message layer and
   its validators, and the Stellar contract's `Connection`, `Executor` and `RateLimit` settings.
 - What exists: `check-reviewed-programs <env>` (also `deploy-check <env> --only reviewed-programs`) compares the

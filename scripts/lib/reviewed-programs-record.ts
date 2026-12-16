@@ -21,8 +21,8 @@
 // hub asset manager, which the Safe upgrades through it). After the PR's security review: the hub asset manager's
 // settings the Safe changes with no upgrade (the MPC relay switch `relayMode`, the token-to-hub-asset map, the spoke
 // asset managers, its message layer and wallet factory) and the message layer itself with its validator sets, on
-// Sonic and Base. Core's reviewed calls name every record they rely on in
-// their `code` (packages/core/src/reviewed-programs.ts), the delivering asset manager on the other chain included.
+// Sonic and each EVM spoke. Core's reviewed calls name every record they rely on in
+// their `code` (packages/core/src/reviewed-programs.ts), the delivering asset manager on each other network included.
 //
 // The partner fee row (piece D, D1089) rests on the `sodax-intents` implementation and code hash below: core's
 // SODAX_FEE_READING pins the same two values (packages/core/test/reviewed-programs.test.ts holds them equal), so a new
@@ -205,18 +205,18 @@ export interface ReviewedProgramRecord<N extends Readonly<Record<ProgramNetwork,
 
 export const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
 const SODAX_SAFE = '0x36bb43bed1338ab7d9f07e06bf5e330d4fdbfd6f';
-/** Safe v1.4.1's L2 singleton, the same on Sonic and Base (a network whose Safe runs another singleton passes its own). */
+/** Safe v1.4.1's L2 singleton, the same on Sonic, Base and Arbitrum (a network whose Safe runs another singleton passes its own). */
 const SAFE_L2_141 = '0x29fcb43b46531bca003ddc8fcb67ffe91900c762';
-/** The Safe's fallback handler on both chains (read 2026-12-15, both providers). */
+/** The Safe's fallback handler on each EVM network (read 2026-12-15, Arbitrum's 2026-12-16; both providers). */
 const SAFE_FALLBACK_HANDLER = '0xfd0732dc9e303f09fcef3a7388ad10a83459ec99';
-/** The Safe proxy's runtime code hash (the same proxy bytecode on both chains). */
+/** The Safe proxy's runtime code hash (the same proxy bytecode on each EVM network). */
 const SAFE_PROXY_CODE_HASH = '0xd7d408ebcd99b2b70be43e20253d6d92a8ea8fab29bd3be7f55b10032331fb4c';
-/** The four Sodax proxies' own runtime code hash (one proxy bytecode on both chains). */
+/** The Sodax proxies' own runtime code hash (one proxy bytecode on each EVM network). */
 const ERC1967_PROXY_CODE_HASH = '0x139b461b244cad2a51fd5729ee294b015238127b1a0a192a85c4265403f1d5b2';
-/** Sodax's message layer (`connection()`, ConnectionV3): one address on Sonic and Base, a 170-byte UUPS proxy. */
+/** Sodax's message layer (`connection()`, ConnectionV3): one address on Sonic, Base and Arbitrum, a 170-byte UUPS proxy. */
 const MESSAGE_LAYER = '0x4555ac13d7338d9e671584c1d118c06b2a3c88ed';
 const MESSAGE_LAYER_PROXY_CODE_HASH = '0xe0073784e2bba9f7297fed4c51cbdb17bd3415678bc1e066ca152a8825f6249a';
-/** The message validators (read 2026-12-16): the first two are also Base's whole set. */
+/** The message validators (read 2026-12-16): the first two are also Base's and Arbitrum's whole set. */
 const VALIDATOR_A = '0xdcade7fa0ab482a7e6de2eb2d8f7b1ed9174b7c1';
 const VALIDATOR_B = '0x711572af5a92bdafc97c65ea3f6b2619703038a2';
 const VALIDATOR_C = '0xbd487bb6e3628e6ebc4f3526de20b3091f87a69a';
@@ -297,6 +297,19 @@ const NETWORKS = {
       { url: 'https://rpc.lightsail.network', operator: 'Lightsail Network' },
     ],
   },
+  arbitrum: {
+    kind: 'evm',
+    name: 'Arbitrum',
+    chainId: 42161,
+    // Arbitrum: about 0.27 s a block between the reads of 2026-12-16 (52,024 blocks in about 3.9 hours), so 480 blocks
+    // is about two minutes.
+    maxHeightGap: 480,
+    providers: [
+      // Offchain Labs' public endpoint answers on /rpc only (its root redirects).
+      { url: 'https://arb1.arbitrum.io/rpc', operator: 'Offchain Labs (Arbitrum)' },
+      { url: 'https://arbitrum-one-rpc.publicnode.com', operator: 'Allnodes (PublicNode)' },
+    ],
+  },
 } satisfies Readonly<Record<ProgramNetwork, ProgramNetworkRecord>>;
 
 export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
@@ -340,7 +353,7 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
       implementationCodeHash: '0xd536175051ea717f333eeb215cd711c02c10fb615654eda98cbbd22267a11084',
       upgradeOpcodes: [],
       immutable:
-        'Read 2026-12-16 at Sonic block 84,194,412 from both providers: the 7,502-byte runtime code, disassembled (PUSH data skipped), has no DELEGATECALL, CALLCODE, SELFDESTRUCT, CREATE or CREATE2; its EIP-1967 implementation, admin and beacon slots and its Ownable slot are zero; `proxiableUUID()` reverts. `implementation()` on the factory (eth_call) answers its slot 0 at the same block. This covers the code only, not what it obeys: its `recvMessage` runs calls for the hub asset manager’s MPC caller (`setMpcCaller`) once that manager’s `relayMode` for the source chain is MPC (`setRelayMode`), one Safe transaction with no upgrade. `relayMode[30]` and `relayMode[27]` are watched in `sodax-hub-asset-manager-settings`; the MPC caller itself is not (a mapping by address).',
+        'Read 2026-12-16 at Sonic block 84,194,412 from both providers: the 7,502-byte runtime code, disassembled (PUSH data skipped), has no DELEGATECALL, CALLCODE, SELFDESTRUCT, CREATE or CREATE2; its EIP-1967 implementation, admin and beacon slots and its Ownable slot are zero; `proxiableUUID()` reverts. `implementation()` on the factory (eth_call) answers its slot 0 at the same block. This covers the code only, not what it obeys: its `recvMessage` runs calls for the hub asset manager’s MPC caller (`setMpcCaller`) once that manager’s `relayMode` for the source chain is MPC (`setRelayMode`), one Safe transaction with no upgrade. Each network’s `relayMode` (`[30]`, `[27]`, `[23]`) is watched in `sodax-hub-asset-manager-settings`; the MPC caller itself is not (a mapping by address).',
     },
     {
       kind: 'evm-storage',
@@ -349,19 +362,21 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
       network: 'sonic',
       contract: HUB_ASSET_MANAGER,
       layout:
-        'AssetManager at implementation 0xe2cac39d…b427b: slot 0 `connection`, slot 1 `walletFactory`, slot 3 `spokeAssetManager` (mapping(uint256 => bytes)), slot 4 `assets` (mapping(uint256 => mapping(bytes => address))), slot 8 `relayMode` (mapping(uint256 => uint8)). Each slot read 2026-12-16 from both providers and equal to the getter (`connection()`, `walletFactory()`, `spokeAssetManager(c)`, `assets(c, token)`, `relayMode(c)`, eth_call) at the same block. Relay chain 30 is Base, 27 Stellar; an EVM token key is its 20 bytes, a Stellar one the 40-byte ScVal XDR of its contract address.',
+        'AssetManager at implementation 0xe2cac39d…b427b: slot 0 `connection`, slot 1 `walletFactory`, slot 3 `spokeAssetManager` (mapping(uint256 => bytes)), slot 4 `assets` (mapping(uint256 => mapping(bytes => address))), slot 8 `relayMode` (mapping(uint256 => uint8)). Each slot read 2026-12-16 from both providers and equal to the getter (`connection()`, `walletFactory()`, `spokeAssetManager(c)`, `assets(c, token)`, `relayMode(c)`, eth_call) at the same block. Relay chain 30 is Base, 27 Stellar, 23 Arbitrum (its words read 2026-12-16 UTC the same way); an EVM token key is its 20 bytes, a Stellar one the 40-byte ScVal XDR of its contract address.',
       words: [
         { label: 'connection', slot: '0x0', value: addressWord(MESSAGE_LAYER) },
         { label: 'walletFactory', slot: '0x1', value: addressWord(HUB_WALLET_FACTORY) },
         // 0 is the message layer; a non-zero mode lets the MPC caller drive deposits and hub wallets for that chain.
         { label: 'relayMode[30]', slot: '0x8ff154b69b3b40c11effaf182586e40eb0e8eab5c2d51945cbe34b1b0bcf6e28', value: ZERO_WORD },
         { label: 'relayMode[27]', slot: '0xa7061849acf4dd50ca004db0f3783d22ac4c1e6e6ac4087d7aeaa0345df7c87b', value: ZERO_WORD },
+        { label: 'relayMode[23]', slot: '0x69dd648f27f59b1ee254e03cc0e7f3101ebd5768b9ab5a13693b554f528fc0c5', value: ZERO_WORD },
         // Short bytes (20): the data and its length (2 × 20) in one word.
         { label: 'spokeAssetManager[30]', slot: '0x6117fee2f1274e1b392d2c3fe842478040a980d896757f38cbfe2ceebfa9f55f', value: '0x348be44f63a458be9c1b13d6fd8e99048f297bc3000000000000000000000028' },
         // Long bytes (40, the Stellar asset manager's ScVal XDR): 2 × 40 + 1 in the slot, the data at keccak256(slot).
         { label: 'spokeAssetManager[27]', slot: '0x925be0b447003e4366d6addf976a9e5448b14e56ca3733fe4a9ca6f86b0dcbd5', value: numberWord(81) },
         { label: 'spokeAssetManager[27] data 0', slot: '0xf3a936dc33bb0cc67a4651ad8c2348ed7796c0eb914256cbe821e659ab4df1d3', value: '0x00000012000000018c5dec1c13bc3d86e5229f7a88a2c855ff236083b2af290a' },
         { label: 'spokeAssetManager[27] data 1', slot: '0xf3a936dc33bb0cc67a4651ad8c2348ed7796c0eb914256cbe821e659ab4df1d4', value: '0x8bc160663bf6f563000000000000000000000000000000000000000000000000' },
+        { label: 'spokeAssetManager[23]', slot: '0x0f0519a40093d7edad68f12e2ec868fdf92a03df1cbec3e035c987d6b218f2f4', value: '0x348be44f63a458be9c1b13d6fd8e99048f297bc3000000000000000000000028' },
         // What a deposit of each token mints on the hub (`overrideToken` re-points it).
         { label: 'assets[30][ETH]', slot: '0xc17aa066ad4087c6bd0a5a817dd9425f941370a971b89568f7daf6a4c0c1fe0e', value: addressWord('0x70178089842be7f8e4726b33f0d1569db8021faa') },
         { label: 'assets[30][USDC]', slot: '0xa8ee91b8b5881cdf7126af1e463c8d20576b1fd1596dc122af68f50b3c4e0297', value: addressWord('0x72e852545b024ddcbc5b70c1bcbdaa025164259c') },
@@ -369,6 +384,8 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
         { label: 'assets[27][XLM]', slot: '0x894d778b2de3c6a4454c701eb79e767dceee4446997e677c37bcbed75cc55116', value: addressWord('0x8ac68af223907fb1b893086601a3d99e00f2fa9d') },
         { label: 'assets[27][USDC]', slot: '0xd21fc6014cf8983dc6581025dea164d86a32e7ce206efd4f17497e6cd733f635', value: addressWord('0x348007b53f25a9a857ab8ea81ec9e3ccbcf440f2') },
         { label: 'assets[27][EURC]', slot: '0x4054ba8e5544d36f03f1b4a60654aba8ac93a334ccc66ff38419191af8294e1c', value: addressWord('0x93d5d2382f302fa78350c18b4df3ee0bd09b3945') },
+        { label: 'assets[23][ETH]', slot: '0x11de9cc86bad71583a7d32680f25302de560b18cadd1e2985c9d2350a0a214b5', value: addressWord('0xdcd9578b51ef55239b6e68629d822a8d97c95b86') },
+        { label: 'assets[23][USDC]', slot: '0x2f8911d0f435d6c9507b0247be768ff05a6a858a9bfdfd51ed2a7d8af86588a7', value: addressWord('0xdb7bda65c3a1c51d64dc4444e418684677334109') },
       ],
     },
     proxy({
@@ -404,6 +421,11 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
         { label: 'perChain[27] validators[1]', slot: '0x7da7699b5700cb8e7da207f834ea09b431676d3117256bd6586b7b780ea6cef3', value: addressWord(VALIDATOR_B) },
         { label: 'perChain[27] validators[2]', slot: '0x7da7699b5700cb8e7da207f834ea09b431676d3117256bd6586b7b780ea6cef4', value: addressWord(VALIDATOR_C) },
         { label: 'perChain[27] threshold', slot: '0x2c8eed490e2e8e94ab99e89b6202d0db22c83d972d2b78b681fe35c98d2baa34', value: numberWord(3) },
+        { label: 'perChain[23] validators length', slot: '0x1759eeb783be12e6871ee15567296c25cea65699ad38e9965540ba6254a9037f', value: numberWord(3) },
+        { label: 'perChain[23] validators[0]', slot: '0xeb0c6e0347a9b0de989eeafcd63fa64279959c7e03a9764586a0a0d1844718cc', value: addressWord(VALIDATOR_A) },
+        { label: 'perChain[23] validators[1]', slot: '0xeb0c6e0347a9b0de989eeafcd63fa64279959c7e03a9764586a0a0d1844718cd', value: addressWord(VALIDATOR_B) },
+        { label: 'perChain[23] validators[2]', slot: '0xeb0c6e0347a9b0de989eeafcd63fa64279959c7e03a9764586a0a0d1844718ce', value: addressWord(VALIDATOR_C) },
+        { label: 'perChain[23] threshold', slot: '0x1759eeb783be12e6871ee15567296c25cea65699ad38e9965540ba6254a90380', value: numberWord(3) },
       ],
     },
     proxy({
@@ -421,6 +443,9 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
     hubAsset({ id: 'sodax-hub-asset-stellar-xlm', name: 'Sodax hub asset: Stellar XLM', proxy: '0x8ac68af223907fb1b893086601a3d99e00f2fa9d', proxyCodeHash: HUB_ASSET_PROXY_CODE_HASH }),
     hubAsset({ id: 'sodax-hub-asset-stellar-usdc', name: 'Sodax hub asset: Stellar USDC', proxy: '0x348007b53f25a9a857ab8ea81ec9e3ccbcf440f2', proxyCodeHash: HUB_ASSET_PROXY_CODE_HASH }),
     hubAsset({ id: 'sodax-hub-asset-stellar-eurc', name: 'Sodax hub asset: Stellar EURC', proxy: '0x93d5d2382f302fa78350c18b4df3ee0bd09b3945', proxyCodeHash: HUB_ASSET_EURC_PROXY_CODE_HASH }),
+    // Arbitrum's two (read 2026-12-16 UTC, both providers): the same implementation and the other four's proxy build.
+    hubAsset({ id: 'sodax-hub-asset-arbitrum-eth', name: 'Sodax hub asset: Arbitrum ETH', proxy: '0xdcd9578b51ef55239b6e68629d822a8d97c95b86', proxyCodeHash: HUB_ASSET_PROXY_CODE_HASH }),
+    hubAsset({ id: 'sodax-hub-asset-arbitrum-usdc', name: 'Sodax hub asset: Arbitrum USDC', proxy: '0xdb7bda65c3a1c51d64dc4444e418684677334109', proxyCodeHash: HUB_ASSET_PROXY_CODE_HASH }),
     safe('sonic'),
     proxy({
       id: 'sodax-asset-manager-base',
@@ -477,11 +502,55 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
         ],
       },
     },
+    // Arbitrum (read 2026-12-16 UTC, both providers agreeing; the check's run at block 533,941,660 below). The asset manager is Base's address,
+    // proxy build and owner Safe; its implementation is its own address with 10,110 bytes of code that differ from
+    // Base's reviewed implementation only where the code holds its own address.
+    proxy({
+      id: 'sodax-asset-manager-arbitrum',
+      name: 'Sodax Asset Manager',
+      network: 'arbitrum',
+      proxy: '0x348be44f63a458be9c1b13d6fd8e99048f297bc3',
+      proxyCodeHash: ERC1967_PROXY_CODE_HASH,
+      implementation: '0x6bc8c37cba91f76e68c9e6d689a9c21e4d32079b',
+      implementationCodeHash: '0x9ff7ce410777a006991e4c103d2013c1b33447548639e02684b53035e7bdc185',
+    }),
+    // The message layer the asset manager names (`connection()`): the same proxy address and build as on Sonic and Base,
+    // behind its own implementation: 15,145 bytes, Base's verified implementation byte for byte but for the three places
+    // the code holds its own address (compared 2026-12-16 UTC; Sourcify has no entry for this address itself).
+    proxy({
+      id: 'sodax-message-layer-arbitrum',
+      name: 'Sodax message layer',
+      network: 'arbitrum',
+      proxy: MESSAGE_LAYER,
+      proxyCodeHash: MESSAGE_LAYER_PROXY_CODE_HASH,
+      implementation: '0x53ea44d62a266a122ed5cfa7ea8b9dc170818165',
+      implementationCodeHash: '0xa464ce358fb4b243c4c572772ce233aed9abe32701a95a000eae239ebc45453f',
+    }),
+    {
+      kind: 'evm-storage',
+      id: 'sodax-message-validators-arbitrum',
+      name: 'Sodax message validators on Arbitrum',
+      network: 'arbitrum',
+      contract: MESSAGE_LAYER,
+      layout:
+        'ConnectionV3’s layout as on Base (slot 2 `chainId`, slot 3 `validators` (address[]), slot 4 `validatorsThreshold`). This implementation’s code is Base’s verified one but for its own address (Sourcify has no entry for the address itself), and the layout rests on the reads too: on 2026-12-16 each word equalled the getter (`listValidators()`, `getValidatorThreshold()`, eth_call) at the block read on both providers, and slot 2 holds 23, Arbitrum’s relay id.',
+      words: [
+        { label: 'chainId', slot: '0x2', value: numberWord(23) },
+        { label: 'validators length', slot: '0x3', value: numberWord(2) },
+        { label: 'validators[0]', slot: '0xc2575a0e9e593c00f959f8c92f12db2869c3395a3b0502d05e2516446f71f85b', value: addressWord(VALIDATOR_A) },
+        { label: 'validators[1]', slot: '0xc2575a0e9e593c00f959f8c92f12db2869c3395a3b0502d05e2516446f71f85c', value: addressWord(VALIDATOR_B) },
+        { label: 'validatorsThreshold', slot: '0x4', value: numberWord(2) },
+      ],
+    },
+    // Its nonce read 24 on both providers (nonce() at block 533,940,518; slot 5 at 533,941,660), 2026-12-16 UTC: the
+    // value for the Safe counter's `{ nonce }` once that change lands.
+    safe('arbitrum'),
   ],
-  // First read 2026-12-15 (06:36Z: Sonic 84,106,936, Base 70,631,196, Stellar 66,005,064); read again, every record
-  // above, after the hub wallet's code, the vault, the hub assets, the hub asset manager's settings and the message
-  // layer with its validators were added (the values below).
-  read: { date: '2026-12-16', at: { sonic: 84_195_621, base: 71_253_073, stellar: 66_029_937 }, by: 'check-reviewed-programs sandbox-dev, both providers of each network agreeing (2026-12-16T17:08Z)' },
+  // First read 2026-12-15 (06:36Z: Sonic 84,106,936, Base 70,631,196, Stellar 66,005,064); read again 2026-12-16
+  // (17:08Z: Sonic 84,195,621, Base 71,253,073, Stellar 66,029,937) after the hub wallet's code, the vault, the hub
+  // assets, the hub asset manager's settings and the message layer with its validators were added; and again, every
+  // record above, when Arbitrum was added (the values below).
+  read: { date: '2026-12-16', at: { sonic: 84_201_864, base: 71_305_190, stellar: 66_032_025, arbitrum: 533_941_660 }, by: 'check-reviewed-programs sandbox-dev, both providers of each network agreeing (2026-12-16T20:02Z)' },
   sources: [
     'https://unpkg.com/@sodax/types@2.2.0/dist/chains/chains.js',
     'https://unpkg.com/@sodax/types@2.2.0/dist/common/constants.js',

@@ -213,8 +213,9 @@ describe('with the entries signed (a test list) and the switch on', () => {
     expect(document.querySelector('.moves')).toBeNull();
   });
 
+  // Relay 146 is Sonic, the hub: no Sodax network of Journear's (23, once a chain nobody listed, is Arbitrum's since piece F2).
   it('W7: what it pays out arrives on a chain Journear has no reading for: "Journear can’t check who gets paid." (from the bytes alone)', () => {
-    const s = evmSubject(baseSwapWith(swapFixture('Base USDC → Stellar XLM'), (i) => ({ ...i, dstChain: 23n, dstAddress: EVM_USER.toLowerCase() as `0x${string}` })));
+    const s = evmSubject(baseSwapWith(swapFixture('Base USDC → Stellar XLM'), (i) => ({ ...i, dstChain: 146n, dstAddress: EVM_USER.toLowerCase() as `0x${string}` })));
     shown(ON, s, { ownAddresses: null }, SIGNED);
     expect(pageText()).toContain('Journear can’t check who gets paid.');
     expect(document.querySelector('.moves')).toBeNull();

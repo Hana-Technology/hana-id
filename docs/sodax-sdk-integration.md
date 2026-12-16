@@ -341,21 +341,23 @@ shown for them:
   has no `signMessage`, so Sodax refuses that path before signing through the adapter; a partner calling
   `hana.ethereum` directly is not stopped. Whether to warn on it is open with the Tech Lead.
 - *A swap paying out on any of the six.* The reader takes only Base's and Stellar's relay ids (30, 27): the swap is not
-  read (`wrong_destination`), and the window shows the red "can't check who gets paid" line, as for Arbitrum or an
-  unknown relay id.
+  read (`wrong_destination`), and the window shows the red "can't check who gets paid" line, as for an unknown relay
+  id. A payout on Arbitrum (relay id 23) is read by the reviewed reading and shows today's window until Arbitrum's
+  entries are signed; the mainnet demo still refuses it.
 - *A USDC bridge to Monad* (`@sodax/sdk` 2.4.0's own bytes, from Base or Stellar). Not read (`unknown_call`: its
   withdrawal is to a hub asset the Base and Stellar pair doesn't have). The window shows the generic red "Journear
   can't check what this does" line, not the destination-chain line.
 
-**Reviewed calls (D1078, piece C).** Journear's reviewed-call list covers Sodax on Base (8453) and Stellar's public
-network only: a swap and the USDC bridge each way, over the six hub assets of `packages/core/src/sodax-hub-assets.ts`
-(ETH, USDC, EURC on Base; XLM, USDC, EURC on Stellar), pinned against `@sodax/types` 2.2.0 (every address the same in 2.4.0, the version now pinned; the two people re-read them at 2.4.0 before signing). On any other chain the
+**Reviewed calls (D1078, piece C).** Journear's reviewed-call list covers Sodax on Base (8453), Stellar's public
+network and Arbitrum (42161, its two entries added unsigned in piece F2): a swap and the USDC bridge each way, over the
+eight hub assets of `packages/core/src/sodax-hub-assets.ts` (ETH, USDC, EURC on Base; XLM, USDC, EURC on Stellar; ETH,
+USDC on Arbitrum, read from Sonic), pinned against `@sodax/types` 2.2.0 (every address the same in 2.4.0, the version now pinned; the two people re-read them at 2.4.0 before signing). On any other chain the
 same bytes get today's window (`docs/architecture.md` "Reviewed program calls"). Every entry is unsigned and the
 window's switch is off, so nothing shows yet. The shared code is general for many EVM networks (piece F's first part):
 Sodax's networks are one table (`packages/core/src/sodax-networks.ts`, each with its chain id, relay id and asset
 manager, checked against `@sodax/types`), the entries are one per source network and reading, and a card needs the
 destination network's entry live too. Adding a network is data, not code (`docs/program-review.md` "Adding a Sodax
-network"); piece F adds Arbitrum, Optimism, Polygon, BNB, Avalanche and Ethereum that way (D1127).
+network"); piece F added Arbitrum that way and adds Optimism, Polygon, BNB, Avalanche and Ethereum (D1127).
 
 **Planned.** Every new chain needs the same pieces: a key from the user's existing secret, an address, a signer in
 our vault, a provider in our SDK and Sodax's wallet interface for it, an approval window that says in plain words what

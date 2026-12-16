@@ -261,7 +261,7 @@ function reviewedNames(): { words: Set<string>; long: string[] } {
   const names = new Set<string>([DEMO_CHECK_IN_NAME]);
   for (const c of VERIFIED_CONTRACTS) names.add(c.name).add(c.protocol);
   for (const c of Object.values(REVIEWED_NEAR_CONTRACTS)) names.add(c.name);
-  const tables = [...Object.values(KNOWN_TOKENS.evm), ...Object.values(KNOWN_TOKENS.stellar), ...Object.values(KNOWN_TOKENS.near)];
+  const tables = [...Object.values(KNOWN_TOKENS.evm), ...Object.values(KNOWN_TOKENS.stellar), ...Object.values(KNOWN_TOKENS.near), ...Object.values(KNOWN_TOKENS.solana)];
   for (const t of tables) for (const e of Object.values(t)) names.add(e.symbol).add(e.name);
   const words = new Set<string>();
   const long: string[] = [];

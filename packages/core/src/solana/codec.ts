@@ -22,6 +22,9 @@
 // laid out as every Solana library lays it out ([user, recipient, System Program], header 1/0/1), and no address
 // lookup table. Everything else is refused with its own reason: other programs, more instructions (a durable nonce's
 // AdvanceNonceAccount first included), v0 lookups, other fee payers or signers.
+//
+// Phase 3 adds the second shape, a token send (token.ts solanaTokenSend); token.ts solanaTransaction picks the rule
+// a message is read by, and is what the vault, the window and the signer call.
 import { base58 } from '@scure/base';
 import { type Bytes, bytesEqual, toBytes } from '../bytes.ts';
 import { fail } from '../decode/errors.ts';
@@ -220,8 +223,9 @@ const refuse = (reason: SolanaRefusalReason, message: string): SolanaPlainTransf
 /** The words of each refusal: one line, the request's fault, never a value from it. */
 export const SOLANA_REFUSALS: Readonly<Record<SolanaRefusalReason, string>> = Object.freeze({
   solana_lookup_tables: 'Journear doesn’t sign Solana transactions that use address lookup tables yet',
-  solana_not_one_instruction: 'Journear signs only a plain SOL send on Solana for now: one instruction, nothing else',
-  solana_other_program: 'Journear signs only a plain SOL send on Solana for now: this calls another program',
+  // Reworded in phase 3 (D1113 point 10): two things are signed now, a plain SOL send and a token send (token.ts).
+  solana_not_one_instruction: 'Journear signs only a plain SOL or token send on Solana for now',
+  solana_other_program: 'Journear signs only a plain SOL or token send on Solana for now: this calls another program',
   solana_not_a_transfer: 'Journear signs only a plain SOL send on Solana for now: this is another System Program instruction',
   solana_other_fee_payer: 'Journear signs only Solana transactions whose fee is paid by your own address',
   solana_other_signers: 'Journear signs only Solana transactions that your address alone signs',

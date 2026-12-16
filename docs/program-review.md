@@ -118,6 +118,8 @@ The record watches each of them:
 
 - an upgradeable proxy: its EIP-1967 implementation and both code hashes, its admin and beacon slots, its owner (the
   Safe, or for a hub asset token the hub asset manager, which the Safe upgrades it through);
+- a program's settings that change what it does with no upgrade: each recorded storage word (`evm-storage`), its
+  slot derived from the storage layout and confirmed against the getter;
 - the hub wallet's code, which has no upgrade path of its own: the address the wallet factory's slot 0 names (every
   user's hub wallet delegates to it on each call; the Safe can re-point it in one transaction), its code hash, and that
   the code holds no DELEGATECALL, CALLCODE or SELFDESTRUCT. That last read is how "no upgrade path" was proven
@@ -134,9 +136,12 @@ changes both, and a signed `fees` naming the old pin no longer counts.
   programs the pilot uses on Sonic and Base, and the vault, are upgradeable proxies owned by a 3-of-4 Safe with no
   timelock; the hub asset tokens are proxies owned by the hub asset manager; so an upgrade can take effect in one
   transaction with no notice (S4 asks Sodax who the signers are and whether upgrades are announced).
-- Not watched (docs/operations.md "Sodax upgrade watch" lists it): the owner's settings that need no upgrade (on the
-  hub asset manager `overrideToken` and `setRelayMode`, the vault's fees and caps), and the message layer
-  (`connection`). The two people weigh these in question 7.
+- Settings the owner changes with no upgrade are watched as storage words where they decide where money goes: the
+  hub asset manager's MPC relay switch (`relayMode`, which with `setMpcCaller` lets one address mint deposits and drive
+  every hub wallet), its token-to-hub-asset map, spoke asset managers, message layer and wallet factory, and the
+  message layer's validator sets (each slot derived from the program's storage layout and checked against its getter).
+  Not watched (docs/operations.md "Sodax upgrade watch" lists it): the MPC caller itself, the vault's fees and caps,
+  the message layer's executors, and Stellar's message layer. The two people weigh these in question 7.
 
 ## Removal
 

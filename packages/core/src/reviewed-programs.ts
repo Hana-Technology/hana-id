@@ -145,13 +145,22 @@ const SODAX_INTENTS_DOC = 'https://docs.sodax.com/developers/technical-overview/
 // Every upgrade-watch record a reading relies on (scripts/lib/reviewed-programs-record.ts), so a change in any of them
 // names the entry as affected: the asset manager the user's transaction goes to, the hub programs and the hub wallet's
 // own code (which the factory names; added 2026-12-16 after a draft review), the hub asset tokens it may
-// spend or pay out, the vault a bridge runs on, the asset manager that delivers on the other chain, and who can change
+// spend or pay out, the vault a bridge runs on, the asset manager that delivers on the other chain, the message layer
+// and its validators on each EVM chain, the hub asset manager's settings (relay modes, token map), and who can change
 // each (the owner Safe on each EVM chain; the Stellar asset manager's record holds its own admin).
-const HUB = ['sodax-hub-asset-manager', 'sodax-hub-wallet-factory', 'sodax-hub-wallet', 'sodax-owner-safe-sonic'] as const;
+const HUB = [
+  'sodax-hub-asset-manager',
+  'sodax-hub-asset-manager-settings',
+  'sodax-hub-wallet-factory',
+  'sodax-hub-wallet',
+  'sodax-message-layer-sonic',
+  'sodax-message-validators-sonic',
+  'sodax-owner-safe-sonic',
+] as const;
 const HUB_ASSETS_BASE = ['sodax-hub-asset-base-eth', 'sodax-hub-asset-base-usdc', 'sodax-hub-asset-base-eurc'] as const;
 const HUB_ASSETS_STELLAR = ['sodax-hub-asset-stellar-xlm', 'sodax-hub-asset-stellar-usdc', 'sodax-hub-asset-stellar-eurc'] as const;
 const BRIDGE_CODE = ['sodax-usdc-vault', 'sodax-hub-asset-base-usdc', 'sodax-hub-asset-stellar-usdc'] as const;
-const BASE_SPOKE = ['sodax-asset-manager-base', 'sodax-owner-safe-base'] as const;
+const BASE_SPOKE = ['sodax-asset-manager-base', 'sodax-message-layer-base', 'sodax-message-validators-base', 'sodax-owner-safe-base'] as const;
 const STELLAR_SPOKE = ['sodax-asset-manager-stellar'] as const;
 const EVM_DEPOSIT = 'transfer(address,bytes,uint256,bytes)';
 const STELLAR_DEPOSIT = 'transfer(from: address, token: address, amount: u128, to: bytes, data: bytes)';

@@ -18,7 +18,10 @@
 // on the hub (added 2026-12-16 after a draft review found it unwatched): the hub wallet's code (`WalletFactory`'s
 // `implementation()`, a storage slot the owner Safe can change in one transaction, which every user's hub wallet
 // delegates to), the sodaUSDC vault the USDC bridge runs on, and the six hub asset tokens (UUPS proxies owned by the
-// hub asset manager, which the Safe upgrades through it). Core's reviewed calls name every record they rely on in
+// hub asset manager, which the Safe upgrades through it). After the PR's security review: the hub asset manager's
+// settings the Safe changes with no upgrade (the MPC relay switch `relayMode`, the token-to-hub-asset map, the spoke
+// asset managers, its message layer and wallet factory) and the message layer itself with its validator sets, on
+// Sonic and Base. Core's reviewed calls name every record they rely on in
 // their `code` (packages/core/src/reviewed-programs.ts), the delivering asset manager on the other chain included.
 //
 // The partner fee row (piece D, D1089) rests on the `sodax-intents` implementation and code hash below: core's
@@ -150,7 +153,33 @@ export interface EvmPointedCodeRecord {
   readonly immutable: string;
 }
 
-export type ProgramRecord = EvmProxyRecord | SafeRecord | EvmPointedCodeRecord | StellarContractRecord;
+/** One storage word of a recorded program: what it is, its slot, and the 32-byte value read (lowercase hex). */
+export interface EvmStorageWord {
+  readonly label: string;
+  readonly slot: string;
+  readonly value: string;
+}
+
+/**
+ * Settings a recorded program keeps in its storage that change what it does with no upgrade (the owner sets them in
+ * one transaction): each word read and compared as it is. The slots come from the program's storage layout (`layout`
+ * says how; scripts/test/reviewed-programs-check.test.ts derives each one again), which its own record's code hash
+ * pins. A mapping entry or array element is watched only for the keys and indexes recorded: an array's length is
+ * recorded with it, so a longer or shorter array is a change.
+ */
+export interface EvmStorageRecord {
+  readonly kind: 'evm-storage';
+  readonly id: string;
+  readonly name: string;
+  readonly network: 'sonic' | 'base';
+  /** The recorded proxy whose storage this is. */
+  readonly contract: string;
+  /** How the slots were derived (for the two people; not compared). */
+  readonly layout: string;
+  readonly words: readonly EvmStorageWord[];
+}
+
+export type ProgramRecord = EvmProxyRecord | SafeRecord | EvmPointedCodeRecord | EvmStorageRecord | StellarContractRecord;
 
 export interface ReviewedProgramRecord {
   readonly networks: { readonly sonic: EvmNetworkRecord; readonly base: EvmNetworkRecord; readonly stellar: StellarNetworkRecord };
@@ -171,6 +200,18 @@ const SAFE_FALLBACK_HANDLER = '0xfd0732dc9e303f09fcef3a7388ad10a83459ec99';
 const SAFE_PROXY_CODE_HASH = '0xd7d408ebcd99b2b70be43e20253d6d92a8ea8fab29bd3be7f55b10032331fb4c';
 /** The four Sodax proxies' own runtime code hash (one proxy bytecode on both chains). */
 const ERC1967_PROXY_CODE_HASH = '0x139b461b244cad2a51fd5729ee294b015238127b1a0a192a85c4265403f1d5b2';
+/** Sodax's message layer (`connection()`, ConnectionV3): one address on Sonic and Base, a 170-byte UUPS proxy. */
+const MESSAGE_LAYER = '0x4555ac13d7338d9e671584c1d118c06b2a3c88ed';
+const MESSAGE_LAYER_PROXY_CODE_HASH = '0xe0073784e2bba9f7297fed4c51cbdb17bd3415678bc1e066ca152a8825f6249a';
+/** The message validators (read 2026-12-16): the first two are also Base's whole set. */
+const VALIDATOR_A = '0xdcade7fa0ab482a7e6de2eb2d8f7b1ed9174b7c1';
+const VALIDATOR_B = '0x711572af5a92bdafc97c65ea3f6b2619703038a2';
+const VALIDATOR_C = '0xbd487bb6e3628e6ebc4f3526de20b3091f87a69a';
+/** A storage word holding an address, or a number. */
+const addressWord = (a: string): string => `0x${a.slice(2).padStart(64, '0')}`;
+const numberWord = (n: number): string => `0x${n.toString(16).padStart(64, '0')}`;
+const ZERO_WORD = numberWord(0);
+
 const SAFE_OWNERS = [
   '0x0a3bfacee82650fd7e538829842aae97c40c8bb2',
   '0x749b50a054fe23b497f10850239e50335247f030',
@@ -283,7 +324,71 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord = {
       implementationCodeHash: '0xd536175051ea717f333eeb215cd711c02c10fb615654eda98cbbd22267a11084',
       upgradeOpcodes: [],
       immutable:
-        'Read 2026-12-16 at Sonic block 84,194,412 from both providers: the 7,502-byte runtime code, disassembled (PUSH data skipped), has no DELEGATECALL, CALLCODE, SELFDESTRUCT, CREATE or CREATE2; its EIP-1967 implementation, admin and beacon slots and its Ownable slot are zero; `proxiableUUID()` reverts. `implementation()` on the factory (eth_call) answers its slot 0 at the same block.',
+        'Read 2026-12-16 at Sonic block 84,194,412 from both providers: the 7,502-byte runtime code, disassembled (PUSH data skipped), has no DELEGATECALL, CALLCODE, SELFDESTRUCT, CREATE or CREATE2; its EIP-1967 implementation, admin and beacon slots and its Ownable slot are zero; `proxiableUUID()` reverts. `implementation()` on the factory (eth_call) answers its slot 0 at the same block. This covers the code only, not what it obeys: its `recvMessage` runs calls for the hub asset manager’s MPC caller (`setMpcCaller`) once that manager’s `relayMode` for the source chain is MPC (`setRelayMode`), one Safe transaction with no upgrade. `relayMode[30]` and `relayMode[27]` are watched in `sodax-hub-asset-manager-settings`; the MPC caller itself is not (a mapping by address).',
+    },
+    {
+      kind: 'evm-storage',
+      id: 'sodax-hub-asset-manager-settings',
+      name: 'Sodax Hub Asset Manager settings',
+      network: 'sonic',
+      contract: HUB_ASSET_MANAGER,
+      layout:
+        'AssetManager at implementation 0xe2cac39d…b427b: slot 0 `connection`, slot 1 `walletFactory`, slot 3 `spokeAssetManager` (mapping(uint256 => bytes)), slot 4 `assets` (mapping(uint256 => mapping(bytes => address))), slot 8 `relayMode` (mapping(uint256 => uint8)). Each slot read 2026-12-16 from both providers and equal to the getter (`connection()`, `walletFactory()`, `spokeAssetManager(c)`, `assets(c, token)`, `relayMode(c)`, eth_call) at the same block. Relay chain 30 is Base, 27 Stellar; an EVM token key is its 20 bytes, a Stellar one the 40-byte ScVal XDR of its contract address.',
+      words: [
+        { label: 'connection', slot: '0x0', value: addressWord(MESSAGE_LAYER) },
+        { label: 'walletFactory', slot: '0x1', value: addressWord(HUB_WALLET_FACTORY) },
+        // 0 is the message layer; a non-zero mode lets the MPC caller drive deposits and hub wallets for that chain.
+        { label: 'relayMode[30]', slot: '0x8ff154b69b3b40c11effaf182586e40eb0e8eab5c2d51945cbe34b1b0bcf6e28', value: ZERO_WORD },
+        { label: 'relayMode[27]', slot: '0xa7061849acf4dd50ca004db0f3783d22ac4c1e6e6ac4087d7aeaa0345df7c87b', value: ZERO_WORD },
+        // Short bytes (20): the data and its length (2 × 20) in one word.
+        { label: 'spokeAssetManager[30]', slot: '0x6117fee2f1274e1b392d2c3fe842478040a980d896757f38cbfe2ceebfa9f55f', value: '0x348be44f63a458be9c1b13d6fd8e99048f297bc3000000000000000000000028' },
+        // Long bytes (40, the Stellar asset manager's ScVal XDR): 2 × 40 + 1 in the slot, the data at keccak256(slot).
+        { label: 'spokeAssetManager[27]', slot: '0x925be0b447003e4366d6addf976a9e5448b14e56ca3733fe4a9ca6f86b0dcbd5', value: numberWord(81) },
+        { label: 'spokeAssetManager[27] data 0', slot: '0xf3a936dc33bb0cc67a4651ad8c2348ed7796c0eb914256cbe821e659ab4df1d3', value: '0x00000012000000018c5dec1c13bc3d86e5229f7a88a2c855ff236083b2af290a' },
+        { label: 'spokeAssetManager[27] data 1', slot: '0xf3a936dc33bb0cc67a4651ad8c2348ed7796c0eb914256cbe821e659ab4df1d4', value: '0x8bc160663bf6f563000000000000000000000000000000000000000000000000' },
+        // What a deposit of each token mints on the hub (`overrideToken` re-points it).
+        { label: 'assets[30][ETH]', slot: '0xc17aa066ad4087c6bd0a5a817dd9425f941370a971b89568f7daf6a4c0c1fe0e', value: addressWord('0x70178089842be7f8e4726b33f0d1569db8021faa') },
+        { label: 'assets[30][USDC]', slot: '0xa8ee91b8b5881cdf7126af1e463c8d20576b1fd1596dc122af68f50b3c4e0297', value: addressWord('0x72e852545b024ddcbc5b70c1bcbdaa025164259c') },
+        { label: 'assets[30][EURC]', slot: '0x03cce2394af1a49d8e2adc918736ca2aa3f42456cbc7a9d67ccd315fcab4d1f9', value: addressWord('0x228615a4e0cb4cb1a8931605301661db2782adb8') },
+        { label: 'assets[27][XLM]', slot: '0x894d778b2de3c6a4454c701eb79e767dceee4446997e677c37bcbed75cc55116', value: addressWord('0x8ac68af223907fb1b893086601a3d99e00f2fa9d') },
+        { label: 'assets[27][USDC]', slot: '0xd21fc6014cf8983dc6581025dea164d86a32e7ce206efd4f17497e6cd733f635', value: addressWord('0x348007b53f25a9a857ab8ea81ec9e3ccbcf440f2') },
+        { label: 'assets[27][EURC]', slot: '0x4054ba8e5544d36f03f1b4a60654aba8ac93a334ccc66ff38419191af8294e1c', value: addressWord('0x93d5d2382f302fa78350c18b4df3ee0bd09b3945') },
+      ],
+    },
+    proxy({
+      id: 'sodax-message-layer-sonic',
+      name: 'Sodax message layer',
+      network: 'sonic',
+      proxy: MESSAGE_LAYER,
+      proxyCodeHash: MESSAGE_LAYER_PROXY_CODE_HASH,
+      implementation: '0xe9cda5aa8e0d0e604dee549068735312958ec85f',
+      implementationCodeHash: '0xf65fa3a7b5ba1709e12422f80427006ac5011db02710672701056d472b350675',
+    }),
+    {
+      kind: 'evm-storage',
+      id: 'sodax-message-validators-sonic',
+      name: 'Sodax message validators on Sonic',
+      network: 'sonic',
+      contract: MESSAGE_LAYER,
+      layout:
+        'ConnectionV3 (its source verified exact on Sourcify for the Base implementation 0xad7611b8…20bf6; on Sonic each word below equals the getter, eth_call, at the same block): slot 2 `chainId`, slot 3 `validators` (address[]), slot 4 `validatorsThreshold`, slot 5 `perChainValidatorConfig` (mapping(uint256 => {address[] validators; uint8 threshold})). On the hub a message from chain c is checked against perChainValidatorConfig[c] when it has validators, else the global set (`_getValidatorConfig`); the Safe changes them with `updatePerChainValidators` and `updateValidators`.',
+      words: [
+        { label: 'chainId', slot: '0x2', value: numberWord(146) },
+        { label: 'validators length', slot: '0x3', value: numberWord(2) },
+        { label: 'validators[0]', slot: '0xc2575a0e9e593c00f959f8c92f12db2869c3395a3b0502d05e2516446f71f85b', value: addressWord(VALIDATOR_A) },
+        { label: 'validators[1]', slot: '0xc2575a0e9e593c00f959f8c92f12db2869c3395a3b0502d05e2516446f71f85c', value: addressWord(VALIDATOR_B) },
+        { label: 'validatorsThreshold', slot: '0x4', value: numberWord(2) },
+        { label: 'perChain[30] validators length', slot: '0x3fb1f8b5b572f385df2ff517fa4200d6781fd017f742a2f073e874e0dca7758b', value: numberWord(3) },
+        { label: 'perChain[30] validators[0]', slot: '0x51cdba5555cc1a1f88c65bc93476f35f6118b4f6506fd0b5269c36183f80ba22', value: addressWord(VALIDATOR_A) },
+        { label: 'perChain[30] validators[1]', slot: '0x51cdba5555cc1a1f88c65bc93476f35f6118b4f6506fd0b5269c36183f80ba23', value: addressWord(VALIDATOR_B) },
+        { label: 'perChain[30] validators[2]', slot: '0x51cdba5555cc1a1f88c65bc93476f35f6118b4f6506fd0b5269c36183f80ba24', value: addressWord(VALIDATOR_C) },
+        { label: 'perChain[30] threshold', slot: '0x3fb1f8b5b572f385df2ff517fa4200d6781fd017f742a2f073e874e0dca7758c', value: numberWord(3) },
+        { label: 'perChain[27] validators length', slot: '0x2c8eed490e2e8e94ab99e89b6202d0db22c83d972d2b78b681fe35c98d2baa33', value: numberWord(3) },
+        { label: 'perChain[27] validators[0]', slot: '0x7da7699b5700cb8e7da207f834ea09b431676d3117256bd6586b7b780ea6cef2', value: addressWord(VALIDATOR_A) },
+        { label: 'perChain[27] validators[1]', slot: '0x7da7699b5700cb8e7da207f834ea09b431676d3117256bd6586b7b780ea6cef3', value: addressWord(VALIDATOR_B) },
+        { label: 'perChain[27] validators[2]', slot: '0x7da7699b5700cb8e7da207f834ea09b431676d3117256bd6586b7b780ea6cef4', value: addressWord(VALIDATOR_C) },
+        { label: 'perChain[27] threshold', slot: '0x2c8eed490e2e8e94ab99e89b6202d0db22c83d972d2b78b681fe35c98d2baa34', value: numberWord(3) },
+      ],
     },
     proxy({
       id: 'sodax-usdc-vault',
@@ -310,6 +415,31 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord = {
       implementation: '0x79f9b344bb64af1e89b0c3d20ded4f299f4ff262',
       implementationCodeHash: '0x08ff69160088f9042b1e7b9b8719a9998d3692b2ebc6a3aed4d63b242d289986',
     }),
+    proxy({
+      id: 'sodax-message-layer-base',
+      name: 'Sodax message layer',
+      network: 'base',
+      proxy: MESSAGE_LAYER,
+      proxyCodeHash: MESSAGE_LAYER_PROXY_CODE_HASH,
+      implementation: '0xad7611b88616a301697b0dc551bbfb3625520bf6',
+      implementationCodeHash: '0x28613918103c9a3a096489a8198cd39de3faba449faa93d25e2f03d72ab88f07',
+    }),
+    {
+      kind: 'evm-storage',
+      id: 'sodax-message-validators-base',
+      name: 'Sodax message validators on Base',
+      network: 'base',
+      contract: MESSAGE_LAYER,
+      layout:
+        'ConnectionV3 as verified exact on Sourcify for this implementation: slot 2 `chainId`, slot 3 `validators` (address[]), slot 4 `validatorsThreshold`; off the hub every message, the hub’s deliveries included, is checked against this global set (`_getValidatorConfig`). Each word equals the getter (`listValidators()`, `getValidatorThreshold()`, eth_call) at the block read.',
+      words: [
+        { label: 'chainId', slot: '0x2', value: numberWord(30) },
+        { label: 'validators length', slot: '0x3', value: numberWord(2) },
+        { label: 'validators[0]', slot: '0xc2575a0e9e593c00f959f8c92f12db2869c3395a3b0502d05e2516446f71f85b', value: addressWord(VALIDATOR_A) },
+        { label: 'validators[1]', slot: '0xc2575a0e9e593c00f959f8c92f12db2869c3395a3b0502d05e2516446f71f85c', value: addressWord(VALIDATOR_B) },
+        { label: 'validatorsThreshold', slot: '0x4', value: numberWord(2) },
+      ],
+    },
     safe('base'),
     {
       kind: 'stellar-contract',
@@ -333,8 +463,9 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord = {
     },
   ],
   // First read 2026-12-15 (06:36Z: Sonic 84,106,936, Base 70,631,196, Stellar 66,005,064); read again, every record
-  // above, after the hub wallet's code, the vault and the hub assets were added (the values below).
-  read: { date: '2026-12-16', at: { sonic: 84_194_639, base: 71_245_485, stellar: 66_029_633 }, by: 'check-reviewed-programs sandbox-dev, both providers of each network agreeing (2026-12-16T16:43Z)' },
+  // above, after the hub wallet's code, the vault, the hub assets, the hub asset manager's settings and the message
+  // layer with its validators were added (the values below).
+  read: { date: '2026-12-16', at: { sonic: 84_195_621, base: 71_253_073, stellar: 66_029_937 }, by: 'check-reviewed-programs sandbox-dev, both providers of each network agreeing (2026-12-16T17:08Z)' },
   sources: [
     'https://unpkg.com/@sodax/types@2.2.0/dist/chains/chains.js',
     'https://unpkg.com/@sodax/types@2.2.0/dist/common/constants.js',

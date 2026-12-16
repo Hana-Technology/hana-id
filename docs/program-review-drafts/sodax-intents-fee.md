@@ -21,6 +21,11 @@ entry; signing it without `fees` keeps every swap with a fee red.
 Recommended for the second person, not done by the agent (its compiler download was refused): compile Sonicscan’s
 44 source files with the settings above and compare the runtime code (less its CBOR tail, or with it) to the chain's.
 
+Done since by another agent's draft (2026-12-16, `docs/program-review-drafts/sodax/2026-12-16-sodax-base-swap.md`
+section 8; still a lead, not evidence): with solc 0.8.33+commit.64118f21 and the settings above, all 12,435 bytes of
+code are identical to the chain's and the 32-byte metadata hash in the CBOR tail differs. A match of the code, not the
+"exact match" of the row above.
+
 ## 2. The fee lines (Intents.sol, IntentDataLib.sol as Sonicscan serves them)
 
 1. **Where the fee comes from.** `createIntent` (Intents.sol 135 to 156): with no hook, `transferFrom(intent.inputToken,

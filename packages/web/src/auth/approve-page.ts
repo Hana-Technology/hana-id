@@ -63,6 +63,7 @@ import { type PreviewFetch, type WindowPreview, previewChains, windowPreview, wi
 import { solanaWindowPreview, solanaWindowSource } from './preview/solana-test-run.ts';
 import { suiWindowPreview, suiWindowSource } from './preview/sui-test-run.ts';
 import { solanaTokenCheck } from './preview/solana-token-check.ts';
+import { suiTokenCheck } from './preview/sui-token-check.ts';
 import type { SolanaTestRunSource } from '@hana-id/core/solana-preview';
 import type { SuiTestRunSource } from '@hana-id/core/sui-preview';
 import type { PreviewSource } from '@hana-id/core/evm-preview';
@@ -604,8 +605,8 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   // D878: the line under Approve (or Allow) while the guard holds it. Display only: told what the guard is told.
   const hint = new GuardHint({ d, now, focusedAtStart, coarse: coarsePointer(win as unknown as Parameters<typeof coarsePointer>[0]), id: 'guard-hint' });
   /**
-   * Solana phase 3b (D1113): whether the request's preview holds Approve (a token send's check). A preview that can't
-   * say holds it.
+   * Solana phase 3b (D1113) and Sui phase 3b: whether the request's preview holds Approve (a token send's check). A
+   * preview that can't say holds it.
    */
   const held = (): boolean => {
     try {
@@ -1102,7 +1103,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
    */
   function approvePressed(forId: string): void {
     const p = preview;
-    // Solana phase 3b: a token send's check holds Approve (checked here too, not only through `disabled`).
+    // Solana and Sui phase 3b: a token send's check holds Approve (checked here too, not only through `disabled`).
     if (p?.busy || held()) return;
     const recheck = p?.beforeApprove() ?? null;
     if (!recheck) {
@@ -1186,6 +1187,10 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
         ? solanaTokenCheck({ d, decoded, messageBytes: msg.bytes, appName: msg.appName, source: solanaSource, now, onAdded: onAddedFor(() => forThis) })
         : solanaSource && decoded?.kind === 'solana_tx' && decoded.send === 'sol'
         ? solanaWindowPreview({ d, decoded, messageBytes: msg.bytes, appName: msg.appName, source: solanaSource, now, onAdded: onAddedFor(() => forThis) })
+        : // Sui phase 3b, as Solana's: a Sui token send's check, on every window that shows one (without providers it
+        // holds Approve with "couldn't check": the vault refuses those first, sui_token_check_off).
+        env.sui && decoded?.kind === 'sui_tx' && decoded.send === 'token'
+        ? suiTokenCheck({ d, decoded, txBytes: msg.bytes, appName: msg.appName, source: suiSource, now, onAdded: onAddedFor(() => forThis) })
         : suiSource && decoded?.kind === 'sui_tx' && decoded.send === 'sui'
         ? suiWindowPreview({ d, decoded, txBytes: msg.bytes, appName: msg.appName, source: suiSource, now, onAdded: onAddedFor(() => forThis) })
         : previewOn && decoded?.kind === 'evm_tx'

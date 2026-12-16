@@ -15,13 +15,33 @@
 // included (an empty or misshapen request gets it too), is that provider unavailable, so a node update that changes
 // its refusals can only make the run silent, never turn every send amber. Nothing here is sent to the network, signed or kept; the only data leaving
 // the browser is the unsigned transaction (which names the address; D1112 point 6).
+//
+// A token send's check (Sui phase 3b, tokenCheck): per provider, GetServiceInfo, the simulation, then GetObject of the
+// recipient's address (NOT_FOUND: no object there, a wallet address; an object: tokens sent there are lost), so three
+// calls; the agreement's one retry asks the simulation and the recipient again (five at most). The readings go through
+// token-check.ts agreeSuiTokenReads. Approve's re-check is the whole check again. Only the unsigned bytes and the
+// recipient's address leave the browser.
 import { AnswerTooLarge } from '../evm-preview/parse.ts';
 import { SUI_TESTNET_CHAIN_IDENTIFIER, decodeSuiTransactionData, suiPlainSend, suiTransactionDigest } from '../sui/codec.ts';
+import { type SuiTokenSend, suiTransaction } from '../sui/token.ts';
 import { agreeSuiRuns } from './agree.ts';
 import { GRPC, GrpcStatusError, GrpcWebError, type SuiGrpcTransport } from './grpc-web.ts';
-import { SUI_SERVICE_INFO_METHOD, SUI_SIMULATE_METHOD, SuiAnswerError, type SuiSimulation, parseServiceInfo, parseSimulation, serviceInfoRequest, simulateRequest } from './messages.ts';
+import {
+  SUI_GET_OBJECT_METHOD,
+  SUI_SERVICE_INFO_METHOD,
+  SUI_SIMULATE_METHOD,
+  SuiAnswerError,
+  type SuiSimulation,
+  getObjectRequest,
+  parseGetObject,
+  parseServiceInfo,
+  parseSimulation,
+  serviceInfoRequest,
+  simulateRequest,
+} from './messages.ts';
 import { ProtobufError } from './protobuf.ts';
-import type { SuiProviderRead, SuiRecheck, SuiTestRun, SuiTestRunRequest, SuiUnavailableWhy } from './types.ts';
+import { agreeSuiTokenReads } from './token-check.ts';
+import type { SuiProviderRead, SuiRecheck, SuiRecipientRead, SuiTestRun, SuiTestRunRequest, SuiTokenCheck, SuiTokenCheckRequest, SuiTokenProviderRead, SuiUnavailableWhy } from './types.ts';
 
 /**
  * The refusals that mean an object the transaction names is stale or missing (a coin spent elsewhere, the wrong
@@ -57,6 +77,8 @@ export interface SuiTestRunSource {
   readonly name: string;
   run(req: SuiTestRunRequest, signal: AbortSignal): Promise<SuiTestRun>;
   recheck(req: SuiTestRunRequest, signal: AbortSignal): Promise<SuiRecheck>;
+  /** A token send's check (Sui phase 3b): the window's hold reads it; Approve's re-check runs it again. */
+  tokenCheck(req: SuiTokenCheckRequest, signal: AbortSignal): Promise<SuiTokenCheck>;
 }
 
 const defaultSleep = (ms: number, signal: AbortSignal): Promise<void> =>
@@ -100,6 +122,23 @@ function checked(req: SuiTestRunRequest): string | null {
   try {
     const r = suiPlainSend(decodeSuiTransactionData(req.txBytes), req.send.from);
     if (!r.ok || r.send.to !== req.send.to || r.send.mist !== req.send.mist || r.send.gasBudget !== req.send.gasBudget) return null;
+    return suiTransactionDigest(req.txBytes);
+  } catch {
+    return null;
+  }
+}
+
+/** A token send as comparable text (every field, bigints marked). */
+const sendText = (s: SuiTokenSend): string => JSON.stringify(s, (_k, x: unknown) => (typeof x === 'bigint' ? `${x}n` : x));
+
+/**
+ * Whether `req`'s bytes are exactly the token send it says (core's own rule, sui/token.ts, read again here: the
+ * request is never trusted); its digest, or null.
+ */
+function tokenChecked(req: SuiTokenCheckRequest): string | null {
+  try {
+    const r = suiTransaction(decodeSuiTransactionData(req.txBytes), req.send.from);
+    if (!r.ok || r.send !== 'token' || sendText(r.tokenSend) !== sendText(req.send)) return null;
     return suiTransactionDigest(req.txBytes);
   } catch {
     return null;
@@ -167,8 +206,63 @@ export function suiTestRunSource(o: SuiTestRunSourceOptions): SuiTestRunSource {
     }
   }
 
+  /** What is at `address`: no object (NOT_FOUND), or an object. Any other answer throws (that provider is unavailable). */
+  async function recipient(ep: Endpoint, address: string, signal: AbortSignal): Promise<SuiRecipientRead> {
+    let answer: Uint8Array;
+    try {
+      answer = await call(ep, SUI_GET_OBJECT_METHOD, getObjectRequest(address), signal);
+    } catch (e) {
+      if (!signal.aborted && e instanceof GrpcStatusError && e.code === GRPC.NOT_FOUND) return 'none';
+      throw e;
+    }
+    parseGetObject(answer, address);
+    return 'object';
+  }
+
+  /** One provider's reading of a token send: its chain every time, the run, then the recipient's address. */
+  async function tokenRead(ep: Endpoint, req: SuiTokenCheckRequest, digest: string, signal: AbortSignal): Promise<SuiTokenProviderRead> {
+    try {
+      const info = parseServiceInfo(await call(ep, SUI_SERVICE_INFO_METHOD, serviceInfoRequest(), signal));
+      if (info.chainId !== SUI_TESTNET_CHAIN_IDENTIFIER) {
+        ep.testnet = false;
+        return { kind: 'unavailable', why: 'chain' };
+      }
+      ep.testnet = true;
+      const simulation = await simulate(ep, req.txBytes, digest, signal);
+      return { kind: 'read', checkpoint: info.checkpoint, simulation, recipient: await recipient(ep, req.send.to, signal) };
+    } catch (e) {
+      return { kind: 'unavailable', why: suiWhyOf(e, signal) };
+    }
+  }
+
+  /** The agreement's one retry: the run and the recipient again, at the first reading's checkpoint. */
+  async function tokenAgain(ep: Endpoint, prior: SuiTokenProviderRead, req: SuiTokenCheckRequest, digest: string, signal: AbortSignal): Promise<SuiTokenProviderRead> {
+    if (prior.kind !== 'read') return prior;
+    try {
+      const simulation = await simulate(ep, req.txBytes, digest, signal);
+      return { kind: 'read', checkpoint: prior.checkpoint, simulation, recipient: await recipient(ep, req.send.to, signal) };
+    } catch (e) {
+      return { kind: 'unavailable', why: suiWhyOf(e, signal) };
+    }
+  }
+
   return {
     name: `agree(${ta.name}, ${tb.name})`,
+    async tokenCheck(req, signal) {
+      const digest = tokenChecked(req);
+      if (digest === null) return { kind: 'unavailable', why: 'unsupported' };
+      try {
+        const [a, b] = (await Promise.all(endpoints.map((ep) => tokenRead(ep, req, digest, signal)))) as [SuiTokenProviderRead, SuiTokenProviderRead];
+        const first = agreeSuiTokenReads(req.send, a, b, false);
+        if (first.kind !== 'retry') return first;
+        await sleep(delay, signal);
+        const [c, d] = (await Promise.all([tokenAgain(endpoints[0] as Endpoint, a, req, digest, signal), tokenAgain(endpoints[1] as Endpoint, b, req, digest, signal)])) as [SuiTokenProviderRead, SuiTokenProviderRead];
+        const second = agreeSuiTokenReads(req.send, c, d, true);
+        return second.kind === 'retry' ? { kind: 'disagree' } : second;
+      } catch {
+        return { kind: 'unavailable', why: signal.aborted ? 'timeout' : 'network' };
+      }
+    },
     async run(req, signal) {
       const digest = checked(req);
       if (digest === null) return { kind: 'unavailable', why: 'unsupported' };

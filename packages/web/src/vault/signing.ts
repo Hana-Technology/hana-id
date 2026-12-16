@@ -111,8 +111,8 @@ export interface SubjectRules {
    * Sui phase 3, as Solana's: set only when this build can run the token-send check that holds Approve (phase 3b: a
    * build with the manifest's `sui.preview` providers, and a window that keeps Approve off until both agree the send
    * is exact). Absent, every Sui token send is refused before any popup (`sui_token_check_off`), after the rule's own
-   * refusals, so the rule can't be switched off by leaving the providers out. Phase 3a sets it nowhere: no build has
-   * the check yet (vault.ts suiTokenRules).
+   * refusals, so the rule can't be switched off by leaving the providers out. Set by vault.ts `suiTokenRules` (phase
+   * 3b) in a build with `sui.preview`.
    */
   suiTokenSends?: true;
 }

@@ -29,8 +29,8 @@ export interface HarmlessNote {
 
 /**
  * Per chain (test networks only), the pinned contracts. Read on 2026-12-16 from two public providers per chain (both
- * equal), each code containing the Deposit topic itself (no proxy); to be re-derived by a second person before it
- * merges (docs/operations.md "Harmless notes").
+ * equal), each code containing the Deposit topic itself (no proxy); re-derived by the Tech Lead before it merged
+ * (docs/operations.md "Harmless notes").
  */
 export const HARMLESS_NOTES: Readonly<Record<number, readonly HarmlessNote[]>> = Object.freeze({
   // Sepolia: WETH9 (Uniswap's deployments page lists it as Sepolia's WETH).

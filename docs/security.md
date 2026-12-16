@@ -1118,6 +1118,44 @@ again whole (a wider page), and only one still cut waits, logged `request_cut`. 
 Confirm link and the owner's confirmation; until then nothing brings a platform web address into force sooner, and
 the screens say it waits 24 hours.
 
+### The per-app usage roll-up (D1132 phase 1; `apps/api/src/usage/rollup.ts`, hot-DB migration 0054, usage ledger 0014, `scripts/lib/admin-usage-rollup.ts`; tests `apps/api/test/usage-rollup.test.ts`, `migration-0054.test.ts`, `rpc-retention.test.ts`, `apps/api/test-usage/platform-report.test.ts`, console-core `usage-rollup.test.ts`, `scripts/test/admin-usage-rollup.test.ts`, `uid-erase.test.ts`; built, deployed nowhere yet)
+
+**What is counted.** Per platform-made app and UTC day or month: sign-ins, wallet opens, unlocks, sign-outs, new and
+active users (exact counts of the ledger's pseudonymous uids, never the uids), identity tokens, rejected and failed
+requests, and failure codes with counts (the API's own codes; the 30 largest, the rest under `other`; a key that isn't
+a code is summed under `other`). No uid, User ID, sub, address, email, token, key, IP, request id, latency, gas or
+amount reaches the copy: `usage.platform_report` returns no such column (a test reads its column list), and the table
+has none (`migration-0054.test.ts`, `usage-rollup.test.ts`). The job and the backfill log counts and a code only,
+never a connection string or a driver's message.
+
+**Who it reaches.** The copy is written only for apps whose `created_by_kind` is `platform`, live, of an org whose
+platform switch is on, and only with the org and scope of that app's own row (an org switched off keeps its open rows
+open, never frozen: only rows a run has just recomputed are made final): a ledger row naming an app under another
+org is dropped by the D1 statement's join, and the function filters every source by the org it is asked for. Nothing
+reads the copy yet (phase 2's platform read, Sodax only, D1132); billing never reads it (statements read the ledger).
+
+**What can go wrong.** Writing the copy is the API's (its D1 binding) and staff's backfill (`admin <env> usage:rollup`,
+the ledger as usage_admin): neither can make a final row change (a trigger refuses any update or replace of one) or
+delete a row before 25 months or 30 days after its app's deletion (a trigger, by the database's clock). The writer
+role may also call `usage.platform_report`, which reads counts the writer could already read through `org_report`
+(D141's report functions). An outage of the job freezes the figures and raises one `usage_rollup_stale` event after 6
+hours; it can't change a statement.
+
+**Erasure.** `uid-erase` doesn't touch the copy: it holds counts, nothing that names a person (`uid-erase.test.ts`).
+Exactly: a **final** row keeps counting the erased person (never recomputed, as a frozen statement); an **open** row
+(the last 3 days, the current month, or the previous one through the 4th) is recomputed from the ledger, where the
+erasure removed the person's uid and `app_users` rows, so it then counts them among neither its active nor its new
+users (their requests stay counted as sign-ins, wallet opens and failures). The backfill reads at most 24 months back,
+less a day, so it never writes a day whose uids the ledger's retention has already stripped (which would read lower
+active and new users than the day had), and it never changes a final row.
+
+**Limits per run.** A run reads at most 40 apps (the slice of its hour) in one ledger statement, and after an outage
+reads back at most 7 days: its cost in the free plan's 50 outbound calls and 10 ms of CPU a run is fixed at one
+Hyperdrive connection and about 2 ms at worst (`docs/operations.md` "Per-app usage roll-up"), so it can't starve the
+same run's owner-allowance and relay-funds checks. A stale-notice check at :15, an invocation of its own, raises the
+notice even when the roll-up never runs; a SQLSTATE's capitals are lowered before the state's CHECK, so no code can
+keep the state from moving.
+
 ### Owner confirmations and four eyes on shared wallets (D931; `apps/api/src/changes/confirm.ts`, migration 0034, console migration 0007, `apps/console/src/confirmations.ts`; tests `apps/api/test/origin-confirm.test.ts`, `migration-0034.test.ts`, `apps/console/test/confirmations.test.ts`, `migration-0007.test.ts`, `scripts/test/ledger-check.test.ts`, `admin-apps.test.ts`; deployed on sandbox-dev since 2026-12-01)
 
 Piece P10 of `docs/partner-platform-spec.md` (A15, A7, A11; D914, D917). A web address the platform proposed, or one
@@ -5522,12 +5560,13 @@ A card (`docs/architecture.md` "Reviewed program calls") says, without the red "
 bridge takes and where its payout lands. That is a stronger statement than any other window makes about a program
 call, so it rests on gates that all fail closed:
 
-- **Two people, not code, put an entry live**: an entry counts only with a review naming both reviewers (different
-  people), the entry's own id, program and upgrade-watch records, a date, a decision, and its note at
+- **A person, not code, puts an entry live**: an entry counts only with a review signed by the Tech Lead, the only
+  signer (a record naming anyone else, or a `second` person, is refused; an independent agent's re-read before signing
+  is an extra check, recorded at most as the optional `agentRecheck` note, and never signs), the entry's own id, program and upgrade-watch records, a date, a decision, and its note at
   `docs/program-reviews/<partner>/<date>-<entry>.md` with a non-zero sha-256 that the build's checked-in notes table
   (`PROGRAM_REVIEW_NOTES`) holds for that path; the gate checks all of it at run time (`isSignedReview`). The core
   tests read the real files: the table is exactly the notes on disk, and each signed record's note, decision and
-  reviewers (`docs/program-review.md`) are there. Every entry is unsigned and the table is empty today; the swaps also
+  signer (`docs/program-review.md`) are there. Every entry is unsigned and the table is empty today; the swaps also
   wait on Sodax's S1. With anything missing the window is today's, byte for byte (tests).
 - **The window's own reading only**: the card comes from the window's decoding of the bytes it signs (the shared
   reader, piece A), checked against the pinned table and the entry's program and chain; nothing from the partner page
@@ -5628,6 +5667,34 @@ call, so it rests on gates that all fail closed:
 Tests: `packages/sodax/test/solana-wallet.test.ts` (every refusal before any request, rule drift against the signer,
 unregister, disconnect, a user change and sign-out while the window is open), `solana-wallet.dom.test.ts` (through
 `@solana/wallet-standard-wallet-adapter-base`'s adapter), `wallet-standard.test.ts` (re-sent and fake `app-ready`).
+
+### The Sodax add-on's Sui wallet-list entry (D1130, D1133, part 2 of the Solana and Sui providers; `packages/sodax/src/sui-wallet.ts`, `sui-sign.ts`, `sui-peer.ts`; built, not merged, Sui off in every env)
+
+`registerSodaxSuiWallet(hana, { network: 'testnet', grpcUrl })` puts Journear Passport in the page's Sui wallet lists
+for Sodax's `@mysten/dapp-kit`. The page-wide surface, the unregister boundary, requests in flight and the register
+helper are as for the Solana entry above: every feature refuses with 4900 after `unregister`, and a request is
+checked again after every await (the build, the node check, the window), so its signature never reaches the page
+after unregister, disconnect or a user change. What differs:
+
+- **The app's transaction is built here.** dapp-kit hands over a `Transaction` (its `toJSON()`); the wallet sets the
+  sender to the user only if unset, then builds it with the app's own `@mysten/sui` against `grpcUrl`. The built bytes then go
+  through core's `suiTransaction` rule (what the vault runs), and only a plain SUI or token send reaches the vault,
+  which decodes and checks the same bytes again before its window. A wrong or hostile node, or a tampered
+  `@mysten/sui`, can only change the bytes the rule and the vault see, not get anything past them. The node's chain
+  identifier must be Sui testnet's, checked once; a node of another network stays refused. The check and each build
+  time out after 20 s (`-32603`, tried again on the next call), so a node that never answers can't hold a request.
+- **Aborting** (`signal`) rejects a request at once while it is being built, and the prepared window closes. Once the
+  vault's window shows the request the add-on can't close it (it is the user's to answer); the answer is then
+  dropped, never returned.
+- **The public key.** The account's key is `hana.sui.publicKey`, which the vault derives from PRK with the address and
+  sends only beside it; core's port check drops a key whose Sui address isn't that address, and every signature the
+  wallet returns must be by that key (its last 32 bytes hash to the account). No address or key derivation changes.
+- **@mysten/sui 2.x only.** A 1.x or 3.x copy is refused before use (export markers, `sui-peer.ts`), so an API that
+  changed meaning can't build something else than the app meant.
+
+Tests: `packages/sodax/test/sui-wallet.test.ts` (every refusal and its reason, Sodax fixtures, the node checks,
+unregister and user changes while the window is open), `sui-wallet.dom.test.ts` (through `@mysten/dapp-kit-core`),
+`sui-peer.test.ts` (both ends of the peer range), `packages/core/test/protocol.test.ts` (the key beside its address).
 
 ### The login popup trusts the vault's app facts
 
@@ -6325,7 +6392,7 @@ for a second tab without a new message.
   begins (the same notices as without a hold).
 
 **A linked member goes ahead too (D1043, decided by the Tech Lead on 2026-12-11; not deployed; a security review
-of the built rule and a second person's confirmation are required before merge).** `judgeMember` (`standing.ts`) is
+of the built rule and the Tech Lead's confirmation are required before merge).** `judgeMember` (`standing.ts`) is
 a second way to qualify, for a Google identity that is an active member of another identity's wallet (root `R`).
 
 *What the awaited match did for a member, and what replaces it.* It could attach no link (the issuer gives a member
@@ -7263,7 +7330,7 @@ What the engine guarantees (each a test in `packages/core/test/evm-preview/` or 
   asks for them by name (`probeCandidate`); the window never does (web tests read the pages' source for the names and
   the chain ids), and the manifest's list, the build's check and the window still refuse them. The probe fails a
   candidate with no Permit2 code (a chain without Permit2 is left out, D1096) and any candidate whose code hash isn't
-  pinned. Arbitrum Sepolia's pin is committed but awaits the second person's re-derive (operations.md "Permit2 code
+  pinned. Arbitrum Sepolia's pin is committed but awaits the Tech Lead's re-derive (operations.md "Permit2 code
   hash pins"); it reaches no window until the chain moves to `PREVIEW_CHAINS`, which needs that re-derive first. No mainnet is a candidate
   (a test over every mainnet Journear knows).
 - **The double-check compares raw units from the transaction itself** (phase 5, D1096): `cardPromise` pairs each row of
@@ -7518,8 +7585,8 @@ the probe's tipped run fail; the block gap between the two providers was at most
 may run different Nitro builds; Stylus (WASM) contracts were not tried (gate A3); and PublicNode keeps only about the latest 128 blocks of state on
 this chain, so the probe's intrinsic-gas replay passes for it only when a transfer near the head is found (the search
 follows the head and replays at once since the review of PR 465, and then passed in 4 of 4 runs; a run that finds none fails, `not checked`, never a
-pass; gate A2). The Permit2 pin awaits the second person's re-derive and is on
-`PERMIT2_PINS_AWAITING_SECOND_PERSON` (gate A4): the pages' build refuses to run while a chain the engine covers is
+pass; gate A2). The Permit2 pin awaits the Tech Lead's re-derive and is on
+`PERMIT2_PINS_AWAITING_TECH_LEAD` (gate A4): the pages' build refuses to run while a chain the engine covers is
 on it, and the build and deploy checks refuse an env naming one. The L1 data fee was decided to go ahead untested (D1102 Q2); on the 2026-12-16
 probe run its price was in fact non-zero and each fee run matched what left the account to the wei on both
 providers, but the probe says on every run whether it was exercised.

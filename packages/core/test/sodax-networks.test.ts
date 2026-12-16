@@ -331,7 +331,7 @@ describe('with a third network (Testchain, EVM 990001, relay 91), loaded in plac
     const entryOn = (network: 'testchain', reading: 'swap' | 'bridge') => ({ id: `sodax-${network}-${reading}`, partner: 'Sodax', network, chain: { kind: 'evm', chainId: TEST_CHAIN }, program: AM, function: 'transfer(address,bytes,uint256,bytes)', reading, sources: ['https://example.test/'], code: ['sodax-asset-manager-testchain'], waitsOn: [], review: null }) as never;
     const DATE = '2026-12-15';
     const HASH = 'ab'.repeat(32);
-    const signed = (e: import('../src/reviewed-programs.ts').ReviewedProgramCall) => ({ ...e, waitsOn: [], review: { reviewer: 'Ting Tze Chuen', second: 'Mark Jones', date: DATE, note: m.reviewed.reviewNotePath(e, DATE), noteSha256: HASH, decision: 'D1', entry: e.id, program: e.program, code: e.code } }) as typeof e;
+    const signed = (e: import('../src/reviewed-programs.ts').ReviewedProgramCall) => ({ ...e, waitsOn: [], review: { signer: 'Ting Tze Chuen', date: DATE, note: m.reviewed.reviewNotePath(e, DATE), noteSha256: HASH, decision: 'D1', entry: e.id, program: e.program, code: e.code } }) as typeof e;
     const all = () => [...m.reviewed.REVIEWED_PROGRAMS, entryOn('testchain', 'swap'), entryOn('testchain', 'bridge')] as import('../src/reviewed-programs.ts').ReviewedProgramCall[];
     const notes = () => Object.fromEntries(all().map((e) => [m.reviewed.reviewNotePath(e, DATE), HASH]));
     const listWith = (ids: readonly string[]) => all().map((e) => (ids.includes(e.id) ? signed(e) : e));
@@ -492,7 +492,7 @@ describe('the summary of a card whose payout is on a network Sodax doesn’t hav
       const decoded = decodeApprovalRequest(s);
       const DATE = '2026-12-15';
       const HASH = 'ab'.repeat(32);
-      const list = reviewed.REVIEWED_PROGRAMS.map((e) => (e.reading === 'bridge' ? { ...e, waitsOn: [], review: { reviewer: 'Ting Tze Chuen', second: 'Mark Jones', date: DATE, note: reviewed.reviewNotePath(e, DATE), noteSha256: HASH, decision: 'D1', entry: e.id, program: e.program, code: e.code } } : e)) as typeof reviewed.REVIEWED_PROGRAMS;
+      const list = reviewed.REVIEWED_PROGRAMS.map((e) => (e.reading === 'bridge' ? { ...e, waitsOn: [], review: { signer: 'Ting Tze Chuen', date: DATE, note: reviewed.reviewNotePath(e, DATE), noteSha256: HASH, decision: 'D1', entry: e.id, program: e.program, code: e.code } } : e)) as typeof reviewed.REVIEWED_PROGRAMS;
       const notes = Object.fromEntries(list.map((e) => [reviewed.reviewNotePath(e, DATE), HASH]));
       // The control: the reading is a card (with its network replaced).
       expect(reviewed.sodaxReviewedReading(decoded, s.address, { own: WALLETS, nowMs: NOW, list, notes })).toMatchObject({ kind: 'card', get: { network: 'nowhere' } });

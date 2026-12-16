@@ -12,7 +12,7 @@ const db = env.FRESH_DB;
 const FILE = '0049_removal_burst_alarm.sql';
 const NEW_KIND = 'passkey_removal_burst';
 // D1077's 0050 adds one more kind after it.
-const LATER_KINDS: readonly string[] = ['sessions_floor_raised'];
+const LATER_KINDS: readonly string[] = ['sessions_floor_raised', 'usage_rollup_stale'];
 const OLD_KINDS = SECURITY_EVENT_KINDS.filter((k) => k !== NEW_KIND && !LATER_KINDS.includes(k));
 type Obj = { type: string; name: string; tbl_name: string; sql: string | null };
 const schema = async (): Promise<Map<string, Obj>> =>
@@ -35,8 +35,8 @@ beforeAll(async () => {
   const migrations = env.TEST_MIGRATIONS;
   const at = migrations.findIndex((m) => m.name === FILE);
   expect(at).toBeGreaterThan(0);
-  // Followed by 0050 (D1077), 0051 (D1097), 0052 (D1099) and 0053 (Sui), the last migration, which the API's deploy now requires (package.json `deploy`).
-  expect(at).toBe(migrations.length - 5);
+  // Followed by 0050 (D1077), 0051 (D1097), 0052 (D1099), 0053 (Sui) and 0054 (D1132), the last migration, which the API's deploy now requires (package.json `deploy`).
+  expect(at).toBe(migrations.length - 6);
   await applyD1Migrations(db, migrations.slice(0, at));
   const now = Date.now();
   await db.batch(

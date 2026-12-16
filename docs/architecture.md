@@ -5027,8 +5027,9 @@ such error before the page started:
    page) the window reloads itself (`location.reload()`); while `navigator.onLine` is `false` it waits for `online`
    first, at most 10 s (`LOAD_OFFLINE_WAIT_MS`), and shows the line instead if it doesn't come.
 2. If the mark is already this path (the reloaded page failed too), or storage refuses the read or the write, nothing
-   reloads by itself: the static `#load-failed` beside `#app` (`LOAD_FAILED_HTML`, hidden until then, `role="alert"`)
-   shows "Couldn’t load." and a "Try again" button that reloads the window on each click.
+   reloads by itself: the watcher writes "Couldn’t load." and a "Try again" button that reloads the window on each
+   click into `#load-failed` beside `#app` and shows it (`LOAD_FAILED_HTML`: empty and hidden until then,
+   `role="alert"`; a healthy page's document has no extra text or button).
 
 **Once only, and only a page that never ran.** Every entry (`src/auth/entries/*.ts`) runs its page inside
 `if (pageStarted(window)) { … }`: `pageStarted` returns false (the page starts nothing) when the watcher already

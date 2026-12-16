@@ -1295,7 +1295,8 @@ From the vault page only (`Origin: VAULT_ORIGIN`, `x-hana-key`, `x-hana-parent-o
 limits apply), and proven by the session that signed (as `/v1/identity/token`, after the security review of 2026-11-06). Body, exactly:
 `{chain: "evm" | "stellar", network: "8453" | "42161" | "pubnet", kind: "evm_tx" | "stellar_tx", usdMicros, sessionPublicKey:
 number[32], issuedAtMs, nonce: number[16], signature: number[64], walletProof: {address, signature}}` (`usdMicros` a
-decimal string, at most the cap 9990000; `network` a chain id in its plain decimal form). Checks, in order: the shape; `issuedAtMs` within ±60 s (`400 stale_proof`);
+decimal string, at most the cap 9990000; `network` a chain id in its plain decimal form, and one the vault signs on in
+this build: 42161 only once an Arbitrum reviewed entry is live, `mainnetDemoEvmChains()`, so `400 bad_request` today). Checks, in order: the shape; `issuedAtMs` within ±60 s (`400 stale_proof`);
 the session key's Ed25519 signature over `identityMessage` with `mainnetDemoEventPayload` (the event and the wallet
 proof; `401 invalid_signature`); the demo on (`409 mainnet_demo_off`); the wallet proof by the address's own key for
 this session key and app (`400 bad_wallet_proof`: another user's address can't be named); the session live on chain in

@@ -65,6 +65,20 @@ export interface ApiSystemStatus {
    * NEON_PLAN; missing only from an API older than this field.
    */
   neon?: NeonStatus;
+  /**
+   * The per-app usage roll-up (D1132), from `usage_rollup_state`: its last good run, since when it fails and its last
+   * code, and when the state row was made (a stretch with no good run yet starts there). Times and a code only; null
+   * when the read failed; missing only from an API older than this field.
+   */
+  usageRollup?: UsageRollupView | null;
+}
+
+/** `ApiSystemStatus.usageRollup` (D1132). */
+export interface UsageRollupView {
+  okAt: number | null;
+  failingSince: number | null;
+  lastCode: string | null;
+  createdAt: number;
 }
 
 /**

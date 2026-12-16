@@ -2,7 +2,7 @@
 // Hana Home (`/home`, docs/hana-home-spec.md): the page's states, the sign-in child and its opener checks, the signed API
 // call, partner strings as text only, the sign-in's end (detect, warn, lose nothing, never retry, memory only) and how
 // each API refusal reads.
-import { ApiError, type RelayPayload, type RelayReadResponse, decodeHomeIdentity, encryptRelayPayload, homeMessage, homeNonce, identityKeyHex, parseWindowMessage } from '@hana-id/core';
+import { ApiError, type RelayPayload, type RelayReadResponse, base64UrlEncode, decodeHomeIdentity, encryptRelayPayload, homeMessage, homeNonce, identityKeyHex, parseWindowMessage } from '@hana-id/core';
 import { type Mock, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HOME_UNNAMED_APP, HOME_UNNAMED_SITE, hasAddressShape, homeApi, homeAppName, homeSiteShown, parseHomeApps, parseHomeConfig } from '../../src/auth/home-api.ts';
 import { HOME_EXPIRY_WARN_MS, HOME_TEXT, REWIND_GIVE_UP_MS, coverageText, HOME_LOGIN_LIMIT_MS, type HomePage, homeProblem, homeViewTitle, linkedAppId, startHomePage } from '../../src/auth/home-page.ts';
@@ -1444,6 +1444,9 @@ describe('Back and Forward inside Home (D893)', () => {
   it('opening a wallet adds one entry at the same address holding only an opaque marker; Back returns to the list, Forward to the wallet; neither reads', async () => {
     const h = await ready();
     h.answer = LIST;
+    // Every random draw of the sign-in, so the marker's tag can be checked as one of them: the tag is random, so a
+    // check that it holds no short word ('s1') fails by chance (15 places, 1 in 4096 each: about 1 run in 270).
+    const draws = vi.spyOn(crypto, 'getRandomValues');
     await h.signIn();
     const hist = h.win.history;
     expect(hist.scrollRestoration).toBe('manual');
@@ -1459,7 +1462,11 @@ describe('Back and Forward inside Home (D893)', () => {
     // The marker: a random tag and the step's number; nothing of the person, the wallet or the app.
     const state = hist.state as string;
     expect(state).toMatch(MARK);
-    for (const word of ['s1', 'App s1', 'sub-1', 'app_', G, EVM, 'HANA-', 'google']) expect(state).not.toContain(word);
+    const tag = state.slice('home:'.length, -':1'.length);
+    const drawn = draws.mock.results.map((r) => r.value as Uint8Array).filter((b) => b.length === 12).map((b) => base64UrlEncode(b));
+    expect(drawn).toContain(tag);
+    // Outside its random tag the marker is fixed text: nothing of the person, the wallet or the app.
+    expect(state.replace(tag, '')).toBe('home::1');
     const calls = h.calls.length;
 
     hist.back();

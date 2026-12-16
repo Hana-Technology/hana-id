@@ -54,7 +54,7 @@ describe('the reader', () => {
     // The second read failed and left its revert bytes behind: ignored.
     const words = [...head, 1n, 9n, 0n, 0n, 0n, 77n, 78n, 0n, 1n, 10n, 11n, 12n];
     const hex = `0x${words.map(w).join('')}`;
-    expect(parseReading(hex, qs)).toEqual({ chainId: 84532n, parentHash: `0x${w(0xabn)}`, number: 2n, timestamp: 3n, baseFee: 4n, coinbase: TO, prevRandao: `0x${w(6n)}`, gasLimit: 7n, blobBaseFee: 5n, native: 8n, answers: [[9n], null, [10n, 11n, 12n]] });
+    expect(parseReading(hex, qs)).toEqual({ chainId: 84532n, parentHash: `0x${w(0xabn)}`, number: 2n, timestamp: 3n, baseFee: 4n, coinbase: TO, prevRandao: `0x${w(6n)}`, gasLimit: 7n, blobBaseFee: 5n, arbBlockNumber: null, native: 8n, answers: [[9n], null, [10n, 11n, 12n]] });
     expect(parseReading(hex, qs.slice(0, 2))).toBeNull(); // another length
     expect(parseReading(`${hex}00`, qs)).toBeNull();
     expect(parseReading(`0x${[...head, 2n, 9n, 0n, 0n, ...words.slice(14)].map(w).join('')}`, qs)).toBeNull(); // flag 2
@@ -82,6 +82,7 @@ describe('the reader', () => {
 
 const plan = (over: Partial<RoundPlan> = {}): RoundPlan => ({
   chainId: 84532,
+  family: 'ethereum',
   user: USER,
   tx: { ...txOf(), to: TO },
   base: header(1000n),

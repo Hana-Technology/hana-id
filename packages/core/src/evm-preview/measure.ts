@@ -75,18 +75,28 @@ const malformed = (what: string): never => {
   throw new Malformed(what);
 };
 
-/** Throws Malformed unless the reading is of exactly the block the engine asked for; `'chain'` for another chain. */
+/**
+ * Throws Malformed unless the reading is of exactly the block the engine asked for; `'chain'` for another chain. On an
+ * Arbitrum chain (limits.ts `ChainFamily`) three checks read otherwise, each as strict: the base block's hash is
+ * ArbSys's `arbBlockHash(arbBlockNumber() - 1)`; the simulated block's number is ArbSys's `arbBlockNumber()`, and
+ * NUMBER must be the base block's `l1BlockNumber` (both providers reported it); PREVRANDAO must be the constant 1. No
+ * BLOBBASEFEE check: it can't be read there (a contract can't read it either).
+ */
 function checkReading(r: Reading, plan: RoundPlan): 'chain' | null {
   const b = simulatedBlock(plan);
   if (r.chainId !== BigInt(plan.chainId)) return 'chain';
   if (r.parentHash !== plan.base.hash) malformed('reader: base block');
-  if (r.number !== b.number || r.timestamp !== b.timestamp || r.gasLimit !== b.gasLimit) malformed('reader: block');
+  if (plan.family === 'arbitrum') {
+    if (plan.base.l1BlockNumber === undefined) malformed('reader: no L1 block number');
+    if (r.arbBlockNumber !== b.number || r.number !== plan.base.l1BlockNumber) malformed('reader: block');
+  } else if (r.number !== b.number) malformed('reader: block');
+  if (r.timestamp !== b.timestamp || r.gasLimit !== b.gasLimit) malformed('reader: block');
   if (r.baseFee !== b.baseFee) malformed('reader: base fee');
   if (r.coinbase !== b.feeRecipient) malformed('reader: fee recipient');
   if (r.prevRandao !== b.prevRandao) malformed('reader: prevRandao');
   // BLOBBASEFEE isn't overridden (anvil's eth_simulateV1 takes no override for it): at least it can't read zero, the
   // value a simulator that leaves it unset would give (and that a "red pill" could test for).
-  if (r.blobBaseFee === 0n) malformed('reader: blob base fee');
+  if (plan.family !== 'arbitrum' && (r.blobBaseFee === null || r.blobBaseFee === 0n)) malformed('reader: blob base fee');
   return null;
 }
 
@@ -171,8 +181,8 @@ export function readRound(
   // The reads can't fail, log or be refused: they are ours.
   if (!first.ok || !last.ok || first.logs.length > 0 || last.logs.length > 0) malformed('reader call');
   const queries = roundQueries(tokens, permissions, items);
-  const before = parseReading(first.returnData, queries);
-  const after = parseReading(last.returnData, queries);
+  const before = parseReading(first.returnData, queries, plan.family);
+  const after = parseReading(last.returnData, queries, plan.family);
   if (!before || !after) return malformed('reader output');
   if (checkReading(before, plan) === 'chain' || checkReading(after, plan) === 'chain') return { kind: 'unavailable', why: 'chain' };
   if (before.blobBaseFee !== after.blobBaseFee) malformed('reader: blob base fee changed');

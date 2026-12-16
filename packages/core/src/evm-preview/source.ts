@@ -37,7 +37,7 @@ import { KNOWN_TOKENS, type KnownTokenList } from '../known-tokens.ts';
 import { agreeRuns } from './agree.ts';
 import { type HarmlessNote, harmlessNotesOn } from './harmless-notes.ts';
 import { type ItemQuery, type PermissionQuery, itemKey, permissionKey } from './discover.ts';
-import { LOWEST_PROVIDER_GAS_CAP, MAX_BLOCK_GAP, MAX_CALLS_PER_ENDPOINT, MAX_ITEMS, MAX_PERMISSIONS, MAX_READER_GAS, MAX_TOKENS, PREVIEW_CANDIDATE_CHAINS, PREVIEW_CHAINS, type PreviewChain, isPreviewCandidateChain, isPreviewChain } from './limits.ts';
+import { ARBITRUM_SEQUENCER, type ChainFamily, LOWEST_PROVIDER_GAS_CAP, MAX_BLOCK_GAP, MAX_CALLS_PER_ENDPOINT, MAX_ITEMS, MAX_PERMISSIONS, MAX_TOKENS, PREVIEW_CANDIDATE_CHAINS, PREVIEW_CHAINS, type PreviewChain, isPreviewCandidateChain, isPreviewChain, maxReaderGas } from './limits.ts';
 import { classifyError, readRound, type RoundOutcome, roundQueries } from './measure.ts';
 import { AnswerTooLarge, type BlockHeader, Malformed, parseEnvelope, parseHeader, parseSimulation, quantity } from './parse.ts';
 import { balanceBody, blockBody, feeCap, type RoundPlan, roundBody, roundGasLimits } from './request.ts';
@@ -80,7 +80,11 @@ export class Stop extends Error {
  */
 export class Endpoint {
   private calls = 0;
-  constructor(private readonly t: PreviewTransport) {}
+  /** `family`: the chain's (limits.ts), for reading its block headers. */
+  constructor(
+    private readonly t: PreviewTransport,
+    private readonly family: ChainFamily = 'ethereum',
+  ) {}
 
   /** One call. `simulation`: a round of the user's call, whose answer's size the call itself can drive. */
   private async call(method: (id: number) => string, signal: AbortSignal, simulation = false): Promise<ReturnType<typeof parseEnvelope>> {
@@ -107,7 +111,7 @@ export class Endpoint {
   async header(which: 'latest' | bigint, signal: AbortSignal): Promise<BlockHeader> {
     const answer = await this.call((id) => blockBody(id, which), signal);
     if ('error' in answer) throw new Stop(answer.error.code === -32601 ? 'unsupported' : 'refused');
-    const h = parseHeader(answer.result);
+    const h = parseHeader(answer.result, this.family);
     if (which !== 'latest' && h.number !== which) throw new Malformed('block number');
     return h;
   }
@@ -182,7 +186,7 @@ async function both<T>(eps: readonly [Endpoint, Endpoint], step: (e: Endpoint) =
 }
 
 const sameHeader = (a: BlockHeader, b: BlockHeader): boolean =>
-  a.number === b.number && a.hash === b.hash && a.timestamp === b.timestamp && a.gasLimit === b.gasLimit && a.miner === b.miner && a.baseFee === b.baseFee;
+  a.number === b.number && a.hash === b.hash && a.timestamp === b.timestamp && a.gasLimit === b.gasLimit && a.miner === b.miner && a.baseFee === b.baseFee && a.l1BlockNumber === b.l1BlockNumber;
 
 /** One provider's round as a run on its own. */
 function asRun(o: RoundOutcome, baseBlock: bigint): PreviewRun {
@@ -222,11 +226,13 @@ export function previewSource(opts: PreviewSourceOptions): PreviewSource {
   if (opts.endpoints.length !== 2 || !ta || !tb || ta.name === tb.name) throw new TypeError('evm-preview: two different endpoints are needed');
   const random = opts.randomBytes ?? defaultRandom;
   const listed = listedTokens(opts.chainId, opts.tokens);
-  const { blockSeconds, maxTxGas } = (isPreviewChain(opts.chainId) ? PREVIEW_CHAINS : PREVIEW_CANDIDATE_CHAINS)[opts.chainId] as PreviewChain;
+  const { blockSeconds, maxTxGas, family } = (isPreviewChain(opts.chainId) ? PREVIEW_CHAINS : PREVIEW_CANDIDATE_CHAINS)[opts.chainId] as PreviewChain;
+  // Each read at its largest on this chain (more on Arbitrum: ArbSys and the L1 data fee, limits.ts).
+  const maxRead = maxReaderGas(family);
   // No call of a round asks for more than the chain's limit, and a whole round (the user's call at that limit, both
   // reads at their largest) fits in the lowest provider gas cap seen: a capping provider and a non-capping one then
   // give every call the same gas (D1102). Holds for every chain listed; checked here so a new chain can't break it.
-  if (MAX_READER_GAS > maxTxGas || maxTxGas + 2n * MAX_READER_GAS > LOWEST_PROVIDER_GAS_CAP) throw new TypeError('evm-preview: the chain\'s gas limit leaves no room for the reads');
+  if (maxRead > maxTxGas || maxTxGas + 2n * maxRead > LOWEST_PROVIDER_GAS_CAP) throw new TypeError('evm-preview: the chain\'s gas limit leaves no room for the reads');
 
   async function attempt(req: PreviewRequest, signal: AbortSignal): Promise<PreviewRun> {
     const refused = refusal(req, opts.chainId, covered);
@@ -236,7 +242,7 @@ export function previewSource(opts: PreviewSourceOptions): PreviewSource {
     // transaction's own doing (the amber line on a double-check window). No call is made.
     if (req.tx.gasLimit > maxTxGas) return { kind: 'unavailable', why: 'unsupported', cause: 'transaction' };
     if (signal.aborted) return { kind: 'unavailable', why: 'timeout' };
-    const eps: [Endpoint, Endpoint] = [new Endpoint(ta as PreviewTransport), new Endpoint(tb as PreviewTransport)];
+    const eps: [Endpoint, Endpoint] = [new Endpoint(ta as PreviewTransport, family), new Endpoint(tb as PreviewTransport, family)];
 
     // 1-2. The common base block.
     const latest = await both(eps, (e) => e.header('latest', signal));
@@ -251,13 +257,15 @@ export function previewSource(opts: PreviewSourceOptions): PreviewSource {
     if (!sameHeader(ha, hb)) return { kind: 'unavailable', why: 'stale' };
 
     const tx = req.tx as DecodedEvmTx & { readonly to: string };
-    // Room for both reads at their largest (every cap full: 6.7 million gas each, 13.4 million together, since phase 4)
-    // beside the user's call. The app chose the gas limit, and both providers reported this block: the transaction's
-    // own doing (phase 5).
-    if (tx.gasLimit + 2n * MAX_READER_GAS > ha.gasLimit) return { kind: 'unavailable', why: 'unsupported', cause: 'transaction' };
+    // Room for both reads at their largest (every cap full: 6.7 million gas each, 13.4 million together, since phase 4;
+    // 8.8 million each on Arbitrum) beside the user's call. The app chose the gas limit, and both providers reported
+    // this block: the transaction's own doing (phase 5).
+    if (tx.gasLimit + 2n * maxRead > ha.gasLimit) return { kind: 'unavailable', why: 'unsupported', cause: 'transaction' };
     const user = req.from.toLowerCase();
+    // The simulated block's fee recipient: the base block's, on Arbitrum always the sequencer (request.ts).
+    const feeRecipient = family === 'arbitrum' ? ARBITRUM_SEQUENCER : ha.miner;
     // The user as the block's fee recipient would get their own call's tip back: a false coin "in" row.
-    if (ha.miner === user) return { kind: 'unavailable', why: 'unsupported' };
+    if (ha.miner === user || feeRecipient === user) return { kind: 'unavailable', why: 'unsupported' };
     const fresh = (n: number): string => {
       const b = random(n);
       if (!(b instanceof Uint8Array) || b.length !== n) throw new Stop('unsupported');
@@ -269,9 +277,9 @@ export function previewSource(opts: PreviewSourceOptions): PreviewSource {
     // The three random addresses can't be the user, the callee, the fee recipient or each other (a 2^-160 chance,
     // refused anyway).
     const ours = [...readers, helper];
-    const taken = new Set([user, tx.to.toLowerCase(), ha.miner]);
+    const taken = new Set([user, tx.to.toLowerCase(), ha.miner, feeRecipient]);
     if (ours.some((a) => taken.has(a)) || new Set(ours).size !== ours.length) return { kind: 'unavailable', why: 'unsupported' };
-    const plan: RoundPlan = { chainId: req.chainId, user, tx, base: ha, blockSeconds, prevRandao, readers, helper, notes: harmlessNotesOn(req.chainId, opts.harmlessNotes) };
+    const plan: RoundPlan = { chainId: req.chainId, family, user, tx, base: ha, blockSeconds, prevRandao, readers, helper, notes: harmlessNotesOn(req.chainId, opts.harmlessNotes) };
 
     // 3. Round 1: the coin and the listed tokens.
     if (listed.length > MAX_TOKENS) return { kind: 'too_many', baseBlock: n };

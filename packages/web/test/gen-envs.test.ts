@@ -527,3 +527,29 @@ describe('the reviewed-programs switch in the build (D1078, simpler approvals pi
     expect(() => manifest({ approvalWindow: { reviewedPrograms: 'yes' } })).toThrow();
   });
 });
+
+describe('the Solana switch in the build (Solana phase 1)', () => {
+  const block = { network: 'devnet', rpc: 'https://api.devnet.solana.com', rpcFallback: 'https://solana-devnet.gateway.tatum.io' } as const;
+  const on = manifest({ solana: block });
+  const onOne = manifest({ solana: { network: 'devnet', rpc: block.rpc } });
+
+  it('off: no `solana` in any env’s page constants (every manifest in envs/; off at merge)', async () => {
+    expect(hanaEnv(sandbox)).not.toHaveProperty('solana');
+    for (const m of loadManifests()) expect(hanaEnv(m) ?? {}, m.name).not.toHaveProperty('solana');
+    expect(JSON.stringify(await generated(loadManifests()))).not.toContain('"solana"');
+  });
+
+  it('on: the network and its providers; every other constant as without it', async () => {
+    expect(hanaEnv(on)?.solana).toEqual(block);
+    expect(hanaEnv(onOne)?.solana).toEqual({ network: 'devnet', rpc: block.rpc });
+    const { solana: _s, ...rest } = hanaEnv(on)!;
+    expect(rest).toEqual(hanaEnv(sandbox));
+    expect((await generated([on]))['sandbox-dev']?.solana).toEqual(block);
+  });
+
+  it('refused outside local*/sandbox* even if a manifest skipped the schema', () => {
+    const staging = { ...on, name: 'staging' } as Manifest;
+    expect(() => envsModule([staging])).toThrow(/solana is for local\*\/sandbox\* envs only/u);
+    expect(() => manifest({ name: 'staging', solana: block })).toThrow();
+  });
+});

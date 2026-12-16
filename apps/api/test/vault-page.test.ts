@@ -113,6 +113,22 @@ describe('GET {vaultOrigin}/vault', () => {
     }
   });
 
+  it('adds the Solana devnet providers to connect-src when the env has the switch on (the vault checks the blockhash itself)', async () => {
+    const app = await seedApp();
+    const saved = env.SOLANA_RPC_ORIGINS;
+    try {
+      env.SOLANA_RPC_ORIGINS = JSON.stringify(['https://api.devnet.solana.test', 'https://solana-devnet.fallback.test']);
+      expect(csp(await vaultPage(app.key))).toBe(`${BASE}; frame-ancestors ${ORIGIN}; connect-src https://api.test https://rpc.test.invalid https://www.googleapis.com https://api.devnet.solana.test https://solana-devnet.fallback.test`);
+      // Malformed, not an origin, or not http(s): nothing added, the page still serves (Solana alone can't check).
+      for (const bad of ['not json', '{"a":1}', JSON.stringify(['javascript:alert(1)']), JSON.stringify(['https://a.test x']), JSON.stringify(['https://a.test/path']), JSON.stringify([42])]) {
+        env.SOLANA_RPC_ORIGINS = bad;
+        expect(csp(await vaultPage(app.key))).toBe(`${BASE}; frame-ancestors ${ORIGIN}; connect-src https://api.test https://rpc.test.invalid https://www.googleapis.com`);
+      }
+    } finally {
+      env.SOLANA_RPC_ORIGINS = saved;
+    }
+  });
+
   it('adds the email issuer to connect-src when the env has one (the vault calls google-match, batch 8b)', async () => {
     const app = await seedApp();
     const saved = env.EMAIL_ISSUER_URL;

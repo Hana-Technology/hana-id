@@ -41,8 +41,8 @@ beforeAll(async () => {
   const migrations = env.TEST_MIGRATIONS;
   const at = migrations.findIndex((m) => m.name === FILE);
   expect(at).toBeGreaterThan(0);
-  // The last migration: the API's deploy requires this file's name (package.json `deploy`).
-  expect(at).toBe(migrations.length - 1);
+  // Followed by 0052 (D1099), the last migration, which the API's deploy now requires (package.json `deploy`).
+  expect(at).toBe(migrations.length - 2);
   await applyD1Migrations(db, migrations.slice(0, at));
   await db.prepare("INSERT INTO security_events (id, detected_at, kind, app_id, detail_json) VALUES ('se_1', 1, 'passkey_verifier_mismatch', 'app_a', '{\"nearTx\":\"t\"}')").run();
   before = await schema();
@@ -92,7 +92,8 @@ describe('migration 0051_passkey_late_outcomes', () => {
 
   it('applying the migrations again changes nothing', async () => {
     const now = await schema();
-    await applyD1Migrations(db, env.TEST_MIGRATIONS);
+    // Up to this file: 0052 (D1099), after it, changes the schema on purpose (migration-0052.test.ts).
+    await applyD1Migrations(db, env.TEST_MIGRATIONS.slice(0, env.TEST_MIGRATIONS.findIndex((m) => m.name === FILE) + 1));
     expect(await schema()).toEqual(now);
   });
 });

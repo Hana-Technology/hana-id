@@ -147,6 +147,8 @@ interface Opts {
   report?: () => Response | Promise<Response>;
   /** D982: the API's answer to a fingerprint withdrawal (200 by default). */
   withdraw?: () => Response | Promise<Response>;
+  /** D1099: the build's Solana switch on. */
+  solana?: boolean;
 }
 
 /** A fake issuer Home route (home-email.ts's API): it records the starts and answers tokens of its `sub` for their nonces. */
@@ -237,7 +239,7 @@ interface H {
   /** A click with no pointer movement before it. */
   still(id: string): void;
   type(text: string): void;
-  reveal(chain: 'stellar' | 'evm' | 'near'): { secret: HTMLElement; toggle: HTMLButtonElement; copy: HTMLButtonElement };
+  reveal(chain: 'stellar' | 'evm' | 'near' | 'solana'): { secret: HTMLElement; toggle: HTMLButtonElement; copy: HTMLButtonElement };
 }
 
 let now = T0;
@@ -313,7 +315,7 @@ function start(o: Opts = {}): H {
   };
   const page = startHomePage({
     win,
-    env: o.email ? { ...HOME_ENV, emailIssuerUrl: 'https://issuer.hana.test', emailIss: EMAIL_ISS } : HOME_ENV,
+    env: { ...(o.email ? { ...HOME_ENV, emailIssuerUrl: 'https://issuer.hana.test', emailIss: EMAIL_ISS } : HOME_ENV), ...(o.solana ? { solana: { network: 'devnet' as const, rpc: 'https://api.devnet.solana.com' } } : {}) },
     email: o.email ?? null,
     api: homeApi(ENV.apiUrl, fetchFn as unknown as typeof fetch),
     relay: {
@@ -859,6 +861,76 @@ describe('D967: an address is hidden until the wallet is opened here; “Show my
     await h.page.idle();
     expect(h.clipboardWrites).toEqual([w.stellar]);
     expect(zeroed.has(vector(OWN).prkHex)).toBe(true);
+  });
+
+  describe('D1099: Solana, only in a build with its switch on', () => {
+    const solana = (): string => chainAddress(Uint8Array.from(Buffer.from(vector(OWN).prkHex, 'hex')), 'solana', 0);
+
+    it('the wallet’s own Solana address is shown after the other three, with Copy and a devnet explorer link; a Solana record that matches is no difference', async () => {
+      const w = want();
+      const h = start({ solana: true, scopes: [mineScope({ addresses: [...all(w), { chain: 'solana', address: solana() }] })] });
+      await h.toApp();
+      document.getElementById('home-tab-addresses')?.click();
+      // Hidden until opened, as every chain on record.
+      expect(hiddenRows().map(([id]) => id)).toEqual(['home-address-hidden-stellar', 'home-address-hidden-evm', 'home-address-hidden-near', 'home-address-hidden-solana']);
+      expectNothingOf(solana());
+      await openForAddresses(h);
+      expect(fullRows()).toEqual([
+        ['home-address-stellar', w.stellar],
+        ['home-address-evm', w.evm],
+        ['home-address-near', w.near],
+        ['home-address-solana', solana()],
+      ]);
+      expect(document.getElementById('home-address-mismatch')).toBeNull();
+      expect(links()).toContain(`https://solscan.io/account/${solana()}?cluster=devnet`);
+      expect(h.reports()).toEqual([]);
+      h.click('home-copy-solana');
+      await h.page.idle();
+      expect(h.clipboardWrites).toEqual([solana()]);
+    });
+
+    it('a different Solana address on record: said, reported with the chain, the wallet’s own shown; no fingerprint withdrawal for Solana', async () => {
+      const w = want();
+      const planted = chainAddress(new Uint8Array(32).fill(9), 'solana', 0);
+      const h = start({ solana: true, scopes: [mineScope({ addresses: [...all(w), { chain: 'solana', address: planted }] })] });
+      await h.toApp();
+      await openForAddresses(h);
+      expect(document.getElementById('home-address-mismatch-text')?.textContent).toContain('a different address for this wallet on Solana.');
+      expect(fullRows().at(-1)).toEqual(['home-address-solana', solana()]);
+      expect(document.documentElement.outerHTML).not.toContain(planted.slice(0, 8));
+      await until(() => h.reports().length > 0, 'the report');
+      expect(h.reports()).toEqual([{ scopeId: SCOPE, chains: ['solana'], outcome: 'shown', path: 'own', source: 'api' }]);
+      await flush();
+      expect(h.withdrawals()).toEqual([]);
+    });
+
+    it('moves the Solana key: base58(seed ‖ public key), importing as the address shown', async () => {
+      const h = start({ solana: true });
+      await h.unlock();
+      expect(document.getElementById('home-export-address-solana')?.textContent).toBe(solana());
+      const r = h.reveal('solana');
+      expect(document.querySelector('#home-export .account code')?.textContent).toBe(solana());
+      pressEl(h, r.toggle);
+      expect(addressOfExport('solana', r.secret.textContent as string)).toBe(solana());
+    });
+
+    it('a build without the switch: no Solana row, button or key; a Solana address on record is neither shown, hidden, compared nor reported', async () => {
+      const w = want();
+      const planted = chainAddress(new Uint8Array(32).fill(9), 'solana', 0);
+      const h = start({ scopes: [mineScope({ addresses: [...all(w), { chain: 'solana', address: planted }] })] });
+      await h.toApp();
+      document.getElementById('home-tab-addresses')?.click();
+      expect(hiddenRows().map(([id]) => id)).toEqual(['home-address-hidden-stellar', 'home-address-hidden-evm', 'home-address-hidden-near']);
+      await openForAddresses(h);
+      expect(fullRows().map(([id]) => id)).toEqual(['home-address-stellar', 'home-address-evm', 'home-address-near']);
+      expect(document.getElementById('home-address-mismatch')).toBeNull();
+      await flush();
+      expect(h.reports()).toEqual([]);
+      const m = start();
+      await m.unlock();
+      expect(document.getElementById('home-export-address-solana')).toBeNull();
+      expect(document.getElementById('home-export-solana')).toBeNull();
+    });
   });
 
   describe('D982: the same difference withdraws the chain’s fingerprint (instant sign-in spec, “Passport Home” item 3)', () => {

@@ -7,8 +7,9 @@
 //                   ‖ borsh(parentOrigin) ‖ borsh(contextString) ‖ u32le(len(bytes)) ‖ bytes)
 //
 // borsh(s) is u32 LE byte length ‖ UTF-8; contextString is the network passphrase (Stellar), the decimal chain ID
-// (EVM) or `near:testnet` / `near:mainnet` (NEAR, D722) for the kinds whose request names its network (stellar_tx,
-// stellar_auth_entry, evm_tx, evm_sponsored, near_tx, near_delegate), and '' for the others:
+// (EVM), `near:testnet` / `near:mainnet` (NEAR, D722) or `solana:devnet` (Solana, D1095) for the kinds whose request
+// names its network (stellar_tx, stellar_auth_entry, evm_tx, evm_sponsored, near_tx, near_delegate, solana_tx), and ''
+// for the others:
 // a message, typed data (its domain carries the chain) or a raw request names none, and the vault, which never learns
 // the partner's selected EVM chain (the SDK answers eth_chainId), has none to bind.
 import { sha256 } from '@noble/hashes/sha2';
@@ -27,6 +28,8 @@ export const APPROVAL_DIGEST_DOMAIN = 'hana-id/approve/v1';
  * - `near_tx`: a borsh NEAR `Transaction` (its sha256 is signed);
  * - `near_delegate`: a borsh NEP-366 `DelegateAction`, without NEP-461's prefix (sha256(prefix ‖ bytes) is signed);
  * - `near_message`: NEP-413's `u32le(2^31 + 413) ‖ borsh(Payload)` (its sha256 is signed).
+ * - `solana_tx`: a Solana transaction message (legacy or v0), the bytes Ed25519 signs as they are; phase 1 signs only
+ *   a plain SOL send (solana/codec.ts solanaPlainTransfer).
  * - `evm_sponsored`: a sponsored EVM action's subject (`@hana-id/core/evm-sponsor` encodeSponsorSubject):
  *   `utf8("hana-id/evm-sponsored/v1") ‖ rlp([chainId, account, delegate, authNonce, calls, executeNonce, deadline,
  *   relayer, minGas])`. The vault signs the Execute it describes and, when `authNonce` is set, the EIP-7702
@@ -44,15 +47,16 @@ export const APPROVAL_KINDS = [
   'near_message',
   'near_delegate',
   'evm_sponsored',
+  'solana_tx',
 ] as const;
 export type ApprovalKind = (typeof APPROVAL_KINDS)[number];
 
-export type ApprovalChain = 'stellar' | 'evm' | 'near';
-export const APPROVAL_CHAINS: readonly ApprovalChain[] = ['stellar', 'evm', 'near'];
+export type ApprovalChain = 'stellar' | 'evm' | 'near' | 'solana';
+export const APPROVAL_CHAINS: readonly ApprovalChain[] = ['stellar', 'evm', 'near', 'solana'];
 
 /**
  * Kinds no auto-approve policy can ever cover. The NEAR kinds are here because no policy format covers NEAR yet:
- * every NEAR request gets the approval popup. A sponsored EVM action is never auto-approved: its first one
+ * every NEAR request gets the approval popup; the same for Solana (never auto-approved at first). A sponsored EVM action is never auto-approved: its first one
  * also sets up the account (EIP-7702), and every one spends Journear's fee budget.
  */
 export const NEVER_AUTO_APPROVED_KINDS: ReadonlySet<ApprovalKind> = new Set([
@@ -63,6 +67,7 @@ export const NEVER_AUTO_APPROVED_KINDS: ReadonlySet<ApprovalKind> = new Set([
   'near_message',
   'near_delegate',
   'evm_sponsored',
+  'solana_tx',
 ]);
 
 /** The NEAR networks a request may name. */
@@ -70,16 +75,23 @@ export const NEAR_NETWORKS = ['testnet', 'mainnet'] as const;
 export type NearNetwork = (typeof NEAR_NETWORKS)[number];
 export const isNearNetwork = (v: unknown): v is NearNetwork => v === 'testnet' || v === 'mainnet';
 
+/** The Solana networks a request may name: devnet only (phase 1, every app). */
+export const SOLANA_NETWORKS = ['devnet'] as const;
+export type SolanaNetwork = (typeof SOLANA_NETWORKS)[number];
+export const isSolanaNetwork = (v: unknown): v is SolanaNetwork => v === 'devnet';
+
 export type ApprovalContext =
   | { readonly networkPassphrase: string }
   | { readonly chainId: number }
   | { readonly nearNetwork: NearNetwork }
+  | { readonly solanaNetwork: SolanaNetwork }
   | { readonly [key: string]: never };
 
-/** The context a kind carries: the network passphrase, the chain ID, the NEAR network, or none (`{}`). */
-export function approvalKindContext(kind: ApprovalKind): 'networkPassphrase' | 'chainId' | 'nearNetwork' | 'none' {
+/** The context a kind carries: the network passphrase, the chain ID, the NEAR or Solana network, or none (`{}`). */
+export function approvalKindContext(kind: ApprovalKind): 'networkPassphrase' | 'chainId' | 'nearNetwork' | 'solanaNetwork' | 'none' {
   if (kind === 'stellar_tx' || kind === 'stellar_auth_entry') return 'networkPassphrase';
   if (kind === 'near_tx' || kind === 'near_delegate') return 'nearNetwork';
+  if (kind === 'solana_tx') return 'solanaNetwork';
   return kind === 'evm_tx' || kind === 'evm_sponsored' ? 'chainId' : 'none';
 }
 
@@ -87,7 +99,7 @@ export function approvalKindContext(kind: ApprovalKind): 'networkPassphrase' | '
 export interface ApprovalSubject {
   readonly kind: ApprovalKind;
   readonly chain: ApprovalChain;
-  /** The vault's address on `chain` (StrKey G…, EIP-55 0x… or the NEAR implicit account id). */
+  /** The vault's address on `chain` (StrKey G…, EIP-55 0x…, the NEAR implicit account id or the Solana base58 address). */
   readonly address: string;
   readonly context: ApprovalContext;
   readonly bytes: Uint8Array;
@@ -108,6 +120,7 @@ const MAX_STRING_BYTES = 1024;
 export function approvalKindChain(kind: ApprovalKind): ApprovalChain | null {
   if (kind === 'raw') return null;
   if (kind.startsWith('near_')) return 'near';
+  if (kind.startsWith('solana_')) return 'solana';
   return kind.startsWith('stellar_') ? 'stellar' : 'evm';
 }
 
@@ -139,7 +152,7 @@ export function validateApprovalSubject(s: ApprovalSubject): void {
   if (!(s.bytes instanceof Uint8Array)) throw new Error('bytes must be a Uint8Array');
   if (s.bytes.length > APPROVAL_MAX_BYTES) throw new Error('bytes too large');
   if (s.kind === 'raw') {
-    if (s.chain === 'near') throw new Error('A raw request is on Stellar or EVM');
+    if (s.chain === 'near' || s.chain === 'solana') throw new Error('A raw request is on Stellar or EVM');
     if (s.chain === 'evm' && s.bytes.length !== 32) throw new Error('A raw EVM request is a 32-byte digest');
     if (s.chain === 'stellar' && (s.bytes.length === 0 || s.bytes.length > RAW_STELLAR_MAX_BYTES)) {
       throw new Error(`A raw Stellar request is 1 to ${RAW_STELLAR_MAX_BYTES} bytes`);
@@ -149,7 +162,8 @@ export function validateApprovalSubject(s: ApprovalSubject): void {
 }
 
 /**
- * The network passphrase (Stellar), the decimal chain ID (EVM), `near:<network>` (NEAR), or '' for an empty context.
+ * The network passphrase (Stellar), the decimal chain ID (EVM), `near:<network>` (NEAR), `solana:<network>` (Solana),
+ * or '' for an empty context.
  * Throws if the context doesn't fit the chain (validateApprovalSubject also checks it fits the kind).
  */
 export function approvalContextString(chain: ApprovalChain, context: ApprovalContext): string {
@@ -167,6 +181,11 @@ export function approvalContextString(chain: ApprovalChain, context: ApprovalCon
     if (keys.length !== 1 || !('nearNetwork' in context)) throw new Error('NEAR context is {nearNetwork}');
     if (!isNearNetwork(context.nearNetwork)) throw new Error('nearNetwork is testnet or mainnet');
     return `near:${context.nearNetwork}`;
+  }
+  if (chain === 'solana') {
+    if (keys.length !== 1 || !('solanaNetwork' in context)) throw new Error('Solana context is {solanaNetwork}');
+    if (!isSolanaNetwork(context.solanaNetwork)) throw new Error('solanaNetwork is devnet');
+    return `solana:${context.solanaNetwork}`;
   }
   if (keys.length !== 1 || !('chainId' in context)) throw new Error('EVM context is {chainId}');
   if (!Number.isSafeInteger(context.chainId) || context.chainId <= 0) {

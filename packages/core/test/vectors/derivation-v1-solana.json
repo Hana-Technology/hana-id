@@ -1,0 +1,98 @@
+{
+  "_comment": "FINAL derivation v1 Solana vectors (packages/core/scripts/gen-derivation-solana-vectors.mjs; D1095). Test-only keys from the public test inputs of derivation-v1.json. Changing this file changes every Solana address: see test/derivation-solana.test.ts.",
+  "version": 1,
+  "extractSalt": "hana-id/chain-keys/v1/extract",
+  "expandLabel": "hana-id/chain-keys/v1/expand",
+  "tuple": [
+    "solana",
+    "ed25519",
+    32
+  ],
+  "message": "hana solana vector",
+  "vectors": [
+    {
+      "label": "s1, key_index 0",
+      "sHex": "b87c634c70a33c5422dbb6d2bd0384004dcda96c209f2da747c79070afa83bace1da710748d27c4721ce358eacef1453",
+      "prkHex": "8779acce830c61770cc0dddf9c2630abb08d439eb4ff30a4438e8a80257b41f0",
+      "solana": {
+        "account": 0,
+        "infoHex": "1c00000068616e612d69642f636861696e2d6b6579732f76312f657870616e6406000000736f6c616e61070000006564323535313900000000",
+        "seedHex": "f37b38c7333d85f8feed6885c203d178fe8c98de9558ef163c1d4acc51fbcfa8",
+        "publicKeyHex": "01f7d8a0669349a3710195271762bfbe590ccc3ddcd8417b4a5d5244e42bd0b9",
+        "address": "8gc3JG9t28mPSKuWpMWDZAbAevWtp2ukVQ5ZheDtXap",
+        "exportBase58": "5sLrhq577wn5eXh21kLJbuJQVeP3VijHxBUW1gp3GZSjFd31QA1fQhAMJD6uWfkL3Kpq1yt3QnyLL3wswz1eJT9A",
+        "signatureHex": "6b12deb15e01eb3e8a62df1979d3e45d7d0e1739e7d7f28edff97596a618dfdf68d58480f44010e7d16d31e5a75865a2fe36977b669e9e5dee5cc89124810309"
+      }
+    },
+    {
+      "label": "s1, key_index 1",
+      "sHex": "b7839e8dddb20ea497e0e03a2daa5bbf22c7eb0ed88267a1c4eeb58e82377ff1d9edd8c38a1c920aa14448c48025c04d",
+      "prkHex": "5183cc1b2d97a3e7915ae64baaae99a8cd90f4b01779f540e0c5c608d50f149e",
+      "solana": {
+        "account": 0,
+        "infoHex": "1c00000068616e612d69642f636861696e2d6b6579732f76312f657870616e6406000000736f6c616e61070000006564323535313900000000",
+        "seedHex": "800278fc3205ea4a8d5a07f1d7ffd5e5f302f3c3d2a62c19c2bc12096e5d778d",
+        "publicKeyHex": "54da9a6d38427ce892619e0b7a13fe2b00dfcead315752391ecd05310d8013d1",
+        "address": "6iEafX7KU6j48kRGchA5AqvbFNHstqHfniMLCFnbkCFa",
+        "exportBase58": "3ZSZeT66wrxQ9UxeBqBcSXoLeRuXZjNTYmaeDeWtGGEESJwuuoT5VLp6K8uh92eNuoe5zyenviuyCjtLDMuMUu3N",
+        "signatureHex": "0f27ed3bdfde0d5247f60f7cb596c52904e719f7c3d68319e5fe4b1fc27530c91fbbe98f557dabd1a2e7535e0bcf9b14c113792c221b2ba1bf01424f1e3ece09"
+      }
+    },
+    {
+      "label": "s2 (other scope), key_index 0",
+      "sHex": "88a787d2c5abcb9d0668f771b07d93c100a71ae849658a109fa74fb8db35e9a30a27c45cb2142004895b90dfb303d4d9",
+      "prkHex": "71178ecd48d098a2fcde0a04801ba76259e618f429a2cd12911a70af632e70c4",
+      "solana": {
+        "account": 0,
+        "infoHex": "1c00000068616e612d69642f636861696e2d6b6579732f76312f657870616e6406000000736f6c616e61070000006564323535313900000000",
+        "seedHex": "5c0c3591259ee3f9c4fe11cab4037fc8b157c0c57d5a25fd835acce1d687999e",
+        "publicKeyHex": "7b9f14cfda154190cd244e89c2c766070eeb7726fbd7270c7b1c177140790ec0",
+        "address": "9KZqfqHbSbS23WQHDuciT3RAP39po15fvWy4MBdqbF35",
+        "exportBase58": "2qjs7fJ1N6o47ALt936MF2xuEZB8TuWhnWqwy3rq6W3seQebEKUuzW9sGSMx2XrQUVztSoBoprD4UhU3XLmAwFsu",
+        "signatureHex": "8c1cff2cf78eb563a35a5c61468996b67ccf747bd4d09ccba284c5dc4eabb8368ea88cfd66035d2521d8f953e66d582fdc4152cf84ca884e2e6411989404a908"
+      }
+    },
+    {
+      "label": "s1, other sub, key_index 0",
+      "sHex": "941e3b4c651b893cf02517c7d00fed0a687e8e209b88b1c42fc809a0c015c03f6b210b8c5a06d5fd7f245389681d521f",
+      "prkHex": "45788dcbf6d345f1f1f94d0bdd4bcec2ad8305942afc334edcb07ffc68fff2af",
+      "solana": {
+        "account": 0,
+        "infoHex": "1c00000068616e612d69642f636861696e2d6b6579732f76312f657870616e6406000000736f6c616e61070000006564323535313900000000",
+        "seedHex": "c74eff56d0599f5cbbac8d48425c4ed047152cd00103f689e23ad2e37271a26d",
+        "publicKeyHex": "62af31a637156e2895bf6313cb2287b7a4b7ba3164a8138a7b9b07fe00728906",
+        "address": "7eDu1on3v9vpQqRu6rph3HwFsxASkKqjdZZ1EzfZ5Hjb",
+        "exportBase58": "4z7vcEoMWsuqgQX6fKfWLGVwAqNYskfofpVXMAsauFDdxUYYwgxYqDh3e58tPYBi5v6u9dKzvkFTVVeFAatfKRpq",
+        "signatureHex": "32cc1f9fcf03b872dbf1f11a50994b6994675fb35ee1c339d812a0bf03019e3e9e30aa86d2093f8f9e7b3e67a5d5de2bd4c940d6839f4d9730f22e47f6526103"
+      }
+    },
+    {
+      "label": "S = G1 generator (synthetic)",
+      "sHex": "97f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e3a3f171bac586c55e83ff97a1aeffb3af00adb22c6bb",
+      "prkHex": "2b4519783e3b33cf9b7ca6d255fbd7d280e21988b827e7bb94af59fc811514b5",
+      "solana": {
+        "account": 0,
+        "infoHex": "1c00000068616e612d69642f636861696e2d6b6579732f76312f657870616e6406000000736f6c616e61070000006564323535313900000000",
+        "seedHex": "ad4c235827c483ad907e0474923a6bb77deff92091abf46e4f303f5022f51d30",
+        "publicKeyHex": "111e7c0af1eb2a63c10b1fa81e6d08a1e34bb2964e0b1f382cba8e780692eaeb",
+        "address": "29ptiADJ8SBAfzKeckYhQTf7iRmWRq5ccfTYgeR1SC8a",
+        "exportBase58": "4TxVH74Z9b71pcK34TZXK1qJkEN3Mw8nzn1cdYqkcem9ZQEP9wB8bkp4Ar6rebyuxgDPNkJfBbHaGG2NALLMrWHp",
+        "signatureHex": "35f90dfbb8506a6994407eabcd97d5d0cdc3576a54647368fd6778a2041ffe96a91f2bc71448678f2a9086c8084e74ac30d60d7aa6836c5b95c1cbd3addb3006"
+      }
+    },
+    {
+      "label": "S = 2·G1 generator (synthetic)",
+      "sHex": "a572cbea904d67468808c8eb50a9450c9721db309128012543902d0ac358a62ae28f75bb8f1c7c42c39a8c5529bf0f4e",
+      "prkHex": "59e4db7bcb9828ec7f5280f284c0452f6a587b288b7b39088974b621a1f742f3",
+      "solana": {
+        "account": 0,
+        "infoHex": "1c00000068616e612d69642f636861696e2d6b6579732f76312f657870616e6406000000736f6c616e61070000006564323535313900000000",
+        "seedHex": "314c50a4512aab15ac2fe640babaa866087e5f999c3ddf111ca5816af1e9338c",
+        "publicKeyHex": "9dc23e09f6f6ead18865b5307eaca3fb1cf452db194dc30c11e67a2c3302b9ee",
+        "address": "BcpoFeggTgmPDgZ76TGCKXV2XqnwgRyu6qyHXn37gosj",
+        "exportBase58": "zAefKxRQi23skrunScK3aP1xFw2FWAWCQgdD3NkDKAyYJc71PH5vYc2gvvy2SNJ38kwyokWqEiAkEYgf1Cz6eC5",
+        "signatureHex": "51f0287ea8cd254160f6dd10fff5d7b76bf84b1b7785944e9408d66eb66fe3e26afb26117e403f0374b1c246b10ebea8fd78292141b0f1f6eef51f502571ee00"
+      }
+    }
+  ]
+}

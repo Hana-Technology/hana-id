@@ -2465,6 +2465,34 @@ Why this order, and what each other order does:
 NEAR account shortened with a copy button; a user without one shows "No NEAR account yet" in the detail. A reload of an
 older session's page records NEAR once (`POST /v1/wallets/record` answers `near: true`), and later reloads send nothing.
 
+## Solana in the wallet directory (hot-DB migration 0052, D1099)
+
+**Built 2026-12-16 (`feat/solana-phase-1`); deployed nowhere yet.** With the `solana` switch on (a testnet `local*` /
+`sandbox*` env only; off in every checked-in manifest), a user's Solana address joins their other addresses in the
+wallet directory (the partner console's and the admin's Users pages, the Support ID lookup, Passport Home), and a
+Solana key export is labelled `solana` in `user_events`. Migration `apps/api/migrations/0052_solana_wallets.sql`
+rebuilds `end_user_wallets` (`chain` may be `solana`, whose address is 32 to 44 characters; the others keep 42 to 64)
+and `user_events` (`chain` may be `solana`, never on a `mainnet_signature` row), each copy checking itself first, as
+0049 did: same columns, rows and indexes, plus one unique index, `end_user_wallets_one_solana` (one Solana address per
+user and key index). Every env gets the migration, switch or not: the API of this build **requires 0052**
+(`--require-migrations DB:0052_solana_wallets.sql`). The API takes Solana only where the manifest has the `solana`
+block (gen-wrangler then writes `SOLANA_WALLETS` `"on"`): only there does `GET /v1/app` list `solana` in
+`walletChains`; elsewhere a Solana record or export label is refused (`400 bad_request`).
+
+**Deploy** (`pnpm deploy:all <env>`, or step by step): `pnpm deploy:prepare <env>` lists 0052; `pnpm deploy:migrate
+<env>` applies it (a Time Travel bookmark first) before the API; then `pnpm deploy:env <env>`. The same order rules
+as NEAR's above: the console before the first Solana row (an older console drops a user with a chain it doesn't know),
+the migration before the API (without it every Solana record fails alone on the CHECK, `directory_solana_unrecorded`
+`no_migration_0052`, the other rows written, and a Solana export is recorded with no chain, `key_export_chain_dropped`
+`solana_chain_unsupported`), the API before the pages. Either API runs on either schema.
+
+**Watch for** `directory_solana_conflict` (a client listing a second Solana address for a user, or one another user of
+the scope lists): it never happens for an honest vault. A derivation change before the address freeze needs the old
+rows deleted, as NEAR's (`DELETE FROM end_user_wallets WHERE chain = 'solana'`, a bookmark first).
+
+**Checking it** (on an env with the switch on): sign in on a page built with SDK 0.9.0, then `admin <env> user:find
+--remote --address <the Solana address the page shows>`: one user, four wallets.
+
 ## NEAR relay (meta transactions, D730–D739)
 
 Merged in PR 41 (`merge/near-all`); **done on sandbox-dev 2026-11-12** ("Setting it up" below).

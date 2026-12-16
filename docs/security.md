@@ -99,7 +99,7 @@ nodes without TEE attestation). sandbox-dev stays on domain 2 for now, as a test
 | CKD network public key | BLS12-381 G2, public | manifest `ckdNetworkKey`; build constant of vault/login/export bundles | public | Pinned with `scripts/fetch-ckd-key.ts` from ≥ 3 independent RPC providers that must agree, with the block recorded (`ckdNetworkKeySource`, D100); never read at runtime by the pages. Providers are counted by registrable domain; on a production network also by declared operator (`ckdSourceOperators`, three different ones, D904: not in force until the schema admits another network, and a declaration checked in review, not proof). sandbox-dev's three hosts are two operators (FastNear twice, dRPC), accepted on testnet. On every network one host carries one operator across the fields that name it, and a manifest with a key twice in one object is refused (D904, after PR 133's review) |
 | S (CKD secret) | 48-byte G1 point | Browser memory only | vault / export window | Zeroed by `extractPrk` (`packages/core/src/derivation.ts:46`) |
 | PRK | 32 bytes | Vault memory; IndexedDB record as AES-GCM under `K_s` | vault | Zeroed at `expiresAtMs` and after the in-memory idle limit, min(the app's `idle_ttl_ms`, 2 h: `MEMORY_IDLE_MAX_MS`, D967), with no request that uses the key (each by a timer, and on the first use past it if the timer is late; after the idle limit a `'session'` record can be unlocked again while its share is alive), logout (any tab of the app), a `revoked` broadcast for its share, a newer login. Rotation: new `key_index` |
-| Chain keys (Stellar seed, EVM `d`) | ed25519 seed, secp256k1 scalar | Derived per signature, zeroed in `finally` (`withChainKey`, `derivation.ts:98`) | vault; export window shows one on request, or copies it to the clipboard on the user's click (D268: out of Hana's control from then on, a best-effort blank after 60 s) | In the vault, same as PRK. In the export window (D111, sweep AUTH-1): zeroed and taken off the screen at the first of 5 min after it is derived (`EXPORT_KEY_LIFETIME_MS`, a timer plus a server-clock check on every reveal and copy), the vault session's end (`sessionExpiresAtMs` in the context, or `hana:export-end` from the vault on logout, revoke, expiry or a newer login), the vault frame going away, and the window closing; exporting again needs a new window and a new Google sign-in |
+| Chain keys (Stellar seed, EVM `d`; the NEAR seed; the Solana seed, a separate ed25519 key, only with the `solana` switch) | ed25519 seed, secp256k1 scalar | Derived per signature, zeroed in `finally` (`withChainKey`, `derivation.ts:149`) | vault; export window shows one on request, or copies it to the clipboard on the user's click (D268: out of Hana's control from then on, a best-effort blank after 60 s) | In the vault, same as PRK. In the export window (D111, sweep AUTH-1): zeroed and taken off the screen at the first of 5 min after it is derived (`EXPORT_KEY_LIFETIME_MS`, a timer plus a server-clock check on every reveal and copy), the vault session's end (`sessionExpiresAtMs` in the context, or `hana:export-end` from the vault on logout, revoke, expiry or a newer login), the vault frame going away, and the window closing; exporting again needs a new window and a new Google sign-in |
 | BLS app key `a` | BLS12-381 scalar | Memory, one login | vault / export window | Made by `newAppKey` (`packages/core/src/ckd.ts`) at the chain step, dropped after `decryptCkd` (a bigint: dropped, not zeroed) |
 | Session key | Ed25519, non-extractable WebCrypto | Vault memory; IndexedDB record in `'session'` mode | vault | ≤ the session (≤ 23 h 50 min app setting, ≤ 24 h on chain; ≤ 7 days less 10 minutes and ≤ 7 days in an env with longer sessions on, D1008) |
 | `K_s` | 32-byte AES-GCM key per share | D1 only as `share_enc` under `VAULT_KEK`; vault memory briefly | API generates, vault uses | Ends with the share (idle ≤ `idle_ttl_ms`, absolute ≤ `session_ttl_ms`, revoke) |
@@ -341,6 +341,19 @@ restricted key with Mail Send only, held by its Worker and one `.secrets/<env>/`
   only transactions, NEP-366 delegate actions and NEP-413 messages, each Ed25519 over a 32-byte sha256 (there is no raw
   NEAR request), and the statement is longer than 32 bytes; a NEP-413-shaped proof was rejected because a partner page
   chooses NEP-413's message and recipient (tested in `packages/core/test/wallet-record.test.ts`, "the NEAR record").
+  **Solana (D1099):** the fourth entry is the Solana key's Ed25519 signature over the same statement (`chain`
+  `"solana"`, the base58 address), only in a body with NEAR's, and the session signature then covers the v3 proofs
+  domain, so a Solana record can't be added to or taken from a signed body (v1 and v2 bodies verify exactly as
+  before, pinned in the tests). It is never a Solana transaction signature: Solana signs the message bytes
+  themselves, a message's first byte is its count of required signatures, a statement's is `h` (104 signatures, far
+  past the 1232-byte packet), and the vault's Solana key signs only messages it decoded as a one-signer plain send
+  (there is no raw Solana request and no message signing yet; when message signing comes, it must refuse text that
+  starts with `hana-id`). The directory applies NEAR's rules (D762) to Solana: one address per user and key index
+  (`409 solana_address_mismatch`, migration 0052's unique index), and an address another user of the scope lists is
+  skipped (`solana_address_taken`); nothing hands out value on a Solana row today. The API takes a Solana record or
+  export label only where the env's manifest has the `solana` block (`SOLANA_WALLETS` `"on"`, `apps/api/src/solana/
+  switch.ts`): elsewhere a client of its own can't put a Solana address on a user's record before the vault derives
+  one (which would make the honest vault's first record a `409` once the switch goes on).
   An exported NEAR key in another wallet can sign anything, as an exported Stellar key can: the residual of D179. The vault sends only addresses and signatures, in the background, once, with a 15 s abort
   (D317); the endpoint and the identity syncs never fail or slow a login (`apps/api/test/wallet-directory.test.ts`,
   `packages/web/test/vault/wallet-record.test.ts`). Identities come from the API's own chain reads after its relays
@@ -3568,7 +3581,9 @@ What the vault holds to (`architecture.md` "Instant sign-in: the vault's early c
   side by side…").
 - CSP: `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; base-uri
   'none'; form-action 'none'`, plus `frame-ancestors <app origins>` and `connect-src {apiUrl} {rpc} [{rpcFallback}]
-  https://www.googleapis.com`; `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `nosniff`,
+  https://www.googleapis.com` (then the email issuer, the sponsored chains' providers and, with the `solana` switch,
+  the Solana devnet providers from `SOLANA_RPC_ORIGINS`: bare http(s) origins only, at most 4, a malformed var adding
+  none); `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `nosniff`,
   `Cross-Origin-Resource-Policy: cross-origin`, `Permissions-Policy: publickey-credentials-get=(),
   publickey-credentials-create=()` (passkey piece 6-1: the frame can never ask for a passkey). Error pages send
   `frame-ancestors 'none'`.
@@ -4091,6 +4106,30 @@ handshake removes the frame and closes its port, as `destroy()` does.
   popup message). App
   names, origins and decoded values are also bidi-isolated in the popups' CSS. Check-mark look-alikes are stripped
   from partner contract names.
+- Solana, phase 1 (D1095, D1098, D1099; built, switched off in every env): only with the manifest's `solana` block, which only
+  a testnet `local*`/`sandbox*` env may have (schema, `gen-envs`, `gen-wrangler`; no checked-in manifest has it).
+  The Solana key is its own HKDF output (`("solana", "ed25519")`, account 0), never the Stellar or NEAR key, so a
+  signature one chain asks for can't be valid on another (Stellar raw signing can't make a Solana transaction
+  signature). The vault signs exactly one shape, checked by the same function (`solanaPlainTransfer`) in the vault
+  before any popup, in the window on its own decode, and in the signer on the bytes it signs: one System Program
+  `Transfer` of more than 0 lamports from the user's address, which is the fee payer and the only signer, to another
+  account, legacy or v0 without lookup tables. Every other program, a second instruction (so a durable nonce's
+  AdvanceNonceAccount), lookup tables (the window could not see their accounts), another fee payer or signer, a send
+  to oneself and anything that doesn't decode strictly (`solana/codec.ts`: minimal lengths, no trailing bytes, no
+  duplicate keys, only legacy and v0) are refused before any popup. A Solana message names no cluster, so a mainnet
+  message would get a mainnet-valid signature: before any popup every provider in the block must answer devnet's
+  genesis hash (pinned in core) and call the recent blockhash valid, for every app; a failure, a wrong cluster or one
+  provider that doesn't vouch refuses (fail closed). **Accepted for testnet only, never for mainnet (the Tech Lead,
+  D1099 point 3; mainnet-readiness row 7.24): the block may name one provider, and then that provider alone vouches
+  for the cluster.** A provider lying about both the genesis hash and a mainnet blockhash, with a partner page asking
+  for a mainnet send, gets the user a mainnet signature of a send they saw and approved in the window (the window shows
+  "Solana (test network)"). **Before any mainnet Solana this must change: two providers from different companies,
+  both required to agree on the genesis hash and on the blockhash** (the schema requiring `rpcFallback`, the vault
+  requiring both). The address reaches only an SDK of
+  0.9.0 or later, and only such an SDK can sign for or export it; the approval window refuses a Solana request in a
+  build without the switch (its own check); a provider's answer is read up to 16 KiB; no Solana kind is auto-approved;
+  an export's `key_exported` row names `solana` (to an API that lists it in `walletChains`; migration 0052); the export shows base58(seed ‖ public key) only in a build with the
+  switch (the window refuses a Solana context otherwise, `config_mismatch`).
 - The approval popup decodes every Stellar operation field by field (`packages/core/src/decode/stellar.ts`; no
   operation is shown as raw XDR only). Account-control operations (a `setOptions` signer, threshold or master-weight
   change, `accountMerge`) get a red banner at the top of the transaction and a warning per operation naming the new

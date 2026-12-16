@@ -127,6 +127,7 @@ describe('approval subject validation', () => {
       ['evm_sponsored', 'evm'],
       ['solana_tx', 'solana'],
       ['sui_tx', 'sui'],
+      ['solana_message', 'solana'],
     ]);
   });
 
@@ -145,6 +146,8 @@ describe('approval subject validation', () => {
     ['a Solana transaction on testnet', { ...base, kind: 'solana_tx', chain: 'solana', context: { solanaNetwork: 'testnet' } }],
     ['a NEAR network on a Solana transaction', { ...base, kind: 'solana_tx', chain: 'solana', context: { nearNetwork: 'testnet' } }],
     ['a raw Solana request', { ...base, kind: 'raw', chain: 'solana', context: {}, bytes: new Uint8Array(32) }],
+    ['a Solana message with a network', { ...base, kind: 'solana_message', chain: 'solana', context: { solanaNetwork: 'devnet' } }],
+    ['a Solana message on Stellar', { ...base, kind: 'solana_message', context: {} }],
     ['an EVM context on Stellar', { ...base, context: { chainId: 1 } }],
     ['extra context keys', { ...base, context: { networkPassphrase: 'x', chainId: 1 } }],
     ['an empty passphrase', { ...base, context: { networkPassphrase: '' } }],
@@ -215,6 +218,7 @@ describe('approval subject validation', () => {
       ['evm_sponsored', 'chainId'],
       ['solana_tx', 'solanaNetwork'],
       ['sui_tx', 'suiNetwork'],
+      ['solana_message', 'none'],
     ]);
   });
 

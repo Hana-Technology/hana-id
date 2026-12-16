@@ -254,6 +254,7 @@ export const GUIDE_PARTS = [
       'declare const button: HTMLButtonElement;',
       'declare const tx: { serialize(o: { requireAllSignatures: boolean }): Uint8Array };',
       'declare const connection: { sendRawTransaction(raw: Uint8Array): Promise<string> };',
+      'declare function verifyOnServer(signature: Uint8Array, signedMessage: Uint8Array, publicKey: Uint8Array): Promise<void>;',
     ],
   },
   {

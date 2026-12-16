@@ -34,8 +34,10 @@ import {
   signNearTransaction,
   signNep413Message,
   type NearPublicKey,
+  classifySolanaMessage,
   decodeSolanaMessage,
   isSolanaAddress,
+  signSolanaMessage,
   signSolanaTransfer,
   solanaPlainTransfer,
   decodeSuiTransactionData,
@@ -196,6 +198,12 @@ export function approvalSubject(request: SignRequest, addresses: SigningAddresse
     const checked = suiPlainSend(tx, address);
     if (!checked.ok) throw new VaultError(ErrorCode.unauthorized, checked.message, { reason: checked.reason, chain: 'sui' });
   }
+  // Solana, phase 2a: only readable text or an off-chain message for this address alone, refused here before any popup
+  // in the rule's words (solana/message.ts classifySolanaMessage; the window and the signer check the same rule again).
+  if (request.method === 'solana_signMessage') {
+    const checked = classifySolanaMessage(content.bytes, address);
+    if (!checked.ok) throw new VaultError(ErrorCode.unauthorized, checked.message, { reason: checked.reason, chain: 'solana' });
+  }
   // NEAR: the bytes must decode (codec.ts, strict), and name this account and its key as the signer (D722).
   if (request.method === 'near_signTransaction' || request.method === 'near_signDelegateAction') {
     let signer: { account: string; key: NearPublicKey };
@@ -342,6 +350,13 @@ export function signRequest(prk: Uint8Array, request: SignRequest, subject: Appr
         // this key's own address, so it signs only a transaction whose sender and gas owner is the key's address.
         const bytes = again.bytes;
         return withChainKey(prk, 'sui', ACCOUNT, (seed) => signSuiTransfer(seed, bytes));
+      }
+      case 'solana_signMessage': {
+        // The approved bytes, re-checked by the signer against the message rule from this key's own address.
+        const bytes = again.bytes;
+        const signed = withChainKey(prk, 'solana', ACCOUNT, (seed) => signSolanaMessage(seed, bytes));
+        if (signed.address !== subject.address) throw new Error('The Solana key is not the session’s address');
+        return signed;
       }
       case 'evm_sendSponsored':
         // Never reached: approvalSubject refuses it; vault/evm-sponsor.ts signs sponsored actions.

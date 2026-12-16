@@ -5,6 +5,7 @@ import { isNearImplicitAccountId, isSolanaAddress, isSuiAddress, nearImplicitPub
 import { type ApprovalSubject, type NearNetwork, type SolanaNetwork, type SuiNetwork, validateApprovalSubject } from '../approval.ts';
 import { type SolanaMessage, type SolanaPlainTransfer, decodeSolanaMessage, solanaPlainTransfer } from '../solana/codec.ts';
 import { type SuiPlainSend, type SuiTransactionData, decodeSuiTransactionData, suiPlainSend, suiTransactionDigest } from '../sui/codec.ts';
+import { type SolanaSignableMessage, classifySolanaMessage } from '../solana/message.ts';
 import { bytesEqual } from '../bytes.ts';
 import { type NearPublicKey, decodeNearDelegateAction, decodeNearTransaction, decodeNep413Message, nearRelaysDelegate, nearTransactionHashString } from '../near/codec.ts';
 import { type DecodedNearDelegate, type DecodedNearMessage, type DecodedNearTx, nearMessageView } from './near.ts';
@@ -48,7 +49,12 @@ export type DecodedApproval =
   /** Phase 1: a plain SOL send from the user's address, the only Solana transaction the popup shows. */
   | { readonly kind: 'solana_tx'; readonly network: SolanaNetwork; readonly transfer: SolanaPlainTransfer; readonly message: SolanaMessage }
   /** Phase 1: a plain SUI send from the user's address, the only Sui transaction the popup shows. */
-  | { readonly kind: 'sui_tx'; readonly network: SuiNetwork; readonly send: SuiPlainSend; readonly tx: SuiTransactionData; readonly digest: string };
+  | { readonly kind: 'sui_tx'; readonly network: SuiNetwork; readonly send: SuiPlainSend; readonly tx: SuiTransactionData; readonly digest: string }
+  /**
+   * A Solana message the message rule accepts: `message` as every message shows (its text is never null: anything
+   * else was refused), `signable` its form (text, or an off-chain message and its fields).
+   */
+  | { readonly kind: 'solana_message'; readonly message: DecodedMessage; readonly signable: SolanaSignableMessage };
 
 /** What the popup knows besides the request: the build's own settings. */
 export interface DecodeOptions {
@@ -92,6 +98,8 @@ export function typedDataFromBytes(bytes: Uint8Array): NormalizedTypedData {
  * name no network either, so the context is devnet, the only one the vault signs for (it checks the blockhash there).
  * A Sui transaction must be a plain SUI send from the subject's address (`unsupported` with the rule's words
  * otherwise); the context is testnet, the only one the vault signs for (it checks the gas coins there).
+ * A Solana message must be one the message rule accepts for the subject's address (`unsupported` with the rule's
+ * words otherwise): readable text, or an off-chain message whose only signer is that address.
  */
 export function decodeApprovalRequest(s: ApprovalSubject, options: DecodeOptions = {}): DecodedApproval {
   try {
@@ -161,6 +169,12 @@ export function decodeApprovalRequest(s: ApprovalSubject, options: DecodeOptions
       const checked = suiPlainSend(tx, s.address);
       if (!checked.ok) fail('unsupported', checked.message);
       return { kind: s.kind, network: ctx.suiNetwork as SuiNetwork, send: checked.send, tx, digest: suiTransactionDigest(s.bytes) };
+    case 'solana_message': {
+      if (!isSolanaAddress(s.address)) fail('malformed', 'The Solana address is not canonical');
+      const checked = classifySolanaMessage(s.bytes, s.address);
+      if (!checked.ok) fail('unsupported', checked.message);
+      const signable = checked.message;
+      return { kind: s.kind, message: Object.freeze({ text: signable.text, hex: toHex0x(s.bytes), length: s.bytes.length }), signable };
     }
     default:
       throw new DecodeError('unsupported', 'Unknown approval kind');

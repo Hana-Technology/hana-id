@@ -346,9 +346,10 @@ restricted key with Mail Send only, held by its Worker and one `.secrets/<env>/`
   domain, so a Solana record can't be added to or taken from a signed body (v1 and v2 bodies verify exactly as
   before, pinned in the tests). It is never a Solana transaction signature: Solana signs the message bytes
   themselves, a message's first byte is its count of required signatures, a statement's is `h` (104 signatures, far
-  past the 1232-byte packet), and the vault's Solana key signs only messages it decoded as a one-signer plain send
-  (there is no raw Solana request and no message signing yet; when message signing comes, it must refuse text that
-  starts with `hana-id`). The directory applies NEAR's rules (D762) to Solana: one address per user and key index
+  past the 1232-byte packet), and the vault's Solana key signs only messages it decoded as a one-signer plain send.
+  Nor is it a Solana message signature: the message rule refuses any text starting with `hana-id`
+  (`solana_message_reserved`) and every statement does (its 0x00 byte isn't display-safe text either); an off-chain
+  message starts with 0xff. There is no raw Solana request (tested in `packages/core/test/wallet-record.test.ts`). The directory applies NEAR's rules (D762) to Solana: one address per user and key index
   (`409 solana_address_mismatch`, migration 0052's unique index), and an address another user of the scope lists is
   skipped (`solana_address_taken`); nothing hands out value on a Solana row today. The API takes a Solana record or
   export label only where the env's manifest has the `solana` block (`SOLANA_WALLETS` `"on"`, `apps/api/src/solana/
@@ -4141,6 +4142,41 @@ handshake removes the frame and closes its port, as `destroy()` does.
   build without the switch (its own check); a provider's answer is read up to 16 KiB; no Solana kind is auto-approved;
   an export's `key_exported` row names `solana` (to an API that lists it in `walletChains`; migration 0052); the export shows base58(seed ‖ public key) only in a build with the
   switch (the window refuses a Solana context otherwise, `config_mismatch`).
+- Solana message signing, phase 2a (D1104, D1105; built, behind the same switch and SDK gate): a Solana message
+  signature is Ed25519 over the bytes as they are, with no prefix or hash, exactly as a transaction's, and a message
+  names no cluster, so one wrong signature here would be a valid transaction for the same address on any cluster,
+  mainnet included, and skip the devnet check. So unreadable bytes are **refused, not shown as hex** (the one
+  deliberate difference from `personal_sign`, where a prefix makes them harmless), and the same function
+  (`solana/message.ts` `classifySolanaMessage`) in the vault before any popup, the window and the signer (from its
+  own key's address) signs only:
+  - **readable text**: 1 to 65,535 bytes, valid UTF-8 and display-safe with, on Solana only, no default-ignorable
+    code point, no blank-looking character (U+2800, U+3000, U+00A0, U+1D159) and no more than two combining marks in
+    a row (D1110: Hindi, Tamil, Thai and vowelled Arabic sign; a taller stack, which can hide the character under
+    it, is refused; other chains keep the display-safe rule as it is), a first byte of 0x20 or more (no tab or line
+    break first), not starting with `hana-id`, accepted by no strict transaction decoder, and **not holding the user's
+    raw 32-byte public key at any offset**. The last is the main rule: the network accepts a signature for a
+    transaction only against a key listed in the signed bytes (signers are always in the message's own key list,
+    never in a lookup table), so bytes without the key can't be a transaction this signature authorises, legacy, v0
+    or any later version that lists its signers; it needs no decoder, so a version the decoder doesn't know (UTF-8
+    lead bytes 0xc2 to 0xf4 read as message versions 66 to 116; `@solana/web3.js` already names a version 1) can't
+    get past it. "The decoder rejects it" alone would prove nothing (the decoder is stricter than the network).
+  - **an off-chain message** (`\xffsolana offchain`, which as a transaction reads "version 127", never accepted),
+    v0 or v1, parsed strictly (lengths, formats, sorted unique signers, no trailing bytes), whose only signer is the
+    user's key and whose body is display-safe text. A message others must also sign is refused for now.
+  Everything the Solana key signs is kept apart by its first bytes (each has a test): a plain send 0x01 (legacy) or
+  0x80 (v0), decoded as one; the wallet record statement `h`, refused as a message; text 0x20 to 0x7e or a UTF-8 lead
+  byte; an off-chain message 0xff, never valid UTF-8. A Solana message is never auto-approved. **What stays a risk:**
+  a program can treat signed *text* as an order (checked with the Ed25519 program, acted on by its words); the rules
+  can't see that. The answer is `personal_sign`'s: the text is shown in full and is never auto-approved. Also: a
+  32-byte text can be the sha256 a NEAR or Stellar transaction signs for an account of the same public key (NEAR and
+  Stellar sign a 32-byte hash with Ed25519); finding a readable 32-byte text that is one takes about 2^36 hashes. No
+  loss today: the Solana key is its own key, so no NEAR or Stellar account of its public key is ever used. A "Sign In
+  With Solana" message (any first line ending " wants you to sign in with your Solana account:") gets EIP-4361's
+  sign-in headline and its amber line unless the domain is exactly the page's host, and is **refused** before any
+  window (`solana_sign_in_other_address`, "This sign-in message is for another Solana address"; D1110) unless its
+  second line (a trailing `\r` dropped) is exactly the user's address, so the user's signature can't be passed off
+  as another account's login; one with no address line is refused too. The
+  window adds no network row (the signature counts everywhere: the blue note says so).
 - Sui, phase 1 (D1095, D1103; built, switched off in every env): only with the manifest's `sui` block, which only a
   testnet `local*`/`sandbox*` env may have (schema, `gen-envs`, `gen-wrangler`; no checked-in manifest has it). The
   Sui key is its own HKDF output (`("sui", "ed25519")`, account 0), never another chain's key; its address is

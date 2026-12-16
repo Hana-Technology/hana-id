@@ -53,7 +53,10 @@ export interface SolanaSignTransactionParams {
 export type SolanaSignTransactionResult = PortResultMap['solana_signTransaction'];
 
 export interface SolanaTokenSendParams {
-  /** The token's mint address (base58), a classic Token program token (Token-2022 tokens are refused for now). */
+  /**
+   * The token's mint address (base58), a classic Token program token. A Token-2022 mint isn't refused here: the send
+   * is built under the classic program, would fail if sent, and Journear's check of the send keeps Approve off.
+   */
   mint: string;
   /** The recipient's wallet address (base58): their own address, not their token account. */
   to: string;

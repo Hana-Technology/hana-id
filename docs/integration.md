@@ -2471,7 +2471,7 @@ user a small one-time setup fee in SOL; if the account already exists it costs n
 |---|---|
 | `mint` | the token's mint address (base58). USDC on devnet is `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU` |
 | `to` | the recipient's **wallet** address (base58), not their token account |
-| `amount` | in the token's smallest units: `1_000_000n` is 1 USDC (6 decimals). A `bigint`, a whole `number` or a string of digits |
+| `amount` | in the token's smallest units, 1 up to 2^64−1: `1_000_000n` is 1 USDC (6 decimals). A `bigint`, a safe integer `number` (up to 2^53−1) or a string of digits |
 | `decimals` | the token's decimals, as its mint states them (6 for USDC and EURC) |
 | `recentBlockhash` | a current devnet blockhash, from `getLatestBlockhash()` just before |
 
@@ -2491,7 +2491,7 @@ budget or memo step). Anything else is refused before the window opens (`4100`, 
 |---|---|
 | `solana_token_no_recipient` | a bare `TransferChecked` or `Transfer`, without the open step |
 | `solana_not_a_token_send` | any other token instruction or layout (an approval, a close, a burn, several sends) |
-| `solana_token_2022` | a Token-2022 token (refused for now, PYUSD among them) |
+| `solana_token_2022` | a transaction that calls the Token-2022 program (not signed for now, PYUSD among them). `tokenSend` doesn't refuse a Token-2022 mint: it builds the send under the classic Token program, which would fail if sent, and Journear's check of the send keeps Approve off |
 | `solana_token_wrapped_sol` | wrapped SOL (send SOL as a plain SOL send) |
 | `solana_token_other_source` | the tokens don't come from the user's own token account |
 | `solana_token_wrong_account` | the receiving account isn't the recipient's own |

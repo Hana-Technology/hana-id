@@ -49,7 +49,8 @@
      OnFinality's keyless one-a-second limit on the same IP, so the window's call and its retry both get 429 and the
      run goes silent (unavailable). Accepted while the run backs nothing beyond a plain SOL send whose card already
      says exactly what moves; mainnet-readiness row 7.27 says it must not be silenceable this way before it backs
-     more. Whether unavailable should stay silent is for the Tech Lead.
+     more. Silent on unavailable was confirmed by the Tech Lead on 2026-12-16 (relayed via the hana-id-decisions
+     session: "show nothing, as on EVM, test networks only").
   10. **The vault's own devnet check asks each of its providers one call after the other** (genesis first; nothing
      more of a provider that isn't devnet), not both calls at once.
 - **Why.** OnFinality answers two calls sent at once with 429. The read-only probe (2026-12-16) showed both

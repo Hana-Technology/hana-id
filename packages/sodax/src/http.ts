@@ -1,4 +1,5 @@
-// HTTP for the Sodax adapters: JSON-RPC to Soroban RPC and the EVM spoke's RPC, GETs to Horizon, and the poll sleep.
+// HTTP for the Sodax adapters: JSON-RPC to Soroban RPC, the EVM spoke's RPC and Solana's RPC, GETs to Horizon, the poll
+// sleep, and ending a wait at once when a request is aborted.
 // Everything goes through the page's `fetch` at call time. Failures are HanaError: -32602 for the caller's input,
 // -32603 for the network or the node, with the node's own code and message (never a body dump) in `data`.
 import { HanaError, RpcCode, serviceUrl } from '@hana-id/web';
@@ -11,6 +12,24 @@ export const isObject = (v: unknown): v is Record<string, unknown> => typeof v =
 export const invalid = (message: string): HanaError => new HanaError(RpcCode.invalidParams, message);
 
 export const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * `p`, or a rejection with `signal`'s reason as soon as it aborts (at once if it already has). `p` itself isn't
+ * stopped: its answer is dropped.
+ */
+export function unlessAborted<T>(p: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (signal === undefined) return p;
+  if (signal.aborted) {
+    p.catch(() => {});
+    return Promise.reject(signal.reason);
+  }
+  let onAbort: () => void = () => {};
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+  return Promise.race([p, aborted]).finally(() => signal.removeEventListener('abort', onAbort));
+}
 
 /**
  * `value` as a service URL string, or a TypeError naming `name`, by createHana's rule: http(s), and https unless

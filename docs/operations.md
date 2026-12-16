@@ -873,7 +873,7 @@ migrations list … --remote`), so they need the account's credentials and read 
 | `watchdog` | watchdog Worker | the same, on `watchdog.cloudflare.accountId`; **only with `--only watchdog`** | `pnpm --filter @hana-id/watchdog run deploy` |
 | `evm` | EVM sponsorship (only with the manifest's `evm.sponsor`; nothing new for an env without it) | JSON-RPC to each chain's `rpc` and `rpcFallback` (D849): `eth_chainId`, the delegate's code hash against `contracts/evm-delegate/artifacts` and core's pinned table, the relayer's balance (a failure below one transaction's worst execution cost, doubled on an OP Stack chain for the L1 data fee, which is extra; a warning below `lowBalanceEth`), each allowlisted target's code; and, through `wrangler secret list --name <API Worker> --format json` from `apps/api` (secret **names** only: Cloudflare never returns a value), that the API Worker has each chain's `EVM_SPONSOR_RPC_<chainId>`, a failure without it (D851 as amended) | `deploy-evm-delegate`, its follow-up PR, `evm-relay-keys`, the read endpoint's `wrangler secret put` ("EVM sponsorship relay (not live)" step 9) |
 | `near-reviewed` | Journear's reviewed NEAR contracts (only for an env core's `REVIEWED_NEAR_DEPLOYS` records; **only with `--only near-reviewed`**: it reads a chain, not a build) | `status`, `view_account` and `view_access_key_list` on the manifest's `rpc` and `rpcFallback` (D885): no access key, the recorded code hash, no global contract, both endpoints agreeing; the same as `check-reviewed-near <env>` | nothing: the contracts are locked |
-| `reviewed-programs` | Sodax's programs on mainnet (every env: one record; **only with `--only reviewed-programs`**: it reads chains, not a build) | `eth_chainId`, `eth_blockNumber`, `eth_getStorageAt` and `eth_getCode` on two public providers each of Sonic and Base, `getNetwork` and `getLedgerEntries` on two Soroban RPC providers: each program's implementation, code hashes, owner and the owning Safe, the Stellar asset manager's Wasm hash and admin, against `scripts/lib/reviewed-programs-record.ts`, both providers agreeing; the same as `check-reviewed-programs <env>` ("Sodax upgrade watch") | nothing: Sodax deploys them |
+| `reviewed-programs` | Sodax's programs on mainnet (every env: one record; **only with `--only reviewed-programs`**: it reads chains, not a build) | `eth_chainId`, `eth_blockNumber`, `eth_getStorageAt` and `eth_getCode` on two public providers each of Sonic and Base, `getNetwork` and `getLedgerEntries` on two Soroban RPC providers: each program's implementation, code hashes, owner and the owning Safe, the hub wallet's code (the factory's slot 0, its code hash, no upgrade opcode), the sodaUSDC vault and the six hub asset tokens, the Stellar asset manager's Wasm hash and admin, against `scripts/lib/reviewed-programs-record.ts`, both providers agreeing; the same as `check-reviewed-programs <env>` ("Sodax upgrade watch") | nothing: Sodax deploys them |
 | `--d1` | each D1 of the groups read | `wrangler d1 migrations list <db> --remote` from `apps/api` (`cloudflare.d1Name`), `apps/email-issuer` (`emailIssuer.cloudflare.d1Name`), `apps/console` (`console.d1Name`), `apps/watchdog` (`watchdog.cloudflare.d1Name`) | needs each `wrangler.jsonc` generated for `<env>` (`gen`) |
 
 **The usage ledger's binding** (`deploy-check <env> --usage-binding`, D924, after PR 151's review; only this check):
@@ -9029,14 +9029,15 @@ on mainnet only), on **two public providers per network** that must both answer 
 
 | Network | Providers | What |
 |---|---|---|
-| Sonic (Sodax's hub) | `rpc.soniclabs.com`, `sonic-rpc.publicnode.com` | Intents `0x6382…96ef`, Hub Asset Manager `0x60c5…37C0`, Hub Wallet Factory `0xA0ed…B544`: the EIP-1967 implementation slot, the code hash of the proxy and of the implementation, the EIP-1967 admin and beacon slots (empty for these UUPS proxies), the owner (OpenZeppelin v5 Ownable slot); the owning Safe's code, singleton, threshold, owners, modules, guard and fallback handler |
+| Sonic (Sodax's hub) | `rpc.soniclabs.com`, `sonic-rpc.publicnode.com` | Intents `0x6382…96ef`, Hub Asset Manager `0x60c5…37C0`, Hub Wallet Factory `0xA0ed…B544`, the sodaUSDC vault `0xAbbb…A833` and the six hub asset tokens (`sodax-hub-assets.ts`): the EIP-1967 implementation slot, the code hash of the proxy and of the implementation, the EIP-1967 admin and beacon slots (empty for these UUPS proxies), the owner (OpenZeppelin v5 Ownable slot); the hub wallet's code: the address in the wallet factory's slot 0 (`implementation()`, which every user's hub wallet delegates to), its code hash, and that the code has no DELEGATECALL, CALLCODE or SELFDESTRUCT; the owning Safe's code, singleton, threshold, owners, modules, guard and fallback handler |
 | Base | `mainnet.base.org`, `base-rpc.publicnode.com` | Asset Manager `0x348B…7Bc3`, the same reads; the same Safe on Base |
 | Stellar | `soroban-rpc.mainnet.stellar.gateway.fm`, `rpc.lightsail.network` | Asset Manager `CCGF…HCJ3`: the contract instance's Wasm hash, its stored `Admin`, and that account's signers and thresholds |
 
 Only `eth_chainId`, `eth_getBlockByNumber`, `eth_getStorageAt`, `eth_getCode`, `getNetwork`, `getHealth` and
 `getLedgerEntries`: nothing signs and nothing is sent. Before reading, each provider's latest block (EVM) or ledger
 (Stellar) must be at most 5 minutes old, and the two providers' latest heights at most `maxHeightGap` apart (60
-blocks on Sonic and Base, 24 ledgers on Stellar: about two minutes), so a provider stuck on an old state can't pass.
+blocks on Sonic and Base, 24 ledgers on Stellar: about two minutes on Sonic and Stellar, about 12 seconds on Base at its
+2026-12 speed), so a provider stuck on an old state can't pass.
 The EVM reads are then made at one block, the lower of the two latest, which both providers must name by the same
 hash. Stellar's reads are of the latest state (Soroban RPC can't read an older one); the ledgers both answers come
 from must be within the same gap.
@@ -9057,12 +9058,16 @@ hashed, a storage word must be 32 bytes, a missing ledger entry fails. Each `FAI
 the provider and what the record says. Then one `affected:` line per program left unchecked (its own failure, or its network's: a provider stuck, behind
 or on another fork, or the record's providers of that network) names the reviewed readings it carries (the
 reviewed calls whose `code` records name it, and "the partner fee row (SODAX_FEE_READING)" for `sodax-intents`, piece
-D); deploy-check prints the same lines under its `reviewed-programs` group.
+D); deploy-check prints the same lines under its `reviewed-programs` group. Each reviewed call's `code` names every
+record it relies on: both asset managers (the one the user's transaction goes to and the one that delivers on the
+other chain), the hub programs, the hub wallet's code, the hub assets it can spend or pay out, the vault for a bridge,
+and both owner Safes; so every record carries at least one reading.
 
 **What a failure means and what to do:**
 
 1. `FAIL reviewed-programs <program>: <value> is X on <both providers>, the record says Y`: Sodax changed the program
-   or who controls it (an upgrade, a new owner or signer set, a module, a new Wasm, a new admin). What was reviewed no
+   or who controls it (an upgrade, a new owner or signer set, a module, a new Wasm, a new admin, the factory naming
+   new hub wallet code, an upgrade opcode in that code). What was reviewed no
    longer describes what runs. **Switch the reviewed calls off at once:** set `approvalWindow.reviewedPrograms` to
    `false` in every env's manifest and deploy the pages (piece C adds the switch; until it merges, no reviewed call
    exists: the Tech Lead decides whether to pause the mainnet demo's Sodax swaps and bridges). Tell the Tech Lead either way. Then
@@ -9078,22 +9083,31 @@ program review, in the same PR as their note, with the new block, ledger and dat
 `packages/core/src/reviewed-programs.ts` in that PR (a core test holds the two equal), after the two people have read
 the new code's fee lines: every signed `fees` then names the old pin and no longer counts.
 
-**Recorded values** (read 2026-12-15, by this check from both providers of each network, all agreeing; Sonic block
-84,106,936, Base block 70,631,196, Stellar ledger 66,005,064):
+**Recorded values** (first read 2026-12-15; every value read again 2026-12-16 at 16:43Z, after the hub wallet's code,
+the vault and the hub assets were added, by this check from both providers of each network, all agreeing; Sonic block
+84,194,639, Base block 71,245,485, Stellar ledger 66,029,633):
 
 | Program | Code behind it | Owner / admin |
 |---|---|---|
 | Sodax Intents (Sonic) | implementation `0x6695855f185e917b593d29b49fffeca02df6b512`, code `0xf5b99b66…cdce4dd` | Safe `0x36bb43be…fdbfd6f` |
 | Hub Asset Manager (Sonic) | `0xe2cac39dc98b690e96aa0926ed48dbc8933b427b`, code `0x63232785…92ebd8ca` | the same Safe |
 | Hub Wallet Factory (Sonic) | `0x0b45be992010f95d428c03cc67751827ed65cf9a`, code `0xaaebc7a3…a5537492` | the same Safe |
+| Hub wallet code (Sonic; the factory's slot 0) | `0xb4c26d67f2d35c96e87cc6f074bdc8b1905fb59e`, code `0xd5361750…67a11084` (7,502 bytes). **No upgrade path of its own:** no DELEGATECALL, CALLCODE or SELFDESTRUCT in its code (disassembled, PUSH data skipped; the check reads it again each run), EIP-1967 and Ownable slots zero, `proxiableUUID()` reverts | none; the Safe re-points the factory (`updateWalletImplementation`), which the check sees |
+| sodaUSDC vault (Sonic) | `0xba5208c1ee558c8e150bf9a0cf6cc4b43cdbbee8`, code `0xcffb9113…bf744b3d22` | the same Safe |
+| Six hub asset tokens (Sonic) | `0xaecbee3f1e3dfdf819357a4537da8d00f4140f07` for all six, code `0x4e1035f9…ed910dc62c0`; proxy code `0xe02035ad…cb2b8f442` (ETH, USDC, XLM, USDC) or `0x60e4e91a…fd808d6a6` (the two EURC) | the Hub Asset Manager (the Safe upgrades them through it: `upgradeToken`) |
 | Asset Manager (Base) | `0x79f9b344bb64af1e89b0c3d20ded4f299f4ff262`, code `0x08ff6916…2d289986` | the same Safe on Base |
 | The Safe (Sonic and Base) | Safe v1.4.1 L2 singleton `0x29fcb43b…1900c762`; no module, no guard; fallback handler `0xfd0732dc…3459ec99` | **3 of 4**, the same four signers on both chains |
 | Asset Manager (Stellar) | Wasm `4e75c12b…bdc025d9` | `GDNTVBAY…Z7LJ6AHGBJ`: master key weight 0, three signers of weight 1, thresholds 2: **2 of 3** |
 
-The four EVM proxies share one proxy code hash (`0x139b461b…03f1d5b2`); the full values are in the record file.
+The five Sodax EVM proxies owned by the Safe share one proxy code hash (`0x139b461b…03f1d5b2`); the full values are in
+the record file.
 
 **Not watched:** the owner's other powers (choosing solvers, adding spoke chains; on the intents contract, moving what
-it holds for pending intents, `ownerCancelIntent` and `rescueToken`, read for piece D), the Stellar asset manager's other
+it holds for pending intents, `ownerCancelIntent` and `rescueToken`, read for piece D; on the hub asset manager,
+re-pointing a spoke token to another hub asset with `overrideToken`, switching a spoke to the MPC relay with
+`setRelayMode`, and the implementation it gives new hub assets; on the vault, its fees, caps and rate limits), the
+message layer (`connection()`, `0x4555…88eD` on Sonic and Base, a proxy whose code and owner are not read), the
+user's own hub wallet proxy (one per user; its code is the factory's to create), the Stellar asset manager's other
 stored settings (`Connection`, the cross-chain messaging contract; `Executor`; `RateLimit`; `HubAssetManager`;
 `HubChainId`), and anything not in the record. The watchdog probe of the same values comes later, when the watchdog's alert
 channel exists; until then nothing alerts by itself.

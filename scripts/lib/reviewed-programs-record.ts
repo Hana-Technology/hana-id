@@ -14,6 +14,13 @@
 // people of the program review (docs/program-review.md, once piece C adds it) have read what changed, in the same PR as
 // their note. docs/operations.md "Sodax upgrade watch" says what to do when the check fails.
 //
+// Besides the programs a user's transaction names, the record holds the code those programs run the deposit through
+// on the hub (added 2026-12-16 after a draft review found it unwatched): the hub wallet's code (`WalletFactory`'s
+// `implementation()`, a storage slot the owner Safe can change in one transaction, which every user's hub wallet
+// delegates to), the sodaUSDC vault the USDC bridge runs on, and the six hub asset tokens (UUPS proxies owned by the
+// hub asset manager, which the Safe upgrades through it). Core's reviewed calls name every record they rely on in
+// their `code` (packages/core/src/reviewed-programs.ts), the delivering asset manager on the other chain included.
+//
 // The partner fee row (piece D, D1089) rests on the `sodax-intents` implementation and code hash below: core's
 // SODAX_FEE_READING pins the same two values (packages/core/test/reviewed-programs.test.ts holds them equal), so a new
 // value here changes that pin in the same PR, after the two people have read the new code's fee lines.
@@ -114,7 +121,36 @@ export interface StellarContractRecord {
   readonly adminAccount: StellarAccountRules | null;
 }
 
-export type ProgramRecord = EvmProxyRecord | SafeRecord | StellarContractRecord;
+/**
+ * Code with no upgrade path of its own, that a recorded program names in a storage slot: the hub wallet's code, which
+ * the wallet factory's slot 0 (`implementation()`) names and every user's hub wallet (a `MinimalWalletProxy`) delegates
+ * to on each call. What can change is the slot (the owner Safe's `updateWalletImplementation`, one transaction), and
+ * the check reads it. The slot's meaning is the holder's code, which the holder's own record watches. Addresses
+ * lowercase.
+ */
+export interface EvmPointedCodeRecord {
+  readonly kind: 'evm-pointed-code';
+  readonly id: string;
+  readonly name: string;
+  readonly network: 'sonic' | 'base';
+  /** The recorded proxy whose storage names the code (its `proxy` address). */
+  readonly holder: string;
+  /** The holder's storage slot that holds the code's address. */
+  readonly slot: string;
+  /** The address the slot holds. */
+  readonly implementation: string;
+  /** keccak256 of its runtime code. */
+  readonly implementationCodeHash: string;
+  /**
+   * The opcodes in its code that would give it an upgrade path (DELEGATECALL, CALLCODE: run other code as itself;
+   * SELFDESTRUCT: be replaced): none. The check reads them from the code on every run (a value here is a change).
+   */
+  readonly upgradeOpcodes: readonly string[];
+  /** How "no upgrade path" was proven (for the two people; not compared). */
+  readonly immutable: string;
+}
+
+export type ProgramRecord = EvmProxyRecord | SafeRecord | EvmPointedCodeRecord | StellarContractRecord;
 
 export interface ReviewedProgramRecord {
   readonly networks: { readonly sonic: EvmNetworkRecord; readonly base: EvmNetworkRecord; readonly stellar: StellarNetworkRecord };
@@ -142,7 +178,21 @@ const SAFE_OWNERS = [
   '0x9920c45570dc76acb48b215308b7d3791e3518ce',
 ] as const;
 
-const proxy = (r: Omit<EvmProxyRecord, 'kind' | 'owner' | 'eip1967Admin' | 'eip1967Beacon'>): EvmProxyRecord => ({ kind: 'evm-proxy', ...r, owner: SODAX_SAFE, eip1967Admin: ZERO_ADDRESS, eip1967Beacon: ZERO_ADDRESS });
+/** The hub asset manager's proxy on Sonic: the owner of every hub asset token. */
+const HUB_ASSET_MANAGER = '0x60c5681bd1db4e50735c4ca3386005a4ba4937c0';
+/** The hub wallet factory's proxy on Sonic: its slot 0 names the hub wallet's code. */
+const HUB_WALLET_FACTORY = '0xa0ed3047d358648f2c0583b415cffca571fdb544';
+/** The hub asset tokens' implementation and its runtime code hash (one for all six; read 2026-12-16, both providers). */
+const HUB_ASSET_IMPLEMENTATION = '0xaecbee3f1e3dfdf819357a4537da8d00f4140f07';
+const HUB_ASSET_IMPLEMENTATION_CODE_HASH = '0x4e1035f904911a8d2d7c7ac43de6903ca9577b85589a3c702faf1ed910dc62c0';
+/** The hub asset tokens' own proxy code: two 163-byte builds, one for the EURC pair and one for the other four. */
+const HUB_ASSET_PROXY_CODE_HASH = '0xe02035ad941394e94fb4c4997c7d582c39e9248a55320e87003b248cb2b8f442';
+const HUB_ASSET_EURC_PROXY_CODE_HASH = '0x60e4e91a18d9ef4bc48f6a6145691777fcc03c6f805c59455d69c23fd808d6a6';
+
+const proxy = (r: Omit<EvmProxyRecord, 'kind' | 'owner' | 'eip1967Admin' | 'eip1967Beacon'> & { owner?: string }): EvmProxyRecord => ({ kind: 'evm-proxy', ...r, owner: r.owner ?? SODAX_SAFE, eip1967Admin: ZERO_ADDRESS, eip1967Beacon: ZERO_ADDRESS });
+/** A hub asset token on Sonic: a UUPS proxy owned by the hub asset manager (the Safe upgrades it through `upgradeToken`). */
+const hubAsset = (r: { id: string; name: string; proxy: string; proxyCodeHash: string }): EvmProxyRecord =>
+  proxy({ ...r, network: 'sonic', implementation: HUB_ASSET_IMPLEMENTATION, implementationCodeHash: HUB_ASSET_IMPLEMENTATION_CODE_HASH, owner: HUB_ASSET_MANAGER });
 const safe = (network: 'sonic' | 'base'): SafeRecord => ({
   kind: 'evm-safe',
   id: `sodax-owner-safe-${network}`,
@@ -174,7 +224,8 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord = {
       kind: 'evm',
       name: 'Base',
       chainId: 8453,
-      // Base: 2 s a block.
+      // Base: about 0.2 s a block between the reads of 2026-12-15 and 2026-12-16 (614,289 blocks in 34 hours), so 60
+      // blocks is about 12 s, not the two minutes first meant: stricter, left as it is.
       maxHeightGap: 60,
       providers: [
         { url: 'https://mainnet.base.org', operator: 'Coinbase (Base)' },
@@ -207,7 +258,7 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord = {
       id: 'sodax-hub-asset-manager',
       name: 'Sodax Hub Asset Manager',
       network: 'sonic',
-      proxy: '0x60c5681bd1db4e50735c4ca3386005a4ba4937c0',
+      proxy: HUB_ASSET_MANAGER,
       proxyCodeHash: ERC1967_PROXY_CODE_HASH,
       implementation: '0xe2cac39dc98b690e96aa0926ed48dbc8933b427b',
       implementationCodeHash: '0x63232785591059f647154aa606ca0e551a6876c277282ef506d587b992ebd8ca',
@@ -216,11 +267,39 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord = {
       id: 'sodax-hub-wallet-factory',
       name: 'Sodax Hub Wallet Factory',
       network: 'sonic',
-      proxy: '0xa0ed3047d358648f2c0583b415cffca571fdb544',
+      proxy: HUB_WALLET_FACTORY,
       proxyCodeHash: ERC1967_PROXY_CODE_HASH,
       implementation: '0x0b45be992010f95d428c03cc67751827ed65cf9a',
       implementationCodeHash: '0xaaebc7a3da6ecbfda790ee44d350b042dc2d4ffbf74ef8af25a27a93a5537492',
     }),
+    {
+      kind: 'evm-pointed-code',
+      id: 'sodax-hub-wallet',
+      name: 'Sodax hub wallet code',
+      network: 'sonic',
+      holder: HUB_WALLET_FACTORY,
+      slot: '0x0',
+      implementation: '0xb4c26d67f2d35c96e87cc6f074bdc8b1905fb59e',
+      implementationCodeHash: '0xd536175051ea717f333eeb215cd711c02c10fb615654eda98cbbd22267a11084',
+      upgradeOpcodes: [],
+      immutable:
+        'Read 2026-12-16 at Sonic block 84,194,412 from both providers: the 7,502-byte runtime code, disassembled (PUSH data skipped), has no DELEGATECALL, CALLCODE, SELFDESTRUCT, CREATE or CREATE2; its EIP-1967 implementation, admin and beacon slots and its Ownable slot are zero; `proxiableUUID()` reverts. `implementation()` on the factory (eth_call) answers its slot 0 at the same block.',
+    },
+    proxy({
+      id: 'sodax-usdc-vault',
+      name: 'Sodax sodaUSDC vault',
+      network: 'sonic',
+      proxy: '0xabbb91c0617090f0028bdc27597cd0d038f3a833',
+      proxyCodeHash: ERC1967_PROXY_CODE_HASH,
+      implementation: '0xba5208c1ee558c8e150bf9a0cf6cc4b43cdbbee8',
+      implementationCodeHash: '0xcffb91133a26bf7c50a64a0dd68838a864fa8d0417ca6e27e22a8bbf744b3d22',
+    }),
+    hubAsset({ id: 'sodax-hub-asset-base-eth', name: 'Sodax hub asset: Base ETH', proxy: '0x70178089842be7f8e4726b33f0d1569db8021faa', proxyCodeHash: HUB_ASSET_PROXY_CODE_HASH }),
+    hubAsset({ id: 'sodax-hub-asset-base-usdc', name: 'Sodax hub asset: Base USDC', proxy: '0x72e852545b024ddcbc5b70c1bcbdaa025164259c', proxyCodeHash: HUB_ASSET_PROXY_CODE_HASH }),
+    hubAsset({ id: 'sodax-hub-asset-base-eurc', name: 'Sodax hub asset: Base EURC', proxy: '0x228615a4e0cb4cb1a8931605301661db2782adb8', proxyCodeHash: HUB_ASSET_EURC_PROXY_CODE_HASH }),
+    hubAsset({ id: 'sodax-hub-asset-stellar-xlm', name: 'Sodax hub asset: Stellar XLM', proxy: '0x8ac68af223907fb1b893086601a3d99e00f2fa9d', proxyCodeHash: HUB_ASSET_PROXY_CODE_HASH }),
+    hubAsset({ id: 'sodax-hub-asset-stellar-usdc', name: 'Sodax hub asset: Stellar USDC', proxy: '0x348007b53f25a9a857ab8ea81ec9e3ccbcf440f2', proxyCodeHash: HUB_ASSET_PROXY_CODE_HASH }),
+    hubAsset({ id: 'sodax-hub-asset-stellar-eurc', name: 'Sodax hub asset: Stellar EURC', proxy: '0x93d5d2382f302fa78350c18b4df3ee0bd09b3945', proxyCodeHash: HUB_ASSET_EURC_PROXY_CODE_HASH }),
     safe('sonic'),
     proxy({
       id: 'sodax-asset-manager-base',
@@ -253,10 +332,14 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord = {
       },
     },
   ],
-  read: { date: '2026-12-15', at: { sonic: 84_106_936, base: 70_631_196, stellar: 66_005_064 }, by: 'check-reviewed-programs sandbox-dev, both providers of each network agreeing (2026-12-15T06:36Z)' },
+  // First read 2026-12-15 (06:36Z: Sonic 84,106,936, Base 70,631,196, Stellar 66,005,064); read again, every record
+  // above, after the hub wallet's code, the vault and the hub assets were added (the values below).
+  read: { date: '2026-12-16', at: { sonic: 84_194_639, base: 71_245_485, stellar: 66_029_633 }, by: 'check-reviewed-programs sandbox-dev, both providers of each network agreeing (2026-12-16T16:43Z)' },
   sources: [
     'https://unpkg.com/@sodax/types@2.2.0/dist/chains/chains.js',
     'https://unpkg.com/@sodax/types@2.2.0/dist/common/constants.js',
     'https://docs.sodax.com/developers/deployments/mainnet',
+    // The vault and the hub assets (`tokens.js`: each token's `hubAsset`, and the sodaUSDC `vault`).
+    'https://unpkg.com/@sodax/types@2.2.0/dist/chains/tokens.js',
   ],
 };

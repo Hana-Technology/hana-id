@@ -3058,7 +3058,9 @@ D881's reused lines. **No user reaches it** before sandbox-dev's switch-on (the 
   **Add a backup?**, the box "Your wallet in {App} at {address}" (not "Signed in to": the offer can show at `leave`,
   before the chain step has finished), W13 or W14, **Add Google as backup**, **Add email as backup** (when the app has
   email), **Not now** and, from the second showing, **Don't ask again**. At `leave`, a tap on Add Google or Add email
-  keeps the offer, its buttons off (a disabled `.jp-provider` fades as a disabled `.jp-btn` does, `css/base.css`),
+  keeps the offer, its buttons off (a disabled `.jp-provider` fades as a disabled `.jp-btn` does, `css/base.css`;
+  the style is global, so it also fades the main sign-in screen's provider buttons while a tap is handled and the
+  link task's button),
   with **"Adding your backup…"** (`BACKUP_TEXT.adding`, D1090) in a polite status
   line (`#backup-wait`, rendered while empty from the start, never `display: none`, filled on the tap) until the vault's `done` brings the next
   screen or its `stop` the error; the wait reads on that screen, not the plain "Finishing sign-in…" one. Never after

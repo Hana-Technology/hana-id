@@ -1768,20 +1768,27 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
   const offerDueHere = (): boolean => backupOfferDue(readBackupSeen(deps.tickets), now());
   /** What this browser remembered of the offer before this window showed it (`undefined`: not shown here). */
   let seenBefore: BackupSeen | null | undefined;
+  /** The record exactly as this window last wrote it (null: nothing written here). */
+  let wroteSeen: string | null = null;
   /** Records that the offer was shown now (and "Don't ask again" when chosen). Storage refused: it may be shown again. */
   const noteOffer = (never: boolean): void => {
     try {
       const seen = readBackupSeen(deps.tickets);
       if (seenBefore === undefined) seenBefore = seen;
-      deps.tickets?.setItem(BACKUP_OFFER_KEY, JSON.stringify({ at: now(), n: (seen?.n ?? 0) + (never ? 0 : 1), never }));
+      const record = JSON.stringify({ at: now(), n: (seen?.n ?? 0) + (never ? 0 : 1), never });
+      deps.tickets?.setItem(BACKUP_OFFER_KEY, record);
+      wroteSeen = record;
     } catch {
       // The next sign-in in this browser may offer it again.
     }
   };
   /** D1090: the offer is taken back as never shown this time (a backup chosen, nothing added), so it comes back next time. */
   const unnoteOffer = (): void => {
-    if (seenBefore === undefined) return;
+    if (seenBefore === undefined || wroteSeen === null) return;
     try {
+      // Only this window's own record is taken back: another window may have written since (its "Don't ask again"
+      // above all), and a record that says never is never undone here.
+      if (deps.tickets?.getItem(BACKUP_OFFER_KEY) !== wroteSeen || readBackupSeen(deps.tickets)?.never !== false) return;
       if (seenBefore === null) deps.tickets?.removeItem(BACKUP_OFFER_KEY);
       else deps.tickets?.setItem(BACKUP_OFFER_KEY, JSON.stringify(seenBefore));
     } catch {
@@ -1805,7 +1812,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         { class: 'panel', attrs: { id: 'backup-not-added' } },
         d.h('h1', {}, title),
         alert(d, 'warning', { class: 'note', attrs: { role: 'alert', id: 'backup-not-added-what' } }, BACKUP_TEXT.notAdded),
-        d.h('div', { class: 'actions' }, closeButton('backup-close')),
+        d.h('div', { class: 'actions' }, closeButton('backup-close', 'Close', true)),
       ),
     );
     notice = 'backup_not_added';
@@ -2422,12 +2429,14 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
   let waitingOther = 'that account';
 
   /** The panel's close button: ends the follow-up mode and closes the window. */
-  function closeButton(id: string, label = 'Close'): HTMLElement {
+  /** `share`: the sign-in's own finish, so D411's `at_login` email sheet still comes after it (closeOrShare). */
+  function closeButton(id: string, label = 'Close', share = false): HTMLElement {
     const b = d.h('button', { class: `primary ${BTN.primary} jp-btn-lg`, attrs: { type: 'button', id } }, label);
     b.addEventListener('click', () => {
       endFollow();
       settle('done');
-      win.close();
+      if (share) closeOrShare(win, rid, now());
+      else win.close();
     });
     return b;
   }

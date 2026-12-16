@@ -14,6 +14,7 @@ import { EMAIL_ENTRY_PREFIX, readEmailContext } from '../../src/auth/email-stora
 import { EMAIL_PATH } from '../../src/auth/login-page.ts';
 import { LOGIN_ENTRY_PREFIX, storeLoginEntry } from '../../src/auth/login-storage.ts';
 import { linkAccountChallenge } from '../../src/auth/passkey-device.ts';
+import { SHARE_PATH, markEmailShare } from '../../src/auth/share-handoff.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { CLIENT_ID, ENV, FakeWindow, PARTNER, PK, type RemoteWindow, asWindow, flush, pageText, remoteWindow, resetDom, vaultAcks } from './helpers.ts';
 import { SoftAuthenticator, domError } from './passkey-helpers.ts';
@@ -65,7 +66,8 @@ interface Setup {
 const slots = new Map<string, RelayCiphertext>();
 
 /** /login/email in follow-up mode from `next` (as the passkey step hands it over), in an env whose build has passkeys. */
-function setup(o: { next?: number; credentials?: SoftAuthenticator | null; win?: FakeWindow; keys?: { relayId: string; relayKey: Uint8Array; followKey: Uint8Array }; serverNow?: number; context?: Record<string, unknown>; now?: () => number } = {}): Setup {
+function setup(o: { next?: number; credentials?: SoftAuthenticator | null; win?: FakeWindow; keys?: { relayId: string; relayKey: Uint8Array; followKey: Uint8Array }; serverNow?: number; context?: Record<string, unknown>; now?: () => number; at?: number } = {}): Setup {
+  const at = o.at ?? NOW;
   const sessionPublicKey = crypto.getRandomValues(new Uint8Array(32));
   const salt = crypto.getRandomValues(new Uint8Array(32));
   const expiresAtMs = 1_900_000_000_000;
@@ -82,7 +84,7 @@ function setup(o: { next?: number; credentials?: SoftAuthenticator | null; win?:
       EMAIL_ENTRY_PREFIX + relayId,
       JSON.stringify({
         v: 1,
-        createdAt: NOW,
+        createdAt: at,
         c: {
           pk: PK,
           appName: 'Partner App',
@@ -105,7 +107,7 @@ function setup(o: { next?: number; credentials?: SoftAuthenticator | null; win?:
       }),
     );
   }
-  storeLoginEntry(win.sessionStorage, relayId, Uint8Array.from(relayKey), NOW, undefined, { followKey: Uint8Array.from(followKey), clientId: CLIENT_ID, home: relayId, next: o.next ?? 2 });
+  storeLoginEntry(win.sessionStorage, relayId, Uint8Array.from(relayKey), at, undefined, { followKey: Uint8Array.from(followKey), clientId: CLIENT_ID, home: relayId, next: o.next ?? 2 });
   const issuer = {
     start: vi.fn(),
     startLink: vi.fn(async () => ({ challengeId: CID, expiresAtMs: NOW + 600_000, resendAfterMs: NOW + 30_000 })),
@@ -133,7 +135,7 @@ function setup(o: { next?: number; credentials?: SoftAuthenticator | null; win?:
     issuer: issuer as unknown as EmailApi,
     api: api as never,
     tickets: window.localStorage,
-    now: o.now ?? (() => NOW),
+    now: o.now ?? (() => at),
     setTimeout: (fn, ms) => setTimeout(fn, Math.min(ms, 5)),
     clearTimeout: () => {},
     credentials: o.credentials === null ? null : device,
@@ -525,6 +527,40 @@ describe('a backup chosen, nothing added (D1090)', () => {
     await vi.waitFor(() => expect(notAdded()?.textContent).toBe(NOT_ADDED));
     expect(readBackupSeen(window.localStorage)).toEqual(shownBefore);
     expect(backupOfferDue(readBackupSeen(window.localStorage), NOW)).toBe(true);
+  });
+
+  it('Close goes on to the sharing sheet when the sign-in is marked for it (D411), as the finishes it replaces do', async () => {
+    const s = await onOffer();
+    markEmailShare(s.win.sessionStorage, s.relayId, NOW);
+    click('backup-google');
+    await s.vaultSays(4, { t: 'done', banners: [], noBackup: true });
+    await vi.waitFor(() => expect(notAdded()?.textContent).toBe(NOT_ADDED));
+    click('backup-close');
+    expect(s.win.location.assigned).toEqual([`${SHARE_PATH}?from=login`]);
+    expect(s.win.closed).toBe(false);
+  });
+
+  it('two windows: another window’s Don’t ask again (or newer showing) written meanwhile is never taken back', async () => {
+    for (const later of ['never', 'shown'] as const) {
+      resetDom();
+      window.localStorage.setItem(BACKUP_OFFER_KEY, JSON.stringify(shownBefore));
+      const first = await onOffer();
+      click('backup-google');
+      // A second window of this browser, a week on: its offer (the second showing here, so with Don't ask again).
+      const second = setup({ at: NOW + BACKUP_OFFER_EVERY_MS });
+      await second.vaultSays(2, leaveWith(true));
+      await vi.waitFor(() => expect(second.page.stage).toBe('backup_offer'));
+      if (later === 'never') {
+        click('backup-never');
+        await vi.waitFor(() => expect(second.win.closed).toBe(true));
+      }
+      const written = window.localStorage.getItem(BACKUP_OFFER_KEY);
+      expect(readBackupSeen(window.localStorage)).toEqual({ at: NOW + BACKUP_OFFER_EVERY_MS, n: 3, never: later === 'never' });
+      // The first window's choice ends with nothing added: its own record is gone already, so nothing is put back.
+      await first.vaultSays(4, { t: 'done', banners: [], noBackup: true });
+      await vi.waitFor(() => expect(first.page.notice).toBe('backup_not_added'));
+      expect(window.localStorage.getItem(BACKUP_OFFER_KEY)).toBe(written);
+    }
   });
 
   it('a plain `done` (a backup came some other way meanwhile): the plain finish, no line, the offer counted as shown', async () => {

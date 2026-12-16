@@ -4233,7 +4233,7 @@ entry without its signed review counts as absent.
   on, both asset managers, the hub programs and their settings, the hub wallet's code, the message layer and its
   validators, its hub assets, the vault for a bridge, the owner Safes), what it still waits on and its
   review. `isSignedReview(review, entry, notes)` takes a review only signed by `PROGRAM_SIGNER` (the Tech Lead, the
-  only signer; a record naming a `second` person is refused, and an optional `agentRecheck` note, an independent
+  only signer; a record with any key but `ProgramReview`'s, a `second` or `reviewer` included, is refused, and an optional `agentRecheck` note, an independent
   agent's re-read, must be non-empty text when present and never signs), an ISO date, the entry's own id, program and `code` records, its note at
   `reviewNotePath` (`docs/program-reviews/<partner>/<date>-<entry>.md`) with a non-zero sha-256 that the checked-in
   notes table `PROGRAM_REVIEW_NOTES` holds for that path, and a decision; `isLiveReviewedCall` also needs `waitsOn`

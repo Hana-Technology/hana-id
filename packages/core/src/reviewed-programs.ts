@@ -239,13 +239,15 @@ const SHA256_HEX = /^[0-9a-f]{64}$/u;
 const ZERO_SHA256 = '0'.repeat(64);
 const DECISION = /^D\d+$/u;
 const hasOwn = (o: object, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k);
+/** Every key a review record may have (ProgramReview's): any other key, a `second` or a `reviewer` included, is no review. */
+const REVIEW_KEYS: ReadonlySet<string | symbol> = new Set(['signer', 'agentRecheck', 'date', 'note', 'noteSha256', 'decision', 'entry', 'program', 'code', 'fees'] satisfies (keyof ProgramReview)[]);
 
 /** Where an entry's review note must be: the partner's folder, named by the review's date and the entry's id. */
 export const reviewNotePath = (entry: Pick<ReviewedProgramCall, 'id' | 'partner'>, date: string): string => `docs/program-reviews/${entry.partner.toLowerCase()}/${date}-${entry.id}.md`;
 
 /**
- * Whether `review` is a whole signed record of `entry`: signed by PROGRAM_SIGNER and naming no second person (no
- * `second` field), any `agentRecheck` a non-empty string (it never signs), an ISO date, the entry's own id, program
+ * Whether `review` is a whole signed record of `entry`: signed by PROGRAM_SIGNER, with no key but ProgramReview's (so
+ * it names no second person: a `second` or `reviewer` field is refused), any `agentRecheck` a non-empty string (it never signs), an ISO date, the entry's own id, program
  * and upgrade-watch records, its note at `reviewNotePath` with a non-zero sha256 that `notes` (the checked-in notes,
  * PROGRAM_REVIEW_NOTES) holds for that path, and a decision. Anything less (null included) is no review.
  */
@@ -254,7 +256,7 @@ export function isSignedReview(review: ProgramReview | null | undefined, entry: 
   const recheck: unknown = review.agentRecheck;
   return (
     review.signer === PROGRAM_SIGNER &&
-    !hasOwn(review, 'second') &&
+    Reflect.ownKeys(review).every((k) => REVIEW_KEYS.has(k)) &&
     (recheck === undefined || (typeof recheck === 'string' && recheck.trim() !== '')) &&
     typeof review.date === 'string' &&
     ISO_DATE.test(review.date) &&

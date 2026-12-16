@@ -246,7 +246,7 @@ describe('the review gate', () => {
   it('takes only a whole record of the entry itself, signed by the Tech Lead, with its note in the checked-in table', () => {
     expect(PROGRAM_SIGNER).toBe('Ting Tze Chuen');
     expect(isSignedReview(TEST_REVIEW, E0, TEST_NOTES)).toBe(true);
-    const broken: readonly Partial<Record<keyof ProgramReview | 'second' | 'reviewer', unknown>>[] = [
+    const broken: readonly Partial<Record<keyof ProgramReview | 'second' | 'reviewer' | 'approvedBy', unknown>>[] = [
       { signer: 'Another person' }, // anyone but the Tech Lead
       { signer: 'An agent' },
       { signer: 'ting tze chuen' },
@@ -254,6 +254,9 @@ describe('the review gate', () => {
       { second: 'Another person' }, // a record naming a second person (the old two-person shape)
       { second: 'Ting Tze Chuen' },
       { signer: undefined, reviewer: 'Ting Tze Chuen', second: 'Another person' }, // the old shape whole
+      { reviewer: 'Someone' }, // any key a review doesn't have, beside a whole signed record
+      { approvedBy: 'Another person' },
+      { second: undefined }, // present, even empty
       { agentRecheck: '' }, // a re-check, when given, says what it re-read
       { agentRecheck: '   ' },
       { agentRecheck: 1 },
@@ -273,6 +276,10 @@ describe('the review gate', () => {
       { code: [...E0.code].reverse() },
     ];
     for (const b of broken) expect(isSignedReview({ ...TEST_REVIEW, ...b } as ProgramReview, E0, TEST_NOTES), JSON.stringify(b)).toBe(false);
+    // Only ProgramReview's own keys: a hidden or symbol key is refused too; `fees` and `agentRecheck` are allowed.
+    expect(isSignedReview(Object.defineProperty({ ...TEST_REVIEW }, 'second', { value: 'Another person', enumerable: false }), E0, TEST_NOTES)).toBe(false);
+    expect(isSignedReview({ ...TEST_REVIEW, [Symbol('second')]: 'Another person' } as ProgramReview, E0, TEST_NOTES)).toBe(false);
+    expect(isSignedReview({ ...TEST_REVIEW, agentRecheck: 'Re-read every source.', fees: { implementation: SODAX_FEE_READING.implementation, implementationCodeHash: SODAX_FEE_READING.implementationCodeHash } }, E0, TEST_NOTES)).toBe(true);
     expect(isSignedReview(null, E0)).toBe(false);
     expect(isSignedReview(undefined, E0)).toBe(false);
   });

@@ -66,7 +66,10 @@ async function within<T>(f: (signal: AbortSignal) => Promise<T>, ms: number, lat
     }, ms);
   });
   try {
-    return await Promise.race([f(ctrl.signal).catch(() => late), timeout]);
+    // A source that throws before it returns a promise counts as no answer too, so this never rejects: the slot never
+    // sticks on "Checking…" and Approve's re-check always answers.
+    const answer = new Promise<T>((resolve) => resolve(f(ctrl.signal))).catch(() => late);
+    return await Promise.race([answer, timeout]);
   } finally {
     clearTimeout(timer);
     outer.removeEventListener('abort', onOuter);

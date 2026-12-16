@@ -246,6 +246,8 @@ export function agreeTokenReads(send: SolanaTokenSend, keys: readonly string[], 
   if (vb.kind === 'cannot') return { kind: 'unavailable', why: vb.why };
   const again = (): SolanaTokenAgreement => (retried ? { kind: 'disagree' } : { kind: 'retry', minContextSlot: Math.max(a.slot, b.slot, a.beforeSlot, b.beforeSlot) });
   if (ra !== rb) return again();
+  // Both lost returned above; this only narrows the kind for what follows.
+  if (ra === 'lost') return { kind: 'lost' };
   // The user's own two accounts, byte for byte, before (and after, when both ran it).
   const own = [W.user, W.source];
   if (own.some((i) => !sameAccount(a.before[i] ?? null, b.before[i] ?? null))) return again();

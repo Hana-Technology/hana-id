@@ -57,8 +57,10 @@ interface Scripted extends SolanaTestRunSource {
   checks: SolanaTokenCheckRequest[];
   plainRuns: number;
 }
-/** A source answering token checks in turn from `answers` (the last repeats; 'never' never answers). */
-function scripted(...answers: (SolanaTokenCheck | 'never')[]): Scripted {
+type Answer = SolanaTokenCheck | 'never' | 'throws' | 'rejects';
+/** A source answering token checks in turn from `answers` (the last repeats; 'never' never answers; 'throws' throws
+ * before returning a promise; 'rejects' returns a rejected one). */
+function scripted(...answers: Answer[]): Scripted {
   const s: Scripted = {
     name: 'scripted',
     checks: [],
@@ -70,7 +72,9 @@ function scripted(...answers: (SolanaTokenCheck | 'never')[]): Scripted {
     recheck: () => Promise.resolve('ok'),
     tokenCheck(req) {
       s.checks.push(req);
-      const a = answers[Math.min(s.checks.length - 1, answers.length - 1)] as SolanaTokenCheck | 'never';
+      const a = answers[Math.min(s.checks.length - 1, answers.length - 1)] as Answer;
+      if (a === 'throws') throw new Error('a source that throws');
+      if (a === 'rejects') return Promise.reject(new Error('a source that rejects'));
       return a === 'never' ? new Promise(() => undefined) : Promise.resolve(a);
     },
   };
@@ -297,6 +301,37 @@ describe('didn’t agree, or couldn’t check: Approve off, “Check again” (D
     await vi.advanceTimersByTimeAsync(0);
     expect(slot()?.textContent).toContain(TOKEN_CHECK_TEXT.couldntCheck);
     expect(again()).toBeNull();
+    expect(await tryApprove(r)).toBe(false);
+  });
+});
+
+describe('a source that throws or rejects: “couldn’t check”, never stuck on “Checking…”', () => {
+  it.each(['throws', 'rejects'] as const)('the check %s: “couldn’t check” with “Check again”, Approve off', async (how) => {
+    const source = scripted(how, EXACT_OLD);
+    start(ON, source);
+    const r = request();
+    send(r);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(slot()?.textContent).toContain(TOKEN_CHECK_TEXT.couldntCheck);
+    expect(again()).not.toBeNull();
+    arm();
+    expect(primary()?.disabled).toBe(true);
+    expect(await tryApprove(r)).toBe(false);
+    click(again());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await tryApprove(r)).toBe(true);
+  });
+
+  it.each(['throws', 'rejects'] as const)('Approve’s re-check %s: the press does not go through; “couldn’t check”', async (how) => {
+    start(ON, scripted(EXACT_OLD, how));
+    const r = request();
+    send(r);
+    await vi.advanceTimersByTimeAsync(RECHECK_AFTER_MS + 1);
+    arm();
+    click(primary());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(results()).toEqual([]);
+    expect(slot()?.textContent).toContain(TOKEN_CHECK_TEXT.couldntCheck);
     expect(await tryApprove(r)).toBe(false);
   });
 });

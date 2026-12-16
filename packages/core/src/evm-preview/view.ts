@@ -255,6 +255,12 @@ function notOnlyABalance(decoded: Extract<DecodedApproval, { kind: 'evm_tx' }>):
 
 const one = (level: PreviewLine['level'], code: PreviewLineCode): PreviewView => ({ basis: 'estimate', complete: false, rows: [], permissions: [], lines: [{ level, code }] });
 
+/**
+ * Phase 5: the amber "couldn't try this out first" view on its own. Approve's re-check shows it on any window when the
+ * transaction itself now stops the run (the security review of PR 455: it can't switch the re-check off).
+ */
+export const notTriedView = (): PreviewView => one('warning', 'not_tried');
+
 /** Phase 5: the double-check's view when it has nothing to say (a new object each time, like `one`'s). */
 const silent = (): PreviewView => ({ basis: 'estimate', complete: false, rows: [], permissions: [], lines: [] });
 
@@ -372,7 +378,10 @@ export function previewView(summary: ApprovalSummary, decoded: DecodedApproval, 
     // Phase 5: silent unless the run did more than the card promises (its raw readings, not the rows above); then the
     // red lines, and the rows and permissions under them, as beside a "maybe more" card.
     const { moreLeaving, moreAllowed } = cardMismatch(card.promise, run);
-    if (!moreLeaving && !moreAllowed) return silent();
+    // A partial run (both providers saw a change it couldn't read: an item's owner, a log it can't attribute) can't
+    // vouch for the card either: the amber line, as when a token it nominated can't be read (the security review of
+    // PR 455), never silence.
+    if (!moreLeaving && !moreAllowed) return run.kind === 'partial' ? one('warning', 'not_tried') : silent();
     if (moreLeaving) lines.push({ level: 'danger', code: 'more_leaving' });
     if (moreAllowed) lines.push({ level: 'danger', code: 'more_allowed' });
   }

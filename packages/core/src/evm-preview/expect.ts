@@ -157,12 +157,19 @@ export function cardMismatch(promise: readonly CardPromise[], run: Extract<Previ
   let coin = 0n;
   const tokens = new Map<string, bigint>();
   const items = new Map<string, bigint>();
+  // Per collection, the items the card lets leave: its own count (balanceOf(user), read when its log named it) may fall
+  // by as many when an item's owner couldn't be read and the count stayed a delta (the security review of PR 455: no
+  // false red for the honest send), never by more.
+  const byCollection = new Map<string, bigint>();
   const allowances = new Map<string, Extract<CardPromise, { kind: 'allowance' }>>();
   const operators = new Set<string>();
   for (const p of promise) {
     if (p.kind === 'coin_out') coin += p.units;
     else if (p.kind === 'token_out') add(tokens, lower(p.token), p.units);
-    else if (p.kind === 'item_out') add(items, itemKey(p.collection, p.id), p.units);
+    else if (p.kind === 'item_out') {
+      add(items, itemKey(p.collection, p.id), p.units);
+      add(byCollection, lower(p.collection), p.units);
+    }
     else if (p.kind === 'allowance') allowances.set(allowKey(p.token, p.spender), p);
     else operators.add(allowKey(p.collection, p.operator));
   }
@@ -171,7 +178,7 @@ export function cardMismatch(promise: readonly CardPromise[], run: Extract<Previ
   for (const d of run.deltas) {
     // The coin's reading includes the fee the run charged: only what left beyond it counts.
     const left = d.asset.kind === 'native' ? d.before - d.after - run.feePaidWei : d.before - d.after;
-    const may = d.asset.kind === 'native' ? coin : (tokens.get(lower(d.asset.token)) ?? 0n);
+    const may = d.asset.kind === 'native' ? coin : (tokens.get(lower(d.asset.token)) ?? 0n) + (byCollection.get(lower(d.asset.token)) ?? 0n);
     if (left > may) moreLeaving = true;
   }
   for (const i of run.items) {

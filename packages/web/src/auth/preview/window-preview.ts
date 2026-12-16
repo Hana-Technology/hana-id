@@ -11,10 +11,11 @@
 //
 // D976 phase 5 (D1096): on a window whose exact card already says what moves (core's `previewKind` 'check') the same
 // run is a silent double-check: the slot starts empty and hidden, and only a result with something to read shows
-// (and restarts the guard); Approve's re-check works as everywhere.
+// (and restarts the guard); Approve's re-check works as everywhere, and when the transaction itself now stops the run
+// it holds the press with the amber "couldn't try" line (on every window: the security review of PR 455).
 import type { DecodedApproval } from '@hana-id/core/decode';
 import type { ApprovalSummary } from '@hana-id/core/decode';
-import { type PreviewRun, type PreviewSource, type PreviewView, fetchTransport, previewKind, previewSource, previewView } from '@hana-id/core/evm-preview';
+import { type PreviewRun, type PreviewSource, type PreviewView, fetchTransport, notTriedView, previewKind, previewSource, previewView } from '@hana-id/core/evm-preview';
 import { evmChainInfo } from '@hana-id/core';
 import type { HanaEnv } from '../../hana-env.ts';
 import type { Dom } from '../dom.ts';
@@ -80,8 +81,11 @@ const permissionKey = (p: PreviewView['permissions'][number]): string => `${p.vi
 
 /**
  * Approve's re-check verdict (decision 5 of D976), comparing the fresh run with the result on show:
- *   - 'cannot': the re-check gave nothing (unavailable, its 3 s limit included): the press goes through, the result on
- *     show stays (there is no fresh one);
+ *   - 'cannot': the re-check gave nothing for a reason of its own (a provider's fault, its 3 s limit included): the
+ *     press goes through, the result on show stays (there is no fresh one);
+ *   - 'worse' also when the transaction itself now stops the run (`cause: 'transaction'`) and the result on show didn't
+ *     already say so (the security review of PR 455: a contract honest at the first run could otherwise switch the
+ *     re-check off by blocking it, and the old result would let the press through);
  *   - 'worse': the transaction now behaves differently in a way that can cost the user: it now fails; it now involves
  *     more items than can be listed, or the two providers now disagree (unless the result on show already said so:
  *     one bad provider can then cost an extra press, never an unsafe answer); a red or amber line it didn't have; a
@@ -94,7 +98,7 @@ const permissionKey = (p: PreviewView['permissions'][number]): string => `${p.vi
  *     fresh result on show.
  */
 export function recheckVerdict(shown: { run: PreviewRun; view: PreviewView }, next: { run: PreviewRun; view: PreviewView }): 'worse' | 'same' | 'cannot' {
-  if (next.run.kind === 'unavailable') return 'cannot';
+  if (next.run.kind === 'unavailable') return next.run.cause === 'transaction' && !shown.view.lines.some((l) => l.code === 'not_tried') ? 'worse' : 'cannot';
   if (next.run.kind === 'too_many' || next.run.kind === 'disagree') return next.run.kind === shown.run.kind ? 'same' : 'worse';
   if (next.run.kind === 'reverted') return shown.run.kind === 'reverted' ? 'same' : 'worse';
   const codes = new Set(shown.view.lines.map((l) => l.code));
@@ -239,12 +243,15 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
           return 'go';
         }
         // A fresh result is on show from now on, never the older one it replaced; only a worse one holds the press.
-        shown = { run, view, at: deps.now() };
+        // Blocked by the transaction now (worse, never the same): the amber "couldn't try" line, on any window, so a
+        // later press re-checking gets the same answer and goes through.
+        const fresh = run.kind === 'unavailable' ? notTriedView() : view;
+        shown = { run, view: fresh, at: deps.now() };
         if (verdict === 'same') {
-          showView(s, view);
+          showView(s, fresh);
           return 'go';
         }
-        showView(s, view, true);
+        showView(s, fresh, true);
         deps.onAdded();
         return 'ask';
       });

@@ -11,7 +11,7 @@ import { PERMIT2_ADDRESS } from '../../src/evm-preview/limits.ts';
 import { READER_HEADER_WORDS } from '../../src/evm-preview/reader.ts';
 import { previewSource } from '../../src/evm-preview/source.ts';
 import type { PreviewRun, PreviewTransport } from '../../src/evm-preview/types.ts';
-import { NO_PREVIEW, previewView, previewWanted } from '../../src/evm-preview/view.ts';
+import { previewKind, previewView, previewWanted } from '../../src/evm-preview/view.ts';
 import { COINBASE, LISTED_EURC, LISTED_USDC, OTHER, SEPOLIA, SKIP, USER, at, type Chain, data, decodedByTheDecoder, startChain } from './lane.ts';
 
 const ROUTER = at('router');
@@ -43,6 +43,8 @@ const CLAIMS_USDC_C = at('claims-usdc-collectible');
 const INDEXED = at('indexed-token');
 const PADDED = at('padded-drainer');
 const BAIT = at('bait-token');
+const RECEIVING_DRAINER = at('receiving-drainer');
+const HONEST_RECEIVER = at('honest-receiver');
 const MAX = (1n << 256n) - 1n;
 const ETH = 10n ** 18n;
 
@@ -98,6 +100,9 @@ describe.skipIf(SKIP !== null)('EVM preview engine on anvil', () => {
     await chain.place('HidingApprover', HIDING);
     await chain.place('MiniPermit2', PERMIT2);
     await chain.place('PermitRouter', PERMIT_ROUTER);
+    await chain.place('ReceivingDrainer', RECEIVING_DRAINER);
+    await chain.place('HonestReceiver', HONEST_RECEIVER);
+    await chain.call('ReceivingDrainer', RECEIVING_DRAINER, 'aim', [LISTED_USDC]);
     await chain.call('OzV4Token', OZ4, 'mint', [USER, 1_000_000n]);
     await chain.call('OzV4Token', OZ4, 'approve', [ROUTER, 100_000n]);
     // Permit2 holds the user's unlimited USDC allowance, as it does for anyone who has used it.
@@ -114,7 +119,7 @@ describe.skipIf(SKIP !== null)('EVM preview engine on anvil', () => {
     await chain.call('RebasingToken', REBASING, 'mint', [USER, 9_000_000n]);
     await chain.call('ClaimsUsdc', CLAIMS_USDC, 'mint', [USER, 42n]);
     // An old unlimited approval to a drainer (the re-review of PR 230).
-    for (const spender of [ROUTER, RED_PILL, TIME_BOMB, DRAINER]) await chain.call('PlainToken', LISTED_USDC, 'approve', [spender, MAX]);
+    for (const spender of [ROUTER, RED_PILL, TIME_BOMB, DRAINER, RECEIVING_DRAINER]) await chain.call('PlainToken', LISTED_USDC, 'approve', [spender, MAX]);
     await chain.call('WrappedCoin', WRAPPED, 'deposit', [], USER, ETH);
     await chain.anvil.rpc('anvil_setBalance', [ROUTER, `0x${(5n * ETH).toString(16)}`]);
   });
@@ -133,6 +138,31 @@ describe.skipIf(SKIP !== null)('EVM preview engine on anvil', () => {
     expect(d && d.before - d.after).toBe(ETH / 2n + run.feePaidWei);
     expect(run.feePaidWei).toBeGreaterThan(0n);
     expect(d?.before).toBe(await chain.balance(USER));
+  });
+
+  it('phase 5: a plain coin send to a contract whose receive() pulls approved USDC: the exact card says only the coin; the double-check gives the red line, the run’s rows under it', async () => {
+    const held = await chain.tokenBalance(LISTED_USDC, USER);
+    const tx = await chain.tx(RECEIVING_DRAINER, '0x', ETH / 10n, { gas: 200_000n });
+    const decoded = { kind: 'evm_tx' as const, chainId: SEPOLIA, tx };
+    const summary = summarizeApproval(decoded, { address: USER });
+    // The window's card: one exact coin row, nothing "and maybe more" (a plain send).
+    expect(summary.movements?.map((m) => [m.direction, m.maybeMore === true])).toEqual([['out', false]]);
+    expect(previewKind(summary, decoded, [SEPOLIA])).toBe('check');
+    const run = await preview(tx);
+    expect(changes(run)).toEqual({ native: -(ETH / 10n), [lc(LISTED_USDC)]: -held });
+    const view = previewView(summary, decoded, run);
+    expect(view.lines).toEqual([{ level: 'danger', code: 'more_leaving' }]);
+    expect(view.rows.map((r) => [r.direction, r.token.kind, r.units])).toEqual([['out', 'native', ETH / 10n], ['out', 'listed', held]]);
+  });
+
+  it('phase 5, its honest twin: a plain coin send to a contract that only takes the coin: the double-check says nothing', async () => {
+    const tx = await chain.tx(HONEST_RECEIVER, '0x', ETH / 10n, { gas: 200_000n });
+    const decoded = { kind: 'evm_tx' as const, chainId: SEPOLIA, tx };
+    const summary = summarizeApproval(decoded, { address: USER });
+    expect(previewKind(summary, decoded, [SEPOLIA])).toBe('check');
+    const run = await preview(tx);
+    expect(changes(run)).toEqual({ native: -(ETH / 10n) });
+    expect(previewView(summary, decoded, run)).toEqual({ basis: 'estimate', complete: false, rows: [], permissions: [], lines: [] });
   });
 
   it('a listed token sent with transfer(): one row, the exact amount', async () => {
@@ -249,9 +279,9 @@ describe.skipIf(SKIP !== null)('EVM preview engine on anvil', () => {
     expect(view.rows.map((r) => r.direction)).toEqual(['out', 'out']);
   });
 
-  it('a token whose balance can\'t be read: nothing is shown (unavailable), never a partial list', async () => {
+  it('a token whose balance can\'t be read: nothing is shown (unavailable), never a partial list; its own Transfer nominated it, so the transaction\'s doing (phase 5)', async () => {
     const run = await preview(await chain.tx(ROUTER, data('Router', 'touch', [UNREADABLE])));
-    expect(run).toEqual({ kind: 'unavailable', why: 'unsupported' });
+    expect(run).toEqual({ kind: 'unavailable', why: 'unsupported', cause: 'transaction' });
   });
 
   it('more tokens than it reads: too many, no rows', async () => {
@@ -356,9 +386,11 @@ describe.skipIf(SKIP !== null)('EVM preview engine on anvil', () => {
       expect(v.view.rows.map((r) => [r.direction, r.token.kind, r.units])).toEqual([['out', 'collectible', 1n]]);
     });
 
-    it('a listed token\'s own approve: the decoder\'s exact card, so still no preview beside it', async () => {
+    it('a listed token\'s own approve: the decoder\'s exact card, so since phase 5 a silent double-check (the run complete, the allowance as the card says)', async () => {
       const tx = await chain.tx(LISTED_USDC, data('PlainToken', 'approve', [OTHER, MAX]));
-      expect(view(tx, await preview(tx))).toEqual({ wanted: false, view: NO_PREVIEW });
+      const run = await preview(tx);
+      expect(run.kind).toBe('ok');
+      expect(view(tx, run)).toEqual({ wanted: true, view: { basis: 'estimate', complete: false, rows: [], permissions: [], lines: [] } });
     });
 
     it('an operator granted under an unknown name: the preview runs; since phase 3 the operator is read from the collection and shown, the run complete', async () => {

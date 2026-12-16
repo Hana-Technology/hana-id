@@ -284,8 +284,14 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
       const unpinned: string[] = [];
       expect(await evmPreviewProbe({ chainId: OP_SEPOLIA, rpcs: [c.url, d.url], origin: ORIGIN, log: (l) => unpinned.push(l) })).toBe(1);
       expect(unpinned.join('\n')).toContain(`code hash ${hash} (both endpoints) is not pinned for chain ${OP_SEPOLIA} yet`);
-      // Funded (on these local nodes only), the fee check runs too. (On the real chain it is the check that catches an
-      // L1 data fee the engine doesn't count: a fail there keeps the chain out.)
+      // Pinned but the fee check not tried (the burn address can't pay): a candidate fails (security review of PR 455).
+      const owed: string[] = [];
+      expect(await evmPreviewProbe({ chainId: OP_SEPOLIA, rpcs: [c.url, d.url], origin: ORIGIN, log: (l) => owed.push(l), permit2Hashes: { [OP_SEPOLIA]: hash } })).toBe(1);
+      expect(owed.join('\n')).toContain('base fee: not tried');
+      expect(owed.join('\n')).toContain('base fee: required on a candidate chain');
+      expect(owed.at(-1)).toBe('result: 1 check(s) failed: see above');
+      // Funded (on these local nodes only), the fee check runs too. (On the real chain it shows a provider that charges
+      // an L1 data fee in the simulation, which the engine doesn't count: a fail there keeps the chain out.)
       for (const node of [c, d]) await node.rpc('anvil_setBalance', [BURN_ADDRESS, `0x${(10n ** 18n).toString(16)}`]);
       const pinned: string[] = [];
       expect(await evmPreviewProbe({ chainId: OP_SEPOLIA, rpcs: [c.url, d.url], origin: ORIGIN, log: (l) => pinned.push(l), permit2Hashes: { [OP_SEPOLIA]: hash } })).toBe(0);

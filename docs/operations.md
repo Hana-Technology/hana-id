@@ -3422,8 +3422,8 @@ commit it, and the parser's tests then run over every real answer (`parse.test.t
 `--timeout-ms` (default 15,000) bounds each run. Not run by CI or `pnpm verify`; its tests
 (`scripts/test/evm-preview-probe.test.ts`) run it against a local anvil only. `--chain` also takes phase 6's
 candidate, OP Sepolia (11155420), which the preview doesn't run on yet: the probe says so first, and fails with no
-Permit2 code there (`a chain without Permit2 is left out of the preview`) and with code no one has pinned ("Adding a
-chain to the preview" below).
+Permit2 code there (`a chain without Permit2 is left out of the preview`), with code no one has pinned, and with the
+base-fee check not tried ("Adding a chain to the preview" below).
 
 ### Permit2 code hash pins (a second person re-derives them)
 
@@ -3480,7 +3480,7 @@ altogether. In order, each step a person's:
 | # | What | How to tell it is done |
 |---|---|---|
 | 1 | The Tech Lead picks two OP Sepolia endpoints from two companies (different registrable domains; the same Allnodes and drpc caveats as `security.md` "Limits of the providers") | two https URLs, no key in them |
-| 2 | The probe on them, against the env's auth origin, with `--record` (as above, `--chain 11155420`) | `chain 11155420 is a candidate …`, `CORS ok` for both, the no-fee and base-fee lines ok for each alone and both together, and `Permit2: code hash <hash> (both endpoints) is not pinned for chain 11155420 yet` (expected at this step: it fails only for that line). `no code at its address` ends the chain's case: it is left out. A base-fee mismatch or "short of funds" is the OP Stack's L1 data fee the engine doesn't count: a gap, the chain stays out until a decision |
+| 2 | The probe on them, against the env's auth origin, with `--record` (as above, `--chain 11155420`) | `chain 11155420 is a candidate …`, `CORS ok` for both, the no-fee and base-fee lines ok for each alone and both together, and `Permit2: code hash <hash> (both endpoints) is not pinned for chain 11155420 yet` (expected at this step: it fails only for that line). `no code at its address` ends the chain's case: it is left out. On a candidate the base-fee check is required: `base fee: not tried (…)` fails the run (`base fee: required on a candidate chain`). A base-fee mismatch or "short of funds" means the provider charges the OP Stack's L1 data fee in its simulation, which the engine doesn't count (every coin send would then show a false red): a gap, the chain stays out until a decision. What a pass does **not** show: a provider whose simulation leaves the L1 data fee out altogether passes, and then the real send costs more than the run (the window's own fee row doesn't count it either); nor a fee that only shows for larger transactions (the probe's call is the smallest there is) |
 | 3 | The pin: that hash read again from a third provider and matched with OP Sepolia's explorer's verified Permit2 (the re-derive commands above, with OP Sepolia's URLs and `optimism-sepolia.blockscout.com`), in a PR adding it to `PERMIT2_CODE_HASHES` and the table above | **two people**: the author and a second person who re-derives it on their own machine before it merges |
 | 4 | The probe again with the pin merged | `Permit2: the known code (<hash>)` and `result: both endpoints support the preview on this chain`, exit 0; the outcome recorded under D976, `recordings.json` added to `recordings-real.json` |
 | 5 | A reviewed branch moves the chain from `PREVIEW_CANDIDATE_CHAINS` to `PREVIEW_CHAINS`, adds it to `PREVIEW_TEST_EVM_CHAIN_IDS` and to sandbox-dev's `evm.preview` block with the two endpoints, and updates the docs | the build's and deploy:env's checks pass for sandbox-dev |

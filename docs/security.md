@@ -6787,10 +6787,15 @@ What the engine guarantees (each a test in `packages/core/test/evm-preview/` or 
   card shape: an honest run never mismatches, a drain beside each card always does.
 - **"Couldn't try" only when the transaction itself stopped the run, by both providers' account** (phase 5:
   `cause: 'transaction'`): a gas limit too near the block's, an ERC-1155 log from or to the user out of its standard
-  shape, a token the run itself nominated (or a listed one) readable before the call and not after, an answer over
-  512 KiB to a simulation request. The cause is kept only when both providers report it (and in round 2 only for the
-  tokens each provider itself nominated in round 1), so one provider can't make the amber line, and can't hide a
-  mismatch behind it either: its fault is quiet, as before, and the other's result alone gives no rows.
+  shape, a token the call's own `Transfer` nominated whose balance can't be read (or a listed one the call left
+  unreadable), each kept only when both providers report it (in round 2 only for the tokens each provider itself
+  nominated in round 1); and an answer over 512 KiB to a simulation request, from either provider (the security
+  review of PR 455: a call can pad its logs to the byte so that one answer is just over the cap and the other just
+  under; needing both would let it reach silence). So one provider can't make the amber line except by an oversized
+  answer (a false amber line at worst, never silence), and can't hide a mismatch behind a fault of its own: that is
+  quiet, as before, and the other's result alone gives no rows. A partial run beside an exact card (a change it
+  couldn't read, such as an item whose `ownerOf` fails) is the amber line too, never silence; and an ERC-721
+  collection's own count falling by the items the card sends isn't a false red when an item couldn't be read.
 
 **In force once an env's manifest switches it on and its pages are deployed (sandbox-dev's manifest does, D1076; live
 there since 2026-12-16): who sees what** (decisions 1 and 2 of D976). For an EVM transaction the window can't fully read (no exact card, or one that says "and maybe more"), on
@@ -6841,7 +6846,7 @@ guarantees (each a test in `packages/web/test/auth/approval-preview.test.ts`, th
   under it, restarts the guard and (D1049's switch on) turns the buttons red; "would fail", "too many" and "didn't
   agree" show their amber lines; a no-result the transaction itself caused shows "Journear couldn’t try this out
   first. Approve only if you expected this from {App}." in amber, restarting the guard (an app choosing a gas limit
-  near the block's no longer gets a quiet window there). The exact card, the window's own warnings and the digest are
+  near the block's no longer gets a quiet window there), and so does a partial run that matches the card. The exact card, the window's own warnings and the digest are
   unchanged (the safety rules over the double-check's windows × every outcome).
 - **Never sounds safe**: no "safe", "verified", "secure", "no risk", "checked" or "nothing changes" in its words; a
   listed token in the estimate reads "Real USDC (on Journear's list)" with no check mark (two bad providers, or a
@@ -6887,9 +6892,12 @@ guarantees (each a test in `packages/web/test/auth/approval-preview.test.ts`, th
   "You get" card can't be approved after what it promised went away) and a re-check that now gives "too many" or
   "didn't agree": so one bad provider can force an extra press (it answers differently at the re-check), never an
   unsafe answer. Once a fresh result exists it is what is on show, never the older one. A re-check that gives nothing
-  (unavailable, past 3 s) lets the press through (the user already saw the window's own warnings); on a double-check
-that includes a no-result the transaction itself causes at the re-check (decision 5 kept: an app can't make the
-re-check hold a press, and the first run already matched the card).
+  for a provider's own reason (a timeout, a refusal, an error, past 3 s) lets the press through (the user already saw
+the window's own warnings). A re-check the transaction itself stops (`cause: 'transaction'`) is worse, on every
+window, unless the result on show already said so (the security review of PR 455): otherwise a contract honest at the
+first run could switch the re-check off by blocking it and let the press through on the old, silent result. It holds
+the answer with "This changed…" and the amber "couldn't try" line, and restarts the guard; a later press goes
+through.
 - **Bounded**: the 8 s limit aborts the run; at most 4 calls per provider per run; a late answer for a request no
   longer shown is dropped; the failing contract's own words only in the folded details, as text, at most 120
   characters.
@@ -6945,8 +6953,8 @@ Phase 5's known gaps (D1096): the double-check sees only what the engine sees, s
 switched by time or by the owner after signing, and a token whose `balanceOf` lies are as above; a token's or an
 item's recipient isn't checked (the run reads the user's side only; the card names the recipient from the call
 itself), nor the coin's beyond the amount; a provider that refuses or times out on a heavy call keeps the
-window quiet (its fault, never the transaction's); and a re-check the transaction itself stops lets the press through
-(above).
+window quiet (its fault, never the transaction's); and a re-check the transaction itself stops holds the press once
+(above), after which a press goes through.
 The security review of PR 230, its re-review and their fixes: D976's dated blocks.
 
 ## The mainnet demo and key export (D428–D430)

@@ -399,14 +399,13 @@
   2. **The one new line** (both sentences confirmed in the code first: `PREVIEW_TEXT.unavailable` and the amber lines'
      ending, core's `RISK_END.warning`): **"Journear couldn’t try this out first. Approve only if you expected this
      from {App}."**, amber, alone, when the transaction itself stopped the run (`cause: 'transaction'`): a gas limit
-     too near the block's; an ERC-1155 log from or to the user out of its standard shape; a token the run nominated
-     (or a listed one) readable before and not after; an answer over 512 KiB to a simulation request. Kept only when
-     both providers say so, and in round 2 only for tokens each nominated itself, so one provider can neither make the
-     line nor hide a mismatch behind it.
+     too near the block's; an ERC-1155 log from or to the user out of its standard shape; a token the call's own
+     `Transfer` nominated that can't be read (or a listed one it left unreadable); each kept only when both providers
+     say so (in round 2 only for tokens each nominated itself); and an answer over 512 KiB to a simulation request,
+     from either provider (after the security review, below).
   3. **Approve's re-check stays** (decision 5): a silent result counts as one to compare; worse holds the press with
-     "This changed since you opened it. Check the test run again before you approve." A re-check the transaction
-     itself stops lets the press through, as any re-check giving nothing does (so an app can't make the re-check hold
-     a press; the first run already matched the card). Worth the Tech Lead's look at review.
+     "This changed since you opened it. Check the test run again before you approve." (A re-check the transaction
+     itself stops: worse since the security review, below.)
   4. **Test networks only**: every ordinary EVM transaction on Sepolia and Base Sepolia goes to the two providers,
      plain sends included, behind the same switch; no mainnet (tests over every mainnet Journear knows).
   5. **Phase 6a, OP Sepolia** (11155420): a candidate in core's `PREVIEW_CANDIDATE_CHAINS` that only the provider probe
@@ -419,3 +418,17 @@
      question on permission calls staying amber: D4 of D1076 kept it for the shared selectors; Permit2's own `approve`
      and `permit`s stay amber too, as built (`view.ts`), unchanged here.
   Not changed: the approval digest, the vault, the API, the manifests, the CSP. Address impact: none.
+- 2026-12-16, **after the security review of PR 455** (at `0c746e72`: "fix first"; fixed on the same branch, each with
+  tests; finding 3, other forced routes to silence, held for the Tech Lead):
+  1. **The 512 KiB edge**: an oversized answer counted as the transaction's only when both were, so a call padding its
+     logs to the byte (one answer over, one under) got a silent window. Now one oversized simulation answer is enough
+     for the amber line; the worst one provider can do this way is a false amber line.
+  2. **The re-check could be switched off**: honest and silent at the first run, then blocking the re-check
+     (`cause: 'transaction'`) let the press through on the old result. Now that is worse, on every window, unless the
+     result on show already said so: no answer, "This changed…" and the amber line, the guard restarted; a later press
+     goes through. A provider's own fault at the re-check still lets the press through (decision 5).
+  3. **Nits**: a partial run beside an exact card (an unread item owner) is the amber line, not silence; an ERC-721
+     collection's count falling by the items the card sends is no false red; a candidate chain's probe fails with the
+     base-fee check not tried, and the docs now say that check shows only a provider charging the L1 data fee in its
+     simulation (one leaving it out passes). The anvil lane gained a coin send whose receiver pulls approved USDC (red)
+     and its honest twin (silent). Address impact: none.

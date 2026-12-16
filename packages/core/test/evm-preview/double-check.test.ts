@@ -162,13 +162,26 @@ describe('the card’s promise in raw values', () => {
 });
 
 describe('the verdict, on the run’s raw readings', () => {
-  it.each(CARDS)('an honest run (exactly what the card says; partial or not): nothing at all to show: %s', (name, d) => {
+  it.each(CARDS)('an honest run (exactly what the card says): nothing at all to show when complete; the amber line when partial (a change it couldn’t read): %s', (name, d) => {
     const s = summaryOf(d);
     const honest = HONEST[name] as Extract<PreviewRun, { kind: 'ok' | 'partial' }>;
     expect(cardMismatch(cardPromise(s, d) as readonly CardPromise[], honest)).toEqual({ moreLeaving: false, moreAllowed: false });
-    for (const run of [honest, { ...honest, kind: 'partial' as const }, { ...honest, kind: 'ok' as const }]) {
-      expect(previewView(s, d, run)).toEqual({ basis: 'estimate', complete: false, rows: [], permissions: [], lines: [] });
-    }
+    expect(previewView(s, d, { ...honest, kind: 'ok' })).toEqual({ basis: 'estimate', complete: false, rows: [], permissions: [], lines: [] });
+    // The security review of PR 455: a partial run can't vouch for the card (an item's owner unread, a log it can't
+    // attribute): never silence.
+    expect(previewView(s, d, { ...honest, kind: 'partial' })).toEqual({ basis: 'estimate', complete: false, rows: [], permissions: [], lines: [{ level: 'warning', code: 'not_tried' }] });
+  });
+
+  it('an ERC-721 send whose item couldn’t be read (left out, partial): its collection’s own count falling by that item is no false red; by one more is', () => {
+    const d = at(CARDS, 'an ERC-721 safeTransferFrom');
+    const s = summaryOf(d);
+    const promise = cardPromise(s, d) as readonly CardPromise[];
+    const item = promise.find((p) => p.kind === 'item_out') as Extract<CardPromise, { kind: 'item_out' }>;
+    const count = (left: bigint) => runOf({ kind: 'partial', tokens: [[item.collection, -left]] });
+    expect(cardMismatch(promise, count(1n))).toEqual({ moreLeaving: false, moreAllowed: false });
+    expect(previewView(s, d, count(1n)).lines).toEqual([{ level: 'warning', code: 'not_tried' }]);
+    expect(cardMismatch(promise, count(2n))).toEqual({ moreLeaving: true, moreAllowed: false });
+    expect(previewView(s, d, count(2n)).lines[0]).toEqual({ level: 'danger', code: 'more_leaving' });
   });
 
   it.each(CARDS)('a drain beside the card (approved USDC pulled as well): the red “more leaving” line, the run’s rows under it: %s', (name, d) => {
@@ -313,10 +326,22 @@ describe('the transaction itself stopping the run (both providers must see it)',
     expect(await run(pair({ unreadable: new Set([LISTED_USDC]) }))).toEqual({ kind: 'unavailable', why: 'unsupported' });
   });
 
-  it('answers too large from both providers to the user’s call: the transaction (its logs or return data); from one: quiet', async () => {
+  it('an answer too large to the user’s call, from either provider: the transaction (its logs or return data); padded to the byte, one over and one under: still the transaction', async () => {
     expect(await run(pair({}, {}, huge, huge))).toEqual({ kind: 'unavailable', why: 'malformed', cause: 'transaction' });
-    expect(await run(pair({}, {}, undefined, huge))).toEqual({ kind: 'unavailable', why: 'malformed' });
-    expect(await run(pair({}, {}, huge, undefined))).toEqual({ kind: 'unavailable', why: 'malformed' });
+    // The security review of PR 455: the call can pad its logs so that one answer is just over the cap and the other
+    // just under; one is enough (the worst a lone provider can do is a false amber line, never silence).
+    expect(await run(pair({}, {}, undefined, huge))).toEqual({ kind: 'unavailable', why: 'malformed', cause: 'transaction' });
+    expect(await run(pair({}, {}, huge, undefined))).toEqual({ kind: 'unavailable', why: 'malformed', cause: 'transaction' });
+    const padded = (to: number): Tamper => (answer, body) => {
+      if (!isSimulation(body)) return answer;
+      const text = JSON.stringify(answer);
+      return `${text.slice(0, -1)}${' '.repeat(to - new TextEncoder().encode(text).length)}}`;
+    };
+    // At the cap exactly: read as usual (the same run as without padding); one byte over beside one at the cap: the
+    // transaction's.
+    const plain = await run(pair());
+    expect(await run(pair({}, {}, padded(MAX_ANSWER_BYTES), padded(MAX_ANSWER_BYTES)))).toEqual(plain);
+    expect(await run(pair({}, {}, padded(MAX_ANSWER_BYTES + 1), padded(MAX_ANSWER_BYTES)))).toEqual({ kind: 'unavailable', why: 'malformed', cause: 'transaction' });
     // Too large to a block read (nothing of the transaction's): quiet.
     const hugeHeader: Tamper = (answer, body) => (body.includes('eth_getBlockByNumber') ? `{"jsonrpc":"2.0","id":1,"result":"${'0'.repeat(MAX_ANSWER_BYTES)}"}` : answer);
     expect(await run(pair({}, {}, hugeHeader, hugeHeader))).toEqual({ kind: 'unavailable', why: 'malformed' });

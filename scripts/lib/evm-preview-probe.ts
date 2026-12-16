@@ -306,6 +306,12 @@ export async function evmPreviewProbe(o: ProbeOptions): Promise<number> {
     }
   }
   if (feeCap === null) o.log(`base fee: not tried (${notTried})`);
+  // A candidate (phase 6) can't pass with its fee check owed: on an OP Stack chain it is the check that would show a
+  // provider charging the L1 data fee in the simulation (security review of PR 455).
+  if (feeCap === null && candidate) {
+    o.log(`base fee: required on a candidate chain (it stays out until this check runs and passes)`);
+    failures++;
+  }
   if (o.record) {
     // The bundle a person copies to packages/core/test/evm-preview/recordings-real.json (the parser's tests run over it).
     const bundle = { _about: `REAL answers recorded by scripts/evm-preview-probe.ts --record on ${new Date().toISOString().slice(0, 10)} (chain ${o.chainId}; only the burn address and public block data)`, real: true, chainId: o.chainId, origin: o.origin, cors, records: all };

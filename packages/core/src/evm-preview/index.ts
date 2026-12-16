@@ -28,5 +28,5 @@ export { READER_CODE, READ_SELECTORS } from './reader.ts';
 export { listedTokens, previewSource, type PreviewSourceOptions } from './source.ts';
 export { fetchTransport, isEndpointUrl } from './transport.ts';
 export type { AssetDelta, CountChange, ItemChange, PermissionChange, Permit2Allowance, PreviewAsset, PreviewFailWhy, PreviewRequest, PreviewRun, PreviewSource, PreviewTransport, PreviewUnavailableCause, PreviewUnavailableWhy } from './types.ts';
-export { NO_PREVIEW, previewKind, previewView, previewWanted, type CompleteEstimatedMovement, type CompleteEstimatedPermission, type CompletePreviewView, type EstimatedMovement, type EstimatedPermission, type PartialEstimatedPermission, type PartialPreviewView, type PreviewLine, type PreviewLineCode, type PreviewView } from './view.ts';
+export { NO_PREVIEW, notTriedView, previewKind, previewView, previewWanted, type CompleteEstimatedMovement, type CompleteEstimatedPermission, type CompletePreviewView, type EstimatedMovement, type EstimatedPermission, type PartialEstimatedPermission, type PartialPreviewView, type PreviewLine, type PreviewLineCode, type PreviewView } from './view.ts';
 export { PERMIT2_CODE_HASHES } from './permit2-pins.ts';

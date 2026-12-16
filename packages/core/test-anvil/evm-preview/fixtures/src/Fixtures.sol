@@ -599,3 +599,23 @@ contract PaddedDrainer {
         bait.mint(msg.sender, 1_000_000);
     }
 }
+
+/// D976 phase 5 (the security review of PR 455): a plain coin send to this contract (no data: the window's exact card
+/// "You send 0.1 ETH") also pulls every USDC the sender approved it for, from its `receive()`. The double-check must
+/// show the red "more leaving" line with the run's rows.
+contract ReceivingDrainer {
+    PlainToken public token;
+
+    function aim(PlainToken t) external {
+        token = t;
+    }
+
+    receive() external payable {
+        token.transferFrom(msg.sender, address(this), token.balanceOf(msg.sender));
+    }
+}
+
+/// Its honest twin: a contract that only takes the coin sent to it. The double-check says nothing.
+contract HonestReceiver {
+    receive() external payable {}
+}

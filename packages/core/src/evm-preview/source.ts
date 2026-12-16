@@ -18,11 +18,13 @@
 //
 // The two providers' runs are then combined by agree.ts. `run` never rejects: every failure is an `unavailable` run.
 //
-// D976 phase 5: a run with no result says when the transaction itself stopped it (`cause: 'transaction'`), only when
-// that is what both providers saw, or what the block both agreed on shows: its gas limit too close to the block's
-// (step 3's room for the reads), a round neither provider could read for the user's call (measure.ts readRound), or
-// both providers' answers to a round too large (the user's call's logs or return data). A provider's own fault, one
-// provider alone, or the two seeing different things never sets it.
+// D976 phase 5: a run with no result says when the transaction itself stopped it (`cause: 'transaction'`): its gas
+// limit too close to the block's (step 3's room for the reads; the block both agreed on shows it), a round neither
+// provider could read for the user's call (measure.ts readRound; both must say so), or an answer to a simulation round
+// too large (the user's call's logs or return data). For that last one, one provider's answer is enough (the security
+// review of PR 455): the call can pad its logs to the byte so that one answer is just over the cap and the other just
+// under, and needing both would let it reach silence; the most one provider can do this way is a false amber line,
+// never a silent window. A provider's other faults, or the two seeing different things, never set it.
 import type { DecodedEvmTx } from '../decode/evm.ts';
 import { toHex0x } from '../decode/hex.ts';
 import { KNOWN_TOKENS, type KnownTokenList } from '../known-tokens.ts';
@@ -52,8 +54,7 @@ export interface PreviewSourceOptions {
 
 /**
  * A step that can't go on, with the reason the run reports. `byTransaction`: this provider's answer to a simulation
- * round was too large, which the user's call can cause (it counts only when both providers' were: `both`). Exported
- * for tests.
+ * round was too large, which the user's call can cause (one provider's is enough: `both`). Exported for tests.
  */
 export class Stop extends Error {
   constructor(
@@ -145,18 +146,17 @@ function untilAborted<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
 }
 
 const byTransaction = (e: unknown): boolean => e instanceof Stop && e.byTransaction;
-/** A provider's failure as one provider's alone: never the transaction's doing (the other didn't see it). */
-const alone = (e: unknown): unknown => (byTransaction(e) ? new Stop((e as Stop).why) : e);
 
 /**
- * Both providers' step, side by side; the first failure stops the run. A failure the transaction caused stays so only
- * when both providers failed so.
+ * Both providers' step, side by side; the first failure stops the run. An answer to a simulation round too large for
+ * either provider stops it as the transaction's doing, whatever the other answered (the header above: a call padding
+ * its logs to the cap must not reach silence by putting one answer just under it).
  */
 async function both<T>(eps: readonly [Endpoint, Endpoint], step: (e: Endpoint) => Promise<T>): Promise<[T, T]> {
   const [a, b] = await Promise.allSettled([step(eps[0]), step(eps[1])]);
-  if (a.status === 'rejected' && b.status === 'rejected' && byTransaction(a.reason) && byTransaction(b.reason)) throw a.reason;
-  if (a.status === 'rejected') throw alone(a.reason);
-  if (b.status === 'rejected') throw alone(b.reason);
+  for (const r of [a, b]) if (r.status === 'rejected' && byTransaction(r.reason)) throw r.reason;
+  if (a.status === 'rejected') throw a.reason;
+  if (b.status === 'rejected') throw b.reason;
   return [a.value, b.value];
 }
 

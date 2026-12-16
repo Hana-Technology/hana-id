@@ -213,7 +213,7 @@ describe('switched on, a plain coin send (the card says exactly what moves)', ()
     quiet();
   });
 
-  it.each(['honest', 'honestPartial', 'lessLeaving', 'moreArriving', 'timeout', 'refused'])('nothing to say (%s): the slot stays hidden; an armed Approve stays armed and answers with the same digest', async (name) => {
+  it.each(['honest', 'lessLeaving', 'moreArriving', 'timeout', 'refused'])('nothing to say (%s): the slot stays hidden; an armed Approve stays armed and answers with the same digest', async (name) => {
     start(PREVIEW_ENV, scripted(RUNS[name] as PreviewRun));
     const r = evmRequest();
     send(r);
@@ -349,7 +349,8 @@ describe('switched on, a plain coin send (the card says exactly what moves)', ()
       evmRequest({ to: USDC, value: '0x0', data: call('approve(address,uint256)', SPENDER, 25_000_000n) }),
       evmRequest({}, 11155111),
     ];
-    const runs = [ok([[USDC, -25_000_000n]]), ok([], 'partial', [{ kind: 'erc20_allowance', token: USDC, spender: SPENDER, before: 0n, after: 25_000_000n }]), HONEST];
+    // The approval's run complete: its Approval log read and agreeing (an honest one).
+    const runs = [ok([[USDC, -25_000_000n]]), ok([], 'ok', [{ kind: 'erc20_allowance', token: USDC, spender: SPENDER, before: 0n, after: 25_000_000n }]), HONEST];
     for (const [i, r] of reqs.entries()) {
       page?.stop();
       resetDom();
@@ -436,14 +437,67 @@ describe('switched on, Approve’s re-check stays (decision 5 of D976)', () => {
     }
   });
 
-  it('a re-check that gives nothing lets the press through (decision 5), the transaction’s own “no result” included', async () => {
-    for (const next of [RUNS.timeout, NOT_TRIED, 'never'] as (PreviewRun | 'never')[]) {
+  it('a re-check that gives nothing for a provider’s own reason lets the press through (decision 5)', async () => {
+    for (const next of [RUNS.timeout, RUNS.refused, 'never'] as (PreviewRun | 'never')[]) {
       page?.stop();
       resetDom();
       const { r } = await pressLate(HONEST, next);
       await vi.advanceTimersByTimeAsync(3_001);
       expect(results()).toEqual([approved(r)]);
     }
+  });
+
+  it('the flip (security review of PR 455): honest at the first run, then the transaction itself blocks the re-check: no answer; “This changed…” and the amber line; the guard restarts; a second look and press approves', async () => {
+    const { r, source } = await pressLate(HONEST, NOT_TRIED, NOT_TRIED);
+    await flush();
+    expect(results()).toEqual([]);
+    expect(source.calls).toBe(2);
+    expect([...(slot()?.querySelectorAll('.jp-alert') ?? [])].map((a) => a.textContent)).toEqual(['This changed since you opened it. Check the test run again before you approve.', NOT_TRIED_TEXT]);
+    expect(slot()?.querySelector('.preview-card')).toBeNull();
+    expect(primary()?.disabled).toBe(true);
+    arm();
+    click(primary());
+    expect(results()).toEqual([approved(r)]);
+    // Later still, blocked again: the same answer as on show, so the press goes through after the re-check.
+    page?.stop();
+    resetDom();
+    const again = await pressLate(HONEST, NOT_TRIED, NOT_TRIED);
+    await flush();
+    expect(results()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(RECHECK_AFTER_MS + 1);
+    arm();
+    click(primary());
+    await flush();
+    expect(again.source.calls).toBe(3);
+    expect(results()).toEqual([approved(again.r)]);
+  });
+
+  it('the flip on an estimate window too (an unknown call): the press is held with the amber line, not let through on the old card', async () => {
+    const swap = ok([['native', 0n], [USDC, -25_000_000n]]);
+    const source = scripted(swap, NOT_TRIED);
+    start(PREVIEW_ENV, source);
+    const r = evmRequest({ to: SPENDER, value: '0x0', data: call('swap(address,uint256)', USDC, 25_000_000n) });
+    send(r);
+    await flush();
+    expect(slot()?.querySelector('.preview-card')).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(RECHECK_AFTER_MS + 1);
+    arm();
+    click(primary());
+    await flush();
+    expect(results()).toEqual([]);
+    expect([...(slot()?.querySelectorAll('.jp-alert') ?? [])].map((a) => a.textContent)).toEqual(['This changed since you opened it. Check the test run again before you approve.', NOT_TRIED_TEXT]);
+    arm();
+    click(primary());
+    expect(results()).toEqual([approved(r)]);
+  });
+
+  it('a partial run (a change it couldn’t read, such as an item’s owner): the amber line, never silence; the guard restarts', async () => {
+    start(PREVIEW_ENV, scripted(RUNS.honestPartial as PreviewRun));
+    send(evmRequest());
+    arm();
+    await flush();
+    expect(slot()?.querySelector('.jp-alert')?.textContent).toBe(NOT_TRIED_TEXT);
+    expect(primary()?.disabled).toBe(true);
   });
 
   it('no re-check after a result with nothing to compare (the transaction stopped the run; a provider’s fault)', async () => {
@@ -525,7 +579,7 @@ describe('the safety rules over the double-check’s windows × every outcome', 
   });
 
   it.each(FIXTURES)('silent for an honest run, a wait and a provider’s fault; never a “nothing found” or other soothing line: %s', (name, make) => {
-    for (const o of ['loading', 'honest', 'honestPartial', 'lessLeaving', 'moreArriving', 'timeout', 'refused']) {
+    for (const o of ['loading', 'honest', 'lessLeaving', 'moreArriving', 'timeout', 'refused']) {
       const run = o === 'loading' ? 'loading' : (RUNS[o] as PreviewRun);
       const d = make();
       const { summary } = both(d, run);

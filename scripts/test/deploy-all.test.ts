@@ -129,6 +129,8 @@ interface GitState {
   diff?: string;
   /** Files changed since another commit (a noted contract:verify pass's), by that commit. */
   diffFrom?: Record<string, string>;
+  /** The git tree of contracts/hana-signer at other commits (a noted pass's), by commit. */
+  sources?: Record<string, string>;
   /** contracts/hana-signer at HEAD: the real crate as committed, with these files (relative to it) added or replaced. */
   crate?: Record<string, { mode?: string; text: string }>;
 }
@@ -166,6 +168,8 @@ function fakeGit(g: GitState): GitRun {
     if (c) return c;
     if (k.startsWith('log ')) return ok('Merge pull request #380 from Hana-Technology/feat/deploy-all\x1fpnpm deploy:all (D1051)\n\x1e');
     if (k === `rev-parse --verify ${head}:contracts/hana-signer`) return ok(SOURCE);
+    const src = /^rev-parse --verify ([0-9a-f]{40}):contracts\/hana-signer$/u.exec(k);
+    if (src) return g.sources?.[src[1]!] ? ok(g.sources[src[1]!]!) : { status: 128, stdout: '' };
     throw new Error(`unexpected git ${k}`);
   };
 }
@@ -706,8 +710,9 @@ describe('deploy:all: a change only to test-only contract files (contract-test-o
     const lib = readFileSync(join(repoRoot, 'contracts/hana-signer/src/lib.rs'), 'utf8');
     const cases: [GitState['crate'], string][] = [
       [{ 'build.rs': { text: 'fn main() {}\n' } }, 'contracts/hana-signer/build.rs exists'],
-      [{ 'src/lib.rs': { text: lib.replace('#[cfg(test)]\nmod tests;', 'mod tests;') } }, 'contracts/hana-signer/src/lib.rs declares mod tests'],
-      [{ 'src/oidc.rs': { text: 'const X: &str = include_str!("tests/email/passkeys.rs");\n' } }, 'contracts/hana-signer/src/oidc.rs uses an include macro'],
+      [{ 'src/lib.rs': { text: lib.replace('#[cfg(test)]\nmod tests;', 'mod tests;') } }, 'contracts/hana-signer/src/lib.rs names tests other than as "#[cfg(test)] mod tests;" at its top level, right after the previous item'],
+      [{ 'src/oidc.rs': { text: 'const X: &str = include_str!("tests/email/passkeys.rs");\n' } }, 'contracts/hana-signer/src/oidc.rs names include_str (an include macro, or a name for one)'],
+      [{ '.cargo/config': { text: '[build]\nrustflags = ["--cfg", "test"]\n' } }, 'contracts/hana-signer/.cargo/config exists'],
     ];
     for (const [crate, why] of cases) {
       const r = await session({ git: { diff: PASSKEYS, crate } }).run([ENV]);
@@ -718,20 +723,43 @@ describe('deploy:all: a change only to test-only contract files (contract-test-o
   });
 
   it('a pass noted for a build this checkout differs from only in test-only files counts (the live hash still checked); a src difference does not', async () => {
-    const git = { diff: 'contracts/hana-signer/src/lib.rs', diffFrom: { [OTHER]: PASSKEYS } };
+    const git = { diff: 'contracts/hana-signer/src/lib.rs', diffFrom: { [OTHER]: PASSKEYS }, sources: { [OTHER]: TREE } };
     const ok = await session({ git }).run([ENV], { verified });
     expect(ok.code).toBe(CONFIRM_EXIT);
     expect(ok.out).toContain(`contract:verify passed on sandbox-dev for this source (a build made at ${OTHER.slice(0, 12)}; this checkout differs from it only in test-only files) (2026-12-14T09:00:00.000Z), and ${SIGNER} runs that code (${LIVE})`);
     const wrongLive = await session({ git }).run([ENV], { verified, live: async () => '11111111111111111111111111111111' });
     expect(wrongLive.code).toBe(1);
     expect(wrongLive.out).toContain(`runs code 11111111111111111111111111111111, not the ${LIVE}`);
-    const src = await session({ git: { diff: 'contracts/hana-signer/src/lib.rs', diffFrom: { [OTHER]: `${PASSKEYS}\ncontracts/hana-signer/src/lib.rs` } } }).run([ENV], { verified });
+    const src = await session({ git: { ...git, diffFrom: { [OTHER]: `${PASSKEYS}\ncontracts/hana-signer/src/lib.rs` } } }).run([ENV], { verified });
     expect(src.code).toBe(1);
     expect(src.out).toContain('was for other contract source than this checkout');
     const otherEnv = await session({ git }).run([ENV], { verified: { ...verified, env: 'sandbox-other' } });
     expect(otherEnv.code).toBe(1);
     expect(otherEnv.out).toContain('the noted contract:verify pass is for sandbox-other');
     for (const bad of [null, 'x', { ...verified, commit: '--output=x' }]) expect((await session({ git }).run([ENV], { verified: bad })).code).toBe(1);
+  });
+
+  it("the pass's commit doesn't have the source it records (or git can't read it): refused, saying so", async () => {
+    for (const sources of [{ [OTHER]: SOURCE }, {}] as Record<string, string>[]) {
+      const r = await session({ git: { diff: 'contracts/hana-signer/src/lib.rs', diffFrom: { [OTHER]: PASSKEYS }, sources } }).run([ENV], { verified });
+      expect(r.code).toBe(1);
+      expect(r.out).toContain(`REFUSED: contracts/hana-signer changed since sandbox-dev-2026-12-11 (1 file) and the noted contract:verify pass's commit ${OTHER.slice(0, 12)} doesn't have the contracts/hana-signer source the pass records. Upgrade the contract first`);
+    }
+  });
+
+  it("the difference from the pass's build is test-only but the proof fails: refused, saying why (not \"other contract source\")", async () => {
+    const r = await session({ git: { diff: 'contracts/hana-signer/src/lib.rs', diffFrom: { [OTHER]: PASSKEYS }, sources: { [OTHER]: TREE }, crate: { 'build.rs': { text: 'fn main() {}\n' } } } }).run([ENV], { verified });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain(`REFUSED: contracts/hana-signer changed since sandbox-dev-2026-12-11 (1 file) and this checkout differs from the build the noted contract:verify pass checked (made at ${OTHER.slice(0, 12)}) only in test-only files, but the test-only rule can't apply: contracts/hana-signer/build.rs exists (a build script can read any file). Upgrade the contract first`);
+    expect(r.out).not.toContain('other contract source');
+  });
+
+  it("git can't compare with the pass's commit: refused, saying so", async () => {
+    const s = session({ git: { diff: 'contracts/hana-signer/src/lib.rs', sources: { [OTHER]: TREE } } });
+    const base = fakeGit(s.g);
+    const git: GitRun = (a) => (a[0] === 'diff' && a[3] === OTHER ? { status: 128, stdout: '' } : base(a));
+    const st = await contractState({ git, env: ENV, head: HEAD, verified, contractAfter: false, liveCodeHash: async () => LIVE, signer: SIGNER });
+    expect(st.blocked).toContain(`and git could not compare contracts/hana-signer with ${OTHER.slice(0, 12)}, the commit of the build the noted contract:verify pass checked. Upgrade the contract first`);
   });
 
   it('contractState, as a function: test-only is unchanged; no earlier tag still needs a pass or --contract-after', async () => {

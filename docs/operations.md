@@ -1006,17 +1006,32 @@ accidents, not someone set on going ahead with access to `.secrets/`.
   `cargo test` alone: `src/tests.rs` and everything under `src/tests/` (lib.rs's `#[cfg(test)] mod tests;`),
   `src/test_rsa.rs` (`#[cfg(test)] mod test_rsa;`), the JSON fixtures only those modules read (`src/test_fixture.json`,
   `src/email_fixture.json`, `src/issuer_tokens_fixture.json`, `src/v3_state_fixture.json`, `src/v4_state_fixture.json`),
-  and the crate's integration `tests/`. When every changed file is on it, the crate at the commit being deployed must
-  also prove it: each `mod tests` or `mod test_rsa` right under `#[cfg(test)]`; no file off the list using `#[path]` or
-  an `include*!` macro; no `build.rs` and no `path` or `build` key in `Cargo.toml`; no rustflags or cfg in
-  `.cargo/config.toml`; no symlink or submodule. Then the summary says `changed since <tag> only in test-only files
-  (<n>: <files>), which can't change the deployed contract: no contract upgrade in this release`, no pass is needed and
-  the live code hash isn't read. If the proof fails, the refusal names why. Any other file under the folder (`src`,
-  `Cargo.toml`, `Cargo.lock`, `build.rs`, `rust-toolchain.toml`, `.cargo`, `scripts`), alone or with test-only files,
-  is refused exactly as before. A noted pass for a build this checkout differs from only in test-only files (same
-  proof) counts as a pass for this source; the signer must still run its code hash. `deploy:env`'s and
-  `deploy:prepare`'s contract warning still names every changed file (`scripts/test/contract-test-only.test.ts` holds
-  the list to the crate; `scripts/test/deploy-all.test.ts` the gate).
+  and everything under the crate's `tests/`. When every changed file is on it, the crate at the commit being deployed
+  must also pass three allowlists, each failing closed on anything it doesn't know:
+  - **Rust**: in every `.rs` file off the list, with its comments, strings and char literals taken out, `tests` and
+    `test_rsa` appear only as `#[cfg(test)] mod tests;` / `#[cfg(test)] mod test_rsa;` at the file's top level, with
+    exactly that one attribute right after the previous item's `;` or `}` (so not inside a macro, not after another
+    attribute, not `pub`, not inline); no identifier starting `include` appears (any include macro, or a name for one);
+    and no attribute names `path`. A comment or literal that doesn't end, or brackets that don't balance, fail it.
+  - **`Cargo.toml`**, parsed as TOML, has only today's tables and keys: `[package]` name, description, version,
+    edition, license, rust-version; `[lib]` crate-type; today's `[dependencies]` (near-sdk, serde, borsh, schemars,
+    base64, num-bigint) and `[dev-dependencies]` (near-sdk, ed25519-dalek, p256), each a version string or only
+    version, features and default-features; `[profile.release]`'s six settings and `[profile.dev.package.<crate>]`
+    opt-level. Anything else (path, git, workspace, build, links, package renames, a new dependency, `[patch]`,
+    `[replace]`, `[workspace]`, `[features]`, `[target…]`, `[[bin]]`, `[lints]`, a profile's rustflags) fails it.
+  - **`.cargo/`** holds at most `config.toml`, exactly `[resolver] incompatible-rust-versions = "fallback"` (a legacy
+    `.cargo/config` fails it); and there is no `build.rs`, symlink or submodule in the crate.
+
+  Then the summary says `changed since <tag> only in test-only files (<n>: <files>), which can't change the deployed
+  contract: no contract upgrade in this release`, no pass is needed and the live code hash isn't read. If the proof
+  fails, the refusal names why. Any other file under the folder (`src`, `Cargo.toml`, `Cargo.lock`, `build.rs`,
+  `rust-toolchain.toml`, `.cargo`, `scripts`), alone or with test-only files, is refused exactly as before. A noted
+  pass for a build this checkout differs from only in test-only files (the same proof, and the pass's commit has the
+  source the pass records) counts as a pass for this source; the signer must still run its code hash, and when that
+  can't be shown the refusal says why. **Known gap, as before the rule:** cargo also reads a `.cargo/config.toml` or a
+  workspace `Cargo.toml` above the crate, which the gate never compared. `deploy:env`'s and `deploy:prepare`'s contract
+  warning still names every changed file (`scripts/test/contract-test-only.test.ts` holds the list and the allowlists
+  to the crate; `scripts/test/deploy-all.test.ts` the gate).
 
 **How many confirmations** is the manifest's `deployConfirmations` (`envs/README.md`): absent, `one` on testnet (the
 database changes and the Workers together, the Tech Lead's decision of 2026-12-14) and `two` on any other network. With
@@ -1827,7 +1842,7 @@ passes. A pass is noted in `.secrets/<env>/contract-verified.json` (0600, no sec
 git tree of `contracts/hana-signer` there, the code hash, the time) for `deploy:all`, which goes ahead after a contract
 change only with a pass for this checkout's contract source whose code hash the signer still runs, or with
 `--contract-after` (D1051). A change only to test-only files (`src/tests/`, `src/tests.rs`, `src/test_rsa.rs`, the
-test fixtures; "Simpler deploy") needs no pass.
+test fixtures, the crate's `tests/`; "Simpler deploy", D1117) needs no pass when the crate passes the rule's checks.
 
 **What each signing step refuses, sending nothing** (each refusal says why and what to do; tests in
 `scripts/test/contract-upgrade.test.ts`):

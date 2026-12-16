@@ -1010,6 +1010,9 @@ importers:
       pg:
         specifier: 8.23.1
         version: 8.23.1
+      smol-toml:
+        specifier: 1.9.1
+        version: 1.9.1
       tsx:
         specifier: 4.23.15
         version: 4.23.15

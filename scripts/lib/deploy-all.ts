@@ -169,15 +169,23 @@ export async function contractState(o: { git: GitRun; env: string; head: string;
   const source = contractSourceOf(git, head);
   let problem = source ? verifiedProblem(o.verified, { env, source }) : `git can't read ${CONTRACT_SOURCE} at this commit`;
   // A pass noted for other source still counts when this checkout differs from the build it checked only in
-  // test-only files (proved on this commit's crate, as above); the signer's live code hash is still checked below.
+  // test-only files (proved on this commit's crate, as above), and the record's commit really has the source it
+  // records; the signer's live code hash is still checked below. When that can't be shown, the refusal says why.
   let sameBuild = '';
   const rec = o.verified && typeof o.verified === 'object' ? (o.verified as Partial<VerifiedRecord>) : null;
   if (problem && source && rec && typeof rec.source === 'string' && typeof rec.commit === 'string' && /^[0-9a-f]{40,64}$/u.test(rec.commit) && verifiedProblem(rec, { env, source: rec.source }) === null) {
     const v = rec as VerifiedRecord;
+    const at = v.commit.slice(0, 12);
     const d = git(['diff', '--name-only', '--no-renames', v.commit, head, '--', CONTRACT_SOURCE]);
-    if (d.status === 0 && testOnlyChange(git, head, d.stdout.split('\n').filter(Boolean)).testOnly) {
-      problem = null;
-      sameBuild = ` (a build made at ${v.commit.slice(0, 12)}; this checkout differs from it only in test-only files)`;
+    const t = d.status === 0 ? testOnlyChange(git, head, d.stdout.split('\n').filter(Boolean)) : null;
+    if (!t) problem = `git could not compare ${CONTRACT_SOURCE} with ${at}, the commit of the build the noted contract:verify pass checked`;
+    else if (t.why) problem = `this checkout differs from the build the noted contract:verify pass checked (made at ${at}) only in test-only files, but the test-only rule can't apply: ${t.why}`;
+    else if (t.testOnly) {
+      if (contractSourceOf(git, v.commit) !== v.source) problem = `the noted contract:verify pass's commit ${at} doesn't have the ${CONTRACT_SOURCE} source the pass records`;
+      else {
+        problem = null;
+        sameBuild = ` (a build made at ${at}; this checkout differs from it only in test-only files)`;
+      }
     }
   }
   if (!problem) {

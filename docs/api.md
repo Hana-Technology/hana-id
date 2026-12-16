@@ -1877,21 +1877,26 @@ for every receipt at EXECUTED_OPTIMISTIC and summed the transaction's and every 
 relay that certainly never ran (`near_rejected`, `relayer_busy` with a hash: `not_executed`, nothing burnt). Every
 other record (a contract or delegate failure, a timeout, an RPC error) is read by the cron. A failed write is parked
 in a bounded queue on the RateLimiter object `near-relay:billing` (500) and written by the cron; a result with no hash,
-or a park that fails, is counted as a miss. **The cron** (every run, isolated: nothing it throws reaches the other
-jobs): at most 10 outside fetches through a client of its own (one endpoint a call, its own health: it never marks an
+or a park that fails, is counted as a miss. **The cron** (at :01, :16, :31 and :46, D1141; isolated: nothing it throws reaches
+the other jobs): at most 10 outside fetches through a client of its own (one endpoint a call, its own health: it never marks an
 endpoint down for the relay); writes the parked records (a row D1 refuses for good, a constraint or bind-type error or a write
 INSERT OR IGNORE skipped with its row absent, is counted as a miss and dropped so it can't block the queue; the relay's
 own write counts such a row as a miss at once); once a UTC day reads each relay key's nonce (`view_access_key`:
-the nonce of the key's last transaction the chain included) and, when it moved since the day before, requires a record
+the nonce of the key's last transaction the chain included; a key is done for the day only once its nonce was read,
+compared and marked, so a read that failed, had no room in the budget or was refused by the platform, or whose result
+the store couldn't keep (`store_unavailable`), is logged, `near_billing_nonce_unread`, and read again by the next run;
+a key the relay account doesn't hold is logged `near_billing_key_missing` `relay_key_missing`; a key unread yesterday
+and today counts in `uncheckedKeys`) and, when it moved since the day before, requires a record
 with that nonce (any outcome but `not_executed`), else counts one `unrecordedLast` for the key (it proves the most
 recent transaction per key per day has a record, not every one: nonces jump with the relay key object's reservations
 and refused transactions, so gaps can't be counted); reads due records oldest `next_try_at` first with `tx` `wait_until: 'NONE'`, final only when the node says
 `FINAL` (status: `failed` when the transaction or the user's own action failed, `executed` with `had_failed_receipt`
 when only a later callback receipt did), else again later, doubling from a minute to six hours; a record is `unknown`
-only after 8 actual reads and six hours (one starved of budget is only late); fills block height and time with what
+only after 8 actual reads and six hours (one starved of budget, or whose read the platform refused, keeps its tries
+and is only late); fills block height and time with what
 budget is left; copies final records to the usage ledger (`usage.record_near_relayed`, migrations-usage 0010).
-`near_billing_late` once a UTC day with `{misses, parked, notFinal, unmirrored, unrecordedLast}` (not final six hours on;
-not copied an hour on). D1 rows written per relay: about 5 for the usual final-at-once record (the insert: the row and
+`near_billing_late` once a UTC day with `{misses, parked, notFinal, unmirrored, unrecordedLast, uncheckedKeys}` (not
+final six hours on; not copied an hour on; relay keys whose nonce went unread all of yesterday and so far today). D1 rows written per relay: about 5 for the usual final-at-once record (the insert: the row and
 its two index entries; the ledger copy's mark: the row and its to-do entry), one or two more for a record read at
 FINAL. Throughput: 96 runs a day × 10 fetches, up to 960 FINAL reads a day; a backlog above it waits and is alerted
 late, never marked `unknown` for want of reads. Never pruned; kept through a user's erasure. Records exist only from
@@ -3835,9 +3840,17 @@ which the partner portal's audit shows to the org's members (the admin form says
 ## Cron (`* * * * *`)
 
 One trigger every minute since D1077 (every 15 min before; the free plan allows 5 cron triggers per account; this keeps
-the API at one). The jobs below that say "every run" run at the quarter hours (minutes 0, 15, 30, 45:
-`isQuarterHourRun`), and "the same hourly run" is minute 0 (`isHourlyRun`), so none of them runs more often than
-before. Independent jobs (one failing doesn't skip the others):
+the API at one). Each run is one invocation with the free plan's 50 outside calls, so the jobs are spread over the
+hour's minutes (D1141; `cron-schedule.ts`) and no minute's worst case passes 40 (docs/operations.md "The API cron's
+call budget"): the issuer keys at :00, :15, :30 and :45 (`isQuarterHourRun`); the NEAR relay's billing and EVM
+sponsorship's relay check at :01, :16, :31 and :46 (`isBillingRun`); the usage ledger's partitions and copies at :01
+(`isUsageRun`); the owner pool's allowance and the relay funds at :05 (`isSafetyRun`); "the same hourly run" below is
+minute 10 (`isHourlyRun`); the late outcomes every minute but the issuer and billing ones (`isLateOutcomesRun`). None
+runs more often than before; they all need the one-minute trigger (a run from any other schedule logs
+`cron_trigger_unexpected`, error). A call the platform refuses (`fetch()` itself throws "Too many subrequests": the
+invocation's subrequests spent) is never a failover and never marks an endpoint down; it is logged `subrequest_limit`
+(error) and the job's own line says `subrequest_limit`, never `near_unavailable`. A provider's answer with the same
+words is an ordinary failure (only the runtime's own throw is the limit). Independent jobs (one failing doesn't skip the others):
 
 - **The owner's "end every session" time, every minute** (`vault/floor.ts` `refreshSessionsFloor`, D1077). Reads
   `get_config().sessions_valid_from_ms` from every RPC endpoint of the env (`NEAR_RPC` and its fallbacks) on its own,
@@ -3851,11 +3864,12 @@ before. Independent jobs (one failing doesn't skip the others):
   writes `sessions_floor` with `floor_ms = MAX(floor_ms, read)` and `checked_at`, so the value is never lowered.
   Each provider whose read was no good logs `sessions_floor_provider_failed` (warn: `rpcEndpoint`, `rpcHost` (the
   host only), `code` (`timeout`, `network`, `http_429`, `http_5xx`, `not_jsonrpc`, `not_synced`, `rpc_error`,
-  `shape`, `no_block_time`, `old_block`, `future_value`, `internal`), `floorRun` (`cron` or `request`), `boundMs`
+  `shape`, `no_block_time`, `old_block`, `future_value`, `subrequest_limit`, `out_of_budget` (the cron run's
+  `floorRunCalls` spent), `internal`), `floorRun` (`cron` or `request`), `boundMs`
   (8000 or 1500), `status`, `floorStep` (`view` or `block`),
   `blockAgeMs`, `retries`), also when another read was good (D1082).
-  No good read writes nothing and logs `sessions_floor_read_failed` (error, `failedReads`, `floorAgeMs`; never a
-  URL), with `sessions_floor_stale` (error) once the last good read turns 3 minutes old (`stale`) and once at 15
+  No good read writes nothing and logs `sessions_floor_read_failed` (error, `failedReads`, `floorAgeMs`, code
+  `near_unavailable`, or `subrequest_limit` when the platform refused every failed read; never a URL), with `sessions_floor_stale` (error) once the last good read turns 3 minutes old (`stale`) and once at 15
   (`unavailable`), or when there is no row. Then, while `floor_ms > swept_ms`, it **sweeps**: up to 10 pages of
   2000 live shares the floor cuts off (the rule under "Vault endpoints"), each `revoked_at` = now with the wrapped
   key blanked (`BLANK_SHARE`); when a page comes back short it writes `swept_ms = floor_ms`, logs
@@ -3864,14 +3878,15 @@ before. Independent jobs (one failing doesn't skip the others):
   logs `sessions_floor_sweep` (`more`) and goes on at the next run; a run that fails half way leaves `swept_ms` as it
   was. Consents need nothing: they read their share. Staff's `AdminRpc.refreshSessionsFloor` runs the same job.
 
-- **Passkey relay outcomes nobody heard, every minute** (`passkey/late.ts` `settleLatePasskeyOutcomes`, D972 T8,
-  D1097). Up to 10 `passkey_late_outcomes` rows still `pending` a minute after their write: first those read but not
+- **Passkey relay outcomes nobody heard, every minute but :00, :01, :15, :16, :30, :31, :45 and :46** (`passkey/late.ts`
+  `settleLatePasskeyOutcomes`, D972 T8, D1097, D1141). Up to 10 `passkey_late_outcomes` rows still `pending` a minute after their write: first those read but not
   yet judged (`judge_next`, oldest first), then those past 24 h, then fewest reads, oldest first;
   one after another within **20 outbound calls a run, or one row's worst case when that is more** (`lateCallBudget`:
   2 × endpoints + 13, so 21 with sandbox-dev's four endpoints; an RPC call counted once per configured endpoint, a
   limiter call once, D1 not counted). A row is read only when its reads fit and judged only when the judge and the
   record fit; the rest wait as `deferred` (one stopped at the judge is marked `judge_next`; the budget alone never
-  gives a row up). Each: **one** `tx` read with `wait_until: NONE` (no polling, no waiting on the node; judged only
+  gives a row up; a read the platform refused is `deferred` too, its `attempts` and dropped count unchanged, and ends
+  the run's reads). Each: **one** `tx` read with `wait_until: NONE` (no polling, no waiting on the node; judged only
   once the node reports `EXECUTED_OPTIMISTIC` or later, as the request's read; known but not settled resets the
   dropped count); unknown, one access key read (the dropped check: the key's nonce
   past the transaction in two runs is `no_verdict`, `passkey_late_outcome_dropped` warn); then judged as the request
@@ -3882,9 +3897,9 @@ before. Independent jobs (one failing doesn't skip the others):
   `unreadable` (`passkey_late_outcome_unreadable`, error). A run that read rows logs `passkey_late_outcomes`
   (`lateOutcomes` counts, `deferred` included; warn with a give-up or an unreadable row); a failed read of the table
   `passkey_late_outcomes` (error). The
-  same hourly run (minute 0) deletes rows queued over 7 days ago. Nothing before migration 0051.
+  same hourly run (minute 10) deletes rows queued over 7 days ago. Nothing before migration 0051.
 
-- **Google JWKS → contract, every run** (`issuer-keys.ts`, G; the governance spec's P = 15 min). Issuer keys change
+- **Google JWKS → contract, at :00, :15, :30 and :45** (`issuer-keys.ts`, G; the governance spec's P = 15 min). Issuer keys change
   on chain only through a public, cancellable delay (`docs/contract-interface.md` "Issuers"). Each run fetches the
   JWKS (recorded in `issuer_key_observations`, with or without the key), reads `get_issuer`, `get_key_changes` and
   `get_config`, then, signed with `KEYS_UPDATER_KEY`:
@@ -3911,28 +3926,37 @@ before. Independent jobs (one failing doesn't skip the others):
   one that later is neither pending nor applied was **cancelled** (owner or watchdog): logged once at error level
   (`issuer_key_change_cancelled`), and that kid and op is not proposed again for 1 h (`REPROPOSE_AFTER_CANCEL_MS`,
   note `held_after_cancel`). The run's result is written to `issuer_key_sync_runs` for `GET /v1/governance`.
-  Skips (nothing sent): `jwks_fetch_failed`, `jwks_empty`, `no_keys_updater_key` (warn), `get_issuer_failed`,
-  `issuer_not_configured`, `key_changes_unavailable` (the view failed or is malformed; also a contract still on v1),
-  `bad_keys_updater_key`.
-- **Vault maintenance, the run in the first quarter of each UTC hour** (`index.ts` `isHourlyRun`; `vault/cron.ts`,
+  **The transactions' cap** (D1141): the nonce read, every send and every status poll take at most 8 outside fetches a
+  run (`ISSUER_TX_FETCHES`, failovers included); a transaction starts only when its send and a poll fit, one whose
+  polls the cap stopped is left unknown (`jwks_tx` `out_of_budget`, warn), and the changes not sent are deferred to
+  the next quarter hour (`jwks_sync_deferred`, warn, outcome `error`, with the count; `deferred` in the run's result,
+  recorded in `issuer_key_sync_runs` as `error` with code `deferred`), removals after the Adds and never while an Add
+  waits. The next run reads the chain again: a landed proposal is pending (adopted, never proposed
+  twice), a landed execution is gone (a repeat is `execute_raced`). Skips (nothing sent): `jwks_fetch_failed`,
+  `jwks_empty`, `no_keys_updater_key` (warn), `get_issuer_failed`, `issuer_not_configured`, `key_changes_unavailable`
+  (the view failed or is malformed; also a contract still on v1), `bad_keys_updater_key`, `subrequest_limit` (the
+  platform refused the fetches or the views).
+- **Vault maintenance, the hourly run (minute 10)** (`cron-schedule.ts` `isHourlyRun`; `vault/cron.ts`,
   B): empties `share_enc` on shares that ran out more than a minute ago or are revoked and still hold one (`blankEndedShares`, D1008: a dead share's row is a tombstone and keeps no wrapped key; every revoking statement empties it itself; a failure logs `vault_blank_ended_failed` and the run goes on; the count is `blanked` in the `vault_maintenance` line); deletes shares past `abs_expires_at` or revoked once they are older than 7 days (`SHARE_TOMBSTONE_MS`: the contract's `MAX_SESSION_MS` from layout v6, in every env since D1008; 24 h before:
   until then a dead share is the identity token's tombstone, D178); deletes consents past `expires_at` and share consents
   revoked more than an hour ago (a `'none'`-mode consent stays until it expires: it's its own replay check, D510); re-wraps up to 2000 rows from `VAULT_KEK_PREVIOUS` to
   `VAULT_KEK`; counts rows under a KEK id neither key has (logged as an error); both pass rows with an empty `share_enc` by (D1008).
 - **Identity counts' retention, the same hourly run** (`identity/maintenance.ts`, I): deletes `identity_issuance_hourly`
   and `identity_usage` rows older than 24 months (D90).
-- **Usage partitions, the same hourly run** (`usage/partitions.ts`, C4): with `USAGE_DB`, `usage.ensure_partitions(12)`
+- **Usage partitions, at minute 1** (`usage/partitions.ts`, C4; in the Neon window the admin's :00 run opened, D872): with `USAGE_DB`, `usage.ensure_partitions(12)`
   as the writer (migrations-usage 0003), so the ledger always has its next 12 months; a failure is logged
   (`usage_partitions_failed`) and never fails the run. Runs before the identity copy.
-- **Identity counts to the usage ledger, the same hourly run** (`usage/identity-sync.ts`, C4): with `USAGE_DB`, copies
+- **Identity counts to the usage ledger, at minute 1** (`usage/identity-sync.ts`, C4): with `USAGE_DB`, copies
   the last 7 UTC days of `identity_usage` (with each app's org and scope) to `usage.identity_tokens` through
-  `usage.record_identity_tokens` (500 rows a call), which keeps the larger count per app and day; a failure is logged
+  `usage.record_identity_tokens` (500 rows a call, at most 2 calls a run, newest days first, D1141: past 1,000 rows the
+  oldest days wait, `identity_usage_sync` `capped`, warn), which keeps the larger count per app and day; a failure is logged
   (`identity_usage_sync_failed`) and repaired by the next run. It never fails the cron run (D223).
-- **Email counts to the usage ledger, the same hourly run** (`usage/email-sync.ts`, L): the same for `email_usage`
+- **Email counts to the usage ledger, at minute 1** (`usage/email-sync.ts`, L): the same (and the same cap) for `email_usage`
   (email sessions and new links per app and day) into `usage.email_counts` through `usage.record_email_counts`
   (migrations-usage 0004; the larger count of each column kept); `email_usage_sync` / `email_usage_sync_failed` (D233).
-- **The per-app usage roll-up, the same hourly run** (`usage/rollup.ts`, D1132): with `USAGE_DB`, after the identity
-  and email copies (in the Neon window the partitions call opened), copies `usage.platform_report` (migrations-usage
+- **The per-app usage roll-up, at minute 1** (`usage/rollup.ts`, D1132): with `USAGE_DB`, after the identity
+  and email copies (a throw past its own catches, which it never should, is logged by the cron as
+  `usage_rollup_failed` `internal`) (in the Neon window the partitions call opened), copies `usage.platform_report` (migrations-usage
   0014) for the platform-made live apps of orgs whose switch is on into `app_usage_days`: at most 40 apps a run (with
   more, the hour's slice), the days from today − 3 to today and the current month (the previous one through the 4th),
   or after an outage from the last good run's window (at most 7 days back). One ledger statement, one D1 batch; it
@@ -3952,16 +3976,17 @@ before. Independent jobs (one failing doesn't skip the others):
   `not_announced`): its `app_origins` row is deleted and the app's version bumped. Each change is one D1 batch whose
   writes after the first depend on the first, and each ledger row has a request id derived from the change, so
   overlapping runs record a change once.
-- **Owner-pool allowance, the same hourly run** (`owner-pool.ts`, C6). One `view_access_key_list` of `RELAYER_ACCOUNT`:
+- **Owner-pool allowance, at minute 5** (`owner-pool.ts`, C6; a minute of its own, D1141). One `view_access_key_list` of `RELAYER_ACCOUNT`:
   each `OWNER_RELAYER_KEYS` key below 25% of its initial allowance (`OWNER_POOL_ALLOWANCE_YOCTO`, default 0.5 NEAR,
   deploy-contract's `--owner-relayer-allowance` default), or missing from the account, writes an `owner_allowance_low`
   security event (`{publicKey, allowanceYocto, missing, initialYocto, thresholdPct, day}`), once per key and UTC day.
-  A full-access key or an unlimited allowance is skipped. NEAR down is logged (`owner_allowance_check`) and never
-  fails the run.
-- **NEAR relay funds, the same hourly run** (`near/relay-funds.ts`, D736). One `view_account` of `near.relay.account`:
+  A full-access key or an unlimited allowance is skipped. NEAR down is logged (`owner_allowance_check`
+  `near_unavailable`; the platform's limit `subrequest_limit`) and never fails the run.
+- **NEAR relay funds, at minute 5** (`near/relay-funds.ts`, D736). One `view_account` of `near.relay.account`:
   below `near.relay.lowBalanceNear` (default 2 NEAR) or missing writes one `near_relay_balance_low` security event a UTC
-  day. Off without `NEAR_RELAY` and `NEAR_RELAY_KEYS`, or off testnet. NEAR down is logged (`near_relay_funds_check`).
-- **EVM sponsorship's relayer, every run** (`evm/sponsor.ts` `checkEvmSponsorRelay`, D848; not live). First the audit
+  day. Off without `NEAR_RELAY` and `NEAR_RELAY_KEYS`, or off testnet. NEAR down is logged (`near_relay_funds_check`
+`near_unavailable`; the platform's limit `subrequest_limit`).
+- **EVM sponsorship's relayer, at :01, :16, :31 and :46** (`evm/sponsor.ts` `checkEvmSponsorRelay`, D848; not live). First the audit
   rows' retention (rows older than 24 months, 500 a run, with or without sponsorship on); then per configured chain:
   the relayer's balance below `lowBalanceEth` writes `evm_relay_balance_low` (once a UTC day per chain); the relayer
   object's oldest pending transaction over 5 minutes writes `evm_relay_stuck` (once an hour per chain); then the

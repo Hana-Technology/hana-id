@@ -160,11 +160,11 @@ describe('first token per kid', () => {
 });
 
 describe('cron', () => {
-  it('runs hourly work only in the run of minute 0 of a UTC hour (D1077: the cron runs every minute)', () => {
-    expect(isHourlyRun(T)).toBe(true);
-    expect(isHourlyRun(T + 59_999)).toBe(true);
-    expect(isHourlyRun(T + 60_000)).toBe(false);
-    expect(isHourlyRun(T + 14 * 60_000)).toBe(false);
+  it('runs hourly work only in the run of minute 10 of a UTC hour (D1077: the cron runs every minute; D1141: spread)', () => {
+    expect(isHourlyRun(T)).toBe(false);
+    expect(isHourlyRun(T + 10 * 60_000)).toBe(true);
+    expect(isHourlyRun(T + 10 * 60_000 + 59_999)).toBe(true);
+    expect(isHourlyRun(T + 11 * 60_000)).toBe(false);
     expect(isHourlyRun(T + 15 * 60_000)).toBe(false);
     expect(isHourlyRun(T + 45 * 60_000)).toBe(false);
   });

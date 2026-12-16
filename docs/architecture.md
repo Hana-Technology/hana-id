@@ -230,6 +230,16 @@ Browser steps: `packages/web/src/vault/login.ts`, `packages/web/src/auth/login-p
    encrypts `{idToken}` under `relayKey` (AAD `"hana-id/relay/v1" ‖ relayId`) and posts it to
    `POST /v1/login-relay` with `x-hana-relay-id: <state>` (D984). API: Hana-origin check, per-IP limit, one write per
    slot (`apps/api/src/login-relay.ts` `handleLoginRelay`, `LoginRelay.write`).
+   **A write with no answer** (D1118 Part B; built, not deployed): every page's relay write (`authApi.writeRelay`)
+   that gets no HTTP answer at all is sent once more after 1 s, the same ciphertext; an HTTP answer is never sent
+   again, and after a first send with no answer `409 relay_used` on the second counts as written (its answer was
+   lost; `docs/security.md` "Login relay"). When the resend gets no answer either, this step (the callback's
+   `relayLeg`) shows "Couldn’t load." with "Try again" instead of a dead end, and the button sends the same ciphertext
+   again; the login's keys are zeroed once the write succeeds or the window goes away, not at the failure. Leaving
+   (`pagehide`) ends the leg: the dead end replaces the button at once, and a page restored from the back/forward
+   cache shows the dead end and never resumes; an all-zero key is refused before any later entry or slot. A 409 or
+   any other HTTP answer shows the screens it did before. The other callers (`/login/email`, the passkey step,
+   `/home/callback`, the callback's other writes) get the resend only and keep their screens.
    **A closed popup** (D347): from the hello on, the vault reads the popup window's `closed` every 250 ms
    (`PopupTask.watchPopup`; its handle is the hello's `event.source`, valid across the popup's navigations: Hana's
    auth pages send no COOP, and Google's sign-in pages send COOP report-only, checked 2026-11-04 and rechecked before
@@ -5028,8 +5038,9 @@ such error before the page started:
    page) the window reloads itself (`location.reload()`); while `navigator.onLine` is `false` it waits for `online`
    first, at most 10 s (`LOAD_OFFLINE_WAIT_MS`), and shows the line instead if it doesn't come.
 2. If the mark is already this path (the reloaded page failed too), or storage refuses the read or the write, nothing
-   reloads by itself: the static `#load-failed` beside `#app` (`LOAD_FAILED_HTML`, hidden until then, `role="alert"`)
-   shows "Couldn’t load." and a "Try again" button that reloads the window on each click.
+   reloads by itself: the watcher writes "Couldn’t load." and a "Try again" button that reloads the window on each
+   click into `#load-failed` beside `#app` and shows it (`LOAD_FAILED_HTML`: empty and hidden until then,
+   `role="alert"`; a healthy page's document has no extra text or button).
 
 **Once only, and only a page that never ran.** Every entry (`src/auth/entries/*.ts`) runs its page inside
 `startPage(window, () => { … })`. `startPage` runs nothing when the watcher already recorded a failure (the stylesheet
@@ -5074,8 +5085,8 @@ stylesheet failed comes back in WebKit too. Chromium and Firefox recover in ever
 The vault frame is not a page of this template and is unchanged. Not covered, on purpose: the page's HTML itself
 failing (the navigation lands on the browser's own error page, where no Hana code runs; Chromium reloads it by itself
 when the network returns, Firefox and Safari show their own "Try Again"), and a load that hangs without an error (a
-timer would reload slow but healthy pages). The relay write's own retry (`/login/callback` after its module ran, where
-a reload would throw the sign-in away) is Part B of the same design, a separate change (D1118).
+timer would reload slow but healthy pages). The relay write's own resend (`/login/callback` after its module ran, where
+a reload would throw the sign-in away) is Part B of the same design: "Login, one transaction" step 4, "A write with no answer" (D1118).
 
 Tests: `packages/web/test/auth/load-watch.test.ts` (the watcher's text run against a fake window: the one reload and
 its wait, the line and its button, the stylesheet, what doesn't trigger it, refused storage, offline, per-path marks,

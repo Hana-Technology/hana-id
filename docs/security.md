@@ -542,6 +542,21 @@ restricted key with Mail Send only, held by its Worker and one `.secrets/<env>/`
 - **Login relay**: only `authOrigin` (and, for the follow-up slots, `vaultOrigin`) writes, only Hana origins read;
   write once (409), read once with the read key (403 without, slot untouched); 120 s then tombstone; ≤ 12 KiB, every
   plaintext ≤ 9000 bytes so one-request mode's largest payload fits (D267); ciphertext only.
+  **The page's one resend** (D1118 Part B, `packages/web/src/auth/api.ts` `writeRelay`): a write that gets no HTTP
+  answer at all (`fetch` rejects) is sent once more after 1 s, the same body; an HTTP answer of any status is never sent
+  again. After that first send with no answer, `409 relay_used` on the second counts as written: the first may have
+  reached the API with only its answer lost. That is safe because the slot then holds this window's own ciphertext or
+  a value someone else wrote, which the vault can't open under the login's relay key and refuses (`token_invalid`);
+  the window going on changes nothing the vault does. `relay_used` on a first send is still an error (the screens from
+  before). On `/login/callback`'s leg write only, when the resend gets no answer either, the window shows "Couldn’t
+  load." with "Try again", which sends the same ciphertext again (never encrypted again); the login's keys stay in
+  memory meanwhile and are zeroed once the write succeeds or the window goes away (`pagehide`), as they would be in
+  the follow-up step anyway. Leaving ends the leg: at `pagehide` the keys are zeroed and the dead-end screen replaces
+  the button at once, the leg stops even if a write on its way then succeeds, and a page brought back from the
+  back/forward cache (`pageshow`, `persisted`) shows the dead end and never resumes, so no later step runs on zeroed
+  keys. Belt: the leg refuses all-zero keys after its write, and `storeLoginEntry` and `liveFollowSlot` refuse an
+  all-zero relay or follow-up key everywhere (`ZeroedKeyError`: such a key's slot and ciphertext would be anyone's to
+  compute) (`callback-page.ts` `writeLeg`, `login-storage.ts`; `relay-resend.test.ts`, `relay-try-again.test.ts`).
 - **Key exports** (`/v1/login` from `authOrigin`): 3 per hour per `(app, sha256(path))`, counted after the token and
   nonce checks and before the relay (`apps/api/src/login.ts`, D59), so starting exports can't drain the relayer
   allowance; a limiter that can't be reached refuses (503).
@@ -3618,7 +3633,8 @@ What the vault holds to (`architecture.md` "Instant sign-in: the vault's early c
   (`data-hana`: a script or stylesheet an extension adds can't make a page reload or show the line), and does nothing
   if `window.__hanaLoad` already exists; its only effects are one `location.reload()` of a
   page whose module never ran (a mark per path in `sessionStorage`, set before the reload and cleared only by a page
-  that started), and un-hiding the static "Couldn’t load." line, whose button reloads on a click. A reloaded
+  that started), and writing the "Couldn’t load." line and its button (which reloads on a click) into the page's empty, hidden
+  `#load-failed` and showing it (text only, no markup). A reloaded
   `/login/callback` can't relay twice: the failed document never ran, the login entry is single use, the relay slot is
   write-once (`docs/architecture.md` "When a window's files fail to load"). While the line shows on `/login/callback`
   (its files failed twice), Google's token stays in that window's URL fragment, in a window that runs no other script,

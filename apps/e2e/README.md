@@ -373,15 +373,20 @@ stylesheet added by someone else (as an extension's) that fail on a healthy page
 `route.abort` WebKit's reload does not bring back a page whose preloaded chunks failed (it reuses a failed
 `modulepreload` from its memory cache while the failed page is alive), so there the spec checks the line, the one
 reload and the pending call; against real dropped sockets it may recover (a hand check in Safari is pending).
+The same spec's Part B tests fail the callback's relay write (its ID leg's `POST /v1/login-relay`): aborted once (the
+resend after 1 s completes the sign-in), reached the API with its answer dropped (`route.fetch`, then `abort`: the
+resend's `409 relay_used` counts as written), and aborted every time (the line; the network back, "Try again"
+completes it).
 
 `route.abort` fires a stylesheet's `error` before the page's module runs; a really dropped connection often fires it
-after (Firefox and WebKit, Chromium at times), the case `startPage` waits for. So the spec's last two cases drop the
-stylesheet's real connection on the stack's server (`src/server/drop-stylesheet.ts`): a context asks for it with a
-cookie on the auth origin (`hana-e2e-drop-css`, value `<id>~<path>~<loads>`); while that context's latest auth page is
-`<path>`, for that page's first `<loads>` loads, its stylesheet requests get no answer, their socket destroyed (each
-load's first request after 500 ms, `DROP_AFTER_MS`, so the module has arrived and waits for the stylesheet; Firefox's
-own retries of it at once). Other contexts are never touched, and the spec removes the cookie after each test (no Hana
-origin may keep one). Dropped without the hold, the error came first in every engine and the gap didn't show.
+after (Firefox and WebKit, Chromium at times), the case `startPage` waits for. So the spec's two `dropStylesheet`
+cases drop the stylesheet's real connection on the stack's server (`src/server/drop-stylesheet.ts`): a context asks
+for it with a cookie on the auth origin (`hana-e2e-drop-css`, value `<id>~<path>~<loads>`); while that context's
+latest auth page is `<path>`, for that page's first `<loads>` loads, its stylesheet requests get no answer, their
+socket destroyed (each load's first request after 500 ms, `DROP_AFTER_MS`, so the module has arrived and waits for the
+stylesheet; Firefox's own retries of it at once). Other contexts are never touched, and the spec removes the cookie
+after each test (no Hana origin may keep one). Dropped without the hold, the error came first in every engine and the
+gap didn't show.
 
 ## Trying sign-ins and NEAR actions by hand: the hand browser (D880)
 

@@ -417,7 +417,9 @@ describe('per-env build', () => {
         expect(body.split(LOAD_FAILED_HTML), page.name).toHaveLength(2);
         expect(body.indexOf(LOAD_FAILED_HTML)).toBeGreaterThan(body.indexOf('</main>'));
       }
-      expect(LOAD_FAILED_HTML).toBe('<div id="load-failed" class="load-failed" role="alert" hidden><p>Couldn’t load.</p><button type="button" class="jp-btn jp-btn-primary">Try again</button></div>');
+      // Empty: the watcher writes the words and the button only when it shows the line, so a healthy page has no
+      // extra text or button (approve-in-click and support-pages e2e read every button of a page).
+      expect(LOAD_FAILED_HTML).toBe('<div id="load-failed" class="load-failed" role="alert" hidden></div>');
       expect(LOAD_FAILED_HTML).not.toMatch(/https?:|href|style=|\son[a-z]+=|<script/iu);
     });
 
@@ -453,7 +455,7 @@ describe('per-env build', () => {
 
     it('the module never carries the watcher’s text: only startPage is bundled', () => {
       for (const b of [built, builtProd]) expect(assetText(b)).not.toContain(LOAD_WATCH_JS.slice(0, 60));
-      // The line's words are the watcher's own, in the HTML only.
+      // The line's words are the watcher's own, in its inline text only (written into the page when it shows the line).
       expect(LOAD_FAILED_TEXT).toEqual({ line: 'Couldn’t load.', button: 'Try again' });
     });
   });

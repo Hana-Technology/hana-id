@@ -34,7 +34,7 @@ import { buildMeta } from '@hana-id/env/build-id';
 import { localBuild } from '@hana-id/env/local-build';
 import { build } from 'esbuild';
 import type { HanaEnv } from '../src/hana-env.ts';
-import { LOAD_FAILED_ID, LOAD_FAILED_TEXT, LOAD_WATCH_ATTR, LOAD_WATCH_HASH, LOAD_WATCH_JS } from '../src/auth/load-watch.ts';
+import { LOAD_FAILED_ID, LOAD_WATCH_ATTR, LOAD_WATCH_HASH, LOAD_WATCH_JS } from '../src/auth/load-watch.ts';
 import { AUTH_PAGES, type AuthPage, authPageMetaCsp, authPagePreconnect } from '../src/auth/pages.ts';
 import { ckdKeyProblem } from './ckd-key.ts';
 import { hanaEnv, loadManifests } from './gen-envs.ts';
@@ -201,11 +201,12 @@ export function loadWatchTag(text: string = LOAD_WATCH_JS, hash: string = LOAD_W
 }
 
 /**
- * D1118: the line the load watcher shows when the page's files failed twice (or storage refused the mark). Static,
- * hidden (`hidden` works with no stylesheet), beside `#app` so the page's own drawing never touches it; its button
- * gets its click handler from the watcher.
+ * D1118: the place of the line the load watcher shows when the page's files failed twice (or storage refused the
+ * mark): empty and hidden (`hidden` works with no stylesheet), beside `#app` so the page's own drawing never touches
+ * it. The watcher writes the line and its button into it only then (LOAD_FAILED_TEXT): a healthy page's document has
+ * no extra text or button (tests and assistive tools that read every button see only the page's own).
  */
-export const LOAD_FAILED_HTML = `<div id="${LOAD_FAILED_ID}" class="load-failed" role="alert" hidden><p>${LOAD_FAILED_TEXT.line}</p><button type="button" class="jp-btn jp-btn-primary">${LOAD_FAILED_TEXT.button}</button></div>`;
+export const LOAD_FAILED_HTML = `<div id="${LOAD_FAILED_ID}" class="load-failed" role="alert" hidden></div>`;
 
 /**
  * One page's HTML: one inline script, the load watcher (D1118, allowed by its hash alone), no inline style, nothing

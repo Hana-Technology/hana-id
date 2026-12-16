@@ -1,5 +1,6 @@
 // The console's small parts (D1086): which envs, its arguments, the git reads, the cache, the wrangler reads.
-import { readFileSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadEnv } from '@hana-id/env';
 import type { WranglerRun } from '@hana-id/scripts/lib/deploy-check.ts';
@@ -126,7 +127,7 @@ describe('runWranglerRead: a child that prints one JSON line', () => {
     const pidFile = join(tempDir(), 'grandchild.pid');
     const body = `
       import { spawn } from 'node:child_process';
-      import { readFileSync, writeFileSync } from 'node:fs';
+      import { writeFileSync } from 'node:fs';
       const g = spawn(process.execPath, ['-e', 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000)'], { stdio: 'ignore' });
       writeFileSync(${JSON.stringify(pidFile)}, String(g.pid));
       process.on('SIGTERM', () => process.exit(0));
@@ -146,6 +147,48 @@ describe('runWranglerRead: a child that prints one JSON line', () => {
       }
     };
     for (let i = 0; i < 50 && alive(); i++) await new Promise((r) => setTimeout(r, 50));
+    expect(alive()).toBe(false);
+  });
+});
+
+describe('the terminal closing stops a running wrangler read (PR 441\'s follow-up, 5)', () => {
+  it.each(['SIGHUP', 'SIGINT', 'SIGTERM'] as const)('%s: the read\'s whole process group goes', { retry: 0, timeout: 20_000 }, async (sig) => {
+    const dir = tempDir();
+    const pidFile = join(dir, 'grandchild.pid');
+    const childFile = join(dir, 'child.mjs');
+    // The read's child starts a grandchild (wrangler's place) that ignores SIGTERM, as a stuck one might.
+    writeFileSync(
+      childFile,
+      `import { spawn } from 'node:child_process';
+       import { writeFileSync } from 'node:fs';
+       const g = spawn(process.execPath, ['-e', 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+       writeFileSync(${JSON.stringify(pidFile)}, String(g.pid));
+       setInterval(() => {}, 1000);`,
+    );
+    const consoleFile = join(dir, 'console.mts');
+    writeFileSync(
+      consoleFile,
+      `import { onStopSignals, runWranglerRead } from ${JSON.stringify(join(import.meta.dirname, '..', 'src', 'data.ts'))};
+       runWranglerRead('x', { execArgv: [], file: ${JSON.stringify(childFile)}, timeoutMs: 60_000 }).catch(() => {});
+       onStopSignals(() => setTimeout(() => process.exit(0), 1_500));
+       setInterval(() => {}, 1000);`,
+    );
+    const proc = spawn(process.execPath, ['--import', 'tsx', consoleFile], { cwd: join(import.meta.dirname, '..'), stdio: 'ignore' });
+    const exited = new Promise<void>((r) => proc.on('exit', () => r()));
+    for (let i = 0; i < 200 && !existsSync(pidFile); i++) await new Promise((r) => setTimeout(r, 50));
+    const gpid = Number(readFileSync(pidFile, 'utf8'));
+    const alive = () => {
+      try {
+        process.kill(gpid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    expect(alive()).toBe(true);
+    proc.kill(sig);
+    await exited;
+    for (let i = 0; i < 40 && alive(); i++) await new Promise((r) => setTimeout(r, 50));
     expect(alive()).toBe(false);
   });
 });

@@ -7740,9 +7740,13 @@ Fixed:
   Playwright version but with no hash check; that job has `contents: read` and no secrets, so CI's own result is what
   a tampered browser could fake. Since 2026-12-11 a local `pnpm verify` doesn't let near-workspaces fetch the binary
   either: before any sandbox lane it takes `NEAR_SANDBOX_BIN_PATH` only if its SHA-256 is the one pinned in
-  `NEAR_SANDBOX` (`scripts/verify.mjs`, darwin-arm64), or else a copy with that hash already in one of the clone's
-  checkouts, and otherwise refuses with the commands to fetch and check one (`sandboxBinary`). A bare `cargo test` in
-  `contracts/integration-tests` without the variable still downloads it unchecked.
+  `NEAR_SANDBOX` (`scripts/verify.mjs`, darwin-arm64), or else the per-user copy at
+  `~/.cache/hana-id/near-sandbox/<version>/near-sandbox` with that hash (since 2026-12-16; refused if it differs), or
+  else a copy with that hash already in one of the clone's checkouts, and otherwise refuses with the commands to fetch and check one (`sandboxBinary`). A bare `cargo test` in
+  `contracts/integration-tests` without the variable still downloads it with no checksum check; since 2026-12-16
+  (near-workspaces 0.24.1, near-sandbox crate 0.4.2) over rustls-webpki 0.103.17, which no longer accepts the
+  distrusted emSign chains (RUSTSEC-2026-0382). The pin is release 2.14.1 (darwin-arm64 `f0faae2a…` in verify, the
+  Linux archive `975647b7…` in `ci.yml`).
 - **OPER-9 (Low; D451, D454)**: `scripts/dep-audit.mjs` (`pnpm deps:audit`) runs `pnpm audit --prod` and `cargo audit`
   over the six Cargo.lock files (`CARGO_LOCKS`; the sixth, since 2026-12-09, is the test-only `contracts/webauthn-probe`, a subset of hana-signer's), and fails on anything not triaged in `scripts/dep-audit-allow.json` (each entry with
   a reason, the places it applies to and a review date). It runs in CI's `audit` job and in `pnpm verify --full`. The
@@ -7807,6 +7811,14 @@ Fixed:
   2026-12-16: re-checked (branch `chore/dep-audit-renew-2026-12`): 21 advisories, 21 triaged, 0 failing; no fix in
   reach for any entry and every reason still holds against the code, so nothing was changed, pruned or re-dated (the
   earliest review date is RUSTSEC-2026-0382's, 2027-02-28; operations.md "Dependency advisories").
+  2026-12-16: the sandbox tests (`contracts/integration-tests`) on near-workspaces 0.24.1 (near-crypto, near-primitives
+  and near-jsonrpc-primitives 0.38.1, near-jsonrpc-client 0.23.0, near-sandbox 0.4.2) and their own Rust 1.95.0, with
+  rustls 0.23.48, rustls-webpki 0.103.17 and aws-lc-rs 1.19.0 (every new crate past the 7-day release age; rustls
+  0.23.49 and aws-lc-rs 1.20.0 were not), and the rustls cap in their Cargo.toml gone. That fixes RUSTSEC-2026-0346,
+  -0285, -0348, -0349 and -0382, so their five entries are gone. The crate is standalone (its own Cargo.lock and
+  `rust-toolchain.toml`), so no contract's lockfile, toolchain or wasm moved: hana-signer's
+  `cargo near build non-reproducible-wasm` gives the same SHA-256 before and after (`b8132468…`). The audit then
+  read 16 advisories, 16 triaged, 0 failing.
   Dependabot alerts: **on** since 2026-12-16 (turned on by the Tech Lead; off from 2026-11-09), alerts only, security
   updates (automatic PRs) off. Open decision: zod 3 → 4 (D451).
 - **APIW-4, APIV-3, APIV-7, OPER-5, OPER-6, OPER-11 (Low/Info)**: as in D100. APIV-5: a "KEK compromised" runbook

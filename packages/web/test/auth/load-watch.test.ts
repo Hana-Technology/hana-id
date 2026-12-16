@@ -1,12 +1,12 @@
 // D1118: the load watcher (src/auth/load-watch.ts), the one inline script of every auth page, run as the page runs it
 // (its exact text, as a function of the page's globals) against a fake window, document and storage; and
-// `pageStarted`, which every entry calls first. The build and policy side (the tag's place, the hash in the meta
+// `startPage`, which every entry calls first (with the page's stylesheet as each engine leaves it). The build and policy side (the tag's place, the hash in the meta
 // policy) is in pages.test.ts; the header policy in apps/api test/pages-host.test.ts; the real browsers in apps/e2e
 // tests/network-change.spec.ts.
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LOAD_FAILED_ID, LOAD_OFFLINE_WAIT_MS, LOAD_RETRY_KEY, LOAD_WATCH_ATTR, LOAD_RETRY_WAIT_MS, LOAD_WATCH_HASH, LOAD_WATCH_JS, pageStarted } from '../../src/auth/load-watch.ts';
+import { LOAD_FAILED_ID, LOAD_OFFLINE_WAIT_MS, LOAD_RETRY_KEY, LOAD_WATCH_ATTR, LOAD_RETRY_WAIT_MS, LOAD_WATCH_HASH, LOAD_WATCH_JS, LOAD_STYLE_WAIT_MS, startPage } from '../../src/auth/load-watch.ts';
 
 type Listener = (e: unknown) => void;
 
@@ -36,7 +36,7 @@ function storage(fail: 'none' | 'read' | 'write' = 'none'): Storage & { map: Map
 }
 
 /** One page load: the watcher's text run against fake globals, and the page's elements. */
-function load(opts: { path?: string; store?: Storage & { map: Map<string, string> }; online?: boolean; lineInDom?: boolean } = {}) {
+function load(opts: { path?: string; store?: Storage & { map: Map<string, string> }; online?: boolean; lineInDom?: boolean; style?: StyleState } = {}) {
   const store = opts.store ?? storage();
   const win: Record<string, unknown> & { listeners: { type: string; fn: Listener; capture: unknown }[] } = {
     listeners: [],
@@ -75,9 +75,36 @@ function load(opts: { path?: string; store?: Storage & { map: Map<string, string
   };
   let lineInDom = opts.lineInDom ?? true;
   const docListeners: { type: string; fn: Listener }[] = [];
+  // The build's stylesheet link, its sheet as each engine leaves it, and its own listeners (`startPage`'s).
+  let style: StyleState = opts.style ?? 'loaded';
+  const linkListeners: { type: string; fn: Listener }[] = [];
+  const queries: string[] = [];
+  const link = {
+    ...STYLESHEET,
+    get sheet() {
+      if (style === 'unreadable') return { get cssRules(): never { throw new DOMException('not allowed', 'SecurityError'); } };
+      if (style === 'empty') return { cssRules: { length: 0 } };
+      return style === 'loaded' ? { cssRules: { length: 12 } } : null;
+    },
+    addEventListener: (type: string, fn: Listener) => linkListeners.push({ type, fn }),
+    removeEventListener: (type: string, fn: Listener) => {
+      const i = linkListeners.findIndex((l) => l.type === type && l.fn === fn);
+      if (i >= 0) linkListeners.splice(i, 1);
+    },
+    /** As the browser dispatches it: the window's capture listeners first (an `error`; a `load` stops at the document), then the link's. */
+    dispatchEvent: (ev: { type: string }) => {
+      if (ev.type !== 'load') for (const l of win.listeners.filter((x) => x.type === ev.type)) l.fn({ type: ev.type, target: link });
+      for (const l of linkListeners.filter((x) => x.type === ev.type)) l.fn({ type: ev.type, target: link });
+      return true;
+    },
+  };
   const doc = {
     getElementById: (id: string) => (id === LOAD_FAILED_ID && lineInDom ? line : null),
     addEventListener: (type: string, fn: Listener) => docListeners.push({ type, fn }),
+    querySelector: (sel: string) => {
+      queries.push(sel);
+      return style === 'missing' ? null : link;
+    },
     createElement: (tag: string) => made(tag),
   };
   /** The line's button, once the watcher made it. */
@@ -88,6 +115,7 @@ function load(opts: { path?: string; store?: Storage & { map: Map<string, string
       b.click();
     },
   };
+  win.document = doc;
   const nav = { onLine: opts.online ?? true };
   // The page's globals, as the browser gives them to an inline classic script.
   new Function('window', 'document', 'navigator', 'setTimeout', 'clearTimeout', LOAD_WATCH_JS)(win, doc, nav, globalThis.setTimeout, globalThis.clearTimeout);
@@ -104,8 +132,27 @@ function load(opts: { path?: string; store?: Storage & { map: Map<string, string
     lineInDom = true;
     for (const l of docListeners.filter((x) => x.type === 'DOMContentLoaded')) l.fn({ type: 'DOMContentLoaded' });
   };
-  return { win, store, reload, line, button, nav, fail, goOnline, domReady, state: () => win.__hanaLoad as { failed: boolean; started: boolean } };
+  /** The stylesheet's late `load` (its rules now there) or `error` (no rules), dispatched on the link. */
+  const styleLoads = () => {
+    style = 'loaded';
+    link.dispatchEvent({ type: 'load' });
+  };
+  const styleFails = () => link.dispatchEvent({ type: 'error' });
+  const setStyle = (s: StyleState) => (style = s);
+  /** `startPage` on this window: the page's start, counted. */
+  const start = () => {
+    const fn = vi.fn();
+    startPage(win as never, fn);
+    return fn;
+  };
+  return { win, store, reload, line, button, nav, fail, goOnline, domReady, styleLoads, styleFails, setStyle, start, link, linkListeners, queries, state: () => win.__hanaLoad as { failed: boolean; started: boolean } };
 }
+
+/**
+ * The build's stylesheet as the module finds it: loaded (its rules readable); or not yet, as a dropped connection leaves
+ * it in each engine (WebKit: no sheet; Firefox: an empty one; Chromium: one whose rules can't be read); or no such tag.
+ */
+type StyleState = 'loaded' | 'none' | 'empty' | 'unreadable' | 'missing';
 
 /** An element as the browser has it: its node name, properties and attributes (the build's carry `data-hana`). */
 const el = (props: Record<string, unknown>, attrs: readonly string[] = [LOAD_WATCH_ATTR]) => ({ ...props, hasAttribute: (a: string) => attrs.includes(a) });
@@ -212,7 +259,7 @@ describe('D1118: the load watcher', () => {
     expect(p.state().failed).toBe(false);
     expect(p.store.map.size).toBe(0);
     // A healthy page then starts as usual.
-    expect(pageStarted(p.win as never)).toBe(true);
+    expect(p.start()).toHaveBeenCalledTimes(1);
     // The page's own module failing still counts, after such a foreign error.
     const q = load();
     q.fail(el({ nodeName: 'SCRIPT', src: 'chrome-extension://abc/inject.js' }, []));
@@ -278,13 +325,16 @@ describe('D1118: the load watcher', () => {
     expect(p.line.hidden).toBe(false);
   });
 
-  it('after pageStarted: an error does nothing, and the mark is gone', () => {
+  it('after startPage: an error does nothing, and the mark is gone', () => {
     const store = storage();
     store.map.set(LOAD_RETRY_KEY, '/login/callback');
     const p = load({ store });
-    expect(pageStarted(p.win as never)).toBe(true);
+    expect(p.start()).toHaveBeenCalledTimes(1);
     expect(p.state()).toEqual({ failed: false, started: true });
     expect(store.map.has(LOAD_RETRY_KEY)).toBe(false);
+    // It looked for the build's own stylesheet only, and left no listener on it.
+    expect(p.queries).toEqual([`link[rel~="stylesheet"][${LOAD_WATCH_ATTR}]`]);
+    expect(p.linkListeners).toEqual([]);
     p.fail(SCRIPT);
     p.fail(STYLESHEET);
     vi.advanceTimersByTime(60_000);
@@ -293,29 +343,142 @@ describe('D1118: the load watcher', () => {
     expect(store.map.size).toBe(0);
   });
 
-  it('pageStarted is false after a recorded failure (the stylesheet failed, the module loaded) and keeps the mark; true with no watcher', () => {
+  it('startPage runs nothing after a recorded failure (the stylesheet failed, the module loaded) and keeps the mark; runs at once with no watcher', () => {
     const p = load();
     p.fail(STYLESHEET);
-    expect(pageStarted(p.win as never)).toBe(false);
+    const start = p.start();
+    vi.advanceTimersByTime(LOAD_STYLE_WAIT_MS);
+    expect(start).not.toHaveBeenCalled();
     expect(p.state().started).toBe(false);
     expect(p.store.map.get(LOAD_RETRY_KEY)).toBe('/login/callback');
-    vi.advanceTimersByTime(LOAD_RETRY_WAIT_MS);
     expect(p.reload).toHaveBeenCalledTimes(1);
     // No watcher (a unit test's window, a page from before D1118): the page starts; the mark, if any, goes.
     const bare = { location: { pathname: '/login' }, sessionStorage: storage() };
     bare.sessionStorage.map.set(LOAD_RETRY_KEY, '/login');
-    expect(pageStarted(bare)).toBe(true);
+    const fn = vi.fn();
+    startPage(bare, fn);
+    expect(fn).toHaveBeenCalledTimes(1);
     expect(bare.sessionStorage.map.size).toBe(0);
     // Storage that refuses: the page still starts.
-    expect(pageStarted({ location: { pathname: '/login' }, sessionStorage: storage('read') })).toBe(true);
-    expect(
-      pageStarted({
+    startPage({ location: { pathname: '/login' }, sessionStorage: storage('read') }, fn);
+    startPage(
+      {
         location: { pathname: '/login' },
         get sessionStorage(): Storage {
           throw new DOMException('denied', 'SecurityError');
         },
-      }),
-    ).toBe(true);
+      },
+      fn,
+    );
+    expect(fn).toHaveBeenCalledTimes(3);
+  });
+
+  it('a watcher but no build stylesheet in the page (or no document): it starts at once', () => {
+    const p = load({ style: 'missing' });
+    expect(p.start()).toHaveBeenCalledTimes(1);
+    expect(p.state().started).toBe(true);
+    const q = load();
+    delete q.win.document;
+    expect(q.start()).toHaveBeenCalledTimes(1);
+  });
+
+  describe('the stylesheet not yet loaded when the module runs (its error comes later: Firefox and WebKit, a dropped connection)', () => {
+    const LATE = ['none', 'empty', 'unreadable'] as const;
+
+    it.each(LATE)('sheet %s: nothing starts; the late error reaches the watcher, which reloads once', (style) => {
+      const p = load({ path: '/login', style });
+      const start = p.start();
+      expect(start).not.toHaveBeenCalled();
+      expect(p.state()).toEqual({ failed: false, started: false });
+      p.styleFails();
+      expect(p.state().failed).toBe(true);
+      expect(p.store.map.get(LOAD_RETRY_KEY)).toBe('/login');
+      vi.advanceTimersByTime(LOAD_RETRY_WAIT_MS);
+      expect(p.reload).toHaveBeenCalledTimes(1);
+      // Its wait is over: no timer of its own fires later, nothing starts, nothing reloads again.
+      vi.advanceTimersByTime(60_000);
+      expect(start).not.toHaveBeenCalled();
+      expect(p.reload).toHaveBeenCalledTimes(1);
+      expect(p.linkListeners).toEqual([]);
+    });
+
+    it.each(LATE)('sheet %s, the reloaded page fails the same way (the mark set): the line, nothing starts', (style) => {
+      const store = storage();
+      store.map.set(LOAD_RETRY_KEY, '/login');
+      const p = load({ path: '/login', style, store });
+      const start = p.start();
+      p.styleFails();
+      expect(p.line.hidden).toBe(false);
+      vi.advanceTimersByTime(60_000);
+      expect(p.reload).not.toHaveBeenCalled();
+      expect(start).not.toHaveBeenCalled();
+    });
+
+    it.each(LATE)('sheet %s, then its load: the page starts once, the mark goes, and later errors do nothing', (style) => {
+      const store = storage();
+      store.map.set(LOAD_RETRY_KEY, '/login');
+      const p = load({ path: '/login', style, store });
+      const start = p.start();
+      p.styleLoads();
+      expect(start).toHaveBeenCalledTimes(1);
+      expect(p.state()).toEqual({ failed: false, started: true });
+      expect(store.map.has(LOAD_RETRY_KEY)).toBe(false);
+      p.styleFails();
+      p.fail(SCRIPT);
+      vi.advanceTimersByTime(60_000);
+      expect(start).toHaveBeenCalledTimes(1);
+      expect(p.reload).not.toHaveBeenCalled();
+      expect(p.line.hidden).toBe(true);
+    });
+
+    it('a load event with still no rules counts as the stylesheet failing', () => {
+      const p = load({ path: '/login', style: 'empty' });
+      const start = p.start();
+      p.link.dispatchEvent({ type: 'load' });
+      expect(p.state().failed).toBe(true);
+      vi.advanceTimersByTime(LOAD_RETRY_WAIT_MS);
+      expect(p.reload).toHaveBeenCalledTimes(1);
+      expect(start).not.toHaveBeenCalled();
+    });
+
+    it.each(LATE)('sheet %s, and neither load nor error comes: never blank; at the bound the watcher takes it as a failure and reloads once', (style) => {
+      const p = load({ path: '/login', style });
+      const start = p.start();
+      vi.advanceTimersByTime(LOAD_STYLE_WAIT_MS - 1);
+      expect(p.state().failed).toBe(false);
+      expect(p.store.map.size).toBe(0);
+      vi.advanceTimersByTime(1);
+      expect(p.state()).toEqual({ failed: true, started: false });
+      expect(p.store.map.get(LOAD_RETRY_KEY)).toBe('/login');
+      vi.advanceTimersByTime(LOAD_RETRY_WAIT_MS);
+      expect(p.reload).toHaveBeenCalledTimes(1);
+      // The real error, if it comes after all, changes nothing.
+      p.styleFails();
+      vi.advanceTimersByTime(60_000);
+      expect(p.reload).toHaveBeenCalledTimes(1);
+      expect(start).not.toHaveBeenCalled();
+    });
+
+    it('neither comes on the reloaded page (the mark set): the line at the bound', () => {
+      const store = storage();
+      store.map.set(LOAD_RETRY_KEY, '/login');
+      const p = load({ path: '/login', style: 'none', store });
+      const start = p.start();
+      vi.advanceTimersByTime(LOAD_STYLE_WAIT_MS);
+      expect(p.line.hidden).toBe(false);
+      expect(p.reload).not.toHaveBeenCalled();
+      expect(start).not.toHaveBeenCalled();
+    });
+
+    it('no event, but the rules are there by the bound: the page starts', () => {
+      const p = load({ path: '/login', style: 'none' });
+      const start = p.start();
+      p.setStyle('loaded');
+      vi.advanceTimersByTime(LOAD_STYLE_WAIT_MS);
+      expect(start).toHaveBeenCalledTimes(1);
+      expect(p.state()).toEqual({ failed: false, started: true });
+      expect(p.reload).not.toHaveBeenCalled();
+    });
   });
 
   it('marks are per path: a mark for /login does not stop /login/callback’s one reload', () => {
@@ -344,27 +507,27 @@ describe('D1118: the load watcher', () => {
   });
 });
 
-describe('D1118: every entry calls pageStarted before anything else', () => {
+describe('D1118: every entry calls startPage before anything else', () => {
   const dir = new URL('../../src/auth/entries/', import.meta.url);
   const entries = readdirSync(dir).filter((f) => f.endsWith('.ts'));
 
-  it('all ten: after the imports and helper functions, the whole run is inside `if (pageStarted(window)) { … }`', () => {
+  it('all ten: after the imports and helper functions, the whole run is inside `startPage(window, () => { … });`', () => {
     expect(entries).toHaveLength(10);
     for (const file of entries) {
       const src = readFileSync(new URL(file, dir), 'utf8');
-      expect(src, file).toContain("import { pageStarted } from '../load-watch.ts';");
+      expect(src, file).toContain("import { startPage } from '../load-watch.ts';");
       // Drop comments, imports and top-level function declarations (helpers only declared, not run).
       const code = src
         .replace(/^\s*\/\/.*$/gmu, '')
         .replace(/^import .*;$/gmu, '')
         .replace(/^function [\s\S]*?^\}$/gmu, '')
         .trim();
-      expect(code.startsWith('if (pageStarted(window)) {\n'), file).toBe(true);
-      expect(code.endsWith('\n}'), file).toBe(true);
+      expect(code.startsWith('startPage(window, () => {\n'), file).toBe(true);
+      expect(code.endsWith('\n});'), file).toBe(true);
       // One block: nothing at the top level after it.
-      const body = code.slice('if (pageStarted(window)) {\n'.length, -2);
+      const body = code.slice('startPage(window, () => {\n'.length, -4);
       expect(body.split('\n').every((l) => l === '' || l.startsWith('  ')), file).toBe(true);
-      expect(src.match(/pageStarted\(/gu), file).toHaveLength(1);
+      expect(src.match(/startPage\(/gu), file).toHaveLength(1);
     }
   });
 });

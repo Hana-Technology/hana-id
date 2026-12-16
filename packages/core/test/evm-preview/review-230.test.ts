@@ -10,7 +10,7 @@ import { type ApprovalSummary, summarizeApproval } from '../../src/decode/summar
 import { classifyError } from '../../src/evm-preview/measure.ts';
 import { previewSource } from '../../src/evm-preview/source.ts';
 import type { PreviewRun, PreviewTransport } from '../../src/evm-preview/types.ts';
-import { type CompleteEstimatedMovement, type CompletePreviewView, NO_PREVIEW, type PreviewView, previewView, previewWanted } from '../../src/evm-preview/view.ts';
+import { type CompleteEstimatedMovement, type CompletePreviewView, NO_PREVIEW, type PreviewView, previewKind, previewView, previewWanted } from '../../src/evm-preview/view.ts';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { CHAIN, type FakeEndpoint, LISTED_USDC, type Log, UNLISTED, USER, type World, fakeEndpoint, header, seededRandom, transferLog, txOf, word, world } from './fake-node.ts';
 import { KNOWN_EVM } from '../known-for-tests.ts';
@@ -95,7 +95,7 @@ describe('finding 1a, as amended by the re-review: calls whose effect isn\'t onl
     const drained: PreviewRun = { ...NOTHING, deltas: [{ asset: { kind: 'native' }, before: 10n ** 18n, after: 10n ** 18n - 10n ** 15n - 30_000n }, { asset: { kind: 'erc20', token: LISTED_USDC }, before: 1000n, after: 0n }] };
     expect(previewView(s, d, drained).lines).toEqual([{ level: 'danger', code: 'more_leaving' }, { level: 'warning', code: 'not_measured' }]);
   });
-  it('forms the decoder gives an exact card still get no preview: a listed token\'s approve and transferFrom, setApprovalForAll, the collectible transfers', () => {
+  it('forms the decoder gives an exact card: since phase 5 double-checked in silence (a listed token\'s approve and transferFrom, setApprovalForAll, the collectible transfers)', () => {
     const exact: [string, DecodedApproval][] = [
       ['listed approve', decodedOf(enc('approve(address,uint256)', [SPENDER, MAX]), 0n, LISTED_USDC)],
       ['listed transferFrom', decodedOf(enc('transferFrom(address,address,uint256)', [USER, SPENDER, 1n]), 0n, LISTED_USDC)],
@@ -108,8 +108,9 @@ describe('finding 1a, as amended by the re-review: calls whose effect isn\'t onl
     for (const [what, d] of exact) {
       const s = summaryOf(d);
       expect(s.movements?.length, what).toBeGreaterThan(0);
-      expect(previewWanted(s, d, [CHAIN]), what).toBe(false);
-      expect(previewView(s, d, NOTHING), what).toEqual(NO_PREVIEW);
+      expect(previewKind(s, d, [CHAIN]), what).toBe('check');
+      // A run that does only what the card says: nothing to show, not even "not measured" or "nothing found".
+      expect(previewView(s, d, NOTHING), what).toEqual({ basis: 'estimate', complete: false, rows: [], permissions: [], lines: [] });
     }
   });
   it('D978: the same forms on a contract Journear doesn\'t know have no card, so they are previewed like an unknown call', () => {
@@ -174,7 +175,7 @@ describe('finding 1b: logs of changes the engine doesn\'t measure make the run "
     ['a TransferBatch naming the user with 3 topics', log([TOPIC.transferBatch, word(OTHER), word(USER)])],
   ] as [string, Log][]) {
     it(what, async () => {
-      expect(await run(pair(okWith([l, transferLog(UNLISTED, OTHER, USER, 7n)], { change: { [UNLISTED]: 7n } })))).toEqual({ kind: 'unavailable', why: 'malformed' });
+      expect(await run(pair(okWith([l, transferLog(UNLISTED, OTHER, USER, 7n)], { change: { [UNLISTED]: 7n } })))).toEqual({ kind: 'unavailable', why: 'malformed', cause: 'transaction' });
     });
   }
   it('logs that don\'t name the user, and ERC-20 Transfers, leave the run complete', async () => {
@@ -334,7 +335,7 @@ describe('re-review item 2: any log naming the user, but an ERC-20 Transfer, mak
     if (r.kind === 'partial') expect(r.deltas.some((x) => x.asset.kind === 'erc20' && x.asset.token.toLowerCase() === WETH_LIKE)).toBe(false);
   });
   it('a token a Transfer nominates that can\'t be read still makes the run unavailable', async () => {
-    expect(await run(pair(okWith([transferLog(WETH_LIKE, OTHER, USER, 1n)], { unreadable: new Set([WETH_LIKE]) })))).toEqual({ kind: 'unavailable', why: 'unsupported' });
+    expect(await run(pair(okWith([transferLog(WETH_LIKE, OTHER, USER, 1n)], { unreadable: new Set([WETH_LIKE]) })))).toEqual({ kind: 'unavailable', why: 'unsupported', cause: 'transaction' });
   });
   it('a log that doesn\'t name the user nominates nothing: no second round', async () => {
     const eps = pair(okWith([log([sig('OwnershipTransferred(address,address)'), word(OTHER), word(SPENDER)], WETH_LIKE)]));

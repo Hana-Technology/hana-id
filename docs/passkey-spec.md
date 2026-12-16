@@ -2779,7 +2779,13 @@ passkey sign-in whose wallet has no active or waiting backup, the vault sends `l
 of its banners (D990: the window stays for a banner, and from `leave` on closing it is never a cancel), and the window
 shows "Add a backup?" (W12 as a question, D1084) under the box "Your wallet in {App} at {address}", W13 (W14 for a
 passkey only on this device), **Add Google as backup**, **Add email as backup** (when the app has email), **Not now**
-(W15) and, from the second time, **Don't ask again** (W16). It is shown at most once every 7 days per browser ([question 6](#612-open-questions-for-the-tech-lead)),
+(W15) and, from the second time, **Don't ask again** (W16). After a tap on **Add Google as backup** or **Add email
+as backup** the offer stays, its buttons off, with "Adding your backup…" (D1090: a polite status line) until the
+vault's word brings the next screen, or the error. When it ends with nothing added and the wallet may still have no
+backup (the vault's `done` with `noBackup`: a signing call waits or the account couldn't be read; no proof for the
+method chosen; the window's time limit), the finish says "Backup not added. Try again next time you sign in." and the
+offer isn't counted as shown, so it comes back at the next sign-in; a backup that came some other way gets the plain
+finish (D1090). It is shown at most once every 7 days per browser ([question 6](#612-open-questions-for-the-tech-lead)),
 never on the sign-up's own run, and never when the partner's page is waiting on a signing call. Taking it: the
 Google or email step for the `link_new` nonce, then one more passkey prompt for `link_account` ("Now confirm with your passkey." (W35), a click on
 **Continue**), then `POST /v1/link`; "Backup added. It works from 12 December." (W18; the wait is the contract's
@@ -2836,8 +2842,10 @@ chooser without a navigation so no state is lost):
 - the proof goes to the vault through the login relay under the relay key, as the Google token does;
 - new progress stage `passkey` on `hana:auth-progress` (the vault deploys before the pages, so it learns the stage
   first);
-- the backup screens (D, E), the removal screens (6.5), the export window's passkey sign-in (one prompt, `maxUses`
-  1, as for Google), and the error screens of 6.3 H.
+- the backup screens (D, E; on E's offer at `leave`, a tap on Add Google or Add email keeps the offer with its buttons
+  off and "Adding your backup…" in a polite status line until the vault's next word; nothing added, "Backup not
+  added. Try again next time you sign in." and the offer back at the next sign-in, D1090), the removal screens
+  (6.5), the export window's passkey sign-in (one prompt, `maxUses` 1, as for Google), and the error screens of 6.3 H.
 
 **The vault** (`packages/web/src/vault`; it never calls WebAuthn, and its frame is given `publickey-credentials-get=()`
 and `-create=()`):

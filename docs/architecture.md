@@ -3039,7 +3039,9 @@ D881's reused lines. **No user reaches it** before sandbox-dev's switch-on (the 
   of the passkey (a sign-in that went on past a waiting removal gets none); with room on the
   follow-up channel for four more notices (`BACKUP_NOTICES`); and no signing call of the page waiting, or having
   waited, for this sign-in's wallet. The account is read again before the proofs are sent; any doubt sends a plain
-  last word.
+  last word: with `noBackup: true` when the wallet may still have no backup (a signing call waits, or the account
+  couldn't be read), without it when a backup came some other way meanwhile (D1090; `isFollowNotice` takes
+  `noBackup` only as `true`, never beside `backup` or a banner).
 - **The notices**: `leave` carries `backup: {deviceBound}` (the BE bit of the sign-in answer's authenticator data:
   clear is W14, set is W13), so the window stays; the last word `done` carries `backup: {deviceBound, google, email?}`
   (Google's `link_new` nonce, `loginHint: null`; email's `link_new` commitment when the app has email). The window
@@ -3066,8 +3068,20 @@ D881's reused lines. **No user reaches it** before sandbox-dev's switch-on (the 
 - **The offer's screen** (`email-page.ts` `showBackupOffer`, the Tech Lead's wording D1084, confirmed 2026-12-16):
   **Add a backup?**, the box "Your wallet in {App} at {address}" (not "Signed in to": the offer can show at `leave`,
   before the chain step has finished), W13 or W14, **Add Google as backup**, **Add email as backup** (when the app has
-  email), **Not now** and, from the second showing, **Don't ask again**. The screens after a choice keep W12 ("Add a
-  backup") and "Signing in to". The sign-up's offer and a link task's first screen use the same title and buttons
+  email), **Not now** and, from the second showing, **Don't ask again**. At `leave`, a tap on Add Google or Add email
+  keeps the offer, its buttons off (a disabled `.jp-provider` fades as a disabled `.jp-btn` does, `css/base.css`;
+  the style is global, so it also fades the main sign-in screen's provider buttons while a tap is handled and the
+  link task's button),
+  with **"Adding your backup…"** (`BACKUP_TEXT.adding`, D1090) in a polite status
+  line (`#backup-wait`, rendered while empty from the start, never `display: none`, filled on the tap) until the vault's `done` brings the next
+  screen or its `stop` the error; the wait reads on that screen, not the plain "Finishing sign-in…" one. Never after
+  Not now or Don't ask again, nor at `done` (a choice there goes on at once). After a choice, a finish with nothing
+  added while the wallet may still have none (the vault's `done` with `noBackup`, no proof for the method chosen, or
+  the follow-up's time limit) shows **"Backup not added. Try again next time you sign in."** (`BACKUP_TEXT.notAdded`,
+  `showBackupNotAdded`, D1090) on that finish's screen, which stays until Close, and puts `hana.bk` back as it was
+  before this showing, so the offer comes back at the next sign-in. A plain `done` (a backup came some other way): the
+  plain finish, the offer counted as shown. The screens after a choice keep W12
+  ("Add a backup") and "Signing in to". The sign-up's offer and a link task's first screen use the same title and buttons
   (`BACKUP_TEXT.offerHeading`, `offerGoogle`, `offerEmail`).
 - **How often**: this browser shows the offer at most once every 7 days (`localStorage` `hana.bk`: `{at, n, never}`,
   no key, id or address); **Don't ask again** (W16) from the second showing. **Not now** (W15) at `leave` leaves as

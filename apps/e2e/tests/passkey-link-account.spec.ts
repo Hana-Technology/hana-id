@@ -21,7 +21,7 @@ import { removalDateText } from '@hana-id/core/removal-text';
 import { toHex } from '@hana-id/core';
 import { PASSKEY_ALG_ES256, passkeyCred, passkeyKeyFromSpki, passkeyKeyId } from '@hana-id/core/passkey';
 import { API_URL, AUTH_ORIGIN, E2E_ENV, ISSUER_URL } from '../src/stack.ts';
-import { type App, addresses, chainView, clickAction, clickUntilTaken, closeOf, errorOf, expect, fontsLoaded, newApp, okValue, openPartner, peek, runAction, test, waitPersisted, walletDirectory } from './fixtures.ts';
+import { type App, addresses, chainView, clickAction, clickMayClose, clickUntilTaken, closeOf, errorOf, expect, fontsLoaded, newApp, okValue, openPartner, peek, runAction, test, waitPersisted, walletDirectory } from './fixtures.ts';
 import { nameSdk, newSub } from './instant-signin-steps.ts';
 
 test.skip(({ browserName }) => browserName !== 'chromium', 'Chromium: the rule is the vault’s, one browser is enough');
@@ -235,7 +235,8 @@ test('the demo’s button adds Google as a second backup: Add a backup?, Google,
   await expect(popup.locator('#backup-works')).toHaveText(new RegExp(`^It works from ${removalDateText(added.effectiveAtMs, DAY)}(, \\d{2}:\\d{2} UTC)?\\.$`, 'u'));
   await expect(popup.locator('section button')).toHaveText(['Close']);
   await shot(popup, '03-backup-added');
-  await popup.click('#backup-close');
+  // Close shuts the window in its own click, sometimes before Playwright's click returns (under load).
+  await clickMayClose(popup, '#backup-close');
   await closed;
 
   // One link_identity, the passkey's proof beside the new Google token, and it waits its 24 hours.
@@ -284,7 +285,8 @@ test('email as the backup, and another passkey answers: “Wrong passkey.”, th
   await page.waitForTimeout(1_000);
   expect(await peek(page, 'link')).toEqual({ state: 'pending' });
   const closed = closeOf(popup);
-  await popup.click('#backup-close');
+  // Close shuts the window in its own click, sometimes before Playwright's click returns (under load).
+  await clickMayClose(popup, '#backup-close');
   await closed;
   expect(await errorOf(page, 'link', 30_000)).toEqual({ code: 'link_refused', reason: 'wrong_account' });
   expect((await chainView(w.passkey.sub)).relayed.filter((t) => t.method === 'link_identity')).toEqual([]);

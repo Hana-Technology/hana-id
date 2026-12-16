@@ -254,7 +254,47 @@ describe('the offer', () => {
     release();
     expect((await pending).error).toBeUndefined();
     await persisted(t);
-    expect(await notice(t, run, 4)).toEqual({ t: 'done', banners: [] });
+    // D1090: nothing added and the wallet still without a backup: the window that chose one says so.
+    expect(await notice(t, run, 4)).toEqual({ t: 'done', banners: [], noBackup: true });
+  });
+
+  /** A sign-in held at /v1/login (after the offer was read, before the account is read again), then `change`, then on. */
+  async function heldThen(change: (b: Browser, d: Device) => void): Promise<FollowNotice> {
+    const b = passkeyBrowser();
+    const d = esDevice();
+    record(b, d);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    b.backend.overrides.set('/v1/login', async () => {
+      await gate;
+      return undefined;
+    });
+    const t = await tab(b);
+    const { run, pending } = await start(t);
+    await relay(t, run, await signIn(d, run));
+    expect(((await notice(t, run, 2)) as Extract<FollowNotice, { t: 'leave' }>).backup).toEqual({ deviceBound: true });
+    change(b, d);
+    b.backend.overrides.delete('/v1/login');
+    release();
+    expect((await pending).error).toBeUndefined();
+    await persisted(t);
+    return notice(t, run, 4);
+  }
+
+  it('a backup added some other way after the offer: a plain last word, no `noBackup` (D1090: the window says nothing more)', async () => {
+    for (const active of [true, false]) {
+      const n = await heldThen((b, d) => b.backend.link({ provider: 'passkey', sub: subOf(d) }, { provider: 'google', sub: 'g-elsewhere' }, { active, auto: false }));
+      expect(n).toEqual({ t: 'done', banners: [] });
+    }
+  });
+
+  it('the account can’t be read after the offer: nothing offered, `noBackup` (D1090: it may still have none)', async () => {
+    const n = await heldThen((b) => {
+      const fail = (body: { method: string; params: Record<string, unknown> }) => (body.params.method_name === 'get_account' ? { error: { name: 'INTERNAL_ERROR', cause: { name: 'INTERNAL_ERROR' } } } : undefined);
+      b.backend.rpcLies.set(ENV.rpc, fail);
+      b.backend.rpcLies.set(RPC_FALLBACK, fail);
+    });
+    expect(n).toEqual({ t: 'done', banners: [], noBackup: true });
   });
 
   it('only while the follow-up channel has room for its notices', () => {

@@ -148,12 +148,23 @@ await hana.near.signMessage({ message, recipient, nonce });                     
 hana.solana.address;                                     // base58, or null
 const tx = hana.solana.tokenSend({ mint, to, amount: 2_500_000n, decimals: 6, recentBlockhash }); // builds it, sends nothing
 const { signature, signedTransaction } = await hana.solana.signTransaction({ network: 'devnet', transaction: tx });
+
+// Sui (0.9.0, off for now): a plain SUI send or a token send on Sui testnet
+hana.sui.address;                                        // 0x and 64 hex, or null
+const suiTx = hana.sui.tokenSend({ coinType, to, amount: 2_500_000n, coins, gasPrice, gasBudget, gasPayment }); // builds it, sends nothing
+const { bytes, signature: suiSignature } = await hana.sui.signTransaction({ network: 'testnet', transaction: suiTx });
 ```
 
 `hana.solana.tokenSend` builds the one token-send shape Journear Passport signs (open the recipient's token account
 if missing, then send), so you need no Solana library; it throws `-32602` for bad arguments and `4100` with
 `data.reason` for a send the vault would refuse. Token sends are refused (`solana_token_check_off`) until Journear
 switches them on for your environment. The partner guide's section 8 has the details and every reason.
+
+`hana.sui.tokenSend` builds the one Sui token-send shape Journear Passport signs (merge the user's coins of the token
+if several, then Sui's own `0x2::pay::split_and_transfer<T>`), from coins and a gas price you read from a testnet
+RPC; it throws `-32602` for bad arguments and `4100` with `data.reason` for a send the vault would refuse. Token sends
+are refused (`sui_token_check_off`) until Journear switches them on for your environment. The partner guide's
+section 8 has the details, a recipe for apps that already use `@mysten/sui`, and every reason.
 
 NEAR requests always show Journear Passport's window (no auto-approval). `@hana-id/core/near` builds the bytes
 (`encodeNearDelegateAction`, `nearDelegateNonce`). Journear Passport's relay sends only function calls with no deposit

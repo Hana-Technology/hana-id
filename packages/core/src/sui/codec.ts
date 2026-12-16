@@ -236,10 +236,15 @@ const PRIMITIVE_TYPES: Readonly<Record<number, SuiPrimitiveType>> = Object.freez
  * here; and a printed type can't hide `::`, `<` or a look-alike character in a name.
  */
 const IDENTIFIER = /^(?:[A-Za-z][A-Za-z0-9_]*|_[A-Za-z0-9_]+)$/u;
+/**
+ * The longest Move identifier Sui takes (its protocol config's `max_move_identifier_len`, 128 since protocol version
+ * 9): no module, function or type of a longer name can be on chain, so a longer one is `malformed` too.
+ */
+export const SUI_MAX_IDENTIFIER_LENGTH = 128;
 
 function identifier(r: Reader): string {
   const n = r.name();
-  if (!IDENTIFIER.test(n)) fail('malformed', 'A Sui name is not a Move identifier');
+  if (n.length > SUI_MAX_IDENTIFIER_LENGTH || !IDENTIFIER.test(n)) fail('malformed', 'A Sui name is not a Move identifier');
   return n;
 }
 

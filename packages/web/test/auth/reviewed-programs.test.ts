@@ -10,7 +10,7 @@
 // - the switch off: the same page whatever the list says;
 // - the shipped reviewed-list.ts is exactly core's list and notes, and no package source reaches the e2e fixture.
 import { newRequestId } from '@hana-id/core';
-import { PROGRAM_REVIEW_NOTES, REVIEWED_PROGRAMS, type ReviewedProgramCall, reviewNotePath } from '@hana-id/core/decode';
+import { PROGRAM_REVIEW_NOTES, REVIEWED_PROGRAMS, type ReviewedProgramCall, SODAX_FEE_READING, reviewNotePath } from '@hana-id/core/decode';
 import { readFileSync, readdirSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,7 +18,7 @@ import type { ApprovalSubject } from '@hana-id/core';
 import { MAINNET_DEMO_BANNER, startApprovePage } from '../../src/auth/approve-page.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { ENV, FakeWindow, type RemoteWindow, asWindow, pageText, remoteWindow, resetDom } from './helpers.ts';
-import { EVM_USER, NOW, WALLETS, baseDepositTo, baseSwapWith, bridgeFixture, evmSubject, subjectOf, swapFixture } from '../../../core/test/sodax-subjects.ts';
+import { EVM_USER, FIXTURE_FEE_RECEIVER, NOW, WALLETS, baseDepositTo, baseSwapWith, bridgeFixture, evmSubject, feeEntry, subjectOf, swapFixture } from '../../../core/test/sodax-subjects.ts';
 import { OTHER, USER } from '../../../core/test/stellar-fixtures.ts';
 
 const list = vi.hoisted(() => ({ current: null as readonly unknown[] | null, notes: null as Readonly<Record<string, string>> | null }));
@@ -39,6 +39,8 @@ const TEST_HASH = 'ab'.repeat(32);
 /** Every entry with a test-only record of itself, and the test notes table holding each record's note. */
 const SIGNED: readonly ReviewedProgramCall[] = REVIEWED_PROGRAMS.map((e) => ({ ...e, waitsOn: [], review: { reviewer: 'Ting Tze Chuen', second: 'Mark Jones', date: TEST_DATE, note: reviewNotePath(e, TEST_DATE), noteSha256: TEST_HASH, decision: 'D1', entry: e.id, program: e.program, code: e.code } }));
 const TEST_NOTES: Readonly<Record<string, string>> = Object.fromEntries(SIGNED.map((e) => [e.review!.note, TEST_HASH]));
+/** The same, the swap entries' reviews also covering the partner fee (piece D): what the "Fee" row needs. */
+const SIGNED_FEES: readonly ReviewedProgramCall[] = SIGNED.map((e) => ({ ...e, review: { ...e.review!, fees: { implementation: SODAX_FEE_READING.implementation, implementationCodeHash: SODAX_FEE_READING.implementationCodeHash } } }));
 /** One id for every request, so two windows of the same request compare as text. */
 const ID = newRequestId();
 const ON: HanaEnv = Object.freeze({ ...ENV, reviewedPrograms: true as const });
@@ -223,6 +225,92 @@ describe('with the entries signed (a test list) and the switch on', () => {
     expect(shown(ON, op, {}, SIGNED)).toBe(shown(ENV, op));
     const testnet = subjectOf(swapFixture('Stellar XLM → Base USDC'), { passphrase: 'Test SDF Network ; September 2015' });
     expect(shown(ON, testnet, {}, SIGNED)).toBe(shown(ENV, testnet));
+  });
+});
+
+describe('piece D: the partner fee’s "Fee" row (D1089)', () => {
+  const FEE_SWAP = subjectOf(swapFixture('Base USDC → Stellar XLM', 'percentage'));
+  const STELLAR_FEE_SWAP = subjectOf(swapFixture('Stellar XLM → Base USDC', 'amount'));
+  /** The Base fee swap with its fee at `fee` of its 1 USDC, the input the rest. */
+  const feeOf = (fee: bigint) => evmSubject(baseSwapWith(swapFixture('Base USDC → Stellar XLM', 'percentage'), (i) => ({ ...i, inputAmount: 1_000_000n - fee, data: feeEntry(fee, FIXTURE_FEE_RECEIVER) })));
+  const feeGroup = () => document.querySelector('.moves .group.fee');
+  const amber = () => document.querySelector('.risk.warning, .warning.risk-box, [class*="risk"][class*="warning"]');
+
+  it('as built (unsigned), or signed without a review of the fee: today’s red window', () => {
+    expect(shown(ON, FEE_SWAP)).toBe(shown(ENV, FEE_SWAP));
+    expect(shown(ON, FEE_SWAP, {}, SIGNED)).toBe(shown(ENV, FEE_SWAP));
+    expect(pageText()).toContain('Journear can’t check what this does');
+    expect(feeGroup()).toBeNull();
+  });
+
+  it('the switch off: today’s window whatever the list says', () => {
+    expect(shown(ENV, FEE_SWAP, {}, SIGNED_FEES)).toBe(shown(ENV, FEE_SWAP));
+  });
+
+  it('with the fee reviewed: the card with a "Fee" group after "You get": the amount, "Part of the 1 USDC", and the receiver whole', () => {
+    shown(ON, FEE_SWAP, {}, SIGNED_FEES);
+    expect(title()).toBe('Swap on Sodax');
+    const groups = [...document.querySelectorAll('.moves .group')].map((g) => g.querySelector('.group-title')?.textContent);
+    expect(groups).toEqual(['You send', 'You get', 'Fee']);
+    const fee = feeGroup()!;
+    expect(fee.querySelector('.amt-main')?.textContent).toBe('0.01');
+    expect(fee.querySelector('.move-sub')?.textContent).toBe('Part of the 1 USDC');
+    expect(fee.querySelector('.name')?.textContent).toBe('USDC');
+    expect(fee.querySelector('.move-who')?.textContent).toContain('To');
+    expect(fee.querySelector('.move-who')?.textContent?.replace(/\s+/gu, '')).toContain(FIXTURE_FEE_RECEIVER);
+    expect(fee.querySelector('.move')?.getAttribute('aria-label')).toMatch(/^Fee 0\.01 USDC, to /u);
+    // No sign on the fee: it is inside the "−1" above, not on top of it.
+    expect(fee.querySelector('.amt-main')?.textContent).not.toMatch(/^[−+]/u);
+    expect(pageText()).not.toContain('Journear can’t check what this does');
+    expect(pageText()).not.toContain('The fee is');
+    expect(amber()).toBeNull();
+    expect(view()?.getAttribute('data-explainable')).toBe('true');
+  });
+
+  it('the Stellar swap’s fee in XLM, to its receiver on Sodax’s hub', () => {
+    shown(ON, STELLAR_FEE_SWAP, {}, SIGNED_FEES);
+    const fee = feeGroup()!;
+    expect(fee.querySelector('.amt-main')?.textContent).toBe('0.0001');
+    expect(fee.querySelector('.move-sub')?.textContent).toBe('Part of the 1 XLM');
+  });
+
+  it('W9, amber, above 1% of what is sent: "The fee is 12% of what you send." with the card; piece 3’s buttons stay Approve-first', () => {
+    shown(RED_FIRST, feeOf(120_000n), {}, SIGNED_FEES);
+    expect(pageText()).toContain('The fee is 12% of what you send.');
+    expect(amber()).not.toBeNull();
+    expect(redBox()).toBeNull();
+    expect(feeGroup()).not.toBeNull();
+    expect(view()?.getAttribute('data-red')).toBe('false');
+    expect(pageText()).not.toContain('Approve anyway');
+    shown(ON, feeOf(10_000n), {}, SIGNED_FEES);
+    expect(pageText()).not.toContain('The fee is');
+  });
+
+  it('a fee receiver that is the user’s own address is still shown whole, never "Your account"', () => {
+    const s = evmSubject(baseSwapWith(swapFixture('Base USDC → Stellar XLM', 'percentage'), (i) => ({ ...i, data: feeEntry(10_000n, EVM_USER) })));
+    shown(ON, s, {}, SIGNED_FEES);
+    const who = feeGroup()!.querySelector('.move-who')!;
+    expect(who.textContent?.replace(/\s+/gu, '')).toContain(EVM_USER);
+    expect(who.textContent).not.toContain('Your account');
+  });
+
+  it('a fee receiver equal to the program above (Base’s Sodax Asset Manager) is still whole, never "(written out above)"', () => {
+    const program = REVIEWED_PROGRAMS.find((e) => e.id === 'sodax-base-swap')!.program;
+    const s = evmSubject(baseSwapWith(swapFixture('Base USDC → Stellar XLM', 'percentage'), (i) => ({ ...i, data: feeEntry(10_000n, program) })));
+    shown(ON, s, {}, SIGNED_FEES);
+    expect(title()).toBe('Swap on Sodax');
+    // The program's row names it and writes it whole; the fee's row writes it whole again, with no short form.
+    expect(document.querySelector('.moves .group.out .program-named')?.textContent).toContain('Sodax Asset Manager');
+    const who = feeGroup()!.querySelector('.move-who')!;
+    expect(who.textContent?.replace(/\s+/gu, '').toLowerCase()).toContain(program.toLowerCase());
+    expect(who.textContent).not.toContain('written out above');
+    expect(who.querySelector('.short-id')).toBeNull();
+    expect(who.textContent).not.toContain('Sodax Asset Manager');
+  });
+
+  it('intent data that isn’t exactly one fee entry: today’s red window', () => {
+    const s = evmSubject(baseSwapWith(swapFixture('Base USDC → Stellar XLM', 'percentage'), (i) => ({ ...i, data: `0x02${feeEntry(10_000n, FIXTURE_FEE_RECEIVER).slice(4)}` as `0x${string}` })));
+    expect(shown(ON, s, {}, SIGNED_FEES)).toBe(shown(ENV, s));
   });
 });
 

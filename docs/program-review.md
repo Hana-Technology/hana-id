@@ -4,12 +4,13 @@ The written procedure two people follow before Journear reads one of a partner's
 red "Journear can't check what this does" box. Written for the Sodax approvals plan (piece C, decided in D1078); it
 applies to every partner the same way.
 
-**Status (2026-12-15).** The procedure is decided; nothing it describes is built. There are **no entries and no
-review notes yet**: the reviewed-call list (`packages/core/src/reviewed-programs.ts`), the notes under
-`docs/program-reviews/` and the window's reading come with piece C's code, behind the switch
-`approvalWindow.reviewedPrograms`, off in every env at merge. The upgrade check, `scripts/check-reviewed-programs.ts`,
-is being built (piece E). The questions to Sodax, S1 to S4 (D1078), are open, and **no swap entry merges until S1 is
-answered in writing**.
+**Status (2026-12-16).** The procedure is decided. The reviewed-call list (`packages/core/src/reviewed-programs.ts`,
+piece C: four Sodax entries), the window's reading, the upgrade check (`scripts/check-reviewed-programs.ts`, piece E)
+and the partner fee row (piece D, D1089) are built, behind the switch `approvalWindow.reviewedPrograms`, off in every
+env. **No entry is signed and there are no review notes yet** (`docs/program-reviews/` doesn't exist). The questions to
+Sodax, S1 to S4 (D1078), are open, and **no swap entry is signed until S1 is answered in writing**. The partner fee was
+read from the intents contract's own verified source instead of waiting for S2 (D1089); an agent's draft of that
+reading, for the two people to re-read, is `docs/program-review-drafts/sodax-intents-fee.md` (a draft, not a note).
 
 Last verified: one note per branch in `docs/verified/`; `pnpm docs:verified <file>` prints the newest.
 
@@ -92,6 +93,7 @@ Each item is recorded by the reviewer and confirmed by the second person, in the
 | **The review note, hashed** | `docs/program-reviews/<partner>/<date>-<entry>.md`, its sha256 in the entry, so the note cannot change without a test failing (the way `reviewed-near-calls.ts` pins its source files) | Read the note; every answer to the seven questions holds against the sources |
 | **The fixture tests** | The captured payload reads plainly; the same payload on every other network is not trusted (another mainnet listing the same address, a test network, a network listing the address under another role); each argument that matters, changed, reads red again | Ran them |
 | **The decision** | A decision file (`pnpm decision:new`) naming the entries, the two people, their roles and the date | Agrees with the file |
+| **The partner fee, for a swap entry** (piece D, D1089) | The review's `fees`: the intents implementation and runtime code hash the fee lines were read from, exactly `SODAX_FEE_READING` (`reviewed-programs.ts`, held equal to the upgrade watch's record by a test). Without it, a swap with a fee stays red | Read the fee lines (create, fill, cancel, the `data` envelopes) in the source of exactly that code, and that the source is what runs (the code hash from two providers, the explorer's exact match or their own compile) |
 
 ## Step 4: the security review, per entry
 
@@ -106,7 +108,10 @@ before merge.
 An upgrade in place behind the same address is the one change a pinned list cannot see. `scripts/check-reviewed-programs.ts <env>`
 (piece E, being built), with a group of the same name in deploy-check, reads each recorded program's implementation,
 code hash and owner from two providers that must agree, or the Stellar contract's Wasm hash, and compares them with
-the `code` record. A difference fails the check and names the entry: re-review it or remove it.
+the `code` record. A difference fails the check and names what the program carries (`affected:` the entries whose
+`code` names it, and the partner fee row for the intents contract): re-review it or remove it. The fee row's pin
+(`SODAX_FEE_READING`) holds the same implementation and code hash as the record (a test), so recording new code
+changes both, and a signed `fees` naming the old pin no longer counts.
 
 - Run by a person, read-only, before each deploy of an env that has entries; never in the window.
 - A watchdog probe of the same values comes later, once the watchdog's alert channel exists (D1078, decision 5).

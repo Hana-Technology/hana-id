@@ -279,25 +279,50 @@ describe('readSodaxDeposit: what it doesn’t read', () => {
     expect(read(subjectOf(fixture('Stellar USDC → Base ETH'), { address: OTHER }))).toEqual(unread('unknown_call', 'a Sodax deposit from another account'));
   });
 
-  // Monad (relay id 48, its USDC hub asset 0xc2C1…), new in @sodax/types 2.4.0, isn't supported: a swap paying out
-  // there is read exactly as one to Arbitrum (23, a Sodax chain the reader doesn't take) or to a relay id nobody lists.
-  it('does not read a swap paying out on Monad, new in @sodax/types 2.4.0, exactly as on any chain it doesn’t list', () => {
-    const MONAD = { relay: 48n, usdcHub: '0xc2C1a0D7814194545020cfef6cE6BE1Eb741ee38' as Hex };
-    const to = (dstChain: bigint, outputToken: Hex) => (i: Parameters<Parameters<typeof baseSwapWith>[1]>[0]) => ({ ...i, dstChain, dstAddress: EVM_USER.toLowerCase() as Hex, outputToken });
+  // The six chains new in @sodax/types 2.4.0, none supported: Sodax's relay id for each, and a hub asset of one of its
+  // tokens (USDC where Sodax lists it). The reader takes only Base (30) and Stellar (27).
+  const NEW_IN_2_4_0: readonly (readonly [name: string, relay: bigint, hubAsset: Hex])[] = [
+    ['Monad', 48n, '0xc2C1a0D7814194545020cfef6cE6BE1Eb741ee38'],
+    ['Tron', 728_126_428n, '0x61cd7FFcf33E3F5EB8280b94bc5180bc617b1da9'],
+    ['XRP Ledger', 66n, '0x0895948Cda333E33e5aF401c595a477b3769005c'],
+    ['TON', 607n, '0x40ccbaf7FeE4Af5d15E2356c9Cc8fE0d93b3D76e'],
+    ['Zcash', 133n, '0x24312b2Cc7A56ADdD3a849Db5e9B81704D6B20af'],
+    ['Cardano', 1_815n, '0xB1eE2A6920E335F5544Ec6a8070a1D92dcF25fa6'],
+  ];
+
+  it('takes no relay id but Base’s and Stellar’s: none of the six chains new in @sodax/types 2.4.0', () => {
+    expect(SODAX.bridge.usdc.map((side) => side.relayChainId)).toEqual([30, 27]);
+    for (const [name, relay] of NEW_IN_2_4_0) expect(SODAX.bridge.usdc.some((side) => BigInt(side.relayChainId) === relay), name).toBe(false);
+  });
+
+  it.each(NEW_IN_2_4_0)('does not read a swap paying out on %s (new in @sodax/types 2.4.0), exactly as on any chain it doesn’t list', (_name, relay, hubAsset) => {
+    const to = (dstChain: bigint) => (i: Parameters<Parameters<typeof baseSwapWith>[1]>[0]) => ({ ...i, dstChain, dstAddress: EVM_USER.toLowerCase() as Hex, outputToken: hubAsset });
     const refused = unread('wrong_destination', 'a swap to a chain the demo doesn’t list');
     for (const name of ['Base USDC → Stellar XLM', 'Base ETH → Stellar USDC']) {
       const c = fixture(name);
       for (const receivers of [{ wallets: WALLETS }, 'shown'] as const) {
-        const monad = read(evmSubject(baseSwapWith(c, to(MONAD.relay, MONAD.usdcHub))), { receivers });
-        expect(monad, name).toEqual(refused);
-        expect(read(evmSubject(baseSwapWith(c, to(23n, MONAD.usdcHub))), { receivers })).toEqual(monad);
-        expect(read(evmSubject(baseSwapWith(c, to(987_654_321n, MONAD.usdcHub))), { receivers })).toEqual(monad);
+        const got = read(evmSubject(baseSwapWith(c, to(relay))), { receivers });
+        expect(got, name).toEqual(refused);
+        // As on Arbitrum (23, a Sodax chain the reader doesn't take) and on a relay id nobody lists.
+        expect(read(evmSubject(baseSwapWith(c, to(23n))), { receivers })).toEqual(got);
+        expect(read(evmSubject(baseSwapWith(c, to(987_654_321n))), { receivers })).toEqual(got);
       }
     }
     const c = fixture('Stellar XLM → Base USDC');
-    const monad = read(stellarSubject([stellarSwapWith(c, to(MONAD.relay, MONAD.usdcHub))]));
-    expect(monad).toEqual(refused);
-    expect(read(stellarSubject([stellarSwapWith(c, to(23n, MONAD.usdcHub))]))).toEqual(monad);
+    const got = read(stellarSubject([stellarSwapWith(c, to(relay))]));
+    expect(got).toEqual(refused);
+    expect(read(stellarSubject([stellarSwapWith(c, to(23n))]))).toEqual(got);
+  });
+
+  it('does not read @sodax/sdk 2.4.0’s own USDC bridge to Monad (fixtures `otherChainBridges`): its withdrawal is to a hub asset the pair doesn’t have', () => {
+    const bridges = (FIXTURES as unknown as { otherChainBridges: Captured[] }).otherChainBridges;
+    expect(bridges.map((b) => b.name)).toEqual(['Base USDC → Monad USDC', 'Stellar USDC → Monad USDC']);
+    for (const b of bridges) {
+      for (const receivers of [{ wallets: WALLETS }, 'shown', undefined] as const) {
+        const why = receivers === undefined ? 'a bridge whose recipient can’t be checked' : 'a bridge withdrawal that differs from the deposit';
+        expect(read(subjectOf(b), { receivers }), `${b.name} ${String(receivers)}`).toEqual(unread('unknown_call', why));
+      }
+    }
   });
 
   it('does not read a swap whose deadline is more than an hour away for the vault’s clock (the popup doesn’t apply it)', () => {

@@ -377,24 +377,43 @@ describe('with the entries signed: someone else’s money is red', () => {
     expect(summary(s).warnings[0]).toMatchObject({ level: 'danger', code: 'receiver_unchecked', text: [RECEIVER_UNCHECKED_TEXT] });
   });
 
-  it('W7 too for a payout on Monad (relay id 48), new in @sodax/types 2.4.0 and not supported: exactly as on Arbitrum or a chain nobody lists', () => {
-    const MONAD_USDC_HUB = '0xc2C1a0D7814194545020cfef6cE6BE1Eb741ee38' as Hex;
-    const to = (dstChain: bigint) => (i: Parameters<Parameters<typeof baseSwapWith>[1]>[0]) => ({ ...i, dstChain, dstAddress: EVM_USER.toLowerCase() as Hex, outputToken: MONAD_USDC_HUB });
-    const monad = evmSubject(baseSwapWith(BASE_SWAP, to(48n)));
+  // The six chains new in @sodax/types 2.4.0, none supported: Sodax's relay id and a hub asset of one of its tokens.
+  it.each([
+    ['Monad', 48n, '0xc2C1a0D7814194545020cfef6cE6BE1Eb741ee38'],
+    ['Tron', 728_126_428n, '0x61cd7FFcf33E3F5EB8280b94bc5180bc617b1da9'],
+    ['XRP Ledger', 66n, '0x0895948Cda333E33e5aF401c595a477b3769005c'],
+    ['TON', 607n, '0x40ccbaf7FeE4Af5d15E2356c9Cc8fE0d93b3D76e'],
+    ['Zcash', 133n, '0x24312b2Cc7A56ADdD3a849Db5e9B81704D6B20af'],
+    ['Cardano', 1_815n, '0xB1eE2A6920E335F5544Ec6a8070a1D92dcF25fa6'],
+  ] as const)('W7 too for a payout on %s (new in @sodax/types 2.4.0, not supported): exactly as on Arbitrum or a chain nobody lists', (_name, relay, hubAsset) => {
+    const to = (dstChain: bigint) => (i: Parameters<Parameters<typeof baseSwapWith>[1]>[0]) => ({ ...i, dstChain, dstAddress: EVM_USER.toLowerCase() as Hex, outputToken: hubAsset as Hex });
+    const swap = evmSubject(baseSwapWith(BASE_SWAP, to(relay)));
     for (const own of [WALLETS, null]) {
-      expect(reading(monad, own)).toMatchObject({ kind: 'red', line: 'unchecked_chain' });
+      expect(reading(swap, own)).toMatchObject({ kind: 'red', line: 'unchecked_chain' });
       for (const other of [23n, 987_654_321n]) {
         const s = evmSubject(baseSwapWith(BASE_SWAP, to(other)));
-        expect(reading(monad, own)).toEqual(reading(s, own));
-        expect(summary(monad, own)).toEqual(summary(s, own));
+        expect(reading(swap, own)).toEqual(reading(s, own));
+        expect(summary(swap, own)).toEqual(summary(s, own));
       }
     }
-    expect(summary(monad).warnings[0]).toMatchObject({ level: 'danger', code: 'receiver_unchecked', text: [RECEIVER_UNCHECKED_TEXT] });
-    expect(sodaxOwnAddresses(monad, WALLETS, { listing: MAINNET_DEMO, nowMs: NOW })).toBeNull();
+    expect(summary(swap).warnings[0]).toMatchObject({ level: 'danger', code: 'receiver_unchecked', text: [RECEIVER_UNCHECKED_TEXT] });
+    expect(sodaxOwnAddresses(swap, WALLETS, { listing: MAINNET_DEMO, nowMs: NOW })).toBeNull();
     const stellar = (dstChain: bigint) => stellarSubject([stellarSwapWith(STELLAR_SWAP, to(dstChain))]);
-    expect(reading(stellar(48n))).toMatchObject({ kind: 'red', line: 'unchecked_chain' });
-    expect(reading(stellar(48n))).toEqual(reading(stellar(23n)));
-    expect(summary(stellar(48n))).toEqual(summary(stellar(23n)));
+    expect(reading(stellar(relay))).toMatchObject({ kind: 'red', line: 'unchecked_chain' });
+    expect(reading(stellar(relay))).toEqual(reading(stellar(23n)));
+    expect(summary(stellar(relay))).toEqual(summary(stellar(23n)));
+  });
+
+  it('a USDC bridge to Monad (@sodax/sdk 2.4.0’s own bytes) is not an entry’s reading: today’s window, not the destination red line', () => {
+    const bridges = (SDK_FIXTURES as unknown as { otherChainBridges: Parameters<typeof subjectOf>[0][] }).otherChainBridges;
+    expect(bridges).toHaveLength(2);
+    for (const b of bridges) {
+      const s = subjectOf(b);
+      for (const own of [WALLETS, null]) expect(reading(s, own), b.name).toBeNull();
+      expect(sodaxOwnAddresses(s, WALLETS, { listing: MAINNET_DEMO, nowMs: NOW }), b.name).toBeNull();
+      // The generic red line: Journear can't check what this does.
+      for (const own of [WALLETS, null]) expect(summary(s, own).warnings.map((w) => w.code), b.name).toEqual(['cannot_explain']);
+    }
   });
 
   it('a swap back to the chain it came from is not an entry’s direction: today’s reading', () => {

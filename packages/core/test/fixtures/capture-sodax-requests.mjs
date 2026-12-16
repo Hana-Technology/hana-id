@@ -72,5 +72,17 @@ for (const [fromName, toName] of [['Base USDC', 'Stellar USDC'], ['Stellar USDC'
   if (!r.ok) throw new Error(`bridge ${fromName}: ${JSON.stringify(r.error, (k, v) => (typeof v === 'bigint' ? v.toString() : v))}`);
   out.bridges.push({ name: `${fromName} → ${toName}`, chain: from.chain, amount: from.amount.toString(), tx: from.chain === 'base' ? hexTx(r.value.tx ?? r.value) : { to: (r.value.tx ?? r.value).to, args: (r.value.tx ?? r.value).data } });
 }
+// The USDC bridge to Monad (new in 2.4.0, not supported by Journear), from each of the sample's chains: the reader
+// must refuse it as it refuses any bridge it doesn't take (sodax-deposit.test.ts).
+out.otherChainBridges = [];
+const MONAD_USDC = '0x754704Bc059F8C67012fEd69BC8A327a5aafb603';
+for (const fromName of ['Base USDC', 'Stellar USDC']) {
+  const from = TOKENS[fromName];
+  const params = { srcChainKey: key(from.chain), dstChainKey: ChainKeys.MONAD_MAINNET, srcAddress: own(from.chain), srcToken: from.addr, amount: from.amount, dstToken: MONAD_USDC, recipient: EVM_USER };
+  const r = await sodax.bridge.createBridgeIntent({ params, raw: true, skipSimulation: true });
+  if (!r.ok) throw new Error(`bridge ${fromName} → Monad: ${JSON.stringify(r.error, (k, v) => (typeof v === 'bigint' ? v.toString() : v))}`);
+  const tx = r.value.tx ?? r.value;
+  out.otherChainBridges.push({ name: `${fromName} → Monad USDC`, chain: from.chain, amount: from.amount.toString(), tx: from.chain === 'base' ? hexTx(tx) : { to: tx.to, args: tx.data } });
+}
 const sdk = JSON.parse((await import('node:fs')).readFileSync(`${SAMPLE}/@sodax/sdk/package.json`, 'utf8')).version;
 console.log(JSON.stringify({ source: `@sodax/sdk ${sdk}, offline (capture-sodax-requests.mjs)`, user: USER, evmUser: EVM_USER, deadline: DEADLINE.toString(), ...out }, null, 1));

@@ -325,12 +325,27 @@ and Robinhood Chain (4663); and Stellar. Our approval window names all fourteen 
 networks (D910): "HyperEVM (real money)" and HYPE, "LightLink" and ETH, "Redbelly Network" and RBNT, "Kaia" and KAIA,
 "Hedera" and HBAR, "Robinhood Chain" and ETH, each checked against the chain's own docs and the public chain
 registries. Naming a chain is display only: test apps still refuse all of them, the mainnet demo stays Base and
-Stellar, and an unknown token or call on a named chain is still unknown. Monad (143), new in 2.4.0, is not supported: the
-window doesn't name it, so it reads as any network Journear doesn't know ("A network Journear doesn't know (no. 143)"),
-a test app is refused on it, and a Sodax swap or bridge paying out there gets today's red reading for a chain Journear
-can't check. A transaction counts HBAR in 18 decimals
+Stellar, and an unknown token or call on a named chain is still unknown. A transaction counts HBAR in 18 decimals
 (Hedera's relay takes weibars), which is how the window shows it, its folded details and the auto-approve consent
 screen writing the raw number as weibars (D922); Sodax's own token list gives HBAR 8 (tinybars, as programs see it). Hedera's own account and fee rules through its relay: not checked.
+
+**New in 2.4.0, not supported (D1134).** 2.4.0 adds six chains: Monad (EVM chain 143, Sodax relay id 48), Tron
+(728126428), XRP Ledger (66), TON (607), Zcash (133) and Cardano (1815). None is named or read, and nothing new is
+shown for them:
+
+- *Signing on Monad.* The window doesn't name it ("A network Journear doesn't know (no. 143)", the coin "this
+  network's coin"). A test app's transaction or typed data for chain 143 is refused, as on any chain off the test list.
+  **Not refused:** Monad is an MPC-relay chain in 2.4.0, and Sodax has the wallet authorise a hub-wallet action paid out
+  there (a withdrawal, a borrow) with `personal_sign` over a 32-byte hash. A message names no network, so a test app's
+  `personal_sign` is not refused, whatever it authorises, and the window shows it as a message. Our Sodax EVM adapter
+  has no `signMessage`, so Sodax refuses that path before signing through the adapter; a partner calling
+  `hana.ethereum` directly is not stopped. Whether to warn on it is open with the Tech Lead.
+- *A swap paying out on any of the six.* The reader takes only Base's and Stellar's relay ids (30, 27): the swap is not
+  read (`wrong_destination`), and the window shows the red "can't check who gets paid" line, as for Arbitrum or an
+  unknown relay id.
+- *A USDC bridge to Monad* (`@sodax/sdk` 2.4.0's own bytes, from Base or Stellar). Not read (`unknown_call`: its
+  withdrawal is to a hub asset the Base and Stellar pair doesn't have). The window shows the generic red "Journear
+  can't check what this does" line, not the destination-chain line.
 
 **Reviewed calls (D1078, piece C).** Journear's reviewed-call list covers Sodax on Base (8453) and Stellar's public
 network only: a swap and the USDC bridge each way, over the six hub assets of `packages/core/src/sodax-hub-assets.ts`

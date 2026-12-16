@@ -1,7 +1,7 @@
 # @hana-id/sodax
 
 Optional Sodax wallet-provider adapters over `@hana-id/web` (Journear Passport's browser SDK): an
-`IStellarWalletProvider` and an `IEvmWalletProvider` (one per spoke chain), typed against `@sodax/types` 2.2.0.
+`IStellarWalletProvider` and an `IEvmWalletProvider` (one per spoke chain), typed against `@sodax/types` 2.4.0.
 
 > **Renamed.** Hana ID is now called **Journear Passport**. Only the names you and your users read changed (error
 > messages among them). The package names (`@hana-id/*`), the exported names, error codes and every signed or hashed
@@ -13,12 +13,13 @@ The packages aren't on a registry yet. Journear sends you the tarballs with thei
 install them together:
 
 ```sh
-npm install ./hana-id-core-0.8.0.tgz ./hana-id-web-0.8.0.tgz ./hana-id-sodax-0.8.0.tgz @sodax/types@2.2.0
+npm install ./hana-id-core-0.8.0.tgz ./hana-id-web-0.8.0.tgz ./hana-id-sodax-0.8.0.tgz @sodax/types@2.4.0
 ```
 
-Peer dependency: `@sodax/types` `^2.2.0` (tested with 2.2.0). Install the version your `@sodax/sdk` depends on
-(`@sodax/sdk` 2.2.0 pins `@sodax/types` 2.2.0), so there is one copy of Sodax's types. It is used for types only:
-nothing of it is imported at runtime. ESM only, with TypeScript declarations. (SDK 0.2.0 was typed against 2.1.0.)
+Peer dependency: `@sodax/types` `^2.4.0` (tested with 2.4.0; releases up to 0.8.0 took `^2.2.0`). Install the version
+your `@sodax/sdk` depends on (`@sodax/sdk` 2.4.0 pins `@sodax/types` 2.4.0), so there is one copy of Sodax's types. It
+is used for types only: nothing of it is imported at runtime. ESM only, with TypeScript declarations. (SDK 0.2.0 was
+typed against 2.1.0.)
 
 ## Use
 
@@ -45,7 +46,7 @@ const evmProvider = createSodaxEvmProvider(hana, { chainId: 84532, rpcUrl: 'http
   `signAndSendTransaction(rawTx)` signs as `rawTx.from`: a transaction built for another account is refused (`4100`)
   before any popup. `waitForTransactionReceipt` polls Horizon every 2 s for 60 s.
 - The EVM provider is bound to one chain, which must be in `createHana`'s `evm.chains`. It refuses a `from` other
-  than the user's address and an `expectedChainId` (`@sodax/sdk` 2.2.0's second argument) other than its chain
+  than the user's address and an `expectedChainId` (`@sodax/sdk`'s second argument since 2.2.0) other than its chain
   (`4902`, `expected_chain_mismatch`, before any popup), fills, gets the user's approval and broadcasts through the `evm.chains` RPC. `rpcUrl` is for
   receipts and must be the same chain (checked once with `eth_chainId` before the first signature; `4902`
   `receipt_rpc_wrong_chain` otherwise). `waitForTransactionReceipt` polls every 2 s for 180 s.
@@ -56,6 +57,16 @@ const evmProvider = createSodaxEvmProvider(hana, { chainId: 84532, rpcUrl: 'http
   auto-approved yet.
 - The adapters' errors are `ProviderRpcError`s (numeric `code`, Journear Passport's string code in `data.code`): show
   `error.userMessage` to your user (0.5.0). Sodax transactions never use gas sponsorship: the user pays the network fee.
+
+## Solana and Sui (coming)
+
+Two more entry points, `@hana-id/sodax/solana` and `@hana-id/sodax/sui` (releases after 0.8.0), will hold Journear
+Passport's Solana and Sui wallet for Sodax apps: an entry in the wallet lists of Sodax's wallet kit, and a provider
+for apps that call `@sodax/sdk` themselves. Solana devnet and Sui testnet only, plain and token sends only; Sodax's own
+actions on these chains stay refused. For now each exports only its wallet-list chain id (`SODAX_SOLANA_CHAINS`,
+`SODAX_SUI_CHAINS`). `@hana-id/sodax` itself loads neither. The Sui entry uses your app's own `@mysten/sui`, an
+optional peer (`^2.23.2`, tested with 2.23.2): add it to your dependencies, as an optional peer isn't installed for
+you. The Sui entry imports without it; signing through it will reject with `-32603`.
 
 ## What you can test with a test key
 

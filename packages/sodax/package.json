@@ -1,7 +1,7 @@
 {
   "name": "@hana-id/sodax",
   "version": "0.8.0",
-  "description": "Optional Sodax wallet-provider adapters (IStellarWalletProvider, IEvmWalletProvider) over @hana-id/web.",
+  "description": "Optional Sodax wallet-provider adapters (IStellarWalletProvider, IEvmWalletProvider) over @hana-id/web, with Solana and Sui entry points.",
   "private": true,
   "license": "Apache-2.0",
   "repository": {
@@ -15,7 +15,9 @@
     "node": ">=22"
   },
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./solana": "./src/solana.ts",
+    "./sui": "./src/sui.ts"
   },
   "files": [
     "dist",
@@ -26,6 +28,14 @@
       ".": {
         "types": "./dist/index.d.ts",
         "import": "./dist/index.js"
+      },
+      "./solana": {
+        "types": "./dist/solana.d.ts",
+        "import": "./dist/solana.js"
+      },
+      "./sui": {
+        "types": "./dist/sui.d.ts",
+        "import": "./dist/sui.js"
       },
       "./package.json": "./package.json"
     },
@@ -43,12 +53,22 @@
     "@hana-id/web": "workspace:^"
   },
   "peerDependencies": {
-    "@sodax/types": "^2.2.0"
+    "@mysten/sui": "^2.23.2",
+    "@sodax/types": "^2.4.0"
+  },
+  "peerDependenciesMeta": {
+    "@mysten/sui": {
+      "optional": true
+    }
   },
   "devDependencies": {
-    "@sodax/types": "2.2.0",
+    "@mysten/sui": "2.23.2",
+    "@sodax/types": "2.4.0",
     "@stellar/stellar-base": "15.0.0",
     "@types/node": "22.20.5",
+    "@wallet-standard/app": "1.1.1",
+    "@wallet-standard/base": "1.1.1",
+    "happy-dom": "21.0.3",
     "tsx": "4.23.15",
     "typescript": "5.9.3",
     "vitest": "4.1.12"

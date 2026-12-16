@@ -18,14 +18,16 @@
 //      "verify personal message" call);
 //   4. valid UTF-8 and readable by the strict text rule Solana's messages use (solana/message.ts readableText: the
 //      everyday display-safe rule, and no default-ignorable code point, no blank-looking character and no more than
-//      two combining marks on one letter), so unreadable bytes are refused, never shown raw (`sui_message_not_text`).
+//      two combining marks on one letter), so unreadable bytes are refused, never shown raw (`sui_message_not_text`);
+//   5. a message that reads as a Sui sign-in on any line once loosened (Solana's detector, signInHeaderIn) has the
+//      exact header on its first line (`sui_message_not_text` too: no new words, D1112 point 10).
 // No first-byte rule: Solana's is about transactions, which the intent rules out here.
 //
 // Pure, synchronous and Sui-SDK free (the official library is a dev dependency of the tests only). The same function
 // runs in the vault before any window, in the window on its own decode, and in the signer (sign.ts).
 import { blake2b } from '@noble/hashes/blake2';
 import { type Bytes, concatBytes, toBytes, utf8 } from '../bytes.ts';
-import { SOLANA_MESSAGE_REFUSALS, SOLANA_MESSAGE_RESERVED_PREFIX, readableText } from '../solana/message.ts';
+import { SOLANA_MESSAGE_REFUSALS, SOLANA_MESSAGE_RESERVED_PREFIX, readableText, signInHeaderIn } from '../solana/message.ts';
 
 /** The longest personal message signed, in bytes (Solana's limit: one number for developers; Sui itself sets none). */
 export const SUI_MESSAGE_MAX_BYTES = 65535;
@@ -70,7 +72,7 @@ export function classifySuiMessage(bytes: Uint8Array): SuiMessageResult {
   if (b.length > SUI_MESSAGE_MAX_BYTES) return refuse('sui_message_too_long');
   if (b.length >= RESERVED.length && RESERVED.every((c, i) => b[i] === c)) return refuse('sui_message_reserved');
   const text = readableText(b);
-  if (text === null) return refuse('sui_message_not_text');
+  if (text === null || signInNotExact(text)) return refuse('sui_message_not_text');
   return { ok: true, message: { text, bytes: b } };
 }
 
@@ -101,14 +103,25 @@ export function suiPersonalMessageSigningDigest(message: Uint8Array): Bytes {
  */
 export const SUI_SIGN_IN_FIRST_LINE_END = ' wants you to sign in with your Sui account:';
 
+// The header's words as Solana's loose detector compares them (solana/message.ts signInHeaderIn): lower case, no spaces.
+const LOOSE_SUI_HEADER = 'wantsyoutosigninwithyoursuiaccount';
+
 /**
- * The domain a Sui sign-in message signs in to (a leading http(s):// taken off), or null when the first line (a
- * trailing \r dropped) doesn't end with SUI_SIGN_IN_FIRST_LINE_END or names no domain. Any first line that does is a
- * sign-in, whatever comes before it, so no spelling of the domain can skip the window's warning.
+ * The domain a Sui sign-in message signs in to (a leading http(s):// taken off; it may be empty), or null when the
+ * first line (a trailing \r dropped) doesn't end exactly with SUI_SIGN_IN_FIRST_LINE_END. Any first line that does is
+ * a sign-in, whatever comes before it, so no spelling of the domain can skip the window's warning.
  */
 export function suiSignInDomain(text: string): string | null {
   const first = (text.split('\n', 1)[0] ?? '').replace(/\r$/u, '');
   if (!first.endsWith(SUI_SIGN_IN_FIRST_LINE_END)) return null;
-  const domain = first.slice(0, -SUI_SIGN_IN_FIRST_LINE_END.length).replace(/^https?:\/\//u, '');
-  return domain === '' ? null : domain;
+  return first.slice(0, -SUI_SIGN_IN_FIRST_LINE_END.length).replace(/^https?:\/\//u, '');
+}
+
+/**
+ * Detect loosely, accept strictly (as Solana's, D1110): a message that reads as a Sui sign-in on any line once
+ * loosened is signed only when its first line ends exactly with the header, so the window's sign-in line and its
+ * site warning are never skipped by a respelled header.
+ */
+function signInNotExact(text: string): boolean {
+  return signInHeaderIn(text, LOOSE_SUI_HEADER) && suiSignInDomain(text) === null;
 }

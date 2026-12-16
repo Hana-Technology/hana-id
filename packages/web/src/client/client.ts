@@ -334,7 +334,7 @@ export class HanaClient extends Emitter<HanaEvents> {
   readonly near: HanaNear;
   /** Solana: the address, a plain SOL send on devnet and messages (only where Journear has switched Solana on). */
   readonly solana: HanaSolana;
-  /** Sui: the address and a plain SUI send on Sui testnet (only where Journear has switched Sui on). */
+  /** Sui: the address, a plain SUI send on Sui testnet and personal messages (only where Journear has switched Sui on). */
   readonly sui: HanaSui;
   /** Gas sponsorship for EVM actions (not live yet): `sendSponsored`, `sponsorship`, `sponsoredChains`. */
   readonly evm: HanaEvm;

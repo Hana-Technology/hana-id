@@ -127,8 +127,8 @@ const strictUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 // letter (U+0334–U+0338, U+20D2–U+20D3, U+20D8–U+20DA, U+20E5–U+20E6, U+20EA–U+20EB), which no ordinary text needs;
 // and more than SOLANA_MAX_MARKS combining marks in a row (a stack that can hide what is under it; Hindi, Tamil, Thai
 // and Arabic need at most two), counting the other characters that join the one before them as marks do
-// (Grapheme_Extend, such as the half-width sound marks U+FF9E–U+FF9F, and the skin-tone modifiers). Other chains keep
-// display-safe.ts's rule as it is.
+// (Grapheme_Extend, such as the half-width sound marks U+FF9E–U+FF9F, and the skin-tone modifiers). Sui's messages
+// use the same rule (readableText, D1112 point 3); the other chains keep display-safe.ts's rule as it is.
 const SOLANA_UNSAFE =
   /[\p{Default_Ignorable_Code_Point}\u{2800}\u{3000}\u{a0}\u{1d159}\p{Me}\u{334}-\u{338}\u{20d2}\u{20d3}\u{20d8}-\u{20da}\u{20e5}\u{20e6}\u{20ea}\u{20eb}]|\r(?!\n)|[\p{M}\p{Grapheme_Extend}\p{Emoji_Modifier}]{3}/u;
 
@@ -168,13 +168,14 @@ export function solanaSignInLines(text: string): { readonly domain: string; read
 const LOOSE_HEADER = 'wantsyoutosigninwithyoursolanaaccount';
 
 /**
- * True when any line reads as a Sign In With Solana header once loosened: NFKD, combining marks taken out, lower
- * case, every space taken out (so a trailing space or tab, a mark after the colon, another case, a full-width form,
- * a double or thin space, or the header on a later line can't hide it). Look-alike letters of other scripts (a
- * Cyrillic о in "Solana") still read as other words: there is no confusables table here.
+ * True when any line reads as a Sign In With Solana header (or `header`, another chain's header words in the same form: Sui's, sui/message.ts) once
+ * loosened: NFKD, combining marks taken out, lower case, every space taken out (so a trailing space or tab, a mark
+ * after the colon, another case, a full-width form, a double or thin space, or the header on a later line can't hide
+ * it). Look-alike letters of other scripts (a Cyrillic о in "Solana") still read as other words: there is no
+ * confusables table here.
  */
-function signInHeaderIn(text: string): boolean {
-  return text.split('\n').some((line) => line.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s/gu, '').includes(LOOSE_HEADER));
+export function signInHeaderIn(text: string, header: string = LOOSE_HEADER): boolean {
+  return text.split('\n').some((line) => line.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s/gu, '').includes(header));
 }
 
 /**

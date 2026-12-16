@@ -72,12 +72,16 @@
 //   So no statement is a message the vault signs, and no message or transaction the vault signs is a statement. Any
 //   new signing domain for the Solana key must also start with "hana-id", or be refused by the message rule with a
 //   prefix of its own (solana/message.ts, beside SOLANA_MESSAGE_RESERVED_PREFIX).
-// - Sui transactions. The vault's Sui key signs nothing but this statement and a Sui transaction it decoded as a plain
-//   SUI send (sui/codec.ts suiPlainSend; there is no raw Sui request and no personal-message signing). Sui checks a
-//   transaction signature as Ed25519 over BLAKE2b-256(intent ‖ bcs(TransactionData)), a 32-byte digest; a statement
-//   is always far longer than 32 bytes, and Ed25519 binds the exact message, so a record signature is never a valid
-//   transaction signature, nor the reverse. Personal-message signing (a later phase) is safe by construction: Sui
-//   hashes it under another intent, so its signature is also over a 32-byte digest.
+// - Sui transactions and personal messages. The vault's Sui key signs nothing but this statement, a Sui transaction it
+//   decoded as a plain SUI send (sui/codec.ts suiPlainSend) and a personal message the message rule accepts
+//   (sui/message.ts classifySuiMessage); there is no raw Sui request. Sui checks a transaction signature as Ed25519
+//   over BLAKE2b-256([0, 0, 0] ‖ bcs(TransactionData)) and a personal message's over BLAKE2b-256([3, 0, 0] ‖
+//   ULEB128(length) ‖ message), each a 32-byte digest; a statement is always far longer than 32 bytes, and Ed25519
+//   binds the exact message, so a record signature is never a valid transaction or personal-message signature, nor
+//   the reverse. The message rule also refuses any text that starts with "hana-id" (`sui_message_reserved`), which
+//   every statement does, so the vault never signs a statement as a message either (a belt: it guards a later check
+//   of a statement with Sui's ordinary "verify personal message" call). Any new signing domain for the Sui key must
+//   start with "hana-id".
 // - Other Hana signatures. The domain differs from every other Hana signing domain (the session message
 //   "hana-id-session-v1:", the vault message "hana-id-vault-v1:", the identity token's "hana-id-identity-v1:" and
 //   "hana-id/identity-wallet/v1", the approval digest "hana-id/approve/v1"), and the 0x00 after it ends the domain, so

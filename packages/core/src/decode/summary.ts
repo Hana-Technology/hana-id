@@ -1153,6 +1153,12 @@ function solanaSignIn(text: string): string | null {
   return domain === '' ? null : domain;
 }
 
+/** The domain a Sui sign-in message signs in to (sui/message.ts suiSignInDomain, the exact header), or null. */
+function suiSignIn(text: string): string | null {
+  const domain = suiSignInDomain(text) ?? '';
+  return domain === '' ? null : domain;
+}
+
 function hostOf(origin: string | undefined): string | null {
   if (!origin) return null;
   try {
@@ -1176,7 +1182,7 @@ function message(kind: 'personal_sign' | 'stellar_message' | 'solana_message' | 
   // A sign-in message (EIP-4361 on EVM, Sign In With Solana on Solana, the cross-chain template's Sui line on Sui,
   // D1112): the same headline and domain warning.
   if (kind === 'solana_message' || kind === 'sui_message') {
-    const domain = kind === 'solana_message' ? solanaSignIn(text) : suiSignInDomain(text);
+    const domain = kind === 'solana_message' ? solanaSignIn(text) : suiSignIn(text);
     if (domain === null) return { ...base, headline: [APP, ' wants you to sign a message'], warnings: [], explainable: true };
     const host = hostOf(ctx.parentOrigin);
     // Exactly the page's host (its port included), or the warning: no case folding, no look-alike allowance.

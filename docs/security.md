@@ -6677,12 +6677,13 @@ outage longer than the relayer's memory past a deadline leaves rows `lost` (errs
 
 ## The EVM transaction preview (D976; engine and window built; on in sandbox-dev's manifest since D1076, off in every other env)
 
-**In force today: nothing reaches a user yet.** The engine (`packages/core/src/evm-preview/`, `architecture.md` "EVM
+**In force today: on sandbox-dev only.** The engine (`packages/core/src/evm-preview/`, `architecture.md` "EVM
 transaction preview: core engine") and the approval window's part (phase 2, "EVM transaction preview: the approval
 window") are built, behind the manifest's `evm.preview` switch. Only sandbox-dev's manifest has it (D1076, decision
-D3 of 2026-12-15: on for sandbox-dev after phase 4), and it reaches sandbox-dev's users only from its next page
-deploy (PRs 415 and 419 are merged, and the Tech Lead's provider probe passed on both chains on 2026-12-15:
-`operations.md` "EVM transaction preview"). Every other env is off, and only a testnet `local*`/`sandbox*` env can turn it on: the schema refuses the
+D3 of 2026-12-15: on for sandbox-dev after phase 4), and it is live there since sandbox-dev's deploy of 2026-12-16
+(tag `sandbox-dev-2026-12-16`; the Tech Lead's provider probe passed on both chains on 2026-12-15: `operations.md`
+"EVM transaction preview"). Phase 5's double-check (D1096, below) reaches sandbox-dev's users only from its first page
+deploy after this branch merges. Every other env is off, and only a testnet `local*`/`sandbox*` env can turn it on: the schema refuses the
 block anywhere else, and so do both generators that write it and deploy:env's pre-flight (`evmPreviewDevEnvProblem`).
 **A chain without a checked Permit2 pin can't be switched on**: the pages' build (`gen-envs`), the auth Worker's
 config (`gen api`) and `deploy:env`/`deploy:all` refuse a block naming a chain with no keccak-256 in
@@ -6770,11 +6771,31 @@ What the engine guarantees (each a test in `packages/core/test/evm-preview/` or 
   `uri`, `name` or `symbol` (a test reads the engine's source for their selectors, and the anvil lane records every
   request for a collection that calls itself "USDC" and has a `data:` picture); a collectible's only name is one on
   Journear's reviewed list (none today).
-- **Test networks only**: the engine refuses any chain but Sepolia and Base Sepolia before any call.
+- **Test networks only**: the engine refuses any chain but Sepolia and Base Sepolia before any call. Phase 6's
+  candidate, OP Sepolia (`PREVIEW_CANDIDATE_CHAINS`), runs only for the provider probe, which asks for it by name
+  (`probeCandidate`); the window never does (a web test reads the pages' source), and the manifest's list, the
+  build's check and the window still refuse it. The probe fails a candidate with no Permit2 code (a chain without
+  Permit2 is left out, D1096) and any candidate whose code hash no two people have pinned. No mainnet is a candidate
+  (a test over every mainnet Journear knows).
+- **The double-check compares raw units from the transaction itself** (phase 5, D1096): `cardPromise` pairs each row of
+  the exact card one to one with what the transaction's own bytes promise (its value, the call's recipient and amount),
+  never the card's display text, and gives no promise (so no double-check, the estimate rules or nothing) when any row
+  doesn't pair. `cardMismatch` is strict: any coin, token or item leaving beyond the card's (the coin net of the fee
+  counted), and any permission beyond it (an allowance past the card's amount, any operator, Permit2 grant or item
+  approval the card doesn't name), is a mismatch; less leaving and anything arriving are not. Seeded runs over every
+  card shape: an honest run never mismatches, a drain beside each card always does.
+- **"Couldn't try" only when the transaction itself stopped the run, by both providers' account** (phase 5:
+  `cause: 'transaction'`): a gas limit too near the block's, an ERC-1155 log from or to the user out of its standard
+  shape, a token the run itself nominated (or a listed one) readable before the call and not after, an answer over
+  512 KiB to a simulation request. The cause is kept only when both providers report it (and in round 2 only for the
+  tokens each provider itself nominated in round 1), so one provider can't make the amber line, and can't hide a
+  mismatch behind it either: its fault is quiet, as before, and the other's result alone gives no rows.
 
 **In force once an env's manifest switches it on and its pages are deployed (sandbox-dev's manifest does, D1076; live
-from its next page deploy): who sees what** (decisions 1 and 2 of D976). For an EVM transaction the window can't fully read (no exact card, or one that says "and maybe more"), on
-Sepolia or Base Sepolia in the manifest's list, the window sends the user's address and the unsigned transaction to
+there since 2026-12-16): who sees what** (decisions 1 and 2 of D976). For an EVM transaction the window can't fully read (no exact card, or one that says "and maybe more"), on
+Sepolia or Base Sepolia in the manifest's list, and since phase 5 (D1096) for every ordinary EVM transaction there,
+plain coin sends and listed token transfers and approvals included (so the two providers now see every transaction the
+user is asked to approve on those chains, not only the unclear ones), the window sends the user's address and the unsigned transaction to
 the two public providers the manifest names for that chain (from two companies: different registrable domains, a
 manifest rule). With them go the user's internet address and the auth page's origin (the browser's `Origin` header);
 never the Support ID, app name, app id, user id, the partner's origin or the session (a test with a recording fetch
@@ -6812,6 +6833,15 @@ guarantees (each a test in `packages/web/test/auth/approval-preview.test.ts`, th
   Approve's re-check a collectible is its collection and its item number together: another item of the same
   collection leaving, fewer arriving, or an item's approval to someone else is worse. A run with a collectible row
   is never "nothing found".
+- **The double-check is silent unless it has something to say** (phase 5, D1096; `approval-double-check.test.ts`): on
+  a window whose exact card says what moves, the slot is empty and hidden from the first frame and stays so while
+  loading, for a run matching the card and for a provider's fault, so it never adds a reassuring line ("nothing
+  found" never shows there) and an honest window looks as before. A mismatch shows the red line first, the run's rows
+  under it, restarts the guard and (D1049's switch on) turns the buttons red; "would fail", "too many" and "didn't
+  agree" show their amber lines; a no-result the transaction itself caused shows "Journear couldn’t try this out
+  first. Approve only if you expected this from {App}." in amber, restarting the guard (an app choosing a gas limit
+  near the block's no longer gets a quiet window there). The exact card, the window's own warnings and the digest are
+  unchanged (the safety rules over the double-check's windows × every outcome).
 - **Never sounds safe**: no "safe", "verified", "secure", "no risk", "checked" or "nothing changes" in its words; a
   listed token in the estimate reads "Real USDC (on Journear's list)" with no check mark (two bad providers, or a
   contract that behaves differently under test, could show a fake "+1,000 USDC": the list vouches for the token, not
@@ -6856,7 +6886,9 @@ guarantees (each a test in `packages/web/test/auth/approval-preview.test.ts`, th
   "You get" card can't be approved after what it promised went away) and a re-check that now gives "too many" or
   "didn't agree": so one bad provider can force an extra press (it answers differently at the re-check), never an
   unsafe answer. Once a fresh result exists it is what is on show, never the older one. A re-check that gives nothing
-  (unavailable, past 3 s) lets the press through (the user already saw the window's own warnings).
+  (unavailable, past 3 s) lets the press through (the user already saw the window's own warnings); on a double-check
+that includes a no-result the transaction itself causes at the re-check (decision 5 kept: an app can't make the
+re-check hold a press, and the first run already matched the card).
 - **Bounded**: the 8 s limit aborts the run; at most 4 calls per provider per run; a late answer for a request no
   longer shown is dropped; the failing contract's own words only in the folded details, as text, at most 120
   characters.
@@ -6904,9 +6936,16 @@ and last 4 digits, which hides its length: someone can grind a different item wh
 whole number is written out once under "More details", and the collection's address is whole in view). An app
 chooses the transaction's gas limit: within 13.4 million gas of the base block's limit (the room the reads at every
 cap need) there is no test run, only the quiet "couldn't try this out first." line (fail-safe: no rows, the window's
-own warnings stay). The recipient of an item leaving isn't
+own warnings stay); on a double-check window (phase 5) that line is amber, with "Approve only if you expected this
+from {App}.", since the card alone is then all the user has. The recipient of an item leaving isn't
 shown (the run reads the user's side only, as for tokens). "Nothing found" still says "coins or tokens" only (W8):
 it makes no claim about collectibles.
+Phase 5's known gaps (D1096): the double-check sees only what the engine sees, so a change with no log, behaviour
+switched by time or by the owner after signing, and a token whose `balanceOf` lies are as above; a token's or an
+item's recipient isn't checked (the run reads the user's side only; the card names the recipient from the call
+itself), nor the coin's beyond the amount; a provider that refuses or times out on a heavy call keeps the
+window quiet (its fault, never the transaction's); and a re-check the transaction itself stops lets the press through
+(above).
 The security review of PR 230, its re-review and their fixes: D976's dated blocks.
 
 ## The mainnet demo and key export (D428–D430)

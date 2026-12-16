@@ -385,3 +385,37 @@
   `result: both endpoints support the preview on this chain`. No check was left "not tried". Its recordings are
   committed as `packages/core/test/evm-preview/recordings-real.json` (both chains, item 3), so the parser's tests now
   run over real answers. The switch itself is D1076's (PR 423). Address impact: none.
+- 2026-12-16, **phase 5 built, with phase 6's first step** (D1096, the Tech Lead's "all recommended"; branch
+  `feat/evm-preview-phase-5`, not merged, for an independent security review; the switch, providers and CSP
+  unchanged, so it reaches sandbox-dev from its first page deploy after the merge):
+  1. **The double-check.** On a window whose exact card says what moves (a coin send; a listed token's `transfer`,
+     `transferFrom` from the user, `approve`, `increaseAllowance`; a collectible's send or operator on a known
+     contract) the engine runs silently. The card's promise is read in raw units from the transaction's own bytes and
+     paired one to one with the card's rows (`expect.ts`; any row that doesn't pair: no double-check). Only a mismatch
+     (more of anything leaving, the coin net of the fee; any permission beyond the card's) shows: the existing red
+     "more leaving" / "more allowed" line first, the run's rows under it. "Would fail", "short of funds", "too many"
+     (the existing line: "The test run involved more items than Journear can list. No estimate is shown.") and
+     "didn't agree" show as on every window. An honest run, a wait and a provider's fault show nothing.
+  2. **The one new line** (both sentences confirmed in the code first: `PREVIEW_TEXT.unavailable` and the amber lines'
+     ending, core's `RISK_END.warning`): **"Journear couldn’t try this out first. Approve only if you expected this
+     from {App}."**, amber, alone, when the transaction itself stopped the run (`cause: 'transaction'`): a gas limit
+     too near the block's; an ERC-1155 log from or to the user out of its standard shape; a token the run nominated
+     (or a listed one) readable before and not after; an answer over 512 KiB to a simulation request. Kept only when
+     both providers say so, and in round 2 only for tokens each nominated itself, so one provider can neither make the
+     line nor hide a mismatch behind it.
+  3. **Approve's re-check stays** (decision 5): a silent result counts as one to compare; worse holds the press with
+     "This changed since you opened it. Check the test run again before you approve." A re-check the transaction
+     itself stops lets the press through, as any re-check giving nothing does (so an app can't make the re-check hold
+     a press; the first run already matched the card). Worth the Tech Lead's look at review.
+  4. **Test networks only**: every ordinary EVM transaction on Sepolia and Base Sepolia goes to the two providers,
+     plain sends included, behind the same switch; no mainnet (tests over every mainnet Journear knows).
+  5. **Phase 6a, OP Sepolia** (11155420): a candidate in core's `PREVIEW_CANDIDATE_CHAINS` that only the provider probe
+     runs on (`probeCandidate`); not in `PREVIEW_CHAINS`, the manifest's list or the pins, so nothing can switch it on.
+     The probe fails it with no Permit2 code (D1096 point 8) and with code no two people have pinned. The steps (a
+     person's probe, a four-eyes pin, then a reviewed switch-on): operations.md "Adding a chain to the preview".
+  6. **Records** (the phase 5 plan's follow-ups): F4, the wording of phases 2 and 3 ("You allow", "Through a shared
+     permission service (Permit2)", "more allowed") was approved by the Tech Lead in the session of 2026-12-09 ("you
+     allow preview: OK", "ok to merge"); the "awaiting the Tech Lead's ok" notes above are history. F5, phase 3's open
+     question on permission calls staying amber: D4 of D1076 kept it for the shared selectors; Permit2's own `approve`
+     and `permit`s stay amber too, as built (`view.ts`), unchanged here.
+  Not changed: the approval digest, the vault, the API, the manifests, the CSP. Address impact: none.

@@ -8,9 +8,13 @@
 // anything outside its slot, or touch what is signed or its digest. It tells the page when the slot gained something
 // to read (rows or a warning): the page then restarts the Approve guard, so a click carried across the change never
 // approves. Turning the loading line into the quiet "couldn't" line restarts nothing: it adds nothing to read.
+//
+// D976 phase 5 (D1096): on a window whose exact card already says what moves (core's `previewKind` 'check') the same
+// run is a silent double-check: the slot starts empty and hidden, and only a result with something to read shows
+// (and restarts the guard); Approve's re-check works as everywhere.
 import type { DecodedApproval } from '@hana-id/core/decode';
 import type { ApprovalSummary } from '@hana-id/core/decode';
-import { type PreviewRun, type PreviewSource, type PreviewView, fetchTransport, previewSource, previewView, previewWanted } from '@hana-id/core/evm-preview';
+import { type PreviewRun, type PreviewSource, type PreviewView, fetchTransport, previewKind, previewSource, previewView } from '@hana-id/core/evm-preview';
 import { evmChainInfo } from '@hana-id/core';
 import type { HanaEnv } from '../../hana-env.ts';
 import type { Dom } from '../dom.ts';
@@ -197,9 +201,10 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
     place(s) {
       if (slot || !evm) return null;
       try {
-        if (!previewWanted(s, decoded, deps.chains)) return null;
+        const kind = previewKind(s, decoded, deps.chains);
+        if (kind === null) return null;
         summary = s;
-        slot = previewSlot(deps.d, { appName: deps.appName, nativeSymbol: evmChainInfo(evm.chainId)?.nativeSymbol ?? 'ETH', onJump: () => deps.onAdded() });
+        slot = previewSlot(deps.d, { appName: deps.appName, nativeSymbol: evmChainInfo(evm.chainId)?.nativeSymbol ?? 'ETH', onJump: () => deps.onAdded(), ...(kind === 'check' ? { quiet: true } : {}) });
         return { slot: slot.el, fold: slot.fold };
       } catch {
         slot = null;

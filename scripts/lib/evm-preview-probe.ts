@@ -32,12 +32,15 @@ import { join } from 'node:path';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
 import type { DecodedEip1559Tx } from '@hana-id/core/decode';
-import { PERMIT2_ADDRESS, PERMIT2_CODE_HASHES, type PreviewRun, type PreviewTransport, fetchTransport, isEndpointUrl, isPreviewChain, previewSource } from '@hana-id/core/evm-preview';
+import { PERMIT2_ADDRESS, PERMIT2_CODE_HASHES, PREVIEW_CANDIDATE_CHAINS, PREVIEW_CHAINS, type PreviewRun, type PreviewTransport, fetchTransport, isEndpointUrl, isPreviewCandidateChain, isPreviewChain, previewSource } from '@hana-id/core/evm-preview';
 import { CliError, parseCli } from './cli.ts';
 
+/** The chains the probe takes: the preview's own, then the candidates (a person probes one before it can be switched on). */
+const PROBE_CHAINS = `${Object.keys(PREVIEW_CHAINS).join(', ')}; candidates ${Object.keys(PREVIEW_CANDIDATE_CHAINS).join(', ')}`;
+
 export const EVM_PREVIEW_PROBE_USAGE = `Usage: evm-preview-probe.ts --chain <id> --rpc <url> --rpc <url> --origin <authOrigin> [--record <dir>] [--timeout-ms <n>]
-  Tries the EVM preview's simulation on two endpoints of a test network (11155111 Sepolia, 84532 Base Sepolia):
-  each alone, then both together. Sends only a zero-value, zero-fee call from the burn address 0x…dEaD to itself.
+  Tries the EVM preview's simulation on two endpoints of a test network (11155111 Sepolia, 84532 Base Sepolia; a
+  candidate not switched on yet: 11155420 OP Sepolia): each alone, then both together. Sends only a zero-value, zero-fee call from the burn address 0x…dEaD to itself.
   Checks that each endpoint answers CORS for --origin (the env's authOrigin: the approval window calls from there).
   Exits 1 when an endpoint or the pair can't give an estimate. --record writes every request and answer to <dir>.`;
 
@@ -125,9 +128,10 @@ export function describePermit2(chainId: number, codes: readonly [string, string
   if (a !== b) return { ok: false, line: 'Permit2: the two endpoints return different code at its address' };
   const want = Object.hasOwn(pinned, chainId) ? pinned[chainId] : undefined;
   if (a === '0x' || a === undefined) {
-    return want === undefined
-      ? { ok: true, line: 'Permit2: no code at its address on this chain (no Permit2 row can show: harmless)' }
-      : { ok: false, line: `Permit2: no code at its address, expected ${want}: chain ${chainId} has a pinned Permit2, so these endpoints don't serve its real state` };
+    if (want !== undefined) return { ok: false, line: `Permit2: no code at its address, expected ${want}: chain ${chainId} has a pinned Permit2, so these endpoints don't serve its real state` };
+    // D976 phase 6 (D1096 point 8): a candidate chain without Permit2 is left out of the preview.
+    if (isPreviewCandidateChain(chainId)) return { ok: false, line: `Permit2: no code at its address on chain ${chainId}: a chain without Permit2 is left out of the preview` };
+    return { ok: true, line: 'Permit2: no code at its address on this chain (no Permit2 row can show: harmless)' };
   }
   if (!/^0x([0-9a-f]{2})+$/u.test(a)) return { ok: false, line: 'Permit2: the code returned is not hex' };
   const hash = `0x${bytesToHex(keccak_256(hexToBytes(a.slice(2))))}`;
@@ -189,7 +193,10 @@ function isBareOrigin(v: string): boolean {
 
 /** Runs the probe; returns the exit code. */
 export async function evmPreviewProbe(o: ProbeOptions): Promise<number> {
-  if (!isPreviewChain(o.chainId)) throw new CliError(`--chain ${o.chainId} is not a chain the preview covers (11155111, 84532)`);
+  // A candidate (phase 6) is probed before it can be switched on: the engine runs on it for the probe only.
+  const candidate = !isPreviewChain(o.chainId) && isPreviewCandidateChain(o.chainId);
+  if (!isPreviewChain(o.chainId) && !candidate) throw new CliError(`--chain ${o.chainId} is not a chain the preview covers or may try (${PROBE_CHAINS})`);
+  if (candidate) o.log(`chain ${o.chainId} is a candidate: the preview doesn't run there yet; a pass here is one of the steps to switch it on (docs/operations.md)`);
   for (const u of o.rpcs) if (!isEndpointUrl(u)) throw new CliError(`--rpc ${u}: must be https with no credentials (http only on the loopback)`);
   if (new URL(o.rpcs[0]).origin === new URL(o.rpcs[1]).origin) throw new CliError('the two --rpc endpoints must be different origins');
   if (!isBareOrigin(o.origin)) throw new CliError(`--origin ${o.origin}: must be a bare origin (the env's authOrigin, such as https://auth.example)`);
@@ -292,7 +299,7 @@ export async function evmPreviewProbe(o: ProbeOptions): Promise<number> {
     ];
     for (const [label, endpoints] of runs) {
       const started = Date.now();
-      const run = await previewSource({ chainId: o.chainId, endpoints }).run({ chainId: o.chainId, from: BURN_ADDRESS, tx }, signal());
+      const run = await previewSource({ chainId: o.chainId, endpoints, ...(candidate ? { probeCandidate: true } : {}) }).run({ chainId: o.chainId, from: BURN_ADDRESS, tx }, signal());
       const r = describe(run);
       o.log(`${what}, ${label}: ${r.line} (${Date.now() - started} ms)`);
       if (!r.ok) failures++;

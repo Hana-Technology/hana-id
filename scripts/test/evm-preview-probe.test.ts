@@ -7,13 +7,15 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
-import { PERMIT2_ADDRESS, PREVIEW_CHAINS } from '@hana-id/core/evm-preview';
+import { PERMIT2_ADDRESS, PREVIEW_CANDIDATE_CHAINS, PREVIEW_CHAINS } from '@hana-id/core/evm-preview';
 import { BURN_ADDRESS, PERMIT2_CODE_HASHES, corsCheck, describeFeeRun, describePermit2, describeRun, evmPreviewProbe, evmPreviewProbeCli, probeTx } from '../lib/evm-preview-probe.ts';
 import { CliError } from '../lib/cli.ts';
 import { type Anvil, FOUNDRY_MISSING, startAnvil } from './anvil.ts';
 
 const BASE_SEPOLIA = 84532;
 const SEPOLIA = 11155111;
+/** Phase 6's candidate: the probe may try it; the preview doesn't run there. */
+const OP_SEPOLIA = 11155420;
 /** Permit2's runtime code as public endpoints returned it on 2026-12-15 (public chain data; docs/operations.md "Permit2 code hash pins"). */
 const PERMIT2_CODE = (JSON.parse(readFileSync(new URL('./fixtures/permit2-code.json', import.meta.url), 'utf8')) as { code: Record<number, string> }).code;
 /** The auth pages' origin the window calls from (any bare origin: anvil allows every origin). */
@@ -107,6 +109,19 @@ describe('evm-preview-probe: arguments', () => {
     expect(describePermit2(BASE_SEPOLIA, [code, code], { [BASE_SEPOLIA]: hash })).toEqual({ ok: true, line: `Permit2: the known code (${hash})` });
     expect(describePermit2(BASE_SEPOLIA, [code, code], { [BASE_SEPOLIA]: `0x${'0'.repeat(64)}` }).ok).toBe(false);
     expect(describePermit2(BASE_SEPOLIA, [code, code], { 11155111: hash }).ok).toBe(false);
+  });
+
+  it('phase 6’s candidate (OP Sepolia): no Permit2 there fails (a chain without it is left out); its code fails until two people pin its hash', () => {
+    const code = '0x6080604052';
+    const hash = `0x${bytesToHex(keccak_256(hexToBytes(code.slice(2))))}`;
+    expect(PREVIEW_CANDIDATE_CHAINS).toHaveProperty(String(OP_SEPOLIA));
+    expect(Object.hasOwn(PERMIT2_CODE_HASHES, OP_SEPOLIA)).toBe(false);
+    expect(describePermit2(OP_SEPOLIA, ['0x', '0x'])).toEqual({ ok: false, line: `Permit2: no code at its address on chain ${OP_SEPOLIA}: a chain without Permit2 is left out of the preview` });
+    expect(describePermit2(OP_SEPOLIA, ['0x', '0x'], {})).toEqual(describePermit2(OP_SEPOLIA, ['0x', '0x']));
+    const unpinned = describePermit2(OP_SEPOLIA, [code, code]);
+    expect(unpinned.ok).toBe(false);
+    expect(unpinned.line).toContain(`code hash ${hash} (both endpoints) is not pinned for chain ${OP_SEPOLIA} yet`);
+    expect(describePermit2(OP_SEPOLIA, [code, code], { [OP_SEPOLIA]: hash })).toEqual({ ok: true, line: `Permit2: the known code (${hash})` });
   });
 
   it('the Permit2 pins (2026-12-15): one per chain the preview covers, each the keccak-256 of the code read from the network', () => {
@@ -244,6 +259,39 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
       expect(real.join('\n')).toContain(`Permit2: the known code (${PERMIT2_CODE_HASHES[BASE_SEPOLIA]})`);
     } finally {
       for (const node of [a, b]) await node.rpc('anvil_setCode', [PERMIT2_ADDRESS, '0x']);
+    }
+  });
+
+  it('the candidate (OP Sepolia) is probed like a covered chain: said to be a candidate; no Permit2 fails; with the code pinned, the checks pass', async () => {
+    // Both nodes must hold the same chain for the pair to agree: d forks c.
+    const c = await startAnvil({ chainId: OP_SEPOLIA });
+    const d = await startAnvil({ chainId: OP_SEPOLIA, args: ['--fork-url', c.url] }).catch(async (e: unknown) => {
+      await c.stop();
+      throw e;
+    });
+    try {
+      // OP Sepolia's listed USDC (core known-tokens.ts), a token's code on both nodes.
+      for (const node of [c, d]) await node.rpc('anvil_setCode', ['0x5fd84259d66Cd46123540766Be93DFE6D43130D7', TOKEN_CODE]);
+      const none: string[] = [];
+      expect(await evmPreviewProbe({ chainId: OP_SEPOLIA, rpcs: [c.url, d.url], origin: ORIGIN, log: (l) => none.push(l) })).toBe(1);
+      expect(none.join('\n')).toContain(`chain ${OP_SEPOLIA} is a candidate: the preview doesn't run there yet`);
+      expect(none.join('\n')).toContain('a chain without Permit2 is left out of the preview');
+      // The simulation itself ran on the candidate.
+      expect(none.join('\n')).toContain('no fee, both together: ok');
+      const code = PERMIT2_CODE[BASE_SEPOLIA] as string;
+      const hash = `0x${bytesToHex(keccak_256(hexToBytes(code.slice(2))))}`;
+      for (const node of [c, d]) await node.rpc('anvil_setCode', [PERMIT2_ADDRESS, code]);
+      const unpinned: string[] = [];
+      expect(await evmPreviewProbe({ chainId: OP_SEPOLIA, rpcs: [c.url, d.url], origin: ORIGIN, log: (l) => unpinned.push(l) })).toBe(1);
+      expect(unpinned.join('\n')).toContain(`code hash ${hash} (both endpoints) is not pinned for chain ${OP_SEPOLIA} yet`);
+      // Funded (on these local nodes only), the fee check runs too. (On the real chain it is the check that catches an
+      // L1 data fee the engine doesn't count: a fail there keeps the chain out.)
+      for (const node of [c, d]) await node.rpc('anvil_setBalance', [BURN_ADDRESS, `0x${(10n ** 18n).toString(16)}`]);
+      const pinned: string[] = [];
+      expect(await evmPreviewProbe({ chainId: OP_SEPOLIA, rpcs: [c.url, d.url], origin: ORIGIN, log: (l) => pinned.push(l), permit2Hashes: { [OP_SEPOLIA]: hash } })).toBe(0);
+      expect(pinned.at(-1), pinned.join('\n')).toBe('result: both endpoints support the preview on this chain');
+    } finally {
+      await Promise.all([c.stop(), d.stop()]);
     }
   });
 

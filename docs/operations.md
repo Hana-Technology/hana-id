@@ -3255,12 +3255,14 @@ a transaction a node already took).
 
 ## EVM transaction preview (D976; built; on in sandbox-dev's manifest since D1076, off in every other env)
 
-Phase 1 is the engine, phase 2 the approval window's part (`architecture.md` "EVM transaction preview: core engine"
-and "…: the approval window"). The switch is the manifest's `evm.preview` block. The Tech Lead decided on 2026-12-15
+Phase 1 is the engine, phase 2 the approval window's part, phases 3 to 5 its permissions, collectibles and the silent
+double-check of every exact card (D1096) (`architecture.md` "EVM transaction preview: core engine" and "…: the
+approval window"). The switch is the manifest's `evm.preview` block. The Tech Lead decided on 2026-12-15
 to switch it on for sandbox-dev after phase 4 (D1076, decision D3): `envs/sandbox-dev.json` has the block, for both
 chains with the design's providers (Base Sepolia 84532: `sepolia.base.org` and `base-sepolia-rpc.publicnode.com`;
-Sepolia 11155111: `ethereum-sepolia-rpc.publicnode.com` and `sepolia.drpc.org`). It reaches users from sandbox-dev's
-next page deploy, and only after the steps below. No other manifest has it, and any other env needs a decision of its
+Sepolia 11155111: `ethereum-sepolia-rpc.publicnode.com` and `sepolia.drpc.org`). It is live on sandbox-dev since its
+deploy of 2026-12-16 (tag `sandbox-dev-2026-12-16`, after the steps below); phase 5 reaches it from its first page
+deploy after that branch merges (nothing to run first: the same switch, providers and CSP). No other manifest has it, and any other env needs a decision of its
 own: the schema refuses the block outside a testnet `local*`/`sandbox*` env, and so do both generators that write it
 (`gen-envs`, `pages-wrangler.ts`) and deploy:env's pre-flight (`evmPreviewDevEnvProblem`).
 
@@ -3312,7 +3314,7 @@ engine's random reader addresses, the two public endpoints per chain, their CORS
 no key, token or personal data). `parse.test.ts` "recorded answers" checks the same on every run and reads every
 answer as the engine does.
 
-### What turns on at that deploy
+### What turned on at that deploy
 
 `pnpm deploy:env sandbox-dev` (or `deploy:all`) as usual: the pre-flight checks the pins; `gen api` writes
 `EVM_PREVIEW_ORIGINS` into `wrangler.auth.jsonc` (the four providers' origins, sorted); the `pages` step rebuilds the
@@ -3325,13 +3327,22 @@ this out first." when a provider fails); every other window is as before. From t
 user's address and the unsigned transaction to those two providers for such windows (`security.md` "The EVM
 transaction preview").
 
+**Phase 5, at its first deploy** (D1096; no manifest, CSP or Worker change): every other ordinary EVM transaction on
+those chains (a plain coin send, a listed token's transfer or approval, a collectible's send) is tried too, silently,
+so the providers then see every EVM transaction a sandbox-dev user is asked to approve there. Users see nothing new on
+such a window unless the test run finds more leaving or more allowed than its card says (the red line and the run's
+rows), the transaction would fail, or the transaction itself stops the run (amber: "Journear couldn’t try this out
+first. Approve only if you expected this from {App}.").
+
 **Check after the deploy**: `curl -s -D - -o /dev/null https://hana-id-auth-sandbox-dev.tingtc.workers.dev/approve |
 grep -i content-security-policy` shows `connect-src https://mainnet.base.org https://horizon.stellar.org
 https://base-sepolia-rpc.publicnode.com https://ethereum-sepolia-rpc.publicnode.com https://sepolia.base.org
 https://sepolia.drpc.org`, and `/login`'s policy is unchanged. Then, in Chromium, Firefox and WebKit each, an
 approval window for a known-good test transaction on each chain (an unknown call that moves a listed token, such as a
 small swap on a test-network pool) must show "Checking what this would do…", then the "Test run" card with its rows.
-"Journear couldn't try this out first." is **not** a pass: a provider refused, blocked CORS or ran out of quota in
+Since phase 5, also a small plain coin send on each chain: the window must look as without the preview (no line, no
+card) and the browser's network panel must show the calls to both providers (a POST of `eth_simulateV1` to each);
+a red line or an amber one on an honest send is **not** a pass. "Journear couldn't try this out first." is **not** a pass: a provider refused, blocked CORS or ran out of quota in
 that browser; switch it off (below) and look (the browser's console names a CORS or CSP refusal).
 
 ### Switching it off again
@@ -3409,7 +3420,10 @@ commit it, and the parser's tests then run over every real answer (`parse.test.t
 `recordings.json` beside it stays synthetic and says so; the one committed is the 2026-12-15 run's, both chains, step
 3 above). Record the outcome and its date under D976.
 `--timeout-ms` (default 15,000) bounds each run. Not run by CI or `pnpm verify`; its tests
-(`scripts/test/evm-preview-probe.test.ts`) run it against a local anvil only.
+(`scripts/test/evm-preview-probe.test.ts`) run it against a local anvil only. `--chain` also takes phase 6's
+candidate, OP Sepolia (11155420), which the preview doesn't run on yet: the probe says so first, and fails with no
+Permit2 code there (`a chain without Permit2 is left out of the preview`) and with code no one has pinned ("Adding a
+chain to the preview" below).
 
 ### Permit2 code hash pins (a second person re-derives them)
 
@@ -3455,6 +3469,22 @@ explorers' pages, that the contract at the address is verified as Uniswap's Perm
 `sepolia.basescan.org`, the address's "Contract" tab, linked from Uniswap's deployments page). Any mismatch: don't
 merge, and say which source differed. A new chain gets a pin the same way, from two providers of different companies
 and an explorer, in a PR a second person re-derives before it merges.
+
+### Adding a chain to the preview (D976 phase 6; OP Sepolia first, D1096)
+
+OP Sepolia (11155420) is in core's `PREVIEW_CANDIDATE_CHAINS` (`limits.ts`, with its 2 s block time): the probe may
+try it, nothing else runs there. It is not in `PREVIEW_CHAINS`, the manifest's list (`PREVIEW_TEST_EVM_CHAIN_IDS`)
+or `PERMIT2_CODE_HASHES`, so no manifest, build or deploy can switch it on. A chain without Permit2 is left out
+altogether. In order, each step a person's:
+
+| # | What | How to tell it is done |
+|---|---|---|
+| 1 | The Tech Lead picks two OP Sepolia endpoints from two companies (different registrable domains; the same Allnodes and drpc caveats as `security.md` "Limits of the providers") | two https URLs, no key in them |
+| 2 | The probe on them, against the env's auth origin, with `--record` (as above, `--chain 11155420`) | `chain 11155420 is a candidate …`, `CORS ok` for both, the no-fee and base-fee lines ok for each alone and both together, and `Permit2: code hash <hash> (both endpoints) is not pinned for chain 11155420 yet` (expected at this step: it fails only for that line). `no code at its address` ends the chain's case: it is left out. A base-fee mismatch or "short of funds" is the OP Stack's L1 data fee the engine doesn't count: a gap, the chain stays out until a decision |
+| 3 | The pin: that hash read again from a third provider and matched with OP Sepolia's explorer's verified Permit2 (the re-derive commands above, with OP Sepolia's URLs and `optimism-sepolia.blockscout.com`), in a PR adding it to `PERMIT2_CODE_HASHES` and the table above | **two people**: the author and a second person who re-derives it on their own machine before it merges |
+| 4 | The probe again with the pin merged | `Permit2: the known code (<hash>)` and `result: both endpoints support the preview on this chain`, exit 0; the outcome recorded under D976, `recordings.json` added to `recordings-real.json` |
+| 5 | A reviewed branch moves the chain from `PREVIEW_CANDIDATE_CHAINS` to `PREVIEW_CHAINS`, adds it to `PREVIEW_TEST_EVM_CHAIN_IDS` and to sandbox-dev's `evm.preview` block with the two endpoints, and updates the docs | the build's and deploy:env's checks pass for sandbox-dev |
+| 6 | sandbox-dev deployed as usual, then the after-deploy check above on OP Sepolia (CSP with the two new origins, an unknown call's test run, a plain send silent) | the check passes in Chromium, Firefox and WebKit |
 
 ### The anvil lane (tests only)
 

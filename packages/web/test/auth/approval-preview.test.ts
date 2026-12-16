@@ -271,7 +271,7 @@ describe('switched on: the CSP names exactly the providers', () => {
 });
 
 describe('switched on: where the slot appears', () => {
-  it('only an EVM transaction on a chain the switch names, whose exact card is absent or says “and maybe more”', () => {
+  it('only an EVM transaction on a chain the switch names: the loading line where its exact card is absent or says “and maybe more”; since phase 5 an empty, hidden slot where the card says exactly what moves', () => {
     const source = scripted(SWAP);
     start(PREVIEW_ENV, source);
     const shown = [evmRequest(), evmRequest({ value: '0x2386f26fc10000' }), evmRequest({}, 11155111), evmRequest({ data: call('multicall(bytes[])', 32n, 0n) })];
@@ -281,10 +281,17 @@ describe('switched on: where the slot appears', () => {
       expect(slot()?.textContent).toBe(PREVIEW_TEXT.loading);
       expect(slot()?.querySelector('[role=status]')).not.toBeNull();
     }
+    // D976 phase 5: an exact card that says everything (a listed token's transfer, a coin send, an approval): the
+    // double-check's slot, empty and hidden from the first frame, no status line.
+    const quiet = [evmRequest({ to: USDC, data: call('transfer(address,uint256)', OTHER, 25_000_000n) }), evmRequest({ to: OTHER, value: '0x1', data: '0x' }), evmRequest({ to: USDC, data: call('approve(address,uint256)', SPENDER, 5n) })];
+    for (const r of quiet) {
+      send(r);
+      expect(slot()).not.toBeNull();
+      expect(slot()?.dataset.state).toBe('none');
+      expect(slot()?.childNodes.length).toBe(0);
+      expect(slot()?.querySelector('[role=status]')).toBeNull();
+    }
     const none = [
-      // An exact card that says everything: a listed token's transfer, a coin send.
-      evmRequest({ to: USDC, data: call('transfer(address,uint256)', OTHER, 25_000_000n) }),
-      evmRequest({ to: OTHER, value: '0x1', data: '0x' }),
       // A chain the switch doesn't name (the engine covers Sepolia and Base Sepolia only).
       evmRequest({}, 8453),
       evmRequest({}, 421614),
@@ -695,23 +702,24 @@ describe('switched on: the slot’s states', () => {
   });
 
   it('a late answer for a request no longer on show changes nothing; a new request abandons the old run', async () => {
-    let release: (r: PreviewRun) => void = () => undefined;
+    const releases: ((r: PreviewRun) => void)[] = [];
     const source: PreviewSource & { signals: AbortSignal[] } = {
       name: 'late',
       signals: [],
       run(_req, signal) {
         source.signals.push(signal);
         return new Promise((r) => {
-          release = r;
+          releases.push(r);
         });
       },
     };
     start(PREVIEW_ENV, source);
     send(evmRequest());
+    // Since phase 5 the second (a listed token's transfer) has a run of its own, the double-check's.
     const second = evmRequest({ to: USDC, data: call('transfer(address,uint256)', OTHER, 1n) });
     send(second);
     expect(source.signals[0]?.aborted).toBe(true);
-    release(SWAP);
+    releases[0]?.(SWAP);
     await flush();
     expect(document.querySelector('.preview-card')).toBeNull();
   });
@@ -1182,18 +1190,18 @@ describe('D976 phase 4: collectibles (D1076)', () => {
 const summaryOf = (decoded: DecodedApproval): ApprovalSummary => summarizeApproval(decoded, { address: ME });
 
 describe('the safety rules over every fixture × every outcome', () => {
-  // [name, the request, whether the window's preview applies to it]
+  // [name, the request, whether the window's preview applies to it]. The double-check's windows (D976 phase 5: a coin
+  // send, a listed token's transfer or approval) have these rules in approval-double-check.test.ts: this file's heap
+  // is near vitest's default limit.
   const FIXTURES: [string, () => DecodedApproval, boolean][] = [
     ['an unknown program', () => decode(), true],
     ['an unknown program, with coin', () => decode({ value: '0x2386f26fc10000' }), true],
     ['an unknown program on Sepolia', () => decode({}, 11155111), true],
     ['a multicall', () => decode({ data: call('multicall(bytes[])', 32n, 0n) }), true],
-    ['a listed token transfer', () => decode({ to: USDC, data: call('transfer(address,uint256)', OTHER, 25_000_000n) }), false],
     ['an unlisted token transfer', () => decode({ to: UNLISTED_TOKEN, data: call('transfer(address,uint256)', OTHER, 5n) }), true],
     ['an unlisted approve, no limit', () => decode({ to: UNLISTED_TOKEN, data: call('approve(address,uint256)', SPENDER, 2n ** 256n - 1n) }), true],
     ['transferFrom on an unknown contract', () => decode({ data: call('transferFrom(address,address,uint256)', ME, OTHER, 1n) }), true],
     ['setApprovalForAll with 1 wei', () => decode({ to: UNLISTED_TOKEN, value: '0x1', data: call('setApprovalForAll(address,bool)', SPENDER, 1n) }), true],
-    ['a coin send', () => decode({ to: OTHER, value: '0x1', data: '0x' }), false],
     ['an unknown program that is also the unlisted token', () => decode({ to: UNLISTED_TOKEN }), true],
     ['a message', () => decodeApprovalRequest({ kind: 'personal_sign', chain: 'evm', address: ME, context: {}, bytes: utf8('Sign in') }), false],
     ['raw signing', () => decodeApprovalRequest({ kind: 'raw', chain: 'evm', address: ME, context: {}, bytes: new Uint8Array(32).fill(1) }), false],
@@ -1217,8 +1225,9 @@ describe('the safety rules over every fixture × every outcome', () => {
         summary = deepFreeze(s);
         const placed = wp.place(summary);
         if (!placed) return null;
-        // The window's slot, driven directly to the outcome (the controller's run is tested above).
-        shown = previewSlot(d, { appName: 'SwapDemo', nativeSymbol: 'ETH' });
+        // The window's slot, driven directly to the outcome (the controller's run is tested above); quiet on the
+        // double-check's windows (phase 5), as the controller makes it.
+        shown = previewSlot(d, { appName: 'SwapDemo', nativeSymbol: 'ETH', ...(placed.slot.dataset.state === 'none' ? { quiet: true } : {}) });
         return { slot: shown.el, fold: shown.fold };
       },
     });

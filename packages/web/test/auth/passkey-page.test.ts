@@ -163,13 +163,21 @@ const settle = async () => {
   await flush(50);
 };
 
-describe('the chooser’s passkey button: two locks', () => {
-  it('shown when the vault offered a passkey and the build has the auth origin’s host as its passkey domain (W1, last)', async () => {
+describe('the chooser’s passkey buttons: two locks', () => {
+  it('shown when the vault offered a passkey and the build has the auth origin’s host as its passkey domain (W1, then W6 with W7 under them, last: D1083)', async () => {
     const s = await setup();
     expect((await s.page.done).stage).toBe('choosing');
     const buttons = Array.from(document.querySelectorAll('.providers button')).map((b) => b.id);
-    expect(buttons).toEqual(['continue-google', 'continue-passkey']);
-    expect(document.getElementById('continue-passkey')?.textContent).toBe(PASSKEY_TEXT.button);
+    expect(buttons).toEqual(['continue-google', 'continue-passkey', 'create-passkey']);
+    expect(document.getElementById('continue-passkey')?.textContent).toBe('Sign in with a passkey');
+    expect(PASSKEY_TEXT.button).toBe('Sign in with a passkey');
+    expect(document.getElementById('create-passkey')?.textContent).toBe('Create a passkey');
+    // W7 under the buttons, so the new-wallet warning costs no click.
+    const note = document.getElementById('create-passkey-note');
+    expect(note?.textContent).toBe('This makes a new, empty wallet.');
+    expect(note?.previousElementSibling?.classList.contains('providers')).toBe(true);
+    // A screen reader that reaches Create hears W7 too.
+    expect(document.getElementById('create-passkey')?.getAttribute('aria-describedby')).toBe('create-passkey-note');
     expect(pageText()).not.toContain(PASSKEY_TEXT.noWebAuthn);
     // Nothing fetched, nothing asked of the device, until the click.
     expect(s.relay.api.writeRelay).not.toHaveBeenCalled();
@@ -179,7 +187,7 @@ describe('the chooser’s passkey button: two locks', () => {
   it('with email too: Google, email, passkey', async () => {
     const env = { ...PK_ENV, emailIssuerUrl: 'https://issuer.hana-email.test', emailIss: 'https://issuer.hana-email.test/v1/email' };
     await setup({ env, over: { methods: ['google', 'email', 'passkey'] } });
-    expect(Array.from(document.querySelectorAll('.providers button')).map((b) => b.id)).toEqual(['continue-google', 'continue-email', 'continue-passkey']);
+    expect(Array.from(document.querySelectorAll('.providers button')).map((b) => b.id)).toEqual(['continue-google', 'continue-email', 'continue-passkey', 'create-passkey']);
   });
 
   it('a build without a passkey domain: Google as before (no chooser, no follow-up key kept)', async () => {
@@ -202,6 +210,7 @@ describe('the chooser’s passkey button: two locks', () => {
       const s = await setup({ over });
       expect((await s.page.done).stage).toBe('redirecting');
       expect(document.getElementById('continue-passkey')).toBeNull();
+      expect(document.getElementById('create-passkey')).toBeNull();
       expect(pageText()).not.toContain(PASSKEY_TEXT.noWebAuthn);
     }
   });
@@ -215,6 +224,8 @@ describe('the chooser’s passkey button: two locks', () => {
     const s = await setup({ credentials: null });
     expect((await s.page.done).stage).toBe('choosing');
     expect(document.getElementById('continue-passkey')).toBeNull();
+    expect(document.getElementById('create-passkey')).toBeNull();
+    expect(document.getElementById('create-passkey-note')).toBeNull();
     expect(document.getElementById('no-passkeys')?.textContent).toBe('Passkeys don’t work in this browser.');
     s.click('continue-google');
     await vi.waitFor(() => expect(s.win.location.assigned[0]).toContain('accounts.google.com'));
@@ -230,13 +241,17 @@ describe('the chooser’s passkey button: two locks', () => {
 });
 
 describe('a passkey asked for by name (`login({method: passkey})`, piece 6-3)', () => {
-  it('opens on the passkey step: "Signing in", W2, W1’s button; the device is asked only on the click', async () => {
+  it('opens on the passkey step: "Sign in", the two passkey buttons with W7, Use another way (D1083); the device is asked only on the click', async () => {
     const s = await setup({ pk: 'pk_test_1111111111111111', over: { method: 'passkey' } });
     expect((await s.page.done).stage).toBe('choosing');
-    expect(document.querySelector('h1')?.textContent).toBe('Signing in');
-    expect(document.getElementById('passkey-first')?.textContent).toBe('Use your passkey.');
+    expect(document.querySelector('h1')?.textContent).toBe('Sign in');
+    expect(document.getElementById('passkey-first')).not.toBeNull();
+    // W2 is the sheet's line only, no longer on this screen.
+    expect(pageText()).not.toContain(PASSKEY_TEXT.useYours);
     expect(document.getElementById('continue-google')).toBeNull();
-    expect(Array.from(document.querySelectorAll('button')).map((b) => b.textContent)).toEqual([PASSKEY_TEXT.button, 'Use another way']);
+    expect(Array.from(document.querySelectorAll('button')).map((b) => b.textContent)).toEqual(['Sign in with a passkey', 'Create a passkey', 'Use another way']);
+    expect(document.getElementById('create-passkey-note')?.textContent).toBe('This makes a new, empty wallet.');
+    expect(document.getElementById('create-passkey')?.getAttribute('aria-describedby')).toBe('create-passkey-note');
     expect(s.device.calls).toEqual([]);
     expect(s.relay.api.writeRelay).not.toHaveBeenCalled();
     s.device.passkeys.push(await soft());
@@ -252,8 +267,21 @@ describe('a passkey asked for by name (`login({method: passkey})`, piece 6-3)', 
     const s = await setup({ env, over: { methods: ['google', 'email', 'passkey'], method: 'passkey' } });
     expect(document.getElementById('passkey-first')).not.toBeNull();
     s.click('passkey-other');
-    expect(Array.from(document.querySelectorAll('.providers button')).map((b) => b.id)).toEqual(['continue-google', 'continue-email', 'continue-passkey']);
+    expect(Array.from(document.querySelectorAll('.providers button')).map((b) => b.id)).toEqual(['continue-google', 'continue-email', 'continue-passkey', 'create-passkey']);
     expect(s.device.calls).toEqual([]);
+  });
+
+  it('Create on the first screen: the create sheet in the click, with excludeCredentials (D1083)', async () => {
+    const s = await setup({ over: { method: 'passkey' } });
+    const earlier = await soft();
+    savePasskey(window.localStorage, { id: earlier.id, alg: 1, key: earlier.key });
+    s.click('create-passkey');
+    expect(s.device.calls.map((c) => c.kind)).toEqual(['create']);
+    const c = s.device.of('create')[0]!.publicKey!;
+    expect(c.excludeCredentials?.map((x) => Buffer.from(x.id as ArrayBuffer).toString('base64url'))).toEqual([base64UrlEncode(earlier.id)]);
+    await settle();
+    expect(document.querySelector('h1')?.textContent).toBe('Passkey created');
+    expect(s.relay.api.writeRelay).not.toHaveBeenCalled();
   });
 
   it('no WebAuthn in this browser (W23): the chooser, with its line', async () => {
@@ -396,11 +424,11 @@ describe('sign up (6.3 C)', () => {
     await vi.waitFor(() => expect(s.win.location.assigned[0]).toContain('accounts.google.com'));
   });
 
-  it('create, then Continue: the create options pinned, the key saved, the registering challenge naming it, relayed with its key', async () => {
+  it('create from the chooser (D1083), then Continue: the create sheet in the click, the create options pinned, the key saved, the registering challenge naming it, relayed with its key', async () => {
     const s = await setup();
-    s.click('continue-passkey');
-    await settle();
-    s.click('passkey-create');
+    s.click('create-passkey');
+    // The sheet is asked for inside the click, before anything is drawn; no sign-in sheet first.
+    expect(s.device.calls.map((c) => c.kind)).toEqual(['create']);
     const c = s.device.of('create')[0]!.publicKey!;
     expect(c.rp.id).toBe(RP_ID);
     expect(c.authenticatorSelection).toEqual({ residentKey: 'required', requireResidentKey: true, userVerification: 'required' });
@@ -415,7 +443,7 @@ describe('sign up (6.3 C)', () => {
     const made = s.device.passkeys[0]!;
     expect(readSavedPasskeys(window.localStorage)).toEqual([{ id: base64UrlEncode(made.id), alg: 1, key: base64UrlEncode(made.key) }]);
     s.click('passkey-continue');
-    const g = s.device.of('get')[1]!.publicKey!;
+    const g = s.device.of('get')[0]!.publicKey!;
     expect(g.allowCredentials?.map((x) => Buffer.from(x.id as ArrayBuffer).toString('base64url'))).toEqual([base64UrlEncode(made.id)]);
     const a = (await s.answerIn(1)).passkey as RelayPasskeyAnswer;
     expect(a.form).toBe('registering');
@@ -437,19 +465,25 @@ describe('sign up (6.3 C)', () => {
     expect(s.relay.api.writeRelay).not.toHaveBeenCalled();
   });
 
-  it('excludeCredentials: the passkeys this browser made; a second one refused says W8 with Try again', async () => {
+  it('excludeCredentials: the passkeys this browser made; a second one refused says W8 with Sign in with a passkey and Use another way (D1083)', async () => {
     const s = await setup();
     const earlier = await soft();
     s.device.passkeys.push(earlier);
     savePasskey(window.localStorage, { id: earlier.id, alg: 1, key: earlier.key });
-    s.device.refusals.push('NotAllowedError');
-    s.click('continue-passkey');
-    await settle();
-    s.click('passkey-create');
+    s.click('create-passkey');
     await settle();
     const c = s.device.of('create')[0]!.publicKey!;
     expect(c.excludeCredentials?.map((x) => Buffer.from(x.id as ArrayBuffer).toString('base64url'))).toEqual([base64UrlEncode(earlier.id)]);
+    expect(document.querySelector('h1')?.textContent).toBe('Signing in');
     expect(document.getElementById('passkey-exists')?.textContent).toBe('This device already has a passkey here. Use it to sign in.');
+    expect(Array.from(document.querySelectorAll('.passkey-step button')).map((b) => b.textContent)).toEqual(['Sign in with a passkey', 'Use another way']);
+    // Use another way: the chooser again, nothing relayed; Create again comes back to W8.
+    s.click('passkey-other');
+    expect(document.getElementById('continue-google')).not.toBeNull();
+    expect(s.relay.api.writeRelay).not.toHaveBeenCalled();
+    s.click('create-passkey');
+    await settle();
+    expect(document.getElementById('passkey-exists')).not.toBeNull();
     s.click('passkey-again');
     const a = (await s.answerIn(1)).passkey as RelayPasskeyAnswer;
     expect(a.id).toBe(base64UrlEncode(earlier.id));
@@ -1083,7 +1117,7 @@ describe('the backup at sign-up (D1038)', () => {
     expect(document.getElementById('continue-passkey')).toBeNull();
   });
 
-  it('offered between Create and Continue: W12 with W13 (W14 on a device-bound passkey), Continue with email, Not now', async () => {
+  it('offered between Create and Continue: Add a backup? (D1084) with W13 (W14 on a device-bound passkey), Add email as backup, Not now', async () => {
     for (const [flags, line] of [
       [null, 'If you lose this passkey, you lose this wallet. Nobody can get it back.'],
       [0x5d, 'If you lose this passkey, you lose this wallet. Nobody can get it back.'],
@@ -1092,9 +1126,9 @@ describe('the backup at sign-up (D1038)', () => {
       resetDom();
       const s = await signupSetup({ createFlags: flags });
       await created(s);
-      expect(document.querySelector('h1')?.textContent).toBe('Add a backup');
+      expect(document.querySelector('h1')?.textContent).toBe('Add a backup?');
       expect(document.getElementById('signup-backup-body')?.textContent).toBe(line);
-      expect(shown()).toEqual(['Continue with email', 'Not now']);
+      expect(shown()).toEqual(['Add email as backup', 'Not now']);
       // Not now: the sign-up as before (W9, W10, Continue), no backup in its answer.
       s.click('signup-backup-not-now');
       expect(document.querySelector('h1')?.textContent).toBe('Passkey created');
@@ -1212,8 +1246,8 @@ describe('the backup at sign-up (D1038)', () => {
     expect((await s.answerIn(1)).backup).toBe(TOKEN_1);
     await s.says(2, { t: 'passkey_check', result: 'backup_refused', code: 'has_wallet' });
     await vi.waitFor(() => expect(document.getElementById('signup-backup-taken')?.textContent).toBe('This email already has a wallet here. Use another one.'));
-    expect(document.querySelector('h1')?.textContent).toBe('Add a backup');
-    expect(shown()).toEqual(['Continue with email', 'Not now']);
+    expect(document.querySelector('h1')?.textContent).toBe('Add a backup?');
+    expect(shown()).toEqual(['Add email as backup', 'Not now']);
     s.click('signup-backup-email');
     await vi.waitFor(() => expect(document.getElementById('email-address')).not.toBeNull());
     await code('bea@example.com');

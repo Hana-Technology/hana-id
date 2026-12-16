@@ -36,7 +36,7 @@ export { PASSKEY_PROVIDER, type KnownPasskey };
  * flow's C, E, G, J, L, O; D1017 and D1023 reused). Nothing else is drawn in words.
  */
 export const HOME_PASSKEY_TEXT = Object.freeze({
-  /** W1: the sign-in's button, beside "Continue with Google" and "Continue with email". */
+  /** W1: the sign-in's button, beside "Continue with Google" and "Continue with email"; no create on Home (D1083). */
   button: PASSKEY_TEXT.button,
   /** W33: under W1, for a holder who lost the passkey. */
   lost: 'Lost this passkey? Sign in with your backup.',

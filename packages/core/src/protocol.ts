@@ -8,10 +8,10 @@
 //
 // SECURITY: no schema here has a field for key bytes, S, PRK, a CKD response, a Google token or a session secret. The
 // one session secret that crosses postMessage is `relayKey` (hana:auth-params, vault → login popup on authOrigin).
-import { checksumEvmAddress, isEvmAddress, isNearAccountId, isNearImplicitAccountId, isSolanaAddress, isStellarAddress, isSuiAddress, parseEvmAddress } from './addresses.ts';
+import { checksumEvmAddress, isEvmAddress, isNearAccountId, isNearImplicitAccountId, isSolanaAddress, isStellarAddress, isSuiAddress, parseEvmAddress, suiAddress } from './addresses.ts';
 import { base58 } from '@scure/base';
 import { APPROVAL_KINDS, type ApprovalContext, type ApprovalKind, type NearNetwork, type SolanaNetwork, type SuiNetwork, approvalKindChain, isNearNetwork, isSolanaNetwork, isSuiNetwork, validateApprovalSubject } from './approval.ts';
-import { base64Decode, from0xHex, toHex, utf8, utf8Length } from './bytes.ts';
+import { base64Decode, base64Encode, from0xHex, toHex, utf8, utf8Length } from './bytes.ts';
 import { NEP413_MAX_FIELD_BYTES, encodeNep413Message } from './near/codec.ts';
 import { SOLANA_MAX_TRANSACTION_BYTES, decodeSolanaTransaction } from './solana/codec.ts';
 import { SUI_MAX_TRANSACTION_BYTES } from './sui/codec.ts';
@@ -677,6 +677,12 @@ export interface PortAddresses {
    * a build with the manifest's `sui` switch on; absent otherwise.
    */
   sui?: string;
+  /**
+   * The Sui account's Ed25519 public key (standard base64 of its 32 bytes), sent with `sui` and never without it: the
+   * key `sui` is the hash of (a Sui address is a hash, so the key can't be read from it). Wallet Standard accounts
+   * carry it. Absent from a vault that predates it; the SDK then reports no Sui public key.
+   */
+  suiPublicKey?: string;
 }
 
 /**
@@ -921,12 +927,19 @@ const isIdentityTokenState = (v: unknown): v is IdentityTokenState =>
 const isPersistence = (v: unknown): v is Persistence => v === 'session' || v === 'none';
 const isPortAddresses = (v: unknown): v is PortAddresses =>
   isPlainObject(v) &&
-  exactKeys(v, ['stellar', 'evm'], ['near', 'solana', 'sui']) &&
+  exactKeys(v, ['stellar', 'evm'], ['near', 'solana', 'sui', 'suiPublicKey']) &&
   isAddressFor('stellar', v.stellar) &&
   isAddressFor('evm', v.evm) &&
   (v.near === undefined || isAddressFor('near', v.near)) &&
   (v.solana === undefined || isAddressFor('solana', v.solana)) &&
-  (v.sui === undefined || isAddressFor('sui', v.sui));
+  (v.sui === undefined || isAddressFor('sui', v.sui)) &&
+  (v.suiPublicKey === undefined || (typeof v.sui === 'string' && isSuiPublicKeyOf(v.suiPublicKey, v.sui)));
+/** `key` is the canonical base64 of a 32-byte Ed25519 public key whose Sui address is `address`. */
+function isSuiPublicKeyOf(key: unknown, address: string): boolean {
+  if (typeof key !== 'string' || key.length !== 44 || !isBase64(key, 44)) return false;
+  const bytes = base64Decode(key);
+  return bytes.length === 32 && base64Encode(bytes) === key && suiAddress(bytes) === address;
+}
 const isSig64Base64 = (v: unknown): v is string => isBase64(v, 88) && base64Decode(v as string).length === 64;
 const isBase58Hash = (v: unknown): v is string => {
   if (typeof v !== 'string' || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/u.test(v)) return false;

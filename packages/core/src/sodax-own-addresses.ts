@@ -2,7 +2,9 @@
 // `ownAddresses` on hana:approve-request (protocol.ts OwnAddresses, isOwnAddresses). The vault sends them
 // only beside a request it reads itself, with the shared reader's full checking entry point (sodax-deposit.ts
 // readSodaxDeposit, never its display-only mode or a per-chain helper), as a Sodax deposit with hub calls: a swap or
-// the bridge, read completely and delivered to the user's own wallets. Every other request (a plain deposit with no
+// the bridge, read completely and delivered to the user's own wallets. A swap may carry one partner fee entry (the
+// reader's `fees: 'read'`, piece D): the fee goes to the partner, never to the user, so it changes nothing here; the
+// window shows it in its "Fee" row only when its review covers the fee, or stays red. Every other request (a plain deposit with no
 // hub calls, a Sodax call the reader doesn't vouch for, anything else at all) carries no field, so its message is
 // exactly the one older windows take.
 //
@@ -34,7 +36,7 @@ export function sodaxOwnAddresses(subject: ApprovalSubject, wallets: OwnAddresse
     const own: OwnAddresses = { evm: wallets.evm, stellar: wallets.stellar };
     // Only what the window's validator takes: a field it would refuse would drop the whole request there.
     if (!isOwnAddresses(own, subject.kind, subject.chain, subject.address)) return null;
-    const reading = readSodaxDeposit(decodeApprovalRequest(subject), subject.address, { listing: options.listing, receivers: { wallets: own }, nowMs: options.nowMs });
+    const reading = readSodaxDeposit(decodeApprovalRequest(subject), subject.address, { listing: options.listing, receivers: { wallets: own }, nowMs: options.nowMs, fees: 'read' });
     return reading.kind === 'swap' || reading.kind === 'bridge' ? own : null;
   } catch {
     // A request that doesn't decode is the window's to show as unreadable; it carries no field.

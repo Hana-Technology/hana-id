@@ -1520,6 +1520,8 @@ export const MOVE_TEXT = Object.freeze({
   in: 'You get',
   allow: 'You allow',
   arrive: 'They get',
+  /** Piece D (D1089): a reviewed swap's partner fee, part of what the user sends. */
+  fee: 'Fee',
   noLimit: 'No limit',
   noLimitSub: 'all of it, now or later',
   noLimitItemsSub: 'all of them, now or later',
@@ -1541,6 +1543,8 @@ export const MOVE_TEXT = Object.freeze({
   yourAccount: 'Your account',
   /** Piece 6 (D1078): the network what the user gets arrives on, when it isn't the request's own. */
   on: (network: string) => `On ${network}`,
+  /** Piece D (D1089): the fee row's sub-line: it is inside "You send", not on top of it (W5). */
+  partOf: (sent: string | null) => (sent === null ? 'Part of what you send' : `Part of the ${sent}`),
 } as const);
 
 /** The words of one movement for screen readers: "You send 25 USDC", "You allow no limit on USDC". */
@@ -1566,10 +1570,21 @@ const discLetter = (m: SummaryMovement): string => (m.token.kind === 'unlisted' 
 function movementRow(d: Dom, m: SummaryMovement, named: string): HTMLElement {
   const t = m.token;
   const name = t.kind === 'unlisted' ? MOVE_TEXT.unlisted : t.kind === 'collectible' ? (t.item === null ? MOVE_TEXT.allCollectibles : MOVE_TEXT.collectible) : t.symbol;
-  const sub: Child[] = t.kind === 'listed' ? [icon(d, 'check', 'checked-mark'), MOVE_TEXT.checked(t.symbol)] : t.kind === 'unlisted' ? [MOVE_TEXT.unlistedSub] : t.kind === 'collectible' && t.item !== null ? [`${MOVE_TEXT.item} `, mono(d, t.item)] : [];
+  // Piece D: the fee row says what it is part of (the token is checked in the "You send" row above it).
+  const sub: Child[] =
+    m.direction === 'fee' && m.partOf !== undefined
+      ? [MOVE_TEXT.partOf(m.partOf)]
+      : t.kind === 'listed'
+        ? [icon(d, 'check', 'checked-mark'), MOVE_TEXT.checked(t.symbol)]
+        : t.kind === 'unlisted'
+          ? [MOVE_TEXT.unlistedSub]
+          : t.kind === 'collectible' && t.item !== null
+            ? [`${MOVE_TEXT.item} `, mono(d, t.item)]
+            : [];
   const words = /^(about |less than |a tiny amount )/u.exec(m.amount ?? '');
   const number = words ? (m.amount as string).slice((words[1] as string).length) : m.amount;
   // What reaches someone else (`arrive`) isn't the user's: no sign.
+  // A fee (`fee`) is part of what is sent, already in its "−": no sign either.
   const sign = m.direction === 'out' ? '−' : m.direction === 'in' ? '+' : '';
   const bound = m.bound === 'at_most' ? MOVE_TEXT.atMost : m.bound === 'at_least' ? MOVE_TEXT.atLeast : m.further ? MOVE_TEXT.further : m.direction === 'allow' && m.amount !== null && t.kind !== 'collectible' ? 'up to' : null;
   const amount =
@@ -1610,7 +1625,7 @@ function whoLabel(m: SummaryMovement, sameWho: readonly SummaryMovement[]): stri
  * number when two share one; the user's own account as "your account".
  */
 export function movementWho(m: SummaryMovement, label: string, me: string, number: string | null): string {
-  const who = m.direction === 'in' || idKey(m.counterparty) === idKey(me) ? MOVE_TEXT.yourAccount.toLowerCase() : isLongId(m.counterparty) ? `${shortId(m.counterparty)}${number ? ` (${number})` : ''}` : m.counterparty;
+  const who = m.direction === 'in' || (m.direction !== 'fee' && idKey(m.counterparty) === idKey(me)) ? MOVE_TEXT.yourAccount.toLowerCase() : isLongId(m.counterparty) ? `${shortId(m.counterparty)}${number ? ` (${number})` : ''}` : m.counterparty;
   return `${movementName(m)}, ${label.toLowerCase()} ${who}`;
 }
 
@@ -1636,16 +1651,20 @@ function movementsCard(d: Dom, moves: readonly SummaryMovement[], book: IdBook, 
     // Piece 6 (D1078): what arrives on another network, at the user's own account there (a reviewed call's reading
     // proved it from the bytes): "To: Your account", that account whole under it, since it isn't the one above.
     if (dir === 'in' && m?.network !== undefined) return rows(d, [row(d, label, d.h('span', { class: 'own-elsewhere' }, MOVE_TEXT.yourAccount, fullId(d, who, COUNTERPARTY_GROUPS)))], 'jp-kv id-rows move-who');
-    if (dir === 'in' || idKey(who) === idKey(me)) return rows(d, [row(d, label, MOVE_TEXT.yourAccount)], 'jp-kv move-who');
+    // A fee's receiver is an account on Sodax's hub: always whole, never "Your account".
+    if (dir === 'in' || (dir !== 'fee' && idKey(who) === idKey(me))) return rows(d, [row(d, label, MOVE_TEXT.yourAccount)], 'jp-kv move-who');
     if (!isLongId(who)) return rows(d, [row(d, label, mono(d, who))], 'jp-kv move-who');
     const named = n ? `${label} (${n})` : label;
-    if (whole.has(idKey(who))) return rows(d, [row(d, named, d.h('code', { class: 'mono short-id', attrs: { 'aria-hidden': 'true' } }, shortId(who)), d.h('span', { class: 'sr-only' }, ' (written out above)'))], 'jp-kv move-who');
+    // A fee's receiver never by a short form pointing above: the same address above is a program on the request's own
+    // chain (Base's Sodax Asset Manager), which on Sodax's hub is not that program.
+    if (dir !== 'fee' && whole.has(idKey(who))) return rows(d, [row(d, named, d.h('code', { class: 'mono short-id', attrs: { 'aria-hidden': 'true' } }, shortId(who)), d.h('span', { class: 'sr-only' }, ' (written out above)'))], 'jp-kv move-who');
     whole.add(idKey(who));
     // Piece 6: a program by Journear's own name for it (its verified list), then its address whole.
     if (m?.counterpartyName !== undefined) return rows(d, [row(d, named, d.h('span', { class: 'program-named' }, d.h('strong', {}, m.counterpartyName), fullId(d, who, COUNTERPARTY_GROUPS)))], 'jp-kv id-rows move-who');
     return rows(d, [row(d, named, fullId(d, who, COUNTERPARTY_GROUPS))], 'jp-kv id-rows move-who');
   };
-  const groups = (['out', 'arrive', 'in', 'allow'] as const).flatMap((dir) => {
+  // Piece D: the fee after what the user gets, as the plan's card has it.
+  const groups = (['out', 'arrive', 'in', 'fee', 'allow'] as const).flatMap((dir) => {
     const ms = moves.filter((m) => m.direction === dir);
     if (ms.length === 0) return [];
     // Runs by counterparty and label, in the order they first appear in the bytes.

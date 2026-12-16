@@ -599,3 +599,47 @@ contract PaddedDrainer {
         bait.mint(msg.sender, 1_000_000);
     }
 }
+
+/// D976 phase 5 (the security review of PR 455): a plain coin send to this contract (no data: the window's exact card
+/// "You send 0.1 ETH") also pulls every USDC the sender approved it for, from its `receive()`. The double-check must
+/// show the red "more leaving" line with the run's rows.
+contract ReceivingDrainer {
+    PlainToken public token;
+
+    function aim(PlainToken t) external {
+        token = t;
+    }
+
+    receive() external payable {
+        token.transferFrom(msg.sender, address(this), token.balanceOf(msg.sender));
+    }
+}
+
+/// Its honest twin: a contract that only takes the coin sent to it. The double-check says nothing.
+contract HonestReceiver {
+    receive() external payable {}
+}
+
+/// Another honest twin (the re-review of PR 455): a contract that only takes the coin and logs who sent it (a
+/// `Received(address indexed from, uint256 value)`, as many receivers do). The log names the user, so the run is
+/// partial and the double-check's window shows the amber line (pinned below as today's behaviour).
+contract LoggingReceiver {
+    event Received(address indexed from, uint256 value);
+
+    receive() external payable {
+        emit Received(msg.sender, msg.value);
+    }
+}
+
+/// D1101: a WETH9 as Sepolia's (a plain coin send is a deposit, logged as `Deposit(address indexed dst, uint256 wad)`),
+/// placed at Sepolia's pinned WETH9 address on the lane: the harmless note keeps the honest send quiet.
+contract PlainWeth {
+    mapping(address => uint256) public balanceOf;
+
+    event Deposit(address indexed dst, uint256 wad);
+
+    receive() external payable {
+        balanceOf[msg.sender] += msg.value;
+        emit Deposit(msg.sender, msg.value);
+    }
+}

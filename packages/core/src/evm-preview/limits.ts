@@ -13,6 +13,21 @@ export const PREVIEW_CHAINS: Readonly<Record<number, { readonly blockSeconds: nu
 /** Whether the engine runs on this chain. */
 export const isPreviewChain = (chainId: number): boolean => Object.hasOwn(PREVIEW_CHAINS, chainId);
 
+/**
+ * D976 phase 6 (D1096: OP Sepolia first): test networks the provider probe may try before the preview can run there,
+ * with their block time. The engine runs on one only for the probe (`previewSource`'s `probeCandidate`); the window,
+ * the manifest's `evm.preview` (@hana-id/env `PREVIEW_TEST_EVM_CHAIN_IDS`) and the build refuse it. A chain moves to
+ * PREVIEW_CHAINS (and the env's list) in a reviewed change only after a person's probe run passed on it and its
+ * Permit2 code hash is pinned by two people (docs/operations.md "Adding a chain to the preview"). A chain without
+ * Permit2 is left out altogether.
+ */
+export const PREVIEW_CANDIDATE_CHAINS: Readonly<Record<number, { readonly blockSeconds: number }>> = Object.freeze({
+  11155420: Object.freeze({ blockSeconds: 2 }), // OP Sepolia
+});
+
+/** Whether the probe may try this chain before the preview runs there. */
+export const isPreviewCandidateChain = (chainId: number): boolean => Object.hasOwn(PREVIEW_CANDIDATE_CHAINS, chainId);
+
 /** JSON-RPC calls to one endpoint in one run: its latest block, the common base block, and two simulation rounds. */
 export const MAX_CALLS_PER_ENDPOINT = 4;
 /** ERC-20 tokens read in one run: Journear's listed tokens for the chain plus those the run's logs nominate. */

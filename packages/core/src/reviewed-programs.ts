@@ -19,6 +19,11 @@
 // completely with the user's own wallets as the only receivers (ownAddresses, piece B: the vault's, with the signing
 // chain's equal to the request's address), the amounts add up exactly, and the entry for that reading delivers to the
 // chain it names; a red line (W7, W8) when the reading finds the money going to someone else; otherwise nothing.
+//
+// A swap with a partner fee (piece D, D1089) gets the card, with its "Fee" row, only when the entry's own review also
+// covers the fee: its `fees` names exactly the intents implementation and code hash Journear read the fee lines from
+// (SODAX_FEE_READING), which test/reviewed-programs.test.ts holds equal to the upgrade watch's record. Without that, or
+// for any fee the reader doesn't read whole, the swap reads as today (red).
 import type { OwnAddresses } from './protocol.ts';
 import type { DecodedApproval } from './decode/request.ts';
 import { STELLAR_MAINNET_PASSPHRASE } from './networks.ts';
@@ -48,7 +53,49 @@ export interface ProgramReview {
   readonly entry: string;
   readonly program: string;
   readonly code: readonly string[];
+  /**
+   * A swap entry's review of the partner fee (piece D): the intents implementation and its runtime code hash the two
+   * people read the fee lines from. The "Fee" row shows only when this is exactly SODAX_FEE_READING's; absent, or
+   * different (Journear re-read another implementation since), and a swap with a fee stays red.
+   */
+  readonly fees?: { readonly implementation: string; readonly implementationCodeHash: string };
 }
+
+/**
+ * The code Journear read the partner fee from: Sodax's intents contract on
+ * Sonic, the implementation behind its proxy, read from its source as verified on Sonicscan (exact match). What the
+ * reading found, by line of that source (Intents.sol, IntentDataLib.sol):
+ * - `createIntent` pulls `inputAmount + fee` of the input token from the caller, the user's hub wallet (Intents.sol 145);
+ * - `fillIntent` pays the solver `inputAmount` and, only on the fill that completes the intent, exactly `fee` to the
+ *   fee entry's `receiver`, in the input token (242 to 251); all of the output goes to `dstAddress` (229); no cap, no
+ *   fee of Sodax's or the solver's own, and nothing compares the fee with anything;
+ * - `cancelIntent` pays the receiver its share for a part already filled and refunds the rest, fee included, to the
+ *   intent's source address (184 to 196): with partial fills refused (the reader), nothing is filled before a cancel;
+ * - in an array envelope (type 0) a fee entry is taken while the fee taken so far is fee 0 to the zero address
+ *   (IntentDataLib.sol 93): the first entry that isn't all zero counts, so `[fee(0, 0), fee(x, r)]` pays `x` to `r`,
+ *   and any later entry is ignored. The reader refuses every array;
+ *   an unknown type byte is ignored by the contract (getData returns no fee, 84): the reader refuses it.
+ * Any change of the implementation or its code (the upgrade watch, scripts/check-reviewed-programs.ts) means this no
+ * longer describes what runs: the record and this pin must change together, and a review's `fees` must name the new
+ * pin, so the row stays off until the two people have read the new code.
+ */
+export const SODAX_FEE_READING = Object.freeze({
+  /** The upgrade watch's record of the program (scripts/lib/reviewed-programs-record.ts). */
+  code: 'sodax-intents',
+  proxy: '0x6382d6ccd780758c5e8a6123c33ee8f4472f96ef',
+  implementation: '0x6695855f185e917b593d29b49fffeca02df6b512',
+  /** keccak256 of the implementation's runtime code, as read from two public Sonic providers on 2026-12-16. */
+  implementationCodeHash: '0xf5b99b66c28ab974ffb041f3ae09cac9e3b422b04c78bbd7e36c14d60cdce4dd',
+  /** The verified source (solc v0.8.33+commit.64118f21, optimizer 200 runs, EVM prague, no via-IR). */
+  source: 'https://sonicscan.org/address/0x6695855f185e917b593d29b49fffeca02df6b512#code',
+  /** sha256 of the two source files read, as Sonicscan serves them (contracts/intents/). */
+  sourceSha256: Object.freeze({
+    'Intents.sol': '438bed5e4060c5ccab6f10adf66e3181eed83de4e323474a4609254b26d21539',
+    'IntentDataLib.sol': 'cb90a33a4a4c8ba67ca344a98f8a60678baeb3dfdb5d5013812635ee9dfc2fb3',
+  }),
+  /** The day of the reads. */
+  date: '2026-12-16',
+});
 
 /**
  * The checked-in review notes: each note's path in Journear's repository and the sha256 of its bytes. A review counts
@@ -221,6 +268,16 @@ export interface SodaxCardSide {
   readonly amount: bigint;
 }
 
+/** A swap's partner fee, as the card's "Fee" row shows it: in the input token, to an account on Sodax's hub. */
+export interface SodaxCardFee {
+  /** In the input token's smallest unit: part of `send.amount`, never on top of it. */
+  readonly amount: bigint;
+  /** The fee entry's receiver on Sonic, EIP-55, whole. */
+  readonly receiver: string;
+  /** Above 1% of the whole deposit (`send.amount`): the amber line W9. */
+  readonly high: boolean;
+}
+
 /** A Sodax deposit read completely by a live entry, with the user's own wallet as its only receiver. */
 export interface SodaxReviewedCard {
   readonly kind: 'card';
@@ -238,6 +295,8 @@ export interface SodaxReviewedCard {
   /** A swap's intent id and deadline (unix seconds), for the details. */
   readonly intentId?: bigint;
   readonly deadline?: bigint;
+  /** A swap's partner fee, only when the entry's review covers fees (reviewCoversFees). */
+  readonly fee?: SodaxCardFee;
 }
 
 /**
@@ -312,13 +371,14 @@ function reviewed(decoded: DecodedApproval, signer: string, options: SodaxReview
   const signingFamily = at.chain.kind;
   // Piece B: the signing chain's own address must be the one the request (and its digest) names.
   const own = options.own && (signingFamily === 'evm' ? options.own.evm : options.own.stellar) === signer ? options.own : null;
-  const reading = readSodaxDeposit(decoded, signer, { listing: REVIEWED_SODAX_LISTING, receivers: own ? { wallets: own } : 'shown', nowMs: options.nowMs });
+  // A partner fee is read (one fee entry, whole); whether it may show is the entry's review's (swapCard).
+  const reading = readSodaxDeposit(decoded, signer, { listing: REVIEWED_SODAX_LISTING, receivers: own ? { wallets: own } : 'shown', nowMs: options.nowMs, fees: 'read' });
   const anyEntry = entries[0] as ReviewedProgramCall;
   if (reading.kind === 'unread' && reading.reason === 'wrong_destination') {
     if (reading.why === UNCHECKED_CHAIN_WHY) return { kind: 'red', entry: anyEntry, line: 'unchecked_chain' };
     if (reading.why === NOT_YOURS_WHY) {
       // The receiver is canonical (the reader checked its form before its owner): read it again only to show it whole.
-      const shown = readSodaxDeposit(decoded, signer, { listing: REVIEWED_SODAX_LISTING, receivers: 'shown', nowMs: options.nowMs });
+      const shown = readSodaxDeposit(decoded, signer, { listing: REVIEWED_SODAX_LISTING, receivers: 'shown', nowMs: options.nowMs, fees: 'read' });
       const address = shown.kind === 'swap' ? shown.swap.recipient : shown.kind === 'bridge' ? shown.bridge.recipient : undefined;
       return { kind: 'red', entry: anyEntry, line: 'someone_else', ...(address !== undefined ? { address } : {}) };
     }
@@ -330,11 +390,40 @@ function reviewed(decoded: DecodedApproval, signer: string, options: SodaxReview
   return reading.kind === 'swap' ? swapCard(entry, at.program, reading, reading.swap) : bridgeCard(entry, at.program, reading, reading.bridge);
 }
 
-/** A swap's card, only when its amounts add up exactly: the approval is the whole deposit and the intent all of it. */
+/**
+ * Whether `entry`'s review covers a partner fee: its `fees` names exactly the implementation and code hash Journear read
+ * the fee from (SODAX_FEE_READING), and the entry's upgrade-watch records include that program's. Only a swap entry's
+ * review can; an entry that isn't live never gets this far.
+ */
+export function reviewCoversFees(entry: ReviewedProgramCall): boolean {
+  const f = entry.review?.fees;
+  return (
+    entry.reading === 'swap' &&
+    entry.code.includes(SODAX_FEE_READING.code) &&
+    typeof f === 'object' &&
+    f !== null &&
+    typeof f.implementation === 'string' &&
+    typeof f.implementationCodeHash === 'string' &&
+    f.implementation.toLowerCase() === SODAX_FEE_READING.implementation &&
+    f.implementationCodeHash.toLowerCase() === SODAX_FEE_READING.implementationCodeHash
+  );
+}
+
+/** W9's threshold: a fee above 1% of the whole deposit (what "You send" shows). */
+const isHighFee = (fee: bigint, sent: bigint): boolean => fee * 100n > sent;
+
+/**
+ * A swap's card, only when its amounts add up exactly: the approval is the whole deposit, and the intent's input and
+ * its fee (when the entry's review covers fees) are all of it.
+ */
 function swapCard(entry: ReviewedProgramCall, program: string, d: SodaxDepositFacts<ReviewedSodaxAsset>, s: SodaxSwap): SodaxReviewedCard | null {
   if (s.toChain !== entry.deliversOn || d.extraNativeValue !== 0n || d.amount <= 0n) return null;
-  // "You send" is the whole deposit: nothing of it may stay behind in the hub wallet unsaid (no fee before piece D).
-  if (s.approved !== d.amount || s.inputAmount !== s.approved) return null;
+  // A fee is shown only under a review of the code that pays it; otherwise the swap is today's red.
+  if (s.fee && !reviewCoversFees(entry)) return null;
+  const fee = s.fee?.amount ?? 0n;
+  // "You send" is the whole deposit: nothing of it may stay behind in the hub wallet unsaid. The contract pulls exactly
+  // inputAmount + fee, so with a fee the two must add up to it; the input must be something (the contract divides by it).
+  if (s.approved !== d.amount || s.inputAmount + fee !== s.approved || s.inputAmount <= 0n) return null;
   const out = hubAssetOn(s.toChain, s.outputSymbol);
   if (!out) return null;
   return {
@@ -347,6 +436,7 @@ function swapCard(entry: ReviewedProgramCall, program: string, d: SodaxDepositFa
     hubWallet: d.hubWallet,
     intentId: s.intentId,
     deadline: s.deadline,
+    ...(s.fee ? { fee: { amount: s.fee.amount, receiver: s.fee.receiver, high: isHighFee(s.fee.amount, d.amount) } } : {}),
   };
 }
 

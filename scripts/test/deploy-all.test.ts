@@ -763,6 +763,10 @@ describe('deploy:all: the run as events, for the run record (D1086)', () => {
     expect(r.events.find((e) => e.type === 'tag')).toMatchObject({ tag: `sandbox-dev-${TODAY}`, pushed: true });
     expect(r.events.at(-1)).toMatchObject({ type: 'run-ended', verdict: 'pass', exit: 0, partly: null });
     expect(JSON.stringify(r.events)).not.toContain(code);
+    // deploy:migrate's and deploy:prepare's own records (D1093) are not opened inside deploy:all: their steps are its legs.
+    const steps = r.events.flatMap((e) => (e.type === 'step-started' ? [e.step] : []));
+    expect(steps.filter((x) => /^(?:waiting|apply|restore)-|^(?:ledger-snapshot|ledger-compare|app-names|secrets)$/u.test(x))).toEqual([]);
+    expect(r.events.some((e) => e.type === 'step-started' && (e.kind === 'read' || e.kind === 'apply'))).toBe(false);
   });
 
   it('a refused code: run-ended refused with why, no leg changes anything', async () => {

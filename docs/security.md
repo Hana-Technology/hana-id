@@ -8220,18 +8220,27 @@ agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.
   before. The owner can also choose which solvers fill and add spoke chains, and on the intents contract move what it
   holds for pending intents, their fees included (`ownerCancelIntent`, `rescueToken`, read for piece D), and on the hub
   re-point a spoke token to another hub asset (`overrideToken`; watched for the six listed tokens), set the MPC caller
-  and the vault's fees and caps; those are not watched, nor the message layer's executors, Stellar's message layer and
-  its validators, and the Stellar contract's `Connection`, `Executor` and `RateLimit` settings.
+  and the vault's fees and caps; those are not watched, nor the message layer's executors, or the code behind the
+  Stellar contract's `Connection` (Stellar's message layer, with its validators) and `RateLimit`: the addresses it
+  stores are compared, the contracts at them are not read.
 - What exists: `check-reviewed-programs <env>` (also `deploy-check <env> --only reviewed-programs`) compares the
   implementation, code hashes, owner and the Safe's signers, modules, guard and fallback handler, the hub wallet's code
   as the factory names it and its lack of upgrade opcodes, the Hub Asset Manager's relay modes, token map, spoke asset
   managers, message layer and wallet factory, and the message layer's code, owner and validator sets (EVM) and the Wasm
-  hash and admin's signers (Stellar) with the record, read-only, after checking that both providers are fresh and
+  hash, the admin's signers and every other value the instance stores (`Connection`, `Executor`, `HubAssetManager`,
+  `HubChainId`, `RateLimit`: a value changed, added or gone fails) (Stellar) with the record, read-only, after checking that both providers are fresh and
   close to each other; any difference, a disagreement, a stale or lagging provider or an empty answer fails, names the
   reviewed readings the program carries (every entry's `code` names all it relies on, the delivering asset manager on
   the other chain included; the partner fee row for the intents contract), and the runbook says to switch the
-  reviewed calls off (simpler approvals piece 6's `approvalWindow.reviewedPrograms`, once built) until a re-review. It
-  detects only when someone runs it; nothing alerts by itself until a watchdog probe exists. Until then a deployed
+  reviewed calls off (simpler approvals piece 6's `approvalWindow.reviewedPrograms`, once built) until a re-review. A
+  change undone between two runs (an upgrade and back, the MPC relay on and off) matches the record again; the check
+  also records the owner Safe's transaction counter (`nonce`) on Sonic and Base and the Stellar instance's last-change
+  ledger, and prints a notice, never a failure, when either has moved, the providers disagree on it or it can't be
+  read (D1140), so a person reads what the Safe or the contract did in between before accepting the new value. The
+  notice never changes the result; a value lower than the record is never accepted (the record looks wrong), and a
+  record without a real counter fails. That covers what the Safe executes and what writes the
+  Stellar instance; not a Safe module's calls (none is enabled, which the check compares) or the Stellar `Admin`
+  account's own transactions. It detects only when someone runs it; nothing alerts by itself until a watchdog probe exists. Until then a deployed
   window keeps showing the reviewed cards and the partner fee row after an upgrade: the window itself reads no chain. Not known (asked of
   Sodax, S4): who the signers are, and whether upgrades are announced.
 

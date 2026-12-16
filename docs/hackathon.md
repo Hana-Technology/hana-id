@@ -257,8 +257,8 @@ Versions as pinned on 2026-11-13 (the `package.json` and `Cargo.toml` files; the
 | `near-sdk` | 5.30.2 (`contracts/hana-signer`, since 2026-12-04); 5.9, locked at 5.24.0 (the others) | `contracts/hana-signer`, `contracts/hana-stamps`, `contracts/hana-guestbook`, `contracts/mock-mpc` | the contract framework (`env::ed25519_verify` for the stamps' NEP-413 check) |
 | `num-bigint` | 0.4 | `contracts/hana-signer` | RSA modular exponentiation in `oidc.rs` `verify_rs256` |
 | `borsh`, `serde`, `schemars`, `base64` | 1.3, 1, 0.8, 0.22 | the contracts | state and JSON encoding |
-| `near-workspaces` | =0.23.0 | `contracts/integration-tests` | starts a local `near-sandbox` node per test |
-| `near-primitives`, `near-crypto`, `near-jsonrpc-client` | 0.37, 0.37, 0.22 | `contracts/integration-tests` | delegate actions and RPC calls in the sandbox tests |
+| `near-workspaces` | =0.24.1 (0.23.0 until 2026-12-16) | `contracts/integration-tests` | starts a local `near-sandbox` node per test |
+| `near-primitives`, `near-crypto`, `near-jsonrpc-client` | 0.38, 0.38, 0.23 | `contracts/integration-tests` | delegate actions and RPC calls in the sandbox tests |
 | `rsa`, `sha2`, `ed25519-dalek`, `tokio`, `anyhow`, `rand` | 0.9, 0.10, 2, 1, 1, 0.8 | `contracts/integration-tests` (`ed25519-dalek` also in the contract's unit tests) | test tokens and session keys |
 | Sputnik DAO v2 wasm | 3.31, commit `7764926c` | `contracts/sputnik/pin.json` (downloaded by the sandbox tests, sha256 checked) | the owner council's code, as `sputnikv2.testnet` deploys it |
 

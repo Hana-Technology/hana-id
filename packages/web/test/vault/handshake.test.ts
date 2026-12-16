@@ -159,7 +159,7 @@ describe('the port', () => {
     t.port.postMessage({ v: 1, id: 'bad1', method: 'hana_status', params: { x: 1 } });
     t.port.postMessage({ v: 2, id: 'bad2', method: 'hana_status' });
     t.port.postMessage({ v: 1, method: 'hana_status' });
-    t.port.postMessage({ v: 1, id: 'bad3', method: 'hana_export', params: { chain: 'solana' } });
+    t.port.postMessage({ v: 1, id: 'bad3', method: 'hana_export', params: { chain: 'sui' } });
     await settle();
     expect(t.replies.filter((r) => String(r.id).startsWith('bad'))).toHaveLength(0);
   });

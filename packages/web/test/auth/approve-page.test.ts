@@ -19,6 +19,7 @@ import {
 import { STELLAR_MAINNET_PASSPHRASE, shortAddress } from '@hana-id/core';
 import { policyId, validateAutoApprovePolicy } from '@hana-id/core/policy';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { base58 } from '@scure/base';
 import { GUARD_DELAY_MS, KEYBOARD_DWELL_MS } from '../../src/auth/approve-guard.ts';
 import { GuardHint } from '../../src/auth/guard-hint.ts';
 import {
@@ -874,6 +875,25 @@ describe('/approve', () => {
     expect(pageText()).toContain('can’t read this request');
     click(secondary());
     expect(results()[0]).toMatchObject({ approved: false });
+  });
+
+  it('reads a Solana plain send only in a build with the Solana switch on; without it, no Approve', () => {
+    const me = new Uint8Array(32).fill(5);
+    const u64 = new Uint8Array(8);
+    new DataView(u64.buffer).setBigUint64(0, 500_000_000n, true);
+    const bytes = Uint8Array.from([1, 0, 1, 3, ...me, ...new Uint8Array(32).fill(6), ...new Uint8Array(32), ...new Uint8Array(32).fill(7), 1, 2, 2, 0, 1, 12, 2, 0, 0, 0, ...u64]);
+    const solana = () => evmRequest({ kind: 'solana_tx', chain: 'solana', address: base58.encode(me), bytes, context: { solanaNetwork: 'devnet' } });
+    send(solana());
+    expect(primary()).toBeNull();
+    expect(pageText()).toContain('can’t read this request');
+    expect(pageText()).toContain('Solana is off in this Journear Passport build');
+    page.stop();
+    resetDom();
+    start({ ...ENV, solana: { network: 'devnet', rpc: 'https://api.devnet.solana.com' } });
+    send(solana());
+    expect(pageText()).not.toContain('can’t read this request');
+    expect(pageText()).toContain('0.5 SOL');
+    expect(primary()).not.toBeNull();
   });
 
   it('refuses an EVM transaction whose bytes name another chain than its context', () => {

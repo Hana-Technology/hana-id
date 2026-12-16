@@ -517,6 +517,17 @@ describe('POST /api/users/find (the wallet directory)', () => {
     expect((await findAudit()).length).toBe(before);
   });
 
+  it('by a Solana address (D1099): audited first like the other chains, org-less, by its chain, with the ticket; a malformed one is refused before any audit', async () => {
+    const sol = '8gc3JG9t28mPSKuWpMWDZAbAevWtp2ukVQ5ZheDtXap';
+    const before = (await findAudit()).length;
+    const r = await json<{ users: unknown[] }>(await adminRequest('/api/users/find', { body: { query: sol, ticket: 'ZD-74' } }));
+    expect(r.users).toEqual([]);
+    expect((await findAudit()).slice(before).map((x) => [x.org_id, x.actor_email, x.target, JSON.parse(String(x.details_json))])).toEqual([[null, STAFF_EMAIL, sol, { by: 'solana', ticket: 'ZD-74' }]]);
+    const bad = await adminRequest('/api/users/find', { body: { query: `1${sol}`, ticket: 'ZD-74' } });
+    expect(bad.status).toBe(400);
+    expect((await findAudit()).length).toBe(before + 1);
+  });
+
   it('reads nothing when the audit row can’t be written', async () => {
     const app = await seedHotApp();
     const w = await seedWalletUser(app.scope, [{ provider: 'google', sub: '7500' }]);

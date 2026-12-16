@@ -138,7 +138,7 @@ export interface SummaryMovement {
   /** A bound rather than an exact amount: a Stellar path payment's "at most" (out) or "at least" (in). */
   readonly bound?: 'at_most' | 'at_least';
   /** The network family of the request. */
-  readonly chain: 'evm' | 'stellar' | 'near';
+  readonly chain: 'evm' | 'stellar' | 'near' | 'solana';
   /**
    * What moves: the network's own coin (`symbol` "ETH", "XLM", "NEAR"), a token on Journear's reviewed list (its
    * symbol and its id), or a token that isn't (its id only: never a symbol the token claims).
@@ -422,6 +422,12 @@ const sentence = (t: SummaryText): SummaryText => {
   const last = t[t.length - 1];
   return typeof last === 'string' && /[.!?]$/u.test(last) ? t : [...t, '.'];
 };
+
+/** A SOL amount (lamports, 9 decimals) as the summary shows it. */
+export const solDisplay = (lamports: bigint, dir: AmountDirection = 'out'): string => `${displayUnits(lamports, 9, dir)} SOL`;
+
+/** The Solana network as the window names it (phase 1: devnet, the only one signed for). */
+export const SOLANA_DEVNET_LABEL = 'Solana (test network)';
 
 /** A NEAR amount as the summary shows it. */
 export const nearDisplay = (yocto: bigint, dir: AmountDirection = 'out'): string => `${displayUnits(yocto, 24, dir)} NEAR`;
@@ -2237,6 +2243,11 @@ function exactMovement(decoded: DecodedApproval, me: string, nowMs?: number): re
       return typedDataMovements(decoded, me, nowMs);
     case 'near_tx':
       return nearMovements(decoded.tx.actions, decoded.tx.receiverId, decoded.tx.signerId, decoded.network);
+    case 'solana_tx': {
+      // Phase 1's one shape: a plain SOL send, exactly from the bytes (the decoder refused anything else).
+      const t = decoded.transfer;
+      return [{ direction: 'out', chain: 'solana', token: { kind: 'native', symbol: 'SOL' }, amount: displayUnits(t.lamports, 9), unit: 'SOL', counterparty: t.to, basis: 'exact' }];
+    }
     case 'stellar_tx': {
       const env = decoded.envelope;
       const tx = env.tx;
@@ -2548,6 +2559,18 @@ function summarize(decoded: DecodedApproval, ctx: SummaryContext): ApprovalSumma
       if (r === null) return generic;
       const { headline, lines } = reviewedNearReading(r, false);
       return { ...generic, headline, lines, reviewed: true };
+    }
+    case 'solana_tx': {
+      // The EVM plain send's words (evmTx): the amount, the recipient whole in its row; the fee exact (one signature).
+      const t = decoded.transfer;
+      return {
+        headline: [APP, ' wants to send ', strong(solDisplay(t.lamports)), ' to ', code(t.to, 'to')],
+        lines: [],
+        fee: [strong(solDisplay(t.feeLamports))],
+        network: [SOLANA_DEVNET_LABEL],
+        warnings: [],
+        explainable: true,
+      };
     }
   }
 }

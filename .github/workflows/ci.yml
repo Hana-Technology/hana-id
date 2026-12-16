@@ -357,7 +357,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - run: rustup show active-toolchain
-      # The tests build hana-signer and the test-only webauthn-probe (1.95.0), and mock-mpc, hana-guestbook, hana-stamps
+      # The tests (their own 1.95.0) build hana-signer and the test-only webauthn-probe (1.95.0), and mock-mpc, hana-guestbook, hana-stamps
       # and the older hana-signer commits the upgrade tests deploy (1.85.1), each with its own pinned toolchain.
       - run: rustup toolchain install 1.95.0 --target wasm32-unknown-unknown --profile minimal
       - run: rustup toolchain install 1.85.1 --target wasm32-unknown-unknown --profile minimal
@@ -389,9 +389,9 @@ jobs:
       - name: Install near-sandbox (checksum-verified)
         working-directory: .
         env:
-          NEAR_SANDBOX_CRATE: 0.3.16
-          NEAR_SANDBOX_VERSION: 2.13.4
-          NEAR_SANDBOX_SHA256: 5690a4635172263cf026683f75965cac09dd916912584f12709974fed620163f
+          NEAR_SANDBOX_CRATE: 0.4.2
+          NEAR_SANDBOX_VERSION: 2.14.1
+          NEAR_SANDBOX_SHA256: 975647b7226e19a9a225c7e6252724260594d1637980fea757f8b583080466ff
         run: |
           curl -sSfL -o near-sandbox.tar.gz "https://s3-us-west-1.amazonaws.com/build.nearprotocol.com/nearcore/Linux-x86_64/${NEAR_SANDBOX_VERSION}/near-sandbox.tar.gz"
           echo "${NEAR_SANDBOX_SHA256}  near-sandbox.tar.gz" | sha256sum -c -

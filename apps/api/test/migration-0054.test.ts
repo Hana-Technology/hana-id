@@ -77,8 +77,8 @@ beforeAll(async () => {
   const migrations = env.TEST_MIGRATIONS;
   const at = migrations.findIndex((m) => m.name === FILE);
   expect(at).toBeGreaterThan(0);
-  // Followed by 0055 (the report's index), the last migration, which the API's deploy now requires (package.json `deploy`).
-  expect(at).toBe(migrations.length - 2);
+  // Followed by 0055 (the report's index) and 0056 (D1141), the last migration, which the API's deploy now requires (package.json `deploy`).
+  expect(at).toBe(migrations.length - 3);
   await applyD1Migrations(db, migrations.slice(0, at));
   const now = Date.now();
   await db.batch(

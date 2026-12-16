@@ -116,6 +116,11 @@ export interface LogFields {
   retries?: number;
   /** D1141, the API cron's call budget: how many of a job's units (records, keys, rows, changes) wait for its next run. */
   deferred?: number;
+  /**
+   * D1141 phase 2, `api_cron_budget`: one run's shared budget, each job's ceiling, share, use and refusals (counts only),
+   * and the jobs that left work for their next run.
+   */
+  cronBudget?: { total: number; used: number; jobs: Record<string, { ceiling: number; share: number; used: number; refused: number }>; deferred: string[] };
   /** D1097: a passkey refusal recorded by the late-outcome queue's cron, after its request was gone. */
   late?: boolean;
   /** D1097, `passkey_late_outcomes`: one cron run's counts (rows read, recorded, no verdict, waiting, given up, unreadable, left for the next run). */

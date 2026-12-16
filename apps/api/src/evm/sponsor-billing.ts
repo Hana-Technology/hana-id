@@ -12,6 +12,7 @@
 // No personal data: no account address, no user id, no IP. The transaction hash is public chain data (anyone can read
 // the transaction on the chain); the record holds it as proof of the charge. These records are never pruned and survive
 // a user's erasure on purpose: they are Journear's books, not the user's profile (D852).
+import type { CallBudget } from '../call-limit.ts';
 import type { Env } from '../env.ts';
 import { log } from '../log.ts';
 import { withNeonWake } from '../usage/neon-compute.ts';
@@ -128,7 +129,10 @@ export function notChargedCorrectionStatement(env: Env, sendId: string, corrects
 // ---- the ledger copy (every cron run) ----
 
 export const RECORD_EVM_SPONSORED_SQL = 'SELECT usage.record_evm_sponsored($1::jsonb) AS n';
-/** Records copied per call, and calls per run. */
+/**
+ * Records copied per call, and calls per run. In the API cron (D1141) MIRROR_BATCHES is also the copy's share of
+ * ledger connections, the one-by-one retries after a refused batch included.
+ */
 export const MIRROR_BATCH = 200;
 export const MIRROR_BATCHES = 5;
 
@@ -197,7 +201,7 @@ export function ledgerRow(c: BillingColumns): Record<string, unknown> {
  * (chain, key)), then marks them. Without the `USAGE_DB` binding nothing is sent and the records wait in D1. Never
  * throws; a failure is logged (`evm_billing_mirror_failed`) and the next run sends the same records again.
  */
-export async function mirrorEvmBilling(env: Env, now: number = Date.now()): Promise<number> {
+export async function mirrorEvmBilling(env: Env, now: number = Date.now(), budget?: CallBudget): Promise<number> {
   const binding = env.USAGE_DB;
   if (!binding) return 0;
   let sent = 0;
@@ -218,6 +222,11 @@ export async function mirrorEvmBilling(env: Env, now: number = Date.now()): Prom
       return sent;
     }
     if (rows.length === 0) break;
+    // D1141: the cron's share has no connection left: the records wait in D1 for the next run.
+    if (budget && !budget.take()) {
+      log({ event: 'evm_billing_mirror', outcome: 'ok', code: 'out_of_budget', synced: sent, deferred: rows.length }, 'warn');
+      return sent;
+    }
     try {
       await withNeonWake(env, () => usageTransport.query(binding, RECORD_EVM_SPONSORED_SQL, [JSON.stringify(rows.map(ledgerRow))]));
     } catch (err) {
@@ -225,7 +234,7 @@ export async function mirrorEvmBilling(env: Env, now: number = Date.now()): Prom
       log({ event: 'evm_billing_mirror_failed', code: why.code, synced: sent }, 'error');
       // The ledger refused the batch's input: one bad row must not hold every other back. Row by row (at most
       // QUARANTINE_TRIES of them), a row refused on its own is set aside (`quarantined_at`, `evm_billing_late`).
-      if (why.kind === 'rejected') sent += await mirrorOneByOne(env, binding, rows.slice(0, QUARANTINE_TRIES), now);
+      if (why.kind === 'rejected') sent += await mirrorOneByOne(env, binding, rows.slice(0, QUARANTINE_TRIES), now, budget);
       return sent;
     }
     try {
@@ -246,9 +255,11 @@ export async function mirrorEvmBilling(env: Env, now: number = Date.now()): Prom
 /** Rows tried alone after the ledger refused a batch's input. */
 export const QUARANTINE_TRIES = 20;
 
-async function mirrorOneByOne(env: Env, binding: Hyperdrive, rows: BillingColumns[], now: number): Promise<number> {
+async function mirrorOneByOne(env: Env, binding: Hyperdrive, rows: BillingColumns[], now: number, budget?: CallBudget): Promise<number> {
   let sent = 0;
   for (const r of rows) {
+    // D1141: the rows not tried wait for the next run (nothing is quarantined for want of a connection).
+    if (budget && !budget.take()) return sent;
     try {
       await withNeonWake(env, () => usageTransport.query(binding, RECORD_EVM_SPONSORED_SQL, [JSON.stringify([ledgerRow(r)])]));
       await env.DB.prepare('UPDATE evm_sponsor_billing SET mirrored_at = ?3 WHERE chain_id = ?1 AND record_key = ?2').bind(r.chain_id, r.record_key, now).run();

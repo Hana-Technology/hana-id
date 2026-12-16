@@ -9297,8 +9297,9 @@ even when what it changed is changed back within one transaction (an upgrade and
 off), which a read at one block can't see:
 
 - the owner Safe's transaction counter (`nonce`, storage slot 5) on Sonic and on each EVM spoke, read at the same
-  block as the rest, from both providers; it counts the transactions the Safe has executed (449 on Sonic and 22 on
-  Base on 2026-12-16, so it moves routinely);
+  block as the rest, from both providers; it counts the transactions the Safe has executed (on 2026-12-16: 449 on
+  Sonic, 22 on Base, 24 on Arbitrum, 22 on Optimism, 23 on Polygon, 19 on BNB Chain, 23 on Avalanche and 20 on
+  Ethereum, so it moves routinely);
 - the Stellar asset manager instance's last-change ledger (`lastModifiedLedgerSeq` in `getLedgerEntries`), which an
   upgrade or any write to its instance storage moves.
 

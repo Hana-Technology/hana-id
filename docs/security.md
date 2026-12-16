@@ -2597,6 +2597,7 @@ shows and relays (`architecture.md` "A passkey wallet's backup added later").
 | A `/v1/link` with no refusal is never taken as success or failure blind: both providers' `get_account` of the root, up to three reads; a waiting member everywhere is success, anything else (absent included, since a timed-out call may still land; `409 link_in_flight`; no second provider) is `link_unknown`, never "failed" without the API's refusal. No offer under a waiting removal; the window is told when the vault's wait ends; a signing call waiting is checked again before the link | `linkLanded`, `BackupAfterword.run`; `passkey-backup.test.ts` "review fixes" |
 | A backup waits the contract's link delay like any link, and the page hears it (`linkChanged`, kind and time only); the window says when it starts working (W18) | `BackupAfterword.run`, `showBackupAdded`; `passkey-backup.test.ts`, `email-backup.test.ts` |
 | The offer's record in this browser (`localStorage` `hana.bk`) is `{at, n, never}` only: no key, id or address; a broken record counts as never shown | `backup-offer.ts`; `email-backup.test.ts` |
+| After a choice on the offer, nothing added (D1090): "Backup not added." and `hana.bk` put back as it was before this showing only when the wallet may still have no backup (the vault's `done` with `noBackup`, which `isFollowNotice` takes only as `true` with no proofs or banners; no proof for the method chosen; the window's time limit). A wallet that got a backup meanwhile gets a plain `done`: no line, the offer counted as shown. Nothing is sent to the vault but `keep` | `BackupAfterword.run`, `isFollowNotice`, `showBackupNotAdded`; `passkey-backup.test.ts`, `passkey-backup-protocol.test.ts`, `email-backup.test.ts` "a backup chosen, nothing added" |
 | The backup at sign-up is offered only where both NEAR providers list the v7 mark (`retire_delay_ms`), read before the window's hello; anything else is no offer. A v7 build without `signup_link` fails the contract's pinning test | `Vault.signupLinkOn`, `PendingLogin.acceptHello`; `passkey-backup.test.ts` "the backup at sign-up"; `signup.rs` `the_v7_mark_the_window_gates_on_comes_with_signup_link` |
 | The vault takes a sign-up's backup only where it offered one, only beside a registering answer, only as an email token for this session's and this passkey's `signup_backup` nonce, of an address with no wallet in no account; else `backup_refused` and nothing is sent. It rides as `linkJwt` under the session key's signature, and the API and the contract judge it again | `judgeSignupBackup`, `LoginChain` (`passkeyLink`); `passkey-backup.test.ts`; core `isRelayPayload`; `harness.ts` `signupLink` |
 
@@ -7623,6 +7624,9 @@ Fixed:
   lockfiles, locked deployed code; the advisories don't reach them, as above), renewed to 2027-03-31. hana-signer's
   new build (code hash `HFWuVq9J…`, `contract-interface.md`) reached sandbox-dev with the v5 → v7 upgrade of 2026-12-14. The audit
   then read 21 advisories, 21 triaged, 0 failing.
+  2026-12-16: re-checked (branch `chore/dep-audit-renew-2026-12`): 21 advisories, 21 triaged, 0 failing; no fix in
+  reach for any entry and every reason still holds against the code, so nothing was changed, pruned or re-dated (the
+  earliest review date is RUSTSEC-2026-0382's, 2027-02-28; operations.md "Dependency advisories").
   2026-12-16: the sandbox tests (`contracts/integration-tests`) on near-workspaces 0.24.1 (near-crypto, near-primitives
   and near-jsonrpc-primitives 0.38.1, near-jsonrpc-client 0.23.0, near-sandbox 0.4.2) and their own Rust 1.95.0, with
   rustls 0.23.48, rustls-webpki 0.103.17 and aws-lc-rs 1.19.0 (every new crate past the 7-day release age; rustls
@@ -7631,8 +7635,8 @@ Fixed:
   `rust-toolchain.toml`), so no contract's lockfile, toolchain or wasm moved: hana-signer's
   `cargo near build non-reproducible-wasm` gives the same SHA-256 before and after (`b8132468…`). The audit then
   read 16 advisories, 16 triaged, 0 failing.
-  **Still to do by a person**: turn on Dependabot alerts (off on 2026-11-09). Open decision: zod
-  3 → 4 (D451).
+  Dependabot alerts: **on** since 2026-12-16 (turned on by the Tech Lead; off from 2026-11-09), alerts only, security
+  updates (automatic PRs) off. Open decision: zod 3 → 4 (D451).
 - **APIW-4, APIV-3, APIV-7, OPER-5, OPER-6, OPER-11 (Low/Info)**: as in D100. APIV-5: a "KEK compromised" runbook
   (`docs/operations.md` "`VAULT_KEK`"). Relay errors no longer echo RPC or fetch error text (sweep question 14).
 

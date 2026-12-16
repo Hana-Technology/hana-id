@@ -1167,8 +1167,8 @@ It shows, per testnet env, with a verdict first and details one click away:
   same calls `deploy-check --d1` makes: `deployments status` and `versions view` (reads), and `d1 migrations list
   <db> --remote`, which in wrangler 4.151.1 may run `CREATE TABLE IF NOT EXISTS` for the migrations table: a no-op on
   a database that has it (every deployed one), but not strictly a read. A HEAD request never runs it (405); after
-  180 s the read is stopped, wrangler and anything it started with it (its whole process group), and Ctrl-C stops a
-  read still running.
+  180 s the read is stopped, wrangler and anything it started with it (its whole process group), and Ctrl-C, a kill or
+  closing the terminal (SIGHUP) stops a read still running the same way.
 - **The deploy**: a running `deploy:all` or `deploy:env` on this machine, leg by leg (install, plan, confirm,
   databases, Workers with each one's time, checks, tag), when it waits for you in the terminal, and after a stop:
   what stopped, what is live and the command to resume (deploy:env's own `--from`/`--only` line), with the end of that
@@ -1183,8 +1183,21 @@ It deploys nothing and has no deploy logic of its own: every read is the functio
 above is wrangler's own, the same as `deploy-check --d1`'s). Deploys still run in your terminal. **Run records**: `deploy:all` and `deploy:env` (not `--dry-run`) write
 `.secrets/<env>/runs/<run id>.jsonl` (0600, folder 0700): one event per line (the run's start with its commit and
 flags, each leg and step with its result and time, the wait for you, the tag, the end with the resume command). They
-hold no command output and no env value; their text fields are redacted (keys, tokens, database URLs) and the tests
-feed real-looking secrets through them (`scripts/test/run-record.test.ts`). Beside each, `.secrets/<env>/runs/<run
+hold no command output and no env value; their text fields are redacted and the tests feed real-looking secrets
+through them (`scripts/test/run-record.test.ts`). Redaction (`redact` in `scripts/lib/run-record.ts`) cuts keys,
+tokens (by shape and by prefix: `npg_`, `ghp_`, `sk-…`, `xoxb-`, `glpat-`, `AKIA…`), database URLs, URL
+credentials, `Authorization` values, any value whose name has PASS, PWD, SECRET, TOKEN, KEY, CRED or AUTH in it, long
+random-looking runs, and seed phrases (12 or more words in a row from the BIP-39 English list,
+`scripts/lib/bip39-english.txt`, checked by its published SHA-256); it cuts a quoted value to its closing quote or, with none, to the end of the line, and the
+value in `password hunter2` or `the password is …` too. It keeps git hashes, code hashes, 32-hex Cloudflare account
+ids, env names, paths and ordinary sentences: a step id or a status word before a colon (`console-auth:`, `passed:`)
+is not a secret name. Only after a KEY or AUTH name (`relayer key`, `auth worker`) is a value kept when it is one
+ordinary word (the BIP-39 list or `scripts/lib/plain-words.txt`, the repo's own common words), a grammar word, an env
+name or a `<placeholder>`, and never in quotes or after `=`. After any other secret name (PASS, PWD, SECRET, TOKEN,
+CRED, …) every value is cut, as a password is often words: `PASSWORD: correct horse battery staple` is cut to the
+comma or line end, and `token: the Access token is missing` reads `token: [redacted]`. A line is looked at up to 4,000 characters (cut at
+a space, marked "line cut"; a seed phrase or secret pair the cut would split is dropped with it), so a huge line can't
+slow the console down. Beside each, `.secrets/<env>/runs/<run
 id>/` holds the run's terminal text (`run.log`, redacted), each step's log (`NN-<step>.log`) and `summary.txt`.
 **The step logs and `summary.txt` are not redacted**: they are each command's own output, as deploy:env always kept
 it (before D1086 in the system temp folder, where it stayed until the OS cleared it), so treat the folder like the
@@ -1195,7 +1208,9 @@ run ids; a link is never followed or removed). Nothing under `runs/` is followed
 folder or file is refused. **A record that can't be written never stops a deploy**: the record is opened when the
 run starts (after the env's manifest is read, before anything changes), and when `.secrets/<env>/runs` can't be used
 (a file in its place, a link, no permission) the run says so once and goes on without its record, with its logs in a
-private temp folder it names (`hana-deploy-<env>-…`). A mistyped env name writes nothing.
+private temp folder it names (`hana-deploy-<env>-…`). At the end the CLI removes that temp folder when the run passed
+(its unredacted logs aren't needed) and keeps it, naming it again, when the run failed: those logs are what to read
+next; delete the folder when done. A mistyped env name writes nothing.
 
 **The console's port** (`src/server.ts`): it listens on 127.0.0.1 only (port 4870, or a free one, or `--port`),
 answers only `Host: 127.0.0.1:<port>` or `localhost:<port>` (a DNS-rebinding page gets 421), refuses a request from
@@ -1234,6 +1249,77 @@ corepack pnpm --filter @hana-id/scripts run ledger-check <env> compare --remote 
 corepack pnpm deploy:env <env> --dry-run
 corepack pnpm deploy:env <env>
 ```
+
+**`deploy:env <env> --strict`** (opt-in, for the rehearsal below; D1094): every Worker step's `wrangler deploy` gets
+wrangler's `--strict`, and the Worker steps run **without a terminal** (piped, like install and the checks), because
+wrangler 4.151.1 applies `--strict` only when it can't ask: on a terminal it asks its usual question instead. So a
+Worker changed outside our deploy (edited in the dashboard, last updated through the script API, a var or binding with
+the name of one of its secrets, a Workflow of another Worker) **stops its step before the upload** (exit 1, wrangler's
+`Aborting the upload operation because of conflicts`), and the run stops there:
+`wrangler stopped this step because of a change made outside our deploy (strict mode). Nothing was uploaded for <worker>.`,
+then `What wrangler found: <the reason>.` and the command to go on, `deploy:env <env> --from <step>` **without**
+`--strict` (wrangler then shows the change on the terminal and asks, as in every deploy). A failure of any other kind
+resumes with `--strict`. How the flag reaches wrangler: `run deploy --strict` (pnpm hands it to the script's last
+command: the deploy wrapper, which passes it on and first prints `Strict deploy of Worker <name>: …`, or demo's and
+stamps' own `wrangler deploy`); the pages run two deploys, so they run `deploy:pages:strict`, the same script with
+`--strict` on both (a test holds the two scripts together). All ten Worker steps use `wrangler deploy` (none uses
+`wrangler pages deploy`), and 4.151.1's `wrangler deploy --help` lists `--strict`, so every step takes it. Two of
+wrangler's questions have no strict stop and are answered yes without a terminal: a gradual rollout in progress is
+replaced, and a custom domain or DNS record held by another Worker is taken over (the plan says so in its `!!!
+--strict` lines; phase 2 adds checks for both). So, before anything runs, `--strict` is **refused** (PR 452's
+security review) for an env that isn't `sandbox*`, with `HANA_DEMO_ORIGIN` or `HANA_STAMPS_ORIGIN` set in the shell,
+and when any address the Worker steps deploy to (`apiUrl`, `vaultOrigin`, `authOrigin`, `emailIssuer.url`,
+`console.origin`, `console.authOrigin`, `files.origin`, `admin.origin`, `watchdog.url`) is off `workers.dev`: then no
+Worker has a custom domain, so the takeover can't happen. Without `--strict` nothing changes (the same commands, run on the
+terminal; `scripts/test/deploy-env.test.ts`). `deploy:all` has no `--strict`: for the rehearsal use the step-by-step
+commands.
+
+#### Strict rehearsal (D1094)
+
+Once, at the next sandbox-dev deploy, before deploy console phase 2 is built: deploy with `--strict` to see whether our
+own tools leave a Worker in a state that stops every strict deploy (for example "last updated through the script API"
+after `env-secrets`). `deploy:env` deploys only `origin/develop` or a deploy tag, so the flag has to reach `develop` (the
+release after this branch merges into `next`) before the rehearsal. In your own terminal, from the checkout you deploy
+from:
+
+1. As for any deploy: `git fetch origin --tags`, `git checkout develop && git pull --ff-only`, then
+   `corepack pnpm verify --full`.
+2. `corepack pnpm deploy:prepare sandbox-dev`; then `corepack pnpm deploy:migrate sandbox-dev` if it lists database
+   changes, and the release's secrets with `env-secrets` if its section names any (as usual: a secret uploaded now is
+   part of what the rehearsal tests).
+3. Check the two things `--strict` doesn't cover. **Custom domains**: nothing to check by hand. `deploy:env` refuses
+   `--strict` while `HANA_DEMO_ORIGIN` or `HANA_STAMPS_ORIGIN` is set (unset them) or while any Worker address in
+   `envs/sandbox-dev.json` is off `workers.dev` (all are today). **Gradual rollouts** (wrangler would replace one
+   without asking): from the repository root, after `deploy:prepare` (the configs are generated), each Worker must
+   show one version at `"percentage": 100`; two versions means a rollout is in progress: finish it or roll it back
+   in the dashboard first. A file that doesn't exist yet is a site never deployed from this checkout: skip it.
+
+   ```sh
+   for c in apps/files/wrangler.jsonc apps/api/wrangler.jsonc apps/api/wrangler.vault.jsonc apps/api/wrangler.auth.jsonc apps/email-issuer/wrangler.jsonc apps/console/wrangler.jsonc apps/console-auth/wrangler.jsonc apps/admin/wrangler.jsonc apps/demo/wrangler.jsonc apps/stamps/wrangler.jsonc apps/watchdog/wrangler.jsonc; do
+     [ -f "$c" ] || { echo "$c: none (skip)"; continue; }
+     echo "== $c"; CLOUDFLARE_ACCOUNT_ID="$(node -p "require('./envs/sandbox-dev.json').cloudflare.accountId")" corepack pnpm --dir apps/api exec wrangler deployments status --json -c "$PWD/$c"
+   done
+   ```
+4. `corepack pnpm deploy:env sandbox-dev --strict`. Read the plan's `!!! --strict` lines, then type `sandbox-dev`.
+5. Read the result:
+   - **`OK: every piece of sandbox-dev runs <commit>`**: no Worker stopped. The deploy is done and tagged as usual.
+   - **`FAILED at <step>: wrangler stopped this step because of a change made outside our deploy (strict mode).
+     Nothing was uploaded for <worker>.`**: that Worker would stop every strict deploy. The next line, `What wrangler
+     found: …`, says why; the step's log (`.secrets/sandbox-dev/runs/<run id>/<nn>-<step>.log`, named by the `Logs:`
+     line) has wrangler's warning (for a dashboard change, the difference). Workers before it in the table passed
+     under strict. To check the rest under strict too: `corepack pnpm deploy:env sandbox-dev --only <step>` (no
+     `--strict`: wrangler shows the same warning and asks; answer `y` only if the change is ours, such as the script
+     API after `env-secrets`, otherwise `n` and stop), then `corepack pnpm deploy:env sandbox-dev --from <the next
+     step> --strict`. Repeat at each stop. To just finish instead, run the printed command (`--from <step>`, no
+     `--strict`). **After `n` to a dashboard-change question** wrangler asks next "Would you like to update the local
+     config file with the remote values?", which **defaults to yes**: answer `n` there too (a yes writes the
+     dashboard's values into the generated `wrangler.jsonc`, which git ignores; run the app's `gen sandbox-dev` again
+     to undo it).
+   - **Any other `FAILED`**: as "If it stops" under "One-command deploy"; the printed command keeps `--strict`.
+6. Send back (to the session building phase 2): for each stop, the step, the Worker, the `What wrangler found` line
+   and wrangler's `▲ [WARNING]` text from its log (it holds no secret values: wrangler never prints them); what you
+   did to the env since the last deploy (`env-secrets`, dashboard edits); whether each Worker ended deployed; and the
+   final `OK` or `FAILED` line with the summary table (`summary.txt` in the same folder).
 
 ### One-command deploy (`pnpm deploy:env`, D958)
 
@@ -1369,7 +1455,8 @@ which.
 `check-watchdog`: its D1 is then not read either) and deploy and check it by hand, logged in to that account.
 
 **Options.** `--dry-run`; `--yes` (no question); `--from <step>` (deploy from that step on); `--only <step,…>` (only
-those). Steps: files, api, pages, email-issuer, console, console-auth, admin, demo, stamps, watchdog, check,
+those); `--strict` (each Worker deploy with wrangler's `--strict`, run without a terminal: "Simpler deploy" above,
+"Strict rehearsal (D1094)"). Steps: files, api, pages, email-issuer, console, console-auth, admin, demo, stamps, watchdog, check,
 check-watchdog, check-near-reviewed. Install, the gens and the pre-flight run every time (local files and reads only).
 
 #### If it stops
@@ -11590,6 +11677,15 @@ passkey proof refused at once; the 2nd confirms); removing the manifest block an
 email backups of passkey wallets: prefer the levers above); `pause` (last resort). Passkeys made on the `workers.dev`
 auth host stop working when testnet moves to its own domain (D1068 point 4).
 
+**Deploy skew: the backup's `noBackup` (D1090).** The vault's plain `done` after a backup chosen on the offer carries
+`noBackup: true` when the wallet may still have no backup (a signing call waits, or the account couldn't be read). A
+sign-in window loaded before the deploy that ships it doesn't know the field, rejects that `done` (its validator is
+strict on purpose) and shows "Sign-in stopped" with "This sign-in couldn't be read. Start again from the app."
+instead of "Backup not added." Those words are wrong there: the wallet is signed in either way (the backup offer comes only after the sign-in), nothing is added, and the offer comes back at the next
+sign-in after the week, as before. Only windows open across the deploy, after a passkey sign-in, with passkeys on, can
+meet it. No step to take: `deploy:env` deploys the vault and then the sign-in pages straight after, so the gap is
+seconds; just don't deploy the vault alone, ahead of the pages, while passkeys are on.
+
 ## No automatic link into a passkey wallet (D1061)
 
 `architecture.md` "A backup opens the passkey wallet", `security.md` (the same section). **Built, on sandbox-dev
@@ -12015,8 +12111,9 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
   the reason it can't be reached (`where` lists the places it applies to; a place not listed still fails). Since
   D857 there is no nightly run on `next`, so CI re-checks advisories only on a push or a PR (with `develop` frozen,
   that means `next`'s pushes and PRs); an advisory published on a quiet day waits for the next one. GitHub's
-  Dependabot alerts are on for the repository (read 2026-11-18) and report new advisories against the lockfiles in
-  between. **serde_json 1.0.157 (D975, D981), done 2026-12-14** (branch `chore/contracts-serde-json-1-0-157`):
+  Dependabot alerts report new advisories against the lockfiles in between: **on** since 2026-12-16 (turned on by the
+  Tech Lead; `gh api repos/Hana-Technology/hana-id/vulnerability-alerts` answers 204). Alerts only: Dependabot
+  security updates (automatic PRs) stay off (`security.md` OPER-9). **serde_json 1.0.157 (D975, D981), done 2026-12-14** (branch `chore/contracts-serde-json-1-0-157`):
   `contracts/hana-signer`, `contracts/mock-mpc`, `contracts/integration-tests` and `contracts/webauthn-probe` moved
   from 1.0.154 by `cargo update -p serde_json --precise 1.0.157` (crates.io: published 2026-12-07T03:08:15Z, so 7 days
   old at 2026-12-14 03:08 UTC; nothing else moved, and the probe's lockfile is still a subset of hana-signer's). Those
@@ -12033,6 +12130,15 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
   near-sandbox 0.4, Rust 1.95), a test-harness move of its own (done 2026-12-16: the five rustls and rustls-webpki
   entries are gone; operations.md "The sandbox tests' move to near-workspaces 0.24"). No new advisory: 33 read, 33
   triaged.
+  **Re-checked 2026-12-16** (branch `chore/dep-audit-renew-2026-12`): 21 advisories, 21 triaged, 0 failing; every
+  entry still matches a finding in each place it lists, so none was pruned, and none falls due before 2027-02-28
+  (RUSTSEC-2026-0382), so none was re-dated. No fix came in reach: no newer elliptic (6.6.1) or @near-js/crypto
+  (2.5.1), no patch on curve25519-dalek 4.1, crypto-bigint 0.5, rsa 0.9, near-crypto 0.37 or near-workspaces 0.23
+  (crates.io, read 2026-12-16), and the reachability checks behind each reason still hold (the `cargo tree` queries
+  in the entries, the secp256k1 shims and their aliases, the pinned toolchains). The rustls and rustls-webpki entries
+  still wait on near-workspaces 0.24 (0.24.2 published 2026-12-10, Rust 1.95, near-sandbox 0.4), which should land
+  before 2027-02-28 (done later the same day, branch `chore/near-workspaces-0-24`, on 0.24.1: those five entries
+  are gone and the audit reads 16 advisories, 16 triaged, 0 failing; security.md OPER-9).
 - **CI: ready, switched on by the Tech Lead** (D857, amending D387). The workflow was disabled in GitHub on 2026-11-05
   to save billed minutes while the repository was private (D387). The repository is public now, and `ci.yml` is set
   up to cost nothing; until the Tech Lead enables it, it stays `disabled_manually` and runs nothing, and `pnpm verify`

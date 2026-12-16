@@ -130,7 +130,7 @@ import { APP_IN_LINE, appTitle, shownAppName } from './app-name.ts';
 import { STORAGE_BLOCKED, WALLET_CHECK_FAILED_TEXT } from './errors.ts';
 import type { EmailApi, LinkPurpose, SessionCommitment, Verified } from './email-api.ts';
 import { issuerDetail } from './email-api.ts';
-import { BACKUP_OFFER_KEY, backupOfferDue, readBackupSeen } from './backup-offer.ts';
+import { BACKUP_OFFER_KEY, type BackupSeen, backupOfferDue, readBackupSeen } from './backup-offer.ts';
 import { type BackupStarted, type BannerAction, type RemovalKeep, EMAIL_STEP_LIMIT_MS, type EmailContext, deviceTicketFor, dropEmailContext, dropUnlockTokenFor, liveUnlockToken, readEmailContext, saveDeviceTicket, storeEmailContext } from './email-storage.ts';
 import { GOOGLE_CANCELLED_RELAY_ERROR, GOOGLE_EMAIL_FLOW, type GoogleEmailFlow, googleAccessUrl, googleAuthUrl, googleTokenFirstUrl, loginGoogleRequest } from './google.ts';
 import { type TakenLogin, fitRelayTimings, peekLogin, storeLoginEntry, takeLogin, zeroTaken } from './login-storage.ts';
@@ -552,6 +552,11 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
   /** Instant sign-in: a notice read one slot ahead past an empty slot (pastEmptySlot), kept for its turn. */
   const readAhead = new Map<number, NonNullable<Awaited<ReturnType<AuthApi['readRelay']>>>>();
   let earlyAnnounced = false;
+  /**
+   * Piece 6-4: the method chosen on the offer shown at `leave`, before the vault's `done` brought its proofs (memory
+   * only). While it is set, the wait for that word stays on the offer with "Adding your backup…" (D1090).
+   */
+  let backupChoice: 'google' | 'email' | null = null;
   /**
    * D341: the login's keys after a cancel on Google's screen, taken from the entry the callback parked (in memory
    * only), until the user picks a way on; `closeValue` is `{error: google_cancelled}` for the slot, encrypted in
@@ -1342,7 +1347,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
   async function readNotice(slot: number): Promise<void> {
     const f = follow;
     if (!f) return;
-    if (!changeBusy(slot, 'following')) {
+    // A backup chosen on the offer at `leave`: the offer stays, with its "Adding your backup…" (D1090).
+    if (backupChoice === null && !changeBusy(slot, 'following')) {
       if (early) showEarly();
       else busy('Signing in', 'Finishing sign-in…', 'following');
     }
@@ -1359,6 +1365,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         if (change) return showChangeResult(change, 'login_timeout', 'unknown');
         const keeping = keepAt(slot);
         if (keeping) return drawRemovalResult({ outcome: 'unknown', code: 'login_timeout' }, keeping, null);
+        // D1090: a backup chosen on the offer at `leave` whose step never came: not added, offered again next time.
+        if (backupChoice !== null) return showBackupNotAdded('Signing in');
         endFollow();
         d.show(d.h('section', { class: 'panel' }, d.h('h1', {}, 'Signing in'), d.h('p', { class: 'muted' }, 'You can close this window.')));
         settle('done');
@@ -1448,6 +1456,10 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
   function show(n: FollowNotice, slot: number, serverTimeMs: number): void {
     // Instant sign-in: any other notice ends the early wait (its lines never come back after it).
     if (!isUnansweredNotice(n)) early = null;
+    // D1090: a choice on the offer at `leave` waits for a `done` with the offer's proofs; any other word ends that wait
+    // (the early wait's notices aside), so the screens after it read on as before.
+    const waited = backupChoice;
+    if (backupChoice !== null && !n.t.startsWith('early_') && !(n.t === 'done' && n.backup)) backupChoice = null;
     switch (n.t) {
       case 'early_found':
         early = { kind: 'found', lines: n.lines, confirmed: false };
@@ -1478,6 +1490,9 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       case 'done':
         if (backupAt(slot, 4) && n.banners.length === 1) return showBackupAdded(n.banners[0] as LinkBanner, serverTimeMs);
         if (n.backup) return showDoneBackup(n.banners, slot, serverTimeMs, n.backup);
+        // D1090: the vault's plain word after a choice on the offer, nothing added and the wallet may still have no
+        // backup (`noBackup`). Without it (a backup came some other way) the plain finish, the offer counted as shown.
+        if (waited !== null && n.noBackup === true && n.banners.length === 0) return showBackupNotAdded('Signed in');
         return showDone(n.banners, slot, serverTimeMs);
       case 'stop':
         if (backupAt(slot, 2) || backupAt(slot, 4)) return showBackupStopped(n.code);
@@ -1717,6 +1732,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     }
     // Piece 6-4: the vault offers a passkey wallet a backup; this browser shows it at most once a week, never after
     // "Don't ask again". A choice reads the vault's last word (`done`, with the offer's proofs) and goes on from there.
+    // The choice waits here for that word: the offer stays, its buttons off, with "Adding your backup…" (D1090).
     if (backup && offerDueHere()) {
       showBackupOffer(backup.deviceBound, {
         choose: (method) => {
@@ -1724,6 +1740,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
           void readNotice(slot + 2);
         },
         decline: () => leaveNow(),
+        waits: true,
       });
       return;
     }
@@ -1740,8 +1757,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
 
   // ---- piece 6-4: a passkey wallet's backup added later ----
 
-  /** The method chosen on the offer shown at `leave`, before the vault's `done` brought its proofs (memory only). */
-  let backupChoice: 'google' | 'email' | null = null;
+  // backupChoice (the method chosen on the offer at `leave`) is declared with the page's state above: readNotice reads it.
   /** The passkey prompt for the backup was answered here (the window then waits for the vault's last word). */
   const backupAt = (slot: number, after: number): boolean => {
     const b: BackupStarted | null = ctx.backup ?? null;
@@ -1750,23 +1766,68 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
   /** Passkey linking piece 4: this window is `hana.linkAccount()`'s for a passkey wallet (its backup started at slot 0). */
   const linkTaskBackup = (): boolean => ctx.backup?.at === 0;
   const offerDueHere = (): boolean => backupOfferDue(readBackupSeen(deps.tickets), now());
+  /** What this browser remembered of the offer before this window showed it (`undefined`: not shown here). */
+  let seenBefore: BackupSeen | null | undefined;
+  /** The record exactly as this window last wrote it (null: nothing written here). */
+  let wroteSeen: string | null = null;
   /** Records that the offer was shown now (and "Don't ask again" when chosen). Storage refused: it may be shown again. */
   const noteOffer = (never: boolean): void => {
     try {
       const seen = readBackupSeen(deps.tickets);
-      deps.tickets?.setItem(BACKUP_OFFER_KEY, JSON.stringify({ at: now(), n: (seen?.n ?? 0) + (never ? 0 : 1), never }));
+      if (seenBefore === undefined) seenBefore = seen;
+      const record = JSON.stringify({ at: now(), n: (seen?.n ?? 0) + (never ? 0 : 1), never });
+      deps.tickets?.setItem(BACKUP_OFFER_KEY, record);
+      wroteSeen = record;
     } catch {
       // The next sign-in in this browser may offer it again.
     }
   };
+  /** D1090: the offer is taken back as never shown this time (a backup chosen, nothing added), so it comes back next time. */
+  const unnoteOffer = (): void => {
+    if (seenBefore === undefined || wroteSeen === null) return;
+    try {
+      // Only this window's own record is taken back: another window may have written since (its "Don't ask again"
+      // above all), and a record that says never is never undone here.
+      if (deps.tickets?.getItem(BACKUP_OFFER_KEY) !== wroteSeen || readBackupSeen(deps.tickets)?.never !== false) return;
+      if (seenBefore === null) deps.tickets?.removeItem(BACKUP_OFFER_KEY);
+      else deps.tickets?.setItem(BACKUP_OFFER_KEY, JSON.stringify(seenBefore));
+    } catch {
+      // Storage refused: the offer comes back after the week, as before.
+    }
+  };
+
+  /**
+   * D1090 (the Tech Lead, 2026-12-16): a backup was chosen on the offer and the flow ended with nothing added while the
+   * wallet may still have none: the finish screen (`title`: as that finish's own) says "Backup not added. Try again next
+   * time you sign in." and stays until Close, and the offer is not counted as shown, so it comes back at the next
+   * sign-in instead of after 7 days.
+   */
+  function showBackupNotAdded(title: string): void {
+    backupChoice = null;
+    unnoteOffer();
+    endFollow();
+    d.show(
+      d.h(
+        'section',
+        { class: 'panel', attrs: { id: 'backup-not-added' } },
+        d.h('h1', {}, title),
+        alert(d, 'warning', { class: 'note', attrs: { role: 'alert', id: 'backup-not-added-what' } }, BACKUP_TEXT.notAdded),
+        d.h('div', { class: 'actions' }, closeButton('backup-close', 'Close', true)),
+      ),
+    );
+    notice = 'backup_not_added';
+    settle('done');
+  }
 
   /**
    * "Add a backup?" (W12 as a question, D1084) under "Your wallet in {App} at {address}" (not "Signed in to": at
    * `leave` the chain step may not have finished), W13 (W14 for a passkey only on
    * this device), Add Google as backup, Add email as backup (when the app has email), Not now (W15) and, from the
-   * second time in this browser, Don't ask again (W16).
+   * second time in this browser, Don't ask again (W16). `waits`: a choice waits on this screen for the vault's last word
+   * (the offer at `leave`): its polite status line, empty until then, says "Adding your backup…" once Google or email
+   * is tapped (D1090); the next screen or the error replaces it. Not now and Don't ask again leave it empty.
    */
-  function showBackupOffer(deviceBound: boolean, on: { choose: (method: 'google' | 'email') => void; decline: () => void }): void {
+  function showBackupOffer(deviceBound: boolean, on: { choose: (method: 'google' | 'email') => void; decline: () => void; waits?: boolean }): void {
     const seen = readBackupSeen(deps.tickets);
     const second = (seen?.n ?? 0) >= 1;
     noteOffer(false);
@@ -1780,9 +1841,15 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       buttons.push(b);
       return b;
     };
-    const google = btn('backup-google', BACKUP_TEXT.offerGoogle, 'jp-provider primary', () => on.choose('google'));
+    // In the page while empty (a live region is heard when it changes, not when it appears); filled after the tap.
+    const wait = on.waits ? d.h('p', { class: 'muted backup-wait', attrs: { role: 'status', 'aria-live': 'polite', id: 'backup-wait' } }) : null;
+    const choose = (method: 'google' | 'email'): void => {
+      if (wait) wait.textContent = BACKUP_TEXT.adding;
+      on.choose(method);
+    };
+    const google = btn('backup-google', BACKUP_TEXT.offerGoogle, 'jp-provider primary', () => choose('google'));
     google.prepend(icon(d, 'google'));
-    const email = ctx.methods.includes('email') ? btn('backup-email', BACKUP_TEXT.offerEmail, 'jp-provider', () => on.choose('email')) : null;
+    const email = ctx.methods.includes('email') ? btn('backup-email', BACKUP_TEXT.offerEmail, 'jp-provider', () => choose('email')) : null;
     email?.prepend(icon(d, 'mail'));
     const notNow = btn('backup-not-now', BACKUP_TEXT.notNow, `${BTN.secondary} jp-btn-lg`, () => on.decline());
     const never = second
@@ -1799,6 +1866,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         header(BACKUP_TEXT.offerAsker),
         alert(d, 'warning', { class: 'note', attrs: { id: 'backup-why' } }, deviceBound ? BACKUP_TEXT.bodyDeviceBound : BACKUP_TEXT.body),
         d.h('div', { class: 'actions stack' }, google, email, notNow, never),
+        wait,
       ),
     );
     notice = 'backup_offer';
@@ -1812,7 +1880,12 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
   function showDoneBackup(banners: LinkBanner[], slot: number, serverTimeMs: number, backup: BackupProves): void {
     const go = (method: 'google' | 'email'): void => {
       const p = method === 'google' ? backup.google : backup.email;
-      if (!p) return void showDone(banners, slot, serverTimeMs);
+      // D1090: the vault offered no proof for the method chosen (the app's methods changed): not added, the vault
+      // told not to wait, the offer again next time.
+      if (!p) {
+        void keepAnswer(slot);
+        return showBackupNotAdded('Signed in');
+      }
       remember({ backup: { provider: method, at: slot } });
       // Google's step shows W12 while it goes on to Google; the email step has W12 as its heading (addressTitle).
       prove(p, slot, method === 'google' ? BACKUP_TEXT.heading : null);
@@ -2356,12 +2429,14 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
   let waitingOther = 'that account';
 
   /** The panel's close button: ends the follow-up mode and closes the window. */
-  function closeButton(id: string, label = 'Close'): HTMLElement {
+  /** `share`: the sign-in's own finish, so D411's `at_login` email sheet still comes after it (closeOrShare). */
+  function closeButton(id: string, label = 'Close', share = false): HTMLElement {
     const b = d.h('button', { class: `primary ${BTN.primary} jp-btn-lg`, attrs: { type: 'button', id } }, label);
     b.addEventListener('click', () => {
       endFollow();
       settle('done');
-      win.close();
+      if (share) closeOrShare(win, rid, now());
+      else win.close();
     });
     return b;
   }

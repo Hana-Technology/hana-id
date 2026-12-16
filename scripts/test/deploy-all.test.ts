@@ -838,6 +838,9 @@ describe('deploy:all: the run as events, for the run record (D1086)', () => {
       expect(warned).toHaveLength(1);
       expect(warned[0]).toContain(`this run's logs are in ${used}`);
       expect(rec.id()).toBeNull();
+      // The run passed: the CLI's finish removes the temp folder (PR 441's follow-up, 4).
+      rec.finish(r.code);
+      expect(existsSync(used!)).toBe(false);
     } finally {
       if (used) rmSync(used, { recursive: true, force: true });
     }

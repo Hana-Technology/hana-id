@@ -49,6 +49,22 @@ describe('the backup proofs in `done`', () => {
   });
 });
 
+describe('`noBackup` in a plain `done` (D1090)', () => {
+  it('`true` alone: the offer’s wait ended with nothing added and the wallet may still have no backup', () => {
+    expect(isFollowNotice({ t: 'done', banners: [], noBackup: true })).toBe(true);
+    expect(isFollowNotice({ t: 'done', banners: [] })).toBe(true);
+  });
+
+  it('never another value, beside the offer’s proofs, or beside a banner', () => {
+    for (const noBackup of [false, 1, 'true', null, {}]) expect(isFollowNotice({ t: 'done', banners: [], noBackup })).toBe(false);
+    expect(isFollowNotice({ t: 'done', banners: [], backup: { deviceBound: true, google: googleProve }, noBackup: true })).toBe(false);
+    const banner = { provider: 'google', status: 'pending', effectiveAtMs: 1_000, fresh: false };
+    expect(isFollowNotice({ t: 'done', banners: [banner] })).toBe(true);
+    expect(isFollowNotice({ t: 'done', banners: [banner], noBackup: true })).toBe(false);
+    expect(isFollowNotice({ t: 'stop', code: 'x', noBackup: true })).toBe(false);
+  });
+});
+
 describe('the passkey’s `prove` for a backup’s link_account', () => {
   it('only as the root’s `link_account` proof, provider `passkey`', () => {
     expect(isPasskeyProve(passkeyProve)).toBe(true);

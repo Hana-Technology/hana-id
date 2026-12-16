@@ -1,4 +1,4 @@
-// deploy-env.ts <env> [--dry-run] [--yes] [--from <step> | --only <step,…>] [--skip-verify-check "<reason>"]
+// deploy-env.ts <env> [--dry-run] [--yes] [--from <step> | --only <step,…>] [--skip-verify-check "<reason>"] [--strict]
 //
 // `corepack pnpm deploy:env <env>`: every Worker of a testnet env deployed from this checkout in the runbook's order,
 // then checked, by one command run by a person (D958; a step toward D415). Never applies a migration, deploys a
@@ -25,5 +25,8 @@ run(async () => {
     console.log(l);
     rec.log(l);
   };
-  process.exitCode = await deployEnv(argv, { interrupted: () => interrupted, log, onEvent: rec.onEvent, logDir: rec.logDir });
+  const code = await deployEnv(argv, { interrupted: () => interrupted, log, onEvent: rec.onEvent, logDir: rec.logDir });
+  // A temp log folder (the record's fallback) goes when the run passed (PR 441's follow-up, 4).
+  rec.finish(code);
+  process.exitCode = code;
 }, DEPLOY_ENV_USAGE);

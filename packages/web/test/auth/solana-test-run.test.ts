@@ -75,6 +75,10 @@ function scripted(run: SolanaTestRun | 'never', recheck: SolanaRecheck | 'never'
       s.rechecks++;
       return recheck === 'never' ? new Promise(() => undefined) : Promise.resolve(recheck);
     },
+    // A plain send never asks the token check (solana-token-check.test.ts covers it).
+    tokenCheck() {
+      throw new Error('a plain send asked the token check');
+    },
   };
   return s;
 }

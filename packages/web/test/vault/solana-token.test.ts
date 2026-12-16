@@ -27,8 +27,11 @@ const BLOCKHASH = sha256(utf8('a devnet blockhash'));
 const TO = base58.encode(sha256(utf8('a recipient')));
 const wire = (msg: Uint8Array) => base64Encode(Uint8Array.from([1, ...new Uint8Array(64), ...msg]));
 
-async function session(): Promise<{ t: Tab; solana: string }> {
-  const t = await readyTab(new Browser(), { googleJwk: g.jwk, sdk: SOLANA_SDK_MIN, env: SOLANA_ENV });
+/** Phase 3b: a build whose approval window runs the token-send check (the `solana.preview` providers). */
+const CHECKED_ENV: HanaEnv = Object.freeze({ ...SOLANA_ENV, solanaPreview: { rpc: 'https://solana-a.example', rpcFallback: 'https://solana-b.example.net' } });
+
+async function session(env: HanaEnv = SOLANA_ENV): Promise<{ t: Tab; solana: string }> {
+  const t = await readyTab(new Browser(), { googleJwk: g.jwk, sdk: SOLANA_SDK_MIN, env });
   tabs.push(t);
   const { reply } = await login(t, g);
   for (const p of [SOLANA_RPC, SOLANA_RPC_FALLBACK]) t.browser.backend.solanaBlockhashes.set(p, new Set([base58.encode(BLOCKHASH)]));
@@ -62,6 +65,27 @@ describe('solana_signTransaction: a token send', () => {
     const s = await session();
     const reply = await s.t.request('solana_signTransaction', { network: 'devnet', transaction: wire(tokenSendMessage(s.solana, TO, BLOCKHASH, { token2022: true })) });
     expect(reply.error).toEqual({ code: 4100, message: SOLANA_TOKEN_REFUSALS.solana_token_2022, data: { reason: 'solana_token_2022', chain: 'solana' } });
+    expect(s.t.launcher.label).toBeNull();
+  });
+
+  it('phase 3b: in a build with the check (`solana.preview`) a token send reaches the popup, whose window holds Approve; the answer then signs it', async () => {
+    const s = await session(CHECKED_ENV);
+    const message = tokenSendMessage(s.solana, TO, BLOCKHASH);
+    const pending = s.t.request('solana_signTransaction', { network: 'devnet', transaction: wire(message) });
+    await waitLauncher(s.t, 'Review in Journear Passport');
+    const popup = openApproval(s.t);
+    const m = await popup.next('hana:approve-request');
+    expect(Uint8Array.from(m.bytes as Uint8Array)).toEqual(message);
+    answer(s.t, popup, m, true);
+    const reply = await pending;
+    expect(reply.error).toBeUndefined();
+    expect((reply.result as { signature: string }).signature).toMatch(/^[1-9A-HJ-NP-Za-km-z]{80,90}$/u);
+  });
+
+  it('phase 3b: with the check, a malformed token send is still refused before any popup', async () => {
+    const s = await session(CHECKED_ENV);
+    const reply = await s.t.request('solana_signTransaction', { network: 'devnet', transaction: wire(tokenSendMessage(s.solana, TO, BLOCKHASH, { decimals: 9 })) });
+    expect(reply.error).toMatchObject({ code: 4100, data: { reason: 'solana_token_wrong_decimals', chain: 'solana' } });
     expect(s.t.launcher.label).toBeNull();
   });
 

@@ -77,7 +77,7 @@ const comparable = (run: SolanaTestRun): boolean => run.kind === 'run' || run.ki
 /** One Solana request's test run. */
 export function solanaWindowPreview(deps: SolanaWindowPreviewDeps): WindowPreview {
   const decoded = deps.decoded;
-  // A plain SOL send only: a token send's check is phase 3b's (D1113), and until it lands the vault refuses every token send.
+  // A plain SOL send only: a token send has its own check, which holds Approve (solana-token-check.ts).
   const sol = decoded.kind === 'solana_tx' && decoded.send === 'sol' ? decoded : null;
   const req: SolanaTestRunRequest | null = sol ? { transfer: sol.transfer, messageBytes: deps.messageBytes } : null;
   let slot: PreviewSlot | null = null;

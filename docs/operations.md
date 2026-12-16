@@ -3819,7 +3819,9 @@ generate.mjs` (the lane's `artifacts.test.ts` fails on a stale `artifacts.json`)
 
 ## Solana test run (Solana phase 2, D1104, D1109; built, switched off in every env)
 
-The approval window can test-run a plain SOL send with two providers, silently unless something is wrong
+The approval window can test-run a plain SOL send with two providers, silently unless something is wrong; since
+phase 3b the same block also switches on token sends, whose check holds Approve (`docs/architecture.md` "Solana
+token-send check")
 (`docs/architecture.md` "Solana test run"). It is switched on per env by `solana.preview` in the manifest (beside the
 `solana` block, so testnet `local*`/`sandbox*` envs only; `envs/README.md`), then `gen`, a page build and a redeploy
 of the auth Worker (by a person, `pnpm deploy:all <env>`). Switch it off by removing the block the same way. No
@@ -3855,6 +3857,44 @@ the window's first call there each 10 minutes uses its one retry. OnFinality's k
 CORS preflight counted; two calls at once get 429) and **1,000 a day per IP**. A window uses about 5 or 6 of them, so
 about 170 approvals a day per user's IP before the test run goes quiet (unavailable: the window then shows nothing).
 The person's own run is still owed before the block goes into sandbox-dev's manifest.
+
+### The probe's token run (Solana phase 3b, D1113; by hand, read-only, simulation only)
+
+The token-send check holds Approve, so before it is trusted a person runs the probe's token run once on devnet. It
+needs no key: everything is simulated (`sigVerify: false`), nothing is signed or sent. It needs an address that holds
+some devnet USDC and a little devnet SOL (the fee payer must exist), and for the "existing account" case a second
+address that already has a devnet USDC account. Any Solana address works, for example one shown by a wallet app on
+devnet; the probe never asks for its key.
+
+1. Pick two devnet addresses, A (the sender) and B (the recipient with an existing account).
+2. Give A some devnet SOL: https://faucet.solana.com, paste A, ask for 1 SOL on devnet.
+3. Give A test USDC: https://faucet.circle.com, network "Solana Devnet", token USDC, paste A.
+4. Give B test USDC the same way (so B has a USDC account); B needs no SOL.
+5. Run (from the repository, any machine with network access):
+
+```sh
+corepack pnpm --filter @hana-id/scripts run solana-provider-probe \
+  --rpc https://api.devnet.solana.com --rpc https://solana-devnet.api.onfinality.io/public \
+  --origin https://hana-id-auth-sandbox-dev.tingtc.workers.dev \
+  --token-from <A> --token-to <B> --record /tmp/solana-token-probe
+```
+
+6. It must end `result: both endpoints support the Solana test run and the token-send check` (exit 0). On the way
+   it prints, per provider: devnet's two listed mints (USDC, EURC) read from the chain as classic Token mints with
+   the list's decimals; a token account's rent minimum; "token check, to a fresh address … exact (setup fee N
+   lamports, opens the account …)" where N must equal each provider's rent minimum (754,475 on 2026-12-16), and the
+   time from the first call to the result (the wait Approve has); "to B … exact (setup fee 0 …, account exists)"; the
+   re-check "the same"; "to … (--token-to's USDC account, a token account): lost" (B's own USDC account as the
+   recipient: it must be red, never "couldn't check"; without `--token-to` it uses the USDC mint's own account); and
+   "fails as it must" for wrong decimals, a frozen destination (the USDC mint's own token
+   account), a Token-2022 mint (devnet PYUSD) through the classic program, and plain `Create` on B's existing account.
+   `--token-handed <C>` (a wallet whose USDC account's owner was changed with SetAuthority) adds CreateIdempotent on
+   it, which must fail; without it the line says "not tried".
+7. Send the output and the `--record` folder (public data only) to the build session: the recording becomes the token
+   check's recorded test fixture (the list's decimals against a real chain answer, and `preTokenBalances` from both).
+
+Any "the design assumed it fails", "the setup fee isn't each provider's rent minimum", "expected lost (red)",
+decimals that differ, or an `unavailable` on one provider: don't switch `solana.preview` on for token sends; report the line.
 
 **Known gap: another page can silence it** (`docs/security.md` "Solana test run, phase 2"; mainnet-readiness row
 7.27). OnFinality's keyless endpoint answers any origin with one request a second per IP, so any page open in the

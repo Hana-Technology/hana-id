@@ -106,7 +106,7 @@ A first upload before the Worker's first deploy (a new env's setup, below) leave
 |---|---|---|
 | Node | ≥ 22 | `engines` in `package.json` |
 | pnpm | 11.3.0 via corepack | `corepack pnpm …` (the `packageManager` field pins it) |
-| Rust | 1.95.0 and 1.85.1, each + `wasm32-unknown-unknown` | each contract crate pins its own in `rust-toolchain.toml`: hana-signer and the test-only webauthn-probe (hana-signer's passkey verifier behind plain methods, for the sandbox tests; never deployed) 1.95.0 (near-sdk 5.30.2, the toolchain step below); hana-guestbook, hana-stamps and the test-only mock-mpc 1.85.1 (near-sdk 5.24.0); `contracts/integration-tests` 1.94.1 |
+| Rust | 1.95.0 and 1.85.1, each + `wasm32-unknown-unknown` | each contract crate pins its own in `rust-toolchain.toml`: hana-signer and the test-only webauthn-probe (hana-signer's passkey verifier behind plain methods, for the sandbox tests; never deployed) 1.95.0 (near-sdk 5.30.2, the toolchain step below); hana-guestbook, hana-stamps and the test-only mock-mpc 1.85.1 (near-sdk 5.24.0); `contracts/integration-tests` 1.95.0 (near-workspaces 0.24's minimum; its own standalone crate and Cargo.lock, so no contract build moves with it) |
 | cargo-near | 0.22.0 | `cargo install cargo-near --version 0.22.0 --locked`. `deploy-contract` needs exactly this version: without it, or with another version (which can build another code hash), the build stops; and it refuses any wasm (built or `--wasm`) that does not import `env.panic_utf8` and `env.sha256` |
 | near CLI | near-cli-rs ≥ 0.30 | account creation and key changes |
 | wrangler | 4.151.1 | a devDependency of `@hana-id/api`: run it as `corepack pnpm --dir apps/api exec wrangler …` |
@@ -139,7 +139,19 @@ layout, byte layouts, paths and derivation. After pulling it:
    stops without cargo-near and refuses a wasm that does not import `env.panic_utf8` and `env.sha256`.
 3. Nothing else changes locally. The new wasm imports seven more host functions than the old one (the gas-key and
    global-contract actions near-sdk links into every `Promise`); NEAR's live configuration has them on mainnet
-   (protocol 88) and testnet (89), and the sandbox suite runs the wasm on near-sandbox 2.13.4.
+   (protocol 88) and testnet (89), and the sandbox suite runs the wasm on near-sandbox 2.14.1 (2.13.4 until the
+   sandbox tests' move to near-workspaces 0.24, below).
+
+**The sandbox tests' move to near-workspaces 0.24 (2026-12-16).** `contracts/integration-tests` moved from
+near-workspaces 0.23.0 to 0.24.1 (near-crypto, near-primitives and near-jsonrpc-primitives 0.38.1,
+near-jsonrpc-client 0.23.0, near-sandbox crate 0.4.2, which runs nearcore release 2.14.1) and its own Rust 1.94.1 to
+1.95.0, with no change to the tests' code. It clears the five rustls and rustls-webpki advisories its lockfile held
+(security.md OPER-9). The crate is standalone (its own `rust-toolchain.toml` and Cargo.lock, an empty `[workspace]`),
+and the tests build each contract in that contract's own directory with its own toolchain, so no contract's
+lockfile, toolchain or wasm moved: hana-signer's `cargo near build non-reproducible-wasm` gives SHA-256
+`b8132468def1908444f7e8a70247b310987492d3860c33d0214f96bf7e158def` before and after. After pulling it, fetch the new
+pinned near-sandbox binary once into `~/.cache/hana-id/near-sandbox/2.14.1/near-sandbox` ("CI and git", the sandbox
+e2e): verify refuses the 2.13.4 copies.
 
 **Deployed to sandbox-dev on 2026-12-08** (the Tech Lead, "What sandbox-dev runs"): a governed upgrade through the
 council ("Upgrading the governance contract", and step 3 of "The upgrade (sandbox-dev; never mainnet)" for the three
@@ -3564,17 +3576,29 @@ corepack pnpm --filter @hana-id/scripts run evm-preview-probe --chain 11155111 -
 
 (The candidate endpoints are the design's; any https endpoints can be given.) It sends only `eth_chainId`,
 `eth_getBlockByNumber`, `eth_getBalance` of the burn address, `eth_getCode` of Permit2's public address
-`0x000000000022D473030F116dDEE9F6B43aC78BA3` and `eth_simulateV1`, for two zero-value calls from the
+`0x000000000022D473030F116dDEE9F6B43aC78BA3` and `eth_simulateV1`, for zero-value calls from the
 burn address `0x000000000000000000000000000000000000dEaD` to itself: one with no fee, one paying exactly the latest
-block's base fee with no tip. No key, no user or project data; a simulation sends nothing to the network. For each
+block's base fee with no tip, and (since D1107) one with the base fee and a tip of as much again, and one with the base
+fee and 1,000 bytes of data (non-zero, not repeating, the same each run; up to 500,000 gas). No key, no user or project data; a simulation sends nothing to the network. For each
 call it runs the engine on each endpoint alone, then on both together, and prints one line each. A pass is `ok …
 none changed` (no fee) and `ok … fee … wei, exactly what left the account` (base fee). Anything else is a gap:
 `unavailable (unsupported)` (the method or a parameter isn't supported), `unavailable (malformed)` (an answer the
 strict reader refuses, or an override not applied), `disagree`, a balance that changed, the coin falling by more than
 the fee counted, "no fee was counted" (the base fee override wasn't applied), or "short of funds" (the provider
-charges something the engine doesn't count, such as an OP Stack L1 data fee). The base-fee call is tried only when the
-burn address holds enough coin on the chain for it (the engine never overrides the sender's balance); otherwise the
-probe prints `base fee: not tried (…)`, and that check is still owed. `--origin` (required) is the env's `authOrigin`:
+charges something the engine doesn't count, such as an OP Stack L1 data fee), and the coin falling by less than
+counted (`less than counted: a tip the chain doesn't collect …`). The tipped and data lines read `base fee <n> wei and
+a tip of <n> wei, …` and `base fee <n> wei and 1000 bytes of data, …`; on an Arbitrum chain the data line ends `L1
+data gas in the run: <n> (the gas above 21,000 and 16 a byte)`. Each fee call is tried only when the
+burn address holds enough coin on the chain for it, twice over (the engine never overrides the sender's balance); otherwise the
+probe prints `base fee: not tried (…)` (or the tipped or data run's `not tried`), and that check is still owed. Also
+printed, for information: `block gap, for information: at most <n> block(s) between the two endpoints' latest in 5
+reads (the engine allows 8)` (`over it` when a pair would often be stale). On an Arbitrum chain (D1107) two more
+lines: `L1 data fee: price <a> and <b> wei a unit (ArbGasInfo.getL1BaseFeeEstimate()): the fee runs below include it,
+charged as gas`, or, when the price is 0, `L1 data fee: not exercised (the price is 0 today): …`, and the result line
+then ends `(the L1 data fee was not exercised: its price was 0)` (D1102 Q2: a pass never reads as the L1 fee
+checked; the two endpoints disagreeing on zero, or an answer that isn't one word, fails); and `sequencer, for
+information: the latest block's miner is …`, the sequencer or not (the engine sends the sequencer as fee recipient
+either way). `--origin` (required) is the env's `authOrigin`:
 the window calls the providers from the browser, so each endpoint must also answer CORS for it; the probe sends the
 browser's preflight (`OPTIONS` with `Origin`, `Access-Control-Request-Method: POST`, `Access-Control-Request-Headers:
 content-type`) and a POST with that `Origin`, and a pass is `CORS ok for <origin>` for both endpoints (anything else
@@ -3594,10 +3618,13 @@ code placed by a state override (one that uses up the gas it is given, one that 
   provider charged it (15,002 on Sepolia, whose current fork charges a value-0 call 15,000; 21,002 on Base and OP
   Sepolia). Fails: `saw <n>: this provider lowers a call's gas without saying so`, `started with <n>, not <m> …: a
   contract could tell this run from a real send`, and the two endpoints' overheads differing;
-- **gas pool**: a full read burnt, a call at `maxTxGas` burnt, then a read that must get all its 6.7 million (the
-  engine's whole round in one request: a cap between about 23.5 and 30.2 million fails here, named);
+- **gas pool**: a full read burnt, a call at `maxTxGas` burnt, then a read that must get all its 6.7 million (8.8
+  million on an Arbitrum chain; the engine's whole round in one request: a cap between about 23.5 and 30.2 million
+  fails here, named);
 - **intrinsic gas**: up to 3 real plain transfers (type 2, no data, to an address without code, not touched by an
-  earlier transaction of their block) from the latest 300 blocks, found on the first endpoint (`eth_blockNumber`,
+  earlier transaction of their block) from up to 300 blocks read newest first (when the chain has moved more than 24
+  blocks past the block being read, the search starts again from the head, each block read once; since D1107, for
+  providers that keep only recent state), found on the first endpoint and replayed on both as soon as each is found (`eth_blockNumber`,
   blocks with transactions, `eth_getCode` of the recipient at the parent block, `eth_getTransactionReceipt`: public
   data, other people's public addresses), each replayed on its parent block. A pass: each replay that ran charged
   exactly its receipt's gas (the provider runs the chain's current gas rules); where the overhead isn't the old rules'
@@ -3605,14 +3632,25 @@ code placed by a state override (one that uses up the gas it is given, one that 
   `not proven`, a fail (blocks too large to read are skipped); a refused one is sent again twice, then skipped and
   said; every one refused is `not checked, this provider refused every replay`, a fail (PublicNode's Sepolia endpoint
   often refuses a simulation on any block but its latest, `-38026 Client adjustable limit reached`: run it again);
-  none found or none replayed fails (`run the probe again later`). Re-run the probe after each network upgrade;
+  none found or none replayed fails (`run the probe again later`). On an Arbitrum chain a transfer counts only when
+  its receipt has `gasUsedForL1`; its replay runs at a zero base fee (Nitro then charges no L1 data gas) and must cost
+  the receipt's gas less `gasUsedForL1`. PublicNode's Arbitrum Sepolia endpoint keeps only recent state and refused
+  every replay on 2026-12-16 (`not checked`, a fail for that endpoint). Re-run the probe after each network upgrade;
 - for information only (its failure fails nothing): one call asking for the rest of the block's gas limit, and what
   the endpoint gave it (`got all of it`, or `got about <n>: this endpoint caps a call there`; on 2026-12-16
   PublicNode's Base Sepolia endpoint gave 43,300,000, the 50,000,000 pool less the first read, and both Sepolia
   endpoints 16,777,216).
 
 On 2026-12-16 every check passed on Base Sepolia (`sepolia.base.org`, PublicNode), Sepolia (PublicNode, dRPC) and OP
-Sepolia (`sepolia.optimism.io`, PublicNode). PublicNode's Sepolia replays were often refused (`Client adjustable
+Sepolia (`sepolia.optimism.io`, PublicNode). The same day (about 09:00 UTC; the tip, data, gap and L1 lines, D1107) on
+Arbitrum Sepolia (`sepolia-rollup.arbitrum.io/rpc`, PublicNode; a placeholder `--origin`, so a person reruns it with
+the env's): CORS, Permit2 (the candidate pin), gas cap and gas pool ok for both (32,000,000; overhead 21,002), the gap
+at most 2 blocks, the L1 price 600,588 wei a unit (not zero, so the fee runs exercised it), the latest miner the
+sequencer, and the no-fee, base-fee, tipped and data runs ok alone and together, each fee exactly what left the
+account (L1 data gas 554 on the data run); the one fail was PublicNode's intrinsic-gas replay (`not checked`, above).
+After the transfer search began following the head (the review of PR 465), four more runs that day passed every check
+on both (the L1 price 0 by then, so `not exercised`).
+PublicNode's Sepolia replays were often refused (`Client adjustable
 limit reached`, its limit on simulating past blocks), and one run had all three refused (`not checked`, a fail; the
 next run passed). Exit code 1 on any gap.
 `--record <dir>` writes each request and raw answer (only the
@@ -3623,9 +3661,9 @@ commit it, and the parser's tests then run over every real answer (`parse.test.t
 3 above). Record the outcome and its date under D976.
 `--timeout-ms` (default 15,000) bounds each run. Not run by CI or `pnpm verify`; its tests
 (`scripts/test/evm-preview-probe.test.ts`) run it against a local anvil only. `--chain` also takes phase 6's
-candidate, OP Sepolia (11155420), which the preview doesn't run on yet: the probe says so first, and fails with no
-Permit2 code there (`a chain without Permit2 is left out of the preview`), with code no one has pinned, and with the
-base-fee check not tried ("Adding a chain to the preview" below). Since D1101 it also checks each pinned harmless
+candidates, OP Sepolia (11155420) and Arbitrum Sepolia (421614), which the preview doesn't run on yet: the probe says so first, and fails with no
+Permit2 code there (`a chain without Permit2 is left out of the preview`), with code no one has pinned, and with a
+fee check (base fee, tipped or data) not tried ("Adding a chain to the preview" below). Since D1101 it also checks each pinned harmless
 note's contract on the chain ("Harmless notes" below).
 
 ### Permit2 code hash pins (a second person re-derives them)
@@ -3642,6 +3680,7 @@ checks this on the committed code, `scripts/test/fixtures/permit2-code.json`).
 |---|---|---|---|
 | Ethereum Sepolia (11155111) | `0x96d9f5c3f0fb0423426b7f970186235b7347027f4e5c19c40c412b7d97fc3751` | `ethereum-sepolia-rpc.publicnode.com`, `sepolia.drpc.org`, `sepolia.gateway.tenderly.co` | `eth-sepolia.blockscout.com` (verified as `Permit2`, `src/Permit2.sol`, solc 0.8.17) |
 | Base Sepolia (84532) | `0xdcde65555316946c298e4c60c6213eb5c3aeab4354d1f3fac5427236bcbb9ebe` | `sepolia.base.org`, `base-sepolia-rpc.publicnode.com`, `base-sepolia.drpc.org` | `base-sepolia.blockscout.com` (the same) |
+| Arbitrum Sepolia (421614), a candidate: **awaiting the second person's re-derive** | `0x055d90ff6146107f315c7c306b841138ec59c541a8e4e04df787c38ce400a1e4` | read on 2026-12-16 from `sepolia-rollup.arbitrum.io/rpc`, `arbitrum-sepolia-rpc.publicnode.com`, `arbitrum-sepolia.gateway.tenderly.co` (and four more in the design study) | Sourcify (`sourcify.dev`, a `match` as `src/Permit2.sol:Permit2`, solc 0.8.17; `arbitrum-sepolia.blockscout.com`'s API answered 403) |
 
 Re-derived by the Tech Lead on 2026-12-15, on their own machine with the commands below: Sepolia's three providers
 and `eth-sepolia.blockscout.com` (verified `Permit2`, `src/Permit2.sol`) printed its pin; Base Sepolia's
@@ -3667,13 +3706,35 @@ for h in eth-sepolia.blockscout.com base-sepolia.blockscout.com; do
     | { read -r l; echo "$h $l $(codehash "$(cat)")"; }; done
 ```
 
+**Arbitrum Sepolia's pin (D1107) awaits the second person's re-derive.** It is committed so the probe can run the
+candidate (it reaches no window: the chain is not in `PREVIEW_CHAINS`), and moving the chain there (step 5 of "Adding
+a chain to the preview") waits for that re-derive. Until then the probe's Permit2 line on it reads `Permit2: the code one
+person pinned (<hash>), awaiting the second person's re-derive …` (a pass of that check, never "the known code"), and
+the pages' build, deploy:env and gen-wrangler all take the list (`PERMIT2_PINS_AWAITING_SECOND_PERSON`) and refuse it. On their own machine, with `P`, `code`, `codehash` and `chain` as
+above, every line must print `421614` and the pin:
+
+```
+for u in https://sepolia-rollup.arbitrum.io/rpc https://arbitrum-sepolia-rpc.publicnode.com \
+         https://arbitrum-sepolia.gateway.tenderly.co; do
+  echo "$u $(cast to-dec "$(chain "$u")" 2>/dev/null || echo '?') $(codehash "$(code "$u")")"; done
+# The verified source (Sourcify; Blockscout's API refused these reads): match, name, compiler, and its on-chain code's hash.
+curl -s "https://sourcify.dev/server/v2/contract/421614/$P?fields=runtimeBytecode,compilation" \
+  | jq -r '"\(.match) \(.compilation.fullyQualifiedName) \(.compilation.compilerVersion)", .runtimeBytecode.onchainBytecode' \
+  | { read -r l; echo "sourcify $l $(codehash "$(cat)")"; }
+```
+
+Sourcify's line must read `match src/Permit2.sol:Permit2 0.8.17+commit.8df45f5f` and the pin. Then check by eye
+that `sepolia.arbiscan.io` shows the address's contract verified as `Permit2` (its "Contract" tab), and that Uniswap's
+deployments page lists Permit2 on Arbitrum Sepolia at that address. When all agree, the second person says so in the
+PR (or a later one) and this paragraph and the table's marking are updated to "re-derived by <who> on <date>".
+
 `cast keccak 0x…` hashes the bytes, as the probe does (`keccak_256(hexToBytes(code))`). Then compare, by eye on the
 explorers' pages, that the contract at the address is verified as Uniswap's Permit2 (`sepolia.etherscan.io` and
 `sepolia.basescan.org`, the address's "Contract" tab, linked from Uniswap's deployments page). Any mismatch: don't
 merge, and say which source differed. A new chain gets a pin the same way, from two providers of different companies
 and an explorer, in a PR a second person re-derives before it merges.
 
-### Adding a chain to the preview (D976 phase 6; OP Sepolia first, D1096)
+### Adding a chain to the preview (D976 phase 6; OP Sepolia first, D1096; Arbitrum Sepolia, D1107)
 
 OP Sepolia (11155420) is in core's `PREVIEW_CANDIDATE_CHAINS` (`limits.ts`, with its 2 s block time and its
 `maxTxGas` from `MAX_TX_GAS`, D1102; a new chain needs its own `MAX_TX_GAS` entry, with the chain's per-transaction
@@ -3689,6 +3750,34 @@ altogether. In order, each step a person's:
 | 4 | The probe again with the pin merged | `Permit2: the known code (<hash>)` and `result: both endpoints support the preview on this chain`, exit 0; the outcome recorded under D976, `recordings.json` added to `recordings-real.json` |
 | 5 | A reviewed branch moves the chain from `PREVIEW_CANDIDATE_CHAINS` to `PREVIEW_CHAINS`, adds it to `PREVIEW_TEST_EVM_CHAIN_IDS` and to sandbox-dev's `evm.preview` block with the two endpoints, and updates the docs | the build's and deploy:env's checks pass for sandbox-dev |
 | 6 | sandbox-dev deployed as usual, then the after-deploy check above on OP Sepolia (CSP with the two new origins, an unknown call's test run, a plain send silent) | the check passes in Chromium, Firefox and WebKit |
+
+Arbitrum Sepolia (421614, D1107) is a candidate the same way, with its own reader (the chain's family `'arbitrum'` in
+its profile; a chain of a new kind needs its own family and reader, not just an entry). Its endpoints are decided
+(D1102 Q3: `https://sepolia-rollup.arbitrum.io/rpc`, Offchain Labs, and `https://arbitrum-sepolia-rpc.publicnode.com`),
+its `maxTxGas` is 32,000,000, its block time 1 s, and its Permit2 pin is committed but awaits the second person's
+re-derive ("Permit2 code hash pins" above; it is on `PERMIT2_PINS_AWAITING_SECOND_PERSON`, so the pages' build refuses
+to run if the chain is moved into `PREVIEW_CHAINS` first, and the build and deploy checks refuse an env naming it), so
+steps 1 and 3 are done but for that. Its independent security review (D1102 Q4, PR 465) found it fit to merge as a
+probe-only candidate and named the switch-on gates below. Step 2/4's probe is run by a person against the env's
+real auth origin (it was run on 2026-12-16 with a placeholder):
+
+```
+corepack pnpm --filter @hana-id/scripts run evm-preview-probe --chain 421614 --origin <the env's authOrigin> \
+  --rpc https://sepolia-rollup.arbitrum.io/rpc --rpc https://arbitrum-sepolia-rpc.publicnode.com --record /tmp/evm-preview-421614
+```
+
+A pass there also shows `L1 data fee: price …` (or `not exercised`, which the result line repeats) and both
+endpoints' `intrinsic gas: ok`. **Switch-on gates for Arbitrum Sepolia**, each closed before step 5, the first three
+by the Tech Lead's decision:
+
+| Gate | What is open | Closed when |
+|---|---|---|
+| A1, gas at the first opcode | Nitro takes the L1 data fee out of a call's gas before it runs. In a run that fee is estimated from the unsigned call and padded by Nitro itself (`PosterDataCost`: 256 units plus 1 %, at the base block's L1 price), so the call starts short of the real send by (256 units + 1 % of the transaction's units + the few bytes the stand-in signature, nonce and tip add) × the L1 price ÷ the base fee: about 8 to 15 gas on a small call at the 2026-12-16 price (600,588 wei a unit, base fee 0.02 gwei), none while the price is 0, far more where L1 data is dear against L2 gas. A contract reading ArbGasInfo's price and `gasleft()` could behave well only when short. It can't be made exact in the window: the real figure is the brotli-compressed size of the signed transaction, whose signature doesn't exist until the user approves, and matching Nitro's padding would mean reproducing its brotli output byte for byte in the browser (which has no brotli encoder) at the inclusion block's price | the Tech Lead accepts it as a known gap (beside behaviour switched by time), or keeps Arbitrum out |
+| A2, PublicNode's intrinsic-gas replay | PublicNode keeps about the latest 128 blocks of state there (32 s); the probe's transfer search now follows the head and replays each transfer at once on both endpoints, and with that PublicNode passed in 4 of 4 full runs on 2026-12-16 (about half had failed before), but a run that finds no transfer near the head still fails it (`not checked`, never a pass) | the person's probe run shows `intrinsic gas: ok` for both endpoints |
+| A3, the block gap and Stylus | `MAX_BLOCK_GAP` is 8 blocks, about 2 s on Arbitrum (about 0.25 s a block): a provider more than 2 s behind gives stale runs (amber, never wrong), and the 2026-12-16 runs saw at most 3; Stylus (WASM) contracts were not tried in a run | the Tech Lead accepts both, or asks for a larger gap or a Stylus test first |
+| A4, the Permit2 pin | one person's read | the second person's re-derive, then 421614 off `PERMIT2_PINS_AWAITING_SECOND_PERSON` in a reviewed change |
+
+Then steps 5 and 6.
 
 ### Harmless notes (D1101; a second person re-derives them)
 
@@ -3720,7 +3809,9 @@ Re-derived by the Tech Lead on 2026-12-16, on their own machine with those comma
 helper `scripts/test/anvil.ts` reads it from anvil's own "Listening on" line, so two anvils started at once can't be
 mistaken for each other), set-up transactions waiting for their receipts, with the fixture
 contracts of `packages/core/test-anvil/evm-preview/fixtures/src/Fixtures.sol` placed by `anvil_setCode` (honest and
-dishonest tokens, a router, red pills, failures). `pnpm verify` runs it (step `anvil-preview`, required) when the
+dishonest tokens, a router, red pills, failures). `arbitrum.test.ts` (D1107) runs anvil with Arbitrum Sepolia's chain
+id and a Nitro stand-in (an ArbSys at 0x64 and a transport adding `l1BlockNumber` and Nitro's `prevRandao` of 1),
+which can't show Nitro's L1 data fee: the probe does, on the real chain. `pnpm verify` runs it (step `anvil-preview`, required) when the
 change touches `EVM_PREVIEW_INPUTS` in `scripts/verify.mjs` and anvil is installed, and always under `--full`; CI's
 TypeScript job too. Without `anvil`/`cast` every test skips and says so; `HANA_ANVIL_REQUIRED=1` makes that a
 failure. After editing `Fixtures.sol`: `cd packages/core/test-anvil/evm-preview/fixtures && forge build && node
@@ -12363,7 +12454,9 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
   the guestbook's and the stamps' only). The rest have no fix in
   reach and were renewed with fresh reasons: RUSTSEC-2026-0382 (rustls-webpki) to 2027-02-28, the others to
   2027-03-31. The rustls and rustls-webpki fixes need the sandbox tests on near-workspaces 0.24 (near-crypto 0.38,
-  near-sandbox 0.4, Rust 1.95), a test-harness move of its own. No new advisory: 33 read, 33 triaged.
+  near-sandbox 0.4, Rust 1.95), a test-harness move of its own (done 2026-12-16: the five rustls and rustls-webpki
+  entries are gone; operations.md "The sandbox tests' move to near-workspaces 0.24"). No new advisory: 33 read, 33
+  triaged.
   **Re-checked 2026-12-16** (branch `chore/dep-audit-renew-2026-12`): 21 advisories, 21 triaged, 0 failing; every
   entry still matches a finding in each place it lists, so none was pruned, and none falls due before 2027-02-28
   (RUSTSEC-2026-0382), so none was re-dated. No fix came in reach: no newer elliptic (6.6.1) or @near-js/crypto
@@ -12371,7 +12464,8 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
   (crates.io, read 2026-12-16), and the reachability checks behind each reason still hold (the `cargo tree` queries
   in the entries, the secp256k1 shims and their aliases, the pinned toolchains). The rustls and rustls-webpki entries
   still wait on near-workspaces 0.24 (0.24.2 published 2026-12-10, Rust 1.95, near-sandbox 0.4), which should land
-  before 2027-02-28.
+  before 2027-02-28 (done later the same day, branch `chore/near-workspaces-0-24`, on 0.24.1: those five entries
+  are gone and the audit reads 16 advisories, 16 triaged, 0 failing; security.md OPER-9).
 - **CI: ready, switched on by the Tech Lead** (D857, amending D387). The workflow was disabled in GitHub on 2026-11-05
   to save billed minutes while the repository was private (D387). The repository is public now, and `ci.yml` is set
   up to cost nothing; until the Tech Lead enables it, it stays `disabled_manually` and runs nothing, and `pnpm verify`
@@ -12505,11 +12599,13 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
       build script, unchecked, and on a slow link sat at `Compiling near-jsonrpc-client` for many minutes, or for
       ever, **while holding the lock** (2026-12-07: 39 minutes, with a second run waiting behind it). Now, when a
       sandbox lane is to run, verify first picks a binary whose SHA-256 is pinned in `NEAR_SANDBOX`
-      (`scripts/verify.mjs`; darwin-arm64 `292cbc73…`, release 2.13.4): `NEAR_SANDBOX_BIN_PATH` if set (refused if its
+      (`scripts/verify.mjs`; darwin-arm64 `f0faae2a…`, release 2.14.1): `NEAR_SANDBOX_BIN_PATH` if set (refused if its
+      hash differs), else the per-user copy at `~/.cache/hana-id/near-sandbox/<version>/near-sandbox` (since
+      2026-12-16, outside every checkout, so removing a worktree never takes the only copy; refused, not skipped, if its
       hash differs), else the first copy with that hash in this clone's checkouts (`git worktree list`), and sets
       `NEAR_SANDBOX_BIN_PATH` to it for every step (`verify: near-sandbox: <path> (…)`). With none it stops before
-      running anything (`Nothing was run.`) and prints the commands to fetch the archive from NEAR's S3 bucket and
-      check it. Runs that already set `NEAR_SANDBOX_BIN_PATH` to a checked copy work as before. Another platform has
+      running anything (`Nothing was run.`) and prints the commands to put the archive's binary at the per-user path
+      and check it. Runs that already set `NEAR_SANDBOX_BIN_PATH` to a checked copy work as before. Another platform has
       no pinned hash and is refused until one is added.
     - **Clearing a stuck lock by hand** (rarely needed: a dead holder is taken over by the next run by itself). Look at
       the holder first, then remove the lock only if that process is not a verify run that should finish:
@@ -12777,34 +12873,40 @@ skips everything while the `npm-publish` environment isn't set up, and npm refus
     node, accounts and temp home dir; the wasm builds are shared per binary (`OnceLock`) and, across the binaries now
     running side by side, each build, the v3 source export and the Sputnik download hold a lock file beside their
     folder under `target/` (`lock_beside` in `tests/common/mod.rs`; the OS drops it when a process ends); the
-    near-sandbox binary is installed by its build script, and `contracts/integration-tests/.cargo/config.toml` sets
+    near-sandbox binary is installed by near-workspaces' build script, and `contracts/integration-tests/.cargo/config.toml` sets
     `NEAR_ENABLE_SANDBOX_LOG` so no sandbox start calls `set_var` while other tests run
     (`sandbox_starts_set_no_env_vars` checks it). Up to about 24 nodes run at once (8 a lane): under a core and about
     10 GB in all. A sandbox test that takes minutes holds its lane up: split it (the `access_keys_*` tests were one
     9-minute test). Set `NEAR_SANDBOX_BIN_PATH` the same way every time in a checkout: near-workspaces' build script
     reruns (and downloads again) when it changes.
   - verify never lets near-workspaces download the near-sandbox binary (the bullet "A fresh worktree never downloads
-    the sandbox binary" above; `sandboxBinary` in `scripts/verify.mjs`): that download (about 71 MB, from NEAR's S3
-    bucket, in near-workspaces' build script) is unchecked, goes through rustls-webpki 0.103.13 (RUSTSEC-2026-0382),
-    and on a slow link can stall for ever (2026-11-23: 16 of the 71 MB in 21 minutes). `NEAR_SANDBOX_BIN_PATH` is read
+    the sandbox binary" above; `sandboxBinary` in `scripts/verify.mjs`): that download (for 2.14.1 an archive of about 29 MB on darwin-arm64,
+    35.6 MB on Linux, from NEAR's S3
+    bucket, in near-workspaces' build script) has no checksum check (since near-workspaces 0.24 it goes through
+    rustls-webpki 0.103.17, past RUSTSEC-2026-0382), and on a slow link can stall for ever (2026-11-23: 16 of the 71 MB
+    in 21 minutes; 2026-12-16, the 2.14.1 archive, about 1 MB a minute). `NEAR_SANDBOX_BIN_PATH` is read
     by near-workspaces' build script (nothing is downloaded), by near-sandbox when a test starts a node, and by
     `apps/api/test-sandbox/sandbox.ts`; verify sets it to the checked binary and passes the environment to every step,
     as CI does with its checksum-pinned copy (`.github/workflows/ci.yml`, D453). A bare `cargo test` in
-    `contracts/integration-tests` without it still downloads. To fetch a copy by hand (the refusal prints the same):
+    `contracts/integration-tests` without it still downloads. To put the checked copy at the per-user path verify reads
+    by itself, once per machine and release (the refusal prints the same):
 
     ```sh
-    curl -sSfL https://s3-us-west-1.amazonaws.com/build.nearprotocol.com/nearcore/Darwin-arm64/2.13.4/near-sandbox.tar.gz | tar -xzf - -C <dir>
-    shasum -a 256 <dir>/Darwin-arm64/near-sandbox   # 292cbc73a7a02dab7e7c6c27118ebd0e9903c90aa0d9dd3496d6f9d715697eec
-    NEAR_SANDBOX_BIN_PATH=<dir>/Darwin-arm64/near-sandbox corepack pnpm verify --full
+    mkdir -p ~/.cache/hana-id/near-sandbox/2.14.1
+    curl -sSfL https://s3-us-west-1.amazonaws.com/build.nearprotocol.com/nearcore/Darwin-arm64/2.14.1/near-sandbox.tar.gz | tar -xzf - --strip-components=1 -C ~/.cache/hana-id/near-sandbox/2.14.1 Darwin-arm64/near-sandbox
+    shasum -a 256 ~/.cache/hana-id/near-sandbox/2.14.1/near-sandbox   # f0faae2a35ae20cfec58682f9d2716635f6eb306a081e83da8a575ab1817fd54
     ```
 
-    The release must be the one the locked near-sandbox crate names (`DEFAULT_NEAR_SANDBOX_VERSION`: 2.13.4 for crate
-    0.3.16, the pair `ci.yml` pins and `scripts/test/release-supply-chain.test.ts` ties to `Cargo.lock`); another
-    release runs the tests on another protocol. On macOS arm64 the 2.13.4 binary's SHA-256 is
-    `292cbc73a7a02dab7e7c6c27118ebd0e9903c90aa0d9dd3496d6f9d715697eec` (`shasum -a 256 <path>`; all 20 checkouts' copies
-    on the dev Mac, 2026-11-23; CI's pin is for the Linux archive; `NEAR_SANDBOX` in `scripts/verify.mjs` pins it,
+    A bare `cargo test` there can use it too: `NEAR_SANDBOX_BIN_PATH=~/.cache/hana-id/near-sandbox/2.14.1/near-sandbox`.
+    On the dev Mac it is in place since 2026-12-16 (mode 0755, the hash above).
+
+    The release must be the one the locked near-sandbox crate names (`DEFAULT_NEAR_SANDBOX_VERSION`: 2.14.1 for crate
+    0.4.2, the pair `ci.yml` pins and `scripts/test/release-supply-chain.test.ts` ties to `Cargo.lock`; 2.13.4 for
+    crate 0.3.16 until 2026-12-16); another release runs the tests on another protocol. On macOS arm64 the 2.14.1
+    binary's SHA-256 is `f0faae2a35ae20cfec58682f9d2716635f6eb306a081e83da8a575ab1817fd54` (`shasum -a 256 <path>`; the archive from NEAR's S3 bucket and the copy
+    near-workspaces' build script downloaded, both 2026-12-16; CI's pin is for the Linux archive; `NEAR_SANDBOX` in `scripts/verify.mjs` pins it,
     and `release-supply-chain.test.ts` ties its release and crate to `ci.yml` and `Cargo.lock`).
-  - Needs, for the tiers that use them: gitleaks (every tier), cargo-near 0.22.0 and Rust 1.95.0 (hana-signer, webauthn-probe) and
+  - Needs, for the tiers that use them: gitleaks (every tier), cargo-near 0.22.0 and Rust 1.95.0 (hana-signer, webauthn-probe, the sandbox tests' own crate) and
     1.85.1 (the demo contracts, mock-mpc, the older hana-signer commits the upgrade tests build), each with
     `wasm32-unknown-unknown` (the contract and sandbox e2e), Foundry 1.5.1 (`forge`, the EVM delegate; optional:
     without it the step is skipped and the summary says so; its Solidity dependencies come with `pnpm install`), Playwright's browsers (`pnpm --filter @hana-id/e2e

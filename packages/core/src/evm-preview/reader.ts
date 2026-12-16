@@ -27,34 +27,35 @@
 // nothing the user's call could see). The call's input is built at memory 0x00 to 0x63; the output starts at 0x80.
 //
 // Written by hand (no compiler), assembled below with labels checked; the anvil lane runs it on a real EVM.
+//
+// On an Arbitrum chain (limits.ts `ChainFamily`) a second program, ARBITRUM_READER_CODE: the same queries, the same 10
+// header words, but three of them read otherwise, because Nitro defines them otherwise (`NUMBER` is the L1 block
+// number; `BLOCKHASH` reads an L1 table; `BLOBBASEFEE` fails the whole call):
+//
+//   word 1   ArbSys.arbBlockHash(arbBlockNumber() - 1)   the base block's hash (the L2 block's, from the precompile)
+//   word 2   NUMBER                                       the L1 block number: the base block's `l1BlockNumber`
+//   word 8   ArbSys.arbBlockNumber()                      the simulated L2 block's number: N + 1
+//
+// Each ArbSys call (a STATICCALL to 0x64 with at most ARBSYS_CALL_GAS) must succeed and answer exactly 32 bytes, or
+// the whole reader call reverts (the engine then refuses the answer): a value read from a failed call is never used.
 import { toHex0x } from '../decode/hex.ts';
-import { PERMIT2_ADDRESS, READ_GAS } from './limits.ts';
+import { ARBSYS_CALL_GAS, type ChainFamily, PERMIT2_ADDRESS, READ_GAS } from './limits.ts';
 
 type Item = string | { readonly push: bigint; readonly bytes: number } | { readonly label: string } | { readonly to: string };
 
 const OPCODES: Readonly<Record<string, number>> = {
-  ADD: 0x01, SUB: 0x03, GT: 0x11, EQ: 0x14, ISZERO: 0x15, AND: 0x16,
+  ADD: 0x01, SUB: 0x03, GT: 0x11, EQ: 0x14, ISZERO: 0x15, AND: 0x16, SHL: 0x1b,
   BALANCE: 0x31, CALLDATALOAD: 0x35, CALLDATASIZE: 0x36, RETURNDATASIZE: 0x3d,
   BLOCKHASH: 0x40, COINBASE: 0x41, TIMESTAMP: 0x42, NUMBER: 0x43, PREVRANDAO: 0x44, GASLIMIT: 0x45, CHAINID: 0x46, BASEFEE: 0x48, BLOBBASEFEE: 0x4a,
-  POP: 0x50, MSTORE: 0x52, JUMP: 0x56, JUMPI: 0x57, JUMPDEST: 0x5b,
+  POP: 0x50, MLOAD: 0x51, MSTORE: 0x52, JUMP: 0x56, JUMPI: 0x57, JUMPDEST: 0x5b,
   DUP1: 0x80, DUP2: 0x81, DUP3: 0x82, DUP5: 0x84, SWAP1: 0x90,
-  RETURN: 0xf3, STATICCALL: 0xfa,
+  RETURN: 0xf3, STATICCALL: 0xfa, REVERT: 0xfd,
 };
 
 const p = (value: number | bigint, bytes = 1): Item => ({ push: BigInt(value), bytes });
 
-/** The program (stack effects in the comments, top of stack last). */
-const PROGRAM: readonly Item[] = [
-  // The block as the call sees it, words 0 to 8, at memory 0x80 to 0x19f.
-  'CHAINID', p(0x80), 'MSTORE',
-  p(1), 'NUMBER', 'SUB', 'BLOCKHASH', p(0xa0), 'MSTORE', // BLOCKHASH(NUMBER - 1)
-  'NUMBER', p(0xc0), 'MSTORE',
-  'TIMESTAMP', p(0xe0), 'MSTORE',
-  'BASEFEE', p(0x100, 2), 'MSTORE',
-  'COINBASE', p(0x120, 2), 'MSTORE',
-  'PREVRANDAO', p(0x140, 2), 'MSTORE',
-  'GASLIMIT', p(0x160, 2), 'MSTORE',
-  'BLOBBASEFEE', p(0x180, 2), 'MSTORE',
+/** The query loop and the return, shared by both programs (stack effects in the comments, top of stack last). */
+const QUERIES: readonly Item[] = [
   // Word 9: the user's coin.
   p(0), 'CALLDATALOAD', 'BALANCE', p(0x1a0, 2), 'MSTORE',
   // out = 0x1c0, where query k's 4 words go (0x1c0 + 0x80k); off = 0x20, query k's 7 calldata words (0x20 + 0xe0k).
@@ -83,15 +84,78 @@ const PROGRAM: readonly Item[] = [
   'POP', p(0x80), 'SWAP1', 'SUB', p(0x80), 'RETURN',
 ];
 
-/** Assembles `items`: labels resolve to one-byte jump targets, each of which must be a JUMPDEST. Exported for tests. */
+/** The program (stack effects in the comments, top of stack last). */
+const PROGRAM: readonly Item[] = [
+  // The block as the call sees it, words 0 to 8, at memory 0x80 to 0x19f.
+  'CHAINID', p(0x80), 'MSTORE',
+  p(1), 'NUMBER', 'SUB', 'BLOCKHASH', p(0xa0), 'MSTORE', // BLOCKHASH(NUMBER - 1)
+  'NUMBER', p(0xc0), 'MSTORE',
+  'TIMESTAMP', p(0xe0), 'MSTORE',
+  'BASEFEE', p(0x100, 2), 'MSTORE',
+  'COINBASE', p(0x120, 2), 'MSTORE',
+  'PREVRANDAO', p(0x140, 2), 'MSTORE',
+  'GASLIMIT', p(0x160, 2), 'MSTORE',
+  'BLOBBASEFEE', p(0x180, 2), 'MSTORE',
+  ...QUERIES,
+];
+
+/** ArbSys, Nitro's system precompile, and the two functions the Arbitrum reader calls. */
+export const ARBSYS_ADDRESS = '0x0000000000000000000000000000000000000064';
+export const ARBSYS_SELECTORS = Object.freeze({ arbBlockNumber: '0xa3b1b31d', arbBlockHash: '0x2b407a82' });
+
+/**
+ * A STATICCALL to ArbSys with the selector word and the argument already at memory 0x00 (`argsSize` bytes), its 32-byte
+ * answer written to `out`; reverts the whole reader unless it succeeded with exactly 32 bytes.
+ */
+const arbSysCall = (argsSize: number, out: number): Item[] => [
+  p(0x20), p(out, 2), p(argsSize), p(0), p(0x64), p(ARBSYS_CALL_GAS, 3), 'STATICCALL', //  [success]
+  'RETURNDATASIZE', p(0x20), 'EQ', 'AND', 'ISZERO', { to: 'fail' }, 'JUMPI', //           []
+];
+
+/** The Arbitrum program: the same layout, words 1, 2 and 8 read as the header above says. */
+const ARBITRUM_PROGRAM: readonly Item[] = [
+  'CHAINID', p(0x80), 'MSTORE',
+  // Word 8: ArbSys.arbBlockNumber(), the simulated L2 block's number.
+  p(0xa3b1b31d, 4), p(0xe0), 'SHL', p(0), 'MSTORE',
+  ...arbSysCall(4, 0x180),
+  // Word 1: ArbSys.arbBlockHash(arbBlockNumber() - 1), the base block's hash.
+  p(0x2b407a82, 4), p(0xe0), 'SHL', p(0), 'MSTORE',
+  p(1), p(0x180, 2), 'MLOAD', 'SUB', p(0x04), 'MSTORE',
+  ...arbSysCall(0x24, 0xa0),
+  // Word 2: NUMBER, the L1 block number. Words 3 to 7 as on every chain.
+  'NUMBER', p(0xc0), 'MSTORE',
+  'TIMESTAMP', p(0xe0), 'MSTORE',
+  'BASEFEE', p(0x100, 2), 'MSTORE',
+  'COINBASE', p(0x120, 2), 'MSTORE',
+  'PREVRANDAO', p(0x140, 2), 'MSTORE',
+  'GASLIMIT', p(0x160, 2), 'MSTORE',
+  ...QUERIES,
+  { label: 'fail' },
+  'JUMPDEST',
+  p(0), p(0), 'REVERT',
+];
+
+/**
+ * Assembles `items`: labels resolve to jump targets, each of which must be a JUMPDEST. A target is pushed in one byte
+ * (PUSH1) when every label of the program is under 0x100, else every one in two (PUSH2). Exported for tests.
+ */
 export function assemble(items: readonly Item[]): Uint8Array {
-  const labels = new Map<string, number>();
-  let at = 0;
-  for (const it of items) {
-    if (typeof it === 'string') at += 1;
-    else if ('label' in it) labels.set(it.label, at);
-    else if ('to' in it) at += 2;
-    else at += 1 + it.bytes;
+  const layout = (width: number): Map<string, number> => {
+    const labels = new Map<string, number>();
+    let at = 0;
+    for (const it of items) {
+      if (typeof it === 'string') at += 1;
+      else if ('label' in it) labels.set(it.label, at);
+      else if ('to' in it) at += 1 + width;
+      else at += 1 + it.bytes;
+    }
+    return labels;
+  };
+  let width = 1;
+  let labels = layout(1);
+  if ([...labels.values()].some((v) => v > 0xff)) {
+    width = 2;
+    labels = layout(2);
   }
   const out: number[] = [];
   for (const it of items) {
@@ -103,8 +167,9 @@ export function assemble(items: readonly Item[]): Uint8Array {
       if (items[items.indexOf(it) + 1] !== 'JUMPDEST') throw new Error(`label ${it.label} is not at a JUMPDEST`);
     } else if ('to' in it) {
       const target = labels.get(it.to);
-      if (target === undefined || target > 0xff) throw new Error(`bad label ${it.to}`);
-      out.push(0x60, target);
+      if (target === undefined || target > 0xffff) throw new Error(`bad label ${it.to}`);
+      if (width === 1) out.push(0x60, target);
+      else out.push(0x61, target >> 8, target & 0xff);
     } else {
       if (it.bytes < 1 || it.bytes > 32 || it.push < 0n || it.push >= 1n << BigInt(8 * it.bytes)) throw new Error('bad push');
       out.push(0x5f + it.bytes);
@@ -116,6 +181,10 @@ export function assemble(items: readonly Item[]): Uint8Array {
 
 /** The reader's runtime code, `0x` hex. */
 export const READER_CODE: string = toHex0x(assemble(PROGRAM));
+/** The Arbitrum reader's runtime code, `0x` hex. */
+export const ARBITRUM_READER_CODE: string = toHex0x(assemble(ARBITRUM_PROGRAM));
+/** The reader's code for a chain of `family`. */
+export const readerCode = (family: ChainFamily): string => (family === 'arbitrum' ? ARBITRUM_READER_CODE : READER_CODE);
 
 /** Words before the queries' answers. */
 export const READER_HEADER_WORDS = 10;
@@ -205,7 +274,9 @@ export function readerInput(user: string, queries: readonly ReadQuery[]): string
 /** What one reader call saw. */
 export interface Reading {
   readonly chainId: bigint;
+  /** Word 1: BLOCKHASH(NUMBER - 1); on Arbitrum ArbSys.arbBlockHash(arbBlockNumber() - 1). */
   readonly parentHash: string;
+  /** Word 2: NUMBER (on Arbitrum the L1 block number). */
   readonly number: bigint;
   readonly timestamp: bigint;
   readonly baseFee: bigint;
@@ -214,8 +285,13 @@ export interface Reading {
   /** `0x` + 64 hex. */
   readonly prevRandao: string;
   readonly gasLimit: bigint;
-  /** BLOBBASEFEE inside the EVM (not overridden: checked non-zero and the same before and after). */
-  readonly blobBaseFee: bigint;
+  /**
+   * Word 8: BLOBBASEFEE inside the EVM (not overridden: checked non-zero and the same before and after); null on
+   * Arbitrum, where the word is `arbBlockNumber`.
+   */
+  readonly blobBaseFee: bigint | null;
+  /** Word 8 on Arbitrum: ArbSys.arbBlockNumber(), the simulated L2 block's number; null on every other chain. */
+  readonly arbBlockNumber: bigint | null;
   readonly native: bigint;
   /**
    * One per query, in order: its answer's words (1 for a 32-byte answer, 3 for Permit2's), or null when the call failed
@@ -224,8 +300,11 @@ export interface Reading {
   readonly answers: readonly (readonly bigint[] | null)[];
 }
 
-/** Reads the reader's return data for `queries`; null unless it is exactly the expected shape. */
-export function parseReading(returnData: string, queries: readonly ReadQuery[]): Reading | null {
+/**
+ * Reads the reader's return data for `queries` on a chain of `family` (word 8 is BLOBBASEFEE, or on Arbitrum
+ * `arbBlockNumber`); null unless it is exactly the expected shape.
+ */
+export function parseReading(returnData: string, queries: readonly ReadQuery[], family: ChainFamily = 'ethereum'): Reading | null {
   const words = READER_HEADER_WORDS + ANSWER_WORDS * queries.length;
   if (!/^0x[0-9a-fA-F]*$/u.test(returnData) || returnData.length !== 2 + 64 * words) return null;
   const hex = (i: number) => returnData.slice(2 + 64 * i, 2 + 64 * (i + 1)).toLowerCase();
@@ -253,7 +332,8 @@ export function parseReading(returnData: string, queries: readonly ReadQuery[]):
     coinbase: `0x${coinbase.slice(24)}`,
     prevRandao: `0x${hex(6)}`,
     gasLimit: at(7),
-    blobBaseFee: at(8),
+    blobBaseFee: family === 'arbitrum' ? null : at(8),
+    arbBlockNumber: family === 'arbitrum' ? at(8) : null,
     native: at(9),
     answers,
   };

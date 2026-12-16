@@ -7,8 +7,8 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
-import { HARMLESS_NOTES, MAX_READER_GAS, MAX_TX_GAS, PERMIT2_ADDRESS, PREVIEW_CANDIDATE_CHAINS, PREVIEW_CHAINS } from '@hana-id/core/evm-preview';
-import { BURN_ADDRESS, GAS_BURN_ADDRESS, GAS_BURN_CODE, GAS_CAP_STEP, GAS_LEFT_ADDRESS, GAS_LEFT_CODE, GAS_LEFT_EXECUTION, PERMIT2_CODE_HASHES, REPLAY_BLOCKS, type ReplayTx, corsCheck, describeFeeRun, describeGasCap, describeGasCapInfo, describeGasPool, describeHarmlessNote, describePermit2, describeReplay, describeRun, evmPreviewProbe, evmPreviewProbeCli, gasCapCalls, gasCapParams, gasPoolCalls, probeTx, replayParams } from '../lib/evm-preview-probe.ts';
+import { ARBITRUM_SEQUENCER, HARMLESS_NOTES, PERMIT2_PINS_AWAITING_SECOND_PERSON, MAX_BLOCK_GAP, MAX_READER_GAS, MAX_TX_GAS, PERMIT2_ADDRESS, PREVIEW_CANDIDATE_CHAINS, PREVIEW_CHAINS, maxReaderGas } from '@hana-id/core/evm-preview';
+import { ARBGASINFO_ADDRESS, BURN_ADDRESS, REPLAY_HEAD_EVERY, REPLAY_MAX_LAG, GAP_SAMPLES, L1_PRICE_SELECTOR, PROBE_DATA_BYTES, PROBE_DATA_GAS, describeDataRun, describeGap, describeL1Price, describeMiner, probeData, GAS_BURN_ADDRESS, GAS_BURN_CODE, GAS_CAP_STEP, GAS_LEFT_ADDRESS, GAS_LEFT_CODE, GAS_LEFT_EXECUTION, PERMIT2_CODE_HASHES, REPLAY_BLOCKS, type ReplayTx, corsCheck, describeFeeRun, describeGasCap, describeGasCapInfo, describeGasPool, describeHarmlessNote, describePermit2, describeReplay, describeRun, evmPreviewProbe, evmPreviewProbeCli, gasCapCalls, gasCapParams, gasPoolCalls, probeTx, replayParams } from '../lib/evm-preview-probe.ts';
 import { CliError } from '../lib/cli.ts';
 import { type Anvil, FOUNDRY_MISSING, startAnvil } from './anvil.ts';
 
@@ -38,9 +38,19 @@ describe('evm-preview-probe: arguments', () => {
     for (const bad of ['https://auth.example/', 'https://auth.example/x', 'http://auth.example', 'auth.example']) await expect(evmPreviewProbeCli(['--chain', '84532', '--rpc', 'https://a.example', '--rpc', 'https://b.example', '--origin', bad], log)).rejects.toThrow(/--origin/u);
   });
 
-  it('its transactions: zero value, no data, the burn address to itself; no fee, or the base fee and no tip', () => {
+  it('its transactions: zero value, the burn address to itself; no fee, the base fee and no tip, a tip, or data', () => {
     expect(probeTx(BASE_SEPOLIA)).toMatchObject({ to: BURN_ADDRESS, value: 0n, data: '0x', maxFeePerGas: 0n, maxPriorityFeePerGas: 0n, chainId: 84532n });
     expect(probeTx(BASE_SEPOLIA, 7n)).toMatchObject({ to: BURN_ADDRESS, value: 0n, data: '0x', maxFeePerGas: 7n, maxPriorityFeePerGas: 0n, maxFeeWei: 7n * 30_000n });
+    expect(probeTx(BASE_SEPOLIA, 14n, 7n)).toMatchObject({ to: BURN_ADDRESS, value: 0n, data: '0x', maxFeePerGas: 14n, maxPriorityFeePerGas: 7n, gasLimit: 30_000n });
+    const d = probeData();
+    expect(probeTx(BASE_SEPOLIA, 7n, 0n, d)).toMatchObject({ to: BURN_ADDRESS, value: 0n, data: d, maxPriorityFeePerGas: 0n, gasLimit: PROBE_DATA_GAS, maxFeeWei: 7n * PROBE_DATA_GAS, selector: d.slice(0, 10) });
+    // The data: PROBE_DATA_BYTES bytes, none zero, the same every run, and not one byte repeated (it doesn't compress
+    // to nothing, so a fee by the transaction's compressed size grows with it).
+    expect(d).toMatch(/^0x(?:[0-9a-f]{2})+$/u);
+    expect((d.length - 2) / 2).toBe(PROBE_DATA_BYTES);
+    expect(d.slice(2).match(/../gu)?.includes('00')).toBe(false);
+    expect(new Set(d.slice(2).match(/../gu)).size).toBeGreaterThan(200);
+    expect(probeData()).toBe(d);
   });
 
   it('CORS (review L4 of PR 265): the preflight and the POST must both allow the window’s origin', async () => {
@@ -85,7 +95,38 @@ describe('evm-preview-probe: arguments', () => {
     const coin = (before: bigint, after: bigint, fee: bigint) => ({ kind: 'ok' as const, permissions: [], items: [], counts: [], baseBlock: 1n, gasUsed: 21000n, feePaidWei: fee, deltas: [{ asset: { kind: 'native' as const }, before, after }] });
     expect(describeFeeRun(coin(100n, 90n, 10n)).ok).toBe(true);
     expect(describeFeeRun(coin(100n, 89n, 10n)).ok).toBe(false); // an L1 fee the engine doesn't count
+    expect(describeFeeRun(coin(100n, 89n, 10n)).line).toMatch(/a charge it doesn't count/u);
     expect(describeFeeRun(coin(100n, 100n, 0n)).ok).toBe(false); // the base fee override not applied
+    // Less than counted (a chain that stops collecting tips): a fail, said as such.
+    expect(describeFeeRun(coin(100n, 91n, 10n))).toEqual({ ok: false, line: expect.stringMatching(/fell by 9 wei where the engine counts a fee of 10 \(less than counted: a tip the chain doesn't collect/u) });
+  });
+
+  it('the data run: the fee check, and on an Arbitrum chain the gas above 21,000 and 16 a byte, the L1 data fee charged as gas', () => {
+    const run = (gasUsed: bigint, fell: bigint, fee: bigint) => ({ kind: 'ok' as const, permissions: [], items: [], counts: [], baseBlock: 1n, gasUsed, feePaidWei: fee, deltas: [{ asset: { kind: 'native' as const }, before: 1000n, after: 1000n - fell }] });
+    const intrinsic = 21_000n + 16n * BigInt(PROBE_DATA_BYTES);
+    expect(describeDataRun(run(intrinsic + 554n, 10n, 10n), 'arbitrum')).toEqual({ ok: true, line: expect.stringMatching(/exactly what left the account; L1 data gas in the run: 554 \(the gas above 21,000 and 16 a byte\)$/u) });
+    expect(describeDataRun(run(intrinsic + 554n, 10n, 10n), 'ethereum').line).not.toMatch(/L1 data gas/u);
+    expect(describeDataRun(run(intrinsic, 11n, 10n), 'arbitrum').ok).toBe(false);
+    expect(describeDataRun({ kind: 'unavailable', why: 'malformed' }, 'arbitrum')).toEqual({ ok: false, line: 'unavailable (malformed)' });
+  });
+
+  it('the L1 data price line (Arbitrum): zero is "not exercised", said; a price is exercised; a broken or one-sided answer fails', () => {
+    const word = (n: bigint) => `0x${n.toString(16).padStart(64, '0')}`;
+    expect(describeL1Price([word(0n), word(0n)])).toEqual({ ok: true, exercised: false, line: 'L1 data fee: not exercised (the price is 0 today): the fee runs below could not show how a provider counts it' });
+    expect(describeL1Price([word(600_588n), word(600_590n)])).toEqual({ ok: true, exercised: true, line: 'L1 data fee: price 600588 and 600590 wei a unit (ArbGasInfo.getL1BaseFeeEstimate()): the fee runs below include it, charged as gas' });
+    expect(describeL1Price([word(0n), word(5n)]).ok).toBe(false);
+    for (const bad of ['0x', '0x01', `${word(1n)}00`, 'nope']) expect(describeL1Price([bad, word(1n)])).toMatchObject({ ok: false, exercised: false });
+    expect(ARBGASINFO_ADDRESS).toBe(`0x${'00'.repeat(19)}6c`);
+    expect(L1_PRICE_SELECTOR).toBe(`0x${bytesToHex(keccak_256(new TextEncoder().encode('getL1BaseFeeEstimate()'))).slice(0, 8)}`);
+  });
+
+  it('the gap and sequencer lines, for information', () => {
+    expect(describeGap([[10n, 12n], [15n, 14n]])).toBe(`block gap, for information: at most 2 block(s) between the two endpoints' latest in 2 reads (the engine allows ${MAX_BLOCK_GAP})`);
+    expect(describeGap([[10n, 10n + MAX_BLOCK_GAP + 1n]])).toMatch(/: over it, runs on these two would often be stale \(no estimate\)$/u);
+    expect(describeGap([])).toBe('block gap, for information: not read');
+    expect(GAP_SAMPLES).toBe(5);
+    expect(describeMiner(ARBITRUM_SEQUENCER.toUpperCase().replace('0X', '0x'))).toMatch(/is the sequencer/u);
+    expect(describeMiner('0x5555555555555555555555555555555555555555')).toMatch(/not the sequencer .*a block made from a delayed message/u);
   });
 
   it('D1102’s gas-cap case: its request in the engine’s shape, with no fee; a pass only when the call at the limit got all its gas and started as a real send does', () => {
@@ -233,19 +274,23 @@ describe('evm-preview-probe: arguments', () => {
     expect(describePermit2(OP_SEPOLIA, [code, code], { [OP_SEPOLIA]: hash })).toEqual({ ok: true, line: `Permit2: the known code (${hash})` });
   });
 
-  it('the Permit2 pins (2026-12-15): one per chain the preview covers, each the keccak-256 of the code read from the network', () => {
+  it('the Permit2 pins (2026-12-15; Arbitrum Sepolia’s candidate pin 2026-12-16): one per chain the preview covers, and the candidate’s, each the keccak-256 of the code read from the network', () => {
     expect(PERMIT2_CODE_HASHES).toEqual({
       11155111: '0x96d9f5c3f0fb0423426b7f970186235b7347027f4e5c19c40c412b7d97fc3751',
       84532: '0xdcde65555316946c298e4c60c6213eb5c3aeab4354d1f3fac5427236bcbb9ebe',
+      // A candidate's (probe only), awaiting the second person's re-derive (docs/operations.md).
+      421614: '0x055d90ff6146107f315c7c306b841138ec59c541a8e4e04df787c38ce400a1e4',
     });
     expect(Object.isFrozen(PERMIT2_CODE_HASHES)).toBe(true);
-    expect(Object.keys(PERMIT2_CODE_HASHES).map(Number).sort()).toEqual(Object.keys(PREVIEW_CHAINS).map(Number).sort());
+    // Every chain the preview covers has one; any other pin is a candidate's.
+    for (const id of Object.keys(PREVIEW_CHAINS)) expect(Object.hasOwn(PERMIT2_CODE_HASHES, id), id).toBe(true);
+    for (const id of Object.keys(PERMIT2_CODE_HASHES)) expect(Object.hasOwn(PREVIEW_CHAINS, id) || Object.hasOwn(PREVIEW_CANDIDATE_CHAINS, id), id).toBe(true);
     for (const [chain, pin] of Object.entries(PERMIT2_CODE_HASHES)) {
       expect(pin).toMatch(/^0x[0-9a-f]{64}$/u);
       const code = PERMIT2_CODE[Number(chain)]!;
       expect(`0x${bytesToHex(keccak_256(hexToBytes(code.slice(2))))}`).toBe(pin);
       // The probe passes the read code with the default pins, and only on its own chain.
-      expect(describePermit2(Number(chain), [code, code.toUpperCase().replace('0X', '0x')])).toEqual({ ok: true, line: `Permit2: the known code (${pin})` });
+      expect(describePermit2(Number(chain), [code, code.toUpperCase().replace('0X', '0x')])).toEqual({ ok: true, line: PERMIT2_PINS_AWAITING_SECOND_PERSON.includes(Number(chain)) ? `Permit2: the code one person pinned (${pin}), awaiting the second person's re-derive (docs/operations.md "Permit2 code hash pins"): the chain can't be switched on until then` : `Permit2: the known code (${pin})` });
       const other = Number(chain) === BASE_SEPOLIA ? SEPOLIA : BASE_SEPOLIA;
       expect(describePermit2(other, [code, code]).ok).toBe(false);
     }
@@ -267,6 +312,19 @@ describe('evm-preview-probe: arguments', () => {
     };
     expect(PERMIT2_CODE[SEPOLIA]).not.toBe(PERMIT2_CODE[BASE_SEPOLIA]);
     expect(blanked(SEPOLIA)).toBe(blanked(BASE_SEPOLIA));
+    // Arbitrum Sepolia's (the candidate pin's code): the same Permit2, its own chain id and domain separator.
+    expect(blanked(421614)).toBe(blanked(BASE_SEPOLIA));
+  });
+
+  it('a pin awaiting the second person’s re-derive (Arbitrum Sepolia’s): the code matching it passes, and the line says it awaits, never "the known code"', () => {
+    const code = PERMIT2_CODE[421614]!;
+    const pin = PERMIT2_CODE_HASHES[421614]!;
+    const awaits = { ok: true, line: `Permit2: the code one person pinned (${pin}), awaiting the second person's re-derive (docs/operations.md "Permit2 code hash pins"): the chain can't be switched on until then` };
+    expect(describePermit2(421614, [code, code])).toEqual(awaits);
+    expect(describePermit2(421614, [code, code], PERMIT2_CODE_HASHES, [])).toEqual({ ok: true, line: `Permit2: the known code (${pin})` });
+    // Other code still fails, and a chain off the list still reads "the known code".
+    expect(describePermit2(421614, [PERMIT2_CODE[BASE_SEPOLIA]!, PERMIT2_CODE[BASE_SEPOLIA]!]).ok).toBe(false);
+    expect(describePermit2(BASE_SEPOLIA, [PERMIT2_CODE[BASE_SEPOLIA]!, PERMIT2_CODE[BASE_SEPOLIA]!]).line).toMatch(/^Permit2: the known code/u);
   });
 });
 
@@ -315,18 +373,25 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
     const unfunded: string[] = [];
     // A local node has no Permit2: against the real pins (84532 is pinned) that fails (review of PR 423) ...
     const pinnedEmpty: string[] = [];
-    expect(await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => pinnedEmpty.push(l) })).toBe(1);
+    expect(await evmPreviewProbe({ gapIntervalMs: 10, chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => pinnedEmpty.push(l) })).toBe(1);
     expect(pinnedEmpty.join('\n')).toContain(`Permit2: no code at its address, expected ${PERMIT2_CODE_HASHES[BASE_SEPOLIA]}`);
     // ... and without a pin for the chain it is harmless, said; the other checks run as they would.
-    expect(await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => unfunded.push(l), permit2Hashes: {} })).toBe(0);
+    expect(await evmPreviewProbe({ gapIntervalMs: 10, chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => unfunded.push(l), permit2Hashes: {} })).toBe(0);
     expect(unfunded.join('\n')).toContain('base fee: not tried (the burn address holds too little coin on this chain to pay it)');
     expect(unfunded.join('\n')).toContain('Permit2: no code at its address on this chain');
     // Funded (on these local nodes only), both checks run.
     for (const node of [a, b]) await node.rpc('anvil_setBalance', [BURN_ADDRESS, `0x${(10n ** 18n).toString(16)}`]);
-    const code = await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, record: dir, log: (l) => lines.push(l), fetchImpl, permit2Hashes: {} });
+    const code = await evmPreviewProbe({ gapIntervalMs: 10, chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, record: dir, log: (l) => lines.push(l), fetchImpl, permit2Hashes: {} });
     expect(lines.join('\n')).toContain(`${new URL(a.url).origin}: CORS ok for ${ORIGIN}`);
     expect(lines.join('\n')).toContain('no fee, both together: ok');
     expect(lines.join('\n')).toMatch(/base fee [1-9][0-9]* wei, both together: ok: block [0-9]+, gas 21000, fee [1-9][0-9]* wei, exactly what left the account/u);
+    // The tipped run: the coin falls by the base fee and the tip, as counted.
+    expect(lines.join('\n')).toMatch(/base fee ([1-9][0-9]*) wei and a tip of \1 wei, both together: ok: block [0-9]+, gas 21000, fee [1-9][0-9]* wei, exactly what left the account/u);
+    // The data run: the fee exactly what left (anvil charges Prague's calldata floor, 21,000 + 40 a byte here); no L1
+    // line off Arbitrum.
+    expect(lines.join('\n')).toMatch(new RegExp(`base fee [1-9][0-9]* wei and ${PROBE_DATA_BYTES} bytes of data, both together: ok: block [0-9]+, gas ${21_000 + 40 * PROBE_DATA_BYTES}, fee [1-9][0-9]* wei, exactly what left the account \\(`, 'u'));
+    expect(lines.join('\n')).not.toMatch(/L1 data/u);
+    expect(lines.join('\n')).toMatch(/^block gap, for information: at most [0-9]+ block\(s\) between the two endpoints' latest in 5 reads \(the engine allows 8\)$/mu);
     expect(lines.at(-1)).toBe('result: both endpoints support the preview on this chain');
     expect(code).toBe(0);
     // D1102's gas checks on each endpoint: anvil gives a call all the gas it asks for, starting as a real send (21,000
@@ -354,14 +419,17 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
     expect(lines.join('\n')).toContain(`harmless note WETH9 (0x4200000000000000000000000000000000000006): the known code (${HARMLESS_NOTES[BASE_SEPOLIA]?.[0]?.codeHash})`);
     const fees = new Set<string>();
     for (const s of sent) {
-      const sim = JSON.parse(s) as { method: string; params: [{ blockStateCalls: { blockOverrides: { baseFeePerGas: string }; calls: { from: string; to: string; value: string; maxFeePerGas: string }[] }[] }] };
+      const sim = JSON.parse(s) as { method: string; params: [{ blockStateCalls: { blockOverrides: { baseFeePerGas: string }; calls: { from: string; to: string; value: string; maxFeePerGas: string; maxPriorityFeePerGas: string; input: string }[] }[] }] };
       if (sim.method !== 'eth_simulateV1') continue;
       const block = sim.params[0].blockStateCalls[0];
       // D1102's gas-cap case: its own calls (checked in its own test).
       // D1102's gas requests and replays: their own calls (checked in their own tests).
       if (block?.calls.length !== 3 || block.calls[0]?.to === GAS_BURN_ADDRESS) continue;
       const user = block?.calls[1];
-      expect(user).toMatchObject({ from: BURN_ADDRESS.toLowerCase(), to: BURN_ADDRESS.toLowerCase(), value: '0x0', input: '0x', maxPriorityFeePerGas: '0x0' });
+      expect(user).toMatchObject({ from: BURN_ADDRESS.toLowerCase(), to: BURN_ADDRESS.toLowerCase(), value: '0x0' });
+      // No data, or the data run's; no tip, or the tipped run's (half its fee cap).
+      expect(['0x', probeData()]).toContain(user?.input);
+      expect(user?.maxPriorityFeePerGas === '0x0' || BigInt(user?.maxPriorityFeePerGas ?? 0) * 2n === BigInt(user?.maxFeePerGas ?? 0)).toBe(true);
       fees.add(`${user?.maxFeePerGas} ${block?.blockOverrides.baseFeePerGas}`);
     }
     // The no-fee run (base fee override 0) and the base-fee run (a non-zero override, equal to the transaction's cap
@@ -387,25 +455,63 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
     try {
       for (const node of [a, b]) await node.rpc('anvil_setCode', [PERMIT2_ADDRESS, TOKEN_CODE]);
       const wrong: string[] = [];
-      expect(await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => wrong.push(l) })).toBe(1);
+      expect(await evmPreviewProbe({ gapIntervalMs: 10, chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => wrong.push(l) })).toBe(1);
       expect(wrong.join('\n')).toContain(`Permit2: code hash ${hash}, expected ${PERMIT2_CODE_HASHES[BASE_SEPOLIA]}: not the known Permit2`);
       const lines: string[] = [];
-      expect(await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => lines.push(l), permit2Hashes: {} })).toBe(1);
+      expect(await evmPreviewProbe({ gapIntervalMs: 10, chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => lines.push(l), permit2Hashes: {} })).toBe(1);
       expect(lines.join('\n')).toContain(`Permit2: code hash ${hash} (both endpoints) is not pinned for chain 84532 yet`);
       const pinned: string[] = [];
-      expect(await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => pinned.push(l), permit2Hashes: { [BASE_SEPOLIA]: hash } })).toBe(0);
+      expect(await evmPreviewProbe({ gapIntervalMs: 10, chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => pinned.push(l), permit2Hashes: { [BASE_SEPOLIA]: hash } })).toBe(0);
       expect(pinned.join('\n')).toContain(`Permit2: the known code (${hash})`);
       await b.rpc('anvil_setCode', [PERMIT2_ADDRESS, '0x']);
       const one: string[] = [];
-      expect(await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => one.push(l), permit2Hashes: { [BASE_SEPOLIA]: hash } })).toBe(1);
+      expect(await evmPreviewProbe({ gapIntervalMs: 10, chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => one.push(l), permit2Hashes: { [BASE_SEPOLIA]: hash } })).toBe(1);
       expect(one.join('\n')).toContain('Permit2: the two endpoints return different code at its address');
       // Base Sepolia's real Permit2 code (the fixture) on both nodes passes against the committed pin.
       for (const node of [a, b]) await node.rpc('anvil_setCode', [PERMIT2_ADDRESS, PERMIT2_CODE[BASE_SEPOLIA]]);
       const real: string[] = [];
-      expect(await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => real.push(l) })).toBe(0);
+      expect(await evmPreviewProbe({ gapIntervalMs: 10, chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => real.push(l) })).toBe(0);
       expect(real.join('\n')).toContain(`Permit2: the known code (${PERMIT2_CODE_HASHES[BASE_SEPOLIA]})`);
     } finally {
       for (const node of [a, b]) await node.rpc('anvil_setCode', [PERMIT2_ADDRESS, '0x']);
+    }
+  });
+
+  it('the transfer search follows the head: once the chain is more than REPLAY_MAX_LAG blocks past the block being read, it starts again from the head (blocks read once only), so a provider keeping only recent state can replay what it finds', async () => {
+    const c = await startAnvil({ chainId: BASE_SEPOLIA, args: GAS_LIMIT });
+    await plainTransfers(c);
+    const d = await startAnvil({ chainId: BASE_SEPOLIA, args: [...GAS_LIMIT, '--fork-url', c.url] }).catch(async (e: unknown) => {
+      await c.stop();
+      throw e;
+    });
+    try {
+      // Ten empty blocks above the transfers, then, at the search's first look at the head, 40 more on the first node
+      // (the chain moving on while the search reads).
+      await c.rpc('anvil_mine', ['0xa']);
+      const start = BigInt(await c.rpc<string>('eth_blockNumber', []));
+      const read: bigint[] = [];
+      let heads = 0;
+      const moving: typeof fetch = async (url, init) => {
+        if (String(url).startsWith(c.url) && typeof init?.body === 'string') {
+          const body = JSON.parse(init.body) as { method: string; params: unknown[] };
+          if (body.method === 'eth_blockNumber' && ++heads === 2) await c.rpc('anvil_mine', ['0x28']);
+          if (body.method === 'eth_getBlockByNumber' && body.params[1] === true) read.push(BigInt(body.params[0] as string));
+        }
+        return fetch(url, init);
+      };
+      const lines: string[] = [];
+      await evmPreviewProbe({ gapIntervalMs: 10, chainId: BASE_SEPOLIA, rpcs: [c.url, d.url], origin: ORIGIN, log: (l) => lines.push(l), fetchImpl: moving, permit2Hashes: {} });
+      // The first REPLAY_HEAD_EVERY blocks from the first head, then the new head and down, then below the first ones.
+      const first = Array.from({ length: REPLAY_HEAD_EVERY }, (_, k) => start - BigInt(k));
+      expect(read.slice(0, REPLAY_HEAD_EVERY)).toEqual(first);
+      expect(read[REPLAY_HEAD_EVERY]).toBe(start + 40n);
+      expect(new Set(read).size).toBe(read.length);
+      expect(read).toContain(1n);
+      expect(lines).toContain(`${new URL(c.url).origin}: intrinsic gas: ok, 2 real transfer(s) replayed, each charged exactly as on the chain (21000, 21000)`);
+      expect(lines).toContain(`${new URL(d.url).origin}: intrinsic gas: ok, 2 real transfer(s) replayed, each charged exactly as on the chain (21000, 21000)`);
+      expect(REPLAY_MAX_LAG).toBe(24n);
+    } finally {
+      await Promise.all([c.stop(), d.stop()]);
     }
   });
 
@@ -421,7 +527,7 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
       // OP Sepolia's listed USDC (core known-tokens.ts), a token's code on both nodes.
       for (const node of [c, d]) await node.rpc('anvil_setCode', ['0x5fd84259d66Cd46123540766Be93DFE6D43130D7', TOKEN_CODE]);
       const none: string[] = [];
-      expect(await evmPreviewProbe({ chainId: OP_SEPOLIA, rpcs: [c.url, d.url], origin: ORIGIN, log: (l) => none.push(l) })).toBe(1);
+      expect(await evmPreviewProbe({ gapIntervalMs: 10, chainId: OP_SEPOLIA, rpcs: [c.url, d.url], origin: ORIGIN, log: (l) => none.push(l) })).toBe(1);
       expect(none.join('\n')).toContain(`chain ${OP_SEPOLIA} is a candidate: the preview doesn't run there yet`);
       expect(none.join('\n')).toContain('a chain without Permit2 is left out of the preview');
       // The simulation itself ran on the candidate.
@@ -430,11 +536,11 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
       const hash = `0x${bytesToHex(keccak_256(hexToBytes(code.slice(2))))}`;
       for (const node of [c, d]) await node.rpc('anvil_setCode', [PERMIT2_ADDRESS, code]);
       const unpinned: string[] = [];
-      expect(await evmPreviewProbe({ chainId: OP_SEPOLIA, rpcs: [c.url, d.url], origin: ORIGIN, log: (l) => unpinned.push(l) })).toBe(1);
+      expect(await evmPreviewProbe({ gapIntervalMs: 10, chainId: OP_SEPOLIA, rpcs: [c.url, d.url], origin: ORIGIN, log: (l) => unpinned.push(l) })).toBe(1);
       expect(unpinned.join('\n')).toContain(`code hash ${hash} (both endpoints) is not pinned for chain ${OP_SEPOLIA} yet`);
       // Pinned but the fee check not tried (the burn address can't pay): a candidate fails (security review of PR 455).
       const owed: string[] = [];
-      expect(await evmPreviewProbe({ chainId: OP_SEPOLIA, rpcs: [c.url, d.url], origin: ORIGIN, log: (l) => owed.push(l), permit2Hashes: { [OP_SEPOLIA]: hash } })).toBe(1);
+      expect(await evmPreviewProbe({ gapIntervalMs: 10, chainId: OP_SEPOLIA, rpcs: [c.url, d.url], origin: ORIGIN, log: (l) => owed.push(l), permit2Hashes: { [OP_SEPOLIA]: hash } })).toBe(1);
       expect(owed.join('\n')).toContain('base fee: not tried');
       expect(owed.join('\n')).toContain('base fee: required on a candidate chain');
       expect(owed.at(-1)).toBe('result: 1 check(s) failed: see above');
@@ -442,8 +548,81 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
       // an L1 data fee in the simulation, which the engine doesn't count: a fail there keeps the chain out.)
       for (const node of [c, d]) await node.rpc('anvil_setBalance', [BURN_ADDRESS, `0x${(10n ** 18n).toString(16)}`]);
       const pinned: string[] = [];
-      expect(await evmPreviewProbe({ chainId: OP_SEPOLIA, rpcs: [c.url, d.url], origin: ORIGIN, log: (l) => pinned.push(l), permit2Hashes: { [OP_SEPOLIA]: hash } })).toBe(0);
+      expect(await evmPreviewProbe({ gapIntervalMs: 10, chainId: OP_SEPOLIA, rpcs: [c.url, d.url], origin: ORIGIN, log: (l) => pinned.push(l), permit2Hashes: { [OP_SEPOLIA]: hash } })).toBe(0);
       expect(pinned.at(-1), pinned.join('\n')).toBe('result: both endpoints support the preview on this chain');
+    } finally {
+      await Promise.all([c.stop(), d.stop()]);
+    }
+  });
+
+  it('the candidate Arbitrum Sepolia, on a Nitro stand-in over anvil: the Arbitrum reader runs, the L1 price line says whether the L1 data fee was exercised, and a zero price is carried into the result', async () => {
+    const ARB = 421614;
+    // The stand-in (anvil is not Nitro): ArbSys at 0x64 answering arbBlockNumber() with NUMBER and arbBlockHash(n)
+    // with BLOCKHASH(n); ArbGasInfo at 0x6c answering getL1BaseFeeEstimate() with `price`; headers with an
+    // l1BlockNumber (the number + 1, what NUMBER reads in the simulated block here); prevRandao 1 sent with each
+    // simulation (Nitro reads 1 itself); receipts with gasUsedForL1 0.
+    const ARBSYS_STANDIN = '0x60003560e01c8063a3b1b31d14601e57632b407a821460285760006000fd5b4360005260206000f35b6004354060005260206000f3';
+    const gasInfo = (price: number) => `0x62${price.toString(16).padStart(6, '0')}60005260206000f3`;
+    const nitro: typeof fetch = async (url, init) => {
+      if (typeof init?.body !== 'string') return fetch(url, init);
+      const req = JSON.parse(init.body) as { method: string; params: [{ blockStateCalls?: { blockOverrides: Record<string, string> }[] }] };
+      if (req.method === 'eth_simulateV1') for (const b of req.params[0].blockStateCalls ?? []) b.blockOverrides.prevRandao = `0x${'0'.repeat(63)}1`;
+      const res = await fetch(url, { ...init, body: JSON.stringify(req) });
+      const answer = (await res.json()) as { result?: Record<string, unknown> | null };
+      if (req.method === 'eth_getBlockByNumber' && answer.result) answer.result.l1BlockNumber = `0x${(BigInt(answer.result.number as string) + 1n).toString(16)}`;
+      if (req.method === 'eth_getTransactionReceipt' && answer.result) answer.result.gasUsedForL1 = '0x0';
+      return new Response(JSON.stringify(answer), { status: res.status, headers: res.headers });
+    };
+    const c = await startAnvil({ chainId: ARB, args: GAS_LIMIT });
+    await plainTransfers(c);
+    const d = await startAnvil({ chainId: ARB, args: [...GAS_LIMIT, '--fork-url', c.url] }).catch(async (e: unknown) => {
+      await c.stop();
+      throw e;
+    });
+    try {
+      const code = PERMIT2_CODE[BASE_SEPOLIA] as string;
+      const hash = `0x${bytesToHex(keccak_256(hexToBytes(code.slice(2))))}`;
+      for (const node of [c, d]) {
+        // Arbitrum Sepolia's listed USDC (core known-tokens.ts), Permit2's code, ArbSys, a funded burn address.
+        await node.rpc('anvil_setCode', ['0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d', TOKEN_CODE]);
+        await node.rpc('anvil_setCode', [PERMIT2_ADDRESS, code]);
+        await node.rpc('anvil_setCode', ['0x0000000000000000000000000000000000000064', ARBSYS_STANDIN]);
+        await node.rpc('anvil_setBalance', [BURN_ADDRESS, `0x${(10n ** 18n).toString(16)}`]);
+      }
+      const probe = async (price: number) => {
+        for (const node of [c, d]) await node.rpc('anvil_setCode', [ARBGASINFO_ADDRESS, gasInfo(price)]);
+        const lines: string[] = [];
+        const exit = await evmPreviewProbe({ gapIntervalMs: 10, chainId: ARB, rpcs: [c.url, d.url], origin: ORIGIN, log: (l) => lines.push(l), fetchImpl: nitro, permit2Hashes: { [ARB]: hash } });
+        return { exit, lines, text: lines.join('\n') };
+      };
+      const zero = await probe(0);
+      expect(zero.exit, zero.text).toBe(0);
+      // The pin is on the list awaiting a second person's re-derive: said so.
+      expect(zero.lines).toContain(`Permit2: the code one person pinned (${hash}), awaiting the second person's re-derive (docs/operations.md "Permit2 code hash pins"): the chain can't be switched on until then`);
+      expect(zero.text).toContain(`chain ${ARB} is a candidate: the preview doesn't run there yet`);
+      expect(zero.lines).toContain('L1 data fee: not exercised (the price is 0 today): the fee runs below could not show how a provider counts it');
+      expect(zero.lines.at(-1)).toBe('result: both endpoints support the preview on this chain (the L1 data fee was not exercised: its price was 0)');
+      // The gas checks with the Arbitrum chain's limit and its larger reads.
+      for (const node of [c, d]) {
+        const at = new URL(node.url).origin;
+        expect(zero.lines).toContain(`${at}: gas cap: ok, a call asking for 32000000 (the chain's limit) got all of it, and started as a real send does: overhead 21002 (21000 intrinsic gas, 2 for GAS)`);
+        expect(zero.lines).toContain(`${at}: gas pool: ok, a read after a full read and a call at the chain's limit got all of its ${maxReaderGas('arbitrum')}`);
+      }
+      expect(zero.text).toContain('no fee, both together: ok');
+      expect(zero.text).toMatch(/base fee ([1-9][0-9]*) wei and a tip of \1 wei, both together: ok/u);
+      // The data run says the gas above 21,000 and 16 a byte: on anvil Prague's calldata floor (24,000 here; Nitro
+      // charged none of it on 2026-12-16, 37,554 gas for these bytes, 554 of them L1 data gas).
+      expect(zero.text).toMatch(new RegExp(`and ${PROBE_DATA_BYTES} bytes of data, both together: ok: .*exactly what left the account; L1 data gas in the run: 24000 \\(the gas above 21,000 and 16 a byte\\) \\(`, 'u'));
+      // anvil's blocks have no sequencer: said, for information.
+      expect(zero.text).toMatch(/^sequencer, for information: the latest block's miner is 0x[0-9a-f]{40}, not the sequencer/mu);
+      const priced = await probe(7);
+      expect(priced.exit, priced.text).toBe(0);
+      expect(priced.lines).toContain('L1 data fee: price 7 and 7 wei a unit (ArbGasInfo.getL1BaseFeeEstimate()): the fee runs below include it, charged as gas');
+      expect(priced.lines.at(-1)).toBe('result: both endpoints support the preview on this chain');
+      // Without the stand-in's l1BlockNumber the engine refuses every run: the reader's checks are on.
+      const plain: string[] = [];
+      expect(await evmPreviewProbe({ gapIntervalMs: 10, chainId: ARB, rpcs: [c.url, d.url], origin: ORIGIN, log: (l) => plain.push(l), permit2Hashes: { [ARB]: hash } })).toBe(1);
+      expect(plain.join('\n')).toContain('no fee, both together: unavailable (malformed)');
     } finally {
       await Promise.all([c.stop(), d.stop()]);
     }
@@ -463,7 +642,7 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
       return fetch(url, init);
     };
     const lines: string[] = [];
-    expect(await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => lines.push(l), fetchImpl: capping, permit2Hashes: {} })).toBe(1);
+    expect(await evmPreviewProbe({ gapIntervalMs: 10, chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => lines.push(l), fetchImpl: capping, permit2Hashes: {} })).toBe(1);
     expect(lines.join('\n')).toContain(`${new URL(a.url).origin}: gas cap: ok`);
     expect(lines.join('\n')).toContain(`${new URL(b.url).origin}: gas cap: a call asking for ${max} saw ${max - 400_000n - 21_002n}: this provider lowers a call's gas without saying so`);
     expect(lines.at(-1)).toBe('result: 1 check(s) failed: see above');
@@ -481,7 +660,7 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
       return fetch(url, init);
     };
     const pool: string[] = [];
-    expect(await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => pool.push(l), fetchImpl: smallPool, permit2Hashes: {} })).toBe(1);
+    expect(await evmPreviewProbe({ gapIntervalMs: 10, chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => pool.push(l), fetchImpl: smallPool, permit2Hashes: {} })).toBe(1);
     expect(pool).toContain(`${new URL(a.url).origin}: gas pool: ok, a read after a full read and a call at the chain's limit got all of its ${MAX_READER_GAS}`);
     expect(pool).toContain(`${new URL(b.url).origin}: gas pool: after a full read and a call asking for ${max}, a read asking for ${MAX_READER_GAS} saw ${MAX_READER_GAS - 1_000_000n - 21_002n}, not ${MAX_READER_GAS - 21_002n}: this provider's gas for one request is too small for the engine's round`);
     expect(pool.at(-1)).toBe('result: 1 check(s) failed: see above');
@@ -504,11 +683,11 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
       };
     };
     const always: string[] = [];
-    expect(await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => always.push(l), fetchImpl: refusing(99), permit2Hashes: {} })).toBe(1);
+    expect(await evmPreviewProbe({ gapIntervalMs: 10, chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => always.push(l), fetchImpl: refusing(99), permit2Hashes: {} })).toBe(1);
     expect(always.find((l) => l.startsWith(`${new URL(b.url).origin}: intrinsic gas:`))).toMatch(/^.*: intrinsic gas: not checked, this provider refused every replay; 2 not replayed \(.*-38026.*\): it may not simulate on past blocks; run the probe again later$/u);
     expect(always.at(-1)).toBe('result: 1 check(s) failed: see above');
     const once: string[] = [];
-    expect(await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => once.push(l), fetchImpl: refusing(1), permit2Hashes: {} })).toBe(0);
+    expect(await evmPreviewProbe({ gapIntervalMs: 10, chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => once.push(l), fetchImpl: refusing(1), permit2Hashes: {} })).toBe(0);
     expect(once).toContain(`${new URL(b.url).origin}: intrinsic gas: ok, 2 real transfer(s) replayed, each charged exactly as on the chain (21000, 21000)`);
   });
 
@@ -516,7 +695,7 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
     const other = await startAnvil({ chainId: 11155111 });
     try {
       const lines: string[] = [];
-      expect(await evmPreviewProbe({ chainId: BASE_SEPOLIA, rpcs: [a.url, other.url], origin: ORIGIN, log: (l) => lines.push(l) })).toBe(1);
+      expect(await evmPreviewProbe({ gapIntervalMs: 10, chainId: BASE_SEPOLIA, rpcs: [a.url, other.url], origin: ORIGIN, log: (l) => lines.push(l) })).toBe(1);
       expect(lines.join('\n')).toMatch(/chain id "0xaa36a7", expected 84532/u);
     } finally {
       await other.stop();

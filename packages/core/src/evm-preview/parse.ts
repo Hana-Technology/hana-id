@@ -2,7 +2,7 @@
 // repaired or guessed at. Values are read only from the fields named here; other fields (clients add their own) are
 // ignored. JSON is read by the decoders' strict parser (duplicate keys refused, numbers kept exact).
 import { JsonNumber, isJsonObject, parseStrictJson, type StrictJson, type StrictJsonObject } from '../decode/json.ts';
-import { MAX_ANSWER_BYTES } from './limits.ts';
+import { type ChainFamily, MAX_ANSWER_BYTES } from './limits.ts';
 
 /** A provider answer that breaks the rules. Internal: the engine turns it into an `unavailable` run. */
 export class Malformed extends Error {
@@ -110,10 +110,18 @@ export interface BlockHeader {
   /** The fee recipient, lowercase. */
   readonly miner: string;
   readonly baseFee: bigint;
+  /**
+   * On an Arbitrum chain only: the L1 block number the block was made at (Nitro's `l1BlockNumber`), what NUMBER reads
+   * inside the EVM there. Absent on every other chain (the field isn't read).
+   */
+  readonly l1BlockNumber?: bigint;
 }
 
-/** Reads an `eth_getBlockByNumber` result. A missing block (null) or a block with no base fee is refused. */
-export function parseHeader(result: StrictJson): BlockHeader {
+/**
+ * Reads an `eth_getBlockByNumber` result. A missing block (null) or a block with no base fee is refused, and on an
+ * Arbitrum chain one without `l1BlockNumber`.
+ */
+export function parseHeader(result: StrictJson, family: ChainFamily = 'ethereum'): BlockHeader {
   const o = object(result, 'block');
   return {
     number: quantity(o.number, 'block number'),
@@ -122,6 +130,7 @@ export function parseHeader(result: StrictJson): BlockHeader {
     gasLimit: quantity(o.gasLimit, 'block gas limit'),
     miner: address(o.miner, 'block miner'),
     baseFee: quantity(o.baseFeePerGas, 'block base fee'),
+    ...(family === 'arbitrum' ? { l1BlockNumber: quantity(o.l1BlockNumber, 'block l1BlockNumber') } : {}),
   };
 }
 

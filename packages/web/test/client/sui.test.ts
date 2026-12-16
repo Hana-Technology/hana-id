@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
 // hana.sui and hana.addresses.sui (Sui phase 1): the address from the vault's addresses (absent where Sui is off),
 // sui_signTransaction (bytes or base64 in, testnet only), the Sui export guard, and (phase 2a, D1112)
-// signPersonalMessage (bytes or text in, Wallet Standard's { bytes, signature } out).
+// signPersonalMessage (bytes or text in, Wallet Standard's { bytes, signature } out), and (phase 3c) tokenSend.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { base64Encode } from '@hana-id/core';
+import { SUI_TRANSACTION_REFUSALS, base64Encode, buildSuiTokenSend, decodeSuiTransactionData, encodeSuiTokenSend, suiTransaction } from '@hana-id/core';
+import { base58 } from '@scure/base';
 import { HanaError } from '../../src/client/errors.ts';
 import { EVM, LOGGED_IN, STELLAR, type Setup, flush, setup } from './harness.ts';
 
@@ -103,6 +104,153 @@ describe('hana.sui.signTransaction', () => {
     s.vault.handle('hana_export', () => ({ result: null }));
     await expect(s.client.exportKey('sui')).resolves.toBeNull();
     expect(s.vault.last('hana_export').params).toEqual({ chain: 'sui' });
+  });
+});
+
+// Sui phase 3c: hana.sui.tokenSend builds the one token-send shape the vault signs, for this user, synchronously and
+// without a request; the core builder's own tests check its bytes against @mysten/sui's Transaction.
+describe('hana.sui.tokenSend', () => {
+  const USDC = '0xa1ec7fc00a6f40db9693ad1415d0c193ad3906494428cf252621037bd7117e29::usdc::USDC';
+  const TO = `0x${'09'.repeat(32)}`;
+  const ref = (seed: number, version: bigint | number | string = 5) => ({ objectId: `0x${seed.toString(16).padStart(2, '0').repeat(32)}`, version, digest: base58.encode(new Uint8Array(32).fill(seed)) });
+  const COIN = ref(0x21);
+  const GAS = ref(0x11);
+  const args = (o: Record<string, unknown> = {}) => ({ coinType: USDC, to: TO, amount: 25_000_000n, coins: [COIN], gasPrice: 1000, gasBudget: '5000000', gasPayment: [GAS], ...o }) as never;
+  const core = (o: Record<string, unknown> = {}) => ({
+    from: SUI,
+    coinType: USDC,
+    to: TO,
+    amount: 25_000_000n,
+    coins: [{ ...COIN, version: 5n }],
+    gasPrice: 1000n,
+    gasBudget: 5_000_000n,
+    gasPayment: [{ ...GAS, version: 5n }],
+    ...o,
+  });
+
+  function thrown(run: () => unknown): HanaError {
+    let e: unknown = null;
+    try {
+      run();
+    } catch (err) {
+      e = err;
+    }
+    expect(e).toBeInstanceOf(HanaError);
+    return e as HanaError;
+  }
+
+  it('returns the bytes of a token send from this user that the vault’s rule accepts as exactly that send, sending nothing', async () => {
+    s = setup();
+    await s.vault.connect(SUI_IN);
+    const before = s.vault.requests.length;
+    const tx = s.client.sui.tokenSend(args());
+    expect(tx).toBeInstanceOf(Uint8Array);
+    const checked = suiTransaction(decodeSuiTransactionData(tx), SUI);
+    expect(checked).toMatchObject({ ok: true, send: 'token', tokenSend: { from: SUI, to: TO, coinType: USDC, amount: 25_000_000n, gasBudget: 5_000_000n, gasPrice: 1000n, feeFromBalance: false } });
+    expect(tx).toEqual(encodeSuiTokenSend(core()));
+    expect(buildSuiTokenSend(core())).toMatchObject({ ok: true, transaction: tx });
+    expect(s.vault.requests.length).toBe(before);
+  });
+
+  it('takes numbers as a bigint, a safe integer or a string of digits, the same bytes each way', async () => {
+    s = setup();
+    await s.vault.connect(SUI_IN);
+    const a = s.client.sui.tokenSend(args({ amount: 1_500_000n, gasPrice: 1000n, gasBudget: 5_000_000n, coins: [ref(0x21, 5n)] }));
+    expect(s.client.sui.tokenSend(args({ amount: 1_500_000, gasPrice: '1000', gasBudget: 5_000_000, coins: [ref(0x21, '5')] }))).toEqual(a);
+    expect(s.client.sui.tokenSend(args({ amount: '1500000', coins: [ref(0x21, 5)] }))).toEqual(a);
+    expect(s.client.sui.tokenSend(args({ amount: '18446744073709551615', coins: [ref(0x21, '18446744073709551615')] }))).toBeInstanceOf(Uint8Array);
+  });
+
+  it('no gas coin: the fee from the SUI address balance, valid this epoch and the next on testnet, a random nonce', async () => {
+    s = setup();
+    await s.vault.connect(SUI_IN);
+    const tx = s.client.sui.tokenSend(args({ coins: [COIN, ref(0x22)], gasPayment: [], epoch: '812' }));
+    const data = decodeSuiTransactionData(tx);
+    expect(data.gas.payment).toEqual([]);
+    expect(data.expiration).toMatchObject({ kind: 'ValidDuring' });
+    expect(suiTransaction(data, SUI)).toMatchObject({ ok: true, send: 'token', tokenSend: { feeFromBalance: true, coins: [{ objectId: COIN.objectId }, { objectId: ref(0x22).objectId }] } });
+    const nonce = new DataView(tx.buffer, tx.byteOffset + tx.length - 4).getUint32(0, true);
+    expect(tx).toEqual(encodeSuiTokenSend(core({ coins: [{ ...COIN, version: 5n }, { ...ref(0x22), version: 5n }], gasPayment: [], epoch: 812n, nonce })));
+  });
+
+  it('its output goes straight into signTransaction (as base64)', async () => {
+    s = setup();
+    await s.vault.connect(SUI_IN);
+    s.vault.handle('sui_signTransaction', () => ({ result: { bytes: 'AQID', signature: base64Encode(new Uint8Array(97)), digest: '11111111111111111111111111111111' } }));
+    const tx = s.client.sui.tokenSend(args());
+    await s.client.sui.signTransaction({ network: 'testnet', transaction: tx });
+    expect(s.vault.last('sui_signTransaction').params).toEqual({ network: 'testnet', transaction: base64Encode(tx) });
+  });
+
+  it('refuses arguments of the wrong form with -32602, in the approved words', async () => {
+    s = setup();
+    await s.vault.connect(SUI_IN);
+    const shape = 'tokenSend takes { coinType, to, amount, coins, gasPrice, gasBudget, gasPayment, epoch }';
+    const amount = 'amount must be a whole number of units above 0';
+    const coins = 'coins must be 1 to 32 object references';
+    const epoch = 'epoch is needed when gasPayment is empty';
+    const cases: [unknown, string][] = [
+      [null, shape],
+      ['x', shape],
+      [args({ coinType: undefined }), shape],
+      [args({ coinType: `${USDC}<u8>` }), shape],
+      [args({ to: 42 }), shape],
+      [args({ to: TO.slice(0, -2) }), shape],
+      [args({ to: 'not an address' }), shape],
+      [args({ gasPrice: 1.5 }), shape],
+      [args({ gasBudget: '-1' }), shape],
+      [args({ gasBudget: '18446744073709551616' }), shape],
+      [args({ gasPayment: GAS }), shape],
+      [args({ gasPayment: [{ ...GAS, digest: 'nope' }] }), shape],
+      [args({ gasPayment: [{ ...GAS, version: 1.5 }] }), shape],
+      [args({ gasPayment: [], epoch: 'soon' }), shape],
+      [args({ amount: 0n }), amount],
+      [args({ amount: -1 }), amount],
+      [args({ amount: 1.5 }), amount],
+      [args({ amount: '1.5' }), amount],
+      [args({ amount: '1e6' }), amount],
+      [args({ amount: '' }), amount],
+      [args({ amount: Number.MAX_SAFE_INTEGER + 1 }), amount],
+      [args({ amount: '18446744073709551616' }), amount],
+      [args({ amount: undefined }), amount],
+      [args({ coins: [] }), coins],
+      [args({ coins: COIN }), coins],
+      [args({ coins: Array.from({ length: 33 }, (_, i) => ref(0x30 + i)) }), coins],
+      [args({ coins: [{ ...COIN, objectId: '0x2' }] }), coins],
+      [args({ coins: [{ ...COIN, version: '1.0' }] }), coins],
+      [args({ coins: [{ ...COIN, digest: base58.encode(new Uint8Array(31)) }] }), coins],
+      [args({ coins: [null] }), coins],
+      [args({ gasPayment: [] }), epoch],
+      [args({ gasPayment: [], epoch: null }), epoch],
+    ];
+    for (const [p, message] of cases) {
+      const e = thrown(() => s.client.sui.tokenSend(p as never));
+      expect([e.code, e.message], JSON.stringify(p, (_, v) => (typeof v === 'bigint' ? String(v) : v))).toEqual([-32602, message]);
+    }
+  });
+
+  it('refuses what the vault would refuse with 4100, its reason and words', async () => {
+    s = setup();
+    await s.vault.connect(SUI_IN);
+    const cases: [Record<string, unknown>, keyof typeof SUI_TRANSACTION_REFUSALS][] = [
+      [{ to: SUI }, 'sui_token_send_to_self'],
+      [{ coinType: '0x2::sui::SUI' }, 'sui_token_is_sui'],
+      [{ to: COIN.objectId }, 'sui_token_bad_recipient'],
+      [{ to: `0x${'0'.repeat(63)}6` }, 'sui_token_bad_recipient'],
+      [{ coins: [GAS] }, 'sui_not_a_token_send'],
+      [{ coins: [COIN, COIN] }, 'sui_not_a_token_send'],
+    ];
+    for (const [o, reason] of cases) {
+      const e = thrown(() => s.client.sui.tokenSend(args(o)));
+      expect([e.code, e.message, e.data]).toEqual([4100, SUI_TRANSACTION_REFUSALS[reason], { reason, chain: 'sui' }]);
+    }
+  });
+
+  it('is 4100 while logged out or where Sui is off', async () => {
+    s = setup();
+    expect(thrown(() => s.client.sui.tokenSend(args())).code).toBe(4100);
+    await s.vault.connect(NEAR_IN);
+    expect(thrown(() => s.client.sui.tokenSend(args())).code).toBe(4100);
   });
 });
 

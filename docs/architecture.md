@@ -1823,6 +1823,24 @@ domain is exactly the page's host. The fold: "Sui message", the size and the byt
 signature}` (`signature` base64 of `0x00 ‖ signature ‖ public key`); the SDK resolves the Wallet Standard's `{bytes,
 signature}`, `bytes` always exactly the base64 of what was sent.
 
+**The SDK builds a token send (phase 3c, D1122 point 11, D1125; built, usable once token sends are on).**
+`hana.sui.tokenSend({ coinType, to, amount, coins, gasPrice, gasBudget, gasPayment, epoch })`
+(`packages/web/src/client/sui.ts`) returns the transaction's bytes for `hana.sui.signTransaction`, so an app needs no
+Sui library to build it (it still reads the coins and the gas price from an RPC). It is synchronous and pure: no port
+request, no network, no key. It calls core `buildSuiTokenSend` (`packages/core/src/sui/token-build.ts`), a small BCS
+writer, the mirror of `codec.ts`'s reader, that writes the one shape: the coins (`ImmOrOwnedObject`, in the order
+given), the amount (pure u64) and the recipient (pure address) as inputs; `MergeCoins(Input 0, [Input 1 …])` when
+there are 2 or more coins, then `0x2::pay::split_and_transfer<T>(Input 0, amount, recipient)`; the user as sender and
+gas owner; the expiration `None` with gas coins, or with `gasPayment` empty (the fee from the user's SUI address
+balance) `ValidDuring { epoch, epoch + 1, testnet's chain identifier, a random u32 nonce }`, as `@mysten/sui`'s
+resolver writes both (byte-equal to its `Transaction` for the same inputs, tested, and the partner guide's recipe,
+built by that library's own resolver from an offline fake client, is the same bytes). The recipient must be `0x` and
+64 hex characters (never padded); the type's package may be short (`0x2`). Then it runs `suiTransaction` on its own
+output from the session's Sui address. What the rule refuses throws 4100 with the rule's `reason` and words (`chain:
+'sui'`, as the vault answers); arguments of the wrong form throw -32602 with the four approved strings
+(`SUI_TOKEN_SEND_ERRORS`); logged out or Sui off, 4100. Nothing trusts it: the vault, the window and the signer still
+check the bytes as above.
+
 ### Solana test run (phase 2, D1104, D1109; built, switched off in every env)
 
 The approval window can test-run a plain SOL send with two providers and say only when something is wrong. It is

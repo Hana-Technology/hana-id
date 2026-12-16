@@ -1,0 +1,5 @@
+# Verified on 2026-12-16: `feat/sui-token-send-sdk`
+
+- `docs/integration.md`: the Sui section's token-send part (the tokenSend row, its arguments, the four SDK errors verbatim, the one shape, the example, the recipe for apps on @mysten/sui and every token refusal reason) checked against packages/web/src/client/sui.ts (HanaSui.tokenSend), packages/core/src/sui/token-build.ts (buildSuiTokenSend, SUI_TOKEN_SEND_ERRORS) and token.ts (suiTokenSend, SUI_TOKEN_REFUSALS); its samples type-checked by the pack check (not merged, not deployed)
+- `docs/architecture.md`: "Sui requests" gains the SDK builder paragraph, checked against the same files and their tests (byte-equal to @mysten/sui 3.1.2's Transaction with gas coins and with the empty payment; the recipe built by its own resolver from an offline fake client; round trip through suiTransaction) (not merged, not deployed)
+- `packages/web/README.md`: the Signing block's Sui lines (address, tokenSend, signTransaction) and the paragraph under it checked against packages/web/src/client/sui.ts (not merged, not deployed)

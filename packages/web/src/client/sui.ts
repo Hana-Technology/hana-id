@@ -12,6 +12,13 @@
 //   (base64, Sui's serialized form) and the transaction's digest, ready for `executeTransaction` on a testnet RPC.
 //   Token sends come later: for now one is refused with `sui_token_check_off` (or a `sui_token_*` reason when the
 //   send itself is wrong).
+// - tokenSend({ coinType, to, amount, coins, gasPrice, gasBudget, gasPayment, epoch }): builds a token send for the
+//   app (core buildSuiTokenSend) in the one shape Journear signs, an optional merge of the user's coins and then Sui's
+//   own `0x2::pay::split_and_transfer<T>`, so the token, the amount and the recipient are all in the signed bytes: the
+//   transaction's bytes to pass to signTransaction. Pure and synchronous: it sends no request, reads no network and
+//   signs nothing. The built bytes are run through the vault's own rule first, so what the vault would refuse throws
+//   here with the vault's reason and words (4100). Nothing trusts it: the vault, the window and the signer check the
+//   bytes again.
 // - signPersonalMessage({ message }): bytes, or a string taken as text (its UTF-8; unlike signTransaction, a string
 //   here is never base64). Signed as every Sui wallet signs a personal message (Sui's personal-message intent, which
 //   can never be a transaction signature). Journear signs readable text only; anything else is refused before any
@@ -24,7 +31,20 @@
 // The request is sent synchronously in the call, so a call from a click opens the approval popup in that click
 // (client.ts). Inputs are checked here only for shape; the vault decides.
 import type { ApprovalTicket } from './approval-window.ts';
-import { type PortMethod, type PortParamsMap, type PortResultMap, SUI_MAX_TRANSACTION_BYTES, SUI_MESSAGE_MAX_BYTES, base64Decode, base64Encode } from '@hana-id/core';
+import {
+  type PortMethod,
+  type PortParamsMap,
+  type PortResultMap,
+  SUI_MAX_TOKEN_COINS,
+  SUI_MAX_TRANSACTION_BYTES,
+  SUI_MAX_U64,
+  SUI_MESSAGE_MAX_BYTES,
+  SUI_TOKEN_SEND_ERRORS,
+  type SuiObjectRef,
+  base64Decode,
+  base64Encode,
+  buildSuiTokenSend,
+} from '@hana-id/core';
 import { HanaError, RpcCode, hanaError } from './errors.ts';
 
 export interface SuiHost {
@@ -47,6 +67,43 @@ export interface SuiSignTransactionParams {
 
 export type SuiSignTransactionResult = PortResultMap['sui_signTransaction'];
 
+/** A whole number as a `bigint`, a safe integer `number` or a string of digits (as Sui RPCs print them). */
+export type SuiInteger = bigint | number | string;
+
+/** An owned object as a Sui RPC lists it: its id, version and digest. */
+export interface SuiObjectRefParams {
+  /** "0x" and 64 hex characters. */
+  objectId: string;
+  version: SuiInteger;
+  /** base58, as Sui prints it. */
+  digest: string;
+}
+
+export interface SuiTokenSendParams {
+  /** The token's type, `0x{package}::module::NAME`, e.g. Circle's testnet USDC (`0xa1ec…7e29::usdc::USDC`). */
+  coinType: string;
+  /** The recipient's address: "0x" and 64 hex characters (a shorter one is refused, never padded). */
+  to: string;
+  /** The amount in the token's smallest units (1 USDC is 1000000 at 6 decimals), 1 to 2^64 - 1. */
+  amount: SuiInteger;
+  /**
+   * The user's coins of this token to send from, 1 to 32, together holding at least `amount` (from `listCoins` on a
+   * testnet RPC): the first is split from, the others merged into it first.
+   */
+  coins: SuiObjectRefParams[];
+  /** The gas price in MIST, e.g. the reference gas price (`getReferenceGasPrice`). */
+  gasPrice: SuiInteger;
+  /** The most the fee may be, in MIST (the window shows it as the max fee). */
+  gasBudget: SuiInteger;
+  /**
+   * The user's SUI coins that pay the fee, at most 32; or none (`[]`) for the fee from the user's SUI address balance,
+   * which then needs `epoch`.
+   */
+  gasPayment: SuiObjectRefParams[];
+  /** The current epoch (`getCurrentSystemState`), when `gasPayment` is empty: the transaction is valid in it and the next. */
+  epoch?: SuiInteger;
+}
+
 export interface SuiSignPersonalMessageParams {
   /** The bytes to sign, or text (signed as its UTF-8). 1 to 65535 bytes. */
   message: Uint8Array | string;
@@ -61,6 +118,25 @@ export interface SuiSignPersonalMessageResult {
 }
 
 const invalid = (message: string): HanaError => new HanaError(RpcCode.invalidParams, message);
+
+/** A whole number as a bigint, or null for anything else (a fraction, a sign, an exponent, a non-number). */
+function units(v: unknown): bigint | null {
+  if (typeof v === 'bigint') return v;
+  if (typeof v === 'number') return Number.isSafeInteger(v) ? BigInt(v) : null;
+  if (typeof v === 'string' && /^[0-9]{1,20}$/.test(v)) return BigInt(v);
+  return null;
+}
+
+/** An object reference with its version as a bigint (the rest is checked by the builder), or `error`. */
+function objectRef(v: unknown, error: string): SuiObjectRef {
+  if (typeof v !== 'object' || v === null) throw invalid(error);
+  const { objectId, version, digest } = v as Record<string, unknown>;
+  const n = units(version);
+  if (typeof objectId !== 'string' || typeof digest !== 'string' || n === null || n > SUI_MAX_U64) throw invalid(error);
+  return { objectId, version: n, digest };
+}
+
+const TOKEN_SEND_ERRORS: readonly string[] = Object.values(SUI_TOKEN_SEND_ERRORS);
 
 function toBase64(v: SuiBytes): string {
   let bytes: Uint8Array;
@@ -102,7 +178,7 @@ export class HanaSui {
     return this.#host.suiAddress();
   }
 
-  /** Signs a plain SUI send on Sui testnet after the user approves it in Journear's window. */
+  /** Signs a plain SUI send, or a token send (tokenSend builds it), on Sui testnet after the user approves it in Journear's window. */
   async signTransaction(p: SuiSignTransactionParams): Promise<SuiSignTransactionResult> {
     return this.#afterWallet(() => {
       this.#ready();
@@ -110,6 +186,48 @@ export class HanaSui {
       if (p.network !== 'testnet') throw invalid("network must be 'testnet'");
       return this.#host.request('sui_signTransaction', { network: 'testnet', transaction: toBase64(p.transaction) });
     });
+  }
+
+  /**
+   * Builds a token send from this user for {@link HanaSui.signTransaction}: the user's coins of the token merged if
+   * there are several, then Sui's own `0x2::pay::split_and_transfer<T>` of `amount` to `to`, so the token, the amount
+   * and the recipient are all in what the user signs. Journear signs exactly this shape. Returns the transaction's
+   * bytes. Pure: it sends nothing, reads no network and signs nothing; the window asks the user to approve when you
+   * pass it to `signTransaction`.
+   *
+   * Throws -32602 for arguments of the wrong form, and 4100 (with `data.reason`) for a send Journear would refuse: to
+   * the user's own address, SUI itself, a recipient that isn't a wallet address, a coin that also pays the fee. 4100
+   * too while logged out, or where Sui is off.
+   */
+  tokenSend(p: SuiTokenSendParams): Uint8Array {
+    this.#ready();
+    const E = SUI_TOKEN_SEND_ERRORS;
+    if (typeof p !== 'object' || p === null) throw invalid(E.shape);
+    if (typeof p.coinType !== 'string' || typeof p.to !== 'string') throw invalid(E.shape);
+    const amount = units(p.amount);
+    if (amount === null || amount < 1n || amount > SUI_MAX_U64) throw invalid(E.amount);
+    if (!Array.isArray(p.coins) || p.coins.length < 1 || p.coins.length > SUI_MAX_TOKEN_COINS) throw invalid(E.coins);
+    const coins = p.coins.map((c) => objectRef(c, E.coins));
+    const gasPrice = units(p.gasPrice);
+    const gasBudget = units(p.gasBudget);
+    if (gasPrice === null || gasBudget === null || !Array.isArray(p.gasPayment)) throw invalid(E.shape);
+    const gasPayment = p.gasPayment.map((c) => objectRef(c, E.shape));
+    let epoch: bigint | null = null;
+    if (gasPayment.length === 0) {
+      if (p.epoch === undefined || p.epoch === null) throw invalid(E.epoch);
+      epoch = units(p.epoch);
+      if (epoch === null) throw invalid(E.shape);
+    }
+    const from = this.#host.suiAddress() as string;
+    let built: ReturnType<typeof buildSuiTokenSend>;
+    try {
+      built = buildSuiTokenSend({ from, coinType: p.coinType, to: p.to, amount, coins, gasPrice, gasBudget, gasPayment, epoch });
+    } catch (e) {
+      // What is left to the builder's own checks (an address, a type, a digest, a range) throws in the approved words.
+      throw invalid(e instanceof Error && TOKEN_SEND_ERRORS.includes(e.message) ? e.message : E.shape);
+    }
+    if (!built.ok) throw hanaError(4100, built.message, { reason: built.reason, chain: 'sui' });
+    return built.transaction;
   }
 
   /** Signs a personal message (readable text) after the user approves it in Journear's window. */

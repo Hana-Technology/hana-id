@@ -2265,7 +2265,11 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    Otherwise `4100` with the reason, before any popup, and the launcher flashes it. A Sodax deposit (Base or
    Stellar) is read by the shared Sodax reader (`packages/core/src/sodax-deposit.ts`: `readSodaxEvmDeposit`,
    `readSodaxStellarDeposit`, `readSodaxDeposit` for a whole request; the pinned Sodax programs in `SODAX`; the hub
-   wallet derived offline). It never throws: a deposit is read completely (`deposit`, `swap`, `bridge`) or not
+   wallet derived offline). Sodax's networks are one table (`packages/core/src/sodax-networks.ts` `SODAX_NETWORKS`,
+   Base and Stellar today: id, name, chain id or passphrase, relay id, asset manager; `SODAX_USDC_VAULT_MEMBERS`, the
+   bridge's USDC on each). The reader takes a deposit's network from its own chain id (and asset manager), derives the
+   hub wallet from that network's relay id, and lets a swap or bridge deliver only to a network the caller's listing
+   has, a swap's output being one of that destination network's own listed assets. It never throws: a deposit is read completely (`deposit`, `swap`, `bridge`) or not
    (`unread`, with the reason and the words), and the demo turns `unread` into its refusal. The approval window
    reads Sodax deposits only through `assessMainnetDemo` for now. The vault also reads every app's request with it
    to decide whether to send the user's own addresses ("The user's own addresses for the Sodax rows").
@@ -4221,14 +4225,14 @@ user's own addresses" has the trust and its limits.
 ### Reviewed program calls (simpler approvals piece 6, piece C, D1078; built, off in every env, every entry unsigned)
 
 Journear's own list of program calls it has read in full and two people have reviewed: a call on it gets a title and
-a "What changes" card of its own instead of the red "can't check" box. Today it holds Sodax's four (a swap and the USDC
-bridge, from Base and from Stellar). Nothing on screen changes yet: the window's switch is off in every env, and an
+a "What changes" card of its own instead of the red "can't check" box. Today it holds Sodax's four: one entry per
+source network and reading (a swap and the USDC bridge, from Base and from Stellar). Nothing on screen changes yet: the window's switch is off in every env, and an
 entry without its two-person review counts as absent.
 
-- **The list** (`packages/core/src/reviewed-programs.ts` `REVIEWED_PROGRAMS`, frozen): each entry names its partner,
-  chain, program (Base's Sodax Asset Manager `0x348B…7Bc3`, Stellar's `CCGF33…WHCJ3`), function (`transfer`), which of
-  the reader's results it takes (`swap` or `bridge`), the chain it delivers on (the other one), its title ("Swap on
-  Sodax", "Move USDC to Stellar", "Move USDC to Base"), its pinned sources (`@sodax/types` and `@sodax/sdk` 2.2.0),
+- **The list** (`packages/core/src/reviewed-programs.ts` `REVIEWED_PROGRAMS`, frozen): each entry (`sodax-{network}-{swap|bridge}`)
+  names its partner, its source network (`network`, a `SODAX_NETWORKS` id) with that network's chain and program
+  (Base's Sodax Asset Manager `0x348B…7Bc3`, Stellar's `CCGF33…WHCJ3`), function (`transfer`), which of the reader's
+  results it takes (`swap` or `bridge`), its pinned sources (`@sodax/types` and `@sodax/sdk` 2.2.0),
   the verified-contract records it rests on (`scripts/lib/reviewed-programs-record.ts`), what it still waits on and its
   review. `isSignedReview(review, entry, notes)` takes a review only with both `PROGRAM_REVIEWERS` (the Tech Lead and
   Mark Jones, different people), an ISO date, the entry's own id, program and `code` records, its note at
@@ -4237,25 +4241,30 @@ entry without its two-person review counts as absent.
   empty. The core tests check the table against the files on disk. All four are `review: null` and the table is
   empty; the two swaps wait on Sodax's S1 too.
 - **The hub-asset table** (`packages/core/src/sodax-hub-assets.ts` `SODAX_HUB_ASSETS`, `REVIEWED_SODAX_LISTING`): the
-  six assets the entries cover (ETH, USDC, EURC on Base; XLM, USDC, EURC on Stellar), each with its spoke token,
-  decimals and hub asset, pinned against `@sodax/types` (`packages/sodax/test/sodax-hub-assets.test.ts`) and the demo's
-  table. Base is 8453 only: the same bytes on any other EVM chain or Stellar's test network match no entry.
+  six assets the entries cover (ETH, USDC, EURC on Base; XLM, USDC, EURC on Stellar), each with its network (a
+  `SODAX_NETWORKS` id), spoke token, decimals and hub asset, pinned against `@sodax/types`
+  (`packages/sodax/test/sodax-hub-assets.test.ts`, which also checks each network's chain id, asset manager and relay
+  id) and the demo's table. The listing is built for every network the table has a token on (`sodaxListingOf`): Base
+  is 8453 only, so the same bytes on any other EVM chain or Stellar's test network match no entry.
 - **The reading** (`sodaxReviewedReading(decoded, signer, { own, nowMs, list, notes })`, pure, never throws): the shared reader
   (`readSodaxDeposit`, piece A) over the table, with the user's own addresses (piece B's `ownAddresses`, used only when
   the signing chain's one is the request's `address`). A card needs a live entry for the program and the reading's
-  kind, delivery on the entry's chain to the user's own account, no extra native value, and for a swap the deposit,
+  kind, delivery to the user's own account on another network whose own entry of the same reading is live too
+  (`destinationCovered`, the one function that decides the entry model; a payout on the source's own network matches
+  no entry), no extra native value, and for a swap the deposit,
   the approved amount and the intent's input equal (a bridge: the exact amount delivered); with a partner fee (piece
   D), the input and the fee together equal to both, and the entry's review covering the fee (`reviewCoversFees`: its
   `fees` names exactly `SODAX_FEE_READING`'s implementation and code hash). Its own red lines: W7
-  "Journear can't check who gets paid." when the payout goes to a chain the table doesn't list; W8 "This pays someone
+  "Journear can't check who gets paid." when the payout goes to a network the listing doesn't have; W8 "This pays someone
   else, not you." when the hub wallet, intent creator or source isn't the signer's own (from the bytes alone). A
   receiver that isn't the user's would be W8 too, but only with `ownAddresses`, which the vault never sends for one,
   so in practice that request shows today's red (kept so by the Tech Lead, D1081). Anything else (a fee the entry's
   review doesn't cover, intent data that isn't one fee entry, a second operation, a fee-bump, another network, no `ownAddresses`) is today's window. `nowMs` is the device's clock;
   the deadline check that counts is the vault's, made before it sends `ownAddresses`.
 - **In the summary** (`summarizeApproval` with `ctx.reviewedPrograms` and `nowMs`; `reviewedSummary`): a card replaces the
-  generic warning with the entry's title and two movements: what leaves to the program by its verified name, and what
-  arrives (`at least` for a swap) with `network` and the user's account there; `reviewedCall` carries the hub wallet,
+  generic warning with the card's title (`cardTitle`: "Swap on Sodax"; "Move USDC to {network}", the destination's
+  name: "Move USDC to Stellar", "Move USDC to Base") and two movements: what leaves to the program by its verified name, and what
+  arrives (`at least` for a swap) with `network` (the destination network's name) and the user's account there; `reviewedCall` carries the hub wallet,
   intent id and deadline for the details. A swap with a partner fee adds a third movement, `direction: 'fee'` (the fee
   in the input token, to its receiver on Sonic, `partOf` what is sent), and the amber warning `high_fee` (W9, "The
   fee is {n}% of what you send.") when the fee is above 1% of the deposit. A red reading keeps today's view but its own

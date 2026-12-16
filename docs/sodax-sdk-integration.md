@@ -333,7 +333,11 @@ screen writing the raw number as weibars (D922); Sodax's own token list gives HB
 network only: a swap and the USDC bridge each way, over the six hub assets of `packages/core/src/sodax-hub-assets.ts`
 (ETH, USDC, EURC on Base; XLM, USDC, EURC on Stellar), pinned against `@sodax/types` 2.2.0. On any other chain the
 same bytes get today's window (`docs/architecture.md` "Reviewed program calls"). Every entry is unsigned and the
-window's switch is off, so nothing shows yet.
+window's switch is off, so nothing shows yet. The shared code is general for many EVM networks (piece F's first part):
+Sodax's networks are one table (`packages/core/src/sodax-networks.ts`, each with its chain id, relay id and asset
+manager, checked against `@sodax/types`), the entries are one per source network and reading, and a card needs the
+destination network's entry live too. Adding a network is data, not code (`docs/program-review.md` "Adding a Sodax
+network"); piece F adds Arbitrum, Optimism, Polygon, BNB, Avalanche and Ethereum that way (D1127).
 
 **Planned.** Every new chain needs the same pieces: a key from the user's existing secret, an address, a signer in
 our vault, a provider in our SDK and Sodax's wallet interface for it, an approval window that says in plain words what

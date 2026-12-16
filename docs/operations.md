@@ -9041,6 +9041,14 @@ The EVM reads are then made at one block, the lower of the two latest, which bot
 hash. Stellar's reads are of the latest state (Soroban RPC can't read an older one); the ledgers both answers come
 from must be within the same gap.
 
+The networks are the record's own (`networks`, keyed `sonic` and then each Sodax spoke network by its id in
+`packages/core/src/sodax-networks.ts`: `base`, `stellar`): the check reads every EVM network the record has, in the
+record's order, then the Stellar one, each program on the network it names. A program on a network the record
+doesn't have, or on one of the other kind, fails (`the record has no EVM network "…"`). Each network's owner Safe is
+its own record (`safe(network, singleton)`: a network whose Safe runs another singleton records that one), and each
+proxy its own proxy code hash. A failure on one network names that network and its programs; the others are still
+read.
+
 ```sh
 corepack pnpm --filter @hana-id/scripts run check-reviewed-programs sandbox-dev
 # the same check: corepack pnpm --filter @hana-id/scripts run deploy-check sandbox-dev --only reviewed-programs

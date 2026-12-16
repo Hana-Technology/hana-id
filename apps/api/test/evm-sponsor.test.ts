@@ -11,6 +11,7 @@ import { DEFAULT_SPONSOR_PORTS, type Hex, keccakHex, sponsorPorts } from '../src
 import { type SendRow, pruneEvmSponsorSends, reconcileEvmSends, settleNotCharged } from '../src/evm/sponsor-settle.ts';
 import { checksumEvmAddress } from '../src/evm/sponsor-config.ts';
 import { BILLING_LATE_MS, mirrorEvmBilling, RECORD_EVM_SPONSORED_SQL } from '../src/evm/sponsor-billing.ts';
+import { CallBudget, charge } from '../src/call-limit.ts';
 import { usageTransport } from '../src/usage/record.ts';
 import { EVM_SPONSOR_LIMITS } from '../src/evm/sponsor-checks.ts';
 import { maxStartingFees, sponsorGasLimit } from '../src/evm/op-fee.ts';
@@ -1064,6 +1065,45 @@ describe('the relayer checks (cron): balance and stuck transactions', () => {
     const rows = (await env.DB.prepare("SELECT detail_json FROM security_events WHERE kind = 'evm_relay_auto_resumed' ORDER BY detected_at").all<{ detail_json: string }>()).results.map((r) => JSON.parse(r.detail_json) as { at: number });
     expect(rows.map((r) => r.at).sort()).toEqual([now - 2 * 60 * 60_000, now - 60_000].sort());
     expect(rows[0]).toMatchObject({ chainId: LOCAL_CHAIN });
+  });
+});
+
+describe('the relay check’s call cap (D1141, phase 2: the API cron’s share)', () => {
+  it('each chain reads at most its share; a row its chain has no read left for stays open and untouched, said once', async () => {
+    const s = await setup();
+    receiptKind = 'none';
+    expect((await send(s, signedSend(s.user).body)).status).toBe(504);
+    const u2 = testUser();
+    await rememberAccount(s.app.scope, u2.address);
+    s.chain.codes.set(u2.address.toLowerCase(), DESIGNATOR);
+    expect((await send(s, signedSend(u2).body)).status).toBe(504);
+    await ageRows();
+    const before = (await env.DB.prepare('SELECT id, status, updated_at FROM evm_sponsor_sends ORDER BY id').all()).results;
+    // The fake chain, each read taken from the share the cron passes (as SponsorChain does before each fetch).
+    const fake = s.chain;
+    sponsorPorts.chain = (_e, _c, budget) =>
+      new Proxy(fake, {
+        get: (t, p) => {
+          const v: unknown = Reflect.get(t, p);
+          return typeof v === 'function'
+            ? (...a: unknown[]) => {
+                charge(budget);
+                return (v as (...b: unknown[]) => unknown).apply(t, a);
+              }
+            : v;
+        },
+      });
+    fake.calls.length = 0;
+    const lines: Record<string, unknown>[] = [];
+    vi.spyOn(console, 'warn').mockImplementation((...a: unknown[]) => void lines.push(JSON.parse(String(a[0])) as Record<string, unknown>));
+    // A share of three reads (nothing to copy): the chain's balance, then one row (a receipt, and room for the block
+    // time a settlement records); the second row has no room.
+    await checkEvmSponsorRelay(cronEnv(s), undefined, new CallBudget(3));
+    expect(fake.calls.map((c) => c.method)).toEqual(['balance', 'receipt']);
+    expect(fake.calls[0]?.method).toBe('balance');
+    expect(lines).toContainEqual(expect.objectContaining({ event: 'evm_sponsor_reconcile', code: 'out_of_budget', deferred: 1 }));
+    // Nothing settled or lost on a read the budget refused.
+    expect((await env.DB.prepare('SELECT id, status, updated_at FROM evm_sponsor_sends ORDER BY id').all()).results.map((r) => r.status)).toEqual(before.map((r) => r.status));
   });
 });
 

@@ -33,11 +33,12 @@ export interface AllowanceFinding {
 }
 
 /** The owner-pool keys below the threshold or missing, from the relayer account's key list. Throws when NEAR can't be read. */
-export async function lowOwnerAllowances(env: Env): Promise<AllowanceFinding[]> {
+export async function lowOwnerAllowances(env: Env, budget?: CallBudget): Promise<AllowanceFinding[]> {
   const keys = parseRelayerKeys(env.OWNER_RELAYER_KEYS, 'OWNER_RELAYER_KEYS').map((k) => KeyPair.fromString(k as KeyPairString).getPublicKey().toString());
   if (!keys.length) return [];
   const threshold = (initialOwnerAllowance(env) * OWNER_ALLOWANCE_LOW_PCT) / 100n;
-  const rpc = nearRpc(env, { budget: new CallBudget(ownerAllowanceRunCalls(rpcEndpoints(env).length)) });
+  // D1141: the cron's share (reserved first, index.ts), else its own cap.
+  const rpc = nearRpc(env, { budget: budget ?? new CallBudget(ownerAllowanceRunCalls(rpcEndpoints(env).length)) });
   const { keys: onChain } = await rpc.viewAccessKeyList(env.RELAYER_ACCOUNT);
   const out: AllowanceFinding[] = [];
   for (const publicKey of keys) {
@@ -56,10 +57,10 @@ export async function lowOwnerAllowances(env: Env): Promise<AllowanceFinding[]> 
 }
 
 /** The hourly job: one event per low or missing key per UTC day. Never throws (a failure is logged). */
-export async function checkOwnerPoolAllowance(env: Env, now: number = Date.now()): Promise<number> {
+export async function checkOwnerPoolAllowance(env: Env, now: number = Date.now(), budget?: CallBudget): Promise<number> {
   let findings: AllowanceFinding[];
   try {
-    findings = await lowOwnerAllowances(env);
+    findings = await lowOwnerAllowances(env, budget);
   } catch (e) {
     // D1141: the invocation's subrequests spent is `subrequest_limit`, never blamed on NEAR.
     log({ event: 'owner_allowance_check', outcome: 'error', code: nearFailureCode(e) }, 'error');

@@ -29,7 +29,9 @@
 // (`deferred`). The budget alone never gives a row up: only an outcome still unknown at LATE_GIVE_UP_MS is. The
 // platform's own limit (the invocation's subrequests spent, D1141) is the budget running out too: the row it stopped is
 // deferred with its attempts and its "dropped" count as they were, and the run's later rows wait for the next run.
-// The cron runs this job on every minute but the issuer-key and billing minutes (index.ts, cron-schedule.ts).
+// The cron runs this job on every minute but the issuer-key and billing minutes (cron-run.ts, cron-schedule.ts), as
+// the first backlog of the run's shared budget (D1141 phase 2): its budget is then its share, given after the safety
+// jobs ran, at most lateCallBudget.
 //
 // THE ORDER. First the rows whose outcome was read but whose judging did not fit (`judge_next`), oldest first: the
 // run's first row always fits whole, so the oldest such refusal is judged each run. Then the rows past
@@ -37,7 +39,7 @@
 // budget skipped is ahead of those read in that run), oldest first. Only an outcome the node reports
 // EXECUTED_OPTIMISTIC or later (what the request's own read waits for) is judged; one earlier waits. Rows are deleted LATE_KEEP_MS after
 // they were queued (hourly).
-import { callStop } from '../call-limit.ts';
+import { CallBudget, callStop } from '../call-limit.ts';
 import type { Env } from '../env.ts';
 import { log } from '../log.ts';
 import { type FinalOutcome, isUnknownTx, nearRpc, rpcEndpoints } from '../near/rpc.ts';
@@ -93,18 +95,22 @@ const EXECUTED = new Set(['EXECUTED_OPTIMISTIC', 'EXECUTED', 'FINAL']);
 
 type RowOutcome = 'recorded' | 'noVerdict' | 'waiting' | 'gaveUp' | 'unreadable' | 'deferred' | 'taken';
 
-/** The run's outbound calls left. */
+/**
+ * The run's outbound calls left: the cron's share of the run (D1141, phase 2: given after the safety jobs ran, at most
+ * lateCallBudget), or the job's own cap. A step's worst case is counted before the step starts, so the calls it sends
+ * are never more than what was counted.
+ */
 class Budget {
-  constructor(public left: number) {}
+  constructor(private readonly calls: CallBudget) {}
   fits(n: number): boolean {
-    return this.left >= n;
+    return this.calls.fits(n);
   }
   take(n: number): void {
-    this.left -= n;
+    this.calls.takeMany(Math.min(n, this.calls.left));
   }
-  /** The platform refused a call (D1141): nothing more fits this run. */
+  /** The platform refused a call (D1141): nothing more fits this run, nor in any other job of it. */
   spend(): void {
-    this.left = 0;
+    this.calls.spendAll();
   }
 }
 
@@ -127,7 +133,7 @@ async function wait(env: Pick<Env, 'DB'>, nearTx: string, droppedSeen: number, j
  * One run of the queue's reader (the API's minute cron). `'missing'` before migration 0051. Throws only when the first
  * read of the table fails for another reason (the cron logs it); a row that fails on its own is left for the next run.
  */
-export async function settleLatePasskeyOutcomes(env: Env, now: number = Date.now()): Promise<LateRunCounts | 'missing'> {
+export async function settleLatePasskeyOutcomes(env: Env, now: number = Date.now(), calls?: CallBudget): Promise<LateRunCounts | 'missing'> {
   let rows: Row[];
   try {
     rows = (
@@ -143,7 +149,7 @@ export async function settleLatePasskeyOutcomes(env: Env, now: number = Date.now
   }
   const counts: LateRunCounts = { read: rows.length, recorded: 0, noVerdict: 0, waiting: 0, gaveUp: 0, unreadable: 0, deferred: 0 };
   const rpc = nearRpc(env);
-  const budget = new Budget(lateCallBudget(rpcEndpoints(env).length));
+  const budget = new Budget(calls ?? new CallBudget(lateCallBudget(rpcEndpoints(env).length)));
   for (const row of rows) {
     let outcome: RowOutcome;
     try {

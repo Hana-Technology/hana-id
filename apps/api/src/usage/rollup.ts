@@ -32,6 +32,7 @@ import {
   upsertUsageDaysSql,
   usageDayRowOf,
 } from '@hana-id/console-core';
+import type { CallBudget } from '../call-limit.ts';
 import { eventId } from '../changes/guard.ts';
 import type { Env } from '../env.ts';
 import { log } from '../log.ts';
@@ -132,7 +133,7 @@ export async function checkRollupStale(env: Pick<Env, 'DB' | 'USAGE_DB'>, now = 
  * One run at `now`. Returns what it did, `off` without USAGE_DB, or null after a failure (logged and noted). Never
  * throws.
  */
-export async function rollupUsage(env: Env, now = Date.now()): Promise<RollupResult | 'off' | null> {
+export async function rollupUsage(env: Env, now = Date.now(), budget?: CallBudget): Promise<RollupResult | 'off' | null> {
   const binding = env.USAGE_DB;
   if (!binding) return 'off';
   let all: { id: string; org_id: string }[];
@@ -151,6 +152,8 @@ export async function rollupUsage(env: Env, now = Date.now()): Promise<RollupRes
   const fetched: Record<string, unknown>[] = [];
   for (let i = 0; i < groups.length; i += ROLLUP_GROUPS_PER_STATEMENT) {
     const params = [JSON.stringify(groups.slice(i, i + ROLLUP_GROUPS_PER_STATEMENT)), window.dayFrom, window.monthFrom, window.to];
+    // D1141: the cron's share has no connection left: nothing is written, and the next hour reads the slice again.
+    if (budget && !budget.take()) return failed(env, now, 'out_of_budget');
     try {
       fetched.push(...(await withNeonWake(env, () => reportTransport.rows(binding, ROLLUP_SQL, params))));
     } catch (err) {

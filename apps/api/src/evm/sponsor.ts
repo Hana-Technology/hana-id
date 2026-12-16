@@ -41,6 +41,7 @@ import { type EvmSponsorRequestMethod, checkEvmSponsorSessionProof } from '@hana
 import type { App } from '../apps.ts';
 import { hex } from '../bytes.ts';
 import { directoryUser } from '../directory/store.ts';
+import { CallBudget } from '../call-limit.ts';
 import type { Env } from '../env.ts';
 import { appGate, type Ctx, done, lap, limiter, newCtx, reject } from '../handlers.ts';
 import { readBody } from '../http.ts';
@@ -51,7 +52,7 @@ import type { Limit } from '../rate-limiter.ts';
 import { EVM_RELAYER_MAX_DATA_BYTES, feesTooLow } from '../evm-relayer.ts';
 import { AUTHORIZATION_GAS, L1FeeUnavailable, l1FeeUpperBound, maxMinGasFor, operatorFeeUpperBound, sponsorFees, sponsorGasLimit, unsignedTxSizeBound, worstCaseWei } from './op-fee.ts';
 import { type EvmSponsorChainConfig, type EvmSponsorConfig, parseEvmSponsorConfig, type PinnedSponsorDelegates, sponsorChain, sponsoredTarget } from './sponsor-config.ts';
-import { lateBilling, mirrorEvmBilling } from './sponsor-billing.ts';
+import { MIRROR_BATCHES, lateBilling, mirrorEvmBilling } from './sponsor-billing.ts';
 import { keyedSponsorRpc } from './sponsor-chain.ts';
 import {
   appSponsoredOn,
@@ -1305,8 +1306,14 @@ function autoRestarts(s: { autoRestartedAt?: unknown }, now: number): number[] {
  * `evm_relay_auto_resumed` (once per restart, D890); then the reconciler (sponsor-settle.ts)
  * settles what requests couldn't. The audit rows' 24-month retention runs with or without the config. Never throws;
  * logs what it couldn't read.
+ *
+ * THE CALL CAP (D1141, phase 2). With `budget` (the API cron's share, at most evmRelayCheckCalls) the ledger copy takes
+ * at most MIRROR_BATCHES connections (its one-by-one retries included) and each chain at most
+ * EVM_RELAY_CHECK_CHAIN_CALLS reads: its balance first, then the reconciler's receipts, the reorg check's and the
+ * closed-slot watch's. A row whose chain has no read left is left open for the next run, never settled or lost on a
+ * read the budget refused. Without one (a test's run) nothing is capped.
  */
-export async function checkEvmSponsorRelay(env: Env, now: number = Date.now()): Promise<void> {
+export async function checkEvmSponsorRelay(env: Env, now: number = Date.now(), budget?: CallBudget): Promise<void> {
   const config = evmSponsorReady(env);
   // Without the block (every env today, the live testnet env among them): one cheap read decides whether anything is
   // left to tidy (rows to prune, records to copy); none, or no table yet, and the run reads nothing more.
@@ -1314,13 +1321,22 @@ export async function checkEvmSponsorRelay(env: Env, now: number = Date.now()): 
   await pruneEvmSponsorSends(env, now);
   // The billing records (D852): copied to the usage ledger and checked for lateness with or without the config, since
   // records outlive sponsorship being switched off.
-  await mirrorEvmBilling(env, now);
+  await mirrorEvmBilling(env, now, budget ? new CallBudget(MIRROR_BATCHES, budget) : undefined);
   const late = await lateBilling(env, now);
   if (late && (late.missing > 0 || late.unmirrored > 0 || late.quarantined > 0)) await noteEvent(env, null, 'evm_billing_late', [String(Math.floor(now / HOUR) * HOUR)], { missing: late.missing, unmirrored: late.unmirrored, quarantined: late.quarantined }, now);
   if (!config) return;
+  const shares = new Map<number, CallBudget>();
+  const budgets = budget
+    ? (chainId: number): CallBudget => {
+        let b = shares.get(chainId);
+        if (!b) shares.set(chainId, (b = new CallBudget(EVM_RELAY_CHECK_CHAIN_CALLS, budget)));
+        return b;
+      }
+    : undefined;
   for (const chain of Object.values(config.chains)) {
     try {
-      const balance = await sponsorPorts.chain(env, chain).balance(config.relayerAddress as Hex);
+      const b = budgets?.(chain.chainId);
+      const balance = await (b ? sponsorPorts.chain(env, chain, b) : sponsorPorts.chain(env, chain)).balance(config.relayerAddress as Hex);
       if (balance < chain.lowBalanceWei) await noteEvent(env, null, 'evm_relay_balance_low', [String(chain.chainId), utcDay(now)], { day: utcDay(now), chainId: chain.chainId, relayer: config.relayerAddress, balanceWei: balance.toString(), lowBalanceWei: chain.lowBalanceWei.toString() }, now);
     } catch {
       log({ event: 'evm_sponsor_relay_check', outcome: 'error', code: 'evm_rpc_unavailable' }, 'warn');
@@ -1345,5 +1361,18 @@ export async function checkEvmSponsorRelay(env: Env, now: number = Date.now()): 
       log({ event: 'evm_sponsor_relay_check', outcome: 'error', code: 'relayer_unavailable' }, 'warn');
     }
   }
-  await reconcileEvmSends(env, config, now);
+  const counts = await reconcileEvmSends(env, config, now, undefined, budgets);
+  if (counts.deferred) log({ event: 'evm_sponsor_reconcile', outcome: 'ok', code: 'out_of_budget', deferred: counts.deferred }, 'warn');
+}
+
+/** One sponsored chain's reads a cron run at most (D1141): its balance, then receipts (the reconciler, reorg check, watch). */
+export const EVM_RELAY_CHECK_CHAIN_CALLS = 8;
+
+/**
+ * The relay check's outside calls at most a run (D1141; cron-schedule.ts): the ledger copy's MIRROR_BATCHES, and
+ * EVM_RELAY_CHECK_CHAIN_CALLS per sponsored chain (none while sponsorship is off: every env today, D848).
+ */
+export function evmRelayCheckCalls(env: Env): number {
+  const config = evmSponsorReady(env);
+  return MIRROR_BATCHES + (config ? Object.keys(config.chains).length * EVM_RELAY_CHECK_CHAIN_CALLS : 0);
 }

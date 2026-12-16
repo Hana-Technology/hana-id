@@ -6,6 +6,7 @@
 // `USAGE_DB` nothing is sent. At most EMAIL_SYNC_MAX_CALLS statements a run, newest days first, as the identity copy
 // (D1141).
 import { usageDay } from '../apps.ts';
+import type { CallBudget } from '../call-limit.ts';
 import type { Env } from '../env.ts';
 import { log } from '../log.ts';
 import { withNeonWake } from './neon-compute.ts';
@@ -33,7 +34,7 @@ interface CountRow {
  * Copies the recent per-app email counts to the ledger. Returns the rows sent (0 without the binding or with nothing to
  * copy). Never throws: a failure is logged (`email_usage_sync_failed`) and the next hourly run copies the same days again.
  */
-export async function syncEmailUsage(env: Env, now = Date.now()): Promise<number> {
+export async function syncEmailUsage(env: Env, now = Date.now(), budget?: CallBudget): Promise<number> {
   const binding = env.USAGE_DB;
   if (!binding) return 0;
   let rows: CountRow[];
@@ -52,8 +53,14 @@ export async function syncEmailUsage(env: Env, now = Date.now()): Promise<number
     return 0;
   }
   let sent = 0;
+  let stopped = false;
   const upTo = Math.min(rows.length, EMAIL_SYNC_BATCH * EMAIL_SYNC_MAX_CALLS);
   for (let i = 0; i < upTo; i += EMAIL_SYNC_BATCH) {
+    // D1141: one ledger connection of the cron's share; none left, the rest waits for the next hour.
+    if (budget && !budget.take()) {
+      stopped = true;
+      break;
+    }
     const batch = rows
       .slice(i, i + EMAIL_SYNC_BATCH)
       .map((r) => ({ app_id: r.app_id, day: r.day, org_id: r.org_id, scope_id: r.scope_id, email_sessions: r.email_sessions, links: r.links }));
@@ -65,7 +72,7 @@ export async function syncEmailUsage(env: Env, now = Date.now()): Promise<number
       return sent;
     }
   }
-  if (upTo < rows.length) log({ event: 'email_usage_sync', outcome: 'ok', code: 'capped', synced: sent, deferred: rows.length - upTo }, 'warn');
+  if (stopped || upTo < rows.length) log({ event: 'email_usage_sync', outcome: 'ok', code: stopped ? 'out_of_budget' : 'capped', synced: sent, deferred: rows.length - sent }, 'warn');
   else if (sent > 0) log({ event: 'email_usage_sync', outcome: 'ok', synced: sent });
   return sent;
 }

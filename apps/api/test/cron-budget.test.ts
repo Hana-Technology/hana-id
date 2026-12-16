@@ -14,7 +14,13 @@ import { KeyPair } from '@near-js/crypto';
 import { createExecutionContext, createScheduledController, runInDurableObject, waitOnExecutionContext } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CallBudget, CallBudgetSpent, SubrequestLimitHit, callStop, isPlatformLimitThrow, isSubrequestLimit } from '../src/call-limit.ts';
+import { CallBudget, CronBudget, OutOfBudget, SubrequestLimitHit, callStop, charge, isPlatformLimitThrow, isSubrequestLimit } from '../src/call-limit.ts';
+import { runScheduled } from '../src/cron-run.ts';
+import { usageTransport } from '../src/usage/record.ts';
+import { EVM_RELAY_CHECK_CHAIN_CALLS, evmRelayCheckCalls } from '../src/evm/sponsor.ts';
+import { MIRROR_BATCH as EVM_MIRROR_BATCH, MIRROR_BATCHES, mirrorEvmBilling } from '../src/evm/sponsor-billing.ts';
+import { SponsorChain } from '../src/evm/sponsor-chain.ts';
+import { checkOwnerPoolAllowance } from '../src/owner-pool.ts';
 import {
   CRON_CALL_BUDGET,
   CRON_JOBS,
@@ -33,13 +39,13 @@ import {
 } from '../src/cron-schedule.ts';
 import worker from '../src/index.ts';
 import { GOOGLE_JWKS_URL, ISSUER_TX_FETCHES, ISSUER_VIEWS_PER_RUN, JWKS_FETCHES_PER_RUN } from '../src/issuer-keys.ts';
-import { NEAR_BILLING_FETCHES, NEAR_BILLING_LEDGER_CALLS, nearBillingMaintenance } from '../src/near/relay-billing.ts';
-import { MAX_RPC_FALLBACKS, Rpc, RpcError, RpcHealth, isTransient, rpcHealth } from '../src/near/rpc.ts';
+import { NEAR_BILLING_FETCHES, NEAR_BILLING_LEDGER_CALLS, nearBillingBacklog, nearBillingMaintenance } from '../src/near/relay-billing.ts';
+import { MAX_RPC_FALLBACKS, Rpc, RpcError, RpcHealth, isTransient, nearRpc, rpcHealth } from '../src/near/rpc.ts';
 import { LATE_BATCH, LATE_MIN_AGE_MS, lateCallBudget, settleLatePasskeyOutcomes } from '../src/passkey/late.ts';
 import { waitForOutcome } from '../src/near/tx.ts';
 import { EMAIL_SYNC_MAX_CALLS, RECORD_EMAIL_SQL, syncEmailUsage } from '../src/usage/email-sync.ts';
 import { IDENTITY_SYNC_BATCH, IDENTITY_SYNC_MAX_CALLS, RECORD_IDENTITY_SQL, syncIdentityUsage } from '../src/usage/identity-sync.ts';
-import { FLOOR_RUN_RETRIES } from '../src/vault/floor.ts';
+import { FLOOR_RUN_RETRIES, REQUEST_READ_TIMEOUT_MS, readFloor, readFloorAt, refreshSessionsFloor } from '../src/vault/floor.ts';
 import { newKey, seedApp } from './helpers.ts';
 import { switchOn } from './platform-helpers.ts';
 import { RP_ID, RP_ORIGIN } from './passkey-helpers.ts';
@@ -414,7 +420,7 @@ describe('a spent budget and the platform’s limit', () => {
     const budget = new CallBudget(2);
     const rpc = new Rpc(URLS, { health, budget });
     const err = await rpc.view('signer.test.near', 'get_config', {}).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(CallBudgetSpent);
+    expect(err).toBeInstanceOf(OutOfBudget);
     expect(seen).toHaveLength(2);
     expect(budget.left).toBe(0);
     // Two endpoints asked, one failover announced (to the second), none to a third that was never asked.
@@ -689,5 +695,295 @@ describe('waiting for an outcome', () => {
       expect(o).toMatchObject({ ok: false, kind: 'timeout', stopped });
       expect(Date.now() - started).toBeLessThan(2_000);
     }
+  });
+});
+
+// ---- Phase 2 (D1141): one shared budget per run, the safety jobs' shares reserved first ----
+
+describe('the run’s shared budget (CronBudget)', () => {
+  it('gives each share its ceiling or what is left, in order; settling gives back what a phase did not use', () => {
+    const run = new CronBudget(CRON_CALL_BUDGET);
+    const floor = run.share('sessions_floor', 10);
+    const allowance = run.share('owner_allowance', 4);
+    expect([floor.max, allowance.max, run.unreserved]).toEqual([10, 4, 26]);
+    for (let i = 0; i < 3; i++) floor.take();
+    allowance.take();
+    run.settle();
+    // 10 − 3 and 4 − 1 came back.
+    expect(run.unreserved).toBe(36);
+    expect(floor.take()).toBe(false);
+    const late = run.share('late_outcomes', 21);
+    const usage = run.share('usage', 20);
+    const evm = run.share('evm_relay_check', 5);
+    expect([late.max, usage.max, evm.max, run.unreserved]).toEqual([21, 15, 0, 0]);
+    // A share past its ceiling is refused, counted, and nothing is taken.
+    expect(evm.take()).toBe(false);
+    expect(run.summary().evm_relay_check).toEqual({ ceiling: 5, share: 0, used: 0, refused: 1 });
+    expect(run.deferred()).toEqual(['sessions_floor', 'evm_relay_check']);
+    expect(run.used).toBe(4);
+  });
+
+  it('a part of a share takes from both, and its refusals show on the share; the platform’s limit spends every share', () => {
+    const run = new CronBudget(10);
+    const issuer = run.share('issuer_keys', 6);
+    const views = new CallBudget(4, issuer);
+    const tx = new CallBudget(4, issuer);
+    for (let i = 0; i < 4; i++) expect(views.take()).toBe(true);
+    expect(views.take()).toBe(false);
+    expect([tx.left, issuer.left, issuer.refused]).toEqual([2, 2, 1]);
+    const other = run.share('late_outcomes', 4);
+    expect(other.left).toBe(4);
+    tx.spendAll();
+    expect([tx.left, issuer.left, other.left, run.limitHit]).toEqual([0, 0, 0, true]);
+    expect(new CronBudget(10).limitHit).toBe(false);
+  });
+
+  it('charge() throws OutOfBudget before the call, and is a no-op without a budget (every request)', () => {
+    const b = new CallBudget(1);
+    charge(b);
+    expect(() => charge(b)).toThrow(OutOfBudget);
+    expect(() => charge(undefined)).not.toThrow();
+    expect(callStop(new OutOfBudget())).toBe('out_of_budget');
+  });
+});
+
+describe('request paths (no budget) behave exactly as before', () => {
+  it('an Rpc without a budget fails over through every endpoint, call after call, with no cap and the same failover lines', async () => {
+    const lines = logLines();
+    const health = new RpcHealth();
+    const seen = countingFetch(() => new Response('down', { status: 503 }));
+    for (let i = 0; i < 15; i++) await expect(new Rpc(URLS, { health }).view('signer.test.near', 'get_config', {})).rejects.toBeInstanceOf(RpcError);
+    // 15 calls × 4 endpoints: 60 fetches, more than any run's budget: a request is never counted.
+    expect(seen).toHaveLength(60);
+    expect(lines.filter((l) => l.event === 'near_rpc_failover')).toHaveLength(45);
+    expect(lines.filter((l) => l.code === 'out_of_budget')).toEqual([]);
+  });
+
+  it('a request after a run that spent its whole budget is not limited by it', async () => {
+    await seedLateRows();
+    countingFetch(noNearAnswer);
+    await runScheduled(env4, at(2), CRON_TRIGGER, new CronBudget(1));
+    vi.restoreAllMocks();
+    rpcHealth.clear();
+    const seen = countingFetch(() => new Response('down', { status: 503 }));
+    await expect(nearRpc(env4).view('signer.test.near', 'get_config', {})).rejects.toBeInstanceOf(RpcError);
+    expect(seen).toHaveLength(URLS.length);
+  });
+
+  it('the floor’s request read takes no budget (all four providers asked, retries per its own rule)', async () => {
+    const seen = countingFetch(() => new Response('down', { status: 503 }));
+    await readFloor(env4, Date.now(), REQUEST_READ_TIMEOUT_MS, readFloorAt, 'request');
+    expect(new Set(seen.map((s) => s.url))).toEqual(new Set(URLS));
+  });
+});
+
+describe('each reservation is enforced', () => {
+  /** The run's `api_cron_budget` line. */
+  const budgetLine = (lines: Record<string, unknown>[]) => {
+    const l = lines.filter((x) => x.event === 'api_cron_budget');
+    expect(l, 'one api_cron_budget line per run').toHaveLength(1);
+    return l[0]!.cronBudget as { total: number; used: number; jobs: Record<string, { ceiling: number; share: number; used: number; refused: number }>; deferred: string[] };
+  };
+
+  it(':05 with every endpoint silent: floor 10, allowance 4, funds 4 reserved in full; late outcomes get what is left, after', async () => {
+    await seedLateRows();
+    const lines = logLines();
+    const seen = countingFetch(noNearAnswer);
+    await runAt(5);
+    const b = budgetLine(lines);
+    expect(Object.keys(b.jobs)).toEqual(['sessions_floor', 'owner_allowance', 'relay_funds', 'late_outcomes']);
+    expect(b.jobs.sessions_floor).toMatchObject({ ceiling: 10, share: 10 });
+    expect(b.jobs.owner_allowance).toMatchObject({ ceiling: 4, share: 4, used: 4 });
+    expect(b.jobs.relay_funds).toMatchObject({ ceiling: 4, share: 4, used: 4 });
+    // Late outcomes come after the safety jobs gave back what they did not use: the whole of its ceiling here.
+    expect(b.jobs.late_outcomes).toMatchObject({ ceiling: 21, share: 21 });
+    expect(b.used).toBe(seen.length + b.jobs.late_outcomes!.used - seen.filter((s) => s.method === 'tx').length);
+    // Every safety fetch was sent before the first late-outcome read.
+    const firstLate = seen.findIndex((s) => s.method === 'tx');
+    const lastSafety = Math.max(...seen.map((s, i) => (s.requestType === 'view_access_key_list' || s.requestType === 'view_account' || s.methodName === 'get_config' || s.method === 'block' ? i : -1)));
+    expect(firstLate).toBeGreaterThan(lastSafety);
+  });
+
+  it('a job can never pass its share: the allowance check given 2 of 4 endpoints asks two and stops, out_of_budget, nothing marked down', async () => {
+    const lines = logLines();
+    const seen = countingFetch(() => new Response('down', { status: 503 }));
+    const share = new CronBudget(2).share('owner_allowance', 4);
+    await checkOwnerPoolAllowance(env4, Date.now(), share);
+    expect(seen.filter((s) => s.requestType === 'view_access_key_list')).toHaveLength(2);
+    expect(lines.filter((l) => l.event === 'owner_allowance_check').map((l) => l.code)).toEqual(['out_of_budget']);
+    expect(lines.filter((l) => l.event === 'near_rpc_failover')).toHaveLength(1);
+  });
+
+  it('the floor’s share caps its read over every provider and every retry', async () => {
+    const seen = countingFetch(() => new Response('rate limited', { status: 429 }));
+    const share = new CronBudget(40).share('sessions_floor', 3);
+    await refreshSessionsFloor(env4, Date.now(), undefined, undefined, share);
+    expect(seen).toHaveLength(3);
+    expect(share.used).toBe(3);
+  });
+
+  it('the nonce check reserves one read per relay key (and no more), at the billing minutes only', async () => {
+    await seedBillingRows(0, 1);
+    const lines = logLines();
+    const seen = countingFetch((s) => (s.requestType === 'view_access_key' ? Response.json({ jsonrpc: '2.0', id: 'x', result: { nonce: 7, block_hash: 'h' } }) : new Response('down', { status: 503 })));
+    await runAt(16);
+    const b = budgetLine(lines);
+    expect(b.jobs.near_billing_nonces).toMatchObject({ ceiling: 2, share: 2, used: 2 });
+    expect(seen.filter((s) => s.requestType === 'view_access_key')).toHaveLength(2);
+    // The backlog part's ceiling is what the job had left: NEAR_BILLING_FETCHES less the nonce reads, and its copy.
+    expect(b.jobs.near_billing).toMatchObject({ ceiling: NEAR_BILLING_FETCHES - 2 + NEAR_BILLING_LEDGER_CALLS });
+    vi.restoreAllMocks();
+    const lines2 = logLines();
+    countingFetch(noNearAnswer);
+    await runAt(17);
+    expect(Object.keys(budgetLine(lines2).jobs)).toEqual(['sessions_floor', 'late_outcomes']);
+  });
+
+  it('the issuer keys are reserved after the safety jobs, in full on their minutes', async () => {
+    const lines = logLines();
+    countingFetch(noNearAnswer);
+    await runAt(0);
+    const b = budgetLine(lines);
+    expect(Object.keys(b.jobs)).toEqual(['sessions_floor', 'issuer_keys']);
+    expect(b.jobs.issuer_keys).toMatchObject({ ceiling: 23, share: 23 });
+  });
+});
+
+describe('a backlog can never starve a safety job', () => {
+  it('with only the safety jobs’ calls in the pool, they all run in full and every backlog waits (deferred, nothing lost)', async () => {
+    await seedLateRows();
+    const before = (await env.DB.prepare('SELECT near_tx, attempts, dropped_seen, state FROM passkey_late_outcomes ORDER BY near_tx').all()).results;
+    const lines = logLines();
+    const seen = countingFetch(noNearAnswer);
+    await runScheduled(env4, at(5), CRON_TRIGGER, new CronBudget(18));
+    expect(seen.filter((s) => s.requestType === 'view_access_key_list')).toHaveLength(4);
+    expect(seen.filter((s) => s.requestType === 'view_account')).toHaveLength(4);
+    expect(seen.filter((s) => s.method === 'tx')).toHaveLength(0);
+    expect(seen.length).toBeLessThanOrEqual(18);
+    expect((await env.DB.prepare('SELECT near_tx, attempts, dropped_seen, state FROM passkey_late_outcomes ORDER BY near_tx').all()).results).toEqual(before);
+    const b = lines.find((l) => l.event === 'api_cron_budget')!;
+    expect(b).toMatchObject({ level: 'warn', code: 'deferred' });
+    expect((b.cronBudget as { deferred: string[] }).deferred).toContain('late_outcomes');
+    // Both checks wrote their line with `near_unavailable` (the endpoints are silent), never `out_of_budget`.
+    expect(lines.filter((l) => l.event === 'owner_allowance_check' || l.event === 'near_relay_funds_check').map((l) => l.code)).toEqual(['near_unavailable', 'near_unavailable']);
+  });
+
+  it('at :01 every backlog asks for everything: the nonce reads still happen first and in full; the run stays within 40', async () => {
+    await seedBillingRows(12, 2);
+    await seedUsageRows();
+    await seedPlatformApp();
+    ledger.calls = [];
+    ledger.rollupCalls = [];
+    const lines = logLines();
+    const seen = countingFetch(noNearAnswer);
+    await runScheduled(env4, at(1), CRON_TRIGGER, new CronBudget(12));
+    const nonceReads = seen.map((s, i) => (s.requestType === 'view_access_key' ? i : -1)).filter((i) => i >= 0);
+    const firstTx = seen.findIndex((s) => s.method === 'tx');
+    expect(nonceReads).toHaveLength(2);
+    expect(firstTx === -1 || firstTx > Math.max(...nonceReads)).toBe(true);
+    expect(seen.length + ledger.calls.length + ledger.rollupCalls.length).toBeLessThanOrEqual(12);
+    const b = lines.find((l) => l.event === 'api_cron_budget')!.cronBudget as { used: number; deferred: string[] };
+    expect(b.used).toBe(seen.length + ledger.calls.length + ledger.rollupCalls.length);
+    expect(b.deferred.length).toBeGreaterThan(0);
+  });
+
+  it('out of budget is never a failure: billing tries and times unchanged, no failover, no endpoint marked down', async () => {
+    await seedBillingRows(3, 0);
+    const before = (await env.DB.prepare('SELECT tx_hash, tries, next_try_at FROM near_relay_billing ORDER BY tx_hash').all()).results;
+    const lines = logLines();
+    countingFetch(() => new Response('down', { status: 503 }));
+    const nonces = { unchecked: 0, fetches: NEAR_BILLING_FETCHES, stopped: null };
+    await nearBillingBacklog(env4, Date.now(), nonces, new CronBudget(0).share('near_billing', 1));
+    expect((await env.DB.prepare('SELECT tx_hash, tries, next_try_at FROM near_relay_billing ORDER BY tx_hash').all()).results).toEqual(before);
+    expect(lines.filter((l) => l.event === 'near_rpc_failover')).toEqual([]);
+    expect(rpcHealth.order(URLS)).toEqual([0, 1, 2, 3]);
+  });
+});
+
+describe('the nonce check’s first day (PR 503’s re-check: no alarm on one failed read)', () => {
+  const DAY = 86_400_000;
+  const down = (): Response => new Response('down', { status: 503 });
+  const late = async () => (await env.DB.prepare("SELECT detail_json FROM security_events WHERE kind = 'near_billing_late'").all<{ detail_json: string }>()).results.map((r) => JSON.parse(r.detail_json) as { uncheckedKeys: number });
+  beforeEach(async () => {
+    await env.DB.prepare("DELETE FROM security_events WHERE kind = 'near_billing_late'").run();
+    await seedBillingRows(0, 1);
+  });
+
+  it('a key with no marker for yesterday (new key, first record, a cron gap) is first seen today: nothing raised; still unread tomorrow, raised', async () => {
+    const today = Date.now();
+    countingFetch(down);
+    await nearBillingMaintenance(env, today);
+    await nearBillingMaintenance(env, today + 15 * 60_000);
+    expect((await late()).filter((e) => e.uncheckedKeys > 0)).toEqual([]);
+    vi.restoreAllMocks();
+    countingFetch(down);
+    await nearBillingMaintenance(env, today + DAY);
+    expect(await late()).toContainEqual(expect.objectContaining({ uncheckedKeys: 2 }));
+  });
+
+  it('a key unread on its first day but read the next raises nothing', async () => {
+    const today = Date.now();
+    countingFetch(down);
+    await nearBillingMaintenance(env, today);
+    vi.restoreAllMocks();
+    countingFetch((s) => (s.requestType === 'view_access_key' ? Response.json({ jsonrpc: '2.0', id: 'x', result: { nonce: 7, block_hash: 'h' } }) : down()));
+    await nearBillingMaintenance(env, today + DAY);
+    expect((await late()).filter((e) => e.uncheckedKeys > 0)).toEqual([]);
+  });
+});
+
+describe('the EVM relay check’s share', () => {
+  it('its ceiling is the copy’s MIRROR_BATCHES with sponsorship off, plus EVM_RELAY_CHECK_CHAIN_CALLS per chain when on', () => {
+    expect(evmRelayCheckCalls(env)).toBe(MIRROR_BATCHES);
+    expect(EVM_RELAY_CHECK_CHAIN_CALLS).toBe(8);
+  });
+
+  it('the ledger copy stops at its share, the one-by-one retries included', async () => {
+    await env.DB.prepare('DELETE FROM evm_sponsor_billing').run();
+    const t = Date.now();
+    const stmts = Array.from({ length: 3 * EVM_MIRROR_BATCH }, (_, i) =>
+      env.DB.prepare(
+        `INSERT INTO evm_sponsor_billing (chain_id, record_key, send_id, org_id, app_id, environment, tx_hash, outcome, settled_wei, call_count, targets_json, with_setup, created_at, settled_at)
+         VALUES (31337, ?1, ?3, 'org_b', 'app_b', 'test', ?1, 'executed', '1', 1, '[]', 0, ?2, ?2)`,
+      ).bind(`0x${i.toString(16).padStart(64, '0')}`, t + i, `es_budget_${i}`),
+    );
+    for (let i = 0; i < stmts.length; i += 100) await env.DB.batch(stmts.slice(i, i + 100));
+    ledger.calls = [];
+    // The shared fake answers the API's own statements only: the EVM copy is taken here.
+    const inner = usageTransport.query;
+    usageTransport.query = async (binding, sql, params) => {
+      if (sql !== RECORD_EVM_SPONSORED_SQL) return inner(binding, sql, params);
+      ledger.calls.push({ sql, at: Date.now() });
+      return undefined as never;
+    };
+    const lines = logLines();
+    const sent = await mirrorEvmBilling(env, t, new CallBudget(2)).finally(() => {
+      usageTransport.query = inner;
+    });
+    expect(ledger.calls.filter((c) => c.sql === RECORD_EVM_SPONSORED_SQL)).toHaveLength(2);
+    expect(sent).toBe(2 * EVM_MIRROR_BATCH);
+    expect(lines).toContainEqual(expect.objectContaining({ event: 'evm_billing_mirror', code: 'out_of_budget', deferred: EVM_MIRROR_BATCH }));
+    await env.DB.prepare('DELETE FROM evm_sponsor_billing').run();
+  });
+
+  it('a chain client past its share throws OutOfBudget before the fetch and leaves its chain check unmarked', async () => {
+    const answer = (s: Seen): Response => {
+      const id = s.method === 'eth_chainId' ? 1 : 2;
+      return Response.json({ jsonrpc: '2.0', id, result: s.method === 'eth_chainId' ? '0x7a69' : '0x1' });
+    };
+    const url = 'https://evm-budget.test.invalid';
+    const address = `0x${'11'.repeat(20)}` as const;
+    let seen = countingFetch(answer);
+    // No call left: refused before the chain check's own fetch.
+    await expect(new SponsorChain(31337, { read: url, broadcast: [] }, { budget: new CallBudget(0) }).balance(address)).rejects.toBeInstanceOf(OutOfBudget);
+    expect(seen).toHaveLength(0);
+    // One left: the chain check is sent, the balance read is refused.
+    await expect(new SponsorChain(31337, { read: `${url}/one`, broadcast: [] }, { budget: new CallBudget(1) }).balance(address)).rejects.toBeInstanceOf(OutOfBudget);
+    expect(seen.map((s) => s.method)).toEqual(['eth_chainId']);
+    vi.restoreAllMocks();
+    // Without a budget (a request) the first endpoint is checked and read at once: no failed check was remembered.
+    seen = countingFetch(answer);
+    expect(await new SponsorChain(31337, { read: url, broadcast: [] }).balance(address)).toBe(1n);
+    expect(seen.map((s) => s.method)).toEqual(['eth_chainId', 'eth_getBalance']);
   });
 });

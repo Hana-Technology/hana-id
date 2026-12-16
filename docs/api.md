@@ -1885,8 +1885,10 @@ own write counts such a row as a miss at once); once a UTC day reads each relay 
 the nonce of the key's last transaction the chain included; a key is done for the day only once its nonce was read,
 compared and marked, so a read that failed, had no room in the budget or was refused by the platform, or whose result
 the store couldn't keep (`store_unavailable`), is logged, `near_billing_nonce_unread`, and read again by the next run;
-a key the relay account doesn't hold is logged `near_billing_key_missing` `relay_key_missing`; a key unread yesterday
-and today counts in `uncheckedKeys`) and, when it moved since the day before, requires a record
+a key the relay account doesn't hold is logged `near_billing_key_missing` `relay_key_missing`; a key due and unread
+all of yesterday and still unread today counts in `uncheckedKeys`, while a key with no record for yesterday (a new key,
+the first billing record, a cron gap) is first seen today and counts only if still unread tomorrow; the nonce reads are
+reserved with the cron's safety checks, the record reads come after them, D1141 phase 2) and, when it moved since the day before, requires a record
 with that nonce (any outcome but `not_executed`), else counts one `unrecordedLast` for the key (it proves the most
 recent transaction per key per day has a record, not every one: nonces jump with the relay key object's reservations
 and refused transactions, so gaps can't be counted); reads due records oldest `next_try_at` first with `tx` `wait_until: 'NONE'`, final only when the node says
@@ -3777,7 +3779,17 @@ runs more often than before; they all need the one-minute trigger (a run from an
 `cron_trigger_unexpected`, error). A call the platform refuses (`fetch()` itself throws "Too many subrequests": the
 invocation's subrequests spent) is never a failover and never marks an endpoint down; it is logged `subrequest_limit`
 (error) and the job's own line says `subrequest_limit`, never `near_unavailable`. A provider's answer with the same
-words is an ordinary failure (only the runtime's own throw is the limit). Independent jobs (one failing doesn't skip the others):
+words is an ordinary failure (only the runtime's own throw is the limit).
+
+**One budget a run** (D1141 phase 2; `cron-run.ts` `runScheduled`, `call-limit.ts` `CronBudget`): 40 calls shared by
+the run's jobs, each NEAR fetch, JWKS fetch, ledger statement and EVM chain read taken before it is sent. The safety
+jobs get their whole ceilings first and run first (the floor 10, the allowance 4, the funds 4, the nonce check one a
+relay key, then the issuer keys 23); when they are done their unused calls go back, and the backlogs get their ceiling
+or what is left, in order: late outcomes, the billing reads and copy, usage, the roll-up, the EVM relay check (8 reads
+a sponsored chain). A call past a share throws `OutOfBudget` before it is sent: never a failover, never an endpoint
+marked down, never a billing try, a late row `deferred`. One `api_cron_budget` line a run gives each job's ceiling,
+share, use and refusals and the jobs that left work (operations.md "The API cron's call budget"). Requests never pass
+a budget. Independent jobs (one failing doesn't skip the others):
 
 - **The owner's "end every session" time, every minute** (`vault/floor.ts` `refreshSessionsFloor`, D1077). Reads
   `get_config().sessions_valid_from_ms` from every RPC endpoint of the env (`NEAR_RPC` and its fallbacks) on its own,

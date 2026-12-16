@@ -3,7 +3,9 @@
 // trigger left (5 of 5), so the jobs are spread over the minutes of the one trigger instead: no minute's declared
 // worst case passes CRON_CALL_BUDGET, 40 of the 50, the margin the admin crons keep (redirect hops and miscounts fit in
 // the other 10). docs/operations.md "The API cron's call budget" has the table; test/cron-budget.test.ts recounts it
-// from these constants and measures it, so a call added to any job fails there until both are updated.
+// from these constants and measures it, so a call added to any job fails there until both are updated. Since phase 2
+// each job's worst case here is also its ceiling inside the run's one shared budget (cron-run.ts, call-limit.ts
+// CronBudget), which enforces the 40 whatever these sums say.
 //
 // | Minute (of each hour)  | Jobs                                                                         |
 // | every                  | the sessions floor                                                           |
@@ -63,8 +65,10 @@ export const isHourlyRun = (scheduledTime: number): boolean => cronMinute(schedu
 export const isLateOutcomesRun = (scheduledTime: number): boolean => !isQuarterHourRun(scheduledTime) && !isBillingRun(scheduledTime);
 
 /**
- * EVM sponsorship's relay check with sponsorship off (every env today; D848): the billing copy's ledger statements.
- * With sponsorship on it also reads each chain's balance and its relayer: not capped yet (phase 2's shared budget).
+ * EVM sponsorship's relay check with sponsorship off (every env today; D848): the billing copy's ledger statements, its
+ * one-by-one retries included (D1141 phase 2 caps them). With sponsorship on, EVM_RELAY_CHECK_CHAIN_CALLS more per
+ * chain (evm/sponsor.ts evmRelayCheckCalls): its share is the last of the run's (cron-run.ts), so it never passes the
+ * budget, and the per-chain cap holds whatever the pool has left.
  */
 export const EVM_RELAY_CHECK_CALLS_OFF = MIRROR_BATCHES;
 

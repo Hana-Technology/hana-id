@@ -409,7 +409,7 @@ describe('the second intended difference: a listing without Base reads no payout
 const LATER_NETWORKS = SODAX_NETWORKS.filter((n): n is Extract<typeof n, { kind: 'evm' }> => n.kind === 'evm' && !F1_NETWORKS.includes(n.id));
 
 describe.each(LATER_NETWORKS.map((n) => [n.name, n] as const))('pieces F2 and F4: %s is Sodax’s now', (name, net) => {
-  const ALL_SIGNED = REVIEWED_PROGRAMS.map((e) => sign(e, true));
+  const ALL_SIGNED = REVIEWED_PROGRAMS.map((e) => sign(e, true, whoAfter));
   const evm = ALL_SDK.filter((c) => c.chain === 'base');
   const relay = BigInt(net.relayChainId);
 
@@ -452,7 +452,7 @@ describe.each(LATER_NETWORKS.map((n) => [n.name, n] as const))('pieces F2 and F4
       expect(readSodaxDeposit(decoded, s.address, { listing: REVIEWED_SODAX_LISTING, receivers: { wallets: WALLETS }, nowMs: NOW, fees: 'read' })).toEqual(
         toStellar ? { kind: 'unread', reason: 'wrong_destination', why: 'a recipient of the wrong length' } : { kind: 'unread', reason: 'unknown_call', why: 'a swap into an asset the demo doesn’t list' },
       );
-      for (const [name, lb, la] of [...LISTS, ['every entry signed, the later networks’ too', B.REVIEWED_PROGRAMS.map((e) => sign(e, true)), ALL_SIGNED] as const]) {
+      for (const [name, lb, la] of [...LISTS, ['every entry signed, the later networks’ too', B.REVIEWED_PROGRAMS.map((e) => sign(e, true, whoBefore)), ALL_SIGNED] as const]) {
         const before = B.sodaxReviewedReading(decoded, s.address, { own: WALLETS, nowMs: NOW, list: lb, notes: NOTES });
         const after = sodaxReviewedReading(decoded, s.address, { own: WALLETS, nowMs: NOW, list: la, notes: NOTES });
         if (before === null) expect(after, name).toBeNull();

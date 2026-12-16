@@ -382,6 +382,37 @@ describe('POST /v1/login', () => {
     for (const part of ['audConfig', 'audIssuer']) expect(phases[part]).toBeLessThanOrEqual(phases.chainGate!);
   });
 
+  // A busy machine, forced: the thread held 25 ms right after the scope check started its reads (as it hands them to
+  // `waitUntil`). `scope`'s clock starts before its reads (timedCall), so `audClient` never comes out longer.
+  it('D1040: a thread held between the scope check’s reads and the end of its start is inside `scope`: no part is longer than the whole', { retry: 0 }, async () => {
+    const app = await seedApp();
+    const shared = newAud();
+    withCombinedCall(chain({}, { shared: [shared], allowShared: [app.scope] }));
+    clearViewCaches();
+    const real = createExecutionContext();
+    let held = 0;
+    const exec = {
+      props: real.props,
+      passThroughOnException: () => real.passThroughOnException(),
+      waitUntil: (p: Promise<unknown>) => {
+        if (new Error().stack?.includes('checkClientScope')) {
+          held += 1;
+          for (const end = Date.now() + 25; Date.now() < end; );
+        }
+        real.waitUntil(p);
+      },
+    } as ExecutionContext;
+    const out = vi.spyOn(console, 'log');
+    expect((await call('/v1/login', { headers: hanaHeaders(app), body: await loginBody(app.scope, shared), exec })).status).toBe(200);
+    await waitOnExecutionContext(real);
+    expect(held).toBe(1);
+    const line = out.mock.calls.map((c) => JSON.parse(String(c[0])) as Record<string, unknown>).filter((l) => l.event === 'request' && l.endpoint === '/v1/login').at(-1)!;
+    const phases = line.phases as Record<string, number>;
+    expect(phases.audClient).toBeGreaterThanOrEqual(25);
+    for (const part of ['audClient', 'audScope']) expect(phases[part], `${part} of ${JSON.stringify(phases)}`).toBeLessThanOrEqual(phases.scope!);
+    for (const part of ['audConfig', 'audIssuer']) expect(phases[part], `${part} of ${JSON.stringify(phases)}`).toBeLessThanOrEqual(phases.chainGate!);
+  });
+
   it('D1040: the scope check still decides (a scope that doesn’t allow shared sign-in is refused, nothing sent); an app with a web client of its own never reads `get_scope`', { retry: 0 }, async () => {
     const shared = newAud();
     const closed = await seedApp();

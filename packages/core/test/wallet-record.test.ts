@@ -625,7 +625,7 @@ describe('the Sui record', () => {
 
   it('is never signed as a Sui personal message, and no personal-message signature is a record (phase 2a)', async () => {
     // The message rule refuses the statement (it starts with "hana-id"), so the signer never signs it as a message.
-    expect(classifySuiMessage(statement)).toEqual({ ok: false, reason: 'sui_message_reserved', message: SUI_MESSAGE_REFUSALS.sui_message_reserved });
+    expect(classifySuiMessage(statement, ADDR.sui)).toEqual({ ok: false, reason: 'sui_message_reserved', message: SUI_MESSAGE_REFUSALS.sui_message_reserved });
     const seed = withChainKey(PRK, 'sui', 0, (k) => Uint8Array.from(k));
     try {
       expect(() => signSuiPersonalMessage(seed, statement)).toThrow(SUI_MESSAGE_REFUSALS.sui_message_reserved);

@@ -119,7 +119,8 @@ describe('form A, readable text', () => {
     ['Arabic with vowel marks', 'مَرْحَبًا بِكُمْ، شُكْرًا لِلْقِرَاءَةِ'],
     ['an accent written as a combining mark', 'Cafe\u0301 au lait'],
     ['two marks on one letter (Vietnamese)', 'Vie\u0323\u0302t Nam'],
-  ])('on Solana, signs %s text (combining marks, at most two on one base character)', (_, s) => {
+    ['three marks on one letter (Hindi: nukta, vowel sign, anusvara)', 'ज़िंदगी'],
+  ])('on Solana, signs %s text (combining marks, at most three on one base character)', (_, s) => {
     expect(/\p{M}/u.test(s)).toBe(true);
     expect(reasonOf(text(s))).toBe('ok');
     expect(reasonOf(v1(s))).toBe('ok');
@@ -148,11 +149,13 @@ describe('form A, readable text', () => {
     expect(reasonOf(v1(s))).toBe('solana_message_not_text');
   });
 
-  it('on Solana, refuses a run of three marks of mixed kinds, and two pairs of marks around a joiner', () => {
+  it('on Solana, refuses a run of four marks of mixed kinds, and two pairs of marks around a joiner', () => {
     for (const s of [
-      'a\u0301\u0903\u20dd', // Mn + Mc + Me
-      'a\u0301\u0903\u0302', // Mn + Mc + Mn
-      'a\u0903\u0903\u0301', // Mc + Mc + Mn
+      'a\u0301\u0903\u20dd', // Mn + Mc + Me (an enclosing mark, refused at any count)
+      'a\u0301\u0903\u0302\u0301', // Mn + Mc + Mn + Mn
+      'a\u0903\u0903\u0301\u0903', // Mc + Mc + Mn + Mc
+      'a\u0301\u0302\u0303\uff9e', // three marks and a half-width sound mark (joins as a mark does)
+      'a\u0301\u0302\u0303\u{1f3fb}', // three marks and a skin-tone modifier
       'a\u0301\u0302\u200d\u0301\u0302', // ZWJ between two pairs
       'a\u0301\u0302\u200c\u0301\u0302', // ZWNJ
       'a\u0301\u0302\u034f\u0301\u0302', // combining grapheme joiner
@@ -165,25 +168,29 @@ describe('form A, readable text', () => {
       expect(reasonOf(v1(s)), s).toBe('solana_message_not_text');
     }
     expect(reasonOf(text('a\u0301\u0903'))).toBe('ok'); // Mn + Mc, two
+    expect(reasonOf(text('a\u0301\u0903\u0302'))).toBe('ok'); // Mn + Mc + Mn, three
     expect(reasonOf(text('Thumbs up \u{1f44d}\u{1f3fb}'))).toBe('ok');
   });
 
-  // Open question for the Tech Lead (2026-12-16): raise SOLANA_MAX_MARKS to 3? Common Hindi words carry a nukta,
-  // a vowel sign and an anusvara on one letter (3 marks) and are refused today.
-  describe.skip('open question: SOLANA_MAX_MARKS 3 for Hindi (nukta + vowel sign + anusvara)', () => {
-    it.each(['ज़िंदगी', 'पढ़ें', 'बड़ों', 'कपड़ों'])('signs %s', (w) => {
-      expect(reasonOf(text(w))).toBe('ok');
-    });
+  // D1119: Hindi words carry a nukta, a vowel sign and an anusvara on one letter (three marks).
+  it.each(['ज़िंदगी', 'पढ़ें', 'बड़ों', 'कपड़ों'])('on Solana, signs the Hindi word %s (three marks on one letter), in text and an off-chain body', (w) => {
+    expect(/\p{M}{3}/u.test(w)).toBe(true);
+    expect(reasonOf(text(w))).toBe('ok');
+    expect(reasonOf(v1(w))).toBe('ok');
   });
 
-  it('on Solana, refuses three or more combining marks on one base character, in text and an off-chain body', () => {
-    expect(SOLANA_MAX_MARKS).toBe(2);
-    for (const s of ['e\u0301\u0302\u0303vil', 'ที่\u0e49', 'Hi \u0301\u0301\u0301', 'Z\u0351\u0352\u0353\u0354\u0355algo', 'Ok\u20dd\u20dd\u20dd']) {
+  it('on Solana, signs a letter with three combining marks and refuses one with four, in text and an off-chain body', () => {
+    expect(SOLANA_MAX_MARKS).toBe(3);
+    for (const s of ['e\u0301\u0302\u0303vil', 'ที่\u0e49', 'Hi \u0301\u0301\u0301']) {
+      expect(reasonOf(text(s)), s).toBe('ok');
+      expect(reasonOf(v1(s)), s).toBe('ok');
+    }
+    for (const s of ['e\u0301\u0302\u0303\u0304vil', 'ที่\u0e49\u0e48', 'Hi \u0301\u0301\u0301\u0301', 'ज़िंं', 'Z\u0351\u0352\u0353\u0354\u0355algo', 'Ok\u20dd\u20dd\u20dd']) {
       expect(reasonOf(text(s)), s).toBe('solana_message_not_text');
       expect(reasonOf(v1(s)), s).toBe('solana_message_not_text');
     }
-    // Two stacks of two, side by side, are fine: the count is per base character.
-    expect(reasonOf(text('e\u0301\u0302e\u0301\u0302'))).toBe('ok');
+    // Two stacks of three, side by side, are fine: the count is per base character.
+    expect(reasonOf(text('e\u0301\u0302\u0303e\u0301\u0302\u0303'))).toBe('ok');
   });
 
   it('a leading byte-order mark stays refused, in text and in an off-chain body (the decoder keeps it: ignoreBOM)', () => {

@@ -39,7 +39,8 @@ import {
 
 /** The classic Token program: the only token program phase 3 signs for. */
 export const SOLANA_TOKEN_PROGRAM = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
-/** The Token-2022 program: refused in phase 3 (D1113 point 2). */
+// D1113 point 2.
+/** The Token-2022 program: refused for now. */
 export const SOLANA_TOKEN_2022_PROGRAM = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb';
 /** The Associated Token Account program: opens the recipient's token account. */
 export const SOLANA_ATA_PROGRAM = 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL';
@@ -113,7 +114,8 @@ export type SolanaTokenRefusalReason =
   | 'solana_token_zero_amount'
   | 'solana_token_check_off';
 
-/** The words of each token refusal, as the Tech Lead approved them (D1113 point 10): one line, never a value. */
+// D1113 point 10: the approved wording.
+/** The words of each token refusal: one line, never a value. */
 export const SOLANA_TOKEN_REFUSALS: Readonly<Record<SolanaTokenRefusalReason, string>> = Object.freeze({
   solana_token_2022: 'Journear doesn’t sign Token-2022 sends yet',
   solana_token_wrapped_sol: 'Journear doesn’t send wrapped SOL yet',

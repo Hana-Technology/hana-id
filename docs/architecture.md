@@ -4229,7 +4229,9 @@ entry without its two-person review counts as absent.
   chain, program (Base's Sodax Asset Manager `0x348B…7Bc3`, Stellar's `CCGF33…WHCJ3`), function (`transfer`), which of
   the reader's results it takes (`swap` or `bridge`), the chain it delivers on (the other one), its title ("Swap on
   Sodax", "Move USDC to Stellar", "Move USDC to Base"), its pinned sources (`@sodax/types` and `@sodax/sdk` 2.2.0),
-  the verified-contract records it rests on (`scripts/lib/reviewed-programs-record.ts`), what it still waits on and its
+  the upgrade-watch records it rests on (`code`, `scripts/lib/reviewed-programs-record.ts`: every contract it relies
+  on, both asset managers, the hub programs and their settings, the hub wallet's code, the message layer and its
+  validators, its hub assets, the vault for a bridge, the owner Safes), what it still waits on and its
   review. `isSignedReview(review, entry, notes)` takes a review only with both `PROGRAM_REVIEWERS` (the Tech Lead and
   Mark Jones, different people), an ISO date, the entry's own id, program and `code` records, its note at
   `reviewNotePath` (`docs/program-reviews/<partner>/<date>-<entry>.md`) with a non-zero sha-256 that the checked-in

@@ -27,6 +27,8 @@ const escalating = new Set<number>();
 
 /** Stops a child's whole process group (the child, wrangler, and anything wrangler started): nothing is left behind. */
 function killGroup(pid: number, signal: NodeJS.Signals): void {
+  // -0 would be this console's own group and -1 every process it may signal: only a real child's group.
+  if (!Number.isInteger(pid) || pid <= 1) return;
   try {
     process.kill(-pid, signal);
   } catch {
@@ -42,8 +44,10 @@ export function killWranglerReadsNow(): void {
 
 let exitHooked = false;
 /**
- * However the console ends (its stop, a crash, a second Ctrl-C), it never leaves a read behind: on exit every group
- * still running or still in its grace gets SIGKILL, synchronously, before the process is gone.
+ * When the console exits through node (its stop, process.exit, an uncaught exception, a second stop signal), every
+ * group still running or still in its grace gets SIGKILL, synchronously, before the process is gone. An end node never
+ * sees (SIGKILL, SIGQUIT, an abort, an out-of-memory kill) skips this: a read then runs until wrangler ends by itself,
+ * as the 180 s limit is this process's own timer and goes with it.
  */
 function killReadsOnExit(): void {
   if (exitHooked) return;
@@ -77,7 +81,9 @@ export const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
 /**
  * Calls `stop` once, on the first of STOP_SIGNALS, after stopping the wrangler reads. A second stop signal (Ctrl-C
  * pressed again) ends the console at once, as it did before, but SIGKILLs the reads' groups first: before, the second
- * signal's default action ended the console within the grace and left a read that ignored SIGTERM running.
+ * signal's default action ended the console within the grace and left a read that ignored SIGTERM running. Under
+ * `pnpm deploy:console` one Ctrl-C arrives twice (the terminal's and pnpm's, about 1 ms apart), so it takes this path
+ * every time: the reads get SIGKILL with no grace, which is safe as they only read.
  */
 export function onStopSignals(stop: () => void): void {
   let done = false;

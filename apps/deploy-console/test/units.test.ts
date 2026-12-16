@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { loadEnv } from '@hana-id/env';
 import type { WranglerRun } from '@hana-id/scripts/lib/deploy-check.ts';
 import type { GitRun } from '@hana-id/scripts/lib/deploy-env.ts';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { parseArgs } from '../src/args.ts';
 import { cached, runWranglerRead } from '../src/data.ts';
 import { consoleEnvs, consoleManifest } from '../src/envs.ts';
@@ -32,6 +32,28 @@ async function gone(pid: number): Promise<boolean> {
   for (let i = 0; i < 40 && runs(pid); i++) await new Promise((r) => setTimeout(r, 50));
   return !runs(pid);
 }
+
+/**
+ * Every process these tests start (console, child, grandchild) runs this: it exits once this test process is gone, so a
+ * killed or crashed vitest leaves none behind. It can't hide a missed group kill: this process outlives each check.
+ */
+const ORPHAN_GUARD = `setInterval(() => { try { process.kill(${process.pid}, 0); } catch { process.exit(1); } }, 500);`;
+/** The grandchild (wrangler's place): ignores SIGTERM, as a stuck wrangler might. */
+const STUCK_GRANDCHILD = `process.on("SIGTERM", () => {}); ${ORPHAN_GUARD}`;
+
+/** What the test now running started: afterEach kills it, after a pass, a failure or vitest's timeout alike. */
+const started: { pids: number[]; groups: number[] } = { pids: [], groups: [] };
+afterEach(() => {
+  const kill = (target: number) => {
+    try {
+      process.kill(target, 'SIGKILL');
+    } catch {
+      // gone
+    }
+  };
+  for (const g of started.groups.splice(0)) if (g > 1) kill(-g);
+  for (const p of started.pids.splice(0)) if (p > 1) kill(p);
+});
 
 const m = loadEnv('sandbox-dev');
 const sandboxText = JSON.stringify(m);
@@ -148,16 +170,17 @@ describe('runWranglerRead: a child that prints one JSON line', () => {
     const body = `
       import { spawn, spawnSync } from 'node:child_process';
       import { writeFileSync } from 'node:fs';
-      const g = spawn(process.execPath, ['-e', 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+      const g = spawn(process.execPath, ['-e', '${STUCK_GRANDCHILD}'], { stdio: 'ignore' });
       writeFileSync(${JSON.stringify(pidFile)}, String(g.pid));
       process.on('SIGTERM', () => process.exit(0));
-      setInterval(() => {}, 1000);
+      ${ORPHAN_GUARD}
     `;
     const f = join(tempDir(), 'parent.mjs');
     writeFileSync(f, body);
     // The grandchild ignores SIGTERM, as a stuck wrangler might: the group's SIGKILL after the grace ends it.
     await expect(runWranglerRead('x', { execArgv: [], timeoutMs: 500, graceMs: 200, file: f })).rejects.toThrow(/stopped/u);
     const gpid = Number(readFileSync(pidFile, 'utf8'));
+    started.pids.push(gpid);
     expect(await gone(gpid)).toBe(true);
   });
 });
@@ -172,15 +195,17 @@ describe('the terminal closing stops a running wrangler read (PR 441\'s follow-u
   async function consoleWithRead(stopBody: string) {
     const dir = tempDir();
     const pidFile = join(dir, 'grandchild.pid');
+    const childPidFile = join(dir, 'child.pid');
     const stoppedFile = join(dir, 'stopped');
     const childFile = join(dir, 'child.mjs');
     writeFileSync(
       childFile,
       `import { spawn } from 'node:child_process';
        import { writeFileSync } from 'node:fs';
-       const g = spawn(process.execPath, ['-e', 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+       writeFileSync(${JSON.stringify(childPidFile)}, String(process.pid));
+       const g = spawn(process.execPath, ['-e', '${STUCK_GRANDCHILD}'], { stdio: 'ignore' });
        writeFileSync(${JSON.stringify(pidFile)}, String(g.pid));
-       setInterval(() => {}, 1000);`,
+       ${ORPHAN_GUARD}`,
     );
     const consoleFile = join(dir, 'console.mts');
     writeFileSync(
@@ -192,9 +217,10 @@ describe('the terminal closing stops a running wrangler read (PR 441\'s follow-u
          ${stopBody}
        });
        runWranglerRead('x', { execArgv: [], file: ${JSON.stringify(childFile)}, timeoutMs: 60_000 }).catch(() => {});
-       setInterval(() => {}, 1000);`,
+       ${ORPHAN_GUARD}`,
     );
     const proc = spawn(process.execPath, ['--import', 'tsx', consoleFile], { cwd: join(import.meta.dirname, '..'), stdio: 'ignore' });
+    if (proc.pid) started.pids.push(proc.pid);
     const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((r) => proc.on('exit', (code, signal) => r({ code, signal })));
     // The pid file can be seen before its pid is written: wait for a whole pid.
     let gpid = 0;
@@ -203,29 +229,19 @@ describe('the terminal closing stops a running wrangler read (PR 441\'s follow-u
       if (!(gpid > 0)) await new Promise((r) => setTimeout(r, 50));
     }
     expect(gpid).toBeGreaterThan(0);
+    // The child leads the read's group (it writes its pid before it starts the grandchild).
+    started.groups.push(Number(readFileSync(childPidFile, 'utf8')));
+    started.pids.push(gpid);
     expect(runs(gpid)).toBe(true);
-    const cleanUp = () => {
-      for (const pid of [proc.pid, gpid]) {
-        try {
-          if (pid) process.kill(pid, 'SIGKILL');
-        } catch {
-          // gone
-        }
-      }
-    };
-    return { proc, exited, gpid, stopped: () => existsSync(stoppedFile), cleanUp };
+    return { proc, exited, gpid, stopped: () => existsSync(stoppedFile) };
   }
 
   it.each(['SIGHUP', 'SIGINT', 'SIGTERM'] as const)('%s: the read\'s whole process group goes', { retry: 0, timeout: 20_000 }, async (sig) => {
     // Its stop ends the console after the grace (main.ts's ends once the reads' groups are gone).
     const c = await consoleWithRead('setTimeout(() => process.exit(0), 1_500);');
-    try {
-      c.proc.kill(sig);
-      expect(await c.exited).toEqual({ code: 0, signal: null });
-      expect(await gone(c.gpid)).toBe(true);
-    } finally {
-      c.cleanUp();
-    }
+    c.proc.kill(sig);
+    expect(await c.exited).toEqual({ code: 0, signal: null });
+    expect(await gone(c.gpid)).toBe(true);
   });
 
   it.each([
@@ -233,27 +249,19 @@ describe('the terminal closing stops a running wrangler read (PR 441\'s follow-u
     ['SIGHUP', 'SIGTERM', 143],
   ] as const)('%s, then %s within the grace: the console ends at once, the group SIGKILLed first', { retry: 0, timeout: 20_000 }, async (first, second, code) => {
     const c = await consoleWithRead('');
-    try {
-      c.proc.kill(first);
-      for (let i = 0; i < 200 && !c.stopped(); i++) await new Promise((r) => setTimeout(r, 20));
-      expect(c.stopped()).toBe(true);
-      c.proc.kill(second);
-      expect(await c.exited).toEqual({ code, signal: null });
-      expect(await gone(c.gpid)).toBe(true);
-    } finally {
-      c.cleanUp();
-    }
+    c.proc.kill(first);
+    for (let i = 0; i < 200 && !c.stopped(); i++) await new Promise((r) => setTimeout(r, 20));
+    expect(c.stopped()).toBe(true);
+    c.proc.kill(second);
+    expect(await c.exited).toEqual({ code, signal: null });
+    expect(await gone(c.gpid)).toBe(true);
   });
 
   it('a console that exits within the grace still leaves no read behind', { retry: 0, timeout: 20_000 }, async () => {
     const c = await consoleWithRead('process.exit(0);');
-    try {
-      c.proc.kill('SIGTERM');
-      expect(await c.exited).toEqual({ code: 0, signal: null });
-      expect(await gone(c.gpid)).toBe(true);
-    } finally {
-      c.cleanUp();
-    }
+    c.proc.kill('SIGTERM');
+    expect(await c.exited).toEqual({ code: 0, signal: null });
+    expect(await gone(c.gpid)).toBe(true);
   });
 });
 

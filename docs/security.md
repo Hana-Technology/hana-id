@@ -4169,8 +4169,8 @@ handshake removes the frame and closes its port, as `destroy()` does.
   - **readable text**: 1 to 65,535 bytes, valid UTF-8 and display-safe with, on Solana and Sui (D1112), no default-ignorable
     code point, no blank-looking character (U+2800, U+3000, U+00A0, U+1D159), no `\r` but before `\n`, no enclosing
     (`\p{Me}`) or overlay mark (U+0334–U+0338, U+20D2–U+20D3, U+20D8–U+20DA, U+20E5–U+20E6, U+20EA–U+20EB: they
-    strike through or deface a letter) and no more than two combining marks in a row (D1110: Hindi, Tamil, Thai and
-    vowelled Arabic sign; a taller stack, which can hide the character under it, is refused, other joining
+    strike through or deface a letter) and no more than three combining marks in a row (D1110, three since D1119:
+    Hindi, with a nukta, a vowel sign and an anusvara on one letter, Tamil, Thai and vowelled Arabic sign; a taller stack, which can hide the character under it, is refused, other joining
     characters counted with the marks; the other chains keep the display-safe rule as it is), a first byte of 0x20 or more (no tab or line
     break first), not starting with `hana-id`, accepted by no strict transaction decoder, and **not holding the user's
     raw 32-byte public key at any offset**. The last is the main rule: the network accepts a signature for a
@@ -4319,16 +4319,19 @@ into one). Off,
   on Sui: one rule on every chain, and it guards a later check of a statement with Sui's ordinary "verify personal
   message" call; any new signing domain for the Sui key must start with `hana-id`), and readable by **Solana's strict
   text rule, the same function** (`solana/message.ts` `readableText`: display-safe, no default-ignorable code point,
-  no blank-looking character, no lone `\r`, no enclosing or overlay mark, at most `SOLANA_MAX_MARKS` combining marks
+  no blank-looking character, no lone `\r`, no enclosing or overlay mark, at most `SOLANA_MAX_MARKS`, three, combining marks
   in a row), so Tamil, Hindi, Thai and Arabic sign and a stack or blank that hides text is refused. Unreadable bytes
   are **refused, not shown as hex** (D1112 point 2: safe from the transaction trick here, but the user can't read
   them; easy to loosen if a partner needs it). A message whose letters, over the whole text, hold the Sui sign-in
   header's words (Solana's detector, `signInHeaderIn`) is signed only when its first line ends exactly " wants you to
   sign in with your Sui account:" after a domain that isn't empty or blank, so a respelled, split or site-less header
   can't skip the sign-in line "{App} wants you to sign in to {site}" and its amber line (shown unless the domain is
-  exactly the page's host); it is refused as `sui_message_not_text` (no new words). Sui has no sign-in standard, and
-  unlike Solana's (D1110) the address line is not checked: a Sui sign-in for another address is shown and signed as
-  the text says. A Sui message is never auto-approved and names no network (no network row; the blue note says the
+  exactly the page's host); it is refused as `sui_message_not_text` (no new words). As Solana's (D1110), its second
+  line (a trailing `\r` dropped) must be exactly the user's address, or it is refused before any window,
+  `sui_sign_in_other_address`, "This sign-in message is for another Sui address" (D1120): the comparison is exact, so
+  another case, a short form, a missing `0x` or a space is refused too, and a missing or empty line names no one's.
+  The vault and the window check it against the session's address, the signer against its own key's. Sui has no
+  sign-in standard of its own. A Sui message is never auto-approved and names no network (no network row; the blue note says the
   signature counts everywhere). **What stays a risk:** an app's server or a Move contract can act on signed *text* as
   an order; the rules can't see that. The answer is `personal_sign`'s: shown in full, never auto-approved.
 - Sui test run, phase 2 (D1112, D1114; built, switched off in every env): only with the manifest's `sui.preview` block
@@ -7268,8 +7271,10 @@ The choice of providers and running it in the window are decided again before an
 mainnet (the server or a vendor then). Residual risks: two compromised or colluding providers can show a tempting
 false "You get" (the card says the result can differ, and the warnings stay); the OP Stack's L1 data fee is not
 counted (the probe reports a mismatch); the user's own pending transactions aren't in the simulated state; real-node
-behaviour is unverified until a person runs the probe (`gasUsed` after refunds, an L1 data fee in a simulation,
-`BLOCKHASH` and `BLOBBASEFEE` inside a simulated block on geth and op-geth). Phase 3's: a contract whose own
+behaviour is checked only as far as the probe goes: the Tech Lead's run of 2026-12-15 passed on Sepolia (geth) and
+Base Sepolia (op-geth), so the reader's base-block hash and `BLOBBASEFEE` inside a simulated block, and no charge
+beyond gas × base fee for its plain calls (no L1 data fee in those simulations), are seen on real nodes; `gasUsed`
+after refunds is still unverified there (the probe's calls have no refund). Phase 3's: a contract whose own
 `allowance` or `isApprovedForAll` lies about its state (or keeps the grant elsewhere) shows no row, as a token whose
 `balanceOf` lies shows none, and stays partial when its own log names the grant (the anvil lane's fixture; the
 window's red line for an unknown call stays); one that lies in its log and its view alike can't be caught by reading

@@ -1,6 +1,6 @@
 ### D1086. The deploy console, phase 1: a local status page for deploys and the council
 - Date 2026-12-16 · Status: **the four choices decided by the Tech Lead 2026-12-16** (the proposal's recommended
-  options, relayed through the decisions session); **built** in `feat/deploy-console-phase1`, for review in its PR ·
+  options, relayed through the decisions session); **built** in `feat/deploy-console-phase1`, merged into `next` 2026-12-16 (PR 441; follow-ups PRs 443 and 457) ·
   Branch: `feat/deploy-console-phase1` · Relates to D1051 (`deploy:all`), D958 (`deploy:env`), D991 (the contract's
   steps), D772 (the design system)
 - **Decision.** The Tech Lead's four answers:

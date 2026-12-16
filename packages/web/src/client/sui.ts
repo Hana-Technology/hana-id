@@ -16,7 +16,8 @@
 //   window (4100, `data.reason` says why). Resolves `{ bytes, signature }`, both base64, Wallet Standard's
 //   `sui:signPersonalMessage` shape: `bytes` is always exactly what was sent; check it with @mysten/sui
 //   `verifyPersonalMessageSignature`. A message whose first line ends " wants you to sign in with your Sui account:"
-//   shows the site it signs in to.
+//   shows the site it signs in to; its second line must be exactly the user's address (0x and 64 lowercase hex),
+//   otherwise it is refused (4100, `sui_sign_in_other_address`).
 //
 // The request is sent synchronously in the call, so a call from a click opens the approval popup in that click
 // (client.ts). Inputs are checked here only for shape; the vault decides.

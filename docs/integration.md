@@ -2543,7 +2543,7 @@ kinds, 1 to 65,535 bytes:
 
 - **Readable text**: plain text the user can read in the window, as it will be signed. Not text that starts with a
   tab or a line break, holds invisible or direction-changing characters, a line break that is a lone `\r`, a mark
-  that encloses or strikes through a letter, three or more accent marks on one letter, or holds the user's raw public key bytes
+  that encloses or strikes through a letter, four or more accent marks on one letter, or holds the user's raw public key bytes
   (the address in base58 is fine).
 - **An off-chain message** (the `\xffsolana offchain` form, version 0 or 1) whose only signer is
   `hana.solana.address` and whose body is readable text. `hana.solana.offchainMessage(text)` builds a version 1 one for
@@ -2627,12 +2627,13 @@ resolves `{ bytes, signature }`, both base64, the Wallet Standard's `sui:signPer
 exactly what you sent; check it with `verifyPersonalMessageSignature(message, signature)` from `@mysten/sui/verify`.
 Journear signs **readable text only**: plain text the user can read in the window, as it will be signed (Tamil,
 Hindi, Thai and Arabic included). Not text that holds invisible or direction-changing characters, blank-looking
-spaces, a line break that is a lone `\r`, a mark that encloses or strikes through a letter, or three or more accent
+spaces, a line break that is a lone `\r`, a mark that encloses or strikes through a letter, or four or more accent
 marks on one letter. Anything else is refused before the window opens (`4100`, `data.reason` says why):
 `sui_message_empty`, `sui_message_too_long`, `sui_message_reserved` (text starting with `hana-id`),
 `sui_message_not_text` (bytes that aren't readable text: hex or binary messages aren't signed; also a sign-in message
-whose first line isn't exactly the header below, or names no site). A sign-in message (first line
-`example.com wants you to sign in with your Sui account:`) shows "{App} wants you to sign in to example.com", with a
+whose first line isn't exactly the header below, or names no site), `sui_sign_in_other_address` (a sign-in message
+whose second line isn't exactly `hana.sui.address`). A sign-in message (first line
+`example.com wants you to sign in with your Sui account:`, then the user's address) shows "{App} wants you to sign in to example.com", with a
 warning when that isn't your page's site. The window shows the whole text. A message is never signed automatically;
 call it in your click handler before any `await`:
 

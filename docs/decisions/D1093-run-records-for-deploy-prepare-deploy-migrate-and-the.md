@@ -1,5 +1,5 @@
 ### D1093. Run records for deploy:prepare, deploy:migrate and the contract upgrade's steps, linked by build and proposal
-- Date 2026-12-16 · Status: **built** in `feat/deploy-console-contract-legs`, for review in its PR (choices made while
+- Date 2026-12-16 · Status: **built** in `feat/deploy-console-contract-legs`, merged into `next` 2026-12-16 (PR 449) (choices made while
   finishing D1086's phase 1; they keep D1086's four answers) · Branch: `feat/deploy-console-contract-legs` · Relates
   to D989 (`deploy:prepare`, `deploy:migrate`), D991 (the contract's steps)
 - **Decision.** The deploy console also shows the legs and history of a standalone `deploy:prepare`, `deploy:migrate`

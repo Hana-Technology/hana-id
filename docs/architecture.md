@@ -1650,7 +1650,7 @@ address) signs exactly two forms, 1 to 65,535 bytes in all:
 
 - **Readable text**: valid UTF-8 and display-safe (`isDisplaySafeText`) with, on Solana and Sui (D1112), no default-ignorable
   code point, no blank-looking character (U+2800, U+3000, U+00A0, U+1D159), no `\r` but before `\n`, no enclosing or
-  overlay mark and no more than two combining marks in a row (`SOLANA_MAX_MARKS`, D1110; the other chains keep the
+  overlay mark and no more than three combining marks in a row (`SOLANA_MAX_MARKS`, D1110, raised from two by D1119; the other chains keep the
   display-safe rule as it is), a first byte of 0x20 or more, not starting
   with `hana-id`, not holding the user's raw 32-byte public key at any offset, and not accepted by the strict
   transaction decoder.
@@ -1776,12 +1776,15 @@ other. `sui/message.ts` `classifySuiMessage` (the same function in the vault bef
 own decode, and in the signer) signs readable text only, 1 to 65,535 bytes: not starting with `hana-id`, valid UTF-8
 and readable by Solana's strict text rule, the same function (`solana/message.ts` `readableText`: display-safe, no
 default-ignorable code point, no blank-looking character, no lone `\r`, no enclosing or overlay mark, at most
-`SOLANA_MAX_MARKS` combining marks in a row), and, if Solana's loose sign-in detector (`signInHeaderIn`, letters only
+`SOLANA_MAX_MARKS`, three, combining marks in a row), and, if Solana's loose sign-in detector (`signInHeaderIn`, letters only
 over the whole text) finds the Sui header's words, the first line ending exactly " wants you to sign in with your Sui
-account:" after a domain that isn't empty or blank. No first-byte rule (Solana's is about transactions). Everything
+account:", then, as Solana's, a second line (a trailing `\r` dropped) that is exactly the user's address (D1120: no
+other case, no short form, no space; a missing or empty line too), and a domain that isn't empty or blank. The
+signer checks the address from its own key, the vault and the window from the session's. No first-byte rule (Solana's is about transactions). Everything
 else is refused before any popup, 4100 with the approved words and its reason: `sui_message_empty`,
 `sui_message_too_long`, `sui_message_reserved` (Solana's words), `sui_message_not_text` (unreadable bytes are refused,
-never shown raw; an inexact sign-in too). The window shows it as `personal_sign`: "{App} wants you to sign a message",
+never shown raw; an inexact or site-less sign-in too), `sui_sign_in_other_address` ("This sign-in message is for
+another Sui address", D1120). The window shows it as `personal_sign`: "{App} wants you to sign a message",
 the text in full, the blue note that the signature counts everywhere, no network row; a first line with the exact
 header gives "{App} wants you to sign in to {domain}" (a leading `http(s)://` taken off) and its amber line unless the
 domain is exactly the page's host. The fold: "Sui message", the size and the bytes. The vault answers `{address,

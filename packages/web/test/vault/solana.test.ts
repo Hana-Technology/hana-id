@@ -280,6 +280,7 @@ describe('solana_signMessage', () => {
   it.each([
     ['a sign-in for the user’s own address (CRLF)', (me: string) => `app.example wants you to sign in with your Solana account:\r\n${me}\r\n\r\nNonce: 1`],
     ['Hindi', () => 'नमस्ते दुनिया'],
+    ['Hindi with three marks on one letter (D1119)', () => 'ज़िंदगी पढ़ें'],
     ['Thai', () => 'สวัสดีครับ ที่นี่'],
     ['Arabic with vowel marks', () => 'مَرْحَبًا بِكُمْ'],
   ])('signs %s', async (_, make) => {
@@ -325,7 +326,7 @@ describe('solana_signMessage', () => {
       [Uint8Array.from([0xff, ...utf8('solana offchain'), 2, 1, ...me, 0x68, 0x69]), 'solana_offchain_unsupported'],
       [encodeSolanaOffchainMessageV1([me, RECIPIENT], 'Hi'), 'solana_offchain_other_signers'],
       [encodeSolanaOffchainMessageV1([RECIPIENT], 'Hi'), 'solana_offchain_other_signers'],
-      [utf8('Ok \u0301\u0301\u0301'), 'solana_message_not_text'],
+      [utf8('Ok \u0301\u0301\u0301\u0301'), 'solana_message_not_text'],
       [utf8('Ok\u20dd'), 'solana_message_not_text'],
       [utf8('P\u0336ay'), 'solana_message_not_text'],
       [utf8('Pay 1\rPay 100'), 'solana_message_not_text'],

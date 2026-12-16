@@ -2860,7 +2860,16 @@ the next section (piece 6-2). The vault never calls WebAuthn.
   actions for a passkey: its proof for a link change is a later piece's); always the combined `POST /v1/login`, never
   the split flow, the counter-1 signature over `passkeyCkdPayload` (it covers the proof's exact text); the API's
   answer recovered as a token's (`recoverExisting` derives with the plain payload); the key decrypted under the
-  pairing check for that path only. No early part (instant sign-in) and no email sheet.
+  pairing check for that path only. No email sheet.
+- **Instant sign-in** (D1088, option A of the passkey study; the same early part as a token's, "Instant sign-in: the
+  vault's early check" below): started once the answer passed the vault's check and every notice it led to was
+  answered (nothing early while a waiting removal's notice is open; a removed passkey never gets that far), from the
+  passkey's identity and the exact proof text `/v1/login` gets (the lookup carries it in `jwt`). The one rule at the
+  chain step as for a token: the passkey's own path, no link (a sign-up carrying its backup counts as a link: nothing
+  early and no record write). After the key: settle, a mismatch the page was sent stops the sign-in
+  (`wallet_check_failed`), and the record is written after the sign-in (a sign-up or the first sign-in writes, a
+  second confirms, the third shows), as for Google. No contract change: `record_wallet_fingerprints` asks only for a
+  live session of the path. No path or key changes.
 - **Afterwards**: a passkey wallet's saved session reopens only in a build with the switch and for an SDK of 0.8.0 or
   later; an older page of the same app leaves the record alone (it is not deleted). `hana.account()` names a passkey
   root only to such an SDK, and gives it `passkeyRemoval` (piece 6-3): null, or the identity's `retirement` as
@@ -3733,7 +3742,8 @@ no extra request and does exactly what it did before (tests count every request)
 On, a full sign-in:
 
 1. **Once the ID token passed its local check** (login step 7), starts the check beside the rest of the sign-in;
-   nothing waits for it. All at once: `POST /v1/wallets/lookup` (the sign-in's own session parameters and token,
+   nothing waits for it. For a passkey sign-in (D1088): once the passkey's answer passed the vault's check and any
+   notice it led to was answered; the passkey proof's text stands in the token's place in the lookup. All at once: `POST /v1/wallets/lookup` (the sign-in's own session parameters and token,
    signed by the session key; no retry), `get_identity` of the signed-in identity and
    `get_wallet_fingerprints(path, 1)` of its own path on **each provider alone**. Since step 0 (D982, 2026-12-09)
    there is no display deadline: the lookup is the sign-in's early part's own (`EarlySignin.startLookup`), not the
@@ -4255,7 +4265,10 @@ told `discard`) and never a stop.
 **Measuring the load.** Two User Timing marks in the vault frame, `hana-early:window-left` and
 `hana-early:wallet-ready` (`CARD_MARKS`), beside the early part's marks; for `pk_test_` apps `lastLogin.timings.loading`
 is the same span on the vault's clock (absent when the window stayed; added only while the port's record has room,
-`timingIfRoom`). `CARD_SLOW_MS` is set from these (D1009 decision 6; `operations.md`).
+`timingIfRoom`). `CARD_SLOW_MS` is set from these (D1009 decision 6; `operations.md`). Since D1088
+`lastLogin.timings.early` (also only while there is room) is the time from the sign-in's answer reaching the vault (the
+Google token, or the passkey's answer) to the early part letting a returning wallet's result through at the chain step
+(`EarlySignin.releasedAt`); absent when nothing was let through. The demo's diagnostics show it with the other stages.
 
 ### Removed by quiet sign-in piece 3: the card's lines, the saved copy and the copy before the key (D990 step 1b, D992, D997)
 
